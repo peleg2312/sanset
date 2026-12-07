@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -103,18 +102,7 @@ func (s *Server) pvsByLatency(ctx context.Context, t *topology.Snapshot, f topol
 		}
 		return 0, false
 	}
-	asc := !strings.HasPrefix(p.Sort, "-")
-	sort.SliceStable(keys, func(i, j int) bool {
-		a, aok := val(keys[i])
-		b, bok := val(keys[j])
-		if aok != bok {
-			return aok
-		}
-		if asc {
-			return a < b
-		}
-		return a > b
-	})
+	sortByValue(keys, val, strings.HasPrefix(p.Sort, "-"))
 	p.Limit = max(1, min(p.Limit, 500))
 	from := min(max(p.Offset, 0), len(keys))
 	to := min(from+p.Limit, len(keys))

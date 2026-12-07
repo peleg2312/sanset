@@ -128,8 +128,26 @@ func (s *Snapshot) ListPVs(ctx context.Context, f PVFilter, p Page) ([]PVRow, in
 			ob = first + " DESC, " + rest
 		}
 	}
-	rows, _, err := s.pvRows(ctx, "SELECT "+pvCols+" FROM ocp_pvs p"+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
-	return rows, total, err
+	// The page's ids first, then the correlated columns for those rows only
+	// (as ListLUNs): sorting with them would compute them for every PV.
+	ids, err := s.int64s(ctx, "SELECT p.id FROM ocp_pvs p"+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
+	if err != nil || len(ids) == 0 {
+		return nil, total, err
+	}
+	in := make([]any, len(ids))
+	pos := make(map[int64]int, len(ids))
+	for i, id := range ids {
+		in[i], pos[id] = id, i
+	}
+	rows, got, err := s.pvRows(ctx, "SELECT "+pvCols+" FROM ocp_pvs p WHERE p.id IN (?"+strings.Repeat(",?", len(ids)-1)+")", in...)
+	if err != nil {
+		return nil, 0, err
+	}
+	out := make([]PVRow, len(ids))
+	for i, r := range rows {
+		out[pos[got[i]]] = r
+	}
+	return out, total, nil
 }
 
 func (s *Snapshot) countPVs(ctx context.Context, w string, args []any) (int, error) {
