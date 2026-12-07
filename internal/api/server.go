@@ -74,6 +74,7 @@ type Server struct {
 	fabCache      cache[*FabricHealth]
 	diagCache     cache[*Diagnosis]
 	flowCache     cache[*flowSet]
+	trendCache    cache[map[string][][2]float64] // flow ECT trends per page of initiators and range
 	insCache      cache[*insightsResp]
 	naCache       cache[*naSizing]
 	latCache      cache[map[string]float64] // write latency now of every storage group and PowerFlex volume

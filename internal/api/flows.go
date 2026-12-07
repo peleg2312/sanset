@@ -312,21 +312,30 @@ func (s *Server) flowTrends(ctx context.Context, rows []FlowRow, rng time.Durati
 	}
 	sort.Strings(alt)
 	sel := fmt.Sprintf(`{initiator=~"%s"}`, strings.Join(alt, "|"))
-	end := time.Now()
-	step := rng / 24
-	ser, err := s.Metrics.QueryRange(ctx, ectExpr(flowWindow, sel, ""), end.Add(-rng), end, step)
+	// Cached like the flows themselves: paging back and forth, the fabric
+	// page and several users ask for the same trends.
+	by, err := s.trendCache.get(rng.String()+sel, func() (map[string][][2]float64, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		end := time.Now()
+		ser, err := s.Metrics.QueryRange(ctx, ectExpr(flowWindow, sel, ""), end.Add(-rng), end, rng/24)
+		if err != nil {
+			return nil, err
+		}
+		by := map[string][][2]float64{}
+		for _, x := range ser {
+			var pts [][2]float64
+			for _, p := range x.Points {
+				if !math.IsNaN(p[1]) && !math.IsInf(p[1], 0) {
+					pts = append(pts, p)
+				}
+			}
+			by[flowKey(x.Labels)] = pts
+		}
+		return by, nil
+	})
 	if err != nil {
 		return err
-	}
-	by := map[string][][2]float64{}
-	for _, x := range ser {
-		var pts [][2]float64
-		for _, p := range x.Points {
-			if !math.IsNaN(p[1]) && !math.IsInf(p[1], 0) {
-				pts = append(pts, p)
-			}
-		}
-		by[flowKey(x.Labels)] = pts
 	}
 	for i := range rows {
 		r := &rows[i]
