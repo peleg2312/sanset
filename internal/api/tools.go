@@ -280,6 +280,18 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "fabric_optics", Title: "SFP optics",
+		Description: "Cisco MDS port optics (SFP) read hourly: Rx/Tx power in dBm against each optic's own low warning and alarm levels, " +
+			"and Rx against its own 7-day normal. bad = below the alarm level, weak = below the warning level, dropping = Rx fell 1.5 dB or more " +
+			"below normal. Each with what is attached, temperature and CRC errors in 24 h. all=true lists healthy optics too.",
+		Schema: obj(map[string]any{"all": pBool("include healthy optics")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{}
+			setFlag(q, "all", a.flag("all"))
+			return s.get(ctx, "/api/fabric/optics", q)
+		},
+	},
+	{
 		Name: "vm_latency", Title: "VM latency history",
 		Description: "One VM's write/read latency (ms) and IOPS over a time range, summarised as now, average, peak and when the peak was. " +
 			"Use to see whether a problem is new, recurring or over.",

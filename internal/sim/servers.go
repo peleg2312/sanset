@@ -523,6 +523,29 @@ func (e *Estate) MDS(i int) http.Handler {
 				body = map[string]any{"TABLE_flogi_entry": map[string]any{"ROW_flogi_entry": rows}}
 			case "show zoneset active":
 				body = zoneset
+			case "show interface transceiver details":
+				// Ports with something plugged in have an optic; one in about
+				// 150 is weak (Rx just under its -11 dBm warning level).
+				var rows []any
+				for _, p := range ports {
+					if p.wwpn == "" {
+						rows = append(rows, map[string]any{"interface": p.name, "sfp": "sfp is not present"})
+						continue
+					}
+					rx := -2.5 - 2*noise(name+p.name+"opt", 0)
+					if fnvIdx(name+p.name, 150) == 0 {
+						rx = -11.3 - 0.3*noise(name+p.name+"opt", now/3600)
+					}
+					f2 := func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) }
+					rows = append(rows, map[string]any{"interface": p.name, "sfp": "sfp is present", "partnum": "FTLF8532P4BCV-C1",
+						"TABLE_calibration": map[string]any{"ROW_calibration": map[string]any{"TABLE_detail": map[string]any{"ROW_detail": map[string]any{
+							"temperature": f2(35 + 8*noise(name+p.name+"t", 0)), "temp_alrm_hi": "75.00", "temp_warn_hi": "70.00",
+							"voltage": "3.30", "current": "7.60",
+							"tx_pwr": f2(-2.2 - 0.6*noise(name+p.name+"tx", 0)), "tx_pwr_alrm_lo": "-11.20", "tx_pwr_warn_lo": "-7.20", "tx_pwr_warn_hi": "-1.30",
+							"rx_pwr": f2(rx), "rx_pwr_alrm_lo": "-15.00", "rx_pwr_warn_lo": "-11.00", "rx_pwr_warn_hi": "0.00", "rx_pwr_flag": "",
+						}}}}})
+				}
+				body = map[string]any{"TABLE_interface_trans": map[string]any{"ROW_interface_trans": rows}}
 			default:
 				outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
 				continue

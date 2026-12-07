@@ -239,6 +239,18 @@ func TestDemoEstate(t *testing.T) {
 	if code := get(t, h, "/api/luns/"+luns.Rows[0].NAA+"/device-latency", &dl); code != 200 || len(dl.Points) < 10 || dl.Points[len(dl.Points)-1].Values["WriteResponseTime"] < lim().SlowMs {
 		t.Errorf("device latency: %d %+v", code, dl)
 	}
+
+	// Optics: the bit-error case's optic is under its warning level, and the
+	// healthy ones are left out unless asked for.
+	var op opticsResp
+	if code := get(t, h, "/api/fabric/optics", &op); code != 200 || op.Total == 0 || op.Weak == 0 || len(op.Ports) != op.Bad+op.Weak+op.Dropping {
+		t.Errorf("optics: %d %+v", code, op)
+	}
+	for _, p := range op.Ports {
+		if p.State == "weak" && (p.RxMargin >= 0 || p.CRC24h == 0) {
+			t.Errorf("weak optic %+v", p)
+		}
+	}
 }
 
 // TestDemoDiagnosis checks the VM diagnosis tells the demo's planted causes apart:

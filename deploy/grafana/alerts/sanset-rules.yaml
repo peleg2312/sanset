@@ -75,6 +75,23 @@ groups:
         annotations:
           description: 'Bad frames arrive on this port: a dirty or failing optic or cable (Cisco port-monitor invalid-crc).'
           summary: '{{ $labels.instance }} {{ $labels.port }}: CRC errors'
+      - alert: SansetOpticRxWeak
+        expr: max by (instance, fabric, port) (last_over_time(sanset_mds_sfp_rx_power_dbm[2h]) - last_over_time(sanset_mds_sfp_rx_power_warn_low_dbm[2h])) < 0
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: 'The light arriving on this port is weaker than the optic''s own warning level: bits get lost and CRC errors follow. Clean the fibre, then check the far-end optic.'
+          summary: '{{ $labels.instance }} {{ $labels.port }}: optic Rx power below its warning level'
+      - alert: SansetOpticRxDropping
+        expr: max by (instance, fabric, port) (quantile_over_time(0.5, sanset_mds_sfp_rx_power_dbm[7d]) - last_over_time(sanset_mds_sfp_rx_power_dbm[2h])) > 1.5
+        for: 2h
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: 'Rx power is well below its own 7-day normal, still above the warning level: a fibre or optic is starting to fail.'
+          summary: '{{ $labels.instance }} {{ $labels.port }}: optic Rx power falling'
       - alert: SansetPortTimeoutDiscards
         expr: max by (instance, fabric, port) (increase(sanset_mds_port_timeout_discards_total[15m])) > 50
         labels:

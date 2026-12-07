@@ -31,6 +31,7 @@ const want = {
   "/api/flows": (b) => b.Total > 0 && b.OffArray > 0 && b.Rows[0].Initiator.Host !== "",
   "/api/neighbours": (b) => b.Resources.some((r) => r.Greedy.some((g) => g.ID === "SG_ORA_RAC")),
   "/api/fabric/congestion": (b) => b.Culprits > 0 && b.Victims > 0 && b.Spreading > 0,
+  "/api/fabric/optics": (b) => b.Weak >= 2 && b.Dropping >= 2 && b.Total > 100,
 };
 for (const [u, ok] of Object.entries(want)) {
   const r = await globalThis.sansetFetch("GET", u);

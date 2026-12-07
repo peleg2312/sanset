@@ -33,6 +33,10 @@ type Thresholds struct {
 	IOPSJump    float64 `yaml:"iops_jump,omitempty" json:"iops_jump"`         // IOPS this many times normal = workload grew (1.8)
 }
 
+// OpticDropDB is how far an SFP's Rx power may fall below its own 7-day
+// median before it is called "dropping" (a clean link varies by a few tenths).
+const OpticDropDB = 1.5
+
 // DefaultThresholds are the built-in limits (docs/diagnosis.md explains each).
 var DefaultThresholds = Thresholds{
 	SlowMs: 5, SlowRatio: 2,
