@@ -71,6 +71,38 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/luns/{naa}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return t.LUN(r.Context(), r.PathValue("naa"))
 	}))
+	mux.HandleFunc("GET /api/fabric", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		return t.Switches(r.Context())
+	}))
+	mux.HandleFunc("GET /api/fabric/{switch}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		return t.SwitchPage(r.Context(), r.PathValue("switch"))
+	}))
+	mux.HandleFunc("GET /api/impact", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch q.Get("kind") {
+		case "switch", "port", "fabric", "host":
+		default:
+			writeErr(w, http.StatusBadRequest, errors.New("kind must be switch, port, fabric or host"))
+			return
+		}
+		if q.Get("value") == "" {
+			writeErr(w, http.StatusBadRequest, errors.New("value is required"))
+			return
+		}
+		s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+			im, err := t.Impact(r.Context(), q.Get("kind"), q.Get("value"))
+			if err != nil {
+				return nil, err
+			}
+			// The lists can hold every VM of a fabric; send the counts and the first 2,000 of each.
+			const max = 2000
+			return map[string]any{
+				"Target": im.Target, "Lanes": im.Lanes, "Unknown": im.Unknown,
+				"LoseAccessCount": len(im.LoseAccess), "LoseRedundancyCount": len(im.LoseRedundancy),
+				"LoseAccess": im.LoseAccess[:min(max, len(im.LoseAccess))], "LoseRedundancy": im.LoseRedundancy[:min(max, len(im.LoseRedundancy))],
+			}, nil
+		})(w, r)
+	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if _, err := s.Snaps.Get(); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)

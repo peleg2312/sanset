@@ -91,6 +91,16 @@ func TestEndpoints(t *testing.T) {
 	if get(t, h, "/api/summary", &sum); sum.Summary.VMs != 5 {
 		t.Errorf("summary %+v", sum)
 	}
+	var im struct{ LoseAccessCount int }
+	if code := get(t, h, "/api/impact?kind=host&value=vc-a/esx-a1", &im); code != 200 || im.LoseAccessCount == 0 {
+		t.Errorf("impact %d %+v", code, im)
+	}
+	if code := get(t, h, "/api/impact?kind=rack&value=x", nil); code != 400 {
+		t.Errorf("bad impact kind: %d", code)
+	}
+	if code := get(t, h, "/api/fabric/nope", nil); code != 404 {
+		t.Errorf("missing switch: %d", code)
+	}
 	if code := get(t, h, "/api/vms/vc-a/db01/latency", nil); code != 503 {
 		t.Errorf("latency without metrics store: %d", code)
 	}

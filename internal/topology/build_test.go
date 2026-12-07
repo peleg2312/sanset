@@ -216,6 +216,21 @@ func TestBuildAtScale(t *testing.T) {
 	if rows[0].Switch == "" || len(rows[0].Targets) != 2 {
 		t.Errorf("vm path has no fabric hop: %+v", rows[0])
 	}
+	for _, tc := range [][2]string{{"switch", "mds-a1"}, {"fabric", "B"}, {"port", "mds-a1/fc1/1"}} {
+		t0 = time.Now()
+		im, err := s.Impact(ctx, tc[0], tc[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := time.Since(t0)
+		t.Logf("impact %s %s: %d lose access, %d lose redundancy, %v", tc[0], tc[1], len(im.LoseAccess), len(im.LoseRedundancy), d)
+		if d > 2*time.Second {
+			t.Errorf("impact %v took %v", tc, d)
+		}
+		if tc[0] == "fabric" && (len(im.LoseAccess) != 0 || len(im.LoseRedundancy) == 0) {
+			t.Errorf("a dual-fabric estate lost access when fabric B went down: %d", len(im.LoseAccess))
+		}
+	}
 }
 
 // synthFabric logs every host HBA in to one of 12 switches (6 per fabric,

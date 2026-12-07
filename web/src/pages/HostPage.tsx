@@ -27,14 +27,33 @@ export function HostPage() {
           <div><small>LUNs seen</small><b>{num(d.LUNs)}</b></div>
           <div><small>VMs</small><b>{num(d.VMs)}</b></div>
         </div>
-        {d.URL && <div><a className="btn" href={d.URL} rel="noreferrer">Open in vCenter</a></div>}
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          {d.URL && <a className="btn" href={d.URL} rel="noreferrer">Open in vCenter</a>}
+          <Link className="btn" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`}>What breaks if this host goes down</Link>
+        </div>
       </section>
       <div className="grid">
         <section className="pn" aria-labelledby="h-hba">
           <div className="ph"><h2 id="h-hba">HBAs</h2></div>
           <table>
             <thead><tr><th>WWPN</th><th>Fabric, switch port</th></tr></thead>
-            <tbody>{wwpns.map((w) => <tr key={w}><td className="mono">{w}</td><td className="muted">from MDS FLOGI in step 4</td></tr>)}</tbody>
+            <tbody>{wwpns.map((w) => {
+              const hop = (d.Fabric ?? []).find((f) => f.WWPN === w);
+              return (
+                <tr key={w}>
+                  <td className="mono">{w}</td>
+                  <td>
+                    {hop?.Switch ? (
+                      <>
+                        <span className={`tag ${hop.Fabric === "B" ? "lane-b" : "lane-a"}`}>fabric {hop.Fabric || "?"}</span>{" "}
+                        <Link to={`/fabric/${enc(hop.Switch)}`}>{hop.Switch}</Link> <span className="mono">{hop.Port}</span>{" "}
+                        {hop.Zones === 0 && <span className="tag crit">no zone</span>}
+                      </>
+                    ) : <span className="muted">not logged in to a polled switch</span>}
+                  </td>
+                </tr>
+              );
+            })}</tbody>
           </table>
         </section>
         <section className="pn" aria-labelledby="h-vms">
@@ -47,10 +66,10 @@ export function HostPage() {
       </div>
       {(d.Issues ?? []).length > 0 && (
         <section className="pn" aria-labelledby="h-prob">
-          <div className="ph"><h2 id="h-prob">Problems on this host's VMs</h2></div>
+          <div className="ph"><h2 id="h-prob">Problems on this host and its VMs</h2></div>
           <table><tbody>
             {(d.Issues ?? []).map((i, n) => (
-              <tr key={n}><td><Link to={`/vms/${enc(i.VC)}/${enc(i.Object)}`}>{i.Object}</Link></td><td><span className="tag crit">{issueText[i.Kind] ?? i.Kind}</span></td><td>{i.Detail}</td></tr>
+              <tr key={n}><td>{i.Object === d.Name ? i.Object : <Link to={`/vms/${enc(i.VC)}/${enc(i.Object)}`}>{i.Object}</Link>}</td><td><span className="tag crit">{issueText[i.Kind] ?? i.Kind}</span></td><td>{i.Detail}</td></tr>
             ))}
           </tbody></table>
         </section>
