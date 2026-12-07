@@ -40,10 +40,9 @@ func (s *Snapshot) Holdings(ctx context.Context) ([]Holding, error) {
 }
 
 func (s *Snapshot) buildHoldings(ctx context.Context) ([]Holding, error) {
-	// The cluster that sees each LUN. hosts.cluster is short; min() keeps one per LUN.
+	// The cluster that sees each LUN (the first by name; the builder stores it).
 	cluster := map[int64]string{}
-	err := s.each(ctx, `SELECT hl.lun_id, min(h.cluster) FROM host_luns hl JOIN hosts h ON h.id = hl.host_id
-WHERE COALESCE(h.cluster,'') != '' GROUP BY hl.lun_id`, func(rs *sql.Rows) error {
+	err := s.each(ctx, `SELECT id, cluster FROM luns WHERE cluster != ''`, func(rs *sql.Rows) error {
 		var id int64
 		var c string
 		if err := rs.Scan(&id, &c); err != nil {

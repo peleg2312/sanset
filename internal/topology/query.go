@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -325,28 +326,28 @@ FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`,
 	if err != nil {
 		return nil, err
 	}
-	if d.WWPNs, err = s.strings(ctx, "SELECT wwpn FROM hbas WHERE host_id = ? ORDER BY 1", id); err != nil {
+	// Each HBA with its fabric hop, FI and zone count in one query (wwpn_hop
+	// and ucs_vhbas hold at most one row per WWPN).
+	hr, err := s.db.QueryContext(ctx, `SELECT b.wwpn, COALESCE(hop.fabric,''), COALESCE(hop.switch,''), COALESCE(hop.port,''),
+  COALESCE(u.domain,''), COALESCE(u.fi,''), COALESCE(u.profile,''), (SELECT count(*) FROM zone_members z WHERE z.wwpn = b.wwpn)
+FROM hbas b LEFT JOIN wwpn_hop hop ON hop.wwpn = b.wwpn LEFT JOIN ucs_vhbas u ON u.wwpn = b.wwpn
+WHERE b.host_id = ? ORDER BY b.wwpn`, id)
+	if err != nil {
+		return nil, err
+	}
+	for hr.Next() {
+		var h HBAHop
+		if err := hr.Scan(&h.WWPN, &h.Fabric, &h.Switch, &h.Port, &h.UCSDomain, &h.FISide, &h.Profile, &h.Zones); err != nil {
+			hr.Close()
+			return nil, err
+		}
+		d.WWPNs, d.Fabric = append(d.WWPNs, h.WWPN), append(d.Fabric, h)
+	}
+	hr.Close()
+	if err := hr.Err(); err != nil {
 		return nil, err
 	}
 	d.HBAs = len(d.WWPNs)
-	for _, w := range d.WWPNs {
-		h := HBAHop{WWPN: w}
-		err := s.db.QueryRowContext(ctx, "SELECT fabric, switch, port FROM wwpn_hop WHERE wwpn = ?", w).Scan(&h.Fabric, &h.Switch, &h.Port)
-		if err != nil && err != sql.ErrNoRows {
-			return nil, err
-		}
-		err = s.db.QueryRowContext(ctx, "SELECT domain, fi, COALESCE(profile,'') FROM ucs_vhbas WHERE wwpn = ?", w).Scan(&h.UCSDomain, &h.FISide, &h.Profile)
-		if err != nil && err != sql.ErrNoRows {
-			return nil, err
-		}
-		if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM zone_members WHERE wwpn = ?", w).Scan(&h.Zones); err != nil {
-			return nil, err
-		}
-		d.Fabric = append(d.Fabric, h)
-	}
-	if d.VMNames, err = s.strings(ctx, "SELECT name FROM vms WHERE host_id = ? ORDER BY 1", id); err != nil {
-		return nil, err
-	}
 	if err := s.db.QueryRowContext(ctx, `SELECT count(DISTINCT lun_id), count(DISTINCT CASE WHEN host_sees_lun = 1 THEN lun_id END)
 FROM vm_paths WHERE host_id = ?`, id).Scan(&d.UsedLUNs, &d.SeenLUNs); err != nil {
 		return nil, err
@@ -362,9 +363,12 @@ FROM vms v WHERE v.host_id = ? ORDER BY v.name`, id)
 			rows.Close()
 			return nil, err
 		}
-		d.VMList = append(d.VMList, v)
+		d.VMList, d.VMNames = append(d.VMList, v), append(d.VMNames, v.Name)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	d.Issues, err = s.issues(ctx, `SELECT i.kind, COALESCE(i.vc,''), i.object, i.detail FROM issues i
 JOIN vms v ON v.name = i.object JOIN vcenters c ON c.id = v.vc_id AND c.name = i.vc WHERE v.host_id = ?
 UNION ALL SELECT kind, COALESCE(vc,''), object, detail FROM issues WHERE vc = ? AND object = ? AND kind IN ('hba_not_logged_in','hba_not_zoned')`, id, vc, name)
@@ -393,8 +397,9 @@ type LUNFilter struct {
 	IDs            []int64  // when not nil, only LUNs with these row ids (an app filter)
 }
 
-// lunWhere turns a filter into a WHERE clause over luns l, and the ORDER BY
-// prefix that keeps the filter's storage groups in the order given.
+// lunWhere turns a filter into a WHERE clause over luns l, and a join that
+// gives each LUN its rank rk.r: the position of its first storage group in
+// the filter's list, so a page keeps the groups in the order given.
 func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 	var where []string
 	if f.Array != "" {
@@ -423,7 +428,20 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 		where = append(where, "l.id IN (SELECT m.lun_id FROM pmax_vol_sgs g JOIN pmax_volumes m ON m.id = g.volume WHERE g.sg IN ("+
 			strings.TrimSuffix(strings.Repeat("?,", len(sgs)), ",")+") AND m.array || '/' || g.sg IN ("+
 			strings.TrimSuffix(strings.Repeat("?,", len(f.Groups)), ",")+"))")
-		rank = "(SELECT min(CASE m.array || '/' || g.sg " + strings.Join(cases, " ") + " ELSE 1000000 END) FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = l.id), "
+		// The rank of every listed LUN in one grouped pass over the same
+		// index, not a correlated lookup per LUN (a LUN's best rank is among
+		// its listed groups, so the others need not be read).
+		var sgLits, gLits []string
+		for sg := range sgs {
+			sgLits = append(sgLits, sqlQuote(sg))
+		}
+		slices.Sort(sgLits)
+		for _, g := range f.Groups {
+			gLits = append(gLits, sqlQuote(g))
+		}
+		rank = " JOIN (SELECT m.lun_id AS id, min(CASE m.array || '/' || g.sg " + strings.Join(cases, " ") + " ELSE 1000000 END) AS r" +
+			" FROM pmax_vol_sgs g JOIN pmax_volumes m ON m.id = g.volume WHERE g.sg IN (" + strings.Join(sgLits, ",") +
+			") AND m.array || '/' || g.sg IN (" + strings.Join(gLits, ",") + ") GROUP BY m.lun_id) rk ON rk.id = l.id"
 	}
 	if f.Q != "" {
 		where, args = append(where, "l.naa LIKE ? ESCAPE '\\'"), append(args, "%"+likeEscape(strings.ToLower(f.Q))+"%")
@@ -455,11 +473,13 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 	return w, args, rank, false
 }
 
-// lunGroupSQL is the PowerMax array and first storage group a LUN row shows.
+// lunArraySQL and lunGroupSQL are the PowerMax array and first storage group
+// a LUN row shows, and lunSizeSQL its size: the datastore's, else the PowerMax
+// or PowerFlex volume's. The builder stores them in luns.pm_array, pm_group
+// and size_bytes (addCounts); reads use those columns.
 const lunArraySQL = "COALESCE((SELECT m.array FROM pmax_volumes m WHERE m.lun_id = l.id LIMIT 1), '')"
 const lunGroupSQL = "COALESCE((SELECT min(g.sg) FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = l.id), '')"
 
-// lunSizeSQL is a LUN row's size: the datastore's, else the PowerMax or PowerFlex volume's.
 const lunSizeSQL = `COALESCE((SELECT max(d.size_bytes) FROM datastores d WHERE d.naa = l.naa),
            (SELECT max(m.size_bytes) FROM pmax_volumes m WHERE m.lun_id = l.id),
            (SELECT max(f.size_bytes) FROM pflex_volumes f WHERE f.lun_id = l.id), 0)`
@@ -474,7 +494,7 @@ func (s *Snapshot) LUNKeys(ctx context.Context, f LUNFilter) ([]LUNKey, error) {
 	if none {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT l.naa, "+lunArraySQL+", "+lunGroupSQL+" FROM luns l"+w+" ORDER BY l.naa", args...)
+	rows, err := s.db.QueryContext(ctx, "SELECT l.naa, l.pm_array, l.pm_group FROM luns l"+w+" ORDER BY l.naa", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -495,7 +515,7 @@ func (s *Snapshot) LUNKeys(ctx context.Context, f LUNFilter) ([]LUNKey, error) {
 // them. Those keys are worked out per row, so the API keeps this order for
 // the snapshot and reads one page at a time.
 func (s *Snapshot) LUNOrder(ctx context.Context, f LUNFilter, sort string) ([]string, error) {
-	col := map[string]string{"size": lunSizeSQL, "group": lunGroupSQL}[strings.TrimPrefix(sort, "-")]
+	col := map[string]string{"size": "l.size_bytes", "group": "l.pm_group"}[strings.TrimPrefix(sort, "-")]
 	if col == "" {
 		return nil, fmt.Errorf("cannot order LUNs by %q", sort)
 	}
@@ -528,8 +548,17 @@ func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow,
 	if none {
 		return nil, 0, nil
 	}
+	from := " FROM luns l"
+	if rank != "" {
+		// The rank join holds exactly the LUNs of the listed groups: drive the
+		// query from it rather than also testing each LUN against the list.
+		nf := f
+		nf.Groups = nil
+		w, args, _, _ = lunWhere(nf)
+		from += rank
+	}
 	var total int
-	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM luns l"+w, args...).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*)"+from+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	ob := orderBy(p.Sort, map[string]string{"naa": "l.naa", "kind": "l.kind, l.naa", "hosts": "l.host_count, l.naa", "vms": "l.vm_count, l.naa",
@@ -537,17 +566,17 @@ func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow,
 	sortCol := ""
 	switch strings.TrimPrefix(p.Sort, "-") {
 	case "size":
-		sortCol = ", " + lunSizeSQL + " AS size_b"
+		sortCol = ", l.size_bytes AS size_b"
 	case "group":
-		sortCol = ", " + lunGroupSQL + " AS grp"
+		sortCol = ", l.pm_group AS grp"
 	}
 	if rank != "" && p.Sort == "" {
-		ob, sortCol = rank+"l.naa", ""
+		ob, sortCol = "rk.r, l.naa", ""
 	}
 	// Two steps: pick the page's ids first, then fill in the columns for those
 	// rows only. One query with ORDER BY would make SQLite work out every
 	// correlated column for every matching LUN before it sorts.
-	ids, err := s.int64s(ctx, "SELECT l.id"+sortCol+" FROM luns l"+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
+	ids, err := s.int64s(ctx, "SELECT l.id"+sortCol+from+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
 	if err != nil || len(ids) == 0 {
 		return nil, total, err
 	}
@@ -559,9 +588,9 @@ func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow,
 	rows, err := s.db.QueryContext(ctx, `SELECT l.id, l.naa, l.kind, l.rdm_no_hosts, l.host_count, l.datastore_count, l.rdm_vm_count,
   l.vm_count,
   COALESCE((SELECT group_concat(name, ', ') FROM (SELECT DISTINCT d.name FROM datastores d WHERE d.naa = l.naa LIMIT 5)),''),
-  `+lunSizeSQL+`,
+  l.size_bytes,
   COALESCE((SELECT m.array || char(9) || m.dev_id FROM pmax_volumes m WHERE m.lun_id = l.id LIMIT 1), ''),
-  `+lunGroupSQL+`,
+  l.pm_group,
   COALESCE((SELECT group_concat(name, ', ') FROM (SELECT v.name FROM vm_rdms r JOIN vms v ON v.id = r.vm_id WHERE r.lun_id = l.id ORDER BY v.name LIMIT 3)), '')
 FROM luns l WHERE l.id IN (?`+strings.Repeat(",?", len(ids)-1)+")", in...)
 	if err != nil {
@@ -693,18 +722,37 @@ func (s *Snapshot) LUN(ctx context.Context, naa string) (*LUNDetail, error) {
 	if !found {
 		return nil, sql.ErrNoRows
 	}
-	if d.DatastoreRefs, err = s.strings(ctx, "SELECT c.name || '/' || d.name FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = ? ORDER BY 1", naa); err != nil {
-		return nil, err
-	}
-	if d.RDMVMRefs, err = s.strings(ctx, `SELECT c.name || '/' || v.name FROM vm_rdms r JOIN luns l ON l.id = r.lun_id
-JOIN vms v ON v.id = r.vm_id JOIN vcenters c ON c.id = v.vc_id WHERE l.naa = ? ORDER BY 1`, naa); err != nil {
-		return nil, err
-	}
-	if d.HostRefs, err = s.strings(ctx, `SELECT c.name || '/' || h.name FROM host_luns hl JOIN luns l ON l.id = hl.lun_id
-JOIN hosts h ON h.id = hl.host_id JOIN vcenters c ON c.id = h.vc_id WHERE l.naa = ? ORDER BY 1`, naa); err != nil {
-		return nil, err
-	}
-	if _, d.VMRefs, err = s.LUNUsers(ctx, naa); err != nil {
+	// The datastores, RDM VMs, hosts and VMs on it in one query, each list in name order.
+	err = s.each(ctx, `
+SELECT 0, c.name || '/' || d.name FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = ?1
+UNION ALL
+SELECT 1, c.name || '/' || v.name FROM vm_rdms r JOIN luns l ON l.id = r.lun_id
+JOIN vms v ON v.id = r.vm_id JOIN vcenters c ON c.id = v.vc_id WHERE l.naa = ?1
+UNION ALL
+SELECT 2, c.name || '/' || h.name FROM host_luns hl JOIN luns l ON l.id = hl.lun_id
+JOIN hosts h ON h.id = hl.host_id JOIN vcenters c ON c.id = h.vc_id WHERE l.naa = ?1
+UNION ALL
+SELECT DISTINCT 3, c.name || '/' || v.name FROM vm_paths p JOIN luns l ON l.id = p.lun_id
+JOIN vms v ON v.id = p.vm_id JOIN vcenters c ON c.id = v.vc_id WHERE l.naa = ?1
+ORDER BY 1, 2`, func(rs *sql.Rows) error {
+		var k int
+		var ref string
+		if err := rs.Scan(&k, &ref); err != nil {
+			return err
+		}
+		switch k {
+		case 0:
+			d.DatastoreRefs = append(d.DatastoreRefs, ref)
+		case 1:
+			d.RDMVMRefs = append(d.RDMVMRefs, ref)
+		case 2:
+			d.HostRefs = append(d.HostRefs, ref)
+		case 3:
+			d.VMRefs = append(d.VMRefs, ref)
+		}
+		return nil
+	}, naa)
+	if err != nil {
 		return nil, err
 	}
 	if d.PowerFlex, err = s.pflexVolume(ctx, naa); err != nil {
@@ -716,11 +764,9 @@ JOIN hosts h ON h.id = hl.host_id JOIN vcenters c ON c.id = h.vc_id WHERE l.naa 
 	if d.PVCs, err = s.pvcs(ctx, naa); err != nil {
 		return nil, err
 	}
-	var nOCP int
-	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM ocp_clusters").Scan(&nOCP); err != nil {
+	if d.OpenShift, err = s.hasOpenShift(ctx); err != nil {
 		return nil, err
 	}
-	d.OpenShift = nOCP > 0
 	d.Delete = deleteCheck(&d)
 	return &d, nil
 }
@@ -758,7 +804,8 @@ FROM ocp_pvs p JOIN luns l ON l.id = p.lun_id WHERE l.naa = ? ORDER BY p.cluster
 		return nil, err
 	}
 	var out []PVCRef
-	var ids []int64
+	var ids []string
+	at := map[int64]int{}
 	for rows.Next() {
 		var r PVCRef
 		var id int64
@@ -766,18 +813,37 @@ FROM ocp_pvs p JOIN luns l ON l.id = p.lun_id WHERE l.naa = ? ORDER BY p.cluster
 			rows.Close()
 			return nil, err
 		}
-		out, ids = append(out, r), append(ids, id)
+		at[id] = len(out)
+		out, ids = append(out, r), append(ids, fmt.Sprint(id))
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	for i, id := range ids {
-		if out[i].Pods, err = s.strings(ctx, "SELECT pod FROM ocp_pods WHERE pv = ? ORDER BY pod", id); err != nil {
-			return nil, err
+	// The pods of every PV in one query.
+	err = s.eachIn(ctx, "SELECT pv, pod FROM ocp_pods WHERE pv IN (%s) ORDER BY pv, pod", ids, func(rs *sql.Rows) error {
+		var id int64
+		var pod string
+		if err := rs.Scan(&id, &pod); err != nil {
+			return err
 		}
+		out[at[id]].Pods = append(out[at[id]].Pods, pod)
+		return nil
+	})
+	return out, err
+}
+
+// hasOpenShift tells whether OpenShift inventories were part of the build (read once: a snapshot never changes).
+func (s *Snapshot) hasOpenShift(ctx context.Context) (bool, error) {
+	if v := s.ocp.Load(); v != 0 {
+		return v == 2, nil
 	}
-	return out, nil
+	var n int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM ocp_clusters").Scan(&n); err != nil {
+		return false, err
+	}
+	s.ocp.Store(map[bool]int32{false: 1, true: 2}[n > 0])
+	return n > 0, nil
 }
 
 func deleteCheck(d *LUNDetail) DeleteCheck {
