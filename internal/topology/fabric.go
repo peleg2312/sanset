@@ -166,7 +166,7 @@ type Impact struct {
 // ImpactVM is one affected VM.
 type ImpactVM struct {
 	VC, Name, Host, Cluster string
-	Devices        int // devices that lose every lane (LoseAccess) or some lanes
+	Devices                 int // devices that lose every lane (LoseAccess) or some lanes
 }
 
 // Impact computes the impact of taking down a switch ("switch", name), a
