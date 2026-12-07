@@ -115,10 +115,12 @@ func (s *Server) CheckPlan(ctx context.Context, text string) (*PlanResp, error) 
 	if len(text) > maxPlanBytes {
 		return nil, toolErr{fmt.Sprintf("the plan is over %d KB; split it", maxPlanBytes>>10)}
 	}
-	t, err := s.Snaps.Get()
+	ref, err := s.Snaps.Acquire()
 	if err != nil {
 		return nil, err
 	}
+	defer ref.Release()
+	t := ref.Snap
 	names, err := t.PlanNames(ctx)
 	if err != nil {
 		return nil, err

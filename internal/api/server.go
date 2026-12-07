@@ -224,11 +224,13 @@ type handlerFunc func(w http.ResponseWriter, r *http.Request, t *topology.Snapsh
 // snap gets the live snapshot, runs h and writes JSON or an error.
 func (s *Server) snap(h handlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		t, err := s.Snaps.Get()
+		ref, err := s.Snaps.Acquire()
 		if err != nil {
 			writeErr(w, http.StatusServiceUnavailable, err)
 			return
 		}
+		defer ref.Release()
+		t := ref.Snap
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 		v, err := h(w, r.WithContext(ctx), t)

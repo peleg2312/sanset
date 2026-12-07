@@ -57,17 +57,19 @@ type FabricHealth struct {
 }
 
 func (s *Server) fabricHealth(w http.ResponseWriter, r *http.Request) {
-	t, err := s.Snaps.Get()
+	ref, err := s.Snaps.Acquire()
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	sha, _ := s.Snaps.Info()
-	h, err := s.fabCache.get(sha, func() (*FabricHealth, error) {
+	defer ref.Release()
+	t := ref.Snap
+	sha := ref.SHA
+	h, err := s.fabCache.get(sha, held(s.Snaps, t, func() (*FabricHealth, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		return s.loadFabric(ctx, t)
-	})
+	}))
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return

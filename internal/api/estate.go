@@ -130,11 +130,13 @@ func (s *Server) hops(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("metrics store not configured"))
 		return
 	}
-	t, err := s.Snaps.Get()
+	ref, err := s.Snaps.Acquire()
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
+	defer ref.Release()
+	t := ref.Snap
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	vc, name := r.PathValue("vc"), r.PathValue("name")
@@ -449,16 +451,18 @@ func (s *Server) estate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("metrics store not configured"))
 		return
 	}
-	t, err := s.Snaps.Get()
+	ref, err := s.Snaps.Acquire()
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	e, err := s.estateCache.get("estate", func() (*Estate, error) {
+	defer ref.Release()
+	t := ref.Snap
+	e, err := s.estateCache.get("estate", held(s.Snaps, t, func() (*Estate, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		return s.loadEstate(ctx, t)
-	})
+	}))
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return

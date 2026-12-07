@@ -167,7 +167,7 @@ func TestFollowVerifiesChecksum(t *testing.T) {
 	}))
 	defer coll.Close()
 
-	s := &Snapshots{Dir: t.TempDir(), Grace: time.Millisecond}
+	s := &Snapshots{Dir: t.TempDir(), MaxHold: time.Millisecond}
 	bad = true
 	if err := s.fetch(context.Background(), coll.URL, coll.Client()); err == nil || !strings.Contains(err.Error(), "checksum") {
 		t.Fatalf("corrupt download accepted: %v", err)
@@ -201,7 +201,7 @@ func TestSnapshotResume(t *testing.T) {
 	os.WriteFile(newest, data, 0o600)
 	old := time.Now().Add(-time.Hour)
 	os.Chtimes(filepath.Join(dir, "topology-aaaa.db"), old, old)
-	s := &Snapshots{Dir: dir, Grace: time.Millisecond}
+	s := &Snapshots{Dir: dir, MaxHold: time.Millisecond}
 	s.resume()
 	if _, err := s.Get(); err != nil {
 		t.Fatal("no snapshot after resume")

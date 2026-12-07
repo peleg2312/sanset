@@ -81,11 +81,13 @@ type flowSet struct {
 }
 
 func (s *Server) flows(w http.ResponseWriter, r *http.Request) {
-	t, err := s.Snaps.Get()
+	ref, err := s.Snaps.Acquire()
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
+	defer ref.Release()
+	t := ref.Snap
 	q := r.URL.Query()
 	resp := &flowsResp{Window: flowWindow}
 	sws, err := t.Switches(r.Context())
@@ -105,12 +107,12 @@ func (s *Server) flows(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, resp)
 		return
 	}
-	sha, _ := s.Snaps.Info()
-	set, err := s.flowCache.get(sha, func() (*flowSet, error) {
+	sha := ref.SHA
+	set, err := s.flowCache.get(sha, held(s.Snaps, t, func() (*flowSet, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		return s.loadFlows(ctx, t)
-	})
+	}))
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -398,11 +400,13 @@ type ITLRow struct {
 
 // flowLUNs reads one flow's per-LUN rows live from the switch.
 func (s *Server) flowLUNs(w http.ResponseWriter, r *http.Request) {
-	t, err := s.Snaps.Get()
+	ref, err := s.Snaps.Acquire()
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
+	defer ref.Release()
+	t := ref.Snap
 	q := r.URL.Query()
 	var rows []ITLRow
 	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
@@ -437,11 +441,13 @@ type DeviceLatency struct {
 
 // deviceLatency answers the device page's "read this device's latency now".
 func (s *Server) deviceLatency(w http.ResponseWriter, r *http.Request) {
-	t, err := s.Snaps.Get()
+	ref, err := s.Snaps.Acquire()
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
+	defer ref.Release()
+	t := ref.Snap
 	d, err := t.LUN(r.Context(), r.PathValue("naa"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
