@@ -14,7 +14,7 @@ import (
 func TestCollectorCycle(t *testing.T) {
 	t.Setenv("SANSET_TEST_ARIA_PW", "pw")
 	var mu sync.Mutex
-	var begins []int64
+	var begins, ends []int64
 	inner := fakeAria(t)
 	defer inner.Close()
 	// Wrap the fake to record each stats query window.
@@ -26,6 +26,7 @@ func TestCollectorCycle(t *testing.T) {
 			json.Unmarshal(*b, &q)
 			mu.Lock()
 			begins = append(begins, q.Begin)
+			ends = append(ends, q.End)
 			mu.Unlock()
 			r.Body = http.NoBody
 			r.Header.Set("Content-Length", "0")
@@ -99,12 +100,16 @@ func TestCollectorCycle(t *testing.T) {
 	// The gap checker asks for a refill from 3 hours ago: the next window starts there.
 	from := now.Add(-3 * time.Hour)
 	col.RefillFrom(from)
-	begins = nil
+	begins, ends = nil, nil
 	if _, err := col.Cycle(context.Background(), now.Add(25*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if len(begins) == 0 || begins[0] != from.Add(-5*time.Minute).UnixMilli() {
 		t.Errorf("gap refill begin %v, want %v", begins, from.Add(-5*time.Minute).UnixMilli())
+	}
+	// One catch-up step per cycle: the window is capped at RefillStep.
+	if len(ends) == 0 || ends[0] != from.Add(25*time.Minute).UnixMilli() {
+		t.Errorf("gap refill end %v, want begin + 30m", ends)
 	}
 }
 

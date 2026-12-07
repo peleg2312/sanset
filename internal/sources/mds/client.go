@@ -2,15 +2,26 @@
 // sends "cli_show" requests whose commands pass config.SafeShow, so it cannot
 // change a switch even if the account could (use a network-operator account).
 // Every cycle is one HTTP call per switch: several show commands are joined
-// with " ;" in a single ins_api request.
+// with " ;" in a single ins_api request (NX-API takes at most 10).
+//
+// NX-API returns JSON up to 1 MB and switches to XML above that (MDS
+// programmability guide), so an answer is read as either. The nxapi_auth
+// cookie the switch sets is reused, so the switch does not run a full AAA
+// login (often TACACS or LDAP) for every call; it expires after 600 s.
 package mds
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
@@ -22,6 +33,37 @@ type Client struct {
 	src  config.Source
 	http *httpx.Client
 	pw   string
+	jar  *sessionJar
+}
+
+// sessionJar keeps the switch's nxapi_auth cookie.
+type sessionJar struct {
+	mu sync.Mutex
+	c  []*http.Cookie
+}
+
+func (j *sessionJar) SetCookies(_ *url.URL, cs []*http.Cookie) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, c := range cs {
+		if c.Name == "nxapi_auth" {
+			j.c = []*http.Cookie{c}
+		}
+	}
+}
+
+func (j *sessionJar) Cookies(*url.URL) []*http.Cookie {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.c
+}
+
+func (j *sessionJar) has() bool { return len(j.Cookies(nil)) > 0 }
+
+func (j *sessionJar) reset() {
+	j.mu.Lock()
+	j.c = nil
+	j.mu.Unlock()
 }
 
 // New builds a client. transport is nil outside tests.
@@ -30,7 +72,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Client{src: src, pw: pw}
+	c := &Client{src: src, pw: pw, jar: &sessionJar{}}
 	c.http, err = httpx.New(httpx.Options{
 		BaseURL:            src.URL,
 		CAFile:             src.CAFile,
@@ -38,8 +80,13 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
 		Retries:            src.Budget.Retries,
 		PostAllowlist:      []string{"/ins"}, // NX-API takes show commands as POST; Show checks each one
-		Auth:               func(r *http.Request) { r.SetBasicAuth(src.Username, c.pw) },
-		Transport:          transport,
+		Auth: func(r *http.Request) {
+			if !c.jar.has() { // with a session cookie the switch skips AAA
+				r.SetBasicAuth(src.Username, c.pw)
+			}
+		},
+		Jar:       c.jar,
+		Transport: transport,
 	})
 	return c, err
 }
@@ -57,14 +104,6 @@ type insAPI struct {
 	OutputFormat string `json:"output_format"`
 }
 
-type insOutput struct {
-	Body     json.RawMessage `json:"body"`
-	Code     string          `json:"code"`
-	Input    string          `json:"input"`
-	Msg      string          `json:"msg"`
-	Clierror string          `json:"clierror"`
-}
-
 // Output is the answer to one command of a Show call.
 type Output struct {
 	Cmd  string
@@ -80,47 +119,121 @@ func (c *Client) Show(ctx context.Context, cmds ...string) ([]Output, error) {
 			return nil, fmt.Errorf("mds: %q: %w", cmd, httpx.ErrNotReadOnly)
 		}
 	}
-	req := insRequest{insAPI{Version: "1.0", Type: "cli_show", Chunk: "0", SID: "1", Input: strings.Join(cmds, " ;"), OutputFormat: "json"}}
-	var resp struct {
-		API struct {
-			Outputs struct {
-				Output json.RawMessage `json:"output"`
-			} `json:"outputs"`
-		} `json:"ins_api"`
+	if len(cmds) > maxCommands {
+		return nil, fmt.Errorf("mds: %d commands in one call, NX-API takes %d", len(cmds), maxCommands)
 	}
-	if err := c.http.PostJSON(ctx, "/ins", req, &resp); err != nil {
+	req := insRequest{insAPI{Version: "1.0", Type: "cli_show", Chunk: "0", SID: "1", Input: strings.Join(cmds, " ;"), OutputFormat: "json"}}
+	var raw []byte
+	err := c.http.PostJSON(ctx, "/ins", req, &raw)
+	var se *httpx.StatusError
+	if errors.As(err, &se) && se.Code == http.StatusUnauthorized && c.jar.has() {
+		c.jar.reset() // the session cookie expired: log in again
+		err = c.http.PostJSON(ctx, "/ins", req, &raw)
+	}
+	if err != nil {
 		return nil, err
 	}
-	// One command answers an object, several an array.
-	var outs []insOutput
-	raw := resp.API.Outputs.Output
-	if len(raw) > 0 && raw[0] == '{' {
-		var o insOutput
-		if err := json.Unmarshal(raw, &o); err != nil {
-			return nil, fmt.Errorf("mds: output: %w", err)
-		}
-		outs = []insOutput{o}
-	} else if err := json.Unmarshal(raw, &outs); err != nil {
-		return nil, fmt.Errorf("mds: outputs: %w", err)
+	tree, err := decodeAnswer(raw)
+	if err != nil {
+		return nil, fmt.Errorf("mds: answer: %w", err)
+	}
+	api, _ := tree["ins_api"].(map[string]any)
+	if api == nil {
+		api = tree // XML: the root element is ins_api itself
+	}
+	outsNode, _ := api["outputs"].(map[string]any)
+	var outs []any
+	switch o := outsNode["output"].(type) {
+	case []any:
+		outs = o
+	case map[string]any:
+		outs = []any{o} // one command answers an object, several an array
 	}
 	if len(outs) != len(cmds) {
 		return nil, fmt.Errorf("mds: asked %d commands, got %d outputs", len(cmds), len(outs))
 	}
 	res := make([]Output, len(cmds))
-	for i, o := range outs {
+	for i, x := range outs {
+		o, _ := x.(map[string]any)
 		res[i].Cmd = cmds[i]
-		if o.Code != "200" {
-			res[i].Err = fmt.Errorf("mds: %q: %s %s %s", cmds[i], o.Code, o.Msg, o.Clierror)
+		if code := str(o["code"]); code != "200" {
+			res[i].Err = fmt.Errorf("mds: %q: %s %s %s", cmds[i], code, str(o["msg"]), str(o["clierror"]))
 			continue
 		}
 		// An empty result is "" rather than {}.
-		if len(o.Body) > 0 && o.Body[0] == '{' {
-			if err := json.Unmarshal(o.Body, &res[i].Body); err != nil {
-				res[i].Err = fmt.Errorf("mds: %q body: %w", cmds[i], err)
-			}
+		if b, ok := o["body"].(map[string]any); ok {
+			res[i].Body = b
 		}
 	}
 	return res, nil
+}
+
+// maxCommands is NX-API's limit of show commands per request.
+const maxCommands = 10
+
+// decodeAnswer reads an NX-API answer as JSON, or as XML when the switch
+// switched format because the output passed 1 MB.
+func decodeAnswer(raw []byte) (map[string]any, error) {
+	t := bytes.TrimSpace(raw)
+	if len(t) > 0 && t[0] == '<' {
+		return xmlTree(bytes.NewReader(t))
+	}
+	var m map[string]any
+	err := json.Unmarshal(t, &m)
+	return m, err
+}
+
+// xmlTree turns XML into the shape NX-API's JSON has: an element with
+// children is an object, a leaf is its text, and a repeated element is an
+// array. Namespaces are dropped (NX-OS prefixes body elements with nf:).
+func xmlTree(r io.Reader) (map[string]any, error) {
+	dec := xml.NewDecoder(r)
+	type frame struct {
+		name string
+		kids map[string]any
+		text strings.Builder
+	}
+	root := &frame{kids: map[string]any{}}
+	stack := []*frame{root}
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			stack = append(stack, &frame{name: t.Name.Local, kids: map[string]any{}})
+		case xml.CharData:
+			stack[len(stack)-1].text.Write(t)
+		case xml.EndElement:
+			f := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			var v any = f.kids
+			if len(f.kids) == 0 {
+				v = strings.TrimSpace(f.text.String())
+			}
+			parent := stack[len(stack)-1].kids
+			switch prev := parent[f.name].(type) {
+			case nil:
+				parent[f.name] = v
+			case []any:
+				parent[f.name] = append(prev, v)
+			default:
+				parent[f.name] = []any{prev, v}
+			}
+		}
+	}
+	if len(root.kids) == 1 {
+		for _, v := range root.kids {
+			if m, ok := v.(map[string]any); ok {
+				return m, nil
+			}
+		}
+	}
+	return root.kids, nil
 }
 
 // Stats exposes the client's call and byte counters.

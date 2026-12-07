@@ -11,6 +11,7 @@ export const kindTag: Record<string, [string, string]> = {
   rdm: ["RDM", "info"],
   unused: ["Unused", "warn"],
   conflict: ["Datastore and RDM", "crit"],
+  openshift: ["OpenShift only", "info"],
 };
 
 const col = createColumnHelper<LUNRow>();
@@ -29,7 +30,7 @@ const columns = [
   col.accessor("VMs", { id: "vms", header: "VMs using it", meta: { num: true }, cell: (c) => num(c.getValue()) }),
 ] as never[];
 
-const kinds: [string, string][] = [["", "All"], ["datastore", "Datastores"], ["rdm", "RDMs"], ["unused", "Unused"], ["conflict", "Conflicts"], ["stale_rdm", "Stale RDMs"]];
+const kinds: [string, string][] = [["", "All"], ["datastore", "Datastores"], ["rdm", "RDMs"], ["unused", "Unused"], ["conflict", "Conflicts"], ["openshift", "OpenShift only"], ["stale_rdm", "Stale RDMs"]];
 
 export function LunList() {
   const [sp, setSp] = useSearchParams();

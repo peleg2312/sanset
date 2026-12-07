@@ -355,10 +355,18 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 }
 
 // topologyJob rebuilds topology.db when any kuparashit export or saved
-// switch inventory changed.
+// switch inventory changed. After the first build it waits at least
+// TopologyGap between builds: switch, UCS and array inventories arrive
+// staggered over several minutes, and one build that takes them all in
+// costs the API replicas one download instead of a dozen.
 func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 	var lastKey string
+	var lastBuild time.Time
+	gap := c.cfg.Collector.TopologyGap.Duration
 	return func(ctx context.Context, now time.Time) error {
+		if lastKey != "" && now.Sub(lastBuild) < gap {
+			return nil
+		}
 		ex, err := kuparashit.LoadDir(dir)
 		if err != nil {
 			return err
@@ -378,7 +386,7 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		if err != nil {
 			return fmt.Errorf("topology build: %w", err)
 		}
-		lastKey = key
+		lastKey, lastBuild = key, now
 		c.mu.Lock()
 		c.topoSum = st.SHA256
 		c.mu.Unlock()

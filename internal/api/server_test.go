@@ -186,3 +186,24 @@ func TestFollowVerifiesChecksum(t *testing.T) {
 		t.Errorf("leftover files: %v", files)
 	}
 }
+
+// A restarted replica serves the newest snapshot it left behind and deletes the rest.
+func TestSnapshotResume(t *testing.T) {
+	dir := t.TempDir()
+	data, _ := os.ReadFile(fixtureDB(t))
+	newest := filepath.Join(dir, "topology-bbbb.db")
+	os.WriteFile(filepath.Join(dir, "topology-aaaa.db"), data, 0o600)
+	os.WriteFile(filepath.Join(dir, "topology-x.part"), []byte("half"), 0o600)
+	os.WriteFile(newest, data, 0o600)
+	old := time.Now().Add(-time.Hour)
+	os.Chtimes(filepath.Join(dir, "topology-aaaa.db"), old, old)
+	s := &Snapshots{Dir: dir, Grace: time.Millisecond}
+	s.resume()
+	if _, err := s.Get(); err != nil {
+		t.Fatal("no snapshot after resume")
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "*"))
+	if len(files) != 1 || files[0] != newest {
+		t.Errorf("files after resume: %v", files)
+	}
+}

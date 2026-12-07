@@ -49,16 +49,20 @@ func TestKuparashitJobAndTopologyEndpoint(t *testing.T) {
 	}
 
 	invDir := t.TempDir()
+	cfg.Collector.TopologyGap.Duration = 5 * time.Minute
 	job := c.topologyJob(dir, invDir)
 	ctx := context.Background()
-	if err := job(ctx, time.Now()); err != nil {
+	now := time.Now()
+	tick := func() time.Time { now = now.Add(6 * time.Minute); return now }
+	if err := job(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	first := len(sink.s)
 	if first == 0 {
 		t.Fatal("no topology state samples written")
 	}
-	if err := job(ctx, time.Now()); err != nil || len(sink.s) != first {
+	built := now
+	if err := job(ctx, tick()); err != nil || len(sink.s) != first {
 		t.Fatalf("unchanged exports rebuilt the topology (%d -> %d samples)", first, len(sink.s))
 	}
 	// A new switch inventory triggers a rebuild.
@@ -66,7 +70,11 @@ func TestKuparashitJobAndTopologyEndpoint(t *testing.T) {
 	if err := inv.Save(invDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := job(ctx, time.Now()); err != nil || len(sink.s) == first {
+	// Inside the gap it waits; after the gap it builds.
+	if err := job(ctx, built.Add(time.Minute)); err != nil || len(sink.s) != first {
+		t.Fatalf("rebuilt inside the gap: %v", err)
+	}
+	if err := job(ctx, tick()); err != nil || len(sink.s) == first {
 		t.Fatalf("switch inventory did not rebuild the topology: %v", err)
 	}
 
@@ -85,7 +93,7 @@ func TestKuparashitJobAndTopologyEndpoint(t *testing.T) {
 
 	// A changed export triggers a rebuild.
 	os.WriteFile(filepath.Join(dir, "vc-a.json"), append(src, '\n'), 0o644)
-	if err := job(ctx, time.Now()); err != nil || len(sink.s) == first {
+	if err := job(ctx, tick()); err != nil || len(sink.s) == first {
 		t.Fatalf("changed export not rebuilt: %v", err)
 	}
 }

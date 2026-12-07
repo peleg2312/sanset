@@ -40,6 +40,8 @@ type Options struct {
 	Auth func(*http.Request)
 	// Transport overrides the default transport (tests).
 	Transport http.RoundTripper
+	// Jar keeps session cookies between calls (NX-API nxapi_auth).
+	Jar http.CookieJar
 }
 
 // Client is safe for concurrent use.
@@ -92,7 +94,7 @@ func New(opt Options) (*Client, error) {
 	for _, p := range opt.PostAllowlist {
 		posts[p] = true
 	}
-	return &Client{opt: opt, hc: &http.Client{Transport: rt}, posts: posts}, nil
+	return &Client{opt: opt, hc: &http.Client{Transport: rt, Jar: opt.Jar}, posts: posts}, nil
 }
 
 // Stats returns call and byte counts so far.
@@ -213,6 +215,10 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	}
 	if v == nil {
 		_, err = io.Copy(io.Discard, r)
+		return false, err
+	}
+	if raw, ok := v.(*[]byte); ok { // the caller decodes (answers that may be JSON or XML)
+		*raw, err = io.ReadAll(r)
 		return false, err
 	}
 	var dec interface{ Decode(any) error } = json.NewDecoder(r)

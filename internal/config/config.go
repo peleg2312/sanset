@@ -72,6 +72,7 @@ type Collector struct {
 	Election      *bool    `yaml:"election"`       // default true inside Kubernetes
 	RefillMax     Duration `yaml:"refill_max"`     // default 24h
 	Reemit        Duration `yaml:"reemit"`         // default 5m
+	TopologyGap   Duration `yaml:"topology_gap"`   // least time between two rebuilds once the first is built; default 5m
 }
 
 // Source is one system SANset reads from.
@@ -241,6 +242,9 @@ func (c *Config) applyDefaults() {
 	}
 	if cc.Reemit.Duration == 0 {
 		cc.Reemit.Duration = 5 * time.Minute
+	}
+	if cc.TopologyGap.Duration == 0 {
+		cc.TopologyGap.Duration = 5 * time.Minute
 	}
 	for i := range c.Sources {
 		s := &c.Sources[i]

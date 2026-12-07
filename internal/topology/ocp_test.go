@@ -37,7 +37,7 @@ func TestOpenShiftJoinAndDeleteCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.PVs != 4 || st.PVsMatched != 2 {
+	if st.PVs != 4 || st.PVsMatched != 3 {
 		t.Errorf("stats %+v", st)
 	}
 	s, err := Open(path)
@@ -63,6 +63,10 @@ func TestOpenShiftJoinAndDeleteCheck(t *testing.T) {
 	}
 	if d, _ = s.LUN(ctx, pfDev); len(d.PVCs) != 1 || d.Delete.Verdict != "in_use" {
 		t.Errorf("PowerFlex device under a PVC: %+v %s", d.PVCs, d.Delete.Verdict)
+	}
+	// A device only OpenShift uses still gets a device page, linked to its PV.
+	if d, err := s.LUN(ctx, "naa.60000970000120000001533030309999"); err != nil || d.Kind != KindOpenShift || len(d.PVCs) != 1 || d.PVCs[0].PV != "pv-c" {
+		t.Errorf("OpenShift-only device: %+v %v", d, err)
 	}
 	hits, _ := s.Search(ctx, "db-data", 5)
 	if len(hits) != 1 || hits[0].Kind != "pvc" || hits[0].Ref != orphan {

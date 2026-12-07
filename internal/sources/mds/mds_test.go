@@ -2,6 +2,7 @@ package mds
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -269,5 +270,81 @@ func TestNXOSVersionKeys(t *testing.T) {
 		if got := nxosVersion(v); got != want {
 			t.Errorf("%s: %q, want %q", body, got, want)
 		}
+	}
+}
+
+// Above 1 MB of output NX-API answers in XML; the parsers must see the same tree.
+func TestShowXMLAnswer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/xml")
+		w.Write([]byte(`<?xml version="1.0"?>
+<ins_api><type>cli_show</type><version>1.0</version><sid>eoc</sid><outputs>
+ <output><body><TABLE_flogi_entry>
+   <ROW_flogi_entry><interface>fc1/1</interface><vsan>10</vsan><fcid>0x010000</fcid><port_name>20:00:00:25:b5:aa:00:01</port_name><node_name>20:00:00:25:b5:00:00:01</node_name></ROW_flogi_entry>
+   <ROW_flogi_entry><interface>fc1/2</interface><vsan>10</vsan><fcid>0x010100</fcid><port_name>20:00:00:25:b5:aa:00:02</port_name><node_name>20:00:00:25:b5:00:00:02</node_name></ROW_flogi_entry>
+ </TABLE_flogi_entry></body><input>show flogi database</input><msg>Success</msg><code>200</code></output>
+ <output><body/><input>show zoneset active</input><msg>Input CLI command error</msg><code>400</code></output>
+</outputs></ins_api>`))
+	}))
+	defer srv.Close()
+	c, _ := New(testSource(t, srv.URL), nil)
+	outs, err := c.Show(context.Background(), "show flogi database", "show zoneset active")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := ParseFLOGI(outs[0].Body); len(l) != 2 || l[1].Port != "fc1/2" || l[1].VSAN != 10 {
+		t.Errorf("flogi from XML: %+v", l)
+	}
+	if outs[1].Err == nil {
+		t.Error("400 output not reported")
+	}
+}
+
+// The nxapi_auth cookie replaces basic auth until it expires (401), then one re-login.
+func TestSessionCookie(t *testing.T) {
+	var basic, cookie, expired atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, _, ok := r.BasicAuth(); ok {
+			basic.Add(1)
+			http.SetCookie(w, &http.Cookie{Name: "nxapi_auth", Value: fmt.Sprintf("s%d", basic.Load())})
+		} else if c, err := r.Cookie("nxapi_auth"); err == nil {
+			if expired.Load() == 1 && c.Value == "s1" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			cookie.Add(1)
+		} else {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Write([]byte(`{"ins_api":{"outputs":{"output":{"code":"200","msg":"Success","body":{"nxos_ver_str":"9.4(1)"}}}}}`))
+	}))
+	defer srv.Close()
+	c, _ := New(testSource(t, srv.URL), nil)
+	for i := 0; i < 3; i++ {
+		if _, err := c.Show(context.Background(), "show version"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if basic.Load() != 1 || cookie.Load() != 2 {
+		t.Errorf("basic %d cookie %d, want 1 login then cookie", basic.Load(), cookie.Load())
+	}
+	expired.Store(1)
+	if _, err := c.Show(context.Background(), "show version"); err != nil {
+		t.Fatalf("after expiry: %v", err)
+	}
+	if basic.Load() != 2 {
+		t.Errorf("no re-login after expiry: %d", basic.Load())
+	}
+}
+
+func TestTooManyCommands(t *testing.T) {
+	c := &Client{jar: &sessionJar{}}
+	cmds := make([]string, 11)
+	for i := range cmds {
+		cmds[i] = "show version"
+	}
+	if _, err := c.Show(context.Background(), cmds...); err == nil {
+		t.Error("11 commands accepted")
 	}
 }

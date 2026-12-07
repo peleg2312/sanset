@@ -17,6 +17,12 @@ import (
 type Collector struct {
 	c         *Client
 	MaxRefill time.Duration // how far back a refill may reach, default 24h
+	// RefillStep caps the window one cycle asks for, default 30m. A refill of
+	// a day for 18k VMs in one cycle is ~40M samples (over 10 GB) and ran the
+	// collector out of memory in the full-scale simulation; a 1-hour step
+	// peaked at 700 MB per Aria, 30 minutes at about 350 MB. A day is caught
+	// up in about four hours of normal cycles.
+	RefillStep time.Duration
 
 	res     []Resource
 	names   map[string]string
@@ -26,7 +32,9 @@ type Collector struct {
 }
 
 // NewCollector wraps a client.
-func NewCollector(c *Client) *Collector { return &Collector{c: c, MaxRefill: 24 * time.Hour} }
+func NewCollector(c *Client) *Collector {
+	return &Collector{c: c, MaxRefill: 24 * time.Hour, RefillStep: 30 * time.Minute}
+}
 
 // RefillFrom asks the next cycle to pull again from t (the gap checker
 // found missing buckets). Safe to call from any goroutine.
@@ -90,14 +98,19 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		begin = floor
 	}
 
+	end := now
+	if col.RefillStep > 0 && end.Sub(begin) > col.RefillStep {
+		end = begin.Add(col.RefillStep) // catching up: one step per cycle
+	}
+
 	ids := make([]string, len(col.res))
 	for i, x := range col.res {
 		ids[i] = x.ID
 	}
-	samples, missing, done, total, err := col.fetch(ctx, ids, begin, now)
+	samples, missing, done, total, err := col.fetch(ctx, ids, begin, end)
 	// No-gap rule 4: re-fetch resources that came back empty, once.
 	if err == nil && len(missing) > 0 {
-		more, still, _, _, err2 := col.fetch(ctx, missing, begin, now)
+		more, still, _, _, err2 := col.fetch(ctx, missing, begin, end)
 		samples = append(samples, more...)
 		missing, err = still, err2
 	}
@@ -112,6 +125,11 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		if s.Time.After(col.lastEnd) && err == nil {
 			col.lastEnd = s.Time
 		}
+	}
+	// A catch-up step moves on even if Aria had nothing in it (it may not
+	// keep 5-minute data that far back), or the refill would never finish.
+	if err == nil && end.Before(now) && end.After(col.lastEnd) {
+		col.lastEnd = end
 	}
 	// Only advance the window when every batch succeeded; otherwise the next
 	// cycle asks again from the same point and refills.
