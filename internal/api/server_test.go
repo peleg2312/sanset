@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -121,9 +122,12 @@ func TestEndpoints(t *testing.T) {
 }
 
 func TestLatency(t *testing.T) {
-	var queries []string
+	var mu sync.Mutex // the five series are queried side by side
+	queries := map[string]bool{}
 	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		queries = append(queries, r.URL.Query().Get("query"))
+		mu.Lock()
+		queries[r.URL.Query().Get("query")] = true
+		mu.Unlock()
 		w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"vm":"db\"01"},"values":[[1765087500,"2.5"],[1765087800,"3"]]}]}}`))
 	}))
 	defer vm.Close()
@@ -139,8 +143,8 @@ func TestLatency(t *testing.T) {
 	if len(s) != 1 || len(s[0].Points) != 2 || s[0].Points[1][1] != 3 {
 		t.Errorf("series %+v", out)
 	}
-	if queries[0] != `sanset_vm_write_latency_ms{vm="db\"01"}` {
-		t.Errorf("query not escaped: %s", queries[0])
+	if !queries[`sanset_vm_write_latency_ms{vm="db\"01"}`] {
+		t.Errorf("query not escaped: %v", queries)
 	}
 }
 

@@ -25,7 +25,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 6
+const SchemaVersion = 7
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -377,6 +377,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	buildPowerMax(w, &st, in.PowerMax, lunID)
 	pfRows := buildPowerFlex(w, &st, in.PowerFlex, lunID)
 	buildOpenShift(w, &st, in.OpenShift, lunID, pfRows)
+	addCounts(w)
 
 	st.Issues = w.issues
 
@@ -590,6 +591,34 @@ FROM vms v JOIN vcenters c ON c.id = v.vc_id WHERE v.fabrics = 1`)
 			w.err = err
 		}
 		w.issues += n
+	}
+}
+
+// addCounts stores the per-row counts the list pages show, sort and filter
+// on, so they read a column on an index instead of running a correlated
+// subquery over every row (sorting 26k LUNs by VM count took ~0.5 s). Run
+// last, after every table they count is complete. The indexes end in the
+// name (or naa) so pages keep a stable order.
+func addCounts(w *writer) {
+	for _, q := range []string{
+		"ALTER TABLE luns ADD COLUMN vm_count INTEGER NOT NULL DEFAULT 0",   // VMs whose path reaches the LUN
+		"ALTER TABLE vms ADD COLUMN rdm_count INTEGER NOT NULL DEFAULT 0",   // RDMs
+		"ALTER TABLE vms ADD COLUMN path_count INTEGER NOT NULL DEFAULT 0",  // vm_paths rows
+		"ALTER TABLE vms ADD COLUMN problem INTEGER NOT NULL DEFAULT 0",     // no host, one fabric, or a blind path
+		"ALTER TABLE hosts ADD COLUMN lun_count INTEGER NOT NULL DEFAULT 0", // devices the host sees
+		"UPDATE luns SET vm_count = (SELECT count(DISTINCT p.vm_id) FROM vm_paths p WHERE p.lun_id = luns.id)",
+		"UPDATE vms SET rdm_count = (SELECT count(*) FROM vm_rdms r WHERE r.vm_id = vms.id)",
+		"UPDATE vms SET path_count = (SELECT count(*) FROM vm_paths p WHERE p.vm_id = vms.id)",
+		`UPDATE vms SET problem = (host_id IS NULL OR COALESCE(fabrics, 0) = 1
+  OR EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = vms.id AND p.host_sees_lun = 0))`,
+		"UPDATE hosts SET lun_count = (SELECT count(*) FROM host_luns hl WHERE hl.host_id = hosts.id)",
+		"CREATE INDEX luns_vm_count ON luns(vm_count, naa)",
+		"CREATE INDEX luns_host_count ON luns(host_count, naa)",
+		"CREATE INDEX vms_rdm_count ON vms(rdm_count, name)",
+		"CREATE INDEX vms_problem ON vms(problem, name)",
+		"CREATE INDEX hosts_lun_count ON hosts(lun_count, name)",
+	} {
+		w.exec(q)
 	}
 }
 

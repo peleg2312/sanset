@@ -143,7 +143,8 @@ func (s *Server) flows(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if row.ECTMs != nil && row.DALMs != nil && len(resp.Scatter) < 5000 {
-			resp.Scatter = append(resp.Scatter, [2]float64{*row.DALMs, *row.ECTMs})
+			// 2 decimals (10 µs) is finer than the chart draws, and keeps 5,000 pairs short
+			resp.Scatter = append(resp.Scatter, [2]float64{round2(*row.DALMs), round2(*row.ECTMs)})
 		}
 		if show != "all" && !off {
 			continue
@@ -187,17 +188,25 @@ func ectExpr(window, sel, offset string) string {
 func (s *Server) loadFlows(ctx context.Context, t *topology.Snapshot) (*flowSet, error) {
 	set := &flowSet{}
 	names := []string{"read_time_us_total", "write_time_us_total", "read_ios_total", "write_ios_total", "read_dal_us_total", "write_dal_us_total"}
-	now := map[string]map[string]float64{}
-	for _, m := range names {
-		v, err := s.instant(ctx, flowRate(m, flowWindow), flowKey)
-		if err != nil {
-			return nil, err
-		}
-		now[m] = v
+	vals := make([]map[string]float64, len(names))
+	errs := make([]error, len(names))
+	loads := make([]func(), 0, len(names)+1)
+	for i, m := range names {
+		loads = append(loads, func() { vals[i], errs[i] = s.instant(ctx, flowRate(m, flowWindow), flowKey) })
 	}
-	normal, err := s.instant(ctx, ectExpr(flowBaseline, "", flowBaselineOffset), flowKey)
-	if err != nil {
-		set.errs = append(set.errs, "baseline: "+err.Error())
+	var normal map[string]float64
+	var normErr error
+	loads = append(loads, func() { normal, normErr = s.instant(ctx, ectExpr(flowBaseline, "", flowBaselineOffset), flowKey) })
+	parallel(loads...)
+	now := map[string]map[string]float64{}
+	for i, m := range names {
+		if errs[i] != nil {
+			return nil, errs[i]
+		}
+		now[m] = vals[i]
+	}
+	if normErr != nil {
+		set.errs = append(set.errs, "baseline: "+normErr.Error())
 	}
 	ends := map[string]map[string]topology.Endpoint{}
 	endpoint := func(fabric string, vsan int, fcid string) FlowEnd {
@@ -260,6 +269,8 @@ func (s *Server) loadFlows(ctx context.Context, t *topology.Snapshot) (*flowSet,
 	})
 	return set, nil
 }
+
+func round2(v float64) float64 { return math.Round(v*100) / 100 }
 
 func val(p *float64) float64 {
 	if p == nil {

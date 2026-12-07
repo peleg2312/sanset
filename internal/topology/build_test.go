@@ -126,6 +126,10 @@ func TestSearchAndIssues(t *testing.T) {
 			t.Errorf("%q: %d %s hits in %v", tc.q, n, tc.wantKind, hits)
 		}
 	}
+	// A host's name is also in its VMs' search text: the host itself comes first.
+	if hits, err := s.Search(ctx, "esx-a1", 10); err != nil || len(hits) < 2 || hits[0].Kind != "host" || hits[0].Name != "esx-a1" {
+		t.Errorf("esx-a1: %v %v", hits, err)
+	}
 	issues, err := s.IssueCounts(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -166,11 +170,14 @@ func TestBuildAtScale(t *testing.T) {
 	defer s.Close()
 	ctx := context.Background()
 	t0 := time.Now()
-	if _, err := s.Search(ctx, "vm-1234", 20); err != nil {
-		t.Fatal(err)
-	}
-	if d := time.Since(t0); d > 100*time.Millisecond {
-		t.Errorf("search took %v, target < 100ms", d)
+	for _, q := range []string{"vm-1234", "naa.6000"} { // a name, and a prefix of every device
+		t0 := time.Now()
+		if _, err := s.Search(ctx, q, 20); err != nil {
+			t.Fatal(err)
+		}
+		if d := time.Since(t0); d > 100*time.Millisecond {
+			t.Errorf("search %q took %v, target < 100ms", q, d)
+		}
 	}
 	for _, tc := range []struct {
 		name string
@@ -363,4 +370,23 @@ func synthEstate(vcs, hosts, vms, luns int) []*kuparashit.Export {
 		out = append(out, e)
 	}
 	return out
+}
+
+// The stored counts must match what the list pages used to compute per row.
+func TestStoredCounts(t *testing.T) {
+	s, _ := buildFixture(t)
+	for _, q := range []string{
+		"SELECT count(*) FROM luns l WHERE l.vm_count != (SELECT count(DISTINCT p.vm_id) FROM vm_paths p WHERE p.lun_id = l.id)",
+		"SELECT count(*) FROM vms v WHERE v.rdm_count != (SELECT count(*) FROM vm_rdms r WHERE r.vm_id = v.id)",
+		"SELECT count(*) FROM vms v WHERE v.path_count != (SELECT count(*) FROM vm_paths p WHERE p.vm_id = v.id)",
+		`SELECT count(*) FROM vms v WHERE v.problem != (v.host_id IS NULL OR COALESCE(v.fabrics, 0) = 1
+  OR EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0))`,
+		"SELECT count(*) FROM hosts h WHERE h.lun_count != (SELECT count(*) FROM host_luns hl WHERE hl.host_id = h.id)",
+		"SELECT 1 - (count(*) > 0) FROM luns WHERE vm_count > 0", // the fixture has used LUNs: the check above is not vacuous
+	} {
+		var n int
+		if err := s.db.QueryRow(q).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%d rows, %v: %s", n, err, q)
+		}
+	}
 }
