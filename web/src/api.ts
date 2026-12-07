@@ -39,6 +39,14 @@ export type Summary = {
   Snapshot: { SHA256: string; Loaded: string };
 };
 export type Page<T> = { Rows: T[]; Total: number };
+/** SAN health checks (internal/topology/checks.go, internal/api/checks.go). */
+export type CheckRow = {
+  ID: string; Area: string; Title: string; Severity: "crit" | "warn" | "info"; Why: string; Fix: string;
+  Ran: boolean; Note: string; Findings: number; Newest: string; Open: number; Ignored: number;
+};
+export type ChecksResp = { Checks: CheckRow[] | null; Open: number; Ignored: number; Failing: number; Passing: number; NotRun: number; BuiltAt: string };
+export type CheckIgnore = { check: string; object: string; reason: string; by?: string; at?: string };
+export type Finding = { Check: string; Object: string; Detail: string; FirstSeen: string; Refs: string[] | null; Ignored?: CheckIgnore };
 /** One recorded change: it happened between Since and At (two topology builds). */
 export type Change = { ID: number; At: string; Since: string; Kind: string; Action: string; Object: string; Detail: string; Refs: string[] | null };
 export type ChangePage = { Rows: Change[] | null; Total: number; Kinds: Record<string, number>; From: string };

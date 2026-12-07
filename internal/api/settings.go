@@ -110,21 +110,22 @@ type fixedSetting struct {
 }
 
 type settingsResp struct {
-	CanEdit    bool               `json:"can_edit"`
-	Why        string             `json:"why,omitempty"` // why not
-	Demo       bool               `json:"demo"`
-	Where      string             `json:"where"`
-	Version    string             `json:"version"`
-	Changed    []string           `json:"changed"` // sections set on this screen (not from config.yaml)
-	Sources    []SourceSetting    `json:"sources"`
-	Owners     []config.OwnerRule `json:"owners"`
-	Thresholds config.Thresholds  `json:"thresholds"` // in effect
-	Defaults   config.Thresholds  `json:"defaults"`
-	AI         config.AIOverlay   `json:"ai"`
-	AIKey      bool               `json:"ai_key"` // a key file is set in config.yaml
-	Fixed      []fixedSetting     `json:"fixed"`  // shown, changed only in config.yaml / Helm values
-	History    []config.Change    `json:"history"`
-	Error      string             `json:"error,omitempty"`
+	CanEdit    bool                 `json:"can_edit"`
+	Why        string               `json:"why,omitempty"` // why not
+	Demo       bool                 `json:"demo"`
+	Where      string               `json:"where"`
+	Version    string               `json:"version"`
+	Changed    []string             `json:"changed"` // sections set on this screen (not from config.yaml)
+	Sources    []SourceSetting      `json:"sources"`
+	Owners     []config.OwnerRule   `json:"owners"`
+	Checks     []config.CheckIgnore `json:"checks"`
+	Thresholds config.Thresholds    `json:"thresholds"` // in effect
+	Defaults   config.Thresholds    `json:"defaults"`
+	AI         config.AIOverlay     `json:"ai"`
+	AIKey      bool                 `json:"ai_key"` // a key file is set in config.yaml
+	Fixed      []fixedSetting       `json:"fixed"`  // shown, changed only in config.yaml / Helm values
+	History    []config.Change      `json:"history"`
+	Error      string               `json:"error,omitempty"`
 }
 
 func (s *Server) canEditSettings(r *http.Request) (bool, string, string) {
@@ -193,6 +194,10 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 	out.Owners = raw.API.Owners
 	if out.Owners == nil {
 		out.Owners = []config.OwnerRule{}
+	}
+	out.Checks = raw.API.CheckIgnores
+	if out.Checks == nil {
+		out.Checks = []config.CheckIgnore{}
 	}
 	out.Thresholds = eff.API.Thresholds
 	out.AI = config.AIOverlay{BaseURL: raw.API.AI.BaseURL, Model: raw.API.AI.Model, KeyHeader: raw.API.AI.KeyHeader}
@@ -290,6 +295,13 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	if section == "checks" && ov.Checks != nil {
+		for i := range *ov.Checks { // who accepted each finding, as the history records edits
+			if (*ov.Checks)[i].By == "" {
+				(*ov.Checks)[i].By = user
+			}
+		}
 	}
 	if err := config.CheckOverlay(base, ov); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -391,6 +403,31 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 		}
 		ov.Owners = &in
 		return fmt.Sprintf("Owner rules: %d rule%s", len(in), plural(len(in))), nil
+	case "checks":
+		if reset {
+			if ov.Checks == nil {
+				return "", nil
+			}
+			ov.Checks = nil
+			return "Health check ignores back to config.yaml", nil
+		}
+		var in []config.CheckIgnore
+		if err := dec(&in); err != nil {
+			return "", err
+		}
+		if in == nil {
+			in = []config.CheckIgnore{}
+		}
+		for i, c := range in {
+			if c.Check == "" || c.Object == "" || strings.TrimSpace(c.Reason) == "" {
+				return "", fmt.Errorf("checks[%d]: check, object and reason are required", i)
+			}
+		}
+		if slices.Equal(in, before.API.CheckIgnores) {
+			return "", nil
+		}
+		ov.Checks = &in
+		return fmt.Sprintf("Health check ignores: %d", len(in)), nil
 	case "thresholds":
 		if reset {
 			if ov.Thresholds == nil {

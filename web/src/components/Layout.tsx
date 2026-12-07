@@ -36,6 +36,7 @@ const icons: Record<string, string> = {
   capacity: "M4 20V10 M10 20V4 M16 20v-7 M22 20H2",
   reclaim: "M3 12a9 9 0 0 1 15.5-6.2L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-15.5 6.2L3 16 M3 21v-5h5",
   ask: "M4 5h16v11H9l-5 4z M8 9h8 M8 12h5",
+  checks: "M4 6l2 2 4-4 M4 13l2 2 4-4 M4 20l2 2 4-4 M13 6h8 M13 13h8 M13 20h8",
   history: "M12 7v5l3 2 M3.5 12a8.5 8.5 0 1 0 2.5-6 M3 3v4h4",
   change: "M9 4h6v3H9z M7 5H5v16h14V5h-2 M8 12l3 3 5-6",
   sources: "M9 2v6 M15 2v6 M6 8h12v4a6 6 0 0 1-12 0z M12 18v4",
@@ -99,6 +100,7 @@ export function Layout() {
           <Item to="/heatmap" icon="heat" label="Latency heatmap" />
           <span className="grp">Fabric and change</span>
           <Item to="/fabric" icon="fabric" label="Fabrics and zones" badge={fabricIssues} />
+          <Item to="/checks" icon="checks" label="Health checks" />
           <Item to="/flows" icon="flows" label="SAN flows" />
           <Item to="/history" icon="history" label="What changed" />
           <Item to="/change" icon="change" label="Check a change" />

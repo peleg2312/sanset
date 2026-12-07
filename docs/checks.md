@@ -1,0 +1,58 @@
+# SAN health checks
+
+Best-practice rules SANset runs on every topology build, like DII's global
+policies, NDFC's host path redundancy check and SANnav's zone inventory. They
+read only what SANset already has (vCenter exports, MDS logins and zones,
+Unisphere front-end ports, UCS Central), so they cost no call to any source.
+
+Page: **Health checks** (`/checks`). API: `GET /api/checks`,
+`GET /api/checks/{id}?ignored=1&q=&offset=&limit=`. MCP tool: `health_checks`.
+
+| Check | Severity | Finds |
+| --- | --- | --- |
+| host_one_fabric | critical | host whose logged-in HBAs are all on one fabric (needs both fabrics polled) |
+| host_single_hba | critical | host with storage and fewer than two HBAs |
+| hba_not_logged_in | critical | HBA no polled switch sees |
+| hba_not_zoned | warning | HBA logged in but in no active zone |
+| hba_one_target | warning | HBA zoned to a single array port |
+| zoned_no_devices | note | host zoned to a PowerMax array it sees no device from (stale zones) |
+| zone_multi_initiator | note | zone with more than one host HBA (not single-initiator) |
+| zone_no_target | warning | zone with one member, or only host HBAs |
+| zone_member_offline | warning | zone member logged in nowhere |
+| array_port_fan_in | note | array port zoned with more than 64 host HBAs |
+| hba_speed_mismatch | warning | a host's HBAs on switch ports of different speeds |
+| vm_one_fabric | critical | VM whose working paths are all on one fabric |
+| vm_path_blind | critical | VM using a device its host does not see |
+| cluster_datastore_partial | warning | datastore in use in a cluster but not seen by every host of it (vMotion/HA) |
+| cluster_rdm_partial | warning | RDM not seen by every host of the VM's cluster |
+| ucs_fi_fabric_mismatch | warning | vHBA on FI A logging in to fabric B (or the reverse) |
+
+A check whose data is missing (no switches, no zoneset, no UCS) shows as not
+checked, with what it needs.
+
+## First seen
+
+Each finding keeps the time it was first seen, carried from build to build,
+so the page says how long a problem has been there.
+
+## Ignoring a finding
+
+Some findings are accepted (a lab host that is single-HBA on purpose, zones
+kept during a migration). **Ignore…** on a finding asks for a reason and saves
+a rule in the Settings overlay (section `checks`, same editors as Settings),
+with who and when. Ignored findings move to the Ignored tab and leave the
+counts; **Restore** removes the rule. The same rules can be written in
+config.yaml:
+
+```yaml
+api:
+  check_ignores:
+    - {check: host_single_hba, object: "vcsa-lab-01/esx-lab-*", reason: "lab hosts, single HBA by design"}
+    - {check: "*", object: "vcsa-prod-01/esx-r99-01", reason: "being retired"}
+```
+
+`object` is the finding's object exactly as listed; `*` matches any run of
+characters. `check: "*"` matches every check.
+
+Not covered yet: "masked but not zoned" needs Unisphere masking views
+(initiator groups), which SANset does not read today.

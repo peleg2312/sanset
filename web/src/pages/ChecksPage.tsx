@@ -1,0 +1,211 @@
+import "./storage.css";
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
+import { api, ApiError, changeRefLink, num, qs, type CheckIgnore, type CheckRow, type ChecksResp, type Finding, type Page } from "../api";
+import { useUrlState } from "../components/urlState";
+import { Failed, Loading } from "../components/Status";
+import { when } from "../components/ChangeList";
+
+const areas: [string, string][] = [["hosts", "Hosts and HBAs"], ["zoning", "Zoning"], ["vmware", "VMware"], ["ucs", "UCS"]];
+const PAGE = 25;
+
+type SettingsLite = { can_edit: boolean; why?: string; version: string; checks: CheckIgnore[] };
+
+/** "today", "1 day ago", "12 days ago". */
+function age(iso: string): string {
+  const d = (Date.now() - Date.parse(iso)) / 864e5;
+  if (d < 1) return "today";
+  if (d < 2) return "1 day ago";
+  return `${Math.floor(d)} days ago`;
+}
+
+// SAN health checks: best-practice rules on the latest topology, each finding
+// with when it was first seen; accepted ones can be ignored with a reason.
+export function ChecksPage() {
+  const [{ open: openId }, set] = useUrlState({ open: "" });
+  const q = useQuery({ queryKey: ["checks"], queryFn: ({ signal }) => api<ChecksResp>("/api/checks", signal), refetchInterval: 120_000 });
+  if (q.isPending) return <Loading what="health checks" />;
+  if (q.isError) return <Failed error={q.error} />;
+  const d = q.data;
+  const checks = d.Checks ?? [];
+  const ran = d.Passing + d.Failing;
+  return (
+    <>
+      <div className="st-head">
+        <h1>Health checks<small>{num(d.Passing)} of {num(ran)} pass · {num(d.Open)} open finding{d.Open === 1 ? "" : "s"}{d.Ignored ? ` · ${num(d.Ignored)} ignored` : ""}</small></h1>
+      </div>
+      <div className="st-kpis">
+        {(["crit", "warn", "info"] as const).map((sev) => {
+          const n = checks.filter((c) => c.Severity === sev).reduce((a, c) => a + c.Open, 0);
+          return (
+            <div key={sev} className={`kpi${sev === "crit" && n ? " crit" : ""}`}>
+              <b>{num(n)}</b>
+              <div><span>{sev === "crit" ? "Critical findings" : sev === "warn" ? "Warnings" : "Best-practice notes"}</span></div>
+            </div>
+          );
+        })}
+      </div>
+      {areas.map(([area, label]) => {
+        const rows = checks.filter((c) => c.Area === area);
+        if (!rows.length) return null;
+        return (
+          <section key={area} className="pn" aria-label={label}>
+            <div className="ph"><h2>{label}</h2></div>
+            <ul className="ck-list">
+              {rows.map((c) => (
+                <CheckItem key={c.ID} c={c} open={openId === c.ID} toggle={() => set({ open: openId === c.ID ? "" : c.ID })} />
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+      <p className="note" style={{ margin: "4px 2px" }}>
+        Checked on every topology build from what SANset already reads (vCenter exports, MDS logins and zones, Unisphere, UCS Central). Nothing is changed on any system.
+      </p>
+    </>
+  );
+}
+
+function CheckItem({ c, open, toggle }: { c: CheckRow; open: boolean; toggle: () => void }) {
+  const state = !c.Ran ? "skip" : c.Open ? c.Severity : "ok";
+  return (
+    <li className={`ck-item${open ? " open" : ""}`}>
+      <button type="button" className="ck-row" aria-expanded={open} onClick={toggle}>
+        <span className={`ck-dot ${state}`} aria-hidden="true" />
+        <span className="ck-title">{c.Title}</span>
+        <span className="ck-meta">
+          {!c.Ran ? <span className="muted">not checked: {c.Note}</span>
+            : c.Open ? <>{c.Newest && <span className="note">newest {age(c.Newest)}</span>}<b className={c.Severity === "crit" ? "crit" : c.Severity === "warn" ? "warn" : ""}>{num(c.Open)}</b></>
+              : <span className="tag ok">Pass</span>}
+          {c.Ignored > 0 && <span className="note">{num(c.Ignored)} ignored</span>}
+        </span>
+      </button>
+      {open && <CheckDetail c={c} />}
+    </li>
+  );
+}
+
+function CheckDetail({ c }: { c: CheckRow }) {
+  const [offset, setOffset] = useState(0);
+  const [ignored, setIgnored] = useState(false);
+  const [text, setText] = useState("");
+  const qc = useQueryClient();
+  const f = useQuery({
+    queryKey: ["findings", c.ID, ignored, text, offset],
+    queryFn: ({ signal }) => api<Page<Finding>>(`/api/checks/${c.ID}${qs({ ignored, q: text, offset, limit: PAGE })}`, signal),
+    placeholderData: keepPreviousData,
+  });
+  const st = useQuery({ queryKey: ["settings-lite"], queryFn: ({ signal }) => api<SettingsLite>("/api/settings", signal), retry: false, staleTime: 0 });
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  const save = async (list: CheckIgnore[]) => {
+    if (!st.data) return;
+    const r = await fetch("/api/settings/checks", {
+      method: "PUT", headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ version: st.data.version, value: list }),
+    });
+    if (!r.ok) {
+      let msg = `HTTP ${r.status}`;
+      try { msg = (await r.json()).Error ?? msg; } catch { /* not JSON */ }
+      throw new ApiError(r.status, msg);
+    }
+    await Promise.all([qc.invalidateQueries({ queryKey: ["settings-lite"] }), qc.invalidateQueries({ queryKey: ["findings"] }), qc.invalidateQueries({ queryKey: ["checks"] })]);
+  };
+  const ignore = async (fd: Finding, reason: string) => {
+    setBusy(fd.Object);
+    setErr("");
+    try {
+      await save([...(st.data?.checks ?? []), { check: c.ID, object: fd.Object, reason, at: new Date().toISOString().slice(0, 10) }]);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+    setBusy("");
+  };
+  const unignore = async (fd: Finding) => {
+    setBusy(fd.Object);
+    setErr("");
+    try {
+      await save((st.data?.checks ?? []).filter((r) => !(r.check === fd.Ignored?.check && r.object === fd.Ignored?.object)));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+    setBusy("");
+  };
+  const canEdit = st.data?.can_edit ?? false;
+  const rows = f.data?.Rows ?? [];
+  const total = f.data?.Total ?? 0;
+  return (
+    <div className="ck-detail">
+      <p><b>Why it matters.</b> {c.Why}</p>
+      <p><b>Fix.</b> {c.Fix}</p>
+      {c.Ran && (c.Open > 0 || c.Ignored > 0) && (
+        <>
+          <div className="ck-tools">
+            <div className="seg sm" role="group" aria-label="Which findings">
+              <button type="button" aria-pressed={!ignored} onClick={() => { setIgnored(false); setOffset(0); }}>Open<small>{num(c.Open)}</small></button>
+              <button type="button" aria-pressed={ignored} onClick={() => { setIgnored(true); setOffset(0); }}>Ignored<small>{num(c.Ignored)}</small></button>
+            </div>
+            {(c.Open + c.Ignored) > PAGE && <input className="inp" type="search" placeholder="Filter" aria-label="Filter findings" value={text} onChange={(e) => { setText(e.target.value); setOffset(0); }} style={{ width: 200 }} />}
+            {!canEdit && st.data?.why && <span className="note">{st.data.why}</span>}
+          </div>
+          {err && <div className="note crit" role="alert">{err}</div>}
+          {f.isPending ? <div className="empty" role="status">Loading…</div> : rows.length === 0 ? <div className="empty">{ignored ? "Nothing ignored." : "No open findings."}</div> : (
+            <table className="st-tbl fixed ck-tbl" style={{ opacity: f.isPlaceholderData ? 0.5 : 1 }}>
+              <colgroup><col style={{ width: "28%" }} /><col /><col style={{ width: 110 }} /><col style={{ width: ignored ? 260 : 200 }} /></colgroup>
+              <thead><tr><th>Object</th><th>Detail</th><th>First seen</th><th>{ignored ? "Ignored because" : ""}</th></tr></thead>
+              <tbody>
+                {rows.map((fd) => <FindingRow key={fd.Object} fd={fd} canEdit={canEdit} busy={busy === fd.Object} onIgnore={(r) => ignore(fd, r)} onUnignore={() => unignore(fd)} />)}
+              </tbody>
+            </table>
+          )}
+          {total > PAGE && (
+            <div className="st-foot">
+              <span>{num(offset + 1)} to {num(offset + rows.length)} of {num(total)}</span>
+              <span style={{ display: "flex", gap: 6 }}>
+                <button type="button" className="btn xs" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Previous</button>
+                <button type="button" className="btn xs" disabled={offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>Next</button>
+              </span>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function objectLink(fd: Finding): string {
+  for (const pre of ["vm:", "host:", "lun:", "ds:", "switch:"]) {
+    const r = (fd.Refs ?? []).find((x) => x.startsWith(pre));
+    if (r) return changeRefLink(r);
+  }
+  return "";
+}
+
+function FindingRow({ fd, canEdit, busy, onIgnore, onUnignore }: { fd: Finding; canEdit: boolean; busy: boolean; onIgnore: (reason: string) => void; onUnignore: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const [reason, setReason] = useState("");
+  const link = objectLink(fd);
+  return (
+    <tr>
+      <td title={fd.Object}>{link ? <Link to={link}><b>{fd.Object}</b></Link> : <b>{fd.Object}</b>}</td>
+      <td className="ck-det" title={fd.Detail}>{fd.Detail}</td>
+      <td title={when(fd.FirstSeen)}>{age(fd.FirstSeen)}</td>
+      <td>
+        {fd.Ignored ? (
+          <span className="ck-why">
+            <span>{fd.Ignored.reason}{fd.Ignored.by ? ` (${fd.Ignored.by})` : ""}</span>
+            {canEdit && <button type="button" className="btn xs" disabled={busy} onClick={onUnignore}>Restore</button>}
+          </span>
+        ) : !canEdit ? null : asking ? (
+          <form className="ck-ask" onSubmit={(e) => { e.preventDefault(); if (reason.trim()) onIgnore(reason.trim()); }}>
+            <input className="inp" autoFocus placeholder="Why is it OK?" aria-label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} />
+            <button type="submit" className="btn xs primary" disabled={busy || !reason.trim()}>Ignore</button>
+          </form>
+        ) : (
+          <button type="button" className="btn xs" onClick={() => setAsking(true)} title="Accept this finding: it moves to Ignored, with your reason">Ignore…</button>
+        )}
+      </td>
+    </tr>
+  );
+}

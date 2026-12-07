@@ -47,8 +47,11 @@ type API struct {
 	// matching, the owner is whoever uses the group (vSphere cluster or
 	// OpenShift namespace).
 	Owners []OwnerRule `yaml:"owners"`
-	MCP    MCP         `yaml:"mcp"` // SANset as a read-only MCP server at /mcp
-	AI     AI          `yaml:"ai"`  // in-app assistant through the site's model gateway
+	// CheckIgnores hide SAN health check findings that are known and accepted
+	// (a host that is single-HBA on purpose). Set from the Health checks page.
+	CheckIgnores []CheckIgnore `yaml:"check_ignores"`
+	MCP          MCP           `yaml:"mcp"` // SANset as a read-only MCP server at /mcp
+	AI           AI            `yaml:"ai"`  // in-app assistant through the site's model gateway
 	// Thresholds decide what is slow or busy. Empty fields take the defaults.
 	Thresholds Thresholds `yaml:"thresholds"`
 	// Settings is the Settings screen: who may change SANset's own config
@@ -75,6 +78,15 @@ type AI struct {
 }
 
 // OwnerRule turns a name into an owner, e.g. match '^SG_([A-Z0-9]+)_' owner '$1'.
+// CheckIgnore hides the findings of one check whose object matches.
+type CheckIgnore struct {
+	Check  string `yaml:"check" json:"check"`   // check id, e.g. host_single_hba
+	Object string `yaml:"object" json:"object"` // the finding's object; * matches any run of characters
+	Reason string `yaml:"reason" json:"reason"` // why it is accepted (required)
+	By     string `yaml:"by,omitempty" json:"by,omitempty"`
+	At     string `yaml:"at,omitempty" json:"at,omitempty"`
+}
+
 type OwnerRule struct {
 	Match string `yaml:"match"` // Go regular expression
 	On    string `yaml:"on"`    // what it is matched against: group (default), cluster (vSphere or OpenShift) or namespace
