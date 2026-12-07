@@ -49,9 +49,7 @@ func TestSettingsMetricsPlan(t *testing.T) {
 }
 
 func TestSettingsMetricsTest(t *testing.T) {
-	var gotAuth []string
 	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth = append(gotAuth, r.Header.Get("Authorization"))
 		if r.Header.Get("Authorization") != "Bearer tok" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
