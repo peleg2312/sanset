@@ -5,6 +5,7 @@ import { bytes, num, qs, type AppRow } from "../api";
 import { appsQ } from "../components/AppSelect";
 import { FilterInput } from "../components/FilterInput";
 import { Failed, Loading } from "../components/Status";
+import { Purpose } from "../components/Purpose";
 
 // Apps: showback per application. Apps come from Settings > Apps (rules and
 // CSV tags); storage without a tag takes the app of the VMs that use it.
@@ -53,8 +54,8 @@ export function AppsPage() {
     const app = none ? "-" : a.App;
     return (
       <tr key={app} className={none ? "ap-none" : undefined}>
-        <td>{none ? <b>No app</b> : <b>{a.App}</b>}<span className="sub">{none ? "no rule, tag or user with one" : a.Owner || "no owner team"}</span></td>
-        <td className="n"><Link to={`/vms${qs({ app })}`}>{num(a.VMs)}</Link>{!none && a.VMs > a.Tagged && <span className="sub">{num(a.VMs - a.Tagged)} by cluster</span>}</td>
+        <td>{none ? <b>No app</b> : <Link to={`/vms${qs({ app })}`} title={`${a.App} VMs`}><b>{a.App}</b></Link>}<span className="sub">{none ? "no rule, tag or user with one" : a.Owner || "no owner team"}</span></td>
+        <td className="n"><Link to={`/vms${qs({ app })}`}>{num(a.VMs)}</Link>{!none && a.VMs > a.Tagged && <span className="sub" title="Got the app from their cluster, not their name or tag">{num(a.VMs - a.Tagged)} via cluster</span>}</td>
         <td className="n">{a.Slow === null ? <span className="muted">–</span> : a.Slow > 0 ? <Link className="crit" to={`/vms${qs({ app, slow: "1" })}`}>{num(a.Slow)}</Link> : <span className="muted">0</span>}</td>
         <td className="n">{num(a.Hosts)}</td>
         <td className="n"><Link to={`/luns${qs({ app })}`}>{num(a.LUNs)}</Link></td>
@@ -68,19 +69,19 @@ export function AppsPage() {
   return (
     <>
       <div className="st-head">
-        <h1>Apps<small>{num(s.Apps.length)} application{s.Apps.length === 1 ? "" : "s"}</small></h1>
-        <p className="note" title="Storage with no tag takes the app of the VMs that use it.">From {num(s.Rules)} rule{s.Rules === 1 ? "" : "s"} and {num(s.Tags)} tag{s.Tags === 1 ? "" : "s"} in <Link to="/settings?tab=apps">Settings</Link>.</p>
+        <div><h1>Apps<small>{num(s.Apps.length)} application{s.Apps.length === 1 ? "" : "s"}</small></h1><Purpose /></div>
       </div>
       {s.MetricsErr && <div className="err">Written space or slow VMs unavailable: {s.MetricsErr}</div>}
       {s.Apps.length === 0 ? (
-        <section className="pn"><p className="empty">No apps yet. Add rules (VM name ^sap-prd- is SAP) or import a CSV in <Link to="/settings?tab=apps">Settings, Apps</Link>.</p></section>
+        <section className="pn"><p className="empty">No apps yet. Add a rule (VM name ^sap-prd- is SAP) or a CSV in <Link to="/settings?tab=apps">Settings, Apps</Link>.</p></section>
       ) : (
         <>
           <p className="st-lead">
             {num(totalVMs - s.None.VMs)} of {num(totalVMs)} VMs have an app.
             <span className="note">
               {" "}{slow > 0 && worst ? <>{num(slow)}{s.SlowCapped ? "+" : ""} slow now, most in <Link to={`/vms${qs({ app: worst.App, slow: "1" })}`}>{worst.App}</Link>. </> : s.Apps.some((a) => a.Slow !== null) ? "No app has a slow VM now. " : ""}
-              {bytes(s.Bytes - s.None.Bytes)} of {bytes(s.Bytes)} given storage is tagged.
+              {bytes(s.Bytes - s.None.Bytes)} of {bytes(s.Bytes)} has an app.
+              {" "}<span title="Storage with no tag takes the app of the VMs that use it.">From {num(s.Rules)} rule{s.Rules === 1 ? "" : "s"} and {num(s.Tags)} tag{s.Tags === 1 ? "" : "s"} in <Link to="/settings?tab=apps">Settings</Link>.</span>
             </span>
           </p>
           <section className="pn pb">
