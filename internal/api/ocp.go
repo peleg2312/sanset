@@ -153,7 +153,28 @@ func (s *Server) pflexStats(w http.ResponseWriter, r *http.Request) {
 	sel := fmt.Sprintf("{volume=~%s}", metricRE(uniq(vols)))
 	vk := func(l map[string]string) string { return l["system"] + "/" + l["volume"] }
 	end := time.Now().Truncate(time.Minute)
-	ser, err := s.Metrics.QueryRange(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms"+sel+"[30m]))", end.Add(-24*time.Hour), end, 30*time.Minute)
+	var (
+		ser                 []Series
+		now, rd, rio, wio   map[string]float64
+		err, e1, e2, e3, e4 error
+	)
+	parallel(
+		func() {
+			ser, err = s.Metrics.QueryRange(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms"+sel+"[30m]))", end.Add(-24*time.Hour), end, 30*time.Minute)
+		},
+		func() {
+			now, e1 = s.instant(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms"+sel+"[15m]))", vk)
+		},
+		func() {
+			rd, e2 = s.instant(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_latency_ms"+sel+"[15m]))", vk)
+		},
+		func() {
+			rio, e3 = s.instant(ctx, "sum by (system, volume) (avg_over_time(sanset_powerflex_volume_read_iops"+sel+"[15m]))", vk)
+		},
+		func() {
+			wio, e4 = s.instant(ctx, "sum by (system, volume) (avg_over_time(sanset_powerflex_volume_write_iops"+sel+"[15m]))", vk)
+		},
+	)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -165,23 +186,23 @@ func (s *Server) pflexStats(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if now, err := s.instant(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms"+sel+"[15m]))", vk); err == nil {
-		for k, st := range out {
+	for k, st := range out {
+		if e1 == nil {
 			st.Write = ptr(now, k)
 		}
-	}
-	if rd, err := s.instant(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_latency_ms"+sel+"[15m]))", vk); err == nil {
-		for k, st := range out {
+		if e2 == nil {
 			st.Read = ptr(rd, k)
 		}
 	}
-	for _, m := range []string{"read", "write"} {
-		n, err := s.instant(ctx, "sum by (system, volume) (avg_over_time(sanset_powerflex_volume_"+m+"_iops"+sel+"[15m]))", vk)
-		if err != nil {
+	for _, n := range []struct {
+		m   map[string]float64
+		err error
+	}{{rio, e3}, {wio, e4}} {
+		if n.err != nil {
 			continue
 		}
 		for k, st := range out {
-			if v, ok := n[k]; ok {
+			if v, ok := n.m[k]; ok {
 				if st.IOPS != nil {
 					v += *st.IOPS
 				}
