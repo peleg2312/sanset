@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, num, type FabricOverview, type Issue, type SwitchDetail } from "../api";
+import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 
 function when(iso: string): string {
@@ -56,10 +57,7 @@ function PortMap({ name, cells, fabric }: { name: string; cells: PortCell[]; fab
 export function FabricList() {
   const q = useQuery({ queryKey: ["fabric"], queryFn: ({ signal }) => api<FabricOverview>("/api/fabric", signal) });
   const hq = useQuery({ queryKey: ["fabrichealth"], queryFn: ({ signal }) => api<FabricHealth>("/api/fabric/health", signal), refetchInterval: 60_000 });
-  const [fabric, setFabric] = useState("");
-  const [kind, setKind] = useState("");
-  const [pair, setPair] = useState(0);
-  const [page, setPage] = useState(0);
+  const [{ fabric, kind, pair, page }, set] = useUrlState({ fabric: "", kind: "", pair: 0, page: 0 });
   const [open, setOpen] = useState("");
   if (q.isPending || hq.isPending) return <Loading what="the fabric" />;
   if (q.isError) return <Failed error={q.error} />;
@@ -93,12 +91,12 @@ export function FabricList() {
 
       <section className="pn filters" aria-label="Filters">
         <label className="fl">Fabric
-          <select className="sel" value={fabric} onChange={(e) => { setFabric(e.target.value); setPage(0); }}>
+          <select className="sel" value={fabric} onChange={(e) => set({ fabric: e.target.value, page: 0 })}>
             <option value="">A and B</option><option value="A">A</option><option value="B">B</option>
           </select>
         </label>
         <label className="fl">Problem type
-          <select className="sel" value={kind} onChange={(e) => { setKind(e.target.value); setPage(0); }}>
+          <select className="sel" value={kind} onChange={(e) => set({ kind: e.target.value, page: 0 })}>
             {problemTypes.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
         </label>
@@ -133,7 +131,7 @@ export function FabricList() {
           <div className="ph">
             <h2 id="h-map">Switch port maps, fabric A and B</h2>
             <label className="fl" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>Pair
-              <select className="sel" style={{ height: 36 }} value={pair} onChange={(e) => setPair(Number(e.target.value))}>
+              <select className="sel" style={{ height: 36 }} value={pair} onChange={(e) => set({ pair: Number(e.target.value) })}>
                 {pairs.map((p, i) => {
                   const n = p.reduce((s, x) => s + (h.Maps[x] ?? []).filter((c) => c.State !== "ok" && c.State !== "unused").length, 0);
                   return <option key={i} value={i}>{p.join(" and ")}{n ? ` (${n} to look at)` : ""}</option>;
@@ -173,7 +171,7 @@ export function FabricList() {
         </div>
         <div className="pb note" style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <span>Showing {num(Math.min(per, probs.length - pg * per))} of {num(probs.length)} problem ports out of {num(h.PortsSeen)}.</span>
-          {pages > 1 && <span><button type="button" className="linkish" disabled={pg === 0} onClick={() => setPage(pg - 1)}>Previous</button> · Page {pg + 1} of {pages} · <button type="button" className="linkish" disabled={pg >= pages - 1} onClick={() => setPage(pg + 1)}>Next</button></span>}
+          {pages > 1 && <span><button type="button" className="linkish" disabled={pg === 0} onClick={() => set({ page: pg - 1 })}>Previous</button> · Page {pg + 1} of {pages} · <button type="button" className="linkish" disabled={pg >= pages - 1} onClick={() => set({ page: pg + 1 })}>Next</button></span>}
         </div>
       </section>
 

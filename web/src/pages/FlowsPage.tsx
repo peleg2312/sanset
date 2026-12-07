@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, enc, num, qs } from "../api";
 import { useDebounced } from "../components/SearchBox";
 import { Spark } from "../components/Stats";
@@ -104,19 +104,27 @@ export function FlowsPage() {
   const [q, setQ] = useState(sp.get("q") ?? "");
   const dq = useDebounced(q, 250);
   const [open, setOpen] = useState<string | null>(null);
-  const [offset, setOffset] = useState(0);
+  const offset = Math.max(0, Number(sp.get("offset")) || 0);
+  // Any filter change starts again at the first page.
   const set = (k: string, v: string) => {
     const n = new URLSearchParams(sp);
     if (v) n.set(k, v);
     else n.delete(k);
+    n.delete("offset");
     setSp(n, { replace: true });
-    setOffset(0);
+  };
+  const setOffset = (o: number) => {
+    const n = new URLSearchParams(sp);
+    if (o > 0) n.set("offset", String(o));
+    else n.delete("offset");
+    setSp(n, { replace: true });
   };
   const limit = 50;
   const r = useQuery({
     queryKey: ["flows", show, fabric, sw, range, dq, offset],
     queryFn: ({ signal }) => api<FlowsResp>(`/api/flows${qs({ show, fabric, switch: sw, range, q: dq, offset, limit })}`, signal),
     refetchInterval: 60_000,
+    placeholderData: keepPreviousData,
   });
   const switches = r.data?.Switches ?? [];
   const withA = switches.filter((s) => s.Available);

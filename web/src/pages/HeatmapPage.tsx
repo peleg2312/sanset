@@ -3,6 +3,7 @@ import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, arrayLabel, enc, num, qs, type Heatmap, type HeatRow } from "../api";
 import { Failed, Loading } from "../components/Status";
+import { useUrlState } from "../components/urlState";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["ontap", "ONTAP"], ["powerflex", "PowerFlex"]];
 const ranges: [string, string][] = [["24h", "Last 24 hours, 30-min cells"], ["7d", "Last 7 days, 4-hour cells"], ["30d", "Last 30 days, daily cells"]];
@@ -96,12 +97,7 @@ function patterns(d: Heatmap): Pattern[] {
 }
 
 export function HeatmapPage() {
-  const [platform, setPlatform] = useState("");
-  const [rng, setRng] = useState("24h");
-  const [by, setBy] = useState("latency");
-  const [rows, setRows] = useState("baseline");
-  const [hide, setHide] = useState(0);
-  const [limit, setLimit] = useState(15);
+  const [{ platform, range: rng, by, rows, hide, limit }, set] = useUrlState({ platform: "", range: "24h", by: "latency", rows: "baseline", hide: 0, limit: 15 });
   const [sel, setSel] = useState<[number, number] | null>(null);
   const [focus, setFocus] = useState<[number, number] | null>(null);
   const grid = useRef<HTMLDivElement>(null);
@@ -153,28 +149,28 @@ export function HeatmapPage() {
       {d.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
       <section className="pn filters" aria-label="Filters">
         <label className="fl">Rows
-          <select className="sel" value={rows} onChange={(e) => { setRows(e.target.value); setSel(null); setFocus(null); }}>
+          <select className="sel" value={rows} onChange={(e) => { set({ rows: e.target.value }); setSel(null); setFocus(null); }}>
             <option value="baseline">Farthest from their normal</option>
             <option value="latency">Highest write latency</option>
           </select>
         </label>
         <label className="fl">Platform
-          <select className="sel" value={platform} onChange={(e) => { setPlatform(e.target.value); setSel(null); setFocus(null); }}>
+          <select className="sel" value={platform} onChange={(e) => { set({ platform: e.target.value }); setSel(null); setFocus(null); }}>
             {platforms.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
         <label className="fl">Time range
-          <select className="sel" value={rng} onChange={(e) => { setRng(e.target.value); setSel(null); setFocus(null); }}>
+          <select className="sel" value={rng} onChange={(e) => { set({ range: e.target.value }); setSel(null); setFocus(null); }}>
             {ranges.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
         <label className="fl">Colour by
-          <select className="sel" value={by} onChange={(e) => setBy(e.target.value)}>
+          <select className="sel" value={by} onChange={(e) => set({ by: e.target.value })}>
             {colours.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
         <label className="fl">Hide cells under
-          <select className="sel" value={hide} onChange={(e) => setHide(Number(e.target.value))}>
+          <select className="sel" value={hide} onChange={(e) => set({ hide: Number(e.target.value) })}>
             {hides.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
@@ -215,7 +211,7 @@ export function HeatmapPage() {
         )}
         <div className="ph pb">
           <span className="note">Showing {num(d.Rows.length)} of {num(d.Total)} storage groups, volumes and pools. Array side only: a fabric problem shows on the VM and fabric pages.</span>
-          {d.Rows.length < d.Total && <button type="button" className="linkish" onClick={() => setLimit(limit + 50)}>Show the next 50</button>}
+          {d.Rows.length < d.Total && <button type="button" className="linkish" onClick={() => set({ limit: limit + 50 })}>Show the next 50</button>}
         </div>
       </section>
       <div className="cols">

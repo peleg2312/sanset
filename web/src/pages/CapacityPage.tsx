@@ -1,9 +1,10 @@
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, arrayLabel, bytes, enc, qs, type Capacity, type Pool } from "../api";
+import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { capViews, GroupsView, OwnersView } from "./CapacityBreakdown";
 
@@ -113,12 +114,10 @@ export function CapacityPage() {
 }
 
 function PoolsView() {
-  const [platform, setPlatform] = useState("");
-  const [win, setWin] = useState("90d");
-  const [warn, setWarn] = useState(90);
+  const [{ platform, window: win, warn }, set] = useUrlState({ platform: "", window: "90d", warn: 90 });
   const [pick, setPick] = useState<string | null>(null);
   const [all, setAll] = useState(false);
-  const q = useQuery({ queryKey: ["capacity", win], queryFn: ({ signal }) => api<Capacity>(`/api/capacity${qs({ window: win })}`, signal) });
+  const q = useQuery({ queryKey: ["capacity", win], queryFn: ({ signal }) => api<Capacity>(`/api/capacity${qs({ window: win })}`, signal), placeholderData: keepPreviousData });
   const gq = useQuery({ queryKey: ["groups"], queryFn: ({ signal }) => api<ArrayGroup[]>("/api/groups", signal), retry: false });
   const pools = useMemo(() => (q.data?.Pools ?? []).filter((p) => !platform || p.Platform === platform), [q.data, platform]);
   if (q.isPending) return <Loading what="capacity" />;
@@ -140,17 +139,17 @@ function PoolsView() {
       {q.data.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
       <section className="pn filters" aria-label="Filters">
         <label className="fl">Platform
-          <select className="sel" value={platform} onChange={(e) => setPlatform(e.target.value)}>
+          <select className="sel" value={platform} onChange={(e) => set({ platform: e.target.value })}>
             {platforms.map(([v, l]) => <option key={v} value={v}>{v ? l : `All ${(q.data.Pools ?? []).length} pools`}</option>)}
           </select>
         </label>
         <label className="fl">Forecast from
-          <select className="sel" value={win} onChange={(e) => setWin(e.target.value)}>
+          <select className="sel" value={win} onChange={(e) => set({ window: e.target.value })}>
             {windows.map((w) => <option key={w} value={w}>Last {w.replace("d", " days")}</option>)}
           </select>
         </label>
         <label className="fl">Warn below
-          <select className="sel" value={warn} onChange={(e) => setWarn(Number(e.target.value))}>
+          <select className="sel" value={warn} onChange={(e) => set({ warn: Number(e.target.value) })}>
             {warns.map((w) => <option key={w} value={w}>{w} days</option>)}
           </select>
         </label>

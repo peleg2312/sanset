@@ -1,7 +1,7 @@
-import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { api, arrayLabel, bytes, issueText, num, qs, refLink, shortNAA, type Reclaim, type ReclaimItem } from "../api";
+import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 
 const kinds: [string, string][] = [["lun", "Unused LUNs"], ["datastore", "Empty datastores"], ["powerflex", "Unmapped PowerFlex volumes"], ["pv", "Unbound OpenShift PVs"]];
@@ -27,9 +27,7 @@ function toCSV(rows: ReclaimItem[]): string {
 }
 
 export function ReclaimPage() {
-  const [kind, setKind] = useState("");
-  const [safe, setSafe] = useState("");
-  const [offset, setOffset] = useState(0);
+  const [{ kind, safe, offset }, set] = useUrlState({ kind: "", safe: "", offset: 0 });
   const q = useQuery({
     queryKey: ["reclaim", kind, safe, offset],
     queryFn: ({ signal }) => api<Reclaim>(`/api/reclaim${qs({ kind, safe, offset, limit: PAGE })}`, signal),
@@ -49,7 +47,7 @@ export function ReclaimPage() {
     a.click();
     URL.revokeObjectURL(a.href);
   };
-  const pick = (k: string) => { setKind(k); setOffset(0); };
+  const pick = (k: string) => set({ kind: k, offset: 0 });
   return (
     <>
       <nav className="crumbs" aria-label="Breadcrumb"><b>Reclaim and risks</b></nav>
@@ -79,7 +77,7 @@ export function ReclaimPage() {
           </select>
         </label>
         <label className="fl">Verdict
-          <select className="sel" value={safe} onChange={(e) => { setSafe(e.target.value); setOffset(0); }}>
+          <select className="sel" value={safe} onChange={(e) => set({ safe: e.target.value, offset: 0 })}>
             <option value="">Safe and check</option><option value="1">Safe only</option><option value="0">Check only</option>
           </select>
         </label>
@@ -109,8 +107,8 @@ export function ReclaimPage() {
         <div className="ph pb">
           <span className="note">Showing {num(offset + 1)} to {num(offset + d.Rows.length)} of {num(d.Total)}.</span>
           <span style={{ display: "flex", gap: 8 }}>
-            <button type="button" className="btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Previous</button>
-            <button type="button" className="btn" disabled={offset + PAGE >= d.Total} onClick={() => setOffset(offset + PAGE)}>Next</button>
+            <button type="button" className="btn" disabled={offset === 0} onClick={() => set({ offset: Math.max(0, offset - PAGE) })}>Previous</button>
+            <button type="button" className="btn" disabled={offset + PAGE >= d.Total} onClick={() => set({ offset: offset + PAGE })}>Next</button>
           </span>
         </div>
       </section>
