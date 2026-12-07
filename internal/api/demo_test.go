@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/peleg2312/sanset/internal/demo"
 	"github.com/peleg2312/sanset/internal/topology"
@@ -287,5 +288,73 @@ func TestDemoDiagnosis(t *testing.T) {
 			t.Errorf("%s: no SAN Analytics flows hop (%v)", sc.VM, d.NotCollected)
 		}
 		t.Logf("%s: %s | %s", sc.VM, d.Verdict.Title, d.Verdict.Detail)
+	}
+}
+
+// TestDemoCapacityBreakdown runs the storage group and owner breakdown at
+// site scale (36k VMs, every PowerMax device and PowerFlex volume) and checks
+// owners come from the group name, the rest from who uses it.
+func TestDemoCapacityBreakdown(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a demo estate")
+	}
+	e := demo.Build(demo.Full)
+	db := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := topology.Build(context.Background(), db, e.Exports, e.Inputs); err != nil {
+		t.Fatal(err)
+	}
+	vm := httptest.NewServer(&demo.Metrics{E: e})
+	defer vm.Close()
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(db); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, Owners: demo.OwnerRules}).Handler()
+	t0 := time.Now()
+	var sum capSummary
+	if code := get(t, h, "/api/capacity/summary", &sum); code != 200 {
+		t.Fatalf("summary: %d", code)
+	}
+	t.Logf("first answer %v: %d owners, %d groups, %.0f TB, used %.0f TB of %.0f TB, +%.1f TB in 30 days",
+		time.Since(t0).Round(time.Millisecond), sum.Owners, sum.Groups, float64(sum.Bytes)/(1<<40), *sum.Used/(1<<40), float64(sum.UsedOf)/(1<<40), *sum.Growth/(1<<40))
+	if sum.MetricsErr != "" || sum.Used == nil || sum.Growth == nil || *sum.Growth <= 0 || len(sum.Top) == 0 || len(sum.Growers) == 0 {
+		t.Fatalf("summary: %+v", sum)
+	}
+	byName := map[string]string{}
+	var owners struct {
+		Rows  []OwnerCap
+		Total int
+	}
+	get(t, h, "/api/capacity/owners?limit=500", &owners)
+	for _, o := range owners.Rows {
+		byName[o.Owner] = o.By
+	}
+	if byName["ORA"] != "name" || byName["VDI"] != "name" {
+		t.Errorf("owners from the group name: %v", byName)
+	}
+	use := 0
+	for _, by := range byName {
+		if by == "use" {
+			use++
+		}
+	}
+	if use == 0 {
+		t.Errorf("no owner from use: %v", byName)
+	}
+	var groups struct {
+		Rows  []GroupCap
+		Total int
+	}
+	t1 := time.Now()
+	if code := get(t, h, "/api/capacity/groups?owner=ORA&sort=-growth&limit=50", &groups); code != 200 || groups.Total == 0 {
+		t.Fatalf("groups of ORA: %d %+v", code, groups)
+	}
+	if d := time.Since(t1); d > 150*time.Millisecond {
+		t.Errorf("50-row page took %v", d)
+	}
+	for _, g := range groups.Rows {
+		if g.Owner != "ORA" || g.Used == nil || !strings.HasPrefix(g.Group, "SG_ORA") {
+			t.Errorf("ORA group row: %+v", g)
+		}
 	}
 }

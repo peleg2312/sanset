@@ -93,6 +93,7 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 	s := &api.Server{
 		Snaps:   snaps,
 		Sources: api.SourceList(cfg),
+		Owners:  demo.OwnerRules,
 		Metrics: &api.VMClient{URL: "http://metrics.demo", Client: &http.Client{Transport: local{metrics}}},
 		// On-demand reads (flow LUNs, device latency) go to a fake collector.
 		CollectorURL:    "http://collector.demo",
