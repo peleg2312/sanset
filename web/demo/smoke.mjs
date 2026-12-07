@@ -27,11 +27,17 @@ const want = {
   "/api/heatmap": (b) => b.Rows.length > 0,
   "/api/capacity": (b) => b.Pools.length > 0,
   "/api/reclaim": (b) => b.Total >= 0,
+  "/api/reclaim/idle": (b) => b.Rows.some((r) => r.Name === "SG_MIGR_2023" && r.Hosts > 0) && b.Young.powermax === 1,
   "/api/sources": (b) => b.Sources.length > 0,
+  "/api/freshness": (b) => b.StaleCount === 1 && b.Sources[0].Name === "unis04" && b.Sources[0].Covers.length > 0,
   "/api/flows": (b) => b.Total > 0 && b.OffArray > 0 && b.Rows[0].Initiator.Host !== "",
   "/api/neighbours": (b) => b.Resources.some((r) => r.Greedy.some((g) => g.ID === "SG_ORA_RAC")),
   "/api/fabric/congestion": (b) => b.Culprits > 0 && b.Victims > 0 && b.Spreading > 0,
   "/api/fabric/optics": (b) => b.Weak >= 2 && b.Dropping >= 2 && b.Total > 100,
+  "/api/replication": (b) => b.Items.some((i) => i.Kind === "srdf" && i.Severity === "crit") && b.SnapMirror.Crit > 0,
+  "/api/fabric/switch-health": (b) => b.Fail >= 2 && b.Warn >= 3 && b.Unread === 0,
+  "/api/apps": (b) => ["SAP", "Oracle", "VDI", "OpenShift"].every((a) => b.Apps.some((x) => x.App === a && x.VMs + x.LUNs > 0)),
+  "/api/vms?app=Oracle&limit=5": (b) => b.Total > 0 && b.Rows.every((r) => r.App === "Oracle"),
 };
 for (const [u, ok] of Object.entries(want)) {
   const r = await globalThis.sansetFetch("GET", u);

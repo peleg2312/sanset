@@ -162,3 +162,14 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 .op-tbl th:nth-child(1) { width: 20%; }
 .op-tbl th:nth-child(2) { width: 20%; }
 .op-tbl td.op-bad { color: var(--critical); font-weight: 600; }
+.sh-wrap { overflow-x: auto; }
+.sh-grid { width: 100%; }
+.cg-tbl.sh-grid th:first-child { width: 18%; text-align: left; }
+.sh-grid td .sub { display: block; font-size: 12px; color: var(--muted); }
+.sh-cell { text-align: center; white-space: nowrap; }
+.sh-grid th.sh-cell { font-size: 12px; white-space: normal; }
+.cg-tbl.sh-find th:nth-child(1) { width: 18%; }
+.sh-find .sh-why { white-space: normal; }
+.cg-tbl.sh-grid th:nth-child(n+2) { width: 9%; }
+.cg-tbl.sh-find th:nth-child(2) { width: 20%; }
+.cg-tbl.sh-find th:nth-child(3) { width: auto; }

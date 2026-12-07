@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -30,6 +31,7 @@ type Collector struct {
 	sgIDs    map[string][]string      // array -> storage group ids (hourly)
 	counts   map[string][2]int        // array -> volumes, storage groups
 	srps     map[string][]SRPCapacity // array -> pool capacity (hourly)
+	rep      map[string]Replication   // array -> SRDF and snapshot state (hourly)
 	lastEnd  map[string]time.Time     // array/category -> newest stored source timestamp
 	maxHours int                      // refill reach, default 24 (the largest time_range Unisphere accepts)
 	refill   atomic.Pointer[time.Time]
@@ -41,7 +43,7 @@ func (col *Collector) RefillFrom(t time.Time) { col.refill.Store(&t) }
 
 // NewCollector wraps a client.
 func NewCollector(c *Client) *Collector {
-	return &Collector{c: c, sgIDs: map[string][]string{}, counts: map[string][2]int{}, srps: map[string][]SRPCapacity{}, lastEnd: map[string]time.Time{}, maxHours: 24}
+	return &Collector{c: c, sgIDs: map[string][]string{}, counts: map[string][2]int{}, srps: map[string][]SRPCapacity{}, rep: map[string]Replication{}, lastEnd: map[string]time.Time{}, maxHours: 24}
 }
 
 // Result of one cycle.
@@ -89,6 +91,21 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			metrics.NewSample("sanset_powermax_volumes", float64(cnt[0]), now, labels...),
 			metrics.NewSample("sanset_powermax_storage_groups", float64(cnt[1]), now, labels...))
 		r.State = append(r.State, srpSamples(src.Name, a, col.srps[a], now)...)
+		r.State = append(r.State, repSamples(src.Name, a, col.rep[a], now)...)
+		// SRDF/A lag: one RDFA call on arrays with an asynchronous group.
+		// Best effort: a failure never fails the cycle.
+		if col.rep[a].HasAsync() && !slices.Contains(src.Unisphere.Categories, "RDFA") {
+			key := a + "/RDFA"
+			if m, err := col.c.CategoryFiltered(ctx, a, "RDFA", col.window(key, now)); err != nil {
+				slog.Warn("unisphere rdfa", "source", src.Name, "array", a, "err", err)
+			} else {
+				samples, ts := rdfaSamples(src.Name, a, m, col.lastEnd[key])
+				r.Samples = append(r.Samples, samples...)
+				if ts.After(col.lastEnd[key]) {
+					col.lastEnd[key] = ts
+				}
+			}
+		}
 
 		for _, cat := range src.Unisphere.Categories {
 			key := a + "/" + cat
@@ -113,6 +130,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 			samples, ts := toSamples(src.Name, a, cat, m, col.lastEnd[key])
 			r.Samples = append(r.Samples, samples...)
+			if cat == "RDFA" {
+				lag, _ := rdfaSamples(src.Name, a, m, col.lastEnd[key])
+				r.Samples = append(r.Samples, lag...)
+			}
 			r.Pull.Objects += m.Instances()
 			if ts.After(col.lastEnd[key]) {
 				col.lastEnd[key] = ts
@@ -176,6 +197,18 @@ func (col *Collector) inventory(ctx context.Context) error {
 			slog.Warn("unisphere srp capacity", "source", col.c.src.Name, "array", a, "err", err)
 		} else {
 			col.srps[a] = srps
+		}
+		// Replication is best effort as well; a failed read keeps last hour's state.
+		if rep, err := col.c.Replication(ctx, ver.APIVersion, a, col.rep[a], MaxRepSGs); err != nil {
+			slog.Warn("unisphere replication", "source", col.c.src.Name, "array", a, "err", err)
+			if len(rep.Groups) > 0 && len(col.rep[a].Groups) == 0 {
+				col.rep[a] = rep
+			}
+		} else {
+			if rep.Failed > 0 {
+				slog.Warn("unisphere replication: storage groups not read", "source", col.c.src.Name, "array", a, "failed", rep.Failed)
+			}
+			col.rep[a] = rep
 		}
 	}
 	col.arrays, col.invAt = arrays, time.Now()

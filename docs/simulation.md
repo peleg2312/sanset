@@ -28,12 +28,14 @@ PowerFlex CSI, one in ten Trident NVMe and one in ten Trident NFS). Six hosts ha
 18 ONTAP clusters behind fake Harvest exporters (plain HTTP `/metrics`, the ports after
 the sources, not in the config): 24,000 LUNs in ~6,800 LUN volumes (most sized right, some too big,
 some too small, some thick with fractional reserve, some covered by autosize), NAS volumes and SnapMirror
-destinations. The ESXi NetApp LUNs are among them (`lun_labels{serial_hex}`). A vmagent stand-in copies
+destinations with their SnapMirror relationships (one lagging on the first cluster) and `volume_snapshot_count`
+(one volume with 320). The ESXi NetApp LUNs are among them (`lun_labels{serial_hex}`). A vmagent stand-in copies
 the exporters into VictoriaMetrics every minute (`-harvest-push`, 0 turns it off).
 
 The fakes follow the documented behaviour that matters for load and parsing:
 Aria paged resources and the stats query; Unisphere enhanced performance
-categories with `time_range` and `id in` filters; NX-API switching to XML above
+categories with `time_range` and `id in` filters (RDFA too); the classic replication API (RDF groups, replicated
+storage groups with SRDF state and SnapVX counts: on the first array one group suspended, one with 248 snapshots); NX-API switching to XML above
 1 MB, refusing more than 10 commands, and the `nxapi_auth` session cookie;
 UCS Central XML; PowerFlex `querySelectedStatistics`; Kubernetes
 `limit`/`continue` paging.

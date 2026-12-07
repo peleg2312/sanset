@@ -5,6 +5,7 @@ import { api, arrayLabel, bytes, issueText, num, qs, refLink, shortNAA, type Rec
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { NetAppSizing } from "./NetAppSizing";
+import { IdleStorage } from "./IdleStorage";
 
 const kinds: [string, string][] = [["lun", "Unused LUNs"], ["datastore", "Empty datastores"], ["powerflex", "Unmapped PowerFlex volumes"], ["pv", "Unbound OpenShift PVs"]];
 const kindName = Object.fromEntries(kinds);
@@ -110,6 +111,7 @@ export function ReclaimPage() {
           </span>
         </div>
       </section>
+      <IdleStorage />
       <NetAppSizing />
       <section className="pn">
         <div className="ph"><h2>Topology risks</h2>{!d.FabricRead && <span className="note">No switch data yet, so single-fabric VMs are not checked.</span>}</div>

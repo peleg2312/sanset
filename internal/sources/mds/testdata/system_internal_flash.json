@@ -1,0 +1,5 @@
+{"TABLE_flash": {"ROW_flash": [
+  {"Filesystem": "none", "1K-blocks": "409600", "Used": "88000", "Available": "321600", "Use%": "22%", "Mounted-on": "/dev/shm"},
+  {"Filesystem": "/dev/sda4", "1K-blocks": "3905600", "Used": "3320000", "Available": "585600", "Use%": "85%", "Mounted-on": "/bootflash"},
+  {"Filesystem": "/dev/sda5", "1K-blocks": "1000000", "Used": "10000", "Available": "990000", "Use%": "1%", "Mounted-on": "/logflash"}
+]}}

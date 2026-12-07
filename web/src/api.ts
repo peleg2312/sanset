@@ -1,7 +1,7 @@
 // Types mirror the Go JSON (field names as in internal/topology).
-export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number };
+export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number; App?: string };
 export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number };
-export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string };
+export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string; App?: string };
 export type Target = { WWPN: string; Switch: string; SwitchPort: string; Zone: string; Array?: string; FEPort?: string; Vendor?: string };
 /** Where a device lives: PowerMax, PowerFlex (over IP, by the SDC), NetApp ONTAP, or not known. */
 export type Platform = "powermax" | "powerflex" | "netapp" | "";
@@ -178,8 +178,14 @@ export type Pool = {
 };
 export type GroupCap = {
   Platform: string; Array: string; Group: string; Devices: number; Bytes: number; Used: number | null; Growth: number | null;
-  Owner: string; OwnerBy: string; Owners: number;
+  Owner: string; OwnerBy: string; Owners: number; App?: string;
 };
+/** One application on the Apps page (internal/api/apps.go AppRow). */
+export type AppRow = {
+  App: string; Owner: string; VMs: number; Hosts: number; Datastores: number; LUNs: number; Groups: number; Tagged: number;
+  Bytes: number; Used: number | null; Growth: number | null; UsedOf: number; Slow: number | null;
+};
+export type Apps = { Apps: AppRow[]; None: AppRow; Rules: number; Tags: number; Bytes: number; MetricsErr?: string; SlowCapped?: boolean; Kinds: string[] };
 export type OwnerCap = { Owner: string; By: string; Bytes: number; Used: number | null; Growth: number | null; UsedOf: number; Groups: number; Devices: number };
 export type CapSummary = {
   Bytes: number; Used: number | null; Growth: number | null; UsedOf: number; Owners: number; Groups: number;
@@ -197,6 +203,12 @@ export type SourceStatus = {
   Duration: number | null; Objects: number | null; Calls: number | null; LagSeconds: number | null; Progress: number | null; FailuresHour: number | null; Version: string;
 };
 export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string };
+/** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */
+export type SourceAge = {
+  Type: string; Name: string; Label: string; LastSuccess: number | null; AgeSeconds: number | null; LimitSeconds: number;
+  Stale: boolean; Covers: string[] | null; Note: string;
+};
+export type Freshness = { Now: number; StaleCount: number; Sources: SourceAge[]; Arrays: Record<string, string>; PowerFlex: Record<string, string>; Error: string };
 
 export type Me = { auth: boolean; user?: string; name?: string };
 
@@ -236,7 +248,7 @@ export type HopHealth = {
   Write: Measure; Read?: Measure; ReadNow: number | null; PeakNow: number | null; IOPSNow: number | null;
   Groups: GroupHealth[] | null; Volumes?: VolumeHealth[] | null; Ports: PortHealth[] | null; Errors: string[] | null; SlowMs: number; SlowRatio: number;
 };
-export type SlowVM = Measure & { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; Fabrics: number; Cause: string };
+export type SlowVM = Measure & { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; Fabrics: number; Cause: string; App?: string };
 export type Cause = Measure & { Key: string; Kind: "group" | "host"; Array: string; Group: string; Host: string; VMs: string[] | null; Count: number };
 export type ArrayHealth = { Array: string; IOPS: number; Groups: number; SlowGroups: number; Worst: string; WorstNow: number | null; Ratio: number };
 export type Estate = {
@@ -350,6 +362,17 @@ export type NetAppSizing = {
   Rows: NetAppVol[]; Total: number; Errors: string[] | null;
 };
 
+/** No I/O for 30 days (/api/reclaim/idle): objects that hold space and did no I/O. */
+export type IdleItem = {
+  Platform: "powermax" | "powerflex" | "netapp"; Kind: "group" | "volume" | "lun"; Array: string; Name: string; Where: string; Ref: string;
+  Devices: number; SizeBytes: number; UsedBytes: number | null; PeakIOPS: number; Hosts: number; VMs: number; PVs: number;
+  Users: string[] | null; Owner: string; OwnerBy: string; Note: string;
+};
+export type IdleResp = {
+  Totals: Record<string, { Count: number; Bytes: number }>; Young: Record<string, number>; NoData: Record<string, number>;
+  Days: number; FloorIOPS: number; Rows: IdleItem[]; Total: number; Errors: string[] | null; At: string;
+};
+
 // Noisy neighbours (/api/neighbours): shared resources under stress, who grew and who is hurt.
 export type Consumer = { Kind: "sg" | "pflex"; System: string; ID: string; IOPS: number; IOPSNormal: number; Share: number; LatMs: number; LatNormal: number; VMs: number };
 export type Resource = {
@@ -372,3 +395,19 @@ export type OpticPort = {
   TempC: number; CRC24h: number;
 };
 export type OpticsResp = { Ports: OpticPort[]; Bad: number; Weak: number; Dropping: number; Total: number; DropDB: number; Errors: string[] | null; At: string };
+
+// Replication health (/api/replication): SRDF, SnapMirror and snapshot sprawl, problems first.
+export type ReplItem = {
+  Kind: "srdf" | "snapmirror" | "snapshots"; Platform: "PowerMax" | "NetApp"; Severity: "crit" | "warn" | "ok"; Problem: string; Text: string;
+  System: string; Object: string; Source: string; Remote: string; Group: string; Mode: string; State: string; Schedule: string;
+  LagSec: number | null; LimitSec?: number; LastTransfer: number | null; TransferBytes: number | null; Tracks: number | null;
+  Snapshots: number | null; SnapPct: number | null;
+};
+export type ReplCount = { Total: number; Crit: number; Warn: number };
+export type ReplicationResp = {
+  Items: ReplItem[]; Total: number; SRDF: ReplCount; SnapMirror: ReplCount; Snapshots: ReplCount;
+  SRDFLagWarn: number; SRDFLagCrit: number; SnapWarn: number; Errors: string[] | null; At: string;
+};
+export type HealthCheck = { name: string; title: string; state: "pass" | "warn" | "fail" | "unknown"; reason: string };
+export type SwitchHealth = { Switch: string; Fabric: string; State: "pass" | "warn" | "fail" | "unknown"; ReadAt: string; Checks: HealthCheck[] };
+export type SwitchHealthResp = { Switches: SwitchHealth[]; Fail: number; Warn: number; Pass: number; Unread: number; FailChecks: number; WarnChecks: number; Errors: string[] | null; At: string };

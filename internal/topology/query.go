@@ -58,6 +58,7 @@ type VMFilter struct {
 	HasRDM   bool
 	Problems bool     // a path whose host does not see the LUN, no host, or storage on one fabric only
 	Names    []string // when not nil, only VMs with these names
+	IDs      []int64  // when not nil, only VMs with these row ids (an app filter)
 }
 
 // vmWhere turns a filter into a WHERE clause over vms v / vcenters c.
@@ -91,6 +92,10 @@ func vmWhere(f VMFilter) (string, []any) {
 				args = append(args, n)
 			}
 		}
+	}
+	if f.IDs != nil {
+		w, a := idSet("v.id", f.IDs)
+		where, args = append(where, w), append(args, a)
 	}
 	if len(where) == 0 {
 		return "", nil
@@ -385,6 +390,7 @@ type LUNFilter struct {
 	NAA            string // exactly this device
 	Groups         []string
 	NAAs           []string // when not nil, only these LUNs
+	IDs            []int64  // when not nil, only LUNs with these row ids (an app filter)
 }
 
 // lunWhere turns a filter into a WHERE clause over luns l, and the ORDER BY
@@ -438,6 +444,10 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 		for _, n := range f.NAAs {
 			args = append(args, n)
 		}
+	}
+	if f.IDs != nil {
+		iw, a := idSet("l.id", f.IDs)
+		where, args = append(where, iw), append(args, a)
 	}
 	if len(where) > 0 {
 		w = " WHERE " + strings.Join(where, " AND ")

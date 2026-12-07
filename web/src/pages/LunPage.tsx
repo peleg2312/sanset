@@ -8,6 +8,7 @@ import { Failed, Loading } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
 import { PathChanges } from "../components/ChangeList";
+import { StaleNote } from "../components/Stale";
 
 const verdicts: Record<string, [string, string]> = {
   in_use: ["No, in use", "crit"],
@@ -284,6 +285,8 @@ export function LunPage() {
         </div>
       </div>
 
+      <StaleNote types={["aria", "unisphere", "powerflex", "mds"]} arrays={pm ? [pm.Array] : []} systems={pf ? [pf.System] : []}
+        switches={legs.map((p) => p.Switch).filter(Boolean)} />
       <section className="st-kpis" aria-label="Now">
         {g ? (
           <>

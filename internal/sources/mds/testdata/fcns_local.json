@@ -1,0 +1,5 @@
+{"TABLE_fcns_vsan": {"ROW_fcns_vsan": {"vsan_id": "10", "TABLE_fcns_database": {"ROW_fcns_database": [
+  {"fcid": "0x010000", "type": "N", "pwwn": "20:00:00:25:b5:a0:00:01", "fc4_types_fc4_features": "scsi-fcp:init"},
+  {"fcid": "0x010001", "type": "N", "pwwn": "20:00:00:25:b5:a0:00:02", "fc4_types_fc4_features": "scsi-fcp:init"},
+  {"fcid": "0x010100", "type": "N", "pwwn": "50:00:09:73:00:00:00:01", "vendor": "EMC", "fc4_types_fc4_features": "scsi-fcp:target"}
+]}}}, "total_entries": 3}

@@ -6,6 +6,7 @@ import { Failed, Loading } from "../components/Status";
 import { useUrlState } from "../components/urlState";
 import { Spark } from "../components/Stats";
 import "./fabric.css";
+import { StaleNote } from "../components/Stale";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["ontap", "ONTAP"], ["powerflex", "PowerFlex"]];
 const ranges: [string, string][] = [["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
@@ -151,6 +152,7 @@ export function HeatmapPage() {
   return (
     <div className="fz">
       <div className="fz-head"><h1>{headline}</h1></div>
+      <StaleNote types={["unisphere", "powerflex"]} />
       {d.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
       <section className="pn fz-bar" aria-label="Filters">
         <label className="fz-f">Rows

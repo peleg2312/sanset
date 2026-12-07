@@ -9,6 +9,7 @@ import { Diagnosis, causeLabel, useDiagnosis } from "../components/Diagnosis";
 import { hopsQ, vmQ } from "../queries";
 import "./vm.css";
 import { PathChanges, usePathChanges } from "../components/ChangeList";
+import { StaleNote } from "../components/Stale";
 
 const ranges = ["1h", "6h", "24h", "168h"];
 const rangeLabel: Record<string, string> = { "1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
@@ -85,6 +86,8 @@ export function VmPage() {
           {d.Datastore && <><span aria-hidden="true">·</span>{ds ? <Link to={`/luns/${enc(ds.naa)}`}>{d.Datastore}</Link> : <span>{d.Datastore}</span>}{d.DatastoreSize > 0 && <span className="muted">{bytes(d.DatastoreSize)}</span>}</>}
         </p>
       </header>
+      <StaleNote types={["aria", "unisphere", "powerflex", "mds"]} arrays={paths.map((p) => p.Array).filter(Boolean)}
+        systems={paths.flatMap((p) => (p.PFSystem ? [p.PFSystem] : []))} switches={paths.map((p) => p.Switch).filter(Boolean)} />
 
       <div className="vstats" aria-label="At a glance">
         <Stat label="Write latency" m={hops?.Write} hops={hops} />

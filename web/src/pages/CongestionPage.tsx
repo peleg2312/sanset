@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, num, type CongestedPort, type CongestionResp } from "../api";
 import { Failed, Loading } from "../components/Status";
+import { StaleNote } from "../components/Stale";
 
 const roles: { role: CongestedPort["Role"]; title: string; note: string }[] = [
   { role: "culprit", title: "Culprits", note: "The device on this port causes the congestion: slow to take frames (slow drain) or asking for more than its link carries." },
@@ -40,6 +41,7 @@ export function CongestionPage() {
         <h1>Fabric congestion<small>{d.Ports.length ? `${num(d.Culprits)} culprit${d.Culprits === 1 ? "" : "s"} · ${num(d.Spreading)} spreading · ${num(d.Victims)} victim${d.Victims === 1 ? "" : "s"}` : "no congestion"}</small></h1>
         <p className="note">Last 15 minutes. Waiting counts from {d.TxWaitWarn}% of the time. Over-utilization: waiting on a link over {(d.UtilWarn * 100).toFixed(0)}% busy, or any link over {(d.UtilBad * 100).toFixed(0)}%.</p>
       </div>
+      <StaleNote types={["mds"]} />
       {d.Errors?.length ? <p className="note warn">Some counters are missing: {d.Errors.join("; ")}</p> : null}
       {!d.RxWait && <p className="note">No switch reports RxWait (NX-OS 8.5 and later, 9.x), so victims show only where they also wait to transmit.</p>}
       {!d.Ports.length && (

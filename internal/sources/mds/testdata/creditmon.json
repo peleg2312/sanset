@@ -1,0 +1,5 @@
+{"TABLE_credit_loss_events": {"ROW_credit_loss_events": [
+  {"interface": "fc1/5", "event_type": "credit loss recovery", "timestamp": "Thu Dec  3 10:11:12 2026"},
+  {"interface": "fc1/5", "event_type": "credit loss recovery", "timestamp": "Fri Dec  4 01:02:03 2026"},
+  {"interface": "fc1/9", "event_type": "credit loss recovery", "timestamp": "Mon Oct  5 09:00:00 2026"}
+]}}
