@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, arrayLabel, enc, num, qs, type Heatmap, type HeatRow } from "../api";
@@ -26,10 +26,51 @@ function band(v: number, bands: [number, string][]): number {
   return bands.findIndex(([lim]) => v < lim);
 }
 
+// One formatter per range, built once: toLocale*String per cell builds a new one each call.
+const fmt: Record<string, Intl.DateTimeFormat> = {
+  "24h": new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }),
+  "7d": new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "2-digit" }),
+  "30d": new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }),
+};
+
 function time(t: number, rng: string): string {
-  const d = new Date(t * 1000);
-  return rng === "24h" ? d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : d.toLocaleString(undefined, { day: "numeric", month: "short", hour: rng === "7d" ? "2-digit" : undefined });
+  return (fmt[rng] ?? fmt["30d"]).format(new Date(t * 1000));
 }
+
+type RowProps = {
+  r: HeatRow; ri: number; label: string; labels: string[]; by: string; bands: [number, string][];
+  on: number; // selected column in this row, -1 if none
+  tab: number; // column that holds the grid's single tab stop, -1 if not in this row
+  pick: (ri: number, i: number) => void;
+};
+
+// One row of cells. Memoised: a click re-renders only the row that loses and the row that gains the selection.
+const Row = memo(function Row({ r, ri, label, labels, by, bands, on, tab, pick }: RowProps) {
+  return (
+    <div role="row" style={{ display: "contents" }}>
+      <span role="rowheader" className="hy"><b>{r.Name}</b> <small>{label}</small></span>
+      {labels.map((t, i) => {
+        const v = cellValue(r, i, by);
+        const l = r.Latency[i];
+        return (
+          <button
+            key={i}
+            type="button"
+            role="gridcell"
+            tabIndex={i === tab ? 0 : -1}
+            data-r={ri}
+            data-c={i}
+            className={`hc${v === null ? " none" : ""}${i === on ? " on" : ""}`}
+            style={v === null ? undefined : { background: steps[band(v, bands)] }}
+            aria-label={`${r.Name}, ${t}: ${l === null ? "no data" : `${l.toFixed(1)} ms`}`}
+            aria-selected={i === on}
+            onClick={() => pick(ri, i)}
+          />
+        );
+      })}
+    </div>
+  );
+});
 
 type Pattern = { from: number; to: number; rows: HeatRow[] };
 
@@ -62,11 +103,16 @@ export function HeatmapPage() {
   const [hide, setHide] = useState(0);
   const [limit, setLimit] = useState(15);
   const [sel, setSel] = useState<[number, number] | null>(null);
+  const [focus, setFocus] = useState<[number, number] | null>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const pick = useCallback((ri: number, i: number) => { setSel([ri, i]); setFocus([ri, i]); }, []);
   const q = useQuery({
     queryKey: ["heatmap", platform, rng, rows, hide, limit],
     queryFn: ({ signal }) => api<Heatmap>(`/api/heatmap${qs({ platform, range: rng, sort: rows, min_iops: hide || undefined, limit })}`, signal),
     placeholderData: keepPreviousData,
   });
+  const cells = q.data?.Cells;
+  const labels = useMemo(() => (cells ?? []).map((t) => time(t, rng)), [cells, rng]);
   if (q.isPending) return <Loading what="latency heatmap" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
@@ -80,6 +126,25 @@ export function HeatmapPage() {
   const labelEvery = Math.ceil(d.Cells.length / 12);
   const headline = offNow.length === 0 ? "Every storage group is within its normal range now"
     : `${offNow.length === 1 ? "One storage group is" : `${offNow.length} storage groups are`} far off ${offNow.length === 1 ? "its" : "their"} normal${pats.length ? "; the rest are routine patterns" : ""}`;
+  // Roving tab index: the grid is one tab stop; arrow keys, Home and End move between cells.
+  const tabAt: [number, number] = focus && focus[0] < d.Rows.length && focus[1] <= lastI ? focus : cur && cur[0] < d.Rows.length ? cur : [0, 0];
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const t = e.target as HTMLElement;
+    if (t.dataset.r === undefined) return;
+    let r = Number(t.dataset.r), c = Number(t.dataset.c);
+    switch (e.key) {
+      case "ArrowRight": c = Math.min(c + 1, lastI); break;
+      case "ArrowLeft": c = Math.max(c - 1, 0); break;
+      case "ArrowDown": r = Math.min(r + 1, d.Rows.length - 1); break;
+      case "ArrowUp": r = Math.max(r - 1, 0); break;
+      case "Home": c = 0; if (e.ctrlKey) r = 0; break;
+      case "End": c = lastI; if (e.ctrlKey) r = d.Rows.length - 1; break;
+      default: return;
+    }
+    e.preventDefault();
+    setFocus([r, c]);
+    grid.current?.querySelector<HTMLElement>(`[data-r="${r}"][data-c="${c}"]`)?.focus();
+  };
   const where = (r: HeatRow) => (r.Platform === "powermax" ? arrayLabel(r.Array) : `${platformName[r.Platform]} ${r.Array}`);
   return (
     <>
@@ -88,18 +153,18 @@ export function HeatmapPage() {
       {d.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
       <section className="pn filters" aria-label="Filters">
         <label className="fl">Rows
-          <select className="sel" value={rows} onChange={(e) => { setRows(e.target.value); setSel(null); }}>
+          <select className="sel" value={rows} onChange={(e) => { setRows(e.target.value); setSel(null); setFocus(null); }}>
             <option value="baseline">Farthest from their normal</option>
             <option value="latency">Highest write latency</option>
           </select>
         </label>
         <label className="fl">Platform
-          <select className="sel" value={platform} onChange={(e) => { setPlatform(e.target.value); setSel(null); }}>
+          <select className="sel" value={platform} onChange={(e) => { setPlatform(e.target.value); setSel(null); setFocus(null); }}>
             {platforms.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
         <label className="fl">Time range
-          <select className="sel" value={rng} onChange={(e) => { setRng(e.target.value); setSel(null); }}>
+          <select className="sel" value={rng} onChange={(e) => { setRng(e.target.value); setSel(null); setFocus(null); }}>
             {ranges.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
@@ -126,30 +191,24 @@ export function HeatmapPage() {
           <div className="empty">No latency series for this choice yet.</div>
         ) : (
           <div className="scroll pb">
-            <div className="heat" style={{ gridTemplateColumns: `minmax(180px, 250px) repeat(${d.Cells.length}, minmax(12px, 1fr))` }} role="grid" aria-label="Latency heatmap">
+            <div ref={grid} className="heat" style={{ gridTemplateColumns: `minmax(180px, 250px) repeat(${d.Cells.length}, minmax(12px, 1fr))` }} role="grid" aria-label="Latency heatmap" onKeyDown={onKey}>
               <div role="row" style={{ display: "contents" }}>
                 <span role="columnheader" />
-                {d.Cells.map((t, i) => <span key={t} role="columnheader" className="hx">{i === lastI ? "now" : i % labelEvery === 0 ? time(t, rng) : ""}</span>)}
+                {d.Cells.map((t, i) => <span key={t} role="columnheader" className="hx">{i === lastI ? "now" : i % labelEvery === 0 ? labels[i] : ""}</span>)}
               </div>
               {d.Rows.map((r, ri) => (
-                <div key={r.Platform + r.Array + r.Name} role="row" style={{ display: "contents" }}>
-                  <span role="rowheader" className="hy"><b>{r.Name}</b> <small>{where(r)}</small></span>
-                  {d.Cells.map((t, i) => {
-                    const v = cellValue(r, i, by);
-                    const on = cur?.[0] === ri && cur?.[1] === i;
-                    return (
-                      <button
-                        key={t}
-                        type="button"
-                        role="gridcell"
-                        className={`hc${v === null ? " none" : ""}${on ? " on" : ""}`}
-                        style={v === null ? undefined : { background: steps[band(v, bands)] }}
-                        aria-label={`${r.Name}, ${time(t, rng)}: ${r.Latency[i] === null ? "no data" : `${r.Latency[i]!.toFixed(1)} ms`}`}
-                        onClick={() => setSel([ri, i])}
-                      />
-                    );
-                  })}
-                </div>
+                <Row
+                  key={r.Platform + r.Array + r.Name}
+                  r={r}
+                  ri={ri}
+                  label={where(r)}
+                  labels={labels}
+                  by={by}
+                  bands={bands}
+                  on={cur?.[0] === ri ? cur[1] : -1}
+                  tab={tabAt[0] === ri ? tabAt[1] : -1}
+                  pick={pick}
+                />
               ))}
             </div>
           </div>
