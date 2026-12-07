@@ -60,7 +60,7 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil || step <= 0 {
 		step = time.Minute
 	}
-	normal := strings.Contains(q, "[28d]") || strings.Contains(q, "[7d]")
+	normal := strings.Contains(q, "[28d]")
 	// "max_over_time(...[24h])" or a "[24h:15m]" subquery: the worst point of the last day.
 	peak := strings.Contains(q, "max_over_time(") && strings.Contains(q, "[24h")
 	win := windowOf(q)
@@ -70,10 +70,6 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []result{}
 	name := reName.FindString(q)
-	// The flows page asks for ECT as one expression (time over I/Os); answer it whole.
-	if strings.HasPrefix(name, "sanset_mds_flow_") && strings.Contains(q, ") / (") {
-		name = "sanset_mds_flow_ect_ms"
-	}
 	var ms [][]string
 	if i := strings.Index(q, name+"{"); i >= 0 {
 		sel := q[i+len(name)+1:]
@@ -89,7 +85,7 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		res := result{Metric: g.labels}
 		val := func(t float64) float64 {
 			v := g.f(t)
-			if g.counter && !strings.Contains(q, "rate(") { // rate() is already per second
+			if g.counter {
 				v *= win
 			}
 			return v
@@ -285,41 +281,6 @@ func (m *Metrics) series(name, q string) []gen {
 				return busy
 			}})
 		}
-	case "sanset_mds_flow_read_ios_total", "sanset_mds_flow_write_ios_total", "sanset_mds_flow_read_time_us_total", "sanset_mds_flow_write_time_us_total",
-		"sanset_mds_flow_read_dal_us_total", "sanset_mds_flow_write_dal_us_total", "sanset_mds_flow_ect_ms":
-		lat := map[string]GroupInfo{}
-		for _, g := range e.Groups {
-			lat[g.Array+"/"+g.Name] = g
-		}
-		glat := func(k string, t float64) float64 {
-			g, ok := lat[k]
-			if !ok {
-				return 0
-			}
-			return g.Base*wobble(g.Name, t) + g.Hot*m.ramp(t) + pattern(g.Pattern, t)
-		}
-		for _, fl := range e.Flows {
-			fl := fl
-			l := map[string]string{"instance": fl.Switch, "fabric": fl.Fabric, "side": "initiator", "port": fl.Port, "vsan": strconv.Itoa(fl.VSAN), "initiator": fl.Initiator, "target": fl.Target}
-			out = append(out, gen{labels: l, counter: name != "sanset_mds_flow_ect_ms", f: func(t float64) float64 {
-				// The array part is the busier of the host's groups; a slow-drain port adds fabric time.
-				arr := max(glat(fl.Array+"/"+fl.Group, t), glat(fl.Array+"/"+fl.Group+"_RDM", t))
-				ect := arr + 0.12
-				if p := e.Ports[fl.PortIdx]; p.TxWait >= 0.1 {
-					ect += 40 * p.TxWait * m.ramp(t)
-				}
-				iops := 90 * wobble(fl.Initiator+fl.Target, t) // per direction
-				switch name {
-				case "sanset_mds_flow_ect_ms":
-					return ect
-				case "sanset_mds_flow_read_ios_total", "sanset_mds_flow_write_ios_total":
-					return iops
-				case "sanset_mds_flow_read_time_us_total", "sanset_mds_flow_write_time_us_total":
-					return iops * ect * 1000
-				}
-				return iops * arr * 0.9 * 1000 // DAL: the array's share
-			}})
-		}
 	case "sanset_powermax_srp_response_time":
 		for _, a := range e.Arrays {
 			a := a
@@ -373,6 +334,40 @@ func (m *Metrics) series(name, q string) []gen {
 					return s.Subscribed
 				}
 				return s.Used - s.PerDay*(now-t)/86400
+			}})
+		}
+	case "sanset_mds_flow_read_time_us_total", "sanset_mds_flow_write_time_us_total", "sanset_mds_flow_read_ios_total",
+		"sanset_mds_flow_write_ios_total", "sanset_mds_flow_read_dal_us_total", "sanset_mds_flow_write_dal_us_total":
+		// The API asks for rates (per second) or, for trends and the 7-day
+		// normal, ECT in ms directly: answer what the query asks for.
+		ect := strings.Contains(q, "/ 1000")
+		base := strings.Contains(q, "[7d]")
+		for _, f := range e.Flows {
+			f := f
+			l := map[string]string{"instance": f.Switch, "fabric": f.Fabric, "side": "initiator", "port": f.Port,
+				"vsan": strconv.Itoa(f.VSAN), "initiator": f.Init, "target": f.Tgt}
+			out = append(out, gen{labels: l, f: func(t float64) float64 {
+				if base {
+					t = -1
+				}
+				arr, fabric := m.flowLatency(f, t)
+				if ect {
+					return arr + fabric
+				}
+				ios := f.IOPS * wobble(f.Key+"i", t)
+				read := strings.Contains(name, "read")
+				if read {
+					ios *= 0.6
+				} else {
+					ios *= 0.4
+				}
+				switch {
+				case strings.HasSuffix(name, "ios_total"):
+					return ios
+				case strings.Contains(name, "dal"):
+					return ios * arr * 0.85 * 1000
+				}
+				return ios * (arr + fabric) * 1000
 			}})
 		}
 	case "sanset_source_last_success_timestamp", "sanset_pull_duration_seconds", "sanset_pull_objects", "sanset_pull_calls",
@@ -434,4 +429,21 @@ func b(x bool) float64 {
 		return 1
 	}
 	return 0
+}
+
+// flowLatency is a flow's time in the array (DAL share) and in the fabric at
+// t, in ms; t < 0 is the normal. Also used by the on-demand per-LUN rows.
+func (m *Metrics) flowLatency(f FlowInfo, t float64) (arr, fabric float64) {
+	arr = (0.35 + 0.9*frac(f.Key)) * wobble(f.Key, t)
+	fabric = 0.1 * wobble(f.Key+"f", t)
+	if t >= 0 {
+		arr += 1.1 * f.Hot * m.ramp(t)
+		fabric += f.FabricMs * m.ramp(t)
+	}
+	return arr, fabric
+}
+
+// groupLatency is a storage group's write response time at t (ms).
+func (m *Metrics) groupLatency(g GroupInfo, t float64) float64 {
+	return g.Base*wobble(g.Name, t) + g.Hot*m.ramp(t) + pattern(g.Pattern, t)
 }

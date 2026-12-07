@@ -341,7 +341,11 @@ func (s *Server) collectorGet(ctx context.Context, path string, q url.Values, ou
 	if err != nil {
 		return err
 	}
-	resp, err := collectorClient.Do(req)
+	c := s.CollectorClient
+	if c == nil {
+		c = collectorClient
+	}
+	resp, err := c.Do(req)
 	if err != nil {
 		return err
 	}

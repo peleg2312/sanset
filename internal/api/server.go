@@ -34,6 +34,8 @@ type Server struct {
 	// CollectorURL is where on-demand reads go (SAN flow LUNs, device
 	// latency): the collector Service, which hands them to the leader.
 	CollectorURL string
+	// CollectorClient sends those reads; nil means a plain client (40 s timeout).
+	CollectorClient *http.Client
 
 	capCache    cache[*capacityResp]
 	heatCache   cache[*heatmapResp]
