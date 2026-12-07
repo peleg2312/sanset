@@ -295,6 +295,15 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
 
 type RightNode = { key: string; group: Card; device: Card; pick?: string; ip?: boolean; now?: number | null };
 
+// Pause the moving dashes while the diagram is off screen (scrolled past): Chrome keeps ticking and painting an SVG
+// animation nobody can see. A stable ref callback, so React attaches it once; React 19 runs the returned cleanup.
+function pauseOffscreen(el: SVGSVGElement | null) {
+  if (!el || typeof IntersectionObserver === "undefined") return;
+  const io = new IntersectionObserver(([e]) => el.classList.toggle("off", !e.isIntersecting));
+  io.observe(el);
+  return () => io.disconnect();
+}
+
 export function SanPath(props: {
   vm: { VC: string; Name: string; Host: string; Datastore: string };
   paths: PathRow[];
@@ -600,7 +609,7 @@ export function SanPath(props: {
     <div ref={box} style={{ overflowX: "auto" }}>
       {/* Fits a 1180 px laptop without a sideways scroll (the LUN column was cut off); scrolls only below that. */}
       <div style={{ minWidth: 820, padding: "8px 12px 4px" }}>
-        <svg className="sp" viewBox={`0 0 ${cx(7) + W + (compact ? 20 : 31)} ${height}`} style={{ width: "100%", height: "auto", display: "block" }} role="img"
+        <svg ref={pauseOffscreen} className="sp" viewBox={`0 0 ${cx(7) + W + (compact ? 20 : 31)} ${height}`} style={{ width: "100%", height: "auto", display: "block" }} role="img"
           aria-label={`SAN path for ${vm.Name}, ${what}: ${lanes.map((l) => `fabric ${l.f || "unknown"} ${l.up} of ${l.hbas} HBAs up`).join(", ")}${problems.length ? `; ${problems.length} problem${problems.length > 1 ? "s" : ""}` : ""}`}>
           {heads.map(([h, x]) => <text key={h} x={x} y={20} textAnchor="middle" fontSize={12} fontWeight={600} fill="#6a6175">{h}</text>)}
           <defs><clipPath id="sp-flclip" clipPathUnits="userSpaceOnUse"><rect x={cx(2)} y={0} width={ex - cx(2)} height={height} /></clipPath></defs>
