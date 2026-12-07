@@ -2,6 +2,7 @@ package api
 
 import (
 	"compress/gzip"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -75,6 +76,52 @@ func TestGzip(t *testing.T) {
 		}
 		if tc.path == "/api/big" && !strings.Contains(string(b), "app-0001") {
 			t.Errorf("%s: body %.60s", tc.path, b)
+		}
+	}
+}
+
+// TestStaticFiles: the UI's files are precompressed, carry an ETag and
+// answer 304 when it matches; client-side routes get index.html.
+func TestStaticFiles(t *testing.T) {
+	big := strings.Repeat("console.log('app-0001');", 200)
+	ui := fstest.MapFS{
+		"index.html":    {Data: []byte("<html><script src=/assets/app.js></script></html>")},
+		"assets/app.js": {Data: []byte(big)},
+	}
+	h := gzipped(spa(ui))
+	get := func(p string, hdr ...string) *http.Response {
+		req := httptest.NewRequest("GET", p, nil)
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Result()
+	}
+	res := get("/assets/app.js", "Accept-Encoding", "gzip")
+	etag := res.Header.Get("ETag")
+	if res.StatusCode != 200 || res.Header.Get("Content-Encoding") != "gzip" || etag == "" ||
+		!strings.Contains(res.Header.Get("Cache-Control"), "immutable") || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/javascript") {
+		t.Fatalf("app.js: %d %v", res.StatusCode, res.Header)
+	}
+	zr, _ := gzip.NewReader(res.Body)
+	if b, _ := io.ReadAll(zr); string(b) != big {
+		t.Fatalf("app.js body %d bytes", len(b))
+	}
+	if res := get("/assets/app.js", "If-None-Match", etag); res.StatusCode != http.StatusNotModified {
+		t.Errorf("If-None-Match: %d, want 304", res.StatusCode)
+	}
+	if res := get("/assets/app.js"); res.Header.Get("Content-Encoding") != "" || res.Header.Get("Content-Length") != fmt.Sprint(len(big)) {
+		t.Errorf("plain: %v", res.Header)
+	}
+	if res := get("/assets/app.js", "Accept-Encoding", "gzip", "Range", "bytes=0-6"); res.StatusCode != http.StatusPartialContent {
+		t.Errorf("range: %d", res.StatusCode)
+	}
+	for _, p := range []string{"/", "/vms/vcsa-prod-01/app-0001", "/assets/"} {
+		res := get(p)
+		b, _ := io.ReadAll(res.Body)
+		if res.StatusCode != 200 || !strings.HasPrefix(string(b), "<html>") || res.Header.Get("Cache-Control") != "no-cache" {
+			t.Errorf("%s: %d %q %v", p, res.StatusCode, b, res.Header)
 		}
 	}
 }
