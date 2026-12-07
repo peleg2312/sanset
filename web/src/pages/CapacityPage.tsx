@@ -180,7 +180,7 @@ function PoolsView() {
       <section className="pn">
         <div className="ph"><h2>Pools, soonest full first</h2><span className="note">Straight-line trend of daily highs; bar spans 1 year</span></div>
         {pools.length === 0 ? (
-          <div className="empty">No capacity series yet. PowerMax SRPs come from Unisphere hourly, PowerFlex pools every cycle, ONTAP aggregates from Harvest.</div>
+          <div className="empty">No capacity data yet. PowerMax fills in hourly; PowerFlex and ONTAP within minutes.</div>
         ) : (
           <div className="scroll">
             <table className="st-tbl">
