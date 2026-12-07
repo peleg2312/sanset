@@ -19,6 +19,18 @@ api:
   # Without rules: the name minus SG_ and _RDM. No match: the cluster or namespace that uses it.
   owners:
     - {match: '^SG_([A-Z0-9]+)_', owner: '$1'}
+  # SANset as a read-only MCP server at /mcp for the Claude Code brain (docs/ai.md).
+  # One "<client> <token>" per line; tokens of 16+ characters; re-read every 30 s.
+  mcp:
+    tokens_file: /etc/sanset/secrets/mcp-tokens
+  # Explain and Ask SANset through the site's model gateway (docs/ai.md). Leave
+  # base_url empty for no model: Ask still gives SANset's own basic answers.
+  ai:
+    base_url: https://ai-gateway.example.local   # same as the brain's ANTHROPIC_BASE_URL
+    key_file: /etc/sanset/secrets/ai-key
+    key_header: x-api-key                       # or bearer
+    model: claude-opus-5-5                      # the model name your gateway knows
+    ca_file: /etc/sanset/ca/internal-ca.pem
 
 collector:
   listen: ":8080"                     # /metrics (self), /healthz, /topology.db for API replicas

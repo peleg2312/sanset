@@ -39,6 +39,13 @@ type Server struct {
 
 	// Owners name storage group owners on the Capacity page (api.owners).
 	Owners []config.OwnerRule
+	// MCP serves the read-only tools at /mcp for AI clients (api.mcp); nil: off.
+	MCP *MCPConfig
+	// AI is the in-app assistant (api.ai); nil: the Explain button falls back
+	// to SANset's own wording and the Ask box is hidden.
+	AI *Assistant
+
+	routes http.Handler // the /api routes without sign-in, for tools run in-process
 
 	capCache   cache[*capacityResp]
 	breakCache cache[*breakdown]
@@ -58,6 +65,8 @@ type Server struct {
 	fabCache      cache[*FabricHealth]
 	diagCache     cache[*Diagnosis]
 	flowCache     cache[*flowSet]
+	insCache      cache[*insightsResp]
+	explainCache  cache[*explainResp]
 	latCache      cache[map[string]float64] // write latency now of every storage group and PowerFlex volume
 	srcMu         sync.Mutex
 }
@@ -148,6 +157,7 @@ func (s *Server) Handler() http.Handler {
 		})(w, r)
 	})
 	s.ocpRoutes(mux)
+	mux.HandleFunc("GET /api/insights", s.insights)
 	mux.HandleFunc("GET /api/capacity", s.capacity)
 	s.capRoutes(mux)
 	mux.HandleFunc("GET /api/heatmap", s.heatmap)
@@ -163,6 +173,15 @@ func (s *Server) Handler() http.Handler {
 		w.Write([]byte("ok\n"))
 	})
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) { metrics.WritePrometheus(w) })
+	s.aiRoutes(mux)
+	s.routes = mux
+	if s.MCP != nil {
+		// Its own bearer tokens: the sign-in guard covers /api/ only.
+		h := s.mcpHandler()
+		for _, m := range []string{"POST", "GET", "DELETE"} {
+			mux.Handle(m+" /mcp", h)
+		}
+	}
 	if s.UI != nil {
 		mux.Handle("GET /", spa(s.UI))
 	}

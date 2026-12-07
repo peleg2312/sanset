@@ -35,6 +35,7 @@ const icons: Record<string, string> = {
   impact: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z",
   capacity: "M4 20V10 M10 20V4 M16 20v-7 M22 20H2",
   reclaim: "M3 12a9 9 0 0 1 15.5-6.2L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-15.5 6.2L3 16 M3 21v-5h5",
+  ask: "M4 5h16v11H9l-5 4z M8 9h8 M8 12h5",
   sources: "M9 2v6 M15 2v6 M6 8h12v4a6 6 0 0 1-12 0z M12 18v4",
 };
 
@@ -88,6 +89,7 @@ export function Layout() {
         <nav className="nav" aria-label="Main">
           <span className="grp">Troubleshoot</span>
           <Item to="/" end icon="home" label="Home" />
+          <Item to="/ask" icon="ask" label="Ask SANset" />
           <Item to="/vms" icon="vms" label="Hosts and VMs" badge={est.data?.SlowTotal} />
           <Item to="/luns" icon="luns" label="LUNs and devices" />
           <Item to="/ocp" icon="ocp" label="OpenShift volumes" />

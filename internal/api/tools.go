@@ -1,0 +1,551 @@
+package api
+
+// Read-only tools over SANset's own API, for AI clients: the MCP endpoint
+// (/mcp, used by the site's Claude Code "brain") and the in-app assistant
+// both use this one list. Every tool is a GET on an existing /api route run
+// in-process, so answers come from the topology snapshot and the same caches
+// the UI uses: an AI client never adds a call to an array, switch or vCenter.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Tool is one read-only question an AI client can ask SANset.
+type Tool struct {
+	Name        string
+	Title       string
+	Description string
+	Schema      map[string]any // JSON Schema of the arguments
+	run         func(ctx context.Context, s *Server, a args) (any, error)
+}
+
+// maxToolBytes caps one answer, so a model's context is never flooded; lists
+// say how to page instead.
+const maxToolBytes = 48 << 10
+
+type args map[string]any
+
+func (a args) str(k string) string {
+	switch v := a[k].(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(v)
+	}
+	return ""
+}
+
+func (a args) num(k string, def, maxV int) int {
+	var n int
+	switch v := a[k].(type) {
+	case float64:
+		n = int(v)
+	case string:
+		var err error
+		if n, err = strconv.Atoi(v); err != nil {
+			return def
+		}
+	default:
+		return def
+	}
+	if n < 0 {
+		return def
+	}
+	return min(n, maxV)
+}
+
+func (a args) flag(k string) bool {
+	switch v := a[k].(type) {
+	case bool:
+		return v
+	case string:
+		return v == "true" || v == "1"
+	}
+	return false
+}
+
+// toolErr is an answer the model should read and act on (bad argument, not
+// found), not a server failure.
+type toolErr struct{ msg string }
+
+func (e toolErr) Error() string { return e.msg }
+
+func obj(props map[string]any, required ...string) map[string]any {
+	if required == nil {
+		required = []string{}
+	}
+	return map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}
+}
+
+func pStr(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+func pInt(desc string) map[string]any { return map[string]any{"type": "integer", "description": desc} }
+func pBool(desc string) map[string]any {
+	return map[string]any{"type": "boolean", "description": desc}
+}
+func pEnum(desc string, vals ...string) map[string]any {
+	return map[string]any{"type": "string", "description": desc, "enum": vals}
+}
+
+var vmArgs = map[string]any{
+	"name":    pStr("VM name as in vCenter (exact, or a unique prefix)"),
+	"vcenter": pStr("vCenter name; only needed when two vCenters have a VM with this name"),
+}
+
+var hostArgs = map[string]any{
+	"name":    pStr("ESXi host name (exact, or a unique prefix)"),
+	"vcenter": pStr("vCenter name; only needed when the name is in two vCenters"),
+}
+
+// Tools lists every tool, in the order clients show them.
+func Tools() []Tool { return toolList }
+
+var toolList = []Tool{
+	{
+		Name: "search", Title: "Find anything",
+		Description: "Find VMs, ESXi hosts, datastores, LUNs/devices (by NAA or WWN), OpenShift PVCs and vCenters by name prefix. " +
+			"Start here when you only have a name, a WWPN or part of an NAA. Returns kind, ref and name of each hit.",
+		Schema: obj(map[string]any{"query": pStr("one or more name prefixes, e.g. 'ora-prod' or '60000970'"), "limit": pInt("hits to return, default 20, at most 50")}, "query"),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/search", url.Values{"q": {a.str("query")}, "limit": {strconv.Itoa(a.num("limit", 20, 50))}})
+		},
+	},
+	{
+		Name: "estate_summary", Title: "Estate counts",
+		Description: "Counts of vCenters, hosts, VMs, LUNs, arrays, switches and open issues in the current topology snapshot, and when it was built.",
+		Schema:      obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/summary", nil)
+		},
+	},
+	{
+		Name: "slow_now", Title: "What is slow now",
+		Description: "Estate-wide view of storage latency right now: the slowest VMs (write latency over the slow threshold and well above their 4-week normal), " +
+			"the most common causes, arrays and the storage groups that are slow. Use for 'is anything slow', 'what is the worst now'.",
+		Schema: obj(map[string]any{"limit": pInt("slow VMs to list, default 25, at most 200")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			v, err := s.get(ctx, "/api/estate", nil)
+			if err != nil {
+				return nil, err
+			}
+			if m, ok := v.(map[string]any); ok {
+				if l, ok := m["Slow"].([]any); ok {
+					m["Slow"] = l[:min(len(l), a.num("limit", 25, 200))]
+				}
+			}
+			return v, nil
+		},
+	},
+	{
+		Name: "insights", Title: "Off normal and filling up",
+		Description: "What stands out now: storage groups, PowerFlex volumes and NetApp volumes whose write latency is several times their " +
+			"4-week normal, and pools (PowerMax SRPs, PowerFlex pools, ONTAP aggregates) that will be full soon at their current growth.",
+		Schema: obj(map[string]any{"days": pInt("list pools full within this many days, default 90")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/insights", url.Values{"days": {strconv.Itoa(a.num("days", 90, 3650))}})
+		},
+	},
+	{
+		Name: "vm", Title: "VM storage path",
+		Description: "One VM's full SAN path: ESXi host, HBAs and their fabric, FI, MDS ports, array ports, storage groups and every disk " +
+			"(datastore LUN or RDM) with its array, pool and size, plus path problems.",
+		Schema: obj(vmArgs, "name"),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			vc, name, err := s.resolve(ctx, "vm", a.str("vcenter"), a.str("name"))
+			if err != nil {
+				return nil, err
+			}
+			return s.get(ctx, "/api/vms/"+url.PathEscape(vc)+"/"+url.PathEscape(name), nil)
+		},
+	},
+	{
+		Name: "diagnose_vm", Title: "Why is this VM slow",
+		Description: "SANset's diagnosis of one VM's storage latency: a verdict (where the time goes and the cause code), each hop checked " +
+			"(host/HBA, fabric, array front end, storage group, pool, NetApp or PowerFlex), neighbours that grew, and what SANset cannot see. " +
+			"Cause codes are listed in docs/diagnosis.md. Prefer this over reading raw numbers.",
+		Schema: obj(vmArgs, "name"),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			vc, name, err := s.resolve(ctx, "vm", a.str("vcenter"), a.str("name"))
+			if err != nil {
+				return nil, err
+			}
+			return s.get(ctx, "/api/vms/"+url.PathEscape(vc)+"/"+url.PathEscape(name)+"/diagnosis", nil)
+		},
+	},
+	{
+		Name: "vm_latency", Title: "VM latency history",
+		Description: "One VM's write/read latency (ms) and IOPS over a time range, summarised as now, average, peak and when the peak was. " +
+			"Use to see whether a problem is new, recurring or over.",
+		Schema: obj(map[string]any{"name": vmArgs["name"], "vcenter": vmArgs["vcenter"], "range": pEnum("time range, default 24h", "1h", "6h", "24h", "7d", "30d")}, "name"),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			vc, name, err := s.resolve(ctx, "vm", a.str("vcenter"), a.str("name"))
+			if err != nil {
+				return nil, err
+			}
+			rng := map[string]string{"1h": "1h", "6h": "6h", "24h": "24h", "7d": "168h", "30d": "720h"}[a.str("range")]
+			if rng == "" {
+				rng = "24h"
+			}
+			v, err := s.get(ctx, "/api/vms/"+url.PathEscape(vc)+"/"+url.PathEscape(name)+"/latency", url.Values{"range": {rng}})
+			if err != nil {
+				return nil, err
+			}
+			return summariseSeries(vc, name, v), nil
+		},
+	},
+	{
+		Name: "list_vms", Title: "List VMs",
+		Description: "Page through VMs with filters, server-side. sort: name, -lat (slowest write first), -rlat (slowest read first), -iops. " +
+			"problems=true keeps VMs with path or LUN problems.",
+		Schema: obj(map[string]any{
+			"query": pStr("name filter"), "vcenter": pStr("vCenter"), "cluster": pStr("compute cluster"), "host": pStr("ESXi host"),
+			"has_rdm": pBool("only VMs with RDMs"), "problems": pBool("only VMs with problems"),
+			"sort": pEnum("order", "name", "-lat", "-rlat", "-iops"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := pageArgs(a, 25)
+			for k, p := range map[string]string{"query": "q", "vcenter": "vc", "cluster": "cluster", "host": "host"} {
+				q.Set(p, a.str(k))
+			}
+			setFlag(q, "rdm", a.flag("has_rdm"))
+			setFlag(q, "problems", a.flag("problems"))
+			return s.get(ctx, "/api/vms", q)
+		},
+	},
+	{
+		Name: "host", Title: "ESXi host",
+		Description: "One ESXi host: cluster, FI, HBAs with WWPNs and fabric login state, its LUNs and VMs.",
+		Schema:      obj(hostArgs, "name"),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			vc, name, err := s.resolve(ctx, "host", a.str("vcenter"), a.str("name"))
+			if err != nil {
+				return nil, err
+			}
+			return s.get(ctx, "/api/hosts/"+url.PathEscape(vc)+"/"+url.PathEscape(name), nil)
+		},
+	},
+	{
+		Name: "lun", Title: "LUN / device",
+		Description: "One LUN or device by NAA: array, storage group or volume, size, which hosts see it, which VMs use it (datastore or RDM), " +
+			"and whether it is an orphan or stale RDM. Answers 'can I remove this LUN'.",
+		Schema: obj(map[string]any{"naa": pStr("NAA id, e.g. 60000970000197900123533030304132 (with or without 'naa.')")}, "naa"),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			naa := strings.TrimPrefix(strings.ToLower(a.str("naa")), "naa.")
+			if naa == "" {
+				return nil, toolErr{"naa is required"}
+			}
+			return s.get(ctx, "/api/luns/"+url.PathEscape(naa), nil)
+		},
+	},
+	{
+		Name: "list_luns", Title: "List LUNs",
+		Description: "Page through LUNs and devices. kind: datastore, rdm, orphan, stale_rdm, conflict, openshift. slow=true lists devices in " +
+			"storage groups slow now, slowest first.",
+		Schema: obj(map[string]any{
+			"query": pStr("NAA or name filter"), "kind": pStr("LUN kind"), "array": pStr("array serial or name"),
+			"slow": pBool("only devices in slow storage groups"), "sort": pStr("order, e.g. -size"),
+			"limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := pageArgs(a, 25)
+			q.Set("q", a.str("query"))
+			q.Set("kind", a.str("kind"))
+			q.Set("array", a.str("array"))
+			setFlag(q, "slow", a.flag("slow"))
+			return s.get(ctx, "/api/luns", q)
+		},
+	},
+	{
+		Name: "impact", Title: "What breaks if",
+		Description: "Maintenance impact: which VMs lose all storage access, and which lose redundancy, if a switch, switch port, whole fabric, " +
+			"fabric interconnect or ESXi host goes down. Answers 'what breaks if I reboot X'.",
+		Schema: obj(map[string]any{
+			"kind":  pEnum("what goes down", "switch", "port", "fabric", "fi", "host"),
+			"value": pStr("its name: switch name, 'switch/fc1/5' for a port, 'A' or 'B' for a fabric, FI name, or 'vcenter/host'"),
+			"limit": pInt("VMs listed per group, default 25, at most 200"),
+		}, "kind", "value"),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/impact", url.Values{"kind": {a.str("kind")}, "value": {a.str("value")}, "limit": {strconv.Itoa(a.num("limit", 25, 200))}})
+		},
+	},
+	{
+		Name: "fabric_health", Title: "Fabric health",
+		Description: "Both SAN fabrics: switches, ISLs and port-channels, ports with errors, credit loss or TxWait, slow-drain suspects, logged-out HBAs.",
+		Schema:      obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/fabric/health", nil)
+		},
+	},
+	{
+		Name: "capacity", Title: "Pool capacity and runway",
+		Description: "Every pool (PowerMax SRP, PowerFlex storage pool, ONTAP aggregate): used, total, subscribed, growth per day, " +
+			"and days until full with a 95% band. Sorted by days left.",
+		Schema: obj(map[string]any{"window": pEnum("history used for the trend, default 90d", "30d", "90d", "180d"), "limit": pInt("pools, default 30")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			win := a.str("window")
+			if win == "" {
+				win = "90d"
+			}
+			v, err := s.get(ctx, "/api/capacity", url.Values{"window": {win}})
+			if err != nil {
+				return nil, err
+			}
+			if m, ok := v.(map[string]any); ok {
+				if l, ok := m["Pools"].([]any); ok {
+					l = l[:min(len(l), a.num("limit", 30, 500))]
+					for _, p := range l {
+						if pm, ok := p.(map[string]any); ok {
+							delete(pm, "History") // a point per day: too long for a model
+						}
+					}
+					m["Pools"] = l
+				}
+			}
+			return v, nil
+		},
+	},
+	{
+		Name: "capacity_by_owner", Title: "Capacity by owner",
+		Description: "Allocated capacity per owner (from the storage group name, else who uses it) or, with view=groups, per storage group / volume.",
+		Schema: obj(map[string]any{
+			"view": pEnum("owners (default) or groups", "owners", "groups"), "query": pStr("name filter"),
+			"owner": pStr("groups of this owner (view=groups)"), "array": pStr("array (view=groups)"),
+			"platform": pEnum("platform (view=groups)", "powermax", "powerflex", "netapp"),
+			"sort":     pStr("order, e.g. -allocated"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := pageArgs(a, 25)
+			q.Set("q", a.str("query"))
+			path := "/api/capacity/owners"
+			if a.str("view") == "groups" {
+				path = "/api/capacity/groups"
+				q.Set("owner", a.str("owner"))
+				q.Set("array", a.str("array"))
+				q.Set("platform", a.str("platform"))
+			}
+			return s.get(ctx, path, q)
+		},
+	},
+	{
+		Name: "reclaim", Title: "Space to reclaim",
+		Description: "Capacity that can be given back: orphan LUNs, stale RDMs, unused datastores. safe_only=true keeps items SANset found no user for.",
+		Schema:      obj(map[string]any{"kind": pStr("item kind filter"), "safe_only": pBool("only items with no user"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := pageArgs(a, 25)
+			q.Set("kind", a.str("kind"))
+			setFlag(q, "safe", a.flag("safe_only"))
+			return s.get(ctx, "/api/reclaim", q)
+		},
+	},
+	{
+		Name: "openshift_volumes", Title: "OpenShift volumes",
+		Description: "OpenShift persistent volumes with the array behind each claim. With no arguments: per-cluster summary. sort=-lat puts the slowest first.",
+		Schema: obj(map[string]any{
+			"cluster": pStr("OpenShift cluster"), "namespace": pStr("namespace"), "query": pStr("claim or PV name filter"),
+			"backend": pEnum("backend", "powermax", "powerflex", "netapp"), "sort": pStr("order, e.g. -lat"),
+			"limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			if a.str("cluster") == "" && a.str("namespace") == "" && a.str("query") == "" && a.str("backend") == "" {
+				return s.get(ctx, "/api/ocp", nil)
+			}
+			q := pageArgs(a, 25)
+			q.Set("cluster", a.str("cluster"))
+			q.Set("ns", a.str("namespace"))
+			q.Set("q", a.str("query"))
+			q.Set("backend", a.str("backend"))
+			return s.get(ctx, "/api/ocp/pvs", q)
+		},
+	},
+	{
+		Name: "sources", Title: "Data sources",
+		Description: "Each source SANset reads (vCenter exports, Aria, Unisphere, MDS, PowerFlex, UCS, OpenShift, Harvest): version, last success, " +
+			"lag and errors. Check this before trusting a number that looks stale.",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/sources", nil)
+		},
+	},
+}
+
+func pageArgs(a args, def int) url.Values {
+	q := url.Values{"limit": {strconv.Itoa(a.num("limit", def, 100))}, "offset": {strconv.Itoa(a.num("offset", 0, 1<<30))}}
+	if s := a.str("sort"); s != "" {
+		q.Set("sort", s)
+	}
+	return q
+}
+
+func setFlag(q url.Values, k string, v bool) {
+	if v {
+		q.Set(k, "1")
+	}
+}
+
+// RunTool runs one tool and returns its answer as JSON text, cut to
+// maxToolBytes. A toolErr comes back as (message, true, nil): the model reads it.
+func (s *Server) RunTool(ctx context.Context, name string, raw map[string]any) (text string, isErr bool, err error) {
+	var t *Tool
+	for i := range toolList {
+		if toolList[i].Name == name {
+			t = &toolList[i]
+		}
+	}
+	if t == nil {
+		return "unknown tool " + strconv.Quote(name), true, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	v, err := t.run(ctx, s, args(raw))
+	var te toolErr
+	if errors.As(err, &te) {
+		return te.msg, true, nil
+	}
+	if err != nil {
+		return "", true, err
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", true, err
+	}
+	if len(b) > maxToolBytes {
+		b = append(b[:maxToolBytes], []byte("\n…[cut at 48 KB: ask for fewer rows with limit/offset or a narrower filter]")...)
+	}
+	return string(b), false, nil
+}
+
+// get runs a GET on the API's own routes in-process (no sign-in: the caller
+// is already authenticated) and decodes the JSON answer.
+func (s *Server) get(ctx context.Context, path string, q url.Values) (any, error) {
+	if s.routes == nil {
+		return nil, errors.New("api routes not built")
+	}
+	for k, v := range q {
+		if len(v) == 0 || v[0] == "" {
+			delete(q, k)
+		}
+	}
+	u := path
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	rec := httptest.NewRecorder()
+	s.routes.ServeHTTP(rec, req)
+	body := bytes.TrimSpace(rec.Body.Bytes())
+	if rec.Code != http.StatusOK {
+		var e struct{ Error string }
+		if json.Unmarshal(body, &e) == nil && e.Error != "" {
+			if rec.Code == http.StatusNotFound || rec.Code == http.StatusBadRequest {
+				return nil, toolErr{e.Error}
+			}
+			return nil, toolErr{fmt.Sprintf("%s (HTTP %d)", e.Error, rec.Code)}
+		}
+		return nil, toolErr{fmt.Sprintf("HTTP %d: %s", rec.Code, strings.TrimSpace(string(body[:min(len(body), 200)])))}
+	}
+	var v any
+	if err := json.Unmarshal(body, &v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// resolve turns a name (and optional vCenter) into the exact vCenter and
+// name of a VM or host, through search.
+func (s *Server) resolve(ctx context.Context, kind, vc, name string) (string, string, error) {
+	if name == "" {
+		return "", "", toolErr{"name is required"}
+	}
+	if vc != "" {
+		return vc, name, nil
+	}
+	v, err := s.get(ctx, "/api/search", url.Values{"q": {name}, "limit": {"100"}})
+	if err != nil {
+		return "", "", err
+	}
+	var hits []struct{ Kind, Ref, Name string }
+	b, _ := json.Marshal(v.(map[string]any)["Hits"])
+	json.Unmarshal(b, &hits)
+	var exact, prefix []string
+	for _, h := range hits {
+		if h.Kind != kind {
+			continue
+		}
+		if strings.EqualFold(h.Name, name) {
+			exact = append(exact, h.Ref)
+		} else {
+			prefix = append(prefix, h.Ref)
+		}
+	}
+	pick := exact
+	if len(pick) == 0 {
+		pick = prefix
+	}
+	switch {
+	case len(pick) == 1:
+		i := strings.Index(pick[0], "/")
+		return pick[0][:i], pick[0][i+1:], nil
+	case len(pick) == 0:
+		return "", "", toolErr{fmt.Sprintf("no %s named %q; try the search tool", kind, name)}
+	}
+	sort.Strings(pick)
+	return "", "", toolErr{fmt.Sprintf("%q matches %d %ss: %s. Give vcenter, or the full name", name, len(pick), kind, strings.Join(pick[:min(len(pick), 10)], ", "))}
+}
+
+// summariseSeries turns the VM latency answer into now/avg/peak per metric.
+func summariseSeries(vc, name string, v any) any {
+	m, _ := v.(map[string]any)
+	ser, _ := m["Series"].(map[string]any)
+	out := map[string]any{"VC": vc, "Name": name, "Range": m["Range"]}
+	stats := map[string]any{}
+	for metric, sv := range ser {
+		list, _ := sv.([]any)
+		var n int
+		var sum, peak, last float64
+		var peakAt, lastAt float64
+		peak = math.Inf(-1)
+		for _, one := range list {
+			om, _ := one.(map[string]any)
+			pts, _ := om["Points"].([]any)
+			for _, p := range pts {
+				pp, _ := p.([]any)
+				if len(pp) != 2 {
+					continue
+				}
+				t, _ := pp[0].(float64)
+				val, _ := pp[1].(float64)
+				n++
+				sum += val
+				if val > peak {
+					peak, peakAt = val, t
+				}
+				if t >= lastAt {
+					last, lastAt = val, t
+				}
+			}
+		}
+		if n == 0 {
+			stats[strings.TrimPrefix(metric, "sanset_vm_")] = "no data"
+			continue
+		}
+		stats[strings.TrimPrefix(metric, "sanset_vm_")] = map[string]any{
+			"now": round2(last), "avg": round2(sum / float64(n)), "peak": round2(peak),
+			"peak_at": time.Unix(int64(peakAt), 0).UTC().Format(time.RFC3339), "points": n,
+		}
+	}
+	out["Stats"] = stats
+	return out
+}

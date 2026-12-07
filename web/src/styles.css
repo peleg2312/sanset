@@ -439,3 +439,25 @@ a.vstat:hover { border-color: var(--ink); color: var(--ink); }
 table.fixed { table-layout: fixed; }
 table.fixed th { overflow: hidden; text-overflow: ellipsis; }
 table.fixed td { overflow-wrap: anywhere; }
+
+/* Explain (VM page) and Ask SANset. */
+.explain-btn { min-height: 36px; margin: 8px 0 2px; font-size: 13.5px; }
+.explain { margin: 10px 0 2px; padding: 10px 12px; border-left: 3px solid var(--ink); background: #fbf7f1; border-radius: 0 6px 6px 0; }
+.explain p { margin: 0 0 4px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.ask .pb { display: flex; flex-direction: column; gap: 12px; }
+.ask-intro p { margin: 0 0 10px; max-width: 70ch; }
+.ask-intro .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.ask-chip { min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid #c9bcae; background: #fff; color: var(--ink); font: 500 14px Inter, sans-serif; cursor: pointer; }
+.ask-chip:hover { border-color: var(--ink); }
+.ask-log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+.ask-q { align-self: flex-end; margin-left: auto; max-width: 70ch; width: fit-content; background: var(--ink); color: #fff; padding: 8px 12px; border-radius: 12px 12px 2px 12px; }
+.ask-a { margin-top: 8px; max-width: 80ch; }
+.ask-a p { margin: 0 0 6px; }
+.ask-a ul { margin: 0 0 6px; padding-left: 20px; }
+.ask-steps summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
+.ask-steps ul { font-size: 12.5px; color: var(--ink-2); }
+.ask-steps code { font-size: 12px; }
+.ask-form { display: flex; gap: 8px; position: sticky; bottom: 0; background: #fff; padding-top: 8px; }
+.ask-form input { flex: 1; min-height: 44px; padding: 0 12px; border: 1px solid #c9bcae; border-radius: 8px; font: 15px Inter, sans-serif; }
+.ask-form input:focus-visible { outline: 3px solid #e4572e; outline-offset: 1px; }

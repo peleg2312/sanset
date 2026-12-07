@@ -1,0 +1,243 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/peleg2312/sanset/internal/demo"
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// aiDemo is a small demo estate (with the planted slow VMs) behind a Server.
+func aiDemo(t *testing.T) (*Server, http.Handler) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("builds a demo estate")
+	}
+	e := demo.Build(demo.Scale{VCenters: 3, Hosts: 160, VMs: 2400})
+	db := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := topology.Build(context.Background(), db, e.Exports, e.Inputs); err != nil {
+		t.Fatal(err)
+	}
+	dm := &demo.Metrics{E: e}
+	vm := httptest.NewServer(dm)
+	t.Cleanup(vm.Close)
+	col := httptest.NewServer(&demo.OnDemand{M: dm})
+	t.Cleanup(col.Close)
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(db); err != nil {
+		t.Fatal(err)
+	}
+	tok := filepath.Join(t.TempDir(), "tokens")
+	os.WriteFile(tok, []byte("# brain clients\nbrain-san 0123456789abcdef0123\n"), 0o600)
+	s := &Server{Snaps: snaps, UI: fstest.MapFS{"index.html": {Data: []byte("<html>ui</html>")}}, Metrics: &VMClient{URL: vm.URL}, CollectorURL: col.URL, MCP: &MCPConfig{TokensFile: tok, Version: "test"}}
+	return s, s.Handler()
+}
+
+func rpc(t *testing.T, h http.Handler, token, body string) (int, map[string]any) {
+	t.Helper()
+	req := httptest.NewRequest("POST", "/mcp", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var out map[string]any
+	json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out
+}
+
+func toolText(t *testing.T, res map[string]any) (string, bool) {
+	t.Helper()
+	r, _ := res["result"].(map[string]any)
+	c, _ := r["content"].([]any)
+	if len(c) != 1 {
+		t.Fatalf("tool result: %+v", res)
+	}
+	isErr, _ := r["isError"].(bool)
+	return c[0].(map[string]any)["text"].(string), isErr
+}
+
+func TestMCP(t *testing.T) {
+	_, h := aiDemo(t)
+	const tok = "0123456789abcdef0123"
+	if code, _ := rpc(t, h, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`); code != 401 {
+		t.Fatalf("no token: %d", code)
+	}
+	if code, _ := rpc(t, h, "wrong-token-wrong-token", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`); code != 401 {
+		t.Fatalf("wrong token: %d", code)
+	}
+	_, res := rpc(t, h, tok, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"claude-code","version":"2"}}}`)
+	r := res["result"].(map[string]any)
+	if r["protocolVersion"] != "2025-06-18" || r["serverInfo"].(map[string]any)["name"] != "sanset" {
+		t.Fatalf("initialize: %+v", res)
+	}
+	if code, _ := rpc(t, h, tok, `{"jsonrpc":"2.0","method":"notifications/initialized"}`); code != 202 {
+		t.Fatalf("notification: %d", code)
+	}
+	_, res = rpc(t, h, tok, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	tools := res["result"].(map[string]any)["tools"].([]any)
+	if len(tools) != len(Tools()) {
+		t.Fatalf("tools/list: %d", len(tools))
+	}
+	for _, x := range tools {
+		if x.(map[string]any)["annotations"].(map[string]any)["readOnlyHint"] != true {
+			t.Errorf("%v not read-only", x.(map[string]any)["name"])
+		}
+	}
+
+	_, res = rpc(t, h, tok, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"ora-prod-db7"}}}`)
+	if txt, isErr := toolText(t, res); isErr || !strings.Contains(txt, "ora-prod-db71") {
+		t.Fatalf("search: %s", txt)
+	}
+	// A VM by name alone: the tool finds its vCenter.
+	_, res = rpc(t, h, tok, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"diagnose_vm","arguments":{"name":"ora-prod-db71"}}}`)
+	txt, isErr := toolText(t, res)
+	var d Diagnosis
+	if json.Unmarshal([]byte(txt), &d); isErr || d.Verdict.Case != "pmax-fe-director" {
+		t.Fatalf("diagnose_vm: %s", txt[:min(len(txt), 400)])
+	}
+	_, res = rpc(t, h, tok, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"vm_latency","arguments":{"name":"ora-prod-db71","range":"6h"}}}`)
+	if txt, isErr := toolText(t, res); isErr || !strings.Contains(txt, `"write_latency_ms":{"avg"`) {
+		t.Fatalf("vm_latency: %s", txt)
+	}
+	// Bad input is an answer the model reads, not a protocol error.
+	_, res = rpc(t, h, tok, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"vm","arguments":{"name":"no-such-vm-anywhere"}}}`)
+	if txt, isErr := toolText(t, res); !isErr || !strings.Contains(txt, "no vm named") {
+		t.Fatalf("missing vm: %v %s", isErr, txt)
+	}
+	_, res = rpc(t, h, tok, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"drop_table","arguments":{}}}`)
+	if _, isErr := toolText(t, res); !isErr {
+		t.Fatal("unknown tool answered")
+	}
+	_, res = rpc(t, h, tok, `{"jsonrpc":"2.0","id":8,"method":"resources/list"}`)
+	if res["error"].(map[string]any)["code"].(float64) != -32601 {
+		t.Fatalf("unknown method: %+v", res)
+	}
+	// Every tool answers on the demo estate (no tool should fail on good input).
+	for _, c := range []struct{ tool, args string }{
+		{"estate_summary", `{}`}, {"slow_now", `{"limit":5}`}, {"insights", `{}`}, {"vm", `{"name":"ora-prod-db71"}`},
+		{"list_vms", `{"sort":"-lat","limit":5}`}, {"list_luns", `{"kind":"orphan","limit":5}`}, {"fabric_health", `{}`},
+		{"impact", `{"kind":"fabric","value":"B","limit":5}`}, {"capacity", `{"limit":5}`}, {"capacity_by_owner", `{"limit":5}`},
+		{"capacity_by_owner", `{"view":"groups","limit":5}`}, {"reclaim", `{"limit":5}`}, {"openshift_volumes", `{}`}, {"sources", `{}`},
+	} {
+		_, res := rpc(t, h, tok, `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"`+c.tool+`","arguments":`+c.args+`}}`)
+		if txt, isErr := toolText(t, res); isErr || len(txt) < 10 || len(txt) > maxToolBytes+200 {
+			t.Errorf("%s %s: error=%v %d bytes: %s", c.tool, c.args, isErr, len(txt), txt[:min(len(txt), 300)])
+		}
+	}
+}
+
+func TestInsights(t *testing.T) {
+	_, h := aiDemo(t)
+	var in insightsResp
+	if code := get(t, h, "/api/insights?days=3650", &in); code != 200 {
+		t.Fatalf("insights: %d", code)
+	}
+	if in.BaselineFrom != "computed" || in.OffNormalTotal == 0 {
+		t.Fatalf("insights: %+v", in)
+	}
+	kinds := map[string]bool{}
+	for _, o := range in.OffNormal {
+		kinds[o.Kind] = true
+		if o.NowMs < slowMs || o.NowMs < slowRatio*o.NormalMs {
+			t.Errorf("not off normal: %+v", o)
+		}
+	}
+	for _, k := range []string{"sg", "pflex"} { // the small estate has no NetApp cases
+		if !kinds[k] {
+			t.Errorf("no %s off normal in the demo: %+v", k, in.OffNormal)
+		}
+	}
+	if len(in.FillingUp) == 0 {
+		t.Errorf("no pool filling up within 10 years")
+	}
+}
+
+func post(t *testing.T, h http.Handler, path string, body any, out any) int {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", path, bytes.NewReader(b)))
+	if out != nil && rec.Code == 200 {
+		if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+	}
+	return rec.Code
+}
+
+func TestAssistantWithoutModel(t *testing.T) {
+	_, h := aiDemo(t)
+	var ex explainResp
+	if code := post(t, h, "/api/ai/explain", map[string]string{"VC": "vc-a", "Name": "nope"}, &ex); code == 200 {
+		t.Errorf("explain of a missing VM: %d %+v", code, ex)
+	}
+	var hit struct{ Hits []topology.Hit }
+	get(t, h, "/api/search?q=ora-prod-db71", &hit)
+	vc, name, _ := strings.Cut(hit.Hits[0].Ref, "/")
+	if post(t, h, "/api/ai/explain", map[string]string{"VC": vc, "Name": name}, &ex); ex.By != "sanset" || !strings.Contains(ex.Text, "First check") {
+		t.Fatalf("explain: %+v", ex)
+	}
+	for _, c := range []struct{ q, tool, want string }{
+		{"Why is ora-prod-db71 slow?", "diagnose_vm", "ora-prod-db71"},
+		{"What is slow right now?", "insights", "normal"},
+		{"What breaks if I reboot fabric B?", "impact", "fabric B"},
+		{"Which pools fill up soon?", "insights", "pool"},
+		{"Can I remove LUNs nobody uses?", "reclaim", "Reclaim page"},
+	} {
+		var a askResp
+		if code := post(t, h, "/api/ai/ask", askReq{Question: c.q}, &a); code != 200 || a.By != "sanset" ||
+			len(a.Steps) == 0 || a.Steps[0].Tool != c.tool || !strings.Contains(a.Answer, c.want) {
+			t.Errorf("%q: %d %+v", c.q, code, a)
+		}
+	}
+}
+
+// fakeModel asks for one tool, then answers with what the tool said.
+type fakeModel struct{ asked []string }
+
+func (f *fakeModel) Name() string { return "fake" }
+func (f *fakeModel) Complete(ctx context.Context, system, prompt string) (string, error) {
+	if !strings.Contains(prompt, "pmax-fe-director") {
+		return "", context.DeadlineExceeded
+	}
+	return "Writes are slow because the PowerMax front end is saturated.", nil
+}
+func (f *fakeModel) Agent(ctx context.Context, system string, turns []ChatTurn, tools []Tool, run ToolRunner) (string, []Step, error) {
+	f.asked = append(f.asked, turns[len(turns)-1].Text)
+	txt, isErr := run(ctx, "diagnose_vm", map[string]any{"name": "ora-prod-db71"})
+	var d Diagnosis
+	json.Unmarshal([]byte(txt), &d)
+	return "Verdict: " + d.Verdict.Case, []Step{{Tool: "diagnose_vm", Error: isErr}}, nil
+}
+
+func TestAssistantWithModel(t *testing.T) {
+	s, h := aiDemo(t)
+	fm := &fakeModel{}
+	s.AI = NewAssistant(fm)
+	var st struct{ Model string }
+	if get(t, h, "/api/ai", &st); st.Model != "fake" {
+		t.Fatalf("status: %+v", st)
+	}
+	var a askResp
+	if post(t, h, "/api/ai/ask", askReq{Question: "why is ora-prod-db71 slow", History: []ChatTurn{{"user", "hi"}, {"assistant", "hello"}}}, &a); a.Answer != "Verdict: pmax-fe-director" || a.By != "fake" {
+		t.Fatalf("ask: %+v", a)
+	}
+	var hit struct{ Hits []topology.Hit }
+	get(t, h, "/api/search?q=ora-prod-db71", &hit)
+	vc, name, _ := strings.Cut(hit.Hits[0].Ref, "/")
+	var ex explainResp
+	if post(t, h, "/api/ai/explain", map[string]string{"VC": vc, "Name": name}, &ex); ex.By != "fake" || !strings.Contains(ex.Text, "front end") {
+		t.Fatalf("explain: %+v", ex)
+	}
+}

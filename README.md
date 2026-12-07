@@ -1,7 +1,7 @@
 # SANset
 
 Offline, read-only SAN path and latency explorer for a dark site (a self-hosted stand-in for NetApp DII).
-Design and rules: [CLAUDE.md](CLAUDE.md). Plan: [docs/plan.md](docs/plan.md). Per-source pull design: [docs/sources.md](docs/sources.md).
+Design and rules: [CLAUDE.md](CLAUDE.md). Plan: [docs/plan.md](docs/plan.md). Per-source pull design: [docs/sources.md](docs/sources.md). AI (MCP server for the brain, Ask SANset, insights): [docs/ai.md](docs/ai.md).
 
 ## Status
 

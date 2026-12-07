@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/ai"
 	"github.com/peleg2312/sanset/internal/api"
 	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/collector"
@@ -268,6 +269,18 @@ func runAPI(ctx context.Context, args []string) error {
 			return err
 		}
 		s.Metrics = vc
+	}
+	if m := cfg.API.MCP; m.TokensFile != "" {
+		s.MCP = &api.MCPConfig{TokensFile: m.TokensFile, PerClient: m.PerClient, Version: version}
+		slog.Info("MCP server on /mcp", "tokens", m.TokensFile)
+	}
+	if a := cfg.API.AI; a.BaseURL != "" {
+		m, err := ai.New(a)
+		if err != nil {
+			return err
+		}
+		s.AI = api.NewAssistant(m)
+		slog.Info("assistant uses the model gateway", "url", a.BaseURL, "model", m.Name())
 	}
 	if a := cfg.API.Auth; a.Enabled() {
 		chk, err := auth.NewLDAP(a)

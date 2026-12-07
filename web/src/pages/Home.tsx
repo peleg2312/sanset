@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, issueText, latState, ms, num, type ArrayHealth, type Capacity, type Estate, type Sources, type Summary } from "../api";
+import { api, arrayLabel, issueText, latState, ms, num, type ArrayHealth, type Capacity, type Estate, type Insights, type Sources, type Summary } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { SearchBox } from "../components/SearchBox";
 import { causeTitle } from "../components/Causes";
@@ -9,6 +9,7 @@ import { Sev } from "../components/Sev";
 
 const enc = encodeURIComponent;
 const tasks: [string, string, string][] = [
+  ["/ask", "Ask in plain words", "Any VM, LUN, fabric or pool question, answered from SANset"],
   ["/vms?slow=1", "Why is this VM slow?", "Full SAN path, latency by hop, what is off normal"],
   ["/luns", "Can I remove this LUN?", "Every user of a NAA, with a delete check"],
   ["/impact", "What breaks if I reboot this?", "Paths lost for a switch, FI, host or array port"],
@@ -65,6 +66,7 @@ export function Home() {
   const q = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
   const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), retry: false });
+  const ins = useQuery({ queryKey: ["insights"], queryFn: ({ signal }) => api<Insights>("/api/insights", signal), retry: false, refetchInterval: 120_000 });
   const cap = useQuery({ queryKey: ["capacity", "30d"], queryFn: ({ signal }) => api<Capacity>("/api/capacity?window=30d", signal), retry: false });
   // The header's "open problems" link is /#problems: scroll there once the panel is drawn.
   const { hash, key } = useLocation();
@@ -137,6 +139,20 @@ export function Home() {
                   <span className="note">{r.right}</span>
                 </li>
               ))}
+            </ul>
+          )}
+        </section>
+        <section className="pn" aria-labelledby="h-off">
+          <div className="ph"><h2 id="h-off">Off normal now</h2><span className="note">Write latency against its 4-week normal</span></div>
+          {!ins.data ? <div className="empty">{ins.isPending ? "Loading…" : "Metrics are not reachable."}</div> : ins.data.OffNormal.length === 0 ? <div className="empty">Every storage group and volume is near its normal.</div> : (
+            <ul className="rows">
+              {ins.data.OffNormal.slice(0, 6).map((o) => (
+                <li key={o.Kind + o.System + o.ID}>
+                  <span><Sev s={o.Ratio >= 4 ? "crit" : "warn"} /> {o.Kind === "sg" ? <Link to={`/luns?array=${enc(o.System)}&q=`}>{o.ID}</Link> : o.ID} <span className="note">{o.Label}, {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span></span>
+                  <b title={`normal ${ms(o.NormalMs)}`}>{ms(o.NowMs)}, {o.Ratio.toFixed(1)}×</b>
+                </li>
+              ))}
+              {ins.data.OffNormalTotal > 6 && <li><Link to="/ask">{num(ins.data.OffNormalTotal - 6)} more: ask what is slow now</Link><span /></li>}
             </ul>
           )}
         </section>
