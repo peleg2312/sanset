@@ -60,7 +60,7 @@ export function AskPage() {
     <>
       <div className="pagehead">
         <h1>Ask SANset</h1>
-        <span className="note">{st.data?.Demo ? "Demo: SANset's basic answers (on site, the model behind your gateway answers)" : model ? `Answers by ${model}, using SANset's read-only data` : "Basic answers from SANset (no AI model set up)"}</span>
+        <span className="note">{model ? `Answers by ${model}, using SANset's read-only data` : "Basic answers from SANset (no AI model set up)"}</span>
       </div>
       <section className="pn ask">
         <div className="pb">

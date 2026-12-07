@@ -41,7 +41,7 @@ type Server struct {
 	Owners []config.OwnerRule
 	// MCP serves the read-only tools at /mcp for AI clients (api.mcp); nil: off.
 	MCP *MCPConfig
-	// AI is the in-app assistant (api.ai); nil: the Explain button falls back
+	// AI is the in-app assistant (api.ai); nil: Ask SANset falls back
 	// to SANset's own wording and the Ask box is hidden.
 	AI *Assistant
 
@@ -66,7 +66,6 @@ type Server struct {
 	diagCache     cache[*Diagnosis]
 	flowCache     cache[*flowSet]
 	insCache      cache[*insightsResp]
-	explainCache  cache[*explainResp]
 	latCache      cache[map[string]float64] // write latency now of every storage group and PowerFlex volume
 	srcMu         sync.Mutex
 }

@@ -88,13 +88,6 @@ func TestClaudeAgent(t *testing.T) {
 	if tools := second["tools"].([]any); len(tools) != len(api.Tools()) {
 		t.Fatalf("tools sent: %d", len(tools))
 	}
-	if got, err := c.Complete(context.Background(), "s", "p"); err != nil || got != "The array front end is saturated." {
-		t.Fatalf("complete: %q %v", got, err)
-	}
-	bad, _ := New(config.AI{BaseURL: srv.URL})
-	if _, err := bad.Complete(context.Background(), "s", "p"); err == nil || !strings.Contains(err.Error(), "refused the key") {
-		t.Fatalf("no key: %v", err)
-	}
 }
 
 func mustJSON(v any) string {

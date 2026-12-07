@@ -9,7 +9,7 @@ SANset or on any source.
 | Piece | Where | Needs a model? |
 | --- | --- | --- |
 | MCP server `/mcp` | `sanset api`, for the storage team's Claude Code brain | The brain's own |
-| Ask SANset page, Explain button | SANset UI | The site's model gateway (optional) |
+| Ask SANset page | SANset UI | The site's model gateway (optional) |
 | Insights: off normal now, filling up | Home page, `/api/insights`, Grafana series | No |
 
 ## 1. SANset as an MCP server (for the brain)
@@ -77,13 +77,12 @@ brain to start with SANset for VM, LUN and "what breaks" questions and only
 then drill into one box with powermax-mcp, powerflex-mcp, mds-mcp or ucsc-mcp.
 Copy it to the team's `skills/sanset-triage/`.
 
-## 2. Ask SANset and Explain (in the UI)
+## 2. Ask SANset (in the UI)
 
 **Ask SANset** (left menu) takes questions in plain words. With a model set
 up, the model answers using the same tools as the MCP server, only for the
 signed-in user's question, at most 10 tool rounds, and shows which tools it
-looked at. **Explain** on a slow VM's "Why is it slow" panel turns the
-diagnosis into two or three sentences for a ticket.
+looked at.
 
 ```yaml
 api:
@@ -102,8 +101,7 @@ and nothing else new.
 Without `base_url` (and in the browser demo) nothing breaks: Ask answers the
 common questions itself (why is this VM slow, what is slow now, what breaks if
 I reboot X, which pools fill up, what can I reclaim) by picking the tool from
-the question's words, and the Explain button is not shown, because the verdict
-already is SANset's plain wording. If the model fails or times out, the answer
+the question's words. If the model fails or times out, the answer
 falls back to the same basic answer and says why.
 
 Guardrails: the model gets only read-only tools; tool output is marked as data
