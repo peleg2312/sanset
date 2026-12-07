@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -15,8 +16,8 @@ import (
 const (
 	portDown   = "down"   // link down while something was cabled (logins seen, or the metric says down)
 	portErrors = "errors" // CRC errors in the last hour
-	portDrain  = "drain"  // TxWait: frames waiting for credits (slow drain)
-	portBusy   = "busy"   // 70% or more utilised
+	portDrain  = "drain"  // TxWait past api.thresholds.txwait_warn (1%): frames waiting for credits
+	portBusy   = "busy"   // utilised past api.thresholds.port_warn (70%)
 	portNoZone = "nozone" // logged in, in no active zone
 	portOK     = "ok"
 	portUnused = "unused"
@@ -48,13 +49,26 @@ type FabricHealth struct {
 	Sides     []FabricSide
 	Symmetry  *topology.FabricSymmetry
 	Maps      map[string][]PortCell // per switch
-	Problems  []ProblemPort         // worst first
+	Problems  []ProblemPort         // worst first; at most limit of them (Truncated)
 	Hygiene   map[string]int
 	Examples  []topology.Issue
 	Metrics   bool
 	Errors    []string
 	PortsSeen int
+	// ProblemsTotal counts the problem ports that match the request's
+	// fabric and kind, before the cut to limit; ProblemCounts counts every
+	// problem port per state (down, errors, drain, busy, nozone).
+	ProblemsTotal int
+	ProblemCounts map[string]int
+	Truncated     bool // Problems lists only the worst limit of ProblemsTotal
 }
+
+// Problem port list bounds: on a bad day 2% of ~6,260 ports slow-drain and
+// many more are busy, so only the worst are sent.
+const (
+	fabricProblemsDefault = 200
+	fabricProblemsMax     = 1000
+)
 
 func (s *Server) fabricHealth(w http.ResponseWriter, r *http.Request) {
 	t, err := s.Snaps.Get()
@@ -72,7 +86,29 @@ func (s *Server) fabricHealth(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, h)
+	q := r.URL.Query()
+	writeJSON(w, h.cut(q.Get("fabric"), q.Get("kind"), intParam(r, "limit", fabricProblemsDefault, fabricProblemsMax)))
+}
+
+// cut returns a copy of h (which is cached and shared) with only the worst
+// limit problem ports of the fabric and kind asked for ("" for any).
+func (h *FabricHealth) cut(fabric, kind string, limit int) *FabricHealth {
+	out := *h
+	out.ProblemCounts = map[string]int{}
+	out.Problems = make([]ProblemPort, 0, min(limit, len(h.Problems)))
+	n := 0
+	for _, p := range h.Problems { // already worst first
+		out.ProblemCounts[p.State]++
+		if (fabric != "" && p.Fabric != fabric) || (kind != "" && p.State != kind) {
+			continue
+		}
+		n++
+		if len(out.Problems) < limit {
+			out.Problems = append(out.Problems, p)
+		}
+	}
+	out.ProblemsTotal, out.Truncated = n, n > len(out.Problems)
+	return &out
 }
 
 // attached says what a WWPN is: a host HBA, a PowerMax front-end port (EMC OUI 00:09:7x), or unknown.
@@ -119,6 +155,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		up = try("min by (instance, port) (min_over_time(sanset_mds_port_up[15m]))")
 		txw = try("max by (instance, port) (increase(sanset_mds_port_txwait_total[1h]))")
 	}
+	th := lim()
 	sides := map[string]*FabricSide{}
 	for _, p := range ports {
 		sd := sides[p.Fabric]
@@ -133,7 +170,6 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		sd.Logins += p.Logins
 		k := p.Switch + "/" + p.Port
 		used := p.Logins > 0
-		st := portOK
 		pp := ProblemPort{Switch: p.Switch, Fabric: p.Fabric, Port: p.Port, WWPN: p.WWPN, Host: p.Host, Attached: attached(p),
 			Util: ptr(util, k), CRC: ptr(crc, k)}
 		if v, ok := txw[k]; ok {
@@ -145,29 +181,11 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		if v, ok := up[k]; ok && v == 0 {
 			mdown = true
 		}
-		switch {
-		case mdown || (strings.EqualFold(p.State, "down") && used):
-			st, pp.Cause = portDown, "Link down"
-		case !used:
-			st = portUnused
-		case pp.CRC != nil && *pp.CRC > 0:
-			st, pp.Cause = portErrors, "Bad cable or SFP"
-			if *pp.CRC <= 100 {
-				pp.Cause = "Rising CRC, check SFP"
-			}
-		case pp.TxWaitPct != nil && *pp.TxWaitPct >= 1:
-			st, pp.Cause = portDrain, "Slow drain: frames wait for credits"
-		case pp.Util != nil && *pp.Util >= 0.9:
-			st, pp.Cause = portBusy, "Port saturated"
-		case pp.Util != nil && *pp.Util >= 0.7:
-			st, pp.Cause = portBusy, "Busy, watch"
-		case p.WWPN != "" && !p.Zoned:
-			st, pp.Cause = portNoZone, "Logged in, not zoned"
-		}
+		classifyPort(&pp, p, mdown, th)
 		if used {
 			sd.PortsUsed++
 		}
-		pp.State = st
+		st := pp.State
 		h.Maps[p.Switch] = append(h.Maps[p.Switch], PortCell{Port: p.Port, State: st})
 		if pp.Cause != "" {
 			sd.Problems++
@@ -186,7 +204,14 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		if rank[a.State] != rank[b.State] {
 			return rank[a.State] < rank[b.State]
 		}
-		return val(a.CRC)+val(a.Util) > val(b.CRC)+val(b.Util)
+		// Same state: more errors, then more time waiting on credits, then busier.
+		if val(a.CRC) != val(b.CRC) {
+			return val(a.CRC) > val(b.CRC)
+		}
+		if val(a.TxWaitPct) != val(b.TxWaitPct) {
+			return val(a.TxWaitPct) > val(b.TxWaitPct)
+		}
+		return val(a.Util) > val(b.Util)
 	})
 	for _, cells := range h.Maps {
 		sort.Slice(cells, func(i, j int) bool { return portLess(cells[i].Port, cells[j].Port) })
@@ -199,6 +224,36 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 	}
 	h.Errors = uniq(h.Errors)
 	return h, nil
+}
+
+// classifyPort sets pp's State and Cause from its numbers (pp.CRC, Util,
+// TxWaitPct), the inventory port p and mdown (the switch metric says the link
+// is down). Busy and slow-drain limits come from the Settings screen
+// (api.thresholds, in percent there).
+func classifyPort(pp *ProblemPort, p topology.FabricPort, mdown bool, th *config.Thresholds) {
+	used := p.Logins > 0
+	busyWarn, busyBad, txWarn := th.PortWarn/100, th.PortBad/100, th.TxWaitWarn
+	st, cause := portOK, ""
+	switch {
+	case mdown || (strings.EqualFold(p.State, "down") && used):
+		st, cause = portDown, "Link down"
+	case !used:
+		st = portUnused
+	case pp.CRC != nil && *pp.CRC > 0:
+		st, cause = portErrors, "Bad cable or SFP"
+		if *pp.CRC <= 100 {
+			cause = "Rising CRC, check SFP"
+		}
+	case pp.TxWaitPct != nil && *pp.TxWaitPct >= txWarn:
+		st, cause = portDrain, "Slow drain: frames wait for credits"
+	case pp.Util != nil && *pp.Util >= busyBad:
+		st, cause = portBusy, "Port saturated"
+	case pp.Util != nil && *pp.Util >= busyWarn:
+		st, cause = portBusy, "Busy, watch"
+	case p.WWPN != "" && !p.Zoned:
+		st, cause = portNoZone, "Logged in, not zoned"
+	}
+	pp.State, pp.Cause = st, cause
 }
 
 // portLess orders fc1/2 before fc1/10: by module, then port number.
