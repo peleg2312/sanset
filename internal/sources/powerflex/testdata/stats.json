@@ -1,8 +1,89 @@
-{"Volume": {
-  "4a1b3c2d00000005": {"userDataReadBwc": {"numOccured": 5000, "numSeconds": 5, "totalWeightInKb": 40000},
-                        "userDataWriteBwc": {"numOccured": 2500, "numSeconds": 5, "totalWeightInKb": 20000},
-                        "userDataSdcReadLatency": {"numOccured": 5000, "numSeconds": 5, "totalWeightInKb": 2500000},
-                        "userDataSdcWriteLatency": {"numOccured": 0, "numSeconds": 5, "totalWeightInKb": 0}},
-  "4a1b3c2d00000006": {"userDataReadBwc": {"numOccured": 0, "numSeconds": 5, "totalWeightInKb": 0}},
-  "4a1b3c2d00000007": {"userDataReadBwc": {"numOccured": 0, "numSeconds": 5, "totalWeightInKb": 0}}},
- "StoragePool": {"a1b2c3d400000000": {"maxCapacityInKb": 10737418240, "capacityInUseInKb": 2147483648, "capacityAvailableForVolumeAllocationInKb": 4294967296}}}
+{
+ "Volume": {
+  "4a1b3c2d00000005": {
+   "userDataReadBwc": {
+    "numOccured": 5000,
+    "numSeconds": 5,
+    "totalWeightInKb": 40000
+   },
+   "userDataWriteBwc": {
+    "numOccured": 2500,
+    "numSeconds": 5,
+    "totalWeightInKb": 20000
+   },
+   "userDataSdcReadLatency": {
+    "numOccured": 5000,
+    "numSeconds": 5,
+    "totalWeightInKb": 2500000
+   },
+   "userDataSdcWriteLatency": {
+    "numOccured": 0,
+    "numSeconds": 5,
+    "totalWeightInKb": 0
+   }
+  },
+  "4a1b3c2d00000006": {
+   "userDataReadBwc": {
+    "numOccured": 0,
+    "numSeconds": 5,
+    "totalWeightInKb": 0
+   }
+  },
+  "4a1b3c2d00000007": {
+   "userDataReadBwc": {
+    "numOccured": 0,
+    "numSeconds": 5,
+    "totalWeightInKb": 0
+   }
+  }
+ },
+ "StoragePool": {
+  "a1b2c3d400000000": {
+   "maxCapacityInKb": 10737418240,
+   "capacityInUseInKb": 2147483648,
+   "capacityAvailableForVolumeAllocationInKb": 4294967296,
+   "primaryReadBwc": {
+    "numOccured": 20000,
+    "numSeconds": 5,
+    "totalWeightInKb": 160000
+   },
+   "primaryWriteBwc": {
+    "numOccured": 10000,
+    "numSeconds": 5,
+    "totalWeightInKb": 80000
+   },
+   "fwdRebuildReadBwc": {
+    "numOccured": 500,
+    "numSeconds": 5,
+    "totalWeightInKb": 512000
+   },
+   "fwdRebuildWriteBwc": {
+    "numOccured": 500,
+    "numSeconds": 5,
+    "totalWeightInKb": 512000
+   },
+   "rebalanceReadBwc": {
+    "numOccured": 0,
+    "numSeconds": 5,
+    "totalWeightInKb": 0
+   },
+   "degradedHealthyCapacityInKb": 1048576,
+   "degradedFailedCapacityInKb": 0,
+   "failedCapacityInKb": 0
+  }
+ },
+ "Device": {
+  "de00000000000001": {
+   "avgReadLatencyInMicrosec": 300,
+   "avgWriteLatencyInMicrosec": 450
+  },
+  "de00000000000002": {
+   "avgReadLatencyInMicrosec": 21000,
+   "avgWriteLatencyInMicrosec": 38000
+  },
+  "de00000000000003": {
+   "avgReadLatencyInMicrosec": 250,
+   "avgWriteLatencyInMicrosec": 400
+  }
+ }
+}

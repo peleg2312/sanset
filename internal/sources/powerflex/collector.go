@@ -57,6 +57,25 @@ type Inventory struct {
 	Pools     []Pool    `json:"pools"`
 	Volumes   []Volume  `json:"volumes"`
 	SDCs      []SDC     `json:"sdcs"`
+	// Devices and SDSs: the disks behind each pool and the servers holding
+	// them, so the 5-minute cycle can say which SDS has a slow disk. Read best
+	// effort: a gateway that refuses them only loses the per-disk check.
+	Devices []Device `json:"devices,omitempty"`
+	SDSs    []SDS    `json:"sdss,omitempty"`
+}
+
+// Device is one disk an SDS contributes to a pool.
+type Device struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	SDSID  string `json:"sdsId"`
+	PoolID string `json:"storagePoolId"`
+}
+
+// SDS is one PowerFlex storage server.
+type SDS struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // Hash is stable for the same content (Collected excluded).
@@ -114,7 +133,7 @@ func (inv *Inventory) DeviceIDs(volID string) []string {
 	return []string{"eui." + s + v, "eui." + v + s}
 }
 
-// ReadInventory reads system, pools, volumes and SDCs (4 GET calls).
+// ReadInventory reads system, pools, volumes and SDCs (4 GET calls), then SDSs and devices (2 more, best effort).
 func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, error) {
 	inv := &Inventory{Name: c.src.Name, Collected: now}
 	var systems []struct {
@@ -156,6 +175,14 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 	}
 	sort.Slice(inv.SDCs, func(i, j int) bool { return inv.SDCs[i].ID < inv.SDCs[j].ID })
 	sort.Slice(inv.Pools, func(i, j int) bool { return inv.Pools[i].ID < inv.Pools[j].ID })
+	// Best effort: without them only the per-disk latency check is lost.
+	var devs []Device
+	var sdss []SDS
+	if c.get(ctx, "/api/types/Sds/instances", &sdss) == nil && c.get(ctx, "/api/types/Device/instances", &devs) == nil {
+		sort.Slice(devs, func(i, j int) bool { return devs[i].ID < devs[j].ID })
+		sort.Slice(sdss, func(i, j int) bool { return sdss[i].ID < sdss[j].ID })
+		inv.Devices, inv.SDSs = devs, sdss
+	}
 	return inv, nil
 }
 
@@ -185,7 +212,17 @@ func (b BWC) AvgLatencyUs() (float64, bool) {
 }
 
 var volumeProps = []string{"userDataReadBwc", "userDataWriteBwc", "userDataSdcReadLatency", "userDataSdcWriteLatency"}
-var poolProps = []string{"maxCapacityInKb", "capacityInUseInKb", "capacityAvailableForVolumeAllocationInKb"}
+var poolProps = []string{"maxCapacityInKb", "capacityInUseInKb", "capacityAvailableForVolumeAllocationInKb",
+	// User I/O and the background work that competes with it (Dell KB 000059280):
+	// rebuild after a disk or node failure, rebalance after one is added or removed.
+	"primaryReadBwc", "primaryWriteBwc",
+	"fwdRebuildReadBwc", "fwdRebuildWriteBwc", "bckRebuildReadBwc", "bckRebuildWriteBwc", "normRebuildReadBwc", "normRebuildWriteBwc",
+	"rebalanceReadBwc", "rebalanceWriteBwc",
+	"degradedHealthyCapacityInKb", "degradedFailedCapacityInKb", "failedCapacityInKb"}
+
+// deviceProps are the per-disk latency meters (scli --query_device_latency_meters).
+// Assumed names; the probe shows whether the gateway returns them.
+var deviceProps = []string{"avgReadLatencyInMicrosec", "avgWriteLatencyInMicrosec"}
 
 type selected struct {
 	Type       string   `json:"type"`
@@ -210,6 +247,16 @@ func (c *Client) QueryStats(ctx context.Context, volIDs, poolIDs []string) (Stat
 		return out, nil
 	}
 	err := c.query(ctx, map[string]any{"selectedStatisticsList": list}, &out)
+	return out, err
+}
+
+// QueryDeviceStats reads the latency meters of the given disks in one call.
+func (c *Client) QueryDeviceStats(ctx context.Context, ids []string) (Stats, error) {
+	out := Stats{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := c.query(ctx, map[string]any{"selectedStatisticsList": []selected{{"Device", ids, deviceProps}}}, &out)
 	return out, err
 }
 
@@ -305,6 +352,24 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	if len(missing) > 0 && len(missing) < len(volIDs) {
 		fetch(missing, nil)
 	}
+	// Disk latency: best effort, one call per batch; a refusal only loses that check.
+	if len(inv.Devices) > 0 {
+		got["Device"] = map[string]map[string]json.RawMessage{}
+		for i := 0; i < len(inv.Devices); i += col.Batch {
+			end := min(i+col.Batch, len(inv.Devices))
+			ids := make([]string, 0, end-i)
+			for _, d := range inv.Devices[i:end] {
+				ids = append(ids, d.ID)
+			}
+			st, err := col.c.QueryDeviceStats(ctx, ids)
+			if err != nil {
+				break
+			}
+			for id, v := range st["Device"] {
+				got["Device"][id] = v
+			}
+		}
+	}
 	r.Samples = Samples(inv, got, now)
 	recv := 0
 	for _, id := range volIDs {
@@ -380,7 +445,110 @@ func Samples(inv *Inventory, st Stats, now time.Time) []metrics.Sample {
 			}
 		}
 	}
+	out = append(out, poolActivity(inv, st, now)...)
+	out = append(out, diskLatency(inv, st, now)...)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// poolActivity is each pool's user IOPS, rebuild and rebalance traffic and
+// the capacity not fully protected, the inputs of the "is PowerFlex busy
+// healing itself" check.
+func poolActivity(inv *Inventory, st Stats, now time.Time) []metrics.Sample {
+	var out []metrics.Sample
+	for _, p := range inv.Pools {
+		props := st["StoragePool"][p.ID]
+		if props == nil {
+			continue
+		}
+		labels := []metrics.Label{metrics.L("instance", inv.Name), metrics.L("system", inv.System), metrics.L("pool", p.Name)}
+		rate := func(keys ...string) (iops, bps float64, ok bool) {
+			for _, k := range keys {
+				var b BWC
+				if json.Unmarshal(props[k], &b) != nil {
+					continue
+				}
+				if i, by, good := b.Rate(); good {
+					iops, bps, ok = iops+i, bps+by, true
+				}
+			}
+			return
+		}
+		if i, _, ok := rate("primaryReadBwc"); ok {
+			out = append(out, metrics.NewSample("sanset_powerflex_pool_read_iops", i, now, labels...))
+		}
+		if i, _, ok := rate("primaryWriteBwc"); ok {
+			out = append(out, metrics.NewSample("sanset_powerflex_pool_write_iops", i, now, labels...))
+		}
+		if _, b, ok := rate("fwdRebuildReadBwc", "fwdRebuildWriteBwc", "bckRebuildReadBwc", "bckRebuildWriteBwc", "normRebuildReadBwc", "normRebuildWriteBwc"); ok {
+			out = append(out, metrics.NewSample("sanset_powerflex_pool_rebuild_bytes_per_second", b, now, labels...))
+		}
+		if _, b, ok := rate("rebalanceReadBwc", "rebalanceWriteBwc"); ok {
+			out = append(out, metrics.NewSample("sanset_powerflex_pool_rebalance_bytes_per_second", b, now, labels...))
+		}
+		var deg float64
+		seen := false
+		for _, k := range []string{"degradedHealthyCapacityInKb", "degradedFailedCapacityInKb", "failedCapacityInKb"} {
+			var kb float64
+			if json.Unmarshal(props[k], &kb) == nil {
+				deg, seen = deg+kb*1024, true
+			}
+		}
+		if seen {
+			out = append(out, metrics.NewSample("sanset_powerflex_pool_degraded_bytes", deg, now, labels...))
+		}
+	}
+	return out
+}
+
+// diskLatency is the slowest disk of each SDS in each pool: one series per
+// SDS and pool rather than per disk, enough to name the server with the bad disk.
+func diskLatency(inv *Inventory, st Stats, now time.Time) []metrics.Sample {
+	if len(st["Device"]) == 0 {
+		return nil
+	}
+	sdsName, poolName := map[string]string{}, map[string]string{}
+	for _, s := range inv.SDSs {
+		sdsName[s.ID] = s.Name
+	}
+	for _, p := range inv.Pools {
+		poolName[p.ID] = p.Name
+	}
+	type key struct{ sds, pool, dir string }
+	worst := map[key]float64{}
+	for _, d := range inv.Devices {
+		props := st["Device"][d.ID]
+		if props == nil {
+			continue
+		}
+		for dir, prop := range map[string]string{"read": "avgReadLatencyInMicrosec", "write": "avgWriteLatencyInMicrosec"} {
+			var us float64
+			if json.Unmarshal(props[prop], &us) != nil {
+				continue
+			}
+			k := key{sdsName[d.SDSID], poolName[d.PoolID], dir}
+			if k.sds == "" {
+				k.sds = d.SDSID
+			}
+			if v, ok := worst[k]; !ok || us/1000 > v {
+				worst[k] = us / 1000
+			}
+		}
+	}
+	keys := make([]key, 0, len(worst))
+	for k := range worst {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := keys[i], keys[j]
+		return a.sds+"\x00"+a.pool+"\x00"+a.dir < b.sds+"\x00"+b.pool+"\x00"+b.dir
+	})
+	var out []metrics.Sample
+	for _, k := range keys {
+		ms := worst[k]
+		out = append(out, metrics.NewSample("sanset_powerflex_sds_disk_"+k.dir+"_latency_ms", ms, now,
+			metrics.L("instance", inv.Name), metrics.L("system", inv.System), metrics.L("pool", k.pool), metrics.L("sds", k.sds)))
+	}
 	return out
 }
 

@@ -672,6 +672,24 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		}
 		writeJSON(w, list)
 	})
+	// 8 SDSs with 6 disks each in the one pool.
+	mux.HandleFunc("GET /api/types/Sds/instances", func(w http.ResponseWriter, r *http.Request) {
+		var list []any
+		for s := 0; s < 8; s++ {
+			list = append(list, map[string]any{"id": fmt.Sprintf("sds%04x%08x", idx, s), "name": fmt.Sprintf("sds-%02d-%02d", idx+1, s+1)})
+		}
+		writeJSON(w, list)
+	})
+	mux.HandleFunc("GET /api/types/Device/instances", func(w http.ResponseWriter, r *http.Request) {
+		var list []any
+		for s := 0; s < 8; s++ {
+			for d := 0; d < 6; d++ {
+				list = append(list, map[string]any{"id": fmt.Sprintf("dev%04x%04x%04x", idx, s, d), "name": fmt.Sprintf("/dev/nvme%dn1", d),
+					"sdsId": fmt.Sprintf("sds%04x%08x", idx, s), "storagePoolId": pool})
+			}
+		}
+		writeJSON(w, list)
+	})
 	mux.HandleFunc("POST /api/instances/querySelectedStatistics", func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
 			SelectedStatisticsList []struct {
@@ -690,6 +708,17 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 				for _, p := range s.Properties {
 					if strings.Contains(p, "Kb") && !strings.Contains(p, "Bwc") {
 						props[p] = 1 << 33
+						if strings.HasPrefix(p, "degraded") || strings.HasPrefix(p, "failed") {
+							props[p] = 0
+						}
+						continue
+					}
+					if strings.HasSuffix(p, "LatencyInMicrosec") {
+						props[p] = 150 + 300*noise(id+p, now/60)
+						continue
+					}
+					if strings.Contains(p, "Rebuild") || strings.Contains(p, "rebalance") {
+						props[p] = map[string]any{"numOccured": 0, "numSeconds": 5, "totalWeightInKb": 0}
 						continue
 					}
 					n := int64(1000 + 4000*noise(id+p, now/60))

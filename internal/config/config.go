@@ -172,6 +172,9 @@ var DefaultAriaStatKeys = []string{
 	"virtualDisk|numberWriteAveraged_average",
 	"virtualDisk|read_average",
 	"virtualDisk|write_average",
+	// Host-side checks of "why is it slow": the VM's queued I/O and its wait for CPU.
+	"virtualDisk|vDiskOIO",
+	"cpu|readyPct",
 }
 
 var DefaultMDSCounterCommands = []string{"show interface", "show interface counters detailed"}
