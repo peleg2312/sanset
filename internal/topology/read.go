@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 )
 
@@ -19,6 +20,7 @@ type Snapshot struct {
 	holdings []Holding             // cached, as reclaim
 	appGraph *AppGraph             // cached, as reclaim
 	sgPorts  map[GroupKey][]string // cached, as reclaim
+	ocp      atomic.Int32          // cached: 0 not read yet, 1 no OpenShift inventory in the build, 2 some
 
 	swMu     sync.Mutex
 	switches []Switch // cached: the flows and switch pages read it on every request

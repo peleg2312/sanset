@@ -696,18 +696,37 @@ func (s *Snapshot) LUN(ctx context.Context, naa string) (*LUNDetail, error) {
 	if !found {
 		return nil, sql.ErrNoRows
 	}
-	if d.DatastoreRefs, err = s.strings(ctx, "SELECT c.name || '/' || d.name FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = ? ORDER BY 1", naa); err != nil {
-		return nil, err
-	}
-	if d.RDMVMRefs, err = s.strings(ctx, `SELECT c.name || '/' || v.name FROM vm_rdms r JOIN luns l ON l.id = r.lun_id
-JOIN vms v ON v.id = r.vm_id JOIN vcenters c ON c.id = v.vc_id WHERE l.naa = ? ORDER BY 1`, naa); err != nil {
-		return nil, err
-	}
-	if d.HostRefs, err = s.strings(ctx, `SELECT c.name || '/' || h.name FROM host_luns hl JOIN luns l ON l.id = hl.lun_id
-JOIN hosts h ON h.id = hl.host_id JOIN vcenters c ON c.id = h.vc_id WHERE l.naa = ? ORDER BY 1`, naa); err != nil {
-		return nil, err
-	}
-	if _, d.VMRefs, err = s.LUNUsers(ctx, naa); err != nil {
+	// The datastores, RDM VMs, hosts and VMs on it in one query, each list in name order.
+	err = s.each(ctx, `
+SELECT 0, c.name || '/' || d.name FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = ?1
+UNION ALL
+SELECT 1, c.name || '/' || v.name FROM vm_rdms r JOIN luns l ON l.id = r.lun_id
+JOIN vms v ON v.id = r.vm_id JOIN vcenters c ON c.id = v.vc_id WHERE l.naa = ?1
+UNION ALL
+SELECT 2, c.name || '/' || h.name FROM host_luns hl JOIN luns l ON l.id = hl.lun_id
+JOIN hosts h ON h.id = hl.host_id JOIN vcenters c ON c.id = h.vc_id WHERE l.naa = ?1
+UNION ALL
+SELECT DISTINCT 3, c.name || '/' || v.name FROM vm_paths p JOIN luns l ON l.id = p.lun_id
+JOIN vms v ON v.id = p.vm_id JOIN vcenters c ON c.id = v.vc_id WHERE l.naa = ?1
+ORDER BY 1, 2`, func(rs *sql.Rows) error {
+		var k int
+		var ref string
+		if err := rs.Scan(&k, &ref); err != nil {
+			return err
+		}
+		switch k {
+		case 0:
+			d.DatastoreRefs = append(d.DatastoreRefs, ref)
+		case 1:
+			d.RDMVMRefs = append(d.RDMVMRefs, ref)
+		case 2:
+			d.HostRefs = append(d.HostRefs, ref)
+		case 3:
+			d.VMRefs = append(d.VMRefs, ref)
+		}
+		return nil
+	}, naa)
+	if err != nil {
 		return nil, err
 	}
 	if d.PowerFlex, err = s.pflexVolume(ctx, naa); err != nil {
@@ -719,11 +738,9 @@ JOIN hosts h ON h.id = hl.host_id JOIN vcenters c ON c.id = h.vc_id WHERE l.naa 
 	if d.PVCs, err = s.pvcs(ctx, naa); err != nil {
 		return nil, err
 	}
-	var nOCP int
-	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM ocp_clusters").Scan(&nOCP); err != nil {
+	if d.OpenShift, err = s.hasOpenShift(ctx); err != nil {
 		return nil, err
 	}
-	d.OpenShift = nOCP > 0
 	d.Delete = deleteCheck(&d)
 	return &d, nil
 }
@@ -761,7 +778,8 @@ FROM ocp_pvs p JOIN luns l ON l.id = p.lun_id WHERE l.naa = ? ORDER BY p.cluster
 		return nil, err
 	}
 	var out []PVCRef
-	var ids []int64
+	var ids []string
+	at := map[int64]int{}
 	for rows.Next() {
 		var r PVCRef
 		var id int64
@@ -769,18 +787,37 @@ FROM ocp_pvs p JOIN luns l ON l.id = p.lun_id WHERE l.naa = ? ORDER BY p.cluster
 			rows.Close()
 			return nil, err
 		}
-		out, ids = append(out, r), append(ids, id)
+		at[id] = len(out)
+		out, ids = append(out, r), append(ids, fmt.Sprint(id))
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	for i, id := range ids {
-		if out[i].Pods, err = s.strings(ctx, "SELECT pod FROM ocp_pods WHERE pv = ? ORDER BY pod", id); err != nil {
-			return nil, err
+	// The pods of every PV in one query.
+	err = s.eachIn(ctx, "SELECT pv, pod FROM ocp_pods WHERE pv IN (%s) ORDER BY pv, pod", ids, func(rs *sql.Rows) error {
+		var id int64
+		var pod string
+		if err := rs.Scan(&id, &pod); err != nil {
+			return err
 		}
+		out[at[id]].Pods = append(out[at[id]].Pods, pod)
+		return nil
+	})
+	return out, err
+}
+
+// hasOpenShift tells whether OpenShift inventories were part of the build (read once: a snapshot never changes).
+func (s *Snapshot) hasOpenShift(ctx context.Context) (bool, error) {
+	if v := s.ocp.Load(); v != 0 {
+		return v == 2, nil
 	}
-	return out, nil
+	var n int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM ocp_clusters").Scan(&n); err != nil {
+		return false, err
+	}
+	s.ocp.Store(map[bool]int32{false: 1, true: 2}[n > 0])
+	return n > 0, nil
 }
 
 func deleteCheck(d *LUNDetail) DeleteCheck {
