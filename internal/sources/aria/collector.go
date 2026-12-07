@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -21,10 +22,15 @@ type Collector struct {
 	names   map[string]string
 	resAt   time.Time
 	lastEnd time.Time // newest source timestamp stored so far
+	refill  atomic.Pointer[time.Time]
 }
 
 // NewCollector wraps a client.
 func NewCollector(c *Client) *Collector { return &Collector{c: c, MaxRefill: 24 * time.Hour} }
+
+// RefillFrom asks the next cycle to pull again from t (the gap checker
+// found missing buckets). Safe to call from any goroutine.
+func (col *Collector) RefillFrom(t time.Time) { col.refill.Store(&t) }
 
 // Result of one cycle.
 type Result struct {
@@ -70,6 +76,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	r.State = append(r.State, metrics.NewSample("sanset_aria_resources", float64(len(col.res)), now,
 		metrics.L("instance", src.Name), metrics.L("kind", src.Aria.ResourceKind)))
 
+	if t := col.refill.Swap(nil); t != nil && (col.lastEnd.IsZero() || t.Before(col.lastEnd)) {
+		col.lastEnd = *t
+	}
 	// Window: from the newest stored sample (refill after an outage), capped.
 	// It overlaps one interval because resources publish at slightly different
 	// times; VictoriaMetrics stores a repeated (series, timestamp) once.

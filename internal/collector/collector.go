@@ -120,17 +120,35 @@ func (c *Collector) lead(ctx context.Context) {
 	}
 
 	nMDS := 0
+	var checks []metrics.GapCheck
 	for _, src := range c.cfg.Sources {
 		off := offset(src, nMDS)
 		if src.Type == config.TypeMDS {
 			nMDS++
 		}
-		job, err := c.sourceJob(src)
+		job, gc, err := c.sourceJob(src)
 		if err != nil {
 			slog.Error("source disabled", "source", src.Name, "err", err)
 			continue
 		}
 		start(src.Name, src.Interval.Duration, off, job)
+		if gc != nil {
+			checks = append(checks, *gc)
+		}
+	}
+	// No-gap rule 5: compare stored samples with what each source should have written.
+	if u := c.cfg.Collector.VMAuthURL; u != "" && len(checks) > 0 {
+		g := &metrics.GapChecker{Q: &metrics.VMClient{URL: u}, Checks: checks, Lookback: c.cfg.Collector.RefillMax.Duration}
+		start("gap-checker", 5*time.Minute, 4*time.Minute, func(ctx context.Context, now time.Time) error {
+			for _, r := range g.Run(ctx, now) {
+				if r.Err != nil {
+					return r.Err
+				}
+			}
+			return nil
+		})
+	} else {
+		slog.Warn("gap checker off: set collector.vmauth_url")
 	}
 	if dir := c.cfg.Collector.KuparashitDir; dir != "" {
 		start("topology", 30*time.Second, 0, c.topologyJob(dir, c.cfg.Collector.InventoryDir))
@@ -144,72 +162,94 @@ func (c *Collector) lead(ctx context.Context) {
 	wg.Wait()
 }
 
-func (c *Collector) sourceJob(src config.Source) (sched.Job, error) {
+// gapMetric is the metric each source writes for every object every cycle;
+// the gap checker counts its series per bucket. Inventory-only sources have none.
+var gapMetric = map[string]string{
+	config.TypeAria:      "sanset_vm_read_latency_ms",
+	config.TypeUnisphere: "sanset_powermax_storage_group_host_ios",
+	config.TypeMDS:       "sanset_mds_port_rx_bytes_total",
+	config.TypePowerFlex: "sanset_powerflex_volume_read_iops",
+}
+
+func (c *Collector) sourceJob(src config.Source) (sched.Job, *metrics.GapCheck, error) {
+	gc := &metrics.GapCheck{Source: src.Type, Instance: src.Name, Metric: gapMetric[src.Type]}
+	if gc.Metric == "" {
+		gc = nil
+	}
+	job, refill, err := c.sourceCycle(src)
+	if gc != nil {
+		gc.Refill = refill
+	}
+	return job, gc, err
+}
+
+// sourceCycle builds a source's job and, where the source keeps history, its refill hook.
+func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), error) {
 	switch src.Type {
 	case config.TypeAria:
 		cl, err := aria.New(src, nil)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		col := aria.NewCollector(cl)
 		col.MaxRefill = c.cfg.Collector.RefillMax.Duration
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
 			return c.store(ctx, r.Samples, r.State, r.Pull, err)
-		}, nil
+		}, col.RefillFrom, nil
 	case config.TypeUnisphere:
 		cl, err := unisphere.New(src, nil)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		col := unisphere.NewCollector(cl)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
 			return c.store(ctx, r.Samples, r.State, r.Pull, err)
-		}, nil
+		}, col.RefillFrom, nil
 	case config.TypePowerFlex:
 		cl, err := powerflex.New(src, nil)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		col := powerflex.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
 			return c.store(ctx, r.Samples, r.State, r.Pull, err)
-		}, nil
+		}, nil, nil
 	case config.TypeUCS:
 		cl, err := ucs.New(src, nil)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		col := ucs.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
 			return c.store(ctx, nil, r.State, r.Pull, err)
-		}, nil
+		}, nil, nil
 	case config.TypeOCP:
 		cl, err := ocp.New(src, nil)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		col := ocp.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
 			return c.store(ctx, nil, r.State, r.Pull, err)
-		}, nil
+		}, nil, nil
 	case config.TypeMDS:
 		cl, err := mds.New(src, nil)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		// A changed inventory is saved to InventoryDir; the topology job picks it up.
 		col := mds.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
 			return c.store(ctx, r.Samples, r.State, r.Pull, err)
-		}, nil
+		}, nil, nil
 	}
-	return nil, fmt.Errorf("unknown type %q", src.Type)
+	return nil, nil, fmt.Errorf("unknown type %q", src.Type)
 }
 
 // store writes whatever a cycle produced, even a partial one, then records pull metrics.

@@ -11,6 +11,7 @@ api:
 collector:
   listen: ":8080"                     # /metrics (self), /healthz, /topology.db for API replicas
   vmagent_url: http://vmagent:8429/api/v1/import/prometheus
+  vmauth_url: http://vmauth:8427     # reads for the gap checker (no-gap rule 5)
   kuparashit_dir: /data/kuparashit    # one JSON export per vCenter
   topology_path: /data/topology.db
   inventory_dir: /data/inventory      # switch inventories saved by the MDS collectors

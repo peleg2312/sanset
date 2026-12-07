@@ -45,6 +45,7 @@ type API struct {
 type Collector struct {
 	Listen        string   `yaml:"listen"`         // /metrics, /healthz, /topology.db; default :8080
 	VMAgentURL    string   `yaml:"vmagent_url"`    // e.g. http://vmagent:8429/api/v1/import/prometheus
+	VMAuthURL     string   `yaml:"vmauth_url"`     // reads for the gap checker, e.g. http://vmauth:8427; empty = no gap checker
 	KuparashitDir string   `yaml:"kuparashit_dir"` // folder of exports, one JSON per vCenter
 	TopologyPath  string   `yaml:"topology_path"`  // default /data/topology.db
 	InventoryDir  string   `yaml:"inventory_dir"`  // saved switch inventories; default <topology dir>/inventory
