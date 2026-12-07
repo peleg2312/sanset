@@ -1,0 +1,205 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// DeviceHealth is the metric side of the device page: its storage groups, the VMs writing to it,
+// the switch ports on its paths, and the path rows (host HBA, zone, array port) behind it.
+// Per-device latency is not pulled in bulk (storage group level by design), so the array layer
+// is the device's storage group.
+type DeviceHealth struct {
+	SlowMs, SlowRatio float64
+	Groups            []GroupHealth
+	IOPSNormal        *float64 // its groups' 4-week median IOPS, summed
+	VMs               []VMLoad // busiest first, at most 15
+	VMsTotal          int
+	Ports             []PortHealth
+	Paths             []DevicePath
+	PathsFrom         int // VMs whose paths were read (at most 64)
+	Errors            []string
+}
+
+// VMLoad is one VM on the device with its write latency and IOPS now and normal.
+type VMLoad struct {
+	VC, Name, Host string
+	Write          Measure
+	IOPS           Measure
+}
+
+// DevicePath is one host HBA to array port leg that reaches the device.
+type DevicePath struct {
+	Host, WWPN, Fabric, Switch, Port, Zone, Target, TargetSwitch, TargetPort string
+	LoggedIn, Zoned, Sees                                                    bool
+}
+
+const devicePathVMs = 64
+
+func (s *Server) deviceHealth(w http.ResponseWriter, r *http.Request) {
+	if s.Metrics == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("metrics store not configured"))
+		return
+	}
+	t, err := s.Snaps.Get()
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	naa := r.PathValue("naa")
+	sha, _ := s.Snaps.Info()
+	h, err := s.devCache.get(sha+"|"+naa, func() (*DeviceHealth, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		return s.loadDevice(ctx, t, naa)
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, h)
+}
+
+func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa string) (*DeviceHealth, error) {
+	d, err := t.LUN(ctx, naa)
+	if err != nil {
+		return nil, err
+	}
+	h := &DeviceHealth{SlowMs: slowMs, SlowRatio: slowRatio, VMsTotal: len(d.VMRefs)}
+	try := func(q string, key func(map[string]string) string) map[string]float64 {
+		v, err := s.instant(ctx, q, key)
+		if err != nil {
+			h.Errors = append(h.Errors, err.Error())
+		}
+		return v
+	}
+
+	// Paths: read from the first VMs that use it; legs are deduplicated per host HBA and array port.
+	legs := map[string]bool{}
+	ports := map[[2]string]bool{}
+	hostOf := map[string]string{}
+	for _, ref := range d.VMRefs {
+		vc, name, _ := strings.Cut(ref, "/")
+		if h.PathsFrom >= devicePathVMs {
+			break
+		}
+		paths, err := t.VMPath(ctx, vc, name)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range paths {
+			if p.NAA != naa {
+				continue
+			}
+			hostOf[ref] = p.Host
+			if p.Switch != "" {
+				ports[[2]string{p.Switch, p.SwitchPort}] = true
+			}
+			if len(p.Targets) == 0 {
+				k := p.Host + "|" + p.WWPN
+				if !legs[k] {
+					legs[k] = true
+					h.Paths = append(h.Paths, DevicePath{Host: p.Host, WWPN: p.WWPN, Fabric: p.Fabric, Switch: p.Switch, Port: p.SwitchPort, LoggedIn: p.Switch != "", Sees: p.HostSeesLUN})
+				}
+				continue
+			}
+			for _, tg := range p.Targets {
+				if tg.Switch != "" {
+					ports[[2]string{tg.Switch, tg.SwitchPort}] = true
+				}
+				k := p.Host + "|" + p.WWPN + "|" + tg.WWPN
+				if legs[k] {
+					continue
+				}
+				legs[k] = true
+				h.Paths = append(h.Paths, DevicePath{Host: p.Host, WWPN: p.WWPN, Fabric: p.Fabric, Switch: p.Switch, Port: p.SwitchPort, Zone: tg.Zone,
+					Target: tg.WWPN, TargetSwitch: tg.Switch, TargetPort: tg.SwitchPort, LoggedIn: p.Switch != "", Zoned: true, Sees: p.HostSeesLUN})
+			}
+		}
+		h.PathsFrom++
+	}
+	sort.Slice(h.Paths, func(i, j int) bool {
+		a, b := h.Paths[i], h.Paths[j]
+		if ok := a.LoggedIn && a.Zoned && a.Sees; ok != (b.LoggedIn && b.Zoned && b.Sees) {
+			return !ok // problems first
+		}
+		return a.Host+a.Fabric+a.WWPN+a.Target < b.Host+b.Fabric+b.WWPN+b.Target
+	})
+
+	// Storage groups.
+	if d.PowerMax != nil && len(d.PowerMax.StorageGroups) > 0 {
+		sel := fmt.Sprintf("{array=%q,id=~%s}", d.PowerMax.Array, metricRE(d.PowerMax.StorageGroups))
+		key := func(l map[string]string) string { return l["id"] }
+		now := try("max by (id) (avg_over_time(sanset_powermax_storage_group_write_response_time"+sel+"[15m]))", key)
+		norm := try("max by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))", key)
+		iops := try("sum by (id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", key)
+		inorm := try("sum by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+sel+"[28d]))", key)
+		var sum float64
+		for _, g := range d.PowerMax.StorageGroups {
+			h.Groups = append(h.Groups, GroupHealth{Array: d.PowerMax.Array, Name: g, Measure: Measure{ptr(now, g), ptr(norm, g)}, IOPS: ptr(iops, g)})
+			sum += inorm[g]
+		}
+		if len(inorm) > 0 {
+			h.IOPSNormal = &sum
+		}
+	}
+
+	// VMs writing to it (Aria). Shared datastores can hold hundreds; ask for up to 200.
+	refs := d.VMRefs
+	if len(refs) > 200 {
+		refs = refs[:200]
+	}
+	if len(refs) > 0 {
+		var names []string
+		for _, ref := range refs {
+			_, n, _ := strings.Cut(ref, "/")
+			names = append(names, n)
+		}
+		sel := fmt.Sprintf("{vm=~%s}", metricRE(uniq(append([]string(nil), names...))))
+		key := func(l map[string]string) string { return l["vm"] }
+		wNow := try("max by (vm) (avg_over_time(sanset_vm_write_latency_ms"+sel+"[15m]))", key)
+		wNorm := try("max by (vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))", key)
+		iNow := try("sum by (vm) (avg_over_time(sanset_vm_write_iops"+sel+"[15m]))", key)
+		iNorm := try("sum by (vm) (quantile_over_time(0.5, sanset_vm_write_iops"+sel+"[28d]))", key)
+		for _, ref := range refs {
+			vc, n, _ := strings.Cut(ref, "/")
+			h.VMs = append(h.VMs, VMLoad{VC: vc, Name: n, Host: hostOf[ref], Write: Measure{ptr(wNow, n), ptr(wNorm, n)}, IOPS: Measure{ptr(iNow, n), ptr(iNorm, n)}})
+		}
+		val := func(p *float64) float64 {
+			if p == nil {
+				return -1
+			}
+			return *p
+		}
+		sort.SliceStable(h.VMs, func(i, j int) bool { return val(h.VMs[i].IOPS.Now) > val(h.VMs[j].IOPS.Now) })
+		if len(h.VMs) > 15 {
+			h.VMs = h.VMs[:15]
+		}
+	}
+
+	// Switch ports on the paths.
+	if len(ports) > 0 {
+		var sws, pts []string
+		for k := range ports {
+			sws, pts = append(sws, k[0]), append(pts, k[1])
+		}
+		sel := fmt.Sprintf("{instance=~%s,port=~%s}", metricRE(uniq(sws)), metricRE(uniq(pts)))
+		key := func(l map[string]string) string { return l["instance"] + "/" + l["port"] }
+		util := try("max by (instance, port) (avg_over_time(sanset_mds_port_utilization_ratio"+sel+"[15m]))", key)
+		crc := try("max by (instance, port) (increase(sanset_mds_port_crc_errors_total"+sel+"[1h]))", key)
+		for k := range ports {
+			id := k[0] + "/" + k[1]
+			h.Ports = append(h.Ports, PortHealth{Switch: k[0], Port: k[1], Util: ptr(util, id), CRC: ptr(crc, id)})
+		}
+		sort.Slice(h.Ports, func(i, j int) bool { return h.Ports[i].Switch+h.Ports[i].Port < h.Ports[j].Switch+h.Ports[j].Port })
+	}
+	h.Errors = uniq(h.Errors)
+	return h, nil
+}

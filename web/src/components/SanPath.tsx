@@ -1,68 +1,449 @@
-import { Link } from "react-router-dom";
-import { enc, shortNAA, type PathRow } from "../api";
+import { useMemo, useState, type JSX } from "react";
+import { useNavigate } from "react-router-dom";
+import { arrayLabel, enc, latState, ms, shortNAA, type GroupHealth, type HopHealth, type PathRow, type PortHealth } from "../api";
 
-// SanPath draws VM → host → HBA → FI → MDS port → array port → device, one
-// lane per HBA, coloured by fabric. Hops SANset does not collect yet are drawn dashed.
-export function SanPath({ vm, rows }: { vm: { VC: string; Name: string }; rows: PathRow[] }) {
-  const byDev = new Map<string, PathRow[]>();
-  for (const r of rows) byDev.set(r.NAA, [...(byDev.get(r.NAA) ?? []), r]);
-  if (rows.length === 0) return <div className="empty">No path: the VM has no host or no LUN in the inventory.</div>;
+// The SAN path, drawn as one SVG: VM and ESXi host on the left, one lane per
+// fabric in the middle (a row per HBA: HBA, fabric interconnect, MDS port,
+// array port), storage groups and devices on the right. Built to stay
+// readable for a VM with 30 RDMs and 4 HBAs: by default the lanes are shared
+// by every device (the host side of an RDM is the same as the datastore's),
+// devices fold into one card per storage group, and long lanes collapse.
+
+export type State = "crit" | "warn" | "ok" | "none" | "unknown";
+export type PathMode = "grouped" | "all" | "problems";
+/** A numbered problem; at names the card that carries its number. */
+export type Problem = { n: number; state: "crit" | "warn"; at: string; title: string; text: string; link?: { to: string; label: string } };
+
+const COL = 145, W = 124, H = 70, X0 = 10, ROW = 82, RSTEP = 84;
+const colX = (i: number) => X0 + i * COL;
+const FAB: Record<string, { stroke: string; text: string; op: number }> = {
+  A: { stroke: "#4b3a9c", text: "#4b3a9c", op: 0.06 },
+  B: { stroke: "#e8902a", text: "#a35a0c", op: 0.08 },
+  "": { stroke: "#8f86a0", text: "#6a6175", op: 0.05 },
+};
+const STATE: Record<State, { stroke: string; fill: string; text: string; sw: number }> = {
+  crit: { stroke: "#cf3f1c", fill: "#fdeeea", text: "#cf3f1c", sw: 2 },
+  warn: { stroke: "#8a5a00", fill: "#fdf3e3", text: "#8a5a00", sw: 2 },
+  ok: { stroke: "#ddd2c5", fill: "#ffffff", text: "#463c55", sw: 1.2 },
+  none: { stroke: "#ddd2c5", fill: "#ffffff", text: "#463c55", sw: 1.2 },
+  unknown: { stroke: "#b9afc4", fill: "#fbf7f2", text: "#6a6175", sw: 1.2 },
+};
+const RANK: State[] = ["crit", "warn", "unknown", "ok", "none"];
+export const worst = (...s: State[]): State => RANK.find((x) => s.includes(x)) ?? "none";
+
+/** One device the VM uses, with what every path to it says. */
+export type Disk = {
+  naa: string; via: string; array: string; device: string; group: string;
+  paths: number; seen: number; fabrics: string[];
+};
+
+export function disksOf(paths: PathRow[]): Disk[] {
+  const by = new Map<string, Disk>();
+  for (const p of paths) {
+    let d = by.get(p.NAA);
+    if (!d) {
+      d = { naa: p.NAA, via: p.Via, array: p.Array, device: p.Device, group: (p.StorageGroups ?? [])[0] ?? "", paths: 0, seen: 0, fabrics: [] };
+      by.set(p.NAA, d);
+    }
+    d.paths++;
+    if (p.HostSeesLUN) {
+      d.seen++;
+      if (p.Switch && p.Fabric && !d.fabrics.includes(p.Fabric)) d.fabrics.push(p.Fabric);
+    }
+  }
+  return [...by.values()].sort((a, b) => (a.via === b.via ? (a.device || a.naa).localeCompare(b.device || b.naa) : a.via === "datastore" ? -1 : 1));
+}
+
+export const devName = (d: { device: string; naa: string }) => d.device || shortNAA(d.naa);
+const shortW = (w: string) => w.split(":").slice(-3).join(":");
+const gkey = (array: string, group: string) => `${array}/${group}`;
+
+type Card = { at?: string; label: string; value: string; sub: string; state: State; to?: string; title?: string };
+type Row = { key: string; fabric: string; wwpn: string; hba: Card; fi: Card; port: Card; target: Card; state: State; collapsed?: number };
+
+function portState(ports: Map<string, PortHealth>, sw: string, port: string): { state: State; sub: string } {
+  const h = ports.get(`${sw}/${port}`);
+  if (!h) return { state: "ok", sub: "no counters yet" };
+  if (h.CRC != null && h.CRC > 100) return { state: "crit", sub: `${Math.round(h.CRC).toLocaleString("en-US")} CRC errors/h` };
+  if (h.CRC != null && h.CRC > 0) return { state: "warn", sub: `${Math.round(h.CRC)} CRC errors/h` };
+  if (h.Util != null && h.Util >= 0.9) return { state: "crit", sub: `${Math.round(h.Util * 100)}% busy` };
+  if (h.Util != null && h.Util >= 0.7) return { state: "warn", sub: `${Math.round(h.Util * 100)}% busy` };
+  return { state: "ok", sub: h.Util != null ? `${Math.round(h.Util * 100)}% busy` : "no errors" };
+}
+
+export function groupState(h: GroupHealth | undefined, hops?: HopHealth): { state: State; sub: string } {
+  if (!h || h.Now == null) return { state: hops ? "unknown" : "none", sub: hops ? "no stats" : "" };
+  const st = latState(h.Now, h.Normal, hops?.SlowMs, hops?.SlowRatio);
+  const x = h.Normal ? h.Now / h.Normal : 0;
+  return { state: st === "none" ? "ok" : st, sub: `${ms(h.Now)}${x >= 1.5 ? `, ${x >= 10 ? Math.round(x) : x.toFixed(1)}x normal` : h.Normal != null ? ", normal" : ""}` };
+}
+
+/** Rows for the lanes: one per HBA (grouped) or one per HBA and zoned array port (all). */
+function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: boolean): Row[] {
+  const byHBA = new Map<string, PathRow[]>();
+  for (const p of paths) byHBA.set(p.WWPN, [...(byHBA.get(p.WWPN) ?? []), p]);
+  const rows: Row[] = [];
+  for (const [wwpn, ps] of byHBA) {
+    const p = ps.find((x) => x.HostSeesLUN) ?? ps[0];
+    const seen = ps.filter((x) => x.HostSeesLUN).length;
+    const fabric = p.Switch ? p.Fabric || "" : p.FISide || "";
+    const hba: Card = {
+      at: `hba:${wwpn}`, label: fabric ? `Fabric ${fabric}` : "Fabric unknown", value: `HBA ${shortW(wwpn)}`, title: wwpn,
+      sub: !p.Switch ? "not logged in" : seen < ps.length ? `sees ${seen} of ${ps.length}` : ps.length > 1 ? `sees all ${ps.length}` : "logged in",
+      state: !p.Switch ? "crit" : seen < ps.length ? "warn" : "ok",
+    };
+    const fi: Card = p.UCSDomain
+      ? { label: p.UCSDomain, value: `FI-${p.FISide}`, sub: "vHBA pinned here", state: "ok" }
+      : { label: "Fabric interconnect", value: p.FI || "unknown", sub: "not in UCS Central", state: "unknown" };
+    const mh = p.Switch ? portState(ports, p.Switch, p.SwitchPort) : null;
+    const port: Card = p.Switch
+      ? { at: `port:${p.Switch} ${p.SwitchPort}`, label: p.Switch, title: `VSAN ${p.VSAN}`, value: p.SwitchPort, sub: mh!.sub, state: mh!.state, to: `/fabric/${enc(p.Switch)}` }
+      : { label: "MDS switch port", value: "no login", sub: "not in FLOGI", state: "crit" };
+    const targets = p.Targets ?? [];
+    const tcard = (t: { WWPN: string; Switch: string; SwitchPort: string; Zone: string }, extra: number): Card => {
+      const th = t.Switch ? portState(ports, t.Switch, t.SwitchPort) : { state: "unknown" as State, sub: "not logged in" };
+      return {
+        at: t.Switch ? `port:${t.Switch} ${t.SwitchPort}` : undefined,
+        label: t.Switch ? `${t.Switch}${extra > 0 ? ` +${extra}` : ""}` : extra > 0 ? `Array port +${extra}` : "Array port", value: t.Switch ? t.SwitchPort : shortW(t.WWPN),
+        title: `${t.WWPN}, zone ${t.Zone}`, sub: th.sub, state: th.state, to: t.Switch ? `/fabric/${enc(t.Switch)}` : undefined,
+      };
+    };
+    if (targets.length === 0) {
+      const none: Card = !p.Switch ? { label: "Array port", value: "unknown", sub: "", state: "unknown" }
+        : !p.ZonesRead ? { label: "Array port", value: "zones not read", sub: `fabric ${fabric || "?"}`, state: "unknown" }
+          : { at: `zone:${wwpn}`, label: "Array port", value: "no zone", sub: "HBA in no active zone", state: "crit" };
+      rows.push({ key: wwpn, fabric, wwpn, hba, fi, port, target: none, state: worst(hba.state, port.state, none.state === "unknown" ? "ok" : none.state) });
+      continue;
+    }
+    // Grouped: one card for the zoned ports, showing the worst of them.
+    const cards = every ? targets.map((t) => tcard(t, 0)) : [targets.map((t) => tcard(t, targets.length - 1)).sort((a, b) => RANK.indexOf(a.state) - RANK.indexOf(b.state))[0]];
+    cards.forEach((c, k) => rows.push({ key: `${wwpn}-${k}`, fabric, wwpn, hba, fi, port, target: c, state: worst(hba.state, port.state, c.state) }));
+  }
+  return rows.sort((a, b) => a.fabric.localeCompare(b.fabric) || a.wwpn.localeCompare(b.wwpn));
+}
+
+/**
+ * Problems on the path, worst first, numbered. With selected = "" every disk
+ * counts. clean lists the hops that were checked and are within normal.
+ */
+export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk[], selected: string, hops?: HopHealth): { problems: Problem[]; clean: string[] } {
+  const ps = selected ? paths.filter((p) => p.NAA === selected) : paths;
+  const ds = selected ? disks.filter((d) => d.naa === selected) : disks;
+  const ports = new Map((hops?.Ports ?? []).map((p) => [`${p.Switch}/${p.Port}`, p]));
+  const groups = new Map((hops?.Groups ?? []).map((g) => [gkey(g.Array, g.Name), g]));
+  const out: Omit<Problem, "n">[] = [];
+  const rows = buildRows(ps, ports, true);
+  const fabrics = [...new Set(rows.filter((r) => r.hba.state !== "crit").map((r) => r.fabric).filter(Boolean))];
+  const seenHBA = new Set<string>();
+  for (const r of rows) {
+    if (r.hba.state === "crit" && !seenHBA.has(r.wwpn)) {
+      seenHBA.add(r.wwpn);
+      out.push({
+        state: "crit", at: r.hba.at!, title: `HBA ${r.wwpn}`,
+        text: `is not logged in to any polled switch${fabrics.length === 1 ? `: storage runs on fabric ${fabrics[0]} only` : ""}.`,
+        link: vm.Host ? { to: `/hosts`, label: "Open host" } : undefined,
+      });
+    }
+    if (r.target.state === "crit" && r.target.at?.startsWith("zone:") && !seenHBA.has(`z${r.wwpn}`)) {
+      seenHBA.add(`z${r.wwpn}`);
+      out.push({ state: "crit", at: r.target.at, title: `HBA ${r.wwpn}`, text: "is logged in but in no active zone: it reaches no array port." });
+    }
+  }
+  const seenPort = new Set<string>();
+  for (const r of rows) {
+    for (const c of [r.port, r.target]) {
+      if ((c.state === "crit" || c.state === "warn") && c.at?.startsWith("port:") && !seenPort.has(c.at)) {
+        seenPort.add(c.at);
+        out.push({ state: c.state, at: c.at, title: `Switch port ${c.at.slice(5)}`, text: `${c.sub}.`, link: c.to ? { to: c.to, label: "Open switch" } : undefined });
+      }
+    }
+  }
+  const seenG = new Set<string>();
+  for (const d of ds) {
+    if (d.seen < d.paths) {
+      out.push({ state: "crit", at: `dev:${d.naa}`, title: `Device ${devName(d)}`, text: `is on ${d.paths - d.seen} of ${d.paths} paths the host does not see.`, link: { to: `/luns/${enc(d.naa)}`, label: "Open device" } });
+    }
+    const k = gkey(d.array, d.group);
+    if (d.group && !seenG.has(k)) {
+      seenG.add(k);
+      const g = groups.get(k);
+      const st = groupState(g, hops);
+      if ((st.state === "crit" || st.state === "warn") && g) {
+        const n = ds.filter((x) => gkey(x.array, x.group) === k).length;
+        out.push({
+          state: st.state, at: `group:${k}`, title: d.group,
+          text: `on ${arrayLabel(d.array)} averages ${ms(g.Now)} write against a 4-week normal of ${ms(g.Normal)}${n > 1 ? `; ${n} of this VM's disks are in it` : ""}.`,
+          link: { to: "/heatmap", label: "Open heatmap" },
+        });
+      }
+    }
+  }
+  const vmSt = latState(hops?.Write.Now, hops?.Write.Normal, hops?.SlowMs, hops?.SlowRatio);
+  if (vmSt === "crit" && !out.some((p) => p.at.startsWith("group:") && p.state === "crit")) {
+    out.push({ state: "warn", at: "host", title: "Not the array", text: `the VM sees ${ms(hops?.Write.Now)} but no storage group on its path is off normal. Look at the host queue and the fabric.` });
+  }
+  out.sort((a, b) => (a.state === b.state ? 0 : a.state === "crit" ? -1 : 1));
+  const problems = out.map((p, i) => ({ ...p, n: i + 1 }));
+  const clean: string[] = [];
+  const bad = (pre: string) => problems.some((p) => p.at.startsWith(pre));
+  if (!bad("hba:") && rows.length) clean.push(`${new Set(rows.map((r) => r.wwpn)).size} HBAs logged in`);
+  if (!bad("port:") && hops?.Ports?.length) clean.push(`${hops.Ports.length} switch ports within normal`);
+  if (!bad("zone:") && rows.some((r) => r.target.at?.startsWith("port:"))) clean.push("every HBA zoned");
+  if (!bad("group:") && hops?.Groups?.length) clean.push(`${seenG.size} storage group${seenG.size === 1 ? "" : "s"} within normal`);
+  if (!bad("dev:") && ds.length) clean.push(ds.length === 1 ? "host sees the device" : `host sees all ${ds.length} devices`);
+  return { problems, clean };
+}
+
+type RightNode = { key: string; group: Card; device: Card; pick?: string };
+
+export function SanPath(props: {
+  vm: { VC: string; Name: string; Host: string; Datastore: string };
+  paths: PathRow[];
+  disks: Disk[];
+  selected: string; // naa, or "" for every disk
+  hops?: HopHealth;
+  mode: PathMode;
+  problems: Problem[];
+  onSelect: (naa: string) => void;
+}) {
+  const { vm, paths, disks, selected, hops, mode, problems, onSelect } = props;
+  const nav = useNavigate();
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const ports = useMemo(() => new Map((hops?.Ports ?? []).map((p) => [`${p.Switch}/${p.Port}`, p])), [hops]);
+  const groups = useMemo(() => new Map((hops?.Groups ?? []).map((g) => [gkey(g.Array, g.Name), g])), [hops]);
+  if (paths.length === 0) return <div className="empty">No path: the VM has no host or no LUN in the inventory.</div>;
+  const sel = selected ? paths.filter((p) => p.NAA === selected) : paths;
+  const selDisks = selected ? disks.filter((d) => d.naa === selected) : disks;
+  const badge = new Map<string, Problem>();
+  for (const p of problems) if (!badge.has(p.at)) badge.set(p.at, p);
+
+  const rowsAll = buildRows(sel, ports, mode === "all");
+  const rows = mode === "problems" ? rowsAll.filter((r) => r.state === "crit" || r.state === "warn") : rowsAll;
+  const fabrics = [...new Set(rowsAll.map((r) => r.fabric))].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
+  const lanes = fabrics.map((f) => {
+    const all = rows.filter((r) => r.fabric === f);
+    const fold = !open[f] && all.length > 3;
+    const shown: Row[] = fold ? all.slice(0, 2) : [...all];
+    if (fold) {
+      const rest = all.slice(2);
+      const st = worst(...rest.map((r) => r.state));
+      const blank: Card = { label: "", value: "", sub: "", state: "none" };
+      shown.push({
+        key: `${f}-more`, fabric: f, wwpn: "", state: st, collapsed: rest.length, fi: blank, port: blank, target: blank,
+        hba: { label: "", value: `${rest.length} more path${rest.length > 1 ? "s" : ""} on fabric ${f || "unknown"}`, sub: st === "crit" ? "some are down" : st === "warn" ? "one needs a look" : "all healthy", state: st },
+      });
+    }
+    const lr = rowsAll.filter((r) => r.fabric === f);
+    return { f, rows: shown, total: all.length, hbas: new Set(lr.map((r) => r.wwpn)).size, up: new Set(lr.filter((r) => r.hba.state !== "crit").map((r) => r.wwpn)).size };
+  });
+
+  // Right side: one storage group per row, devices folded per group.
+  const byGroup = new Map<string, Disk[]>();
+  for (const d of selDisks) {
+    const k = d.array ? gkey(d.array, d.group) : "?";
+    byGroup.set(k, [...(byGroup.get(k) ?? []), d]);
+  }
+  const gst = (k: string) => (k === "?" ? { state: "unknown" as State, sub: "not in Unisphere" } : groupState(groups.get(k), hops));
+  const gk = [...byGroup.keys()].sort((a, b) => RANK.indexOf(gst(a).state) - RANK.indexOf(gst(b).state) || byGroup.get(b)!.length - byGroup.get(a)!.length || a.localeCompare(b));
+  const MAXR = 4;
+  const right: RightNode[] = [];
+  for (const k of gk.slice(0, gk.length > MAXR ? MAXR - 1 : MAXR)) {
+    const ds = byGroup.get(k)!;
+    const [array, g] = k.split("/");
+    const gs = gst(k);
+    const hidden = ds.filter((d) => d.seen < d.paths);
+    const one = ds.length === 1 ? ds[0] : undefined;
+    const devState: State = hidden.length ? "crit" : gs.state === "crit" || gs.state === "warn" ? gs.state : "ok";
+    right.push({
+      key: k,
+      pick: one ? undefined : ds[0].naa,
+      group: k === "?"
+        ? { label: "Storage group", value: "not known", sub: "no array data", state: "unknown" }
+        : { at: `group:${k}`, label: arrayLabel(array), title: array, value: g || "no storage group", sub: g ? gs.sub : "device in no group", state: g ? gs.state : "crit", to: "/heatmap" },
+      device: one
+        ? { at: `dev:${one.naa}`, label: one.via === "rdm" ? "RDM device" : "Datastore device", value: devName(one), title: one.naa, sub: one.seen < one.paths ? "host does not see it" : one.via === "rdm" ? "raw device map" : vm.Datastore, state: devState, to: `/luns/${enc(one.naa)}` }
+        : { at: hidden[0] ? `dev:${hidden[0].naa}` : undefined, label: `${ds.length} devices`, value: ds.some((d) => d.via === "datastore") ? `${ds.length - 1} RDM + DS` : `${ds.length} RDMs`, sub: hidden.length ? `${hidden.length} not seen by host` : "select to list", state: devState },
+    });
+  }
+  if (gk.length > MAXR) {
+    const rest = gk.slice(MAXR - 1);
+    const n = rest.reduce((s, k) => s + byGroup.get(k)!.length, 0);
+    const st = worst(...rest.map((k) => gst(k).state));
+    right.push({ key: "more", group: { label: "More storage groups", value: `+${rest.length} groups`, sub: st === "ok" ? "all within normal" : "see the disk list", state: st }, device: { label: "Devices", value: `${n} more`, sub: "in the disk list", state: st } });
+  }
+
+  // Geometry: lane A above the VM row, lane B below it, others after.
+  const top = 34;
+  const gap = 56;
+  const laneH = lanes.map((l) => 30 + l.rows.length * ROW);
+  const laneY: number[] = [];
+  let y = top;
+  lanes.forEach((_, i) => {
+    laneY.push(y);
+    y += laneH[i] + (i === 0 && lanes.length > 1 ? gap : 16);
+  });
+  const lanesEnd = lanes.length ? laneY[lanes.length - 1] + laneH[lanes.length - 1] : top + 100;
+  const midY = lanes.length > 1 ? laneY[0] + laneH[0] + gap / 2 : lanes.length ? laneY[0] + laneH[0] / 2 + 5 : top + 60;
+  const rightTop = Math.max(top + 6, midY - ((right.length - 1) * RSTEP) / 2 - H / 2);
+  const bottom = Math.max(lanesEnd, rightTop + (right.length - 1) * RSTEP + H);
+  const height = bottom + 76;
+  const rowCY = (li: number, ri: number) => laneY[li] + (li === 0 ? 26 : 6) + ri * ROW + H / 2;
+  const rightCY = (i: number) => rightTop + i * RSTEP + H / 2;
+  /** Elbow from (x0,y0) right to xv, down or up to y1, right to x1. */
+  const route = (x0: number, y0: number, xv: number, y1: number, x1: number) => {
+    if (Math.abs(y1 - y0) < 1) return `M${x0},${y0} L${x1},${y1}`;
+    const s = Math.sign(y1 - y0), r = Math.min(8, Math.abs(y1 - y0) / 2);
+    return `M${x0},${y0} L${xv - r},${y0} Q${xv},${y0} ${xv},${y0 + s * r} L${xv},${y1 - s * r} Q${xv},${y1} ${xv + r},${y1} L${x1},${y1}`;
+  };
+
+  const lines: JSX.Element[] = [];
+  const nodes: JSX.Element[] = [];
+  let delay = 0;
+  const card = (c: Card, x: number, cy: number, key: string, onPick?: () => void) => {
+    const s = STATE[c.state];
+    const yy = cy - H / 2;
+    const p = c.at ? badge.get(c.at) : undefined;
+    const ps = p ? STATE[p.state] : s;
+    const body = (
+      <>
+        <title>{`${c.label}: ${c.value}${c.sub ? `, ${c.sub}` : ""}${c.title ? ` (${c.title})` : ""}`}</title>
+        {c.state === "crit" && <rect className="ring" x={x} y={yy} width={W} height={H} rx={10} fill="none" stroke={s.stroke} strokeWidth={2} />}
+        <rect className="card" x={x} y={yy} width={W} height={H} rx={10} fill={s.fill} stroke={s.stroke} strokeWidth={s.sw} strokeDasharray={c.state === "unknown" ? "4 3" : undefined} />
+        <text x={x + 10} y={yy + 19} fontSize={11.5} fill="#6a6175">{clip(c.label, p || c.state === "ok" ? 15 : 18)}</text>
+        {p ? (
+          <>
+            <circle cx={x + W - 15} cy={yy + 15} r={9.5} fill={ps.stroke} />
+            <text x={x + W - 15} y={yy + 19.5} textAnchor="middle" fontSize={12} fontWeight={700} fill="#fff">{p.n}</text>
+          </>
+        ) : c.state === "ok" ? (
+          <g transform={`translate(${x + W - 14},${yy + 15})`}><circle r={7} fill="#463c55" /><path d="M-3.2 0.2l2.2 2.2 4.2-4.6" stroke="#fff" strokeWidth={1.8} fill="none" strokeLinecap="round" /></g>
+        ) : null}
+        <text x={x + 10} y={yy + 40} fontSize={fit(c.value, 14, 13, 17, 11)} fontWeight={700} fill="#1e1b2e" fontFamily="ui-monospace, Menlo, Consolas, monospace">{clip(c.value, 17)}</text>
+        <text x={x + 10} y={yy + 58} fontSize={fit(c.sub, 16, 12.5, 19, 11)} fill={c.state === "ok" || c.state === "none" ? "#463c55" : s.text} fontWeight={c.state === "crit" || c.state === "warn" ? 600 : 400}>{clip(c.sub, 19)}</text>
+      </>
+    );
+    const style = { animationDelay: `${(delay += 20)}ms` };
+    if (onPick) {
+      nodes.push(<g key={key} className="cd pick" style={style} role="button" tabIndex={0} aria-label={`${c.label} in ${c.value}: show them`} onClick={onPick} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onPick())}>{body}</g>);
+    } else if (c.to) {
+      nodes.push(<a key={key} href={c.to} className="cd" style={style} onClick={(e) => { e.preventDefault(); nav(c.to!); }}>{body}</a>);
+    } else {
+      nodes.push(<g key={key} className="cd" style={style}>{body}</g>);
+    }
+  };
+
+  const vmSt = latState(hops?.Write.Now, hops?.Write.Normal, hops?.SlowMs, hops?.SlowRatio);
+  const selDisk = disks.find((d) => d.naa === selected);
+  card({ label: selected ? `VM, ${selDisk?.via === "rdm" ? "RDM" : "datastore"}` : `VM, ${disks.length} disk${disks.length === 1 ? "" : "s"}`, value: vm.Name,
+    sub: hops?.Write.Now != null ? `${ms(hops.Write.Now)} write` : hops ? "no Aria samples" : "", state: vmSt === "none" ? "ok" : vmSt }, colX(0), midY, "vm");
+  const upF = [...new Set(rowsAll.filter((r) => r.hba.state !== "crit" && r.fabric).map((r) => r.fabric))];
+  const downH = new Set(rowsAll.filter((r) => r.hba.state === "crit").map((r) => r.wwpn)).size;
+  card({ at: "host", label: "ESXi", value: vm.Host || "unknown", to: vm.Host ? `/hosts/${enc(vm.VC)}/${enc(vm.Host)}` : undefined,
+    sub: upF.length === 1 ? `fabric ${upF[0]} only` : downH ? `${downH} HBA${downH > 1 ? "s" : ""} down` : `${new Set(rowsAll.map((r) => r.wwpn)).size} HBAs up`,
+    state: upF.length === 1 || downH ? "crit" : "ok" }, colX(1), midY, "esx");
+  lines.push(<path key="l-vm" className="ln" pathLength={1} d={`M${colX(0) + W},${midY} L${colX(1)},${midY}`} stroke="#1e1b2e" strokeWidth={3} fill="none" />);
+
+  const sx = colX(1) + W, ex = colX(5) + W;
+  lanes.forEach((l, li) => {
+    const fc = FAB[l.f] ?? FAB[""];
+    const y0 = laneY[li];
+    nodes.push(<rect key={`lane-${l.f}`} x={colX(2) - 14} y={y0} width={ex - colX(2) + 28} height={laneH[li]} rx={14} fill={fc.stroke} fillOpacity={fc.op} />);
+    nodes.push(
+      <text key={`lt-${l.f}`} x={colX(2) - 2} y={li === 0 ? y0 + 17 : y0 + laneH[li] - 8} fontSize={12} fontWeight={700} fill={fc.text}>
+        {`${l.f ? `Fabric ${l.f}` : "Fabric unknown"}: ${l.up} of ${l.hbas} HBA${l.hbas === 1 ? "" : "s"} up${mode === "all" ? `, ${l.total} paths` : ""}`}
+      </text>,
+    );
+    if (open[l.f] && l.total > 3) {
+      nodes.push(
+        <text key={`fold-${l.f}`} x={ex + 10} y={li === 0 ? y0 + 17 : y0 + laneH[li] - 8} textAnchor="end" fontSize={12} fontWeight={600} fill={fc.text} className="lk-svg" role="button" tabIndex={0}
+          onClick={() => setOpen({ ...open, [l.f]: false })} onKeyDown={(e) => e.key === "Enter" && setOpen({ ...open, [l.f]: false })}>
+          Fold this lane
+        </text>,
+      );
+    }
+    if (l.rows.length === 0) {
+      nodes.push(<text key={`none-${l.f}`} x={colX(2)} y={y0 + 50} fontSize={13} fill="#6a6175">No problems on this fabric.</text>);
+    }
+    l.rows.forEach((r, ri) => {
+      const cy = rowCY(li, ri);
+      if (r.collapsed) {
+        lines.push(<path key={`ln-${r.key}`} d={route(sx, midY, sx + 10.5, cy, colX(2))} stroke={fc.stroke} strokeWidth={2} strokeDasharray="3 5" fill="none" />);
+        const x = colX(2), yy = cy - H / 2;
+        const expand = () => setOpen({ ...open, [l.f]: true });
+        nodes.push(
+          <g key={`more-${r.key}`} className="cd pick" role="button" tabIndex={0} aria-label={`Show ${r.collapsed} more paths on fabric ${l.f}`}
+            onClick={expand} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), expand())}>
+            <rect className="card" x={x} y={yy} width={ex - x} height={H} rx={10} fill="#fff" stroke={STATE[r.state].stroke} strokeWidth={1.2} strokeDasharray="5 4" />
+            <text x={x + 14} y={yy + 30} fontSize={13.5} fontWeight={700} fill="#1e1b2e">{r.hba.value}</text>
+            <text x={x + 14} y={yy + 50} fontSize={12.5} fill={r.state === "ok" ? "#463c55" : STATE[r.state].text}>{`${r.hba.sub}. Select to show them.`}</text>
+          </g>,
+        );
+        return;
+      }
+      const broken = r.hba.state === "crit" || r.target.at?.startsWith("zone:");
+      lines.push(<path key={`ln-${r.key}`} className={broken ? undefined : "ln"} pathLength={1} d={route(sx, midY, sx + 10.5, cy, ex)} stroke={broken ? "#cf3f1c" : fc.stroke} strokeWidth={3} strokeDasharray={broken ? "6 6" : undefined} fill="none" strokeLinecap="round" />);
+      if (!broken) {
+        lines.push(<path key={`fl-${r.key}`} className="fl" d={`M${colX(2)},${cy} L${ex},${cy}`} stroke="#fff" strokeWidth={1.6} fill="none" />);
+        right.forEach((_, k) => lines.push(<path key={`lr-${r.key}-${k}`} className="ln" pathLength={1} d={route(ex, cy, ex + 10.5, rightCY(k), colX(6))} stroke={fc.stroke} strokeOpacity={0.5} strokeWidth={2} fill="none" />));
+      }
+      card(r.hba, colX(2), cy, `h-${r.key}`);
+      card(r.fi, colX(3), cy, `f-${r.key}`);
+      card(r.port, colX(4), cy, `p-${r.key}`);
+      card(r.target, colX(5), cy, `t-${r.key}`);
+    });
+  });
+
+  right.forEach((n, i) => {
+    const cy = rightCY(i);
+    const hot = n.device.state === "crit" || n.group.state === "crit";
+    lines.push(<path key={`gd-${n.key}`} className="ln" pathLength={1} d={`M${colX(6) + W},${cy} L${colX(7)},${cy}`} stroke={hot ? "#cf3f1c" : "#1e1b2e"} strokeWidth={hot ? 5 : 3} fill="none" strokeLinecap="round" />);
+    if (hot) lines.push(<path key={`gh-${n.key}`} className="hot" d={`M${colX(6) + W},${cy} L${colX(7)},${cy}`} stroke="#fff" strokeWidth={2} fill="none" strokeLinecap="round" />);
+    card(n.group, colX(6), cy, `g-${n.key}`);
+    card(n.device, colX(7), cy, `d-${n.key}`, n.pick ? () => onSelect(n.pick!) : undefined);
+  });
+
+  // Where the time goes: the array's share is its storage group's latency;
+  // the rest (guest, host queue, fabric) is the VM's latency minus that.
+  const vmNow = hops?.Write.Now ?? null;
+  const gNows = right.map((n) => groups.get(n.key)?.Now).filter((v): v is number => v != null);
+  const arrNow = gNows.length ? Math.max(...gNows) : null;
+  if (vmNow != null && arrNow != null) {
+    const by = height - 50;
+    const rest = Math.max(0, vmNow - arrNow);
+    const arrHot = arrNow >= rest && arrNow >= 2;
+    const restHot = rest > arrNow && rest >= 2;
+    const brk = (x1: number, x2: number, label: string, hot: boolean, k: string) => (
+      <g key={k} className="cd">
+        <path d={`M${x1},${by} L${x1},${by + 8} L${x2},${by + 8} L${x2},${by}`} fill="none" stroke={hot ? "#cf3f1c" : "#463c55"} strokeWidth={hot ? 3 : 1.5} />
+        <text x={(x1 + x2) / 2} y={by + 28} textAnchor="middle" fontSize={13} fontWeight={hot ? 700 : 600} fill={hot ? "#cf3f1c" : "#463c55"}>{label}</text>
+      </g>
+    );
+    nodes.push(<text key="where" x={X0} y={by - 12} fontSize={12} fontWeight={600} fill="#6a6175">{`Where the ${ms(vmNow)} goes`}</text>);
+    nodes.push(brk(colX(0), ex, `Guest, host queue and fabric ${ms(rest)}`, restHot, "b1"));
+    nodes.push(brk(colX(6), colX(7) + W, `Array ${ms(arrNow)}`, arrHot, "b2"));
+  }
+
+  const heads = ["VM", "ESXi host", "HBA", "Fabric interconnect", "MDS switch port", "Array port", "Storage group", "Device"];
+  const what = selDisk ? `device ${devName(selDisk)}` : `all ${disks.length} disks`;
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-      {[...byDev.entries()].map(([naa, lanes]) => (
-        <figure key={naa} style={{ margin: 0 }}>
-          <figcaption className="note" style={{ marginBottom: 4 }}>
-            {lanes[0].Via === "rdm" ? "RDM" : "Datastore"} device <span className="mono">{naa}</span>, {lanes.filter((l) => l.HostSeesLUN).length} of {lanes.length} paths seen by the host
-          </figcaption>
-          {lanes.map((l, i) => {
-            return (
-              <div key={l.WWPN} className={`path${l.Fabric ? ` fabric-${l.Fabric.toLowerCase()}` : ""}`} role="list" aria-label={`Path ${i + 1} through HBA ${l.WWPN}${l.Fabric ? `, fabric ${l.Fabric}` : ""}`}>
-                <Node label="VM" value={vm.Name} />
-                <Node label="ESXi host" value={l.Host} to={`/hosts/${enc(l.VC)}/${enc(l.Host)}`} />
-                <Node label={`HBA ${i + 1}${l.Fabric ? `, fabric ${l.Fabric}` : ""}`} value={l.WWPN} />
-                <Node label="Fabric interconnect" value={l.UCSDomain ? `${l.UCSDomain} FI-${l.FISide}` : l.FI || "unknown"} />
-                {l.Switch ? (
-                  <Node label={`MDS port, VSAN ${l.VSAN}`} value={`${l.Switch} ${l.SwitchPort}`} />
-                ) : (
-                  <Node label="MDS port" value="not logged in to a polled switch" later />
-                )}
-                <Node {...targetNode(l)} />
-                {l.Array ? (
-                  <Node label={`Storage group, array ${l.Array}`} value={(l.StorageGroups ?? []).join(", ") || "in no storage group"} bad={!(l.StorageGroups ?? []).length} />
-                ) : (
-                  <Node label="Storage group" value="not known to Unisphere" later />
-                )}
-                <Node label={l.HostSeesLUN ? (l.Device ? `Device ${l.Device}` : "Device") : "Device, host does not see it"} value={shortNAA(naa)} to={`/luns/${enc(naa)}`} bad={!l.HostSeesLUN} />
-              </div>
-            );
-          })}
-        </figure>
-      ))}
-      <p className="note">MDS port and zoned array ports come from the switches' FLOGI database and active zoneset. Storage groups and devices come from Unisphere.</p>
+    <div style={{ overflowX: "auto" }}>
+      <div style={{ minWidth: 1040, padding: "8px 16px 4px" }}>
+        <svg className="sp" viewBox={`0 0 1180 ${height}`} style={{ width: "100%", height: "auto", display: "block" }} role="img"
+          aria-label={`SAN path for ${vm.Name}, ${what}: ${lanes.map((l) => `fabric ${l.f || "unknown"} ${l.up} of ${l.hbas} HBAs up`).join(", ")}${problems.length ? `; ${problems.length} problem${problems.length > 1 ? "s" : ""}` : ""}`}>
+          {heads.map((h, i) => <text key={h} x={colX(i) + W / 2} y={20} textAnchor="middle" fontSize={12} fontWeight={600} fill="#6a6175">{h}</text>)}
+          {lines}
+          {nodes}
+        </svg>
+      </div>
     </div>
   );
 }
 
-function targetNode(l: PathRow): { label: string; value: string; later?: boolean; bad?: boolean } {
-  const t = l.Targets ?? [];
-  if (!l.Switch) return { label: "Array port", value: "unknown", later: true };
-  if (t.length === 0 && !l.ZonesRead) return { label: "Array port", value: `zones of fabric ${l.Fabric || "?"} not read`, later: true };
-  if (t.length === 0) return { label: "Array port", value: "HBA is in no active zone", bad: true };
-  const first = `${t[0].WWPN}${t[0].SwitchPort ? ` on ${t[0].Switch} ${t[0].SwitchPort}` : ""}`;
-  return { label: t.length === 1 ? "Zoned array port" : `Zoned array ports (${t.length})`, value: t.length === 1 ? first : `${first} +${t.length - 1}` };
+/** Font size that fits a card: full size up to a chars, smaller up to b. */
+function fit(s: string, a: number, big: number, b: number, small: number): number {
+  return s.length <= a ? big : s.length <= b ? small + ((big - small) * (b - s.length)) / (b - a) : small;
 }
 
-function Node(p: { label: string; value: string; to?: string; later?: boolean; bad?: boolean }) {
-  const cls = `nd${p.later ? " later" : ""}${p.bad ? " bad" : ""}`;
-  const body = (
-    <>
-      <small>{p.label}</small>
-      <b>{p.value}</b>
-    </>
-  );
-  return (
-    <div role="listitem" style={{ padding: "0 6px" }}>
-      {p.to ? <Link className={cls} to={p.to}>{body}</Link> : <div className={cls}>{body}</div>}
-    </div>
-  );
+function clip(s: string, n: number): string {
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s;
 }

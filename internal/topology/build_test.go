@@ -193,7 +193,7 @@ func TestBuildAtScale(t *testing.T) {
 		}
 	}
 	t0 = time.Now()
-	if _, _, err := s.ListLUNs(ctx, "", "unused", Page{Limit: 50, Sort: "-hosts"}); err != nil {
+	if _, _, err := s.ListLUNs(ctx, LUNFilter{Kind: "unused"}, Page{Limit: 50, Sort: "-hosts"}); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("lun page: %v", time.Since(t0))

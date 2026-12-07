@@ -1,6 +1,6 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, type Summary } from "../api";
+import { api, type Estate, type Sources, type Summary } from "../api";
 import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
 
@@ -21,14 +21,50 @@ export function Logo() {
   );
 }
 
-const soon: [string, string][] = [
-  ["SAN flows", "needs MDS analytics"],
-  ["OpenShift volumes", "next"],
-];
+// Icons from the mockup (24x24 strokes).
+const icons: Record<string, string> = {
+  home: "M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z",
+  vms: "M3 5h18v11H3z M8 20h8 M12 16v4",
+  luns: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6 M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+  heat: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  fabric: "M6 6l12 12 M18 6L6 18 M4 4h4v4H4z M16 4h4v4h-4z M4 16h4v4H4z M16 16h4v4h-4z",
+  flows: "M3 8c3-3 6 3 9 0s6-3 9 0 M3 16c3-3 6 3 9 0s6-3 9 0",
+  ocp: "M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 12l8-4.5 M12 12v9 M12 12L4 7.5",
+  impact: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z",
+  capacity: "M4 20V10 M10 20V4 M16 20v-7 M22 20H2",
+  reclaim: "M3 12a9 9 0 0 1 15.5-6.2L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-15.5 6.2L3 16 M3 21v-5h5",
+  sources: "M9 2v6 M15 2v6 M6 8h12v4a6 6 0 0 1-12 0z M12 18v4",
+};
+
+export function Icon({ name }: { name: string }) {
+  return (
+    <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
+      <path d={icons[name]} />
+    </svg>
+  );
+}
+
+function Item({ to, icon, label, badge, end, warn }: { to: string; icon: string; label: string; badge?: number; end?: boolean; warn?: boolean }) {
+  return (
+    <NavLink to={to} end={end}>
+      <Icon name={icon} />
+      <span className="l">{label}</span>
+      {badge ? <span className={`bdg${warn ? " warn" : ""}`} aria-label={`${badge} to look at`}>{badge}</span> : null}
+    </NavLink>
+  );
+}
 
 export function Layout() {
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal), refetchInterval: 60_000 });
+  const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), refetchInterval: 60_000, retry: false });
+  const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), refetchInterval: 60_000, retry: false });
   const built = sum.data?.Summary.BuiltAt ? new Date(sum.data.Summary.BuiltAt) : null;
+  const iss = sum.data?.Summary.Issues ?? {};
+  const fabricIssues = (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) + (iss.zone_member_offline ?? 0) + (iss.single_fabric ?? 0);
+  const sourceIssues = (src.data?.Sources ?? []).filter((s) => s.Status === "late" || s.Status === "failing").length;
+  const causes = est.data?.Causes?.length ?? 0;
+  // Same count as the Open problems panel on Home: one per cause, per fabric issue kind, per source.
+  const open = causes + ["hba_not_logged_in", "single_fabric", "hba_not_zoned"].filter((k) => iss[k]).length + sourceIssues;
   return (
     <>
       <header className="top">
@@ -38,8 +74,9 @@ export function Layout() {
         </a>
         <SearchBox />
         <div className="meta">
-          {built && <span>Topology as of {built.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>}
+          {built && <span>Data as of {built.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>}
           <span className="pill">Dark site, read-only</span>
+          <a className={`alerts${open ? "" : " calm"}`} href="/#problems">{open ? `${open} open problem${open > 1 ? "s" : ""}` : "No open problems"}</a>
           <UserMenu />
         </div>
       </header>
@@ -47,24 +84,20 @@ export function Layout() {
       <div className="shell">
         <nav className="nav" aria-label="Main">
           <span className="grp">Troubleshoot</span>
-          <NavLink to="/" end>Home</NavLink>
-          <NavLink to="/vms">Hosts and VMs</NavLink>
-          <NavLink to="/luns">LUNs and devices</NavLink>
-          <NavLink to="/heatmap">Latency heatmap</NavLink>
-          <NavLink to="/fabric">Fabrics and zones</NavLink>
-          <NavLink to="/impact">Maintenance impact</NavLink>
+          <Item to="/" end icon="home" label="Home" />
+          <Item to="/vms" icon="vms" label="Hosts and VMs" badge={est.data?.SlowTotal} />
+          <Item to="/luns" icon="luns" label="LUNs and devices" />
+          <Item to="/heatmap" icon="heat" label="Latency heatmap" />
+          <span className="grp">Fabric and change</span>
+          <Item to="/fabric" icon="fabric" label="Fabrics and zones" badge={fabricIssues} />
+          <Item to="/impact" icon="impact" label="Maintenance impact" />
           <span className="grp">Plan and clean up</span>
-          <NavLink to="/capacity">Capacity</NavLink>
-          <NavLink to="/reclaim">Reclaim and risks</NavLink>
+          <Item to="/capacity" icon="capacity" label="Capacity" />
+          <Item to="/reclaim" icon="reclaim" label="Reclaim and risks" />
           <span className="grp">Platform</span>
-          <NavLink to="/sources">Sources and versions</NavLink>
+          <Item to="/sources" icon="sources" label="Sources and versions" badge={sourceIssues} />
           <span className="grp">Coming next</span>
-          {soon.map(([label, when]) => (
-            <span key={label} className="soon" aria-disabled="true">
-              {label}
-              <small>{when}</small>
-            </span>
-          ))}
+          <span className="soon" aria-disabled="true"><Icon name="flows" />SAN flows<small>needs MDS analytics</small></span>
         </nav>
         <main>
           <Outlet />

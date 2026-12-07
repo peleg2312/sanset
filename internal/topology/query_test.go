@@ -75,11 +75,11 @@ func TestHosts(t *testing.T) {
 func TestLUNsAndDeleteCheck(t *testing.T) {
 	s, _ := buildFixture(t)
 	ctx := context.Background()
-	_, total, err := s.ListLUNs(ctx, "", "unused", Page{})
+	_, total, err := s.ListLUNs(ctx, LUNFilter{Kind: "unused"}, Page{})
 	if err != nil || total != 1 {
 		t.Fatalf("unused: %d %v", total, err)
 	}
-	_, total, _ = s.ListLUNs(ctx, "", "stale_rdm", Page{})
+	_, total, _ = s.ListLUNs(ctx, LUNFilter{Kind: "stale_rdm"}, Page{})
 	if total != 1 {
 		t.Errorf("stale rdm: %d", total)
 	}

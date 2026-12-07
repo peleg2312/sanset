@@ -160,7 +160,7 @@ type Impact struct {
 	Target                     string
 	Lanes                      int // VM-device-HBA lanes through the element
 	LoseAccess, LoseRedundancy []ImpactVM
-	Unknown                    int // lanes on HBAs not logged in to a polled switch (cannot judge)
+	Unknown                    int // lanes on HBAs not logged in to a polled switch, when only one fabric is polled (cannot judge)
 }
 
 // ImpactVM is one affected VM.
@@ -202,12 +202,23 @@ func (s *Snapshot) Impact(ctx context.Context, kind, value string) (*Impact, err
 	default:
 		return nil, fmt.Errorf("unknown element %q", kind)
 	}
-	// Per VM and device: lanes in total, lanes through the element.
+	// A lane on an HBA logged in to no switch carries no I/O. When both fabrics are polled,
+	// such a lane is dead, not unknown: it must not count as the path that survives
+	// (the same rule as the single-fabric check in the builder).
+	var fabrics int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(DISTINCT fabric) FROM switches").Scan(&fabrics); err != nil {
+		return nil, err
+	}
+	live := ""
+	if fabrics >= 2 {
+		live = " AND hop.wwpn IS NOT NULL"
+	}
+	// Per VM and device: working lanes in total, lanes through the element.
 	q := `
 WITH lanes AS (
   SELECT p.vm_id, p.lun_id, (CASE WHEN ` + cond + ` THEN 1 ELSE 0 END) AS hit
   FROM vm_paths p LEFT JOIN wwpn_hop hop ON hop.wwpn = p.wwpn
-  WHERE p.host_sees_lun = 1),
+  WHERE p.host_sees_lun = 1` + live + `),
 dev AS (
   SELECT vm_id, lun_id, count(*) AS total, sum(hit) AS hit FROM lanes GROUP BY vm_id, lun_id HAVING sum(hit) > 0)
 SELECT c.name, v.name, v.host_name, v.cluster, sum(dev.hit = dev.total), count(*), sum(dev.hit)
@@ -239,7 +250,7 @@ GROUP BY dev.vm_id ORDER BY c.name, v.name`
 	}
 	if kind == "fi" {
 		err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE NOT EXISTS (SELECT 1 FROM ucs_vhbas u WHERE u.wwpn = p.wwpn)`).Scan(&im.Unknown)
-	} else if kind != "host" {
+	} else if kind != "host" && fabrics < 2 {
 		err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE NOT EXISTS (SELECT 1 FROM wwpn_hop h WHERE h.wwpn = p.wwpn)`).Scan(&im.Unknown)
 	}
 	return im, err
@@ -274,4 +285,103 @@ FROM (SELECT domain, fi FROM ucs_vhbas UNION SELECT domain, fi FROM ucs_uplinks)
 		out = append(out, f)
 	}
 	return out, rows.Err()
+}
+
+// FabricPort is one switch port with what logs in on it, for the fabric page.
+type FabricPort struct {
+	Switch, Fabric, Port, State string
+	Logins                      int
+	WWPN                        string // first login on the port
+	Host                        string // vc/host when that login is a known ESXi HBA
+	Zoned                       bool   // that login is in an active zone
+}
+
+// FabricPorts lists every polled switch port.
+func (s *Snapshot) FabricPorts(ctx context.Context) ([]FabricPort, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT p.switch, w.fabric, p.port, COALESCE(p.state,''), p.logins,
+  COALESCE(l.wwpn,''),
+  COALESCE((SELECT c.name || '/' || h.name FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id WHERE b.wwpn = l.wwpn LIMIT 1),''),
+  EXISTS (SELECT 1 FROM zone_members z WHERE z.wwpn = l.wwpn)
+FROM switch_ports p JOIN switches w ON w.name = p.switch
+LEFT JOIN fabric_logins l ON l.switch = p.switch AND l.port = p.port AND l.wwpn = (SELECT min(wwpn) FROM fabric_logins x WHERE x.switch = p.switch AND x.port = p.port)
+ORDER BY w.fabric, p.switch, p.port`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []FabricPort
+	for rows.Next() {
+		var p FabricPort
+		if err := rows.Scan(&p.Switch, &p.Fabric, &p.Port, &p.State, &p.Logins, &p.WWPN, &p.Host, &p.Zoned); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// FabricSymmetry counts what one fabric has and the other lacks.
+type FabricSymmetry struct {
+	HostsOneFabric  int            // hosts whose logged-in HBAs are all on one fabric
+	HBAsNotLoggedIn int            // host HBAs logged in nowhere
+	Zones           map[string]int // active zones per fabric
+}
+
+// Symmetry returns the A/B balance of the fabric.
+func (s *Snapshot) Symmetry(ctx context.Context) (*FabricSymmetry, error) {
+	f := &FabricSymmetry{Zones: map[string]int{}}
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT b.host_id FROM hbas b JOIN wwpn_hop w ON w.wwpn = b.wwpn
+GROUP BY b.host_id HAVING count(DISTINCT w.fabric) = 1)`).Scan(&f.HostsOneFabric); err != nil {
+		return nil, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM hbas b WHERE NOT EXISTS (SELECT 1 FROM wwpn_hop w WHERE w.wwpn = b.wwpn)`).Scan(&f.HBAsNotLoggedIn); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT fabric, count(*) FROM zones GROUP BY fabric")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k string
+		var n int
+		if err := rows.Scan(&k, &n); err != nil {
+			return nil, err
+		}
+		f.Zones[k] = n
+	}
+	return f, rows.Err()
+}
+
+// IssuesOf returns up to limit issues of the given kinds, and how many there are of each.
+func (s *Snapshot) IssuesOf(ctx context.Context, limit int, kinds ...string) ([]Issue, map[string]int, error) {
+	in := strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",")
+	args := make([]any, len(kinds))
+	for i, k := range kinds {
+		args[i] = k
+	}
+	var list []Issue
+	for _, k := range kinds {
+		part, err := s.issues(ctx, "SELECT kind, COALESCE(vc,''), object, detail FROM issues WHERE kind = ? ORDER BY object LIMIT ?", k, limit)
+		if err != nil {
+			return nil, nil, err
+		}
+		list = append(list, part...)
+	}
+	counts := map[string]int{}
+	rows, err := s.db.QueryContext(ctx, "SELECT kind, count(*) FROM issues WHERE kind IN ("+in+") GROUP BY kind", args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k string
+		var n int
+		if err := rows.Scan(&k, &n); err != nil {
+			return nil, nil, err
+		}
+		counts[k] = n
+	}
+	return list, counts, rows.Err()
 }

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import { useQuery } from "@tanstack/react-query";
-import { api, bytes, qs, type Capacity, type Pool } from "../api";
+import { Link } from "react-router-dom";
+import { api, arrayLabel, bytes, enc, qs, type Capacity, type Pool } from "../api";
 import { Failed, Loading } from "../components/Status";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax SRPs"], ["ontap", "ONTAP aggregates"], ["powerflex", "PowerFlex pools"]];
@@ -14,19 +15,6 @@ function days(d: number | null): string {
   if (d === null) return "not growing";
   if (d > 3650) return "over 10 years";
   return `${Math.round(d)}`;
-}
-
-function Seg<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
-  return (
-    <div className="fl">
-      {label}
-      <div className="seg" role="group" aria-label={label}>
-        {options.map(([v, text]) => (
-          <button key={String(v)} type="button" aria-pressed={v === value} onClick={() => onChange(v)}>{text}</button>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 // Forecast chart: used per day, the fitted line projected to full, and the pool size.
@@ -71,12 +59,48 @@ function PoolChart({ p }: { p: Pool }) {
   return <div ref={el} role="img" aria-label={`Used space of ${p.Name} with its trend`} />;
 }
 
+type ArrayGroup = { Array: string; Group: string; Devices: number; Bytes: number };
+
+// Storage groups by allocated size on one PowerMax array: the top four, then the rest folded.
+function GroupBreakdown({ p, groups }: { p: Pool; groups: ArrayGroup[] }) {
+  const gs = groups.filter((g) => g.Array === p.Array).sort((a, b) => b.Bytes - a.Bytes);
+  if (!gs.length) return <div className="pb note">No storage groups known for this array yet.</div>;
+  const total = gs.reduce((s, g) => s + g.Bytes, 0);
+  const top = gs.slice(0, 5);
+  const rest = gs.slice(5);
+  const restB = rest.reduce((s, g) => s + g.Bytes, 0);
+  const free = Math.max(0, p.Total - p.Used);
+  return (
+    <div className="pb">
+      <div className="treemap" style={{ padding: 0, marginBottom: 6 }}>
+        <div className="tm" style={{ flex: `${p.Used} 1 0`, background: "var(--ink)", color: "#fff" }}><b>{p.Name}</b>{bytes(p.Used)} of {bytes(p.Total)} used</div>
+        <div className="tm rest" style={{ flex: `${Math.max(free, p.Total * 0.08)} 1 0` }}>{bytes(free)} free</div>
+      </div>
+      <ul className="rows" style={{ padding: 0 }}>
+        {[...top.map((g) => ({ k: g.Group, label: g.Group, n: g.Bytes, d: g.Devices, to: `/luns?group=${enc(`${g.Array}/${g.Group}`)}` })),
+          ...(rest.length ? [{ k: "rest", label: `${rest.length} other storage groups`, n: restB, d: rest.reduce((x, g) => x + g.Devices, 0), to: `/luns?array=${enc(p.Array)}` }] : [])].map((r) => (
+          <li key={r.k} style={{ gridTemplateColumns: "minmax(0,220px) minmax(0,1fr) auto" }}>
+            <Link to={r.to}>{r.label}</Link>
+            <span className="dbar"><span className="dfill" style={{ width: `${Math.min(100, (r.n / (top[0]?.Bytes || 1)) * 100)}%`, background: "#463c55" }} /></span>
+            <span className="note">{bytes(r.n)}, {r.d} devices</span>
+          </li>
+        ))}
+      </ul>
+      <p className="note" style={{ margin: "10px 0 0" }}>
+        Storage groups by allocated (thin) size, {bytes(total)} in all on {gs.length} groups; promised {p.Subscribed && p.Total ? `${Math.round((p.Subscribed / p.Total) * 100)}%` : "n/a"} of the pool. Space no one uses is on <Link to="/reclaim">Reclaim</Link>.
+      </p>
+    </div>
+  );
+}
+
 export function CapacityPage() {
   const [platform, setPlatform] = useState("");
   const [win, setWin] = useState("90d");
   const [warn, setWarn] = useState(90);
   const [pick, setPick] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
   const q = useQuery({ queryKey: ["capacity", win], queryFn: ({ signal }) => api<Capacity>(`/api/capacity${qs({ window: win })}`, signal) });
+  const gq = useQuery({ queryKey: ["groups"], queryFn: ({ signal }) => api<ArrayGroup[]>("/api/groups", signal), retry: false });
   const pools = useMemo(() => (q.data?.Pools ?? []).filter((p) => !platform || p.Platform === platform), [q.data, platform]);
   if (q.isPending) return <Loading what="capacity" />;
   if (q.isError) return <Failed error={q.error} />;
@@ -84,40 +108,58 @@ export function CapacityPage() {
   const first = pools.find((p) => p.DaysLeft !== null);
   const sel = pools.find((p) => key(p) === pick) ?? first ?? pools[0];
   const under = pools.filter((p) => p.DaysLeft !== null && p.DaysLeft < warn).length;
+  const label = (p: Pool) => (p.Platform === "powermax" ? arrayLabel(p.Array) : p.Array);
+  const shown = all ? pools : pools.slice(0, 8);
   return (
     <>
-      <h1>Capacity</h1>
-      <p className="muted" style={{ margin: "6px 0 14px" }}>
-        {first ? <><b>{first.Name} on {first.Array}</b> fills first, in about {days(first.DaysLeft)} days. </> : "No pool is growing. "}
-        Straight-line forecasts from the last {win.replace("d", " days")} of daily highs.
-      </p>
-      {q.data.Errors?.map((e) => <div key={e} className="err" style={{ marginBottom: 10 }}>Could not read {e}</div>)}
-      <div className="toolbar" style={{ marginBottom: 14 }}>
-        <Seg label="Platform" value={platform} options={platforms} onChange={setPlatform} />
-        <Seg label="Forecast from" value={win} options={windows.map((w) => [w, `Last ${w.replace("d", " days")}`])} onChange={setWin} />
-        <Seg label="Warn below" value={warn} options={warns.map((w) => [w, `${w} days`])} onChange={setWarn} />
+      <nav className="crumbs" aria-label="Breadcrumb"><b>Capacity</b></nav>
+      <div className="pagehead">
+        <div>
+          <h1>{first ? `${first.Name} on ${label(first)} fills first, in about ${days(first.DaysLeft)} days` : "No pool is growing toward full"}</h1>
+          <p className="note" style={{ margin: "6px 0 0" }}>Straight-line forecasts from the last {win.replace("d", " days")} of daily highs. {under ? `${under} pool${under > 1 ? "s are" : " is"} under the ${warn}-day warning.` : `No pool is under the ${warn}-day warning.`}</p>
+        </div>
       </div>
+      {q.data.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
+      <section className="pn filters" aria-label="Filters">
+        <label className="fl">Platform
+          <select className="sel" value={platform} onChange={(e) => setPlatform(e.target.value)}>
+            {platforms.map(([v, l]) => <option key={v} value={v}>{v ? l : `All ${(q.data.Pools ?? []).length} pools`}</option>)}
+          </select>
+        </label>
+        <label className="fl">Forecast from
+          <select className="sel" value={win} onChange={(e) => setWin(e.target.value)}>
+            {windows.map((w) => <option key={w} value={w}>Last {w.replace("d", " days")}</option>)}
+          </select>
+        </label>
+        <label className="fl">Warn below
+          <select className="sel" value={warn} onChange={(e) => setWarn(Number(e.target.value))}>
+            {warns.map((w) => <option key={w} value={w}>{w} days</option>)}
+          </select>
+        </label>
+      </section>
       <section className="pn">
-        <div className="ph pb"><h2>Pools, soonest full first</h2><span className="note">{pools.length} pools, {under} under the {warn}-day warning</span></div>
+        <div className="ph"><h2>Pools, soonest full first</h2><span className="note">Bar scale: 0 to 365 days</span></div>
         {pools.length === 0 ? (
           <div className="empty">No capacity series yet. PowerMax SRPs come from Unisphere hourly, PowerFlex pools every cycle, ONTAP aggregates from Harvest.</div>
         ) : (
-          <div className="scroll" style={{ maxHeight: 460 }}>
+          <div className="scroll">
             <table>
-              <thead><tr><th>Pool</th><th>Array</th><th className="n">Used</th><th className="n">Growth per month</th><th>Days until full</th><th className="n">Promised vs real</th></tr></thead>
+              <thead><tr><th>Pool</th><th>Array</th><th className="n">Used</th><th className="n">Growth per month</th><th style={{ width: "34%" }}>Days until full</th><th className="n">Promised vs real</th></tr></thead>
               <tbody>
-                {pools.map((p) => {
+                {shown.map((p) => {
                   const d = p.DaysLeft;
                   const cls = d !== null && d < warn ? "crit" : d !== null && d < 2 * warn ? "warn" : "ok";
                   return (
-                    <tr key={key(p)} aria-selected={sel === p}>
-                      <td><button type="button" className="linkish" onClick={() => setPick(key(p))}>{p.Name}</button> <span className="muted">{platformName[p.Platform]}</span></td>
-                      <td>{p.Array}</td>
+                    <tr key={key(p)} aria-selected={sel === p} className={sel === p ? "hot" : undefined}>
+                      <td><button type="button" className="linkish" onClick={() => setPick(key(p))}><b>{p.Name}</b></button> <span className="muted">{platformName[p.Platform]}</span></td>
+                      <td>{label(p)}</td>
                       <td className="n">{bytes(p.Used)} of {bytes(p.Total)}</td>
                       <td className="n">{p.GrowthPerDay > 0 ? "+" : ""}{bytes(Math.abs(p.GrowthPerDay * 30)) || "0"}{p.GrowthPerDay < 0 ? " less" : ""}</td>
                       <td>
-                        <span className="dbar"><span className={`dfill ${cls}`} style={{ width: `${d === null ? 100 : Math.min(d / 365, 1) * 100}%` }} /></span>
-                        <span className={`tag ${cls}`}>{days(d)}</span>
+                        <span style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                          <span className="dbar" style={{ flex: 1 }}><span className={`dfill ${cls}`} style={{ width: `${d === null ? 100 : Math.min(d / 365, 1) * 100}%` }} /></span>
+                          <b className={cls === "crit" ? "crit" : cls === "warn" ? "warn" : undefined} style={{ minWidth: 40, textAlign: "right" }}>{days(d)}</b>
+                        </span>
                       </td>
                       <td className="n">{p.Subscribed > 0 && p.Total > 0 ? `${Math.round((p.Subscribed / p.Total) * 100)}%` : <span className="muted">n/a</span>}</td>
                     </tr>
@@ -127,19 +169,31 @@ export function CapacityPage() {
             </table>
           </div>
         )}
+        {pools.length > 8 && (
+          <div className="pb note" style={{ display: "flex", justifyContent: "space-between" }}>
+            <span>Showing the {shown.length === pools.length ? "" : `${shown.length} soonest of `}{pools.length} pools.</span>
+            <button type="button" className="linkish" onClick={() => setAll(!all)}>{all ? "Show fewer" : "Show all"}</button>
+          </div>
+        )}
       </section>
       {sel && (
-        <section className="pn" style={{ marginTop: 16 }}>
-          <div className="ph pb">
-            <h2>{sel.Name} on {sel.Array}: space forecast</h2>
-            <span className="note">
-              {sel.DaysLeft === null
-                ? "Not growing over this window."
-                : `Full in ${sel.DaysLow !== null ? Math.round(sel.DaysLow) : "?"} to ${sel.DaysHigh !== null ? Math.round(sel.DaysHigh) : "never"} days, most likely ${days(sel.DaysLeft)}`}
-            </span>
-          </div>
-          <div className="pb"><PoolChart p={sel} /></div>
-        </section>
+        <div className="cols">
+          <section className="pn">
+            <div className="ph"><h2>{sel.Name} on {label(sel)}: by storage group</h2></div>
+            {sel.Platform === "powermax" ? <GroupBreakdown p={sel} groups={gq.data ?? []} /> : <div className="pb note">Breakdown by storage group is for PowerMax pools.</div>}
+          </section>
+          <section className="pn">
+            <div className="ph">
+              <h2>{sel.Name} space forecast</h2>
+              <span className={sel.DaysLeft !== null && sel.DaysLeft < warn ? "crit" : "note"}>
+                {sel.DaysLeft === null
+                  ? "Not growing over this window."
+                  : `Full in ${sel.DaysLow !== null ? Math.round(sel.DaysLow) : "?"} to ${sel.DaysHigh !== null ? Math.round(sel.DaysHigh) : "never"} days, most likely ${days(sel.DaysLeft)}`}
+              </span>
+            </div>
+            <div className="pb"><PoolChart p={sel} /></div>
+          </section>
+        </div>
       )}
     </>
   );
