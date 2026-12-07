@@ -95,6 +95,17 @@ func TestCollectorCycle(t *testing.T) {
 	if len(begins) == 0 || begins[0] != want {
 		t.Errorf("refill begin %v, want %v", begins, want)
 	}
+
+	// The gap checker asks for a refill from 3 hours ago: the next window starts there.
+	from := now.Add(-3 * time.Hour)
+	col.RefillFrom(from)
+	begins = nil
+	if _, err := col.Cycle(context.Background(), now.Add(25*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if len(begins) == 0 || begins[0] != from.Add(-5*time.Minute).UnixMilli() {
+		t.Errorf("gap refill begin %v, want %v", begins, from.Add(-5*time.Minute).UnixMilli())
+	}
 }
 
 func TestMetricName(t *testing.T) {

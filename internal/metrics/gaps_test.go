@@ -1,0 +1,60 @@
+package metrics
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestGapChecker(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 3, 0, 0, time.UTC)
+	// 100 series per bucket, except one bucket with 40 and one with nothing.
+	short := now.Truncate(5 * time.Minute).Add(-2 * 5 * time.Minute).Add(-60 * time.Minute) // a bucket end
+	empty := short.Add(-30 * time.Minute)
+	var gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.Query().Get("query")
+		start, _ := strconv.ParseInt(r.URL.Query().Get("start"), 10, 64)
+		end, _ := strconv.ParseInt(r.URL.Query().Get("end"), 10, 64)
+		var vals [][2]any
+		for ts := start; ts <= end; ts += 300 {
+			switch ts {
+			case empty.Unix():
+				continue // VictoriaMetrics returns no point for an empty bucket
+			case short.Unix():
+				vals = append(vals, [2]any{float64(ts), "40"})
+			default:
+				vals = append(vals, [2]any{float64(ts), "100"})
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"result": []any{map[string]any{"metric": map[string]string{}, "values": vals}}}})
+	}))
+	defer srv.Close()
+
+	var refill time.Time
+	g := &GapChecker{Q: &VMClient{URL: srv.URL}, Checks: []GapCheck{{Source: "aria", Instance: "aria-dc1", Metric: "sanset_vm_read_latency_ms", Refill: func(t time.Time) { refill = t }}}}
+	res := g.Run(context.Background(), now)
+	if len(res) != 1 || res[0].Err != nil {
+		t.Fatalf("%+v", res)
+	}
+	r := res[0]
+	if r.Expected != 100 || len(r.Gaps) != 2 || r.Latest != 1 {
+		t.Fatalf("result %+v", r)
+	}
+	if !r.Gaps[0].Equal(empty.Add(-5*time.Minute)) || !refill.Equal(r.Gaps[0]) {
+		t.Errorf("earliest gap %v, refill %v, want %v", r.Gaps[0], refill, empty.Add(-5*time.Minute))
+	}
+	// Same holes on the next run (beyond the source's history): no second refill.
+	refill = time.Time{}
+	if r2 := g.Run(context.Background(), now)[0]; len(r2.Gaps) != 2 || !r2.Refilled.IsZero() || !refill.IsZero() {
+		t.Errorf("repeated refill for a permanent gap: %+v", r2)
+	}
+	if !strings.Contains(gotQuery, `sanset_vm_read_latency_ms{instance="aria-dc1"}[300s]`) {
+		t.Errorf("query %s", gotQuery)
+	}
+}

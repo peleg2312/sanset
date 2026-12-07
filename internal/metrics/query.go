@@ -1,4 +1,4 @@
-package api
+package metrics
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 )
 
 // VMClient queries VictoriaMetrics through vmauth (Prometheus query API).
+// The API uses it for latency charts, the gap checker for sample counts.
 type VMClient struct {
 	URL    string // e.g. http://vmauth:8427
 	Client *http.Client

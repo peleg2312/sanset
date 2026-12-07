@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -25,7 +26,12 @@ type Collector struct {
 	counts   map[string][2]int    // array -> volumes, storage groups
 	lastEnd  map[string]time.Time // array/category -> newest stored source timestamp
 	maxHours int                  // refill reach, default 24 (the largest time_range Unisphere accepts)
+	refill   atomic.Pointer[time.Time]
 }
+
+// RefillFrom asks the next cycle to pull every array and category again
+// from t (the gap checker found missing buckets). Safe from any goroutine.
+func (col *Collector) RefillFrom(t time.Time) { col.refill.Store(&t) }
 
 // NewCollector wraps a client.
 func NewCollector(c *Client) *Collector {
@@ -59,6 +65,15 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 	}
 
+	if t := col.refill.Swap(nil); t != nil {
+		for _, a := range col.arrays {
+			for _, cat := range src.Unisphere.Categories {
+				if k := a + "/" + cat; col.lastEnd[k].IsZero() || t.Before(col.lastEnd[k]) {
+					col.lastEnd[k] = *t
+				}
+			}
+		}
+	}
 	steps, done := len(col.arrays)*len(src.Unisphere.Categories), 0
 	var newest time.Time
 	for _, a := range col.arrays {
