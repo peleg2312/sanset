@@ -1,0 +1,402 @@
+// Package ocp reads persistent volumes and the pods that use them from an
+// OpenShift (Kubernetes) API with a read-only service account token. It turns
+// each PV into the device it lives on: a PowerMax NAA (csi-powermax), a
+// PowerFlex volume (csi-vxflexos) or a static FC WWID, so the topology can
+// tell whether a LUN backs a PVC.
+package ocp
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/httpx"
+	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/probe"
+	"github.com/peleg2312/sanset/internal/sched"
+)
+
+// Client talks to one cluster's API server.
+type Client struct {
+	src  config.Source
+	http *httpx.Client
+}
+
+// New builds a client. The token is the source's password (file or env).
+func New(src config.Source, transport http.RoundTripper) (*Client, error) {
+	c := &Client{src: src}
+	var err error
+	c.http, err = httpx.New(httpx.Options{
+		BaseURL:            src.URL,
+		CAFile:             src.CAFile,
+		InsecureSkipVerify: src.InsecureSkipVerify,
+		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
+		Retries:            src.Budget.Retries,
+		Auth: func(r *http.Request) {
+			tok, _ := src.Password() // read per request: a rotated token is picked up
+			r.Header.Set("Authorization", "Bearer "+tok)
+		},
+		Transport: transport,
+	})
+	return c, err
+}
+
+// PV is one persistent volume and the device behind it.
+type PV struct {
+	Name         string   `json:"name"`
+	Claim        string   `json:"claim,omitempty"` // namespace/name
+	StorageClass string   `json:"storage_class,omitempty"`
+	Driver       string   `json:"driver,omitempty"`
+	Handle       string   `json:"handle,omitempty"`
+	SizeBytes    int64    `json:"size_bytes,omitempty"`
+	Phase        string   `json:"phase,omitempty"`
+	NAA          string   `json:"naa,omitempty"`       // PowerMax or static FC device
+	PFSystem     string   `json:"pf_system,omitempty"` // PowerFlex system id
+	PFVolume     string   `json:"pf_volume,omitempty"` // PowerFlex volume id
+	Pods         []string `json:"pods,omitempty"`      // namespace/name of pods mounting the claim
+}
+
+// Inventory is one cluster's PVs; saved hourly as JSON next to topology.db.
+type Inventory struct {
+	Cluster   string    `json:"cluster"` // source name
+	Collected time.Time `json:"collected"`
+	PVs       []PV      `json:"pvs"`
+	Pods      int       `json:"pods"` // pods listed, for the probe
+}
+
+// Hash is stable for the same content.
+func (inv *Inventory) Hash() string {
+	c := *inv
+	c.Collected = time.Time{}
+	b, _ := json.Marshal(c)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+// Save writes dir/ocp-<cluster>.json atomically.
+func (inv *Inventory) Save(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	b, err := json.Marshal(inv)
+	if err != nil {
+		return err
+	}
+	p := filepath.Join(dir, "ocp-"+inv.Cluster+".json")
+	if err := os.WriteFile(p+".tmp", b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(p+".tmp", p)
+}
+
+// LoadDir reads every saved cluster inventory in dir.
+func LoadDir(dir string) ([]*Inventory, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "ocp-*.json"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	var out []*Inventory
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		var inv Inventory
+		if err := json.Unmarshal(b, &inv); err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+		out = append(out, &inv)
+	}
+	return out, nil
+}
+
+type listMeta struct {
+	Continue string `json:"continue"`
+}
+
+type pvItem struct {
+	Metadata struct {
+		Name string `json:"name"`
+	} `json:"metadata"`
+	Spec struct {
+		Capacity         map[string]string `json:"capacity"`
+		StorageClassName string            `json:"storageClassName"`
+		ClaimRef         *struct {
+			Namespace string `json:"namespace"`
+			Name      string `json:"name"`
+		} `json:"claimRef"`
+		CSI *struct {
+			Driver           string            `json:"driver"`
+			VolumeHandle     string            `json:"volumeHandle"`
+			VolumeAttributes map[string]string `json:"volumeAttributes"`
+		} `json:"csi"`
+		FC *struct {
+			WWIDs []string `json:"wwids"`
+		} `json:"fc"`
+	} `json:"spec"`
+	Status struct {
+		Phase string `json:"phase"`
+	} `json:"status"`
+}
+
+type podItem struct {
+	Metadata struct {
+		Name      string `json:"name"`
+		Namespace string `json:"namespace"`
+	} `json:"metadata"`
+	Spec struct {
+		Volumes []struct {
+			PVC *struct {
+				ClaimName string `json:"claimName"`
+			} `json:"persistentVolumeClaim"`
+		} `json:"volumes"`
+	} `json:"spec"`
+	Status struct {
+		Phase string `json:"phase"`
+	} `json:"status"`
+}
+
+// PageSize is the list chunk (the API server's limit/continue paging).
+const PageSize = 500
+
+func list[T any](ctx context.Context, c *Client, path string, each func(T)) error {
+	cont := ""
+	for {
+		q := url.Values{"limit": {strconv.Itoa(PageSize)}}
+		if cont != "" {
+			q.Set("continue", cont)
+		}
+		var page struct {
+			Metadata listMeta `json:"metadata"`
+			Items    []T      `json:"items"`
+		}
+		if err := c.http.GetJSON(ctx, path+"?"+q.Encode(), &page); err != nil {
+			return err
+		}
+		for _, it := range page.Items {
+			each(it)
+		}
+		if page.Metadata.Continue == "" {
+			return nil
+		}
+		cont = page.Metadata.Continue
+	}
+}
+
+// ReadInventory lists PVs and pods (paged) and links pods to their PVs.
+func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, error) {
+	inv := &Inventory{Cluster: c.src.Name, Collected: now}
+	byClaim := map[string]int{}
+	err := list(ctx, c, "/api/v1/persistentvolumes", func(it pvItem) {
+		pv := PV{Name: it.Metadata.Name, StorageClass: it.Spec.StorageClassName, Phase: it.Status.Phase}
+		if r := it.Spec.ClaimRef; r != nil {
+			pv.Claim = r.Namespace + "/" + r.Name
+		}
+		pv.SizeBytes = parseQuantity(it.Spec.Capacity["storage"])
+		if csi := it.Spec.CSI; csi != nil {
+			pv.Driver, pv.Handle = csi.Driver, csi.VolumeHandle
+			Resolve(&pv, csi.VolumeAttributes)
+		}
+		if fc := it.Spec.FC; fc != nil && len(fc.WWIDs) > 0 {
+			pv.Driver, pv.NAA = "fc", WWIDToNAA(fc.WWIDs[0])
+		}
+		if pv.Claim != "" {
+			byClaim[pv.Claim] = len(inv.PVs)
+		}
+		inv.PVs = append(inv.PVs, pv)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list persistentvolumes: %w", err)
+	}
+	err = list(ctx, c, "/api/v1/pods", func(it podItem) {
+		inv.Pods++
+		if it.Status.Phase == "Succeeded" || it.Status.Phase == "Failed" {
+			return // finished pods hold no mount
+		}
+		for _, v := range it.Spec.Volumes {
+			if v.PVC == nil {
+				continue
+			}
+			if i, ok := byClaim[it.Metadata.Namespace+"/"+v.PVC.ClaimName]; ok {
+				inv.PVs[i].Pods = append(inv.PVs[i].Pods, it.Metadata.Namespace+"/"+it.Metadata.Name)
+			}
+		}
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list pods: %w", err)
+	}
+	sort.Slice(inv.PVs, func(i, j int) bool { return inv.PVs[i].Name < inv.PVs[j].Name })
+	for i := range inv.PVs {
+		sort.Strings(inv.PVs[i].Pods)
+	}
+	return inv, nil
+}
+
+// PowerMax CSI volume handles are "csi-<cluster>-<prefix>-<name>-<12-digit array id>-<5 hex device id>".
+var pmaxHandle = regexp.MustCompile(`-(\d{12})-([0-9A-Fa-f]{5})$`)
+
+// PowerFlex CSI volume handles are "<16 hex system id>-<16 hex volume id>"
+// (multi-array drivers) or the bare volume id (older drivers).
+var pflexHandle = regexp.MustCompile(`^(?:([0-9a-fA-F]{16})-)?([0-9a-fA-F]{16})$`)
+
+// Resolve fills the device fields of a CSI PV from its driver's handle format.
+// Unknown drivers (ONTAP/Trident, ...) are kept without a device.
+func Resolve(pv *PV, attrs map[string]string) {
+	switch {
+	case strings.Contains(pv.Driver, "powermax"):
+		if m := pmaxHandle.FindStringSubmatch(pv.Handle); m != nil {
+			pv.NAA = PowerMaxNAA(m[1], m[2])
+		}
+	case strings.Contains(pv.Driver, "vxflexos") || strings.Contains(pv.Driver, "powerflex"):
+		if m := pflexHandle.FindStringSubmatch(pv.Handle); m != nil {
+			pv.PFSystem, pv.PFVolume = strings.ToLower(m[1]), strings.ToLower(m[2])
+		}
+	}
+}
+
+// PowerMaxNAA builds a PowerMax device's NAA: 60000970, the 12-digit array id,
+// "53", then the 5-character device id as ASCII hex
+// (array 000120000001, device 00001 -> naa.60000970000120000001533030303031).
+func PowerMaxNAA(array, dev string) string {
+	return "naa.60000970" + array + "53" + hex.EncodeToString([]byte(strings.ToUpper(dev)))
+}
+
+// WWIDToNAA turns a Linux SCSI WWID ("3" + NAA 6 id) into "naa.<id>".
+func WWIDToNAA(w string) string {
+	w = strings.ToLower(strings.TrimSpace(w))
+	if len(w) == 33 && w[0] == '3' {
+		w = w[1:]
+	}
+	return "naa." + w
+}
+
+var quantity = regexp.MustCompile(`^([0-9.]+)([KMGTPE]i?)?$`)
+
+// parseQuantity reads "100Gi", "500M", "1Ti" into bytes (0 when unknown).
+func parseQuantity(q string) int64 {
+	m := quantity.FindStringSubmatch(strings.TrimSpace(q))
+	if m == nil {
+		return 0
+	}
+	v, _ := strconv.ParseFloat(m[1], 64)
+	mult := map[string]float64{"": 1, "K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "P": 1e15, "E": 1e18,
+		"Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30, "Ti": 1 << 40, "Pi": 1 << 50, "Ei": 1 << 60}[m[2]]
+	return int64(v * mult)
+}
+
+// Collector reads the inventory hourly; there are no metrics to poll every
+// 5 minutes, but the PV counts are re-emitted as state (no-gap rule 1).
+type Collector struct {
+	c        *Client
+	Dir      string
+	inv      *Inventory
+	invAt    time.Time
+	lastHash string
+}
+
+// NewCollector wraps a client.
+func NewCollector(c *Client, dir string) *Collector { return &Collector{c: c, Dir: dir} }
+
+// Result of one cycle.
+type Result struct {
+	State     []metrics.Sample
+	Pull      metrics.PullResult
+	Inventory *Inventory
+}
+
+// Cycle refreshes the inventory when it is an hour old and reports counts.
+func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) {
+	c0, t0 := col.c.http.Stats(), time.Now()
+	r := Result{Pull: metrics.PullResult{Source: config.TypeOCP, Instance: col.c.src.Name, Progress: 1}}
+	var err error
+	if col.inv == nil || now.Sub(col.invAt) >= time.Hour {
+		var inv *Inventory
+		if inv, err = col.c.ReadInventory(ctx, now); err == nil {
+			col.inv, col.invAt = inv, now
+			if h := inv.Hash(); h != col.lastHash {
+				if col.Dir != "" {
+					err = inv.Save(col.Dir)
+				}
+				col.lastHash, r.Inventory = h, inv
+			}
+		}
+	}
+	if col.inv != nil {
+		counts := map[string]int{}
+		for _, pv := range col.inv.PVs {
+			kind := "other"
+			switch {
+			case pv.NAA != "":
+				kind = "san_lun"
+			case pv.PFVolume != "":
+				kind = "powerflex"
+			}
+			counts[kind]++
+		}
+		for kind, n := range counts {
+			r.State = append(r.State, metrics.NewSample("sanset_ocp_pvs", float64(n), now, metrics.L("instance", col.c.src.Name), metrics.L("device", kind)))
+		}
+		r.Pull.Objects = len(col.inv.PVs)
+	}
+	c1 := col.c.http.Stats()
+	r.Pull.Duration, r.Pull.Calls, r.Pull.Bytes, r.Pull.OK = time.Since(t0), c1.Calls-c0.Calls, c1.Bytes-c0.Bytes, err == nil
+	return r, err
+}
+
+// Probe lists PVs and pods once and reports how many PVs resolve to a device.
+func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
+	rec := probe.NewRecorder(config.TypeOCP, c.src.Name, c.src.Deadline(), func() (int64, int64) {
+		s := c.http.Stats()
+		return s.Calls, s.Bytes
+	})
+	ctx, cancel := context.WithTimeout(ctx, c.src.Deadline())
+	defer cancel()
+	var ver struct {
+		GitVersion string `json:"gitVersion"`
+	}
+	if err := rec.Step("version", func() (int, error) { return 0, c.http.GetJSON(ctx, "/version", &ver) }); err != nil {
+		return rec.Finish(err)
+	}
+	rec.R.Version = ver.GitVersion
+	var inv *Inventory
+	err := rec.Step("persistentvolumes and pods", func() (n int, err error) {
+		inv, err = c.ReadInventory(ctx, now)
+		if inv != nil {
+			n = len(inv.PVs)
+		}
+		return n, err
+	})
+	if inv != nil {
+		rec.R.Objects = len(inv.PVs)
+		drivers := map[string][2]int{}
+		for _, pv := range inv.PVs {
+			d := drivers[pv.Driver]
+			d[0]++
+			if pv.NAA != "" || pv.PFVolume != "" {
+				d[1]++
+			}
+			drivers[pv.Driver] = d
+		}
+		for d, n := range drivers {
+			if d == "" {
+				d = "(no csi/fc)"
+			}
+			rec.R.Note("driver "+d, fmt.Sprintf("%d PVs, %d resolved to a device", n[0], n[1]))
+		}
+		rec.R.Note("pods", strconv.Itoa(inv.Pods))
+	}
+	return rec.Finish(err)
+}

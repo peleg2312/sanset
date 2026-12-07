@@ -20,6 +20,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/sources/ocp"
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 )
 
@@ -86,11 +87,20 @@ CREATE TABLE zone_members (wwpn TEXT NOT NULL, zone_id INTEGER NOT NULL, PRIMARY
 CREATE INDEX zone_members_zone ON zone_members(zone_id, wwpn);
 -- PowerFlex volumes and their SDC mappings. lun_id links a volume to the device ESXi hosts see.
 CREATE TABLE pflex_volumes (
-  id INTEGER PRIMARY KEY, source TEXT NOT NULL, system TEXT NOT NULL, vol_id TEXT NOT NULL, name TEXT NOT NULL,
+  id INTEGER PRIMARY KEY, source TEXT NOT NULL, system TEXT NOT NULL, system_id TEXT NOT NULL, vol_id TEXT NOT NULL, name TEXT NOT NULL,
   pool TEXT, size_bytes INTEGER, type TEXT, snapshot INTEGER NOT NULL, lun_id INTEGER, sdc_count INTEGER NOT NULL,
   UNIQUE (source, vol_id));
 CREATE INDEX pflex_volumes_lun ON pflex_volumes(lun_id);
 CREATE TABLE pflex_maps (volume INTEGER NOT NULL, sdc TEXT NOT NULL, ip TEXT, os TEXT, PRIMARY KEY (volume, sdc)) WITHOUT ROWID;
+CREATE INDEX pflex_volumes_vol ON pflex_volumes(vol_id);
+-- OpenShift persistent volumes, linked to the LUN (or PowerFlex volume) behind them.
+CREATE TABLE ocp_clusters (name TEXT PRIMARY KEY, collected TEXT NOT NULL);
+CREATE TABLE ocp_pvs (
+  id INTEGER PRIMARY KEY, cluster TEXT NOT NULL, name TEXT NOT NULL, claim TEXT, storage_class TEXT, driver TEXT,
+  size_bytes INTEGER, phase TEXT, lun_id INTEGER, pflex_volume INTEGER, pods INTEGER NOT NULL, UNIQUE (cluster, name));
+CREATE INDEX ocp_pvs_lun ON ocp_pvs(lun_id);
+CREATE INDEX ocp_pvs_pflex ON ocp_pvs(pflex_volume);
+CREATE TABLE ocp_pods (pv INTEGER NOT NULL, pod TEXT NOT NULL, PRIMARY KEY (pv, pod)) WITHOUT ROWID;
 -- Data problems found while building (dangling names, conflicts, stale RDMs).
 CREATE TABLE issues (kind TEXT NOT NULL, vc TEXT, object TEXT NOT NULL, detail TEXT NOT NULL);
 CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extra, tokenize = 'unicode61 tokenchars ''-_.:''');
@@ -101,6 +111,7 @@ type Stats struct {
 	VCenters, Hosts, HBAs, VMs, Datastores, LUNs, HostLUNs, Paths, Issues int
 	Switches, Logins, Zones                                               int
 	PFVolumes, PFMatched                                                  int
+	PVs, PVsMatched                                                       int
 	Duration                                                              time.Duration
 	SHA256                                                                string
 }
@@ -137,6 +148,7 @@ func Build(ctx context.Context, path string, exports []*kuparashit.Export, in In
 type Inputs struct {
 	Fabric    []*mds.Inventory
 	PowerFlex []*powerflex.Inventory
+	OpenShift []*ocp.Inventory
 }
 
 // LoadInputs reads the inventories the collectors saved in dir. A missing dir gives empty inputs.
@@ -146,7 +158,10 @@ func LoadInputs(dir string) (Inputs, error) {
 	if in.Fabric, err = mds.LoadDir(dir); err != nil {
 		return in, err
 	}
-	in.PowerFlex, err = powerflex.LoadDir(dir)
+	if in.PowerFlex, err = powerflex.LoadDir(dir); err != nil {
+		return in, err
+	}
+	in.OpenShift, err = ocp.LoadDir(dir)
 	return in, err
 }
 
@@ -158,6 +173,9 @@ func (in Inputs) Key() string {
 	}
 	for _, p := range in.PowerFlex {
 		k += "powerflex/" + p.Name + ":" + p.Hash() + ";"
+	}
+	for _, o := range in.OpenShift {
+		k += "ocp/" + o.Cluster + ":" + o.Hash() + ";"
 	}
 	return k
 }
@@ -306,7 +324,8 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	}
 
 	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName)
-	buildPowerFlex(w, &st, in.PowerFlex, lunID)
+	pfRows := buildPowerFlex(w, &st, in.PowerFlex, lunID)
+	buildOpenShift(w, &st, in.OpenShift, lunID, pfRows)
 
 	st.Issues = w.issues
 
@@ -452,7 +471,6 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 		for _, p := range inv.Ports {
 			w.exec("INSERT OR IGNORE INTO switch_ports(switch,port,vsan,state,mode,speed,port_wwn,logins) VALUES(?,?,?,?,?,?,?,?)",
 				inv.Switch, p.Name, p.VSAN, p.State, p.Mode, p.Speed, nullable(p.PortWWN), perPort[p.Name])
-			w.search("switchport", inv.Switch+"/"+p.Name, inv.Switch+" "+p.Name, inv.Fabric)
 		}
 		if inv.ZonesRead {
 			zonesRead[inv.Fabric] = true
@@ -496,8 +514,10 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 
 // buildPowerFlex stores volumes and SDC mappings and links each volume to the
 // device ESXi hosts report, trying both orders of system id and volume id.
-func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[string]int64) {
+// It returns the row of each volume, keyed by "system id/volume id" and by bare volume id.
+func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[string]int64) map[string]pfRow {
 	sort.Slice(pf, func(i, j int) bool { return pf[i].Name < pf[j].Name })
+	rows := map[string]pfRow{}
 	var next int64
 	for _, inv := range pf {
 		sdc := map[string]powerflex.SDC{}
@@ -518,8 +538,11 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 					break
 				}
 			}
-			w.exec("INSERT INTO pflex_volumes(id,source,system,vol_id,name,pool,size_bytes,type,snapshot,lun_id,sdc_count) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-				next, inv.Name, inv.System, v.ID, v.Name, pool[v.PoolID], v.SizeInKb*1024, v.VolumeType, boolInt(v.Ancestor != ""), lun, len(v.SDCs))
+			w.exec("INSERT INTO pflex_volumes(id,source,system,system_id,vol_id,name,pool,size_bytes,type,snapshot,lun_id,sdc_count) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+				next, inv.Name, inv.System, strings.ToLower(inv.SystemID), v.ID, v.Name, pool[v.PoolID], v.SizeInKb*1024, v.VolumeType, boolInt(v.Ancestor != ""), lun, len(v.SDCs))
+			r := pfRow{id: next, lun: lun}
+			rows[strings.ToLower(inv.SystemID)+"/"+strings.ToLower(v.ID)] = r
+			rows[strings.ToLower(v.ID)] = r
 			st.PFVolumes++
 			for _, id := range v.SDCs {
 				s := sdc[id]
@@ -531,6 +554,60 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 			}
 			if len(v.SDCs) == 0 {
 				w.issue("powerflex_volume_unmapped", "", inv.System+"/"+v.Name, "volume is mapped to no SDC (reclaim candidate)")
+			}
+		}
+	}
+	return rows
+}
+
+type pfRow struct {
+	id  int64
+	lun any // int64 or nil
+}
+
+// buildOpenShift stores PVs and the pods that mount them, linked to the LUN
+// (PowerMax or static FC by NAA) or the PowerFlex volume behind each.
+func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[string]int64, pf map[string]pfRow) {
+	sort.Slice(clusters, func(i, j int) bool { return clusters[i].Cluster < clusters[j].Cluster })
+	naaOf := make(map[int64]string, len(lunID))
+	for n, id := range lunID {
+		naaOf[id] = n
+	}
+	var next int64
+	for _, inv := range clusters {
+		w.exec("INSERT INTO ocp_clusters(name,collected) VALUES(?,?)", inv.Cluster, inv.Collected.UTC().Format(time.RFC3339))
+		for _, pv := range inv.PVs {
+			next++
+			var lun, pfv any
+			if pv.NAA != "" {
+				if id, ok := lunID[pv.NAA]; ok {
+					lun = id
+				}
+			}
+			if pv.PFVolume != "" {
+				key := pv.PFVolume
+				if pv.PFSystem != "" {
+					key = pv.PFSystem + "/" + pv.PFVolume
+				}
+				if r, ok := pf[key]; ok {
+					pfv, lun = r.id, r.lun
+				}
+			}
+			if lun != nil || pfv != nil {
+				st.PVsMatched++
+			}
+			w.exec("INSERT INTO ocp_pvs(id,cluster,name,claim,storage_class,driver,size_bytes,phase,lun_id,pflex_volume,pods) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+				next, inv.Cluster, pv.Name, pv.Claim, pv.StorageClass, pv.Driver, pv.SizeBytes, pv.Phase, lun, pfv, len(pv.Pods))
+			st.PVs++
+			for _, pod := range pv.Pods {
+				w.exec("INSERT OR IGNORE INTO ocp_pods(pv,pod) VALUES(?,?)", next, pod)
+			}
+			if id, ok := lun.(int64); ok && pv.Claim != "" {
+				// The search hit opens the device page, which lists the claim.
+				w.search("pvc", naaOf[id], pv.Claim, inv.Cluster+" "+pv.Name)
+			}
+			if (pv.Phase == "Released" || pv.Phase == "Available") && (pv.NAA != "" || pv.PFVolume != "") {
+				w.issue("pv_unbound", inv.Cluster, pv.Name, fmt.Sprintf("PV is %s and still holds a device (reclaim candidate)", pv.Phase))
 			}
 		}
 	}

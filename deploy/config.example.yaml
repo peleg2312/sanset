@@ -73,3 +73,12 @@ sources:
     password_file: /etc/sanset/secrets/pflex-dc1
     ca_file: /etc/sanset/ca/internal-ca.pem
     budget: {max_sessions: 1, max_calls_per_second: 5}
+
+  # One source per OpenShift cluster. password_file holds a service account
+  # token bound to a ClusterRole that can only get/list persistentvolumes and pods
+  # (see docs/openshift.md). Read hourly; no username needed.
+  - name: ocp-prod
+    type: openshift
+    url: https://api.ocp-prod.example.local:6443
+    password_file: /etc/sanset/secrets/ocp-prod-token
+    ca_file: /etc/sanset/ca/ocp-prod-ca.pem

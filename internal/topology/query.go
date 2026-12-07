@@ -298,7 +298,15 @@ type LUNDetail struct {
 	HostRefs      []string
 	VMRefs        []string // every VM whose path reaches it
 	PowerFlex     *PFVolume
+	PVCs          []PVCRef // OpenShift claims on this device
+	OpenShift     bool     // OpenShift inventories were part of the build
 	Delete        DeleteCheck
+}
+
+// PVCRef is one OpenShift persistent volume on a device.
+type PVCRef struct {
+	Cluster, PV, Claim, Phase string
+	Pods                      []string
 }
 
 // PFVolume is the PowerFlex volume behind a device.
@@ -363,6 +371,14 @@ JOIN hosts h ON h.id = hl.host_id JOIN vcenters c ON c.id = h.vc_id WHERE l.naa 
 	if d.PowerFlex, err = s.pflexVolume(ctx, naa); err != nil {
 		return nil, err
 	}
+	if d.PVCs, err = s.pvcs(ctx, naa); err != nil {
+		return nil, err
+	}
+	var nOCP int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM ocp_clusters").Scan(&nOCP); err != nil {
+		return nil, err
+	}
+	d.OpenShift = nOCP > 0
 	d.Delete = deleteCheck(&d)
 	return &d, nil
 }
@@ -393,10 +409,55 @@ FROM pflex_volumes p JOIN luns l ON l.id = p.lun_id WHERE l.naa = ? LIMIT 1`, na
 	return &v, rows.Err()
 }
 
+func (s *Snapshot) pvcs(ctx context.Context, naa string) ([]PVCRef, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.cluster, p.name, COALESCE(p.claim,''), COALESCE(p.phase,'')
+FROM ocp_pvs p JOIN luns l ON l.id = p.lun_id WHERE l.naa = ? ORDER BY p.cluster, p.name`, naa)
+	if err != nil {
+		return nil, err
+	}
+	var out []PVCRef
+	var ids []int64
+	for rows.Next() {
+		var r PVCRef
+		var id int64
+		if err := rows.Scan(&id, &r.Cluster, &r.PV, &r.Claim, &r.Phase); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out, ids = append(out, r), append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i, id := range ids {
+		if out[i].Pods, err = s.strings(ctx, "SELECT pod FROM ocp_pods WHERE pv = ? ORDER BY pod", id); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 func deleteCheck(d *LUNDetail) DeleteCheck {
 	c := DeleteCheck{
 		Checked: []string{"VMware datastores, RDMs and host visibility (kuparashit)"},
-		Missing: []string{"OpenShift PVCs", "non-VMware hosts in masking views", "replication and snapshots"},
+		Missing: []string{"non-VMware hosts in masking views", "replication and snapshots"},
+	}
+	if d.OpenShift {
+		c.Checked = append(c.Checked, "OpenShift persistent volumes")
+	} else {
+		c.Missing = append([]string{"OpenShift PVCs"}, c.Missing...)
+	}
+	var claims []string
+	for _, p := range d.PVCs {
+		n := p.Cluster + "/" + p.PV
+		if p.Claim != "" {
+			n = p.Cluster + "/" + p.Claim
+		}
+		if p.Phase != "" && p.Phase != "Bound" {
+			n += " (" + p.Phase + ")"
+		}
+		claims = append(claims, n)
 	}
 	var nonVMware []string
 	if d.PowerFlex != nil {
@@ -416,6 +477,8 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 		c.Verdict, c.Reason = "remove_mapping_first", fmt.Sprintf("No host sees it, but %s still %s it as an RDM. Remove the stale mapping first.", strings.Join(d.RDMVMRefs, ", "), verb)
 	case d.Kind == "rdm":
 		c.Verdict, c.Reason = "in_use", fmt.Sprintf("It is an RDM of %s.", strings.Join(d.RDMVMRefs, ", "))
+	case len(claims) > 0:
+		c.Verdict, c.Reason = "in_use", fmt.Sprintf("OpenShift uses it: %s.", strings.Join(claims, ", "))
 	case len(nonVMware) > 0:
 		c.Verdict, c.Reason = "in_use", fmt.Sprintf("PowerFlex maps it to non-VMware hosts: %s.", strings.Join(nonVMware, ", "))
 	case d.Hosts > 0:

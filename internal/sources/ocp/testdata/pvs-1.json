@@ -1,0 +1,8 @@
+{"kind": "PersistentVolumeList", "apiVersion": "v1", "metadata": {"continue": "page2"}, "items": [
+ {"metadata": {"name": "pvc-pmax-1"}, "spec": {"capacity": {"storage": "100Gi"}, "storageClassName": "powermax-gold",
+   "claimRef": {"namespace": "billing", "name": "db-data"},
+   "csi": {"driver": "csi-powermax.dellemc.com", "volumeHandle": "csi-ocp1-pmax-9e954fcdfa-000120000001-00001"}}, "status": {"phase": "Bound"}},
+ {"metadata": {"name": "pvc-pflex-1"}, "spec": {"capacity": {"storage": "50G"}, "storageClassName": "powerflex",
+   "claimRef": {"namespace": "web", "name": "cache"},
+   "csi": {"driver": "csi-vxflexos.dellemc.com", "volumeHandle": "7b2f7c3a3fa1e00f-4a1b3c2d00000006"}}, "status": {"phase": "Bound"}}
+]}
