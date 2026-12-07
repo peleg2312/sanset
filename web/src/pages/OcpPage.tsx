@@ -7,14 +7,15 @@ import { api, arrayLabel, bytes, enc, num, qs, type OCPCluster, type OCPSummary,
 import { PagedTable } from "../components/PagedTable";
 import { useDebounced } from "../components/SearchBox";
 import { Failed, Loading } from "../components/Status";
-import { LatencyCell, SparkCell } from "../components/Stats";
+import { LatencyCell, SparkCell, useStat } from "../components/Stats";
 
 // Arrays behind the volumes, in the order the bars stack them.
 const backends: [string, string, string][] = [
   ["powermax", "PowerMax", "var(--fabric-a)"],
   ["powerflex", "PowerFlex", "var(--fabric-b)"],
+  ["ontap", "NetApp ONTAP (Trident NVMe, iSCSI)", "#1b7f8a"],
   ["fc", "Other FC array", "#8d8399"],
-  ["other", "No block device (NFS, Trident)", "#ddd2c5"],
+  ["other", "No block device (NFS)", "#ddd2c5"],
 ];
 
 const health: [string, string][] = [
@@ -31,10 +32,26 @@ const orders: [string, string][] = [
   ["-pods", "Most pods first"],
 ];
 
-const statKey = (r: PVRow): ["group" | "pflex", string] | null =>
-  r.PFVolume ? ["pflex", `${r.PFSystem}/${r.PFVolume}`] : r.Array && r.Group ? ["group", `${r.Array}/${r.Group}`] : null;
+const statKey = (r: PVRow): ["group" | "pflex" | "ontap", string] | null =>
+  r.PFVolume ? ["pflex", `${r.PFSystem}/${r.PFVolume}`] : r.Array && r.Group ? ["group", `${r.Array}/${r.Group}`] : r.ONTAPVolume ? ["ontap", r.ONTAPVolume] : null;
+
+// A Trident ontap-san PV: the NVMe namespace (or LUN) Harvest reports in its FlexVol.
+function OntapDevice({ r }: { r: PVRow }) {
+  const q = useStat(r.ONTAPVolume, "ontap");
+  const s = q.data;
+  if (!s?.Kind)
+    return <><span className="mono" title={r.ONTAPVolume}>{r.ONTAPVolume}</span><span className="sub">ONTAP FlexVol{q.isPending ? "" : ", not in Harvest"}</span></>;
+  const name = (s.Path ?? "").split("/").pop();
+  return (
+    <>
+      <span className="mono" title={s.Path}>{s.Kind === "nvme" ? "NVMe " : "LUN "}{name}</span>
+      <span className="sub" title={`${s.Cluster}: ${s.SVM}:${s.Path}${s.Subsystem ? `, subsystem ${s.Subsystem}` : ""}`}>{s.SVM}{s.Subsystem ? `, ${s.Subsystem}` : ""}</span>
+    </>
+  );
+}
 
 function device(r: PVRow) {
+  if (r.ONTAPVolume) return <OntapDevice r={r} />;
   if (r.PFVolume)
     return <>{r.NAA ? <Link className="mono" to={`/luns/${enc(r.NAA)}`}>{r.PFVolume}</Link> : <span className="mono">{r.PFVolume}</span>}<span className="sub">PowerFlex {r.PFSystem}, {r.PFPool}</span></>;
   if (r.Backend === "other") return <><span className="muted">No block device</span><span className="sub">{r.Driver || "no CSI driver"}</span></>;
@@ -44,7 +61,7 @@ function device(r: PVRow) {
 }
 
 function phase(r: PVRow) {
-  if (r.Phase !== "Bound") return <><span className="tag warn">{r.Phase || "unknown"}</span><span className="sub">{r.Linked || r.PFVolume ? "holds the device" : ""}</span></>;
+  if (r.Phase !== "Bound") return <><span className="tag warn">{r.Phase || "unknown"}</span><span className="sub">{r.Linked || r.PFVolume || r.ONTAPVolume ? "holds the device" : ""}</span></>;
   if (!r.Pods) return <><span className="tag info">no pod</span><span className="sub">bound, nothing mounts it</span></>;
   return <>{r.Pods} pod{r.Pods > 1 ? "s" : ""}<span className="sub" title={r.PodNames}>{r.PodNames.split(", ").map((p) => p.split("/")[1]).join(", ")}{r.Pods > 3 ? ", …" : ""}</span></>;
 }
@@ -132,7 +149,7 @@ export function OcpPage() {
       <div className="st-head">
         <h1>OpenShift volumes<small>{num(t.pvs)} · {bytes(t.size)} · {cs.length} cluster{cs.length > 1 ? "s" : ""}</small></h1>
         <p className="note">
-          {num(by("powermax"))} PowerMax, {num(by("powerflex"))} PowerFlex{by("fc") ? `, ${num(by("fc"))} other FC` : ""}, {num(by("other"))} no block device.{" "}
+          {num(by("powermax"))} PowerMax, {num(by("powerflex"))} PowerFlex{by("ontap") ? `, ${num(by("ontap"))} NetApp (Trident NVMe/iSCSI)` : ""}{by("fc") ? `, ${num(by("fc"))} other FC` : ""}, {num(by("other"))} no block device.{" "}
           {t.unbound > 0 && <><button type="button" className="linkish warn" onClick={() => set("health", "unbound")}>{num(t.unbound)} released</button> still hold a device. </>}
           {t.unlinked > 0 && <><button type="button" className="linkish warn" onClick={() => set("health", "unlinked")}>{num(t.unlinked)} not on the array</button>.</>}
         </p>

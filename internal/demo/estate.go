@@ -43,6 +43,8 @@ type Estate struct {
 	MDS       []string
 	Flows     []FlowInfo  // SAN Analytics IT flows (switches with analytics only)
 	PFVols    []PFVolInfo // PowerFlex volumes (OpenShift CSI)
+	// NANamespaces are Trident ontap-san volumes (OpenShift): NVMe namespaces and a few LUNs.
+	NANamespaces []NANamespace
 	// SRPHot is extra pool response time during the incident, per array (ms).
 	SRPHot map[string]float64
 	// PowerFlex and ONTAP devices of the diagnosis cases (cases.go).

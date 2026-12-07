@@ -199,7 +199,7 @@ func runTopology(ctx context.Context, args []string, out io.Writer) error {
 		fmt.Fprintf(out, "  UCS vHBAs %d\n", st.VHBAs)
 	}
 	if st.PVs > 0 {
-		fmt.Fprintf(out, "  OpenShift PVs %d, %d matched to a device\n", st.PVs, st.PVsMatched)
+		fmt.Fprintf(out, "  OpenShift PVs %d, %d matched to a device, %d on ONTAP SAN (Trident)\n", st.PVs, st.PVsMatched, st.PVsONTAP)
 	}
 	if st.PFVolumes > 0 {
 		fmt.Fprintf(out, "  PowerFlex volumes %d, %d matched to a host device\n", st.PFVolumes, st.PFMatched)

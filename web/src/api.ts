@@ -26,7 +26,7 @@ export type PMVolume = { Unisphere: string; Array: string; Device: string; Name:
 export type LUNDetail = LUNRow & { PowerFlex: PFVolume | null; PowerMax: PMVolume | null; PVCs: PVCRef[] | null; OpenShift: boolean; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; Delete: DeleteCheck };
 export type PVRow = {
   Cluster: string; PV: string; Claim: string; Namespace: string; StorageClass: string; Driver: string; Phase: string; Backend: string; Linked: boolean;
-  Handle: string; SizeBytes: number; Pods: number; PodNames: string; NAA: string; Array: string; Device: string; Group: string; PFSystem: string; PFVolume: string; PFPool: string;
+  Handle: string; SizeBytes: number; Pods: number; PodNames: string; NAA: string; Array: string; Device: string; Group: string; PFSystem: string; PFVolume: string; PFPool: string; ONTAPVolume: string;
 };
 export type OCPCluster = {
   Name: string; Collected: string; PVs: number; Bound: number; Unbound: number; NoPods: number; Unlinked: number; Pods: number; Namespaces: number; SizeBytes: number;
@@ -208,7 +208,11 @@ export type Estate = {
   SlowMs: number; SlowRatio: number; Slow: SlowVM[] | null; SlowTotal: number; Causes: Cause[] | null;
   Arrays: ArrayHealth[] | null; Groups: GroupHealth[] | null; Errors: string[] | null; At: string;
 };
-export type VMStat = { Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null };
+export type VMStat = {
+  Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null;
+  // Trident ontap-san PVs (/api/ontapstats): the NVMe namespace or LUN Harvest knows by the FlexVol name.
+  Kind?: string; Cluster?: string; SVM?: string; Path?: string; Subsystem?: string;
+};
 
 export function ms(v: number | null | undefined): string {
   if (v == null) return "–";

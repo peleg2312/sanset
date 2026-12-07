@@ -24,7 +24,7 @@ fabric; a third of the VMs in those clusters live there), 24 PowerMax arrays on 
 groups per cluster and per RDM VM, a few hot groups per array for latency),
 12 MDS switches in 2 fabrics, 16 UCS domains under one UCS Central, 20
 PowerFlex systems, 4 OpenShift clusters with 3,100 PVs each (PowerMax and
-PowerFlex CSI). Six hosts have their fabric-B HBA logged out on purpose.
+PowerFlex CSI, one in ten Trident NVMe and one in ten Trident NFS). Six hosts have their fabric-B HBA logged out on purpose.
 18 ONTAP clusters behind fake Harvest exporters (plain HTTP `/metrics`, the ports after
 the sources, not in the config): 24,000 LUNs in ~6,800 LUN volumes (most sized right, some too big,
 some too small, some thick with fractional reserve, some covered by autosize), NAS volumes and SnapMirror
@@ -52,7 +52,7 @@ UCS Central XML; PowerFlex `querySelectedStatistics`; Kubernetes
 | API: LUN list sorted by storage group latency or IOPS (57k devices) | ~0.25 s first page, 3-5 ms per page after |
 | API: impact of a fabric | ~320 ms; heatmap ~380 ms (VictoriaMetrics) |
 | API: NetApp volume sizes (24k LUNs, 6.8k volumes) | ~0.44 s first answer (9 queries), under 1 ms per page after (cached 1 min) |
-| Links | 12,400 of 12,400 OpenShift PVs, 200 of 200 PowerFlex datastores |
+| Links | 9,920 of 9,920 PowerMax and PowerFlex OpenShift PVs (plus 1,240 Trident NVMe and 1,240 Trident NFS since PR 45), 200 of 200 PowerFlex datastores |
 
 ## Found and fixed by the simulation
 

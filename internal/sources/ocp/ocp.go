@@ -56,17 +56,22 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 
 // PV is one persistent volume and the device behind it.
 type PV struct {
-	Name         string   `json:"name"`
-	Claim        string   `json:"claim,omitempty"` // namespace/name
-	StorageClass string   `json:"storage_class,omitempty"`
-	Driver       string   `json:"driver,omitempty"`
-	Handle       string   `json:"handle,omitempty"`
-	SizeBytes    int64    `json:"size_bytes,omitempty"`
-	Phase        string   `json:"phase,omitempty"`
-	NAA          string   `json:"naa,omitempty"`       // PowerMax or static FC device
-	PFSystem     string   `json:"pf_system,omitempty"` // PowerFlex system id
-	PFVolume     string   `json:"pf_volume,omitempty"` // PowerFlex volume id
-	Pods         []string `json:"pods,omitempty"`      // namespace/name of pods mounting the claim
+	Name         string `json:"name"`
+	Claim        string `json:"claim,omitempty"` // namespace/name
+	StorageClass string `json:"storage_class,omitempty"`
+	Driver       string `json:"driver,omitempty"`
+	Handle       string `json:"handle,omitempty"`
+	SizeBytes    int64  `json:"size_bytes,omitempty"`
+	Phase        string `json:"phase,omitempty"`
+	NAA          string `json:"naa,omitempty"`       // PowerMax or static FC device
+	PFSystem     string `json:"pf_system,omitempty"` // PowerFlex system id
+	PFVolume     string `json:"pf_volume,omitempty"` // PowerFlex volume id
+	// Trident (NetApp ONTAP): the FlexVol Trident made for the PV (volumeAttributes
+	// internalName, "trident_pvc_..."), and "block" (ontap-san: NVMe namespace or
+	// LUN inside that FlexVol) or "file" (ontap-nas).
+	ONTAPVolume string   `json:"ontap_volume,omitempty"`
+	Protocol    string   `json:"protocol,omitempty"`
+	Pods        []string `json:"pods,omitempty"` // namespace/name of pods mounting the claim
 }
 
 // Inventory is one cluster's PVs; saved hourly as JSON next to topology.db.
@@ -265,9 +270,12 @@ var pmaxHandle = regexp.MustCompile(`-(\d{12})-([0-9A-Fa-f]{5})$`)
 var pflexHandle = regexp.MustCompile(`^(?:([0-9a-fA-F]{16})-)?([0-9a-fA-F]{16})$`)
 
 // Resolve fills the device fields of a CSI PV from its driver's handle format.
-// Unknown drivers (ONTAP/Trident, ...) are kept without a device.
+// Trident PVs keep the ONTAP FlexVol name; the namespace or LUN inside it is
+// found in Harvest's metrics at read time. Unknown drivers are kept without a device.
 func Resolve(pv *PV, attrs map[string]string) {
 	switch {
+	case strings.Contains(pv.Driver, "trident.netapp.io"):
+		pv.ONTAPVolume, pv.Protocol = attrs["internalName"], attrs["protocol"]
 	case strings.Contains(pv.Driver, "powermax"):
 		if m := pmaxHandle.FindStringSubmatch(pv.Handle); m != nil {
 			pv.NAA = PowerMaxNAA(m[1], m[2])
@@ -355,6 +363,8 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				kind = "san_lun"
 			case pv.PFVolume != "":
 				kind = "powerflex"
+			case pv.ONTAPVolume != "" && pv.Protocol == "block":
+				kind = "ontap_san"
 			}
 			counts[kind]++
 		}

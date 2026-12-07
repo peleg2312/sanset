@@ -1,6 +1,10 @@
 {"kind": "PersistentVolumeList", "apiVersion": "v1", "metadata": {}, "items": [
  {"metadata": {"name": "pv-static-fc"}, "spec": {"capacity": {"storage": "1Ti"}, "fc": {"wwids": ["360000970000120000001533030303032"]}}, "status": {"phase": "Available"}},
  {"metadata": {"name": "pvc-nfs-1"}, "spec": {"capacity": {"storage": "10Gi"}, "claimRef": {"namespace": "web", "name": "shared"},
-   "csi": {"driver": "csi.trident.netapp.io", "volumeHandle": "pvc-1234"}}, "status": {"phase": "Bound"}},
+   "csi": {"driver": "csi.trident.netapp.io", "volumeHandle": "pvc-1234",
+     "volumeAttributes": {"backendUUID": "6c1f1b52-3c0b-4a3e-9d0c-2f5e5a7d8e11", "internalName": "trident_pvc_1234", "name": "pvc-1234", "protocol": "file"}}}, "status": {"phase": "Bound"}},
+ {"metadata": {"name": "pvc-nvme-1"}, "spec": {"capacity": {"storage": "200Gi"}, "storageClassName": "ontap-san-nvme", "claimRef": {"namespace": "billing", "name": "ledger"},
+   "csi": {"driver": "csi.trident.netapp.io", "volumeHandle": "pvc-5f2e9c1a-7b3d-4e8f-9a01-23456789abcd", "fsType": "ext4",
+     "volumeAttributes": {"backendUUID": "0d6f9b3e-1a2b-4c5d-8e9f-a0b1c2d3e4f5", "internalName": "trident_pvc_5f2e9c1a_7b3d_4e8f_9a01_23456789abcd", "name": "pvc-5f2e9c1a-7b3d-4e8f-9a01-23456789abcd", "protocol": "block"}}}, "status": {"phase": "Bound"}},
  {"metadata": {"name": "pvc-pflex-old"}, "spec": {"capacity": {"storage": "8Gi"}, "csi": {"driver": "csi-vxflexos.dellemc.com", "volumeHandle": "ecdbd5bd0000000a"}}, "status": {"phase": "Released"}}
 ]}

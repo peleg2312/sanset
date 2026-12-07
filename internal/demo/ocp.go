@@ -16,6 +16,13 @@ type PFVolInfo struct {
 	IOPS         float64
 }
 
+// NANamespace is one Trident ontap-san volume: an NVMe namespace (Path set)
+// or an iSCSI LUN (LUN set) in a FlexVol of its own, for Harvest's fake metrics.
+type NANamespace struct {
+	Cluster, SVM, Volume, Path, LUN, Subsystem string
+	Base, Hot, IOPS                            float64
+}
+
 // OCPClusters are the demo OpenShift clusters (source names).
 var OCPClusters = []string{"ocp-prod-01", "ocp-prod-02", "ocp-dev-01", "ocp-edge-01"}
 
@@ -135,6 +142,25 @@ func (e *Estate) openShift(sc Scale, newDev func(array, sg string, size int64, n
 							// Created after the last Unisphere sync: no device yet.
 							pv.NAA = fmt.Sprintf("naa.60000970000%s5399%010x", a[len(a)-7:], h32(key))
 						}
+					case !strings.Contains(cl, "edge") && frac(key+"nv") < 0.4:
+						// Trident ontap-san: one FlexVol per PV, an NVMe namespace in it
+						// (sanType nvme), or a LUN for the older iSCSI class.
+						vol := "trident_" + strings.ReplaceAll(pv.Name, "-", "_")
+						pv.Driver, pv.Handle, pv.ONTAPVolume, pv.Protocol = "csi.trident.netapp.io", pv.Name, vol, "block"
+						base := 0.25 + 0.35*frac(vol)
+						hot := 0.0
+						// An aggregate on ntap-ocp-02 is behind a busy disk shelf: some of ocp-prod-02's namespaces are slow.
+						if cl == "ocp-prod-02" && frac(key+"agg") < 0.18 {
+							hot = 3.2 + 2*frac(key+"ah")
+						}
+						ns := NANamespace{Cluster: []string{"ntap-ocp-01", "ntap-ocp-02"}[ci%2], SVM: "svm_" + strings.ReplaceAll(cl, "-", "_"), Volume: vol,
+							Base: base, Hot: hot, IOPS: 80 + 4000*frac(key+"io"), Subsystem: fmt.Sprintf("%s-worker-%02d", cl, 1+h32(key+"w")%24)}
+						if frac(key+"iscsi") < 0.12 {
+							pv.StorageClass, ns.LUN = "ontap-san", "lun0"
+						} else {
+							pv.StorageClass, ns.Path = "ontap-san-nvme", "/vol/"+vol+"/namespace0"
+						}
+						e.NANamespaces = append(e.NANamespaces, ns)
 					default:
 						pfSeq++
 						vid := fmt.Sprintf("4a1b%04x%08x", ci, pfSeq)

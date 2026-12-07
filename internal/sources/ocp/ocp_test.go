@@ -76,7 +76,7 @@ func TestCycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	inv := r.Inventory
-	if inv == nil || len(inv.PVs) != 5 || inv.Pods != 4 {
+	if inv == nil || len(inv.PVs) != 6 || inv.Pods != 4 {
 		t.Fatalf("inventory %+v", inv)
 	}
 	by := map[string]PV{}
@@ -95,8 +95,11 @@ func TestCycle(t *testing.T) {
 	if p := by["pv-static-fc"]; p.NAA != "naa.60000970000120000001533030303032" {
 		t.Errorf("fc %+v", p)
 	}
-	if p := by["pvc-nfs-1"]; p.NAA != "" || p.PFVolume != "" {
-		t.Errorf("trident %+v", p)
+	if p := by["pvc-nfs-1"]; p.NAA != "" || p.PFVolume != "" || p.ONTAPVolume != "trident_pvc_1234" || p.Protocol != "file" {
+		t.Errorf("trident nfs %+v", p)
+	}
+	if p := by["pvc-nvme-1"]; p.ONTAPVolume != "trident_pvc_5f2e9c1a_7b3d_4e8f_9a01_23456789abcd" || p.Protocol != "block" || p.NAA != "" {
+		t.Errorf("trident nvme %+v", p)
 	}
 	if saved, _ := LoadDir(dir); len(saved) != 1 {
 		t.Error("not saved")
@@ -141,8 +144,8 @@ func TestListRestartsOnGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Inventory.PVs) != 5 {
-		t.Fatalf("%d PVs after restart, want 5", len(r.Inventory.PVs))
+	if len(r.Inventory.PVs) != 6 {
+		t.Fatalf("%d PVs after restart, want 6", len(r.Inventory.PVs))
 	}
 }
 
