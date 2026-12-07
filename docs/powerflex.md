@@ -1,0 +1,28 @@
+# PowerFlex collector
+
+One source per system (`type: powerflex`, the gateway URL). Login tries the
+4.x endpoint (`POST /rest/auth/login`, bearer token) and falls back to the 3.x
+gateway (`GET /api/login`, token as basic-auth password). A 401 triggers one
+re-login. GET only, plus POST to login and `/api/instances/querySelectedStatistics`.
+
+- Hourly: `System`, `StoragePool`, `Volume` (with `mappedSdcInfo`) and `Sdc`
+  instances (4 calls), saved to `collector.inventory_dir/powerflex-<name>.json`.
+- Every 5 minutes: one statistics call for all known volume ids (batches of
+  2,000) and pools. Volumes that do not answer are asked for once more.
+- Metrics: `sanset_powerflex_volume_{read,write}_{iops,bytes_per_second,latency_ms}`
+  (labels instance, system, pool, volume, volume_id) and
+  `sanset_powerflex_pool_{capacity,used,allocatable}_bytes`.
+  The gateway gives rates over a short window and keeps no history, so samples
+  carry the collection time and a missed cycle cannot be refilled.
+- Topology: `pflex_volumes`, `pflex_maps`. A volume is linked to the device
+  ESXi reports as `eui.` + system id + volume id (both orders tried). The LUN
+  page shows the volume and its SDCs; the delete check says "in use" when a
+  non-ESXi SDC maps it. Issue `powerflex_volume_unmapped` marks reclaim candidates.
+
+## Assumptions to check on site (`sanset probe -source pflex-dc1`)
+
+| Assumption | Check |
+| --- | --- |
+| ESXi device id is `eui.<system id><volume id>` or the reverse | `sanset topology ... -inventory DIR` prints how many volumes matched a host device |
+| `userDataSdc*Latency` weight is summed latency in microseconds | compare `sanset_powerflex_volume_read_latency_ms` with the PowerFlex GUI |
+| One system per gateway | probe fails with a clear message otherwise |

@@ -63,3 +63,13 @@ sources:
     password_file: /etc/sanset/secrets/mds
     ca_file: /etc/sanset/ca/internal-ca.pem
     mds: {fabric: B}
+
+  # One source per PowerFlex system (its gateway). 4.x logs in at /rest/auth/login,
+  # 3.x at /api/login; SANset tries 4.x first. Use a Monitor-role user.
+  - name: pflex-dc1
+    type: powerflex
+    url: https://pflex-gw-dc1.example.local
+    username: sanset-monitor
+    password_file: /etc/sanset/secrets/pflex-dc1
+    ca_file: /etc/sanset/ca/internal-ca.pem
+    budget: {max_sessions: 1, max_calls_per_second: 5}

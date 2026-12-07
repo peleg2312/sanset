@@ -1,0 +1,7 @@
+[
+ {"id": "4a1b3c2d00000005", "name": "vmfs-pflex-01", "sizeInKb": 1073741824, "storagePoolId": "a1b2c3d400000000", "volumeType": "ThinProvisioned",
+  "mappedSdcInfo": [{"sdcId": "sdc0000000000001", "sdcIp": "10.0.0.11", "limitIops": 0}, {"sdcId": "sdc0000000000002", "sdcIp": "10.0.0.12"}]},
+ {"id": "4a1b3c2d00000006", "name": "oracle-data", "sizeInKb": 536870912, "storagePoolId": "a1b2c3d400000000", "volumeType": "ThickProvisioned",
+  "mappedSdcInfo": [{"sdcId": "sdc0000000000009", "sdcIp": "10.0.9.9"}]},
+ {"id": "4a1b3c2d00000007", "name": "orphan", "sizeInKb": 1048576, "storagePoolId": "a1b2c3d400000000", "volumeType": "ThinProvisioned", "mappedSdcInfo": null}
+]

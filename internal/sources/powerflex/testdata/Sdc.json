@@ -1,0 +1,5 @@
+[
+ {"id": "sdc0000000000001", "name": "esx-a1", "sdcIp": "10.0.0.11", "sdcGuid": "AAAA-0001", "osType": "Esx", "mdmConnectionState": "Connected"},
+ {"id": "sdc0000000000002", "name": "esx-a2", "sdcIp": "10.0.0.12", "sdcGuid": "AAAA-0002", "osType": "Esx", "mdmConnectionState": "Connected"},
+ {"id": "sdc0000000000009", "name": "oradb01", "sdcIp": "10.0.9.9", "sdcGuid": "BBBB-0009", "osType": "Linux", "mdmConnectionState": "Connected"}
+]

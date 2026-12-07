@@ -1,0 +1,183 @@
+package powerflex
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+)
+
+// fakeGateway serves the fixtures. v3 answers like a 3.x gateway (no /rest/auth/login).
+type fakeGateway struct {
+	t        *testing.T
+	v3       bool
+	calls    atomic.Int32
+	expired  atomic.Bool // next authenticated call gets 401
+	dropVol  string      // left out of the first statistics answer
+	lastBody string
+}
+
+func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.calls.Add(1)
+	switch {
+	case r.URL.Path == "/rest/auth/login":
+		if g.v3 {
+			http.NotFound(w, r)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]string{"access_token": "tok4"})
+		return
+	case r.URL.Path == "/api/login":
+		if u, p, _ := r.BasicAuth(); u != "sanset-ro" || p != "secret" {
+			w.WriteHeader(401)
+			return
+		}
+		json.NewEncoder(w).Encode("tok3")
+		return
+	}
+	a := r.Header.Get("Authorization")
+	_, p, _ := r.BasicAuth()
+	if g.expired.Swap(false) || !(a == "Bearer tok4" || p == "tok3") {
+		w.WriteHeader(401)
+		return
+	}
+	if r.Method == http.MethodPost {
+		if r.URL.Path != "/api/instances/querySelectedStatistics" {
+			g.t.Errorf("POST %s", r.URL.Path)
+		}
+		b, _ := io.ReadAll(r.Body)
+		g.lastBody = string(b)
+		raw, _ := os.ReadFile("testdata/stats.json")
+		var st Stats
+		json.Unmarshal(raw, &st)
+		var req struct {
+			List []selected `json:"selectedStatisticsList"`
+		}
+		json.Unmarshal(b, &req)
+		out := Stats{}
+		for _, s := range req.List {
+			out[s.Type] = map[string]map[string]json.RawMessage{}
+			for _, id := range s.IDs {
+				if id == g.dropVol {
+					g.dropVol = ""
+					continue
+				}
+				if v, ok := st[s.Type][id]; ok {
+					out[s.Type][id] = v
+				}
+			}
+		}
+		json.NewEncoder(w).Encode(out)
+		return
+	}
+	typ := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/types/"), "/instances")
+	raw, err := os.ReadFile(filepath.Join("testdata", typ+".json"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Write(raw)
+}
+
+func source(t *testing.T, url string) config.Source {
+	pw := filepath.Join(t.TempDir(), "pw")
+	os.WriteFile(pw, []byte("secret\n"), 0o600)
+	cfg, err := config.Parse([]byte("sources:\n  - {name: pflex-dc1, type: powerflex, url: https://gw, username: sanset-ro, password_file: " + pw + "}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := cfg.Sources[0]
+	s.URL = url
+	s.Budget.MaxCallsPerSecond = 1000
+	return s
+}
+
+func TestCycle(t *testing.T) {
+	for _, v3 := range []bool{false, true} {
+		g := &fakeGateway{t: t, v3: v3, dropVol: "4a1b3c2d00000006"}
+		srv := httptest.NewServer(g)
+		c, _ := New(source(t, srv.URL), nil)
+		dir := t.TempDir()
+		col := NewCollector(c, dir)
+		now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+		r, err := col.Cycle(context.Background(), now)
+		if err != nil {
+			t.Fatalf("v3=%v: %v", v3, err)
+		}
+		inv := r.Inventory
+		if inv == nil || inv.SystemID != "7b2f7c3a3fa1e00f" || len(inv.Volumes) != 3 || len(inv.SDCs) != 3 || strings.Join(inv.Volumes[0].SDCs, ",") != "sdc0000000000001,sdc0000000000002" {
+			t.Fatalf("inventory %+v", inv)
+		}
+		if saved, _ := LoadDir(dir); len(saved) != 1 {
+			t.Error("inventory not saved")
+		}
+		if r.Pull.Progress != 1 {
+			t.Errorf("progress %v: the dropped volume was not re-fetched", r.Pull.Progress)
+		}
+		vals := map[string]float64{}
+		for _, s := range r.Samples {
+			vol := ""
+			for _, l := range s.Labels {
+				if l.Name == "volume" {
+					vol = l.Value
+				}
+			}
+			if vol == "vmfs-pflex-01" || strings.HasPrefix(s.Name, "sanset_powerflex_pool_") {
+				vals[s.Name] = s.Value
+			}
+		}
+		want := map[string]float64{
+			"sanset_powerflex_volume_read_iops":             1000,
+			"sanset_powerflex_volume_read_bytes_per_second": 8000 * 1024,
+			"sanset_powerflex_volume_read_latency_ms":       0.5,
+			"sanset_powerflex_pool_used_bytes":              2147483648 * 1024,
+		}
+		for k, w := range want {
+			if vals[k] != w {
+				t.Errorf("v3=%v %s = %v, want %v", v3, k, vals[k], w)
+			}
+		}
+		if _, ok := vals["sanset_powerflex_volume_write_latency_ms"]; ok {
+			t.Error("latency with zero operations must be skipped")
+		}
+
+		// Five minutes later, token expired: one re-login, no inventory.
+		g.expired.Store(true)
+		calls := g.calls.Load()
+		r, err = col.Cycle(context.Background(), now.Add(5*time.Minute))
+		if err != nil || r.Inventory != nil {
+			t.Fatalf("second cycle: %v %v", err, r.Inventory)
+		}
+		if n := g.calls.Load() - calls; n != 3 { // 401, login, retry
+			t.Errorf("v3=%v: second cycle %d calls, want 3", v3, n)
+		}
+		srv.Close()
+	}
+}
+
+func TestDeviceIDs(t *testing.T) {
+	inv := &Inventory{SystemID: "7B2F7C3A3FA1E00F"}
+	got := inv.DeviceIDs("4A1B3C2D00000005")
+	if got[0] != "eui.7b2f7c3a3fa1e00f4a1b3c2d00000005" || got[1] != "eui.4a1b3c2d000000057b2f7c3a3fa1e00f" {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestProbe(t *testing.T) {
+	srv := httptest.NewServer(&fakeGateway{t: t})
+	defer srv.Close()
+	c, _ := New(source(t, srv.URL), nil)
+	r := c.Probe(context.Background(), time.Now())
+	if r.Err != "" || r.Notes["auth"] != "4.x /rest/auth/login" || r.Notes["volumes"] != "3" || r.Version == "" {
+		t.Errorf("%+v", r)
+	}
+}

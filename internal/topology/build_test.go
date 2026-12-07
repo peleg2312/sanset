@@ -22,7 +22,7 @@ func buildFixture(t *testing.T) (*Snapshot, Stats) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "topology.db")
-	st, err := Build(context.Background(), path, ex, nil)
+	st, err := Build(context.Background(), path, ex, Inputs{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestBuildAtScale(t *testing.T) {
 	}
 	ex := synthEstate(14, 2540, 36180, 83330)
 	path := filepath.Join(t.TempDir(), "topology.db")
-	st, err := Build(context.Background(), path, ex, synthFabric(ex))
+	st, err := Build(context.Background(), path, ex, Inputs{Fabric: synthFabric(ex)})
 	if err != nil {
 		t.Fatal(err)
 	}

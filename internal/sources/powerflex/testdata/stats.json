@@ -1,0 +1,8 @@
+{"Volume": {
+  "4a1b3c2d00000005": {"userDataReadBwc": {"numOccured": 5000, "numSeconds": 5, "totalWeightInKb": 40000},
+                        "userDataWriteBwc": {"numOccured": 2500, "numSeconds": 5, "totalWeightInKb": 20000},
+                        "userDataSdcReadLatency": {"numOccured": 5000, "numSeconds": 5, "totalWeightInKb": 2500000},
+                        "userDataSdcWriteLatency": {"numOccured": 0, "numSeconds": 5, "totalWeightInKb": 0}},
+  "4a1b3c2d00000006": {"userDataReadBwc": {"numOccured": 0, "numSeconds": 5, "totalWeightInKb": 0}},
+  "4a1b3c2d00000007": {"userDataReadBwc": {"numOccured": 0, "numSeconds": 5, "totalWeightInKb": 0}}},
+ "StoragePool": {"a1b2c3d400000000": {"maxCapacityInKb": 10737418240, "capacityInUseInKb": 2147483648, "capacityAvailableForVolumeAllocationInKb": 4294967296}}}

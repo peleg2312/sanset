@@ -1,0 +1,424 @@
+package powerflex
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/httpx"
+	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/probe"
+)
+
+// Volume is one PowerFlex volume and the SDCs it is mapped to.
+type Volume struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	SizeInKb   int64    `json:"sizeInKb"`
+	PoolID     string   `json:"storagePoolId"`
+	VolumeType string   `json:"volumeType"`
+	Ancestor   string   `json:"ancestorVolumeId,omitempty"` // set on snapshots
+	SDCs       []string `json:"sdcs"`                       // SDC ids
+}
+
+// SDC is one host running the PowerFlex client (an ESXi host or not).
+type SDC struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	IP    string `json:"sdcIp"`
+	GUID  string `json:"sdcGuid"`
+	OS    string `json:"osType"`
+	State string `json:"mdmConnectionState"`
+}
+
+// Pool is one storage pool.
+type Pool struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Inventory is what the topology needs from one system; saved hourly as JSON.
+type Inventory struct {
+	Name      string    `json:"name"` // source name
+	SystemID  string    `json:"system_id"`
+	System    string    `json:"system"` // system name
+	Version   string    `json:"version"`
+	Collected time.Time `json:"collected"`
+	Pools     []Pool    `json:"pools"`
+	Volumes   []Volume  `json:"volumes"`
+	SDCs      []SDC     `json:"sdcs"`
+}
+
+// Hash is stable for the same content (Collected excluded).
+func (inv *Inventory) Hash() string {
+	c := *inv
+	c.Collected = time.Time{}
+	b, _ := json.Marshal(c)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+// Save writes dir/powerflex-<name>.json atomically.
+func (inv *Inventory) Save(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	b, err := json.Marshal(inv)
+	if err != nil {
+		return err
+	}
+	p := filepath.Join(dir, "powerflex-"+inv.Name+".json")
+	if err := os.WriteFile(p+".tmp", b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(p+".tmp", p)
+}
+
+// LoadDir reads every saved PowerFlex inventory in dir.
+func LoadDir(dir string) ([]*Inventory, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "powerflex-*.json"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	var out []*Inventory
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		var inv Inventory
+		if err := json.Unmarshal(b, &inv); err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+		out = append(out, &inv)
+	}
+	return out, nil
+}
+
+// DeviceIDs are the ids an ESXi host may show for this volume. The SDC
+// presents "eui." plus the system id and the volume id (16 hex each); the order
+// is not documented, so both are tried when joining to the host LUN lists.
+func (inv *Inventory) DeviceIDs(volID string) []string {
+	s, v := strings.ToLower(inv.SystemID), strings.ToLower(volID)
+	return []string{"eui." + s + v, "eui." + v + s}
+}
+
+// ReadInventory reads system, pools, volumes and SDCs (4 GET calls).
+func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, error) {
+	inv := &Inventory{Name: c.src.Name, Collected: now}
+	var systems []struct {
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+		Version string `json:"systemVersionName"`
+	}
+	if err := c.get(ctx, "/api/types/System/instances", &systems); err != nil {
+		return nil, err
+	}
+	if len(systems) != 1 {
+		return nil, fmt.Errorf("powerflex: gateway reports %d systems, want 1 (one source per system)", len(systems))
+	}
+	inv.SystemID, inv.System, inv.Version = systems[0].ID, systems[0].Name, systems[0].Version
+	if err := c.get(ctx, "/api/types/StoragePool/instances", &inv.Pools); err != nil {
+		return nil, err
+	}
+	var vols []struct {
+		Volume
+		Mapped []struct {
+			SdcID string `json:"sdcId"`
+		} `json:"mappedSdcInfo"`
+	}
+	if err := c.get(ctx, "/api/types/Volume/instances", &vols); err != nil {
+		return nil, err
+	}
+	for _, v := range vols {
+		vol := v.Volume
+		vol.SDCs = nil
+		for _, m := range v.Mapped {
+			vol.SDCs = append(vol.SDCs, m.SdcID)
+		}
+		sort.Strings(vol.SDCs)
+		inv.Volumes = append(inv.Volumes, vol)
+	}
+	sort.Slice(inv.Volumes, func(i, j int) bool { return inv.Volumes[i].ID < inv.Volumes[j].ID })
+	if err := c.get(ctx, "/api/types/Sdc/instances", &inv.SDCs); err != nil {
+		return nil, err
+	}
+	sort.Slice(inv.SDCs, func(i, j int) bool { return inv.SDCs[i].ID < inv.SDCs[j].ID })
+	sort.Slice(inv.Pools, func(i, j int) bool { return inv.Pools[i].ID < inv.Pools[j].ID })
+	return inv, nil
+}
+
+// BWC is PowerFlex's windowed counter: numOccured operations carrying
+// totalWeightInKb over the last numSeconds.
+type BWC struct {
+	NumOccured      float64 `json:"numOccured"`
+	NumSeconds      float64 `json:"numSeconds"`
+	TotalWeightInKb float64 `json:"totalWeightInKb"`
+}
+
+// Rate gives operations/s and bytes/s.
+func (b BWC) Rate() (iops, bps float64, ok bool) {
+	if b.NumSeconds <= 0 {
+		return 0, 0, false
+	}
+	return b.NumOccured / b.NumSeconds, b.TotalWeightInKb * 1024 / b.NumSeconds, true
+}
+
+// AvgLatencyUs reads a latency BWC (userDataSdc*Latency), where the weight is
+// the summed latency in microseconds. Assumed; check against the GUI on site.
+func (b BWC) AvgLatencyUs() (float64, bool) {
+	if b.NumOccured <= 0 {
+		return 0, false
+	}
+	return b.TotalWeightInKb / b.NumOccured, true
+}
+
+var volumeProps = []string{"userDataReadBwc", "userDataWriteBwc", "userDataSdcReadLatency", "userDataSdcWriteLatency"}
+var poolProps = []string{"maxCapacityInKb", "capacityInUseInKb", "capacityAvailableForVolumeAllocationInKb"}
+
+type selected struct {
+	Type       string   `json:"type"`
+	IDs        []string `json:"ids"`
+	Properties []string `json:"properties"`
+}
+
+// Stats is one querySelectedStatistics answer: type -> id -> property -> value.
+type Stats map[string]map[string]map[string]json.RawMessage
+
+// QueryStats reads the volume and pool statistics for the given ids in one call.
+func (c *Client) QueryStats(ctx context.Context, volIDs, poolIDs []string) (Stats, error) {
+	var list []selected
+	if len(volIDs) > 0 {
+		list = append(list, selected{"Volume", volIDs, volumeProps})
+	}
+	if len(poolIDs) > 0 {
+		list = append(list, selected{"StoragePool", poolIDs, poolProps})
+	}
+	out := Stats{}
+	if len(list) == 0 {
+		return out, nil
+	}
+	err := c.query(ctx, map[string]any{"selectedStatisticsList": list}, &out)
+	return out, err
+}
+
+// Collector runs the 5-minute cycle for one system.
+type Collector struct {
+	c        *Client
+	Dir      string
+	inv      *Inventory
+	invAt    time.Time
+	lastHash string
+	// Batch is the most volume ids per statistics call.
+	Batch int
+}
+
+// NewCollector wraps a client.
+func NewCollector(c *Client, dir string) *Collector { return &Collector{c: c, Dir: dir, Batch: 2000} }
+
+// Result of one cycle.
+type Result struct {
+	Samples   []metrics.Sample // stamped with collection time: the gateway keeps no history
+	State     []metrics.Sample
+	Pull      metrics.PullResult
+	Inventory *Inventory // set when a changed inventory was read
+}
+
+// Cycle reads the inventory hourly and the statistics of every known volume and pool.
+func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) {
+	src := col.c.src
+	c0, t0 := col.c.Stats(), time.Now()
+	r := Result{Pull: metrics.PullResult{Source: config.TypePowerFlex, Instance: src.Name}}
+	var errs []error
+	if col.inv == nil || now.Sub(col.invAt) >= time.Hour {
+		inv, err := col.c.ReadInventory(ctx, now)
+		if err != nil {
+			errs = append(errs, err)
+		} else {
+			col.inv, col.invAt = inv, now
+			if h := inv.Hash(); h != col.lastHash {
+				if col.Dir != "" {
+					if err := inv.Save(col.Dir); err != nil {
+						errs = append(errs, err)
+					}
+				}
+				col.lastHash, r.Inventory = h, inv
+			}
+		}
+	}
+	inv := col.inv
+	if inv == nil {
+		return col.finish(r, t0, c0, errors.Join(errs...))
+	}
+
+	volIDs := make([]string, len(inv.Volumes))
+	for i, v := range inv.Volumes {
+		volIDs[i] = v.ID
+	}
+	poolIDs := make([]string, len(inv.Pools))
+	for i, p := range inv.Pools {
+		poolIDs[i] = p.ID
+	}
+	got := Stats{"Volume": {}, "StoragePool": {}}
+	fetch := func(vols, pools []string) {
+		for i := 0; i == 0 || i < len(vols); i += col.Batch {
+			end := min(i+col.Batch, len(vols))
+			p := pools
+			if i > 0 {
+				p = nil
+			}
+			st, err := col.c.QueryStats(ctx, vols[i:end], p)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			for typ, m := range st {
+				if got[typ] == nil {
+					got[typ] = map[string]map[string]json.RawMessage{}
+				}
+				for id, v := range m {
+					got[typ][id] = v
+				}
+			}
+		}
+	}
+	fetch(volIDs, poolIDs)
+	// No-gap rule 4: re-fetch volumes that did not answer, once.
+	var missing []string
+	for _, id := range volIDs {
+		if got["Volume"][id] == nil {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) > 0 && len(missing) < len(volIDs) {
+		fetch(missing, nil)
+	}
+	r.Samples = Samples(inv, got, now)
+	recv := 0
+	for _, id := range volIDs {
+		if got["Volume"][id] != nil {
+			recv++
+		}
+	}
+	r.Pull.Objects = recv + len(got["StoragePool"])
+	r.Pull.Progress = 1
+	if len(volIDs) > 0 {
+		r.Pull.Progress = float64(recv) / float64(len(volIDs))
+		if recv < len(volIDs) {
+			errs = append(errs, fmt.Errorf("%d of %d volumes missing from statistics", len(volIDs)-recv, len(volIDs)))
+		}
+	}
+	base := []metrics.Label{metrics.L("instance", src.Name), metrics.L("system", inv.System)}
+	r.State = append(r.State,
+		metrics.NewSample("sanset_powerflex_volumes", float64(len(inv.Volumes)), now, base...),
+		metrics.NewSample("sanset_powerflex_sdcs", float64(len(inv.SDCs)), now, base...))
+	return col.finish(r, t0, c0, errors.Join(errs...))
+}
+
+func (col *Collector) finish(r Result, t0 time.Time, c0 httpx.Stats, err error) (Result, error) {
+	c1 := col.c.Stats()
+	r.Pull.Duration, r.Pull.Calls, r.Pull.Bytes, r.Pull.OK = time.Since(t0), c1.Calls-c0.Calls, c1.Bytes-c0.Bytes, err == nil
+	return r, err
+}
+
+// Samples turns a statistics answer into samples.
+func Samples(inv *Inventory, st Stats, now time.Time) []metrics.Sample {
+	var out []metrics.Sample
+	poolName := map[string]string{}
+	for _, p := range inv.Pools {
+		poolName[p.ID] = p.Name
+	}
+	for _, v := range inv.Volumes {
+		props := st["Volume"][v.ID]
+		if props == nil {
+			continue
+		}
+		labels := []metrics.Label{metrics.L("instance", inv.Name), metrics.L("system", inv.System), metrics.L("pool", poolName[v.PoolID]), metrics.L("volume", v.Name), metrics.L("volume_id", v.ID)}
+		for _, dir := range []string{"read", "write"} {
+			D := strings.ToUpper(dir[:1]) + dir[1:]
+			var bw, lat BWC
+			if json.Unmarshal(props["userData"+D+"Bwc"], &bw) == nil {
+				if iops, bps, ok := bw.Rate(); ok {
+					out = append(out,
+						metrics.NewSample("sanset_powerflex_volume_"+dir+"_iops", iops, now, labels...),
+						metrics.NewSample("sanset_powerflex_volume_"+dir+"_bytes_per_second", bps, now, labels...))
+				}
+			}
+			if json.Unmarshal(props["userDataSdc"+D+"Latency"], &lat) == nil {
+				if us, ok := lat.AvgLatencyUs(); ok {
+					out = append(out, metrics.NewSample("sanset_powerflex_volume_"+dir+"_latency_ms", us/1000, now, labels...))
+				}
+			}
+		}
+	}
+	for _, p := range inv.Pools {
+		props := st["StoragePool"][p.ID]
+		if props == nil {
+			continue
+		}
+		labels := []metrics.Label{metrics.L("instance", inv.Name), metrics.L("system", inv.System), metrics.L("pool", p.Name)}
+		for prop, name := range map[string]string{
+			"maxCapacityInKb":                          "sanset_powerflex_pool_capacity_bytes",
+			"capacityInUseInKb":                        "sanset_powerflex_pool_used_bytes",
+			"capacityAvailableForVolumeAllocationInKb": "sanset_powerflex_pool_allocatable_bytes",
+		} {
+			var kb float64
+			if json.Unmarshal(props[prop], &kb) == nil {
+				out = append(out, metrics.NewSample(name, kb*1024, now, labels...))
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// Probe logs in, reads the inventory and one statistics call.
+func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
+	rec := probe.NewRecorder(config.TypePowerFlex, c.src.Name, c.src.Deadline(), func() (int64, int64) {
+		s := c.Stats()
+		return s.Calls, s.Bytes
+	})
+	ctx, cancel := context.WithTimeout(ctx, c.src.Deadline())
+	defer cancel()
+	if err := rec.Step("login", func() (int, error) { return 0, c.Login(ctx) }); err != nil {
+		return rec.Finish(err)
+	}
+	c.mu.Lock()
+	rec.R.Note("auth", map[string]string{"bearer": "4.x /rest/auth/login", "basic": "3.x /api/login"}[c.mode])
+	c.mu.Unlock()
+	var inv *Inventory
+	if err := rec.Step("inventory (system, pools, volumes, sdcs)", func() (n int, err error) {
+		inv, err = c.ReadInventory(ctx, now)
+		if inv != nil {
+			n = len(inv.Volumes) + len(inv.SDCs) + len(inv.Pools)
+		}
+		return n, err
+	}); err != nil {
+		return rec.Finish(err)
+	}
+	rec.R.Version = inv.Version
+	rec.R.Note("volumes", strconv.Itoa(len(inv.Volumes)))
+	rec.R.Note("sdcs", strconv.Itoa(len(inv.SDCs)))
+	col := NewCollector(c, "")
+	col.inv, col.invAt = inv, now
+	var res Result
+	err := rec.Step("statistics", func() (int, error) {
+		var err error
+		res, err = col.Cycle(ctx, now)
+		return res.Pull.Objects, err
+	})
+	rec.R.Objects = res.Pull.Objects
+	rec.R.Note("samples", strconv.Itoa(len(res.Samples)))
+	return rec.Finish(err)
+}

@@ -297,7 +297,29 @@ type LUNDetail struct {
 	RDMVMRefs     []string
 	HostRefs      []string
 	VMRefs        []string // every VM whose path reaches it
+	PowerFlex     *PFVolume
 	Delete        DeleteCheck
+}
+
+// PFVolume is the PowerFlex volume behind a device.
+type PFVolume struct {
+	System, Name, Pool, Type string
+	Snapshot                 bool
+	SDCs                     []PFMap
+}
+
+// PFMap is one SDC a volume is mapped to.
+type PFMap struct{ SDC, IP, OS string }
+
+// NonVMware lists SDCs that are not ESXi hosts.
+func (v *PFVolume) NonVMware() []string {
+	var out []string
+	for _, m := range v.SDCs {
+		if !strings.EqualFold(m.OS, "esx") {
+			out = append(out, m.SDC)
+		}
+	}
+	return out
 }
 
 // DeleteCheck answers "can I remove this LUN" from what SANset can see.
@@ -338,14 +360,48 @@ JOIN hosts h ON h.id = hl.host_id JOIN vcenters c ON c.id = h.vc_id WHERE l.naa 
 	if _, d.VMRefs, err = s.LUNUsers(ctx, naa); err != nil {
 		return nil, err
 	}
+	if d.PowerFlex, err = s.pflexVolume(ctx, naa); err != nil {
+		return nil, err
+	}
 	d.Delete = deleteCheck(&d)
 	return &d, nil
+}
+
+func (s *Snapshot) pflexVolume(ctx context.Context, naa string) (*PFVolume, error) {
+	var v PFVolume
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT p.id, p.system, p.name, COALESCE(p.pool,''), COALESCE(p.type,''), p.snapshot
+FROM pflex_volumes p JOIN luns l ON l.id = p.lun_id WHERE l.naa = ? LIMIT 1`, naa).Scan(&id, &v.System, &v.Name, &v.Pool, &v.Type, &v.Snapshot)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT sdc, COALESCE(ip,''), COALESCE(os,'') FROM pflex_maps WHERE volume = ? ORDER BY sdc", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m PFMap
+		if err := rows.Scan(&m.SDC, &m.IP, &m.OS); err != nil {
+			return nil, err
+		}
+		v.SDCs = append(v.SDCs, m)
+	}
+	return &v, rows.Err()
 }
 
 func deleteCheck(d *LUNDetail) DeleteCheck {
 	c := DeleteCheck{
 		Checked: []string{"VMware datastores, RDMs and host visibility (kuparashit)"},
 		Missing: []string{"OpenShift PVCs", "non-VMware hosts in masking views", "replication and snapshots"},
+	}
+	var nonVMware []string
+	if d.PowerFlex != nil {
+		c.Checked = append(c.Checked, "PowerFlex SDC mappings")
+		nonVMware = d.PowerFlex.NonVMware()
 	}
 	switch {
 	case d.Kind == "conflict":
@@ -360,8 +416,12 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 		c.Verdict, c.Reason = "remove_mapping_first", fmt.Sprintf("No host sees it, but %s still %s it as an RDM. Remove the stale mapping first.", strings.Join(d.RDMVMRefs, ", "), verb)
 	case d.Kind == "rdm":
 		c.Verdict, c.Reason = "in_use", fmt.Sprintf("It is an RDM of %s.", strings.Join(d.RDMVMRefs, ", "))
+	case len(nonVMware) > 0:
+		c.Verdict, c.Reason = "in_use", fmt.Sprintf("PowerFlex maps it to non-VMware hosts: %s.", strings.Join(nonVMware, ", "))
 	case d.Hosts > 0:
 		c.Verdict, c.Reason = "unmask_first", fmt.Sprintf("No datastore or VM uses it, but %d hosts still see it. Unmask it from them, rescan, then delete.", d.Hosts)
+	case d.PowerFlex != nil && len(d.PowerFlex.SDCs) > 0:
+		c.Verdict, c.Reason = "unmask_first", fmt.Sprintf("No host reports it, but PowerFlex still maps it to %d SDCs. Unmap it first.", len(d.PowerFlex.SDCs))
 	default:
 		c.Verdict, c.Reason = "safe_to_unmask", "No VMware host, datastore or VM uses or sees it."
 	}
