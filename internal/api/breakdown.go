@@ -284,7 +284,7 @@ func sortGroups(rows []GroupCap, sort string) {
 // breakdown builds (and caches for a minute per snapshot) every group and owner row.
 func (s *Server) breakdown(ctx context.Context, t *topology.Snapshot) (*breakdown, error) {
 	sha, _ := s.Snaps.Info()
-	return s.breakCache.get(sha, func() (*breakdown, error) {
+	return s.breakCache.get(sha, held(s.Snaps, t, func() (*breakdown, error) {
 		hs, err := t.Holdings(ctx)
 		if err != nil {
 			return nil, err
@@ -310,7 +310,7 @@ func (s *Server) breakdown(ctx context.Context, t *topology.Snapshot) (*breakdow
 			b.summary.MetricsErr = merr.Error()
 		}
 		return b, nil
-	})
+	}))
 }
 
 type errString string

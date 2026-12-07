@@ -1,0 +1,176 @@
+package api
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// copyDB gives each snapshot its own file, as downloads do.
+func copyDB(t *testing.T, src, dir, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func openSnap(t *testing.T, path string) *current {
+	t.Helper()
+	snap, err := topology.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &current{snap: snap, sha: filepath.Base(path), path: path, at: time.Now()}
+}
+
+func usable(snap *topology.Snapshot) error {
+	_, err := snap.Search(context.Background(), "a", 1)
+	return err
+}
+
+// A replaced snapshot stays open while a request holds it and is closed
+// (and its file removed) when the last one lets go, or after MaxHold.
+func TestSnapshotRefcount(t *testing.T) {
+	fixture := fixtureDB(t)
+	for _, tc := range []struct {
+		name      string
+		hold      bool          // a request holds the old snapshot across the swap
+		maxHold   time.Duration // the safety limit
+		wait      time.Duration // before checking, still holding
+		openAfter bool          // old still open after the wait
+	}{
+		{"not held: closed at once", false, time.Hour, 0, false},
+		{"held: open until released", true, time.Hour, 50 * time.Millisecond, true},
+		{"held too long: closed anyway", true, 20 * time.Millisecond, 300 * time.Millisecond, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			s := &Snapshots{Dir: dir, MaxHold: tc.maxHold}
+			oldPath := copyDB(t, fixture, dir, "topology-old.db")
+			s.swap(openSnap(t, oldPath), true)
+			var ref *SnapRef
+			if tc.hold {
+				var err error
+				if ref, err = s.Acquire(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.swap(openSnap(t, copyDB(t, fixture, dir, "topology-new.db")), true)
+			time.Sleep(tc.wait)
+			if tc.hold {
+				err := usable(ref.Snap)
+				if tc.openAfter && err != nil {
+					t.Fatalf("old snapshot closed while held: %v", err)
+				}
+				if !tc.openAfter && (err == nil || !strings.Contains(err.Error(), "closed")) {
+					t.Fatalf("old snapshot still open past MaxHold: %v", err)
+				}
+				rel, ok := s.Hold(ref.Snap)
+				if ok != tc.openAfter {
+					t.Fatalf("Hold on old snapshot: %v", ok)
+				}
+				if ok {
+					rel()
+				}
+				ref.Release()
+				ref.Release() // twice is harmless
+			}
+			if _, err := os.Stat(oldPath); !os.IsNotExist(err) {
+				t.Fatalf("old file not removed: %v", err)
+			}
+			if _, ok := s.Hold(ref.snapOrNil()); ok {
+				t.Fatal("Hold succeeded on a closed snapshot")
+			}
+			cur, err := s.Acquire()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cur.Release()
+			if err := usable(cur.Snap); err != nil {
+				t.Fatalf("live snapshot: %v", err)
+			}
+		})
+	}
+}
+
+func (r *SnapRef) snapOrNil() *topology.Snapshot {
+	if r == nil {
+		return nil
+	}
+	return r.Snap
+}
+
+// Requests running across many swaps never see a closed database (go test -race).
+func TestSnapshotSwapUnderLoad(t *testing.T) {
+	fixture := fixtureDB(t)
+	dir := t.TempDir()
+	s := &Snapshots{Dir: dir, MaxHold: time.Hour}
+	paths := make([]string, 6)
+	for i := range paths {
+		paths[i] = copyDB(t, fixture, dir, "topology-"+string(rune('a'+i))+".db")
+	}
+	s.swap(openSnap(t, paths[0]), false)
+	stop := make(chan struct{})
+	errs := make(chan error, 64)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				ref, err := s.Acquire()
+				if err != nil {
+					errs <- err
+					return
+				}
+				// a background load pins it again past the request
+				if rel, ok := s.Hold(ref.Snap); ok {
+					go func() { defer rel(); _ = usable(ref.Snap) }()
+				}
+				if err := usable(ref.Snap); err != nil {
+					errs <- err
+				}
+				ref.Release()
+			}
+		}()
+	}
+	for _, p := range paths[1:] {
+		time.Sleep(5 * time.Millisecond)
+		s.swap(openSnap(t, p), true)
+	}
+	close(stop)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	// every replaced file is gone once nothing holds it
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		files, _ := filepath.Glob(filepath.Join(dir, "topology-*.db"))
+		if len(files) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("files left: %v", files)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

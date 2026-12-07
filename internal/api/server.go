@@ -224,11 +224,13 @@ type handlerFunc func(w http.ResponseWriter, r *http.Request, t *topology.Snapsh
 // snap gets the live snapshot, runs h and writes JSON or an error.
 func (s *Server) snap(h handlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		t, err := s.Snaps.Get()
+		ref, err := s.Snaps.Acquire()
 		if err != nil {
 			writeErr(w, http.StatusServiceUnavailable, err)
 			return
 		}
+		defer ref.Release()
+		t := ref.Snap
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 		v, err := h(w, r.WithContext(ctx), t)
@@ -275,9 +277,11 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 	res := make([][]Series, len(names))
 	errs := make([]error, len(names))
 	loads := make([]func(), len(names))
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
 	for i, m := range names {
 		q := fmt.Sprintf(`%s{vm=%s}`, m, strconv.Quote(r.PathValue("name")))
-		loads[i] = func() { res[i], errs[i] = s.Metrics.QueryRange(r.Context(), q, end.Add(-rng), end, step) }
+		loads[i] = func() { res[i], errs[i] = s.Metrics.QueryRange(ctx, q, end.Add(-rng), end, step) }
 	}
 	parallel(loads...)
 	out := map[string][]Series{}

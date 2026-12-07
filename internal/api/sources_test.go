@@ -14,7 +14,7 @@ import (
 func TestSources(t *testing.T) {
 	now := time.Now().Unix()
 	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query().Get("query")
+		q := r.FormValue("query")
 		one := func(src, inst string, v float64, extra string) string {
 			return fmt.Sprintf(`{"metric":{"source":%q,"instance":%q%s},"values":[[%d,"%g"]]}`, src, inst, extra, now, v)
 		}
