@@ -398,13 +398,25 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 		if len(f.Groups) == 0 {
 			return "", nil, "", true
 		}
-		in := strings.TrimSuffix(strings.Repeat("?,", len(f.Groups)), ",")
-		where = append(where, "EXISTS (SELECT 1 FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = l.id AND m.array || '/' || g.sg IN ("+in+"))")
+		// Driven from the storage group index (pmax_vol_sgs_sg), not a scan of
+		// every LUN with a correlated lookup: the slow-groups list asks for
+		// dozens of groups on every page.
+		sgs := map[string]bool{}
 		var cases []string
 		for i, g := range f.Groups {
-			args = append(args, g)
+			_, sg, _ := strings.Cut(g, "/")
+			sgs[sg] = true
 			cases = append(cases, fmt.Sprintf("WHEN %s THEN %d", sqlQuote(g), i))
 		}
+		for sg := range sgs {
+			args = append(args, sg)
+		}
+		for _, g := range f.Groups {
+			args = append(args, g)
+		}
+		where = append(where, "l.id IN (SELECT m.lun_id FROM pmax_vol_sgs g JOIN pmax_volumes m ON m.id = g.volume WHERE g.sg IN ("+
+			strings.TrimSuffix(strings.Repeat("?,", len(sgs)), ",")+") AND m.array || '/' || g.sg IN ("+
+			strings.TrimSuffix(strings.Repeat("?,", len(f.Groups)), ",")+"))")
 		rank = "(SELECT min(CASE m.array || '/' || g.sg " + strings.Join(cases, " ") + " ELSE 1000000 END) FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = l.id), "
 	}
 	if f.Q != "" {
@@ -436,6 +448,11 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 // lunGroupSQL is the PowerMax array and first storage group a LUN row shows.
 const lunArraySQL = "COALESCE((SELECT m.array FROM pmax_volumes m WHERE m.lun_id = l.id LIMIT 1), '')"
 const lunGroupSQL = "COALESCE((SELECT min(g.sg) FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = l.id), '')"
+
+// lunSizeSQL is a LUN row's size: the datastore's, else the PowerMax or PowerFlex volume's.
+const lunSizeSQL = `COALESCE((SELECT max(d.size_bytes) FROM datastores d WHERE d.naa = l.naa),
+           (SELECT max(m.size_bytes) FROM pmax_volumes m WHERE m.lun_id = l.id),
+           (SELECT max(f.size_bytes) FROM pflex_volumes f WHERE f.lun_id = l.id), 0)`
 
 // LUNKey is one LUN and the storage group its row shows.
 type LUNKey struct{ NAA, Array, Group string }
@@ -476,34 +493,76 @@ func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow,
 	}
 	ob := orderBy(p.Sort, map[string]string{"naa": "l.naa", "kind": "l.kind, l.naa", "hosts": "l.host_count, l.naa", "vms": "l.vm_count, l.naa",
 		"size": "size_b, l.naa", "group": "grp, l.naa"}, "l.naa")
-	if rank != "" && p.Sort == "" {
-		ob = rank + "l.naa"
+	sortCol := ""
+	switch strings.TrimPrefix(p.Sort, "-") {
+	case "size":
+		sortCol = ", " + lunSizeSQL + " AS size_b"
+	case "group":
+		sortCol = ", " + lunGroupSQL + " AS grp"
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT l.naa, l.kind, l.rdm_no_hosts, l.host_count, l.datastore_count, l.rdm_vm_count,
+	if rank != "" && p.Sort == "" {
+		ob, sortCol = rank+"l.naa", ""
+	}
+	// Two steps: pick the page's ids first, then fill in the columns for those
+	// rows only. One query with ORDER BY would make SQLite work out every
+	// correlated column for every matching LUN before it sorts.
+	ids, err := s.int64s(ctx, "SELECT l.id"+sortCol+" FROM luns l"+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
+	if err != nil || len(ids) == 0 {
+		return nil, total, err
+	}
+	in := make([]any, len(ids))
+	pos := make(map[int64]int, len(ids))
+	for i, id := range ids {
+		in[i], pos[id] = id, i
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT l.id, l.naa, l.kind, l.rdm_no_hosts, l.host_count, l.datastore_count, l.rdm_vm_count,
   l.vm_count,
   COALESCE((SELECT group_concat(name, ', ') FROM (SELECT DISTINCT d.name FROM datastores d WHERE d.naa = l.naa LIMIT 5)),''),
-  COALESCE((SELECT max(d.size_bytes) FROM datastores d WHERE d.naa = l.naa),
-           (SELECT max(m.size_bytes) FROM pmax_volumes m WHERE m.lun_id = l.id),
-           (SELECT max(f.size_bytes) FROM pflex_volumes f WHERE f.lun_id = l.id), 0) AS size_b,
+  `+lunSizeSQL+`,
   COALESCE((SELECT m.array || char(9) || m.dev_id FROM pmax_volumes m WHERE m.lun_id = l.id LIMIT 1), ''),
-  `+lunGroupSQL+` AS grp,
+  `+lunGroupSQL+`,
   COALESCE((SELECT group_concat(name, ', ') FROM (SELECT v.name FROM vm_rdms r JOIN vms v ON v.id = r.vm_id WHERE r.lun_id = l.id ORDER BY v.name LIMIT 3)), '')
-FROM luns l`+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
+FROM luns l WHERE l.id IN (?`+strings.Repeat(",?", len(ids)-1)+")", in...)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
-	var out []LUNRow
+	out := make([]LUNRow, len(ids))
 	for rows.Next() {
 		var r LUNRow
+		var id int64
 		var dev string
-		if err := rows.Scan(&r.NAA, &r.Kind, &r.RDMNoHosts, &r.Hosts, &r.Datastores, &r.RDMVMs, &r.VMs, &r.DatastoreNames, &r.SizeBytes, &dev, &r.Group, &r.RDMNames); err != nil {
+		if err := rows.Scan(&id, &r.NAA, &r.Kind, &r.RDMNoHosts, &r.Hosts, &r.Datastores, &r.RDMVMs, &r.VMs, &r.DatastoreNames, &r.SizeBytes, &dev, &r.Group, &r.RDMNames); err != nil {
 			return nil, 0, err
 		}
 		r.Array, r.Device, _ = strings.Cut(dev, "\t")
-		out = append(out, r)
+		out[pos[id]] = r
 	}
 	return out, total, rows.Err()
+}
+
+// int64s runs a query whose first column is an integer and returns that column.
+func (s *Snapshot) int64s(ctx context.Context, q string, args ...any) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	cols, _ := rows.Columns()
+	dst := make([]any, len(cols))
+	var id int64
+	dst[0] = &id
+	for i := 1; i < len(dst); i++ {
+		dst[i] = new(any)
+	}
+	for rows.Next() {
+		if err := rows.Scan(dst...); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
 
 // LUNDetail is the device page with its delete check.
