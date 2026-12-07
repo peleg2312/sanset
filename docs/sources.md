@@ -1,0 +1,26 @@
+# How SANset reads each source
+
+Goal: fast, accurate, only the fields we use, and light on every system.
+All timings are estimates for this estate; replace them with `sanset probe` results.
+
+| Source | Every 5 min | Hourly / on change | Parallel | Estimated cycle |
+|---|---|---|---|---|
+| Aria / VCF Operations (2 instances, ~41k objects) | `POST /suite-api/api/resources/stats/query`, ~1,000 resource IDs per call, explicit statKeys (~8: disk latency avg + peak, IOPS, throughput), `metrics: true`, `begin` = last successful end | Resource ID list and vCenter tags | 2 calls per Aria | 45–90 s |
+| Unisphere (5 servers, 24 arrays) | Enhanced API (10.1+): `GET /univmax/rest/v1/systems/{id}/performance-categories/{StorageGroup,FEPort,SRP,FEDirector}` with select/filter; read just after the 5-min interval closes | `GET /univmax/rest/v1/systems/{id}/volumes` and `/storage-groups` with select, paged; staggered across the hour | 1 session per Unisphere (Dell limit: 5 clients, 50 GET/s) | 30–60 s |
+| ONTAP via Harvest (18 clusters) | RestPerf, objects trimmed to what SANset shows (volume, lun, node, aggr, fcp, lif) | Rest collector | 1 poller per cluster group, jitter | 10–40 s per cluster |
+| PowerFlex (20 systems) | One bulk statistics call per system (verify `querySelectedStatistics` on the gateway version) | Inventory via the delta mechanism | 5 at a time | 10–20 s total |
+| MDS (12 switches) | One NX-API call per switch with the smallest command set that returns CRC, credit loss, TxWait, utilisation | Zones, FLOGI, FCNS | 1 per switch, spread 25 s apart | 3–10 s each |
+| kuparashit (14 vCenters) | — | Diff of each new snapshot only | 1 | 10–30 s per change |
+| OpenShift (4 clusters) | — | Watch on PV/PVC/VolumeAttachment (push, no polling) | — | continuous |
+| UCS Central | — | Daily, plus on demand for one host | 1 | — |
+
+Per-device PowerMax metrics and per-path detail: on demand only, through the per-source queue.
+
+## Accuracy
+- Source timestamps on every sample. Rates from counter deltas between source timestamps.
+- Duplicate pulls store once (same series + timestamp).
+- Expected vs received object counts per cycle; re-fetch the missing IDs.
+
+## Progress
+Every job reports batches done/total, objects, bytes, calls, duration and lag (see metric names in CLAUDE.md).
+The Sources page shows live progress bars from these.
