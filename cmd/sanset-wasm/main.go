@@ -98,6 +98,7 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		// On-demand reads (flow LUNs, device latency) go to a fake collector.
 		CollectorURL:    "http://collector.demo",
 		CollectorClient: &http.Client{Transport: local{&demo.OnDemand{M: metrics}}},
+		AI:              api.DemoAssistant(), // shows Explain with a marked sample; no model in the demo
 	}
 	handler = s.Handler()
 	return fmt.Sprintf("ready in %.1fs", time.Since(t0).Seconds()), nil

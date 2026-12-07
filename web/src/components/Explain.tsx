@@ -15,7 +15,7 @@ export function Explain({ vc, name }: { vc: string; name: string }) {
   return (
     <div className="explain" role="status">
       <p>{d.Text}</p>
-      <small className="note">{d.By === "sanset" ? "SANset's own summary" : `Written by ${d.By} from the checks above`}{d.Note ? `. ${d.Note}` : ""}</small>
+      <small className="note">{d.By === "sanset" ? "SANset's own summary" : d.By === "demo sample" ? "Demo sample" : `Written by ${d.By} from the checks above`}{d.Note ? `. ${d.Note}.` : ""}</small>
     </div>
   );
 }

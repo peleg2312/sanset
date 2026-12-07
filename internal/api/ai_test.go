@@ -241,3 +241,21 @@ func TestAssistantWithModel(t *testing.T) {
 		t.Fatalf("explain: %+v", ex)
 	}
 }
+
+func TestDemoAssistantExplain(t *testing.T) {
+	d := &Diagnosis{}
+	d.Verdict.State = "cause"
+	d.Verdict.Title = "Array front-end ports are saturated"
+	d.Verdict.Next = []string{"Check FE port load.", "Move the SG to other ports.", "Ask the array team.", "extra"}
+	got := explainDemo(d)
+	if !strings.Contains(got, "First check: Check FE port load.") || !strings.Contains(got, "Then: Move the SG to other ports; Ask the array team.") || strings.Contains(got, "extra") {
+		t.Fatalf("explainDemo = %q", got)
+	}
+	if !DemoAssistant().demo() || NewAssistant(nil).demo() {
+		t.Fatal("demo() wrong")
+	}
+	var nilA *Assistant
+	if nilA.demo() {
+		t.Fatal("nil assistant is not demo")
+	}
+}
