@@ -69,7 +69,7 @@ export function VmPage() {
   const critTop = top && top.state === "crit" && !(slowCause && (top.at.startsWith("group:") || top.at.startsWith("fe:") || top.at.startsWith("port:") || top.at === "host" || top.at.startsWith("dev:")));
   const topLink = top?.link ? { to: top.link.to === "/hosts" ? `/hosts/${enc(vc)}/${enc(d.Host)}` : top.link.to, label: top.link.label } : undefined;
   const showCallout = critTop && (dg.isError || (dg.isSuccess && dg.data.VM.Slow));
-  const risk: PathRisk | undefined = critTop && dg.isSuccess && !dg.data.VM.Slow ? { text: `${cap(headline(top!))}. ${shortWhy(top!, d.Host)}`, link: topLink } : undefined;
+  const risk: PathRisk | undefined = critTop && dg.isSuccess && !dg.data.VM.Slow ? { title: cap(headline(top!)).replace(/\b(?:[0-9a-f]{2}:){6}([0-9a-f]{2}:[0-9a-f]{2})\b/i, "…$1"), text: shortWhy(top!, d.Host), link: topLink } : undefined;
 
   return (
     <>

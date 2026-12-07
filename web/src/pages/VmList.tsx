@@ -93,6 +93,8 @@ export function VmList() {
   const set = (k: string, v: string) => update({ [k]: v });
   const q = sp.get("q") ?? "";
   const show = sp.get("slow") === "1" ? "slow" : sp.get("problems") === "1" ? "problems" : "";
+  // One cause from "Slow VMs by cause": the slow list keeps only its VMs.
+  const cause = show === "slow" ? sp.get("cause") ?? "" : "";
   const f = { q, vc: sp.get("vc") ?? "", cluster: sp.get("cluster") ?? "", host: sp.get("host") ?? "", rdm: sp.get("rdm") === "1", problems: show === "problems" };
   const sort = sp.get("sort") ?? (view === "vms" ? "-lat" : "name");
   const vmUrl = useMemo(() => (offset: number, limit: number) => `/api/vms${qs({ ...f, sort, offset, limit })}`, [JSON.stringify(f), sort]);
@@ -119,6 +121,8 @@ export function VmList() {
   };
   const clear = () => setSp(new URLSearchParams(sp.get("sort") ? { sort: sp.get("sort")! } : {}), { replace: true });
   const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show);
+  const causeRow = cause ? (est.data?.Causes ?? []).find((c) => c.Key === cause) : undefined;
+  const causeName = causeRow ? (causeRow.Kind === "group" ? causeRow.Group : `Host side, ${causeRow.Host}`) : cause;
   const sorts = view === "vms" ? vmSorts : hostSorts;
   const sortVal = sorts.some(([k]) => k === sort) ? sort : sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[0] ?? "";
 
@@ -137,7 +141,7 @@ export function VmList() {
           {kpi(est.data?.SlowTotal, "VMs slow now", "/vms?slow=1", "crit")}
           {kpi(iss.single_fabric, "VMs on one fabric", "/vms?problems=1", "warn", "VMs whose paths use only one fabric: no redundancy")}
           {kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs offline or unzoned", "/fabric", "warn", "HBAs not logged in to the fabric, or not zoned")}
-          {kpi(iss.path_host_blind, "blind paths", "/vms?problems=1", "crit", "Paths where the host does not see the LUN")}
+          {kpi(iss.path_host_blind, "Blind paths", "/vms?problems=1", "crit", "Paths where the host does not see the LUN")}
         </nav>
       )}
       {view === "vms" && est.data && <Causes e={est.data} limit={3} />}
@@ -163,22 +167,20 @@ export function VmList() {
         )}
         {view === "vms" && (
           <div className="seg" role="group" aria-label="Show only">
-            <button type="button" aria-pressed={show === ""} onClick={() => update({ slow: "", problems: "" })}>All</button>
-            <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "" })}>
-              Slow now<small>{est.data ? num(est.data.SlowTotal) : ""}</small>
-            </button>
-            <button type="button" aria-pressed={show === "problems"} onClick={() => update({ problems: "1", slow: "" })}>
-              Path problems<small>{s ? num((iss.single_fabric ?? 0) + (iss.path_host_blind ?? 0)) : ""}</small>
-            </button>
+            {/* Counts are in the strip above; the buttons stay short. */}
+            <button type="button" aria-pressed={show === ""} onClick={() => update({ slow: "", problems: "", cause: "" })}>All</button>
+            <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "", cause: "" })}>Slow now</button>
+            <button type="button" aria-pressed={show === "problems"} onClick={() => update({ problems: "1", slow: "", cause: "" })}>Path problems</button>
           </div>
         )}
         {view === "vms" && show !== "slow" && <Toggle on={f.rdm} onChange={(v) => set("rdm", v ? "1" : "")} label="Has RDMs" />}
         {f.host && <Toggle on onChange={() => set("host", "")} label={`Host ${f.host}`} />}
+        {cause && <Toggle on onChange={() => set("cause", "")} label={causeName} />}
         {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
       </section>
 
       <section className="pn pb vml-table st-1l">
-        {view === "vms" && show === "slow" ? <SlowTable e={est.data} q={q} vc={f.vc} cluster={f.cluster} /> : view === "vms" ? (
+        {view === "vms" && show === "slow" ? <SlowTable e={est.data} q={q} vc={f.vc} cluster={f.cluster} cause={cause} onClear={active ? clear : undefined} /> : view === "vms" ? (
           <PagedTable<VMRow>
             key="vms"
             queryKey={["vms", f, sort]}
@@ -215,13 +217,14 @@ export function VmList() {
 
 type SlowKey = "now" | "normal" | "ratio" | "name";
 
-function SlowTable({ e, q, vc, cluster }: { e?: Estate; q: string; vc: string; cluster: string }) {
+function SlowTable({ e, q, vc, cluster, cause, onClear }: { e?: Estate; q: string; vc: string; cluster: string; cause: string; onClear?: () => void }) {
   const [sk, setSk] = useState<SlowKey>("now");
   const [desc, setDesc] = useState(true);
-  if (!e) return <p className="note pt-count">Loading slow VMs…</p>;
+  if (!e) return <p className="note pt-count" aria-live="polite">Loading slow VMs…</p>;
+  const ql = q.toLowerCase();
   const val = (v: SlowVM): number | string => sk === "name" ? v.Name : sk === "normal" ? v.Normal ?? -1 : sk === "ratio" ? (v.Normal ? (v.Now ?? 0) / v.Normal : Infinity) : v.Now ?? -1;
   const rows = (e.Slow ?? [])
-    .filter((v) => (!q || v.Name.startsWith(q)) && (!vc || v.VC === vc) && (!cluster || v.Cluster === cluster))
+    .filter((v) => (!ql || v.Name.toLowerCase().includes(ql)) && (!vc || v.VC === vc) && (!cluster || v.Cluster === cluster) && (!cause || v.Cause === cause))
     .sort((a, b) => { const x = val(a), y = val(b); const c = x < y ? -1 : x > y ? 1 : 0; return desc ? -c : c; });
   const causes = new Map((e.Causes ?? []).map((c) => [c.Key, c]));
   const th = (k: SlowKey, label: string, n = true) => {
@@ -258,7 +261,7 @@ function SlowTable({ e, q, vc, cluster }: { e?: Estate; q: string; vc: string; c
             })}
           </tbody>
         </table>
-        {rows.length === 0 && <div className="empty">No slow VM matches these filters.</div>}
+        {rows.length === 0 && <div className="empty pt-empty">No slow VMs match.{onClear && <> <button type="button" className="linkish" onClick={onClear}>Clear filters</button></>}</div>}
       </div>
     </div>
   );

@@ -22,7 +22,11 @@ const EMPTY: MetricsDB = {
 function startFrom(v: MetricsView): MetricsDB {
   const d = v.plan ?? v.deployed;
   const m = { ...EMPTY, ...d, write_urls: [...(d.write_urls ?? [])] };
-  if (!m.mode) m.mode = "builtin";
+  if (!m.mode) {
+    // Not set by the chart yet: start from the chart's built-in defaults, not empty boxes.
+    m.mode = "builtin";
+    for (const [k, x] of Object.entries(BUILTIN)) if (!m[k as keyof MetricsDB]) Object.assign(m, { [k]: x });
+  }
   return m;
 }
 
@@ -94,8 +98,8 @@ export function MetricsTab({ v, ro, demo, save, reset }: { v: MetricsView; ro: b
 
       <section className="pn">
         <div className="ph">
-          <h2>Change it</h2>
-          <div className="tools">{reset}<span className="tag warn" title="Changes which pods run and vmagent's flags">Applies with helm upgrade</span></div>
+          <h2>Plan a change</h2>
+          <div className="tools">{reset}<span className="tag warn" title="Changes which pods run and vmagent's flags">Needs helm upgrade</span></div>
         </div>
         <div className="mdb-mode">
           <div className="seg" role="radiogroup" aria-label="Where metrics are kept">
@@ -108,7 +112,7 @@ export function MetricsTab({ v, ro, demo, save, reset }: { v: MetricsView; ro: b
         </div>
 
         {m.mode === "builtin" ? (
-          <div key="b" className="set-form mdb-form fadein">
+          <div key="b" className="set-form mdb-form mdb-b fadein">
             <Field label="Copies" hint="each on its own node" group><div className="seg sm">{[1, 2, 3].map((n) => <button key={n} type="button" disabled={ro} aria-pressed={m.replicas === n} onClick={() => set({ replicas: n })}>{n}</button>)}</div>
             </Field>
             <Field label="Keep data for" hint="e.g. 1y, 180d, 26w">
@@ -213,7 +217,7 @@ function Running({ dep, applied, hasPlan, demo }: { dep: MetricsDB; applied: boo
   return (
     <section className="pn">
       <div className="ph">
-        <h2>Metrics database <span className="count">running now</span></h2>
+        <h2>Running now</h2>
         <div className="tools">
           {hasPlan && (applied ? <span className="tag ok">Your plan is running</span> : <span className="tag warn">A saved plan waits for helm upgrade</span>)}
         </div>
@@ -253,7 +257,7 @@ function Running({ dep, applied, hasPlan, demo }: { dep: MetricsDB; applied: boo
           </tbody>
         </table>
       )}
-      {!dep.mode && <p className="pad note">Not set by the Helm chart{demo ? " in this demo" : ""}. SANset reads metrics from <span className="mono">{dep.read_url || "nowhere"}</span>.</p>}
+      {!dep.mode && <p className="pad note">Not set by the Helm chart{demo ? " in this demo" : ""}. SANset reads metrics from {dep.read_url ? <span className="mono">{dep.read_url}</span> : <b className="crit">nowhere</b>}.</p>}
     </section>
   );
 }

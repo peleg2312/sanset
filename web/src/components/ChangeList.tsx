@@ -105,7 +105,11 @@ export function PathChanges({ related, what }: { related: string; what: string }
         <h2 id="h-chg">What changed<span className="count">{q.data ? num(q.data.Total) : ""}</span></h2>
         <span className="note">on {what}, last 30 days</span>
       </div>
-      {q.isPending ? <div className="empty" role="status">Loading…</div> : q.isError ? <div className="empty">Change history not available.</div> : rows.length === 0 ? (
+      {q.isPending ? (
+        <div className="pb vmp-sk" role="status" aria-label="Loading changes">
+          {[72, 58, 64].map((w) => <div key={w} className="skel" style={{ height: 18, width: `${w}%` }} />)}
+        </div>
+      ) : q.isError ? <div className="empty">Change history not available.</div> : rows.length === 0 ? (
         <div className="empty">Nothing changed on {what} in the last 30 days{q.data.From && new Date(q.data.From) > new Date(Date.now() - 30 * 864e5) ? ` (history starts ${when(q.data.From)})` : ""}.</div>
       ) : (
         <>

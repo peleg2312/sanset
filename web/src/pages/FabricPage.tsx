@@ -40,8 +40,11 @@ const mapStates = ["ok", "busy", "drain", "errors", "down", "nozone"];
 
 function PortMap({ name, cells, fabric, pick, sel, title = true }: { name: string; cells: PortCell[]; fabric: string; pick: (port: string) => void; sel?: string; title?: boolean }) {
   const mods = new Map<string, PortCell[]>();
+  // "fc1/5" sits in module fc1; port-channels ("port-channel1") share one short "po" row.
+  const mod = (p: string) => (p.includes("/") ? p.split("/")[0] : "po");
+  const cellNo = (p: string) => (p.includes("/") ? p.split("/")[1] : p.replace(/^\D+/, ""));
   for (const c of cells) {
-    const m = c.Port.split("/")[0];
+    const m = mod(c.Port);
     mods.set(m, [...(mods.get(m) ?? []), c]);
   }
   return (
@@ -49,11 +52,11 @@ function PortMap({ name, cells, fabric, pick, sel, title = true }: { name: strin
       {title && <b className={fabric === "B" ? "lane-b-t" : "lane-a-t"}><Link to={`/fabric/${enc(name)}`}>{name}</Link></b>}
       {[...mods].map(([m, list]) => (
         <div key={m} className="fz-pmrow">
-          <span>{m}</span>
+          <span title={m === "po" ? "port-channels" : undefined}>{m}</span>
           {list.map((c) => (
             <button key={c.Port} type="button" className={`pc ${c.State}${sel === c.Port ? " sel" : ""}`} aria-pressed={sel === c.Port}
               title={`${name} ${c.Port}: ${stateLabel[c.State] ?? c.State}`} aria-label={`${c.Port}, ${stateLabel[c.State] ?? c.State}`}
-              onClick={() => pick(c.Port)}>{c.Port.split("/")[1]}</button>
+              onClick={() => pick(c.Port)}>{cellNo(c.Port)}</button>
           ))}
         </div>
       ))}
@@ -105,13 +108,20 @@ export function FabricList() {
   const zoneDiff = Math.abs((sym.Zones.A ?? 0) - (sym.Zones.B ?? 0));
   const byDomain = new Map<string, typeof fis>();
   for (const f of [...fis].sort((x, y) => x.Domain.localeCompare(y.Domain, undefined, { numeric: true }))) byDomain.set(f.Domain, [...(byDomain.get(f.Domain) ?? []), f]);
+  // Domains with an uplink down first; the rest scroll inside the card, so it ends level with Switches.
+  const weak = (list: typeof fis) => list.some((f) => f.UplinksUp < f.Uplinks);
+  const domains = [...byDomain].sort(([, x], [, y]) => Number(weak(y)) - Number(weak(x)));
+  const weakN = domains.filter(([, l]) => weak(l)).length;
   const short = (s: string) => s.replace(/^.*-(\w+-\d+)$/, "$1");
   const mapLook = Object.values(h.Maps).reduce((n, cs) => n + cs.filter((c) => c.State !== "ok" && c.State !== "unused").length, 0);
   // The Zones column only helps when some switch's zones could not be read.
   const zonesCol = sw.some((s) => !s.ZonesRead) && sw.some((s) => s.ZonesRead);
   return (
     <div className="fz">
-      <div className="fz-head"><h1>Fabrics and zones<small>{parts.length ? `ports: ${parts.join(" · ")}` : "every port normal"}, last hour</small></h1></div>
+      <div className="fz-head">
+        <h1>Fabrics and zones<small>{parts.length ? `ports: ${parts.join(" · ")}` : "every port normal"}, last hour</small></h1>
+        {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">Congestion</Link></div>}
+      </div>
       {!h.Metrics && <div className="note">No metrics store: port load and errors are unknown. Logins and zones still show.</div>}
 
       <div className="fz-cards">
@@ -253,13 +263,13 @@ export function FabricList() {
           )}
         </section>
         <section className="pn">
-          <div className="ph"><h2>Fabric interconnects <span className="note">{num(byDomain.size)} domains</span></h2></div>
+          <div className="ph"><h2>Fabric interconnects <span className="note">{num(byDomain.size)} domains</span></h2>{fis.length > 0 && <span className={weakN ? "warn" : "note"}>{weakN ? `${num(weakN)} with uplinks down` : "all uplinks up"}</span>}</div>
           {fis.length === 0 ? <div className="pb muted">No UCS domain configured.</div> : (
-            <div className="scroll">
+            <div className="scroll fz-fis" tabIndex={0} aria-label="Fabric interconnects table">
               <table>
                 <thead><tr><th>Domain</th><th className="n">vHBAs</th><th>FI-A uplinks</th><th>FI-B uplinks</th></tr></thead>
                 <tbody>
-                  {[...byDomain].map(([dom, list]) => (
+                  {domains.map(([dom, list]) => (
                     <tr key={dom}>
                       <td>{dom}</td>
                       <td className="n">{num(list.reduce((s2, f) => s2 + f.VHBAs, 0))}</td>

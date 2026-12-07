@@ -1,4 +1,4 @@
-import { Suspense } from "react";
+import { Suspense, useEffect } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, fmtDateTime, fmtTime, type Estate, type Sources, type Summary } from "../api";
@@ -54,6 +54,14 @@ export function Icon({ name }: { name: string }) {
   );
 }
 
+// Browser tab titles: the page's nav label (first path segment), so many open tabs stay tellable apart.
+const tabTitle: Record<string, string> = {
+  "": "Home", ask: "Ask", vms: "Hosts and VMs", hosts: "Host", luns: "LUNs", ocp: "OpenShift volumes", heatmap: "Latency heatmap",
+  neighbours: "Noisy neighbours", fabric: "Fabrics and zones", checks: "Health checks", congestion: "Congestion", flows: "SAN flows",
+  history: "What changed", change: "Check a change", impact: "Maintenance impact", capacity: "Capacity", reclaim: "Reclaim and risks",
+  sources: "Sources", settings: "Settings",
+};
+
 // Badges are neutral counts; tone "crit" is kept for things that are broken (failing sources).
 function Item({ to, icon, label, badge, end, tone }: { to: string; icon: string; label: string; badge?: number; end?: boolean; tone?: "crit" | "warn" }) {
   return (
@@ -81,8 +89,16 @@ export function Layout() {
   const cs = est.data?.Causes ?? [];
   const causes = cs.filter((c) => c.Kind === "group").length + (cs.some((c) => c.Kind === "host") ? 1 : 0);
   const open = causes + ["hba_not_logged_in", "single_fabric", "hba_not_zoned"].filter((k) => iss[k]).length + sourceIssues;
+  // Detail pages (/vms/vc/name, /luns/naa, /fabric/switch) lead with the object's name.
+  useEffect(() => {
+    const [first = "", ...rest] = pathname.split("/").filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
+    const page = tabTitle[first] ?? "Not found";
+    const obj = rest.length ? rest[rest.length - 1] : "";
+    document.title = `${open ? `(${open}) ` : ""}${obj ? `${obj} · ` : ""}${page} · SANset`;
+  }, [pathname, open]);
   return (
     <>
+      <a className="skip" href="#main" onClick={(ev) => { ev.preventDefault(); document.getElementById("main")?.focus(); }}>Skip to content</a>
       <header className="top">
         <Link className="brand" to="/" aria-label="SANset home">
           <Logo />
@@ -91,7 +107,7 @@ export function Layout() {
         <SearchBox />
         <div className="meta">
           <span className={`asof${ageH > 2 ? " old" : ""}`} title={built ? `Dark site, read-only. Topology built ${built.toLocaleString()}` : "Dark site, read-only"}>
-            {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : `Read-only${built ? ` · ${fmtTime(built)}` : ""}`}
+            {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : `Read-only${built ? ` · as of ${fmtTime(built)}` : ""}`}
             {built && ageH > 2 && <span className="sr-only"> (built {fmtDateTime(built)})</span>}
             {sum.isError && <span className="down" role="status">API not answering</span>}
           </span>
@@ -125,7 +141,7 @@ export function Layout() {
           <Item to="/sources" icon="sources" label="Sources" badge={sourceIssues} tone={sourcesFailing ? "crit" : undefined} />
           <Item to="/settings" icon="settings" label="Settings" />
         </nav>
-        <main>
+        <main id="main" tabIndex={-1}>
           <PageBoundary key={pathname}>
             <Suspense fallback={<Loading what="page" />}><Outlet /></Suspense>
           </PageBoundary>

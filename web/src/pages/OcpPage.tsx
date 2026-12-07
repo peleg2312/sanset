@@ -6,14 +6,14 @@ import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayLabel, bytes, enc, num, qs, type OCPCluster, type OCPSummary, type PVRow } from "../api";
 import { PagedTable, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
-import { Failed, Loading } from "../components/Status";
+import { Failed } from "../components/Status";
 import { LatencyCell, SparkCell, useStat } from "../components/Stats";
 
 // Arrays behind the volumes, in the order the bars stack them.
 const backends: [string, string, string][] = [
   ["powermax", "PowerMax", "var(--fabric-a)"],
   ["powerflex", "PowerFlex", "var(--fabric-b)"],
-  ["ontap", "NetApp ONTAP (Trident NVMe, iSCSI)", "#1b7f8a"],
+  ["ontap", "NetApp ONTAP", "#1b7f8a"],
   ["fc", "Other FC array", "#8d8399"],
   ["other", "No block device (NFS)", "#ddd2c5"],
 ];
@@ -53,7 +53,7 @@ function OntapDevice({ r }: { r: PVRow }) {
 function device(r: PVRow) {
   if (r.ONTAPVolume) return <OntapDevice r={r} />;
   if (r.PFVolume)
-    return <>{r.NAA ? <Link className="mono" to={`/luns/${enc(r.NAA)}`}>{r.PFVolume}</Link> : <span className="mono">{r.PFVolume}</span>}<span className="sub">PowerFlex {r.PFSystem}, {r.PFPool}</span></>;
+    return <>{r.NAA ? <Link className="mono" to={`/luns/${enc(r.NAA)}`}>{r.PFVolume}</Link> : <span className="mono">{r.PFVolume}</span>}<span className="sub" title={`PowerFlex ${r.PFSystem}, pool ${r.PFPool}`}>PowerFlex {r.PFSystem}</span></>;
   if (r.Backend === "other") return <><span className="muted">No block device</span><span className="sub">{r.Driver || "no CSI driver"}</span></>;
   if (!r.Linked)
     return <><span className="tag warn">not on the array</span><span className="sub mono" title={r.Handle || r.NAA}>{r.NAA ? `…${r.NAA.slice(-12)}` : r.Handle}</span></>;
@@ -80,8 +80,10 @@ const columns = [
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => <span title={c.row.original.StorageClass ? `Storage class ${c.row.original.StorageClass}` : undefined}>{bytes(c.getValue()) || <span className="muted">–</span>}</span> }),
   col.accessor("Pods", { id: "pods", header: "Used by", size: 150, cell: (c) => phase(c.row.original) }),
 ] as never[];
-// Under 1280 px the namespace list takes room beside the table: no 24 h line, so no sideways scroll.
-const narrowColumns = columns.filter((c: { id?: string }) => c.id !== "spark");
+// Under 1280 px the namespace list takes room beside the table: no 24 h line, and the long text columns
+// give way so Size and the latency header stay whole.
+const narrowSize: Record<string, number> = { claim: 190, lat: 130, dev: 160, size: 80, pods: 120 };
+const narrowColumns = columns.filter((c: { id?: string }) => c.id !== "spark").map((c: { id?: string }) => ({ ...c, size: narrowSize[c.id ?? ""] })) as never[];
 
 function Bar({ c }: { c: OCPCluster }) {
   const total = c.SizeBytes || 1;
@@ -94,7 +96,7 @@ function Bar({ c }: { c: OCPCluster }) {
 
 function ClusterCard({ c, on, pick }: { c: OCPCluster; on: boolean; pick: () => void }) {
   const age = (Date.now() - new Date(c.Collected).getTime()) / 3_600_000;
-  const mix = backends.filter(([k]) => c.Backends[k]).map(([k, l]) => `${l.split(" (")[0]} ${num(c.Backends[k])}`).join(", ");
+  const mix = backends.filter(([k]) => c.Backends[k]).map(([k, l]) => `${l} ${num(c.Backends[k])}`).join(", ");
   return (
     <button type="button" className="st-card" onClick={pick} aria-pressed={on} title={mix}>
       <span className="st-cardtop">
@@ -131,10 +133,9 @@ export function OcpPage() {
     setSp(n, { replace: true });
   };
   const url = useMemo(() => (offset: number, limit: number) => `/api/ocp/pvs${qs({ q, cluster, ns, backend, class: cls, health: hl, sort, offset, limit })}`, [q, cluster, ns, backend, cls, hl, sort]);
-  if (sum.isPending) return <Loading what="OpenShift volumes" />;
-  if (sum.isError) return <Failed error={sum.error} />;
-  const cs = sum.data.Clusters ?? [];
-  if (cs.length === 0)
+  if (sum.isError) return <Failed error={sum.error} onRetry={() => sum.refetch()} />;
+  const cs = sum.data?.Clusters ?? [];
+  if (sum.isSuccess && cs.length === 0)
     return (
       <>
         <div className="st-head"><h1>OpenShift volumes</h1></div>
@@ -149,7 +150,7 @@ export function OcpPage() {
   return (
     <>
       <div className="st-head">
-        <h1>OpenShift volumes<small>{num(t.pvs)} · {bytes(t.size)} · {cs.length} cluster{cs.length > 1 ? "s" : ""}</small></h1>
+        <h1>OpenShift volumes{sum.data && <small>{num(t.pvs)} · {bytes(t.size)} · {cs.length} cluster{cs.length > 1 ? "s" : ""}</small>}</h1>
         {(t.unbound > 0 || t.unlinked > 0) && (
           <p className="note st-flags">
             {t.unbound > 0 && <button type="button" className="linkish warn" aria-pressed={hl === "unbound"} onClick={() => set("health", hl === "unbound" ? "" : "unbound")} title="Released volumes that still hold a device">{num(t.unbound)} released</button>}
@@ -158,10 +159,17 @@ export function OcpPage() {
         )}
       </div>
 
-      <div className="st-cards" style={cs.length <= 4 ? { gridTemplateColumns: `repeat(${cs.length}, minmax(0, 1fr))` } : undefined}>
-        {cs.map((c) => <ClusterCard key={c.Name} c={c} on={cluster === c.Name} pick={() => set("cluster", cluster === c.Name ? "" : c.Name)} />)}
-      </div>
-      <div className="legend" aria-label="Bar colours" style={{ marginTop: -8 }}>
+      {sum.isPending ? (
+        <div className="st-cards" role="status" aria-busy="true" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
+          <span className="sr-only">Loading OpenShift clusters…</span>
+          {[0, 1, 2, 3].map((i) => <span key={i} className="skel st-cardsk" aria-hidden="true" />)}
+        </div>
+      ) : (
+        <div className="st-cards" style={cs.length <= 4 ? { gridTemplateColumns: `repeat(${cs.length}, minmax(0, 1fr))` } : undefined}>
+          {cs.map((c) => <ClusterCard key={c.Name} c={c} on={cluster === c.Name} pick={() => set("cluster", cluster === c.Name ? "" : c.Name)} />)}
+        </div>
+      )}
+      <div className="legend st-legend" aria-label="Bar colours" style={{ marginTop: -8 }}>
         {backends.filter(([k]) => by(k) > 0).map(([k, l, color]) => <span key={k}><i style={{ background: color, width: 10, height: 10 }} />{l}<b className="st-lgn">{num(by(k))}</b></span>)}
       </div>
 
@@ -170,17 +178,19 @@ export function OcpPage() {
         <select className="sel" aria-label="Cluster" value={cluster} onChange={(e) => set("cluster", e.target.value)}>
           <option value="">All clusters</option>
           {cs.map((c) => <option key={c.Name} value={c.Name}>{c.Name} ({num(c.PVs)})</option>)}
+          {cluster && !cs.some((c) => c.Name === cluster) && <option value={cluster}>{cluster}</option>}
         </select>
         <select className="sel" aria-label="Array" value={backend} onChange={(e) => set("backend", e.target.value)}>
           <option value="">Any array</option>
-          {backends.map(([k, l]) => <option key={k} value={k}>{l} ({num(by(k))})</option>)}
+          {backends.map(([k, l]) => <option key={k} value={k}>{l}{sum.data ? ` (${num(by(k))})` : ""}</option>)}
         </select>
         <select className="sel" aria-label="Storage class" value={cls} onChange={(e) => set("class", e.target.value)}>
-          <option value="">Any storage class</option>
-          {(sum.data.StorageClasses ?? []).map((c) => <option key={c.Name} value={c.Name}>{c.Name} ({num(c.N)})</option>)}
+          <option value="">All classes</option>
+          {(sum.data?.StorageClasses ?? []).map((c) => <option key={c.Name} value={c.Name}>{c.Name} ({num(c.N)})</option>)}
+          {cls && !(sum.data?.StorageClasses ?? []).some((c) => c.Name === cls) && <option value={cls}>{cls}</option>}
         </select>
         <select className="sel" aria-label="Show" value={hl} onChange={(e) => set("health", e.target.value)}>
-          {health.map(([k, l]) => <option key={k} value={k}>{l}{k === "unbound" ? ` (${num(t.unbound)})` : k === "nopods" ? ` (${num(t.nopods)})` : k === "unlinked" ? ` (${num(t.unlinked)})` : ""}</option>)}
+          {health.map(([k, l]) => <option key={k} value={k}>{l}{!sum.data ? "" : k === "unbound" ? ` (${num(t.unbound)})` : k === "nopods" ? ` (${num(t.nopods)})` : k === "unlinked" ? ` (${num(t.unlinked)})` : ""}</option>)}
         </select>
         {ns && <button type="button" className="tog" aria-pressed onClick={() => { const p = new URLSearchParams(sp); p.delete("ns"); setSp(p, { replace: true }); }}>{ns}</button>}
         {filtered && <button type="button" className="linkish" onClick={clear}>Clear</button>}
@@ -193,7 +203,8 @@ export function OcpPage() {
       <div className="withfacets st-ocp">
         <aside className="facets" aria-label="Largest namespaces">
           <h3>Largest namespaces</h3>
-          {(sum.data.Namespaces ?? []).slice(0, 10).map((n) => {
+          {sum.isPending && [0, 1, 2, 3, 4, 5].map((i) => <span key={i} className="skel st-nssk" aria-hidden="true" />)}
+          {(sum.data?.Namespaces ?? []).slice(0, 10).map((n) => {
             const on = ns === n.Namespace && cluster === n.Cluster;
             return (
               <button key={n.Cluster + n.Namespace} type="button" className="st-ns" aria-pressed={on}

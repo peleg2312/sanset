@@ -33,3 +33,13 @@ accessibility, speed feel. Fixed:
 - SAN path names fit their boxes; chart legend shows the latest values.
 - Flows: no sideways scroll at 1180. Impact and Check a change open with a useful starting screen.
 - Reclaim risks link to what they name; Settings: small "Add source" button, readable threshold labels.
+
+## Round 4: page teams plus a backend pass
+- API wording: "LUN" instead of device in change history, checks and diagnosis; ratios written "×3.6" like the UI.
+- VM "What changed" only lists changes on the VM's own path (no more zones of unrelated hosts); test added.
+- Diagnosis names this VM's ports on the busy director.
+- Ask opens with a live "Right now" card and recent questions; tab titles carry the problem count; skip-to-content link.
+- Host page gets a stat strip; LUN page strip shows ×normal; healthy VM box no longer repeats the tiles.
+- OpenShift draws at once with skeletons; slow-VM list filters by cause; LUN "slow now" groups filter the list.
+- Fabric FI list scrolls in its card; Congestion page in the fabric style, red only for slow drain.
+- Reclaim leads with the PV claim name; Capacity pool in the URL; Settings source filters in the URL, Sessions and Calls/s columns.

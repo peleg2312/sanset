@@ -33,6 +33,11 @@ function stressText(r: Resource): string {
   return `${bytes(s.Now)}/s rebuild`;
 }
 
+/** The server writes "3.5x its normal"; the app writes "×3.5 normal" everywhere else. */
+function verdictText(v: string): string {
+  return v.replace(/(\d+(?:\.\d+)?)x its normal/g, "×$1 its normal").replace(/(\d+(?:\.\d+)?)x\b/g, "×$1");
+}
+
 function name(c: Consumer) {
   const label = c.ID;
   if (c.Kind === "sg") return <Link to={`/luns?group=${enc(`${c.System}/${c.ID}`)}`}>{label}</Link>;
@@ -85,7 +90,7 @@ function ResourceCard({ r }: { r: Resource }) {
         </h2>
         {r.Stress && <span className={`tag ${bad ? "crit" : "warn"}`}>{stressText(r)}</span>}
       </div>
-      <p className="nb-verdict">{r.Verdict}</p>
+      <p className="nb-verdict">{verdictText(r.Verdict)}</p>
       <div className="nb-cols">
         <div>
           <h3>{grew ? "Grew" : "Biggest users now"}<small>{num(r.Members)} {r.Platform === "powermax" ? "group" : "volume"}{r.Members === 1 ? " uses" : "s share"} it · {iops(r.IOPS)} IOPS</small></h3>

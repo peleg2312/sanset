@@ -144,7 +144,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks }: { vc: string;
         })}
         {at != null && <li className="lat-at">{hover == null ? "now" : multiDayLabel(at, d)}</li>}
       </ul>
-      <div ref={el} className="lat-plot" role="img" aria-label={`Latency of ${name}, last ${range}`} onMouseLeave={() => setHover(null)} />
+      <div ref={el} className="lat-plot" role="img" aria-label={`Latency of ${name}, last ${rangeText[range] ?? range}`} onMouseLeave={() => setHover(null)} />
       {shown.length > 0 && (
         <p className="note chg-marks">
           <span className="chg-dash" aria-hidden="true" />

@@ -131,7 +131,11 @@ export function LunList() {
       </section>
       {slow && slowGroups.length > 0 && (
         <p className="note st-sub">
-          Slow now: {slowGroups.slice(0, 6).map((g) => `${g.Name} on ${arrayLabel(g.Array)}`).join(", ")}{slowGroups.length > 6 ? `, +${slowGroups.length - 6} more` : ""}.
+          Slow now:{" "}
+          {slowGroups.slice(0, 6).map((g, i) => (
+            <span key={`${g.Array}/${g.Name}`}>{i ? ", " : ""}<button type="button" className="linkish" title="Only this group's LUNs" onClick={() => update({ group: `${g.Array}/${g.Name}`, slow: "" })}>{g.Name}</button> <span className="muted">{arrayLabel(g.Array)}</span></span>
+          ))}
+          {slowGroups.length > 6 ? `, +${slowGroups.length - 6} more` : ""}
         </p>
       )}
 

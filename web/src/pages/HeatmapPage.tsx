@@ -48,7 +48,9 @@ type RowProps = {
 const Row = memo(function Row({ r, ri, label, labels, by, bands, on, tab, pick }: RowProps) {
   return (
     <div role="row" style={{ display: "contents" }}>
-      <span role="rowheader" className={`hy${on >= 0 ? " on" : ""}`} title={`${r.Name}, ${label}`}><b>{r.Name}</b> <small>{label}</small></span>
+      <span role="rowheader" className={`hy${on >= 0 ? " on" : ""}`} title={`${r.Name}, ${label}`}>
+        <button type="button" className="linkish fz-hy" tabIndex={-1} onClick={() => pick(ri, labels.length - 1)}><b>{r.Name}</b></button> <small>{label}</small>
+      </span>
       {labels.map((t, i) => {
         const v = cellValue(r, i, by);
         const l = r.Latency[i];

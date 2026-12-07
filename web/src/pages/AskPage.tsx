@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router-dom";
-import { api, postJSON, type AIStatus, type AskAnswer, type ChatTurn } from "../api";
+import { Link, useSearchParams } from "react-router-dom";
+import { api, arrayLabel, ms, num, postJSON, ratio, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
 
 type Entry = { q: string; a?: AskAnswer; err?: string };
 
@@ -30,6 +30,79 @@ function Answer({ text }: { text: string }) {
   }
   flush();
   return <>{blocks}</>;
+}
+
+// Questions asked on this browser, newest first, so the next shift can ask them again in one click.
+const RECENT = "sanset.ask.recent";
+function loadRecent(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(RECENT) ?? "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 4) : [];
+  } catch {
+    return [];
+  }
+}
+function saveRecent(q: string) {
+  try {
+    localStorage.setItem(RECENT, JSON.stringify([q, ...loadRecent().filter((x) => x !== q)].slice(0, 4)));
+  } catch {
+    /* storage off: no recents */
+  }
+}
+
+type NowRow = { key: string; s: "crit" | "warn" | "ok"; text: React.ReactNode; right?: string; ask?: string; to?: string };
+
+/** The empty page answers the usual first questions before anyone types: live, one line each, one click to ask more. */
+function RightNow({ onAsk }: { onAsk: (q: string) => void }) {
+  // Same query keys as Home and the header, so these come from cache when the user arrives from there.
+  const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
+  const ins = useQuery({ queryKey: ["insights"], queryFn: ({ signal }) => api<Insights>("/api/insights", signal), retry: false });
+  const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
+  const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), retry: false });
+  const rows: NowRow[] = [];
+  const e = est.data;
+  if (e) {
+    const top = [...(e.Causes ?? [])].filter((c) => c.Kind === "group").sort((a, b) => b.Count - a.Count)[0];
+    rows.push(e.SlowTotal
+      ? { key: "slow", s: "crit", ask: "What is slow right now?", right: `${num(e.SlowTotal)} VMs`,
+          text: <><b>VMs slow</b>{top && <span className="note"> most on {top.Group}, {arrayLabel(top.Array)}</span>}</> }
+      : { key: "slow", s: "ok", text: <b>No VM is slow</b>, right: "0 VMs" });
+  }
+  const worst = ins.data?.OffNormal?.[0];
+  if (worst) {
+    rows.push({ key: "off", s: worst.Ratio >= 4 ? "crit" : "warn", ask: "What is off normal right now?", right: `${ms(worst.NowMs)}, ${ratio(worst.Ratio)}`,
+      text: <><b>{num(ins.data!.OffNormalTotal)} off normal</b><span className="note"> worst {worst.ID}</span></> });
+  }
+  const pool = [...(ins.data?.FillingUp ?? [])].filter((p) => p.DaysLeft != null).sort((a, b) => a.DaysLeft! - b.DaysLeft!)[0];
+  if (pool) {
+    rows.push({ key: "pool", s: pool.DaysLeft! < 90 ? "crit" : "ok", ask: "Which pools fill up in the next 90 days?", right: `${Math.round(pool.DaysLeft!)} days`,
+      text: <><b>Next pool to fill</b><span className="note"> {pool.Name}, {arrayLabel(pool.Array)}</span></> });
+  }
+  const one = sum.data?.Summary.Issues?.single_fabric;
+  if (one) rows.push({ key: "fab", s: "warn", to: "/vms?problems=1", right: `${num(one)} VMs`, text: <b>Storage on one fabric only</b> });
+  const bad = (src.data?.Sources ?? []).filter((x) => x.Status === "failing" || x.Status === "late");
+  if (bad.length) {
+    rows.push({ key: "src", s: bad.some((x) => x.Status === "failing") ? "crit" : "warn", to: "/sources", right: bad.length > 1 ? `${bad.length} sources` : bad[0].Status,
+      text: <><b>{bad.length > 1 ? "Sources behind" : `Source ${bad[0].Name}`}</b><span className="note"> answers may be stale</span></> });
+  }
+  if (!rows.length) return est.isPending || ins.isPending ? <div className="ask-now skel" style={{ height: 150 }} aria-hidden="true" /> : null;
+  return (
+    <section className="ask-now" aria-labelledby="ask-now-h">
+      <h2 id="ask-now-h">Right now</h2>
+      <ul>
+        {rows.map((r) => {
+          const body = <><i className={`ask-dot ${r.s}`} aria-hidden="true" /><span className="ask-now-t">{r.text}</span><span className="ask-now-r">{r.right}</span></>;
+          return (
+            <li key={r.key}>
+              {r.to ? <Link to={r.to}>{body}</Link>
+                : r.ask ? <button type="button" onClick={() => onAsk(r.ask!)} title={`Ask: ${r.ask}`}>{body}<span className="ask-go" aria-hidden="true">Ask ›</span></button>
+                : <div>{body}</div>}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
 }
 
 /** Ask SANset: questions in plain words, answered from SANset's own read-only data. */
@@ -64,10 +137,14 @@ export function AskPage() {
     const t = text.trim();
     if (!t || ask.isPending) return;
     setLog((l) => [...l, { q: t }]);
+    saveRecent(t);
     setQ("");
     ask.mutate(t);
   };
-  const model = st.data?.Model;
+  const model = st.data?.Model || undefined;
+  // Recent questions first, then the server's examples; one row of chips, no repeats.
+  const [recent] = useState(loadRecent);
+  const chips = [...new Set([...recent, ...(st.data?.Examples ?? [])])].slice(0, 6);
   const empty = log.length === 0;
   const form = (
     <form className="ask-form" onSubmit={(ev) => { ev.preventDefault(); send(q); }}>
@@ -85,8 +162,11 @@ export function AskPage() {
         <>
           {form}
           <div className="ask-sugg">
-            {(st.data?.Examples ?? []).map((e) => <button key={e} type="button" className="ask-chip" onClick={() => send(e)}>{e}</button>)}
+            {chips.map((e) => (
+              <button key={e} type="button" className={`ask-chip${recent.includes(e) ? " recent" : ""}`} title={recent.includes(e) ? "Asked before" : undefined} onClick={() => send(e)}>{e}</button>
+            ))}
           </div>
+          <RightNow onAsk={send} />
         </>
       ) : (
         <section className="pn ask">

@@ -149,7 +149,7 @@ export function Home() {
     const first = (c.VMs ?? [])[0];
     rows.push({
       key: c.Key, s: crit ? "crit" : "warn", count: c.Count, right: `${num(c.Count)} VM${c.Count === 1 ? "" : "s"}`,
-      title: <b>{c.Group}, {arrayLabel(c.Array)}</b>, sub: <span title={`normal ${ms(c.Normal)}`}>{ms(c.Now)} write, {c.Normal ? `${ratio((c.Now ?? 0) / c.Normal)} normal` : `normal ${ms(c.Normal)}`}</span>,
+      title: <b>{c.Group}, {arrayLabel(c.Array)}</b>, sub: <span title={`write latency, normal ${ms(c.Normal)}`}>{ms(c.Now)}{c.Normal ? `, ${ratio((c.Now ?? 0) / c.Normal)} normal` : ""}</span>,
       to: first ? vmLink(first) : "/vms?slow=1",
     });
   }
@@ -178,6 +178,12 @@ export function Home() {
   const impact = (p: Prob) => (p.count ?? (p.s === "crit" ? 100 : 0)) * (p.s === "crit" ? 2 : 1);
   rows.sort((a, b) => impact(b) - impact(a));
 
+  // Off normal now leaves out storage groups already listed as open problems, so no row shows twice.
+  const inProblems = new Set(causes.filter((c) => c.Kind === "group").map((c) => `${c.Array}|${c.Group}`));
+  const offAll = ins.data?.OffNormal ?? [];
+  const off = offAll.filter((o) => !(o.Kind === "sg" && inProblems.has(`${o.System}|${o.ID}`)));
+  const offMore = Math.max(0, (ins.data?.OffNormalTotal ?? 0) - (offAll.length - off.length) - Math.min(TOP, off.length));
+
   const risks = Object.entries(iss).filter(([kind]) => !asProblem.includes(kind)).sort((a, b) => b[1] - a[1]);
   // Space and risks sit side by side: show as many pools as risk rows (3 to 5) so neither panel has a hole.
   const pools = [...(cap.data?.Pools ?? [])].filter((p) => p.DaysLeft != null).sort((a, b) => a.DaysLeft! - b.DaysLeft!).slice(0, Math.min(5, Math.max(3, risks.length)));
@@ -192,7 +198,7 @@ export function Home() {
     ["/luns", num(s.LUNs), "LUNs"],
     ["/luns?kind=datastore", num(s.Datastores), "datastores"],
     ["/luns?kind=rdm", num(k.rdm ?? 0), "RDMs"],
-    ["/luns?kind=unused", num(k.unused ?? 0), "unused"],
+    ["/luns?kind=unused", num(k.unused ?? 0), "unused LUNs"],
   ];
   if (k.conflict) strip.push(["/luns?kind=conflict", num(k.conflict), "datastore and RDM", "warn"]);
   if (k.stale_rdm) strip.push(["/luns?kind=stale_rdm", num(k.stale_rdm), `stale RDM${k.stale_rdm > 1 ? "s" : ""}`, "warn"]);
@@ -213,11 +219,11 @@ export function Home() {
       <div className="hm-grid">
         <Problems rows={rows} />
         <section className="pn hm-pn" aria-labelledby="h-off">
-          <div className="ph"><h2 id="h-off">Off normal now</h2><span className="note">Write latency vs 4-week normal</span></div>
-          {!ins.data ? (ins.isPending ? <Loading what="off normal" /> : <div className="empty">Metrics are not reachable.</div>) : ins.data.OffNormal.length === 0 ? <div className="empty">Every storage group and volume is near its normal.</div> : (
+          <div className="ph"><h2 id="h-off">Also off normal</h2><span className="note">Write latency vs 4-week normal</span></div>
+          {!ins.data ? (ins.isPending ? <Loading what="off normal" /> : <div className="empty">Metrics are not reachable.</div>) : off.length === 0 ? <div className="empty">{offAll.length ? "Only the open problems are off normal." : "Every storage group and volume is near its normal."}</div> : (
             <>
               <ul className="hm-rows">
-                {ins.data.OffNormal.slice(0, TOP).map((o) => (
+                {off.slice(0, TOP).map((o) => (
                   <li key={o.Kind + o.System + o.ID}>
                     <Sev s={o.Ratio >= 4 ? "crit" : "warn"} compact />
                     <span className="hm-pt">
@@ -228,7 +234,7 @@ export function Home() {
                   </li>
                 ))}
               </ul>
-              {ins.data.OffNormalTotal > TOP && <div className="hm-foot"><Link className="more" to={`/ask?q=${enc("What is slow right now?")}`}>{num(ins.data.OffNormalTotal - TOP)} more: ask what is slow</Link></div>}
+              {offMore > 0 && <div className="hm-foot"><Link className="more" to={`/ask?q=${enc("What is off normal right now?")}`}>{num(offMore)} more: ask what is off normal</Link></div>}
             </>
           )}
         </section>
@@ -245,7 +251,7 @@ export function Home() {
               <ul className="hm-rows">
                 {pools.map((p) => (
                   <li key={p.Platform + p.Array + p.Name}>
-                    <span className="hm-pt">{p.Name} <span className="note">{arrayLabel(p.Array)}</span></span>
+                    <span className="hm-pt"><Link to="/capacity">{p.Name}</Link> <span className="note">{arrayLabel(p.Array)}</span></span>
                     <b className={`hm-r${p.DaysLeft! < 90 ? " crit" : ""}`}>{Math.round(p.DaysLeft!)} days</b>
                   </li>
                 ))}

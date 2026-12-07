@@ -45,7 +45,25 @@ function Example({ text, kind }: { text: string; kind: string }) {
   );
 }
 
+// A PV row: "Released PV, no pods, last claim ns/name". The claim is what people know it by.
+const pvClaim = (it: ReclaimItem) => (it.Kind === "pv" ? /, last claim (.+)$/.exec(it.Detail)?.[1] ?? "" : "");
+const evidence = (it: ReclaimItem) => (it.Kind === "pv" ? it.Detail.replace(/ PV, no pods.*$/, ", no pods") : it.Detail);
+
 function Obj({ it }: { it: ReclaimItem }) {
+  if (it.Kind === "pv") {
+    const claim = pvClaim(it);
+    return (
+      <>
+        <span title={claim ? `${claim} (${it.Name})` : it.Name}>
+          <Link to={`/ocp${qs({ cluster: it.Where, q: it.Name })}`}><b>{claim || it.Name}</b></Link>
+        </span>
+        <span className="sub">
+          PV{claim && <span className="mono" title={it.Name}> {it.Name.length > 14 ? `${it.Name.slice(0, 12)}…` : it.Name}</span>}
+          {it.Ref && <> on <Link to={refLink("lun", it.Ref)} className="mono" title={it.Ref}>{shortNAA(it.Ref)}</Link></>}
+        </span>
+      </>
+    );
+  }
   const isNAA = it.Name.startsWith("naa.");
   const label = isNAA ? shortNAA(it.Name) : it.Name;
   return (
@@ -72,6 +90,8 @@ export function ReclaimPage() {
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
   const all = Object.values(d.Totals ?? {}).reduce((a, t) => ({ n: a.n + t.Count, b: a.b + t.Bytes }), { n: 0, b: 0 });
+  // Verdict counts for the chosen type (or all types), for the filter buttons.
+  const vc = Object.entries(d.Totals ?? {}).filter(([k]) => !kind || k === kind).reduce((a, [, t]) => ({ n: a.n + t.Count, safe: a.safe + t.Safe }), { n: 0, safe: 0 });
   const exportCSV = async () => {
     const full = await api<Reclaim>(`/api/reclaim${qs({ kind, safe, limit: 500, offset: 0 })}`);
     let rows = full.Rows;
@@ -108,8 +128,8 @@ export function ReclaimPage() {
           <h2>Candidates<span className="count">{num(d.Total)}{kind ? `, ${kindName[kind].toLowerCase()}` : ""}</span></h2>
           <div className="tools">
             <div className="seg sm" role="group" aria-label="Verdict">
-              {([["", "All"], ["1", "Safe"], ["0", "Check"]] as const).map(([v, l]) => (
-                <button key={v} type="button" aria-pressed={safe === v} onClick={() => set({ safe: v, offset: 0 })}>{l}</button>
+              {([["", "All", vc.n], ["1", "Safe", vc.safe], ["0", "Check", vc.n - vc.safe]] as const).map(([v, l, n]) => (
+                <button key={v} type="button" aria-pressed={safe === v} onClick={() => set({ safe: v, offset: 0 })}>{l}<small>{num(n)}</small></button>
               ))}
             </div>
             {kind && <button type="button" className="linkish" style={{ fontSize: 13 }} onClick={() => pick("")}>All types</button>}
@@ -128,8 +148,8 @@ export function ReclaimPage() {
                     <td><Obj it={it} /></td>
                     <td>{it.Where ? arrayLabel(it.Where) : <span className="muted">not polled</span>}</td>
                     <td className="n">{it.SizeBytes ? bytes(it.SizeBytes) : <span className="muted">?</span>}</td>
-                    <td title={it.Detail}>{it.Detail}</td>
-                    <td title={it.Reason}>{it.Safe ? <span className="tag ok">Safe</span> : <span className="tag warn">Check</span>}</td>
+                    <td title={it.Detail}>{evidence(it)}</td>
+                    <td title={it.Reason}>{it.Safe ? <span className="tag ok">Safe</span> : <span className="tag warn" aria-label={`Check: ${it.Reason}`}>Check</span>}</td>
                   </tr>
                 ))}
               </tbody>

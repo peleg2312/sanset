@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { enc, issueText, num, type HBAHop } from "../api";
-import { Failed, Loading } from "../components/Status";
+import { Failed } from "../components/Status";
 import "./vm.css";
 import { PathChanges } from "../components/ChangeList";
 
@@ -19,7 +19,7 @@ export function HostPage() {
   const { vc = "", name = "" } = useParams();
   const [allVMs, setAllVMs] = useState(false);
   const q = useQuery(hostQ(vc, name));
-  if (q.isPending) return <Loading what={name} />;
+  if (q.isPending) return <HostSkeleton name={name} />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
   // A logged-out HBA has no switch to tell its fabric; its UCS fabric interconnect side does.
@@ -65,7 +65,6 @@ export function HostPage() {
           <div className="ttl">
             <h1>{d.Name}</h1>
             <span className={`status ${ready ? "ok" : fabrics.size < 2 || blind ? "" : "warn"}`}>{ready ? "Ready for maintenance" : "Not ready for maintenance"}</span>
-            <span className="hst-fact">{num(d.LUNs)} LUNs, {num(vms.length)} VMs</span>
           </div>
           <div className="ents">
             <Link className="ent" to={`/vms?view=hosts&cluster=${enc(d.Cluster)}`}><small>Cluster</small><b>{d.Cluster}</b></Link>
@@ -81,6 +80,29 @@ export function HostPage() {
         </div>
       </div>
 
+      <div className="vstats" aria-label="At a glance">
+        <a className={`vstat${broken.length ? " crit" : ""}`} href="#h-hba">
+          <small>HBAs</small>
+          <b>{working.length} of {hops.length} up</b>
+          <span>{broken.length ? `${broken.length} ${broken.every((b) => b.short === broken[0].short) ? broken[0].short.toLowerCase() : "down"}` : hops.length ? "logged in and zoned" : "none in inventory"}</span>
+        </a>
+        <a className={`vstat${knownFabric && fabrics.size < 2 ? " crit" : ""}`} href="#h-hba">
+          <small>Fabrics</small>
+          <b>{!knownFabric ? "Unknown" : fabrics.size ? [...fabrics].sort().join(" + ") : "None"}{knownFabric && fabrics.size === 1 ? " only" : ""}</b>
+          <span>{!knownFabric ? "no HBA on a polled switch" : lost.length ? `fabric ${lost.join(" and ")} down` : "redundant"}</span>
+        </a>
+        <div className={`vstat${blind > 0 ? " crit" : ""}`}>
+          <small>LUNs</small>
+          <b>{num(d.LUNs)}</b>
+          <span>{blind > 0 ? `${num(blind)} of ${num(d.UsedLUNs)} in use not seen` : `${num(d.UsedLUNs)} in use, all seen`}</span>
+        </div>
+        <a className="vstat" href="#h-vms">
+          <small>VMs</small>
+          <b>{num(vms.length)}</b>
+          <span>{num(byDs.size)} datastore{byDs.size === 1 ? "" : "s"}{rdmVMs.length ? `, ${rdmVMs.length} with RDMs` : ""}</span>
+        </a>
+      </div>
+
       {headline && (
         <section className={`callout ${fabrics.size < 2 || blind ? "crit" : ""}`} aria-label="Readiness">
           <div><h2>{headline}</h2><p>{text}</p></div>
@@ -89,7 +111,7 @@ export function HostPage() {
 
       <div className="cols hst-cols">
         <section className="pn" aria-labelledby="h-hba">
-          <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">one HBA per fabric, logged in and zoned</span></div>
+          <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">needs one working HBA per fabric</span></div>
           <div className="scroll">
             <table>
               <thead><tr><th>Initiator</th><th>Fabric</th><th>Logged in</th><th>Through</th><th className="n" title={`Paths to the ${num(d.UsedLUNs)} LUNs this host's VMs use`}>Paths</th></tr></thead>
@@ -112,7 +134,7 @@ export function HostPage() {
           </div>
         </section>
         <section className="pn" aria-labelledby="h-vms">
-          <div className="ph"><h2 id="h-vms">Running on this host</h2><span className="note">{num(vms.length)} VMs, {num(byDs.size)} datastores{rdmVMs.length ? `, ${rdmVMs.length} with RDMs` : ""}</span></div>
+          <div className="ph"><h2 id="h-vms">Running on this host</h2><span className="note">by datastore</span></div>
           <div className="scroll">
             <table className="hst-vms">
               <thead><tr><th>Datastore</th><th>VMs</th><th className="n">Count</th></tr></thead>
@@ -161,6 +183,27 @@ export function HostPage() {
         </section>
       )}
     </>
+  );
+}
+
+/** The page while the host loads: its name from the URL at once, the rest as placeholders. */
+function HostSkeleton({ name }: { name: string }) {
+  return (
+    <div role="status" aria-busy="true" aria-label={`Loading ${name}`} style={{ display: "contents" }}>
+      <div className="pagehead hst">
+        <div>
+          <div className="ttl"><h1>{name}</h1><span className="status pending">Checking…</span></div>
+          <div className="ents" aria-hidden="true">{[90, 140, 90].map((w, i) => <span key={i} className="skel" style={{ width: w, height: 32, borderRadius: 999 }} />)}</div>
+        </div>
+      </div>
+      <div className="vstats" aria-hidden="true">
+        {["HBAs", "Fabrics", "LUNs", "VMs"].map((l) => <div key={l} className="vstat"><small>{l}</small><span className="skel" style={{ width: 60, height: 22, margin: "2px 0" }} /><span>{"\u00a0"}</span></div>)}
+      </div>
+      <div className="cols hst-cols" aria-hidden="true">
+        <section className="pn"><div className="pb"><div className="skel" style={{ height: 140, borderRadius: 10 }} /></div></section>
+        <section className="pn"><div className="pb"><div className="skel" style={{ height: 140, borderRadius: 10 }} /></div></section>
+      </div>
+    </div>
   );
 }
 

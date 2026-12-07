@@ -72,7 +72,7 @@ export function fineSummary(layers: string[]): string {
 }
 
 /** A path problem the page found that the diagnosis (which is about latency) does not lead with. */
-export type PathRisk = { text: string; link?: { to: string; label: string } };
+export type PathRisk = { title: string; text: string; link?: { to: string; label: string } };
 
 /** "Why is it slow": a short verdict, the steps that matter one line each, and every fine step folded into one line. */
 export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?: PathRisk }) {
@@ -99,6 +99,11 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
   const vcls = v.State === "cause" ? "crit" : atRisk ? "warn" : v.State === "clean" ? "ok" : "info";
   const fine = d.Hops.filter((h) => h.Status === "ok" || h.Status === "nodata");
   const notable = d.Hops.filter((h) => !fine.includes(h));
+  // "Not slow now": the write and read numbers are already in the tiles above, so keep only what they do not say (a 24 h peak).
+  const clean = v.State === "clean";
+  const detail = clean
+    ? v.Detail.replace(/^Write .*?\(normally [^)]*\), read .*?\(normally [^)]*\)\.\s*/, "").trim() || (!risk && !atRisk && notable.length === 0 ? "Every step is within its 4-week normal." : "")
+    : v.Detail;
   const row = (h: DiagHop) => {
     const t = stepTag[h.Status];
     const isOpen = open[h.Key] ?? false;
@@ -135,14 +140,16 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
       </div>
       <div className="pb">
         <div className={`verdict ${vcls}`}>
-          <h3>{v.Title}</h3>
-          <p>{v.Detail}</p>
+          {/* Not slow but at risk: the risk is the headline, "not slow" a short lead-in. */}
+          <h3>{risk && clean ? risk.title : v.Title}</h3>
+          {detail && !(risk && clean) && <p>{detail}</p>}
           {risk ? (
             <p className="pd">
-              {risk.text}
+              {clean ? "Not slow now. " : ""}{risk.text}
               {risk.link && <> <Link to={risk.link.to}>{risk.link.label}</Link></>}
             </p>
           ) : d.PathsDown > 0 && <p className="pd">{d.PathsDown} of its HBA paths carry no I/O: no redundancy until they are fixed.</p>}
+          {detail && risk && clean && <p>{detail}</p>}
           {next.length > 0 && (
             <details className="next">
               <summary>What to check next</summary>

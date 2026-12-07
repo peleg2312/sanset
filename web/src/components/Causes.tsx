@@ -6,7 +6,7 @@ import { Sev } from "./Sev";
 // Short enough to stay whole on a 1180 px laptop: group, array, write now and how far off normal.
 export function causeTitle(c: Cause, crit = true) {
   return c.Kind === "group"
-    ? <><b>{c.Group}</b> <span className="muted">{arrayLabel(c.Array)}</span> <b className={crit ? "crit" : "warn"}>{ms(c.Now)}</b> write{c.Now != null && c.Normal ? <span className="lat-x" title={`Normal ${ms(c.Normal)}`}>{ratio(c.Now / c.Normal)}</span> : null}</>
+    ? <><Link className="cz-group" to={`/luns?group=${enc(`${c.Array}/${c.Group}`)}`} title="This storage group's LUNs"><b>{c.Group}</b></Link> <span className="muted">{arrayLabel(c.Array)}</span> <b className={crit ? "crit" : "warn"}>{ms(c.Now)}</b> write{c.Now != null && c.Normal ? <span className="lat-x" title={`Normal ${ms(c.Normal)}`}>{ratio(c.Now / c.Normal)}</span> : null}</>
     : <><b>Host side, {c.Host}</b> <span className="muted">no slow storage group on the path</span></>;
 }
 
@@ -37,7 +37,7 @@ export function Causes({ e, limit = 6 }: { e: Estate; limit?: number }) {
                   {(c.VMs ?? []).slice(0, 8).map((r) => <Link key={r} className="chip" to={`/vms/${enc(r.split("/")[0])}/${enc(r.split("/")[1])}`}>{r.split("/")[1]}</Link>)}
                 </span>
               </span>
-              <span className="cnt">{num(c.Count)} VM{c.Count === 1 ? "" : "s"}</span>
+              <Link className="cnt cz-cnt" to={`/vms?slow=1&cause=${enc(c.Key)}`} title="List only these slow VMs">{num(c.Count)} VM{c.Count === 1 ? "" : "s"}</Link>
               {first ? <Link className="btn xs" to={`/vms/${enc(first.split("/")[0])}/${enc(first.split("/")[1])}`} title={`Open ${first.split("/")[1]}`} aria-label={`Open VM ${first.split("/")[1]}`}>Open</Link> : <span />}
             </li>
           );

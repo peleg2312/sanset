@@ -531,7 +531,7 @@ WHERE c.name IN (SELECT name FROM both_vc)`, 2)
 	for _, c := range chg {
 		ref := []string{"ds:" + c.key[0] + "/" + c.key[1], naaRef(c.new[0])}
 		if c.old[0] != c.new[0] {
-			l.add(ChangeDatastore, "device changed", c.key[1], fmt.Sprintf("datastore %s now on %s (was %s)", c.key[1], orDash(c.new[0]), orDash(c.old[0])), append(ref, naaRef(c.old[0]))...)
+			l.add(ChangeDatastore, "LUN changed", c.key[1], fmt.Sprintf("datastore %s now on %s (was %s)", c.key[1], orDash(c.new[0]), orDash(c.old[0])), append(ref, naaRef(c.old[0]))...)
 		}
 		if c.old[1] != c.new[1] {
 			act := "grown"
@@ -574,7 +574,7 @@ WHERE (c.name, h.name) IN (SELECT vc, name FROM ` + d.scopeOf("chg_host", "both_
 			if len(clusters) > 0 {
 				where = " (cluster " + strings.Join(sortedKeys(clusters), ", ") + ")"
 			}
-			l.add(ChangeMasking, act, naa, fmt.Sprintf("device %s %s %d host%s%s: %s", naa, verb, len(hosts), pluralS(len(hosts)), where, list(hosts)), refs...)
+			l.add(ChangeMasking, act, naa, fmt.Sprintf("LUN %s %s %d host%s%s: %s", naa, verb, len(hosts), pluralS(len(hosts)), where, list(hosts)), refs...)
 		}
 	}
 }
@@ -719,11 +719,11 @@ WHERE ` + map[bool]string{true: "(v.array, v.dev_id) IN (SELECT array, dev_id FR
 				devs = append(devs, r[2])
 				refs = append(refs, naaRef(r[3]))
 			}
-			act, verb := "devices added", "added to"
+			act, verb := "LUNs added", "added to"
 			if !added {
-				act, verb = "devices removed", "removed from"
+				act, verb = "LUNs removed", "removed from"
 			}
-			l.add(ChangeSG, act, rows[0][1], fmt.Sprintf("%d device%s %s storage group %s on %s: %s", len(devs), pluralS(len(devs)), verb, rows[0][1], rows[0][0], list(devs)), refs...)
+			l.add(ChangeSG, act, rows[0][1], fmt.Sprintf("%d LUN%s %s storage group %s on %s: %s", len(devs), pluralS(len(devs)), verb, rows[0][1], rows[0][0], list(devs)), refs...)
 		}
 	}
 }
@@ -735,10 +735,10 @@ func (d *differ) devices(l *changeLog) {
 		byArr[r[0]] = append(byArr[r[0]], r[1])
 	}
 	for _, a := range sortedKeys(byArr) {
-		l.add(ChangeDevice, "created", a, fmt.Sprintf("%d device%s created on %s: %s", len(byArr[a]), pluralS(len(byArr[a])), a, list(byArr[a])), "array:"+a)
+		l.add(ChangeDevice, "created", a, fmt.Sprintf("%d LUN%s created on %s: %s", len(byArr[a]), pluralS(len(byArr[a])), a, list(byArr[a])), "array:"+a)
 	}
 	for _, r := range rem {
-		l.add(ChangeDevice, "deleted", r[0]+" "+r[1], fmt.Sprintf("device %s deleted on %s (%s, %s)", r[1], r[0], orDash(r[2]), bytesText(r[3])), "array:"+r[0], naaRef(r[2]))
+		l.add(ChangeDevice, "deleted", r[0]+" "+r[1], fmt.Sprintf("LUN %s deleted on %s (%s, %s)", r[1], r[0], orDash(r[2]), bytesText(r[3])), "array:"+r[0], naaRef(r[2]))
 	}
 	for _, c := range chg {
 		if c.old[1] == c.new[1] {
@@ -748,7 +748,7 @@ func (d *differ) devices(l *changeLog) {
 		if atoi64(c.new[1]) < atoi64(c.old[1]) {
 			act = "shrunk"
 		}
-		l.add(ChangeDevice, act, c.key[0]+" "+c.key[1], fmt.Sprintf("device %s on %s %s from %s to %s", c.key[1], c.key[0], act, bytesText(c.old[1]), bytesText(c.new[1])), "array:"+c.key[0], naaRef(c.new[0]))
+		l.add(ChangeDevice, act, c.key[0]+" "+c.key[1], fmt.Sprintf("LUN %s on %s %s from %s to %s", c.key[1], c.key[0], act, bytesText(c.old[1]), bytesText(c.new[1])), "array:"+c.key[0], naaRef(c.new[0]))
 	}
 }
 
@@ -854,7 +854,7 @@ var issueLabels = map[string]string{
 	"vm_unknown_datastore": "VM whose datastore is missing from the export", "datastore_without_naa": "Datastore with no LUN",
 	"hba_not_logged_in": "HBA not logged in", "hba_not_zoned": "HBA in no active zone",
 	"zone_member_unresolved": "Zone member without a pWWN", "powerflex_volume_unmapped": "PowerFlex volume mapped to no SDC",
-	"pv_unbound": "Released PV still holding a device", "single_fabric": "VM on one fabric only",
+	"pv_unbound": "Released PV still holding a LUN", "single_fabric": "VM on one fabric only",
 }
 
 func issueLabel(kind string) string {

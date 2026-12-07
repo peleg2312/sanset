@@ -96,7 +96,7 @@ export function SourcesPage() {
   return (
     <>
       <div className="pagehead">
-        <h1>Sources<small>{num(all.length)}{failing ? `, ${failing} failing` : late ? `, ${late} late` : ", all healthy"}</small></h1>
+        <h1>Sources<small>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : "all healthy"}{failing && late ? `, ${late} late` : ""}</small></h1>
         <Link className="more" to="/settings">Edit in Settings</Link>
       </div>
       {q.data.Error && <div className="err">Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</div>}
@@ -128,7 +128,14 @@ export function SourcesPage() {
                     <td className="n">{num(g.list.length)}</td>
                     <td>{g.versions.join(", ") || <span className="muted">not reported</span>}</td>
                     <td>{[...new Set(g.list.map((x) => x.Interval))].join(", ")}</td>
-                    <td>{g.bad.length ? <b className="crit" style={{ whiteSpace: "nowrap" }}>{g.bad.map((x) => `${x.Name} ${x.Status}`).join(", ")}</b> : ago(g.last || null)}</td>
+                    <td>
+                      {g.bad.length ? (
+                        <span style={{ whiteSpace: "nowrap" }}>
+                          {g.bad.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => show(x)} title={x.Why || "Show this source"}>{x.Name} {x.Status}</button></Fragment>)}
+                          {g.list.length > g.bad.length && g.last > 0 && <span className="muted"> · others {ago(g.last)}</span>}
+                        </span>
+                      ) : ago(g.last || null)}
+                    </td>
                     <td className="n">{num(Math.round(g.objects))}</td>
                     <td><button type="button" className="more" aria-expanded={open === g.t} onClick={() => toggle(g.t)}>{open === g.t ? "Hide" : g.list.length > 1 ? `All ${g.list.length}` : "Details"}</button></td>
                   </tr>

@@ -106,7 +106,7 @@ func TestChangeHistory(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"vm/moved", "datastore/grown", "masking/unpresented", "login/logged out", "port/down",
-		"zone/members removed", "sg/devices added", "source/removed"} {
+		"zone/members removed", "sg/LUNs added", "source/removed"} {
 		if _, ok := got[want]; !ok {
 			t.Errorf("missing change %s; got %v", want, keys(got))
 		}
@@ -132,6 +132,67 @@ func TestChangeHistory(t *testing.T) {
 	}
 	if vmPage.Kinds[ChangeVM] != 1 {
 		t.Errorf("VM page changes %v", vmPage.Kinds)
+	}
+	// The VM relation is direct: no whole switch, fabric, FI or array, and no
+	// WWPN but its own host's HBAs (not the array ports other hosts zone to).
+	vmHost := "vc-00/esx-00-000-05"
+	own := map[string]bool{}
+	hr, err := s.db.QueryContext(ctx, `SELECT b.wwpn FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id WHERE c.name || '/' || h.name = ?`, vmHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for hr.Next() {
+		var w string
+		_ = hr.Scan(&w)
+		own[w] = true
+	}
+	hr.Close()
+	if len(own) == 0 {
+		t.Fatalf("no HBAs on %s", vmHost)
+	}
+	refSet := map[string]bool{}
+	for _, r := range refs {
+		refSet[r] = true
+		p, v, _ := strings.Cut(r, ":")
+		switch p {
+		case "switch", "fabric", "fi", "array":
+			t.Errorf("VM relation names a whole %s: %s", p, r)
+		case "wwpn":
+			if !own[v] {
+				t.Errorf("VM relation names WWPN %s, not an HBA of its host", v)
+			}
+		case "host":
+			if v != vmHost {
+				t.Errorf("VM relation names host %s", v)
+			}
+		}
+	}
+	if !refSet["host:"+vmHost] || !refSet["vm:vc-00/vm-00-00001"] {
+		t.Errorf("VM relation misses itself or its host: %v", refs)
+	}
+	// Logins and zones of other hosts on the same switch or array ports stay off the VM page.
+	all, _ := s.Changes(ctx, ChangeQuery{Kinds: []string{ChangeLogin, ChangeZone}}, Page{Limit: 1000})
+	onVM := map[int64]bool{}
+	for _, c := range vmPage.Rows {
+		onVM[c.ID] = true
+	}
+	others := 0
+	for _, c := range all.Rows {
+		mine := false
+		for _, r := range c.Refs {
+			if r == "host:"+vmHost || strings.HasPrefix(r, "wwpn:") && own[strings.TrimPrefix(r, "wwpn:")] {
+				mine = true
+			}
+		}
+		if !mine {
+			others++
+			if onVM[c.ID] {
+				t.Errorf("VM page shows another host's %s change: %s", c.Kind, c.Detail)
+			}
+		}
+	}
+	if others == 0 {
+		t.Error("test needs a login or zone change on another host")
 	}
 	hostRefs, _ := s.RelatedRefs(ctx, "host", "vc-00/esx-00-001-03")
 	hp, _ := s.Changes(ctx, ChangeQuery{Refs: hostRefs}, Page{})

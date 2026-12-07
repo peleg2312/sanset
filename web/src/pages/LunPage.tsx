@@ -3,7 +3,7 @@ import "./storage.css";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, bytes, enc, latState, ms, num, platformName, platformOf, refLink, type DeviceHealth, type DevicePath } from "../api";
+import { api, arrayLabel, bytes, enc, latState, ms, num, platformName, platformOf, ratio, refLink, type DeviceHealth, type DevicePath } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
@@ -27,6 +27,8 @@ function med(v: number[]): number | null {
   return s[Math.floor(s.length / 2)];
 }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** ", ×15" when now is at least 1.5 times normal, as on the VM page tiles. */
+const times = (now: number | null | undefined, normal: number | null | undefined) => (now != null && normal ? (now / normal >= 1.5 ? `, ${ratio(now / normal)}` : "") : "");
 const kilo = (n: number | null | undefined) => (n == null ? "–" : Math.round(n).toLocaleString("en-US"));
 
 function layers(h: DeviceHealth, platform: "powermax" | "powerflex" | "other"): Layer[] {
@@ -146,7 +148,7 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
       </div>
       <div className="scroll">
         <table className="st-tbl">
-          <thead><tr><th>Host</th><th>Initiator pWWN</th><th>Fabric</th><th>Host port</th><th>Zone</th><th title="Switch port the array port logs in on">Switch port to array</th><th>State</th></tr></thead>
+          <thead><tr><th>Host</th><th>Initiator</th><th>Fabric</th><th>Host port</th><th>Zone</th><th title="Switch port the array port logs in on">Switch port to array</th><th>State</th></tr></thead>
           <tbody>
             {shown.map((p, i) => {
               const ok = p.LoggedIn && p.Zoned && p.Sees;
@@ -156,7 +158,7 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
                 <tr key={i} className={ok ? undefined : "hot"}>
                   <td>{again ? <span className="sr-only">{p.Host}</span> : hostRef.has(p.Host) ? <Link to={refLink("host", hostRef.get(p.Host)!)}>{p.Host}</Link> : p.Host}</td>
                   <td className="mono">{p.WWPN}</td>
-                  <td>{p.Fabric || "?"}</td>
+                  <td>{p.Fabric ? <span className={`tag ${p.Fabric === "B" ? "lane-b" : "lane-a"}`}>{p.Fabric}</span> : "?"}</td>
                   <td>{p.Switch ? `${p.Switch} ${p.Port}` : <span className="muted">not logged in</span>}</td>
                   <td className="mono">{p.Zone || <span className="muted">none</span>}</td>
                   <td>{p.TargetSwitch ? `${p.TargetSwitch} ${p.TargetPort}` : p.Target ? <span className="mono">{p.Target}</span> : "–"}</td>
@@ -324,17 +326,17 @@ export function LunPage() {
       <section className="st-kpis" aria-label="Now">
         {g ? (
           <>
-            <a className={`kpi ${tone(gst)}`} href="#why"><b>{ms(g.Now)}</b><div><span>group write</span><small>normal {ms(g.Normal)}</small></div></a>
+            <a className={`kpi ${tone(gst)}`} href="#why"><b>{ms(g.Now)}</b><div><span>group write</span><small>normal {ms(g.Normal)}{times(g.Now, g.Normal)}</small></div></a>
             <div className="kpi"><b>{kilo(g.IOPS)}</b><div><span>group IOPS</span><small>normal {kilo(h?.IOPSNormal)}</small></div></div>
           </>
         ) : ps.data?.Write != null ? (
           <>
-            <a className={`kpi ${tone(pst)}`} href="#why"><b>{ms(ps.data.Write)}</b><div><span>volume write</span><small>normal {ms(pNorm)}, read {ms(ps.data.Read)}</small></div></a>
+            <a className={`kpi ${tone(pst)}`} href="#why"><b>{ms(ps.data.Write)}</b><div><span>volume write</span><small>normal {ms(pNorm)}{times(ps.data.Write, pNorm)}, read {ms(ps.data.Read)}</small></div></a>
             <div className="kpi"><b>{kilo(ps.data.IOPS)}</b><div><span>volume IOPS</span><small>PowerFlex</small></div></div>
           </>
         ) : (
           <>
-            <a className={`kpi ${tone(vst)}`} href="#why"><b>{ms(vNow)}</b><div><span>VM write, median</span><small>{vNorm != null ? `normal ${ms(vNorm)}` : hq.isError ? "metrics not reachable" : "Aria"}</small></div></a>
+            <a className={`kpi ${tone(vst)}`} href="#why"><b>{ms(vNow)}</b><div><span>VM write, median</span><small>{vNorm != null ? `normal ${ms(vNorm)}${times(vNow, vNorm)}` : hq.isError ? "metrics not reachable" : "Aria"}</small></div></a>
             <div className="kpi"><b>{kilo(vmIOPS)}</b><div><span>VM write IOPS</span><small>normal {kilo(vmIOPSNorm)}</small></div></div>
           </>
         )}
@@ -375,7 +377,8 @@ export function LunPage() {
         <section className="pn" aria-labelledby="h-del">
           <div className="ph"><h2 id="h-del">Can I remove it?</h2><span className={`status ${vtone === "ok" ? "ok" : vtone === "warn" ? "warn" : ""}`}>{vtitle}</span></div>
           <ul className="st-checks">
-            <li>{d.Delete.Reason}</li>
+            {/* The reason says what the ✕ lines below already list; keep it only when there are none. */}
+            {!blockers.length && <li>{d.Delete.Reason}</li>}
             {blockers.map((b) => <li key={b}><b className="crit">✕ </b>{b}</li>)}
             {passes.map((b) => <li key={b}><b style={{ color: "var(--ok)" }}>✓ </b>{b}</li>)}
             {d.Delete.Missing.length > 0 && <li className="note">Not checked: {d.Delete.Missing.join(", ")}.</li>}

@@ -32,7 +32,7 @@ export function PagedTable<T>(props: {
   sortable: Record<string, string>; // column id -> server sort key; "-key" sorts descending on the first click (latency, counts)
   label: string;
   height?: number;
-  onClear?: () => void; // shows "Clear filters" in the empty state
+  onClear?: () => void; // a filter is on: shows the "N match" line and "Clear filters" in the empty state
   rowHeight?: number; // first guess per row; rows are measured once drawn
   fit?: boolean; // one-line cells that end in an ellipsis: columns may shrink to 75% of their size before the box scrolls sideways
 }) {
@@ -103,7 +103,7 @@ export function PagedTable<T>(props: {
     if (nearEnd && q.hasNextPage && !q.isFetchingNextPage) q.fetchNextPage();
   }, [nearEnd, q]);
 
-  if (q.isError) return <Failed error={q.error} />;
+  if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const padTop = items[0]?.start ?? 0;
   const padBottom = last ? v.getTotalSize() - last.end : 0;
   const desc = sort.startsWith("-");
@@ -112,10 +112,12 @@ export function PagedTable<T>(props: {
   const sum = sizes.reduce((a, b) => a + b, 0);
   const busy = q.isPending || q.isPlaceholderData;
   const empty = q.isSuccess && rows.length === 0;
+  const filtered = !!props.onClear;
   return (
     <div className="pt">
-      <p className="note pt-count" aria-live="polite">
-        {q.isPending ? `Loading ${label}…` : <>{num(total)} {label}</>}
+      {/* The page header already shows the full count: the line shows only when a filter narrows it. */}
+      <p className={filtered ? "note pt-count" : "sr-only"} aria-live="polite">
+        {q.isPending ? `Loading ${label}…` : <>{num(total)} {label}{filtered ? " match" : ""}</>}
         {q.isPlaceholderData && <span className="pt-upd">updating…</span>}
       </p>
       <div ref={box} className={`scroll pt-box${q.isPlaceholderData ? " pt-busy" : ""}`} style={empty ? { height: "auto" } : props.height != null ? { height: props.height } : { height: `calc(100dvh - ${top}px - 16px)`, minHeight: 360 }} tabIndex={0} aria-label={`${label} table`} aria-busy={busy} onScroll={onScroll}>

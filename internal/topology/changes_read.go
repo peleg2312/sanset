@@ -145,9 +145,15 @@ FROM change_refs WHERE change_id IN (`+marks(len(ids))+`)) WHERE n <= 50`, ids..
 // page can show every change that could have touched it. kind is vm, host,
 // lun or switch; key is "vc/name", the NAA or the switch name.
 //
-// A VM's path: itself, its host, datastore and devices, its host's HBAs, the
-// switches and ports they log in to, the WWPNs zoned with them (array ports),
-// the arrays and storage groups of its PowerMax devices and its PowerFlex volumes.
+// The relation is kept to direct refs, so a page does not list changes that
+// only share a switch, a fabric or an array with it. A VM's path: itself, its
+// host, its datastore and LUNs, its host's HBAs (WWPNs), the switch ports those
+// HBAs and the array ports zoned to them log in to, and the storage groups and
+// PowerFlex volumes behind its LUNs. Not the switches, fabrics, FIs or arrays
+// as a whole, and not the other WWPNs zoned to the same array ports (a zone or
+// a login of another host there is not a change to this VM).
+// A host's relation is the same from the host down; a LUN's is the LUN, the
+// hosts that see it, its datastores and its storage groups or volume.
 func (s *Snapshot) RelatedRefs(ctx context.Context, kind, key string) ([]string, error) {
 	set := map[string]bool{kind + ":" + key: true}
 	add := func(prefix, q string, args ...any) error {
@@ -222,7 +228,6 @@ WHERE c.name = ? AND h.name = ? AND l.id IN (SELECT lun_id FROM vm_paths WHERE h
 		if naas := lunSet(); len(naas) > 0 && len(naas) <= 2000 {
 			in := marks(len(naas))
 			step("sg:", `SELECT v.array || '/' || s.sg FROM pmax_volumes v JOIN pmax_vol_sgs s ON s.volume = v.id WHERE v.naa IN (`+in+`)`, naas...)
-			step("array:", `SELECT DISTINCT v.array FROM pmax_volumes v WHERE v.naa IN (`+in+`)`, naas...)
 			step("pflex:", `SELECT v.system || '/' || v.name FROM pflex_volumes v JOIN luns l ON l.id = v.lun_id WHERE l.naa IN (`+in+`)`, naas...)
 		}
 		if kind == "vm" || kind == "host" {
@@ -234,14 +239,12 @@ WHERE c.name = ? AND h.name = ? AND l.id IN (SELECT lun_id FROM vm_paths WHERE h
 			}
 			if len(wwpns) > 0 {
 				in := marks(len(wwpns))
-				step("switch:", `SELECT DISTINCT switch FROM fabric_logins WHERE wwpn IN (`+in+`)`, wwpns...)
+				// The switch ports of the host's HBAs, and of the array ports
+				// zoned to them (their link state and logins), not the array
+				// ports' WWPNs: other hosts' zones and logins name those too.
 				step("port:", `SELECT DISTINCT switch || '/' || port FROM fabric_logins WHERE wwpn IN (`+in+`)`, wwpns...)
-				step("fabric:", `SELECT DISTINCT fabric FROM fabric_logins WHERE wwpn IN (`+in+`)`, wwpns...)
-				// Array ports zoned with the HBAs, and where those log in.
-				zoned := `SELECT DISTINCT m2.wwpn FROM zone_members m JOIN zone_members m2 ON m2.zone_id = m.zone_id WHERE m.wwpn IN (` + in + `) AND m2.wwpn NOT IN (` + in + `)`
-				step("wwpn:", zoned, append(append([]any{}, wwpns...), wwpns...)...)
-				step("port:", `SELECT DISTINCT switch || '/' || port FROM fabric_logins WHERE wwpn IN (`+zoned+`)`, append(append([]any{}, wwpns...), wwpns...)...)
-				step("fi:", `SELECT DISTINCT domain || '/' || fi FROM ucs_vhbas WHERE wwpn IN (`+in+`)`, wwpns...)
+				zoned := `SELECT DISTINCT m2.wwpn FROM zone_members m JOIN zone_members m2 ON m2.zone_id = m.zone_id WHERE m.wwpn IN (` + in + `) AND m2.wwpn NOT IN (SELECT wwpn FROM hbas)`
+				step("port:", `SELECT DISTINCT switch || '/' || port FROM fabric_logins WHERE wwpn IN (`+zoned+`)`, wwpns...)
 			}
 		}
 	}

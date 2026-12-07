@@ -578,3 +578,11 @@ tr.plan-stop { background: #fdf5f2; }
 .pn .skel-title, .pn .skel-row, .pn .skel-pn + .skel-pn { display: none; }
 .pn .skel-pn { height: 120px; }
 .err .btn.xs { margin-left: 10px; vertical-align: middle; }
+
+/* Skip link (Layout.tsx): hidden until keyboard focus, then a small ink pill over the header. */
+.skip { position: absolute; left: 12px; top: 8px; z-index: 100; padding: 6px 12px; border-radius: 8px; background: #fff; color: var(--ink); font: 600 13px Inter, sans-serif; text-decoration: none; transform: translateY(-160%); transition: transform .15s; }
+.skip:focus, .skip:focus-visible { transform: none; }
+main:focus { outline: none; }
+/* Search with no name match: one quiet line that hands the words to Ask SANset. */
+.drop .drop-none { padding: 14px; font-size: 14px; color: var(--muted); border-bottom: 1px solid var(--line-2); }
+.drop .drop-none a { display: inline; padding: 0; border: 0; font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; background: none; }

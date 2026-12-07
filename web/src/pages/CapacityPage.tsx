@@ -118,8 +118,9 @@ export function CapacityPage() {
 }
 
 function PoolsView() {
-  const [{ platform, window: win, warn }, set] = useUrlState({ platform: "", window: "90d", warn: 90 });
-  const [pick, setPick] = useState<string | null>(null);
+  // The picked pool lives in the URL, so a shared link or Back shows the same forecast.
+  const [{ platform, window: win, warn, pool: pick }, set] = useUrlState({ platform: "", window: "90d", warn: 90, pool: "" });
+  const setPick = (k: string) => set({ pool: k });
   const [all, setAll] = useState(false);
   const q = useQuery({ queryKey: ["capacity", win], queryFn: ({ signal }) => api<Capacity>(`/api/capacity${qs({ window: win })}`, signal), placeholderData: keepPreviousData });
   const gq = useQuery({ queryKey: ["groups"], queryFn: ({ signal }) => api<ArrayGroup[]>("/api/groups", signal), retry: false });
@@ -131,7 +132,8 @@ function PoolsView() {
   const sel = pools.find((p) => key(p) === pick) ?? first ?? pools[0];
   const under = pools.filter((p) => p.DaysLeft !== null && p.DaysLeft < warn).length;
   const label = (p: Pool) => (p.Platform === "powermax" ? arrayLabel(p.Array) : p.Array);
-  const shown = all ? pools : pools.slice(0, 8);
+  // A picked pool past the first 8 (from a link) keeps the full list open so its row shows.
+  const shown = all || (sel && pools.indexOf(sel) >= 8) ? pools : pools.slice(0, 8);
   return (
     <>
       {q.data.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
@@ -140,7 +142,7 @@ function PoolsView() {
           {first ? <>{first.Name} on {label(first)} fills first, in about <b className={first.DaysLeft !== null && first.DaysLeft < warn ? "crit" : first.DaysLeft !== null && first.DaysLeft < 2 * warn ? "warn" : undefined}>{days(first.DaysLeft)} days</b>.</> : "No pool is growing toward full."}
           {under > 1 && <span className="note"> {under} pools under {warn} days.</span>}
         </p>
-        <select className="sel st-push" style={fit} aria-label="Platform" value={platform} onChange={(e) => set({ platform: e.target.value })}>
+        <select className="sel st-push" style={fit} aria-label="Platform" value={platform} onChange={(e) => set({ platform: e.target.value, pool: "" })}>
           {platforms.map(([v, l]) => <option key={v} value={v}>{v ? l : `All ${(q.data.Pools ?? []).length} pools`}</option>)}
         </select>
         <select className="sel" style={fit} aria-label="Forecast from" value={win} onChange={(e) => set({ window: e.target.value })}>
@@ -165,7 +167,7 @@ function PoolsView() {
                   return (
                     <tr key={key(p)} aria-selected={sel === p} onClick={() => setPick(key(p))}
                       style={{ cursor: "pointer", ...(sel === p ? { background: "var(--sand-2)", boxShadow: "inset 3px 0 0 var(--ink)" } : {}) }}>
-                      <td><button type="button" className="linkish" onClick={() => setPick(key(p))}><b>{p.Name}</b></button> <span className="muted">{platformName[p.Platform]}</span></td>
+                      <td><button type="button" className="linkish" aria-pressed={sel === p} onClick={(e) => { e.stopPropagation(); setPick(key(p)); }}><b>{p.Name}</b></button>{p.Platform !== "powermax" && <span className="muted"> {platformName[p.Platform]}</span>}</td>
                       <td>{label(p)}</td>
                       <td className="n">{bytes(p.Used)} of {bytes(p.Total)}</td>
                       <td className="n">{p.GrowthPerDay > 0 ? "+" : ""}{bytes(Math.abs(p.GrowthPerDay * 30)) || "0"}{p.GrowthPerDay < 0 ? " less" : ""}</td>
@@ -186,19 +188,22 @@ function PoolsView() {
         {pools.length > 8 && (
           <div className="st-foot">
             <span>{shown.length === pools.length ? `All ${pools.length} pools.` : `${shown.length} soonest of ${pools.length} pools.`}</span>
-            <button type="button" className="more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${pools.length}`}</button>
+            <button type="button" className="more" aria-expanded={shown.length === pools.length}
+              onClick={() => { if (shown.length < pools.length) return setAll(true); setAll(false); if (sel && pools.indexOf(sel) >= 8) set({ pool: "" }); }}>
+              {shown.length === pools.length ? "Show fewer" : `Show all ${pools.length}`}
+            </button>
           </div>
         )}
       </section>
       {sel && (
         <div className="cols">
           <section className="pn">
-            <div className="ph"><h2>{sel.Name} on {label(sel)}<span className="count">by storage group</span></h2></div>
+            <div className="ph"><h2>Storage groups<span className="count">{sel.Name} on {label(sel)}</span></h2></div>
             {sel.Platform === "powermax" ? <GroupBreakdown p={sel} groups={gq.data ?? []} /> : <div className="pb note">Breakdown by storage group is for PowerMax pools.</div>}
           </section>
           <section className="pn">
             <div className="ph">
-              <h2>Forecast<span className="count">{sel.Name} on {label(sel)}</span></h2>
+              <h2>Forecast</h2>
               <span className={sel.DaysLeft !== null && sel.DaysLeft < warn ? "crit" : "note"}>
                 {sel.DaysLeft === null
                   ? "Not growing over this window."
