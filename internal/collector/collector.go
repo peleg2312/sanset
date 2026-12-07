@@ -68,7 +68,7 @@ type Collector struct {
 	// termBuilt: this process built topology.db since it last took the lease.
 	// Until then its file may be older than what the API replicas serve.
 	termBuilt bool
-	holder  func() string // current leader identity; nil without election
+	holder    func() string // current leader identity; nil without election
 
 	srcMu  sync.Mutex
 	srcs   []config.Source
