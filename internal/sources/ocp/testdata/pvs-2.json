@@ -1,0 +1,6 @@
+{"kind": "PersistentVolumeList", "apiVersion": "v1", "metadata": {}, "items": [
+ {"metadata": {"name": "pv-static-fc"}, "spec": {"capacity": {"storage": "1Ti"}, "fc": {"wwids": ["360000970000120000001533030303032"]}}, "status": {"phase": "Available"}},
+ {"metadata": {"name": "pvc-nfs-1"}, "spec": {"capacity": {"storage": "10Gi"}, "claimRef": {"namespace": "web", "name": "shared"},
+   "csi": {"driver": "csi.trident.netapp.io", "volumeHandle": "pvc-1234"}}, "status": {"phase": "Bound"}},
+ {"metadata": {"name": "pvc-pflex-old"}, "spec": {"capacity": {"storage": "8Gi"}, "csi": {"driver": "csi-vxflexos.dellemc.com", "volumeHandle": "ecdbd5bd0000000a"}}, "status": {"phase": "Released"}}
+]}

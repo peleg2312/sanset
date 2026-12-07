@@ -16,7 +16,8 @@ export type VMDetail = {
 export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; VMNames: string[] | null; Issues: Issue[] | null };
 export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[] };
 export type PFVolume = { System: string; Name: string; Pool: string; Type: string; Snapshot: boolean; SDCs: { SDC: string; IP: string; OS: string }[] | null };
-export type LUNDetail = LUNRow & { PowerFlex: PFVolume | null; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; Delete: DeleteCheck };
+export type PVCRef = { Cluster: string; PV: string; Claim: string; Phase: string; Pods: string[] | null };
+export type LUNDetail = LUNRow & { PowerFlex: PFVolume | null; PVCs: PVCRef[] | null; OpenShift: boolean; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; Delete: DeleteCheck };
 export type Hit = { Kind: string; Ref: string; Name: string };
 export type Summary = {
   Summary: { VCenters: number; Clusters: number; Hosts: number; VMs: number; Datastores: number; LUNs: number; LUNsByKind: Record<string, number>; Issues: Record<string, number>; BuiltAt: string };
@@ -60,7 +61,7 @@ export function qs(params: Record<string, string | number | boolean | undefined>
 
 // "vc-a/db01" -> link into the app.
 export function refLink(kind: string, ref: string): string {
-  if (kind === "lun") return `/luns/${enc(ref)}`;
+  if (kind === "lun" || kind === "pvc") return `/luns/${enc(ref)}`;
   const [vc, ...rest] = ref.split("/");
   const name = rest.join("/");
   if (kind === "vm") return `/vms/${enc(vc)}/${enc(name)}`;

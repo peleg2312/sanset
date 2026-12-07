@@ -1,0 +1,121 @@
+package ocp
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+)
+
+func TestHelpers(t *testing.T) {
+	if got := PowerMaxNAA("000120000001", "00001"); got != "naa.60000970000120000001533030303031" {
+		t.Errorf("naa %s", got)
+	}
+	if got := PowerMaxNAA("000197900704", "0017c"); got != "naa.60000970000197900704533030313743" {
+		t.Errorf("naa %s (device id is upper-case ASCII)", got)
+	}
+	if got := WWIDToNAA("360000970000120000001533030303032"); got != "naa.60000970000120000001533030303032" {
+		t.Errorf("wwid %s", got)
+	}
+	for q, want := range map[string]int64{"100Gi": 100 << 30, "50G": 50e9, "1Ti": 1 << 40, "512": 512, "x": 0} {
+		if got := parseQuantity(q); got != want {
+			t.Errorf("%s: %d want %d", q, got, want)
+		}
+	}
+}
+
+func fakeAPI(t *testing.T) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sa-token" || r.Method != http.MethodGet {
+			w.WriteHeader(401)
+			return
+		}
+		if r.URL.Path != "/version" && r.URL.Query().Get("limit") != "500" {
+			t.Errorf("unpaged list %s", r.URL)
+		}
+		f := map[string]string{"/api/v1/persistentvolumes": "pvs-1.json", "/api/v1/pods": "pods.json", "/version": ""}[r.URL.Path]
+		if r.URL.Path == "/api/v1/persistentvolumes" && r.URL.Query().Get("continue") == "page2" {
+			f = "pvs-2.json"
+		}
+		if f == "" {
+			w.Write([]byte(`{"gitVersion":"v1.31.6"}`))
+			return
+		}
+		b, _ := os.ReadFile(filepath.Join("testdata", f))
+		w.Write(b)
+	}))
+}
+
+func source(t *testing.T, url string) config.Source {
+	tok := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(tok, []byte("sa-token\n"), 0o600)
+	cfg, err := config.Parse([]byte("sources:\n  - {name: ocp-prod, type: openshift, url: https://api.ocp, password_file: " + tok + "}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := cfg.Sources[0]
+	s.URL = url
+	return s
+}
+
+func TestCycle(t *testing.T) {
+	srv := fakeAPI(t)
+	defer srv.Close()
+	c, _ := New(source(t, srv.URL), nil)
+	dir := t.TempDir()
+	col := NewCollector(c, dir)
+	r, err := col.Cycle(context.Background(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv := r.Inventory
+	if inv == nil || len(inv.PVs) != 5 || inv.Pods != 4 {
+		t.Fatalf("inventory %+v", inv)
+	}
+	by := map[string]PV{}
+	for _, pv := range inv.PVs {
+		by[pv.Name] = pv
+	}
+	if p := by["pvc-pmax-1"]; p.NAA != "naa.60000970000120000001533030303031" || p.Claim != "billing/db-data" || strings.Join(p.Pods, ",") != "billing/db-0" || p.SizeBytes != 100<<30 {
+		t.Errorf("pmax %+v", p)
+	}
+	if p := by["pvc-pflex-1"]; p.PFSystem != "7b2f7c3a3fa1e00f" || p.PFVolume != "4a1b3c2d00000006" || strings.Join(p.Pods, ",") != "web/web-1" {
+		t.Errorf("pflex %+v (finished pods and other namespaces must not count)", p)
+	}
+	if p := by["pvc-pflex-old"]; p.PFSystem != "" || p.PFVolume != "ecdbd5bd0000000a" {
+		t.Errorf("old pflex handle %+v", p)
+	}
+	if p := by["pv-static-fc"]; p.NAA != "naa.60000970000120000001533030303032" {
+		t.Errorf("fc %+v", p)
+	}
+	if p := by["pvc-nfs-1"]; p.NAA != "" || p.PFVolume != "" {
+		t.Errorf("trident %+v", p)
+	}
+	if saved, _ := LoadDir(dir); len(saved) != 1 {
+		t.Error("not saved")
+	}
+	if r.Pull.Calls != 3 {
+		t.Errorf("calls %d, want 3 (two PV pages, one pod page)", r.Pull.Calls)
+	}
+	// Five minutes later: counts only, no API calls.
+	r, err = col.Cycle(context.Background(), time.Now().Add(5*time.Minute))
+	if err != nil || r.Pull.Calls != 0 || len(r.State) == 0 || r.Inventory != nil {
+		t.Errorf("second cycle: calls %d state %d err %v", r.Pull.Calls, len(r.State), err)
+	}
+}
+
+func TestProbe(t *testing.T) {
+	srv := fakeAPI(t)
+	defer srv.Close()
+	c, _ := New(source(t, srv.URL), nil)
+	r := c.Probe(context.Background(), time.Now())
+	if r.Err != "" || r.Version != "v1.31.6" || r.Notes["driver csi-powermax.dellemc.com"] != "1 PVs, 1 resolved to a device" {
+		t.Errorf("%+v", r)
+	}
+}

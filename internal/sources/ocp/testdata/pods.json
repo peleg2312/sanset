@@ -1,0 +1,6 @@
+{"kind": "PodList", "apiVersion": "v1", "metadata": {}, "items": [
+ {"metadata": {"name": "db-0", "namespace": "billing"}, "spec": {"volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": "db-data"}}, {"name": "tmp", "emptyDir": {}}]}, "status": {"phase": "Running"}},
+ {"metadata": {"name": "web-1", "namespace": "web"}, "spec": {"volumes": [{"name": "c", "persistentVolumeClaim": {"claimName": "cache"}}]}, "status": {"phase": "Running"}},
+ {"metadata": {"name": "job-x", "namespace": "web"}, "spec": {"volumes": [{"name": "c", "persistentVolumeClaim": {"claimName": "cache"}}]}, "status": {"phase": "Succeeded"}},
+ {"metadata": {"name": "other", "namespace": "billing"}, "spec": {"volumes": [{"name": "c", "persistentVolumeClaim": {"claimName": "cache"}}]}, "status": {"phase": "Running"}}
+]}

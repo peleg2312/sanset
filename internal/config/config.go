@@ -20,6 +20,7 @@ const (
 	TypeUnisphere = "unisphere"
 	TypeMDS       = "mds"
 	TypePowerFlex = "powerflex"
+	TypeOCP       = "openshift"
 )
 
 // Config is the whole file.
@@ -55,7 +56,7 @@ type Collector struct {
 // Source is one system SANset reads from.
 type Source struct {
 	Name string `yaml:"name"` // unique, used as the "instance" label
-	Type string `yaml:"type"` // aria | unisphere | mds | powerflex
+	Type string `yaml:"type"` // aria | unisphere | mds | powerflex | openshift
 	URL  string `yaml:"url"`  // https://host[:port], no path
 
 	Username     string `yaml:"username"`
@@ -231,6 +232,14 @@ func (c *Config) applyDefaults() {
 			if len(s.MDS.CounterCommands) == 0 {
 				s.MDS.CounterCommands = DefaultMDSCounterCommands
 			}
+		case TypeOCP:
+			// The inventory is hourly; the 5-minute cycle only re-emits counts.
+			if s.Budget.MaxSessions == 0 {
+				s.Budget.MaxSessions = 1
+			}
+			if s.Budget.MaxCallsPerSecond == 0 {
+				s.Budget.MaxCallsPerSecond = 5
+			}
 		case TypePowerFlex:
 			if s.Budget.MaxSessions == 0 {
 				s.Budget.MaxSessions = 1
@@ -266,7 +275,7 @@ func (c *Config) Validate() error {
 		}
 		seen[s.Name] = true
 		switch s.Type {
-		case TypeAria, TypeUnisphere, TypePowerFlex:
+		case TypeAria, TypeUnisphere, TypePowerFlex, TypeOCP:
 		case TypeMDS:
 			for _, c := range s.MDS.CounterCommands {
 				if !SafeShow(c) {
@@ -282,7 +291,7 @@ func (c *Config) Validate() error {
 		if !strings.HasPrefix(s.URL, "https://") {
 			errs = append(errs, fmt.Errorf("%s: url must start with https://", at))
 		}
-		if s.Username == "" {
+		if s.Username == "" && s.Type != TypeOCP { // openshift: the "password" is a service account token
 			errs = append(errs, fmt.Errorf("%s: username is required", at))
 		}
 		if (s.PasswordFile == "") == (s.PasswordEnv == "") {

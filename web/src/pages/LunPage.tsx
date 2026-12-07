@@ -73,6 +73,27 @@ export function LunPage() {
         <div className="ph"><h2 id="h-vms">VMs whose path reaches it</h2><span className="note">{num((d.VMRefs ?? []).length)}</span></div>
         <div className="pb"><Refs kind="vm" refs={d.VMRefs} empty="None." /></div>
       </section>
+      {(d.OpenShift || (d.PVCs ?? []).length > 0) && (
+        <section className="pn" aria-labelledby="h-pvc">
+          <div className="ph"><h2 id="h-pvc">OpenShift volumes</h2><span className="note">{num((d.PVCs ?? []).length)}</span></div>
+          <div className="pb">
+            {(d.PVCs ?? []).length === 0 ? <span className="muted">No OpenShift persistent volume uses it.</span> : (
+              <table>
+                <thead><tr><th scope="col">Cluster / claim</th><th scope="col">Persistent volume</th><th scope="col">Pods</th></tr></thead>
+                <tbody>
+                  {(d.PVCs ?? []).map((p) => (
+                    <tr key={p.Cluster + p.PV}>
+                      <td>{p.Cluster} / {p.Claim || <span className="muted">no claim</span>}</td>
+                      <td><span className="mono">{p.PV}</span> {p.Phase !== "Bound" && <span className="tag warn">{p.Phase}</span>}</td>
+                      <td>{(p.Pods ?? []).length ? (p.Pods ?? []).join(", ") : <span className="muted">no running pod</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </section>
+      )}
       {d.PowerFlex && (
         <section className="pn" aria-labelledby="h-sdc">
           <div className="ph"><h2 id="h-sdc">PowerFlex SDC mappings</h2><span className="note">{num((d.PowerFlex.SDCs ?? []).length)}</span></div>

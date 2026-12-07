@@ -22,6 +22,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/aria"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/sources/ocp"
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 	"github.com/peleg2312/sanset/internal/topology"
@@ -111,6 +112,8 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 			p, perr = mds.New(src, nil)
 		case config.TypePowerFlex:
 			p, perr = powerflex.New(src, nil)
+		case config.TypeOCP:
+			p, perr = ocp.New(src, nil)
 		}
 		if perr != nil {
 			reports = append(reports, &probe.Report{Source: src.Type, Instance: src.Name, Err: perr.Error()})
@@ -154,7 +157,7 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 func runTopology(ctx context.Context, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("topology", flag.ContinueOnError)
 	dir := fs.String("kuparashit", "", "folder with one kuparashit JSON export per vCenter")
-	invDir := fs.String("inventory", "", "optional folder of inventories saved by the collector (mds-*.json, powerflex-*.json)")
+	invDir := fs.String("inventory", "", "optional folder of inventories saved by the collector (mds-*.json, powerflex-*.json, ocp-*.json)")
 	dst := fs.String("out", "topology.db", "output file")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -184,6 +187,9 @@ func runTopology(ctx context.Context, args []string, out io.Writer) error {
 		st.VCenters, st.Hosts, st.HBAs, st.VMs, st.Datastores, st.LUNs, st.HostLUNs, st.Paths)
 	if st.Switches > 0 {
 		fmt.Fprintf(out, "  switches %d, fabric logins %d, zones %d\n", st.Switches, st.Logins, st.Zones)
+	}
+	if st.PVs > 0 {
+		fmt.Fprintf(out, "  OpenShift PVs %d, %d matched to a device\n", st.PVs, st.PVsMatched)
 	}
 	if st.PFVolumes > 0 {
 		fmt.Fprintf(out, "  PowerFlex volumes %d, %d matched to a host device\n", st.PFVolumes, st.PFMatched)

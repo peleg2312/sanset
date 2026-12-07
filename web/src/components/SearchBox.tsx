@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, qs, refLink, type Hit } from "../api";
 
-const kindLabel: Record<string, string> = { vm: "VM", host: "Host", datastore: "Datastore", lun: "LUN", vcenter: "vCenter" };
+const kindLabel: Record<string, string> = { vm: "VM", host: "Host", datastore: "Datastore", lun: "LUN", vcenter: "vCenter", pvc: "OpenShift PVC" };
 
 export function useDebounced<T>(v: T, ms = 150): T {
   const [d, setD] = useState(v);
@@ -92,7 +92,7 @@ export function SearchBox() {
             >
               <span className="tag info">{kindLabel[h.Kind] ?? h.Kind}</span>
               <b className="mono">{h.Name}</b>
-              <span className="muted">{h.Kind === "lun" ? "" : h.Ref.split("/")[0]}</span>
+              <span className="muted">{h.Kind === "lun" || h.Kind === "pvc" ? "" : h.Ref.split("/")[0]}</span>
             </a>
           ))}
           {res.isSuccess && hits.length === 0 && <div className="empty">No matches for “{dq}”.</div>}
