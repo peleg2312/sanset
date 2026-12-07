@@ -200,12 +200,8 @@ func (s *Snapshot) risks(ctx context.Context) ([]Risk, bool, error) {
 	if nSw > 0 {
 		// VMs whose every working lane goes through one fabric.
 		r := Risk{Kind: "single_fabric"}
-		err := s.each(ctx, `WITH f AS (
- SELECT p.vm_id, count(DISTINCT h.fabric) AS fabrics
- FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
- WHERE p.host_sees_lun = 1 GROUP BY p.vm_id)
-SELECT c.name || '/' || v.name FROM f JOIN vms v ON v.id = f.vm_id JOIN vcenters c ON c.id = v.vc_id
-WHERE f.fabrics = 1 ORDER BY v.name`, func(rs *sql.Rows) error {
+		err := s.each(ctx, `SELECT c.name || '/' || v.name FROM vms v JOIN vcenters c ON c.id = v.vc_id
+WHERE v.fabrics = 1 ORDER BY v.name`, func(rs *sql.Rows) error {
 			var ref string
 			if err := rs.Scan(&ref); err != nil {
 				return err

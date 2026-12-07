@@ -41,6 +41,7 @@ func orderBy(sort string, allowed map[string]string, def string) string {
 type VMRow struct {
 	VC, Name, Cluster, Host, Datastore, DatastoreNAA string
 	RDMs, Paths, BlindPaths                          int
+	Fabrics                                          int // fabrics its working lanes use; 0 = not known
 }
 
 // VMFilter narrows the VM list.
@@ -50,7 +51,7 @@ type VMFilter struct {
 	Cluster  string
 	Host     string
 	HasRDM   bool
-	Problems bool // a path whose host does not see the LUN, or no host
+	Problems bool // a path whose host does not see the LUN, no host, or storage on one fabric only
 }
 
 // ListVMs returns one page of VMs and the total that match.
@@ -74,7 +75,7 @@ func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, in
 		where = append(where, "EXISTS (SELECT 1 FROM vm_rdms r WHERE r.vm_id = v.id)")
 	}
 	if f.Problems {
-		where = append(where, "(v.host_id IS NULL OR EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0))")
+		where = append(where, "(v.host_id IS NULL OR v.fabrics = 1 OR EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0))")
 	}
 	from := `FROM vms v JOIN vcenters c ON c.id = v.vc_id LEFT JOIN hosts h ON h.id = v.host_id LEFT JOIN datastores d ON d.id = v.datastore_id`
 	w := ""
@@ -91,7 +92,7 @@ func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, in
 	q := `SELECT c.name, v.name, COALESCE(h.cluster,''), COALESCE(h.name,''), COALESCE(d.name,''), COALESCE(d.naa,''),
   (SELECT count(*) FROM vm_rdms r WHERE r.vm_id = v.id),
   (SELECT count(*) FROM vm_paths p WHERE p.vm_id = v.id),
-  (SELECT count(*) FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0) ` +
+  (SELECT count(*) FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0), COALESCE(v.fabrics, 0) ` +
 		from + w + " ORDER BY " + ob + " LIMIT ? OFFSET ?"
 	rows, err := s.db.QueryContext(ctx, q, append(args, p.Limit, p.Offset)...)
 	if err != nil {
@@ -101,7 +102,7 @@ func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, in
 	var out []VMRow
 	for rows.Next() {
 		var r VMRow
-		if err := rows.Scan(&r.VC, &r.Name, &r.Cluster, &r.Host, &r.Datastore, &r.DatastoreNAA, &r.RDMs, &r.Paths, &r.BlindPaths); err != nil {
+		if err := rows.Scan(&r.VC, &r.Name, &r.Cluster, &r.Host, &r.Datastore, &r.DatastoreNAA, &r.RDMs, &r.Paths, &r.BlindPaths, &r.Fabrics); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, r)

@@ -20,7 +20,8 @@ const vmColumns = [
   vmCol.accessor("Paths", { header: "Paths", meta: { num: true } }),
   vmCol.accessor("BlindPaths", { header: "Status", cell: (c) => c.getValue() > 0
     ? <span className="tag crit">{c.getValue()} path{c.getValue() > 1 ? "s" : ""}: host does not see LUN</span>
-    : c.row.original.Paths === 0 ? <span className="tag warn">no path</span> : <span className="tag ok">ok</span> }),
+    : c.row.original.Paths === 0 ? <span className="tag warn">no path</span>
+    : c.row.original.Fabrics === 1 ? <span className="tag crit">one fabric only</span> : <span className="tag ok">ok</span> }),
 ] as never[];
 
 const hostCol = createColumnHelper<HostRow>();

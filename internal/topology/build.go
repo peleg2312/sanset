@@ -26,7 +26,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -49,6 +49,8 @@ CREATE TABLE vms (
   name TEXT NOT NULL, host_id INTEGER REFERENCES hosts(id), datastore_id INTEGER REFERENCES datastores(id), url TEXT,
   -- copies of the host's and datastore's names, so list pages sort on an index
   cluster TEXT NOT NULL DEFAULT '', host_name TEXT NOT NULL DEFAULT '', ds_name TEXT NOT NULL DEFAULT '',
+  -- fabrics the VM's working lanes go through (from MDS logins); NULL = not known (fewer than 2 fabrics polled)
+  fabrics INTEGER,
   UNIQUE (vc_id, name));
 CREATE INDEX vms_cluster_sort ON vms(cluster, host_name, name);
 CREATE INDEX vms_host_sort ON vms(host_name, name);
@@ -340,6 +342,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	}
 
 	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName)
+	markFabrics(w, in.Fabric)
 	buildUCS(w, &st, in.UCS)
 	pfRows := buildPowerFlex(w, &st, in.PowerFlex, lunID)
 	buildOpenShift(w, &st, in.OpenShift, lunID, pfRows)
@@ -528,6 +531,34 @@ SELECT wwpn, fabric, switch, port FROM (SELECT wwpn, fabric, switch, port, row_n
 				w.issue("hba_not_zoned", h.VC, h.Name, fmt.Sprintf("HBA %s is in no active zone", p))
 			}
 		}
+	}
+}
+
+// markFabrics counts, per VM, the fabrics its working lanes go through, and
+// flags a VM whose storage reaches one fabric only: losing that fabric takes
+// its disks away. Only when both fabrics were polled; otherwise every VM
+// would look single-fabric.
+func markFabrics(w *writer, fabric []*mds.Inventory) {
+	seen := map[string]bool{}
+	for _, inv := range fabric {
+		seen[inv.Fabric] = true
+	}
+	if len(seen) < 2 {
+		return
+	}
+	w.exec(`UPDATE vms SET fabrics = (SELECT count(DISTINCT h.fabric) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
+WHERE p.vm_id = vms.id AND p.host_sees_lun = 1) WHERE EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = vms.id)`)
+	w.exec(`INSERT INTO issues(kind,vc,object,detail)
+SELECT 'single_fabric', c.name, v.name, 'every working path goes through fabric ' ||
+  (SELECT min(h.fabric) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn WHERE p.vm_id = v.id AND p.host_sees_lun = 1) ||
+  ': if that fabric goes down, this VM loses its disks'
+FROM vms v JOIN vcenters c ON c.id = v.vc_id WHERE v.fabrics = 1`)
+	if w.err == nil {
+		var n int
+		if err := w.tx.QueryRowContext(w.ctx, "SELECT count(*) FROM issues WHERE kind = 'single_fabric'").Scan(&n); err != nil {
+			w.err = err
+		}
+		w.issues += n
 	}
 }
 
