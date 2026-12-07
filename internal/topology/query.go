@@ -77,10 +77,10 @@ func vmWhere(f VMFilter) (string, []any) {
 		where, args = append(where, "v.host_name = ?"), append(args, f.Host)
 	}
 	if f.HasRDM {
-		where = append(where, "EXISTS (SELECT 1 FROM vm_rdms r WHERE r.vm_id = v.id)")
+		where = append(where, "v.rdm_count > 0")
 	}
 	if f.Problems {
-		where = append(where, "(v.host_id IS NULL OR v.fabrics = 1 OR EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0))")
+		where = append(where, "v.problem = 1") // no host, one fabric, or a path whose host does not see the LUN
 	}
 	if f.Names != nil {
 		if len(f.Names) == 0 {
@@ -132,11 +132,10 @@ func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, in
 	}
 	ob := orderBy(p.Sort, map[string]string{
 		"name": "v.name", "vc": "c.name, v.name", "cluster": "v.cluster, v.host_name, v.name", "host": "v.host_name, v.name", "datastore": "v.ds_name, v.name",
-		"rdms": "(SELECT count(*) FROM vm_rdms r WHERE r.vm_id = v.id), v.name", "fabrics": "COALESCE(v.fabrics,0), v.name",
+		"rdms": "v.rdm_count, v.name", "fabrics": "COALESCE(v.fabrics,0), v.name",
 	}, "v.name")
 	q := `SELECT c.name, v.name, COALESCE(h.cluster,''), COALESCE(h.name,''), COALESCE(d.name,''), COALESCE(d.naa,''),
-  (SELECT count(*) FROM vm_rdms r WHERE r.vm_id = v.id),
-  (SELECT count(*) FROM vm_paths p WHERE p.vm_id = v.id),
+  v.rdm_count, v.path_count,
   (SELECT count(*) FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0), COALESCE(v.fabrics, 0) ` +
 		from + w + " ORDER BY " + ob + " LIMIT ? OFFSET ?"
 	rows, err := s.db.QueryContext(ctx, q, append(args, p.Limit, p.Offset)...)
@@ -259,10 +258,9 @@ func (s *Snapshot) ListHosts(ctx context.Context, q, vc, cluster string, p Page)
 		return nil, 0, err
 	}
 	ob := orderBy(p.Sort, map[string]string{"name": "h.name", "cluster": "h.cluster, h.name", "vc": "c.name, h.name",
-		"fi": "4, h.name", "hbas": "5, h.name", "luns": "6, h.name", "vms": "7, h.name"}, "h.name")
+		"fi": "4, h.name", "hbas": "5, h.name", "luns": "h.lun_count, h.name", "vms": "7, h.name"}, "h.name")
 	rows, err := s.db.QueryContext(ctx, `SELECT c.name, h.name, COALESCE(h.cluster,''), COALESCE(h.fi,''),
-  (SELECT count(*) FROM hbas b WHERE b.host_id = h.id),
-  (SELECT count(*) FROM host_luns hl WHERE hl.host_id = h.id),
+  (SELECT count(*) FROM hbas b WHERE b.host_id = h.id), h.lun_count,
   (SELECT count(*) FROM vms v WHERE v.host_id = h.id)`+from+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -311,8 +309,7 @@ func (s *Snapshot) Host(ctx context.Context, vc, name string) (*HostDetail, erro
 	d := &HostDetail{}
 	var id int64
 	err := s.db.QueryRowContext(ctx, `SELECT h.id, c.name, h.name, COALESCE(h.cluster,''), COALESCE(h.fi,''), COALESCE(h.url,''),
-  (SELECT count(*) FROM host_luns hl WHERE hl.host_id = h.id),
-  (SELECT count(*) FROM vms v WHERE v.host_id = h.id)
+  h.lun_count, (SELECT count(*) FROM vms v WHERE v.host_id = h.id)
 FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`, vc, name).Scan(
 		&id, &d.VC, &d.Name, &d.Cluster, &d.FI, &d.URL, &d.LUNs, &d.VMs)
 	if err != nil {
@@ -344,7 +341,7 @@ FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`,
 FROM vm_paths WHERE host_id = ?`, id).Scan(&d.UsedLUNs, &d.SeenLUNs); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT v.name, v.ds_name, (SELECT count(*) FROM vm_rdms r WHERE r.vm_id = v.id)
+	rows, err := s.db.QueryContext(ctx, `SELECT v.name, v.ds_name, v.rdm_count
 FROM vms v WHERE v.host_id = ? ORDER BY v.name`, id)
 	if err != nil {
 		return nil, err
@@ -468,13 +465,13 @@ func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow,
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM luns l"+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	ob := orderBy(p.Sort, map[string]string{"naa": "l.naa", "kind": "l.kind, l.naa", "hosts": "l.host_count, l.naa", "vms": "vm_count, l.naa",
+	ob := orderBy(p.Sort, map[string]string{"naa": "l.naa", "kind": "l.kind, l.naa", "hosts": "l.host_count, l.naa", "vms": "l.vm_count, l.naa",
 		"size": "size_b, l.naa", "group": "grp, l.naa"}, "l.naa")
 	if rank != "" && p.Sort == "" {
 		ob = rank + "l.naa"
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT l.naa, l.kind, l.rdm_no_hosts, l.host_count, l.datastore_count, l.rdm_vm_count,
-  (SELECT count(DISTINCT p.vm_id) FROM vm_paths p WHERE p.lun_id = l.id) AS vm_count,
+  l.vm_count,
   COALESCE((SELECT group_concat(name, ', ') FROM (SELECT DISTINCT d.name FROM datastores d WHERE d.naa = l.naa LIMIT 5)),''),
   COALESCE((SELECT max(d.size_bytes) FROM datastores d WHERE d.naa = l.naa),
            (SELECT max(m.size_bytes) FROM pmax_volumes m WHERE m.lun_id = l.id),

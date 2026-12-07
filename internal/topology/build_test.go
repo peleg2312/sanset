@@ -364,3 +364,22 @@ func synthEstate(vcs, hosts, vms, luns int) []*kuparashit.Export {
 	}
 	return out
 }
+
+// The stored counts must match what the list pages used to compute per row.
+func TestStoredCounts(t *testing.T) {
+	s, _ := buildFixture(t)
+	for _, q := range []string{
+		"SELECT count(*) FROM luns l WHERE l.vm_count != (SELECT count(DISTINCT p.vm_id) FROM vm_paths p WHERE p.lun_id = l.id)",
+		"SELECT count(*) FROM vms v WHERE v.rdm_count != (SELECT count(*) FROM vm_rdms r WHERE r.vm_id = v.id)",
+		"SELECT count(*) FROM vms v WHERE v.path_count != (SELECT count(*) FROM vm_paths p WHERE p.vm_id = v.id)",
+		`SELECT count(*) FROM vms v WHERE v.problem != (v.host_id IS NULL OR COALESCE(v.fabrics, 0) = 1
+  OR EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0))`,
+		"SELECT count(*) FROM hosts h WHERE h.lun_count != (SELECT count(*) FROM host_luns hl WHERE hl.host_id = h.id)",
+		"SELECT 1 - (count(*) > 0) FROM luns WHERE vm_count > 0", // the fixture has used LUNs: the check above is not vacuous
+	} {
+		var n int
+		if err := s.db.QueryRow(q).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%d rows, %v: %s", n, err, q)
+		}
+	}
+}
