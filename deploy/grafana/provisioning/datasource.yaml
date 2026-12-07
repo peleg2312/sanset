@@ -12,5 +12,5 @@ datasources:
     url: http://k3s-node-1:30427
     isDefault: false
     jsonData:
-      timeInterval: 1m
+      timeInterval: 5m   # SANset samples every 5 minutes; rates need it (see docs/grafana.md)
       prometheusType: Prometheus

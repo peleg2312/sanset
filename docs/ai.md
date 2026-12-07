@@ -155,18 +155,18 @@ The collector computes, every 6 hours, each object's normal and writes it as
 - `sanset_capacity_used_ratio{...}`
 
 All are re-emitted every 5 minutes, so Grafana alerts never see a gap. Example
-Grafana alert rules:
+Grafana alert rules (the full set is in deploy/grafana, docs/grafana.md; state series carry the 5-minute boundary of their last re-emit, so read them with `last_over_time`):
 
 ```promql
 # a storage group 3x its normal (and over 5 ms) for 15 minutes
 (
   max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m]))
   / on (array, id)
-  max by (array, id) (label_replace(sanset_baseline_write_latency_ms{kind="sg"}, "array", "$1", "system", "(.*)"))
+  max by (array, id) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="sg"}[10m]), "array", "$1", "system", "(.*)"))
 ) > 3
 and on (array, id) max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m])) > 5
 # a pool full within 60 days
-sanset_capacity_days_left < 60
+last_over_time(sanset_capacity_days_left[20m]) < 60
 ```
 
 Until the collector's first baseline run, `/api/insights` computes the medians

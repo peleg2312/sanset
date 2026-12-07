@@ -83,3 +83,16 @@ func TestGapCheckerNewSource(t *testing.T) {
 		t.Fatalf("new source reported gaps: %+v refill=%v", r, called)
 	}
 }
+
+// Nothing stored yet in the settled window (the first minutes of a new
+// install): coverage is reported as 1, not 0, so no gap alert fires.
+func TestGapCheckerNothingYet(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"result": []any{}}})
+	}))
+	defer srv.Close()
+	g := &GapChecker{Q: &VMClient{URL: srv.URL}, Checks: []GapCheck{{Source: "mds", Instance: "mds-a01", Metric: "m"}}}
+	if r := g.Run(context.Background(), time.Now())[0]; r.Latest != 1 || len(r.Gaps) != 0 {
+		t.Fatalf("%+v", r)
+	}
+}

@@ -19,6 +19,9 @@ the pack calls out: it only queries SANset's VictoriaMetrics.
 1. Data source: copy `provisioning/datasource.yaml` to `/etc/grafana/provisioning/datasources/`, set `url`
    to `http://<k3s-node>:30427` (SANset's vmauth), or your own VictoriaMetrics when SANset writes there
    (`victoriametrics.external`, docs/deploy.md). Or add it in the UI: type Prometheus, uid `sanset-vm`.
+   Set its scrape interval (`timeInterval`) to `5m`: SANset writes one sample per 5 minutes, and the
+   counter panels use `$__rate_interval`, which is at least 4 scrape intervals. With the default 15 s or
+   1 m, TxWait, CRC and traffic panels come out empty or broken.
 2. Dashboards: copy `dashboards/*.json` to `/var/lib/grafana/dashboards/sanset/` and
    `provisioning/dashboards.yaml` to `/etc/grafana/provisioning/dashboards/`. Or import each JSON in the UI
    (Dashboards > New > Import) and pick the data source; every dashboard has a "Data source" picker.

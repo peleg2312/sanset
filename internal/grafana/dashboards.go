@@ -278,7 +278,7 @@ func storage() dashboard {
 	l.add(12, 9, ts("Read response time, top 10", "", "ms",
 		q(`topk_max(10, sanset_powermax_storage_group_read_response_time`+a+`)`, "{{array}} {{id}}")))
 	l.add(12, 9, ts("Slower than normal, top 10", "Write response time divided by its 4-week normal (baseline every 6 h). 1 = normal.", "x",
-		q(`topk_max(10, max by (array, id) (sanset_powermax_storage_group_write_response_time`+a+`) / on (array, id) max by (array, id) (label_replace(sanset_baseline_write_latency_ms{kind="sg"}, "array", "$1", "system", "(.*)")))`, "{{array}} {{id}}")))
+		q(`topk_max(10, max by (array, id) (sanset_powermax_storage_group_write_response_time`+a+`) / on (array, id) max by (array, id) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="sg"}[10m]), "array", "$1", "system", "(.*)")))`, "{{array}} {{id}}")))
 	l.add(12, 9, ts("Host I/O limit exceeded", "% of time each storage group was held at its host I/O limit.", "percent",
 		q(`topk_max(10, sanset_powermax_storage_group_host_io_limit_percent_time_exceeded`+a+` > 0)`, "{{array}} {{id}}")))
 	l.add(12, 9, ts("Host IOPS, top 10", "", "iops",
@@ -336,13 +336,13 @@ func fabric() dashboard {
 	var l layout
 	s := sel("fabric", "fabric", "instance", "switch")
 	l.add(6, 4, stat("Ports down that were up today", "", "none",
-		q(`count(max_over_time(sanset_mds_port_up`+s+`[1d]) - sanset_mds_port_up`+s+` > 0) or vector(0)`, ""), steps(1, 1)))
+		q(`count(max_over_time(sanset_mds_port_up`+s+`[1d]) - last_over_time(sanset_mds_port_up`+s+`[10m]) > 0) or vector(0)`, ""), steps(1, 1)))
 	l.add(6, 4, stat("Credit loss, 24 h", "Ports reset after a full second without buffer credits.", "none",
 		q(`sum(increase(sanset_mds_port_credit_loss_total`+s+`[1d])) or vector(0)`, ""), steps(1, 1)))
 	l.add(6, 4, stat("Ports with CRC errors, 24 h", "", "none",
 		q(`count(increase(sanset_mds_port_crc_errors_total`+s+`[1d]) > 0) or vector(0)`, ""), steps(1, 5)))
 	l.add(6, 4, stat("Ports over "+num(t.PortWarn)+"%, now", "", "none",
-		q(`count(sanset_mds_port_utilization_ratio`+s+` * 100 > `+num(t.PortWarn)+`) or vector(0)`, ""), steps(1, 5)))
+		q(`count(last_over_time(sanset_mds_port_utilization_ratio`+s+`[10m]) * 100 > `+num(t.PortWarn)+`) or vector(0)`, ""), steps(1, 5)))
 	l.row("Congestion")
 	l.add(12, 9, withSteps(ts("Port utilization, top 15", "Higher of Rx and Tx, % of line rate.", "percent",
 		q(`topk_max(15, sanset_mds_port_utilization_ratio`+s+` * 100)`, "{{instance}} {{port}}")), t.PortWarn, t.PortBad))
@@ -381,9 +381,9 @@ func fabric() dashboard {
 func capacity() dashboard {
 	var l layout
 	l.add(24, 10, table("Pools by runway", "Days until full at the 90-day growth rate (Capacity page). Pools that are not growing have no runway.", []string{"platform", "array", "pool"},
-		col{Name: "Days left", Expr: `min by (platform, array, pool) (sanset_capacity_days_left)`, Unit: "d", Warn: 90, Bad: 30, Asc: true},
-		col{Name: "Used", Expr: `max by (platform, array, pool) (sanset_capacity_used_ratio)`, Unit: "percentunit", Warn: 0.8, Bad: 0.9},
-		col{Name: "Growth per day", Expr: `max by (platform, array, pool) (sanset_capacity_growth_bytes_per_day)`, Unit: "bytes"},
+		col{Name: "Days left", Expr: `min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[20m]))`, Unit: "d", Warn: 90, Bad: 30, Asc: true},
+		col{Name: "Used", Expr: `max by (platform, array, pool) (last_over_time(sanset_capacity_used_ratio[20m]))`, Unit: "percentunit", Warn: 0.8, Bad: 0.9},
+		col{Name: "Growth per day", Expr: `max by (platform, array, pool) (last_over_time(sanset_capacity_growth_bytes_per_day[20m]))`, Unit: "bytes"},
 	))
 	l.row("Trends")
 	l.add(12, 8, ts("Used, by pool", "", "percentunit",

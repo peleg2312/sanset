@@ -84,7 +84,7 @@ groups:
           description: 'The switch threw frames away because they could not be sent in time: congestion or slow drain (Cisco port-monitor timeout-discards).'
           summary: '{{ $labels.instance }} {{ $labels.port }}: frames dropped after waiting too long'
       - alert: SansetPortWentDown
-        expr: max by (instance, fabric, port) (max_over_time(sanset_mds_port_up[1d]) - sanset_mds_port_up) > 0
+        expr: max by (instance, fabric, port) (max_over_time(sanset_mds_port_up[1d]) - last_over_time(sanset_mds_port_up[10m])) > 0
         for: 10m
         labels:
           severity: warning
@@ -93,7 +93,7 @@ groups:
           description: A link went down. Ports that were never up are left out. Fires for a day after a planned shutdown; silence it in Grafana.
           summary: '{{ $labels.instance }} {{ $labels.port }}: port was up today and is down now'
       - alert: SansetUCSUplinkDown
-        expr: max by (instance, fi) (max_over_time(sanset_ucs_fc_uplinks_up[1d]) - sanset_ucs_fc_uplinks_up) > 0
+        expr: max by (instance, fi) (max_over_time(sanset_ucs_fc_uplinks_up[1d]) - last_over_time(sanset_ucs_fc_uplinks_up[10m])) > 0
         for: 10m
         labels:
           severity: warning
@@ -105,7 +105,7 @@ groups:
     interval: 1m
     rules:
       - alert: SansetStorageGroupSlow
-        expr: ((max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m])) / on (array, id) max by (array, id) (label_replace(sanset_baseline_write_latency_ms{kind="sg"}, "array", "$1", "system", "(.*)"))) and on (array, id) max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m])) > 5) > 2
+        expr: ((max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m])) / on (array, id) max by (array, id) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="sg"}[10m]), "array", "$1", "system", "(.*)"))) and on (array, id) max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m])) > 5) > 2
         for: 15m
         labels:
           severity: warning
@@ -150,7 +150,7 @@ groups:
           description: I/O waits in the director's queue before it is served.
           summary: '{{ $labels.array }} director {{ $labels.id }}: queue over 80% full'
       - alert: SansetPowerFlexVolumeSlow
-        expr: ((max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m])) / on (system, volume) max by (system, volume) (label_replace(sanset_baseline_write_latency_ms{kind="pflex"}, "volume", "$1", "id", "(.*)"))) and on (system, volume) max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m])) > 5) > 2
+        expr: ((max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m])) / on (system, volume) max by (system, volume) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="pflex"}[10m]), "volume", "$1", "id", "(.*)"))) and on (system, volume) max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m])) > 5) > 2
         for: 15m
         labels:
           severity: warning
@@ -159,7 +159,7 @@ groups:
           description: Write latency is over 5 ms and 2x its 4-week normal.
           summary: 'PowerFlex {{ $labels.system }} {{ $labels.volume }}: writes slower than normal'
       - alert: SansetPowerFlexDegraded
-        expr: max by (system, pool) (sanset_powerflex_pool_degraded_bytes) > 0
+        expr: max by (system, pool) (last_over_time(sanset_powerflex_pool_degraded_bytes[10m])) > 0
         for: 10m
         labels:
           severity: critical
@@ -171,7 +171,7 @@ groups:
     interval: 1m
     rules:
       - alert: SansetPoolFullSoon
-        expr: min by (platform, array, pool) (sanset_capacity_days_left) < 30
+        expr: min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[20m])) < 30
         for: 1h
         labels:
           severity: critical
@@ -180,7 +180,7 @@ groups:
           description: At its 90-day growth rate the pool fills in under 30 days.
           summary: '{{ $labels.array }} {{ $labels.pool }}: full within 30 days'
       - alert: SansetPoolFilling
-        expr: min by (platform, array, pool) (sanset_capacity_days_left) < 90
+        expr: min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[20m])) < 90
         for: 1h
         labels:
           severity: warning
@@ -189,7 +189,7 @@ groups:
           description: At its 90-day growth rate the pool fills in under 90 days. Plan reclaim or more capacity (Reclaim page).
           summary: '{{ $labels.array }} {{ $labels.pool }}: full within 90 days'
       - alert: SansetPoolAlmostFull
-        expr: max by (platform, array, pool) (sanset_capacity_used_ratio) * 100 > 90
+        expr: max by (platform, array, pool) (last_over_time(sanset_capacity_used_ratio[20m])) * 100 > 90
         for: 1h
         labels:
           severity: warning

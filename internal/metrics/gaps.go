@@ -101,7 +101,10 @@ func (g *GapChecker) Run(ctx context.Context, now time.Time) []GapResult {
 	start := end.Add(-g.Lookback)
 	var out []GapResult
 	for _, c := range g.Checks {
-		r := GapResult{Source: c.Source, Instance: c.Instance}
+		// Latest starts at 1: with nothing stored yet in the window (a new
+		// install or source) there is nothing missing to report; a source that
+		// stops sending is caught by sanset_source_last_success_timestamp.
+		r := GapResult{Source: c.Source, Instance: c.Instance, Latest: 1}
 		q := fmt.Sprintf(`count(count_over_time(%s{instance=%q}[%ds]))`, c.Metric, c.Instance, int(g.Interval.Seconds()))
 		series, err := g.Q.QueryRange(ctx, q, start, end, g.Interval)
 		if err != nil {

@@ -34,19 +34,19 @@
       },
       "targets": [
         {
-          "expr": "min by (platform, array, pool) (sanset_capacity_days_left)",
+          "expr": "min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[20m]))",
           "refId": "A",
           "instant": true,
           "format": "table"
         },
         {
-          "expr": "max by (platform, array, pool) (sanset_capacity_used_ratio)",
+          "expr": "max by (platform, array, pool) (last_over_time(sanset_capacity_used_ratio[20m]))",
           "refId": "B",
           "instant": true,
           "format": "table"
         },
         {
-          "expr": "max by (platform, array, pool) (sanset_capacity_growth_bytes_per_day)",
+          "expr": "max by (platform, array, pool) (last_over_time(sanset_capacity_growth_bytes_per_day[20m]))",
           "refId": "C",
           "instant": true,
           "format": "table"

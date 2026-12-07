@@ -33,7 +33,7 @@
       },
       "targets": [
         {
-          "expr": "count(max_over_time(sanset_mds_port_up{fabric=~\"$fabric\",instance=~\"$switch\"}[1d]) - sanset_mds_port_up{fabric=~\"$fabric\",instance=~\"$switch\"} > 0) or vector(0)",
+          "expr": "count(max_over_time(sanset_mds_port_up{fabric=~\"$fabric\",instance=~\"$switch\"}[1d]) - last_over_time(sanset_mds_port_up{fabric=~\"$fabric\",instance=~\"$switch\"}[10m]) > 0) or vector(0)",
           "refId": "A"
         }
       ],
@@ -208,7 +208,7 @@
       },
       "targets": [
         {
-          "expr": "count(sanset_mds_port_utilization_ratio{fabric=~\"$fabric\",instance=~\"$switch\"} * 100 > 70) or vector(0)",
+          "expr": "count(last_over_time(sanset_mds_port_utilization_ratio{fabric=~\"$fabric\",instance=~\"$switch\"}[10m]) * 100 > 70) or vector(0)",
           "refId": "A"
         }
       ],
