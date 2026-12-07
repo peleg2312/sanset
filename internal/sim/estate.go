@@ -1,0 +1,312 @@
+// Package sim builds a synthetic estate at the site's full scale and serves it
+// through fake versions of every source API (Aria, Unisphere, MDS NX-API,
+// PowerFlex, UCS Central, OpenShift), so the real collectors, topology build
+// and API can be run end to end without the site. Development only: nothing
+// here is part of the chart or the air-gap bundle.
+package sim
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"sort"
+)
+
+// Scale sets the size of the estate. Full is the site (CLAUDE.md).
+type Scale struct {
+	VCenters, Hosts, VMs     int
+	HostsPerCluster          int
+	DatastoresPerCluster     int
+	RDMVMs                   int // VMs with many RDMs
+	MinRDMs, MaxRDMs         int
+	OrphanLUNs               int // LUNs hosts see that nothing uses
+	Arrays, Unispheres       int
+	Switches                 int // MDS, half per fabric
+	PortsPerSwitch           int
+	UCSDomains               int
+	PowerFlex, PFVolumes     int // systems, volumes per system
+	OCPClusters, PVsPerOCP   int
+	SingleFabricHosts        int // hosts whose fabric-B HBA is not logged in
+	Arias                    int
+	FEPortsPerArray, SRPs    int
+	LatencyHotSGsPerArray    int // storage groups with high latency
+	SlowArrayEveryNthCluster int
+}
+
+// Full is the site's size.
+var Full = Scale{
+	VCenters: 14, Hosts: 2540, VMs: 36180, HostsPerCluster: 16, DatastoresPerCluster: 60,
+	RDMVMs: 1100, MinRDMs: 20, MaxRDMs: 60, OrphanLUNs: 2500,
+	Arrays: 24, Unispheres: 5, Switches: 12, PortsPerSwitch: 528, UCSDomains: 16,
+	PowerFlex: 20, PFVolumes: 300, OCPClusters: 4, PVsPerOCP: 3100,
+	SingleFabricHosts: 6, Arias: 2, FEPortsPerArray: 16, SRPs: 1, LatencyHotSGsPerArray: 12,
+}
+
+// Small is for unit tests.
+var Small = Scale{
+	VCenters: 2, Hosts: 40, VMs: 400, HostsPerCluster: 8, DatastoresPerCluster: 6,
+	RDMVMs: 10, MinRDMs: 20, MaxRDMs: 30, OrphanLUNs: 20,
+	Arrays: 3, Unispheres: 2, Switches: 4, PortsPerSwitch: 48, UCSDomains: 2,
+	PowerFlex: 2, PFVolumes: 10, OCPClusters: 1, PVsPerOCP: 30,
+	SingleFabricHosts: 1, Arias: 1, FEPortsPerArray: 4, SRPs: 1, LatencyHotSGsPerArray: 1,
+}
+
+// Host is one ESXi host.
+type Host struct {
+	VC, Name, Cluster string
+	HBA               [2]string // fabric A, fabric B
+	Array             int
+	LUNs              []string
+	UCSDomain         int
+	Blade             string
+}
+
+// VM is one virtual machine.
+type VM struct {
+	VC, Name, Host, Datastore string
+	RDMs                      []string
+	Array                     int
+}
+
+// Device is one PowerMax device.
+type Device struct {
+	Array     int
+	ID        string
+	NAA       string
+	SizeBytes int64
+	SGs       []string
+}
+
+// Estate is the whole synthetic site.
+type Estate struct {
+	Scale    Scale
+	Hosts    []*Host
+	VMs      []*VM
+	DS       map[string][]dsInfo // vc -> datastores
+	Devices  []*Device           // every PowerMax device
+	ByArray  [][]*Device
+	SGs      []map[string]int // array -> storage group -> device count
+	HotSGs   []map[string]bool
+	ArrayIDs []string
+	FEPorts  [][]string // array -> FA port WWPNs
+}
+
+type dsInfo struct {
+	Name, NAA, Cluster string
+	Size               int64
+}
+
+// naa is a PowerMax device's NAA as ESXi shows it: 60000970, the 12-digit
+// serial, "53", then the 5-character device id in ASCII hex.
+func naa(array, dev int) string {
+	return "naa.60000970" + ArrayID(array) + "53" + hex.EncodeToString([]byte(fmt.Sprintf("%05X", dev)))
+}
+
+// PFSystemID and PFVolumeID are the ids PowerFlex system idx and its volume v report.
+func PFSystemID(idx int) string    { return fmt.Sprintf("7b2f7c3a%08x", idx+1) }
+func PFVolumeID(idx, v int) string { return fmt.Sprintf("4a1b%04x%08x", idx, v+1) }
+
+// pfOnESXi is how many volumes of each PowerFlex system are datastores on ESXi.
+const pfOnESXi = 10
+
+// ArrayID is the 12-digit PowerMax serial of array i.
+func ArrayID(i int) string { return fmt.Sprintf("0001200000%02d", i+1) }
+
+// New generates the estate. The same scale and seed give the same estate.
+func New(s Scale, seed uint64) *Estate {
+	r := rand.New(rand.NewPCG(seed, 7))
+	e := &Estate{Scale: s, DS: map[string][]dsInfo{}}
+	e.ByArray = make([][]*Device, s.Arrays)
+	e.SGs = make([]map[string]int, s.Arrays)
+	e.HotSGs = make([]map[string]bool, s.Arrays)
+	for a := 0; a < s.Arrays; a++ {
+		e.ArrayIDs = append(e.ArrayIDs, ArrayID(a))
+		e.SGs[a], e.HotSGs[a] = map[string]int{}, map[string]bool{}
+		var ports []string
+		for p := 0; p < s.FEPortsPerArray; p++ {
+			ports = append(ports, fmt.Sprintf("50:00:09:73:00:%02x:%02x:00", a, p))
+		}
+		e.FEPorts = append(e.FEPorts, ports)
+	}
+	nextDev := make([]int, s.Arrays)
+	newDev := func(a int, size int64, sgs ...string) *Device {
+		nextDev[a]++
+		d := &Device{Array: a, ID: fmt.Sprintf("%05X", nextDev[a]), NAA: naa(a, nextDev[a]), SizeBytes: size, SGs: sgs}
+		for _, sg := range sgs {
+			e.SGs[a][sg]++
+		}
+		e.Devices = append(e.Devices, d)
+		e.ByArray[a] = append(e.ByArray[a], d)
+		return d
+	}
+
+	// Hosts in clusters; a cluster lives in one vCenter and on one array.
+	clusterLUNs := map[string][]string{}
+	clusterHosts := map[string][]*Host{}
+	var clusters []string
+	for h := 0; h < s.Hosts; h++ {
+		c := h / s.HostsPerCluster
+		vc := fmt.Sprintf("vc%02d", c%s.VCenters+1)
+		cl := fmt.Sprintf("CL-%03d", c+1)
+		host := &Host{VC: vc, Name: fmt.Sprintf("esx%04d.corp.local", h+1), Cluster: cl, Array: c % s.Arrays,
+			HBA:       [2]string{fmt.Sprintf("20:00:00:25:b5:0a:%02x:%02x", h/256, h%256), fmt.Sprintf("20:00:00:25:b5:0b:%02x:%02x", h/256, h%256)},
+			UCSDomain: h * s.UCSDomains / s.Hosts, Blade: fmt.Sprintf("chassis-%d/blade-%d", h%160/8+1, h%8+1)}
+		e.Hosts = append(e.Hosts, host)
+		if _, ok := clusterHosts[cl]; !ok {
+			clusters = append(clusters, cl)
+		}
+		clusterHosts[cl] = append(clusterHosts[cl], host)
+	}
+	// Datastores per cluster.
+	for _, cl := range clusters {
+		hs := clusterHosts[cl]
+		a := hs[0].Array
+		for d := 0; d < s.DatastoresPerCluster; d++ {
+			size := int64(2+r.IntN(15)) << 40
+			dev := newDev(a, size, "SG_"+cl)
+			e.DS[hs[0].VC] = append(e.DS[hs[0].VC], dsInfo{Name: fmt.Sprintf("%s-DS%03d", cl, d+1), NAA: dev.NAA, Cluster: "DSC-" + cl, Size: size})
+			clusterLUNs[cl] = append(clusterLUNs[cl], dev.NAA)
+		}
+	}
+	// Some PowerFlex volumes are datastores too; the SDC shows them as eui.<system><volume>.
+	for p := 0; p < s.PowerFlex && len(clusters) > 0; p++ {
+		cl := clusters[(p*7)%len(clusters)]
+		hs := clusterHosts[cl]
+		for v := 0; v < pfOnESXi && v < s.PFVolumes; v++ {
+			id := "eui." + PFSystemID(p) + PFVolumeID(p, v)
+			e.DS[hs[0].VC] = append(e.DS[hs[0].VC], dsInfo{Name: fmt.Sprintf("%s-PF%02d-%02d", cl, p+1, v+1), NAA: id, Cluster: "DSC-" + cl + "-PF", Size: 100 << 30})
+			clusterLUNs[cl] = append(clusterLUNs[cl], id)
+		}
+	}
+	// A few hot storage groups per array (latency).
+	for a := 0; a < s.Arrays; a++ {
+		sgs := make([]string, 0, len(e.SGs[a]))
+		for sg := range e.SGs[a] {
+			sgs = append(sgs, sg)
+		}
+		sort.Strings(sgs)
+		for i := 0; i < s.LatencyHotSGsPerArray && i < len(sgs); i++ {
+			e.HotSGs[a][sgs[r.IntN(len(sgs))]] = true
+		}
+	}
+	// VMs, round robin over hosts; some carry many RDMs.
+	rdmEvery := max(1, s.VMs/max(1, s.RDMVMs))
+	for v := 0; v < s.VMs; v++ {
+		h := e.Hosts[v%len(e.Hosts)]
+		dss := e.DS[h.VC]
+		var mine []dsInfo
+		for _, d := range dss {
+			if d.Cluster == "DSC-"+h.Cluster {
+				mine = append(mine, d)
+			}
+		}
+		vm := &VM{VC: h.VC, Name: fmt.Sprintf("vm%05d", v+1), Host: h.Name, Datastore: mine[r.IntN(len(mine))].Name, Array: h.Array}
+		if v%rdmEvery == 0 && v/rdmEvery < s.RDMVMs {
+			vm.Name = fmt.Sprintf("db%05d", v+1)
+			n := s.MinRDMs + r.IntN(s.MaxRDMs-s.MinRDMs+1)
+			sg := "SG_" + vm.Name + "_RDM"
+			for i := 0; i < n; i++ {
+				dev := newDev(h.Array, int64(50+r.IntN(950))<<30, sg)
+				vm.RDMs = append(vm.RDMs, dev.NAA)
+				clusterLUNs[h.Cluster] = append(clusterLUNs[h.Cluster], dev.NAA)
+			}
+		}
+		e.VMs = append(e.VMs, vm)
+	}
+	// Orphan LUNs: presented to a cluster, used by nothing.
+	for i := 0; i < s.OrphanLUNs; i++ {
+		cl := clusters[i%len(clusters)]
+		dev := newDev(clusterHosts[cl][0].Array, 100<<30, "SG_"+cl)
+		clusterLUNs[cl] = append(clusterLUNs[cl], dev.NAA)
+	}
+	// Unmapped devices (in no storage group) and devices in a spare group.
+	for a := 0; a < s.Arrays; a++ {
+		for i := 0; i < 40; i++ {
+			newDev(a, 10<<30)
+		}
+	}
+	for _, h := range e.Hosts {
+		h.LUNs = clusterLUNs[h.Cluster]
+	}
+	return e
+}
+
+// WriteExports writes one kuparashit export per vCenter into dir, in the
+// layout the kuparashit server produces.
+func (e *Estate) WriteExports(dir string) error {
+	type host struct {
+		PWWNs   []string `json:"pwwns"`
+		LUNs    []string `json:"luns"`
+		Cluster string   `json:"cluster"`
+		FI      string   `json:"fi"`
+		URL     string   `json:"url"`
+		VC      string   `json:"vc"`
+	}
+	type vm struct {
+		Hostname  string `json:"hostname"`
+		Datastore string `json:"datastore"`
+		NAAs      any    `json:"naas"`
+		URL       string `json:"url"`
+	}
+	type ds struct {
+		NAA     string `json:"naa"`
+		Cluster string `json:"cluster"`
+		Size    int64  `json:"size"`
+		URL     string `json:"url"`
+	}
+	type export struct {
+		VC  string          `json:"vc"`
+		ESX map[string]host `json:"esx"`
+		VMs map[string]vm   `json:"vms"`
+		DS  map[string]ds   `json:"ds"`
+	}
+	out := map[string]*export{}
+	get := func(vc string) *export {
+		if out[vc] == nil {
+			out[vc] = &export{VC: vc, ESX: map[string]host{}, VMs: map[string]vm{}, DS: map[string]ds{}}
+		}
+		return out[vc]
+	}
+	for _, h := range e.Hosts {
+		get(h.VC).ESX[h.Name] = host{PWWNs: []string{h.HBA[0], h.HBA[1]}, LUNs: h.LUNs, Cluster: h.Cluster,
+			FI: fmt.Sprintf("ucs-%02d", h.UCSDomain+1), URL: "https://" + h.VC + "/host/" + h.Name, VC: h.VC}
+	}
+	for vc, dss := range e.DS {
+		for _, d := range dss {
+			get(vc).DS[d.Name] = ds{NAA: d.NAA, Cluster: d.Cluster, Size: d.Size, URL: "https://" + vc + "/ds/" + d.Name}
+		}
+	}
+	for _, v := range e.VMs {
+		var naas any = "not found"
+		if len(v.RDMs) > 0 {
+			naas = v.RDMs
+		}
+		get(v.VC).VMs[v.Name] = vm{Hostname: v.Host, Datastore: v.Datastore, NAAs: naas, URL: "https://" + v.VC + "/vm/" + v.Name}
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	for vc, x := range out {
+		b, err := json.Marshal(x)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, vc+".json"), b, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SizeOf returns a datastore's size (kuparashit "size" field).
+func (e *Estate) SizeOf(vc, ds string) int64 {
+	for _, d := range e.DS[vc] {
+		if d.Name == ds {
+			return d.Size
+		}
+	}
+	return 0
+}

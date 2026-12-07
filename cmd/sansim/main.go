@@ -1,0 +1,121 @@
+// Command sansim serves a synthetic estate at the site's full scale through
+// fake versions of every source API, writes the kuparashit exports, and
+// writes a SANset config that points at the fakes. Development only.
+//
+//	sansim -dir /tmp/sansim [-scale full|small] [-port 19000]
+//	SIM_PW=x sanset collector -config /tmp/sansim/config.yaml
+package main
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"flag"
+	"fmt"
+	"log"
+	"math/big"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/sim"
+)
+
+func main() {
+	dir := flag.String("dir", "/tmp/sansim", "output folder")
+	scale := flag.String("scale", "full", "full or small")
+	port := flag.Int("port", 19000, "first port")
+	vm := flag.String("vm", "http://127.0.0.1:8428", "VictoriaMetrics URL")
+	flag.Parse()
+	s := sim.Full
+	if *scale == "small" {
+		s = sim.Small
+	}
+	t0 := time.Now()
+	e := sim.New(s, 1)
+	must(e.WriteExports(filepath.Join(*dir, "kuparashit")))
+	rdm := 0
+	for _, v := range e.VMs {
+		if len(v.RDMs) > 0 {
+			rdm++
+		}
+	}
+	log.Printf("estate: %d hosts, %d VMs (%d with 20+ RDMs), %d PowerMax devices, built in %v", len(e.Hosts), len(e.VMs), rdm, len(e.Devices), time.Since(t0))
+
+	cert, caPEM := selfSigned()
+	must(os.WriteFile(filepath.Join(*dir, "ca.pem"), caPEM, 0o644))
+	ca := filepath.Join(*dir, "ca.pem")
+	var srcs []string
+	p := *port
+	serve := func(name, typ string, h http.Handler, extra string) {
+		addr := fmt.Sprintf("127.0.0.1:%d", p)
+		p++
+		ln, err := tls.Listen("tcp", addr, &tls.Config{Certificates: []tls.Certificate{cert}})
+		must(err)
+		go http.Serve(ln, h)
+		srcs = append(srcs, fmt.Sprintf("  - {name: %s, type: %s, url: \"https://%s\", username: sim, password_env: SIM_PW, ca_file: %s%s}", name, typ, addr, ca, extra))
+	}
+	for i := 0; i < s.Arias; i++ {
+		serve(fmt.Sprintf("aria-%d", i+1), "aria", e.Aria(i), "")
+	}
+	for i := 0; i < s.Unispheres; i++ {
+		serve(fmt.Sprintf("unisphere-%d", i+1), "unisphere", e.Unisphere(i), "")
+	}
+	for i := 0; i < s.Switches; i++ {
+		name, fab := e.SwitchName(i)
+		serve(name, "mds", e.MDS(i), ", mds: {fabric: "+fab+"}")
+	}
+	serve("ucsc", "ucs", e.UCSCentral(), "")
+	for i := 0; i < s.PowerFlex; i++ {
+		serve(fmt.Sprintf("pflex-%02d", i+1), "powerflex", e.PowerFlex(i), "")
+	}
+	for i := 0; i < s.OCPClusters; i++ {
+		serve(fmt.Sprintf("ocp-%d", i+1), "openshift", e.OpenShift(i), "")
+	}
+	cfg := fmt.Sprintf(`# Written by sansim. Points SANset at the simulated estate.
+api: {listen: "127.0.0.1:18100", collector_url: "http://127.0.0.1:18080", snapshot_dir: %[1]s/api, vmauth_url: "%[2]s"}
+collector:
+  listen: "127.0.0.1:18080"
+  vmagent_url: "%[2]s/api/v1/import/prometheus"
+  vmauth_url: "%[2]s"
+  kuparashit_dir: %[1]s/kuparashit
+  topology_path: %[1]s/topology.db
+  inventory_dir: %[1]s/inventory
+sources:
+%[3]s
+`, *dir, *vm, strings.Join(srcs, "\n"))
+	must(os.WriteFile(filepath.Join(*dir, "config.yaml"), []byte(cfg), 0o644))
+	log.Printf("%d fake sources on ports %d-%d; config %s", len(srcs), *port, p-1, filepath.Join(*dir, "config.yaml"))
+	select {}
+}
+
+func selfSigned() (tls.Certificate, []byte) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	must(err)
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "sansim"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(30 * 24 * time.Hour),
+		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, DNSNames: []string{"localhost"},
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	must(err)
+	kb, err := x509.MarshalECPrivateKey(key)
+	must(err)
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	c, err := tls.X509KeyPair(certPEM, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}))
+	must(err)
+	return c, certPEM
+}
+
+func must(err error) {
+	if err != nil {
+		log.Fatal(err)
+	}
+}

@@ -12,6 +12,7 @@ export const kindTag: Record<string, [string, string]> = {
   rdm: ["RDM", "info"],
   unused: ["Unused", "warn"],
   conflict: ["Datastore and RDM", "crit"],
+  openshift: ["OpenShift only", "info"],
 };
 
 type ArrayGroup = { Array: string; Group: string; Devices: number };
@@ -42,7 +43,7 @@ const columns = [
   col.accessor("Group", { header: "Storage group and size", cell: (c) => <>{c.getValue() || <span className="muted">–</span>}<span className="sub">{c.row.original.SizeBytes ? bytes(c.row.original.SizeBytes) : ""}</span></> }),
 ] as never[];
 
-const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Nothing (orphan)"], ["stale_rdm", "Stale RDM"]];
+const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Nothing (orphan)"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift only"]];
 
 export function LunList() {
   const [sp, setSp] = useSearchParams();

@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -88,6 +90,7 @@ func (s *Snapshots) Follow(ctx context.Context, collectorURL string, interval ti
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{Proxy: nil}}
 	}
+	s.resume()
 	for {
 		if err := s.fetch(ctx, collectorURL, client); err != nil && ctx.Err() == nil {
 			slog.Warn("topology fetch failed", "err", err)
@@ -98,6 +101,34 @@ func (s *Snapshots) Follow(ctx context.Context, collectorURL string, interval ti
 		case <-time.After(interval):
 		}
 	}
+}
+
+// resume serves the newest snapshot a previous run left in Dir until the
+// collector answers, so a restarted API replica has data even while the
+// collector is down, and deletes every other leftover (each is ~100 MB at
+// full scale; they used to pile up on every restart).
+func (s *Snapshots) resume() {
+	files, _ := filepath.Glob(filepath.Join(s.Dir, "topology-*"))
+	sort.Slice(files, func(i, j int) bool { return modTime(files[i]).After(modTime(files[j])) })
+	for _, f := range files {
+		if s.cur.Load() == nil && strings.HasSuffix(f, ".db") {
+			if snap, err := topology.Open(f); err == nil {
+				sum, _ := fileSum(f)
+				s.swap(&current{snap: snap, sha: sum, path: f, at: time.Now()}, true)
+				slog.Info("serving the previous topology snapshot until the collector answers", "file", filepath.Base(f))
+				continue
+			}
+		}
+		os.Remove(f)
+	}
+}
+
+func modTime(path string) time.Time {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}
+	}
+	return fi.ModTime()
 }
 
 func (s *Snapshots) fetch(ctx context.Context, base string, client *http.Client) error {

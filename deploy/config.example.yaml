@@ -25,6 +25,7 @@ collector:
   lease_name: sanset-collector        # Kubernetes Lease; one active collector
   refill_max: 24h                     # how far back a refill reaches after an outage
   reemit: 5m
+  topology_gap: 5m                    # least time between two topology rebuilds (inventories arrive staggered)
 
 sources:
   - name: aria-dc1

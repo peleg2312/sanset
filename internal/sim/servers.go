@@ -1,0 +1,702 @@
+package sim
+
+import (
+	"bytes"
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"hash/fnv"
+	"io"
+	"math"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// Counters count what each fake served, to compare with what SANset stored.
+type Counters struct {
+	Calls, Bytes atomic.Int64
+}
+
+func (c *Counters) wrap(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.Calls.Add(1)
+		cw := &countW{ResponseWriter: w, n: &c.Bytes}
+		h.ServeHTTP(cw, r)
+	})
+}
+
+type countW struct {
+	http.ResponseWriter
+	n *atomic.Int64
+}
+
+func (c *countW) Write(b []byte) (int, error) {
+	c.n.Add(int64(len(b)))
+	return c.ResponseWriter.Write(b)
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+
+// noise is a stable pseudo-random number in [0,1) for a key and time.
+func noise(key string, t int64) float64 {
+	h := fnv.New64a()
+	fmt.Fprintf(h, "%s/%d", key, t)
+	return float64(h.Sum64()%1_000_000) / 1_000_000
+}
+
+const step = 5 * time.Minute
+
+// ---------------------------------------------------------------- Aria
+
+// Aria serves VMs of the vCenters assigned to instance idx.
+func (e *Estate) Aria(idx int) http.Handler {
+	var vms []*VM
+	for _, v := range e.VMs {
+		n, _ := strconv.Atoi(strings.TrimPrefix(v.VC, "vc"))
+		if n%e.Scale.Arias == idx {
+			vms = append(vms, v)
+		}
+	}
+	hot := e.hotVMs()
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /suite-api/api/auth/token/acquire", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"token": "sim-token", "validity": time.Now().Add(6 * time.Hour).UnixMilli()})
+	})
+	mux.HandleFunc("POST /suite-api/api/auth/token/release", func(w http.ResponseWriter, r *http.Request) {})
+	mux.HandleFunc("GET /suite-api/api/resources", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		page, _ := strconv.Atoi(q.Get("page"))
+		size, _ := strconv.Atoi(q.Get("pageSize"))
+		if size <= 0 {
+			size = 1000
+		}
+		var list []any
+		for i := page * size; i < min(len(vms), (page+1)*size); i++ {
+			list = append(list, map[string]any{"identifier": "vm-" + vms[i].VC + "-" + vms[i].Name,
+				"resourceKey": map[string]any{"name": vms[i].Name, "adapterKindKey": "VMWARE", "resourceKindKey": "VirtualMachine"}})
+		}
+		writeJSON(w, map[string]any{"pageInfo": map[string]any{"totalCount": len(vms), "page": page, "pageSize": size}, "resourceList": list})
+	})
+	mux.HandleFunc("POST /suite-api/api/resources/stats/query", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			ResourceID []string `json:"resourceId"`
+			StatKey    []string `json:"statKey"`
+			Begin, End int64
+		}
+		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		// Aria publishes a 5-minute point about a minute after it closes.
+		last := time.Now().Add(-time.Minute).Truncate(step)
+		var values []any
+		for _, id := range q.ResourceID {
+			var stats []any
+			for _, k := range q.StatKey {
+				var ts []int64
+				var data []float64
+				for t := time.UnixMilli(q.Begin).Truncate(step).Add(step); !t.After(time.UnixMilli(q.End)) && !t.After(last); t = t.Add(step) {
+					base := 0.6 + 2*noise(id+k, t.Unix())
+					if hot[id] {
+						base *= 12
+					}
+					if strings.Contains(k, "peak") {
+						base *= 3
+					}
+					ts, data = append(ts, t.UnixMilli()), append(data, math.Round(base*100)/100)
+				}
+				stats = append(stats, map[string]any{"statKey": map[string]string{"key": k}, "timestamps": ts, "data": data})
+			}
+			values = append(values, map[string]any{"resourceId": id, "stat-list": map[string]any{"stat": stats}})
+		}
+		writeJSON(w, map[string]any{"values": values})
+	})
+	return mux
+}
+
+// hotVMs are the VMs whose storage group is hot (latency in every source).
+func (e *Estate) hotVMs() map[string]bool {
+	hotDS := map[string]bool{}
+	for _, h := range e.Hosts {
+		if e.HotSGs[h.Array]["SG_"+h.Cluster] {
+			hotDS[h.Cluster] = true
+		}
+	}
+	out := map[string]bool{}
+	hostCl := map[string]string{}
+	for _, h := range e.Hosts {
+		hostCl[h.Name] = h.Cluster
+	}
+	for _, v := range e.VMs {
+		if hotDS[hostCl[v.Host]] || e.HotSGs[v.Array]["SG_"+v.Name+"_RDM"] {
+			out["vm-"+v.VC+"-"+v.Name] = true
+		}
+	}
+	return out
+}
+
+// ---------------------------------------------------------------- Unisphere
+
+// Unisphere serves the arrays assigned to server idx (array i -> server i % n).
+func (e *Estate) Unisphere(idx int) http.Handler {
+	var arrays []int
+	for a := range e.ArrayIDs {
+		if a%e.Scale.Unispheres == idx {
+			arrays = append(arrays, a)
+		}
+	}
+	byID := map[string]int{}
+	for _, a := range arrays {
+		byID[e.ArrayIDs[a]] = a
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /univmax/restapi/version", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"version": "T10.1.0.468", "api_version": "101", "supported_api_versions": []string{"101", "100"}})
+	})
+	mux.HandleFunc("GET /univmax/restapi/101/sloprovisioning/symmetrix", func(w http.ResponseWriter, r *http.Request) {
+		var ids []string
+		for _, a := range arrays {
+			ids = append(ids, e.ArrayIDs[a])
+		}
+		writeJSON(w, map[string]any{"symmetrixId": ids})
+	})
+	mux.HandleFunc("GET /univmax/restapi/101/sloprovisioning/symmetrix/{id}/srp", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"srpId": []string{"SRP_1"}})
+	})
+	mux.HandleFunc("GET /univmax/restapi/101/sloprovisioning/symmetrix/{id}/srp/{srp}", func(w http.ResponseWriter, r *http.Request) {
+		a, ok := byID[r.PathValue("id")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		var used float64
+		for _, d := range e.ByArray[a] {
+			used += float64(d.SizeBytes)
+		}
+		tb := used / (1 << 40)
+		writeJSON(w, map[string]any{"srpId": "SRP_1", "srp_capacity": map[string]any{"usable_used_tb": tb * 0.45, "usable_total_tb": tb * 0.8, "subscribed_total_tb": tb}})
+	})
+	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/volumes", func(w http.ResponseWriter, r *http.Request) {
+		a, ok := byID[r.PathValue("id")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		sel := r.URL.Query().Get("select")
+		var list []any
+		for _, d := range e.ByArray[a] {
+			if sel == "id" {
+				list = append(list, map[string]any{"id": d.ID})
+				continue
+			}
+			var sgs []any
+			for _, sg := range d.SGs {
+				sgs = append(sgs, map[string]string{"id": sg})
+			}
+			list = append(list, map[string]any{"id": d.ID, "wwn": strings.TrimPrefix(d.NAA, "naa."), "effective_wwn": strings.TrimPrefix(d.NAA, "naa."),
+				"cap_gb": float64(d.SizeBytes) / (1 << 30), "storage_groups": sgs})
+		}
+		writeJSON(w, map[string]any{"count": len(list), "volumes": list})
+	})
+	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/storage-groups", func(w http.ResponseWriter, r *http.Request) {
+		a, ok := byID[r.PathValue("id")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		var list []any
+		for _, sg := range sortedKeys(e.SGs[a]) {
+			list = append(list, map[string]string{"id": sg})
+		}
+		writeJSON(w, list)
+	})
+	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/performance-categories/{cat}", func(w http.ResponseWriter, r *http.Request) {
+		a, ok := byID[r.PathValue("id")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		cat := r.PathValue("cat")
+		var ids []string
+		switch cat {
+		case "StorageGroup":
+			ids = sortedKeys(e.SGs[a])
+		case "FEPort":
+			for p := range e.FEPorts[a] {
+				ids = append(ids, fmt.Sprintf("FA-%dD:%d", p/2+1, p%2+4))
+			}
+		case "FEDirector":
+			for p := 0; p < len(e.FEPorts[a])/2; p++ {
+				ids = append(ids, fmt.Sprintf("FA-%dD", p+1))
+			}
+		case "SRP":
+			ids = []string{"SRP_1"}
+		default:
+			http.Error(w, `{"message":"unknown category"}`, 400)
+			return
+		}
+		hours, only := 0, map[string]bool(nil)
+		for _, f := range strings.Split(r.URL.Query().Get("filter"), ",") {
+			f = strings.TrimSpace(f)
+			if v, ok := strings.CutPrefix(f, "time_range eq "); ok {
+				hours, _ = strconv.Atoi(v)
+			}
+			if v, ok := strings.CutPrefix(f, "id in ("); ok {
+				only = map[string]bool{}
+				for _, id := range strings.Split(strings.TrimSuffix(v, ")"), ";") {
+					only[id] = true
+				}
+			}
+		}
+		// The interval closes every 5 minutes; Unisphere has it about a minute later.
+		last := time.Now().Add(-time.Minute).Truncate(step)
+		n := 1
+		if hours > 0 {
+			n = hours * 12
+		}
+		var inst []any
+		for _, id := range ids {
+			if only != nil && !only[id] {
+				continue
+			}
+			var ms []any
+			for i := n - 1; i >= 0; i-- {
+				t := last.Add(-time.Duration(i) * step)
+				rt := 0.3 + 0.5*noise(id, t.Unix())
+				if e.HotSGs[a][id] {
+					rt *= 15
+				}
+				ms = append(ms, map[string]any{"Timestamp": t.UnixMilli(), "HostIOs": math.Round(5000 * noise(id+"io", t.Unix())),
+					"ResponseTime": rt, "ReadResponseTime": rt * 0.8, "WriteResponseTime": rt * 1.3, "HostMBs": 200 * noise(id+"mb", t.Unix())})
+			}
+			inst = append(inst, map[string]any{"id": id, "metrics": ms})
+		}
+		writeJSON(w, map[string]any{"id": cat, "resource_type": "performance-categories", "system": e.ArrayIDs[a], "metric_instances": inst})
+	})
+	return mux
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	ks := make([]string, 0, len(m))
+	for k := range m {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	return ks
+}
+
+// ---------------------------------------------------------------- MDS
+
+// SwitchName is switch i (fabric A first).
+func (e *Estate) SwitchName(i int) (name, fabric string) {
+	half := e.Scale.Switches / 2
+	if i < half {
+		return fmt.Sprintf("mds-a%02d", i+1), "A"
+	}
+	return fmt.Sprintf("mds-b%02d", i-half+1), "B"
+}
+
+type swPort struct {
+	name, wwpn string
+	up         bool
+}
+
+func portName(i int) string { return fmt.Sprintf("fc%d/%d", i/48+1, i%48+1) }
+
+// switchPorts lays out host HBAs from the front and array ports from the back.
+func (e *Estate) switchPorts(i int) []swPort {
+	half := e.Scale.Switches / 2
+	f, k := i/half, i%half
+	ports := make([]swPort, e.Scale.PortsPerSwitch)
+	for p := range ports {
+		ports[p] = swPort{name: portName(p)}
+	}
+	n := 0
+	for h, host := range e.Hosts {
+		if h%half != k {
+			continue
+		}
+		up := !(f == 1 && h < e.Scale.SingleFabricHosts)
+		if n < len(ports) {
+			ports[n] = swPort{name: portName(n), wwpn: host.HBA[f], up: up}
+		}
+		n++
+	}
+	back := len(ports) - 1
+	for a := range e.ArrayIDs {
+		if a%half != k {
+			continue
+		}
+		for p, w := range e.FEPorts[a] {
+			if p%2 == f && back >= n {
+				ports[back] = swPort{name: portName(back), wwpn: w, up: true}
+				back--
+			}
+		}
+	}
+	return ports
+}
+
+// MDS serves switch i through NX-API: JSON up to 1 MB, XML above, at most 10
+// commands per call, and an nxapi_auth session cookie.
+func (e *Estate) MDS(i int) http.Handler {
+	name, fabric := e.SwitchName(i)
+	vsan := 10
+	if fabric == "B" {
+		vsan = 20
+	}
+	ports := e.switchPorts(i)
+	zoneset := e.zoneset(fabric, vsan)
+	var cookies sync.Map
+	var counter atomic.Int64
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c, err := r.Cookie("nxapi_auth"); err == nil {
+			if _, ok := cookies.Load(c.Value); !ok {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+		} else if _, _, ok := r.BasicAuth(); !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		} else {
+			v := fmt.Sprintf("%s-%d", name, counter.Add(1))
+			cookies.Store(v, true)
+			http.SetCookie(w, &http.Cookie{Name: "nxapi_auth", Value: v})
+		}
+		var req struct {
+			API struct {
+				Type, Input string
+			} `json:"ins_api"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.API.Type != "cli_show" {
+			http.Error(w, "bad request", 400)
+			return
+		}
+		cmds := strings.Split(req.API.Input, " ;")
+		if len(cmds) > 10 {
+			http.Error(w, "Request too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		now := time.Now().Unix()
+		var outs []any
+		for _, cmd := range cmds {
+			var body any
+			switch strings.TrimSpace(cmd) {
+			case "show version":
+				body = map[string]any{"nxos_ver_str": "9.4(1)", "chassis_id": "MDS 9706"}
+			case "show interface":
+				var rows []any
+				for _, p := range ports {
+					st := "down"
+					if p.up {
+						st = "up"
+					}
+					c := float64(now) * (1 + 10*noise(name+p.name, 0))
+					row := map[string]any{"interface": p.name, "state": st, "port_vsan": vsan, "admin_mode": "auto", "oper_mode": "F",
+						"oper_speed": "32 Gbps", "port_wwn": fmt.Sprintf("20:%02x:00:3a:9c:%02x:00:01", (i*600+len(rows))%256, i),
+						"rx_rate_bytes_ps": int64(2e8 * noise(p.name, now/300)), "tx_rate_bytes_ps": int64(2e8 * noise(p.name+"t", now/300)),
+						"rx_frames": int64(c), "tx_frames": int64(c * 0.9), "rx_bytes": int64(c * 2048), "tx_bytes": int64(c * 1900),
+						"rx_invalid_crc": int64(c / 1e7), "rx_error_frames": 0, "tx_error_frames": 0, "rx_discard_frames": 0, "tx_discard_frames": 0,
+						"description": "", "hw_addr": "", "port_mode": "F", "trunk_mode": "off", "fcot_type": "short wave laser", "beacon": "off"}
+					rows = append(rows, row)
+				}
+				body = map[string]any{"TABLE_interface": map[string]any{"ROW_interface": rows}}
+			case "show interface counters detailed":
+				var rows []any
+				for _, p := range ports {
+					rows = append(rows, map[string]any{"interface": p.name, "TABLE_total": map[string]any{"ROW_total": map[string]any{
+						"tx_wait_cnt": int64(float64(now) * noise(name+p.name, 1)), "tx_credit_loss": 0, "rx_credit_loss": 0, "timeout_discards": 0,
+						"tx_wait_last_1s_percent": 0, "rx_bb_credit": 32, "tx_bb_credit": 32}}})
+				}
+				body = map[string]any{"TABLE_interface": map[string]any{"ROW_interface": rows}}
+			case "show flogi database":
+				var rows []any
+				for n, p := range ports {
+					if p.wwpn != "" && p.up {
+						rows = append(rows, map[string]any{"interface": p.name, "vsan": vsan, "fcid": fmt.Sprintf("0x%02x%04x", i+1, n),
+							"port_name": p.wwpn, "node_name": strings.Replace(p.wwpn, "20:00", "20:01", 1)})
+					}
+				}
+				body = map[string]any{"TABLE_flogi_entry": map[string]any{"ROW_flogi_entry": rows}}
+			case "show zoneset active":
+				body = zoneset
+			default:
+				outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
+				continue
+			}
+			outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": body})
+		}
+		var out any = outs
+		if len(outs) == 1 {
+			out = outs[0]
+		}
+		resp := map[string]any{"ins_api": map[string]any{"type": "cli_show", "version": "1.0", "sid": "eoc", "outputs": map[string]any{"output": out}}}
+		b, _ := json.Marshal(resp)
+		if len(b) > 1<<20 { // NX-API: above 1 MB the answer is XML
+			w.Header().Set("Content-Type", "text/xml")
+			var buf bytes.Buffer
+			buf.WriteString(`<?xml version="1.0"?>`)
+			writeXML(&buf, "ins_api", resp["ins_api"])
+			w.Write(buf.Bytes())
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(b)
+	})
+}
+
+func (e *Estate) zoneset(fabric string, vsan int) any {
+	f := 0
+	if fabric == "B" {
+		f = 1
+	}
+	var zones []any
+	for _, h := range e.Hosts {
+		var fa []string
+		for p, w := range e.FEPorts[h.Array] {
+			if p%2 == f {
+				fa = append(fa, w)
+			}
+		}
+		t := fnvIdx(h.Name, len(fa)-1)
+		members := []any{map[string]any{"type": "pwwn", "wwn": h.HBA[f]},
+			map[string]any{"type": "pwwn", "wwn": fa[t], "dev_alias": fmt.Sprintf("pmax%02d_fa%d", h.Array+1, t)},
+			map[string]any{"type": "pwwn", "wwn": fa[t+1], "dev_alias": fmt.Sprintf("pmax%02d_fa%d", h.Array+1, t+1)}}
+		zones = append(zones, map[string]any{"zone_name": fmt.Sprintf("z_%s_hba%d", strings.SplitN(h.Name, ".", 2)[0], f), "zone_vsan_id": vsan,
+			"TABLE_zone_member": map[string]any{"ROW_zone_member": members}})
+	}
+	return map[string]any{"TABLE_zoneset": map[string]any{"ROW_zoneset": map[string]any{"zoneset_name": "ZS_FAB_" + fabric, "zoneset_vsan_id": vsan,
+		"TABLE_zone": map[string]any{"ROW_zone": zones}}}}
+}
+
+func fnvIdx(s string, n int) int {
+	if n <= 0 {
+		return 0
+	}
+	h := fnv.New32a()
+	io.WriteString(h, s)
+	return int(h.Sum32() % uint32(n))
+}
+
+// writeXML renders the JSON tree as NX-OS XML: arrays become repeated elements.
+func writeXML(b *bytes.Buffer, name string, v any) {
+	switch t := v.(type) {
+	case []any:
+		for _, x := range t {
+			writeXML(b, name, x)
+		}
+		return
+	case map[string]any:
+		b.WriteString("<" + name + ">")
+		for _, k := range sortedKeys(t) {
+			writeXML(b, k, t[k])
+		}
+		b.WriteString("</" + name + ">")
+		return
+	}
+	b.WriteString("<" + name + ">")
+	xml.EscapeText(b, []byte(fmt.Sprint(v)))
+	b.WriteString("</" + name + ">")
+}
+
+// ---------------------------------------------------------------- UCS Central
+
+// UCSCentral serves every UCS domain through the Central XML API.
+func (e *Estate) UCSCentral() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/xmlIM/central-mgr" {
+			http.NotFound(w, r)
+			return
+		}
+		var req struct {
+			XMLName xml.Name
+			ClassID string `xml:"classId,attr"`
+		}
+		if err := xml.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		switch req.XMLName.Local {
+		case "aaaLogin":
+			fmt.Fprint(w, `<aaaLogin response="yes" outCookie="sim-cookie" outVersion="2.0(1q)"/>`)
+		case "aaaLogout":
+			fmt.Fprint(w, `<aaaLogout response="yes" outStatus="success"/>`)
+		case "configResolveClass":
+			var b bytes.Buffer
+			b.WriteString(`<configResolveClass response="yes" classId="` + req.ClassID + `"><outConfigs>`)
+			switch req.ClassID {
+			case "computeSystem":
+				for d := 0; d < e.Scale.UCSDomains; d++ {
+					fmt.Fprintf(&b, `<computeSystem dn="compute/sys-%d" id="%d" name="ucs-%02d" address="10.1.%d.10"/>`, 1001+d, 1001+d, d+1, d)
+				}
+			case "adaptorHostFcIf":
+				for _, h := range e.Hosts {
+					short := strings.SplitN(h.Name, ".", 2)[0]
+					for f, side := range []string{"A", "B"} {
+						fmt.Fprintf(&b, `<adaptorHostFcIf dn="compute/sys-%d/%s/adaptor-1/host-fc-%d" id="%d" name="" wwn="%s" switchId="%s" vnicDn="org-root/org-ESX/ls-%s/fc-fc%d" operState="operable"/>`,
+							1001+h.UCSDomain, h.Blade, f+1, f+1, strings.ToUpper(h.HBA[f]), side, short, f)
+					}
+				}
+			case "fcPIo":
+				for d := 0; d < e.Scale.UCSDomains; d++ {
+					for _, side := range []string{"A", "B"} {
+						for p := 1; p <= 4; p++ {
+							fmt.Fprintf(&b, `<fcPIo dn="compute/sys-%d/switch-%s/slot-1/switch-fc/port-%d" portId="%d" slotId="1" switchId="%s" operState="up" wwn="20:%02x:00:de:fb:%02x:00:%02x"/>`,
+								1001+d, side, p, p, side, p, d, map[string]int{"A": 1, "B": 2}[side])
+						}
+					}
+				}
+			}
+			b.WriteString(`</outConfigs></configResolveClass>`)
+			w.Write(b.Bytes())
+		default:
+			fmt.Fprintf(w, `<%s response="yes" errorCode="552" errorDescr="not allowed"/>`, req.XMLName.Local)
+		}
+	})
+}
+
+// ---------------------------------------------------------------- PowerFlex
+
+// PowerFlex serves system idx through the 4.x gateway API.
+func (e *Estate) PowerFlex(idx int) http.Handler {
+	sysID := PFSystemID(idx)
+	pool := fmt.Sprintf("a1b2c3d4%08x", idx+1)
+	type vol struct{ id, name string }
+	var vols []vol
+	for v := 0; v < e.Scale.PFVolumes; v++ {
+		vols = append(vols, vol{PFVolumeID(idx, v), fmt.Sprintf("pf%02d-vol%04d", idx+1, v+1)})
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /rest/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{"access_token": "sim-token"})
+	})
+	mux.HandleFunc("GET /api/types/System/instances", func(w http.ResponseWriter, r *http.Request) {
+		v := "DellEMC PowerFlex Version: R4_6.0.0"
+		if idx%3 == 0 {
+			v = "DellEMC PowerFlex Version: R3_6.700.0"
+		}
+		writeJSON(w, []any{map[string]any{"id": sysID, "name": fmt.Sprintf("pflex-%02d", idx+1), "systemVersionName": v}})
+	})
+	mux.HandleFunc("GET /api/types/StoragePool/instances", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, []any{map[string]any{"id": pool, "name": "SP-SSD-1", "protectionDomainId": "pd01"}})
+	})
+	mux.HandleFunc("GET /api/types/Volume/instances", func(w http.ResponseWriter, r *http.Request) {
+		var list []any
+		for n, v := range vols {
+			var maps []any
+			if n%10 != 0 { // every tenth volume is mapped to nothing
+				maps = []any{map[string]any{"sdcId": fmt.Sprintf("sdc%04x%08x", idx, n%40), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, n%40+1)}}
+			}
+			list = append(list, map[string]any{"id": v.id, "name": v.name, "sizeInKb": 104857600, "storagePoolId": pool, "volumeType": "ThinProvisioned", "mappedSdcInfo": maps})
+		}
+		writeJSON(w, list)
+	})
+	mux.HandleFunc("GET /api/types/Sdc/instances", func(w http.ResponseWriter, r *http.Request) {
+		var list []any
+		for s := 0; s < 40; s++ {
+			list = append(list, map[string]any{"id": fmt.Sprintf("sdc%04x%08x", idx, s), "name": fmt.Sprintf("lnx%02d%02d", idx, s), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, s+1), "osType": "Linux", "mdmConnectionState": "Connected"})
+		}
+		writeJSON(w, list)
+	})
+	mux.HandleFunc("POST /api/instances/querySelectedStatistics", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			SelectedStatisticsList []struct {
+				Type       string   `json:"type"`
+				IDs        []string `json:"ids"`
+				Properties []string `json:"properties"`
+			} `json:"selectedStatisticsList"`
+		}
+		json.NewDecoder(r.Body).Decode(&q)
+		now := time.Now().Unix()
+		out := map[string]map[string]map[string]any{}
+		for _, s := range q.SelectedStatisticsList {
+			out[s.Type] = map[string]map[string]any{}
+			for _, id := range s.IDs {
+				props := map[string]any{}
+				for _, p := range s.Properties {
+					if strings.Contains(p, "Kb") && !strings.Contains(p, "Bwc") {
+						props[p] = 1 << 33
+						continue
+					}
+					n := int64(1000 + 4000*noise(id+p, now/60))
+					props[p] = map[string]any{"numOccured": n, "numSeconds": 5, "totalWeightInKb": n * int64(8+400*noise(id, 0))}
+				}
+				out[s.Type][id] = props
+			}
+		}
+		writeJSON(w, out)
+	})
+	return mux
+}
+
+// ---------------------------------------------------------------- OpenShift
+
+// OpenShift serves cluster idx: PVs on PowerMax and PowerFlex, and pods.
+func (e *Estate) OpenShift(idx int) http.Handler {
+	type pv struct{ name, handle, driver, ns, claim, phase string }
+	var pvs []pv
+	for p := 0; p < e.Scale.PVsPerOCP; p++ {
+		a := (idx*7 + p) % len(e.ArrayIDs)
+		devs := e.ByArray[a]
+		d := devs[(p*31+idx)%len(devs)]
+		x := pv{name: fmt.Sprintf("pvc-%d-%05d", idx, p), ns: fmt.Sprintf("ns%03d", p%300), claim: fmt.Sprintf("data-%05d", p), phase: "Bound",
+			driver: "csi-powermax.dellemc.com", handle: fmt.Sprintf("csi-ocp%d-pmax-%08x-%s-%s", idx, p, e.ArrayIDs[a], d.ID)}
+		if p%4 == 0 {
+			x.driver, x.handle = "csi-vxflexos.dellemc.com", fmt.Sprintf("7b2f7c3a%08x-4a1b%04x%08x", p%e.Scale.PowerFlex+1, p%e.Scale.PowerFlex, p%e.Scale.PFVolumes+1)
+		}
+		if p%50 == 0 {
+			x.phase = "Released"
+		}
+		pvs = append(pvs, x)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{"gitVersion": "v1.29.8+f10c92d"})
+	})
+	page := func(r *http.Request, n int) (from, to int, next string) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit <= 0 {
+			limit = n
+		}
+		from, _ = strconv.Atoi(r.URL.Query().Get("continue"))
+		to = min(n, from+limit)
+		if to < n {
+			next = strconv.Itoa(to)
+		}
+		return
+	}
+	mux.HandleFunc("GET /api/v1/persistentvolumes", func(w http.ResponseWriter, r *http.Request) {
+		from, to, next := page(r, len(pvs))
+		var items []any
+		for _, p := range pvs[from:to] {
+			items = append(items, map[string]any{"metadata": map[string]any{"name": p.name},
+				"spec": map[string]any{"capacity": map[string]any{"storage": "100Gi"}, "storageClassName": "sc-" + p.driver[:9],
+					"claimRef": map[string]any{"namespace": p.ns, "name": p.claim}, "csi": map[string]any{"driver": p.driver, "volumeHandle": p.handle}},
+				"status": map[string]any{"phase": p.phase}})
+		}
+		writeJSON(w, map[string]any{"kind": "PersistentVolumeList", "metadata": map[string]any{"continue": next}, "items": items})
+	})
+	mux.HandleFunc("GET /api/v1/pods", func(w http.ResponseWriter, r *http.Request) {
+		from, to, next := page(r, len(pvs))
+		var items []any
+		for _, p := range pvs[from:to] {
+			if p.phase != "Bound" {
+				continue
+			}
+			items = append(items, map[string]any{"metadata": map[string]any{"name": p.claim + "-pod", "namespace": p.ns},
+				"spec":   map[string]any{"volumes": []any{map[string]any{"name": "d", "persistentVolumeClaim": map[string]any{"claimName": p.claim}}}},
+				"status": map[string]any{"phase": "Running"}})
+		}
+		writeJSON(w, map[string]any{"kind": "PodList", "metadata": map[string]any{"continue": next}, "items": items})
+	})
+	return mux
+}

@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -172,8 +173,12 @@ type podItem struct {
 // PageSize is the list chunk (the API server's limit/continue paging).
 const PageSize = 500
 
+// list reads every page, then hands the items to each. A continue token
+// expires after about five minutes (etcd compaction) and the API server
+// answers 410 Gone; the list then starts over once, as client-go does.
 func list[T any](ctx context.Context, c *Client, path string, each func(T)) error {
-	cont := ""
+	var items []T
+	cont, restarted := "", false
 	for {
 		q := url.Values{"limit": {strconv.Itoa(PageSize)}}
 		if cont != "" {
@@ -184,16 +189,23 @@ func list[T any](ctx context.Context, c *Client, path string, each func(T)) erro
 			Items    []T      `json:"items"`
 		}
 		if err := c.http.GetJSON(ctx, path+"?"+q.Encode(), &page); err != nil {
+			var se *httpx.StatusError
+			if cont != "" && !restarted && errors.As(err, &se) && se.Code == http.StatusGone {
+				items, cont, restarted = nil, "", true
+				continue
+			}
 			return err
 		}
-		for _, it := range page.Items {
-			each(it)
-		}
+		items = append(items, page.Items...)
 		if page.Metadata.Continue == "" {
-			return nil
+			break
 		}
 		cont = page.Metadata.Continue
 	}
+	for _, it := range items {
+		each(it)
+	}
+	return nil
 }
 
 // ReadInventory lists PVs and pods (paged) and links pods to their PVs.

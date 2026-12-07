@@ -109,6 +109,7 @@ CREATE TABLE pmax_volumes (
   id INTEGER PRIMARY KEY, source TEXT NOT NULL, array TEXT NOT NULL, dev_id TEXT NOT NULL, name TEXT,
   naa TEXT, size_bytes INTEGER, lun_id INTEGER, UNIQUE (array, dev_id));
 CREATE INDEX pmax_volumes_lun ON pmax_volumes(lun_id);
+CREATE INDEX pmax_volumes_naa ON pmax_volumes(naa);
 CREATE TABLE pmax_vol_sgs (volume INTEGER NOT NULL, sg TEXT NOT NULL, PRIMARY KEY (volume, sg)) WITHOUT ROWID;
 CREATE INDEX pmax_vol_sgs_sg ON pmax_vol_sgs(sg, volume);
 -- OpenShift persistent volumes, linked to the LUN (or PowerFlex volume) behind them.
@@ -360,6 +361,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName)
 	markFabrics(w, in.Fabric)
 	buildUCS(w, &st, in.UCS)
+	addOpenShiftDevices(w, &st, in.OpenShift, lunID)
 	buildPowerMax(w, &st, in.PowerMax, lunID)
 	pfRows := buildPowerFlex(w, &st, in.PowerFlex, lunID)
 	buildOpenShift(w, &st, in.OpenShift, lunID, pfRows)
@@ -576,6 +578,39 @@ FROM vms v JOIN vcenters c ON c.id = v.vc_id WHERE v.fabrics = 1`)
 			w.err = err
 		}
 		w.issues += n
+	}
+}
+
+// KindOpenShift marks a device that only OpenShift uses: ESXi hosts do not
+// see it, so kuparashit does not list it.
+const KindOpenShift = "openshift"
+
+// addOpenShiftDevices adds a LUN row for each device an OpenShift PV sits on
+// (PowerMax CSI or static FC) that no ESXi host reports, so the PV links to
+// its array, device and storage groups and the device page opens. The full
+// simulation had 9,300 PowerMax PVs and none linked before this.
+func addOpenShiftDevices(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[string]int64) {
+	var naas []string
+	seen := map[string]bool{}
+	for _, inv := range clusters {
+		for _, pv := range inv.PVs {
+			if pv.NAA == "" || seen[pv.NAA] {
+				continue
+			}
+			seen[pv.NAA] = true
+			if _, ok := lunID[pv.NAA]; !ok {
+				naas = append(naas, pv.NAA)
+			}
+		}
+	}
+	sort.Strings(naas)
+	next := int64(len(lunID))
+	for _, naa := range naas {
+		next++
+		lunID[naa] = next
+		w.exec("INSERT INTO luns(id,naa,kind,rdm_no_hosts,host_count,datastore_count,rdm_vm_count) VALUES(?,?,?,0,0,0,0)", next, naa, KindOpenShift)
+		w.search("lun", naa, naa, KindOpenShift)
+		st.LUNs++
 	}
 }
 

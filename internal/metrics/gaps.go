@@ -126,6 +126,12 @@ func (g *GapChecker) Run(ctx context.Context, now time.Time) []GapResult {
 				ends = append(ends, t.Unix())
 			}
 			sort.Slice(ends, func(i, j int) bool { return ends[i] < ends[j] })
+			// Buckets before the first stored sample are before SANset polled
+			// this instance (a new install or a newly added source), not gaps:
+			// counting them would alert for a day and refill a whole day at once.
+			for len(ends) > 0 && got[ends[0]] == 0 {
+				ends = ends[1:]
+			}
 			for _, t := range ends {
 				cov := got[t] / float64(r.Expected)
 				if cov < g.MinCoverage {

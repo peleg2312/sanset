@@ -20,6 +20,17 @@ sources publish late.
 | MDS | `sanset_mds_port_rx_bytes_total` | report only: counters are cumulative, the next delta covers it |
 | PowerFlex | `sanset_powerflex_volume_read_iops` | report only: the gateway keeps no history |
 
+Buckets before the first stored sample of an instance are not gaps: they are
+from before SANset polled it (new install, new source). Counting them made a new
+install report a day of gaps and refill a whole day at once.
+
+An Aria refill is pulled in 30-minute steps, one per cycle
+(`aria.Collector.RefillStep`): a whole day for 18k VMs in one cycle is ~40M
+samples and ran the collector out of memory (11 GB) in the full-scale
+simulation. In steps a day is caught up in about four hours, peaking near
+350 MB per Aria. Unisphere cannot step (its `time_range` always ends now); a
+24-hour refill of one Unisphere server peaked at about 200 MB.
+
 Each gap bucket is handed to a refill **once**. A bucket that stays short
 afterwards is beyond the source's history; it keeps showing in the metrics but
 does not trigger another refill, so a permanent hole cannot cause a refill

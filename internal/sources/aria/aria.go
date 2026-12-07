@@ -156,18 +156,23 @@ type statsQuery struct {
 	Metrics            bool     `json:"metrics"`
 }
 
+type statList struct {
+	Stat []struct {
+		Timestamps []int64 `json:"timestamps"`
+		StatKey    struct {
+			Key string `json:"key"`
+		} `json:"statKey"`
+		Data []float64 `json:"data"`
+	} `json:"stat"`
+}
+
+// statsResponse: real answers carry "stat-list"; the published schema names
+// the same object "stats", so both are read.
 type statsResponse struct {
 	Values []struct {
-		ResourceID string `json:"resourceId"`
-		StatList   struct {
-			Stat []struct {
-				Timestamps []int64 `json:"timestamps"`
-				StatKey    struct {
-					Key string `json:"key"`
-				} `json:"statKey"`
-				Data []float64 `json:"data"`
-			} `json:"stat"`
-		} `json:"stat-list"`
+		ResourceID string   `json:"resourceId"`
+		StatList   statList `json:"stat-list"`
+		Stats      statList `json:"stats"`
 	} `json:"values"`
 }
 
@@ -192,7 +197,7 @@ func flatten(resp statsResponse) ([]Sample, map[string]bool, error) {
 	seen := make(map[string]bool, len(resp.Values))
 	for _, v := range resp.Values {
 		seen[v.ResourceID] = true
-		for _, s := range v.StatList.Stat {
+		for _, s := range append(v.StatList.Stat, v.Stats.Stat...) {
 			if len(s.Timestamps) != len(s.Data) {
 				return nil, nil, fmt.Errorf("resource %s key %s: %d timestamps but %d values",
 					v.ResourceID, s.StatKey.Key, len(s.Timestamps), len(s.Data))

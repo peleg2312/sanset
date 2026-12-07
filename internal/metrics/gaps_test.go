@@ -58,3 +58,28 @@ func TestGapChecker(t *testing.T) {
 		t.Errorf("query %s", gotQuery)
 	}
 }
+
+// A source polled for only the last 15 minutes has no gaps before that: the
+// hours before it were added are not refilled or alerted on.
+func TestGapCheckerNewSource(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 3, 0, 0, time.UTC)
+	first := now.Truncate(5 * time.Minute).Add(-15 * time.Minute)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start, _ := strconv.ParseInt(r.URL.Query().Get("start"), 10, 64)
+		end, _ := strconv.ParseInt(r.URL.Query().Get("end"), 10, 64)
+		var vals [][2]any
+		for ts := start; ts <= end; ts += 300 {
+			if ts >= first.Unix() {
+				vals = append(vals, [2]any{float64(ts), "100"})
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"result": []any{map[string]any{"metric": map[string]string{}, "values": vals}}}})
+	}))
+	defer srv.Close()
+	called := false
+	g := &GapChecker{Q: &VMClient{URL: srv.URL}, Checks: []GapCheck{{Source: "aria", Instance: "a", Metric: "m", Refill: func(time.Time) { called = true }}}}
+	r := g.Run(context.Background(), now)[0]
+	if len(r.Gaps) != 0 || called || r.Latest != 1 {
+		t.Fatalf("new source reported gaps: %+v refill=%v", r, called)
+	}
+}

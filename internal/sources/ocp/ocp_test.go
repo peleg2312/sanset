@@ -2,6 +2,7 @@ package ocp
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -118,4 +119,42 @@ func TestProbe(t *testing.T) {
 	if r.Err != "" || r.Version != "v1.31.6" || r.Notes["driver csi-powermax.dellemc.com"] != "1 PVs, 1 resolved to a device" {
 		t.Errorf("%+v", r)
 	}
+}
+
+// An expired continue token (410 Gone) restarts the list once, without
+// counting the first page twice.
+func TestListRestartsOnGone(t *testing.T) {
+	inner := fakeAPI(t)
+	defer inner.Close()
+	gone := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if gone && r.URL.Query().Get("continue") == "page2" {
+			gone = false
+			http.Error(w, `{"kind":"Status","code":410,"reason":"Expired"}`, http.StatusGone)
+			return
+		}
+		proxyTo(inner.URL, w, r)
+	}))
+	defer srv.Close()
+	c, _ := New(source(t, srv.URL), nil)
+	r, err := NewCollector(c, t.TempDir()).Cycle(context.Background(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Inventory.PVs) != 5 {
+		t.Fatalf("%d PVs after restart, want 5", len(r.Inventory.PVs))
+	}
+}
+
+func proxyTo(base string, w http.ResponseWriter, r *http.Request) {
+	req, _ := http.NewRequest(r.Method, base+r.URL.RequestURI(), nil)
+	req.Header = r.Header.Clone()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		http.Error(w, err.Error(), 502)
+		return
+	}
+	defer resp.Body.Close()
+	w.WriteHeader(resp.StatusCode)
+	io.Copy(w, resp.Body)
 }
