@@ -1,0 +1,258 @@
+package topology
+
+import (
+	"context"
+	"database/sql"
+	"strings"
+)
+
+// Change is one recorded change. It happened between Since and At (the two builds).
+type Change struct {
+	ID                                      int64
+	At, Since, Kind, Action, Object, Detail string
+	Refs                                    []string
+}
+
+// ChangeQuery filters the history. Empty fields match everything.
+type ChangeQuery struct {
+	Refs  []string // any of these objects is touched ("vm:vc/name", see changesSchema)
+	Kinds []string
+	From  string // RFC 3339, at or after
+	To    string // RFC 3339, at or before
+	Q     string // text in the object or detail
+}
+
+// ChangePage is one page of history, newest first.
+type ChangePage struct {
+	Rows  []Change
+	Total int
+	// Kinds counts every matching change per kind, ignoring the Kinds filter, for filter chips.
+	Kinds map[string]int
+	// From is the start of recorded history (the first build, or the keep window).
+	From string
+}
+
+func (q ChangeQuery) where(withKinds bool) (string, []any) {
+	var conds []string
+	var args []any
+	if len(q.Refs) > 0 {
+		conds = append(conds, "c.id IN (SELECT change_id FROM change_refs WHERE ref IN ("+marks(len(q.Refs))+"))")
+		for _, r := range q.Refs {
+			args = append(args, r)
+		}
+	}
+	if withKinds && len(q.Kinds) > 0 {
+		conds = append(conds, "c.kind IN ("+marks(len(q.Kinds))+")")
+		for _, k := range q.Kinds {
+			args = append(args, k)
+		}
+	}
+	if q.From != "" {
+		conds = append(conds, "c.at >= ?")
+		args = append(args, q.From)
+	}
+	if q.To != "" {
+		conds = append(conds, "c.at <= ?")
+		args = append(args, q.To)
+	}
+	if t := strings.TrimSpace(q.Q); t != "" {
+		conds = append(conds, "(c.object LIKE ? ESCAPE '\\' OR c.detail LIKE ? ESCAPE '\\')")
+		like := "%" + likeEscape(t) + "%"
+		args = append(args, like, like)
+	}
+	if len(conds) == 0 {
+		return "", nil
+	}
+	return " WHERE " + strings.Join(conds, " AND "), args
+}
+
+func marks(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+// Changes returns one page of the change history, newest first.
+func (s *Snapshot) Changes(ctx context.Context, q ChangeQuery, p Page) (*ChangePage, error) {
+	out := &ChangePage{Kinds: map[string]int{}}
+	_ = s.db.QueryRowContext(ctx, "SELECT value FROM meta WHERE key='changes_from'").Scan(&out.From)
+	w, args := q.where(true)
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM changes c"+w, args...).Scan(&out.Total); err != nil {
+		return nil, err
+	}
+	wk, kargs := q.where(false)
+	rows, err := s.db.QueryContext(ctx, "SELECT c.kind, count(*) FROM changes c"+wk+" GROUP BY c.kind", kargs...)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var k string
+		var n int
+		if err := rows.Scan(&k, &n); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out.Kinds[k] = n
+	}
+	rows.Close()
+	limit, offset := p.Limit, p.Offset
+	if limit <= 0 || limit > 1000 {
+		limit = 100
+	}
+	rows, err = s.db.QueryContext(ctx, "SELECT c.id, c.at, c.since, c.kind, c.action, c.object, c.detail FROM changes c"+w+
+		" ORDER BY c.at DESC, c.id DESC LIMIT ? OFFSET ?", append(args, limit, offset)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	idx := map[int64]int{}
+	for rows.Next() {
+		var c Change
+		if err := rows.Scan(&c.ID, &c.At, &c.Since, &c.Kind, &c.Action, &c.Object, &c.Detail); err != nil {
+			return nil, err
+		}
+		idx[c.ID] = len(out.Rows)
+		out.Rows = append(out.Rows, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out.Rows) == 0 {
+		return out, nil
+	}
+	ids := make([]any, 0, len(out.Rows))
+	for _, c := range out.Rows {
+		ids = append(ids, c.ID)
+	}
+	// Refs: at most 50 per change on a page; grouped changes can touch thousands.
+	rr, err := s.db.QueryContext(ctx, `SELECT change_id, ref FROM (SELECT change_id, ref, row_number() OVER (PARTITION BY change_id ORDER BY ref) n
+FROM change_refs WHERE change_id IN (`+marks(len(ids))+`)) WHERE n <= 50`, ids...)
+	if err != nil {
+		return nil, err
+	}
+	defer rr.Close()
+	for rr.Next() {
+		var id int64
+		var ref string
+		if err := rr.Scan(&id, &ref); err != nil {
+			return nil, err
+		}
+		i := idx[id]
+		out.Rows[i].Refs = append(out.Rows[i].Refs, ref)
+	}
+	return out, rr.Err()
+}
+
+// RelatedRefs returns the objects on the storage path of one object, so its
+// page can show every change that could have touched it. kind is vm, host,
+// lun or switch; key is "vc/name", the NAA or the switch name.
+//
+// A VM's path: itself, its host, datastore and devices, its host's HBAs, the
+// switches and ports they log in to, the WWPNs zoned with them (array ports),
+// the arrays and storage groups of its PowerMax devices and its PowerFlex volumes.
+func (s *Snapshot) RelatedRefs(ctx context.Context, kind, key string) ([]string, error) {
+	set := map[string]bool{kind + ":" + key: true}
+	add := func(prefix, q string, args ...any) error {
+		rows, err := s.db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var v sql.NullString
+			if err := rows.Scan(&v); err != nil {
+				return err
+			}
+			if v.Valid && v.String != "" {
+				set[prefix+v.String] = true
+			}
+		}
+		return rows.Err()
+	}
+	vc, name, _ := strings.Cut(key, "/")
+	var steps []struct {
+		prefix, q string
+		args      []any
+	}
+	step := func(prefix, q string, args ...any) {
+		steps = append(steps, struct {
+			prefix, q string
+			args      []any
+		}{prefix, q, args})
+	}
+	// Devices first, then HBAs, then the fabric and the arrays behind them.
+	switch kind {
+	case "vm":
+		vmID := `(SELECT v.id FROM vms v JOIN vcenters c ON c.id = v.vc_id WHERE c.name = ? AND v.name = ?)`
+		step("host:", `SELECT c.name || '/' || v.host_name FROM vms v JOIN vcenters c ON c.id = v.vc_id WHERE c.name = ? AND v.name = ? AND v.host_name <> ''`, vc, name)
+		step("ds:", `SELECT c.name || '/' || v.ds_name FROM vms v JOIN vcenters c ON c.id = v.vc_id WHERE c.name = ? AND v.name = ? AND v.ds_name <> ''`, vc, name)
+		step("lun:", `SELECT DISTINCT l.naa FROM vm_paths p JOIN luns l ON l.id = p.lun_id WHERE p.vm_id = `+vmID+
+			` UNION SELECT l.naa FROM vm_rdms r JOIN luns l ON l.id = r.lun_id WHERE r.vm_id = `+vmID, vc, name, vc, name)
+		step("wwpn:", `SELECT DISTINCT b.wwpn FROM hbas b JOIN vms v ON v.host_id = b.host_id JOIN vcenters c ON c.id = v.vc_id WHERE c.name = ? AND v.name = ?`, vc, name)
+	case "host":
+		step("lun:", `SELECT l.naa FROM host_luns x JOIN luns l ON l.id = x.lun_id JOIN hosts h ON h.id = x.host_id JOIN vcenters c ON c.id = h.vc_id
+WHERE c.name = ? AND h.name = ? AND l.id IN (SELECT lun_id FROM vm_paths WHERE host_id = h.id)`, vc, name)
+		step("wwpn:", `SELECT b.wwpn FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`, vc, name)
+	case "lun":
+		step("host:", `SELECT c.name || '/' || h.name FROM host_luns x JOIN luns l ON l.id = x.lun_id JOIN hosts h ON h.id = x.host_id JOIN vcenters c ON c.id = h.vc_id WHERE l.naa = ?`, key)
+		step("ds:", `SELECT c.name || '/' || d.name FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = ?`, key)
+	case "switch":
+		step("port:", `SELECT switch || '/' || port FROM switch_ports WHERE switch = ?`, key)
+	default:
+		return []string{kind + ":" + key}, nil
+	}
+	if kind != "switch" {
+		// Array side of the devices.
+		lunSet := func() []any {
+			var out []any
+			for r := range set {
+				if strings.HasPrefix(r, "lun:") {
+					out = append(out, strings.TrimPrefix(r, "lun:"))
+				}
+			}
+			return out
+		}
+		for _, st := range steps {
+			if err := add(st.prefix, st.q, st.args...); err != nil {
+				return nil, err
+			}
+		}
+		steps = nil
+		if kind == "lun" {
+			set["lun:"+key] = true
+		}
+		if naas := lunSet(); len(naas) > 0 && len(naas) <= 2000 {
+			in := marks(len(naas))
+			step("sg:", `SELECT v.array || '/' || s.sg FROM pmax_volumes v JOIN pmax_vol_sgs s ON s.volume = v.id WHERE v.naa IN (`+in+`)`, naas...)
+			step("array:", `SELECT DISTINCT v.array FROM pmax_volumes v WHERE v.naa IN (`+in+`)`, naas...)
+			step("pflex:", `SELECT v.system || '/' || v.name FROM pflex_volumes v JOIN luns l ON l.id = v.lun_id WHERE l.naa IN (`+in+`)`, naas...)
+		}
+		if kind == "vm" || kind == "host" {
+			var wwpns []any
+			for r := range set {
+				if strings.HasPrefix(r, "wwpn:") {
+					wwpns = append(wwpns, strings.TrimPrefix(r, "wwpn:"))
+				}
+			}
+			if len(wwpns) > 0 {
+				in := marks(len(wwpns))
+				step("switch:", `SELECT DISTINCT switch FROM fabric_logins WHERE wwpn IN (`+in+`)`, wwpns...)
+				step("port:", `SELECT DISTINCT switch || '/' || port FROM fabric_logins WHERE wwpn IN (`+in+`)`, wwpns...)
+				step("fabric:", `SELECT DISTINCT fabric FROM fabric_logins WHERE wwpn IN (`+in+`)`, wwpns...)
+				// Array ports zoned with the HBAs, and where those log in.
+				zoned := `SELECT DISTINCT m2.wwpn FROM zone_members m JOIN zone_members m2 ON m2.zone_id = m.zone_id WHERE m.wwpn IN (` + in + `) AND m2.wwpn NOT IN (` + in + `)`
+				step("wwpn:", zoned, append(append([]any{}, wwpns...), wwpns...)...)
+				step("port:", `SELECT DISTINCT switch || '/' || port FROM fabric_logins WHERE wwpn IN (`+zoned+`)`, append(append([]any{}, wwpns...), wwpns...)...)
+				step("fi:", `SELECT DISTINCT domain || '/' || fi FROM ucs_vhbas WHERE wwpn IN (`+in+`)`, wwpns...)
+			}
+		}
+	}
+	for _, st := range steps {
+		if err := add(st.prefix, st.q, st.args...); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]string, 0, len(set))
+	for r := range set {
+		out = append(out, r)
+	}
+	return out, nil
+}

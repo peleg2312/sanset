@@ -287,6 +287,26 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 			return out
 		}
 		out.Answer = impactPlain(kind, value, m)
+	case has("changed", "change", "what happened", "touched", "who did"):
+		a := map[string]any{"since": "7d", "limit": 10}
+		what := "the estate"
+		switch hit.Kind {
+		case "vm", "host":
+			vc, name := vcOf(hit.Ref)
+			a[hit.Kind], a["vcenter"] = name, vc
+			what = name + "'s storage path"
+		case "lun":
+			a["naa"] = hit.Ref
+			what = hit.Ref
+		}
+		if has("24h", "today", "last day", "yesterday") {
+			a["since"] = "24h"
+		}
+		m, ok := call("recent_changes", a)
+		if !ok {
+			return out
+		}
+		out.Answer = changesPlain(what, a["since"].(string), m)
 	case hit.Kind == "vm":
 		vc, name := vcOf(hit.Ref)
 		m, ok := call("diagnose_vm", map[string]any{"name": name, "vcenter": vc})
@@ -372,7 +392,28 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 	return out
 }
 
-var stopWords = map[string]bool{"what": true, "which": true, "why": true, "slow": true, "this": true, "that": true, "with": true,
+// changesPlain lists the newest changes the recent_changes tool returned.
+func changesPlain(what, since string, m map[string]any) string {
+	rows, _ := m["Rows"].([]any)
+	total, _ := m["Total"].(float64)
+	if len(rows) == 0 {
+		return fmt.Sprintf("SANset saw no change on %s in the last %s.", what, since)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%.0f changes on %s in the last %s. The newest:", total, what, since)
+	for _, r := range rows[:min(len(rows), 10)] {
+		rm, _ := r.(map[string]any)
+		at, _ := rm["At"].(string)
+		if t, err := time.Parse(time.RFC3339, at); err == nil {
+			at = t.Local().Format("Jan 2 15:04")
+		}
+		fmt.Fprintf(&b, "\n- %s: %v", at, rm["Detail"])
+	}
+	b.WriteString("\nThe Changes page has the full list.")
+	return b.String()
+}
+
+var stopWords = map[string]bool{"changed": true, "change": true, "changes": true, "happened": true, "what": true, "which": true, "why": true, "slow": true, "this": true, "that": true, "with": true,
 	"reboot": true, "break": true, "breaks": true, "remove": true, "show": true, "from": true, "have": true, "does": true,
 	"fabric": true, "pool": true, "pools": true, "full": true, "next": true, "days": true, "right": true, "now?": true, "there": true}
 

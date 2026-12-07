@@ -26,15 +26,31 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:8428", "fake metrics address (empty: build only)")
 	vms := flag.Int("vms", demo.Full.VMs, "VMs")
 	hosts := flag.Int("hosts", demo.Full.Hosts, "ESXi hosts")
+	history := flag.Bool("history", true, "build a week of change history first (one build per past change)")
 	apiListen := flag.String("api-listen", "127.0.0.1:8081", "listen address written into config.yaml")
 	flag.Parse()
 
 	t0 := time.Now()
-	e := demo.Build(demo.Scale{VCenters: demo.Full.VCenters, Hosts: *hosts, VMs: *vms})
+	scale := demo.Scale{VCenters: demo.Full.VCenters, Hosts: *hosts, VMs: *vms}
 	if err := os.MkdirAll(*out, 0o755); err != nil {
 		log.Fatal(err)
 	}
 	db := filepath.Join(*out, "topology.db")
+	// A week of change history first: the estate as it was before each change.
+	_ = os.Remove(db)
+	now := time.Now().Truncate(time.Minute)
+	if *history {
+		for _, p := range demo.Past(now) {
+			past := demo.Build(scale)
+			p.Shape(past)
+			past.Inputs.At = p.At
+			if _, err := topology.Build(context.Background(), db, past.Exports, past.Inputs); err != nil {
+				log.Fatal(err)
+			}
+		}
+	}
+	e := demo.Build(scale)
+	e.Inputs.At = now
 	st, err := topology.Build(context.Background(), db, e.Exports, e.Inputs)
 	if err != nil {
 		log.Fatal(err)

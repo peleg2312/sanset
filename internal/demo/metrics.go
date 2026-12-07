@@ -349,7 +349,13 @@ func (m *Metrics) series(name, q string) []gen {
 				}
 				switch name {
 				case "sanset_mds_port_utilization_ratio":
-					return math.Min(0.99, p.Util*wobble(p.Switch+p.Port, t))
+					u := p.Util * wobble(p.Switch+p.Port, t)
+					if p.Util >= 0.9 {
+						// The overloaded-port case must stay over the threshold at any hour,
+						// or the demo (and TestDemoDiagnosis) reads it as slow drain.
+						u = math.Max(u, p.Util-0.02)
+					}
+					return math.Min(0.99, u)
 				case "sanset_mds_port_crc_errors_total":
 					if t < 0 {
 						return 0

@@ -25,7 +25,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 7
+const SchemaVersion = 8
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -33,6 +33,7 @@ CREATE TABLE vcenters (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, snapsh
 CREATE TABLE hosts (
   id INTEGER PRIMARY KEY, vc_id INTEGER NOT NULL REFERENCES vcenters(id),
   name TEXT NOT NULL, cluster TEXT, fi TEXT, url TEXT,
+  luns_sig TEXT NOT NULL DEFAULT '', -- digest of the devices the host sees, so the change history compares only hosts whose list changed
   UNIQUE (vc_id, name));
 CREATE INDEX hosts_name ON hosts(name);
 CREATE INDEX hosts_cluster ON hosts(cluster, name);
@@ -50,6 +51,7 @@ CREATE TABLE vms (
   cluster TEXT NOT NULL DEFAULT '', host_name TEXT NOT NULL DEFAULT '', ds_name TEXT NOT NULL DEFAULT '',
   -- fabrics the VM's working lanes go through (from MDS logins); NULL = not known (fewer than 2 fabrics polled)
   fabrics INTEGER,
+  rdm_sig TEXT NOT NULL DEFAULT '', -- digest of the VM's RDMs (change history)
   UNIQUE (vc_id, name));
 CREATE INDEX vms_cluster_sort ON vms(cluster, host_name, name);
 CREATE INDEX vms_host_sort ON vms(host_name, name);
@@ -107,7 +109,9 @@ CREATE INDEX pflex_volumes_vol ON pflex_volumes(vol_id);
 -- PowerMax devices (from Unisphere) and their storage groups, linked to the LUN by NAA.
 CREATE TABLE pmax_volumes (
   id INTEGER PRIMARY KEY, source TEXT NOT NULL, array TEXT NOT NULL, dev_id TEXT NOT NULL, name TEXT,
-  naa TEXT, size_bytes INTEGER, lun_id INTEGER, UNIQUE (array, dev_id));
+  naa TEXT, size_bytes INTEGER, lun_id INTEGER,
+  sgs_sig TEXT NOT NULL DEFAULT '', -- digest of the device's storage groups (change history)
+  UNIQUE (array, dev_id));
 CREATE INDEX pmax_volumes_lun ON pmax_volumes(lun_id);
 CREATE INDEX pmax_volumes_naa ON pmax_volumes(naa);
 CREATE TABLE pmax_vol_sgs (volume INTEGER NOT NULL, sg TEXT NOT NULL, PRIMARY KEY (volume, sg)) WITHOUT ROWID;
@@ -124,6 +128,7 @@ CREATE INDEX ocp_pvs_pflex ON ocp_pvs(pflex_volume);
 CREATE TABLE ocp_pods (pv INTEGER NOT NULL, pod TEXT NOT NULL, PRIMARY KEY (pv, pod)) WITHOUT ROWID;
 -- Data problems found while building (dangling names, conflicts, stale RDMs).
 CREATE TABLE issues (kind TEXT NOT NULL, vc TEXT, object TEXT NOT NULL, detail TEXT NOT NULL);
+` + changesSchema + `
 CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extra, tokenize = 'unicode61 tokenchars ''-_.:''');
 `
 
@@ -135,6 +140,8 @@ type Stats struct {
 	PFVolumes, PFMatched                                                  int
 	PVs, PVsMatched                                                       int
 	VHBAs                                                                 int
+	Changes                                                               int // changes recorded against the previous snapshot
+	ChangesTook                                                           time.Duration
 	Duration                                                              time.Duration
 	SHA256                                                                string
 }
@@ -147,7 +154,11 @@ func Build(ctx context.Context, path string, exports []*kuparashit.Export, in In
 	t0 := time.Now()
 	tmp := path + ".tmp"
 	_ = os.Remove(tmp)
-	st, err := build(ctx, tmp, exports, in)
+	prev := ""
+	if _, err := os.Stat(path); err == nil {
+		prev = path
+	}
+	st, err := build(ctx, tmp, exports, in, prev)
 	if err != nil {
 		_ = os.Remove(tmp)
 		return st, err
@@ -172,7 +183,7 @@ func Build(ctx context.Context, path string, exports []*kuparashit.Export, in In
 // in-memory file system has none of those.
 func BuildInPlace(ctx context.Context, path string, exports []*kuparashit.Export, in Inputs) (Stats, error) {
 	t0 := time.Now()
-	st, err := build(ctx, path, exports, in)
+	st, err := build(ctx, path, exports, in, "")
 	st.Duration = time.Since(t0)
 	return st, err
 }
@@ -184,6 +195,9 @@ type Inputs struct {
 	OpenShift []*ocp.Inventory
 	UCS       []*ucs.Inventory
 	PowerMax  []*unisphere.Inventory
+	// At is the build time recorded in the snapshot (zero: now). Only the
+	// demo sets it, to build a history of past snapshots.
+	At time.Time
 }
 
 // LoadInputs reads the inventories the collectors saved in dir. A missing dir gives empty inputs.
@@ -227,7 +241,13 @@ func (in Inputs) Key() string {
 	return k
 }
 
-func build(ctx context.Context, file string, exports []*kuparashit.Export, in Inputs) (st Stats, err error) {
+// build writes the snapshot to file. prev, if set, is the snapshot it
+// replaces: the change history is carried over and extended from it.
+func build(ctx context.Context, file string, exports []*kuparashit.Export, in Inputs, prev string) (st Stats, err error) {
+	at := in.At
+	if at.IsZero() {
+		at = time.Now()
+	}
 	db, err := sql.Open("sqlite", "file:"+file+"?_pragma=journal_mode(OFF)&_pragma=synchronous(OFF)&_pragma=foreign_keys(OFF)")
 	if err != nil {
 		return st, err
@@ -288,7 +308,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			nextHost++
 			id := nextHost
 			hostID[kuparashit.Ref{VC: e.VC, Name: name}] = id
-			w.exec("INSERT INTO hosts(id,vc_id,name,cluster,fi,url) VALUES(?,?,?,?,?,?)", id, vcID, name, h.Cluster, h.FI, h.URL)
+			w.exec("INSERT INTO hosts(id,vc_id,name,cluster,fi,url,luns_sig) VALUES(?,?,?,?,?,?,?)", id, vcID, name, h.Cluster, h.FI, h.URL, sig(h.LUNs))
 			w.search("host", ref(e.VC, name), name, strings.Join(append([]string{h.Cluster, h.FI}, h.PWWNs...), " "))
 			st.Hosts++
 			for _, p := range h.PWWNs {
@@ -335,8 +355,8 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			if okH {
 				cluster = e.ESX[v.Hostname].Cluster
 			}
-			w.exec("INSERT INTO vms(id,vc_id,name,host_id,datastore_id,url,cluster,host_name,ds_name) VALUES(?,?,?,?,?,?,?,?,?)",
-				vmID, vcID, name, nullID(hid, okH), nullID(did, okD), v.URL, cluster, v.Hostname, v.Datastore)
+			w.exec("INSERT INTO vms(id,vc_id,name,host_id,datastore_id,url,cluster,host_name,ds_name,rdm_sig) VALUES(?,?,?,?,?,?,?,?,?,?)",
+				vmID, vcID, name, nullID(hid, okH), nullID(did, okD), v.URL, cluster, v.Hostname, v.Datastore, sig(v.NAAs))
 			w.search("vm", ref(e.VC, name), name, v.Hostname+" "+v.Datastore+" "+strings.Join(v.NAAs, " "))
 			st.VMs++
 			for _, n := range v.NAAs {
@@ -383,7 +403,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 
 	for k, v := range map[string]string{
 		"schema_version": fmt.Sprint(SchemaVersion),
-		"built_at":       time.Now().UTC().Format(time.RFC3339),
+		"built_at":       at.UTC().Format(time.RFC3339),
 	} {
 		w.exec("INSERT INTO meta(key,value) VALUES(?,?)", k, v)
 	}
@@ -393,6 +413,11 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	if err = tx.Commit(); err != nil {
 		return st, err
 	}
+	tc := time.Now()
+	if st.Changes, err = recordChanges(ctx, db, prev, at); err != nil {
+		return st, err
+	}
+	st.ChangesTook = time.Since(tc)
 	for _, q := range []string{"INSERT INTO search(search) VALUES('optimize')", "ANALYZE", "PRAGMA journal_mode=DELETE"} {
 		if _, err := db.ExecContext(ctx, q); err != nil {
 			return st, fmt.Errorf("%s: %w", q, err)
@@ -443,6 +468,21 @@ func (w *writer) close() {
 }
 
 func ref(vc, name string) string { return vc + "/" + name }
+
+// sig is a short digest of a set of names (order does not matter).
+func sig(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	s := append([]string(nil), names...)
+	sort.Strings(s)
+	h := sha256.New()
+	for _, n := range s {
+		io.WriteString(h, n)
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil)[:8])
+}
 
 func sortedKeys[V any](m map[string]V) []string {
 	ks := make([]string, 0, len(m))
@@ -669,8 +709,8 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 					lun = l
 					st.PowerMaxLinked++
 				}
-				w.exec("INSERT OR IGNORE INTO pmax_volumes(id,source,array,dev_id,name,naa,size_bytes,lun_id) VALUES(?,?,?,?,?,?,?,?)",
-					id, inv.Source, a.Array, v.ID, nullable(v.Name), nullable(v.NAA), v.SizeBytes, lun)
+				w.exec("INSERT OR IGNORE INTO pmax_volumes(id,source,array,dev_id,name,naa,size_bytes,lun_id,sgs_sig) VALUES(?,?,?,?,?,?,?,?,?)",
+					id, inv.Source, a.Array, v.ID, nullable(v.Name), nullable(v.NAA), v.SizeBytes, lun, sig(v.SGs))
 				for _, sg := range v.SGs {
 					w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", id, sg)
 				}

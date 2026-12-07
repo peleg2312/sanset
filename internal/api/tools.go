@@ -186,6 +186,58 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "recent_changes", Title: "What changed",
+		Description: "Configuration changes SANset saw between topology snapshots, newest first: zoning, fabric logins and logouts, switch port state, " +
+			"devices presented to or removed from hosts, storage group members, device and datastore sizes, RDMs, VM and host moves, " +
+			"PowerFlex mappings, UCS vHBAs, problems that appeared or cleared. Give vm, host, naa or switch to get only what changed on " +
+			"that object's storage path. Use for 'what changed before it got slow' and 'who touched this'. Each change happened between Since and At.",
+		Schema: obj(map[string]any{
+			"vm": pStr("VM name: only changes on this VM's path"), "host": pStr("ESXi host name: only changes on this host's path"),
+			"vcenter": pStr("vCenter, when the VM or host name is in two"), "naa": pStr("device NAA: only changes to this device"),
+			"switch": pStr("MDS switch name: only changes on this switch"),
+			"kind":   pStr("comma-separated kinds: login, port, zone, masking, sg, device, rdm, datastore, vm, host, powerflex, openshift, ucs, problem, source"),
+			"since":  pEnum("how far back, default 7d", "1h", "6h", "24h", "7d", "30d", "90d"),
+			"query":  pStr("text in the change"), "limit": pInt("rows, default 30, at most 100"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := pageArgs(a, 30)
+			since := a.str("since")
+			if since == "" {
+				since = "7d"
+			}
+			q.Set("since", since)
+			if k := a.str("kind"); k != "" {
+				q.Set("kind", k)
+			}
+			if t := a.str("query"); t != "" {
+				q.Set("q", t)
+			}
+			switch {
+			case a.str("vm") != "":
+				vc, name, err := s.resolve(ctx, "vm", a.str("vcenter"), a.str("vm"))
+				if err != nil {
+					return nil, err
+				}
+				q.Set("related", "vm:"+vc+"/"+name)
+			case a.str("host") != "":
+				vc, name, err := s.resolve(ctx, "host", a.str("vcenter"), a.str("host"))
+				if err != nil {
+					return nil, err
+				}
+				q.Set("related", "host:"+vc+"/"+name)
+			case a.str("naa") != "":
+				naa := strings.ToLower(a.str("naa"))
+				if !strings.HasPrefix(naa, "naa.") {
+					naa = "naa." + naa
+				}
+				q.Set("related", "lun:"+naa)
+			case a.str("switch") != "":
+				q.Set("related", "switch:"+a.str("switch"))
+			}
+			return s.get(ctx, "/api/changes", q)
+		},
+	},
+	{
 		Name: "vm_latency", Title: "VM latency history",
 		Description: "One VM's write/read latency (ms) and IOPS over a time range, summarised as now, average, peak and when the peak was. " +
 			"Use to see whether a problem is new, recurring or over.",

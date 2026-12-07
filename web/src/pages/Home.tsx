@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, issueText, latState, ms, num, type ArrayHealth, type Capacity, type Estate, type Insights, type Sources, type Summary } from "../api";
+import { api, arrayLabel, issueText, latState, ms, num, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Sources, type Summary } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { SearchBox } from "../components/SearchBox";
 import { Sev } from "../components/Sev";
+import { ChangeList } from "../components/ChangeList";
 import "./home.css";
 
 const enc = encodeURIComponent;
@@ -126,6 +127,7 @@ export function Home() {
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
   const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), retry: false });
   const ins = useQuery({ queryKey: ["insights"], queryFn: ({ signal }) => api<Insights>("/api/insights", signal), retry: false, refetchInterval: 120_000 });
+  const chg = useQuery({ queryKey: ["changes", "home"], queryFn: ({ signal }) => api<ChangePage>("/api/changes?since=24h&limit=6", signal), retry: false, refetchInterval: 300_000 });
   const cap = useQuery({ queryKey: ["capacity", "30d"], queryFn: ({ signal }) => api<Capacity>("/api/capacity?window=30d", signal), retry: false });
   // The header's "open problems" link is /#problems: scroll there once the panel is drawn.
   const { hash, key } = useLocation();
@@ -257,6 +259,15 @@ export function Home() {
           )}
         </section>
       </div>
+      <section className="pn" aria-labelledby="h-chg">
+        <div className="ph"><h2 id="h-chg">Changed in the last 24 hours<span className="count">{chg.data ? num(chg.data.Total) : ""}</span></h2><span className="note">zoning, logins, masking, storage groups, moves</span></div>
+        {!chg.data ? <div className="empty">{chg.isPending ? "Loading…" : "Change history not available."}</div> : !chg.data.Rows?.length ? <div className="empty">Nothing changed in the last 24 hours.</div> : (
+          <>
+            <div className="scroll"><ChangeList rows={chg.data.Rows} /></div>
+            <div className="chg-foot"><Link className="more" to="/history?since=24h">{chg.data.Total > chg.data.Rows.length ? `All ${num(chg.data.Total)} changes` : "Open What changed"}</Link></div>
+          </>
+        )}
+      </section>
       <section className="pn" aria-labelledby="h-luns">
         <div className="ph"><h2 id="h-luns">LUNs by use</h2></div>
         <div className="hm-uses">

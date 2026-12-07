@@ -6,6 +6,7 @@ import { api, arrayLabel, bytes, enc, latState, ms, num, platformName, platformO
 import { Failed, Loading } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
+import { PathChanges } from "../components/ChangeList";
 
 const verdicts: Record<string, [string, string]> = {
   in_use: ["No, in use", "crit"],
@@ -405,6 +406,8 @@ export function LunPage() {
       </div>
 
       {legs.length > 0 && h && <Paths paths={legs} from={h.PathsFrom} total={h.VMsTotal} />}
+
+      <PathChanges related={`lun:${naa}`} what="this device" />
     </>
   );
 }

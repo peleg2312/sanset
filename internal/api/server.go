@@ -158,6 +158,7 @@ func (s *Server) Handler() http.Handler {
 		})(w, r)
 	})
 	s.ocpRoutes(mux)
+	mux.HandleFunc("GET /api/changes", s.snap(s.changes))
 	mux.HandleFunc("GET /api/insights", s.insights)
 	mux.HandleFunc("GET /api/capacity", s.capacity)
 	s.capRoutes(mux)
