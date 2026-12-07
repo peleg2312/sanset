@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -83,10 +84,20 @@ func (s *Server) pvsByLatency(ctx context.Context, t *topology.Snapshot, f topol
 	if err != nil {
 		return nil, 0, err
 	}
-	keys, err := t.PVKeys(ctx, f)
+	// The PVs and their keys depend only on the snapshot and the filter.
+	all, err := s.pvKeyCache.get(t, fmt.Sprintf("%#v", f), func() ([]topology.PVKey, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		keys, err := t.PVKeys(ctx, f)
+		if keys == nil && err == nil {
+			keys = []topology.PVKey{}
+		}
+		return keys, err
+	})
 	if err != nil {
 		return nil, 0, err
 	}
+	keys := slices.Clone(all) // sorted below; the cached order stays
 	val := func(k topology.PVKey) (float64, bool) {
 		if k.Volume != "" {
 			v, ok := lat["pf:"+k.Volume]

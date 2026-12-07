@@ -70,6 +70,8 @@ type Server struct {
 	vmMetricCache cache[map[string]float64]
 	vmSortCache   cache[[]topology.VMKey] // VM names in metric order, per filter
 	lunSortCache  cache[[]topology.LUNKey]
+	lunOrderCache snapCache[[]string]         // LUNs by size or storage group, per filter
+	pvKeyCache    snapCache[[]topology.PVKey] // PVs and their latency keys, per filter
 	devCache      cache[*DeviceHealth]
 	fabCache      cache[*FabricHealth]
 	diagCache     cache[*Diagnosis]

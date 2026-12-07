@@ -480,6 +480,37 @@ func (s *Snapshot) LUNKeys(ctx context.Context, f LUNFilter) ([]LUNKey, error) {
 	return out, rows.Err()
 }
 
+// LUNOrder returns every LUN that matches f, ordered by size or by storage
+// group ("size", "group", "-" first for descending), as the LUN list orders
+// them. Those keys are worked out per row, so the API keeps this order for
+// the snapshot and reads one page at a time.
+func (s *Snapshot) LUNOrder(ctx context.Context, f LUNFilter, sort string) ([]string, error) {
+	col := map[string]string{"size": lunSizeSQL, "group": lunGroupSQL}[strings.TrimPrefix(sort, "-")]
+	if col == "" {
+		return nil, fmt.Errorf("cannot order LUNs by %q", sort)
+	}
+	w, args, _, none := lunWhere(f)
+	if none {
+		return nil, nil
+	}
+	ob := orderBy(sort, map[string]string{"size": "k, l.naa", "group": "k, l.naa"}, "")
+	rows, err := s.db.QueryContext(ctx, "SELECT l.naa, "+col+" AS k FROM luns l"+w+" ORDER BY "+ob, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	var naa string
+	var k any
+	for rows.Next() {
+		if err := rows.Scan(&naa, &k); err != nil {
+			return nil, err
+		}
+		out = append(out, naa)
+	}
+	return out, rows.Err()
+}
+
 // ListLUNs returns one page of LUNs, optionally of one kind.
 func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow, int, error) {
 	p = p.clamp()
