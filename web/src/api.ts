@@ -358,3 +358,11 @@ export type Resource = {
   Members: number; IOPS: number; Greedy: Consumer[]; Top: Consumer[]; Victims: Consumer[]; VictimsTotal: number; Verdict: string;
 };
 export type NeighboursResp = { Resources: Resource[]; Arrays: number; Pools: number; Groups: number; Unmapped: number; SlowMs: number; SlowRatio: number; IOPSJump: number; Errors: string[] | null; At: string };
+
+// Fabric congestion (/api/fabric/congestion): culprit, victim and spreading ports.
+export type CongestedPort = {
+  Switch: string; Fabric: string; Port: string; Kind: "host" | "array" | "isl" | "fi" | "other"; Attached: string; Host: string;
+  Role: "culprit" | "victim" | "spreading"; Cause: string; Text: string;
+  TxWaitPct: number; RxWaitPct: number; Util: number; CreditLoss: number; Discards: number; TxWaitPeak: number;
+};
+export type CongestionResp = { Ports: CongestedPort[]; Culprits: number; Victims: number; Spreading: number; RxWait: boolean; TxWaitWarn: number; UtilWarn: number; UtilBad: number; Errors: string[] | null; At: string };

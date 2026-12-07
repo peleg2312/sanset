@@ -338,6 +338,9 @@ type FabricPort struct {
 	WWPN                        string // first login on the port
 	Host                        string // vc/host when that login is a known ESXi HBA
 	Zoned                       bool   // that login is in an active zone
+	Mode                        string // F, E, TE, NP, ... as the switch reports it
+	Array                       string // PowerMax serial when that login is an array front-end port
+	ArrayPort                   string // its port id ("FA-1D:4")
 }
 
 // FabricPorts lists every polled switch port.
@@ -346,7 +349,10 @@ func (s *Snapshot) FabricPorts(ctx context.Context) ([]FabricPort, error) {
 SELECT p.switch, w.fabric, p.port, COALESCE(p.state,''), p.logins,
   COALESCE(l.wwpn,''),
   COALESCE((SELECT c.name || '/' || h.name FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id WHERE b.wwpn = l.wwpn LIMIT 1),''),
-  EXISTS (SELECT 1 FROM zone_members z WHERE z.wwpn = l.wwpn)
+  EXISTS (SELECT 1 FROM zone_members z WHERE z.wwpn = l.wwpn),
+  COALESCE(p.mode,''),
+  COALESCE((SELECT pp.array FROM pmax_ports pp WHERE pp.wwpn = l.wwpn LIMIT 1),''),
+  COALESCE((SELECT pp.port FROM pmax_ports pp WHERE pp.wwpn = l.wwpn LIMIT 1),'')
 FROM switch_ports p JOIN switches w ON w.name = p.switch
 LEFT JOIN fabric_logins l ON l.switch = p.switch AND l.port = p.port AND l.wwpn = (SELECT min(wwpn) FROM fabric_logins x WHERE x.switch = p.switch AND x.port = p.port)
 ORDER BY w.fabric, p.switch, p.port`)
@@ -357,7 +363,7 @@ ORDER BY w.fabric, p.switch, p.port`)
 	var out []FabricPort
 	for rows.Next() {
 		var p FabricPort
-		if err := rows.Scan(&p.Switch, &p.Fabric, &p.Port, &p.State, &p.Logins, &p.WWPN, &p.Host, &p.Zoned); err != nil {
+		if err := rows.Scan(&p.Switch, &p.Fabric, &p.Port, &p.State, &p.Logins, &p.WWPN, &p.Host, &p.Zoned, &p.Mode, &p.Array, &p.ArrayPort); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

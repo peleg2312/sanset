@@ -339,7 +339,7 @@ func (m *Metrics) series(name, q string) []gen {
 	default:
 		return m.platformSeries(name, q)
 	case "sanset_mds_port_utilization_ratio", "sanset_mds_port_crc_errors_total", "sanset_mds_port_up", "sanset_mds_port_txwait_total",
-		"sanset_mds_port_tx_credit_zero_total", "sanset_mds_port_credit_loss_total", "sanset_mds_port_timeout_discards_total":
+		"sanset_mds_port_rxwait_total", "sanset_mds_port_tx_credit_zero_total", "sanset_mds_port_credit_loss_total", "sanset_mds_port_timeout_discards_total":
 		for _, p := range e.Ports {
 			p := p
 			out = append(out, gen{labels: map[string]string{"instance": p.Switch, "fabric": p.Fabric, "port": p.Port}, counter: strings.HasSuffix(name, "_total"), f: func(t float64) float64 {
@@ -366,6 +366,8 @@ func (m *Metrics) series(name, q string) []gen {
 					return b(!p.Down)
 				case "sanset_mds_port_txwait_total":
 					return tw / 2.5e-6 // ticks of 2.5 µs per second
+				case "sanset_mds_port_rxwait_total":
+					return p.RxWait * m.ramp(t) / 2.5e-6
 				case "sanset_mds_port_tx_credit_zero_total":
 					return 0.02 + tw*400 // transitions per second
 				case "sanset_mds_port_credit_loss_total":

@@ -115,6 +115,7 @@ type PortInfo struct {
 	CRC                  float64 // errors per hour now
 	Down                 bool
 	TxWait               float64 // fraction of time at zero Tx credits during the incident
+	RxWait               float64 // fraction of time the switch held Rx credits back, during the incident
 	CreditLoss           float64 // credit-loss recoveries in the last 24 h
 }
 
@@ -530,6 +531,14 @@ func Build(sc Scale) *Estate {
 	for _, inv := range invs {
 		e.Inputs.PowerMax = append(e.Inputs.PowerMax, inv)
 	}
+	// Two ISLs (port channels) per switch to the fabric's other switches.
+	for _, n := range e.MDS {
+		for i := 1; i <= 2; i++ {
+			pc := fmt.Sprintf("port-channel%d", i)
+			fab[n].Ports = append(fab[n].Ports, mds.Port{Name: pc, VSAN: 1, State: "up", Mode: "E", Speed: "128G"})
+			e.Ports = append(e.Ports, PortInfo{Switch: n, Fabric: fab[n].Fabric, Port: pc})
+		}
+	}
 	for _, n := range e.MDS {
 		if !analyticsSwitch(n) {
 			fab[n].AnalyticsNote = "SAN Analytics is not enabled (the switch refused the analytics query)"
@@ -648,6 +657,23 @@ func (e *Estate) hotspots(portOf map[string]int) {
 			for _, w := range x.ESX[v.Host].PWWNs {
 				if pi, ok := portOf[w]; ok && e.Ports[pi].Fabric == "A" {
 					e.Ports[pi].TxWait, e.Ports[pi].CreditLoss = 0.17, 0
+					// The switch's buffers fill with frames for the slow host: it
+					// holds credits back from the array ports and on one ISL
+					// (victims and spreading, docs/congestion.md).
+					sw, n := e.Ports[pi].Switch, 0
+					for j := range e.Ports {
+						q := &e.Ports[j]
+						if q.Switch != sw {
+							continue
+						}
+						switch {
+						case q.Port == "port-channel1":
+							q.RxWait = 0.08
+						case strings.HasPrefix(q.Port, "fc9/") && n < 2:
+							q.RxWait = 0.04
+							n++
+						}
+					}
 					break
 				}
 			}

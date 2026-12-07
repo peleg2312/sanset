@@ -508,7 +508,7 @@ func (e *Estate) MDS(i int) http.Handler {
 				var rows []any
 				for _, p := range ports {
 					rows = append(rows, map[string]any{"interface": p.name, "TABLE_total": map[string]any{"ROW_total": map[string]any{
-						"tx_wait_cnt": int64(float64(now) * noise(name+p.name, 1)), "tx_credit_loss": 0, "rx_credit_loss": 0, "timeout_discards": 0,
+						"tx_wait_cnt": int64(float64(now) * noise(name+p.name, 1)), "rx_wait_cnt": int64(float64(now) * noise(name+p.name+"rx", 1)), "tx_credit_loss": 0, "rx_credit_loss": 0, "timeout_discards": 0,
 						"tx_wait_last_1s_percent": 0, "rx_bb_credit": 32, "tx_bb_credit": 32}}})
 				}
 				body = map[string]any{"TABLE_interface": map[string]any{"ROW_interface": rows}}
