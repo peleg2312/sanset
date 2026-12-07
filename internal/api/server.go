@@ -27,7 +27,8 @@ type Server struct {
 	Metrics *VMClient // nil: latency endpoints answer 503
 	UI      fs.FS     // built web/dist; nil: no UI
 
-	capCache capCache
+	capCache  cache[*capacityResp]
+	heatCache cache[*heatmapResp]
 }
 
 // Handler builds the routes.
@@ -111,6 +112,7 @@ func (s *Server) Handler() http.Handler {
 		})(w, r)
 	})
 	mux.HandleFunc("GET /api/capacity", s.capacity)
+	mux.HandleFunc("GET /api/heatmap", s.heatmap)
 	mux.HandleFunc("GET /api/reclaim", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return reclaimPage(r, t)
 	}))

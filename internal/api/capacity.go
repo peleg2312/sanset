@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -41,49 +40,6 @@ type capacityResp struct {
 	Window string
 	Pools  []Pool
 	Errors []string // platforms whose query failed; the rest still answer
-}
-
-type capCache struct {
-	mu       sync.Mutex
-	at       map[string]time.Time
-	resp     map[string]*capacityResp
-	inflight map[string]*capCall
-}
-
-type capCall struct {
-	done chan struct{}
-	resp *capacityResp
-	err  error
-}
-
-// get returns the cached answer for win, or runs load once for all callers.
-func (c *capCache) get(win string, load func() (*capacityResp, error)) (*capacityResp, error) {
-	c.mu.Lock()
-	if c.resp == nil {
-		c.resp, c.at, c.inflight = map[string]*capacityResp{}, map[string]time.Time{}, map[string]*capCall{}
-	}
-	if v, ok := c.resp[win]; ok && time.Since(c.at[win]) < time.Minute {
-		c.mu.Unlock()
-		return v, nil
-	}
-	if call, ok := c.inflight[win]; ok {
-		c.mu.Unlock()
-		<-call.done
-		return call.resp, call.err
-	}
-	call := &capCall{done: make(chan struct{})}
-	c.inflight[win] = call
-	c.mu.Unlock()
-
-	call.resp, call.err = load()
-	c.mu.Lock()
-	delete(c.inflight, win)
-	if call.err == nil {
-		c.resp[win], c.at[win] = call.resp, time.Now()
-	}
-	c.mu.Unlock()
-	close(call.done)
-	return call.resp, call.err
 }
 
 // capacity answers /api/capacity?window=90d. Identical requests are
