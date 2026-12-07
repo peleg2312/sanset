@@ -40,12 +40,12 @@ function OntapDevice({ r }: { r: PVRow }) {
   const q = useStat(r.ONTAPVolume, "ontap");
   const s = q.data;
   if (!s?.Kind)
-    return <><span className="mono" title={r.ONTAPVolume}>{r.ONTAPVolume}</span><span className="sub">ONTAP FlexVol{q.isPending ? "" : ", not in Harvest"}</span></>;
+    return <><span className="mono" title={r.ONTAPVolume}>{r.ONTAPVolume}</span><span className="sub" title={s?.Ambiguous?.join(", ")}>ONTAP FlexVol{q.isPending ? "" : s?.Ambiguous?.length ? `, on ${s.Ambiguous.length} clusters or SVMs` : ", not in Harvest"}</span></>;
   const name = (s.Path ?? "").split("/").pop();
   return (
     <>
       <span className="mono" title={s.Path}>{s.Kind === "nvme" ? "NVMe " : "LUN "}{name}</span>
-      <span className="sub" title={`${s.Cluster}: ${s.SVM}:${s.Path}${s.Subsystem ? `, subsystem ${s.Subsystem}` : ""}`}>{s.SVM}{s.Subsystem ? `, ${s.Subsystem}` : ""}</span>
+      <span className="sub" title={`${s.Cluster}: ${s.SVM}:${s.Path}${s.Subsystem ? `, subsystem ${s.Subsystem}` : ""}`}>{s.Cluster ? `${s.Cluster}, ` : ""}{s.SVM}{s.Subsystem ? `, ${s.Subsystem}` : ""}</span>
     </>
   );
 }
