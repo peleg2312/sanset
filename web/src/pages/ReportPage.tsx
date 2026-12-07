@@ -86,7 +86,7 @@ export function ReportPage() {
           <ul className="rp-counts">
             {r.Headline.map((c) => <li key={c.Label} className={c.N > 0 ? c.Level : "ok"}><b>{countText(c)}</b> {c.Label}</li>)}
           </ul>
-          {!r.Today && <p className="note">A past day: slow storage over that day, health check findings first seen that day, and changes recorded that day. The rest exists only for today.</p>}
+          {!r.Today && <p className="note">A past day shows slow storage, new check findings and changes. The rest is today only.</p>}
         </div>
       </section>
       {r.Sections.map((s) => <Section key={s.ID} s={s} />)}
