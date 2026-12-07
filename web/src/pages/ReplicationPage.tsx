@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, bytes, enc, num, qs, type ReplCount, type ReplItem, type ReplicationResp } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { FilterInput } from "../components/FilterInput";
+import { Purpose } from "../components/Purpose";
 
 const PAGE = 100;
 
@@ -88,7 +89,7 @@ function Row({ it }: { it: ReplItem }) {
 }
 
 const heads: Record<ReplItem["Kind"], string[]> = {
-  srdf: ["Storage group", "RDF group", "Remote", "Mode", "Lag", "Owed tracks"],
+  srdf: ["Storage group", "RDF group", "Remote", "Mode", "Lag", "Tracks behind"],
   snapmirror: ["Destination", "Source", "Schedule", "Lag", "Last transfer", "Size"],
   snapshots: ["Group or volume", "Platform", "Snapshots", "Space", "Why"],
 };
@@ -118,7 +119,7 @@ export function ReplicationPage() {
   return (
     <>
       <div className="st-head">
-        <h1>Replication<small>{bad ? `${num(bad)} problem${bad === 1 ? "" : "s"}` : "all healthy"}</small></h1>
+        <div><h1>Replication<small>{bad ? `${num(bad)} problem${bad === 1 ? "" : "s"}` : "all healthy"}</small></h1><Purpose /></div>
         <details className="fz-how rp-how">
           <summary>What counts as a problem</summary>
           <ul className="fz-expl">
@@ -143,7 +144,7 @@ export function ReplicationPage() {
       </div>
       {!d.Items.length && (
         <section className="pn rp-empty">
-          <p>{all || text ? "Nothing matches." : "No replication problem: every SRDF pair and SnapMirror relationship is healthy and on time."}</p>
+          <p>{all || text ? "Nothing matches." : "All in sync. Every SRDF pair and SnapMirror is healthy and on time."}</p>
         </section>
       )}
       {kinds.map(({ kind: k, title, note }) => {
@@ -158,7 +159,7 @@ export function ReplicationPage() {
               </thead>
               <tbody>{rows.map((it) => <Row key={`${it.Kind}/${it.System}/${it.Object}/${it.Group}`} it={it} />)}</tbody>
             </table>
-            {k !== "snapshots" && rows[0].Severity !== "ok" && <p className="note rp-foot">{rows[0].Text}</p>}
+            {k !== "snapshots" && rows[0].Severity !== "ok" && <p className="note rp-foot"><b>{rows[0].Object}</b>: {rows[0].Text}</p>}
           </section>
         );
       })}

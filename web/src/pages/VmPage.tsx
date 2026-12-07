@@ -10,6 +10,9 @@ import { hopsQ, vmQ } from "../queries";
 import "./vm.css";
 import { PathChanges, usePathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
+import { Purpose } from "../components/Purpose";
+
+const VM_PURPOSE = "One VM: is it slow, why, and the SAN path to each of its disks.";
 
 const ranges = ["1h", "6h", "24h", "168h"];
 const rangeLabel: Record<string, string> = { "1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
@@ -96,6 +99,7 @@ export function VmPage() {
           {d.Host && <><span aria-hidden="true">·</span><Link to={`/hosts/${enc(vc)}/${enc(d.Host)}`}>{d.Host}</Link></>}
           {d.Datastore && <><span aria-hidden="true">·</span>{ds ? <Link to={`/luns/${enc(ds.naa)}`}>{d.Datastore}</Link> : <span>{d.Datastore}</span>}{d.DatastoreSize > 0 && <span className="muted">{bytes(d.DatastoreSize)}</span>}</>}
         </p>
+        <Purpose text={VM_PURPOSE} />
       </header>
       <StaleNote types={["aria", "unisphere", "powerflex", "mds"]} arrays={paths.map((p) => p.Array).filter(Boolean)}
         systems={paths.flatMap((p) => (p.PFSystem ? [p.PFSystem] : []))} switches={paths.map((p) => p.Switch).filter(Boolean)} />
@@ -236,6 +240,7 @@ function VmSkeleton({ vc, name }: { vc: string; name: string }) {
           <span className="status pending">Checking…</span>
         </div>
         <p className="vmmeta"><Link to={`/vms?vc=${enc(vc)}`}>{vc}</Link></p>
+        <Purpose text={VM_PURPOSE} />
       </header>
       <div className="vstats" aria-label="At a glance">
         {["Write latency", "Read latency", "IOPS", "Storage", "Paths"].map((l) => <div key={l} className="vstat"><small>{l}</small><Skel /><span>{"\u00a0"}</span></div>)}
@@ -427,7 +432,7 @@ function More({ d, disks, tab, onTab }: { d: VMDetail; disks: Disk[]; tab: strin
   const tabs = [
     { k: "hbas", label: "HBAs", n: hbas.length, show: hbas.length > 0 },
     { k: "shared", label: "Shared datastore", n: shared.length, show: !!d.Datastore },
-    { k: "issues", label: "Inventory findings", n: issues.length, show: issues.length > 0 },
+    { k: "issues", label: "Findings", n: issues.length, show: issues.length > 0 },
   ].filter((t) => t.show);
   if (!tabs.length) return null;
   // ?more=<tab>; default: inventory findings when there are any, else the first tab.

@@ -177,7 +177,7 @@ export function GroupsView() {
           </select>
           <AppSelect value={app} onChange={(v) => update({ app: v })} count={(a) => a.Groups} />
           {owner && <button type="button" className="tog" aria-pressed onClick={() => update({ owner: "" })} title="Remove this filter">Owner {owner}</button>}
-          <span className="note" style={{ fontSize: 12.5 }}>Given: sum of LUN sizes. Written: allocated, from Unisphere.</span>
+          <span className="note" style={{ fontSize: 12.5 }}>Given: LUN sizes. Written: space the array allocated.</span>
         </div>
         <PagedTable<GroupCap>
           queryKey={["capgroups", q, owner, array, app, sort]}

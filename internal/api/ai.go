@@ -241,6 +241,15 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 			out.Answer = text
 			return nil, false
 		}
+		// A stale source puts a note line before the JSON: keep it for the reader, decode the rest.
+		if strings.HasPrefix(text, "Stale data: ") {
+			if i := strings.IndexByte(text, '\n'); i >= 0 {
+				if out.Note == "" {
+					out.Note = strings.TrimSuffix(text[:i], " Say so when you use these numbers.")
+				}
+				text = text[i+1:]
+			}
+		}
 		var m map[string]any
 		json.Unmarshal([]byte(text), &m)
 		return m, true

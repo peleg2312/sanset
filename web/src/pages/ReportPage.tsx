@@ -5,6 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { api, num, qs, type Report, type ReportCount, type ReportSection } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
+import { Purpose } from "../components/Purpose";
+import { pageFor } from "../components/pages";
 
 function countText(c: ReportCount) {
   if (c.Unit) return `${c.N >= 100 ? num(Math.round(c.N)) : c.N.toFixed(1)} ${c.Unit}`;
@@ -16,10 +18,11 @@ function Section({ s }: { s: ReportSection }) {
     <section className="pn rp-sec" aria-label={s.Title}>
       <div className="ph">
         <h2>{s.Title}</h2>
-        <Link className="rp-link" to={s.Link}>Open page</Link>
+        <Link className="rp-link rp-noprint" to={s.Link}>Open {pageFor(s.Link.split("?")[0])?.label ?? "page"}</Link>
       </div>
       <div className="rp-body">
-        <p className={s.OnlyToday ? "note" : "rp-sum"}>{s.Summary}</p>
+        {/* The counts say the same as the summary sentence, in less space: show one, not both. */}
+        {(s.OnlyToday || !(s.Counts?.length)) && <p className={s.OnlyToday ? "note" : "rp-sum"}>{s.Summary}</p>}
         {!s.OnlyToday && (s.Counts?.length ?? 0) > 0 && (
           <ul className="rp-counts">
             {s.Counts!.map((c) => (
@@ -30,7 +33,7 @@ function Section({ s }: { s: ReportSection }) {
         {(s.Tables ?? []).map((t) => (
           <div key={t.Title} className="rp-tbl">
             <h3>{t.Title}<small>{t.Total > (t.Rows?.length ?? 0) ? `top ${t.Rows?.length ?? 0} of ${num(t.Total)}` : num(t.Total)}</small></h3>
-            <table className="cg-tbl">
+            <table>
               <thead><tr>{t.Cols.map((c, i) => <th key={i}>{c}</th>)}</tr></thead>
               <tbody>
                 {(t.Rows ?? []).map((r, i) => (
@@ -72,11 +75,14 @@ export function ReportPage() {
   return (
     <div className="rp">
       <div className="st-head rp-head">
-        <h1>Daily report<small>{r.Today ? `last 24 hours, ${new Date(r.To).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}` : r.Date}</small></h1>
+        <div>
+          <h1>Daily report<small>{r.Today ? `last 24 hours, ${new Date(r.To).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}` : r.Date}</small></h1>
+          <Purpose />
+        </div>
         <div className="st-act rp-noprint">
           <input type="date" aria-label="Day" max={today} value={date || today} onChange={(e) => set({ date: e.target.value === today ? "" : e.target.value })} />
-          <a className="btn sm" href={`/api/report${qs({ date, format: "md" })}`} target="_blank" rel="noreferrer">Markdown</a>
-          <button type="button" className="btn sm" onClick={() => window.print()}>Print</button>
+          <a className="btn sm" href={`/api/report${qs({ date, format: "md" })}`} target="_blank" rel="noreferrer" title="The same report as Markdown text, to paste in a ticket or mail">Markdown</a>
+          <button type="button" className="btn sm" onClick={() => window.print()} title="Print, or save as PDF">Print</button>
         </div>
       </div>
       <section className="pn rp-sec rp-headline" aria-label="Headline">

@@ -6,6 +6,7 @@ import { FilterInput } from "../components/FilterInput";
 import { Spark } from "../components/Stats";
 import { Failed, Loading } from "../components/Status";
 import "./fabric.css";
+import { Purpose } from "../components/Purpose";
 
 type FlowEnd = { FCID: string; WWPN: string; Switch: string; Port: string; VC: string; Host: string; Cluster: string; VMs: number };
 type FlowRow = {
@@ -186,7 +187,7 @@ export function FlowsPage() {
   const offArr = r.data?.OffArray ?? 0;
   return (
     <div className="fz">
-      <div className="fz-head"><h1>SAN flows{r.data && !show && <small>{off === 0 ? "none slow" : `${num(off)} slow`}</small>}</h1></div>
+      <div className="fz-head"><div><h1>SAN flows{r.data && !show && <small>{off === 0 ? "none slow" : `${num(off)} slow`}</small>}</h1><Purpose /></div></div>
       <details className="fz-how">
         <summary>How to read it</summary>
         <ul className="fz-expl">
@@ -197,9 +198,9 @@ export function FlowsPage() {
       </details>
       {r.data && (
         <div className="fz-kpis">
-          <button type="button" className={`fz-k ${off ? "crit" : ""}`} aria-pressed={!show} onClick={() => set("show", "")}><b>{num(off)}</b><span>slow, off their normal</span></button>
-          <div className={`fz-k ${offArr ? "crit" : ""}`}><b>{num(offArr)}</b><span>time lost in the array</span></div>
-          <div className={`fz-k ${off - offArr ? "warn" : ""}`}><b>{num(off - offArr)}</b><span>in the fabric or host</span></div>
+          <button type="button" className={`fz-k ${off ? "crit" : ""}`} aria-pressed={!show} onClick={() => set("show", "")}><b>{num(off)}</b><span>slow flows</span></button>
+          <div className={`fz-k ${offArr ? "crit" : ""}`}><b>{num(offArr)}</b><span>slow in the array</span></div>
+          <div className={`fz-k ${off - offArr ? "warn" : ""}`}><b>{num(off - offArr)}</b><span>slow in fabric or host</span></div>
           <div className={`fz-k ${without.length ? "warn" : ""}`} title={without.map((x) => `${x.Name}: ${x.Note}`).join("\n") || undefined}>
             <b>{withA.length} / {switches.length}</b><span>switches with SAN Analytics</span>
           </div>
@@ -258,7 +259,7 @@ export function FlowsPage() {
           </div>
           <div className="scroll">
             <table className="fz-flows">
-              <thead><tr><th title="Host, and the switch port the flow is seen on">Initiator</th><th>Target port</th><th>Last {range}</th><th className="n" title="Exchange completion time: total time the switch sees, now, against its last 7 days">Total (ECT)</th><th className="n" title="Data access latency: time spent in the array, now">Array (DAL)</th><th>Time lost in</th><th><span className="sr-only">LUNs</span></th></tr></thead>
+              <thead><tr><th title="Host, and the switch port the flow is seen on">Host</th><th title="Target WWPN and its switch port">Array port</th><th>Last {range}</th><th className="n" title="Exchange completion time: total time the switch sees, now, against its last 7 days">Total (ECT)</th><th className="n" title="Data access latency: time spent in the array, now">Array (DAL)</th><th>Time lost in</th><th><span className="sr-only">LUNs</span></th></tr></thead>
               <tbody>
                 {rows.map((f) => {
                   const key = `${f.Switch}|${f.Initiator.FCID}|${f.Target.FCID}`;

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
+import { Purpose } from "../components/Purpose";
 import { api, arrayLabel, ms, num, postJSON, ratio, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
 
 type Entry = { q: string; a?: AskAnswer; err?: string };
@@ -73,7 +74,7 @@ function RightNow({ onAsk }: { onAsk: (q: string) => void }) {
   const worst = ins.data?.OffNormal?.[0];
   if (worst) {
     rows.push({ key: "off", s: worst.Ratio >= 4 ? "crit" : "warn", ask: "What is off normal right now?", right: `${ms(worst.NowMs)}, ${ratio(worst.Ratio)}`,
-      text: <><b>{num(ins.data!.OffNormalTotal)} off normal</b><span className="note"> worst {worst.ID}</span></> });
+      text: <><b>{num(ins.data!.OffNormalTotal)} slower than normal</b><span className="note"> worst {worst.ID}</span></> });
   }
   const pool = [...(ins.data?.FillingUp ?? [])].filter((p) => p.DaysLeft != null).sort((a, b) => a.DaysLeft! - b.DaysLeft!)[0];
   if (pool) {
@@ -159,7 +160,10 @@ export function AskPage() {
   return (
     <div className={`ask-wrap${empty ? " fresh" : ""}`}>
       <div className="pagehead">
-        <h1>Ask SANset<small title={model ? `Answers by ${model}` : "No AI model set up"}>{model ?? "basic answers"}</small></h1>
+        <div>
+          <h1>Ask SANset<small title={model ? `Answers by ${model}` : "No AI model set up: SANset answers common questions itself"}>{model ?? "built-in answers"}</small></h1>
+          {empty && <Purpose />}
+        </div>
         {!empty && <button type="button" className="btn sm" onClick={() => { setLog([]); setQ(""); }} disabled={ask.isPending}>New question</button>}
       </div>
       {empty ? (

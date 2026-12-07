@@ -2,7 +2,7 @@
 
 /* ---------- VM list ---------- */
 .vml-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 20px; border-bottom: 1px solid var(--line); }
-.vml-head h1 { padding-bottom: 8px; }
+.vml-head > div:first-child { padding-bottom: 10px; }
 .vml-head .tabs { border-bottom: 0; }
 
 /* KPI tiles as one slim strip */
@@ -148,3 +148,5 @@
 .lun-use .st-checks li.ck { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 6px; align-items: baseline; }
 .lun-use .st-checks .sub { display: block; margin-top: 2px; font-size: 12.5px; color: var(--muted); }
 .lun-use .st-checks .sub a { color: var(--ink-2); }
+.vmhead .purpose { grid-column: 1 / -1; margin: 0; }
+.hst .purpose { margin: 0; }

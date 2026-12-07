@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, num, type HealthCheck, type SwitchHealth, type SwitchHealthResp } from "../api";
 import { Failed, Loading } from "../components/Status";
+import { Purpose } from "../components/Purpose";
 
 const tagOf: Record<HealthCheck["state"], [string, string]> = {
   fail: ["crit", "Fail"], warn: ["warn", "Warn"], pass: ["ok", "Pass"], unknown: ["info", "–"],
@@ -44,7 +45,7 @@ export function SwitchHealthPage() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <h1>Switch health<small>{d.Fail + d.Warn ? `${num(d.Fail + d.Warn)} of ${num(total)} switches need a look` : `${num(total)} switches, all fine`}{oneAge ? `, ${oneAge}` : ""}</small></h1>
+        <div><h1>Switch health<small>{d.Fail + d.Warn ? `${num(d.Fail + d.Warn)} of ${num(total)} switches need a look` : `${num(total)} switches, all fine`}{oneAge ? `, ${oneAge}` : ""}</small></h1><Purpose /></div>
       </div>
       <details className="fz-how">
         <summary>How to read it</summary>
@@ -56,7 +57,7 @@ export function SwitchHealthPage() {
         </ul>
       </details>
       {d.Errors?.length ? <p className="note warn">Some readings are missing: {d.Errors.join("; ")}</p> : null}
-      {!total && <section className="pn cg-empty"><p>No MDS switches yet.</p></section>}
+      {!total && <section className="pn cg-empty"><p>No MDS switches yet. Add them in <Link to="/sources">Sources</Link>.</p></section>}
       {findings.length > 0 && (
         <section className="pn cg-sec fadein" aria-label="Findings">
           <div className="ph"><h2>Findings<small>{d.FailChecks ? `${num(d.FailChecks)} fail` : ""}{d.FailChecks && d.WarnChecks ? " · " : ""}{d.WarnChecks ? `${num(d.WarnChecks)} warn` : ""}</small></h2></div>

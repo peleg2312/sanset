@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import "./fabric.css";
+import { Purpose } from "../components/Purpose";
 import { api, enc, postJSON, type AIStatus, type PlanCheck, type PlanResp } from "../api";
 
 const verdictText: Record<PlanCheck["Verdict"], string> = { safe: "Safe", check: "Check", stop: "Stop", unknown: "Not checked" };
@@ -77,13 +78,13 @@ export function ChangePage() {
   return (
     <>
       <div className="st-head">
-        <h1>Check a change<small>verdict per step, before the CAB</small></h1>
+        <div><h1>Check a change</h1><Purpose /></div>
       </div>
       <div className={!r && !check.isPending ? "chk-start" : undefined}>
       <section className="pn">
         <div className="pb">
           <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) check.mutate(text); }}>
-            <label htmlFor="plan" className="note">Paste the plan: CAB ticket, email or NAA list. {model ? `${model} reads it; SANset checks each step.` : "SANset finds hosts, switches, ports, fabrics, FIs and NAAs in it."}</label>
+            <label htmlFor="plan" className="note">Paste the plan, ticket text or a list of NAAs. You get a verdict per step.{model ? ` ${model} reads it.` : ""}</label>
             <textarea id="plan" className="plan-in" rows={9} value={text} onChange={(e) => setText(e.target.value)} placeholder={example} spellCheck={false} />
             <div className="plan-actions">
               <button type="submit" className="btn sm primary" disabled={!text.trim() || check.isPending}>{check.isPending ? "Checking…" : "Check the plan"}</button>

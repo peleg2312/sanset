@@ -737,7 +737,7 @@ func fabricSection(in *reportIn) ReportSection {
 
 // checksSection: open SAN health check findings, the ones new in the window first.
 func checksSection(in *reportIn) ReportSection {
-	sec := ReportSection{ID: "checks", Title: "SAN health checks", Link: "/checks"}
+	sec := ReportSection{ID: "checks", Title: "Setup checks", Link: "/checks"}
 	if in.chkErr != nil {
 		sec.Summary = "Not available: " + in.chkErr.Error()
 		return sec

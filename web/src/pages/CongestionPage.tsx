@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, enc, num, type CongestedPort, type CongestionResp } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
+import { Purpose } from "../components/Purpose";
 
 const roles: { role: CongestedPort["Role"]; title: string; note: string }[] = [
   { role: "culprit", title: "Culprits", note: "the device on the port causes it" },
@@ -38,7 +39,7 @@ export function CongestionPage() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <h1>Fabric congestion<small>{d.Ports.length ? `${num(d.Culprits)} culprit${d.Culprits === 1 ? "" : "s"} · ${num(d.Spreading)} spreading · ${num(d.Victims)} victim${d.Victims === 1 ? "" : "s"}` : "no congestion"}, last 15 min</small></h1>
+        <div><h1>Congestion<small>{d.Ports.length ? `${num(d.Culprits)} culprit${d.Culprits === 1 ? "" : "s"} · ${num(d.Spreading)} spreading · ${num(d.Victims)} victim${d.Victims === 1 ? "" : "s"}` : "no congestion"}, last 15 min</small></h1><Purpose /></div>
       </div>
       <StaleNote types={["mds"]} />
       <details className="fz-how">
@@ -53,7 +54,7 @@ export function CongestionPage() {
       {!d.RxWait && <p className="note">No switch reports RxWait (needs NX-OS 8.5+). Victims show only if they also wait to send.</p>}
       {!d.Ports.length && (
         <section className="pn cg-empty">
-          <p>No port waits for credits, and none runs over {(d.UtilBad * 100).toFixed(0)}% of line rate.</p>
+          <p>No congestion. No port waits for credits or runs over {(d.UtilBad * 100).toFixed(0)}% busy. Port errors are on <Link to="/fabric">Fabrics and zones</Link>.</p>
         </section>
       )}
       {roles.map(({ role, title, note }) => {
@@ -65,7 +66,7 @@ export function CongestionPage() {
             <div className="scroll">
               <table className="fixed cg-tbl">
                 <thead>
-                  <tr><th>Port</th><th>Attached</th><th>Reading</th><th className="r">TxWait</th><th className="r">RxWait</th><th className="r">Util</th><th className="r" title="Credit loss recoveries, last 24 hours">Loss 24h</th><th className="r" title="Worst 15 minutes of TxWait in the last 24 hours">Peak 24h</th></tr>
+                  <tr><th>Port</th><th>Connected to</th><th>Cause</th><th className="r">TxWait</th><th className="r">RxWait</th><th className="r" title="Link use, share of line rate">Busy</th><th className="r" title="Credit loss recoveries, last 24 hours">Credit loss</th><th className="r" title="Worst 15 minutes of TxWait in the last 24 hours">Peak 24h</th></tr>
                 </thead>
                 <tbody>
                   {rows.slice(0, all[role] ? 500 : 12).map((p) => (

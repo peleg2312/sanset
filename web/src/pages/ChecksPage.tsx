@@ -6,6 +6,7 @@ import { api, ApiError, changeRefLink, num, qs, type CheckIgnore, type CheckRow,
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { when } from "../components/ChangeList";
+import { Purpose } from "../components/Purpose";
 
 const areas: [string, string][] = [["hosts", "Hosts and HBAs"], ["zoning", "Zoning"], ["vmware", "VMware"], ["ucs", "UCS"]];
 const PAGE = 25;
@@ -29,7 +30,7 @@ function age(iso: string): string {
 export function ChecksPage() {
   const [{ open: openId }, set] = useUrlState({ open: "" });
   const q = useQuery({ queryKey: ["checks"], queryFn: ({ signal }) => api<ChecksResp>("/api/checks", signal), refetchInterval: 120_000 });
-  if (q.isPending) return <Loading what="health checks" />;
+  if (q.isPending) return <Loading what="setup checks" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
   const checks = d.Checks ?? [];
@@ -37,7 +38,7 @@ export function ChecksPage() {
   return (
     <>
       <div className="st-head">
-        <h1 title="Checked on every topology build from vCenter exports, MDS logins and zones, Unisphere and UCS Central">Health checks<small>{num(d.Passing)} of {num(ran)} pass · {num(d.Open)} open finding{d.Open === 1 ? "" : "s"}{d.Ignored ? ` · ${num(d.Ignored)} ignored` : ""}</small></h1>
+        <div><h1 title="Checked on every topology build from vCenter exports, MDS logins and zones, Unisphere and UCS Central">Setup checks<small>{num(d.Passing)} of {num(ran)} pass · {num(d.Open)} open finding{d.Open === 1 ? "" : "s"}{d.Ignored ? ` · ${num(d.Ignored)} ignored` : ""}</small></h1><Purpose /></div>
       </div>
       <div className="st-kpis">
         {(["crit", "warn", "info"] as const).map((sev) => {

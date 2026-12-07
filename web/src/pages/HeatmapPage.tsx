@@ -6,12 +6,13 @@ import { Failed, Loading } from "../components/Status";
 import { useUrlState } from "../components/urlState";
 import "./fabric.css";
 import { StaleNote } from "../components/Stale";
+import { Purpose } from "../components/Purpose";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["ontap", "ONTAP"], ["powerflex", "PowerFlex"]];
 const ranges: [string, string][] = [["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
 const cellSize: Record<string, string> = { "24h": "30-min cells", "7d": "4-hour cells", "30d": "daily cells" };
-const colours: [string, string][] = [["latency", "Write latency"], ["baseline", "vs own normal"]];
-const hides: [number, string][] = [[0, "any"], [100, "100 IOPS"], [1000, "1,000 IOPS"]];
+const colours: [string, string][] = [["latency", "Write latency"], ["baseline", "Times normal"]];
+const hides: [number, string][] = [[0, "Any"], [100, "100"], [1000, "1,000"]];
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", powerflex: "PowerFlex" };
 
 // Sequential sand-to-red scale; each step is darker, so it reads without hue. The first (healthy) step stays quiet.
@@ -152,7 +153,7 @@ export function HeatmapPage() {
   const ratio = picked && pv != null && picked.r.Baseline ? pv / picked.r.Baseline : null;
   return (
     <div className="fz">
-      <div className="fz-head"><h1>Latency heatmap<small>{headline}</small></h1></div>
+      <div className="fz-head"><div><h1>Latency heatmap<small>{headline}</small></h1><Purpose /></div></div>
       <StaleNote types={["unisphere", "powerflex"]} />
       {d.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
       <section className="pn fz-bar" aria-label="Filters">
@@ -172,12 +173,12 @@ export function HeatmapPage() {
             {ranges.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
-        <label className="fz-f">Colour
+        <label className="fz-f">Show
           <select className="sel" value={by} onChange={(e) => set({ by: e.target.value })}>
             {colours.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
-        <label className="fz-f">Min
+        <label className="fz-f">Min IOPS
           <select className="sel" value={hide} onChange={(e) => set({ hide: Number(e.target.value) })}>
             {hides.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
@@ -192,7 +193,7 @@ export function HeatmapPage() {
           </div>
         </div>
         {d.Rows.length === 0 ? (
-          <div className="empty">No latency series for this choice yet.</div>
+          <div className="empty">No latency data for this choice. Try All platforms or a longer range.</div>
         ) : (
           <div className="scroll pb">
             <div ref={grid} className="heat fz-heat" style={{ gridTemplateColumns: `minmax(170px, 230px) repeat(${d.Cells.length}, minmax(12px, 1fr))` }} role="grid" aria-label="Latency heatmap" onKeyDown={onKey}>
@@ -233,7 +234,7 @@ export function HeatmapPage() {
           </div>
         )}
         <div className="fz-pager">
-          <span>{num(d.Rows.length)} of {num(d.Total)} groups, volumes and pools · array side only</span>
+          <span>{num(d.Rows.length)} of {num(d.Total)} groups, volumes and pools · measured at the array · click a cell for detail</span>
           {d.Rows.length < d.Total && <button type="button" className="btn xs" onClick={() => set({ limit: limit + 50 })}>50 more</button>}
         </div>
       </section>

@@ -8,6 +8,7 @@ import { PagedTable, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { Failed } from "../components/Status";
 import { LatencyCell, SparkCell, useStat } from "../components/Stats";
+import { Purpose } from "../components/Purpose";
 
 // Arrays behind the volumes, in the order the bars stack them.
 const backends: [string, string, string][] = [
@@ -138,7 +139,7 @@ export function OcpPage() {
   if (sum.isSuccess && cs.length === 0)
     return (
       <>
-        <div className="st-head"><h1>OpenShift volumes</h1></div>
+        <div className="st-head"><div><h1>OpenShift volumes</h1><Purpose /></div></div>
         <section className="pn"><div className="empty">No OpenShift cluster is polled yet. Add a source of type openshift (docs/openshift.md).</div></section>
       </>
     );
@@ -152,7 +153,7 @@ export function OcpPage() {
   return (
     <>
       <div className="st-head">
-        <h1>OpenShift volumes{sum.data && <small>{num(t.pvs)} · {bytes(t.size)} · {cs.length} cluster{cs.length > 1 ? "s" : ""}</small>}</h1>
+        <div><h1>OpenShift volumes{sum.data && <small>{num(t.pvs)} · {bytes(t.size)} · {cs.length} cluster{cs.length > 1 ? "s" : ""}</small>}</h1><Purpose /></div>
         {(t.unbound > 0 || t.unlinked > 0) && (
           <p className="note st-flags">
             {t.unbound > 0 && <button type="button" className="linkish warn" aria-pressed={hl === "unbound"} onClick={() => set("health", hl === "unbound" ? "" : "unbound")} title="Released volumes that still hold a LUN">{num(t.unbound)} released</button>}

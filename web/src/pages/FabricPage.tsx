@@ -10,6 +10,7 @@ import { Failed, Loading } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
+import { Purpose } from "../components/Purpose";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -130,8 +131,8 @@ export function FabricList() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <h1>Fabrics and zones<small>{parts.length ? `ports: ${parts.join(" · ")}` : "every port normal"}, last hour</small></h1>
-        {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">Congestion</Link></div>}
+        <div><h1>Fabrics and zones<small>{parts.length ? `ports: ${parts.join(" · ")}` : "every port normal"}, last hour</small></h1><Purpose /></div>
+        {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">See congestion</Link></div>}
       </div>
       <StaleNote types={["mds"]} />
       {!h.Metrics && <div className="note">No metrics store: port load and errors are unknown. Logins and zones still show.</div>}
@@ -153,8 +154,8 @@ export function FabricList() {
         <section className="fz-card" aria-labelledby="h-sym">
           <div><h2 id="h-sym">A/B symmetry</h2></div>
           <div className="fz-facts">
-            <div title="ESXi hosts with HBAs logged in on one fabric only"><small>One-fabric hosts</small><b className={sym.HostsOneFabric ? "crit" : undefined}>{num(sym.HostsOneFabric)}</b></div>
-            <div title="Host HBAs logged in to no polled switch"><small>HBAs offline</small><b className={sym.HBAsNotLoggedIn ? "crit" : undefined}>{num(sym.HBAsNotLoggedIn)}</b></div>
+            <div title="ESXi hosts with HBAs logged in on one fabric only"><small>One-fabric hosts</small><b className={sym.HostsOneFabric ? "crit" : undefined}>{sym.HostsOneFabric ? <Link style={{ color: "inherit" }} to="/checks?open=host_one_fabric">{num(sym.HostsOneFabric)}</Link> : "0"}</b></div>
+            <div title="Host HBAs logged in to no polled switch"><small>HBAs offline</small><b className={sym.HBAsNotLoggedIn ? "crit" : undefined}>{sym.HBAsNotLoggedIn ? <Link style={{ color: "inherit" }} to="/checks?open=hba_not_logged_in">{num(sym.HBAsNotLoggedIn)}</Link> : "0"}</b></div>
             <div title={`Zones in A minus zones in B: ${num(sym.Zones.A ?? 0)} vs ${num(sym.Zones.B ?? 0)}`}><small>Zone gap</small><b>{num(zoneDiff)}</b></div>
           </div>
         </section>
@@ -178,7 +179,7 @@ export function FabricList() {
         </div>
         <div className="scroll">
           <table>
-            <thead><tr><th>Switch port</th><th>Connected to</th><th>Fabric</th><th className="n">CRC, 1 h</th><th className="n">TxWait</th><th className="n">Busy</th><th>Likely cause</th></tr></thead>
+            <thead><tr><th>Switch port</th><th>Connected to</th><th>Fabric</th><th className="n" title="CRC errors, last hour">CRC errors</th><th className="n" title="TxWait: share of time the port had frames to send and no credits">Waiting</th><th className="n">Busy</th><th>Likely cause</th></tr></thead>
             <tbody className="fadein" key={`${fabric}|${kind}|${pg}`}>
               {probs.slice(pg * per, pg * per + per).map((p) => (
                 <tr key={p.Switch + p.Port} className={p.State === "down" || p.State === "errors" ? "hot" : undefined}>
@@ -191,7 +192,7 @@ export function FabricList() {
                   <td>{p.Cause}</td>
                 </tr>
               ))}
-              {!probs.length && <tr><td colSpan={7} className="note">No port matches.</td></tr>}
+              {!probs.length && <tr><td colSpan={7} className="note">{fabric || kind ? "No port matches. Set Type to Any problem." : "No problem ports."}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -228,7 +229,7 @@ export function FabricList() {
       )}
 
       <section className="pn" aria-labelledby="h-hyg">
-        <div className="ph"><h2 id="h-hyg">Zoning hygiene</h2><span className="note">active zonesets</span></div>
+        <div className="ph"><h2 id="h-hyg">Zoning problems</h2><Link className="note" to="/checks">All setup checks</Link></div>
         <ul className="fz-rows">
           {Object.keys(hygieneText).map((k) => (
             <li key={k}>
@@ -397,6 +398,7 @@ export function SwitchPage() {
           {fsw?.Available && <Link className="btn sm" to={`/flows?switch=${enc(name)}`}>Flows</Link>}
           <Link className="btn sm" to={`/impact?kind=switch&value=${enc(d.Name)}`}>Impact if down</Link>
         </div>
+        <Purpose text="One MDS switch: its ports, who is logged in on each, and which ports need a look." />
       </div>
       <StaleNote types={["mds"]} switches={[d.Name]} />
       <div className="fz-kpis">

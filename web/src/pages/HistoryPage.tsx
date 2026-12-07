@@ -5,6 +5,7 @@ import { api, changeKinds, num, qs, type Change, type ChangePage } from "../api"
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { ChangeList, when } from "../components/ChangeList";
+import { Purpose } from "../components/Purpose";
 
 const PAGE = 50;
 const spans: [string, string, string][] = [["24h", "24h", "24 hours"], ["7d", "7d", "7 days"], ["30d", "30d", "30 days"], ["90d", "90d", "90 days"]];
@@ -48,7 +49,7 @@ export function HistoryPage() {
   return (
     <>
       <div className="st-head chg-head">
-        <h1>What changed</h1>
+        <div><h1>What changed</h1><Purpose /></div>
         <div className="seg sm" role="group" aria-label="How far back">
           {spans.map(([v, l, full]) => <button key={v} type="button" aria-pressed={since === v} aria-label={`Last ${full}`} onClick={() => set({ since: v, offset: 0 })}>{l}</button>)}
         </div>
@@ -70,7 +71,7 @@ export function HistoryPage() {
           ))}
         </div>
         {rows.length === 0 ? (
-          <div className="empty">No changes{kind || q ? " match" : ""} in the last {spans.find(([v]) => v === since)?.[2] ?? since}.</div>
+          <div className="empty">No changes{kind || q ? " match" : ""} in the last {spans.find(([v]) => v === since)?.[2] ?? since}.{since !== "90d" && " Try a longer range."}</div>
         ) : (
           <div className="scroll"><ChangeList rows={rows} dim={r.isPlaceholderData} /></div>
         )}
@@ -87,8 +88,8 @@ export function HistoryPage() {
       <details className="how" style={{ margin: "4px 2px" }}>
         <summary>How it's measured</summary>
         <p>
-          Each topology build is compared with the one before (hourly, or when a source changes), so a change is known to within that window.
-          Sources missing from a build are not compared, so an outage never reads as removals.
+          SANset compares each map build with the one before: hourly, or when a source changes. So times are right to within that hour.
+          A source that was down is skipped, so an outage never shows as removals.
         </p>
       </details>
     </>
