@@ -541,3 +541,9 @@ tr.plan-stop { background: #fdf5f2; }
 .ck-ask .inp { min-height: 28px; height: 28px; font-size: 13px; flex: 1; min-width: 0; }
 .ck-why { display: flex; gap: 8px; align-items: center; font-size: 13px; }
 .ck-why span { flex: 1; }
+
+/* Pressed: feedback on the press itself, before the next page or rows arrive. */
+.nav a:active:not(.active) { background: var(--line); color: var(--ink); }
+.seg button:active:not([aria-pressed="true"]), .tog:active:not([aria-pressed="true"]) { background: #f3ebe2; color: var(--ink); }
+.tabs a:active, .tabs button:active, th button:active { color: var(--ink); opacity: .7; }
+.vml-kpi:active, .kpi:active, .fz-k:active, .ent:active { background: #f7f1ea; }
