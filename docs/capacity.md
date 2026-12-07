@@ -21,9 +21,40 @@ One row per pool, read from VictoriaMetrics through vmauth:
   `subscribed_total_tb` (9.2+), or `total_usable_cap_gb`, `total_allocated_cap_gb`, `total_subscribed_cap_gb` (older).
   A failed read logs a warning and keeps last hour's numbers; it never blocks the performance pull.
 - **Harvest metric names** `aggr_space_used` and `aggr_space_total` with labels `cluster` and `aggr`.
-- Not built yet (needs data we do not collect): the per storage group and per owner breakdown, the "biggest growers"
-  list and front-end director headroom from the mockup. Storage group sizes need the enhanced API `storage-groups`
-  object with its capacity field; owners need a naming rule or vCenter tags from the site.
+- Not built yet: front-end director headroom from the mockup.
+
+## By owner and by storage group (`/capacity?view=owners|groups`)
+`GET /api/capacity/summary`, `GET /api/capacity/owners?q=&sort=&offset=&limit=`,
+`GET /api/capacity/groups?q=&array=&owner=&platform=&sort=&offset=&limit=` (sort: `size`, `used`, `pct`, `growth`,
+`devices`/`groups`, `owner`, `group`; `-` for descending). Built once a minute per snapshot; at site scale the
+first answer takes about 0.5 s, pages after that a few ms.
+
+| Number | From |
+|---|---|
+| Given | Sum of the device sizes in the group (topology: Unisphere volumes `cap_gb`, PowerFlex volume size) |
+| Written | Unisphere `StorageGroup` performance metric `AllocatedCapacity` (GB), stored as `sanset_powermax_storage_group_allocated_capacity` |
+| Last 30 days | Written now minus written 30 days ago (one range query, two points) |
+
+- **Owner** comes from the storage group name: the `api.owners` rules in config, tried in order, first match wins.
+  With no rules, the default drops `SG_`/`_SG` and `_RDM` (`SG_ORA_PROD_RDM` is owned by `ORA_PROD`). When no rule
+  matches (and always for PowerFlex volumes), the owner is who uses it: the OpenShift cluster and namespace of the
+  PV on it, else the vSphere compute cluster whose hosts see it (the first by name), else "Other hosts" (non-ESXi
+  SDCs), else "Not in use".
+
+  ```yaml
+  api:
+    owners:
+      - match: '^SG_([A-Z0-9]+)_'          # SG_ORA_PROD_RDM -> ORA
+        owner: '$1'
+      - match: '^ocp-dev'                  # on: group (default), cluster or namespace
+        on: cluster
+        owner: 'Dev platform'
+  ```
+- A device in a cascaded parent and child group counts in both group rows but once for its owner. Its share of
+  written space comes from the smallest group it is in that has a number (the child).
+- Written space is PowerMax only; PowerFlex volumes count in given space. ONTAP LUNs are not in the topology.
+- **To confirm on site:** that the enhanced `performance-categories/StorageGroup` answer carries `AllocatedCapacity`
+  (it is a StorageGroup metric in Unisphere 10; run `sanset probe`). Without it the page shows given space only.
 
 ## Reclaim and risks (`/reclaim`, `GET /api/reclaim?kind=&safe=1|0&offset=&limit=`)
 Computed once per topology snapshot (cached), then filtered and paged on the server. At full estate scale the whole

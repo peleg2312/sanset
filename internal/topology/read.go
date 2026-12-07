@@ -12,8 +12,9 @@ import (
 type Snapshot struct {
 	db *sql.DB
 
-	mu      sync.Mutex
-	reclaim *Reclaim // cached: a snapshot never changes
+	mu       sync.Mutex
+	reclaim  *Reclaim  // cached: a snapshot never changes
+	holdings []Holding // cached, as reclaim
 }
 
 // Open opens a snapshot read-only and checks its schema version.

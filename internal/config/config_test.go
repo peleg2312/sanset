@@ -115,3 +115,11 @@ sources:
 		}
 	}
 }
+
+func TestOwnerRulesValidated(t *testing.T) {
+	c := &Config{API: API{Owners: []OwnerRule{{Match: "^SG_(["}, {Match: "x", On: "vcenter"}}}}
+	err := c.Validate()
+	if err == nil || !strings.Contains(err.Error(), "api.owners[0]") || !strings.Contains(err.Error(), "api.owners[1]") {
+		t.Fatalf("want both rules refused, got %v", err)
+	}
+}

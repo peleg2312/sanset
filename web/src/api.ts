@@ -141,6 +141,15 @@ export type Pool = {
   Platform: string; Array: string; Name: string; Used: number; Total: number; Subscribed: number;
   GrowthPerDay: number; DaysLeft: number | null; DaysLow: number | null; DaysHigh: number | null; History: [number, number][] | null;
 };
+export type GroupCap = {
+  Platform: string; Array: string; Group: string; Devices: number; Bytes: number; Used: number | null; Growth: number | null;
+  Owner: string; OwnerBy: string; Owners: number;
+};
+export type OwnerCap = { Owner: string; By: string; Bytes: number; Used: number | null; Growth: number | null; UsedOf: number; Groups: number; Devices: number };
+export type CapSummary = {
+  Bytes: number; Used: number | null; Growth: number | null; UsedOf: number; Owners: number; Groups: number;
+  Top: OwnerCap[] | null; Growers: GroupCap[] | null; NotInUse: OwnerCap; Rules: number; MetricsErr?: string;
+};
 export type Capacity = { Window: string; Pools: Pool[]; Errors: string[] | null };
 export type ReclaimItem = { Kind: string; Ref: string; Name: string; Where: string; SizeBytes: number; Detail: string; Safe: boolean; Reason: string };
 export type ReclaimTotal = { Count: number; Safe: number; Bytes: number };
