@@ -41,6 +41,7 @@ a { color: var(--ink); }
 .drop a { display: flex; gap: 10px; align-items: baseline; padding: 10px 14px; text-decoration: none; border-bottom: 1px solid var(--line-2); }
 .drop a[aria-selected="true"], .drop a:hover { background: var(--line-2); color: var(--ink); }
 .meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-left: auto; font-size: 13px; color: #cfc8dc; }
+.meta .ghost { visibility: hidden; }
 .pill { border: 1px solid #4a4262; border-radius: 999px; padding: 4px 10px; }
 .meta .asof { color: #a9a1b8; font-size: 12.5px; white-space: nowrap; }
 .meta .asof.old { color: #f0b45a; font-weight: 600; }
