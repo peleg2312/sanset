@@ -1,4 +1,5 @@
-import { Link } from "react-router-dom";
+import { useEffect } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, issueText, latState, ms, num, type ArrayHealth, type Capacity, type Estate, type Sources, type Summary } from "../api";
 import { Failed, Loading } from "../components/Status";
@@ -65,6 +66,12 @@ export function Home() {
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
   const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), retry: false });
   const cap = useQuery({ queryKey: ["capacity", "30d"], queryFn: ({ signal }) => api<Capacity>("/api/capacity?window=30d", signal), retry: false });
+  // The header's "open problems" link is /#problems: scroll there once the panel is drawn.
+  const { hash, key } = useLocation();
+  const drawn = q.isSuccess;
+  useEffect(() => {
+    if (drawn && hash === "#problems") document.getElementById("problems-panel")?.scrollIntoView({ block: "start" });
+  }, [drawn, hash, key]);
   if (q.isPending) return <Loading what="the estate" />;
   if (q.isError) return <Failed error={q.error} />;
   const s = q.data.Summary;

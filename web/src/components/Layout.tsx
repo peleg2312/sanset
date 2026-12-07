@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Estate, type Sources, type Summary } from "../api";
 import { UserMenu } from "./Auth";
@@ -71,15 +71,15 @@ export function Layout() {
   return (
     <>
       <header className="top">
-        <a className="brand" href="/" aria-label="SANset home">
+        <Link className="brand" to="/" aria-label="SANset home">
           <Logo />
           SANset
-        </a>
+        </Link>
         <SearchBox />
         <div className="meta">
           {built && <span>Data as of {built.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>}
           <span className="pill">Dark site, read-only</span>
-          <a className={`alerts${open ? "" : " calm"}`} href="/#problems">{open ? `${open} open problem${open > 1 ? "s" : ""}` : "No open problems"}</a>
+          <Link className={`alerts${open ? "" : " calm"}`} to="/#problems">{open ? `${open} open problem${open > 1 ? "s" : ""}` : "No open problems"}</Link>
           <UserMenu />
         </div>
       </header>
