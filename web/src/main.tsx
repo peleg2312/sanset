@@ -50,6 +50,8 @@ const OpticsPage = page(pages.OpticsPage, "OpticsPage");
 const ReplicationPage = page(pages.ReplicationPage, "ReplicationPage");
 const SwitchHealthPage = page(pages.SwitchHealthPage, "SwitchHealthPage");
 const AppsPage = page(pages.AppsPage, "AppsPage");
+const HealthPage = page(pages.HealthPage, "HealthPage");
+const ReportPage = page(pages.ReportPage, "ReportPage");
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -90,10 +92,12 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="change" element={<ChangePage />} />
               <Route path="history" element={<HistoryPage />} />
               <Route path="checks" element={<ChecksPage />} />
+              <Route path="health" element={<HealthPage />} />
               <Route path="heatmap" element={<HeatmapPage />} />
               <Route path="neighbours" element={<NeighboursPage />} />
               <Route path="capacity" element={<CapacityPage />} />
               <Route path="apps" element={<AppsPage />} />
+              <Route path="report" element={<ReportPage />} />
               <Route path="sources" element={<SourcesPage />} />
               <Route path="reclaim" element={<ReclaimPage />} />
               <Route path="settings" element={<SettingsPage />} />

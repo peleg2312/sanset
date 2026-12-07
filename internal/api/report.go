@@ -1,0 +1,1117 @@
+package api
+
+// Daily health and capacity report (docs/report.md): one printable page for a
+// day, built from the same loaders and caches the pages use (no HTTP round
+// trip, no extra source call). GET /api/report?date=YYYY-MM-DD (today by
+// default) answers JSON; format=md answers Markdown for the AI brain or for a
+// mail job someone else runs. SANset itself sends nothing anywhere.
+//
+// Today covers the last 24 hours. A past day covers that calendar day where
+// the history allows it (slow storage over the day from VictoriaMetrics, check
+// findings first seen that day, changes recorded that day); sections that only
+// exist as "now" (fabric, replication, capacity, idle storage, source
+// freshness) say "only today".
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+const (
+	reportTTL      = 10 * time.Minute
+	reportTop      = 5
+	reportBackDays = 90 // how far back a past day may be asked for
+	runwayCrit     = 30.0
+	runwayWarn     = 90.0
+)
+
+// ReportCount is one number in a section, with how bad it is.
+type ReportCount struct {
+	Label string
+	N     float64
+	Unit  string `json:",omitempty"` // "" = a count; "TB", "GB"
+	Level string // crit | warn | ok | info
+	head  bool   // also shown in the headline
+}
+
+// ReportTable is the top rows of one list, with the page that has them all.
+type ReportTable struct {
+	Title string
+	Cols  []string
+	Rows  [][]string
+	Links []string `json:",omitempty"` // per row, "" = none
+	Total int      // rows in the full list
+	Link  string   // the page with the full list
+}
+
+// ReportSection is one short part of the report.
+type ReportSection struct {
+	ID, Title string
+	Link      string
+	Summary   string // one line for people
+	Counts    []ReportCount
+	Tables    []ReportTable
+	Note      string // what is missing or approximate
+	OnlyToday bool   // no history for a past day
+}
+
+// Report is the whole report for one day.
+type Report struct {
+	Date       string // YYYY-MM-DD, local time
+	Today      bool
+	From, To   time.Time // the window the report covers
+	At         time.Time // when it was built
+	BuiltAt    string    // topology snapshot build time
+	Fresh      int       // sources with fresh numbers
+	Stale      []string  // sources whose numbers are old ("Unisphere unis04")
+	FreshNote  string    `json:",omitempty"`
+	Problems   int       // headline lines that are crit or warn (kinds of problem, not objects)
+	Headline   []ReportCount
+	Sections   []ReportSection
+	SlowMs     float64
+	SlowRatio  float64
+	RunwayWarn float64
+}
+
+// reportDay is the window a report covers.
+type reportDay struct {
+	Date     string
+	From, To time.Time
+	Today    bool
+}
+
+// parseReportDay reads ?date=; empty or today is the last 24 hours.
+func parseReportDay(v string, now time.Time) (reportDay, error) {
+	today := now.Format(time.DateOnly)
+	if v == "" || v == today {
+		return reportDay{Date: today, From: now.Add(-24 * time.Hour), To: now, Today: true}, nil
+	}
+	d, err := time.ParseInLocation(time.DateOnly, v, now.Location())
+	if err != nil {
+		return reportDay{}, errors.New("date: want YYYY-MM-DD")
+	}
+	if d.After(now) {
+		return reportDay{}, errors.New("date: in the future")
+	}
+	if now.Sub(d) > reportBackDays*24*time.Hour {
+		return reportDay{}, fmt.Errorf("date: only the last %d days", reportBackDays)
+	}
+	return reportDay{Date: v, From: d, To: d.AddDate(0, 0, 1)}, nil
+}
+
+// report answers /api/report?date=&format=md.
+func (s *Server) report(w http.ResponseWriter, r *http.Request) {
+	day, err := parseReportDay(r.URL.Query().Get("date"), time.Now())
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	rep, err := s.loadReportCached(day)
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	if f := r.URL.Query().Get("format"); f == "md" || f == "markdown" || f == "text" {
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write([]byte(rep.Markdown()))
+		return
+	}
+	writeJSON(w, rep)
+}
+
+// loadReportCached keeps each day's report 10 minutes per snapshot.
+func (s *Server) loadReportCached(day reportDay) (*Report, error) {
+	t, err := s.Snaps.Get()
+	if err != nil {
+		return nil, err
+	}
+	sha, _ := s.Snaps.Info()
+	return s.reportCache.getTTL(day.Date+"|"+sha, reportTTL, func() (*Report, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		return s.loadReport(ctx, t, sha, day), nil
+	})
+}
+
+// reportIn is everything the section builders read. A nil part with its
+// error set means that loader failed; the section says so and the rest stands.
+type reportIn struct {
+	day reportDay
+
+	fresh    *freshnessResp
+	freshErr error
+
+	est    *Estate
+	estErr error
+	peaks  *slowPeaks
+	peakEr error
+
+	cong     *congestionResp
+	congErr  error
+	optics   *opticsResp
+	optErr   error
+	sh       *switchHealthResp
+	shErr    error
+	fab      *FabricHealth
+	fabErr   error
+	checks   []topology.CheckResult
+	findings []topology.Finding
+	ignores  []config.CheckIgnore
+	chkErr   error
+	repl     *replSet
+	replErr  error
+	capa     *capacityResp
+	capErr   error
+	idle     *idleSet
+	idleErr  error
+	changes  *topology.ChangePage
+	chgErr   error
+}
+
+var errNoMetrics = errors.New("metrics store not configured")
+
+// loadReport calls the loaders directly, a few at a time (each runs its own
+// parallel VictoriaMetrics reads), through the caches the pages fill.
+func (s *Server) loadReport(ctx context.Context, t *topology.Snapshot, sha string, day reportDay) *Report {
+	in := &reportIn{day: day, ignores: s.checkIgnores()}
+	bg := func(d time.Duration) (context.Context, context.CancelFunc) { return context.WithTimeout(ctx, d) }
+	var jobs []func()
+	jobs = append(jobs,
+		func() {
+			c, cancel := bg(20 * time.Second)
+			defer cancel()
+			in.checks, in.chkErr = t.CheckResults(c)
+			if in.chkErr == nil {
+				in.findings, in.chkErr = t.Findings(c, "")
+			}
+		},
+		func() {
+			c, cancel := bg(20 * time.Second)
+			defer cancel()
+			in.changes, in.chgErr = t.Changes(c, topology.ChangeQuery{From: day.From.UTC().Format(time.RFC3339), To: day.To.UTC().Format(time.RFC3339)},
+				topology.Page{Limit: reportTop})
+		},
+	)
+	if s.Metrics == nil {
+		in.estErr, in.peakEr, in.congErr, in.optErr, in.shErr, in.replErr, in.capErr, in.idleErr, in.freshErr =
+			errNoMetrics, errNoMetrics, errNoMetrics, errNoMetrics, errNoMetrics, errNoMetrics, errNoMetrics, errNoMetrics, errNoMetrics
+	} else {
+		jobs = append(jobs, func() {
+			c, cancel := bg(45 * time.Second)
+			defer cancel()
+			in.peaks, in.peakEr = s.loadSlowPeaks(c, t, day.To)
+		})
+	}
+	if s.Metrics != nil && day.Today {
+		jobs = append(jobs,
+			func() { in.fresh, in.freshErr = s.loadFreshness() },
+			func() {
+				in.est, in.estErr = s.estateCache.get("estate", func() (*Estate, error) {
+					c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					return s.loadEstate(c, t)
+				})
+			},
+			func() {
+				in.cong, in.congErr = s.congCache.get(sha, func() (*congestionResp, error) {
+					c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					return s.loadCongestion(c, t)
+				})
+			},
+			func() {
+				in.optics, in.optErr = s.opticsCache.get(sha, func() (*opticsResp, error) {
+					c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					return s.loadOptics(c, t)
+				})
+			},
+			func() {
+				in.sh, in.shErr = s.shCache.get(sha, func() (*switchHealthResp, error) {
+					c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					return s.loadSwitchHealth(c, t)
+				})
+			},
+			func() {
+				in.repl, in.replErr = s.replCache.get("", func() (*replSet, error) {
+					c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					return s.loadReplication(c)
+				})
+			},
+			func() {
+				in.capa, in.capErr = s.capCache.get("90d", func() (*capacityResp, error) {
+					c, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+					defer cancel()
+					resp := s.loadCapacity(c, "90d", 90, time.Now())
+					if len(resp.Errors) == len(capacitySources) {
+						return nil, errors.New(strings.Join(resp.Errors, "; "))
+					}
+					return resp, nil
+				})
+			},
+			func() {
+				in.idle, in.idleErr = s.idleCache.getTTL(sha, idleTTL, func() (*idleSet, error) {
+					c, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+					defer cancel()
+					return s.loadIdle(c, t)
+				})
+			},
+		)
+	}
+	if day.Today {
+		// The fabric page answers without metrics too (logins, zoning, link state from the topology).
+		jobs = append(jobs, func() {
+			in.fab, in.fabErr = s.fabCache.get(sha, func() (*FabricHealth, error) {
+				c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				return s.loadFabric(c, t)
+			})
+		})
+	}
+	runLimited(3, jobs...)
+	rep := buildReport(in, time.Now())
+	if sum, err := t.Summary(ctx); err == nil {
+		rep.BuiltAt = sum.BuiltAt
+	}
+	return rep
+}
+
+// runLimited runs fns, at most n at a time.
+func runLimited(n int, fns ...func()) {
+	sem := make(chan struct{}, n)
+	done := make(chan struct{}, len(fns))
+	for _, f := range fns {
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; done <- struct{}{} }()
+			f()
+		}()
+	}
+	for range fns {
+		<-done
+	}
+}
+
+// slowPeak is one storage group or VM by its worst 15 minutes in the window.
+type slowPeak struct {
+	Key          string // array/sg, or the VM name
+	Peak, Normal float64
+	HasNormal    bool
+}
+
+type slowPeaks struct {
+	Groups, VMs []slowPeak                    // slow at some point in the window, worst first
+	VMInfo      map[string]topology.VMStorage // the top VMs, by name
+	Capped      bool
+	Errors      []string
+}
+
+// loadSlowPeaks reads the worst 15 minutes of every storage group and VM in
+// the 24 hours before end, and their 4-week normal, as of end.
+func (s *Server) loadSlowPeaks(ctx context.Context, t *topology.Snapshot, end time.Time) (*slowPeaks, error) {
+	gkey := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
+	vkey := func(l map[string]string) string { return l["vm"] }
+	var gPk, gNorm, vPk map[string]float64
+	var e [3]error
+	parallel(
+		func() {
+			gPk, e[0] = s.instantAt(ctx, "max by (array, id) (max_over_time(avg_over_time(sanset_powermax_storage_group_write_response_time[15m])[24h:15m]))", end, gkey)
+		},
+		func() {
+			gNorm, e[1] = s.instantAt(ctx, "max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time[28d]))", end, gkey)
+		},
+		func() {
+			vPk, e[2] = s.instantAt(ctx, "max by (vm) (max_over_time(avg_over_time(sanset_vm_write_latency_ms[15m])[24h:15m]))", end, vkey)
+		},
+	)
+	if e[0] != nil && e[2] != nil {
+		return nil, e[0]
+	}
+	out := &slowPeaks{VMInfo: map[string]topology.VMStorage{}}
+	for i, err := range e {
+		if err != nil {
+			out.Errors = append(out.Errors, []string{"storage group peaks", "storage group normal", "VM peaks"}[i]+": "+err.Error())
+		}
+	}
+	out.Groups = pickSlow(gPk, gNorm, lim().SlowMs, lim().SlowRatio)
+	// VMs over the floor, worst first; their normal for the first 500 (as the estate does).
+	var cand []string
+	for vm, v := range vPk {
+		if v >= lim().SlowMs {
+			cand = append(cand, vm)
+		}
+	}
+	sort.Slice(cand, func(i, j int) bool {
+		return vPk[cand[i]] > vPk[cand[j]] || vPk[cand[i]] == vPk[cand[j]] && cand[i] < cand[j]
+	})
+	if len(cand) > 500 {
+		cand, out.Capped = cand[:500], true
+	}
+	vNorm := map[string]float64{}
+	if len(cand) > 0 {
+		var err error
+		vNorm, err = s.instantAt(ctx, fmt.Sprintf("max by (vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms{vm=~%s}[28d]))", metricRE(cand)), end, vkey)
+		if err != nil {
+			out.Errors = append(out.Errors, "VM normal: "+err.Error())
+		}
+	}
+	sub := map[string]float64{}
+	for _, vm := range cand {
+		sub[vm] = vPk[vm]
+	}
+	out.VMs = pickSlow(sub, vNorm, lim().SlowMs, lim().SlowRatio)
+	var top []string
+	for _, v := range out.VMs[:min(reportTop, len(out.VMs))] {
+		top = append(top, v.Key)
+	}
+	if len(top) > 0 {
+		if vms, err := t.VMsStorage(ctx, top); err == nil {
+			for _, v := range vms {
+				if _, ok := out.VMInfo[v.Name]; !ok {
+					out.VMInfo[v.Name] = v
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// instantAt is instant evaluated at a given time.
+func (s *Server) instantAt(ctx context.Context, q string, at time.Time, key func(map[string]string) string) (map[string]float64, error) {
+	ser, err := s.Metrics.QueryRange(ctx, q, at, at, time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]float64{}
+	for _, x := range ser {
+		if n := len(x.Points); n > 0 && x.Points[n-1][1] == x.Points[n-1][1] {
+			out[key(x.Labels)] = x.Points[n-1][1]
+		}
+	}
+	return out, nil
+}
+
+// pickSlow keeps what peaked at or over slowMs and at least ratio times its
+// normal (no normal: the floor alone), worst first. Pure, for tests.
+func pickSlow(peak, normal map[string]float64, slowMs, ratio float64) []slowPeak {
+	out := []slowPeak{}
+	for k, p := range peak {
+		if p < slowMs {
+			continue
+		}
+		n, ok := normal[k]
+		if ok && p < ratio*n {
+			continue
+		}
+		out = append(out, slowPeak{Key: k, Peak: p, Normal: n, HasNormal: ok})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Peak > out[j].Peak || out[i].Peak == out[j].Peak && out[i].Key < out[j].Key
+	})
+	return out
+}
+
+// buildReport puts the sections together. Pure apart from now.
+func buildReport(in *reportIn, now time.Time) *Report {
+	rep := &Report{Date: in.day.Date, Today: in.day.Today, From: in.day.From.UTC(), To: in.day.To.UTC(), At: now.UTC(),
+		SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, RunwayWarn: runwayWarn, Stale: []string{}}
+	switch {
+	case !in.day.Today:
+		rep.FreshNote = "Source freshness: only today."
+	case in.fresh == nil:
+		rep.FreshNote = "Source freshness unknown: " + errText(in.freshErr)
+	default:
+		for _, src := range in.fresh.Sources {
+			if src.Stale {
+				rep.Stale = append(rep.Stale, strings.TrimSpace(src.Label+" "+src.Name))
+			} else {
+				rep.Fresh++
+			}
+		}
+		if in.fresh.Error != "" {
+			rep.FreshNote = "Source ages unknown: " + in.fresh.Error
+		}
+	}
+	rep.Sections = []ReportSection{
+		slowSection(in),
+		fabricSection(in),
+		checksSection(in),
+		replicationSection(in),
+		capacitySection(in),
+		reclaimSection(in),
+		changesSection(in),
+	}
+	rep.Headline = []ReportCount{}
+	for _, sec := range rep.Sections {
+		for _, c := range sec.Counts {
+			if c.head {
+				rep.Headline = append(rep.Headline, c)
+				if c.N > 0 && (c.Level == "crit" || c.Level == "warn") {
+					rep.Problems++
+				}
+			}
+		}
+	}
+	return rep
+}
+
+func errText(err error) string {
+	if err == nil {
+		return "no answer"
+	}
+	return err.Error()
+}
+
+func level(n float64, bad string) string {
+	if n > 0 {
+		return bad
+	}
+	return "ok"
+}
+
+func ms(v float64) string { return fmt.Sprintf("%.1f ms", v) }
+
+func msp(v *float64) string {
+	if v == nil {
+		return "–"
+	}
+	return ms(*v)
+}
+
+func sizeText(b float64) string {
+	switch {
+	case b >= 1<<40:
+		return fmt.Sprintf("%.1f TB", b/(1<<40))
+	case b >= 1<<30:
+		return fmt.Sprintf("%.0f GB", b/(1<<30))
+	}
+	return fmt.Sprintf("%.1f GB", b/(1<<30))
+}
+
+func vmLink(vc, name string) string { return "/vms/" + url.PathEscape(vc) + "/" + url.PathEscape(name) }
+
+func hostLink(ref string) string {
+	vc, h, ok := strings.Cut(ref, "/")
+	if !ok {
+		return ""
+	}
+	return "/hosts/" + url.PathEscape(vc) + "/" + url.PathEscape(h)
+}
+
+// slowSection: slow storage groups and VMs now, and over the window.
+func slowSection(in *reportIn) ReportSection {
+	sec := ReportSection{ID: "slow", Title: "Slow storage and VMs", Link: "/vms?sort=-lat"}
+	var notes []string
+	if in.day.Today {
+		if in.est == nil {
+			notes = append(notes, "Now: "+errText(in.estErr))
+		} else {
+			sec.Counts = append(sec.Counts,
+				ReportCount{Label: "Storage groups slow now", N: float64(len(in.est.Groups)), Level: level(float64(len(in.est.Groups)), "crit"), head: true},
+				ReportCount{Label: "VMs slow now", N: float64(in.est.SlowTotal), Level: level(float64(in.est.SlowTotal), "crit"), head: true})
+			if len(in.est.Groups) > 0 {
+				tb := ReportTable{Title: "Slow storage groups now", Cols: []string{"Array", "Storage group", "Write now", "Normal", "IOPS"},
+					Total: len(in.est.Groups), Link: "/luns?slow=1"}
+				for _, g := range in.est.Groups[:min(reportTop, len(in.est.Groups))] {
+					iops := "–"
+					if g.IOPS != nil {
+						iops = fmt.Sprintf("%.0f", *g.IOPS)
+					}
+					tb.Rows = append(tb.Rows, []string{g.Array, g.Name, msp(g.Now), msp(g.Normal), iops})
+				}
+				sec.Tables = append(sec.Tables, tb)
+			}
+			if len(in.est.Slow) > 0 {
+				tb := ReportTable{Title: "Slowest VMs now", Cols: []string{"VM", "Host", "Write now", "Normal", "Cause"}, Total: in.est.SlowTotal, Link: "/vms?sort=-lat"}
+				causes := map[string]Cause{}
+				for _, c := range in.est.Causes {
+					causes[c.Key] = c
+				}
+				for _, v := range in.est.Slow[:min(reportTop, len(in.est.Slow))] {
+					cause := "host or fabric"
+					if c := causes[v.Cause]; c.Kind == "group" {
+						cause = "storage group " + c.Group
+					}
+					tb.Rows = append(tb.Rows, []string{v.Name, v.Host, msp(v.Now), msp(v.Normal), cause})
+					tb.Links = append(tb.Links, vmLink(v.VC, v.Name))
+				}
+				sec.Tables = append(sec.Tables, tb)
+			}
+			notes = append(notes, in.est.Errors...)
+		}
+	}
+	span := "in the last 24 h"
+	if !in.day.Today {
+		span = "that day"
+	}
+	if in.peaks == nil {
+		notes = append(notes, "Over the day: "+errText(in.peakEr))
+	} else {
+		ng, nv := float64(len(in.peaks.Groups)), float64(len(in.peaks.VMs))
+		sec.Counts = append(sec.Counts,
+			ReportCount{Label: "Storage groups slow " + span, N: ng, Level: level(ng, "warn"), head: !in.day.Today},
+			ReportCount{Label: "VMs slow " + span, N: nv, Level: level(nv, "warn"), head: !in.day.Today})
+		if len(in.peaks.Groups) > 0 {
+			tb := ReportTable{Title: "Worst storage groups " + span, Cols: []string{"Array", "Storage group", "Worst 15 min", "Normal"}, Total: len(in.peaks.Groups), Link: "/heatmap"}
+			for _, g := range in.peaks.Groups[:min(reportTop, len(in.peaks.Groups))] {
+				arr, sg, _ := strings.Cut(g.Key, "/")
+				tb.Rows = append(tb.Rows, []string{arr, sg, ms(g.Peak), normalText(g)})
+			}
+			sec.Tables = append(sec.Tables, tb)
+		}
+		if len(in.peaks.VMs) > 0 {
+			tb := ReportTable{Title: "Worst VMs " + span, Cols: []string{"VM", "Host", "Worst 15 min", "Normal"}, Total: len(in.peaks.VMs), Link: "/vms?sort=-lat"}
+			for _, v := range in.peaks.VMs[:min(reportTop, len(in.peaks.VMs))] {
+				info, ok := in.peaks.VMInfo[v.Key]
+				link := ""
+				if ok {
+					link = vmLink(info.VC, info.Name)
+				}
+				tb.Rows = append(tb.Rows, []string{v.Key, info.Host, ms(v.Peak), normalText(v)})
+				tb.Links = append(tb.Links, link)
+			}
+			sec.Tables = append(sec.Tables, tb)
+		}
+		if in.peaks.Capped {
+			notes = append(notes, "More than 500 VMs went over the latency floor; only the 500 worst were checked against their normal.")
+		}
+		notes = append(notes, in.peaks.Errors...)
+	}
+	sec.Summary = summaryOf(sec.Counts, "Nothing slow.")
+	sec.Note = strings.Join(notes, " ")
+	return sec
+}
+
+func normalText(p slowPeak) string {
+	if !p.HasNormal {
+		return "–"
+	}
+	return ms(p.Normal)
+}
+
+// summaryOf says the non-zero counts in one line, or calm when there are none.
+func summaryOf(cs []ReportCount, calm string) string {
+	var parts []string
+	for _, c := range cs {
+		if c.N > 0 && c.Level != "info" {
+			parts = append(parts, countText(c)+" "+lowerFirst(c.Label))
+		}
+	}
+	if len(parts) == 0 {
+		return calm
+	}
+	return strings.Join(parts, ", ") + "."
+}
+
+// lowerFirst lowers the first letter, not an acronym's ("VMs").
+func lowerFirst(s string) string {
+	if len(s) > 1 && s[1] >= 'A' && s[1] <= 'Z' {
+		return s
+	}
+	return strings.ToLower(s[:1]) + s[1:]
+}
+
+func countText(c ReportCount) string {
+	if c.Unit != "" && c.N >= 100 {
+		return fmt.Sprintf("%.0f %s", c.N, c.Unit)
+	}
+	if c.Unit != "" {
+		return fmt.Sprintf("%.1f %s", c.N, c.Unit)
+	}
+	return fmt.Sprintf("%.0f", c.N)
+}
+
+func onlyToday(sec ReportSection) ReportSection {
+	sec.OnlyToday = true
+	sec.Summary = "Only today: there is no history of this for a past day."
+	return sec
+}
+
+// fabricSection: congestion culprits, weak optics, switch health fails, ports down.
+func fabricSection(in *reportIn) ReportSection {
+	sec := ReportSection{ID: "fabric", Title: "Fabric", Link: "/fabric"}
+	if !in.day.Today {
+		return onlyToday(sec)
+	}
+	var notes []string
+	if in.cong == nil {
+		notes = append(notes, "Congestion: "+errText(in.congErr)+".")
+	} else {
+		n := float64(in.cong.Culprits)
+		sec.Counts = append(sec.Counts, ReportCount{Label: "Congestion culprits", N: n, Level: level(n, "crit"), head: true},
+			ReportCount{Label: "Victim ports", N: float64(in.cong.Victims), Level: level(float64(in.cong.Victims), "warn")},
+			ReportCount{Label: "Links spreading congestion", N: float64(in.cong.Spreading), Level: level(float64(in.cong.Spreading), "warn")})
+		tb := ReportTable{Title: "Congestion culprits", Cols: []string{"Port", "Attached", "Cause", "TxWait", "Util"}, Link: "/congestion"}
+		for _, p := range in.cong.Ports {
+			if p.Role != "culprit" {
+				continue
+			}
+			if tb.Total++; len(tb.Rows) < reportTop {
+				tb.Rows = append(tb.Rows, []string{p.Switch + " " + p.Port, p.Attached, p.Cause, fmt.Sprintf("%.1f%%", p.TxWaitPct), fmt.Sprintf("%.0f%%", p.Util*100)})
+				tb.Links = append(tb.Links, hostLink(p.Host))
+			}
+		}
+		if tb.Total > 0 {
+			sec.Tables = append(sec.Tables, tb)
+		}
+	}
+	if in.optics == nil {
+		notes = append(notes, "Optics: "+errText(in.optErr)+".")
+	} else {
+		weak := float64(in.optics.Bad + in.optics.Weak)
+		sec.Counts = append(sec.Counts, ReportCount{Label: "Weak or failing optics", N: weak, Level: level(weak, "crit"), head: true},
+			ReportCount{Label: "Optics dropping", N: float64(in.optics.Dropping), Level: level(float64(in.optics.Dropping), "warn")})
+		tb := ReportTable{Title: "Optics", Cols: []string{"Port", "Attached", "State", "Rx", "To warning"}, Link: "/optics"}
+		for _, p := range in.optics.Ports {
+			if p.State == "ok" {
+				continue
+			}
+			if tb.Total++; len(tb.Rows) < reportTop {
+				tb.Rows = append(tb.Rows, []string{p.Switch + " " + p.Port, p.Attached, p.State, fmt.Sprintf("%.1f dBm", p.RxDBm), fmt.Sprintf("%.1f dB", p.RxMargin)})
+				tb.Links = append(tb.Links, hostLink(p.Host))
+			}
+		}
+		if tb.Total > 0 {
+			sec.Tables = append(sec.Tables, tb)
+		}
+		notes = append(notes, in.optics.Errors...)
+	}
+	if in.sh == nil {
+		notes = append(notes, "Switch health: "+errText(in.shErr)+".")
+	} else {
+		sec.Counts = append(sec.Counts, ReportCount{Label: "Switch health checks failing", N: float64(in.sh.FailChecks), Level: level(float64(in.sh.FailChecks), "crit"), head: true},
+			ReportCount{Label: "Switch health warnings", N: float64(in.sh.WarnChecks), Level: level(float64(in.sh.WarnChecks), "warn")})
+		tb := ReportTable{Title: "Switch health failures", Cols: []string{"Switch", "Check", "Why"}, Link: "/switch-health"}
+		for _, sw := range in.sh.Switches {
+			for _, c := range sw.Checks {
+				if c.State != "fail" {
+					continue
+				}
+				if tb.Total++; len(tb.Rows) < reportTop {
+					tb.Rows = append(tb.Rows, []string{sw.Switch, c.Title, c.Reason})
+					tb.Links = append(tb.Links, "/switch-health?switch="+url.QueryEscape(sw.Switch))
+				}
+			}
+		}
+		if tb.Total > 0 {
+			sec.Tables = append(sec.Tables, tb)
+		}
+	}
+	if in.fab == nil {
+		notes = append(notes, "Ports: "+errText(in.fabErr)+".")
+	} else {
+		tb := ReportTable{Title: "Ports down", Cols: []string{"Port", "Fabric", "Attached"}, Link: "/fabric"}
+		for _, p := range in.fab.Problems {
+			if p.State != portDown {
+				continue
+			}
+			if tb.Total++; len(tb.Rows) < reportTop {
+				tb.Rows = append(tb.Rows, []string{p.Switch + " " + p.Port, p.Fabric, cmp.Or(p.Attached, p.WWPN)})
+				tb.Links = append(tb.Links, "/fabric/"+url.PathEscape(p.Switch))
+			}
+		}
+		n := float64(tb.Total)
+		sec.Counts = append(sec.Counts, ReportCount{Label: "Ports down", N: n, Level: level(n, "crit"), head: true})
+		if tb.Total > 0 {
+			sec.Tables = append(sec.Tables, tb)
+		}
+	}
+	sec.Summary = summaryOf(sec.Counts, "No congestion culprits, weak optics, switch failures or ports down.")
+	sec.Note = strings.Join(notes, " ")
+	return sec
+}
+
+// checksSection: open SAN health check findings, the ones new in the window first.
+func checksSection(in *reportIn) ReportSection {
+	sec := ReportSection{ID: "checks", Title: "SAN health checks", Link: "/checks"}
+	if in.chkErr != nil {
+		sec.Summary = "Not available: " + in.chkErr.Error()
+		return sec
+	}
+	byID := map[string]topology.CheckResult{}
+	for _, c := range in.checks {
+		byID[c.ID] = c
+	}
+	type row struct {
+		f     topology.Finding
+		at    time.Time
+		isNew bool
+		sev   int
+	}
+	sevRank := map[string]int{"crit": 0, "warn": 1, "info": 2}
+	var rows []row
+	failing := map[string]bool{}
+	for _, f := range in.findings {
+		if ignoredBy(in.ignores, f) != nil {
+			continue
+		}
+		at, _ := time.Parse(time.RFC3339, f.FirstSeen)
+		isNew := !at.IsZero() && !at.Before(in.day.From) && at.Before(in.day.To.Add(time.Second))
+		if !in.day.Today && !isNew {
+			continue // a past day lists what appeared that day (and is still open)
+		}
+		failing[f.Check] = true
+		rows = append(rows, row{f, at, isNew, sevRank[byID[f.Check].Severity]})
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.isNew != b.isNew {
+			return a.isNew
+		}
+		if a.sev != b.sev {
+			return a.sev < b.sev
+		}
+		if !a.at.Equal(b.at) {
+			return a.at.After(b.at)
+		}
+		return a.f.Check+a.f.Object < b.f.Check+b.f.Object
+	})
+	nNew, nCrit := 0, 0
+	for _, r := range rows {
+		if r.isNew {
+			nNew++
+		}
+		if r.sev == 0 {
+			nCrit++
+		}
+	}
+	if in.day.Today {
+		sec.Counts = append(sec.Counts,
+			ReportCount{Label: "New findings in the last 24 h", N: float64(nNew), Level: level(float64(nNew), "warn"), head: true},
+			ReportCount{Label: "Open findings", N: float64(len(rows)), Level: level(float64(len(rows)), "info")},
+			ReportCount{Label: "Critical findings", N: float64(nCrit), Level: level(float64(nCrit), "crit")},
+			ReportCount{Label: "Checks failing", N: float64(len(failing)), Level: "info"})
+	} else {
+		sec.Counts = append(sec.Counts, ReportCount{Label: "New findings that day, still open", N: float64(nNew), Level: level(float64(nNew), "warn"), head: true})
+		sec.Note = "Findings that appeared that day and are still open in today's snapshot; ones fixed since are not kept."
+	}
+	if len(rows) > 0 {
+		tb := ReportTable{Title: "Findings, new first", Cols: []string{"", "Check", "Object", "Detail", "First seen"}, Total: len(rows), Link: "/checks"}
+		for _, r := range rows[:min(reportTop, len(rows))] {
+			c := byID[r.f.Check]
+			mark := c.Severity
+			if r.isNew {
+				mark += " new"
+			}
+			seen := r.f.FirstSeen
+			if !r.at.IsZero() {
+				seen = r.at.Local().Format("Jan 2 15:04")
+			}
+			tb.Rows = append(tb.Rows, []string{mark, cmp.Or(c.Title, r.f.Check), r.f.Object, r.f.Detail, seen})
+			tb.Links = append(tb.Links, "/checks?check="+url.QueryEscape(r.f.Check))
+		}
+		sec.Tables = append(sec.Tables, tb)
+	}
+	sec.Summary = summaryOf(sec.Counts[:1], "No new findings.")
+	if in.day.Today && len(rows) > 0 {
+		sec.Summary = fmt.Sprintf("%d open findings on %d checks, %d new in the last 24 h.", len(rows), len(failing), nNew)
+	}
+	return sec
+}
+
+// replicationSection: SRDF, SnapMirror and snapshot problems.
+func replicationSection(in *reportIn) ReportSection {
+	sec := ReportSection{ID: "replication", Title: "Replication", Link: "/replication"}
+	if !in.day.Today {
+		return onlyToday(sec)
+	}
+	if in.repl == nil {
+		sec.Summary = "Not available: " + errText(in.replErr)
+		return sec
+	}
+	r := in.repl
+	crit := float64(r.SRDF.Crit + r.SnapMirror.Crit + r.Snapshots.Crit)
+	warn := float64(r.SRDF.Warn + r.SnapMirror.Warn + r.Snapshots.Warn)
+	sec.Counts = []ReportCount{
+		{Label: "Replication critical", N: crit, Level: level(crit, "crit"), head: true},
+		{Label: "Replication warnings", N: warn, Level: level(warn, "warn"), head: true},
+		{Label: "SRDF pairs", N: float64(r.SRDF.Total), Level: "info"},
+		{Label: "SnapMirror relationships", N: float64(r.SnapMirror.Total), Level: "info"},
+	}
+	tb := ReportTable{Title: "Replication problems", Cols: []string{"", "Kind", "System", "Object", "Problem"}, Link: "/replication"}
+	for _, it := range r.Items {
+		if it.Severity == "ok" {
+			continue
+		}
+		if tb.Total++; len(tb.Rows) < reportTop {
+			tb.Rows = append(tb.Rows, []string{it.Severity, it.Kind, it.System, it.Object, cmp.Or(it.Problem, it.State)})
+		}
+	}
+	if tb.Total > 0 {
+		sec.Tables = append(sec.Tables, tb)
+	}
+	sec.Summary = summaryOf(sec.Counts, "Every SRDF pair and SnapMirror relationship is healthy.")
+	sec.Note = strings.Join(r.Errors, " ")
+	return sec
+}
+
+// capacitySection: pools filling soonest, and the pools that grew most in 7 days.
+func capacitySection(in *reportIn) ReportSection {
+	sec := ReportSection{ID: "capacity", Title: "Capacity", Link: "/capacity"}
+	if !in.day.Today {
+		return onlyToday(sec)
+	}
+	if in.capa == nil {
+		sec.Summary = "Not available: " + errText(in.capErr)
+		return sec
+	}
+	var crit, warn float64
+	var soon []Pool
+	for _, p := range in.capa.Pools {
+		if p.DaysLeft == nil {
+			continue
+		}
+		switch {
+		case *p.DaysLeft < runwayCrit:
+			crit++
+		case *p.DaysLeft < runwayWarn:
+			warn++
+		}
+		soon = append(soon, p)
+	}
+	sec.Counts = []ReportCount{
+		{Label: fmt.Sprintf("Pools full within %.0f days", runwayCrit), N: crit, Level: level(crit, "crit"), head: true},
+		{Label: fmt.Sprintf("Pools full within %.0f days", runwayWarn), N: warn, Level: level(warn, "warn"), head: true},
+		{Label: "Pools", N: float64(len(in.capa.Pools)), Level: "info"},
+	}
+	name := func(p Pool) string { return p.Platform + " " + p.Array + " " + p.Name }
+	if len(soon) > 0 {
+		tb := ReportTable{Title: "Filling soonest", Cols: []string{"Pool", "Used", "Grows per day", "Full in"}, Total: len(soon), Link: "/capacity"}
+		for _, p := range soon[:min(reportTop, len(soon))] { // loadCapacity sorts by days left
+			tb.Rows = append(tb.Rows, []string{name(p), fmt.Sprintf("%.0f%% of %s", 100*p.Used/max(p.Total, 1), sizeText(p.Total)), sizeText(p.GrowthPerDay), fmt.Sprintf("%.0f days", *p.DaysLeft)})
+		}
+		sec.Tables = append(sec.Tables, tb)
+	}
+	type grow struct {
+		p Pool
+		g float64
+	}
+	var gs []grow
+	for _, p := range in.capa.Pools {
+		if g, ok := growth7d(p.History); ok && g > 0 {
+			gs = append(gs, grow{p, g})
+		}
+	}
+	sort.Slice(gs, func(i, j int) bool { return gs[i].g > gs[j].g })
+	if len(gs) > 0 {
+		tb := ReportTable{Title: "Grew most in 7 days", Cols: []string{"Pool", "Grew", "Used"}, Total: len(gs), Link: "/capacity"}
+		for _, g := range gs[:min(reportTop, len(gs))] {
+			tb.Rows = append(tb.Rows, []string{name(g.p), "+" + sizeText(g.g), fmt.Sprintf("%.0f%%", 100*g.p.Used/max(g.p.Total, 1))})
+		}
+		sec.Tables = append(sec.Tables, tb)
+	}
+	sec.Summary = summaryOf(sec.Counts[:2], fmt.Sprintf("No pool fills within %.0f days.", runwayWarn))
+	if len(in.capa.Errors) > 0 {
+		sec.Note = "Missing: " + strings.Join(in.capa.Errors, "; ")
+	}
+	return sec
+}
+
+// growth7d is the used bytes added over the last 7 daily points (or as many as there are, at least 2).
+func growth7d(h [][2]float64) (float64, bool) {
+	if len(h) < 2 {
+		return 0, false
+	}
+	last := h[len(h)-1]
+	first := h[0]
+	for i := len(h) - 1; i >= 0; i-- {
+		if last[0]-h[i][0] > 7*86400+1 {
+			break
+		}
+		first = h[i]
+	}
+	if first[0] == last[0] {
+		return 0, false
+	}
+	return last[1] - first[1], true
+}
+
+// reclaimSection: storage with no I/O for 30 days.
+func reclaimSection(in *reportIn) ReportSection {
+	sec := ReportSection{ID: "reclaim", Title: "Reclaim", Link: "/reclaim"}
+	if !in.day.Today {
+		return onlyToday(sec)
+	}
+	if in.idle == nil {
+		sec.Summary = "Not available: " + errText(in.idleErr)
+		return sec
+	}
+	var bytes int64
+	var count int
+	plats := slices.Sorted(func(yield func(string) bool) {
+		for k := range in.idle.Totals {
+			if !yield(k) {
+				return
+			}
+		}
+	})
+	for _, k := range plats {
+		bytes += in.idle.Totals[k].Bytes
+		count += in.idle.Totals[k].Count
+	}
+	gb := float64(bytes) / (1 << 30)
+	sec.Counts = []ReportCount{
+		{Label: fmt.Sprintf("Idle %d days", idleDays), N: gb, Unit: "GB", Level: "info", head: true},
+		{Label: "Idle objects", N: float64(count), Level: "info"},
+	}
+	rows := slices.Clone(in.idle.Rows)
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].SizeBytes > rows[j].SizeBytes })
+	if len(rows) > 0 {
+		tb := ReportTable{Title: fmt.Sprintf("Largest with no I/O for %d days", idleDays), Cols: []string{"Platform", "System", "Name", "Size", "Used by"}, Total: len(rows), Link: "/reclaim"}
+		for _, it := range rows[:min(reportTop, len(rows))] {
+			users := strings.Join(it.Users[:min(2, len(it.Users))], ", ")
+			if users == "" {
+				users = "nobody"
+			}
+			tb.Rows = append(tb.Rows, []string{it.Platform, it.Array, it.Name, sizeText(float64(it.SizeBytes)), users})
+		}
+		sec.Tables = append(sec.Tables, tb)
+	}
+	if count == 0 {
+		sec.Summary = fmt.Sprintf("Nothing has sat idle for %d days.", idleDays)
+	} else {
+		sec.Summary = fmt.Sprintf("%s in %d objects did no I/O for %d days.", sizeText(float64(bytes)), count, idleDays)
+	}
+	sec.Note = strings.Join(in.idle.Errors, " ")
+	return sec
+}
+
+// changesSection: what changed in the window, by kind, newest first.
+func changesSection(in *reportIn) ReportSection {
+	sec := ReportSection{ID: "changes", Title: "What changed", Link: "/history?since=24h"}
+	if !in.day.Today {
+		sec.Link = "/history?since=30d"
+	}
+	if in.changes == nil {
+		sec.Summary = "Not available: " + errText(in.chgErr)
+		return sec
+	}
+	c := in.changes
+	sec.Counts = []ReportCount{{Label: "Changes", N: float64(c.Total), Level: "info", head: true}}
+	kinds := slices.Sorted(func(yield func(string) bool) {
+		for k := range c.Kinds {
+			if !yield(k) {
+				return
+			}
+		}
+	})
+	sort.SliceStable(kinds, func(i, j int) bool { return c.Kinds[kinds[i]] > c.Kinds[kinds[j]] })
+	for _, k := range kinds {
+		sec.Counts = append(sec.Counts, ReportCount{Label: k, N: float64(c.Kinds[k]), Level: "info"})
+	}
+	if len(c.Rows) > 0 {
+		tb := ReportTable{Title: "Newest", Cols: []string{"When", "Kind", "Change", "Object", "Detail"}, Total: c.Total, Link: sec.Link}
+		for _, ch := range c.Rows[:min(reportTop, len(c.Rows))] {
+			at := ch.At
+			if t, err := time.Parse(time.RFC3339, ch.At); err == nil {
+				at = t.Local().Format("Jan 2 15:04")
+			}
+			tb.Rows = append(tb.Rows, []string{at, ch.Kind, ch.Action, ch.Object, ch.Detail})
+		}
+		sec.Tables = append(sec.Tables, tb)
+	}
+	if c.Total == 0 {
+		sec.Summary = "No changes recorded."
+		if c.From != "" && c.From > in.day.To.UTC().Format(time.RFC3339) {
+			sec.Summary = "History starts after this day."
+		}
+	} else {
+		var parts []string
+		for _, k := range kinds[:min(4, len(kinds))] {
+			parts = append(parts, fmt.Sprintf("%d %s", c.Kinds[k], k))
+		}
+		sec.Summary = fmt.Sprintf("%d changes: %s.", c.Total, strings.Join(parts, ", "))
+	}
+	return sec
+}
+
+// Markdown is the report as plain Markdown: headline, then each section's
+// counts and top rows with the page to open for the rest.
+func (r *Report) Markdown() string {
+	var b strings.Builder
+	title := "SANset daily report, " + r.Date
+	fmt.Fprintf(&b, "# %s\n\n", title)
+	if r.Today {
+		fmt.Fprintf(&b, "Last 24 hours to %s. ", r.To.Local().Format("2006-01-02 15:04 MST"))
+	} else {
+		fmt.Fprintf(&b, "The day %s (local time). Sections marked only today have no history. ", r.Date)
+	}
+	if r.BuiltAt != "" {
+		fmt.Fprintf(&b, "Topology built %s.", r.BuiltAt)
+	}
+	b.WriteString("\n\n## Headline\n\n")
+	switch {
+	case r.FreshNote != "":
+		fmt.Fprintf(&b, "- %s\n", r.FreshNote)
+	case r.Fresh == 0 && len(r.Stale) == 0:
+		b.WriteString("- Sources: none reporting yet\n")
+	case len(r.Stale) == 0:
+		fmt.Fprintf(&b, "- Sources: all %d fresh\n", r.Fresh)
+	default:
+		fmt.Fprintf(&b, "- Sources: %d fresh, %d stale (%s)\n", r.Fresh, len(r.Stale), strings.Join(r.Stale, ", "))
+	}
+	for _, c := range r.Headline {
+		mark := ""
+		if c.Level == "crit" || c.Level == "warn" {
+			mark = " **" + c.Level + "**"
+		}
+		fmt.Fprintf(&b, "- %s: %s%s\n", c.Label, countText(c), mark)
+	}
+	for _, s := range r.Sections {
+		fmt.Fprintf(&b, "\n## %s\n\n%s\n", s.Title, s.Summary)
+		if s.OnlyToday {
+			continue
+		}
+		var cs []string
+		for _, c := range s.Counts {
+			cs = append(cs, fmt.Sprintf("%s %s", c.Label, countText(c)))
+		}
+		if len(cs) > 0 {
+			fmt.Fprintf(&b, "\n%s\n", strings.Join(cs, " · "))
+		}
+		for _, t := range s.Tables {
+			fmt.Fprintf(&b, "\n**%s** (%d of %d, all on %s)\n\n", t.Title, len(t.Rows), t.Total, t.Link)
+			cols := slices.Clone(t.Cols)
+			for i := range cols {
+				if cols[i] == "" {
+					cols[i] = " "
+				}
+			}
+			fmt.Fprintf(&b, "| %s |\n|%s\n", strings.Join(cols, " | "), strings.Repeat(" --- |", len(cols)))
+			for _, row := range t.Rows {
+				cells := make([]string, len(row))
+				for i, c := range row {
+					cells[i] = mdCell(c)
+				}
+				fmt.Fprintf(&b, "| %s |\n", strings.Join(cells, " | "))
+			}
+		}
+		if s.Note != "" {
+			fmt.Fprintf(&b, "\n_%s_\n", s.Note)
+		}
+	}
+	return b.String()
+}
+
+func mdCell(s string) string {
+	s = strings.ReplaceAll(s, "|", "\\|")
+	s = strings.ReplaceAll(s, "\n", " ")
+	if s == "" {
+		return "–"
+	}
+	return s
+}

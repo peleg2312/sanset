@@ -411,3 +411,32 @@ export type ReplicationResp = {
 export type HealthCheck = { name: string; title: string; state: "pass" | "warn" | "fail" | "unknown"; reason: string };
 export type SwitchHealth = { Switch: string; Fabric: string; State: "pass" | "warn" | "fail" | "unknown"; ReadAt: string; Checks: HealthCheck[] };
 export type SwitchHealthResp = { Switches: SwitchHealth[]; Fail: number; Warn: number; Pass: number; Unread: number; FailChecks: number; WarnChecks: number; Errors: string[] | null; At: string };
+
+// Health scores (/api/health/scores): CloudIQ-style 0-100 per array, switch and host.
+export type HealthKindName = "powermax" | "powerflex" | "netapp" | "switch" | "host";
+export type HealthColor = "good" | "fair" | "poor";
+export type HealthDeduction = {
+  Category: string; Severity: "crit" | "warn" | "info"; Points: number; Rule: string; Title: string; Detail: string; Link: string;
+};
+export type HealthScore = {
+  Kind: HealthKindName; Name: string; Label: string; Link: string; Score: number; Color: HealthColor; Worst: string;
+  Categories: { Name: string; Score: number; Issues: number }[]; Issues: number; Top: string; Uncertain: boolean; Note: string;
+  Deductions?: HealthDeduction[];
+};
+export type HealthKind = { Kind: HealthKindName; Label: string; Total: number; Good: number; Fair: number; Poor: number; Uncertain: number; Lowest: number | null };
+export type HealthResp = { Scores: HealthScore[]; Total: number; Kinds: HealthKind[]; Points: Record<string, number>; Errors: string[]; At: string };
+export const healthCats: Record<string, string> = {
+  performance: "Performance", capacity: "Capacity", configuration: "Configuration", protection: "Data protection", components: "Components",
+};
+export function healthPath(kind: string, name: string): string {
+  return `/api/health/scores/${enc(kind)}/${name.split("/").map(enc).join("/")}`;
+}
+/** Daily health and capacity report (internal/api/report.go). */
+export type ReportCount = { Label: string; N: number; Unit?: string; Level: "crit" | "warn" | "ok" | "info" };
+export type ReportTable = { Title: string; Cols: string[]; Rows: string[][] | null; Links?: string[] | null; Total: number; Link: string };
+export type ReportSection = { ID: string; Title: string; Link: string; Summary: string; Counts: ReportCount[] | null; Tables: ReportTable[] | null; Note: string; OnlyToday: boolean };
+export type Report = {
+  Date: string; Today: boolean; From: string; To: string; At: string; BuiltAt: string;
+  Fresh: number; Stale: string[]; FreshNote?: string; Problems: number; Headline: ReportCount[]; Sections: ReportSection[];
+  SlowMs: number; SlowRatio: number; RunwayWarn: number;
+};
