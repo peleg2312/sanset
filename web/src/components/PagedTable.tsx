@@ -180,7 +180,7 @@ export function PagedTable<T>(props: {
             })}
             {padBottom > 0 && <tr style={{ height: padBottom }} aria-hidden="true" />}
             {q.hasNextPage && rows.length > 0 && (
-              <tr className="pt-sk pt-more" aria-hidden="true" style={{ height: rowHeight }}>
+              <tr className={`pt-sk pt-more${q.isFetchingNextPage ? " busy" : ""}`} aria-hidden="true" style={{ height: rowHeight }}>
                 {sizes.map((_, j) => <td key={j}><span className="skel" style={{ width: `${[60, 40, 50][j % 3]}%` }} /></td>)}
               </tr>
             )}
