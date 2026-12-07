@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -114,18 +113,5 @@ func sortLUNKeys(keys []topology.LUNKey, vals map[string]float64, desc bool) {
 		v, ok := vals[k.Array+"/"+k.Group]
 		return v, ok
 	}
-	sort.SliceStable(keys, func(i, j int) bool {
-		a, aok := val(keys[i])
-		b, bok := val(keys[j])
-		if aok != bok {
-			return aok
-		}
-		if !aok || a == b {
-			return false
-		}
-		if desc {
-			return a > b
-		}
-		return a < b
-	})
+	sortByValue(keys, val, desc)
 }

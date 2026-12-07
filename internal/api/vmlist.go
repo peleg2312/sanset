@@ -1,11 +1,12 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -116,20 +117,46 @@ func (s *Server) listVMs(w http.ResponseWriter, r *http.Request, t *topology.Sna
 // sortVMKeys orders VMs by a metric. VMs with no value go last either way, so
 // "slowest first" never opens on VMs Aria has no numbers for; ties keep name order.
 func sortVMKeys(keys []topology.VMKey, vals map[string]float64, desc bool) {
-	sort.SliceStable(keys, func(i, j int) bool {
-		a, aok := vals[keys[i].Name]
-		b, bok := vals[keys[j].Name]
-		if aok != bok {
-			return aok
+	sortByValue(keys, func(k topology.VMKey) (float64, bool) {
+		v, ok := vals[k.Name]
+		return v, ok
+	}, desc)
+}
+
+// sortByValue stable-sorts items by a number looked up once per item (not
+// twice per comparison: 36k VMs take ~0.6M comparisons). Items with no
+// number go last either way; ties keep their order.
+func sortByValue[T any](items []T, val func(T) (float64, bool), desc bool) {
+	type kv struct {
+		v  float64
+		ok bool
+		i  int
+	}
+	tmp := make([]kv, len(items))
+	for i, it := range items {
+		v, ok := val(it)
+		tmp[i] = kv{v, ok, i}
+	}
+	slices.SortStableFunc(tmp, func(a, b kv) int {
+		switch {
+		case a.ok != b.ok:
+			if a.ok {
+				return -1
+			}
+			return 1
+		case !a.ok || a.v == b.v:
+			return 0
+		case desc:
+			return cmp.Compare(b.v, a.v)
+		default:
+			return cmp.Compare(a.v, b.v)
 		}
-		if !aok || a == b {
-			return false
-		}
-		if desc {
-			return a > b
-		}
-		return a < b
 	})
+	sorted := make([]T, len(items))
+	for i, x := range tmp {
+		sorted[i] = items[x.i]
+	}
+	copy(items, sorted)
 }
 
 // httpErr is an error a snap handler returns with its own status and message.
