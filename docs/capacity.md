@@ -74,3 +74,29 @@ device is a PowerFlex volume (kuparashit has no LUN size, and PowerMax devices a
 Risks: VMs whose every working path is on one fabric (needs switch data), active zones with a member logged in
 nowhere, and the build issues `hba_not_logged_in`, `zone_member_unresolved`, `hba_not_zoned`, `rdm_no_hosts`,
 `lun_conflict`, `path_host_blind`.
+
+## NetApp volume sizes (`/reclaim`, `GET /api/reclaim/netapp?dir=grow|shrink&q=&offset=&limit=`)
+For every ONTAP volume that holds LUNs (volumes without LUNs are skipped), the size it should have:
+
+    need  = max((LUNs + overwrite) / (1 - reserve%), LUNs + overwrite + snapshots)
+    right = need + 10%, rounded up to a GiB
+
+| Input | Harvest metric (default Rest templates, already polled) |
+|---|---|
+| LUNs | sum of `lun_size` per cluster, SVM, volume (`lun_size_used` shown as written) |
+| reserve% | `volume_snapshot_reserve_percent` (share of the volume kept for snapshots) |
+| snapshots | `volume_snapshots_size_used`, highest of the last 7 days |
+| overwrite | `volume_overwrite_reserve_total` (fractional reserve on thick LUNs) |
+| size | `volume_size` (includes the snapshot reserve) |
+| autosize, type | `volume_autosize_maximum_size`, `volume_labels{autosize_mode, type, snapshot_policy}` |
+
+- **Too small** (risk, listed first): the volume is under need + 5%. The LUNs add up to more than the volume
+  (thin overcommit), snapshots spill past the reserve into LUN space, or less than 5% is left. When autosize is
+  `grow`/`grow_shrink` and its maximum reaches the right size, the row says "Autosize covers it" (ONTAP does not
+  autogrow to make room for a new snapshot, so it is still listed).
+- **Too big**: the volume is over the right size by at least 10% of its size and 10 GiB. A snapshot reserve that
+  snapshots use less than half of is named, so lowering the reserve can be weighed against shrinking.
+- SnapMirror destinations (`type` dp or ls) are skipped: they follow the source's size.
+- Rules from NetApp: keep a LUN 5-10% smaller than its volume (KB "recommended volume size relative to LUN size");
+  snapshot reserve and fractional reserve per "Recommended volume and file or LUN configuration combinations".
+- 9 instant queries per answer, LUNs summed in Go; cached 1 minute. SANset changes nothing.

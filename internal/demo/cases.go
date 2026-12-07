@@ -36,6 +36,7 @@ type PFPool struct {
 // NALun is an ONTAP LUN a demo VM uses as an RDM, as Harvest reports it.
 type NALun struct {
 	Cluster, SVM, Volume, LUN, Node, Aggr, Serial string
+	Size                                          int64 // bytes (0: 500 GiB)
 	Base, Hot, IOPS, IOPSx, RemotePct             float64
 	Delay                                         map[string]float64 // delay center -> share of latency
 	Partial                                       float64            // % of writes not 4 KB aligned during the incident

@@ -361,6 +361,17 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "netapp_volume_sizes", Title: "NetApp volume sizes",
+		Description: "ONTAP volumes that hold LUNs and are too small (grow) or too big (shrink) for their LUNs + snapshot reserve + snapshot space + fractional reserve, plus 10% room. From Harvest.",
+		Schema:      obj(map[string]any{"dir": pEnum("too small (grow) or too big (shrink)", "grow", "shrink"), "query": pStr("volume, SVM or cluster filter"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := pageArgs(a, 25)
+			q.Set("dir", a.str("dir"))
+			q.Set("q", a.str("query"))
+			return s.get(ctx, "/api/reclaim/netapp", q)
+		},
+	},
+	{
 		Name: "openshift_volumes", Title: "OpenShift volumes",
 		Description: "OpenShift persistent volumes with the array behind each claim. With no arguments: per-cluster summary. sort=-lat puts the slowest first.",
 		Schema: obj(map[string]any{

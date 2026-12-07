@@ -29,6 +29,7 @@ type Scale struct {
 	UCSDomains               int
 	PowerFlex, PFVolumes     int // systems, volumes per system
 	OCPClusters, PVsPerOCP   int
+	ONTAPClusters, ONTAPLUNs int // Harvest exporters, LUNs over all of them
 	SingleFabricHosts        int // hosts whose fabric-B HBA is not logged in
 	Arias                    int
 	FEPortsPerArray, SRPs    int
@@ -42,7 +43,7 @@ var Full = Scale{
 	RDMVMs: 1100, MinRDMs: 20, MaxRDMs: 60, OrphanLUNs: 2500,
 	Arrays: 24, Unispheres: 5, Switches: 12, PortsPerSwitch: 528, UCSDomains: 16,
 	PowerFlex: 20, PFVolumes: 300, OCPClusters: 4, PVsPerOCP: 3100,
-	SingleFabricHosts: 6, Arias: 2, FEPortsPerArray: 16, SRPs: 1, LatencyHotSGsPerArray: 12,
+	SingleFabricHosts: 6, Arias: 2, ONTAPClusters: 18, ONTAPLUNs: 24000, FEPortsPerArray: 16, SRPs: 1, LatencyHotSGsPerArray: 12,
 }
 
 // Small is for unit tests.
@@ -51,7 +52,7 @@ var Small = Scale{
 	RDMVMs: 10, MinRDMs: 20, MaxRDMs: 30, OrphanLUNs: 20,
 	Arrays: 3, Unispheres: 2, Switches: 4, PortsPerSwitch: 48, UCSDomains: 2,
 	PowerFlex: 2, PFVolumes: 10, OCPClusters: 1, PVsPerOCP: 30,
-	SingleFabricHosts: 1, Arias: 1, FEPortsPerArray: 4, SRPs: 1, LatencyHotSGsPerArray: 1,
+	SingleFabricHosts: 1, Arias: 1, ONTAPClusters: 2, ONTAPLUNs: 120, FEPortsPerArray: 4, SRPs: 1, LatencyHotSGsPerArray: 1,
 }
 
 // Host is one ESXi host.
@@ -95,6 +96,7 @@ type Estate struct {
 	// NetApp: ONTAP FC LIFs per fabric, and the hosts zoned to them (clusters with NetApp LUNs).
 	NetAppLIFs  [2][]string
 	NetAppHosts map[string]bool
+	NetAppLUNs  []string // serials of the ONTAP LUNs ESXi sees (Harvest serves them, harvest.go)
 }
 
 // NetAppNAA is the device id ESXi shows for an ONTAP LUN: 600a0980 and the
@@ -210,12 +212,16 @@ func New(s Scale, seed uint64) *Estate {
 		}
 		hs := clusterHosts[cl]
 		for d := 0; d < 4; d++ {
-			id := NetAppNAA(fmt.Sprintf("80Ks%04d%04d", c, d))
+			sn := fmt.Sprintf("80Ks%04d%04d", c, d)
+			id := NetAppNAA(sn)
+			e.NetAppLUNs = append(e.NetAppLUNs, sn)
 			e.DS[hs[0].VC] = append(e.DS[hs[0].VC], dsInfo{Name: fmt.Sprintf("%s-NA%02d", cl, d+1), NAA: id, Cluster: "DSC-" + cl + "-NA", Size: 4 << 40})
 			clusterLUNs[cl] = append(clusterLUNs[cl], id)
 		}
 		for d := 0; d < 6; d++ {
-			id := NetAppNAA(fmt.Sprintf("80Kr%04d%04d", c, d))
+			sn := fmt.Sprintf("80Kr%04d%04d", c, d)
+			id := NetAppNAA(sn)
+			e.NetAppLUNs = append(e.NetAppLUNs, sn)
 			naRDMs[cl] = append(naRDMs[cl], id)
 			clusterLUNs[cl] = append(clusterLUNs[cl], id)
 		}

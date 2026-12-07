@@ -50,6 +50,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `capacity` | every pool with growth and days until full |
 | `capacity_by_owner` | allocated capacity per owner or per storage group |
 | `reclaim` | orphan LUNs, stale RDMs, unused OpenShift volumes |
+| `netapp_volume_sizes` | ONTAP volumes with LUNs that are too small or too big for them |
 | `openshift_volumes` | PVs and the array behind each claim |
 | `sources` | each source's version, last success and lag |
 

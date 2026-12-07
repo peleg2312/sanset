@@ -51,6 +51,7 @@ type Estate struct {
 	PFCaseVols []PFVolume
 	PFPools    []PFPool
 	NALuns     []NALun
+	NAVols     []NAVol // every ONTAP volume Harvest reports (sizes for right-sizing)
 
 	pfInv    *powerflex.Inventory // the ESXi PowerFlex system (datastores and case RDMs)
 	pfSDC    map[string]string    // vc/host -> SDC id
@@ -286,8 +287,8 @@ func Build(sc Scale) *Estate {
 			Node: []string{"ntap-01-01", "ntap-01-02"}[h32(name)%2], Serial: fmt.Sprintf("%x", fmt.Sprintf("80Kd%08X", h32(name))),
 			Base: 0.3 + 0.5*frac(name), IOPS: 300 + 3000*frac(name+"i"), Delay: naNormalDelay}
 		l.Aggr = "aggr1_" + strings.TrimPrefix(l.Node, naCluster+"-")
+		l.Size = size
 		e.NALuns = append(e.NALuns, l)
-		_ = size
 		return "naa.600a0980" + l.Serial
 	}
 	// newPF makes a PowerFlex volume in the ESXi pool; ESXi sees it as eui.<system id><volume id>.
@@ -542,6 +543,7 @@ func Build(sc Scale) *Estate {
 		e.Groups = append(e.Groups, *groups[k])
 	}
 	e.hotspots(portOf)
+	e.netappVolumes()
 	for _, a := range e.Arrays {
 		t := float64(400+int(h32(a)%600)) * (1 << 40)
 		used := t * (0.45 + 0.45*frac(a+"u"))

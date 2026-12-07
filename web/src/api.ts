@@ -305,3 +305,12 @@ export type PlanCheck = {
   Verdict: "safe" | "check" | "stop" | "unknown"; Finding: string; VMs?: PlanVM[]; VMsTotal?: number; OnePath?: number; LUNs?: PlanLUN[];
 };
 export type PlanResp = { Steps: PlanCheck[] | null; Together?: PlanCheck; Summary: string[]; ParsedBy: string; Note?: string; Ms: number };
+export type NetAppVol = {
+  Cluster: string; SVM: string; Volume: string; Aggr: string; LUNs: number; LUNBytes: number; WrittenBytes: number; SizeBytes: number;
+  ReservePct: number; SnapBytes: number; OverwriteBytes: number; NeedBytes: number; RightBytes: number; Dir: "shrink" | "grow"; Change: number;
+  AutosizeMode: string; SnapPolicy: string; AutosizeMax: number; Autosize: boolean; Why: string; Detail: string;
+};
+export type NetAppSizing = {
+  Checked: number; Fine: number; Shrink: { Count: number; Bytes: number }; Grow: { Count: number; Bytes: number }; GrowAuto: number;
+  Rows: NetAppVol[]; Total: number; Errors: string[] | null;
+};

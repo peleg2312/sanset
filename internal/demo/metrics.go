@@ -595,6 +595,16 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 				})
 			}
 		}
+	case name == "lun_size" || name == "lun_size_used":
+		for _, v := range e.NAVols {
+			for _, l := range v.LUNs {
+				b := float64(l.Size)
+				if name == "lun_size_used" {
+					b = float64(l.Used)
+				}
+				add(map[string]string{"cluster": v.Cluster, "svm": v.SVM, "volume": v.Volume, "lun": l.Name, "node": v.Node}, func(float64) float64 { return b })
+			}
+		}
 	case strings.HasPrefix(name, "namespace_"):
 		for _, n := range e.NANamespaces {
 			if n.Path == "" {
@@ -690,8 +700,33 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 			}
 		}
 	case name == "volume_labels":
-		for _, l := range e.NALuns {
-			add(map[string]string{"svm": l.SVM, "volume": l.Volume, "aggr": l.Aggr}, func(float64) float64 { return 1 })
+		for _, v := range e.NAVols {
+			add(map[string]string{"cluster": v.Cluster, "svm": v.SVM, "volume": v.Volume, "aggr": v.Aggr, "node": v.Node, "type": v.Type,
+				"autosize_mode": v.AutosizeMode, "snapshot_policy": v.Policy}, func(float64) float64 { return 1 })
+		}
+	case strings.HasPrefix(name, "volume_"):
+		for _, v := range e.NAVols {
+			var x float64
+			switch name {
+			case "volume_size":
+				x = float64(v.Size)
+			case "volume_snapshot_reserve_percent":
+				x = v.ReservePct
+			case "volume_snapshots_size_used":
+				x = float64(v.SnapUsed)
+			case "volume_overwrite_reserve_total":
+				x = float64(v.Overwrite)
+			case "volume_autosize_maximum_size":
+				x = float64(v.AutosizeMax)
+			default:
+				return nil
+			}
+			add(map[string]string{"cluster": v.Cluster, "svm": v.SVM, "volume": v.Volume, "aggr": v.Aggr, "node": v.Node}, func(t float64) float64 {
+				if name == "volume_snapshots_size_used" { // snapshots come and go during the day
+					return x * (0.8 + 0.2*wobble(v.Volume, t))
+				}
+				return x
+			})
 		}
 	case strings.HasPrefix(name, "fcp_"):
 		// Four FC target ports per node; the fcp-port case's node runs out of
