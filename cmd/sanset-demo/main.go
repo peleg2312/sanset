@@ -1,0 +1,69 @@
+// Command sanset-demo builds a made-up estate at the real site's scale and
+// serves fake metrics for it, so the UI can be developed and screenshotted
+// without any source. It is a developer tool: the chart and bundle never ship it.
+//
+//	sanset-demo -out /tmp/demo -listen 127.0.0.1:8428
+//	sanset api -config /tmp/demo/config.yaml
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/demo"
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+func main() {
+	out := flag.String("out", "demo-data", "folder for topology.db and config.yaml")
+	listen := flag.String("listen", "127.0.0.1:8428", "fake metrics address (empty: build only)")
+	vms := flag.Int("vms", demo.Full.VMs, "VMs")
+	hosts := flag.Int("hosts", demo.Full.Hosts, "ESXi hosts")
+	apiListen := flag.String("api-listen", "127.0.0.1:8081", "listen address written into config.yaml")
+	flag.Parse()
+
+	t0 := time.Now()
+	e := demo.Build(demo.Scale{VCenters: demo.Full.VCenters, Hosts: *hosts, VMs: *vms})
+	if err := os.MkdirAll(*out, 0o755); err != nil {
+		log.Fatal(err)
+	}
+	db := filepath.Join(*out, "topology.db")
+	st, err := topology.Build(context.Background(), db, e.Exports, e.Inputs)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("built %s in %v: %+v", db, time.Since(t0).Round(time.Millisecond), st)
+
+	var srcs []demo.Source
+	var cfg strings.Builder
+	fmt.Fprintf(&cfg, "api:\n  listen: %q\n  topology_path: %q\n  vmauth_url: http://%s\n\nsources:\n", *apiListen, db, *listen)
+	add := func(typ, name, extra string) {
+		srcs = append(srcs, demo.Source{Type: typ, Name: name})
+		fmt.Fprintf(&cfg, "  - {name: %s, type: %s, url: https://%s.example.local, username: ro, password_env: DEMO_PW, budget: {max_sessions: 1, max_calls_per_second: 5}%s}\n", name, typ, name, extra)
+	}
+	add("aria", "aria-01", "")
+	add("aria", "aria-02", "")
+	for i := 1; i <= 5; i++ {
+		add("unisphere", fmt.Sprintf("unis%02d", i), "")
+	}
+	for _, sw := range e.MDS {
+		add("mds", sw, fmt.Sprintf(", mds: {fabric: %s}", strings.ToUpper(sw[4:5])))
+	}
+	add("ucs", "ucs-central", ", interval: 24h")
+	if err := os.WriteFile(filepath.Join(*out, "config.yaml"), []byte(cfg.String()), 0o644); err != nil {
+		log.Fatal(err)
+	}
+	if *listen == "" {
+		return
+	}
+	m := &demo.Metrics{E: e, Sources: srcs}
+	log.Printf("fake metrics on http://%s", *listen)
+	log.Fatal(http.ListenAndServe(*listen, m))
+}

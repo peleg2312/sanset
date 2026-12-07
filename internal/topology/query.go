@@ -215,6 +215,16 @@ type HostDetail struct {
 	Fabric  []HBAHop // one per WWPN, empty without fabric data
 	VMNames []string
 	Issues  []Issue
+	// UsedLUNs: devices the VMs on this host use; SeenLUNs: of those, the ones the host sees.
+	// A logged-in, zoned HBA carries one path to each seen device.
+	UsedLUNs, SeenLUNs int
+	VMList             []HostVM
+}
+
+// HostVM is one VM on a host, with its datastore and RDM count.
+type HostVM struct {
+	Name, Datastore string
+	RDMs            int
 }
 
 // HBAHop is where one host HBA logs in, and how many active zones it is in.
@@ -258,6 +268,24 @@ FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`,
 	if d.VMNames, err = s.strings(ctx, "SELECT name FROM vms WHERE host_id = ? ORDER BY 1", id); err != nil {
 		return nil, err
 	}
+	if err := s.db.QueryRowContext(ctx, `SELECT count(DISTINCT lun_id), count(DISTINCT CASE WHEN host_sees_lun = 1 THEN lun_id END)
+FROM vm_paths WHERE host_id = ?`, id).Scan(&d.UsedLUNs, &d.SeenLUNs); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT v.name, v.ds_name, (SELECT count(*) FROM vm_rdms r WHERE r.vm_id = v.id)
+FROM vms v WHERE v.host_id = ? ORDER BY v.name`, id)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var v HostVM
+		if err := rows.Scan(&v.Name, &v.Datastore, &v.RDMs); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		d.VMList = append(d.VMList, v)
+	}
+	rows.Close()
 	d.Issues, err = s.issues(ctx, `SELECT i.kind, COALESCE(i.vc,''), i.object, i.detail FROM issues i
 JOIN vms v ON v.name = i.object JOIN vcenters c ON c.id = v.vc_id AND c.name = i.vc WHERE v.host_id = ?
 UNION ALL SELECT kind, COALESCE(vc,''), object, detail FROM issues WHERE vc = ? AND object = ? AND kind IN ('hba_not_logged_in','hba_not_zoned')`, id, vc, name)
@@ -272,13 +300,40 @@ type LUNRow struct {
 	DatastoreNames                 string
 	SizeBytes                      int64
 	Array, Device                  string // PowerMax array and device id, when Unisphere knows the device
+	Group                          string // its first PowerMax storage group
+	RDMNames                       string // up to 3 VMs that use it as an RDM
+}
+
+// LUNFilter narrows the LUN list. Groups are "array/storage group"; when set, only devices in them are
+// listed, ordered as given (the API passes the slowest first).
+type LUNFilter struct {
+	Q, Kind, Array string
+	Groups         []string
 }
 
 // ListLUNs returns one page of LUNs, optionally of one kind.
-func (s *Snapshot) ListLUNs(ctx context.Context, q, kind string, p Page) ([]LUNRow, int, error) {
+func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow, int, error) {
 	p = p.clamp()
+	q, kind := f.Q, f.Kind
 	var where []string
 	var args []any
+	if f.Array != "" {
+		where, args = append(where, "EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = l.id AND m.array = ?)"), append(args, f.Array)
+	}
+	rank := ""
+	if f.Groups != nil {
+		if len(f.Groups) == 0 {
+			return nil, 0, nil
+		}
+		in := strings.TrimSuffix(strings.Repeat("?,", len(f.Groups)), ",")
+		where = append(where, "EXISTS (SELECT 1 FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = l.id AND m.array || '/' || g.sg IN ("+in+"))")
+		var cases []string
+		for i, g := range f.Groups {
+			args = append(args, g)
+			cases = append(cases, fmt.Sprintf("WHEN %s THEN %d", sqlQuote(g), i))
+		}
+		rank = "(SELECT min(CASE m.array || '/' || g.sg " + strings.Join(cases, " ") + " ELSE 1000000 END) FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = l.id), "
+	}
 	if q != "" {
 		where, args = append(where, "l.naa LIKE ? ESCAPE '\\'"), append(args, "%"+likeEscape(strings.ToLower(q))+"%")
 	}
@@ -296,13 +351,18 @@ func (s *Snapshot) ListLUNs(ctx context.Context, q, kind string, p Page) ([]LUNR
 		return nil, 0, err
 	}
 	ob := orderBy(p.Sort, map[string]string{"naa": "l.naa", "kind": "l.kind, l.naa", "hosts": "l.host_count, l.naa", "vms": "vm_count, l.naa"}, "l.naa")
+	if rank != "" && p.Sort == "" {
+		ob = rank + "l.naa"
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT l.naa, l.kind, l.rdm_no_hosts, l.host_count, l.datastore_count, l.rdm_vm_count,
   (SELECT count(DISTINCT p.vm_id) FROM vm_paths p WHERE p.lun_id = l.id) AS vm_count,
   COALESCE((SELECT group_concat(name, ', ') FROM (SELECT DISTINCT d.name FROM datastores d WHERE d.naa = l.naa LIMIT 5)),''),
   COALESCE((SELECT max(d.size_bytes) FROM datastores d WHERE d.naa = l.naa),
            (SELECT max(m.size_bytes) FROM pmax_volumes m WHERE m.lun_id = l.id),
            (SELECT max(f.size_bytes) FROM pflex_volumes f WHERE f.lun_id = l.id), 0),
-  COALESCE((SELECT m.array || char(9) || m.dev_id FROM pmax_volumes m WHERE m.lun_id = l.id LIMIT 1), '')
+  COALESCE((SELECT m.array || char(9) || m.dev_id FROM pmax_volumes m WHERE m.lun_id = l.id LIMIT 1), ''),
+  COALESCE((SELECT min(g.sg) FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = l.id), ''),
+  COALESCE((SELECT group_concat(name, ', ') FROM (SELECT v.name FROM vm_rdms r JOIN vms v ON v.id = r.vm_id WHERE r.lun_id = l.id ORDER BY v.name LIMIT 3)), '')
 FROM luns l`+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -312,7 +372,7 @@ FROM luns l`+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offs
 	for rows.Next() {
 		var r LUNRow
 		var dev string
-		if err := rows.Scan(&r.NAA, &r.Kind, &r.RDMNoHosts, &r.Hosts, &r.Datastores, &r.RDMVMs, &r.VMs, &r.DatastoreNames, &r.SizeBytes, &dev); err != nil {
+		if err := rows.Scan(&r.NAA, &r.Kind, &r.RDMNoHosts, &r.Hosts, &r.Datastores, &r.RDMVMs, &r.VMs, &r.DatastoreNames, &r.SizeBytes, &dev, &r.Group, &r.RDMNames); err != nil {
 			return nil, 0, err
 		}
 		r.Array, r.Device, _ = strings.Cut(dev, "\t")
@@ -394,7 +454,7 @@ type DeleteCheck struct {
 
 // LUN returns one LUN by NAA, or sql.ErrNoRows.
 func (s *Snapshot) LUN(ctx context.Context, naa string) (*LUNDetail, error) {
-	rows, _, err := s.ListLUNs(ctx, naa, "", Page{Limit: 2})
+	rows, _, err := s.ListLUNs(ctx, LUNFilter{Q: naa}, Page{Limit: 2})
 	if err != nil {
 		return nil, err
 	}
@@ -625,3 +685,6 @@ func likeEscape(s string) string {
 }
 
 func likePrefix(s string) string { return likeEscape(s) + "%" }
+
+// sqlQuote quotes a string literal for SQLite (used only for ORDER BY ranks; values are also bound in WHERE).
+func sqlQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", "''") + "'" }

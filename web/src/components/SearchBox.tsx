@@ -14,7 +14,8 @@ export function useDebounced<T>(v: T, ms = 150): T {
   return d;
 }
 
-export function SearchBox() {
+export function SearchBox({ hero = false }: { hero?: boolean }) {
+  const id = hero ? "qh" : "q";
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [sel, setSel] = useState(0);
@@ -30,6 +31,7 @@ export function SearchBox() {
 
   // "/" focuses search from anywhere, like the mockup.
   useEffect(() => {
+    if (hero) return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (e.key === "/" && t.tagName !== "INPUT" && t.tagName !== "TEXTAREA" && t.tagName !== "SELECT") {
@@ -39,7 +41,7 @@ export function SearchBox() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [hero]);
 
   const go = (h: Hit) => {
     setOpen(false);
@@ -48,14 +50,14 @@ export function SearchBox() {
   };
 
   return (
-    <div className="search" role="combobox" aria-expanded={open && hits.length > 0} aria-haspopup="listbox" aria-owns="search-results">
-      <label htmlFor="q" className="sr">Search the estate</label>
+    <div className={hero ? "search hero" : "search"} role="combobox" aria-expanded={open && hits.length > 0} aria-haspopup="listbox" aria-owns={`${id}-results`}>
+      <label htmlFor={id} className="sr">Search the estate</label>
       <input
-        id="q"
+        id={id}
         ref={input}
         type="search"
         autoComplete="off"
-        placeholder="Search a VM, host, datastore, NAA or WWN"
+        placeholder={hero ? "VM, host, datastore, NAA, WWN or PVC. Partial names work." : "Search a VM, host, datastore, NAA or WWN"}
         value={q}
         onChange={(e) => {
           setQ(e.target.value);
@@ -72,16 +74,16 @@ export function SearchBox() {
           else return;
           e.preventDefault();
         }}
-        aria-controls="search-results"
-        aria-activedescendant={hits[sel] ? `hit-${sel}` : undefined}
+        aria-controls={`${id}-results`}
+        aria-activedescendant={hits[sel] ? `${id}-hit-${sel}` : undefined}
       />
-      <kbd aria-hidden="true">/</kbd>
+      {!hero && <kbd aria-hidden="true">/</kbd>}
       {open && dq.length >= 2 && (
-        <div className="drop" id="search-results" role="listbox">
+        <div className="drop" id={`${id}-results`} role="listbox">
           {hits.map((h, i) => (
             <a
               key={h.Kind + h.Ref}
-              id={`hit-${i}`}
+              id={`${id}-hit-${i}`}
               role="option"
               aria-selected={i === sel}
               href={refLink(h.Kind, h.Ref)}
