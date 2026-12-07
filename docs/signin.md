@@ -9,6 +9,7 @@ api:
     ldap_urls: [ldaps://dc1.corp.local:636, ldaps://dc2.corp.local:636]  # tried in order
     domain: corp.local          # UPN suffix: SANset binds as <user>@corp.local
     group: SANset Users         # group name (cn) or its full DN
+    admin_group: SANset Admins  # optional: may change settings in the UI (docs/settings.md)
     ca_file: /etc/sanset/ca/ad-ca.pem   # CA that signed the DCs' certificates
     # base_dn: DC=corp,DC=local         # default: built from domain
     # start_tls: true                   # only for ldap:// URLs
