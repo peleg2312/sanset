@@ -14,6 +14,8 @@ const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONT
 const windows = ["30d", "90d", "180d"];
 const warns = [60, 90, 180];
 const day = 86400;
+// Filter selects sized to their text, so the bar stays on one line at laptop width.
+const fit = { flex: "0 0 auto", width: "auto" } as const;
 
 function days(d: number | null): string {
   if (d === null) return "not growing";
@@ -48,6 +50,7 @@ function PoolChart({ p }: { p: Pool }) {
           { label: "Pool size, TB", stroke: "#1e1b2e", width: 1 },
         ],
         axes: [{}, { label: "TB" }],
+        legend: { live: false },
       },
       [all, usedAll, proj, total] as uPlot.AlignedData,
       el.current,
@@ -86,12 +89,12 @@ function GroupBreakdown({ p, groups }: { p: Pool; groups: ArrayGroup[] }) {
           <li key={r.k}>
             <span><Link to={r.to}>{r.label}</Link></span>
             <span className="dbar"><span className="dfill" style={{ width: `${Math.min(100, (r.n / (top[0]?.Bytes || 1)) * 100)}%`, background: "#463c55" }} /></span>
-            <span>{bytes(r.n)} <span className="muted">{num(r.d)} dev</span></span>
+            <span>{bytes(r.n)} <span className="muted">{num(r.d)} LUN{r.d === 1 ? "" : "s"}</span></span>
           </li>
         ))}
       </ul>
       <p className="note" style={{ margin: "8px 0 0", fontSize: 12.5 }}>
-        {bytes(total)} allocated on {gs.length} groups, {p.Subscribed && p.Total ? `${Math.round((p.Subscribed / p.Total) * 100)}%` : "n/a"} of the pool. Unused space: <Link to="/reclaim">Reclaim</Link>.
+        {bytes(total)} allocated on {gs.length} groups. <Link to="/reclaim?kind=lun">Unused LUNs</Link>
       </p>
     </div>
   );
@@ -134,21 +137,21 @@ function PoolsView() {
       {q.data.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
       <section className="pn st-bar" aria-label="Filters">
         <p className="st-lead">
-          {first ? <>{first.Name} on {label(first)} fills first, in about <b className={first.DaysLeft !== null && first.DaysLeft < warn ? "crit" : undefined}>{days(first.DaysLeft)} days</b>.</> : "No pool is growing toward full."}
-          <span className="note"> {under ? `${under} pool${under > 1 ? "s" : ""} under ${warn} days.` : `None under ${warn} days.`}</span>
+          {first ? <>{first.Name} on {label(first)} fills first, in about <b className={first.DaysLeft !== null && first.DaysLeft < warn ? "crit" : first.DaysLeft !== null && first.DaysLeft < 2 * warn ? "warn" : undefined}>{days(first.DaysLeft)} days</b>.</> : "No pool is growing toward full."}
+          {under > 1 && <span className="note"> {under} pools under {warn} days.</span>}
         </p>
-        <select className="sel st-push" aria-label="Platform" value={platform} onChange={(e) => set({ platform: e.target.value })}>
+        <select className="sel st-push" style={fit} aria-label="Platform" value={platform} onChange={(e) => set({ platform: e.target.value })}>
           {platforms.map(([v, l]) => <option key={v} value={v}>{v ? l : `All ${(q.data.Pools ?? []).length} pools`}</option>)}
         </select>
-        <select className="sel" aria-label="Forecast from" value={win} onChange={(e) => set({ window: e.target.value })}>
+        <select className="sel" style={fit} aria-label="Forecast from" value={win} onChange={(e) => set({ window: e.target.value })}>
           {windows.map((w) => <option key={w} value={w}>Trend: {w.replace("d", " days")}</option>)}
         </select>
-        <select className="sel" aria-label="Warn below" value={warn} onChange={(e) => set({ warn: Number(e.target.value) })}>
-          {warns.map((w) => <option key={w} value={w}>Warn: {w} days</option>)}
+        <select className="sel" style={fit} aria-label="Warn below" value={warn} onChange={(e) => set({ warn: Number(e.target.value) })}>
+          {warns.map((w) => <option key={w} value={w}>Warn under {w} days</option>)}
         </select>
       </section>
       <section className="pn">
-        <div className="ph"><h2>Pools, soonest full first</h2><span className="note">Straight-line forecast from daily highs; bar is 0 to 365 days</span></div>
+        <div className="ph"><h2>Pools, soonest full first</h2><span className="note">Straight-line trend of daily highs; bar spans 1 year</span></div>
         {pools.length === 0 ? (
           <div className="empty">No capacity series yet. PowerMax SRPs come from Unisphere hourly, PowerFlex pools every cycle, ONTAP aggregates from Harvest.</div>
         ) : (
@@ -160,7 +163,8 @@ function PoolsView() {
                   const d = p.DaysLeft;
                   const cls = d !== null && d < warn ? "crit" : d !== null && d < 2 * warn ? "warn" : "ok";
                   return (
-                    <tr key={key(p)} aria-selected={sel === p} className={sel === p ? "hot" : undefined}>
+                    <tr key={key(p)} aria-selected={sel === p} onClick={() => setPick(key(p))}
+                      style={{ cursor: "pointer", ...(sel === p ? { background: "var(--sand-2)", boxShadow: "inset 3px 0 0 var(--ink)" } : {}) }}>
                       <td><button type="button" className="linkish" onClick={() => setPick(key(p))}><b>{p.Name}</b></button> <span className="muted">{platformName[p.Platform]}</span></td>
                       <td>{label(p)}</td>
                       <td className="n">{bytes(p.Used)} of {bytes(p.Total)}</td>

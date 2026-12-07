@@ -1,7 +1,7 @@
 import "./storage.css";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, bytes, enc, ms, num, type Consumer, type NeighboursResp, type Resource } from "../api";
+import { api, bytes, enc, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
 import { Failed, Loading } from "../components/Status";
 
 const kindText: Record<Resource["Kind"], string> = { array: "Array pool", director: "FE director", port: "FE port", pool: "PowerFlex pool" };
@@ -22,7 +22,7 @@ function idText(id: string, kind: string): string {
 }
 
 function times(now: number, normal: number): string {
-  return normal > 0 ? `${(now / normal).toFixed(1)}×` : "";
+  return normal > 0 ? ratio(now / normal) : "";
 }
 
 function stressText(r: Resource): string {
@@ -108,7 +108,7 @@ function ResourceCard({ r }: { r: Resource }) {
         <div>
           <h3>Slowed<small>{r.VictimsTotal > r.Victims.length ? `worst ${r.Victims.length} of ${num(r.VictimsTotal)}` : r.VictimsTotal ? `${num(r.VictimsTotal)}` : "none"}</small></h3>
           <table className="fixed nb-tbl">
-            <thead><tr><th>{r.Platform === "powermax" ? "Storage group" : "Volume"}</th><th className="r">Write latency</th><th className="r">Normal</th><th className="r">VMs</th></tr></thead>
+            <thead><tr><th>{r.Platform === "powermax" ? "Storage group" : "Volume"}</th><th className="r" title="Write latency, last 15 minutes">Write</th><th className="r">Normal</th><th className="r">VMs</th></tr></thead>
             <tbody>
               {r.Victims.map((c) => (
                 <tr key={c.ID}>

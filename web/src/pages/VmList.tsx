@@ -2,8 +2,8 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, enc, ms, num, platformName, platformOf, qs, shortNAA, type Estate, type HostRow, type SlowVM, type Summary, type VMRow } from "../api";
-import { PagedTable } from "../components/PagedTable";
+import { api, arrayLabel, enc, ms, num, platformName, platformOf, qs, ratio, shortNAA, type Estate, type HostRow, type SlowVM, type Summary, type VMRow } from "../api";
+import { PagedTable, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
 import { Causes } from "../components/Causes";
@@ -21,7 +21,7 @@ const vmColumns = [
   vmCol.accessor("Cluster", { id: "cluster", header: "Cluster and host", size: 145, cell: (c) => (
     <span>{c.getValue() || <span className="muted">no host</span>}<Link className="sub" to={`/hosts/${enc(c.row.original.VC)}/${enc(c.row.original.Host)}`}>{c.row.original.Host}</Link></span>
   ) }),
-  vmCol.display({ id: "lat", header: "Write latency", size: 100, meta: { num: true }, cell: (c) => <LatencyCell name={c.row.original.Name} /> }),
+  vmCol.display({ id: "lat", header: "Write latency", size: 115, meta: { num: true }, cell: (c) => <LatencyCell name={c.row.original.Name} /> }),
   vmCol.display({ id: "rlat", header: "Read latency", size: 95, meta: { num: true }, cell: (c) => <ReadCell name={c.row.original.Name} /> }),
   vmCol.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => <SparkCell name={c.row.original.Name} /> }),
   vmCol.display({ id: "iops", header: "IOPS", size: 75, meta: { num: true }, cell: (c) => <IOPSCell name={c.row.original.Name} /> }),
@@ -33,6 +33,8 @@ const vmColumns = [
   vmCol.accessor("Fabrics", { header: "Fabrics", size: 110, cell: (c) => fabricCell(c.row.original) }),
   vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 120 }),
 ] as never[];
+// Under 1280 px: no Read latency or vCenter column (the cluster filter names the vCenter).
+const vmNarrow = vmColumns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "vc");
 
 const hostCol = createColumnHelper<HostRow>();
 const hostColumns = [
@@ -78,6 +80,7 @@ function Toggle({ on, onChange, label, count }: { on: boolean; onChange: (v: boo
 
 export function VmList() {
   const [sp, setSp] = useSearchParams();
+  const isWide = useWide();
   const view = sp.get("view") === "hosts" ? "hosts" : "vms";
   const update = (kv: Record<string, string>) => {
     const n = new URLSearchParams(sp);
@@ -160,7 +163,7 @@ export function VmList() {
         )}
         {view === "vms" && (
           <div className="seg" role="group" aria-label="Show only">
-            <button type="button" aria-pressed={show === ""} onClick={() => update({ slow: "", problems: "" })}>All VMs</button>
+            <button type="button" aria-pressed={show === ""} onClick={() => update({ slow: "", problems: "" })}>All</button>
             <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "" })}>
               Slow now<small>{est.data ? num(est.data.SlowTotal) : ""}</small>
             </button>
@@ -174,19 +177,20 @@ export function VmList() {
         {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
       </section>
 
-      <section className="pn pb vml-table">
+      <section className="pn pb vml-table st-1l">
         {view === "vms" && show === "slow" ? <SlowTable e={est.data} q={q} vc={f.vc} cluster={f.cluster} /> : view === "vms" ? (
           <PagedTable<VMRow>
             key="vms"
             queryKey={["vms", f, sort]}
             url={vmUrl}
-            columns={vmColumns}
+            columns={isWide ? vmColumns : vmNarrow}
             sort={sort}
             onSort={(s) => set("sort", s)}
             sortable={{ name: "name", vc: "vc", cluster: "cluster", datastore: "datastore", lat: "-lat", rlat: "-rlat", iops: "-iops", RDMs: "-rdms", Fabrics: "fabrics" }}
             label="VMs"
             onClear={active ? clear : undefined}
             rowHeight={46}
+            fit
           />
         ) : (
           <PagedTable<HostRow>
@@ -200,6 +204,7 @@ export function VmList() {
             label="ESXi hosts"
             onClear={active ? clear : undefined}
             rowHeight={36}
+            fit
           />
         )}
       </section>
@@ -208,15 +213,12 @@ export function VmList() {
   );
 }
 
-/** "1.4×" under 10, "12×" above. */
-const times = (x: number) => `${x < 10 ? x.toFixed(1) : Math.round(x)}×`;
-
 type SlowKey = "now" | "normal" | "ratio" | "name";
 
 function SlowTable({ e, q, vc, cluster }: { e?: Estate; q: string; vc: string; cluster: string }) {
   const [sk, setSk] = useState<SlowKey>("now");
   const [desc, setDesc] = useState(true);
-  if (!e) return <div className="note">Loading slow VMs…</div>;
+  if (!e) return <p className="note pt-count">Loading slow VMs…</p>;
   const val = (v: SlowVM): number | string => sk === "name" ? v.Name : sk === "normal" ? v.Normal ?? -1 : sk === "ratio" ? (v.Normal ? (v.Now ?? 0) / v.Normal : Infinity) : v.Now ?? -1;
   const rows = (e.Slow ?? [])
     .filter((v) => (!q || v.Name.startsWith(q)) && (!vc || v.VC === vc) && (!cluster || v.Cluster === cluster))
@@ -237,7 +239,7 @@ function SlowTable({ e, q, vc, cluster }: { e?: Estate; q: string; vc: string; c
       <p className="note" style={{ margin: "0 0 8px" }}>{num(e.SlowTotal)} VMs at {e.SlowMs} ms or more and at least {e.SlowRatio}× their 4-week normal{e.SlowTotal > (e.Slow ?? []).length ? `; the slowest ${(e.Slow ?? []).length} are listed` : ""}{rows.length !== (e.Slow ?? []).length ? `, ${num(rows.length)} match the filters` : ""}.</p>
       <div className="scroll" style={{ maxHeight: 720 }}>
         <table>
-          <thead><tr>{th("name", "VM", false)}<th>Cluster and host</th>{th("now", "Write latency")}{th("normal", "Normal")}{th("ratio", "Times normal")}<th>Last 24 h</th><th>Cause</th><th>Fabrics</th></tr></thead>
+          <thead><tr>{th("name", "VM", false)}<th>Cluster and host</th>{th("now", "Write latency")}{th("normal", "Normal")}{th("ratio", "× normal")}<th>Last 24 h</th><th>Cause</th><th>Fabrics</th></tr></thead>
           <tbody>
             {rows.map((v, i) => {
               const c = causes.get(v.Cause);
@@ -247,7 +249,7 @@ function SlowTable({ e, q, vc, cluster }: { e?: Estate; q: string; vc: string; c
                   <td>{v.Cluster}<Link className="sub" to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link></td>
                   <td className="n crit">{ms(v.Now)}</td>
                   <td className="n">{ms(v.Normal)}</td>
-                  <td className="n">{v.Normal && v.Now ? times(v.Now / v.Normal) : "–"}</td>
+                  <td className="n">{v.Normal && v.Now ? ratio(v.Now / v.Normal) : "–"}</td>
                   <td><SparkCell name={v.Name} /></td>
                   <td>{c ? (c.Kind === "group" ? <>{c.Group}<span className="sub">{arrayLabel(c.Array)}</span></> : <>Host side<span className="sub">{c.Host}</span></>) : ""}</td>
                   <td>{v.Fabrics === 1 ? <span className="warn">one only</span> : v.Fabrics === 2 ? "A + B" : "?"}</td>

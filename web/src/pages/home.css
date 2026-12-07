@@ -1,6 +1,7 @@
 /* Home (hm-) and Sources (src-) page styles. */
-.hm-hero { display: flex; flex-direction: column; gap: 10px; }
-.hm-tasks { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Title and common tasks share one row; the header search is the only search. */
+.hm-hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; }
+.hm-tasks { display: flex; flex-wrap: wrap; gap: 6px; }
 .hm-tasks .btn { background: transparent; }
 .hm-tasks .btn:hover { background: #fff; }
 
@@ -31,14 +32,14 @@ b.hm-r { color: var(--ink); }
 .hm-reveal.open { grid-template-rows: 1fr; opacity: 1; }
 .hm-reveal > div { overflow: hidden; min-height: 0; }
 
-/* One-line KPI strip: number + label, separated by hairlines. */
-.hm-strip { display: flex; flex-wrap: wrap; align-items: stretch; background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-.hm-strip a { display: flex; align-items: baseline; gap: 6px; padding: 9px 14px; font-size: 13px; color: var(--ink-2); text-decoration: none; white-space: nowrap; border-right: 1px solid var(--line-2); transition: background-color .15s; }
-.hm-strip a:last-child { border-right: 0; }
+/* KPI strip: number + label. Hairlines are the 1px gaps over a line-coloured ground,
+   and cells grow to fill each row, so a wrap on a narrow screen still reads as a clean grid. */
+.hm-strip { display: flex; flex-wrap: wrap; gap: 1px; background: var(--line-2); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.hm-strip a { flex: 1 1 auto; display: flex; align-items: baseline; gap: 5px; padding: 9px 12px; background: #fff; font-size: 13px; color: var(--ink-2); text-decoration: none; white-space: nowrap; transition: background-color .15s; }
 .hm-strip a:hover { background: var(--sand-2); color: var(--ink); }
 .hm-strip b { font: 600 15px/1.2 Sora, sans-serif; color: var(--ink); font-variant-numeric: tabular-nums; }
 .hm-strip a.em b, .hm-strip a.crit b { font-size: 18px; }
-.hm-strip a.crit b, .hm-strip a.crit { color: var(--critical); }
+.hm-strip a.crit b { color: var(--critical); }
 .hm-strip a.warn b { color: var(--warning); }
 
 /* Sources */
@@ -76,7 +77,7 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .ask-wrap.empty .pagehead { justify-content: center; }
 .ask-wrap.empty .ask-form { position: static; background: none; padding: 0; }
 .ask-wrap.empty .ask-form input { min-height: 46px; font-size: 16px; border-radius: 10px; background: #fff; }
-.ask-wrap.empty .ask-form .btn { min-height: 46px; }
+.ask-wrap.empty .ask-form .btn { min-height: 46px; padding: 0 18px; }
 .ask-sugg { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
 .ask-sugg .ask-chip { min-height: 28px; padding: 0 11px; font-size: 13px; font-weight: 400; border-color: transparent; background: transparent; color: var(--ink-2); }
 .ask-sugg .ask-chip:hover { background: #fff; border-color: var(--line); color: var(--ink); }
@@ -102,4 +103,5 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 /* Not found: one centred column with the big search. */
 .nf { max-width: 640px; width: 100%; margin: 10vh auto 0; display: flex; flex-direction: column; gap: 12px; }
 .nf .note { margin: -4px 0 4px; }
+.nf .note code { font: 12.5px var(--mono); color: var(--ink-2); background: var(--line-2); border-radius: 4px; padding: 1px 5px; overflow-wrap: anywhere; }
 .nf-links { display: flex; gap: 16px; font-size: 14px; }

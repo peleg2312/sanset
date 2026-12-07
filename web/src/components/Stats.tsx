@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api, latState, ms, type VMStat } from "../api";
+import { api, latState, ms, ratio, type VMStat } from "../api";
 
 // Row cells ask for one VM's (or storage group's, or PowerFlex volume's) numbers; the batcher collects every key asked
 // for within 25 ms and makes one call, so a page of 100 virtual rows costs one request, not 100.
@@ -55,14 +55,20 @@ export function Spark({ points, state, w = 60, h = 22 }: { points: number[]; sta
 /** A small shimmer while a cell's numbers load; "–" is kept for loaded-but-empty. */
 const CellSkel = () => <span className="skel cell-sk" aria-hidden="true" />;
 
-/** Write latency now, coloured by how far it is from the VM's last 24 hours. */
+/** Write latency now, coloured by how far it is from the last 24 hours, with "×normal" when it is off. */
 export function LatencyCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
   const q = useStat(name, kind);
   if (q.isPending) return <CellSkel />;
   if (q.isError || !q.data || q.data.Write == null) return <span className="muted">–</span>;
   const base = median(q.data.Spark ?? []);
   const st = latState(q.data.Write, base);
-  return <b className={st === "crit" ? "crit" : st === "warn" ? "warn" : undefined} style={{ fontWeight: st === "ok" ? 400 : 700 }}>{ms(q.data.Write)}</b>;
+  const hot = st === "crit" || st === "warn";
+  return (
+    <>
+      <b className={hot ? st : undefined} style={{ fontWeight: hot ? 700 : 400 }}>{ms(q.data.Write)}</b>
+      {hot && base != null && base > 0 && <small className="lat-x" title={`${ms(base)} is the median of the last 24 hours`}>{ratio(q.data.Write / base)}</small>}
+    </>
+  );
 }
 
 /** Read latency now (no 24 h line for reads; coloured only when past the slow mark). */

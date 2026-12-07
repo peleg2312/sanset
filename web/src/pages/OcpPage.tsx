@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayLabel, bytes, enc, num, qs, type OCPCluster, type OCPSummary, type PVRow } from "../api";
-import { PagedTable } from "../components/PagedTable";
+import { PagedTable, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { Failed, Loading } from "../components/Status";
 import { LatencyCell, SparkCell, useStat } from "../components/Stats";
@@ -74,12 +74,14 @@ const columns = [
       return <><b title={r.Claim || r.PV}>{r.Claim ? r.Claim.split("/").slice(1).join("/") : <span className="muted">no claim</span>}</b><span className="sub">{r.Namespace ? `${r.Namespace}, ` : ""}{r.Cluster}</span></>;
     },
   }),
-  col.display({ id: "lat", header: "Write latency", size: 105, meta: { num: true }, cell: (c) => { const k = statKey(c.row.original); return k ? <LatencyCell kind={k[0]} name={k[1]} /> : <span className="muted">–</span>; } }),
+  col.display({ id: "lat", header: "Write latency", size: 120, meta: { num: true }, cell: (c) => { const k = statKey(c.row.original); return k ? <LatencyCell kind={k[0]} name={k[1]} /> : <span className="muted">–</span>; } }),
   col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => { const k = statKey(c.row.original); return k ? <SparkCell kind={k[0]} name={k[1]} /> : null; } }),
   col.display({ id: "dev", header: "Device", size: 190, cell: (c) => device(c.row.original) }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 95, meta: { num: true }, cell: (c) => <>{bytes(c.getValue()) || "–"}<span className="sub">{c.row.original.StorageClass}</span></> }),
   col.accessor("Pods", { id: "pods", header: "Used by", size: 150, cell: (c) => phase(c.row.original) }),
 ] as never[];
+// Under 1280 px the namespace list takes room beside the table: no 24 h line, so no sideways scroll.
+const narrowColumns = columns.filter((c: { id?: string }) => c.id !== "spark");
 
 function Bar({ c }: { c: OCPCluster }) {
   const total = c.SizeBytes || 1;
@@ -113,6 +115,7 @@ function ClusterCard({ c, on, pick }: { c: OCPCluster; on: boolean; pick: () => 
 
 export function OcpPage() {
   const [sp, setSp] = useSearchParams();
+  const isWide = useWide();
   const cluster = sp.get("cluster") ?? "";
   const ns = sp.get("ns") ?? "";
   const backend = sp.get("backend") ?? "";
@@ -147,18 +150,19 @@ export function OcpPage() {
     <>
       <div className="st-head">
         <h1>OpenShift volumes<small>{num(t.pvs)} · {bytes(t.size)} · {cs.length} cluster{cs.length > 1 ? "s" : ""}</small></h1>
-        <p className="note">
-          {num(by("powermax"))} PowerMax, {num(by("powerflex"))} PowerFlex{by("ontap") ? `, ${num(by("ontap"))} NetApp (Trident NVMe/iSCSI)` : ""}{by("fc") ? `, ${num(by("fc"))} other FC` : ""}, {num(by("other"))} no block device.{" "}
-          {t.unbound > 0 && <><button type="button" className="linkish warn" onClick={() => set("health", "unbound")}>{num(t.unbound)} released</button> still hold a device. </>}
-          {t.unlinked > 0 && <><button type="button" className="linkish warn" onClick={() => set("health", "unlinked")}>{num(t.unlinked)} not on the array</button>.</>}
-        </p>
+        {(t.unbound > 0 || t.unlinked > 0) && (
+          <p className="note st-flags">
+            {t.unbound > 0 && <button type="button" className="linkish warn" aria-pressed={hl === "unbound"} onClick={() => set("health", hl === "unbound" ? "" : "unbound")} title="Released volumes that still hold a device">{num(t.unbound)} released</button>}
+            {t.unlinked > 0 && <button type="button" className="linkish warn" aria-pressed={hl === "unlinked"} onClick={() => set("health", hl === "unlinked" ? "" : "unlinked")} title="The volume's device is not found on any polled array">{num(t.unlinked)} not on the array</button>}
+          </p>
+        )}
       </div>
 
-      <div className="st-cards">
+      <div className="st-cards" style={cs.length <= 4 ? { gridTemplateColumns: `repeat(${cs.length}, minmax(0, 1fr))` } : undefined}>
         {cs.map((c) => <ClusterCard key={c.Name} c={c} on={cluster === c.Name} pick={() => set("cluster", cluster === c.Name ? "" : c.Name)} />)}
       </div>
       <div className="legend" aria-label="Bar colours" style={{ marginTop: -8 }}>
-        {backends.map(([k, l, color]) => <span key={k}><i style={{ background: color, width: 10, height: 10 }} />{l}</span>)}
+        {backends.filter(([k]) => by(k) > 0).map(([k, l, color]) => <span key={k}><i style={{ background: color, width: 10, height: 10 }} />{l}<b className="st-lgn">{num(by(k))}</b></span>)}
       </div>
 
       <section className="pn st-bar" aria-label="Filters">
@@ -189,7 +193,7 @@ export function OcpPage() {
       <div className="withfacets">
         <aside className="facets" aria-label="Largest namespaces">
           <h3>Largest namespaces</h3>
-          {(sum.data.Namespaces ?? []).map((n) => {
+          {(sum.data.Namespaces ?? []).slice(0, 10).map((n) => {
             const on = ns === n.Namespace && cluster === n.Cluster;
             return (
               <button key={n.Cluster + n.Namespace} type="button" className="st-ns" aria-pressed={on}
@@ -204,13 +208,14 @@ export function OcpPage() {
           <PagedTable<PVRow>
             queryKey={["ocp-pvs", q, cluster, ns, backend, cls, hl, sort]}
             url={url}
-            columns={columns}
+            columns={isWide ? columns : narrowColumns}
             sort={sort}
             onSort={(v) => set("sort", v === "-lat" ? "" : v)}
-            sortable={{ claim: "claim", lat: "lat", size: "size", pods: "pods" }}
+            sortable={{ claim: "claim", lat: "-lat", size: "-size", pods: "-pods" }}
             label="volumes"
             onClear={filtered ? clear : undefined}
             rowHeight={46}
+            fit
           />
         </section>
       </div>

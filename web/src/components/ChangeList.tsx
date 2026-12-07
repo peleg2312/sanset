@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, changeKinds, changeRefLink, num, qs, type Change, type ChangePage } from "../api";
+import { api, changeKinds, changeRefLink, fmtDateTime, fmtTime, num, qs, type Change, type ChangePage } from "../api";
 import "../pages/vm.css"; // .chg-det link and clamp rules
 
 const kindName = Object.fromEntries(changeKinds);
@@ -13,9 +13,9 @@ function tone(c: Change): "crit" | "warn" | "info" {
   return "info";
 }
 
+/** 24-hour local time, with the day unless withDay is false: "Dec 7 21:23" or "21:23". */
 export function when(iso: string, withDay = true): string {
-  const d = new Date(iso);
-  return d.toLocaleString(undefined, withDay ? { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+  return withDay ? fmtDateTime(iso) : fmtTime(iso);
 }
 
 /** The object a change is mostly about, as a link: the first VM, host, device or switch it touches. */
@@ -48,9 +48,9 @@ export function ChangeList({ rows, compact = false, dim = false }: { rows: Chang
   return (
     <table className="st-tbl fixed chg-tbl" style={{ opacity: dim ? 0.5 : 1, transition: "opacity .18s" }}>
       <colgroup>
-        <col style={{ width: 92 }} />
-        {!compact && <col style={{ width: 128 }} />}
-        <col style={{ width: compact ? 150 : 170 }} />
+        <col style={{ width: 64 }} />
+        {!compact && <col style={{ width: 200 }} />}
+        <col style={{ width: 128 }} />
         <col />
       </colgroup>
       <thead><tr><th>When</th>{!compact && <th>What</th>}<th>Change</th><th>Detail</th></tr></thead>

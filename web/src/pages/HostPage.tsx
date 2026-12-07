@@ -7,12 +7,12 @@ import { Failed, Loading } from "../components/Status";
 import "./vm.css";
 import { PathChanges } from "../components/ChangeList";
 
-type HBAState = { hop: HBAHop; ok: boolean; why: string };
+type HBAState = { hop: HBAHop; ok: boolean; why: string; short: string };
 
 function hbaState(hop: HBAHop): HBAState {
-  if (!hop.Switch) return { hop, ok: false, why: "Not logged in to any polled switch" };
-  if (hop.Zones === 0) return { hop, ok: false, why: "Logged in, but in no active zone" };
-  return { hop, ok: true, why: "Yes" };
+  if (!hop.Switch) return { hop, ok: false, why: "Not logged in to any polled switch", short: "Not logged in" };
+  if (hop.Zones === 0) return { hop, ok: false, why: "Logged in, but in no active zone", short: "In no zone" };
+  return { hop, ok: true, why: "Yes", short: "Yes" };
 }
 
 export function HostPage() {
@@ -51,7 +51,7 @@ export function HostPage() {
     headline = `Storage runs on fabric ${[...fabrics].join("") || "none"} only.`;
     text = `${broken.map((s) => s.hop.WWPN).join(", ")}: ${broken.map((s) => s.why.toLowerCase()).join("; ")}. Fabric ${lost.join(" and ")} has no working path, so one more failure stops storage for ${num(vms.length)} VMs. Fix the link first, then put the host into maintenance.`;
   } else if (blind > 0) {
-    headline = `The host does not see ${num(blind)} device${blind > 1 ? "s" : ""} its VMs use.`;
+    headline = `The host does not see ${num(blind)} LUN${blind > 1 ? "s" : ""} its VMs use.`;
     text = "Those VMs reach their disks through another host only, or not at all. Check masking on the array for this host's initiators before maintenance.";
   } else if (broken.length) {
     headline = `${broken.length} HBA${broken.length > 1 ? "s" : ""} down, both fabrics still up.`;
@@ -92,14 +92,14 @@ export function HostPage() {
           <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">one HBA per fabric, logged in and zoned</span></div>
           <div className="scroll">
             <table>
-              <thead><tr><th>Initiator</th><th>Fabric</th><th>Logged in</th><th>Through</th><th className="n" title={`Paths to the ${num(d.UsedLUNs)} devices this host's VMs use`}>Paths</th></tr></thead>
+              <thead><tr><th>Initiator</th><th>Fabric</th><th>Logged in</th><th>Through</th><th className="n" title={`Paths to the ${num(d.UsedLUNs)} LUNs this host's VMs use`}>Paths</th></tr></thead>
               <tbody>
-                {states.map(({ hop, ok, why }) => (
+                {states.map(({ hop, ok, why, short }) => (
                   <tr key={hop.WWPN} className={ok ? undefined : "hot"}>
                     <td className="mono">{hop.WWPN}</td>
                     <td>{hop.Fabric ? <span className={`tag ${hop.Fabric === "B" ? "lane-b" : "lane-a"}`}>{hop.Fabric}</span> : "?"}</td>
-                    <td>{ok ? "Yes" : <b className="crit">{why}</b>}</td>
-                    <td>
+                    <td>{ok ? "Yes" : <b className="crit" title={why}>{short}</b>}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>
                       {hop.UCSDomain ? <Link to={`/impact?kind=fi&value=${enc(`${hop.UCSDomain}/${hop.FISide}`)}`}>{hop.UCSDomain} FI-{hop.FISide}</Link> : null}
                       {hop.Switch ? <span className={hop.UCSDomain ? "sub" : undefined}><Link to={`/fabric/${enc(hop.Switch)}`}>{hop.Switch}</Link> {hop.Port}</span> : null}
                       {!hop.UCSDomain && !hop.Switch && <span className="muted">unknown</span>}
@@ -132,8 +132,8 @@ export function HostPage() {
         <div className="ph"><h2 id="h-before">Before maintenance</h2></div>
         <ol className="pb" style={{ margin: 0, paddingLeft: 38, lineHeight: 1.7 }}>
           {fabrics.size < 2 && knownFabric && <li><b>Bring fabric {lost.join(" and ")} back</b> (HBA {broken.map((s) => `…${s.hop.WWPN.slice(-5)}`).join(", ")}).</li>}
-          {blind > 0 && <li><b>Fix masking.</b> Add this host's initiators to the masking view of the {num(blind)} device{blind > 1 ? "s" : ""} it does not see.</li>}
-          <li><b>Move the {num(vms.length)} VMs off.</b> {rdmVMs.length ? `${rdmVMs.length} of them have RDMs (${rdmVMs.slice(0, 3).map((v) => v.Name).join(", ")}${rdmVMs.length > 3 ? "…" : ""}); check the target hosts see those devices too.` : "Every target host in the cluster should see the same datastores."}</li>
+          {blind > 0 && <li><b>Fix masking.</b> Add this host's initiators to the masking view of the {num(blind)} LUN{blind > 1 ? "s" : ""} it does not see.</li>}
+          <li><b>Move the {num(vms.length)} VMs off.</b> {rdmVMs.length ? `${rdmVMs.length} of them have RDMs (${rdmVMs.slice(0, 3).map((v) => v.Name).join(", ")}${rdmVMs.length > 3 ? "…" : ""}); check the target hosts see those LUNs too.` : "Every target host in the cluster should see the same datastores."}</li>
           <li><b>After the reboot, verify.</b> Open this page again: every HBA logged in and zoned, both fabrics up.</li>
         </ol>
       </section>

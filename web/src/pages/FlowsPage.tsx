@@ -1,7 +1,7 @@
 import { Fragment, memo, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, enc, num, qs } from "../api";
+import { api, enc, num, qs, ratio } from "../api";
 import { FilterInput } from "../components/FilterInput";
 import { Spark } from "../components/Stats";
 import { Failed, Loading } from "../components/Status";
@@ -20,7 +20,7 @@ type ITLRow = { Target: string; LUN: string; ReadIOs: number; WriteIOs: number; 
 const ms = (v: number | null | undefined) => (v == null ? "–" : `${v < 10 ? v.toFixed(1) : v.toFixed(0)} ms`);
 const verdictText: Record<string, [string, string]> = {
   array: ["Array", "crit"],
-  fabric: ["Fabric or host", "warn"],
+  fabric: ["Fabric/host", "warn"],
   normal: ["Normal", "info"],
   idle: ["No I/O", "info"],
 };
@@ -246,8 +246,8 @@ export function FlowsPage() {
             <span className="note">Now = last {r.data.Window}, normal = last 7 days</span>
           </div>
           <div className="scroll">
-            <table style={{ minWidth: 1080 }}>
-              <thead><tr><th>Initiator</th><th>Target port</th><th>Seen on</th><th>Last {range}</th><th className="n" title="Exchange completion time: total time the switch sees, now">Total (ECT)</th><th className="n">Normal</th><th className="n" title="Data access latency: time spent in the array, now">Array (DAL)</th><th className="n">IOPS</th><th>Time lost in</th><th><span className="sr">LUNs</span></th></tr></thead>
+            <table className="fz-flows">
+              <thead><tr><th>Initiator</th><th>Target port</th><th>Seen on</th><th>Last {range}</th><th className="n" title="Exchange completion time: total time the switch sees, now, against its last 7 days">Total (ECT)</th><th className="n" title="Data access latency: time spent in the array, now">Array (DAL)</th><th>Time lost in</th><th><span className="sr-only">LUNs</span></th></tr></thead>
               <tbody>
                 {rows.map((f) => {
                   const key = `${f.Switch}|${f.Initiator.FCID}|${f.Target.FCID}`;
@@ -257,20 +257,18 @@ export function FlowsPage() {
                       <tr>
                         <td><End e={f.Initiator} initiator /></td>
                         <td><End e={f.Target} /></td>
-                        <td style={{ whiteSpace: "nowrap" }}><Link to={`/fabric/${enc(f.Switch)}`}>{f.Switch}</Link> {f.Port}<div className="note">fabric {f.Fabric}, VSAN {f.VSAN}</div></td>
-                        <td><Spark points={(f.Trend ?? []).map((p) => p[1])} state={tone} w={120} h={28} /></td>
-                        <td className="n"><b>{ms(f.ECTMs)}</b><div className="note">R {ms(f.ReadMs)} / W {ms(f.WriteMs)}</div></td>
-                        <td className="n">{ms(f.NormalMs)}</td>
-                        <td className="n">{ms(f.DALMs)}</td>
-                        <td className="n">{num(Math.round(f.IOPS))}</td>
+                        <td style={{ whiteSpace: "nowrap" }}><Link to={`/fabric/${enc(f.Switch)}`}>{f.Switch}</Link> {f.Port}<div className="note">{f.Fabric} · VSAN {f.VSAN}</div></td>
+                        <td><Spark points={(f.Trend ?? []).map((p) => p[1])} state={tone} w={80} h={26} /></td>
+                        <td className="n" title={`Read ${ms(f.ReadMs)}, write ${ms(f.WriteMs)}, normal ${ms(f.NormalMs)}`}><b>{ms(f.ECTMs)}</b><div className="note">{f.ECTMs != null && f.NormalMs ? `${ratio(f.ECTMs / f.NormalMs)} normal` : `normal ${ms(f.NormalMs)}`}</div></td>
+                        <td className="n">{ms(f.DALMs)}<div className="note">{num(Math.round(f.IOPS))} IOPS</div></td>
                         <td><span className={`tag ${tone}`} title={f.Verdict === "array" ? "Most of the time is before the first data comes back from the array (DAL)" : f.Verdict === "fabric" ? "The array answers fast, the time is lost between switch and host" : undefined}>{vt}</span></td>
                         <td><button type="button" className="more" aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>LUNs<span className="fz-chev" /></button></td>
                       </tr>
-                      {open === key && <tr><td colSpan={10}><LUNs f={f} /></td></tr>}
+                      {open === key && <tr><td colSpan={8}><LUNs f={f} /></td></tr>}
                     </Fragment>
                   );
                 })}
-                {rows.length === 0 && <tr><td colSpan={10} className="note">{withA.length === 0 ? "No switch has SAN Analytics, so there are no flows to show." : "No flow matches."}</td></tr>}
+                {rows.length === 0 && <tr><td colSpan={8} className="note">{withA.length === 0 ? "No switch has SAN Analytics, so there are no flows to show." : "No flow matches."}</td></tr>}
               </tbody>
             </table>
           </div>

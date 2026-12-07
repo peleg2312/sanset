@@ -50,7 +50,7 @@ export function HistoryPage() {
       <div className="st-head">
         <h1>What changed<small>{d.From ? `history since ${when(d.From)}` : "history starts with the next build"}</small></h1>
         <div className="st-act">
-          <button type="button" className="btn sm" onClick={exportCSV} disabled={!d.Total}>Export list</button>
+          <button type="button" className="btn sm" onClick={exportCSV} disabled={!d.Total}>Export CSV</button>
         </div>
       </div>
       {related && (
@@ -78,10 +78,12 @@ export function HistoryPage() {
         )}
         <div className="st-foot">
           <span>{d.Total ? `${num(offset + 1)} to ${num(offset + rows.length)} of ${num(d.Total)}` : ""}</span>
-          <span style={{ display: "flex", gap: 6 }}>
-            <button type="button" className="btn xs" disabled={offset === 0} onClick={() => set({ offset: Math.max(0, offset - PAGE) })}>Previous</button>
-            <button type="button" className="btn xs" disabled={offset + PAGE >= d.Total} onClick={() => set({ offset: offset + PAGE })}>Next</button>
-          </span>
+          {d.Total > PAGE && (
+            <span style={{ display: "flex", gap: 6 }}>
+              <button type="button" className="btn xs" disabled={offset === 0} onClick={() => set({ offset: Math.max(0, offset - PAGE) })}>Previous</button>
+              <button type="button" className="btn xs" disabled={offset + PAGE >= d.Total} onClick={() => set({ offset: offset + PAGE })}>Next</button>
+            </span>
+          )}
         </div>
       </section>
       <details className="how" style={{ margin: "4px 2px" }}>

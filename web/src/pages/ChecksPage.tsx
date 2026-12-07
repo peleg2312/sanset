@@ -40,7 +40,7 @@ export function ChecksPage() {
         {(["crit", "warn", "info"] as const).map((sev) => {
           const n = checks.filter((c) => c.Severity === sev).reduce((a, c) => a + c.Open, 0);
           return (
-            <div key={sev} className={`kpi${sev === "crit" && n ? " crit" : ""}`}>
+            <div key={sev} className={`kpi${n && sev !== "info" ? ` ${sev}` : ""}`}>
               <b>{num(n)}</b>
               <div><span>{sev === "crit" ? "Critical findings" : sev === "warn" ? "Warnings" : "Best-practice notes"}</span></div>
             </div>

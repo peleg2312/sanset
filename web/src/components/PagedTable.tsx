@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
@@ -10,6 +10,11 @@ const PAGE = 100;
 
 // Scroll position per query key, so Back returns to the same row. Module-level: it outlives the page.
 const scrollAt = new Map<string, number>();
+
+// At least 1280 px wide: pages show their optional columns (read latency, 24 h line, vCenter) only then,
+// so a 1180 px laptop gets no sideways scroll.
+const wideMQ = window.matchMedia("(min-width: 1280px)");
+export const useWide = () => useSyncExternalStore((cb) => { wideMQ.addEventListener("change", cb); return () => wideMQ.removeEventListener("change", cb); }, () => wideMQ.matches);
 
 // PagedTable shows a server-paged, server-sorted list with a virtualised
 // body: only the visible rows are in the DOM and the next page loads as you
@@ -29,6 +34,7 @@ export function PagedTable<T>(props: {
   height?: number;
   onClear?: () => void; // shows "Clear filters" in the empty state
   rowHeight?: number; // first guess per row; rows are measured once drawn
+  fit?: boolean; // one-line cells that end in an ellipsis: columns may shrink to 75% of their size before the box scrolls sideways
 }) {
   const { queryKey, url, columns, sort, onSort, sortable, label, rowHeight = 55 } = props;
   const key = JSON.stringify(queryKey);
@@ -113,7 +119,7 @@ export function PagedTable<T>(props: {
         {q.isPlaceholderData && <span className="pt-upd">updating…</span>}
       </p>
       <div ref={box} className={`scroll pt-box${q.isPlaceholderData ? " pt-busy" : ""}`} style={empty ? { height: "auto" } : props.height != null ? { height: props.height } : { height: `calc(100dvh - ${top}px - 16px)`, minHeight: 360 }} tabIndex={0} aria-label={`${label} table`} aria-busy={busy} onScroll={onScroll}>
-        <table className="fixed" style={{ minWidth: sum }}>
+        <table className="fixed" style={{ minWidth: props.fit ? Math.round(sum * 0.75) : sum }}>
           <colgroup>{sizes.map((w, i) => <col key={i} style={{ width: `${(100 * w) / sum}%` }} />)}</colgroup>
           <thead>
             {table.getHeaderGroups().map((hg) => (

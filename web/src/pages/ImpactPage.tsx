@@ -119,7 +119,7 @@ export function ImpactPage() {
     const weakFIs = (fab.data?.FIs ?? []).filter((f) => f.UplinksUp < f.Uplinks).slice(0, 6);
     return (
       <div className="fz">
-        <div className="fz-head"><h1>Maintenance impact</h1></div>
+        <div className="fz-head"><h1>Maintenance impact<small>which VMs lose every path if a part goes down</small></h1></div>
         {picker}
         <div className="fz-quick">
           <span className="note">Whole fabric</span>
@@ -150,7 +150,7 @@ export function ImpactPage() {
     : none ? (kind === "port" ? "No ESXi host uses this port" : "Safe: no VM uses it")
     : "Safe: every VM keeps a path";
   const why = !safe && kind === "host"
-    ? `They run on this host${hit.length ? ` (${hit.map((c) => c.Cluster || "no cluster").join(", ")})` : ""}. vMotion them off before the change; RDM VMs need a host that sees the same devices.`
+    ? `They run on this host${hit.length ? ` (${hit.map((c) => c.Cluster || "no cluster").join(", ")})` : ""}. vMotion them off before the change; RDM VMs need a host that sees the same LUNs.`
     : !safe
     ? `${hosts.length ? `On ${hosts.length > 3 ? `${hosts.length} hosts` : hosts.join(", ")}${d.LoseAccessTotal > losers.length ? " and more" : ""}` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => c.Cluster || "no cluster").join(", ")}` : ""}. Fix them first; everything else keeps a path.`
     : none ? (kind === "port" ? "Nothing on it maps to a host HBA. Array (target) ports are not judged yet." : "No VM has a path through it.")
@@ -179,7 +179,7 @@ export function ImpactPage() {
       )}
       {!safe && (
         <Fold title={`VMs that lose all paths${cluster ? ` in ${cluster}` : ""}`} note={num(d.LoseAccessTotal)} open>
-          <VMs rows={losers} total={d.LoseAccessTotal} unit="Devices lost" offset={d.AccessOffset} limit={d.Limit} onPage={setAOff} />
+          <VMs rows={losers} total={d.LoseAccessTotal} unit="LUNs lost" offset={d.AccessOffset} limit={d.Limit} onPage={setAOff} />
         </Fold>
       )}
       {clusters.length > 1 && (
@@ -201,7 +201,7 @@ export function ImpactPage() {
       )}
       {d.LoseRedundancyTotal > 0 && (
         <Fold title={`VMs on fewer paths${cluster ? ` in ${cluster}` : ""}`} note={`${num(d.LoseRedundancyTotal)}, keep working`}>
-          <VMs rows={d.LoseRedundancy ?? []} total={d.LoseRedundancyTotal} unit="Devices on fewer paths" offset={d.RedundancyOffset} limit={d.Limit} onPage={setROff} />
+          <VMs rows={d.LoseRedundancy ?? []} total={d.LoseRedundancyTotal} unit="LUNs on fewer paths" offset={d.RedundancyOffset} limit={d.Limit} onPage={setROff} />
         </Fold>
       )}
       {!none && (
@@ -210,7 +210,7 @@ export function ImpactPage() {
             {!safe && kind !== "host" && <li>Fix the {num(d.LoseAccessCount)} VMs above (logged-out HBA, missing zone or masking), then check again.</li>}
             {kind !== "host" && <li>Make sure the other side is clean: no CRC or slow-drain ports on <Link to="/fabric">Fabrics</Link>.</li>}
             {kind !== "host" && <li>Make sure <Link to="/vms?slow=1">slow VMs</Link> is empty, so an old problem is not blamed on the change.</li>}
-            {kind === "host" && <li>vMotion the VMs off first; RDM VMs need a host that sees the same devices.</li>}
+            {kind === "host" && <li>vMotion the VMs off first; RDM VMs need a host that sees the same LUNs.</li>}
             <li>After the change, check again: every VM back on all its paths.</li>
           </ol>
         </Fold>

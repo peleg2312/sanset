@@ -4,14 +4,14 @@ import "./fabric.css";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, enc, num, qs, type Issue, type SwitchDetail, type SwitchPort } from "../api";
+import { api, enc, fmtDateTime, num, qs, type Issue, type SwitchDetail, type SwitchPort } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { PathChanges } from "../components/ChangeList";
 
 function when(iso: string): string {
   const d = new Date(iso);
-  return isNaN(d.getTime()) || d.getFullYear() < 2000 ? "unknown" : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return isNaN(d.getTime()) || d.getFullYear() < 2000 ? "unknown" : fmtDateTime(d);
 }
 
 function FabricTag({ f }: { f: string }) {
@@ -94,6 +94,8 @@ export function FabricList() {
     count("down") && `${count("down")} down`,
     count("errors") && `${count("errors")} with errors`,
     count("drain") && `${count("drain")} slow drain`,
+    count("busy") && `${count("busy")} over 70% busy`,
+    count("nozone") && `${count("nozone")} not zoned`,
   ].filter(Boolean) as string[];
   const a = sides.find((x) => x.Fabric === "A")?.Switches ?? [];
   const b = sides.find((x) => x.Fabric === "B")?.Switches ?? [];
@@ -102,7 +104,7 @@ export function FabricList() {
   const sym = h.Symmetry;
   const zoneDiff = Math.abs((sym.Zones.A ?? 0) - (sym.Zones.B ?? 0));
   const byDomain = new Map<string, typeof fis>();
-  for (const f of fis) byDomain.set(f.Domain, [...(byDomain.get(f.Domain) ?? []), f]);
+  for (const f of [...fis].sort((x, y) => x.Domain.localeCompare(y.Domain, undefined, { numeric: true }))) byDomain.set(f.Domain, [...(byDomain.get(f.Domain) ?? []), f]);
   const short = (s: string) => s.replace(/^.*-(\w+-\d+)$/, "$1");
   const mapLook = Object.values(h.Maps).reduce((n, cs) => n + cs.filter((c) => c.State !== "ok" && c.State !== "unused").length, 0);
   // The Zones column only helps when some switch's zones could not be read.
@@ -117,7 +119,7 @@ export function FabricList() {
         {sides.map((x) => (
           <section key={x.Fabric} className={`fz-card ${x.Fabric === "B" ? "fb" : "fa"}`} aria-label={`Fabric ${x.Fabric}`}>
             <div>
-              <h2>Fabric {x.Fabric}<small>{x.Switches.length} switches{x.Switches.length > 1 ? `, ${short(x.Switches[0])} to ${short(x.Switches[x.Switches.length - 1])}` : ""}</small></h2>
+              <h2 title={x.Switches.length > 1 ? `${short(x.Switches[0])} to ${short(x.Switches[x.Switches.length - 1])}` : undefined}>Fabric {x.Fabric}<small>{x.Switches.length} switch{x.Switches.length === 1 ? "" : "es"}</small></h2>
               <button type="button" className={`more ${x.Problems ? "warn" : ""}`} onClick={() => set({ fabric: x.Fabric, kind: "", page: 0 })}>{x.Problems ? `${num(x.Problems)} to look at` : "all normal"}</button>
             </div>
             <div className="fz-facts">
@@ -130,9 +132,9 @@ export function FabricList() {
         <section className="fz-card" aria-labelledby="h-sym">
           <div><h2 id="h-sym">A/B symmetry</h2></div>
           <div className="fz-facts">
-            <div><small>Hosts on one fabric</small><b className={sym.HostsOneFabric ? "crit" : undefined}>{num(sym.HostsOneFabric)}</b></div>
-            <div><small>HBAs offline</small><b className={sym.HBAsNotLoggedIn ? "crit" : undefined}>{num(sym.HBAsNotLoggedIn)}</b></div>
-            <div><small>Zone gap</small><b>{num(zoneDiff)}</b></div>
+            <div title="ESXi hosts with HBAs logged in on one fabric only"><small>One-fabric hosts</small><b className={sym.HostsOneFabric ? "crit" : undefined}>{num(sym.HostsOneFabric)}</b></div>
+            <div title="Host HBAs logged in to no polled switch"><small>HBAs offline</small><b className={sym.HBAsNotLoggedIn ? "crit" : undefined}>{num(sym.HBAsNotLoggedIn)}</b></div>
+            <div title={`Zones in A minus zones in B: ${num(sym.Zones.A ?? 0)} vs ${num(sym.Zones.B ?? 0)}`}><small>Zone gap</small><b>{num(zoneDiff)}</b></div>
           </div>
         </section>
       </div>
@@ -250,7 +252,7 @@ export function FabricList() {
         <section className="pn">
           <div className="ph"><h2>Fabric interconnects <span className="note">{num(byDomain.size)} domains</span></h2></div>
           {fis.length === 0 ? <div className="pb muted">No UCS domain configured.</div> : (
-            <div className="scroll" style={{ maxHeight: 520 }}>
+            <div className="scroll">
               <table>
                 <thead><tr><th>Domain</th><th className="n">vHBAs</th><th>FI-A uplinks</th><th>FI-B uplinks</th></tr></thead>
                 <tbody>
@@ -365,6 +367,7 @@ export function SwitchPage() {
       <Link className="fz-back" to="/fabric">‹ Fabrics</Link>
       <div className="fz-head">
         <h1>{d.Name}</h1><FabricTag f={d.Fabric} />
+        <span className="note">inventory {when(d.Collected)}</span>
         <div className="fz-acts">
           {fsw?.Available && <Link className="btn sm" to={`/flows?switch=${enc(name)}`}>Flows</Link>}
           <Link className="btn sm" to={`/impact?kind=switch&value=${enc(d.Name)}`}>Impact if down</Link>
@@ -381,7 +384,6 @@ export function SwitchPage() {
           <b>{!fq.data ? "–" : fsw?.Available ? num(fsw.Flows) : "off"}</b>
           <span>{fsw?.Available ? "flows (SAN Analytics)" : "SAN Analytics"}</span>
         </div>
-        <div className="fz-k"><b>{when(d.Collected)}</b><span>inventory</span></div>
       </div>
 
       {cells.length > 0 && (

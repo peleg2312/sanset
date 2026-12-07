@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import { api, postJSON, type AIStatus, type AskAnswer, type ChatTurn } from "../api";
 
 type Entry = { q: string; a?: AskAnswer; err?: string };
@@ -45,6 +46,17 @@ export function AskPage() {
     onSuccess: (a, question) => setLog((l) => l.map((e) => (e.q === question && !e.a && !e.err ? { ...e, a } : e))),
     onError: (err, question) => setLog((l) => l.map((e) => (e.q === question && !e.a && !e.err ? { ...e, err: err.message } : e))),
   });
+  // /ask?q=... (links from other pages) asks that question once on arrival, then clears it from the URL.
+  const [sp, setSp] = useSearchParams();
+  const asked = useRef(false);
+  useEffect(() => {
+    const pre = sp.get("q")?.trim();
+    if (!pre || asked.current) return;
+    asked.current = true;
+    setSp({}, { replace: true });
+    send(pre);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sp]);
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
   }, [log]);
@@ -61,7 +73,7 @@ export function AskPage() {
     <form className="ask-form" onSubmit={(ev) => { ev.preventDefault(); send(q); }}>
       <label htmlFor="ask-input" className="sr-only">Your question</label>
       <input id="ask-input" value={q} onChange={(ev) => setQ(ev.target.value)} placeholder="e.g. Why is ora-prod-db71 slow?" maxLength={2000} autoComplete="off" autoFocus={empty} />
-      <button type="submit" className="btn primary" disabled={!q.trim() || ask.isPending}>Ask</button>
+      <button type="submit" className="btn primary" disabled={ask.isPending}>Ask</button>
     </form>
   );
   return (

@@ -1,6 +1,7 @@
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { api, bytes, num, qs, type NetAppSizing as Sizing, type NetAppVol } from "../api";
 import { useUrlState } from "../components/urlState";
+import { FilterInput } from "../components/FilterInput";
 
 const PAGE = 10;
 
@@ -28,7 +29,7 @@ export function NetAppSizing() {
       <div className="ph">
         <h2>NetApp volume sizes<span className="count">{d ? `${num(d.Checked)} volumes with LUNs, ${num(d.Fine)} sized right${d.Shrink.Bytes ? `, ${bytes(d.Shrink.Bytes)} to give back` : ""}` : ""}</span></h2>
         <div className="tools">
-          <input className="inp st-q" type="search" placeholder="Volume, SVM or cluster" value={naq} onChange={(e) => set({ naq: e.target.value, nao: 0 })} aria-label="Find a volume" />
+          <FilterInput className="inp st-q" placeholder="Volume, SVM or cluster" value={naq} onCommit={(v) => set({ naq: v, nao: 0 })} aria-label="Find a volume" />
           <div className="seg sm" role="group" aria-label="Too small or too big">
             <button type="button" aria-pressed={na === "grow"} onClick={() => set({ na: "grow", nao: 0 })}>Too small{d ? ` ${num(d.Grow.Count)}` : ""}</button>
             <button type="button" aria-pressed={na === "shrink"} onClick={() => set({ na: "shrink", nao: 0 })}>Too big{d ? ` ${num(d.Shrink.Count)}` : ""}</button>
@@ -72,7 +73,7 @@ export function NetAppSizing() {
           </span>
         </div>
       )}
-      <div className="st-foot"><span title="LUNs + fractional reserve + snapshot space, plus 10% room, keeping each volume's snapshot reserve %">How it's sized</span></div>
+      <div className="st-foot"><span>Right size = LUNs + fractional reserve + snapshot space + 10%, keeping the snapshot reserve %.</span></div>
     </section>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type InputHTMLAttributes } from "react";
+import { useEffect, useRef, useState, type InputHTMLAttributes, type KeyboardEvent } from "react";
 
 /**
  * A filter box whose value lives in the URL. Typing changes only this input; the URL (and with it
@@ -27,5 +27,13 @@ export function FilterInput({ value, onCommit, ms = 250, ...rest }: { value: str
     }, ms);
     return () => clearTimeout(t);
   }, [v, ms]);
-  return <input type="search" {...rest} value={v} onChange={(e) => setV(e.target.value)} />;
+  // Enter applies the filter at once instead of waiting for the pause.
+  const now = (e: KeyboardEvent<HTMLInputElement>) => {
+    rest.onKeyDown?.(e);
+    if (e.key === "Enter" && v !== sent.current) {
+      sent.current = v;
+      commit.current(v);
+    }
+  };
+  return <input type="search" autoComplete="off" spellCheck={false} {...rest} value={v} onChange={(e) => setV(e.target.value)} onKeyDown={now} />;
 }

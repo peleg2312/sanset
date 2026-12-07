@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError } from "../api";
+import { api, ApiError, fmtDateTime } from "../api";
 import { useUrlState } from "../components/urlState";
 import "./settings.css";
 
@@ -24,6 +24,7 @@ type Section = "sources" | "thresholds" | "owners" | "ai";
 type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
   | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump";
 
+const defaultEvery: Record<string, string> = { openshift: "1h", ucs: "24h" };
 const TYPES: Record<string, string> = { aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS Central" };
 const TABS: { id: string; label: string }[] = [
   { id: "sources", label: "Sources" }, { id: "thresholds", label: "Thresholds" }, { id: "owners", label: "Capacity owners" },
@@ -85,7 +86,7 @@ export function SettingsPage() {
         <div>
           <h1>Settings</h1>
         </div>
-        <span className={`set-mode${ro ? " ro" : ""}`} title={s.where}>{ro ? "View only" : s.demo ? "Demo: changes stay in this tab" : "You can change settings"}</span>
+        {(ro || s.demo) && <span className={`set-mode${ro ? " ro" : ""}`} title={s.where}>{ro ? "View only" : "Demo: changes stay in this tab"}</span>}
       </div>
       {ro && s.why && <p className="set-why fadein">{s.why}</p>}
       {s.error && <p className="err">The saved settings do not validate, so config.yaml is in use: {s.error}</p>}
@@ -199,7 +200,7 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
       </div>
       <table className="set-src">
         <thead>
-          <tr><th style={{ width: 56 }}>On</th><th>Name</th><th>Type</th><th>URL</th><th className="n">Every</th><th className="n">Budget</th><th style={{ width: 70 }} /></tr>
+          <tr><th style={{ width: 56 }}>On</th><th>Name</th><th>Type</th><th>URL</th><th className="n">Every</th><th className="n" title="Sessions at once · calls per second">Budget</th><th style={{ width: 70 }} /></tr>
         </thead>
         <tbody>
           {rows.map(({ x, i }) => {
@@ -214,9 +215,9 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
                 <td><b>{x.name || <span className="muted">new source</span>}</b>{isNew ? <span className="tag info set-t">new</span> : isChanged ? <span className="tag warn set-t">edited</span> : null}</td>
                 <td>{TYPES[x.type] ?? x.type}{x.type === "mds" && x.fabric ? <span className="muted">, fabric {x.fabric}</span> : null}</td>
                 <td className="mono set-url">{x.url}</td>
-                <td className="n">{x.interval || <span className="muted">default</span>}</td>
+                <td className="n">{x.interval || <span className="muted" title="Default">{defaultEvery[x.type] ?? "5m"}</span>}</td>
                 <td className="n">{x.max_sessions || "–"} · {x.max_calls_per_second || "–"}/s</td>
-                <td className="n"><button className="btn xs" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : i)}>{isOpen ? "Close" : ro ? "View" : "Edit"}</button></td>
+                <td className="n"><button className="more" aria-expanded={isOpen} aria-label={`${isOpen ? "Close" : ro ? "View" : "Edit"} ${x.name || "new source"}`} onClick={() => setOpen(isOpen ? null : i)}>{isOpen ? "Close" : ro ? "View" : "Edit"}</button></td>
               </tr>,
               isOpen && (
                 <tr key={`e${i}`} className="set-edit"><td colSpan={7}>
@@ -501,7 +502,7 @@ function HistoryTab({ s }: { s: Settings }) {
         <ol className="set-hist">
           {s.history.map((h, i) => (
             <li key={i}>
-              <time dateTime={h.at}>{new Date(h.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</time>
+              <time dateTime={h.at}>{fmtDateTime(h.at)}</time>
               <b>{h.user}</b>
               <span>{h.what}</span>
             </li>

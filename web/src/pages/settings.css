@@ -82,3 +82,7 @@
 @keyframes set-bar { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 .set-add { width: auto; }
 .set .filters { padding: 10px 16px; border-bottom: 1px solid var(--line-2); }
+.set .filters { flex-wrap: nowrap; align-items: center; }
+.set .filters .inp { flex: 0 1 200px; min-width: 120px; }
+.set .filters .seg { flex: 0 0 auto; }
+.set-src td:last-child { text-align: right; }

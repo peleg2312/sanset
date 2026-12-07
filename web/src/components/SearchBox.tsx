@@ -60,6 +60,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
         aria-autocomplete="list"
         aria-expanded={open && hits.length > 0}
         autoComplete="off"
+        autoFocus={hero}
         placeholder={hero ? "VM, host, datastore, NAA, WWN or PVC. Partial names work." : "Search a VM, host, datastore, NAA or WWN"}
         value={q}
         onChange={(e) => {
@@ -100,6 +101,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
               <span className="muted">{h.Kind === "lun" || h.Kind === "pvc" ? "" : h.Ref.split("/")[0]}</span>
             </a>
           ))}
+          {res.isPending && <div className="note" style={{ padding: "10px 14px" }} role="status">Searching…</div>}
           {res.isSuccess && hits.length === 0 && <div className="empty">No matches for “{dq}”.</div>}
           {res.isSuccess && <div className="note" style={{ padding: "8px 14px" }}>{res.data.TookMs} ms</div>}
         </div>

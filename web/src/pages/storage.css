@@ -19,8 +19,8 @@
 /* Compact filter row: one line, no stacked labels (each control has an aria-label). */
 .st-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; }
 .st-bar .inp, .st-bar .sel { height: 32px; font-size: 13.5px; }
-.st-bar .sel { flex: 0 1 175px; min-width: 120px; text-overflow: ellipsis; }
-.st-bar .st-q { flex: 1 1 160px; min-width: 140px; max-width: 360px; }
+.st-bar .sel { flex: 0 1 150px; min-width: 120px; text-overflow: ellipsis; }
+.st-bar .st-q { flex: 1 1 140px; min-width: 140px; max-width: 360px; }
 .st-bar .seg button { min-height: 32px; font-size: 13px; padding: 0 11px; }
 .st-bar .tog { min-height: 32px; font-size: 13px; }
 .st-bar .st-push { margin-left: auto; }
@@ -136,3 +136,15 @@
 /* Slow VMs by cause: the VM chips give way before the sentence is cut. */
 .vml-causes .vml-clist .ct > span:first-child { flex: 0 1 auto; max-width: none; min-width: 0; }
 .vml-causes .vml-clist .ct .chips { flex: 0 1000 auto; }
+
+/* "×normal" after a hot write latency: quiet, so the coloured number stays the signal. */
+.lat-x { margin-left: 5px; font-size: 11.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* OpenShift: stale-volume flags beside the title; legend counts. */
+.st-flags { display: flex; gap: 14px; align-self: center; }
+.st-flags .linkish { font-size: 13px; font-weight: 600; }
+.st-flags .linkish[aria-pressed="true"] { text-decoration-thickness: 2px; }
+.legend .st-lgn { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; margin-left: 2px; }
+
+/* VM list on a laptop: the filter row stays on one line. */
+@media (max-width: 1279px) { .vml-filters .sel { flex-basis: 130px; } }

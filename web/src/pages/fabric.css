@@ -37,7 +37,7 @@
 a.fz-k:hover { border-color: var(--ink); transform: translateY(-1px); }
 
 /* Fabric summary cards: a title line and one row of facts. */
-.fz-cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.fz-cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
 .fz-card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }
 .fz-card.fa { border-top: 3px solid var(--fabric-a); }
 .fz-card.fb { border-top: 3px solid var(--fabric-b); }
@@ -51,10 +51,11 @@ a.fz-k:hover { border-color: var(--ink); transform: translateY(-1px); }
 /* Port maps. */
 .fz-pmaps { display: flex; flex-direction: column; gap: 14px; overflow-x: auto; }
 .fz-pm > b { display: block; margin-bottom: 4px; font-size: 14px; }
-.fz-pmrow { display: grid; grid-template-columns: 38px repeat(48, 17px); gap: 2px; margin-bottom: 2px; align-items: center; }
+/* Cells shrink to fit the card (17 px at most), so a 48-port module never scrolls sideways at laptop width. */
+.fz-pmrow { display: grid; grid-template-columns: 34px repeat(48, minmax(9px, 17px)); gap: 2px; margin-bottom: 2px; align-items: center; }
 .fz-pmrow > span:first-child { font-size: 11.5px; color: var(--muted); }
 .fz .pc { width: 17px; height: 17px; font-size: 9px; border-radius: 3px; color: #8d8499; background: #efeaf1; transition: transform .12s, box-shadow .12s; position: relative; }
-.fz button.pc { all: unset; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 17px; height: 17px; font-size: 9px; border-radius: 3px; color: var(--ink-2); background: #efeaf1; cursor: pointer; transition: transform .12s, box-shadow .12s; position: relative; }
+.fz button.pc { all: unset; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 100%; max-width: 17px; height: auto; aspect-ratio: 1; font-size: 9px; border-radius: 3px; color: var(--ink-2); background: #efeaf1; cursor: pointer; transition: transform .12s, box-shadow .12s; position: relative; }
 .fz .pc:hover, .fz button.pc:focus-visible { transform: scale(1.35); z-index: 2; box-shadow: 0 2px 6px rgba(30,27,46,.25); }
 .fz button.pc:focus-visible { outline: 2px solid #e4572e; }
 .fz .pc.busy { background: #f5dfb7; color: var(--ink-2); }
@@ -170,3 +171,8 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 .fz-quick .btn + .note { margin-left: 10px; }
 .fz-heat.heat { gap: 2px; }
 .fz-heat .hc { border-radius: 2px; }
+
+/* Flows table: fits a 1180 px laptop without sideways scroll. */
+.fz .fz-flows td, .fz .fz-flows th { padding: 6px 8px; }
+.fz .fz-flows .mono { font-size: 12.5px; }
+.fz .fz-flows td .note { font-size: 12px; white-space: nowrap; }

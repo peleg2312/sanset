@@ -2,7 +2,7 @@ import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import { useQuery } from "@tanstack/react-query";
-import { ApiError, ms, type Change, type Latency } from "../api";
+import { ApiError, fmtDateTime, ms, type Change, type Latency } from "../api";
 import { latencyQ } from "../queries";
 
 // Metric, legend label, colour, width, dash: the peak is a thin dashed line so it is not the boldest.
@@ -51,6 +51,18 @@ function changeMarks(marks: Change[]): uPlot.Plugin {
 }
 
 const noMarks: Change[] = [];
+const rangeText: Record<string, string> = { "1h": "hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
+
+/** "3 path changes at Dec 7 16:23", or "4 path changes: Dec 7 16:23 (3), Dec 3 21:23": one entry per dashed line. */
+function markText(shown: Change[]): string {
+  const at = new Map<string, number>();
+  for (const m of shown) { const k = fmtDateTime(m.At); at.set(k, (at.get(k) ?? 0) + 1); }
+  const n = shown.length;
+  const head = `${n} path change${n > 1 ? "s" : ""}`;
+  if (at.size === 1) return `${head} at ${[...at.keys()][0]}`;
+  const list = [...at].slice(0, 3).map(([t, c]) => (c > 1 ? `${t} (${c})` : t)).join(", ");
+  return `${head}: ${list}${at.size > 3 ? ` and ${at.size - 3} more times` : ""}`;
+}
 
 export function LatencyChart({ vc, name, range, marks = noMarks }: { vc: string; name: string; range: string; marks?: Change[] }) {
   const q = useQuery(latencyQ(vc, name, range));
@@ -107,7 +119,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks }: { vc: string;
   }
   if (q.isPending) return <div className="lat-wrap" role="status" aria-label="Loading latency"><div className="skel" style={{ height: HEIGHT }} /></div>;
   const empty = lines.every(([m]) => !(q.data.Series[m]?.length));
-  if (empty) return <div className="lat-wrap lat-empty note">No samples from Aria for this VM in the last {range}.</div>;
+  if (empty) return <div className="lat-wrap lat-empty note">No samples from Aria for this VM in the last {rangeText[range] ?? range}.</div>;
   const shown = visibleMarks(marks, q.data);
   const d = data.current;
   const at = hover != null && d ? (d[0][hover] as number | undefined) : undefined;
@@ -131,8 +143,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks }: { vc: string;
         <p className="note chg-marks">
           <span className="chg-dash" aria-hidden="true" />
           <span>
-            Changes on this VM's path: {shown.slice(0, 3).map((m) => `${new Date(m.At).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })} ${m.Action}`).join("; ")}
-            {shown.length > 3 ? ` and ${shown.length - 3} more` : ""}. Details under What changed.
+            {markText(shown)}. Details under What changed.
           </span>
         </p>
       )}

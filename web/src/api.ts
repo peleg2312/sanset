@@ -362,7 +362,7 @@ export type NeighboursResp = { Resources: Resource[]; Arrays: number; Pools: num
 // Shared formatters (UI review round). ratio: "×2.4" under 10, "×14" from 10.
 export function ratio(x: number): string {
   if (!Number.isFinite(x)) return "–";
-  return `×${x < 10 ? x.toFixed(1) : Math.round(x).toLocaleString("en-US")}`;
+  return `×${x < 9.95 ? x.toFixed(1) : Math.round(x).toLocaleString("en-US")}`;
 }
 
 const toDate = (d: Date | string | number) => (d instanceof Date ? d : new Date(d));

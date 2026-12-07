@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { arrayLabel, bytes, enc, issueText, latState, ms, platformName, refLink, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
+import { arrayLabel, bytes, enc, issueText, latState, ms, platformName, ratio, refLink, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
 import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { LatencyChart } from "../components/LatencyChart";
@@ -208,7 +208,7 @@ function Stat({ label, m, hops, pending }: { label: string; m?: Measure; hops?: 
     <div className={`vstat ${st === "crit" ? "crit" : st === "warn" ? "warn" : ""}`}>
       <small>{label}</small>
       <b>{ms(m?.Now)}</b>
-      <span>{m?.Normal != null ? `normal ${ms(m.Normal)}${x != null && x >= 1.5 ? `, ${x >= 10 ? Math.round(x) : x.toFixed(1)}×` : ""}` : hops ? "no normal yet" : "needs metrics"}</span>
+      <span>{m?.Normal != null ? `normal ${ms(m.Normal)}${x != null && x >= 1.5 ? `, ${ratio(x)}` : ""}` : hops ? "no normal yet" : "needs metrics"}</span>
     </div>
   );
 }
@@ -265,7 +265,7 @@ function brief(p: Problem): string {
 function headline(p: Problem): string {
   if (p.at.startsWith("hba:")) return `${p.title} is not logged in`;
   if (p.at.startsWith("zone:")) return `${p.title} is in no zone`;
-  if (p.at.startsWith("dev:")) return `the host does not see ${p.title.replace(/^Device /, "")}`;
+  if (p.at.startsWith("dev:")) return `the host does not see ${p.title}`;
   if (p.at.startsWith("group:")) return `storage group ${p.title} is slow`;
   if (p.at.startsWith("port:")) return `${p.title} has errors`;
   return p.title;
@@ -357,12 +357,16 @@ function DiskTable({ disks, selected, hops, onSelect, filter: urlFilter, onFilte
   const plats = new Set(disks.map((x) => x.platform));
   const one = plats.size === 1 ? [...plats][0] : "";
   const groupHead = one === "netapp" ? "NetApp volume" : one === "powerflex" ? "PowerFlex pool" : one === "powermax" ? "Storage group" : "Storage group or pool";
+  const per = [plats.has("powermax") && "per storage group", (plats.has("netapp") || plats.has("powerflex")) && `per ${plats.has("netapp") ? "LUN" : "volume"}`].filter(Boolean).join(", ") || "per disk";
   const lat = (v: number | null | undefined, st: string) => <span className={st === "crit" ? "crit" : st === "warn" ? "warn" : undefined}>{ms(v)}</span>;
   return (
     <section className="pn vmp" aria-labelledby="disks-h">
       <div className="ph">
         <h2 id="disks-h">Disks <small className="count">{disks.length}</small></h2>
-        {disks.length > 6 && <input className="inp sm" placeholder="Filter disks" aria-label="Filter disks" value={filter} onChange={(e) => setFilter(e.target.value)} />}
+        <div className="tools">
+          <span className="note">latency {per}</span>
+          {disks.length > 6 && <input className="inp sm" placeholder="Filter disks" aria-label="Filter disks" value={filter} onChange={(e) => setFilter(e.target.value)} />}
+        </div>
       </div>
       <div className="scroll">
         <table className="disklist">
@@ -388,10 +392,13 @@ function DiskTable({ disks, selected, hops, onSelect, filter: urlFilter, onFilte
           </tbody>
         </table>
       </div>
-      <p className="note dfoot">
-        <span>Latency {[plats.has("powermax") && "per storage group", (plats.has("netapp") || plats.has("powerflex")) && `per ${plats.has("netapp") ? "LUN" : "volume"}`].filter(Boolean).join(", ") || "per disk"}.</span>
-        {!f && list.length > 6 && <button className="linkish" type="button" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Show fewer" : `Show all ${list.length}`}</button>}
-      </p>
+      {!f && list.length > 6 && (
+        <p className="note dfoot">
+          <span>{more ? list.length : 6} of {list.length}</span>
+          <button className="linkish" type="button" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Show fewer" : `Show all ${list.length}`}</button>
+        </p>
+      )}
+      {f && list.length === 0 && <p className="note dfoot">No disk matches “{filter.trim()}”.</p>}
     </section>
   );
 }
@@ -470,7 +477,7 @@ function pathReport(d: VMDetail, disks: Disk[], problems: Problem[]): string {
       lines.push(`${p.NAA} (${p.Via}, PowerFlex ${p.PFSystem} volume ${p.PFVolume}) over IP by the SDC${p.HostSeesLUN ? "" : ", HOST DOES NOT SEE IT"}`);
       continue;
     }
-    lines.push(`${p.NAA} (${p.Via}${p.Device ? `, device ${p.Device}` : ""}${p.Array ? ` on ${p.Array}` : p.Platform === "netapp" ? " on NetApp" : ""}) via HBA ${p.WWPN}, fabric ${p.Fabric || "?"}, ${p.Switch ? `${p.Switch} ${p.SwitchPort}` : "not logged in"}${(p.Targets ?? []).length ? `, ${(p.Targets ?? []).length} array ports` : ""}${p.HostSeesLUN ? "" : ", HOST DOES NOT SEE IT"}`);
+    lines.push(`${p.NAA} (${p.Via}${p.Device ? `, LUN ${p.Device}` : ""}${p.Array ? ` on ${p.Array}` : p.Platform === "netapp" ? " on NetApp" : ""}) via HBA ${p.WWPN}, fabric ${p.Fabric || "?"}, ${p.Switch ? `${p.Switch} ${p.SwitchPort}` : "not logged in"}${(p.Targets ?? []).length ? `, ${(p.Targets ?? []).length} array ports` : ""}${p.HostSeesLUN ? "" : ", HOST DOES NOT SEE IT"}`);
   }
   lines.push("", `${disks.length} disks. Problems:`);
   for (const p of problems) lines.push(`${p.n}. ${p.state === "crit" ? "Critical" : "Warning"}: ${p.title} ${p.text}`);

@@ -149,9 +149,11 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
           <tbody>
             {shown.map((p, i) => {
               const ok = p.LoggedIn && p.Zoned && p.Sees;
+              // A host's legs follow each other: name it on its first leg only.
+              const again = i > 0 && shown[i - 1].Host === p.Host;
               return (
                 <tr key={i} className={ok ? undefined : "hot"}>
-                  <td>{hostRef.has(p.Host) ? <Link to={refLink("host", hostRef.get(p.Host)!)}>{p.Host}</Link> : p.Host}</td>
+                  <td>{again ? <span className="sr-only">{p.Host}</span> : hostRef.has(p.Host) ? <Link to={refLink("host", hostRef.get(p.Host)!)}>{p.Host}</Link> : p.Host}</td>
                   <td className="mono">{p.WWPN}</td>
                   <td>{p.Fabric || "?"}</td>
                   <td>{p.Switch ? `${p.Switch} ${p.Port}` : <span className="muted">not logged in</span>}</td>
@@ -188,11 +190,11 @@ function DeviceNow({ naa, dev }: { naa: string; dev: string }) {
     enabled: on,
     retry: false,
   });
-  const head = <td><b>Device</b><span className="sub">{dev}</span></td>;
+  const head = <td><b>LUN</b><span className="sub">{dev}</span></td>;
   if (!on) {
     return (
       <tr>{head}<td colSpan={4}>
-        <button type="button" className="btn xs" onClick={() => setOn(true)} title="Asks Unisphere for the last hour of this one device">Read device latency</button>
+        <button type="button" className="btn xs" onClick={() => setOn(true)} title="Asks Unisphere for the last hour of this one LUN">Read LUN latency</button>
       </td></tr>
     );
   }
@@ -320,7 +322,7 @@ export function LunPage() {
               <LayerTable ls={ls}>{pm && <DeviceNow naa={d.NAA} dev={dev} />}</LayerTable>
               {gs.data?.Spark && (
                 <div className="pb">
-                  <small className="note">Group write, last 24 h</small>
+                  <small className="note">Group write, last 24 h{g.Normal != null ? `, normal ${ms(g.Normal)}` : ""}</small>
                   <Spark points={gs.data.Spark} state={gst} w={520} h={56} />
                 </div>
               )}
@@ -397,7 +399,7 @@ export function LunPage() {
           <div className="ph"><h2 id="h-cons">Used by</h2></div>
           <table className="st-tbl">
             <tbody>
-              {ds.length > 0 && <tr><td>Datastore</td><td>{ds.map((x) => x.split("/")[1]).join(", ")}</td><td className="note">{ds.map((x) => x.split("/")[0]).join(", ")}</td></tr>}
+              {ds.length > 0 && <tr><td>Datastore</td><td>{ds.map((x) => x.split("/")[1]).join(", ")}</td><td className="note" style={{ whiteSpace: "nowrap" }}>{ds.map((x) => x.split("/")[0]).join(", ")}</td></tr>}
               <tr><td>VMs</td><td><Refs kind="vm" refs={d.VMRefs} max={3} /></td><td className="n">{num(d.VMs)}</td></tr>
               <tr><td>Hosts</td><td><Refs kind="host" refs={d.HostRefs} max={3} /></td><td className="n">{num(d.Hosts)}</td></tr>
               {rdms.length > 0 && <tr><td>RDM</td><td><Refs kind="vm" refs={d.RDMVMRefs} max={3} /></td><td className="n">{rdms.length}</td></tr>}
@@ -410,7 +412,7 @@ export function LunPage() {
 
       {legs.length > 0 && h && <Paths paths={legs} from={h.PathsFrom} total={h.VMsTotal} hostRefs={d.HostRefs ?? []} />}
 
-      <PathChanges related={`lun:${naa}`} what="this device" />
+      <PathChanges related={`lun:${naa}`} what="this LUN" />
     </>
   );
 }

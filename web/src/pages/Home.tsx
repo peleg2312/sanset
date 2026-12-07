@@ -1,9 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, issueText, latState, ms, num, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Sources, type Summary } from "../api";
+import { api, arrayLabel, issueText, latState, ms, num, ratio, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Sources, type Summary } from "../api";
 import { Failed, Loading } from "../components/Status";
-import { SearchBox } from "../components/SearchBox";
 import { Sev } from "../components/Sev";
 import { ChangeList } from "../components/ChangeList";
 import "./home.css";
@@ -51,7 +50,7 @@ function Treemap({ e }: { e: Estate }) {
             <b>{arrayLabel(a.Array)}</b>
             {kilo(a.IOPS)} IOPS
             <br />
-            {st ? `${a.Ratio.toFixed(1)}x normal, ${a.Worst}` : "normal"}
+            {st ? `${ratio(a.Ratio)} normal, ${a.Worst}` : "normal"}
           </Link>
         );
       })}
@@ -151,7 +150,7 @@ export function Home() {
     const first = (c.VMs ?? [])[0];
     rows.push({
       key: c.Key, s: crit ? "crit" : "warn", count: c.Count, right: `${num(c.Count)} VM${c.Count === 1 ? "" : "s"}`,
-      title: <b>{c.Group}, {arrayLabel(c.Array)}</b>, sub: <>{ms(c.Now)} write, normal {ms(c.Normal)}</>,
+      title: <b>{c.Group}, {arrayLabel(c.Array)}</b>, sub: <span title={`normal ${ms(c.Normal)}`}>{ms(c.Now)} write, {c.Normal ? `${ratio((c.Now ?? 0) / c.Normal)} normal` : `normal ${ms(c.Normal)}`}</span>,
       to: first ? vmLink(first) : "/vms?slow=1",
     });
   }
@@ -183,31 +182,31 @@ export function Home() {
   const pools = [...(cap.data?.Pools ?? [])].filter((p) => p.DaysLeft != null).sort((a, b) => a.DaysLeft! - b.DaysLeft!).slice(0, 5);
   const risks = Object.entries(iss).filter(([kind]) => !asProblem.includes(kind)).sort((a, b) => b[1] - a[1]);
 
-  const strip: [string, ReactNode, string, string?][] = [
+  // [link, number, label, tone, tooltip]. Short labels so the strip stays one line at 1440.
+  const strip: [string, ReactNode, string, string?, string?][] = [
     ["/heatmap", arrays.length ? num(arrays.length) : "–", arrays.length ? (slowArrays ? `arrays, ${slowArrays} slow` : "arrays, all normal") : "arrays", slowArrays ? "crit" : "em"],
-    ["/vms?slow=1", num(e?.SlowTotal ?? 0), "VMs slow now", e?.SlowTotal ? "crit" : "em"],
-    ["/vms", num(s.VMs), `VMs, ${num(s.VCenters)} vCenters`],
-    ["/vms?view=hosts", num(s.Hosts), `hosts, ${num(s.Clusters)} clusters`],
+    ["/vms?slow=1", num(e?.SlowTotal ?? 0), "VMs slow", e?.SlowTotal ? "crit" : "em"],
+    ["/vms", num(s.VMs), "VMs", undefined, `${num(s.VCenters)} vCenters`],
+    ["/vms?view=hosts", num(s.Hosts), "hosts", undefined, `${num(s.Clusters)} clusters`],
     ["/luns", num(s.LUNs), "LUNs"],
     ["/luns?kind=datastore", num(s.Datastores), "datastores"],
     ["/luns?kind=rdm", num(k.rdm ?? 0), "RDMs"],
     ["/luns?kind=unused", num(k.unused ?? 0), "unused"],
   ];
   if (k.conflict) strip.push(["/luns?kind=conflict", num(k.conflict), "datastore and RDM", "warn"]);
-  if (k.stale_rdm) strip.push(["/luns?kind=stale_rdm", num(k.stale_rdm), "stale RDMs", "warn"]);
+  if (k.stale_rdm) strip.push(["/luns?kind=stale_rdm", num(k.stale_rdm), `stale RDM${k.stale_rdm > 1 ? "s" : ""}`, "warn"]);
 
   return (
     <>
       <section className="hm-hero" aria-labelledby="h-home">
         <h1 id="h-home">Estate health</h1>
-        <SearchBox hero />
         <nav className="hm-tasks" aria-label="Common tasks">
           {tasks.map(([to, t, d]) => <Link key={to} className="btn sm" to={to} title={d}>{t}</Link>)}
         </nav>
       </section>
       <nav className="hm-strip" aria-label="Estate size">
-        {strip.map(([to, n, label, st]) => (
-          <Link key={to} to={to} className={st}><b>{n}</b> {label}</Link>
+        {strip.map(([to, n, label, st, tip]) => (
+          <Link key={to} to={to} className={st} title={tip}><b>{n}</b> {label}</Link>
         ))}
       </nav>
       <div className="hm-grid">
@@ -224,17 +223,17 @@ export function Home() {
                       {o.Kind === "sg" ? <Link to={`/luns?array=${enc(o.System)}&q=`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
                       <span className="note"> {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span>
                     </span>
-                    <span className="hm-r" title={`normal ${ms(o.NormalMs)}`}>{ms(o.NowMs)}, <b>{o.Ratio.toFixed(1)}×</b></span>
+                    <span className="hm-r" title={`normal ${ms(o.NormalMs)}`}>{ms(o.NowMs)}, <b>{ratio(o.Ratio)}</b></span>
                   </li>
                 ))}
               </ul>
-              {ins.data.OffNormalTotal > TOP && <div className="hm-foot"><Link className="more" to="/ask">{num(ins.data.OffNormalTotal - TOP)} more: ask what is slow</Link></div>}
+              {ins.data.OffNormalTotal > TOP && <div className="hm-foot"><Link className="more" to={`/ask?q=${enc("What is slow right now?")}`}>{num(ins.data.OffNormalTotal - TOP)} more: ask what is slow</Link></div>}
             </>
           )}
         </section>
       </div>
       <section className="pn" aria-labelledby="h-arrays">
-        <div className="ph"><h2 id="h-arrays">Arrays by IOPS</h2><span className="note">Colour = worst storage group against its 4-week normal</span></div>
+        <div className="ph"><h2 id="h-arrays">Arrays by IOPS</h2><span className="note">Colour: worst storage group vs 4-week normal</span></div>
         {e ? <Treemap e={e} /> : est.isPending ? <Loading what="array metrics" /> : <div className="empty">Metrics are not reachable, so array health is unknown.</div>}
       </section>
       <div className="hm-grid">
@@ -257,9 +256,12 @@ export function Home() {
         <section className="pn hm-pn" aria-labelledby="h-risk">
           <div className="ph"><h2 id="h-risk">Topology risks</h2><span className="note">Latest inventory</span></div>
           {risks.length === 0 ? <div className="empty">No data problems found.</div> : (
-            <ul className="hm-rows">
-              {risks.map(([kind, n]) => <li key={kind}><span className="hm-pt">{issueText[kind] ?? kind}</span><b className="hm-r">{num(n)}</b></li>)}
-            </ul>
+            <>
+              <ul className="hm-rows">
+                {risks.map(([kind, n]) => <li key={kind}><span className="hm-pt"><Link to="/reclaim">{issueText[kind] ?? kind}</Link></span><b className="hm-r">{num(n)}</b></li>)}
+              </ul>
+              <div className="hm-foot"><Link className="more" to="/reclaim">Open Reclaim and risks</Link></div>
+            </>
           )}
         </section>
       </div>

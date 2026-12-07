@@ -1,10 +1,10 @@
 import "./storage.css";
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayLabel, bytes, enc, num, platformName, platformOf, qs, type Estate, type LUNRow, type Summary } from "../api";
-import { PagedTable } from "../components/PagedTable";
+import { PagedTable, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
 
@@ -24,7 +24,7 @@ function usedBy(r: LUNRow) {
 const col = createColumnHelper<LUNRow>();
 const columns = [
   col.accessor("NAA", {
-    id: "naa", header: "Device", size: 150, cell: (c) => {
+    id: "naa", header: "LUN", size: 140, cell: (c) => {
       const r = c.row.original;
       const pf = platformOf(r.NAA);
       return <><Link className="mono" to={`/luns/${enc(r.NAA)}`}><b>{r.Device || `…${r.NAA.slice(-8)}`}</b></Link><span className="sub">{r.Array ? arrayLabel(r.Array) : pf ? platformName[pf] : "array not polled"}</span></>;
@@ -33,15 +33,13 @@ const columns = [
   col.accessor("Kind", { id: "kind", header: "Used by", size: 250, cell: (c) => usedBy(c.row.original) }),
   col.accessor("Group", { id: "group", header: "Storage group", size: 170, cell: (c) => c.getValue() || <span className="muted">–</span> }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => bytes(c.getValue()) || <span className="muted">–</span> }),
-  col.display({ id: "lat", header: "Group write", size: 105, meta: { num: true }, cell: (c) => gkey(c.row.original) ? <LatencyCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
+  col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true }, cell: (c) => gkey(c.row.original) ? <LatencyCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
   col.display({ id: "rlat", header: "Read", size: 80, meta: { num: true }, cell: (c) => gkey(c.row.original) ? <ReadCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
   col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => gkey(c.row.original) ? <SparkCell kind="group" name={gkey(c.row.original)} /> : null }),
-  col.display({ id: "iops", header: "Group IOPS", size: 95, meta: { num: true }, cell: (c) => gkey(c.row.original) ? <IOPSCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
+  col.display({ id: "iops", header: "Group IOPS", size: 105, meta: { num: true }, cell: (c) => gkey(c.row.original) ? <IOPSCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
 ] as never[];
 
 // Under 1280 px wide the Read and Last 24 h columns are left out, so the table needs no sideways scroll.
-const wide = window.matchMedia("(min-width: 1280px)");
-const useWide = () => useSyncExternalStore((cb) => { wide.addEventListener("change", cb); return () => wide.removeEventListener("change", cb); }, () => wide.matches);
 const narrowColumns = columns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "spark");
 
 // Default sort: slowest storage group first, so the first screen shows the latency that matters.
@@ -96,12 +94,12 @@ export function LunList() {
   const clear = () => setSp(new URLSearchParams(sort !== DEF_SORT ? { sort } : {}), { replace: true });
   return (
     <>
-      <div className="st-head"><h1>LUNs and devices{s && <small>{num(s.LUNs)}</small>}</h1></div>
+      <div className="st-head"><h1>LUNs{s && <small>{num(s.LUNs)}</small>}</h1></div>
 
       <section className="pn st-bar" aria-label="Filters">
-        <FilterInput className="inp mono st-q" aria-label="Device ID or NAA" value={q} placeholder="Device ID or NAA" onCommit={(v) => set("q", v)} />
+        <FilterInput className="inp mono st-q" aria-label="LUN ID or NAA" value={q} placeholder="LUN ID or NAA" onCommit={(v) => set("q", v)} />
         <select className="sel" aria-label="Used by" value={kind} onChange={(e) => set("kind", e.target.value)}>
-          <option value="">Any use{s ? ` (${num(s.LUNs)})` : ""}</option>
+          <option value="">Any use</option>
           {kinds.map(([k, label]) => <option key={k} value={k}>{label} ({num(counts[k] ?? 0)})</option>)}
         </select>
         <select className="sel" aria-label="Array" value={array} onChange={(e) => set("array", e.target.value)}>
@@ -138,6 +136,7 @@ export function LunList() {
           label="LUNs"
           onClear={active ? clear : undefined}
           rowHeight={46}
+          fit
         />
       </section>
     </>

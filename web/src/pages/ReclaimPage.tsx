@@ -10,7 +10,14 @@ const kinds: [string, string][] = [["lun", "Unused LUNs"], ["datastore", "Empty 
 const kindName = Object.fromEntries(kinds);
 const PAGE = 15;
 
-const objWord: Record<string, string> = { lun: "Device", datastore: "Datastore", powerflex: "Volume", pv: "PV" };
+const objWord: Record<string, string> = { lun: "LUN", datastore: "Datastore", powerflex: "Volume", pv: "PV" };
+const countWord: Record<string, string> = { lun: "LUNs", datastore: "datastores", powerflex: "volumes", pv: "PVs" };
+
+// Examples often end by repeating the risk name ("x: RDM that no host sees"); keep only the new part.
+const example = (e: string, label: string) => {
+  const i = e.indexOf(": ");
+  return i > 0 && e.slice(i + 2).toLowerCase() === label.toLowerCase() ? e.slice(0, i) : e;
+};
 
 function Obj({ it }: { it: ReclaimItem }) {
   const isNAA = it.Name.startsWith("naa.");
@@ -53,7 +60,7 @@ export function ReclaimPage() {
   return (
     <>
       <div className="st-head">
-        <h1>Reclaim and risks<small>{all.b ? `${bytes(all.b)} reclaimable · ` : ""}{num(all.n)} candidates</small></h1>
+        <h1>Reclaim and risks<small>{all.b ? `${bytes(all.b)} reclaimable` : `${num(all.n)} candidates`}</small></h1>
         <div className="st-act">
           <button type="button" className="btn sm primary" onClick={exportCSV} title="CSV of the filtered list, for your change process">Export list</button>
         </div>
@@ -63,9 +70,9 @@ export function ReclaimPage() {
           const t = d.Totals?.[k];
           if (!t?.Count && kind !== k) return null;
           return (
-            <button key={k} type="button" className={`kpi${k === "lun" && t?.Bytes ? " crit" : ""}`} aria-pressed={kind === k} onClick={() => pick(kind === k ? "" : k)} title={kind === k ? "Show all types" : `Show only ${label.toLowerCase()}`}>
+            <button key={k} type="button" className="kpi" aria-pressed={kind === k} onClick={() => pick(kind === k ? "" : k)} title={kind === k ? "Show all types" : `Show only ${label.toLowerCase()}`}>
               <b>{t?.Bytes ? bytes(t.Bytes) : num(t?.Count ?? 0)}</b>
-              <div><span>{label}</span>{(t?.Bytes || t?.Safe) ? <small>{t?.Bytes ? `${num(t.Count)} items` : ""}{t?.Bytes && t?.Safe ? ", " : ""}{t?.Safe ? `${num(t.Safe)} safe` : ""}</small> : null}</div>
+              <div><span>{label}</span>{(t?.Bytes || t?.Safe) ? <small>{t?.Bytes ? `${num(t.Count)} ${countWord[k] ?? "items"}` : ""}{t?.Bytes && t?.Safe ? ", " : ""}{t?.Safe ? `${num(t.Safe)} safe` : ""}</small> : null}</div>
             </button>
           );
         })}
@@ -88,7 +95,7 @@ export function ReclaimPage() {
           <div className="scroll">
             <table className="st-tbl fixed st-1l" style={{ opacity: q.isPlaceholderData ? 0.5 : 1, transition: "opacity .18s" }}>
               <colgroup><col style={{ width: "30%" }} /><col style={{ width: "14%" }} /><col style={{ width: "9%" }} /><col /><col style={{ width: 90 }} /></colgroup>
-              <thead><tr><th>Object</th><th>Where</th><th className="n">Size</th><th>What SANset sees</th><th>Verdict</th></tr></thead>
+              <thead><tr><th>Object</th><th>Where</th><th className="n">Size</th><th>Evidence</th><th>Verdict</th></tr></thead>
               <tbody>
                 {d.Rows.map((it, i) => (
                   <tr key={it.Kind + it.Where + it.Name + i}>
@@ -128,7 +135,7 @@ export function ReclaimPage() {
                   <td className="note" title={(r.Examples ?? []).join("; ")}>
                     {r.Kind === "single_fabric"
                       ? (r.Examples ?? []).map((e, i) => <span key={e}>{i > 0 && ", "}<Link to={refLink("vm", e)}>{e.split("/").slice(1).join("/")}</Link></span>)
-                      : (r.Examples ?? []).join("; ")}
+                      : (r.Examples ?? []).map((e) => example(e, issueText[r.Kind] ?? r.Kind)).join("; ")}
                   </td>
                 </tr>
               ))}

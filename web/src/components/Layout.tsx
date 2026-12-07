@@ -75,8 +75,10 @@ export function Layout() {
   const sourceIssues = (src.data?.Sources ?? []).filter((s) => s.Status === "late" || s.Status === "failing").length;
   const sourcesFailing = (src.data?.Sources ?? []).some((s) => s.Status === "failing");
   const ageH = built ? (Date.now() - built.getTime()) / 3_600_000 : 0;
-  const causes = est.data?.Causes?.length ?? 0;
-  // Same count as the Open problems panel on Home: one per cause, per fabric issue kind, per source.
+  // Same count as the Open problems panel on Home: one per slow storage group, one row for all host-side
+  // causes together, one per fabric issue kind, one per late or failing source.
+  const cs = est.data?.Causes ?? [];
+  const causes = cs.filter((c) => c.Kind === "group").length + (cs.some((c) => c.Kind === "host") ? 1 : 0);
   const open = causes + ["hba_not_logged_in", "single_fabric", "hba_not_zoned"].filter((k) => iss[k]).length + sourceIssues;
   return (
     <>
@@ -103,7 +105,7 @@ export function Layout() {
           <Item to="/" end icon="home" label="Home" />
           <Item to="/ask" icon="ask" label="Ask SANset" />
           <Item to="/vms" icon="vms" label="Hosts and VMs" badge={est.data?.SlowTotal} />
-          <Item to="/luns" icon="luns" label="LUNs and devices" />
+          <Item to="/luns" icon="luns" label="LUNs" />
           <Item to="/ocp" icon="ocp" label="OpenShift volumes" />
           <Item to="/heatmap" icon="heat" label="Latency heatmap" />
           <Item to="/neighbours" icon="neighbours" label="Noisy neighbours" />

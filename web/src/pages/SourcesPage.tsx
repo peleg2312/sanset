@@ -120,12 +120,12 @@ export function SourcesPage() {
               {byType.map((g) => (
                 <Fragment key={g.t}>
                   <tr className={g.bad.length ? "hot" : open === g.t ? "src-open" : undefined}>
-                    <td><b>{typeName[g.t] ?? g.t}</b></td>
+                    <td style={{ whiteSpace: "nowrap" }}><b>{typeName[g.t] ?? g.t}</b></td>
                     <td className="n">{num(g.list.length)}</td>
                     <td>{g.versions.join(", ") || <span className="muted">not reported</span>}</td>
-                    <td className="note">{how[g.t] ?? ""}</td>
+                    <td className="note" title={how[g.t]} style={{ maxWidth: 240, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{how[g.t] ?? ""}</td>
                     <td>{[...new Set(g.list.map((x) => x.Interval))].join(", ")}</td>
-                    <td>{g.bad.length ? <b className="crit">{g.bad.map((x) => `${x.Name} ${x.Status}`).join(", ")}</b> : ago(g.last || null)}</td>
+                    <td>{g.bad.length ? <b className="crit" style={{ whiteSpace: "nowrap" }}>{g.bad.map((x) => `${x.Name} ${x.Status}`).join(", ")}</b> : ago(g.last || null)}</td>
                     <td className="n">{num(Math.round(g.objects))}</td>
                     <td><button type="button" className="more" aria-expanded={open === g.t} onClick={() => toggle(g.t)}>{open === g.t ? "Hide" : g.list.length > 1 ? `All ${g.list.length}` : "Details"}</button></td>
                   </tr>

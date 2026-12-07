@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, arrayLabel, enc, num, qs, type Heatmap, type HeatRow } from "../api";
+import { api, arrayLabel, enc, num, qs, ratio as times, type Heatmap, type HeatRow } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { useUrlState } from "../components/urlState";
 import { Spark } from "../components/Stats";
@@ -17,7 +17,7 @@ const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONT
 // Sequential sand-to-red scale; each step is darker, so it reads without hue. The first (healthy) step stays quiet.
 const steps = ["#f1ebe3", "#f1c27d", "#e88f4e", "#cf5a2a", "#8f2a14"];
 const latencyBands: [number, string][] = [[1, "under 1 ms"], [2, "1 to 2"], [5, "2 to 5"], [10, "5 to 10"], [Infinity, "10 ms and up"]];
-const ratioBands: [number, string][] = [[1.5, "normal"], [2, "1.5 to 2x"], [4, "2 to 4x"], [8, "4 to 8x"], [Infinity, "8x and up"]];
+const ratioBands: [number, string][] = [[1.5, "normal"], [2, "×1.5 to 2"], [4, "×2 to 4"], [8, "×4 to 8"], [Infinity, "×8 and up"]];
 
 function cellValue(r: HeatRow, i: number, by: string): number | null {
   const v = r.Latency[i];
@@ -219,12 +219,12 @@ export function HeatmapPage() {
             <div className="fz-facts">
               <div><small>Write latency</small><b className={ratio != null && ratio >= 2 ? "crit" : undefined}>{pv === null ? "no data" : `${pv.toFixed(1)} ms`}</b></div>
               <div><small>Normal (4 weeks)</small><b>{picked.r.Baseline === null ? "–" : `${picked.r.Baseline.toFixed(1)} ms`}</b></div>
-              {ratio != null && <div><small>vs normal</small><b className={ratio >= 2 ? "crit" : undefined}>{ratio >= 10 ? ratio.toFixed(0) : ratio.toFixed(1)}x</b></div>}
+              {ratio != null && <div><small>vs normal</small><b className={ratio >= 2 ? "crit" : undefined}>{times(ratio)}</b></div>}
               <div><small>IOPS</small><b>{picked.r.IOPS[picked.i] === null ? "–" : num(Math.round(picked.r.IOPS[picked.i]!))}</b></div>
             </div>
             <Spark points={picked.r.Latency.map((v) => v ?? 0)} state={ratio != null && ratio >= 2 ? "crit" : undefined} w={160} h={30} />
             <div className="acts">
-              {picked.r.Platform === "powermax" && <Link className="btn sm" to={`/luns?group=${enc(`${picked.r.Array}/${picked.r.Name}`)}`}>Devices</Link>}
+              {picked.r.Platform === "powermax" && <Link className="btn sm" to={`/luns?group=${enc(`${picked.r.Array}/${picked.r.Name}`)}`}>LUNs</Link>}
               <Link className="btn sm" to="/vms?slow=1">Slow VMs</Link>
             </div>
           </div>
@@ -236,7 +236,7 @@ export function HeatmapPage() {
       </section>
       {pats.length > 0 && (
         <section className="pn" aria-labelledby="h-pat">
-          <div className="ph"><h2 id="h-pat">Recurring patterns</h2><span className="note">past 2x normal earlier, normal now</span></div>
+          <div className="ph"><h2 id="h-pat">Recurring patterns</h2><span className="note">over ×2 normal earlier, normal now</span></div>
           <ul className="fz-rows">
             {pats.map((p) => (
               <li key={p.from} style={{ gridTemplateColumns: "minmax(0,1fr) auto" }}>

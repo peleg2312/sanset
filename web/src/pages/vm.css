@@ -76,6 +76,10 @@
 .hst-acts { display: flex; gap: 8px; flex-wrap: wrap; }
 .hst-acts { align-items: center; }
 .hst-cols { align-items: start; }
+/* Actions stay top right beside the title instead of wrapping under the entity pills at laptop width */
+.pagehead.hst { flex-wrap: nowrap; align-items: flex-start; }
+.pagehead.hst > div:first-child { flex: 1 1 auto; }
+.pagehead.hst .hst-acts { flex: none; justify-content: flex-end; }
 
 /* ---------- VM page: loading states ---------- */
 .status.pending { background: var(--sand-2); color: var(--muted); border-color: var(--line); font-weight: 500; }
@@ -96,7 +100,7 @@
 .vmp .probs li > span:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 /* Bottom tabs: a fixed floor so switching tabs does not move the page */
-.vmp-more { min-height: 200px; }
+.vmp-more { min-height: 96px; }
 
 /* Latency chart: fixed height, custom legend, fade while another range loads */
 .lat-wrap { min-height: 262px; transition: opacity .18s; }
@@ -115,4 +119,7 @@
 .chg-tbl .chg-det a::after { content: "›"; color: var(--muted); flex: none; transition: transform .15s, color .15s; }
 .chg-tbl .chg-det a:hover .chg-txt { text-decoration: underline; text-underline-offset: 2px; text-decoration-color: #b9afc4; }
 .chg-tbl .chg-det a:hover::after { color: var(--ink); transform: translateX(2px); }
-.chg-tbl td:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* What (full lists) wraps to two lines rather than cutting the problem name; the When column stays on one line */
+.chg-tbl td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chg-tbl td:nth-child(2):not(:last-child) { overflow-wrap: anywhere; }
+.chg-tbl .tag { white-space: nowrap; }

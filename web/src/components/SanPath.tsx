@@ -247,7 +247,7 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
   const seenG = new Set<string>();
   for (const d of ds) {
     if (d.seen < d.paths) {
-      out.push({ state: "crit", at: `dev:${d.naa}`, title: `Device ${devName(d)}`, text: `is on ${d.paths - d.seen} of ${d.paths} paths the host does not see.`, link: { to: `/luns/${enc(d.naa)}`, label: "Open device" } });
+      out.push({ state: "crit", at: `dev:${d.naa}`, title: `LUN ${devName(d)}`, text: `is on ${d.paths - d.seen} of ${d.paths} paths the host does not see.`, link: { to: `/luns/${enc(d.naa)}`, label: "Open LUN" } });
     }
     if (d.platform === "powerflex" || d.platform === "netapp") {
       const v = diskHealth(d, hops);
@@ -256,7 +256,7 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
         platSlow = platSlow || st === "crit";
         out.push({
           state: st, at: `dev:${d.naa}`, title: `${d.platform === "netapp" ? "NetApp LUN" : "PowerFlex volume"} ${(hops?.Volumes ?? []).find((x) => x.NAA === d.naa)?.Name || devName(d)}`,
-          text: `writes in ${ms(v.Now)} against a 4-week normal of ${ms(v.Normal)}.`, link: { to: `/luns/${enc(d.naa)}`, label: "Open device" },
+          text: `writes in ${ms(v.Now)} against a 4-week normal of ${ms(v.Normal)}.`, link: { to: `/luns/${enc(d.naa)}`, label: "Open LUN" },
         });
       }
       continue;
@@ -288,7 +288,7 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
   if (!bad("port:") && hops?.Ports?.length) clean.push(`${hops.Ports.length} switch ports within normal`);
   if (!bad("zone:") && rows.some((r) => r.target.at?.startsWith("port:"))) clean.push("every HBA zoned");
   if (!bad("group:") && hops?.Groups?.length) clean.push(`${seenG.size} storage group${seenG.size === 1 ? "" : "s"} within normal`);
-  if (!bad("dev:") && ds.length) clean.push(ds.length === 1 ? "host sees the device" : `host sees all ${ds.length} devices`);
+  if (!bad("dev:") && ds.length) clean.push(ds.length === 1 ? "host sees the LUN" : `host sees all ${ds.length} LUNs`);
   if (!rows.length && ds.some((d) => d.ip)) clean.push("PowerFlex reached over IP");
   return { problems, clean };
 }
@@ -388,9 +388,9 @@ export function SanPath(props: {
       group = { label: "Storage", value: "not known", sub: "no array data", state: "unknown" };
     } else {
       const [array, g] = k.split("/");
-      group = { at: `group:${k}`, label: pmaxName(array), title: `PowerMax ${array}`, value: g || "no storage group", sub: g ? gs.sub : "device in no group", state: g ? gs.state : "crit", to: "/heatmap" };
+      group = { at: `group:${k}`, label: pmaxName(array), title: `PowerMax ${array}`, value: g || "no storage group", sub: g ? gs.sub : "LUN in no group", state: g ? gs.state : "crit", to: "/heatmap" };
     }
-    const devLabel = (d: Disk) => (d.platform === "netapp" ? "NetApp LUN" : d.platform === "powerflex" ? "PowerFlex volume" : d.platform === "powermax" ? `PowerMax ${kind(d) === "RDM" ? "RDM" : "device"}` : `${kind(d)} device`);
+    const devLabel = (d: Disk) => (d.platform === "netapp" ? "NetApp LUN" : d.platform === "powerflex" ? "PowerFlex volume" : d.platform === "powermax" ? `PowerMax ${kind(d) === "RDM" ? "RDM" : "LUN"}` : `${kind(d)} LUN`);
     const devValue = (d: Disk) => (d.platform === "netapp" ? vols.get(d.naa)?.Name || devName(d) : devName(d));
     right.push({
       key: k, ip: k.startsWith("pf:"), now: gs.now,
@@ -398,14 +398,14 @@ export function SanPath(props: {
       group,
       device: one
         ? { at: `dev:${one.naa}`, label: devLabel(one), value: devValue(one), title: one.naa, sub: one.seen < one.paths ? "host does not see it" : one.via === "rdm" ? "raw device map" : vm.Datastore, state: devState, to: `/luns/${enc(one.naa)}` }
-        : { at: hidden[0] ? `dev:${hidden[0].naa}` : undefined, label: `${ds.length} devices`, value: ds.some((d) => d.via === "datastore") ? `${ds.length - 1} RDM + DS` : `${ds.length} RDMs`, sub: hidden.length ? `${hidden.length} not seen by host` : "select to list", state: devState },
+        : { at: hidden[0] ? `dev:${hidden[0].naa}` : undefined, label: `${ds.length} LUNs`, value: ds.some((d) => d.via === "datastore") ? `${ds.length - 1} RDM + DS` : `${ds.length} RDMs`, sub: hidden.length ? `${hidden.length} not seen by host` : "select to list", state: devState },
     });
   }
   if (gk.length > MAXR) {
     const rest = gk.slice(MAXR - 1);
     const n = rest.reduce((s, k) => s + byGroup.get(k)!.length, 0);
     const st = worst(...rest.map((k) => boxHealth(k).state));
-    right.push({ key: "more", group: { label: "More storage", value: `+${rest.length} more`, sub: st === "ok" ? "all within normal" : "see the disk list", state: st }, device: { label: "Devices", value: `${n} more`, sub: "in the disk list", state: st } });
+    right.push({ key: "more", group: { label: "More storage", value: `+${rest.length} more`, sub: st === "ok" ? "all within normal" : "see the disk list", state: st }, device: { label: "LUNs", value: `${n} more`, sub: "in the disk list", state: st } });
   }
 
   // Geometry: lane A above the VM row, lane B below it, others after.
@@ -575,12 +575,12 @@ export function SanPath(props: {
   const plats = new Set(selDisks.map((d) => d.platform));
   const only = plats.size === 1 ? [...plats][0] : "";
   const groupHead = only === "netapp" ? "NetApp volume" : only === "powerflex" ? "PowerFlex pool" : only === "powermax" || !only && !plats.has("netapp") && !plats.has("powerflex") ? "Storage group" : "Group, volume or pool";
-  const devHead = only === "netapp" ? "NetApp LUN" : only === "powerflex" ? "PowerFlex volume" : "Device";
+  const devHead = only === "netapp" ? "NetApp LUN" : only === "powerflex" ? "PowerFlex volume" : "LUN";
   const fcHeads = rowsAll.length ? ["HBA", "Fabric interconnect", "MDS switch port", only === "netapp" ? "NetApp LIF" : "Array port"] : [];
   const heads: [string, number][] = [["VM", colX(0) + W / 2], ["ESXi host", colX(1) + W / 2],
     ...(fcHeads.length ? fcHeads.map((h, i): [string, number] => [h, colX(2 + i) + W / 2]) : [["SDC over IP", (colX(2) + ex) / 2] as [string, number]]),
     [groupHead, colX(6) + W / 2], [devHead, colX(7) + W / 2]];
-  const what = selDisk ? `device ${devName(selDisk)}` : `all ${disks.length} disks`;
+  const what = selDisk ? `LUN ${devName(selDisk)}` : `all ${disks.length} disks`;
   return (
     <div style={{ overflowX: "auto" }}>
       <div style={{ minWidth: 1040, padding: "8px 16px 4px" }}>
