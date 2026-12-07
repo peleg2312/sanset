@@ -336,6 +336,45 @@ func (m *Metrics) series(name, q string) []gen {
 				return s.Used - s.PerDay*(now-t)/86400
 			}})
 		}
+	case "sanset_mds_flow_read_time_us_total", "sanset_mds_flow_write_time_us_total", "sanset_mds_flow_read_ios_total",
+		"sanset_mds_flow_write_ios_total", "sanset_mds_flow_read_dal_us_total", "sanset_mds_flow_write_dal_us_total":
+		// The API asks for rates (per second) or, for trends and the 7-day
+		// normal, ECT in ms directly: answer what the query asks for.
+		ect := strings.Contains(q, "/ 1000")
+		base := strings.Contains(q, "[7d]")
+		for _, f := range e.Flows {
+			f := f
+			l := map[string]string{"instance": f.Switch, "fabric": f.Fabric, "side": "initiator", "port": f.Port,
+				"vsan": strconv.Itoa(f.VSAN), "initiator": f.Init, "target": f.Tgt}
+			out = append(out, gen{labels: l, f: func(t float64) float64 {
+				if base {
+					t = -1
+				}
+				arr := (0.35 + 0.9*frac(f.Key)) * wobble(f.Key, t)
+				fabric := 0.1 * wobble(f.Key+"f", t)
+				if t >= 0 {
+					arr += 1.1 * f.Hot * m.ramp(t)
+					fabric += f.FabricMs * m.ramp(t)
+				}
+				if ect {
+					return arr + fabric
+				}
+				ios := f.IOPS * wobble(f.Key+"i", t)
+				read := strings.Contains(name, "read")
+				if read {
+					ios *= 0.6
+				} else {
+					ios *= 0.4
+				}
+				switch {
+				case strings.HasSuffix(name, "ios_total"):
+					return ios
+				case strings.Contains(name, "dal"):
+					return ios * arr * 0.85 * 1000
+				}
+				return ios * (arr + fabric) * 1000
+			}})
+		}
 	case "sanset_source_last_success_timestamp", "sanset_pull_duration_seconds", "sanset_pull_objects", "sanset_pull_calls",
 		"sanset_pull_lag_seconds", "sanset_pull_progress_ratio", "sanset_pull_failures_total", "sanset_source_info":
 		for _, s := range m.Sources {

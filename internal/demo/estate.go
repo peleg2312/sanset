@@ -40,7 +40,22 @@ type Estate struct {
 	// Scenarios names one VM per kind of slowness the diagnosis tells apart.
 	Scenarios []Scenario
 	MDS       []string
+	Flows     []FlowInfo // SAN Analytics IT flows (switches with analytics only)
 }
+
+// FlowInfo is one initiator-to-target flow seen by SAN Analytics.
+type FlowInfo struct {
+	Switch, Fabric, Port string
+	VSAN                 int
+	Init, Tgt            string // FCIDs
+	Array, Group, Key    string
+	Hot                  float64 // extra ms now, from the storage group
+	FabricMs             float64 // extra ms lost in the fabric (0 = none)
+	IOPS                 float64
+}
+
+// analyticsSwitch: the first 3 switches of each fabric have SAN Analytics.
+func analyticsSwitch(n string) bool { return n[len(n)-2:] <= "03" }
 
 // VMInfo is one VM and the storage group behind its datastore.
 type VMInfo struct {
@@ -167,6 +182,12 @@ func Build(sc Scale) *Estate {
 		return fmt.Sprintf("fc%d/%d", n/48+1, n%48+1)
 	}
 	arrayPortN := map[string]int{}
+	fcids := map[string]string{} // wwpn -> FCID
+	swDomain := map[string]int{}
+	for i, n := range e.MDS {
+		swDomain[n] = i + 1
+	}
+	loginN := map[string]int{}
 	portOf := map[string]int{} // wwpn -> index in e.Ports
 	login := func(sw, wwpn string, vsan int) string {
 		var p string
@@ -178,7 +199,13 @@ func Build(sc Scale) *Estate {
 		}
 		inv := fab[sw]
 		inv.Ports = append(inv.Ports, mds.Port{Name: p, VSAN: vsan, State: "up", Mode: "F", Speed: "32G"})
-		inv.Logins = append(inv.Logins, mds.Login{Port: p, VSAN: vsan, WWPN: wwpn})
+		loginN[sw]++
+		fcid := fmt.Sprintf("0x%02x%04x", swDomain[sw], loginN[sw])
+		fcids[wwpn] = fcid
+		inv.Logins = append(inv.Logins, mds.Login{Port: p, VSAN: vsan, FCID: fcid, WWPN: wwpn})
+		if analyticsSwitch(sw) && !strings.HasPrefix(wwpn, "50:") {
+			inv.AnalyticsPorts = append(inv.AnalyticsPorts, p)
+		}
 		e.Ports = append(e.Ports, PortInfo{Switch: sw, Fabric: inv.Fabric, Port: p})
 		portOf[wwpn] = len(e.Ports) - 1
 		return p
@@ -312,7 +339,7 @@ func Build(sc Scale) *Estate {
 					continue
 				}
 				sw := swNames[f][hostSeq%6]
-				login(sw, wwpn, 10+10*f)
+				hp := login(sw, wwpn, 10+10*f)
 				// Fault: one HBA logged in but zoned nowhere.
 				if name == unzonedHost && f == 0 {
 					continue
@@ -322,6 +349,13 @@ func Build(sc Scale) *Estate {
 				fab[sw].Zones = append(fab[sw].Zones, mds.Zone{VSAN: 10 + 10*f, Zoneset: "zs_" + strings.ToLower(fab[sw].Fabric),
 					Name:    fmt.Sprintf("z_%s_hba%d_%s", name, k, array[len(array)-4:]),
 					Members: []string{wwpn, ap[t*2].wwpn, ap[t*2+1].wwpn}})
+				if analyticsSwitch(sw) {
+					for _, tp := range ap[t*2 : t*2+2] {
+						key := wwpn + tp.wwpn
+						e.Flows = append(e.Flows, FlowInfo{Switch: sw, Fabric: fab[sw].Fabric, Port: hp, VSAN: 10 + 10*f,
+							Init: fcids[wwpn], Tgt: fcids[tp.wwpn], Array: array, Group: g.Name, Key: key, IOPS: 150 + 900*frac(key+"io")})
+					}
+				}
 			}
 			ex.ESX[name] = kuparashit.Host{PWWNs: wwpns, LUNs: append([]string(nil), clusterLUNs...), Cluster: cluster, FI: dom, VC: vc}
 			hosts = append(hosts, name)
@@ -379,6 +413,9 @@ func Build(sc Scale) *Estate {
 		e.Inputs.PowerMax = append(e.Inputs.PowerMax, inv)
 	}
 	for _, n := range e.MDS {
+		if !analyticsSwitch(n) {
+			fab[n].AnalyticsNote = "SAN Analytics is not enabled (the switch refused the analytics query)"
+		}
 		e.Inputs.Fabric = append(e.Inputs.Fabric, fab[n])
 	}
 	for _, k := range sortedKeys(ucsDom) {
@@ -510,6 +547,21 @@ func (e *Estate) hotspots(portOf map[string]int) {
 	if len(e.Ports) > 300 {
 		e.Ports[211].CRC = 1284
 		e.Ports[260].CRC = 37
+	}
+	// Flows: the array's slowness shows on its groups' flows; flows through a
+	// congested or erroring host port lose time in the fabric instead.
+	bad := map[string]bool{}
+	for _, p := range e.Ports {
+		if p.Util >= 0.85 || p.CRC > 0 {
+			bad[p.Switch+"|"+p.Port] = true
+		}
+	}
+	for i := range e.Flows {
+		f := &e.Flows[i]
+		f.Hot = max(gHot[f.Array+"/"+f.Group], gHot[f.Array+"/"+f.Group+"_RDM"])
+		if bad[f.Switch+"|"+f.Port] || frac(f.Key+"fab") > 0.996 {
+			f.FabricMs = 5 + 7*frac(f.Key+"fm")
+		}
 	}
 }
 
