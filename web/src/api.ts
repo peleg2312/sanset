@@ -9,7 +9,7 @@ export type PathRow = {
   VM: string; VC: string; Host: string; Cluster: string; FI: string; WWPN: string; NAA: string; Via: string; LUNKind: string; HostSeesLUN: boolean;
   Fabric: string; Switch: string; SwitchPort: string; VSAN: number; Targets: Target[] | null; ZonesRead: boolean; UCSDomain: string; FISide: string;
   Array: string; Device: string; StorageGroups: string[] | null;
-  Platform?: Platform; PFSystem?: string; PFPool?: string; PFVolume?: string; NetAppSerial?: string;
+  Platform?: Platform; FabricPolled?: boolean; PFSystem?: string; PFPool?: string; PFVolume?: string; NetAppSerial?: string;
 };
 export type Issue = { Kind: string; VC: string; Object: string; Detail: string };
 export type VMDetail = {
@@ -194,8 +194,10 @@ export async function signOut(): Promise<void> {
 export type Measure = { Now: number | null; Normal: number | null };
 export type GroupHealth = Measure & { Array: string; Name: string; IOPS: number | null; Read?: number | null };
 export type VolumeHealth = Measure & { NAA: string; Platform: Platform; System: string; Pool: string; Name: string; Node: string; Read: number | null; IOPS: number | null };
-export type PortHealth = { Switch: string; Port: string; Util: number | null; CRC: number | null };
+export type PortHealth = { Switch: string; Port: string; Util: number | null; CRC: number | null; TxWait?: number | null };
+export type FEPortHealth = { Array: string; Port: string; Busy: number | null; BusyWarn: number; BusyBad: number };
 export type HopHealth = {
+  FEPorts?: FEPortHealth[] | null;
   Write: Measure; Read?: Measure; ReadNow: number | null; PeakNow: number | null; IOPSNow: number | null;
   Groups: GroupHealth[] | null; Volumes?: VolumeHealth[] | null; Ports: PortHealth[] | null; Errors: string[] | null; SlowMs: number; SlowRatio: number;
 };
@@ -248,7 +250,7 @@ export type DeviceHealth = {
 
 // VM diagnosis (GET /api/vms/{vc}/{name}/diagnosis): every hop with its numbers and a verdict.
 export type DiagState = "bad" | "warn" | "ok" | "nodata";
-export type DiagCheck = { Label: string; Unit: "ms" | "%" | "x" | "count" | "iops" | "MB/s" | "GB"; Now: number | null; Peak: number | null; Normal: number | null; Warn: number; Bad: number; State: DiagState; Note: string };
+export type DiagCheck = { Label: string; Unit: "ms" | "%" | "x" | "count" | "iops" | "MB/s" | "GB" | "per s"; Now: number | null; Peak: number | null; Normal: number | null; Warn: number; Bad: number; State: DiagState; Note: string };
 export type DiagItem = { Name: string; Sub: string; Fabric: string; Link: string; Status: DiagState; Checks: DiagCheck[] };
 export type DiagHop = { Key: string; Layer: string; Status: "cause" | "suspect" | "confirms" | "ok" | "nodata"; Why: string; Items: DiagItem[] | null };
 export type Diagnosis = {

@@ -34,12 +34,12 @@ instead of write.
 | PowerMax front end | Unisphere FEDirector, FEPort | director busy 60 / 80 %; queue depth used 50 / 80 %; port busy 50 / 70 % |
 | PowerMax storage group | Unisphere StorageGroup | write response (slow at 5 ms and 2× normal); IOPS against normal (1.8× = the workload grew); time over the host I/O limit 5 / 25 % |
 | PowerMax pool | Unisphere SRP | response time, bad at 2× normal and 3 ms; noisy neighbours (other groups at 2× normal IOPS and 2,000 more) |
-| PowerFlex volume | PowerFlex gateway | write latency against normal, read latency, IOPS |
+| PowerFlex volume | PowerFlex gateway | write latency against normal, read latency against normal, IOPS |
 | PowerFlex pool | PowerFlex gateway | rebuild traffic (bad from 10 MB/s), rebalance traffic 50 / 100 MB/s, data not fully protected (any), IOPS against normal |
 | PowerFlex disks | PowerFlex gateway (SDS devices) | slowest disk per SDS, write latency 5 / 15 ms |
-| NetApp LUN | Harvest (`lun_*`), matched by the serial inside the NAA (`600a0980…`) | write latency against normal, read latency, IOPS against normal, I/O through the partner node 5 / 20 %, queue full |
+| NetApp LUN | Harvest (`lun_*`), matched by the serial inside the NAA (`600a0980…`) | write latency against normal, read latency, IOPS against normal, I/O through the partner node 5 / 20 %, queue full, misaligned writes (`lun_write_partial_blocks`) 10 / 30 % |
 | Where ONTAP spends the time | Harvest workload detail (`qos_detail_*`) | latency per delay center; bad when the top one is at least 1 ms and 40 % |
-| NetApp node and aggregate | Harvest headroom | CPU and aggregate headroom used 85 / 100 % of the optimal point |
+| NetApp node and aggregate | Harvest headroom and `fcp` | CPU and aggregate headroom used 85 / 100 % of the optimal point; busiest FC target port: utilisation 70 / 90 %, over its command limit (`fcp_threshold_full`) 1 / 10 per second |
 
 TxWait is counted in 2.5 µs ticks; `increase()` over 15 minutes × 2.5 µs / 900 s gives the percent.
 
@@ -62,13 +62,17 @@ normal array puts it in the fabric or the host.
 | `pf-rebalance` | PowerFlex rebalancing | volume slow, rebalance traffic bad |
 | `pf-disk` | One slow disk in the pool | volume slow, a disk bad |
 | `pf-pool-load` | The pool's workload grew | volume slow, pool IOPS 1.8× |
+| `pf-sds-network` | Writes slow, reads normal: the SDS-to-SDS (mirror) network | volume writes slow, reads fine, nothing else |
 | `pf-volume` | Volume slow, pool and disks fine: SDC-SDS network, SDS CPU, role switching | volume slow and nothing else |
-| `na-throttle`, `na-qosmin`, `na-disk`, `na-suspend`, `na-nvlog`, `na-cluster`, `na-network`, `na-data`, `na-frontend`, `na-sync`, `na-cloud` | The ONTAP delay center taking most of the LUN's latency: QoS max, other volumes' QoS min, disks, consistency points, NVRAM mirroring, cluster interconnect, network (waiting on host or fabric), WAFL CPU, protocol CPU, SnapMirror Synchronous, FabricPool cloud tier | LUN slow, top delay center bad |
+| `na-fcp-port` | ONTAP FC target port out of command slots (queue full to the hosts) | LUN slow, port over its limit bad |
+| `na-misaligned` | Writes not aligned to 4 KB: read-modify-write | LUN slow, misaligned writes bad |
+| `na-throttle`, `na-qosmin`, `na-disk`, `na-suspend`, `na-nvlog`, `na-cluster`, `na-network`, `na-data`, `na-frontend`, `na-sync`, `na-cloud` | The ONTAP delay center taking most of the LUN's latency: QoS max, other volumes' QoS min, disks, consistency points, NVRAM mirroring, cluster interconnect, network (waiting on host or fabric), WAFL CPU, protocol CPU, SnapMirror Synchronous, FabricPool cloud tier | LUN slow, top delay center bad (`network` with a bad switch port on the path goes to the fabric rules) |
 | `na-node` | ONTAP node past its optimal point | LUN slow, node headroom bad |
 | `na-aggr` | ONTAP aggregate past its optimal point | LUN slow, aggregate headroom bad |
 | `na-indirect` | I/O to the node that does not own the LUN (ALUA paths) | LUN slow, partner I/O bad |
 | `na-lun-load` | The LUN's own workload grew | LUN slow, IOPS 1.8× |
 | `na-lun` | LUN slow, node and aggregate fine | LUN slow and nothing else |
+| `na-lun-nodetail` | LUN slow, Harvest has no delay centers for its volume | LUN slow, no WorkloadDetail data |
 | `fab-credit-loss` | Buffer credits lost on a switch port | any credit-loss recovery in 24 h |
 | `fab-overload` | Port near line rate, frames queue for credits | TxWait off and utilisation bad (or utilisation bad alone) |
 | `fab-slow-drain-host` | Slow drain toward the host (FI uplink, HBAs) | TxWait off on a host-side port |
@@ -86,6 +90,20 @@ latency. Steps that are off but are not the cause show "Off normal"; flows that
 point the same way as the verdict show "Agrees". When the VM has HBA paths that
 are not logged in or not zoned, the verdict says it has no redundancy.
 
+NetApp over FC uses the same MDS fabric as PowerMax, so every `fab-*` cause
+applies to NetApp paths too (the demo has `app-na-fab-slow-drain`, slow drain on
+the port facing an ONTAP LIF). ONTAP shows a fabric problem as time in its
+`network` delay center; when a switch port on the path is also off, the switch
+port is named instead.
+
+No QoS policy: ONTAP keeps a workload per volume (autovol) whether or not a QoS
+policy is set, and Harvest's WorkloadDetailVolume reads those, so every delay
+center works without QoS. Only `na-throttle` and `na-qosmin` need a policy.
+
+Sites with only PowerFlex or only NetApp: steps without data are left out. With
+no switch polled, an HBA without a login is shown as "switches not polled", not
+as a fault. PowerFlex goes over IP (SDC to SDS), so its disks have no fabric step.
+
 ## Research behind the causes
 
 - PowerMax: high write response with high write pending points at the back end;
@@ -96,11 +114,16 @@ are not logged in or not zoned, the verdict says it has no redundancy.
 - PowerFlex: rebuild and rebalance compete with application I/O
   ([KB 000059280](https://www.dell.com/support/kbdoc/en-qa/000059280/vxflex-rebuild-and-rebalance-impacting-front-end-io-workload));
   excessive data role switching causes latency
-  ([KB 000450312](https://www.dell.com/support/kbdoc/ru-tm/000450312/excessive-data-role-switching-causes-io-latency-and-errors)).
+  ([KB 000450312](https://www.dell.com/support/kbdoc/ru-tm/000450312/excessive-data-role-switching-causes-io-latency-and-errors));
+  writes are mirrored SDS to SDS and reads are not, so slow writes with normal
+  reads point at the SDS-to-SDS network
+  ([KB 000223654](https://www.dell.com/support/kbdoc/en-ie/000223654/powerflex-write-performance-issues)).
 - ONTAP: every delay center and what it means
   ([NetApp KB](https://kb.netapp.com/on-prem/ontap/Perf/Perf-KBs/What_are_the_Delay_Centers_from_different_performance_monitoring_tools)),
   QoS limits ([KB](https://kb.netapp.com/on-prem/ontap/Perf/Perf-KBs/QoS_Limits_causing_high_volume_latency)),
-  network delay in FC SANs ([KB](https://kb.netapp.com/on-prem/ontap/Perf/Perf-KBs/Network_latency_in_a_Fibre_Channel_SAN_environment)).
+  network delay in FC SANs ([KB](https://kb.netapp.com/on-prem/ontap/Perf/Perf-KBs/Network_latency_in_a_Fibre_Channel_SAN_environment)),
+  FC port counters and LUN alignment in Harvest
+  ([ONTAP metrics](https://netapp.github.io/harvest/26.02/ontap-metrics): `fcp_threshold_full`, `fcp_util_percent`, `lun_write_partial_blocks`).
 - MDS fabric: TxWait counts 2.5 µs at zero transmit credits (slow drain), RxWait
   shows congestion spreading, fast flash arrays can over-utilise links
   ([Cisco](https://www.cisco.com/c/en/us/td/docs/dcn/whitepapers/identifying-san-congestion-victims-with-cisco-mds-rxwait-counter.html)).
@@ -130,6 +153,7 @@ are not logged in or not zoned, the verdict says it has no redundancy.
 - PowerFlex: pool rebuild, rebalance and degraded capacity, and per-SDS disk write latency (devices and SDSs read hourly).
 - Harvest, in the same VictoriaMetrics: `lun_labels`, `lun_avg_write_latency`,
   `lun_avg_read_latency`, `lun_total_ops`, `lun_remote_ops`, `lun_queue_full`,
+  `lun_write_partial_blocks`, `fcp_util_percent`, `fcp_threshold_full`,
   `qos_detail_resource_latency`, `volume_labels`, `headroom_cpu_*`, `headroom_aggr_*`.
 
 ## Demo VMs (`internal/demo`)
@@ -145,6 +169,7 @@ renamed `app-<code>` (for example `app-na-throttle`, `app-pf-rebuild`,
 | app-0420 | `fab-slow-drain-host` |
 | web-017 | `host-guest` |
 | vdi-a-0014 | healthy, one HBA logged out (no redundancy) |
+| app-na-fab-slow-drain | `fab-slow-drain-array` on a NetApp LIF port |
 | app-&lt;code&gt; | every other code in the table above |
 
 `internal/api/demo_test.go` (TestDemoDiagnosis) builds the demo at site scale

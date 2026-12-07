@@ -50,11 +50,12 @@ type Estate struct {
 	PFPools    []PFPool
 	NALuns     []NALun
 
-	pfInv  *powerflex.Inventory // the ESXi PowerFlex system (datastores and case RDMs)
-	pfSDC  map[string]string    // vc/host -> SDC id
-	naLIFs [2][]string          // ONTAP FC LIF WWPNs per fabric
-	fab    map[string]*mds.Inventory
-	swOf   map[string]string // host WWPN -> switch it logs in to
+	pfInv    *powerflex.Inventory // the ESXi PowerFlex system (datastores and case RDMs)
+	pfSDC    map[string]string    // vc/host -> SDC id
+	naLIFs   [2][]string          // ONTAP FC LIF WWPNs per fabric
+	naFabLIF [2]string            // one more LIF per fabric, for the NetApp fabric case alone
+	fab      map[string]*mds.Inventory
+	swOf     map[string]string // host WWPN -> switch it logs in to
 }
 
 // FlowInfo is one initiator-to-target flow seen by SAN Analytics.
@@ -506,6 +507,8 @@ func Build(sc Scale) *Estate {
 			login(swNames[f][(2+k)%6], wwpn, 10+10*f)
 			e.naLIFs[f] = append(e.naLIFs[f], wwpn)
 		}
+		e.naFabLIF[f] = fmt.Sprintf("20:03:00:a0:98:6e:%02x:42", 0x10*f)
+		login(swNames[f][4], e.naFabLIF[f], 10+10*f)
 	}
 	for _, z := range naZones {
 		e.zoneNetApp(z.host, z.wwpn, z.sw, z.k, z.f)
@@ -686,12 +689,17 @@ func (e *Estate) hotspots(portOf map[string]int) {
 
 // zoneNetApp zones one host HBA with the ONTAP LIFs of its fabric.
 func (e *Estate) zoneNetApp(host, wwpn, sw string, k, f int) {
+	e.zoneLIFs(host, wwpn, sw, k, f, e.naLIFs[f])
+}
+
+// zoneLIFs zones one host HBA to the given ONTAP LIFs.
+func (e *Estate) zoneLIFs(host, wwpn, sw string, k, f int, lifs []string) {
 	inv := e.fab[sw]
-	if inv == nil || len(e.naLIFs[f]) == 0 {
+	if inv == nil || len(lifs) == 0 || lifs[0] == "" {
 		return
 	}
 	inv.Zones = append(inv.Zones, mds.Zone{VSAN: 10 + 10*f, Zoneset: "zs_" + strings.ToLower(inv.Fabric),
-		Name: fmt.Sprintf("z_%s_hba%d_%s", host, k, naCluster), Members: append([]string{wwpn}, e.naLIFs[f]...)})
+		Name: fmt.Sprintf("z_%s_hba%d_%s", host, k, naCluster), Members: append([]string{wwpn}, lifs...)})
 }
 
 func vcName(i int) string {

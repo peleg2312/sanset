@@ -41,7 +41,8 @@ export function VmPage() {
   const top = all.problems[0];
   const fc = paths.filter((p) => p.WWPN);
   const hbas = new Set(fc.map((p) => p.WWPN));
-  const upHBAs = new Set(fc.filter((p) => p.HostSeesLUN && p.Switch).map((p) => p.WWPN));
+  const upHBAs = new Set(fc.filter((p) => p.HostSeesLUN && (p.Switch || p.FabricPolled === false)).map((p) => p.WWPN));
+  const noSwitches = fc.length > 0 && fc.every((p) => !p.Switch && p.FabricPolled === false);
   const fabrics = [...new Set(fc.filter((p) => p.HostSeesLUN && p.Switch && p.Fabric).map((p) => p.Fabric))].sort();
   const verdict = dg.data?.Verdict;
   const slowCause = verdict?.State === "cause" && dg.data?.VM.Slow;
@@ -56,7 +57,7 @@ export function VmPage() {
   const ds = disks.find((x) => x.via === "datastore");
   const plats = [...new Set(disks.map((x) => x.platform))].map((p) => platformName[p]);
   // A path problem the diagnosis does not already lead with gets one line on top.
-  const showCallout = top && top.state === "crit" && !(slowCause && (top.at.startsWith("group:") || top.at === "host" || top.at.startsWith("dev:")));
+  const showCallout = top && top.state === "crit" && !(slowCause && (top.at.startsWith("group:") || top.at.startsWith("fe:") || top.at === "host" || top.at.startsWith("dev:")));
 
   return (
     <>
@@ -93,7 +94,7 @@ export function VmPage() {
         </a>
         <div className={`vstat${pathBad && hbas.size ? " crit" : ""}`}>
           <small>Paths</small>
-          {hbas.size ? <><b>{upHBAs.size} of {hbas.size} HBAs</b><span>{fabrics.length === 2 ? "fabric A + B" : fabrics.length === 1 ? `fabric ${fabrics[0]} only` : "no fabric"}{disks.some((x) => x.ip) ? ", PowerFlex over IP" : ""}</span></>
+          {hbas.size ? <><b>{upHBAs.size} of {hbas.size} HBAs</b><span>{noSwitches ? "switches not polled" : fabrics.length === 2 ? "fabric A + B" : fabrics.length === 1 ? `fabric ${fabrics[0]} only` : "no fabric"}{disks.some((x) => x.ip) ? ", PowerFlex over IP" : ""}</span></>
             : <><b>{disks.some((x) => x.ip) ? "IP only" : "none"}</b><span>{disks.some((x) => x.ip) ? "PowerFlex SDC, no FC" : "no path in inventory"}</span></>}
         </div>
       </div>

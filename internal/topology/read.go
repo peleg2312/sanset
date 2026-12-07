@@ -63,6 +63,9 @@ type PathRow struct {
 	PFSystem, PFPool, PFVolume string
 	// NetAppSerial: the ONTAP LUN serial (hex) inside a NetApp NAA, for Harvest's lun_labels.
 	NetAppSerial string
+	// FabricPolled: at least one MDS switch is polled, so an HBA with no login
+	// is really not logged in (false: no switch data at all, the fabric hop is unknown).
+	FabricPolled bool
 	// ZonesRead: some switch of this HBA's fabric reported its active zoneset,
 	// so an empty Targets means "not zoned" rather than "not known".
 	ZonesRead bool
@@ -275,6 +278,7 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 		r := &rows[i]
 		r.Fabric, r.Switch, r.SwitchPort, r.VSAN, r.Targets = h.fabric, h.sw, h.port, h.vsan, h.targets
 		r.ZonesRead = h.sw != "" && zonesRead[h.fabric]
+		r.FabricPolled = len(zonesRead) > 0
 		r.UCSDomain, r.FISide = h.domain, h.fi
 	}
 	return nil
