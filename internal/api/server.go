@@ -4,15 +4,20 @@
 package api
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net/http"
-	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -65,10 +70,13 @@ type Server struct {
 	vmMetricCache cache[map[string]float64]
 	vmSortCache   cache[[]topology.VMKey] // VM names in metric order, per filter
 	lunSortCache  cache[[]topology.LUNKey]
+	lunOrderCache snapCache[[]string]         // LUNs by size or storage group, per filter
+	pvKeyCache    snapCache[[]topology.PVKey] // PVs and their latency keys, per filter
 	devCache      cache[*DeviceHealth]
 	fabCache      cache[*FabricHealth]
 	diagCache     cache[*Diagnosis]
 	flowCache     cache[*flowSet]
+	trendCache    cache[map[string][][2]float64] // flow ECT trends per page of initiators and range
 	insCache      cache[*insightsResp]
 	naCache       cache[*naSizing]
 	latCache      cache[map[string]float64] // write latency now of every storage group and PowerFlex volume
@@ -317,25 +325,77 @@ func writeErr(w http.ResponseWriter, code int, err error) {
 	json.NewEncoder(w).Encode(map[string]string{"Error": err.Error()})
 }
 
-// spa serves the built UI, and index.html for client-side routes.
+// spa serves the built UI, and index.html for client-side routes. Every file
+// is read, hashed for its ETag and gzipped once here, not on each request.
+// Hashed assets are cached for a year; index.html is revalidated (ETag) so a
+// new build shows up at the next load.
 func spa(ui fs.FS) http.Handler {
-	files := http.FileServerFS(ui)
+	files := map[string]*staticFile{}
+	_ = fs.WalkDir(ui, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if f, err := loadStatic(ui, p); err == nil {
+			files[p] = f
+		} else {
+			slog.Warn("ui file", "path", p, "err", err)
+		}
+		return nil
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(r.URL.Path, "/")
-		if p == "" {
-			p = "index.html"
+		f := files[p]
+		if f == nil {
+			f = files["index.html"]
 		}
-		if _, err := fs.Stat(ui, p); err != nil {
-			r2 := r.Clone(r.Context())
-			r2.URL = &url.URL{Path: "/"}
-			files.ServeHTTP(w, r2)
+		if f == nil {
+			http.NotFound(w, r)
 			return
 		}
-		if strings.HasPrefix(p, "assets/") { // hashed file names: cache forever
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		h := w.Header()
+		if strings.HasPrefix(p, "assets/") && f.path == p { // hashed file names: cache forever
+			h.Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			h.Set("Cache-Control", "no-cache")
 		}
-		files.ServeHTTP(w, r)
+		h.Set("Content-Type", f.ctype)
+		h.Set("ETag", f.etag)
+		body := f.raw
+		if f.gz != nil && r.Header.Get("Range") == "" && acceptsGzip(r) {
+			h.Set("Content-Encoding", "gzip")
+			body = f.gz
+		}
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
 	})
+}
+
+// staticFile is one UI file, ready to send.
+type staticFile struct {
+	path, ctype, etag string
+	raw, gz           []byte // gz nil: sent as it is
+}
+
+func loadStatic(ui fs.FS, p string) (*staticFile, error) {
+	raw, err := fs.ReadFile(ui, p)
+	if err != nil {
+		return nil, err
+	}
+	f := &staticFile{path: p, raw: raw, ctype: mime.TypeByExtension(path.Ext(p))}
+	if f.ctype == "" {
+		f.ctype = http.DetectContentType(raw)
+	}
+	sum := sha256.Sum256(raw)
+	f.etag = `"` + hex.EncodeToString(sum[:12]) + `"`
+	if len(raw) >= gzipMin && compressible(f.ctype) {
+		var b bytes.Buffer
+		zw, _ := gzip.NewWriterLevel(&b, gzip.BestCompression)
+		zw.Write(raw)
+		zw.Close()
+		if b.Len() < len(raw)*9/10 {
+			f.gz = b.Bytes()
+		}
+	}
+	return f, nil
 }
 
 // timing records request durations for the API targets.

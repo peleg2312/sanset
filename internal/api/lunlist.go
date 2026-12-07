@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -52,6 +51,28 @@ func (s *Server) listLUNs(w http.ResponseWriter, r *http.Request, t *topology.Sn
 	}
 	p := page(r)
 	key := strings.TrimPrefix(p.Sort, "-")
+	if key == "size" || key == "group" {
+		// Size and first group are worked out per LUN (57k at full scale): keep
+		// the order for the snapshot and read one page at a time.
+		ck := fmt.Sprintf("%s|%s|%s|%s|%t|%q", p.Sort, f.Q, f.Kind, f.Array, f.Groups != nil, f.Groups)
+		naas, err := s.lunOrderCache.get(t, ck, func() ([]string, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			naas, err := t.LUNOrder(ctx, f, p.Sort)
+			if naas == nil && err == nil {
+				naas = []string{} // cached: no match is an answer too
+			}
+			return naas, err
+		})
+		if err != nil {
+			return nil, err
+		}
+		keys := make([]topology.LUNKey, len(naas))
+		for i, n := range naas {
+			keys[i].NAA = n
+		}
+		return lunPage(r.Context(), t, f, keys, p)
+	}
 	if key != "lat" && key != "iops" {
 		rows, total, err := t.ListLUNs(r.Context(), f, p)
 		return list(rows, total), err
@@ -77,12 +98,20 @@ func (s *Server) listLUNs(w http.ResponseWriter, r *http.Request, t *topology.Sn
 	if err != nil {
 		return nil, err
 	}
+	return lunPage(ctx, t, f, keys, p)
+}
+
+// lunPage reads the rows of one page of LUNs listed in order.
+func lunPage(ctx context.Context, t *topology.Snapshot, f topology.LUNFilter, keys []topology.LUNKey, p topology.Page) (any, error) {
 	lim := p.Limit
 	if lim <= 0 || lim > 500 {
 		lim = 50
 	}
 	from := min(p.Offset, len(keys))
 	pg := keys[from:min(from+lim, len(keys))]
+	if len(pg) == 0 {
+		return list([]topology.LUNRow(nil), len(keys)), nil
+	}
 	f.NAAs = make([]string, len(pg))
 	for i, k := range pg {
 		f.NAAs[i] = k.NAA
@@ -114,18 +143,5 @@ func sortLUNKeys(keys []topology.LUNKey, vals map[string]float64, desc bool) {
 		v, ok := vals[k.Array+"/"+k.Group]
 		return v, ok
 	}
-	sort.SliceStable(keys, func(i, j int) bool {
-		a, aok := val(keys[i])
-		b, bok := val(keys[j])
-		if aok != bok {
-			return aok
-		}
-		if !aok || a == b {
-			return false
-		}
-		if desc {
-			return a > b
-		}
-		return a < b
-	})
+	sortByValue(keys, val, desc)
 }

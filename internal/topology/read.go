@@ -15,6 +15,9 @@ type Snapshot struct {
 	mu       sync.Mutex
 	reclaim  *Reclaim  // cached: a snapshot never changes
 	holdings []Holding // cached, as reclaim
+
+	swMu     sync.Mutex
+	switches []Switch // cached: the flows and switch pages read it on every request
 }
 
 // Open opens a snapshot read-only and checks its schema version.
