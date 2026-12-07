@@ -4,15 +4,124 @@
 | Component | Kind | Replicas | Storage | Notes |
 |---|---|---|---|---|
 | `sanset collector` | StatefulSet | 2 | 20 Gi PVC each (topology.db, inventory) | One active via the Lease `<release>-collector`. The standby proxies `/topology.db` to the leader (`collector.peer_service`), so the API can poll either pod. |
-| `sanset api` + UI | Deployment | 3, one per node | emptyDir (snapshot re-downloaded on restart) | Ready once a topology snapshot is loaded. NodePort 30081 by default. |
-| VictoriaMetrics single-node | StatefulSet | 2, on different nodes | 140 Gi PVC each | Retention 1y, dedup 1m. Each holds a full copy. |
-| vmagent | StatefulSet | 2, on different nodes | 20 Gi PVC each (on-disk queue, 8 GiB per target) | Writes every sample to both VictoriaMetrics. Scrapes the pods of this release annotated `sanset.io/scrape`. |
+| `sanset api` + UI | Deployment | 3, one per node | emptyDir (kept across container restarts, re-downloaded when the pod moves) | Ready once a topology snapshot is loaded. NodePort 30081 by default. |
+| VictoriaMetrics single-node | StatefulSet | 2, on different nodes | 300 Gi PVC each | Retention 1y, dedup 1m. Each holds a full copy. |
+| vmagent | StatefulSet | 2, on different nodes | 40 Gi PVC each (on-disk queue, 16 GiB per target) | Writes every sample to both VictoriaMetrics. Scrapes the pods of this release annotated `sanset.io/scrape`. |
 | vmauth | Deployment | 2 | none | Read paths only (`/api/v1/query*`, series, labels, metadata, status, export), first available VictoriaMetrics, retry on 5xx. NodePort 30427 for Grafana. |
 | Harvest | Deployment per ONTAP poller | 1 each | none | Unchanged image. Rest 1h, RestPerf 5m, jitter 1m, objects trimmed, `autosupport_disabled: true`. |
 
-Sizing check: about 1M active series at 5-minute resolution is about 288M samples a day, roughly 0.3 GB/day after
-VictoriaMetrics compression, so 1 year is about 110 GB per copy. Raise `victoriametrics.persistence.size` if
-`vm_free_disk_space_bytes` says otherwise after the first weeks.
+Sizing, placement and resources for the site's 3 nodes: [Layout on 3 nodes](#layout-on-3-nodes) below.
+
+## Layout on 3 nodes
+Site: 3 k3s nodes, each a server (control plane + etcd) and a worker, 16 vCPU, 32 GiB RAM (fully reserved),
+600 GB on a flash datastore, DRS anti-affinity. Kept back per node for the OS, k3s and etcd: 2 vCPU and 4 GiB
+(kubelet reservations below), so each node offers 14 vCPU and 28 GiB to pods.
+
+| Component | Replicas | Placement | CPU request / limit | Memory request / limit | Storage |
+|---|---|---|---|---|---|
+| api + UI | 3 | one per node: required anti-affinity, plus a soft spread | 1 / 6 | 3 Gi / 3 Gi | emptyDir, ≤ 10 Gi (snapshot) |
+| collector | 2 (1 active) | required anti-affinity | 1 / 4 | 4 Gi / 4 Gi | 20 Gi PVC each |
+| VictoriaMetrics | 2 | required anti-affinity | 2 / 4 | 8 Gi / 8 Gi | 300 Gi PVC each |
+| vmagent | 2 | required anti-affinity | 0.5 / 2 | 1.5 Gi / 1.5 Gi | 40 Gi PVC each (queue) |
+| vmauth | 2 | preferred anti-affinity | 0.1 / 1 | 256 Mi / 256 Mi | none |
+| Harvest | 18 (one per ONTAP cluster) | soft spread, about 6 per node | 0.1 / 1 | 384 Mi / 768 Mi | none |
+| **Total** | 29 pods | | **12 vCPU** of 42 | **43 Gi** of 84 (limits 50 Gi) | ~720 Gi of PVCs |
+
+The busiest node (an api, a collector, a VictoriaMetrics, a vmagent, a vmauth and 6 pollers) asks 5.2 vCPU and
+19 Gi, 21 Gi at the limits, of its 14 vCPU and 28 Gi. Every value is in `values.yaml`.
+
+**Why this way**
+- **Memory request = limit** for SANset and VictoriaMetrics: the scheduler never overcommits memory, so a busy
+  node cannot OOM-kill them. CPU limits are well above requests: work bursts (topology build, heavy queries) use
+  the idle cores, while one runaway pod cannot starve etcd. Harvest's limit is twice its request (Burstable).
+- **Go runtime from the limits.** `GOMAXPROCS` comes from `limits.cpu` and `SANSET_MEMORY_LIMIT` from
+  `limits.memory` (`resourceFieldRef`); sanset sets `GOMEMLIMIT` to 85% of it, leaving the rest for SQLite's own
+  allocations and mapped pages. VictoriaMetrics, vmagent and vmauth read the cgroup limits themselves.
+- **api: 3, one per node, no HPA.** Any node answers the NodePort; the load is a few dozen users on a local
+  SQLite file, far below one pod's capacity, so scaling out buys nothing and a 4th pod has no node. The snapshot
+  sits in an emptyDir, not a PVC: a PVC would pin the pod to a node and holds nothing the collector cannot send
+  again in seconds, while emptyDir survives container restarts, so a restarted container serves its last
+  snapshot at once (`resume()`) even if no collector answers. Probes: a startup probe (TCP, up to 2 minutes);
+  readiness `/healthz` = a snapshot is loaded (an api without one gets no traffic but is never restarted for it);
+  liveness = TCP only, so a collector outage never restarts the api. `preStop` sleeps 5 s so the Service drops
+  the pod before it stops accepting connections (Kubernetes 1.30+ `sleep` action; the image has no shell), then
+  the server drains for 5 s within a 30 s grace period. Rolling update `maxSurge 0, maxUnavailable 1`; PDB keeps 2.
+- **collector: 2, Lease.** The leader builds `topology.db` on its PVC and serves it on the `<release>-collector`
+  Service; a standby that gets the request proxies it to the leader through the headless peer Service. Losing the
+  leader's node: the standby takes the Lease within 15 s. The API never stops: running replicas keep their loaded
+  snapshot (a failed or refused download changes nothing). A new leader's own `topology.db` and saved inventories
+  date from its last term, so until it has built one itself it answers `304 Not Modified` to replicas that hold a
+  snapshot and serves its file only to replicas that have none, and it waits `collector.topology_warmup` (6 min,
+  one source cycle) before that first build. 4 Gi: ~300 MB last-value store for 1M series plus a topology
+  build of ~1.6M objects with SQLite and FTS5.
+- **VictoriaMetrics: 2 independent single-node copies** on different nodes, local-path PVCs. vmagent writes every
+  sample to both; vmauth reads `first_available` and retries on 5xx, so reads survive one copy down. Sizing per the
+  VictoriaMetrics capacity-planning docs: they give no fixed RAM per series and say to measure, and to keep
+  **50% of RAM free, 50% of CPU spare and at least 20% of the disk free**. 1M active series and ~20k samples/s are
+  tiny next to the single-node figures they publish (1.5M+ samples/s, 50M+ active series on one node), so 8 Gi
+  and 2 to 4 vCPU leave that headroom with room for heavy heatmap and Grafana queries. Caches take 60% of the
+  limit by default (`-memory.allowedPercent`).
+- **Disk for VictoriaMetrics.** Assumed series mix: ~600k SANset series written every 5 min (one sample per 5 min
+  survives the 1-minute dedup) = 2,000 samples/s, and ~400k Harvest series scraped every minute by both vmagents
+  = 13,300 samples/s ingested, 6,700/s stored after dedup. That is ~16-20k samples/s ingested and ~8,700/s stored,
+  750M samples a day. At ~0.8 byte per sample (an assumption: VictoriaMetrics' case studies show well under 1 byte
+  for gauges like these; its docs say to extrapolate from a day of real data) that is 0.6 GB/day, 220 GB for
+  1 year, plus a few GB of index, divided by 0.8 for the free-space rule: ~280 GB, so 300 Gi. Check after the first
+  day: `du -sh /storage` × 365. Harvest is most of it: if the site's ONTAP has fewer series, or you accept
+  5-minute Harvest samples, the volume can shrink.
+- **vmagent: 2, on-disk queue.** Each vmagent sends ~9k samples/s (the collector's pushes go to one of them, both
+  scrape). 16 GiB per target holds several days of one VictoriaMetrics being down; two targets plus room = 40 Gi.
+- **Harvest: one pod per ONTAP cluster** (18). It is Harvest's model (one poller process, one cluster, its own
+  exporter port), keeps a slow cluster from delaying the others and makes a restart lose one cluster for a minute,
+  not all. 18 small pods cost ~7 Gi of requests in all, spread about 6 per node by a soft topology spread.
+  No PDB: a drain moves a poller, and ONTAP's counters are cumulative, so the next poll covers the gap.
+- **PriorityClasses** `<release>-critical` (100000: api, collector, VictoriaMetrics, vmagent, vmauth) and
+  `<release>-harvest` (10000, `preemptionPolicy: Never`). If a node is ever short of room, pollers wait,
+  SANset does not. `priorityClasses.create: false` with names reuses classes the site already has.
+- **PDBs**: api keeps `replicas - 1`, every other pair keeps 1, `unhealthyPodEvictionPolicy: AlwaysAllow` so a
+  crash-looping pod never blocks a drain. Drain one node at a time.
+- **Storage.** local-path on flash for everything (`global.storageClass`, or per component
+  `<component>.persistence.storageClass`). local-path does not enforce sizes; the sizes say what to plan for. Keep
+  the local-path directory on its own virtual disk (below) so VictoriaMetrics can never fill the disk etcd is on.
+  Per node at most: VictoriaMetrics 300 + vmagent 40 + collector 20 + api 10 = 370 Gi of data, beside ~60 GB for
+  the OS, k3s, images and etcd: fits the 600 GB datastore.
+- **NetworkPolicy** (checked for this layout): VictoriaMetrics accepts only vmagent and vmauth; vmagent only the
+  collector and itself; the collector only the API, the other collector and vmagent (`/topology.db`, on-demand
+  reads, the leader proxy, scrapes); Harvest only vmagent. The API and vmauth stay open for users and Grafana.
+  Kubelet probes come from the pod's own node, which k3s' policy controller (kube-router) accepts. Egress is open: the
+  collector and Harvest reach the sources.
+
+**One node down (N-1).** Degrades gracefully, nothing is lost:
+- etcd keeps quorum (2 of 3); the cluster stays writable.
+- api: 2 of 3 serve (the third cannot go to a node that already has one and stays Pending). Users on the lost
+  node's IP move to another node's IP or the VIP/ingress.
+- collector, VictoriaMetrics, vmagent: the replica on the lost node stays Pending, because its local-path volume
+  lives on that node. The other collector leads; the other VictoriaMetrics serves every read through vmauth;
+  the other vmagent writes to both and queues for the missing one (16 GiB), which catches up when the node returns.
+- vmauth and all 18 Harvest pollers reschedule onto the 2 nodes: the busiest survivor asks ~20 Gi of 28.
+- Lose the node for good: delete the Pending pod's PVC (`kubectl delete pvc storage-<release>-vm-1`), and it
+  starts empty on a surviving node; it fills from the queue, history stays in the other copy.
+Two nodes down: etcd loses quorum. Running pods keep serving, nothing can be rescheduled until a node returns.
+
+**Node preparation (each of the 3 VMs)**
+- Two virtual disks on the flash datastore, paravirtual SCSI: ~120 GB for the OS and `/var/lib/rancher` (k3s,
+  etcd, images), ~450 GB for pod data mounted at `/var/lib/sanset-data` (ext4 or xfs, `noatime`).
+- Swap off (`swapoff -a`, and remove it from `/etc/fstab`). Full RAM reservation (already) means no ballooning.
+  Time synced to the site's NTP (Leases and sample timestamps depend on it).
+- `/etc/rancher/k3s/config.yaml` before `./install.sh k3s-node`:
+  ```yaml
+  kubelet-arg:
+    - system-reserved=cpu=1,memory=2Gi,ephemeral-storage=10Gi
+    - kube-reserved=cpu=1,memory=2Gi
+    - eviction-hard=memory.available<500Mi,nodefs.available<10%,imagefs.available<10%
+  default-local-storage-path: /var/lib/sanset-data
+  etcd-snapshot-schedule-cron: "0 */6 * * *"
+  etcd-snapshot-retention: 28
+  ```
+  etcd is on the OS disk on flash; check `etcd_disk_wal_fsync_duration_seconds` p99 stays under 10 ms. Copy the etcd
+  snapshots (`/var/lib/rancher/k3s/server/db/snapshots`) off the nodes.
+- vSphere: keep the DRS anti-affinity rule, HA restart priority high for the 3 VMs, and their datastores on
+  different arrays when possible.
 
 ## Use the Harvest and VictoriaMetrics you already have
 Both bundled parts are optional. Nothing changes for the sources: SANset still only reads them.
@@ -34,8 +143,8 @@ samples with the source's own timestamp and refills missed windows hours later (
 "now" and would drop both. vmagent stays (2 pods): it keeps an on-disk queue, so nothing is lost while your
 VictoriaMetrics is down or restarting, and it scrapes SANset's own `/metrics` (`sanset_pull_*`). The API and the gap
 checker read from `readURL` (Prometheus query API, reads only). Grafana keeps using your VictoriaMetrics.
-Size it for about 1M more active series at 5-minute resolution, roughly 0.3 GB/day.
-`victoriametrics.replicas`, `vmauth.*` and the 140 Gi volumes no longer apply.
+Size it for about 1M more active series and ~9k stored samples/s, roughly 0.6 GB/day (see the disk sum below).
+`victoriametrics.replicas`, `vmauth.*` and the 300 Gi volumes no longer apply.
 
 **Harvest.** Leave `harvest.pollers` empty, so the chart starts no poller. SANset reads Harvest's metrics
 (`lun_*`, `volume_*`, `aggr_space_*`, `qos_detail_*`) from the same VictoriaMetrics, by their
@@ -123,6 +232,11 @@ jobs; the others keep their state. A config that does not parse or validate is l
 `collector` or `api` settings restarts those pods (checksum annotation); the standby collector takes the Lease within
 15 s, and samples missed meanwhile are refilled (docs/gaps.md).
 
+An install made before the 3-node layout (VictoriaMetrics 140 Gi, vmagent 20 Gi) cannot change a StatefulSet's
+volume size in place; keep `victoriametrics.persistence.size: 140Gi` and `vmagent.persistence.size: 20Gi` in its
+values (local-path does not enforce the size anyway), or delete the StatefulSet with `--cascade=orphan` before the
+upgrade so Helm recreates it over the same volumes.
+
 ## Grafana
 Add a Prometheus data source pointing at `http://<node>:30427` (vmauth), or at your own VictoriaMetrics when it is
 external. Pull health per source:
@@ -137,4 +251,6 @@ so use `max by (source, instance)`.
   (`fcp.yaml`, `system_node.yaml`, ...) follow Harvest's `conf/restperf/default.yaml`; check them against the
   bundled version with `harvest doctor` if a poller logs a missing template.
 - VictoriaMetrics, vmagent and vmauth v1.157.0 (latest stable on Dec 7 2026).
+- The series mix behind the disk sum (~600k SANset series every 5 min, ~400k Harvest series scraped every minute).
+  Measure after the first day and resize.
 - k3s local-path storage. Any RWO storage class works (`global.storageClass`).
