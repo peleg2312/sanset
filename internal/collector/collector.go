@@ -76,6 +76,47 @@ type Collector struct {
 	active []string      // names of the running source jobs
 
 	od ondemand // clients for on-demand reads (ondemand.go)
+
+	// vCenter names of the last kuparashit read, which Aria's vCenters are
+	// matched to (label vc on every VM sample).
+	vcMu      sync.Mutex
+	vcNames   []string
+	vcTriedAt time.Time
+}
+
+// vcenterNames are the kuparashit vCenter names. The topology job records
+// them on every read; before its first one (start, failover warm-up) they are
+// read here, at most every 10 minutes.
+func (c *Collector) vcenterNames() []string {
+	c.vcMu.Lock()
+	defer c.vcMu.Unlock()
+	dir := c.cfg.Collector.KuparashitDir
+	if c.vcNames != nil || dir == "" || time.Since(c.vcTriedAt) < 10*time.Minute {
+		return c.vcNames
+	}
+	c.vcTriedAt = time.Now()
+	ex, err := kuparashit.LoadDir(dir)
+	if err != nil {
+		slog.Warn("aria: kuparashit vCenter names", "err", err)
+		return nil
+	}
+	c.vcNames = exportVCs(ex)
+	return c.vcNames
+}
+
+func (c *Collector) setVCNames(ex []*kuparashit.Export) {
+	n := exportVCs(ex)
+	c.vcMu.Lock()
+	c.vcNames = n
+	c.vcMu.Unlock()
+}
+
+func exportVCs(ex []*kuparashit.Export) []string {
+	out := make([]string, 0, len(ex))
+	for _, e := range ex {
+		out = append(out, e.VC)
+	}
+	return out
 }
 
 // New builds a collector. sink nil means vmagent at cfg.Collector.VMAgentURL.
@@ -303,6 +344,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 			return nil, nil, err
 		}
 		col := aria.NewCollector(cl)
+		col.VCNames = c.vcenterNames
 		col.MaxRefill = c.cfg.Collector.RefillMax.Duration
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
@@ -407,6 +449,9 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		ex, err := kuparashit.LoadDir(dir)
 		if err != nil {
 			return err
+		}
+		if len(ex) > 0 {
+			c.setVCNames(ex)
 		}
 		in, err := topology.LoadInputs(invDir)
 		if err != nil {

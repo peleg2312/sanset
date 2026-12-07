@@ -1,0 +1,6 @@
+{"pageInfo":{"totalCount":3,"page":1,"pageSize":2},
+ "resourceList":[
+  {"identifier":"a7d0c3a2-1111-4b2b-9d55-6c1f00000003","resourceKey":{"name":"lab vCenter","adapterKindKey":"VMWARE","resourceKindKey":"VMwareAdapter Instance",
+   "resourceIdentifiers":[
+    {"identifierType":{"name":"VCURL","dataType":"STRING","isPartOfUniqueness":true},"value":"https://10.20.30.40/sdk"},
+    {"identifierType":{"name":"VMEntityVCID","dataType":"STRING","isPartOfUniqueness":true},"value":"11111111-2222-3333-4444-555555555555"}]}}]}

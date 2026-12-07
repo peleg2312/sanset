@@ -65,6 +65,13 @@ sources:
       batch_size: 1000
       resource_kind: VirtualMachine
       # stat_keys: defaults to latency avg+peak, IOPS and throughput (see internal/config)
+      # VM names repeat across vCenters, so every VM sample carries its vCenter (label vc).
+      # SANset reads it from the VM's VMEntityVCID and Aria's vCenter adapter instances, and
+      # matches the adapter's VCURL host (full name or first label) or its name to the
+      # kuparashit vCenter names. Map the ones that do not match here
+      # (key: VCURL, its host, adapter instance name or vCenter UUID; value: kuparashit name):
+      # vcenters:
+      #   https://vcsa-07.dc1.example.local/sdk: vc07
 
   - name: u4p-dc1
     type: unisphere

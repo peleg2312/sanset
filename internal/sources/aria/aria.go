@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -96,30 +97,74 @@ func (c *Client) Logout(ctx context.Context) {
 type Resource struct {
 	ID   string
 	Name string
+	// From resourceKey.resourceIdentifiers. A VM carries VCID (VMEntityVCID,
+	// its vCenter's instance UUID) and ObjectID (VMEntityObjectID, the
+	// moref); a vCenter adapter instance carries VCID and VCURL.
+	VCID, ObjectID, VCURL string
 }
+
+// AdapterKind is the resource kind of Aria's vCenter adapter instances.
+const AdapterKind = "VMwareAdapter Instance"
 
 type listPage struct {
 	PageInfo struct {
 		TotalCount int `json:"totalCount"`
 	} `json:"pageInfo"`
-	ResourceList []struct {
-		Identifier  string `json:"identifier"`
-		ResourceKey struct {
-			Name string `json:"name"`
-		} `json:"resourceKey"`
-	} `json:"resourceList"`
+	ResourceList []listResource `json:"resourceList"`
+}
+
+type listResource struct {
+	Identifier  string `json:"identifier"`
+	ResourceKey struct {
+		Name                string `json:"name"`
+		ResourceIdentifiers []struct {
+			IdentifierType struct {
+				Name string `json:"name"`
+			} `json:"identifierType"`
+			Value string `json:"value"`
+		} `json:"resourceIdentifiers"`
+	} `json:"resourceKey"`
+}
+
+func (r listResource) resource() Resource {
+	out := Resource{ID: r.Identifier, Name: r.ResourceKey.Name}
+	for _, id := range r.ResourceKey.ResourceIdentifiers {
+		switch id.IdentifierType.Name {
+		case "VMEntityVCID":
+			out.VCID = strings.TrimSpace(id.Value)
+		case "VMEntityObjectID":
+			out.ObjectID = id.Value
+		case "VCURL":
+			out.VCURL = strings.TrimSpace(id.Value)
+		}
+	}
+	return out
 }
 
 // ListResources pages through every resource of the configured kind.
 // It returns the resources and the total the server announced, so the caller
 // can check expected vs received (no-gap rule 4).
 func (c *Client) ListResources(ctx context.Context) ([]Resource, int, error) {
+	return c.list(ctx, c.src.Aria.ResourceKind)
+}
+
+// ListAdapters lists the vCenter adapter instances (one per vCenter), whose
+// VCID and VCURL name each VM's vCenter. One short paged list, hourly.
+func (c *Client) ListAdapters(ctx context.Context) ([]Resource, error) {
+	res, total, err := c.list(ctx, AdapterKind)
+	if err == nil && len(res) != total {
+		err = fmt.Errorf("adapter instances: server announced %d, received %d", total, len(res))
+	}
+	return res, err
+}
+
+func (c *Client) list(ctx context.Context, kind string) ([]Resource, int, error) {
 	var out []Resource
 	total := -1
 	for page := 0; ; page++ {
 		q := url.Values{
 			"adapterKind":  {"VMWARE"},
-			"resourceKind": {c.src.Aria.ResourceKind},
+			"resourceKind": {kind},
 			"page":         {strconv.Itoa(page)},
 			"pageSize":     {strconv.Itoa(c.src.Aria.PageSize)},
 		}
@@ -129,12 +174,88 @@ func (c *Client) ListResources(ctx context.Context) ([]Resource, int, error) {
 		}
 		total = p.PageInfo.TotalCount
 		for _, r := range p.ResourceList {
-			out = append(out, Resource{ID: r.Identifier, Name: r.ResourceKey.Name})
+			out = append(out, r.resource())
 		}
 		if len(p.ResourceList) == 0 || len(out) >= total {
 			return out, total, nil
 		}
 	}
+}
+
+// MapVCenters maps each vCenter instance UUID (VMEntityVCID) to a kuparashit
+// vCenter name, from the adapter instances. In order: the configured
+// overrides (keyed by VCID, VCURL, VCURL host or adapter name), then a
+// case-insensitive match of the VCURL host (full name, then first DNS label)
+// or the adapter name against names (the topology's vCenter names). A
+// vCenter that matches nothing is left out (its VMs get an empty vc).
+func MapVCenters(adapters []Resource, names []string, overrides map[string]string) map[string]string {
+	ov := make(map[string]string, len(overrides))
+	for k, v := range overrides {
+		ov[strings.ToLower(strings.TrimSpace(k))] = v
+	}
+	exact := make(map[string]string, len(names))
+	label := map[string]string{} // first DNS label of a kuparashit name, when unique
+	for _, n := range names {
+		l := strings.ToLower(n)
+		exact[l] = n
+		f, _, _ := strings.Cut(l, ".")
+		if have, ok := label[f]; ok && have != n {
+			label[f] = "" // two names share it: never guess
+		} else {
+			label[f] = n
+		}
+	}
+	out := map[string]string{}
+	for _, a := range adapters {
+		if a.VCID == "" {
+			continue
+		}
+		host := urlHost(a.VCURL)
+		first, _, _ := strings.Cut(host, ".")
+		name := strings.ToLower(strings.TrimSpace(a.Name))
+		keys := []string{strings.ToLower(a.VCID), strings.ToLower(a.VCURL), host, name}
+		if v := firstOf(ov, keys...); v != "" {
+			out[strings.ToLower(a.VCID)] = v
+			continue
+		}
+		if v := firstOf(exact, host, first, name); v != "" {
+			out[strings.ToLower(a.VCID)] = v
+			continue
+		}
+		if v := firstOf(label, first); v != "" {
+			out[strings.ToLower(a.VCID)] = v
+		}
+	}
+	return out
+}
+
+func firstOf(m map[string]string, keys ...string) string {
+	for _, k := range keys {
+		if k == "" {
+			continue
+		}
+		if v := m[k]; v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// urlHost is the lower-case host of a VCURL ("https://vc07.corp.local/sdk",
+// "vc07.corp.local:443" or a bare host).
+func urlHost(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if !strings.Contains(s, "://") {
+		s = "//" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 }
 
 // Sample is one value at its SOURCE timestamp (no-gap rule 2).

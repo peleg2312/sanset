@@ -1,4 +1,12 @@
 {"pageInfo":{"totalCount":3,"page":0,"pageSize":2},
  "resourceList":[
-  {"identifier":"vm-1","resourceKey":{"name":"app01","adapterKindKey":"VMWARE","resourceKindKey":"VirtualMachine"}},
-  {"identifier":"vm-2","resourceKey":{"name":"app02","adapterKindKey":"VMWARE","resourceKindKey":"VirtualMachine"}}]}
+  {"identifier":"vm-1","resourceKey":{"name":"app01","adapterKindKey":"VMWARE","resourceKindKey":"VirtualMachine",
+   "resourceIdentifiers":[
+    {"identifierType":{"name":"VMEntityName","dataType":"STRING","isPartOfUniqueness":false},"value":"app01"},
+    {"identifierType":{"name":"VMEntityObjectID","dataType":"STRING","isPartOfUniqueness":true},"value":"vm-1201"},
+    {"identifierType":{"name":"VMEntityVCID","dataType":"STRING","isPartOfUniqueness":true},"value":"4F1C2D3E-0A1B-4C5D-8E9F-0123456789AB"}]}},
+  {"identifier":"vm-2","resourceKey":{"name":"app01","adapterKindKey":"VMWARE","resourceKindKey":"VirtualMachine",
+   "resourceIdentifiers":[
+    {"identifierType":{"name":"VMEntityName","dataType":"STRING","isPartOfUniqueness":false},"value":"app01"},
+    {"identifierType":{"name":"VMEntityObjectID","dataType":"STRING","isPartOfUniqueness":true},"value":"vm-877"},
+    {"identifierType":{"name":"VMEntityVCID","dataType":"STRING","isPartOfUniqueness":true},"value":"9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"}]}}]}

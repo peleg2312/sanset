@@ -1,3 +1,6 @@
 {"pageInfo":{"totalCount":3,"page":1,"pageSize":2},
  "resourceList":[
-  {"identifier":"vm-3","resourceKey":{"name":"db01","adapterKindKey":"VMWARE","resourceKindKey":"VirtualMachine"}}]}
+  {"identifier":"vm-3","resourceKey":{"name":"db01","adapterKindKey":"VMWARE","resourceKindKey":"VirtualMachine",
+   "resourceIdentifiers":[
+    {"identifierType":{"name":"VMEntityObjectID","dataType":"STRING","isPartOfUniqueness":true},"value":"vm-15"},
+    {"identifierType":{"name":"VMEntityVCID","dataType":"STRING","isPartOfUniqueness":true},"value":"00000000-dead-beef-0000-000000000000"}]}}]}

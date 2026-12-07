@@ -62,6 +62,7 @@ func TestCollectorCycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	col := NewCollector(c)
+	col.VCNames = func() []string { return []string{"vc01", "vc02"} }
 	now := time.UnixMilli(1765087560000)
 	res, err := col.Cycle(context.Background(), now)
 	if err != nil {
@@ -77,10 +78,23 @@ func TestCollectorCycle(t *testing.T) {
 	if res.Pull.Objects != 2 || !res.Pull.OK || res.Pull.Progress != 1 {
 		t.Errorf("pull %+v", res.Pull)
 	}
+	// vm-1 and vm-2 are both app01, in two vCenters: their series differ by vc.
+	vcOf := map[string]string{}
 	for _, s := range res.Samples {
-		if s.Name == "sanset_vm_read_latency_peak_ms" && s.Labels[2].Value != "app01" {
+		l := map[string]string{}
+		for _, x := range s.Labels {
+			l[x.Name] = x.Value
+		}
+		if l["vm"] != "app01" {
 			t.Errorf("labels %+v", s.Labels)
 		}
+		vcOf[l["aria_id"]] = l["vc"]
+	}
+	if vcOf["vm-1"] != "vc01" || vcOf["vm-2"] != "vc02" {
+		t.Errorf("vc per resource %v, want vm-1 vc01 (VCURL host), vm-2 vc02 (bare VCURL)", vcOf)
+	}
+	if got := col.VC(col.byID["vm-3"]); got != "" {
+		t.Errorf("vm-3 (no adapter) vc %q, want empty", got)
 	}
 	if res.Pull.Lag != time.Minute {
 		t.Errorf("lag %v, want 1m", res.Pull.Lag)
