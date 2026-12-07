@@ -90,14 +90,13 @@ export function Layout() {
           <Item to="/heatmap" icon="heat" label="Latency heatmap" />
           <span className="grp">Fabric and change</span>
           <Item to="/fabric" icon="fabric" label="Fabrics and zones" badge={fabricIssues} />
+          <Item to="/flows" icon="flows" label="SAN flows" />
           <Item to="/impact" icon="impact" label="Maintenance impact" />
           <span className="grp">Plan and clean up</span>
           <Item to="/capacity" icon="capacity" label="Capacity" />
           <Item to="/reclaim" icon="reclaim" label="Reclaim and risks" />
           <span className="grp">Platform</span>
           <Item to="/sources" icon="sources" label="Sources and versions" badge={sourceIssues} />
-          <span className="grp">Coming next</span>
-          <span className="soon" aria-disabled="true"><Icon name="flows" />SAN flows<small>needs MDS analytics</small></span>
         </nav>
         <main>
           <Outlet />

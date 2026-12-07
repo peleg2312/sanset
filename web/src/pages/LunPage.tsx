@@ -138,6 +138,46 @@ function Paths({ paths, from, total }: { paths: DevicePath[]; from: number; tota
   );
 }
 
+type DevicePoint = { Time: string; Values: Record<string, number> };
+
+// DeviceNow reads one PowerMax device's last hour from Unisphere when asked.
+// Per-device numbers are not pulled in bulk; this goes through the
+// collector's queue for that Unisphere and is cached 30 seconds.
+function DeviceNow({ naa, dev, powermax }: { naa: string; dev: string; powermax: boolean }) {
+  const [on, setOn] = useState(false);
+  const q = useQuery({
+    queryKey: ["devlat", naa],
+    queryFn: ({ signal }) => api<{ Points: DevicePoint[] | null }>(`/api/luns/${enc(naa)}/device-latency`, signal),
+    enabled: on,
+    retry: false,
+  });
+  const head = <td><b>Device</b><span className="sub" style={{ textDecoration: "none" }}>{dev}</span></td>;
+  if (!powermax) return <tr>{head}<td colSpan={4} className="note">Per-device numbers come from Unisphere; this is not a PowerMax device it reports.</td></tr>;
+  if (!on) {
+    return (
+      <tr>{head}<td colSpan={4}>
+        <button type="button" className="btn" onClick={() => setOn(true)}>Read this device's latency now</button>
+        <span className="note" style={{ marginLeft: 10 }}>Asks Unisphere for the last hour of this one device. The storage group stands in for it otherwise.</span>
+      </td></tr>
+    );
+  }
+  if (q.isPending) return <tr>{head}<td colSpan={4} className="note">Asking Unisphere…</td></tr>;
+  if (q.isError) return <tr>{head}<td colSpan={4} className="note">Unisphere did not answer: {(q.error as Error).message}</td></tr>;
+  const pts = q.data.Points ?? [];
+  const last = pts[pts.length - 1]?.Values ?? {};
+  const rt = pts.map((p) => p.Values.ResponseTime ?? 0);
+  const peak = rt.length ? Math.max(...rt) : null;
+  return (
+    <tr>
+      {head}
+      <td>Response time (device, Unisphere)<span className="sub" style={{ textDecoration: "none" }}>read {ms(last.ReadResponseTime)}, write {ms(last.WriteResponseTime)}, {Math.round(last.IoRate ?? 0)} IOPS</span></td>
+      <td className="n">{ms(last.ResponseTime)}</td>
+      <td className="n">peak {ms(peak)}</td>
+      <td><Spark points={rt} w={120} h={28} /></td>
+    </tr>
+  );
+}
+
 export function LunPage() {
   const { naa = "" } = useParams();
   const q = useQuery({ queryKey: ["lun", naa], queryFn: ({ signal }) => api<LUNDetail>(`/api/luns/${enc(naa)}`, signal) });
@@ -240,7 +280,7 @@ export function LunPage() {
                       <td><Mark st={l.st} primary={l.primary} /></td>
                     </tr>
                   ))}
-                  <tr><td><b>Device</b><span className="sub" style={{ textDecoration: "none" }}>{dev}</span></td><td colSpan={4} className="note">Per-device numbers are not pulled for all 57k devices; the storage group stands in for it.</td></tr>
+                  <DeviceNow naa={d.NAA} dev={dev} powermax={!!pm} />
                 </tbody>
               </table>
               {gs.data?.Spark && (

@@ -1,0 +1,183 @@
+package collector
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/sources/unisphere"
+)
+
+// On-demand reads for the UI. They use the very client of the source's
+// scheduled job, so they share its session and call budget (the per-source
+// queue in CLAUDE.md). Identical requests are coalesced and answers are
+// kept 30 seconds. Only the active collector has clients; a standby hands
+// the request to the leader, like /topology.db.
+
+const ondemandTTL = 30 * time.Second
+
+type ondemand struct {
+	mu   sync.RWMutex
+	mds  map[string]*mds.Client
+	pmax map[string]*unisphere.Client
+
+	cmu      sync.Mutex
+	at       map[string]time.Time
+	val      map[string]any
+	inflight map[string]chan struct{}
+	errs     map[string]error
+}
+
+func (o *ondemand) setMDS(name string, c *mds.Client) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.mds == nil {
+		o.mds = map[string]*mds.Client{}
+	}
+	o.mds[name] = c
+}
+
+func (o *ondemand) setPMax(name string, c *unisphere.Client) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.pmax == nil {
+		o.pmax = map[string]*unisphere.Client{}
+	}
+	o.pmax[name] = c
+}
+
+// get coalesces identical keys and caches successes for ondemandTTL.
+func (o *ondemand) get(key string, load func() (any, error)) (any, error) {
+	o.cmu.Lock()
+	if o.at == nil {
+		o.at, o.val, o.inflight, o.errs = map[string]time.Time{}, map[string]any{}, map[string]chan struct{}{}, map[string]error{}
+	}
+	if v, ok := o.val[key]; ok && time.Since(o.at[key]) < ondemandTTL {
+		o.cmu.Unlock()
+		return v, nil
+	}
+	if ch, ok := o.inflight[key]; ok {
+		o.cmu.Unlock()
+		<-ch
+		o.cmu.Lock()
+		defer o.cmu.Unlock()
+		if err := o.errs[key]; err != nil {
+			return nil, err
+		}
+		return o.val[key], nil
+	}
+	ch := make(chan struct{})
+	o.inflight[key] = ch
+	o.cmu.Unlock()
+
+	v, err := load()
+	o.cmu.Lock()
+	delete(o.inflight, key)
+	for k, t := range o.at {
+		if time.Since(t) >= ondemandTTL {
+			delete(o.at, k)
+			delete(o.val, k)
+			delete(o.errs, k)
+		}
+	}
+	if err == nil {
+		o.val[key], o.at[key] = v, time.Now()
+		delete(o.errs, key)
+	} else {
+		o.errs[key], o.at[key] = err, time.Now()
+	}
+	o.cmu.Unlock()
+	close(ch)
+	return v, err
+}
+
+// ITLRow is one LUN of an initiator-target flow, read live from the switch.
+type ITLRow struct {
+	Target, LUN           string
+	ReadIOs, WriteIOs     float64
+	ReadAvgMs, WriteAvgMs float64 // since the switch started counting the flow
+	DALMs                 float64
+	ReadMaxMs, WriteMaxMs float64
+}
+
+func (c *Collector) itl(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	c.od.mu.RLock()
+	cl := c.od.mds[q.Get("source")]
+	c.od.mu.RUnlock()
+	if cl == nil {
+		odErr(w, http.StatusNotFound, errors.New("no MDS source "+strconv.Quote(q.Get("source"))+" on this collector"))
+		return
+	}
+	vsan, err := strconv.Atoi(q.Get("vsan"))
+	side := q.Get("side")
+	if err != nil || q.Get("port") == "" || q.Get("initiator") == "" || (side != "initiator" && side != "target") {
+		odErr(w, http.StatusBadRequest, errors.New("source, side (initiator|target), port, vsan and initiator are required"))
+		return
+	}
+	key := "itl|" + q.Get("source") + "|" + side + "|" + q.Get("port") + "|" + q.Get("vsan") + "|" + q.Get("initiator")
+	v, err := c.od.get(key, func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		flows, err := cl.ReadITL(ctx, side, q.Get("port"), vsan, q.Get("initiator"))
+		if err != nil {
+			return nil, err
+		}
+		rows := make([]ITLRow, 0, len(flows))
+		for _, f := range flows {
+			rows = append(rows, ITLRow{Target: f.Target, LUN: f.LUN, ReadIOs: f.ReadIOs, WriteIOs: f.WriteIOs,
+				ReadAvgMs: f.ReadLatencyMs(), WriteAvgMs: f.WriteLatencyMs(), DALMs: f.DALMs(), ReadMaxMs: f.ReadMaxUs / 1000, WriteMaxMs: f.WriteMaxUs / 1000})
+		}
+		return rows, nil
+	})
+	odAnswer(w, v, err)
+}
+
+// DeviceSeries is one PowerMax device's last hour, read live from Unisphere.
+type DeviceSeries struct {
+	Array, Device string
+	Points        []unisphere.DevicePoint
+}
+
+func (c *Collector) device(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	c.od.mu.RLock()
+	cl := c.od.pmax[q.Get("source")]
+	c.od.mu.RUnlock()
+	if cl == nil {
+		odErr(w, http.StatusNotFound, errors.New("no Unisphere source "+strconv.Quote(q.Get("source"))+" on this collector"))
+		return
+	}
+	array, dev := q.Get("array"), q.Get("device")
+	key := "dev|" + q.Get("source") + "|" + array + "|" + dev
+	v, err := c.od.get(key, func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		pts, err := cl.DeviceLatency(ctx, array, dev, time.Now(), unisphere.MaxDeviceWindow)
+		if err != nil {
+			return nil, err
+		}
+		return DeviceSeries{Array: array, Device: dev, Points: pts}, nil
+	})
+	odAnswer(w, v, err)
+}
+
+func odAnswer(w http.ResponseWriter, v any, err error) {
+	if err != nil {
+		odErr(w, http.StatusBadGateway, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+
+func odErr(w http.ResponseWriter, code int, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"Error": err.Error()})
+}

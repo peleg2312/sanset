@@ -97,7 +97,7 @@ func ParseFLOGI(body any) []Login {
 			return
 		}
 		out = append(out, Login{
-			Port: str(o["interface"]), VSAN: intOf(o["vsan"]), FCID: str(o["fcid"]),
+			Port: str(o["interface"]), VSAN: intOf(o["vsan"]), FCID: fcid(str(o["fcid"])),
 			WWPN: kuparashit.NormWWPN(str(pn)), NodeWWN: kuparashit.NormWWPN(str(o["node_name"])),
 		})
 	})

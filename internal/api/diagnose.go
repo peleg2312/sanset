@@ -472,15 +472,15 @@ func (s *Server) loadDiagnosis(ctx context.Context, d *topology.VMDetail) *Diagn
 	if len(fes) == 0 && len(arrayPorts) > 0 {
 		out.NotCollected = append(out.NotCollected, "Which PowerMax front-end port each target WWPN is: Unisphere did not list the ports, so the front-end rows are missing.")
 	}
-	out.Verdict = verdict(out)
+	out.Verdict = diagVerdict(out)
 	return out
 }
 
-// verdict picks the hop that explains the latency, in the order an engineer
+// diagVerdict picks the hop that explains the latency, in the order an engineer
 // would rule things out: a hard limit (host I/O limit), then fabric credit
 // starvation, the shared front end, the pool, the group's own load, and
 // finally the host when nothing on the SAN is off.
-func verdict(d *Diagnosis) Verdict {
+func diagVerdict(d *Diagnosis) Verdict {
 	hop := func(k string) *DiagHop {
 		for i := range d.Hops {
 			if d.Hops[i].Key == k {

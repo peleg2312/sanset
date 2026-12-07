@@ -70,6 +70,8 @@ type Collector struct {
 	srcs   []config.Source
 	reload chan struct{} // a new source list is waiting (capacity 1)
 	active []string      // names of the running source jobs
+
+	od ondemand // clients for on-demand reads (ondemand.go)
 }
 
 // New builds a collector. sink nil means vmagent at cfg.Collector.VMAgentURL.
@@ -291,6 +293,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		if err != nil {
 			return nil, nil, err
 		}
+		c.od.setPMax(src.Name, cl)
 		col := unisphere.NewCollector(cl)
 		col.Dir = c.cfg.Collector.InventoryDir // devices and storage groups for the topology
 		return func(ctx context.Context, now time.Time) error {
@@ -332,6 +335,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		if err != nil {
 			return nil, nil, err
 		}
+		c.od.setMDS(src.Name, cl)
 		// A changed inventory is saved to InventoryDir; the topology job picks it up.
 		col := mds.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
@@ -417,6 +421,15 @@ func (c *Collector) Handler() http.Handler {
 		defer c.mu.RUnlock()
 		fmt.Fprintf(w, "ok leader=%s\n", strconv.FormatBool(c.leading))
 	})
+	for path, h := range map[string]http.HandlerFunc{"GET /ondemand/mds/itl": c.itl, "GET /ondemand/powermax/device": c.device} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			if p := c.leaderProxy(r); p != nil {
+				p.ServeHTTP(w, r)
+				return
+			}
+			h(w, r)
+		})
+	}
 	// API replicas poll this; the checksum header lets them skip unchanged
 	// snapshots and verify the download before swapping it in.
 	mux.HandleFunc("GET /topology.db", func(w http.ResponseWriter, r *http.Request) {

@@ -1,0 +1,32 @@
+{
+	"values": {
+		"1": {
+			"port": "fc1/1",
+			"vsan": "10",
+			"initiator_id": "0x010000",
+			"target_id": "0x010100",
+			"total_read_io_count": "1200",
+			"total_write_io_count": "400",
+			"total_time_metric_based_read_io_count": "1000",
+			"total_time_metric_based_write_io_count": "400",
+			"total_read_io_time": "500000",
+			"total_write_io_time": "1200000",
+			"total_read_io_initiation_time": "300000",
+			"total_write_io_initiation_time": "800000"
+		},
+		"2": {
+			"port": "fc1/1",
+			"vsan": "10",
+			"initiator_id": "0x10001",
+			"target_id": "0x010100",
+			"total_read_io_count": "10",
+			"total_write_io_count": "0",
+			"total_time_metric_based_read_io_count": "10",
+			"total_time_metric_based_write_io_count": "0",
+			"total_read_io_time": "4000",
+			"total_write_io_time": "0",
+			"total_read_io_initiation_time": "2000",
+			"total_write_io_initiation_time": "0"
+		}
+	}
+}

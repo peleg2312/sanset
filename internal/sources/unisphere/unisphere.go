@@ -42,6 +42,8 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		Retries:            src.Budget.Retries,
 		Auth:               func(r *http.Request) { r.SetBasicAuth(src.Username, c.pw) },
 		Transport:          transport,
+		// The one POST: the per-device metrics query, a read (see device.go).
+		PostAllowlist: []string{pathVolumeMetrics},
 	})
 	return c, err
 }

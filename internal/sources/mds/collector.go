@@ -30,6 +30,10 @@ type Inventory struct {
 	Logins    []Login   `json:"logins"`
 	Zones     []Zone    `json:"zones,omitempty"`
 	ZonesRead bool      `json:"zones_read"`
+	// AnalyticsPorts have SAN Analytics on; empty means no flow data from
+	// this switch, and AnalyticsNote says why.
+	AnalyticsPorts []string `json:"analytics_ports,omitempty"`
+	AnalyticsNote  string   `json:"analytics_note,omitempty"`
 }
 
 // Hash is stable for the same content (Collected excluded), so an unchanged
@@ -105,8 +109,9 @@ type Result struct {
 
 const inventoryEvery = time.Hour
 
-// Cycle reads the counters and, hourly, FLOGI and the active zoneset. It is
-// always exactly one NX-API call.
+// Cycle reads the counters and, hourly, FLOGI and the active zoneset in one
+// NX-API call. Hourly a second call checks SAN Analytics; on a switch that
+// has it, one more call per cycle reads the initiator-target flow totals.
 func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) {
 	src := col.c.src
 	c0, t0 := col.c.Stats(), time.Now()
@@ -172,6 +177,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		for _, name := range sortedNames(ifaces) {
 			inv.Ports = append(inv.Ports, ifaces[name].Port)
 		}
+		if ports, note, err := col.readAnalytics(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("analytics check: %w", err))
+			if col.inv != nil { // keep what we knew
+				inv.AnalyticsPorts, inv.AnalyticsNote = col.inv.AnalyticsPorts, col.inv.AnalyticsNote
+			}
+		} else {
+			inv.AnalyticsPorts, inv.AnalyticsNote = ports, note
+		}
 		// Keep the last good inventory if this read failed or came back empty.
 		if ok && len(inv.Ports) > 0 {
 			if col.inv != nil && !inv.ZonesRead && col.inv.ZonesRead {
@@ -190,6 +203,16 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 
 	r.Samples = Samples(src.Name, src.MDS.Fabric, ifaces, now)
+	if col.inv != nil && len(col.inv.AnalyticsPorts) > 0 {
+		flows, err := col.readFlows(ctx)
+		if err != nil {
+			errs = append(errs, err)
+		} else {
+			r.Samples = append(r.Samples, FlowSamples(src.Name, src.MDS.Fabric, flows, now)...)
+			r.State = append(r.State, metrics.NewSample("sanset_mds_flows", float64(len(flows)), now,
+				metrics.L("instance", src.Name), metrics.L("fabric", src.MDS.Fabric)))
+		}
+	}
 	base := []metrics.Label{metrics.L("instance", src.Name), metrics.L("fabric", src.MDS.Fabric)}
 	up := 0
 	for _, f := range ifaces {

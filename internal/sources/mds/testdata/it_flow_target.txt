@@ -1,0 +1,18 @@
+{
+	"values": {
+		"1": {
+			"port": "fc1/2",
+			"vsan": "10",
+			"initiator_id": "0x010000",
+			"target_id": "0x010100",
+			"total_read_io_count": "1200",
+			"total_write_io_count": "400",
+			"total_time_metric_based_read_io_count": "1000",
+			"total_time_metric_based_write_io_count": "400",
+			"total_read_io_time": "450000",
+			"total_write_io_time": "1100000",
+			"total_read_io_initiation_time": "280000",
+			"total_write_io_initiation_time": "700000"
+		}
+	}
+}

@@ -10,6 +10,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FabricList, SwitchPage } from "./pages/FabricPage";
+import { FlowsPage } from "./pages/FlowsPage";
 import { ImpactPage } from "./pages/ImpactPage";
 import { CapacityPage } from "./pages/CapacityPage";
 import { ReclaimPage } from "./pages/ReclaimPage";
@@ -52,6 +53,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="luns/:naa" element={<LunPage />} />
               <Route path="fabric" element={<FabricList />} />
               <Route path="fabric/:name" element={<SwitchPage />} />
+              <Route path="flows" element={<FlowsPage />} />
               <Route path="impact" element={<ImpactPage />} />
               <Route path="heatmap" element={<HeatmapPage />} />
               <Route path="capacity" element={<CapacityPage />} />
