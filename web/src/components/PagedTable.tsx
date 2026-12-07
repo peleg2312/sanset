@@ -16,7 +16,7 @@ export function PagedTable<T>(props: {
   columns: ColumnDef<T, unknown>[];
   sort: string;
   onSort: (key: string) => void;
-  sortable: Record<string, string>; // column id -> server sort key
+  sortable: Record<string, string>; // column id -> server sort key; "-key" sorts descending on the first click (latency, counts)
   label: string;
   height?: number;
 }) {
@@ -58,14 +58,17 @@ export function PagedTable<T>(props: {
             {table.getHeaderGroups().map((hg) => (
               <tr key={hg.id}>
                 {hg.headers.map((h) => {
-                  const key = sortable[h.column.id];
+                  const raw = sortable[h.column.id];
+                  const key = raw?.replace(/^-/, "");
+                  const descFirst = raw?.startsWith("-");
                   const active = key && sortKey === key;
                   const meta = h.column.columnDef.meta as { num?: boolean } | undefined;
                   return (
                     <th key={h.id} className={meta?.num ? "n" : undefined} aria-sort={active ? (desc ? "descending" : "ascending") : undefined}>
                       {key ? (
-                        <button type="button" onClick={() => onSort(active && !desc ? `-${key}` : key)}>
-                          {flexRender(h.column.columnDef.header, h.getContext())} {active ? (desc ? "▼" : "▲") : ""}
+                        <button type="button" className={active ? "on" : undefined} title={`Sort by ${String(h.column.columnDef.header)}`}
+                          onClick={() => onSort(active ? (desc ? key : `-${key}`) : descFirst ? `-${key}` : key)}>
+                          {flexRender(h.column.columnDef.header, h.getContext())}<span className="sortmark" aria-hidden="true">{active ? (desc ? "↓" : "↑") : "↕"}</span>
                         </button>
                       ) : (
                         flexRender(h.column.columnDef.header, h.getContext())
