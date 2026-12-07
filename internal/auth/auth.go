@@ -108,10 +108,17 @@ const nestedMember = "1.2.840.113556.1.4.1941"
 // Check binds as the user and confirms group membership. It returns the
 // user's display name.
 func (l *LDAP) Check(ctx context.Context, username, password string) (string, error) {
+	name, _, err := l.CheckRoles(ctx, username, password)
+	return name, err
+}
+
+// CheckRoles is Check that also reports membership of api.auth.admin_group
+// (who may change settings in the UI).
+func (l *LDAP) CheckRoles(ctx context.Context, username, password string) (string, bool, error) {
 	user := Username(username)
 	// An empty password is an "unauthenticated bind", which AD accepts for any name.
 	if user == "" || password == "" || strings.ContainsAny(user, "()*\\/,=+<>;\"\x00") {
-		return "", ErrBadCredentials
+		return "", false, ErrBadCredentials
 	}
 	var c conn
 	var err error
@@ -122,37 +129,46 @@ func (l *LDAP) Check(ctx context.Context, username, password string) (string, er
 		slog.Warn("auth: domain controller unreachable", "url", u, "err", err)
 	}
 	if c == nil {
-		return "", fmt.Errorf("auth: no domain controller reachable: %w", err)
+		return "", false, fmt.Errorf("auth: no domain controller reachable: %w", err)
 	}
 	defer c.Close()
 	if err := c.Bind(user+"@"+l.cfg.Domain, password); err != nil {
 		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
-			return "", ErrBadCredentials
+			return "", false, ErrBadCredentials
 		}
-		return "", fmt.Errorf("auth: bind: %w", err)
+		return "", false, fmt.Errorf("auth: bind: %w", err)
 	}
-	group, err := l.groupDN(c)
+	group, err := l.groupDN(c, l.cfg.Group)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	res, err := c.Search(ldap.NewSearchRequest(l.cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 10, false,
 		fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s)(memberOf:%s:=%s))", ldap.EscapeFilter(user), nestedMember, ldap.EscapeFilter(group)),
 		[]string{"displayName", "sAMAccountName"}, nil))
 	if err != nil {
-		return "", fmt.Errorf("auth: membership search: %w", err)
+		return "", false, fmt.Errorf("auth: membership search: %w", err)
 	}
 	if len(res.Entries) != 1 {
-		return "", ErrNotInGroup
+		return "", false, ErrNotInGroup
+	}
+	admin := false
+	if l.cfg.AdminGroup != "" {
+		if adm, err := l.groupDN(c, l.cfg.AdminGroup); err != nil {
+			slog.Warn("auth: admin group lookup failed; signing in without settings rights", "err", err)
+		} else if ar, err := c.Search(ldap.NewSearchRequest(l.cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 10, false,
+			fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s)(memberOf:%s:=%s))", ldap.EscapeFilter(user), nestedMember, ldap.EscapeFilter(adm)),
+			[]string{"sAMAccountName"}, nil)); err == nil {
+			admin = len(ar.Entries) == 1
+		}
 	}
 	if n := res.Entries[0].GetAttributeValue("displayName"); n != "" {
-		return n, nil
+		return n, admin, nil
 	}
-	return user, nil
+	return user, admin, nil
 }
 
 // groupDN takes the configured group as a DN, or looks a name up.
-func (l *LDAP) groupDN(c conn) (string, error) {
-	g := l.cfg.Group
+func (l *LDAP) groupDN(c conn, g string) (string, error) {
 	if strings.Contains(g, "=") {
 		return g, nil
 	}
@@ -163,7 +179,7 @@ func (l *LDAP) groupDN(c conn) (string, error) {
 		return "", fmt.Errorf("auth: group search: %w", err)
 	}
 	if len(res.Entries) != 1 {
-		return "", fmt.Errorf("auth: group %q matched %d groups under %s; set api.auth.group to its full DN", g, len(res.Entries), l.cfg.BaseDN)
+		return "", fmt.Errorf("auth: group %q matched %d groups under %s; set it to its full DN in api.auth", g, len(res.Entries), l.cfg.BaseDN)
 	}
 	return res.Entries[0].DN, nil
 }
@@ -171,6 +187,11 @@ func (l *LDAP) groupDN(c conn) (string, error) {
 // Checker is what the HTTP layer needs (LDAP, or a stub in tests).
 type Checker interface {
 	Check(ctx context.Context, username, password string) (string, error)
+}
+
+// RoleChecker is a Checker that also tells whether the user is an admin.
+type RoleChecker interface {
+	CheckRoles(ctx context.Context, username, password string) (name string, admin bool, err error)
 }
 
 // CookieName is the session cookie.
@@ -181,6 +202,7 @@ type Session struct {
 	User    string `json:"u"`
 	Name    string `json:"n"`
 	Expires int64  `json:"e"`
+	Admin   bool   `json:"a,omitempty"` // may change settings
 }
 
 // Sessions signs and checks session cookies.
@@ -211,8 +233,13 @@ func (s *Sessions) sign(b []byte) string {
 
 // Issue returns a cookie value for user.
 func (s *Sessions) Issue(user, name string) (string, time.Time) {
+	return s.IssueRole(user, name, false)
+}
+
+// IssueRole is Issue for a user who may be an admin.
+func (s *Sessions) IssueRole(user, name string, admin bool) (string, time.Time) {
 	exp := s.now().Add(s.ttl)
-	b, _ := json.Marshal(Session{User: user, Name: name, Expires: exp.Unix()})
+	b, _ := json.Marshal(Session{User: user, Name: name, Expires: exp.Unix(), Admin: admin})
 	return base64.RawURLEncoding.EncodeToString(b) + "." + s.sign(b), exp
 }
 
@@ -299,7 +326,14 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "Too many failed sign-ins. Try again in 15 minutes."})
 		return
 	}
-	name, err := h.Check.Check(r.Context(), in.Username, in.Password)
+	var name string
+	var admin bool
+	var err error
+	if rc, ok := h.Check.(RoleChecker); ok {
+		name, admin, err = rc.CheckRoles(r.Context(), in.Username, in.Password)
+	} else {
+		name, err = h.Check.Check(r.Context(), in.Username, in.Password)
+	}
 	switch {
 	case errors.Is(err, ErrBadCredentials), errors.Is(err, ErrNotInGroup):
 		h.locked(user, true)
@@ -312,8 +346,8 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Cannot reach Active Directory. Try again, or check api.auth in the config."})
 		return
 	}
-	slog.Info("signed in", "user", user)
-	v, exp := h.Sessions.Issue(user, name)
+	slog.Info("signed in", "user", user, "admin", admin)
+	v, exp := h.Sessions.IssueRole(user, name, admin)
 	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: v, Path: "/", Expires: exp, HttpOnly: true, Secure: secure(r), SameSite: http.SameSiteStrictMode})
 	writeJSON(w, http.StatusOK, map[string]string{"user": user, "name": name})
 }
@@ -340,7 +374,7 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"auth": true})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"auth": true, "user": s.User, "name": s.Name, "expires": strconv.FormatInt(s.Expires, 10)})
+	writeJSON(w, http.StatusOK, map[string]any{"auth": true, "user": s.User, "name": s.Name, "admin": s.Admin, "expires": strconv.FormatInt(s.Expires, 10)})
 }
 
 // Guard requires a session for /api/ except sign-in itself. The UI files,

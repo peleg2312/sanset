@@ -280,7 +280,7 @@ func val(p *float64) float64 {
 }
 
 // verdict says where a slow flow loses its time. Off baseline means ECT of at
-// least slowMs and at least slowRatio times its 7-day normal (or no normal
+// least lim().SlowMs and at least lim().SlowRatio times its 7-day normal (or no normal
 // yet). Then DAL near ECT puts the time in the array; ECT well above DAL
 // puts it between host and array (fabric, link, slow drain).
 func verdict(r FlowRow) string {
@@ -288,7 +288,7 @@ func verdict(r FlowRow) string {
 		return "idle"
 	}
 	ect := *r.ECTMs
-	if ect < slowMs || (r.NormalMs != nil && ect < slowRatio**r.NormalMs) {
+	if ect < lim().SlowMs || (r.NormalMs != nil && ect < lim().SlowRatio**r.NormalMs) {
 		return "normal"
 	}
 	if r.DALMs != nil && *r.DALMs >= 0.6*ect {

@@ -100,6 +100,15 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		CollectorClient: &http.Client{Transport: local{&demo.OnDemand{M: metrics}}},
 		AI:              api.DemoAssistant(), // shows Explain with a marked sample; no model in the demo
 	}
+	// Settings: anyone may change them in the demo; changes stay in this tab.
+	base := &config.Config{Sources: cfg}
+	base.API.Owners = demo.OwnerRules
+	base.API.VMAuthURL = "http://metrics.demo"
+	for i := range base.Sources {
+		base.Sources[i].Username, base.Sources[i].PasswordEnv = "ro", "DEMO_PW"
+	}
+	s.Settings = &api.SettingsConf{Demo: true, Store: &api.MemStore{}, Apply: s.ApplyConfig,
+		Base: func() (*config.Config, error) { return base, nil }}
 	handler = s.Handler()
 	return fmt.Sprintf("ready in %.1fs", time.Since(t0).Seconds()), nil
 }

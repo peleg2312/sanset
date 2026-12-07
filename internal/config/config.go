@@ -49,6 +49,11 @@ type API struct {
 	Owners []OwnerRule `yaml:"owners"`
 	MCP    MCP         `yaml:"mcp"` // SANset as a read-only MCP server at /mcp
 	AI     AI          `yaml:"ai"`  // in-app assistant through the site's model gateway
+	// Thresholds decide what is slow or busy. Empty fields take the defaults.
+	Thresholds Thresholds `yaml:"thresholds"`
+	// Settings is the Settings screen: who may change SANset's own config
+	// from the UI and where the changes are kept (never a source system).
+	Settings Settings `yaml:"settings"`
 }
 
 // MCP serves SANset's read-only tools to AI clients (the Claude Code brain)
@@ -97,6 +102,9 @@ type Auth struct {
 	Group          string   `yaml:"group"`            // allowed AD group: its name (cn) or full DN
 	SessionKeyFile string   `yaml:"session_key_file"` // shared by all api replicas (signs the session cookie)
 	SessionTTL     Duration `yaml:"session_ttl"`      // default 12h
+	// AdminGroup may change settings in the UI (name or DN, nested groups
+	// count). Members must also be in Group. Empty: nobody edits in the UI.
+	AdminGroup string `yaml:"admin_group"`
 }
 
 // Enabled reports whether sign-in is configured.
@@ -121,35 +129,37 @@ type Collector struct {
 
 // Source is one system SANset reads from.
 type Source struct {
-	Name string `yaml:"name"` // unique, used as the "instance" label
-	Type string `yaml:"type"` // aria | unisphere | mds | powerflex | openshift | ucs
-	URL  string `yaml:"url"`  // https://host[:port], no path
+	Name string `yaml:"name,omitempty"` // unique, used as the "instance" label
+	Type string `yaml:"type,omitempty"` // aria | unisphere | mds | powerflex | openshift | ucs
+	URL  string `yaml:"url,omitempty"`  // https://host[:port], no path
+	// Disabled pauses polling (kept in config, shown as paused).
+	Disabled bool `yaml:"disabled,omitempty"`
 
-	Username     string `yaml:"username"`
-	PasswordFile string `yaml:"password_file"` // preferred: mounted Secret
-	PasswordEnv  string `yaml:"password_env"`  // alternative: env var name
-	AuthSource   string `yaml:"auth_source"`   // Aria only: LDAP/AD source name, empty = local
+	Username     string `yaml:"username,omitempty"`
+	PasswordFile string `yaml:"password_file,omitempty"` // preferred: mounted Secret
+	PasswordEnv  string `yaml:"password_env,omitempty"`  // alternative: env var name
+	AuthSource   string `yaml:"auth_source,omitempty"`   // Aria only: LDAP/AD source name, empty = local
 
-	CAFile             string `yaml:"ca_file"`
-	InsecureSkipVerify bool   `yaml:"insecure_skip_verify"`
+	CAFile             string `yaml:"ca_file,omitempty"`
+	InsecureSkipVerify bool   `yaml:"insecure_skip_verify,omitempty"`
 
-	Interval Duration `yaml:"interval"` // metric cycle, default 5m
-	Budget   Budget   `yaml:"budget"`
+	Interval Duration `yaml:"interval,omitempty"` // metric cycle, default 5m
+	Budget   Budget   `yaml:"budget,omitempty"`
 
-	Aria      AriaOptions      `yaml:"aria"`
-	Unisphere UnisphereOptions `yaml:"unisphere"`
-	MDS       MDSOptions       `yaml:"mds"`
-	UCS       UCSOptions       `yaml:"ucs"`
+	Aria      AriaOptions      `yaml:"aria,omitempty"`
+	Unisphere UnisphereOptions `yaml:"unisphere,omitempty"`
+	MDS       MDSOptions       `yaml:"mds,omitempty"`
+	UCS       UCSOptions       `yaml:"ucs,omitempty"`
 }
 
 // UCSOptions tune the UCS XML API pull.
 type UCSOptions struct {
 	// Mode is "central" (default: one source per UCS Central, which reports
 	// every registered domain) or "manager" (one source per UCS Manager domain).
-	Mode string `yaml:"mode"`
+	Mode string `yaml:"mode,omitempty"`
 	// Endpoint is the XML API path: "/xmlIM/central-mgr" on UCS Central,
 	// "/nuova" on UCS Manager. Leave empty for the default of the mode.
-	Endpoint string `yaml:"endpoint"`
+	Endpoint string `yaml:"endpoint,omitempty"`
 }
 
 // UCS modes.
@@ -160,35 +170,35 @@ const (
 
 // Budget caps the load SANset puts on one source.
 type Budget struct {
-	MaxSessions       int     `yaml:"max_sessions"`         // concurrent requests
-	MaxCallsPerSecond float64 `yaml:"max_calls_per_second"` // token bucket rate
-	Retries           int     `yaml:"retries"`              // on 429/5xx/network errors
+	MaxSessions       int     `yaml:"max_sessions,omitempty"`         // concurrent requests
+	MaxCallsPerSecond float64 `yaml:"max_calls_per_second,omitempty"` // token bucket rate
+	Retries           int     `yaml:"retries,omitempty"`              // on 429/5xx/network errors
 }
 
 // AriaOptions tune the Aria / VCF Operations pull.
 type AriaOptions struct {
-	BatchSize    int      `yaml:"batch_size"`    // resource IDs per stats query, default 1000
-	PageSize     int      `yaml:"page_size"`     // resources per list page, default 5000
-	ResourceKind string   `yaml:"resource_kind"` // default VirtualMachine
-	StatKeys     []string `yaml:"stat_keys"`
+	BatchSize    int      `yaml:"batch_size,omitempty"`    // resource IDs per stats query, default 1000
+	PageSize     int      `yaml:"page_size,omitempty"`     // resources per list page, default 5000
+	ResourceKind string   `yaml:"resource_kind,omitempty"` // default VirtualMachine
+	StatKeys     []string `yaml:"stat_keys,omitempty"`
 }
 
 // UnisphereOptions tune the Unisphere for PowerMax pull.
 type UnisphereOptions struct {
-	Arrays     []string `yaml:"arrays"`     // empty = every local array the server reports
-	Categories []string `yaml:"categories"` // performance categories, default StorageGroup,FEPort,SRP,FEDirector
+	Arrays     []string `yaml:"arrays,omitempty"`     // empty = every local array the server reports
+	Categories []string `yaml:"categories,omitempty"` // performance categories, default StorageGroup,FEPort,SRP,FEDirector
 }
 
 // MDSOptions tune the NX-API pull of one MDS switch (one source per switch).
 type MDSOptions struct {
-	Fabric string `yaml:"fabric"` // "A" or "B": colours the path and groups switches
+	Fabric string `yaml:"fabric,omitempty"` // "A" or "B": colours the path and groups switches
 	// CounterCommands run every cycle, joined into one NX-API call.
 	// Default: "show interface" (CRC, frames, bytes, rates, speed) and
 	// "show interface counters detailed" (TxWait, credit loss; assumed, check with probe).
-	CounterCommands []string `yaml:"counter_commands"`
+	CounterCommands []string `yaml:"counter_commands,omitempty"`
 	// Zones: read "show zoneset active" hourly. Default true; one switch per
 	// fabric is enough, so it may be turned off on the others.
-	Zones *bool `yaml:"zones"`
+	Zones *bool `yaml:"zones,omitempty"`
 }
 
 // ReadZones reports whether this switch's active zoneset is read.
@@ -196,6 +206,12 @@ func (o MDSOptions) ReadZones() bool { return o.Zones == nil || *o.Zones }
 
 // Duration accepts "5m", "30s" etc. in YAML.
 type Duration struct{ time.Duration }
+
+// MarshalYAML writes "5m" rather than nanoseconds.
+func (d Duration) MarshalYAML() (any, error) { return d.String(), nil }
+
+// IsZero lets omitempty leave an unset duration out.
+func (d Duration) IsZero() bool { return d.Duration == 0 }
 
 func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 	v, err := time.ParseDuration(n.Value)
@@ -226,14 +242,6 @@ var DefaultMDSCounterCommands = []string{"show interface", "show interface count
 var DefaultUnisphereCategories = []string{"StorageGroup", "FEPort", "SRP", "FEDirector"}
 
 // Load reads, defaults and validates a config file.
-func Load(path string) (*Config, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	return Parse(b)
-}
-
 // Parse is Load without the file read. Unknown keys are errors, so typos fail fast.
 func Parse(b []byte) (*Config, error) {
 	var c Config
@@ -268,6 +276,8 @@ func (c *Config) applyDefaults() {
 			a.BaseDN = strings.Join(parts, ",")
 		}
 	}
+	c.API.Thresholds.applyDefaults()
+	c.API.Settings.applyDefaults()
 	if c.API.Poll.Duration == 0 {
 		c.API.Poll.Duration = 30 * time.Second
 	}
@@ -409,6 +419,12 @@ func (c *Config) Validate() error {
 		default:
 			errs = append(errs, fmt.Errorf("api.owners[%d]: on must be group, cluster or namespace", i))
 		}
+	}
+	errs = append(errs, c.API.Thresholds.validate()...)
+	switch c.API.Settings.Editors {
+	case "", EditorsAdmins, EditorsEveryone, EditorsNobody:
+	default:
+		errs = append(errs, errors.New("api.settings.editors must be admins, everyone or nobody"))
 	}
 	seen := map[string]bool{}
 	for i, s := range c.Sources {

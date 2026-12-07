@@ -1,0 +1,370 @@
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Thresholds decide what SANset calls slow or busy. Zero fields take the
+// defaults below, so an empty block keeps the built-in behaviour.
+type Thresholds struct {
+	SlowMs      float64 `yaml:"slow_ms,omitempty" json:"slow_ms"`             // write latency floor for "slow", ms (5)
+	SlowRatio   float64 `yaml:"slow_ratio,omitempty" json:"slow_ratio"`       // and at least this many times its 4-week normal (2)
+	PortWarn    float64 `yaml:"port_warn,omitempty" json:"port_warn"`         // MDS port, % of line rate (70)
+	PortBad     float64 `yaml:"port_bad,omitempty" json:"port_bad"`           // (90)
+	TxWaitWarn  float64 `yaml:"txwait_warn,omitempty" json:"txwait_warn"`     // % of time at zero Tx credits (1)
+	TxWaitBad   float64 `yaml:"txwait_bad,omitempty" json:"txwait_bad"`       // (10)
+	FEBusyWarn  float64 `yaml:"fe_busy_warn,omitempty" json:"fe_busy_warn"`   // PowerMax FE port % busy (50)
+	FEBusyBad   float64 `yaml:"fe_busy_bad,omitempty" json:"fe_busy_bad"`     // (70)
+	DirBusyWarn float64 `yaml:"dir_busy_warn,omitempty" json:"dir_busy_warn"` // PowerMax FE director % busy (60)
+	DirBusyBad  float64 `yaml:"dir_busy_bad,omitempty" json:"dir_busy_bad"`   // (80)
+	QueueWarn   float64 `yaml:"queue_warn,omitempty" json:"queue_warn"`       // FE director queue depth use, % (50)
+	QueueBad    float64 `yaml:"queue_bad,omitempty" json:"queue_bad"`         // (80)
+	IOLimitWarn float64 `yaml:"io_limit_warn,omitempty" json:"io_limit_warn"` // % of time over the host I/O limit (5)
+	IOLimitBad  float64 `yaml:"io_limit_bad,omitempty" json:"io_limit_bad"`   // (25)
+	IOPSJump    float64 `yaml:"iops_jump,omitempty" json:"iops_jump"`         // IOPS this many times normal = workload grew (1.8)
+}
+
+// DefaultThresholds are the built-in limits (docs/diagnosis.md explains each).
+var DefaultThresholds = Thresholds{
+	SlowMs: 5, SlowRatio: 2,
+	PortWarn: 70, PortBad: 90, TxWaitWarn: 1, TxWaitBad: 10,
+	FEBusyWarn: 50, FEBusyBad: 70, DirBusyWarn: 60, DirBusyBad: 80,
+	QueueWarn: 50, QueueBad: 80, IOLimitWarn: 5, IOLimitBad: 25, IOPSJump: 1.8,
+}
+
+func (t *Thresholds) applyDefaults() {
+	d := DefaultThresholds
+	for _, p := range []struct {
+		v *float64
+		d float64
+	}{
+		{&t.SlowMs, d.SlowMs}, {&t.SlowRatio, d.SlowRatio}, {&t.PortWarn, d.PortWarn}, {&t.PortBad, d.PortBad},
+		{&t.TxWaitWarn, d.TxWaitWarn}, {&t.TxWaitBad, d.TxWaitBad}, {&t.FEBusyWarn, d.FEBusyWarn}, {&t.FEBusyBad, d.FEBusyBad},
+		{&t.DirBusyWarn, d.DirBusyWarn}, {&t.DirBusyBad, d.DirBusyBad}, {&t.QueueWarn, d.QueueWarn}, {&t.QueueBad, d.QueueBad},
+		{&t.IOLimitWarn, d.IOLimitWarn}, {&t.IOLimitBad, d.IOLimitBad}, {&t.IOPSJump, d.IOPSJump},
+	} {
+		if *p.v == 0 {
+			*p.v = p.d
+		}
+	}
+}
+
+func (t Thresholds) validate() []error {
+	var errs []error
+	pct := func(name string, warn, bad float64) {
+		if warn < 0 || bad > 100 || warn >= bad {
+			errs = append(errs, fmt.Errorf("api.thresholds: %s: warning must be below bad, both between 0 and 100", name))
+		}
+	}
+	if t.SlowMs < 0.1 || t.SlowMs > 1000 {
+		errs = append(errs, errors.New("api.thresholds: slow_ms must be between 0.1 and 1000"))
+	}
+	if t.SlowRatio < 1 || t.SlowRatio > 100 {
+		errs = append(errs, errors.New("api.thresholds: slow_ratio must be between 1 and 100"))
+	}
+	if t.IOPSJump < 1 || t.IOPSJump > 100 {
+		errs = append(errs, errors.New("api.thresholds: iops_jump must be between 1 and 100"))
+	}
+	pct("port", t.PortWarn, t.PortBad)
+	pct("txwait", t.TxWaitWarn, t.TxWaitBad)
+	pct("fe_busy", t.FEBusyWarn, t.FEBusyBad)
+	pct("dir_busy", t.DirBusyWarn, t.DirBusyBad)
+	pct("queue", t.QueueWarn, t.QueueBad)
+	pct("io_limit", t.IOLimitWarn, t.IOLimitBad)
+	return errs
+}
+
+// Settings configures the Settings screen. Changes made there go to a small
+// overlay file (a ConfigMap in Kubernetes) that every SANset pod reads on top
+// of config.yaml. Only SANset's own settings can change; sources are never
+// written to.
+type Settings struct {
+	// File is the overlay as the pods see it (the mounted ConfigMap).
+	// Default /etc/sanset/settings/settings.yaml; a missing file is no overlay.
+	File string `yaml:"file"`
+	// ConfigMap is where the api saves changes in Kubernetes (the chart sets
+	// it, with a Role that may update only this ConfigMap). Empty: the api
+	// writes File directly (one-node or dev setups).
+	ConfigMap string `yaml:"configmap"`
+	Namespace string `yaml:"namespace"` // default: the pod's own namespace
+	// Editors: "admins" (default: members of api.auth.admin_group), "everyone"
+	// (anyone who can open the UI; for labs without sign-in) or "nobody".
+	Editors string `yaml:"editors"`
+	// SecretsDir: a source's password_file and ca_file set in the UI must be
+	// under it (or already used in config.yaml). Default /etc/sanset/secrets.
+	SecretsDir string `yaml:"secrets_dir"`
+}
+
+// Settings editor modes.
+const (
+	EditorsAdmins   = "admins"
+	EditorsEveryone = "everyone"
+	EditorsNobody   = "nobody"
+)
+
+const defaultSettingsFile = "/etc/sanset/settings/settings.yaml"
+
+func (s *Settings) applyDefaults() {
+	if s.File == "" {
+		s.File = defaultSettingsFile
+	}
+	if s.Editors == "" {
+		s.Editors = EditorsAdmins
+	}
+	if s.SecretsDir == "" {
+		s.SecretsDir = "/etc/sanset/secrets"
+	}
+}
+
+// Overlay is what the Settings screen changes. A section that is present
+// replaces the same section of config.yaml; an absent one leaves it alone.
+type Overlay struct {
+	Sources    *[]Source    `yaml:"sources,omitempty" json:"sources,omitempty"`
+	Owners     *[]OwnerRule `yaml:"owners,omitempty" json:"owners,omitempty"`
+	Thresholds *Thresholds  `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
+	AI         *AIOverlay   `yaml:"ai,omitempty" json:"ai,omitempty"`
+	History    []Change     `yaml:"history,omitempty" json:"history,omitempty"`
+}
+
+// AIOverlay is the part of api.ai the UI may change. The key and CA files
+// stay as config.yaml has them, so the UI cannot point the key elsewhere.
+type AIOverlay struct {
+	BaseURL   string `yaml:"base_url" json:"base_url"`
+	Model     string `yaml:"model" json:"model"`
+	KeyHeader string `yaml:"key_header" json:"key_header"`
+}
+
+// Change is one saved edit, newest last.
+type Change struct {
+	At   time.Time `yaml:"at" json:"at"`
+	User string    `yaml:"user" json:"user"`
+	What string    `yaml:"what" json:"what"`
+}
+
+// MaxHistory changes are kept in the overlay.
+const MaxHistory = 30
+
+// Sections lists the overlay sections that are set.
+func (o *Overlay) Sections() []string {
+	var out []string
+	if o == nil {
+		return out
+	}
+	if o.Sources != nil {
+		out = append(out, "sources")
+	}
+	if o.Owners != nil {
+		out = append(out, "owners")
+	}
+	if o.Thresholds != nil {
+		out = append(out, "thresholds")
+	}
+	if o.AI != nil {
+		out = append(out, "ai")
+	}
+	return out
+}
+
+// State is a loaded config with where each part came from.
+type State struct {
+	Base    *Config  // config.yaml as written, no defaults
+	Overlay *Overlay // the Settings overlay; empty when there is none
+	Raw     *Config  // Base with Overlay applied, no defaults (what the UI edits)
+	Bytes   []byte   // config.yaml and overlay bytes, to notice changes
+}
+
+// ParseOverlay reads an overlay; unknown keys are errors.
+func ParseOverlay(b []byte) (*Overlay, error) {
+	var o Overlay
+	if len(bytes.TrimSpace(b)) == 0 {
+		return &o, nil
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(&o); err != nil {
+		return nil, fmt.Errorf("settings overlay: %w", err)
+	}
+	return &o, nil
+}
+
+// MarshalOverlay writes an overlay as YAML.
+func MarshalOverlay(o *Overlay) ([]byte, error) {
+	var buf bytes.Buffer
+	buf.WriteString("# Written by the SANset Settings screen. Sections here replace the same sections of config.yaml.\n")
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(o); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), enc.Close()
+}
+
+func parseRaw(b []byte) (*Config, error) {
+	var c Config
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	return &c, nil
+}
+
+// SettingsFile is where the overlay of a raw config is read from.
+func SettingsFile(raw *Config) string {
+	if raw.API.Settings.File != "" {
+		return raw.API.Settings.File
+	}
+	return defaultSettingsFile
+}
+
+// Apply returns base with the overlay's sections in place (a deep enough
+// copy: base is not changed).
+func (o *Overlay) Apply(base *Config) *Config {
+	c := *base
+	c.Sources = append([]Source(nil), base.Sources...)
+	c.API.Owners = append([]OwnerRule(nil), base.API.Owners...)
+	if o == nil {
+		return &c
+	}
+	if o.Sources != nil {
+		c.Sources = append([]Source(nil), (*o.Sources)...)
+	}
+	if o.Owners != nil {
+		c.API.Owners = append([]OwnerRule(nil), (*o.Owners)...)
+	}
+	if o.Thresholds != nil {
+		c.API.Thresholds = *o.Thresholds
+	}
+	if o.AI != nil {
+		c.API.AI.BaseURL, c.API.AI.Model, c.API.AI.KeyHeader = o.AI.BaseURL, o.AI.Model, o.AI.KeyHeader
+	}
+	return &c
+}
+
+// Effective applies defaults to a raw config (a copy) and validates it.
+func Effective(raw *Config) (*Config, error) {
+	c := *raw
+	c.Sources = make([]Source, len(raw.Sources))
+	for i, s := range raw.Sources {
+		s.Aria.StatKeys = append([]string(nil), s.Aria.StatKeys...)
+		s.MDS.CounterCommands = append([]string(nil), s.MDS.CounterCommands...)
+		c.Sources[i] = s
+	}
+	c.applyDefaults()
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// CheckOverlay refuses overlay changes the UI must not make: a source
+// secret or CA outside the secrets folder (unless config.yaml already uses
+// that file or variable), so a UI edit can never send another secret
+// to a source.
+func CheckOverlay(base *Config, o *Overlay) error {
+	if o == nil || o.Sources == nil {
+		return nil
+	}
+	dir := base.API.Settings.SecretsDir
+	if dir == "" {
+		dir = "/etc/sanset/secrets"
+	}
+	files, envs := map[string]bool{}, map[string]bool{}
+	for _, s := range base.Sources {
+		files[s.PasswordFile], files[s.CAFile], envs[s.PasswordEnv] = true, true, true
+	}
+	// Files that hold SANset's own secrets are never a source password.
+	own := map[string]bool{base.API.Auth.SessionKeyFile: true, base.API.MCP.TokensFile: true, base.API.AI.KeyFile: true, base.API.Metrics.PasswordFile: true, base.Collector.Metrics.PasswordFile: true}
+	delete(own, "")
+	under := func(p string) bool {
+		if p == "" || files[p] {
+			return true
+		}
+		c := filepath.Clean(p)
+		return filepath.IsAbs(c) && strings.HasPrefix(c, filepath.Clean(dir)+string(filepath.Separator))
+	}
+	var errs []error
+	for _, s := range *o.Sources {
+		if own[filepath.Clean(s.PasswordFile)] && s.PasswordFile != "" {
+			errs = append(errs, fmt.Errorf("source %q: password_file %s holds a SANset secret, not a source password", s.Name, s.PasswordFile))
+		} else if !under(s.PasswordFile) {
+			errs = append(errs, fmt.Errorf("source %q: password_file must be under %s", s.Name, dir))
+		}
+		if !under(s.CAFile) {
+			errs = append(errs, fmt.Errorf("source %q: ca_file must be under %s", s.Name, dir))
+		}
+		if s.PasswordEnv != "" && !envs[s.PasswordEnv] {
+			errs = append(errs, fmt.Errorf("source %q: password_env %s is not one config.yaml already uses; use a password_file under %s", s.Name, s.PasswordEnv, dir))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// LoadState reads config.yaml and the Settings overlay named in it.
+func LoadState(path string) (*State, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	base, err := parseRaw(b)
+	if err != nil {
+		return nil, err
+	}
+	st := &State{Base: base, Overlay: &Overlay{}, Bytes: b}
+	ob, err := os.ReadFile(SettingsFile(base))
+	switch {
+	case err == nil:
+		o, perr := ParseOverlay(ob)
+		if perr != nil {
+			return nil, perr
+		}
+		st.Overlay = o
+		st.Bytes = append(append(append([]byte(nil), b...), 0), ob...)
+	case !errors.Is(err, os.ErrNotExist):
+		return nil, fmt.Errorf("settings overlay: %w", err)
+	}
+	st.Raw = st.Overlay.Apply(base)
+	return st, nil
+}
+
+// Load reads config.yaml with the Settings overlay applied, with defaults,
+// validated. A bad overlay is an error, so a pod never starts half-configured.
+func Load(path string) (*Config, error) {
+	st, err := LoadState(path)
+	if err != nil {
+		b, rerr := os.ReadFile(path)
+		if rerr != nil || !strings.Contains(err.Error(), "settings overlay") {
+			return nil, err
+		}
+		slog.Error("settings overlay unreadable, starting from config.yaml alone", "err", err)
+		return Parse(b)
+	}
+	c, err := Effective(st.Raw)
+	if err != nil && len(st.Overlay.Sections()) > 0 {
+		if base, berr := Effective(st.Base); berr == nil {
+			slog.Error("settings overlay does not validate, starting from config.yaml alone", "err", err)
+			return base, nil
+		}
+	}
+	return c, err
+}
+
+// Enabled is the sources that are not paused.
+func Enabled(srcs []Source) []Source {
+	out := make([]Source, 0, len(srcs))
+	for _, s := range srcs {
+		if !s.Disabled {
+			out = append(out, s)
+		}
+	}
+	return out
+}

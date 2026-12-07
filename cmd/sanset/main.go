@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -261,8 +262,30 @@ func runAPI(ctx context.Context, args []string) error {
 	default:
 		return errors.New("api: set collector_url (or topology_path for a local file)")
 	}
-	s := &api.Server{Snaps: snaps, UI: web.Dist(), Sources: api.SourceList(cfg.Sources), CollectorURL: cfg.API.CollectorURL, Owners: cfg.API.Owners}
-	go config.Watch(ctx, *cfgPath, 30*time.Second, func(n *config.Config) { s.SetSources(n.Sources) })
+	s := &api.Server{Snaps: snaps, UI: web.Dist(), CollectorURL: cfg.API.CollectorURL}
+	s.ApplyConfig(cfg)
+	go config.Watch(ctx, *cfgPath, 30*time.Second, s.ApplyConfig)
+	{
+		st := cfg.API.Settings
+		var store api.SettingsStore = &api.FileStore{Path: st.File}
+		if st.ConfigMap != "" {
+			cm, err := api.InClusterConfigMap(st.Namespace, st.ConfigMap, filepath.Base(st.File))
+			if err != nil {
+				return err
+			}
+			store = cm
+		}
+		path := *cfgPath
+		s.Settings = &api.SettingsConf{Store: store, Editors: st.Editors, Apply: s.ApplyConfig,
+			Base: func() (*config.Config, error) {
+				st, err := config.LoadState(path)
+				if err != nil {
+					return nil, err
+				}
+				return st.Base, nil
+			}}
+		slog.Info("settings screen", "editors", st.Editors, "saved_in", store.Where())
+	}
 	if cfg.API.VMAuthURL != "" {
 		vc, err := metrics.NewVMClient(cfg.API.VMAuthURL, cfg.API.Metrics)
 		if err != nil {

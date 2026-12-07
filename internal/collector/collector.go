@@ -84,7 +84,7 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 		sink = &metrics.Writer{URL: cfg.Collector.VMAgentURL}
 	}
 	return &Collector{cfg: cfg, sink: sink, lv: metrics.NewLastValues(cfg.Collector.RefillMax.Duration),
-		srcs: cfg.Sources, reload: make(chan struct{}, 1)}, nil
+		srcs: config.Enabled(cfg.Sources), reload: make(chan struct{}, 1)}, nil
 }
 
 // Reload takes a new config. Sources apply at once, also mid-term: only
@@ -95,7 +95,7 @@ func (c *Collector) Reload(n *config.Config) {
 		slog.Warn("collector settings changed; they apply after a restart, sources apply now")
 	}
 	c.srcMu.Lock()
-	c.srcs = n.Sources
+	c.srcs = config.Enabled(n.Sources)
 	c.srcMu.Unlock()
 	select {
 	case c.reload <- struct{}{}:

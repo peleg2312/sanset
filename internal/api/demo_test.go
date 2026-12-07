@@ -44,7 +44,7 @@ func TestDemoEstate(t *testing.T) {
 		t.Fatalf("estate: %d slow, causes %+v", est.SlowTotal, est.Causes)
 	}
 	for _, g := range est.Groups {
-		if *g.Now < slowMs {
+		if *g.Now < lim().SlowMs {
 			t.Errorf("group %s counted slow at %.1f ms", g.Name, *g.Now)
 		}
 	}
@@ -64,7 +64,7 @@ func TestDemoEstate(t *testing.T) {
 		t.Errorf("slowest group first: got %s, want %s", r.Group, est.Groups[0].Name)
 	}
 	var dev DeviceHealth
-	if code := get(t, h, "/api/luns/"+luns.Rows[0].NAA+"/health", &dev); code != 200 || len(dev.Groups) == 0 || *dev.Groups[0].Now < slowMs || len(dev.Paths) == 0 || len(dev.VMs) == 0 {
+	if code := get(t, h, "/api/luns/"+luns.Rows[0].NAA+"/health", &dev); code != 200 || len(dev.Groups) == 0 || *dev.Groups[0].Now < lim().SlowMs || len(dev.Paths) == 0 || len(dev.VMs) == 0 {
 		t.Errorf("device health: %d %+v", code, dev)
 	}
 	var stats map[string]VMStat
@@ -236,7 +236,7 @@ func TestDemoEstate(t *testing.T) {
 		t.Errorf("flow LUNs: %d %+v", code, itl.Rows)
 	}
 	var dl DeviceLatency
-	if code := get(t, h, "/api/luns/"+luns.Rows[0].NAA+"/device-latency", &dl); code != 200 || len(dl.Points) < 10 || dl.Points[len(dl.Points)-1].Values["WriteResponseTime"] < slowMs {
+	if code := get(t, h, "/api/luns/"+luns.Rows[0].NAA+"/device-latency", &dl); code != 200 || len(dl.Points) < 10 || dl.Points[len(dl.Points)-1].Values["WriteResponseTime"] < lim().SlowMs {
 		t.Errorf("device latency: %d %+v", code, dl)
 	}
 }

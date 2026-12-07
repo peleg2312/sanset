@@ -150,6 +150,26 @@ func (s *Server) SetSources(srcs []config.Source) {
 	s.srcMu.Unlock()
 }
 
+// SetOwners replaces the owner rules (Settings screen or config reload).
+func (s *Server) SetOwners(rules []config.OwnerRule) {
+	s.srcMu.Lock()
+	s.Owners = rules
+	s.srcMu.Unlock()
+}
+
+func (s *Server) owners() []config.OwnerRule {
+	s.srcMu.Lock()
+	defer s.srcMu.Unlock()
+	return s.Owners
+}
+
+// ApplyConfig takes a new config's sources, owner rules and thresholds.
+func (s *Server) ApplyConfig(c *config.Config) {
+	s.SetSources(config.Enabled(c.Sources))
+	s.SetOwners(c.API.Owners)
+	SetThresholds(c.API.Thresholds)
+}
+
 func (s *Server) sourceList() []config.Source {
 	s.srcMu.Lock()
 	defer s.srcMu.Unlock()

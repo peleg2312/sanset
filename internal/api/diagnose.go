@@ -106,15 +106,8 @@ type Neighbour struct {
 // frames waited past the 500 ms hold time). Array limits are Dell's usual
 // planning figures for front-end utilisation.
 const (
-	utilWarn, utilBad       = 70.0, 90.0 // MDS port, % of line rate
-	txwaitWarn, txwaitBad   = 1.0, 10.0  // % of time at zero Tx credits
-	feBusyWarn, feBusyBad   = 50.0, 70.0 // FEPort % busy
-	dirBusyWarn, dirBusyBad = 60.0, 80.0 // FEDirector % busy
-	queueWarn, queueBad     = 50.0, 80.0 // FEDirector queue depth utilisation, %
-	ioLimitWarn, ioLimitBad = 5.0, 25.0  // % of time the host I/O limit was exceeded
-	iopsJump                = 1.8        // IOPS at least this many times normal = workload grew
-	txwaitTick              = 2.5e-6     // seconds per TxWait tick
-	window                  = 15 * 60.0  // seconds in the "now" window
+	txwaitTick = 2.5e-6    // seconds per TxWait tick
+	window     = 15 * 60.0 // seconds in the "now" window
 )
 
 func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
@@ -209,7 +202,7 @@ func (s *Server) vmFlows(t *topology.Snapshot, hbas map[string]bool) ([]FlowRow,
 }
 
 func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *topology.VMDetail) *Diagnosis {
-	out := &Diagnosis{VC: d.VC, Name: d.Name, SlowMs: slowMs, SlowRatio: slowRatio}
+	out := &Diagnosis{VC: d.VC, Name: d.Name, SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio}
 	q := &queries{s: s, ctx: ctx, sem: make(chan struct{}, 8)}
 	one := func(map[string]string) string { return "" }
 
@@ -395,17 +388,17 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		io := Check{Label: "IOPS", Unit: "iops", Now: ptr(gIO, id), Normal: ptr(gIONorm, id), State: "nodata"}
 		if io.Now != nil {
 			io.State = "ok"
-			if io.Normal != nil && *io.Normal > 0 && *io.Now / *io.Normal >= iopsJump {
+			if io.Normal != nil && *io.Normal > 0 && *io.Now / *io.Normal >= lim().IOPSJump {
 				io.State, io.Note = "warn", fmt.Sprintf("%.1f× its normal: the workload grew", *io.Now / *io.Normal)
 			}
 		}
-		lim := limitCheck("Time over its host I/O limit", "%", ptr(gLim, id), nil, ioLimitWarn, ioLimitBad)
-		if lim.State == "nodata" {
-			lim.Note = "no host I/O limit set, or not reported"
+		ioLim := limitCheck("Time over its host I/O limit", "%", ptr(gLim, id), nil, lim().IOLimitWarn, lim().IOLimitBad)
+		if ioLim.State == "nodata" {
+			ioLim.Note = "no host I/O limit set, or not reported"
 		}
 		rd := Check{Label: "Read response time", Unit: "ms", Now: ptr(gRead, id), Normal: ptr(gReadNorm, id)}
 		rd.State = latCheck(rd.Now, rd.Normal)
-		groupItems = append(groupItems, DiagItem{Name: k[1], Sub: "PMAX …" + tail(k[0], 4), Link: "/luns?group=" + k[0] + "/" + k[1], Checks: []Check{rt, io, lim, rd}})
+		groupItems = append(groupItems, DiagItem{Name: k[1], Sub: "PMAX …" + tail(k[0], 4), Link: "/luns?group=" + k[0] + "/" + k[1], Checks: []Check{rt, io, ioLim, rd}})
 	}
 	if w := pd.arrayWorst(); w != nil && (arrayWorst == nil || *w > *arrayWorst) {
 		arrayWorst = w
@@ -442,8 +435,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 			}
 			return nil
 		}
-		util := limitCheck("Utilisation", "%", pct(pUtil), pct(pUtilPk), utilWarn, utilBad)
-		txw := limitCheck("TxWait (time at zero B2B credits)", "%", tw(pTW), tw(pTWPk), txwaitWarn, txwaitBad)
+		util := limitCheck("Utilisation", "%", pct(pUtil), pct(pUtilPk), lim().PortWarn, lim().PortBad)
+		txw := limitCheck("TxWait (time at zero B2B credits)", "%", tw(pTW), tw(pTWPk), lim().TxWaitWarn, lim().TxWaitBad)
 		zero := Check{Label: "B2B credits hit zero, last 15 min", Unit: "count", Now: ptr(pZero, id), State: stateOf(ptr(pZero, id))}
 		if zero.State == "nodata" {
 			zero.Note = "counter not reported by this NX-OS release; TxWait covers it"
@@ -478,15 +471,15 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	var feItems []DiagItem
 	for _, k := range sortedFE(dirs) {
 		id := k.array + "/" + k.port
-		busy := limitCheck("Busy", "%", ptr(dirBusy, id), ptr(dirBusyPk, id), dirBusyWarn, dirBusyBad)
-		busy.Note = fmt.Sprintf("director limit: warn %.0f%%, bad %.0f%%", dirBusyWarn, dirBusyBad)
-		qd := limitCheck("Queue depth used", "%", ptr(dirQ, id), nil, queueWarn, queueBad)
+		busy := limitCheck("Busy", "%", ptr(dirBusy, id), ptr(dirBusyPk, id), lim().DirBusyWarn, lim().DirBusyBad)
+		busy.Note = fmt.Sprintf("director limit: warn %.0f%%, bad %.0f%%", lim().DirBusyWarn, lim().DirBusyBad)
+		qd := limitCheck("Queue depth used", "%", ptr(dirQ, id), nil, lim().QueueWarn, lim().QueueBad)
 		feItems = append(feItems, DiagItem{Name: k.port, Sub: "director, PMAX …" + tail(k.array, 4), Checks: []Check{busy, qd}})
 	}
 	for _, k := range sortedFE(fes) {
 		id := k.array + "/" + k.port
-		busy := limitCheck("Busy", "%", ptr(feBusy, id), ptr(feBusyPk, id), feBusyWarn, feBusyBad)
-		busy.Note = fmt.Sprintf("port limit: warn %.0f%%, bad %.0f%%", feBusyWarn, feBusyBad)
+		busy := limitCheck("Busy", "%", ptr(feBusy, id), ptr(feBusyPk, id), lim().FEBusyWarn, lim().FEBusyBad)
+		busy.Note = fmt.Sprintf("port limit: warn %.0f%%, bad %.0f%%", lim().FEBusyWarn, lim().FEBusyBad)
 		qd := Check{Label: "Queue depth used", Unit: "%", State: "nodata", Note: "reported per director"}
 		feItems = append(feItems, DiagItem{Name: k.port, Sub: "front-end port, PMAX …" + tail(k.array, 4), Checks: []Check{busy, qd}})
 	}
@@ -672,7 +665,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 	}
 	if arraySlow != nil && slow {
 		if it, c := findSub("fe", "Busy", "director", "bad"); it != nil {
-			detail := fmt.Sprintf("Director %s is %s busy (limit %.0f%%), so every group on its ports waits for it.", it.Name, pctText(c.Now), dirBusyBad)
+			detail := fmt.Sprintf("Director %s is %s busy (limit %.0f%%), so every group on its ports waits for it.", it.Name, pctText(c.Now), lim().DirBusyBad)
 			if len(d.Neighbours) > 0 {
 				n := d.Neighbours[0]
 				detail += fmt.Sprintf(" %s on the same array is doing %s IOPS against %s normally: the likely load behind it.", n.Group, kNum(n.IOPS), kNum(n.Normal))
@@ -803,7 +796,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 	if v.Layer == "" && v.State == "" {
 		v.State, v.Title = "clean", "Not slow now"
 		v.Detail = fmt.Sprintf("Write %s (normally %s), read %s (normally %s).", msText(d.VM.WriteNow), msText(d.VM.WriteNormal), msText(d.VM.ReadNow), msText(d.VM.ReadNormal))
-		if d.VM.WritePeak != nil && d.VM.WriteNormal != nil && *d.VM.WritePeak >= slowMs && *d.VM.WritePeak >= slowRatio**d.VM.WriteNormal {
+		if d.VM.WritePeak != nil && d.VM.WriteNormal != nil && *d.VM.WritePeak >= lim().SlowMs && *d.VM.WritePeak >= lim().SlowRatio**d.VM.WriteNormal {
 			v.Detail += fmt.Sprintf(" It peaked at %s in the last 24 hours: the numbers under each step show the peaks.", msText(d.VM.WritePeak))
 		}
 	}
@@ -953,7 +946,7 @@ func shortLabel(l string) string {
 }
 
 func isSlow(now, norm *float64) bool {
-	return now != nil && *now >= slowMs && (norm == nil || *now >= slowRatio**norm)
+	return now != nil && *now >= lim().SlowMs && (norm == nil || *now >= lim().SlowRatio**norm)
 }
 
 func latCheck(now, norm *float64) string {
@@ -962,7 +955,7 @@ func latCheck(now, norm *float64) string {
 		return "nodata"
 	case isSlow(now, norm):
 		return "bad"
-	case norm != nil && *norm > 0 && *now >= slowRatio**norm && *now >= 1:
+	case norm != nil && *norm > 0 && *now >= lim().SlowRatio**norm && *now >= 1:
 		return "warn"
 	}
 	return "ok"
@@ -972,7 +965,7 @@ func ratioCheck(now, norm *float64, floor float64) string {
 	switch {
 	case now == nil:
 		return "nodata"
-	case norm != nil && *norm > 0 && *now >= slowRatio**norm && *now >= floor:
+	case norm != nil && *norm > 0 && *now >= lim().SlowRatio**norm && *now >= floor:
 		return "bad"
 	}
 	return "ok"

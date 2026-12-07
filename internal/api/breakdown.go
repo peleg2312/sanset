@@ -298,12 +298,13 @@ func (s *Server) breakdown(ctx context.Context, t *topology.Snapshot) (*breakdow
 			alloc, merr = s.groupAlloc(c, time.Now())
 			cancel()
 		}
-		rules := s.Owners
+		own := s.owners()
+		rules := own
 		if len(rules) == 0 {
 			rules = defaultOwners
 		}
 		b := buildBreakdown(hs, compileOwners(rules), alloc)
-		b.summary.Rules = len(s.Owners)
+		b.summary.Rules = len(own)
 		if merr != nil {
 			slog.Warn("capacity breakdown: no used space", "err", merr)
 			b.summary.MetricsErr = merr.Error()
