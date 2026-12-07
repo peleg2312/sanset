@@ -247,6 +247,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			errs = append(errs, err)
 		} else {
 			col.inv, col.invAt = inv, now
+			metrics.SourceInfo(config.TypePowerFlex, col.c.src.Name, inv.Version) // 3.6 and 4.6 both on site
 			if h := inv.Hash(); h != col.lastHash {
 				if col.Dir != "" {
 					if err := inv.Save(col.Dir); err != nil {

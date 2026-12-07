@@ -227,9 +227,10 @@ func TestCycle(t *testing.T) {
 	}
 
 	// An hour later the zoneset read fails: FLOGI is refreshed, the old zones are kept.
-	fs.fail = map[string]bool{"show zoneset active": true}
+	// "show version" failing (an older release) is not an error.
+	fs.fail = map[string]bool{"show zoneset active": true, "show version": true}
 	r, err = col.Cycle(context.Background(), now.Add(time.Hour))
-	if err == nil || !strings.Contains(err.Error(), "zoneset") {
+	if err == nil || !strings.Contains(err.Error(), "zoneset") || strings.Contains(err.Error(), "version") {
 		t.Errorf("want zoneset error, got %v", err)
 	}
 	if len(col.inv.Zones) != 2 {
@@ -254,5 +255,19 @@ func TestProbe(t *testing.T) {
 	}
 	if r.Notes["sanset_mds_port_txwait_total"] != "tx_wait_cnt" {
 		t.Errorf("txwait note %q", r.Notes["sanset_mds_port_txwait_total"])
+	}
+}
+
+func TestNXOSVersionKeys(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"nxos_ver_str": "9.4(1)", "kickstart_ver_str": "9.4(1)"}`:  "9.4(1)",
+		`{"sys_ver_str": "8.4(2c)", "kickstart_ver_str": "8.4(2c)"}`: "8.4(2c)", // 8.x MDS
+		`{"kickstart_ver_str": "8.4(1a)"}`:                           "8.4(1a)",
+	} {
+		var v any
+		json.Unmarshal([]byte(body), &v)
+		if got := nxosVersion(v); got != want {
+			t.Errorf("%s: %q, want %q", body, got, want)
+		}
 	}
 }

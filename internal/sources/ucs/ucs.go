@@ -435,6 +435,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		var invs []*Inventory
 		if invs, err = col.c.ReadInventory(ctx, now); err == nil {
 			col.invs, col.invAt = invs, now
+			if len(invs) > 0 {
+				metrics.SourceInfo(config.TypeUCS, col.c.src.Name, invs[0].Version)
+			}
 			err = col.save(invs, &r)
 		}
 	}
