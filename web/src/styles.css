@@ -588,3 +588,41 @@ main:focus { outline: none; }
 .hs-badge.fair { color: var(--warning); }
 .hs-badge.good { color: var(--ok); }
 .hs-badge.unc { border-style: dashed; }
+
+/* ---- Sunset theme (top bar + roomier menu). Kept as one block at the end so it reads as one change. ---- */
+:root { --sun-1: #f5a524; --sun-2: #e4572e; --sun-3: #9c2f6b; --sun-4: #5b3f9c; --muted: #5f566b; }
+body { line-height: 1.5; }
+.top {
+  position: relative; padding: 12px 24px 15px;
+  background:
+    radial-gradient(90% 260% at 100% 130%, rgba(228,87,46,.42) 0%, rgba(156,47,107,.26) 32%, rgba(91,63,156,0) 62%),
+    linear-gradient(90deg, #1e1b2e 0%, #221c34 50%, #2c203f 100%);
+}
+.top::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: linear-gradient(90deg, var(--sun-1) 0%, var(--sun-2) 30%, var(--sun-3) 66%, var(--sun-4) 100%); }
+.top + .hz { display: none; }
+.brand { gap: 9px; letter-spacing: -0.02em; }
+.brand .wm b { font-weight: 700; background: linear-gradient(180deg, #ffc46b 0%, var(--sun-2) 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.search input { background: rgba(255,255,255,.07); border-color: rgba(255,255,255,.16); }
+.search:not(.hero) input:hover { border-color: rgba(255,255,255,.3); }
+.search:not(.hero) input:focus-visible, .search:not(.hero) input:focus { border-color: var(--sun-1); background: rgba(255,255,255,.1); box-shadow: 0 0 0 3px rgba(245,165,36,.22); }
+.search kbd { border-color: rgba(255,255,255,.25); }
+.meta .asof { color: #d8cfe4; }
+.alerts { border: 0; background: linear-gradient(90deg, var(--sun-2), #c23a4f); box-shadow: 0 2px 10px rgba(228,87,46,.3); transition: filter .15s, box-shadow .15s, transform .15s; }
+.alerts:hover { background: linear-gradient(90deg, var(--sun-2), #c23a4f); filter: brightness(1.08); transform: translateY(-1px); box-shadow: 0 4px 16px rgba(228,87,46,.45); }
+.alerts::before { background: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.25); }
+.alerts.calm { background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.16); box-shadow: none; }
+.alerts.calm:hover { background: rgba(255,255,255,.1); box-shadow: none; }
+.stale-badge { border-color: rgba(255,255,255,.18); }
+.stale-badge:hover { border-color: rgba(255,255,255,.35); background: rgba(255,255,255,.08); }
+@media (min-width: 1101px) {
+  .shell { background: linear-gradient(to right, var(--sand-2) 255px, var(--line) 255px 256px, transparent 256px); }
+  .nav { flex-basis: 256px; padding: 14px 14px 20px; gap: 2px; }
+  .nav .grp { font-size: 11px; line-height: 14px; padding: 18px 12px 6px; letter-spacing: .07em; }
+  .nav .grp:first-child { padding-top: 6px; }
+  .nav a { min-height: 34px; padding: 6px 12px; gap: 12px; font-size: 14.5px; border-radius: 9px; }
+  .nav .sep { margin: 12px 10px 8px; }
+  .nav .ic { width: 18px; height: 18px; }
+}
+.nav a.active { box-shadow: inset 3px 0 0 var(--sun-2), 0 1px 3px #1e1b2e14; }
+.nav a.active .ic { color: var(--sun-2); }
+main p.note, main .pagehead p, main .empty { max-width: 78ch; }

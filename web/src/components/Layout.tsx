@@ -111,7 +111,7 @@ export function Layout() {
       <header className="top">
         <Link className="brand" to="/" aria-label="SANset home">
           <Logo />
-          SANset
+          <span className="wm">SAN<b>set</b></span>
         </Link>
         <SearchBox />
         <div className="meta">

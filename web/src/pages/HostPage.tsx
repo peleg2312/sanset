@@ -47,13 +47,13 @@ export function HostPage() {
   let text = "";
   if (!knownFabric) {
     headline = "Fabric state unknown";
-    text = "None of this host's HBAs log in to a polled switch, so SANset cannot tell whether a reboot keeps a path. Check that both fabrics are polled.";
+    text = "No HBA logs in to a switch SANset reads. Check both fabrics are polled.";
   } else if (fabrics.size < 2) {
     headline = `Storage runs on fabric ${[...fabrics].join("") || "none"} only`;
-    text = `${broken.map((s) => `HBA …${s.hop.WWPN.slice(-5)}: ${s.why.toLowerCase()}`).join("; ")}. ${fabrics.size ? `One more failure on fabric ${[...fabrics].join("")} stops storage for ${num(vms.length)} VMs.` : `No working path: storage for ${num(vms.length)} VMs is down.`} Fix fabric ${lost.join(" and ")} before maintenance.`;
+    text = `${broken.map((s) => `HBA …${s.hop.WWPN.slice(-5)}: ${s.why.toLowerCase()}`).join("; ")}. ${fabrics.size ? `One more fault on fabric ${[...fabrics].join("")} stops ${num(vms.length)} VMs.` : `No working path: ${num(vms.length)} VMs have no storage.`} Fix fabric ${lost.join(" and ")} before maintenance.`;
   } else if (blind > 0) {
     headline = `The host does not see ${num(blind)} LUN${blind > 1 ? "s" : ""} its VMs use`;
-    text = "Those VMs reach their disks through another host only, or not at all. Check masking on the array for this host's initiators before maintenance.";
+    text = "Those VMs reach their disks only through another host, or not at all. Check array masking first.";
   } else if (broken.length) {
     headline = `${broken.length} HBA${broken.length > 1 ? "s" : ""} down, both fabrics still up`;
     text = "Storage survives a single failure, but redundancy is reduced. Fix it when you can.";
