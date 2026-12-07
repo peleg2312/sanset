@@ -16,7 +16,7 @@ images:
   victoriametrics: {repository: victoriametrics/victoria-metrics, tag: v1.157.0}
   vmagent: {repository: victoriametrics/vmagent, tag: v1.157.0}
   vmauth: {repository: victoriametrics/vmauth, tag: v1.157.0}
-  harvest: {repository: netapp/harvest, tag: 26.11.0}
+  harvest: {repository: netapp/harvest, tag: 26.11.0-1}
 
 # Credentials stay out of values. Create this Secret yourself (one key per
 # password file) and point password_file in config at /etc/sanset/secrets/<key>.

@@ -104,6 +104,16 @@ helm upgrade --install sanset sanset-*.tgz -n sanset --create-namespace -f site-
 or, without a registry, on each of the 3 nodes `./install.sh k3s`, then the same helm command without
 `global.imageRegistry`. `./install.sh verify` checks SHA256SUMS; both modes run it first.
 
+The bundle also carries k3s (`k3s/`: binary, air-gap images, install script, pinned by `K3S_VERSION`,
+default `v1.36.7+k3s1`, checked against k3s's own checksums at build time), so it is the only thing carried in.
+`K3S=0` leaves it out (about 255 MB smaller). To install k3s from it, as root on each node:
+```
+./install.sh k3s-node --cluster-init                                   # first node
+K3S_TOKEN=<from /var/lib/rancher/k3s/server/token on node 1> \
+  ./install.sh k3s-node --server https://<node1>:6443                  # nodes 2 and 3
+```
+Helm itself is not in the bundle; carry the `helm` binary in if the site has none.
+
 ## Upgrades
 `helm upgrade` with a new bundle. The API rolls one pod at a time (no spare node, so maxSurge 0), StatefulSets roll
 one pod at a time, and PodDisruptionBudgets keep 2 API pods and one of each other component up during node drains.
@@ -121,7 +131,7 @@ Both collector pods are scraped; after a failover the old leader keeps its last 
 so use `max by (source, instance)`.
 
 ## Assumptions to confirm on site
-- Harvest image `netapp/harvest:26.11.0` (bundled from `ghcr.io/netapp/harvest`), started with
+- Harvest image `netapp/harvest:26.11.0-1` (bundled from `ghcr.io/netapp/harvest`), started with
   `--poller <name> --promPort 12990 --config /etc/harvest/harvest.yml`, and custom templates named in
   `collectors: [Rest: [sanset.yaml]]` replacing the default object list. The RestPerf object template names
   (`fcp.yaml`, `system_node.yaml`, ...) follow Harvest's `conf/restperf/default.yaml`; check them against the

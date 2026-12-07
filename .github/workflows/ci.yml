@@ -94,3 +94,12 @@ jobs:
           deploy/bundle/images.sh | tee /tmp/images.txt
           test "$(wc -l < /tmp/images.txt)" -eq 4
           for img in $(cut -d' ' -f1 /tmp/images.txt); do grep -q "image: registry.local:5000/$img" /tmp/full.yaml || { echo "missing $img"; exit 1; }; done
+      - name: every upstream image tag exists (the bundle build pulls them)
+        run: |
+          for img in $(cut -d' ' -f2 /tmp/images.txt); do
+            for try in 1 2 3; do
+              docker manifest inspect "$img" > /dev/null && { echo "ok $img"; continue 2; }
+              sleep $((try * 10))
+            done
+            echo "::error::image not found: $img"; exit 1
+          done
