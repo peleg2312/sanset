@@ -21,7 +21,20 @@ const (
 
 // Config is the whole file.
 type Config struct {
-	Sources []Source `yaml:"sources"`
+	Collector Collector `yaml:"collector"`
+	Sources   []Source  `yaml:"sources"`
+}
+
+// Collector configures `sanset collector`.
+type Collector struct {
+	Listen        string   `yaml:"listen"`         // /metrics, /healthz, /topology.db; default :8080
+	VMAgentURL    string   `yaml:"vmagent_url"`    // e.g. http://vmagent:8429/api/v1/import/prometheus
+	KuparashitDir string   `yaml:"kuparashit_dir"` // folder of exports, one JSON per vCenter
+	TopologyPath  string   `yaml:"topology_path"`  // default /data/topology.db
+	LeaseName     string   `yaml:"lease_name"`     // default sanset-collector
+	Election      *bool    `yaml:"election"`       // default true inside Kubernetes
+	RefillMax     Duration `yaml:"refill_max"`     // default 24h
+	Reemit        Duration `yaml:"reemit"`         // default 5m
 }
 
 // Source is one system SANset reads from.
@@ -117,6 +130,22 @@ func Parse(b []byte) (*Config, error) {
 }
 
 func (c *Config) applyDefaults() {
+	cc := &c.Collector
+	if cc.Listen == "" {
+		cc.Listen = ":8080"
+	}
+	if cc.TopologyPath == "" {
+		cc.TopologyPath = "/data/topology.db"
+	}
+	if cc.LeaseName == "" {
+		cc.LeaseName = "sanset-collector"
+	}
+	if cc.RefillMax.Duration == 0 {
+		cc.RefillMax.Duration = 24 * time.Hour
+	}
+	if cc.Reemit.Duration == 0 {
+		cc.Reemit.Duration = 5 * time.Minute
+	}
 	for i := range c.Sources {
 		s := &c.Sources[i]
 		s.URL = strings.TrimRight(s.URL, "/")

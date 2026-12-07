@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/collector"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/probe"
 	"github.com/peleg2312/sanset/internal/sources/aria"
@@ -30,7 +31,7 @@ const usage = `sanset %s: offline SAN path and latency explorer
 Usage:
   sanset probe     -config FILE [-source NAME] [-format text|markdown|json]
   sanset topology  -kuparashit DIR [-out topology.db]
-  sanset collector -config FILE   (build step 2)
+  sanset collector -config FILE
   sanset api       -config FILE   (build step 3)
   sanset version
 `
@@ -50,7 +51,9 @@ func main() {
 		err = runProbe(ctx, os.Args[2:], os.Stdout)
 	case "topology":
 		err = runTopology(ctx, os.Args[2:], os.Stdout)
-	case "collector", "api":
+	case "collector":
+		err = runCollector(ctx, os.Args[2:])
+	case "api":
 		err = fmt.Errorf("%s mode is not built yet (see build order in CLAUDE.md)", os.Args[1])
 	case "version":
 		fmt.Println(version)
@@ -176,4 +179,25 @@ func runTopology(ctx context.Context, args []string, out io.Writer) error {
 		fmt.Fprintf(out, "  issue %s: %d\n", k, n)
 	}
 	return nil
+}
+
+func runCollector(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("collector", flag.ContinueOnError)
+	cfgPath := fs.String("config", "/etc/sanset/config.yaml", "config file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+	c, err := collector.New(cfg, nil)
+	if err != nil {
+		return err
+	}
+	err = c.Run(ctx)
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
 }
