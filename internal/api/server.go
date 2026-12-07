@@ -108,6 +108,9 @@ func (s *Server) Handler() http.Handler {
 				f.Groups = append(f.Groups, g.Array+"/"+g.Name)
 			}
 		}
+		if gs := q["group"]; len(gs) > 0 && f.Groups == nil {
+			f.Groups = gs // array/storage group
+		}
 		rows, total, err := t.ListLUNs(r.Context(), f, page(r))
 		return list(rows, total), err
 	}))

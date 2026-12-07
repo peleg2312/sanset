@@ -49,6 +49,7 @@ export function LunList() {
   const kind = sp.get("kind") ?? "";
   const array = sp.get("array") ?? "";
   const slow = sp.get("slow") === "1";
+  const group = sp.get("group") ?? "";
   const sort = sp.get("sort") ?? "";
   const [q, setQ] = useState(sp.get("q") ?? "");
   const dq = useDebounced(q, 250);
@@ -66,14 +67,14 @@ export function LunList() {
     else n.delete(k);
     setSp(n, { replace: true });
   };
-  const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ q: dq, kind, array, slow: slow ? "1" : "", sort, offset, limit })}`, [dq, kind, array, slow, sort]);
+  const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ q: dq, kind, array, group, slow: slow ? "1" : "", sort, offset, limit })}`, [dq, kind, array, group, slow, sort]);
   const s = sum.data?.Summary;
   const counts = s?.LUNsByKind ?? {};
   const slowGroups = est.data?.Groups ?? [];
   const slowDevices = slowGroups.reduce((n, g) => n + ((groups.data ?? []).find((x) => x.Array === g.Array && x.Group === g.Name)?.Devices ?? 0), 0);
   return (
     <>
-      <nav className="crumbs" aria-label="Breadcrumb"><b>LUNs and devices</b>{array && <> / <span>{arrayLabel(array)}</span></>}</nav>
+      <nav className="crumbs" aria-label="Breadcrumb"><b>LUNs and devices</b>{array && <> / <span>{arrayLabel(array)}</span></>}{group && <> / <span>Storage group {group.split("/")[1]} on {arrayLabel(group.split("/")[0])}</span> <button type="button" className="linkish" onClick={() => set("group", "")}>clear</button></>}</nav>
       <div className="pagehead"><h1>LUNs and devices{s ? ` (${num(s.LUNs)})` : ""}</h1></div>
 
       <section className="pn filters" aria-label="Filters">
@@ -114,7 +115,7 @@ export function LunList() {
         </aside>
         <section className="pn pb">
           <PagedTable<LUNRow>
-            queryKey={["luns", dq, kind, array, slow, sort]}
+            queryKey={["luns", dq, kind, array, group, slow, sort]}
             url={url}
             columns={columns}
             sort={sort || "naa"}
