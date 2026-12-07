@@ -18,10 +18,13 @@ type Snapshot struct {
 
 // Open opens a snapshot read-only and checks its schema version.
 func Open(path string) (*Snapshot, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=query_only(1)")
+	db, err := sql.Open("sqlite", "file:"+path+readDSN)
 	if err != nil {
 		return nil, err
 	}
+	// Keep the connections (and their page caches) between requests.
+	db.SetMaxOpenConns(16)
+	db.SetMaxIdleConns(16)
 	var v string
 	if err := db.QueryRow("SELECT value FROM meta WHERE key='schema_version'").Scan(&v); err != nil {
 		db.Close()
