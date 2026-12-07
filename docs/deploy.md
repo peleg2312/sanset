@@ -57,8 +57,11 @@ or, without a registry, on each of the 3 nodes `./install.sh k3s`, then the same
 ## Upgrades
 `helm upgrade` with a new bundle. The API rolls one pod at a time (no spare node, so maxSurge 0), StatefulSets roll
 one pod at a time, and PodDisruptionBudgets keep 2 API pods and one of each other component up during node drains.
-A change to `config` restarts the collector and API pods (checksum annotation); the standby collector takes the
-Lease within 15 s, and samples missed meanwhile are refilled (docs/gaps.md).
+Sources reload without a restart: both binaries re-read the mounted config every 30 s (Kubernetes updates the
+ConfigMap file within about a minute of `helm upgrade`). Only the changed, added or removed sources restart their
+jobs; the others keep their state. A config that does not parse or validate is logged and ignored. A change to the
+`collector` or `api` settings restarts those pods (checksum annotation); the standby collector takes the Lease within
+15 s, and samples missed meanwhile are refilled (docs/gaps.md).
 
 ## Grafana
 Add a Prometheus data source pointing at `http://<node>:30427` (vmauth). Pull health per source:

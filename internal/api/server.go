@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -32,6 +33,7 @@ type Server struct {
 	capCache  cache[*capacityResp]
 	heatCache cache[*heatmapResp]
 	srcCache  cache[*sourcesResp]
+	srcMu     sync.Mutex
 }
 
 // Handler builds the routes.

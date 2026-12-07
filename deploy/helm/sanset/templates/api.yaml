@@ -35,7 +35,8 @@ spec:
       labels: {{- include "sanset.labels" . | nindent 8 }}
         {{- include "sanset.selector" $sel | nindent 8 }}
       annotations:
-        checksum/config: {{ include "sanset.config" . | sha256sum }}
+        # Sources reload in place; only collector/api settings restart the pod.
+        checksum/settings: {{ omit .Values.config "sources" | toYaml | sha256sum }}
         sanset.io/scrape: "true"
         sanset.io/port: "8081"
     spec:
