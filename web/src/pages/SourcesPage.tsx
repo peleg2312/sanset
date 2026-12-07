@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, num, type Sources, type SourceStatus } from "../api";
 import { Failed, Loading } from "../components/Status";
@@ -61,21 +61,28 @@ function Row({ s }: { s: SourceStatus }) {
 export function SourcesPage() {
   const [type, setType] = useState("");
   const [status, setStatus] = useState("");
+  const [open, setOpen] = useState("");
   const q = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), refetchInterval: 60_000 });
   if (q.isPending) return <Loading what="sources" />;
   if (q.isError) return <Failed error={q.error} />;
   const all = q.data.Sources;
   const count = (st: string) => all.filter((s) => s.Status === st).length;
-  const rows = all.filter((s) => (!type || s.Type === type) && (!status || s.Status === status));
   const types = [...new Set(all.map((s) => s.Type))];
+  const byType = types.map((t) => {
+    const list = all.filter((x) => x.Type === t);
+    const versions = [...new Set(list.map((x) => x.Version).filter(Boolean))];
+    const bad = list.filter((x) => x.Status === "failing" || x.Status === "late");
+    const last = Math.max(...list.map((x) => x.LastSuccess ?? 0));
+    const objects = list.reduce((n, x) => n + (x.Objects ?? 0), 0);
+    return { t, list, versions, bad, last, objects };
+  }).filter((g) => (!type || g.t === type) && (!status || g.list.some((x) => x.Status === status)));
+  const failing = count("failing");
   return (
     <>
-      <h1>Sources and versions</h1>
-      <p className="muted" style={{ margin: "6px 0 14px" }}>
-        {num(all.length)} sources{count("failing") ? `; ${count("failing")} failing` : ""}{count("late") ? `, ${count("late")} late` : ""}. Status from each job's own pull metrics.
-      </p>
-      {q.data.Error && <div className="err" style={{ marginBottom: 10 }}>Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</div>}
-      <div className="toolbar" style={{ marginBottom: 14 }}>
+      <nav className="crumbs" aria-label="Breadcrumb"><b>Sources and versions</b></nav>
+      <div className="pagehead"><h1>{num(all.length)} sources feeding SANset{failing ? `; ${failing} ${failing === 1 ? "is" : "are"} failing` : count("late") ? `; ${count("late")} late` : "; all healthy"}</h1></div>
+      {q.data.Error && <div className="err">Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</div>}
+      <section className="pn filters" aria-label="Filters">
         <label className="fl">Source type
           <select className="sel" value={type} onChange={(e) => setType(e.target.value)}>
             <option value="">All types</option>
@@ -88,16 +95,54 @@ export function SourcesPage() {
             {["failing", "late", "healthy", "unknown"].map((s) => <option key={s} value={s}>{s} ({count(s)})</option>)}
           </select>
         </label>
-      </div>
+      </section>
       <section className="pn">
-        <div className="ph pb"><h2>Collectors</h2><span className="note">One active collector polls every source; the standby takes over within 15 s</span></div>
+        <div className="ph"><h2>Collectors by source type</h2><span className="note">One active collector polls every source; the standby takes over within 15 s</span></div>
         <div className="scroll">
           <table>
-            <thead><tr><th>Source</th><th>Found</th><th>How it is read</th><th>Every</th><th>Last success</th><th className="n">Last pull</th><th className="n">Objects</th><th className="n">Calls</th><th className="n">Failures, 1 h</th></tr></thead>
-            <tbody>{rows.map((s) => <Row key={s.Type + s.Name} s={s} />)}</tbody>
+            <thead><tr><th>Source</th><th className="n">Instances</th><th>Found</th><th>How it is read</th><th>Every</th><th>Last run</th><th className="n">Objects</th><th /></tr></thead>
+            <tbody>
+              {byType.map((g) => (
+                <Fragment key={g.t}>
+                  <tr className={g.bad.length ? "hot" : undefined}>
+                    <td><b>{typeName[g.t] ?? g.t}</b></td>
+                    <td className="n">{num(g.list.length)}</td>
+                    <td>{g.versions.join(", ") || <span className="muted">not reported</span>}</td>
+                    <td className="note" style={{ maxWidth: 340 }}>{how[g.t] ?? ""}</td>
+                    <td>{[...new Set(g.list.map((x) => x.Interval))].join(", ")}</td>
+                    <td>{g.bad.length ? <b className="crit">{g.bad.map((x) => `${x.Name} ${x.Status}${x.Why ? `: ${x.Why}` : ""}`).join("; ")}</b> : <b>{ago(g.last || null)}</b>}</td>
+                    <td className="n">{num(Math.round(g.objects))}</td>
+                    <td><button type="button" className="linkish" onClick={() => setOpen(open === g.t ? "" : g.t)}>{open === g.t ? "Hide" : g.list.length > 1 ? `All ${g.list.length}` : "Details"}</button></td>
+                  </tr>
+                  {open === g.t && (
+                    <tr><td colSpan={8} style={{ background: "var(--sand)", padding: 0 }}>
+                      <table>
+                        <thead><tr><th>Source</th><th>Found</th><th>How it is read</th><th>Every</th><th>Last success</th><th className="n">Last pull</th><th className="n">Objects</th><th className="n">Calls</th><th className="n">Failures, 1 h</th></tr></thead>
+                        <tbody>{g.list.filter((x) => !status || x.Status === status).map((x) => <Row key={x.Name} s={x} />)}</tbody>
+                      </table>
+                    </td></tr>
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
           </table>
         </div>
-        {rows.length === 0 && <div className="empty">No sources match.</div>}
+        {byType.length === 0 && <div className="empty">No sources match.</div>}
+      </section>
+      <section className="pn" aria-labelledby="h-fresh">
+        <div className="ph"><h2 id="h-fresh">Data freshness, all {num(all.length)} sources</h2><span className="note">Age of last successful poll</span></div>
+        <div className="pb">
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {all.map((x) => (
+              <span key={x.Type + x.Name} title={`${x.Name}: ${x.Status}, ${ago(x.LastSuccess)}`} className={`pc ${x.Status === "failing" ? "errors" : x.Status === "late" ? "drain" : x.Status === "healthy" ? "" : "unused"}`} style={{ width: 34, height: 34, borderRadius: 4 }} />
+            ))}
+          </div>
+          <div className="pmlegend">
+            <span><span className="pc" />On time: {count("healthy")}</span>
+            <span><span className="pc drain" />Late: {count("late")}</span>
+            <span><span className="pc errors" />Failing: {all.filter((x) => x.Status === "failing").map((x) => x.Name).join(", ") || 0}</span>
+          </div>
+        </div>
       </section>
       <section className="pn" style={{ marginTop: 16 }}>
         <div className="ph pb"><h2>What each system needs</h2><span className="note">Check against each vendor's current compatibility matrix</span></div>
