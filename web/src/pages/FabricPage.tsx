@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, enc, num, qs, type FabricOverview, type Issue, type SwitchDetail, type SwitchPort } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
+import { PathChanges } from "../components/ChangeList";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -404,6 +405,7 @@ export function SwitchPage() {
         </div>
         <PortTable sw={d.Name} ports={shown} health={health} />
       </section>
+      <PathChanges related={`switch:${d.Name}`} what="this switch" />
     </div>
   );
 }

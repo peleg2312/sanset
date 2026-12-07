@@ -39,6 +39,33 @@ export type Summary = {
   Snapshot: { SHA256: string; Loaded: string };
 };
 export type Page<T> = { Rows: T[]; Total: number };
+/** One recorded change: it happened between Since and At (two topology builds). */
+export type Change = { ID: number; At: string; Since: string; Kind: string; Action: string; Object: string; Detail: string; Refs: string[] | null };
+export type ChangePage = { Rows: Change[] | null; Total: number; Kinds: Record<string, number>; From: string };
+export const changeKinds: [string, string][] = [
+  ["login", "Logins"], ["port", "Ports"], ["zone", "Zoning"], ["masking", "Masking"], ["sg", "Storage groups"], ["device", "Devices"],
+  ["rdm", "RDMs"], ["datastore", "Datastores"], ["vm", "VMs"], ["host", "Hosts"], ["powerflex", "PowerFlex"], ["openshift", "OpenShift"],
+  ["ucs", "UCS"], ["problem", "Problems"], ["source", "Sources"],
+];
+/** Where a change ref ("vm:vc/name", "lun:naa", "switch:x", ...) opens in the app, or "". */
+export function changeRefLink(ref: string): string {
+  const i = ref.indexOf(":");
+  const kind = ref.slice(0, i);
+  const key = ref.slice(i + 1);
+  switch (kind) {
+    case "vm":
+    case "host":
+    case "lun":
+      return refLink(kind, key);
+    case "switch":
+      return `/fabric/${enc(key)}`;
+    case "port":
+      return `/fabric/${enc(key.split("/")[0])}`;
+    case "ocp":
+      return `/ocp?cluster=${enc(key)}`;
+  }
+  return "";
+}
 export type Series = { Labels: Record<string, string>; Points: [number, number][] };
 export type Latency = { Range: string; Step: string; Series: Record<string, Series[]> };
 

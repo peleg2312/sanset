@@ -7,6 +7,7 @@ import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type Pa
 import { LatencyChart } from "../components/LatencyChart";
 import { Diagnosis, causeLabel, useDiagnosis } from "../components/Diagnosis";
 import "./vm.css";
+import { PathChanges, usePathChanges } from "../components/ChangeList";
 
 const ranges = ["1h", "6h", "24h", "168h"];
 const rangeLabel: Record<string, string> = { "1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
@@ -20,6 +21,7 @@ export function VmPage() {
   const q = useQuery({ queryKey: ["vm", vc, name], queryFn: ({ signal }) => api<VMDetail>(`/api/vms/${enc(vc)}/${enc(name)}`, signal) });
   const hq = useQuery({ queryKey: ["hops", vc, name], queryFn: ({ signal }) => api<HopHealth>(`/api/vms/${enc(vc)}/${enc(name)}/hops`, signal), retry: false, refetchInterval: 60_000 });
   const dg = useDiagnosis(vc, name);
+  const chg = usePathChanges(`vm:${vc}/${name}`);
   const paths = useMemo(() => q.data?.Paths ?? [], [q.data]);
   const disks = useMemo(() => disksOf(paths), [paths]);
   const swap = useSmoothSwap(`${sp.get("disk") ?? ""}|${sp.get("paths") ?? ""}`);
@@ -147,8 +149,10 @@ export function VmPage() {
             {ranges.map((r) => <button key={r} type="button" aria-pressed={range === r} onClick={() => set("range", r === "6h" ? "" : r)}>{rangeLabel[r]}</button>)}
           </div>
         </div>
-        <div className="pb"><LatencyChart vc={vc} name={name} range={range} /></div>
+        <div className="pb"><LatencyChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} /></div>
       </section>
+
+      <PathChanges related={`vm:${vc}/${name}`} what="this VM's storage path" />
 
       <More d={d} disks={disks} />
     </>

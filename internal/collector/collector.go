@@ -408,7 +408,7 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		c.mu.Lock()
 		c.topoSum = st.SHA256
 		c.mu.Unlock()
-		slog.Info("topology rebuilt", "vcenters", st.VCenters, "vms", st.VMs, "luns", st.LUNs, "switches", st.Switches, "logins", st.Logins, "zones", st.Zones, "powerflex_volumes", st.PFVolumes, "powerflex_matched", st.PFMatched, "ocp_pvs", st.PVs, "ocp_pvs_matched", st.PVsMatched, "ucs_vhbas", st.VHBAs, "issues", st.Issues, "took", st.Duration)
+		slog.Info("topology rebuilt", "vcenters", st.VCenters, "vms", st.VMs, "luns", st.LUNs, "switches", st.Switches, "logins", st.Logins, "zones", st.Zones, "powerflex_volumes", st.PFVolumes, "powerflex_matched", st.PFMatched, "ocp_pvs", st.PVs, "ocp_pvs_matched", st.PVsMatched, "ucs_vhbas", st.VHBAs, "issues", st.Issues, "changes", st.Changes, "changes_took", st.ChangesTook, "took", st.Duration)
 		state := []metrics.Sample{}
 		for name, v := range map[string]int{"vcenters": st.VCenters, "hosts": st.Hosts, "vms": st.VMs, "datastores": st.Datastores, "luns": st.LUNs, "issues": st.Issues, "switches": st.Switches, "fabric_logins": st.Logins, "zones": st.Zones, "powerflex_volumes": st.PFVolumes, "ocp_pvs": st.PVs} {
 			state = append(state, metrics.NewSample("sanset_topology_objects", float64(v), now, metrics.L("kind", name)))

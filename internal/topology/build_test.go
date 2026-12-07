@@ -46,7 +46,7 @@ func TestBuildCounts(t *testing.T) {
 	_, st := buildFixture(t)
 	want := Stats{VCenters: 2, Hosts: 3, HBAs: 4, VMs: 5, Datastores: 3, LUNs: 5, HostLUNs: 7}
 	got := st
-	got.Duration, got.SHA256, got.Paths, got.Issues = 0, "", 0, 0
+	got.Duration, got.SHA256, got.Paths, got.Issues, got.ChangesTook = 0, "", 0, 0, 0
 	if got != want {
 		t.Errorf("stats %+v\nwant  %+v", got, want)
 	}

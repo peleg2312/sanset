@@ -502,3 +502,15 @@ tr.plan-stop { background: #fdf5f2; }
 .plan-luns td { font-size: 12.5px; padding: 3px 6px; }
 .pv-in_use, .pv-do_not_delete { color: var(--critical, #cf3f1c); font-weight: 600; }
 .pv-safe_to_unmask { color: #1d7a46; }
+
+/* What changed (HistoryPage, ChangeList) */
+.chg-tools { gap: 10px; flex-wrap: wrap; }
+.chg-kinds { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 12px; }
+.chg-tbl td { vertical-align: top; }
+.chg-tbl .chg-det { white-space: normal; line-height: 1.45; overflow-wrap: anywhere; }
+.chg-tbl .chg-day td { background: #faf6f0; font: 600 12.5px Inter, sans-serif; color: var(--ink-2); padding-top: 6px; padding-bottom: 6px; }
+.chg-foot { padding: 6px 16px 10px; border-top: 1px solid var(--line-2); }
+.chg-marks { margin: 8px 0 0; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.chg-dash { display: inline-block; width: 18px; border-top: 2px dashed #8a5a00; transform: translateY(-3px); }
+.chg-tbl .chg-det a { color: inherit; text-decoration: none; }
+.chg-tbl .chg-det a:hover { text-decoration: underline; }

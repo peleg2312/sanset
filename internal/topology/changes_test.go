@@ -1,0 +1,235 @@
+package topology
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/sources/mds"
+)
+
+type estate struct {
+	ex []*kuparashit.Export
+	in Inputs
+}
+
+func smallEstate() estate {
+	ex := synthEstate(2, 64, 400, 128)
+	return estate{ex, Inputs{Fabric: synthFabric(ex), PowerMax: synthPowerMax(ex)}}
+}
+
+func TestChangeHistory(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "topology.db")
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	// First build: history starts, nothing to compare.
+	e := smallEstate()
+	e.in.At = t0
+	st, err := Build(ctx, path, e.ex, e.in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Changes != 0 {
+		t.Fatalf("first build recorded %d changes", st.Changes)
+	}
+
+	// Same input again: no changes.
+	e = smallEstate()
+	e.in.At = t0.Add(time.Hour)
+	if st, err = Build(ctx, path, e.ex, e.in); err != nil || st.Changes != 0 {
+		t.Fatalf("unchanged rebuild: %d changes, %v", st.Changes, err)
+	}
+
+	// Third build with changes.
+	e = smallEstate()
+	e.in.At = t0.Add(2 * time.Hour)
+	vc := e.ex[0]
+	// A VM moves host; a datastore grows; a host stops seeing a device.
+	vm := vc.VMs["vm-00-00001"]
+	oldHost := vm.Hostname
+	vm.Hostname = "esx-00-000-05"
+	vc.VMs["vm-00-00001"] = vm
+	ds := vc.DS["ds-00-000-000"]
+	ds.Size *= 2
+	vc.DS["ds-00-000-000"] = ds
+	h := vc.ESX["esx-00-001-03"]
+	dropped := h.LUNs[0]
+	h.LUNs = append([]string(nil), h.LUNs[1:]...)
+	vc.ESX["esx-00-001-03"] = h
+	// An HBA logs out; a port goes down; a zone loses a member.
+	var sw *mds.Inventory
+	for _, f := range e.in.Fabric {
+		if f.Switch == "mds-a1" {
+			sw = f
+		}
+	}
+	lost := sw.Logins[len(sw.Logins)-1]
+	sw.Logins = sw.Logins[:len(sw.Logins)-1]
+	sw.Ports[0].State = "down"
+	sw.Zones[0].Members = sw.Zones[0].Members[:2]
+	// A device joins a storage group.
+	arr := &e.in.PowerMax[0].Arrays[0]
+	arr.Volumes[0].SGs = append(arr.Volumes[0].SGs, "SG_NEW")
+	// A whole switch is missing this time: no removals from it.
+	var fab []*mds.Inventory
+	for _, f := range e.in.Fabric {
+		if f.Switch != "mds-b6" {
+			fab = append(fab, f)
+		}
+	}
+	e.in.Fabric = fab
+
+	if st, err = Build(ctx, path, e.ex, e.in); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	page, err := s.Changes(ctx, ChangeQuery{}, Page{Limit: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.From != t0.Format(time.RFC3339) {
+		t.Errorf("history from %q", page.From)
+	}
+	got := map[string]string{}
+	for _, c := range page.Rows {
+		got[c.Kind+"/"+c.Action] = c.Detail
+		if c.Since != t0.Add(time.Hour).Format(time.RFC3339) || c.At != t0.Add(2*time.Hour).Format(time.RFC3339) {
+			t.Errorf("change window %s..%s", c.Since, c.At)
+		}
+	}
+	for _, want := range []string{"vm/moved", "datastore/grown", "masking/unpresented", "login/logged out", "port/down",
+		"zone/members removed", "sg/devices added", "source/removed"} {
+		if _, ok := got[want]; !ok {
+			t.Errorf("missing change %s; got %v", want, keys(got))
+		}
+	}
+	if d := got["vm/moved"]; !strings.Contains(d, oldHost) || !strings.Contains(d, "esx-00-000-05") {
+		t.Errorf("vm moved detail %q", d)
+	}
+	if page.Kinds[ChangeLogin] != 1 {
+		t.Errorf("logins %d, want 1 (the missing switch must not count as logouts)", page.Kinds[ChangeLogin])
+	}
+	if st.Changes != len(page.Rows) {
+		t.Errorf("stats %d, rows %d", st.Changes, len(page.Rows))
+	}
+
+	// The VM's page finds its move; the host that lost the device finds that.
+	refs, err := s.RelatedRefs(ctx, "vm", "vc-00/vm-00-00001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vmPage, err := s.Changes(ctx, ChangeQuery{Refs: refs}, Page{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vmPage.Kinds[ChangeVM] != 1 {
+		t.Errorf("VM page changes %v", vmPage.Kinds)
+	}
+	hostRefs, _ := s.RelatedRefs(ctx, "host", "vc-00/esx-00-001-03")
+	hp, _ := s.Changes(ctx, ChangeQuery{Refs: hostRefs}, Page{})
+	if hp.Kinds[ChangeMasking] != 1 {
+		t.Errorf("host page changes %v", hp.Kinds)
+	}
+	lp, _ := s.Changes(ctx, ChangeQuery{Refs: []string{"lun:" + dropped}}, Page{})
+	if lp.Total == 0 {
+		t.Error("device page has no change")
+	}
+	// Filters.
+	f, _ := s.Changes(ctx, ChangeQuery{Kinds: []string{ChangeLogin}, Q: lost.WWPN}, Page{})
+	if f.Total != 1 || f.Kinds[ChangeLogin] != 1 {
+		t.Errorf("kind+text filter: total %d kinds %v", f.Total, f.Kinds)
+	}
+
+	// History is carried forward into the next build.
+	e = smallEstate()
+	e.in.At = t0.Add(3 * time.Hour)
+	if _, err = Build(ctx, path, e.ex, e.in); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	p2, _ := s2.Changes(ctx, ChangeQuery{To: t0.Add(2 * time.Hour).Format(time.RFC3339)}, Page{Limit: 1000})
+	if p2.Total != page.Total {
+		t.Errorf("carried %d of %d old changes", p2.Total, page.Total)
+	}
+	back, _ := s2.Changes(ctx, ChangeQuery{From: t0.Add(3 * time.Hour).Format(time.RFC3339)}, Page{Limit: 1000})
+	if back.Kinds[ChangeLogin] != 1 || back.Kinds[ChangeSource] != 1 {
+		t.Errorf("revert build: %v", back.Kinds)
+	}
+}
+
+func keys(m map[string]string) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+// A rebuild at site scale with a handful of changes must stay cheap, and the
+// VM page's change query fast.
+func TestChangesAtScale(t *testing.T) {
+	if testing.Short() {
+		t.Skip("scale test")
+	}
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "topology.db")
+	ex := synthEstate(14, 2540, 36180, 83330)
+	if _, err := Build(ctx, path, ex, Inputs{Fabric: synthFabric(ex), PowerMax: synthPowerMax(ex)}); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now()
+	same, err := Build(ctx, path, ex, Inputs{Fabric: synthFabric(ex), PowerMax: synthPowerMax(ex)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := time.Since(t0)
+	ex = synthEstate(14, 2540, 36180, 83330)
+	fab := synthFabric(ex)
+	fab[0].Logins = fab[0].Logins[:len(fab[0].Logins)-50]
+	h := ex[3].ESX["esx-03-002-04"]
+	h.LUNs = h.LUNs[5:]
+	ex[3].ESX["esx-03-002-04"] = h
+	t0 = time.Now()
+	st, err := Build(ctx, path, ex, Inputs{Fabric: fab, PowerMax: synthPowerMax(ex)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("rebuild %v (no changes: %v, diff %v), with changes %v, diff %v, %d changes", plain, same.Duration, same.ChangesTook, time.Since(t0), st.ChangesTook, st.Changes)
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	all, err := s.Changes(ctx, ChangeQuery{}, Page{Limit: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all.Kinds[ChangeLogin] != 50 || all.Kinds[ChangeMasking] != 5 || st.Changes != all.Total {
+		t.Errorf("changes %v (stats %d), want 50 logouts and 5 devices", all.Kinds, st.Changes)
+	}
+	t0 = time.Now()
+	refs, err := s.RelatedRefs(ctx, "vm", "vc-03/vm-03-00100")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Changes(ctx, ChangeQuery{Refs: refs}, Page{Limit: 50}); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(t0); d > 300*time.Millisecond {
+		t.Errorf("VM change query %v (%d refs), budget 300 ms", d, len(refs))
+	} else {
+		t.Logf("VM change query %v, %d refs", d, len(refs))
+	}
+}

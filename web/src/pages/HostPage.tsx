@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, enc, issueText, num, type HBAHop, type HostDetail } from "../api";
 import { Failed, Loading } from "../components/Status";
 import "./vm.css";
+import { PathChanges } from "../components/ChangeList";
 
 type HBAState = { hop: HBAHop; ok: boolean; why: string };
 
@@ -124,6 +125,8 @@ export function HostPage() {
           {byDs.size > 8 && <div className="pb" style={{ paddingTop: 0 }}><button type="button" className="linkish" onClick={() => setAllVMs(!allVMs)}>{allVMs ? "Show fewer" : `Show all ${byDs.size} datastores`}</button></div>}
         </section>
       </div>
+
+      <PathChanges related={`host:${d.VC}/${d.Name}`} what="this host's storage paths" />
 
       <section className="pn" aria-labelledby="h-before">
         <div className="ph"><h2 id="h-before">Before maintenance</h2></div>
