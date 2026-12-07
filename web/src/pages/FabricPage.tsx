@@ -1,9 +1,10 @@
+import { fabricQ } from "../queries";
 import { useMemo, useRef, useState } from "react";
 import "./fabric.css";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, enc, num, qs, type FabricOverview, type Issue, type SwitchDetail, type SwitchPort } from "../api";
+import { api, enc, num, qs, type Issue, type SwitchDetail, type SwitchPort } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { PathChanges } from "../components/ChangeList";
@@ -72,7 +73,7 @@ function MapLegend({ cells }: { cells: PortCell[] }) {
 
 // FabricList is the fabric page: both fabrics side by side, port maps, problem ports and zoning hygiene.
 export function FabricList() {
-  const q = useQuery({ queryKey: ["fabric"], queryFn: ({ signal }) => api<FabricOverview>("/api/fabric", signal) });
+  const q = useQuery(fabricQ());
   const hq = useQuery({ queryKey: ["fabrichealth"], queryFn: ({ signal }) => api<FabricHealth>("/api/fabric/health", signal), refetchInterval: 60_000 });
   const [{ fabric, kind, pair, page }, set] = useUrlState({ fabric: "", kind: "", pair: 0, page: 0 });
   const [open, setOpen] = useState("");

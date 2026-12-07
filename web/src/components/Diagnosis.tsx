@@ -1,7 +1,8 @@
+import { diagnosisQ } from "../queries";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, enc, type DiagCheck, type DiagHop, type Diagnosis as Diag } from "../api";
+import { type DiagCheck, type DiagHop } from "../api";
 
 // One word per step, and the mark in front of it.
 const stepTag: Record<DiagHop["Status"], { cls: string; text: string; mark: string }> = {
@@ -33,11 +34,7 @@ function limit(c: DiagCheck): string {
 }
 
 export function useDiagnosis(vc: string, name: string) {
-  return useQuery({
-    queryKey: ["diagnosis", vc, name],
-    queryFn: ({ signal }) => api<Diag>(`/api/vms/${enc(vc)}/${enc(name)}/diagnosis`, signal),
-    retry: false, refetchInterval: 60_000,
-  });
+  return useQuery({ ...diagnosisQ(vc, name), refetchInterval: 60_000 });
 }
 
 /** Short name of where the cause is, for the page's status pill. */

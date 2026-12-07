@@ -5,7 +5,7 @@ import "@fontsource/inter/700.css";
 import "@fontsource/sora/600.css";
 import "@fontsource/sora/700.css";
 import "./styles.css";
-import { StrictMode, lazy, type ComponentType } from "react";
+import { StrictMode, lazy, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
@@ -13,29 +13,37 @@ import { Layout } from "./components/Layout";
 import { AuthGate } from "./components/Auth";
 import { Home } from "./pages/Home";
 import { NotFound } from "./pages/NotFound";
+import { installPrefetch, loaded, pages } from "./prefetch";
 
 // Every page but Home loads on first visit, so the first load is the shell and Home only.
-const page = <K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) =>
-  lazy(() => load().then((m) => ({ default: m[name] })));
-const FabricList = page(() => import("./pages/FabricPage"), "FabricList");
-const SwitchPage = page(() => import("./pages/FabricPage"), "SwitchPage");
-const FlowsPage = page(() => import("./pages/FlowsPage"), "FlowsPage");
-const ImpactPage = page(() => import("./pages/ImpactPage"), "ImpactPage");
-const CapacityPage = page(() => import("./pages/CapacityPage"), "CapacityPage");
-const ReclaimPage = page(() => import("./pages/ReclaimPage"), "ReclaimPage");
-const HeatmapPage = page(() => import("./pages/HeatmapPage"), "HeatmapPage");
-const SourcesPage = page(() => import("./pages/SourcesPage"), "SourcesPage");
-const VmList = page(() => import("./pages/VmList"), "VmList");
-const VmPage = page(() => import("./pages/VmPage"), "VmPage");
-const HostPage = page(() => import("./pages/HostPage"), "HostPage");
-const LunList = page(() => import("./pages/LunList"), "LunList");
-const LunPage = page(() => import("./pages/LunPage"), "LunPage");
-const OcpPage = page(() => import("./pages/OcpPage"), "OcpPage");
-const AskPage = page(() => import("./pages/AskPage"), "AskPage");
-const SettingsPage = page(() => import("./pages/SettingsPage"), "SettingsPage");
-const ChangePage = page(() => import("./pages/ChangePage"), "ChangePage");
-const ChecksPage = page(() => import("./pages/ChecksPage"), "ChecksPage");
-const HistoryPage = page(() => import("./pages/HistoryPage"), "HistoryPage");
+// A page whose chunk is already loaded (prefetched on hover or when idle) renders at once: React's
+// lazy() suspends on its first render even then, and a shown fallback holds the page back ~300 ms.
+const page = <K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) => {
+  const Lazy = lazy(() => load().then((m) => ({ default: m[name] })));
+  return function Page() {
+    const [{ C }] = useState(() => ({ C: (loaded(load)?.[name] ?? Lazy) as ComponentType }));
+    return <C />;
+  };
+};
+const FabricList = page(pages.FabricPage, "FabricList");
+const SwitchPage = page(pages.FabricPage, "SwitchPage");
+const FlowsPage = page(pages.FlowsPage, "FlowsPage");
+const ImpactPage = page(pages.ImpactPage, "ImpactPage");
+const CapacityPage = page(pages.CapacityPage, "CapacityPage");
+const ReclaimPage = page(pages.ReclaimPage, "ReclaimPage");
+const HeatmapPage = page(pages.HeatmapPage, "HeatmapPage");
+const SourcesPage = page(pages.SourcesPage, "SourcesPage");
+const VmList = page(pages.VmList, "VmList");
+const VmPage = page(pages.VmPage, "VmPage");
+const HostPage = page(pages.HostPage, "HostPage");
+const LunList = page(pages.LunList, "LunList");
+const LunPage = page(pages.LunPage, "LunPage");
+const OcpPage = page(pages.OcpPage, "OcpPage");
+const AskPage = page(pages.AskPage, "AskPage");
+const SettingsPage = page(pages.SettingsPage, "SettingsPage");
+const ChangePage = page(pages.ChangePage, "ChangePage");
+const HistoryPage = page(pages.HistoryPage, "HistoryPage");
+const ChecksPage = page(pages.ChecksPage, "ChecksPage");
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -47,6 +55,8 @@ const qc = new QueryClient({
 // its in-browser API first; the shipped UI skips all of it.
 const demo = import.meta.env.VITE_DEMO === "1";
 const basename = demo ? location.pathname.replace(/\/(index\.html)?$/, "") || "/" : "/";
+
+installPrefetch(qc, basename);
 
 const render = () => createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -1,0 +1,111 @@
+import type { QueryClient } from "@tanstack/react-query";
+import { diagnosisQ, fabricQ, hopsQ, hostQ, latencyQ, lunHealthQ, lunQ, vmQ } from "./queries";
+
+// Page chunks, one loader each; main.tsx makes its lazy routes from these, and the
+// prefetcher below calls the same loaders, so a prefetched chunk is the one the route uses.
+// A loader runs its import once and keeps the module, so a page whose chunk is already here can
+// render straight away instead of suspending (see page() in main.tsx).
+const done = new Map<() => Promise<unknown>, unknown>();
+export const loaded = <T>(load: () => Promise<T>): T | undefined => done.get(load) as T | undefined;
+function once<T>(imp: () => Promise<T>): () => Promise<T> {
+  let p: Promise<T> | undefined;
+  const load = (): Promise<T> => (p ??= imp().then((m) => { done.set(load, m); return m; }, (e) => { p = undefined; throw e; }));
+  return load;
+}
+
+export const pages = {
+  FabricPage: once(() => import("./pages/FabricPage")),
+  FlowsPage: once(() => import("./pages/FlowsPage")),
+  ImpactPage: once(() => import("./pages/ImpactPage")),
+  CapacityPage: once(() => import("./pages/CapacityPage")),
+  ReclaimPage: once(() => import("./pages/ReclaimPage")),
+  HeatmapPage: once(() => import("./pages/HeatmapPage")),
+  SourcesPage: once(() => import("./pages/SourcesPage")),
+  VmList: once(() => import("./pages/VmList")),
+  VmPage: once(() => import("./pages/VmPage")),
+  HostPage: once(() => import("./pages/HostPage")),
+  LunList: once(() => import("./pages/LunList")),
+  LunPage: once(() => import("./pages/LunPage")),
+  OcpPage: once(() => import("./pages/OcpPage")),
+  AskPage: once(() => import("./pages/AskPage")),
+  SettingsPage: once(() => import("./pages/SettingsPage")),
+  ChangePage: once(() => import("./pages/ChangePage")),
+  HistoryPage: once(() => import("./pages/HistoryPage")),
+  ChecksPage: once(() => import("./pages/ChecksPage")),
+};
+
+const dec = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
+// What a path needs: its page chunk and, for the detail pages, the data it reads first.
+function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => unknown)[] {
+  const seg = path.split("/").filter(Boolean).map(dec);
+  const [a, b, c] = seg;
+  const fetch = (o: { queryKey: readonly unknown[]; queryFn?: unknown }) => () => qc.prefetchQuery(o as Parameters<QueryClient["prefetchQuery"]>[0]);
+  switch (a) {
+    case undefined: return [];
+    case "vms":
+      if (seg.length === 3) return [pages.VmPage, fetch(vmQ(b, c)), fetch(hopsQ(b, c)), fetch(diagnosisQ(b, c)), fetch(latencyQ(b, c, search.get("range") ?? "6h"))];
+      return [pages.VmList];
+    case "hosts": return seg.length === 3 ? [pages.HostPage, fetch(hostQ(b, c))] : [];
+    case "luns":
+      if (seg.length === 2) return [pages.LunPage, fetch(lunQ(b)), fetch(lunHealthQ(b))];
+      return [pages.LunList];
+    case "fabric": return seg.length === 1 ? [pages.FabricPage, fetch(fabricQ())] : [pages.FabricPage];
+    case "flows": return [pages.FlowsPage];
+    case "impact": return [pages.ImpactPage];
+    case "change": return [pages.ChangePage];
+    case "history": return [pages.HistoryPage];
+    case "checks": return [pages.ChecksPage];
+    case "capacity": return [pages.CapacityPage];
+    case "reclaim": return [pages.ReclaimPage];
+    case "heatmap": return [pages.HeatmapPage];
+    case "sources": return [pages.SourcesPage];
+    case "ocp": return [pages.OcpPage];
+    case "ask": return [pages.AskPage];
+    case "settings": return [pages.SettingsPage];
+  }
+  return [];
+}
+
+/**
+ * Prefetch on intent: when the pointer rests on an in-app link (80 ms), or a link gets keyboard
+ * focus or is pressed, load its page chunk and the data the page reads first, so the click shows
+ * a finished page. Data goes through the query cache (30 s fresh), so a link prefetched twice
+ * asks once, and the 80 ms rest keeps a pointer sweeping across a table from asking for every row.
+ * Once the first page is idle, every page chunk is fetched too (about 150 KB gzip in all).
+ */
+export function installPrefetch(qc: QueryClient, basename: string) {
+  const base = basename === "/" ? "" : basename;
+  const run = (el: Element | null) => {
+    const a = el?.closest?.("a[href]") as HTMLAnchorElement | null;
+    if (!a || a.target || a.origin !== location.origin || a.hasAttribute("download")) return;
+    if (base && !a.pathname.startsWith(base)) return;
+    for (const f of plan(a.pathname.slice(base.length), new URLSearchParams(a.search), qc)) Promise.resolve(f()).catch(() => {});
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let over: Element | null = null;
+  document.addEventListener("pointerover", (e) => {
+    if (e.pointerType !== "mouse") return;
+    const a = (e.target as Element).closest?.("a[href]");
+    if (a === over) return;
+    over = a;
+    clearTimeout(timer);
+    if (a) timer = setTimeout(() => run(a), 80);
+  }, { passive: true });
+  document.addEventListener("pointerdown", (e) => run(e.target as Element), { passive: true, capture: true });
+  document.addEventListener("focusin", (e) => run(e.target as Element));
+
+  const idle = (f: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(f, { timeout: 4000 }) : setTimeout(f, 1500));
+  const warm = () => setTimeout(() => idle(() => {
+    // One at a time, so a page the person opens meanwhile is not queued behind all of them.
+    Object.values(pages).reduce<Promise<unknown>>((p, load) => p.then(() => new Promise((r) => idle(() => load().then(r, r)))), Promise.resolve());
+  }), 1500);
+  if (document.readyState === "complete") warm();
+  else addEventListener("load", warm, { once: true });
+}

@@ -1,11 +1,12 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, bytes, enc, issueText, latState, ms, platformName, refLink, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
+import { arrayLabel, bytes, enc, issueText, latState, ms, platformName, refLink, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { LatencyChart } from "../components/LatencyChart";
 import { Diagnosis, causeLabel, useDiagnosis } from "../components/Diagnosis";
+import { hopsQ, vmQ } from "../queries";
 import "./vm.css";
 import { PathChanges, usePathChanges } from "../components/ChangeList";
 
@@ -18,8 +19,8 @@ const rangeLabel: Record<string, string> = { "1h": "1 hour", "6h": "6 hours", "2
 export function VmPage() {
   const { vc = "", name = "" } = useParams();
   const [sp, setSp] = useSearchParams();
-  const q = useQuery({ queryKey: ["vm", vc, name], queryFn: ({ signal }) => api<VMDetail>(`/api/vms/${enc(vc)}/${enc(name)}`, signal) });
-  const hq = useQuery({ queryKey: ["hops", vc, name], queryFn: ({ signal }) => api<HopHealth>(`/api/vms/${enc(vc)}/${enc(name)}/hops`, signal), retry: false, refetchInterval: 60_000 });
+  const q = useQuery(vmQ(vc, name));
+  const hq = useQuery({ ...hopsQ(vc, name), refetchInterval: 60_000 });
   const dg = useDiagnosis(vc, name);
   const chg = usePathChanges(`vm:${vc}/${name}`);
   const paths = useMemo(() => q.data?.Paths ?? [], [q.data]);
