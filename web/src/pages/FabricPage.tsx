@@ -7,7 +7,9 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, enc, num, qs, type Issue, type SwitchDetail, type SwitchPort } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
+import { HealthBadge } from "../components/HealthBadge";
 import { PathChanges } from "../components/ChangeList";
+import { StaleNote } from "../components/Stale";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -116,6 +118,7 @@ export function FabricList() {
   return (
     <div className="fz">
       <div className="fz-head"><h1>Fabrics {sides.map((x) => x.Fabric).join(" and ")}</h1></div>
+      <StaleNote types={["mds"]} />
       <div className="fz-sub">{parts.length ? `Ports: ${parts.join(", ")}.` : "Every port normal."} Last hour.</div>
       {!h.Metrics && <div className="note">No metrics store: port load and errors are unknown. Logins and zones still show.</div>}
 
@@ -368,12 +371,13 @@ export function SwitchPage() {
     <div className="fz">
       <Link className="fz-back" to="/fabric">‹ Fabrics</Link>
       <div className="fz-head">
-        <h1>{d.Name}</h1><FabricTag f={d.Fabric} />
+        <h1>{d.Name}</h1><FabricTag f={d.Fabric} /><HealthBadge kind="switch" name={d.Name} />
         <div className="fz-acts">
           {fsw?.Available && <Link className="btn sm" to={`/flows?switch=${enc(name)}`}>Flows</Link>}
           <Link className="btn sm" to={`/impact?kind=switch&value=${enc(d.Name)}`}>Impact if down</Link>
         </div>
       </div>
+      <StaleNote types={["mds"]} switches={[d.Name]} />
       <div className="fz-kpis">
         <div className="fz-k"><b>{num(d.PortsUp)} / {num(d.Ports)}</b><span>ports up</span></div>
         <div className="fz-k"><b>{num(d.Logins)}</b><span>logins</span></div>

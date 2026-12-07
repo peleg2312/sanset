@@ -9,6 +9,7 @@ how it judges what it reads.
 | Sources | Pause or resume a source, add, edit or remove one (URL, user, password file, interval, budget, MDS fabric and zones, Unisphere arrays, UCS mode) | Collector and api within about a minute, no restart |
 | Thresholds | What is slow (ms and times normal) and the switch port and PowerMax front-end limits used by "Why is it slow" | Within a minute (cached answers age out) |
 | Capacity owners | The owner rules of the Capacity page, with a box to try a name | Within a minute |
+| Apps | App rules and CSV tags (docs/apps.md), with a box to try a name | Within a minute |
 | AI gateway | Gateway URL, model, key header (the key file stays in config.yaml) | After the api pods restart |
 | System | Read only: sign-in, metrics URLs, topology source, MCP, where settings are saved | Change in Helm values |
 | History | The last 30 changes, who and what | |
@@ -30,7 +31,7 @@ changes stay in the tab.
 ## Where changes go
 
 Changes are an overlay on top of config.yaml: a section saved on the screen
-(sources, owners, thresholds, ai) replaces the same section of config.yaml;
+(sources, owners, apps, thresholds, ai) replaces the same section of config.yaml;
 "Back to config.yaml" drops it again. In Kubernetes the overlay is the
 ConfigMap `<release>-settings` (key `settings.yaml`):
 

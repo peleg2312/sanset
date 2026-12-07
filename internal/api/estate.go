@@ -412,6 +412,7 @@ type SlowVM struct {
 	Fabrics                            int
 	Measure
 	Cause string // key into Causes
+	App   string `json:",omitempty"` // its app (Settings, Apps)
 }
 
 // Cause groups slow VMs by the hop that is off normal.
@@ -453,6 +454,9 @@ type Estate struct {
 	// Host-side causes (no slow storage group on the path) over all causes:
 	// how many hosts and how many slow VMs on them.
 	HostSideHosts, HostSideVMs int
+
+	slowKeys   []string // vc/name of every slow VM (Slow keeps the first 200), for the Apps page
+	slowCapped bool     // more VMs were over the latency floor than were checked against normal
 }
 
 // What /api/estate sends at most (every page polls it each minute). The
@@ -598,6 +602,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		vNorm = map[string]float64{}
 		if len(cand) > 500 {
 			cand = cand[:500]
+			e.slowCapped = true
 		}
 	} else {
 		cand = slices.DeleteFunc(cand, func(vm string) bool { // a VM without a stored normal is new: judged by the limit alone
@@ -649,6 +654,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		if len(c.VMs) < 12 {
 			c.VMs = append(c.VMs, ref)
 		}
+		e.slowKeys = append(e.slowKeys, ref)
 		e.Slow = append(e.Slow, SlowVM{VC: v.VC, Name: v.Name, Cluster: v.Cluster, Host: v.Host, Datastore: v.Datastore, Fabrics: v.Fabrics,
 			Measure: Measure{ptr(vNow, v.Name), ptr(vNorm, v.Name)}, Cause: c.Key})
 	}
@@ -664,6 +670,11 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	}
 	if len(e.Slow) > 200 {
 		e.Slow = e.Slow[:200]
+	}
+	if ai, err := s.appIndex(t); err == nil {
+		for i := range e.Slow {
+			e.Slow[i].App = ai.vmApp(e.Slow[i].VC, e.Slow[i].Name)
+		}
 	}
 	for _, c := range causes {
 		e.Causes = append(e.Causes, *c)

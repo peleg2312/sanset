@@ -273,6 +273,7 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		}
 		writeJSON(w, list)
 	})
+	e.replicationRoutes(mux, byID)
 	sgGB := make([]map[string]float64, len(e.ByArray))
 	for a, devs := range e.ByArray {
 		sgGB[a] = map[string]float64{}
@@ -303,6 +304,8 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			}
 		case "SRP":
 			ids = []string{"SRP_1"}
+		case "RDFA":
+			ids = []string{"20"}
 		default:
 			http.Error(w, `{"message":"unknown category"}`, 400)
 			return
@@ -351,6 +354,10 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 					if e.busyArray(a) && fnvIdx(id, 2) == 0 {
 						row["QueueDepthUtilization"] = 60 + 30*noise(id+"qd", t.Unix())
 					}
+				}
+				if cat == "RDFA" {
+					row = map[string]any{"Timestamp": t.UnixMilli(), "AvgCycleTime": 15.0, "TimeSinceLastSwitch": 15 * noise(id+"sw", t.Unix()),
+						"DurationOfLastCycle": 14 + 4*noise(id+"cy", t.Unix())}
 				}
 				if cat == "StorageGroup" {
 					// Capacity in GB, as Unisphere reports it: given, and 40-90% of it written.
@@ -493,7 +500,9 @@ func (e *Estate) MDS(i int) http.Handler {
 			}
 			switch strings.TrimSpace(cmd) {
 			case "show version":
-				body = map[string]any{"nxos_ver_str": "9.4(1)", "chassis_id": "MDS 9706"}
+				body = map[string]any{"nxos_ver_str": "9.4(1)", "chassis_id": "MDS 9706",
+					"kern_uptm_days": 180 + 37*i, "kern_uptm_hrs": 5, "kern_uptm_mins": 12, "kern_uptm_secs": 40,
+					"rr_reason": "Reset due to upgrade", "rr_sys_ver": "9.3(2)"}
 			case "show interface":
 				var rows []any
 				for _, p := range ports {
@@ -524,7 +533,7 @@ func (e *Estate) MDS(i int) http.Handler {
 						tw, loss, disc, zero = float64(now)*120000, float64(now/600), float64(now/20), float64(now*50)
 					}
 					rows = append(rows, map[string]any{"interface": p.name, "TABLE_total": map[string]any{"ROW_total": map[string]any{
-						"tx_wait_cnt": int64(tw), "tx_credit_loss": int64(loss), "rx_credit_loss": 0, "timeout_discards": int64(disc),
+						"tx_wait_cnt": int64(tw), "rx_wait_cnt": int64(float64(now) * noise(name+p.name+"rx", 1)), "tx_credit_loss": int64(loss), "rx_credit_loss": 0, "timeout_discards": int64(disc),
 						"tx_b2b_credit_transitions_to_zero": int64(zero), "tx_wait_last_1s_percent": 0, "rx_bb_credit": 32, "tx_bb_credit": 32}}})
 				}
 				body = map[string]any{"TABLE_interface": map[string]any{"ROW_interface": rows}}
@@ -539,9 +548,38 @@ func (e *Estate) MDS(i int) http.Handler {
 				body = map[string]any{"TABLE_flogi_entry": map[string]any{"ROW_flogi_entry": rows}}
 			case "show zoneset active":
 				body = zoneset
+			case "show interface transceiver details":
+				// Ports with something plugged in have an optic; one in about
+				// 150 is weak (Rx just under its -11 dBm warning level).
+				var rows []any
+				for _, p := range ports {
+					if p.wwpn == "" {
+						rows = append(rows, map[string]any{"interface": p.name, "sfp": "sfp is not present"})
+						continue
+					}
+					rx := -2.5 - 2*noise(name+p.name+"opt", 0)
+					if fnvIdx(name+p.name, 150) == 0 {
+						rx = -11.3 - 0.3*noise(name+p.name+"opt", now/3600)
+					}
+					f2 := func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) }
+					rows = append(rows, map[string]any{"interface": p.name, "sfp": "sfp is present", "partnum": "FTLF8532P4BCV-C1",
+						"TABLE_calibration": map[string]any{"ROW_calibration": map[string]any{"TABLE_detail": map[string]any{"ROW_detail": map[string]any{
+							"temperature": f2(35 + 8*noise(name+p.name+"t", 0)), "temp_alrm_hi": "75.00", "temp_warn_hi": "70.00",
+							"voltage": "3.30", "current": "7.60",
+							"tx_pwr": f2(-2.2 - 0.6*noise(name+p.name+"tx", 0)), "tx_pwr_alrm_lo": "-11.20", "tx_pwr_warn_lo": "-7.20", "tx_pwr_warn_hi": "-1.30",
+							"rx_pwr": f2(rx), "rx_pwr_alrm_lo": "-15.00", "rx_pwr_warn_lo": "-11.00", "rx_pwr_warn_hi": "0.00", "rx_pwr_flag": "",
+						}}}}})
+				}
+				body = map[string]any{"TABLE_interface_trans": map[string]any{"ROW_interface_trans": rows}}
 			default:
-				outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
-				continue
+				var ok bool
+				if body, ok = mdsHealth(i, strings.TrimSpace(cmd), vsan, ports, now); !ok {
+					outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
+					continue
+				}
+				if body == nil {
+					body = "" // NX-API sends an empty body as ""
+				}
 			}
 			outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": body})
 		}

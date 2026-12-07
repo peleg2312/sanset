@@ -8,9 +8,9 @@ the pack calls out: it only queries SANset's VictoriaMetrics.
 | --- | --- |
 | `dashboards/sanset-collectors.json` | Is SANset reading every source, on time, without holes: per-source table (last success, lag, pull time, failures, gap coverage), pull load on each source. |
 | `dashboards/sanset-storage.json` | Latency: PowerMax storage groups (top 10, slower-than-normal ratio, host I/O limit), front-end ports and directors, PowerFlex volumes, pools and rebuilds, NetApp LUNs (Harvest), top VMs (Aria). |
-| `dashboards/sanset-fabric.json` | Cisco MDS: utilization, TxWait, credit loss, timeout discards, zero Tx credits, CRC and link errors, ports down, UCS FC uplinks, logins. Filter by fabric and switch. |
+| `dashboards/sanset-fabric.json` | Cisco MDS: utilization, TxWait, credit loss, timeout discards, zero Tx credits, CRC and link errors, weakest optics (Rx dBm), ports down, UCS FC uplinks, logins. Filter by fabric and switch. |
 | `dashboards/sanset-capacity.json` | Pools by runway (days left, used, growth per day), SRP and PowerFlex fill, OpenShift volumes. |
-| `alerts/grafana-alert-rules.yaml` | 21 alert rules in Grafana's provisioning format (folder "SANset"). |
+| `alerts/grafana-alert-rules.yaml` | 24 alert rules in Grafana's provisioning format (folder "SANset"). |
 | `alerts/sanset-rules.yaml` | The same rules as a Prometheus rule file, for vmalert or Grafana's data-source-managed rules. |
 | `provisioning/datasource.yaml`, `provisioning/dashboards.yaml` | Examples to drop into `/etc/grafana/provisioning/`. |
 
@@ -49,6 +49,9 @@ edit the rule in Grafana.
 | SansetPortTxWait | TxWait over 10% of the time (15 min average) | 15m | warning |
 | SansetPortBusy | port over 90% of line rate (15 min average) | 15m | warning |
 | SansetPortCRC | over 5 CRC errors in 15 min | - | warning |
+| SansetOpticRxWeak | SFP Rx power below the optic's own low warning level | - | warning |
+| SansetSwitchHealthFail | an MDS switch health check failed (docs/switch-health.md) | - | warning |
+| SansetOpticRxDropping | SFP Rx power 1.5 dB or more below its 7-day median | 2h | warning |
 | SansetPortTimeoutDiscards | over 50 timeout discards in 15 min | - | warning |
 | SansetPortWentDown | port up earlier today, down now | 10m | warning |
 | SansetUCSUplinkDown | fewer FC uplinks up on an FI than earlier today | 10m | warning |

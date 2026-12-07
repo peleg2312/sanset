@@ -132,11 +132,32 @@ func (e *Estate) Harvest(idx int) http.Handler {
 		line("volume_snapshots_size_used", vl, float64(v.SnapUsed))
 		line("volume_overwrite_reserve_total", vl, float64(v.Overwrite))
 		line("volume_autosize_maximum_size", vl, float64(v.Max))
+		snaps := 5 + fnvIdx(v.Cluster+v.Name+"snaps", 40)
+		if idx == 0 && v.Name == "vol_nas_00" {
+			snaps = 320 // snapshot sprawl
+		}
+		line("volume_snapshot_count", vl, float64(snaps))
 		ll := map[string]string{"type": v.Type, "autosize_mode": v.AutosizeMode, "snapshot_policy": "default", "snapshot_autodelete": "false"}
 		for k, x := range vl {
 			ll[k] = x
 		}
 		line("volume_labels", ll, 1)
+		if v.Type == "dp" { // SnapMirror destination: Harvest's SnapMirror object
+			src := strings.Replace(v.Name, "vol_dst_", "vol_san_00", 1)
+			lag, healthy := 1800+float64(fnvIdx(v.Cluster+v.Name, 1800)), "true"
+			if idx == 0 && strings.HasSuffix(v.Name, "05") {
+				lag = 3.2 * 3600 // hourly schedule, over twice behind
+			}
+			sl := map[string]string{"datacenter": "sim", "cluster": v.Cluster, "relationship_id": fmt.Sprintf("%08x-%s", fnvIdx(v.Cluster, 1<<30), v.Name),
+				"source_vserver": "svm_san1", "source_volume": src, "destination_vserver": v.SVM, "destination_volume": v.Name,
+				"schedule": "hourly", "policy_type": "async_mirror", "relationship_status": "idle", "healthy": healthy, "unhealthy_reason": ""}
+			line("snapmirror_labels", sl, 1)
+			ml := map[string]string{"datacenter": "sim", "cluster": v.Cluster, "relationship_id": sl["relationship_id"],
+				"destination_vserver": v.SVM, "destination_volume": v.Name}
+			line("snapmirror_lag_time", ml, lag)
+			line("snapmirror_last_transfer_size", ml, float64(fnvIdx(v.Name, 50)+1)*float64(sGiB))
+			line("snapmirror_last_transfer_end_timestamp", ml, float64(time.Now().Unix())-lag)
+		}
 		for _, l := range v.LUNs {
 			lb := map[string]string{"datacenter": "sim", "cluster": v.Cluster, "svm": v.SVM, "volume": v.Name, "lun": l.Name, "node": v.Node, "qtree": ""}
 			line("lun_size", lb, float64(l.Size))

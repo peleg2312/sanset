@@ -37,7 +37,7 @@ type gen struct {
 }
 
 var (
-	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|namespace_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+)`)
+	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|namespace_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+|snapmirror_[a-z_]+)`)
 	reUnescape = regexp.MustCompile(`\\(.)`)
 	reMatcher  = regexp.MustCompile(`(\w+)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"`)
 	reWindow   = regexp.MustCompile(`\[(\d+)([smhd])`)
@@ -94,8 +94,10 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	cms := compile(ms)
+	// "offset 29d": what was there a month ago; objects made since have nothing.
+	old := strings.Contains(q, " offset ")
 	for _, g := range m.series(name, q) {
-		if !match(g.labels, cms) {
+		if !match(g.labels, cms) || old && m.E.young(g.labels) {
 			continue
 		}
 		res := result{Metric: g.labels}
@@ -339,7 +341,7 @@ func (m *Metrics) series(name, q string) []gen {
 	default:
 		return m.platformSeries(name, q)
 	case "sanset_mds_port_utilization_ratio", "sanset_mds_port_crc_errors_total", "sanset_mds_port_up", "sanset_mds_port_txwait_total",
-		"sanset_mds_port_tx_credit_zero_total", "sanset_mds_port_credit_loss_total", "sanset_mds_port_timeout_discards_total":
+		"sanset_mds_port_rxwait_total", "sanset_mds_port_tx_credit_zero_total", "sanset_mds_port_credit_loss_total", "sanset_mds_port_timeout_discards_total":
 		for _, p := range e.Ports {
 			p := p
 			out = append(out, gen{labels: map[string]string{"instance": p.Switch, "fabric": p.Fabric, "port": p.Port}, counter: strings.HasSuffix(name, "_total"), f: func(t float64) float64 {
@@ -366,6 +368,8 @@ func (m *Metrics) series(name, q string) []gen {
 					return b(!p.Down)
 				case "sanset_mds_port_txwait_total":
 					return tw / 2.5e-6 // ticks of 2.5 µs per second
+				case "sanset_mds_port_rxwait_total":
+					return p.RxWait * m.ramp(t) / 2.5e-6
 				case "sanset_mds_port_tx_credit_zero_total":
 					return 0.02 + tw*400 // transitions per second
 				case "sanset_mds_port_credit_loss_total":
@@ -377,6 +381,51 @@ func (m *Metrics) series(name, q string) []gen {
 				}
 				return 0
 			}})
+		}
+	case "sanset_mds_sfp_rx_power_dbm", "sanset_mds_sfp_tx_power_dbm", "sanset_mds_sfp_temperature_celsius",
+		"sanset_mds_sfp_rx_power_warn_low_dbm", "sanset_mds_sfp_rx_power_alarm_low_dbm",
+		"sanset_mds_sfp_tx_power_warn_low_dbm", "sanset_mds_sfp_tx_power_alarm_low_dbm":
+		now := m.now()
+		for _, p := range e.Ports {
+			p := p
+			if p.RxDBm == 0 {
+				continue
+			}
+			k := p.Switch + p.Port
+			out = append(out, gen{labels: map[string]string{"instance": p.Switch, "fabric": p.Fabric, "port": p.Port}, f: func(t float64) float64 {
+				switch name {
+				case "sanset_mds_sfp_rx_power_dbm":
+					// Steady fall over the week; t < 0 asks for the 7-day median.
+					gone := 0.5
+					if t >= 0 {
+						gone = math.Max(0, math.Min(1, 1-(now-t)/(7*86400)))
+					}
+					return p.RxDBm - p.RxDrop*gone + 0.08*(frac(k+strconv.FormatInt(int64(t/3600), 10))-0.5)
+				case "sanset_mds_sfp_tx_power_dbm":
+					return -1.9 - 0.8*frac(k+"tx")
+				case "sanset_mds_sfp_temperature_celsius":
+					return 31 + 12*frac(k+"temp") + 2*pattern("day", t)
+				case "sanset_mds_sfp_rx_power_warn_low_dbm":
+					return -11
+				case "sanset_mds_sfp_rx_power_alarm_low_dbm":
+					return -15
+				case "sanset_mds_sfp_tx_power_warn_low_dbm":
+					return -7.2
+				}
+				return -11.2
+			}})
+		}
+	case "sanset_mds_health_value", "sanset_mds_health_check", "sanset_mds_health_detail":
+		for _, x := range e.switchHealth(time.Unix(int64(m.now()), 0)) {
+			if x.Name != name {
+				continue
+			}
+			l := map[string]string{}
+			for _, lb := range x.Labels {
+				l[lb.Name] = lb.Value
+			}
+			v := x.Value
+			out = append(out, gen{labels: l, f: func(float64) float64 { return v }})
 		}
 	case "sanset_powermax_storage_group_allocated_capacity":
 		// GB written in each group: 35-85% of what it is given, growing up to
@@ -488,8 +537,8 @@ func (m *Metrics) pull(s Source, name string, t float64) float64 {
 	}[s.Type]
 	switch name {
 	case "sanset_source_last_success_timestamp":
-		if s.Name == "unis04" {
-			return m.now() - 18*60
+		if s.Name == "unis04" { // the demo's stale source: its numbers are 25 min old (docs/freshness.md)
+			return m.now() - 21*60
 		}
 		return m.now() - 60 - 200*frac(k)
 	case "sanset_pull_duration_seconds":
@@ -499,6 +548,9 @@ func (m *Metrics) pull(s Source, name string, t float64) float64 {
 	case "sanset_pull_calls":
 		return math.Round(base.calls * (0.8 + 0.4*frac(k+"c")))
 	case "sanset_pull_lag_seconds":
+		if s.Name == "unis04" {
+			return 240
+		}
 		return base.lag * (0.8 + 0.4*frac(k+"l"))
 	case "sanset_pull_progress_ratio":
 		return 1
@@ -544,6 +596,9 @@ var naNodes = []string{"ntap-01-01", "ntap-01-02", "ntap-01-03", "ntap-01-04", "
 // diagnosis. Like the flows, ratios the API computes in PromQL (latency in
 // µs / 1000, headroom current / optimal * 100) are answered already computed.
 func (m *Metrics) platformSeries(name, q string) []gen {
+	if g, ok := m.replSeries(name); ok {
+		return g
+	}
 	e := m.E
 	var out []gen
 	add := func(l map[string]string, f func(t float64) float64) {
@@ -641,6 +696,28 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 			})
 		}
 	case strings.HasPrefix(name, "lun_"):
+		// The second cluster's LUNs (right-sizing and idle cases): ops and labels only.
+		for _, v := range e.NAVols {
+			if v.Cluster == naCluster || name != "lun_total_ops" && name != "lun_labels" {
+				continue
+			}
+			for _, l := range v.LUNs {
+				v, l := v, l
+				lb := map[string]string{"cluster": v.Cluster, "svm": v.SVM, "volume": v.Volume, "lun": l.Name, "node": v.Node}
+				if name == "lun_labels" {
+					lb["serial_hex"] = naSerial(l.Name)
+				}
+				add(lb, func(t float64) float64 {
+					switch {
+					case name == "lun_labels":
+						return 1
+					case v.Idle:
+						return 0
+					}
+					return (150 + 900*frac(l.Name)) * wobble(l.Name+"i", t)
+				})
+			}
+		}
 		for _, n := range e.NANamespaces { // Trident iSCSI LUNs (OpenShift)
 			if n.LUN == "" || name == "lun_labels" {
 				continue
@@ -711,6 +788,28 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 			add(map[string]string{"cluster": v.Cluster, "svm": v.SVM, "volume": v.Volume, "aggr": v.Aggr, "node": v.Node, "type": v.Type,
 				"autosize_mode": v.AutosizeMode, "snapshot_policy": v.Policy}, func(float64) float64 { return 1 })
 		}
+	case name == "volume_total_ops" || name == "volume_size_used":
+		for _, v := range e.NAVols {
+			v := v
+			used := float64(v.Used)
+			if used == 0 {
+				for _, l := range v.LUNs {
+					used += float64(l.Used)
+				}
+			}
+			if used == 0 {
+				used = 0.6 * float64(v.Size)
+			}
+			add(map[string]string{"cluster": v.Cluster, "svm": v.SVM, "volume": v.Volume, "aggr": v.Aggr, "node": v.Node}, func(t float64) float64 {
+				switch {
+				case name == "volume_size_used":
+					return used
+				case v.Idle:
+					return 0
+				}
+				return (200 + 2000*frac(v.Volume)) * wobble(v.Volume+"i", t)
+			})
+		}
 	case strings.HasPrefix(name, "volume_"):
 		for _, v := range e.NAVols {
 			var x float64
@@ -725,6 +824,8 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 				x = float64(v.Overwrite)
 			case "volume_autosize_maximum_size":
 				x = float64(v.AutosizeMax)
+			case "volume_snapshot_count":
+				x = v.SnapCount
 			default:
 				return nil
 			}
@@ -790,4 +891,14 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 		}
 	}
 	return out
+}
+
+// young: an object created recently (no samples 30 days ago).
+func (e *Estate) young(l map[string]string) bool {
+	for _, k := range []string{"id", "volume", "lun"} {
+		if e.Young[l[k]] {
+			return true
+		}
+	}
+	return false
 }

@@ -1,0 +1,24 @@
+import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { api, enc, healthCats, healthPath, type HealthScore } from "../api";
+
+// A small health score badge for an object's own page; links to its row on the Health page.
+export function HealthBadge({ kind, name }: { kind: HealthScore["Kind"]; name: string }) {
+  const q = useQuery({
+    queryKey: ["healthscore", kind, name],
+    queryFn: ({ signal }) => api<HealthScore>(healthPath(kind, name), signal),
+    refetchInterval: 120_000,
+    retry: false,
+  });
+  if (!q.data) return null;
+  const d = q.data;
+  const ds = d.Deductions ?? [];
+  const title = ds.length
+    ? ds.slice(0, 5).map((x) => `−${x.Points} ${healthCats[x.Category] ?? x.Category}: ${x.Title}`).join("\n") + (ds.length > 5 ? `\n…and ${ds.length - 5} more` : "")
+    : "No open issue";
+  return (
+    <Link className={`hs-badge ${d.Color}${d.Uncertain ? " unc" : ""}`} to={`/health?kind=${enc(kind)}&q=${enc(name)}&open=${enc(name)}`} title={d.Uncertain ? `${title}\n\nUncertain: ${d.Note}` : title}>
+      <small>Health</small><b>{d.Score}</b>{d.Uncertain ? <small>?</small> : null}
+    </Link>
+  );
+}

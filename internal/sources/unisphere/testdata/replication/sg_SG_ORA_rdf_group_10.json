@@ -1,0 +1,1 @@
+{"storageGroupName": "SG_ORA", "symmetrixId": "000120000001", "volumeRdfTypes": ["R1"], "modes": ["Synchronous"], "totalTracks": 0, "largerRdfSides": ["Equal"], "rdfGroupNumber": 10, "states": ["Synchronized"]}

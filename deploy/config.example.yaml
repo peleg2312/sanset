@@ -19,6 +19,12 @@ api:
   # Without rules: the name minus SG_ and _RDM. No match: the cluster or namespace that uses it.
   owners:
     - {match: '^SG_([A-Z0-9]+)_', owner: '$1'}
+  # Apps and owner teams for the app filters and the Apps page (docs/apps.md).
+  # Usually set in Settings > Apps; tags is CSV (name,kind,app,owner).
+  apps:
+    rules:
+      - {kind: vm, match: '^sap-prd-', app: SAP, owner: SAP Basis}
+      - {kind: sg, match: '^SG_ORA', app: Oracle, owner: DBA}
   # SANset as a read-only MCP server at /mcp for the Claude Code brain (docs/ai.md).
   # One "<client> <token>" per line; tokens of 16+ characters; re-read every 30 s.
   mcp:

@@ -21,6 +21,7 @@ type cache[T any] struct {
 	at       map[string]time.Time
 	val      map[string]T
 	inflight map[string]*call[T]
+	keep     time.Duration // the longest ttl asked for beyond cacheTTL: entries live that much longer
 }
 
 type call[T any] struct {
@@ -39,18 +40,28 @@ const (
 // callers waiting on it (and background refreshes) would get that request's
 // cancellation. Errors (timeouts included) are never cached.
 func (c *cache[T]) get(key string, load func() (T, error)) (T, error) {
+	return c.getTTL(key, cacheTTL, load)
+}
+
+// getTTL is get with answers fresh for ttl instead of cacheTTL (the stale
+// window grows by as much): for expensive answers that change slowly, such
+// as 30-day windows.
+func (c *cache[T]) getTTL(key string, ttl time.Duration, load func() (T, error)) (T, error) {
 	c.mu.Lock()
 	if c.val == nil {
 		c.val, c.at, c.inflight = map[string]T{}, map[string]time.Time{}, map[string]*call[T]{}
 	}
 	v, ok := c.val[key]
 	age := time.Since(c.at[key])
-	if ok && age < cacheTTL {
+	if ok && age < ttl {
 		c.mu.Unlock()
 		return v, nil
 	}
+	if d := ttl - cacheTTL; d > c.keep {
+		c.keep = d
+	}
 	cl, running := c.inflight[key]
-	if ok && age < cacheStale {
+	if ok && age < cacheStale+ttl-cacheTTL {
 		if !running {
 			cl = &call[T]{done: make(chan struct{})}
 			c.inflight[key] = cl
@@ -79,7 +90,7 @@ func (c *cache[T]) run(key string, cl *call[T], load func() (T, error)) {
 	if cl.err == nil {
 		c.val[key], c.at[key] = cl.val, time.Now()
 		for k, t := range c.at { // drop old keys so odd query strings cannot grow the map
-			if time.Since(t) >= cacheStale {
+			if time.Since(t) >= cacheStale+c.keep {
 				delete(c.val, k)
 				delete(c.at, k)
 			}
@@ -184,4 +195,16 @@ func (c *snapCache[T]) setMax(n int) {
 	c.mu.Lock()
 	c.max = n
 	c.mu.Unlock()
+}
+
+// peek returns a stored answer without loading it.
+func (c *snapCache[T]) peek(t *topology.Snapshot, key string) (T, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var zero T
+	if c.snap != t || c.val == nil {
+		return zero, false
+	}
+	v, ok := c.val[key]
+	return v, ok
 }

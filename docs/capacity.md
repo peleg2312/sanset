@@ -25,7 +25,7 @@ One row per pool, read from VictoriaMetrics through vmauth:
 
 ## By owner and by storage group (`/capacity?view=owners|groups`)
 `GET /api/capacity/summary`, `GET /api/capacity/owners?q=&sort=&offset=&limit=`,
-`GET /api/capacity/groups?q=&array=&owner=&platform=&sort=&offset=&limit=` (sort: `size`, `used`, `pct`, `growth`,
+`GET /api/capacity/groups?q=&array=&owner=&app=&platform=&sort=&offset=&limit=` (`app`: see docs/apps.md; sort: `size`, `used`, `pct`, `growth`,
 `devices`/`groups`, `owner`, `group`; `-` for descending). Built once a minute per snapshot; at site scale the
 first answer takes about 0.5 s, pages after that a few ms.
 
@@ -74,6 +74,11 @@ device is a PowerFlex volume (kuparashit has no LUN size, and PowerMax devices a
 Risks: VMs whose every working path is on one fabric (needs switch data), active zones with a member logged in
 nowhere, and the build issues `hba_not_logged_in`, `zone_member_unresolved`, `hba_not_zoned`, `rdm_no_hosts`,
 `lun_conflict`, `path_host_blind`.
+
+## No I/O for 30 days (`/reclaim`, `GET /api/reclaim/idle`)
+
+Storage groups, PowerFlex volumes and NetApp LUNs and volumes that still hold space but did no I/O for a
+month, with who uses them and their owner. See [inactive.md](inactive.md).
 
 ## NetApp volume sizes (`/reclaim`, `GET /api/reclaim/netapp?dir=grow|shrink&q=&offset=&limit=`)
 For every ONTAP volume that holds LUNs (volumes without LUNs are skipped), the size it should have:

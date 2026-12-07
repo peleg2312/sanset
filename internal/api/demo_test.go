@@ -34,7 +34,8 @@ func TestDemoEstate(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
-	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, CollectorURL: col.URL}).Handler()
+	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, CollectorURL: col.URL}
+	h := srv.Handler()
 
 	var est Estate
 	if code := get(t, h, "/api/estate", &est); code != 200 {
@@ -238,6 +239,236 @@ func TestDemoEstate(t *testing.T) {
 	var dl DeviceLatency
 	if code := get(t, h, "/api/luns/"+luns.Rows[0].NAA+"/device-latency", &dl); code != 200 || len(dl.Points) < 10 || dl.Points[len(dl.Points)-1].Values["WriteResponseTime"] < lim().SlowMs {
 		t.Errorf("device latency: %d %+v", code, dl)
+	}
+
+	// Optics: the bit-error case's optic is under its warning level, and the
+	// healthy ones are left out unless asked for.
+	var op opticsResp
+	if code := get(t, h, "/api/fabric/optics", &op); code != 200 || op.Total == 0 || op.Weak == 0 || len(op.Ports) != op.Bad+op.Weak+op.Dropping {
+		t.Errorf("optics: %d %+v", code, op)
+	}
+	for _, p := range op.Ports {
+		if p.State == "weak" && (p.RxMargin >= 0 || p.CRC24h == 0) {
+			t.Errorf("weak optic %+v", p)
+		}
+	}
+	// Replication: the suspended SRDF group, the late SRDF/A group, the
+	// unhealthy and the lagging SnapMirror and the snapshot sprawl, problems
+	// first; the healthy pairs only with show=all.
+	var rp replResp
+	if code := get(t, h, "/api/replication", &rp); code != 200 || len(rp.Errors) > 0 {
+		t.Fatalf("replication: %d %v", code, rp.Errors)
+	}
+	probs := map[string]string{}
+	for _, it := range rp.Items {
+		probs[it.Kind+" "+it.Object] = it.Severity
+	}
+	for k, sev := range map[string]string{"srdf SG_EXCH_02": "crit", "srdf SG_EXCH_02_RDM": "crit", "srdf SG_VDI_A": "warn",
+		"snapmirror svm_dr:vol_exch_dr": "crit", "snapmirror svm_app:vol_ora_dr_mirror": "warn", "snapshots SG_GEN": "crit", "snapshots svm_app:vol_ora_arch_rsv": "warn"} {
+		if probs[k] != sev {
+			t.Errorf("replication %s: %q, want %s", k, probs[k], sev)
+		}
+	}
+	if len(rp.Items) != 7 || rp.Items[0].Kind != "srdf" || rp.Items[0].Severity != "crit" || rp.SRDF.Total < 8 || rp.SnapMirror.Total != 8 {
+		t.Errorf("replication: %d items %+v, srdf %+v, snapmirror %+v", len(rp.Items), probs, rp.SRDF, rp.SnapMirror)
+	}
+	if get(t, h, "/api/replication?show=all&kind=snapmirror", &rp); rp.Total != 8 {
+		t.Errorf("all SnapMirror: %d", rp.Total)
+	}
+
+	// Switch health: the planted core file and zone lock fail, every switch was read.
+	var sh switchHealthResp
+	if code := get(t, h, "/api/fabric/switch-health", &sh); code != 200 || sh.Fail < 2 || sh.Warn < 3 || sh.Unread != 0 || len(sh.Switches) == 0 {
+		t.Errorf("switch health: %d %+v", code, sh)
+	}
+	fails := map[string]bool{}
+	for _, s := range sh.Switches {
+		for _, c := range s.Checks {
+			if c.State == "fail" {
+				fails[c.Name] = true
+				if c.Name == "locks" && !strings.Contains(c.Reason, "VSAN 20") {
+					t.Errorf("zone lock without its detail: %q", c.Reason)
+				}
+			}
+			if c.State == "unknown" {
+				t.Errorf("%s %s unknown: %s", s.Switch, c.Name, c.Reason)
+			}
+		}
+	}
+	if !fails["cores"] || !fails["locks"] {
+		t.Errorf("switch health fails %v", fails)
+	}
+
+	// No I/O for 30 days: the planted idle objects, and nothing busy or too new.
+	var idle idleResp
+	if code := get(t, h, "/api/reclaim/idle?limit=500", &idle); code != 200 {
+		t.Fatalf("idle: %d", code)
+	}
+	byName := map[string]IdleItem{}
+	for _, it := range idle.Rows {
+		byName[it.Name] = it
+	}
+	if g := byName["SG_MIGR_2023"]; g.Devices != 3 || g.SizeBytes != 6<<40 || g.Hosts == 0 || g.VMs != 0 || g.UsedBytes == nil || !strings.Contains(g.Note, "SG_MIGR_2023_DATA") {
+		t.Errorf("idle migration group %+v", g)
+	}
+	if g := byName["SG_ORA_TEST_RDM"]; g.VMs != 1 || g.Owner != "ORA_TEST" || g.OwnerBy != "name" {
+		t.Errorf("idle RDM group %+v", g)
+	}
+	if v := byName["vol_old_sql_dump"]; v.Platform != "powerflex" || v.SizeBytes != 4<<40 {
+		t.Errorf("idle PowerFlex volume %+v", v)
+	}
+	if l := byName["legacy_erp_lun01"]; l.Platform != "netapp" || l.Kind != "lun" || !strings.HasPrefix(l.Ref, "naa.600a0980") || l.SizeBytes != 1<<40 {
+		t.Errorf("idle NetApp LUN %+v", l)
+	}
+	if v := byName["vol_old_share"]; v.Kind != "volume" || v.UsedBytes == nil {
+		t.Errorf("idle NetApp volume %+v", v)
+	}
+	for _, n := range []string{"SG_MIGR_2023_DATA", "SG_DR_TEST", "vol_new_staging", "vol_ora_dr_mirror", "vol_legacy_erp"} {
+		if _, ok := byName[n]; ok {
+			t.Errorf("idle list has %s", n)
+		}
+	}
+	if idle.Total != 5 || idle.Young["powermax"] != 1 || idle.Young["powerflex"] != 1 || idle.Rows[0].SizeBytes < idle.Rows[len(idle.Rows)-1].SizeBytes {
+		t.Errorf("idle: %d rows, young %v, nodata %v, errors %v", idle.Total, idle.Young, idle.NoData, idle.Errors)
+		for _, r := range idle.Rows {
+			t.Logf("  %s %s %s %d", r.Platform, r.Array, r.Name, r.SizeBytes)
+		}
+	}
+	var pfIdle idleResp
+	if get(t, h, "/api/reclaim/idle?platform=powerflex&sort=name", &pfIdle); pfIdle.Total != 1 || pfIdle.Totals["powerflex"].Bytes != 4<<40 {
+		t.Errorf("idle, PowerFlex only: %+v", pfIdle)
+	}
+
+	// Health scores: the planted problems pull the right objects down.
+	var hs healthResp
+	if code := get(t, h, "/api/health/scores?limit=500", &hs); code != 200 || hs.Total < 160+12 || len(hs.Errors) > 0 {
+		t.Fatalf("health scores: %d, %d objects, errors %v", code, hs.Total, hs.Errors)
+	}
+	scores := map[string]HealthScore{}
+	for i, o := range hs.Scores {
+		scores[o.Kind+" "+o.Name] = o
+		if i > 0 && o.Score < hs.Scores[i-1].Score {
+			t.Fatalf("health scores not worst first at %d", i)
+		}
+	}
+	score := func(kind, name string) HealthScore {
+		var d HealthScore
+		if code := get(t, h, "/api/health/scores/"+kind+"/"+name, &d); code != 200 {
+			t.Fatalf("health score %s %s: %d", kind, name, code)
+		}
+		return d
+	}
+	hasRule := func(d HealthScore, rule string) bool {
+		for _, x := range d.Deductions {
+			if x.Rule == rule && x.Link != "" {
+				return true
+			}
+		}
+		return false
+	}
+	if d := score("host", hr.VC+"/"+hr.Name); d.Score > 40 || d.Color != "poor" || !hasRule(d, "check:host_one_fabric") || !hasRule(d, "check:hba_not_logged_in") {
+		t.Errorf("host with its fabric B HBA logged out: %+v", d)
+	}
+	if d := score("powermax", est.Groups[0].Array); d.Color != "poor" || d.Worst != catPerf || !hasRule(d, "slow_storage") {
+		t.Errorf("array of the slowest group %s: %+v", est.Groups[0].Name, d)
+	}
+	for _, it := range rp.Items {
+		if it.Kind == "srdf" && it.Severity == "crit" {
+			if d := score("powermax", it.System); d.Color != "poor" || !hasRule(d, "srdf") {
+				t.Errorf("array with suspended SRDF: %+v", d)
+			}
+		}
+		if it.Kind == "snapmirror" && it.Severity == "crit" {
+			if d := score("netapp", it.System); d.Score > 70 || !hasRule(d, "snapmirror") {
+				t.Errorf("cluster with an unhealthy SnapMirror: %+v", d)
+			}
+		}
+	}
+	for _, s := range sh.Switches {
+		for _, c := range s.Checks {
+			if c.State == "fail" {
+				if d := score("switch", s.Switch); d.Score > 70 || d.Color != "poor" || !hasRule(d, "switch_"+c.Name) {
+					t.Errorf("switch with a failed %s check: %+v", c.Name, d)
+				}
+			}
+		}
+	}
+	clean := 0
+	for _, o := range hs.Scores {
+		if o.Kind == "host" && o.Score == 100 && o.Color == "good" && o.Issues == 0 {
+			clean++
+		}
+	}
+	if clean < 100 {
+		t.Errorf("only %d clean hosts at 100", clean)
+	}
+	var sw healthResp
+	if get(t, h, "/api/health/scores?kind=switch", &sw); sw.Total != 12 || sw.Scores[0].Kind != "switch" {
+		t.Errorf("switch scores: %d", sw.Total)
+	}
+	if code := get(t, h, "/api/health/scores/host/no/such-host", &struct{}{}); code != 404 {
+		t.Errorf("unknown host: %d", code)
+	}
+
+	// The daily report carries the planted problems, each section short.
+	var rep Report
+	if code := get(t, h, "/api/report", &rep); code != 200 || !rep.Today || rep.Problems == 0 {
+		t.Fatalf("report: %d %+v", code, rep)
+	}
+	secs := map[string]ReportSection{}
+	for _, s := range rep.Sections {
+		secs[s.ID] = s
+		for _, tb := range s.Tables {
+			if len(tb.Rows) > reportTop || len(tb.Rows) > tb.Total || tb.Link == "" {
+				t.Errorf("report %s %q: %d rows of %d, link %q", s.ID, tb.Title, len(tb.Rows), tb.Total, tb.Link)
+			}
+		}
+	}
+	has := func(id, text string) bool {
+		for _, tb := range secs[id].Tables {
+			for _, r := range tb.Rows {
+				if strings.Contains(strings.Join(r, " "), text) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if repCount(secs["slow"], "Storage groups slow now") < 1 || repCount(secs["slow"], "Storage groups slow in the last 24 h") < 1 || !has("slow", "SG_ORA_PROD") {
+		t.Errorf("report slow: %+v", secs["slow"])
+	}
+	if repCount(secs["fabric"], "Congestion culprits") < 1 || repCount(secs["fabric"], "Weak or failing optics") < 1 ||
+		repCount(secs["fabric"], "Switch health checks failing") < 2 || !has("fabric", "Core files") {
+		t.Errorf("report fabric: %+v", secs["fabric"])
+	}
+	if repCount(secs["replication"], "Replication critical") < 4 || !has("replication", "SG_EXCH_02") {
+		t.Errorf("report replication: %+v", secs["replication"])
+	}
+	if len(secs["capacity"].Tables) == 0 || repCount(secs["capacity"], "Pools") < 1 {
+		t.Errorf("report capacity: %+v", secs["capacity"])
+	}
+	if repCount(secs["reclaim"], "Idle 30 days") < 11*1024 || !has("reclaim", "SG_MIGR_2023") {
+		t.Errorf("report reclaim: %+v", secs["reclaim"])
+	}
+	if repCount(secs["checks"], "Open findings") < 1 || secs["changes"].Summary == "" {
+		t.Errorf("report checks %+v, changes %+v", secs["checks"], secs["changes"])
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/report?format=md", nil))
+	if md := rec.Body.String(); rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/markdown") ||
+		!strings.Contains(md, "## Capacity") || !strings.Contains(md, "SG_EXCH_02") {
+		t.Errorf("report md: %d %s", rec.Code, md)
+	}
+	if txt, isErr, err := srv.RunTool(context.Background(), "daily_report", nil); err != nil || isErr || !strings.HasPrefix(txt, "# SANset daily report") {
+		t.Errorf("daily_report tool: %v %v %.200s", isErr, err, txt)
+	}
+	past := time.Now().AddDate(0, 0, -2).Format(time.DateOnly)
+	var old Report
+	if code := get(t, h, "/api/report?date="+past, &old); code != 200 || old.Today || !old.Sections[1].OnlyToday {
+		t.Errorf("past report: %d %+v", code, old.Sections)
+	}
+	if code := get(t, h, "/api/report?date=2999-01-01", nil); code != 400 {
+		t.Errorf("future report: %d", code)
 	}
 }
 

@@ -20,6 +20,7 @@ func (s *Server) SetCheckIgnores(rules []config.CheckIgnore) {
 	s.CheckIgnores = rules
 	s.checkGen++
 	s.srcMu.Unlock()
+	s.healthCache.reset() // accepted findings no longer deduct
 }
 
 func (s *Server) checkIgnores() []config.CheckIgnore {

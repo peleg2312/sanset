@@ -195,7 +195,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	}
 	if v := p.pick("fab-crc", "Bit errors (bad optic or cable) on the host's switch port", "host", false); v != nil {
 		if pt := hostPort(v); pt != nil {
-			pt.CRC = 420
+			pt.CRC, pt.RxDBm = 420, -11.6 // the optic's Rx is under its warning level
 		}
 		hostSlow(v, 6)
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -93,6 +94,16 @@ type Collector struct {
 	lastHash string
 	// matched: fuzzy metric -> NX-OS keys that fed it in the last cycle (for probe).
 	matched map[string]map[string]bool
+	// optics: last SFP readings (hourly); opticsOff when the release refused the command.
+	optics    map[string]*Optic
+	opticsAt  time.Time
+	opticsOff time.Time
+	// health: last switch health read (every mds.health_every);
+	// healthSkip: commands that broke a joined call, left out for a week.
+	health      *Health
+	healthAt    time.Time
+	healthTried time.Time
+	healthSkip  map[string]time.Time
 }
 
 // NewCollector wraps a client.
@@ -211,6 +222,24 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			r.Samples = append(r.Samples, FlowSamples(src.Name, src.MDS.Fabric, flows, now)...)
 			r.State = append(r.State, metrics.NewSample("sanset_mds_flows", float64(len(flows)), now,
 				metrics.L("instance", src.Name), metrics.L("fabric", src.MDS.Fabric)))
+		}
+	}
+	if src.MDS.ReadOptics() && (col.optics == nil || now.Sub(col.opticsAt) >= inventoryEvery) &&
+		now.Sub(col.opticsOff) >= 24*time.Hour {
+		if err := col.readOptics(ctx, now); err != nil {
+			errs = append(errs, fmt.Errorf("optics: %w", err))
+		}
+		if col.optics != nil {
+			r.State = append(r.State, OpticSamples(src.Name, src.MDS.Fabric, col.optics, col.opticsAt)...)
+		}
+	}
+	if src.MDS.ReadHealth() && (col.health == nil || now.Sub(col.healthAt) >= src.MDS.HealthInterval()) &&
+		now.Sub(col.healthTried) >= 30*time.Minute {
+		col.healthTried = now
+		if err := col.readHealth(ctx, now); err != nil {
+			errs = append(errs, fmt.Errorf("health: %w", err))
+		} else {
+			r.State = append(r.State, HealthSamples(src.Name, src.MDS.Fabric, col.health)...)
 		}
 	}
 	base := []metrics.Label{metrics.L("instance", src.Name), metrics.L("fabric", src.MDS.Fabric)}
@@ -346,6 +375,37 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		rec.R.Note("zones", fmt.Sprintf("%d (read %v, %d members without a pWWN)", len(inv.Zones), inv.ZonesRead, unres))
 	}
 	rec.R.Note("samples", strconv.Itoa(len(res.Samples)))
+	if c.src.MDS.ReadOptics() {
+		switch {
+		case !col.opticsOff.IsZero():
+			rec.R.Note("optics", "refused by this release ("+OpticsCommand+")")
+		case len(col.optics) == 0:
+			rec.R.Note("optics", "no port with a monitored optic (check the keys on this release)")
+		default:
+			keys := map[string]bool{}
+			for _, o := range col.optics {
+				for _, k := range o.Keys {
+					keys[k] = true
+				}
+			}
+			rec.R.Note("optics", fmt.Sprintf("%d ports; keys %s", len(col.optics), strings.Join(sortedKeys(keys), " ")))
+		}
+	}
+	if h := col.health; h != nil {
+		for _, cmd := range HealthCommands {
+			switch {
+			case h.Refused[cmd] != "":
+				rec.R.Note("health: "+cmd, "refused: "+h.Refused[cmd])
+			case len(h.Keys[cmd]) == 0:
+				rec.R.Note("health: "+cmd, "answered, no known key (empty, or check the keys on this release)")
+			default:
+				rec.R.Note("health: "+cmd, "keys "+strings.Join(h.Keys[cmd], " "))
+			}
+		}
+		for _, c := range Judge(h.Values, h.Details) {
+			rec.R.Note("health check "+c.Name, c.State+": "+c.Reason)
+		}
+	}
 	for _, fc := range fuzzyCounters {
 		keys := sortedKeys(col.matched[fc.metric])
 		if len(keys) == 0 {
@@ -363,4 +423,66 @@ func nxosVersion(body any) string {
 		return str(first(m, nil, "nxos_ver_str", "sys_ver_str", "kickstart_ver_str"))
 	}
 	return ""
+}
+
+// readOptics reads the SFP table in its own call, so a large or refused answer
+// cannot spoil the counters. A release that refuses the command is asked
+// again a day later, not every hour.
+func (col *Collector) readOptics(ctx context.Context, now time.Time) error {
+	outs, err := col.c.Show(ctx, OpticsCommand)
+	if err != nil {
+		return err
+	}
+	col.opticsAt = now
+	if outs[0].Err != nil {
+		slog.Debug("optics refused", "switch", col.c.src.Name, "err", outs[0].Err)
+		col.opticsOff, col.optics = now, map[string]*Optic{}
+		return nil
+	}
+	col.optics = ParseOptics(outs[0].Body)
+	return nil
+}
+
+// readHealth reads every health command in ONE call. A command the release
+// refuses only leaves its own checks unknown. If a release breaks the whole
+// joined call instead (fewer outputs than commands), the commands are asked
+// one by one this once, and the ones refused are left out for a week.
+func (col *Collector) readHealth(ctx context.Context, now time.Time) error {
+	var cmds []string
+	for _, c := range HealthCommands {
+		if now.Sub(col.healthSkip[c]) >= 7*24*time.Hour {
+			cmds = append(cmds, c)
+		}
+	}
+	outs, err := col.c.Show(ctx, cmds...)
+	if errors.Is(err, errOutputCount) {
+		slog.Info("health: joined call broken, asking one by one", "switch", col.c.src.Name, "err", err)
+		outs, err = nil, nil
+		if col.healthSkip == nil {
+			col.healthSkip = map[string]time.Time{}
+		}
+		for _, c := range cmds {
+			o, e := col.c.Show(ctx, c)
+			if e != nil && !errors.Is(e, errOutputCount) {
+				return e
+			}
+			if e != nil {
+				o = []Output{{Cmd: c, Err: e}}
+			}
+			if o[0].Err != nil {
+				col.healthSkip[c] = now
+			}
+			outs = append(outs, o[0])
+		}
+	}
+	if err != nil {
+		return err
+	}
+	for c, at := range col.healthSkip {
+		if now.Sub(at) < 7*24*time.Hour {
+			outs = append(outs, Output{Cmd: c, Err: fmt.Errorf("left out since %s: it broke the joined call", at.Format(time.DateOnly))})
+		}
+	}
+	col.health, col.healthAt = ParseHealth(outs, now), now
+	return nil
 }

@@ -1,0 +1,1 @@
+{"storageGroupName": "SG_APP", "symmetrixId": "000120000001", "volumeRdfTypes": ["R1"], "modes": ["Asynchronous"], "totalTracks": 81920, "largerRdfSides": ["Equal"], "rdfGroupNumber": 20, "states": ["Consistent", "Suspended"]}

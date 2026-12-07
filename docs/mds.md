@@ -16,7 +16,8 @@ Read-only: the client only sends `cli_show`, and every command must pass
   `sanset_mds_port_{rx,tx}_{bytes,frames}_total`, `_crc_errors_total`,
   `_{rx,tx}_errors_total`, `_{rx,tx}_discards_total`, `_{rx,tx}_bytes_per_second`,
   `_utilization_ratio`, `_up`, and when the release reports them
-  `_txwait_total`, `_credit_loss_total`, `_timeout_discards_total`.
+  `_txwait_total`, `_rxwait_total` (NX-OS 8.5+), `_credit_loss_total`, `_timeout_discards_total`.
+  The congestion page reads TxWait and RxWait as culprit, victim or spreading (docs/congestion.md).
   NX-API has no sample time, so samples carry the collection time. Counters are
   cumulative, so a missed cycle is covered by the next delta (no-gap rule 3).
 - Inventory (ports, FLOGI/FDISC logins, active zones) saved to
@@ -26,6 +27,15 @@ Read-only: the client only sends `cli_show`, and every command must pass
   The VM path gets the MDS port and VSAN of each HBA and the zoned array ports.
   Issues: `hba_not_logged_in`, `hba_not_zoned` (only on a fabric whose zones
   were read), `zone_member_unresolved`.
+- SFP optics, hourly, in their own call: `show interface transceiver details`
+  gives `sanset_mds_sfp_{rx,tx}_power_dbm`, `_temperature_celsius` and the
+  optic's own `_{rx,tx}_power_{warn,alarm}_low_dbm` (state series). `mds.optics: false`
+  turns it off; a release that refuses the command is asked again a day later.
+  See docs/optics.md.
+- Switch health, every `mds.health_every` (default 6h), in its own call: ten
+  plain show commands (resources, flash, cores, CFS and zone locks, FCNS vs
+  FLOGI, modules, creditmon, version) give `sanset_mds_health_{value,check,detail}`.
+  See docs/switch-health.md.
 - SAN Analytics, where the switch has it: per-flow ECT and DAL counters
   (`sanset_mds_flow_*`), one `show analytics query` per side per cycle, plus
   per-LUN detail on demand. See docs/flows.md.
@@ -35,7 +45,17 @@ Read-only: the client only sends `cli_show`, and every command must pass
 | Assumption | Where it comes from | Probe shows |
 | --- | --- | --- |
 | `show interface` keys (`rx_invalid_crc`, `rx_bytes`, `rx_rate_bytes_ps`, `oper_speed`, ...) | Cisco MDS NX-API reference | `samples`, `ports` |
-| TxWait / credit loss keys contain `txwait` / `credit_loss` / `timeout_discard` in `show interface counters detailed` | not documented per release | which keys matched, or "no matching key" |
+| TxWait / RxWait / credit loss keys contain `txwait` / `rxwait` / `credit_loss` / `timeout_discard` in `show interface counters detailed` | not documented per release | which keys matched, or "no matching key" |
+| `show interface transceiver details` rows carry `interface`, and beneath it keys naming Rx/Tx power (`rx_pwr`, `tx_pwr`), `temperature` and their low warning / alarm levels (`*_warn_lo`, `*_alrm_lo`), values as numbers or strings with units | Nexus NX-API layout; MDS not documented | `optics`: ports read and the keys that matched |
+| `show system resources`: `cpu_state_idle` (or `_user` + `_kernel`), `memory_usage_total` / `_used` / `_free`, `current_memory_status` | Nexus NX-API layout | `health: show system resources` keys |
+| `show system internal flash` has a row whose value names `/bootflash` with df columns (`1K-blocks`, `Used`, `Available`, `Use%`) in KB | NX-OS CLI columns; JSON not documented | `health: show system internal flash` keys |
+| `show cores` rows carry `process_name` / `pid` and a `date`; an empty body means no cores | CLI columns | `health: show cores` keys |
+| `show cfs lock` rows carry an application key (`application_name`) and `user_name` | CLI columns | `health: show cfs lock` keys |
+| `show zone status` rows carry `vsan_id` and `session` ("none" when free) | CLI columns | `health: show zone status` keys |
+| `show fcns database local` rows carry `fcid` under a row with `vsan_id` | CLI columns | `health: show fcns database local` keys |
+| `show module` rows carry `modinf` + `status`, and `modwwn` + `sw` (software version) | Nexus NX-API layout | `health: show module` keys |
+| `show process creditmon credit-loss-events` answers JSON at all; rows carry `interface` and a `timestamp` like `Thu Dec  3 10:11:12 2026` | not documented; may be text-only on some releases | refused, or the keys read |
+| `show version` carries `kern_uptm_{days,hrs,mins,secs}`, `rr_reason`, `rr_ctime` | Nexus NX-API layout | `health: show version` keys |
 | `show zoneset active` rows carry `zone_name` and members carry a `wwn` | not documented in the NX-API reference | zones, members without a pWWN |
 | Server vHBAs appear in the MDS FLOGI database (UCS FIs in NPV / end-host mode) | standard UCS design | `flogi logins` count |
 

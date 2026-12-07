@@ -33,6 +33,7 @@ type GroupCap struct {
 	Owner                  string
 	OwnerBy                string // name (a rule matched) | use (who uses it) | none
 	Owners                 int    // distinct owners of its devices (more than 1: shared)
+	App                    string // its app (Settings, Apps), PowerMax groups only
 }
 
 // OwnerCap is one owner with everything it holds; a device in several
@@ -58,6 +59,7 @@ type capSummary struct {
 }
 
 type breakdown struct {
+	alloc   map[string][2]*float64 // used and 30-day-old used per array/group, for the app showback
 	groups  []GroupCap
 	owners  []OwnerCap
 	summary capSummary
@@ -164,10 +166,16 @@ func (s *Server) capRoutes(mux *http.ServeMux) {
 		}
 		qv := r.URL.Query()
 		q, array, owner, platform := strings.ToLower(qv.Get("q")), qv.Get("array"), qv.Get("owner"), qv.Get("platform")
+		app := qv.Get("app")
+		ai, err := s.appIndexFor(t, app)
+		if err != nil {
+			return nil, err
+		}
 		rows := make([]GroupCap, 0, len(b.groups))
 		for _, g := range b.groups {
+			g.App = ai.groupApp(g.Platform, g.Array, g.Group)
 			if (q == "" || strings.Contains(strings.ToLower(g.Group), q)) && (array == "" || g.Array == array) &&
-				(owner == "" || g.Owner == owner) && (platform == "" || g.Platform == platform) {
+				(owner == "" || g.Owner == owner) && (platform == "" || g.Platform == platform) && appMatch(app, g.App) {
 				rows = append(rows, g)
 			}
 		}
@@ -308,6 +316,7 @@ func (s *Server) breakdown(t *topology.Snapshot) (*breakdown, error) {
 			rules = defaultOwners
 		}
 		b := buildBreakdown(hs, compileOwners(rules), alloc)
+		b.alloc = alloc
 		b.summary.Rules = len(own)
 		if merr != nil {
 			slog.Warn("capacity breakdown: no used space", "err", merr)
@@ -355,6 +364,12 @@ func (s *Server) groupAlloc(ctx context.Context, now time.Time) (map[string][2]*
 }
 
 func buildBreakdown(hs []topology.Holding, rules []ownerRule, alloc map[string][2]*float64) *breakdown {
+	return buildBreakdownBy(hs, func(h *topology.Holding) (string, string) { return ownerOf(rules, h) }, alloc)
+}
+
+// buildBreakdownBy is buildBreakdown with any way of naming a holding's
+// owner (an owner rule, or its app).
+func buildBreakdownBy(hs []topology.Holding, ownerOf func(*topology.Holding) (string, string), alloc map[string][2]*float64) *breakdown {
 	type gkey struct{ platform, array, group string }
 	type gacc struct {
 		GroupCap
@@ -368,7 +383,7 @@ func buildBreakdown(hs []topology.Holding, rules []ownerRule, alloc map[string][
 	// First pass: provisioned bytes per group, and each holding's owner.
 	for i := range hs {
 		h := &hs[i]
-		o, by := ownerOf(rules, h)
+		o, by := ownerOf(h)
 		owned[i] = o
 		oc := owners[o]
 		if oc == nil {

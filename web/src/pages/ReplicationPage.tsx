@@ -1,0 +1,164 @@
+import "./storage.css";
+import { Link, useSearchParams } from "react-router-dom";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { api, arrayLabel, bytes, enc, num, qs, type ReplCount, type ReplItem, type ReplicationResp } from "../api";
+import { Failed, Loading } from "../components/Status";
+import { FilterInput } from "../components/FilterInput";
+
+const PAGE = 100;
+
+const kinds: { kind: ReplItem["Kind"]; title: string; note: string }[] = [
+  { kind: "srdf", title: "PowerMax SRDF", note: "Per storage group and RDF group. Hourly state; SRDF/A lag every 5 minutes." },
+  { kind: "snapmirror", title: "NetApp SnapMirror", note: "Per relationship, from Harvest. Late when lag is over twice the schedule." },
+  { kind: "snapshots", title: "Snapshot sprawl", note: "SnapVX snapshots per storage group, ONTAP snapshots per volume." },
+];
+
+function dur(s: number | null | undefined): string {
+  if (s == null) return "–";
+  if (s < 120) return `${Math.round(s)}s`;
+  if (s < 7200) return `${Math.round(s / 60)}m`;
+  if (s < 48 * 3600) return `${(s / 3600).toFixed(1).replace(/\.0$/, "")}h`;
+  return `${Math.round(s / 86400)}d`;
+}
+
+function ago(unix: number | null): string {
+  return unix ? `${dur(Date.now() / 1000 - unix)} ago` : "–";
+}
+
+function sys(it: ReplItem) {
+  return it.Platform === "PowerMax" ? <span className="mono" title={it.System}>{arrayLabel(it.System)}</span> : it.System;
+}
+
+function object(it: ReplItem) {
+  if (it.Platform === "PowerMax") return <Link to={`/luns?group=${enc(`${it.System}/${it.Object}`)}`} title={it.Object}>{it.Object}</Link>;
+  return <span className="mono" title={it.Object}>{it.Object}</span>;
+}
+
+function Tile({ title, c, on, click }: { title: string; c: ReplCount; on: boolean; click: () => void }) {
+  const bad = c.Crit + c.Warn;
+  return (
+    <button type="button" className={`pn rp-tile${on ? " on" : ""}`} aria-pressed={on} onClick={click}>
+      <span className="rp-t">{title}</span>
+      <b className={c.Crit ? "crit" : c.Warn ? "warn" : "ok"}>{bad ? num(bad) : "OK"}</b>
+      <small>{bad ? `${num(c.Crit)} critical · ${num(c.Warn)} warning of ${num(c.Total)}` : `${num(c.Total)} checked`}</small>
+    </button>
+  );
+}
+
+function Row({ it }: { it: ReplItem }) {
+  const lagBad = it.LagSec != null && it.LimitSec ? it.LagSec > it.LimitSec : false;
+  return (
+    <tr title={it.Text}>
+      <td><span className={`tag ${it.Severity}`}>{it.Problem || "OK"}</span></td>
+      <td>{sys(it)}</td>
+      <td>{object(it)}</td>
+      {it.Kind === "srdf" && (
+        <>
+          <td>{it.Group}</td>
+          <td><span className="mono" title={it.Remote}>{arrayLabel(it.Remote)}</span></td>
+          <td>{it.Mode}{it.State ? <small className="rp-sub">{it.State}</small> : null}</td>
+          <td className={`r${lagBad ? " warn" : ""}`}>{it.LagSec != null ? dur(it.LagSec) : it.Mode.toLowerCase().includes("async") ? "–" : "sync"}</td>
+          <td className="r">{it.Tracks ? num(Math.round(it.Tracks)) : "–"}</td>
+        </>
+      )}
+      {it.Kind === "snapmirror" && (
+        <>
+          <td className="mono" title={it.Source}>{it.Source}</td>
+          <td>{it.Schedule || "none"}<small className="rp-sub">{it.Mode}</small></td>
+          <td className={`r${lagBad ? " warn" : ""}`}>{dur(it.LagSec)}</td>
+          <td className="r">{ago(it.LastTransfer)}</td>
+          <td className="r">{it.TransferBytes ? bytes(it.TransferBytes) : "–"}</td>
+        </>
+      )}
+      {it.Kind === "snapshots" && (
+        <>
+          <td>{it.Platform}</td>
+          <td className="r">{it.Snapshots != null ? num(it.Snapshots) : "–"}</td>
+          <td className="r">{it.SnapPct != null ? `${it.SnapPct}%` : "–"}</td>
+          <td className="rp-why">{it.Text}</td>
+        </>
+      )}
+    </tr>
+  );
+}
+
+const heads: Record<ReplItem["Kind"], string[]> = {
+  srdf: ["Storage group", "RDF group", "Remote", "Mode", "Lag", "Owed tracks"],
+  snapmirror: ["Destination", "Source", "Schedule", "Lag", "Last transfer", "Size"],
+  snapshots: ["Group or volume", "Platform", "Snapshots", "Space", "Why"],
+};
+
+// Replication health: SRDF pairs, SnapMirror relationships and snapshot sprawl, problems first.
+export function ReplicationPage() {
+  const [sp, setSp] = useSearchParams();
+  const kind = (sp.get("kind") ?? "") as ReplItem["Kind"] | "";
+  const all = sp.get("show") === "all";
+  const text = sp.get("q") ?? "";
+  const offset = Number(sp.get("offset") ?? 0) || 0;
+  const set = (kv: Record<string, string>) => {
+    const n = new URLSearchParams(sp);
+    for (const [k, v] of Object.entries(kv)) {
+      if (v) n.set(k, v);
+      else n.delete(k);
+    }
+    if (!("offset" in kv)) n.delete("offset");
+    setSp(n, { replace: true });
+  };
+  const url = `/api/replication${qs({ kind, show: all ? "all" : "", q: text, offset, limit: PAGE })}`;
+  const q = useQuery({ queryKey: ["replication", url], queryFn: ({ signal }) => api<ReplicationResp>(url, signal), refetchInterval: 60_000, placeholderData: keepPreviousData });
+  if (q.isPending) return <Loading what="replication" />;
+  if (q.isError) return <Failed error={q.error} />;
+  const d = q.data;
+  const bad = d.SRDF.Crit + d.SRDF.Warn + d.SnapMirror.Crit + d.SnapMirror.Warn + d.Snapshots.Crit + d.Snapshots.Warn;
+  return (
+    <>
+      <div className="st-head">
+        <h1>Replication<small>{bad ? `${num(bad)} problem${bad === 1 ? "" : "s"}` : "all healthy"}</small></h1>
+        <p className="note">SRDF not Synchronized or Consistent, SRDF/A lag over {dur(d.SRDFLagWarn)}, SnapMirror unhealthy or over twice its schedule, {d.SnapWarn}+ snapshots or snapshots past their reserve.</p>
+      </div>
+      {d.Errors?.length ? <p className="note warn">Some data is missing: {d.Errors.join("; ")}</p> : null}
+      <div className="rp-tiles">
+        <Tile title="SRDF" c={d.SRDF} on={kind === "srdf"} click={() => set({ kind: kind === "srdf" ? "" : "srdf" })} />
+        <Tile title="SnapMirror" c={d.SnapMirror} on={kind === "snapmirror"} click={() => set({ kind: kind === "snapmirror" ? "" : "snapmirror" })} />
+        <Tile title="Snapshots" c={d.Snapshots} on={kind === "snapshots"} click={() => set({ kind: kind === "snapshots" ? "" : "snapshots" })} />
+      </div>
+      <div className="rp-tools">
+        <div className="seg sm" role="group" aria-label="Which rows">
+          <button type="button" aria-pressed={!all} onClick={() => set({ show: "" })}>Problems</button>
+          <button type="button" aria-pressed={all} onClick={() => set({ show: "all" })}>All</button>
+        </div>
+        <FilterInput className="inp" aria-label="Filter" value={text} placeholder="Array, cluster, group, volume" onCommit={(v) => set({ q: v })} />
+      </div>
+      {!d.Items.length && (
+        <section className="pn rp-empty">
+          <p>{all || text ? "Nothing matches." : "No replication problem: every SRDF pair and SnapMirror relationship is healthy and on time."}</p>
+        </section>
+      )}
+      {kinds.map(({ kind: k, title, note }) => {
+        const rows = d.Items.filter((it) => it.Kind === k);
+        if (!rows.length) return null;
+        return (
+          <section key={k} className="pn rp-sec fadein" aria-label={title}>
+            <div className="ph"><h2>{title}<small>{num(rows.length)}</small></h2><span className="note">{note}</span></div>
+            <table className={`fixed rp-tbl rp-${k}`} style={{ opacity: q.isPlaceholderData ? 0.5 : 1 }}>
+              <thead>
+                <tr><th>State</th><th>{k === "snapmirror" ? "Cluster" : k === "srdf" ? "Array" : "System"}</th>{heads[k].map((h, i) => <th key={h} className={(k === "srdf" && i >= 4) || (k === "snapmirror" && i >= 3) || (k === "snapshots" && (i === 2 || i === 3)) ? "r" : ""}>{h}</th>)}</tr>
+              </thead>
+              <tbody>{rows.map((it) => <Row key={`${it.Kind}/${it.System}/${it.Object}/${it.Group}`} it={it} />)}</tbody>
+            </table>
+            {rows[0].Severity !== "ok" && <p className="note rp-foot">{rows[0].Text}</p>}
+          </section>
+        );
+      })}
+      {d.Total > PAGE && (
+        <div className="st-foot">
+          <span>{num(offset + 1)} to {num(offset + d.Items.length)} of {num(d.Total)}</span>
+          <span style={{ display: "flex", gap: 6 }}>
+            <button type="button" className="btn xs" disabled={offset === 0} onClick={() => set({ offset: String(Math.max(0, offset - PAGE)) })}>Previous</button>
+            <button type="button" className="btn xs" disabled={offset + PAGE >= d.Total} onClick={() => set({ offset: String(offset + PAGE) })}>Next</button>
+          </span>
+        </div>
+      )}
+    </>
+  );
+}

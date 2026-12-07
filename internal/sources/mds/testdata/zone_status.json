@@ -1,0 +1,4 @@
+{"TABLE_zone_status": {"ROW_zone_status": [
+  {"vsan_id": "10", "default_zone": "deny", "distribute": "full", "interop": "default", "mode": "enhanced", "merge_control": "allow", "session": "none", "hard_zoning": "enabled", "smart_zoning": "disabled"},
+  {"vsan_id": "20", "default_zone": "deny", "distribute": "full", "interop": "default", "mode": "enhanced", "merge_control": "allow", "session": "cli [netops1]", "hard_zoning": "enabled", "smart_zoning": "disabled"}
+]}}

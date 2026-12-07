@@ -15,6 +15,7 @@ type Snapshot struct {
 	mu       sync.Mutex
 	reclaim  *Reclaim              // cached: a snapshot never changes
 	holdings []Holding             // cached, as reclaim
+	appGraph *AppGraph             // cached, as reclaim
 	sgPorts  map[GroupKey][]string // cached, as reclaim
 
 	swMu     sync.Mutex

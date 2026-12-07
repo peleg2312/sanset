@@ -174,3 +174,21 @@ func TestSnapshotSwapUnderLoad(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// A replaced snapshot nobody holds stays open for MinHold (Get callers and
+// background refreshes may still read it), then closes.
+func TestSnapshotMinHold(t *testing.T) {
+	fixture := fixtureDB(t)
+	dir := t.TempDir()
+	s := &Snapshots{Dir: dir, MaxHold: time.Hour, MinHold: 150 * time.Millisecond}
+	s.swap(openSnap(t, copyDB(t, fixture, dir, "topology-old.db")), true)
+	old, _ := s.Get()
+	s.swap(openSnap(t, copyDB(t, fixture, dir, "topology-new.db")), true)
+	if err := usable(old); err != nil {
+		t.Fatalf("closed before MinHold: %v", err)
+	}
+	time.Sleep(400 * time.Millisecond)
+	if err := usable(old); err == nil {
+		t.Fatal("still open after MinHold")
+	}
+}

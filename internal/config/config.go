@@ -50,10 +50,20 @@ type API struct {
 	// CheckIgnores hide SAN health check findings that are known and accepted
 	// (a host that is single-HBA on purpose). Set from the Health checks page.
 	CheckIgnores []CheckIgnore `yaml:"check_ignores"`
-	MCP          MCP           `yaml:"mcp"` // SANset as a read-only MCP server at /mcp
-	AI           AI            `yaml:"ai"`  // in-app assistant through the site's model gateway
+	// Apps tags objects with an application and owner team (rules and
+	// imported CSV tags) for the app filters and the Apps showback page.
+	Apps Apps `yaml:"apps"`
+	MCP  MCP  `yaml:"mcp"` // SANset as a read-only MCP server at /mcp
+	AI   AI   `yaml:"ai"`  // in-app assistant through the site's model gateway
+	// MetricsDB is the metrics database as deployed (the chart writes it, for
+	// the Settings screen; SANset reads through vmauth_url and metrics).
+	MetricsDB MetricsDB `yaml:"metrics_db"`
 	// Thresholds decide what is slow or busy. Empty fields take the defaults.
 	Thresholds Thresholds `yaml:"thresholds"`
+	// StaleAfter overrides, per source type, how old a source's newest
+	// numbers may be before pages mark them stale (docs/freshness.md),
+	// e.g. {unisphere: 10m, aria: 15m}.
+	StaleAfter map[string]Duration `yaml:"stale_after,omitempty"`
 	// Settings is the Settings screen: who may change SANset's own config
 	// from the UI and where the changes are kept (never a source system).
 	Settings Settings `yaml:"settings"`
@@ -97,9 +107,12 @@ type OwnerRule struct {
 // already runs (vmauth_url pointing outside the chart). The bundled vmauth
 // needs none.
 type MetricsRead struct {
-	Username     string `yaml:"username"`      // basic auth
-	PasswordFile string `yaml:"password_file"` // e.g. /etc/sanset/secrets/vm-read
-	CAFile       string `yaml:"ca_file"`       // for an https:// URL with an internal CA
+	Username        string `yaml:"username"`          // basic auth
+	PasswordFile    string `yaml:"password_file"`     // e.g. /etc/sanset/secrets/vm-read
+	BearerTokenFile string `yaml:"bearer_token_file"` // instead of basic auth: Authorization: Bearer <file content>
+	CAFile          string `yaml:"ca_file"`           // for an https:// URL with an internal CA
+	// InsecureSkipVerify skips the certificate check (lab only; off by default).
+	InsecureSkipVerify bool `yaml:"insecure_skip_verify"`
 }
 
 // Auth is sign-in with an Active Directory username and password. SANset
@@ -215,7 +228,33 @@ type MDSOptions struct {
 	// Zones: read "show zoneset active" hourly. Default true; one switch per
 	// fabric is enough, so it may be turned off on the others.
 	Zones *bool `yaml:"zones,omitempty"`
+	// Optics: read "show interface transceiver details" (SFP Rx/Tx power,
+	// temperature) hourly in its own call. Default true.
+	Optics *bool `yaml:"optics,omitempty"`
+	// Health: read the switch health checks (CPU, memory, bootflash, cores,
+	// locks, FCNS, modules, credit loss, uptime) in one call every
+	// HealthEvery (default 6h). Default true. docs/switch-health.md.
+	Health      *bool    `yaml:"health,omitempty"`
+	HealthEvery Duration `yaml:"health_every,omitempty"`
 }
+
+// ReadHealth reports whether the switch health checks are read.
+func (o MDSOptions) ReadHealth() bool { return o.Health == nil || *o.Health }
+
+// HealthInterval is how often the health checks are read (default 6h, at least 1h).
+func (o MDSOptions) HealthInterval() time.Duration {
+	switch d := o.HealthEvery.Duration; {
+	case d == 0:
+		return 6 * time.Hour
+	case d < time.Hour:
+		return time.Hour
+	default:
+		return d
+	}
+}
+
+// ReadOptics reports whether this switch's SFP readings are read.
+func (o MDSOptions) ReadOptics() bool { return o.Optics == nil || *o.Optics }
 
 // ReadZones reports whether this switch's active zoneset is read.
 func (o MDSOptions) ReadZones() bool { return o.Zones == nil || *o.Zones }
@@ -439,6 +478,7 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("api.owners[%d]: on must be group, cluster or namespace", i))
 		}
 	}
+	errs = append(errs, c.API.Apps.validate()...)
 	errs = append(errs, c.API.Thresholds.validate()...)
 	switch c.API.Settings.Editors {
 	case "", EditorsAdmins, EditorsEveryone, EditorsNobody:

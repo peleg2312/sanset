@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
 )
 
 // Tool is one read-only question an AI client can ask SANset.
@@ -28,8 +30,14 @@ type Tool struct {
 	Title       string
 	Description string
 	Schema      map[string]any // JSON Schema of the arguments
-	run         func(ctx context.Context, s *Server, a args) (any, error)
+	// Uses lists the source types whose numbers the answer carries; when one
+	// is stale the answer starts with a "Stale data:" line (docs/freshness.md).
+	Uses []string
+	run  func(ctx context.Context, s *Server, a args) (any, error)
 }
+
+// textAnswer is an answer that is already text (Markdown): sent as it is, not as JSON.
+type textAnswer string
 
 // maxToolBytes caps one answer, so a model's context is never flooded; lists
 // say how to page instead.
@@ -133,6 +141,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "slow_now", Title: "What is slow now",
+		Uses: []string{config.TypeAria, config.TypeUnisphere, config.TypePowerFlex},
 		Description: "Estate-wide view of storage latency right now: the slowest VMs (write latency over the slow threshold and well above their 4-week normal), " +
 			"the most common causes, arrays and the storage groups that are slow. Use for 'is anything slow', 'what is the worst now'.",
 		Schema: obj(map[string]any{"limit": pInt("slow VMs to list, default 25, at most 200")}),
@@ -151,6 +160,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "insights", Title: "Off normal and filling up",
+		Uses: []string{config.TypeUnisphere, config.TypePowerFlex},
 		Description: "What stands out now: storage groups, PowerFlex volumes and NetApp volumes whose write latency is several times their " +
 			"4-week normal, and pools (PowerMax SRPs, PowerFlex pools, ONTAP aggregates) that will be full soon at their current growth.",
 		Schema: obj(map[string]any{"days": pInt("list pools full within this many days, default 90")}),
@@ -173,6 +183,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "diagnose_vm", Title: "Why is this VM slow",
+		Uses: []string{config.TypeAria, config.TypeUnisphere, config.TypeMDS, config.TypePowerFlex},
 		Description: "SANset's diagnosis of one VM's storage latency: a verdict (where the time goes and the cause code), each hop checked " +
 			"(host/HBA, fabric, array front end, storage group, pool, NetApp or PowerFlex), neighbours that grew, and what SANset cannot see. " +
 			"Cause codes are listed in docs/diagnosis.md. Prefer this over reading raw numbers.",
@@ -261,6 +272,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "noisy_neighbours", Title: "Noisy neighbours",
+		Uses: []string{config.TypeAria, config.TypeUnisphere, config.TypePowerFlex},
 		Description: "Shared resources under stress now (last 15 minutes): PowerMax front-end directors and ports, arrays (pool), PowerFlex pools. " +
 			"For each: what makes it busy, the storage groups or volumes that grew (greedy: IOPS well above their 7-day normal) and the ones " +
 			"slower than their normal (victims), with VM counts and a one-line verdict. Use when several workloads slow down together.",
@@ -270,7 +282,102 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "fabric_congestion", Title: "Fabric congestion",
+		Uses: []string{config.TypeMDS},
+		Description: "Cisco MDS ports in congestion now (last 15 minutes), read as Cisco does: culprits (TxWait on a host or array port = slow drain; " +
+			"waiting on a busy link = over-utilization), links between switches spreading it, and victims (RxWait on a device port: the switch " +
+			"holds credits back). Each with TxWait %, RxWait %, utilization, credit loss and the worst TxWait in 24 h.",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/fabric/congestion", nil)
+		},
+	},
+	{
+		Name: "fabric_optics", Title: "SFP optics",
+		Uses: []string{config.TypeMDS},
+		Description: "Cisco MDS port optics (SFP) read hourly: Rx/Tx power in dBm against each optic's own low warning and alarm levels, " +
+			"and Rx against its own 7-day normal. bad = below the alarm level, weak = below the warning level, dropping = Rx fell 1.5 dB or more " +
+			"below normal. Each with what is attached, temperature and CRC errors in 24 h. all=true lists healthy optics too.",
+		Schema: obj(map[string]any{"all": pBool("include healthy optics")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{}
+			setFlag(q, "all", a.flag("all"))
+			return s.get(ctx, "/api/fabric/optics", q)
+		},
+	},
+	{
+		Name: "replication_health", Title: "Replication health",
+		Description: "Replication problems first: PowerMax SRDF pairs per storage group and RDF group that are not Synchronized/Consistent " +
+			"(suspended, split, failed over, syncing) or whose SRDF/A lag is over 2 minutes; NetApp SnapMirror relationships that ONTAP calls " +
+			"unhealthy or that lag more than twice their schedule; and snapshot sprawl (PowerMax SnapVX snapshots per storage group, ONTAP " +
+			"snapshots per volume: too many, or spilling past the snapshot reserve). Each with a one-line verdict. Totals per kind.",
+		Schema: obj(map[string]any{
+			"kind":  pEnum("only this kind", "srdf", "snapmirror", "snapshots"),
+			"all":   pBool("include healthy pairs and relationships, not only problems"),
+			"query": pStr("text to match in array, cluster, storage group, volume or RDF group"),
+			"limit": pInt("rows, default 50, at most 200"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := pageArgs(a, 50)
+			if k := a.str("kind"); k != "" {
+				q.Set("kind", k)
+			}
+			if t := a.str("query"); t != "" {
+				q.Set("q", t)
+			}
+			if a.flag("all") {
+				q.Set("show", "all")
+			}
+			return s.get(ctx, "/api/replication", q)
+		},
+	},
+	{
+		Name: "fabric_switch_health", Title: "MDS switch health",
+		Description: "Cisco MDS switch health checks, read every few hours with plain show commands: CPU, memory, bootflash free space, " +
+			"core files, CFS and zone locks held, FCNS vs FLOGI count, module software mismatch or failed module, credit-loss events in 7 days, " +
+			"uptime and last reload. Each check is pass, warn, fail or unknown (not read) with a one-line reason; switches worst first. " +
+			"switch=<name> for one switch.",
+		Schema: obj(map[string]any{"switch": pStr("one switch's name")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{}
+			if sw := a.str("switch"); sw != "" {
+				q.Set("switch", sw)
+			}
+			return s.get(ctx, "/api/fabric/switch-health", q)
+		},
+	},
+	{
+		Name: "health_scores", Title: "Health scores",
+		Uses: []string{config.TypeUnisphere, config.TypePowerFlex, config.TypeMDS, config.TypeAria},
+		Description: "CloudIQ-style health score 0-100 per PowerMax array, PowerFlex system, NetApp cluster, MDS switch and ESXi host, worst first. " +
+			"Each starts at 100; every open issue deducts 30 (critical), 10 (warning) or 2 (info), in five categories (performance, capacity, " +
+			"configuration, protection, components). Color is the worst category's band: good 95-100, fair 71-94, poor 0-70. Uncertain = some " +
+			"of its data is stale (the score may be too good). Give kind and name (host: vcenter/host) for one object with every deduction.",
+		Schema: obj(map[string]any{
+			"kind":  pEnum("only this kind", hkPowerMax, hkPowerFlex, hkNetApp, hkSwitch, hkHost),
+			"name":  pStr("one object (with kind): array serial, system, cluster, switch, or vcenter/host"),
+			"color": pEnum("only this band", "poor", "fair", "good"),
+			"query": pStr("text to match in the name or top issue"),
+			"limit": pInt("rows, default 30, at most 100"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			if n := a.str("name"); n != "" && a.str("kind") != "" {
+				parts := strings.Split(n, "/")
+				for i, p := range parts {
+					parts[i] = url.PathEscape(p)
+				}
+				return s.get(ctx, "/api/health/scores/"+url.PathEscape(a.str("kind"))+"/"+strings.Join(parts, "/"), nil)
+			}
+			q := pageArgs(a, 30)
+			q.Set("kind", a.str("kind"))
+			q.Set("color", a.str("color"))
+			q.Set("q", a.str("query"))
+			return s.get(ctx, "/api/health/scores", q)
+		},
+	},
+	{
 		Name: "vm_latency", Title: "VM latency history",
+		Uses: []string{config.TypeAria},
 		Description: "One VM's write/read latency (ms) and IOPS over a time range, summarised as now, average, peak and when the peak was. " +
 			"Use to see whether a problem is new, recurring or over.",
 		Schema: obj(map[string]any{"name": vmArgs["name"], "vcenter": vmArgs["vcenter"], "range": pEnum("time range, default 24h", "1h", "6h", "24h", "7d", "30d")}, "name"),
@@ -292,16 +399,18 @@ var toolList = []Tool{
 	},
 	{
 		Name: "list_vms", Title: "List VMs",
+		Uses: []string{config.TypeAria},
 		Description: "Page through VMs with filters, server-side. sort: name, -lat (slowest write first), -rlat (slowest read first), -iops. " +
 			"problems=true keeps VMs with path or LUN problems.",
 		Schema: obj(map[string]any{
 			"query": pStr("name filter"), "vcenter": pStr("vCenter"), "cluster": pStr("compute cluster"), "host": pStr("ESXi host"),
 			"has_rdm": pBool("only VMs with RDMs"), "problems": pBool("only VMs with problems"),
+			"app":  pStr("application (see the apps tool); - for VMs with no app"),
 			"sort": pEnum("order", "name", "-lat", "-rlat", "-iops"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
 		}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			q := pageArgs(a, 25)
-			for k, p := range map[string]string{"query": "q", "vcenter": "vc", "cluster": "cluster", "host": "host"} {
+			for k, p := range map[string]string{"query": "q", "vcenter": "vc", "cluster": "cluster", "host": "host", "app": "app"} {
 				q.Set(p, a.str(k))
 			}
 			setFlag(q, "rdm", a.flag("has_rdm"))
@@ -336,11 +445,13 @@ var toolList = []Tool{
 	},
 	{
 		Name: "list_luns", Title: "List LUNs",
+		Uses: []string{config.TypeUnisphere},
 		Description: "Page through LUNs and devices. kind: datastore, rdm, orphan, stale_rdm, conflict, openshift. slow=true lists devices in " +
 			"storage groups slow now, slowest first.",
 		Schema: obj(map[string]any{
 			"query": pStr("NAA or name filter"), "kind": pStr("LUN kind"), "array": pStr("array serial or name"),
 			"slow": pBool("only devices in slow storage groups"), "sort": pStr("order, e.g. -size"),
+			"app":   pStr("application (see the apps tool); - for LUNs with no app"),
 			"limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
 		}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
@@ -348,6 +459,7 @@ var toolList = []Tool{
 			q.Set("q", a.str("query"))
 			q.Set("kind", a.str("kind"))
 			q.Set("array", a.str("array"))
+			q.Set("app", a.str("app"))
 			setFlag(q, "slow", a.flag("slow"))
 			return s.get(ctx, "/api/luns", q)
 		},
@@ -377,6 +489,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "fabric_health", Title: "Fabric health",
+		Uses:        []string{config.TypeMDS},
 		Description: "Both SAN fabrics: switches, ISLs and port-channels, ports with errors, credit loss or TxWait, slow-drain suspects, logged-out HBAs.",
 		Schema:      obj(map[string]any{}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
@@ -385,6 +498,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "capacity", Title: "Pool capacity and runway",
+		Uses: []string{config.TypeUnisphere, config.TypePowerFlex},
 		Description: "Every pool (PowerMax SRP, PowerFlex storage pool, ONTAP aggregate): used, total, subscribed, growth per day, " +
 			"and days until full with a 95% band. Sorted by days left.",
 		Schema: obj(map[string]any{"window": pEnum("history used for the trend, default 90d", "30d", "90d", "180d"), "limit": pInt("pools, default 30")}),
@@ -413,10 +527,12 @@ var toolList = []Tool{
 	},
 	{
 		Name: "capacity_by_owner", Title: "Capacity by owner",
+		Uses:        []string{config.TypeUnisphere, config.TypePowerFlex},
 		Description: "Allocated capacity per owner (from the storage group name, else who uses it) or, with view=groups, per storage group / volume.",
 		Schema: obj(map[string]any{
 			"view": pEnum("owners (default) or groups", "owners", "groups"), "query": pStr("name filter"),
 			"owner": pStr("groups of this owner (view=groups)"), "array": pStr("array (view=groups)"),
+			"app":      pStr("groups of this application (view=groups)"),
 			"platform": pEnum("platform (view=groups)", "powermax", "powerflex", "netapp"),
 			"sort":     pStr("order, e.g. -allocated"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
 		}),
@@ -429,8 +545,19 @@ var toolList = []Tool{
 				q.Set("owner", a.str("owner"))
 				q.Set("array", a.str("array"))
 				q.Set("platform", a.str("platform"))
+				q.Set("app", a.str("app"))
 			}
 			return s.get(ctx, path, q)
+		},
+	},
+	{
+		Name: "apps", Title: "Applications (showback)",
+		Description: "Every application SANset knows (from app rules and tags in Settings, else who uses the storage): owner team, " +
+			"VMs, hosts, datastores, LUNs and storage groups, provisioned and written capacity, VMs slow now. " +
+			"Pass an app name to list_vms, list_luns or capacity_by_owner (view=groups) to see its objects.",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/apps", nil)
 		},
 	},
 	{
@@ -442,6 +569,20 @@ var toolList = []Tool{
 			q.Set("kind", a.str("kind"))
 			setFlag(q, "safe", a.flag("safe_only"))
 			return s.get(ctx, "/api/reclaim", q)
+		},
+	},
+	{
+		Name: "idle_storage", Title: "Storage with no I/O for 30 days",
+		Description: "PowerMax storage groups, PowerFlex volumes and NetApp LUNs and volumes that still hold space but stayed under 1 IOPS at every sample for 30 days, with who uses them (hosts, VMs, PVs) and their owner. Objects whose numbers start less than 30 days ago are counted as too new, never listed. Biggest first.",
+		Schema: obj(map[string]any{
+			"platform": pEnum("platform", "powermax", "powerflex", "netapp"), "query": pStr("name, array, owner or user filter"),
+			"sort": pStr("order: -size (default), -used, name, -vms"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := pageArgs(a, 25)
+			q.Set("platform", a.str("platform"))
+			q.Set("q", a.str("query"))
+			return s.get(ctx, "/api/reclaim/idle", q)
 		},
 	},
 	{
@@ -457,6 +598,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "openshift_volumes", Title: "OpenShift volumes",
+		Uses:        []string{config.TypeOCP, config.TypeUnisphere, config.TypePowerFlex},
 		Description: "OpenShift persistent volumes with the array behind each claim. With no arguments: per-cluster summary. sort=-lat puts the slowest first.",
 		Schema: obj(map[string]any{
 			"cluster": pStr("OpenShift cluster"), "namespace": pStr("namespace"), "query": pStr("claim or PV name filter"),
@@ -473,6 +615,25 @@ var toolList = []Tool{
 			q.Set("q", a.str("query"))
 			q.Set("backend", a.str("backend"))
 			return s.get(ctx, "/api/ocp/pvs", q)
+		},
+	},
+	{
+		Name: "daily_report", Title: "Daily health and capacity report",
+		Description: "The daily report as Markdown: sources fresh or stale and the open problem counts, then short sections with counts and the top 5 rows: " +
+			"slow storage groups and VMs now and over the last 24 h, fabric (congestion culprits, weak optics, switch health failures, ports down), " +
+			"SAN health check findings (new in 24 h first), replication problems, capacity (pools filling soonest, top growers in 7 days), " +
+			"storage idle for 30 days, and what changed in 24 h. date=YYYY-MM-DD for a past day (slow storage, new findings and changes only).",
+		Schema: obj(map[string]any{"date": pStr("YYYY-MM-DD, default today")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			day, err := parseReportDay(a.str("date"), time.Now())
+			if err != nil {
+				return nil, toolErr{err.Error()}
+			}
+			rep, err := s.loadReportCached(day)
+			if err != nil {
+				return nil, err
+			}
+			return textAnswer(rep.Markdown()), nil
 		},
 	},
 	{
@@ -522,12 +683,17 @@ func (s *Server) RunTool(ctx context.Context, name string, raw map[string]any) (
 	if err != nil {
 		return "", true, err
 	}
-	b, err := json.Marshal(v)
-	if err != nil {
+	var b []byte
+	if txt, ok := v.(textAnswer); ok {
+		b = []byte(txt)
+	} else if b, err = json.Marshal(v); err != nil {
 		return "", true, err
 	}
 	if len(b) > maxToolBytes {
 		b = append(b[:maxToolBytes], []byte("\n…[cut at 48 KB: ask for fewer rows with limit/offset or a narrower filter]")...)
+	}
+	if note := s.staleNote(t.Uses); note != "" {
+		return "Stale data: " + note + ". Say so when you use these numbers.\n" + string(b), false, nil
 	}
 	return string(b), false, nil
 }

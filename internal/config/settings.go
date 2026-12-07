@@ -33,6 +33,10 @@ type Thresholds struct {
 	IOPSJump    float64 `yaml:"iops_jump,omitempty" json:"iops_jump"`         // IOPS this many times normal = workload grew (1.8)
 }
 
+// OpticDropDB is how far an SFP's Rx power may fall below its own 7-day
+// median before it is called "dropping" (a clean link varies by a few tenths).
+const OpticDropDB = 1.5
+
 // DefaultThresholds are the built-in limits (docs/diagnosis.md explains each).
 var DefaultThresholds = Thresholds{
 	SlowMs: 5, SlowRatio: 2,
@@ -134,9 +138,13 @@ type Overlay struct {
 	Sources    *[]Source      `yaml:"sources,omitempty" json:"sources,omitempty"`
 	Owners     *[]OwnerRule   `yaml:"owners,omitempty" json:"owners,omitempty"`
 	Checks     *[]CheckIgnore `yaml:"checks,omitempty" json:"checks,omitempty"`
+	Apps       *Apps          `yaml:"apps,omitempty" json:"apps,omitempty"`
 	Thresholds *Thresholds    `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
 	AI         *AIOverlay     `yaml:"ai,omitempty" json:"ai,omitempty"`
-	History    []Change       `yaml:"history,omitempty" json:"history,omitempty"`
+	// Metrics is the planned metrics database. It is not applied to the
+	// running config: it takes effect with helm upgrade (MetricsDB).
+	Metrics *MetricsDB `yaml:"metrics_db,omitempty" json:"metrics_db,omitempty"`
+	History []Change   `yaml:"history,omitempty" json:"history,omitempty"`
 }
 
 // AIOverlay is the part of api.ai the UI may change. The key and CA files
@@ -172,11 +180,17 @@ func (o *Overlay) Sections() []string {
 	if o.Checks != nil {
 		out = append(out, "checks")
 	}
+	if o.Apps != nil {
+		out = append(out, "apps")
+	}
 	if o.Thresholds != nil {
 		out = append(out, "thresholds")
 	}
 	if o.AI != nil {
 		out = append(out, "ai")
+	}
+	if o.Metrics != nil {
+		out = append(out, "metrics")
 	}
 	return out
 }
@@ -240,6 +254,7 @@ func (o *Overlay) Apply(base *Config) *Config {
 	c.Sources = append([]Source(nil), base.Sources...)
 	c.API.Owners = append([]OwnerRule(nil), base.API.Owners...)
 	c.API.CheckIgnores = append([]CheckIgnore(nil), base.API.CheckIgnores...)
+	c.API.Apps.Rules = append([]AppRule(nil), base.API.Apps.Rules...)
 	if o == nil {
 		return &c
 	}
@@ -251,6 +266,9 @@ func (o *Overlay) Apply(base *Config) *Config {
 	}
 	if o.Checks != nil {
 		c.API.CheckIgnores = append([]CheckIgnore(nil), (*o.Checks)...)
+	}
+	if o.Apps != nil {
+		c.API.Apps = Apps{Rules: append([]AppRule(nil), o.Apps.Rules...), Tags: o.Apps.Tags}
 	}
 	if o.Thresholds != nil {
 		c.API.Thresholds = *o.Thresholds

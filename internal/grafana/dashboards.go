@@ -348,15 +348,19 @@ func fabric() dashboard {
 		q(`topk_max(15, sanset_mds_port_utilization_ratio`+s+` * 100)`, "{{instance}} {{port}}")), t.PortWarn, t.PortBad))
 	l.add(12, 9, withSteps(ts("TxWait, top 15", "% of time frames waited for credits (2.5 us ticks). F port: the device is slow to take frames. ISL: the next switch is congested.", "percent",
 		q(`topk_max(15, rate(sanset_mds_port_txwait_total`+s+`[$__rate_interval]) * 2.5e-4)`, "{{instance}} {{port}}")), t.TxWaitWarn, t.TxWaitBad))
-	l.add(8, 8, ts("Credit loss recoveries", "", "short",
-		q(`increase(sanset_mds_port_credit_loss_total`+s+`[$__rate_interval]) > 0`, "{{instance}} {{port}}")))
-	l.add(8, 8, ts("Timeout discards", "Frames dropped after waiting too long.", "short",
+	l.add(12, 8, withSteps(ts("RxWait, top 15", "% of time the switch held credits back from the device (NX-OS 8.5+). On a device port: a victim of congestion elsewhere.", "percent",
+		q(`topk_max(15, rate(sanset_mds_port_rxwait_total`+s+`[$__rate_interval]) * 2.5e-4)`, "{{instance}} {{port}}")), t.TxWaitWarn, t.TxWaitBad))
+	l.add(12, 8, ts("Timeout discards", "Frames dropped after waiting too long.", "short",
 		q(`increase(sanset_mds_port_timeout_discards_total`+s+`[$__rate_interval]) > 0`, "{{instance}} {{port}}")))
-	l.add(8, 8, ts("Zero Tx credits", "Times a port hit zero transmit credits.", "short",
+	l.add(12, 8, ts("Credit loss recoveries", "", "short",
+		q(`increase(sanset_mds_port_credit_loss_total`+s+`[$__rate_interval]) > 0`, "{{instance}} {{port}}")))
+	l.add(12, 8, ts("Zero Tx credits", "Times a port hit zero transmit credits.", "short",
 		q(`topk_max(10, increase(sanset_mds_port_tx_credit_zero_total`+s+`[$__rate_interval]))`, "{{instance}} {{port}}")))
 	l.row("Errors and links")
 	l.add(12, 8, ts("CRC errors", "Dirty or failing optics and cables.", "short",
 		q(`increase(sanset_mds_port_crc_errors_total`+s+`[$__rate_interval]) > 0`, "{{instance}} {{port}}")))
+	l.add(12, 8, ts("Optic Rx power, weakest 15", "SFP light arriving, dBm, read hourly. Each optic has its own warning level (often -11 dBm on 32G short wave).", "dBm",
+		q(`bottomk_min(15, last_over_time(sanset_mds_sfp_rx_power_dbm`+s+`[2h]))`, "{{instance}} {{port}}")))
 	l.add(12, 8, ts("Rx and Tx errors", "", "short",
 		q(`increase(sanset_mds_port_rx_errors_total`+s+`[$__rate_interval]) > 0`, "rx {{instance}} {{port}}"),
 		q(`increase(sanset_mds_port_tx_errors_total`+s+`[$__rate_interval]) > 0`, "tx {{instance}} {{port}}")))

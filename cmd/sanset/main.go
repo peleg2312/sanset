@@ -257,7 +257,7 @@ func runAPI(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	snaps := &api.Snapshots{Dir: cfg.API.SnapshotDir}
+	snaps := &api.Snapshots{Dir: cfg.API.SnapshotDir, MinHold: 2 * time.Minute}
 	switch {
 	case cfg.API.TopologyPath != "":
 		if err := snaps.LoadFile(cfg.API.TopologyPath); err != nil {

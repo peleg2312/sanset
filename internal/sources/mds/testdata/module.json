@@ -1,0 +1,11 @@
+{"TABLE_modinfo": {"ROW_modinfo": [
+  {"modinf": "1", "ports": "48", "modtype": "4/8/16/32 Gbps Advanced FC Module", "model": "DS-X9648-1536K9", "status": "ok"},
+  {"modinf": "5", "ports": "0", "modtype": "Supervisor Module-4", "model": "DS-X97-SF4-K9", "status": "active *"},
+  {"modinf": "6", "ports": "0", "modtype": "Supervisor Module-4", "model": "DS-X97-SF4-K9", "status": "ha-standby"}
+ ]},
+ "TABLE_modwwninfo": {"ROW_modwwninfo": [
+  {"modwwn": "1", "sw": "9.4(2a)", "hw": "1.1", "slottype": "LC1", "wwn": "20:01:00:2a:6a:00:00:00 to 20:30:00:2a:6a:00:00:00"},
+  {"modwwn": "5", "sw": "9.4(2a)", "hw": "1.0", "slottype": "SUP1"},
+  {"modwwn": "6", "sw": "9.4(2a)", "hw": "1.0", "slottype": "SUP2"}
+ ]},
+ "TABLE_xbarinfo": {"ROW_xbarinfo": {"xbarinf": "1", "xbarports": "0", "xbartype": "Fabric Module 3", "xbarmodel": "DS-X9706-FAB3", "xbarstatus": "ok"}}}

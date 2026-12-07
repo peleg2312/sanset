@@ -1,0 +1,869 @@
+package mds
+
+// Switch health (docs/switch-health.md): the checks Cisco TAC runs first on
+// an MDS, read with plain show commands only, every few hours (default 6 h),
+// in ONE NX-API call per switch. Never tac-pac or show tech: those write
+// files and run for minutes.
+//
+// The JSON layout of most of these commands is not in Cisco's MDS NX-API
+// reference and differs by release, so each parser picks rows by the keys
+// they carry and records which keys it read (sanset probe prints them).
+// A command a release refuses leaves only its own checks "unknown".
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/metrics"
+)
+
+// HealthCommands are read together in one call (NX-API takes at most 10).
+// "show version" carries the uptime and last reset reason, so "show system
+// uptime" is not needed.
+var HealthCommands = []string{
+	"show system resources",
+	"show system internal flash",
+	"show cores",
+	"show cfs lock",
+	"show zone status",
+	"show fcns database local",
+	"show flogi database",
+	"show module",
+	"show process creditmon credit-loss-events",
+	"show version",
+}
+
+// Health is one switch's last health read.
+type Health struct {
+	At      time.Time
+	Values  map[string]float64  // see healthKeys
+	Details map[string]string   // check -> one line: core files, lock holders, versions, reset reason
+	Keys    map[string][]string // command -> NX-OS keys it read (probe)
+	Refused map[string]string   // command -> the switch's error
+}
+
+// Check is one judged health check.
+type Check struct {
+	Name   string `json:"name"`
+	Title  string `json:"title"`
+	State  string `json:"state"` // pass | warn | fail | unknown
+	Reason string `json:"reason"`
+}
+
+// HealthChecks are the checks in display order, with the value keys each needs.
+var HealthChecks = []struct{ Name, Title, Command string }{
+	{"cpu", "CPU", "show system resources"},
+	{"memory", "Memory", "show system resources"},
+	{"bootflash", "Bootflash", "show system internal flash"},
+	{"cores", "Core files", "show cores"},
+	{"locks", "CFS and zone locks", "show cfs lock"},
+	{"fcns", "FCNS vs FLOGI", "show fcns database local"},
+	{"modules", "Modules", "show module"},
+	{"creditloss", "Credit loss (7 days)", "show process creditmon credit-loss-events"},
+	{"uptime", "Uptime and reloads", "show version"},
+}
+
+// Limits (the usual TAC rule-of-thumb levels).
+const (
+	CPUWarnPct, CPUFailPct           = 70, 90
+	MemWarnPct, MemFailPct           = 80, 90
+	FlashWarnFreePct, FlashFailPct   = 25, 10
+	CreditLossFail                   = 10 // events in 7 days
+	RecentReload                     = 7 * 24 * time.Hour
+	recentCore                       = 7 * 24 * time.Hour
+	healthStateFail, healthStateWarn = 2, 1
+)
+
+// ParseHealth reads the answers of one health call (outs in HealthCommands order).
+func ParseHealth(outs []Output, now time.Time) *Health {
+	h := &Health{At: now, Values: map[string]float64{"read_at": float64(now.Unix())}, Details: map[string]string{},
+		Keys: map[string][]string{}, Refused: map[string]string{}}
+	var fcns map[int]int
+	var flogi map[int]int
+	fcnsOK, flogiOK := false, false
+	for _, o := range outs {
+		if o.Err != nil {
+			h.Refused[o.Cmd] = o.Err.Error()
+			continue
+		}
+		k := &keySet{}
+		switch o.Cmd {
+		case "show system resources":
+			parseResources(o.Body, h, k)
+		case "show system internal flash":
+			parseFlash(o.Body, h, k)
+		case "show cores":
+			parseCores(o.Body, h, k, now)
+		case "show cfs lock":
+			parseCFSLock(o.Body, h, k)
+		case "show zone status":
+			parseZoneStatus(o.Body, h, k)
+		case "show fcns database local":
+			fcns, fcnsOK = parseFCNS(o.Body, k), true
+		case "show flogi database":
+			flogi, flogiOK = map[int]int{}, true
+			for _, l := range ParseFLOGI(o.Body) {
+				flogi[l.VSAN]++
+			}
+		case "show module":
+			parseModules(o.Body, h, k)
+		case "show process creditmon credit-loss-events":
+			parseCreditLoss(o.Body, h, k, now)
+		case "show version":
+			parseUptime(o.Body, h, k, now)
+		}
+		if len(k.l) > 0 {
+			h.Keys[o.Cmd] = k.l
+		}
+	}
+	if fcnsOK && flogiOK {
+		compareFCNS(fcns, flogi, h)
+	}
+	return h
+}
+
+type keySet struct {
+	seen map[string]bool
+	l    []string
+}
+
+func (k *keySet) add(key string) {
+	if k.seen == nil {
+		k.seen = map[string]bool{}
+	}
+	if !k.seen[key] {
+		k.seen[key] = true
+		k.l = append(k.l, key)
+		sort.Strings(k.l)
+	}
+}
+
+// pct reads 12.5, "12.5", "12.5%".
+func pct(v any) (float64, bool) {
+	if f, ok := num(v); ok {
+		return f, true
+	}
+	if s, ok := v.(string); ok {
+		return dbm(strings.TrimSuffix(strings.TrimSpace(s), "%"))
+	}
+	return 0, false
+}
+
+// parseResources: cpu_state_idle (or user + kernel), memory_usage_total /
+// _used / _free, current_memory_status. The first (top-level) value wins
+// over per-CPU rows.
+func parseResources(body any, h *Health, k *keySet) {
+	var idle, user, kern, mTot, mUsed, mFree = math.NaN(), math.NaN(), math.NaN(), math.NaN(), math.NaN(), math.NaN()
+	status := ""
+	setOnce := func(p *float64, key string, v any) {
+		if f, ok := pct(v); ok && math.IsNaN(*p) {
+			*p = f
+			k.add(key)
+		}
+	}
+	walk(body, nil, func(o, _ map[string]any) {
+		for key, v := range o {
+			sk := squash(key)
+			switch {
+			case strings.Contains(sk, "cpu") && strings.Contains(sk, "idle"):
+				setOnce(&idle, key, v)
+			case strings.Contains(sk, "cpu") && strings.Contains(sk, "user"):
+				setOnce(&user, key, v)
+			case strings.Contains(sk, "cpu") && strings.Contains(sk, "kernel"):
+				setOnce(&kern, key, v)
+			case strings.Contains(sk, "mem") && strings.Contains(sk, "status"):
+				if s := str(v); s != "" && status == "" {
+					status = s
+					k.add(key)
+				}
+			case strings.Contains(sk, "mem") && strings.Contains(sk, "total"):
+				setOnce(&mTot, key, v)
+			case strings.Contains(sk, "mem") && strings.Contains(sk, "used"):
+				setOnce(&mUsed, key, v)
+			case strings.Contains(sk, "mem") && strings.Contains(sk, "free"):
+				setOnce(&mFree, key, v)
+			}
+		}
+	})
+	switch {
+	case !math.IsNaN(idle):
+		h.Values["cpu_used_pct"] = round1(100 - idle)
+	case !math.IsNaN(user) || !math.IsNaN(kern):
+		h.Values["cpu_used_pct"] = round1(nz(user) + nz(kern))
+	}
+	if math.IsNaN(mUsed) && !math.IsNaN(mTot) && !math.IsNaN(mFree) {
+		mUsed = mTot - mFree
+	}
+	if !math.IsNaN(mTot) && mTot > 0 && !math.IsNaN(mUsed) {
+		h.Values["mem_used_pct"] = round1(100 * mUsed / mTot)
+	}
+	if status != "" {
+		s := strings.ToLower(status)
+		switch {
+		case strings.Contains(s, "crit") || strings.Contains(s, "severe"):
+			h.Values["mem_status"] = 2
+		case strings.Contains(s, "low") || strings.Contains(s, "minor") || strings.Contains(s, "major"):
+			h.Values["mem_status"] = 1
+		default:
+			h.Values["mem_status"] = 0
+		}
+	}
+}
+
+func nz(v float64) float64 {
+	if math.IsNaN(v) {
+		return 0
+	}
+	return v
+}
+
+func round1(v float64) float64 { return math.Round(v*10) / 10 }
+
+// parseFlash: the row whose mount point or file system names bootflash, with
+// df-style columns (1K-blocks, Used, Available, Use%).
+func parseFlash(body any, h *Health, k *keySet) {
+	done := false
+	walk(body, nil, func(o, _ map[string]any) {
+		if done {
+			return
+		}
+		isFlash := false
+		for _, v := range o {
+			if s, ok := v.(string); ok && strings.Contains(strings.ToLower(s), "bootflash") {
+				isFlash = true
+			}
+		}
+		if !isFlash {
+			return
+		}
+		free, used, total, use := math.NaN(), math.NaN(), math.NaN(), math.NaN()
+		for key, v := range o {
+			sk := squash(key)
+			f, ok := pct(v)
+			if !ok {
+				continue
+			}
+			switch {
+			case sk == "use" || strings.Contains(sk, "pct") || strings.Contains(sk, "percent") || strings.Contains(sk, "capacity"):
+				use = f
+			case strings.Contains(sk, "avail") || strings.Contains(sk, "free"):
+				free = f
+			case strings.Contains(sk, "used"):
+				used = f
+			case strings.Contains(sk, "total") || strings.Contains(sk, "blocks") || strings.Contains(sk, "size"):
+				total = f
+			default:
+				continue
+			}
+			k.add(key)
+		}
+		if math.IsNaN(total) && !math.IsNaN(free) && !math.IsNaN(used) {
+			total = free + used
+		}
+		switch {
+		case !math.IsNaN(free) && !math.IsNaN(total) && total > 0:
+			h.Values["bootflash_free_pct"] = round1(100 * free / total)
+		case !math.IsNaN(use):
+			h.Values["bootflash_free_pct"] = round1(100 - use)
+		default:
+			return
+		}
+		if !math.IsNaN(free) {
+			h.Values["bootflash_free_mb"] = math.Round(free / 1024) // df reports 1K blocks
+		}
+		done = true
+	})
+}
+
+// parseCores: one row per core file, with a process name and usually a date.
+// No rows (an empty body) means no core files.
+func parseCores(body any, h *Health, k *keySet, now time.Time) {
+	type core struct {
+		name string
+		at   time.Time
+	}
+	var cores []core
+	seen := map[string]bool{}
+	walk(body, nil, func(o, _ map[string]any) {
+		var c core
+		id := ""
+		for key, v := range o {
+			sk := squash(key)
+			switch {
+			case strings.Contains(sk, "process") || strings.Contains(sk, "procname") || sk == "name":
+				c.name = str(v)
+				k.add(key)
+			case sk == "pid" || strings.HasSuffix(sk, "pid"):
+				id = str(v)
+				k.add(key)
+			case strings.Contains(sk, "date") || strings.Contains(sk, "time"):
+				if t, ok := parseSwitchTime(str(v)); ok {
+					c.at = t
+					k.add(key)
+				}
+			}
+		}
+		if c.name == "" && id == "" {
+			return
+		}
+		if key := fmt.Sprint(o); !seen[key] {
+			seen[key] = true
+			cores = append(cores, c)
+		}
+	})
+	h.Values["cores"] = float64(len(cores))
+	recent := 0
+	var names []string
+	for _, c := range cores {
+		if !c.at.IsZero() && now.Sub(c.at) <= recentCore {
+			recent++
+		}
+		if len(names) < 3 {
+			n := c.name
+			if n == "" {
+				n = "unknown process"
+			}
+			if !c.at.IsZero() {
+				n += " " + c.at.Format("2006-01-02")
+			}
+			names = append(names, n)
+		}
+	}
+	h.Values["cores_7d"] = float64(recent)
+	if len(names) > 0 {
+		h.Details["cores"] = strings.Join(names, ", ")
+	}
+}
+
+// parseCFSLock: one row per application holding a fabric lock.
+func parseCFSLock(body any, h *Health, k *keySet) {
+	var held []string
+	seen := map[string]bool{}
+	walk(body, nil, func(o, ctx map[string]any) {
+		app := ""
+		for key, v := range o {
+			sk := squash(key)
+			if strings.Contains(sk, "app") || strings.Contains(sk, "feature") {
+				if s := str(v); s != "" {
+					app = s
+					k.add(key)
+				}
+			}
+		}
+		if app == "" {
+			return
+		}
+		who, from := "", ""
+		for key, v := range o {
+			sk := squash(key)
+			s := str(v)
+			switch {
+			case s == "":
+			case strings.Contains(sk, "username") || sk == "user" || strings.Contains(sk, "owner"):
+				who = s
+				k.add(key)
+			case strings.Contains(sk, "ipaddr") || sk == "ip":
+				from = s
+				k.add(key)
+			}
+		}
+		if who == "" {
+			who = from
+		}
+		if vs := str(first(o, ctx, "vsan_id", "vsan", "vsan_num")); vs != "" {
+			app += " VSAN " + vs
+		}
+		line := app
+		if who != "" {
+			line += " by " + who
+		}
+		if !seen[line] {
+			seen[line] = true
+			held = append(held, line)
+		}
+	})
+	h.Values["cfs_locks"] = float64(len(held))
+	if len(held) > 0 {
+		h.Details["cfs"] = strings.Join(held, ", ")
+	}
+}
+
+// parseZoneStatus: one row per VSAN; a "session" (or "lock") value other
+// than none means a zone change session is open and holds the fabric lock.
+func parseZoneStatus(body any, h *Health, k *keySet) {
+	var locked []string
+	seen := map[string]bool{}
+	walk(body, nil, func(o, ctx map[string]any) {
+		vs := str(first(o, ctx, "vsan_id", "vsan", "vsan_num", "vsanid"))
+		if vs == "" {
+			return
+		}
+		for key, v := range o {
+			sk := squash(key)
+			if !strings.Contains(sk, "session") && !strings.Contains(sk, "lock") {
+				continue
+			}
+			k.add(key)
+			s := str(v)
+			switch strings.ToLower(s) {
+			case "", "none", "-", "--", "no", "false", "n/a", "0", "free", "unlocked":
+				continue
+			}
+			if !seen[vs] {
+				seen[vs] = true
+				locked = append(locked, "VSAN "+vs+" ("+s+")")
+			}
+		}
+	})
+	h.Values["zone_locks"] = float64(len(locked))
+	if len(locked) > 0 {
+		h.Details["zone"] = strings.Join(locked, ", ")
+	}
+}
+
+// parseFCNS counts the local name-server entries per VSAN (rows with an FCID).
+func parseFCNS(body any, k *keySet) map[int]int {
+	out := map[int]int{}
+	seen := map[string]bool{}
+	walk(body, nil, func(o, ctx map[string]any) {
+		for key, v := range o {
+			if !strings.Contains(squash(key), "fcid") {
+				continue
+			}
+			k.add(key)
+			vs := intOf(first(o, ctx, "vsan_id", "vsan", "vsan_num", "vsanid"))
+			id := strconv.Itoa(vs) + "/" + str(v)
+			if !seen[id] {
+				seen[id] = true
+				out[vs]++
+			}
+			return
+		}
+	})
+	return out
+}
+
+// compareFCNS: every local FLOGI/FDISC login should be registered in the name
+// server. A login that is not leaves its host without a path.
+func compareFCNS(fcns, flogi map[int]int, h *Health) {
+	nf, nl := 0, 0
+	var diff []string
+	vsans := map[int]bool{}
+	for v, n := range fcns {
+		vsans[v], nf = true, nf+n
+	}
+	for v, n := range flogi {
+		vsans[v], nl = true, nl+n
+	}
+	vl := make([]int, 0, len(vsans))
+	for v := range vsans {
+		vl = append(vl, v)
+	}
+	sort.Ints(vl)
+	// If the name server rows carried no VSAN, only the totals can be compared.
+	perVSAN := !(len(fcns) == 1 && fcns[0] > 0)
+	for _, v := range vl {
+		if perVSAN && fcns[v] != flogi[v] && len(diff) < 4 {
+			diff = append(diff, fmt.Sprintf("VSAN %d: %d FLOGI, %d in FCNS", v, flogi[v], fcns[v]))
+		}
+	}
+	h.Values["fcns_local"], h.Values["flogi"] = float64(nf), float64(nl)
+	mis := 0
+	if nf != nl {
+		mis = 1
+	}
+	if perVSAN && len(diff) > 0 {
+		mis = 1
+	}
+	h.Values["fcns_mismatch"] = float64(mis)
+	if mis == 1 {
+		if len(diff) == 0 {
+			diff = []string{fmt.Sprintf("%d FLOGI, %d in FCNS", nl, nf)}
+		}
+		h.Details["fcns"] = strings.Join(diff, "; ")
+	}
+}
+
+// parseModules: per module its software version and status. Versions "NA"
+// (fabric modules, empty slots) are ignored.
+func parseModules(body any, h *Health, k *keySet) {
+	vers := map[string]string{} // module -> version
+	var bad []string
+	walk(body, nil, func(o, ctx map[string]any) {
+		mod := ""
+		for key, v := range o {
+			sk := squash(key)
+			if sk == "mod" || sk == "modinf" || sk == "modwwn" || sk == "modmac" || sk == "module" || sk == "slot" || sk == "modnum" {
+				mod = str(v)
+				k.add(key)
+				break
+			}
+		}
+		if mod == "" {
+			return
+		}
+		for key, v := range o {
+			sk := squash(key)
+			switch {
+			case sk == "sw" || strings.Contains(sk, "swver") || strings.Contains(sk, "software") || strings.Contains(sk, "firmware") || sk == "fw":
+				s := str(v)
+				switch strings.ToLower(s) {
+				case "", "na", "n/a", "--", "-":
+					continue
+				}
+				vers[mod] = s
+				k.add(key)
+			case sk == "status" || sk == "modstatus":
+				s := strings.ToLower(str(v))
+				k.add(key)
+				if strings.Contains(s, "fail") || strings.Contains(s, "err") || strings.Contains(s, "denied") || strings.Contains(s, "unknown") {
+					bad = append(bad, "module "+mod+" "+str(v))
+				}
+			}
+		}
+	})
+	distinct := map[string][]string{}
+	for m, v := range vers {
+		distinct[v] = append(distinct[v], m)
+	}
+	h.Values["module_versions"] = float64(len(distinct))
+	h.Values["modules_bad"] = float64(len(bad))
+	var parts []string
+	sort.Strings(bad)
+	parts = append(parts, bad...)
+	if len(distinct) > 1 {
+		vl := sortedKeys(distinct)
+		for _, v := range vl {
+			ms := distinct[v]
+			sort.Strings(ms)
+			parts = append(parts, "module "+strings.Join(ms, ",")+" on "+v)
+		}
+	}
+	if len(parts) > 0 {
+		h.Details["modules"] = strings.Join(parts, "; ")
+	}
+}
+
+// parseCreditLoss: one row per credit-loss event, with an interface and a time.
+// A row whose time cannot be read is counted (better a false warning than a
+// missed one); the probe shows which keys were read.
+func parseCreditLoss(body any, h *Health, k *keySet, now time.Time) {
+	per := map[string]int{}
+	n := 0
+	seen := map[string]bool{}
+	walk(body, nil, func(o, ctx map[string]any) {
+		port := ""
+		var at time.Time
+		hasTime := false
+		for key, v := range o {
+			sk := squash(key)
+			switch {
+			case strings.Contains(sk, "interface") || strings.Contains(sk, "intf") || sk == "port" || sk == "ifname":
+				if s := str(v); s != "" {
+					port = s
+					k.add(key)
+				}
+			case strings.Contains(sk, "time") || strings.Contains(sk, "date"):
+				hasTime = true
+				if t, ok := parseSwitchTime(str(v)); ok {
+					at = t
+					k.add(key)
+				}
+			}
+		}
+		if port == "" || !hasTime {
+			return
+		}
+		id := fmt.Sprint(o)
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		if !at.IsZero() && now.Sub(at) > 7*24*time.Hour {
+			return
+		}
+		n++
+		per[port]++
+	})
+	h.Values["credit_loss_7d"] = float64(n)
+	if n > 0 {
+		ports := sortedKeys(per)
+		sort.SliceStable(ports, func(i, j int) bool { return per[ports[i]] > per[ports[j]] })
+		var parts []string
+		for i, p := range ports {
+			if i == 4 {
+				parts = append(parts, fmt.Sprintf("+%d more", len(ports)-4))
+				break
+			}
+			parts = append(parts, fmt.Sprintf("%s (%d)", p, per[p]))
+		}
+		h.Details["creditloss"] = strings.Join(parts, ", ")
+	}
+}
+
+// parseUptime: kern_uptm_{days,hrs,mins,secs} (or sys_up_*), rr_reason and rr_ctime.
+func parseUptime(body any, h *Health, k *keySet, now time.Time) {
+	m, ok := body.(map[string]any)
+	if !ok {
+		return
+	}
+	var secs float64
+	found := false
+	for key, v := range m {
+		sk := squash(key)
+		if !strings.Contains(sk, "uptm") && !strings.Contains(sk, "uptime") && !strings.Contains(sk, "sysup") {
+			continue
+		}
+		f, ok := num(v)
+		if !ok {
+			continue
+		}
+		switch {
+		case strings.HasSuffix(sk, "days"):
+			secs += f * 86400
+		case strings.HasSuffix(sk, "hrs") || strings.HasSuffix(sk, "hours"):
+			secs += f * 3600
+		case strings.HasSuffix(sk, "mins") || strings.HasSuffix(sk, "minutes"):
+			secs += f * 60
+		case strings.HasSuffix(sk, "secs") || strings.HasSuffix(sk, "seconds"):
+			secs += f
+		default:
+			continue
+		}
+		found = true
+		k.add(key)
+	}
+	if found {
+		h.Values["uptime_seconds"] = secs
+	}
+	reason := str(first(m, nil, "rr_reason", "reset_reason", "last_reset_reason"))
+	if reason != "" {
+		k.add("rr_reason")
+		d := reason
+		if t, ok := parseSwitchTime(str(first(m, nil, "rr_ctime", "rr_time", "last_reset_time"))); ok {
+			k.add("rr_ctime")
+			d += " (" + t.Format("2006-01-02 15:04") + ")"
+		}
+		h.Details["uptime"] = d
+	}
+}
+
+var switchTimeLayouts = []string{
+	"Mon Jan 2 15:04:05 2006", "Mon Jan 2 15:04:05 MST 2006", "Mon Jan 2 15:04:05.000000 2006",
+	"Jan 2 15:04:05 2006", "Jan 2 2006 15:04:05", "2006-01-02 15:04:05", "2006-01-02T15:04:05Z07:00",
+	"2006-01-02T15:04:05", "2006 Jan 2 15:04:05", "01/02/2006 15:04:05",
+}
+
+// parseSwitchTime reads the time formats NX-OS prints (switch-local time, read as UTC).
+func parseSwitchTime(s string) (time.Time, bool) {
+	s = strings.Join(strings.Fields(s), " ")
+	if s == "" {
+		return time.Time{}, false
+	}
+	for _, l := range switchTimeLayouts {
+		if t, err := time.Parse(l, s); err == nil {
+			return t.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
+// Judge turns the values and details into pass / warn / fail with one plain
+// line each. A check whose values are missing is "unknown". Pure: the API
+// calls it on what VictoriaMetrics holds, the collector on what it just read.
+func Judge(v map[string]float64, d map[string]string) []Check {
+	out := make([]Check, 0, len(HealthChecks))
+	for _, c := range HealthChecks {
+		st, why := judgeOne(c.Name, v, d)
+		if st == "unknown" && why == "" {
+			why = "Not read: the switch did not answer " + c.Command + " in a form SANset understands (see sanset probe)."
+		}
+		out = append(out, Check{Name: c.Name, Title: c.Title, State: st, Reason: why})
+	}
+	return out
+}
+
+func judgeOne(name string, v map[string]float64, d map[string]string) (string, string) {
+	has := func(k string) (float64, bool) { x, ok := v[k]; return x, ok }
+	with := func(s, key string) string {
+		if d[key] != "" {
+			return s + ": " + d[key] + "."
+		}
+		return s + "."
+	}
+	switch name {
+	case "cpu":
+		x, ok := has("cpu_used_pct")
+		switch {
+		case !ok:
+			return "unknown", ""
+		case x >= CPUFailPct:
+			return "fail", fmt.Sprintf("CPU %.0f%% busy: control-plane work (logins, zoning, name server) will be slow.", x)
+		case x >= CPUWarnPct:
+			return "warn", fmt.Sprintf("CPU %.0f%% busy, above %d%%.", x, CPUWarnPct)
+		}
+		return "pass", fmt.Sprintf("CPU %.0f%% busy.", x)
+	case "memory":
+		x, ok := has("mem_used_pct")
+		st, okS := has("mem_status")
+		switch {
+		case !ok && !okS:
+			return "unknown", ""
+		case st == 2 || ok && x >= MemFailPct:
+			return "fail", fmt.Sprintf("Memory %.0f%% used, the switch reports it critical: processes may restart.", x)
+		case st == 1 || ok && x >= MemWarnPct:
+			return "warn", fmt.Sprintf("Memory %.0f%% used, above %d%%.", x, MemWarnPct)
+		}
+		return "pass", fmt.Sprintf("Memory %.0f%% used.", x)
+	case "bootflash":
+		x, ok := has("bootflash_free_pct")
+		mb := ""
+		if f, ok := has("bootflash_free_mb"); ok {
+			mb = fmt.Sprintf(" (%.0f MB)", f)
+		}
+		switch {
+		case !ok:
+			return "unknown", ""
+		case x < FlashFailPct:
+			return "fail", fmt.Sprintf("Bootflash only %.0f%% free%s: an upgrade or a core dump will not fit. Delete old images and logs.", x, mb)
+		case x < FlashWarnFreePct:
+			return "warn", fmt.Sprintf("Bootflash %.0f%% free%s, under %d%%: clean up before the next upgrade.", x, mb, FlashWarnFreePct)
+		}
+		return "pass", fmt.Sprintf("Bootflash %.0f%% free%s.", x, mb)
+	case "cores":
+		n, ok := has("cores")
+		switch {
+		case !ok:
+			return "unknown", ""
+		case n == 0:
+			return "pass", "No core files."
+		case v["cores_7d"] > 0:
+			return "fail", with(plural(n, "core file")+", from the last 7 days: a process crashed. Open a TAC case with the core", "cores")
+		}
+		return "warn", with(plural(n, "old core file")+": a process crashed. Send to TAC if not done, then clear", "cores")
+	case "locks":
+		cfs, okC := has("cfs_locks")
+		zone, okZ := has("zone_locks")
+		switch {
+		case !okC && !okZ:
+			return "unknown", ""
+		case zone > 0:
+			return "fail", with("Zone change session open: nobody else can change zoning in that VSAN. Commit or abort it if nobody is working on it", "zone")
+		case cfs > 0:
+			return "warn", with("CFS lock held: changes to that feature are blocked fabric-wide until it is released", "cfs")
+		}
+		if !okC || !okZ {
+			return "pass", "No lock held (only one of show cfs lock / show zone status answered)."
+		}
+		return "pass", "No CFS or zone lock held."
+	case "fcns":
+		nf, ok := has("fcns_local")
+		nl, _ := has("flogi")
+		switch {
+		case !ok:
+			return "unknown", ""
+		case v["fcns_mismatch"] > 0:
+			return "warn", with("Logins missing from the name server (or stale entries in it): a host may see fewer paths", "fcns")
+		}
+		return "pass", fmt.Sprintf("%.0f FLOGI logins, %.0f in the name server.", nl, nf)
+	case "modules":
+		n, ok := has("module_versions")
+		switch {
+		case !ok:
+			return "unknown", ""
+		case v["modules_bad"] > 0:
+			return "fail", with("Module not healthy", "modules")
+		case n > 1:
+			return "fail", with("Modules run different software: finish or roll back the upgrade", "modules")
+		case n == 0:
+			return "unknown", "show module answered, but no module version was read (see sanset probe)."
+		}
+		return "pass", "All modules on the same software and healthy."
+	case "creditloss":
+		n, ok := has("credit_loss_7d")
+		switch {
+		case !ok:
+			return "unknown", ""
+		case n >= CreditLossFail:
+			return "fail", with(plural(n, "credit-loss recovery")+" in 7 days: a slow-drain device or a bad link", "creditloss")
+		case n > 0:
+			return "warn", with(plural(n, "credit-loss recovery")+" in 7 days", "creditloss")
+		}
+		return "pass", "No credit loss in 7 days."
+	case "uptime":
+		s, ok := has("uptime_seconds")
+		switch {
+		case !ok:
+			return "unknown", ""
+		case time.Duration(s)*time.Second < RecentReload:
+			return "warn", with("Reloaded "+ago(s)+" ago. Last reset", "uptime")
+		}
+		return "pass", "Up " + ago(s) + "."
+	}
+	return "unknown", ""
+}
+
+func plural(n float64, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	if strings.HasSuffix(what, "y") {
+		return fmt.Sprintf("%.0f %sies", n, what[:len(what)-1])
+	}
+	return fmt.Sprintf("%.0f %ss", n, what)
+}
+
+func ago(secs float64) string {
+	switch d := secs / 86400; {
+	case d >= 2:
+		return fmt.Sprintf("%.0f days", d)
+	case secs >= 7200:
+		return fmt.Sprintf("%.0f hours", secs/3600)
+	}
+	return fmt.Sprintf("%.0f minutes", secs/60)
+}
+
+// HealthState is the value of sanset_mds_health_check: 0 pass, 1 warn, 2 fail, -1 unknown.
+func HealthState(s string) float64 {
+	switch s {
+	case "pass":
+		return 0
+	case "warn":
+		return healthStateWarn
+	case "fail":
+		return healthStateFail
+	}
+	return -1
+}
+
+// HealthSamples turns a read into state series (true until the next read):
+// sanset_mds_health_value{key}, sanset_mds_health_check{check} and
+// sanset_mds_health_detail{check,detail} whose value is the read time, so the
+// newest detail of a check wins.
+func HealthSamples(sw, fabric string, h *Health) []metrics.Sample {
+	base := []metrics.Label{metrics.L("instance", sw), metrics.L("fabric", fabric)}
+	with := func(n, v string) []metrics.Label { return append(append([]metrics.Label{}, base...), metrics.L(n, v)) }
+	var out []metrics.Sample
+	for _, k := range sortedKeys(h.Values) {
+		out = append(out, metrics.NewSample("sanset_mds_health_value", h.Values[k], h.At, with("key", k)...))
+	}
+	for _, c := range Judge(h.Values, h.Details) {
+		out = append(out, metrics.NewSample("sanset_mds_health_check", HealthState(c.State), h.At, with("check", c.Name)...))
+	}
+	for _, k := range sortedKeys(h.Details) {
+		l := append(with("check", k), metrics.L("detail", trimDetail(h.Details[k])))
+		out = append(out, metrics.NewSample("sanset_mds_health_detail", float64(h.At.Unix()), h.At, l...))
+	}
+	return out
+}
+
+func trimDetail(s string) string {
+	if len(s) > 200 {
+		return s[:197] + "..."
+	}
+	return s
+}

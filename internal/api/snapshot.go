@@ -30,6 +30,10 @@ type Snapshots struct {
 	// MaxHold is how long a replaced snapshot may stay open for requests
 	// still holding it (default 15 minutes); then it is closed anyway.
 	MaxHold time.Duration
+	// MinHold keeps a replaced snapshot open at least this long even when no
+	// request holds it: handlers that only Get() it, and background cache
+	// refreshes, may still read it for a moment. The API sets 2 minutes.
+	MinHold time.Duration
 
 	mu   sync.Mutex // guards open and refs, retired and closed of every current
 	open map[*topology.Snapshot]*current
@@ -42,7 +46,8 @@ type current struct {
 	at   time.Time
 
 	refs    int  // requests holding it
-	retired bool // replaced: close when refs reach 0
+	retired bool // replaced: close when refs reach 0 (and MinHold has passed)
+	early   bool // refs reached 0 before MinHold: the MinHold timer closes it
 	closed  bool
 	remove  string // file to delete after close ("" keeps it)
 	timer   *time.Timer
@@ -126,7 +131,7 @@ func held[T any](s *Snapshots, t *topology.Snapshot, load func() (T, error)) fun
 func (s *Snapshots) unref(c *current) {
 	s.mu.Lock()
 	c.refs--
-	done := c.retired && c.refs == 0 && !c.closed
+	done := c.retired && c.refs == 0 && !c.closed && !c.early
 	if done {
 		c.closed = true
 	}
@@ -202,11 +207,27 @@ func (s *Snapshots) swap(n *current, removeOld bool) {
 	if removeOld && old.path != n.path {
 		old.remove = old.path
 	}
-	if old.refs == 0 {
+	if old.refs == 0 && s.MinHold <= 0 {
 		old.closed = true
 		s.mu.Unlock()
 		s.closeOld(old, false)
 		return
+	}
+	if s.MinHold > 0 {
+		// Not before MinHold; then at once if nothing holds it.
+		old.early = true
+		time.AfterFunc(s.MinHold, func() {
+			s.mu.Lock()
+			old.early = false
+			done := old.refs == 0 && !old.closed
+			if done {
+				old.closed = true
+			}
+			s.mu.Unlock()
+			if done {
+				s.closeOld(old, false)
+			}
+		})
 	}
 	old.timer = time.AfterFunc(s.maxHold(), func() {
 		s.mu.Lock()

@@ -1,0 +1,41 @@
+package api
+
+import (
+	"testing"
+
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+func TestClassifyCongestion(t *testing.T) {
+	ports := []topology.FabricPort{
+		{Switch: "s1", Fabric: "A", Port: "fc1/1", Mode: "F", Logins: 1, WWPN: "20:00:00:25:b5:00:00:01", Host: "vc1/esx1"},
+		{Switch: "s1", Fabric: "A", Port: "fc1/2", Mode: "F", Logins: 1, WWPN: "20:00:00:25:b5:00:00:02", Host: "vc1/esx2"},
+		{Switch: "s1", Fabric: "A", Port: "fc9/1", Mode: "F", Logins: 1, WWPN: "50:00:09:73:00:00:00:01", Array: "000197900412", ArrayPort: "FA-1D:4"},
+		{Switch: "s1", Fabric: "A", Port: "port-channel1", Mode: "E"},
+		{Switch: "s2", Fabric: "A", Port: "port-channel1", Mode: "E"},
+		{Switch: "s1", Fabric: "A", Port: "fc1/3", Mode: "F", Logins: 1, Host: "vc1/esx3"},
+	}
+	ticks := func(pct float64) float64 { return pct / 100 * 900 / 2.5e-6 }
+	c := congCounters{
+		txw:  map[string]float64{"s1/fc1/1": ticks(17), "s2/port-channel1": ticks(5)},
+		rxw:  map[string]float64{"s1/fc9/1": ticks(4), "s1/port-channel1": ticks(8)},
+		util: map[string]float64{"s1/fc1/2": 0.95, "s1/fc1/3": 0.2},
+		loss: map[string]float64{"s1/fc1/1": 2},
+	}
+	out := classifyCongestion(ports, c, 1, 0.7, 0.9)
+	if out.Culprits != 2 || out.Victims != 1 || out.Spreading != 2 || !out.RxWait {
+		t.Fatalf("counts %+v", out)
+	}
+	want := map[string]string{"s1/fc1/1": "slow-drain", "s1/fc1/2": "over-utilization", "s1/fc9/1": "victim", "s1/port-channel1": "isl-rx", "s2/port-channel1": "isl-tx"}
+	for _, p := range out.Ports {
+		if want[p.Switch+"/"+p.Port] != p.Cause {
+			t.Errorf("%s/%s: %s, want %s", p.Switch, p.Port, p.Cause, want[p.Switch+"/"+p.Port])
+		}
+	}
+	if out.Ports[0].Port != "fc1/1" || out.Ports[0].TxWaitPct != 17 || out.Ports[0].Attached != "esx1" {
+		t.Errorf("worst culprit first: %+v", out.Ports[0])
+	}
+	if a := out.Ports[len(out.Ports)-1]; a.Attached != "PMAX …0412 FA-1D:4" {
+		t.Errorf("array port named %q", a.Attached)
+	}
+}

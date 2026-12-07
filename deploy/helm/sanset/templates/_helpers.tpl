@@ -71,6 +71,8 @@ http://{{ include "sanset.name" . }}-vmauth:8427
 {{- if $x.enabled -}}
 {{- with $x.username }}{{ $_ := set $m "username" . }}{{ end -}}
 {{- with $x.passwordKey }}{{ $_ := set $m "password_file" (printf "/etc/sanset/secrets/%s" .) }}{{ end -}}
+{{- with $x.bearerTokenKey }}{{ $_ := set $m "bearer_token_file" (printf "/etc/sanset/secrets/%s" .) }}{{ end -}}
+{{- if $x.insecureSkipVerify }}{{ $_ := set $m "insecure_skip_verify" true }}{{ end -}}
 {{- with $x.caFile }}{{ $_ := set $m "ca_file" (printf "/etc/sanset/ca/%s" .) }}{{ end -}}
 {{- end -}}
 {{- toJson $m -}}
@@ -98,6 +100,7 @@ http://{{ include "sanset.name" . }}-vmauth:8427
     "vmauth_url" $read
     "metrics" (deepCopy $mr)
     "auth" (dict "session_key_file" "/etc/sanset/session/session-key")
+    "metrics_db" (include "sanset.metricsDB" . | fromJson)
     "settings" (dict
       "file" "/etc/sanset/settings/settings.yaml"
       "configmap" (ternary (printf "%s-settings" $n) "" .Values.api.settings.enabled)
@@ -110,12 +113,13 @@ http://{{ include "sanset.name" . }}-vmauth:8427
 {{/* the password key and CA of an external VictoriaMetrics, for vmagent and the API */}}
 {{- define "sanset.externalMetricsVolumes" -}}
 {{- $x := .Values.victoriametrics.external -}}
-{{- if and $x.enabled $x.passwordKey }}
+{{- $key := include "sanset.metricsSecretKey" . }}
+{{- if $key }}
 - name: secrets
   secret:
     secretName: {{ .Values.credentials.existingSecret }}
     defaultMode: 0440
-    items: [{key: {{ $x.passwordKey }}, path: {{ $x.passwordKey }}}]
+    items: [{key: {{ $key }}, path: {{ $key }}}]
 {{- end }}
 {{- if and $x.enabled $x.caFile }}
 {{- if .Values.credentials.caSecret }}
@@ -179,4 +183,39 @@ topologySpreadConstraints:
     whenUnsatisfiable: ScheduleAnyway
     labelSelector:
       matchLabels: {{- toYaml .labels | nindent 8 }}
+{{- end -}}
+
+{{/* the one Secret key an external VictoriaMetrics needs (password or bearer token), "" if none */}}
+{{- define "sanset.metricsSecretKey" -}}
+{{- $x := .Values.victoriametrics.external -}}
+{{- if $x.enabled -}}
+{{- if and $x.passwordKey $x.bearerTokenKey }}{{ fail "victoriametrics.external: set passwordKey or bearerTokenKey, not both" }}{{ end -}}
+{{- $x.passwordKey | default $x.bearerTokenKey | default "" -}}
+{{- end -}}
+{{- end -}}
+
+{{/* the metrics database as deployed, for the Settings screen (api.metrics_db) */}}
+{{- define "sanset.metricsDB" -}}
+{{- $v := .Values.victoriametrics -}}
+{{- $x := $v.external -}}
+{{- $m := dict "release" .Release.Name "namespace" .Release.Namespace -}}
+{{- if $x.enabled -}}
+{{- $_ := set $m "mode" "external" -}}
+{{- $_ := set $m "write_urls" $x.writeURLs -}}
+{{- $_ := set $m "read_url" (trimSuffix "/" $x.readURL) -}}
+{{- with $x.username }}{{ $_ := set $m "username" . }}{{ end -}}
+{{- with $x.passwordKey }}{{ $_ := set $m "password_key" . }}{{ end -}}
+{{- with $x.bearerTokenKey }}{{ $_ := set $m "bearer_token_key" . }}{{ end -}}
+{{- with $x.caFile }}{{ $_ := set $m "ca_file" . }}{{ end -}}
+{{- if $x.insecureSkipVerify }}{{ $_ := set $m "insecure_skip_verify" true }}{{ end -}}
+{{- else -}}
+{{- $_ := set $m "mode" "builtin" -}}
+{{- $_ := set $m "replicas" (int $v.replicas) -}}
+{{- $_ := set $m "retention" (toString $v.retention) -}}
+{{- with $v.dedupInterval }}{{ $_ := set $m "dedup" (toString .) }}{{ end -}}
+{{- with $v.minFreeDiskSpace }}{{ $_ := set $m "min_free_disk" (toString .) }}{{ end -}}
+{{- with $v.persistence.size }}{{ $_ := set $m "disk_size" (toString .) }}{{ end -}}
+{{- with $v.persistence.storageClass }}{{ $_ := set $m "storage_class" . }}{{ end -}}
+{{- end -}}
+{{- toJson $m -}}
 {{- end -}}

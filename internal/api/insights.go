@@ -152,6 +152,8 @@ type insightsResp struct {
 	BaselineFrom      string // "stored" (collector) or "computed"
 	Errors            []string
 	At                time.Time
+
+	offAll []OffNormal // every off-normal object (OffNormal keeps 15 per kind), for health scores
 }
 
 func (s *Server) insights(w http.ResponseWriter, r *http.Request) {
@@ -254,6 +256,7 @@ func (s *Server) loadInsights(ctx context.Context) (*insightsResp, error) {
 	// One busy pool can put hundreds of volumes off normal: keep the worst
 	// of each kind so the other platforms still show.
 	out.OffNormalTotal = len(out.OffNormal)
+	out.offAll = append([]OffNormal(nil), out.OffNormal...)
 	out.OffNormalByKind = map[string]int{}
 	kept := out.OffNormal[:0]
 	for _, o := range out.OffNormal {

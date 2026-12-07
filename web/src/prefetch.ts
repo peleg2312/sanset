@@ -33,6 +33,13 @@ export const pages = {
   HistoryPage: once(() => import("./pages/HistoryPage")),
   ChecksPage: once(() => import("./pages/ChecksPage")),
   NeighboursPage: once(() => import("./pages/NeighboursPage")),
+  CongestionPage: once(() => import("./pages/CongestionPage")),
+  OpticsPage: once(() => import("./pages/OpticsPage")),
+  ReplicationPage: once(() => import("./pages/ReplicationPage")),
+  SwitchHealthPage: once(() => import("./pages/SwitchHealthPage")),
+  AppsPage: once(() => import("./pages/AppsPage")),
+  HealthPage: once(() => import("./pages/HealthPage")),
+  ReportPage: once(() => import("./pages/ReportPage")),
 };
 
 const dec = (s: string) => {
@@ -64,9 +71,16 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "history": return [pages.HistoryPage];
     case "checks": return [pages.ChecksPage];
     case "neighbours": return [pages.NeighboursPage];
+    case "congestion": return [pages.CongestionPage];
+    case "optics": return [pages.OpticsPage];
+    case "replication": return [pages.ReplicationPage];
+    case "switch-health": return [pages.SwitchHealthPage];
     case "capacity": return [pages.CapacityPage];
+    case "apps": return [pages.AppsPage];
+    case "health": return [pages.HealthPage];
     case "reclaim": return [pages.ReclaimPage];
     case "heatmap": return [pages.HeatmapPage];
+    case "report": return [pages.ReportPage];
     case "sources": return [pages.SourcesPage];
     case "ocp": return [pages.OcpPage];
     case "ask": return [pages.AskPage];

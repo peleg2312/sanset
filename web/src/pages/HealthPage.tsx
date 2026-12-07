@@ -1,0 +1,146 @@
+import "./storage.css";
+import { Fragment } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { api, healthCats, healthPath, num, qs, type HealthKind, type HealthResp, type HealthScore } from "../api";
+import { Failed, Loading } from "../components/Status";
+import { FilterInput } from "../components/FilterInput";
+
+const PAGE = 50;
+
+const kindLabel: Record<string, string> = { powermax: "PowerMax", powerflex: "PowerFlex", netapp: "NetApp", switch: "Switch", host: "ESXi host" };
+const sevLabel: Record<string, string> = { crit: "Critical", warn: "Warning", info: "Info" };
+
+function Tile({ k, on, click }: { k: HealthKind; on: boolean; click: () => void }) {
+  const color = !k.Total ? "" : k.Poor ? "poor" : k.Fair ? "fair" : "good";
+  return (
+    <button type="button" className={`pn rp-tile hs-tile${on ? " on" : ""}`} aria-pressed={on} onClick={click} disabled={!k.Total}>
+      <span className="rp-t">{k.Label}</span>
+      <b className={`hs-${color}`}>{k.Lowest ?? "–"}<small> lowest</small></b>
+      <small>
+        {k.Total ? <>{num(k.Poor)} poor, {num(k.Fair)} fair, {num(k.Good)} good</> : "none known"}
+        {k.Uncertain ? <>, {num(k.Uncertain)} uncertain</> : null}
+      </small>
+    </button>
+  );
+}
+
+function Drill({ o }: { o: HealthScore }) {
+  const q = useQuery({ queryKey: ["healthscore", o.Kind, o.Name], queryFn: ({ signal }) => api<HealthScore>(healthPath(o.Kind, o.Name), signal) });
+  if (q.isPending) return <p className="note">Loading…</p>;
+  if (q.isError) return <p className="note warn">{String(q.error)}</p>;
+  const d = q.data;
+  return (
+    <div className="hs-drill">
+      <div className="hs-cats">
+        {d.Categories.map((c) => (
+          <span key={c.Name} className={`hs-cat ${c.Issues ? (c.Score >= 95 ? "good" : c.Score >= 71 ? "fair" : "poor") : ""}`}>
+            {healthCats[c.Name]} <b>{c.Score}</b>
+          </span>
+        ))}
+      </div>
+      {d.Uncertain && <p className="note warn">Uncertain: {d.Note}</p>}
+      {!d.Deductions?.length ? <p className="note">No open issue.</p> : (
+        <table className="fixed hs-ded">
+          <thead><tr><th>Points</th><th>Severity</th><th>Category</th><th>Issue</th><th /></tr></thead>
+          <tbody>
+            {d.Deductions.map((x, i) => (
+              <tr key={i}>
+                <td className="r">−{x.Points}</td>
+                <td><span className={`tag ${x.Severity}`}>{sevLabel[x.Severity]}</span></td>
+                <td>{healthCats[x.Category]}</td>
+                <td><b>{x.Title}</b><div className="note">{x.Detail}</div></td>
+                <td className="r">{x.Link ? <Link className="btn xs" to={x.Link}>Show</Link> : null}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+// Health: a 0-100 score per array, switch and host from SANset's own findings, worst first.
+export function HealthPage() {
+  const [sp, setSp] = useSearchParams();
+  const kind = sp.get("kind") ?? "";
+  const color = sp.get("color") ?? "";
+  const text = sp.get("q") ?? "";
+  const open = sp.get("open") ?? "";
+  const offset = Number(sp.get("offset") ?? 0) || 0;
+  const set = (kv: Record<string, string>) => {
+    const n = new URLSearchParams(sp);
+    for (const [k, v] of Object.entries(kv)) {
+      if (v) n.set(k, v);
+      else n.delete(k);
+    }
+    if (!("offset" in kv)) n.delete("offset");
+    setSp(n, { replace: true });
+  };
+  const url = `/api/health/scores${qs({ kind, color, q: text, offset, limit: PAGE })}`;
+  const q = useQuery({ queryKey: ["health", url], queryFn: ({ signal }) => api<HealthResp>(url, signal), refetchInterval: 60_000, placeholderData: keepPreviousData });
+  if (q.isPending) return <Loading what="health scores" />;
+  if (q.isError) return <Failed error={q.error} />;
+  const d = q.data;
+  const poor = d.Kinds.reduce((n, k) => n + k.Poor, 0);
+  return (
+    <>
+      <div className="st-head">
+        <h1>Health<small>{poor ? `${num(poor)} poor` : "nothing poor"}</small></h1>
+        <p className="note">
+          Each array, switch and host starts at 100. Every open issue takes {d.Points.crit} (critical), {d.Points.warn} (warning) or {d.Points.info} (info).
+          The colour is the worst category's: good 95+, fair 71-94, poor 70 or less. Stale data marks a score uncertain, it never lowers it.
+        </p>
+      </div>
+      {d.Errors.length ? <p className="note warn">Some inputs were not read: {d.Errors.join("; ")}</p> : null}
+      <div className="rp-tiles">
+        {d.Kinds.map((k) => <Tile key={k.Kind} k={k} on={kind === k.Kind} click={() => set({ kind: kind === k.Kind ? "" : k.Kind })} />)}
+      </div>
+      <div className="rp-tools">
+        <div className="seg sm" role="group" aria-label="Colour">
+          {["", "poor", "fair", "good"].map((c) => (
+            <button key={c} type="button" aria-pressed={color === c} onClick={() => set({ color: c })}>{c ? c[0].toUpperCase() + c.slice(1) : "All"}</button>
+          ))}
+        </div>
+        <FilterInput className="inp" aria-label="Filter" value={text} placeholder="Name or issue" onCommit={(v) => set({ q: v })} />
+      </div>
+      {!d.Scores.length ? (
+        <section className="pn rp-empty"><p>Nothing matches.</p></section>
+      ) : (
+        <section className="pn fadein" aria-label="Scores">
+          <table className="fixed hs-tbl" style={{ opacity: q.isPlaceholderData ? 0.5 : 1 }}>
+            <thead><tr><th className="r">Score</th><th>Object</th><th>Kind</th><th>Worst</th><th>Top issue</th><th className="r">Issues</th></tr></thead>
+            <tbody>
+              {d.Scores.map((o) => {
+                const id = `${o.Kind}/${o.Name}`;
+                const isOpen = open === o.Name;
+                return (
+                  <Fragment key={id}>
+                    <tr className={`hs-row${isOpen ? " on" : ""}`} onClick={() => set({ open: isOpen ? "" : o.Name, offset: offset ? String(offset) : "" })}>
+                      <td className="r"><span className={`hs-score ${o.Color}`}>{o.Score}{o.Uncertain ? <small title={o.Note}>?</small> : null}</span></td>
+                      <td title={o.Name}>{o.Link ? <Link to={o.Link} onClick={(e) => e.stopPropagation()}>{o.Label}</Link> : o.Label}{o.Kind === "host" ? <small className="note"> {o.Name.split("/")[0]}</small> : null}</td>
+                      <td>{kindLabel[o.Kind]}</td>
+                      <td>{o.Worst ? healthCats[o.Worst] : "–"}</td>
+                      <td>{o.Top || "–"}</td>
+                      <td className="r">{o.Issues ? num(o.Issues) : "–"}</td>
+                    </tr>
+                    {isOpen && <tr className="hs-open"><td colSpan={6}><Drill o={o} /></td></tr>}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </section>
+      )}
+      {d.Total > PAGE && (
+        <div className="st-foot">
+          <span>{num(offset + 1)} to {num(offset + d.Scores.length)} of {num(d.Total)}</span>
+          <span style={{ display: "flex", gap: 6 }}>
+            <button type="button" className="btn xs" disabled={offset === 0} onClick={() => set({ offset: String(Math.max(0, offset - PAGE)) })}>Previous</button>
+            <button type="button" className="btn xs" disabled={offset + PAGE >= d.Total} onClick={() => set({ offset: String(offset + PAGE) })}>Next</button>
+          </span>
+        </div>
+      )}
+    </>
+  );
+}
