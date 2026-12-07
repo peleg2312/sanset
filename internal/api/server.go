@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/topology"
@@ -29,6 +30,7 @@ type Server struct {
 	Metrics *VMClient       // nil: latency endpoints answer 503
 	UI      fs.FS           // built web/dist; nil: no UI
 	Sources []config.Source // configured sources, for the Sources page (no credentials)
+	Auth    *auth.Handler   // nil: no sign-in (dev only)
 
 	capCache  cache[*capacityResp]
 	heatCache cache[*heatmapResp]
@@ -133,7 +135,16 @@ func (s *Server) Handler() http.Handler {
 	if s.UI != nil {
 		mux.Handle("GET /", spa(s.UI))
 	}
-	return timing(mux)
+	if s.Auth == nil {
+		mux.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]any{"auth": false})
+		})
+		return timing(mux)
+	}
+	mux.HandleFunc("POST /api/login", s.Auth.Login)
+	mux.HandleFunc("POST /api/logout", s.Auth.Logout)
+	mux.HandleFunc("GET /api/me", s.Auth.Me)
+	return timing(s.Auth.Guard(mux))
 }
 
 type handlerFunc func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error)

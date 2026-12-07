@@ -36,6 +36,7 @@ export class ApiError extends Error {
 
 export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
   const r = await fetch(path, { signal, headers: { Accept: "application/json" } });
+  if (r.status === 401) window.dispatchEvent(new Event("sanset:signed-out"));
   if (!r.ok) {
     let msg = `HTTP ${r.status}`;
     try {
@@ -131,3 +132,30 @@ export type SourceStatus = {
   Duration: number | null; Objects: number | null; Calls: number | null; LagSeconds: number | null; Progress: number | null; FailuresHour: number | null; Version: string;
 };
 export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string };
+
+export type Me = { auth: boolean; user?: string; name?: string };
+
+/** Who is signed in. null = sign-in is on and nobody is signed in. */
+export async function fetchMe(): Promise<Me | null> {
+  const r = await fetch("/api/me", { headers: { Accept: "application/json" } });
+  if (r.status === 401) return null;
+  if (!r.ok) throw new ApiError(r.status, `HTTP ${r.status}`);
+  return r.json();
+}
+
+export async function signIn(username: string, password: string): Promise<void> {
+  const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password }) });
+  if (!r.ok) {
+    let msg = "Sign-in failed. Try again.";
+    try {
+      msg = (await r.json()).error ?? msg;
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(r.status, msg);
+  }
+}
+
+export async function signOut(): Promise<void> {
+  await fetch("/api/logout", { method: "POST" });
+}

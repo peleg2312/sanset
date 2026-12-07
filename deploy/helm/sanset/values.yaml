@@ -37,6 +37,13 @@ kuparashit:
 # in-cluster URLs and paths; anything set here wins.
 config:
   collector: {}
+  # Sign-in with AD usernames (docs/signin.md). Without ldap_urls the UI is open.
+  # api:
+  #   auth:
+  #     ldap_urls: [ldaps://dc1.corp.local:636, ldaps://dc2.corp.local:636]
+  #     domain: corp.local
+  #     group: SANset Users          # the AD group allowed in: name or full DN
+  #     ca_file: /etc/sanset/ca/ad-ca.pem
   api: {}
   sources: []
 

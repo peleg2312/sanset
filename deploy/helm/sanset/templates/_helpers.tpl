@@ -76,7 +76,8 @@ storageClassName: {{ . }}
     "listen" ":8081"
     "collector_url" (printf "http://%s-collector:8080" $n)
     "snapshot_dir" "/data/api"
-    "vmauth_url" (printf "http://%s-vmauth:8427" $n))
+    "vmauth_url" (printf "http://%s-vmauth:8427" $n)
+    "auth" (dict "session_key_file" "/etc/sanset/session/session-key"))
   "sources" (list) -}}
 {{- toYaml (mustMergeOverwrite $defaults (deepCopy .Values.config)) -}}
 {{- end -}}

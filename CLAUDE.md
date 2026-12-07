@@ -94,5 +94,5 @@ docs/
 - Do the kuparashit esx exports include HBA WWNs and per-path state? (Needed for path mapping without vCenter.)
 - Per-path I/O is not in Aria. Which source, if any?
 - Exact versions: Aria/VCF Operations, Unisphere (10.1+ needed for the enhanced API), PowerFlex gateway, MDS NX-OS.
-- Sign-in: direct LDAP bind or Dex against AD? Which groups?
+- ~~Sign-in~~ answered: AD username, direct LDAP bind, one allowed group set in config (docs/signin.md).
 - S3 target for backups (ONTAP S3 bucket?).

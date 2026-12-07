@@ -7,6 +7,13 @@ api:
   snapshot_dir: /data/api
   vmauth_url: http://vmauth:8427                # VictoriaMetrics reads
   poll: 30s
+  # Sign-in with AD usernames; only members of `group` get in (docs/signin.md).
+  auth:
+    ldap_urls: [ldaps://dc1.example.local:636, ldaps://dc2.example.local:636]
+    domain: example.local
+    group: SANset Users
+    ca_file: /etc/sanset/ca/internal-ca.pem
+    session_key_file: /etc/sanset/session/session-key
 
 collector:
   listen: ":8080"                     # /metrics (self), /healthz, /topology.db for API replicas

@@ -17,6 +17,7 @@ import { HeatmapPage } from "./pages/HeatmapPage";
 import { SourcesPage } from "./pages/SourcesPage";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
+import { AuthGate } from "./components/Auth";
 import { Home } from "./pages/Home";
 import { VmList } from "./pages/VmList";
 import { VmPage } from "./pages/VmPage";
@@ -25,31 +26,37 @@ import { LunList } from "./pages/LunList";
 import { LunPage } from "./pages/LunPage";
 import { NotFound } from "./pages/NotFound";
 
-const qc = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false } } });
+const qc = new QueryClient({
+  defaultOptions: {
+    queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false },
+  },
+});
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={qc}>
-      <BrowserRouter>
-        <Routes>
-          <Route element={<Layout />}>
-            <Route index element={<Home />} />
-            <Route path="vms" element={<VmList />} />
-            <Route path="vms/:vc/:name" element={<VmPage />} />
-            <Route path="hosts/:vc/:name" element={<HostPage />} />
-            <Route path="luns" element={<LunList />} />
-            <Route path="luns/:naa" element={<LunPage />} />
-            <Route path="fabric" element={<FabricList />} />
-            <Route path="fabric/:name" element={<SwitchPage />} />
-            <Route path="impact" element={<ImpactPage />} />
-            <Route path="heatmap" element={<HeatmapPage />} />
-            <Route path="capacity" element={<CapacityPage />} />
-            <Route path="sources" element={<SourcesPage />} />
-            <Route path="reclaim" element={<ReclaimPage />} />
-            <Route path="*" element={<NotFound />} />
-          </Route>
-        </Routes>
-      </BrowserRouter>
+      <AuthGate>
+        <BrowserRouter>
+          <Routes>
+            <Route element={<Layout />}>
+              <Route index element={<Home />} />
+              <Route path="vms" element={<VmList />} />
+              <Route path="vms/:vc/:name" element={<VmPage />} />
+              <Route path="hosts/:vc/:name" element={<HostPage />} />
+              <Route path="luns" element={<LunList />} />
+              <Route path="luns/:naa" element={<LunPage />} />
+              <Route path="fabric" element={<FabricList />} />
+              <Route path="fabric/:name" element={<SwitchPage />} />
+              <Route path="impact" element={<ImpactPage />} />
+              <Route path="heatmap" element={<HeatmapPage />} />
+              <Route path="capacity" element={<CapacityPage />} />
+              <Route path="sources" element={<SourcesPage />} />
+              <Route path="reclaim" element={<ReclaimPage />} />
+              <Route path="*" element={<NotFound />} />
+            </Route>
+          </Routes>
+        </BrowserRouter>
+      </AuthGate>
     </QueryClientProvider>
   </StrictMode>,
 );

@@ -11,6 +11,12 @@ kuparashit:
 config:
   collector:
     refill_max: 24h
+  api:
+    auth:
+      ldap_urls: [ldaps://dc1.corp.local:636]
+      domain: corp.local
+      group: SANset Users
+      ca_file: /etc/sanset/ca/ca.crt
   sources:
     - name: aria-1
       type: aria
