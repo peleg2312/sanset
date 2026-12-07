@@ -271,6 +271,7 @@ type LUNRow struct {
 	Hosts, Datastores, RDMVMs, VMs int
 	DatastoreNames                 string
 	SizeBytes                      int64
+	Array, Device                  string // PowerMax array and device id, when Unisphere knows the device
 }
 
 // ListLUNs returns one page of LUNs, optionally of one kind.
@@ -298,7 +299,10 @@ func (s *Snapshot) ListLUNs(ctx context.Context, q, kind string, p Page) ([]LUNR
 	rows, err := s.db.QueryContext(ctx, `SELECT l.naa, l.kind, l.rdm_no_hosts, l.host_count, l.datastore_count, l.rdm_vm_count,
   (SELECT count(DISTINCT p.vm_id) FROM vm_paths p WHERE p.lun_id = l.id) AS vm_count,
   COALESCE((SELECT group_concat(name, ', ') FROM (SELECT DISTINCT d.name FROM datastores d WHERE d.naa = l.naa LIMIT 5)),''),
-  COALESCE((SELECT max(d.size_bytes) FROM datastores d WHERE d.naa = l.naa),0)
+  COALESCE((SELECT max(d.size_bytes) FROM datastores d WHERE d.naa = l.naa),
+           (SELECT max(m.size_bytes) FROM pmax_volumes m WHERE m.lun_id = l.id),
+           (SELECT max(f.size_bytes) FROM pflex_volumes f WHERE f.lun_id = l.id), 0),
+  COALESCE((SELECT m.array || char(9) || m.dev_id FROM pmax_volumes m WHERE m.lun_id = l.id LIMIT 1), '')
 FROM luns l`+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -307,9 +311,11 @@ FROM luns l`+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offs
 	var out []LUNRow
 	for rows.Next() {
 		var r LUNRow
-		if err := rows.Scan(&r.NAA, &r.Kind, &r.RDMNoHosts, &r.Hosts, &r.Datastores, &r.RDMVMs, &r.VMs, &r.DatastoreNames, &r.SizeBytes); err != nil {
+		var dev string
+		if err := rows.Scan(&r.NAA, &r.Kind, &r.RDMNoHosts, &r.Hosts, &r.Datastores, &r.RDMVMs, &r.VMs, &r.DatastoreNames, &r.SizeBytes, &dev); err != nil {
 			return nil, 0, err
 		}
+		r.Array, r.Device, _ = strings.Cut(dev, "\t")
 		out = append(out, r)
 	}
 	return out, total, rows.Err()
@@ -323,6 +329,7 @@ type LUNDetail struct {
 	HostRefs      []string
 	VMRefs        []string // every VM whose path reaches it
 	PowerFlex     *PFVolume
+	PowerMax      *PMVolume
 	PVCs          []PVCRef // OpenShift claims on this device
 	OpenShift     bool     // OpenShift inventories were part of the build
 	Delete        DeleteCheck
@@ -332,6 +339,28 @@ type LUNDetail struct {
 type PVCRef struct {
 	Cluster, PV, Claim, Phase string
 	Pods                      []string
+}
+
+// PMVolume is the PowerMax device behind a LUN.
+type PMVolume struct {
+	Unisphere, Array, Device, Name string
+	SizeBytes                      int64
+	StorageGroups                  []string
+}
+
+func (s *Snapshot) pmaxVolume(ctx context.Context, naa string) (*PMVolume, error) {
+	var v PMVolume
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT m.id, m.source, m.array, m.dev_id, COALESCE(m.name,''), COALESCE(m.size_bytes,0)
+FROM pmax_volumes m JOIN luns l ON l.id = m.lun_id WHERE l.naa = ? LIMIT 1`, naa).Scan(&id, &v.Unisphere, &v.Array, &v.Device, &v.Name, &v.SizeBytes)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	v.StorageGroups, err = s.strings(ctx, "SELECT sg FROM pmax_vol_sgs WHERE volume = ? ORDER BY sg", id)
+	return &v, err
 }
 
 // PFVolume is the PowerFlex volume behind a device.
@@ -394,6 +423,9 @@ JOIN hosts h ON h.id = hl.host_id JOIN vcenters c ON c.id = h.vc_id WHERE l.naa 
 		return nil, err
 	}
 	if d.PowerFlex, err = s.pflexVolume(ctx, naa); err != nil {
+		return nil, err
+	}
+	if d.PowerMax, err = s.pmaxVolume(ctx, naa); err != nil {
 		return nil, err
 	}
 	if d.PVCs, err = s.pvcs(ctx, naa); err != nil {

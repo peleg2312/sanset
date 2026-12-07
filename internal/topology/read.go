@@ -48,6 +48,9 @@ type PathRow struct {
 	Targets []Target
 	// UCSDomain and FISide: the fabric interconnect carrying this vHBA (from UCS), if known.
 	UCSDomain, FISide string
+	// Array, Device and StorageGroups: the PowerMax device behind the LUN, if Unisphere knows it.
+	Array, Device string
+	StorageGroups []string
 	// ZonesRead: some switch of this HBA's fabric reported its active zoneset,
 	// so an empty Targets means "not zoned" rather than "not known".
 	ZonesRead bool
@@ -84,7 +87,29 @@ ORDER BY p.via, l.naa, p.wwpn`, vc, vm)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := s.addDevice(ctx, out); err != nil {
+		return nil, err
+	}
 	return out, s.addFabric(ctx, out)
+}
+
+// addDevice fills the array device and storage groups of each row, once per LUN.
+func (s *Snapshot) addDevice(ctx context.Context, rows []PathRow) error {
+	done := map[string]*PMVolume{}
+	for i := range rows {
+		v, ok := done[rows[i].NAA]
+		if !ok {
+			var err error
+			if v, err = s.pmaxVolume(ctx, rows[i].NAA); err != nil {
+				return err
+			}
+			done[rows[i].NAA] = v
+		}
+		if v != nil {
+			rows[i].Array, rows[i].Device, rows[i].StorageGroups = v.Array, v.Device, v.StorageGroups
+		}
+	}
+	return nil
 }
 
 // addFabric fills the MDS hop and zoned targets of each row, once per HBA.

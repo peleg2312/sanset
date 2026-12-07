@@ -46,8 +46,10 @@ export function LunPage() {
           <div><small>VMs using it</small><b>{num(d.VMs)}</b></div>
           {d.PowerFlex ? (
             <div><small>PowerFlex volume</small><b>{d.PowerFlex.System} / {d.PowerFlex.Name}{d.PowerFlex.Snapshot ? " (snapshot)" : ""}</b><span className="note">pool {d.PowerFlex.Pool}, {d.PowerFlex.Type}</span></div>
+          ) : d.PowerMax ? (
+            <div><small>PowerMax device</small><b>{d.PowerMax.Array} / {d.PowerMax.Device}{d.PowerMax.Name ? ` (${d.PowerMax.Name})` : ""}</b><span className="note">storage group {(d.PowerMax.StorageGroups ?? []).join(", ") || "none"}</span></div>
           ) : (
-            <div><small>Array, storage group</small><b className="muted">from the array collectors</b></div>
+            <div><small>Array, storage group</small><b className="muted">not known to Unisphere or PowerFlex</b></div>
           )}
         </div>
       </section>

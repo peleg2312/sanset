@@ -23,6 +23,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/ocp"
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
+	"github.com/peleg2312/sanset/internal/sources/unisphere"
 )
 
 // SchemaVersion goes up on every incompatible schema change.
@@ -103,6 +104,13 @@ CREATE TABLE pflex_volumes (
 CREATE INDEX pflex_volumes_lun ON pflex_volumes(lun_id);
 CREATE TABLE pflex_maps (volume INTEGER NOT NULL, sdc TEXT NOT NULL, ip TEXT, os TEXT, PRIMARY KEY (volume, sdc)) WITHOUT ROWID;
 CREATE INDEX pflex_volumes_vol ON pflex_volumes(vol_id);
+-- PowerMax devices (from Unisphere) and their storage groups, linked to the LUN by NAA.
+CREATE TABLE pmax_volumes (
+  id INTEGER PRIMARY KEY, source TEXT NOT NULL, array TEXT NOT NULL, dev_id TEXT NOT NULL, name TEXT,
+  naa TEXT, size_bytes INTEGER, lun_id INTEGER, UNIQUE (array, dev_id));
+CREATE INDEX pmax_volumes_lun ON pmax_volumes(lun_id);
+CREATE TABLE pmax_vol_sgs (volume INTEGER NOT NULL, sg TEXT NOT NULL, PRIMARY KEY (volume, sg)) WITHOUT ROWID;
+CREATE INDEX pmax_vol_sgs_sg ON pmax_vol_sgs(sg, volume);
 -- OpenShift persistent volumes, linked to the LUN (or PowerFlex volume) behind them.
 CREATE TABLE ocp_clusters (name TEXT PRIMARY KEY, collected TEXT NOT NULL);
 CREATE TABLE ocp_pvs (
@@ -120,6 +128,7 @@ CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extr
 type Stats struct {
 	VCenters, Hosts, HBAs, VMs, Datastores, LUNs, HostLUNs, Paths, Issues int
 	Switches, Logins, Zones                                               int
+	PowerMaxVolumes, PowerMaxLinked                                       int
 	PFVolumes, PFMatched                                                  int
 	PVs, PVsMatched                                                       int
 	VHBAs                                                                 int
@@ -161,6 +170,7 @@ type Inputs struct {
 	PowerFlex []*powerflex.Inventory
 	OpenShift []*ocp.Inventory
 	UCS       []*ucs.Inventory
+	PowerMax  []*unisphere.Inventory
 }
 
 // LoadInputs reads the inventories the collectors saved in dir. A missing dir gives empty inputs.
@@ -176,7 +186,10 @@ func LoadInputs(dir string) (Inputs, error) {
 	if in.OpenShift, err = ocp.LoadDir(dir); err != nil {
 		return in, err
 	}
-	in.UCS, err = ucs.LoadDir(dir)
+	if in.UCS, err = ucs.LoadDir(dir); err != nil {
+		return in, err
+	}
+	in.PowerMax, err = unisphere.LoadDir(dir)
 	return in, err
 }
 
@@ -194,6 +207,9 @@ func (in Inputs) Key() string {
 	}
 	for _, u := range in.UCS {
 		k += "ucs/" + u.Domain + ":" + u.Hash() + ";"
+	}
+	for _, u := range in.PowerMax {
+		k += "powermax/" + u.Source + ":" + u.Hash() + ";"
 	}
 	return k
 }
@@ -344,6 +360,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName)
 	markFabrics(w, in.Fabric)
 	buildUCS(w, &st, in.UCS)
+	buildPowerMax(w, &st, in.PowerMax, lunID)
 	pfRows := buildPowerFlex(w, &st, in.PowerFlex, lunID)
 	buildOpenShift(w, &st, in.OpenShift, lunID, pfRows)
 
@@ -559,6 +576,31 @@ FROM vms v JOIN vcenters c ON c.id = v.vc_id WHERE v.fabrics = 1`)
 			w.err = err
 		}
 		w.issues += n
+	}
+}
+
+// buildPowerMax stores each array's devices and storage groups and links a
+// device to the LUN ESXi hosts report by its NAA (the effective WWN).
+func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[string]int64) {
+	sort.Slice(invs, func(i, j int) bool { return invs[i].Source < invs[j].Source })
+	id := int64(0)
+	for _, inv := range invs {
+		for _, a := range inv.Arrays {
+			for _, v := range a.Volumes {
+				id++
+				var lun any
+				if l, ok := lunID[v.NAA]; ok && v.NAA != "" {
+					lun = l
+					st.PowerMaxLinked++
+				}
+				w.exec("INSERT OR IGNORE INTO pmax_volumes(id,source,array,dev_id,name,naa,size_bytes,lun_id) VALUES(?,?,?,?,?,?,?,?)",
+					id, inv.Source, a.Array, v.ID, nullable(v.Name), nullable(v.NAA), v.SizeBytes, lun)
+				for _, sg := range v.SGs {
+					w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", id, sg)
+				}
+				st.PowerMaxVolumes++
+			}
+		}
 	}
 }
 
