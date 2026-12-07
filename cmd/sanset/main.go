@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -49,6 +51,9 @@ Usage:
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	if n := goMemLimit(os.Getenv); n > 0 {
+		debug.SetMemoryLimit(n)
+	}
 	if len(os.Args) < 2 {
 		fmt.Fprintf(os.Stderr, usage, version)
 		os.Exit(2)
@@ -331,4 +336,20 @@ func runAPI(ctx context.Context, args []string) error {
 		return err
 	}
 	return nil
+}
+
+// goMemLimit returns the Go soft memory limit to set: 85% of the container's
+// memory limit, which the Helm chart passes in SANSET_MEMORY_LIMIT (bytes,
+// from resourceFieldRef). The rest is for SQLite's own allocations and
+// mapped pages, which the Go runtime does not count. 0 = leave it alone
+// (GOMEMLIMIT set explicitly, or no limit given).
+func goMemLimit(getenv func(string) string) int64 {
+	if getenv("GOMEMLIMIT") != "" {
+		return 0
+	}
+	n, err := strconv.ParseInt(getenv("SANSET_MEMORY_LIMIT"), 10, 64)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n / 100 * 85
 }
