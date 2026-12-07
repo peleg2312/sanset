@@ -19,6 +19,9 @@ type PVRow struct {
 	NAA                           string // device page, when there is one
 	Array, Device, Group          string // PowerMax array, device id and first storage group
 	PFSystem, PFVolume, PFPool    string // PowerFlex system, volume and pool names
+	// ONTAPVolume is the FlexVol Trident made for an ontap-san PV; the NVMe
+	// namespace or LUN in it, its SVM and latency come from Harvest.
+	ONTAPVolume string
 }
 
 // PVFilter narrows the PV list.
@@ -36,19 +39,22 @@ type PVFilter struct {
 
 // pvBackend names the array behind a PV: the CSI driver, or for static FC
 // PVs the array that owns the device (powermax, powerflex, fc for any other
-// FC array, other for file and unknown drivers).
+// FC array, ontap for Trident ontap-san (NVMe namespace or LUN), other for
+// file and unknown drivers).
 const pvBackend = `CASE
   WHEN p.pflex_volume IS NOT NULL OR p.driver LIKE '%vxflexos%' OR p.driver LIKE '%powerflex%' THEN 'powerflex'
   WHEN p.driver LIKE '%powermax%' OR EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = p.lun_id) THEN 'powermax'
   WHEN p.driver = 'fc' OR p.lun_id IS NOT NULL THEN 'fc'
+  WHEN p.ontap_volume IS NOT NULL AND p.protocol = 'block' THEN 'ontap'
   ELSE 'other' END`
 
 // pvNamespace is the namespace part of "namespace/claim".
 const pvNamespace = `CASE WHEN instr(COALESCE(p.claim,''), '/') > 0 THEN substr(p.claim, 1, instr(p.claim, '/') - 1) ELSE '' END`
 
 // pvLinked: a PowerMax or FC PV is linked when Unisphere knows the device; a
-// PowerFlex PV when the volume is in a PowerFlex inventory.
-const pvLinked = `(p.pflex_volume IS NOT NULL OR EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = p.lun_id)
+// PowerFlex PV when the volume is in a PowerFlex inventory; a Trident SAN PV
+// always (its namespace or LUN is looked up in Harvest's metrics).
+const pvLinked = `(p.pflex_volume IS NOT NULL OR (p.ontap_volume IS NOT NULL AND p.protocol = 'block') OR EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = p.lun_id)
   OR (p.lun_id IS NOT NULL AND EXISTS (SELECT 1 FROM luns l WHERE l.id = p.lun_id AND l.kind != 'openshift')))`
 
 func (f PVFilter) where() (string, []any) {
@@ -68,7 +74,7 @@ func (f PVFilter) where() (string, []any) {
 	}
 	switch f.Health {
 	case "unbound":
-		where = append(where, "p.phase IN ('Released','Available') AND (p.lun_id IS NOT NULL OR p.pflex_volume IS NOT NULL)")
+		where = append(where, "p.phase IN ('Released','Available') AND (p.lun_id IS NOT NULL OR p.pflex_volume IS NOT NULL OR (p.ontap_volume IS NOT NULL AND p.protocol = 'block'))")
 	case "nopods":
 		where = append(where, "p.phase = 'Bound' AND p.pods = 0")
 	case "unlinked":
@@ -93,7 +99,8 @@ const pvCols = `p.id, p.cluster, p.name, COALESCE(p.claim,''), ` + pvNamespace +
   COALESCE((SELECT naa FROM luns l WHERE l.id = p.lun_id),''),
   COALESCE((SELECT m.array || char(9) || m.dev_id FROM pmax_volumes m WHERE m.lun_id = p.lun_id LIMIT 1),''),
   COALESCE((SELECT min(g.sg) FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = p.lun_id),''),
-  COALESCE((SELECT f.system || char(9) || f.name || char(9) || COALESCE(f.pool,'') FROM pflex_volumes f WHERE f.id = p.pflex_volume),'')`
+  COALESCE((SELECT f.system || char(9) || f.name || char(9) || COALESCE(f.pool,'') FROM pflex_volumes f WHERE f.id = p.pflex_volume),''),
+  CASE WHEN p.protocol = 'block' THEN COALESCE(p.ontap_volume,'') ELSE '' END`
 
 var pvSort = map[string]string{
 	"claim":   "COALESCE(p.claim,'') = '', p.claim, p.cluster, p.name",
@@ -136,6 +143,7 @@ func (s *Snapshot) countPVs(ctx context.Context, w string, args []any) (int, err
 type PVKey struct {
 	ID            int64
 	Group, Volume string
+	ONTAP         string // Trident FlexVol (ontap-san)
 }
 
 // PVKeys lists every PV that matches f, in claim order, with its latency key,
@@ -144,7 +152,8 @@ func (s *Snapshot) PVKeys(ctx context.Context, f PVFilter) ([]PVKey, error) {
 	w, args := f.where()
 	rows, err := s.db.QueryContext(ctx, `SELECT p.id,
   COALESCE((SELECT m.array || '/' || min(g.sg) FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = p.lun_id),''),
-  COALESCE((SELECT fv.system || '/' || fv.name FROM pflex_volumes fv WHERE fv.id = p.pflex_volume),'')
+  COALESCE((SELECT fv.system || '/' || fv.name FROM pflex_volumes fv WHERE fv.id = p.pflex_volume),''),
+  CASE WHEN p.protocol = 'block' THEN COALESCE(p.ontap_volume,'') ELSE '' END
 FROM ocp_pvs p`+w+" ORDER BY "+pvSort["claim"], args...)
 	if err != nil {
 		return nil, err
@@ -153,7 +162,7 @@ FROM ocp_pvs p`+w+" ORDER BY "+pvSort["claim"], args...)
 	var out []PVKey
 	for rows.Next() {
 		var k PVKey
-		if err := rows.Scan(&k.ID, &k.Group, &k.Volume); err != nil {
+		if err := rows.Scan(&k.ID, &k.Group, &k.Volume, &k.ONTAP); err != nil {
 			return nil, err
 		}
 		out = append(out, k)
@@ -201,7 +210,7 @@ func (s *Snapshot) pvRows(ctx context.Context, q string, args ...any) ([]PVRow, 
 		var id int64
 		var dev, pf string
 		if err := rows.Scan(&id, &r.Cluster, &r.PV, &r.Claim, &r.Namespace, &r.StorageClass, &r.Driver, &r.Phase, &r.Backend, &r.Linked,
-			&r.Handle, &r.SizeBytes, &r.Pods, &r.PodNames, &r.NAA, &dev, &r.Group, &pf); err != nil {
+			&r.Handle, &r.SizeBytes, &r.Pods, &r.PodNames, &r.NAA, &dev, &r.Group, &pf, &r.ONTAPVolume); err != nil {
 			return nil, nil, err
 		}
 		r.Array, r.Device, _ = strings.Cut(dev, "\t")
@@ -254,7 +263,7 @@ func (s *Snapshot) OpenShift(ctx context.Context) (*OCPSummary, error) {
 	out := &OCPSummary{}
 	rows, err := s.db.QueryContext(ctx, `SELECT c.name, c.collected, count(p.id),
   COALESCE(sum(p.phase = 'Bound'),0),
-  COALESCE(sum(p.phase IN ('Released','Available') AND (p.lun_id IS NOT NULL OR p.pflex_volume IS NOT NULL)),0),
+  COALESCE(sum(p.phase IN ('Released','Available') AND (p.lun_id IS NOT NULL OR p.pflex_volume IS NOT NULL OR (p.ontap_volume IS NOT NULL AND p.protocol = 'block'))),0),
   COALESCE(sum(p.phase = 'Bound' AND p.pods = 0),0),
   COALESCE(sum(`+pvBackend+` != 'other' AND NOT `+pvLinked+`),0),
   (SELECT count(DISTINCT o.pod) FROM ocp_pods o JOIN ocp_pvs q ON q.id = o.pv WHERE q.cluster = c.name),

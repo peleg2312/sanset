@@ -64,6 +64,24 @@ func TestDemoOpenShift(t *testing.T) {
 	if s := st[top.PFSystem+"/"+top.PFVolume]; s == nil || s.Write == nil || *s.Write < 4 || s.IOPS == nil || len(s.Spark) == 0 {
 		t.Errorf("pflex stats %+v", s)
 	}
+	// Trident NVMe: the namespace is found in Harvest by the FlexVol name.
+	get(t, h, "/api/ocp/pvs?backend=ontap&limit=50", &pvs)
+	if pvs.Total == 0 || pvs.Rows[0].ONTAPVolume == "" {
+		t.Fatalf("ontap rows %+v", pvs)
+	}
+	var os map[string]*OntapStat
+	v := pvs.Rows[0].ONTAPVolume
+	get(t, h, "/api/ontapstats?v="+v, &os)
+	if s := os[v]; s == nil || s.Kind == "" || s.Write == nil || s.IOPS == nil || len(s.Spark) == 0 || s.SVM == "" || flexVolOf(s.Path) != v && s.Kind == "nvme" {
+		t.Errorf("ontap stats %+v", s)
+	} else if s.Kind == "nvme" && s.Subsystem == "" {
+		t.Errorf("no subsystem %+v", s)
+	}
+	get(t, h, "/api/ocp/pvs?backend=ontap&sort=-lat&limit=5", &pvs)
+	get(t, h, "/api/ontapstats?v="+pvs.Rows[0].ONTAPVolume, &os)
+	if s := os[pvs.Rows[0].ONTAPVolume]; s == nil || s.Write == nil || *s.Write < 3 {
+		t.Errorf("slowest NetApp PV should be on the busy aggregate: %+v", s)
+	}
 	get(t, h, "/api/ocp/pvs?health=unbound&limit=5", &pvs)
 	if pvs.Total == 0 || pvs.Rows[0].Phase == "Bound" {
 		t.Errorf("unbound %+v", pvs)

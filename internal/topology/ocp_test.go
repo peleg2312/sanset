@@ -30,14 +30,15 @@ func TestOpenShiftJoinAndDeleteCheck(t *testing.T) {
 		{Name: "pv-a", Claim: "billing/db-data", Phase: "Bound", NAA: orphan, Pods: []string{"billing/db-0"}},
 		{Name: "pv-b", Claim: "web/cache", Phase: "Bound", PFVolume: "4a1b3c2d00000006"}, // old handle: volume id only
 		{Name: "pv-c", Phase: "Released", NAA: "naa.60000970000120000001533030309999"},   // device no ESXi host sees
-		{Name: "pv-nfs", Claim: "web/shared", Phase: "Bound"},
+		{Name: "pv-nfs", Claim: "web/shared", Phase: "Bound", Driver: "csi.trident.netapp.io", ONTAPVolume: "trident_pvc_nfs", Protocol: "file"},
+		{Name: "pv-nvme", Claim: "billing/ledger", Phase: "Bound", Driver: "csi.trident.netapp.io", ONTAPVolume: "trident_pvc_ledger", Protocol: "block", Pods: []string{"billing/ledger-0"}},
 	}}
 	path := filepath.Join(t.TempDir(), "topology.db")
 	st, err := Build(context.Background(), path, ex, Inputs{PowerFlex: []*powerflex.Inventory{pf}, OpenShift: []*ocp.Inventory{cl}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.PVs != 4 || st.PVsMatched != 3 {
+	if st.PVs != 5 || st.PVsMatched != 3 || st.PVsONTAP != 1 {
 		t.Errorf("stats %+v", st)
 	}
 	s, err := Open(path)
@@ -82,28 +83,30 @@ func TestOpenShiftJoinAndDeleteCheck(t *testing.T) {
 		t.Fatalf("summary %+v %v", sum, err)
 	}
 	c := sum.Clusters[0]
-	if c.PVs != 4 || c.Bound != 3 || c.Unbound != 1 || c.Unlinked != 1 || c.Pods != 1 || c.NoPods != 2 || c.Namespaces != 2 {
+	if c.PVs != 5 || c.Bound != 4 || c.Unbound != 1 || c.Unlinked != 1 || c.Pods != 2 || c.NoPods != 2 || c.Namespaces != 2 {
 		t.Errorf("cluster %+v", c)
 	}
-	if c.Backends["other"] != 1 || c.Backends["powerflex"] != 1 || c.Backends["fc"] != 2 {
+	if c.Backends["other"] != 1 || c.Backends["powerflex"] != 1 || c.Backends["fc"] != 2 || c.Backends["ontap"] != 1 {
 		t.Errorf("backends %v", c.Backends)
 	}
 	if len(sum.Namespaces) != 2 {
 		t.Errorf("namespaces %+v", sum.Namespaces)
 	}
 	pvs, total, err := s.ListPVs(ctx, PVFilter{}, Page{Limit: 10})
-	if err != nil || total != 4 || pvs[0].Claim != "billing/db-data" || pvs[0].Namespace != "billing" || pvs[0].NAA != orphan || pvs[0].PodNames != "billing/db-0" {
+	if err != nil || total != 5 || pvs[0].Claim != "billing/db-data" || pvs[0].Namespace != "billing" || pvs[0].NAA != orphan || pvs[0].PodNames != "billing/db-0" {
 		t.Fatalf("list %+v %d %v", pvs, total, err)
 	}
-	if pvs[3].PV != "pv-c" || pvs[3].Linked || pvs[3].Backend != "fc" {
+	if pvs[4].PV != "pv-c" || pvs[4].Linked || pvs[4].Backend != "fc" {
 		// pv-c is a block device that no array inventory knows.
-		t.Errorf("last row %+v", pvs[3])
+		t.Errorf("last row %+v", pvs[4])
 	}
 	for _, tc := range []struct {
 		f    PVFilter
 		want int
 	}{
 		{PVFilter{Namespace: "web"}, 2},
+		{PVFilter{Backend: "ontap"}, 1},
+		{PVFilter{Health: "unlinked"}, 1}, // the Trident SAN PV is not "missing"
 		{PVFilter{Backend: "powerflex"}, 1},
 		{PVFilter{Health: "unbound"}, 1},
 		{PVFilter{Health: "nopods"}, 2},
@@ -120,14 +123,20 @@ func TestOpenShiftJoinAndDeleteCheck(t *testing.T) {
 		t.Errorf("sort by pods: %+v", rows[0])
 	}
 	keys, err := s.PVKeys(ctx, PVFilter{})
-	if err != nil || len(keys) != 4 || keys[1].Volume != "pf/v6" {
+	if err != nil || len(keys) != 5 || keys[2].Volume != "pf/v6" || keys[1].ONTAP != "trident_pvc_ledger" || keys[3].ONTAP != "" {
 		t.Fatalf("keys %+v %v", keys, err)
 	}
-	byID, err := s.PVsByID(ctx, []int64{keys[3].ID, keys[0].ID})
+	byID, err := s.PVsByID(ctx, []int64{keys[4].ID, keys[0].ID})
 	if err != nil || len(byID) != 2 || byID[0].PV != "pv-c" || byID[1].PV != "pv-a" {
 		t.Errorf("by id %+v %v", byID, err)
 	}
 	// A claim with no device is still found and opens this page.
+	if rows, _, _ := s.ListPVs(ctx, PVFilter{Backend: "ontap"}, Page{Limit: 5}); len(rows) != 1 || rows[0].ONTAPVolume != "trident_pvc_ledger" || !rows[0].Linked {
+		t.Errorf("ontap row %+v", rows)
+	}
+	if hits, _ := s.Search(ctx, "ledger", 5); len(hits) != 1 || hits[0].Ref != "ocp:ocp-prod/pv-nvme" {
+		t.Errorf("search nvme %+v", hits)
+	}
 	if hits, _ := s.Search(ctx, "shared", 5); len(hits) != 1 || hits[0].Ref != "ocp:ocp-prod/pv-nfs" {
 		t.Errorf("search no device %+v", hits)
 	}

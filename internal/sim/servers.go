@@ -2,6 +2,7 @@ package sim
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -773,7 +774,10 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 
 // OpenShift serves cluster idx: PVs on PowerMax and PowerFlex, and pods.
 func (e *Estate) OpenShift(idx int) http.Handler {
-	type pv struct{ name, handle, driver, ns, claim, phase string }
+	type pv struct {
+		name, handle, driver, ns, claim, phase, class string
+		attrs                                         map[string]string // CSI volumeAttributes (Trident)
+	}
 	var pvs []pv
 	for p := 0; p < e.Scale.PVsPerOCP; p++ {
 		a := (idx*7 + p) % len(e.ArrayIDs)
@@ -783,6 +787,17 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 			driver: "csi-powermax.dellemc.com", handle: fmt.Sprintf("csi-ocp%d-pmax-%08x-%s-%s", idx, p, e.ArrayIDs[a], d.ID)}
 		if p%4 == 0 {
 			x.driver, x.handle = "csi-vxflexos.dellemc.com", fmt.Sprintf("7b2f7c3a%08x-4a1b%04x%08x", p%e.Scale.PowerFlex+1, p%e.Scale.PowerFlex, p%e.Scale.PFVolumes+1)
+		}
+		switch p % 10 {
+		case 3, 7: // Trident on ONTAP: ontap-san with NVMe/TCP, or ontap-nas
+			uuid := fmt.Sprintf("%08x-%04x-4%03x-8%03x-%012x", idx, p/65536, p%4096, idx, p)
+			x.driver, x.handle = "csi.trident.netapp.io", "pvc-"+uuid
+			x.attrs = map[string]string{"backendUUID": fmt.Sprintf("0d6f9b3e-0000-4000-8000-%012x", idx), "name": x.handle,
+				"internalName": "trident_pvc_" + strings.ReplaceAll(uuid, "-", "_"), "protocol": "block"}
+			x.class = "ontap-san-nvme"
+			if p%10 == 7 {
+				x.attrs["protocol"], x.class = "file", "ontap-nas"
+			}
 		}
 		if p%50 == 0 {
 			x.phase = "Released"
@@ -810,8 +825,8 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 		var items []any
 		for _, p := range pvs[from:to] {
 			items = append(items, map[string]any{"metadata": map[string]any{"name": p.name},
-				"spec": map[string]any{"capacity": map[string]any{"storage": "100Gi"}, "storageClassName": "sc-" + p.driver[:9],
-					"claimRef": map[string]any{"namespace": p.ns, "name": p.claim}, "csi": map[string]any{"driver": p.driver, "volumeHandle": p.handle}},
+				"spec": map[string]any{"capacity": map[string]any{"storage": "100Gi"}, "storageClassName": cmp.Or(p.class, "sc-"+p.driver[:9]),
+					"claimRef": map[string]any{"namespace": p.ns, "name": p.claim}, "csi": map[string]any{"driver": p.driver, "volumeHandle": p.handle, "volumeAttributes": p.attrs}},
 				"status": map[string]any{"phase": p.phase}})
 		}
 		writeJSON(w, map[string]any{"kind": "PersistentVolumeList", "metadata": map[string]any{"continue": next}, "items": items})
