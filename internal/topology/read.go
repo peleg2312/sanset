@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // Snapshot is a read-only handle on a topology.db.
@@ -361,6 +363,18 @@ func (s *Snapshot) Search(ctx context.Context, q string, limit int) ([]Hit, erro
 	// shortest name (the closest to what was typed). Ranking every match of
 	// a short prefix such as "naa.6000" (26k devices) took over 100 ms.
 	m := strings.Join(terms, " ")
+	// Name hits rank before every other hit, so when the name match alone
+	// gives a full page the all-column match cannot change it: skip it. A
+	// short ID prefix ("naa.6000") then costs one prefix scan, not three.
+	if limit > 0 {
+		hits, err := s.nameHits(ctx, "name : ("+m+")")
+		if err != nil {
+			return nil, err
+		}
+		if len(hits) >= limit {
+			return hits[:limit], nil
+		}
+	}
 	rows, err := s.db.QueryContext(ctx, `
 WITH n AS (SELECT rowid AS r FROM search WHERE search MATCH ? LIMIT `+fmt.Sprint(searchMatches)+`),
      a AS (SELECT rowid AS r FROM search WHERE search MATCH ? LIMIT `+fmt.Sprint(searchMatches)+`)
@@ -379,6 +393,36 @@ ORDER BY rowid NOT IN (SELECT r FROM n), length(name), name LIMIT ?`, "name : ("
 		out = append(out, h)
 	}
 	return out, rows.Err()
+}
+
+// nameHits returns the first searchMatches hits of a name match, in the
+// order Search ranks them: the shortest name first, then by name (SQLite's
+// length() counts characters, its BINARY collation compares bytes).
+func (s *Snapshot) nameHits(ctx context.Context, match string) ([]Hit, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT kind, ref, name FROM search WHERE search MATCH ? LIMIT `+fmt.Sprint(searchMatches), match)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Hit
+	for rows.Next() {
+		var h Hit
+		if err := rows.Scan(&h.Kind, &h.Ref, &h.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		li, lj := utf8.RuneCountInString(out[i].Name), utf8.RuneCountInString(out[j].Name)
+		if li != lj {
+			return li < lj
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out, nil
 }
 
 // IssueCounts returns how many of each data problem the build found.
