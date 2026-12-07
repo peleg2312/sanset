@@ -1,0 +1,219 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// heatSource is one platform's rows on the heatmap.
+type heatSource struct {
+	Platform string
+	Latency  string   // PromQL selector, write latency in ms
+	Scale    float64  // multiply latency by this to get ms
+	IOPS     string   // selector of the IOPS series (summed per row)
+	By       []string // row labels; the last is the row name
+}
+
+// heatSources: PowerMax storage groups (Unisphere), ONTAP volumes (Harvest
+// RestPerf, latency in microseconds) and PowerFlex volumes.
+var heatSources = []heatSource{
+	{"powermax", `sanset_powermax_storage_group_write_response_time`, 1, `sanset_powermax_storage_group_host_ios`, []string{"array", "id"}},
+	{"ontap", `volume_write_latency`, 0.001, `volume_total_ops`, []string{"cluster", "svm", "volume"}},
+	{"powerflex", `sanset_powerflex_volume_write_latency_ms`, 1, `{__name__=~"sanset_powerflex_volume_(read|write)_iops"}`, []string{"system", "volume"}},
+}
+
+// heatRanges: time range -> cell size.
+var heatRanges = map[string][2]time.Duration{
+	"24h": {24 * time.Hour, 30 * time.Minute},
+	"7d":  {7 * 24 * time.Hour, 4 * time.Hour},
+	"30d": {30 * 24 * time.Hour, 24 * time.Hour},
+}
+
+// HeatRow is one storage group, volume or pool.
+type HeatRow struct {
+	Platform, Array, Name string
+	Latency               []*float64 // ms per cell, nil = no sample
+	IOPS                  []*float64
+	Baseline              *float64 // 4-week median write latency, ms
+	Worst                 float64  // highest latency cell (or ratio to baseline when sorted that way)
+}
+
+type heatmapResp struct {
+	Range  string
+	Cell   string
+	Cells  []int64 // cell start, unix seconds
+	Rows   []HeatRow
+	Total  int // rows with data after filters
+	Errors []string
+}
+
+func (s *Server) heatmap(w http.ResponseWriter, r *http.Request) {
+	if s.Metrics == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("metrics store not configured"))
+		return
+	}
+	q := r.URL.Query()
+	rng := q.Get("range")
+	if _, ok := heatRanges[rng]; !ok {
+		rng = "24h"
+	}
+	platform := q.Get("platform")
+	by := q.Get("sort") // latency | baseline
+	if by != "baseline" {
+		by = "latency"
+	}
+	minIOPS, _ := strconv.ParseFloat(q.Get("min_iops"), 64)
+	p := page(r)
+	if q.Get("limit") == "" {
+		p.Limit = 15
+	}
+	all, err := s.heatCache.get(rng+"|"+platform, func() (*heatmapResp, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		resp := s.loadHeatmap(ctx, rng, platform, time.Now())
+		if len(resp.Rows) == 0 && len(resp.Errors) > 0 {
+			return nil, errors.New(strings.Join(resp.Errors, "; "))
+		}
+		return resp, nil
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, pickRows(all, by, minIOPS, p.Offset, p.Limit))
+}
+
+// pickRows hides cells under minIOPS, scores, sorts worst first and pages.
+// It copies: the cached answer is shared.
+func pickRows(all *heatmapResp, by string, minIOPS float64, offset, limit int) *heatmapResp {
+	out := &heatmapResp{Range: all.Range, Cell: all.Cell, Cells: all.Cells, Errors: all.Errors, Rows: []HeatRow{}}
+	var rows []HeatRow
+	for _, r := range all.Rows {
+		c := r
+		c.Latency = make([]*float64, len(r.Latency))
+		worst := 0.0
+		for i, v := range r.Latency {
+			if v == nil || (minIOPS > 0 && (r.IOPS[i] == nil || *r.IOPS[i] < minIOPS)) {
+				continue
+			}
+			c.Latency[i] = v
+			score := *v
+			if by == "baseline" {
+				if r.Baseline == nil || *r.Baseline <= 0 {
+					continue
+				}
+				score = *v / *r.Baseline
+			}
+			worst = math.Max(worst, score)
+		}
+		if worst == 0 {
+			continue
+		}
+		c.Worst = worst
+		rows = append(rows, c)
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Worst > rows[j].Worst })
+	out.Total = len(rows)
+	if offset < len(rows) {
+		out.Rows = rows[offset:min(len(rows), offset+limit)]
+	}
+	return out
+}
+
+func (s *Server) loadHeatmap(ctx context.Context, rng, platform string, now time.Time) *heatmapResp {
+	span, cell := heatRanges[rng][0], heatRanges[rng][1]
+	end := now.Truncate(cell)
+	start := end.Add(-span + cell)
+	resp := &heatmapResp{Range: rng, Cell: cell.String()}
+	for t := start; !t.After(end); t = t.Add(cell) {
+		resp.Cells = append(resp.Cells, t.Unix())
+	}
+	idx := map[int64]int{}
+	for i, t := range resp.Cells {
+		idx[t] = i
+	}
+	win := strconv.Itoa(int(cell.Seconds())) + "s"
+	for _, src := range heatSources {
+		if platform != "" && src.Platform != platform {
+			continue
+		}
+		by := strings.Join(src.By, ", ")
+		key := func(l map[string]string) string {
+			parts := make([]string, len(src.By))
+			for i, b := range src.By {
+				parts[i] = l[b]
+			}
+			return strings.Join(parts, "\x00")
+		}
+		// A cell at t covers [t, t+cell): the query evaluates at its end.
+		lat, err := s.Metrics.QueryRange(ctx, fmt.Sprintf("max by (%s) (max_over_time(%s[%s]))", by, src.Latency, win), start.Add(cell), end.Add(cell), cell)
+		if err == nil {
+			var iops, base []Series
+			iops, err = s.Metrics.QueryRange(ctx, fmt.Sprintf("sum by (%s) (avg_over_time(%s[%s]))", by, src.IOPS, win), start.Add(cell), end.Add(cell), cell)
+			if err == nil {
+				base, err = s.Metrics.QueryRange(ctx, fmt.Sprintf("max by (%s) (quantile_over_time(0.5, %s[28d]))", by, src.Latency), end, end, time.Hour)
+			}
+			if err == nil {
+				resp.Rows = append(resp.Rows, heatRows(src, key, lat, iops, base, idx, len(resp.Cells), cell)...)
+			}
+		}
+		if err != nil {
+			resp.Errors = append(resp.Errors, fmt.Sprintf("%s: %v", src.Platform, err))
+		}
+	}
+	return resp
+}
+
+func heatRows(src heatSource, key func(map[string]string) string, lat, iops, base []Series, idx map[int64]int, n int, cell time.Duration) []HeatRow {
+	rows := map[string]*HeatRow{}
+	var order []string
+	get := func(l map[string]string) *HeatRow {
+		k := key(l)
+		if r, ok := rows[k]; ok {
+			return r
+		}
+		names := make([]string, 0, len(src.By)-1)
+		for _, b := range src.By[1 : len(src.By)-1] {
+			names = append(names, l[b])
+		}
+		names = append(names, l[src.By[len(src.By)-1]])
+		r := &HeatRow{Platform: src.Platform, Array: l[src.By[0]], Name: strings.Join(names, "/"), Latency: make([]*float64, n), IOPS: make([]*float64, n)}
+		rows[k] = r
+		order = append(order, k)
+		return r
+	}
+	put := func(dst []*float64, pts [][2]float64, scale float64) {
+		for _, p := range pts {
+			if i, ok := idx[int64(p[0])-int64(cell.Seconds())]; ok {
+				v := p[1] * scale
+				dst[i] = &v
+			}
+		}
+	}
+	for _, s := range lat {
+		put(get(s.Labels).Latency, s.Points, src.Scale)
+	}
+	for _, s := range iops {
+		if r, ok := rows[key(s.Labels)]; ok {
+			put(r.IOPS, s.Points, 1)
+		}
+	}
+	for _, s := range base {
+		if r, ok := rows[key(s.Labels)]; ok && len(s.Points) > 0 {
+			v := s.Points[len(s.Points)-1][1] * src.Scale
+			r.Baseline = &v
+		}
+	}
+	out := make([]HeatRow, 0, len(order))
+	for _, k := range order {
+		out = append(out, *rows[k])
+	}
+	return out
+}

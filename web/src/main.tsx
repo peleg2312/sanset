@@ -13,6 +13,7 @@ import { FabricList, SwitchPage } from "./pages/FabricPage";
 import { ImpactPage } from "./pages/ImpactPage";
 import { CapacityPage } from "./pages/CapacityPage";
 import { ReclaimPage } from "./pages/ReclaimPage";
+import { HeatmapPage } from "./pages/HeatmapPage";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { Home } from "./pages/Home";
@@ -40,6 +41,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="fabric" element={<FabricList />} />
             <Route path="fabric/:name" element={<SwitchPage />} />
             <Route path="impact" element={<ImpactPage />} />
+            <Route path="heatmap" element={<HeatmapPage />} />
             <Route path="capacity" element={<CapacityPage />} />
             <Route path="reclaim" element={<ReclaimPage />} />
             <Route path="*" element={<NotFound />} />

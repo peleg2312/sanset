@@ -21,7 +21,6 @@ function Logo() {
 }
 
 const soon: [string, string][] = [
-  ["Latency heatmap", "step 5"],
   ["SAN flows", "needs MDS analytics"],
   ["OpenShift volumes", "step 5"],
   ["Sources and versions", "step 5"],
@@ -50,6 +49,7 @@ export function Layout() {
           <NavLink to="/" end>Home</NavLink>
           <NavLink to="/vms">Hosts and VMs</NavLink>
           <NavLink to="/luns">LUNs and devices</NavLink>
+          <NavLink to="/heatmap">Latency heatmap</NavLink>
           <NavLink to="/fabric">Fabrics and zones</NavLink>
           <NavLink to="/impact">Maintenance impact</NavLink>
           <span className="grp">Plan and clean up</span>
