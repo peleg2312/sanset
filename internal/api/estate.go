@@ -407,6 +407,7 @@ type SlowVM struct {
 	Fabrics                            int
 	Measure
 	Cause string // key into Causes
+	App   string `json:",omitempty"` // its app (Settings, Apps)
 }
 
 // Cause groups slow VMs by the hop that is off normal.
@@ -442,6 +443,9 @@ type Estate struct {
 	Groups            []GroupHealth // slow storage groups, worst first
 	Errors            []string
 	At                time.Time
+
+	slowKeys   []string // vc/name of every slow VM (Slow keeps the first 200), for the Apps page
+	slowCapped bool     // more VMs were over the latency floor than were checked against normal
 }
 
 func (s *Server) estate(w http.ResponseWriter, r *http.Request) {
@@ -543,6 +547,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	sort.Slice(cand, func(i, j int) bool { return vNow[cand[i]] > vNow[cand[j]] })
 	if len(cand) > 500 {
 		cand = cand[:500]
+		e.slowCapped = true
 	}
 	vNorm := map[string]float64{}
 	var err error
@@ -590,6 +595,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		if len(c.VMs) < 12 {
 			c.VMs = append(c.VMs, ref)
 		}
+		e.slowKeys = append(e.slowKeys, ref)
 		e.Slow = append(e.Slow, SlowVM{VC: v.VC, Name: v.Name, Cluster: v.Cluster, Host: v.Host, Datastore: v.Datastore, Fabrics: v.Fabrics,
 			Measure: Measure{ptr(vNow, v.Name), ptr(vNorm, v.Name)}, Cause: c.Key})
 	}
@@ -605,6 +611,11 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	}
 	if len(e.Slow) > 200 {
 		e.Slow = e.Slow[:200]
+	}
+	if ai, err := s.appIndex(t); err == nil {
+		for i := range e.Slow {
+			e.Slow[i].App = ai.vmApp(e.Slow[i].VC, e.Slow[i].Name)
+		}
 	}
 	for _, c := range causes {
 		e.Causes = append(e.Causes, *c)

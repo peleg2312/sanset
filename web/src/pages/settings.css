@@ -126,3 +126,10 @@
 /* Name (with its status tag) and type stay on one line at laptop width; the URL gives way. */
 .set-name, .set-type { white-space: nowrap; }
 @media (max-width: 1280px) { .set-url { max-width: 240px; } }
+
+/* Apps */
+.set-tags { padding: 10px 16px 14px; }
+.set-tags h3 { font-size: 14px; margin: 0 0 6px; }
+.set-tags h3 small { font: 400 12.5px Inter, sans-serif; color: var(--muted); margin-left: 6px; }
+.set-tags textarea { width: 100%; font-size: 12.5px; resize: vertical; }
+.set-tagbar { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12.5px; }

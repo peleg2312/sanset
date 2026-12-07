@@ -4,3 +4,7 @@ answering {"id", "metric_instances": [{"id", "metrics": [...]}]}).
 The exact list key of /volumes and /storage-groups is not documented publicly,
 so the parser accepts a bare array or any single list field.
 Replace with sanitized recordings from a real Unisphere 10.1+ once probed.
+
+replication/: classic replication API answers (rdf_group, storagegroup,
+storagegroup/{sg}/rdf_group/{n}) and the RDFA performance category, with the
+keys PyU4V's replication module and its test data use. Assumed until probed.

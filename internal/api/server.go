@@ -46,6 +46,9 @@ type Server struct {
 	Owners []config.OwnerRule
 	// CheckIgnores hide accepted health check findings (api.check_ignores).
 	CheckIgnores []config.CheckIgnore
+	// Apps tags objects with an application (api.apps); set with SetApps.
+	Apps   config.Apps
+	appGen int // bumped on each SetApps, so cached app answers are rebuilt
 	// MCP serves the read-only tools at /mcp for AI clients (api.mcp); nil: off.
 	MCP *MCPConfig
 	// AI is the in-app assistant (api.ai); nil: Ask SANset falls back
@@ -60,6 +63,7 @@ type Server struct {
 	breakCache cache[*breakdown]
 	heatCache  cache[*heatmapResp]
 	srcCache   cache[*sourcesResp]
+	freshCache cache[*freshnessResp]
 	// impact answers per snapshot: a fabric's is ~36k VMs, so keep a few dozen
 	impCache snapCache[*topology.Impact]
 	// summary, clusters, storage groups and fabric: once per snapshot
@@ -81,7 +85,12 @@ type Server struct {
 	neighCache    cache[*neighboursResp]
 	congCache     cache[*congestionResp]
 	opticsCache   cache[*opticsResp]
+	replCache     cache[*replSet]
+	shCache       cache[*switchHealthResp]
+	appCache      snapCache[*appIndex] // every object's app, per settings generation
+	appsCache     cache[*appsResp]     // the Apps page (with used space and slow VMs)
 	naCache       cache[*naSizing]
+	idleCache     cache[*idleSet]           // per snapshot, an hour (30-day windows)
 	latCache      cache[map[string]float64] // write latency now of every storage group and PowerFlex volume
 	srcMu         sync.Mutex
 }
@@ -117,6 +126,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/fabric/health", s.fabricHealth)
 	mux.HandleFunc("GET /api/fabric/congestion", s.congestion)
 	mux.HandleFunc("GET /api/fabric/optics", s.optics)
+	mux.HandleFunc("GET /api/replication", s.replication)
+	mux.HandleFunc("GET /api/fabric/switch-health", s.switchHealth)
 	mux.HandleFunc("GET /api/flows", s.flows)
 	mux.HandleFunc("GET /api/flows/luns", s.flowLUNs)
 	mux.HandleFunc("GET /api/luns/{naa}/device-latency", s.deviceLatency)
@@ -183,6 +194,7 @@ func (s *Server) Handler() http.Handler {
 	s.capRoutes(mux)
 	mux.HandleFunc("GET /api/heatmap", s.heatmap)
 	mux.HandleFunc("GET /api/sources", s.sources)
+	mux.HandleFunc("GET /api/freshness", s.freshness)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("POST /api/settings/metrics/test", s.testMetrics)
 	mux.HandleFunc("GET /api/settings/metrics/stats", s.metricsStats)
@@ -192,6 +204,7 @@ func (s *Server) Handler() http.Handler {
 		return reclaimPage(r, t)
 	}))
 	mux.HandleFunc("GET /api/reclaim/netapp", s.netappSizing)
+	mux.HandleFunc("GET /api/reclaim/idle", s.idleInactive)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if _, err := s.Snaps.Get(); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
@@ -201,6 +214,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) { metrics.WritePrometheus(w) })
 	s.aiRoutes(mux)
+	s.appsRoutes(mux)
 	s.planRoutes(mux)
 	s.routes = mux
 	if s.MCP != nil {

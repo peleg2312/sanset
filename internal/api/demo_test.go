@@ -251,6 +251,92 @@ func TestDemoEstate(t *testing.T) {
 			t.Errorf("weak optic %+v", p)
 		}
 	}
+	// Replication: the suspended SRDF group, the late SRDF/A group, the
+	// unhealthy and the lagging SnapMirror and the snapshot sprawl, problems
+	// first; the healthy pairs only with show=all.
+	var rp replResp
+	if code := get(t, h, "/api/replication", &rp); code != 200 || len(rp.Errors) > 0 {
+		t.Fatalf("replication: %d %v", code, rp.Errors)
+	}
+	probs := map[string]string{}
+	for _, it := range rp.Items {
+		probs[it.Kind+" "+it.Object] = it.Severity
+	}
+	for k, sev := range map[string]string{"srdf SG_EXCH_02": "crit", "srdf SG_EXCH_02_RDM": "crit", "srdf SG_VDI_A": "warn",
+		"snapmirror svm_dr:vol_exch_dr": "crit", "snapmirror svm_app:vol_ora_dr_mirror": "warn", "snapshots SG_GEN": "crit", "snapshots svm_app:vol_ora_arch_rsv": "warn"} {
+		if probs[k] != sev {
+			t.Errorf("replication %s: %q, want %s", k, probs[k], sev)
+		}
+	}
+	if len(rp.Items) != 7 || rp.Items[0].Kind != "srdf" || rp.Items[0].Severity != "crit" || rp.SRDF.Total < 8 || rp.SnapMirror.Total != 8 {
+		t.Errorf("replication: %d items %+v, srdf %+v, snapmirror %+v", len(rp.Items), probs, rp.SRDF, rp.SnapMirror)
+	}
+	if get(t, h, "/api/replication?show=all&kind=snapmirror", &rp); rp.Total != 8 {
+		t.Errorf("all SnapMirror: %d", rp.Total)
+	}
+
+	// Switch health: the planted core file and zone lock fail, every switch was read.
+	var sh switchHealthResp
+	if code := get(t, h, "/api/fabric/switch-health", &sh); code != 200 || sh.Fail < 2 || sh.Warn < 3 || sh.Unread != 0 || len(sh.Switches) == 0 {
+		t.Errorf("switch health: %d %+v", code, sh)
+	}
+	fails := map[string]bool{}
+	for _, s := range sh.Switches {
+		for _, c := range s.Checks {
+			if c.State == "fail" {
+				fails[c.Name] = true
+				if c.Name == "locks" && !strings.Contains(c.Reason, "VSAN 20") {
+					t.Errorf("zone lock without its detail: %q", c.Reason)
+				}
+			}
+			if c.State == "unknown" {
+				t.Errorf("%s %s unknown: %s", s.Switch, c.Name, c.Reason)
+			}
+		}
+	}
+	if !fails["cores"] || !fails["locks"] {
+		t.Errorf("switch health fails %v", fails)
+	}
+
+	// No I/O for 30 days: the planted idle objects, and nothing busy or too new.
+	var idle idleResp
+	if code := get(t, h, "/api/reclaim/idle?limit=500", &idle); code != 200 {
+		t.Fatalf("idle: %d", code)
+	}
+	byName := map[string]IdleItem{}
+	for _, it := range idle.Rows {
+		byName[it.Name] = it
+	}
+	if g := byName["SG_MIGR_2023"]; g.Devices != 3 || g.SizeBytes != 6<<40 || g.Hosts == 0 || g.VMs != 0 || g.UsedBytes == nil || !strings.Contains(g.Note, "SG_MIGR_2023_DATA") {
+		t.Errorf("idle migration group %+v", g)
+	}
+	if g := byName["SG_ORA_TEST_RDM"]; g.VMs != 1 || g.Owner != "ORA_TEST" || g.OwnerBy != "name" {
+		t.Errorf("idle RDM group %+v", g)
+	}
+	if v := byName["vol_old_sql_dump"]; v.Platform != "powerflex" || v.SizeBytes != 4<<40 {
+		t.Errorf("idle PowerFlex volume %+v", v)
+	}
+	if l := byName["legacy_erp_lun01"]; l.Platform != "netapp" || l.Kind != "lun" || !strings.HasPrefix(l.Ref, "naa.600a0980") || l.SizeBytes != 1<<40 {
+		t.Errorf("idle NetApp LUN %+v", l)
+	}
+	if v := byName["vol_old_share"]; v.Kind != "volume" || v.UsedBytes == nil {
+		t.Errorf("idle NetApp volume %+v", v)
+	}
+	for _, n := range []string{"SG_MIGR_2023_DATA", "SG_DR_TEST", "vol_new_staging", "vol_ora_dr_mirror", "vol_legacy_erp"} {
+		if _, ok := byName[n]; ok {
+			t.Errorf("idle list has %s", n)
+		}
+	}
+	if idle.Total != 5 || idle.Young["powermax"] != 1 || idle.Young["powerflex"] != 1 || idle.Rows[0].SizeBytes < idle.Rows[len(idle.Rows)-1].SizeBytes {
+		t.Errorf("idle: %d rows, young %v, nodata %v, errors %v", idle.Total, idle.Young, idle.NoData, idle.Errors)
+		for _, r := range idle.Rows {
+			t.Logf("  %s %s %s %d", r.Platform, r.Array, r.Name, r.SizeBytes)
+		}
+	}
+	var pfIdle idleResp
+	if get(t, h, "/api/reclaim/idle?platform=powerflex&sort=name", &pfIdle); pfIdle.Total != 1 || pfIdle.Totals["powerflex"].Bytes != 4<<40 {
+		t.Errorf("idle, PowerFlex only: %+v", pfIdle)
+	}
 }
 
 // TestDemoDiagnosis checks the VM diagnosis tells the demo's planted causes apart:

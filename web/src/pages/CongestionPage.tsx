@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, num, type CongestedPort, type CongestionResp } from "../api";
 import { Failed, Loading } from "../components/Status";
+import { StaleNote } from "../components/Stale";
 
 const roles: { role: CongestedPort["Role"]; title: string; note: string }[] = [
   { role: "culprit", title: "Culprits", note: "the device on the port causes it" },
@@ -39,6 +40,7 @@ export function CongestionPage() {
       <div className="fz-head">
         <h1>Fabric congestion<small>{d.Ports.length ? `${num(d.Culprits)} culprit${d.Culprits === 1 ? "" : "s"} · ${num(d.Spreading)} spreading · ${num(d.Victims)} victim${d.Victims === 1 ? "" : "s"}` : "no congestion"}, last 15 min</small></h1>
       </div>
+      <StaleNote types={["mds"]} />
       <details className="fz-how">
         <summary>How to read it</summary>
         <ul className="fz-expl">

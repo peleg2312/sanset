@@ -13,6 +13,7 @@ type Holding struct {
 	Array    string   // PowerMax serial or PowerFlex system
 	Groups   []string // PowerMax storage groups (parent and child both, when cascaded); PowerFlex: its pool
 	Bytes    int64
+	LUN      int64 // the device ESXi sees (luns.id); 0 = none
 	// Who uses it: the vSphere compute cluster whose hosts see it (the first
 	// by name when several do), or the OpenShift cluster and namespace of the
 	// PV on it. Both empty: nothing uses it that SANset can see.
@@ -91,6 +92,11 @@ WHERE COALESCE(h.cluster,'') != '' GROUP BY hl.lun_id`, func(rs *sql.Rows) error
 			h.Cluster = cluster[lun.Int64]
 		}
 	}
+	setLUN := func(h *Holding, lun sql.NullInt64) {
+		if lun.Valid {
+			h.LUN = lun.Int64
+		}
+	}
 	err = s.each(ctx, `SELECT v.array, COALESCE(v.size_bytes,0), v.lun_id, COALESCE(group_concat(g.sg, char(31)),'')
 FROM pmax_volumes v LEFT JOIN pmax_vol_sgs g ON g.volume = v.id GROUP BY v.id`, func(rs *sql.Rows) error {
 		h := Holding{Platform: "powermax"}
@@ -103,6 +109,7 @@ FROM pmax_volumes v LEFT JOIN pmax_vol_sgs g ON g.volume = v.id GROUP BY v.id`, 
 			h.Groups = strings.Split(sgs, "\x1f")
 		}
 		user(&h, lun, pv{}, false)
+		setLUN(&h, lun)
 		out = append(out, h)
 		return nil
 	})
@@ -124,6 +131,7 @@ FROM pflex_volumes p WHERE p.snapshot = 0`, func(rs *sql.Rows) error {
 		}
 		p, ok := byVol[id]
 		user(&h, lun, p, ok)
+		setLUN(&h, lun)
 		if h.OCP != "" || h.Cluster != "" {
 			h.OtherHost = false
 		}

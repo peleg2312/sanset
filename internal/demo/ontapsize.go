@@ -16,7 +16,10 @@ type NAVol struct {
 	AutosizeMode                     string // off, grow, grow_shrink
 	AutosizeMax                      int64
 	Policy                           string
+	SnapCount                        float64 // volume_snapshot_count
 	LUNs                             []NASizeLUN
+	Used                             int64 // volume_size_used (0: the LUNs' written bytes, or 60%)
+	Idle                             bool  // no client I/O (idle.go)
 }
 
 // NASizeLUN is one LUN's lun_size and lun_size_used.

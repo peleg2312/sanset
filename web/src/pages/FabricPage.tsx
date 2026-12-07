@@ -8,6 +8,7 @@ import { api, enc, fmtDateTime, num, qs, type Issue, type SwitchDetail, type Swi
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { PathChanges } from "../components/ChangeList";
+import { StaleNote } from "../components/Stale";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -122,6 +123,7 @@ export function FabricList() {
         <h1>Fabrics and zones<small>{parts.length ? `ports: ${parts.join(" · ")}` : "every port normal"}, last hour</small></h1>
         {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">Congestion</Link></div>}
       </div>
+      <StaleNote types={["mds"]} />
       {!h.Metrics && <div className="note">No metrics store: port load and errors are unknown. Logins and zones still show.</div>}
 
       <div className="fz-cards">
@@ -386,6 +388,7 @@ export function SwitchPage() {
           <Link className="btn sm" to={`/impact?kind=switch&value=${enc(d.Name)}`}>Impact if down</Link>
         </div>
       </div>
+      <StaleNote types={["mds"]} switches={[d.Name]} />
       <div className="fz-kpis">
         <div className="fz-k"><b>{num(d.PortsUp)} / {num(d.Ports)}</b><span>ports up</span></div>
         <div className="fz-k"><b>{num(d.Logins)}</b><span>logins</span></div>

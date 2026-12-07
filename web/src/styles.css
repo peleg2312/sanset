@@ -593,3 +593,9 @@ main:focus { outline: none; }
 /* Search with no name match: one quiet line that hands the words to Ask SANset. */
 .drop .drop-none { padding: 14px; font-size: 14px; color: var(--muted); border-bottom: 1px solid var(--line-2); }
 .drop .drop-none a { display: inline; padding: 0; border: 0; font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; background: none; }
+/* Stale-data marker (components/Stale.tsx, docs/freshness.md) */
+.stale-note { display: flex; flex-direction: column; gap: 2px; margin: 0 0 12px; padding: 7px 12px; border-radius: 8px; background: #fbf3e2; border: 1px solid #ead7ae; color: var(--warning); font-size: 13px; }
+.stale-note b { font-weight: 700; }
+.stale-badge { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 10px; border-radius: 999px; background: #fbf3e2; color: var(--warning); font-size: 13px; font-weight: 700; text-decoration: none; }
+.stale-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #e8902a; }
+.stale-badge:hover { color: var(--warning); box-shadow: 0 0 0 3px rgba(232,144,42,.3); }

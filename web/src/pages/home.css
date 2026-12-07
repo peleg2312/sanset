@@ -159,3 +159,4 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .nf-links { display: flex; flex-wrap: wrap; gap: 6px; }
 .nf-links .btn { background: transparent; }
 .nf-links .btn:hover { background: #fff; }
+.src-stale { color: var(--warning); }

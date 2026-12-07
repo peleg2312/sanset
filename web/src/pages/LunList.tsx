@@ -7,6 +7,8 @@ import { api, arrayLabel, bytes, enc, num, platformName, platformOf, qs, type Es
 import { PagedTable, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
+import { StaleNote } from "../components/Stale";
+import { AppSelect } from "../components/AppSelect";
 
 type ArrayGroup = { Array: string; Group: string; Devices: number };
 
@@ -41,7 +43,7 @@ const columns = [
     },
   }),
   col.accessor("Kind", { id: "kind", header: "Used by", size: 250, cell: (c) => usedBy(c.row.original) }),
-  col.accessor("Group", { id: "group", header: "Storage group", size: 170, cell: (c) => !c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <Link className="st-glink" to={`/luns?group=${enc(gkey(c.row.original))}`} title="Only this group's LUNs">{c.getValue()}</Link> : <>{c.getValue()}</>) }),
+  col.accessor("Group", { id: "group", header: "Storage group", size: 170, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <Link className="st-glink" to={`/luns?group=${enc(gkey(c.row.original))}`} title="Only this group's LUNs">{c.getValue()}</Link> : <>{c.getValue()}</>)}{c.row.original.App && <Link className="sub" to={`/apps${qs({ q: c.row.original.App })}`}>{c.row.original.App}</Link>}</> }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => bytes(c.getValue()) || <span className="muted">–</span> }),
   col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <LatencyCell kind="group" name={gkey(c.row.original)} />) : <span className="muted">–</span> }),
   col.display({ id: "rlat", header: "Group read", size: 95, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <ReadCell kind="group" name={gkey(c.row.original)} />) : <span className="muted">–</span> }),
@@ -66,6 +68,7 @@ export function LunList() {
   const sort = sp.get("sort") ?? DEF_SORT;
   const isWide = useWide();
   const q = sp.get("q") ?? "";
+  const app = sp.get("app") ?? "";
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
   const groups = useQuery({ queryKey: ["groups"], queryFn: ({ signal }) => api<ArrayGroup[]>("/api/groups", signal), retry: false });
@@ -84,7 +87,7 @@ export function LunList() {
   };
   const set = (k: string, v: string) => update({ [k]: v });
   const setSort = (v: string) => set("sort", v === DEF_SORT ? "" : v);
-  const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ q, kind, array, group, slow: slow ? "1" : "", sort, offset, limit })}`, [q, kind, array, group, slow, sort]);
+  const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ q, kind, array, group, app, slow: slow ? "1" : "", sort, offset, limit })}`, [q, kind, array, group, app, slow, sort]);
   const s = sum.data?.Summary;
   const counts = s?.LUNsByKind ?? {};
   const slowGroups = est.data?.Groups ?? [];
@@ -99,12 +102,13 @@ export function LunList() {
     ["kind", "Used by"],
     ["group", "Storage group"],
   ];
-  const active = !!(q || kind || array || slow || group);
+  const active = !!(q || kind || array || slow || group || app);
   const sortVal = sorts.some(([k]) => k === sort) ? sort : DEF_SORT;
   const clear = () => setSp(new URLSearchParams(sort !== DEF_SORT ? { sort } : {}), { replace: true });
   return (
     <>
       <div className="st-head"><h1>LUNs{s && <small>{num(s.LUNs)}</small>}</h1></div>
+      <StaleNote types={["unisphere", "powerflex"]} arrays={array || group ? [array || group.split("/")[0]] : undefined} />
 
       <section className="pn st-bar" aria-label="Filters">
         <FilterInput className="inp mono st-q" aria-label="LUN ID or NAA" value={q} placeholder="LUN ID or NAA" onCommit={(v) => set("q", v)} />
@@ -117,6 +121,7 @@ export function LunList() {
           {arrays.map(([a, n]) => <option key={a} value={a}>{arrayLabel(a)} ({num(n)})</option>)}
           {array && !arrays.some(([a]) => a === array) && <option value={array}>{arrayLabel(array)}</option>}
         </select>
+        <AppSelect value={app} onChange={(v) => set("app", v)} count={(a) => a.LUNs} />
         <div className="seg" role="group" aria-label="Health">
           <button type="button" aria-pressed={!slow} onClick={() => set("slow", "")}>All</button>
           <button type="button" aria-pressed={slow} onClick={() => update({ slow: "1", group: "" })}>
@@ -141,7 +146,7 @@ export function LunList() {
 
       <section className="pn pb st-1l">
         <PagedTable<LUNRow>
-          queryKey={["luns", q, kind, array, group, slow, sort]}
+          queryKey={["luns", q, kind, array, group, app, slow, sort]}
           url={url}
           columns={isWide ? columns : narrowColumns}
           sort={sort}

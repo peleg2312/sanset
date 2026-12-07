@@ -7,6 +7,7 @@ import { PagedTable, useFillTop, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
 import { Causes } from "../components/Causes";
+import { AppSelect } from "../components/AppSelect";
 import "./vm.css";
 
 const fabricCell = (r: VMRow) =>
@@ -17,7 +18,9 @@ const fabricCell = (r: VMRow) =>
 
 const vmCol = createColumnHelper<VMRow>();
 const vmColumns = [
-  vmCol.accessor("Name", { id: "name", header: "VM", size: 150, cell: (c) => <Link to={`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`}><b>{c.getValue()}</b></Link> }),
+  vmCol.accessor("Name", { id: "name", header: "VM and app", size: 150, cell: (c) => (
+    <span><Link to={`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`}><b>{c.getValue()}</b></Link>{c.row.original.App && <Link className="sub" to={`/apps${qs({ q: c.row.original.App })}`}>{c.row.original.App}</Link>}</span>
+  ) }),
   vmCol.accessor("Cluster", { id: "cluster", header: "Cluster and host", size: 135, cell: (c) => (
     <span>{c.getValue() || <span className="muted">no host</span>}<Link className="sub" to={`/hosts/${enc(c.row.original.VC)}/${enc(c.row.original.Host)}`}>{c.row.original.Host}</Link></span>
   ) }),
@@ -95,7 +98,7 @@ export function VmList() {
   const show = sp.get("slow") === "1" ? "slow" : sp.get("problems") === "1" ? "problems" : "";
   // One cause from "Slow VMs by cause": the slow list keeps only its VMs.
   const cause = show === "slow" ? sp.get("cause") ?? "" : "";
-  const f = { q, vc: sp.get("vc") ?? "", cluster: sp.get("cluster") ?? "", host: sp.get("host") ?? "", rdm: sp.get("rdm") === "1", problems: show === "problems" };
+  const f = { q, vc: sp.get("vc") ?? "", cluster: sp.get("cluster") ?? "", host: sp.get("host") ?? "", rdm: sp.get("rdm") === "1", problems: show === "problems", app: sp.get("app") ?? "" };
   const sort = sp.get("sort") ?? (view === "vms" ? "-lat" : "name");
   const vmUrl = useMemo(() => (offset: number, limit: number) => `/api/vms${qs({ ...f, sort, offset, limit })}`, [JSON.stringify(f), sort]);
   const hostUrl = useMemo(() => (offset: number, limit: number) => `/api/hosts${qs({ q: f.q, vc: f.vc, cluster: f.cluster, sort, offset, limit })}`, [JSON.stringify(f), sort]);
@@ -124,11 +127,11 @@ export function VmList() {
   const tab = (hosts: boolean) => {
     const n = new URLSearchParams();
     if (hosts) n.set("view", "hosts");
-    for (const k of ["q", "vc", "cluster"]) { const v = sp.get(k); if (v) n.set(k, v); }
+    for (const k of ["q", "vc", "cluster", "app"]) { const v = sp.get(k); if (v) n.set(k, v); }
     setSp(n);
   };
   const clear = () => setSp(new URLSearchParams(sp.get("sort") ? { sort: sp.get("sort")! } : {}), { replace: true });
-  const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show);
+  const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show || f.app);
   const causeRow = cause ? (est.data?.Causes ?? []).find((c) => c.Key === cause) : undefined;
   const causeName = causeRow ? (causeRow.Kind === "group" ? causeRow.Group : `Host side, ${causeRow.Host}`) : cause;
   const sorts = view === "vms" ? vmSorts : hostSorts;
@@ -168,6 +171,7 @@ export function VmList() {
           ))}
           {f.cluster && !(clusters.data ?? []).some((c) => c.Name === f.cluster && c.VC === f.vc) && <option value={`${f.vc}|${f.cluster}`}>{f.cluster}</option>}
         </select>
+        {view === "vms" && <AppSelect value={f.app} onChange={(v) => set("app", v)} count={(a) => a.VMs} />}
         {!(view === "vms" && show === "slow") && (
           <select className="sel sort pt-sortsel" aria-label="Sort by" value={sortVal} onChange={(e) => set("sort", e.target.value)}>
             {sorts.map(([k, label]) => <option key={k} value={k}>Sort: {label}</option>)}
@@ -188,7 +192,7 @@ export function VmList() {
       </section>
 
       <section className="pn pb vml-table st-1l">
-        {view === "vms" && show === "slow" ? <SlowTable e={est.data} q={q} vc={f.vc} cluster={f.cluster} cause={cause} onClear={active ? clear : undefined} /> : view === "vms" ? (
+        {view === "vms" && show === "slow" ? <SlowTable e={est.data} q={q} vc={f.vc} cluster={f.cluster} cause={cause} app={f.app} onClear={active ? clear : undefined} /> : view === "vms" ? (
           <PagedTable<VMRow>
             key="vms"
             queryKey={["vms", f, sort]}
@@ -225,7 +229,7 @@ export function VmList() {
 
 type SlowKey = "now" | "normal" | "ratio" | "name";
 
-function SlowTable({ e, q, vc, cluster, cause, onClear }: { e?: Estate; q: string; vc: string; cluster: string; cause: string; onClear?: () => void }) {
+function SlowTable({ e, q, vc, cluster, cause, app, onClear }: { e?: Estate; q: string; vc: string; cluster: string; cause: string; app: string; onClear?: () => void }) {
   const [sk, setSk] = useState<SlowKey>("now");
   const [desc, setDesc] = useState(true);
   const box = useRef<HTMLDivElement>(null);
@@ -239,7 +243,7 @@ function SlowTable({ e, q, vc, cluster, cause, onClear }: { e?: Estate; q: strin
   const ql = q.toLowerCase();
   const val = (v: SlowVM): number | string => sk === "name" ? v.Name : sk === "normal" ? v.Normal ?? -1 : sk === "ratio" ? (v.Normal ? (v.Now ?? 0) / v.Normal : Infinity) : v.Now ?? -1;
   const rows = (e.Slow ?? [])
-    .filter((v) => (!ql || v.Name.toLowerCase().includes(ql)) && (!vc || v.VC === vc) && (!cluster || v.Cluster === cluster) && (!cause || v.Cause === cause))
+    .filter((v) => (!ql || v.Name.toLowerCase().includes(ql)) && (!vc || v.VC === vc) && (!cluster || v.Cluster === cluster) && (!cause || v.Cause === cause) && (!app || (app === "-" ? !v.App : (v.App ?? "").toLowerCase() === app.toLowerCase())))
     .sort((a, b) => { const x = val(a), y = val(b); const c = x < y ? -1 : x > y ? 1 : 0; return desc ? -c : c; });
   const causes = new Map((e.Causes ?? []).map((c) => [c.Key, c]));
   const th = (k: SlowKey, label: string, n = true) => {
@@ -263,7 +267,7 @@ function SlowTable({ e, q, vc, cluster, cause, onClear }: { e?: Estate; q: strin
               const c = causes.get(v.Cause);
               return (
                 <tr key={`${v.VC}/${v.Name}`} className={i === 0 && sk === "now" && desc ? "hot" : undefined}>
-                  <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}><b>{v.Name}</b></Link></td>
+                  <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}><b>{v.Name}</b></Link>{v.App && <span className="sub">{v.App}</span>}</td>
                   <td>{v.Cluster}<Link className="sub" to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link></td>
                   <td className="n crit">{ms(v.Now)}</td>
                   <td className="n">{ms(v.Normal)}</td>

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, bytes, enc, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
 import { Failed, Loading } from "../components/Status";
+import { StaleNote } from "../components/Stale";
 
 const kindText: Record<Resource["Kind"], string> = { array: "Array pool", director: "FE director", port: "FE port", pool: "PowerFlex pool" };
 
@@ -66,6 +67,7 @@ export function NeighboursPage() {
           </p>
         </details>
       </div>
+      <StaleNote types={["aria", "unisphere", "powerflex"]} />
       {d.Errors?.length ? <p className="note warn">Some numbers are missing: {d.Errors.join("; ")}</p> : null}
       {!rs.length && (
         <section className="pn nb-empty">

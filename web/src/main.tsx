@@ -52,6 +52,9 @@ const ChecksPage = page(pages.ChecksPage, "ChecksPage");
 const NeighboursPage = page(pages.NeighboursPage, "NeighboursPage");
 const CongestionPage = page(pages.CongestionPage, "CongestionPage");
 const OpticsPage = page(pages.OpticsPage, "OpticsPage");
+const ReplicationPage = page(pages.ReplicationPage, "ReplicationPage");
+const SwitchHealthPage = page(pages.SwitchHealthPage, "SwitchHealthPage");
+const AppsPage = page(pages.AppsPage, "AppsPage");
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -86,6 +89,8 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="flows" element={<FlowsPage />} />
               <Route path="congestion" element={<CongestionPage />} />
               <Route path="optics" element={<OpticsPage />} />
+              <Route path="replication" element={<ReplicationPage />} />
+              <Route path="switch-health" element={<SwitchHealthPage />} />
               <Route path="impact" element={<ImpactPage />} />
               <Route path="change" element={<ChangePage />} />
               <Route path="history" element={<HistoryPage />} />
@@ -93,6 +98,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="heatmap" element={<HeatmapPage />} />
               <Route path="neighbours" element={<NeighboursPage />} />
               <Route path="capacity" element={<CapacityPage />} />
+              <Route path="apps" element={<AppsPage />} />
               <Route path="sources" element={<SourcesPage />} />
               <Route path="reclaim" element={<ReclaimPage />} />
               <Route path="settings" element={<SettingsPage />} />

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, ApiError, fmtDateTime, type Sources } from "../api";
+import { api, ApiError, fmtDateTime, num, type Sources } from "../api";
 import { useUrlState } from "../components/urlState";
 import { MetricsTab, type MetricsView } from "./SettingsMetrics";
 import "./settings.css";
@@ -14,15 +14,17 @@ type SourceSetting = {
   fabric: string; zones: boolean | null; arrays: string[]; ucs_mode: string;
 };
 type OwnerRule = { Match: string; On: string; Owner: string };
+type AppRule = { kind: string; match: string; app: string; owner: string };
+type AppsSetting = { rules: AppRule[]; tags: string };
 type Thresholds = Record<ThKey, number>;
 type AISetting = { base_url: string; model: string; key_header: string };
 type Change = { at: string; user: string; what: string };
 type Settings = {
   can_edit: boolean; why?: string; demo: boolean; where: string; version: string; changed: string[];
-  sources: SourceSetting[]; owners: OwnerRule[]; thresholds: Thresholds; defaults: Thresholds; ai: AISetting; ai_key: boolean;
+  sources: SourceSetting[]; owners: OwnerRule[]; apps: AppsSetting; thresholds: Thresholds; defaults: Thresholds; ai: AISetting; ai_key: boolean;
   fixed: { group: string; name: string; value: string }[]; history: Change[]; error?: string; metrics: MetricsView;
 };
-type Section = "sources" | "thresholds" | "owners" | "ai" | "metrics";
+type Section = "sources" | "thresholds" | "owners" | "apps" | "ai" | "metrics";
 type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
   | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump";
 
@@ -31,7 +33,7 @@ const TYPES: Record<string, string> = { aria: "Aria Operations", unisphere: "Uni
 // Short names for chips and buttons; the full names show in the table.
 const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS" };
 const TABS: { id: string; label: string }[] = [
-  { id: "sources", label: "Sources" }, { id: "thresholds", label: "Thresholds" }, { id: "owners", label: "Capacity owners" },
+  { id: "sources", label: "Sources" }, { id: "thresholds", label: "Thresholds" }, { id: "owners", label: "Capacity owners" }, { id: "apps", label: "Apps" },
   { id: "metrics", label: "Metrics database" }, { id: "ai", label: "AI gateway" }, { id: "system", label: "System" }, { id: "history", label: "History" },
 ];
 
@@ -71,7 +73,7 @@ export function SettingsPage() {
     try {
       const next = await send(reset ? "DELETE" : "PUT", section, s.version, value);
       qc.setQueryData(["settings"], next);
-      ["sources", "estate", "capacity", "breakdown"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+      ["sources", "estate", "capacity", "breakdown", "apps", "vms", "luns", "capgroups"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
       setToast({ text: section === "metrics" ? (reset ? "Plan dropped." : "Plan saved. Apply it with the Helm upgrade shown below.") : s.demo ? "Saved for this tab. The demo keeps it until you reload." : reset ? "Back to config.yaml." : "Saved. Every SANset pod uses it within a minute." });
       return true;
     } catch (e) {
@@ -98,7 +100,7 @@ export function SettingsPage() {
         {TABS.map((t) => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setUrl({ tab: t.id, sq: "", stype: "" })}>
             {t.label}
-            {["sources", "thresholds", "owners", "ai", "metrics"].includes(t.id) && changed(t.id as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
+            {["sources", "thresholds", "owners", "apps", "ai", "metrics"].includes(t.id) && changed(t.id as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
           </button>
         ))}
       </nav>
@@ -106,6 +108,7 @@ export function SettingsPage() {
         {tab === "sources" && <SourcesTab s={s} ro={ro} save={(v) => save("sources", v)} reset={resetLink("sources")} />}
         {tab === "thresholds" && <ThresholdsTab s={s} ro={ro} save={(v) => save("thresholds", v)} reset={resetLink("thresholds")} />}
         {tab === "owners" && <OwnersTab s={s} ro={ro} save={(v) => save("owners", v)} reset={resetLink("owners")} />}
+        {tab === "apps" && <AppsTab s={s} ro={ro} save={(v) => save("apps", v)} reset={resetLink("apps")} />}
         {tab === "metrics" && <MetricsTab v={s.metrics} ro={ro} demo={s.demo} save={(v) => save("metrics", v)} reset={resetLink("metrics")} />}
         {tab === "ai" && <AITab s={s} ro={ro} save={(v) => save("ai", v)} reset={resetLink("ai")} />}
         {tab === "system" && <SystemTab s={s} />}
@@ -452,6 +455,124 @@ function OwnersTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v:
         <span aria-live="polite">→ {got ? <b>{got}</b> : <span className="muted">no rule matches, owner is who uses it</span>}</span>
       </div>
       <SaveBar dirty={d.dirty} busy={d.busy} what="Owner rules changed" onDiscard={d.discard} onSave={() => d.run(save)} />
+    </section>
+  );
+}
+
+// ---------- Apps ----------
+
+const APP_KINDS: [string, string][] = [["vm", "VM"], ["cluster", "vSphere cluster"], ["host", "ESXi host"], ["datastore", "Datastore"], ["lun", "LUN (NAA)"], ["sg", "Storage group"], ["ocp", "OpenShift cluster"]];
+
+/** Tag lines in the CSV (no header, blanks or comments). */
+function tagLines(csv: string): string[] {
+  const lines = csv.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+  if (lines.length && /^[^,]*,\s*kind\s*,/i.test(lines[0])) lines.shift();
+  return lines;
+}
+
+/** What the server would say for one name: an explicit tag, else the first matching rule. */
+function tryApp(d: AppsSetting, kind: string, name: string): { app: string; by: string } | null {
+  const n = name.trim().toLowerCase();
+  if (!n) return null;
+  for (const l of tagLines(d.tags)) {
+    const [nm, k, app] = l.split(",").map((x) => x.trim());
+    const nk = (k ?? "").toLowerCase();
+    if ((nk === kind || (kind === "sg" && nk.replace(/[ _]/g, "") === "storagegroup")) && (nm.toLowerCase() === n || nm.toLowerCase().endsWith("/" + n))) return { app, by: "CSV tag" };
+  }
+  for (const [i, r] of d.rules.entries()) {
+    if (r.kind !== kind) continue;
+    let re: RegExp;
+    try { re = new RegExp(r.match); } catch { continue; }
+    const m = name.match(re);
+    if (!m) continue;
+    const tpl = r.app || (m.length > 1 ? "$1" : "$0");
+    const app = tpl.replace(/\$\{?(\d+)\}?/g, (_, j) => m[Number(j)] ?? "").replace(/\$\{name\}/g, name).trim();
+    if (app) return { app, by: `rule ${i + 1}` };
+  }
+  return null;
+}
+
+function AppsTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: AppsSetting) => Promise<boolean>; reset: ReactNode }) {
+  const d = useDraft<AppsSetting>(s.apps);
+  const [probe, setProbe] = useState("sap-prd-01");
+  const [probeKind, setProbeKind] = useState("vm");
+  const rules = d.draft.rules;
+  const setRules = (r: AppRule[]) => d.setDraft({ ...d.draft, rules: r });
+  const upd = (i: number, p: Partial<AppRule>) => setRules(rules.map((r, j) => (j === i ? { ...r, ...p } : r)));
+  const move = (i: number, by: number) => {
+    const n = [...rules];
+    const [r] = n.splice(i, 1);
+    n.splice(i + by, 0, r);
+    setRules(n);
+  };
+  const bad = (re: string) => { try { new RegExp(re); return false; } catch { return true; } };
+  const tags = useMemo(() => tagLines(d.draft.tags).length, [d.draft.tags]);
+  const kb = Math.ceil(new Blob([d.draft.tags]).size / 1024);
+  const got = tryApp(d.draft, probeKind, probe);
+  const load = (f: File | undefined) => { if (f) f.text().then((t) => d.setDraft({ ...d.draft, tags: t })); };
+  const download = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([d.draft.tags || "name,kind,app,owner\n"], { type: "text/csv" }));
+    a.download = "sanset-app-tags.csv";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  return (
+    <section className="pn">
+      <div className="ph">
+        <h2>Apps <span className="count">{rules.length} rule{rules.length === 1 ? "" : "s"}, {num(tags)} tag{tags === 1 ? "" : "s"}</span></h2>
+        <div className="tools">
+          {reset}
+          {!ro && <button className="btn xs" onClick={() => setRules([...rules, { kind: "vm", match: "", app: "", owner: "" }])}>+ Add rule</button>}
+        </div>
+      </div>
+      <p className="note pad">An app filters the VM, LUN and capacity lists and adds up on the <Link to="/apps">Apps</Link> page. A CSV tag beats a rule; the first rule that matches wins. A VM or host with neither takes its cluster's app; storage with neither takes the app of the VMs that use it.</p>
+      {rules.length === 0 ? <p className="empty">No rules yet.</p> : (
+        <table className="set-own set-apps">
+          <thead><tr><th style={{ width: 36 }}>#</th><th style={{ width: 150 }}>Kind</th><th>Name pattern (regular expression)</th><th style={{ width: 150 }}>App</th><th style={{ width: 150 }}>Owner team</th><th style={{ width: 110 }} /></tr></thead>
+          <tbody>
+            {rules.map((r, i) => (
+              <tr key={i} className="fadein">
+                <td className="muted">{i + 1}</td>
+                <td>
+                  <select className="sel sm" value={r.kind} disabled={ro} aria-label={`Rule ${i + 1} kind`} onChange={(e) => upd(i, { kind: e.target.value })}>
+                    {APP_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                  </select>
+                </td>
+                <td><input className={`inp sm mono${bad(r.match) || !r.match ? " bad" : ""}`} value={r.match} disabled={ro} placeholder="^sap-prd-" aria-label={`Rule ${i + 1} pattern`} onChange={(e) => upd(i, { match: e.target.value })} /></td>
+                <td><input className="inp sm" value={r.app} disabled={ro} placeholder="SAP or $1" aria-label={`Rule ${i + 1} app`} onChange={(e) => upd(i, { app: e.target.value })} /></td>
+                <td><input className="inp sm" value={r.owner} disabled={ro} placeholder="optional" aria-label={`Rule ${i + 1} owner`} onChange={(e) => upd(i, { owner: e.target.value })} /></td>
+                <td className="n set-acts">
+                  {!ro && <>
+                    <button className="btn xs" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+                    <button className="btn xs" aria-label="Move down" disabled={i === rules.length - 1} onClick={() => move(i, 1)}>↓</button>
+                    <button className="btn xs danger" aria-label="Remove rule" onClick={() => setRules(rules.filter((_, j) => j !== i))}>✕</button>
+                  </>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="set-try">
+        <span>Try a name</span>
+        <select className="sel sm" value={probeKind} onChange={(e) => setProbeKind(e.target.value)} aria-label="Name kind">
+          {APP_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+        <input className="inp sm mono" value={probe} onChange={(e) => setProbe(e.target.value)} aria-label="Name to try" />
+        <span aria-live="polite">→ {got ? <><b>{got.app}</b> <span className="muted">({got.by})</span></> : <span className="muted">no tag or rule: the app comes from its cluster or users</span>}</span>
+      </div>
+      <div className="set-tags">
+        <h3>Tags <small>CSV: name,kind,app,owner. Kinds: {APP_KINDS.map(([k]) => k).join(", ")}. A VM, host or datastore may be vcenter/name; a storage group array/name.</small></h3>
+        <textarea className="inp mono" rows={8} spellCheck={false} value={d.draft.tags} disabled={ro} aria-label="App tags CSV"
+          placeholder={"name,kind,app,owner\nsap-prd-01,vm,SAP,SAP Basis\nSG_ORA_PROD,sg,Oracle,DBA"} onChange={(e) => d.setDraft({ ...d.draft, tags: e.target.value })} />
+        <div className="set-tagbar">
+          {!ro && <label className="btn xs">Import CSV file<input type="file" accept=".csv,.txt,text/csv" hidden onChange={(e) => { load(e.target.files?.[0]); e.target.value = ""; }} /></label>}
+          <button className="btn xs" onClick={download}>Download CSV</button>
+          <span className={kb > 600 ? "crit" : "muted"}>{num(tags)} tags, {kb} KB of 600 KB (20,000 tags at most)</span>
+        </div>
+      </div>
+      <SaveBar dirty={d.dirty} busy={d.busy} what="Apps changed" onDiscard={d.discard} onSave={() => d.run(save)} />
     </section>
   );
 }

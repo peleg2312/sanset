@@ -273,6 +273,7 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		}
 		writeJSON(w, list)
 	})
+	e.replicationRoutes(mux, byID)
 	sgGB := make([]map[string]float64, len(e.ByArray))
 	for a, devs := range e.ByArray {
 		sgGB[a] = map[string]float64{}
@@ -303,6 +304,8 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			}
 		case "SRP":
 			ids = []string{"SRP_1"}
+		case "RDFA":
+			ids = []string{"20"}
 		default:
 			http.Error(w, `{"message":"unknown category"}`, 400)
 			return
@@ -345,6 +348,10 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 				}
 				if cat == "FEDirector" {
 					row["QueueDepthUtilization"] = 5 + 20*noise(id+"qd", t.Unix())
+				}
+				if cat == "RDFA" {
+					row = map[string]any{"Timestamp": t.UnixMilli(), "AvgCycleTime": 15.0, "TimeSinceLastSwitch": 15 * noise(id+"sw", t.Unix()),
+						"DurationOfLastCycle": 14 + 4*noise(id+"cy", t.Unix())}
 				}
 				if cat == "StorageGroup" {
 					// Capacity in GB, as Unisphere reports it: given, and 40-90% of it written.
@@ -486,7 +493,9 @@ func (e *Estate) MDS(i int) http.Handler {
 			}
 			switch strings.TrimSpace(cmd) {
 			case "show version":
-				body = map[string]any{"nxos_ver_str": "9.4(1)", "chassis_id": "MDS 9706"}
+				body = map[string]any{"nxos_ver_str": "9.4(1)", "chassis_id": "MDS 9706",
+					"kern_uptm_days": 180 + 37*i, "kern_uptm_hrs": 5, "kern_uptm_mins": 12, "kern_uptm_secs": 40,
+					"rr_reason": "Reset due to upgrade", "rr_sys_ver": "9.3(2)"}
 			case "show interface":
 				var rows []any
 				for _, p := range ports {
@@ -547,8 +556,14 @@ func (e *Estate) MDS(i int) http.Handler {
 				}
 				body = map[string]any{"TABLE_interface_trans": map[string]any{"ROW_interface_trans": rows}}
 			default:
-				outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
-				continue
+				var ok bool
+				if body, ok = mdsHealth(i, strings.TrimSpace(cmd), vsan, ports, now); !ok {
+					outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
+					continue
+				}
+				if body == nil {
+					body = "" // NX-API sends an empty body as ""
+				}
 			}
 			outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": body})
 		}
