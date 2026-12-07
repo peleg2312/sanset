@@ -1,0 +1,3 @@
+{"pageInfo":{"totalCount":3,"page":1,"pageSize":2},
+ "resourceList":[
+  {"identifier":"vm-3","resourceKey":{"name":"db01","adapterKindKey":"VMWARE","resourceKindKey":"VirtualMachine"}}]}

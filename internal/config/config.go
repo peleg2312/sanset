@@ -1,0 +1,217 @@
+// Package config loads the SANset YAML config. Credentials never live in the
+// YAML itself: each source names a file (a mounted Kubernetes Secret) or an
+// environment variable that holds the password.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Source types known to this build.
+const (
+	TypeAria      = "aria"
+	TypeUnisphere = "unisphere"
+)
+
+// Config is the whole file.
+type Config struct {
+	Sources []Source `yaml:"sources"`
+}
+
+// Source is one system SANset reads from.
+type Source struct {
+	Name string `yaml:"name"` // unique, used as the "instance" label
+	Type string `yaml:"type"` // aria | unisphere
+	URL  string `yaml:"url"`  // https://host[:port], no path
+
+	Username     string `yaml:"username"`
+	PasswordFile string `yaml:"password_file"` // preferred: mounted Secret
+	PasswordEnv  string `yaml:"password_env"`  // alternative: env var name
+	AuthSource   string `yaml:"auth_source"`   // Aria only: LDAP/AD source name, empty = local
+
+	CAFile             string `yaml:"ca_file"`
+	InsecureSkipVerify bool   `yaml:"insecure_skip_verify"`
+
+	Interval Duration `yaml:"interval"` // metric cycle, default 5m
+	Budget   Budget   `yaml:"budget"`
+
+	Aria      AriaOptions      `yaml:"aria"`
+	Unisphere UnisphereOptions `yaml:"unisphere"`
+}
+
+// Budget caps the load SANset puts on one source.
+type Budget struct {
+	MaxSessions       int     `yaml:"max_sessions"`         // concurrent requests
+	MaxCallsPerSecond float64 `yaml:"max_calls_per_second"` // token bucket rate
+	Retries           int     `yaml:"retries"`              // on 429/5xx/network errors
+}
+
+// AriaOptions tune the Aria / VCF Operations pull.
+type AriaOptions struct {
+	BatchSize    int      `yaml:"batch_size"`    // resource IDs per stats query, default 1000
+	PageSize     int      `yaml:"page_size"`     // resources per list page, default 5000
+	ResourceKind string   `yaml:"resource_kind"` // default VirtualMachine
+	StatKeys     []string `yaml:"stat_keys"`
+}
+
+// UnisphereOptions tune the Unisphere for PowerMax pull.
+type UnisphereOptions struct {
+	Arrays     []string `yaml:"arrays"`     // empty = every local array the server reports
+	Categories []string `yaml:"categories"` // performance categories, default StorageGroup,FEPort,SRP,FEDirector
+}
+
+// Duration accepts "5m", "30s" etc. in YAML.
+type Duration struct{ time.Duration }
+
+func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
+	v, err := time.ParseDuration(n.Value)
+	if err != nil {
+		return fmt.Errorf("line %d: %w", n.Line, err)
+	}
+	d.Duration = v
+	return nil
+}
+
+// Default stat keys: latency avg and peak, IOPS and throughput per VM.
+var DefaultAriaStatKeys = []string{
+	"virtualDisk|totalReadLatency_average",
+	"virtualDisk|totalWriteLatency_average",
+	"virtualDisk|readLatency_peak",  // 20 s peak, see docs/plan.md
+	"virtualDisk|writeLatency_peak", // 20 s peak
+	"virtualDisk|numberReadAveraged_average",
+	"virtualDisk|numberWriteAveraged_average",
+	"virtualDisk|read_average",
+	"virtualDisk|write_average",
+}
+
+var DefaultUnisphereCategories = []string{"StorageGroup", "FEPort", "SRP", "FEDirector"}
+
+// Load reads, defaults and validates a config file.
+func Load(path string) (*Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(b)
+}
+
+// Parse is Load without the file read. Unknown keys are errors, so typos fail fast.
+func Parse(b []byte) (*Config, error) {
+	var c Config
+	dec := yaml.NewDecoder(strings.NewReader(string(b)))
+	dec.KnownFields(true)
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	c.applyDefaults()
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+func (c *Config) applyDefaults() {
+	for i := range c.Sources {
+		s := &c.Sources[i]
+		s.URL = strings.TrimRight(s.URL, "/")
+		if s.Interval.Duration == 0 {
+			s.Interval.Duration = 5 * time.Minute
+		}
+		if s.Budget.Retries == 0 {
+			s.Budget.Retries = 3
+		}
+		switch s.Type {
+		case TypeAria:
+			if s.Budget.MaxSessions == 0 {
+				s.Budget.MaxSessions = 2
+			}
+			if s.Budget.MaxCallsPerSecond == 0 {
+				s.Budget.MaxCallsPerSecond = 5
+			}
+			if s.Aria.BatchSize == 0 {
+				s.Aria.BatchSize = 1000
+			}
+			if s.Aria.PageSize == 0 {
+				s.Aria.PageSize = 5000
+			}
+			if s.Aria.ResourceKind == "" {
+				s.Aria.ResourceKind = "VirtualMachine"
+			}
+			if len(s.Aria.StatKeys) == 0 {
+				s.Aria.StatKeys = DefaultAriaStatKeys
+			}
+		case TypeUnisphere:
+			// Dell's limit is 5 clients and 50 GET/s per Unisphere; stay well below.
+			if s.Budget.MaxSessions == 0 {
+				s.Budget.MaxSessions = 1
+			}
+			if s.Budget.MaxCallsPerSecond == 0 {
+				s.Budget.MaxCallsPerSecond = 10
+			}
+			if len(s.Unisphere.Categories) == 0 {
+				s.Unisphere.Categories = DefaultUnisphereCategories
+			}
+		}
+	}
+}
+
+// Validate reports every problem at once.
+func (c *Config) Validate() error {
+	var errs []error
+	seen := map[string]bool{}
+	for i, s := range c.Sources {
+		at := fmt.Sprintf("sources[%d] %q", i, s.Name)
+		if s.Name == "" {
+			errs = append(errs, fmt.Errorf("sources[%d]: name is required", i))
+		} else if seen[s.Name] {
+			errs = append(errs, fmt.Errorf("%s: duplicate name", at))
+		}
+		seen[s.Name] = true
+		switch s.Type {
+		case TypeAria, TypeUnisphere:
+		default:
+			errs = append(errs, fmt.Errorf("%s: unknown type %q", at, s.Type))
+		}
+		if !strings.HasPrefix(s.URL, "https://") {
+			errs = append(errs, fmt.Errorf("%s: url must start with https://", at))
+		}
+		if s.Username == "" {
+			errs = append(errs, fmt.Errorf("%s: username is required", at))
+		}
+		if (s.PasswordFile == "") == (s.PasswordEnv == "") {
+			errs = append(errs, fmt.Errorf("%s: set exactly one of password_file or password_env", at))
+		}
+		if s.Budget.MaxSessions < 1 || s.Budget.MaxCallsPerSecond <= 0 {
+			errs = append(errs, fmt.Errorf("%s: budget must allow at least 1 session and >0 calls/s", at))
+		}
+		if s.Interval.Duration < 30*time.Second {
+			errs = append(errs, fmt.Errorf("%s: interval below 30s", at))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Deadline is the cycle deadline: 60% of the interval (load rules in CLAUDE.md).
+func (s Source) Deadline() time.Duration { return s.Interval.Duration * 6 / 10 }
+
+// Password reads the secret at call time, so a rotated Secret is picked up.
+func (s Source) Password() (string, error) {
+	if s.PasswordFile != "" {
+		b, err := os.ReadFile(s.PasswordFile)
+		if err != nil {
+			return "", fmt.Errorf("source %s: %w", s.Name, err)
+		}
+		return strings.TrimRight(string(b), "\r\n"), nil
+	}
+	v, ok := os.LookupEnv(s.PasswordEnv)
+	if !ok {
+		return "", fmt.Errorf("source %s: env %s is not set", s.Name, s.PasswordEnv)
+	}
+	return v, nil
+}

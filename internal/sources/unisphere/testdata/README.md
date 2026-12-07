@@ -1,0 +1,6 @@
+Synthetic fixtures. Paths and response keys follow Dell's PyU4V client
+(enhanced API v1: systems/{id}/{object}?select=..., performance-categories/{cat}
+answering {"id", "metric_instances": [{"id", "metrics": [...]}]}).
+The exact list key of /volumes and /storage-groups is not documented publicly,
+so the parser accepts a bare array or any single list field.
+Replace with sanitized recordings from a real Unisphere 10.1+ once probed.

@@ -1,0 +1,4 @@
+{"pageInfo":{"totalCount":3,"page":0,"pageSize":2},
+ "resourceList":[
+  {"identifier":"vm-1","resourceKey":{"name":"app01","adapterKindKey":"VMWARE","resourceKindKey":"VirtualMachine"}},
+  {"identifier":"vm-2","resourceKey":{"name":"app02","adapterKindKey":"VMWARE","resourceKindKey":"VirtualMachine"}}]}
