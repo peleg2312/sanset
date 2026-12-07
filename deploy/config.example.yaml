@@ -43,6 +43,7 @@ collector:
   refill_max: 24h                     # how far back a refill reaches after an outage
   reemit: 5m
   topology_gap: 5m                    # least time between two topology rebuilds (inventories arrive staggered)
+  topology_warmup: 6m                 # after a failover, wait this long before the first build (fresh inventories first)
 
 sources:
   - name: aria-dc1

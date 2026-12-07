@@ -65,6 +65,9 @@ type Collector struct {
 	mu      sync.RWMutex
 	leading bool
 	topoSum string
+	// termBuilt: this process built topology.db since it last took the lease.
+	// Until then its file may be older than what the API replicas serve.
+	termBuilt bool
 	holder  func() string // current leader identity; nil without election
 
 	srcMu  sync.Mutex
@@ -147,6 +150,9 @@ func (c *Collector) Run(ctx context.Context) error {
 
 // lead runs every job until ctx ends (shutdown or lost leadership).
 func (c *Collector) lead(ctx context.Context) {
+	c.mu.Lock()
+	c.termBuilt = false
+	c.mu.Unlock()
 	c.setLeading(true)
 	defer c.setLeading(false)
 	var wg sync.WaitGroup
@@ -379,11 +385,24 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 // costs the API replicas one download instead of a dozen.
 func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 	var lastKey string
-	var lastBuild time.Time
+	var lastBuild, first time.Time
 	gap := c.cfg.Collector.TopologyGap.Duration
+	warm := c.cfg.Collector.TopologyWarmup.Duration
 	return func(ctx context.Context, now time.Time) error {
 		if lastKey != "" && now.Sub(lastBuild) < gap {
 			return nil
+		}
+		// After a failover the new leader's saved inventories are as old as
+		// its last term. Building at once would replace the API's snapshot
+		// with an older, thinner one, so wait for one source cycle first.
+		// A fresh install (no topology.db yet) builds at once.
+		if first.IsZero() {
+			first = now
+		}
+		if lastKey == "" && now.Sub(first) < warm {
+			if _, err := os.Stat(c.cfg.Collector.TopologyPath); err == nil {
+				return nil
+			}
 		}
 		ex, err := kuparashit.LoadDir(dir)
 		if err != nil {
@@ -407,6 +426,7 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		lastKey, lastBuild = key, now
 		c.mu.Lock()
 		c.topoSum = st.SHA256
+		c.termBuilt = true
 		c.mu.Unlock()
 		slog.Info("topology rebuilt", "vcenters", st.VCenters, "vms", st.VMs, "luns", st.LUNs, "switches", st.Switches, "logins", st.Logins, "zones", st.Zones, "powerflex_volumes", st.PFVolumes, "powerflex_matched", st.PFMatched, "ocp_pvs", st.PVs, "ocp_pvs_matched", st.PVsMatched, "ucs_vhbas", st.VHBAs, "issues", st.Issues, "changes", st.Changes, "changes_took", st.ChangesTook, "took", st.Duration)
 		state := []metrics.Sample{}
@@ -451,6 +471,15 @@ func (c *Collector) Handler() http.Handler {
 		// leader builds snapshots, so a standby hands the request on.
 		if p := c.leaderProxy(r); p != nil {
 			p.ServeHTTP(w, r)
+			return
+		}
+		// New leader, nothing built yet: an API replica that already has a
+		// snapshot keeps it (304); one that has none gets the file on disk.
+		c.mu.RLock()
+		built := c.termBuilt
+		c.mu.RUnlock()
+		if !built && r.Header.Get("If-None-Match") != "" {
+			w.WriteHeader(http.StatusNotModified)
 			return
 		}
 		sum, err := os.ReadFile(c.cfg.Collector.TopologyPath + ".sha256")

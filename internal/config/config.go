@@ -137,6 +137,10 @@ type Collector struct {
 	RefillMax     Duration    `yaml:"refill_max"`     // default 24h
 	Reemit        Duration    `yaml:"reemit"`         // default 5m
 	TopologyGap   Duration    `yaml:"topology_gap"`   // least time between two rebuilds once the first is built; default 5m
+	// TopologyWarmup: a collector that just took the lease and already has a
+	// topology.db on disk waits this long before its first build, so the
+	// sources refresh its inventory first (the standby's is stale). Default 6m.
+	TopologyWarmup Duration `yaml:"topology_warmup"`
 }
 
 // Source is one system SANset reads from.
@@ -314,6 +318,9 @@ func (c *Config) applyDefaults() {
 	}
 	if cc.TopologyGap.Duration == 0 {
 		cc.TopologyGap.Duration = 5 * time.Minute
+	}
+	if cc.TopologyWarmup.Duration == 0 {
+		cc.TopologyWarmup.Duration = 6 * time.Minute
 	}
 	for i := range c.Sources {
 		s := &c.Sources[i]
