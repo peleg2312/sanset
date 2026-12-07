@@ -25,7 +25,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -109,6 +109,8 @@ CREATE TABLE pmax_volumes (
 CREATE INDEX pmax_volumes_lun ON pmax_volumes(lun_id);
 CREATE INDEX pmax_volumes_naa ON pmax_volumes(naa);
 CREATE TABLE pmax_vol_sgs (volume INTEGER NOT NULL, sg TEXT NOT NULL, PRIMARY KEY (volume, sg)) WITHOUT ROWID;
+-- PowerMax front-end ports by WWPN: maps a zoned target to its FEPort and FEDirector metrics.
+CREATE TABLE pmax_ports (wwpn TEXT NOT NULL, array TEXT NOT NULL, port TEXT NOT NULL, PRIMARY KEY (wwpn, array)) WITHOUT ROWID;
 CREATE INDEX pmax_vol_sgs_sg ON pmax_vol_sgs(sg, volume);
 -- OpenShift persistent volumes, linked to the LUN (or PowerFlex volume) behind them.
 CREATE TABLE ocp_clusters (name TEXT PRIMARY KEY, collected TEXT NOT NULL);
@@ -642,6 +644,9 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 					w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", id, sg)
 				}
 				st.PowerMaxVolumes++
+			}
+			for _, p := range a.Ports {
+				w.exec("INSERT OR IGNORE INTO pmax_ports(wwpn,array,port) VALUES(?,?,?)", kuparashit.NormWWPN(p.WWPN), a.Array, p.ID)
 			}
 		}
 	}

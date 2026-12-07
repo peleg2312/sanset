@@ -312,6 +312,11 @@ var fuzzyCounters = []struct{ contains, metric string }{
 	{"txwait", "sanset_mds_port_txwait_total"},          // 2.5 µs ticks with zero Tx credits
 	{"creditloss", "sanset_mds_port_credit_loss_total"}, // credit loss recoveries
 	{"timeoutdiscard", "sanset_mds_port_timeout_discards_total"},
+	// "transmit B2B credit transitions to zero": the attached device withheld
+	// R_RDY until the port ran out of credits (the slow-drain signal).
+	{"txb2bcredittransitionstozero", "sanset_mds_port_tx_credit_zero_total"},
+	{"txbbcredittransitionstozero", "sanset_mds_port_tx_credit_zero_total"},
+	{"txcredittransitionstozero", "sanset_mds_port_tx_credit_zero_total"},
 }
 
 func squash(k string) string {

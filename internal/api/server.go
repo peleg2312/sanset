@@ -40,6 +40,7 @@ type Server struct {
 	estateCache cache[*Estate]
 	devCache    cache[*DeviceHealth]
 	fabCache    cache[*FabricHealth]
+	diagCache   cache[*Diagnosis]
 	srcMu       sync.Mutex
 }
 
@@ -71,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/latency", s.latency)
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/hops", s.hops)
+	mux.HandleFunc("GET /api/vms/{vc}/{name}/diagnosis", s.diagnose)
 	mux.HandleFunc("GET /api/estate", s.estate)
 	mux.HandleFunc("GET /api/groupstats", s.groupStats)
 	mux.HandleFunc("GET /api/fabric/health", s.fabricHealth)

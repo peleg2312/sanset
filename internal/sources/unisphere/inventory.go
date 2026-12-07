@@ -30,10 +30,25 @@ type Volume struct {
 	SGs       []string `json:"sgs,omitempty"`
 }
 
-// ArrayInventory is the devices of one array.
+// ArrayInventory is the devices and front-end ports of one array.
 type ArrayInventory struct {
 	Array   string   `json:"array"`
 	Volumes []Volume `json:"volumes"`
+	Ports   []Port   `json:"ports,omitempty"`
+}
+
+// Port is one front-end port: its id as the FEPort performance category
+// names it ("FA-1D:4") and the WWPN it logs in to the fabric with. It maps a
+// zoned target WWPN to the FEPort and FEDirector metrics.
+type Port struct {
+	ID   string `json:"id"`
+	WWPN string `json:"wwpn"`
+}
+
+// Director is the director part of a port id: "FA-1D:4" -> "FA-1D".
+func (p Port) Director() string {
+	d, _, _ := strings.Cut(p.ID, ":")
+	return d
 }
 
 // Inventory is every array of one Unisphere server; saved hourly as JSON.
@@ -156,6 +171,58 @@ func parseVolumes(raw json.RawMessage) ([]Volume, error) {
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
 }
+
+// portFields are the attributes asked for; as with volumes, a refused select
+// falls back to every attribute and the fields are picked by name.
+var portFields = []string{"id", "identifier", "wwn", "port_wwn"}
+
+// Ports reads an array's ports with their WWPNs. Ports without a WWPN
+// (iSCSI, NVMe/TCP, back-end) are left out.
+func (c *Client) Ports(ctx context.Context, array string) ([]Port, error) {
+	base := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/ports"
+	var raw json.RawMessage
+	err := c.http.GetJSON(ctx, base+"?"+url.Values{"select": {strings.Join(portFields, ",")}}.Encode(), &raw)
+	var se *httpx.StatusError
+	if errors.As(err, &se) && se.Code == http.StatusBadRequest {
+		err = c.http.GetJSON(ctx, base, &raw)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return parsePorts(raw)
+}
+
+func parsePorts(raw json.RawMessage) ([]Port, error) {
+	var items []map[string]any
+	if err := json.Unmarshal(raw, &items); err != nil {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			return nil, fmt.Errorf("unexpected port list shape: %w", err)
+		}
+		for _, v := range obj {
+			if json.Unmarshal(v, &items) == nil {
+				break
+			}
+		}
+	}
+	var out []Port
+	for _, it := range items {
+		p := Port{ID: strings.ToUpper(strings.ReplaceAll(strOf(it["id"]), " ", ""))}
+		for _, k := range []string{"identifier", "wwn", "port_wwn", "wwpn"} {
+			if w := kuparashit.NormWWPN(strOf(it[k])); isWWPN(w) {
+				p.WWPN = w
+				break
+			}
+		}
+		if p.ID != "" && p.WWPN != "" {
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func isWWPN(s string) bool { return len(s) == 23 && strings.Count(s, ":") == 7 }
 
 // sgNames reads ["SG1"], [{"id":"SG1"}] or [{"storage_group_id":"SG1"}].
 func sgNames(v any) []string {

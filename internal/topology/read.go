@@ -59,6 +59,8 @@ type PathRow struct {
 // Target is one port zoned with a host HBA.
 type Target struct {
 	WWPN, Switch, SwitchPort, Zone string
+	// Array and FEPort: the PowerMax front-end port with this WWPN ("FA-1D:4"), if Unisphere listed it.
+	Array, FEPort string
 }
 
 // VMPath returns every VM → host → HBA → device row for one VM.
@@ -166,11 +168,12 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 // zonedWith lists the non-host WWPNs that share an active zone with wwpn.
 func (s *Snapshot) zonedWith(ctx context.Context, wwpn string) ([]Target, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT m2.wwpn, COALESCE(fl.switch,''), COALESCE(fl.port,''), MIN(z.name)
+SELECT m2.wwpn, COALESCE(fl.switch,''), COALESCE(fl.port,''), MIN(z.name), COALESCE(pp.array,''), COALESCE(pp.port,'')
 FROM zone_members m1
 JOIN zone_members m2 ON m2.zone_id = m1.zone_id AND m2.wwpn != m1.wwpn
 JOIN zones z ON z.id = m1.zone_id
 LEFT JOIN fabric_logins fl ON fl.wwpn = m2.wwpn
+LEFT JOIN pmax_ports pp ON pp.wwpn = m2.wwpn
 WHERE m1.wwpn = ? AND NOT EXISTS (SELECT 1 FROM hbas h WHERE h.wwpn = m2.wwpn)
 GROUP BY m2.wwpn ORDER BY m2.wwpn`, wwpn)
 	if err != nil {
@@ -180,7 +183,7 @@ GROUP BY m2.wwpn ORDER BY m2.wwpn`, wwpn)
 	var out []Target
 	for rows.Next() {
 		var t Target
-		if err := rows.Scan(&t.WWPN, &t.Switch, &t.SwitchPort, &t.Zone); err != nil {
+		if err := rows.Scan(&t.WWPN, &t.Switch, &t.SwitchPort, &t.Zone, &t.Array, &t.FEPort); err != nil {
 			return nil, err
 		}
 		out = append(out, t)

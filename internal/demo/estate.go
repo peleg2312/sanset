@@ -35,18 +35,21 @@ type Estate struct {
 	Groups []GroupInfo // PowerMax storage groups
 	Ports  []PortInfo  // MDS ports in use
 	SRPs   []SRPInfo
+	FE     []FEInfo // PowerMax front-end ports
 	Arrays []string
-	MDS    []string
+	// Scenarios names one VM per kind of slowness the diagnosis tells apart.
+	Scenarios []Scenario
+	MDS       []string
 }
 
 // VMInfo is one VM and the storage group behind its datastore.
 type VMInfo struct {
-	VC, Name, Cluster string
-	Array, Group      string // datastore device's array and storage group
-	RDMs              int
-	Hot               float64 // extra write latency now, ms (0 = normal)
-	Base              float64 // normal write latency, ms
-	IOPS              float64
+	VC, Name, Cluster, Host string
+	Array, Group            string // datastore device's array and storage group
+	RDMs                    int
+	Hot                     float64 // extra write latency now, ms (0 = normal)
+	Base                    float64 // normal write latency, ms
+	IOPS                    float64
 }
 
 // GroupInfo is one storage group's normal and current latency.
@@ -54,7 +57,20 @@ type GroupInfo struct {
 	Array, Name string
 	Base, Hot   float64
 	IOPS        float64
-	Pattern     string // "", "backup" (01:00-04:00), "boot" (07:30-09:00), "day"
+	Pattern     string  // "", "backup" (01:00-04:00), "boot" (07:30-09:00), "day"
+	IOPSx       float64 // IOPS multiplier during the incident (0 = 1)
+	IOLimit     float64 // % of time over its host I/O limit during the incident
+}
+
+// FEInfo is one PowerMax front-end port and how busy it is.
+type FEInfo struct {
+	Array, ID, Director string
+	Busy, Hot           float64 // % busy normally, extra % during the incident
+}
+
+// Scenario is one demo VM and what the diagnosis should find for it.
+type Scenario struct {
+	VC, VM, Cause, Story string
 }
 
 // PortInfo is one MDS port.
@@ -63,6 +79,8 @@ type PortInfo struct {
 	Util                 float64 // 0..1
 	CRC                  float64 // errors per hour now
 	Down                 bool
+	TxWait               float64 // fraction of time at zero Tx credits during the incident
+	CreditLoss           float64 // credit-loss recoveries in the last 24 h
 }
 
 // SRPInfo is one PowerMax pool for the capacity page.
@@ -149,6 +167,7 @@ func Build(sc Scale) *Estate {
 		return fmt.Sprintf("fc%d/%d", n/48+1, n%48+1)
 	}
 	arrayPortN := map[string]int{}
+	portOf := map[string]int{} // wwpn -> index in e.Ports
 	login := func(sw, wwpn string, vsan int) string {
 		var p string
 		if strings.HasPrefix(wwpn, "50:") { // array ports sit on the last module
@@ -161,6 +180,7 @@ func Build(sc Scale) *Estate {
 		inv.Ports = append(inv.Ports, mds.Port{Name: p, VSAN: vsan, State: "up", Mode: "F", Speed: "32G"})
 		inv.Logins = append(inv.Logins, mds.Login{Port: p, VSAN: vsan, WWPN: wwpn})
 		e.Ports = append(e.Ports, PortInfo{Switch: sw, Fabric: inv.Fabric, Port: p})
+		portOf[wwpn] = len(e.Ports) - 1
 		return p
 	}
 	type fePort struct{ wwpn, sw, port string }
@@ -169,11 +189,13 @@ func Build(sc Scale) *Estate {
 		var pp [2][]fePort
 		for f := 0; f < 2; f++ {
 			for k := 0; k < 4; k++ {
-				dir := []string{"1D", "2D", "3D", "4D"}[k]
+				dir := "FA-" + []string{"1D", "2D", "3D", "4D"}[k]
 				w := fmt.Sprintf("50:00:09:73:%02x:%02x:%02x:%02x", a, f, k, 4+f)
 				sw := swNames[f][(a+k)%6]
 				p := login(sw, w, 10+10*f)
-				_ = dir
+				pid := fmt.Sprintf("%s:%d", dir, 4+f)
+				arrIdx[id].Ports = append(arrIdx[id].Ports, unisphere.Port{ID: pid, WWPN: w})
+				e.FE = append(e.FE, FEInfo{Array: id, ID: pid, Director: dir, Busy: 12 + 30*frac(pid+id)})
 				pp[f] = append(pp[f], fePort{w, sw, p})
 			}
 		}
@@ -342,7 +364,7 @@ func Build(sc Scale) *Estate {
 				vm.NAAs = rdmSet
 			}
 			ex.VMs[vmName] = vm
-			e.VMs = append(e.VMs, VMInfo{VC: vc, Name: vmName, Cluster: cluster, Array: array, Group: g.Name, RDMs: len(vm.NAAs),
+			e.VMs = append(e.VMs, VMInfo{VC: vc, Name: vmName, Cluster: cluster, Host: host, Array: array, Group: g.Name, RDMs: len(vm.NAAs),
 				Base: 0.6 + 1.2*frac(vmName), IOPS: 40 + 3000*frac(vmName+"i")*frac(vmName+"j")})
 		}
 	}
@@ -365,7 +387,7 @@ func Build(sc Scale) *Estate {
 	for _, k := range sortedKeys(groups) {
 		e.Groups = append(e.Groups, *groups[k])
 	}
-	e.hotspots()
+	e.hotspots(portOf)
 	for _, a := range e.Arrays {
 		t := float64(400+int(h32(a)%600)) * (1 << 40)
 		used := t * (0.45 + 0.45*frac(a+"u"))
@@ -382,12 +404,24 @@ const (
 // hotspots sets the incidents the screenshots show: one storage group at its
 // write-pending limit (its VMs slow), a second one slower than normal, the
 // nightly backup and VDI boot patterns, a CRC-error port and some busy ports.
-func (e *Estate) hotspots() {
-	hot := map[string]float64{"SG_ORA_PROD": 9.7, "SG_ORA_PROD_RDM": 6.2, "SG_SQL_PRD_RDM": 4.6}
+func (e *Estate) hotspots(portOf map[string]int) {
+	// The Oracle groups are slow because the array's front end is saturated by
+	// an RMAN backup on the RAC group next to them; SQL is held back by its
+	// host I/O limit.
+	hot := map[string]float64{"SG_ORA_PROD": 9.7, "SG_ORA_PROD_RDM": 6.2, "SG_SQL_PRD_RDM": 4.6, "SG_ORA_RAC": 2.4}
+	ora := e.Arrays[0]
 	for i := range e.Groups {
 		g := &e.Groups[i]
 		if v, ok := hot[g.Name]; ok {
 			g.Hot = v
+		} else if g.Array == ora {
+			g.Hot = 1.2 // everything on the saturated array is a little slower
+		}
+		switch g.Name {
+		case "SG_ORA_RAC":
+			g.IOPSx, g.IOPS = 3.2, max(g.IOPS, 9000)
+		case "SG_SQL_PRD_RDM":
+			g.IOLimit = 48
 		}
 		switch {
 		case strings.HasPrefix(g.Name, "SG_BACKUP"):
@@ -412,13 +446,67 @@ func (e *Estate) hotspots() {
 			v.Hot = max(v.Hot, h+0.2+0.6*frac(v.Name+"r"))
 		}
 	}
+	for i := range e.FE {
+		if e.FE[i].Array == ora {
+			e.FE[i].Hot = 50 + 15*frac(e.FE[i].ID)
+		}
+	}
 	for i := range e.Ports {
 		p := &e.Ports[i]
 		p.Util = 0.05 + 0.5*frac(p.Switch+p.Port)
 		if frac(p.Switch+p.Port+"busy") > 0.985 {
 			p.Util = 0.72 + 0.2*frac(p.Port)
 		}
+		if p.Util >= 0.85 {
+			p.TxWait = 0.06 // near line rate: frames queue for credits
+		}
 	}
+	vmIdx := map[string]int{}
+	for i, v := range e.VMs {
+		vmIdx[v.Name] = i
+	}
+	exp := map[string]*kuparashit.Export{}
+	for _, x := range e.Exports {
+		exp[x.VC] = x
+	}
+	add := func(vm, cause, story string) *VMInfo {
+		i, ok := vmIdx[vm]
+		if !ok {
+			return nil
+		}
+		v := &e.VMs[i]
+		e.Scenarios = append(e.Scenarios, Scenario{VC: v.VC, VM: vm, Cause: cause, Story: story})
+		return v
+	}
+	add("ora-prod-db71", "fe", "Array front end saturated by the RMAN backup on SG_ORA_RAC")
+	for _, v := range e.VMs {
+		if v.Group == "SG_SQL_PRD" && v.RDMs > 0 {
+			add(v.Name, "group", "Storage group held back by its host I/O limit")
+			break
+		}
+	}
+	// Slow drain: the fabric A port of app-0420's host waits for credits; only
+	// the VMs on that host are slow and the array is fine.
+	if v := add("app-0420", "host-port", "Slow drain on the switch port facing the host"); v != nil {
+		if x := exp[v.VC]; x != nil {
+			for _, w := range x.ESX[v.Host].PWWNs {
+				if pi, ok := portOf[w]; ok && e.Ports[pi].Fabric == "A" {
+					e.Ports[pi].TxWait, e.Ports[pi].CreditLoss = 0.17, 0
+					break
+				}
+			}
+		}
+		for i := range e.VMs {
+			if e.VMs[i].VC == v.VC && e.VMs[i].Host == v.Host {
+				e.VMs[i].Hot = 6 + 3*frac(e.VMs[i].Name)
+			}
+		}
+	}
+	// Host or guest: one VM is slow and nothing on its SAN path is.
+	if v := add("web-017", "vm", "Delay inside the host or guest; the SAN is clean"); v != nil {
+		v.Hot = 11
+	}
+	add("vdi-a-0014", "clean", "Healthy")
 	if len(e.Ports) > 300 {
 		e.Ports[211].CRC = 1284
 		e.Ports[260].CRC = 37
