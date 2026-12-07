@@ -349,3 +349,12 @@ export type NetAppSizing = {
   Checked: number; Fine: number; Shrink: { Count: number; Bytes: number }; Grow: { Count: number; Bytes: number }; GrowAuto: number;
   Rows: NetAppVol[]; Total: number; Errors: string[] | null;
 };
+
+// Noisy neighbours (/api/neighbours): shared resources under stress, who grew and who is hurt.
+export type Consumer = { Kind: "sg" | "pflex"; System: string; ID: string; IOPS: number; IOPSNormal: number; Share: number; LatMs: number; LatNormal: number; VMs: number };
+export type Resource = {
+  Kind: "array" | "director" | "port" | "pool"; Platform: "powermax" | "powerflex"; System: string; ID: string;
+  Stress: { Label: string; Unit: string; Now: number; Normal: number; Warn: boolean; Bad: boolean; Note?: string } | null;
+  Members: number; IOPS: number; Greedy: Consumer[]; Top: Consumer[]; Victims: Consumer[]; VictimsTotal: number; Verdict: string;
+};
+export type NeighboursResp = { Resources: Resource[]; Arrays: number; Pools: number; Groups: number; Unmapped: number; SlowMs: number; SlowRatio: number; IOPSJump: number; Errors: string[] | null; At: string };

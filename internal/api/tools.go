@@ -260,6 +260,16 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "noisy_neighbours", Title: "Noisy neighbours",
+		Description: "Shared resources under stress now (last 15 minutes): PowerMax front-end directors and ports, arrays (pool), PowerFlex pools. " +
+			"For each: what makes it busy, the storage groups or volumes that grew (greedy: IOPS well above their 7-day normal) and the ones " +
+			"slower than their normal (victims), with VM counts and a one-line verdict. Use when several workloads slow down together.",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/neighbours", nil)
+		},
+	},
+	{
 		Name: "vm_latency", Title: "VM latency history",
 		Description: "One VM's write/read latency (ms) and IOPS over a time range, summarised as now, average, peak and when the peak was. " +
 			"Use to see whether a problem is new, recurring or over.",
