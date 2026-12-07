@@ -29,7 +29,7 @@ func TestOpenShiftJoinAndDeleteCheck(t *testing.T) {
 	cl := &ocp.Inventory{Cluster: "ocp-prod", PVs: []ocp.PV{
 		{Name: "pv-a", Claim: "billing/db-data", Phase: "Bound", NAA: orphan, Pods: []string{"billing/db-0"}},
 		{Name: "pv-b", Claim: "web/cache", Phase: "Bound", PFVolume: "4a1b3c2d00000006"}, // old handle: volume id only
-		{Name: "pv-c", Phase: "Released", NAA: "naa.60000970000120000001533030309999"},  // device no ESXi host sees
+		{Name: "pv-c", Phase: "Released", NAA: "naa.60000970000120000001533030309999"},   // device no ESXi host sees
 		{Name: "pv-nfs", Claim: "web/shared", Phase: "Bound"},
 	}}
 	path := filepath.Join(t.TempDir(), "topology.db")
