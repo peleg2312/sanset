@@ -1,0 +1,32 @@
+# Used by CI to render every template; not a site config.
+global:
+  imageRegistry: registry.local:5000
+  imagePullSecrets: [regcred]
+  storageClass: local-path
+credentials:
+  caConfigMap: site-ca
+kuparashit:
+  volume:
+    nfs: {server: nas01.local, path: /exports/kuparashit}
+config:
+  collector:
+    refill_max: 24h
+  sources:
+    - name: aria-1
+      type: aria
+      url: https://aria1.local
+      username: sanset-ro
+      password_file: /etc/sanset/secrets/aria-1
+      ca_file: /etc/sanset/ca/ca.crt
+api:
+  ingress:
+    enabled: true
+    host: sanset.local
+    tlsSecret: sanset-tls
+harvest:
+  pollers:
+    - name: ontap01
+      addr: ontap01.local
+      extra: {use_insecure_tls: false}
+    - name: ontap02
+      addr: ontap02.local

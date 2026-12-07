@@ -1,0 +1,76 @@
+# Deploying SANset (Helm + air-gap bundle)
+
+## What runs
+| Component | Kind | Replicas | Storage | Notes |
+|---|---|---|---|---|
+| `sanset collector` | StatefulSet | 2 | 20 Gi PVC each (topology.db, inventory) | One active via the Lease `<release>-collector`. The standby proxies `/topology.db` to the leader (`collector.peer_service`), so the API can poll either pod. |
+| `sanset api` + UI | Deployment | 3, one per node | emptyDir (snapshot re-downloaded on restart) | Ready once a topology snapshot is loaded. NodePort 30081 by default. |
+| VictoriaMetrics single-node | StatefulSet | 2, on different nodes | 140 Gi PVC each | Retention 1y, dedup 1m. Each holds a full copy. |
+| vmagent | StatefulSet | 2, on different nodes | 20 Gi PVC each (on-disk queue, 8 GiB per target) | Writes every sample to both VictoriaMetrics. Scrapes the pods of this release annotated `sanset.io/scrape`. |
+| vmauth | Deployment | 2 | none | Read paths only (`/api/v1/query*`, series, labels, metadata, status, export), first available VictoriaMetrics, retry on 5xx. NodePort 30427 for Grafana. |
+| Harvest | Deployment per ONTAP poller | 1 each | none | Unchanged image. Rest 1h, RestPerf 5m, jitter 1m, objects trimmed, `autosupport_disabled: true`. |
+
+Sizing check: about 1M active series at 5-minute resolution is about 288M samples a day, roughly 0.3 GB/day after
+VictoriaMetrics compression, so 1 year is about 110 GB per copy. Raise `victoriametrics.persistence.size` if
+`vm_free_disk_space_bytes` says otherwise after the first weeks.
+
+## Hardening in the chart
+- Every pod: non-root (65532, except Harvest which keeps its image user), read-only root filesystem, no privilege
+  escalation, all capabilities dropped, seccomp RuntimeDefault.
+- Service account tokens are mounted only where needed: the collector (Lease get/create/update on its own Lease name)
+  and vmagent (list pods in the namespace for scraping).
+- NetworkPolicies (`networkPolicy.enabled`): VictoriaMetrics only from vmagent and vmauth; vmagent only from the
+  collector; the collector only from the API, the other collector and vmagent; Harvest only from vmagent.
+  The API and vmauth stay reachable from outside for users and Grafana.
+- vmauth routes no write paths, so Grafana and the API cannot change stored data.
+- Credentials never go in values: create the Secret `credentials.existingSecret` yourself.
+
+## Before installing
+1. Secret with one key per password file, plus the Harvest credentials file if ONTAP is used:
+   ```
+   kubectl -n sanset create secret generic sanset-credentials \
+     --from-file=aria-1=./aria-1.pw --from-file=unisphere-1=./u1.pw ... \
+     --from-file=harvest-credentials.yaml=./harvest-credentials.yaml
+   ```
+   `harvest-credentials.yaml` has Harvest's format: `Pollers: {ontap01: {username: harvest, password: ...}}`.
+2. CA bundle for the sources: `credentials.caConfigMap` (or `caSecret`), mounted at `/etc/sanset/ca`; set `ca_file`
+   per source. The sanset image has no system CA roots on purpose.
+3. Where the kuparashit exports land: `kuparashit.volume` takes any volume source (NFS, hostPath, PVC). The default
+   emptyDir only exists so the chart installs; NOTES warns about it.
+4. `config.sources` and `harvest.pollers` in your values file. The chart fills every in-cluster URL and path.
+
+## Air-gap bundle
+On a connected build machine (go, npm, helm, docker or podman):
+```
+VERSION=v0.1.0 deploy/bundle/build.sh      # -> dist/sanset-bundle-v0.1.0.tar.gz
+```
+The image list comes from `images:` in the chart's values, so the bundle and the chart cannot disagree.
+Carry the tarball in, unpack it, then either:
+```
+REGISTRY=registry.local:5000 ./install.sh push       # internal registry
+helm upgrade --install sanset sanset-*.tgz -n sanset --create-namespace -f site-values.yaml \
+  --set global.imageRegistry=registry.local:5000
+```
+or, without a registry, on each of the 3 nodes `./install.sh k3s`, then the same helm command without
+`global.imageRegistry`. `./install.sh verify` checks SHA256SUMS; both modes run it first.
+
+## Upgrades
+`helm upgrade` with a new bundle. The API rolls one pod at a time (no spare node, so maxSurge 0), StatefulSets roll
+one pod at a time, and PodDisruptionBudgets keep 2 API pods and one of each other component up during node drains.
+A change to `config` restarts the collector and API pods (checksum annotation); the standby collector takes the
+Lease within 15 s, and samples missed meanwhile are refilled (docs/gaps.md).
+
+## Grafana
+Add a Prometheus data source pointing at `http://<node>:30427` (vmauth). Pull health per source:
+`sanset_pull_*` and `sanset_source_last_success_timestamp`; gaps: `sanset_gap_coverage_ratio`.
+Both collector pods are scraped; after a failover the old leader keeps its last pull gauges until it restarts,
+so use `max by (source, instance)`.
+
+## Assumptions to confirm on site
+- Harvest image `netapp/harvest:26.11.0` (bundled from `ghcr.io/netapp/harvest`), started with
+  `--poller <name> --promPort 12990 --config /etc/harvest/harvest.yml`, and custom templates named in
+  `collectors: [Rest: [sanset.yaml]]` replacing the default object list. The RestPerf object template names
+  (`fcp.yaml`, `system_node.yaml`, ...) follow Harvest's `conf/restperf/default.yaml`; check them against the
+  bundled version with `harvest doctor` if a poller logs a missing template.
+- VictoriaMetrics, vmagent and vmauth v1.157.0 (latest stable on Dec 7 2026).
+- k3s local-path storage. Any RWO storage class works (`global.storageClass`).

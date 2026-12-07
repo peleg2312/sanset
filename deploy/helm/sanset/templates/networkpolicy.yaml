@@ -1,0 +1,47 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $n := include "sanset.name" . -}}
+{{- $from := dict
+  "victoriametrics" (list "vmagent" "vmauth")
+  "vmagent" (list "collector")
+  "collector" (list "api" "collector" "vmagent") -}}
+{{- range $to, $peers := $from }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $n }}-{{ $to }}
+  labels: {{- include "sanset.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "sanset.selector" (dict "ctx" $ "component" $to) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+      {{- range $peers }}
+        - podSelector:
+            matchLabels: {{- include "sanset.selector" (dict "ctx" $ "component" .) | nindent 14 }}
+      {{- end }}
+      {{- if ne $to "collector" }}
+        # vmagent scrapes every component's /metrics
+        - podSelector:
+            matchLabels: {{- include "sanset.selector" (dict "ctx" $ "component" "vmagent") | nindent 14 }}
+      {{- end }}
+{{- end }}
+---
+# Harvest pollers: only vmagent scrapes them.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $n }}-harvest
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      sanset.io/harvest: "true"
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "sanset.selector" (dict "ctx" $ "component" "vmagent") | nindent 14 }}
+{{- end }}

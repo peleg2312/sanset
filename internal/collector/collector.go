@@ -10,7 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"strconv"
 	"sync"
@@ -59,6 +62,7 @@ type Collector struct {
 	mu      sync.RWMutex
 	leading bool
 	topoSum string
+	holder  func() string // current leader identity; nil without election
 }
 
 // New builds a collector. sink nil means vmagent at cfg.Collector.VMAgentURL.
@@ -101,6 +105,9 @@ func (c *Collector) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("leader election: %w", err)
 	}
+	c.mu.Lock()
+	c.holder = el.Holder
+	c.mu.Unlock()
 	el.Run(ctx, c.lead)
 	return ctx.Err()
 }
@@ -322,6 +329,12 @@ func (c *Collector) Handler() http.Handler {
 	// API replicas poll this; the checksum header lets them skip unchanged
 	// snapshots and verify the download before swapping it in.
 	mux.HandleFunc("GET /topology.db", func(w http.ResponseWriter, r *http.Request) {
+		// A Service spreads API polls over both collector pods. Only the
+		// leader builds snapshots, so a standby hands the request on.
+		if p := c.leaderProxy(r); p != nil {
+			p.ServeHTTP(w, r)
+			return
+		}
 		sum, err := os.ReadFile(c.cfg.Collector.TopologyPath + ".sha256")
 		if err != nil {
 			http.Error(w, "no snapshot yet", http.StatusServiceUnavailable)
@@ -337,4 +350,36 @@ func (c *Collector) Handler() http.Handler {
 		http.ServeFile(w, r, c.cfg.Collector.TopologyPath)
 	})
 	return mux
+}
+
+var peerTransport = &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute}
+
+// leaderProxy returns a proxy to the leader's /topology.db when this replica
+// is a standby, or nil to serve the local file. A proxied request is never
+// proxied again, so two pods that disagree on the leader cannot loop.
+func (c *Collector) leaderProxy(r *http.Request) http.Handler {
+	c.mu.RLock()
+	leading, holder := c.leading, c.holder
+	c.mu.RUnlock()
+	peers := c.cfg.Collector.PeerService
+	if leading || holder == nil || peers == "" || r.Header.Get("X-Sanset-Proxied") != "" {
+		return nil
+	}
+	h := holder()
+	if me, _ := os.Hostname(); h == "" || h == me {
+		return nil
+	}
+	_, port, err := net.SplitHostPort(c.cfg.Collector.Listen)
+	if err != nil || port == "" {
+		port = "8080"
+	}
+	target := &url.URL{Scheme: "http", Host: net.JoinHostPort(h+"."+peers, port)}
+	rp := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(target)
+			pr.Out.Header.Set("X-Sanset-Proxied", "1")
+		},
+		Transport: peerTransport,
+	}
+	return rp
 }

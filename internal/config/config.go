@@ -50,6 +50,7 @@ type Collector struct {
 	TopologyPath  string   `yaml:"topology_path"`  // default /data/topology.db
 	InventoryDir  string   `yaml:"inventory_dir"`  // saved switch inventories; default <topology dir>/inventory
 	LeaseName     string   `yaml:"lease_name"`     // default sanset-collector
+	PeerService   string   `yaml:"peer_service"`   // headless Service of the collector pods; standbys proxy /topology.db to the leader through it
 	Election      *bool    `yaml:"election"`       // default true inside Kubernetes
 	RefillMax     Duration `yaml:"refill_max"`     // default 24h
 	Reemit        Duration `yaml:"reemit"`         // default 5m

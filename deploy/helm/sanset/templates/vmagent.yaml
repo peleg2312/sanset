@@ -1,0 +1,146 @@
+{{- $n := include "sanset.name" . -}}
+{{- $sel := dict "ctx" $ "component" "vmagent" -}}
+{{- $v := .Values.vmagent -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $n }}-vmagent
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+---
+# Pod discovery in this namespace only, for scraping.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $n }}-vmagent
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $n }}-vmagent
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $n }}-vmagent
+subjects:
+  - kind: ServiceAccount
+    name: {{ $n }}-vmagent
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $n }}-vmagent
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+data:
+  scrape.yml: |
+    global:
+      scrape_interval: {{ $v.scrapeInterval }}
+    scrape_configs:
+      # Every pod of this release annotated sanset.io/scrape=true.
+      # honor_labels keeps the source "instance" label of sanset_pull_* series.
+      - job_name: sanset
+        honor_labels: true
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces: {names: [{{ .Release.Namespace }}]}
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_annotation_sanset_io_scrape]
+            regex: "true"
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_instance]
+            regex: {{ .Release.Name | quote }}
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_ip, __meta_kubernetes_pod_annotation_sanset_io_port]
+            regex: (.+);(.+)
+            replacement: $1:$2
+            target_label: __address__
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_component]
+            target_label: component
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+---
+# The collector pushes here; either replica writes to both VictoriaMetrics.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $n }}-vmagent
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "sanset.selector" $sel | nindent 4 }}
+  ports:
+    - {name: http, port: 8429, targetPort: http}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $n }}-vmagent
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+    app.kubernetes.io/component: vmagent
+spec:
+  serviceName: {{ $n }}-vmagent
+  replicas: {{ $v.replicas }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- include "sanset.selector" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "sanset.labels" . | nindent 8 }}
+        {{- include "sanset.selector" $sel | nindent 8 }}
+      annotations:
+        checksum/scrape: {{ $v | toYaml | sha256sum }}
+        sanset.io/scrape: "true"
+        sanset.io/port: "8429"
+    spec:
+      serviceAccountName: {{ $n }}-vmagent
+      {{- include "sanset.pullSecrets" . | nindent 6 }}
+      securityContext: {{- include "sanset.podSecurity" . | nindent 8 }}
+      {{- include "sanset.spread" $sel | nindent 6 }}
+      containers:
+        - name: vmagent
+          image: {{ include "sanset.image" (dict "ctx" $ "image" .Values.images.vmagent) }}
+          imagePullPolicy: {{ .Values.global.pullPolicy }}
+          args:
+            - -httpListenAddr=:8429
+            - -promscrape.config=/etc/vmagent/scrape.yml
+            - -remoteWrite.tmpDataPath=/queue
+            - -remoteWrite.maxDiskUsagePerURL={{ $v.queueMaxDiskUsagePerURL }}
+            {{- range $i := until (int .Values.victoriametrics.replicas) }}
+            - -remoteWrite.url=http://{{ $n }}-vm-{{ $i }}.{{ $n }}-vm:8428/api/v1/write
+            {{- end }}
+            {{- range $v.extraArgs }}
+            - {{ . }}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: 8429}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 20
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          securityContext: {{- include "sanset.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: scrape, mountPath: /etc/vmagent, readOnly: true}
+            - {name: queue, mountPath: /queue}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: scrape
+          configMap: {name: {{ $n }}-vmagent}
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: queue
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- include "sanset.storageClass" . | nindent 8 }}
+        resources:
+          requests:
+            storage: {{ $v.persistence.size }}
