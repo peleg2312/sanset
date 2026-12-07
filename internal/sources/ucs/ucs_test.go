@@ -18,6 +18,7 @@ import (
 
 type fakeUCSM struct {
 	t       *testing.T
+	dir     string // testdata subdir: "" for UCS Manager, "central"
 	logouts atomic.Int32
 	methods []string
 }
@@ -50,7 +51,7 @@ func (f *fakeUCSM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Write([]byte(`<configResolveClass response="yes" errorCode="552" errorDescr="Authorization required"/>`))
 			return
 		}
-		raw, err := os.ReadFile(filepath.Join("testdata", req.ClassID+".xml"))
+		raw, err := os.ReadFile(filepath.Join("testdata", f.dir, req.ClassID+".xml"))
 		if err != nil {
 			f.t.Fatalf("class %s", req.ClassID)
 		}
@@ -60,10 +61,12 @@ func (f *fakeUCSM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func source(t *testing.T, url string) config.Source {
+func source(t *testing.T, url string) config.Source { return sourceMode(t, url, "manager") }
+
+func sourceMode(t *testing.T, url, mode string) config.Source {
 	pw := filepath.Join(t.TempDir(), "pw")
 	os.WriteFile(pw, []byte("p&w\"<x\n"), 0o600) // must be escaped in the XML attribute
-	cfg, err := config.Parse([]byte("sources:\n  - {name: ucs-dc1, type: ucs, url: https://ucsm, username: sanset-ro, password_file: " + pw + "}\n"))
+	cfg, err := config.Parse([]byte("sources:\n  - {name: ucs-dc1, type: ucs, url: https://ucsm, username: sanset-ro, password_file: " + pw + ", ucs: {mode: " + mode + "}}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,8 +88,14 @@ func TestCycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inv := r.Inventory
-	if inv == nil || len(inv.VHBAs) != 2 || inv.Version != "4.2(3d)" || len(inv.Uplinks) != 2 {
+	if len(r.Changed) != 1 {
+		t.Fatalf("changed %+v", r.Changed)
+	}
+	inv := r.Changed[0]
+	if c.path != "/nuova" {
+		t.Errorf("endpoint %s", c.path)
+	}
+	if len(inv.VHBAs) != 2 || inv.Version != "4.2(3d)" || len(inv.Uplinks) != 2 {
 		t.Fatalf("inventory %+v", inv)
 	}
 	v := inv.VHBAs[0]
@@ -126,6 +135,70 @@ func TestLoginError(t *testing.T) {
 	s.Username = "wrong"
 	c, _ := New(s, nil)
 	if _, err := c.Login(context.Background()); err == nil || !strings.Contains(err.Error(), "551") {
+		t.Errorf("err %v", err)
+	}
+}
+
+func TestCentral(t *testing.T) {
+	f := &fakeUCSM{t: t, dir: "central"}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c, _ := New(sourceMode(t, srv.URL, "central"), nil)
+	if c.path != "/xmlIM/central-mgr" {
+		t.Errorf("endpoint %s", c.path)
+	}
+	dir := t.TempDir()
+	// A domain that has since left Central: its file must go.
+	os.WriteFile(filepath.Join(dir, "ucs-ucs-dc1--gone.json"), []byte(`{"domain":"gone"}`), 0o644)
+	col := NewCollector(c, dir)
+	r, err := col.Cycle(context.Background(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(f.methods, ",") != "aaaLogin,configResolveClass,configResolveClass,configResolveClass,aaaLogout" {
+		t.Errorf("methods %v", f.methods)
+	}
+	if len(r.Changed) != 3 {
+		t.Fatalf("domains %d", len(r.Changed))
+	}
+	byName := map[string]*Inventory{}
+	for _, inv := range r.Changed {
+		byName[inv.Domain] = inv
+	}
+	d1 := byName["ucs-dc1"]
+	if d1 == nil || len(d1.VHBAs) != 2 || len(d1.Uplinks) != 2 || d1.Source != "ucs-dc1" {
+		t.Fatalf("dc1 %+v", d1)
+	}
+	if v := d1.VHBAs[0]; v.WWPN != "20:00:00:25:b5:aa:00:01" || v.FI != "A" || v.Profile != "esx-a1" || v.Name != "fc0" || v.Server != "chassis-1/blade-1" {
+		t.Errorf("vhba %+v", v)
+	}
+	if u := d1.Uplinks[1]; u.FI != "B" || u.Port != "1/1" || u.State != "down" {
+		t.Errorf("uplink %+v", u)
+	}
+	d2 := byName["ucs-dc2"]
+	if d2 == nil || len(d2.VHBAs) != 1 || d2.VHBAs[0].Profile != "db-01" || d2.VHBAs[0].Server != "rack-unit-4" || d2.Uplinks[0].Port != "2/3" {
+		t.Errorf("dc2 %+v", d2)
+	}
+	if d3 := byName["sys-1010"]; d3 == nil || len(d3.VHBAs) != 1 {
+		t.Errorf("unnamed domain %+v", byName)
+	}
+	saved, _ := LoadDir(dir)
+	if len(saved) != 3 {
+		t.Errorf("saved %d files", len(saved))
+	}
+	if r.Pull.Objects != 4 || len(r.State) != 12 {
+		t.Errorf("objects %d state %d", r.Pull.Objects, len(r.State))
+	}
+	// Next hour, same content: nothing changes.
+	r, err = col.Cycle(context.Background(), time.Now().Add(time.Hour))
+	if err != nil || len(r.Changed) != 0 {
+		t.Errorf("second hour: %v %d", err, len(r.Changed))
+	}
+}
+
+func TestModeValidated(t *testing.T) {
+	_, err := config.Parse([]byte("sources:\n  - {name: u, type: ucs, url: https://u, username: x, password_file: /x, ucs: {mode: centrl}}\n"))
+	if err == nil || !strings.Contains(err.Error(), "ucs.mode") {
 		t.Errorf("err %v", err)
 	}
 }

@@ -1,22 +1,39 @@
 # UCS collector
 
-One source per UCS domain (`type: ucs`). Hourly it logs in to the XML API
-(`POST /nuova` on UCS Manager), reads `lsServer`, `vnicFc` and `fcPIo`, and
-logs out: 5 calls. The client can only build `aaaLogin`, `configResolveClass`
-and `aaaLogout`, because the same endpoint also takes writes. Use a local
-user with the read-only role.
+`type: ucs`, in one of two modes (`ucs.mode`):
 
-It saves `collector.inventory_dir/ucs-<domain>.json` with every service
-profile vHBA (WWPN, FI A or B, profile, blade) and the FC uplinks. The topology
-puts the FI on each HBA lane of the SAN path, the host page shows it per
-HBA, and maintenance impact answers "what breaks if FI-A of this domain reboots".
+- **central** (default). One source per UCS Central. Hourly it logs in to the
+  Central XML API (`POST /xmlIM/central-mgr`), reads `computeSystem` (the
+  registered UCS domains), `adaptorHostFcIf` (each blade or rack server vHBA:
+  WWPN, FI side, the service profile vHBA it carries) and `fcPIo` (FI FC uplink
+  ports), and logs out: 5 calls for every domain at once. Rows are split per
+  domain by the `compute/sys-<id>` prefix of their dn; the domain is named as in
+  Central (`sys-<id>` when Central has no name for it).
+- **manager**. One source per UCS Manager domain (`POST /nuova`): `lsServer`,
+  `vnicFc`, `fcPIo`. Kept for a site where a UCS Manager is reachable.
+
+The client can only build `aaaLogin`, `configResolveClass` and `aaaLogout`,
+because the same endpoint also takes writes. Use a user with the read-only role.
+
+Each domain is saved to `collector.inventory_dir/ucs-<source>--<domain>.json`
+(Central) or `ucs-<domain>.json` (manager). A domain that leaves Central has its
+file removed on the next hourly read. The topology puts the FI on each HBA lane
+of the SAN path, the host page shows it per HBA, and maintenance impact answers
+"what breaks if FI-A of this domain reboots".
 
 ## Assumptions to check
 
-- **UCS Manager vs UCS Central.** The plan names UCS Central. This collector
-  speaks the UCS Manager XML API, which is documented and stable. If only
-  Central is reachable, set `ucs.endpoint` to Central's XML API path; the
-  class names are the same, but this is not yet verified.
+- Class and attribute names come from Cisco's UCS Central Python SDK (ucscsdk
+  0.9): `adaptorHostFcIf.wwn`, `switchId`, `vnicDn`; `computeSystem.id`, `name`;
+  `fcPIo` under `compute/sys-<id>/switch-<A|B>/slot-<n>/switch-fc/port-<n>`.
+  Not yet run against a real Central. `sanset probe -source <name>` prints
+  vHBAs and FC uplinks per domain; if a domain shows 0 vHBAs, Central may not
+  have finished its inventory sync for it.
+- Only vHBAs of servers with an associated service profile show up (the adaptor
+  reports a WWPN only then). That is all the SAN path needs.
+- One `configResolveClass` per class returns every domain. At this site's size
+  (about 2,540 hosts, so about 10,000 vHBAs) that is a few MB of XML per hour.
 - vHBA WWPNs in UCS are the same values kuparashit reports as ESXi `pwwns`.
-  `sanset probe -source ucs-dc1` prints vHBAs per FI; the Fabrics page shows
-  how many are known ESXi HBAs.
+  The Fabrics page shows how many are known ESXi HBAs.
+- Several Central versions are in use on site; the classes used here exist
+  since Central 1.1.

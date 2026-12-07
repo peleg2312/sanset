@@ -119,6 +119,8 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		if src.MDS.ReadZones() {
 			cmds = append(cmds, "show zoneset active")
 		}
+		// Last, so a release that rejects it cannot shift the other outputs.
+		cmds = append(cmds, "show version")
 	}
 	outs, err := col.c.Show(ctx, cmds...)
 	if err != nil {
@@ -159,6 +161,12 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				inv.Zones, inv.ZonesRead = ParseZones(z.Body), true
 			} else {
 				errs = append(errs, z.Err)
+			}
+		}
+		// The site runs NX-OS 8.4 to 9.4; the Sources page shows each switch's release.
+		if v := outs[len(outs)-1]; v.Err == nil {
+			if ver := nxosVersion(v.Body); ver != "" {
+				metrics.SourceInfo(config.TypeMDS, src.Name, ver)
 			}
 		}
 		for _, name := range sortedNames(ifaces) {
@@ -287,8 +295,8 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		if outs[0].Err != nil {
 			return 0, outs[0].Err
 		}
+		ver = nxosVersion(outs[0].Body)
 		if m, ok := outs[0].Body.(map[string]any); ok {
-			ver = str(first(m, nil, "nxos_ver_str", "sys_ver_str", "kickstart_ver_str"))
 			rec.R.Note("chassis", str(first(m, nil, "chassis_id")))
 		}
 		return 1, nil
@@ -324,4 +332,12 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		}
 	}
 	return rec.Finish(err)
+}
+
+// nxosVersion reads the release from "show version" (the key differs by release).
+func nxosVersion(body any) string {
+	if m, ok := body.(map[string]any); ok {
+		return str(first(m, nil, "nxos_ver_str", "sys_ver_str", "kickstart_ver_str"))
+	}
+	return ""
 }

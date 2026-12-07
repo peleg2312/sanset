@@ -1,0 +1,8 @@
+<configResolveClass cookie="c1" response="yes" classId="adaptorHostFcIf"><outConfigs>
+<adaptorHostFcIf dn="compute/sys-1008/chassis-1/blade-1/adaptor-1/host-fc-1" id="1" name="" wwn="20:00:00:25:B5:AA:00:01" switchId="A" vnicDn="org-root/org-ESX/ls-esx-a1/fc-fc0" operState="operable"/>
+<adaptorHostFcIf dn="compute/sys-1008/chassis-1/blade-1/adaptor-1/host-fc-2" id="2" name="" wwn="20:00:00:25:B5:AA:00:03" switchId="B" vnicDn="org-root/org-ESX/ls-esx-a1/fc-fc1" operState="operable"/>
+<adaptorHostFcIf dn="compute/sys-1008/chassis-1/blade-2/adaptor-1/host-fc-1" id="1" name="" wwn="0" switchId="A" vnicDn="" operState="operable"/>
+<adaptorHostFcIf dn="compute/sys-1009/rack-unit-4/adaptor-1/host-fc-1" id="1" name="" wwn="20:00:00:25:b5:bb:00:01" switchId="A" vnicDn="org-root/ls-db-01/fc-vhba-a" operState="operable"/>
+<adaptorHostFcIf dn="compute/sys-1010/chassis-2/blade-1/adaptor-1/host-fc-1" id="1" name="" wwn="20:00:00:25:b5:cc:00:01" switchId="B" vnicDn="org-root/ls-x/fc-fc0" operState="operable"/>
+<adaptorHostFcIf dn="compute/sys-1777/chassis-1/blade-1/adaptor-1/host-fc-1" id="1" name="" wwn="20:00:00:25:b5:dd:00:01" switchId="A" vnicDn="org-root/ls-y/fc-fc0" operState="operable"/>
+</outConfigs></configResolveClass>

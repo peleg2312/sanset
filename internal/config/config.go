@@ -79,12 +79,21 @@ type Source struct {
 	UCS       UCSOptions       `yaml:"ucs"`
 }
 
-// UCSOptions tune the UCS XML API pull (one source per UCS domain).
+// UCSOptions tune the UCS XML API pull.
 type UCSOptions struct {
-	// Endpoint is the XML API path: "/nuova" on UCS Manager (default).
-	// UCS Central serves the XML API elsewhere; set it if you point SANset at Central.
+	// Mode is "central" (default: one source per UCS Central, which reports
+	// every registered domain) or "manager" (one source per UCS Manager domain).
+	Mode string `yaml:"mode"`
+	// Endpoint is the XML API path: "/xmlIM/central-mgr" on UCS Central,
+	// "/nuova" on UCS Manager. Leave empty for the default of the mode.
 	Endpoint string `yaml:"endpoint"`
 }
+
+// UCS modes.
+const (
+	UCSCentral = "central"
+	UCSManager = "manager"
+)
 
 // Budget caps the load SANset puts on one source.
 type Budget struct {
@@ -250,8 +259,14 @@ func (c *Config) applyDefaults() {
 			if s.Budget.MaxCallsPerSecond == 0 {
 				s.Budget.MaxCallsPerSecond = 2
 			}
+			if s.UCS.Mode == "" {
+				s.UCS.Mode = UCSCentral
+			}
 			if s.UCS.Endpoint == "" {
-				s.UCS.Endpoint = "/nuova"
+				s.UCS.Endpoint = "/xmlIM/central-mgr"
+				if s.UCS.Mode == UCSManager {
+					s.UCS.Endpoint = "/nuova"
+				}
 			}
 		case TypeOCP:
 			// The inventory is hourly; the 5-minute cycle only re-emits counts.
@@ -296,7 +311,11 @@ func (c *Config) Validate() error {
 		}
 		seen[s.Name] = true
 		switch s.Type {
-		case TypeAria, TypeUnisphere, TypePowerFlex, TypeOCP, TypeUCS:
+		case TypeAria, TypeUnisphere, TypePowerFlex, TypeOCP:
+		case TypeUCS:
+			if m := s.UCS.Mode; m != UCSCentral && m != UCSManager {
+				errs = append(errs, fmt.Errorf("%s: ucs.mode must be central or manager", at))
+			}
 		case TypeMDS:
 			for _, c := range s.MDS.CounterCommands {
 				if !SafeShow(c) {

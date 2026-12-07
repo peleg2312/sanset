@@ -1,0 +1,5 @@
+<configResolveClass cookie="c1" response="yes" classId="computeSystem"><outConfigs>
+<computeSystem dn="compute/sys-1008" id="1008" name="ucs-dc1" address="10.0.0.10"/>
+<computeSystem dn="compute/sys-1009" id="1009" name="ucs-dc2" address="10.0.0.20"/>
+<computeSystem dn="compute/sys-1010" id="1010" name="" address="10.0.0.30"/>
+</outConfigs></configResolveClass>

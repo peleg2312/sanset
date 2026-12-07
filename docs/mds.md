@@ -36,5 +36,11 @@ Read-only: the client only sends `cli_show`, and every command must pass
 | `show zoneset active` rows carry `zone_name` and members carry a `wwn` | not documented in the NX-API reference | zones, members without a pWWN |
 | Server vHBAs appear in the MDS FLOGI database (UCS FIs in NPV / end-host mode) | standard UCS design | `flogi logins` count |
 
+The site runs NX-OS 8.4 to 9.4. The parsers do not bind to one release: they
+accept a single row sent as an object, numbers sent as strings, and pick rows
+by the keys they carry. The hourly call also runs `show version` (last, so a
+failure cannot shift the other outputs) and the Sources page shows each
+switch's release (`nxos_ver_str`, or `sys_ver_str` / `kickstart_ver_str` on 8.x).
+
 If a release names a key differently, only `fuzzyCounters` / `exactCounters`
 in `internal/sources/mds/parse.go` need a new entry.
