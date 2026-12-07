@@ -1,0 +1,28 @@
+# SANset config. Passwords never go here: point password_file at a mounted
+# Kubernetes Secret (or password_env at an env var for a quick probe run).
+# Use read-only / monitor accounts only.
+sources:
+  - name: aria-dc1
+    type: aria
+    url: https://aria-dc1.example.local
+    username: svc-sanset-ro
+    password_file: /etc/sanset/secrets/aria-dc1
+    auth_source: ""            # name of the AD/LDAP auth source in Aria; empty = local user
+    ca_file: /etc/sanset/ca/internal-ca.pem
+    interval: 5m
+    budget: {max_sessions: 2, max_calls_per_second: 5}
+    aria:
+      batch_size: 1000
+      resource_kind: VirtualMachine
+      # stat_keys: defaults to latency avg+peak, IOPS and throughput (see internal/config)
+
+  - name: u4p-dc1
+    type: unisphere
+    url: https://u4p-dc1.example.local:8443
+    username: sanset-monitor
+    password_file: /etc/sanset/secrets/u4p-dc1
+    ca_file: /etc/sanset/ca/internal-ca.pem
+    budget: {max_sessions: 1, max_calls_per_second: 10}   # Dell limit: 5 clients, 50 GET/s per Unisphere
+    unisphere:
+      arrays: []               # empty = all arrays this Unisphere reports
+      categories: [StorageGroup, FEPort, SRP, FEDirector]

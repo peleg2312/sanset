@@ -1,0 +1,222 @@
+// Package unisphere reads PowerMax inventory and performance from Unisphere
+// for PowerMax. It uses the enhanced API (/univmax/rest/v1, Unisphere 10.1+)
+// with select so only the fields SANset needs cross the wire. GET only.
+package unisphere
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/httpx"
+	"github.com/peleg2312/sanset/internal/probe"
+	"github.com/peleg2312/sanset/internal/sched"
+)
+
+// Client talks to one Unisphere server.
+type Client struct {
+	src  config.Source
+	http *httpx.Client
+	pw   string
+}
+
+// New builds a client. transport is nil outside tests.
+func New(src config.Source, transport http.RoundTripper) (*Client, error) {
+	pw, err := src.Password()
+	if err != nil {
+		return nil, err
+	}
+	c := &Client{src: src, pw: pw}
+	c.http, err = httpx.New(httpx.Options{
+		BaseURL:            src.URL,
+		CAFile:             src.CAFile,
+		InsecureSkipVerify: src.InsecureSkipVerify,
+		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
+		Retries:            src.Budget.Retries,
+		Auth:               func(r *http.Request) { r.SetBasicAuth(src.Username, c.pw) },
+		Transport:          transport,
+	})
+	return c, err
+}
+
+// Version is what /univmax/restapi/version reports.
+type Version struct {
+	Version    string `json:"version"`     // e.g. T10.1.0.468
+	APIVersion string `json:"api_version"` // e.g. 101
+}
+
+var verRe = regexp.MustCompile(`(\d+)\.(\d+)`)
+
+// Enhanced reports whether this Unisphere has the enhanced API (10.1 or later).
+func (v Version) Enhanced() bool {
+	m := verRe.FindStringSubmatch(v.Version)
+	if m == nil {
+		return false
+	}
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	return major > 10 || (major == 10 && minor >= 1)
+}
+
+// GetVersion reads the server version.
+func (c *Client) GetVersion(ctx context.Context) (Version, error) {
+	var v Version
+	err := c.http.GetJSON(ctx, "/univmax/restapi/version", &v)
+	return v, err
+}
+
+// Arrays returns the configured arrays, or every array the server knows.
+func (c *Client) Arrays(ctx context.Context, apiVersion string) ([]string, error) {
+	if len(c.src.Unisphere.Arrays) > 0 {
+		return c.src.Unisphere.Arrays, nil
+	}
+	var out struct {
+		SymmetrixID []string `json:"symmetrixId"`
+	}
+	err := c.http.GetJSON(ctx, "/univmax/restapi/"+apiVersion+"/sloprovisioning/symmetrix", &out)
+	return out.SymmetrixID, err
+}
+
+// CountObjects lists one enhanced-API object type (volumes, storage-groups,
+// masking-views, ports ...) selecting only the given fields, and returns how
+// many came back. Step 2 replaces the count with a streaming parser into the topology.
+func (c *Client) CountObjects(ctx context.Context, array, object string, fields []string) (int, error) {
+	q := url.Values{"select": {strings.Join(fields, ",")}}
+	var raw json.RawMessage
+	if err := c.http.GetJSON(ctx, "/univmax/rest/v1/systems/"+url.PathEscape(array)+"/"+object+"?"+q.Encode(), &raw); err != nil {
+		return 0, err
+	}
+	return countItems(raw)
+}
+
+// countItems accepts either a bare JSON array or an object with one array
+// field (the list key differs per object type and Unisphere release).
+func countItems(raw json.RawMessage) (int, error) {
+	var list []json.RawMessage
+	if err := json.Unmarshal(raw, &list); err == nil {
+		return len(list), nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return 0, fmt.Errorf("unexpected list shape: %w", err)
+	}
+	for _, v := range obj {
+		if err := json.Unmarshal(v, &list); err == nil {
+			return len(list), nil
+		}
+	}
+	return 0, fmt.Errorf("no list in response (keys: %s)", keys(obj))
+}
+
+func keys(m map[string]json.RawMessage) string {
+	var ks []string
+	for k := range m {
+		ks = append(ks, k)
+	}
+	return strings.Join(ks, ",")
+}
+
+// CategoryMetrics is the enhanced performance-categories answer.
+type CategoryMetrics struct {
+	ID              string `json:"id"`
+	MetricInstances []struct {
+		ID      string                       `json:"id"`
+		Metrics []map[string]json.RawMessage `json:"metrics"`
+	} `json:"metric_instances"`
+}
+
+// Instances is how many components (storage groups, ports ...) reported.
+func (m CategoryMetrics) Instances() int { return len(m.MetricInstances) }
+
+// Newest returns the latest interval timestamp in the answer: this is the
+// SOURCE time each sample is stored under (no-gap rule 2).
+func (m CategoryMetrics) Newest() (time.Time, bool) {
+	var newest int64
+	for _, inst := range m.MetricInstances {
+		for _, row := range inst.Metrics {
+			for k, v := range row {
+				if !strings.EqualFold(k, "timestamp") {
+					continue
+				}
+				var ms int64
+				if json.Unmarshal(v, &ms) == nil && ms > newest {
+					newest = ms
+				}
+			}
+		}
+	}
+	if newest == 0 {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(newest).UTC(), true
+}
+
+// Category reads the latest 5-minute (diagnostic) values for one category.
+func (c *Client) Category(ctx context.Context, array, category string) (CategoryMetrics, error) {
+	var m CategoryMetrics
+	err := c.http.GetJSON(ctx, "/univmax/rest/v1/systems/"+url.PathEscape(array)+"/performance-categories/"+url.PathEscape(category), &m)
+	return m, err
+}
+
+// Probe runs one read-only cycle: version, arrays, then per array the
+// hourly inventory lists (ids only) and the 5-minute performance categories.
+func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
+	rec := probe.NewRecorder(config.TypeUnisphere, c.src.Name, c.src.Deadline(), func() (int64, int64) {
+		s := c.http.Stats()
+		return s.Calls, s.Bytes
+	})
+	ctx, cancel := context.WithTimeout(ctx, c.src.Deadline())
+	defer cancel()
+
+	var ver Version
+	if err := rec.Step("version", func() (n int, err error) { ver, err = c.GetVersion(ctx); return 0, err }); err != nil {
+		return rec.Finish(err)
+	}
+	rec.R.Version = ver.Version
+	if !ver.Enhanced() {
+		return rec.Finish(fmt.Errorf("unisphere %s has no enhanced API; SANset needs 10.1 or later", ver.Version))
+	}
+
+	var arrays []string
+	if err := rec.Step("arrays", func() (n int, err error) { arrays, err = c.Arrays(ctx, ver.APIVersion); return len(arrays), err }); err != nil {
+		return rec.Finish(err)
+	}
+	rec.R.Note("arrays", strconv.Itoa(len(arrays)))
+
+	var firstErr error
+	keep := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	var newest time.Time
+	for _, a := range arrays {
+		for _, obj := range []string{"volumes", "storage-groups"} {
+			keep(rec.Step(a+" "+obj+" (ids)", func() (int, error) {
+				n, err := c.CountObjects(ctx, a, obj, []string{"id"})
+				rec.R.Objects += n
+				return n, err
+			}))
+		}
+		for _, cat := range c.src.Unisphere.Categories {
+			keep(rec.Step(a+" perf "+cat, func() (int, error) {
+				m, err := c.Category(ctx, a, cat)
+				if ts, ok := m.Newest(); ok && ts.After(newest) {
+					newest = ts
+				}
+				return m.Instances(), err
+			}))
+		}
+	}
+	if !newest.IsZero() {
+		rec.R.Note("lag", now.Sub(newest).Round(time.Second).String())
+	}
+	return rec.Finish(firstErr)
+}

@@ -1,0 +1,149 @@
+package unisphere
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+)
+
+func TestVersionEnhanced(t *testing.T) {
+	tests := []struct {
+		v    string
+		want bool
+	}{
+		{"T10.1.0.468", true},
+		{"V10.2.0.1", true},
+		{"V11.0.0.0", true},
+		{"V10.0.1.2", false},
+		{"V9.2.1.4", false},
+		{"garbage", false},
+	}
+	for _, tc := range tests {
+		if got := (Version{Version: tc.v}).Enhanced(); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.v, got, tc.want)
+		}
+	}
+}
+
+func TestCountItems(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    int
+		wantErr bool
+	}{
+		{`[{"id":"a"},{"id":"b"}]`, 2, false},
+		{`{"count":1,"volumes":[{"id":"a"}]}`, 1, false},
+		{`{"count":0}`, 0, true},
+		{`"x"`, 0, true},
+	}
+	for _, tc := range tests {
+		got, err := countItems(json.RawMessage(tc.in))
+		if got != tc.want || (err != nil) != tc.wantErr {
+			t.Errorf("%s: %d, %v", tc.in, got, err)
+		}
+	}
+}
+
+func TestCategoryNewest(t *testing.T) {
+	tests := []struct {
+		fixture string
+		inst    int
+		newest  int64
+	}{
+		{"perf_StorageGroup.json", 2, 1765087500000},
+		{"perf_FEPort.json", 1, 1765087500000}, // lower-case key also accepted
+	}
+	for _, tc := range tests {
+		b, _ := os.ReadFile("testdata/" + tc.fixture)
+		var m CategoryMetrics
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Fatal(err)
+		}
+		ts, ok := m.Newest()
+		if m.Instances() != tc.inst || !ok || ts.UnixMilli() != tc.newest {
+			t.Errorf("%s: %d instances, newest %v", tc.fixture, m.Instances(), ts)
+		}
+	}
+}
+
+func fakeUnisphere(t *testing.T, versionFile string) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, p, ok := r.BasicAuth(); !ok || u != "monitor" || p != "pw" {
+			http.Error(w, "auth", http.StatusUnauthorized)
+			return
+		}
+		if r.Method != http.MethodGet {
+			t.Errorf("non-GET request %s %s", r.Method, r.URL.Path)
+		}
+		p := r.URL.Path
+		switch {
+		case p == "/univmax/restapi/version":
+			http.ServeFile(w, r, "testdata/"+versionFile)
+		case p == "/univmax/restapi/101/sloprovisioning/symmetrix":
+			http.ServeFile(w, r, "testdata/symmetrix.json")
+		case strings.HasSuffix(p, "/volumes") || strings.HasSuffix(p, "/storage-groups"):
+			if r.URL.Query().Get("select") != "id" {
+				t.Errorf("%s without select=id", p)
+			}
+			http.ServeFile(w, r, "testdata/"+p[strings.LastIndex(p, "/")+1:]+".json")
+		case strings.Contains(p, "/performance-categories/StorageGroup"):
+			http.ServeFile(w, r, "testdata/perf_StorageGroup.json")
+		case strings.Contains(p, "/performance-categories/FEPort"):
+			http.ServeFile(w, r, "testdata/perf_FEPort.json")
+		default:
+			http.Error(w, "unexpected "+p, http.StatusNotFound)
+		}
+	}))
+}
+
+func testSource(url string) config.Source {
+	s := config.Source{Name: "u4p-test", Type: config.TypeUnisphere, URL: url, Username: "monitor", PasswordEnv: "SANSET_TEST_U4P_PW"}
+	s.Interval.Duration = 5 * time.Minute
+	s.Budget = config.Budget{MaxSessions: 1, MaxCallsPerSecond: 1000}
+	s.Unisphere.Categories = []string{"StorageGroup", "FEPort"}
+	return s
+}
+
+func TestProbe(t *testing.T) {
+	t.Setenv("SANSET_TEST_U4P_PW", "pw")
+	srv := fakeUnisphere(t, "version.json")
+	defer srv.Close()
+	c, err := New(testSource(srv.URL), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := c.Probe(context.Background(), time.UnixMilli(1765087560000))
+	if r.Err != "" {
+		t.Fatalf("probe failed: %s", r.Err)
+	}
+	// 2 arrays x (3 volumes + 2 storage groups)
+	if r.Objects != 10 {
+		t.Errorf("objects %d, want 10", r.Objects)
+	}
+	// version + arrays + 2 x (2 lists + 2 categories)
+	if r.Calls != 10 {
+		t.Errorf("calls %d, want 10", r.Calls)
+	}
+	if r.Version != "T10.1.0.468" || r.Notes["lag"] != "1m0s" {
+		t.Errorf("version %q lag %q", r.Version, r.Notes["lag"])
+	}
+}
+
+func TestProbeRefusesOldUnisphere(t *testing.T) {
+	t.Setenv("SANSET_TEST_U4P_PW", "pw")
+	srv := fakeUnisphere(t, "version_old.json")
+	defer srv.Close()
+	c, _ := New(testSource(srv.URL), nil)
+	r := c.Probe(context.Background(), time.Now())
+	if !strings.Contains(r.Err, "10.1 or later") {
+		t.Fatalf("got %q", r.Err)
+	}
+}
