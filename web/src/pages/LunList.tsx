@@ -62,25 +62,45 @@ export function LunList() {
     for (const g of groups.data ?? []) m.set(g.Array, (m.get(g.Array) ?? 0) + g.Devices);
     return [...m].sort((a, b) => b[1] - a[1]);
   }, [groups.data]);
-  const set = (k: string, v: string) => {
+  const update = (kv: Record<string, string>) => {
     const n = new URLSearchParams(sp);
-    if (v) n.set(k, v);
-    else n.delete(k);
+    for (const [k, v] of Object.entries(kv)) {
+      if (v) n.set(k, v);
+      else n.delete(k);
+    }
     setSp(n, { replace: true });
   };
+  const set = (k: string, v: string) => update({ [k]: v });
   const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ q: dq, kind, array, group, slow: slow ? "1" : "", sort, offset, limit })}`, [dq, kind, array, group, slow, sort]);
   const s = sum.data?.Summary;
   const counts = s?.LUNsByKind ?? {};
   const slowGroups = est.data?.Groups ?? [];
   const slowDevices = slowGroups.reduce((n, g) => n + ((groups.data ?? []).find((x) => x.Array === g.Array && x.Group === g.Name)?.Devices ?? 0), 0);
+  const sorts: [string, string][] = [
+    ["", slow ? "Slowest storage group first" : "NAA"],
+    ["-lat", "Group write latency, slowest first"],
+    ["-iops", "Group IOPS, busiest first"],
+    ["-size", "Largest first"],
+    ["-vms", "Most VMs first"],
+    ["-hosts", "Seen by most hosts first"],
+    ["kind", "Used by"],
+    ["group", "Storage group"],
+  ];
+  const active = !!(q || kind || array || slow || group);
   return (
     <>
-      <nav className="crumbs" aria-label="Breadcrumb"><b>LUNs and devices</b>{array && <> / <span>{arrayLabel(array)}</span></>}{group && <> / <span>Storage group {group.split("/")[1]} on {arrayLabel(group.split("/")[0])}</span> <button type="button" className="linkish" onClick={() => set("group", "")}>clear</button></>}</nav>
+      <nav className="crumbs" aria-label="Breadcrumb"><b>LUNs and devices</b>{array && <> / <span>{arrayLabel(array)}</span></>}{group && <> / <span>Storage group {group.split("/")[1]} on {arrayLabel(group.split("/")[0])}</span></>}</nav>
       <div className="pagehead"><h1>LUNs and devices{s ? ` (${num(s.LUNs)})` : ""}</h1></div>
 
       <section className="pn filters" aria-label="Filters">
-        <label className="fl" style={{ flex: "1 1 300px" }}>Filter
+        <label className="fl" style={{ flex: "1 1 280px" }}>Device
           <input className="inp mono" type="search" value={q} placeholder="Device ID or NAA, part of it is enough" onChange={(e) => { setQ(e.target.value); set("q", e.target.value); }} />
+        </label>
+        <label className="fl">Used by
+          <select className="sel" value={kind} onChange={(e) => set("kind", e.target.value)}>
+            <option value="">Anything{s ? ` (${num(s.LUNs)})` : ""}</option>
+            {kinds.map(([k, label]) => <option key={k} value={k}>{label} ({num(counts[k] ?? 0)})</option>)}
+          </select>
         </label>
         <label className="fl">Array
           <select className="sel" value={array} onChange={(e) => set("array", e.target.value)}>
@@ -88,45 +108,43 @@ export function LunList() {
             {arrays.map(([a, n]) => <option key={a} value={a}>{arrayLabel(a)} ({num(n)})</option>)}
           </select>
         </label>
-        <label className="fl">Show
-          <select className="sel" value={slow ? "slow" : sort} onChange={(e) => { const n = new URLSearchParams(sp); if (e.target.value === "slow") { n.set("slow", "1"); n.delete("sort"); } else { n.delete("slow"); e.target.value ? n.set("sort", e.target.value) : n.delete("sort"); } setSp(n, { replace: true }); }}>
-            <option value="slow">Devices in slow storage groups, slowest first</option>
-            <option value="">All, by NAA</option>
-            <option value="-vms">Most VMs first</option>
-            <option value="-hosts">Seen by most hosts first</option>
+        <label className="fl">Sort by
+          <select className="sel" value={sorts.some(([k]) => k === sort) ? sort : ""} onChange={(e) => set("sort", e.target.value)}>
+            {sorts.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
         </label>
+        <div className="fl" role="group" aria-label="Show only" style={{ flexBasis: "100%" }}>Show only
+          <div className="togs">
+            <div className="seg" role="radiogroup" aria-label="Health">
+              <button type="button" aria-pressed={!slow} onClick={() => set("slow", "")}>All devices</button>
+              <button type="button" aria-pressed={slow} onClick={() => update({ slow: "1", group: "" })}>
+                In a slow storage group<small>{est.data ? num(slowDevices) : ""}</small>
+              </button>
+            </div>
+            {group && <button type="button" className="tog" aria-pressed onClick={() => set("group", "")}>Group {group.split("/")[1]}</button>}
+            {active && <button type="button" className="linkish" onClick={() => { setQ(""); setSp(new URLSearchParams(sort ? { sort } : {}), { replace: true }); }}>Clear filters</button>}
+          </div>
+          {slow && slowGroups.length > 0 && (
+            <span className="note" style={{ fontWeight: 400 }}>
+              Slow now: {slowGroups.slice(0, 6).map((g) => `${g.Name} on ${arrayLabel(g.Array)}`).join(", ")}{slowGroups.length > 6 ? `, and ${slowGroups.length - 6} more` : ""}.
+            </span>
+          )}
+        </div>
       </section>
 
-      <div className="withfacets">
-        <aside className="facets" aria-label="Filters by use and health">
-          <h3>Used by</h3>
-          <label><input type="radio" name="kind" checked={kind === ""} onChange={() => set("kind", "")} /><span>Anything</span><span>{s ? num(s.LUNs) : ""}</span></label>
-          {kinds.map(([k, label]) => (
-            <label key={k}><input type="radio" name="kind" checked={kind === k} onChange={() => set("kind", k)} /><span>{label}</span><span>{num(counts[k] ?? 0)}</span></label>
-          ))}
-          <h3 style={{ marginTop: 14 }}>Health</h3>
-          <label><input type="checkbox" checked={slow} onChange={(e) => set("slow", e.target.checked ? "1" : "")} /><span>In a slow storage group</span><span>{est.data ? num(slowDevices) : ""}</span></label>
-          {slowGroups.length > 0 && (
-            <ul className="note" style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-              {slowGroups.slice(0, 6).map((g) => <li key={g.Array + g.Name}>{g.Name} on {arrayLabel(g.Array)}</li>)}
-            </ul>
-          )}
-          <p className="note" style={{ margin: "10px 0 0" }}>Latency and IOPS are the device's storage group (Unisphere, 5 min). Per-device numbers are not pulled in bulk.</p>
-        </aside>
-        <section className="pn pb">
-          <PagedTable<LUNRow>
-            queryKey={["luns", dq, kind, array, group, slow, sort]}
-            url={url}
-            columns={columns}
-            sort={sort || "naa"}
-            onSort={(v) => { const n = new URLSearchParams(sp); n.delete("slow"); n.set("sort", v); setSp(n, { replace: true }); }}
-            sortable={{ naa: "naa", kind: "kind" }}
-            label="LUNs"
-            height={720}
-          />
-        </section>
-      </div>
+      <section className="pn pb">
+        <PagedTable<LUNRow>
+          queryKey={["luns", dq, kind, array, group, slow, sort]}
+          url={url}
+          columns={columns}
+          sort={sort || (slow ? "" : "naa")}
+          onSort={(v) => set("sort", v)}
+          sortable={{ naa: "naa", lat: "-lat", iops: "-iops", kind: "kind", Group: "group" }}
+          label="LUNs"
+          height={720}
+        />
+      </section>
+      <p className="note">Latency and IOPS are the device's storage group (Unisphere, 5 min). Per-device numbers are not pulled in bulk; open a device for them. Filtering, sorting and paging run on the server, across every device.</p>
     </>
   );
 }

@@ -122,6 +122,42 @@ func TestDemoEstate(t *testing.T) {
 	if code := get(t, h, "/api/vms?sort=-iops&rdm=1&limit=5", &iops); code != 200 || len(iops.Rows) == 0 || iops.Rows[0].RDMs == 0 {
 		t.Errorf("busiest VMs with RDMs: %d %+v", code, iops.Rows)
 	}
+	// LUNs sort by their storage group's latency or IOPS across every device, and by size.
+	var byLat struct {
+		Rows  []topology.LUNRow
+		Total int
+	}
+	if code := get(t, h, "/api/luns?sort=-lat&limit=50", &byLat); code != 200 || len(byLat.Rows) == 0 {
+		t.Fatalf("luns by latency: %d", code)
+	}
+	if r := byLat.Rows[0]; r.Array+"/"+r.Group != est.Groups[0].Array+"/"+est.Groups[0].Name {
+		t.Errorf("slowest group's device first: got %s/%s, want %s/%s", r.Array, r.Group, est.Groups[0].Array, est.Groups[0].Name)
+	}
+	var page2 struct{ Rows []topology.LUNRow }
+	get(t, h, "/api/luns?sort=-lat&offset=50&limit=50", &page2)
+	for _, a := range byLat.Rows {
+		for _, b := range page2.Rows {
+			if a.NAA == b.NAA {
+				t.Fatalf("%s on two pages", a.NAA)
+			}
+		}
+	}
+	var bySize struct{ Rows []topology.LUNRow }
+	get(t, h, "/api/luns?sort=-size&limit=20", &bySize)
+	for i := 1; i < len(bySize.Rows); i++ {
+		if bySize.Rows[i].SizeBytes > bySize.Rows[i-1].SizeBytes {
+			t.Fatalf("size order broken at row %d", i)
+		}
+	}
+	var slowIOPS struct {
+		Rows  []topology.LUNRow
+		Total int
+	}
+	get(t, h, "/api/luns?sort=-iops&limit=5", &bySize) // an unfiltered list must not answer for the slow one
+	if code := get(t, h, "/api/luns?slow=1&sort=-iops&limit=500", &slowIOPS); code != 200 || slowIOPS.Total != luns.Total {
+		t.Errorf("slow devices by IOPS: %d, %d of %d", code, slowIOPS.Total, luns.Total)
+	}
+
 	var cl []topology.Cluster
 	if get(t, h, "/api/clusters", &cl); len(cl) == 0 || cl[0].Hosts == 0 {
 		t.Errorf("clusters: %+v", cl)
