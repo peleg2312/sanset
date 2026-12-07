@@ -325,28 +325,28 @@ FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`,
 	if err != nil {
 		return nil, err
 	}
-	if d.WWPNs, err = s.strings(ctx, "SELECT wwpn FROM hbas WHERE host_id = ? ORDER BY 1", id); err != nil {
+	// Each HBA with its fabric hop, FI and zone count in one query (wwpn_hop
+	// and ucs_vhbas hold at most one row per WWPN).
+	hr, err := s.db.QueryContext(ctx, `SELECT b.wwpn, COALESCE(hop.fabric,''), COALESCE(hop.switch,''), COALESCE(hop.port,''),
+  COALESCE(u.domain,''), COALESCE(u.fi,''), COALESCE(u.profile,''), (SELECT count(*) FROM zone_members z WHERE z.wwpn = b.wwpn)
+FROM hbas b LEFT JOIN wwpn_hop hop ON hop.wwpn = b.wwpn LEFT JOIN ucs_vhbas u ON u.wwpn = b.wwpn
+WHERE b.host_id = ? ORDER BY b.wwpn`, id)
+	if err != nil {
+		return nil, err
+	}
+	for hr.Next() {
+		var h HBAHop
+		if err := hr.Scan(&h.WWPN, &h.Fabric, &h.Switch, &h.Port, &h.UCSDomain, &h.FISide, &h.Profile, &h.Zones); err != nil {
+			hr.Close()
+			return nil, err
+		}
+		d.WWPNs, d.Fabric = append(d.WWPNs, h.WWPN), append(d.Fabric, h)
+	}
+	hr.Close()
+	if err := hr.Err(); err != nil {
 		return nil, err
 	}
 	d.HBAs = len(d.WWPNs)
-	for _, w := range d.WWPNs {
-		h := HBAHop{WWPN: w}
-		err := s.db.QueryRowContext(ctx, "SELECT fabric, switch, port FROM wwpn_hop WHERE wwpn = ?", w).Scan(&h.Fabric, &h.Switch, &h.Port)
-		if err != nil && err != sql.ErrNoRows {
-			return nil, err
-		}
-		err = s.db.QueryRowContext(ctx, "SELECT domain, fi, COALESCE(profile,'') FROM ucs_vhbas WHERE wwpn = ?", w).Scan(&h.UCSDomain, &h.FISide, &h.Profile)
-		if err != nil && err != sql.ErrNoRows {
-			return nil, err
-		}
-		if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM zone_members WHERE wwpn = ?", w).Scan(&h.Zones); err != nil {
-			return nil, err
-		}
-		d.Fabric = append(d.Fabric, h)
-	}
-	if d.VMNames, err = s.strings(ctx, "SELECT name FROM vms WHERE host_id = ? ORDER BY 1", id); err != nil {
-		return nil, err
-	}
 	if err := s.db.QueryRowContext(ctx, `SELECT count(DISTINCT lun_id), count(DISTINCT CASE WHEN host_sees_lun = 1 THEN lun_id END)
 FROM vm_paths WHERE host_id = ?`, id).Scan(&d.UsedLUNs, &d.SeenLUNs); err != nil {
 		return nil, err
@@ -362,9 +362,12 @@ FROM vms v WHERE v.host_id = ? ORDER BY v.name`, id)
 			rows.Close()
 			return nil, err
 		}
-		d.VMList = append(d.VMList, v)
+		d.VMList, d.VMNames = append(d.VMList, v), append(d.VMNames, v.Name)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	d.Issues, err = s.issues(ctx, `SELECT i.kind, COALESCE(i.vc,''), i.object, i.detail FROM issues i
 JOIN vms v ON v.name = i.object JOIN vcenters c ON c.id = v.vc_id AND c.name = i.vc WHERE v.host_id = ?
 UNION ALL SELECT kind, COALESCE(vc,''), object, detail FROM issues WHERE vc = ? AND object = ? AND kind IN ('hba_not_logged_in','hba_not_zoned')`, id, vc, name)
