@@ -1,5 +1,5 @@
 import "./storage.css";
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
@@ -39,6 +39,14 @@ const columns = [
   col.display({ id: "iops", header: "Group IOPS", size: 95, meta: { num: true }, cell: (c) => gkey(c.row.original) ? <IOPSCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
 ] as never[];
 
+// Under 1280 px wide the Read and Last 24 h columns are left out, so the table needs no sideways scroll.
+const wide = window.matchMedia("(min-width: 1280px)");
+const useWide = () => useSyncExternalStore((cb) => { wide.addEventListener("change", cb); return () => wide.removeEventListener("change", cb); }, () => wide.matches);
+const narrowColumns = columns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "spark");
+
+// Default sort: slowest storage group first, so the first screen shows the latency that matters.
+const DEF_SORT = "-lat";
+
 const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Nothing"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift only"]];
 
 export function LunList() {
@@ -47,7 +55,8 @@ export function LunList() {
   const array = sp.get("array") ?? "";
   const slow = sp.get("slow") === "1";
   const group = sp.get("group") ?? "";
-  const sort = sp.get("sort") ?? "";
+  const sort = sp.get("sort") ?? DEF_SORT;
+  const isWide = useWide();
   const q = sp.get("q") ?? "";
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
@@ -66,14 +75,15 @@ export function LunList() {
     setSp(n, { replace: true });
   };
   const set = (k: string, v: string) => update({ [k]: v });
+  const setSort = (v: string) => set("sort", v === DEF_SORT ? "" : v);
   const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ q, kind, array, group, slow: slow ? "1" : "", sort, offset, limit })}`, [q, kind, array, group, slow, sort]);
   const s = sum.data?.Summary;
   const counts = s?.LUNsByKind ?? {};
   const slowGroups = est.data?.Groups ?? [];
   const slowDevices = slowGroups.reduce((n, g) => n + ((groups.data ?? []).find((x) => x.Array === g.Array && x.Group === g.Name)?.Devices ?? 0), 0);
   const sorts: [string, string][] = [
-    ["", slow ? "Slowest group first" : "NAA"],
     ["-lat", "Slowest group first"],
+    ["naa", "NAA"],
     ["-iops", "Busiest group first"],
     ["-size", "Largest first"],
     ["-vms", "Most VMs first"],
@@ -82,7 +92,8 @@ export function LunList() {
     ["group", "Storage group"],
   ];
   const active = !!(q || kind || array || slow || group);
-  const sortVal = sorts.some(([k]) => k === sort) ? sort : "";
+  const sortVal = sorts.some(([k]) => k === sort) ? sort : DEF_SORT;
+  const clear = () => setSp(new URLSearchParams(sort !== DEF_SORT ? { sort } : {}), { replace: true });
   return (
     <>
       <div className="st-head"><h1>LUNs and devices{s && <small>{num(s.LUNs)}</small>}</h1></div>
@@ -105,8 +116,8 @@ export function LunList() {
           </button>
         </div>
         {group && <button type="button" className="tog" aria-pressed onClick={() => set("group", "")} title="Remove this filter">{group.split("/")[1]} on {arrayLabel(group.split("/")[0])}</button>}
-        {active && <button type="button" className="linkish" onClick={() => { setSp(new URLSearchParams(sort ? { sort } : {}), { replace: true }); }}>Clear</button>}
-        <select className="sel st-push" aria-label="Sort by" value={sortVal} onChange={(e) => set("sort", e.target.value)}>
+        {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
+        <select className="sel st-push" aria-label="Sort by" value={sortVal} onChange={(e) => setSort(e.target.value)}>
           {sorts.map(([k, label]) => <option key={k} value={k}>Sort: {label}</option>)}
         </select>
       </section>
@@ -120,12 +131,12 @@ export function LunList() {
         <PagedTable<LUNRow>
           queryKey={["luns", q, kind, array, group, slow, sort]}
           url={url}
-          columns={columns}
-          sort={sort || (slow ? "" : "naa")}
-          onSort={(v) => set("sort", v)}
+          columns={isWide ? columns : narrowColumns}
+          sort={sort}
+          onSort={setSort}
           sortable={{ naa: "naa", lat: "-lat", iops: "-iops", kind: "kind", group: "group", size: "-size" }}
           label="LUNs"
-          height={720}
+          onClear={active ? clear : undefined}
           rowHeight={46}
         />
       </section>

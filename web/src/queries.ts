@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api, enc, qs, type DeviceHealth, type Diagnosis, type FabricOverview, type HopHealth, type HostDetail, type Latency, type LUNDetail, type VMDetail } from "./api";
 
 // Queries that a page and the link prefetcher (prefetch.ts) both ask for: one key and one URL each,
@@ -10,7 +10,10 @@ export const hopsQ = (vc: string, name: string) =>
 export const diagnosisQ = (vc: string, name: string) =>
   queryOptions({ queryKey: ["diagnosis", vc, name], queryFn: ({ signal }) => api<Diagnosis>(`/api/vms/${enc(vc)}/${enc(name)}/diagnosis`, signal), retry: false });
 export const latencyQ = (vc: string, name: string, range: string) =>
-  queryOptions({ queryKey: ["latency", vc, name, range], queryFn: ({ signal }) => api<Latency>(`/api/vms/${enc(vc)}/${enc(name)}/latency${qs({ range })}`, signal), retry: false });
+  queryOptions({ queryKey: ["latency", vc, name, range], queryFn: ({ signal }) => api<Latency>(`/api/vms/${enc(vc)}/${enc(name)}/latency${qs({ range })}`, signal), retry: false,
+    // Another range of the same VM keeps the last chart on screen (faded) until the new one lands; another VM does not.
+    placeholderData: (prev, pq) => (pq && pq.queryKey[1] === vc && pq.queryKey[2] === name ? keepPreviousData(prev) : undefined),
+  });
 export const hostQ = (vc: string, name: string) =>
   queryOptions({ queryKey: ["host", vc, name], queryFn: ({ signal }) => api<HostDetail>(`/api/hosts/${enc(vc)}/${enc(name)}`, signal) });
 export const lunQ = (naa: string) =>

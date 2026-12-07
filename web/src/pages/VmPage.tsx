@@ -2,10 +2,10 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { arrayLabel, bytes, enc, issueText, latState, ms, platformName, refLink, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
-import { Failed, Loading } from "../components/Status";
+import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { LatencyChart } from "../components/LatencyChart";
-import { Diagnosis, causeLabel, useDiagnosis } from "../components/Diagnosis";
+import { Diagnosis, causeLabel, useDiagnosis, type PathRisk } from "../components/Diagnosis";
 import { hopsQ, vmQ } from "../queries";
 import "./vm.css";
 import { PathChanges, usePathChanges } from "../components/ChangeList";
@@ -27,7 +27,7 @@ export function VmPage() {
   const disks = useMemo(() => disksOf(paths), [paths]);
   const swap = useSmoothSwap(`${sp.get("disk") ?? ""}|${sp.get("paths") ?? ""}`);
   const [copied, setCopied] = useState(false);
-  if (q.isPending) return <Loading what={name} />;
+  if (q.isPending) return <VmSkeleton vc={vc} name={name} />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
   const hops = hq.data;
@@ -36,12 +36,12 @@ export function VmPage() {
   const selected = disks.some((x) => x.naa === want) ? want : disks.length === 1 ? disks[0].naa : "";
   const mode = (sp.get("paths") as PathMode) || "grouped";
   const range = sp.get("range") ?? "6h";
-  const set = (k: string, v: string) => {
-    const n = new URLSearchParams(sp);
+  const set = (k: string, v: string) => setSp((prev) => {
+    const n = new URLSearchParams(prev);
     if (v) n.set(k, v);
     else n.delete(k);
-    setSp(n, { replace: true });
-  };
+    return n;
+  }, { replace: true });
   const all = pathProblems(d, paths, disks, "", hops);
   const view = selected ? pathProblems(d, paths, disks, selected, hops) : all;
   const top = all.problems[0];
@@ -54,7 +54,9 @@ export function VmPage() {
   const slowCause = verdict?.State === "cause" && dg.data?.VM.Slow;
   const vmSt = latState(hops?.Write.Now, hops?.Write.Normal, hops?.SlowMs, hops?.SlowRatio);
   const pathBad = all.problems.find((p) => p.state === "crit" && (p.at.startsWith("hba:") || p.at.startsWith("zone:") || (p.at.startsWith("dev:") && p.text.includes("does not see"))));
-  const status = slowCause ? { cls: "", text: `Slow: ${causeLabel(verdict!.Layer)}` }
+  const checking = hq.isPending || dg.isPending;
+  const status = checking ? { cls: "pending", text: "Checking…" }
+    : slowCause ? { cls: "", text: `Slow: ${causeLabel(verdict!.Layer)}` }
     : vmSt === "crit" ? { cls: "", text: "Slow" }
       : pathBad ? { cls: "", text: (d.Issues ?? []).some((i) => i.Kind === "single_fabric") || fabrics.length === 1 ? "One fabric only" : "Path problem" }
         : all.problems.length ? { cls: "warn", text: `${all.problems.length} to look at` }
@@ -62,8 +64,12 @@ export function VmPage() {
   const rdms = disks.filter((x) => x.via === "rdm");
   const ds = disks.find((x) => x.via === "datastore");
   const plats = [...new Set(disks.map((x) => x.platform))].map((p) => platformName[p]);
-  // A path problem the diagnosis does not already lead with gets one line on top.
-  const showCallout = top && top.state === "crit" && !(slowCause && (top.at.startsWith("group:") || top.at.startsWith("fe:") || top.at.startsWith("port:") || top.at === "host" || top.at.startsWith("dev:")));
+  // A path problem the diagnosis does not already lead with: on a slow VM one line on top,
+  // on a VM that is not slow inside the diagnosis box (one message, one tone). Nothing while the diagnosis loads.
+  const critTop = top && top.state === "crit" && !(slowCause && (top.at.startsWith("group:") || top.at.startsWith("fe:") || top.at.startsWith("port:") || top.at === "host" || top.at.startsWith("dev:")));
+  const topLink = top?.link ? { to: top.link.to === "/hosts" ? `/hosts/${enc(vc)}/${enc(d.Host)}` : top.link.to, label: top.link.label } : undefined;
+  const showCallout = critTop && (dg.isError || (dg.isSuccess && dg.data.VM.Slow));
+  const risk: PathRisk | undefined = critTop && dg.isSuccess && !dg.data.VM.Slow ? { text: `${cap(headline(top!))}. ${shortWhy(top!, d.Host)}`, link: topLink } : undefined;
 
   return (
     <>
@@ -76,7 +82,7 @@ export function VmPage() {
           {d.URL && <a className="btn xs" href={d.URL} rel="noreferrer">Open in vCenter</a>}
           <button className="btn xs" type="button" aria-live="polite" onClick={() => {
             navigator.clipboard?.writeText(pathReport(d, disks, all.problems)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); }, () => {});
-          }}>{copied ? "Copied" : "Copy path report"}</button>
+          }}>{copied ? "Copied" : "Copy report"}</button>
         </div>
         <p className="vmmeta">
           <Link to={`/vms?vc=${enc(vc)}`}>{vc}</Link>
@@ -87,9 +93,9 @@ export function VmPage() {
       </header>
 
       <div className="vstats" aria-label="At a glance">
-        <Stat label="Write latency" m={hops?.Write} hops={hops} />
-        <Stat label="Read latency" m={hops?.Read ?? (hops ? { Now: hops.ReadNow, Normal: null } : undefined)} hops={hops} />
-        <div className="vstat"><small>IOPS</small><b>{hops?.IOPSNow != null ? Math.round(hops.IOPSNow).toLocaleString("en-US") : "–"}</b><span>last 15 minutes</span></div>
+        <Stat label="Write latency" m={hops?.Write} hops={hops} pending={hq.isPending} />
+        <Stat label="Read latency" m={hops?.Read ?? (hops ? { Now: hops.ReadNow, Normal: null } : undefined)} hops={hops} pending={hq.isPending} />
+        <div className="vstat"><small>IOPS</small>{hq.isPending ? <Skel /> : <b>{hops?.IOPSNow != null ? Math.round(hops.IOPSNow).toLocaleString("en-US") : "–"}</b>}<span>{hq.isPending ? "\u00a0" : hops?.IOPSNow != null ? "reads and writes" : hops ? "no Aria samples" : "needs metrics"}</span></div>
         <a className="vstat" href="#disks-h">
           <small>Storage</small><b className={plats.length > 1 ? "two" : undefined}>{plats.join(" + ") || "–"}</b>
           <span>{ds ? "datastore" : "no datastore"}{rdms.length ? ` + ${rdms.length} RDM${rdms.length > 1 ? "s" : ""}` : ""}</span>
@@ -104,11 +110,11 @@ export function VmPage() {
       {showCallout && (
         <section className="callout crit slim" aria-label="Fix first">
           <p><b>Fix first:</b> {headline(top!)}. {shortWhy(top!, d.Host)}</p>
-          {top!.link && <Link className="btn sm" to={top!.link.to === "/hosts" ? `/hosts/${enc(vc)}/${enc(d.Host)}` : top!.link.to}>{top!.link.label}</Link>}
+          {topLink && <Link className="btn sm" to={topLink.to}>{topLink.label}</Link>}
         </section>
       )}
 
-      <Diagnosis vc={vc} name={name} />
+      <Diagnosis vc={vc} name={name} risk={risk} />
 
       <section className="pn vmp" aria-labelledby="path-h">
         <div className="ph">
@@ -132,7 +138,7 @@ export function VmPage() {
             {view.problems.map((p) => (
               <li key={p.n}>
                 <span className={`pnum ${p.state}`}>{p.n}</span>
-                <span><b>{p.title}</b> {p.text}</span>
+                <span title={`${p.title} ${p.text}`}>{brief(p)}</span>
                 {p.link ? <Link className="lnk" to={p.link.to === "/hosts" ? `/hosts/${enc(vc)}/${enc(d.Host)}` : p.link.to}>{p.link.label}</Link> : <span />}
               </li>
             ))}
@@ -141,7 +147,7 @@ export function VmPage() {
         </div>
       </section>
 
-      <DiskTable disks={disks} selected={selected} hops={hops} onSelect={(n) => set("disk", n)} />
+      <DiskTable disks={disks} selected={selected} hops={hops} onSelect={(n) => set("disk", n)} filter={sp.get("dq") ?? ""} onFilter={(v) => set("dq", v)} />
 
       <section className="pn vmp" aria-labelledby="lat-h">
         <div className="ph">
@@ -155,7 +161,7 @@ export function VmPage() {
 
       <PathChanges related={`vm:${vc}/${name}`} what="this VM's storage path" />
 
-      <More d={d} disks={disks} />
+      <More d={d} disks={disks} tab={sp.get("more") ?? ""} onTab={(k) => set("more", k)} />
     </>
   );
 }
@@ -194,7 +200,8 @@ function useSmoothSwap(key: string) {
 }
 
 /** One number at the top: now, and how it compares with its 4-week normal. */
-function Stat({ label, m, hops }: { label: string; m?: Measure; hops?: HopHealth }) {
+function Stat({ label, m, hops, pending }: { label: string; m?: Measure; hops?: HopHealth; pending?: boolean }) {
+  if (pending) return <div className="vstat"><small>{label}</small><Skel /><span>{"\u00a0"}</span></div>;
   const st = latState(m?.Now, m?.Normal, hops?.SlowMs, hops?.SlowRatio);
   const x = m?.Now != null && m.Normal ? m.Now / m.Normal : null;
   return (
@@ -204,6 +211,55 @@ function Stat({ label, m, hops }: { label: string; m?: Measure; hops?: HopHealth
       <span>{m?.Normal != null ? `normal ${ms(m.Normal)}${x != null && x >= 1.5 ? `, ${x >= 10 ? Math.round(x) : x.toFixed(1)}×` : ""}` : hops ? "no normal yet" : "needs metrics"}</span>
     </div>
   );
+}
+
+/** A number tile while hop health loads. */
+function Skel() {
+  return <span className="skel" style={{ width: 60, height: 22, minHeight: 22, margin: "2px 0" }} aria-hidden="true" />;
+}
+
+/** The page while the VM loads: its name from the URL at once, the rest as placeholders. */
+function VmSkeleton({ vc, name }: { vc: string; name: string }) {
+  return (
+    <>
+      <header className="vmhead" aria-busy="true">
+        <div className="vmtitle">
+          <h1>{name}</h1>
+          <span className="status pending">Checking…</span>
+        </div>
+        <p className="vmmeta"><Link to={`/vms?vc=${enc(vc)}`}>{vc}</Link></p>
+      </header>
+      <div className="vstats" aria-label="At a glance">
+        {["Write latency", "Read latency", "IOPS", "Storage", "Paths"].map((l) => <div key={l} className="vstat"><small>{l}</small><Skel /><span>{"\u00a0"}</span></div>)}
+      </div>
+      <section className="pn" role="status" aria-label={`Loading ${name}`}>
+        <div className="pb vmp-sk">
+          <div className="skel" style={{ height: 58, borderRadius: 10 }} />
+          {[0, 1, 2, 3].map((i) => <div key={i} className="skel" style={{ height: 18, width: `${70 - i * 10}%` }} />)}
+        </div>
+      </section>
+      <section className="pn"><div className="pb"><div className="skel" style={{ height: 300, borderRadius: 10 }} /></div></section>
+    </>
+  );
+}
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** One short line per numbered problem under the SAN path; the diagnosis above carries the explanation. */
+function brief(p: Problem): string {
+  const t = p.text.replace(/\.$/, "");
+  if (p.at.startsWith("hba:")) return `${p.title} not logged in`;
+  if (p.at.startsWith("zone:")) return `${p.title} in no zone`;
+  if (p.at.startsWith("port:")) return `${p.title}: ${t}`;
+  if (p.at.startsWith("fe:")) return `${p.title}: ${t.split(" (limit")[0]}`;
+  if (p.at.startsWith("group:")) return `${p.title} slow: ${t.replace(/^on .*? averages /, "").replace(/ write against a 4-week normal of /, " vs ").split(";")[0]}`;
+  if (p.at === "host") return "Not the array: check the host queue and fabric";
+  if (p.at.startsWith("dev:")) {
+    const m = /^is on (\d+) of (\d+) paths/.exec(t);
+    if (m) return `${p.title} hidden on ${m[1]} of ${m[2]} paths`;
+    return `${p.title}: ${t.replace(/^writes in /, "").replace(/ against a 4-week normal of /, " vs ")}`;
+  }
+  return `${p.title} ${t}`;
 }
 
 function headline(p: Problem): string {
@@ -278,9 +334,16 @@ function storageOf(x: Disk, vols: Map<string, VolumeHealth>): [string, string] {
   return ["not known", "not in Unisphere, PowerFlex or Harvest"];
 }
 
-function DiskTable({ disks, selected, hops, onSelect }: { disks: Disk[]; selected: string; hops?: HopHealth; onSelect: (n: string) => void }) {
+function DiskTable({ disks, selected, hops, onSelect, filter: urlFilter, onFilter }: { disks: Disk[]; selected: string; hops?: HopHealth; onSelect: (n: string) => void; filter: string; onFilter: (v: string) => void }) {
   const [more, setMore] = useState(false);
-  const [filter, setFilter] = useState("");
+  // Typed here at once, written to the URL (?dq=) after a pause so the page does not redraw on every key.
+  const [filter, setFilterNow] = useState(urlFilter);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const setFilter = (v: string) => {
+    setFilterNow(v);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => onFilter(v.trim()), 350);
+  };
   const vols = new Map((hops?.Volumes ?? []).map((v) => [v.NAA, v]));
   const rank = (x: Disk) => {
     if (x.seen < x.paths) return 0;
@@ -318,7 +381,7 @@ function DiskTable({ disks, selected, hops, onSelect }: { disks: Disk[]; selecte
                   <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
                   <td className="n">{ms(h?.Read)}</td>
                   <td className={`n${blind ? " crit" : ""}`}>{x.ip ? (x.seen ? "SDC" : <>SDC<span className="sub">not seen</span></>) : `${x.seen} of ${x.paths}`}{!x.ip && x.fabrics.length === 1 && <span className="sub warn">{x.fabrics[0]} only</span>}</td>
-                  {disks.length > 1 && <td className="n"><button className="lnk" type="button" aria-pressed={selected === x.naa} onClick={() => onSelect(selected === x.naa ? "" : x.naa)}>{selected === x.naa ? "Show all" : "Draw path"}</button></td>}
+                  {disks.length > 1 && <td className="n"><button className="lnk" type="button" aria-pressed={selected === x.naa} onClick={() => onSelect(selected === x.naa ? "" : x.naa)}>{selected === x.naa ? "Show all" : "Path"}</button></td>}
                 </tr>
               );
             })}
@@ -326,7 +389,7 @@ function DiskTable({ disks, selected, hops, onSelect }: { disks: Disk[]; selecte
         </table>
       </div>
       <p className="note dfoot">
-        <span>Last 15 minutes, {[plats.has("powermax") && "per storage group", (plats.has("netapp") || plats.has("powerflex")) && `per ${plats.has("netapp") ? "LUN" : "volume"}`].filter(Boolean).join(", ") || "per disk"}.</span>
+        <span>Latency {[plats.has("powermax") && "per storage group", (plats.has("netapp") || plats.has("powerflex")) && `per ${plats.has("netapp") ? "LUN" : "volume"}`].filter(Boolean).join(", ") || "per disk"}.</span>
         {!f && list.length > 6 && <button className="linkish" type="button" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Show fewer" : `Show all ${list.length}`}</button>}
       </p>
     </section>
@@ -334,7 +397,7 @@ function DiskTable({ disks, selected, hops, onSelect }: { disks: Disk[]; selecte
 }
 
 /** The rest, one tab at a time: HBAs, the shared datastore, inventory findings. */
-function More({ d, disks }: { d: VMDetail; disks: Disk[] }) {
+function More({ d, disks, tab, onTab }: { d: VMDetail; disks: Disk[]; tab: string; onTab: (k: string) => void }) {
   const paths = (d.Paths ?? []).filter((p) => p.WWPN);
   const hbas = [...new Set(paths.map((p) => p.WWPN))];
   const shared = d.SharedDatastoreVMs ?? [];
@@ -344,14 +407,16 @@ function More({ d, disks }: { d: VMDetail; disks: Disk[] }) {
     { k: "shared", label: "Shared datastore", n: shared.length, show: !!d.Datastore },
     { k: "issues", label: "Inventory findings", n: issues.length, show: issues.length > 0 },
   ].filter((t) => t.show);
-  const [tab, setTab] = useState(issues.length ? "issues" : tabs[0]?.k ?? "");
   if (!tabs.length) return null;
-  const cur = tabs.some((t) => t.k === tab) ? tab : tabs[0].k;
+  // ?more=<tab>; default: inventory findings when there are any, else the first tab.
+  const def = issues.length ? "issues" : tabs[0].k;
+  const cur = tabs.some((t) => t.k === tab) ? tab : def;
   return (
     <section className="pn" aria-label="More about this VM">
       <div className="tabs pad" role="tablist">
-        {tabs.map((t) => <button key={t.k} role="tab" type="button" aria-selected={cur === t.k} onClick={() => setTab(t.k)}>{t.label}<small>{t.n}</small></button>)}
+        {tabs.map((t) => <button key={t.k} role="tab" type="button" aria-selected={cur === t.k} onClick={() => onTab(t.k === def ? "" : t.k)}>{t.label}<small>{t.n}</small></button>)}
       </div>
+      <div className="vmp-more" role="tabpanel">
       {cur === "hbas" && (
         <div className="scroll">
           <table>
@@ -393,6 +458,7 @@ function More({ d, disks }: { d: VMDetail; disks: Disk[] }) {
           {issues.map((i, n) => <tr key={n}><td><span className="tag crit">{issueText[i.Kind] ?? i.Kind}</span></td><td>{i.Detail}</td></tr>)}
         </tbody></table>
       )}
+      </div>
     </section>
   );
 }

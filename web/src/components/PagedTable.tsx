@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
@@ -17,6 +17,7 @@ const scrollAt = new Map<string, number>();
 // (a weight, table-layout fixed) so they do not shift as rows load.
 // While the first page loads it shows skeleton rows at the row height; while a new
 // sort or filter loads it keeps the old rows, faded, so the table never jumps.
+// Without a `height` the box fills the viewport below its own top (one scrollbar, as many rows as fit).
 export function PagedTable<T>(props: {
   queryKey: unknown[];
   url: (offset: number, limit: number) => string;
@@ -26,6 +27,7 @@ export function PagedTable<T>(props: {
   sortable: Record<string, string>; // column id -> server sort key; "-key" sorts descending on the first click (latency, counts)
   label: string;
   height?: number;
+  onClear?: () => void; // shows "Clear filters" in the empty state
   rowHeight?: number; // first guess per row; rows are measured once drawn
 }) {
   const { queryKey, url, columns, sort, onSort, sortable, label, rowHeight = 55 } = props;
@@ -47,6 +49,18 @@ export function PagedTable<T>(props: {
   const total = q.data?.pages[0]?.Total ?? 0;
   const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel(), manualSorting: true });
   const box = useRef<HTMLDivElement>(null);
+  // The box's top in the page, so its default height runs to the bottom of the viewport.
+  const [top, setTop] = useState(0);
+  useLayoutEffect(() => {
+    if (props.height != null) return;
+    const measure = () => { if (box.current) setTop(Math.round(box.current.getBoundingClientRect().top + window.scrollY)); };
+    measure();
+    window.addEventListener("resize", measure);
+    // Content above the table (KPIs, causes) can load later and push it down.
+    const ro = new ResizeObserver(measure);
+    ro.observe(document.body);
+    return () => { window.removeEventListener("resize", measure); ro.disconnect(); };
+  }, [props.height]);
   const v = useVirtualizer({
     count: rows.length,
     getScrollElement: () => box.current,
@@ -91,13 +105,14 @@ export function PagedTable<T>(props: {
   const sizes = table.getAllLeafColumns().map((c) => c.getSize());
   const sum = sizes.reduce((a, b) => a + b, 0);
   const busy = q.isPending || q.isPlaceholderData;
+  const empty = q.isSuccess && rows.length === 0;
   return (
     <div className="pt">
       <p className="note pt-count" aria-live="polite">
-        {q.isPending ? `Loading ${label}…` : <>{num(total)} {label}{rows.length < total ? <span className="muted">, {num(rows.length)} loaded{q.isFetchingNextPage ? ", loading more…" : ""}</span> : null}</>}
+        {q.isPending ? `Loading ${label}…` : <>{num(total)} {label}</>}
         {q.isPlaceholderData && <span className="pt-upd">updating…</span>}
       </p>
-      <div ref={box} className={`scroll pt-box${q.isPlaceholderData ? " pt-busy" : ""}`} style={{ height: props.height ?? 640 }} tabIndex={0} aria-label={`${label} table`} aria-busy={busy} onScroll={onScroll}>
+      <div ref={box} className={`scroll pt-box${q.isPlaceholderData ? " pt-busy" : ""}`} style={empty ? { height: "auto" } : props.height != null ? { height: props.height } : { height: `calc(100dvh - ${top}px - 16px)`, minHeight: 360 }} tabIndex={0} aria-label={`${label} table`} aria-busy={busy} onScroll={onScroll}>
         <table className="fixed" style={{ minWidth: sum }}>
           <colgroup>{sizes.map((w, i) => <col key={i} style={{ width: `${(100 * w) / sum}%` }} />)}</colgroup>
           <thead>
@@ -148,9 +163,18 @@ export function PagedTable<T>(props: {
               );
             })}
             {padBottom > 0 && <tr style={{ height: padBottom }} aria-hidden="true" />}
+            {q.hasNextPage && rows.length > 0 && (
+              <tr className="pt-sk pt-more" aria-hidden="true" style={{ height: rowHeight }}>
+                {sizes.map((_, j) => <td key={j}><span className="skel" style={{ width: `${[60, 40, 50][j % 3]}%` }} /></td>)}
+              </tr>
+            )}
           </tbody>
         </table>
-        {q.isSuccess && rows.length === 0 && <div className="empty">Nothing matches these filters.</div>}
+        {empty && (
+          <div className="empty pt-empty">
+            No {label} match.{props.onClear && <> <button type="button" className="linkish" onClick={props.onClear}>Clear filters</button></>}
+          </div>
+        )}
       </div>
     </div>
   );

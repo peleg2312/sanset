@@ -72,7 +72,7 @@ export function NetAppSizing() {
           </span>
         </div>
       )}
-      <div className="st-foot"><span>Right size = LUNs + fractional reserve + snapshot space, plus 10% room, keeping each volume's snapshot reserve %. SANset changes nothing.</span></div>
+      <div className="st-foot"><span title="LUNs + fractional reserve + snapshot space, plus 10% room, keeping each volume's snapshot reserve %">How it's sized</span></div>
     </section>
   );
 }

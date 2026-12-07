@@ -11,11 +11,11 @@ const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["
 const ranges: [string, string][] = [["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
 const cellSize: Record<string, string> = { "24h": "30-min cells", "7d": "4-hour cells", "30d": "daily cells" };
 const colours: [string, string][] = [["latency", "Write latency"], ["baseline", "vs own normal"]];
-const hides: [number, string][] = [[0, "none"], [100, "100 IOPS"], [1000, "1,000 IOPS"]];
+const hides: [number, string][] = [[0, "any"], [100, "100 IOPS"], [1000, "1,000 IOPS"]];
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", powerflex: "PowerFlex" };
 
-// Sequential sand-to-red scale; each step is darker, so it reads without hue.
-const steps = ["#f6e7c8", "#f1c27d", "#e88f4e", "#cf5a2a", "#8f2a14"];
+// Sequential sand-to-red scale; each step is darker, so it reads without hue. The first (healthy) step stays quiet.
+const steps = ["#f1ebe3", "#f1c27d", "#e88f4e", "#cf5a2a", "#8f2a14"];
 const latencyBands: [number, string][] = [[1, "under 1 ms"], [2, "1 to 2"], [5, "2 to 5"], [10, "5 to 10"], [Infinity, "10 ms and up"]];
 const ratioBands: [number, string][] = [[1.5, "normal"], [2, "1.5 to 2x"], [4, "2 to 4x"], [8, "4 to 8x"], [Infinity, "8x and up"]];
 
@@ -123,8 +123,7 @@ export function HeatmapPage() {
   const cur = sel ?? def;
   const picked = cur && d.Rows[cur[0]] ? { r: d.Rows[cur[0]], i: cur[1] } : null;
   const labelEvery = Math.ceil(d.Cells.length / 12);
-  const headline = offNow.length === 0 ? "Every storage group is within its normal range now"
-    : `${offNow.length === 1 ? "One storage group is" : `${offNow.length} storage groups are`} far off ${offNow.length === 1 ? "its" : "their"} normal${pats.length ? "; the rest are routine patterns" : ""}`;
+  const headline = offNow.length === 0 ? "all within normal" : `${num(offNow.length)} far off normal`;
   // Roving tab index: the grid is one tab stop; arrow keys, Home and End move between cells.
   const tabAt: [number, number] = focus && focus[0] < d.Rows.length && focus[1] <= lastI ? focus : cur && cur[0] < d.Rows.length ? cur : [0, 0];
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -150,12 +149,12 @@ export function HeatmapPage() {
   const ratio = picked && pv != null && picked.r.Baseline ? pv / picked.r.Baseline : null;
   return (
     <div className="fz">
-      <div className="fz-head"><h1>{headline}</h1></div>
+      <div className="fz-head"><h1>Latency heatmap<small>{headline}</small></h1></div>
       {d.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
       <section className="pn fz-bar" aria-label="Filters">
-        <label className="fz-f">Rows
+        <label className="fz-f">Sort
           <select className="sel" value={rows} onChange={(e) => { set({ rows: e.target.value }); reset(); }}>
-            <option value="baseline">Farthest from normal</option>
+            <option value="baseline">Off normal</option>
             <option value="latency">Highest latency</option>
           </select>
         </label>
@@ -174,7 +173,7 @@ export function HeatmapPage() {
             {colours.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
-        <label className="fz-f">Hide under
+        <label className="fz-f">Min
           <select className="sel" value={hide} onChange={(e) => set({ hide: Number(e.target.value) })}>
             {hides.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>

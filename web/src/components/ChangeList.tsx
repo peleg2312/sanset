@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, changeKinds, changeRefLink, num, qs, type Change, type ChangePage } from "../api";
+import "../pages/vm.css"; // .chg-det link and clamp rules
 
 const kindName = Object.fromEntries(changeKinds);
 
@@ -26,6 +27,21 @@ function mainLink(c: Change): string {
   return "";
 }
 
+/** Long NAAs as "…" + their last 10 characters; the full text stays in the cell's title. */
+const shortDetail = (s: string) => s.replace(/\b(naa\.)?[0-9a-f]{24,32}\b/gi, (m) => `…${m.slice(-10)}`);
+
+/**
+ * A problem's detail starts with its name ("Single fabric (vm1): ..." or "Single fabric: 9 appeared: ...").
+ * With a What column the name goes there and the detail keeps the rest.
+ */
+function split(c: Change, compact: boolean): { what: string; detail: string } {
+  const what = kindName[c.Kind] ?? c.Kind;
+  if (compact || c.Kind !== "problem") return { what, detail: c.Detail };
+  const m = /^([^:(]+?)(?: \(([^)]*)\))?: (.*)$/s.exec(c.Detail);
+  if (!m) return { what, detail: c.Detail };
+  return { what: m[1], detail: m[2] ? `${m[2]}: ${m[3]}` : m[3] };
+}
+
 /** Changes newest first, grouped by day. compact drops the kind column (used on object pages). */
 export function ChangeList({ rows, compact = false, dim = false }: { rows: Change[]; compact?: boolean; dim?: boolean }) {
   let lastDay = "";
@@ -44,16 +60,18 @@ export function ChangeList({ rows, compact = false, dim = false }: { rows: Chang
           const head = day !== lastDay;
           lastDay = day;
           const link = mainLink(c);
+          const { what, detail } = split(c, compact);
+          const text = shortDetail(detail);
           return [
             head ? (
               <tr key={`d${c.ID}`} className="chg-day"><td colSpan={compact ? 3 : 4}>{new Date(c.At).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</td></tr>
             ) : null,
             <tr key={c.ID}>
               <td title={`Seen between ${when(c.Since)} and ${when(c.At)} (two topology builds)`}>{when(c.At, false)}</td>
-              {!compact && <td>{kindName[c.Kind] ?? c.Kind}</td>}
+              {!compact && <td title={what !== kindName[c.Kind] ? kindName[c.Kind] : undefined}>{what}</td>}
               <td><span className={`tag ${tone(c)}`}>{c.Action}</span></td>
               <td className="chg-det" title={c.Detail}>
-                {link ? <Link to={link}>{c.Detail}</Link> : c.Detail}
+                {link ? <Link to={link}><span className="chg-txt">{text}</span></Link> : <span className="chg-txt">{text}</span>}
               </td>
             </tr>,
           ];

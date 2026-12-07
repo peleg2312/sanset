@@ -84,10 +84,13 @@ export function HistoryPage() {
           </span>
         </div>
       </section>
-      <p className="note" style={{ margin: "4px 2px" }}>
-        SANset compares each topology build with the one before (hourly, or when a source changes), so a change is known to within that window.
-        Sources missing from a build are not compared, so an outage never reads as removals.
-      </p>
+      <details className="how" style={{ margin: "4px 2px" }}>
+        <summary>How it's measured</summary>
+        <p>
+          Each topology build is compared with the one before (hourly, or when a source changes), so a change is known to within that window.
+          Sources missing from a build are not compared, so an outage never reads as removals.
+        </p>
+      </details>
     </>
   );
 }

@@ -358,3 +358,25 @@ export type Resource = {
   Members: number; IOPS: number; Greedy: Consumer[]; Top: Consumer[]; Victims: Consumer[]; VictimsTotal: number; Verdict: string;
 };
 export type NeighboursResp = { Resources: Resource[]; Arrays: number; Pools: number; Groups: number; Unmapped: number; SlowMs: number; SlowRatio: number; IOPSJump: number; Errors: string[] | null; At: string };
+
+// Shared formatters (UI review round). ratio: "×2.4" under 10, "×14" from 10.
+export function ratio(x: number): string {
+  if (!Number.isFinite(x)) return "–";
+  return `×${x < 10 ? x.toFixed(1) : Math.round(x).toLocaleString("en-US")}`;
+}
+
+const toDate = (d: Date | string | number) => (d instanceof Date ? d : new Date(d));
+const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const hhmm = (t: Date) => `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+
+// 24-hour local time, "21:23".
+export function fmtTime(d: Date | string | number): string {
+  const t = toDate(d);
+  return Number.isNaN(t.getTime()) ? "–" : hhmm(t);
+}
+
+// Short local date and time, "Dec 7 21:23".
+export function fmtDateTime(d: Date | string | number): string {
+  const t = toDate(d);
+  return Number.isNaN(t.getTime()) ? "–" : `${months[t.getMonth()]} ${t.getDate()} ${hhmm(t)}`;
+}

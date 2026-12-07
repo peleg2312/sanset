@@ -94,7 +94,7 @@ export function SourcesPage() {
   const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["healthy", "Healthy", count("healthy")]];
   return (
     <>
-      <div className="pagehead"><h1>{num(all.length)} sources{failing ? `, ${failing} failing` : late ? `, ${late} late` : ", all healthy"}</h1></div>
+      <div className="pagehead"><h1>Sources<small>{num(all.length)}{failing ? `, ${failing} failing` : late ? `, ${late} late` : ", all healthy"}</small></h1></div>
       {q.data.Error && <div className="err">Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</div>}
       {bad.map((x) => (
         <div key={x.Name} className="src-alert" role="alert">
@@ -144,30 +144,15 @@ export function SourcesPage() {
         </div>
         {byType.length === 0 && <div className="empty">No sources match.</div>}
       </section>
-      <section className="pn" aria-labelledby="h-fresh">
-        <div className="ph"><h2 id="h-fresh">Freshness</h2><span className="note">Age of last successful poll</span></div>
-        <div className="src-fresh">
-          <div className="src-cells">
-            {all.map((x) => (
-              <span key={x.Type + x.Name} title={`${x.Name}: ${x.Status}, ${ago(x.LastSuccess)}`} className={`pc ${x.Status === "failing" ? "errors" : x.Status === "late" ? "drain" : x.Status === "healthy" ? "" : "unused"}`} />
-            ))}
-          </div>
-          <div className="pmlegend">
-            <span><span className="pc" />On time: {count("healthy")}</span>
-            <span><span className="pc drain" />Late: {late}</span>
-            <span><span className="pc errors" />Failing: {all.filter((x) => x.Status === "failing").map((x) => x.Name).join(", ") || 0}</span>
-          </div>
-        </div>
-      </section>
-      <section className="pn" aria-labelledby="h-needs">
-        <div className="ph"><h2 id="h-needs">What each system needs</h2><span className="note">Check each vendor's compatibility matrix</span></div>
+      <details className="pn pn-fold">
+        <summary><h2>What each system needs</h2><span className="note">versions, accounts, ports</span></summary>
         <div className="scroll">
           <table className="src-needs">
             <thead><tr><th>System</th><th>Version</th><th>Account</th><th>Port</th><th>Notes</th></tr></thead>
             <tbody>{needs.map(([a, b, c, d, e]) => <tr key={a}><td><b>{a}</b></td><td>{b}</td><td>{c}</td><td>{d}</td><td className="note">{e}</td></tr>)}</tbody>
           </table>
         </div>
-      </section>
+      </details>
     </>
   );
 }

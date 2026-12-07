@@ -84,7 +84,6 @@ export function SettingsPage() {
       <div className="set-head">
         <div>
           <h1>Settings</h1>
-          <p className="note">SANset's own settings. Nothing here writes to a storage system, switch or vCenter.</p>
         </div>
         <span className={`set-mode${ro ? " ro" : ""}`} title={s.where}>{ro ? "View only" : s.demo ? "Demo: changes stay in this tab" : "You can change settings"}</span>
       </div>
@@ -229,7 +228,7 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
           {rows.length === 0 && <tr><td colSpan={7} className="empty">No source matches.</td></tr>}
         </tbody>
       </table>
-      <p className="note pad">Passwords stay in the Kubernetes Secret: a source names its file (under /etc/sanset/secrets) and SANset never shows it. Pausing stops polling; the source keeps its place here.</p>
+      <p className="note pad" title="A source names its file under /etc/sanset/secrets; SANset never shows it. Pausing stops polling; the source keeps its place.">Passwords stay in the Kubernetes Secret.</p>
       <SaveBar dirty={d.dirty} busy={d.busy} what={what} onDiscard={() => { d.discard(); setOpen(null); }} onSave={() => d.run(save).then(() => setOpen(null))} />
     </section>
   );
@@ -361,7 +360,7 @@ function ThresholdsTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save:
           </div>
         ))}
       </div>
-      <p className="note pad">A changed value shows its default next to it; click it to go back. Pages use new limits within a minute.</p>
+      <p className="note pad">Click a default to go back to it.</p>
       <SaveBar dirty={d.dirty} busy={d.busy} what="Thresholds changed" onDiscard={d.discard} onSave={() => d.run(save)} />
     </section>
   );
@@ -405,7 +404,7 @@ function OwnersTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v:
           {!ro && <button className="btn xs" onClick={() => d.setDraft([...d.draft, { Match: "", On: "group", Owner: "" }])}>+ Add rule</button>}
         </div>
       </div>
-      <p className="note pad">The first rule that matches names the owner on the Capacity page. With no match, the owner is whoever uses the storage (vSphere cluster or OpenShift namespace).</p>
+      <p className="note pad" title="With no match, the owner is whoever uses the storage (vSphere cluster or OpenShift namespace).">First matching rule names the owner.</p>
       {d.draft.length === 0 ? <p className="empty">No rules: owners come from who uses the storage.</p> : (
         <table className="set-own">
           <thead><tr><th style={{ width: 36 }}>#</th><th>Pattern (regular expression)</th><th style={{ width: 150 }}>Match on</th><th style={{ width: 180 }}>Owner</th><th style={{ width: 110 }} /></tr></thead>
@@ -466,7 +465,7 @@ function AITab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: AIS
           <span className={`tag ${s.ai_key ? "ok" : "info"}`}>{s.ai_key ? "set in config.yaml" : "not set"}</span>
         </Field>
       </div>
-      <p className="note pad">The key and its CA stay in config.yaml and the Secret. A new gateway or model is used after the api pods restart.</p>
+      <p className="note pad" title="The key and its CA stay in config.yaml and the Secret.">Gateway or model changes apply after the api pods restart.</p>
       <SaveBar dirty={d.dirty} busy={d.busy} what="AI gateway changed" onDiscard={d.discard} onSave={() => d.run(save)} />
     </section>
   );

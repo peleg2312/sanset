@@ -82,7 +82,7 @@ export function ChangePage() {
       <section className="pn">
         <div className="pb">
           <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) check.mutate(text); }}>
-            <label htmlFor="plan" className="note">Paste the change plan as written: a CAB ticket, an email, a list of NAAs. Nothing is changed anywhere.</label>
+            <label htmlFor="plan" className="note">Paste the plan: a CAB ticket, an email, a list of NAAs.</label>
             <textarea id="plan" className="plan-in" rows={8} value={text} onChange={(e) => setText(e.target.value)} placeholder={example} spellCheck={false} />
             <div className="plan-actions">
               <button type="submit" className="btn primary" disabled={!text.trim() || check.isPending}>{check.isPending ? "Checking…" : "Check the plan"}</button>

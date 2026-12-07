@@ -9,6 +9,7 @@ import { when } from "../components/ChangeList";
 
 const areas: [string, string][] = [["hosts", "Hosts and HBAs"], ["zoning", "Zoning"], ["vmware", "VMware"], ["ucs", "UCS"]];
 const PAGE = 25;
+const sevRank: Record<string, number> = { crit: 0, warn: 1, info: 2 };
 
 type SettingsLite = { can_edit: boolean; why?: string; version: string; checks: CheckIgnore[] };
 
@@ -33,7 +34,7 @@ export function ChecksPage() {
   return (
     <>
       <div className="st-head">
-        <h1>Health checks<small>{num(d.Passing)} of {num(ran)} pass · {num(d.Open)} open finding{d.Open === 1 ? "" : "s"}{d.Ignored ? ` · ${num(d.Ignored)} ignored` : ""}</small></h1>
+        <h1 title="Checked on every topology build from vCenter exports, MDS logins and zones, Unisphere and UCS Central">Health checks<small>{num(d.Passing)} of {num(ran)} pass · {num(d.Open)} open finding{d.Open === 1 ? "" : "s"}{d.Ignored ? ` · ${num(d.Ignored)} ignored` : ""}</small></h1>
       </div>
       <div className="st-kpis">
         {(["crit", "warn", "info"] as const).map((sev) => {
@@ -47,8 +48,12 @@ export function ChecksPage() {
         })}
       </div>
       {areas.map(([area, label]) => {
-        const rows = checks.filter((c) => c.Area === area);
-        if (!rows.length) return null;
+        const all = checks.filter((c) => c.Area === area);
+        if (!all.length) return null;
+        // Critical, warning, notes, then not checked; passes fold into one line.
+        const rank = (c: CheckRow) => (!c.Ran ? 3 : sevRank[c.Severity] ?? 2);
+        const rows = all.filter((c) => !c.Ran || c.Open).sort((a, b) => rank(a) - rank(b) || b.Open - a.Open);
+        const pass = all.filter((c) => c.Ran && !c.Open);
         return (
           <section key={area} className="pn" aria-label={label}>
             <div className="ph"><h2>{label}</h2></div>
@@ -57,12 +62,19 @@ export function ChecksPage() {
                 <CheckItem key={c.ID} c={c} open={openId === c.ID} toggle={() => set({ open: openId === c.ID ? "" : c.ID })} />
               ))}
             </ul>
+            {pass.length > 0 && (
+              <details className="ck-pass" open={pass.some((c) => c.ID === openId) || undefined}>
+                <summary><span className="ck-dot ok" aria-hidden="true" />{num(pass.length)} pass</summary>
+                <ul className="ck-list">
+                  {pass.map((c) => (
+                    <CheckItem key={c.ID} c={c} open={openId === c.ID} toggle={() => set({ open: openId === c.ID ? "" : c.ID })} />
+                  ))}
+                </ul>
+              </details>
+            )}
           </section>
         );
       })}
-      <p className="note" style={{ margin: "4px 2px" }}>
-        Checked on every topology build from what SANset already reads (vCenter exports, MDS logins and zones, Unisphere, UCS Central). Nothing is changed on any system.
-      </p>
     </>
   );
 }
@@ -79,6 +91,7 @@ function CheckItem({ c, open, toggle }: { c: CheckRow; open: boolean; toggle: ()
             : c.Open ? <>{c.Newest && <span className="note">newest {age(c.Newest)}</span>}<b className={c.Severity === "crit" ? "crit" : c.Severity === "warn" ? "warn" : ""}>{num(c.Open)}</b></>
               : <span className="tag ok">Pass</span>}
           {c.Ignored > 0 && <span className="note">{num(c.Ignored)} ignored</span>}
+          <span className="ck-chev" aria-hidden="true">›</span>
         </span>
       </button>
       {open && <CheckDetail c={c} />}

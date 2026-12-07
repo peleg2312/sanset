@@ -1,10 +1,11 @@
 import { Suspense } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, type Estate, type Sources, type Summary } from "../api";
+import { api, fmtDateTime, fmtTime, type Estate, type Sources, type Summary } from "../api";
 import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
 import { PageBoundary } from "./PageBoundary";
+import { Loading } from "./Status";
 
 export function Logo() {
   return (
@@ -52,12 +53,13 @@ export function Icon({ name }: { name: string }) {
   );
 }
 
-function Item({ to, icon, label, badge, end, warn }: { to: string; icon: string; label: string; badge?: number; end?: boolean; warn?: boolean }) {
+// Badges are neutral counts; tone "crit" is kept for things that are broken (failing sources).
+function Item({ to, icon, label, badge, end, tone }: { to: string; icon: string; label: string; badge?: number; end?: boolean; tone?: "crit" | "warn" }) {
   return (
     <NavLink to={to} end={end}>
       <Icon name={icon} />
       <span className="l">{label}</span>
-      {badge ? <span className={`bdg${warn ? " warn" : ""}`} aria-label={`${badge} to look at`}>{badge}</span> : null}
+      {badge ? <span className={`bdg${tone ? ` ${tone}` : ""}`} aria-label={`${badge} to look at`}>{badge}</span> : null}
     </NavLink>
   );
 }
@@ -71,6 +73,8 @@ export function Layout() {
   const iss = sum.data?.Summary.Issues ?? {};
   const fabricIssues = (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) + (iss.zone_member_offline ?? 0) + (iss.single_fabric ?? 0);
   const sourceIssues = (src.data?.Sources ?? []).filter((s) => s.Status === "late" || s.Status === "failing").length;
+  const sourcesFailing = (src.data?.Sources ?? []).some((s) => s.Status === "failing");
+  const ageH = built ? (Date.now() - built.getTime()) / 3_600_000 : 0;
   const causes = est.data?.Causes?.length ?? 0;
   // Same count as the Open problems panel on Home: one per cause, per fabric issue kind, per source.
   const open = causes + ["hba_not_logged_in", "single_fabric", "hba_not_zoned"].filter((k) => iss[k]).length + sourceIssues;
@@ -83,8 +87,11 @@ export function Layout() {
         </Link>
         <SearchBox />
         <div className="meta">
-          {built && <span>Data as of {built.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>}
-          <span className="pill">Dark site, read-only</span>
+          <span className={`asof${ageH > 2 ? " old" : ""}`} title={built ? `Dark site, read-only. Topology built ${built.toLocaleString()}` : "Dark site, read-only"}>
+            {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : `Read-only${built ? ` · ${fmtTime(built)}` : ""}`}
+            {built && ageH > 2 && <span className="sr-only"> (built {fmtDateTime(built)})</span>}
+            {sum.isError && <span className="down" role="status">API not answering</span>}
+          </span>
           <Link className={`alerts${open ? "" : " calm"}`} to="/#problems">{open ? `${open} open problem${open > 1 ? "s" : ""}` : "No open problems"}</Link>
           <UserMenu />
         </div>
@@ -111,12 +118,12 @@ export function Layout() {
           <Item to="/capacity" icon="capacity" label="Capacity" />
           <Item to="/reclaim" icon="reclaim" label="Reclaim and risks" />
           <span className="grp">Platform</span>
-          <Item to="/sources" icon="sources" label="Sources" badge={sourceIssues} />
+          <Item to="/sources" icon="sources" label="Sources" badge={sourceIssues} tone={sourcesFailing ? "crit" : undefined} />
           <Item to="/settings" icon="settings" label="Settings" />
         </nav>
         <main>
           <PageBoundary key={pathname}>
-            <Suspense fallback={<div className="empty" role="status">Loading…</div>}><Outlet /></Suspense>
+            <Suspense fallback={<Loading what="page" />}><Outlet /></Suspense>
           </PageBoundary>
         </main>
       </div>

@@ -117,7 +117,9 @@ function LayerTable({ ls, children }: { ls: Layer[]; children?: ReactNode }) {
   );
 }
 
-function Paths({ paths, from, total }: { paths: DevicePath[]; from: number; total: number }) {
+function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: number; total: number; hostRefs: string[] }) {
+  // Host name to its vCenter/name ref, to link each leg's host.
+  const hostRef = useMemo(() => new Map(hostRefs.map((r) => [r.split("/").slice(1).join("/"), r])), [hostRefs]);
   const [host, setHost] = useState("");
   const [fabric, setFabric] = useState("");
   const [all, setAll] = useState(false);
@@ -143,13 +145,13 @@ function Paths({ paths, from, total }: { paths: DevicePath[]; from: number; tota
       </div>
       <div className="scroll">
         <table className="st-tbl">
-          <thead><tr><th>Host</th><th>Initiator pWWN</th><th>Fabric</th><th>Host port</th><th>Zone</th><th>Array port</th><th>State</th></tr></thead>
+          <thead><tr><th>Host</th><th>Initiator pWWN</th><th>Fabric</th><th>Host port</th><th>Zone</th><th title="Switch port the array port logs in on">Switch port to array</th><th>State</th></tr></thead>
           <tbody>
             {shown.map((p, i) => {
               const ok = p.LoggedIn && p.Zoned && p.Sees;
               return (
                 <tr key={i} className={ok ? undefined : "hot"}>
-                  <td>{p.Host}</td>
+                  <td>{hostRef.has(p.Host) ? <Link to={refLink("host", hostRef.get(p.Host)!)}>{p.Host}</Link> : p.Host}</td>
                   <td className="mono">{p.WWPN}</td>
                   <td>{p.Fabric || "?"}</td>
                   <td>{p.Switch ? `${p.Switch} ${p.Port}` : <span className="muted">not logged in</span>}</td>
@@ -231,7 +233,7 @@ export function LunPage() {
   const [vtitle, vtone] = verdicts[d.Delete.Verdict] ?? [d.Delete.Verdict, "warn"];
   const [klabel] = kindTag[d.Kind] ?? [d.Kind];
   const dev = pm ? pm.Device : pf ? pf.Name : `…${d.NAA.slice(-8)}`;
-  const title = pm ? <>Device {pm.Device} <small>on {arrayLabel(pm.Array)}</small></>
+  const title = pm ? <>LUN {pm.Device} <small>on {arrayLabel(pm.Array)}</small></>
     : pf ? <>Volume {pf.Name} <small>on {pf.System}</small></>
       : <>{plat ? `${platformName[plat]} LUN` : "LUN"} <span className="mono">{dev}</span></>;
   const ls = h ? layers(h, platform) : [];
@@ -406,7 +408,7 @@ export function LunPage() {
         </section>
       </div>
 
-      {legs.length > 0 && h && <Paths paths={legs} from={h.PathsFrom} total={h.VMsTotal} />}
+      {legs.length > 0 && h && <Paths paths={legs} from={h.PathsFrom} total={h.VMsTotal} hostRefs={d.HostRefs ?? []} />}
 
       <PathChanges related={`lun:${naa}`} what="this device" />
     </>

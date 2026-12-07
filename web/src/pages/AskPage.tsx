@@ -56,51 +56,55 @@ export function AskPage() {
     ask.mutate(t);
   };
   const model = st.data?.Model;
+  const empty = log.length === 0;
+  const form = (
+    <form className="ask-form" onSubmit={(ev) => { ev.preventDefault(); send(q); }}>
+      <label htmlFor="ask-input" className="sr-only">Your question</label>
+      <input id="ask-input" value={q} onChange={(ev) => setQ(ev.target.value)} placeholder="e.g. Why is ora-prod-db71 slow?" maxLength={2000} autoComplete="off" autoFocus={empty} />
+      <button type="submit" className="btn primary" disabled={!q.trim() || ask.isPending}>Ask</button>
+    </form>
+  );
   return (
-    <>
+    <div className={`ask-wrap${empty ? " empty" : ""}`}>
       <div className="pagehead">
-        <h1>Ask SANset</h1>
-        <span className="note">{model ? `Answers by ${model}, using SANset's read-only data` : "Basic answers from SANset (no AI model set up)"}</span>
+        <h1>Ask SANset<small title={model ? `Answers by ${model}` : "No AI model set up"}>{model ?? "basic answers"}</small></h1>
       </div>
-      <section className="pn ask">
-        <div className="pb">
-          {log.length === 0 && (
-            <div className="ask-intro">
-              <p>Ask about any VM, LUN, host, fabric or pool in plain words. Answers use only what SANset already knows, and nothing is ever changed.</p>
-              <div className="chips">
-                {(st.data?.Examples ?? []).map((e) => <button key={e} type="button" className="ask-chip" onClick={() => send(e)}>{e}</button>)}
-              </div>
-            </div>
-          )}
-          <ol className="ask-log" aria-live="polite">
-            {log.map((e, i) => (
-              <li key={i}>
-                <div className="ask-q">{e.q}</div>
-                <div className="ask-a">
-                  {e.err ? <p className="crit">Could not answer: {e.err}</p> : !e.a ? <p className="note" role="status">Looking it up…</p> : (
-                    <>
-                      <Answer text={e.a.Answer} />
-                      {e.a.Note && <p className="note">{e.a.Note}</p>}
-                      {e.a.Steps.length > 0 && (
-                        <details className="ask-steps">
-                          <summary>Looked at {[...new Set(e.a.Steps.map((s) => toolName[s.Tool] ?? s.Tool))].join(", ")}</summary>
-                          <ul>{e.a.Steps.map((s, j) => <li key={j}><code>{s.Tool}</code> {s.Args ? JSON.stringify(s.Args) : ""} <span className="note">{s.Ms} ms{s.Error ? ", no answer" : ""}</span></li>)}</ul>
-                        </details>
-                      )}
-                    </>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ol>
-          <div ref={end} />
-          <form className="ask-form" onSubmit={(ev) => { ev.preventDefault(); send(q); }}>
-            <label htmlFor="ask-input" className="sr-only">Your question</label>
-            <input id="ask-input" value={q} onChange={(ev) => setQ(ev.target.value)} placeholder="e.g. Why is ora-prod-db71 slow?" maxLength={2000} autoComplete="off" />
-            <button type="submit" className="btn primary" disabled={!q.trim() || ask.isPending}>Ask</button>
-          </form>
-        </div>
-      </section>
-    </>
+      {empty ? (
+        <>
+          {form}
+          <div className="ask-sugg">
+            {(st.data?.Examples ?? []).map((e) => <button key={e} type="button" className="ask-chip" onClick={() => send(e)}>{e}</button>)}
+          </div>
+        </>
+      ) : (
+        <section className="pn ask">
+          <div className="pb">
+            <ol className="ask-log" aria-live="polite">
+              {log.map((e, i) => (
+                <li key={i}>
+                  <div className="ask-q">{e.q}</div>
+                  <div className="ask-a">
+                    {e.err ? <p className="crit">Could not answer: {e.err}</p> : !e.a ? <p className="note" role="status">Looking it up…</p> : (
+                      <>
+                        <Answer text={e.a.Answer} />
+                        {e.a.Note && <p className="note">{e.a.Note}</p>}
+                        {e.a.Steps.length > 0 && (
+                          <details className="ask-steps">
+                            <summary>Looked at {[...new Set(e.a.Steps.map((s) => toolName[s.Tool] ?? s.Tool))].join(", ")}</summary>
+                            <ul>{e.a.Steps.map((s, j) => <li key={j}><code>{s.Tool}</code> {s.Args ? JSON.stringify(s.Args) : ""} <span className="note">{s.Ms} ms{s.Error ? ", no answer" : ""}</span></li>)}</ul>
+                          </details>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <div ref={end} />
+            {form}
+          </div>
+        </section>
+      )}
+    </div>
   );
 }

@@ -39,6 +39,8 @@ export function HostPage() {
   for (const v of vms) byDs.set(v.Datastore || "no datastore", [...(byDs.get(v.Datastore || "no datastore") ?? []), v.Name]);
   const rdmVMs = vms.filter((v) => v.RDMs > 0);
   const profile = hops.find((h) => h.Profile)?.Profile;
+  // Fabric issues already show in the banner and the paths table.
+  const issues = (d.Issues ?? []).filter((i) => !["single_fabric", "hba_not_logged_in", "hba_not_zoned"].includes(i.Kind));
 
   let headline = "";
   let text = "";
@@ -60,7 +62,10 @@ export function HostPage() {
     <>
       <div className="pagehead hst">
         <div>
-          <h1>{d.Name} is {ready ? "ready" : "not ready"} for maintenance</h1>
+          <div className="ttl">
+            <h1>{d.Name}</h1>
+            <span className={`status ${ready ? "ok" : fabrics.size < 2 || blind ? "" : "warn"}`}>{ready ? "Ready for maintenance" : "Not ready for maintenance"}</span>
+          </div>
           <div className="ents">
             <Link className="ent" to={`/vms?view=hosts&cluster=${enc(d.Cluster)}`}><small>Cluster</small><b>{d.Cluster}</b></Link>
             <Link className="ent" to={`/vms?view=hosts&vc=${enc(vc)}`}><small>vCenter</small><b>{d.VC}</b></Link>
@@ -70,8 +75,7 @@ export function HostPage() {
           </div>
         </div>
         <div className="hst-acts">
-          <span className={`status ${ready ? "ok" : fabrics.size < 2 || blind ? "" : "warn"}`}>{ready ? "Both fabrics up" : fabrics.size < 2 ? "One fabric only" : "Check first"}</span>
-          <Link className="btn sm" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`}>Impact of taking it down</Link>
+          <Link className="btn sm" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`}>Impact</Link>
           {broken[0]?.hop.Switch && <Link className="btn sm" to={`/fabric/${enc(broken[0].hop.Switch)}`}>Open {broken[0].hop.Switch}</Link>}
           {d.URL && <a className="btn sm" href={d.URL} rel="noreferrer">Open in vCenter</a>}
         </div>
@@ -88,7 +92,7 @@ export function HostPage() {
           <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">one HBA per fabric, logged in and zoned</span></div>
           <div className="scroll">
             <table>
-              <thead><tr><th>Initiator</th><th>Fabric</th><th>Logged in</th><th>Through</th><th className="n">Paths</th></tr></thead>
+              <thead><tr><th>Initiator</th><th>Fabric</th><th>Logged in</th><th>Through</th><th className="n" title={`Paths to the ${num(d.UsedLUNs)} devices this host's VMs use`}>Paths</th></tr></thead>
               <tbody>
                 {states.map(({ hop, ok, why }) => (
                   <tr key={hop.WWPN} className={ok ? undefined : "hot"}>
@@ -106,11 +110,6 @@ export function HostPage() {
               </tbody>
             </table>
           </div>
-          <p className="pb note" style={{ margin: 0 }}>
-            Paths count the {num(d.UsedLUNs)} devices this host's VMs use.
-            {fabrics.size === 1 && ` Each of them has a path on fabric ${[...fabrics][0]} only.`}
-            {blind > 0 && ` The host does not see ${num(blind)} of them.`}
-          </p>
         </section>
         <section className="pn" aria-labelledby="h-vms">
           <div className="ph"><h2 id="h-vms">Running on this host</h2><span className="note">{num(vms.length)} VMs, {num(byDs.size)} datastores{rdmVMs.length ? `, ${rdmVMs.length} with RDMs` : ""}</span></div>
@@ -132,18 +131,18 @@ export function HostPage() {
       <section className="pn" aria-labelledby="h-before">
         <div className="ph"><h2 id="h-before">Before maintenance</h2></div>
         <ol className="pb" style={{ margin: 0, paddingLeft: 38, lineHeight: 1.7 }}>
-          {fabrics.size < 2 && knownFabric && <li><b>Bring fabric {lost.join(" and ")} back.</b> {broken.map((s) => `${s.hop.WWPN}: ${s.why.toLowerCase()}`).join("; ")}. Done when every HBA shows {num(d.SeenLUNs)} of {num(d.UsedLUNs)} paths.</li>}
+          {fabrics.size < 2 && knownFabric && <li><b>Bring fabric {lost.join(" and ")} back</b> (HBA {broken.map((s) => `…${s.hop.WWPN.slice(-5)}`).join(", ")}).</li>}
           {blind > 0 && <li><b>Fix masking.</b> Add this host's initiators to the masking view of the {num(blind)} device{blind > 1 ? "s" : ""} it does not see.</li>}
           <li><b>Move the {num(vms.length)} VMs off.</b> {rdmVMs.length ? `${rdmVMs.length} of them have RDMs (${rdmVMs.slice(0, 3).map((v) => v.Name).join(", ")}${rdmVMs.length > 3 ? "…" : ""}); check the target hosts see those devices too.` : "Every target host in the cluster should see the same datastores."}</li>
           <li><b>After the reboot, verify.</b> Open this page again: every HBA logged in and zoned, both fabrics up.</li>
         </ol>
       </section>
 
-      {(d.Issues ?? []).length > 0 && (
+      {issues.length > 0 && (
         <section className="pn" aria-labelledby="h-prob">
           <div className="ph"><h2 id="h-prob">Problems on this host and its VMs</h2></div>
           <ul className="rows">
-            {[...groupBy(d.Issues ?? [], (i) => i.Kind)].map(([kind, list]) => (
+            {[...groupBy(issues, (i) => i.Kind)].map(([kind, list]) => (
               <li key={kind}>
                 <span>
                   <span className="tag crit">{issueText[kind] ?? kind}</span>{" "}

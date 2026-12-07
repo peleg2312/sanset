@@ -49,12 +49,12 @@ a.fz-k:hover { border-color: var(--ink); transform: translateY(-1px); }
 .fz-facts > div b { font-weight: 600; font-size: 14.5px; font-variant-numeric: tabular-nums; }
 
 /* Port maps. */
-.fz-pmaps { display: flex; flex-direction: column; gap: 14px; }
+.fz-pmaps { display: flex; flex-direction: column; gap: 14px; overflow-x: auto; }
 .fz-pm > b { display: block; margin-bottom: 4px; font-size: 14px; }
 .fz-pmrow { display: grid; grid-template-columns: 38px repeat(48, 17px); gap: 2px; margin-bottom: 2px; align-items: center; }
 .fz-pmrow > span:first-child { font-size: 11.5px; color: var(--muted); }
 .fz .pc { width: 17px; height: 17px; font-size: 9px; border-radius: 3px; color: #8d8499; background: #efeaf1; transition: transform .12s, box-shadow .12s; position: relative; }
-.fz button.pc { all: unset; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 17px; height: 17px; font-size: 9px; border-radius: 3px; color: #8d8499; background: #efeaf1; cursor: pointer; transition: transform .12s, box-shadow .12s; position: relative; }
+.fz button.pc { all: unset; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 17px; height: 17px; font-size: 9px; border-radius: 3px; color: var(--ink-2); background: #efeaf1; cursor: pointer; transition: transform .12s, box-shadow .12s; position: relative; }
 .fz .pc:hover, .fz button.pc:focus-visible { transform: scale(1.35); z-index: 2; box-shadow: 0 2px 6px rgba(30,27,46,.25); }
 .fz button.pc:focus-visible { outline: 2px solid #e4572e; }
 .fz .pc.busy { background: #f5dfb7; color: var(--ink-2); }
@@ -143,3 +143,30 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 .fz-facts { gap: 4px 18px; }
 .fz-pick .inp { max-width: 480px; }
 .fz .ph h2 .note { font: 400 13px Inter, sans-serif; margin-left: 4px; color: var(--muted); }
+
+/* Port numbers show only on ports that need a look, or on hover and focus. */
+.fz button.pc.ok, .fz button.pc.unused { color: transparent; }
+.fz button.pc.ok:hover, .fz button.pc.ok:focus-visible, .fz button.pc.unused:hover, .fz button.pc.unused:focus-visible, .fz button.pc.sel { color: var(--ink-2); }
+.fz-mapfold > summary .note { margin-left: 4px; }
+.fz-mapfold > .fz-bar { border-bottom: 1px solid var(--line-2); }
+
+/* Row actions appear on row hover or focus (always on touch screens). */
+.fz td.fz-act a, .fz a.fz-act { opacity: 0; transition: opacity .12s; }
+.fz tr:hover .fz-act, .fz tr:hover td.fz-act a, .fz tr:focus-within .fz-act, .fz tr:focus-within td.fz-act a { opacity: 1; }
+@media (hover: none) { .fz td.fz-act a, .fz a.fz-act { opacity: 1; } }
+.fz .ph .fz-acts { display: inline-flex; gap: 6px; align-items: center; }
+
+
+/* Flows: method notes folded under the title. */
+.fz-how { font-size: 13px; margin-top: -8px; }
+.fz-how > summary { cursor: pointer; color: var(--muted); width: fit-content; }
+.fz-how > summary:hover { color: var(--ink); }
+.fz-how .fz-expl { padding: 6px 0 0 18px; max-width: 760px; }
+.fz-scatter { max-width: 760px; }
+
+/* Impact: one-click picks under the picker. */
+.fz-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: -4px; }
+.fz-quick .note + .btn { margin-left: 2px; }
+.fz-quick .btn + .note { margin-left: 10px; }
+.fz-heat.heat { gap: 2px; }
+.fz-heat .hc { border-radius: 2px; }

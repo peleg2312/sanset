@@ -178,7 +178,15 @@ export function FlowsPage() {
   const offArr = r.data?.OffArray ?? 0;
   return (
     <div className="fz">
-      <div className="fz-head"><h1>{r.data && !show ? (off === 0 ? "No slow flow" : `${num(off)} slow flows`) : "SAN flows"}</h1></div>
+      <div className="fz-head"><h1>SAN flows{r.data && !show && <small>{off === 0 ? "none slow" : `${num(off)} slow`}</small>}</h1></div>
+      <details className="fz-how">
+        <summary>How to read it</summary>
+        <ul className="fz-expl">
+          <li><b>Total (ECT)</b> is the time the switch sees; <b>Array (DAL)</b> is the part spent in the array.</li>
+          <li>Both high: the array is slow. ECT high, DAL low: time lost between host and array (link, slow drain), see <Link to="/fabric">Fabrics</Link>.</li>
+          <li>Slow = 5 ms or more and at least 2x its last 7 days. LUN rows are read live from the switch.</li>
+        </ul>
+      </details>
       {r.data && (
         <div className="fz-kpis">
           <button type="button" className={`fz-k ${off ? "crit" : ""}`} aria-pressed={!show} onClick={() => set("show", "")}><b>{num(off)}</b><span>slow, off their normal</span></button>
@@ -191,7 +199,7 @@ export function FlowsPage() {
       )}
       {without.length > 0 && (
         <div className="fz-info">
-          Flows through switches without SAN Analytics are not shown; their TxWait and CRC still show on <Link to="/fabric">Fabrics</Link>
+          {without.length} switch{without.length > 1 ? "es" : ""} without SAN Analytics: no flows, port errors on <Link to="/fabric">Fabrics</Link>
           <details>
             <summary>Which {without.length}</summary>
             <ul>{without.map((x) => <li key={x.Name}><Link to={`/fabric/${enc(x.Name)}`}>{x.Name}</Link>: {x.Note}</li>)}</ul>
@@ -235,11 +243,11 @@ export function FlowsPage() {
         <section className="pn" aria-labelledby="fl-h">
           <div className="ph">
             <h2 id="fl-h">{show ? "All flows" : "Slow flows"}</h2>
-            <span className="note" title="ECT: total time the switch sees. DAL: time spent in the array.">Now = last {r.data.Window}, normal = last 7 days</span>
+            <span className="note">Now = last {r.data.Window}, normal = last 7 days</span>
           </div>
           <div className="scroll">
             <table style={{ minWidth: 1080 }}>
-              <thead><tr><th>Initiator</th><th>Target port</th><th>Seen on</th><th>Last {range}</th><th className="n">ECT now</th><th className="n">Normal</th><th className="n">DAL now</th><th className="n">IOPS</th><th>Time lost in</th><th><span className="sr">LUNs</span></th></tr></thead>
+              <thead><tr><th>Initiator</th><th>Target port</th><th>Seen on</th><th>Last {range}</th><th className="n" title="Exchange completion time: total time the switch sees, now">Total (ECT)</th><th className="n">Normal</th><th className="n" title="Data access latency: time spent in the array, now">Array (DAL)</th><th className="n">IOPS</th><th>Time lost in</th><th><span className="sr">LUNs</span></th></tr></thead>
               <tbody>
                 {rows.map((f) => {
                   const key = `${f.Switch}|${f.Initiator.FCID}|${f.Target.FCID}`;
@@ -279,22 +287,10 @@ export function FlowsPage() {
       )}
 
       {r.data && (
-        <div className="cols">
-          <section className="pn" aria-labelledby="sc-h">
-            <div className="ph"><h2 id="sc-h">ECT against DAL</h2><span className="note">{num(scatter.length)} flows</span></div>
-            <div style={{ padding: "10px 14px 14px" }}><Scatter pts={scatter} /></div>
-          </section>
-          <section className="pn" aria-labelledby="rd-h">
-            <div className="ph"><h2 id="rd-h">How to read it</h2></div>
-            <ul className="fz-expl">
-              <li><b>ECT</b> is the total time the switch sees; <b>DAL</b> is the part spent in the array.</li>
-              <li>Both high: the array is slow. Open the device from the VM or LUN page.</li>
-              <li>ECT high, DAL low: time lost between host and array (bad link, slow drain). Check <Link to="/fabric">Fabrics</Link>.</li>
-              <li>Slow means 5 ms or more and at least twice its own last 7 days.</li>
-              <li>LUN rows are read live from the switch, averaged since it started counting.</li>
-            </ul>
-          </section>
-        </div>
+        <section className="pn fz-scatter" aria-labelledby="sc-h">
+          <div className="ph"><h2 id="sc-h">Total (ECT) against array (DAL)</h2><span className="note">{num(scatter.length)} flows</span></div>
+          <div style={{ padding: "10px 14px 14px" }}><Scatter pts={scatter} /></div>
+        </section>
       )}
     </div>
   );

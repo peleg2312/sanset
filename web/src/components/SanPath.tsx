@@ -16,15 +16,15 @@ export type Problem = { n: number; state: "crit" | "warn"; at: string; also?: st
 
 const COL = 145, W = 124, H = 70, X0 = 10, ROW = 82, RSTEP = 84;
 const colX = (i: number) => X0 + i * COL;
-const FAB: Record<string, { stroke: string; text: string; op: number }> = {
-  IP: { stroke: "#2f7d6d", text: "#2f7d6d", op: 0.05 },
-  A: { stroke: "#4b3a9c", text: "#4b3a9c", op: 0.06 },
-  B: { stroke: "#e8902a", text: "#a35a0c", op: 0.08 },
-  "": { stroke: "#8f86a0", text: "#6a6175", op: 0.05 },
+const FAB: Record<string, { stroke: string; text: string }> = {
+  IP: { stroke: "#2f7d6d", text: "#2f7d6d" },
+  A: { stroke: "#4b3a9c", text: "#4b3a9c" },
+  B: { stroke: "#e8902a", text: "#a35a0c" },
+  "": { stroke: "#8f86a0", text: "#6a6175" },
 };
 const STATE: Record<State, { stroke: string; fill: string; text: string; sw: number }> = {
-  crit: { stroke: "#cf3f1c", fill: "#fdeeea", text: "#cf3f1c", sw: 2 },
-  warn: { stroke: "#8a5a00", fill: "#fdf3e3", text: "#8a5a00", sw: 2 },
+  crit: { stroke: "#cf3f1c", fill: "#ffffff", text: "#cf3f1c", sw: 1.75 },
+  warn: { stroke: "#8a5a00", fill: "#ffffff", text: "#8a5a00", sw: 1.5 },
   ok: { stroke: "#ddd2c5", fill: "#ffffff", text: "#463c55", sw: 1.2 },
   none: { stroke: "#ddd2c5", fill: "#ffffff", text: "#463c55", sw: 1.2 },
   unknown: { stroke: "#b9afc4", fill: "#fbf7f2", text: "#6a6175", sw: 1.2 },
@@ -443,16 +443,13 @@ export function SanPath(props: {
     const body = (
       <>
         <title>{`${c.label}: ${c.value}${c.sub ? `, ${c.sub}` : ""}${c.title ? ` (${c.title})` : ""}`}</title>
-        {c.state === "crit" && <rect className="ring" x={x} y={yy} width={W} height={H} rx={10} fill="none" stroke={s.stroke} strokeWidth={2} />}
         <rect className="card" x={x} y={yy} width={W} height={H} rx={10} fill={s.fill} stroke={s.stroke} strokeWidth={s.sw} strokeDasharray={c.state === "unknown" ? "4 3" : undefined} />
-        <text x={x + 10} y={yy + 19} fontSize={p || c.state === "ok" ? fit(c.label, 12, 11.5, 15, 10) : 11.5} fill="#6a6175">{clip(c.label, p || c.state === "ok" ? 16 : 18)}</text>
+        <text x={x + 10} y={yy + 19} fontSize={p ? fit(c.label, 12, 11.5, 15, 10) : 11.5} fill="#6a6175">{clip(c.label, p ? 16 : 18)}</text>
         {p ? (
           <>
             <circle cx={x + W - 15} cy={yy + 15} r={9.5} fill={ps.stroke} />
             <text x={x + W - 15} y={yy + 19.5} textAnchor="middle" fontSize={12} fontWeight={700} fill="#fff">{p.n}</text>
           </>
-        ) : c.state === "ok" ? (
-          <g transform={`translate(${x + W - 14},${yy + 15})`}><circle r={7} fill="#463c55" /><path d="M-3.2 0.2l2.2 2.2 4.2-4.6" stroke="#fff" strokeWidth={1.8} fill="none" strokeLinecap="round" /></g>
         ) : null}
         <text x={x + 10} y={yy + 40} fontSize={fit(c.value, 14, 13, 17, 11)} fontWeight={700} fill="#1e1b2e" fontFamily="ui-monospace, Menlo, Consolas, monospace">{clip(c.value, 17)}</text>
         <text x={x + 10} y={yy + 58} fontSize={fit(c.sub, 16, 12.5, 19, 11)} fill={c.state === "ok" || c.state === "none" ? "#463c55" : s.text} fontWeight={c.state === "crit" || c.state === "warn" ? 600 : 400}>{clip(c.sub, 19)}</text>
@@ -483,9 +480,8 @@ export function SanPath(props: {
   lanes.forEach((l, li) => {
     const fc = FAB[l.f] ?? FAB[""];
     const y0 = laneY[li];
-    nodes.push(<rect key={`lane-${l.f}`} x={colX(2) - 14} y={y0} width={ex - colX(2) + 28} height={laneH[li]} rx={14} fill={fc.stroke} fillOpacity={fc.op} />);
     if (!(l.f === "IP" && lanes.length === 1)) nodes.push( // an IP-only path: the column head already says SDC over IP
-      <text key={`lt-${l.f}`} x={colX(2) - 2} y={li === 0 ? y0 + 17 : y0 + laneH[li] - 8} fontSize={12} fontWeight={700} fill={fc.text}>
+      <text key={`lt-${l.f}`} x={colX(2) - 2} y={li === 0 ? y0 + 17 : y0 + laneH[li] - 8} fontSize={11.5} fontWeight={600} fill={fc.text}>
         {l.f === "IP" ? "IP network (PowerFlex)" : `${l.f ? `Fabric ${l.f}` : "Fabric unknown"}: ${l.up} of ${l.hbas} HBA${l.hbas === 1 ? "" : "s"} up${mode === "all" ? `, ${l.total} paths` : ""}`}
       </text>,
     );

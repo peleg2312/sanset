@@ -91,7 +91,7 @@ export function VmList() {
   const q = sp.get("q") ?? "";
   const show = sp.get("slow") === "1" ? "slow" : sp.get("problems") === "1" ? "problems" : "";
   const f = { q, vc: sp.get("vc") ?? "", cluster: sp.get("cluster") ?? "", host: sp.get("host") ?? "", rdm: sp.get("rdm") === "1", problems: show === "problems" };
-  const sort = sp.get("sort") ?? (view === "vms" ? "cluster" : "name");
+  const sort = sp.get("sort") ?? (view === "vms" ? "-lat" : "name");
   const vmUrl = useMemo(() => (offset: number, limit: number) => `/api/vms${qs({ ...f, sort, offset, limit })}`, [JSON.stringify(f), sort]);
   const hostUrl = useMemo(() => (offset: number, limit: number) => `/api/hosts${qs({ q: f.q, vc: f.vc, cluster: f.cluster, sort, offset, limit })}`, [JSON.stringify(f), sort]);
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
@@ -104,9 +104,17 @@ export function VmList() {
   }, [clusters.data, view]);
   const s = sum.data?.Summary;
   const iss = s?.Issues ?? {};
-  const kpi = (n: number | undefined, label: string, to: string, cls: string) => (
-    <Link className={`vml-kpi ${n ? cls : ""}`} to={to}><b>{n == null ? "–" : num(n)}</b><span>{label}</span></Link>
+  const kpi = (n: number | undefined, label: string, to: string, cls: string, title?: string) => (
+    <Link className={`vml-kpi ${n ? cls : ""}`} to={to} title={title}><b>{n == null ? "–" : num(n)}</b><span>{label}</span></Link>
   );
+  // Switching tabs keeps the name, vCenter and cluster filters; sort and the VM-only filters reset.
+  const tab = (hosts: boolean) => {
+    const n = new URLSearchParams();
+    if (hosts) n.set("view", "hosts");
+    for (const k of ["q", "vc", "cluster"]) { const v = sp.get(k); if (v) n.set(k, v); }
+    setSp(n);
+  };
+  const clear = () => setSp(new URLSearchParams(sp.get("sort") ? { sort: sp.get("sort")! } : {}), { replace: true });
   const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show);
   const sorts = view === "vms" ? vmSorts : hostSorts;
   const sortVal = sorts.some(([k]) => k === sort) ? sort : sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[0] ?? "";
@@ -116,17 +124,17 @@ export function VmList() {
       <div className="vml-head">
         <h1>Hosts and VMs</h1>
         <div className="tabs" role="tablist" aria-label="Show">
-          <button type="button" role="tab" aria-selected={view === "vms"} onClick={() => setSp(new URLSearchParams({ q }))}>VMs<small>{s ? num(s.VMs) : ""}</small></button>
-          <button type="button" role="tab" aria-selected={view === "hosts"} onClick={() => setSp(new URLSearchParams({ view: "hosts", q }))}>ESXi hosts<small>{s ? num(s.Hosts) : ""}</small></button>
+          <button type="button" role="tab" aria-selected={view === "vms"} onClick={() => tab(false)}>VMs<small>{s ? num(s.VMs) : ""}</small></button>
+          <button type="button" role="tab" aria-selected={view === "hosts"} onClick={() => tab(true)}>ESXi hosts<small>{s ? num(s.Hosts) : ""}</small></button>
         </div>
       </div>
 
       {view === "vms" && (
         <nav className="vml-kpis" aria-label="At a glance">
           {kpi(est.data?.SlowTotal, "VMs slow now", "/vms?slow=1", "crit")}
-          {kpi(iss.single_fabric, "VMs on one fabric only", "/vms?problems=1", "warn")}
-          {kpi((iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0), "HBAs not logged in or zoned", "/fabric", "warn")}
-          {kpi(iss.path_host_blind, "paths where the host misses the LUN", "/vms?problems=1", "crit")}
+          {kpi(iss.single_fabric, "VMs on one fabric", "/vms?problems=1", "warn", "VMs whose paths use only one fabric: no redundancy")}
+          {kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs offline or unzoned", "/fabric", "warn", "HBAs not logged in to the fabric, or not zoned")}
+          {kpi(iss.path_host_blind, "blind paths", "/vms?problems=1", "crit", "Paths where the host does not see the LUN")}
         </nav>
       )}
       {view === "vms" && est.data && <Causes e={est.data} limit={3} />}
@@ -146,7 +154,7 @@ export function VmList() {
           {f.cluster && !(clusters.data ?? []).some((c) => c.Name === f.cluster && c.VC === f.vc) && <option value={`${f.vc}|${f.cluster}`}>{f.cluster}</option>}
         </select>
         {!(view === "vms" && show === "slow") && (
-          <select className="sel sort" aria-label="Sort by" value={sortVal} onChange={(e) => set("sort", e.target.value)}>
+          <select className="sel sort pt-sortsel" aria-label="Sort by" value={sortVal} onChange={(e) => set("sort", e.target.value)}>
             {sorts.map(([k, label]) => <option key={k} value={k}>Sort: {label}</option>)}
           </select>
         )}
@@ -157,13 +165,13 @@ export function VmList() {
               Slow now<small>{est.data ? num(est.data.SlowTotal) : ""}</small>
             </button>
             <button type="button" aria-pressed={show === "problems"} onClick={() => update({ problems: "1", slow: "" })}>
-              Path problems<small>{num((iss.single_fabric ?? 0) + (iss.path_host_blind ?? 0))}</small>
+              Path problems<small>{s ? num((iss.single_fabric ?? 0) + (iss.path_host_blind ?? 0)) : ""}</small>
             </button>
           </div>
         )}
         {view === "vms" && show !== "slow" && <Toggle on={f.rdm} onChange={(v) => set("rdm", v ? "1" : "")} label="Has RDMs" />}
         {f.host && <Toggle on onChange={() => set("host", "")} label={`Host ${f.host}`} />}
-        {active && <button type="button" className="linkish" onClick={() => { setSp(new URLSearchParams(sp.get("sort") ? { sort: sp.get("sort")! } : {}), { replace: true }); }}>Clear</button>}
+        {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
       </section>
 
       <section className="pn pb vml-table">
@@ -177,7 +185,7 @@ export function VmList() {
             onSort={(s) => set("sort", s)}
             sortable={{ name: "name", vc: "vc", cluster: "cluster", datastore: "datastore", lat: "-lat", rlat: "-rlat", iops: "-iops", RDMs: "-rdms", Fabrics: "fabrics" }}
             label="VMs"
-            height={720}
+            onClear={active ? clear : undefined}
             rowHeight={46}
           />
         ) : (
@@ -190,7 +198,7 @@ export function VmList() {
             onSort={(s) => set("sort", s)}
             sortable={{ name: "name", vc: "vc", cluster: "cluster", FI: "fi", HBAs: "hbas", LUNs: "-luns", VMs: "-vms" }}
             label="ESXi hosts"
-            height={720}
+            onClear={active ? clear : undefined}
             rowHeight={36}
           />
         )}
@@ -199,6 +207,9 @@ export function VmList() {
     </>
   );
 }
+
+/** "1.4×" under 10, "12×" above. */
+const times = (x: number) => `${x < 10 ? x.toFixed(1) : Math.round(x)}×`;
 
 type SlowKey = "now" | "normal" | "ratio" | "name";
 
@@ -223,7 +234,7 @@ function SlowTable({ e, q, vc, cluster }: { e?: Estate; q: string; vc: string; c
   };
   return (
     <div>
-      <p className="note" style={{ margin: "0 0 8px" }}>{num(e.SlowTotal)} VMs at {e.SlowMs} ms or more and at least {e.SlowRatio}x their 4-week normal{e.SlowTotal > (e.Slow ?? []).length ? `; the slowest ${(e.Slow ?? []).length} are listed` : ""}{rows.length !== (e.Slow ?? []).length ? `, ${num(rows.length)} match the filters` : ""}.</p>
+      <p className="note" style={{ margin: "0 0 8px" }}>{num(e.SlowTotal)} VMs at {e.SlowMs} ms or more and at least {e.SlowRatio}× their 4-week normal{e.SlowTotal > (e.Slow ?? []).length ? `; the slowest ${(e.Slow ?? []).length} are listed` : ""}{rows.length !== (e.Slow ?? []).length ? `, ${num(rows.length)} match the filters` : ""}.</p>
       <div className="scroll" style={{ maxHeight: 720 }}>
         <table>
           <thead><tr>{th("name", "VM", false)}<th>Cluster and host</th>{th("now", "Write latency")}{th("normal", "Normal")}{th("ratio", "Times normal")}<th>Last 24 h</th><th>Cause</th><th>Fabrics</th></tr></thead>
@@ -236,7 +247,7 @@ function SlowTable({ e, q, vc, cluster }: { e?: Estate; q: string; vc: string; c
                   <td>{v.Cluster}<Link className="sub" to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link></td>
                   <td className="n crit">{ms(v.Now)}</td>
                   <td className="n">{ms(v.Normal)}</td>
-                  <td className="n">{v.Normal && v.Now ? `${(v.Now / v.Normal).toFixed(1)}x` : "–"}</td>
+                  <td className="n">{v.Normal && v.Now ? times(v.Now / v.Normal) : "–"}</td>
                   <td><SparkCell name={v.Name} /></td>
                   <td>{c ? (c.Kind === "group" ? <>{c.Group}<span className="sub">{arrayLabel(c.Array)}</span></> : <>Host side<span className="sub">{c.Host}</span></>) : ""}</td>
                   <td>{v.Fabrics === 1 ? <span className="warn">one only</span> : v.Fabrics === 2 ? "A + B" : "?"}</td>

@@ -180,7 +180,7 @@ export function OcpPage() {
         </select>
         {ns && <button type="button" className="tog" aria-pressed onClick={() => { const p = new URLSearchParams(sp); p.delete("ns"); setSp(p, { replace: true }); }}>{ns}</button>}
         {filtered && <button type="button" className="linkish" onClick={clear}>Clear</button>}
-        <select className="sel st-push" aria-label="Sort by" value={sort} onChange={(e) => set("sort", e.target.value === "-lat" ? "" : e.target.value)}>
+        <select className="sel st-push pt-sortsel" aria-label="Sort by" value={sort} onChange={(e) => set("sort", e.target.value === "-lat" ? "" : e.target.value)}>
           {orders.map(([k, l]) => <option key={k} value={k}>Sort: {l}</option>)}
           {!orders.some(([k]) => k === sort) && <option value={sort}>Sort: column</option>}
         </select>
@@ -209,7 +209,7 @@ export function OcpPage() {
             onSort={(v) => set("sort", v === "-lat" ? "" : v)}
             sortable={{ claim: "claim", lat: "lat", size: "size", pods: "pods" }}
             label="volumes"
-            height={720}
+            onClear={filtered ? clear : undefined}
             rowHeight={46}
           />
         </section>

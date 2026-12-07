@@ -6,7 +6,7 @@ import { Failed, Loading } from "../components/Status";
 import "./fabric.css";
 
 const kinds: [string, string][] = [["switch", "Switch"], ["port", "Switch port"], ["fi", "FI"], ["fabric", "Fabric"], ["host", "ESXi host"]];
-const placeholder: Record<string, string> = { switch: "mds-a-01", port: "mds-a-01/fc1/5", fi: "ucs-dc1/A", fabric: "A or B", host: "vcenter/host, e.g. vcsa-prod-01/esx-r07-15" };
+const placeholder: Record<string, string> = { switch: "e.g. mds-a-01", port: "e.g. mds-a-01/fc1/5", fi: "e.g. ucs-dc1/A", fabric: "A or B", host: "e.g. vcsa-prod-01/esx-r07-15" };
 
 // The API wants switch/port; people paste "mds-a-01 fc1/5" as the switch prints it.
 function normalise(kind: string, v: string): string {
@@ -115,15 +115,25 @@ export function ImpactPage() {
     </form>
   );
   if (!kind || !value) {
+    // One-click picks: whole fabrics, and FIs already running on fewer uplinks.
+    const weakFIs = (fab.data?.FIs ?? []).filter((f) => f.UplinksUp < f.Uplinks).slice(0, 6);
     return (
       <div className="fz">
-        <div className="fz-head"><h1>What breaks if I take this down?</h1></div>
+        <div className="fz-head"><h1>Maintenance impact</h1></div>
         {picker}
-        <p className="note" style={{ margin: 0 }}>Or a whole fabric: <Link to="/impact?kind=fabric&value=A">A</Link> · <Link to="/impact?kind=fabric&value=B">B</Link>. Array ports are not judged yet; pick the host-side switch port or the switch.</p>
+        <div className="fz-quick">
+          <span className="note">Whole fabric</span>
+          <Link className="btn xs" to="/impact?kind=fabric&value=A">Fabric A</Link>
+          <Link className="btn xs" to="/impact?kind=fabric&value=B">Fabric B</Link>
+          {weakFIs.length > 0 && <span className="note">Uplinks down</span>}
+          {weakFIs.map((f) => (
+            <Link key={f.Domain + f.Side} className="btn xs" to={`/impact?kind=fi&value=${enc(`${f.Domain}/${f.Side}`)}`}>{f.Domain} FI-{f.Side}</Link>
+          ))}
+        </div>
       </div>
     );
   }
-  const head = <div className="fz-head"><h1>{title(kind, value)}</h1></div>;
+  const head = <div className="fz-head"><h1>Maintenance impact<small>{title(kind, value)}</small></h1></div>;
   if (q.isPending) return <div className="fz">{head}{picker}<Loading what={`impact of ${value}`} /></div>;
   if (q.isError) return <div className="fz">{head}{picker}<Failed error={q.error} /></div>;
   const d = q.data;

@@ -52,10 +52,13 @@ export function Spark({ points, state, w = 60, h = 22 }: { points: number[]; sta
   );
 }
 
+/** A small shimmer while a cell's numbers load; "–" is kept for loaded-but-empty. */
+const CellSkel = () => <span className="skel cell-sk" aria-hidden="true" />;
+
 /** Write latency now, coloured by how far it is from the VM's last 24 hours. */
 export function LatencyCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
   const q = useStat(name, kind);
-  if (q.isPending) return <span className="muted">…</span>;
+  if (q.isPending) return <CellSkel />;
   if (q.isError || !q.data || q.data.Write == null) return <span className="muted">–</span>;
   const base = median(q.data.Spark ?? []);
   const st = latState(q.data.Write, base);
@@ -65,7 +68,7 @@ export function LatencyCell({ name, kind = "vm" }: { name: string; kind?: StatKi
 /** Read latency now (no 24 h line for reads; coloured only when past the slow mark). */
 export function ReadCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
   const q = useStat(name, kind);
-  if (q.isPending) return <span className="muted">…</span>;
+  if (q.isPending) return <CellSkel />;
   const v = q.data?.Read;
   if (q.isError || v == null) return <span className="muted">–</span>;
   return <span className={v >= 20 ? "crit" : v >= 5 ? "warn" : undefined}>{ms(v)}</span>;
@@ -73,13 +76,15 @@ export function ReadCell({ name, kind = "vm" }: { name: string; kind?: StatKind 
 
 export function SparkCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
   const q = useStat(name, kind);
+  if (q.isPending) return <CellSkel />;
   const pts = q.data?.Spark ?? [];
   return <Spark points={pts} state={latState(q.data?.Write, median(pts))} />;
 }
 
 export function IOPSCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
   const q = useStat(name, kind);
-  return <>{q.data?.IOPS != null ? Math.round(q.data.IOPS).toLocaleString("en-US") : "–"}</>;
+  if (q.isPending) return <CellSkel />;
+  return <>{q.data?.IOPS != null ? Math.round(q.data.IOPS).toLocaleString("en-US") : <span className="muted">–</span>}</>;
 }
 
 // The latency and sparkline cells of a row ask for the median of the same array: sort it once.

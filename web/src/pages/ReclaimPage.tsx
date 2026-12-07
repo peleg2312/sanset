@@ -55,12 +55,13 @@ export function ReclaimPage() {
       <div className="st-head">
         <h1>Reclaim and risks<small>{all.b ? `${bytes(all.b)} reclaimable · ` : ""}{num(all.n)} candidates</small></h1>
         <div className="st-act">
-          <button type="button" className="btn sm primary" onClick={exportCSV} title="CSV of the filtered list, for your change process. SANset changes nothing.">Export list</button>
+          <button type="button" className="btn sm primary" onClick={exportCSV} title="CSV of the filtered list, for your change process">Export list</button>
         </div>
       </div>
       <div className="st-kpis">
         {kinds.map(([k, label]) => {
           const t = d.Totals?.[k];
+          if (!t?.Count && kind !== k) return null;
           return (
             <button key={k} type="button" className={`kpi${k === "lun" && t?.Bytes ? " crit" : ""}`} aria-pressed={kind === k} onClick={() => pick(kind === k ? "" : k)} title={kind === k ? "Show all types" : `Show only ${label.toLowerCase()}`}>
               <b>{t?.Bytes ? bytes(t.Bytes) : num(t?.Count ?? 0)}</b>
@@ -86,7 +87,7 @@ export function ReclaimPage() {
         ) : (
           <div className="scroll">
             <table className="st-tbl fixed st-1l" style={{ opacity: q.isPlaceholderData ? 0.5 : 1, transition: "opacity .18s" }}>
-              <colgroup><col style={{ width: "27%" }} /><col style={{ width: "12%" }} /><col style={{ width: "8%" }} /><col style={{ width: "30%" }} /><col style={{ width: "23%" }} /></colgroup>
+              <colgroup><col style={{ width: "30%" }} /><col style={{ width: "14%" }} /><col style={{ width: "9%" }} /><col /><col style={{ width: 90 }} /></colgroup>
               <thead><tr><th>Object</th><th>Where</th><th className="n">Size</th><th>What SANset sees</th><th>Verdict</th></tr></thead>
               <tbody>
                 {d.Rows.map((it, i) => (
@@ -95,7 +96,7 @@ export function ReclaimPage() {
                     <td>{it.Where ? arrayLabel(it.Where) : <span className="muted">not polled</span>}</td>
                     <td className="n">{it.SizeBytes ? bytes(it.SizeBytes) : <span className="muted">?</span>}</td>
                     <td title={it.Detail}>{it.Detail}</td>
-                    <td title={it.Reason}>{it.Safe ? <span className="tag ok">Safe</span> : <span className="tag warn">Check</span>}<span className="sub">{it.Reason}</span></td>
+                    <td title={it.Reason}>{it.Safe ? <span className="tag ok">Safe</span> : <span className="tag warn">Check</span>}</td>
                   </tr>
                 ))}
               </tbody>

@@ -52,9 +52,14 @@ export function NeighboursPage() {
     <>
       <div className="st-head">
         <h1>Noisy neighbours<small>{rs.length ? `${rs.length} shared resource${rs.length === 1 ? "" : "s"} under stress · ${num(hurt)} slowed` : "nothing under stress"}</small></h1>
-        <p className="note">
-          Last 15 minutes. Grew: IOPS {d.IOPSJump}× its 7-day normal and 1,000 above it. Slowed: writes over {d.SlowMs} ms and {d.SlowRatio}× normal.
-        </p>
+        <details className="how">
+          <summary>How it's measured</summary>
+          <p>Last 15 minutes. Grew: IOPS {d.IOPSJump}× its 7-day normal and 1,000 above it. Slowed: writes over {d.SlowMs} ms and {d.SlowRatio}× normal.</p>
+          <p>
+            Looked at {num(d.Groups)} storage groups on {num(d.Arrays)} arrays and {num(d.Pools)} PowerFlex pools. Directors and ports come from zoning: the array ports each group's hosts are zoned to
+            {d.Unmapped ? ` (${num(d.Unmapped)} groups not zoned to ESXi hosts count on their array only)` : ""}.
+          </p>
+        </details>
       </div>
       {d.Errors?.length ? <p className="note warn">Some numbers are missing: {d.Errors.join("; ")}</p> : null}
       {!rs.length && (
@@ -64,12 +69,6 @@ export function NeighboursPage() {
         </section>
       )}
       {rs.map((r) => <ResourceCard key={`${r.Kind}/${r.System}/${r.ID}`} r={r} />)}
-      {rs.length > 0 && (
-        <p className="note" style={{ margin: "4px 2px" }}>
-          Looked at {num(d.Groups)} storage groups on {num(d.Arrays)} arrays and {num(d.Pools)} PowerFlex pools. Directors and ports come from zoning: the array ports each group's hosts are zoned to
-          {d.Unmapped ? ` (${num(d.Unmapped)} groups not zoned to ESXi hosts count on their array only)` : ""}.
-        </p>
-      )}
     </>
   );
 }
