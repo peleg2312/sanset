@@ -126,6 +126,10 @@ func TestSearchAndIssues(t *testing.T) {
 			t.Errorf("%q: %d %s hits in %v", tc.q, n, tc.wantKind, hits)
 		}
 	}
+	// A host's name is also in its VMs' search text: the host itself comes first.
+	if hits, err := s.Search(ctx, "esx-a1", 10); err != nil || len(hits) < 2 || hits[0].Kind != "host" || hits[0].Name != "esx-a1" {
+		t.Errorf("esx-a1: %v %v", hits, err)
+	}
 	issues, err := s.IssueCounts(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -166,11 +170,14 @@ func TestBuildAtScale(t *testing.T) {
 	defer s.Close()
 	ctx := context.Background()
 	t0 := time.Now()
-	if _, err := s.Search(ctx, "vm-1234", 20); err != nil {
-		t.Fatal(err)
-	}
-	if d := time.Since(t0); d > 100*time.Millisecond {
-		t.Errorf("search took %v, target < 100ms", d)
+	for _, q := range []string{"vm-1234", "naa.6000"} { // a name, and a prefix of every device
+		t0 := time.Now()
+		if _, err := s.Search(ctx, q, 20); err != nil {
+			t.Fatal(err)
+		}
+		if d := time.Since(t0); d > 100*time.Millisecond {
+			t.Errorf("search %q took %v, target < 100ms", q, d)
+		}
 	}
 	for _, tc := range []struct {
 		name string

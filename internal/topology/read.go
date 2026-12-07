@@ -335,6 +335,8 @@ WHERE p.lun_id = ? ORDER BY 1`, id)
 // Hit is one search result.
 type Hit struct{ Kind, Ref, Name string }
 
+const searchMatches = 300
+
 // Search does a prefix match on names, WWPNs and NAAs.
 func (s *Snapshot) Search(ctx context.Context, q string, limit int) ([]Hit, error) {
 	var terms []string
@@ -344,8 +346,16 @@ func (s *Snapshot) Search(ctx context.Context, q string, limit int) ([]Hit, erro
 	if len(terms) == 0 {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx,
-		"SELECT kind, ref, name FROM search WHERE search MATCH ? ORDER BY rank LIMIT ?", strings.Join(terms, " "), limit)
+	// Rank only the first searchMatches hits on the name and the first on
+	// any column (host, datastore, WWPNs, NAAs): name hits first, then the
+	// shortest name (the closest to what was typed). Ranking every match of
+	// a short prefix such as "naa.6000" (26k devices) took over 100 ms.
+	m := strings.Join(terms, " ")
+	rows, err := s.db.QueryContext(ctx, `
+WITH n AS (SELECT rowid AS r FROM search WHERE search MATCH ? LIMIT `+fmt.Sprint(searchMatches)+`),
+     a AS (SELECT rowid AS r FROM search WHERE search MATCH ? LIMIT `+fmt.Sprint(searchMatches)+`)
+SELECT kind, ref, name FROM search WHERE rowid IN (SELECT r FROM n UNION SELECT r FROM a)
+ORDER BY rowid NOT IN (SELECT r FROM n), length(name), name LIMIT ?`, "name : ("+m+")", m, limit)
 	if err != nil {
 		return nil, err
 	}
