@@ -109,6 +109,11 @@ api:
     type: NodePort
     port: 80
     nodePort: 30081
+    # The UI's virtual IP (kube-vip, installed by install.sh k3s-node with
+    # VIP_INTERFACE set). Set it and the Service becomes a LoadBalancer on that
+    # address, which moves to another node within seconds if a node goes down.
+    # http://<any node>:<nodePort> keeps working as a fallback.
+    virtualIP: ""
   ingress:
     enabled: false
     className: ""
@@ -153,6 +158,9 @@ victoriametrics:
   # 20% free space VictoriaMetrics wants (docs/deploy.md "Layout on 3 nodes").
   retention: 1y
   dedupInterval: 1m
+  # VictoriaMetrics stops taking writes (vmagent queues them) before the
+  # node's disk gets this full, so it can never fill the disk etcd is on.
+  minFreeDiskSpace: 60GB
   persistence:
     size: 300Gi
     storageClass: ""
