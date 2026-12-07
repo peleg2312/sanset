@@ -320,7 +320,9 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 					list = append(list, sd{strings.TrimPrefix(k, pk+"/"), v})
 				}
 			}
-			sort.Slice(list, func(i, j int) bool { return list[i].ms > list[j].ms || list[i].ms == list[j].ms && list[i].sds < list[j].sds })
+			sort.Slice(list, func(i, j int) bool {
+				return list[i].ms > list[j].ms || list[i].ms == list[j].ms && list[i].sds < list[j].sds
+			})
 			for i, x := range list {
 				if i >= 6 {
 					break
