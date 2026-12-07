@@ -634,6 +634,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 	}
 	find := func(k, label string, states ...string) (*DiagItem, *Check) { return findSub(k, label, "", states...) }
 	v := Verdict{}
+	var feLead *DiagItem // the director the headline names
 	set := func(key, code, title, detail string, next ...string) {
 		if v.Layer != "" {
 			return
@@ -671,12 +672,13 @@ func diagVerdict(d *Diagnosis) Verdict {
 			// another target of the same HBA first.
 			var own []string
 			if h := hop("fe"); h != nil {
-				for _, p := range h.Items {
-					if strings.HasPrefix(p.Sub, "front-end port") && strings.HasPrefix(p.Name, it.Name+":") {
-						own = append(own, p.Name)
+				for i := range h.Items {
+					if onDirector(&h.Items[i], it) {
+						own = append(own, h.Items[i].Name)
 					}
 				}
 			}
+			feLead = it
 			via := ""
 			if len(own) > 0 {
 				via = " (this VM's paths use its port" + plural(len(own)) + " " + strings.Join(own, ", ") + ")"
@@ -839,7 +841,11 @@ func diagVerdict(d *Diagnosis) Verdict {
 			st = "cause"
 		}
 		h.Status = st
-		h.Why = hopWhy(h)
+		var lead *DiagItem
+		if h.Key == "fe" && v.Case == "pmax-fe-director" {
+			lead = feLead
+		}
+		h.Why = hopWhy(h, lead)
 		// Flows that point the same way as the verdict back it up rather than add a second problem.
 		if h.Key == "flows" && st == "suspect" && v.Layer != "" {
 			fabricSide := v.Layer == "host-port" || v.Layer == "array-port"
@@ -870,9 +876,19 @@ func findCheck(it *DiagItem, label string) *Check {
 	return nil
 }
 
+// onDirector says whether item is a front-end port of director dir (same
+// array: port names repeat across arrays).
+func onDirector(item, dir *DiagItem) bool {
+	_, arr, _ := strings.Cut(item.Sub, "PMAX ")
+	_, darr, _ := strings.Cut(dir.Sub, "PMAX ")
+	return strings.HasPrefix(item.Sub, "front-end port") && strings.HasPrefix(item.Name, dir.Name+":") && arr == darr
+}
+
 // hopWhy is the one line shown next to a step: what was checked when it is
-// fine, the worst finding (and how many more) when it is not.
-func hopWhy(h *DiagHop) string {
+// fine, the worst finding (and how many more) when it is not. lead, when
+// set, is the director the verdict names: its own ports, then itself, come
+// first, so the step and the headline name the same place.
+func hopWhy(h *DiagHop, lead *DiagItem) string {
 	if h.Key == "flows" && len(h.Items) > 0 {
 		var arr, fab int
 		for _, it := range h.Items {
@@ -897,11 +913,21 @@ func hopWhy(h *DiagHop) string {
 	type finding struct {
 		text string
 		bad  bool
+		lead int // 0: a port of the lead director, 1: the director, 2: the rest
 		ord  int
 		v    float64
 	}
 	var off []finding
-	for _, it := range h.Items {
+	for i := range h.Items {
+		it := &h.Items[i]
+		rank := 2
+		if lead != nil {
+			if onDirector(it, lead) {
+				rank = 0
+			} else if it.Name == lead.Name && it.Sub == lead.Sub {
+				rank = 1
+			}
+		}
 		for ci, c := range it.Checks {
 			if h.Key == "vm" && (c.Label == "Write latency" || c.Label == "Read latency") {
 				continue // the symptom, not a finding
@@ -914,7 +940,7 @@ func hopWhy(h *DiagHop) string {
 						text = c.Note
 					}
 				}
-				f := finding{text: text, bad: c.State == "bad", ord: ci}
+				f := finding{text: text, bad: c.State == "bad", lead: rank, ord: ci}
 				if c.Now != nil {
 					f.v = *c.Now
 				}
@@ -923,6 +949,9 @@ func hopWhy(h *DiagHop) string {
 		}
 	}
 	sort.SliceStable(off, func(i, j int) bool {
+		if off[i].lead != off[j].lead {
+			return off[i].lead < off[j].lead
+		}
 		if off[i].bad != off[j].bad {
 			return off[i].bad
 		}

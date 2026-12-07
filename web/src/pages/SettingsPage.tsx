@@ -30,6 +30,8 @@ type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn"
   | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump";
 
 const defaultEvery: Record<string, string> = { openshift: "1h", ucs: "24h" };
+// config.yaml says "5m" or "24h"; the table says "5 min" and "24 h", as on the Sources page.
+const every = (v: string) => v.replace(/^(\d+)m$/, "$1 min").replace(/^(\d+)h$/, "$1 h").replace(/^(\d+)s$/, "$1 s");
 const TYPES: Record<string, string> = { aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS Central" };
 // Short names for chips and buttons; the full names show in the table.
 const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS" };
@@ -241,9 +243,9 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
                     <Link to={`/sources?open=${x.type}`} className={`tag ${status.get(x.name)?.Status === "failing" ? "crit" : "warn"} set-t`} title={status.get(x.name)?.Why || "See Sources"}>{status.get(x.name)?.Status}</Link>
                   )}
                 </td>
-                <td className="set-type" title={TYPES[x.type]}>{(x.type === "unisphere" ? "Unisphere" : TYPES[x.type]) ?? x.type}{x.type === "mds" && x.fabric ? <span className="muted">, fabric {x.fabric}</span> : null}</td>
+                <td className="set-type" title={TYPES[x.type]}>{(x.type === "unisphere" ? "Unisphere" : TYPES[x.type]) ?? x.type}{x.type === "mds" && x.fabric ? <span className="muted" style={{ marginLeft: 8 }}><i className={`set-fab f${x.fabric.toLowerCase()}`} aria-hidden="true" />fabric {x.fabric}</span> : null}</td>
                 <td className="mono set-url">{x.url}</td>
-                <td className="n">{x.interval || <span className="muted" title="Default">{defaultEvery[x.type] ?? "5m"}</span>}</td>
+                <td className="n">{x.interval ? every(x.interval) : <span className="muted" title="Default">{every(defaultEvery[x.type] ?? "5m")}</span>}</td>
                 <td className="n">{x.max_sessions || <span className="muted" title="Default">–</span>}</td>
                 <td className="n">{x.max_calls_per_second || <span className="muted" title="Default">–</span>}</td>
                 <td className="n"><button className="more" aria-expanded={isOpen} aria-label={`${isOpen ? "Close" : ro ? "View" : "Edit"} ${x.name || "new source"}`} onClick={() => setOpen(isOpen ? null : i)}>{isOpen ? "Close" : ro ? "View" : "Edit"}</button></td>

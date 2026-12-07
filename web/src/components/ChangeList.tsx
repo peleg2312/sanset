@@ -28,8 +28,16 @@ function mainLink(c: Change): string {
 /** The app says LUN where Unisphere says device. */
 const lunWords = (s: string) => s.replace(/(?<!raw )\bdevices\b/g, "LUNs").replace(/(?<!raw )\bdevice\b/g, "LUN").replace(/^Devices\b/, "LUNs").replace(/^Device\b/, "LUN");
 
+/** A trailing list of names ("…: vm1, vm2, vm3, vm4, …") keeps its first three and a "+N"; the full list stays in the title. */
+function capList(s: string): string {
+  const m = /^(.*: )([^\s,:]+(?:, [^\s,:]+){3,})$/s.exec(s);
+  if (!m) return s;
+  const items = m[2].split(", ");
+  return `${m[1]}${items.slice(0, 3).join(", ")} +${items.length - 3}`;
+}
+
 /** Long NAAs as "…" + their last 10 characters, and LUN for device; the full text stays in the cell's title. */
-const shortDetail = (s: string) => lunWords(s.replace(/\b(naa\.)?[0-9a-f]{24,32}\b/gi, (m) => `…${m.slice(-10)}`));
+const shortDetail = (s: string) => capList(lunWords(s.replace(/\b(naa\.)?[0-9a-f]{24,32}\b/gi, (m) => `…${m.slice(-10)}`)));
 
 /**
  * A problem's detail starts with its name ("Single fabric (vm1): ..." or "Single fabric: 9 appeared: ...").
@@ -104,19 +112,20 @@ export function PathChanges({ related, what }: { related: string; what: string }
   const q = usePathChanges(related);
   const rows = q.data?.Rows ?? [];
   const SHOW = 6;
+  // Nothing changed: one header line says so, no empty panel body under it.
+  const none = q.isSuccess && rows.length === 0;
+  const since = q.data?.From && new Date(q.data.From) > new Date(Date.now() - 30 * 864e5) ? q.data.From : "";
   return (
     <section className="pn" aria-labelledby="h-chg">
-      <div className="ph">
-        <h2 id="h-chg">What changed<span className="count">{q.data ? num(q.data.Total) : ""}</span></h2>
-        <span className="note">on {what}, last 30 days</span>
+      <div className="ph" style={none ? { borderBottom: 0 } : undefined}>
+        <h2 id="h-chg">What changed<span className="count">{q.data && !none ? num(q.data.Total) : ""}</span></h2>
+        <span className="note">{none ? `nothing on ${what} ${since ? `since ${when(since)}` : "in 30 days"}` : `on ${what}, last 30 days`}</span>
       </div>
       {q.isPending ? (
         <div className="pb vmp-sk" role="status" aria-label="Loading changes">
           {[72, 58, 64].map((w) => <div key={w} className="skel" style={{ height: 18, width: `${w}%` }} />)}
         </div>
-      ) : q.isError ? <div className="empty">Change history not available.</div> : rows.length === 0 ? (
-        <div className="empty">No changes{q.data.From && new Date(q.data.From) > new Date(Date.now() - 30 * 864e5) ? `; history starts ${when(q.data.From)}` : ""}.</div>
-      ) : (
+      ) : q.isError ? <div className="empty">Change history not available.</div> : none ? null : (
         <>
           <div className="scroll"><ChangeList rows={rows.slice(0, SHOW)} compact /></div>
           {q.data.Total > SHOW && <div className="chg-foot"><Link className="more" to={`/history${qs({ related, since: "30d" })}`}>All {num(q.data.Total)} changes</Link></div>}

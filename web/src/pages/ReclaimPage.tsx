@@ -12,7 +12,7 @@ const kinds: [string, string][] = [["lun", "Unused LUNs"], ["datastore", "Empty 
 const kindName = Object.fromEntries(kinds);
 const PAGE = 15;
 
-const objWord: Record<string, string> = { lun: "LUN", datastore: "Datastore", powerflex: "Volume", pv: "PV" };
+const objWord: Record<string, string> = { lun: "LUN", datastore: "Datastore", powerflex: "PowerFlex volume", pv: "PV" };
 const countWord: Record<string, string> = { lun: "LUNs", datastore: "datastores", powerflex: "volumes", pv: "PVs" };
 
 // Examples often end by repeating the risk name ("x: RDM that no host sees"); keep only the new part.
@@ -49,7 +49,8 @@ function Example({ text, kind }: { text: string; kind: string }) {
 
 // A PV row: "Released PV, no pods, last claim ns/name". The claim is what people know it by.
 const pvClaim = (it: ReclaimItem) => (it.Kind === "pv" ? /, last claim (.+)$/.exec(it.Detail)?.[1] ?? "" : "");
-const evidence = (it: ReclaimItem) => (it.Kind === "pv" ? it.Detail.replace(/ PV, no pods.*$/, ", no pods") : it.Detail);
+// PowerFlex evidence ends with the volume id: kept in the tooltip, not in the cell.
+const evidence = (it: ReclaimItem) => (it.Kind === "pv" ? it.Detail.replace(/ PV, no pods.*$/, ", no pods") : it.Detail.replace(/, volume id [0-9a-f]+$/i, ""));
 
 function Obj({ it }: { it: ReclaimItem }) {
   if (it.Kind === "pv") {
@@ -153,9 +154,10 @@ export function ReclaimPage() {
                   <tr key={it.Kind + it.Where + it.Name + i}>
                     <td><Obj it={it} /></td>
                     <td>{it.Where ? arrayLabel(it.Where) : <span className="muted">not polled</span>}</td>
-                    <td className="n">{it.SizeBytes ? bytes(it.SizeBytes) : <span className="muted">?</span>}</td>
+                    <td className="n">{it.SizeBytes ? bytes(it.SizeBytes) : <span className="muted" title="The source gives no size">n/a</span>}</td>
                     <td title={it.Detail}>{evidence(it)}</td>
-                    <td title={it.Reason}>{it.Safe ? <span className="tag ok">Safe</span> : <span className="tag warn">Check</span>}</td>
+                    <td title={it.Reason}>{/* Most rows need a check, so Check stays neutral and Safe is the one that stands out. */}
+                      {it.Safe ? <span className="tag ok">Safe</span> : <span className="tag info">Check</span>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -164,7 +166,7 @@ export function ReclaimPage() {
         )}
         {steps.length > 0 && (
           <ul className="note" style={{ listStyle: "none", margin: 0, padding: "8px 14px 0", fontSize: 12.5, display: "flex", flexDirection: "column", gap: 2 }} aria-label="What to check first">
-            {steps.map(([k, r]) => <li key={k}><b style={{ color: "var(--warning)", fontWeight: 600 }}>Check {countWord[k] ?? k}:</b> {r}.</li>)}
+            {steps.map(([k, r]) => <li key={k}><b style={{ color: "var(--ink)", fontWeight: 600 }}>Check {countWord[k] ?? k}:</b> {r}.</li>)}
           </ul>
         )}
         <div className="st-foot">
@@ -194,6 +196,7 @@ export function ReclaimPage() {
                     {r.Kind === "single_fabric"
                       ? (r.Examples ?? []).map((e, i) => <span key={e}>{i > 0 && ", "}<Link to={refLink("vm", e)}>{e.split("/").slice(1).join("/")}</Link></span>)
                       : (r.Examples ?? []).map((e, i) => <span key={e}>{i > 0 && "; "}<Example text={example(e, issueText[r.Kind] ?? r.Kind)} kind={r.Kind} /></span>)}
+                    {r.Count > (r.Examples ?? []).length && (r.Examples ?? []).length > 0 && <span className="muted">{r.Kind === "single_fabric" ? "," : ";"} {num(r.Count - (r.Examples ?? []).length)} more</span>}
                   </td>
                 </tr>
               ))}

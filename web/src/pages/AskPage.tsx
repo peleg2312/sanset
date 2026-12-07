@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
+import { LoadingRows } from "../components/Status";
+import { Sev } from "../components/Sev";
 import { Purpose } from "../components/Purpose";
-import { api, arrayLabel, ms, num, postJSON, ratio, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
+import { api, arrayLabel, latState, ms, num, postJSON, ratio, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
 
 type Entry = { q: string; a?: AskAnswer; err?: string };
 
@@ -73,7 +75,8 @@ function RightNow({ onAsk }: { onAsk: (q: string) => void }) {
   }
   const worst = ins.data?.OffNormal?.[0];
   if (worst) {
-    rows.push({ key: "off", s: worst.Ratio >= 4 ? "crit" : "warn", ask: "What is off normal right now?", right: `${ms(worst.NowMs)}, ${ratio(worst.Ratio)}`,
+    // Same rule as Home: red only past the slow line, not on ratio alone.
+    rows.push({ key: "off", s: latState(worst.NowMs, worst.NormalMs, e?.SlowMs, e?.SlowRatio) === "crit" ? "crit" : "warn", ask: "What is off normal right now?", right: `${ms(worst.NowMs)}, ${ratio(worst.Ratio)}`,
       text: <><b>{num(ins.data!.OffNormalTotal)} slower than normal</b><span className="note"> worst {worst.ID}</span></> });
   }
   const pool = [...(ins.data?.FillingUp ?? [])].filter((p) => p.DaysLeft != null).sort((a, b) => a.DaysLeft! - b.DaysLeft!)[0];
@@ -88,17 +91,18 @@ function RightNow({ onAsk }: { onAsk: (q: string) => void }) {
     rows.push({ key: "src", s: bad.some((x) => x.Status === "failing") ? "crit" : "warn", to: "/sources", right: bad.length > 1 ? `${bad.length} sources` : bad[0].Status,
       text: <><b>{bad.length > 1 ? "Sources behind" : `Source ${bad[0].Name}`}</b><span className="note"> answers may be stale</span></> });
   }
-  if (!rows.length) return est.isPending || ins.isPending ? <div className="ask-now skel" style={{ height: 150 }} aria-hidden="true" /> : null;
+  if (!rows.length) return est.isPending || ins.isPending ? <section className="ask-now"><h2>Right now</h2><LoadingRows what="right now" /></section> : null;
   return (
     <section className="ask-now" aria-labelledby="ask-now-h">
       <h2 id="ask-now-h">Right now</h2>
       <ul>
         {rows.map((r) => {
-          const body = <><i className={`ask-dot ${r.s}`} aria-hidden="true" /><span className="ask-now-t">{r.text}</span><span className="ask-now-r">{r.right}</span></>;
+          // Same marks as Home: triangle critical, diamond warning; a calm row gets a quiet dot in the same box.
+          const body = <>{r.s === "ok" ? <i className="ask-dot" aria-hidden="true" /> : <Sev s={r.s} compact />}<span className="ask-now-t">{r.text}</span><span className="ask-now-r">{r.right}</span></>;
           return (
             <li key={r.key}>
               {r.to ? <Link to={r.to}>{body}</Link>
-                : r.ask ? <button type="button" onClick={() => onAsk(r.ask!)} title={`Ask: ${r.ask}`}>{body}<span className="ask-go" aria-hidden="true">Ask ›</span></button>
+                : r.ask ? <button type="button" onClick={() => onAsk(r.ask!)} title={`Ask: ${r.ask}`}>{body}<span className="ask-go" aria-hidden="true">›</span></button>
                 : <div>{body}</div>}
             </li>
           );
@@ -153,7 +157,7 @@ export function AskPage() {
   const form = (
     <form className="ask-form" onSubmit={(ev) => { ev.preventDefault(); send(q); }}>
       <label htmlFor="ask-input" className="sr-only">Your question</label>
-      <input id="ask-input" value={q} onChange={(ev) => setQ(ev.target.value)} placeholder="e.g. Why is ora-prod-db71 slow?" maxLength={2000} autoComplete="off" autoFocus={empty} />
+      <input id="ask-input" value={q} onChange={(ev) => setQ(ev.target.value)} placeholder="Ask about a VM, host, LUN, pool or fabric" maxLength={2000} autoComplete="off" autoFocus={empty} />
       <button type="submit" className="btn primary" disabled={ask.isPending}>Ask</button>
     </form>
   );

@@ -24,7 +24,7 @@
 .vml-clist .sv { display: inline-flex; }
 .vml-clist .ct { min-width: 0; display: flex; align-items: center; gap: 10px; }
 .vml-clist .ct > span:first-child { white-space: nowrap; flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
-.vml-clist .chips { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent); }
+.vml-clist .chips { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; }
 .vml-clist .chip { margin: 0 4px 0 0; font-size: 12px; }
 .vml-clist .cnt { white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
 
@@ -75,8 +75,7 @@
 
 /* ---------- Host page ---------- */
 .hst .ents { margin-top: 6px; }
-.hst-acts { display: flex; gap: 8px; flex-wrap: wrap; }
-.hst-acts { align-items: center; }
+.hst-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .hst-cols { align-items: start; }
 /* Actions stay top right beside the title instead of wrapping under the entity pills at laptop width */
 .pagehead.hst { flex-wrap: nowrap; align-items: flex-start; }
@@ -95,6 +94,8 @@
 .diag .step > button.srow.fold:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .diag .verdict.warn { border-color: #ecd3a5; border-left-color: #d9a441; background: #fdf8ee; }
 .diag .verdict.warn .pd { color: var(--ink); font-weight: 500; }
+/* Risk line right under the headline: the same gap as a detail line, not an extra 6px */
+.diag .verdict h3 + .pd { margin-top: 0; }
 .diag .verdict .pd a { color: var(--warning); font-weight: 600; margin-left: 4px; white-space: nowrap; }
 
 /* SAN path problem list: one short line each */
@@ -102,10 +103,10 @@
 .vmp .probs li > span:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 /* Bottom tabs: a fixed floor so switching tabs does not move the page */
-.vmp-more { min-height: 96px; }
+.vmp-more { min-height: 80px; }
 
 /* Latency chart: fixed height, custom legend, fade while another range loads */
-.lat-wrap { min-height: 262px; transition: opacity .18s; }
+.lat-wrap { min-height: 214px; transition: opacity .18s; }
 .lat-wrap.stale { opacity: .5; }
 .lat-wrap.lat-empty { display: grid; place-items: center; min-height: 120px; }
 .lat-legend { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--muted); min-height: 18px; align-items: center; }
@@ -113,10 +114,10 @@
 .lat-legend b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .lat-legend .lat-at { margin-left: auto; font-variant-numeric: tabular-nums; }
 .lat-sw { display: inline-block; width: 14px; height: 0; }
-.lat-plot { height: 230px; }
+.lat-plot { height: 190px; }
 
-/* Change lists: the detail reads as a link, long details clamp to two lines */
-.chg-tbl .chg-det .chg-txt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+/* Change lists: the detail reads as a link, one line each (long lists end in "+N"; the cell's title has it all) */
+.chg-tbl .chg-det .chg-txt { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chg-tbl .chg-det a { display: flex; align-items: flex-start; gap: 6px; color: inherit; text-decoration: none; }
 .chg-tbl .chg-det a::after { content: "›"; color: var(--muted); flex: none; transition: transform .15s, color .15s; }
 .chg-tbl .chg-det a:hover .chg-txt { text-decoration: underline; text-underline-offset: 2px; text-decoration-color: #b9afc4; }
@@ -134,9 +135,8 @@
 
 /* Host page: VMs by datastore as a real table */
 .hst-vms td { padding-top: 7px; padding-bottom: 7px; vertical-align: top; }
-.hst-vms td.mono { white-space: nowrap; font-size: 12.5px; color: var(--ink-2); }
+.hst-vms td.ds { white-space: nowrap; color: var(--ink-2); }
 .hst-vms td.n { color: var(--muted); font-variant-numeric: tabular-nums; }
-.hst-more { padding-top: 8px; border-top: 1px solid var(--line-2); }
 
 /* VM page: inventory findings tab, the finding sized to its text */
 .vmp-find td:first-child, .vmp-find th:first-child { width: 1%; white-space: nowrap; padding-right: 20px; }
@@ -148,5 +148,28 @@
 .lun-use .st-checks li.ck { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 6px; align-items: baseline; }
 .lun-use .st-checks .sub { display: block; margin-top: 2px; font-size: 12.5px; color: var(--muted); }
 .lun-use .st-checks .sub a { color: var(--ink-2); }
+
+/* Problem numbers: the global .crit / .warn text colours made the number vanish on its own fill */
+.probs .pnum.crit, .probs .pnum.warn { color: #fff; font-variant-numeric: tabular-nums; }
+
+/* Host page: the health score sits in the entity row as one more chip, same height and label style; colour only on the number */
+.hst .ents .hs-badge { box-sizing: border-box; min-height: 32px; align-items: center; gap: 6px; padding: 0 12px; border-color: #e3d8ca; background: #fff; font-size: 13.5px; transition: border-color .18s, box-shadow .18s; }
+.hst .ents .hs-badge:hover { border-color: var(--ink); box-shadow: 0 2px 10px rgba(30,27,46,.08); }
+.hst .ents .hs-badge small { font: 400 12px Inter, sans-serif; text-transform: none; letter-spacing: 0; color: var(--muted); }
+.hst .ents .hs-badge b { font: 700 13.5px Inter, sans-serif; }
+.hst .ents .hs-badge .hs-of { font-size: 12px; color: var(--muted); opacity: 1; margin-left: -6px; }
+
+/* Disks: several disks of one storage group fold into one row */
+.disklist tr.dgrp td:first-child b { font-weight: 600; }
+
+/* VM page: SAN path and Disks as two tabs in one panel header; the tab underline sits on the header's rule */
+.vmp .ph.tabbed { padding-top: 0; padding-bottom: 0; padding-left: 4px; min-height: 52px; }
+.vmp .ph.tabbed .vmp-tabs { border-bottom: 0; align-self: flex-end; gap: 2px; }
+.vmp .ph.tabbed .vmp-tabs button { padding: 15px 12px 12px; font: 600 15px/20px Sora, Inter, sans-serif; letter-spacing: -0.01em; color: var(--muted); }
+.vmp .ph.tabbed .vmp-tabs button:hover { color: var(--ink); }
+.vmp .ph.tabbed .vmp-tabs button[aria-selected="true"] { color: var(--ink); }
+.vmp .ph.tabbed .vmp-tabs small { font: 400 13px Inter, sans-serif; }
+.vmp .ph.tabbed .tools { padding: 8px 0; }
+.vmp .ph.tabbed .vmp-tabs button:focus-visible { outline-offset: -3px; }
 .vmhead .purpose { grid-column: 1 / -1; margin: 0; }
 .hst .purpose { margin: 0; }

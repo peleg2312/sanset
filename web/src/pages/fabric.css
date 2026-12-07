@@ -14,7 +14,6 @@
 .fz-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .fz-head h1 { margin-right: 2px; }
 .fz-head .fz-acts { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
-.fz-sub { font-size: 14px; color: var(--ink-2); margin-top: -8px; }
 .fz-back { font-size: 13px; color: var(--muted); text-decoration: none; display: inline-flex; align-items: center; gap: 4px; margin-bottom: -8px; width: fit-content; }
 .fz-back:hover { color: var(--ink); }
 
@@ -26,15 +25,6 @@
 .fz-f.grow .inp { flex: 1; min-width: 0; }
 
 /* Slim KPI row. */
-.fz-kpis { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
-.fz-k { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 1px; min-width: 0; text-decoration: none; color: var(--ink); transition: border-color .15s, transform .15s; }
-.fz-k b { font: 700 19px/1.2 Sora, sans-serif; white-space: nowrap; }
-.fz-k span { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fz-k.crit b { color: var(--critical); }
-.fz-k.warn b { color: var(--warning); }
-.fz-k.fa { border-left: 3px solid var(--fabric-a); }
-.fz-k.fb { border-left: 3px solid var(--fabric-b); }
-a.fz-k:hover { border-color: var(--ink); transform: translateY(-1px); }
 
 /* Fabric summary cards: a title line and one row of facts. */
 .fz-cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
@@ -138,10 +128,6 @@ a.fz-k:hover { border-color: var(--ink); transform: translateY(-1px); }
 .fz-cell .t small { display: block; font-weight: 400; font-size: 12.5px; color: var(--muted); }
 .fz-cell .acts { margin-left: auto; display: flex; gap: 8px; }
 .fz .more.warn { color: var(--warning); }
-button.fz-k { all: unset; box-sizing: border-box; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 1px; cursor: pointer; transition: border-color .15s, transform .15s, background-color .15s; }
-button.fz-k:hover { border-color: var(--ink); transform: translateY(-1px); }
-button.fz-k:focus-visible { outline: 3px solid #e4572e; outline-offset: 2px; }
-button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fdf6e8; }
 .fz-facts { gap: 4px 18px; }
 .fz-pick .inp { max-width: 480px; }
 .fz .ph h2 .note { font: 400 13px Inter, sans-serif; margin-left: 4px; color: var(--muted); }
@@ -149,7 +135,6 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 /* Port numbers show only on ports that need a look, or on hover and focus. */
 .fz button.pc.ok, .fz button.pc.unused { color: transparent; }
 .fz button.pc.ok:hover, .fz button.pc.ok:focus-visible, .fz button.pc.unused:hover, .fz button.pc.unused:focus-visible, .fz button.pc.sel { color: var(--ink-2); }
-.fz-mapfold > summary .note { margin-left: 4px; }
 .fz-mapfold > .fz-bar { border-bottom: 1px solid var(--line-2); }
 
 /* Row actions appear on row hover or focus (always on touch screens). */
@@ -213,9 +198,6 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 .fz > .cols { align-items: start; }
 .fz .fz-fis { max-height: 432px; overflow-y: auto; }
 .fz .ph > .warn { font-size: 13px; font-weight: 600; }
-.cg-fab { font: 700 11px Inter, sans-serif; color: #fff; border-radius: 4px; padding: 0 5px; margin-left: 6px; }
-.cg-fab.fa { background: var(--fabric-a); }
-.cg-fab.fb { background: var(--fabric-b); }
 .op-tbl th:nth-child(1) { width: 20%; }
 .op-tbl th:nth-child(2) { width: 20%; }
 .op-tbl td.op-bad { color: var(--critical); font-weight: 600; }
@@ -255,7 +237,6 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 .cg-tbl.sh-find th:nth-child(3) { width: auto; }
 
 /* Switch health: section counts sit apart from the title; Pass is a quiet dot; check names wrap at laptop width. */
-.cg-sec .ph h2 small { font: 500 13px Inter, sans-serif; color: var(--muted); margin-left: 8px; }
 .sh-pass { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); opacity: .45; vertical-align: middle; }
 .sh-grid tbody tr:hover .sh-pass { opacity: .8; }
 .cg-tbl.sh-find td:nth-child(2) { white-space: normal; overflow: visible; }
@@ -263,12 +244,16 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 .fz .sh-grid td { padding: 7px 10px; }
 .fz-how code { font-size: 12px; }
 
-/* Replication: the rule list folds beside the title; tiles as slim as the KPI rows elsewhere. */
+/* Replication: the rule list folds beside the title; tiles and filters use the shared stat strip and filter bar. */
 .st-head .rp-how { margin: 0; align-self: baseline; }
 .st-head .rp-how[open] { flex-basis: 100%; }
-.rp-tile { padding: 9px 14px; }
-.rp-tile b { font-size: 21px; line-height: 1.2; }
+.rp-sec { margin-bottom: 0; }
 .rp-sec .ph .note { font-size: 12.5px; }
+
+/* Stat-strip tiles that filter: a zero tile is not a target. */
+.st-kpis button.kpi:disabled { cursor: default; }
+.st-kpis button.kpi:disabled:hover { background: #fff; }
+.st-kpis button.kpi:focus-visible { outline: 2px solid #e4572e; outline-offset: -2px; }
 
 /* Flows: the scatter folds above the table (a side check, one click away); filters stay on one row at 1180. */
 .fz-scfold .fz-scatter { max-width: 560px; padding: 10px 14px 14px; }
@@ -289,5 +274,36 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 .chk-start .fz-what-key { flex-direction: column; gap: 4px; }
 @media (max-width: 1100px) { .chk-start { grid-template-columns: 1fr; } }
 
+/* Replication: fixed widths for the short columns, so names, "Last transfer" and "async mirror" are not cut at 1180. */
+.rp-tbl.rp-srdf th:nth-child(1), .rp-tbl.rp-snapmirror th:nth-child(1) { width: 120px; }
+.rp-tbl.rp-srdf th:nth-child(2) { width: 100px; }
+.rp-tbl.rp-srdf th:nth-child(4) { width: 110px; }
+.rp-tbl.rp-srdf th:nth-child(5) { width: 100px; }
+.rp-tbl.rp-srdf th:nth-child(6) { width: 92px; }
+.rp-tbl.rp-srdf th:nth-child(7) { width: 56px; }
+.rp-tbl.rp-srdf th:nth-child(8) { width: 104px; }
+.rp-tbl.rp-snapmirror th:nth-child(2) { width: 90px; }
+.rp-tbl.rp-snapmirror th:nth-child(3), .rp-tbl.rp-snapmirror th:nth-child(4) { width: auto; }
+.rp-tbl.rp-snapmirror th:nth-child(5) { width: 110px; }
+.rp-tbl.rp-snapmirror th:nth-child(6) { width: 60px; }
+.rp-tbl.rp-snapmirror th:nth-child(7) { width: 104px; }
+.rp-tbl.rp-snapmirror th:nth-child(8) { width: 72px; }
+.rp-foot b { color: var(--ink); font-weight: 600; }
+
+/* Impact start: the FI card runs full width under the fabrics, domains in columns, all visible without scrolling. */
+.fz-start .fz-start-fi { grid-column: 1 / -1; }
+.fz-start-fi .fz-rows { max-height: none; overflow: visible; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); column-gap: 28px; }
+.fz-start-fi .fz-rows > li:last-child { border-bottom: 1px solid var(--line-2); }
+
+/* Heatmap: the array filter chip from a Home tile. */
+.fz-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff; font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.fz-chip button { all: unset; cursor: pointer; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); font-size: 14px; line-height: 1; }
+.fz-chip button:hover { background: #f1ebe3; color: var(--ink); }
+.fz-chip button:focus-visible { outline: 2px solid #e4572e; }
+
+/* Impact start: Fabric A and B split the row evenly (no empty columns at 1440); the FI card runs full width below. */
+.fz-start { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* Switch page: five stats on one row at laptop width (the shared 200px basis wraps the fifth). */
+.sw-kpis .kpi { flex-basis: 150px; }
 /* Purpose line on the switch page: its own row under the name, tags and buttons. */
 .fz-head > .purpose { flex-basis: 100%; margin-top: -4px; }

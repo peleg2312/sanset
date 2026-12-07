@@ -11,7 +11,7 @@ const lines: [string, string, string, number, number[] | undefined][] = [
   ["sanset_vm_read_latency_ms", "Read", "#4b3a9c", 1.5, undefined],
   ["sanset_vm_write_latency_peak_ms", "Write peak (20 s)", "rgba(232,144,42,.75)", 1, [4, 3]],
 ];
-const HEIGHT = 230;
+const HEIGHT = 190;
 const GRID = { stroke: "#efe5d9", width: 1 };
 const AXIS_FONT = "11px Inter, sans-serif";
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -50,6 +50,30 @@ function changeMarks(marks: Change[]): uPlot.Plugin {
   };
 }
 
+/** The write latency's 4-week normal as a thin dotted line, so the step above it reads at a glance. */
+function normalLine(normal: number | null | undefined): uPlot.Plugin {
+  return {
+    hooks: {
+      draw: (u) => {
+        if (normal == null || !(normal > 0)) return;
+        const max = u.scales.y.max ?? 0;
+        if (normal > max) return;
+        const ctx = u.ctx;
+        const y = Math.round(u.valToPos(normal, "y", true));
+        ctx.save();
+        ctx.strokeStyle = "rgba(30,27,46,.45)";
+        ctx.lineWidth = 1 * devicePixelRatio;
+        ctx.setLineDash([2 * devicePixelRatio, 3 * devicePixelRatio]);
+        ctx.beginPath();
+        ctx.moveTo(u.bbox.left, y);
+        ctx.lineTo(u.bbox.left + u.bbox.width, y);
+        ctx.stroke();
+        ctx.restore();
+      },
+    },
+  };
+}
+
 const noMarks: Change[] = [];
 const rangeText: Record<string, string> = { "1h": "hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
 
@@ -64,7 +88,7 @@ function markText(shown: Change[]): string {
   return `${head}: ${list}${at.size > 3 ? ` and ${at.size - 3} more times` : ""}`;
 }
 
-export function LatencyChart({ vc, name, range, marks = noMarks }: { vc: string; name: string; range: string; marks?: Change[] }) {
+export function LatencyChart({ vc, name, range, marks = noMarks, normal }: { vc: string; name: string; range: string; marks?: Change[]; normal?: number | null }) {
   const q = useQuery(latencyQ(vc, name, range));
   const el = useRef<HTMLDivElement>(null);
   const data = useRef<uPlot.AlignedData | null>(null);
@@ -74,6 +98,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks }: { vc: string;
   // The marks only matter by their times: a refetch with the same changes does not redraw the chart.
   const markKey = marks.map((m) => m.At).join("|");
   const plugin = useMemo(() => changeMarks(marks), [markKey]);
+  const norm = useMemo(() => normalLine(normal), [normal]);
 
   useEffect(() => {
     if (!q.data || !el.current) return;
@@ -98,12 +123,12 @@ export function LatencyChart({ vc, name, range, marks = noMarks }: { vc: string;
         cursor: { points: { size: 6 } },
         series: [{}, ...lines.map(([, label, stroke, width, dash]) => ({ label, stroke, width, dash, spanGaps: false, points: { show: false } }))],
         axes: [
-          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false },
-            values: (_u: uPlot, splits: number[]) => splits.map((t) => (multiDay ? (new Date(t * 1000).getHours() === 0 ? dayMon(t) : hhmm(t)) : hhmm(t))) },
+          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 30,
+            values: (_u: uPlot, splits: number[]) => splits.map((t) => (multiDay ? (new Date(t * 1000).getHours() === 0 ? dayMon(t) : hhmm(t)) : hhmm(t))).map((l, i, a) => (i > 0 && l === a[i - 1] ? "" : l)) }, // a few minutes of data: no repeated "23:15"
           { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 40, label: "ms", labelSize: 14, labelFont: AXIS_FONT },
         ],
         hooks: { setCursor: [(u) => setHover(u.cursor.idx ?? null)] },
-        plugins: [plugin],
+        plugins: [plugin, norm],
       },
       data.current,
       el.current,
@@ -114,7 +139,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks }: { vc: string;
       ro.disconnect();
       plot.destroy();
     };
-  }, [q.data, plugin]);
+  }, [q.data, plugin, norm]);
 
   if (q.isError) {
     const e = q.error;
@@ -142,6 +167,12 @@ export function LatencyChart({ vc, name, range, marks = noMarks }: { vc: string;
             </li>
           );
         })}
+        {normal != null && normal > 0 && (
+          <li>
+            <span className="lat-sw" style={{ borderTop: "1px dotted rgba(30,27,46,.6)" }} aria-hidden="true" />
+            Write normal<b>{ms(normal)}</b>
+          </li>
+        )}
         {at != null && <li className="lat-at">{hover == null ? "now" : multiDayLabel(at, d)}</li>}
       </ul>
       <div ref={el} className="lat-plot" role="img" aria-label={`Latency of ${name}, last ${rangeText[range] ?? range}`} onMouseLeave={() => setHover(null)} />

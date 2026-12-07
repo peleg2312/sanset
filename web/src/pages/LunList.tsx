@@ -31,6 +31,7 @@ function usedBy(r: LUNRow) {
   if (r.Kind === "rdm") return <>{r.RDMNames}{r.RDMVMs > 3 ? ` +${r.RDMVMs - 3}` : ""}<span className="sub">RDM, {num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it</span></>;
   if (r.Kind === "conflict") return <><span className="tag crit">datastore and RDM</span><span className="sub">{r.DatastoreNames}; {r.RDMNames}</span></>;
   if (r.Kind === "unused") return <><span className="warn">Unused</span><span className="sub">{num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it, no datastore or VM</span></>;
+  if (r.Kind === "openshift") return <>OpenShift only<span className="sub">PV, no datastore or RDM</span></>;
   return r.Kind;
 }
 
@@ -116,7 +117,7 @@ export function LunList() {
       <section className="pn st-bar st-lunbar" aria-label="Filters">
         <FilterInput className="inp mono st-q" aria-label="LUN ID or NAA" value={q} placeholder="LUN ID or NAA" onCommit={(v) => set("q", v)} />
         <select className="sel" aria-label="Used by" value={kind} onChange={(e) => set("kind", e.target.value)}>
-          <option value="">Any use</option>
+          <option value="">All uses</option>
           {kinds.map(([k, label]) => <option key={k} value={k}>{label} ({num(counts[k] ?? 0)})</option>)}
         </select>
         <select className="sel" aria-label="Array" value={array} onChange={(e) => set("array", e.target.value)}>
@@ -131,7 +132,7 @@ export function LunList() {
             In a slow group<small>{est.data ? num(slowDevices) : ""}</small>
           </button>
         </div>
-        {group && <button type="button" className="tog" aria-pressed onClick={() => set("group", "")} title="Remove this filter">{group.split("/")[1]} on {arrayLabel(group.split("/")[0])}</button>}
+        {group && <button type="button" className="tog st-x" aria-pressed onClick={() => set("group", "")} title="Remove this filter" aria-label={`Remove filter: ${group.split("/")[1]} on ${arrayLabel(group.split("/")[0])}`}>{group.split("/")[1]} on {arrayLabel(group.split("/")[0])}<span aria-hidden="true">×</span></button>}
         {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
         <select className="sel st-push" aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value)}>
           {sorts.map(([k, label]) => <option key={k} value={k}>Sort: {label}</option>)}
@@ -157,6 +158,7 @@ export function LunList() {
           onSort={setSort}
           sortable={{ naa: "naa", lat: "-lat", iops: "-iops", kind: "kind", group: "group", size: "-size" }}
           label="LUNs"
+          note="Latency and IOPS: per storage group"
           onClear={active ? clear : undefined}
           rowHeight={46}
           fit

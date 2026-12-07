@@ -5,7 +5,7 @@ real `sanset collector`, topology build and API run end to end without the site.
 No outbound calls: everything listens on 127.0.0.1.
 
     go build -o /tmp/sansim ./cmd/sansim && go build -o /tmp/sanset ./cmd/sanset
-    /tmp/sansim -dir /tmp/sansim -scale full -port 19000      # or -scale small
+    /tmp/sansim -dir /tmp/sansim -scale full -port 19000      # or -scale small; -vm URL if VictoriaMetrics is not on 127.0.0.1:8428
     SIM_PW=x /tmp/sanset probe     -config /tmp/sansim/config.yaml
     SIM_PW=x /tmp/sanset collector -config /tmp/sansim/config.yaml
     SIM_PW=x /tmp/sanset api       -config /tmp/sansim/config.yaml   # UI on 127.0.0.1:18100

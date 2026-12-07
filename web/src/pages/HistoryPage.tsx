@@ -76,7 +76,7 @@ export function HistoryPage() {
           <div className="scroll"><ChangeList rows={rows} dim={r.isPlaceholderData} /></div>
         )}
         <div className="st-foot">
-          <span>{d.Total ? `${num(offset + 1)} to ${num(offset + rows.length)} of ${num(d.Total)} · ` : ""}{d.From ? `history since ${when(d.From)}` : "history starts with the next build"}</span>
+          <span>{d.Total > PAGE ? `${num(offset + 1)} to ${num(offset + rows.length)} of ${num(d.Total)} · ` : d.Total ? `${num(d.Total)} change${d.Total === 1 ? "" : "s"} · ` : ""}{d.From ? `history since ${when(d.From)}` : "history starts with the next build"}</span>
           {d.Total > PAGE && (
             <span style={{ display: "flex", gap: 6 }}>
               <button type="button" className="btn xs" disabled={offset === 0} onClick={() => set({ offset: Math.max(0, offset - PAGE) })}>Previous</button>

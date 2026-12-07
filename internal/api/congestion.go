@@ -150,6 +150,17 @@ func attachedName(p topology.FabricPort, kind string) string {
 	return p.WWPN
 }
 
+// txWaitCause names why frames wait for credits on a non-ISL port: waiting
+// on a link at or over the busy threshold (utilWarn, 0-1) is the link being
+// too small (over-utilization), not a slow device (slow drain). The fabric
+// page and the congestion page both use it, so they agree.
+func txWaitCause(util, utilWarn float64) string {
+	if util >= utilWarn {
+		return "over-utilization"
+	}
+	return "slow-drain"
+}
+
 // classifyCongestion applies the rules. Pure, for tests.
 func classifyCongestion(ports []topology.FabricPort, c congCounters, warnPct, utilWarn, utilBad float64) *congestionResp {
 	out := &congestionResp{Ports: []CongestedPort{}, TxWaitWarn: warnPct, UtilWarn: utilWarn, UtilBad: utilBad, At: time.Now().UTC()}
@@ -170,14 +181,13 @@ func classifyCongestion(ports []topology.FabricPort, c congCounters, warnPct, ut
 			cp.Role, cp.Cause = "spreading", "isl-rx"
 			cp.Text = "This switch holds credits back on the link because its buffers are full: look for a slow device on this switch."
 		case cp.Kind != "isl" && tx:
-			cp.Role, cp.Cause = "culprit", "slow-drain"
-			cp.Text = "Slow drain: the attached device is slow to return buffer credits, so frames for it queue in the switch."
-			if cp.CreditLoss > 0 {
-				cp.Text += " The link was reset for lack of credits (credit loss)."
-			}
-			if cp.Util >= utilWarn {
-				// Waiting on a busy link is the link being too small, not a slow device.
-				cp.Cause = "over-utilization"
+			cp.Role, cp.Cause = "culprit", txWaitCause(cp.Util, utilWarn)
+			if cp.Cause == "slow-drain" {
+				cp.Text = "Slow drain: the attached device is slow to return buffer credits, so frames for it queue in the switch."
+				if cp.CreditLoss > 0 {
+					cp.Text += " The link was reset for lack of credits (credit loss)."
+				}
+			} else {
 				cp.Text = "Over-utilization: the device asks for more data than its link carries, so frames queue in the switch."
 			}
 		case cp.Kind != "isl" && cp.Util >= utilBad:

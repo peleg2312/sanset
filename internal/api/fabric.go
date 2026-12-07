@@ -16,8 +16,8 @@ import (
 const (
 	portDown   = "down"   // link down while something was cabled (logins seen, or the metric says down)
 	portErrors = "errors" // CRC errors in the last hour
-	portDrain  = "drain"  // TxWait past api.thresholds.txwait_warn (1%): frames waiting for credits
-	portBusy   = "busy"   // utilised past api.thresholds.port_warn (70%)
+	portDrain  = "drain"  // TxWait past api.thresholds.txwait_warn on a link under the busy threshold: frames wait for credits (slow drain)
+	portBusy   = "busy"   // utilised past api.thresholds.port_warn, with or without TxWait
 	portNoZone = "nozone" // logged in, in no active zone
 	portOK     = "ok"
 	portUnused = "unused"
@@ -157,7 +157,8 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		up = try("min by (instance, port) (min_over_time(sanset_mds_port_up[15m]))")
 		// An empty port reports "down" too: only a link that was up in the last day went down.
 		wasUp = try("max by (instance, port) (max_over_time(sanset_mds_port_up[1d]))")
-		txw = try("max by (instance, port) (increase(sanset_mds_port_txwait_total[1h]))")
+		// The same 15-minute window as the congestion page, so the two agree.
+		txw = try("max by (instance, port) (increase(sanset_mds_port_txwait_total[15m]))")
 	}
 	th := lim()
 	sides := map[string]*FabricSide{}
@@ -177,7 +178,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		pp := ProblemPort{Switch: p.Switch, Fabric: p.Fabric, Port: p.Port, WWPN: p.WWPN, Host: p.Host, Attached: attached(p),
 			Util: ptr(util, k), CRC: ptr(crc, k)}
 		if v, ok := txw[k]; ok {
-			pct := v * 2.5e-6 / 3600 * 100 // TxWait ticks are 2.5 µs
+			pct := ticksPct(v) // TxWait ticks are 2.5 µs, over 15 minutes
 			pp.TxWaitPct = &pct
 		}
 		// Down: the switch metric says a link that was up today is down, or the
@@ -236,29 +237,41 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 // is down). Busy and slow-drain limits come from the Settings screen
 // (api.thresholds, in percent there).
 func classifyPort(pp *ProblemPort, p topology.FabricPort, mdown bool, th *config.Thresholds) {
+	pp.State, pp.Cause = fabricPortState(p, *pp, mdown, th.TxWaitWarn, th.PortWarn/100, th.PortBad/100)
+}
+
+// fabricPortState is a port's state and cause on the fabric page. TxWait is
+// read with the congestion page's rule (txWaitCause): waiting on a link at or
+// over utilWarn is a busy link, not slow drain. Pure, for tests.
+func fabricPortState(p topology.FabricPort, pp ProblemPort, mdown bool, txWarn, utilWarn, utilBad float64) (string, string) {
 	used := p.Logins > 0
-	busyWarn, busyBad, txWarn := th.PortWarn/100, th.PortBad/100, th.TxWaitWarn
-	st, cause := portOK, ""
+	util := -1.0
+	if pp.Util != nil {
+		util = *pp.Util
+	}
 	switch {
 	case mdown || (strings.EqualFold(p.State, "down") && used):
-		st, cause = portDown, "Link down"
+		return portDown, "Link down"
 	case !used:
-		st = portUnused
+		return portUnused, ""
 	case pp.CRC != nil && *pp.CRC > 0:
-		st, cause = portErrors, "Bad cable or SFP"
 		if *pp.CRC <= 100 {
-			cause = "Rising CRC, check SFP"
+			return portErrors, "Rising CRC, check SFP"
 		}
+		return portErrors, "Bad cable or SFP"
 	case pp.TxWaitPct != nil && *pp.TxWaitPct >= txWarn:
-		st, cause = portDrain, "Slow drain: frames wait for credits"
-	case pp.Util != nil && *pp.Util >= busyBad:
-		st, cause = portBusy, "Port saturated"
-	case pp.Util != nil && *pp.Util >= busyWarn:
-		st, cause = portBusy, "Busy, watch"
+		if txWaitCause(util, utilWarn) == "over-utilization" {
+			return portBusy, "Busy link: frames wait on a link over the busy threshold"
+		}
+		return portDrain, "Slow drain: frames wait for credits"
+	case util >= utilBad:
+		return portBusy, "Port saturated"
+	case util >= utilWarn:
+		return portBusy, "Busy, watch"
 	case p.WWPN != "" && !p.Zoned:
-		st, cause = portNoZone, "Logged in, not zoned"
+		return portNoZone, "Logged in, not zoned"
 	}
-	pp.State, pp.Cause = st, cause
+	return portOK, ""
 }
 
 // portLess orders fc1/2 before fc1/10: by module, then port number.

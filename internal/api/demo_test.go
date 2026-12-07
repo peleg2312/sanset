@@ -406,6 +406,27 @@ func TestDemoEstate(t *testing.T) {
 	if get(t, h, "/api/health/scores?kind=switch", &sw); sw.Total != 12 || sw.Scores[0].Kind != "switch" {
 		t.Errorf("switch scores: %d", sw.Total)
 	}
+	for _, k := range hs.Kinds {
+		if k.Total > 0 && (k.Lowest == nil || k.LowestName == "" || scores[k.Kind+" "+k.LowestName].Score != *k.Lowest) {
+			t.Errorf("kind %s: lowest %v named %q", k.Kind, k.Lowest, k.LowestName)
+		}
+	}
+	// sort is applied before paging: page 2 by name continues page 1.
+	var hsName, hsName2, best healthResp
+	get(t, h, "/api/health/scores?kind=host&sort=name&limit=10", &hsName)
+	get(t, h, "/api/health/scores?kind=host&sort=name&offset=10&limit=10", &hsName2)
+	if len(hsName.Scores) != 10 || len(hsName2.Scores) != 10 || hsName.Total != hsName2.Total {
+		t.Fatalf("sort=name pages: %d %d", len(hsName.Scores), len(hsName2.Scores))
+	}
+	hsNames := append(hsName.Scores, hsName2.Scores...)
+	for i := 1; i < len(hsNames); i++ {
+		if strings.ToLower(hsNames[i].Name) < strings.ToLower(hsNames[i-1].Name) {
+			t.Fatalf("sort=name not A to Z at %d: %s after %s", i, hsNames[i].Name, hsNames[i-1].Name)
+		}
+	}
+	if get(t, h, "/api/health/scores?sort=-score&limit=5", &best); best.Scores[0].Score != 100 || best.Total != hs.Total {
+		t.Errorf("sort=-score: %+v", best.Scores[0])
+	}
 	if code := get(t, h, "/api/health/scores/host/no/such-host", &struct{}{}); code != 404 {
 		t.Errorf("unknown host: %d", code)
 	}
@@ -519,6 +540,16 @@ func TestDemoDiagnosis(t *testing.T) {
 			t.Errorf("%s: no SAN Analytics flows hop (%v)", sc.VM, d.NotCollected)
 		}
 		t.Logf("%s: %s | %s", sc.VM, d.Verdict.Title, d.Verdict.Detail)
+		if d.Verdict.Case == "pmax-fe-director" {
+			// The step names a port of the director the headline names.
+			_, dir, _ := strings.Cut(d.Verdict.Title, "director ")
+			dir, _, _ = strings.Cut(dir, " ")
+			for _, hp := range d.Hops {
+				if hp.Key == "fe" && !strings.HasPrefix(hp.Why, dir+":") {
+					t.Errorf("%s: headline director %s, front-end step %q", sc.VM, dir, hp.Why)
+				}
+			}
+		}
 	}
 }
 

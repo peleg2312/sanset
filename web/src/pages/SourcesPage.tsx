@@ -36,6 +36,9 @@ const needs: [string, string, string, string, string][] = [
   ["OpenShift", "4.x", "Service account, get/list PVs and pods", "6443", "Token from a mounted file."],
 ];
 
+// Server reasons and intervals say "21m" or "3h"; the page says "21 min" and "3 h" everywhere else.
+const why = (w: string) => w.replace(/\b(\d+)m\b/g, "$1 min").replace(/\b(\d+)h\b/g, "$1 h").replace(/\b(\d+)s\b/g, "$1 s");
+
 function ago(t: number | null): string {
   if (t === null) return "never";
   const s = Math.max(0, Date.now() / 1000 - t);
@@ -51,10 +54,10 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
     <tr id={`src-${s.Name}`} className={bad ? "hot" : undefined}>
       <td><b>{s.Name}</b></td>
       <td>{s.Version || <span className="muted">not reported</span>}</td>
-      <td>{s.Interval}</td>
+      <td>{why(s.Interval)}</td>
       <td>
         <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{s.Status}</span> {ago(s.LastSuccess)}
-        {s.Why && <small className="muted" style={{ display: "block" }}>{s.Why}</small>}
+        {s.Why && <small className="muted" style={{ display: "block" }}>{why(s.Why)}</small>}
         {age?.AgeSeconds != null && (
           <small style={{ display: "block" }} className={age.Stale ? "src-stale" : "muted"}>
             {age.Stale && <span className="tag warn">stale</span>} numbers {ageText(age.AgeSeconds)} old, limit {ageText(age.LimitSeconds)}
@@ -100,7 +103,10 @@ export function SourcesPage() {
   const failing = count("failing");
   const late = count("late");
   const bad = all.filter((x) => x.Status === "failing" || x.Status === "late");
-  const toggle = (t: string) => set({ open: open === t ? "" : t });
+  // A status filter (?status=stale from the header badge) opens every matching type, so the
+  // matching instances show at once; Hide then folds them all ("-").
+  const isOpen = (t: string) => open === t || (!!status && !open);
+  const toggle = (t: string) => set({ open: isOpen(t) ? (status ? "-" : "") : t });
   const show = (x: SourceStatus) => {
     set({ open: x.Type });
     requestAnimationFrame(() => document.getElementById(`src-${x.Name}`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
@@ -121,7 +127,7 @@ export function SourcesPage() {
       {bad.map((x) => (
         <div key={x.Name} className="src-alert" role="alert">
           <span>
-            <b>{x.Name}</b> ({typeName[x.Type] ?? x.Type}) is {x.Status}{x.Why ? `: ${x.Why}` : ""}
+            <b>{x.Name}</b> ({typeName[x.Type] ?? x.Type}) is {x.Status}{x.Why ? `: ${why(x.Why)}` : ""}
             {isStale(x) && <>. Its numbers are {ageText(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds ?? 0)} old.</>}
           </span>
           <button type="button" className="btn xs" onClick={() => show(x)}>Details</button>
@@ -131,8 +137,8 @@ export function SourcesPage() {
         <div className="ph">
           <h2 id="h-coll">Collectors</h2>
           <div className="seg sm" role="group" aria-label="Filter by status">
-            {chips.filter(([v, , n]) => v === "" || n > 0).map(([v, label, n]) => (
-              <button key={v} type="button" aria-pressed={status === v} onClick={() => set({ status: v })}>
+            {chips.filter(([v, , n]) => v === "" || v === status || n > 0).map(([v, label, n]) => (
+              <button key={v} type="button" aria-pressed={status === v} onClick={() => set({ status: v, open: "" })}>
                 {v === "failing" && <span className="dot" />}{label}<small>{n}</small>
               </button>
             ))}
@@ -144,24 +150,25 @@ export function SourcesPage() {
             <tbody>
               {byType.map((g) => (
                 <Fragment key={g.t}>
-                  <tr className={g.bad.length || g.stale.length ? "hot" : open === g.t ? "src-open" : undefined}>
+                  <tr className={g.bad.length || g.stale.length ? "hot" : isOpen(g.t) ? "src-open" : undefined}>
                     <td style={{ whiteSpace: "nowrap" }} title={how[g.t]}><b>{typeName[g.t] ?? g.t}</b></td>
                     <td className="n">{num(g.list.length)}</td>
                     <td>{g.versions.join(", ") || <span className="muted">not reported</span>}</td>
-                    <td>{[...new Set(g.list.map((x) => x.Interval))].join(", ")}</td>
+                    <td>{[...new Set(g.list.map((x) => why(x.Interval)))].join(", ")}</td>
                     <td>
                       {g.bad.length ? (
                         <span style={{ whiteSpace: "nowrap" }}>
-                          {g.bad.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => show(x)} title={x.Why || "Show this source"}>{x.Name} {x.Status}</button></Fragment>)}
+                          {g.bad.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => show(x)} title={x.Why ? why(x.Why) : "Show this source"}>{x.Name} {x.Status}</button></Fragment>)}
                           {g.list.length > g.bad.length && g.last > 0 && <span className="muted"> · others {ago(g.last)}</span>}
                         </span>
                       ) : ago(g.last || null)}
-                      {g.stale.length > 0 && <small className="src-stale" style={{ display: "block" }}>stale numbers: {g.stale.map((x) => x.Name).join(", ")}</small>}
+                      {/* A failing source's numbers are stale by definition; name only the stale ones that look healthy. */}
+                      {g.stale.some((x) => !g.bad.includes(x)) && <small className="src-stale" style={{ display: "block" }}>stale numbers: {g.stale.filter((x) => !g.bad.includes(x)).map((x) => x.Name).join(", ")}</small>}
                     </td>
                     <td className="n">{num(Math.round(g.objects))}</td>
-                    <td><button type="button" className="more" aria-expanded={open === g.t} onClick={() => toggle(g.t)}>{open === g.t ? "Hide" : g.list.length > 1 ? `All ${g.list.length}` : "Details"}</button></td>
+                    <td><button type="button" className="more" aria-expanded={isOpen(g.t)} onClick={() => toggle(g.t)}>{isOpen(g.t) ? "Hide" : g.list.length > 1 ? `All ${g.list.length}` : "Details"}</button></td>
                   </tr>
-                  {open === g.t && (
+                  {isOpen(g.t) && (
                     <tr className="fadein"><td colSpan={7} style={{ background: "var(--sand)", padding: 0 }}>
                       {how[g.t] && <p className="note" style={{ margin: 0, padding: "8px 12px 2px", fontSize: 12.5 }}>{how[g.t]}.</p>}
                       <table className="src-sub">
@@ -175,7 +182,7 @@ export function SourcesPage() {
             </tbody>
           </table>
         </div>
-        {byType.length === 0 && <div className="empty">No sources match.</div>}
+        {byType.length === 0 && <div className="empty">{status === "stale" ? "No source has stale numbers now." : status ? `No source is ${status} now.` : "No sources match."} <button type="button" className="linkish" onClick={() => set({ status: "", open: "" })}>Show all</button></div>}
       </section>
       <details className="pn pn-fold">
         <summary><h2>What each system needs</h2><span className="note">versions, accounts, ports</span></summary>

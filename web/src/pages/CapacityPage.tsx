@@ -24,6 +24,8 @@ function days(d: number | null): string {
   if (d > 3650) return "over 10 years";
   return `${Math.round(d)}`;
 }
+// For sentences: "93 days", but "over 10 years", never "over 10 years days".
+const daysIn = (d: number | null) => (d !== null && d <= 3650 ? `${days(d)} days` : days(d));
 
 // Forecast chart: used per day, the fitted line projected to full, and the pool size.
 // Legend as short line swatches, like the VM latency chart; the axes share its quiet style.
@@ -54,9 +56,37 @@ function PoolChart({ p }: { p: Pool }) {
     const plot = new uPlot(
       {
         width: el.current.clientWidth,
-        height: 220,
+        height: Math.max(220, el.current.clientHeight),
         legend: { show: false },
         cursor: { points: { size: 6 } },
+        // Name the pool-size line at its right end, and dot where the trend meets it.
+        hooks: {
+          draw: [(u) => {
+            const ctx = u.ctx, r = uPlot.pxRatio, tb = p.Total / 2 ** 40;
+            const y = u.valToPos(tb, "y", true);
+            ctx.save();
+            ctx.font = `600 ${11 * r}px Inter, sans-serif`;
+            ctx.fillStyle = "#6a6175";
+            // At the left end, above the line: the used line starts well below it there, and the
+            // trend and the full-date dot sit at the right end, so the label never collides.
+            ctx.textAlign = "left";
+            ctx.textBaseline = "bottom";
+            ctx.fillText(`Pool size ${bytes(p.Total)}`, u.bbox.left + 6 * r, y - 4 * r);
+            if (p.DaysLeft !== null) {
+              const xf = u.valToPos(last + p.DaysLeft * day, "x", true);
+              if (xf >= u.bbox.left && xf <= u.bbox.left + u.bbox.width) {
+                ctx.beginPath();
+                ctx.arc(xf, y, 4 * r, 0, 2 * Math.PI);
+                ctx.fillStyle = "#1e1b2e";
+                ctx.strokeStyle = "#fff";
+                ctx.lineWidth = 1.5 * r;
+                ctx.fill();
+                ctx.stroke();
+              }
+            }
+            ctx.restore();
+          }],
+        },
         series: [{}, ...fc.map(([label, stroke, width, dash]) => ({ label, stroke, width, dash, points: { show: false } }))],
         axes: [
           { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false } },
@@ -66,7 +96,8 @@ function PoolChart({ p }: { p: Pool }) {
       [all, usedAll, proj, total] as uPlot.AlignedData,
       el.current,
     );
-    const ro = new ResizeObserver(() => el.current && plot.setSize({ width: el.current.clientWidth, height: 220 }));
+    // The chart fills its panel, so it ends level with the Storage groups panel beside it.
+    const ro = new ResizeObserver(() => el.current && plot.setSize({ width: el.current.clientWidth, height: Math.max(220, el.current.clientHeight) }));
     ro.observe(el.current);
     return () => {
       ro.disconnect();
@@ -79,14 +110,16 @@ function PoolChart({ p }: { p: Pool }) {
   return (
     <>
       <ul className="lat-legend" aria-label="Legend">
-        {fc.map(([label, stroke, , dash], i) => (
+        {fc.slice(0, 2).map(([label, stroke, , dash], i) => (
           <li key={label}>
             <span className="lat-sw" style={{ borderTop: `2px ${dash ? "dashed" : "solid"} ${stroke}` }} aria-hidden="true" />
             {label}<b>{vals[i]}</b>
           </li>
         ))}
       </ul>
-      <div ref={el} role="img" aria-label={`Used space of ${p.Name} with its trend`} />
+      <div style={{ position: "relative", flex: "1 1 auto", minHeight: 220 }}>
+        <div ref={el} style={{ position: "absolute", inset: 0 }} role="img" aria-label={`Used space of ${p.Name} with its trend, pool size ${bytes(p.Total)}`} />
+      </div>
     </>
   );
 }
@@ -165,7 +198,7 @@ function PoolsView() {
       {q.data.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
       <section className="pn st-bar" aria-label="Filters">
         <p className="st-lead" style={{ flexBasis: 240 }}>
-          {first ? <>{label(first)} <span className="muted" style={{ fontWeight: 500 }}>{first.Name}</span> fills first, in about <b className={first.DaysLeft !== null && first.DaysLeft < warn ? "crit" : first.DaysLeft !== null && first.DaysLeft < 2 * warn ? "warn" : undefined}>{days(first.DaysLeft)} days</b>.</> : "No pool is growing toward full."}
+          {first ? <>{label(first)} <span className="muted" style={{ fontWeight: 500 }}>{first.Name}</span> fills first, in {first.DaysLeft !== null && first.DaysLeft > 3650 ? "" : "about "}<b className={first.DaysLeft !== null && first.DaysLeft < warn ? "crit" : first.DaysLeft !== null && first.DaysLeft < 2 * warn ? "warn" : undefined}>{daysIn(first.DaysLeft)}</b>.</> : "No pool is growing toward full."}
           {under > 1 && <span className="note"> {under} pools under {warn} days.</span>}
         </p>
         <select className="sel st-push" style={fit} aria-label="Platform" value={platform} onChange={(e) => set({ platform: e.target.value, pool: "" })}>
@@ -227,18 +260,18 @@ function PoolsView() {
             <div className="ph"><h2>Storage groups<span className="count">{label(sel)} {sel.Name}</span></h2></div>
             {sel.Platform === "powermax" ? <GroupBreakdown p={sel} groups={gq.data ?? []} /> : <div className="pb note">Breakdown by storage group is for PowerMax pools.</div>}
           </section>
-          <section className="pn">
+          <section className="pn" style={{ display: "flex", flexDirection: "column" }}>
             <div className="ph">
               <h2>Forecast<span className="count">{label(sel)} {sel.Name}</span></h2>
               <span className={sel.DaysLeft !== null && sel.DaysLeft < warn ? "crit" : "note"}>
                 {sel.DaysLeft === null
                   ? "Not growing over this window."
                   : sel.DaysLow !== null && sel.DaysHigh !== null && Math.round(sel.DaysLow) === Math.round(sel.DaysHigh)
-                    ? `Full in about ${days(sel.DaysLeft)} days`
-                    : `Full in ${sel.DaysLow !== null ? Math.round(sel.DaysLow) : "?"} to ${sel.DaysHigh !== null ? Math.round(sel.DaysHigh) : "never"} days, likely ${days(sel.DaysLeft)}`}
+                    ? `Full in about ${daysIn(sel.DaysLeft)}`
+                    : `Full in ${sel.DaysLow !== null ? Math.round(sel.DaysLow) : "?"} to ${sel.DaysHigh !== null ? Math.round(sel.DaysHigh) : "never"} days, likely ${daysIn(sel.DaysLeft)}`}
               </span>
             </div>
-            <div className="pb"><PoolChart p={sel} /></div>
+            <div className="pb" style={{ flex: "1 1 auto", display: "flex", flexDirection: "column" }}><PoolChart p={sel} /></div>
           </section>
         </div>
       )}

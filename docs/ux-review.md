@@ -65,3 +65,43 @@ accessibility, speed feel. Fixed:
 - Switch health, Replication, Apps and Idle storage brought to the shared look (folded explanations, quiet pass cells, no sideways scroll).
 - Capacity pools lead with the array; Reclaim headline honest ("181 TB in 422 candidates, 2 safe now").
 - Impact start screen adds fabric interconnects; Flows scatter folded above the table.
+
+## Round 7 (adds Health scores and Daily report)
+- Home: Open problems leads (wider, firmer), space and risks share one panel, stale arrays faded.
+- Stale notes are one short line; header badge "unis04 stale".
+- Daily report reads as one calm document: tables fit, side-by-side short tables, no repeated sentences.
+- Health scores: title matches nav, tinted score pills, keyboard rows.
+- One array label ("PMAX …0412") on the VM page and SAN path; group cards open the group's LUNs.
+- VM latency chart draws the 4-week normal.
+- Lists: no jump when a filter turns on; only the clicked tile looks active.
+- Fabrics and Congestion agree on "Busy link" vs "Slow drain"; heatmap filters by array.
+- Capacity forecast labels the pool size at the edge; Sources ?status=stale opens the stale source.
+
+## Round 8
+- Lists compare against the 4-week normal (API sends WriteNormal/ReadNormal), matching the slow-VM causes.
+- One "busy link" vs "slow drain" rule shared by Fabrics and Congestion (server side, tested).
+- Heatmap filters by array on the server; Flows tiles filter the table (show=array|fabric).
+- VM page: latency chart moved up under the diagnosis; RDMs of one storage group fold into one row.
+- Home: off-normal rows on one line, white array tiles with a coloured edge, skeleton rows while loading.
+- Daily report: PMAX …0412 names, thousands separators, proper product names, no mid-word breaks.
+- Health scores: short tile titles, counts on filters, Clear button.
+- OpenShift, Capacity owners and groups, Sources, Settings toggles: smaller cleanups.
+
+## Round 9: finishing touches
+- VM page: Disks is a tab beside the SAN path; the array-port card shows the busiest port of its group; diagnosis step and headline name the same director.
+- Change details on one line with "+N".
+- Health checks: severity tiles filter the list. Flows, Replication, switch and Impact tiles use the shared stat strip.
+- Flows targets carry the array and front-end port; Health scores sort on the server and name the lowest object per kind.
+- Home: every row opens its exact target (pool forecast, filtered risks, platform heatmap); array names ink, only the ratio red; tile skeletons.
+- Cause rows end in "+N more" instead of a fade; OpenShift claim names cut in the middle.
+- Daily report: "Critical NEW" on one line, print page breaks.
+- Reclaim "Check" pill neutral so "Safe" stands out; Settings metrics shows how a plan applies.
+
+## Round 10: final polish
+- Home rows highlight on hover and open as one target; Ask uses the same severity marks.
+- Error boxes and the failing-source banner are white cards with a red edge, not pink fills.
+- VM page tabs (SAN path / Disks, HBAs / Shared datastore) share one look and full keyboard support; amber pill for a VM at risk but not slow.
+- Congestion and Optics keep "Show all" in the URL; one word "Busy" across fabric pages; switch stats on one row at 1180.
+- Daily report: "Open problems" wording matches the header; singular counts.
+- Capacity forecast fills its panel; Settings intervals read "5 min", "1 h".
+- About 60 lines of CSS nothing used any more removed.

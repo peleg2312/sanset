@@ -1,7 +1,7 @@
 import { Suspense, useEffect } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, fmtDateTime, fmtTime, type Estate, type Sources, type Summary } from "../api";
+import { api, fmtDateTime, fmtTime, num, type Estate, type Sources, type Summary } from "../api";
 import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
 import { PageBoundary } from "./PageBoundary";
@@ -66,12 +66,12 @@ export function Icon({ name }: { name: string }) {
 const tabTitle = (first: string) => pageFor(`/${first}`)?.label ?? (first === "hosts" ? "Host" : "Not found");
 
 // Badges are neutral counts; tone "crit" is kept for things that are broken (failing sources).
-function Item({ to, icon, label, purpose, badge, end, tone }: { to: string; icon: string; label: string; purpose: string; badge?: number; end?: boolean; tone?: "crit" | "warn" }) {
+function Item({ to, icon, label, purpose, badge, hint = "to look at", end, tone }: { to: string; icon: string; label: string; purpose: string; badge?: number; hint?: string; end?: boolean; tone?: "crit" | "warn" }) {
   return (
     <NavLink to={to} end={end} title={purpose}>
       <Icon name={icon} />
       <span className="l">{label}</span>
-      {badge ? <span className={`bdg${tone ? ` ${tone}` : ""}`} aria-label={`${badge} to look at`}>{badge}</span> : null}
+      {badge ? <span className={`bdg${tone ? ` ${tone}` : ""}`} aria-label={`${badge} ${hint}`} title={`${num(badge)} ${hint}`}>{num(badge)}</span> : null}
     </NavLink>
   );
 }
@@ -88,10 +88,11 @@ export function Layout() {
   const fabricIssues = (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) + (iss.zone_member_offline ?? 0) + (iss.single_fabric ?? 0);
   const sourceIssues = (src.data?.Sources ?? []).filter((s) => s.Status === "late" || s.Status === "failing").length;
   const sourcesFailing = (src.data?.Sources ?? []).some((s) => s.Status === "failing");
-  const badges: Record<string, [number | undefined, ("crit" | "warn")?]> = {
-    "/vms": [est.data?.SlowTotal],
-    "/fabric": [fabricIssues],
-    "/sources": [sourceIssues, sourcesFailing ? "crit" : undefined],
+  // [count, tone, tooltip hint]
+  const badges: Record<string, [number | undefined, ("crit" | "warn")?, string?]> = {
+    "/vms": [est.data?.SlowTotal, undefined, "VMs slow"],
+    "/fabric": [fabricIssues, undefined, "fabric issues (HBAs, zones, single-fabric VMs)"],
+    "/sources": [sourceIssues, sourcesFailing ? "crit" : undefined, "sources late or failing"],
   };
   const ageH = built ? (Date.now() - built.getTime()) / 3_600_000 : 0;
   // Same count as the Open problems panel on Home: one per slow storage group, one row for all host-side
@@ -117,13 +118,13 @@ export function Layout() {
         <SearchBox />
         <div className="meta">
           <span className={`asof${ageH > 2 ? " old" : ""}`} title={built ? `Read-only. Topology built ${fmtDateTime(built)}` : "Read-only"}>
-            {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : `Read-only${built ? ` · as of ${fmtTime(built)}` : ""}`}
+            {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : <><span className="ro">Read-only{built ? " · " : ""}</span>{built ? `as of ${fmtTime(built)}` : ""}</>}
             {built && ageH > 2 && <span className="sr-only"> (built {fmtDateTime(built)})</span>}
             {sum.isError && <span className="down" role="status">API not answering</span>}
           </span>
           {stale.length > 0 && (
-            <Link className="stale-badge" to="/sources?status=stale" title={staleLines(fresh.data, { types: stale.map((s) => s.Type) }).map((l) => l.text).join("\n")}>
-              {stale.length === 1 ? `${stale[0].Label} ${stale[0].Name} stale` : `${stale.length} sources stale`}
+            <Link className="stale-badge" to="/sources?status=stale" title={staleLines(fresh.data, { types: stale.map((s) => s.Type) }).map((l) => `${l.text}. ${l.detail}`).join("\n")}>
+              {stale.length === 1 ? `${stale[0].Name} stale` : `${stale.length} sources stale`}
             </Link>
           )}
           <Link className={`alerts${open ? "" : " calm"}`} to="/#problems">{open ? `${open} open problem${open > 1 ? "s" : ""}` : "No open problems"}</Link>
@@ -138,7 +139,7 @@ export function Layout() {
               <span className="grp">{sec.title}</span>
               {sec.pages.map((p) => {
                 const b = badges[p.path];
-                return <Item key={p.path} to={p.path} end={p.path === "/"} icon={p.icon} label={p.label} purpose={p.purpose} badge={b?.[0]} tone={b?.[1]} />;
+                return <Item key={p.path} to={p.path} end={p.path === "/"} icon={p.icon} label={p.label} purpose={p.purpose} badge={b?.[0]} tone={b?.[1]} hint={b?.[2]} />;
               })}
             </div>
           ))}

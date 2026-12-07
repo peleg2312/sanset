@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { arrayLabel, bytes, enc, issueText, latState, ms, platformName, ratio, refLink, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
@@ -18,7 +18,7 @@ const ranges = ["1h", "6h", "24h", "168h"];
 const rangeLabel: Record<string, string> = { "1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
 
 // The VM page, top to bottom: who it is and its numbers at a glance, why it
-// is slow (if it is), the SAN path, its disks, the latency chart, and the
+// is slow (if it is), the latency chart, the SAN path with its disks as a tab beside it, and the
 // rest (HBAs, shared datastore, inventory findings) folded into tabs.
 export function VmPage() {
   const { vc = "", name = "" } = useParams();
@@ -45,12 +45,23 @@ export function VmPage() {
   const selected = disks.some((x) => x.naa === want) ? want : disks.length === 1 ? disks[0].naa : "";
   const mode = (sp.get("paths") as PathMode) || "grouped";
   const range = sp.get("range") ?? "6h";
-  const set = (k: string, v: string) => setSp((prev) => {
+  const setMany = (kv: Record<string, string>) => setSp((prev) => {
     const n = new URLSearchParams(prev);
-    if (v) n.set(k, v);
-    else n.delete(k);
+    for (const [k, v] of Object.entries(kv)) {
+      if (v) n.set(k, v);
+      else n.delete(k);
+    }
     return n;
   }, { replace: true });
+  const set = (k: string, v: string) => setMany({ [k]: v });
+  // SAN path and Disks share one panel, one tab at a time (?view=disks).
+  const pane = sp.get("view") === "disks" ? "disks" : "path";
+  const paneTabs = (
+    <div className="tabs vmp-tabs" role="tablist" aria-label="SAN path or disks" onKeyDown={tabKeys(["path", "disks"], pane, (k) => set("view", k === "disks" ? k : ""), (k) => `${k}-h`)}>
+      <button id="path-h" role="tab" type="button" aria-selected={pane === "path"} aria-controls="vmp-pane" tabIndex={pane === "path" ? 0 : -1} onClick={() => set("view", "")}>SAN path</button>
+      <button id="disks-h" role="tab" type="button" aria-selected={pane === "disks"} aria-controls="vmp-pane" tabIndex={pane === "disks" ? 0 : -1} onClick={() => set("view", "disks")}>Disks<small>{disks.length}</small></button>
+    </div>
+  );
   const all = pathProblems(d, paths, disks, "", hops);
   const view = selected ? pathProblems(d, paths, disks, selected, hops) : all;
   const top = all.problems[0];
@@ -67,7 +78,7 @@ export function VmPage() {
   const status = checking ? { cls: "pending", text: "Checking…" }
     : slowCause ? { cls: "", text: `Slow: ${causeLabel(verdict!.Layer)}` }
     : vmSt === "crit" ? { cls: "", text: "Slow" }
-      : pathBad ? { cls: "", text: (d.Issues ?? []).some((i) => i.Kind === "single_fabric") || fabrics.length === 1 ? "One fabric only" : "Path problem" }
+      : pathBad ? { cls: dg.data && !dg.data.VM.Slow ? "warn" : "", text: (d.Issues ?? []).some((i) => i.Kind === "single_fabric") || fabrics.length === 1 ? "One fabric only" : "Path problem" }
         : all.problems.length ? { cls: "warn", text: `${all.problems.length} to look at` }
           : { cls: "ok", text: "Healthy" };
   const rdms = disks.filter((x) => x.via === "rdm");
@@ -108,7 +119,7 @@ export function VmPage() {
         <Stat label="Write latency" m={hops?.Write} hops={hops} pending={hq.isPending} />
         <Stat label="Read latency" m={hops?.Read ?? (hops ? { Now: hops.ReadNow, Normal: null } : undefined)} hops={hops} pending={hq.isPending} />
         <div className="vstat"><small>IOPS</small>{hq.isPending ? <Skel /> : <b>{hops?.IOPSNow != null ? Math.round(hops.IOPSNow).toLocaleString("en-US") : "–"}</b>}<span>{hq.isPending ? "\u00a0" : hops?.IOPSNow != null ? "reads and writes" : hops ? "no Aria samples" : "needs metrics"}</span></div>
-        <a className="vstat" href="#disks-h">
+        <a className="vstat" href="#path-h" onClick={(e) => { e.preventDefault(); set("view", "disks"); document.getElementById("path-h")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>
           <small>Storage</small><b className={plats.length > 1 ? "two" : undefined}>{plats.join(" + ") || "–"}</b>
           <span>{ds ? "datastore" : "no datastore"}{rdms.length ? ` + ${rdms.length} RDM${rdms.length > 1 ? "s" : ""}` : ""}</span>
         </a>
@@ -128,9 +139,20 @@ export function VmPage() {
 
       <Diagnosis vc={vc} name={name} risk={risk} />
 
-      <section className="pn vmp" aria-labelledby="path-h">
+      {/* When it started, right under why: the chart answers "since when" before the path details. */}
+      <section className="pn vmp" aria-labelledby="lat-h">
         <div className="ph">
-          <h2 id="path-h">SAN path</h2>
+          <h2 id="lat-h">Latency</h2>
+          <div className="seg sm" role="group" aria-label="Range">
+            {ranges.map((r) => <button key={r} type="button" aria-pressed={range === r} onClick={() => set("range", r === "6h" ? "" : r)}>{rangeLabel[r]}</button>)}
+          </div>
+        </div>
+        <div className="pb"><LatencyChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} normal={hops?.Write.Normal} /></div>
+      </section>
+
+      {pane === "path" ? <section className="pn vmp" aria-labelledby="path-h">
+        <div className="ph tabbed">
+          {paneTabs}
           <div className="tools">
             <DiskPicker disks={disks} selected={selected} hops={hops} onSelect={(n) => set("disk", n)} />
             {hbas.size > 2 && (
@@ -143,7 +165,7 @@ export function VmPage() {
           </div>
         </div>
         {hq.isError && <p className="note pad">Hop health needs the metrics store; showing the topology only.</p>}
-        <div ref={swap} className="vmp-swap">
+        <div ref={swap} className="vmp-swap" id="vmp-pane" role="tabpanel" aria-labelledby="path-h">
         <SanPath vm={d} paths={paths} disks={disks} selected={selected} hops={hops} mode={mode} problems={view.problems} onSelect={(n) => set("disk", n)} />
         {view.problems.length > 0 && (
           <ol className="probs p3" aria-label="Problems on this path">
@@ -158,18 +180,7 @@ export function VmPage() {
         )}
         </div>
       </section>
-
-      <DiskTable disks={disks} selected={selected} hops={hops} onSelect={(n) => set("disk", n)} filter={sp.get("dq") ?? ""} onFilter={(v) => set("dq", v)} />
-
-      <section className="pn vmp" aria-labelledby="lat-h">
-        <div className="ph">
-          <h2 id="lat-h">Latency</h2>
-          <div className="seg sm" role="group" aria-label="Range">
-            {ranges.map((r) => <button key={r} type="button" aria-pressed={range === r} onClick={() => set("range", r === "6h" ? "" : r)}>{rangeLabel[r]}</button>)}
-          </div>
-        </div>
-        <div className="pb"><LatencyChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} /></div>
-      </section>
+        : <DiskTable tabs={paneTabs} disks={disks} selected={selected} hops={hops} onSelect={(n) => setMany({ disk: n, view: "" })} filter={sp.get("dq") ?? ""} onFilter={(v) => set("dq", v)} />}
 
       <PathChanges related={`vm:${vc}/${name}`} what="this VM's storage path" />
 
@@ -257,6 +268,19 @@ function VmSkeleton({ vc, name }: { vc: string; name: string }) {
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** Tabs keyboard (WAI-ARIA): arrow keys, Home and End pick a tab; it gets focus once it is drawn (the panel may remount). */
+function tabKeys(keys: string[], cur: string, go: (k: string) => void, id: (k: string) => string) {
+  return (e: KeyboardEvent) => {
+    const i = keys.indexOf(cur);
+    const n = keys.length;
+    const j = e.key === "ArrowRight" ? (i + 1) % n : e.key === "ArrowLeft" ? (i - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
+    if (j < 0 || j === i) return;
+    e.preventDefault();
+    go(keys[j]);
+    requestAnimationFrame(() => document.getElementById(id(keys[j]))?.focus());
+  };
+}
 
 /** One short line per numbered problem under the SAN path; the diagnosis above carries the explanation. */
 function brief(p: Problem): string {
@@ -350,11 +374,11 @@ function storageOf(x: Disk, vols: Map<string, VolumeHealth>): [string, string] {
     const [svm, vol] = v.Pool.split("/");
     return [vol, `NetApp ${v.System}, SVM ${svm}`];
   }
-  if (x.platform === "powermax") return [x.group || "no storage group", `PowerMax ${arrayLabel(x.array).replace(/^PMAX /, "")}`];
+  if (x.platform === "powermax") return [x.group || "no storage group", x.array ? arrayLabel(x.array) : "PowerMax"];
   return ["not known", "not in Unisphere, PowerFlex or Harvest"];
 }
 
-function DiskTable({ disks, selected, hops, onSelect, filter: urlFilter, onFilter }: { disks: Disk[]; selected: string; hops?: HopHealth; onSelect: (n: string) => void; filter: string; onFilter: (v: string) => void }) {
+function DiskTable({ tabs, disks, selected, hops, onSelect, filter: urlFilter, onFilter }: { tabs: ReactNode; disks: Disk[]; selected: string; hops?: HopHealth; onSelect: (n: string) => void; filter: string; onFilter: (v: string) => void }) {
   const [more, setMore] = useState(false);
   // Typed here at once, written to the URL (?dq=) after a pause so the page does not redraw on every key.
   const [filter, setFilterNow] = useState(urlFilter);
@@ -373,7 +397,16 @@ function DiskTable({ disks, selected, hops, onSelect, filter: urlFilter, onFilte
   const sorted = [...disks].sort((a, b) => rank(a) - rank(b) || (a.via === b.via ? 0 : a.via === "datastore" ? -1 : 1) || devName(a).localeCompare(devName(b)));
   const f = filter.trim().toLowerCase();
   const list = f ? sorted.filter((x) => `${devName(x)} ${x.naa} ${x.group} ${x.pfPool} ${storageOf(x, vols).join(" ")}`.toLowerCase().includes(f)) : sorted;
-  const shown = more || f ? list : list.slice(0, 6);
+  // Many disks at rest: the disks of one PowerMax storage group (same latency, it is per group) fold into one row.
+  const fold = !more && !f && disks.length > 6;
+  const byKey = new Map<string, Disk[]>();
+  for (const x of list) {
+    const k = fold && x.platform === "powermax" ? `${x.via}|${x.array}|${x.group}` : x.naa;
+    byKey.set(k, [...(byKey.get(k) ?? []), x]);
+  }
+  const rows = [...byKey.values()];
+  const shown = fold ? rows.slice(0, 6) : rows;
+  const folded = fold && rows.length < list.length;
   const plats = new Set(disks.map((x) => x.platform));
   const one = plats.size === 1 ? [...plats][0] : "";
   const groupHead = one === "netapp" ? "NetApp volume" : one === "powerflex" ? "PowerFlex pool" : one === "powermax" ? "Storage group" : "Storage group or pool";
@@ -381,23 +414,42 @@ function DiskTable({ disks, selected, hops, onSelect, filter: urlFilter, onFilte
   const lat = (v: number | null | undefined, st: string) => <span className={st === "crit" ? "crit" : st === "warn" ? "warn" : undefined}>{ms(v)}</span>;
   return (
     <section className="pn vmp" aria-labelledby="disks-h">
-      <div className="ph">
-        <h2 id="disks-h">Disks <small className="count">{disks.length}</small></h2>
+      <div className="ph tabbed">
+        {tabs}
         <div className="tools">
           <span className="note">latency {per}</span>
           {disks.length > 6 && <input className="inp sm" placeholder="Filter disks" aria-label="Filter disks" value={filter} onChange={(e) => setFilter(e.target.value)} />}
         </div>
       </div>
+      <div id="vmp-pane" role="tabpanel" aria-labelledby="disks-h">
       <div className="scroll">
         <table className="disklist">
           <thead><tr><th>Disk</th><th>{groupHead}</th><th className="n">Write</th><th className="n">Read</th><th className="n">Paths</th>{disks.length > 1 && <th />}</tr></thead>
           <tbody>
-            {shown.map((x) => {
+            {shown.map((xs) => {
+              const x = xs[0];
               const h = diskHealth(x, hops);
               const st = latState(h?.Now, h?.Normal, hops?.SlowMs, hops?.SlowRatio);
               const [where, sub] = storageOf(x, vols);
               const blind = x.seen < x.paths;
               const name = x.platform === "netapp" ? vols.get(x.naa)?.Name || devName(x) : devName(x);
+              if (xs.length > 1) {
+                const names = xs.map(devName).sort();
+                const worst = [...xs].sort((a, b) => a.seen - a.paths - (b.seen - b.paths) || a.up - b.up)[0];
+                const gBlind = worst.seen < worst.paths;
+                const same = xs.every((y) => y.up === worst.up && y.paths === worst.paths);
+                const kind = x.via === "rdm" ? "RDMs" : "datastores";
+                return (
+                  <tr key={`g:${x.via}|${x.array}|${x.group}`} className={`dgrp${gBlind ? " hot" : ""}`}>
+                    <td><b>{xs.length} {kind}</b><span className="sub mono">{names[0]} … {names[names.length - 1]}</span></td>
+                    <td><b className="sg">{where}</b><span className="sub">{sub}</span></td>
+                    <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
+                    <td className="n">{ms(h?.Read)}</td>
+                    <td className={`n${gBlind ? " crit" : worst.up < worst.paths ? " warn" : ""}`}>{same ? "" : "worst "}{worst.up} of {worst.paths}</td>
+                    <td className="n"><button className="lnk" type="button" onClick={() => setFilter(where)} aria-label={`Show the ${xs.length} ${kind} in ${where}`}>Show {xs.length}</button></td>
+                  </tr>
+                );
+              }
               return (
                 <tr key={x.naa} aria-selected={disks.length > 1 && selected === x.naa} className={blind ? "hot" : undefined}>
                   <td><Link className="mono" to={`/luns/${enc(x.naa)}`} title={x.naa}>{name}</Link><span className="sub">{x.via === "rdm" ? "RDM" : "Datastore"}</span></td>
@@ -405,7 +457,7 @@ function DiskTable({ disks, selected, hops, onSelect, filter: urlFilter, onFilte
                   <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
                   <td className="n">{ms(h?.Read)}</td>
                   <td className={`n${blind ? " crit" : x.up < x.paths ? " warn" : ""}`} title={x.up < x.seen ? `${x.seen - x.up} more path${x.seen - x.up > 1 ? "s" : ""} through an HBA that is not logged in` : undefined}>{x.ip ? (x.seen ? "SDC" : <>SDC<span className="sub">not seen</span></>) : `${x.up} of ${x.paths}`}{!x.ip && x.fabrics.length === 1 && <span className="sub warn">{x.fabrics[0]} only</span>}</td>
-                  {disks.length > 1 && <td className="n"><button className="lnk" type="button" aria-pressed={selected === x.naa} onClick={() => onSelect(selected === x.naa ? "" : x.naa)}>{selected === x.naa ? "Show all" : "Path"}</button></td>}
+                  {disks.length > 1 && <td className="n"><button className="lnk" type="button" onClick={() => onSelect(x.naa)} aria-label={`Show the SAN path of ${name}`}>Path</button></td>}
                 </tr>
               );
             })}
@@ -414,11 +466,12 @@ function DiskTable({ disks, selected, hops, onSelect, filter: urlFilter, onFilte
       </div>
       {!f && list.length > 6 && (
         <p className="note dfoot">
-          <span>{more ? list.length : 6} of {list.length}</span>
+          <span>{more ? `${list.length} disks` : folded ? `${list.length} disks${shown.length < rows.length ? `, ${shown.length} of ${rows.length} rows` : ""}, grouped by storage group` : `6 of ${list.length}`}</span>
           <button className="linkish" type="button" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Show fewer" : `Show all ${list.length}`}</button>
         </p>
       )}
       {f && list.length === 0 && <p className="note dfoot">No disk matches “{filter.trim()}”.</p>}
+      </div>
     </section>
   );
 }
@@ -439,11 +492,13 @@ function More({ d, disks, tab, onTab }: { d: VMDetail; disks: Disk[]; tab: strin
   const def = issues.length ? "issues" : tabs[0].k;
   const cur = tabs.some((t) => t.k === tab) ? tab : def;
   return (
-    <section className="pn" aria-label="More about this VM">
-      <div className="tabs pad" role="tablist">
-        {tabs.map((t) => <button key={t.k} role="tab" type="button" aria-selected={cur === t.k} onClick={() => onTab(t.k === def ? "" : t.k)}>{t.label}<small>{t.n}</small></button>)}
+    <section className="pn vmp" aria-label="More about this VM">
+      <div className="ph tabbed">
+        <div className="tabs vmp-tabs" role="tablist" aria-label="More about this VM" onKeyDown={tabKeys(tabs.map((t) => t.k), cur, (k) => onTab(k === def ? "" : k), (k) => `more-${k}`)}>
+          {tabs.map((t) => <button key={t.k} id={`more-${t.k}`} role="tab" type="button" aria-selected={cur === t.k} aria-controls="vmp-more" tabIndex={cur === t.k ? 0 : -1} onClick={() => onTab(t.k === def ? "" : t.k)}>{t.label}<small>{t.n}</small></button>)}
+        </div>
       </div>
-      <div className="vmp-more" role="tabpanel">
+      <div className="vmp-more" id="vmp-more" role="tabpanel" aria-labelledby={`more-${cur}`}>
       {cur === "hbas" && (
         <div className="scroll">
           <table>
@@ -477,7 +532,7 @@ function More({ d, disks, tab, onTab }: { d: VMDetail; disks: Disk[]; tab: strin
               {shared.length > 40 && <span className="note"> and {shared.length - 40} more</span>}
             </div>
           )}
-          {disks.some((x) => x.via === "rdm") && <p className="note">RDMs are this VM's own (or its cluster partners'); they are in the disk list.</p>}
+          {disks.some((x) => x.via === "rdm") && <p className="note">RDMs are this VM's own (or its cluster partners'); they are in the Disks tab.</p>}
         </div>
       )}
       {cur === "issues" && (

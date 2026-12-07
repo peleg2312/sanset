@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, enc, type Freshness, type SourceAge } from "../api";
+import { api, arrayLabel, enc, type Freshness, type SourceAge } from "../api";
 
 /** One cached /api/freshness answer, polled every minute by the layout and any page that shows a note. */
 export function useFreshness() {
@@ -27,21 +27,24 @@ export type StaleScope = {
   switches?: string[];
 };
 
-function line(s: SourceAge, objs: string[]): string {
-  const list = objs.length > 4 ? `${objs.slice(0, 4).join(", ")} and ${objs.length - 4} more` : objs.join(", ");
-  const subj = s.Type === "unisphere" ? `PowerMax ${list}`.trim()
-    : s.Type === "powerflex" ? `PowerFlex ${list}`.trim()
+// One short line: what, how old, which source. The full object list and last answer time go to the tooltip.
+function line(s: SourceAge, objs: string[]): { text: string; detail: string } {
+  const many = (n: number, one: string, kind: string) => (n === 1 ? one : n > 1 ? `${n} ${kind}` : "");
+  const subj = s.Type === "unisphere" ? (many(objs.length, `PowerMax ${arrayLabel(objs[0] ?? "")}`, "PowerMax arrays") || "PowerMax")
+    : s.Type === "powerflex" ? (many(objs.length, `PowerFlex ${objs[0]}`, "PowerFlex systems") || "PowerFlex")
       : s.Type === "mds" ? `Switch ${s.Name}`
         : s.Type === "aria" ? "VM latency and IOPS"
           : s.Type === "openshift" ? `OpenShift ${s.Name}` : `${s.Label} ${s.Name}`;
-  const when = s.LastSuccess ? ` (${s.Label} ${s.Name} last answered ${hhmm(s.LastSuccess)})` : "";
-  return `${subj} numbers are ${ageText(s.AgeSeconds ?? 0)} old${when}`;
+  const own = s.Type === "mds" || s.Type === "openshift" ? "" : ` (${s.Name})`;
+  const list = objs.length > 1 ? `${objs.map(arrayLabel).join(", ")}. ` : "";
+  const when = s.LastSuccess ? `${s.Label} ${s.Name} last answered ${hhmm(s.LastSuccess)}` : `${s.Label} ${s.Name} has not answered yet`;
+  return { text: `${subj}, numbers ${ageText(s.AgeSeconds ?? 0)} old${own}`, detail: `${list}${when}` };
 }
 
 /** The stale lines for a page's scope (pure, for tests and the note). */
-export function staleLines(f: Freshness | undefined, sc: StaleScope): { key: string; type: string; text: string }[] {
+export function staleLines(f: Freshness | undefined, sc: StaleScope): { key: string; type: string; text: string; detail: string }[] {
   if (!f) return [];
-  const out: { key: string; type: string; text: string }[] = [];
+  const out: { key: string; type: string; text: string; detail: string }[] = [];
   for (const s of f.Sources) {
     if (!s.Stale || !sc.types.includes(s.Type)) continue;
     let objs = s.Covers ?? [];
@@ -51,7 +54,7 @@ export function staleLines(f: Freshness | undefined, sc: StaleScope): { key: str
       if (!objs.length) continue;
     }
     if (s.Type === "mds" && sc.switches && !sc.switches.includes(s.Name)) continue;
-    out.push({ key: `${s.Type}/${s.Name}`, type: s.Type, text: line(s, objs) });
+    out.push({ key: `${s.Type}/${s.Name}`, type: s.Type, ...line(s, objs) });
   }
   return out;
 }
@@ -64,7 +67,7 @@ export function StaleNote(sc: StaleScope) {
   return (
     <div className="stale-note" role="status">
       {lines.map((l) => (
-        <span key={l.key}>
+        <span key={l.key} title={l.detail}>
           <b>Stale:</b> {l.text}. <Link to={`/sources?open=${enc(l.type)}`}>Sources</Link>
         </span>
       ))}
