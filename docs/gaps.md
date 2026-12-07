@@ -28,8 +28,12 @@ An Aria refill is pulled in 30-minute steps, one per cycle
 (`aria.Collector.RefillStep`): a whole day for 18k VMs in one cycle is ~40M
 samples and ran the collector out of memory (11 GB) in the full-scale
 simulation. In steps a day is caught up in about four hours, peaking near
-350 MB per Aria. Unisphere cannot step (its `time_range` always ends now); a
-24-hour refill of one Unisphere server peaked at about 200 MB.
+350 MB per Aria. Each cycle pulls the current window (last two intervals)
+first, then one refill step if the time left before the cycle deadline covers
+it. Current latency never waits behind a refill. `sanset_pull_refill_pending_seconds`
+shows how much is still to refill. Unisphere cannot step (its `time_range`
+always ends now), so each call already holds the current interval; a 24-hour
+refill of one Unisphere server peaked at about 200 MB.
 
 Each gap bucket is handed to a refill **once**. A bucket that stays short
 afterwards is beyond the source's history; it keeps showing in the metrics but

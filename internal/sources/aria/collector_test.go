@@ -111,19 +111,139 @@ func TestCollectorCycle(t *testing.T) {
 		t.Errorf("refill begin %v, want %v", begins, want)
 	}
 
-	// The gap checker asks for a refill from 3 hours ago: the next window starts there.
+	// The gap checker asks for a refill from 3 hours ago. The current window
+	// is pulled first (last two intervals), then one refill step from there.
 	from := now.Add(-3 * time.Hour)
 	col.RefillFrom(from)
 	begins, ends = nil, nil
-	if _, err := col.Cycle(context.Background(), now.Add(25*time.Minute)); err != nil {
+	now3 := now.Add(25 * time.Minute)
+	if _, err := col.Cycle(context.Background(), now3); err != nil {
 		t.Fatal(err)
 	}
-	if len(begins) == 0 || begins[0] != from.Add(-5*time.Minute).UnixMilli() {
-		t.Errorf("gap refill begin %v, want %v", begins, from.Add(-5*time.Minute).UnixMilli())
+	// 2 current batches + 1 re-fetch, then 2 refill batches.
+	if len(begins) != 5 {
+		t.Fatalf("%d queries, want 5: %v", len(begins), begins)
 	}
-	// One catch-up step per cycle: the window is capped at RefillStep.
-	if len(ends) == 0 || ends[0] != from.Add(25*time.Minute).UnixMilli() {
-		t.Errorf("gap refill end %v, want begin + 30m", ends)
+	for i := range 3 {
+		if begins[i] != now3.Add(-10*time.Minute).UnixMilli() || ends[i] != now3.UnixMilli() {
+			t.Errorf("query %d: %d..%d, want current window first", i, begins[i], ends[i])
+		}
+	}
+	for i := 3; i < 5; i++ {
+		if begins[i] != from.UnixMilli() || ends[i] != from.Add(30*time.Minute).UnixMilli() {
+			t.Errorf("query %d: %d..%d, want refill step from %d", i, begins[i], ends[i], from.UnixMilli())
+		}
+	}
+}
+
+// After a long Aria outage, every cycle still pulls current data (lag stays
+// one interval), and the gap is refilled one step per cycle behind it.
+func TestCollectorCurrentFirstAfterGap(t *testing.T) {
+	t.Setenv("SANSET_TEST_ARIA_PW", "pw")
+	inner := fakeAria(t)
+	defer inner.Close()
+	var mu sync.Mutex
+	down := false
+	type win struct{ b, e int64 }
+	var wins []win
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != pathQuery {
+			proxy(inner.URL, w, r)
+			return
+		}
+		var q statsQuery
+		json.NewDecoder(r.Body).Decode(&q)
+		mu.Lock()
+		defer mu.Unlock()
+		if down {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		wins = append(wins, win{q.Begin, q.End})
+		// One sample per resource at the newest 5-minute boundary in the window.
+		ts := time.UnixMilli(q.End).Truncate(5 * time.Minute).UnixMilli()
+		var out []map[string]any
+		for _, id := range q.ResourceID {
+			out = append(out, map[string]any{"resourceId": id, "stat-list": map[string]any{"stat": []any{
+				map[string]any{"timestamps": []int64{ts}, "statKey": map[string]string{"key": "virtualDisk|totalReadLatency_average"}, "data": []float64{1}},
+			}}})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"values": out})
+	}))
+	defer srv.Close()
+	src := testSource(srv.URL)
+	src.Budget.Retries = 0
+	c, err := New(src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := NewCollector(c)
+	t0 := time.Date(2026, 12, 1, 0, 0, 30, 0, time.UTC)
+	if _, err := col.Cycle(context.Background(), t0); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	down = true
+	mu.Unlock()
+	if _, err := col.Cycle(context.Background(), t0.Add(5*time.Minute)); err == nil {
+		t.Fatal("want error while Aria is down")
+	}
+	mu.Lock()
+	down = false
+	mu.Unlock()
+
+	prevPending := 1e18
+	for i := range 6 {
+		now := t0.Add(24*time.Hour + time.Duration(i)*5*time.Minute)
+		mu.Lock()
+		wins = nil
+		mu.Unlock()
+		res, err := col.Cycle(context.Background(), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Pull.Lag > 5*time.Minute {
+			t.Errorf("cycle %d: lag %v, want current data despite the gap", i, res.Pull.Lag)
+		}
+		if wins[0].e != now.UnixMilli() {
+			t.Errorf("cycle %d: first query ends %v, want now", i, time.UnixMilli(wins[0].e))
+		}
+		last := wins[len(wins)-1]
+		if time.Duration(last.e-last.b)*time.Millisecond != 30*time.Minute {
+			t.Errorf("cycle %d: refill window %v, want 30m", i, time.Duration(last.e-last.b)*time.Millisecond)
+		}
+		var pending float64 = -1
+		for _, s := range res.State {
+			if s.Name == "sanset_pull_refill_pending_seconds" {
+				pending = s.Value
+			}
+		}
+		if pending <= 0 || pending >= prevPending {
+			t.Errorf("cycle %d: pending %v, want shrinking from %v", i, pending, prevPending)
+		}
+		prevPending = pending
+	}
+}
+
+func TestRefillFits(t *testing.T) {
+	col := &Collector{RefillStep: 30 * time.Minute}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	tests := []struct {
+		took, win time.Duration
+		want      bool
+	}{
+		{10 * time.Second, 10 * time.Minute, true},  // est 30s < 60s left
+		{30 * time.Second, 10 * time.Minute, false}, // est 90s > 60s left
+		{50 * time.Second, 40 * time.Minute, true},  // window longer than a step: est = took
+	}
+	for _, tt := range tests {
+		if got := col.refillFits(ctx, tt.took, tt.win); got != tt.want {
+			t.Errorf("took %v win %v: %v, want %v", tt.took, tt.win, got, tt.want)
+		}
+	}
+	if !col.refillFits(context.Background(), time.Hour, time.Minute) {
+		t.Error("no deadline: want true")
 	}
 }
 
