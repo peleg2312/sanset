@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -63,7 +64,7 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 		Data   struct {
 			Result []struct {
 				Metric map[string]string `json:"metric"`
-				Values [][2]any          `json:"values"`
+				Values points            `json:"values"`
 			} `json:"result"`
 		} `json:"data"`
 	}
@@ -75,17 +76,63 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 	}
 	out := make([]Series, 0, len(body.Data.Result))
 	for _, r := range body.Data.Result {
-		s := Series{Labels: r.Metric, Points: make([][2]float64, 0, len(r.Values))}
-		for _, p := range r.Values {
-			ts, _ := p[0].(float64)
-			str, _ := p[1].(string)
-			f, err := strconv.ParseFloat(str, 64)
-			if err != nil {
-				continue
-			}
-			s.Points = append(s.Points, [2]float64{ts, f})
+		if r.Values == nil {
+			r.Values = points{}
 		}
-		out = append(out, s)
+		out = append(out, Series{Labels: r.Metric, Points: r.Values})
 	}
 	return out, nil
+}
+
+// points are the [unix seconds, "value"] pairs of one query_range series.
+// They decode straight into floats, by hand, one call per series: decoding
+// into [][2]any allocated an interface and a string per point, and the
+// estate-wide queries return hundreds of thousands of points. Points whose
+// value does not parse are skipped.
+type points [][2]float64
+
+func (ps *points) UnmarshalJSON(b []byte) error {
+	bad := func() error { return fmt.Errorf("metrics: values are not [time, \"value\"] pairs: %.60s", b) }
+	b = bytes.TrimSpace(b)
+	if string(b) == "null" {
+		*ps = nil
+		return nil
+	}
+	if len(b) < 2 || b[0] != '[' || b[len(b)-1] != ']' {
+		return bad()
+	}
+	out := make(points, 0, bytes.Count(b, []byte("]"))-1)
+	rest := bytes.TrimSpace(b[1 : len(b)-1])
+	for len(rest) > 0 {
+		if rest[0] != '[' {
+			return bad()
+		}
+		end := bytes.IndexByte(rest, ']')
+		if end < 0 {
+			return bad()
+		}
+		ts, val, ok := bytes.Cut(rest[1:end], []byte(","))
+		if !ok {
+			return bad()
+		}
+		rest = bytes.TrimSpace(rest[end+1:])
+		if len(rest) > 0 {
+			if rest[0] != ',' {
+				return bad()
+			}
+			rest = bytes.TrimSpace(rest[1:])
+		}
+		t, _ := strconv.ParseFloat(string(bytes.TrimSpace(ts)), 64)
+		val = bytes.TrimSpace(val)
+		if len(val) < 2 || val[0] != '"' || val[len(val)-1] != '"' {
+			continue // values are strings in the Prometheus API
+		}
+		v, err := strconv.ParseFloat(string(val[1:len(val)-1]), 64)
+		if err != nil {
+			continue
+		}
+		out = append(out, [2]float64{t, v})
+	}
+	*ps = out
+	return nil
 }
