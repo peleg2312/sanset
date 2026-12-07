@@ -1,0 +1,41 @@
+# Fabric congestion
+
+`/congestion` (API `GET /api/fabric/congestion`, MCP tool `fabric_congestion`) sorts Cisco MDS ports in
+congestion over the last 15 minutes into culprits, links spreading it and victims, the way Cisco's MDS
+congestion guide reads the counters
+([RxWait white paper](https://www.cisco.com/c/en/us/td/docs/dcn/whitepapers/identifying-san-congestion-victims-with-cisco-mds-rxwait-counter.html)).
+
+## Counters
+
+From `show interface counters detailed`, every 5 minutes (docs/mds.md):
+
+- **TxWait** (`sanset_mds_port_txwait_total`, 2.5 µs ticks): the port had frames to send and no transmit
+  credits.
+- **RxWait** (`sanset_mds_port_rxwait_total`, 2.5 µs ticks, NX-OS 8.5 and later, 9.x): the switch held receive
+  credits back from the device. New in this release; switches that do not report it simply have no victims
+  by RxWait, and the page says so.
+- Utilization, credit loss recoveries and timeout discards, as before.
+
+## Rules
+
+Waiting counts from the TxWait warning level in Settings (1% of the time).
+
+| Port | Reading | Role |
+| --- | --- | --- |
+| Host or array port, TxWait (or a credit loss), link under 70% | Slow drain: the device is slow to return credits | culprit |
+| Host or array port, TxWait on a link over 70%, or any link over 90% | Over-utilization: the device asks for more than its link carries | culprit |
+| Link between switches (E/TE, port channel), TxWait | The switch at the other end is not taking frames | spreading |
+| Link between switches, RxWait | This switch holds credits back on the link: a slow device on this switch | spreading |
+| Host or array port, RxWait | Held back by congestion it did not cause | victim |
+
+Array ports are PowerMax front-end ports (from Unisphere, or the EMC OUI) and NetApp LIFs (OUI 00:a0:98). A
+port with several logins is a UCS fabric interconnect uplink. Each row also shows the worst 15 minutes of
+TxWait in the last 24 hours.
+
+## Not covered yet (needs `sanset probe` on site first)
+
+- OBFL history (`show logging onboard txwait`): congestion before SANset started polling.
+- FPIN / DIRL (NX-OS 8.5+ with FPM): which hosts the switch already notified or rate-limited.
+- Port-monitor trips (`show port-monitor`): the switch's own alarms.
+
+Their output format differs by release and none is in the recorded fixtures, so they wait for real output.

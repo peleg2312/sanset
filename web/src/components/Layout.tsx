@@ -38,6 +38,7 @@ const icons: Record<string, string> = {
   ask: "M4 5h16v11H9l-5 4z M8 9h8 M8 12h5",
   checks: "M4 6l2 2 4-4 M4 13l2 2 4-4 M4 20l2 2 4-4 M13 6h8 M13 13h8 M13 20h8",
   neighbours: "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M2 20c0-3 2.7-5 6-5s6 2 6 5 M14.5 15.2c.5-.1 1-.2 1.5-.2 3.3 0 6 2 6 5",
+  congestion: "M3 12h4l2-5 3 10 2-5h7 M17 8l4 4-4 4",
   history: "M12 7v5l3 2 M3.5 12a8.5 8.5 0 1 0 2.5-6 M3 3v4h4",
   change: "M9 4h6v3H9z M7 5H5v16h14V5h-2 M8 12l3 3 5-6",
   sources: "M9 2v6 M15 2v6 M6 8h12v4a6 6 0 0 1-12 0z M12 18v4",
@@ -103,6 +104,7 @@ export function Layout() {
           <span className="grp">Fabric and change</span>
           <Item to="/fabric" icon="fabric" label="Fabrics and zones" badge={fabricIssues} />
           <Item to="/checks" icon="checks" label="Health checks" />
+          <Item to="/congestion" icon="congestion" label="Congestion" />
           <Item to="/flows" icon="flows" label="SAN flows" />
           <Item to="/history" icon="history" label="What changed" />
           <Item to="/change" icon="change" label="Check a change" />
