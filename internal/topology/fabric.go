@@ -14,12 +14,14 @@ type Switch struct {
 	ZonesRead               bool
 	Ports, PortsUp, Logins  int
 	HostHBAs                int // logins that are known ESXi HBAs
+	AnalyticsPorts          []string
+	AnalyticsNote           string // why there is no flow data, when AnalyticsPorts is empty
 }
 
 // Switches lists every polled switch, fabric A first.
 func (s *Snapshot) Switches(ctx context.Context) ([]Switch, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT w.name, w.fabric, w.collected, w.zones_read,
+SELECT w.name, w.fabric, w.collected, w.zones_read, w.analytics_ports, w.analytics_note,
  (SELECT count(*) FROM switch_ports p WHERE p.switch = w.name),
  (SELECT count(*) FROM switch_ports p WHERE p.switch = w.name AND lower(p.state) IN ('up','trunking')),
  (SELECT count(*) FROM fabric_logins l WHERE l.switch = w.name),
@@ -32,9 +34,11 @@ FROM switches w ORDER BY w.fabric, w.name`)
 	var out []Switch
 	for rows.Next() {
 		var w Switch
-		if err := rows.Scan(&w.Name, &w.Fabric, &w.Collected, &w.ZonesRead, &w.Ports, &w.PortsUp, &w.Logins, &w.HostHBAs); err != nil {
+		var ap string
+		if err := rows.Scan(&w.Name, &w.Fabric, &w.Collected, &w.ZonesRead, &ap, &w.AnalyticsNote, &w.Ports, &w.PortsUp, &w.Logins, &w.HostHBAs); err != nil {
 			return nil, err
 		}
+		w.AnalyticsPorts = strings.Fields(ap)
 		out = append(out, w)
 	}
 	return out, rows.Err()

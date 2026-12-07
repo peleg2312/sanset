@@ -26,6 +26,9 @@ Read-only: the client only sends `cli_show`, and every command must pass
   The VM path gets the MDS port and VSAN of each HBA and the zoned array ports.
   Issues: `hba_not_logged_in`, `hba_not_zoned` (only on a fabric whose zones
   were read), `zone_member_unresolved`.
+- SAN Analytics, where the switch has it: per-flow ECT and DAL counters
+  (`sanset_mds_flow_*`), one `show analytics query` per side per cycle, plus
+  per-LUN detail on demand. See docs/flows.md.
 
 ## Assumptions to check on site (`sanset probe -source mds-a1`)
 

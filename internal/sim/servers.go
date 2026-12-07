@@ -184,6 +184,48 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		tb := used / (1 << 40)
 		writeJSON(w, map[string]any{"srpId": "SRP_1", "srp_capacity": map[string]any{"usable_used_tb": tb * 0.45, "usable_total_tb": tb * 0.8, "subscribed_total_tb": tb}})
 	})
+	// Per-device metrics (on demand): one device, at most 60 minutes.
+	mux.HandleFunc("POST /univmax/restapi/performance/Volume/metrics", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			SystemID, VolumeStartRange, VolumeEndRange string
+			StartDate, EndDate                         int64
+		}
+		if err := json.NewDecoder(r.Body).Decode(&q); err != nil || q.EndDate-q.StartDate > 3600000 {
+			http.Error(w, `{"message":"Time range CANNOT be more than 60 minutes"}`, http.StatusBadRequest)
+			return
+		}
+		a, ok := byID[q.SystemID]
+		if !ok {
+			http.Error(w, `{"message":"System not found"}`, http.StatusNotFound)
+			return
+		}
+		var dev *Device
+		for _, d := range e.ByArray[a] {
+			if d.ID == q.VolumeStartRange {
+				dev = d
+			}
+		}
+		if dev == nil || len(dev.SGs) == 0 {
+			http.Error(w, `{"message":"No performance data: the volume is not in a storage group with a masking view"}`, http.StatusBadRequest)
+			return
+		}
+		hot := false
+		for _, sg := range dev.SGs {
+			hot = hot || e.HotSGs[a][sg]
+		}
+		var res []any
+		for t := q.StartDate - q.StartDate%300000 + 300000; t <= q.EndDate; t += 300000 {
+			k := dev.NAA
+			rt := 0.4 + 0.8*noise(k, t/300000)
+			if hot {
+				rt = 7 + 12*noise(k, t/300000)
+			}
+			res = append(res, map[string]any{"timestamp": t, "ResponseTime": rt, "ReadResponseTime": rt * 0.7, "WriteResponseTime": rt * 1.3,
+				"IoRate": 50 + 400*noise(k+"io", t/300000), "HostMBs": 2 + 30*noise(k+"mb", t/300000)})
+		}
+		writeJSON(w, map[string]any{"expirationTime": q.EndDate, "count": len(res), "maxPageSize": 1000, "id": "sim",
+			"resultList": map[string]any{"result": res, "from": 1, "to": len(res)}})
+	})
 	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/volumes", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := byID[r.PathValue("id")]
 		if !ok {
@@ -355,6 +397,7 @@ func (e *Estate) MDS(i int) http.Handler {
 	}
 	ports := e.switchPorts(i)
 	zoneset := e.zoneset(fabric, vsan)
+	an := e.analytics(i, vsan)
 	var cookies sync.Map
 	var counter atomic.Int64
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -376,10 +419,11 @@ func (e *Estate) MDS(i int) http.Handler {
 				Type, Input string
 			} `json:"ins_api"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.API.Type != "cli_show" {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.API.Type != "cli_show" && req.API.Type != "cli_show_ascii") {
 			http.Error(w, "bad request", 400)
 			return
 		}
+		ascii := req.API.Type == "cli_show_ascii"
 		cmds := strings.Split(req.API.Input, " ;")
 		if len(cmds) > 10 {
 			http.Error(w, "Request too large", http.StatusRequestEntityTooLarge)
@@ -389,6 +433,15 @@ func (e *Estate) MDS(i int) http.Handler {
 		var outs []any
 		for _, cmd := range cmds {
 			var body any
+			if ascii {
+				text, ok := an.answer(strings.TrimSpace(cmd), now)
+				if !ok {
+					outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": "", "clierror": "% Invalid command"})
+				} else {
+					outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": text})
+				}
+				continue
+			}
 			switch strings.TrimSpace(cmd) {
 			case "show version":
 				body = map[string]any{"nxos_ver_str": "9.4(1)", "chassis_id": "MDS 9706"}

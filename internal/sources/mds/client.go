@@ -114,6 +114,17 @@ type Output struct {
 // Show runs read-only show commands in one NX-API call and returns one Output
 // per command, in order. A refused command does not fail the others.
 func (c *Client) Show(ctx context.Context, cmds ...string) ([]Output, error) {
+	return c.run(ctx, "cli_show", "json", cmds)
+}
+
+// ShowText runs show commands as cli_show_ascii and returns each command's
+// printed text in Output.Body (a string). "show analytics query" prints
+// JSON as text, which cli_show does not wrap.
+func (c *Client) ShowText(ctx context.Context, cmds ...string) ([]Output, error) {
+	return c.run(ctx, "cli_show_ascii", "json", cmds)
+}
+
+func (c *Client) run(ctx context.Context, typ, format string, cmds []string) ([]Output, error) {
 	for _, cmd := range cmds {
 		if !config.SafeShow(cmd) {
 			return nil, fmt.Errorf("mds: %q: %w", cmd, httpx.ErrNotReadOnly)
@@ -122,7 +133,7 @@ func (c *Client) Show(ctx context.Context, cmds ...string) ([]Output, error) {
 	if len(cmds) > maxCommands {
 		return nil, fmt.Errorf("mds: %d commands in one call, NX-API takes %d", len(cmds), maxCommands)
 	}
-	req := insRequest{insAPI{Version: "1.0", Type: "cli_show", Chunk: "0", SID: "1", Input: strings.Join(cmds, " ;"), OutputFormat: "json"}}
+	req := insRequest{insAPI{Version: "1.0", Type: typ, Chunk: "0", SID: "1", Input: strings.Join(cmds, " ;"), OutputFormat: format}}
 	var raw []byte
 	err := c.http.PostJSON(ctx, "/ins", req, &raw)
 	var se *httpx.StatusError
@@ -161,8 +172,13 @@ func (c *Client) Show(ctx context.Context, cmds ...string) ([]Output, error) {
 			continue
 		}
 		// An empty result is "" rather than {}.
-		if b, ok := o["body"].(map[string]any); ok {
+		switch b := o["body"].(type) {
+		case map[string]any:
 			res[i].Body = b
+		case string:
+			if typ == "cli_show_ascii" {
+				res[i].Body = b
+			}
 		}
 	}
 	return res, nil

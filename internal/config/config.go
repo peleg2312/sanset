@@ -403,7 +403,18 @@ func (c *Config) Validate() error {
 // with "show ", and has no command separator, pipe or redirect that could
 // chain a second command or write a file.
 func SafeShow(cmd string) bool {
-	return strings.HasPrefix(cmd, "show ") && !strings.ContainsAny(cmd, ";|>\n\r")
+	if !strings.HasPrefix(cmd, "show ") || strings.ContainsAny(cmd, ";|>\n\r") {
+		return false
+	}
+	// "show analytics query '...' clear" zeroes the switch's flow counters,
+	// and "differential" moves the baseline other readers (NDFC SAN Insights)
+	// depend on. Neither word is ever needed in a query SANset sends.
+	for _, f := range strings.Fields(strings.ToLower(cmd)) {
+		if f == "clear" || f == "differential" {
+			return false
+		}
+	}
+	return true
 }
 
 // Deadline is the cycle deadline: 60% of the interval (load rules in CLAUDE.md).
