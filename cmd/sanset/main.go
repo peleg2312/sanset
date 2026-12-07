@@ -260,7 +260,7 @@ func runAPI(ctx context.Context, args []string) error {
 	default:
 		return errors.New("api: set collector_url (or topology_path for a local file)")
 	}
-	s := &api.Server{Snaps: snaps, UI: web.Dist(), Sources: api.SourceList(cfg.Sources), CollectorURL: cfg.API.CollectorURL}
+	s := &api.Server{Snaps: snaps, UI: web.Dist(), Sources: api.SourceList(cfg.Sources), CollectorURL: cfg.API.CollectorURL, Owners: cfg.API.Owners}
 	go config.Watch(ctx, *cfgPath, 30*time.Second, func(n *config.Config) { s.SetSources(n.Sources) })
 	if cfg.API.VMAuthURL != "" {
 		vc, err := metrics.NewVMClient(cfg.API.VMAuthURL, cfg.API.Metrics)

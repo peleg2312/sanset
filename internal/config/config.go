@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -41,6 +42,18 @@ type API struct {
 	Metrics      MetricsRead `yaml:"metrics"`       // optional credentials and CA for vmauth_url
 	Poll         Duration    `yaml:"poll"`          // default 30s
 	Auth         Auth        `yaml:"auth"`          // sign-in; empty ldap_urls = no sign-in (dev only)
+	// Owners name who owns each storage group on the Capacity page. Rules
+	// are tried in order; the first whose pattern matches wins. With no rule
+	// matching, the owner is whoever uses the group (vSphere cluster or
+	// OpenShift namespace).
+	Owners []OwnerRule `yaml:"owners"`
+}
+
+// OwnerRule turns a name into an owner, e.g. match '^SG_([A-Z0-9]+)_' owner '$1'.
+type OwnerRule struct {
+	Match string `yaml:"match"` // Go regular expression
+	On    string `yaml:"on"`    // what it is matched against: group (default), cluster (vSphere or OpenShift) or namespace
+	Owner string `yaml:"owner"` // template with $1, ${name}; default $1, or the whole match without a group
 }
 
 // MetricsRead holds optional read credentials for a VictoriaMetrics the site
@@ -365,6 +378,16 @@ func (c *Config) Validate() error {
 			} else if !strings.HasPrefix(u, "ldap://") && !strings.HasPrefix(u, "ldaps://") {
 				errs = append(errs, fmt.Errorf("api.auth: %s must start with ldaps:// or ldap://", u))
 			}
+		}
+	}
+	for i, o := range c.API.Owners {
+		if _, err := regexp.Compile(o.Match); err != nil || o.Match == "" {
+			errs = append(errs, fmt.Errorf("api.owners[%d]: match must be a regular expression: %v", i, err))
+		}
+		switch o.On {
+		case "", "group", "cluster", "namespace":
+		default:
+			errs = append(errs, fmt.Errorf("api.owners[%d]: on must be group, cluster or namespace", i))
 		}
 	}
 	seen := map[string]bool{}

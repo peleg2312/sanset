@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, arrayLabel, bytes, enc, qs, type Capacity, type Pool } from "../api";
 import { Failed, Loading } from "../components/Status";
+import { capViews, GroupsView, OwnersView } from "./CapacityBreakdown";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax SRPs"], ["ontap", "ONTAP aggregates"], ["powerflex", "PowerFlex pools"]];
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", powerflex: "PowerFlex" };
@@ -94,6 +95,23 @@ function GroupBreakdown({ p, groups }: { p: Pool; groups: ArrayGroup[] }) {
 }
 
 export function CapacityPage() {
+  const [sp, setSp] = useSearchParams();
+  const view = sp.get("view") ?? "";
+  return (
+    <>
+      <nav className="crumbs" aria-label="Breadcrumb"><b>Capacity</b>{view && <> / <span>{capViews.find(([v]) => v === view)?.[1]}</span></>}</nav>
+      <div className="seg sm" role="tablist" aria-label="Capacity views" style={{ marginBottom: 14, width: "fit-content" }}>
+        {capViews.map(([v, l]) => (
+          <button key={v} type="button" role="tab" aria-selected={view === v} aria-pressed={view === v}
+            onClick={() => setSp(v ? new URLSearchParams({ view: v }) : new URLSearchParams(), { replace: true })}>{l}</button>
+        ))}
+      </div>
+      {view === "owners" ? <OwnersView /> : view === "groups" ? <GroupsView /> : <PoolsView />}
+    </>
+  );
+}
+
+function PoolsView() {
   const [platform, setPlatform] = useState("");
   const [win, setWin] = useState("90d");
   const [warn, setWarn] = useState(90);
@@ -112,7 +130,6 @@ export function CapacityPage() {
   const shown = all ? pools : pools.slice(0, 8);
   return (
     <>
-      <nav className="crumbs" aria-label="Breadcrumb"><b>Capacity</b></nav>
       <div className="pagehead">
         <div>
           <h1>{first ? `${first.Name} on ${label(first)} fills first, in about ${days(first.DaysLeft)} days` : "No pool is growing toward full"}</h1>

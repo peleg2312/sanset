@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -24,6 +25,9 @@ type Metrics struct {
 	Now     func() time.Time
 	// Incident is when the hot spots started (default: 50 minutes ago).
 	Incident time.Time
+
+	gbOnce sync.Once
+	gb     map[string]float64
 }
 
 type gen struct {
@@ -362,6 +366,22 @@ func (m *Metrics) series(name, q string) []gen {
 				return 0
 			}})
 		}
+	case "sanset_powermax_storage_group_allocated_capacity":
+		// GB written in each group: 35-85% of what it is given, growing up to
+		// 6% of its size a month; backup and the OpenShift groups grow fastest.
+		now := m.now()
+		for k, prov := range m.groupBytes() {
+			k, prov := k, prov
+			array, sg, _ := strings.Cut(k, "/")
+			fill, grow := 0.35+0.5*frac(k+"fill"), 0.06*frac(k+"grow")
+			if strings.HasPrefix(sg, "SG_BACKUP") || strings.HasPrefix(sg, "SG_OCP_PROD") {
+				grow = 0.15
+			}
+			out = append(out, gen{labels: map[string]string{"array": array, "id": sg, "instance": "unis01"}, f: func(t float64) float64 {
+				f := math.Max(0.02, math.Min(0.98, fill-grow*(now-t)/(30*86400)))
+				return f * prov / (1 << 30)
+			}})
+		}
 	case "sanset_powermax_srp_used_bytes", "sanset_powermax_srp_capacity_bytes", "sanset_powermax_srp_subscribed_bytes":
 		now := m.now()
 		for _, s := range e.SRPs {
@@ -422,6 +442,23 @@ func (m *Metrics) series(name, q string) []gen {
 		}
 	}
 	return out
+}
+
+// groupBytes is the provisioned size of every PowerMax storage group, by "array/group".
+func (m *Metrics) groupBytes() map[string]float64 {
+	m.gbOnce.Do(func() {
+		m.gb = map[string]float64{}
+		for _, inv := range m.E.Inputs.PowerMax {
+			for _, a := range inv.Arrays {
+				for _, v := range a.Volumes {
+					for _, g := range v.SGs {
+						m.gb[a.Array+"/"+g] += float64(v.SizeBytes)
+					}
+				}
+			}
+		}
+	})
+	return m.gb
 }
 
 // pull gives plausible per-source pull numbers for the Sources page.

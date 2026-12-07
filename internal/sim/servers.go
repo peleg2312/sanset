@@ -272,6 +272,15 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		}
 		writeJSON(w, list)
 	})
+	sgGB := make([]map[string]float64, len(e.ByArray))
+	for a, devs := range e.ByArray {
+		sgGB[a] = map[string]float64{}
+		for _, d := range devs {
+			for _, sg := range d.SGs {
+				sgGB[a][sg] += float64(d.SizeBytes) / (1 << 30)
+			}
+		}
+	}
 	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/performance-categories/{cat}", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := byID[r.PathValue("id")]
 		if !ok {
@@ -328,8 +337,14 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 				if e.HotSGs[a][id] {
 					rt *= 15
 				}
-				ms = append(ms, map[string]any{"Timestamp": t.UnixMilli(), "HostIOs": math.Round(5000 * noise(id+"io", t.Unix())),
-					"ResponseTime": rt, "ReadResponseTime": rt * 0.8, "WriteResponseTime": rt * 1.3, "HostMBs": 200 * noise(id+"mb", t.Unix())})
+				row := map[string]any{"Timestamp": t.UnixMilli(), "HostIOs": math.Round(5000 * noise(id+"io", t.Unix())),
+					"ResponseTime": rt, "ReadResponseTime": rt * 0.8, "WriteResponseTime": rt * 1.3, "HostMBs": 200 * noise(id+"mb", t.Unix())}
+				if cat == "StorageGroup" {
+					// Capacity in GB, as Unisphere reports it: given, and 40-90% of it written.
+					gb := sgGB[a][id]
+					row["TotalCapacity"], row["AllocatedCapacity"] = gb, gb*(0.4+0.5*noise(id+"fill", 0))
+				}
+				ms = append(ms, row)
 			}
 			inst = append(inst, map[string]any{"id": id, "metrics": ms})
 		}

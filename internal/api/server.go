@@ -37,9 +37,13 @@ type Server struct {
 	// CollectorClient sends those reads; nil means a plain client (40 s timeout).
 	CollectorClient *http.Client
 
-	capCache  cache[*capacityResp]
-	heatCache cache[*heatmapResp]
-	srcCache  cache[*sourcesResp]
+	// Owners name storage group owners on the Capacity page (api.owners).
+	Owners []config.OwnerRule
+
+	capCache   cache[*capacityResp]
+	breakCache cache[*breakdown]
+	heatCache  cache[*heatmapResp]
+	srcCache   cache[*sourcesResp]
 	// impact answers per snapshot: a fabric's is ~36k VMs, so keep a few dozen
 	impCache snapCache[*topology.Impact]
 	// summary, clusters, storage groups and fabric: once per snapshot
@@ -145,6 +149,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	s.ocpRoutes(mux)
 	mux.HandleFunc("GET /api/capacity", s.capacity)
+	s.capRoutes(mux)
 	mux.HandleFunc("GET /api/heatmap", s.heatmap)
 	mux.HandleFunc("GET /api/sources", s.sources)
 	mux.HandleFunc("GET /api/reclaim", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
