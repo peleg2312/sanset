@@ -82,9 +82,17 @@ export function IOPSCell({ name, kind = "vm" }: { name: string; kind?: StatKind 
   return <>{q.data?.IOPS != null ? Math.round(q.data.IOPS).toLocaleString("en-US") : "–"}</>;
 }
 
+// The latency and sparkline cells of a row ask for the median of the same array: sort it once.
+const medians = new WeakMap<number[], number | null>();
+
 export function median(v: number[]): number | null {
   if (!v.length) return null;
-  const s = [...v].sort((a, b) => a - b);
-  return s[Math.floor(s.length / 2)];
+  let m = medians.get(v);
+  if (m === undefined) {
+    const s = [...v].sort((a, b) => a - b);
+    m = s[Math.floor(s.length / 2)];
+    medians.set(v, m);
+  }
+  return m;
 }
 

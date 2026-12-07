@@ -50,12 +50,15 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
   };
 
   return (
-    <div className={hero ? "search hero" : "search"} role="combobox" aria-expanded={open && hits.length > 0} aria-haspopup="listbox" aria-owns={`${id}-results`}>
+    <div className={hero ? "search hero" : "search"}>
       <label htmlFor={id} className="sr">Search the estate</label>
       <input
         id={id}
         ref={input}
         type="search"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={open && hits.length > 0}
         autoComplete="off"
         placeholder={hero ? "VM, host, datastore, NAA, WWN or PVC. Partial names work." : "Search a VM, host, datastore, NAA or WWN"}
         value={q}

@@ -210,7 +210,7 @@ export type VMStat = { Write: number | null; Read?: number | null; IOPS: number 
 
 export function ms(v: number | null | undefined): string {
   if (v == null) return "–";
-  return `${v >= 10 ? v.toFixed(1) : v.toFixed(1)} ms`;
+  return `${v.toFixed(1)} ms`;
 }
 
 /** Health of a latency against its normal: crit = slow by the API's rule, warn = drifting. */
