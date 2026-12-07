@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -396,8 +397,9 @@ type LUNFilter struct {
 	IDs            []int64  // when not nil, only LUNs with these row ids (an app filter)
 }
 
-// lunWhere turns a filter into a WHERE clause over luns l, and the ORDER BY
-// prefix that keeps the filter's storage groups in the order given.
+// lunWhere turns a filter into a WHERE clause over luns l, and a join that
+// gives each LUN its rank rk.r: the position of its first storage group in
+// the filter's list, so a page keeps the groups in the order given.
 func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 	var where []string
 	if f.Array != "" {
@@ -426,7 +428,20 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 		where = append(where, "l.id IN (SELECT m.lun_id FROM pmax_vol_sgs g JOIN pmax_volumes m ON m.id = g.volume WHERE g.sg IN ("+
 			strings.TrimSuffix(strings.Repeat("?,", len(sgs)), ",")+") AND m.array || '/' || g.sg IN ("+
 			strings.TrimSuffix(strings.Repeat("?,", len(f.Groups)), ",")+"))")
-		rank = "(SELECT min(CASE m.array || '/' || g.sg " + strings.Join(cases, " ") + " ELSE 1000000 END) FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = l.id), "
+		// The rank of every listed LUN in one grouped pass over the same
+		// index, not a correlated lookup per LUN (a LUN's best rank is among
+		// its listed groups, so the others need not be read).
+		var sgLits, gLits []string
+		for sg := range sgs {
+			sgLits = append(sgLits, sqlQuote(sg))
+		}
+		slices.Sort(sgLits)
+		for _, g := range f.Groups {
+			gLits = append(gLits, sqlQuote(g))
+		}
+		rank = " JOIN (SELECT m.lun_id AS id, min(CASE m.array || '/' || g.sg " + strings.Join(cases, " ") + " ELSE 1000000 END) AS r" +
+			" FROM pmax_vol_sgs g JOIN pmax_volumes m ON m.id = g.volume WHERE g.sg IN (" + strings.Join(sgLits, ",") +
+			") AND m.array || '/' || g.sg IN (" + strings.Join(gLits, ",") + ") GROUP BY m.lun_id) rk ON rk.id = l.id"
 	}
 	if f.Q != "" {
 		where, args = append(where, "l.naa LIKE ? ESCAPE '\\'"), append(args, "%"+likeEscape(strings.ToLower(f.Q))+"%")
@@ -531,8 +546,17 @@ func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow,
 	if none {
 		return nil, 0, nil
 	}
+	from := " FROM luns l"
+	if rank != "" {
+		// The rank join holds exactly the LUNs of the listed groups: drive the
+		// query from it rather than also testing each LUN against the list.
+		nf := f
+		nf.Groups = nil
+		w, args, _, _ = lunWhere(nf)
+		from += rank
+	}
 	var total int
-	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM luns l"+w, args...).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*)"+from+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	ob := orderBy(p.Sort, map[string]string{"naa": "l.naa", "kind": "l.kind, l.naa", "hosts": "l.host_count, l.naa", "vms": "l.vm_count, l.naa",
@@ -545,12 +569,12 @@ func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow,
 		sortCol = ", " + lunGroupSQL + " AS grp"
 	}
 	if rank != "" && p.Sort == "" {
-		ob, sortCol = rank+"l.naa", ""
+		ob, sortCol = "rk.r, l.naa", ""
 	}
 	// Two steps: pick the page's ids first, then fill in the columns for those
 	// rows only. One query with ORDER BY would make SQLite work out every
 	// correlated column for every matching LUN before it sorts.
-	ids, err := s.int64s(ctx, "SELECT l.id"+sortCol+" FROM luns l"+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
+	ids, err := s.int64s(ctx, "SELECT l.id"+sortCol+from+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
 	if err != nil || len(ids) == 0 {
 		return nil, total, err
 	}
