@@ -1,0 +1,147 @@
+// Package grafana generates the Grafana pack in deploy/grafana: dashboards
+// and alert rules over the series SANset writes to VictoriaMetrics.
+// The files are written by `go test ./internal/grafana -update`; CI checks
+// they match this code (docs/grafana.md).
+package grafana
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/peleg2312/sanset/internal/config"
+)
+
+// Rule is one alert. Query has no comparison, so the same rule can be
+// written as a Prometheus/vmalert rule ("Query Op Value") and as a Grafana
+// rule (query, reduce last, threshold).
+type Rule struct {
+	Group    string
+	Name     string
+	Query    string
+	Op       string // ">" or "<"
+	Value    float64
+	For      string // "0m" fires on the first evaluation
+	Severity string // warning | critical
+	Summary  string // may use {{ $labels.x }}
+	Why      string
+}
+
+// Expr is the Prometheus form of the rule.
+// "and"/"or" bind looser than a comparison, so such queries get brackets.
+func (r Rule) Expr() string {
+	q := r.Query
+	if strings.Contains(q, " and ") || strings.Contains(q, " or ") || strings.Contains(q, " unless ") {
+		q = "(" + q + ")"
+	}
+	return fmt.Sprintf("%s %s %s", q, r.Op, num(r.Value))
+}
+
+func num(v float64) string {
+	return strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%.6f", v), "0"), ".")
+}
+
+// Samples arrive every 5 minutes (state series re-emitted every 5), a
+// little over the 5-minute lookback of an instant query, so bare gauges are
+// read with last_over_time.
+
+// Rules returns every alert. Thresholds come from SANset's built-in limits
+// (Settings > Thresholds), so Grafana and the UI agree on "busy" and "slow".
+func Rules() []Rule {
+	t := config.DefaultThresholds
+	port := `instance, fabric, port`
+	return []Rule{
+		// Collectors: is SANset itself seeing everything?
+		{"sanset-collectors", "SansetSourceStale",
+			`time() - max by (source, instance) (sanset_source_last_success_timestamp)`, ">", 900, "5m", "warning",
+			`{{ $labels.source }} {{ $labels.instance }}: no successful pull for over 15 minutes`,
+			"The collector cannot read this source. Pages show older numbers for everything behind it. Check the Sources page for the error."},
+		{"sanset-collectors", "SansetSourceFailing",
+			`max by (source, instance) (increase(sanset_pull_failures_total[30m]))`, ">", 2, "0m", "warning",
+			`{{ $labels.source }} {{ $labels.instance }}: pulls are failing`,
+			"Three or more failed pulls in 30 minutes. The circuit breaker backs off; missed windows are refilled where the source keeps history."},
+		{"sanset-collectors", "SansetMetricGaps",
+			`min by (source, instance) (sanset_gap_coverage_ratio)`, "<", 0.95, "15m", "warning",
+			`{{ $labels.source }} {{ $labels.instance }}: under 95% of expected samples stored`,
+			"The gap checker found missing samples it could not refill (docs/gaps.md)."},
+		{"sanset-collectors", "SansetNoCollectorLeader",
+			`max(sanset_collector_leader) or vector(0)`, "<", 1, "5m", "critical",
+			`No active SANset collector`,
+			"Neither collector pod holds the Lease, so nothing is polled. Check the collector pods."},
+
+		// Fabric: Cisco MDS ports.
+		{"sanset-fabric", "SansetPortCreditLoss",
+			`max by (` + port + `) (increase(sanset_mds_port_credit_loss_total[10m]))`, ">", 0, "0m", "critical",
+			`{{ $labels.instance }} {{ $labels.port }}: credit loss recovery`,
+			"The port ran out of buffer credits for a full second and was reset (Cisco port-monitor credit-loss-reco). Usually a slow-drain device on this link."},
+		{"sanset-fabric", "SansetPortTxWait",
+			`max by (` + port + `) (rate(sanset_mds_port_txwait_total[15m])) * 2.5e-4`, ">", t.TxWaitBad, "15m", "warning",
+			`{{ $labels.instance }} {{ $labels.port }}: TxWait over ` + num(t.TxWaitBad) + `% of the time`,
+			"Frames waited for credits (TxWait ticks are 2.5 us). On an F port the attached device is slow to take frames; on an ISL the far switch is congested."},
+		{"sanset-fabric", "SansetPortBusy",
+			`max by (` + port + `) (avg_over_time(sanset_mds_port_utilization_ratio[15m])) * 100`, ">", t.PortBad, "15m", "warning",
+			`{{ $labels.instance }} {{ $labels.port }}: over ` + num(t.PortBad) + `% of line rate`,
+			"Sustained high throughput. Hosts on this port queue behind each other."},
+		{"sanset-fabric", "SansetPortCRC",
+			`max by (` + port + `) (increase(sanset_mds_port_crc_errors_total[15m]))`, ">", 5, "0m", "warning",
+			`{{ $labels.instance }} {{ $labels.port }}: CRC errors`,
+			"Bad frames arrive on this port: a dirty or failing optic or cable (Cisco port-monitor invalid-crc)."},
+		{"sanset-fabric", "SansetPortTimeoutDiscards",
+			`max by (` + port + `) (increase(sanset_mds_port_timeout_discards_total[15m]))`, ">", 50, "0m", "warning",
+			`{{ $labels.instance }} {{ $labels.port }}: frames dropped after waiting too long`,
+			"The switch threw frames away because they could not be sent in time: congestion or slow drain (Cisco port-monitor timeout-discards)."},
+		{"sanset-fabric", "SansetPortWentDown",
+			`max by (` + port + `) (max_over_time(sanset_mds_port_up[1d]) - last_over_time(sanset_mds_port_up[10m]))`, ">", 0, "10m", "warning",
+			`{{ $labels.instance }} {{ $labels.port }}: port was up today and is down now`,
+			"A link went down. Ports that were never up are left out. Fires for a day after a planned shutdown; silence it in Grafana."},
+		{"sanset-fabric", "SansetUCSUplinkDown",
+			`max by (instance, fi) (max_over_time(sanset_ucs_fc_uplinks_up[1d]) - last_over_time(sanset_ucs_fc_uplinks_up[10m]))`, ">", 0, "10m", "warning",
+			`UCS {{ $labels.instance }} FI {{ $labels.fi }}: fewer FC uplinks up than earlier today`,
+			"A fabric interconnect lost an FC uplink, so every blade behind it has less bandwidth to that fabric."},
+
+		// Storage performance.
+		{"sanset-storage", "SansetStorageGroupSlow",
+			`(max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m])) / on (array, id) max by (array, id) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="sg"}[30m]), "array", "$1", "system", "(.*)"))) and on (array, id) max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m])) > ` + num(t.SlowMs),
+			">", t.SlowRatio, "15m", "warning",
+			`{{ $labels.array }} {{ $labels.id }}: writes slower than normal`,
+			"Write response time is over " + num(t.SlowMs) + " ms and " + num(t.SlowRatio) + "x its 4-week normal. Open the storage group in SANset to see the VMs and the cause."},
+		{"sanset-storage", "SansetHostIOLimit",
+			`max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_io_limit_percent_time_exceeded[15m]))`, ">", t.IOLimitBad, "15m", "warning",
+			`{{ $labels.array }} {{ $labels.id }}: held back by its host I/O limit`,
+			"The storage group spends this much of its time over its own host I/O limit. Raise the limit or move the workload."},
+		{"sanset-storage", "SansetFEPortBusy",
+			`max by (array, id) (avg_over_time(sanset_powermax_fe_port_percent_busy[15m]))`, ">", t.FEBusyBad, "15m", "warning",
+			`{{ $labels.array }} FE port {{ $labels.id }}: over ` + num(t.FEBusyBad) + `% busy`,
+			"An array front-end port is saturated; every host zoned to it is slower."},
+		{"sanset-storage", "SansetFEDirectorBusy",
+			`max by (array, id) (avg_over_time(sanset_powermax_fe_director_percent_busy[15m]))`, ">", t.DirBusyBad, "15m", "warning",
+			`{{ $labels.array }} director {{ $labels.id }}: over ` + num(t.DirBusyBad) + `% busy`,
+			"A front-end director is short of CPU; spread hosts across directors."},
+		{"sanset-storage", "SansetFEDirectorQueue",
+			`max by (array, id) (avg_over_time(sanset_powermax_fe_director_queue_depth_utilization[15m]))`, ">", t.QueueBad, "15m", "warning",
+			`{{ $labels.array }} director {{ $labels.id }}: queue over ` + num(t.QueueBad) + `% full`,
+			"I/O waits in the director's queue before it is served."},
+		{"sanset-storage", "SansetPowerFlexVolumeSlow",
+			`(max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m])) / on (system, volume) max by (system, volume) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="pflex"}[30m]), "volume", "$1", "id", "(.*)"))) and on (system, volume) max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m])) > ` + num(t.SlowMs),
+			">", t.SlowRatio, "15m", "warning",
+			`PowerFlex {{ $labels.system }} {{ $labels.volume }}: writes slower than normal`,
+			"Write latency is over " + num(t.SlowMs) + " ms and " + num(t.SlowRatio) + "x its 4-week normal."},
+		{"sanset-storage", "SansetPowerFlexDegraded",
+			`max by (system, pool) (last_over_time(sanset_powerflex_pool_degraded_bytes[10m]))`, ">", 0, "10m", "critical",
+			`PowerFlex {{ $labels.system }} pool {{ $labels.pool }}: data without a second copy`,
+			"Part of the pool has one copy only (an SDS or disk is gone). A rebuild is running or waiting; a second failure now loses data."},
+
+		// Capacity runway (from the Capacity page's trend, every 15 minutes).
+		{"sanset-capacity", "SansetPoolFullSoon",
+			`min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[30m]))`, "<", 30, "1h", "critical",
+			`{{ $labels.array }} {{ $labels.pool }}: full within 30 days`,
+			"At its 90-day growth rate the pool fills in under 30 days."},
+		{"sanset-capacity", "SansetPoolFilling",
+			`min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[30m]))`, "<", 90, "1h", "warning",
+			`{{ $labels.array }} {{ $labels.pool }}: full within 90 days`,
+			"At its 90-day growth rate the pool fills in under 90 days. Plan reclaim or more capacity (Reclaim page)."},
+		{"sanset-capacity", "SansetPoolAlmostFull",
+			`max by (platform, array, pool) (last_over_time(sanset_capacity_used_ratio[30m])) * 100`, ">", 90, "1h", "warning",
+			`{{ $labels.array }} {{ $labels.pool }}: over 90% used`,
+			"Little headroom left, whatever the growth rate."},
+	}
+}
