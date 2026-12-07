@@ -181,6 +181,8 @@ var knownNames = map[string]string{
 	"virtualDisk|numberWriteAveraged_average": "sanset_vm_write_iops",
 	"virtualDisk|read_average":                "sanset_vm_read_kbps",
 	"virtualDisk|write_average":               "sanset_vm_write_kbps",
+	"virtualDisk|vDiskOIO":                    "sanset_vm_outstanding_io",
+	"cpu|readyPct":                            "sanset_vm_cpu_ready_pct",
 }
 
 // MetricName gives the Prometheus name for an Aria stat key.

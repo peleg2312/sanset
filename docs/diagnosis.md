@@ -1,66 +1,144 @@
 # VM diagnosis: why is it slow
 
 `GET /api/vms/{vc}/{name}/diagnosis` backs the "Why is it slow" panel on the VM page.
-It walks the VM's SAN path, checks every hop now (15-minute average) and at its
-worst in the last 24 hours, marks each hop as the likely cause, off normal, ruled
-out or without data, and gives one verdict with what to check next.
+It walks every step of the VM's path (VM and host, switch ports, SAN Analytics
+flows, PowerMax, PowerFlex, NetApp), checks each one over the last 15 minutes and
+at its worst in the last 24 hours, and gives one verdict with a stable cause code
+(`Verdict.Case`) and what to check next.
 
-## Hops and what each reads
+## The panel
 
-| Hop | Source | Checks (warn / bad) |
+- **Verdict** at the top: the cause in one line, one or two sentences of why, and
+  "What to check next" folded.
+- **One line per step**, in path order: a mark, the step, one word (Cause, Off
+  normal, Agrees, Fine, No data) and the single finding that matters (or what was
+  checked when it is fine). Steps the VM's path does not touch are left out.
+- **Numbers** under each step, folded: every port, group, volume or LUN with its
+  value now, its normal, its 24-hour peak and its limit.
+- "What SANset cannot see on this path", folded.
+
+## Steps and what each reads
+
+| Step | Source | Checks (warn / bad) |
 |---|---|---|
-| VM and ESXi host | Aria | write latency now, normal (4-week median), 24 h peak; **VM minus array**: bad when the VM is slow and at least 2 ms and half its latency is added before the array |
-| Switch ports facing the host (FI uplinks) | MDS | utilisation 70 / 90 %; TxWait (time at zero B2B credits) 1 / 10 %; B2B credit transitions to zero (shown only); credit loss in 24 h, any; timeout discards in 24 h, any; CRC errors in 24 h 1 / 100 |
-| Switch ports facing the array | MDS | same as above |
-| Array front end | Unisphere FEDirector, FEPort | director busy 60 / 80 %; director queue depth used 50 / 80 %; port busy 50 / 70 % |
-| Storage group | Unisphere StorageGroup | write response time (slow at 5 ms and 2× normal); IOPS against normal (1.8× = the workload grew); time over the host I/O limit 5 / 25 % |
-| Storage pool | Unisphere SRP | response time, bad at 2× normal and 3 ms |
-| Noisy neighbours | Unisphere StorageGroup | other groups on the same array with IOPS at least 2× normal and 2,000 more |
+| VM and ESXi host | Aria | write latency now, normal (4-week median), 24 h peak; VM minus array (bad when the VM is slow, at least 2 ms and half its latency is added before the array); outstanding I/O 32 / 64; CPU ready 5 / 10 %; other VMs on the host that are slow (bad at 2 or more and 30 %) |
+| Switch ports, host side and array side | MDS | utilisation 70 / 90 %; TxWait 1 / 10 % of time at zero B2B credits; credits at zero (shown); credit loss in 24 h, any; timeout discards in 24 h, any; CRC errors in 24 h 1 / 100 |
+| SAN Analytics flows | MDS analytics | ECT against its 7-day normal; DAL (array share); ECT minus DAL (between host and array) |
+| PowerMax front end | Unisphere FEDirector, FEPort | director busy 60 / 80 %; queue depth used 50 / 80 %; port busy 50 / 70 % |
+| PowerMax storage group | Unisphere StorageGroup | write response (slow at 5 ms and 2× normal); IOPS against normal (1.8× = the workload grew); time over the host I/O limit 5 / 25 % |
+| PowerMax pool | Unisphere SRP | response time, bad at 2× normal and 3 ms; noisy neighbours (other groups at 2× normal IOPS and 2,000 more) |
+| PowerFlex volume | PowerFlex gateway | write latency against normal, read latency, IOPS |
+| PowerFlex pool | PowerFlex gateway | rebuild traffic (bad from 10 MB/s), rebalance traffic 50 / 100 MB/s, data not fully protected (any), IOPS against normal |
+| PowerFlex disks | PowerFlex gateway (SDS devices) | slowest disk per SDS, write latency 5 / 15 ms |
+| NetApp LUN | Harvest (`lun_*`), matched by the serial inside the NAA (`600a0980…`) | write latency against normal, read latency, IOPS against normal, I/O through the partner node 5 / 20 %, queue full |
+| Where ONTAP spends the time | Harvest workload detail (`qos_detail_*`) | latency per delay center; bad when the top one is at least 1 ms and 40 % |
+| NetApp node and aggregate | Harvest headroom | CPU and aggregate headroom used 85 / 100 % of the optimal point |
 
 TxWait is counted in 2.5 µs ticks; `increase()` over 15 minutes × 2.5 µs / 900 s gives the percent.
 
-## How the verdict is chosen
+## Causes, in the order they are ruled in
 
-PowerMax response time is measured inside the array, so fabric delay never shows in it.
-The order:
+PowerMax and NetApp latency is measured inside the array, so fabric delay never
+shows in it: a slow array puts the cause in the array, and a slow VM with a
+normal array puts it in the fabric or the host.
 
-1. Host I/O limit exceeded on a group of the VM: the array delays the I/O on purpose.
-2. If a storage group is slow (bad, or off normal and carrying at least half the VM's latency), the cause is in the array:
-   1. front-end director, then front-end port past its limit (with the noisy neighbour named);
-   2. the pool;
-   3. the group's own IOPS jump;
-   4. the group alone.
-3. Otherwise, the fabric:
-   1. credit loss;
-   2. TxWait;
-   3. a port near line rate.
+| Code | Cause | Rule |
+|---|---|---|
+| `pmax-io-limit` | Host I/O limit on a storage group | time over the limit warn or bad |
+| `pmax-fe-director` | Front-end director saturated (noisy neighbour named) | a group slow and a director bad |
+| `pmax-fe-port` | One front-end port past its limit | a group slow and a port bad, director fine |
+| `pmax-pool` | Array back end (pool) slow | a group slow and the SRP bad |
+| `pmax-group-load` | The group's own workload grew | the group slow with IOPS 1.8× normal |
+| `pmax-group` | The group alone is slow: SRDF/S, snapshots, write pending (not collected) | the group slow and nothing else |
+| `pf-rebuild` | PowerFlex rebuilding after a failure | volume slow, pool rebuild traffic bad |
+| `pf-degraded` | PowerFlex pool degraded, rebuild due | volume slow, unprotected data |
+| `pf-rebalance` | PowerFlex rebalancing | volume slow, rebalance traffic bad |
+| `pf-disk` | One slow disk in the pool | volume slow, a disk bad |
+| `pf-pool-load` | The pool's workload grew | volume slow, pool IOPS 1.8× |
+| `pf-volume` | Volume slow, pool and disks fine: SDC-SDS network, SDS CPU, role switching | volume slow and nothing else |
+| `na-throttle`, `na-qosmin`, `na-disk`, `na-suspend`, `na-nvlog`, `na-cluster`, `na-network`, `na-data`, `na-frontend`, `na-sync`, `na-cloud` | The ONTAP delay center taking most of the LUN's latency: QoS max, other volumes' QoS min, disks, consistency points, NVRAM mirroring, cluster interconnect, network (waiting on host or fabric), WAFL CPU, protocol CPU, SnapMirror Synchronous, FabricPool cloud tier | LUN slow, top delay center bad |
+| `na-node` | ONTAP node past its optimal point | LUN slow, node headroom bad |
+| `na-aggr` | ONTAP aggregate past its optimal point | LUN slow, aggregate headroom bad |
+| `na-indirect` | I/O to the node that does not own the LUN (ALUA paths) | LUN slow, partner I/O bad |
+| `na-lun-load` | The LUN's own workload grew | LUN slow, IOPS 1.8× |
+| `na-lun` | LUN slow, node and aggregate fine | LUN slow and nothing else |
+| `fab-credit-loss` | Buffer credits lost on a switch port | any credit-loss recovery in 24 h |
+| `fab-overload` | Port near line rate, frames queue for credits | TxWait off and utilisation bad (or utilisation bad alone) |
+| `fab-slow-drain-host` | Slow drain toward the host (FI uplink, HBAs) | TxWait off on a host-side port |
+| `fab-slow-drain-array` | Slow drain toward the array port | TxWait off on an array-side port |
+| `fab-crc` | Bit errors: bad optic or cable | CRC errors bad |
+| `fab-between` | Time lost between host and array that no port shows (ISLs) | flows: ECT minus DAL bad |
+| `pmax-few-devices` | A few devices slow while the group average is normal | flows: DAL bad, no group slow |
+| `host-wide` | Many VMs on the host slow, SAN clean: host HBA, driver, queues | other VMs on the host slow |
+| `host-queue` | The VM queues more I/O than its virtual disks take | outstanding I/O warn or bad |
+| `host-cpu` | The VM waits for CPU | CPU ready warn or bad |
+| `host-guest` | Inside the host or guest, SAN clean | the VM slow and nothing above |
 
-   Host-side TxWait means the FI uplink or the HBAs behind it return credits slowly (slow drain).
-   Array-side TxWait means the array port does. High TxWait together with high utilisation is over-utilisation.
-4. The VM is slow and nothing on the SAN is: the host or the guest (queue depth, DAVG/KAVG, inside the guest).
+"A group slow" means bad, or off normal and carrying at least half the VM's
+latency. Steps that are off but are not the cause show "Off normal"; flows that
+point the same way as the verdict show "Agrees". When the VM has HBA paths that
+are not logged in or not zoned, the verdict says it has no redundancy.
 
-Hops that are off but are not the cause are listed under "Also off normal". When the VM has HBA paths that are not logged in or not zoned, the verdict says so, because the VM has no redundancy.
+## Research behind the causes
+
+- PowerMax: high write response with high write pending points at the back end;
+  low write pending with slow writes points at the front end (FA CPU), and
+  short bursts can saturate it for a second or two
+  ([Dell community](https://www.dell.com/community/en/conversations/symmetrix/write-times-and-write-pending-correlation/647f0a23f4ccf8a8defbb665)).
+  Host I/O limits delay I/O on purpose. SRDF/S adds the remote write to every write.
+- PowerFlex: rebuild and rebalance compete with application I/O
+  ([KB 000059280](https://www.dell.com/support/kbdoc/en-qa/000059280/vxflex-rebuild-and-rebalance-impacting-front-end-io-workload));
+  excessive data role switching causes latency
+  ([KB 000450312](https://www.dell.com/support/kbdoc/ru-tm/000450312/excessive-data-role-switching-causes-io-latency-and-errors)).
+- ONTAP: every delay center and what it means
+  ([NetApp KB](https://kb.netapp.com/on-prem/ontap/Perf/Perf-KBs/What_are_the_Delay_Centers_from_different_performance_monitoring_tools)),
+  QoS limits ([KB](https://kb.netapp.com/on-prem/ontap/Perf/Perf-KBs/QoS_Limits_causing_high_volume_latency)),
+  network delay in FC SANs ([KB](https://kb.netapp.com/on-prem/ontap/Perf/Perf-KBs/Network_latency_in_a_Fibre_Channel_SAN_environment)).
+- MDS fabric: TxWait counts 2.5 µs at zero transmit credits (slow drain), RxWait
+  shows congestion spreading, fast flash arrays can over-utilise links
+  ([Cisco](https://www.cisco.com/c/en/us/td/docs/dcn/whitepapers/identifying-san-congestion-victims-with-cisco-mds-rxwait-counter.html)).
+- ESXi: DAVG (device), KAVG and QAVG (queued in the kernel), queue depth
+  ([Broadcom KB 1008205](https://knowledge.broadcom.com/external/article?legacyId=1008205)).
 
 ## What it cannot see
 
-- ESXi DAVG/KAVG and HBA counters: there is no ESXi source, so the host is judged by the VM-minus-array gap.
-- Per-device array latency: the storage group stands in for its devices.
-- SAN Analytics flow times (ECT/DAL per initiator and target) are added when the MDS flows collection lands.
+- ESXi DAVG/KAVG/QAVG and HBA counters: there is no ESXi source, so the host is
+  judged by the VM-minus-array gap, its outstanding I/O, CPU ready and the other
+  VMs on the host.
+- PowerMax per-device latency, write pending and SRDF/S times: the storage group
+  stands in (the device page reads one device on demand).
+- PowerFlex SDC-SDS network, SDS CPU and role switching: not in the REST API.
+- ONTAP delay centers need Harvest's WorkloadDetail templates; without them node
+  and aggregate headroom stand in.
+- SAN Analytics on switches without the feature: the flows step is left out.
 
-## Inputs added for it
+## Inputs
 
-- Unisphere `systems/{id}/ports` (hourly, one call per array; select `id,identifier,wwn,port_wwn`, retried without select on 400). It maps a zoned target WWPN to its FE port id (`FA-1D:4`), stored in the topology table `pmax_ports`. The attribute names are not published per release: `sanset probe` prints the first port it read, so check it on site.
-- MDS: the "transmit B2B credit transitions to zero" counter (`sanset_mds_port_tx_credit_zero_total`). The key is matched loosely, like TxWait.
-- The Unisphere FEPort, FEDirector, StorageGroup and SRP categories were already pulled. The diagnosis reads `PercentBusy`, `QueueDepthUtilization`, `WriteResponseTime`, `HostIOs`, `HostIOLimitPercentTimeExceeded` and `ResponseTime` from them.
+- Unisphere `systems/{id}/ports` (hourly) maps a zoned target WWPN to its FE port id, in `pmax_ports`.
+- MDS: "transmit B2B credit transitions to zero" (`sanset_mds_port_tx_credit_zero_total`).
+- Unisphere FEPort, FEDirector, StorageGroup and SRP categories (`PercentBusy`,
+  `QueueDepthUtilization`, `WriteResponseTime`, `HostIOs`,
+  `HostIOLimitPercentTimeExceeded`, `ResponseTime`).
+- Aria: `virtualDisk|vDiskOIO` and `cpu|readyPct` (`sanset_vm_outstanding_io`, `sanset_vm_cpu_ready_pct`).
+- PowerFlex: pool rebuild, rebalance and degraded capacity, and per-SDS disk write latency (devices and SDSs read hourly).
+- Harvest, in the same VictoriaMetrics: `lun_labels`, `lun_avg_write_latency`,
+  `lun_avg_read_latency`, `lun_total_ops`, `lun_remote_ops`, `lun_queue_full`,
+  `qos_detail_resource_latency`, `volume_labels`, `headroom_cpu_*`, `headroom_aggr_*`.
 
-## Demo scenarios (`internal/demo`)
+## Demo VMs (`internal/demo`)
 
-| VM | What is planted | Expected verdict |
-|---|---|---|
-| ora-prod-db71 | Array 0412 front end saturated by an RMAN backup on SG_ORA_RAC (IOPS 3.2×) | array front end |
-| sql-prd-01 | SG_SQL_PRD_RDM over its host I/O limit about half the time | storage group, host I/O limit |
-| app-0420 | Slow drain (TxWait 17 %) on the fabric A switch port of its host; the array is fine | fabric, host side |
-| web-017 | 11 ms added in the host; the SAN path is clean | host or guest |
-| vdi-a-0014 | Not slow; its host has a fabric B HBA logged out | not slow, no redundancy |
+One VM per cause. The original five keep their names; every other case is a VM
+renamed `app-<code>` (for example `app-na-throttle`, `app-pf-rebuild`,
+`app-fab-crc`), on a host, array or group no other case touches.
 
-`internal/api/demo_test.go` (TestDemoDiagnosis) checks each one.
+| VM | Cause |
+|---|---|
+| ora-prod-db71 | `pmax-fe-director` (RMAN backup on SG_ORA_RAC) |
+| sql-prd-01 | `pmax-io-limit` |
+| app-0420 | `fab-slow-drain-host` |
+| web-017 | `host-guest` |
+| vdi-a-0014 | healthy, one HBA logged out (no redundancy) |
+| app-&lt;code&gt; | every other code in the table above |
+
+`internal/api/demo_test.go` (TestDemoDiagnosis) builds the demo at site scale
+(36,180 VMs) and checks every VM gets its cause.

@@ -53,8 +53,11 @@ type DiagVM struct {
 
 // Verdict is the one-line answer and the hop it points at.
 type Verdict struct {
-	State  string // cause | clean | nodata
-	Layer  string // the hop Key it points at, empty when clean
+	State string // cause | clean | nodata
+	Layer string // the hop Key it points at, empty when clean
+	// Case names the root cause in a stable code (docs/diagnosis.md lists
+	// them all), for tests and the demo; empty when clean.
+	Case   string
 	Title  string
 	Detail string
 	Next   []string // what to check next, in order
@@ -65,7 +68,7 @@ type Verdict struct {
 type DiagHop struct {
 	Key    string // vm | host-port | isl | array-port | fe | group | pool
 	Layer  string
-	Status string // cause | suspect | ok | nodata
+	Status string // cause | suspect | confirms | ok | nodata
 	Why    string
 	Items  []DiagItem
 }
@@ -131,7 +134,7 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, errNotFound
 		}
-		return s.loadDiagnosis(ctx, vm), nil
+		return s.loadDiagnosisIn(ctx, t, vm), nil
 	})
 	if errors.Is(err, errNotFound) {
 		writeErr(w, http.StatusNotFound, err)
@@ -176,6 +179,34 @@ type portKey struct{ sw, port, fabric string }
 type feKey struct{ array, port string }
 
 func (s *Server) loadDiagnosis(ctx context.Context, d *topology.VMDetail) *Diagnosis {
+	return s.loadDiagnosisIn(ctx, nil, d)
+}
+
+// vmFlows is the SAN Analytics flows whose initiator is one of the VM's HBAs
+// (same rows and cache as the flows page).
+func (s *Server) vmFlows(t *topology.Snapshot, hbas map[string]bool) ([]FlowRow, error) {
+	if t == nil {
+		return nil, nil
+	}
+	sha, _ := s.Snaps.Info()
+	set, err := s.flowCache.get(sha, func() (*flowSet, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return s.loadFlows(ctx, t)
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []FlowRow
+	for _, r := range set.rows {
+		if hbas[r.Initiator.WWPN] {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *topology.VMDetail) *Diagnosis {
 	out := &Diagnosis{VC: d.VC, Name: d.Name, SlowMs: slowMs, SlowRatio: slowRatio}
 	q := &queries{s: s, ctx: ctx, sem: make(chan struct{}, 8)}
 	one := func(map[string]string) string { return "" }
@@ -186,7 +217,15 @@ func (s *Server) loadDiagnosis(ctx context.Context, d *topology.VMDetail) *Diagn
 	groups := map[[2]string]bool{}
 	arrays := map[string]bool{}
 	loggedOut, unzoned := 0, 0
+	hbas := map[string]bool{}
+	feName := map[string]string{} // target WWPN -> FE port id
 	for _, p := range d.Paths {
+		hbas[p.WWPN] = true
+		for _, t := range p.Targets {
+			if t.FEPort != "" {
+				feName[t.WWPN] = t.FEPort
+			}
+		}
 		if p.Switch != "" {
 			hostPorts[portKey{p.Switch, p.SwitchPort, p.Fabric}] = true
 		} else {
@@ -301,6 +340,19 @@ func (s *Server) loadDiagnosis(ctx context.Context, d *topology.VMDetail) *Diagn
 		q.run("max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+as+"[15m]))", gkey, &arrIO)
 		q.run("max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+as+"[28d]))", gkey, &arrIONorm)
 	}
+	pd := s.platformQueries(q, t, d)
+	var flows []FlowRow
+	q.wg.Add(1)
+	go func() {
+		defer q.wg.Done()
+		f, err := s.vmFlows(t, hbas)
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if err != nil {
+			q.errs = append(q.errs, "flows: "+err.Error())
+		}
+		flows = f
+	}()
 	q.wg.Wait()
 	out.Errors = uniq(q.errs)
 
@@ -339,6 +391,9 @@ func (s *Server) loadDiagnosis(ctx context.Context, d *topology.VMDetail) *Diagn
 		}
 		groupItems = append(groupItems, DiagItem{Name: k[1], Sub: "PMAX …" + tail(k[0], 4), Link: "/luns?group=" + k[0] + "/" + k[1], Checks: []Check{rt, io, lim}})
 	}
+	if w := pd.arrayWorst(); w != nil && (arrayWorst == nil || *w > *arrayWorst) {
+		arrayWorst = w
+	}
 	gap := Check{Label: "VM minus array (guest, ESXi queue, fabric)", Unit: "ms", State: "nodata"}
 	if out.VM.WriteNow != nil && arrayWorst != nil {
 		g := math.Max(0, *out.VM.WriteNow-*arrayWorst)
@@ -353,6 +408,7 @@ func (s *Server) loadDiagnosis(ctx context.Context, d *topology.VMDetail) *Diagn
 		{Label: "IOPS", Unit: "iops", Now: out.VM.IOPSNow, State: stateOf(out.VM.IOPSNow)},
 		gap,
 	}}
+	vmItem.Checks = append(vmItem.Checks, pd.hostChecks()...)
 
 	portItem := func(k portKey, side string) DiagItem {
 		id := k.sw + "/" + k.port
@@ -443,32 +499,81 @@ func (s *Server) loadDiagnosis(ctx context.Context, d *topology.VMDetail) *Diagn
 		out.Neighbours = out.Neighbours[:5]
 	}
 
-	for _, it := range [][]DiagItem{hostItems, arrItems, feItems, groupItems, poolItems} {
+	// SAN Analytics: per HBA-to-array-port flow, the exchange completion time
+	// the switch measures and how much of it the array spent (DAL).
+	var flowItems []DiagItem
+	for _, f := range flows {
+		ect := Check{Label: "Completion time (ECT)", Unit: "ms", Now: f.ECTMs, Normal: f.NormalMs, State: "nodata"}
+		dal := Check{Label: "Of which in the array (DAL)", Unit: "ms", Now: f.DALMs, State: stateOf(f.DALMs)}
+		gap := Check{Label: "Between host and array", Unit: "ms", State: "nodata"}
+		if f.ECTMs != nil && f.DALMs != nil {
+			g := math.Max(0, *f.ECTMs-*f.DALMs)
+			gap.Now, gap.State = &g, "ok"
+		}
+		io := Check{Label: "IOPS", Unit: "iops", Now: &f.IOPS, State: "ok"}
+		switch f.Verdict {
+		case "array":
+			ect.State, dal.State, dal.Note = "bad", "bad", "most of the time is spent in the array"
+		case "fabric":
+			ect.State, gap.State, gap.Note = "bad", "bad", "time is lost between the host and the array"
+		case "normal":
+			ect.State = "ok"
+		}
+		tgt := feName[f.Target.WWPN]
+		if tgt == "" && f.Target.WWPN != "" {
+			tgt = "…" + tail(f.Target.WWPN, 5)
+		} else if tgt == "" {
+			tgt = f.Target.FCID
+		}
+		flowItems = append(flowItems, DiagItem{Name: "HBA …" + tail(f.Initiator.WWPN, 5) + " to " + tgt, Sub: "seen on " + f.Switch + " " + f.Port,
+			Fabric: f.Fabric, Link: "/flows", Checks: []Check{ect, dal, gap, io}})
+	}
+	sort.Slice(flowItems, func(i, j int) bool {
+		return flowItems[i].Fabric+flowItems[i].Name < flowItems[j].Fabric+flowItems[j].Name
+	})
+
+	for _, it := range [][]DiagItem{hostItems, arrItems, feItems, groupItems, poolItems, flowItems} {
 		for i := range it {
 			it[i].Status = worst(it[i].Checks)
 		}
 	}
 	// The VM's own latency is the symptom; the VM hop is only off when the
-	// latency is added before the array (the gap check).
-	vmItem.Status = gap.State
-	if gap.State == "nodata" && out.VM.WriteNow != nil {
+	// latency is added before the array (the gap) or the host checks are off.
+	vmItem.Status = worst(vmItem.Checks[3:])
+	if vmItem.Status == "nodata" && out.VM.WriteNow != nil {
 		vmItem.Status = "ok"
 	}
-	out.Hops = []DiagHop{
+	// From the VM inward. Flows sit between the switch ports and the array:
+	// they measure the whole exchange. Hops the VM's paths do not touch
+	// (no PowerFlex device, no analytics) are left out.
+	all := []DiagHop{
 		{Key: "vm", Layer: "VM and ESXi host", Items: []DiagItem{vmItem}},
-		{Key: "host-port", Layer: "Switch ports facing the host", Items: hostItems},
-		{Key: "array-port", Layer: "Switch ports facing the array", Items: arrItems},
-		{Key: "fe", Layer: "Array front end", Items: feItems},
-		{Key: "group", Layer: "Storage group", Items: groupItems},
-		{Key: "pool", Layer: "Storage pool (back end)", Items: poolItems},
+		{Key: "host-port", Layer: "Switch ports, host side", Items: hostItems},
+		{Key: "array-port", Layer: "Switch ports, array side", Items: arrItems},
+		{Key: "flows", Layer: "SAN Analytics flows", Items: flowItems},
+		{Key: "fe", Layer: "PowerMax front end", Items: feItems},
+		{Key: "group", Layer: "PowerMax storage group", Items: groupItems},
+		{Key: "pool", Layer: "PowerMax pool (back end)", Items: poolItems},
+	}
+	all = append(all, pd.platformHops(out)...)
+	for _, h := range all {
+		if len(h.Items) > 0 {
+			out.Hops = append(out.Hops, h)
+		}
+	}
+	if len(flowItems) == 0 && len(hostItems)+len(arrItems) > 0 {
+		out.NotCollected = append(out.NotCollected, "SAN Analytics flow times (ECT, DAL): none of the switches on this VM's paths reports flows for its HBAs.")
 	}
 	out.PathsDown = loggedOut + unzoned
 	if loggedOut > 0 || unzoned > 0 {
 		out.NotCollected = append(out.NotCollected, fmt.Sprintf("%d of the VM's HBA paths are not logged in or not zoned; they carry no I/O and are not in the switch rows.", loggedOut+unzoned))
 	}
 	out.NotCollected = append(out.NotCollected,
-		"ESXi device and kernel latency (DAVG, KAVG) and HBA counters: no ESXi source, so the host is judged by the gap between the VM and the array.",
-		"Per-device latency on the array: the storage group stands in for its devices.")
+		"ESXi device and kernel latency (DAVG, KAVG) and HBA counters: no ESXi source, so the host is judged by the gap between the VM and the array, its queued I/O and the other VMs on the host.")
+	if len(groupItems) > 0 {
+		out.NotCollected = append(out.NotCollected,
+			"PowerMax per-device latency, write-pending and SRDF/S numbers: the storage group stands in for its devices (the device page reads one device on demand).")
+	}
 	if len(fes) == 0 && len(arrayPorts) > 0 {
 		out.NotCollected = append(out.NotCollected, "Which PowerMax front-end port each target WWPN is: Unisphere did not list the ports, so the front-end rows are missing.")
 	}
@@ -477,9 +582,10 @@ func (s *Server) loadDiagnosis(ctx context.Context, d *topology.VMDetail) *Diagn
 }
 
 // diagVerdict picks the hop that explains the latency, in the order an engineer
-// would rule things out: a hard limit (host I/O limit), then fabric credit
-// starvation, the shared front end, the pool, the group's own load, and
-// finally the host when nothing on the SAN is off.
+// would rule things out: a limit set on purpose (host I/O limit), the array
+// (PowerMax, then PowerFlex and ONTAP), the fabric, and finally the host when
+// nothing on the SAN is off. Every cause has a stable code in Verdict.Case;
+// docs/diagnosis.md lists them with the research behind each.
 func diagVerdict(d *Diagnosis) Verdict {
 	hop := func(k string) *DiagHop {
 		for i := range d.Hops {
@@ -495,22 +601,13 @@ func diagVerdict(d *Diagnosis) Verdict {
 		}
 		return *p
 	}
-	// find returns the item and check with the highest value among those in states.
-	find := func(k, label string, states ...string) (bi *DiagItem, bc *Check) {
-		h := hop(k)
-		for i := range h.Items {
-			for j := range h.Items[i].Checks {
-				c := &h.Items[i].Checks[j]
-				if strings.HasPrefix(c.Label, label) && in(c.State, states...) && (bc == nil || val(c.Now) > val(bc.Now)) {
-					bi, bc = &h.Items[i], c
-				}
-			}
-		}
-		return bi, bc
-	}
-	// findSub is find limited to items whose Sub starts with sub.
+	// findSub returns the item and check with the highest value among those
+	// in states, limited to items whose Sub starts with sub.
 	findSub := func(k, label, sub string, states ...string) (bi *DiagItem, bc *Check) {
 		h := hop(k)
+		if h == nil {
+			return nil, nil
+		}
 		for i := range h.Items {
 			if !strings.HasPrefix(h.Items[i].Sub, sub) {
 				continue
@@ -524,134 +621,174 @@ func diagVerdict(d *Diagnosis) Verdict {
 		}
 		return bi, bc
 	}
+	find := func(k, label string, states ...string) (*DiagItem, *Check) { return findSub(k, label, "", states...) }
 	v := Verdict{}
-	set := func(key, title, detail string, next ...string) {
+	set := func(key, code, title, detail string, next ...string) {
 		if v.Layer != "" {
 			return
 		}
-		v.State, v.Layer, v.Title, v.Detail, v.Next = "cause", key, title, detail, next
+		v.State, v.Layer, v.Case, v.Title, v.Detail, v.Next = "cause", key, code, title, detail, next
 	}
 	vmNow := d.VM.WriteNow
 	if vmNow == nil {
-		v.State, v.Title = "nodata", "No latency samples for this VM from Aria yet"
-		v.Detail = "Without the VM's own latency SANset cannot say whether it is slow. The hops below still show what the path looks like."
+		v.State, v.Title = "nodata", "No latency from Aria for this VM yet"
+		v.Detail = "Without the VM's own latency SANset cannot say whether it is slow. The steps below still show the path."
 	}
+	slow := d.VM.Slow
 
 	// 1. Host I/O limit: the array delays I/O on purpose.
-	if it, c := find("group", "Time over its host I/O limit", "bad", "warn"); it != nil && d.VM.Slow {
-		set("group", fmt.Sprintf("Storage group %s is held back by its host I/O limit", it.Name),
-			fmt.Sprintf("The group was over its host I/O limit %s of the time in the last 15 minutes, so PowerMax queues its I/O on purpose: the latency is a setting, not a fault.", pctText(c.Now)),
+	if it, c := find("group", "Time over its host I/O limit", "bad", "warn"); it != nil && slow {
+		set("group", "pmax-io-limit", fmt.Sprintf("Storage group %s is held back by its host I/O limit", it.Name),
+			fmt.Sprintf("It was over the limit %s of the last 15 minutes, so PowerMax queues its I/O on purpose. A setting, not a fault.", pctText(c.Now)),
 			"Check the limit on the group in Unisphere against what the application needs now.",
-			"See which VMs in the group drive the IOPS (device page, VMs writing to it).")
+			"See which VMs in the group drive the IOPS (device page).")
 	}
-	// Array response time is measured inside the array, so a slow group puts
-	// the cause in the array; fabric delay shows as VM latency the array does
-	// not see.
-	// A group only explains the VM when it is slow itself, or carries at
-	// least half of the VM's latency.
+	// 2. PowerMax. Response time is measured inside the array, so fabric delay
+	// never shows in it: a slow group puts the cause in the array. A group
+	// explains the VM when it is slow itself or carries half its latency.
 	_, arraySlow := find("group", "Write response", "bad", "warn")
 	if arraySlow != nil && arraySlow.State == "warn" && (vmNow == nil || *arraySlow.Now < 0.5**vmNow) {
 		arraySlow = nil
 	}
-	if arraySlow != nil {
-		// 3. Shared front end busy.
-		if it, c := findSub("fe", "Busy", "director", "bad"); it != nil && d.VM.Slow {
-			detail := fmt.Sprintf("Director %s is %s busy (its limit is %.0f%%), so every group on its ports waits for it.", it.Name, pctText(c.Now), dirBusyBad)
+	if arraySlow != nil && slow {
+		if it, c := findSub("fe", "Busy", "director", "bad"); it != nil {
+			detail := fmt.Sprintf("Director %s is %s busy (limit %.0f%%), so every group on its ports waits for it.", it.Name, pctText(c.Now), dirBusyBad)
 			if len(d.Neighbours) > 0 {
 				n := d.Neighbours[0]
-				detail += fmt.Sprintf(" On the same array, %s is doing %s IOPS against a normal of %s: the likely load behind it.", n.Group, kNum(n.IOPS), kNum(n.Normal))
+				detail += fmt.Sprintf(" %s on the same array is doing %s IOPS against %s normally: the likely load behind it.", n.Group, kNum(n.IOPS), kNum(n.Normal))
 			}
-			set("fe", fmt.Sprintf("The array's front end is saturated: director %s at %s", it.Name, pctText(c.Now)), detail,
+			set("fe", "pmax-fe-director", fmt.Sprintf("The array's front end is saturated: director %s at %s", it.Name, pctText(c.Now)), detail,
 				"Find what changed in the busy group (backup, batch job, a new workload).",
-				"Spread the busy group over more front-end ports, or move it off this director.")
+				"Spread the busy group over more directors, or move it off this one.")
 		}
-		if it, c := findSub("fe", "Busy", "front-end port", "bad"); it != nil && d.VM.Slow {
-			set("fe", fmt.Sprintf("Front-end port %s is %s busy", it.Name, pctText(c.Now)),
-				"The array port this VM's paths use is past its utilisation limit, so I/O queues there.",
-				"Check the multipathing policy (round robin) spreads I/O over every path.",
+		if it, c := findSub("fe", "Busy", "front-end port", "bad"); it != nil {
+			set("fe", "pmax-fe-port", fmt.Sprintf("Front-end port %s is %s busy", it.Name, pctText(c.Now)),
+				"One array port on this VM's paths is past its limit while its director is not, so I/O queues on that port.",
+				"Check the ESXi path policy is round robin over every path; one busy port often means paths are not balanced.",
 				"Spread the busy groups over more front-end ports.")
 		}
-		// 4. Pool.
-		if it, c := find("pool", "Pool response", "bad"); it != nil && d.VM.Slow {
-			set("pool", fmt.Sprintf("The array's back end is slow: pool response time %s", msText(c.Now)),
-				fmt.Sprintf("The whole storage resource pool on %s is slower than its normal (%s), so every group on it suffers.", it.Sub, msText(c.Normal)),
-				"Check the array's back end in Unisphere: drive or engine faults, rebuilds, compression or replication load.")
+		if it, c := find("pool", "Pool response", "bad"); it != nil {
+			set("pool", "pmax-pool", fmt.Sprintf("The array's back end is slow: pool response time %s", msText(c.Now)),
+				fmt.Sprintf("The whole pool on %s is slower than its normal (%s), so every group on it suffers.", it.Sub, msText(c.Normal)),
+				"Check the array in Unisphere: drive or engine faults, rebuilds, write pending near its limit, compression or replication load.")
 		}
-		// 5. The group itself.
-		if it, c := find("group", "Write response", "bad", "warn"); it != nil && d.VM.Slow && c == arraySlow {
+		if it, c := find("group", "Write response", "bad", "warn"); it != nil && c == arraySlow {
 			if io := it.Checks[1]; io.State == "warn" {
-				set("group", fmt.Sprintf("Storage group %s is slow because its own workload grew", it.Name),
-					fmt.Sprintf("Write response time is %s against a normal of %s, and the group's IOPS is %s. The front end, pool and fabric are within limits, so the array is serving more than usual for this group.", msText(c.Now), msText(c.Normal), io.Note),
-					"Find which VMs drive the extra IOPS (device page, VMs writing to it).",
-					"Check whether the jump is a scheduled job (the heatmap shows if it repeats).")
+				set("group", "pmax-group-load", fmt.Sprintf("Storage group %s is slow because its own workload grew", it.Name),
+					fmt.Sprintf("Write response %s against %s normally, with IOPS %s. Front end, pool and fabric are within limits.", msText(c.Now), msText(c.Normal), io.Note),
+					"Find which VMs drive the extra IOPS (device page).",
+					"Check whether it is a scheduled job (the heatmap shows if it repeats).")
 			} else {
-				set("group", fmt.Sprintf("Storage group %s is slow, and nothing else on the path is", it.Name),
-					fmt.Sprintf("Write response time is %s against a normal of %s with normal IOPS, while the front end, pool and fabric are within limits.", msText(c.Now), msText(c.Normal)),
-					"Check the group in Unisphere: write-pending limits, SRDF or snapshot activity, compression.",
-					"Open the heatmap for when it started.")
+				set("group", "pmax-group", fmt.Sprintf("Storage group %s is slow, and nothing else on the path is", it.Name),
+					fmt.Sprintf("Write response %s against %s normally, with normal IOPS. Front end, pool and fabric are within limits.", msText(c.Now), msText(c.Normal)),
+					"Check the group in Unisphere: SRDF/S write time to the remote array, snapshots, write pending near its limit.",
+					"Open the device page for the busiest devices: one hot device can slow a group.")
 			}
 		}
 	}
-	// Fabric credit starvation or loss.
+	// 3. PowerFlex and ONTAP.
+	platformVerdict(d, find, set)
+
+	// 4. Fabric: credit loss, then slow drain or over-utilisation, then bit errors.
 	for _, side := range []string{"host-port", "array-port"} {
-		if it, c := find(side, "Credit loss", "bad"); it != nil && d.VM.Slow {
-			set(side, fmt.Sprintf("Buffer credits are being lost on %s", it.Name),
-				fmt.Sprintf("%s credit-loss recoveries in 24 hours on the port %s: the link stalls for at least a second each time.", num(c.Now), it.Sub),
+		if it, c := find(side, "Credit loss", "bad"); it != nil && slow {
+			set(side, "fab-credit-loss", fmt.Sprintf("Buffer credits are being lost on %s", it.Name),
+				fmt.Sprintf("%s credit-loss recoveries in 24 hours on the port %s: the link stalls for about a second each time.", num(c.Now), it.Sub),
 				"Check the port's optic and cable (CRC, link failures) and the attached device's firmware.",
 				"Look for slow drain on the same port: TxWait and credits at zero.")
 		}
-		if it, c := find(side, "TxWait", "bad", "warn"); it != nil && d.VM.Slow {
-			who := "the host side (the FI uplink and the HBAs behind it)"
-			if side == "array-port" {
-				who = "the array port"
-			}
-			title := fmt.Sprintf("Slow drain on %s: frames wait for buffer credits %s of the time", it.Name, pctText(c.Now))
-			detail := fmt.Sprintf("The switch port %s has data to send but %s is not returning B2B credits fast enough, so every frame on this link waits. The array answers within its normal, so the time is lost on the way.", it.Sub, who)
-			if _, u := find(side, "Utilisation", "bad"); u != nil {
-				title = fmt.Sprintf("%s is near line rate (%s) and frames queue for credits", it.Name, pctText(u.Now))
-				detail = "The link is close to full, so frames wait for credits. This is over-utilisation rather than a slow device."
-			}
-			next := []string{
-				"Open the switch page and compare TxWait on the other FI uplinks: one port alone points at that link or its FI port, all of them at the hosts behind the FI.",
-				"Check the FI uplink port's errors and the HBA driver and firmware on the hosts behind it; a host reading or writing far more than its link can take causes slow drain too.",
-				"Until it is fixed, the VMs keep working over the other fabric only if the path policy can steer away from it.",
-			}
-			if side == "array-port" {
-				next = []string{
-					"Open the switch page and compare TxWait on the array's other ports.",
-					"Check the array port's busy % (front-end row below) and its optic.",
-				}
-			}
-			set(side, title, detail, next...)
+	}
+	for _, side := range []string{"host-port", "array-port"} {
+		it, c := find(side, "TxWait", "bad", "warn")
+		if it == nil || !slow {
+			continue
+		}
+		if u := findCheck(it, "Utilisation"); u != nil && u.State == "bad" {
+			set(side, "fab-overload", fmt.Sprintf("%s is near line rate (%s) and frames queue for credits", it.Name, pctText(u.Now)),
+				fmt.Sprintf("The link %s is close to full, so frames wait %s of the time. Over-utilisation, not a slow device.", it.Sub, pctText(c.Now)),
+				"Spread the load: more ISLs or array ports, or move busy hosts to other ports.",
+				"Check a faster link (32G) is negotiated at both ends.")
+			continue
+		}
+		if side == "host-port" {
+			set(side, "fab-slow-drain-host", fmt.Sprintf("Slow drain on %s: frames wait for credits %s of the time", it.Name, pctText(c.Now)),
+				"The switch port facing the host has data to send but the FI uplink and the HBAs behind it return credits slowly. The array answers normally; time is lost on the way.",
+				"Compare TxWait on the other FI uplinks: one port alone points at that link, all of them at the hosts behind the FI.",
+				"Check the HBA driver and firmware on the hosts behind it; a host reading far more than its link can take causes slow drain too.")
+		} else {
+			set(side, "fab-slow-drain-array", fmt.Sprintf("Slow drain on %s, the port facing the array: frames wait %s of the time", it.Name, pctText(c.Now)),
+				"The array port returns credits slowly, so frames to it queue in the switch. The array's own response time does not show this.",
+				"Compare TxWait on the array's other ports.",
+				"Check the array port's optic and busy %, and the array's FC port errors.")
 		}
 	}
-	// 6. Over-utilised switch port without credit trouble.
 	for _, side := range []string{"host-port", "array-port"} {
-		if it, c := find(side, "Utilisation", "bad"); it != nil && d.VM.Slow {
-			set(side, fmt.Sprintf("%s is near line rate (%s)", it.Name, pctText(c.Now)),
+		if it, c := find(side, "CRC errors", "bad"); it != nil && slow {
+			set(side, "fab-crc", fmt.Sprintf("Bit errors on %s: %s CRC errors in 24 hours", it.Name, num(c.Now)),
+				"Corrupt frames are dropped and the host retries the I/O after a timeout, so some I/Os take seconds.",
+				"Replace or reseat the optic and cable on that port (and on the device end).",
+				"Check the port's Rx power level against its limits.")
+		}
+	}
+	// Flows: time lost between host and array that no port counter explains.
+	if it, c := find("flows", "Between host and array", "bad"); it != nil && slow {
+		set("flows", "fab-between", fmt.Sprintf("%s lost between the host and the array", msText(c.Now)),
+			fmt.Sprintf("SAN Analytics (%s) measures the exchange taking much longer than the array's share, and no port on the path shows it. Look at the links in between.", strings.TrimPrefix(it.Sub, "seen on ")),
+			"Check the ISLs and port-channels between the host's switch and the array's switch: TxWait, utilisation, errors.",
+			"Open the SAN flows page and compare this host's other flows.")
+	}
+	// Flows: the array is slow for this VM's devices though the group average is not.
+	if arraySlow == nil {
+		if it, c := find("flows", "Of which in the array", "bad"); it != nil && slow {
+			set("flows", "pmax-few-devices", "The array is slow for this VM's devices, though its storage group looks normal",
+				fmt.Sprintf("SAN Analytics (%s) measures %s in the array for this VM's flow: one or a few devices are slow.", strings.TrimPrefix(it.Sub, "seen on "), msText(c.Now)),
+				"Open the device page for the VM's devices and read the per-device latency.",
+				"Check those devices in Unisphere: a hot device, replication or a snapshot on it.")
+		}
+	}
+	for _, side := range []string{"host-port", "array-port"} {
+		if it, c := find(side, "Utilisation", "bad"); it != nil && slow {
+			set(side, "fab-overload", fmt.Sprintf("%s is near line rate (%s)", it.Name, pctText(c.Now)),
 				"The link is close to full; frames queue behind other traffic.",
 				"Spread the load or add a link.")
 		}
 	}
-	// 7. Host or guest: the VM is slow but the SAN is not.
-	if d.VM.Slow {
-		if _, c := find("vm", "VM minus array", "bad"); c != nil || v.Layer == "" {
-			set("vm", "The delay is in the host or the guest, not on the SAN",
-				fmt.Sprintf("The VM writes at %s, but the array answers in %s and every switch and array port on its paths is within limits.", msText(d.VM.WriteNow), msText(arrayRT(d))),
-				"Look at the ESXi host: device queue depth and DAVG/KAVG in esxtop for this VM's devices.",
-				"Look inside the guest: its own queue, a single busy disk, or CPU ready.",
-				"Compare with other VMs on the same host: if they are fine too, it is this VM.")
+	// 5. Host or guest: the VM is slow and the SAN is not.
+	if slow {
+		if _, c := find("vm", "Other VMs on this host", "bad"); c != nil {
+			set("vm", "host-wide", "Many VMs on this host are slow, and the SAN is not",
+				fmt.Sprintf("%s, while the switch ports and the array answer normally. The host itself adds the delay.", c.Note),
+				"In esxtop on the host, compare KAVG and QAVG (queued in ESXi) with DAVG (device): high KAVG points at the host's queues.",
+				"Check the HBA driver and firmware, the HBA queue depth and the host's vmkernel log for path or SCSI errors.")
+		}
+		if _, c := find("vm", "Outstanding I/O", "bad", "warn"); c != nil {
+			set("vm", "host-queue", fmt.Sprintf("The VM queues more I/O than its disks can take: %s in flight", num(c.Now)),
+				"Its virtual disks' queues are full, so I/O waits in ESXi before it reaches the SAN. The array and fabric answer normally.",
+				"Spread the busiest virtual disks over more PVSCSI controllers, or raise the PVSCSI queue depth in the guest.",
+				"Check the device queue depth (DQLEN) and Disk.SchedNumReqOutstanding on the host.")
+		}
+		if _, c := find("vm", "CPU ready", "bad", "warn"); c != nil {
+			set("vm", "host-cpu", fmt.Sprintf("The VM waits for CPU: %s ready time", pctText(c.Now)),
+				"It waits for a physical CPU before it can issue or finish I/O, so storage looks slow from inside while the SAN is fine.",
+				"Move it, or other busy VMs, off this host (DRS), or reduce its vCPUs if it has more than it uses.",
+				"Check the host's CPU and any CPU limit on the VM or its resource pool.")
+		}
+		if v.Layer == "" {
+			set("vm", "host-guest", "The delay is in the host or the guest, not on the SAN",
+				fmt.Sprintf("The VM writes at %s, but the array answers in %s and every port on its paths is within limits.", msText(d.VM.WriteNow), msText(arrayRT(d))),
+				"In esxtop, read DAVG/KAVG for this VM's devices.",
+				"Inside the guest: its own disk queue, one busy disk, antivirus or a filter driver.")
 		}
 	}
 	if v.Layer == "" && v.State == "" {
 		v.State, v.Title = "clean", "Not slow now"
-		v.Detail = fmt.Sprintf("Write latency is %s against a normal of %s.", msText(d.VM.WriteNow), msText(d.VM.WriteNormal))
+		v.Detail = fmt.Sprintf("Write latency %s against %s normally.", msText(d.VM.WriteNow), msText(d.VM.WriteNormal))
 		if d.VM.WritePeak != nil && d.VM.WriteNormal != nil && *d.VM.WritePeak >= slowMs && *d.VM.WritePeak >= slowRatio**d.VM.WriteNormal {
-			v.Detail += fmt.Sprintf(" It peaked at %s in the last 24 hours: the peak columns below show which hop was off then.", msText(d.VM.WritePeak))
+			v.Detail += fmt.Sprintf(" It peaked at %s in the last 24 hours: the numbers under each step show the peaks.", msText(d.VM.WritePeak))
 		}
 	}
 	if d.PathsDown > 0 {
-		v.Also = append(v.Also, fmt.Sprintf("%d of its HBA paths carry no I/O (not logged in or not zoned): no redundancy until fixed, see the SAN path below", d.PathsDown))
+		v.Also = append(v.Also, fmt.Sprintf("%d of its HBA paths carry no I/O (not logged in or not zoned): no redundancy until fixed", d.PathsDown))
 	}
 	// Mark hops.
 	for i := range d.Hops {
@@ -674,6 +811,20 @@ func diagVerdict(d *Diagnosis) Verdict {
 		}
 		h.Status = st
 		h.Why = hopWhy(h)
+		// Flows that point the same way as the verdict back it up rather than add a second problem.
+		if h.Key == "flows" && st == "suspect" && v.Layer != "" {
+			fabricSide := v.Layer == "host-port" || v.Layer == "array-port"
+			arraySide := v.Layer == "fe" || v.Layer == "group" || v.Layer == "pool"
+			if _, c := find("flows", "Between host and array", "bad"); c != nil && fabricSide {
+				h.Status = "confirms"
+			}
+			if _, c := find("flows", "Of which in the array", "bad"); c != nil && arraySide {
+				h.Status = "confirms"
+			}
+			if h.Status == "confirms" {
+				continue
+			}
+		}
 		if st == "suspect" && !(h.Key == "vm" && v.Layer != "") { // the gap is the symptom of any cause outside the array
 			v.Also = append(v.Also, h.Layer+": "+h.Why)
 		}
@@ -681,43 +832,104 @@ func diagVerdict(d *Diagnosis) Verdict {
 	return v
 }
 
-func hopWhy(h *DiagHop) string {
-	if h.Status == "nodata" {
-		if len(h.Items) == 0 {
-			return "not on this VM's paths or not collected"
+func findCheck(it *DiagItem, label string) *Check {
+	for i := range it.Checks {
+		if strings.HasPrefix(it.Checks[i].Label, label) {
+			return &it.Checks[i]
 		}
+	}
+	return nil
+}
+
+// hopWhy is the one line shown next to a step: what was checked when it is
+// fine, the worst finding (and how many more) when it is not.
+func hopWhy(h *DiagHop) string {
+	if h.Key == "flows" && len(h.Items) > 0 {
+		var arr, fab int
+		for _, it := range h.Items {
+			switch {
+			case it.Checks[2].State == "bad":
+				fab++
+			case it.Checks[1].State == "bad":
+				arr++
+			}
+		}
+		switch {
+		case fab > 0:
+			return fmt.Sprintf("%d of %d flows lose time between host and array", fab, len(h.Items))
+		case arr > 0:
+			return fmt.Sprintf("%d of %d flows spend it in the array", arr, len(h.Items))
+		}
+		return fmt.Sprintf("%d flows, completion times normal", len(h.Items))
+	}
+	if h.Status == "nodata" {
 		return "no samples yet"
 	}
-	var off, warnOff []string
+	type finding struct {
+		text string
+		bad  bool
+		ord  int
+		v    float64
+	}
+	var off []finding
 	for _, it := range h.Items {
-		for _, c := range it.Checks {
-			if h.Key == "vm" && !strings.HasPrefix(c.Label, "VM minus") {
-				continue
+		for ci, c := range it.Checks {
+			if h.Key == "vm" && (c.Label == "Write latency" || c.Label == "Read latency") {
+				continue // the symptom, not a finding
 			}
 			if c.State == "bad" || c.State == "warn" {
-				s := it.Name + ": " + c.Label + " " + valText(c.Now, c.Unit)
-				if c.State == "bad" {
-					off = append(off, s)
-				} else {
-					warnOff = append(warnOff, s)
+				text := it.Name + ": " + strings.TrimLeft(shortLabel(c.Label)+" "+valText(c.Now, c.Unit), " ")
+				if h.Key == "vm" {
+					text = shortLabel(c.Label) + " " + valText(c.Now, c.Unit)
+					if strings.HasPrefix(c.Label, "Other VMs") {
+						text = c.Note
+					}
 				}
+				f := finding{text: text, bad: c.State == "bad", ord: ci}
+				if c.Now != nil {
+					f.v = *c.Now
+				}
+				off = append(off, f)
 			}
 		}
 	}
-	off = append(off, warnOff...)
-	if len(off) == 0 && h.Key == "vm" && len(h.Items) == 1 {
-		cs := h.Items[0].Checks
-		if cs[0].Now != nil && cs[3].Now != nil {
-			return fmt.Sprintf("ruled out: VM %s, of which %s is added before the array", msText(cs[0].Now), msText(cs[3].Now))
+	sort.SliceStable(off, func(i, j int) bool {
+		if off[i].bad != off[j].bad {
+			return off[i].bad
 		}
-	}
+		if off[i].ord != off[j].ord {
+			return off[i].ord < off[j].ord
+		}
+		return off[i].v > off[j].v
+	})
 	if len(off) == 0 {
-		return fmt.Sprintf("ruled out: %d checked, all within limits now", len(h.Items))
+		if h.Key == "vm" && len(h.Items) == 1 {
+			if cs := h.Items[0].Checks; cs[0].Now != nil && cs[3].Now != nil {
+				return fmt.Sprintf("%s added before the array", msText(cs[3].Now))
+			}
+		}
+		n := len(h.Items)
+		if n == 1 {
+			return "within limits"
+		}
+		return fmt.Sprintf("%d checked, all within limits", n)
 	}
-	if len(off) > 3 {
-		off = append(off[:3], fmt.Sprintf("%d more", len(off)-3))
+	s := off[0].text
+	if len(off) > 1 {
+		s += fmt.Sprintf(" (+%d more)", len(off)-1)
 	}
-	return strings.Join(off, "; ")
+	return s
+}
+
+// shortLabel drops the explanation in brackets and the window from a check label.
+func shortLabel(l string) string {
+	if l == "Time spent here" {
+		return ""
+	}
+	if i := strings.Index(l, " ("); i > 0 {
+		l = l[:i]
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(l, ", 24 h"), ", last 15 min")
 }
 
 func isSlow(now, norm *float64) bool {
@@ -855,8 +1067,13 @@ func valText(v *float64, unit string) string {
 			return "unknown"
 		}
 		return kNum(*v) + " IOPS"
+	case "count", "":
+		return num(v)
 	}
-	return num(v)
+	if v == nil {
+		return "unknown"
+	}
+	return fmt.Sprintf("%.0f %s", *v, unit)
 }
 
 func sortedSet(m map[string]bool) []string {

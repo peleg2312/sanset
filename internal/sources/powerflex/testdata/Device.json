@@ -1,0 +1,3 @@
+[{"id": "de00000000000001", "name": "/dev/nvme0n1", "sdsId": "5d5d000000000001", "storagePoolId": "a1b2c3d400000000"},
+ {"id": "de00000000000002", "name": "/dev/nvme1n1", "sdsId": "5d5d000000000001", "storagePoolId": "a1b2c3d400000000"},
+ {"id": "de00000000000003", "name": "/dev/nvme0n1", "sdsId": "5d5d000000000002", "storagePoolId": "a1b2c3d400000000"}]

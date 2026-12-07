@@ -316,30 +316,40 @@ main > * { animation: ss-rise .45s cubic-bezier(.2,.7,.2,1) both; }
 .demo-failed small { color: #cf3f1c; }
 .demo-tag { position: fixed; right: 12px; bottom: 12px; z-index: 50; background: var(--ink); color: var(--sand); font: 600 12px/1 Inter, sans-serif; padding: 7px 10px; border-radius: 6px; opacity: 0.85; pointer-events: none; }
 
-/* VM diagnosis: verdict, hop ladder, evidence tables */
-.diag .verdict { border-radius: 10px; padding: 14px 16px; border: 1px solid var(--line); border-left: 6px solid var(--ink-2); background: var(--sand-2); }
+/* VM diagnosis: short verdict, one line per step, numbers folded under each step */
+.diag .verdict { border-radius: 10px; padding: 12px 14px; border: 1px solid var(--line); border-left: 5px solid var(--ink-2); background: var(--sand-2); }
 .diag .verdict.crit { border-left-color: var(--critical); background: #fdf1ec; }
 .diag .verdict.ok { border-left-color: var(--ok); background: #f1f7f2; }
-.diag .verdict h3 { font-size: 20px; margin: 2px 0 6px; }
-.diag .verdict p { margin: 0; color: var(--ink-2); max-width: 90ch; }
-.diag .verdict ol, .diag .verdict ul { margin: 4px 0 0; padding-left: 20px; color: var(--ink-2); }
-.diag .verdict .nb { margin-top: 10px; font-size: 14px; }
-.diag .vk { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
-.diag .ladder { list-style: none; margin: 16px 0 6px; padding: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); counter-reset: hop; }
-.diag .rung button { width: 100%; height: 100%; text-align: left; background: #fff; border: 1px solid var(--line); border-top: 4px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; font: inherit; color: var(--ink); }
-.diag .rung.crit button { border-top-color: var(--critical); background: #fdf6f3; }
-.diag .rung.warn button { border-top-color: #d9a441; }
-.diag .rung.ok button { border-top-color: #9cc4a3; }
-.diag .rung button[aria-expanded="true"] { box-shadow: inset 0 0 0 2px var(--ink); }
-.diag .rl { font-weight: 600; font-size: 14px; line-height: 1.25; }
-.diag .rung .tag { align-self: flex-start; }
-.diag .rw { font-size: 12.5px; color: var(--muted); line-height: 1.35; }
-.diag .ev { margin-top: 14px; }
-.diag .ev h3 { font-size: 15px; margin-bottom: 6px; display: flex; gap: 8px; align-items: center; }
-.diag .tw { overflow-x: auto; }
-.diag .ev table th small, .diag .ev table td small { display: block; font-size: 11.5px; font-weight: 400; color: var(--muted); }
-.diag .ev thead th { vertical-align: bottom; font-size: 12.5px; }
-.diag .ev tbody th { text-align: left; white-space: nowrap; }
+.diag .verdict h3 { font-size: 17px; line-height: 1.3; margin: 0 0 4px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.diag .verdict p { margin: 0; color: var(--ink-2); max-width: 90ch; font-size: 14px; }
+.diag .verdict .pd { margin-top: 6px; color: var(--warning); font-weight: 600; }
+.diag .next { margin-top: 6px; font-size: 14px; }
+.diag .next summary, .diag .nc summary { cursor: pointer; color: var(--ink-2); font-weight: 600; width: fit-content; }
+.diag .next ol { margin: 4px 0 0; padding-left: 20px; color: var(--ink-2); }
+.diag .steps { list-style: none; margin: 12px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.diag .step { border-bottom: 1px solid var(--line); }
+.diag .srow { display: grid; grid-template-columns: 18px minmax(150px, 220px) 80px 1fr auto; gap: 10px; align-items: center; padding: 6px 2px; font-size: 14px; min-height: 34px; }
+.diag .smk { width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; background: #9cc4a3; }
+.diag .step.crit .smk { background: var(--critical); }
+.diag .step.warn .smk { background: #d9a441; }
+.diag .step.info .smk { background: #8f86b8; }
+.diag .step.nd .smk { background: #cfc7bd; }
+.diag .slay { font-weight: 600; }
+.diag .sst { font-size: 13px; font-weight: 600; color: var(--ok); }
+.diag .step.crit .sst { color: var(--critical); }
+.diag .step.warn .sst { color: var(--warning); }
+.diag .step.info .sst, .diag .step.nd .sst { color: var(--muted); }
+.diag .step.crit .srow { background: #fdf6f3; }
+.diag .swhy { color: var(--ink-2); min-width: 0; overflow-wrap: anywhere; }
+.diag .step.ok .swhy, .diag .step.nd .swhy { color: var(--muted); }
+.diag .lnk { font: inherit; font-size: 13px; color: var(--ink-2); background: none; border: 0; padding: 2px 4px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.diag .lnk:hover { color: var(--ink); }
+.diag .lnk:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; border-radius: 3px; }
+.diag .ev { margin: 0 0 10px 28px; overflow-x: auto; }
+.diag .ev table { font-size: 13px; }
+.diag .ev th small, .diag .ev td small { display: block; font-size: 11.5px; font-weight: 400; color: var(--muted); }
+.diag .ev thead th { vertical-align: bottom; white-space: normal; min-width: 84px; font-size: 12px; }
+.diag .ev tbody th { text-align: left; white-space: nowrap; font-weight: 400; color: var(--ink); position: static; background: transparent; }
 .diag .ck { white-space: nowrap; }
 .diag .ck.bad { background: #fbe6df; }
 .diag .ck.bad b { color: var(--critical); }
@@ -347,11 +357,15 @@ main > * { animation: ss-rise .45s cubic-bezier(.2,.7,.2,1) both; }
 .diag .ck.warn b { color: var(--warning); }
 .diag .ck.nodata b { color: var(--muted); font-weight: 400; }
 .diag .ck .cn { white-space: normal; max-width: 26ch; color: var(--ink-2); }
-.diag .nc { margin-top: 14px; font-size: 13px; color: var(--muted); }
+.diag .nc { margin-top: 10px; font-size: 13px; color: var(--muted); }
 .diag .nc ul { margin: 6px 0 0; padding-left: 18px; }
-.diag .ev tbody th { color: var(--ink); font-size: 14px; font-weight: 400; border-bottom: 1px solid #f3ebe2; position: static; background: transparent; }
-.diag .ev thead th { white-space: normal; min-width: 92px; }
-.diag .ev tr.rowbad th { box-shadow: inset 4px 0 0 var(--critical); }
+@media (max-width: 760px) {
+  .diag .srow { grid-template-columns: 18px 1fr auto; row-gap: 2px; }
+  .diag .sst { grid-column: 3; grid-row: 1; justify-self: end; }
+  .diag .swhy { grid-column: 2; grid-row: 2; font-size: 13px; }
+  .diag .lnk { grid-column: 3; grid-row: 2; justify-self: end; }
+  .diag .ev { margin-left: 0; }
+}
 /* Filter toggles and sortable headers (VM list) */
 .togs { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-weight: 400; }
 .seg button small, .tog small { margin-left: 8px; font: 600 12px Inter, sans-serif; padding: 1px 7px; border-radius: 999px; background: #f3ebe2; color: var(--ink); font-variant-numeric: tabular-nums; }

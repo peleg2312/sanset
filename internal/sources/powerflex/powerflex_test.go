@@ -136,15 +136,31 @@ func TestCycle(t *testing.T) {
 			}
 		}
 		want := map[string]float64{
-			"sanset_powerflex_volume_read_iops":             1000,
-			"sanset_powerflex_volume_read_bytes_per_second": 8000 * 1024,
-			"sanset_powerflex_volume_read_latency_ms":       0.5,
-			"sanset_powerflex_pool_used_bytes":              2147483648 * 1024,
+			"sanset_powerflex_volume_read_iops":              1000,
+			"sanset_powerflex_volume_read_bytes_per_second":  8000 * 1024,
+			"sanset_powerflex_volume_read_latency_ms":        0.5,
+			"sanset_powerflex_pool_used_bytes":               2147483648 * 1024,
+			"sanset_powerflex_pool_read_iops":                4000,
+			"sanset_powerflex_pool_rebuild_bytes_per_second": 2 * 512000 * 1024 / 5,
+			"sanset_powerflex_pool_degraded_bytes":           1048576 * 1024,
 		}
 		for k, w := range want {
 			if vals[k] != w {
 				t.Errorf("v3=%v %s = %v, want %v", v3, k, vals[k], w)
 			}
+		}
+		disk := map[string]float64{}
+		for _, s := range r.Samples {
+			if s.Name == "sanset_powerflex_sds_disk_write_latency_ms" {
+				for _, l := range s.Labels {
+					if l.Name == "sds" {
+						disk[l.Value] = s.Value
+					}
+				}
+			}
+		}
+		if disk["sds-a-01"] != 38 || disk["sds-a-02"] != 0.4 {
+			t.Errorf("v3=%v slowest disk per SDS %v, want sds-a-01 38 ms (its worst disk), sds-a-02 0.4", v3, disk)
 		}
 		if _, ok := vals["sanset_powerflex_volume_write_latency_ms"]; ok {
 			t.Error("latency with zero operations must be skipped")
@@ -157,8 +173,8 @@ func TestCycle(t *testing.T) {
 		if err != nil || r.Inventory != nil {
 			t.Fatalf("second cycle: %v %v", err, r.Inventory)
 		}
-		if n := g.calls.Load() - calls; n != 3 { // 401, login, retry
-			t.Errorf("v3=%v: second cycle %d calls, want 3", v3, n)
+		if n := g.calls.Load() - calls; n != 4 { // 401, login, retry, disk latency
+			t.Errorf("v3=%v: second cycle %d calls, want 4", v3, n)
 		}
 		srv.Close()
 	}

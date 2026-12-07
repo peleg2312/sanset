@@ -247,7 +247,7 @@ func TestDemoDiagnosis(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a demo estate")
 	}
-	e := demo.Build(demo.Scale{VCenters: 3, Hosts: 320, VMs: 6000})
+	e := demo.Build(demo.Full) // at site scale: port names collide only past 384 hosts per switch
 	db := filepath.Join(t.TempDir(), "topology.db")
 	if _, err := topology.Build(context.Background(), db, e.Exports, e.Inputs); err != nil {
 		t.Fatal(err)
@@ -259,7 +259,7 @@ func TestDemoDiagnosis(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
-	if len(e.Scenarios) < 4 {
+	if len(e.Scenarios) < 40 {
 		t.Fatalf("scenarios: %+v", e.Scenarios)
 	}
 	for _, sc := range e.Scenarios {
@@ -267,17 +267,24 @@ func TestDemoDiagnosis(t *testing.T) {
 		if code := get(t, h, "/api/vms/"+sc.VC+"/"+sc.VM+"/diagnosis", &d); code != 200 {
 			t.Fatalf("%s: %d", sc.VM, code)
 		}
-		got := d.Verdict.Layer
+		got := d.Verdict.Case
 		if sc.Cause == "clean" {
 			got = d.Verdict.State
 		}
 		if got != sc.Cause {
-			t.Errorf("%s (%s): verdict %q %q, want %s", sc.VM, sc.Story, d.Verdict.Layer, d.Verdict.Title, sc.Cause)
+			t.Errorf("%s (%s): verdict %q %q, want %s", sc.VM, sc.Story, d.Verdict.Case, d.Verdict.Title, sc.Cause)
 		}
 		for _, hp := range d.Hops {
 			if hp.Key != "vm" && hp.Key != "pool" && len(hp.Items) == 0 {
 				t.Errorf("%s: hop %s has no items", sc.VM, hp.Key)
 			}
+		}
+		flows := false
+		for _, hp := range d.Hops {
+			flows = flows || hp.Key == "flows"
+		}
+		if !flows && sc.VM == "ora-prod-db71" { // the others may sit on the switches without analytics
+			t.Errorf("%s: no SAN Analytics flows hop (%v)", sc.VM, d.NotCollected)
 		}
 		t.Logf("%s: %s | %s", sc.VM, d.Verdict.Title, d.Verdict.Detail)
 	}

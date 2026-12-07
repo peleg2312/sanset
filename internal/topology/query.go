@@ -807,3 +807,8 @@ func likePrefix(s string) string { return likeEscape(s) + "%" }
 
 // sqlQuote quotes a string literal for SQLite (used only for ORDER BY ranks; values are also bound in WHERE).
 func sqlQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", "''") + "'" }
+
+// PowerFlexVolume is the PowerFlex volume behind a device (eui.…), or nil.
+func (s *Snapshot) PowerFlexVolume(ctx context.Context, naa string) (*PFVolume, error) {
+	return s.pflexVolume(ctx, naa)
+}

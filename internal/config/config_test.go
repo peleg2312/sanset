@@ -33,7 +33,7 @@ sources:
 `,
 			check: func(t *testing.T, c *Config) {
 				a, u := c.Sources[0], c.Sources[1]
-				if a.URL != "https://aria1.example" || a.Aria.BatchSize != 1000 || len(a.Aria.StatKeys) != 8 {
+				if a.URL != "https://aria1.example" || a.Aria.BatchSize != 1000 || len(a.Aria.StatKeys) != 10 {
 					t.Errorf("aria defaults: %+v", a)
 				}
 				if a.Deadline() != 3*time.Minute {

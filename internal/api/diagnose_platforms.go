@@ -1,0 +1,616 @@
+package api
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// The non-PowerMax half of "why is it slow": PowerFlex volumes, NetApp ONTAP
+// LUNs (through Harvest's metrics in the same store), and the ESXi host the
+// VM runs on. docs/diagnosis.md lists the rules and where they come from.
+
+// Limits beyond the PowerMax and fabric ones.
+const (
+	diskWarn, diskBad         = 5.0, 15.0   // PowerFlex disk latency, ms (flash)
+	rebuildMBs                = 10.0        // PowerFlex rebuild traffic that counts as "rebuilding", MB/s
+	rebalanceMBs              = 100.0       // PowerFlex rebalance traffic that competes with users, MB/s
+	indirectWarn, indirectBad = 5.0, 20.0   // ONTAP LUN I/O through the partner node, %
+	headWarn, headBad         = 85.0, 100.0 // ONTAP headroom used: % of the optimal point
+	oioWarn, oioBad           = 32.0, 64.0  // VM outstanding I/O (vSCSI queue 32-64 per disk)
+	readyWarn, readyBad       = 5.0, 10.0   // VM CPU ready, %
+	netappNAA                 = "naa.600a0980"
+)
+
+// pfRef is a PowerFlex volume behind one of the VM's devices.
+type pfRef struct{ system, volume, pool string }
+
+// naLun is one ONTAP LUN as Harvest's lun_labels names it.
+type naLun struct{ cluster, svm, volume, lun, node string }
+
+// platformData is what the extra queries return.
+type platformData struct {
+	pf      []pfRef
+	serials []string
+	na      []naLun
+	host    string
+	hostVMs []string
+
+	pfW, pfWNorm, pfWPk, pfR, pfIO, pfIONorm         map[string]float64
+	poolRebuild, poolRebal, poolDeg, poolIO, poolIOn map[string]float64
+	sdsDisk, sdsDiskPk                               map[string]float64
+
+	naW, naWNorm, naWPk, naR, naIO, naIONorm, naRemote, naQFull map[string]float64
+	naDelay                                                     map[string]float64 // svm/volume/resource -> ms
+	nodeHead, aggrHead                                          map[string]float64
+	aggrOf                                                      map[string]float64 // svm/volume/aggr -> 1
+
+	oio, ready, hostNow, hostNorm map[string]float64
+}
+
+// netappSerial is the ONTAP serial (hex) inside a NetApp device id, or "".
+// ONTAP builds the NAA as 600a0980 followed by the hex of the LUN serial,
+// which Harvest exports as lun_labels{serial_hex}.
+func netappSerial(naa string) string {
+	naa = strings.ToLower(naa)
+	if !strings.HasPrefix(naa, netappNAA) || len(naa) != len(netappNAA)+24 {
+		return ""
+	}
+	return naa[len(netappNAA):]
+}
+
+// platformQueries finds the VM's PowerFlex and ONTAP devices and queues the
+// queries for them and for the VM's host.
+func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.VMDetail) *platformData {
+	p := &platformData{host: d.Host}
+	naas := append([]string{d.DatastoreNAA}, d.RDMs...)
+	seenPF, seenNA := map[pfRef]bool{}, map[string]bool{}
+	for _, n := range naas {
+		if n == "" {
+			continue
+		}
+		if sr := netappSerial(n); sr != "" && !seenNA[sr] {
+			seenNA[sr] = true
+			p.serials = append(p.serials, sr)
+		}
+		if t != nil && strings.HasPrefix(strings.ToLower(n), "eui.") {
+			if v, err := t.PowerFlexVolume(q.ctx, n); err == nil && v != nil {
+				r := pfRef{v.System, v.Name, v.Pool}
+				if !seenPF[r] {
+					seenPF[r] = true
+					p.pf = append(p.pf, r)
+				}
+			}
+		}
+	}
+	sort.Slice(p.pf, func(i, j int) bool { return p.pf[i].system+p.pf[i].volume < p.pf[j].system+p.pf[j].volume })
+	sort.Strings(p.serials)
+
+	// The VM's host: its other VMs, to tell "this VM" from "this host".
+	if t != nil && d.Host != "" {
+		if h, err := t.Host(q.ctx, d.VC, d.Host); err == nil {
+			for _, n := range h.VMNames {
+				if n != d.Name {
+					p.hostVMs = append(p.hostVMs, n)
+				}
+			}
+		}
+	}
+	vmSel := fmt.Sprintf("{vm=%q}", d.Name)
+	one := func(map[string]string) string { return "" }
+	q.run("max(avg_over_time(sanset_vm_outstanding_io"+vmSel+"[15m]))", one, &p.oio)
+	q.run("max(avg_over_time(sanset_vm_cpu_ready_pct"+vmSel+"[15m]))", one, &p.ready)
+	if len(p.hostVMs) > 0 {
+		sel := fmt.Sprintf("{vm=~%s}", metricRE(p.hostVMs))
+		vk := func(l map[string]string) string { return l["vm"] }
+		q.run("max by (vm) (avg_over_time(sanset_vm_write_latency_ms"+sel+"[15m]))", vk, &p.hostNow)
+		q.run("max by (vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))", vk, &p.hostNorm)
+	}
+
+	// PowerFlex.
+	if len(p.pf) > 0 {
+		var sys, vols, pools []string
+		for _, r := range p.pf {
+			sys, vols, pools = append(sys, r.system), append(vols, r.volume), append(pools, r.pool)
+		}
+		vs := fmt.Sprintf("{system=~%s,volume=~%s}", metricRE(uniq(sys)), metricRE(uniq(vols)))
+		vk := func(l map[string]string) string { return l["system"] + "/" + l["volume"] }
+		by := "max by (system, volume) "
+		q.run(by+"(avg_over_time(sanset_powerflex_volume_write_latency_ms"+vs+"[15m]))", vk, &p.pfW)
+		q.run(by+"(quantile_over_time(0.5, sanset_powerflex_volume_write_latency_ms"+vs+"[28d]))", vk, &p.pfWNorm)
+		q.run(by+"(max_over_time(sanset_powerflex_volume_write_latency_ms"+vs+"[24h]))", vk, &p.pfWPk)
+		q.run(by+"(avg_over_time(sanset_powerflex_volume_read_latency_ms"+vs+"[15m]))", vk, &p.pfR)
+		q.run("sum by (system, volume) (avg_over_time({__name__=~\"sanset_powerflex_volume_(read|write)_iops\",system=~"+metricRE(uniq(sys))+",volume=~"+metricRE(uniq(vols))+"}[15m]))", vk, &p.pfIO)
+		q.run("sum by (system, volume) (quantile_over_time(0.5, {__name__=~\"sanset_powerflex_volume_(read|write)_iops\",system=~"+metricRE(uniq(sys))+",volume=~"+metricRE(uniq(vols))+"}[28d]))", vk, &p.pfIONorm)
+		ps := fmt.Sprintf("{system=~%s,pool=~%s}", metricRE(uniq(sys)), metricRE(uniq(pools)))
+		pk := func(l map[string]string) string { return l["system"] + "/" + l["pool"] }
+		pby := "max by (system, pool) "
+		q.run(pby+"(avg_over_time(sanset_powerflex_pool_rebuild_bytes_per_second"+ps+"[15m]))", pk, &p.poolRebuild)
+		q.run(pby+"(avg_over_time(sanset_powerflex_pool_rebalance_bytes_per_second"+ps+"[15m]))", pk, &p.poolRebal)
+		q.run(pby+"(avg_over_time(sanset_powerflex_pool_degraded_bytes"+ps+"[15m]))", pk, &p.poolDeg)
+		q.run(pby+"(avg_over_time(sanset_powerflex_pool_write_iops"+ps+"[15m]))", pk, &p.poolIO)
+		q.run(pby+"(quantile_over_time(0.5, sanset_powerflex_pool_write_iops"+ps+"[28d]))", pk, &p.poolIOn)
+		sk := func(l map[string]string) string { return l["system"] + "/" + l["pool"] + "/" + l["sds"] }
+		q.run("max by (system, pool, sds) (avg_over_time(sanset_powerflex_sds_disk_write_latency_ms"+ps+"[15m]))", sk, &p.sdsDisk)
+		q.run("max by (system, pool, sds) (max_over_time(sanset_powerflex_sds_disk_write_latency_ms"+ps+"[24h]))", sk, &p.sdsDiskPk)
+	}
+
+	// ONTAP: find the LUNs by serial first, then read them, their volume and node.
+	if len(p.serials) > 0 {
+		q.wg.Add(1)
+		go func() {
+			defer q.wg.Done()
+			s.ontapQueries(q, p)
+		}()
+	}
+	return p
+}
+
+// ontapQueries runs in two steps: lun_labels by serial, then the LUN, delay
+// center, node and aggregate numbers for what it found.
+func (s *Server) ontapQueries(q *queries, p *platformData) {
+	fail := func(err error) {
+		q.mu.Lock()
+		q.errs = append(q.errs, "ontap: "+err.Error())
+		q.mu.Unlock()
+	}
+	lk := func(l map[string]string) string {
+		return strings.Join([]string{l["cluster"], l["svm"], l["volume"], l["lun"], l["node"]}, "\x00")
+	}
+	labels, err := s.instant(q.ctx, "max by (cluster, svm, volume, lun, node) (last_over_time(lun_labels{serial_hex=~\"(?i)"+strings.Join(p.serials, "|")+"\"}[2h]))", lk)
+	if err != nil {
+		fail(err)
+		return
+	}
+	for k := range labels {
+		f := strings.Split(k, "\x00")
+		p.na = append(p.na, naLun{f[0], f[1], f[2], f[3], f[4]})
+	}
+	sort.Slice(p.na, func(i, j int) bool { return p.na[i].svm+p.na[i].lun < p.na[j].svm+p.na[j].lun })
+	if len(p.na) == 0 {
+		return
+	}
+	var svms, vols, luns, nodes []string
+	for _, l := range p.na {
+		svms, vols, luns, nodes = append(svms, l.svm), append(vols, l.volume), append(luns, l.lun), append(nodes, l.node)
+	}
+	sub := &queries{s: s, ctx: q.ctx, sem: q.sem}
+	ls := fmt.Sprintf("{svm=~%s,volume=~%s,lun=~%s}", metricRE(uniq(svms)), metricRE(uniq(vols)), metricRE(uniq(luns)))
+	lkey := func(l map[string]string) string { return l["svm"] + "/" + l["volume"] + "/" + l["lun"] }
+	by := "max by (svm, volume, lun) "
+	// Harvest LUN latency is in microseconds; the API wants ms.
+	sub.run(by+"(avg_over_time(lun_avg_write_latency"+ls+"[15m])) / 1000", lkey, &p.naW)
+	sub.run(by+"(quantile_over_time(0.5, lun_avg_write_latency"+ls+"[28d])) / 1000", lkey, &p.naWNorm)
+	sub.run(by+"(max_over_time(lun_avg_write_latency"+ls+"[24h])) / 1000", lkey, &p.naWPk)
+	sub.run(by+"(avg_over_time(lun_avg_read_latency"+ls+"[15m])) / 1000", lkey, &p.naR)
+	sub.run(by+"(avg_over_time(lun_total_ops"+ls+"[15m]))", lkey, &p.naIO)
+	sub.run(by+"(quantile_over_time(0.5, lun_total_ops"+ls+"[28d]))", lkey, &p.naIONorm)
+	sub.run(by+"(avg_over_time(lun_remote_ops"+ls+"[15m]))", lkey, &p.naRemote)
+	sub.run(by+"(avg_over_time(lun_queue_full"+ls+"[15m]))", lkey, &p.naQFull)
+	vs := fmt.Sprintf("{svm=~%s,volume=~%s}", metricRE(uniq(svms)), metricRE(uniq(vols)))
+	dk := func(l map[string]string) string { return l["svm"] + "/" + l["volume"] + "/" + l["resource"] }
+	// Where ONTAP spends the time (delay centers), from Harvest's workload
+	// detail templates; µs. Volumes in a QoS policy and autovol volumes.
+	sub.run("max by (svm, volume, resource) (avg_over_time({__name__=~\"qos_detail_resource_latency|qos_detail_volume_resource_latency\","+strings.TrimPrefix(vs, "{")+"[15m])) / 1000", dk, &p.naDelay)
+	ak := func(l map[string]string) string { return l["svm"] + "/" + l["volume"] + "/" + l["aggr"] }
+	sub.run("max by (svm, volume, aggr) (last_over_time(volume_labels"+vs+"[2h]))", ak, &p.aggrOf)
+	ns := fmt.Sprintf("{node=~%s}", metricRE(uniq(nodes)))
+	nk := func(l map[string]string) string { return l["node"] }
+	// Headroom: how far the node CPU is along its latency/throughput curve, 100% = the optimal point.
+	sub.run("max by (node) (avg_over_time(headroom_cpu_current_utilization"+ns+"[15m]) / avg_over_time(headroom_cpu_optimal_point_utilization"+ns+"[15m])) * 100", nk, &p.nodeHead)
+	sub.wg.Wait()
+	var aggrs []string
+	for k := range p.aggrOf {
+		if a := k[strings.LastIndex(k, "/")+1:]; a != "" {
+			aggrs = append(aggrs, a)
+		}
+	}
+	if len(aggrs) > 0 {
+		as := fmt.Sprintf("{aggr=~%s}", metricRE(uniq(aggrs)))
+		sub.run("max by (aggr) (avg_over_time(headroom_aggr_current_utilization"+as+"[15m]) / avg_over_time(headroom_aggr_optimal_point_utilization"+as+"[15m])) * 100", func(l map[string]string) string { return l["aggr"] }, &p.aggrHead)
+		sub.wg.Wait()
+	}
+	if len(sub.errs) > 0 {
+		q.mu.Lock()
+		q.errs = append(q.errs, sub.errs...)
+		q.mu.Unlock()
+	}
+}
+
+// arrayWorst is the slowest device latency now on the VM's PowerFlex and ONTAP devices.
+func (p *platformData) arrayWorst() *float64 {
+	var w *float64
+	for _, m := range []map[string]float64{p.pfW, p.naW} {
+		for _, v := range m {
+			if w == nil || v > *w {
+				v := v
+				w = &v
+			}
+		}
+	}
+	return w
+}
+
+// delayCenter names an ONTAP delay center in plain words, with a short code the verdict uses.
+func delayCenter(resource string) (code, name string) {
+	r := strings.ToLower(resource)
+	switch {
+	case strings.Contains(r, "qos_min") || strings.Contains(r, "qos min"):
+		return "qosmin", "Other workloads' QoS minimum"
+	case strings.Contains(r, "throttle") || strings.Contains(r, "qos"):
+		return "throttle", "QoS limit (throttle)"
+	case strings.Contains(r, "nvlog") || strings.Contains(r, "nvram"):
+		return "nvlog", "NVRAM mirroring to the HA partner"
+	case strings.Contains(r, "disk"):
+		return "disk", "Disks of the aggregate"
+	case strings.Contains(r, "cluster") || strings.Contains(r, "interconnect"):
+		return "cluster", "Cluster interconnect (indirect I/O)"
+	case strings.Contains(r, "sync") || strings.Contains(r, "repl"):
+		return "sync", "SnapMirror Synchronous"
+	case strings.Contains(r, "cloud"):
+		return "cloud", "FabricPool cloud tier"
+	case strings.Contains(r, "flexcache"):
+		return "flexcache", "FlexCache origin"
+	case strings.Contains(r, "suspend") || r == "cp" || strings.Contains(r, "wafl_susp"):
+		return "suspend", "WAFL suspends (consistency points)"
+	case strings.Contains(r, "backend") || strings.Contains(r, "dblade") || strings.Contains(r, "data") || strings.Contains(r, "wafl"):
+		return "data", "Data processing (node CPU, WAFL)"
+	case strings.Contains(r, "frontend") || strings.Contains(r, "nblade") || strings.Contains(r, "protocol"):
+		return "frontend", "Protocol processing (node CPU)"
+	case strings.Contains(r, "network"):
+		return "network", "Network (waiting on the host or fabric)"
+	case strings.Contains(r, "cop") || strings.Contains(r, "activation"):
+		return "cop", "Volume activation"
+	}
+	return "other", resource
+}
+
+// platformHops builds the PowerFlex and ONTAP hops.
+func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
+	var hops []DiagHop
+	if len(p.pf) > 0 {
+		var vols, pools, disks []DiagItem
+		poolSeen := map[string]bool{}
+		for _, r := range p.pf {
+			id := r.system + "/" + r.volume
+			now, norm := ptr(p.pfW, id), ptr(p.pfWNorm, id)
+			lat := Check{Label: "Write latency", Unit: "ms", Now: now, Peak: ptr(p.pfWPk, id), Normal: norm, State: latCheck(now, norm)}
+			if lat.State == "bad" || lat.State == "warn" {
+				lat.Note = fmt.Sprintf("%.1f× its 4-week normal", *now / *norm)
+			}
+			rd := Check{Label: "Read latency", Unit: "ms", Now: ptr(p.pfR, id), State: stateOf(ptr(p.pfR, id))}
+			vols = append(vols, DiagItem{Name: r.volume, Sub: "PowerFlex " + r.system + ", pool " + r.pool, Checks: []Check{lat, rd, iopsCheck(ptr(p.pfIO, id), ptr(p.pfIONorm, id))}})
+			pk := r.system + "/" + r.pool
+			if poolSeen[pk] {
+				continue
+			}
+			poolSeen[pk] = true
+			mb := func(m map[string]float64) *float64 {
+				if v, ok := m[pk]; ok {
+					v /= 1 << 20
+					return &v
+				}
+				return nil
+			}
+			reb := limitCheck("Rebuild traffic", "MB/s", mb(p.poolRebuild), nil, rebuildMBs, rebuildMBs)
+			if reb.State == "bad" {
+				reb.Note = "PowerFlex is re-protecting data after a disk or node failure"
+			}
+			bal := limitCheck("Rebalance traffic", "MB/s", mb(p.poolRebal), nil, rebalanceMBs/2, rebalanceMBs)
+			deg := Check{Label: "Data not fully protected", Unit: "GB", State: "nodata"}
+			if v, ok := p.poolDeg[pk]; ok {
+				g := v / (1 << 30)
+				deg.Now, deg.State = &g, "ok"
+				if g > 0 {
+					deg.State, deg.Note = "bad", "degraded or failed capacity: a rebuild is due or running"
+				}
+			}
+			pools = append(pools, DiagItem{Name: r.pool, Sub: "pool on " + r.system, Checks: []Check{reb, bal, deg, iopsCheck(ptr(p.poolIO, pk), ptr(p.poolIOn, pk))}})
+			// The slowest disk of each SDS in the pool, worst first.
+			type sd struct {
+				sds string
+				ms  float64
+			}
+			var list []sd
+			for k, v := range p.sdsDisk {
+				if strings.HasPrefix(k, pk+"/") {
+					list = append(list, sd{strings.TrimPrefix(k, pk+"/"), v})
+				}
+			}
+			sort.Slice(list, func(i, j int) bool {
+				return list[i].ms > list[j].ms || list[i].ms == list[j].ms && list[i].sds < list[j].sds
+			})
+			for i, x := range list {
+				if i >= 6 {
+					break
+				}
+				ms := x.ms
+				c := limitCheck("Slowest disk, write", "ms", &ms, ptr(p.sdsDiskPk, pk+"/"+x.sds), diskWarn, diskBad)
+				if c.State == "bad" {
+					c.Note = "every volume in the pool has data on this disk"
+				}
+				disks = append(disks, DiagItem{Name: x.sds, Sub: "SDS in pool " + r.pool, Checks: []Check{c}})
+			}
+		}
+		hops = append(hops, DiagHop{Key: "pf-volume", Layer: "PowerFlex volume", Items: vols},
+			DiagHop{Key: "pf-pool", Layer: "PowerFlex pool", Items: pools})
+		if len(disks) > 0 {
+			hops = append(hops, DiagHop{Key: "pf-disk", Layer: "PowerFlex disks", Items: disks})
+		} else {
+			out.NotCollected = append(out.NotCollected, "PowerFlex per-disk latency: the gateway did not report it (needs the SDS and device lists).")
+		}
+		out.NotCollected = append(out.NotCollected,
+			"PowerFlex network between this host (SDC) and the SDSs, SDS CPU, and data role-switching: the REST API does not report them. When the volume is slow and the pool and disks are fine, look there.")
+	}
+	if len(p.serials) > 0 {
+		if len(p.na) == 0 {
+			out.NotCollected = append(out.NotCollected, fmt.Sprintf("NetApp LUN numbers: Harvest has no LUN with serial %s (lun_labels): the cluster may not be polled, or the LUN template is off.", strings.Join(p.serials, ", ")))
+			return hops
+		}
+		var luns, where, nodes []DiagItem
+		volSeen, nodeSeen := map[string]bool{}, map[string]bool{}
+		for _, l := range p.na {
+			id := l.svm + "/" + l.volume + "/" + l.lun
+			now, norm := ptr(p.naW, id), ptr(p.naWNorm, id)
+			lat := Check{Label: "Write latency", Unit: "ms", Now: now, Peak: ptr(p.naWPk, id), Normal: norm, State: latCheck(now, norm)}
+			if lat.State == "bad" || lat.State == "warn" {
+				lat.Note = fmt.Sprintf("%.1f× its 4-week normal", *now / *norm)
+			}
+			rd := Check{Label: "Read latency", Unit: "ms", Now: ptr(p.naR, id), State: stateOf(ptr(p.naR, id))}
+			ind := Check{Label: "I/O through the partner node", Unit: "%", State: "nodata"}
+			if tot, ok := p.naIO[id]; ok && tot > 0 {
+				ind = limitCheck(ind.Label, "%", pctOf(p.naRemote[id], tot), nil, indirectWarn, indirectBad)
+				if ind.State != "ok" {
+					ind.Note = "the host uses non-optimised paths (ALUA): I/O crosses the cluster interconnect"
+				}
+			}
+			qf := limitCheck("Queue full answers", "count", ptr(p.naQFull, id), nil, 1, 100)
+			if qf.State != "ok" && qf.State != "nodata" {
+				qf.Note = "the LUN told the host to back off"
+			}
+			luns = append(luns, DiagItem{Name: l.lun, Sub: fmt.Sprintf("NetApp %s, SVM %s, volume %s", l.cluster, l.svm, l.volume),
+				Checks: []Check{lat, rd, iopsCheck(ptr(p.naIO, id), ptr(p.naIONorm, id)), ind, qf}})
+			vk := l.svm + "/" + l.volume
+			if !volSeen[vk] {
+				volSeen[vk] = true
+				var total float64
+				type dc struct {
+					code, name string
+					ms         float64
+				}
+				var dcs []dc
+				for k, v := range p.naDelay {
+					if strings.HasPrefix(k, vk+"/") {
+						code, name := delayCenter(strings.TrimPrefix(k, vk+"/"))
+						dcs = append(dcs, dc{code, name, v})
+						total += v
+					}
+				}
+				sort.Slice(dcs, func(i, j int) bool { return dcs[i].ms > dcs[j].ms })
+				for i, x := range dcs {
+					if x.ms < 0.05 && i > 0 {
+						continue
+					}
+					ms := x.ms
+					c := Check{Label: "Time spent here", Unit: "ms", Now: &ms, State: "ok"}
+					if total > 0 {
+						c.Note = fmt.Sprintf("%.0f%% of the volume's latency", 100*ms/total)
+						if i == 0 && ms >= 1 && ms >= 0.4*total {
+							c.State = "bad"
+						}
+					}
+					where = append(where, DiagItem{Name: x.name, Sub: "volume " + l.volume, Link: "#" + x.code, Checks: []Check{c}})
+				}
+			}
+			if !nodeSeen[l.node] {
+				nodeSeen[l.node] = true
+				c := limitCheck("Node CPU headroom used", "%", ptr(p.nodeHead, l.node), nil, headWarn, headBad)
+				c.Note = "100% = the node's optimal point; past it, latency climbs fast"
+				items := []Check{c}
+				for k := range p.aggrOf {
+					if strings.HasPrefix(k, vk+"/") {
+						a := strings.TrimPrefix(k, vk+"/")
+						ac := limitCheck("Aggregate "+a+" headroom used", "%", ptr(p.aggrHead, a), nil, headWarn, headBad)
+						items = append(items, ac)
+					}
+				}
+				nodes = append(nodes, DiagItem{Name: l.node, Sub: "node owning the LUN", Checks: items})
+			}
+		}
+		hops = append(hops, DiagHop{Key: "na-lun", Layer: "NetApp LUN", Items: luns})
+		if len(where) > 0 {
+			hops = append(hops, DiagHop{Key: "na-where", Layer: "Where ONTAP spends the time", Items: where})
+		} else {
+			out.NotCollected = append(out.NotCollected, "Where ONTAP spends the time (delay centers): Harvest's WorkloadDetail templates are not enabled, so node and aggregate headroom stand in.")
+		}
+		hops = append(hops, DiagHop{Key: "na-node", Layer: "NetApp node and aggregate", Items: nodes})
+	}
+	for i := range hops {
+		for j := range hops[i].Items {
+			hops[i].Items[j].Status = worst(hops[i].Items[j].Checks)
+		}
+	}
+	return hops
+}
+
+// hostChecks are the VM-side checks: its queued I/O, CPU ready and how many
+// other VMs on the same host are slow too.
+func (p *platformData) hostChecks() []Check {
+	oio := limitCheck("Outstanding I/O (queued in ESXi)", "count", ptr(p.oio, ""), nil, oioWarn, oioBad)
+	if oio.State == "bad" || oio.State == "warn" {
+		oio.Note = "more I/O in flight than the virtual disks can queue: it waits in ESXi (KAVG/QAVG)"
+	}
+	rdy := limitCheck("CPU ready", "%", ptr(p.ready, ""), nil, readyWarn, readyBad)
+	if rdy.State == "bad" || rdy.State == "warn" {
+		rdy.Note = "the VM waits for a physical CPU: the application is slow even when storage is not"
+	}
+	others := Check{Label: "Other VMs on this host that are slow", Unit: "count", State: "nodata"}
+	if len(p.hostNow) > 0 {
+		n := 0
+		for vm, v := range p.hostNow {
+			v := v
+			if isSlow(&v, ptr(p.hostNorm, vm)) {
+				n++
+			}
+		}
+		f := float64(n)
+		others.Now, others.State = &f, "ok"
+		others.Note = fmt.Sprintf("%d of %d", n, len(p.hostNow))
+		if n >= 2 && float64(n) >= 0.3*float64(len(p.hostNow)) {
+			others.State, others.Note = "bad", fmt.Sprintf("%d of the %d other VMs on %s are slow too", n, len(p.hostNow), p.host)
+		}
+	}
+	return []Check{oio, rdy, others}
+}
+
+func iopsCheck(now, norm *float64) Check {
+	c := Check{Label: "IOPS", Unit: "iops", Now: now, Normal: norm, State: stateOf(now)}
+	if now != nil && norm != nil && *norm > 0 && *now / *norm >= iopsJump {
+		c.State, c.Note = "warn", fmt.Sprintf("%.1f× its normal: the workload grew", *now / *norm)
+	}
+	return c
+}
+
+func pctOf(part, total float64) *float64 {
+	v := 100 * part / total
+	if math.IsNaN(v) {
+		return nil
+	}
+	return &v
+}
+
+// platformVerdict explains a slow VM on PowerFlex or ONTAP. It is called
+// with the same set/find helpers as the PowerMax rules.
+func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) (*DiagItem, *Check),
+	set func(key, code, title, detail string, next ...string)) {
+	if !d.VM.Slow {
+		return
+	}
+	vmNow := d.VM.WriteNow
+	carries := func(c *Check) bool {
+		return c != nil && (c.State == "bad" || vmNow == nil || *c.Now >= 0.5**vmNow)
+	}
+	// PowerFlex.
+	if it, c := find("pf-volume", "Write latency", "bad", "warn"); it != nil && carries(c) {
+		if p, r := find("pf-pool", "Rebuild traffic", "bad"); p != nil {
+			set("pf-pool", "pf-rebuild", fmt.Sprintf("PowerFlex is rebuilding data in pool %s", p.Name),
+				fmt.Sprintf("The pool is rebuilding at %s after a disk or node failure. Rebuild uses the same disks and network as the VMs, so volume %s answers in %s instead of %s.", valText(r.Now, "MB/s"), it.Name, msText(c.Now), msText(c.Normal)),
+				"In PowerFlex Manager, find which SDS or disk failed and when it will be back.",
+				"If users suffer, set the pool's rebuild I/O priority to favour application I/O (Dell KB 000059280).")
+			return
+		}
+		if p, r := find("pf-pool", "Data not fully protected", "bad"); p != nil {
+			set("pf-pool", "pf-degraded", fmt.Sprintf("PowerFlex pool %s is degraded", p.Name),
+				fmt.Sprintf("%s of data in the pool is not fully protected, so PowerFlex is or will be rebuilding it. That work competes with the VMs' I/O.", valText(r.Now, "GB")),
+				"In PowerFlex Manager, find the failed or removed SDS or disk.",
+				"Check the pool's rebuild I/O priority and SDS network throttling (Dell KB 000059280).")
+			return
+		}
+		if p, r := find("pf-pool", "Rebalance traffic", "bad"); p != nil {
+			set("pf-pool", "pf-rebalance", fmt.Sprintf("PowerFlex is rebalancing pool %s", p.Name),
+				fmt.Sprintf("The pool is moving data at %s, usually after a node or disk was added or removed. Rebalance competes with the VMs' I/O.", valText(r.Now, "MB/s")),
+				"Let it finish, or lower the pool's rebalance I/O priority until a quiet hour.")
+			return
+		}
+		if s, r := find("pf-disk", "Slowest disk", "bad"); s != nil {
+			set("pf-disk", "pf-disk", fmt.Sprintf("A disk on PowerFlex SDS %s is slow: %s", s.Name, msText(r.Now)),
+				"PowerFlex spreads every volume over every disk in the pool, so one slow disk slows all of them.",
+				"Check that disk's errors and SMART health on the SDS (scli --query_device).",
+				"If it is failing, take it out of the pool; PowerFlex rebuilds its data on the others.")
+			return
+		}
+		if p, r := find("pf-pool", "IOPS", "warn"); p != nil {
+			set("pf-pool", "pf-pool-load", fmt.Sprintf("PowerFlex pool %s is busier than usual", p.Name),
+				fmt.Sprintf("The pool's IOPS is %s. No rebuild or slow disk, so the pool is serving more than usual.", r.Note),
+				"Find which volumes drive the extra IOPS (heatmap, PowerFlex).")
+			return
+		}
+		set("pf-volume", "pf-volume", fmt.Sprintf("PowerFlex volume %s is slow, but its pool and disks are fine", it.Name),
+			fmt.Sprintf("The volume answers in %s against a normal of %s with no rebuild, no rebalance and no slow disk. What is left is what SANset cannot see: the network between this host and the SDSs, or the SDSs' CPU.", msText(c.Now), msText(c.Normal)),
+			"Check the data network between this ESXi host and the SDSs: drops, errors, MTU.",
+			"Check SDS CPU and memory, and data role-switching (Dell KB 000450312).")
+		return
+	}
+	// ONTAP.
+	if it, c := find("na-lun", "Write latency", "bad", "warn"); it != nil && carries(c) {
+		if w, wc := find("na-where", "Time spent here", "bad"); w != nil {
+			code := strings.TrimPrefix(w.Link, "#")
+			share := wc.Note
+			type txt struct {
+				title, detail string
+				next          []string
+			}
+			t := map[string]txt{
+				"throttle": {"NetApp holds the LUN back on purpose: its QoS limit",
+					"ONTAP delays the LUN's I/O to keep its volume under the QoS policy's maximum. It is a setting, not a fault.",
+					[]string{"Check the QoS policy group on the volume (qos policy-group show) against what the application needs now.", "See which VMs on the datastore drive the IOPS."}},
+				"qosmin": {"Other volumes' QoS minimums take the node's capacity",
+					"Volumes with a QoS minimum (floor) are served first, so volumes without one wait.",
+					[]string{"Review the QoS minimums on this node."}},
+				"disk": {"The NetApp aggregate's disks are busy",
+					"Most of the time is spent reading from or writing to the aggregate's disks.",
+					[]string{"Check the aggregate's disk utilisation and headroom (Harvest disk dashboard).", "Look for a disk reconstruction, scrub or a volume move on the aggregate; move a busy volume to a quieter aggregate."}},
+				"data": {"The NetApp node's data processing (WAFL) is the bottleneck",
+					"Most of the time is spent in the node's CPU handling the data.",
+					[]string{"Check the node's CPU headroom and what else runs on it (deduplication, compression, SnapMirror).", "Move busy volumes to the HA partner."}},
+				"suspend": {"NetApp writes wait on consistency points",
+					"WAFL suspends I/O while it writes consistency points: usually back-to-back CPs, the disks cannot keep up with the write rate.",
+					[]string{"Check the aggregate's disk utilisation and back-to-back CPs.", "Spread the write load to another aggregate."}},
+				"nvlog": {"NetApp writes wait for NVRAM mirroring to the HA partner",
+					"Every write is mirrored to the partner node's NVRAM before it is acknowledged; that step is slow.",
+					[]string{"Check the HA partner's load and the HA interconnect."}},
+				"cluster": {"NetApp I/O takes the indirect path through the cluster interconnect",
+					"The host sends I/O to a node that does not own the LUN, so every I/O crosses to the owner.",
+					[]string{"Check the ESXi path policy uses the active-optimised paths (ALUA) to the owning node.", "This often follows a volume move or a takeover."}},
+				"network": {"NetApp waits on the host or fabric for the data",
+					"ONTAP is waiting for the host to send write data (after XFER_RDY) or to take read data: the delay is outside the array.",
+					[]string{"Check the switch ports on the path (rows above) for TxWait and errors.", "Check the HBA queue and driver on the host."}},
+				"frontend": {"The NetApp node's protocol processing is busy",
+					"The node's CPU is busy handling FC or iSCSI protocol work.",
+					[]string{"Check the node's CPU headroom and spread LUNs to the HA partner."}},
+				"sync": {"NetApp writes wait for SnapMirror Synchronous",
+					"Each write waits for the remote copy before it is acknowledged.",
+					[]string{"Check the replication link latency and the destination cluster."}},
+				"cloud": {"NetApp reads come from the FabricPool cloud tier",
+					"The data was cold and tiered out; reading it back from the object store is slow.",
+					[]string{"Check the volume's tiering policy."}},
+			}[code]
+			if t.title == "" {
+				t = txt{"NetApp spends the time in " + strings.ToLower(w.Name), "This part of ONTAP takes most of the LUN's latency.", []string{"Look at that part of the node in Harvest."}}
+			}
+			set("na-where", "na-"+code, t.title, fmt.Sprintf("%s of the LUN's %s (normally %s) goes to %s (%s). %s", msText(wc.Now), msText(c.Now), msText(c.Normal), w.Name, strings.TrimSuffix(share, " of the volume's latency"), t.detail), t.next...)
+			return
+		}
+		if n, nc := find("na-node", "Node CPU headroom", "bad"); n != nil {
+			set("na-node", "na-node", fmt.Sprintf("NetApp node %s is past its optimal point", n.Name),
+				fmt.Sprintf("Its CPU is at %s of the point where latency starts to climb, so every LUN it owns slows down.", pctText(nc.Now)),
+				"Find what else the node is doing (Harvest node dashboard): busy volumes, efficiency jobs, SnapMirror.",
+				"Move busy volumes to the HA partner.")
+			return
+		}
+		if n, nc := find("na-node", "Aggregate", "bad"); n != nil {
+			set("na-node", "na-aggr", "The NetApp aggregate is past its optimal point",
+				fmt.Sprintf("%s is at %s: its disks are the limit.", nc.Label, pctText(nc.Now)),
+				"Move a busy volume to a quieter aggregate.")
+			return
+		}
+		if l, lc := find("na-lun", "I/O through the partner node", "bad"); l != nil {
+			set("na-lun", "na-indirect", "NetApp I/O takes the indirect path through the partner node",
+				fmt.Sprintf("%s of the LUN's I/O arrives on the node that does not own it and crosses the cluster interconnect.", pctText(lc.Now)),
+				"Check the ESXi path policy uses the active-optimised paths (ALUA).")
+			return
+		}
+		if l, lc := find("na-lun", "IOPS", "warn"); l != nil {
+			set("na-lun", "na-lun-load", fmt.Sprintf("NetApp LUN %s is slow because its own workload grew", l.Name), "Its IOPS is "+lc.Note+". The node and aggregate are within limits.",
+				"Find which VMs on the datastore drive the extra IOPS.")
+			return
+		}
+		set("na-lun", "na-lun", fmt.Sprintf("NetApp LUN %s is slow, and nothing else on the path is", it.Name),
+			fmt.Sprintf("The LUN answers in %s against a normal of %s while the node and aggregate are within limits.", msText(c.Now), msText(c.Normal)),
+			"Turn on Harvest's WorkloadDetail templates to see where ONTAP spends the time.",
+			"Check the volume in ONTAP: QoS policy, SnapMirror, efficiency jobs.")
+	}
+}

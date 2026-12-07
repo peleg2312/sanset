@@ -53,7 +53,7 @@ export function VmPage() {
   const arrayCause = all.problems.find((p) => p.state === "crit" && p.at.startsWith("group:"));
   const fabricCause = all.problems.find((p) => p.state === "crit" && (p.at.startsWith("hba:") || p.at.startsWith("zone:")));
   const verdict = dg.data?.Verdict;
-  const status = verdict?.State === "cause" && dg.data?.VM.Slow ? { cls: "", text: `Slow: ${causeLabel[verdict.Layer] ?? "see why below"}` }
+  const status = verdict?.State === "cause" && dg.data?.VM.Slow ? { cls: "", text: `Slow: ${causeLabel(verdict.Layer)}` }
     : vmSt === "crit" && arrayCause ? { cls: "", text: "Slow: latency starts on the array" }
     : vmSt === "crit" ? { cls: "", text: "Slow: not the array" }
       : fabricCause ? { cls: "", text: (d.Issues ?? []).some((i) => i.Kind === "single_fabric") ? "Storage on one fabric only" : "Path problem" }

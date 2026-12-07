@@ -1,0 +1,384 @@
+package demo
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/sources/powerflex"
+)
+
+// One demo VM per root cause the "Why is it slow" panel tells apart, on top
+// of the five original scenarios in hotspots. Each picked VM is renamed
+// app-<case> so it is easy to find. docs/diagnosis.md lists them.
+//
+// Every case gets a VM no other case touches: host cases and switch-port
+// cases a host of their own, array-wide cases an array of their own, storage
+// group cases a group of their own.
+
+// PFVolume is a PowerFlex volume a demo VM uses as an RDM.
+type PFVolume struct {
+	System, Pool, Name string
+	Base, Hot, IOPS    float64
+}
+
+// PFPool is a PowerFlex storage pool with its rebuild and rebalance state.
+type PFPool struct {
+	System, Name                  string
+	RebuildMBs, RebalanceMBs, Deg float64 // MB/s, MB/s, GB
+	IOPS, IOPSx                   float64
+	SlowSDS                       string  // SDS with a slow disk ("" = none)
+	SlowMs                        float64 // that disk's extra latency
+}
+
+// NALun is an ONTAP LUN a demo VM uses as an RDM, as Harvest reports it.
+type NALun struct {
+	Cluster, SVM, Volume, LUN, Node, Aggr, Serial string
+	Base, Hot, IOPS, IOPSx, RemotePct             float64
+	Delay                                         map[string]float64 // delay center -> share of latency
+}
+
+const (
+	pfSystem   = "pflex-01"
+	pfSystemID = "5f3a00c1d2e4b601"
+	naCluster  = "ntap-01"
+	naSVM      = "svm_esx"
+)
+
+// Harvest delay-center names (qos_detail resource) and the case each one makes.
+var naDelayCases = []struct{ code, resource string }{
+	{"throttle", "Throttle"}, {"qosmin", "QoS Min"}, {"disk", "Disk"}, {"suspend", "Suspend"},
+	{"nvlog", "NVLog Mirroring"}, {"cluster", "Cluster"}, {"network", "Network"}, {"data", "Backend"},
+	{"frontend", "Frontend"}, {"sync", "SM Sync"}, {"cloud", "Cloud"},
+}
+
+// The usual split of an ONTAP LUN's latency when nothing stands out.
+var naNormalDelay = map[string]float64{"Network": 0.12, "Frontend": 0.1, "Backend": 0.25, "Disk": 0.28, "NVLog Mirroring": 0.15, "Cluster": 0.1}
+
+type picker struct {
+	e                     *Estate
+	exp                   map[string]*kuparashit.Export
+	portOf                map[string]int
+	usedHost              map[string]bool
+	shared                map[string]int
+	usedArray, usedGroup  map[string]bool
+	reservedArr, reserved map[string]bool // arrays and groups some case changes
+	hostVMs               map[string][]int
+	fcid                  map[string]string // wwpn -> FCID
+	targets               map[string][]string
+	flowHot               map[string][2]float64 // initiator FCID -> extra array ms, extra fabric ms
+}
+
+func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
+	p := &picker{e: e, exp: map[string]*kuparashit.Export{}, portOf: portOf,
+		usedHost: map[string]bool{}, shared: map[string]int{}, usedArray: map[string]bool{}, usedGroup: map[string]bool{},
+		reservedArr: map[string]bool{e.Arrays[0]: true}, reserved: map[string]bool{},
+		hostVMs: map[string][]int{}, fcid: map[string]string{}, targets: map[string][]string{}, flowHot: map[string][2]float64{}}
+	for _, x := range e.Exports {
+		p.exp[x.VC] = x
+	}
+	for i, v := range e.VMs {
+		p.hostVMs[v.VC+"/"+v.Host] = append(p.hostVMs[v.VC+"/"+v.Host], i)
+	}
+	for _, inv := range e.Inputs.Fabric {
+		for _, l := range inv.Logins {
+			p.fcid[l.WWPN] = l.FCID
+		}
+		for _, z := range inv.Zones {
+			if len(z.Members) > 1 {
+				p.targets[z.Members[0]] = append(p.targets[z.Members[0]], z.Members[1:]...)
+			}
+		}
+	}
+	// The original scenarios keep their hosts and groups to themselves.
+	for _, sc := range e.Scenarios {
+		for _, v := range e.VMs {
+			if v.Name == sc.VM && v.VC == sc.VC {
+				p.usedHost[v.VC+"/"+v.Host] = true
+				p.reserved[v.Array+"/"+v.Group] = true
+			}
+		}
+	}
+	for _, g := range e.Groups {
+		if g.Hot > 0 || g.IOLimit > 0 || g.Pattern != "" {
+			p.reserved[g.Array+"/"+g.Name] = true
+		}
+	}
+	fe := map[string]int{} // array port WWPN -> index in e.FE
+	for _, inv := range e.Inputs.PowerMax {
+		for _, a := range inv.Arrays {
+			for _, pt := range a.Ports {
+				for i, f := range e.FE {
+					if f.Array == a.Array && f.ID == pt.ID {
+						fe[pt.WWPN] = i
+					}
+				}
+			}
+		}
+	}
+	group := func(v *VMInfo) *GroupInfo {
+		for i := range e.Groups {
+			if e.Groups[i].Array == v.Array && e.Groups[i].Name == v.Group {
+				return &e.Groups[i]
+			}
+		}
+		return nil
+	}
+
+	// PowerMax: array-wide first, so the other cases stay off those arrays.
+	if v := p.pick("pmax-fe-port", "Front-end port past its limit while its director is not", "array", false); v != nil {
+		for _, w := range p.targets[p.hbas(v)[1]] { // a fabric B target: the director's busy % comes from fabric A ports
+			if i, ok := fe[w]; ok {
+				e.FE[i].Hot = 62
+				break
+			}
+		}
+		group(v).Hot = 4.6
+		v.Hot = 5.6
+	}
+	if v := p.pick("pmax-pool", "Array back end (pool) slow", "array", false); v != nil {
+		e.SRPHot[v.Array] = 4.2
+		group(v).Hot = 4.8
+		v.Hot = 5.6
+	}
+	if v := p.pick("fab-slow-drain-array", "Slow drain on the switch port facing the array", "array", false); v != nil {
+		if pi, ok := portOf[p.targets[p.hbas(v)[0]][0]]; ok {
+			e.Ports[pi].TxWait = 0.14
+		}
+		v.Hot = 6.5
+	}
+	if v := p.pick("pmax-group-load", "Storage group slow because its own IOPS grew", "group", false); v != nil {
+		g := group(v)
+		g.Hot, g.IOPSx = 4.8, 2.6
+		v.Hot = 5.6
+	}
+	if v := p.pick("pmax-group", "Storage group slow alone (SRDF/S, snapshots, write pending)", "group", false); v != nil {
+		group(v).Hot = 5.3
+		v.Hot = 5.8
+	}
+	if v := p.pick("pmax-few-devices", "A few devices slow while the group average is normal (SAN Analytics)", "host", true); v != nil {
+		for _, w := range p.hbas(v) {
+			p.flowHot[p.fcid[w]] = [2]float64{6.5, 0}
+		}
+		v.Hot = 7.4
+	}
+
+	// Fabric, host side: the whole host suffers.
+	hostSlow := func(v *VMInfo, ms float64) {
+		for _, i := range p.hostVMs[v.VC+"/"+v.Host] {
+			e.VMs[i].Hot = ms + 2*frac(e.VMs[i].Name)
+		}
+	}
+	hostPort := func(v *VMInfo) *PortInfo {
+		if pi, ok := portOf[p.hbas(v)[0]]; ok {
+			return &e.Ports[pi]
+		}
+		return nil
+	}
+	if v := p.pick("fab-overload", "Switch port near line rate", "host", false); v != nil {
+		if pt := hostPort(v); pt != nil {
+			pt.Util, pt.TxWait = 0.95, 0.06
+		}
+		hostSlow(v, 5.5)
+	}
+	if v := p.pick("fab-credit-loss", "Buffer credits lost on the host's switch port", "host", false); v != nil {
+		if pt := hostPort(v); pt != nil {
+			pt.CreditLoss = 3
+		}
+		hostSlow(v, 7)
+	}
+	if v := p.pick("fab-crc", "Bit errors (bad optic or cable) on the host's switch port", "host", false); v != nil {
+		if pt := hostPort(v); pt != nil {
+			pt.CRC = 420
+		}
+		hostSlow(v, 6)
+	}
+	if v := p.pick("fab-between", "Time lost between host and array that no port shows (ISLs)", "host", true); v != nil {
+		for _, w := range p.hbas(v) {
+			p.flowHot[p.fcid[w]] = [2]float64{0, 6}
+		}
+		hostSlow(v, 6.5)
+	}
+
+	// Host.
+	if v := p.pick("host-wide", "Many VMs on one host slow, SAN clean (host HBA, driver, queues)", "host", false); v != nil {
+		hostSlow(v, 6)
+	}
+	if v := p.pick("host-queue", "VM queues more I/O than its virtual disks take", "host", false); v != nil {
+		v.Hot, v.OIO = 9, 96
+	}
+	if v := p.pick("host-cpu", "VM waits for CPU (CPU ready)", "host", false); v != nil {
+		v.Hot, v.Ready = 7, 14
+	}
+
+	// PowerFlex: one pool per case, one volume per VM.
+	pf := &powerflex.Inventory{Name: pfSystem, SystemID: pfSystemID, System: pfSystem, Version: "4.6.0", Collected: time.Now()}
+	sdc := map[string]string{}
+	pfCase := func(code, story string, pool PFPool, hot float64) {
+		v := p.pick(code, story, "shared", false)
+		if v == nil {
+			return
+		}
+		pool.System = pfSystem
+		pool.Name = "SP_" + strings.ToUpper(strings.ReplaceAll(strings.TrimPrefix(code, "pf-"), "-", "_"))
+		pool.IOPS = 20000 + 30000*frac(code)
+		e.PFPools = append(e.PFPools, pool)
+		pid := fmt.Sprintf("%016x", h32(pool.Name))
+		pf.Pools = append(pf.Pools, powerflex.Pool{ID: pid, Name: pool.Name})
+		vid := fmt.Sprintf("%08x%08x", h32(code), h32(v.Name))
+		vol := PFVolume{System: pfSystem, Pool: pool.Name, Name: "vol_" + v.Name, Base: 0.5 + 0.5*frac(v.Name), Hot: hot, IOPS: 800 + 2000*frac(vid)}
+		e.PFCaseVols = append(e.PFCaseVols, vol)
+		key := v.VC + "/" + v.Host
+		if sdc[key] == "" {
+			sdc[key] = fmt.Sprintf("%016x", h32(key))
+			pf.SDCs = append(pf.SDCs, powerflex.SDC{ID: sdc[key], Name: v.Host, IP: fmt.Sprintf("10.40.%d.%d", h32(key)%250, h32(key+"i")%250), OS: "ESXi"})
+		}
+		pf.Volumes = append(pf.Volumes, powerflex.Volume{ID: vid, Name: vol.Name, SizeInKb: 2 << 30, PoolID: pid, VolumeType: "ThinProvisioned", SDCs: []string{sdc[key]}})
+		p.addRDM(v, "eui."+pfSystemID+vid)
+		v.Hot = hot + 0.4
+	}
+	pfCase("pf-rebuild", "PowerFlex rebuilding after a disk or node failure", PFPool{RebuildMBs: 180, Deg: 420}, 7.5)
+	pfCase("pf-degraded", "PowerFlex pool degraded, rebuild not running", PFPool{Deg: 900}, 5.5)
+	pfCase("pf-rebalance", "PowerFlex rebalancing after a node was added", PFPool{RebalanceMBs: 340}, 5)
+	pfCase("pf-disk", "One slow disk in a PowerFlex pool", PFPool{SlowSDS: "sds-03", SlowMs: 36}, 8)
+	pfCase("pf-pool-load", "PowerFlex pool busier than usual", PFPool{IOPSx: 2.5}, 5)
+	pfCase("pf-volume", "PowerFlex volume slow, pool and disks fine (SDC-SDS network, SDS CPU)", PFPool{}, 6)
+	if len(pf.Volumes) > 0 {
+		e.Inputs.PowerFlex = append(e.Inputs.PowerFlex, pf)
+	}
+
+	// ONTAP: one volume and LUN per case.
+	naCase := func(code, story string, l NALun) {
+		v := p.pick("na-"+code, story, "shared", false)
+		if v == nil {
+			return
+		}
+		l.Cluster, l.SVM = naCluster, naSVM
+		l.Volume, l.LUN = "vol_esx_"+strings.ReplaceAll(code, "-", "_"), "esx_"+strings.ReplaceAll(code, "-", "_")+"_01"
+		if l.Node == "" {
+			l.Node = []string{"ntap-01-01", "ntap-01-02"}[h32(code)%2]
+		}
+		l.Aggr = "aggr1_" + strings.TrimPrefix(l.Node, naCluster+"-")
+		if code == "aggr" {
+			l.Aggr = "aggr2_" + strings.TrimPrefix(l.Node, naCluster+"-")
+		}
+		l.Serial = fmt.Sprintf("%x", fmt.Sprintf("80Kq%08X", h32(code)))
+		l.Base, l.IOPS = 0.3+0.4*frac(code), 1500+4000*frac(code+"i")
+		if l.Delay == nil {
+			l.Delay = naNormalDelay
+		}
+		e.NALuns = append(e.NALuns, l)
+		p.addRDM(v, "naa.600a0980"+l.Serial)
+		v.Hot = l.Hot + 0.4
+	}
+	for _, dc := range naDelayCases {
+		d := map[string]float64{dc.resource: 0.75}
+		for k, x := range naNormalDelay {
+			if k != dc.resource {
+				d[k] = x * 0.25 / 1.0
+			}
+		}
+		naCase(dc.code, "ONTAP spends the time in "+dc.resource, NALun{Hot: 5.5 + 2*frac(dc.code), Delay: d})
+	}
+	naCase("node", "ONTAP node past its optimal point (headroom)", NALun{Hot: 6, Node: "ntap-01-03"})
+	naCase("aggr", "ONTAP aggregate past its optimal point (headroom)", NALun{Hot: 5.5, Node: "ntap-01-04"})
+	naCase("indirect", "I/O to the ONTAP node that does not own the LUN (ALUA)", NALun{Hot: 5, RemotePct: 45})
+	naCase("lun-load", "ONTAP LUN slow because its own IOPS grew", NALun{Hot: 5, IOPSx: 2.6})
+	naCase("lun", "ONTAP LUN slow, node and aggregate fine", NALun{Hot: 5.5})
+	return p.flowHot
+}
+
+// hbas are the host's WWPNs, fabric A first.
+func (p *picker) hbas(v *VMInfo) []string {
+	return p.exp[v.VC].ESX[v.Host].PWWNs
+}
+
+// addRDM gives the VM a raw device mapping that its host sees.
+func (p *picker) addRDM(v *VMInfo, naa string) {
+	x := p.exp[v.VC]
+	vm := x.VMs[v.Name]
+	vm.NAAs = append(vm.NAAs, naa)
+	x.VMs[v.Name] = vm
+	h := x.ESX[v.Host]
+	h.LUNs = append(h.LUNs, naa)
+	x.ESX[v.Host] = h
+	v.RDMs++
+}
+
+// pick finds a general-purpose VM for a case, renames it app-<code> and
+// records the scenario. scope is what the case changes: "array" (the whole
+// array), "group" (its storage group), "host" (its host and switch ports) or
+// "shared" (only devices of its own, so it may share a host with one other case).
+func (p *picker) pick(code, story, scope string, analytics bool) *VMInfo {
+	e := p.e
+	for i := range e.VMs {
+		v := &e.VMs[i]
+		hk := v.VC + "/" + v.Host
+		gk := v.Array + "/" + v.Group
+		if !candidate(v.Name) || v.RDMs > 0 || v.Hot > 0 || v.Host == faultHost || v.Host == unzonedHost ||
+			p.usedHost[hk] || p.reserved[gk] || p.reservedArr[v.Array] {
+			continue
+		}
+		if scope == "shared" && p.shared[hk] >= 2 || scope != "shared" && p.shared[hk] > 0 {
+			continue
+		}
+		if (scope == "array" && p.usedArray[v.Array]) || (scope == "group" && p.usedGroup[gk]) {
+			continue
+		}
+		ok := true
+		for k, w := range p.hbas(v) {
+			pi, in := p.portOf[w]
+			if !in || len(p.targets[w]) == 0 {
+				ok = false
+				break
+			}
+			pt := e.Ports[pi]
+			if pt.Util >= 0.7 || pt.CRC > 0 || pt.TxWait > 0 || pt.CreditLoss > 0 {
+				ok = false
+			}
+			if analytics && k == 0 && !analyticsSwitch(pt.Switch) {
+				ok = false
+			}
+			for _, t := range p.targets[w] {
+				if ti, in := p.portOf[t]; in && (e.Ports[ti].TxWait > 0 || e.Ports[ti].Util >= 0.7) {
+					ok = false
+				}
+			}
+		}
+		if !ok {
+			continue
+		}
+		switch scope {
+		case "array":
+			p.reservedArr[v.Array] = true
+		case "group":
+			p.reserved[gk] = true
+		}
+		if scope == "shared" {
+			p.shared[hk]++
+		} else {
+			p.usedHost[hk] = true
+		}
+		p.usedArray[v.Array], p.usedGroup[gk] = true, true
+		name := "app-" + code
+		x := p.exp[v.VC]
+		x.VMs[name] = x.VMs[v.Name]
+		delete(x.VMs, v.Name)
+		v.Name = name
+		e.Scenarios = append(e.Scenarios, Scenario{VC: v.VC, VM: name, Cause: code, Story: story})
+		return v
+	}
+	return nil
+}
+
+// candidate: general-purpose VMs whose groups have no daily pattern and no
+// incident of their own (not the database, VDI, web or backup clusters).
+func candidate(name string) bool {
+	for _, p := range []string{"app-", "exch-mbx", "sap-prd-", "sql-prd-"} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
+}

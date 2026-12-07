@@ -2,6 +2,7 @@ package demo
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"regexp"
@@ -32,7 +33,7 @@ type gen struct {
 }
 
 var (
-	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+)`)
+	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+)`)
 	reUnescape = regexp.MustCompile(`\\(.)`)
 	reMatcher  = regexp.MustCompile(`(\w+)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"`)
 	reWindow   = regexp.MustCompile(`\[(\d+)([smhd])`)
@@ -71,10 +72,20 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	out := []result{}
 	name := reName.FindString(q)
 	var ms [][]string
-	if i := strings.Index(q, name+"{"); i >= 0 {
-		sel := q[i+len(name)+1:]
+	i := strings.Index(q, name+"{")
+	if i >= 0 {
+		i += len(name) + 1
+	} else if i = strings.Index(q, "{__name__"); i >= 0 { // {__name__=~"a|b",label=...}
+		i++
+	}
+	if i >= 0 {
+		sel := q[i:]
 		if j := strings.Index(sel, "}"); j >= 0 {
-			ms = reMatcher.FindAllStringSubmatch(sel[:j], -1)
+			for _, m := range reMatcher.FindAllStringSubmatch(sel[:j], -1) {
+				if m[1] != "__name__" {
+					ms = append(ms, m)
+				}
+			}
 		}
 	}
 	cms := compile(ms)
@@ -275,6 +286,7 @@ func (m *Metrics) series(name, q string) []gen {
 				return 0.6 * v.IOPS * wobble(v.Name+"i", t)
 			}})
 		}
+		out = append(out, m.platformSeries(name, q)...) // the diagnosis cases' volumes
 	case "sanset_powermax_fe_port_percent_busy", "sanset_powermax_fe_director_percent_busy", "sanset_powermax_fe_director_queue_depth_utilization":
 		dir := !strings.Contains(name, "fe_port")
 		seen := map[string]bool{}
@@ -300,9 +312,19 @@ func (m *Metrics) series(name, q string) []gen {
 		for _, a := range e.Arrays {
 			a := a
 			out = append(out, gen{labels: map[string]string{"array": a, "id": "SRP_1", "instance": "unis01"}, f: func(t float64) float64 {
-				return (0.5 + 0.4*frac(a+"srp")) * wobble(a+"srp", t)
+				return (0.5+0.4*frac(a+"srp"))*wobble(a+"srp", t) + e.SRPHot[a]*m.ramp(t)
 			}})
 		}
+	case "sanset_vm_outstanding_io":
+		return vm(func(v VMInfo, t float64) float64 {
+			return (1+6*frac(v.Name+"q"))*wobble(v.Name+"q", t) + v.OIO*m.ramp(t)
+		})
+	case "sanset_vm_cpu_ready_pct":
+		return vm(func(v VMInfo, t float64) float64 {
+			return (0.3+1.5*frac(v.Name+"c"))*wobble(v.Name+"c", t) + v.Ready*m.ramp(t)
+		})
+	default:
+		return m.platformSeries(name, q)
 	case "sanset_mds_port_utilization_ratio", "sanset_mds_port_crc_errors_total", "sanset_mds_port_up", "sanset_mds_port_txwait_total",
 		"sanset_mds_port_tx_credit_zero_total", "sanset_mds_port_credit_loss_total", "sanset_mds_port_timeout_discards_total":
 		for _, p := range e.Ports {
@@ -315,7 +337,7 @@ func (m *Metrics) series(name, q string) []gen {
 				}
 				switch name {
 				case "sanset_mds_port_utilization_ratio":
-					return p.Util * wobble(p.Switch+p.Port, t)
+					return math.Min(0.99, p.Util*wobble(p.Switch+p.Port, t))
 				case "sanset_mds_port_crc_errors_total":
 					if t < 0 {
 						return 0
@@ -461,4 +483,139 @@ func (m *Metrics) flowLatency(f FlowInfo, t float64) (arr, fabric float64) {
 // groupLatency is a storage group's write response time at t (ms).
 func (m *Metrics) groupLatency(g GroupInfo, t float64) float64 {
 	return g.Base*wobble(g.Name, t) + g.Hot*m.ramp(t) + pattern(g.Pattern, t)
+}
+
+// platformSeries answers the PowerFlex and ONTAP (Harvest) queries of the
+// diagnosis. Like the flows, ratios the API computes in PromQL (latency in
+// µs / 1000, headroom current / optimal * 100) are answered already computed.
+func (m *Metrics) platformSeries(name, q string) []gen {
+	e := m.E
+	var out []gen
+	add := func(l map[string]string, f func(t float64) float64) {
+		out = append(out, gen{labels: l, f: f})
+	}
+	switch {
+	case strings.HasPrefix(name, "sanset_powerflex_volume_"):
+		for _, v := range e.PFCaseVols {
+			v := v
+			l := map[string]string{"system": v.System, "volume": v.Name, "pool": v.Pool}
+			add(l, func(t float64) float64 {
+				switch name {
+				case "sanset_powerflex_volume_write_latency_ms":
+					return v.Base*wobble(v.Name, t) + v.Hot*m.ramp(t)
+				case "sanset_powerflex_volume_read_latency_ms":
+					return 0.8*v.Base*wobble(v.Name+"r", t) + 0.5*v.Hot*m.ramp(t)
+				}
+				return v.IOPS * wobble(v.Name+"i", t) // read + write IOPS
+			})
+		}
+	case strings.HasPrefix(name, "sanset_powerflex_pool_"):
+		for _, p := range e.PFPools {
+			p := p
+			add(map[string]string{"system": p.System, "pool": p.Name}, func(t float64) float64 {
+				r := m.ramp(t)
+				switch name {
+				case "sanset_powerflex_pool_rebuild_bytes_per_second":
+					return p.RebuildMBs * r * (1 << 20)
+				case "sanset_powerflex_pool_rebalance_bytes_per_second":
+					return p.RebalanceMBs * r * (1 << 20)
+				case "sanset_powerflex_pool_degraded_bytes":
+					return p.Deg * r * (1 << 30)
+				case "sanset_powerflex_pool_write_iops":
+					x := 1.0
+					if p.IOPSx > 0 {
+						x += (p.IOPSx - 1) * r
+					}
+					return 0.4 * p.IOPS * wobble(p.Name, t) * x
+				}
+				return math.NaN()
+			})
+		}
+	case name == "sanset_powerflex_sds_disk_write_latency_ms":
+		for _, p := range e.PFPools {
+			for i := 1; i <= 6; i++ {
+				p, sds := p, fmt.Sprintf("sds-%02d", i)
+				add(map[string]string{"system": p.System, "pool": p.Name, "sds": sds}, func(t float64) float64 {
+					v := (0.4 + 0.8*frac(p.Name+sds)) * wobble(p.Name+sds, t)
+					if sds == p.SlowSDS {
+						v += p.SlowMs * m.ramp(t)
+					}
+					return v
+				})
+			}
+		}
+	case strings.HasPrefix(name, "lun_"):
+		for _, l := range e.NALuns {
+			l := l
+			lb := map[string]string{"cluster": l.Cluster, "svm": l.SVM, "volume": l.Volume, "lun": l.LUN, "node": l.Node}
+			if name == "lun_labels" {
+				lb = map[string]string{"cluster": l.Cluster, "svm": l.SVM, "volume": l.Volume, "lun": l.LUN, "node": l.Node, "serial_hex": l.Serial}
+			}
+			add(lb, func(t float64) float64 {
+				lat := l.Base*wobble(l.LUN, t) + l.Hot*m.ramp(t)
+				ops := l.IOPS * wobble(l.LUN+"i", t)
+				if l.IOPSx > 0 {
+					ops *= 1 + (l.IOPSx-1)*m.ramp(t)
+				}
+				switch name {
+				case "lun_labels":
+					return 1
+				case "lun_avg_write_latency":
+					return lat
+				case "lun_avg_read_latency":
+					return 0.6 * lat
+				case "lun_total_ops":
+					return ops
+				case "lun_remote_ops":
+					return ops * (0.01 + l.RemotePct/100*m.ramp(t))
+				case "lun_queue_full":
+					return 0
+				}
+				return math.NaN()
+			})
+		}
+	case strings.HasPrefix(name, "qos_detail_"):
+		for _, l := range e.NALuns {
+			for res, share := range l.Delay {
+				l, res, share := l, res, share
+				add(map[string]string{"svm": l.SVM, "volume": l.Volume, "resource": res}, func(t float64) float64 {
+					// The case's center takes its share of the extra latency;
+					// the normal latency splits the usual way.
+					return naNormalDelay[res]*l.Base*wobble(l.LUN, t) + share*l.Hot*m.ramp(t)
+				})
+			}
+		}
+	case name == "volume_labels":
+		for _, l := range e.NALuns {
+			add(map[string]string{"svm": l.SVM, "volume": l.Volume, "aggr": l.Aggr}, func(float64) float64 { return 1 })
+		}
+	case name == "headroom_cpu_current_utilization":
+		for _, n := range []string{"ntap-01-01", "ntap-01-02", "ntap-01-03", "ntap-01-04"} {
+			n := n
+			add(map[string]string{"node": n}, func(t float64) float64 {
+				v := (45 + 15*frac(n)) * wobble(n, t)
+				if n == "ntap-01-03" {
+					v += 70 * m.ramp(t)
+				}
+				return v
+			})
+		}
+	case name == "headroom_aggr_current_utilization":
+		seen := map[string]bool{}
+		for _, l := range e.NALuns {
+			a := l.Aggr
+			if seen[a] {
+				continue
+			}
+			seen[a] = true
+			add(map[string]string{"aggr": a}, func(t float64) float64 {
+				v := (40 + 20*frac(a)) * wobble(a, t)
+				if strings.HasPrefix(a, "aggr2_") {
+					v += 75 * m.ramp(t)
+				}
+				return v
+			})
+		}
+	}
+	return out
 }
