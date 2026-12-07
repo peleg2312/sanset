@@ -96,7 +96,9 @@ jobs:
           for img in $(cut -d' ' -f1 /tmp/images.txt); do grep -q "image: registry.local:5000/$img" /tmp/full.yaml || { echo "missing $img"; exit 1; }; done
       - name: every upstream image tag exists (the bundle build pulls them)
         run: |
-          for img in $(cut -d' ' -f2 /tmp/images.txt); do
+          kv=$(sed -n 's/^KUBE_VIP_VERSION=${KUBE_VIP_VERSION:-\(.*\)}$/\1/p' deploy/bundle/build.sh)
+          test -n "$kv"
+          for img in $(cut -d' ' -f2 /tmp/images.txt) ghcr.io/kube-vip/kube-vip:$kv; do
             for try in 1 2 3; do
               docker manifest inspect "$img" > /dev/null && { echo "ok $img"; continue 2; }
               sleep $((try * 10))

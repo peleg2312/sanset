@@ -53,6 +53,9 @@ spec:
             # Both vmagents scrape the same targets and re-emitted samples repeat:
             # keep one sample per series per interval.
             - -dedup.minScrapeInterval={{ $v.dedupInterval }}
+            {{- with $v.minFreeDiskSpace }}
+            - -storage.minFreeDiskSpaceBytes={{ . }}
+            {{- end }}
             {{- range $v.extraArgs }}
             - {{ . }}
             {{- end }}

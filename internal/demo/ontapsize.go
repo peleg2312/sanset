@@ -35,7 +35,7 @@ const (
 // The cases (ntap-02, svm_app):
 //
 //	vol_bkp_oversized   1 TiB of LUNs in a 4 TiB volume                     -> shrink
-//	vol_ora_arch_rsv    snapshot reserve 20% that snapshots barely use      -> shrink
+//	vol_ora_arch_rsv    oversized, snapshot reserve 20% kept at 20%         -> shrink
 //	vol_exch_snapspill  snapshots spill past a 0% reserve into LUN space    -> grow
 //	vol_vdi_overcommit  6 TiB of thin LUNs in a 4 TiB volume, no autosize   -> grow
 //	vol_web_autosize    tight, but autosize can grow it                     -> grow, covered

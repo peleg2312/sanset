@@ -81,20 +81,35 @@ The busiest node (an api, a collector, a VictoriaMetrics, a vmagent, a vmauth an
 - **PDBs**: api keeps `replicas - 1`, every other pair keeps 1, `unhealthyPodEvictionPolicy: AlwaysAllow` so a
   crash-looping pod never blocks a drain. Drain one node at a time.
 - **Storage.** local-path on flash for everything (`global.storageClass`, or per component
-  `<component>.persistence.storageClass`). local-path does not enforce sizes; the sizes say what to plan for. Keep
-  the local-path directory on its own virtual disk (below) so VictoriaMetrics can never fill the disk etcd is on.
-  Per node at most: VictoriaMetrics 300 + vmagent 40 + collector 20 + api 10 = 370 Gi of data, beside ~60 GB for
-  the OS, k3s, images and etcd: fits the 600 GB datastore.
+  `<component>.persistence.storageClass`). local-path does not enforce sizes; the sizes say what to plan for.
+  **One 600 GB disk per node is enough.** Per node at most: VictoriaMetrics 300 + vmagent 40 + collector 20 +
+  api 10 = 370 GB of data, plus ~60 GB for the OS, k3s, images and etcd = ~430 GB, leaving ~170 GB (28%) free.
+  Because data and etcd share the disk, VictoriaMetrics stops taking writes when the disk has less than 60 GB free
+  (`victoriametrics.minFreeDiskSpace`, `-storage.minFreeDiskSpaceBytes`); vmagent queues meanwhile, so etcd and
+  the OS never run out of space. Alert on node disk use above 80% in Grafana.
+- **Metrics retention.** 1 year (`victoriametrics.retention: 1y`) is about 220 GB per copy at the assumed series
+  mix and fits. Expected disk use per copy: ~0.6 GB/day, ~110 GB at 6 months, ~220 GB at 1 year. Measure after the
+  first week (`vm_data_size_bytes`) and lower retention to `6M` if the real rate is higher. With an external
+  VictoriaMetrics (below) none of this disk is used on the nodes: each node then holds ~70 GB of SANset data.
 - **NetworkPolicy** (checked for this layout): VictoriaMetrics accepts only vmagent and vmauth; vmagent only the
   collector and itself; the collector only the API, the other collector and vmagent (`/topology.db`, on-demand
   reads, the leader proxy, scrapes); Harvest only vmagent. The API and vmauth stay open for users and Grafana.
   Kubelet probes come from the pod's own node, which k3s' policy controller (kube-router) accepts. Egress is open: the
   collector and Harvest reach the sources.
 
+**Reaching the UI: a virtual IP.** Users open `http://<virtual IP>/`. kube-vip (in the bundle, ARP mode, one
+small pod per node) holds the address on one node and moves it to another within a few seconds when that node
+goes down, so nobody changes bookmarks. It needs one free IP on the nodes' subnet and nothing else: no BGP, no
+external load balancer. Set it up with `VIP_INTERFACE=<nic> ./install.sh k3s-node ...` on every node (this also
+turns off k3s' built-in service load balancer, which kube-vip replaces) and `api.service.virtualIP: <ip>` in the
+values. `http://<any node IP>:30081` keeps working as a fallback. A site ingress or F5 in front works too
+(`api.ingress`), but the virtual IP needs nothing outside the cluster. Without either, users must switch to
+another node's IP when a node is down.
+
 **One node down (N-1).** Degrades gracefully, nothing is lost:
 - etcd keeps quorum (2 of 3); the cluster stays writable.
-- api: 2 of 3 serve (the third cannot go to a node that already has one and stays Pending). Users on the lost
-  node's IP move to another node's IP or the VIP/ingress.
+- api: 2 of 3 serve (the third cannot go to a node that already has one and stays Pending). The virtual IP moves
+  to a surviving node within seconds; users on a bare node IP must switch to another node.
 - collector, VictoriaMetrics, vmagent: the replica on the lost node stays Pending, because its local-path volume
   lives on that node. The other collector leads; the other VictoriaMetrics serves every read through vmauth;
   the other vmagent writes to both and queues for the missing one (16 GiB), which catches up when the node returns.
@@ -104,8 +119,8 @@ The busiest node (an api, a collector, a VictoriaMetrics, a vmagent, a vmauth an
 Two nodes down: etcd loses quorum. Running pods keep serving, nothing can be rescheduled until a node returns.
 
 **Node preparation (each of the 3 VMs)**
-- Two virtual disks on the flash datastore, paravirtual SCSI: ~120 GB for the OS and `/var/lib/rancher` (k3s,
-  etcd, images), ~450 GB for pod data mounted at `/var/lib/sanset-data` (ext4 or xfs, `noatime`).
+- One 600 GB virtual disk on the flash datastore, paravirtual SCSI, ext4 or xfs with `noatime`. A second disk
+  for pod data (~450 GB at `/var/lib/sanset-data`) is better isolation if it is ever available, but not needed.
 - Swap off (`swapoff -a`, and remove it from `/etc/fstab`). Full RAM reservation (already) means no ballooning.
   Time synced to the site's NTP (Leases and sample timestamps depend on it).
 - `/etc/rancher/k3s/config.yaml` before `./install.sh k3s-node`:
@@ -114,7 +129,6 @@ Two nodes down: etcd loses quorum. Running pods keep serving, nothing can be res
     - system-reserved=cpu=1,memory=2Gi,ephemeral-storage=10Gi
     - kube-reserved=cpu=1,memory=2Gi
     - eviction-hard=memory.available<500Mi,nodefs.available<10%,imagefs.available<10%
-  default-local-storage-path: /var/lib/sanset-data
   etcd-snapshot-schedule-cron: "0 */6 * * *"
   etcd-snapshot-retention: 28
   ```
@@ -145,6 +159,11 @@ VictoriaMetrics is down or restarting, and it scrapes SANset's own `/metrics` (`
 checker read from `readURL` (Prometheus query API, reads only). Grafana keeps using your VictoriaMetrics.
 Size it for about 1M more active series and ~9k stored samples/s, roughly 0.6 GB/day (see the disk sum below).
 `victoriametrics.replicas`, `vmauth.*` and the 300 Gi volumes no longer apply.
+
+**Prometheus instead?** Not as SANset's store. Prometheus can't take this data the way SANset writes it: it
+accepts pushed samples only with `--web.enable-remote-write-receiver`, and old samples (refills hours later) only
+inside its `out_of_order_time_window`. A scrape would lose the source timestamps and the refills. A Prometheus you
+already run can still read SANset's data: point Grafana at VictoriaMetrics (it speaks PromQL), or federate from it.
 
 **Harvest.** Leave `harvest.pollers` empty, so the chart starts no poller. SANset reads Harvest's metrics
 (`lun_*`, `volume_*`, `aggr_space_*`, `qos_detail_*`) from the same VictoriaMetrics, by their

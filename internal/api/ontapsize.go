@@ -22,6 +22,8 @@ import (
 //	overwrite   volume_overwrite_reserve_total (fractional reserve on thick LUNs)
 //
 // need  = max((LUNs + overwrite) / (1 - reserve), LUNs + overwrite + snapshots)
+// The volume's snapshot reserve % is kept as it is: the size is worked out
+// around it, and SANset never suggests lowering it.
 // right = need + 10%, rounded up to a GiB (NetApp: keep a LUN 5-10% smaller than
 // its volume). Too small: the volume is under need + 5%. Too big: it is over
 // right by at least 10% of its size and 10 GiB. docs/capacity.md.
@@ -295,8 +297,8 @@ func sizeVolume(v *NetAppVol) bool {
 	case v.SizeBytes-v.RightBytes >= math.Max(naShrinkPct*v.SizeBytes, naShrinkMin):
 		v.Dir, v.Change = "shrink", v.SizeBytes-v.RightBytes
 		v.Why = fmt.Sprintf("LUNs fill %.0f%% of the volume", 100*v.LUNBytes/v.SizeBytes)
-		if v.ReservePct > 0 && v.SnapBytes < reserveBytes/2 {
-			v.Why = fmt.Sprintf("Snapshots use %.0f%% of the %.0f%% reserve", 100*v.SnapBytes/math.Max(reserveBytes, 1), v.ReservePct)
+		if v.ReservePct > 0 { // the reserve % is the owner's choice: size around it, never suggest lowering it
+			v.Why += fmt.Sprintf(", snapshot reserve %.0f%% kept", v.ReservePct)
 		} else if v.SnapBytes > 0 {
 			v.Why += ", snapshots " + gibText(v.SnapBytes)
 		}
