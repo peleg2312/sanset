@@ -1,0 +1,1 @@
+keeps web/dist non-empty so go:embed works before the UI is built
