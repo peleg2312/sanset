@@ -200,7 +200,8 @@ function DiskPicker({ disks, selected, hops, onSelect }: { disks: Disk[]; select
     const s = latState(h?.Now, h?.Normal, hops?.SlowMs, hops?.SlowRatio);
     return s === "crit" ? "slow" : "";
   };
-  const label = (x: Disk) => `${x.via === "rdm" ? "RDM" : "Datastore"} ${devName(x)}`;
+  const vols = new Map((hops?.Volumes ?? []).map((v) => [v.NAA, v]));
+  const label = (x: Disk) => `${x.via === "rdm" ? "RDM" : "Datastore"} in ${storageOf(x, vols)[0]}`;
   if (disks.length <= 3) {
     return (
       <div className="seg sm" role="group" aria-label="Disk">
@@ -234,15 +235,17 @@ function DiskPicker({ disks, selected, hops, onSelect }: { disks: Disk[]; select
   );
 }
 
-/** Where a disk lives, in two short lines: platform and box, then the array or system. */
+/** A disk's storage group by name (PowerMax storage group, ONTAP volume, PowerFlex pool), then where it is. */
 function storageOf(x: Disk, vols: Map<string, VolumeHealth>): [string, string] {
-  if (x.platform === "powerflex") return [`PowerFlex, ${x.pfPool || "pool not known"}`, x.pfSystem];
+  if (x.platform === "powerflex") return [x.pfPool || "pool not known", `PowerFlex ${x.pfSystem}, pool`];
   if (x.platform === "netapp") {
     const v = vols.get(x.naa);
-    return v?.System ? [`NetApp, ${v.Pool}`, `${v.System}, node ${v.Node}`] : ["NetApp", "Harvest has no labels for it"];
+    if (!v?.System) return ["not known", "NetApp, Harvest has no labels for it"];
+    const [svm, vol] = v.Pool.split("/");
+    return [vol, `NetApp ${v.System}, SVM ${svm}, volume`];
   }
-  if (x.platform === "powermax") return [`PowerMax, ${x.group || "no storage group"}`, arrayLabel(x.array)];
-  return ["Not known", "not in Unisphere, PowerFlex or Harvest"];
+  if (x.platform === "powermax") return [x.group || "no storage group", `PowerMax ${arrayLabel(x.array).replace(/^PMAX /, "")}`];
+  return ["not known", "not in Unisphere, PowerFlex or Harvest"];
 }
 
 function DiskTable({ disks, selected, hops, onSelect }: { disks: Disk[]; selected: string; hops?: HopHealth; onSelect: (n: string) => void }) {
@@ -267,7 +270,7 @@ function DiskTable({ disks, selected, hops, onSelect }: { disks: Disk[]; selecte
       </div>
       <div className="scroll">
         <table className="disklist">
-          <thead><tr><th>Disk</th><th>Storage</th><th className="n">Write</th><th className="n">Read</th><th className="n">Paths</th>{disks.length > 1 && <th />}</tr></thead>
+          <thead><tr><th>Disk</th><th>Storage group</th><th className="n">Write</th><th className="n">Read</th><th className="n">Paths</th>{disks.length > 1 && <th />}</tr></thead>
           <tbody>
             {shown.map((x) => {
               const h = diskHealth(x, hops);
@@ -278,7 +281,7 @@ function DiskTable({ disks, selected, hops, onSelect }: { disks: Disk[]; selecte
               return (
                 <tr key={x.naa} aria-selected={selected === x.naa} className={blind ? "hot" : undefined}>
                   <td><Link className="mono" to={`/luns/${enc(x.naa)}`} title={x.naa}>{name}</Link><span className="sub">{x.via === "rdm" ? "RDM" : "Datastore"}</span></td>
-                  <td>{where}<span className="sub">{sub}</span></td>
+                  <td><b className="sg">{where}</b><span className="sub">{sub}</span></td>
                   <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
                   <td className="n">{ms(h?.Read)}</td>
                   <td className={`n${blind ? " crit" : ""}`}>{x.ip ? "IP" : `${x.seen} of ${x.paths}`}{!x.ip && x.fabrics.length === 1 && <span className="sub warn">{x.fabrics[0]} only</span>}</td>

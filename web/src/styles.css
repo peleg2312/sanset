@@ -434,3 +434,4 @@ a.vstat:hover { border-color: var(--ink); color: var(--ink); }
   .diag .swhy { grid-column: 2; grid-row: 2; }
 }
 .vstat b.two { font-size: 16px; line-height: 1.6; white-space: normal; }
+.disklist .sg { font-weight: 600; }
