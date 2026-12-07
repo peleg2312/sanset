@@ -197,6 +197,12 @@ export type SourceStatus = {
   Duration: number | null; Objects: number | null; Calls: number | null; LagSeconds: number | null; Progress: number | null; FailuresHour: number | null; Version: string;
 };
 export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string };
+/** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */
+export type SourceAge = {
+  Type: string; Name: string; Label: string; LastSuccess: number | null; AgeSeconds: number | null; LimitSeconds: number;
+  Stale: boolean; Covers: string[] | null; Note: string;
+};
+export type Freshness = { Now: number; StaleCount: number; Sources: SourceAge[]; Arrays: Record<string, string>; PowerFlex: Record<string, string>; Error: string };
 
 export type Me = { auth: boolean; user?: string; name?: string };
 

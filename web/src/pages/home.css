@@ -52,3 +52,4 @@ b.hm-r { color: var(--ink); }
 .src-cells .pc { width: 22px; height: 22px; border-radius: 4px; }
 .src-fresh .pmlegend { margin: 0; }
 .src-needs td, .src-needs th { padding-top: 7px; padding-bottom: 7px; }
+.src-stale { color: var(--warning); }

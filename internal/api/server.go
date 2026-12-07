@@ -60,6 +60,7 @@ type Server struct {
 	breakCache cache[*breakdown]
 	heatCache  cache[*heatmapResp]
 	srcCache   cache[*sourcesResp]
+	freshCache cache[*freshnessResp]
 	// impact answers per snapshot: a fabric's is ~36k VMs, so keep a few dozen
 	impCache snapCache[*topology.Impact]
 	// summary, clusters, storage groups and fabric: once per snapshot
@@ -188,6 +189,7 @@ func (s *Server) Handler() http.Handler {
 	s.capRoutes(mux)
 	mux.HandleFunc("GET /api/heatmap", s.heatmap)
 	mux.HandleFunc("GET /api/sources", s.sources)
+	mux.HandleFunc("GET /api/freshness", s.freshness)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("POST /api/settings/metrics/test", s.testMetrics)
 	mux.HandleFunc("GET /api/settings/metrics/stats", s.metricsStats)

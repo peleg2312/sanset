@@ -7,6 +7,7 @@ import { api, arrayLabel, bytes, enc, num, platformName, platformOf, qs, type Es
 import { PagedTable } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
+import { StaleNote } from "../components/Stale";
 
 type ArrayGroup = { Array: string; Group: string; Devices: number };
 
@@ -86,6 +87,7 @@ export function LunList() {
   return (
     <>
       <div className="st-head"><h1>LUNs and devices{s && <small>{num(s.LUNs)}</small>}</h1></div>
+      <StaleNote types={["unisphere", "powerflex"]} arrays={array || group ? [array || group.split("/")[0]] : undefined} />
 
       <section className="pn st-bar" aria-label="Filters">
         <FilterInput className="inp mono st-q" aria-label="Device ID or NAA" value={q} placeholder="Device ID or NAA" onCommit={(v) => set("q", v)} />

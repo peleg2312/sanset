@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { api, num, type Sources, type SourceStatus } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
+import { ageText, StaleNote, useFreshness } from "../components/Stale";
+import type { SourceAge } from "../api";
 import "./home.css";
 
 const typeName: Record<string, string> = {
@@ -41,8 +43,8 @@ function ago(t: number | null): string {
   return `${Math.round(s / 86400)} days ago`;
 }
 
-function Row({ s }: { s: SourceStatus }) {
-  const bad = s.Status === "failing" || s.Status === "late";
+function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
+  const bad = s.Status === "failing" || s.Status === "late" || age?.Stale;
   return (
     <tr id={`src-${s.Name}`} className={bad ? "hot" : undefined}>
       <td><b>{s.Name}</b></td>
@@ -51,6 +53,11 @@ function Row({ s }: { s: SourceStatus }) {
       <td>
         <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{s.Status}</span> {ago(s.LastSuccess)}
         {s.Why && <small className="muted" style={{ display: "block" }}>{s.Why}</small>}
+        {age?.AgeSeconds != null && (
+          <small style={{ display: "block" }} className={age.Stale ? "src-stale" : "muted"}>
+            {age.Stale && <span className="tag warn">stale</span>} numbers {ageText(age.AgeSeconds)} old, limit {ageText(age.LimitSeconds)}
+          </small>
+        )}
       </td>
       <td className="n">{s.Duration === null ? "" : `${s.Duration.toFixed(1)} s`}</td>
       <td className="n">{s.Objects === null ? "" : num(Math.round(s.Objects))}</td>
@@ -63,6 +70,9 @@ function Row({ s }: { s: SourceStatus }) {
 export function SourcesPage() {
   const [{ status, open }, set] = useUrlState({ status: "", open: "" });
   const q = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), refetchInterval: 60_000 });
+  const fresh = useFreshness();
+  const ages = new Map((fresh.data?.Sources ?? []).map((a) => [`${a.Type}/${a.Name}`, a]));
+  const isStale = (x: SourceStatus) => !!ages.get(`${x.Type}/${x.Name}`)?.Stale;
   const loaded = q.isSuccess;
   // A link like /sources?open=unisphere (from Home) opens that type and scrolls to its first bad source.
   useEffect(() => {
@@ -73,16 +83,18 @@ export function SourcesPage() {
   if (q.isPending) return <Loading what="sources" />;
   if (q.isError) return <Failed error={q.error} />;
   const all = q.data.Sources;
-  const count = (st: string) => all.filter((s) => s.Status === st).length;
+  const count = (st: string) => all.filter((s) => (st === "stale" ? isStale(s) : s.Status === st)).length;
+  const match = (x: SourceStatus) => !status || (status === "stale" ? isStale(x) : x.Status === status);
   const types = [...new Set(all.map((s) => s.Type))];
   const byType = types.map((t) => {
     const list = all.filter((x) => x.Type === t);
     const versions = [...new Set(list.map((x) => x.Version).filter(Boolean))];
     const bad = list.filter((x) => x.Status === "failing" || x.Status === "late");
+    const stale = list.filter(isStale);
     const last = Math.max(...list.map((x) => x.LastSuccess ?? 0));
     const objects = list.reduce((n, x) => n + (x.Objects ?? 0), 0);
-    return { t, list, versions, bad, last, objects };
-  }).filter((g) => !status || g.list.some((x) => x.Status === status));
+    return { t, list, versions, bad, stale, last, objects };
+  }).filter((g) => g.list.some(match));
   const failing = count("failing");
   const late = count("late");
   const bad = all.filter((x) => x.Status === "failing" || x.Status === "late");
@@ -91,11 +103,12 @@ export function SourcesPage() {
     set({ open: x.Type });
     requestAnimationFrame(() => document.getElementById(`src-${x.Name}`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
   };
-  const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["healthy", "Healthy", count("healthy")]];
+  const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["stale", "Stale numbers", count("stale")], ["healthy", "Healthy", count("healthy")]];
   return (
     <>
       <div className="pagehead"><h1>{num(all.length)} sources{failing ? `, ${failing} failing` : late ? `, ${late} late` : ", all healthy"}</h1></div>
       {q.data.Error && <div className="err">Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</div>}
+      <StaleNote types={types} />
       {bad.map((x) => (
         <div key={x.Name} className="src-alert" role="alert">
           <span><b>{x.Name}</b> ({typeName[x.Type] ?? x.Type}) is {x.Status}{x.Why ? `: ${x.Why}` : ""}</span>
@@ -119,13 +132,16 @@ export function SourcesPage() {
             <tbody>
               {byType.map((g) => (
                 <Fragment key={g.t}>
-                  <tr className={g.bad.length ? "hot" : open === g.t ? "src-open" : undefined}>
+                  <tr className={g.bad.length || g.stale.length ? "hot" : open === g.t ? "src-open" : undefined}>
                     <td><b>{typeName[g.t] ?? g.t}</b></td>
                     <td className="n">{num(g.list.length)}</td>
                     <td>{g.versions.join(", ") || <span className="muted">not reported</span>}</td>
                     <td className="note">{how[g.t] ?? ""}</td>
                     <td>{[...new Set(g.list.map((x) => x.Interval))].join(", ")}</td>
-                    <td>{g.bad.length ? <b className="crit">{g.bad.map((x) => `${x.Name} ${x.Status}`).join(", ")}</b> : ago(g.last || null)}</td>
+                    <td>
+                      {g.bad.length ? <b className="crit">{g.bad.map((x) => `${x.Name} ${x.Status}`).join(", ")}</b> : ago(g.last || null)}
+                      {g.stale.length > 0 && <small className="src-stale" style={{ display: "block" }}>stale numbers: {g.stale.map((x) => x.Name).join(", ")}</small>}
+                    </td>
                     <td className="n">{num(Math.round(g.objects))}</td>
                     <td><button type="button" className="more" aria-expanded={open === g.t} onClick={() => toggle(g.t)}>{open === g.t ? "Hide" : g.list.length > 1 ? `All ${g.list.length}` : "Details"}</button></td>
                   </tr>
@@ -133,7 +149,7 @@ export function SourcesPage() {
                     <tr className="fadein"><td colSpan={8} style={{ background: "var(--sand)", padding: 0 }}>
                       <table className="src-sub">
                         <thead><tr><th>Source</th><th>Version</th><th>Every</th><th>Last success</th><th className="n">Last pull</th><th className="n">Objects</th><th className="n">Calls</th><th className="n">Failures, 1 h</th></tr></thead>
-                        <tbody>{g.list.filter((x) => !status || x.Status === status).map((x) => <Row key={x.Name} s={x} />)}</tbody>
+                        <tbody>{g.list.filter(match).map((x) => <Row key={x.Name} s={x} age={ages.get(`${x.Type}/${x.Name}`)} />)}</tbody>
                       </table>
                     </td></tr>
                   )}
@@ -149,12 +165,12 @@ export function SourcesPage() {
         <div className="src-fresh">
           <div className="src-cells">
             {all.map((x) => (
-              <span key={x.Type + x.Name} title={`${x.Name}: ${x.Status}, ${ago(x.LastSuccess)}`} className={`pc ${x.Status === "failing" ? "errors" : x.Status === "late" ? "drain" : x.Status === "healthy" ? "" : "unused"}`} />
+              <span key={x.Type + x.Name} title={`${x.Name}: ${x.Status}, ${ago(x.LastSuccess)}`} className={`pc ${x.Status === "failing" ? "errors" : x.Status === "late" || isStale(x) ? "drain" : x.Status === "healthy" ? "" : "unused"}`} />
             ))}
           </div>
           <div className="pmlegend">
             <span><span className="pc" />On time: {count("healthy")}</span>
-            <span><span className="pc drain" />Late: {late}</span>
+            <span><span className="pc drain" />Late or stale: {all.filter((x) => x.Status === "late" || (x.Status !== "failing" && isStale(x))).length}</span>
             <span><span className="pc errors" />Failing: {all.filter((x) => x.Status === "failing").map((x) => x.Name).join(", ") || 0}</span>
           </div>
         </div>

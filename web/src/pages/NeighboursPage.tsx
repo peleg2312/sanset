@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, bytes, enc, ms, num, type Consumer, type NeighboursResp, type Resource } from "../api";
 import { Failed, Loading } from "../components/Status";
+import { StaleNote } from "../components/Stale";
 
 const kindText: Record<Resource["Kind"], string> = { array: "Array pool", director: "FE director", port: "FE port", pool: "PowerFlex pool" };
 
@@ -56,6 +57,7 @@ export function NeighboursPage() {
           Last 15 minutes. Grew: IOPS {d.IOPSJump}× its 7-day normal and 1,000 above it. Slowed: writes over {d.SlowMs} ms and {d.SlowRatio}× normal.
         </p>
       </div>
+      <StaleNote types={["aria", "unisphere", "powerflex"]} />
       {d.Errors?.length ? <p className="note warn">Some numbers are missing: {d.Errors.join("; ")}</p> : null}
       {!rs.length && (
         <section className="pn nb-empty">

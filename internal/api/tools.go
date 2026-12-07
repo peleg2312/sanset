@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
 )
 
 // Tool is one read-only question an AI client can ask SANset.
@@ -28,7 +30,10 @@ type Tool struct {
 	Title       string
 	Description string
 	Schema      map[string]any // JSON Schema of the arguments
-	run         func(ctx context.Context, s *Server, a args) (any, error)
+	// Uses lists the source types whose numbers the answer carries; when one
+	// is stale the answer starts with a "Stale data:" line (docs/freshness.md).
+	Uses []string
+	run  func(ctx context.Context, s *Server, a args) (any, error)
 }
 
 // maxToolBytes caps one answer, so a model's context is never flooded; lists
@@ -133,6 +138,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "slow_now", Title: "What is slow now",
+		Uses: []string{config.TypeAria, config.TypeUnisphere, config.TypePowerFlex},
 		Description: "Estate-wide view of storage latency right now: the slowest VMs (write latency over the slow threshold and well above their 4-week normal), " +
 			"the most common causes, arrays and the storage groups that are slow. Use for 'is anything slow', 'what is the worst now'.",
 		Schema: obj(map[string]any{"limit": pInt("slow VMs to list, default 25, at most 200")}),
@@ -151,6 +157,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "insights", Title: "Off normal and filling up",
+		Uses: []string{config.TypeUnisphere, config.TypePowerFlex},
 		Description: "What stands out now: storage groups, PowerFlex volumes and NetApp volumes whose write latency is several times their " +
 			"4-week normal, and pools (PowerMax SRPs, PowerFlex pools, ONTAP aggregates) that will be full soon at their current growth.",
 		Schema: obj(map[string]any{"days": pInt("list pools full within this many days, default 90")}),
@@ -173,6 +180,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "diagnose_vm", Title: "Why is this VM slow",
+		Uses: []string{config.TypeAria, config.TypeUnisphere, config.TypeMDS, config.TypePowerFlex},
 		Description: "SANset's diagnosis of one VM's storage latency: a verdict (where the time goes and the cause code), each hop checked " +
 			"(host/HBA, fabric, array front end, storage group, pool, NetApp or PowerFlex), neighbours that grew, and what SANset cannot see. " +
 			"Cause codes are listed in docs/diagnosis.md. Prefer this over reading raw numbers.",
@@ -261,6 +269,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "noisy_neighbours", Title: "Noisy neighbours",
+		Uses: []string{config.TypeAria, config.TypeUnisphere, config.TypePowerFlex},
 		Description: "Shared resources under stress now (last 15 minutes): PowerMax front-end directors and ports, arrays (pool), PowerFlex pools. " +
 			"For each: what makes it busy, the storage groups or volumes that grew (greedy: IOPS well above their 7-day normal) and the ones " +
 			"slower than their normal (victims), with VM counts and a one-line verdict. Use when several workloads slow down together.",
@@ -271,6 +280,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "fabric_congestion", Title: "Fabric congestion",
+		Uses: []string{config.TypeMDS},
 		Description: "Cisco MDS ports in congestion now (last 15 minutes), read as Cisco does: culprits (TxWait on a host or array port = slow drain; " +
 			"waiting on a busy link = over-utilization), links between switches spreading it, and victims (RxWait on a device port: the switch " +
 			"holds credits back). Each with TxWait %, RxWait %, utilization, credit loss and the worst TxWait in 24 h.",
@@ -331,6 +341,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "vm_latency", Title: "VM latency history",
+		Uses: []string{config.TypeAria},
 		Description: "One VM's write/read latency (ms) and IOPS over a time range, summarised as now, average, peak and when the peak was. " +
 			"Use to see whether a problem is new, recurring or over.",
 		Schema: obj(map[string]any{"name": vmArgs["name"], "vcenter": vmArgs["vcenter"], "range": pEnum("time range, default 24h", "1h", "6h", "24h", "7d", "30d")}, "name"),
@@ -352,6 +363,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "list_vms", Title: "List VMs",
+		Uses: []string{config.TypeAria},
 		Description: "Page through VMs with filters, server-side. sort: name, -lat (slowest write first), -rlat (slowest read first), -iops. " +
 			"problems=true keeps VMs with path or LUN problems.",
 		Schema: obj(map[string]any{
@@ -396,6 +408,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "list_luns", Title: "List LUNs",
+		Uses: []string{config.TypeUnisphere},
 		Description: "Page through LUNs and devices. kind: datastore, rdm, orphan, stale_rdm, conflict, openshift. slow=true lists devices in " +
 			"storage groups slow now, slowest first.",
 		Schema: obj(map[string]any{
@@ -437,6 +450,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "fabric_health", Title: "Fabric health",
+		Uses:        []string{config.TypeMDS},
 		Description: "Both SAN fabrics: switches, ISLs and port-channels, ports with errors, credit loss or TxWait, slow-drain suspects, logged-out HBAs.",
 		Schema:      obj(map[string]any{}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
@@ -445,6 +459,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "capacity", Title: "Pool capacity and runway",
+		Uses: []string{config.TypeUnisphere, config.TypePowerFlex},
 		Description: "Every pool (PowerMax SRP, PowerFlex storage pool, ONTAP aggregate): used, total, subscribed, growth per day, " +
 			"and days until full with a 95% band. Sorted by days left.",
 		Schema: obj(map[string]any{"window": pEnum("history used for the trend, default 90d", "30d", "90d", "180d"), "limit": pInt("pools, default 30")}),
@@ -473,6 +488,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "capacity_by_owner", Title: "Capacity by owner",
+		Uses:        []string{config.TypeUnisphere, config.TypePowerFlex},
 		Description: "Allocated capacity per owner (from the storage group name, else who uses it) or, with view=groups, per storage group / volume.",
 		Schema: obj(map[string]any{
 			"view": pEnum("owners (default) or groups", "owners", "groups"), "query": pStr("name filter"),
@@ -531,6 +547,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "openshift_volumes", Title: "OpenShift volumes",
+		Uses:        []string{config.TypeOCP, config.TypeUnisphere, config.TypePowerFlex},
 		Description: "OpenShift persistent volumes with the array behind each claim. With no arguments: per-cluster summary. sort=-lat puts the slowest first.",
 		Schema: obj(map[string]any{
 			"cluster": pStr("OpenShift cluster"), "namespace": pStr("namespace"), "query": pStr("claim or PV name filter"),
@@ -602,6 +619,9 @@ func (s *Server) RunTool(ctx context.Context, name string, raw map[string]any) (
 	}
 	if len(b) > maxToolBytes {
 		b = append(b[:maxToolBytes], []byte("\n…[cut at 48 KB: ask for fewer rows with limit/offset or a narrower filter]")...)
+	}
+	if note := s.staleNote(t.Uses); note != "" {
+		return "Stale data: " + note + ". Say so when you use these numbers.\n" + string(b), false, nil
 	}
 	return string(b), false, nil
 }

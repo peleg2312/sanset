@@ -169,8 +169,10 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.SetOwners(c.API.Owners)
 	s.SetCheckIgnores(c.API.CheckIgnores)
 	SetThresholds(c.API.Thresholds)
+	SetStaleAfter(c.API.StaleAfter)
 	// Answers that depend on these: drop them now rather than within a minute.
 	s.srcCache.reset()
+	s.freshCache.reset()
 	s.breakCache.reset()
 	s.estateCache.reset()
 	s.hopsCache.reset()

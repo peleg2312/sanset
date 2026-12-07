@@ -537,8 +537,8 @@ func (m *Metrics) pull(s Source, name string, t float64) float64 {
 	}[s.Type]
 	switch name {
 	case "sanset_source_last_success_timestamp":
-		if s.Name == "unis04" {
-			return m.now() - 18*60
+		if s.Name == "unis04" { // the demo's stale source: its numbers are 25 min old (docs/freshness.md)
+			return m.now() - 21*60
 		}
 		return m.now() - 60 - 200*frac(k)
 	case "sanset_pull_duration_seconds":
@@ -548,6 +548,9 @@ func (m *Metrics) pull(s Source, name string, t float64) float64 {
 	case "sanset_pull_calls":
 		return math.Round(base.calls * (0.8 + 0.4*frac(k+"c")))
 	case "sanset_pull_lag_seconds":
+		if s.Name == "unis04" {
+			return 240
+		}
 		return base.lag * (0.8 + 0.4*frac(k+"l"))
 	case "sanset_pull_progress_ratio":
 		return 1

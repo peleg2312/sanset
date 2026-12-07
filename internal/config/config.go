@@ -57,6 +57,10 @@ type API struct {
 	MetricsDB MetricsDB `yaml:"metrics_db"`
 	// Thresholds decide what is slow or busy. Empty fields take the defaults.
 	Thresholds Thresholds `yaml:"thresholds"`
+	// StaleAfter overrides, per source type, how old a source's newest
+	// numbers may be before pages mark them stale (docs/freshness.md),
+	// e.g. {unisphere: 10m, aria: 15m}.
+	StaleAfter map[string]Duration `yaml:"stale_after,omitempty"`
 	// Settings is the Settings screen: who may change SANset's own config
 	// from the UI and where the changes are kept (never a source system).
 	Settings Settings `yaml:"settings"`

@@ -547,3 +547,9 @@ tr.plan-stop { background: #fdf5f2; }
 .seg button:active:not([aria-pressed="true"]), .tog:active:not([aria-pressed="true"]) { background: #f3ebe2; color: var(--ink); }
 .tabs a:active, .tabs button:active, th button:active { color: var(--ink); opacity: .7; }
 .vml-kpi:active, .kpi:active, .fz-k:active, .ent:active { background: #f7f1ea; }
+/* Stale-data marker (components/Stale.tsx, docs/freshness.md) */
+.stale-note { display: flex; flex-direction: column; gap: 2px; margin: 0 0 12px; padding: 7px 12px; border-radius: 8px; background: #fbf3e2; border: 1px solid #ead7ae; color: var(--warning); font-size: 13px; }
+.stale-note b { font-weight: 700; }
+.stale-badge { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 10px; border-radius: 999px; background: #fbf3e2; color: var(--warning); font-size: 13px; font-weight: 700; text-decoration: none; }
+.stale-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #e8902a; }
+.stale-badge:hover { color: var(--warning); box-shadow: 0 0 0 3px rgba(232,144,42,.3); }

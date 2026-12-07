@@ -5,6 +5,7 @@ import { api, type Estate, type Sources, type Summary } from "../api";
 import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
 import { PageBoundary } from "./PageBoundary";
+import { staleLines, useFreshness } from "./Stale";
 
 export function Logo() {
   return (
@@ -71,6 +72,8 @@ export function Layout() {
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal), refetchInterval: 60_000 });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), refetchInterval: 60_000, retry: false });
   const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), refetchInterval: 60_000, retry: false });
+  const fresh = useFreshness();
+  const stale = (fresh.data?.Sources ?? []).filter((s) => s.Stale);
   const built = sum.data?.Summary.BuiltAt ? new Date(sum.data.Summary.BuiltAt) : null;
   const iss = sum.data?.Summary.Issues ?? {};
   const fabricIssues = (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) + (iss.zone_member_offline ?? 0) + (iss.single_fabric ?? 0);
@@ -88,6 +91,11 @@ export function Layout() {
         <SearchBox />
         <div className="meta">
           {built && <span>Data as of {built.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>}
+          {stale.length > 0 && (
+            <Link className="stale-badge" to="/sources?status=stale" title={staleLines(fresh.data, { types: stale.map((s) => s.Type) }).map((l) => l.text).join("\n")}>
+              {stale.length === 1 ? `${stale[0].Label} ${stale[0].Name} stale` : `${stale.length} sources stale`}
+            </Link>
+          )}
           <span className="pill">Dark site, read-only</span>
           <Link className={`alerts${open ? "" : " calm"}`} to="/#problems">{open ? `${open} open problem${open > 1 ? "s" : ""}` : "No open problems"}</Link>
           <UserMenu />

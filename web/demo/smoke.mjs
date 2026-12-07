@@ -29,6 +29,7 @@ const want = {
   "/api/reclaim": (b) => b.Total >= 0,
   "/api/reclaim/idle": (b) => b.Rows.some((r) => r.Name === "SG_MIGR_2023" && r.Hosts > 0) && b.Young.powermax === 1,
   "/api/sources": (b) => b.Sources.length > 0,
+  "/api/freshness": (b) => b.StaleCount === 1 && b.Sources[0].Name === "unis04" && b.Sources[0].Covers.length > 0,
   "/api/flows": (b) => b.Total > 0 && b.OffArray > 0 && b.Rows[0].Initiator.Host !== "",
   "/api/neighbours": (b) => b.Resources.some((r) => r.Greedy.some((g) => g.ID === "SG_ORA_RAC")),
   "/api/fabric/congestion": (b) => b.Culprits > 0 && b.Victims > 0 && b.Spreading > 0,

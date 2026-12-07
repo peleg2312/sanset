@@ -8,6 +8,7 @@ import { api, arrayLabel, bytes, enc, num, qs, type Capacity, type Pool } from "
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { capViews, GroupsView, OwnersView } from "./CapacityBreakdown";
+import { StaleNote } from "../components/Stale";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax SRPs"], ["ontap", "ONTAP aggregates"], ["powerflex", "PowerFlex pools"]];
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", powerflex: "PowerFlex" };
@@ -103,6 +104,7 @@ export function CapacityPage() {
   return (
     <>
       <div className="st-head"><h1>Capacity</h1></div>
+      <StaleNote types={["unisphere", "powerflex"]} />
       <div className="tabs" role="tablist" aria-label="Capacity views" style={{ marginTop: -6 }}>
         {capViews.map(([v, l]) => (
           <button key={v} type="button" role="tab" aria-selected={view === v}
