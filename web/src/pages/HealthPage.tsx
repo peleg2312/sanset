@@ -1,10 +1,12 @@
 import "./storage.css";
+import "./fabric.css";
 import { Fragment } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, healthCats, healthPath, num, qs, type HealthKind, type HealthResp, type HealthScore } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { FilterInput } from "../components/FilterInput";
+import { Purpose } from "../components/Purpose";
 
 const PAGE = 50;
 
@@ -16,7 +18,7 @@ function Tile({ k, on, click }: { k: HealthKind; on: boolean; click: () => void 
   return (
     <button type="button" className={`pn rp-tile hs-tile${on ? " on" : ""}`} aria-pressed={on} onClick={click} disabled={!k.Total}>
       <span className="rp-t">{k.Label}</span>
-      <b className={`hs-${color}`}>{k.Lowest ?? "–"}<small> lowest</small></b>
+      <b className={`hs-${color}`}>{k.Lowest ?? "–"}<small> worst score</small></b>
       <small>
         {k.Total ? <>{num(k.Poor)} poor, {num(k.Fair)} fair, {num(k.Good)} good</> : "none known"}
         {k.Uncertain ? <>, {num(k.Uncertain)} uncertain</> : null}
@@ -86,11 +88,12 @@ export function HealthPage() {
   return (
     <>
       <div className="st-head">
-        <h1>Health<small>{poor ? `${num(poor)} poor` : "nothing poor"}</small></h1>
-        <p className="note">
-          Each array, switch and host starts at 100. Every open issue takes {d.Points.crit} (critical), {d.Points.warn} (warning) or {d.Points.info} (info).
-          The colour is the worst category's: good 95+, fair 71-94, poor 70 or less. Stale data marks a score uncertain, it never lowers it.
-        </p>
+        <div><h1>Health scores<small>{poor ? `${num(poor)} poor` : "nothing poor"}</small></h1><Purpose /></div>
+        <details className="how rp-how">
+          <summary>How it's scored</summary>
+          <p>Each starts at 100. An open issue takes {d.Points.crit} (critical), {d.Points.warn} (warning) or {d.Points.info} (info).</p>
+          <p>Good is 95 and up, fair 71 to 94, poor 70 or less. Stale data marks a score with "?". It never lowers it.</p>
+        </details>
       </div>
       {d.Errors.length ? <p className="note warn">Some inputs were not read: {d.Errors.join("; ")}</p> : null}
       <div className="rp-tiles">
@@ -103,9 +106,10 @@ export function HealthPage() {
           ))}
         </div>
         <FilterInput className="inp" aria-label="Filter" value={text} placeholder="Name or issue" onCommit={(v) => set({ q: v })} />
+        <span className="note">Click a row to see its issues.</span>
       </div>
       {!d.Scores.length ? (
-        <section className="pn rp-empty"><p>Nothing matches.</p></section>
+        <section className="pn rp-empty"><p>Nothing matches. <button type="button" className="linkish" onClick={() => set({ kind: "", color: "", q: "" })}>Show all</button></p></section>
       ) : (
         <section className="pn fadein" aria-label="Scores">
           <table className="fixed hs-tbl" style={{ opacity: q.isPlaceholderData ? 0.5 : 1 }}>
