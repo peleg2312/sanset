@@ -44,7 +44,11 @@ export function LunPage() {
           <div><small>Size</small><b>{bytes(d.SizeBytes) || "unknown"}</b></div>
           <div><small>Hosts that see it</small><b>{num(d.Hosts)}</b></div>
           <div><small>VMs using it</small><b>{num(d.VMs)}</b></div>
-          <div><small>Array, storage group</small><b className="muted">from the array collectors</b></div>
+          {d.PowerFlex ? (
+            <div><small>PowerFlex volume</small><b>{d.PowerFlex.System} / {d.PowerFlex.Name}{d.PowerFlex.Snapshot ? " (snapshot)" : ""}</b><span className="note">pool {d.PowerFlex.Pool}, {d.PowerFlex.Type}</span></div>
+          ) : (
+            <div><small>Array, storage group</small><b className="muted">from the array collectors</b></div>
+          )}
         </div>
       </section>
 
@@ -69,6 +73,20 @@ export function LunPage() {
         <div className="ph"><h2 id="h-vms">VMs whose path reaches it</h2><span className="note">{num((d.VMRefs ?? []).length)}</span></div>
         <div className="pb"><Refs kind="vm" refs={d.VMRefs} empty="None." /></div>
       </section>
+      {d.PowerFlex && (
+        <section className="pn" aria-labelledby="h-sdc">
+          <div className="ph"><h2 id="h-sdc">PowerFlex SDC mappings</h2><span className="note">{num((d.PowerFlex.SDCs ?? []).length)}</span></div>
+          <div className="pb">
+            {(d.PowerFlex.SDCs ?? []).length === 0 ? <span className="muted">Mapped to no SDC.</span> : (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 18px" }}>
+                {(d.PowerFlex.SDCs ?? []).map((m) => (
+                  <span key={m.SDC}>{m.SDC} <span className="muted mono">{m.IP}</span>{m.OS.toLowerCase() !== "esx" && <span className="tag crit" style={{ marginLeft: 6 }}>{m.OS || "not ESXi"}</span>}</span>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
       <section className="pn" aria-labelledby="h-hosts">
         <div className="ph"><h2 id="h-hosts">Hosts that see it</h2><span className="note">{num((d.HostRefs ?? []).length)}</span></div>
         <div className="pb"><Refs kind="host" refs={d.HostRefs} empty="No host sees it." /></div>

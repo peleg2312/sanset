@@ -19,6 +19,7 @@ const (
 	TypeAria      = "aria"
 	TypeUnisphere = "unisphere"
 	TypeMDS       = "mds"
+	TypePowerFlex = "powerflex"
 )
 
 // Config is the whole file.
@@ -54,7 +55,7 @@ type Collector struct {
 // Source is one system SANset reads from.
 type Source struct {
 	Name string `yaml:"name"` // unique, used as the "instance" label
-	Type string `yaml:"type"` // aria | unisphere | mds
+	Type string `yaml:"type"` // aria | unisphere | mds | powerflex
 	URL  string `yaml:"url"`  // https://host[:port], no path
 
 	Username     string `yaml:"username"`
@@ -230,6 +231,13 @@ func (c *Config) applyDefaults() {
 			if len(s.MDS.CounterCommands) == 0 {
 				s.MDS.CounterCommands = DefaultMDSCounterCommands
 			}
+		case TypePowerFlex:
+			if s.Budget.MaxSessions == 0 {
+				s.Budget.MaxSessions = 1
+			}
+			if s.Budget.MaxCallsPerSecond == 0 {
+				s.Budget.MaxCallsPerSecond = 5
+			}
 		case TypeUnisphere:
 			// Dell's limit is 5 clients and 50 GET/s per Unisphere; stay well below.
 			if s.Budget.MaxSessions == 0 {
@@ -258,7 +266,7 @@ func (c *Config) Validate() error {
 		}
 		seen[s.Name] = true
 		switch s.Type {
-		case TypeAria, TypeUnisphere:
+		case TypeAria, TypeUnisphere, TypePowerFlex:
 		case TypeMDS:
 			for _, c := range s.MDS.CounterCommands {
 				if !SafeShow(c) {

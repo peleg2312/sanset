@@ -20,6 +20,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/sources/powerflex"
 )
 
 // SchemaVersion goes up on every incompatible schema change.
@@ -83,6 +84,13 @@ CREATE INDEX fabric_logins_port ON fabric_logins(switch, port);
 CREATE TABLE zones (id INTEGER PRIMARY KEY, fabric TEXT NOT NULL, vsan INTEGER, zoneset TEXT, name TEXT NOT NULL, UNIQUE (fabric, vsan, name));
 CREATE TABLE zone_members (wwpn TEXT NOT NULL, zone_id INTEGER NOT NULL, PRIMARY KEY (wwpn, zone_id)) WITHOUT ROWID;
 CREATE INDEX zone_members_zone ON zone_members(zone_id, wwpn);
+-- PowerFlex volumes and their SDC mappings. lun_id links a volume to the device ESXi hosts see.
+CREATE TABLE pflex_volumes (
+  id INTEGER PRIMARY KEY, source TEXT NOT NULL, system TEXT NOT NULL, vol_id TEXT NOT NULL, name TEXT NOT NULL,
+  pool TEXT, size_bytes INTEGER, type TEXT, snapshot INTEGER NOT NULL, lun_id INTEGER, sdc_count INTEGER NOT NULL,
+  UNIQUE (source, vol_id));
+CREATE INDEX pflex_volumes_lun ON pflex_volumes(lun_id);
+CREATE TABLE pflex_maps (volume INTEGER NOT NULL, sdc TEXT NOT NULL, ip TEXT, os TEXT, PRIMARY KEY (volume, sdc)) WITHOUT ROWID;
 -- Data problems found while building (dangling names, conflicts, stale RDMs).
 CREATE TABLE issues (kind TEXT NOT NULL, vc TEXT, object TEXT NOT NULL, detail TEXT NOT NULL);
 CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extra, tokenize = 'unicode61 tokenchars ''-_.:''');
@@ -92,6 +100,7 @@ CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extr
 type Stats struct {
 	VCenters, Hosts, HBAs, VMs, Datastores, LUNs, HostLUNs, Paths, Issues int
 	Switches, Logins, Zones                                               int
+	PFVolumes, PFMatched                                                  int
 	Duration                                                              time.Duration
 	SHA256                                                                string
 }
@@ -99,12 +108,12 @@ type Stats struct {
 // Build writes a complete topology.db at path: it builds a temp file next to
 // it, then renames it over the old one so readers never see a half file. It
 // also writes path+".sha256" for replicas to verify the download.
-// fabric may be empty: the paths then stop at the HBA.
-func Build(ctx context.Context, path string, exports []*kuparashit.Export, fabric []*mds.Inventory) (Stats, error) {
+// Inputs from collectors other than kuparashit may be empty: the paths then stop at the HBA.
+func Build(ctx context.Context, path string, exports []*kuparashit.Export, in Inputs) (Stats, error) {
 	t0 := time.Now()
 	tmp := path + ".tmp"
 	_ = os.Remove(tmp)
-	st, err := build(ctx, tmp, exports, fabric)
+	st, err := build(ctx, tmp, exports, in)
 	if err != nil {
 		_ = os.Remove(tmp)
 		return st, err
@@ -124,7 +133,36 @@ func Build(ctx context.Context, path string, exports []*kuparashit.Export, fabri
 	return st, nil
 }
 
-func build(ctx context.Context, file string, exports []*kuparashit.Export, fabric []*mds.Inventory) (st Stats, err error) {
+// Inputs are the saved inventories of the other collectors.
+type Inputs struct {
+	Fabric    []*mds.Inventory
+	PowerFlex []*powerflex.Inventory
+}
+
+// LoadInputs reads the inventories the collectors saved in dir. A missing dir gives empty inputs.
+func LoadInputs(dir string) (Inputs, error) {
+	var in Inputs
+	var err error
+	if in.Fabric, err = mds.LoadDir(dir); err != nil {
+		return in, err
+	}
+	in.PowerFlex, err = powerflex.LoadDir(dir)
+	return in, err
+}
+
+// Key identifies the inputs' content, to skip rebuilds when nothing changed.
+func (in Inputs) Key() string {
+	k := ""
+	for _, f := range in.Fabric {
+		k += "mds/" + f.Switch + ":" + f.Hash() + ";"
+	}
+	for _, p := range in.PowerFlex {
+		k += "powerflex/" + p.Name + ":" + p.Hash() + ";"
+	}
+	return k
+}
+
+func build(ctx context.Context, file string, exports []*kuparashit.Export, in Inputs) (st Stats, err error) {
 	db, err := sql.Open("sqlite", "file:"+file+"?_pragma=journal_mode(OFF)&_pragma=synchronous(OFF)&_pragma=foreign_keys(OFF)")
 	if err != nil {
 		return st, err
@@ -267,7 +305,8 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, fabri
 		}
 	}
 
-	buildFabric(w, &st, fabric, hostWWPNs, hostName)
+	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName)
+	buildPowerFlex(w, &st, in.PowerFlex, lunID)
 
 	st.Issues = w.issues
 
@@ -450,6 +489,48 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 				w.issue("hba_not_logged_in", h.VC, h.Name, fmt.Sprintf("HBA %s is not logged in to any polled switch", p))
 			case zonesRead[f] && !zoned[p]:
 				w.issue("hba_not_zoned", h.VC, h.Name, fmt.Sprintf("HBA %s is in no active zone", p))
+			}
+		}
+	}
+}
+
+// buildPowerFlex stores volumes and SDC mappings and links each volume to the
+// device ESXi hosts report, trying both orders of system id and volume id.
+func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[string]int64) {
+	sort.Slice(pf, func(i, j int) bool { return pf[i].Name < pf[j].Name })
+	var next int64
+	for _, inv := range pf {
+		sdc := map[string]powerflex.SDC{}
+		for _, s := range inv.SDCs {
+			sdc[s.ID] = s
+		}
+		pool := map[string]string{}
+		for _, p := range inv.Pools {
+			pool[p.ID] = p.Name
+		}
+		for _, v := range inv.Volumes {
+			next++
+			var lun any
+			for _, id := range inv.DeviceIDs(v.ID) {
+				if l, ok := lunID[id]; ok {
+					lun = l
+					st.PFMatched++
+					break
+				}
+			}
+			w.exec("INSERT INTO pflex_volumes(id,source,system,vol_id,name,pool,size_bytes,type,snapshot,lun_id,sdc_count) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+				next, inv.Name, inv.System, v.ID, v.Name, pool[v.PoolID], v.SizeInKb*1024, v.VolumeType, boolInt(v.Ancestor != ""), lun, len(v.SDCs))
+			st.PFVolumes++
+			for _, id := range v.SDCs {
+				s := sdc[id]
+				name := s.Name
+				if name == "" {
+					name = id
+				}
+				w.exec("INSERT OR IGNORE INTO pflex_maps(volume,sdc,ip,os) VALUES(?,?,?,?)", next, name, s.IP, s.OS)
+			}
+			if len(v.SDCs) == 0 {
+				w.issue("powerflex_volume_unmapped", "", inv.System+"/"+v.Name, "volume is mapped to no SDC (reclaim candidate)")
 			}
 		}
 	}

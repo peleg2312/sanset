@@ -33,7 +33,7 @@ func TestFabricJoin(t *testing.T) {
 		{Switch: "mds-c1", Fabric: "C", ZonesRead: true, Logins: []mds.Login{{Port: "fc1/1", VSAN: 30, WWPN: "20:00:00:25:b5:aa:00:03"}}},
 	}
 	path := filepath.Join(t.TempDir(), "topology.db")
-	st, err := Build(context.Background(), path, ex, fab)
+	st, err := Build(context.Background(), path, ex, Inputs{Fabric: fab})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,8 @@ export type VMDetail = {
 };
 export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; VMNames: string[] | null; Issues: Issue[] | null };
 export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[] };
-export type LUNDetail = LUNRow & { DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; Delete: DeleteCheck };
+export type PFVolume = { System: string; Name: string; Pool: string; Type: string; Snapshot: boolean; SDCs: { SDC: string; IP: string; OS: string }[] | null };
+export type LUNDetail = LUNRow & { PowerFlex: PFVolume | null; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; Delete: DeleteCheck };
 export type Hit = { Kind: string; Ref: string; Name: string };
 export type Summary = {
   Summary: { VCenters: number; Clusters: number; Hosts: number; VMs: number; Datastores: number; LUNs: number; LUNsByKind: Record<string, number>; Issues: Record<string, number>; BuiltAt: string };

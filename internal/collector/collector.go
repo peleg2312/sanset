@@ -22,6 +22,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/aria"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 	"github.com/peleg2312/sanset/internal/topology"
 )
@@ -30,6 +31,7 @@ import (
 var offsets = map[string]time.Duration{
 	config.TypeAria:      30 * time.Second, // Aria publishes just after the interval
 	config.TypeUnisphere: 60 * time.Second, // Unisphere closes its interval a little later
+	config.TypePowerFlex: 90 * time.Second, // windowed rates, no history: any free slot
 }
 
 // mdsSpread is the gap between two MDS switches' cycles.
@@ -161,6 +163,16 @@ func (c *Collector) sourceJob(src config.Source) (sched.Job, error) {
 			r, err := col.Cycle(ctx, now)
 			return c.store(ctx, r.Samples, r.State, r.Pull, err)
 		}, nil
+	case config.TypePowerFlex:
+		cl, err := powerflex.New(src, nil)
+		if err != nil {
+			return nil, err
+		}
+		col := powerflex.NewCollector(cl, c.cfg.Collector.InventoryDir)
+		return func(ctx context.Context, now time.Time) error {
+			r, err := col.Cycle(ctx, now)
+			return c.store(ctx, r.Samples, r.State, r.Pull, err)
+		}, nil
 	case config.TypeMDS:
 		cl, err := mds.New(src, nil)
 		if err != nil {
@@ -197,21 +209,18 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		if err != nil {
 			return err
 		}
-		fab, err := mds.LoadDir(invDir)
+		in, err := topology.LoadInputs(invDir)
 		if err != nil {
 			return err
 		}
-		key := ""
+		key := in.Key()
 		for _, e := range ex {
 			key += e.VC + ":" + e.Hash + ";"
-		}
-		for _, f := range fab {
-			key += f.Switch + ":" + f.Hash() + ";"
 		}
 		if key == lastKey || len(ex) == 0 {
 			return nil // diff only: nothing changed
 		}
-		st, err := topology.Build(ctx, c.cfg.Collector.TopologyPath, ex, fab)
+		st, err := topology.Build(ctx, c.cfg.Collector.TopologyPath, ex, in)
 		if err != nil {
 			return fmt.Errorf("topology build: %w", err)
 		}
@@ -219,9 +228,9 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		c.mu.Lock()
 		c.topoSum = st.SHA256
 		c.mu.Unlock()
-		slog.Info("topology rebuilt", "vcenters", st.VCenters, "vms", st.VMs, "luns", st.LUNs, "switches", st.Switches, "logins", st.Logins, "zones", st.Zones, "issues", st.Issues, "took", st.Duration)
+		slog.Info("topology rebuilt", "vcenters", st.VCenters, "vms", st.VMs, "luns", st.LUNs, "switches", st.Switches, "logins", st.Logins, "zones", st.Zones, "powerflex_volumes", st.PFVolumes, "powerflex_matched", st.PFMatched, "issues", st.Issues, "took", st.Duration)
 		state := []metrics.Sample{}
-		for name, v := range map[string]int{"vcenters": st.VCenters, "hosts": st.Hosts, "vms": st.VMs, "datastores": st.Datastores, "luns": st.LUNs, "issues": st.Issues, "switches": st.Switches, "fabric_logins": st.Logins, "zones": st.Zones} {
+		for name, v := range map[string]int{"vcenters": st.VCenters, "hosts": st.Hosts, "vms": st.VMs, "datastores": st.Datastores, "luns": st.LUNs, "issues": st.Issues, "switches": st.Switches, "fabric_logins": st.Logins, "zones": st.Zones, "powerflex_volumes": st.PFVolumes} {
 			state = append(state, metrics.NewSample("sanset_topology_objects", float64(v), now, metrics.L("kind", name)))
 		}
 		return c.store(ctx, nil, state, metrics.PullResult{Source: "kuparashit", Instance: dir, Duration: st.Duration, Objects: st.VMs + st.Hosts + st.LUNs, Progress: 1, OK: true}, nil)
