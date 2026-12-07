@@ -339,6 +339,12 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 				}
 				row := map[string]any{"Timestamp": t.UnixMilli(), "HostIOs": math.Round(5000 * noise(id+"io", t.Unix())),
 					"ResponseTime": rt, "ReadResponseTime": rt * 0.8, "WriteResponseTime": rt * 1.3, "HostMBs": 200 * noise(id+"mb", t.Unix())}
+				if cat == "FEPort" || cat == "FEDirector" {
+					row["PercentBusy"] = 10 + 35*noise(id+"busy", t.Unix())
+				}
+				if cat == "FEDirector" {
+					row["QueueDepthUtilization"] = 5 + 20*noise(id+"qd", t.Unix())
+				}
 				if cat == "StorageGroup" {
 					// Capacity in GB, as Unisphere reports it: given, and 40-90% of it written.
 					gb := sgGB[a][id]

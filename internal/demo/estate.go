@@ -81,6 +81,7 @@ type VMInfo struct {
 	Base                    float64 // normal write latency, ms
 	IOPS                    float64
 	OIO, Ready              float64 // extra outstanding I/O and CPU ready % during the incident
+	ReadFlat                bool    // reads stay normal during the incident
 }
 
 // GroupInfo is one storage group's normal and current latency.

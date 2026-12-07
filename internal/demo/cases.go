@@ -257,6 +257,11 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	pfCase("pf-sds-network", "PowerFlex writes slow, reads normal: the SDS-to-SDS (mirror) network", PFPool{}, 5.5)
 	if n := len(e.PFCaseVols); n > 0 && strings.HasSuffix(e.PFCaseVols[n-1].Name, "app-pf-sds-network") {
 		e.PFCaseVols[n-1].ReadFlat = true
+		for i := range e.VMs {
+			if e.VMs[i].Name == "app-pf-sds-network" {
+				e.VMs[i].ReadFlat = true
+			}
+		}
 	}
 	if len(pf.Volumes) > 0 {
 		e.Inputs.PowerFlex = append(e.Inputs.PowerFlex, pf)

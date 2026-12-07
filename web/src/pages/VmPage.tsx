@@ -57,7 +57,7 @@ export function VmPage() {
   const ds = disks.find((x) => x.via === "datastore");
   const plats = [...new Set(disks.map((x) => x.platform))].map((p) => platformName[p]);
   // A path problem the diagnosis does not already lead with gets one line on top.
-  const showCallout = top && top.state === "crit" && !(slowCause && (top.at.startsWith("group:") || top.at.startsWith("fe:") || top.at === "host" || top.at.startsWith("dev:")));
+  const showCallout = top && top.state === "crit" && !(slowCause && (top.at.startsWith("group:") || top.at.startsWith("fe:") || top.at.startsWith("port:") || top.at === "host" || top.at.startsWith("dev:")));
 
   return (
     <>

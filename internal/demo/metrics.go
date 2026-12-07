@@ -248,7 +248,12 @@ func (m *Metrics) series(name, q string) []gen {
 	case "sanset_vm_write_latency_ms":
 		return vm(func(v VMInfo, t float64) float64 { return v.Base*wobble(v.Name, t) + v.Hot*m.ramp(t) })
 	case "sanset_vm_read_latency_ms":
-		return vm(func(v VMInfo, t float64) float64 { return 0.7*v.Base*wobble(v.Name+"r", t) + 0.3*v.Hot*m.ramp(t) })
+		return vm(func(v VMInfo, t float64) float64 {
+			if v.ReadFlat {
+				return 0.7 * v.Base * wobble(v.Name+"r", t)
+			}
+			return 0.7*v.Base*wobble(v.Name+"r", t) + 0.3*v.Hot*m.ramp(t)
+		})
 	case "sanset_vm_write_latency_peak_ms":
 		return vm(func(v VMInfo, t float64) float64 { return 2.4*v.Base*wobble(v.Name+"p", t) + 1.5*v.Hot*m.ramp(t) })
 	case "sanset_vm_write_iops":

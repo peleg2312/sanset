@@ -255,7 +255,7 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
       if (v && (st === "crit" || st === "warn")) {
         platSlow = platSlow || st === "crit";
         out.push({
-          state: st, at: `dev:${d.naa}`, title: `${d.platform === "netapp" ? "NetApp LUN" : "PowerFlex volume"} ${devName(d)}`,
+          state: st, at: `dev:${d.naa}`, title: `${d.platform === "netapp" ? "NetApp LUN" : "PowerFlex volume"} ${(hops?.Volumes ?? []).find((x) => x.NAA === d.naa)?.Name || devName(d)}`,
           text: `writes in ${ms(v.Now)} against a 4-week normal of ${ms(v.Normal)}.`, link: { to: `/luns/${enc(d.naa)}`, label: "Open device" },
         });
       }
