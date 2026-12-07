@@ -1,0 +1,258 @@
+package mds
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"context"
+
+	"github.com/peleg2312/sanset/internal/config"
+)
+
+func body(t *testing.T, name string) any {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestParseFLOGI(t *testing.T) {
+	got := ParseFLOGI(body(t, "flogi.json"))
+	if len(got) != 3 {
+		t.Fatalf("got %d logins", len(got))
+	}
+	if got[0].WWPN != "20:00:00:25:b5:a0:00:01" || got[0].Port != "fc1/1" || got[0].VSAN != 10 || got[0].FCID != "0x010000" {
+		t.Errorf("first login %+v (WWPN must be lower case)", got[0])
+	}
+	// A single row arrives as an object, not an array.
+	one := ParseFLOGI(map[string]any{"TABLE_flogi_entry": map[string]any{"ROW_flogi_entry": map[string]any{"interface": "fc1/9", "vsan": "20", "port_name": "10:00:00:00:c9:00:00:01"}}})
+	if len(one) != 1 || one[0].VSAN != 20 {
+		t.Errorf("single row: %+v", one)
+	}
+}
+
+func TestParseZones(t *testing.T) {
+	z := ParseZones(body(t, "zoneset.json"))
+	if len(z) != 2 {
+		t.Fatalf("got %d zones: %+v", len(z), z)
+	}
+	if z[0].Name != "alias_only" || len(z[0].Members) != 0 || z[0].Unresolved != 1 {
+		t.Errorf("alias zone %+v", z[0])
+	}
+	e := z[1]
+	if e.Zoneset != "ZS_FAB_A" || e.VSAN != 10 || strings.Join(e.Members, ",") != "20:00:00:25:b5:a0:00:01,50:00:09:73:00:00:00:01" {
+		t.Errorf("zone %+v", e)
+	}
+}
+
+func TestInterfacesAndCounters(t *testing.T) {
+	ifs := ParseInterfaces(body(t, "show_interface.json"), body(t, "counters_detailed.json"))
+	if len(ifs) != 4 { // fc1/1-3 and port-channel10; mgmt0 and the bare member ref are skipped
+		t.Fatalf("got %d interfaces: %v", len(ifs), sortedNames(ifs))
+	}
+	f := ifs["fc1/1"]
+	if f.Port.VSAN != 10 || f.Port.State != "up" || f.Port.Speed != "32 Gbps" || f.Port.PortWWN != "20:01:00:3a:9c:00:00:01" {
+		t.Errorf("port %+v", f.Port)
+	}
+	v, m := f.Counters()
+	want := map[string]float64{
+		"sanset_mds_port_crc_errors_total":       3,
+		"sanset_mds_port_rx_bytes_total":         2000000,
+		"sanset_mds_port_txwait_total":           4000,
+		"sanset_mds_port_credit_loss_total":      2, // tx + rx
+		"sanset_mds_port_timeout_discards_total": 7,
+		"sanset_mds_port_rx_bytes_per_second":    1e9,
+	}
+	for k, w := range want {
+		if v[k] != w {
+			t.Errorf("%s = %v, want %v", k, v[k], w)
+		}
+	}
+	if m["sanset_mds_port_txwait_total"] != "tx_wait_cnt" {
+		t.Errorf("txwait matched %q (the percent key must not count)", m["sanset_mds_port_txwait_total"])
+	}
+	if !ifs["port-channel10"].Port.Up() || ifs["fc1/3"].Port.Up() {
+		t.Error("up/down wrong")
+	}
+	if ifs["port-channel10"].Fields["interface"] != "port-channel10" {
+		t.Error("member row leaked into port-channel fields")
+	}
+}
+
+func TestSpeedBits(t *testing.T) {
+	for in, want := range map[string]float64{"32 Gbps": 32e9, "16G": 16e9, "8000": 8e9, "auto": 0, "": 0} {
+		if got := (Port{Speed: in}).SpeedBits(); got != want {
+			t.Errorf("%q: %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestSafeShow(t *testing.T) {
+	for cmd, ok := range map[string]bool{
+		"show interface":             true,
+		"show flogi database":        true,
+		"conf t":                     false,
+		"show version ; reload":      false,
+		"show run | tee bootflash:x": false,
+		"show tech > bootflash:x":    false,
+		"show version\nconfigure":    false,
+	} {
+		if config.SafeShow(cmd) != ok {
+			t.Errorf("%q: want %v", cmd, ok)
+		}
+	}
+}
+
+// fakeSwitch answers ins_api cli_show requests from the fixtures.
+type fakeSwitch struct {
+	calls atomic.Int32
+	t     *testing.T
+	fail  map[string]bool
+}
+
+func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.calls.Add(1)
+	if r.Method != http.MethodPost || r.URL.Path != "/ins" {
+		f.t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+	}
+	var req insRequest
+	b, _ := io.ReadAll(r.Body)
+	if err := json.Unmarshal(b, &req); err != nil {
+		f.t.Fatal(err)
+	}
+	if req.API.Type != "cli_show" {
+		f.t.Errorf("type %q: only cli_show may be sent", req.API.Type)
+	}
+	files := map[string]string{
+		"show interface": "show_interface.json", "show interface counters detailed": "counters_detailed.json",
+		"show flogi database": "flogi.json", "show zoneset active": "zoneset.json", "show version": "show_version.json",
+	}
+	var outs []map[string]any
+	for _, cmd := range strings.Split(req.API.Input, " ;") {
+		if f.fail[cmd] {
+			outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": ""})
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join("testdata", files[cmd]))
+		if err != nil {
+			f.t.Fatalf("no fixture for %q", cmd)
+		}
+		outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": json.RawMessage(raw)})
+	}
+	var out any = outs
+	if len(outs) == 1 {
+		out = outs[0]
+	}
+	json.NewEncoder(w).Encode(map[string]any{"ins_api": map[string]any{"type": "cli_show", "version": "1.0", "sid": "eoc", "outputs": map[string]any{"output": out}}})
+}
+
+func testSource(t *testing.T, url string) config.Source {
+	t.Helper()
+	pw := filepath.Join(t.TempDir(), "pw")
+	os.WriteFile(pw, []byte("x\n"), 0o600)
+	cfg, err := config.Parse([]byte(`
+sources:
+  - name: mds-a1
+    type: mds
+    url: https://mds-a1.example:8443
+    username: sanset-ro
+    password_file: ` + pw + `
+    mds: {fabric: A}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := cfg.Sources[0]
+	s.URL = url
+	return s
+}
+
+func TestCycle(t *testing.T) {
+	fs := &fakeSwitch{t: t}
+	srv := httptest.NewServer(fs)
+	defer srv.Close()
+	c, err := New(testSource(t, srv.URL), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	col := NewCollector(c, dir)
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+
+	r, err := col.Cycle(context.Background(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fs.calls.Load() != 1 {
+		t.Errorf("first cycle made %d calls, want 1", fs.calls.Load())
+	}
+	if r.Inventory == nil || len(r.Inventory.Logins) != 3 || len(r.Inventory.Zones) != 2 || len(r.Inventory.Ports) != 4 || r.Inventory.Fabric != "A" {
+		t.Fatalf("inventory %+v", r.Inventory)
+	}
+	saved, err := LoadDir(dir)
+	if err != nil || len(saved) != 1 || saved[0].Hash() != r.Inventory.Hash() {
+		t.Fatalf("saved inventory: %v %v", saved, err)
+	}
+	var util float64
+	for _, s := range r.Samples {
+		if s.Name == "sanset_mds_port_utilization_ratio" && s.Labels[2].Value == "fc1/1" {
+			util = s.Value
+		}
+		if !s.Time.Equal(now) {
+			t.Fatalf("sample time %v", s.Time)
+		}
+	}
+	if util != 0.25 { // 1 GB/s * 8 / 32 Gbps
+		t.Errorf("fc1/1 utilisation %v, want 0.25", util)
+	}
+
+	// Five minutes later: counters only, still one call, inventory unchanged.
+	r, err = col.Cycle(context.Background(), now.Add(5*time.Minute))
+	if err != nil || r.Inventory != nil || fs.calls.Load() != 2 || r.Pull.Progress != 1 {
+		t.Fatalf("second cycle: inv %v err %v calls %d progress %v", r.Inventory, err, fs.calls.Load(), r.Pull.Progress)
+	}
+
+	// An hour later the zoneset read fails: FLOGI is refreshed, the old zones are kept.
+	fs.fail = map[string]bool{"show zoneset active": true}
+	r, err = col.Cycle(context.Background(), now.Add(time.Hour))
+	if err == nil || !strings.Contains(err.Error(), "zoneset") {
+		t.Errorf("want zoneset error, got %v", err)
+	}
+	if len(col.inv.Zones) != 2 {
+		t.Errorf("zones dropped after failed read: %d", len(col.inv.Zones))
+	}
+	if len(r.Samples) == 0 {
+		t.Error("counters lost because the zoneset failed")
+	}
+}
+
+func TestProbe(t *testing.T) {
+	fs := &fakeSwitch{t: t}
+	srv := httptest.NewServer(fs)
+	defer srv.Close()
+	c, _ := New(testSource(t, srv.URL), nil)
+	r := c.Probe(context.Background(), time.Now())
+	if r.Err != "" {
+		t.Fatal(r.Err)
+	}
+	if r.Version != "9.4(2a)" || r.Calls != 2 || r.Notes["flogi logins"] != "3" {
+		t.Errorf("report %+v", r)
+	}
+	if r.Notes["sanset_mds_port_txwait_total"] != "tx_wait_cnt" {
+		t.Errorf("txwait note %q", r.Notes["sanset_mds_port_txwait_total"])
+	}
+}

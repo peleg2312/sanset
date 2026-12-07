@@ -1,0 +1,40 @@
+# MDS collector
+
+One source per switch (`type: mds`). Each 5-minute cycle is **one** NX-API call
+(`POST /ins`, `cli_show`, JSON) with the counter commands joined by ` ;`.
+Once an hour the same call also carries `show flogi database` and, when
+`mds.zones` is on, `show zoneset active`. The n-th switch in the config runs
+n × 25 s after the boundary.
+
+Read-only: the client only sends `cli_show`, and every command must pass
+`config.SafeShow` (starts with `show `, no `;`, `|`, `>` or newline). Use a
+`network-operator` account anyway.
+
+## What it produces
+
+- Counters per FC / port-channel port, labelled `instance`, `fabric`, `port`:
+  `sanset_mds_port_{rx,tx}_{bytes,frames}_total`, `_crc_errors_total`,
+  `_{rx,tx}_errors_total`, `_{rx,tx}_discards_total`, `_{rx,tx}_bytes_per_second`,
+  `_utilization_ratio`, `_up`, and when the release reports them
+  `_txwait_total`, `_credit_loss_total`, `_timeout_discards_total`.
+  NX-API has no sample time, so samples carry the collection time. Counters are
+  cumulative, so a missed cycle is covered by the next delta (no-gap rule 3).
+- Inventory (ports, FLOGI/FDISC logins, active zones) saved to
+  `collector.inventory_dir/mds-<name>.json`. The topology job rebuilds
+  `topology.db` when it changes. A failed zoneset read keeps the previous zones.
+- Topology: `fabric_logins`, `zones`, `zone_members`, `switch_ports`, `switches`.
+  The VM path gets the MDS port and VSAN of each HBA and the zoned array ports.
+  Issues: `hba_not_logged_in`, `hba_not_zoned` (only on a fabric whose zones
+  were read), `zone_member_unresolved`.
+
+## Assumptions to check on site (`sanset probe -source mds-a1`)
+
+| Assumption | Where it comes from | Probe shows |
+| --- | --- | --- |
+| `show interface` keys (`rx_invalid_crc`, `rx_bytes`, `rx_rate_bytes_ps`, `oper_speed`, ...) | Cisco MDS NX-API reference | `samples`, `ports` |
+| TxWait / credit loss keys contain `txwait` / `credit_loss` / `timeout_discard` in `show interface counters detailed` | not documented per release | which keys matched, or "no matching key" |
+| `show zoneset active` rows carry `zone_name` and members carry a `wwn` | not documented in the NX-API reference | zones, members without a pWWN |
+| Server vHBAs appear in the MDS FLOGI database (UCS FIs in NPV / end-host mode) | standard UCS design | `flogi logins` count |
+
+If a release names a key differently, only `fuzzyCounters` / `exactCounters`
+in `internal/sources/mds/parse.go` need a new entry.

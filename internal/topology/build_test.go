@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/sources/mds"
 )
 
 const pfx = "naa.600009700001200000015330303030"
@@ -21,7 +22,7 @@ func buildFixture(t *testing.T) (*Snapshot, Stats) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "topology.db")
-	st, err := Build(context.Background(), path, ex)
+	st, err := Build(context.Background(), path, ex, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +145,7 @@ func TestBuildAtScale(t *testing.T) {
 	}
 	ex := synthEstate(14, 2540, 36180, 83330)
 	path := filepath.Join(t.TempDir(), "topology.db")
-	st, err := Build(context.Background(), path, ex)
+	st, err := Build(context.Background(), path, ex, synthFabric(ex))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,6 +213,44 @@ func TestBuildAtScale(t *testing.T) {
 	if d := time.Since(t0); d > 50*time.Millisecond {
 		t.Errorf("vm path took %v", d)
 	}
+	if rows[0].Switch == "" || len(rows[0].Targets) != 2 {
+		t.Errorf("vm path has no fabric hop: %+v", rows[0])
+	}
+}
+
+// synthFabric logs every host HBA in to one of 12 switches (6 per fabric,
+// alternating by HBA) and puts it in a single-initiator zone with two of 192
+// array ports, like the real estate's ~6,260 ports in 2 fabrics.
+func synthFabric(ex []*kuparashit.Export) []*mds.Inventory {
+	var fab []*mds.Inventory
+	for i := 0; i < 12; i++ {
+		f := "A"
+		if i >= 6 {
+			f = "B"
+		}
+		fab = append(fab, &mds.Inventory{Switch: fmt.Sprintf("mds-%s%d", strings.ToLower(f), i%6+1), Fabric: f, ZonesRead: true})
+	}
+	arrayPort := func(n int) string { return fmt.Sprintf("50:00:09:73:00:00:%02x:%02x", n/256, n%256) }
+	for n := 0; n < 192; n++ {
+		sw := fab[(n%2)*6+n%6]
+		port := fmt.Sprintf("fc9/%d", n/12+1)
+		sw.Logins = append(sw.Logins, mds.Login{Port: port, VSAN: 10, WWPN: arrayPort(n)})
+		sw.Ports = append(sw.Ports, mds.Port{Name: port, VSAN: 10, State: "up"})
+	}
+	h := 0
+	for _, e := range ex {
+		for _, name := range sortedKeys(e.ESX) {
+			for j, p := range e.ESX[name].PWWNs {
+				sw := fab[(j%2)*6+h%6]
+				port := fmt.Sprintf("fc%d/%d", h%8+1, h/8%48+1)
+				sw.Logins = append(sw.Logins, mds.Login{Port: port, VSAN: 10 + 10*(j%2), WWPN: p})
+				t0 := (h*2 + j) % 96 * 2
+				sw.Zones = append(sw.Zones, mds.Zone{VSAN: 10 + 10*(j%2), Name: "z_" + p, Members: []string{p, arrayPort(t0), arrayPort(t0 + 1)}})
+			}
+			h++
+		}
+	}
+	return fab
 }
 
 // synthEstate makes exports shaped like the real estate: clusters of 16 hosts

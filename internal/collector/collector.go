@@ -21,6 +21,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sched"
 	"github.com/peleg2312/sanset/internal/sources/aria"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 	"github.com/peleg2312/sanset/internal/topology"
 )
@@ -29,6 +30,18 @@ import (
 var offsets = map[string]time.Duration{
 	config.TypeAria:      30 * time.Second, // Aria publishes just after the interval
 	config.TypeUnisphere: 60 * time.Second, // Unisphere closes its interval a little later
+}
+
+// mdsSpread is the gap between two MDS switches' cycles.
+const mdsSpread = 25 * time.Second
+
+// offset gives each source its place in the interval. The n-th MDS switch
+// (in config order) runs n*25 s after the boundary, wrapping inside the interval.
+func offset(src config.Source, mdsIndex int) time.Duration {
+	if src.Type == config.TypeMDS {
+		return (time.Duration(mdsIndex) * mdsSpread) % src.Interval.Duration
+	}
+	return offsets[src.Type]
 }
 
 // Collector holds what lives across leadership terms.
@@ -100,16 +113,21 @@ func (c *Collector) lead(ctx context.Context) {
 		}()
 	}
 
+	nMDS := 0
 	for _, src := range c.cfg.Sources {
+		off := offset(src, nMDS)
+		if src.Type == config.TypeMDS {
+			nMDS++
+		}
 		job, err := c.sourceJob(src)
 		if err != nil {
 			slog.Error("source disabled", "source", src.Name, "err", err)
 			continue
 		}
-		start(src.Name, src.Interval.Duration, offsets[src.Type], job)
+		start(src.Name, src.Interval.Duration, off, job)
 	}
 	if dir := c.cfg.Collector.KuparashitDir; dir != "" {
-		start("kuparashit", 30*time.Second, 0, c.kuparashitJob(dir))
+		start("topology", 30*time.Second, 0, c.topologyJob(dir, c.cfg.Collector.InventoryDir))
 	}
 	reemit := c.cfg.Collector.Reemit.Duration
 	start("reemit", reemit, reemit/2, func(ctx context.Context, now time.Time) error {
@@ -143,6 +161,17 @@ func (c *Collector) sourceJob(src config.Source) (sched.Job, error) {
 			r, err := col.Cycle(ctx, now)
 			return c.store(ctx, r.Samples, r.State, r.Pull, err)
 		}, nil
+	case config.TypeMDS:
+		cl, err := mds.New(src, nil)
+		if err != nil {
+			return nil, err
+		}
+		// A changed inventory is saved to InventoryDir; the topology job picks it up.
+		col := mds.NewCollector(cl, c.cfg.Collector.InventoryDir)
+		return func(ctx context.Context, now time.Time) error {
+			r, err := col.Cycle(ctx, now)
+			return c.store(ctx, r.Samples, r.State, r.Pull, err)
+		}, nil
 	}
 	return nil, fmt.Errorf("unknown type %q", src.Type)
 }
@@ -159,11 +188,16 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 	return errors.Join(cycleErr, werr)
 }
 
-// kuparashitJob rebuilds topology.db when any export changed.
-func (c *Collector) kuparashitJob(dir string) sched.Job {
+// topologyJob rebuilds topology.db when any kuparashit export or saved
+// switch inventory changed.
+func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 	var lastKey string
 	return func(ctx context.Context, now time.Time) error {
 		ex, err := kuparashit.LoadDir(dir)
+		if err != nil {
+			return err
+		}
+		fab, err := mds.LoadDir(invDir)
 		if err != nil {
 			return err
 		}
@@ -171,10 +205,13 @@ func (c *Collector) kuparashitJob(dir string) sched.Job {
 		for _, e := range ex {
 			key += e.VC + ":" + e.Hash + ";"
 		}
+		for _, f := range fab {
+			key += f.Switch + ":" + f.Hash() + ";"
+		}
 		if key == lastKey || len(ex) == 0 {
 			return nil // diff only: nothing changed
 		}
-		st, err := topology.Build(ctx, c.cfg.Collector.TopologyPath, ex)
+		st, err := topology.Build(ctx, c.cfg.Collector.TopologyPath, ex, fab)
 		if err != nil {
 			return fmt.Errorf("topology build: %w", err)
 		}
@@ -182,9 +219,9 @@ func (c *Collector) kuparashitJob(dir string) sched.Job {
 		c.mu.Lock()
 		c.topoSum = st.SHA256
 		c.mu.Unlock()
-		slog.Info("topology rebuilt", "vcenters", st.VCenters, "vms", st.VMs, "luns", st.LUNs, "issues", st.Issues, "took", st.Duration)
+		slog.Info("topology rebuilt", "vcenters", st.VCenters, "vms", st.VMs, "luns", st.LUNs, "switches", st.Switches, "logins", st.Logins, "zones", st.Zones, "issues", st.Issues, "took", st.Duration)
 		state := []metrics.Sample{}
-		for name, v := range map[string]int{"vcenters": st.VCenters, "hosts": st.Hosts, "vms": st.VMs, "datastores": st.Datastores, "luns": st.LUNs, "issues": st.Issues} {
+		for name, v := range map[string]int{"vcenters": st.VCenters, "hosts": st.Hosts, "vms": st.VMs, "datastores": st.Datastores, "luns": st.LUNs, "issues": st.Issues, "switches": st.Switches, "fabric_logins": st.Logins, "zones": st.Zones} {
 			state = append(state, metrics.NewSample("sanset_topology_objects", float64(v), now, metrics.L("kind", name)))
 		}
 		return c.store(ctx, nil, state, metrics.PullResult{Source: "kuparashit", Instance: dir, Duration: st.Duration, Objects: st.VMs + st.Hosts + st.LUNs, Progress: 1, OK: true}, nil)

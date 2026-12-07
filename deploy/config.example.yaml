@@ -13,6 +13,7 @@ collector:
   vmagent_url: http://vmagent:8429/api/v1/import/prometheus
   kuparashit_dir: /data/kuparashit    # one JSON export per vCenter
   topology_path: /data/topology.db
+  inventory_dir: /data/inventory      # switch inventories saved by the MDS collectors
   lease_name: sanset-collector        # Kubernetes Lease; one active collector
   refill_max: 24h                     # how far back a refill reaches after an outage
   reemit: 5m
@@ -42,3 +43,23 @@ sources:
     unisphere:
       arrays: []               # empty = all arrays this Unisphere reports
       categories: [StorageGroup, FEPort, SRP, FEDirector]
+
+  # One source per MDS switch. The n-th switch runs n*25 s after the 5-minute
+  # boundary. Use a network-operator account; SANset only sends "show" commands.
+  - name: mds-a1
+    type: mds
+    url: https://mds-a1.example.local:8443   # NX-API: "feature nxapi", "nxapi https port 8443"
+    username: sanset-ro
+    password_file: /etc/sanset/secrets/mds
+    ca_file: /etc/sanset/ca/internal-ca.pem
+    mds:
+      fabric: A
+      zones: true              # read the active zoneset hourly; one switch per fabric is enough
+      # counter_commands: ["show interface", "show interface counters detailed"]
+  - name: mds-b1
+    type: mds
+    url: https://mds-b1.example.local:8443
+    username: sanset-ro
+    password_file: /etc/sanset/secrets/mds
+    ca_file: /etc/sanset/ca/internal-ca.pem
+    mds: {fabric: B}

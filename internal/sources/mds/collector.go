@@ -1,0 +1,327 @@
+package mds
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/httpx"
+	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/probe"
+)
+
+// Inventory is what the topology needs from one switch. It changes rarely, so
+// it is read hourly and saved as JSON next to topology.db.
+type Inventory struct {
+	Switch    string    `json:"switch"` // source name
+	Fabric    string    `json:"fabric"` // A | B | ""
+	Collected time.Time `json:"collected"`
+	Ports     []Port    `json:"ports"`
+	Logins    []Login   `json:"logins"`
+	Zones     []Zone    `json:"zones,omitempty"`
+	ZonesRead bool      `json:"zones_read"`
+}
+
+// Hash is stable for the same content (Collected excluded), so an unchanged
+// fabric does not trigger a topology rebuild.
+func (inv *Inventory) Hash() string {
+	c := *inv
+	c.Collected = time.Time{}
+	b, _ := json.Marshal(c)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+// Save writes the inventory to dir/mds-<switch>.json atomically.
+func (inv *Inventory) Save(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	b, err := json.Marshal(inv)
+	if err != nil {
+		return err
+	}
+	p := filepath.Join(dir, "mds-"+inv.Switch+".json")
+	if err := os.WriteFile(p+".tmp", b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(p+".tmp", p)
+}
+
+// LoadDir reads every saved switch inventory in dir. A missing dir is not an error.
+func LoadDir(dir string) ([]*Inventory, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "mds-*.json"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	var out []*Inventory
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		var inv Inventory
+		if err := json.Unmarshal(b, &inv); err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+		out = append(out, &inv)
+	}
+	return out, nil
+}
+
+// Collector runs the 5-minute cycle for one switch.
+type Collector struct {
+	c        *Client
+	Dir      string // where Save writes; empty = keep in memory only
+	inv      *Inventory
+	invAt    time.Time
+	lastHash string
+	// matched: fuzzy metric -> NX-OS keys that fed it in the last cycle (for probe).
+	matched map[string]map[string]bool
+}
+
+// NewCollector wraps a client.
+func NewCollector(c *Client, dir string) *Collector { return &Collector{c: c, Dir: dir} }
+
+// Result of one cycle.
+type Result struct {
+	Samples []metrics.Sample // counters, stamped with collection time (NX-API has no sample time)
+	State   []metrics.Sample
+	Pull    metrics.PullResult
+	// Inventory is set when this cycle read a changed inventory.
+	Inventory *Inventory
+}
+
+const inventoryEvery = time.Hour
+
+// Cycle reads the counters and, hourly, FLOGI and the active zoneset. It is
+// always exactly one NX-API call.
+func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) {
+	src := col.c.src
+	c0, t0 := col.c.Stats(), time.Now()
+	r := Result{Pull: metrics.PullResult{Source: config.TypeMDS, Instance: src.Name}}
+
+	cmds := append([]string{}, src.MDS.CounterCommands...)
+	wantInv := col.inv == nil || now.Sub(col.invAt) >= inventoryEvery
+	if wantInv {
+		cmds = append(cmds, "show flogi database")
+		if src.MDS.ReadZones() {
+			cmds = append(cmds, "show zoneset active")
+		}
+	}
+	outs, err := col.c.Show(ctx, cmds...)
+	if err != nil {
+		return col.finish(r, t0, c0, err)
+	}
+	var errs []error
+	nc := len(src.MDS.CounterCommands)
+	var bodies []any
+	for _, o := range outs[:nc] {
+		if o.Err != nil {
+			errs = append(errs, o.Err)
+			continue
+		}
+		bodies = append(bodies, o.Body)
+	}
+	ifaces := ParseInterfaces(bodies...)
+	col.matched = map[string]map[string]bool{}
+	for _, f := range ifaces {
+		_, m := f.Counters()
+		for metric, keys := range m {
+			if col.matched[metric] == nil {
+				col.matched[metric] = map[string]bool{}
+			}
+			col.matched[metric][keys] = true
+		}
+	}
+
+	if wantInv {
+		inv := &Inventory{Switch: src.Name, Fabric: src.MDS.Fabric, Collected: now}
+		ok := outs[nc].Err == nil
+		if ok {
+			inv.Logins = ParseFLOGI(outs[nc].Body)
+		} else {
+			errs = append(errs, outs[nc].Err)
+		}
+		if src.MDS.ReadZones() {
+			if z := outs[nc+1]; z.Err == nil {
+				inv.Zones, inv.ZonesRead = ParseZones(z.Body), true
+			} else {
+				errs = append(errs, z.Err)
+			}
+		}
+		for _, name := range sortedNames(ifaces) {
+			inv.Ports = append(inv.Ports, ifaces[name].Port)
+		}
+		// Keep the last good inventory if this read failed or came back empty.
+		if ok && len(inv.Ports) > 0 {
+			if col.inv != nil && !inv.ZonesRead && col.inv.ZonesRead {
+				inv.Zones, inv.ZonesRead = col.inv.Zones, true // zone read failed: keep the old zones
+			}
+			col.inv, col.invAt = inv, now
+			if h := inv.Hash(); h != col.lastHash {
+				if col.Dir != "" {
+					if err := inv.Save(col.Dir); err != nil {
+						errs = append(errs, err)
+					}
+				}
+				col.lastHash, r.Inventory = h, inv
+			}
+		}
+	}
+
+	r.Samples = Samples(src.Name, src.MDS.Fabric, ifaces, now)
+	base := []metrics.Label{metrics.L("instance", src.Name), metrics.L("fabric", src.MDS.Fabric)}
+	up := 0
+	for _, f := range ifaces {
+		if f.Port.Up() {
+			up++
+		}
+	}
+	r.State = append(r.State, metrics.NewSample("sanset_mds_ports_up", float64(up), now, base...))
+	if col.inv != nil {
+		r.State = append(r.State,
+			metrics.NewSample("sanset_mds_logins", float64(len(col.inv.Logins)), now, base...),
+			metrics.NewSample("sanset_mds_zones", float64(len(col.inv.Zones)), now, base...))
+	}
+
+	// No-gap rule 4: every port the inventory knows should have reported.
+	// Counters are cumulative, so the next cycle covers a missed port.
+	r.Pull.Objects = len(ifaces)
+	r.Pull.Progress = 1
+	if col.inv != nil && len(col.inv.Ports) > 0 {
+		got := 0
+		for _, p := range col.inv.Ports {
+			if ifaces[p.Name] != nil {
+				got++
+			}
+		}
+		r.Pull.Progress = float64(got) / float64(len(col.inv.Ports))
+		if got < len(col.inv.Ports) {
+			errs = append(errs, fmt.Errorf("%d of %d ports missing from counters", len(col.inv.Ports)-got, len(col.inv.Ports)))
+		}
+	}
+	return col.finish(r, t0, c0, errors.Join(errs...))
+}
+
+func (col *Collector) finish(r Result, t0 time.Time, c0 httpx.Stats, err error) (Result, error) {
+	c1 := col.c.Stats()
+	r.Pull.Duration, r.Pull.Calls, r.Pull.Bytes, r.Pull.OK = time.Since(t0), c1.Calls-c0.Calls, c1.Bytes-c0.Bytes, err == nil
+	return r, err
+}
+
+func sortedNames(m map[string]*Iface) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Samples turns interface counters into metric samples.
+func Samples(sw, fabric string, ifaces map[string]*Iface, now time.Time) []metrics.Sample {
+	var out []metrics.Sample
+	for _, name := range sortedNames(ifaces) {
+		f := ifaces[name]
+		labels := []metrics.Label{metrics.L("instance", sw), metrics.L("fabric", fabric), metrics.L("port", name)}
+		vals, _ := f.Counters()
+		for _, m := range sortedKeys(vals) {
+			out = append(out, metrics.NewSample(m, vals[m], now, labels...))
+		}
+		out = append(out, metrics.NewSample("sanset_mds_port_up", b2f(f.Port.Up()), now, labels...))
+		if sp := f.Port.SpeedBits(); sp > 0 && f.Port.Up() {
+			rx, okR := vals["sanset_mds_port_rx_bytes_per_second"]
+			tx, okT := vals["sanset_mds_port_tx_bytes_per_second"]
+			if okR || okT {
+				out = append(out, metrics.NewSample("sanset_mds_port_utilization_ratio", max(rx, tx)*8/sp, now, labels...))
+			}
+		}
+	}
+	return out
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func b2f(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// Probe runs one full cycle (counters, FLOGI, zones) and reports what it found,
+// including which NX-OS keys fed TxWait and credit loss.
+func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
+	rec := probe.NewRecorder(config.TypeMDS, c.src.Name, c.src.Deadline(), func() (int64, int64) {
+		s := c.Stats()
+		return s.Calls, s.Bytes
+	})
+	ctx, cancel := context.WithTimeout(ctx, c.src.Deadline())
+	defer cancel()
+
+	var ver string
+	if err := rec.Step("show version", func() (int, error) {
+		outs, err := c.Show(ctx, "show version")
+		if err != nil {
+			return 0, err
+		}
+		if outs[0].Err != nil {
+			return 0, outs[0].Err
+		}
+		if m, ok := outs[0].Body.(map[string]any); ok {
+			ver = str(first(m, nil, "nxos_ver_str", "sys_ver_str", "kickstart_ver_str"))
+			rec.R.Note("chassis", str(first(m, nil, "chassis_id")))
+		}
+		return 1, nil
+	}); err != nil {
+		return rec.Finish(err)
+	}
+	rec.R.Version = ver
+
+	col := NewCollector(c, "")
+	var res Result
+	err := rec.Step("cycle (1 call: "+strconv.Itoa(len(c.src.MDS.CounterCommands))+" counter commands, flogi, zones)", func() (int, error) {
+		var err error
+		res, err = col.Cycle(ctx, now)
+		return res.Pull.Objects, err
+	})
+	rec.R.Objects = res.Pull.Objects
+	if inv := col.inv; inv != nil {
+		rec.R.Note("ports", strconv.Itoa(len(inv.Ports)))
+		rec.R.Note("flogi logins", strconv.Itoa(len(inv.Logins)))
+		unres := 0
+		for _, z := range inv.Zones {
+			unres += z.Unresolved
+		}
+		rec.R.Note("zones", fmt.Sprintf("%d (read %v, %d members without a pWWN)", len(inv.Zones), inv.ZonesRead, unres))
+	}
+	rec.R.Note("samples", strconv.Itoa(len(res.Samples)))
+	for _, fc := range fuzzyCounters {
+		keys := sortedKeys(col.matched[fc.metric])
+		if len(keys) == 0 {
+			rec.R.Note(fc.metric, "no matching key (check the counter commands on this release)")
+		} else {
+			rec.R.Note(fc.metric, strings.Join(keys, " | "))
+		}
+	}
+	return rec.Finish(err)
+}

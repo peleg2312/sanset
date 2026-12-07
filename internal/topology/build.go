@@ -19,10 +19,11 @@ import (
 	_ "modernc.org/sqlite" // pure Go driver "sqlite"
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/sources/mds"
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -70,6 +71,18 @@ CREATE TABLE vm_paths (
   PRIMARY KEY (vm_id, lun_id, wwpn)) WITHOUT ROWID;
 CREATE INDEX vm_paths_lun ON vm_paths(lun_id);
 CREATE INDEX vm_paths_host ON vm_paths(host_id);
+-- Fabric (MDS): switch ports, FLOGI/FDISC logins, active zones. Joined to hbas on wwpn.
+CREATE TABLE switches (name TEXT PRIMARY KEY, fabric TEXT NOT NULL, collected TEXT NOT NULL, zones_read INTEGER NOT NULL);
+CREATE TABLE switch_ports (
+  switch TEXT NOT NULL, port TEXT NOT NULL, vsan INTEGER, state TEXT, mode TEXT, speed TEXT, port_wwn TEXT,
+  logins INTEGER NOT NULL, PRIMARY KEY (switch, port)) WITHOUT ROWID;
+CREATE TABLE fabric_logins (
+  wwpn TEXT NOT NULL, switch TEXT NOT NULL, fabric TEXT NOT NULL, port TEXT NOT NULL, vsan INTEGER, fcid TEXT,
+  PRIMARY KEY (wwpn, switch, port)) WITHOUT ROWID;
+CREATE INDEX fabric_logins_port ON fabric_logins(switch, port);
+CREATE TABLE zones (id INTEGER PRIMARY KEY, fabric TEXT NOT NULL, vsan INTEGER, zoneset TEXT, name TEXT NOT NULL, UNIQUE (fabric, vsan, name));
+CREATE TABLE zone_members (wwpn TEXT NOT NULL, zone_id INTEGER NOT NULL, PRIMARY KEY (wwpn, zone_id)) WITHOUT ROWID;
+CREATE INDEX zone_members_zone ON zone_members(zone_id, wwpn);
 -- Data problems found while building (dangling names, conflicts, stale RDMs).
 CREATE TABLE issues (kind TEXT NOT NULL, vc TEXT, object TEXT NOT NULL, detail TEXT NOT NULL);
 CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extra, tokenize = 'unicode61 tokenchars ''-_.:''');
@@ -78,6 +91,7 @@ CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extr
 // Stats summarises one build.
 type Stats struct {
 	VCenters, Hosts, HBAs, VMs, Datastores, LUNs, HostLUNs, Paths, Issues int
+	Switches, Logins, Zones                                               int
 	Duration                                                              time.Duration
 	SHA256                                                                string
 }
@@ -85,11 +99,12 @@ type Stats struct {
 // Build writes a complete topology.db at path: it builds a temp file next to
 // it, then renames it over the old one so readers never see a half file. It
 // also writes path+".sha256" for replicas to verify the download.
-func Build(ctx context.Context, path string, exports []*kuparashit.Export) (Stats, error) {
+// fabric may be empty: the paths then stop at the HBA.
+func Build(ctx context.Context, path string, exports []*kuparashit.Export, fabric []*mds.Inventory) (Stats, error) {
 	t0 := time.Now()
 	tmp := path + ".tmp"
 	_ = os.Remove(tmp)
-	st, err := build(ctx, tmp, exports)
+	st, err := build(ctx, tmp, exports, fabric)
 	if err != nil {
 		_ = os.Remove(tmp)
 		return st, err
@@ -109,7 +124,7 @@ func Build(ctx context.Context, path string, exports []*kuparashit.Export) (Stat
 	return st, nil
 }
 
-func build(ctx context.Context, file string, exports []*kuparashit.Export) (st Stats, err error) {
+func build(ctx context.Context, file string, exports []*kuparashit.Export, fabric []*mds.Inventory) (st Stats, err error) {
 	db, err := sql.Open("sqlite", "file:"+file+"?_pragma=journal_mode(OFF)&_pragma=synchronous(OFF)&_pragma=foreign_keys(OFF)")
 	if err != nil {
 		return st, err
@@ -155,6 +170,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export) (st S
 	hostID := map[kuparashit.Ref]int64{}
 	dsID := map[kuparashit.Ref]int64{}
 	hostWWPNs := map[int64][]string{}
+	hostName := map[int64]Ref{}
 	hostSees := map[int64]map[int64]bool{}
 	var nextHost, nextDS, nextVM int64
 
@@ -177,6 +193,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export) (st S
 				st.HBAs++
 			}
 			hostWWPNs[id] = h.PWWNs
+			hostName[id] = Ref{e.VC, name}
 			sees := make(map[int64]bool, len(h.LUNs))
 			for _, n := range h.LUNs {
 				w.exec("INSERT INTO host_luns(lun_id,host_id) VALUES(?,?)", lunID[n], id)
@@ -249,6 +266,8 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export) (st S
 			}
 		}
 	}
+
+	buildFabric(w, &st, fabric, hostWWPNs, hostName)
 
 	st.Issues = w.issues
 
@@ -364,4 +383,74 @@ func writeAtomic(path string, b []byte) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// Ref names an object inside one vCenter.
+type Ref struct{ VC, Name string }
+
+// buildFabric loads the MDS inventories and flags host HBAs the fabric does
+// not know. Zones are keyed by fabric+VSAN+name, so reading the same zoneset
+// from several switches of one fabric stores it once.
+func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[int64][]string, hostName map[int64]Ref) {
+	if len(fabric) == 0 {
+		return
+	}
+	sort.Slice(fabric, func(i, j int) bool { return fabric[i].Switch < fabric[j].Switch })
+	loggedIn := map[string]string{} // wwpn -> fabric
+	zoned := map[string]bool{}
+	zonesRead := map[string]bool{} // fabric -> some switch reported its zoneset
+	zoneID := map[string]int64{}
+	for _, inv := range fabric {
+		w.exec("INSERT INTO switches(name,fabric,collected,zones_read) VALUES(?,?,?,?)", inv.Switch, inv.Fabric, inv.Collected.UTC().Format(time.RFC3339), boolInt(inv.ZonesRead))
+		st.Switches++
+		perPort := map[string]int{}
+		for _, l := range inv.Logins {
+			w.exec("INSERT OR IGNORE INTO fabric_logins(wwpn,switch,fabric,port,vsan,fcid) VALUES(?,?,?,?,?,?)", l.WWPN, inv.Switch, inv.Fabric, l.Port, l.VSAN, l.FCID)
+			loggedIn[l.WWPN] = inv.Fabric
+			perPort[l.Port]++
+			st.Logins++
+		}
+		for _, p := range inv.Ports {
+			w.exec("INSERT OR IGNORE INTO switch_ports(switch,port,vsan,state,mode,speed,port_wwn,logins) VALUES(?,?,?,?,?,?,?,?)",
+				inv.Switch, p.Name, p.VSAN, p.State, p.Mode, p.Speed, nullable(p.PortWWN), perPort[p.Name])
+			w.search("switchport", inv.Switch+"/"+p.Name, inv.Switch+" "+p.Name, inv.Fabric)
+		}
+		if inv.ZonesRead {
+			zonesRead[inv.Fabric] = true
+		}
+		for _, z := range inv.Zones {
+			key := fmt.Sprintf("%s/%d/%s", inv.Fabric, z.VSAN, z.Name)
+			if _, dup := zoneID[key]; dup {
+				continue
+			}
+			id := int64(len(zoneID) + 1)
+			zoneID[key] = id
+			w.exec("INSERT INTO zones(id,fabric,vsan,zoneset,name) VALUES(?,?,?,?,?)", id, inv.Fabric, z.VSAN, z.Zoneset, z.Name)
+			st.Zones++
+			for _, m := range z.Members {
+				w.exec("INSERT OR IGNORE INTO zone_members(wwpn,zone_id) VALUES(?,?)", m, id)
+				zoned[m] = true
+			}
+			if z.Unresolved > 0 {
+				w.issue("zone_member_unresolved", "", key, fmt.Sprintf("%d members without a pWWN (device-alias or fcid)", z.Unresolved))
+			}
+		}
+	}
+	ids := make([]int64, 0, len(hostWWPNs))
+	for id := range hostWWPNs {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	for _, id := range ids {
+		h := hostName[id]
+		for _, p := range hostWWPNs[id] {
+			f, in := loggedIn[p]
+			switch {
+			case !in:
+				w.issue("hba_not_logged_in", h.VC, h.Name, fmt.Sprintf("HBA %s is not logged in to any polled switch", p))
+			case zonesRead[f] && !zoned[p]:
+				w.issue("hba_not_zoned", h.VC, h.Name, fmt.Sprintf("HBA %s is in no active zone", p))
+			}
+		}
+	}
 }

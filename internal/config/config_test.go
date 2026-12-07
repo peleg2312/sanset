@@ -87,3 +87,31 @@ func TestExampleConfigParses(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMDSValidation(t *testing.T) {
+	base := `
+sources:
+  - name: mds-a1
+    type: mds
+    url: https://mds-a1:8443
+    username: ro
+    password_env: X
+`
+	c, err := Parse([]byte(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := c.Sources[0]
+	if s.Budget.MaxSessions != 1 || len(s.MDS.CounterCommands) != 2 || !s.MDS.ReadZones() {
+		t.Errorf("defaults %+v", s)
+	}
+	for _, bad := range []string{
+		"    mds: {fabric: C}\n",
+		"    mds: {counter_commands: [\"show interface ; reload\"]}\n",
+		"    mds: {counter_commands: [\"configure terminal\"]}\n",
+	} {
+		if _, err := Parse([]byte(base + bad)); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}

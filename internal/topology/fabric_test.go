@@ -1,0 +1,77 @@
+package topology
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/sources/mds"
+)
+
+const (
+	hba1   = "20:00:00:25:b5:aa:00:01" // esx-a1
+	hba2   = "20:00:00:25:35:aa:00:02" // esx-a1
+	target = "50:00:09:73:00:00:00:01" // array FA port
+)
+
+func TestFabricJoin(t *testing.T) {
+	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zone := mds.Zone{VSAN: 10, Zoneset: "ZS_A", Name: "esx-a1_hba0__fa1", Members: []string{hba1, target}}
+	fab := []*mds.Inventory{
+		{Switch: "mds-a1", Fabric: "A", ZonesRead: true,
+			Ports:  []mds.Port{{Name: "fc1/1", VSAN: 10, State: "up"}, {Name: "fc1/2", VSAN: 10, State: "up"}},
+			Logins: []mds.Login{{Port: "fc1/1", VSAN: 10, WWPN: hba1}, {Port: "fc1/2", VSAN: 10, WWPN: target}},
+			Zones:  []mds.Zone{zone}},
+		// A second switch of fabric A reports the same zoneset: stored once.
+		{Switch: "mds-a2", Fabric: "A", ZonesRead: true, Zones: []mds.Zone{zone}},
+		{Switch: "mds-b1", Fabric: "B", Logins: []mds.Login{{Port: "fc2/1", VSAN: 20, WWPN: hba2}}},
+		// Fabric C reads zones but has no zone for hba3, so it is flagged.
+		{Switch: "mds-c1", Fabric: "C", ZonesRead: true, Logins: []mds.Login{{Port: "fc1/1", VSAN: 30, WWPN: "20:00:00:25:b5:aa:00:03"}}},
+	}
+	path := filepath.Join(t.TempDir(), "topology.db")
+	st, err := Build(context.Background(), path, ex, fab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Switches != 4 || st.Logins != 4 || st.Zones != 1 {
+		t.Errorf("stats %+v", st)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rows, err := s.VMPath(context.Background(), "vc-a", "app01")
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows %v %v", rows, err)
+	}
+	by := map[string]PathRow{}
+	for _, r := range rows {
+		by[r.WWPN] = r
+	}
+	a := by[hba1]
+	if a.Fabric != "A" || a.Switch != "mds-a1" || a.SwitchPort != "fc1/1" || a.VSAN != 10 {
+		t.Errorf("fabric A hop %+v", a)
+	}
+	if len(a.Targets) != 1 || a.Targets[0].WWPN != target || a.Targets[0].SwitchPort != "fc1/2" || a.Targets[0].Zone != zone.Name {
+		t.Errorf("targets %+v", a.Targets)
+	}
+	b := by[hba2]
+	if !a.ZonesRead || b.ZonesRead {
+		t.Errorf("zones read: A %v, B %v (no fabric B switch read zones)", a.ZonesRead, b.ZonesRead)
+	}
+	if b.Fabric != "B" || b.SwitchPort != "fc2/1" || len(b.Targets) != 0 {
+		t.Errorf("fabric B hop %+v", b)
+	}
+	issues, _ := s.IssueCounts(context.Background())
+	if issues["hba_not_zoned"] != 1 { // esx-a2's HBA on fabric C; hba2 is unknown because fabric B zones were not read
+		t.Errorf("hba_not_zoned %d", issues["hba_not_zoned"])
+	}
+	if issues["hba_not_logged_in"] != 1 { // the vc-b host
+		t.Errorf("hba_not_logged_in %d (%v)", issues["hba_not_logged_in"], issues)
+	}
+}

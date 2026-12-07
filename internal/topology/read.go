@@ -35,6 +35,19 @@ func (s *Snapshot) Close() error { return s.db.Close() }
 type PathRow struct {
 	VM, VC, Host, Cluster, FI, WWPN, NAA, Via, LUNKind string
 	HostSeesLUN                                        bool
+	// Fabric hop, from the MDS FLOGI database. Empty when the HBA is not logged in to a polled switch.
+	Fabric, Switch, SwitchPort string
+	VSAN                       int
+	// Targets are the WWPNs zoned with this HBA (array ports), with where they log in.
+	Targets []Target
+	// ZonesRead: some switch of this HBA's fabric reported its active zoneset,
+	// so an empty Targets means "not zoned" rather than "not known".
+	ZonesRead bool
+}
+
+// Target is one port zoned with a host HBA.
+type Target struct {
+	WWPN, Switch, SwitchPort, Zone string
 }
 
 // VMPath returns every VM → host → HBA → device row for one VM.
@@ -59,6 +72,79 @@ ORDER BY p.via, l.naa, p.wwpn`, vc, vm)
 			return nil, err
 		}
 		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, s.addFabric(ctx, out)
+}
+
+// addFabric fills the MDS hop and zoned targets of each row, once per HBA.
+func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
+	type hop struct {
+		fabric, sw, port string
+		vsan             int
+		targets          []Target
+	}
+	done := map[string]*hop{}
+	zonesRead := map[string]bool{}
+	zr, err := s.db.QueryContext(ctx, "SELECT fabric, max(zones_read) FROM switches GROUP BY fabric")
+	if err != nil {
+		return err
+	}
+	for zr.Next() {
+		var f string
+		var r bool
+		if err := zr.Scan(&f, &r); err != nil {
+			zr.Close()
+			return err
+		}
+		zonesRead[f] = r
+	}
+	zr.Close()
+	for i := range rows {
+		w := rows[i].WWPN
+		h, ok := done[w]
+		if !ok {
+			h = &hop{}
+			done[w] = h
+			err := s.db.QueryRowContext(ctx, `SELECT fabric, switch, port, COALESCE(vsan,0) FROM fabric_logins WHERE wwpn = ? ORDER BY switch, port LIMIT 1`, w).
+				Scan(&h.fabric, &h.sw, &h.port, &h.vsan)
+			if err != nil && err != sql.ErrNoRows {
+				return err
+			}
+			if h.targets, err = s.zonedWith(ctx, w); err != nil {
+				return err
+			}
+		}
+		r := &rows[i]
+		r.Fabric, r.Switch, r.SwitchPort, r.VSAN, r.Targets = h.fabric, h.sw, h.port, h.vsan, h.targets
+		r.ZonesRead = h.sw != "" && zonesRead[h.fabric]
+	}
+	return nil
+}
+
+// zonedWith lists the non-host WWPNs that share an active zone with wwpn.
+func (s *Snapshot) zonedWith(ctx context.Context, wwpn string) ([]Target, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT m2.wwpn, COALESCE(fl.switch,''), COALESCE(fl.port,''), MIN(z.name)
+FROM zone_members m1
+JOIN zone_members m2 ON m2.zone_id = m1.zone_id AND m2.wwpn != m1.wwpn
+JOIN zones z ON z.id = m1.zone_id
+LEFT JOIN fabric_logins fl ON fl.wwpn = m2.wwpn
+WHERE m1.wwpn = ? AND NOT EXISTS (SELECT 1 FROM hbas h WHERE h.wwpn = m2.wwpn)
+GROUP BY m2.wwpn ORDER BY m2.wwpn`, wwpn)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Target
+	for rows.Next() {
+		var t Target
+		if err := rows.Scan(&t.WWPN, &t.Switch, &t.SwitchPort, &t.Zone); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
 	}
 	return out, rows.Err()
 }
