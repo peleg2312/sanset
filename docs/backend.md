@@ -194,3 +194,34 @@ served up to 10 min old while one background load refreshes it; errors are not c
 | `/api/checks` | all `check_findings` rows | rules run at build | none |
 | `/api/summary`, `/api/clusters`, `/api/groups`, `/api/fabric` | SQLite aggregates | - | per snapshot |
 | `/ondemand/...` (collector) | live Unisphere / switch | - | 30 s, coalesced |
+
+## 7. A bad day, measured (Dec 7 2026)
+
+`sansim -day bad` at full scale (docs/simulation.md): 6,325 slow VMs, busy directors, slow-drain ports,
+flapping HBAs, PowerFlex rebuilds, slow NetApp aggregates, Aria and Unisphere outages. Real collector,
+real VictoriaMetrics with 28 days of history (848k series now, ~2 billion samples), one API replica.
+Everything (VictoriaMetrics, simulator, collector, API, load generator) shared one 4-vCPU sandbox, so these
+are worst-case numbers; on site each API replica has its own node. `sansim load`, think time 0.3 s.
+
+| 200 people at once | main before | this change |
+| --- | --: | --: |
+| Requests per second served | 902 | 1,067 |
+| VM page (`/api/vms/{vm}`) p95 | 916 ms | 516 ms |
+| VM latency chart p95 | 1,605 ms | 820 ms |
+| VM hops p95 | 1,550 ms | 949 ms |
+| VM diagnosis p95 | 927 ms | 480 ms |
+| Device page p95 | 774 ms | 448 ms |
+| Host page p95 | 728 ms | 420 ms |
+| LUN list p95 | 695 ms | 358 ms |
+| Device page while its Unisphere is down | 30 s hang per device | fails in under 1 s with "not answering" |
+| Slow VMs counted on Home | 500 (capped) | 6,325 (all) |
+
+At 50 people (about 120 requests/s) every endpoint was under 0.2 s at p95 before and after; the slowest
+first loads after a restart are the 1-hour and 7-day heatmaps and neighbours (about 1.5 s, then cached).
+
+Limits that hold on a bad day: list pages max 500 rows; fabric health sends the worst 200 problem ports
+(max 1,000) with totals; Home sends the 300 biggest causes and 2,000 slow groups with totals; SAN flow LUNs
+max 2,000; every cache has an entry bound (64, or 5,000 for per-VM and per-device answers, 16 for impact);
+metric queries carry a deadline (30 s interactive, 3 min for the 28-day baselines) and pass it to
+VictoriaMetrics as `timeout`; queries go as POST so 500-name filters never hit URL limits; on-demand reads
+to a source stop after 15 s and fail fast for 30 s once the source is down.
