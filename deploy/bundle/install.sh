@@ -3,7 +3,8 @@
 #   ./install.sh verify                      check SHA256SUMS
 #   ./install.sh k3s-node [server args]      install k3s from the bundle on this node (no downloads);
 #                                            args go to k3s, e.g. --cluster-init on the first node,
-#                                            --server https://<first>:6443 on the others (K3S_TOKEN set)
+#                                            --server https://<first>:6443 on the others (K3S_TOKEN set);
+#                                            VIP_INTERFACE=ens192 also starts kube-vip for the UI's virtual IP
 #   REGISTRY=reg.local:5000 ./install.sh push   load images, push to the internal registry
 #   ./install.sh k3s                         import images into this node's k3s containerd
 #                                            (run on every node)
@@ -40,8 +41,16 @@ case ${1:-} in
     install -m 0755 k3s/k3s /usr/local/bin/k3s
     install -d /var/lib/rancher/k3s/agent/images
     install -m 0644 k3s/k3s-airgap-images-amd64.tar.zst /var/lib/rancher/k3s/agent/images/
-    INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_EXEC="server $*" sh k3s/install.sh
+    extra=""
+    if [ -n "${VIP_INTERFACE:-}" ]; then
+      # kube-vip replaces k3s' own service load balancer (it would also claim the port on every node).
+      install -m 0644 k3s/kube-vip.tar /var/lib/rancher/k3s/agent/images/
+      install -d /var/lib/rancher/k3s/server/manifests
+      sed "s/__INTERFACE__/$VIP_INTERFACE/" k3s/kube-vip.yaml > /var/lib/rancher/k3s/server/manifests/kube-vip.yaml
+      extra="--disable servicelb"
+    fi
+    INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_EXEC="server $extra $*" sh k3s/install.sh
     echo "k3s $(cat k3s/VERSION) installed; now run ./install.sh k3s on this node"
     ;;
-  *) sed -n '2,10p' "$(basename "$0")"; exit 2 ;;
+  *) sed -n '2,12p' "$(basename "$0")"; exit 2 ;;
 esac

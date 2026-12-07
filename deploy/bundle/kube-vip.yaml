@@ -1,0 +1,96 @@
+# kube-vip in ARP mode, services only: holds the UI's virtual IP on one node
+# and moves it to another node within seconds if that node goes down.
+# install.sh k3s-node writes this file, with __INTERFACE__ and __TAG__ filled
+# in, to /var/lib/rancher/k3s/server/manifests/ (k3s applies it itself). The
+# image comes from k3s/kube-vip.tar in the bundle: nothing is downloaded.
+# The Service gets its address from the annotation kube-vip.io/loadbalancerIPs
+# (Helm value api.service.virtualIP).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kube-vip
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: system:kube-vip-role
+rules:
+  - apiGroups: [""]
+    resources: ["services/status"]
+    verbs: ["update"]
+  - apiGroups: [""]
+    resources: ["services", "endpoints"]
+    verbs: ["list", "get", "watch", "update"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list", "get", "watch", "update", "patch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["list", "get", "watch", "update", "create"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["list", "get", "watch", "update"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: system:kube-vip-binding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:kube-vip-role
+subjects:
+  - kind: ServiceAccount
+    name: kube-vip
+    namespace: kube-system
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kube-vip-ds
+  namespace: kube-system
+  labels: {name: kube-vip-ds}
+spec:
+  selector:
+    matchLabels: {name: kube-vip-ds}
+  template:
+    metadata:
+      labels: {name: kube-vip-ds}
+    spec:
+      serviceAccountName: kube-vip
+      hostNetwork: true
+      priorityClassName: system-node-critical
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: node-role.kubernetes.io/control-plane, operator: Exists}
+      tolerations:
+        - {effect: NoSchedule, operator: Exists}
+        - {effect: NoExecute, operator: Exists}
+      containers:
+        - name: kube-vip
+          image: ghcr.io/kube-vip/kube-vip:__TAG__
+          imagePullPolicy: IfNotPresent
+          args: ["manager"]
+          env:
+            - {name: vip_arp, value: "true"}
+            - {name: vip_interface, value: "__INTERFACE__"}
+            - {name: vip_subnet, value: "32"}
+            - {name: cp_enable, value: "false"}
+            - {name: svc_enable, value: "true"}
+            - {name: vip_leaderelection, value: "true"}
+            - {name: vip_leaseduration, value: "5"}
+            - {name: vip_renewdeadline, value: "3"}
+            - {name: vip_retryperiod, value: "1"}
+          securityContext:
+            capabilities:
+              add: ["NET_ADMIN", "NET_RAW"]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 128Mi}
