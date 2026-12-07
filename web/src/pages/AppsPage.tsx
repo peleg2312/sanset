@@ -5,6 +5,7 @@ import { bytes, num, qs, type AppRow } from "../api";
 import { appsQ } from "../components/AppSelect";
 import { FilterInput } from "../components/FilterInput";
 import { Failed, Loading } from "../components/Status";
+import { Purpose } from "../components/Purpose";
 
 // Apps: showback per application. Apps come from Settings > Apps (rules and
 // CSV tags); storage without a tag takes the app of the VMs that use it.
@@ -37,7 +38,8 @@ export function AppsPage() {
   const rows = s.Apps.filter((a) => !q || a.App.toLowerCase().includes(q.toLowerCase()) || a.Owner.toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => { const x = val(a, sk), y = val(b, sk); const c = x < y ? -1 : x > y ? 1 : 0; return desc ? -c : c; });
   const totalVMs = s.Apps.reduce((n, a) => n + a.VMs, 0) + s.None.VMs;
-  const slow = s.Apps.reduce((n, a) => n + (a.Slow ?? 0), 0);
+  // Slow VMs of every app plus those with no app, so the strip matches the table's column.
+  const slow = s.Apps.reduce((n, a) => n + (a.Slow ?? 0), 0) + (s.None.Slow ?? 0);
   const worst = [...s.Apps].sort((a, b) => (b.Slow ?? 0) - (a.Slow ?? 0))[0];
   const th = (k: Key, label: string, n = true, tip?: string) => {
     const on = sk === k;
@@ -53,11 +55,14 @@ export function AppsPage() {
     const app = none ? "-" : a.App;
     return (
       <tr key={app} className={none ? "ap-none" : undefined}>
-        <td>{none ? <b>No app</b> : <b>{a.App}</b>}<span className="sub">{none ? "no rule, tag or user with one" : a.Owner || "no owner team"}</span></td>
-        <td className="n"><Link to={`/vms${qs({ app })}`}>{num(a.VMs)}</Link>{!none && a.VMs > a.Tagged && <span className="sub">{num(a.VMs - a.Tagged)} by cluster</span>}</td>
-        <td className="n">{a.Slow === null ? <span className="muted">–</span> : a.Slow > 0 ? <Link className="crit" to={`/vms${qs({ app, slow: "1" })}`}>{num(a.Slow)}</Link> : <span className="muted">0</span>}</td>
-        <td className="n">{num(a.Hosts)}</td>
-        <td className="n"><Link to={`/luns${qs({ app })}`}>{num(a.LUNs)}</Link></td>
+        <td>
+          {/* The name opens the app's VMs (its LUNs when it has no VMs, like OpenShift): one click to the list. */}
+          <Link to={a.VMs > 0 ? `/vms${qs({ app })}` : `/luns${qs({ app })}`} title={`Show the ${a.VMs > 0 ? "VMs" : "LUNs"}${none ? " with no app" : ` of ${a.App}`}`}><b>{none ? "No app" : a.App}</b></Link>
+          <span className="sub">{none ? "no rule, tag or user with one" : a.Owner || "no owner team"}</span></td>
+        <td className="n">{a.VMs ? <Link to={`/vms${qs({ app })}`}>{num(a.VMs)}</Link> : <span className="muted">0</span>}{!none && a.VMs > a.Tagged && <span className="sub" title="Got the app from their cluster, not their name or tag">{a.Tagged ? `${num(a.VMs - a.Tagged)} via cluster` : "all via cluster"}</span>}</td>
+        <td className="n">{a.Slow === null ? <span className="muted">–</span> : a.Slow > 0 ? <Link to={`/vms${qs({ app, slow: "1" })}`} style={{ color: "var(--critical)", fontWeight: 600 }} title={`Show the slow VMs${none ? " with no app" : ` of ${a.App}`}`}>{num(a.Slow)}</Link> : <span className="muted">0</span>}</td>
+        <td className="n">{a.Hosts ? num(a.Hosts) : <span className="muted">0</span>}</td>
+        <td className="n">{a.LUNs ? <Link to={`/luns${qs({ app })}`}>{num(a.LUNs)}</Link> : <span className="muted">0</span>}</td>
         <td className="n">{a.Groups ? <Link to={`/capacity${qs({ view: "groups", app })}`}>{num(a.Groups)}</Link> : <span className="muted">0</span>}</td>
         <td className="n">{bytes(a.Bytes) || "0"}</td>
         <td className="n"><Written a={a} /></td>
@@ -68,25 +73,39 @@ export function AppsPage() {
   return (
     <>
       <div className="st-head">
-        <h1>Apps<small>{num(s.Apps.length)} application{s.Apps.length === 1 ? "" : "s"}</small></h1>
+        <div><h1>Apps<small>{num(s.Apps.length)} application{s.Apps.length === 1 ? "" : "s"}</small></h1><Purpose /></div>
         <p className="note" title="Storage with no tag takes the app of the VMs that use it.">From {num(s.Rules)} rule{s.Rules === 1 ? "" : "s"} and {num(s.Tags)} tag{s.Tags === 1 ? "" : "s"} in <Link to="/settings?tab=apps">Settings</Link>.</p>
       </div>
       {s.MetricsErr && <div className="err">Written space or slow VMs unavailable: {s.MetricsErr}</div>}
       {s.Apps.length === 0 ? (
-        <section className="pn"><p className="empty">No apps yet. Add rules (VM name ^sap-prd- is SAP) or import a CSV in <Link to="/settings?tab=apps">Settings, Apps</Link>.</p></section>
+        <section className="pn"><p className="empty">No apps yet. Add a rule (VM name ^sap-prd- is SAP) or a CSV in <Link to="/settings?tab=apps">Settings, Apps</Link>.</p></section>
       ) : (
         <>
-          <p className="st-lead">
-            {num(totalVMs - s.None.VMs)} of {num(totalVMs)} VMs have an app.
-            <span className="note">
-              {" "}{slow > 0 && worst ? <>{num(slow)}{s.SlowCapped ? "+" : ""} slow now, most in <Link to={`/vms${qs({ app: worst.App, slow: "1" })}`}>{worst.App}</Link>. </> : s.Apps.some((a) => a.Slow !== null) ? "No app has a slow VM now. " : ""}
-              {bytes(s.Bytes - s.None.Bytes)} of {bytes(s.Bytes)} given storage is tagged.
-            </span>
-          </p>
-          <section className="pn pb">
-            <div className="st-bar" style={{ padding: "0 0 8px" }}>
-              <FilterInput className="inp st-q" aria-label="App or owner" value={q} placeholder="Find app or owner" onCommit={(v) => { const n = new URLSearchParams(sp); if (v) n.set("q", v); else n.delete("q"); setSp(n, { replace: true }); }} />
-              {q && <span className="note" style={{ fontSize: 12.5 }}>{num(rows.length)} of {num(s.Apps.length)}</span>}
+          {/* Same stat strip as Reclaim: coverage, slow now, tagged storage; each one click to its list. */}
+          <div className="st-kpis">
+            <Link className="kpi" to={`/vms${qs({ app: "-" })}`} title="Show the VMs with no app">
+              <b>{totalVMs ? `${Math.round(((totalVMs - s.None.VMs) / totalVMs) * 100)}%` : "–"}</b>
+              <div><span>VMs with an app</span><small>{num(s.None.VMs)} of {num(totalVMs)} have none</small></div>
+            </Link>
+            {slow > 0 ? (
+              <Link className="kpi" to={`/vms${qs({ slow: "1" })}`} title="Show the slow VMs">
+                <b className="crit">{num(slow)}{s.SlowCapped ? "+" : ""}</b>
+                <div><span>VMs slow now</span><small>{worst?.Slow ? `most in ${worst.App} (${num(worst.Slow)})` : "none in an app"}</small></div>
+              </Link>
+            ) : (
+              <div className="kpi"><b>{s.Apps.some((a) => a.Slow !== null) ? "0" : "–"}</b><div><span>VMs slow now</span><small>{s.Apps.some((a) => a.Slow !== null) ? "no app has one" : "no latency numbers"}</small></div></div>
+            )}
+            <div className="kpi">
+              <b>{bytes(s.Bytes - s.None.Bytes) || "0"}</b>
+              <div><span>Storage with an app</span><small>of {bytes(s.Bytes) || "0"} given</small></div>
+            </div>
+          </div>
+          <section className="pn">
+            <div className="ph">
+              <h2>Applications{q && <span className="count">{num(rows.length)} of {num(s.Apps.length)}</span>}</h2>
+              <div className="tools">
+                <FilterInput className="inp sm" style={{ width: 220 }} type="search" aria-label="App or owner" value={q} placeholder="Find app or owner" onCommit={(v) => { const n = new URLSearchParams(sp); if (v) n.set("q", v); else n.delete("q"); setSp(n, { replace: true }); }} />
+              </div>
             </div>
             <div className="scroll">
               <table className="ap-tbl">

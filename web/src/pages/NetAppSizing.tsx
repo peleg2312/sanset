@@ -29,7 +29,7 @@ export function NetAppSizing() {
       <div className="ph">
         <h2>NetApp volume sizes<span className="count">{d ? `${num(d.Checked)} volumes with LUNs, ${num(d.Fine)} sized right${d.Shrink.Bytes ? `, ${bytes(d.Shrink.Bytes)} to give back` : ""}` : ""}</span></h2>
         <div className="tools">
-          <FilterInput className="inp st-q" placeholder="Volume, SVM or cluster" value={naq} onCommit={(v) => set({ naq: v, nao: 0 })} aria-label="Find a volume" />
+          <FilterInput className="inp sm" style={{ width: 220 }} type="search" placeholder="Volume, SVM or cluster" value={naq} onCommit={(v) => set({ naq: v, nao: 0 })} aria-label="Find a volume" />
           <div className="seg sm" role="group" aria-label="Too small or too big">
             <button type="button" aria-pressed={na === "grow"} onClick={() => set({ na: "grow", nao: 0 })}>Too small{d && <small>{num(d.Grow.Count)}</small>}</button>
             <button type="button" aria-pressed={na === "shrink"} onClick={() => set({ na: "shrink", nao: 0 })}>Too big{d && <small>{num(d.Shrink.Count)}</small>}</button>

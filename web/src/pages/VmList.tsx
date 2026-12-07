@@ -8,6 +8,8 @@ import { FilterInput } from "../components/FilterInput";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
 import { Causes } from "../components/Causes";
 import { AppSelect } from "../components/AppSelect";
+import { Failed } from "../components/Status";
+import { Purpose } from "../components/Purpose";
 import "./vm.css";
 
 const fabricCell = (r: VMRow) =>
@@ -28,16 +30,16 @@ const vmColumns = [
     <span>{c.getValue() || <span className="muted">no host</span>}<Link className="sub" to={`/hosts/${enc(c.row.original.VC)}/${enc(c.row.original.Host)}`}>{c.row.original.Host}</Link></span>
   ) }),
   vmCol.display({ id: "lat", header: "Write latency", size: 115, meta: { num: true }, cell: (c) => <LatencyCell name={vmStatKey(c.row.original)} /> }),
-  vmCol.display({ id: "rlat", header: "Read latency", size: 95, meta: { num: true }, cell: (c) => <ReadCell name={vmStatKey(c.row.original)} /> }),
+  vmCol.display({ id: "rlat", header: "Read latency", size: 112, meta: { num: true }, cell: (c) => <ReadCell name={vmStatKey(c.row.original)} /> }),
   vmCol.display({ id: "spark", header: "Last 24 h", size: 80, cell: (c) => <SparkCell name={vmStatKey(c.row.original)} /> }),
   vmCol.display({ id: "iops", header: "IOPS", size: 75, meta: { num: true }, cell: (c) => <IOPSCell name={vmStatKey(c.row.original)} /> }),
-  vmCol.accessor("Datastore", { id: "datastore", header: "Datastore and LUN", size: 165, cell: (c) => (
+  vmCol.accessor("Datastore", { id: "datastore", header: "Datastore and LUN", size: 155, cell: (c) => (
     <span>{c.getValue() || <span className="muted">none</span>}
       {c.row.original.DatastoreNAA && <Link className="sub mono" to={`/luns/${enc(c.row.original.DatastoreNAA)}`}>{platformOf(c.row.original.DatastoreNAA) && platformOf(c.row.original.DatastoreNAA) !== "powermax" ? `${platformName[platformOf(c.row.original.DatastoreNAA)]} ` : ""}{shortNAA(c.row.original.DatastoreNAA)}</Link>}</span>
   ) }),
-  vmCol.accessor("RDMs", { header: "RDMs", size: 60, meta: { num: true }, cell: (c) => c.getValue() ? num(c.getValue() as number) : <span className="muted">0</span> }),
+  vmCol.accessor("RDMs", { header: "RDMs", size: 72, meta: { num: true }, cell: (c) => c.getValue() ? num(c.getValue() as number) : <span className="muted">0</span> }),
   vmCol.accessor("Fabrics", { header: "Fabrics", size: 105, cell: (c) => fabricCell(c.row.original) }),
-  vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 120 }),
+  vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 110 }),
 ] as never[];
 // Under 1280 px: no Read latency or vCenter column (the cluster filter names the vCenter).
 const vmNarrow = vmColumns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "vc");
@@ -76,10 +78,19 @@ const hostSorts: [string, string][] = [
 ];
 
 /** A filter that is on or off: a pill with its count, filled when on. */
-function Toggle({ on, onChange, label, count }: { on: boolean; onChange: (v: boolean) => void; label: string; count?: number | null }) {
+function Toggle({ on, onChange, label, count, title }: { on: boolean; onChange: (v: boolean) => void; label: string; count?: number | null; title?: string }) {
   return (
-    <button type="button" className="tog" aria-pressed={on} onClick={() => onChange(!on)}>
+    <button type="button" className="tog" aria-pressed={on} onClick={() => onChange(!on)} title={title}>
       {label}{count != null && <small>{num(count)}</small>}
+    </button>
+  );
+}
+
+/** A filter set from elsewhere (a host, a cause): a filled pill that only removes itself. */
+function Remove({ label, onRemove }: { label: string; onRemove: () => void }) {
+  return (
+    <button type="button" className="tog st-x" aria-pressed aria-label={`Remove filter: ${label}`} title="Remove this filter" onClick={onRemove}>
+      {label}<span aria-hidden="true">×</span>
     </button>
   );
 }
@@ -116,10 +127,13 @@ export function VmList() {
   const s = sum.data?.Summary;
   const iss = s?.Issues ?? {};
   // A tile that filters the list: keeps the name, vCenter and cluster filters; on when its filter is, and a click then turns it off.
-  const kpiTo = (k: "slow" | "problems") => {
+  // Two tiles share the path-problems filter: `tile` names the one clicked, so only it reads as on.
+  const tile = sp.get("tile") ?? "";
+  const tileOn = (k: "slow" | "problems", t = "") => show === k && tile === t;
+  const kpiTo = (k: "slow" | "problems", t = "") => {
     const n = new URLSearchParams();
     for (const x of ["q", "vc", "cluster"]) { const v = sp.get(x); if (v) n.set(x, v); }
-    if (show !== k) n.set(k, "1");
+    if (!tileOn(k, t)) { n.set(k, "1"); if (t) n.set("tile", t); }
     const str = n.toString();
     return `/vms${str ? `?${str}` : ""}`;
   };
@@ -145,7 +159,7 @@ export function VmList() {
   return (
     <>
       <div className="vml-head">
-        <h1>Hosts and VMs</h1>
+        <div><h1>Hosts and VMs</h1><Purpose /></div>
         <div className="tabs" role="tablist" aria-label="Show">
           <button type="button" role="tab" aria-selected={view === "vms"} onClick={() => tab(false)}>VMs<small>{s ? num(s.VMs) : ""}</small></button>
           <button type="button" role="tab" aria-selected={view === "hosts"} onClick={() => tab(true)}>ESXi hosts<small>{s ? num(s.Hosts) : ""}</small></button>
@@ -155,9 +169,9 @@ export function VmList() {
       {view === "vms" && (
         <nav className="vml-kpis" aria-label="At a glance">
           {kpi(est.data?.SlowTotal, "VMs slow now", kpiTo("slow"), "crit", "List the slow VMs", show === "slow")}
-          {kpi(iss.single_fabric, "VMs on one fabric", kpiTo("problems"), "warn", "VMs whose paths use only one fabric: no redundancy", show === "problems")}
-          {kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs offline or unzoned", "/fabric", "warn", "HBAs not logged in to the fabric, or not zoned")}
-          {kpi(iss.path_host_blind, "Blind paths", kpiTo("problems"), "crit", "Paths where the host does not see the LUN", show === "problems")}
+          {kpi(iss.single_fabric, "VMs on one fabric", kpiTo("problems", "fabric"), "warn", "List VMs with path problems: one fabric only, or blind paths", tileOn("problems", "fabric"))}
+          {kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs down or not zoned", "/fabric", "warn", "HBAs not logged in to a switch, or in no zone. Opens Fabrics and zones")}
+          {kpi(iss.path_host_blind, "Paths the host can't see", kpiTo("problems", "blind"), "crit", "List VMs with path problems: the LUN is zoned and masked, but the host does not see it", tileOn("problems", "blind"))}
         </nav>
       )}
       {view === "vms" && est.data && <Causes e={est.data} limit={3} />}
@@ -196,19 +210,19 @@ export function VmList() {
         {view === "vms" && (
           <div className="seg" role="group" aria-label="Show only">
             {/* Counts are in the strip above; the buttons stay short. */}
-            <button type="button" aria-pressed={show === ""} onClick={() => update({ slow: "", problems: "", cause: "" })}>All</button>
-            <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "", cause: "" })}>Slow now</button>
-            <button type="button" aria-pressed={show === "problems"} onClick={() => update({ problems: "1", slow: "", cause: "" })}>Path problems</button>
+            <button type="button" aria-pressed={show === ""} onClick={() => update({ slow: "", problems: "", cause: "", tile: "" })}>All</button>
+            <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "", cause: "", tile: "" })}>Slow now</button>
+            <button type="button" aria-pressed={show === "problems"} onClick={() => update({ problems: "1", slow: "", cause: "", tile: "" })}>Path problems</button>
           </div>
         )}
         {view === "vms" && show !== "slow" && <Toggle on={f.rdm} onChange={(v) => set("rdm", v ? "1" : "")} label="Has RDMs" />}
-        {f.host && <Toggle on onChange={() => set("host", "")} label={`Host ${f.host}`} />}
-        {cause && <Toggle on onChange={() => set("cause", "")} label={causeName} />}
+        {f.host && <Remove label={`Host ${f.host}`} onRemove={() => set("host", "")} />}
+        {cause && <Remove label={causeName} onRemove={() => set("cause", "")} />}
         {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
       </section>
 
       <section className="pn pb vml-table st-1l">
-        {view === "vms" && show === "slow" ? <SlowTable e={est.data} q={q} vc={f.vc} cluster={f.cluster} cause={cause} app={f.app} onClear={active ? clear : undefined} /> : view === "vms" ? (
+        {view === "vms" && show === "slow" ? <SlowTable wide={isWide} e={est.data} failed={est.isError ? est.error : undefined} onRetry={() => est.refetch()} q={q} vc={f.vc} cluster={f.cluster} cause={cause} app={f.app} onClear={active ? clear : undefined} /> : view === "vms" ? (
           <PagedTable<VMRow>
             key="vms"
             queryKey={["vms", f, sort]}
@@ -218,6 +232,7 @@ export function VmList() {
             onSort={(s) => set("sort", s)}
             sortable={{ name: "name", vc: "vc", cluster: "cluster", datastore: "datastore", lat: "-lat", rlat: "-rlat", iops: "-iops", RDMs: "-rdms", Fabrics: "fabrics" }}
             label="VMs"
+            note="Latency and IOPS: Aria, 15-minute average"
             onClear={active ? clear : undefined}
             rowHeight={46}
             fit
@@ -238,22 +253,23 @@ export function VmList() {
           />
         )}
       </section>
-      {view === "vms" && <p className="note">Inventory from kuparashit; latency and IOPS from Aria, 15-minute average.</p>}
     </>
   );
 }
 
 type SlowKey = "now" | "normal" | "ratio" | "name";
 
-function SlowTable({ e, q, vc, cluster, cause, app, onClear }: { e?: Estate; q: string; vc: string; cluster: string; cause: string; app: string; onClear?: () => void }) {
+function SlowTable({ wide, e, failed, onRetry, q, vc, cluster, cause, app, onClear }: { wide: boolean; e?: Estate; failed?: unknown; onRetry: () => void; q: string; vc: string; cluster: string; cause: string; app: string; onClear?: () => void }) {
   const [sk, setSk] = useState<SlowKey>("now");
   const [desc, setDesc] = useState(true);
   const box = useRef<HTMLDivElement>(null);
   const top = useFillTop(box);
+  // The estate summary failed: say so, never a skeleton that loads for ever.
+  if (!e && failed) return <Failed error={failed} onRetry={onRetry} />;
   if (!e) return (
     <div className="pt" aria-busy="true">
       <p className="note pt-count" aria-live="polite">Loading slow VMs…</p>
-      <table><tbody>{Array.from({ length: 8 }, (_, i) => <tr key={i} className="pt-sk" style={{ height: 46 }}>{[0, 1, 2, 3, 4, 5].map((j) => <td key={j}><span className="skel" style={{ width: `${[70, 45, 60, 35, 55][(i + j) % 5]}%` }} /></td>)}</tr>)}</tbody></table>
+      <table><tbody>{Array.from({ length: 8 }, (_, i) => <tr key={i} className="pt-sk" style={{ height: 46 }}>{[0, 1, 2, 3, 4, 5, 6, 7].map((j) => <td key={j}><span className="skel" style={{ width: `${[70, 45, 60, 35, 55][(i + j) % 5]}%` }} /></td>)}</tr>)}</tbody></table>
     </div>
   );
   const ql = q.toLowerCase();
@@ -276,8 +292,11 @@ function SlowTable({ e, q, vc, cluster, cause, app, onClear }: { e?: Estate; q: 
     <div>
       <p className="note pt-count">{num(e.SlowTotal)} slow VMs: write ≥ {e.SlowMs} ms and ≥ ×{e.SlowRatio} their 4-week normal{e.SlowTotal > (e.Slow ?? []).length ? ` · slowest ${num((e.Slow ?? []).length)} shown` : ""}{rows.length !== (e.Slow ?? []).length ? ` · ${num(rows.length)} match` : ""}</p>
       <div ref={box} className="scroll pt-box" tabIndex={0} aria-label="Slow VMs table" style={{ maxHeight: `max(360px, calc(100dvh - ${top}px - 16px))` }}>
-        <table>
-          <thead><tr>{th("name", "VM and app", false)}<th>Cluster and host</th>{th("now", "Write latency")}{th("normal", "Normal")}{th("ratio", "×normal")}<th>Last 24 h</th><th>Cause</th><th>Fabrics</th></tr></thead>
+        {/* Fixed columns, like the paged lists: long names end in an ellipsis, never a sideways scroll at 1180 px
+            (there the Normal column gives way; ×normal still says how far off it is). */}
+        <table className="fixed" style={{ minWidth: wide ? 880 : 700 }}>
+          <colgroup>{(wide ? [15, 13, 11, 9, 9, 11, 18, 14] : [17, 15, 13, 10, 12, 19, 14]).map((w, i) => <col key={i} style={{ width: `${w}%` }} />)}</colgroup>
+          <thead><tr>{th("name", "VM and app", false)}<th>Cluster and host</th>{th("now", "Write latency")}{wide && th("normal", "Normal")}{th("ratio", "×normal")}<th>Last 24 h</th><th>Cause</th><th>Fabrics</th></tr></thead>
           <tbody>
             {rows.map((v, i) => {
               const c = causes.get(v.Cause);
@@ -286,8 +305,8 @@ function SlowTable({ e, q, vc, cluster, cause, app, onClear }: { e?: Estate; q: 
                   <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}><b>{v.Name}</b></Link>{v.App && <Link className="sub" to={`/apps${qs({ q: v.App })}`}>{v.App}</Link>}</td>
                   <td>{v.Cluster}<Link className="sub" to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link></td>
                   <td className="n crit">{ms(v.Now)}</td>
-                  <td className="n">{ms(v.Normal)}</td>
-                  <td className="n">{v.Normal && v.Now ? <b>{ratio(v.Now / v.Normal)}</b> : <span className="muted">–</span>}</td>
+                  {wide && <td className="n">{ms(v.Normal)}</td>}
+                  <td className="n" title={v.Normal ? `Normal ${ms(v.Normal)}, 4-week median` : undefined}>{v.Normal && v.Now ? <b>{ratio(v.Now / v.Normal)}</b> : <span className="muted">–</span>}</td>
                   <td><SparkCell name={vmStatKey(v)} /></td>
                   <td>{c ? (c.Kind === "group" ? <>{c.Group}<span className="sub">{arrayLabel(c.Array)}</span></> : <>Host side<span className="sub">{c.Host}</span></>) : ""}</td>
                   <td>{v.Fabrics === 1 ? <span className="warn">one fabric only</span> : v.Fabrics === 2 ? "A + B" : <span className="muted">not known</span>}</td>

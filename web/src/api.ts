@@ -165,7 +165,7 @@ export const issueText: Record<string, string> = {
   hba_not_zoned: "HBA in no active zone",
   zone_member_unresolved: "Zone member without a pWWN",
   powerflex_volume_unmapped: "PowerFlex volume mapped to no SDC",
-  pv_unbound: "OpenShift PV released but still holding a device",
+  pv_unbound: "Released OpenShift PV still holding storage",
   single_fabric: "VM with storage on one fabric only",
   zone_member_offline: "Active zone with a member that is logged in nowhere",
 };
@@ -266,6 +266,7 @@ export type Estate = {
 };
 export type VMStat = {
   Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null;
+  WriteNormal?: number | null; ReadNormal?: number | null;
   // Trident ontap-san PVs (/api/ontapstats): the NVMe namespace or LUN Harvest knows by the FlexVol name.
   Kind?: string; Cluster?: string; SVM?: string; Path?: string; Subsystem?: string;
   // The FlexVol name is on more than one cluster or SVM ("cluster/svm" each), so no numbers.

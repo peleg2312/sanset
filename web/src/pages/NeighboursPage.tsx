@@ -1,9 +1,11 @@
 import "./storage.css";
+import "./fabric.css";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, bytes, enc, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
+import { Purpose } from "../components/Purpose";
 
 const kindText: Record<Resource["Kind"], string> = { array: "Array pool", director: "FE director", port: "FE port", pool: "PowerFlex pool" };
 
@@ -58,8 +60,8 @@ export function NeighboursPage() {
   return (
     <>
       <div className="st-head">
-        <h1>Noisy neighbours<small>{rs.length ? `${rs.length} shared resource${rs.length === 1 ? "" : "s"} under stress · ${num(hurt)} slowed` : "nothing under stress"}</small></h1>
-        <details className="how">
+        <div><h1>Noisy neighbours<small>{rs.length ? `${rs.length} busy · ${num(hurt)} slowed` : "nothing busy"}</small></h1><Purpose /></div>
+        <details className="how rp-how">
           <summary>How it's measured</summary>
           <p>Last 15 minutes. Grew: IOPS {d.IOPSJump}× its 7-day normal and 1,000 above it. Slowed: writes over {d.SlowMs} ms and {d.SlowRatio}× normal.</p>
           <p>
@@ -72,7 +74,7 @@ export function NeighboursPage() {
       {d.Errors?.length ? <p className="note warn">Some numbers are missing: {d.Errors.join("; ")}</p> : null}
       {!rs.length && (
         <section className="pn nb-empty">
-          <p>No director, port, array pool or PowerFlex pool is busy with someone slowed down on it.</p>
+          <p>Nothing to do. No shared port, director or pool is busy and slowing others.</p>
           <p className="note">Looked at {num(d.Groups)} storage groups on {num(d.Arrays)} arrays and {num(d.Pools)} PowerFlex pools.</p>
         </section>
       )}
@@ -91,12 +93,17 @@ function ResourceCard({ r }: { r: Resource }) {
         <h2>
           <span className="nb-kind">{kindText[r.Kind]}</span> {sys(r, r.Platform)}{r.ID ? <span title={r.ID}> · {idText(r.ID, r.Kind)}</span> : ""}
         </h2>
-        {r.Stress && <span className={`tag ${bad ? "crit" : "warn"}`} title={r.Stress.Unit === "ms" ? `Normal ${ms(r.Stress.Normal)}` : undefined}>{stressText(r)}</span>}
+        <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
+          {r.Stress && <span className={`tag ${bad ? "crit" : "warn"}`} title={r.Stress.Unit === "ms" ? `Normal ${ms(r.Stress.Normal)}` : undefined}>{stressText(r)}</span>}
+          {/* Next step: when it started, and who else on the array is off normal. */}
+          <Link className="btn xs" to={`/heatmap?array=${enc(r.System)}`} title={`Latency heatmap of ${sys(r, r.Platform)}`}>Heatmap</Link>
+        </span>
       </div>
-      <p className="nb-verdict">{verdictText(r.Verdict)}</p>
+      {/* The "(92% busy)" aside repeats the pill beside the title. */}
+      <p className="nb-verdict">{r.Stress?.Unit === "%" ? verdictText(r.Verdict).replace(/\s*\(\d+% busy\)/, "") : verdictText(r.Verdict)}</p>
       <div className="nb-cols">
         <div>
-          <h3>{grew ? "Grew" : "Biggest users now"}<small>{num(r.Members)} {r.Platform === "powermax" ? "group" : "volume"}{r.Members === 1 ? " uses" : "s share"} it · {iops(r.IOPS)} IOPS</small></h3>
+          <h3>{grew ? "Grew: the likely cause" : "Biggest users now"}<small>{num(r.Members)} {r.Platform === "powermax" ? "group" : "volume"}{r.Members === 1 ? " uses" : "s share"} it · {iops(r.IOPS)} IOPS</small></h3>
           <table className="fixed nb-tbl">
             <colgroup><col style={{ width: "38%" }} /><col style={{ width: "22%" }} /><col style={{ width: "14%" }} /><col style={{ width: "13%" }} /><col style={{ width: "13%" }} /></colgroup>
             <thead><tr><th>{r.Platform === "powermax" ? "Storage group" : "Volume"}</th><th className="r">IOPS</th><th className="r">Normal</th><th className="r">Share</th><th className="r">VMs</th></tr></thead>
@@ -115,7 +122,7 @@ function ResourceCard({ r }: { r: Resource }) {
           </table>
         </div>
         <div>
-          <h3>Slowed<small>{r.VictimsTotal > r.Victims.length ? `worst ${r.Victims.length} of ${num(r.VictimsTotal)}` : r.VictimsTotal ? `${num(r.VictimsTotal)}` : "none"}</small></h3>
+          <h3>Slowed: who suffers<small>{r.VictimsTotal > r.Victims.length ? `worst ${r.Victims.length} of ${num(r.VictimsTotal)}` : r.VictimsTotal ? `${num(r.VictimsTotal)}` : "none"}</small></h3>
           <table className="fixed nb-tbl">
             <colgroup><col style={{ width: "40%" }} /><col style={{ width: "28%" }} /><col style={{ width: "18%" }} /><col style={{ width: "14%" }} /></colgroup>
             <thead><tr><th>{r.Platform === "powermax" ? "Storage group" : "Volume"}</th><th className="r" title="Write latency, last 15 minutes">Write</th><th className="r">Normal</th><th className="r">VMs</th></tr></thead>

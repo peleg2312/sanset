@@ -39,3 +39,14 @@ func TestClassifyCongestion(t *testing.T) {
 		t.Errorf("array port named %q", a.Attached)
 	}
 }
+
+func TestTxWaitCause(t *testing.T) {
+	for _, tc := range []struct {
+		util float64
+		want string
+	}{{0, "slow-drain"}, {0.69, "slow-drain"}, {0.7, "over-utilization"}, {0.95, "over-utilization"}} {
+		if got := txWaitCause(tc.util, 0.7); got != tc.want {
+			t.Errorf("txWaitCause(%v) = %s, want %s", tc.util, got, tc.want)
+		}
+	}
+}

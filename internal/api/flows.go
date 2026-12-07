@@ -47,6 +47,8 @@ type FlowEnd struct {
 	FCID, WWPN, Switch, Port string
 	VC, Host, Cluster        string // ESXi host behind an initiator, when known
 	VMs                      int
+	Array                    string `json:",omitempty"` // PowerMax serial when the WWPN is a known array port
+	FEPort                   string `json:",omitempty"` // its front-end port, e.g. FA-1D:4
 }
 
 // FlowRow is one initiator-target flow. ECT is the exchange completion
@@ -134,7 +136,7 @@ func (s *Server) flows(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if f != "" && !strings.Contains(strings.ToLower(strings.Join([]string{row.Switch, row.Port, row.Initiator.Host, row.Initiator.Cluster,
-			row.Initiator.WWPN, row.Target.WWPN, row.Target.Switch, row.Target.Port}, " ")), f) {
+			row.Initiator.WWPN, row.Target.WWPN, row.Target.Switch, row.Target.Port, row.Target.Array, row.Target.FEPort}, " ")), f) {
 			continue
 		}
 		off := row.Verdict == "array" || row.Verdict == "fabric"
@@ -148,7 +150,7 @@ func (s *Server) flows(w http.ResponseWriter, r *http.Request) {
 			// 2 decimals (10 µs) is finer than the chart draws, and keeps 5,000 pairs short
 			resp.Scatter = append(resp.Scatter, [2]float64{round2(*row.DALMs), round2(*row.ECTMs)})
 		}
-		if show != "all" && !off {
+		if !flowShown(show, row.Verdict) {
 			continue
 		}
 		rows = append(rows, row)
@@ -166,6 +168,20 @@ func (s *Server) flows(w http.ResponseWriter, r *http.Request) {
 		resp.Errors = append(resp.Errors, "trend: "+err.Error())
 	}
 	writeJSON(w, resp)
+}
+
+// flowShown says whether a row is listed for show: "all" lists every flow,
+// "array" the off-baseline flows that lose their time in the array, "fabric"
+// those that lose it between host and array (fabric, link, host); anything
+// else (the default) every off-baseline flow.
+func flowShown(show, verdict string) bool {
+	switch show {
+	case "all":
+		return true
+	case "array", "fabric":
+		return verdict == show
+	}
+	return verdict == "array" || verdict == "fabric"
 }
 
 func flowKey(l map[string]string) string {
@@ -220,7 +236,7 @@ func (s *Server) loadFlows(ctx context.Context, t *topology.Snapshot) (*flowSet,
 			ends[fabric] = m
 		}
 		e := ends[fabric][topology.EndpointKey(vsan, fcid)]
-		return FlowEnd{FCID: fcid, WWPN: e.WWPN, Switch: e.Switch, Port: e.Port, VC: e.VC, Host: e.Host, Cluster: e.Cluster, VMs: e.VMs}
+		return FlowEnd{FCID: fcid, WWPN: e.WWPN, Switch: e.Switch, Port: e.Port, VC: e.VC, Host: e.Host, Cluster: e.Cluster, VMs: e.VMs, Array: e.Array, FEPort: e.FEPort}
 	}
 	div := func(a, b float64) *float64 {
 		if b <= 0 || math.IsNaN(a) || math.IsInf(a, 0) {
@@ -421,7 +437,7 @@ func (s *Server) flowLUNs(w http.ResponseWriter, r *http.Request) {
 	if ends, err := t.Endpoints(ctx, q.Get("fabric")); err == nil {
 		for i := range rows {
 			e := ends[topology.EndpointKey(vsan, rows[i].Target)]
-			rows[i].TargetEnd = FlowEnd{FCID: rows[i].Target, WWPN: e.WWPN, Switch: e.Switch, Port: e.Port}
+			rows[i].TargetEnd = FlowEnd{FCID: rows[i].Target, WWPN: e.WWPN, Switch: e.Switch, Port: e.Port, Array: e.Array, FEPort: e.FEPort}
 		}
 	}
 	sort.SliceStable(rows, func(i, j int) bool {

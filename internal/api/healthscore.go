@@ -15,11 +15,13 @@ package api
 // it never lowers it.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -881,7 +883,9 @@ type HealthKind struct {
 	Kind, Label             string
 	Total, Good, Fair, Poor int
 	Uncertain               int
-	Lowest                  *int // the worst score of the kind
+	Lowest                  *int   // the worst score of the kind
+	LowestName              string `json:",omitempty"` // the object with that score (the first, worst first)
+	LowestLabel             string `json:",omitempty"`
 }
 
 type healthResp struct {
@@ -893,7 +897,36 @@ type healthResp struct {
 	At     time.Time
 }
 
-// healthScores answers /api/health/scores?kind=&color=&q=&offset=&limit=.
+// healthSorts are the orders /api/health/scores takes in sort. Each key has
+// its natural direction (score: worst first; name and kind: A to Z; issues:
+// most first); a leading "-" reverses it. Ties keep the default order
+// (score, colour, kind, name), so paging is stable.
+var healthSorts = map[string]func(a, b *HealthScore) int{
+	"score":  func(a, b *HealthScore) int { return cmp.Compare(a.Score, b.Score) },
+	"name":   func(a, b *HealthScore) int { return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) },
+	"kind":   func(a, b *HealthScore) int { return cmp.Compare(a.Kind, b.Kind) },
+	"issues": func(a, b *HealthScore) int { return cmp.Compare(b.Issues, a.Issues) },
+}
+
+// sortHealth orders all (already in the default order) by key. An empty or
+// unknown key, or "score", keeps the default order and returns all as is.
+func sortHealth(all []*HealthScore, key string) []*HealthScore {
+	desc := strings.HasPrefix(key, "-")
+	f := healthSorts[strings.TrimPrefix(key, "-")]
+	if f == nil || key == "score" {
+		return all
+	}
+	out := slices.Clone(all)
+	slices.SortStableFunc(out, func(a, b *HealthScore) int {
+		if desc {
+			return f(b, a)
+		}
+		return f(a, b)
+	})
+	return out
+}
+
+// healthScores answers /api/health/scores?kind=&color=&q=&sort=&offset=&limit=.
 func (s *Server) healthScores(w http.ResponseWriter, r *http.Request) {
 	t, err := s.Snaps.Get()
 	if err != nil {
@@ -920,24 +953,28 @@ func (s *Server) healthScores(w http.ResponseWriter, r *http.Request) {
 		kinds[out.Kinds[i].Kind] = &out.Kinds[i]
 	}
 	for _, o := range set.all {
-		if k := kinds[o.Kind]; k != nil {
-			k.Total++
-			switch o.Color {
-			case "good":
-				k.Good++
-			case "fair":
-				k.Fair++
-			default:
-				k.Poor++
-			}
-			if o.Uncertain {
-				k.Uncertain++
-			}
-			if k.Lowest == nil || o.Score < *k.Lowest {
-				v := o.Score
-				k.Lowest = &v
-			}
+		k := kinds[o.Kind]
+		if k == nil {
+			continue
 		}
+		k.Total++
+		switch o.Color {
+		case "good":
+			k.Good++
+		case "fair":
+			k.Fair++
+		default:
+			k.Poor++
+		}
+		if o.Uncertain {
+			k.Uncertain++
+		}
+		if k.Lowest == nil || o.Score < *k.Lowest {
+			v := o.Score
+			k.Lowest, k.LowestName, k.LowestLabel = &v, o.Name, o.Label
+		}
+	}
+	for _, o := range sortHealth(set.all, q.Get("sort")) {
 		if kind != "" && o.Kind != kind || color != "" && o.Color != color {
 			continue
 		}

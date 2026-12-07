@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, enc, num, qs, type FabricOverview, type Impact, type ImpactVM } from "../api";
 import { Failed, Loading } from "../components/Status";
 import "./fabric.css";
+import { Purpose } from "../components/Purpose";
 
 const kinds: [string, string][] = [["switch", "Switch"], ["port", "Switch port"], ["fi", "FI"], ["fabric", "Fabric"], ["host", "ESXi host"]];
 const placeholder: Record<string, string> = { switch: "e.g. mds-a-01", port: "e.g. mds-a-01/fc1/5", fi: "e.g. ucs-dc1/A", fabric: "A or B", host: "e.g. vcsa-prod-01/esx-r07-15" };
@@ -122,7 +123,7 @@ export function ImpactPage() {
     const domains = [...new Set(fis.map((f) => f.Domain))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     return (
       <div className="fz">
-        <div className="fz-head"><h1>Maintenance impact<small>which VMs lose every path if a part goes down</small></h1></div>
+        <div className="fz-head"><div><h1>Maintenance impact</h1><Purpose /></div></div>
         {picker}
         {fab.isPending && <div className="skel skel-pn" style={{ height: 180 }} aria-hidden="true" />}
         {sws.length > 0 && (
@@ -133,7 +134,7 @@ export function ImpactPage() {
               return (
                 <section key={side} className={`pn fz-start-col ${side === "B" ? "fb" : "fa"}`} aria-label={`Fabric ${side}`}>
                   <div className="ph">
-                    <h2>Fabric {side} <span className="note">{list.length} switch{list.length === 1 ? "" : "es"}</span></h2>
+                    <h2>Fabric {side}<span className="count">{list.length} switch{list.length === 1 ? "" : "es"}</span></h2>
                     <Link className="btn xs" to={`/impact?kind=fabric&value=${side}`}>Whole fabric</Link>
                   </div>
                   <ul className="fz-rows">
@@ -151,7 +152,7 @@ export function ImpactPage() {
             {domains.length > 0 && (
               <section className="pn fz-start-col fz-start-fi" aria-label="Fabric interconnects">
                 <div className="ph">
-                  <h2>Fabric interconnects <span className="note">{num(domains.length)} domain{domains.length === 1 ? "" : "s"}</span></h2>
+                  <h2>Fabric interconnects<span className="count">{num(domains.length)} domain{domains.length === 1 ? "" : "s"}</span></h2>
                 </div>
                 <ul className="fz-rows">
                   {domains.map((dm) => (
@@ -182,7 +183,7 @@ export function ImpactPage() {
       </div>
     );
   }
-  const head = <div className="fz-head"><h1>Maintenance impact<small>{title(kind, value)}</small></h1></div>;
+  const head = <div className="fz-head"><div><h1>Maintenance impact<small>{title(kind, value)}</small></h1><Purpose /></div></div>;
   if (q.isPending) return <div className="fz">{head}{picker}<Loading what={`impact of ${value}`} /></div>;
   if (q.isError) return <div className="fz">{head}{picker}<Failed error={q.error} /></div>;
   const d = q.data;
@@ -219,11 +220,11 @@ export function ImpactPage() {
         </div>
       </section>
       {!none && (
-        <div className="fz-kpis">
-          <div className={`fz-k ${d.LoseAccessCount ? "crit" : ""}`}><b>{num(d.LoseAccessCount)}</b><span>VMs lose all paths</span></div>
-          <div className={`fz-k ${hosts.length ? "crit" : ""}`}><b>{num(hosts.length)}{d.LoseAccessTotal > losers.length ? "+" : ""}</b><span>hosts affected</span></div>
-          <div className="fz-k"><b>{num(d.LoseRedundancyCount)}</b><span>VMs on fewer paths</span></div>
-          <div className="fz-k"><b>{num(clusters.length)}</b><span>clusters touched</span></div>
+        <div className="st-kpis">
+          <div className={`kpi${d.LoseAccessCount ? " crit" : ""}`}><b>{num(d.LoseAccessCount)}</b><div><span>VMs lose all paths</span></div></div>
+          <div className={`kpi${hosts.length ? " crit" : ""}`}><b>{num(hosts.length)}{d.LoseAccessTotal > losers.length ? "+" : ""}</b><div><span>hosts affected</span></div></div>
+          <div className="kpi"><b>{num(d.LoseRedundancyCount)}</b><div><span>VMs on fewer paths</span></div></div>
+          <div className="kpi"><b>{num(clusters.length)}</b><div><span>clusters touched</span></div></div>
         </div>
       )}
       {!safe && (

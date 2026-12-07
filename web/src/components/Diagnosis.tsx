@@ -71,8 +71,11 @@ export function fineSummary(layers: string[]): string {
   }).join(", ");
 }
 
+/** "QoS limit (throttle) (71%)" reads "QoS limit (throttle, 71%)": one bracket, not two in a row. */
+const oneParen = (s: string) => s.replace(/\(([^()]*)\) \(([^()]*)\)/g, "($1, $2)");
+
 /** "13 of the 13 other VMs" reads "All 13 other VMs". */
-const why = (s: string) => s.replace(/^(\d+) of the \1 /, "All $1 ");
+const why = (s: string) => oneParen(s.replace(/^(\d+) of the \1 /, "All $1 "));
 
 /** A path problem the page found that the diagnosis (which is about latency) does not lead with. */
 export type PathRisk = { title: string; text: string; link?: { to: string; label: string } };
@@ -93,7 +96,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
       </section>
     );
   }
-  if (q.isError) return <section className="pn diag"><div className="ph"><h2>Why is it slow</h2></div><div className="pb note">{`Needs the metrics store: ${String(q.error)}`}</div></section>;
+  if (q.isError) return <section className="pn diag"><div className="ph"><h2>Why is it slow</h2></div><div className="pb note">Diagnosis not available: {(q.error as Error).message}</div></section>;
   const d = q.data;
   const v = d.Verdict;
   const next = v.Next ?? [];
@@ -106,7 +109,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
   const clean = v.State === "clean";
   const detail = clean
     ? v.Detail.replace(/^Write .*?\(normally [^)]*\), read .*?\(normally [^)]*\)\.\s*/, "").trim() || (!risk && !atRisk && notable.length === 0 ? "Every step is within its 4-week normal." : "")
-    : v.Detail;
+    : oneParen(v.Detail);
   const row = (h: DiagHop) => {
     const t = stepTag[h.Status];
     const isOpen = open[h.Key] ?? false;

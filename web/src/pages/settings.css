@@ -2,7 +2,6 @@
 .set { display: flex; flex-direction: column; gap: 14px; }
 .set-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 10px; }
 .set-head h1 { font-size: 26px; }
-.set-head .note { margin: 4px 0 0; }
 .set-mode { font-size: 12.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: #eef6ef; color: var(--ok); border: 1px solid #cfe3d2; }
 .set-mode.ro { background: #f3ebe2; color: var(--ink-2); border-color: var(--line); }
 .set-why { margin: 0; font-size: 13.5px; color: var(--ink-2); padding: 8px 12px; border-left: 3px solid var(--warning); background: #fdf6e8; border-radius: 0 6px 6px 0; }
@@ -25,10 +24,10 @@
 @keyframes set-open { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 
 /* switch */
-/* On is the normal state, so it stays quiet (soft ink); off is the one that reads: an empty outlined track. */
-.set-sw { all: unset; box-sizing: border-box; cursor: pointer; width: 28px; height: 16px; border-radius: 999px; background: #8d849b; border: 1px solid #8d849b; position: relative; transition: background-color .18s, border-color .18s; display: inline-block; vertical-align: middle; }
+/* On is solid ink, so it reads as on at a glance; off is an empty outlined track. */
+.set-sw { all: unset; box-sizing: border-box; cursor: pointer; width: 28px; height: 16px; border-radius: 999px; background: var(--ink); border: 1px solid var(--ink); position: relative; transition: background-color .18s, border-color .18s; display: inline-block; vertical-align: middle; }
 .set-sw i { position: absolute; top: 1px; left: 13px; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 1px rgba(0,0,0,.2); transition: left .18s cubic-bezier(.2,.7,.2,1), background-color .18s; }
-.set-sw:hover:not(:disabled) { background: var(--ink-2); border-color: var(--ink-2); }
+.set-sw:hover:not(:disabled) { background: #3a3450; border-color: #3a3450; }
 .set-sw[aria-checked="false"] { background: #fff; border-color: #b9aea1; }
 .set-sw[aria-checked="false"] i { left: 1px; background: #b9aea1; box-shadow: none; }
 .set-sw[aria-checked="false"]:hover:not(:disabled) { background: #fff; border-color: var(--ink-2); }
@@ -86,7 +85,6 @@
 .set-bar .btn.primary { background: #fff; color: var(--ink); border-color: #fff; }
 .set-bar .btn.primary:hover { color: var(--ink); }
 @keyframes set-bar { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-.set-add { width: auto; }
 .set .filters { padding: 10px 16px; border-bottom: 1px solid var(--line-2); }
 .set .filters { flex-wrap: nowrap; align-items: center; }
 .set .filters .inp { flex: 0 1 200px; min-width: 120px; }
@@ -139,3 +137,22 @@
 .set-tags h3 small { font: 400 12.5px Inter, sans-serif; color: var(--muted); margin-left: 6px; }
 .set-tags textarea { width: 100%; font-size: 12.5px; resize: vertical; }
 .set-tagbar { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12.5px; }
+
+/* Metrics database: the "now" line when the chart sets nothing, and the plan's total. */
+.mdb-now { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 10px 16px; font-size: 13.5px; color: var(--ink-2); border-bottom: 1px solid var(--line-2); background: var(--sand-2); }
+.mdb-now .tag { font-size: 11px; }
+.mdb-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 12px 16px 14px; padding: 9px 12px; border-radius: 8px; background: var(--sand-2); font-size: 13.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.mdb-sum b { color: var(--ink); font-weight: 600; }
+.mdb-sum > span + span::before, .mdb-sum b + span::before { content: "·"; margin-right: 14px; color: var(--muted); }
+/* Fabric colour dot next to an MDS source's fabric, as on the fabric pages. */
+.set-fab { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin: 0 5px 1px 2px; background: var(--muted); vertical-align: middle; }
+.set-fab.fa { background: var(--fabric-a); }
+.set-fab.fb { background: var(--fabric-b); }
+/* Metrics database, nothing planned yet: the three steps as one quiet row. */
+.mdb-how { list-style: none; counter-reset: mdb; margin: 0; padding: 12px 16px 16px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.mdb-how li { counter-increment: mdb; display: grid; align-content: start; grid-template-columns: 24px minmax(0, 1fr); grid-template-rows: auto auto; gap: 2px 10px; font-size: 13.5px; color: var(--ink-2); }
+.mdb-how li::before { content: counter(mdb); grid-row: 1 / span 2; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); background: var(--sand-2); color: var(--ink); font: 600 12px/20px Inter, sans-serif; text-align: center; }
+.mdb-how b { color: var(--ink); font-weight: 600; }
+.mdb-how span { font-size: 12.5px; color: var(--muted); }
+.mdb-how span .mono { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+@media (max-width: 900px) { .mdb-how { grid-template-columns: 1fr; } }

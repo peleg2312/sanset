@@ -1,13 +1,15 @@
 import { Fragment, memo, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, enc, num, qs, ratio } from "../api";
+import { api, arrayLabel, enc, num, qs, ratio } from "../api";
 import { FilterInput } from "../components/FilterInput";
 import { Spark } from "../components/Stats";
 import { Failed, Loading } from "../components/Status";
 import "./fabric.css";
+import { Purpose } from "../components/Purpose";
 
-type FlowEnd = { FCID: string; WWPN: string; Switch: string; Port: string; VC: string; Host: string; Cluster: string; VMs: number };
+// Array and FEPort (as on the LUN page's Target) name an array front-end port when the API knows it.
+type FlowEnd = { FCID: string; WWPN: string; Switch: string; Port: string; VC: string; Host: string; Cluster: string; VMs: number; Array?: string; FEPort?: string };
 type FlowRow = {
   Switch: string; Fabric: string; Side: string; Port: string; VSAN: number; Initiator: FlowEnd; Target: FlowEnd;
   ECTMs: number | null; DALMs: number | null; ReadMs: number | null; WriteMs: number | null; NormalMs: number | null; IOPS: number;
@@ -41,14 +43,25 @@ function Initiator({ f }: { f: FlowRow }) {
   );
 }
 
-function End({ e }: { e: FlowEnd }) {
+// The array and its port when known ("PMAX …0412 FA-1D:4"); otherwise the maker from the WWPN's OUI and
+// its last bytes ("PowerMax …02:04"). The full WWPN is on hover; the switch port is a quiet link below.
+function vendorOf(w: string): string {
+  const x = w.toLowerCase();
+  return x.startsWith("50:00:09:7") ? "PowerMax" : x.includes(":00:a0:98:") ? "NetApp" : "";
+}
+function Target({ e }: { e: FlowEnd }) {
+  const v = vendorOf(e.WWPN ?? "");
+  const main = e.Array ? `${arrayLabel(e.Array)}${e.FEPort ? ` ${e.FEPort}` : ""}`
+    : v ? `${v} …${e.WWPN.split(":").slice(-2).join(":")}` : "";
   return (
     <>
-      <span className="mono">{e.WWPN || e.FCID}</span>
-      {e.Switch && <div className="note">{e.Switch} {e.Port}</div>}
+      {main ? <span title={e.WWPN}>{main}</span> : <span className="mono">{e.WWPN || e.FCID}</span>}
+      {e.Switch && <div className="note"><Link className="fz-quiet" to={`/fabric/${enc(e.Switch)}?port=${enc(e.Port)}`}>{e.Switch} {e.Port}</Link></div>}
     </>
   );
 }
+
+const showTitle: Record<string, string> = { "": "Slow flows", array: "Slow in the array", fabric: "Slow in fabric or host", all: "All flows" };
 
 function LUNs({ f }: { f: FlowRow }) {
   const q = useQuery({
@@ -186,7 +199,10 @@ export function FlowsPage() {
   const offArr = r.data?.OffArray ?? 0;
   return (
     <div className="fz">
-      <div className="fz-head"><h1>SAN flows{r.data && !show && <small>{off === 0 ? "none slow" : `${num(off)} slow`}</small>}</h1></div>
+      <div className="fz-head">
+        <div><h1>SAN flows{r.data && <small>{off === 0 ? "none slow" : `${num(off)} slow`}</small>}</h1><Purpose /></div>
+        {off - offArr > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion" title="Slow drain and busy links, port by port">See congestion</Link></div>}
+      </div>
       <details className="fz-how">
         <summary>How to read it</summary>
         <ul className="fz-expl">
@@ -196,12 +212,12 @@ export function FlowsPage() {
         </ul>
       </details>
       {r.data && (
-        <div className="fz-kpis">
-          <button type="button" className={`fz-k ${off ? "crit" : ""}`} aria-pressed={!show} onClick={() => set("show", "")}><b>{num(off)}</b><span>slow, off their normal</span></button>
-          <div className={`fz-k ${offArr ? "crit" : ""}`}><b>{num(offArr)}</b><span>time lost in the array</span></div>
-          <div className={`fz-k ${off - offArr ? "warn" : ""}`}><b>{num(off - offArr)}</b><span>in the fabric or host</span></div>
-          <div className={`fz-k ${without.length ? "warn" : ""}`} title={without.map((x) => `${x.Name}: ${x.Note}`).join("\n") || undefined}>
-            <b>{withA.length} / {switches.length}</b><span>switches with SAN Analytics</span>
+        <div className="st-kpis">
+          <button type="button" className={`kpi${off ? " crit" : ""}`} aria-pressed={show === ""} onClick={() => set("show", "")}><b>{num(off)}</b><div><span>slow, off their normal</span></div></button>
+          <button type="button" className={`kpi${offArr ? " crit" : ""}`} aria-pressed={show === "array"} disabled={!offArr && show !== "array"} onClick={() => set("show", show === "array" ? "" : "array")}><b>{num(offArr)}</b><div><span>time lost in the array</span></div></button>
+          <button type="button" className={`kpi${off - offArr ? " warn" : ""}`} aria-pressed={show === "fabric"} disabled={off - offArr <= 0 && show !== "fabric"} onClick={() => set("show", show === "fabric" ? "" : "fabric")}><b>{num(Math.max(0, off - offArr))}</b><div><span>in the fabric or host</span></div></button>
+          <div className={`kpi${without.length ? " warn" : ""}`} title={without.map((x) => `${x.Name}: ${x.Note}`).join("\n") || "Every switch has SAN Analytics"}>
+            <b>{withA.length} / {switches.length}</b><div><span>switches report flows</span></div>
           </div>
         </div>
       )}
@@ -221,7 +237,9 @@ export function FlowsPage() {
       <section className="pn fz-bar" aria-label="Filters">
         <label className="fz-f">Show
           <select className="sel" value={show} onChange={(e) => set("show", e.target.value)}>
-            <option value="">Slow only</option>
+            <option value="">Slow</option>
+            <option value="array">Slow: array</option>
+            <option value="fabric">Slow: fabric/host</option>
             <option value="all">All flows</option>
           </select>
         </label>
@@ -242,7 +260,7 @@ export function FlowsPage() {
           </select>
         </label>
         <label className="fz-f grow"><span className="sr-only">Filter</span>
-          <FilterInput className="inp" value={dq} aria-label="Filter" placeholder="Host, cluster, WWPN or port" onCommit={(v) => set("q", v)} />
+          <FilterInput className="inp" value={dq} aria-label="Filter" placeholder="Host, cluster or WWPN" onCommit={(v) => set("q", v)} />
         </label>
       </section>
 
@@ -253,12 +271,12 @@ export function FlowsPage() {
       {r.data && (
         <section className="pn" aria-labelledby="fl-h">
           <div className="ph">
-            <h2 id="fl-h">{show ? "All flows" : "Slow flows"}</h2>
+            <h2 id="fl-h">{showTitle[show] ?? "Slow flows"}</h2>
             <span className="note">Now = last {r.data.Window}, normal = last 7 days</span>
           </div>
           <div className="scroll">
             <table className="fz-flows">
-              <thead><tr><th title="Host, and the switch port the flow is seen on">Initiator</th><th>Target port</th><th>Last {range}</th><th className="n" title="Exchange completion time: total time the switch sees, now, against its last 7 days">Total (ECT)</th><th className="n" title="Data access latency: time spent in the array, now">Array (DAL)</th><th>Time lost in</th><th><span className="sr-only">LUNs</span></th></tr></thead>
+              <thead><tr><th title="Host, and the switch port the flow is seen on">Host</th><th title="Array port the flow goes to, and the switch port it logs in on">Array port</th><th>Last {range}</th><th className="n" title="Exchange completion time: total time the switch sees, now, against its last 7 days">Total (ECT)</th><th className="n" title="Data access latency: time spent in the array, now">Array (DAL)</th><th>Time lost in</th><th><span className="sr-only">LUNs</span></th></tr></thead>
               <tbody>
                 {rows.map((f) => {
                   const key = `${f.Switch}|${f.Initiator.FCID}|${f.Target.FCID}`;
@@ -267,7 +285,7 @@ export function FlowsPage() {
                     <Fragment key={key}>
                       <tr>
                         <td><Initiator f={f} /></td>
-                        <td><End e={f.Target} /></td>
+                        <td><Target e={f.Target} /></td>
                         <td><Spark points={(f.Trend ?? []).map((p) => p[1])} state={tone} w={80} h={26} /></td>
                         <td className="n" title={`Read ${ms(f.ReadMs)}, write ${ms(f.WriteMs)}, normal ${ms(f.NormalMs)}`}><b>{ms(f.ECTMs)}</b><div className="note">{f.ECTMs != null && f.NormalMs ? `${ratio(f.ECTMs / f.NormalMs)} normal` : `normal ${ms(f.NormalMs)}`}</div></td>
                         <td className="n">{ms(f.DALMs)}<div className="note">{num(Math.round(f.IOPS))} IOPS</div></td>

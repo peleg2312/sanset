@@ -9,6 +9,7 @@ import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
+import { Purpose } from "../components/Purpose";
 
 const verdicts: Record<string, [string, string]> = {
   in_use: ["No, in use", "crit"],
@@ -19,7 +20,7 @@ const verdicts: Record<string, [string, string]> = {
 };
 
 type St = "crit" | "warn" | "ok" | "none";
-type Layer = { name: string; where: string; measure: string; now: string; normal: string; st: St; note?: string; primary?: boolean };
+type Layer = { name: string; where: string; measure: string; now: string; normal: string; st: St; note?: string; primary?: boolean; brief?: string; util?: string };
 const verdictText: Record<St, string> = { crit: "Cause", warn: "Watch", ok: "Normal", none: "No data" };
 
 function med(v: number[]): number | null {
@@ -60,11 +61,19 @@ function layers(h: DeviceHealth, platform: "powermax" | "powerflex" | "other"): 
     const crc = ports.reduce((s, p) => s + (p.CRC ?? 0), 0);
     const busiest = [...ports].sort((a, b) => (b.Util ?? 0) - (a.Util ?? 0))[0];
     const bad = ports.filter((p) => (p.CRC ?? 0) > 0);
-    out.push({
-      name: "Fabric", where: ports.length ? `${ports.length} switch ports (MDS)` : "no polled switch port", measure: "Busiest port, CRC last hour",
-      now: ports.length ? `${Math.round(util * 100)}%, ${num(crc)}` : "–", normal: "under 70%, 0",
-      st: !ports.length ? "none" : util >= 0.9 || crc > 100 ? "crit" : util >= 0.7 || crc > 0 ? "warn" : "ok",
-      note: bad.length ? `CRC on ${bad.map((p) => `${p.Switch} ${p.Port}`).join(", ")}` : busiest ? `busiest ${busiest.Switch} ${busiest.Port}` : undefined,
+    const busy = `${Math.round(util * 100)}%`;
+    const at = (xs: typeof ports) => xs.slice(0, 2).map((p) => `${p.Switch} ${p.Port}`).join(", ") + (xs.length > 2 ? ` +${xs.length - 2}` : "");
+    // One number per cell: CRC errors when a port has any (the likelier fault), else the busiest port's load.
+    out.push(bad.length ? {
+      name: "Fabric", where: `${ports.length} switch ports (MDS)`, measure: "CRC errors, last hour",
+      now: num(crc), normal: "0", util: busy,
+      st: util >= 0.9 || crc > 100 ? "crit" : "warn",
+      note: `on ${at(bad)}; busiest port ${busy}`, brief: `${num(crc)} CRC errors on ${at(bad)}`,
+    } : {
+      name: "Fabric", where: ports.length ? `${ports.length} switch ports (MDS)` : "no polled switch port", measure: "Busiest port",
+      now: ports.length ? busy : "–", normal: "under 70%", util: busy,
+      st: !ports.length ? "none" : util >= 0.9 ? "crit" : util >= 0.7 ? "warn" : "ok",
+      note: busiest ? `${busiest.Switch} ${busiest.Port}` : undefined, brief: busiest ? `${busy} busy on ${busiest.Switch} ${busiest.Port}` : undefined,
     });
   }
   for (const x of h.Groups ?? []) {
@@ -92,12 +101,12 @@ function why(ls: Layer[], h: DeviceHealth, dev: string): string {
   if (!cause) return `Every layer is within its 4-week normal (slow is ${h.SlowMs} ms or more and ${h.SlowRatio}x normal).`;
   const rest = ls.filter((l) => l !== cause && l.st === "ok").map((l) => l.name.toLowerCase());
   const also = ls.filter((l) => l !== cause && l.st === "crit");
-  const tail = also.length ? ` Also off: ${also.map((l) => `${l.name.toLowerCase()} (${l.note ?? l.now})`).join(", ")}, worth fixing but not the cause.` : "";
+  const tail = also.length ? ` Also off, not the cause: ${also.map((l) => `${l.name.toLowerCase()} (${l.brief ?? l.note ?? l.now})`).join(", ")}.` : "";
   if (cause.name === "Storage group") {
-    return `Storage group ${cause.where.replace(" (Unisphere)", "")} writes at ${cause.now} (normal ${cause.normal}), and ${dev} is in it. ${rest.length ? `${cap(rest.map((r) => (r === "guest and host" ? "host side" : r)).join(" and "))} ${rest.length > 1 ? "are" : "is"} normal: look at the array, its other writers and write cache.` : "Look at the array: its other writers and write cache."}${tail}`;
+    return `Storage group ${cause.where.replace(" (Unisphere)", "")} writes at ${cause.now} (normal ${cause.normal}). ${dev} is in it. ${rest.length ? `${cap(rest.map((r) => (r === "guest and host" ? "hosts" : r)).join(" and "))} ${rest.length > 1 || rest[0] === "guest and host" ? "are" : "is"} normal: check the array, its other writers and write cache.` : "Check the array: its other writers and write cache."}${tail}`;
   }
   if (cause.name === "VMs") return `The VMs write at ${cause.now} against a normal ${cause.normal}. This array is not polled for latency, so check the hosts and the array itself.${tail}`;
-  if (cause.name === "Fabric") return `A switch port on the path is off normal (${cause.note ?? cause.now}). Check cable and optics, and the other devices on that port.`;
+  if (cause.name === "Fabric") return `A switch port on the path is off normal (${cause.brief ?? cause.now}). Check cable and optics, and the other devices on that port.`;
   return `The VMs see ${cause.now} more than the array reports (normal ${cause.normal}), so the time is spent on the hosts: queue depth, a busy host, or a guest problem.`;
 }
 
@@ -157,7 +166,7 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
       </div>
       <div className="scroll">
         <table className="st-tbl">
-          <thead><tr><th>Host</th><th>Initiator</th><th>Fabric</th><th>Host port</th><th>Zone</th><th title="Switch ports the zoned array ports log in on, one per leg">Array ports</th><th>State</th></tr></thead>
+          <thead><tr><th>Host</th><th>Initiator</th><th>Fabric</th><th>Host port</th><th>Zone</th><th title="Switch ports the zoned array ports log in on, one per leg">Array-side ports</th><th>State</th></tr></thead>
           <tbody>
             {shown.map((ls, i) => {
               const p = ls[0];
@@ -173,7 +182,7 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
                   <td>{p.Switch ? `${p.Switch} ${p.Port}` : <span className="muted">not logged in</span>}</td>
                   <td className="mono">{zones.length ? zones.join(", ") : <span className="muted">none</span>}</td>
                   <td>{ls.map((x, k) => <span key={k}>{k ? ", " : ""}{x.TargetSwitch ? `${x.TargetSwitch} ${x.TargetPort}` : x.Target ? <span className="mono">{x.Target}</span> : "–"}</span>)}</td>
-                  <td style={{ whiteSpace: "nowrap" }}>{!bad.length ? <span style={{ color: "var(--ok)" }}>OK{ls.length > 1 ? `, ${ls.length} legs` : ""}</span>
+                  <td style={{ whiteSpace: "nowrap" }}>{!bad.length ? <><span style={{ color: "var(--ok)" }}>OK</span>{ls.length > 1 && <span className="muted">, {ls.length} legs</span>}</>
                     : <b className="crit">{bad.length < ls.length ? `${bad.length} of ${ls.length} legs: ` : ""}{reason(bad[0])}</b>}</td>
                 </tr>
               );
@@ -184,8 +193,8 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
       </div>
       <div className="st-foot">
         <span>
-          {num(shown.length)} of {num(rows.length)} initiators{from < total ? `, from ${num(from)} of ${num(total)} VMs` : ""}.
-          {oneFabric.length > 0 && <> <b className="warn">{oneFabric.slice(0, 3).join(", ")}{oneFabric.length > 3 ? ` +${oneFabric.length - 3}` : ""}</b> on one fabric only: <Link to="/impact">outage impact</Link>.</>}
+          {num(shown.length)} of {num(rows.length)} initiators{from < total ? `, from ${num(from)} of ${num(total)} VMs` : ""}
+          {oneFabric.length > 0 && <>. <b className="warn">{oneFabric.slice(0, 3).join(", ")}{oneFabric.length > 3 ? ` +${oneFabric.length - 3}` : ""}</b> on one fabric only: <Link to="/impact">outage impact</Link>.</>}
         </span>
         {rows.length > 12 && <button type="button" className="more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${num(rows.length)}`}</button>}
       </div>
@@ -194,8 +203,9 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
 }
 
 /** The VMs on this LUN, busiest writer first: write IOPS against their normal, and their latency. */
-function VmTable({ vms, h, maxIOPS, tone }: { vms: DeviceHealth["VMs"]; h: DeviceHealth; maxIOPS: number; tone: (st: string) => string }) {
+function VmTable({ vms, h, maxIOPS, tone, hostRefs }: { vms: DeviceHealth["VMs"]; h: DeviceHealth; maxIOPS: number; tone: (st: string) => string; hostRefs: string[] }) {
   const list = vms ?? [];
+  const hostRef = new Map(hostRefs.map((r) => [r.split("/").slice(1).join("/"), r]));
   return (
     <div className="scroll">
       <table className="st-tbl">
@@ -207,7 +217,7 @@ function VmTable({ vms, h, maxIOPS, tone }: { vms: DeviceHealth["VMs"]; h: Devic
             return (
               <tr key={v.VC + v.Name}>
                 <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}>{v.Name}</Link></td>
-                <td className="mono note">{v.Host}</td>
+                <td>{hostRef.has(v.Host) ? <Link to={refLink("host", hostRef.get(v.Host)!)}>{v.Host}</Link> : v.Host}</td>
                 <td className="n">
                   <span className="st-iobar" style={{ width: `${Math.max(2, ((v.IOPS.Now ?? 0) / maxIOPS) * 70)}px`, background: up ? "#d9a441" : "#d8cdbf" }} title={up ? "Well above its normal" : undefined} />
                   <b>{kilo(v.IOPS.Now)}</b>
@@ -336,7 +346,7 @@ export function LunPage() {
   return (
     <>
       <div className="st-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
-        <h1 className="st-title">{title}</h1>
+        <div><h1 className="st-title">{title}</h1><Purpose text="Who uses this LUN, why it is slow, and if you can remove it." /></div>
         <div className="st-meta">
           <span className="mono">{d.NAA}</span>
           <button type="button" className="btn xs" onClick={copy} aria-live="polite">{copied ? "Copied" : "Copy"}</button>
@@ -346,6 +356,7 @@ export function LunPage() {
           {ds.slice(0, 2).map((x) => <span key={x} className="ent static"><small>Datastore</small><b>{x.split("/")[1]}</b></span>)}
           {pf && <span className="ent static"><small>Pool</small><b>{pf.Pool}</b></span>}
           {pm && <span className="ent static"><small>Unisphere</small><b>{pm.Unisphere}</b></span>}
+          <a className="ent" href="#h-del" title="Can I remove it?"><small>Remove?</small><b className={vtone === "ok" ? undefined : vtone}>{vtitle.split(":")[0]}</b></a>
         </div>
       </div>
 
@@ -370,7 +381,7 @@ export function LunPage() {
             <div className="vstat"><small>VM write IOPS</small><b>{kilo(vmIOPS)}</b><span>{hq.isError ? "metrics not reachable" : `normal ${kilo(vmIOPSNorm)}`}</span></div>
           </>
         )}
-        <div className="vstat"><small>VMs</small><b>{num(d.VMs)}</b><span>on {num(d.Hosts)} host{d.Hosts === 1 ? "" : "s"}{pvcs.length ? `, ${pvcs.length} PVCs` : ""}</span></div>
+        <a className="vstat" href={h && g ? "#h-lunvms" : "#why"}><small>VMs</small><b>{num(d.VMs)}</b><span>{num(d.Hosts)} host{d.Hosts === 1 ? " sees" : "s see"} it{pvcs.length ? `, ${pvcs.length} PVCs` : ""}</span></a>
         {pf ? (
           <div className="vstat"><small>SDCs</small><b>{num(sdcs.length)}</b><span>mapped, over IP</span></div>
         ) : hq.isPending ? (
@@ -402,15 +413,15 @@ export function LunPage() {
               <Spark points={gs.data.Spark} state={gst} w={1100} h={44} />
             </div>
           )}
-          <h3 className="lun-subh">VMs on {dev}<small>{num(h.VMsTotal)}, busiest first</small></h3>
-          <VmTable vms={vms} h={h} maxIOPS={maxIOPS} tone={tone} />
+          <h3 className="lun-subh" id="h-lunvms">VMs on {dev}<small>{num(h.VMsTotal)}, busiest first</small></h3>
+          <VmTable vms={vms} h={h} maxIOPS={maxIOPS} tone={tone} hostRefs={d.HostRefs ?? []} />
         </section>
       )}
       {h && !g && (
         <section className="pn" id="why" aria-labelledby="h-why">
-          <div className="ph"><h2 id="h-why">VMs on it<span className="count">{num(h.VMsTotal)}</span></h2><span className="note">{ps.data?.Write != null ? "VM numbers from Aria" : `VM numbers from Aria; ${platform === "powerflex" ? "PowerFlex" : plat ? platformName[plat] : "this array"} latency is not polled`}{fab ? `. Fabric ${verdictText[fab.st].toLowerCase()}, busiest port ${fab.now.split(",")[0]}` : ""}</span></div>
+          <div className="ph"><h2 id="h-why">VMs on it<span className="count">{num(h.VMsTotal)}</span></h2><span className="note">{ps.data?.Write != null ? "VM numbers from Aria" : `VM numbers from Aria; ${platform === "powerflex" ? "PowerFlex" : plat ? platformName[plat] : "this array"} latency is not polled`}{fab ? `. Fabric ${verdictText[fab.st].toLowerCase()}, busiest port ${fab.util ?? fab.now}` : ""}</span></div>
           {cause && <div className="callout slim st-why crit"><p>{why(ls, h, dev)}</p></div>}
-          <VmTable vms={vms} h={h} maxIOPS={maxIOPS} tone={tone} />
+          <VmTable vms={vms} h={h} maxIOPS={maxIOPS} tone={tone} hostRefs={d.HostRefs ?? []} />
         </section>
       )}
 

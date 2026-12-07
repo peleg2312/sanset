@@ -76,6 +76,7 @@ func (s *Server) heatmap(w http.ResponseWriter, r *http.Request) {
 		by = "latency"
 	}
 	minIOPS, _ := strconv.ParseFloat(q.Get("min_iops"), 64)
+	array := strings.TrimSpace(q.Get("array"))
 	p := page(r)
 	if q.Get("limit") == "" {
 		p.Limit = 15
@@ -93,7 +94,26 @@ func (s *Server) heatmap(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	if array != "" {
+		all = &heatmapResp{Range: all.Range, Cell: all.Cell, Cells: all.Cells, Errors: all.Errors, Rows: heatArray(all.Rows, array)}
+	}
 	writeJSON(w, pickRows(all, by, minIOPS, p.Offset, p.Limit))
+}
+
+// heatArray keeps the rows of one array: a PowerMax serial (full, or its
+// last digits as the UI shows them, "0786" for 000120000786), an ONTAP
+// cluster or a PowerFlex system name. Case is ignored. It copies: the
+// cached answer is shared.
+func heatArray(rows []HeatRow, array string) []HeatRow {
+	a := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(array), "…"))
+	out := []HeatRow{}
+	for _, r := range rows {
+		ra := strings.ToLower(r.Array)
+		if ra == a || (r.Platform == "powermax" && len(a) >= 3 && strings.HasSuffix(ra, a)) {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // pickRows hides cells under minIOPS, scores, sorts worst first and pages.

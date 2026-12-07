@@ -2,52 +2,112 @@ import "./report.css";
 import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, num, qs, type Report, type ReportCount, type ReportSection } from "../api";
+import { api, arrayLabel, fmtDateTime, num, qs, type Report, type ReportCount, type ReportSection, type ReportTable } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
+import { Purpose } from "../components/Purpose";
+import { pageFor } from "../components/pages";
 
 function countText(c: ReportCount) {
+  if (c.Unit === "GB" && c.N >= 1024) return `${(c.N / 1024).toFixed(1)} TB`;
   if (c.Unit) return `${c.N >= 100 ? num(Math.round(c.N)) : c.N.toFixed(1)} ${c.Unit}`;
   return num(c.N);
 }
 
-function Section({ s }: { s: ReportSection }) {
+// "Storage groups slow now" reads "9 storage groups slow now"; acronyms (VMs, SRDF) keep their case.
+// One of a kind reads singular: "1 link spreading congestion", not "1 links".
+const one: Record<string, string> = { links: "link", ports: "port", pools: "pool", changes: "change", findings: "finding", checks: "check", VMs: "VM", groups: "group", culprits: "culprit", warnings: "warning", pairs: "pair", relationships: "relationship", objects: "object", volumes: "volume" };
+function label(s: string, n = 2) {
+  if (words[s]) return words[s];
+  const t = /^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
+  return n === 1 ? t.replace(/\b(links|ports|pools|changes|findings|checks|VMs|groups|culprits|warnings|pairs|relationships|objects|volumes)\b/, (w) => one[w]) : t;
+}
+
+function Counts({ cs }: { cs: ReportCount[] }) {
   return (
-    <section className="pn rp-sec" aria-label={s.Title}>
-      <div className="ph">
+    <ul className="dr-counts">
+      {/* Non-zero first: the eye lands on what is open; zeros stay as reassurance at the end. */}
+      {[...cs].sort((a, b) => Number(b.N > 0) - Number(a.N > 0)).map((c) => <li key={c.Label} className={c.N > 0 ? c.Level : "zero"}><b>{countText(c)}</b> {label(c.Label, c.N)}</li>)}
+    </ul>
+  );
+}
+
+// Numbers, latencies, percentages, sizes and dates sit right-aligned in their column.
+// Array serials (000197900412) are names, not numbers: they stay left.
+const serial = /^\d{9,}$/;
+const numeric = /^[-+−]?[\d.,]+\s?(ms|%|TB|GB|MB|days?|dB|dBm|x|×[\d.]+)?$/;
+const isNum = (v: string) => !serial.test(v) && numeric.test(v);
+
+// Platform and kind tokens as storage people write them.
+const words: Record<string, string> = { powermax: "PowerMax", powerflex: "PowerFlex", netapp: "NetApp", srdf: "SRDF", snapmirror: "SnapMirror", rdm: "RDM" };
+
+// Display text for one cell: short array names (PMAX …0412), 15,699 not 15699, PowerMax not powermax.
+function cell(v: string, numCol = false): string {
+  if (serial.test(v)) return arrayLabel(v);
+  if (numCol && /^\d{4,}$/.test(v)) return num(Number(v));
+  if (words[v]) return words[v];
+  return v.replace(/\bpowermax (\d{9,})\b/gi, (_, a: string) => arrayLabel(a));
+}
+// Short cells (dates, kinds, names) never break mid-word; long unbroken ids (NAA, WWN lists) may.
+const sevWord: Record<string, string> = { crit: "Critical", warn: "Warning" };
+const cellClass = (v: string) => (v.length <= 18 ? "nw" : /\S{26,}/.test(v) ? "brk" : undefined);
+const longText = (t: ReportTable) => (t.Rows ?? []).some((r) => r.some((v) => v.length > 60));
+const narrow = (t?: ReportTable) => !!t && t.Cols.length <= 4 && !longText(t);
+
+function Table({ t, half }: { t: ReportTable; half: boolean }) {
+  const rows = t.Rows ?? [];
+  const right = t.Cols.map((_, j) => rows.length > 0 && rows.every((r) => !r[j] || isNum(r[j])));
+  return (
+    <div className={`dr-tbl${half ? " half" : ""}`}>
+      <h3>{t.Title}<small>{t.Total > rows.length ? `top ${rows.length} of ${num(t.Total)}` : num(t.Total)}</small></h3>
+      <table>
+        <thead><tr>{t.Cols.map((c, j) => <th key={j} className={right[j] ? "r" : undefined}>{c}</th>)}</tr></thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i}>
+              {r.map((v, j) => {
+                const sev = j === 0 && /^(crit|warn)/.test(v) ? v.split(" ")[0] : "";
+                if (sev) {
+                  // "crit new": the severity word, then a small NEW mark on the same line (never two stacked words).
+                  const isNew = /\bnew\b/.test(v);
+                  const body = <>{sevWord[sev]}{isNew && <small className="dr-new">new</small>}</>;
+                  return <td key={j} className={`dr-sev ${sev}`}>{t.Links?.[i] ? <Link to={t.Links[i]}>{body}</Link> : body}</td>;
+                }
+                const text = cell(v, right[j]);
+                // Long details keep their full text on screen; on paper they clamp to two lines (full text in the hover title).
+                const long = v.length > 90;
+                const inner = long ? <span className="dr-clamp">{text}</span> : text;
+                return (
+                  <td key={j} className={right[j] ? "r" : cellClass(v)} title={serial.test(v) || long ? v : undefined}>
+                    {j === 0 && t.Links?.[i] ? <Link to={t.Links[i]}>{inner}</Link> : inner}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Section({ s }: { s: ReportSection }) {
+  const ts = s.Tables ?? [];
+  const counts = !s.OnlyToday && (s.Counts?.length ?? 0) > 0;
+  return (
+    <section className="dr-sec" aria-label={s.Title}>
+      <div className="dr-sh">
         <h2>{s.Title}</h2>
-        <Link className="rp-link" to={s.Link}>Open page</Link>
+        <Link className="dr-open" to={s.Link} aria-label={`Open ${pageFor(s.Link.split("?")[0])?.label ?? s.Title}`}>Open {pageFor(s.Link.split("?")[0])?.label ?? "page"}<span aria-hidden="true"> →</span></Link>
       </div>
-      <div className="rp-body">
-        <p className={s.OnlyToday ? "note" : "rp-sum"}>{s.Summary}</p>
-        {!s.OnlyToday && (s.Counts?.length ?? 0) > 0 && (
-          <ul className="rp-counts">
-            {s.Counts!.map((c) => (
-              <li key={c.Label} className={c.N > 0 ? c.Level : "ok"}><b>{countText(c)}</b> {c.Label}</li>
-            ))}
-          </ul>
-        )}
-        {(s.Tables ?? []).map((t) => (
-          <div key={t.Title} className="rp-tbl">
-            <h3>{t.Title}<small>{t.Total > (t.Rows?.length ?? 0) ? `top ${t.Rows?.length ?? 0} of ${num(t.Total)}` : num(t.Total)}</small></h3>
-            <table className="cg-tbl">
-              <thead><tr>{t.Cols.map((c, i) => <th key={i}>{c}</th>)}</tr></thead>
-              <tbody>
-                {(t.Rows ?? []).map((r, i) => (
-                  <tr key={i}>
-                    {r.map((v, j) => (
-                      <td key={j} className={j === 0 && /^(crit|warn)/.test(v) ? `rp-sev ${v.split(" ")[0]}` : undefined}>
-                        {j === 0 && t.Links?.[i] ? <Link to={t.Links[i]}>{v}</Link> : v}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ))}
-        {s.Note && <p className="note rp-note">{s.Note}</p>}
-      </div>
+      {/* The summary sentence repeats the counts; show it only when there are no counts. */}
+      {counts ? <Counts cs={s.Counts!} /> : <p className={s.OnlyToday ? "note" : "dr-sum"}>{s.Summary}</p>}
+      {ts.length > 0 && (
+        <div className="dr-tbls">
+          {ts.map((t, i) => <Table key={t.Title} t={t} half={narrow(t) && (narrow(ts[i - 1]) || narrow(ts[i + 1]))} />)}
+        </div>
+      )}
+      {s.Note && <p className="note dr-note">{s.Note}</p>}
     </section>
   );
 }
@@ -61,36 +121,42 @@ export function ReportPage() {
     return () => document.body.classList.remove("print-report");
   }, []);
   const today = new Date().toLocaleDateString("sv-SE"); // YYYY-MM-DD, local
-  if (q.isPending) return <Loading what="the daily report" />;
-  if (q.isError) return <Failed error={q.error} />;
+  const head = (sub: string) => (
+    <div className="st-head dr-head">
+      <div><h1>Daily report{sub && <small>{sub}</small>}</h1><Purpose /></div>
+      <div className="st-act dr-noprint">
+        <input type="date" aria-label="Day" max={today} value={date || today} onChange={(e) => set({ date: e.target.value === today ? "" : e.target.value })} />
+        <a className="btn sm" href={`/api/report${qs({ date, format: "md" })}`} target="_blank" rel="noreferrer" title="The same report as Markdown text, to paste in a ticket or mail">Markdown</a>
+        <button type="button" className="btn sm" onClick={() => window.print()} disabled={!q.data} title="Print, or save as PDF">Print</button>
+      </div>
+    </div>
+  );
+  if (q.isPending) return <div className="dr">{head("")}<Loading what="the daily report" /></div>;
+  if (q.isError) return <div className="dr">{head("")}<Failed error={q.error} onRetry={() => q.refetch()} /></div>;
   const r = q.data;
   const fresh = r.FreshNote
     ? r.FreshNote
     : r.Stale.length
-      ? `${num(r.Fresh)} sources fresh, ${r.Stale.length} stale: ${r.Stale.join(", ")}`
+      ? `${num(r.Stale.length)} of ${num(r.Fresh + r.Stale.length)} sources stale: ${r.Stale.join(", ")}`
       : r.Fresh ? `All ${num(r.Fresh)} sources fresh` : "No source has reported yet";
   return (
-    <div className="rp">
-      <div className="st-head rp-head">
-        <h1>Daily report<small>{r.Today ? `last 24 hours, ${new Date(r.To).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}` : r.Date}</small></h1>
-        <div className="st-act rp-noprint">
-          <input type="date" aria-label="Day" max={today} value={date || today} onChange={(e) => set({ date: e.target.value === today ? "" : e.target.value })} />
-          <a className="btn sm" href={`/api/report${qs({ date, format: "md" })}`} target="_blank" rel="noreferrer">Markdown</a>
-          <button type="button" className="btn sm" onClick={() => window.print()}>Print</button>
-        </div>
-      </div>
-      <section className="pn rp-sec rp-headline" aria-label="Headline">
-        <div className="rp-body">
-          <p className={r.Stale.length ? "rp-stale" : "rp-sum"}>{fresh}.</p>
-          <p className="rp-sum">{r.Problems ? `${r.Problems} kind${r.Problems > 1 ? "s" : ""} of problem open.` : "Nothing open."}</p>
-          <ul className="rp-counts">
-            {r.Headline.map((c) => <li key={c.Label} className={c.N > 0 ? c.Level : "ok"}><b>{countText(c)}</b> {c.Label}</li>)}
-          </ul>
+    <div className="dr">
+      {head(r.Today ? `last 24 h to ${fmtDateTime(r.To)}` : r.Date)}
+      <article className="pn dr-doc">
+        <section className="dr-sec dr-top" aria-label="Headline">
+          <p className="dr-verdict">
+            {/* No total here: the header counts problems one way, this list another. The counts below are the answer. */}
+            <b className={r.Problems ? "crit" : "ok"}>{r.Problems ? "Open problems" : "Nothing open"}</b>
+            <span className={r.Stale.length ? "dr-stale" : "note"}>{fresh}</span>
+          </p>
+          <Counts cs={r.Headline} />
           {!r.Today && <p className="note">A past day shows slow storage, new check findings and changes. The rest is today only.</p>}
-        </div>
-      </section>
-      {r.Sections.map((s) => <Section key={s.ID} s={s} />)}
-      <p className="note rp-foot">SANset, read-only. Built {new Date(r.At).toLocaleString()}{r.BuiltAt ? `, topology from ${new Date(r.BuiltAt).toLocaleString()}` : ""}. Slow = write latency at least {r.SlowMs} ms and {r.SlowRatio}x its 4-week normal.</p>
+        </section>
+        {r.Sections.map((s) => <Section key={s.ID} s={s} />)}
+      </article>
+      <p className="note dr-foot">
+        SANset, read-only. Built {fmtDateTime(r.At)}{r.BuiltAt ? `, topology ${fmtDateTime(r.BuiltAt)}` : ""}. Slow = write latency at least {r.SlowMs} ms and {r.SlowRatio}× its 4-week normal.
+      </p>
     </div>
   );
 }

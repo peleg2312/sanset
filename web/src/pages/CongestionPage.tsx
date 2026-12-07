@@ -1,10 +1,10 @@
 import "./fabric.css";
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, num, type CongestedPort, type CongestionResp } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
+import { Purpose } from "../components/Purpose";
 
 const roles: { role: CongestedPort["Role"]; title: string; note: string }[] = [
   { role: "culprit", title: "Culprits", note: "the device on the port causes it" },
@@ -25,12 +25,23 @@ function attached(p: CongestedPort) {
     const [vc, h] = p.Host.split("/");
     return <Link to={`/hosts/${enc(vc)}/${enc(h)}`}>{p.Attached}</Link>;
   }
-  return <>{p.Attached}</>;
+  // "NetApp LIF 20:03:00:a0:98:6e:00:42" is cut at laptop width: keep the last bytes, full WWPN on hover.
+  return <>{p.Attached.replace(/\b(?:[0-9a-f]{2}:){7}[0-9a-f]{2}\b/i, (w) => `…${w.slice(-5)}`)}</>;
 }
 
 // Fabric congestion: Cisco's culprit / victim reading of TxWait and RxWait.
 export function CongestionPage() {
-  const [all, setAll] = useState<Record<string, boolean>>({});
+  // "Show all" per section lives in the URL (?all=culprit,victim) so a shared link or Back keeps it.
+  const [sp, setSp] = useSearchParams();
+  const open = new Set((sp.get("all") ?? "").split(",").filter(Boolean));
+  const all = (k: string) => open.has(k);
+  const toggle = (k: string) => {
+    const s = new Set(open);
+    if (s.has(k)) s.delete(k); else s.add(k);
+    const n = new URLSearchParams(sp);
+    if (s.size) n.set("all", [...s].join(",")); else n.delete("all");
+    setSp(n, { replace: true });
+  };
   const q = useQuery({ queryKey: ["congestion"], queryFn: ({ signal }) => api<CongestionResp>("/api/fabric/congestion", signal), refetchInterval: 60_000 });
   if (q.isPending) return <Loading what="fabric congestion" />;
   if (q.isError) return <Failed error={q.error} />;
@@ -38,7 +49,7 @@ export function CongestionPage() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <h1>Fabric congestion<small>{d.Ports.length ? `${num(d.Culprits)} culprit${d.Culprits === 1 ? "" : "s"} · ${num(d.Spreading)} spreading · ${num(d.Victims)} victim${d.Victims === 1 ? "" : "s"}` : "no congestion"}, last 15 min</small></h1>
+        <div><h1>Congestion<small>{d.Ports.length ? `${num(d.Culprits)} culprit${d.Culprits === 1 ? "" : "s"} · ${num(d.Spreading)} spreading · ${num(d.Victims)} victim${d.Victims === 1 ? "" : "s"}` : "no congestion"}, last 15 min</small></h1><Purpose /></div>
       </div>
       <StaleNote types={["mds"]} />
       <details className="fz-how">
@@ -53,7 +64,7 @@ export function CongestionPage() {
       {!d.RxWait && <p className="note">No switch reports RxWait (needs NX-OS 8.5+). Victims show only if they also wait to send.</p>}
       {!d.Ports.length && (
         <section className="pn cg-empty">
-          <p>No port waits for credits, and none runs over {(d.UtilBad * 100).toFixed(0)}% of line rate.</p>
+          <p>No congestion. No port waits for credits or runs over {(d.UtilBad * 100).toFixed(0)}% busy. Port errors are on <Link to="/fabric">Fabrics and zones</Link>.</p>
         </section>
       )}
       {roles.map(({ role, title, note }) => {
@@ -61,14 +72,14 @@ export function CongestionPage() {
         if (!rows.length) return null;
         return (
           <section key={role} className="pn fadein" aria-label={title}>
-            <div className="ph"><h2>{title} <span className="note">{num(rows.length)}</span></h2><span className="note">{note}</span></div>
+            <div className="ph"><h2>{title}<span className="count">{num(rows.length)}</span></h2><span className="note">{note}</span></div>
             <div className="scroll">
               <table className="fixed cg-tbl">
                 <thead>
-                  <tr><th>Port</th><th>Attached</th><th>Reading</th><th className="r">TxWait</th><th className="r">RxWait</th><th className="r">Util</th><th className="r" title="Credit loss recoveries, last 24 hours">Loss 24h</th><th className="r" title="Worst 15 minutes of TxWait in the last 24 hours">Peak 24h</th></tr>
+                  <tr><th>Port</th><th>Connected to</th><th>Cause</th><th className="r">TxWait</th><th className="r">RxWait</th><th className="r" title="Link use, share of line rate">Busy</th><th className="r" title="Credit loss recoveries, last 24 hours">Credit loss</th><th className="r" title="Worst 15 minutes of TxWait in the last 24 hours">Peak 24h</th></tr>
                 </thead>
                 <tbody>
-                  {rows.slice(0, all[role] ? 500 : 12).map((p) => (
+                  {rows.slice(0, all(role) ? 500 : 12).map((p) => (
                     <tr key={`${p.Switch}/${p.Port}`} title={p.Text}>
                       <td className="mono"><Link to={`/fabric/${enc(p.Switch)}?port=${enc(p.Port)}`}>{p.Switch} {p.Port}</Link> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></td>
                       <td title={p.Attached}>{attached(p)}</td>
@@ -85,8 +96,8 @@ export function CongestionPage() {
             </div>
             {rows.length > 12 && (
               <div className="fz-pager">
-                <span>{all[role] ? `${num(Math.min(rows.length, 500))} of ${num(rows.length)}` : `12 of ${num(rows.length)}`}</span>
-                <button type="button" className="btn xs" onClick={() => setAll({ ...all, [role]: !all[role] })}>{all[role] ? "Fewer" : `Show all ${num(Math.min(rows.length, 500))}`}</button>
+                <span>{all(role) ? `${num(Math.min(rows.length, 500))} of ${num(rows.length)}` : `12 of ${num(rows.length)}`}</span>
+                <button type="button" className="btn xs" aria-expanded={all(role)} onClick={() => toggle(role)}>{all(role) ? "Fewer" : `Show all ${num(Math.min(rows.length, 500))}`}</button>
               </div>
             )}
           </section>

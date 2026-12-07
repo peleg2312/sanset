@@ -100,3 +100,39 @@ func TestBuildHealth(t *testing.T) {
 		t.Errorf("%d objects, want 7", len(set.all))
 	}
 }
+
+func TestSortHealth(t *testing.T) {
+	// The default order: score, then kind and name.
+	all := []*HealthScore{
+		{Kind: "host", Name: "b", Score: 40, Issues: 3},
+		{Kind: "switch", Name: "a", Score: 40, Issues: 1},
+		{Kind: "host", Name: "C", Score: 90, Issues: 1},
+		{Kind: "powermax", Name: "d", Score: 100},
+	}
+	names := func(l []*HealthScore) string {
+		var out []string
+		for _, o := range l {
+			out = append(out, o.Name)
+		}
+		return strings.Join(out, ",")
+	}
+	for _, c := range []struct{ key, want string }{
+		{"", "b,a,C,d"},
+		{"score", "b,a,C,d"},
+		{"bogus", "b,a,C,d"},
+		{"-score", "d,C,b,a"}, // ties keep the default order
+		{"name", "a,b,C,d"},   // case-insensitive
+		{"-name", "d,C,b,a"},
+		{"kind", "b,C,d,a"},
+		{"issues", "b,a,C,d"}, // most first, ties in default order
+		{"-issues", "d,a,C,b"},
+	} {
+		got := sortHealth(all, c.key)
+		if names(got) != c.want {
+			t.Errorf("sort=%q: %s, want %s", c.key, names(got), c.want)
+		}
+	}
+	if names(all) != "b,a,C,d" {
+		t.Errorf("sortHealth changed its input: %s", names(all))
+	}
+}

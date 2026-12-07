@@ -1,33 +1,60 @@
 import "./storage.css";
+import "./report.css";
+import "./fabric.css";
 import { Fragment } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, healthCats, healthPath, num, qs, type HealthKind, type HealthResp, type HealthScore } from "../api";
+import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
+import { api, arrayLabel, healthCats, healthPath, num, qs, type HealthKind, type HealthResp, type HealthScore } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { FilterInput } from "../components/FilterInput";
+import { Purpose } from "../components/Purpose";
 
 const PAGE = 50;
 
 const kindLabel: Record<string, string> = { powermax: "PowerMax", powerflex: "PowerFlex", netapp: "NetApp", switch: "Switch", host: "ESXi host" };
 const sevLabel: Record<string, string> = { crit: "Critical", warn: "Warning", info: "Info" };
 
-function Tile({ k, on, click }: { k: HealthKind; on: boolean; click: () => void }) {
+// Short tile titles: the long API labels ("PowerFlex systems") wrap at laptop width.
+const tileLabel: Record<string, string> = { powermax: "PowerMax", powerflex: "PowerFlex", netapp: "NetApp", switch: "Switches", host: "ESXi hosts" };
+const kinds = ["powermax", "powerflex", "netapp", "switch", "host"] as const;
+
+// Display name: PowerMax serials as everywhere else (PMAX …0597), the vCenter prefix off host names (shown beside).
+function shortName(o: Pick<HealthScore, "Kind" | "Name" | "Label">): string {
+  const kl = kindLabel[o.Kind];
+  // "PowerMax 000197900597" under Kind "PowerMax": drop the repeated kind.
+  const lbl = kl && o.Label.startsWith(kl + " ") ? o.Label.slice(kl.length + 1) : o.Label;
+  return arrayLabel(lbl);
+}
+
+// Sortable columns: server sort key and the direction its first click means (worst score, most issues first).
+const sortCols: Record<string, { label: string; desc: boolean; num?: boolean }> = {
+  score: { label: "Score", desc: false },
+  name: { label: "Name", desc: false },
+  kind: { label: "Kind", desc: false },
+  issues: { label: "Issues", desc: true, num: true },
+};
+
+function Tile({ k, low, on, click }: { k: HealthKind; low?: HealthScore; on: boolean; click: () => void }) {
   const color = !k.Total ? "" : k.Poor ? "poor" : k.Fair ? "fair" : "good";
+  // Name the lowest object so the tile answers "which one" without a click.
+  const lowName = low && low.Score === k.Lowest ? shortName(low) : "";
   return (
-    <button type="button" className={`pn rp-tile hs-tile${on ? " on" : ""}`} aria-pressed={on} onClick={click} disabled={!k.Total}>
-      <span className="rp-t">{k.Label}</span>
-      <b className={`hs-${color}`}>{k.Lowest ?? "–"}<small> lowest</small></b>
-      <small>
-        {k.Total ? <>{num(k.Poor)} poor, {num(k.Fair)} fair, {num(k.Good)} good</> : "none known"}
-        {k.Uncertain ? <>, {num(k.Uncertain)} uncertain</> : null}
-      </small>
+    <button type="button" className={`pn rp-tile hs-tile${on ? " on" : ""}`} aria-pressed={on} onClick={click} disabled={!k.Total} title={lowName ? `${k.Label}: lowest ${low!.Name} (${k.Lowest})` : k.Label}>
+      <span className="rp-t">{tileLabel[k.Kind] ?? k.Label}</span>
+      <span className="hs-low"><b className={`hs-${color}`}>{k.Lowest ?? "–"}</b><small>{lowName || (k.Total ? "lowest" : "")}</small></span>
+      {k.Total ? (
+        <>
+          <small><span className={k.Poor ? "hs-n poor" : "hs-n"}>{num(k.Poor)} poor</span> · <span className={k.Fair ? "hs-n fair" : "hs-n"}>{num(k.Fair)} fair</span></small>
+          <small>{num(k.Total)} scored{k.Uncertain ? ` · ${num(k.Uncertain)} uncertain` : ""}</small>
+        </>
+      ) : <small>none known</small>}
     </button>
   );
 }
 
 function Drill({ o }: { o: HealthScore }) {
   const q = useQuery({ queryKey: ["healthscore", o.Kind, o.Name], queryFn: ({ signal }) => api<HealthScore>(healthPath(o.Kind, o.Name), signal) });
-  if (q.isPending) return <p className="note">Loading…</p>;
+  if (q.isPending) return <div className="hs-drill" aria-busy="true"><span className="skel" style={{ width: 420, maxWidth: "100%" }} /><span className="skel" style={{ width: 280, maxWidth: "100%" }} /></div>;
   if (q.isError) return <p className="note warn">{String(q.error)}</p>;
   const d = q.data;
   return (
@@ -68,6 +95,7 @@ export function HealthPage() {
   const text = sp.get("q") ?? "";
   const open = sp.get("open") ?? "";
   const offset = Number(sp.get("offset") ?? 0) || 0;
+  const sort = sp.get("sort") ?? "";
   const set = (kv: Record<string, string>) => {
     const n = new URLSearchParams(sp);
     for (const [k, v] of Object.entries(kv)) {
@@ -77,51 +105,104 @@ export function HealthPage() {
     if (!("offset" in kv)) n.delete("offset");
     setSp(n, { replace: true });
   };
-  const url = `/api/health/scores${qs({ kind, color, q: text, offset, limit: PAGE })}`;
+  const url = `/api/health/scores${qs({ kind, color, q: text, sort, offset, limit: PAGE })}`;
+  // The lowest object of each kind for the tiles: one tiny cached call per kind.
+  const lows = useQueries({
+    queries: kinds.map((k) => {
+      const u = `/api/health/scores${qs({ kind: k, sort: "score", limit: 1 })}`;
+      return { queryKey: ["health", u], queryFn: ({ signal }: { signal: AbortSignal }) => api<HealthResp>(u, signal), staleTime: 60_000, refetchInterval: 60_000 };
+    }),
+  });
   const q = useQuery({ queryKey: ["health", url], queryFn: ({ signal }) => api<HealthResp>(url, signal), refetchInterval: 60_000, placeholderData: keepPreviousData });
-  if (q.isPending) return <Loading what="health scores" />;
-  if (q.isError) return <Failed error={q.error} />;
+  // The title stays put while the scores load or fail, as on every other page.
+  const head = (sub: string, how?: HealthResp["Points"]) => (
+    <div className="st-head">
+      <div><h1>Health scores{sub && <small>{sub}</small>}</h1><Purpose /></div>
+      {how && (
+        <details className="fz-how hs-how">
+          <summary>How it's scored</summary>
+          <p>
+            Each array, switch and host starts at 100 per category. An open issue takes {how.crit} (critical), {how.warn} (warning) or {how.info} (info).
+            The score is the worst category: good 95 and up, fair 71 to 94, poor 70 or less. Stale data marks a score with "?". It never lowers it.
+          </p>
+        </details>
+      )}
+    </div>
+  );
+  if (q.isPending) return <>{head("")}<Loading what="health scores" /></>;
+  if (q.isError) return <>{head("")}<Failed error={q.error} onRetry={() => q.refetch()} /></>;
   const d = q.data;
   const poor = d.Kinds.reduce((n, k) => n + k.Poor, 0);
+  // Colour counts follow the kind tile: "Poor 21" when ESXi hosts is picked.
+  const ks = kind ? d.Kinds.filter((k) => k.Kind === kind) : d.Kinds;
+  const byColor: Record<string, number> = {
+    "": ks.reduce((n, k) => n + k.Total, 0),
+    poor: ks.reduce((n, k) => n + k.Poor, 0),
+    fair: ks.reduce((n, k) => n + k.Fair, 0),
+    good: ks.reduce((n, k) => n + k.Good, 0),
+  };
+  // Default order is worst score first ("score" ascending); "-key" reverses a column's first-click direction.
+  const sk = sort.replace(/^-/, "") || "score";
+  const th = (k: string) => {
+    const c = sortCols[k];
+    const on = sk === k;
+    const desc = on ? c.desc !== sort.startsWith("-") : c.desc;
+    return (
+      <th className={c.num ? "r" : undefined} aria-sort={on ? (desc ? "descending" : "ascending") : undefined}>
+        <button type="button" className={on ? "on" : undefined} title={`Sort by ${c.label.toLowerCase()}`}
+          onClick={() => set({ sort: on && !sort.startsWith("-") ? `-${k}` : k === "score" ? "" : k })}>
+          {c.label}<span className="sortmark" aria-hidden="true">{on ? (desc ? "↓" : "↑") : "↕"}</span>
+        </button>
+      </th>
+    );
+  };
   return (
     <>
-      <div className="st-head">
-        <h1>Health<small>{poor ? `${num(poor)} poor` : "nothing poor"}</small></h1>
-        <p className="note">
-          Each array, switch and host starts at 100. Every open issue takes {d.Points.crit} (critical), {d.Points.warn} (warning) or {d.Points.info} (info).
-          The colour is the worst category's: good 95+, fair 71-94, poor 70 or less. Stale data marks a score uncertain, it never lowers it.
-        </p>
-      </div>
+      {head(poor ? `${num(poor)} poor` : "nothing poor", d.Points)}
       {d.Errors.length ? <p className="note warn">Some inputs were not read: {d.Errors.join("; ")}</p> : null}
-      <div className="rp-tiles">
-        {d.Kinds.map((k) => <Tile key={k.Kind} k={k} on={kind === k.Kind} click={() => set({ kind: kind === k.Kind ? "" : k.Kind })} />)}
+      <div className="hs-tiles">
+        {d.Kinds.map((k) => <Tile key={k.Kind} k={k} low={lows[kinds.indexOf(k.Kind as (typeof kinds)[number])]?.data?.Scores[0]} on={kind === k.Kind} click={() => set({ kind: kind === k.Kind ? "" : k.Kind })} />)}
       </div>
       <div className="rp-tools">
         <div className="seg sm" role="group" aria-label="Colour">
           {["", "poor", "fair", "good"].map((c) => (
-            <button key={c} type="button" aria-pressed={color === c} onClick={() => set({ color: c })}>{c ? c[0].toUpperCase() + c.slice(1) : "All"}</button>
+            <button key={c} type="button" aria-pressed={color === c} onClick={() => set({ color: c })}>{c ? c[0].toUpperCase() + c.slice(1) : "All"}<small>{num(byColor[c])}</small></button>
           ))}
         </div>
         <FilterInput className="inp" aria-label="Filter" value={text} placeholder="Name or issue" onCommit={(v) => set({ q: v })} />
+        {kind || color || text ? <button type="button" className="btn xs" onClick={() => set({ kind: "", color: "", q: "" })}>Clear</button> : null}
+        <span className="note">Click a row to see its issues.</span>
       </div>
       {!d.Scores.length ? (
-        <section className="pn rp-empty"><p>Nothing matches.</p></section>
+        <section className="pn rp-empty hs-empty">
+          <p>Nothing matches.</p>
+          {(kind || color || text) && <button type="button" className="btn xs" onClick={() => set({ kind: "", color: "", q: "" })}>Clear filters</button>}
+        </section>
       ) : (
         <section className="pn fadein" aria-label="Scores">
           <table className="fixed hs-tbl" style={{ opacity: q.isPlaceholderData ? 0.5 : 1 }}>
-            <thead><tr><th className="r">Score</th><th>Object</th><th>Kind</th><th>Worst</th><th>Top issue</th><th className="r">Issues</th></tr></thead>
+            <thead><tr>{th("score")}{th("name")}{th("kind")}<th>Worst</th><th>Top issue</th>{th("issues")}</tr></thead>
             <tbody>
               {d.Scores.map((o) => {
                 const id = `${o.Kind}/${o.Name}`;
                 const isOpen = open === o.Name;
+                const toggle = () => set({ open: isOpen ? "" : o.Name, offset: offset ? String(offset) : "" });
+                const kl = kindLabel[o.Kind];
+                const lbl = shortName(o);
                 return (
                   <Fragment key={id}>
-                    <tr className={`hs-row${isOpen ? " on" : ""}`} onClick={() => set({ open: isOpen ? "" : o.Name, offset: offset ? String(offset) : "" })}>
-                      <td className="r"><span className={`hs-score ${o.Color}`}>{o.Score}{o.Uncertain ? <small title={o.Note}>?</small> : null}</span></td>
-                      <td title={o.Name}>{o.Link ? <Link to={o.Link} onClick={(e) => e.stopPropagation()}>{o.Label}</Link> : o.Label}{o.Kind === "host" ? <small className="note"> {o.Name.split("/")[0]}</small> : null}</td>
-                      <td>{kindLabel[o.Kind]}</td>
+                    <tr
+                      className={`hs-row${isOpen ? " on" : ""}`}
+                      tabIndex={0}
+                      aria-expanded={isOpen}
+                      onClick={toggle}
+                      onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(); } }}
+                    >
+                      <td><span className={`hs-score ${o.Color}`} title={o.Uncertain ? `Uncertain: ${o.Note}` : undefined}>{o.Score}{o.Uncertain ? <small>?</small> : null}</span></td>
+                      <td title={o.Name}><span className="hs-chev" aria-hidden="true">›</span>{o.Link ? <Link to={o.Link} onClick={(e) => e.stopPropagation()}>{lbl}</Link> : <span className="hs-nm">{lbl}</span>}{o.Kind === "host" ? <small className="note"> {o.Name.split("/")[0]}</small> : null}</td>
+                      <td>{kl}</td>
                       <td>{o.Worst ? healthCats[o.Worst] : "–"}</td>
-                      <td>{o.Top || "–"}</td>
+                      <td title={o.Top || undefined}>{o.Top || "–"}</td>
                       <td className="r">{o.Issues ? num(o.Issues) : "–"}</td>
                     </tr>
                     {isOpen && <tr className="hs-open"><td colSpan={6}><Drill o={o} /></td></tr>}

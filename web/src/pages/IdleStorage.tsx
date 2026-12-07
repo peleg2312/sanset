@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { api, arrayLabel, bytes, num, qs, refLink, type IdleItem, type IdleResp } from "../api";
 import { useUrlState } from "../components/urlState";
+import { FilterInput } from "../components/FilterInput";
 
 const PAGE = 10;
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["powerflex", "PowerFlex"], ["netapp", "NetApp"]];
@@ -68,12 +69,12 @@ export function IdleStorage() {
   return (
     <section className="pn">
       <div className="ph">
-        <h2>No I/O for {d?.Days ?? 30} days<span className="count">{d ? `${num(all.n)} objects${all.b ? `, ${bytes(all.b)}` : ""}` : ""}</span></h2>
+        <h2>No I/O for {d?.Days ?? 30} days{d && all.b ? <span className="count">{bytes(all.b)}</span> : null}</h2>
         <div className="tools">
-          <input className="inp st-q" type="search" placeholder="Name, array, owner or user" value={idq} onChange={(e) => set({ idq: e.target.value, ido: 0 })} aria-label="Find an idle object" />
+          <FilterInput className="inp sm" style={{ width: 220 }} type="search" placeholder="Name, array, owner or user" value={idq} onCommit={(v) => set({ idq: v, ido: 0 })} aria-label="Find an idle object" />
           <div className="seg sm" role="group" aria-label="Platform">
             {platforms.map(([v, l]) => (
-              <button key={v} type="button" aria-pressed={idp === v} onClick={() => set({ idp: v, ido: 0 })}>{l}{v && d?.Totals?.[v] ? ` ${num(d.Totals[v].Count)}` : ""}</button>
+              <button key={v} type="button" aria-pressed={idp === v} onClick={() => set({ idp: v, ido: 0 })}>{l}{v ? (d?.Totals?.[v] ? <small>{num(d.Totals[v].Count)}</small> : null) : d ? <small>{num(all.n)}</small> : null}</button>
             ))}
           </div>
           <button type="button" className="btn xs" disabled={!d || d.Total === 0} onClick={exportCSV} title="CSV of the filtered list. SANset changes nothing.">Export</button>
@@ -88,7 +89,7 @@ export function IdleStorage() {
       ) : (
         <div className="scroll">
           <table className="st-tbl fixed st-1l" style={{ opacity: q.isPlaceholderData ? 0.5 : 1, transition: "opacity .18s" }}>
-            <colgroup><col style={{ width: "24%" }} /><col style={{ width: "10%" }} /><col style={{ width: "9%" }} /><col style={{ width: "9%" }} /><col style={{ width: "16%" }} /><col style={{ width: "9%" }} /><col /></colgroup>
+            <colgroup><col style={{ width: "22%" }} /><col style={{ width: "10%" }} /><col style={{ width: "8%" }} /><col style={{ width: "9%" }} /><col style={{ width: "15%" }} /><col style={{ width: "8%" }} /><col /></colgroup>
             <thead>
               <tr>
                 <Th id="name" first="name" sort={ids} set={sortBy}>Object</Th>
@@ -104,12 +105,14 @@ export function IdleStorage() {
               {d.Rows.map((it) => (
                 <tr key={it.Platform + it.Array + it.Where + it.Name}>
                   <td title={`${it.Name}, highest ${it.PeakIOPS.toFixed(2)} IOPS in ${d.Days} days`}>
-                    {it.Ref ? <Link to={refLink("lun", it.Ref)}><b>{it.Name}</b></Link> : <b>{it.Name}</b>}
+                    {it.Ref ? <Link to={refLink("lun", it.Ref)}><b>{it.Name}</b></Link>
+                      : it.Platform === "powermax" && it.Kind === "group" ? <Link to={`/luns${qs({ group: `${it.Array}/${it.Name}` })}`} title="Show its LUNs"><b>{it.Name}</b></Link>
+                      : <b>{it.Name}</b>}
                     <span className="sub">{platName[it.Platform]} {it.Kind === "lun" ? "LUN" : kindWord[it.Kind]?.toLowerCase()}{it.Kind === "group" && it.Devices > 1 ? `, ${num(it.Devices)} LUNs` : ""}</span>
                   </td>
                   <td title={`${it.Array}${it.Where ? ` · ${it.Where}` : ""}`}>{arrayLabel(it.Array)}{it.Where && <span className="sub">{it.Where}</span>}</td>
                   <td className="n">{bytes(it.SizeBytes)}</td>
-                  <td className="n">{it.UsedBytes != null ? bytes(it.UsedBytes) : <span className="muted" title="The source gives no written figure">?</span>}</td>
+                  <td className="n">{it.UsedBytes != null ? bytes(it.UsedBytes) : <span className="muted" title="The source gives no written figure">n/a</span>}</td>
                   <td><Users it={it} /></td>
                   <td title={it.OwnerBy === "name" ? "From the name (owner rules)" : it.OwnerBy === "use" ? "From who uses it" : "No user found"}>{it.OwnerBy === "none" ? <span className="muted">{it.Owner}</span> : it.Owner}</td>
                   <td className="note" title={it.Note}>{it.Note}</td>

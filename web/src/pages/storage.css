@@ -2,7 +2,7 @@
    Classes are prefixed st- (pages) and pt- (PagedTable). */
 
 /* PagedTable: count line, loading skeleton and the fade while a new sort or filter loads. */
-.pt-count { margin: 0 0 6px; font-size: 12.5px; min-height: 18px; }
+.pt-count { margin: 0 0 6px; font-size: 12.5px; line-height: 18px; height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pt-upd { margin-left: 8px; color: var(--ink-2); display: inline-block; animation: ss-fade .2s ease-out both; }
 .pt-box tbody { transition: opacity .18s ease-out; }
 .pt-busy tbody { opacity: .5; }
@@ -25,7 +25,6 @@
 .st-bar .tog { min-height: 32px; font-size: 13px; }
 .st-bar .st-push { margin-left: auto; }
 .st-bar .linkish { font-size: 13px; }
-.st-bar .st-lbl { font-size: 12.5px; color: var(--muted); font-weight: 600; }
 .st-sub { margin: -8px 0 0; font-size: 12.5px; }
 
 /* Slim KPI strip, same shape as the VM list's: one panel, number and label on one line. */
@@ -74,19 +73,13 @@
 .st-card .st-cardtop b { font: 700 15px Sora, sans-serif; }
 .st-card .st-cardline { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .st-card .st-cardline b { color: var(--ink); }
-.st-ns { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 5px 8px; margin: 0 -8px; border-radius: 6px; font-size: 13px; transition: background-color .15s; }
+.st-ns { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; padding: 5px 8px; margin: 0 -8px; border-radius: 6px; font-size: 13px; transition: background-color .15s; }
 .st-ns:hover { background: #faf6f1; }
 .st-ns[aria-pressed="true"] { background: var(--line-2); }
 .st-ns:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
-.st-ns { row-gap: 0; }
 .st-ns .st-nsn { grid-row: 1; grid-column: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-ns .st-nss { grid-row: 1; grid-column: 2; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.st-ns small { grid-row: 2; grid-column: 1; display: block; min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* On a laptop the narrower list gives the namespace the full line; its size moves beside the volume count. */
-@media (max-width: 1279px) {
-  .st-ns .st-nsn { grid-column: 1 / -1; }
-  .st-ns .st-nss { grid-row: 2; font-size: 12px; color: var(--ink-2); }
-}
+.st-ns small { grid-row: 2; grid-column: 1 / -1; display: block; min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Capacity */
 .st-treemap { padding: 10px; gap: 4px; }
@@ -148,8 +141,9 @@
 .lat-x { margin-left: 5px; font-size: 11.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* OpenShift: stale-volume flags beside the title; legend counts. */
-.st-flags { display: flex; gap: 14px; align-self: center; }
-.st-flags .linkish { font-size: 13px; font-weight: 600; }
+.st-legline { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; margin-top: -8px; min-height: 18px; }
+.st-flags { display: flex; gap: 14px; margin: 0; }
+.st-flags .linkish { font-size: 12.5px; font-weight: 600; }
 .st-flags .linkish[aria-pressed="true"] { text-decoration-thickness: 2px; }
 .legend .st-lgn { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; margin-left: 2px; }
 
@@ -164,8 +158,12 @@
 .st-tbl tr[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 0 var(--ink); }
 
 /* LUN list: a storage group's numbers show once; the next rows of the same group are quiet. */
-.st-rep { opacity: .38; }
-.st-rep .crit, .st-rep .warn { color: var(--ink-2); }
+/* Muted text, not faded: a faded row reads as loading or disabled (the busy table fades too). */
+.st-rep, .st-rep a { color: var(--muted); }
+.st-rep .crit, .st-rep .warn { color: var(--muted); }
+.st-rep b { font-weight: 400 !important; }
+.st-rep .lat-x { display: none; }
+.st-rep .spark { opacity: .3; }
 
 /* 24 h line that fills its column (Spark fluid). */
 .spark.fluid { display: block; width: 100%; min-width: 56px; max-width: 96px; }
@@ -182,22 +180,35 @@
 .st-legend { min-height: 18px; }
 
 /* Slow VMs by cause: the group opens its LUNs, the count lists only its VMs; both read as text until hovered. */
-.vml-clist .cz-group, .vml-clist .cz-cnt { color: var(--ink); text-decoration: none; }
-.vml-clist .cz-group:hover, .vml-clist .cz-cnt:hover { text-decoration: underline; text-underline-offset: 3px; }
-.vml-clist .cz-cnt { padding: 4px 2px; border-radius: 4px; }
+.vml-clist .cz-group { color: var(--ink); text-decoration: none; }
+.vml-clist .cz-group:hover { text-decoration: underline; text-underline-offset: 3px; }
+/* The row's one action: list the cause's VMs. Numbers line up down the list. */
+.vml-causes .vml-clist li { grid-template-columns: 22px minmax(0, 1fr) auto; }
+.vml-clist .btn.cz-cnt { min-width: 76px; justify-content: flex-end; font-variant-numeric: tabular-nums; }
 
 /* VM list KPI tiles: the one whose filter is on reads as pressed (same look as the storage KPI buttons). */
 .vml-kpi[aria-current="true"] { background: var(--line-2); color: var(--ink); box-shadow: inset 0 -3px 0 var(--ink); }
 .vml-kpi:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+/* Signal colour stays on the number, as on Home: the global a.crit would also redden and bolden the label. */
+a.vml-kpi.crit, a.vml-kpi.warn { color: var(--ink-2); font-weight: 400; }
+a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { color: var(--ink); }
 
-/* VM list filters: the name box stops at the LUN list's width so the toggles sit beside it, not far right. */
+/* VM list filters: the name box stops at the LUN list's width so the toggles sit beside it, not far right.
+   Same 32 px controls as the LUN and OpenShift filter rows. */
 .vml-filters .inp { max-width: 360px; }
+.pn.vml-filters .inp, .pn.vml-filters .sel { height: 32px; font-size: 13.5px; }
+.pn.vml-filters .seg button, .pn.vml-filters .tog { min-height: 32px; font-size: 13px; }
+/* On a laptop the selects size to the picked option, so "All vCenters" is never cut. */
+@supports (field-sizing: content) {
+  @media (max-width: 1279px) {
+    .pn.vml-filters .sel { field-sizing: content; flex: 0 0 auto; min-width: 0; max-width: 190px; }
+  }
+}
 
 /* Storage group in the LUN list: a quiet link that narrows the list to that group. */
 .st-glink { color: inherit; text-decoration: none; }
 .st-glink:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* Replication */
-.rp-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 12px; }
 .rp-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 16px; text-align: left; cursor: pointer; font: inherit; color: inherit; }
 .rp-tile.on { outline: 2px solid var(--ink); }
 .rp-tile .rp-t { font-size: 12px; font-weight: 600; color: var(--ink-2); text-transform: uppercase; letter-spacing: .04em; }
@@ -227,9 +238,6 @@
 .ap-tbl th, .ap-tbl td { padding: 6px 10px; }
 .ap-tbl th:first-child { width: 22%; }
 .ap-tbl .ap-none td { background: var(--sand-2); }
-.ap-w { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
-.ap-w .dbar { width: 60px; }
-.ap-w > span:last-child { min-width: 88px; text-align: right; }
 
 /* LUN list on a laptop: narrower selects so the sort stays on the filter line. */
 @media (max-width: 1279px) {
@@ -237,6 +245,10 @@
   .st-lunbar .sel { flex-basis: 108px; min-width: 100px; }
   .st-lunbar .seg button { padding: 0 9px; }
 }
+/* A filter pill that only removes itself: "×" after its label. */
+.tog.st-x span[aria-hidden] { margin-left: 7px; font-size: 14px; line-height: 1; opacity: .75; }
+.tog.st-x:hover span[aria-hidden] { opacity: 1; }
+
 /* A quiet group cell that holds a second line (the app) keeps it on its own line. */
 .st-rep:has(> .sub) { display: block; }
 
@@ -278,3 +290,19 @@
 .hs-ded th:nth-child(5) { width: 70px; }
 .hs-ded .r { text-align: right; }
 .hs-ded .note { margin: 2px 0 0; }
+
+/* Slow VMs by cause: whole chips only (the rest wrap onto a hidden line), then "+N more"; no fade. */
+.vml-clist .chips.cz-chips { display: flex; align-items: center; gap: 6px; -webkit-mask-image: none; mask-image: none; }
+.vml-clist .cz-wrap { display: flex; flex-wrap: wrap; align-content: flex-start; flex: 0 1 auto; min-width: 0; height: 20px; overflow: hidden; }
+.vml-clist .cz-wrap .chip { flex: none; margin: 0 4px 0 0; line-height: 18px; }
+.vml-clist .cz-more { flex: none; font-size: 12px; color: var(--muted); text-decoration: none; white-space: nowrap; }
+.vml-clist .cz-more:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+
+/* OpenShift claim: a long name is cut in the middle, so its last characters (the replica) stay in view. */
+.st-1l td .st-mid { display: flex; min-width: 0; }
+.st-mid > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-mid > span + span { flex: none; white-space: pre; }
+
+/* Focus rings that the clipping parents would cut: draw them inside. */
+.pt-box:focus-visible { outline-offset: -2px; box-shadow: none; border-radius: 8px; }
+.vml-clist .cz-wrap .chip:focus-visible, .vml-clist .cz-more:focus-visible { outline-offset: -1px; box-shadow: none; border-radius: 999px; }
