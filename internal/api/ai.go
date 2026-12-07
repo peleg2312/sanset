@@ -52,8 +52,20 @@ type ModelClient interface {
 // Assistant is the in-app AI.
 type Assistant struct {
 	Model ModelClient
-	busy  chan struct{}
+	// Demo shows the AI buttons without a model: Explain returns SANset's
+	// rule-built text, marked as a demo sample. Used by the browser demo only.
+	Demo bool
+	busy chan struct{}
 }
+
+// DemoAssistant is the browser demo's assistant: no model, sample answers.
+func DemoAssistant() *Assistant {
+	return &Assistant{Demo: true, busy: make(chan struct{}, 4)}
+}
+
+const demoModel = "demo sample"
+
+func (a *Assistant) demo() bool { return a != nil && a.Model == nil && a.Demo }
 
 // NewAssistant wraps a model client; at most 4 answers run at once.
 func NewAssistant(m ModelClient) *Assistant {
@@ -86,7 +98,10 @@ func (s *Server) aiRoutes(mux *http.ServeMux) {
 		if s.AI != nil && s.AI.Model != nil {
 			model = s.AI.Model.Name()
 		}
-		writeJSON(w, map[string]any{"Model": model, "Examples": askExamples})
+		if s.AI.demo() {
+			model = demoModel
+		}
+		writeJSON(w, map[string]any{"Model": model, "Demo": s.AI.demo(), "Examples": askExamples})
 	})
 	mux.HandleFunc("POST /api/ai/explain", s.aiExplain)
 	mux.HandleFunc("POST /api/ai/ask", s.aiAsk)
@@ -123,6 +138,11 @@ func (s *Server) aiExplain(w http.ResponseWriter, r *http.Request) {
 	var d Diagnosis
 	json.Unmarshal(b, &d)
 	plain := explainPlain(&d)
+	if s.AI.demo() {
+		writeJSON(w, explainResp{Text: explainDemo(&d), By: demoModel,
+			Note: "Built by SANset's rules, because the demo has no AI model. On site, the model behind your gateway writes this from the same checks"})
+		return
+	}
 	if s.AI == nil || s.AI.Model == nil {
 		writeJSON(w, explainResp{Text: plain, By: "sanset"})
 		return
@@ -242,6 +262,22 @@ func explainPlain(d *Diagnosis) string {
 		b.WriteString(" First check: " + strings.TrimSuffix(d.Verdict.Next[0], ".") + ".")
 	}
 	return b.String()
+}
+
+// explainDemo is explainPlain plus the remaining next steps, close to what a model writes.
+func explainDemo(d *Diagnosis) string {
+	t := explainPlain(d)
+	if d.Verdict.State != "cause" || len(d.Verdict.Next) < 2 {
+		return t
+	}
+	var rest []string
+	for _, n := range d.Verdict.Next[1:] {
+		if len(rest) == 2 {
+			break
+		}
+		rest = append(rest, strings.TrimSuffix(n, "."))
+	}
+	return t + " Then: " + strings.Join(rest, "; ") + "."
 }
 
 type askReq struct {
