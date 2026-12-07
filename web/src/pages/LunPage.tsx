@@ -1,8 +1,9 @@
+import { lunHealthQ, lunQ } from "../queries";
 import "./storage.css";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, bytes, enc, latState, ms, num, platformName, platformOf, refLink, type DeviceHealth, type DevicePath, type LUNDetail } from "../api";
+import { api, arrayLabel, bytes, enc, latState, ms, num, platformName, platformOf, refLink, type DeviceHealth, type DevicePath } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
@@ -212,8 +213,8 @@ function DeviceNow({ naa, dev }: { naa: string; dev: string }) {
 
 export function LunPage() {
   const { naa = "" } = useParams();
-  const q = useQuery({ queryKey: ["lun", naa], queryFn: ({ signal }) => api<LUNDetail>(`/api/luns/${enc(naa)}`, signal) });
-  const hq = useQuery({ queryKey: ["lunhealth", naa], queryFn: ({ signal }) => api<DeviceHealth>(`/api/luns/${enc(naa)}/health`, signal), retry: false, refetchInterval: 60_000 });
+  const q = useQuery(lunQ(naa));
+  const hq = useQuery({ ...lunHealthQ(naa), refetchInterval: 60_000 });
   const g0 = q.data?.PowerMax && (q.data.PowerMax.StorageGroups ?? [])[0];
   const gs = useStat(g0 ? `${q.data!.PowerMax!.Array}/${g0}` : "", "group");
   const pfv = q.data?.PowerFlex;

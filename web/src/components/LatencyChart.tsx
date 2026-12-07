@@ -2,7 +2,8 @@ import "uplot/dist/uPlot.min.css";
 import { useEffect, useRef } from "react";
 import uPlot from "uplot";
 import { useQuery } from "@tanstack/react-query";
-import { api, ApiError, enc, qs, type Change, type Latency } from "../api";
+import { ApiError, type Change, type Latency } from "../api";
+import { latencyQ } from "../queries";
 
 const lines: [string, string, string][] = [
   ["sanset_vm_write_latency_ms", "Write latency, ms", "#cf3f1c"],
@@ -45,11 +46,7 @@ function changeMarks(marks: Change[]): uPlot.Plugin {
 const noMarks: Change[] = [];
 
 export function LatencyChart({ vc, name, range, marks = noMarks }: { vc: string; name: string; range: string; marks?: Change[] }) {
-  const q = useQuery({
-    queryKey: ["latency", vc, name, range],
-    queryFn: ({ signal }) => api<Latency>(`/api/vms/${enc(vc)}/${enc(name)}/latency${qs({ range })}`, signal),
-    retry: false,
-  });
+  const q = useQuery(latencyQ(vc, name, range));
   const el = useRef<HTMLDivElement>(null);
 
   useEffect(() => {

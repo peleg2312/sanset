@@ -1,7 +1,8 @@
+import { hostQ } from "../queries";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, enc, issueText, num, type HBAHop, type HostDetail } from "../api";
+import { enc, issueText, num, type HBAHop } from "../api";
 import { Failed, Loading } from "../components/Status";
 import "./vm.css";
 import { PathChanges } from "../components/ChangeList";
@@ -17,7 +18,7 @@ function hbaState(hop: HBAHop): HBAState {
 export function HostPage() {
   const { vc = "", name = "" } = useParams();
   const [allVMs, setAllVMs] = useState(false);
-  const q = useQuery({ queryKey: ["host", vc, name], queryFn: ({ signal }) => api<HostDetail>(`/api/hosts/${enc(vc)}/${enc(name)}`, signal) });
+  const q = useQuery(hostQ(vc, name));
   if (q.isPending) return <Loading what={name} />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;

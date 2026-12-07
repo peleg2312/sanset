@@ -1,0 +1,21 @@
+import { queryOptions } from "@tanstack/react-query";
+import { api, enc, qs, type DeviceHealth, type Diagnosis, type FabricOverview, type HopHealth, type HostDetail, type Latency, type LUNDetail, type VMDetail } from "./api";
+
+// Queries that a page and the link prefetcher (prefetch.ts) both ask for: one key and one URL each,
+// so a prefetched answer is the one the page reads.
+export const vmQ = (vc: string, name: string) =>
+  queryOptions({ queryKey: ["vm", vc, name], queryFn: ({ signal }) => api<VMDetail>(`/api/vms/${enc(vc)}/${enc(name)}`, signal) });
+export const hopsQ = (vc: string, name: string) =>
+  queryOptions({ queryKey: ["hops", vc, name], queryFn: ({ signal }) => api<HopHealth>(`/api/vms/${enc(vc)}/${enc(name)}/hops`, signal), retry: false });
+export const diagnosisQ = (vc: string, name: string) =>
+  queryOptions({ queryKey: ["diagnosis", vc, name], queryFn: ({ signal }) => api<Diagnosis>(`/api/vms/${enc(vc)}/${enc(name)}/diagnosis`, signal), retry: false });
+export const latencyQ = (vc: string, name: string, range: string) =>
+  queryOptions({ queryKey: ["latency", vc, name, range], queryFn: ({ signal }) => api<Latency>(`/api/vms/${enc(vc)}/${enc(name)}/latency${qs({ range })}`, signal), retry: false });
+export const hostQ = (vc: string, name: string) =>
+  queryOptions({ queryKey: ["host", vc, name], queryFn: ({ signal }) => api<HostDetail>(`/api/hosts/${enc(vc)}/${enc(name)}`, signal) });
+export const lunQ = (naa: string) =>
+  queryOptions({ queryKey: ["lun", naa], queryFn: ({ signal }) => api<LUNDetail>(`/api/luns/${enc(naa)}`, signal) });
+export const lunHealthQ = (naa: string) =>
+  queryOptions({ queryKey: ["lunhealth", naa], queryFn: ({ signal }) => api<DeviceHealth>(`/api/luns/${enc(naa)}/health`, signal), retry: false });
+export const fabricQ = () =>
+  queryOptions({ queryKey: ["fabric"], queryFn: ({ signal }) => api<FabricOverview>("/api/fabric", signal) });

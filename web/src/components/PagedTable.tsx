@@ -58,6 +58,10 @@ export function PagedTable<T>(props: {
   // a new sort or filter without a saved offset starts at the top.
   const restore = useRef<{ key: string; to: number } | null>(null);
   if (restore.current?.key !== key) restore.current = { key, to: scrollAt.get(key) ?? 0 };
+  const items = v.getVirtualItems();
+  // Rows drawn: on the first render the virtualizer has no scroll element yet and draws none, so the
+  // box is too short to scroll and setting scrollTop would clamp to 0 (Back lost its place on the VM list).
+  const drawn = items.length > 0 || rows.length === 0;
   useLayoutEffect(() => {
     const r = restore.current;
     if (!box.current || !r || r.to < 0) return;
@@ -65,15 +69,14 @@ export function PagedTable<T>(props: {
       box.current.scrollTop = 0;
       return;
     }
-    if (q.isSuccess) {
+    if (q.isSuccess && drawn) {
       box.current.scrollTop = r.to;
       r.to = -1;
     }
-  }, [key, q.isPlaceholderData, q.isSuccess]);
+  }, [key, q.isPlaceholderData, q.isSuccess, drawn]);
   const onScroll = () => {
     if (box.current && restore.current?.to === -1) scrollAt.set(key, box.current.scrollTop);
   };
-  const items = v.getVirtualItems();
   const last = items[items.length - 1];
   const nearEnd = !!last && last.index >= rows.length - 20;
   useEffect(() => {
