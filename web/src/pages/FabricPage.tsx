@@ -111,8 +111,7 @@ export function FabricList() {
   const zonesCol = sw.some((s) => !s.ZonesRead) && sw.some((s) => s.ZonesRead);
   return (
     <div className="fz">
-      <div className="fz-head"><h1>Fabrics and zones</h1></div>
-      <div className="fz-sub">{parts.length ? `Ports: ${parts.join(", ")}.` : "Every port normal."} Last hour.</div>
+      <div className="fz-head"><h1>Fabrics and zones<small>{parts.length ? `ports: ${parts.join(" · ")}` : "every port normal"}, last hour</small></h1></div>
       {!h.Metrics && <div className="note">No metrics store: port load and errors are unknown. Logins and zones still show.</div>}
 
       <div className="fz-cards">
@@ -234,13 +233,17 @@ export function FabricList() {
           </div>
           {sw.length === 0 ? <div className="pb muted">No MDS switch configured.</div> : (
             <table>
-              <thead><tr><th>Switch</th><th className="n">Ports up</th><th className="n">ESXi HBAs</th>{zonesCol && <th>Zones</th>}<th /></tr></thead>
+              <thead><tr><th>Switch</th><th className="n">Ports up</th><th className="n">ESXi HBAs</th><th className="n" title="Ports with errors, slow drain, over 70% busy, down or not zoned">To look at</th>{zonesCol && <th>Zones</th>}<th /></tr></thead>
               <tbody>
                 {sw.map((s) => (
                   <tr key={s.Name}>
                     <td style={{ whiteSpace: "nowrap" }}><Link to={`/fabric/${enc(s.Name)}`}>{s.Name}</Link></td>
                     <td className="n">{num(s.PortsUp)} / {num(s.Ports)}</td>
                     <td className="n">{num(s.HostHBAs)}</td>
+                    <td className="n">{(() => {
+                      const n = (h.Maps[s.Name] ?? []).filter((c) => c.State !== "ok" && c.State !== "unused").length;
+                      return n ? <Link className="warn" to={`/fabric/${enc(s.Name)}?ports=look`}>{num(n)}</Link> : <span className="muted">0</span>;
+                    })()}</td>
                     {zonesCol && <td title={`inventory from ${when(s.Collected)}`}>{s.ZonesRead ? "read" : <span className="muted">not read</span>}</td>}
                     <td className="n fz-act"><Link to={`/impact?kind=switch&value=${enc(s.Name)}`}>Impact</Link></td>
                   </tr>

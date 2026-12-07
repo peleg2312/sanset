@@ -451,7 +451,7 @@ export function SanPath(props: {
             <text x={x + W - 15} y={yy + 19.5} textAnchor="middle" fontSize={12} fontWeight={700} fill="#fff">{p.n}</text>
           </>
         ) : null}
-        <text x={x + 10} y={yy + 40} fontSize={fit(c.value, 14, 13, 17, 11)} fontWeight={700} fill="#1e1b2e" fontFamily="ui-monospace, Menlo, Consolas, monospace">{clip(c.value, 17)}</text>
+        <text x={x + 10} y={yy + 40} fontSize={monoFit(clip(c.value, 17))} fontWeight={700} fill="#1e1b2e" fontFamily="ui-monospace, Menlo, Consolas, monospace">{clip(c.value, 17)}</text>
         <text x={x + 10} y={yy + 58} fontSize={fit(c.sub, 16, 12.5, 19, 11)} fill={c.state === "ok" || c.state === "none" ? "#463c55" : s.text} fontWeight={c.state === "crit" || c.state === "warn" ? 600 : 400}>{clip(c.sub, 19)}</text>
       </>
     );
@@ -598,6 +598,11 @@ export function SanPath(props: {
 /** Font size that fits a card: full size up to a chars, smaller up to b. */
 function fit(s: string, a: number, big: number, b: number, small: number): number {
   return s.length <= a ? big : s.length <= b ? small + ((big - small) * (b - s.length)) / (b - a) : small;
+}
+
+/** Monospace value line: the largest size (13 px down to 10 px) that keeps the name inside the card's 104 px. */
+function monoFit(s: string): number {
+  return Math.max(10, Math.min(13, 104 / (0.61 * Math.max(1, s.length))));
 }
 
 function clip(s: string, n: number): string {

@@ -69,6 +69,8 @@ export function LatencyChart({ vc, name, range, marks = noMarks }: { vc: string;
   const el = useRef<HTMLDivElement>(null);
   const data = useRef<uPlot.AlignedData | null>(null);
   const [hover, setHover] = useState<number | null>(null);
+  // Bumped when new data is merged, so the legend's "now" values render without waiting for a hover.
+  const [, setDrawn] = useState(0);
   // The marks only matter by their times: a refetch with the same changes does not redraw the chart.
   const markKey = marks.map((m) => m.At).join("|");
   const plugin = useMemo(() => changeMarks(marks), [markKey]);
@@ -87,6 +89,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks }: { vc: string;
     const multiDay = x.length > 1 && x[x.length - 1] - x[0] > 2 * 86400;
     data.current = [x, ...ys] as uPlot.AlignedData;
     setHover(null);
+    setDrawn((n) => n + 1);
     const plot = new uPlot(
       {
         width: el.current.clientWidth,
@@ -122,12 +125,15 @@ export function LatencyChart({ vc, name, range, marks = noMarks }: { vc: string;
   if (empty) return <div className="lat-wrap lat-empty note">No samples from Aria for this VM in the last {rangeText[range] ?? range}.</div>;
   const shown = visibleMarks(marks, q.data);
   const d = data.current;
-  const at = hover != null && d ? (d[0][hover] as number | undefined) : undefined;
+  // At rest the legend reads the latest sample ("now"); under the cursor, the hovered one.
+  const last = d ? d[0].length - 1 : -1;
+  const idx = hover ?? (last >= 0 ? last : null);
+  const at = idx != null && d ? (d[0][idx] as number | undefined) : undefined;
   return (
     <div className={`lat-wrap${q.isPlaceholderData ? " stale" : ""}`} aria-busy={q.isPlaceholderData}>
       <ul className="lat-legend" aria-label="Legend">
         {lines.map(([m, label, stroke, , dash], i) => {
-          const v = hover != null && d ? (d[i + 1][hover] as number | null | undefined) : undefined;
+          const v = idx != null && d ? (hover == null ? lastVal(d[i + 1] as (number | null)[]) : (d[i + 1][idx] as number | null | undefined)) : undefined;
           return (
             <li key={m}>
               <span className="lat-sw" style={{ borderTop: `2px ${dash ? "dashed" : "solid"} ${stroke}` }} aria-hidden="true" />
@@ -136,19 +142,25 @@ export function LatencyChart({ vc, name, range, marks = noMarks }: { vc: string;
             </li>
           );
         })}
-        {at != null && <li className="lat-at">{multiDayLabel(at, d)}</li>}
+        {at != null && <li className="lat-at">{hover == null ? "now" : multiDayLabel(at, d)}</li>}
       </ul>
       <div ref={el} className="lat-plot" role="img" aria-label={`Latency of ${name}, last ${range}`} onMouseLeave={() => setHover(null)} />
       {shown.length > 0 && (
         <p className="note chg-marks">
           <span className="chg-dash" aria-hidden="true" />
           <span>
-            {markText(shown)}. Details under What changed.
+            {markText(shown)}. <a href="#h-chg">See What changed</a>.
           </span>
         </p>
       )}
     </div>
   );
+}
+
+/** A series' newest sample that is not a gap. */
+function lastVal(ys: (number | null)[]): number | null {
+  for (let i = ys.length - 1; i >= 0; i--) if (ys[i] != null) return ys[i];
+  return null;
 }
 
 /** The hovered time: HH:MM, with the day when the chart spans several days. */

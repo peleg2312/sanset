@@ -135,7 +135,8 @@
 
 /* Slow VMs by cause: the VM chips give way before the sentence is cut. */
 .vml-causes .vml-clist .ct > span:first-child { flex: 0 1 auto; max-width: none; min-width: 0; }
-.vml-causes .vml-clist .ct .chips { flex: 0 1000 auto; }
+.vml-causes .vml-clist .ct .chips { flex: 1 1 0; min-width: 0; }
+.vml-causes .vml-clist .ct .muted { font-weight: 400; }
 
 /* "×normal" after a hot write latency: quiet, so the coloured number stays the signal. */
 .lat-x { margin-left: 5px; font-size: 11.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -148,3 +149,20 @@
 
 /* VM list on a laptop: the filter row stays on one line. */
 @media (max-width: 1279px) { .vml-filters .sel { flex-basis: 130px; } }
+
+/* A picked row in a storage table: sand fill, ink mark on the left. */
+.st-tbl tr[aria-selected="true"] td { background: var(--sand-2, #faf6f1); }
+.st-tbl tr[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 0 var(--ink); }
+
+/* LUN list: a storage group's numbers show once; the next rows of the same group are quiet. */
+.st-rep { opacity: .38; }
+.st-rep .crit, .st-rep .warn { color: var(--ink-2); }
+
+/* 24 h line that fills its column (Spark fluid). */
+.spark.fluid { display: block; width: 100%; min-width: 56px; max-width: 96px; }
+
+/* Sort select sized to its label, never cut. */
+.st-bar .sel.st-push { flex: 0 0 auto; }
+
+/* OpenShift on a laptop: a narrower namespace list leaves the table room for latency and ×normal. */
+@media (max-width: 1279px) { .st-ocp.withfacets { grid-template-columns: 196px minmax(0, 1fr); gap: 14px; } }

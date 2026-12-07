@@ -90,6 +90,7 @@ function ResourceCard({ r }: { r: Resource }) {
         <div>
           <h3>{grew ? "Grew" : "Biggest users now"}<small>{num(r.Members)} {r.Platform === "powermax" ? "group" : "volume"}{r.Members === 1 ? " uses" : "s share"} it · {iops(r.IOPS)} IOPS</small></h3>
           <table className="fixed nb-tbl">
+            <colgroup><col style={{ width: "38%" }} /><col style={{ width: "22%" }} /><col style={{ width: "14%" }} /><col style={{ width: "13%" }} /><col style={{ width: "13%" }} /></colgroup>
             <thead><tr><th>{r.Platform === "powermax" ? "Storage group" : "Volume"}</th><th className="r">IOPS</th><th className="r">Normal</th><th className="r">Share</th><th className="r">VMs</th></tr></thead>
             <tbody>
               {users.map((c) => (
@@ -108,6 +109,7 @@ function ResourceCard({ r }: { r: Resource }) {
         <div>
           <h3>Slowed<small>{r.VictimsTotal > r.Victims.length ? `worst ${r.Victims.length} of ${num(r.VictimsTotal)}` : r.VictimsTotal ? `${num(r.VictimsTotal)}` : "none"}</small></h3>
           <table className="fixed nb-tbl">
+            <colgroup><col style={{ width: "40%" }} /><col style={{ width: "28%" }} /><col style={{ width: "18%" }} /><col style={{ width: "14%" }} /></colgroup>
             <thead><tr><th>{r.Platform === "powermax" ? "Storage group" : "Volume"}</th><th className="r" title="Write latency, last 15 minutes">Write</th><th className="r">Normal</th><th className="r">VMs</th></tr></thead>
             <tbody>
               {r.Victims.map((c) => (

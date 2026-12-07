@@ -86,3 +86,7 @@
 .set .filters .inp { flex: 0 1 200px; min-width: 120px; }
 .set .filters .seg { flex: 0 0 auto; }
 .set-src td:last-child { text-align: right; }
+/* Edit is the same on every row: quiet until the row is hovered, focused or open. */
+.set-src td:last-child .more { color: var(--muted); text-decoration-color: transparent; }
+.set-src tr:hover td:last-child .more, .set-src tr.open td:last-child .more, .set-src td:last-child .more:focus-visible { color: var(--ink); text-decoration-color: currentColor; }
+.set-src a.tag { text-decoration: none; }

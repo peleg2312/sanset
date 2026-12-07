@@ -13,6 +13,9 @@ const sevRank: Record<string, number> = { crit: 0, warn: 1, info: 2 };
 
 type SettingsLite = { can_edit: boolean; why?: string; version: string; checks: CheckIgnore[] };
 
+/** Titles say LUN, not device: "uses a device its host does not see" reads "uses a LUN …". Why/Fix text also uses device for a port, so it is left as is. */
+const lunTerm = (t: string) => t.replace(/\bdevices\b/g, "LUNs").replace(/\bdevice\b/g, "LUN");
+
 /** "today", "1 day ago", "12 days ago". */
 function age(iso: string): string {
   const d = (Date.now() - Date.parse(iso)) / 864e5;
@@ -85,7 +88,7 @@ function CheckItem({ c, open, toggle }: { c: CheckRow; open: boolean; toggle: ()
     <li className={`ck-item${open ? " open" : ""}`}>
       <button type="button" className="ck-row" aria-expanded={open} onClick={toggle}>
         <span className={`ck-dot ${state}`} aria-hidden="true" />
-        <span className="ck-title">{c.Title}</span>
+        <span className="ck-title">{lunTerm(c.Title)}</span>
         <span className="ck-meta">
           {!c.Ran ? <span className="muted">not checked: {c.Note}</span>
             : c.Open ? <>{c.Newest && <span className="note">newest {age(c.Newest)}</span>}<b className={c.Severity === "crit" ? "crit" : c.Severity === "warn" ? "warn" : ""}>{num(c.Open)}</b></>

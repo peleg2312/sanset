@@ -26,6 +26,7 @@ function med(v: number[]): number | null {
   const s = [...v].sort((a, b) => a - b);
   return s[Math.floor(s.length / 2)];
 }
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const kilo = (n: number | null | undefined) => (n == null ? "–" : Math.round(n).toLocaleString("en-US"));
 
 function layers(h: DeviceHealth, platform: "powermax" | "powerflex" | "other"): Layer[] {
@@ -88,9 +89,9 @@ function why(ls: Layer[], h: DeviceHealth, dev: string): string {
   if (!cause) return `Every layer is within its 4-week normal (slow is ${h.SlowMs} ms or more and ${h.SlowRatio}x normal).`;
   const rest = ls.filter((l) => l !== cause && l.st === "ok").map((l) => l.name.toLowerCase());
   const also = ls.filter((l) => l !== cause && l.st === "crit");
-  const tail = also.length ? ` Also off normal: ${also.map((l) => `${l.name.toLowerCase()} (${l.note ?? l.now})`).join(", ")}; worth fixing, but it does not explain the milliseconds.` : "";
+  const tail = also.length ? ` Also off: ${also.map((l) => `${l.name.toLowerCase()} (${l.note ?? l.now})`).join(", ")}, worth fixing but not the cause.` : "";
   if (cause.name === "Storage group") {
-    return `${cause.where.replace(" (Unisphere)", "")} is at ${cause.now} against a normal ${cause.normal}, and ${dev} is in it. ${rest.length ? `The ${rest.join(" and ")} ${rest.length > 1 ? "are" : "is"} normal, so look at the array: what else writes to this group, and its write cache.` : ""}${tail}`;
+    return `Storage group ${cause.where.replace(" (Unisphere)", "")} writes at ${cause.now} (normal ${cause.normal}), and ${dev} is in it. ${rest.length ? `${cap(rest.map((r) => (r === "guest and host" ? "host side" : r)).join(" and "))} ${rest.length > 1 ? "are" : "is"} normal: look at the array, its other writers and write cache.` : "Look at the array: its other writers and write cache."}${tail}`;
   }
   if (cause.name === "VMs") return `The VMs write at ${cause.now} against a normal ${cause.normal}. This array is not polled for latency, so check the hosts and the array itself.${tail}`;
   if (cause.name === "Fabric") return `A switch port on the path is off normal (${cause.note ?? cause.now}). Check cable and optics, and the other devices on that port.`;
@@ -159,7 +160,7 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
                   <td>{p.Switch ? `${p.Switch} ${p.Port}` : <span className="muted">not logged in</span>}</td>
                   <td className="mono">{p.Zone || <span className="muted">none</span>}</td>
                   <td>{p.TargetSwitch ? `${p.TargetSwitch} ${p.TargetPort}` : p.Target ? <span className="mono">{p.Target}</span> : "–"}</td>
-                  <td>{ok ? "OK" : <b className="crit">{!p.LoggedIn ? "Not logged in, check HBA" : !p.Zoned ? "Not zoned" : "Host does not see it"}</b>}</td>
+                  <td>{ok ? <span style={{ color: "var(--ok)" }}>OK</span> : <b className="crit">{!p.LoggedIn ? "Not logged in, check HBA" : !p.Zoned ? "Not zoned" : "Host does not see it"}</b>}</td>
                 </tr>
               );
             })}
@@ -174,6 +175,38 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
         {rows.length > 12 && <button type="button" className="more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${num(rows.length)}`}</button>}
       </div>
     </section>
+  );
+}
+
+/** The VMs on this LUN, busiest writer first: write IOPS against their normal, and their latency. */
+function VmTable({ vms, h, maxIOPS, tone }: { vms: DeviceHealth["VMs"]; h: DeviceHealth; maxIOPS: number; tone: (st: string) => string }) {
+  const list = vms ?? [];
+  return (
+    <div className="scroll">
+      <table className="st-tbl">
+        <thead><tr><th>VM</th><th>Host</th><th className="n">Write IOPS</th><th className="n">Normal</th><th className="n">Write latency</th></tr></thead>
+        <tbody>
+          {list.map((v) => {
+            const st = latState(v.Write.Now, v.Write.Normal, h.SlowMs, h.SlowRatio);
+            const up = v.IOPS.Now != null && v.IOPS.Normal != null && v.IOPS.Now > 1.5 * v.IOPS.Normal;
+            return (
+              <tr key={v.VC + v.Name}>
+                <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}>{v.Name}</Link></td>
+                <td className="mono note">{v.Host}</td>
+                <td className="n">
+                  <span className="st-iobar" style={{ width: `${Math.max(2, ((v.IOPS.Now ?? 0) / maxIOPS) * 70)}px`, background: up ? "var(--critical)" : "#cbbfb0" }} />
+                  <b>{kilo(v.IOPS.Now)}</b>
+                </td>
+                <td className="n">{kilo(v.IOPS.Normal)}</td>
+                <td className={`n ${tone(st)}`}>{ms(v.Write.Now)}</td>
+              </tr>
+            );
+          })}
+          {!list.length && <tr><td colSpan={5} className="note">No VM uses it.</td></tr>}
+        </tbody>
+      </table>
+      {h.VMsTotal > list.length && <p className="st-foot" style={{ margin: 0 }}>Busiest {list.length} of {num(h.VMsTotal)} VMs.</p>}
+    </div>
   );
 }
 
@@ -279,7 +312,7 @@ export function LunPage() {
         <div className="st-meta">
           <span className="mono">{d.NAA}</span>
           <button type="button" className="btn xs" onClick={copy} aria-live="polite">{copied ? "Copied" : "Copy"}</button>
-          <span>{ds.length ? "" : `· ${klabel} `}{d.SizeBytes ? `· ${bytes(d.SizeBytes)}` : ""}{pm?.Name && !ds.some((x) => x.endsWith(`/${pm.Name}`)) ? ` · ${pm.Name}` : ""}</span>
+          <span>{[ds.length ? "" : klabel, d.SizeBytes ? bytes(d.SizeBytes) : "", pm?.Name && !ds.some((x) => x.endsWith(`/${pm.Name}`)) ? pm.Name : ""].filter(Boolean).join(" · ")}</span>
           {d.RDMNoHosts && <b className="crit">stale RDM, no host sees it</b>}
           {(pm?.StorageGroups ?? []).map((sg) => <Link key={sg} className="ent" to={`/luns?group=${enc(`${pm!.Array}/${sg}`)}`}><small>Group</small><b>{sg}</b></Link>)}
           {ds.slice(0, 2).map((x) => <span key={x} className="ent static"><small>Datastore</small><b>{x.split("/")[1]}</b></span>)}
@@ -317,71 +350,24 @@ export function LunPage() {
         <section className="pn" id="why" aria-labelledby="h-why">
           <div className="ph"><h2 id="h-why">{cause ? `Why ${ms(g.Now)}` : "Latency by layer"}</h2><span className="note">vs 4-week normal</span></div>
           <div className={`callout slim st-why ${cause ? "crit" : "ok"}`}><p>{why(ls, h, dev)}</p></div>
-          <div className="cols" style={{ gap: 0 }}>
-            <div className="scroll">
-              <LayerTable ls={ls}>{pm && <DeviceNow naa={d.NAA} dev={dev} />}</LayerTable>
-              {gs.data?.Spark && (
-                <div className="pb">
-                  <small className="note">Group write, last 24 h{g.Normal != null ? `, normal ${ms(g.Normal)}` : ""}</small>
-                  <Spark points={gs.data.Spark} state={gst} w={520} h={56} />
-                </div>
-              )}
-            </div>
-            <div className="scroll">
-              <table className="st-tbl">
-                <thead><tr><th>VM</th><th className="n">Write IOPS</th><th className="n">Normal</th><th className="n">Latency</th></tr></thead>
-                <tbody>
-                  {vms.map((v) => {
-                    const st = latState(v.Write.Now, v.Write.Normal, h.SlowMs, h.SlowRatio);
-                    const up = v.IOPS.Now != null && v.IOPS.Normal != null && v.IOPS.Now > 1.5 * v.IOPS.Normal;
-                    return (
-                      <tr key={v.VC + v.Name}>
-                        <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}>{v.Name}</Link><span className="sub">{v.Host}</span></td>
-                        <td className="n">
-                          <span className="st-iobar" style={{ width: `${Math.max(2, ((v.IOPS.Now ?? 0) / maxIOPS) * 70)}px`, background: up ? "var(--critical)" : "#cbbfb0" }} />
-                          <b>{kilo(v.IOPS.Now)}</b>
-                        </td>
-                        <td className="n">{kilo(v.IOPS.Normal)}</td>
-                        <td className={`n ${tone(st)}`}>{ms(v.Write.Now)}</td>
-                      </tr>
-                    );
-                  })}
-                  {!vms.length && <tr><td colSpan={4} className="note">No VM uses it.</td></tr>}
-                </tbody>
-              </table>
-              {h.VMsTotal > vms.length && <p className="st-foot" style={{ margin: 0 }}>Busiest {vms.length} of {num(h.VMsTotal)} VMs.</p>}
-            </div>
+          <div className="scroll">
+            <LayerTable ls={ls}>{pm && <DeviceNow naa={d.NAA} dev={dev} />}</LayerTable>
           </div>
+          {gs.data?.Spark && (
+            <div className="lun-trend">
+              <small className="note">Group write, last 24 h{g.Normal != null ? `, normal ${ms(g.Normal)}` : ""}</small>
+              <Spark points={gs.data.Spark} state={gst} w={1100} h={44} />
+            </div>
+          )}
+          <h3 className="lun-subh">VMs on {dev}<small>{num(h.VMsTotal)}, busiest first</small></h3>
+          <VmTable vms={vms} h={h} maxIOPS={maxIOPS} tone={tone} />
         </section>
       )}
       {h && !g && (
         <section className="pn" id="why" aria-labelledby="h-why">
           <div className="ph"><h2 id="h-why">VMs on it<span className="count">{num(h.VMsTotal)}</span></h2><span className="note">{ps.data?.Write != null ? "VM numbers from Aria" : `VM numbers from Aria; ${platform === "powerflex" ? "PowerFlex" : plat ? platformName[plat] : "this array"} latency is not polled`}{fab ? `. Fabric ${verdictText[fab.st].toLowerCase()}, busiest port ${fab.now.split(",")[0]}` : ""}</span></div>
           {cause && <div className="callout slim st-why crit"><p>{why(ls, h, dev)}</p></div>}
-          <div className="scroll">
-              <table className="st-tbl">
-                <thead><tr><th>VM</th><th className="n">Write IOPS</th><th className="n">Normal</th><th className="n">Latency</th></tr></thead>
-                <tbody>
-                  {vms.map((v) => {
-                    const st = latState(v.Write.Now, v.Write.Normal, h.SlowMs, h.SlowRatio);
-                    const up = v.IOPS.Now != null && v.IOPS.Normal != null && v.IOPS.Now > 1.5 * v.IOPS.Normal;
-                    return (
-                      <tr key={v.VC + v.Name}>
-                        <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}>{v.Name}</Link><span className="sub">{v.Host}</span></td>
-                        <td className="n">
-                          <span className="st-iobar" style={{ width: `${Math.max(2, ((v.IOPS.Now ?? 0) / maxIOPS) * 70)}px`, background: up ? "var(--critical)" : "#cbbfb0" }} />
-                          <b>{kilo(v.IOPS.Now)}</b>
-                        </td>
-                        <td className="n">{kilo(v.IOPS.Normal)}</td>
-                        <td className={`n ${tone(st)}`}>{ms(v.Write.Now)}</td>
-                      </tr>
-                    );
-                  })}
-                  {!vms.length && <tr><td colSpan={4} className="note">No VM uses it.</td></tr>}
-                </tbody>
-              </table>
-              {h.VMsTotal > vms.length && <p className="st-foot" style={{ margin: 0 }}>Busiest {vms.length} of {num(h.VMsTotal)} VMs.</p>}
-          </div>
+          <VmTable vms={vms} h={h} maxIOPS={maxIOPS} tone={tone} />
         </section>
       )}
 

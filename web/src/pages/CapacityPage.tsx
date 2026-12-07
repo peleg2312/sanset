@@ -136,7 +136,7 @@ function PoolsView() {
     <>
       {q.data.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
       <section className="pn st-bar" aria-label="Filters">
-        <p className="st-lead">
+        <p className="st-lead" style={{ flexBasis: 240 }}>
           {first ? <>{first.Name} on {label(first)} fills first, in about <b className={first.DaysLeft !== null && first.DaysLeft < warn ? "crit" : first.DaysLeft !== null && first.DaysLeft < 2 * warn ? "warn" : undefined}>{days(first.DaysLeft)} days</b>.</> : "No pool is growing toward full."}
           {under > 1 && <span className="note"> {under} pools under {warn} days.</span>}
         </p>
@@ -147,7 +147,7 @@ function PoolsView() {
           {windows.map((w) => <option key={w} value={w}>Trend: {w.replace("d", " days")}</option>)}
         </select>
         <select className="sel" style={fit} aria-label="Warn below" value={warn} onChange={(e) => set({ warn: Number(e.target.value) })}>
-          {warns.map((w) => <option key={w} value={w}>Warn under {w} days</option>)}
+          {warns.map((w) => <option key={w} value={w}>Warn: {w} days</option>)}
         </select>
       </section>
       <section className="pn">
@@ -198,7 +198,7 @@ function PoolsView() {
           </section>
           <section className="pn">
             <div className="ph">
-              <h2>{sel.Name}<span className="count">forecast</span></h2>
+              <h2>Forecast<span className="count">{sel.Name} on {label(sel)}</span></h2>
               <span className={sel.DaysLeft !== null && sel.DaysLeft < warn ? "crit" : "note"}>
                 {sel.DaysLeft === null
                   ? "Not growing over this window."

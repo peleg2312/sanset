@@ -1,5 +1,5 @@
 import "./storage.css";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
@@ -11,6 +11,16 @@ import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats"
 type ArrayGroup = { Array: string; Group: string; Devices: number };
 
 const gkey = (r: LUNRow) => (r.Array && r.Group ? `${r.Array}/${r.Group}` : "");
+
+// Rows of one storage group sit together (sorted by group latency): the group's numbers show on its
+// first row and are quiet on the rows after, so the eye finds each group once.
+type Ctx = { row: { index: number; original: LUNRow }; table: { getRowModel: () => { rows: { original: LUNRow }[] } } };
+const repeat = (c: Ctx) => {
+  const k = gkey(c.row.original);
+  const prev = c.table.getRowModel().rows[c.row.index - 1];
+  return !!k && !!prev && gkey(prev.original) === k;
+};
+const groupCell = (c: Ctx, el: ReactNode) => repeat(c) ? <span className="st-rep" title="Same storage group as the row above">{el}</span> : el;
 
 function usedBy(r: LUNRow) {
   if (r.RDMNoHosts) return <><span className="tag crit">stale RDM</span><span className="sub">{r.RDMNames || "VM"}, no host sees it</span></>;
@@ -31,12 +41,12 @@ const columns = [
     },
   }),
   col.accessor("Kind", { id: "kind", header: "Used by", size: 250, cell: (c) => usedBy(c.row.original) }),
-  col.accessor("Group", { id: "group", header: "Storage group", size: 170, cell: (c) => c.getValue() || <span className="muted">–</span> }),
+  col.accessor("Group", { id: "group", header: "Storage group", size: 170, cell: (c) => c.getValue() ? groupCell(c, <>{c.getValue()}</>) : <span className="muted">–</span> }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => bytes(c.getValue()) || <span className="muted">–</span> }),
-  col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true }, cell: (c) => gkey(c.row.original) ? <LatencyCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
-  col.display({ id: "rlat", header: "Read", size: 80, meta: { num: true }, cell: (c) => gkey(c.row.original) ? <ReadCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
-  col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => gkey(c.row.original) ? <SparkCell kind="group" name={gkey(c.row.original)} /> : null }),
-  col.display({ id: "iops", header: "Group IOPS", size: 105, meta: { num: true }, cell: (c) => gkey(c.row.original) ? <IOPSCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
+  col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <LatencyCell kind="group" name={gkey(c.row.original)} />) : <span className="muted">–</span> }),
+  col.display({ id: "rlat", header: "Group read", size: 95, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <ReadCell kind="group" name={gkey(c.row.original)} />) : <span className="muted">–</span> }),
+  col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => gkey(c.row.original) ? groupCell(c, <SparkCell kind="group" name={gkey(c.row.original)} />) : null }),
+  col.display({ id: "iops", header: "Group IOPS", size: 105, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <IOPSCell kind="group" name={gkey(c.row.original)} />) : <span className="muted">–</span> }),
 ] as never[];
 
 // Under 1280 px wide the Read and Last 24 h columns are left out, so the table needs no sideways scroll.
@@ -80,12 +90,12 @@ export function LunList() {
   const slowGroups = est.data?.Groups ?? [];
   const slowDevices = slowGroups.reduce((n, g) => n + ((groups.data ?? []).find((x) => x.Array === g.Array && x.Group === g.Name)?.Devices ?? 0), 0);
   const sorts: [string, string][] = [
-    ["-lat", "Slowest group first"],
+    ["-lat", "Slowest group"],
+    ["-iops", "Busiest group"],
+    ["-size", "Largest"],
+    ["-vms", "Most VMs"],
+    ["-hosts", "Most hosts"],
     ["naa", "NAA"],
-    ["-iops", "Busiest group first"],
-    ["-size", "Largest first"],
-    ["-vms", "Most VMs first"],
-    ["-hosts", "Most hosts first"],
     ["kind", "Used by"],
     ["group", "Storage group"],
   ];

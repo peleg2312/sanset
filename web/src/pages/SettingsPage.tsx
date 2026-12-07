@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError, fmtDateTime } from "../api";
+import { Link } from "react-router-dom";
+import { api, ApiError, fmtDateTime, type Sources } from "../api";
 import { useUrlState } from "../components/urlState";
 import "./settings.css";
 
@@ -95,7 +96,6 @@ export function SettingsPage() {
           <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setUrl({ tab: t.id })}>
             {t.label}
             {(t.id === "sources" || t.id === "thresholds" || t.id === "owners" || t.id === "ai") && changed(t.id as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
-            {t.id === "sources" && <small>{s.sources.length}</small>}
           </button>
         ))}
       </nav>
@@ -158,6 +158,14 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
   const [open, setOpen] = useState<number | null>(null);
   const [type, setType] = useState("all");
   const [q, setQ] = useState("");
+  const [adding, setAdding] = useState(false);
+  // Live status, so a failing source stands out while you edit it (same query as the Sources page).
+  const st = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), staleTime: 60_000 });
+  const status = new Map((st.data?.Sources ?? []).map((x) => [x.Name, x] as const));
+  const add = (t: string) => {
+    d.setDraft([blank(t), ...d.draft]);
+    setType("all"); setQ(""); setOpen(0); setAdding(false);
+  };
   const rows = d.draft.map((x, i) => ({ x, i })).filter(({ x }) => (type === "all" || x.type === type) && (!q || x.name.toLowerCase().includes(q.toLowerCase()) || x.url.includes(q)));
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -177,16 +185,12 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
         <h2>Sources <span className="count">{d.draft.length}{paused ? `, ${paused} paused` : ""}</span></h2>
         <div className="tools">
           {reset}
-          {!ro && (
-            <select className="sel sm set-add" aria-label="Add a source" value="" onChange={(e) => {
-              if (!e.target.value) return;
-              d.setDraft([blank(e.target.value), ...d.draft]);
-              setType("all"); setQ(""); setOpen(0);
-            }}>
-              <option value="">+ Add source</option>
-              {Object.entries(TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          )}
+          {!ro && (adding ? (
+            <div className="seg sm fadein" role="group" aria-label="Type of the new source">
+              {Object.entries(TYPES).map(([k, v]) => <button key={k} type="button" title={v} onClick={() => add(k)}>{v.split(" ")[0]}</button>)}
+              <button type="button" aria-label="Cancel" onClick={() => setAdding(false)}>✕</button>
+            </div>
+          ) : <button type="button" className="btn xs" aria-expanded={false} onClick={() => setAdding(true)}>+ Add source</button>)}
         </div>
       </div>
       <div className="filters">
@@ -212,7 +216,13 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
                 <td>
                   <button className="set-sw" role="switch" aria-checked={!x.disabled} aria-label={`${x.disabled ? "Resume" : "Pause"} ${x.name}`} disabled={ro} onClick={() => upd(i, { disabled: !x.disabled })}><i /></button>
                 </td>
-                <td><b>{x.name || <span className="muted">new source</span>}</b>{isNew ? <span className="tag info set-t">new</span> : isChanged ? <span className="tag warn set-t">edited</span> : null}</td>
+                <td>
+                  <b>{x.name || <span className="muted">new source</span>}</b>
+                  {isNew ? <span className="tag info set-t">new</span> : isChanged ? <span className="tag warn set-t">edited</span> : null}
+                  {!x.disabled && (status.get(x.name)?.Status === "failing" || status.get(x.name)?.Status === "late") && (
+                    <Link to={`/sources?open=${x.type}`} className={`tag ${status.get(x.name)?.Status === "failing" ? "crit" : "warn"} set-t`} title={status.get(x.name)?.Why || "See Sources"}>{status.get(x.name)?.Status}</Link>
+                  )}
+                </td>
                 <td>{TYPES[x.type] ?? x.type}{x.type === "mds" && x.fabric ? <span className="muted">, fabric {x.fabric}</span> : null}</td>
                 <td className="mono set-url">{x.url}</td>
                 <td className="n">{x.interval || <span className="muted" title="Default">{defaultEvery[x.type] ?? "5m"}</span>}</td>
@@ -322,11 +332,11 @@ const TH: { title: string; note: string; rows: { label: string; warn: ThKey; bad
 function ThresholdsTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: Thresholds) => Promise<boolean>; reset: ReactNode }) {
   const d = useDraft(s.thresholds);
   const isDefault = same(d.draft, s.defaults);
-  const inp = (k: ThKey) => {
+  const inp = (k: ThKey, label: string) => {
     const off = d.draft[k] !== s.defaults[k];
     return (
       <span className={`set-num${off ? " off" : ""}`}>
-        <input className="inp sm" type="number" step="any" min={0} aria-label={k} value={d.draft[k]} disabled={ro}
+        <input className="inp sm" type="number" step="any" min={0} aria-label={label} value={d.draft[k]} disabled={ro}
           onChange={(e) => d.setDraft({ ...d.draft, [k]: Number(e.target.value) })} />
         {off && <button className="more" title="Back to default" disabled={ro} onClick={() => d.setDraft({ ...d.draft, [k]: s.defaults[k] })}>{s.defaults[k]}</button>}
       </span>
@@ -351,8 +361,8 @@ function ThresholdsTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save:
                 {g.rows.map((r) => (
                   <tr key={r.warn}>
                     <td>{r.label}</td>
-                    <td className="n">{inp(r.warn)}</td>
-                    {g.rows.some((x) => x.bad) && <td className="n">{r.bad ? inp(r.bad) : null}</td>}
+                    <td className="n">{inp(r.warn, `${r.label}, ${r.bad ? "warning" : "value"} (${r.unit})`)}</td>
+                    {g.rows.some((x) => x.bad) && <td className="n">{r.bad ? inp(r.bad, `${r.label}, bad (${r.unit})`) : null}</td>}
                     <td className="muted">{r.unit}</td>
                   </tr>
                 ))}

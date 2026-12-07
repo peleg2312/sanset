@@ -37,7 +37,7 @@ export function NetAppSizing() {
         </div>
       </div>
       {q.isPending ? (
-        <div className="empty">Loading NetApp volumes…</div>
+        <div className="pb" aria-busy="true"><span className="skel" style={{ display: "block", height: 150 }} /></div>
       ) : q.isError ? (
         <div className="empty">No NetApp numbers: {(q.error as Error).message}</div>
       ) : !d || d.Checked === 0 ? (
@@ -52,7 +52,7 @@ export function NetAppSizing() {
             <tbody>
               {d.Rows.map((v) => (
                 <tr key={v.Cluster + v.SVM + v.Volume}>
-                  <td title={`${v.Cluster} / ${v.SVM} / ${v.Volume}${v.Aggr ? ` on ${v.Aggr}` : ""}`}><b className="mono">{v.Volume}</b><span className="sub">{v.Cluster} · {v.SVM}</span></td>
+                  <td title={`${v.Cluster} / ${v.SVM} / ${v.Volume}${v.Aggr ? ` on ${v.Aggr}` : ""}`}><b>{v.Volume}</b><span className="sub">{v.Cluster} · {v.SVM}</span></td>
                   <td className="n" title={`${bytes(v.WrittenBytes)} written`}>{bytes(v.LUNBytes)}<span className="sub">{v.LUNs} LUN{v.LUNs === 1 ? "" : "s"}</span></td>
                   <td className="n">{bytes(v.SizeBytes)}</td>
                   <td className="n" title={v.Detail}>{bytes(v.RightBytes)}</td>

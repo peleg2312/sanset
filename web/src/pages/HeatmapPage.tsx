@@ -1,10 +1,9 @@
 import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, arrayLabel, enc, num, qs, ratio as times, type Heatmap, type HeatRow } from "../api";
+import { api, arrayLabel, enc, fmtDateTime, fmtTime, num, qs, ratio as times, type Heatmap, type HeatRow } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { useUrlState } from "../components/urlState";
-import { Spark } from "../components/Stats";
 import "./fabric.css";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["ontap", "ONTAP"], ["powerflex", "PowerFlex"]];
@@ -30,15 +29,12 @@ function band(v: number, bands: [number, string][]): number {
   return bands.findIndex(([lim]) => v < lim);
 }
 
-// One formatter per range, built once: toLocale*String per cell builds a new one each call.
-const fmt: Record<string, Intl.DateTimeFormat> = {
-  "24h": new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }),
-  "7d": new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "2-digit" }),
-  "30d": new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }),
-};
+// 24-hour clock, as everywhere else in SANset: "21:30" for 24 hours, "Dec 7 20:00" for 7 days, "Dec 7" for 30.
+const day = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short" });
 
 function time(t: number, rng: string): string {
-  return (fmt[rng] ?? fmt["30d"]).format(new Date(t * 1000));
+  const d = new Date(t * 1000);
+  return rng === "24h" ? fmtTime(d) : rng === "7d" ? fmtDateTime(d) : day.format(d);
 }
 
 type RowProps = {
@@ -122,7 +118,9 @@ export function HeatmapPage() {
   const def: [number, number] | null = offNow.length ? [d.Rows.indexOf(offNow[0]), lastI] : null;
   const cur = sel ?? def;
   const picked = cur && d.Rows[cur[0]] ? { r: d.Rows[cur[0]], i: cur[1] } : null;
-  const labelEvery = Math.ceil(d.Cells.length / 12);
+  // Axis: a time every ~2 hours over 24 hours, one date per day over 7 days (4-hour cells).
+  const labelEvery = rng === "7d" ? 6 : Math.ceil(d.Cells.length / 12);
+  const axis = (i: number) => (rng === "7d" ? day.format(new Date(d.Cells[i] * 1000)) : labels[i]);
   const headline = offNow.length === 0 ? "all within normal" : `${num(offNow.length)} far off normal`;
   // Roving tab index: the grid is one tab stop; arrow keys, Home and End move between cells.
   const tabAt: [number, number] = focus && focus[0] < d.Rows.length && focus[1] <= lastI ? focus : cur && cur[0] < d.Rows.length ? cur : [0, 0];
@@ -194,7 +192,7 @@ export function HeatmapPage() {
             <div ref={grid} className="heat fz-heat" style={{ gridTemplateColumns: `minmax(170px, 230px) repeat(${d.Cells.length}, minmax(12px, 1fr))` }} role="grid" aria-label="Latency heatmap" onKeyDown={onKey}>
               <div role="row" style={{ display: "contents" }}>
                 <span role="columnheader" />
-                {d.Cells.map((t, i) => <span key={t} role="columnheader" className="hx">{i === lastI ? "now" : i % labelEvery === 0 && lastI - i >= labelEvery ? labels[i] : ""}</span>)}
+                {d.Cells.map((t, i) => <span key={t} role="columnheader" className="hx">{i === lastI ? "now" : i % labelEvery === 0 && lastI - i >= labelEvery ? axis(i) : ""}</span>)}
               </div>
               {d.Rows.map((r, ri) => (
                 <Row
@@ -222,7 +220,6 @@ export function HeatmapPage() {
               {ratio != null && <div><small>vs normal</small><b className={ratio >= 2 ? "crit" : undefined}>{times(ratio)}</b></div>}
               <div><small>IOPS</small><b>{picked.r.IOPS[picked.i] === null ? "–" : num(Math.round(picked.r.IOPS[picked.i]!))}</b></div>
             </div>
-            <Spark points={picked.r.Latency.map((v) => v ?? 0)} state={ratio != null && ratio >= 2 ? "crit" : undefined} w={160} h={30} />
             <div className="acts">
               {picked.r.Platform === "powermax" && <Link className="btn sm" to={`/luns?group=${enc(`${picked.r.Array}/${picked.r.Name}`)}`}>LUNs</Link>}
               <Link className="btn sm" to="/vms?slow=1">Slow VMs</Link>

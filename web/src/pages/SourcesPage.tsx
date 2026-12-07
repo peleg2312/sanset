@@ -1,5 +1,6 @@
 import { Fragment, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { api, num, type Sources, type SourceStatus } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
@@ -94,7 +95,10 @@ export function SourcesPage() {
   const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["healthy", "Healthy", count("healthy")]];
   return (
     <>
-      <div className="pagehead"><h1>Sources<small>{num(all.length)}{failing ? `, ${failing} failing` : late ? `, ${late} late` : ", all healthy"}</small></h1></div>
+      <div className="pagehead">
+        <h1>Sources<small>{num(all.length)}{failing ? `, ${failing} failing` : late ? `, ${late} late` : ", all healthy"}</small></h1>
+        <Link className="more" to="/settings">Edit in Settings</Link>
+      </div>
       {q.data.Error && <div className="err">Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</div>}
       {bad.map((x) => (
         <div key={x.Name} className="src-alert" role="alert">
@@ -115,22 +119,22 @@ export function SourcesPage() {
         </div>
         <div className="scroll">
           <table>
-            <thead><tr><th>Source</th><th className="n">Instances</th><th>Version</th><th>How it is read</th><th>Every</th><th>Last run</th><th className="n">Objects</th><th /></tr></thead>
+            <thead><tr><th>Source</th><th className="n">Instances</th><th>Version</th><th>Every</th><th>Last run</th><th className="n">Objects</th><th /></tr></thead>
             <tbody>
               {byType.map((g) => (
                 <Fragment key={g.t}>
                   <tr className={g.bad.length ? "hot" : open === g.t ? "src-open" : undefined}>
-                    <td style={{ whiteSpace: "nowrap" }}><b>{typeName[g.t] ?? g.t}</b></td>
+                    <td style={{ whiteSpace: "nowrap" }} title={how[g.t]}><b>{typeName[g.t] ?? g.t}</b></td>
                     <td className="n">{num(g.list.length)}</td>
                     <td>{g.versions.join(", ") || <span className="muted">not reported</span>}</td>
-                    <td className="note" title={how[g.t]} style={{ maxWidth: 240, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{how[g.t] ?? ""}</td>
                     <td>{[...new Set(g.list.map((x) => x.Interval))].join(", ")}</td>
                     <td>{g.bad.length ? <b className="crit" style={{ whiteSpace: "nowrap" }}>{g.bad.map((x) => `${x.Name} ${x.Status}`).join(", ")}</b> : ago(g.last || null)}</td>
                     <td className="n">{num(Math.round(g.objects))}</td>
                     <td><button type="button" className="more" aria-expanded={open === g.t} onClick={() => toggle(g.t)}>{open === g.t ? "Hide" : g.list.length > 1 ? `All ${g.list.length}` : "Details"}</button></td>
                   </tr>
                   {open === g.t && (
-                    <tr className="fadein"><td colSpan={8} style={{ background: "var(--sand)", padding: 0 }}>
+                    <tr className="fadein"><td colSpan={7} style={{ background: "var(--sand)", padding: 0 }}>
+                      {how[g.t] && <p className="note" style={{ margin: 0, padding: "8px 12px 2px", fontSize: 12.5 }}>{how[g.t]}.</p>}
                       <table className="src-sub">
                         <thead><tr><th>Source</th><th>Version</th><th>Every</th><th>Last success</th><th className="n">Last pull</th><th className="n">Objects</th><th className="n">Calls</th><th className="n">Failures, 1 h</th></tr></thead>
                         <tbody>{g.list.filter((x) => !status || x.Status === status).map((x) => <Row key={x.Name} s={x} />)}</tbody>

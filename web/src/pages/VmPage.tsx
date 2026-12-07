@@ -461,9 +461,12 @@ function More({ d, disks, tab, onTab }: { d: VMDetail; disks: Disk[]; tab: strin
         </div>
       )}
       {cur === "issues" && (
-        <table><tbody>
-          {issues.map((i, n) => <tr key={n}><td><span className="tag crit">{issueText[i.Kind] ?? i.Kind}</span></td><td>{i.Detail}</td></tr>)}
-        </tbody></table>
+        <table className="vmp-find">
+          <thead><tr><th>Finding</th><th>What it means</th></tr></thead>
+          <tbody>
+            {issues.map((i, n) => <tr key={n}><td><span className="tag crit">{issueText[i.Kind] ?? i.Kind}</span></td><td>{cap(i.Detail)}</td></tr>)}
+          </tbody>
+        </table>
       )}
       </div>
     </section>

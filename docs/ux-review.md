@@ -24,3 +24,12 @@ accessibility, speed feel. Fixed:
 - Lists: no sideways scroll at 1180, one-line rows, "×normal" next to slow latency, OpenShift sorts largest first.
 - Fabric: FI list sorted naturally, port map fits at 1180; Flows table narrower, normal folded under Total.
 - Capacity, Reclaim, Settings: no red on neutral numbers, text links instead of 26 Edit buttons, real poll intervals.
+
+## Round 3: page teams, second pass
+- Home: even KPI strip (one line at 1440, clean grid below), array tiles in an even grid with ×normal and a share bar, balanced side panels.
+- One h1 size on every page; visible focus in the dark header.
+- Lists: short cause lines with ×normal, repeated storage-group numbers faded, selected-row style.
+- LUN page: "Why" stacked instead of two cramped tables; host page tables get headers.
+- SAN path names fit their boxes; chart legend shows the latest values.
+- Flows: no sideways scroll at 1180. Impact and Check a change open with a useful starting screen.
+- Reclaim risks link to what they name; Settings: small "Add source" button, readable threshold labels.

@@ -8,7 +8,7 @@
 .hm-grid { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
 @media (max-width: 1000px) { .hm-grid { grid-template-columns: minmax(0, 1fr); } }
 .hm-pn { display: flex; flex-direction: column; }
-.hm-pn > .empty { flex: 1; }
+.hm-pn > .empty, .hm-pn > .skel-page { flex: 1; }
 
 .hm-rows { list-style: none; margin: 0; padding: 2px 16px; }
 .hm-rows li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 9px 0; border-bottom: 1px solid var(--line-2); font-size: 14px; }
@@ -41,6 +41,35 @@ b.hm-r { color: var(--ink); }
 .hm-strip a.em b, .hm-strip a.crit b { font-size: 18px; }
 .hm-strip a.crit b { color: var(--critical); }
 .hm-strip a.warn b { color: var(--warning); }
+/* Too narrow for one line: an even grid of two full rows (--n = half the cells, set in Home.tsx);
+   an odd last cell spans two columns so no hole is left. */
+@media (max-width: 1399px) {
+  .hm-strip { display: grid; grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)); }
+  .hm-strip a:last-child:nth-child(odd) { grid-column: span 2; }
+  .hm-strip a { overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 760px) {
+  .hm-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hm-strip a:last-child:nth-child(odd) { grid-column: span 2; }
+}
+
+/* Arrays by IOPS: even tiles, five to a row; a thin bar shows each array's share of the busiest. */
+.hm-arrs { display: grid; gap: 8px; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 14px 16px; }
+@media (max-width: 760px) { .hm-arrs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.hm-arr { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 9px 11px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--sand-2); color: var(--ink); text-decoration: none; transition: border-color .15s, background-color .15s; }
+.hm-arr:hover { border-color: var(--ink); color: var(--ink); background: #fff; }
+.hm-arr.crit { background: #fdf3ef; border-color: #f2d3c8; box-shadow: inset 3px 0 0 var(--critical); }
+.hm-arr.warn { background: #fcf5e6; border-color: #eedcb6; box-shadow: inset 3px 0 0 #c98a1a; }
+.hm-arr.crit:hover, .hm-arr.warn:hover { border-color: var(--ink); }
+.hm-arr-t { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.hm-arr-t b { font: 600 14px/1.3 Sora, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hm-arr-t em { font-style: normal; font-weight: 700; font-size: 13.5px; font-variant-numeric: tabular-nums; color: var(--warning); }
+.hm-arr.crit .hm-arr-t em { color: var(--critical); }
+.hm-arr-s { font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.hm-arr-bar { display: block; height: 3px; margin-top: 6px; border-radius: 2px; background: var(--line-2); overflow: hidden; }
+.hm-arr-bar > i { display: block; height: 100%; border-radius: 2px; background: #8f86a0; }
+.hm-arr.crit .hm-arr-bar > i { background: var(--critical); }
+.hm-arr.warn .hm-arr-bar > i { background: #c98a1a; }
 
 /* Sources */
 .src-alert { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 14px; border-radius: 10px; background: #fdf1ed; border: 1px solid #f0c4b6; color: #7a2410; }
@@ -79,8 +108,9 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .ask-wrap.empty .ask-form input { min-height: 46px; font-size: 16px; border-radius: 10px; background: #fff; }
 .ask-wrap.empty .ask-form .btn { min-height: 46px; padding: 0 18px; }
 .ask-sugg { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
-.ask-sugg .ask-chip { min-height: 28px; padding: 0 11px; font-size: 13px; font-weight: 400; border-color: transparent; background: transparent; color: var(--ink-2); }
-.ask-sugg .ask-chip:hover { background: #fff; border-color: var(--line); color: var(--ink); }
+.ask-sugg .ask-chip { min-height: 30px; padding: 0 12px; font-size: 13px; font-weight: 400; border-color: var(--line); background: rgba(255,255,255,.55); color: var(--ink-2); transition: background-color .15s, border-color .15s, color .15s; }
+.ask-sugg .ask-chip:hover { background: #fff; border-color: var(--ink); color: var(--ink); }
+.ask-sugg .ask-chip:focus-visible { outline-offset: 1px; }
 
 /* "How it's measured": method notes folded into a quiet text link. */
 .how { font-size: 13px; color: var(--ink-2); }
@@ -104,4 +134,6 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .nf { max-width: 640px; width: 100%; margin: 10vh auto 0; display: flex; flex-direction: column; gap: 12px; }
 .nf .note { margin: -4px 0 4px; }
 .nf .note code { font: 12.5px var(--mono); color: var(--ink-2); background: var(--line-2); border-radius: 4px; padding: 1px 5px; overflow-wrap: anywhere; }
-.nf-links { display: flex; gap: 16px; font-size: 14px; }
+.nf-links { display: flex; flex-wrap: wrap; gap: 6px; }
+.nf-links .btn { background: transparent; }
+.nf-links .btn:hover { background: #fff; }

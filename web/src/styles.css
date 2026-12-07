@@ -18,7 +18,9 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--sand); color: var(--ink); font: 15px/1.45 Inter, system-ui, sans-serif; }
 h1, h2, h3 { font-family: Sora, Inter, sans-serif; letter-spacing: -0.01em; margin: 0; }
-h1 { font-size: 26px; font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; }
+h1 { font-size: 24px; font-weight: 600; line-height: 1.2; letter-spacing: -0.02em; }
+/* One size for every page title. Area files (storage, fabric, vm, settings) set their own; these win on specificity. */
+main h1, main .st-head h1, main .fz h1, main .vmhead h1, main .vmtitle h1, main .set-head h1 { font-size: 24px; }
 h2 { font-size: 16px; font-weight: 600; }
 a { color: var(--ink); }
 /* Two-tone ring: ink outline plus a white halo, so it shows on ink, red and sand alike. */
@@ -31,6 +33,9 @@ a { color: var(--ink); }
 .search { position: relative; flex: 1 1 320px; max-width: 640px; }
 .search input { width: 100%; height: 38px; border-radius: 10px; border: 1px solid #4a4262; background: #2b2640; color: #fff; padding: 0 44px 0 14px; font-size: 15px; }
 .search input::placeholder { color: #b9b1c8; }
+.search:not(.hero) input { transition: border-color .15s, background-color .15s, box-shadow .15s; }
+.search:not(.hero) input:hover { border-color: #6a6185; }
+.search:not(.hero) input:focus-visible, .search:not(.hero) input:focus { outline: none; border-color: #9a90b4; background: #332d4a; box-shadow: 0 0 0 3px rgba(255,255,255,.14); }
 .search kbd { position: absolute; right: 10px; top: 8px; font: 600 12px Inter, sans-serif; color: #cfc8dc; border: 1px solid #5a5274; border-radius: 5px; padding: 2px 7px; }
 .search .drop { position: absolute; top: 44px; left: 0; right: 0; z-index: 20; background: #fff; color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(30,27,46,.18); max-height: 420px; overflow: auto; }
 .drop a { display: flex; gap: 10px; align-items: baseline; padding: 10px 14px; text-decoration: none; border-bottom: 1px solid var(--line-2); }
@@ -41,6 +46,8 @@ a { color: var(--ink); }
 .meta .asof.old { color: #f0b45a; font-weight: 600; }
 .meta .asof .down { color: #f0b45a; font-weight: 600; margin-left: 8px; }
 .hz { height: 1px; background: var(--line); }
+/* On the ink header an ink ring is invisible: use a light one. */
+.top :focus-visible { outline-color: #f6dcb4; box-shadow: none; }
 
 .shell { display: flex; min-height: calc(100vh - 72px); }
 .nav { flex: 0 0 228px; padding: 10px 10px 24px; display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--line); background: var(--sand-2); }
@@ -291,9 +298,12 @@ a.tm.crit:hover { box-shadow: inset 3px 0 0 var(--critical), inset 0 0 0 2px var
 main > * { animation: ss-rise .45s cubic-bezier(.2,.7,.2,1) both; }
 @keyframes ss-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .search.hero { max-width: none; flex: none; }
-.search.hero input { height: 52px; background: #fff; color: var(--ink); border: 2px solid var(--ink); font-size: 17px; padding: 0 16px; }
+.search.hero input { height: 46px; background: #fff; color: var(--ink); border: 1px solid #c9bcae; border-radius: 10px; font-size: 16px; padding: 0 14px; box-shadow: 0 1px 2px #1e1b2e0a; transition: border-color .15s, box-shadow .15s; }
+.search.hero input:hover { border-color: #a99c8d; }
+/* Same quiet ring as the Ask input, not the double page focus ring. */
+.search.hero input:focus-visible, .search.hero input:focus { outline: none; border-color: var(--ink); box-shadow: 0 0 0 3px rgba(30,27,46,.14); }
 .search.hero input::placeholder { color: #8a8398; }
-.search.hero .drop { top: 56px; }
+.search.hero .drop { top: 52px; }
 .home2 { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); align-items: start; }
 .rows { list-style: none; margin: 0; padding: 0 20px 8px; }
 .rows li { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
@@ -401,7 +411,7 @@ th button.on { color: var(--ink); }
 .seg .dot, .dot.crit { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--critical); }
 .vmhead { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: center; }
 .vmtitle { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; min-width: 0; }
-.vmtitle h1 { font-size: 26px; overflow-wrap: anywhere; }
+.vmtitle h1 { overflow-wrap: anywhere; }
 .vmacts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .vmmeta { grid-column: 1 / -1; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 14px; color: var(--ink-2); }
 .vmmeta a { color: var(--ink-2); text-decoration: none; border-bottom: 1px solid #d9cdbf; }

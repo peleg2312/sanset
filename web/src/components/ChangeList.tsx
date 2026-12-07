@@ -27,8 +27,11 @@ function mainLink(c: Change): string {
   return "";
 }
 
-/** Long NAAs as "…" + their last 10 characters; the full text stays in the cell's title. */
-const shortDetail = (s: string) => s.replace(/\b(naa\.)?[0-9a-f]{24,32}\b/gi, (m) => `…${m.slice(-10)}`);
+/** The app says LUN where Unisphere says device. */
+const lunWords = (s: string) => s.replace(/(?<!raw )\bdevices\b/g, "LUNs").replace(/(?<!raw )\bdevice\b/g, "LUN").replace(/^Devices\b/, "LUNs").replace(/^Device\b/, "LUN");
+
+/** Long NAAs as "…" + their last 10 characters, and LUN for device; the full text stays in the cell's title. */
+const shortDetail = (s: string) => lunWords(s.replace(/\b(naa\.)?[0-9a-f]{24,32}\b/gi, (m) => `…${m.slice(-10)}`));
 
 /**
  * A problem's detail starts with its name ("Single fabric (vm1): ..." or "Single fabric: 9 appeared: ...").
@@ -69,7 +72,7 @@ export function ChangeList({ rows, compact = false, dim = false }: { rows: Chang
             <tr key={c.ID}>
               <td title={`Seen between ${when(c.Since)} and ${when(c.At)} (two topology builds)`}>{when(c.At, false)}</td>
               {!compact && <td title={what !== kindName[c.Kind] ? kindName[c.Kind] : undefined}>{what}</td>}
-              <td><span className={`tag ${tone(c)}`}>{c.Action}</span></td>
+              <td><span className={`tag ${tone(c)}`}>{lunWords(c.Action)}</span></td>
               <td className="chg-det" title={c.Detail}>
                 {link ? <Link to={link}><span className="chg-txt">{text}</span></Link> : <span className="chg-txt">{text}</span>}
               </td>

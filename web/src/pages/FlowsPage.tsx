@@ -25,15 +25,23 @@ const verdictText: Record<string, [string, string]> = {
   idle: ["No I/O", "info"],
 };
 
-function End({ e, initiator }: { e: FlowEnd; initiator?: boolean }) {
-  if (initiator && e.Host) {
-    return (
-      <>
-        <Link to={`/hosts/${enc(e.VC)}/${enc(e.Host)}`}>{e.Host.split(".")[0]}</Link>
-        <div className="note mono">{e.WWPN}</div>
-      </>
-    );
-  }
+// The initiator cell carries the switch port the flow is seen on (the host's edge port), so the table
+// needs no separate "Seen on" column and fits a 1180 px laptop. The WWPN shows on hover.
+function Initiator({ f }: { f: FlowRow }) {
+  const e = f.Initiator;
+  return (
+    <>
+      {e.Host
+        ? <Link to={`/hosts/${enc(e.VC)}/${enc(e.Host)}`} title={e.WWPN}>{e.Host.split(".")[0]}</Link>
+        : <span className="mono" title="Not an ESXi HBA SANset knows">{e.WWPN || e.FCID}</span>}
+      <div className="note" title={`Seen on ${f.Switch} ${f.Port}, fabric ${f.Fabric}, VSAN ${f.VSAN}`}>
+        <Link className="fz-quiet" to={`/fabric/${enc(f.Switch)}?port=${enc(f.Port)}`}>{f.Switch} {f.Port}</Link> · VSAN {f.VSAN}
+      </div>
+    </>
+  );
+}
+
+function End({ e }: { e: FlowEnd }) {
   return (
     <>
       <span className="mono">{e.WWPN || e.FCID}</span>
@@ -184,7 +192,7 @@ export function FlowsPage() {
         <ul className="fz-expl">
           <li><b>Total (ECT)</b> is the time the switch sees; <b>Array (DAL)</b> is the part spent in the array.</li>
           <li>Both high: the array is slow. ECT high, DAL low: time lost between host and array (link, slow drain), see <Link to="/fabric">Fabrics</Link>.</li>
-          <li>Slow = 5 ms or more and at least 2x its last 7 days. LUN rows are read live from the switch.</li>
+          <li>Slow = 5 ms or more and ×2 its 7-day normal. LUN rows are read live from the switch.</li>
         </ul>
       </details>
       {r.data && (
@@ -247,7 +255,7 @@ export function FlowsPage() {
           </div>
           <div className="scroll">
             <table className="fz-flows">
-              <thead><tr><th>Initiator</th><th>Target port</th><th>Seen on</th><th>Last {range}</th><th className="n" title="Exchange completion time: total time the switch sees, now, against its last 7 days">Total (ECT)</th><th className="n" title="Data access latency: time spent in the array, now">Array (DAL)</th><th>Time lost in</th><th><span className="sr-only">LUNs</span></th></tr></thead>
+              <thead><tr><th title="Host, and the switch port the flow is seen on">Initiator</th><th>Target port</th><th>Last {range}</th><th className="n" title="Exchange completion time: total time the switch sees, now, against its last 7 days">Total (ECT)</th><th className="n" title="Data access latency: time spent in the array, now">Array (DAL)</th><th>Time lost in</th><th><span className="sr-only">LUNs</span></th></tr></thead>
               <tbody>
                 {rows.map((f) => {
                   const key = `${f.Switch}|${f.Initiator.FCID}|${f.Target.FCID}`;
@@ -255,20 +263,19 @@ export function FlowsPage() {
                   return (
                     <Fragment key={key}>
                       <tr>
-                        <td><End e={f.Initiator} initiator /></td>
+                        <td><Initiator f={f} /></td>
                         <td><End e={f.Target} /></td>
-                        <td style={{ whiteSpace: "nowrap" }}><Link to={`/fabric/${enc(f.Switch)}`}>{f.Switch}</Link> {f.Port}<div className="note">{f.Fabric} · VSAN {f.VSAN}</div></td>
                         <td><Spark points={(f.Trend ?? []).map((p) => p[1])} state={tone} w={80} h={26} /></td>
                         <td className="n" title={`Read ${ms(f.ReadMs)}, write ${ms(f.WriteMs)}, normal ${ms(f.NormalMs)}`}><b>{ms(f.ECTMs)}</b><div className="note">{f.ECTMs != null && f.NormalMs ? `${ratio(f.ECTMs / f.NormalMs)} normal` : `normal ${ms(f.NormalMs)}`}</div></td>
                         <td className="n">{ms(f.DALMs)}<div className="note">{num(Math.round(f.IOPS))} IOPS</div></td>
                         <td><span className={`tag ${tone}`} title={f.Verdict === "array" ? "Most of the time is before the first data comes back from the array (DAL)" : f.Verdict === "fabric" ? "The array answers fast, the time is lost between switch and host" : undefined}>{vt}</span></td>
                         <td><button type="button" className="more" aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>LUNs<span className="fz-chev" /></button></td>
                       </tr>
-                      {open === key && <tr><td colSpan={8}><LUNs f={f} /></td></tr>}
+                      {open === key && <tr><td colSpan={7}><LUNs f={f} /></td></tr>}
                     </Fragment>
                   );
                 })}
-                {rows.length === 0 && <tr><td colSpan={8} className="note">{withA.length === 0 ? "No switch has SAN Analytics, so there are no flows to show." : "No flow matches."}</td></tr>}
+                {rows.length === 0 && <tr><td colSpan={7} className="note">{withA.length === 0 ? "No switch has SAN Analytics, so there are no flows to show." : "No flow matches."}</td></tr>}
               </tbody>
             </table>
           </div>

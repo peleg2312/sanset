@@ -49,7 +49,7 @@ export function HostPage() {
     text = "None of this host's HBAs log in to a polled switch, so SANset cannot tell whether a reboot keeps a path. Check that both fabrics are polled.";
   } else if (fabrics.size < 2) {
     headline = `Storage runs on fabric ${[...fabrics].join("") || "none"} only.`;
-    text = `${broken.map((s) => s.hop.WWPN).join(", ")}: ${broken.map((s) => s.why.toLowerCase()).join("; ")}. Fabric ${lost.join(" and ")} has no working path, so one more failure stops storage for ${num(vms.length)} VMs. Fix the link first, then put the host into maintenance.`;
+    text = `${broken.map((s) => `HBA …${s.hop.WWPN.slice(-5)}: ${s.why.toLowerCase()}`).join("; ")}. ${fabrics.size ? `One more failure on fabric ${[...fabrics].join("")} stops storage for ${num(vms.length)} VMs.` : `No working path: storage for ${num(vms.length)} VMs is down.`} Fix fabric ${lost.join(" and ")} before maintenance.`;
   } else if (blind > 0) {
     headline = `The host does not see ${num(blind)} LUN${blind > 1 ? "s" : ""} its VMs use.`;
     text = "Those VMs reach their disks through another host only, or not at all. Check masking on the array for this host's initiators before maintenance.";
@@ -65,13 +65,13 @@ export function HostPage() {
           <div className="ttl">
             <h1>{d.Name}</h1>
             <span className={`status ${ready ? "ok" : fabrics.size < 2 || blind ? "" : "warn"}`}>{ready ? "Ready for maintenance" : "Not ready for maintenance"}</span>
+            <span className="hst-fact">{num(d.LUNs)} LUNs, {num(vms.length)} VMs</span>
           </div>
           <div className="ents">
             <Link className="ent" to={`/vms?view=hosts&cluster=${enc(d.Cluster)}`}><small>Cluster</small><b>{d.Cluster}</b></Link>
             <Link className="ent" to={`/vms?view=hosts&vc=${enc(vc)}`}><small>vCenter</small><b>{d.VC}</b></Link>
             {d.FI && <span className="ent static"><small>UCS</small><b>{d.FI}</b></span>}
             {profile && <span className="ent static"><small>Service profile</small><b>{profile}</b></span>}
-            <span className="fact">{num(d.LUNs)} LUNs seen, {num(vms.length)} VMs</span>
           </div>
         </div>
         <div className="hst-acts">
@@ -113,16 +113,22 @@ export function HostPage() {
         </section>
         <section className="pn" aria-labelledby="h-vms">
           <div className="ph"><h2 id="h-vms">Running on this host</h2><span className="note">{num(vms.length)} VMs, {num(byDs.size)} datastores{rdmVMs.length ? `, ${rdmVMs.length} with RDMs` : ""}</span></div>
-          <ul className="rows">
-            {[...byDs].slice(0, allVMs ? undefined : 8).map(([ds, names]) => (
-              <li key={ds}>
-                <span>{names.slice(0, 6).map((n, i) => <span key={n}>{i ? ", " : ""}<Link to={`/vms/${enc(vc)}/${enc(n)}`}>{n}</Link></span>)}{names.length > 6 ? ` and ${names.length - 6} more` : ""}</span>
-                <span className="note">{ds}</span>
-              </li>
-            ))}
-            {!vms.length && <li><span className="muted">No VMs.</span><span /></li>}
-          </ul>
-          {byDs.size > 8 && <div className="pb" style={{ paddingTop: 0 }}><button type="button" className="linkish" onClick={() => setAllVMs(!allVMs)}>{allVMs ? "Show fewer" : `Show all ${byDs.size} datastores`}</button></div>}
+          <div className="scroll">
+            <table className="hst-vms">
+              <thead><tr><th>Datastore</th><th>VMs</th><th className="n">Count</th></tr></thead>
+              <tbody>
+                {[...byDs].slice(0, allVMs ? undefined : 8).map(([ds, names]) => (
+                  <tr key={ds}>
+                    <td className="mono">{ds}</td>
+                    <td>{names.slice(0, 6).map((n, i) => <span key={n}>{i ? ", " : ""}<Link to={`/vms/${enc(vc)}/${enc(n)}`}>{n}</Link></span>)}{names.length > 6 ? `, +${names.length - 6}` : ""}</td>
+                    <td className="n">{num(names.length)}</td>
+                  </tr>
+                ))}
+                {!vms.length && <tr><td colSpan={3} className="muted">No VMs.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          {byDs.size > 8 && <div className="pb hst-more"><button type="button" className="linkish" aria-expanded={allVMs} onClick={() => setAllVMs(!allVMs)}>{allVMs ? "Show fewer" : `Show all ${byDs.size} datastores`}</button></div>}
         </section>
       </div>
 

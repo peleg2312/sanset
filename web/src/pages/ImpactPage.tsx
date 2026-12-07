@@ -115,21 +115,47 @@ export function ImpactPage() {
     </form>
   );
   if (!kind || !value) {
-    // One-click picks: whole fabrics, and FIs already running on fewer uplinks.
+    // Starting state: every switch one click away, per fabric, with whole-fabric and weak-FI picks.
     const weakFIs = (fab.data?.FIs ?? []).filter((f) => f.UplinksUp < f.Uplinks).slice(0, 6);
+    const sws = fab.data?.Switches ?? [];
     return (
       <div className="fz">
         <div className="fz-head"><h1>Maintenance impact<small>which VMs lose every path if a part goes down</small></h1></div>
         {picker}
-        <div className="fz-quick">
-          <span className="note">Whole fabric</span>
-          <Link className="btn xs" to="/impact?kind=fabric&value=A">Fabric A</Link>
-          <Link className="btn xs" to="/impact?kind=fabric&value=B">Fabric B</Link>
-          {weakFIs.length > 0 && <span className="note">Uplinks down</span>}
-          {weakFIs.map((f) => (
-            <Link key={f.Domain + f.Side} className="btn xs" to={`/impact?kind=fi&value=${enc(`${f.Domain}/${f.Side}`)}`}>{f.Domain} FI-{f.Side}</Link>
-          ))}
-        </div>
+        {fab.isPending && <div className="skel skel-pn" style={{ height: 180 }} aria-hidden="true" />}
+        {sws.length > 0 && (
+          <div className="fz-start">
+            {["A", "B"].map((side) => {
+              const list = sws.filter((x) => x.Fabric === side);
+              if (!list.length) return null;
+              return (
+                <section key={side} className={`pn fz-start-col ${side === "B" ? "fb" : "fa"}`} aria-label={`Fabric ${side}`}>
+                  <div className="ph">
+                    <h2>Fabric {side} <span className="note">{list.length} switch{list.length === 1 ? "" : "es"}</span></h2>
+                    <Link className="btn xs" to={`/impact?kind=fabric&value=${side}`}>Whole fabric</Link>
+                  </div>
+                  <ul className="fz-rows">
+                    {list.map((x) => (
+                      <li key={x.Name}>
+                        <Link to={`/impact?kind=switch&value=${enc(x.Name)}`}>{x.Name}</Link>
+                        <span className="note">{num(x.HostHBAs)} ESXi HBAs</span>
+                        {x.PortsUp < x.Ports ? <span className="warn">{num(x.Ports - x.PortsUp)} ports down</span> : <span />}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
+          </div>
+        )}
+        {weakFIs.length > 0 && (
+          <div className="fz-quick">
+            <span className="note">FIs with uplinks down</span>
+            {weakFIs.map((f) => (
+              <Link key={f.Domain + f.Side} className="btn xs" to={`/impact?kind=fi&value=${enc(`${f.Domain}/${f.Side}`)}`}>{f.Domain} FI-{f.Side}</Link>
+            ))}
+          </div>
+        )}
       </div>
     );
   }

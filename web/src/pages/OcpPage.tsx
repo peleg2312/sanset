@@ -62,7 +62,7 @@ function device(r: PVRow) {
 
 function phase(r: PVRow) {
   if (r.Phase !== "Bound") return <><span className="tag warn">{r.Phase || "unknown"}</span><span className="sub">{r.Linked || r.PFVolume || r.ONTAPVolume ? "holds the device" : ""}</span></>;
-  if (!r.Pods) return <><span className="tag info">no pod</span><span className="sub">bound, nothing mounts it</span></>;
+  if (!r.Pods) return <><span className="warn">No pod</span><span className="sub">bound, nothing mounts it</span></>;
   return <>{r.Pods} pod{r.Pods > 1 ? "s" : ""}<span className="sub" title={r.PodNames}>{r.PodNames.split(", ").map((p) => p.split("/")[1]).join(", ")}{r.Pods > 3 ? ", …" : ""}</span></>;
 }
 
@@ -74,10 +74,10 @@ const columns = [
       return <><b title={r.Claim || r.PV}>{r.Claim ? r.Claim.split("/").slice(1).join("/") : <span className="muted">no claim</span>}</b><span className="sub">{r.Namespace ? `${r.Namespace}, ` : ""}{r.Cluster}</span></>;
     },
   }),
-  col.display({ id: "lat", header: "Write latency", size: 120, meta: { num: true }, cell: (c) => { const k = statKey(c.row.original); return k ? <LatencyCell kind={k[0]} name={k[1]} /> : <span className="muted">–</span>; } }),
+  col.display({ id: "lat", header: "Write latency", size: 125, meta: { num: true }, cell: (c) => { const k = statKey(c.row.original); return k ? <LatencyCell kind={k[0]} name={k[1]} /> : <span className="muted">–</span>; } }),
   col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => { const k = statKey(c.row.original); return k ? <SparkCell kind={k[0]} name={k[1]} /> : null; } }),
   col.display({ id: "dev", header: "Device", size: 190, cell: (c) => device(c.row.original) }),
-  col.accessor("SizeBytes", { id: "size", header: "Size", size: 95, meta: { num: true }, cell: (c) => <>{bytes(c.getValue()) || "–"}<span className="sub">{c.row.original.StorageClass}</span></> }),
+  col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => <span title={c.row.original.StorageClass ? `Storage class ${c.row.original.StorageClass}` : undefined}>{bytes(c.getValue()) || <span className="muted">–</span>}</span> }),
   col.accessor("Pods", { id: "pods", header: "Used by", size: 150, cell: (c) => phase(c.row.original) }),
 ] as never[];
 // Under 1280 px the namespace list takes room beside the table: no 24 h line, so no sideways scroll.
@@ -190,7 +190,7 @@ export function OcpPage() {
         </select>
       </section>
 
-      <div className="withfacets">
+      <div className="withfacets st-ocp">
         <aside className="facets" aria-label="Largest namespaces">
           <h3>Largest namespaces</h3>
           {(sum.data.Namespaces ?? []).slice(0, 10).map((n) => {

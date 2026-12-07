@@ -38,7 +38,8 @@ export function useStat(name: string, kind: StatKind = "vm") {
   return useQuery({ queryKey: ["stat", kind, name], queryFn: () => loadStat(kind, name), staleTime: 60_000, retry: false, enabled: name !== "" });
 }
 
-export function Spark({ points, state, w = 60, h = 22 }: { points: number[]; state?: string; w?: number; h?: number }) {
+/** A 24 h line. `fluid` fills the parent's width (up to 96 px in tables); the stroke keeps its weight when stretched. */
+export function Spark({ points, state, w = 60, h = 22, fluid }: { points: number[]; state?: string; w?: number; h?: number; fluid?: boolean }) {
   if (points.length < 2) return <span className="muted">–</span>;
   const max = Math.max(...points, 1);
   const min = Math.min(...points, 0);
@@ -46,8 +47,8 @@ export function Spark({ points, state, w = 60, h = 22 }: { points: number[]; sta
   const d = points.map((v, i) => `${i ? "L" : "M"}${(i * sx).toFixed(1)},${(h - 2 - ((v - min) / (max - min || 1)) * (h - 4)).toFixed(1)}`).join(" ");
   const stroke = state === "crit" ? "#cf3f1c" : state === "warn" ? "#8a5a00" : "#463c55";
   return (
-    <svg className="spark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
-      <path d={d} fill="none" stroke={stroke} strokeWidth={1.5} strokeLinejoin="round" />
+    <svg className={fluid ? "spark fluid" : "spark"} width={fluid ? "100%" : w} height={h} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio={fluid ? "none" : undefined} aria-hidden="true">
+      <path d={d} fill="none" stroke={stroke} strokeWidth={1.5} strokeLinejoin="round" vectorEffect={fluid ? "non-scaling-stroke" : undefined} />
     </svg>
   );
 }
@@ -84,7 +85,7 @@ export function SparkCell({ name, kind = "vm" }: { name: string; kind?: StatKind
   const q = useStat(name, kind);
   if (q.isPending) return <CellSkel />;
   const pts = q.data?.Spark ?? [];
-  return <Spark points={pts} state={latState(q.data?.Write, median(pts))} />;
+  return <Spark points={pts} state={latState(q.data?.Write, median(pts))} w={96} fluid />;
 }
 
 export function IOPSCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {

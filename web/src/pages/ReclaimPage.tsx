@@ -1,7 +1,7 @@
 import "./storage.css";
 import { Link } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { api, arrayLabel, bytes, issueText, num, qs, refLink, shortNAA, type Reclaim, type ReclaimItem } from "../api";
+import { api, arrayLabel, bytes, enc, issueText, num, qs, refLink, shortNAA, type Reclaim, type ReclaimItem } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { NetAppSizing } from "./NetAppSizing";
@@ -18,6 +18,32 @@ const example = (e: string, label: string) => {
   const i = e.indexOf(": ");
   return i > 0 && e.slice(i + 2).toLowerCase() === label.toLowerCase() ? e.slice(0, i) : e;
 };
+
+// What the first word of a risk example names, by risk kind.
+const exampleObj: Record<string, "host" | "lun" | "vm"> = {
+  hba_not_logged_in: "host", hba_not_zoned: "host", rdm_no_hosts: "lun", lun_conflict: "lun", path_host_blind: "vm",
+};
+const objTo = (kind: "host" | "lun" | "vm", name: string) =>
+  kind === "lun" ? `/luns/${enc(name)}` : kind === "host" ? `/vms${qs({ view: "hosts", q: name })}` : `/vms${qs({ q: name })}`;
+
+// One risk example with the hosts, VMs and LUNs it names turned into links.
+function Example({ text, kind }: { text: string; kind: string }) {
+  const i = text.indexOf(": ");
+  const head = i > 0 ? text.slice(0, i) : text;
+  const rest = i > 0 ? text.slice(i) : "";
+  const k = exampleObj[kind] ?? (head.startsWith("naa.") ? "lun" : undefined);
+  const parts = rest.split(/(naa\.[0-9a-f]+|\bhost [\w.-]+)/i).map((t, j) => {
+    if (/^naa\./i.test(t)) return <Link key={j} to={objTo("lun", t)} className="mono" title={t}>{shortNAA(t)}</Link>;
+    if (/^host /i.test(t)) return <span key={j}>host <Link to={objTo("host", t.slice(5))}>{t.slice(5)}</Link></span>;
+    return t;
+  });
+  return (
+    <>
+      {k ? <Link to={objTo(k, head)} className={head.startsWith("naa.") ? "mono" : undefined} title={head}>{head.startsWith("naa.") ? shortNAA(head) : head}</Link> : head}
+      {parts}
+    </>
+  );
+}
 
 function Obj({ it }: { it: ReclaimItem }) {
   const isNAA = it.Name.startsWith("naa.");
@@ -135,7 +161,7 @@ export function ReclaimPage() {
                   <td className="note" title={(r.Examples ?? []).join("; ")}>
                     {r.Kind === "single_fabric"
                       ? (r.Examples ?? []).map((e, i) => <span key={e}>{i > 0 && ", "}<Link to={refLink("vm", e)}>{e.split("/").slice(1).join("/")}</Link></span>)
-                      : (r.Examples ?? []).map((e) => example(e, issueText[r.Kind] ?? r.Kind)).join("; ")}
+                      : (r.Examples ?? []).map((e, i) => <span key={e}>{i > 0 && "; "}<Example text={example(e, issueText[r.Kind] ?? r.Kind)} kind={r.Kind} /></span>)}
                   </td>
                 </tr>
               ))}
