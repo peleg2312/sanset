@@ -16,6 +16,7 @@ type NAVol struct {
 	AutosizeMode                     string // off, grow, grow_shrink
 	AutosizeMax                      int64
 	Policy                           string
+	SnapCount                        float64 // volume_snapshot_count
 	LUNs                             []NASizeLUN
 }
 

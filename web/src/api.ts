@@ -372,3 +372,16 @@ export type OpticPort = {
   TempC: number; CRC24h: number;
 };
 export type OpticsResp = { Ports: OpticPort[]; Bad: number; Weak: number; Dropping: number; Total: number; DropDB: number; Errors: string[] | null; At: string };
+
+// Replication health (/api/replication): SRDF, SnapMirror and snapshot sprawl, problems first.
+export type ReplItem = {
+  Kind: "srdf" | "snapmirror" | "snapshots"; Platform: "PowerMax" | "NetApp"; Severity: "crit" | "warn" | "ok"; Problem: string; Text: string;
+  System: string; Object: string; Source: string; Remote: string; Group: string; Mode: string; State: string; Schedule: string;
+  LagSec: number | null; LimitSec?: number; LastTransfer: number | null; TransferBytes: number | null; Tracks: number | null;
+  Snapshots: number | null; SnapPct: number | null;
+};
+export type ReplCount = { Total: number; Crit: number; Warn: number };
+export type ReplicationResp = {
+  Items: ReplItem[]; Total: number; SRDF: ReplCount; SnapMirror: ReplCount; Snapshots: ReplCount;
+  SRDFLagWarn: number; SRDFLagCrit: number; SnapWarn: number; Errors: string[] | null; At: string;
+};

@@ -221,6 +221,8 @@ harvest:
     Lun: lun.yaml
     Node: node.yaml
     Volume: volume.yaml
+    # Replication page: SnapMirror health, lag and last transfer.
+    SnapMirror: snapmirror.yaml
   perfObjects:
     FCP: fcp.yaml
     LIF: lif.yaml

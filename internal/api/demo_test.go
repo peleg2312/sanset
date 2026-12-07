@@ -251,6 +251,29 @@ func TestDemoEstate(t *testing.T) {
 			t.Errorf("weak optic %+v", p)
 		}
 	}
+	// Replication: the suspended SRDF group, the late SRDF/A group, the
+	// unhealthy and the lagging SnapMirror and the snapshot sprawl, problems
+	// first; the healthy pairs only with show=all.
+	var rp replResp
+	if code := get(t, h, "/api/replication", &rp); code != 200 || len(rp.Errors) > 0 {
+		t.Fatalf("replication: %d %v", code, rp.Errors)
+	}
+	probs := map[string]string{}
+	for _, it := range rp.Items {
+		probs[it.Kind+" "+it.Object] = it.Severity
+	}
+	for k, sev := range map[string]string{"srdf SG_EXCH_02": "crit", "srdf SG_EXCH_02_RDM": "crit", "srdf SG_VDI_A": "warn",
+		"snapmirror svm_dr:vol_exch_dr": "crit", "snapmirror svm_app:vol_ora_dr_mirror": "warn", "snapshots SG_GEN": "crit", "snapshots svm_app:vol_ora_arch_rsv": "warn"} {
+		if probs[k] != sev {
+			t.Errorf("replication %s: %q, want %s", k, probs[k], sev)
+		}
+	}
+	if len(rp.Items) != 7 || rp.Items[0].Kind != "srdf" || rp.Items[0].Severity != "crit" || rp.SRDF.Total < 8 || rp.SnapMirror.Total != 8 {
+		t.Errorf("replication: %d items %+v, srdf %+v, snapmirror %+v", len(rp.Items), probs, rp.SRDF, rp.SnapMirror)
+	}
+	if get(t, h, "/api/replication?show=all&kind=snapmirror", &rp); rp.Total != 8 {
+		t.Errorf("all SnapMirror: %d", rp.Total)
+	}
 }
 
 // TestDemoDiagnosis checks the VM diagnosis tells the demo's planted causes apart:

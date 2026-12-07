@@ -289,6 +289,29 @@ var toolList = []Tool{
 			q := url.Values{}
 			setFlag(q, "all", a.flag("all"))
 			return s.get(ctx, "/api/fabric/optics", q)
+		Name: "replication_health", Title: "Replication health",
+		Description: "Replication problems first: PowerMax SRDF pairs per storage group and RDF group that are not Synchronized/Consistent " +
+			"(suspended, split, failed over, syncing) or whose SRDF/A lag is over 2 minutes; NetApp SnapMirror relationships that ONTAP calls " +
+			"unhealthy or that lag more than twice their schedule; and snapshot sprawl (PowerMax SnapVX snapshots per storage group, ONTAP " +
+			"snapshots per volume: too many, or spilling past the snapshot reserve). Each with a one-line verdict. Totals per kind.",
+		Schema: obj(map[string]any{
+			"kind":  pEnum("only this kind", "srdf", "snapmirror", "snapshots"),
+			"all":   pBool("include healthy pairs and relationships, not only problems"),
+			"query": pStr("text to match in array, cluster, storage group, volume or RDF group"),
+			"limit": pInt("rows, default 50, at most 200"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := pageArgs(a, 50)
+			if k := a.str("kind"); k != "" {
+				q.Set("kind", k)
+			}
+			if t := a.str("query"); t != "" {
+				q.Set("q", t)
+			}
+			if a.flag("all") {
+				q.Set("show", "all")
+			}
+			return s.get(ctx, "/api/replication", q)
 		},
 	},
 	{

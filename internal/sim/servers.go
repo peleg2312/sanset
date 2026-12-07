@@ -273,6 +273,7 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		}
 		writeJSON(w, list)
 	})
+	e.replicationRoutes(mux, byID)
 	sgGB := make([]map[string]float64, len(e.ByArray))
 	for a, devs := range e.ByArray {
 		sgGB[a] = map[string]float64{}
@@ -303,6 +304,8 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			}
 		case "SRP":
 			ids = []string{"SRP_1"}
+		case "RDFA":
+			ids = []string{"20"}
 		default:
 			http.Error(w, `{"message":"unknown category"}`, 400)
 			return
@@ -345,6 +348,10 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 				}
 				if cat == "FEDirector" {
 					row["QueueDepthUtilization"] = 5 + 20*noise(id+"qd", t.Unix())
+				}
+				if cat == "RDFA" {
+					row = map[string]any{"Timestamp": t.UnixMilli(), "AvgCycleTime": 15.0, "TimeSinceLastSwitch": 15 * noise(id+"sw", t.Unix()),
+						"DurationOfLastCycle": 14 + 4*noise(id+"cy", t.Unix())}
 				}
 				if cat == "StorageGroup" {
 					// Capacity in GB, as Unisphere reports it: given, and 40-90% of it written.

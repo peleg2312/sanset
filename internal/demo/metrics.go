@@ -37,7 +37,7 @@ type gen struct {
 }
 
 var (
-	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|namespace_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+)`)
+	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|namespace_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+|snapmirror_[a-z_]+)`)
 	reUnescape = regexp.MustCompile(`\\(.)`)
 	reMatcher  = regexp.MustCompile(`(\w+)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"`)
 	reWindow   = regexp.MustCompile(`\[(\d+)([smhd])`)
@@ -579,6 +579,9 @@ var naNodes = []string{"ntap-01-01", "ntap-01-02", "ntap-01-03", "ntap-01-04", "
 // diagnosis. Like the flows, ratios the API computes in PromQL (latency in
 // µs / 1000, headroom current / optimal * 100) are answered already computed.
 func (m *Metrics) platformSeries(name, q string) []gen {
+	if g, ok := m.replSeries(name); ok {
+		return g
+	}
 	e := m.E
 	var out []gen
 	add := func(l map[string]string, f func(t float64) float64) {
@@ -760,6 +763,8 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 				x = float64(v.Overwrite)
 			case "volume_autosize_maximum_size":
 				x = float64(v.AutosizeMax)
+			case "volume_snapshot_count":
+				x = v.SnapCount
 			default:
 				return nil
 			}

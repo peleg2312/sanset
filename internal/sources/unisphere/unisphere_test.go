@@ -148,9 +148,9 @@ func TestProbe(t *testing.T) {
 	if r.Objects != 10 {
 		t.Errorf("objects %d, want 10", r.Objects)
 	}
-	// version + arrays + 2 x (2 lists + ports + 2 categories)
-	if r.Calls != 12 {
-		t.Errorf("calls %d, want 12", r.Calls)
+	// version + arrays + 2 x (2 lists + ports + replication (404 here) + 2 categories)
+	if r.Calls != 14 {
+		t.Errorf("calls %d, want 14", r.Calls)
 	}
 	if r.Version != "T10.1.0.468" || r.Notes["lag"] != "1m0s" {
 		t.Errorf("version %q lag %q", r.Version, r.Notes["lag"])

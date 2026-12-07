@@ -214,6 +214,16 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			}
 			return len(ps), err
 		}))
+		// Replication is best effort in the collector too: noted, never failing the probe.
+		rec.Step(a+" replication (SRDF, snapshots)", func() (int, error) {
+			rep, err := c.Replication(ctx, ver.APIVersion, a, Replication{}, MaxRepSGs)
+			rec.R.Note(a+" srdf", fmt.Sprintf("%d groups, %d sg pairs, %d sgs with snapshots, async %v", len(rep.Groups), len(rep.SRDF), len(rep.Snaps), rep.HasAsync()))
+			if len(rep.SRDF) > 0 {
+				s := rep.SRDF[0]
+				rec.R.Note(a+" srdf sample", fmt.Sprintf("%s rdfg %d %s %s %v", s.SG, s.Group, s.Mode, s.Type, s.States))
+			}
+			return len(rep.Groups) + len(rep.SRDF), err
+		})
 		for _, cat := range c.src.Unisphere.Categories {
 			keep(rec.Step(a+" perf "+cat, func() (int, error) {
 				m, err := c.Category(ctx, a, cat)

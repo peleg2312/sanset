@@ -1,0 +1,1 @@
+{"rdfgNumber": 10, "label": "PROD_SYNC", "remoteRdfgNumber": 10, "remoteSymmetrix": "000120000002", "numDevices": 48, "totalDeviceCapacity": 12288.0, "localPorts": ["1E:6"], "remotePorts": ["1E:6"], "modes": ["Synchronous"], "type": "Dynamic", "metro": false, "async": false, "witness": false}

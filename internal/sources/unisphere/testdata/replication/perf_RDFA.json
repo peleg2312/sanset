@@ -1,0 +1,1 @@
+{"id": "RDFA", "metric_instances": [{"id": "20", "metrics": [{"Timestamp": 1765087500000, "AvgCycleTime": 15.0, "TimeSinceLastSwitch": 9.0, "DurationOfLastCycle": 16.0, "HostIOs": 300}]}]}
