@@ -29,6 +29,11 @@ api:
     enabled: true
     host: sanset.local
     tlsSecret: sanset-tls
+victoriametrics:
+  persistence:
+    storageClass: local-path-data
+priorityClasses:
+  critical: {name: site-critical, value: 100000}
 harvest:
   pollers:
     - name: ontap01

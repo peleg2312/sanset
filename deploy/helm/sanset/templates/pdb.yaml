@@ -1,4 +1,8 @@
-{{- $pdb := dict "api" 2 "collector" 1 "vmagent" 1 -}}
+{{/* Node drains (k3s upgrades, VM maintenance) go one node at a time: at
+     least 2 API pods and one of each other pair stay up. Harvest has no PDB:
+     one pod per cluster, a drain moves it (a few minutes of RestPerf data,
+     whose counters are cumulative, so the next poll covers the gap). */}}
+{{- $pdb := dict "api" (sub (int .Values.api.replicas) 1 | max 1) "collector" 1 "vmagent" 1 -}}
 {{- if not .Values.victoriametrics.external.enabled }}
 {{- $_ := set $pdb "victoriametrics" 1 }}
 {{- $_ := set $pdb "vmauth" 1 }}
@@ -12,6 +16,8 @@ metadata:
   labels: {{- include "sanset.labels" $ | nindent 4 }}
 spec:
   minAvailable: {{ $min }}
+  # A crash-looping pod must not block a drain.
+  unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels: {{- include "sanset.selector" (dict "ctx" $ "component" $c) | nindent 6 }}
 {{- end }}

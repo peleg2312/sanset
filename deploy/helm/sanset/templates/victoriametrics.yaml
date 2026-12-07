@@ -30,7 +30,7 @@ spec:
   template:
     metadata:
       labels: {{- include "sanset.labels" . | nindent 8 }}
-        {{- include "sanset.selector" $sel | nindent 8 }}
+        app.kubernetes.io/component: {{ $sel.component }}
       annotations:
         sanset.io/scrape: "true"
         sanset.io/port: "8428"
@@ -39,7 +39,9 @@ spec:
       {{- include "sanset.pullSecrets" . | nindent 6 }}
       securityContext: {{- include "sanset.podSecurity" . | nindent 8 }}
       {{- include "sanset.spread" $sel | nindent 6 }}
-      terminationGracePeriodSeconds: 60
+      {{- include "sanset.priority" (dict "ctx" $ "tier" "critical") | nindent 6 }}
+      # Flushes in-memory parts to disk on SIGTERM.
+      terminationGracePeriodSeconds: {{ $v.terminationGracePeriodSeconds }}
       containers:
         - name: victoriametrics
           image: {{ include "sanset.image" (dict "ctx" $ "image" .Values.images.victoriametrics) }}
@@ -76,7 +78,7 @@ spec:
         name: storage
       spec:
         accessModes: [ReadWriteOnce]
-        {{- include "sanset.storageClass" . | nindent 8 }}
+        {{- include "sanset.storageClassFor" (dict "ctx" $ "sc" $v.persistence.storageClass) | nindent 8 }}
         resources:
           requests:
             storage: {{ $v.persistence.size }}

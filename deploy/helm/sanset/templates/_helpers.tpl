@@ -54,12 +54,6 @@ affinity:
             {{- include "sanset.selector" . | nindent 12 }}
 {{- end -}}
 
-{{- define "sanset.storageClass" -}}
-{{- with .Values.global.storageClass }}
-storageClassName: {{ . }}
-{{- end }}
-{{- end -}}
-
 {{/* where the API and the gap checker read metrics: vmauth, or an external VictoriaMetrics */}}
 {{- define "sanset.readURL" -}}
 {{- $x := .Values.victoriametrics.external -}}
@@ -147,4 +141,42 @@ http://{{ include "sanset.name" . }}-vmauth:8427
 - name: settings
   configMap: {name: {{ include "sanset.name" . }}-settings, optional: true}
 {{- end }}
+{{- end -}}
+
+{{/* priorityClassName for a tier: include with (dict "ctx" $ "tier" "critical") */}}
+{{- define "sanset.priorityName" -}}
+{{- $p := index .ctx.Values.priorityClasses .tier -}}
+{{- $p.name | default (printf "%s-%s" (include "sanset.name" .ctx) .tier) -}}
+{{- end -}}
+{{- define "sanset.priority" -}}
+{{- if .ctx.Values.priorityClasses.enabled -}}
+priorityClassName: {{ include "sanset.priorityName" . }}
+{{- end -}}
+{{- end -}}
+
+{{/* storageClassName for one component: (dict "ctx" $ "sc" .Values.x.persistence.storageClass) */}}
+{{- define "sanset.storageClassFor" -}}
+{{- with (.sc | default .ctx.Values.global.storageClass) }}
+storageClassName: {{ . }}
+{{- end }}
+{{- end -}}
+
+{{/* Go runtime sized from this container's limits (sanset sets GOMEMLIMIT
+     to 85% of SANSET_MEMORY_LIMIT). Without limits Kubernetes passes the
+     node's allocatable, which is harmless. Include with the container name. */}}
+{{- define "sanset.goEnv" -}}
+- name: GOMAXPROCS
+  valueFrom: {resourceFieldRef: {containerName: {{ . }}, resource: limits.cpu, divisor: "1"}}
+- name: SANSET_MEMORY_LIMIT
+  valueFrom: {resourceFieldRef: {containerName: {{ . }}, resource: limits.memory, divisor: "1"}}
+{{- end -}}
+
+{{/* even spread over nodes, soft: (dict "labels" <matchLabels>) */}}
+{{- define "sanset.topologySpread" -}}
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels: {{- toYaml .labels | nindent 8 }}
 {{- end -}}

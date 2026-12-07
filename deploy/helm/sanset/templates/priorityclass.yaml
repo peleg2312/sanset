@@ -1,0 +1,21 @@
+{{- $p := .Values.priorityClasses -}}
+{{- if and $p.enabled $p.create }}
+{{- range $tier := list "critical" "harvest" }}
+{{- $c := index $p $tier }}
+---
+# Cluster-scoped. On a node that is short of room (one node down), the
+# scheduler keeps SANset's own pods and VictoriaMetrics and lets Harvest
+# pollers wait (they never preempt anything).
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ include "sanset.priorityName" (dict "ctx" $ "tier" $tier) }}
+  labels: {{- include "sanset.labels" $ | nindent 4 }}
+value: {{ $c.value }}
+globalDefault: false
+{{- if eq $tier "harvest" }}
+preemptionPolicy: Never
+{{- end }}
+description: SANset {{ $tier }} pods
+{{- end }}
+{{- end }}

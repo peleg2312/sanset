@@ -111,7 +111,7 @@ spec:
   template:
     metadata:
       labels: {{- include "sanset.labels" . | nindent 8 }}
-        {{- include "sanset.selector" $sel | nindent 8 }}
+        app.kubernetes.io/component: {{ $sel.component }}
       annotations:
         checksum/scrape: {{ list $v $x $hx | toYaml | sha256sum }}
         sanset.io/scrape: "true"
@@ -121,6 +121,7 @@ spec:
       {{- include "sanset.pullSecrets" . | nindent 6 }}
       securityContext: {{- include "sanset.podSecurity" . | nindent 8 }}
       {{- include "sanset.spread" $sel | nindent 6 }}
+      {{- include "sanset.priority" (dict "ctx" $ "tier" "critical") | nindent 6 }}
       containers:
         - name: vmagent
           image: {{ include "sanset.image" (dict "ctx" $ "image" .Values.images.vmagent) }}
@@ -179,7 +180,7 @@ spec:
         name: queue
       spec:
         accessModes: [ReadWriteOnce]
-        {{- include "sanset.storageClass" . | nindent 8 }}
+        {{- include "sanset.storageClassFor" (dict "ctx" $ "sc" $v.persistence.storageClass) | nindent 8 }}
         resources:
           requests:
             storage: {{ $v.persistence.size }}

@@ -207,3 +207,61 @@ func TestReloadRestartsOnlyChangedSources(t *testing.T) {
 		t.Fatal("lead did not return after cancel")
 	}
 }
+
+// A collector that takes over with an old topology.db on disk must not push
+// it over the snapshot the API replicas already serve: it answers 304 to a
+// replica that has one, and waits for the warm-up before its first build.
+func TestNewLeaderKeepsTheAPISnapshot(t *testing.T) {
+	dir := t.TempDir()
+	src, _ := os.ReadFile("../sources/kuparashit/testdata/vc-a.json")
+	os.WriteFile(filepath.Join(dir, "vc-a.json"), src, 0o644)
+	cfg := &config.Config{}
+	cfg.Collector.TopologyPath = filepath.Join(t.TempDir(), "topology.db")
+	cfg.Collector.RefillMax.Duration = time.Hour
+	cfg.Collector.TopologyGap.Duration = 5 * time.Minute
+	cfg.Collector.TopologyWarmup.Duration = 6 * time.Minute
+	sink := &memSink{}
+	c, err := New(cfg, sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	now := time.Now()
+	// The previous term left a topology.db behind.
+	if err := c.topologyJob(dir, t.TempDir())(ctx, now); err != nil || len(sink.s) == 0 {
+		t.Fatalf("fresh install did not build at once: %v", err)
+	}
+	c.mu.Lock()
+	c.termBuilt = false // what lead() does on a new term
+	c.mu.Unlock()
+
+	srv := httptest.NewServer(c.Handler())
+	defer srv.Close()
+	req, _ := http.NewRequest("GET", srv.URL+"/topology.db", nil)
+	req.Header.Set("If-None-Match", `"some-newer-snapshot"`)
+	resp, _ := http.DefaultClient.Do(req)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotModified {
+		t.Fatalf("replica with a snapshot: %d, want 304", resp.StatusCode)
+	}
+	resp, _ = http.Get(srv.URL + "/topology.db")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("replica without a snapshot: %d, want 200", resp.StatusCode)
+	}
+
+	job := c.topologyJob(dir, t.TempDir()) // new term
+	n := len(sink.s)
+	if err := job(ctx, now.Add(time.Minute)); err != nil || len(sink.s) != n {
+		t.Fatalf("built inside the warm-up: %v", err)
+	}
+	if err := job(ctx, now.Add(8*time.Minute)); err != nil || len(sink.s) == n {
+		t.Fatalf("no build after the warm-up: %v", err)
+	}
+	req.Header.Set("If-None-Match", `"some-newer-snapshot"`)
+	resp, _ = http.DefaultClient.Do(req)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("after this term's build: %d, want 200", resp.StatusCode)
+	}
+}

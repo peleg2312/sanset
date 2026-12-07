@@ -8,8 +8,21 @@ global:
   imageRegistry: ""
   imagePullSecrets: []
   pullPolicy: IfNotPresent
-  # k3s ships the local-path provisioner; "" = cluster default.
+  # k3s ships the local-path provisioner; "" = cluster default. Each
+  # component's persistence.storageClass overrides this one.
+  # Layout and sizing for 3 nodes: docs/deploy.md "Layout on 3 nodes".
   storageClass: ""
+
+# Who keeps running when a node is short of room (one node down). critical:
+# api, collector, VictoriaMetrics, vmagent, vmauth. harvest: the pollers,
+# which wait instead of preempting. PriorityClasses are cluster-scoped and
+# named <release>-critical / <release>-harvest unless name is set.
+# create: false uses classes that already exist (set their names).
+priorityClasses:
+  enabled: true
+  create: true
+  critical: {name: "", value: 100000}
+  harvest: {name: "", value: 10000}
 
 images:
   sanset: {repository: sanset/sanset, tag: ""} # "" = Chart appVersion
@@ -62,19 +75,36 @@ config:
 
 collector:
   replicas: 2
+  # Last-value store for ~1M series (~300 MB heap) plus a topology build of
+  # ~1.6M objects. Memory request = limit, so the node never overcommits it.
+  # GOMAXPROCS and GOMEMLIMIT (85%) follow the limits.
   resources:
-    requests: {cpu: 500m, memory: 1Gi}
-    limits: {memory: 3Gi}
+    requests: {cpu: "1", memory: 4Gi}
+    limits: {cpu: "4", memory: 4Gi}
   persistence:
+    # topology.db (75-250 MB) and its temp copy during a build, saved inventories.
     size: 20Gi
+    storageClass: ""
+  terminationGracePeriodSeconds: 30
   nodeSelector: {}
   tolerations: []
 
 api:
+  # One per node (required anti-affinity): any node serves the UI.
   replicas: 3
+  # Two snapshots are open for 2 minutes after each swap (2 x 250 MB mapped
+  # plus SQLite caches). Memory request = limit; GOMAXPROCS and GOMEMLIMIT
+  # follow the limits.
   resources:
-    requests: {cpu: 250m, memory: 1Gi}
-    limits: {memory: 2Gi}
+    requests: {cpu: "1", memory: 3Gi}
+    limits: {cpu: "6", memory: 3Gi}
+  # Local copy of the topology snapshot. emptyDir survives container
+  # restarts, so a restarted container serves the last snapshot at once.
+  snapshotSizeLimit: 10Gi
+  # Time for the Service to drop a terminating pod before it stops accepting
+  # connections (Kubernetes 1.30+ sleep action; the image has no shell).
+  preStopSleepSeconds: 5
+  terminationGracePeriodSeconds: 30
   service:
     type: NodePort
     port: 80
@@ -118,27 +148,36 @@ victoriametrics:
     # caConfigMap, for example ca.crt.
     caFile: ""
   replicas: 2
-  # About 1M active series at 5-minute resolution is roughly 0.3 GB/day after
-  # compression; 1 year fits in 120 Gi with headroom (docs/deploy.md).
+  # ~1M active series, ~9k samples/s stored after dedup (Harvest scraped
+  # every minute is most of it): ~0.6 GB/day, ~220 GB/year per copy, plus the
+  # 20% free space VictoriaMetrics wants (docs/deploy.md "Layout on 3 nodes").
   retention: 1y
   dedupInterval: 1m
   persistence:
-    size: 140Gi
+    size: 300Gi
+    storageClass: ""
+  # VictoriaMetrics docs: keep 50% of RAM and CPU free. Its caches take 60%
+  # of the memory limit (-memory.allowedPercent); it reads the cgroup limits
+  # itself, so no GOMAXPROCS/GOMEMLIMIT here.
   resources:
-    requests: {cpu: "1", memory: 4Gi}
-    limits: {memory: 6Gi}
+    requests: {cpu: "2", memory: 8Gi}
+    limits: {cpu: "4", memory: 8Gi}
+  terminationGracePeriodSeconds: 60
   extraArgs: []
 
 vmagent:
   replicas: 2
   scrapeInterval: 1m
-  # On-disk queue per VictoriaMetrics target, survives restarts.
-  queueMaxDiskUsagePerURL: 8GiB
+  # On-disk queue per VictoriaMetrics target, survives restarts. Each vmagent
+  # sends ~9k samples/s; 16 GiB holds several days of one target being down.
+  queueMaxDiskUsagePerURL: 16GiB
   persistence:
-    size: 20Gi
+    # Two targets x queueMaxDiskUsagePerURL, plus room.
+    size: 40Gi
+    storageClass: ""
   resources:
-    requests: {cpu: 250m, memory: 512Mi}
-    limits: {memory: 1Gi}
+    requests: {cpu: 500m, memory: 1536Mi}
+    limits: {cpu: "2", memory: 1536Mi}
   extraArgs: []
 
 vmauth:
@@ -149,8 +188,8 @@ vmauth:
     port: 8427
     nodePort: 30427
   resources:
-    requests: {cpu: 100m, memory: 128Mi}
-    limits: {memory: 256Mi}
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 256Mi}
 
 # NetApp Harvest, unchanged binary, one pod per poller. Rest hourly, RestPerf
 # 5 minutes, objects trimmed to what SANset shows, jitter on, AutoSupport off.
@@ -192,9 +231,12 @@ harvest:
     # [harvest01.corp.local:12990, harvest01.corp.local:12991]
     scrapeTargets: []
     scrapeInterval: 1m
+  # One poller per ONTAP cluster (Harvest's model: one poller, one cluster).
+  # ~1,300 LUNs per cluster with RestPerf and WorkloadDetail: 150-400 MB.
+  # Spread evenly over the nodes; lower priority than SANset itself.
   resources:
-    requests: {cpu: 50m, memory: 128Mi}
-    limits: {memory: 512Mi}
+    requests: {cpu: 100m, memory: 384Mi}
+    limits: {cpu: "1", memory: 768Mi}
 
 # Ingress allow-lists between the components (k3s enforces NetworkPolicy).
 networkPolicy:

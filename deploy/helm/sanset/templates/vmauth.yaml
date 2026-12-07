@@ -60,7 +60,7 @@ spec:
   template:
     metadata:
       labels: {{- include "sanset.labels" . | nindent 8 }}
-        {{- include "sanset.selector" $sel | nindent 8 }}
+        app.kubernetes.io/component: {{ $sel.component }}
       annotations:
         checksum/auth: {{ .Values.victoriametrics.replicas | toString | sha256sum }}
         sanset.io/scrape: "true"
@@ -69,6 +69,7 @@ spec:
       automountServiceAccountToken: false
       {{- include "sanset.pullSecrets" . | nindent 6 }}
       securityContext: {{- include "sanset.podSecurity" . | nindent 8 }}
+      {{- include "sanset.priority" (dict "ctx" $ "tier" "critical") | nindent 6 }}
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
