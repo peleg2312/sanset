@@ -94,8 +94,9 @@ For every ONTAP volume that holds LUNs (volumes without LUNs are skipped), the s
   (thin overcommit), snapshots spill past the reserve into LUN space, or less than 5% is left. When autosize is
   `grow`/`grow_shrink` and its maximum reaches the right size, the row says "Autosize covers it" (ONTAP does not
   autogrow to make room for a new snapshot, so it is still listed).
-- **Too big**: the volume is over the right size by at least 10% of its size and 10 GiB. A snapshot reserve that
-  snapshots use less than half of is named, so lowering the reserve can be weighed against shrinking.
+- **Too big**: the volume is over the right size by at least 10% of its size and 10 GiB.
+- The volume's snapshot reserve % is always kept: the right size is worked out around it (a 20% reserve stays 20%
+  of the new size), and SANset never suggests lowering the reserve (Gilad, 2026-12-07).
 - SnapMirror destinations (`type` dp or ls) are skipped: they follow the source's size.
 - Rules from NetApp: keep a LUN 5-10% smaller than its volume (KB "recommended volume size relative to LUN size");
   snapshot reserve and fractional reserve per "Recommended volume and file or LUN configuration combinations".

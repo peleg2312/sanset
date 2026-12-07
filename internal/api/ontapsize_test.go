@@ -21,7 +21,7 @@ func TestSizeVolume(t *testing.T) {
 		{"fits", NetAppVol{LUNs: 2, LUNBytes: 1000 * G, SizeBytes: 1120 * G}, "", 0, false, ""},
 		{"oversized", NetAppVol{LUNs: 1, LUNBytes: 1024 * G, SizeBytes: 4096 * G}, "shrink", 4096 - 1127, false, "LUNs fill 25%"},
 		{"reserve kept", NetAppVol{LUNs: 1, LUNBytes: 800 * G, ReservePct: 20, SizeBytes: 1100 * G, SnapBytes: 100 * G}, "", 0, false, ""},
-		{"reserve unused", NetAppVol{LUNs: 1, LUNBytes: 800 * G, ReservePct: 20, SizeBytes: 2000 * G, SnapBytes: 10 * G}, "shrink", 2000 - 1100, false, "Snapshots use 2% of the 20% reserve"},
+		{"reserve unused", NetAppVol{LUNs: 1, LUNBytes: 800 * G, ReservePct: 20, SizeBytes: 2000 * G, SnapBytes: 10 * G}, "shrink", 2000 - 1100, false, "snapshot reserve 20% kept"},
 		{"small shrink skipped", NetAppVol{LUNs: 1, LUNBytes: 40 * G, SizeBytes: 50 * G}, "", 0, false, ""},
 		{"snap spill", NetAppVol{LUNs: 3, LUNBytes: 3072 * G, SnapBytes: 640 * G, SizeBytes: 3379 * G}, "grow", 4084 - 3379, false, "take LUN space"},
 		{"overcommit", NetAppVol{LUNs: 3, LUNBytes: 6144 * G, SizeBytes: 4096 * G}, "grow", 6759 - 4096, false, "more than the volume"},
