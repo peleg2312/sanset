@@ -67,7 +67,8 @@ No-gap rules, as coded:
   Every 5 min it resends: performance samples with their original timestamp (a no-op if already stored),
   state samples (inventory counts, capacity) at the current boundary. Series older than 24 h are dropped.
 - **Gap checker.** Every 5 min (offset 4 min), per source, it counts series of one metric per 5-min bucket over
-  the last 24 h (`refill_max`) (`count(count_over_time(...))`). A bucket under 95% of the best bucket is a gap. Aria and
+  the last 24 h (`refill_max`) (`count(count_over_time(...))`; Aria counts VMs by `aria_id`, so a VM whose labels
+  change, such as gaining `vc`, is not counted twice). A bucket under 95% of the best bucket is a gap. Aria and
   Unisphere get a refill request; a bucket already asked once is only reported (`internal/metrics/gaps.go`).
 
 ## 3. How things are joined

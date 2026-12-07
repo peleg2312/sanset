@@ -325,6 +325,9 @@ var gapMetric = map[string]string{
 
 func (c *Collector) sourceJob(src config.Source) (sched.Job, *metrics.GapCheck, error) {
 	gc := &metrics.GapCheck{Source: src.Type, Instance: src.Name, Metric: gapMetric[src.Type]}
+	if src.Type == config.TypeAria {
+		gc.By = "aria_id" // a VM gaining its vc label is one object, not two
+	}
 	if gc.Metric == "" {
 		gc = nil
 	}

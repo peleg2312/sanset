@@ -15,6 +15,10 @@ type GapCheck struct {
 	// Metric is a metric the source writes for every object each interval
 	// (e.g. sanset_vm_read_latency_ms for Aria).
 	Metric string
+	// By, when set, counts objects by this label instead of series, so an
+	// object whose other labels change (Aria VMs gaining vc) is counted once
+	// in the bucket where both label sets were written.
+	By string
 	// Refill, when set, asks the source's collector to pull again from
 	// this time on its next cycle (sources that keep history).
 	Refill func(from time.Time)
@@ -106,6 +110,9 @@ func (g *GapChecker) Run(ctx context.Context, now time.Time) []GapResult {
 		// stops sending is caught by sanset_source_last_success_timestamp.
 		r := GapResult{Source: c.Source, Instance: c.Instance, Latest: 1}
 		q := fmt.Sprintf(`count(count_over_time(%s{instance=%q}[%ds]))`, c.Metric, c.Instance, int(g.Interval.Seconds()))
+		if c.By != "" {
+			q = fmt.Sprintf(`count(count by (%s) (count_over_time(%s{instance=%q}[%ds])))`, c.By, c.Metric, c.Instance, int(g.Interval.Seconds()))
+		}
 		// Each source gets its own deadline, so one slow query cannot use up
 		// the whole run and leave the other sources unchecked.
 		qctx, cancel := context.WithTimeout(ctx, DefaultQueryTimeout)
