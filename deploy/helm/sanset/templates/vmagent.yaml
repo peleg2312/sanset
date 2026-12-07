@@ -141,6 +141,12 @@ spec:
             {{- with $x.passwordKey }}
             - -remoteWrite.basicAuth.passwordFile=/etc/sanset/secrets/{{ . }}
             {{- end }}
+            {{- with $x.bearerTokenKey }}
+            - -remoteWrite.bearerTokenFile=/etc/sanset/secrets/{{ . }}
+            {{- end }}
+            {{- if $x.insecureSkipVerify }}
+            - -remoteWrite.tlsInsecureSkipVerify=true
+            {{- end }}
             {{- with $x.caFile }}
             - -remoteWrite.tlsCAFile=/etc/sanset/ca/{{ . }}
             {{- end }}
@@ -163,7 +169,7 @@ spec:
             - {name: scrape, mountPath: /etc/vmagent, readOnly: true}
             - {name: queue, mountPath: /queue}
             - {name: tmp, mountPath: /tmp}
-            {{- if and $x.enabled $x.passwordKey }}
+            {{- if include "sanset.metricsSecretKey" . }}
             - {name: secrets, mountPath: /etc/sanset/secrets, readOnly: true}
             {{- end }}
             {{- if and $x.enabled $x.caFile }}

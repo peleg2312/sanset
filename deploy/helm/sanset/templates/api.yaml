@@ -99,8 +99,8 @@ spec:
             - {name: config, mountPath: /etc/sanset/config, readOnly: true}
             - {name: session, mountPath: /etc/sanset/session, readOnly: true}
             {{- include "sanset.settingsMount" . | nindent 12 }}
-            {{- if and .Values.victoriametrics.external.enabled .Values.victoriametrics.external.passwordKey }}
-            # Only the external VictoriaMetrics read password, not the source credentials.
+            {{- if include "sanset.metricsSecretKey" . }}
+            # Only the external VictoriaMetrics read password or token, not the source credentials.
             - {name: secrets, mountPath: /etc/sanset/secrets, readOnly: true}
             {{- end }}
             {{- if or .Values.credentials.caSecret .Values.credentials.caConfigMap }}
@@ -115,14 +115,12 @@ spec:
         - name: session
           secret: {secretName: {{ $n }}-session, defaultMode: 0440}
         {{- include "sanset.settingsVolume" . | nindent 8 }}
-        {{- with .Values.victoriametrics.external }}
-        {{- if and .enabled .passwordKey }}
+        {{- with include "sanset.metricsSecretKey" . }}
         - name: secrets
           secret:
             secretName: {{ $.Values.credentials.existingSecret }}
             defaultMode: 0440
-            items: [{key: {{ .passwordKey }}, path: {{ .passwordKey }}}]
-        {{- end }}
+            items: [{key: {{ . }}, path: {{ . }}}]
         {{- end }}
         {{- if .Values.credentials.caSecret }}
         - name: ca

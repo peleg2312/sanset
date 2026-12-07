@@ -136,7 +136,10 @@ type Overlay struct {
 	Checks     *[]CheckIgnore `yaml:"checks,omitempty" json:"checks,omitempty"`
 	Thresholds *Thresholds    `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
 	AI         *AIOverlay     `yaml:"ai,omitempty" json:"ai,omitempty"`
-	History    []Change       `yaml:"history,omitempty" json:"history,omitempty"`
+	// Metrics is the planned metrics database. It is not applied to the
+	// running config: it takes effect with helm upgrade (MetricsDB).
+	Metrics *MetricsDB `yaml:"metrics_db,omitempty" json:"metrics_db,omitempty"`
+	History []Change   `yaml:"history,omitempty" json:"history,omitempty"`
 }
 
 // AIOverlay is the part of api.ai the UI may change. The key and CA files
@@ -177,6 +180,9 @@ func (o *Overlay) Sections() []string {
 	}
 	if o.AI != nil {
 		out = append(out, "ai")
+	}
+	if o.Metrics != nil {
+		out = append(out, "metrics")
 	}
 	return out
 }

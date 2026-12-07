@@ -32,8 +32,8 @@ type VMClient struct {
 // and CA of r. Reads only: it never calls a write path.
 func NewVMClient(url string, r config.MetricsRead) (*VMClient, error) {
 	c := &VMClient{URL: strings.TrimRight(url, "/")}
-	if r.CAFile != "" || strings.HasPrefix(url, "https://") {
-		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if r.CAFile != "" || r.InsecureSkipVerify || strings.HasPrefix(url, "https://") {
+		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: r.InsecureSkipVerify}
 		if r.CAFile != "" {
 			pem, err := os.ReadFile(r.CAFile)
 			if err != nil {
@@ -47,7 +47,13 @@ func NewVMClient(url string, r config.MetricsRead) (*VMClient, error) {
 		}
 		c.Client = &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: tlsCfg}}
 	}
-	if r.Username != "" || r.PasswordFile != "" {
+	if r.BearerTokenFile != "" {
+		tokFile := r.BearerTokenFile
+		c.Auth = func(req *http.Request) {
+			tok, _ := os.ReadFile(tokFile) // read each call: a rotated Secret applies at once
+			req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(tok)))
+		}
+	} else if r.Username != "" || r.PasswordFile != "" {
 		user, pwFile := r.Username, r.PasswordFile
 		c.Auth = func(req *http.Request) {
 			// Read on each call so a rotated Secret takes effect without a restart.

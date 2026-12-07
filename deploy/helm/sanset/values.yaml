@@ -149,9 +149,14 @@ victoriametrics:
     # that holds the password.
     username: ""
     passwordKey: ""
+    # Or a bearer token instead of basic auth: the key in
+    # credentials.existingSecret that holds it.
+    bearerTokenKey: ""
     # Optional CA for https URLs: a file name in credentials.caSecret or
     # caConfigMap, for example ca.crt.
     caFile: ""
+    # Skip the TLS certificate check. Lab only; leave false on site.
+    insecureSkipVerify: false
   replicas: 2
   # ~1M active series, ~9k samples/s stored after dedup (Harvest scraped
   # every minute is most of it): ~0.6 GB/day, ~220 GB/year per copy, plus the
