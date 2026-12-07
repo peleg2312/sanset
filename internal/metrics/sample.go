@@ -19,6 +19,8 @@ type Sample struct {
 	Labels []Label
 	Value  float64
 	Time   time.Time // source timestamp (no-gap rule 2), never collection time
+
+	series string // when set, the series text (name{labels}); Labels is then empty (LastValues.Reemit)
 }
 
 // NewSample sorts labels so Key is stable.
@@ -32,12 +34,19 @@ func L(name, value string) Label { return Label{name, value} }
 
 // Key identifies the series (name and labels), not the sample.
 func (s Sample) Key() string {
+	if s.series != "" {
+		return s.series
+	}
 	var b strings.Builder
 	s.writeSeries(&b)
 	return b.String()
 }
 
 func (s Sample) writeSeries(b *strings.Builder) {
+	if s.series != "" {
+		b.WriteString(s.series)
+		return
+	}
 	b.WriteString(s.Name)
 	if len(s.Labels) == 0 {
 		return
