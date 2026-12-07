@@ -117,6 +117,21 @@ export function installPrefetch(qc: QueryClient, basename: string) {
   document.addEventListener("pointerdown", (e) => run(e.target as Element), { passive: true, capture: true });
   document.addEventListener("focusin", (e) => run(e.target as Element));
 
+  // The page opened first (a deep link or a reload): start its chunk now, in parallel with the session check,
+  // and its data the moment the session is known, rather than a session -> shell render -> chunk -> data waterfall.
+  // Data waits for the session so a signed-out visit asks for nothing that would answer 401.
+  const chunks = new Set<unknown>(Object.values(pages));
+  const first = plan(location.pathname.slice(base.length), new URLSearchParams(location.search), qc);
+  for (const f of first) if (chunks.has(f)) Promise.resolve(f()).catch(() => {});
+  const data = first.filter((f) => !chunks.has(f));
+  if (data.length) {
+    const unsub = qc.getQueryCache().subscribe(({ query }) => {
+      if (query.queryHash !== '["me"]' || query.state.status === "pending") return;
+      unsub();
+      if (query.state.status === "success" && query.state.data !== null) for (const f of data) Promise.resolve(f()).catch(() => {});
+    });
+  }
+
   const idle = (f: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(f, { timeout: 4000 }) : setTimeout(f, 1500));
   const warm = () => setTimeout(() => idle(() => {
     // One at a time, so a page the person opens meanwhile is not queued behind all of them.
