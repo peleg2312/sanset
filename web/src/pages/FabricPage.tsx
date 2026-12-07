@@ -52,11 +52,13 @@ const rankOf: Record<string, number> = { down: 0, errors: 1, drain: 2, busy: 3, 
 function agree(h: FabricHealth): FabricHealth {
   const moved = new Set<string>();
   const probs = (h.Problems ?? []).map((p) => {
+    // The API's long busy-link text wraps at laptop width; one short cause for every busy link.
+    if (p.State === "busy" && p.Cause.startsWith("Busy link")) return { ...p, Cause: "Busy link: needs more bandwidth" };
     if (p.State !== "drain" || (p.Util ?? 0) < 0.7) return p;
     moved.add(`${p.Switch}|${p.Port}`);
     return { ...p, State: "busy", Cause: "Busy link: needs more bandwidth" };
   });
-  if (!moved.size) return h;
+  if (!moved.size) return { ...h, Problems: probs };
   probs.sort((x, y) => (rankOf[x.State] ?? 5) - (rankOf[y.State] ?? 5));
   const maps: Record<string, PortCell[]> = {};
   for (const [sw, cs] of Object.entries(h.Maps)) maps[sw] = cs.map((c) => (moved.has(`${sw}|${c.Port}`) ? { ...c, State: "busy" } : c));
@@ -413,16 +415,16 @@ export function SwitchPage() {
         </div>
       </div>
       <StaleNote types={["mds"]} switches={[d.Name]} />
-      <div className="fz-kpis">
-        <div className="fz-k"><b>{num(d.PortsUp)} / {num(d.Ports)}</b><span>ports up</span></div>
-        <div className="fz-k"><b>{num(d.Logins)}</b><span>logins</span></div>
-        <div className="fz-k"><b>{num(d.HostHBAs)}</b><span>ESXi HBAs</span></div>
+      <div className="st-kpis">
+        <div className="kpi"><b>{num(d.PortsUp)} / {num(d.Ports)}</b><div><span>ports up</span></div></div>
+        <div className="kpi"><b>{num(d.Logins)}</b><div><span>logins</span></div></div>
+        <div className="kpi"><b>{num(d.HostHBAs)}</b><div><span>ESXi HBAs</span></div></div>
         {toLook > 0 ? (
-          <button type="button" className="fz-k warn" aria-pressed={look} onClick={() => set({ ports: look ? "" : "look", port: "" })}><b>{num(toLook)}</b><span>ports to look at</span></button>
-        ) : <div className="fz-k"><b>{hq.data ? "0" : "–"}</b><span>ports to look at</span></div>}
-        <div className="fz-k" title={fsw && !fsw.Available ? fsw.Note : undefined}>
+          <button type="button" className="kpi warn" aria-pressed={look} onClick={() => set({ ports: look ? "" : "look", port: "" })} title={look ? "Show ports with a login" : "List only these ports"}><b>{num(toLook)}</b><div><span>ports to look at</span></div></button>
+        ) : <div className="kpi"><b>{hq.data ? "0" : "–"}</b><div><span>ports to look at</span></div></div>}
+        <div className="kpi" title={fsw && !fsw.Available ? fsw.Note : undefined}>
           <b>{!fq.data ? "–" : fsw?.Available ? num(fsw.Flows) : "off"}</b>
-          <span>{fsw?.Available ? "flows (SAN Analytics)" : "SAN Analytics"}</span>
+          <div><span>{fsw?.Available ? "flows (SAN Analytics)" : "SAN Analytics"}</span></div>
         </div>
       </div>
 

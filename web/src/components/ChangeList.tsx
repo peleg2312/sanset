@@ -28,8 +28,16 @@ function mainLink(c: Change): string {
 /** The app says LUN where Unisphere says device. */
 const lunWords = (s: string) => s.replace(/(?<!raw )\bdevices\b/g, "LUNs").replace(/(?<!raw )\bdevice\b/g, "LUN").replace(/^Devices\b/, "LUNs").replace(/^Device\b/, "LUN");
 
+/** A trailing list of names ("…: vm1, vm2, vm3, vm4, …") keeps its first three and a "+N"; the full list stays in the title. */
+function capList(s: string): string {
+  const m = /^(.*: )([^\s,:]+(?:, [^\s,:]+){3,})$/s.exec(s);
+  if (!m) return s;
+  const items = m[2].split(", ");
+  return `${m[1]}${items.slice(0, 3).join(", ")} +${items.length - 3}`;
+}
+
 /** Long NAAs as "…" + their last 10 characters, and LUN for device; the full text stays in the cell's title. */
-const shortDetail = (s: string) => lunWords(s.replace(/\b(naa\.)?[0-9a-f]{24,32}\b/gi, (m) => `…${m.slice(-10)}`));
+const shortDetail = (s: string) => capList(lunWords(s.replace(/\b(naa\.)?[0-9a-f]{24,32}\b/gi, (m) => `…${m.slice(-10)}`)));
 
 /**
  * A problem's detail starts with its name ("Single fabric (vm1): ..." or "Single fabric: 9 appeared: ...").

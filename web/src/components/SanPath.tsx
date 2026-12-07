@@ -83,7 +83,7 @@ export function boxKey(d: Disk, vols: Map<string, VolumeHealth>): string {
   return d.array ? gkey(d.array, d.group) : "?";
 }
 
-type Card = { at?: string; label: string; value: string; sub: string; state: State; to?: string; title?: string };
+type Card = { at?: string; label: string; value: string; sub: string; state: State; to?: string; title?: string; score?: number };
 type Row = { key: string; fabric: string; wwpn: string; hba: Card; fi: Card; port: Card; target: Card; state: State; collapsed?: number };
 
 function portState(ports: Map<string, PortHealth>, sw: string, port: string): { state: State; sub: string } {
@@ -97,6 +97,13 @@ function portState(ports: Map<string, PortHealth>, sw: string, port: string): { 
   if (h.TxWait != null && h.TxWait >= 1) return { state: "warn", sub: `credit wait ${h.TxWait.toFixed(1)}%` };
   if (h.Util != null && h.Util >= 0.7) return { state: "warn", sub: `${Math.round(h.Util * 100)}% busy` };
   return { state: "ok", sub: h.Util != null ? `${Math.round(h.Util * 100)}% busy` : "no errors" };
+}
+
+/** How hot a switch port is, to pick the hottest of a folded set: busy %, or more for errors and slow drain. */
+function swScore(ports: Map<string, PortHealth>, sw: string, port: string): number {
+  const h = ports.get(`${sw}/${port}`);
+  if (!h) return 0;
+  return (h.CRC ?? 0) > 0 ? 1000 + (h.CRC ?? 0) : Math.max((h.Util ?? 0) * 100, h.TxWait ?? 0);
 }
 
 /** A PowerMax front-end port's busy %, against Unisphere's limits. */
@@ -157,7 +164,9 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
         const fh = t.FEPort ? feState(fe, t.Array ?? "", t.FEPort) : null;
         const swWorse = !fh || RANK.indexOf(th.state) < RANK.indexOf(fh.state);
         const h = swWorse ? th : fh!;
+        const score = swWorse ? swScore(ports, t.Switch, t.SwitchPort) : fe?.get(`${t.Array}/${t.FEPort}`)?.Busy ?? 0;
         return {
+          score,
           at: swWorse ? (t.Switch ? `port:${t.Switch} ${t.SwitchPort}` : undefined) : `fe:${t.Array}/${t.FEPort}`,
           label: t.Switch ? `${t.Switch} ${t.SwitchPort}` : "not logged in",
           value: `${t.FEPort || "NetApp LIF"}${more}`,
@@ -166,6 +175,7 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
         };
       }
       return {
+        score: t.Switch ? swScore(ports, t.Switch, t.SwitchPort) : 0,
         at: t.Switch ? `port:${t.Switch} ${t.SwitchPort}` : undefined,
         label: t.Switch ? `${t.Switch}${extra > 0 ? ` +${extra}` : ""}` : extra > 0 ? `Array port +${extra}` : "Array port", value: t.Switch ? t.SwitchPort : shortW(t.WWPN),
         title: `${t.Vendor === "netapp" ? "NetApp LIF " : t.FEPort ? `PowerMax ${t.FEPort} ` : ""}${t.WWPN}, zone ${t.Zone}`, sub: th.sub, state: th.state, to: t.Switch ? `/fabric/${enc(t.Switch)}` : undefined,
@@ -179,7 +189,7 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
       continue;
     }
     // Grouped: one card for the zoned ports, showing the worst of them.
-    const cards = every ? targets.map((t) => tcard(t, 0)) : [targets.map((t) => tcard(t, targets.length - 1)).sort((a, b) => RANK.indexOf(a.state) - RANK.indexOf(b.state))[0]];
+    const cards = every ? targets.map((t) => tcard(t, 0)) : [targets.map((t) => tcard(t, targets.length - 1)).sort((a, b) => RANK.indexOf(a.state) - RANK.indexOf(b.state) || (b.score ?? 0) - (a.score ?? 0))[0]];
     cards.forEach((c, k) => rows.push({ key: `${wwpn}-${k}`, fabric, wwpn, hba, fi, port, target: c, state: worst(hba.state, port.state, c.state) }));
   }
   return rows.sort((a, b) => a.fabric.localeCompare(b.fabric) || a.wwpn.localeCompare(b.wwpn));
@@ -422,7 +432,7 @@ export function SanPath(props: {
     const rest = gk.slice(MAXR - 1);
     const n = rest.reduce((s, k) => s + byGroup.get(k)!.length, 0);
     const st = worst(...rest.map((k) => boxHealth(k).state));
-    right.push({ key: "more", group: { label: "More storage", value: `+${rest.length} more`, sub: st === "ok" ? "all within normal" : "see the disk list", state: st }, device: { label: "LUNs", value: `${n} more`, sub: "in the disk list", state: st } });
+    right.push({ key: "more", group: { label: "More storage", value: `+${rest.length} more`, sub: st === "ok" ? "all within normal" : "see the Disks tab", state: st }, device: { label: "LUNs", value: `${n} more`, sub: "in the Disks tab", state: st } });
   }
 
   // Geometry: lane A above the VM row, lane B below it, others after.

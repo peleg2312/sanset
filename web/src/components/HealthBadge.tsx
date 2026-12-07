@@ -16,7 +16,7 @@ export function HealthBadge({ kind, name }: { kind: HealthScore["Kind"]; name: s
   const d = q.data;
   const ds = d.Deductions ?? [];
   const title = ds.length
-    ? ds.slice(0, 5).map((x) => `−${x.Points} ${healthCats[x.Category] ?? x.Category}: ${x.Title}`).join("\n") + (ds.length > 5 ? `\n…and ${ds.length - 5} more` : "")
+    ? `${ds.length} open issue${ds.length > 1 ? "s" : ""}${d.Worst ? `, worst ${healthCats[d.Worst] ?? d.Worst}` : ""}\n` + ds.slice(0, 5).map((x) => `−${x.Points} ${healthCats[x.Category] ?? x.Category}: ${x.Title}`).join("\n") + (ds.length > 5 ? `\n…and ${ds.length - 5} more` : "")
     : "No open issue";
   return (
     <Link

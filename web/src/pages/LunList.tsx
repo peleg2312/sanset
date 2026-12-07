@@ -115,7 +115,7 @@ export function LunList() {
       <section className="pn st-bar st-lunbar" aria-label="Filters">
         <FilterInput className="inp mono st-q" aria-label="LUN ID or NAA" value={q} placeholder="LUN ID or NAA" onCommit={(v) => set("q", v)} />
         <select className="sel" aria-label="Used by" value={kind} onChange={(e) => set("kind", e.target.value)}>
-          <option value="">Any use</option>
+          <option value="">All uses</option>
           {kinds.map(([k, label]) => <option key={k} value={k}>{label} ({num(counts[k] ?? 0)})</option>)}
         </select>
         <select className="sel" aria-label="Array" value={array} onChange={(e) => set("array", e.target.value)}>
@@ -156,7 +156,7 @@ export function LunList() {
           onSort={setSort}
           sortable={{ naa: "naa", lat: "-lat", iops: "-iops", kind: "kind", group: "group", size: "-size" }}
           label="LUNs"
-          note="Latency and IOPS are per storage group"
+          note="Latency and IOPS: per storage group"
           onClear={active ? clear : undefined}
           rowHeight={46}
           fit

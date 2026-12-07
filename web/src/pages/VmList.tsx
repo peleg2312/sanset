@@ -26,16 +26,16 @@ const vmColumns = [
     <span>{c.getValue() || <span className="muted">no host</span>}<Link className="sub" to={`/hosts/${enc(c.row.original.VC)}/${enc(c.row.original.Host)}`}>{c.row.original.Host}</Link></span>
   ) }),
   vmCol.display({ id: "lat", header: "Write latency", size: 115, meta: { num: true }, cell: (c) => <LatencyCell name={c.row.original.Name} /> }),
-  vmCol.display({ id: "rlat", header: "Read latency", size: 95, meta: { num: true }, cell: (c) => <ReadCell name={c.row.original.Name} /> }),
+  vmCol.display({ id: "rlat", header: "Read latency", size: 112, meta: { num: true }, cell: (c) => <ReadCell name={c.row.original.Name} /> }),
   vmCol.display({ id: "spark", header: "Last 24 h", size: 80, cell: (c) => <SparkCell name={c.row.original.Name} /> }),
   vmCol.display({ id: "iops", header: "IOPS", size: 75, meta: { num: true }, cell: (c) => <IOPSCell name={c.row.original.Name} /> }),
-  vmCol.accessor("Datastore", { id: "datastore", header: "Datastore and LUN", size: 165, cell: (c) => (
+  vmCol.accessor("Datastore", { id: "datastore", header: "Datastore and LUN", size: 155, cell: (c) => (
     <span>{c.getValue() || <span className="muted">none</span>}
       {c.row.original.DatastoreNAA && <Link className="sub mono" to={`/luns/${enc(c.row.original.DatastoreNAA)}`}>{platformOf(c.row.original.DatastoreNAA) && platformOf(c.row.original.DatastoreNAA) !== "powermax" ? `${platformName[platformOf(c.row.original.DatastoreNAA)]} ` : ""}{shortNAA(c.row.original.DatastoreNAA)}</Link>}</span>
   ) }),
   vmCol.accessor("RDMs", { header: "RDMs", size: 72, meta: { num: true }, cell: (c) => c.getValue() ? num(c.getValue() as number) : <span className="muted">0</span> }),
   vmCol.accessor("Fabrics", { header: "Fabrics", size: 105, cell: (c) => fabricCell(c.row.original) }),
-  vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 120 }),
+  vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 110 }),
 ] as never[];
 // Under 1280 px: no Read latency or vCenter column (the cluster filter names the vCenter).
 const vmNarrow = vmColumns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "vc");
@@ -255,7 +255,7 @@ function SlowTable({ e, failed, onRetry, q, vc, cluster, cause, app, onClear }: 
   if (!e) return (
     <div className="pt" aria-busy="true">
       <p className="note pt-count" aria-live="polite">Loading slow VMs…</p>
-      <table><tbody>{Array.from({ length: 8 }, (_, i) => <tr key={i} className="pt-sk" style={{ height: 46 }}>{[0, 1, 2, 3, 4, 5].map((j) => <td key={j}><span className="skel" style={{ width: `${[70, 45, 60, 35, 55][(i + j) % 5]}%` }} /></td>)}</tr>)}</tbody></table>
+      <table><tbody>{Array.from({ length: 8 }, (_, i) => <tr key={i} className="pt-sk" style={{ height: 46 }}>{[0, 1, 2, 3, 4, 5, 6, 7].map((j) => <td key={j}><span className="skel" style={{ width: `${[70, 45, 60, 35, 55][(i + j) % 5]}%` }} /></td>)}</tr>)}</tbody></table>
     </div>
   );
   const ql = q.toLowerCase();

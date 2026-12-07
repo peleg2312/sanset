@@ -27,7 +27,7 @@ function age(iso: string): string {
 // SAN health checks: best-practice rules on the latest topology, each finding
 // with when it was first seen; accepted ones can be ignored with a reason.
 export function ChecksPage() {
-  const [{ open: openId }, set] = useUrlState({ open: "" });
+  const [{ open: openId, sev: sevF }, set] = useUrlState({ open: "", sev: "" });
   const q = useQuery({ queryKey: ["checks"], queryFn: ({ signal }) => api<ChecksResp>("/api/checks", signal), refetchInterval: 120_000 });
   if (q.isPending) return <Loading what="health checks" />;
   if (q.isError) return <Failed error={q.error} />;
@@ -42,16 +42,17 @@ export function ChecksPage() {
       <div className="st-kpis">
         {(["crit", "warn", "info"] as const).map((sev) => {
           const n = checks.filter((c) => c.Severity === sev).reduce((a, c) => a + c.Open, 0);
+          // Each tile filters the sections below to that severity; pressing it again shows all.
           return (
-            <div key={sev} className={`kpi${n && sev !== "info" ? ` ${sev}` : ""}`}>
+            <button key={sev} type="button" className={`kpi${n && sev !== "info" ? ` ${sev}` : ""}`} aria-pressed={sevF === sev} disabled={!n && sevF !== sev} onClick={() => set({ sev: sevF === sev ? "" : sev, open: "" })}>
               <b>{num(n)}</b>
               <div><span>{sev === "crit" ? "Critical findings" : sev === "warn" ? "Warnings" : "Best-practice notes"}</span></div>
-            </div>
+            </button>
           );
         })}
       </div>
       {areas.map(([area, label]) => {
-        const all = checks.filter((c) => c.Area === area);
+        const all = checks.filter((c) => c.Area === area && (!sevF || (c.Ran && c.Open > 0 && c.Severity === sevF)));
         if (!all.length) return null;
         // Critical, warning, notes, then not checked; passes fold into one line.
         const rank = (c: CheckRow) => (!c.Ran ? 3 : sevRank[c.Severity] ?? 2);
@@ -65,7 +66,7 @@ export function ChecksPage() {
                 <CheckItem key={c.ID} c={c} open={openId === c.ID} toggle={() => set({ open: openId === c.ID ? "" : c.ID })} />
               ))}
             </ul>
-            {pass.length > 0 && (
+            {pass.length > 0 && !sevF && (
               <details className="ck-pass" open={pass.some((c) => c.ID === openId) || undefined}>
                 <summary><span className="ck-dot ok" aria-hidden="true" />{num(pass.length)} pass</summary>
                 <ul className="ck-list">

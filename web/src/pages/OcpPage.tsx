@@ -62,7 +62,7 @@ function device(r: PVRow) {
 
 function phase(r: PVRow) {
   if (r.Phase !== "Bound") return <><span className="tag warn">{r.Phase || "unknown"}</span><span className="sub">{r.Linked || r.PFVolume || r.ONTAPVolume ? "holds the LUN" : ""}</span></>;
-  if (!r.Pods) return <><span className="warn">No pod</span><span className="sub">bound, not mounted</span></>;
+  if (!r.Pods) return <><span className="warn">No pod</span><span className="sub">not mounted</span></>;
   return <>{r.Pods} pod{r.Pods > 1 ? "s" : ""}<span className="sub" title={r.PodNames}>{r.PodNames.split(", ").map((p) => p.split("/")[1]).join(", ")}{r.Pods > 3 ? ", …" : ""}</span></>;
 }
 
@@ -71,7 +71,9 @@ const columns = [
   col.accessor("Claim", {
     id: "claim", header: "Claim", size: 280, cell: (c) => {
       const r = c.row.original;
-      return <><b title={r.Claim || r.PV}>{r.Claim ? r.Claim.split("/").slice(1).join("/") : <span className="muted">no claim</span>}</b><span className="sub">{r.Namespace ? `${r.Namespace}, ` : ""}{r.Cluster}</span></>;
+      const name = r.Claim ? r.Claim.split("/").slice(1).join("/") : "";
+      // Long claims keep their end (the StatefulSet ordinal tells replicas apart): the middle gives way.
+      return <><b className="st-mid" title={r.Claim || r.PV}>{!name ? <span className="muted">no claim</span> : name.length > 20 ? <><span>{name.slice(0, -8)}</span><span>{name.slice(-8)}</span></> : <span>{name}</span>}</b><span className="sub">{r.Namespace ? `${r.Namespace}, ` : ""}{r.Cluster}</span></>;
     },
   }),
   col.display({ id: "lat", header: "Write latency", size: 118, meta: { num: true }, cell: (c) => { const k = statKey(c.row.original); return k ? <LatencyCell kind={k[0]} name={k[1]} /> : <span className="muted">–</span>; } }),
@@ -152,7 +154,7 @@ export function OcpPage() {
   return (
     <>
       <div className="st-head">
-        <h1>OpenShift volumes{sum.data && <small>{num(t.pvs)} · {bytes(t.size)} · {cs.length} cluster{cs.length > 1 ? "s" : ""}</small>}</h1>
+        <h1>OpenShift volumes{sum.data && <small>{num(t.pvs)} volumes · {bytes(t.size)} · {cs.length} cluster{cs.length > 1 ? "s" : ""}</small>}</h1>
       </div>
 
       {sum.isPending ? (
@@ -186,7 +188,7 @@ export function OcpPage() {
           {cluster && !cs.some((c) => c.Name === cluster) && <option value={cluster}>{cluster}</option>}
         </select>
         <select className="sel" aria-label="Array" value={backend} onChange={(e) => set("backend", e.target.value)}>
-          <option value="">Any array</option>
+          <option value="">All arrays</option>
           {backends.map(([k, l]) => <option key={k} value={k}>{l}{sum.data ? ` (${num(by(k))})` : ""}</option>)}
         </select>
         <select className="sel" aria-label="Storage class" value={cls} onChange={(e) => set("class", e.target.value)}>
@@ -231,7 +233,7 @@ export function OcpPage() {
             onSort={(v) => set("sort", v === "-lat" ? "" : v)}
             sortable={{ claim: "claim", lat: "-lat", size: "-size", pods: "-pods" }}
             label="volumes"
-            note="Latency is the backing storage group's or volume's"
+            note="Latency: the backing storage group or volume"
             onClear={filtered ? clear : undefined}
             rowHeight={46}
             fit

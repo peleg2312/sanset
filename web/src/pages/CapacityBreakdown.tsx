@@ -41,7 +41,7 @@ const ownerColumns = [
   }),
   oc.accessor("Bytes", { id: "size", header: "Given", size: 100, meta: { num: true }, cell: (c) => bytes(c.getValue()) || "0" }),
   oc.display({ id: "used", header: "Written", size: 200, meta: { num: true }, cell: (c) => <Written used={c.row.original.Used} of={c.row.original.UsedOf} /> }),
-  oc.accessor("Growth", { id: "growth", header: "Last 30 days", size: 110, meta: { num: true }, cell: (c) => <Growth g={c.getValue()} /> }),
+  oc.accessor("Growth", { id: "growth", header: "30 days", size: 110, meta: { num: true }, cell: (c) => <Growth g={c.getValue()} /> }),
   oc.accessor("Groups", { id: "groups", header: "Groups", size: 80, meta: { num: true }, cell: (c) => num(c.getValue()) }),
 ] as never[];
 
@@ -62,7 +62,7 @@ const groupColumns = [
   }),
   gc.accessor("Bytes", { id: "size", header: "Given", size: 100, meta: { num: true }, cell: (c) => bytes(c.getValue()) || "0" }),
   gc.display({ id: "used", header: "Written", size: 200, meta: { num: true }, cell: (c) => <Written used={c.row.original.Used} of={c.row.original.Bytes} /> }),
-  gc.accessor("Growth", { id: "growth", header: "Last 30 days", size: 110, meta: { num: true }, cell: (c) => <Growth g={c.getValue()} /> }),
+  gc.accessor("Growth", { id: "growth", header: "30 days", size: 110, meta: { num: true }, cell: (c) => <Growth g={c.getValue()} /> }),
   gc.accessor("Devices", { id: "devices", header: "LUNs", size: 90, meta: { num: true }, cell: (c) => num(c.getValue()) }),
 ] as never[];
 
@@ -176,7 +176,7 @@ export function GroupsView() {
             {arrays.map(([a, n]) => <option key={a} value={a}>{arrayLabel(a)} ({num(n)})</option>)}
           </select>
           <AppSelect value={app} onChange={(v) => update({ app: v })} count={(a) => a.Groups} />
-          {owner && <button type="button" className="tog" aria-pressed onClick={() => update({ owner: "" })} title="Remove this filter">Owner {owner}</button>}
+          {owner && <button type="button" className="tog st-x" aria-pressed onClick={() => update({ owner: "" })} title="Remove this filter" aria-label={`Remove filter: owner ${owner}`}>Owner {owner}<span aria-hidden="true">×</span></button>}
           <span className="note st-push" style={{ fontSize: 12.5 }} title="Given: sum of LUN sizes. Written: allocated, from Unisphere.">Written: PowerMax only</span>
         </div>
         <PagedTable<GroupCap>

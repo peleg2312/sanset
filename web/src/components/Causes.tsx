@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { arrayLabel, enc, latState, ms, num, ratio, type Cause, type Estate } from "../api";
 import { Sev } from "./Sev";
@@ -32,9 +32,7 @@ export function Causes({ e, limit = 6 }: { e: Estate; limit?: number }) {
               <Sev s={crit ? "crit" : "warn"} compact />
               <span className="ct">
                 <span>{causeTitle(c, crit)}</span>
-                <span className="chips">
-                  {(c.VMs ?? []).slice(0, 8).map((r) => <Link key={r} className="chip" to={`/vms/${enc(r.split("/")[0])}/${enc(r.split("/")[1])}`}>{r.split("/")[1]}</Link>)}
-                </span>
+                <Chips vms={c.VMs ?? []} count={c.Count} to={`/vms?slow=1&cause=${enc(c.Key)}`} />
               </span>
               {/* One next step per cause: list its VMs (each chip opens one VM). */}
               <Link className="btn xs cnt cz-cnt" to={`/vms?slow=1&cause=${enc(c.Key)}`} title="List only these slow VMs">{num(c.Count)} VM{c.Count === 1 ? "" : "s"}</Link>
@@ -43,5 +41,37 @@ export function Causes({ e, limit = 6 }: { e: Estate; limit?: number }) {
         })}
       </ol>
     </section>
+  );
+}
+
+/**
+ * A cause's VMs as whole chips on one line, then "+N more": chips that do not fit wrap onto a hidden
+ * second line (never cut in half), and N counts every VM not shown.
+ */
+function Chips({ vms, count, to }: { vms: string[]; count: number; to: string }) {
+  const list = vms.slice(0, 8);
+  const box = useRef<HTMLSpanElement>(null);
+  const [fit, setFit] = useState(list.length);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () => {
+      const kids = [...el.children] as HTMLElement[];
+      const top = kids[0]?.offsetTop ?? 0;
+      setFit(kids.filter((k) => k.offsetTop === top).length);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [list.length]);
+  const more = Math.max(0, count - Math.min(fit, list.length));
+  return (
+    <span className="chips cz-chips">
+      <span ref={box} className="cz-wrap">
+        {list.map((r, i) => <Link key={r} className="chip" to={`/vms/${enc(r.split("/")[0])}/${enc(r.split("/")[1])}`} tabIndex={i < fit ? undefined : -1}>{r.split("/")[1]}</Link>)}
+      </span>
+      {more > 0 && <Link className="cz-more" to={to} title="List only these slow VMs">+{num(more)} more</Link>}
+    </span>
   );
 }

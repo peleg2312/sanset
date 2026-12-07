@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { arrayLabel, bytes, enc, issueText, latState, ms, platformName, ratio, refLink, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
@@ -15,7 +15,7 @@ const ranges = ["1h", "6h", "24h", "168h"];
 const rangeLabel: Record<string, string> = { "1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
 
 // The VM page, top to bottom: who it is and its numbers at a glance, why it
-// is slow (if it is), the latency chart, the SAN path, its disks, and the
+// is slow (if it is), the latency chart, the SAN path with its disks as a tab beside it, and the
 // rest (HBAs, shared datastore, inventory findings) folded into tabs.
 export function VmPage() {
   const { vc = "", name = "" } = useParams();
@@ -37,12 +37,23 @@ export function VmPage() {
   const selected = disks.some((x) => x.naa === want) ? want : disks.length === 1 ? disks[0].naa : "";
   const mode = (sp.get("paths") as PathMode) || "grouped";
   const range = sp.get("range") ?? "6h";
-  const set = (k: string, v: string) => setSp((prev) => {
+  const setMany = (kv: Record<string, string>) => setSp((prev) => {
     const n = new URLSearchParams(prev);
-    if (v) n.set(k, v);
-    else n.delete(k);
+    for (const [k, v] of Object.entries(kv)) {
+      if (v) n.set(k, v);
+      else n.delete(k);
+    }
     return n;
   }, { replace: true });
+  const set = (k: string, v: string) => setMany({ [k]: v });
+  // SAN path and Disks share one panel, one tab at a time (?view=disks).
+  const pane = sp.get("view") === "disks" ? "disks" : "path";
+  const paneTabs = (
+    <div className="tabs vmp-tabs" role="tablist" aria-label="SAN path or disks">
+      <button id="path-h" role="tab" type="button" aria-selected={pane === "path"} onClick={() => set("view", "")}>SAN path</button>
+      <button id="disks-h" role="tab" type="button" aria-selected={pane === "disks"} onClick={() => set("view", "disks")}>Disks<small>{disks.length}</small></button>
+    </div>
+  );
   const all = pathProblems(d, paths, disks, "", hops);
   const view = selected ? pathProblems(d, paths, disks, selected, hops) : all;
   const top = all.problems[0];
@@ -99,7 +110,7 @@ export function VmPage() {
         <Stat label="Write latency" m={hops?.Write} hops={hops} pending={hq.isPending} />
         <Stat label="Read latency" m={hops?.Read ?? (hops ? { Now: hops.ReadNow, Normal: null } : undefined)} hops={hops} pending={hq.isPending} />
         <div className="vstat"><small>IOPS</small>{hq.isPending ? <Skel /> : <b>{hops?.IOPSNow != null ? Math.round(hops.IOPSNow).toLocaleString("en-US") : "–"}</b>}<span>{hq.isPending ? "\u00a0" : hops?.IOPSNow != null ? "reads and writes" : hops ? "no Aria samples" : "needs metrics"}</span></div>
-        <a className="vstat" href="#disks-h">
+        <a className="vstat" href="#path-h" onClick={(e) => { e.preventDefault(); set("view", "disks"); document.getElementById("path-h")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>
           <small>Storage</small><b className={plats.length > 1 ? "two" : undefined}>{plats.join(" + ") || "–"}</b>
           <span>{ds ? "datastore" : "no datastore"}{rdms.length ? ` + ${rdms.length} RDM${rdms.length > 1 ? "s" : ""}` : ""}</span>
         </a>
@@ -130,9 +141,9 @@ export function VmPage() {
         <div className="pb"><LatencyChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} normal={hops?.Write.Normal} /></div>
       </section>
 
-      <section className="pn vmp" aria-labelledby="path-h">
-        <div className="ph">
-          <h2 id="path-h">SAN path</h2>
+      {pane === "path" ? <section className="pn vmp" aria-labelledby="path-h">
+        <div className="ph tabbed">
+          {paneTabs}
           <div className="tools">
             <DiskPicker disks={disks} selected={selected} hops={hops} onSelect={(n) => set("disk", n)} />
             {hbas.size > 2 && (
@@ -160,8 +171,7 @@ export function VmPage() {
         )}
         </div>
       </section>
-
-      <DiskTable disks={disks} selected={selected} hops={hops} onSelect={(n) => set("disk", n)} filter={sp.get("dq") ?? ""} onFilter={(v) => set("dq", v)} />
+        : <DiskTable tabs={paneTabs} disks={disks} selected={selected} hops={hops} onSelect={(n) => setMany({ disk: n, view: "" })} filter={sp.get("dq") ?? ""} onFilter={(v) => set("dq", v)} />}
 
       <PathChanges related={`vm:${vc}/${name}`} what="this VM's storage path" />
 
@@ -345,7 +355,7 @@ function storageOf(x: Disk, vols: Map<string, VolumeHealth>): [string, string] {
   return ["not known", "not in Unisphere, PowerFlex or Harvest"];
 }
 
-function DiskTable({ disks, selected, hops, onSelect, filter: urlFilter, onFilter }: { disks: Disk[]; selected: string; hops?: HopHealth; onSelect: (n: string) => void; filter: string; onFilter: (v: string) => void }) {
+function DiskTable({ tabs, disks, selected, hops, onSelect, filter: urlFilter, onFilter }: { tabs: ReactNode; disks: Disk[]; selected: string; hops?: HopHealth; onSelect: (n: string) => void; filter: string; onFilter: (v: string) => void }) {
   const [more, setMore] = useState(false);
   // Typed here at once, written to the URL (?dq=) after a pause so the page does not redraw on every key.
   const [filter, setFilterNow] = useState(urlFilter);
@@ -381,8 +391,8 @@ function DiskTable({ disks, selected, hops, onSelect, filter: urlFilter, onFilte
   const lat = (v: number | null | undefined, st: string) => <span className={st === "crit" ? "crit" : st === "warn" ? "warn" : undefined}>{ms(v)}</span>;
   return (
     <section className="pn vmp" aria-labelledby="disks-h">
-      <div className="ph">
-        <h2 id="disks-h">Disks <small className="count">{disks.length}</small></h2>
+      <div className="ph tabbed">
+        {tabs}
         <div className="tools">
           <span className="note">latency {per}</span>
           {disks.length > 6 && <input className="inp sm" placeholder="Filter disks" aria-label="Filter disks" value={filter} onChange={(e) => setFilter(e.target.value)} />}
@@ -423,7 +433,7 @@ function DiskTable({ disks, selected, hops, onSelect, filter: urlFilter, onFilte
                   <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
                   <td className="n">{ms(h?.Read)}</td>
                   <td className={`n${blind ? " crit" : x.up < x.paths ? " warn" : ""}`} title={x.up < x.seen ? `${x.seen - x.up} more path${x.seen - x.up > 1 ? "s" : ""} through an HBA that is not logged in` : undefined}>{x.ip ? (x.seen ? "SDC" : <>SDC<span className="sub">not seen</span></>) : `${x.up} of ${x.paths}`}{!x.ip && x.fabrics.length === 1 && <span className="sub warn">{x.fabrics[0]} only</span>}</td>
-                  {disks.length > 1 && <td className="n"><button className="lnk" type="button" aria-pressed={selected === x.naa} onClick={() => onSelect(selected === x.naa ? "" : x.naa)}>{selected === x.naa ? "Show all" : "Path"}</button></td>}
+                  {disks.length > 1 && <td className="n"><button className="lnk" type="button" onClick={() => onSelect(x.naa)} aria-label={`Show the SAN path of ${name}`}>Path</button></td>}
                 </tr>
               );
             })}
@@ -495,7 +505,7 @@ function More({ d, disks, tab, onTab }: { d: VMDetail; disks: Disk[]; tab: strin
               {shared.length > 40 && <span className="note"> and {shared.length - 40} more</span>}
             </div>
           )}
-          {disks.some((x) => x.via === "rdm") && <p className="note">RDMs are this VM's own (or its cluster partners'); they are in the disk list.</p>}
+          {disks.some((x) => x.via === "rdm") && <p className="note">RDMs are this VM's own (or its cluster partners'); they are in the Disks tab.</p>}
         </div>
       )}
       {cur === "issues" && (

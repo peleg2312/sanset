@@ -219,11 +219,11 @@ export function ImpactPage() {
         </div>
       </section>
       {!none && (
-        <div className="fz-kpis">
-          <div className={`fz-k ${d.LoseAccessCount ? "crit" : ""}`}><b>{num(d.LoseAccessCount)}</b><span>VMs lose all paths</span></div>
-          <div className={`fz-k ${hosts.length ? "crit" : ""}`}><b>{num(hosts.length)}{d.LoseAccessTotal > losers.length ? "+" : ""}</b><span>hosts affected</span></div>
-          <div className="fz-k"><b>{num(d.LoseRedundancyCount)}</b><span>VMs on fewer paths</span></div>
-          <div className="fz-k"><b>{num(clusters.length)}</b><span>clusters touched</span></div>
+        <div className="st-kpis">
+          <div className={`kpi${d.LoseAccessCount ? " crit" : ""}`}><b>{num(d.LoseAccessCount)}</b><div><span>VMs lose all paths</span></div></div>
+          <div className={`kpi${hosts.length ? " crit" : ""}`}><b>{num(hosts.length)}{d.LoseAccessTotal > losers.length ? "+" : ""}</b><div><span>hosts affected</span></div></div>
+          <div className="kpi"><b>{num(d.LoseRedundancyCount)}</b><div><span>VMs on fewer paths</span></div></div>
+          <div className="kpi"><b>{num(clusters.length)}</b><div><span>clusters touched</span></div></div>
         </div>
       )}
       {!safe && (

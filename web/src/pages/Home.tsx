@@ -19,6 +19,15 @@ const tasks: [string, string, string][] = [
 ];
 // Topology issues that already show as open problems; the risks panel leaves them out.
 const asProblem = ["hba_not_logged_in", "single_fabric", "hba_not_zoned"];
+// Each risk row opens the list that holds those objects; the rest open Reclaim and risks.
+const riskLink: Record<string, string> = {
+  pv_unbound: "/reclaim?kind=pv", powerflex_volume_unmapped: "/reclaim?kind=powerflex", rdm_no_hosts: "/luns?kind=stale_rdm",
+  lun_conflict: "/luns?kind=conflict", datastore_without_naa: "/reclaim?kind=datastore",
+};
+// Short labels on Home; "LUN", not "device".
+const riskText: Record<string, string> = { ...issueText, pv_unbound: "Released OpenShift PV still holding storage" };
+// Off-normal volumes (ONTAP, PowerFlex) open the heatmap cut to their system.
+const heatPlatform: Record<string, string> = { ontap: "ontap", pflex: "powerflex" };
 const TOP = 6;
 
 function kilo(n: number): string {
@@ -66,6 +75,22 @@ function Treemap({ e }: { e: Estate }) {
         <div className="hm-foot"><Link className="more" to="/heatmap">{num(rest.length)} more arrays, {kilo(restIOPS)} IOPS, all normal</Link></div>
       )}
     </>
+  );
+}
+
+/** Ten tile-shaped placeholders, the grid Treemap draws, so the panel keeps its height when metrics land. */
+function TileSkeleton() {
+  return (
+    <div className="hm-arrs" role="status" aria-busy="true">
+      <span className="sr-only">Loading array metrics…</span>
+      {Array.from({ length: 10 }, (_, i) => (
+        <span key={i} className="hm-arr hm-arr-skel" aria-hidden="true">
+          <span className="skel" style={{ width: `${[62, 54, 58, 66, 50][i % 5]}%` }} />
+          <span className="skel" style={{ width: "44%" }} />
+          <span className="skel hm-arr-bar" />
+        </span>
+      ))}
+    </div>
   );
 }
 
@@ -235,7 +260,8 @@ export function Home() {
                     {/* Same rule as everywhere else: red only past the slow line, not on ratio alone. */}
                     <Sev s={latState(o.NowMs, o.NormalMs, e?.SlowMs, e?.SlowRatio) === "crit" ? "crit" : "warn"} compact />
                     <span className="hm-pt" title={`${o.ID}, ${o.Kind === "sg" ? arrayLabel(o.System) : o.System}`}>
-                      {o.Kind === "sg" ? <Link to={`/luns?array=${enc(o.System)}&group=${enc(o.ID)}`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
+                      {o.Kind === "sg" ? <Link to={`/luns?array=${enc(o.System)}&group=${enc(o.ID)}`}><b>{o.ID}</b></Link>
+                        : heatPlatform[o.Kind] ? <Link to={`/heatmap?platform=${heatPlatform[o.Kind]}&array=${enc(o.System)}`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
                       <span className="note"> {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span>
                     </span>
                     <span className="hm-r" title={`normal ${ms(o.NormalMs)}`}>{ms(o.NowMs)}, <b>{ratio(o.Ratio)}</b></span>
@@ -249,7 +275,7 @@ export function Home() {
       </div>
       <section className="pn" aria-labelledby="h-arrays">
         <div className="ph"><h2 id="h-arrays">Arrays by IOPS</h2><span className="note">Worst storage group vs 4-week normal</span></div>
-        {e ? <Treemap e={e} /> : est.isPending ? <Loading what="array metrics" /> : <div className="empty">Metrics are not reachable, so array health is unknown.</div>}
+        {e ? <Treemap e={e} /> : est.isPending ? <TileSkeleton /> : <div className="empty">Metrics are not reachable, so array health is unknown.</div>}
       </section>
       {/* Space and topology risks: two short lists in one quiet panel, below the live problems. */}
       <div className="pn hm-pair">
@@ -260,7 +286,7 @@ export function Home() {
               <ul className="hm-rows">
                 {pools.map((p) => (
                   <li key={p.Platform + p.Array + p.Name}>
-                    <span className="hm-pt"><Link to="/capacity">{arrayLabel(p.Array)}</Link> <span className="note">{p.Name}</span></span>
+                    <span className="hm-pt"><Link to={`/capacity?pool=${enc(`${p.Platform}/${p.Array}/${p.Name}`)}`}>{arrayLabel(p.Array)}</Link> <span className="note">{p.Name}</span></span>
                     <b className={`hm-r${p.DaysLeft! < 90 ? " crit" : ""}`}>{Math.round(p.DaysLeft!)} days</b>
                   </li>
                 ))}
@@ -274,7 +300,7 @@ export function Home() {
           {risks.length === 0 ? <div className="empty">No topology risks found.</div> : (
             <>
               <ul className="hm-rows">
-                {risks.map(([kind, n]) => <li key={kind}><span className="hm-pt"><Link to="/reclaim">{issueText[kind] ?? kind}</Link></span><b className="hm-r">{num(n)}</b></li>)}
+                {risks.map(([kind, n]) => <li key={kind}><span className="hm-pt"><Link to={riskLink[kind] ?? "/reclaim"}>{riskText[kind] ?? kind}</Link></span><b className="hm-r">{num(n)}</b></li>)}
               </ul>
               <div className="hm-foot"><Link className="more" to="/reclaim">All risks</Link></div>
             </>
@@ -286,7 +312,7 @@ export function Home() {
         {!chg.data ? (chg.isPending ? <LoadingRows what="changes" rows={6} /> : <div className="empty">Change history not available.</div>) : !chg.data.Rows?.length ? <div className="empty">Nothing changed in the last 24 hours.</div> : (
           <>
             <div className="scroll"><ChangeList rows={chg.data.Rows} /></div>
-            <div className="chg-foot"><Link className="more" to="/history?since=24h">{chg.data.Total > chg.data.Rows.length ? `All ${num(chg.data.Total)} changes` : "Open What changed"}</Link></div>
+            <div className="chg-foot"><Link className="more" to="/history?since=24h">{chg.data.Total > 1 ? `All ${num(chg.data.Total)} changes` : "What changed"}</Link></div>
           </>
         )}
       </section>

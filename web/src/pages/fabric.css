@@ -262,12 +262,16 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 .fz .sh-grid td { padding: 7px 10px; }
 .fz-how code { font-size: 12px; }
 
-/* Replication: the rule list folds beside the title; tiles as slim as the KPI rows elsewhere. */
+/* Replication: the rule list folds beside the title; tiles and filters use the shared stat strip and filter bar. */
 .st-head .rp-how { margin: 0; align-self: baseline; }
 .st-head .rp-how[open] { flex-basis: 100%; }
-.rp-tile { padding: 9px 14px; }
-.rp-tile b { font-size: 21px; line-height: 1.2; }
+.rp-sec { margin-bottom: 0; }
 .rp-sec .ph .note { font-size: 12.5px; }
+
+/* Stat-strip tiles that filter: a zero tile is not a target. */
+.st-kpis button.kpi:disabled { cursor: default; }
+.st-kpis button.kpi:disabled:hover { background: #fff; }
+.st-kpis button.kpi:focus-visible { outline: 2px solid #e4572e; outline-offset: -2px; }
 
 /* Flows: the scatter folds above the table (a side check, one click away); filters stay on one row at 1180. */
 .fz-scfold .fz-scatter { max-width: 560px; padding: 10px 14px 14px; }

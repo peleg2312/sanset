@@ -295,3 +295,19 @@
 .hs-ded th:nth-child(5) { width: 70px; }
 .hs-ded .r { text-align: right; }
 .hs-ded .note { margin: 2px 0 0; }
+
+/* Slow VMs by cause: whole chips only (the rest wrap onto a hidden line), then "+N more"; no fade. */
+.vml-clist .chips.cz-chips { display: flex; align-items: center; gap: 6px; -webkit-mask-image: none; mask-image: none; }
+.vml-clist .cz-wrap { display: flex; flex-wrap: wrap; align-content: flex-start; flex: 0 1 auto; min-width: 0; height: 20px; overflow: hidden; }
+.vml-clist .cz-wrap .chip { flex: none; margin: 0 4px 0 0; line-height: 18px; }
+.vml-clist .cz-more { flex: none; font-size: 12px; color: var(--muted); text-decoration: none; white-space: nowrap; }
+.vml-clist .cz-more:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+
+/* OpenShift claim: a long name is cut in the middle, so its last characters (the replica) stay in view. */
+.st-1l td .st-mid { display: flex; min-width: 0; }
+.st-mid > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-mid > span + span { flex: none; white-space: pre; }
+
+/* Focus rings that the clipping parents would cut: draw them inside. */
+.pt-box:focus-visible { outline-offset: -2px; box-shadow: none; border-radius: 8px; }
+.vml-clist .cz-wrap .chip:focus-visible, .vml-clist .cz-more:focus-visible { outline-offset: -1px; box-shadow: none; border-radius: 999px; }

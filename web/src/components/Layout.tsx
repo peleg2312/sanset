@@ -66,7 +66,7 @@ const tabTitle: Record<string, string> = {
   "": "Home", ask: "Ask", vms: "Hosts and VMs", hosts: "Host", luns: "LUNs", ocp: "OpenShift volumes", heatmap: "Latency heatmap",
   neighbours: "Noisy neighbours", replication: "Replication", optics: "Optics", "switch-health": "Switch health", apps: "Apps", fabric: "Fabrics and zones", checks: "Health checks", congestion: "Congestion", flows: "SAN flows",
   history: "What changed", change: "Check a change", impact: "Maintenance impact", capacity: "Capacity", reclaim: "Reclaim and risks",
-  sources: "Sources", settings: "Settings",
+  health: "Health scores", report: "Daily report", sources: "Sources", settings: "Settings",
 };
 
 // Badges are neutral counts; tone "crit" is kept for things that are broken (failing sources).

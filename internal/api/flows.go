@@ -47,6 +47,8 @@ type FlowEnd struct {
 	FCID, WWPN, Switch, Port string
 	VC, Host, Cluster        string // ESXi host behind an initiator, when known
 	VMs                      int
+	Array                    string `json:",omitempty"` // PowerMax serial when the WWPN is a known array port
+	FEPort                   string `json:",omitempty"` // its front-end port, e.g. FA-1D:4
 }
 
 // FlowRow is one initiator-target flow. ECT is the exchange completion
@@ -132,7 +134,7 @@ func (s *Server) flows(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if f != "" && !strings.Contains(strings.ToLower(strings.Join([]string{row.Switch, row.Port, row.Initiator.Host, row.Initiator.Cluster,
-			row.Initiator.WWPN, row.Target.WWPN, row.Target.Switch, row.Target.Port}, " ")), f) {
+			row.Initiator.WWPN, row.Target.WWPN, row.Target.Switch, row.Target.Port, row.Target.Array, row.Target.FEPort}, " ")), f) {
 			continue
 		}
 		off := row.Verdict == "array" || row.Verdict == "fabric"
@@ -232,7 +234,7 @@ func (s *Server) loadFlows(ctx context.Context, t *topology.Snapshot) (*flowSet,
 			ends[fabric] = m
 		}
 		e := ends[fabric][topology.EndpointKey(vsan, fcid)]
-		return FlowEnd{FCID: fcid, WWPN: e.WWPN, Switch: e.Switch, Port: e.Port, VC: e.VC, Host: e.Host, Cluster: e.Cluster, VMs: e.VMs}
+		return FlowEnd{FCID: fcid, WWPN: e.WWPN, Switch: e.Switch, Port: e.Port, VC: e.VC, Host: e.Host, Cluster: e.Cluster, VMs: e.VMs, Array: e.Array, FEPort: e.FEPort}
 	}
 	div := func(a, b float64) *float64 {
 		if b <= 0 || math.IsNaN(a) || math.IsInf(a, 0) {
@@ -431,7 +433,7 @@ func (s *Server) flowLUNs(w http.ResponseWriter, r *http.Request) {
 	if ends, err := t.Endpoints(ctx, q.Get("fabric")); err == nil {
 		for i := range rows {
 			e := ends[topology.EndpointKey(vsan, rows[i].Target)]
-			rows[i].TargetEnd = FlowEnd{FCID: rows[i].Target, WWPN: e.WWPN, Switch: e.Switch, Port: e.Port}
+			rows[i].TargetEnd = FlowEnd{FCID: rows[i].Target, WWPN: e.WWPN, Switch: e.Switch, Port: e.Port, Array: e.Array, FEPort: e.FEPort}
 		}
 	}
 	sort.SliceStable(rows, func(i, j int) bool {

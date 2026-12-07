@@ -86,3 +86,13 @@ accessibility, speed feel. Fixed:
 - Daily report: PMAX …0412 names, thousands separators, proper product names, no mid-word breaks.
 - Health scores: short tile titles, counts on filters, Clear button.
 - OpenShift, Capacity owners and groups, Sources, Settings toggles: smaller cleanups.
+
+## Round 9: finishing touches
+- VM page: Disks is a tab beside the SAN path; the array-port card shows the busiest port of its group; diagnosis step and headline name the same director.
+- Change details on one line with "+N".
+- Health checks: severity tiles filter the list. Flows, Replication, switch and Impact tiles use the shared stat strip.
+- Flows targets carry the array and front-end port; Health scores sort on the server and name the lowest object per kind.
+- Home: every row opens its exact target (pool forecast, filtered risks, platform heatmap); array names ink, only the ratio red; tile skeletons.
+- Cause rows end in "+N more" instead of a fade; OpenShift claim names cut in the middle.
+- Daily report: "Critical NEW" on one line, print page breaks.
+- Reclaim "Check" pill neutral so "Safe" stands out; Settings metrics shows how a plan applies.

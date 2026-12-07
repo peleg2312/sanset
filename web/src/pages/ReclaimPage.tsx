@@ -155,7 +155,8 @@ export function ReclaimPage() {
                     <td>{it.Where ? arrayLabel(it.Where) : <span className="muted">not polled</span>}</td>
                     <td className="n">{it.SizeBytes ? bytes(it.SizeBytes) : <span className="muted" title="The source gives no size">n/a</span>}</td>
                     <td title={it.Detail}>{evidence(it)}</td>
-                    <td title={it.Reason}>{it.Safe ? <span className="tag ok">Safe</span> : <span className="tag warn">Check</span>}</td>
+                    <td title={it.Reason}>{/* Most rows need a check, so Check stays neutral and Safe is the one that stands out. */}
+                      {it.Safe ? <span className="tag ok">Safe</span> : <span className="tag info">Check</span>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -164,7 +165,7 @@ export function ReclaimPage() {
         )}
         {steps.length > 0 && (
           <ul className="note" style={{ listStyle: "none", margin: 0, padding: "8px 14px 0", fontSize: 12.5, display: "flex", flexDirection: "column", gap: 2 }} aria-label="What to check first">
-            {steps.map(([k, r]) => <li key={k}><b style={{ color: "var(--warning)", fontWeight: 600 }}>Check {countWord[k] ?? k}:</b> {r}.</li>)}
+            {steps.map(([k, r]) => <li key={k}><b style={{ color: "var(--ink)", fontWeight: 600 }}>Check {countWord[k] ?? k}:</b> {r}.</li>)}
           </ul>
         )}
         <div className="st-foot">

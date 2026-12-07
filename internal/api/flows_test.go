@@ -11,6 +11,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/sources/unisphere"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -28,7 +29,8 @@ func TestFlows(t *testing.T) {
 		{Switch: "mds-a2", Fabric: "A", AnalyticsNote: "analytics not enabled: % Invalid command"},
 	}
 	db := filepath.Join(t.TempDir(), "topology.db")
-	if _, err := topology.Build(context.Background(), db, ex, topology.Inputs{Fabric: fab}); err != nil {
+	if _, err := topology.Build(context.Background(), db, ex, topology.Inputs{Fabric: fab, PowerMax: []*unisphere.Inventory{{Source: "u1",
+		Arrays: []unisphere.ArrayInventory{{Array: "000197900123", Ports: []unisphere.Port{{ID: "FA-1D:4", WWPN: "50:00:09:73:00:00:00:01"}}}}}}}); err != nil {
 		t.Fatal(err)
 	}
 	// rate() per metric: read/write time, I/Os and DAL per flow.
@@ -79,7 +81,8 @@ func TestFlows(t *testing.T) {
 		t.Fatalf("total %d off %d rows %d scatter %d %v", out.Total, out.Off, len(out.Rows), len(out.Scatter), out.Errors)
 	}
 	a, f := out.Rows[0], out.Rows[1]
-	if a.Verdict != "array" || *a.ECTMs != 13 || a.Initiator.Host != "esx-a1" || a.Target.WWPN != "50:00:09:73:00:00:00:01" || len(a.Trend) == 0 {
+	if a.Verdict != "array" || *a.ECTMs != 13 || a.Initiator.Host != "esx-a1" || a.Target.WWPN != "50:00:09:73:00:00:00:01" ||
+		a.Target.Array != "000197900123" || a.Target.FEPort != "FA-1D:4" || a.Initiator.Array != "" || len(a.Trend) == 0 {
 		t.Errorf("array row %+v", a)
 	}
 	if f.Verdict != "fabric" || *f.DALMs > 1 {
@@ -87,6 +90,10 @@ func TestFlows(t *testing.T) {
 	}
 	if code := get(t, h, "/api/flows?show=all&switch=mds-a1", &out); code != 200 || out.Total != 3 || out.Rows[2].Verdict != "normal" {
 		t.Errorf("all flows: %d %+v", out.Total, out.Rows)
+	}
+	// The filter matches the array port's name too.
+	if code := get(t, h, "/api/flows?show=all&q=fa-1d:4", &out); code != 200 || out.Total != 3 {
+		t.Errorf("q=fa-1d:4: total %d", out.Total)
 	}
 	for _, show := range []string{"array", "fabric"} {
 		if code := get(t, h, "/api/flows?show="+show, &out); code != 200 || out.Total != 1 || out.Rows[0].Verdict != show || out.Off != 2 {

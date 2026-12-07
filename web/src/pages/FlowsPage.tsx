@@ -211,16 +211,12 @@ export function FlowsPage() {
         </ul>
       </details>
       {r.data && (
-        <div className="fz-kpis">
-          <button type="button" className={`fz-k ${off ? "crit" : ""}`} aria-pressed={show === ""} onClick={() => set("show", "")}><b>{num(off)}</b><span>slow, off their normal</span></button>
-          {offArr > 0
-            ? <button type="button" className="fz-k crit" aria-pressed={show === "array"} onClick={() => set("show", show === "array" ? "" : "array")}><b>{num(offArr)}</b><span>time lost in the array</span></button>
-            : <div className="fz-k"><b>0</b><span>time lost in the array</span></div>}
-          {off - offArr > 0
-            ? <button type="button" className="fz-k warn" aria-pressed={show === "fabric"} onClick={() => set("show", show === "fabric" ? "" : "fabric")}><b>{num(off - offArr)}</b><span>in the fabric or host</span></button>
-            : <div className="fz-k"><b>0</b><span>in the fabric or host</span></div>}
-          <div className={`fz-k ${without.length ? "warn" : ""}`} title={without.map((x) => `${x.Name}: ${x.Note}`).join("\n") || undefined}>
-            <b>{withA.length} / {switches.length}</b><span>switches with SAN Analytics</span>
+        <div className="st-kpis">
+          <button type="button" className={`kpi${off ? " crit" : ""}`} aria-pressed={show === ""} onClick={() => set("show", "")}><b>{num(off)}</b><div><span>slow, off their normal</span></div></button>
+          <button type="button" className={`kpi${offArr ? " crit" : ""}`} aria-pressed={show === "array"} disabled={!offArr && show !== "array"} onClick={() => set("show", show === "array" ? "" : "array")}><b>{num(offArr)}</b><div><span>time lost in the array</span></div></button>
+          <button type="button" className={`kpi${off - offArr ? " warn" : ""}`} aria-pressed={show === "fabric"} disabled={off - offArr <= 0 && show !== "fabric"} onClick={() => set("show", show === "fabric" ? "" : "fabric")}><b>{num(Math.max(0, off - offArr))}</b><div><span>in the fabric or host</span></div></button>
+          <div className={`kpi${without.length ? " warn" : ""}`} title={without.map((x) => `${x.Name}: ${x.Note}`).join("\n") || undefined}>
+            <b>{withA.length} / {switches.length}</b><div><span>switches with SAN Analytics</span></div>
           </div>
         </div>
       )}
@@ -240,9 +236,9 @@ export function FlowsPage() {
       <section className="pn fz-bar" aria-label="Filters">
         <label className="fz-f">Show
           <select className="sel" value={show} onChange={(e) => set("show", e.target.value)}>
-            <option value="">Slow only</option>
-            <option value="array">Slow in the array</option>
-            <option value="fabric">Slow in fabric or host</option>
+            <option value="">Slow</option>
+            <option value="array">Slow: array</option>
+            <option value="fabric">Slow: fabric/host</option>
             <option value="all">All flows</option>
           </select>
         </label>

@@ -54,7 +54,10 @@ export function AppsPage() {
     const app = none ? "-" : a.App;
     return (
       <tr key={app} className={none ? "ap-none" : undefined}>
-        <td>{none ? <b>No app</b> : <b>{a.App}</b>}<span className="sub">{none ? "no rule, tag or user with one" : a.Owner || "no owner team"}</span></td>
+        <td>
+          {/* The name opens the app's VMs (its LUNs when it has no VMs, like OpenShift): one click to the list. */}
+          <Link to={a.VMs > 0 ? `/vms${qs({ app })}` : `/luns${qs({ app })}`} title={`Show the ${a.VMs > 0 ? "VMs" : "LUNs"}${none ? " with no app" : ` of ${a.App}`}`}><b>{none ? "No app" : a.App}</b></Link>
+          <span className="sub">{none ? "no rule, tag or user with one" : a.Owner || "no owner team"}</span></td>
         <td className="n"><Link to={`/vms${qs({ app })}`}>{num(a.VMs)}</Link>{!none && a.VMs > a.Tagged && <span className="sub">{a.Tagged ? `${num(a.VMs - a.Tagged)} by cluster` : "all by cluster"}</span>}</td>
         <td className="n">{a.Slow === null ? <span className="muted">–</span> : a.Slow > 0 ? <Link to={`/vms${qs({ app, slow: "1" })}`} style={{ color: "var(--critical)", fontWeight: 600 }} title={`Show the slow VMs${none ? " with no app" : ` of ${a.App}`}`}>{num(a.Slow)}</Link> : <span className="muted">0</span>}</td>
         <td className="n">{num(a.Hosts)}</td>

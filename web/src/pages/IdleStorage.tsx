@@ -105,7 +105,9 @@ export function IdleStorage() {
               {d.Rows.map((it) => (
                 <tr key={it.Platform + it.Array + it.Where + it.Name}>
                   <td title={`${it.Name}, highest ${it.PeakIOPS.toFixed(2)} IOPS in ${d.Days} days`}>
-                    {it.Ref ? <Link to={refLink("lun", it.Ref)}><b>{it.Name}</b></Link> : <b>{it.Name}</b>}
+                    {it.Ref ? <Link to={refLink("lun", it.Ref)}><b>{it.Name}</b></Link>
+                      : it.Platform === "powermax" && it.Kind === "group" ? <Link to={`/luns${qs({ group: `${it.Array}/${it.Name}` })}`} title="Show its LUNs"><b>{it.Name}</b></Link>
+                      : <b>{it.Name}</b>}
                     <span className="sub">{platName[it.Platform]} {it.Kind === "lun" ? "LUN" : kindWord[it.Kind]?.toLowerCase()}{it.Kind === "group" && it.Devices > 1 ? `, ${num(it.Devices)} LUNs` : ""}</span>
                   </td>
                   <td title={`${it.Array}${it.Where ? ` · ${it.Where}` : ""}`}>{arrayLabel(it.Array)}{it.Where && <span className="sub">{it.Where}</span>}</td>

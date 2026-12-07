@@ -82,7 +82,7 @@ export function OpticsPage() {
                       <td className="mono"><Link to={`/fabric/${enc(p.Switch)}?port=${enc(p.Port)}`}>{p.Switch} {p.Port}</Link> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></td>
                       <td title={p.Attached}>{attached(p)}</td>
                       <td className={`r ${state === "dropping" ? "op-warn" : "op-bad"}`}>{dbm(p.RxDBm)}</td>
-                      <td className="r">{p.RxNormal ? (p.RxDrop > 0.05 ? `−${p.RxDrop.toFixed(1)} dB` : "steady") : "–"}</td>
+                      <td className="r">{p.RxNormal ? (p.RxDrop >= 0.5 ? `−${p.RxDrop.toFixed(1)} dB` : <span className="muted" title={`Within 0.5 dB of its 7-day median (${p.RxDrop > 0 ? "−" : ""}${Math.abs(p.RxDrop).toFixed(1)} dB)`}>steady</span>) : "–"}</td>
                       <td className={`r${p.RxWarnLo && p.RxMargin <= 0 ? " op-bad" : ""}`}>{p.RxWarnLo ? `${p.RxMargin > 0 ? "+" : "−"}${Math.abs(p.RxMargin).toFixed(1)} dB` : "–"}</td>
                       <td className="r">{dbm(p.TxDBm)}</td>
                       <td className="r">{p.TempC ? `${p.TempC.toFixed(0)} °C` : "–"}</td>

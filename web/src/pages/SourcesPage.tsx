@@ -35,7 +35,7 @@ const needs: [string, string, string, string, string][] = [
   ["OpenShift", "4.x", "Service account, get/list PVs and pods", "6443", "Token from a mounted file."],
 ];
 
-// Server reasons say "21m" or "3h"; the page says "21 min" and "3 h" everywhere else.
+// Server reasons and intervals say "21m" or "3h"; the page says "21 min" and "3 h" everywhere else.
 const why = (w: string) => w.replace(/\b(\d+)m\b/g, "$1 min").replace(/\b(\d+)h\b/g, "$1 h").replace(/\b(\d+)s\b/g, "$1 s");
 
 function ago(t: number | null): string {
@@ -53,7 +53,7 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
     <tr id={`src-${s.Name}`} className={bad ? "hot" : undefined}>
       <td><b>{s.Name}</b></td>
       <td>{s.Version || <span className="muted">not reported</span>}</td>
-      <td>{s.Interval}</td>
+      <td>{why(s.Interval)}</td>
       <td>
         <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{s.Status}</span> {ago(s.LastSuccess)}
         {s.Why && <small className="muted" style={{ display: "block" }}>{why(s.Why)}</small>}
@@ -150,7 +150,7 @@ export function SourcesPage() {
                     <td style={{ whiteSpace: "nowrap" }} title={how[g.t]}><b>{typeName[g.t] ?? g.t}</b></td>
                     <td className="n">{num(g.list.length)}</td>
                     <td>{g.versions.join(", ") || <span className="muted">not reported</span>}</td>
-                    <td>{[...new Set(g.list.map((x) => x.Interval))].join(", ")}</td>
+                    <td>{[...new Set(g.list.map((x) => why(x.Interval)))].join(", ")}</td>
                     <td>
                       {g.bad.length ? (
                         <span style={{ whiteSpace: "nowrap" }}>

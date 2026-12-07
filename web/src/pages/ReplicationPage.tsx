@@ -42,10 +42,9 @@ function object(it: ReplItem) {
 function Tile({ title, c, on, click }: { title: string; c: ReplCount; on: boolean; click: () => void }) {
   const bad = c.Crit + c.Warn;
   return (
-    <button type="button" className={`pn rp-tile${on ? " on" : ""}`} aria-pressed={on} onClick={click}>
-      <span className="rp-t">{title}</span>
-      <b className={c.Crit ? "crit" : c.Warn ? "warn" : "ok"}>{bad ? num(bad) : "OK"}</b>
-      <small>{bad ? `${[c.Crit ? `${num(c.Crit)} critical` : "", c.Warn ? `${num(c.Warn)} warning` : ""].filter(Boolean).join(" · ")} · ${num(c.Total)} checked` : `${num(c.Total)} checked`}</small>
+    <button type="button" className={`kpi${c.Crit ? " crit" : c.Warn ? " warn" : ""}`} aria-pressed={on} onClick={click} title={on ? "Show all kinds" : `Show only ${title}`}>
+      <b>{bad ? num(bad) : "OK"}</b>
+      <div><span>{title}</span><small>{bad ? `${[c.Crit ? `${num(c.Crit)} critical` : "", c.Warn ? `${num(c.Warn)} warning` : ""].filter(Boolean).join(", ")} of ${num(c.Total)}` : `${num(c.Total)} checked`}</small></div>
     </button>
   );
 }
@@ -129,18 +128,19 @@ export function ReplicationPage() {
         </details>
       </div>
       {d.Errors?.length ? <p className="note warn">Some data is missing: {d.Errors.join("; ")}</p> : null}
-      <div className="rp-tiles">
+      <div className="st-kpis">
         <Tile title="SRDF" c={d.SRDF} on={kind === "srdf"} click={() => set({ kind: kind === "srdf" ? "" : "srdf" })} />
         <Tile title="SnapMirror" c={d.SnapMirror} on={kind === "snapmirror"} click={() => set({ kind: kind === "snapmirror" ? "" : "snapmirror" })} />
         <Tile title="Snapshots" c={d.Snapshots} on={kind === "snapshots"} click={() => set({ kind: kind === "snapshots" ? "" : "snapshots" })} />
       </div>
-      <div className="rp-tools">
+      <section className="pn st-bar" aria-label="Filters">
         <div className="seg sm" role="group" aria-label="Which rows">
           <button type="button" aria-pressed={!all} onClick={() => set({ show: "" })}>Problems</button>
           <button type="button" aria-pressed={all} onClick={() => set({ show: "all" })}>All</button>
         </div>
-        <FilterInput className="inp" aria-label="Filter" value={text} placeholder="Array, cluster, group, volume" onCommit={(v) => set({ q: v })} />
-      </div>
+        <FilterInput className="inp st-q" aria-label="Filter" value={text} placeholder="Array, cluster, group, volume" onCommit={(v) => set({ q: v })} />
+        {(kind || text) && <button type="button" className="linkish" onClick={() => set({ kind: "", q: "" })}>Clear</button>}
+      </section>
       {!d.Items.length && (
         <section className="pn rp-empty">
           <p>{all || text ? "Nothing matches." : "No replication problem: every SRDF pair and SnapMirror relationship is healthy and on time."}</p>

@@ -165,7 +165,7 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
       </div>
       <div className="scroll">
         <table className="st-tbl">
-          <thead><tr><th>Host</th><th>Initiator</th><th>Fabric</th><th>Host port</th><th>Zone</th><th title="Switch ports the zoned array ports log in on, one per leg">Array ports</th><th>State</th></tr></thead>
+          <thead><tr><th>Host</th><th>Initiator</th><th>Fabric</th><th>Host port</th><th>Zone</th><th title="Switch ports the zoned array ports log in on, one per leg">Array-side ports</th><th>State</th></tr></thead>
           <tbody>
             {shown.map((ls, i) => {
               const p = ls[0];
@@ -181,7 +181,7 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
                   <td>{p.Switch ? `${p.Switch} ${p.Port}` : <span className="muted">not logged in</span>}</td>
                   <td className="mono">{zones.length ? zones.join(", ") : <span className="muted">none</span>}</td>
                   <td>{ls.map((x, k) => <span key={k}>{k ? ", " : ""}{x.TargetSwitch ? `${x.TargetSwitch} ${x.TargetPort}` : x.Target ? <span className="mono">{x.Target}</span> : "–"}</span>)}</td>
-                  <td style={{ whiteSpace: "nowrap" }}>{!bad.length ? <span style={{ color: "var(--ok)" }}>OK{ls.length > 1 ? `, ${ls.length} legs` : ""}</span>
+                  <td style={{ whiteSpace: "nowrap" }}>{!bad.length ? <><span style={{ color: "var(--ok)" }}>OK</span>{ls.length > 1 && <span className="muted">, {ls.length} legs</span>}</>
                     : <b className="crit">{bad.length < ls.length ? `${bad.length} of ${ls.length} legs: ` : ""}{reason(bad[0])}</b>}</td>
                 </tr>
               );

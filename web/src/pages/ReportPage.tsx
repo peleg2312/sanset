@@ -43,6 +43,7 @@ function cell(v: string, numCol = false): string {
   return v.replace(/\bpowermax (\d{9,})\b/gi, (_, a: string) => arrayLabel(a));
 }
 // Short cells (dates, kinds, names) never break mid-word; long unbroken ids (NAA, WWN lists) may.
+const sevWord: Record<string, string> = { crit: "Critical", warn: "Warning" };
 const cellClass = (v: string) => (v.length <= 18 ? "nw" : /\S{26,}/.test(v) ? "brk" : undefined);
 const longText = (t: ReportTable) => (t.Rows ?? []).some((r) => r.some((v) => v.length > 60));
 const narrow = (t?: ReportTable) => !!t && t.Cols.length <= 4 && !longText(t);
@@ -60,9 +61,19 @@ function Table({ t, half }: { t: ReportTable; half: boolean }) {
             <tr key={i}>
               {r.map((v, j) => {
                 const sev = j === 0 && /^(crit|warn)/.test(v) ? v.split(" ")[0] : "";
+                if (sev) {
+                  // "crit new": the severity word, then a small NEW mark on the same line (never two stacked words).
+                  const isNew = /\bnew\b/.test(v);
+                  const body = <>{sevWord[sev]}{isNew && <small className="dr-new">new</small>}</>;
+                  return <td key={j} className={`dr-sev ${sev}`}>{t.Links?.[i] ? <Link to={t.Links[i]}>{body}</Link> : body}</td>;
+                }
+                const text = cell(v, right[j]);
+                // Long details keep their full text on screen; on paper they clamp to two lines (full text in the hover title).
+                const long = v.length > 90;
+                const inner = long ? <span className="dr-clamp">{text}</span> : text;
                 return (
-                  <td key={j} className={sev ? `dr-sev ${sev}` : right[j] ? "r" : cellClass(v)} title={serial.test(v) ? v : undefined}>
-                    {j === 0 && t.Links?.[i] ? <Link to={t.Links[i]}>{cell(v, right[j])}</Link> : cell(v, right[j])}
+                  <td key={j} className={right[j] ? "r" : cellClass(v)} title={serial.test(v) || long ? v : undefined}>
+                    {j === 0 && t.Links?.[i] ? <Link to={t.Links[i]}>{inner}</Link> : inner}
                   </td>
                 );
               })}
@@ -81,7 +92,7 @@ function Section({ s }: { s: ReportSection }) {
     <section className="dr-sec" aria-label={s.Title}>
       <div className="dr-sh">
         <h2>{s.Title}</h2>
-        <Link className="dr-open" to={s.Link}>Open<span aria-hidden="true"> →</span></Link>
+        <Link className="dr-open" to={s.Link} aria-label={`Open ${s.Title}`}>Open<span aria-hidden="true"> →</span></Link>
       </div>
       {/* The summary sentence repeats the counts; show it only when there are no counts. */}
       {counts ? <Counts cs={s.Counts!} /> : <p className={s.OnlyToday ? "note" : "dr-sum"}>{s.Summary}</p>}

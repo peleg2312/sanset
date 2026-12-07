@@ -11,7 +11,7 @@ const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["
 const ranges: [string, string][] = [["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
 const cellSize: Record<string, string> = { "24h": "30-min cells", "7d": "4-hour cells", "30d": "daily cells" };
 const colours: [string, string][] = [["latency", "Write latency"], ["baseline", "vs own normal"]];
-const hides: [number, string][] = [[0, "any"], [100, "100 IOPS"], [1000, "1,000 IOPS"]];
+const hides: [number, string][] = [[0, "Any"], [100, "100+"], [1000, "1,000+"]];
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", powerflex: "PowerFlex" };
 
 // Sequential sand-to-red scale; each step is darker, so it reads without hue. The first (healthy) step stays quiet.
@@ -181,7 +181,7 @@ export function HeatmapPage() {
             {colours.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
-        <label className="fz-f">Min
+        <label className="fz-f" title="Hide cells under this many IOPS">IOPS
           <select className="sel" value={hide} onChange={(e) => set({ hide: Number(e.target.value) })}>
             {hides.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
