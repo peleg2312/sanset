@@ -171,7 +171,7 @@ export function FabricList() {
               {probs.slice(pg * per, pg * per + per).map((p) => (
                 <tr key={p.Switch + p.Port} className={p.State === "down" || p.State === "errors" ? "hot" : undefined}>
                   <td className="mono"><Link to={`/fabric/${enc(p.Switch)}?port=${enc(p.Port)}`}>{p.Switch} {p.Port}</Link></td>
-                  <td>{p.Host ? <Link to={`/hosts/${enc(p.Host.split("/")[0])}/${enc(p.Host.split("/")[1])}`}>{p.Attached}</Link> : <span className={p.WWPN ? "mono" : "muted"}>{p.Attached || "nothing logged in"}</span>}</td>
+                  <td>{p.Host ? <Link to={`/hosts/${enc(p.Host.split("/")[0])}/${enc(p.Host.split("/")[1])}`}>{p.Attached}</Link> : <span className={!p.Attached ? "muted" : p.Attached.includes(":") ? "mono" : undefined} title={p.WWPN || undefined}>{p.Attached || "nothing logged in"}</span>}</td>
                   <td><span className={p.Fabric === "B" ? "lane-b" : "lane-a"}>{p.Fabric}</span></td>
                   <td className={`n ${(p.CRC ?? 0) > 100 ? "crit" : (p.CRC ?? 0) > 0 ? "warn" : ""}`}>{p.CRC == null ? "–" : num(Math.round(p.CRC))}</td>
                   <td className={`n ${(p.TxWaitPct ?? 0) >= 1 ? "warn" : ""}`}>{p.TxWaitPct == null ? "–" : `${p.TxWaitPct.toFixed(1)}%`}</td>

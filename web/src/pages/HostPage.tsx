@@ -110,6 +110,8 @@ export function HostPage() {
       )}
 
       <div className="cols hst-cols">
+        {/* Paths and the maintenance steps stacked on the left, so the long VM table on the right leaves no hole. */}
+        <div className="hst-left">
         <section className="pn" aria-labelledby="h-hba">
           <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">needs one working HBA per fabric</span></div>
           <div className="scroll">
@@ -133,6 +135,16 @@ export function HostPage() {
             </table>
           </div>
         </section>
+        <section className="pn" aria-labelledby="h-before">
+          <div className="ph"><h2 id="h-before">Before maintenance</h2></div>
+          <ol className="pb" style={{ margin: 0, paddingLeft: 38, lineHeight: 1.7 }}>
+            {fabrics.size < 2 && knownFabric && <li><b>Bring fabric {lost.join(" and ")} back</b> (HBA {broken.map((s) => `…${s.hop.WWPN.slice(-5)}`).join(", ")}).</li>}
+            {blind > 0 && <li><b>Fix masking.</b> Add this host's initiators to the masking view of the {num(blind)} LUN{blind > 1 ? "s" : ""} it does not see.</li>}
+            <li><b>Move the {num(vms.length)} VMs off.</b> {rdmVMs.length ? `${rdmVMs.length} of them have RDMs (${rdmVMs.slice(0, 3).map((v) => v.Name).join(", ")}${rdmVMs.length > 3 ? "…" : ""}); check the target hosts see those LUNs too.` : "Every target host in the cluster should see the same datastores."}</li>
+            <li><b>After the reboot, verify.</b> Open this page again: every HBA logged in and zoned, both fabrics up.</li>
+          </ol>
+        </section>
+        </div>
         <section className="pn" aria-labelledby="h-vms">
           <div className="ph"><h2 id="h-vms">Running on this host</h2><span className="note">by datastore</span></div>
           <div className="scroll">
@@ -155,16 +167,6 @@ export function HostPage() {
       </div>
 
       <PathChanges related={`host:${d.VC}/${d.Name}`} what="this host's storage paths" />
-
-      <section className="pn" aria-labelledby="h-before">
-        <div className="ph"><h2 id="h-before">Before maintenance</h2></div>
-        <ol className="pb" style={{ margin: 0, paddingLeft: 38, lineHeight: 1.7 }}>
-          {fabrics.size < 2 && knownFabric && <li><b>Bring fabric {lost.join(" and ")} back</b> (HBA {broken.map((s) => `…${s.hop.WWPN.slice(-5)}`).join(", ")}).</li>}
-          {blind > 0 && <li><b>Fix masking.</b> Add this host's initiators to the masking view of the {num(blind)} LUN{blind > 1 ? "s" : ""} it does not see.</li>}
-          <li><b>Move the {num(vms.length)} VMs off.</b> {rdmVMs.length ? `${rdmVMs.length} of them have RDMs (${rdmVMs.slice(0, 3).map((v) => v.Name).join(", ")}${rdmVMs.length > 3 ? "…" : ""}); check the target hosts see those LUNs too.` : "Every target host in the cluster should see the same datastores."}</li>
-          <li><b>After the reboot, verify.</b> Open this page again: every HBA logged in and zoned, both fabrics up.</li>
-        </ol>
-      </section>
 
       {issues.length > 0 && (
         <section className="pn" aria-labelledby="h-prob">

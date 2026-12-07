@@ -4,7 +4,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, bytes, enc, latState, ms, num, platformName, platformOf, ratio, refLink, type DeviceHealth, type DevicePath } from "../api";
-import { Failed, Loading } from "../components/Status";
+import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
 import { PathChanges } from "../components/ChangeList";
@@ -259,7 +259,7 @@ export function LunPage() {
   const pfv = q.data?.PowerFlex;
   const ps = useStat(pfv ? `${pfv.System}/${pfv.Name}` : "", "pflex");
   const [copied, setCopied] = useState(false);
-  if (q.isPending) return <Loading what={naa} />;
+  if (q.isPending) return <LunSkeleton naa={naa} />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
   const pm = d.PowerMax;
@@ -292,11 +292,23 @@ export function LunPage() {
   const pvcs = d.PVCs ?? [];
   const sdcs = pf?.SDCs ?? [];
   const busy = vmIOPS > 0;
-  const blockers = [
-    ...(ds.length ? [`Datastore ${ds.map((x) => x.split("/")[1]).join(", ")} in vCenter, ${num(d.VMs)} VMs`] : []),
-    ...(rdms.length ? [`RDM of ${rdms.slice(0, 3).map((x) => x.split("/")[1]).join(", ")}${rdms.length > 3 ? ` +${rdms.length - 3}` : ""}`] : []),
-    ...(pvcs.length ? [`OpenShift volume ${pvcs.map((p) => p.Claim || p.PV).join(", ")}`] : []),
-    ...(busy ? [`Active I/O: ${kilo(vmIOPS)} write IOPS from its VMs now`] : []),
+  // What stops a removal, each with who uses it (the old "Used by" panel folded in, so nothing is said twice).
+  const users = (
+    <span className="sub">
+      {num(d.VMs)} VM{d.VMs === 1 ? "" : "s"}: <Refs kind="vm" refs={d.VMRefs} max={3} />
+      {" · "}{num(d.Hosts)} host{d.Hosts === 1 ? "" : "s"}: <Refs kind="host" refs={d.HostRefs} max={3} />
+    </span>
+  );
+  const blockers: { k: string; body: ReactNode }[] = [
+    ...(ds.length ? [{ k: "ds", body: <>Datastore {ds.map((x) => x.split("/")[1]).join(", ")} <span className="muted">on {[...new Set(ds.map((x) => x.split("/")[0]))].join(", ")}</span>{users}</> }] : []),
+    ...(rdms.length ? [{ k: "rdm", body: <>RDM of <Refs kind="vm" refs={d.RDMVMRefs} max={3} />{!ds.length && users}</> }] : []),
+    ...(pvcs.length ? [{ k: "pvc", body: <>OpenShift volume {pvcs.map((p) => `${p.Cluster}/${p.Claim || p.PV}`).join(", ")}{pvcs.some((p) => (p.Pods ?? []).length) && <span className="sub">pods {pvcs.map((p) => (p.Pods ?? []).join(", ")).filter(Boolean).join("; ")}</span>}</> }] : []),
+    ...(busy ? [{ k: "io", body: <>Active I/O: {kilo(vmIOPS)} write IOPS from its VMs now</> }] : []),
+  ];
+  // Still masked or mapped although nothing in VMware uses it: say to whom, without a cross.
+  const facts: { k: string; body: ReactNode }[] = [
+    ...(!ds.length && !rdms.length && d.Hosts > 0 ? [{ k: "hosts", body: <>Masked to {num(d.Hosts)} host{d.Hosts === 1 ? "" : "s"}: <Refs kind="host" refs={d.HostRefs} max={4} /></> }] : []),
+    ...(sdcs.length ? [{ k: "sdc", body: <>Mapped to {num(sdcs.length)} SDC{sdcs.length === 1 ? "" : "s"}: {sdcs.slice(0, 4).map((m) => m.SDC).join(", ")}{sdcs.length > 4 ? `, +${sdcs.length - 4}` : ""}</> }] : []),
   ];
   const passes = [
     ...(ds.length ? [] : ["Not a VMware datastore"]),
@@ -307,6 +319,7 @@ export function LunPage() {
   const fab = ls.find((l) => l.name === "Fabric" && l.st !== "none");
   const copy = () => { navigator.clipboard?.writeText(d.NAA); setCopied(true); setTimeout(() => setCopied(false), 1200); };
   const tone = (st: string) => (st === "crit" ? "crit" : st === "warn" ? "warn" : "");
+  const tile = tone;
   return (
     <>
       <div className="st-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
@@ -323,31 +336,44 @@ export function LunPage() {
         </div>
       </div>
 
-      <section className="st-kpis" aria-label="Now">
-        {g ? (
+      <div className="vstats" aria-label="At a glance">
+        {hq.isPending ? (
+          ["Write latency", "IOPS"].map((l) => <div key={l} className="vstat"><small>{l}</small><TileSkel /><span>{"\u00a0"}</span></div>)
+        ) : g ? (
           <>
-            <a className={`kpi ${tone(gst)}`} href="#why"><b>{ms(g.Now)}</b><div><span>group write</span><small>normal {ms(g.Normal)}{times(g.Now, g.Normal)}</small></div></a>
-            <div className="kpi"><b>{kilo(g.IOPS)}</b><div><span>group IOPS</span><small>normal {kilo(h?.IOPSNormal)}</small></div></div>
+            <a className={`vstat ${tile(gst)}`} href="#why"><small>Group write</small><b>{ms(g.Now)}</b><span>normal {ms(g.Normal)}{times(g.Now, g.Normal)}</span></a>
+            <div className="vstat"><small>Group IOPS</small><b>{kilo(g.IOPS)}</b><span>normal {kilo(h?.IOPSNormal)}</span></div>
           </>
         ) : ps.data?.Write != null ? (
           <>
-            <a className={`kpi ${tone(pst)}`} href="#why"><b>{ms(ps.data.Write)}</b><div><span>volume write</span><small>normal {ms(pNorm)}{times(ps.data.Write, pNorm)}, read {ms(ps.data.Read)}</small></div></a>
-            <div className="kpi"><b>{kilo(ps.data.IOPS)}</b><div><span>volume IOPS</span><small>PowerFlex</small></div></div>
+            <a className={`vstat ${tile(pst)}`} href="#why"><small>Volume write</small><b>{ms(ps.data.Write)}</b><span>normal {ms(pNorm)}{times(ps.data.Write, pNorm)}, read {ms(ps.data.Read)}</span></a>
+            <div className="vstat"><small>Volume IOPS</small><b>{kilo(ps.data.IOPS)}</b><span>PowerFlex</span></div>
           </>
         ) : (
           <>
-            <a className={`kpi ${tone(vst)}`} href="#why"><b>{ms(vNow)}</b><div><span>VM write, median</span><small>{vNorm != null ? `normal ${ms(vNorm)}${times(vNow, vNorm)}` : hq.isError ? "metrics not reachable" : "Aria"}</small></div></a>
-            <div className="kpi"><b>{kilo(vmIOPS)}</b><div><span>VM write IOPS</span><small>normal {kilo(vmIOPSNorm)}</small></div></div>
+            <a className={`vstat ${tile(vst)}`} href="#why"><small>VM write, median</small><b>{ms(vNow)}</b><span>{vNorm != null ? `normal ${ms(vNorm)}${times(vNow, vNorm)}` : hq.isError ? "metrics not reachable" : "from Aria"}</span></a>
+            <div className="vstat"><small>VM write IOPS</small><b>{kilo(vmIOPS)}</b><span>{hq.isError ? "metrics not reachable" : `normal ${kilo(vmIOPSNorm)}`}</span></div>
           </>
         )}
-        <div className="kpi"><b>{num(d.VMs)}</b><div><span>VMs</span><small>on {num(d.Hosts)} hosts{pvcs.length ? `, ${pvcs.length} PVCs` : ""}</small></div></div>
-        {legs.length > 0 ? (
-          <div className={`kpi ${okLegs < legs.length ? "warn" : ""}`}><b>{num(okLegs)}/{num(legs.length)}</b><div><span>paths working</span><small>host to array</small></div></div>
-        ) : pf ? (
-          <div className="kpi"><b>{num(sdcs.length)}</b><div><span>SDCs mapped</span><small>PowerFlex, over IP</small></div></div>
+        <div className="vstat"><small>VMs</small><b>{num(d.VMs)}</b><span>on {num(d.Hosts)} host{d.Hosts === 1 ? "" : "s"}{pvcs.length ? `, ${pvcs.length} PVCs` : ""}</span></div>
+        {pf ? (
+          <div className="vstat"><small>SDCs</small><b>{num(sdcs.length)}</b><span>mapped, over IP</span></div>
+        ) : hq.isPending ? (
+          <div className="vstat"><small>Paths</small><TileSkel /><span>{"\u00a0"}</span></div>
+        ) : legs.length > 0 ? (
+          <a className={`vstat ${okLegs === 0 ? "crit" : okLegs < legs.length ? "warn" : ""}`} href="#h-mask"><small>Paths</small><b>{num(okLegs)} of {num(legs.length)}</b><span>{okLegs < legs.length ? `${num(legs.length - okLegs)} not working` : "host to array, all working"}</span></a>
         ) : null}
-      </section>
+      </div>
 
+      {hq.isPending && (
+        <section className="pn" aria-label="Checking latency by layer" aria-busy="true">
+          <div className="ph"><h2>Latency by layer</h2><span className="note">checking…</span></div>
+          <div className="pb vmp-sk" role="status">
+            <div className="skel" style={{ height: 44, borderRadius: 10 }} />
+            {[72, 64, 58, 50].map((w) => <div key={w} className="skel" style={{ height: 18, width: `${w}%` }} />)}
+          </div>
+        </section>
+      )}
       {h && g && (
         <section className="pn" id="why" aria-labelledby="h-why">
           <div className="ph"><h2 id="h-why">{cause ? `Why ${ms(g.Now)}` : "Latency by layer"}</h2><span className="note">vs 4-week normal</span></div>
@@ -373,31 +399,17 @@ export function LunPage() {
         </section>
       )}
 
-      <div className="cols">
-        <section className="pn" aria-labelledby="h-del">
-          <div className="ph"><h2 id="h-del">Can I remove it?</h2><span className={`status ${vtone === "ok" ? "ok" : vtone === "warn" ? "warn" : ""}`}>{vtitle}</span></div>
-          <ul className="st-checks">
-            {/* The reason says what the ✕ lines below already list; keep it only when there are none. */}
-            {!blockers.length && <li>{d.Delete.Reason}</li>}
-            {blockers.map((b) => <li key={b}><b className="crit">✕ </b>{b}</li>)}
-            {passes.map((b) => <li key={b}><b style={{ color: "var(--ok)" }}>✓ </b>{b}</li>)}
-            {d.Delete.Missing.length > 0 && <li className="note">Not checked: {d.Delete.Missing.join(", ")}.</li>}
-          </ul>
-        </section>
-        <section className="pn" aria-labelledby="h-cons">
-          <div className="ph"><h2 id="h-cons">Used by</h2></div>
-          <table className="st-tbl">
-            <tbody>
-              {ds.length > 0 && <tr><td>Datastore</td><td>{ds.map((x) => x.split("/")[1]).join(", ")}</td><td className="note" style={{ whiteSpace: "nowrap" }}>{ds.map((x) => x.split("/")[0]).join(", ")}</td></tr>}
-              <tr><td>VMs</td><td><Refs kind="vm" refs={d.VMRefs} max={3} /></td><td className="n">{num(d.VMs)}</td></tr>
-              <tr><td>Hosts</td><td><Refs kind="host" refs={d.HostRefs} max={3} /></td><td className="n">{num(d.Hosts)}</td></tr>
-              {rdms.length > 0 && <tr><td>RDM</td><td><Refs kind="vm" refs={d.RDMVMRefs} max={3} /></td><td className="n">{rdms.length}</td></tr>}
-              {pvcs.length > 0 && <tr><td>OpenShift</td><td>{pvcs.map((p) => `${p.Cluster}/${p.Claim || p.PV}`).join(", ")}</td><td className="note">{pvcs.map((p) => (p.Pods ?? []).join(", ")).join("; ")}</td></tr>}
-              {pf && <tr><td>SDCs</td><td>{sdcs.slice(0, 4).map((m) => m.SDC).join(", ") || <span className="muted">none</span>}{sdcs.length > 4 ? `, +${sdcs.length - 4}` : ""}</td><td className="n">{sdcs.length}</td></tr>}
-            </tbody>
-          </table>
-        </section>
-      </div>
+      <section className="pn lun-use" aria-labelledby="h-del">
+        <div className="ph"><h2 id="h-del">Can I remove it?</h2><span className={`status ${vtone === "ok" ? "ok" : vtone === "warn" ? "warn" : ""}`}>{vtitle}</span></div>
+        <ul className="st-checks">
+          {/* The reason says what the ✕ lines below already list; keep it only when there are none. */}
+          {!blockers.length && <li>{d.Delete.Reason}</li>}
+          {blockers.map((b) => <li key={b.k} className="ck"><b className="crit" aria-label="Blocks removal">✕</b><span>{b.body}</span></li>)}
+          {facts.map((b) => <li key={b.k} className="ck"><span className="muted" aria-hidden="true">•</span><span>{b.body}</span></li>)}
+          {passes.map((b) => <li key={b} className="ck"><b style={{ color: "var(--ok)" }} aria-label="Clear">✓</b><span>{b}</span></li>)}
+          {d.Delete.Missing.length > 0 && <li className="note">Not checked: {d.Delete.Missing.join(", ")}.</li>}
+        </ul>
+      </section>
 
       {legs.length > 0 && h && <Paths paths={legs} from={h.PathsFrom} total={h.VMsTotal} hostRefs={d.HostRefs ?? []} />}
 
@@ -410,4 +422,26 @@ function Refs({ kind, refs, max }: { kind: string; refs: string[] | null; max: n
   const r = refs ?? [];
   if (!r.length) return <span className="muted">none</span>;
   return <>{r.slice(0, max).map((x, i) => <span key={x}>{i ? ", " : ""}<Link to={refLink(kind, x)}>{x.split("/")[1] ?? x}</Link></span>)}{r.length > max ? `, +${num(r.length - max)}` : ""}</>;
+}
+
+/** A number tile while LUN health loads. */
+function TileSkel() {
+  return <span className="skel" style={{ width: 60, height: 22, minHeight: 22, margin: "2px 0" }} aria-hidden="true" />;
+}
+
+/** The page while the LUN loads: its NAA at once, tiles and panels as placeholders. */
+function LunSkeleton({ naa }: { naa: string }) {
+  return (
+    <div role="status" aria-busy="true" aria-label={`Loading ${naa}`} style={{ display: "contents" }}>
+      <div className="st-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+        <h1 className="st-title"><span className="skel" style={{ width: 220, height: 30, borderRadius: 8 }} /></h1>
+        <div className="st-meta"><span className="mono">{naa}</span></div>
+      </div>
+      <div className="vstats" aria-hidden="true">
+        {["Write latency", "IOPS", "VMs", "Paths"].map((l) => <div key={l} className="vstat"><small>{l}</small><TileSkel /><span>{"\u00a0"}</span></div>)}
+      </div>
+      <section className="pn" aria-hidden="true"><div className="pb vmp-sk"><div className="skel" style={{ height: 44, borderRadius: 10 }} />{[72, 64, 58].map((w) => <div key={w} className="skel" style={{ height: 18, width: `${w}%` }} />)}</div></section>
+      <section className="pn" aria-hidden="true"><div className="pb"><div className="skel" style={{ height: 120, borderRadius: 10 }} /></div></section>
+    </div>
+  );
 }

@@ -154,7 +154,7 @@ export function AskPage() {
     </form>
   );
   return (
-    <div className={`ask-wrap${empty ? " empty" : ""}`}>
+    <div className={`ask-wrap${empty ? " fresh" : ""}`}>
       <div className="pagehead">
         <h1>Ask SANset<small title={model ? `Answers by ${model}` : "No AI model set up"}>{model ?? "basic answers"}</small></h1>
       </div>

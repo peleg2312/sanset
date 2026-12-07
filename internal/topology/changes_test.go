@@ -2,6 +2,7 @@ package topology
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -292,5 +293,46 @@ func TestChangesAtScale(t *testing.T) {
 		t.Errorf("VM change query %v (%d refs), budget 300 ms", d, len(refs))
 	} else {
 		t.Logf("VM change query %v, %d refs", d, len(refs))
+	}
+}
+
+func TestProblemGroup(t *testing.T) {
+	var hba [][]string
+	for h := 0; h < 5; h++ {
+		for p := 0; p < 2; p++ {
+			hba = append(hba, []string{"hba_not_logged_in", "vc1", fmt.Sprintf("esx%02d", h), fmt.Sprintf("HBA %d", p)})
+		}
+	}
+	hba = append(hba, []string{"hba_not_logged_in", "vc2", "esx00", "HBA 0"}) // same name, other vCenter
+	var luns [][]string
+	for i := 0; i < 9; i++ {
+		luns = append(luns, []string{"rdm_no_hosts", "", fmt.Sprintf("naa.%d", i), "stale"})
+	}
+	tests := []struct {
+		name, kind string
+		rows       [][]string
+		want       string
+		refs       int
+	}{
+		{"HBAs counted on hosts, names once", "hba_not_logged_in", hba,
+			"HBA not logged in: 11 HBAs on 6 hosts cleared: esx00, esx01, esx02, esx03, esx04", 6},
+		{"one row per object keeps the plain count", "rdm_no_hosts", luns, "Stale RDM: 9 cleared: naa.0", 9},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, refs := problemGroup(tc.kind, "cleared", tc.rows)
+			if !strings.HasPrefix(got, tc.want) {
+				t.Errorf("got %q, want prefix %q", got, tc.want)
+			}
+			if strings.Count(got, "esx00") > 1 {
+				t.Errorf("host listed twice: %q", got)
+			}
+			if len(refs) != tc.refs {
+				t.Errorf("%d refs, want %d", len(refs), tc.refs)
+			}
+		})
+	}
+	if c := commas(4651); c != "4,651" {
+		t.Errorf("commas %s", c)
 	}
 }

@@ -389,7 +389,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		if io.Now != nil {
 			io.State = "ok"
 			if io.Normal != nil && *io.Normal > 0 && *io.Now / *io.Normal >= lim().IOPSJump {
-				io.State, io.Note = "warn", ratioText(*io.Now / *io.Normal) + " its normal: the workload grew"
+				io.State, io.Note = "warn", ratioText(*io.Now / *io.Normal)+" its normal: the workload grew"
 			}
 		}
 		ioLim := limitCheck("Time over its host I/O limit", "%", ptr(gLim, id), nil, lim().IOLimitWarn, lim().IOLimitBad)

@@ -8,7 +8,6 @@ import { ChangeList } from "../components/ChangeList";
 import "./home.css";
 
 const enc = encodeURIComponent;
-const vmLink = (ref: string) => `/vms/${enc(ref.split("/")[0])}/${enc(ref.split("/")[1])}`;
 // [link, short label, longer hint shown as a tooltip]
 const tasks: [string, string, string][] = [
   ["/vms?slow=1", "Why is a VM slow?", "Full SAN path, latency by hop, what is off normal"],
@@ -95,12 +94,13 @@ function ProbRow({ p }: { p: Prob }) {
   );
 }
 
-function Problems({ rows }: { rows: Prob[] }) {
+// While latency is still loading (or unreachable), "nothing is off normal" would be a false all-clear.
+function Problems({ rows, pending, noMetrics }: { rows: Prob[]; pending: boolean; noMetrics: boolean }) {
   const [all, setAll] = useState(false);
   return (
     <section className="pn hm-pn" aria-labelledby="problems" id="problems-panel">
       <div className="ph"><h2 id="problems">Open problems<span className="count">{num(rows.length)}</span></h2></div>
-      {rows.length === 0 ? <div className="empty">Nothing is off normal right now.</div> : (
+      {rows.length === 0 ? (pending ? <Loading what="open problems" /> : <div className="empty">{noMetrics ? "No topology problems. Latency is unknown: metrics are not reachable." : "Nothing is off normal right now."}</div>) : (
         <>
           <ul className="hm-rows">{rows.slice(0, TOP).map((p) => <ProbRow key={p.key} p={p} />)}</ul>
           {rows.length > TOP && (
@@ -133,7 +133,7 @@ export function Home() {
     if (drawn && hash === "#problems") document.getElementById("problems-panel")?.scrollIntoView({ block: "start" });
   }, [drawn, hash, key]);
   if (q.isPending) return <Loading what="the estate" />;
-  if (q.isError) return <Failed error={q.error} />;
+  if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const s = q.data.Summary;
   const k = s.LUNsByKind;
   const iss = s.Issues ?? {};
@@ -146,11 +146,11 @@ export function Home() {
   const causes = e?.Causes ?? [];
   for (const c of causes.filter((c) => c.Kind === "group")) {
     const crit = latState(c.Now, c.Normal, e!.SlowMs, e!.SlowRatio) === "crit";
-    const first = (c.VMs ?? [])[0];
     rows.push({
       key: c.Key, s: crit ? "crit" : "warn", count: c.Count, right: `${num(c.Count)} VM${c.Count === 1 ? "" : "s"}`,
       title: <b>{c.Group}, {arrayLabel(c.Array)}</b>, sub: <span title={`write latency, normal ${ms(c.Normal)}`}>{ms(c.Now)}{c.Normal ? `, ${ratio((c.Now ?? 0) / c.Normal)} normal` : ""}</span>,
-      to: first ? vmLink(first) : "/vms?slow=1",
+      // The row opens the slow-VM list cut to this group's VMs, not one arbitrary VM.
+      to: `/vms?slow=1&cause=${enc(c.Key)}`,
     });
   }
   const hostSide = causes.filter((c) => c.Kind === "host").sort((a, b) => b.Count - a.Count);
@@ -217,7 +217,7 @@ export function Home() {
         ))}
       </nav>
       <div className="hm-grid">
-        <Problems rows={rows} />
+        <Problems rows={rows} pending={est.isPending} noMetrics={est.isError} />
         <section className="pn hm-pn" aria-labelledby="h-off">
           <div className="ph"><h2 id="h-off">Also off normal</h2><span className="note">Write latency vs 4-week normal</span></div>
           {!ins.data ? (ins.isPending ? <Loading what="off normal" /> : <div className="empty">Metrics are not reachable.</div>) : off.length === 0 ? <div className="empty">{offAll.length ? "Only the open problems are off normal." : "Every storage group and volume is near its normal."}</div> : (
@@ -227,7 +227,7 @@ export function Home() {
                   <li key={o.Kind + o.System + o.ID}>
                     <Sev s={o.Ratio >= 4 ? "crit" : "warn"} compact />
                     <span className="hm-pt">
-                      {o.Kind === "sg" ? <Link to={`/luns?array=${enc(o.System)}&q=`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
+                      {o.Kind === "sg" ? <Link to={`/luns?array=${enc(o.System)}&group=${enc(o.ID)}`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
                       <span className="note"> {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span>
                     </span>
                     <span className="hm-r" title={`normal ${ms(o.NormalMs)}`}>{ms(o.NowMs)}, <b>{ratio(o.Ratio)}</b></span>
@@ -277,7 +277,7 @@ export function Home() {
         {!chg.data ? (chg.isPending ? <Loading what="changes" /> : <div className="empty">Change history not available.</div>) : !chg.data.Rows?.length ? <div className="empty">Nothing changed in the last 24 hours.</div> : (
           <>
             <div className="scroll"><ChangeList rows={chg.data.Rows} /></div>
-            <div className="chg-foot"><Link className="more" to="/history?since=24h">{chg.data.Total > chg.data.Rows.length ? `All ${num(chg.data.Total)} changes` : "Open What changed"}</Link></div>
+            <div className="chg-foot"><Link className="more" to="/history?since=24h">All {num(chg.data.Total)} change{chg.data.Total === 1 ? "" : "s"}</Link></div>
           </>
         )}
       </section>

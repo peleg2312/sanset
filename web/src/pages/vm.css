@@ -140,3 +140,11 @@
 
 /* VM page: inventory findings tab, the finding sized to its text */
 .vmp-find td:first-child, .vmp-find th:first-child { width: 1%; white-space: nowrap; padding-right: 20px; }
+
+/* Host page: storage paths and the maintenance steps share the left column */
+.hst-left { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+
+/* LUN page: "Can I remove it?" with who uses it under each blocker */
+.lun-use .st-checks li.ck { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 6px; align-items: baseline; }
+.lun-use .st-checks .sub { display: block; margin-top: 2px; font-size: 12.5px; color: var(--muted); }
+.lun-use .st-checks .sub a { color: var(--ink-2); }

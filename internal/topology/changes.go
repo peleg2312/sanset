@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -831,13 +832,8 @@ func (d *differ) problems(l *changeLog) {
 		for _, kind := range sortedKeys(by) {
 			rows := by[kind]
 			if len(rows) > 8 {
-				var names []string
-				var refs []string
-				for _, r := range rows {
-					names = append(names, r[2])
-					refs = append(refs, issueRef(r[0], r[1], r[2]))
-				}
-				l.add(ChangeProblem, act, issueLabel(kind), fmt.Sprintf("%s: %d %s: %s", issueLabel(kind), len(rows), act, list(names)), refs...)
+				detail, refs := problemGroup(kind, act, rows)
+				l.add(ChangeProblem, act, issueLabel(kind), detail, refs...)
 				continue
 			}
 			for _, r := range rows {
@@ -845,6 +841,54 @@ func (d *differ) problems(l *changeLog) {
 			}
 		}
 	}
+}
+
+// issueUnits names what one issue row counts and what object it sits on, for
+// kinds where one object can carry several rows (one per HBA, path or datastore).
+var issueUnits = map[string][2]string{
+	"hba_not_logged_in": {"HBA", "host"}, "hba_not_zoned": {"HBA", "host"},
+	"path_host_blind": {"path", "VM"}, "vm_unknown_datastore": {"missing datastore", "VM"},
+}
+
+// problemGroup words one grouped problem row (rows are kind, vc, object,
+// detail). Objects are listed once each even when they carry several rows,
+// and the count says what is counted: "4,651 HBAs on 2,330 hosts cleared".
+func problemGroup(kind, act string, rows [][]string) (string, []string) {
+	seen := map[string]bool{}
+	shown := map[string]bool{}
+	var names, refs []string
+	for _, r := range rows {
+		k := r[1] + "\x00" + r[2]
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		if ref := issueRef(r[0], r[1], r[2]); ref != "" {
+			refs = append(refs, ref)
+		}
+		if !shown[r[2]] {
+			shown[r[2]] = true
+			names = append(names, r[2])
+		}
+	}
+	n, objs := len(rows), len(seen)
+	count := commas(n)
+	if objs < n {
+		u, ok := issueUnits[kind]
+		if !ok {
+			u = [2]string{"problem", "object"}
+		}
+		count = fmt.Sprintf("%s %s%s on %s %s%s", commas(n), u[0], pluralS(n), commas(objs), u[1], pluralS(objs))
+	}
+	return fmt.Sprintf("%s: %s %s: %s", issueLabel(kind), count, act, list(names)), refs
+}
+
+func commas(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 // issueLabels name the problem kinds (as the UI's issueText does).

@@ -62,7 +62,7 @@ function device(r: PVRow) {
 
 function phase(r: PVRow) {
   if (r.Phase !== "Bound") return <><span className="tag warn">{r.Phase || "unknown"}</span><span className="sub">{r.Linked || r.PFVolume || r.ONTAPVolume ? "holds the device" : ""}</span></>;
-  if (!r.Pods) return <><span className="warn">No pod</span><span className="sub">bound, nothing mounts it</span></>;
+  if (!r.Pods) return <><span className="warn">No pod</span><span className="sub">bound, not mounted</span></>;
   return <>{r.Pods} pod{r.Pods > 1 ? "s" : ""}<span className="sub" title={r.PodNames}>{r.PodNames.split(", ").map((p) => p.split("/")[1]).join(", ")}{r.Pods > 3 ? ", …" : ""}</span></>;
 }
 
@@ -147,6 +147,8 @@ export function OcpPage() {
   const by = (k: string) => cs.reduce((n, c) => n + (c.Backends[k] ?? 0), 0);
   const clear = () => { setSp(new URLSearchParams(sort !== "-lat" ? { sort } : {}), { replace: true }); };
   const filtered = cluster || ns || backend || cls || hl || q;
+  // A picked cluster narrows the namespace list too (the API sends the estate's largest 15).
+  const nss = (sum.data?.Namespaces ?? []).filter((n) => !cluster || n.Cluster === cluster).slice(0, 10);
   return (
     <>
       <div className="st-head">
@@ -204,12 +206,13 @@ export function OcpPage() {
         <aside className="facets" aria-label="Largest namespaces">
           <h3>Largest namespaces</h3>
           {sum.isPending && [0, 1, 2, 3, 4, 5].map((i) => <span key={i} className="skel st-nssk" aria-hidden="true" />)}
-          {(sum.data?.Namespaces ?? []).slice(0, 10).map((n) => {
+          {sum.isSuccess && nss.length === 0 && <p className="note">None of the largest is on {cluster}.</p>}
+          {nss.map((n) => {
             const on = ns === n.Namespace && cluster === n.Cluster;
             return (
               <button key={n.Cluster + n.Namespace} type="button" className="st-ns" aria-pressed={on}
                 onClick={() => { const p = new URLSearchParams(sp); if (on) { p.delete("ns"); p.delete("cluster"); } else { p.set("ns", n.Namespace); p.set("cluster", n.Cluster); } setSp(p, { replace: true }); }}>
-                <span><b style={{ fontWeight: 600 }}>{n.Namespace}</b><small>{n.Cluster}, {num(n.PVs)} volumes</small></span>
+                <span><b style={{ fontWeight: 600 }}>{n.Namespace}</b><small title={`${num(n.PVs)} volumes on ${n.Cluster}`}>{num(n.PVs)} volumes{cluster ? "" : ` · ${n.Cluster}`}</small></span>
                 <span>{bytes(n.SizeBytes)}</span>
               </button>
             );

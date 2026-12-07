@@ -107,7 +107,7 @@ export function Layout() {
         </Link>
         <SearchBox />
         <div className="meta">
-          <span className={`asof${ageH > 2 ? " old" : ""}`} title={built ? `Dark site, read-only. Topology built ${built.toLocaleString()}` : "Dark site, read-only"}>
+          <span className={`asof${ageH > 2 ? " old" : ""}`} title={built ? `Read-only. Topology built ${fmtDateTime(built)}` : "Read-only"}>
             {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : `Read-only${built ? ` · as of ${fmtTime(built)}` : ""}`}
             {built && ageH > 2 && <span className="sr-only"> (built {fmtDateTime(built)})</span>}
             {sum.isError && <span className="down" role="status">API not answering</span>}

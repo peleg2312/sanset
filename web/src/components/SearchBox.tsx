@@ -82,12 +82,14 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
           else if (e.key === "ArrowUp") setSel((s) => Math.max(s - 1, 0));
           else if (e.key === "Enter" && hits[sel]) go(hits[sel]);
           else if (e.key === "Enter" && res.isSuccess && hits.length === 0 && dq) askIt();
-          else if (e.key === "Escape") setOpen(false);
+          // Escape closes the list; a second Escape clears the box and hands the keys back to the page.
+          else if (e.key === "Escape" && open && dq.length >= 2) setOpen(false);
+          else if (e.key === "Escape") { setQ(""); input.current?.blur(); }
           else return;
           e.preventDefault();
         }}
         aria-controls={`${id}-results`}
-        aria-activedescendant={hits[sel] ? `${id}-hit-${sel}` : undefined}
+        aria-activedescendant={open && hits[sel] ? `${id}-hit-${sel}` : undefined}
       />
       {!hero && <kbd aria-hidden="true">/</kbd>}
       {open && dq.length >= 2 && (
@@ -116,7 +118,6 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
               <a href={`/ask${qs({ q: dq })}`} onMouseDown={(e) => { e.preventDefault(); askIt(); }}>Ask SANset instead ›</a>
             </div>
           )}
-          {res.isSuccess && <div className="note" style={{ padding: "8px 14px" }}>{res.data.TookMs} ms</div>}
         </div>
       )}
     </div>

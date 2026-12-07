@@ -36,8 +36,8 @@ const needs: [string, string, string, string, string][] = [
 function ago(t: number | null): string {
   if (t === null) return "never";
   const s = Math.max(0, Date.now() / 1000 - t);
-  if (s < 90) return `${Math.round(s)} s ago`;
-  if (s < 5400) return `${Math.round(s / 60)} min ago`;
+  if (s < 45) return "just now";
+  if (s < 5400) return `${Math.max(1, Math.round(s / 60))} min ago`;
   if (s < 172800) return `${Math.round(s / 3600)} h ago`;
   return `${Math.round(s / 86400)} days ago`;
 }

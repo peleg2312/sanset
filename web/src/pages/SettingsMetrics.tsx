@@ -99,16 +99,16 @@ export function MetricsTab({ v, ro, demo, save, reset }: { v: MetricsView; ro: b
       <section className="pn">
         <div className="ph">
           <h2>Plan a change</h2>
-          <div className="tools">{reset}<span className="tag warn" title="Changes which pods run and vmagent's flags">Needs helm upgrade</span></div>
+          <div className="tools">{reset}<span className="note" title="Changes which pods run and vmagent's flags">Applies with helm upgrade</span></div>
         </div>
         <div className="mdb-mode">
           <div className="seg" role="radiogroup" aria-label="Where metrics are kept">
-            <button role="radio" aria-pressed={m.mode === "builtin"} aria-checked={m.mode === "builtin"} disabled={ro} onClick={() => set({ mode: "builtin", ...(m.retention ? {} : BUILTIN) })}>Built-in, inside the cluster</button>
-            <button role="radio" aria-pressed={m.mode === "external"} aria-checked={m.mode === "external"} disabled={ro} onClick={() => set({ mode: "external", write_urls: m.write_urls.length ? m.write_urls : [""] })}>External VictoriaMetrics</button>
+            <button role="radio" aria-pressed={m.mode === "builtin"} aria-checked={m.mode === "builtin"} disabled={ro} onClick={() => set({ mode: "builtin", ...(m.retention ? {} : BUILTIN) })}>Built-in</button>
+            <button role="radio" aria-pressed={m.mode === "external"} aria-checked={m.mode === "external"} disabled={ro} onClick={() => set({ mode: "external", write_urls: m.write_urls.length ? m.write_urls : [""] })}>External</button>
           </div>
           <span className="note">{m.mode === "builtin"
-            ? "The chart runs VictoriaMetrics on the SANset nodes, one copy per node, and vmagent writes to every copy."
-            : "Your own VictoriaMetrics. vmagent keeps its disk queue and writes to each URL; SANset reads from the read URL."}</span>
+            ? "VictoriaMetrics on the SANset nodes, one copy per node; vmagent writes to each."
+            : "Your own VictoriaMetrics; vmagent queues on disk and writes to each URL."}</span>
         </div>
 
         {m.mode === "builtin" ? (
@@ -121,10 +121,10 @@ export function MetricsTab({ v, ro, demo, save, reset }: { v: MetricsView; ro: b
             <Field label="Disk per copy" hint="volume size, e.g. 300Gi">
               <input className="inp sm" value={m.disk_size} disabled={ro} onChange={(e) => set({ disk_size: e.target.value.trim() })} />
             </Field>
-            <Field label="Stop writes below free disk" hint="protects the node disk; vmagent queues meanwhile">
+            <Field label="Min free disk" hint="writes pause below it; vmagent queues">
               <input className="inp sm" value={m.min_free_disk} disabled={ro} onChange={(e) => set({ min_free_disk: e.target.value.trim() })} />
             </Field>
-            <Field label="Dedup interval" hint="matches the scrape interval">
+            <Field label="Dedup" hint="same as the scrape interval">
               <input className="inp sm" value={m.dedup} disabled={ro} onChange={(e) => set({ dedup: e.target.value.trim() })} />
             </Field>
           </div>

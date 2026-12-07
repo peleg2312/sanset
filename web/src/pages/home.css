@@ -9,6 +9,9 @@
 @media (max-width: 1000px) { .hm-grid { grid-template-columns: minmax(0, 1fr); } }
 .hm-pn { display: flex; flex-direction: column; }
 .hm-pn > .empty, .hm-pn > .skel-page { flex: 1; }
+/* Skeletons about the height of what replaces them, so the page does not jump when metrics arrive. */
+.hm-pn .skel-pn { height: 236px; }
+section[aria-labelledby="h-arrays"] .skel-pn { height: 166px; }
 
 .hm-rows { list-style: none; margin: 0; padding: 2px 16px; }
 .hm-rows li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 9px 0; border-bottom: 1px solid var(--line-2); font-size: 14px; }
@@ -102,11 +105,11 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 
 /* Ask: an empty page is one centred column, input first, quiet suggestions under it. */
 .ask-wrap { display: flex; flex-direction: column; gap: 14px; }
-.ask-wrap.empty { max-width: 760px; width: 100%; margin: 8vh auto 0; }
-.ask-wrap.empty .pagehead { justify-content: center; }
-.ask-wrap.empty .ask-form { position: static; background: none; padding: 0; }
-.ask-wrap.empty .ask-form input { min-height: 46px; font-size: 16px; border-radius: 10px; background: #fff; }
-.ask-wrap.empty .ask-form .btn { min-height: 46px; padding: 0 18px; }
+.ask-wrap.fresh { max-width: 760px; width: 100%; margin: 8vh auto 0; }
+.ask-wrap.fresh .pagehead { justify-content: center; }
+.ask-wrap.fresh .ask-form { position: static; background: none; padding: 0; }
+.ask-wrap.fresh .ask-form input { min-height: 46px; font-size: 16px; border-radius: 10px; background: #fff; }
+.ask-wrap.fresh .ask-form .btn { min-height: 46px; padding: 0 18px; }
 .ask-sugg { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
 .ask-sugg .ask-chip { min-height: 30px; padding: 0 12px; font-size: 13px; font-weight: 400; border-color: var(--line); background: rgba(255,255,255,.55); color: var(--ink-2); transition: background-color .15s, border-color .15s, color .15s; }
 .ask-sugg .ask-chip:hover { background: #fff; border-color: var(--ink); color: var(--ink); }

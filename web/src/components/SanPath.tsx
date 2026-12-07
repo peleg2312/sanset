@@ -583,7 +583,8 @@ export function SanPath(props: {
   const what = selDisk ? `LUN ${devName(selDisk)}` : `all ${disks.length} disks`;
   return (
     <div style={{ overflowX: "auto" }}>
-      <div style={{ minWidth: 1040, padding: "8px 16px 4px" }}>
+      {/* Fits a 1180 px laptop without a sideways scroll (the LUN column was cut off); scrolls only below that. */}
+      <div style={{ minWidth: 820, padding: "8px 12px 4px" }}>
         <svg className="sp" viewBox={`0 0 1180 ${height}`} style={{ width: "100%", height: "auto", display: "block" }} role="img"
           aria-label={`SAN path for ${vm.Name}, ${what}: ${lanes.map((l) => `fabric ${l.f || "unknown"} ${l.up} of ${l.hbas} HBAs up`).join(", ")}${problems.length ? `; ${problems.length} problem${problems.length > 1 ? "s" : ""}` : ""}`}>
           {heads.map(([h, x]) => <text key={h} x={x} y={20} textAnchor="middle" fontSize={12} fontWeight={600} fill="#6a6175">{h}</text>)}

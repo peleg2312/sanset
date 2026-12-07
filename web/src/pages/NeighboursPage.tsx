@@ -29,7 +29,7 @@ function stressText(r: Resource): string {
   const s = r.Stress;
   if (!s) return "";
   if (s.Unit === "%") return `${s.Now.toFixed(0)}% busy`;
-  if (s.Unit === "ms") return `${ms(s.Now)} (normal ${ms(s.Normal)})`;
+  if (s.Unit === "ms") return s.Normal > 0 ? `${ms(s.Now)} ${ratio(s.Now / s.Normal)} normal` : ms(s.Now);
   return `${bytes(s.Now)}/s rebuild`;
 }
 
@@ -88,7 +88,7 @@ function ResourceCard({ r }: { r: Resource }) {
         <h2>
           <span className="nb-kind">{kindText[r.Kind]}</span> {sys(r, r.Platform)}{r.ID ? <span title={r.ID}> · {idText(r.ID, r.Kind)}</span> : ""}
         </h2>
-        {r.Stress && <span className={`tag ${bad ? "crit" : "warn"}`}>{stressText(r)}</span>}
+        {r.Stress && <span className={`tag ${bad ? "crit" : "warn"}`} title={r.Stress.Unit === "ms" ? `Normal ${ms(r.Stress.Normal)}` : undefined}>{stressText(r)}</span>}
       </div>
       <p className="nb-verdict">{verdictText(r.Verdict)}</p>
       <div className="nb-cols">

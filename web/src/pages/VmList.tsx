@@ -1,9 +1,9 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayLabel, enc, ms, num, platformName, platformOf, qs, ratio, shortNAA, type Estate, type HostRow, type SlowVM, type Summary, type VMRow } from "../api";
-import { PagedTable, useWide } from "../components/PagedTable";
+import { PagedTable, useFillTop, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
 import { Causes } from "../components/Causes";
@@ -109,8 +109,16 @@ export function VmList() {
   }, [clusters.data, view]);
   const s = sum.data?.Summary;
   const iss = s?.Issues ?? {};
-  const kpi = (n: number | undefined, label: string, to: string, cls: string, title?: string) => (
-    <Link className={`vml-kpi ${n ? cls : ""}`} to={to} title={title}><b>{n == null ? "–" : num(n)}</b><span>{label}</span></Link>
+  // A tile that filters the list: keeps the name, vCenter and cluster filters; on when its filter is, and a click then turns it off.
+  const kpiTo = (k: "slow" | "problems") => {
+    const n = new URLSearchParams();
+    for (const x of ["q", "vc", "cluster"]) { const v = sp.get(x); if (v) n.set(x, v); }
+    if (show !== k) n.set(k, "1");
+    const str = n.toString();
+    return `/vms${str ? `?${str}` : ""}`;
+  };
+  const kpi = (n: number | undefined, label: string, to: string, cls: string, title?: string, on = false) => (
+    <Link className={`vml-kpi ${n ? cls : ""}`} to={to} replace title={on ? "Show all VMs" : title} aria-current={on || undefined}><b>{n == null ? "–" : num(n)}</b><span>{label}</span></Link>
   );
   // Switching tabs keeps the name, vCenter and cluster filters; sort and the VM-only filters reset.
   const tab = (hosts: boolean) => {
@@ -138,10 +146,10 @@ export function VmList() {
 
       {view === "vms" && (
         <nav className="vml-kpis" aria-label="At a glance">
-          {kpi(est.data?.SlowTotal, "VMs slow now", "/vms?slow=1", "crit")}
-          {kpi(iss.single_fabric, "VMs on one fabric", "/vms?problems=1", "warn", "VMs whose paths use only one fabric: no redundancy")}
+          {kpi(est.data?.SlowTotal, "VMs slow now", kpiTo("slow"), "crit", "List the slow VMs", show === "slow")}
+          {kpi(iss.single_fabric, "VMs on one fabric", kpiTo("problems"), "warn", "VMs whose paths use only one fabric: no redundancy", show === "problems")}
           {kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs offline or unzoned", "/fabric", "warn", "HBAs not logged in to the fabric, or not zoned")}
-          {kpi(iss.path_host_blind, "Blind paths", "/vms?problems=1", "crit", "Paths where the host does not see the LUN")}
+          {kpi(iss.path_host_blind, "Blind paths", kpiTo("problems"), "crit", "Paths where the host does not see the LUN", show === "problems")}
         </nav>
       )}
       {view === "vms" && est.data && <Causes e={est.data} limit={3} />}
@@ -220,7 +228,14 @@ type SlowKey = "now" | "normal" | "ratio" | "name";
 function SlowTable({ e, q, vc, cluster, cause, onClear }: { e?: Estate; q: string; vc: string; cluster: string; cause: string; onClear?: () => void }) {
   const [sk, setSk] = useState<SlowKey>("now");
   const [desc, setDesc] = useState(true);
-  if (!e) return <p className="note pt-count" aria-live="polite">Loading slow VMs…</p>;
+  const box = useRef<HTMLDivElement>(null);
+  const top = useFillTop(box);
+  if (!e) return (
+    <div className="pt" aria-busy="true">
+      <p className="note pt-count" aria-live="polite">Loading slow VMs…</p>
+      <table><tbody>{Array.from({ length: 8 }, (_, i) => <tr key={i} className="pt-sk" style={{ height: 46 }}>{[0, 1, 2, 3, 4, 5].map((j) => <td key={j}><span className="skel" style={{ width: `${[70, 45, 60, 35, 55][(i + j) % 5]}%` }} /></td>)}</tr>)}</tbody></table>
+    </div>
+  );
   const ql = q.toLowerCase();
   const val = (v: SlowVM): number | string => sk === "name" ? v.Name : sk === "normal" ? v.Normal ?? -1 : sk === "ratio" ? (v.Normal ? (v.Now ?? 0) / v.Normal : Infinity) : v.Now ?? -1;
   const rows = (e.Slow ?? [])
@@ -240,9 +255,9 @@ function SlowTable({ e, q, vc, cluster, cause, onClear }: { e?: Estate; q: strin
   return (
     <div>
       <p className="note pt-count">{num(e.SlowTotal)} slow VMs: write ≥ {e.SlowMs} ms and ≥ ×{e.SlowRatio} their 4-week normal{e.SlowTotal > (e.Slow ?? []).length ? ` · slowest ${num((e.Slow ?? []).length)} shown` : ""}{rows.length !== (e.Slow ?? []).length ? ` · ${num(rows.length)} match` : ""}</p>
-      <div className="scroll" style={{ maxHeight: 720 }}>
+      <div ref={box} className="scroll pt-box" tabIndex={0} aria-label="Slow VMs table" style={{ maxHeight: `max(360px, calc(100dvh - ${top}px - 16px))` }}>
         <table>
-          <thead><tr>{th("name", "VM", false)}<th>Cluster and host</th>{th("now", "Write latency")}{th("normal", "Normal")}{th("ratio", "× normal")}<th>Last 24 h</th><th>Cause</th><th>Fabrics</th></tr></thead>
+          <thead><tr>{th("name", "VM", false)}<th>Cluster and host</th>{th("now", "Write latency")}{th("normal", "Normal")}{th("ratio", "×normal")}<th>Last 24 h</th><th>Cause</th><th>Fabrics</th></tr></thead>
           <tbody>
             {rows.map((v, i) => {
               const c = causes.get(v.Cause);

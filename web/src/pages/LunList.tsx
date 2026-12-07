@@ -27,7 +27,7 @@ function usedBy(r: LUNRow) {
   if (r.Kind === "datastore") return <>{r.DatastoreNames}<span className="sub">datastore, {num(r.VMs)} VM{r.VMs === 1 ? "" : "s"}, {num(r.Hosts)} host{r.Hosts === 1 ? "" : "s"}</span></>;
   if (r.Kind === "rdm") return <>{r.RDMNames}{r.RDMVMs > 3 ? ` +${r.RDMVMs - 3}` : ""}<span className="sub">RDM, {num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it</span></>;
   if (r.Kind === "conflict") return <><span className="tag crit">datastore and RDM</span><span className="sub">{r.DatastoreNames}; {r.RDMNames}</span></>;
-  if (r.Kind === "unused") return <><span className="warn">Nothing</span><span className="sub">{num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it, no datastore or VM</span></>;
+  if (r.Kind === "unused") return <><span className="warn">Unused</span><span className="sub">{num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it, no datastore or VM</span></>;
   return r.Kind;
 }
 
@@ -41,7 +41,7 @@ const columns = [
     },
   }),
   col.accessor("Kind", { id: "kind", header: "Used by", size: 250, cell: (c) => usedBy(c.row.original) }),
-  col.accessor("Group", { id: "group", header: "Storage group", size: 170, cell: (c) => c.getValue() ? groupCell(c, <>{c.getValue()}</>) : <span className="muted">–</span> }),
+  col.accessor("Group", { id: "group", header: "Storage group", size: 170, cell: (c) => !c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <Link className="st-glink" to={`/luns?group=${enc(gkey(c.row.original))}`} title="Only this group's LUNs">{c.getValue()}</Link> : <>{c.getValue()}</>) }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => bytes(c.getValue()) || <span className="muted">–</span> }),
   col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <LatencyCell kind="group" name={gkey(c.row.original)} />) : <span className="muted">–</span> }),
   col.display({ id: "rlat", header: "Group read", size: 95, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <ReadCell kind="group" name={gkey(c.row.original)} />) : <span className="muted">–</span> }),
@@ -55,7 +55,7 @@ const narrowColumns = columns.filter((c: { id?: string }) => c.id !== "rlat" && 
 // Default sort: slowest storage group first, so the first screen shows the latency that matters.
 const DEF_SORT = "-lat";
 
-const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Nothing"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift only"]];
+const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Unused"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift only"]];
 
 export function LunList() {
   const [sp, setSp] = useSearchParams();

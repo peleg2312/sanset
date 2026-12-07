@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
@@ -15,6 +15,24 @@ const scrollAt = new Map<string, number>();
 // so a 1180 px laptop gets no sideways scroll.
 const wideMQ = window.matchMedia("(min-width: 1280px)");
 export const useWide = () => useSyncExternalStore((cb) => { wideMQ.addEventListener("change", cb); return () => wideMQ.removeEventListener("change", cb); }, () => wideMQ.matches);
+
+/**
+ * The element's top in the page, kept current, so a scroll box can run to the bottom of the viewport:
+ * height calc(100dvh - top - 16px). Content above (KPIs, causes) can load later and push it down.
+ */
+export function useFillTop(el: RefObject<HTMLElement | null>, on = true) {
+  const [top, setTop] = useState(0);
+  useLayoutEffect(() => {
+    if (!on) return;
+    const measure = () => { if (el.current) setTop(Math.round(el.current.getBoundingClientRect().top + window.scrollY)); };
+    measure();
+    window.addEventListener("resize", measure);
+    const ro = new ResizeObserver(measure);
+    ro.observe(document.body);
+    return () => { window.removeEventListener("resize", measure); ro.disconnect(); };
+  }, [on, el]);
+  return top;
+}
 
 // PagedTable shows a server-paged, server-sorted list with a virtualised
 // body: only the visible rows are in the DOM and the next page loads as you
@@ -55,18 +73,7 @@ export function PagedTable<T>(props: {
   const total = q.data?.pages[0]?.Total ?? 0;
   const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel(), manualSorting: true });
   const box = useRef<HTMLDivElement>(null);
-  // The box's top in the page, so its default height runs to the bottom of the viewport.
-  const [top, setTop] = useState(0);
-  useLayoutEffect(() => {
-    if (props.height != null) return;
-    const measure = () => { if (box.current) setTop(Math.round(box.current.getBoundingClientRect().top + window.scrollY)); };
-    measure();
-    window.addEventListener("resize", measure);
-    // Content above the table (KPIs, causes) can load later and push it down.
-    const ro = new ResizeObserver(measure);
-    ro.observe(document.body);
-    return () => { window.removeEventListener("resize", measure); ro.disconnect(); };
-  }, [props.height]);
+  const top = useFillTop(box, props.height == null);
   const v = useVirtualizer({
     count: rows.length,
     getScrollElement: () => box.current,

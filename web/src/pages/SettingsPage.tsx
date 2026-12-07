@@ -222,14 +222,14 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
                 <td>
                   <button className="set-sw" role="switch" aria-checked={!x.disabled} aria-label={`${x.disabled ? "Resume" : "Pause"} ${x.name}`} disabled={ro} onClick={() => upd(i, { disabled: !x.disabled })}><i /></button>
                 </td>
-                <td>
+                <td className="set-name">
                   <b>{x.name || <span className="muted">new source</span>}</b>
                   {isNew ? <span className="tag info set-t">new</span> : isChanged ? <span className="tag warn set-t">edited</span> : null}
                   {!x.disabled && (status.get(x.name)?.Status === "failing" || status.get(x.name)?.Status === "late") && (
                     <Link to={`/sources?open=${x.type}`} className={`tag ${status.get(x.name)?.Status === "failing" ? "crit" : "warn"} set-t`} title={status.get(x.name)?.Why || "See Sources"}>{status.get(x.name)?.Status}</Link>
                   )}
                 </td>
-                <td>{TYPES[x.type] ?? x.type}{x.type === "mds" && x.fabric ? <span className="muted">, fabric {x.fabric}</span> : null}</td>
+                <td className="set-type" title={TYPES[x.type]}>{(x.type === "unisphere" ? "Unisphere" : TYPES[x.type]) ?? x.type}{x.type === "mds" && x.fabric ? <span className="muted">, fabric {x.fabric}</span> : null}</td>
                 <td className="mono set-url">{x.url}</td>
                 <td className="n">{x.interval || <span className="muted" title="Default">{defaultEvery[x.type] ?? "5m"}</span>}</td>
                 <td className="n">{x.max_sessions || <span className="muted" title="Default">–</span>}</td>

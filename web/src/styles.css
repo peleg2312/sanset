@@ -42,7 +42,7 @@ a { color: var(--ink); }
 .drop a[aria-selected="true"], .drop a:hover { background: var(--line-2); color: var(--ink); }
 .meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-left: auto; font-size: 13px; color: #cfc8dc; }
 .pill { border: 1px solid #4a4262; border-radius: 999px; padding: 4px 10px; }
-.meta .asof { color: #a9a1b8; font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.meta .asof { color: #a9a1b8; font-size: 12.5px; white-space: nowrap; }
 .meta .asof.old { color: #f0b45a; font-weight: 600; }
 .meta .asof .down { color: #f0b45a; font-weight: 600; margin-left: 8px; }
 .hz { height: 1px; background: var(--line); }
@@ -51,8 +51,13 @@ a { color: var(--ink); }
 
 .shell { display: flex; min-height: calc(100vh - 72px); }
 .nav { flex: 0 0 228px; padding: 10px 10px 24px; display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--line); background: var(--sand-2); }
+/* The nav stays in view while a long page scrolls (the header scrolls away), with its own scroll on short screens. */
+@media (min-width: 1101px) {
+  .shell { background: linear-gradient(to right, var(--sand-2) 227px, var(--line) 227px 228px, transparent 228px); }
+  .nav { position: sticky; top: 0; align-self: flex-start; max-height: 100vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+}
 .nav .grp { font-size: 11px; font-weight: 600; color: var(--muted); padding: 9px 12px 2px; text-transform: uppercase; letter-spacing: .04em; }
-.nav a, .nav span.soon { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 5px 10px; border-radius: 7px; text-decoration: none; color: var(--ink-2); font-size: 14px; transition: background-color .15s, color .15s; }
+.nav a, .nav span.soon { display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 4px 10px; border-radius: 7px; text-decoration: none; color: var(--ink-2); font-size: 14px; transition: background-color .15s, color .15s; }
 .nav a:hover { background: var(--line-2); color: var(--ink); }
 .nav a.active { background: #fff; color: var(--ink); font-weight: 600; box-shadow: inset 2px 0 0 var(--ink), 0 1px 2px #1e1b2e14; }
 .nav a span.l { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -102,7 +107,9 @@ main { flex: 1; min-width: 0; padding: 22px 28px 40px; display: flex; flex-direc
 .seg button:last-child { border-right: 0; }
 .seg button[aria-pressed="true"] { background: var(--ink); color: #fff; }
 
-table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+/* No tabular-nums on whole tables: Inter's tnum also widens the hyphen, so names like esx-r01-02 look letter-spaced.
+   Numeric cells (td.n) keep it. */
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th { text-align: left; font-size: 12px; font-weight: 500; color: var(--muted); padding: 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; background: var(--sand-2); position: sticky; top: 0; z-index: 1; }
 th button { all: unset; cursor: pointer; }
 th button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 3px; }

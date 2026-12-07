@@ -48,7 +48,7 @@ type RowProps = {
 const Row = memo(function Row({ r, ri, label, labels, by, bands, on, tab, pick }: RowProps) {
   return (
     <div role="row" style={{ display: "contents" }}>
-      <span role="rowheader" className={`hy${on >= 0 ? " on" : ""}`} title={`${r.Name}, ${label}`}>
+      <span role="rowheader" className={`hy${on >= 0 ? " on" : ""}`} title={`${r.Name}, ${r.Platform === "powermax" ? label : `${platformName[r.Platform] ?? r.Platform} ${r.Array}`}`}>
         <button type="button" className="linkish fz-hy" tabIndex={-1} onClick={() => pick(ri, labels.length - 1)}><b>{r.Name}</b></button> <small>{label}</small>
       </span>
       {labels.map((t, i) => {
@@ -144,6 +144,8 @@ export function HeatmapPage() {
     grid.current?.querySelector<HTMLElement>(`[data-r="${r}"][data-c="${c}"]`)?.focus();
   };
   const where = (r: HeatRow) => (r.Platform === "powermax" ? arrayLabel(r.Array) : `${platformName[r.Platform]} ${r.Array}`);
+  // Row labels stay short so names are not cut at laptop width; the full place shows on hover and under the grid.
+  const short = (r: HeatRow) => (r.Platform === "powermax" ? arrayLabel(r.Array) : r.Array);
   const reset = () => { setSel(null); setFocus(null); };
   const pv = picked ? picked.r.Latency[picked.i] : null;
   const ratio = picked && pv != null && picked.r.Baseline ? pv / picked.r.Baseline : null;
@@ -201,7 +203,7 @@ export function HeatmapPage() {
                   key={r.Platform + r.Array + r.Name}
                   r={r}
                   ri={ri}
-                  label={where(r)}
+                  label={short(r)}
                   labels={labels}
                   by={by}
                   bands={bands}

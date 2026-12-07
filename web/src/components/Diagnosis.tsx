@@ -71,6 +71,9 @@ export function fineSummary(layers: string[]): string {
   }).join(", ");
 }
 
+/** "13 of the 13 other VMs" reads "All 13 other VMs". */
+const why = (s: string) => s.replace(/^(\d+) of the \1 /, "All $1 ");
+
 /** A path problem the page found that the diagnosis (which is about latency) does not lead with. */
 export type PathRisk = { title: string; text: string; link?: { to: string; label: string } };
 
@@ -113,7 +116,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
       <>
         <span className="smk" aria-hidden="true">{t.mark}</span>
         <span className="slay">{h.Layer}</span>
-        <span className="swhy" title={h.Why}>{h.Why}</span>
+        <span className="swhy" title={why(h.Why)}>{why(h.Why)}</span>
       </>
     );
     return (

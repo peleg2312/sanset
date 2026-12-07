@@ -74,6 +74,9 @@ function Obj({ it }: { it: ReclaimItem }) {
   );
 }
 
+// One next step per type for the "Check" rows: the server's reason with counts made general.
+const stepOf = (it: ReclaimItem) => it.Reason.replace(/from \d+ hosts?/, "from the hosts that see it").replace(/\.$/, "");
+
 function toCSV(rows: ReclaimItem[]): string {
   const esc = (s: string | number) => `"${String(s).replace(/"/g, '""')}"`;
   return ["type,object,device,where,size_bytes,detail,verdict,reason", ...rows.map((r) => [r.Kind, r.Name, r.Ref, r.Where, r.SizeBytes, r.Detail, r.Safe ? "safe" : "check", r.Reason].map(esc).join(","))].join("\n");
@@ -103,6 +106,8 @@ export function ReclaimPage() {
     URL.revokeObjectURL(a.href);
   };
   const pick = (k: string) => set({ kind: k, offset: 0 });
+  // Before you reclaim: the first step for each type on this page that needs a check.
+  const steps = [...new Map(d.Rows.filter((it) => !it.Safe && it.Reason).reverse().map((it) => [it.Kind, stepOf(it)] as const))].sort(([a], [b]) => kinds.findIndex(([k]) => k === a) - kinds.findIndex(([k]) => k === b));
   return (
     <>
       <div className="st-head">
@@ -125,11 +130,11 @@ export function ReclaimPage() {
       </div>
       <section className="pn">
         <div className="ph">
-          <h2>Candidates<span className="count">{num(d.Total)}{kind ? `, ${kindName[kind].toLowerCase()}` : ""}</span></h2>
+          <h2>Candidates{kind && <span className="count">{kindName[kind].toLowerCase()}</span>}</h2>
           <div className="tools">
             <div className="seg sm" role="group" aria-label="Verdict">
               {([["", "All", vc.n], ["1", "Safe", vc.safe], ["0", "Check", vc.n - vc.safe]] as const).map(([v, l, n]) => (
-                <button key={v} type="button" aria-pressed={safe === v} onClick={() => set({ safe: v, offset: 0 })}>{l}<small>{num(n)}</small></button>
+                <button key={v} type="button" aria-pressed={safe === v} disabled={!n && safe !== v} onClick={() => set({ safe: v, offset: 0 })}>{l}<small>{num(n)}</small></button>
               ))}
             </div>
             {kind && <button type="button" className="linkish" style={{ fontSize: 13 }} onClick={() => pick("")}>All types</button>}
@@ -149,12 +154,17 @@ export function ReclaimPage() {
                     <td>{it.Where ? arrayLabel(it.Where) : <span className="muted">not polled</span>}</td>
                     <td className="n">{it.SizeBytes ? bytes(it.SizeBytes) : <span className="muted">?</span>}</td>
                     <td title={it.Detail}>{evidence(it)}</td>
-                    <td title={it.Reason}>{it.Safe ? <span className="tag ok">Safe</span> : <span className="tag warn" aria-label={`Check: ${it.Reason}`}>Check</span>}</td>
+                    <td title={it.Reason}>{it.Safe ? <span className="tag ok">Safe</span> : <span className="tag warn">Check</span>}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+        )}
+        {steps.length > 0 && (
+          <ul className="note" style={{ listStyle: "none", margin: 0, padding: "8px 14px 0", fontSize: 12.5, display: "flex", flexDirection: "column", gap: 2 }} aria-label="What to check first">
+            {steps.map(([k, r]) => <li key={k}><b style={{ color: "var(--warning)", fontWeight: 600 }}>Check {countWord[k] ?? k}:</b> {r}.</li>)}
+          </ul>
         )}
         <div className="st-foot">
           <span>{d.Total ? `${num(offset + 1)} to ${num(offset + d.Rows.length)} of ${num(d.Total)}` : ""}</span>

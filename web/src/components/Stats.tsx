@@ -56,36 +56,54 @@ export function Spark({ points, state, w = 60, h = 22, fluid }: { points: number
 /** A small shimmer while a cell's numbers load; "–" is kept for loaded-but-empty. */
 const CellSkel = () => <span className="skel cell-sk" aria-hidden="true" />;
 
-/** Write latency now, coloured by how far it is from the last 24 hours, with "×normal" when it is off. */
-export function LatencyCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
-  const q = useStat(name, kind);
-  if (q.isPending) return <CellSkel />;
-  if (q.isError || !q.data || q.data.Write == null) return <span className="muted">–</span>;
-  const base = median(q.data.Spark ?? []);
-  const st = latState(q.data.Write, base);
+/** Never green-lit past this, whatever its normal: a chronically slow LUN or VM is still worth an eye. */
+export const SLOW_FLOOR_MS = 20;
+
+/**
+ * One colour rule for every latency cell (write and read): red = slow by the API's rule (>= 5 ms and >= 2x normal),
+ * amber = drifting from normal, or at/over SLOW_FLOOR_MS even when that is normal for it. Without a normal
+ * (read in lists, until the API sends ReadNormal) only the floor applies: no fixed 5 ms red that write would not get.
+ */
+export function cellState(now: number | null | undefined, normal: number | null | undefined): "crit" | "warn" | "ok" | "none" {
+  if (now == null) return "none";
+  const st = normal != null && normal > 0 ? latState(now, normal) : "ok";
+  return st === "ok" && now >= SLOW_FLOOR_MS ? "warn" : st;
+}
+
+/** A latency, coloured by cellState, with "×normal" when it is off (or when it is past the floor). */
+function LatValue({ v, normal, what }: { v: number; normal: number | null | undefined; what: string }) {
+  const st = cellState(v, normal);
   const hot = st === "crit" || st === "warn";
   return (
     <>
-      <b className={hot ? st : undefined} style={{ fontWeight: hot ? 700 : 400 }}>{ms(q.data.Write)}</b>
-      {hot && base != null && base > 0 && <small className="lat-x" title={`${ms(base)} is the median of the last 24 hours`}>{ratio(q.data.Write / base)}</small>}
+      <b className={hot ? st : undefined} style={{ fontWeight: hot ? 700 : 400 }}>{ms(v)}</b>
+      {hot && normal != null && normal > 0 && <small className="lat-x" title={`Normal ${what}: ${ms(normal)}, median of the last 24 hours`}>{ratio(v / normal)}</small>}
     </>
   );
 }
 
-/** Read latency now (no 24 h line for reads; coloured only when past the slow mark). */
+/** Write latency now against the median of its last 24 hours. */
+export function LatencyCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
+  const q = useStat(name, kind);
+  if (q.isPending) return <CellSkel />;
+  if (q.isError || !q.data || q.data.Write == null) return <span className="muted">–</span>;
+  return <LatValue v={q.data.Write} normal={median(q.data.Spark ?? [])} what="write" />;
+}
+
+/** Read latency now, by the same rule as write; "×normal" once the stats carry ReadNormal. */
 export function ReadCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
   const q = useStat(name, kind);
   if (q.isPending) return <CellSkel />;
   const v = q.data?.Read;
   if (q.isError || v == null) return <span className="muted">–</span>;
-  return <span className={v >= 20 ? "crit" : v >= 5 ? "warn" : undefined}>{ms(v)}</span>;
+  return <LatValue v={v} normal={(q.data as VMStat & { ReadNormal?: number | null }).ReadNormal} what="read" />;
 }
 
 export function SparkCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
   const q = useStat(name, kind);
   if (q.isPending) return <CellSkel />;
   const pts = q.data?.Spark ?? [];
-  return <Spark points={pts} state={latState(q.data?.Write, median(pts))} w={96} fluid />;
+  return <Spark points={pts} state={cellState(q.data?.Write, median(pts))} w={96} fluid />;
 }
 
 export function IOPSCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {

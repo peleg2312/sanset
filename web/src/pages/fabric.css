@@ -219,3 +219,26 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 .op-tbl th:nth-child(1) { width: 20%; }
 .op-tbl th:nth-child(2) { width: 20%; }
 .op-tbl td.op-bad { color: var(--critical); font-weight: 600; }
+
+/* What changed: range beside the title, search and export on the right, kind chips on one compact row. */
+.chg-head { align-items: center; }
+.chg-head .seg button { min-width: 42px; padding: 0 10px; }
+.chg-head .st-act .inp { width: 220px; height: 32px; font-size: 13.5px; }
+.chg-kinds.chg-one { gap: 5px; padding: 12px 14px; border-bottom: 1px solid var(--line-2); }
+.chg-one .tog { min-height: 28px; padding: 0 9px; font-size: 12.5px; }
+.chg-one .tog::before { margin-right: 4px; font-size: 11px; }
+.chg-one .tog small { margin-left: 5px; padding: 0; background: none; color: var(--muted); font-size: 12px; }
+.chg-one .tog[aria-pressed="true"] small { background: none; color: rgba(255,255,255,.72); }
+
+/* Congestion and optics: long attached names stay on one line (full text on hover). */
+.cg-tbl td:nth-child(2) { overflow-wrap: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.op-tbl th:nth-child(1) { width: 22%; }
+.op-tbl th:nth-child(2) { width: 18%; }
+.op-tbl td.op-bad { color: var(--critical); }
+.fz .ph h2 > .note { font: 500 13px Inter, sans-serif; margin-left: 6px; }
+
+/* Flows: the scatter is a side check, kept small. */
+.fz-scatter { max-width: 620px; }
+.fz-pick .inp { max-width: none; }
+.op-tbl td.op-warn { color: var(--warning); font-weight: 600; }
+.fz-f.grow { flex: 1 1 150px; }

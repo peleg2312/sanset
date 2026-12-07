@@ -43,3 +43,15 @@ accessibility, speed feel. Fixed:
 - OpenShift draws at once with skeletons; slow-VM list filters by cause; LUN "slow now" groups filter the list.
 - Fabric FI list scrolls in its card; Congestion page in the fabric style, red only for slow drain.
 - Reclaim leads with the PV claim name; Capacity pool in the URL; Settings source filters in the URL, Sessions and Calls/s columns.
+
+## Round 5
+- Heatmap shows rows before a 4-week baseline exists (sorted after rows with a ratio) instead of an empty page.
+- Grouped change rows count honestly ("4,651 HBAs on 2,330 hosts") and list each host once.
+- One colour rule for write and read latency (red only when high and well above normal).
+- Change pills neutral; red only for real removals. Compact change lists drop the repeated problem name.
+- LUN page: same tiles as VM and host pages, "Used by" folded into "Can I remove it?", skeleton while loading.
+- Host page: no blank column; SAN path fits at 1180.
+- Home problem rows open the slow VMs of that group; no false "nothing off normal" while latency loads.
+- What changed: filters on one row; Optics page in the fabric style; Flows 25 rows per page.
+- Capacity forecast legend matches the latency chart; Reclaim explains "Check" once per type.
+- Sidebar stays in view while the page scrolls; Ask "Right now" list left-aligned.

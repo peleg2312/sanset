@@ -17,7 +17,7 @@ type FlowSwitch = { Name: string; Fabric: string; Available: boolean; AnalyticsP
 type FlowsResp = { Window: string; Switches: FlowSwitch[] | null; Rows: FlowRow[] | null; Total: number; Off: number; OffArray: number; Scatter: [number, number][] | null; Errors: string[] | null };
 type ITLRow = { Target: string; LUN: string; ReadIOs: number; WriteIOs: number; ReadAvgMs: number; WriteAvgMs: number; DALMs: number; ReadMaxMs: number; WriteMaxMs: number; TargetEnd: FlowEnd };
 
-const ms = (v: number | null | undefined) => (v == null ? "–" : `${v < 10 ? v.toFixed(1) : v.toFixed(0)} ms`);
+const ms = (v: number | null | undefined) => (v == null ? "–" : `${v < 9.95 ? v.toFixed(1) : v.toFixed(0)} ms`);
 const verdictText: Record<string, [string, string]> = {
   array: ["Array", "crit"],
   fabric: ["Fabric/host", "warn"],
@@ -161,7 +161,7 @@ export function FlowsPage() {
     else n.delete("offset");
     setSp(n, { replace: true });
   };
-  const limit = 50;
+  const limit = 25;
   const r = useQuery({
     queryKey: ["flows", show, fabric, sw, range, dq, offset],
     queryFn: ({ signal }) => api<FlowsResp>(`/api/flows${qs({ show, fabric, switch: sw, range, q: dq, offset, limit })}`, signal),
@@ -207,11 +207,7 @@ export function FlowsPage() {
       )}
       {without.length > 0 && (
         <div className="fz-info">
-          {without.length} switch{without.length > 1 ? "es" : ""} without SAN Analytics: no flows, port errors on <Link to="/fabric">Fabrics</Link>
-          <details>
-            <summary>Which {without.length}</summary>
-            <ul>{without.map((x) => <li key={x.Name}><Link to={`/fabric/${enc(x.Name)}`}>{x.Name}</Link>: {x.Note}</li>)}</ul>
-          </details>
+          <span>No flows from {without.map((x, i) => <Fragment key={x.Name}>{i ? ", " : ""}<Link to={`/fabric/${enc(x.Name)}`} title={x.Note}>{x.Name}</Link></Fragment>)} (no SAN Analytics); their port errors are on <Link to="/fabric">Fabrics</Link>.</span>
         </div>
       )}
 

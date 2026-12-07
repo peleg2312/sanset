@@ -91,7 +91,7 @@ function CheckItem({ c, open, toggle }: { c: CheckRow; open: boolean; toggle: ()
         <span className="ck-title">{lunTerm(c.Title)}</span>
         <span className="ck-meta">
           {!c.Ran ? <span className="muted">not checked: {c.Note}</span>
-            : c.Open ? <>{c.Newest && <span className="note" title={`Newest finding first seen ${when(c.Newest)}`}>{age(c.Newest) === "today" ? "new today" : `none new for ${age(c.Newest).replace(" ago", "")}`}</span>}<b className={c.Severity === "crit" ? "crit" : c.Severity === "warn" ? "warn" : ""}>{num(c.Open)}</b></>
+            : c.Open ? <>{c.Newest && age(c.Newest) === "today" && <span className="note">new today</span>}<b className={c.Severity === "crit" ? "crit" : c.Severity === "warn" ? "warn" : ""} title={c.Newest ? `Newest finding first seen ${when(c.Newest)}` : undefined}>{num(c.Open)}</b></>
               : <span className="tag ok">Pass</span>}
           {c.Ignored > 0 && <span className="note">{num(c.Ignored)} ignored</span>}
           <span className="ck-chev" aria-hidden="true">›</span>

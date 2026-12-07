@@ -24,6 +24,16 @@ function days(d: number | null): string {
 }
 
 // Forecast chart: used per day, the fitted line projected to full, and the pool size.
+// Legend as short line swatches, like the VM latency chart; the axes share its quiet style.
+const fc: [string, string, number, number[] | undefined][] = [
+  ["Used", "#4b3a9c", 2, undefined],
+  ["Trend", "#4b3a9c", 1.5, [6, 4]],
+  ["Pool size", "#6a6175", 1, undefined],
+];
+const GRID = { stroke: "#efe5d9", width: 1 };
+const AXIS_FONT = "11px Inter, sans-serif";
+const monYear = (t: number) => new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
 function PoolChart({ p }: { p: Pool }) {
   const el = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -42,20 +52,19 @@ function PoolChart({ p }: { p: Pool }) {
     const plot = new uPlot(
       {
         width: el.current.clientWidth,
-        height: 240,
-        series: [
-          {},
-          { label: "Used, TB", stroke: "#4b3a9c", width: 2 },
-          { label: "Trend, TB", stroke: "#cf3f1c", width: 2, dash: [6, 4] },
-          { label: "Pool size, TB", stroke: "#1e1b2e", width: 1 },
+        height: 220,
+        legend: { show: false },
+        cursor: { points: { size: 6 } },
+        series: [{}, ...fc.map(([label, stroke, width, dash]) => ({ label, stroke, width, dash, points: { show: false } }))],
+        axes: [
+          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false } },
+          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 44, label: "TB", labelSize: 14, labelFont: AXIS_FONT },
         ],
-        axes: [{}, { label: "TB" }],
-        legend: { live: false },
       },
       [all, usedAll, proj, total] as uPlot.AlignedData,
       el.current,
     );
-    const ro = new ResizeObserver(() => el.current && plot.setSize({ width: el.current.clientWidth, height: 240 }));
+    const ro = new ResizeObserver(() => el.current && plot.setSize({ width: el.current.clientWidth, height: 220 }));
     ro.observe(el.current);
     return () => {
       ro.disconnect();
@@ -63,7 +72,21 @@ function PoolChart({ p }: { p: Pool }) {
     };
   }, [p]);
   if ((p.History?.length ?? 0) < 2) return <div className="note">Not enough history yet.</div>;
-  return <div ref={el} role="img" aria-label={`Used space of ${p.Name} with its trend`} />;
+  const lastT = p.History![p.History!.length - 1][0];
+  const vals = [bytes(p.Used), p.DaysLeft !== null ? `full ${monYear(lastT + p.DaysLeft * day)}` : "flat", bytes(p.Total)];
+  return (
+    <>
+      <ul className="lat-legend" aria-label="Legend">
+        {fc.map(([label, stroke, , dash], i) => (
+          <li key={label}>
+            <span className="lat-sw" style={{ borderTop: `2px ${dash ? "dashed" : "solid"} ${stroke}` }} aria-hidden="true" />
+            {label}<b>{vals[i]}</b>
+          </li>
+        ))}
+      </ul>
+      <div ref={el} role="img" aria-label={`Used space of ${p.Name} with its trend`} />
+    </>
+  );
 }
 
 type ArrayGroup = { Array: string; Group: string; Devices: number; Bytes: number };
@@ -94,7 +117,7 @@ function GroupBreakdown({ p, groups }: { p: Pool; groups: ArrayGroup[] }) {
         ))}
       </ul>
       <p className="note" style={{ margin: "8px 0 0", fontSize: 12.5 }}>
-        {bytes(total)} allocated on {gs.length} groups. <Link to="/reclaim?kind=lun">Unused LUNs</Link>
+        {bytes(total)} given to {gs.length} groups on this array. <Link to="/reclaim?kind=lun">Unused LUNs</Link>
       </p>
     </div>
   );

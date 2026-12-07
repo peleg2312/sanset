@@ -5,12 +5,10 @@ import "../pages/vm.css"; // .chg-det link and clamp rules
 
 const kindName = Object.fromEntries(changeKinds);
 
-// Words a person scans for: removals and failures in red, additions calm.
-function tone(c: Change): "crit" | "warn" | "info" {
-  const a = c.Action.toLowerCase();
-  if (c.Kind === "problem") return a === "cleared" ? "info" : "crit";
-  if (/logged out|down|deleted|unpresented|removed|unmapped|shrunk/.test(a)) return "warn";
-  return "info";
+// Calm by default: red only where something was taken away for good (a LUN unpresented, a zone deleted).
+// Problems that appear and ports that log out are already red where they matter (status pills, banners).
+function tone(c: Change): "crit" | "info" {
+  return /deleted|unpresented|removed|unmapped/.test(c.Action.toLowerCase()) ? "crit" : "info";
 }
 
 /** 24-hour local time, with the day unless withDay is false: "Dec 7 21:23" or "21:23". */
@@ -36,12 +34,19 @@ const shortDetail = (s: string) => lunWords(s.replace(/\b(naa\.)?[0-9a-f]{24,32}
 /**
  * A problem's detail starts with its name ("Single fabric (vm1): ..." or "Single fabric: 9 appeared: ...").
  * With a What column the name goes there and the detail keeps the rest.
+ * Compact (object pages, no What column): the object is the page itself and the rest of the sentence already
+ * says the problem, so "HBA not logged in (esx1): HBA … is not logged in" reads "HBA … is not logged in",
+ * and a list of every object it hit ("14 appeared: vm1, vm2, …") becomes its count.
  */
 function split(c: Change, compact: boolean): { what: string; detail: string } {
   const what = kindName[c.Kind] ?? c.Kind;
-  if (compact || c.Kind !== "problem") return { what, detail: c.Detail };
+  if (c.Kind !== "problem") return { what, detail: c.Detail };
   const m = /^([^:(]+?)(?: \(([^)]*)\))?: (.*)$/s.exec(c.Detail);
   if (!m) return { what, detail: c.Detail };
+  if (compact) {
+    const n = /^(\d+) (appeared|cleared): /.exec(m[3]);
+    return { what, detail: n ? `${m[1]} (${n[1]})` : m[2] ? m[3].charAt(0).toUpperCase() + m[3].slice(1) : `${m[1]}: ${m[3]}` };
+  }
   return { what: m[1], detail: m[2] ? `${m[2]}: ${m[3]}` : m[3] };
 }
 

@@ -69,7 +69,7 @@ export function CongestionPage() {
                   {rows.slice(0, all[role] ? 500 : 12).map((p) => (
                     <tr key={`${p.Switch}/${p.Port}`} title={p.Text}>
                       <td className="mono"><Link to={`/fabric/${enc(p.Switch)}?port=${enc(p.Port)}`}>{p.Switch} {p.Port}</Link> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></td>
-                      <td>{attached(p)}</td>
+                      <td title={p.Attached}>{attached(p)}</td>
                       <td><span className={`tag ${p.Cause === "slow-drain" ? "crit" : "warn"}`}>{causeText[p.Cause] ?? p.Cause}</span></td>
                       <td className={`r${p.TxWaitPct >= 10 ? " crit" : ""}`}>{pct(p.TxWaitPct)}</td>
                       <td className="r">{pct(p.RxWaitPct)}</td>

@@ -27,10 +27,15 @@ export function FilterInput({ value, onCommit, ms = 250, ...rest }: { value: str
     }, ms);
     return () => clearTimeout(t);
   }, [v, ms]);
-  // Enter applies the filter at once instead of waiting for the pause.
+  // Enter applies the filter at once instead of waiting for the pause; Escape empties it at once.
   const now = (e: KeyboardEvent<HTMLInputElement>) => {
     rest.onKeyDown?.(e);
-    if (e.key === "Enter" && v !== sent.current) {
+    if (e.key === "Escape" && v !== "") {
+      e.preventDefault();
+      setV("");
+      sent.current = "";
+      commit.current("");
+    } else if (e.key === "Enter" && v !== sent.current) {
       sent.current = v;
       commit.current(v);
     }
