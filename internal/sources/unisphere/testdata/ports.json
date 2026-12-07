@@ -1,0 +1,6 @@
+{"count": 4, "ports": [
+ {"id": "FA-1D:4", "identifier": "5000097300A01004"},
+ {"id": "fa-2d:5", "identifier": "50:00:09:73:00:a0:10:45"},
+ {"id": "SE-1E:0", "iscsi_target": "iqn.1992-04.com.emc:600009700bcbb7"},
+ {"id": "DF-1C:2"}
+]}

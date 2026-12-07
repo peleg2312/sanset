@@ -1,4 +1,4 @@
 {"TABLE_interface": {"ROW_interface": [
-  {"interface": "fc1/1", "TABLE_total": {"ROW_total": {"tx_wait_cnt": 4000, "tx_wait_last_1s_percent": 3, "tx_credit_loss": 1, "rx_credit_loss": 1, "timeout_discards": 7}}},
+  {"interface": "fc1/1", "TABLE_total": {"ROW_total": {"tx_wait_cnt": 4000, "tx_wait_last_1s_percent": 3, "tx_b2b_credit_transitions_to_zero": 12, "tx_credit_loss": 1, "rx_credit_loss": 1, "timeout_discards": 7}}},
   {"interface": "fc1/2", "TABLE_total": {"ROW_total": {"tx_wait_cnt": "0", "tx_credit_loss": "0", "timeout_discards": "0"}}}
 ]}}

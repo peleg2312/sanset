@@ -207,6 +207,13 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 				return n, err
 			}))
 		}
+		keep(rec.Step(a+" ports (with WWPN)", func() (int, error) {
+			ps, err := c.Ports(ctx, a)
+			if len(ps) > 0 {
+				rec.R.Note(a+" port", ps[0].ID+" "+ps[0].WWPN)
+			}
+			return len(ps), err
+		}))
 		for _, cat := range c.src.Unisphere.Categories {
 			keep(rec.Step(a+" perf "+cat, func() (int, error) {
 				m, err := c.Category(ctx, a, cat)
