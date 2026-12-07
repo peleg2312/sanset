@@ -38,10 +38,12 @@ func (s *Server) ocpRoutes(mux *http.ServeMux) {
 		return list(rows, total), err
 	}))
 	mux.HandleFunc("GET /api/pflexstats", s.pflexStats)
+	mux.HandleFunc("GET /api/ontapstats", s.ontapStats)
 }
 
 // pvsByLatency orders the matching PVs by the write latency now of their
-// storage group (PowerMax) or volume (PowerFlex), slowest first; PVs with no
+// storage group (PowerMax), volume (PowerFlex) or NVMe namespace / LUN
+// (Trident on ONTAP, from Harvest), slowest first; PVs with no
 // number go last. One latency read for every group and volume, cached.
 func (s *Server) pvsByLatency(ctx context.Context, t *topology.Snapshot, f topology.PVFilter, p topology.Page) ([]topology.PVRow, int, error) {
 	if s.Metrics == nil {
@@ -63,6 +65,19 @@ func (s *Server) pvsByLatency(ctx context.Context, t *topology.Snapshot, f topol
 		for k, x := range v {
 			g[k] = x
 		}
+		// Trident ontap-san FlexVols, through Harvest (optional: no Harvest, no numbers).
+		if n, err := s.instant(c, "max by (path) (avg_over_time(namespace_avg_write_latency[15m])) / 1000",
+			func(l map[string]string) string { return "na:" + flexVolOf(l["path"]) }); err == nil {
+			for k, x := range n {
+				g[k] = max(g[k], x)
+			}
+		}
+		if n, err := s.instant(c, "max by (volume) (avg_over_time(lun_avg_write_latency[15m])) / 1000",
+			func(l map[string]string) string { return "na:" + l["volume"] }); err == nil {
+			for k, x := range n {
+				g[k] = max(g[k], x)
+			}
+		}
 		return g, nil
 	})
 	if err != nil {
@@ -79,6 +94,10 @@ func (s *Server) pvsByLatency(ctx context.Context, t *topology.Snapshot, f topol
 		}
 		if k.Group != "" {
 			v, ok := lat[k.Group]
+			return v, ok
+		}
+		if k.ONTAP != "" {
+			v, ok := lat["na:"+k.ONTAP]
 			return v, ok
 		}
 		return 0, false
@@ -166,6 +185,119 @@ func (s *Server) pflexStats(w http.ResponseWriter, r *http.Request) {
 					v += *st.IOPS
 				}
 				st.IOPS = &v
+			}
+		}
+	}
+	writeJSON(w, out)
+}
+
+// OntapStat is a Trident ontap-san PV's NVMe namespace or LUN, found in
+// Harvest's metrics by the FlexVol Trident made for it, with its numbers.
+type OntapStat struct {
+	VMStat
+	Kind      string // nvme (namespace) or lun; "" when Harvest has neither
+	Cluster   string // ONTAP cluster
+	SVM, Path string // namespace path or LUN path ("/vol/<flexvol>/<name>")
+	Subsystem string // NVMe subsystem, when Harvest's namespace_labels names it
+}
+
+// flexVolOf is the FlexVol in an ONTAP path: "/vol/<flexvol>/<namespace or lun>".
+func flexVolOf(path string) string {
+	f := strings.Split(path, "/")
+	if len(f) >= 3 && f[1] == "vol" {
+		return f[2]
+	}
+	return ""
+}
+
+// ontapStats is pflexStats for Trident ontap-san PVs: ?v=<flexvol> (up to
+// 200). Trident puts one NVMe namespace (sanType nvme) or one LUN (iscsi,
+// fcp) in a FlexVol of its own, so the FlexVol name finds it in Harvest:
+// namespace_* by path (/vol/<flexvol>/...), lun_* by volume. Harvest reports
+// latency in microseconds.
+func (s *Server) ontapStats(w http.ResponseWriter, r *http.Request) {
+	if s.Metrics == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("metrics store not configured"))
+		return
+	}
+	vols := uniq(r.URL.Query()["v"])
+	if len(vols) > 200 {
+		vols = vols[:200]
+	}
+	out := map[string]*OntapStat{}
+	for _, v := range vols {
+		out[v] = &OntapStat{}
+	}
+	if len(vols) == 0 {
+		writeJSON(w, out)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	re := metricRE(vols)
+	nsSel := `{path=~"/vol/(` + strings.Trim(re, `"`) + `)/.*"}`
+	lunSel := "{volume=~" + re + "}"
+	end := time.Now().Truncate(time.Minute)
+	type kind struct {
+		name, sel, by string
+		vol           func(map[string]string) string
+		path          func(map[string]string) string
+	}
+	kinds := []kind{
+		{"namespace", nsSel, "cluster, svm, path", func(l map[string]string) string { return flexVolOf(l["path"]) }, func(l map[string]string) string { return l["path"] }},
+		{"lun", lunSel, "cluster, svm, volume, lun", func(l map[string]string) string { return l["volume"] },
+			func(l map[string]string) string { return "/vol/" + l["volume"] + "/" + l["lun"] }},
+	}
+	for _, k := range kinds {
+		ser, err := s.Metrics.QueryRange(ctx, "max by ("+k.by+") (avg_over_time("+k.name+"_avg_write_latency"+k.sel+"[30m])) / 1000", end.Add(-24*time.Hour), end, 30*time.Minute)
+		if err != nil {
+			continue
+		}
+		for _, x := range ser {
+			st := out[k.vol(x.Labels)]
+			if st == nil || st.Kind != "" {
+				continue
+			}
+			st.Kind, st.Cluster, st.SVM, st.Path = map[string]string{"namespace": "nvme", "lun": "lun"}[k.name], x.Labels["cluster"], x.Labels["svm"], k.path(x.Labels)
+			for _, p := range x.Points {
+				st.Spark = append(st.Spark, p[1])
+			}
+		}
+		key := func(l map[string]string) string { return k.vol(l) }
+		if now, err := s.instant(ctx, "max by ("+k.by+") (avg_over_time("+k.name+"_avg_write_latency"+k.sel+"[15m])) / 1000", key); err == nil {
+			for v, st := range out {
+				if x, ok := now[v]; ok && st.Write == nil {
+					st.Write = &x
+				}
+			}
+		}
+		if rd, err := s.instant(ctx, "max by ("+k.by+") (avg_over_time("+k.name+"_avg_read_latency"+k.sel+"[15m])) / 1000", key); err == nil {
+			for v, st := range out {
+				if x, ok := rd[v]; ok && st.Read == nil {
+					st.Read = &x
+				}
+			}
+		}
+		for _, op := range []string{"read", "write"} {
+			io, err := s.instant(ctx, "sum by ("+k.by+") (avg_over_time("+k.name+"_"+op+"_ops"+k.sel+"[15m]))", key)
+			if err != nil {
+				continue
+			}
+			for v, st := range out {
+				if x, ok := io[v]; ok && st.Kind == map[string]string{"namespace": "nvme", "lun": "lun"}[k.name] {
+					if st.IOPS != nil && op == "write" {
+						x += *st.IOPS
+					}
+					st.IOPS = &x
+				}
+			}
+		}
+	}
+	// The NVMe subsystem the namespace is mapped to (Harvest's REST namespace template).
+	if sub, err := s.Metrics.QueryRange(ctx, "max by (path, subsystem) (last_over_time(namespace_labels"+nsSel+"[2h]))", end, end, time.Minute); err == nil {
+		for _, x := range sub {
+			if st := out[flexVolOf(x.Labels["path"])]; st != nil && x.Labels["subsystem"] != "" {
+				st.Subsystem = x.Labels["subsystem"]
 			}
 		}
 	}

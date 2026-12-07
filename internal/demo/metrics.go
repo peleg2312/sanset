@@ -37,7 +37,7 @@ type gen struct {
 }
 
 var (
-	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+)`)
+	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|namespace_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+)`)
 	reUnescape = regexp.MustCompile(`\\(.)`)
 	reMatcher  = regexp.MustCompile(`(\w+)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"`)
 	reWindow   = regexp.MustCompile(`\[(\d+)([smhd])`)
@@ -595,7 +595,58 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 				})
 			}
 		}
+	case strings.HasPrefix(name, "namespace_"):
+		for _, n := range e.NANamespaces {
+			if n.Path == "" {
+				continue
+			}
+			n := n
+			lb := map[string]string{"cluster": n.Cluster, "svm": n.SVM, "path": n.Path}
+			if name == "namespace_labels" {
+				lb = map[string]string{"cluster": n.Cluster, "svm": n.SVM, "path": n.Path, "volume": n.Volume, "subsystem": n.Subsystem, "os_type": "linux", "state": "online"}
+			}
+			add(lb, func(t float64) float64 {
+				lat := n.Base*wobble(n.Path, t) + n.Hot*m.ramp(t) // ms: the fake ignores the API's "/ 1000"
+				ops := n.IOPS * wobble(n.Path+"i", t)
+				switch name {
+				case "namespace_labels":
+					return 1
+				case "namespace_avg_write_latency":
+					return lat
+				case "namespace_avg_read_latency":
+					return 0.7 * lat
+				case "namespace_write_ops":
+					return 0.45 * ops
+				case "namespace_read_ops":
+					return 0.55 * ops
+				}
+				return math.NaN()
+			})
+		}
 	case strings.HasPrefix(name, "lun_"):
+		for _, n := range e.NANamespaces { // Trident iSCSI LUNs (OpenShift)
+			if n.LUN == "" || name == "lun_labels" {
+				continue
+			}
+			n := n
+			add(map[string]string{"cluster": n.Cluster, "svm": n.SVM, "volume": n.Volume, "lun": n.LUN, "node": n.Cluster + "-02"}, func(t float64) float64 {
+				lat := n.Base*wobble(n.Volume, t) + n.Hot*m.ramp(t)
+				ops := n.IOPS * wobble(n.Volume+"i", t)
+				switch name {
+				case "lun_avg_write_latency":
+					return lat
+				case "lun_avg_read_latency":
+					return 0.7 * lat
+				case "lun_write_ops":
+					return 0.45 * ops
+				case "lun_read_ops":
+					return 0.55 * ops
+				case "lun_total_ops":
+					return ops
+				}
+				return math.NaN()
+			})
+		}
 		for _, l := range e.NALuns {
 			l := l
 			lb := map[string]string{"cluster": l.Cluster, "svm": l.SVM, "volume": l.Volume, "lun": l.LUN, "node": l.Node}

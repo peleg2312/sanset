@@ -24,7 +24,7 @@ fabric; a third of the VMs in those clusters live there), 24 PowerMax arrays on 
 groups per cluster and per RDM VM, a few hot groups per array for latency),
 12 MDS switches in 2 fabrics, 16 UCS domains under one UCS Central, 20
 PowerFlex systems, 4 OpenShift clusters with 3,100 PVs each (PowerMax and
-PowerFlex CSI). Six hosts have their fabric-B HBA logged out on purpose.
+PowerFlex CSI, one in ten Trident NVMe and one in ten Trident NFS). Six hosts have their fabric-B HBA logged out on purpose.
 
 The fakes follow the documented behaviour that matters for load and parsing:
 Aria paged resources and the stats query; Unisphere enhanced performance
@@ -46,7 +46,7 @@ UCS Central XML; PowerFlex `querySelectedStatistics`; Kubernetes
 | API: VM list sorted by latency or IOPS | ~0.4 s for the first page (one VictoriaMetrics query over 36k VMs), 3-5 ms per page after (sorted list cached 1 min) |
 | API: LUN list sorted by storage group latency or IOPS (57k devices) | ~0.25 s first page, 3-5 ms per page after |
 | API: impact of a fabric | ~320 ms; heatmap ~380 ms (VictoriaMetrics) |
-| Links | 12,400 of 12,400 OpenShift PVs, 200 of 200 PowerFlex datastores |
+| Links | 9,920 of 9,920 PowerMax and PowerFlex OpenShift PVs (plus 1,240 Trident NVMe and 1,240 Trident NFS since PR 45), 200 of 200 PowerFlex datastores |
 
 ## Found and fixed by the simulation
 

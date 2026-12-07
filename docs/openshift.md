@@ -3,7 +3,7 @@
 One source per cluster (`type: openshift`). Hourly it lists
 `/api/v1/persistentvolumes` and `/api/v1/pods` in pages of 500 and saves
 `collector.inventory_dir/ocp-<cluster>.json`. The 5-minute cycle makes no API
-call; it only re-emits `sanset_ocp_pvs{device=san_lun|powerflex|other}`.
+call; it only re-emits `sanset_ocp_pvs{device=san_lun|powerflex|ontap_san|other}`.
 
 ## Read-only account
 
@@ -27,7 +27,8 @@ for it in the Secret named by `password_file`.
 | `csi-powermax.dellemc.com`, handle `csi-<cluster>-<prefix>-<name>-<array>-<dev>` | `naa.60000970` + array id + `53` + device id as ASCII hex |
 | `csi-vxflexos.dellemc.com`, handle `<system id>-<volume id>` or `<volume id>` | the PowerFlex volume, then its ESXi device if any |
 | `spec.fc.wwids` (static FC) | `naa.` + WWID without the leading `3` |
-| anything else (Trident, NFS, ...) | kept, no device |
+| `csi.trident.netapp.io`, `protocol: block` (ontap-san: NVMe/TCP or iSCSI/FC) | the FlexVol Trident made (`internalName`, `trident_pvc_...`); the NVMe namespace or LUN in it comes from Harvest |
+| anything else (Trident ontap-nas, NFS, ...) | kept, no device |
 
 The LUN page lists the claims and pods on a device, and the delete check says
 "in use" for any PV on it. `pv_unbound` marks Released or Available PVs that
@@ -52,6 +53,17 @@ PVs resolved to a device.
   by it; without metrics the list falls back to claim order.
 - Latency cells: PowerMax PVs show their storage group (Unisphere, 5 min),
   PowerFlex PVs their volume (`/api/pflexstats`). NFS/Trident PVs have none.
+- NetApp ONTAP (Trident ontap-san): Trident puts one NVMe namespace
+  (`sanType: nvme`) or one LUN (`iscsi`, `fcp`) in a FlexVol of its own, named
+  by the PV's `volumeAttributes.internalName`. No extra Kubernetes rights are
+  needed: `/api/ontapstats?v=<flexvol>` finds it in Harvest's metrics,
+  `namespace_*{path=~"/vol/<flexvol>/.*"}` first, then `lun_*{volume="<flexvol>"}`,
+  and returns kind (nvme or lun), cluster, SVM, path, the NVMe subsystem from
+  `namespace_labels`, write/read latency (Harvest µs / 1000), IOPS and a 24 h
+  trend. Slowest-first includes them. Assumption to check on site: Harvest's
+  namespace templates label perf series with `path` and `svm` and
+  `namespace_labels` with `volume` and `subsystem` (Harvest REST/RestPerf
+  `namespace` objects enabled).
 - Largest namespaces: space claimed per namespace, a stand-in for the owner.
 - A claim with no block device is still found by the search box and opens
   this page on its row.
@@ -60,5 +72,6 @@ API: `GET /api/ocp` (cards, namespaces, storage classes) and
 `GET /api/ocp/pvs?q=&cluster=&ns=&backend=&class=&health=&sort=&offset=&limit=`
 (`sort`: `claim`, `size`, `pods`, `lat`, `-` for descending).
 
-Full-scale simulator (4 clusters, 12,400 PVs): every list call 7-45 ms, the
-summary 80 ms.
+Full-scale simulator (4 clusters, 12,400 PVs, 1,240 Trident NVMe and 1,240
+Trident NFS): every list call 7-45 ms, the summary 70-80 ms. The simulator has
+no Harvest, so NVMe latency is checked against the demo estate.
