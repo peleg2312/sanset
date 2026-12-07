@@ -505,6 +505,20 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "idle_storage", Title: "Storage with no I/O for 30 days",
+		Description: "PowerMax storage groups, PowerFlex volumes and NetApp LUNs and volumes that still hold space but stayed under 1 IOPS at every sample for 30 days, with who uses them (hosts, VMs, PVs) and their owner. Objects whose numbers start less than 30 days ago are counted as too new, never listed. Biggest first.",
+		Schema: obj(map[string]any{
+			"platform": pEnum("platform", "powermax", "powerflex", "netapp"), "query": pStr("name, array, owner or user filter"),
+			"sort": pStr("order: -size (default), -used, name, -vms"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := pageArgs(a, 25)
+			q.Set("platform", a.str("platform"))
+			q.Set("q", a.str("query"))
+			return s.get(ctx, "/api/reclaim/idle", q)
+		},
+	},
+	{
 		Name: "netapp_volume_sizes", Title: "NetApp volume sizes",
 		Description: "ONTAP volumes that hold LUNs and are too small (grow) or too big (shrink) for their LUNs + snapshot reserve + snapshot space + fractional reserve, plus 10% room. From Harvest.",
 		Schema:      obj(map[string]any{"dir": pEnum("too small (grow) or too big (shrink)", "grow", "shrink"), "query": pStr("volume, SVM or cluster filter"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip")}),

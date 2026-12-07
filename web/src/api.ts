@@ -350,6 +350,17 @@ export type NetAppSizing = {
   Rows: NetAppVol[]; Total: number; Errors: string[] | null;
 };
 
+/** No I/O for 30 days (/api/reclaim/idle): objects that hold space and did no I/O. */
+export type IdleItem = {
+  Platform: "powermax" | "powerflex" | "netapp"; Kind: "group" | "volume" | "lun"; Array: string; Name: string; Where: string; Ref: string;
+  Devices: number; SizeBytes: number; UsedBytes: number | null; PeakIOPS: number; Hosts: number; VMs: number; PVs: number;
+  Users: string[] | null; Owner: string; OwnerBy: string; Note: string;
+};
+export type IdleResp = {
+  Totals: Record<string, { Count: number; Bytes: number }>; Young: Record<string, number>; NoData: Record<string, number>;
+  Days: number; FloorIOPS: number; Rows: IdleItem[]; Total: number; Errors: string[] | null; At: string;
+};
+
 // Noisy neighbours (/api/neighbours): shared resources under stress, who grew and who is hurt.
 export type Consumer = { Kind: "sg" | "pflex"; System: string; ID: string; IOPS: number; IOPSNormal: number; Share: number; LatMs: number; LatNormal: number; VMs: number };
 export type Resource = {

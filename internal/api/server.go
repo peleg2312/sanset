@@ -84,6 +84,7 @@ type Server struct {
 	replCache     cache[*replSet]
 	shCache       cache[*switchHealthResp]
 	naCache       cache[*naSizing]
+	idleCache     cache[*idleSet]           // per snapshot, an hour (30-day windows)
 	latCache      cache[map[string]float64] // write latency now of every storage group and PowerFlex volume
 	srcMu         sync.Mutex
 }
@@ -196,6 +197,7 @@ func (s *Server) Handler() http.Handler {
 		return reclaimPage(r, t)
 	}))
 	mux.HandleFunc("GET /api/reclaim/netapp", s.netappSizing)
+	mux.HandleFunc("GET /api/reclaim/idle", s.idleInactive)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if _, err := s.Snaps.Get(); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)

@@ -94,8 +94,10 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	cms := compile(ms)
+	// "offset 29d": what was there a month ago; objects made since have nothing.
+	old := strings.Contains(q, " offset ")
 	for _, g := range m.series(name, q) {
-		if !match(g.labels, cms) {
+		if !match(g.labels, cms) || old && m.E.young(g.labels) {
 			continue
 		}
 		res := result{Metric: g.labels}
@@ -691,6 +693,28 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 			})
 		}
 	case strings.HasPrefix(name, "lun_"):
+		// The second cluster's LUNs (right-sizing and idle cases): ops and labels only.
+		for _, v := range e.NAVols {
+			if v.Cluster == naCluster || name != "lun_total_ops" && name != "lun_labels" {
+				continue
+			}
+			for _, l := range v.LUNs {
+				v, l := v, l
+				lb := map[string]string{"cluster": v.Cluster, "svm": v.SVM, "volume": v.Volume, "lun": l.Name, "node": v.Node}
+				if name == "lun_labels" {
+					lb["serial_hex"] = naSerial(l.Name)
+				}
+				add(lb, func(t float64) float64 {
+					switch {
+					case name == "lun_labels":
+						return 1
+					case v.Idle:
+						return 0
+					}
+					return (150 + 900*frac(l.Name)) * wobble(l.Name+"i", t)
+				})
+			}
+		}
 		for _, n := range e.NANamespaces { // Trident iSCSI LUNs (OpenShift)
 			if n.LUN == "" || name == "lun_labels" {
 				continue
@@ -760,6 +784,28 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 		for _, v := range e.NAVols {
 			add(map[string]string{"cluster": v.Cluster, "svm": v.SVM, "volume": v.Volume, "aggr": v.Aggr, "node": v.Node, "type": v.Type,
 				"autosize_mode": v.AutosizeMode, "snapshot_policy": v.Policy}, func(float64) float64 { return 1 })
+		}
+	case name == "volume_total_ops" || name == "volume_size_used":
+		for _, v := range e.NAVols {
+			v := v
+			used := float64(v.Used)
+			if used == 0 {
+				for _, l := range v.LUNs {
+					used += float64(l.Used)
+				}
+			}
+			if used == 0 {
+				used = 0.6 * float64(v.Size)
+			}
+			add(map[string]string{"cluster": v.Cluster, "svm": v.SVM, "volume": v.Volume, "aggr": v.Aggr, "node": v.Node}, func(t float64) float64 {
+				switch {
+				case name == "volume_size_used":
+					return used
+				case v.Idle:
+					return 0
+				}
+				return (200 + 2000*frac(v.Volume)) * wobble(v.Volume+"i", t)
+			})
 		}
 	case strings.HasPrefix(name, "volume_"):
 		for _, v := range e.NAVols {
@@ -842,4 +888,14 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 		}
 	}
 	return out
+}
+
+// young: an object created recently (no samples 30 days ago).
+func (e *Estate) young(l map[string]string) bool {
+	for _, k := range []string{"id", "volume", "lun"} {
+		if e.Young[l[k]] {
+			return true
+		}
+	}
+	return false
 }

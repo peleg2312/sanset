@@ -75,6 +75,11 @@ Risks: VMs whose every working path is on one fabric (needs switch data), active
 nowhere, and the build issues `hba_not_logged_in`, `zone_member_unresolved`, `hba_not_zoned`, `rdm_no_hosts`,
 `lun_conflict`, `path_host_blind`.
 
+## No I/O for 30 days (`/reclaim`, `GET /api/reclaim/idle`)
+
+Storage groups, PowerFlex volumes and NetApp LUNs and volumes that still hold space but did no I/O for a
+month, with who uses them and their owner. See [inactive.md](inactive.md).
+
 ## NetApp volume sizes (`/reclaim`, `GET /api/reclaim/netapp?dir=grow|shrink&q=&offset=&limit=`)
 For every ONTAP volume that holds LUNs (volumes without LUNs are skipped), the size it should have:
 

@@ -295,6 +295,44 @@ func TestDemoEstate(t *testing.T) {
 	}
 	if !fails["cores"] || !fails["locks"] {
 		t.Errorf("switch health fails %v", fails)
+	// No I/O for 30 days: the planted idle objects, and nothing busy or too new.
+	var idle idleResp
+	if code := get(t, h, "/api/reclaim/idle?limit=500", &idle); code != 200 {
+		t.Fatalf("idle: %d", code)
+	}
+	byName := map[string]IdleItem{}
+	for _, it := range idle.Rows {
+		byName[it.Name] = it
+	}
+	if g := byName["SG_MIGR_2023"]; g.Devices != 3 || g.SizeBytes != 6<<40 || g.Hosts == 0 || g.VMs != 0 || g.UsedBytes == nil || !strings.Contains(g.Note, "SG_MIGR_2023_DATA") {
+		t.Errorf("idle migration group %+v", g)
+	}
+	if g := byName["SG_ORA_TEST_RDM"]; g.VMs != 1 || g.Owner != "ORA_TEST" || g.OwnerBy != "name" {
+		t.Errorf("idle RDM group %+v", g)
+	}
+	if v := byName["vol_old_sql_dump"]; v.Platform != "powerflex" || v.SizeBytes != 4<<40 {
+		t.Errorf("idle PowerFlex volume %+v", v)
+	}
+	if l := byName["legacy_erp_lun01"]; l.Platform != "netapp" || l.Kind != "lun" || !strings.HasPrefix(l.Ref, "naa.600a0980") || l.SizeBytes != 1<<40 {
+		t.Errorf("idle NetApp LUN %+v", l)
+	}
+	if v := byName["vol_old_share"]; v.Kind != "volume" || v.UsedBytes == nil {
+		t.Errorf("idle NetApp volume %+v", v)
+	}
+	for _, n := range []string{"SG_MIGR_2023_DATA", "SG_DR_TEST", "vol_new_staging", "vol_ora_dr_mirror", "vol_legacy_erp"} {
+		if _, ok := byName[n]; ok {
+			t.Errorf("idle list has %s", n)
+		}
+	}
+	if idle.Total != 5 || idle.Young["powermax"] != 1 || idle.Young["powerflex"] != 1 || idle.Rows[0].SizeBytes < idle.Rows[len(idle.Rows)-1].SizeBytes {
+		t.Errorf("idle: %d rows, young %v, nodata %v, errors %v", idle.Total, idle.Young, idle.NoData, idle.Errors)
+		for _, r := range idle.Rows {
+			t.Logf("  %s %s %s %d", r.Platform, r.Array, r.Name, r.SizeBytes)
+		}
+	}
+	var pfIdle idleResp
+	if get(t, h, "/api/reclaim/idle?platform=powerflex&sort=name", &pfIdle); pfIdle.Total != 1 || pfIdle.Totals["powerflex"].Bytes != 4<<40 {
+		t.Errorf("idle, PowerFlex only: %+v", pfIdle)
 	}
 }
 

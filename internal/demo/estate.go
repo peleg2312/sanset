@@ -56,6 +56,8 @@ type Estate struct {
 	SRDF      []SRDFInfo
 	Mirrors   []MirrorInfo
 	PMaxSnaps []PMaxSnap
+	// Young names objects created recently: no samples 30 days ago (idle.go).
+	Young map[string]bool
 
 	pfInv    *powerflex.Inventory // the ESXi PowerFlex system (datastores and case RDMs)
 	pfSDC    map[string]string    // vc/host -> SDC id
@@ -560,6 +562,7 @@ func Build(sc Scale) *Estate {
 	e.hotspots(portOf)
 	e.netappVolumes()
 	e.replication()
+	e.idleVolumes()
 	for _, a := range e.Arrays {
 		t := float64(400+int(h32(a)%600)) * (1 << 40)
 		used := t * (0.45 + 0.45*frac(a+"u"))
