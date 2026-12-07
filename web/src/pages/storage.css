@@ -154,3 +154,39 @@
 .ap-w { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .ap-w .dbar { width: 60px; }
 .ap-w > span:last-child { min-width: 88px; text-align: right; }
+
+/* Health scores */
+.hs-tile b small { font: 500 12px Inter, sans-serif; color: var(--muted); }
+.hs-tile:disabled { cursor: default; opacity: .6; }
+.hs-poor { color: var(--critical); }
+.hs-fair { color: var(--warning); }
+.hs-good { color: var(--ok); }
+.hs-tbl th, .hs-tbl td { padding: 6px 10px; }
+.hs-tbl th:nth-child(1) { width: 72px; }
+.hs-tbl th:nth-child(2) { width: 24%; }
+.hs-tbl th:nth-child(3) { width: 96px; }
+.hs-tbl th:nth-child(4) { width: 120px; }
+.hs-tbl th:nth-child(6) { width: 64px; }
+.hs-tbl .r { text-align: right; }
+.hs-row { cursor: pointer; }
+.hs-row:hover, .hs-row.on { background: #fbf7f1; }
+.hs-score { display: inline-block; min-width: 34px; text-align: center; font: 600 13px Inter, sans-serif; border-radius: 6px; padding: 1px 6px; color: #fff; font-variant-numeric: tabular-nums; }
+.hs-score.poor { background: var(--critical); }
+.hs-score.fair { background: var(--warning); }
+.hs-score.good { background: var(--ok); }
+.hs-score small { margin-left: 2px; font-size: 11px; }
+.hs-open > td { background: #fbf7f1; padding: 4px 14px 12px; }
+.hs-drill .hs-cats { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 8px; }
+.hs-cat { font-size: 12.5px; color: var(--ink-2); border: 1px solid #e3d8cb; border-radius: 999px; padding: 1px 10px; background: #fff; }
+.hs-cat b { margin-left: 4px; }
+.hs-cat.poor b { color: var(--critical); }
+.hs-cat.fair b { color: var(--warning); }
+.hs-cat.good b { color: var(--ok); }
+.hs-ded { background: #fff; }
+.hs-ded th, .hs-ded td { padding: 5px 8px; vertical-align: top; }
+.hs-ded th:nth-child(1) { width: 60px; }
+.hs-ded th:nth-child(2) { width: 90px; }
+.hs-ded th:nth-child(3) { width: 130px; }
+.hs-ded th:nth-child(5) { width: 70px; }
+.hs-ded .r { text-align: right; }
+.hs-ded .note { margin: 2px 0 0; }

@@ -14,6 +14,7 @@ func (s *Server) SetCheckIgnores(rules []config.CheckIgnore) {
 	s.srcMu.Lock()
 	s.CheckIgnores = rules
 	s.srcMu.Unlock()
+	s.healthCache.reset() // accepted findings no longer deduct
 }
 
 func (s *Server) checkIgnores() []config.CheckIgnore {

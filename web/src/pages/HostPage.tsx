@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { enc, issueText, num, type HBAHop } from "../api";
 import { Failed, Loading } from "../components/Status";
+import { HealthBadge } from "../components/HealthBadge";
 import "./vm.css";
 import { PathChanges } from "../components/ChangeList";
 
@@ -67,6 +68,7 @@ export function HostPage() {
             {d.FI && <span className="ent static"><small>UCS</small><b>{d.FI}</b></span>}
             {profile && <span className="ent static"><small>Service profile</small><b>{profile}</b></span>}
             <span className="fact">{num(d.LUNs)} LUNs seen, {num(vms.length)} VMs</span>
+            <HealthBadge kind="host" name={`${d.VC}/${d.Name}`} />
           </div>
         </div>
         <div className="hst-acts">

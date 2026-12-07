@@ -344,6 +344,35 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "health_scores", Title: "Health scores",
+		Uses: []string{config.TypeUnisphere, config.TypePowerFlex, config.TypeMDS, config.TypeAria},
+		Description: "CloudIQ-style health score 0-100 per PowerMax array, PowerFlex system, NetApp cluster, MDS switch and ESXi host, worst first. " +
+			"Each starts at 100; every open issue deducts 30 (critical), 10 (warning) or 2 (info), in five categories (performance, capacity, " +
+			"configuration, protection, components). Color is the worst category's band: good 95-100, fair 71-94, poor 0-70. Uncertain = some " +
+			"of its data is stale (the score may be too good). Give kind and name (host: vcenter/host) for one object with every deduction.",
+		Schema: obj(map[string]any{
+			"kind":  pEnum("only this kind", hkPowerMax, hkPowerFlex, hkNetApp, hkSwitch, hkHost),
+			"name":  pStr("one object (with kind): array serial, system, cluster, switch, or vcenter/host"),
+			"color": pEnum("only this band", "poor", "fair", "good"),
+			"query": pStr("text to match in the name or top issue"),
+			"limit": pInt("rows, default 30, at most 100"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			if n := a.str("name"); n != "" && a.str("kind") != "" {
+				parts := strings.Split(n, "/")
+				for i, p := range parts {
+					parts[i] = url.PathEscape(p)
+				}
+				return s.get(ctx, "/api/health/scores/"+url.PathEscape(a.str("kind"))+"/"+strings.Join(parts, "/"), nil)
+			}
+			q := pageArgs(a, 30)
+			q.Set("kind", a.str("kind"))
+			q.Set("color", a.str("color"))
+			q.Set("q", a.str("query"))
+			return s.get(ctx, "/api/health/scores", q)
+		},
+	},
+	{
 		Name: "vm_latency", Title: "VM latency history",
 		Uses: []string{config.TypeAria},
 		Description: "One VM's write/read latency (ms) and IOPS over a time range, summarised as now, average, peak and when the peak was. " +

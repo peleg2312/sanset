@@ -553,3 +553,12 @@ tr.plan-stop { background: #fdf5f2; }
 .stale-badge { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 10px; border-radius: 999px; background: #fbf3e2; color: var(--warning); font-size: 13px; font-weight: 700; text-decoration: none; }
 .stale-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #e8902a; }
 .stale-badge:hover { color: var(--warning); box-shadow: 0 0 0 3px rgba(232,144,42,.3); }
+
+/* Health score badge on object pages (HealthBadge) */
+.hs-badge { display: inline-flex; align-items: baseline; gap: 5px; padding: 2px 10px; border-radius: 999px; border: 1px solid currentColor; text-decoration: none; font-variant-numeric: tabular-nums; vertical-align: middle; }
+.hs-badge small { font: 600 11px Inter, sans-serif; text-transform: uppercase; letter-spacing: .04em; }
+.hs-badge b { font: 600 15px Sora, sans-serif; }
+.hs-badge.poor { color: var(--critical); }
+.hs-badge.fair { color: var(--warning); }
+.hs-badge.good { color: var(--ok); }
+.hs-badge.unc { border-style: dashed; }

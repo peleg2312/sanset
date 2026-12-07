@@ -337,6 +337,77 @@ func TestDemoEstate(t *testing.T) {
 	if get(t, h, "/api/reclaim/idle?platform=powerflex&sort=name", &pfIdle); pfIdle.Total != 1 || pfIdle.Totals["powerflex"].Bytes != 4<<40 {
 		t.Errorf("idle, PowerFlex only: %+v", pfIdle)
 	}
+
+	// Health scores: the planted problems pull the right objects down.
+	var hs healthResp
+	if code := get(t, h, "/api/health/scores?limit=500", &hs); code != 200 || hs.Total < 160+12 || len(hs.Errors) > 0 {
+		t.Fatalf("health scores: %d, %d objects, errors %v", code, hs.Total, hs.Errors)
+	}
+	scores := map[string]HealthScore{}
+	for i, o := range hs.Scores {
+		scores[o.Kind+" "+o.Name] = o
+		if i > 0 && o.Score < hs.Scores[i-1].Score {
+			t.Fatalf("health scores not worst first at %d", i)
+		}
+	}
+	score := func(kind, name string) HealthScore {
+		var d HealthScore
+		if code := get(t, h, "/api/health/scores/"+kind+"/"+name, &d); code != 200 {
+			t.Fatalf("health score %s %s: %d", kind, name, code)
+		}
+		return d
+	}
+	hasRule := func(d HealthScore, rule string) bool {
+		for _, x := range d.Deductions {
+			if x.Rule == rule && x.Link != "" {
+				return true
+			}
+		}
+		return false
+	}
+	if d := score("host", hr.VC+"/"+hr.Name); d.Score > 40 || d.Color != "poor" || !hasRule(d, "check:host_one_fabric") || !hasRule(d, "check:hba_not_logged_in") {
+		t.Errorf("host with its fabric B HBA logged out: %+v", d)
+	}
+	if d := score("powermax", est.Groups[0].Array); d.Color != "poor" || d.Worst != catPerf || !hasRule(d, "slow_storage") {
+		t.Errorf("array of the slowest group %s: %+v", est.Groups[0].Name, d)
+	}
+	for _, it := range rp.Items {
+		if it.Kind == "srdf" && it.Severity == "crit" {
+			if d := score("powermax", it.System); d.Color != "poor" || !hasRule(d, "srdf") {
+				t.Errorf("array with suspended SRDF: %+v", d)
+			}
+		}
+		if it.Kind == "snapmirror" && it.Severity == "crit" {
+			if d := score("netapp", it.System); d.Score > 70 || !hasRule(d, "snapmirror") {
+				t.Errorf("cluster with an unhealthy SnapMirror: %+v", d)
+			}
+		}
+	}
+	for _, s := range sh.Switches {
+		for _, c := range s.Checks {
+			if c.State == "fail" {
+				if d := score("switch", s.Switch); d.Score > 70 || d.Color != "poor" || !hasRule(d, "switch_"+c.Name) {
+					t.Errorf("switch with a failed %s check: %+v", c.Name, d)
+				}
+			}
+		}
+	}
+	clean := 0
+	for _, o := range hs.Scores {
+		if o.Kind == "host" && o.Score == 100 && o.Color == "good" && o.Issues == 0 {
+			clean++
+		}
+	}
+	if clean < 100 {
+		t.Errorf("only %d clean hosts at 100", clean)
+	}
+	var sw healthResp
+	if get(t, h, "/api/health/scores?kind=switch", &sw); sw.Total != 12 || sw.Scores[0].Kind != "switch" {
+		t.Errorf("switch scores: %d", sw.Total)
+	}
+	if code := get(t, h, "/api/health/scores/host/no/such-host", &struct{}{}); code != 404 {
+		t.Errorf("unknown host: %d", code)
+	}
 }
 
 // TestDemoDiagnosis checks the VM diagnosis tells the demo's planted causes apart:

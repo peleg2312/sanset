@@ -38,6 +38,7 @@ const icons: Record<string, string> = {
   apps: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M16.5 13v7 M13 16.5h7",
   reclaim: "M3 12a9 9 0 0 1 15.5-6.2L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-15.5 6.2L3 16 M3 21v-5h5",
   ask: "M4 5h16v11H9l-5 4z M8 9h8 M8 12h5",
+  health: "M3 12h4l2-4 3 8 2-4h7 M12 21s-8-4.5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 6.5-8 11-8 11z",
   checks: "M4 6l2 2 4-4 M4 13l2 2 4-4 M4 20l2 2 4-4 M13 6h8 M13 13h8 M13 20h8",
   neighbours: "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M2 20c0-3 2.7-5 6-5s6 2 6 5 M14.5 15.2c.5-.1 1-.2 1.5-.2 3.3 0 6 2 6 5",
   congestion: "M3 12h4l2-5 3 10 2-5h7 M17 8l4 4-4 4",
@@ -112,6 +113,7 @@ export function Layout() {
           <Item to="/luns" icon="luns" label="LUNs and devices" />
           <Item to="/ocp" icon="ocp" label="OpenShift volumes" />
           <Item to="/heatmap" icon="heat" label="Latency heatmap" />
+          <Item to="/health" icon="health" label="Health scores" />
           <Item to="/neighbours" icon="neighbours" label="Noisy neighbours" />
           <Item to="/replication" icon="replication" label="Replication" />
           <span className="grp">Fabric and change</span>
