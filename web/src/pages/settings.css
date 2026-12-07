@@ -114,3 +114,10 @@
 .mdb-steps { margin: 0 0 8px; padding-left: 20px; font-size: 14px; display: flex; flex-direction: column; gap: 10px; }
 .mdb-steps .btn { margin-left: 8px; }
 .mdb-pre { margin: 6px 0 0; padding: 10px 12px; background: var(--ink); color: #f3eee7; border-radius: 8px; font: 12.5px/1.5 var(--mono); overflow-x: auto; white-space: pre; }
+
+/* Apps */
+.set-tags { padding: 10px 16px 14px; }
+.set-tags h3 { font-size: 14px; margin: 0 0 6px; }
+.set-tags h3 small { font: 400 12.5px Inter, sans-serif; color: var(--muted); margin-left: 6px; }
+.set-tags textarea { width: 100%; font-size: 12.5px; resize: vertical; }
+.set-tagbar { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12.5px; }

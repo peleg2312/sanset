@@ -158,3 +158,15 @@ func (c *cache[T]) reset() {
 	}
 	c.mu.Unlock()
 }
+
+// peek returns a stored answer without loading it.
+func (c *snapCache[T]) peek(t *topology.Snapshot, key string) (T, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var zero T
+	if c.snap != t || c.val == nil {
+		return zero, false
+	}
+	v, ok := c.val[key]
+	return v, ok
+}

@@ -35,6 +35,7 @@ const icons: Record<string, string> = {
   ocp: "M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 12l8-4.5 M12 12v9 M12 12L4 7.5",
   impact: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z",
   capacity: "M4 20V10 M10 20V4 M16 20v-7 M22 20H2",
+  apps: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M16.5 13v7 M13 16.5h7",
   reclaim: "M3 12a9 9 0 0 1 15.5-6.2L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-15.5 6.2L3 16 M3 21v-5h5",
   ask: "M4 5h16v11H9l-5 4z M8 9h8 M8 12h5",
   checks: "M4 6l2 2 4-4 M4 13l2 2 4-4 M4 20l2 2 4-4 M13 6h8 M13 13h8 M13 20h8",
@@ -125,6 +126,7 @@ export function Layout() {
           <Item to="/impact" icon="impact" label="Maintenance impact" />
           <span className="grp">Plan and clean up</span>
           <Item to="/capacity" icon="capacity" label="Capacity" />
+          <Item to="/apps" icon="apps" label="Apps" />
           <Item to="/reclaim" icon="reclaim" label="Reclaim and risks" />
           <span className="grp">Platform</span>
           <Item to="/sources" icon="sources" label="Sources" badge={sourceIssues} />

@@ -25,7 +25,7 @@ One row per pool, read from VictoriaMetrics through vmauth:
 
 ## By owner and by storage group (`/capacity?view=owners|groups`)
 `GET /api/capacity/summary`, `GET /api/capacity/owners?q=&sort=&offset=&limit=`,
-`GET /api/capacity/groups?q=&array=&owner=&platform=&sort=&offset=&limit=` (sort: `size`, `used`, `pct`, `growth`,
+`GET /api/capacity/groups?q=&array=&owner=&app=&platform=&sort=&offset=&limit=` (`app`: see docs/apps.md; sort: `size`, `used`, `pct`, `growth`,
 `devices`/`groups`, `owner`, `group`; `-` for descending). Built once a minute per snapshot; at site scale the
 first answer takes about 0.5 s, pages after that a few ms.
 

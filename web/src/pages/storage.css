@@ -146,3 +146,11 @@
 .rp-foot { padding: 0 16px 10px; margin: 0; }
 .rp-empty { padding: 14px 16px; }
 .rp-empty p { margin: 0; }
+/* Apps */
+.ap-tbl { width: 100%; }
+.ap-tbl th, .ap-tbl td { padding: 6px 10px; }
+.ap-tbl th:first-child { width: 22%; }
+.ap-tbl .ap-none td { background: var(--sand-2); }
+.ap-w { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.ap-w .dbar { width: 60px; }
+.ap-w > span:last-child { min-width: 88px; text-align: right; }

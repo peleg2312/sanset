@@ -369,11 +369,12 @@ var toolList = []Tool{
 		Schema: obj(map[string]any{
 			"query": pStr("name filter"), "vcenter": pStr("vCenter"), "cluster": pStr("compute cluster"), "host": pStr("ESXi host"),
 			"has_rdm": pBool("only VMs with RDMs"), "problems": pBool("only VMs with problems"),
+			"app":  pStr("application (see the apps tool); - for VMs with no app"),
 			"sort": pEnum("order", "name", "-lat", "-rlat", "-iops"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
 		}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			q := pageArgs(a, 25)
-			for k, p := range map[string]string{"query": "q", "vcenter": "vc", "cluster": "cluster", "host": "host"} {
+			for k, p := range map[string]string{"query": "q", "vcenter": "vc", "cluster": "cluster", "host": "host", "app": "app"} {
 				q.Set(p, a.str(k))
 			}
 			setFlag(q, "rdm", a.flag("has_rdm"))
@@ -414,6 +415,7 @@ var toolList = []Tool{
 		Schema: obj(map[string]any{
 			"query": pStr("NAA or name filter"), "kind": pStr("LUN kind"), "array": pStr("array serial or name"),
 			"slow": pBool("only devices in slow storage groups"), "sort": pStr("order, e.g. -size"),
+			"app":   pStr("application (see the apps tool); - for LUNs with no app"),
 			"limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
 		}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
@@ -421,6 +423,7 @@ var toolList = []Tool{
 			q.Set("q", a.str("query"))
 			q.Set("kind", a.str("kind"))
 			q.Set("array", a.str("array"))
+			q.Set("app", a.str("app"))
 			setFlag(q, "slow", a.flag("slow"))
 			return s.get(ctx, "/api/luns", q)
 		},
@@ -493,6 +496,7 @@ var toolList = []Tool{
 		Schema: obj(map[string]any{
 			"view": pEnum("owners (default) or groups", "owners", "groups"), "query": pStr("name filter"),
 			"owner": pStr("groups of this owner (view=groups)"), "array": pStr("array (view=groups)"),
+			"app":      pStr("groups of this application (view=groups)"),
 			"platform": pEnum("platform (view=groups)", "powermax", "powerflex", "netapp"),
 			"sort":     pStr("order, e.g. -allocated"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
 		}),
@@ -505,8 +509,19 @@ var toolList = []Tool{
 				q.Set("owner", a.str("owner"))
 				q.Set("array", a.str("array"))
 				q.Set("platform", a.str("platform"))
+				q.Set("app", a.str("app"))
 			}
 			return s.get(ctx, path, q)
+		},
+	},
+	{
+		Name: "apps", Title: "Applications (showback)",
+		Description: "Every application SANset knows (from app rules and tags in Settings, else who uses the storage): owner team, " +
+			"VMs, hosts, datastores, LUNs and storage groups, provisioned and written capacity, VMs slow now. " +
+			"Pass an app name to list_vms, list_luns or capacity_by_owner (view=groups) to see its objects.",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/apps", nil)
 		},
 	},
 	{

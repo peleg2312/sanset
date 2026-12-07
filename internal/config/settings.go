@@ -138,6 +138,7 @@ type Overlay struct {
 	Sources    *[]Source      `yaml:"sources,omitempty" json:"sources,omitempty"`
 	Owners     *[]OwnerRule   `yaml:"owners,omitempty" json:"owners,omitempty"`
 	Checks     *[]CheckIgnore `yaml:"checks,omitempty" json:"checks,omitempty"`
+	Apps       *Apps          `yaml:"apps,omitempty" json:"apps,omitempty"`
 	Thresholds *Thresholds    `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
 	AI         *AIOverlay     `yaml:"ai,omitempty" json:"ai,omitempty"`
 	// Metrics is the planned metrics database. It is not applied to the
@@ -178,6 +179,9 @@ func (o *Overlay) Sections() []string {
 	}
 	if o.Checks != nil {
 		out = append(out, "checks")
+	}
+	if o.Apps != nil {
+		out = append(out, "apps")
 	}
 	if o.Thresholds != nil {
 		out = append(out, "thresholds")
@@ -250,6 +254,7 @@ func (o *Overlay) Apply(base *Config) *Config {
 	c.Sources = append([]Source(nil), base.Sources...)
 	c.API.Owners = append([]OwnerRule(nil), base.API.Owners...)
 	c.API.CheckIgnores = append([]CheckIgnore(nil), base.API.CheckIgnores...)
+	c.API.Apps.Rules = append([]AppRule(nil), base.API.Apps.Rules...)
 	if o == nil {
 		return &c
 	}
@@ -261,6 +266,9 @@ func (o *Overlay) Apply(base *Config) *Config {
 	}
 	if o.Checks != nil {
 		c.API.CheckIgnores = append([]CheckIgnore(nil), (*o.Checks)...)
+	}
+	if o.Apps != nil {
+		c.API.Apps = Apps{Rules: append([]AppRule(nil), o.Apps.Rules...), Tags: o.Apps.Tags}
 	}
 	if o.Thresholds != nil {
 		c.API.Thresholds = *o.Thresholds

@@ -50,8 +50,11 @@ type API struct {
 	// CheckIgnores hide SAN health check findings that are known and accepted
 	// (a host that is single-HBA on purpose). Set from the Health checks page.
 	CheckIgnores []CheckIgnore `yaml:"check_ignores"`
-	MCP          MCP           `yaml:"mcp"` // SANset as a read-only MCP server at /mcp
-	AI           AI            `yaml:"ai"`  // in-app assistant through the site's model gateway
+	// Apps tags objects with an application and owner team (rules and
+	// imported CSV tags) for the app filters and the Apps showback page.
+	Apps Apps `yaml:"apps"`
+	MCP  MCP  `yaml:"mcp"` // SANset as a read-only MCP server at /mcp
+	AI   AI   `yaml:"ai"`  // in-app assistant through the site's model gateway
 	// MetricsDB is the metrics database as deployed (the chart writes it, for
 	// the Settings screen; SANset reads through vmauth_url and metrics).
 	MetricsDB MetricsDB `yaml:"metrics_db"`
@@ -475,6 +478,7 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("api.owners[%d]: on must be group, cluster or namespace", i))
 		}
 	}
+	errs = append(errs, c.API.Apps.validate()...)
 	errs = append(errs, c.API.Thresholds.validate()...)
 	switch c.API.Settings.Editors {
 	case "", EditorsAdmins, EditorsEveryone, EditorsNobody:

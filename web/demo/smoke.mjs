@@ -36,6 +36,8 @@ const want = {
   "/api/fabric/optics": (b) => b.Weak >= 2 && b.Dropping >= 2 && b.Total > 100,
   "/api/replication": (b) => b.Items.some((i) => i.Kind === "srdf" && i.Severity === "crit") && b.SnapMirror.Crit > 0,
   "/api/fabric/switch-health": (b) => b.Fail >= 2 && b.Warn >= 3 && b.Unread === 0,
+  "/api/apps": (b) => ["SAP", "Oracle", "VDI", "OpenShift"].every((a) => b.Apps.some((x) => x.App === a && x.VMs + x.LUNs > 0)),
+  "/api/vms?app=Oracle&limit=5": (b) => b.Total > 0 && b.Rows.every((r) => r.App === "Oracle"),
 };
 for (const [u, ok] of Object.entries(want)) {
   const r = await globalThis.sansetFetch("GET", u);
