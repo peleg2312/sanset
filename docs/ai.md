@@ -162,11 +162,11 @@ Grafana alert rules (the full set is in deploy/grafana, docs/grafana.md; state s
 (
   max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m]))
   / on (array, id)
-  max by (array, id) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="sg"}[10m]), "array", "$1", "system", "(.*)"))
+  max by (array, id) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="sg"}[30m]), "array", "$1", "system", "(.*)"))
 ) > 3
 and on (array, id) max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m])) > 5
 # a pool full within 60 days
-last_over_time(sanset_capacity_days_left[20m]) < 60
+last_over_time(sanset_capacity_days_left[30m]) < 60
 ```
 
 Until the collector's first baseline run, `/api/insights` computes the medians

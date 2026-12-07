@@ -868,10 +868,7 @@
         "multi": true,
         "name": "fabric",
         "options": [],
-        "query": {
-          "query": "label_values(sanset_mds_port_up, fabric)",
-          "refId": "PrometheusVariableQueryEditor-VariableQuery"
-        },
+        "query": "label_values(sanset_mds_port_up, fabric)",
         "refresh": 2,
         "sort": 1,
         "type": "query"
@@ -898,10 +895,7 @@
         "multi": true,
         "name": "switch",
         "options": [],
-        "query": {
-          "query": "label_values(sanset_mds_port_up{fabric=~\"$fabric\"}, instance)",
-          "refId": "PrometheusVariableQueryEditor-VariableQuery"
-        },
+        "query": "label_values(sanset_mds_port_up{fabric=~\"$fabric\"}, instance)",
         "refresh": 2,
         "sort": 1,
         "type": "query"

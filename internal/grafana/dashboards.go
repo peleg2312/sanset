@@ -197,7 +197,7 @@ func (d dashboard) json() map[string]any {
 	for _, v := range d.Vars {
 		vars = append(vars, map[string]any{
 			"name": v.Name, "label": v.Label, "type": "query", "datasource": ds,
-			"query":      map[string]any{"query": v.Query, "refId": "PrometheusVariableQueryEditor-VariableQuery"},
+			"query":      v.Query,
 			"definition": v.Query, "refresh": 2, "sort": 1, "multi": true, "includeAll": true, "allValue": ".*",
 			"current": map[string]any{"selected": true, "text": []string{"All"}, "value": []string{"$__all"}}, "options": []any{}, "hide": 0,
 		})
@@ -278,7 +278,7 @@ func storage() dashboard {
 	l.add(12, 9, ts("Read response time, top 10", "", "ms",
 		q(`topk_max(10, sanset_powermax_storage_group_read_response_time`+a+`)`, "{{array}} {{id}}")))
 	l.add(12, 9, ts("Slower than normal, top 10", "Write response time divided by its 4-week normal (baseline every 6 h). 1 = normal.", "x",
-		q(`topk_max(10, max by (array, id) (sanset_powermax_storage_group_write_response_time`+a+`) / on (array, id) max by (array, id) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="sg"}[10m]), "array", "$1", "system", "(.*)")))`, "{{array}} {{id}}")))
+		q(`topk_max(10, max by (array, id) (sanset_powermax_storage_group_write_response_time`+a+`) / on (array, id) max by (array, id) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="sg"}[30m]), "array", "$1", "system", "(.*)")))`, "{{array}} {{id}}")))
 	l.add(12, 9, ts("Host I/O limit exceeded", "% of time each storage group was held at its host I/O limit.", "percent",
 		q(`topk_max(10, sanset_powermax_storage_group_host_io_limit_percent_time_exceeded`+a+` > 0)`, "{{array}} {{id}}")))
 	l.add(12, 9, ts("Host IOPS, top 10", "", "iops",
@@ -381,9 +381,9 @@ func fabric() dashboard {
 func capacity() dashboard {
 	var l layout
 	l.add(24, 10, table("Pools by runway", "Days until full at the 90-day growth rate (Capacity page). Pools that are not growing have no runway.", []string{"platform", "array", "pool"},
-		col{Name: "Days left", Expr: `min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[20m]))`, Unit: "d", Warn: 90, Bad: 30, Asc: true},
-		col{Name: "Used", Expr: `max by (platform, array, pool) (last_over_time(sanset_capacity_used_ratio[20m]))`, Unit: "percentunit", Warn: 0.8, Bad: 0.9},
-		col{Name: "Growth per day", Expr: `max by (platform, array, pool) (last_over_time(sanset_capacity_growth_bytes_per_day[20m]))`, Unit: "bytes"},
+		col{Name: "Days left", Expr: `min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[30m]))`, Unit: "d", Warn: 90, Bad: 30, Asc: true},
+		col{Name: "Used", Expr: `max by (platform, array, pool) (last_over_time(sanset_capacity_used_ratio[30m]))`, Unit: "percentunit", Warn: 0.8, Bad: 0.9},
+		col{Name: "Growth per day", Expr: `max by (platform, array, pool) (last_over_time(sanset_capacity_growth_bytes_per_day[30m]))`, Unit: "bytes"},
 	))
 	l.row("Trends")
 	l.add(12, 8, ts("Used, by pool", "", "percentunit",

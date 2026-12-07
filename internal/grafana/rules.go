@@ -100,7 +100,7 @@ func Rules() []Rule {
 
 		// Storage performance.
 		{"sanset-storage", "SansetStorageGroupSlow",
-			`(max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m])) / on (array, id) max by (array, id) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="sg"}[10m]), "array", "$1", "system", "(.*)"))) and on (array, id) max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m])) > ` + num(t.SlowMs),
+			`(max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m])) / on (array, id) max by (array, id) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="sg"}[30m]), "array", "$1", "system", "(.*)"))) and on (array, id) max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m])) > ` + num(t.SlowMs),
 			">", t.SlowRatio, "15m", "warning",
 			`{{ $labels.array }} {{ $labels.id }}: writes slower than normal`,
 			"Write response time is over " + num(t.SlowMs) + " ms and " + num(t.SlowRatio) + "x its 4-week normal. Open the storage group in SANset to see the VMs and the cause."},
@@ -121,7 +121,7 @@ func Rules() []Rule {
 			`{{ $labels.array }} director {{ $labels.id }}: queue over ` + num(t.QueueBad) + `% full`,
 			"I/O waits in the director's queue before it is served."},
 		{"sanset-storage", "SansetPowerFlexVolumeSlow",
-			`(max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m])) / on (system, volume) max by (system, volume) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="pflex"}[10m]), "volume", "$1", "id", "(.*)"))) and on (system, volume) max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m])) > ` + num(t.SlowMs),
+			`(max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m])) / on (system, volume) max by (system, volume) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="pflex"}[30m]), "volume", "$1", "id", "(.*)"))) and on (system, volume) max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m])) > ` + num(t.SlowMs),
 			">", t.SlowRatio, "15m", "warning",
 			`PowerFlex {{ $labels.system }} {{ $labels.volume }}: writes slower than normal`,
 			"Write latency is over " + num(t.SlowMs) + " ms and " + num(t.SlowRatio) + "x its 4-week normal."},
@@ -132,15 +132,15 @@ func Rules() []Rule {
 
 		// Capacity runway (from the Capacity page's trend, every 15 minutes).
 		{"sanset-capacity", "SansetPoolFullSoon",
-			`min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[20m]))`, "<", 30, "1h", "critical",
+			`min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[30m]))`, "<", 30, "1h", "critical",
 			`{{ $labels.array }} {{ $labels.pool }}: full within 30 days`,
 			"At its 90-day growth rate the pool fills in under 30 days."},
 		{"sanset-capacity", "SansetPoolFilling",
-			`min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[20m]))`, "<", 90, "1h", "warning",
+			`min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[30m]))`, "<", 90, "1h", "warning",
 			`{{ $labels.array }} {{ $labels.pool }}: full within 90 days`,
 			"At its 90-day growth rate the pool fills in under 90 days. Plan reclaim or more capacity (Reclaim page)."},
 		{"sanset-capacity", "SansetPoolAlmostFull",
-			`max by (platform, array, pool) (last_over_time(sanset_capacity_used_ratio[20m])) * 100`, ">", 90, "1h", "warning",
+			`max by (platform, array, pool) (last_over_time(sanset_capacity_used_ratio[30m])) * 100`, ">", 90, "1h", "warning",
 			`{{ $labels.array }} {{ $labels.pool }}: over 90% used`,
 			"Little headroom left, whatever the growth rate."},
 	}

@@ -891,10 +891,7 @@
         "multi": true,
         "name": "source",
         "options": [],
-        "query": {
-          "query": "label_values(sanset_source_last_success_timestamp, source)",
-          "refId": "PrometheusVariableQueryEditor-VariableQuery"
-        },
+        "query": "label_values(sanset_source_last_success_timestamp, source)",
         "refresh": 2,
         "sort": 1,
         "type": "query"

@@ -135,7 +135,7 @@
       },
       "targets": [
         {
-          "expr": "topk_max(10, max by (array, id) (sanset_powermax_storage_group_write_response_time{array=~\"$array\"}) / on (array, id) max by (array, id) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind=\"sg\"}[10m]), \"array\", \"$1\", \"system\", \"(.*)\")))",
+          "expr": "topk_max(10, max by (array, id) (sanset_powermax_storage_group_write_response_time{array=~\"$array\"}) / on (array, id) max by (array, id) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind=\"sg\"}[30m]), \"array\", \"$1\", \"system\", \"(.*)\")))",
           "legendFormat": "{{array}} {{id}}",
           "refId": "A"
         }
@@ -1123,10 +1123,7 @@
         "multi": true,
         "name": "array",
         "options": [],
-        "query": {
-          "query": "label_values(sanset_powermax_storage_group_write_response_time, array)",
-          "refId": "PrometheusVariableQueryEditor-VariableQuery"
-        },
+        "query": "label_values(sanset_powermax_storage_group_write_response_time, array)",
         "refresh": 2,
         "sort": 1,
         "type": "query"

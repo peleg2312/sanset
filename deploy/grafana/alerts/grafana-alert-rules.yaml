@@ -529,7 +529,7 @@ groups:
         data:
           - datasourceUid: sanset-vm
             model:
-              expr: (max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m])) / on (array, id) max by (array, id) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="sg"}[10m]), "array", "$1", "system", "(.*)"))) and on (array, id) max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m])) > 5
+              expr: (max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m])) / on (array, id) max by (array, id) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="sg"}[30m]), "array", "$1", "system", "(.*)"))) and on (array, id) max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m])) > 5
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -759,7 +759,7 @@ groups:
         data:
           - datasourceUid: sanset-vm
             model:
-              expr: (max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m])) / on (system, volume) max by (system, volume) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="pflex"}[10m]), "volume", "$1", "id", "(.*)"))) and on (system, volume) max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m])) > 5
+              expr: (max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m])) / on (system, volume) max by (system, volume) (label_replace(last_over_time(sanset_baseline_write_latency_ms{kind="pflex"}[30m]), "volume", "$1", "id", "(.*)"))) and on (system, volume) max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m])) > 5
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -856,7 +856,7 @@ groups:
         data:
           - datasourceUid: sanset-vm
             model:
-              expr: min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[20m]))
+              expr: min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[30m]))
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -902,7 +902,7 @@ groups:
         data:
           - datasourceUid: sanset-vm
             model:
-              expr: min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[20m]))
+              expr: min by (platform, array, pool) (last_over_time(sanset_capacity_days_left[30m]))
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -948,7 +948,7 @@ groups:
         data:
           - datasourceUid: sanset-vm
             model:
-              expr: max by (platform, array, pool) (last_over_time(sanset_capacity_used_ratio[20m])) * 100
+              expr: max by (platform, array, pool) (last_over_time(sanset_capacity_used_ratio[30m])) * 100
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
