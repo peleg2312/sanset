@@ -1,0 +1,62 @@
+{
+  "TABLE_interface_trans": {
+    "ROW_interface_trans": [
+      {
+        "interface": "fc1/1",
+        "sfp": "sfp is present",
+        "name": "CISCO-FINISAR",
+        "partnum": "FTLF8532P4BCV-C1",
+        "TABLE_calibration": {
+          "ROW_calibration": {
+            "TABLE_detail": {
+              "ROW_detail": {
+                "temperature": "38.25",
+                "temp_alrm_hi": "75.00", "temp_alrm_lo": "-5.00", "temp_warn_hi": "70.00", "temp_warn_lo": "0.00",
+                "voltage": "3.31",
+                "current": "7.70",
+                "tx_pwr": "-2.31", "tx_pwr_alrm_hi": "1.70", "tx_pwr_alrm_lo": "-11.20", "tx_pwr_warn_hi": "-1.30", "tx_pwr_warn_lo": "-7.20",
+                "rx_pwr": "-3.05", "rx_pwr_alrm_hi": "3.00", "rx_pwr_alrm_lo": "-15.00", "rx_pwr_warn_hi": "0.00", "rx_pwr_warn_lo": "-11.00",
+                "rx_pwr_flag": "",
+                "tx_pwr_flag": ""
+              }
+            }
+          }
+        }
+      },
+      {
+        "interface": "fc1/2",
+        "sfp": "sfp is present",
+        "TABLE_calibration": {
+          "ROW_calibration": {
+            "TABLE_detail": {
+              "ROW_detail": {
+                "temperature": "41.00 C",
+                "tx_pwr": "-2.40 dBm", "tx_pwr_warn_lo": "-7.20 dBm", "tx_pwr_alrm_lo": "-11.20 dBm",
+                "rx_pwr": "-10.42 dBm", "rx_pwr_warn_lo": "-11.00 dBm", "rx_pwr_alrm_lo": "-15.00 dBm", "rx_pwr_flag": "-"
+              }
+            }
+          }
+        }
+      },
+      {
+        "interface": "fc1/3",
+        "sfp": "sfp is not present"
+      },
+      {
+        "interface": "port-channel10",
+        "sfp": "n/a"
+      },
+      {
+        "interface": "fc1/4",
+        "sfp": "sfp is present",
+        "TABLE_lane": {
+          "ROW_lane": [
+            {"lane": "1", "rx_pwr": "-1.10", "tx_pwr": "-1.00", "temperature": "45.00"},
+            {"lane": "2", "rx_pwr": "-6.70", "tx_pwr": "-1.20", "temperature": "45.00"},
+            {"lane": "3", "rx_pwr": "N/A", "tx_pwr": "-1.10"}
+          ]
+        }
+      }
+    ]
+  }
+}

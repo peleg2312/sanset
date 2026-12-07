@@ -128,6 +128,28 @@ func portKind(p topology.FabricPort) string {
 	return "other"
 }
 
+// attachedName says what is on the other end of a switch port.
+func attachedName(p topology.FabricPort, kind string) string {
+	switch kind {
+	case "host":
+		_, h, _ := strings.Cut(p.Host, "/")
+		return h
+	case "array":
+		if p.Array != "" {
+			return "PMAX …" + tail(p.Array, 4) + " " + p.ArrayPort
+		}
+		if strings.Contains(p.WWPN, ":00:a0:98:") {
+			return "NetApp LIF " + p.WWPN
+		}
+		return "PowerMax"
+	case "isl":
+		return "ISL"
+	case "fi":
+		return "UCS uplink"
+	}
+	return p.WWPN
+}
+
 // classifyCongestion applies the rules. Pure, for tests.
 func classifyCongestion(ports []topology.FabricPort, c congCounters, warnPct, utilWarn, utilBad float64) *congestionResp {
 	out := &congestionResp{Ports: []CongestedPort{}, TxWaitWarn: warnPct, UtilWarn: utilWarn, UtilBad: utilBad, At: time.Now().UTC()}
@@ -137,25 +159,7 @@ func classifyCongestion(ports []topology.FabricPort, c congCounters, warnPct, ut
 		cp := CongestedPort{Switch: p.Switch, Fabric: p.Fabric, Port: p.Port, Kind: portKind(p), Host: p.Host,
 			TxWaitPct: ticksPct(c.txw[k]), RxWaitPct: ticksPct(c.rxw[k]), Util: round2(c.util[k]),
 			CreditLoss: c.loss[k], Discards: c.disc[k], TxWaitPeak: ticksPct(c.txwPk[k])}
-		switch cp.Kind {
-		case "host":
-			_, h, _ := strings.Cut(p.Host, "/")
-			cp.Attached = h
-		case "array":
-			cp.Attached = "PowerMax"
-			if strings.Contains(p.WWPN, ":00:a0:98:") {
-				cp.Attached = "NetApp LIF " + p.WWPN
-			}
-			if p.Array != "" {
-				cp.Attached = "PMAX …" + tail(p.Array, 4) + " " + p.ArrayPort
-			}
-		case "isl":
-			cp.Attached = "ISL"
-		case "fi":
-			cp.Attached = "UCS uplink"
-		default:
-			cp.Attached = p.WWPN
-		}
+		cp.Attached = attachedName(p, cp.Kind)
 		tx := cp.TxWaitPct >= warnPct || cp.CreditLoss > 0
 		rx := cp.RxWaitPct >= warnPct
 		switch {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -93,6 +94,10 @@ type Collector struct {
 	lastHash string
 	// matched: fuzzy metric -> NX-OS keys that fed it in the last cycle (for probe).
 	matched map[string]map[string]bool
+	// optics: last SFP readings (hourly); opticsOff when the release refused the command.
+	optics    map[string]*Optic
+	opticsAt  time.Time
+	opticsOff time.Time
 }
 
 // NewCollector wraps a client.
@@ -211,6 +216,15 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			r.Samples = append(r.Samples, FlowSamples(src.Name, src.MDS.Fabric, flows, now)...)
 			r.State = append(r.State, metrics.NewSample("sanset_mds_flows", float64(len(flows)), now,
 				metrics.L("instance", src.Name), metrics.L("fabric", src.MDS.Fabric)))
+		}
+	}
+	if src.MDS.ReadOptics() && (col.optics == nil || now.Sub(col.opticsAt) >= inventoryEvery) &&
+		now.Sub(col.opticsOff) >= 24*time.Hour {
+		if err := col.readOptics(ctx, now); err != nil {
+			errs = append(errs, fmt.Errorf("optics: %w", err))
+		}
+		if col.optics != nil {
+			r.State = append(r.State, OpticSamples(src.Name, src.MDS.Fabric, col.optics, col.opticsAt)...)
 		}
 	}
 	base := []metrics.Label{metrics.L("instance", src.Name), metrics.L("fabric", src.MDS.Fabric)}
@@ -346,6 +360,22 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		rec.R.Note("zones", fmt.Sprintf("%d (read %v, %d members without a pWWN)", len(inv.Zones), inv.ZonesRead, unres))
 	}
 	rec.R.Note("samples", strconv.Itoa(len(res.Samples)))
+	if c.src.MDS.ReadOptics() {
+		switch {
+		case !col.opticsOff.IsZero():
+			rec.R.Note("optics", "refused by this release ("+OpticsCommand+")")
+		case len(col.optics) == 0:
+			rec.R.Note("optics", "no port with a monitored optic (check the keys on this release)")
+		default:
+			keys := map[string]bool{}
+			for _, o := range col.optics {
+				for _, k := range o.Keys {
+					keys[k] = true
+				}
+			}
+			rec.R.Note("optics", fmt.Sprintf("%d ports; keys %s", len(col.optics), strings.Join(sortedKeys(keys), " ")))
+		}
+	}
 	for _, fc := range fuzzyCounters {
 		keys := sortedKeys(col.matched[fc.metric])
 		if len(keys) == 0 {
@@ -363,4 +393,22 @@ func nxosVersion(body any) string {
 		return str(first(m, nil, "nxos_ver_str", "sys_ver_str", "kickstart_ver_str"))
 	}
 	return ""
+}
+
+// readOptics reads the SFP table in its own call, so a large or refused answer
+// cannot spoil the counters. A release that refuses the command is asked
+// again a day later, not every hour.
+func (col *Collector) readOptics(ctx context.Context, now time.Time) error {
+	outs, err := col.c.Show(ctx, OpticsCommand)
+	if err != nil {
+		return err
+	}
+	col.opticsAt = now
+	if outs[0].Err != nil {
+		slog.Debug("optics refused", "switch", col.c.src.Name, "err", outs[0].Err)
+		col.opticsOff, col.optics = now, map[string]*Optic{}
+		return nil
+	}
+	col.optics = ParseOptics(outs[0].Body)
+	return nil
 }

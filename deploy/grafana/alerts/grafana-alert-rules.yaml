@@ -380,6 +380,98 @@ groups:
         title: SansetPortCRC
         uid: sanset-portcrc
       - annotations:
+          description: 'The light arriving on this port is weaker than the optic''s own warning level: bits get lost and CRC errors follow. Clean the fibre, then check the far-end optic.'
+          summary: '{{ $labels.instance }} {{ $labels.port }}: optic Rx power below its warning level'
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: max by (instance, fabric, port) (last_over_time(sanset_mds_sfp_rx_power_dbm[2h]) - last_over_time(sanset_mds_sfp_rx_power_warn_low_dbm[2h]))
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: lt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 0m
+        isPaused: false
+        labels:
+          severity: warning
+          team: san
+        noDataState: OK
+        title: SansetOpticRxWeak
+        uid: sanset-opticrxweak
+      - annotations:
+          description: 'Rx power is well below its own 7-day normal, still above the warning level: a fibre or optic is starting to fail.'
+          summary: '{{ $labels.instance }} {{ $labels.port }}: optic Rx power falling'
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: max by (instance, fabric, port) (quantile_over_time(0.5, sanset_mds_sfp_rx_power_dbm[7d]) - last_over_time(sanset_mds_sfp_rx_power_dbm[2h]))
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1.5
+                    type: gt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 2h
+        isPaused: false
+        labels:
+          severity: warning
+          team: san
+        noDataState: OK
+        title: SansetOpticRxDropping
+        uid: sanset-opticrxdropping
+      - annotations:
           description: 'The switch threw frames away because they could not be sent in time: congestion or slow drain (Cisco port-monitor timeout-discards).'
           summary: '{{ $labels.instance }} {{ $labels.port }}: frames dropped after waiting too long'
         condition: C
