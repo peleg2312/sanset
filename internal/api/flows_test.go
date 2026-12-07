@@ -88,4 +88,27 @@ func TestFlows(t *testing.T) {
 	if code := get(t, h, "/api/flows?show=all&switch=mds-a1", &out); code != 200 || out.Total != 3 || out.Rows[2].Verdict != "normal" {
 		t.Errorf("all flows: %d %+v", out.Total, out.Rows)
 	}
+	for _, show := range []string{"array", "fabric"} {
+		if code := get(t, h, "/api/flows?show="+show, &out); code != 200 || out.Total != 1 || out.Rows[0].Verdict != show || out.Off != 2 {
+			t.Errorf("show=%s: total %d off %d rows %+v", show, out.Total, out.Off, out.Rows)
+		}
+	}
+}
+
+func TestFlowShown(t *testing.T) {
+	tests := []struct {
+		show, verdict string
+		want          bool
+	}{
+		{"", "array", true}, {"", "fabric", true}, {"", "normal", false}, {"", "idle", false},
+		{"all", "normal", true}, {"all", "idle", true},
+		{"array", "array", true}, {"array", "fabric", false}, {"array", "normal", false},
+		{"fabric", "fabric", true}, {"fabric", "array", false}, {"fabric", "idle", false},
+		{"bogus", "array", true}, {"bogus", "normal", false},
+	}
+	for _, tc := range tests {
+		if got := flowShown(tc.show, tc.verdict); got != tc.want {
+			t.Errorf("flowShown(%q, %q) = %v, want %v", tc.show, tc.verdict, got, tc.want)
+		}
+	}
 }

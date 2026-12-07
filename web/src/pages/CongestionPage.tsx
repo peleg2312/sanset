@@ -25,7 +25,8 @@ function attached(p: CongestedPort) {
     const [vc, h] = p.Host.split("/");
     return <Link to={`/hosts/${enc(vc)}/${enc(h)}`}>{p.Attached}</Link>;
   }
-  return <>{p.Attached}</>;
+  // "NetApp LIF 20:03:00:a0:98:6e:00:42" is cut at laptop width: keep the last bytes, full WWPN on hover.
+  return <>{p.Attached.replace(/\b(?:[0-9a-f]{2}:){7}[0-9a-f]{2}\b/i, (w) => `…${w.slice(-5)}`)}</>;
 }
 
 // Fabric congestion: Cisco's culprit / victim reading of TxWait and RxWait.

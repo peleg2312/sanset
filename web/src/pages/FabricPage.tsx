@@ -36,6 +36,12 @@ const hygieneText: Record<string, string> = {
   hba_not_logged_in: "Host HBAs logged in to no polled switch",
   zone_member_unresolved: "Zone members without a pWWN",
 };
+// "unknown device 20:03:00:a0:98:6e:00:42" reads as "NetApp port …00:42" (NetApp's OUI), full WWPN on hover.
+function attachedText(p: ProblemPort): string {
+  if (!p.Attached.startsWith("unknown device") || !p.WWPN) return p.Attached;
+  const t = p.WWPN.split(":").slice(-2).join(":");
+  return p.WWPN.toLowerCase().includes(":00:a0:98:") ? `NetApp port …${t}` : `Unknown device …${t}`;
+}
 const pct = (v: number | null, d = 0) => (v == null ? "–" : `${(v * 100).toFixed(d)}%`);
 
 const mapStates = ["ok", "busy", "drain", "errors", "down", "nozone"];
@@ -117,7 +123,7 @@ export function FabricList() {
     count("down") && `${count("down")} down`,
     count("errors") && `${count("errors")} with errors`,
     count("drain") && `${count("drain")} slow drain`,
-    count("busy") && `${count("busy")} over 70% busy`,
+    count("busy") && `${count("busy")} busy`,
     count("nozone") && `${count("nozone")} not zoned`,
   ].filter(Boolean) as string[];
   const a = sides.find((x) => x.Fabric === "A")?.Switches ?? [];
@@ -139,7 +145,7 @@ export function FabricList() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <h1>Fabrics and zones<small>{parts.length ? `ports: ${parts.join(" · ")}` : "every port normal"}, last hour</small></h1>
+        <h1>Fabrics and zones<small title="CRC and TxWait over the last hour, load over the last 15 minutes">{parts.length ? `ports: ${parts.join(" · ")}` : "every port normal"}</small></h1>
         {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">Congestion</Link></div>}
       </div>
       <StaleNote types={["mds"]} />
@@ -187,20 +193,19 @@ export function FabricList() {
         </div>
         <div className="scroll">
           <table>
-            <thead><tr><th>Switch port</th><th>Connected to</th><th>Fabric</th><th className="n">CRC, 1 h</th><th className="n">TxWait</th><th className="n">Busy</th><th>Likely cause</th></tr></thead>
+            <thead><tr><th>Switch port</th><th>Connected to</th><th className="n">CRC, 1 h</th><th className="n">TxWait</th><th className="n">Busy</th><th>Likely cause</th></tr></thead>
             <tbody className="fadein" key={`${fabric}|${kind}|${pg}`}>
               {probs.slice(pg * per, pg * per + per).map((p) => (
                 <tr key={p.Switch + p.Port} className={p.State === "down" || p.State === "errors" ? "hot" : undefined}>
-                  <td className="mono"><Link to={`/fabric/${enc(p.Switch)}?port=${enc(p.Port)}`}>{p.Switch} {p.Port}</Link></td>
-                  <td>{p.Host ? <Link to={`/hosts/${enc(p.Host.split("/")[0])}/${enc(p.Host.split("/")[1])}`}>{p.Attached}</Link> : <span className={!p.Attached ? "muted" : p.Attached.includes(":") ? "mono" : undefined} title={p.WWPN || undefined}>{p.Attached || "nothing logged in"}</span>}</td>
-                  <td><span className={p.Fabric === "B" ? "lane-b" : "lane-a"}>{p.Fabric}</span></td>
+                  <td className="mono" style={{ whiteSpace: "nowrap" }}><Link to={`/fabric/${enc(p.Switch)}?port=${enc(p.Port)}`}>{p.Switch} {p.Port}</Link> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></td>
+                  <td>{p.Host ? <Link to={`/hosts/${enc(p.Host.split("/")[0])}/${enc(p.Host.split("/")[1])}`}>{p.Attached}</Link> : <span className={!p.Attached ? "muted" : undefined} title={p.WWPN || undefined}>{attachedText(p) || "nothing logged in"}</span>}</td>
                   <td className={`n ${(p.CRC ?? 0) > 100 ? "crit" : (p.CRC ?? 0) > 0 ? "warn" : ""}`}>{p.CRC == null ? "–" : num(Math.round(p.CRC))}</td>
                   <td className={`n ${(p.TxWaitPct ?? 0) >= 1 ? "warn" : ""}`}>{p.TxWaitPct == null ? "–" : `${p.TxWaitPct.toFixed(1)}%`}</td>
                   <td className={`n ${(p.Util ?? 0) >= 0.9 ? "crit" : (p.Util ?? 0) >= 0.7 ? "warn" : ""}`}>{pct(p.Util)}</td>
                   <td>{p.Cause}</td>
                 </tr>
               ))}
-              {!probs.length && <tr><td colSpan={7} className="note">No port matches.</td></tr>}
+              {!probs.length && <tr><td colSpan={6} className="note">No port matches.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -343,8 +348,8 @@ function PortTable({ sw, ports, health }: { sw: string; ports: SwitchPort[]; hea
                     <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                       {logins.slice(0, 8).map((l) => (
                         <span key={l.WWPN}>
-                          <span className="mono">{l.WWPN}</span>{" "}
-                          {l.Host ? <Link to={`/hosts/${enc(l.VC)}/${enc(l.Host)}`}>{l.Host}</Link> : <span className="muted">not an ESXi HBA</span>}
+                          {l.Host ? <Link to={`/hosts/${enc(l.VC)}/${enc(l.Host)}`}>{l.Host}</Link> : <span className="muted">not an ESXi HBA</span>}{" "}
+                          <span className="mono note">{l.WWPN}</span>
                           {l.Zones === 0 && <span className="tag warn" style={{ marginLeft: 6 }}>no zone</span>}
                         </span>
                       ))}

@@ -76,3 +76,13 @@ accessibility, speed feel. Fixed:
 - Lists: no jump when a filter turns on; only the clicked tile looks active.
 - Fabrics and Congestion agree on "Busy link" vs "Slow drain"; heatmap filters by array.
 - Capacity forecast labels the pool size at the edge; Sources ?status=stale opens the stale source.
+
+## Round 8
+- Lists compare against the 4-week normal (API sends WriteNormal/ReadNormal), matching the slow-VM causes.
+- One "busy link" vs "slow drain" rule shared by Fabrics and Congestion (server side, tested).
+- Heatmap filters by array on the server; Flows tiles filter the table (show=array|fabric).
+- VM page: latency chart moved up under the diagnosis; RDMs of one storage group fold into one row.
+- Home: off-normal rows on one line, white array tiles with a coloured edge, skeleton rows while loading.
+- Daily report: PMAX …0412 names, thousands separators, proper product names, no mid-word breaks.
+- Health scores: short tile titles, counts on filters, Clear button.
+- OpenShift, Capacity owners and groups, Sources, Settings toggles: smaller cleanups.

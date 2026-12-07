@@ -56,7 +56,7 @@ export function AppsPage() {
       <tr key={app} className={none ? "ap-none" : undefined}>
         <td>{none ? <b>No app</b> : <b>{a.App}</b>}<span className="sub">{none ? "no rule, tag or user with one" : a.Owner || "no owner team"}</span></td>
         <td className="n"><Link to={`/vms${qs({ app })}`}>{num(a.VMs)}</Link>{!none && a.VMs > a.Tagged && <span className="sub">{a.Tagged ? `${num(a.VMs - a.Tagged)} by cluster` : "all by cluster"}</span>}</td>
-        <td className="n">{a.Slow === null ? <span className="muted">–</span> : a.Slow > 0 ? <Link className="crit" to={`/vms${qs({ app, slow: "1" })}`}>{num(a.Slow)}</Link> : <span className="muted">0</span>}</td>
+        <td className="n">{a.Slow === null ? <span className="muted">–</span> : a.Slow > 0 ? <Link to={`/vms${qs({ app, slow: "1" })}`} style={{ color: "var(--critical)", fontWeight: 600 }} title={`Show the slow VMs${none ? " with no app" : ` of ${a.App}`}`}>{num(a.Slow)}</Link> : <span className="muted">0</span>}</td>
         <td className="n">{num(a.Hosts)}</td>
         <td className="n"><Link to={`/luns${qs({ app })}`}>{num(a.LUNs)}</Link></td>
         <td className="n">{a.Groups ? <Link to={`/capacity${qs({ view: "groups", app })}`}>{num(a.Groups)}</Link> : <span className="muted">0</span>}</td>
@@ -93,7 +93,7 @@ export function AppsPage() {
             )}
             <div className="kpi">
               <b>{bytes(s.Bytes - s.None.Bytes) || "0"}</b>
-              <div><span>Storage tagged</span><small>of {bytes(s.Bytes) || "0"} given</small></div>
+              <div><span>Storage with an app</span><small>of {bytes(s.Bytes) || "0"} given</small></div>
             </div>
           </div>
           <section className="pn">

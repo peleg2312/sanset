@@ -314,3 +314,6 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 .fz-chip button { all: unset; cursor: pointer; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); font-size: 14px; line-height: 1; }
 .fz-chip button:hover { background: #f1ebe3; color: var(--ink); }
 .fz-chip button:focus-visible { outline: 2px solid #e4572e; }
+
+/* Impact start: Fabric A and B split the row evenly (no empty columns at 1440); the FI card runs full width below. */
+.fz-start { grid-template-columns: repeat(2, minmax(0, 1fr)); }

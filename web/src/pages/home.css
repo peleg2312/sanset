@@ -1,9 +1,9 @@
 /* Home (hm-) and Sources (src-) page styles. */
 /* Title and common tasks share one row; the header search is the only search. */
-.hm-hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.hm-hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 12px; }
 /* Sized so title and the five tasks share one row on a 1180 px laptop too. */
 .hm-tasks { display: flex; flex-wrap: wrap; gap: 4px; }
-.hm-tasks .btn { background: transparent; min-height: 32px; padding: 0 10px; font-size: 13px; }
+.hm-tasks .btn { background: transparent; min-height: 32px; padding: 0 8px; font-size: 13px; }
 .hm-tasks .btn:hover { background: #fff; }
 
 .hm-grid { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
@@ -17,14 +17,14 @@
 .hm-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .hm-half { display: flex; flex-direction: column; min-width: 0; }
 .hm-half + .hm-half { border-left: 1px solid var(--line-2); }
-.hm-half > .empty, .hm-half > .skel-page { flex: 1; }
+.hm-half > .empty, .hm-half > .skel-page, .hm-half > .skel-rows { flex: 1; }
 .hm-half .skel-pn { height: 180px; }
 @media (max-width: 1000px) {
   .hm-pair { grid-template-columns: minmax(0, 1fr); }
   .hm-half + .hm-half { border-left: 0; border-top: 1px solid var(--line-2); }
 }
 .hm-pn { display: flex; flex-direction: column; }
-.hm-pn > .empty, .hm-pn > .skel-page { flex: 1; }
+.hm-pn > .empty, .hm-pn > .skel-page, .hm-pn > .skel-rows { flex: 1; }
 /* Skeletons about the height of what replaces them, so the page does not jump when metrics arrive. */
 .hm-pn .skel-pn { height: 236px; }
 section[aria-labelledby="h-arrays"] .skel-pn { height: 166px; }
@@ -37,6 +37,8 @@ section[aria-labelledby="h-arrays"] .skel-pn { height: 166px; }
 .hm-rows .sv { align-self: start; margin-top: 2px; }
 .hm-rows .sv svg { display: block; }
 .hm-pt { min-width: 0; }
+/* One line per row: a long name truncates (full name in the tooltip) rather than pushing its system under it. */
+.hm-one .hm-pt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hm-pt a { text-decoration: none; }
 .hm-pt a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .hm-r { white-space: nowrap; color: var(--ink-2); font-variant-numeric: tabular-nums; }
@@ -76,12 +78,15 @@ b.hm-r { color: var(--ink); }
 @media (max-width: 760px) { .hm-arrs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .hm-arr { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 9px 11px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--sand-2); color: var(--ink); text-decoration: none; transition: border-color .15s, background-color .15s; }
 .hm-arr:hover { border-color: var(--ink); color: var(--ink); background: #fff; }
-.hm-arr.crit { background: #fdf3ef; border-color: #f2d3c8; box-shadow: inset 3px 0 0 var(--critical); }
-.hm-arr.warn { background: #fcf5e6; border-color: #eedcb6; box-shadow: inset 3px 0 0 #c98a1a; }
+/* Off-normal tiles lift to white with a signal edge; red stays a line and a number, not a wash. */
+.hm-arr.crit { background: #fff; border-color: #f0d6cc; box-shadow: inset 3px 0 0 var(--critical); }
+.hm-arr.warn { background: #fff; border-color: #eedcb6; box-shadow: inset 3px 0 0 #c98a1a; }
 .hm-arr.crit:hover, .hm-arr.warn:hover { border-color: var(--ink); }
 /* Stale source: the tile fades and its IOPS line says so, without a banner on Home. */
-.hm-arr.old { opacity: .62; }
-.hm-arr.old:hover { opacity: 1; }
+/* Dashed and unfilled, like a "not live" path node; text keeps full contrast. */
+.hm-arr.old { background: transparent; border-style: dashed; border-color: #d9cdbf; box-shadow: none; }
+.hm-arr.old .hm-arr-bar > i { opacity: .5; }
+.hm-arr.old:hover { background: #fff; border-color: var(--ink); }
 .hm-arr.old .hm-arr-s::before { content: "stale · "; color: var(--warning); font-weight: 600; }
 .hm-arr-t { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .hm-arr-t b { font: 600 14px/1.3 Sora, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -153,7 +158,7 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .ask-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); align-self: center; }
 .ask-dot.crit { background: var(--critical); }
 .ask-dot.warn { background: #c98a1a; }
-.ask-now.skel { border: 0; }
+.ask-now .skel-rows { padding: 0 16px 4px; }
 
 /* "How it's measured": method notes folded into a quiet text link. */
 .how { font-size: 13px; color: var(--ink-2); }

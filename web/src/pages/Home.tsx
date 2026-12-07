@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, issueText, latState, ms, num, ratio, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Sources, type Summary } from "../api";
-import { Failed, Loading } from "../components/Status";
+import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
 import { ChangeList } from "../components/ChangeList";
 import { ageText, useFreshness } from "../components/Stale";
@@ -107,7 +107,7 @@ function Problems({ rows, pending, noMetrics }: { rows: Prob[]; pending: boolean
   return (
     <section className="pn hm-pn hm-first" aria-labelledby="problems" id="problems-panel">
       <div className="ph"><h2 id="problems">Open problems<span className={`count${rows.some((r) => r.s === "crit") ? " crit" : ""}`}>{num(rows.length)}</span></h2><span className="note">Worst first</span></div>
-      {rows.length === 0 ? (pending ? <Loading what="open problems" /> : <div className="empty">{noMetrics ? "No topology problems. Latency is unknown: metrics are not reachable." : "Nothing is off normal right now."}</div>) : (
+      {rows.length === 0 ? (pending ? <LoadingRows what="open problems" rows={5} /> : <div className="empty">{noMetrics ? "No topology problems. Latency is unknown: metrics are not reachable." : "Nothing is off normal right now."}</div>) : (
         <>
           <ul className="hm-rows">{rows.slice(0, TOP).map((p) => <ProbRow key={p.key} p={p} />)}</ul>
           {rows.length > TOP && (
@@ -227,14 +227,14 @@ export function Home() {
         <Problems rows={rows} pending={est.isPending} noMetrics={est.isError} />
         <section className="pn hm-pn" aria-labelledby="h-off">
           <div className="ph"><h2 id="h-off">Also off normal</h2><span className="note">Write latency vs 4-week normal</span></div>
-          {!ins.data ? (ins.isPending ? <Loading what="off normal" /> : <div className="empty">Metrics are not reachable.</div>) : off.length === 0 ? <div className="empty">{offAll.length ? "Only the open problems are off normal." : "Every storage group and volume is near its normal."}</div> : (
+          {!ins.data ? (ins.isPending ? <LoadingRows what="off normal" rows={5} /> : <div className="empty">Metrics are not reachable.</div>) : off.length === 0 ? <div className="empty">{offAll.length ? "Only the open problems are off normal." : "Every storage group and volume is near its normal."}</div> : (
             <>
               <ul className="hm-rows">
                 {off.slice(0, TOP).map((o) => (
-                  <li key={o.Kind + o.System + o.ID}>
+                  <li key={o.Kind + o.System + o.ID} className="hm-one">
                     {/* Same rule as everywhere else: red only past the slow line, not on ratio alone. */}
                     <Sev s={latState(o.NowMs, o.NormalMs, e?.SlowMs, e?.SlowRatio) === "crit" ? "crit" : "warn"} compact />
-                    <span className="hm-pt">
+                    <span className="hm-pt" title={`${o.ID}, ${o.Kind === "sg" ? arrayLabel(o.System) : o.System}`}>
                       {o.Kind === "sg" ? <Link to={`/luns?array=${enc(o.System)}&group=${enc(o.ID)}`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
                       <span className="note"> {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span>
                     </span>
@@ -255,7 +255,7 @@ export function Home() {
       <div className="pn hm-pair">
         <section className="hm-half" aria-labelledby="h-space">
           <div className="ph"><h2 id="h-space">Running out of space</h2><span className="note">30-day trend</span></div>
-          {pools.length === 0 ? (cap.isPending ? <Loading what="pools" /> : <div className="empty">No pool is growing toward full.</div>) : (
+          {pools.length === 0 ? (cap.isPending ? <LoadingRows what="pools" /> : <div className="empty">No pool is growing toward full.</div>) : (
             <>
               <ul className="hm-rows">
                 {pools.map((p) => (
@@ -282,11 +282,11 @@ export function Home() {
         </section>
       </div>
       <section className="pn" aria-labelledby="h-chg">
-        <div className="ph"><h2 id="h-chg">Changed in the last 24 hours<span className="count">{chg.data ? num(chg.data.Total) : ""}</span></h2><span className="note">zoning, logins, masking, storage groups, moves</span></div>
-        {!chg.data ? (chg.isPending ? <Loading what="changes" /> : <div className="empty">Change history not available.</div>) : !chg.data.Rows?.length ? <div className="empty">Nothing changed in the last 24 hours.</div> : (
+        <div className="ph"><h2 id="h-chg">Changed in the last 24 hours<span className="count">{chg.data ? num(chg.data.Total) : ""}</span></h2><span className="note">Zoning, logins, masking, storage groups, moves</span></div>
+        {!chg.data ? (chg.isPending ? <LoadingRows what="changes" rows={6} /> : <div className="empty">Change history not available.</div>) : !chg.data.Rows?.length ? <div className="empty">Nothing changed in the last 24 hours.</div> : (
           <>
             <div className="scroll"><ChangeList rows={chg.data.Rows} /></div>
-            <div className="chg-foot"><Link className="more" to="/history?since=24h">All {num(chg.data.Total)} change{chg.data.Total === 1 ? "" : "s"}</Link></div>
+            <div className="chg-foot"><Link className="more" to="/history?since=24h">{chg.data.Total > chg.data.Rows.length ? `All ${num(chg.data.Total)} changes` : "Open What changed"}</Link></div>
           </>
         )}
       </section>

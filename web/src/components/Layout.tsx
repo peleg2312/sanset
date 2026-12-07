@@ -1,7 +1,7 @@
 import { Suspense, useEffect } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, fmtDateTime, fmtTime, type Estate, type Sources, type Summary } from "../api";
+import { api, fmtDateTime, fmtTime, num, type Estate, type Sources, type Summary } from "../api";
 import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
 import { PageBoundary } from "./PageBoundary";
@@ -70,12 +70,12 @@ const tabTitle: Record<string, string> = {
 };
 
 // Badges are neutral counts; tone "crit" is kept for things that are broken (failing sources).
-function Item({ to, icon, label, badge, end, tone }: { to: string; icon: string; label: string; badge?: number; end?: boolean; tone?: "crit" | "warn" }) {
+function Item({ to, icon, label, badge, hint = "to look at", end, tone }: { to: string; icon: string; label: string; badge?: number; hint?: string; end?: boolean; tone?: "crit" | "warn" }) {
   return (
     <NavLink to={to} end={end}>
       <Icon name={icon} />
       <span className="l">{label}</span>
-      {badge ? <span className={`bdg${tone ? ` ${tone}` : ""}`} aria-label={`${badge} to look at`}>{badge}</span> : null}
+      {badge ? <span className={`bdg${tone ? ` ${tone}` : ""}`} aria-label={`${badge} ${hint}`} title={`${num(badge)} ${hint}`}>{num(badge)}</span> : null}
     </NavLink>
   );
 }
@@ -135,7 +135,7 @@ export function Layout() {
           <span className="grp">Troubleshoot</span>
           <Item to="/" end icon="home" label="Home" />
           <Item to="/ask" icon="ask" label="Ask SANset" />
-          <Item to="/vms" icon="vms" label="Hosts and VMs" badge={est.data?.SlowTotal} />
+          <Item to="/vms" icon="vms" label="Hosts and VMs" badge={est.data?.SlowTotal} hint="VMs slow" />
           <Item to="/luns" icon="luns" label="LUNs" />
           <Item to="/ocp" icon="ocp" label="OpenShift volumes" />
           <Item to="/heatmap" icon="heat" label="Latency heatmap" />
@@ -143,7 +143,7 @@ export function Layout() {
           <Item to="/neighbours" icon="neighbours" label="Noisy neighbours" />
           <Item to="/replication" icon="replication" label="Replication" />
           <span className="grp">Fabric and change</span>
-          <Item to="/fabric" icon="fabric" label="Fabrics and zones" badge={fabricIssues} />
+          <Item to="/fabric" icon="fabric" label="Fabrics and zones" badge={fabricIssues} hint="fabric issues (HBAs, zones, single-fabric VMs)" />
           <Item to="/checks" icon="checks" label="Health checks" />
           <Item to="/congestion" icon="congestion" label="Congestion" />
           <Item to="/optics" icon="optics" label="Optics" />
@@ -158,7 +158,7 @@ export function Layout() {
           <Item to="/reclaim" icon="reclaim" label="Reclaim and risks" />
           <hr className="sep" />
           <Item to="/report" icon="report" label="Daily report" />
-          <Item to="/sources" icon="sources" label="Sources" badge={sourceIssues} tone={sourcesFailing ? "crit" : undefined} />
+          <Item to="/sources" icon="sources" label="Sources" badge={sourceIssues} hint="sources late or failing" tone={sourcesFailing ? "crit" : undefined} />
           <Item to="/settings" icon="settings" label="Settings" />
         </nav>
         <main id="main" tabIndex={-1}>

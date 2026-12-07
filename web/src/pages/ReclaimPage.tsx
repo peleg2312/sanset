@@ -48,7 +48,8 @@ function Example({ text, kind }: { text: string; kind: string }) {
 
 // A PV row: "Released PV, no pods, last claim ns/name". The claim is what people know it by.
 const pvClaim = (it: ReclaimItem) => (it.Kind === "pv" ? /, last claim (.+)$/.exec(it.Detail)?.[1] ?? "" : "");
-const evidence = (it: ReclaimItem) => (it.Kind === "pv" ? it.Detail.replace(/ PV, no pods.*$/, ", no pods") : it.Detail);
+// PowerFlex evidence ends with the volume id: kept in the tooltip, not in the cell.
+const evidence = (it: ReclaimItem) => (it.Kind === "pv" ? it.Detail.replace(/ PV, no pods.*$/, ", no pods") : it.Detail.replace(/, volume id [0-9a-f]+$/i, ""));
 
 function Obj({ it }: { it: ReclaimItem }) {
   if (it.Kind === "pv") {
@@ -152,7 +153,7 @@ export function ReclaimPage() {
                   <tr key={it.Kind + it.Where + it.Name + i}>
                     <td><Obj it={it} /></td>
                     <td>{it.Where ? arrayLabel(it.Where) : <span className="muted">not polled</span>}</td>
-                    <td className="n">{it.SizeBytes ? bytes(it.SizeBytes) : <span className="muted">?</span>}</td>
+                    <td className="n">{it.SizeBytes ? bytes(it.SizeBytes) : <span className="muted" title="The source gives no size">n/a</span>}</td>
                     <td title={it.Detail}>{evidence(it)}</td>
                     <td title={it.Reason}>{it.Safe ? <span className="tag ok">Safe</span> : <span className="tag warn">Check</span>}</td>
                   </tr>

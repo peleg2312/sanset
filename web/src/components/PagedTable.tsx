@@ -125,7 +125,7 @@ export function PagedTable<T>(props: {
     <div className="pt">
       {/* Always one line tall, so the table does not jump when a filter turns on: "N match" then, else the page's note. */}
       <p className="note pt-count" aria-live="polite">
-        {q.isPending ? `Loading ${label}…` : filtered || !props.note ? <>{num(total)} {label}{filtered ? " match" : ""}</> : props.note}
+        {q.isPending ? `Loading ${label}…` : filtered || !props.note ? <>{num(total)} {label}{filtered ? " match" : ""}{filtered && props.note && <span className="muted"> · {props.note}</span>}</> : props.note}
         {q.isPlaceholderData && <span className="pt-upd">updating…</span>}
       </p>
       <div ref={box} className={`scroll pt-box${q.isPlaceholderData ? " pt-busy" : ""}`} style={empty ? { height: "auto" } : props.height != null ? { height: props.height } : { height: `calc(100dvh - ${top}px - 16px)`, minHeight: 360 }} tabIndex={0} aria-label={`${label} table`} aria-busy={busy} onScroll={onScroll}>

@@ -105,7 +105,7 @@
 .vmp-more { min-height: 96px; }
 
 /* Latency chart: fixed height, custom legend, fade while another range loads */
-.lat-wrap { min-height: 262px; transition: opacity .18s; }
+.lat-wrap { min-height: 214px; transition: opacity .18s; }
 .lat-wrap.stale { opacity: .5; }
 .lat-wrap.lat-empty { display: grid; place-items: center; min-height: 120px; }
 .lat-legend { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--muted); min-height: 18px; align-items: center; }
@@ -113,7 +113,7 @@
 .lat-legend b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .lat-legend .lat-at { margin-left: auto; font-variant-numeric: tabular-nums; }
 .lat-sw { display: inline-block; width: 14px; height: 0; }
-.lat-plot { height: 230px; }
+.lat-plot { height: 190px; }
 
 /* Change lists: the detail reads as a link, long details clamp to two lines */
 .chg-tbl .chg-det .chg-txt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
@@ -150,3 +150,13 @@
 
 /* Problem numbers: the global .crit / .warn text colours made the number vanish on its own fill */
 .probs .pnum.crit, .probs .pnum.warn { color: #fff; font-variant-numeric: tabular-nums; }
+
+/* Host page: the health score sits in the entity row as one more chip, same height and label style; colour only on the number */
+.hst .ents .hs-badge { box-sizing: border-box; min-height: 32px; align-items: center; gap: 6px; padding: 0 12px; border-color: #e3d8ca; background: #fff; font-size: 13.5px; transition: border-color .18s, box-shadow .18s; }
+.hst .ents .hs-badge:hover { border-color: var(--ink); box-shadow: 0 2px 10px rgba(30,27,46,.08); }
+.hst .ents .hs-badge small { font: 400 12px Inter, sans-serif; text-transform: none; letter-spacing: 0; color: var(--muted); }
+.hst .ents .hs-badge b { font: 700 13.5px Inter, sans-serif; }
+.hst .ents .hs-badge .hs-of { font-size: 12px; color: var(--muted); opacity: 1; margin-left: -4px; }
+
+/* Disks: several disks of one storage group fold into one row */
+.disklist tr.dgrp td:first-child b { font-weight: 600; }

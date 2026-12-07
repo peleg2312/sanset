@@ -635,6 +635,10 @@ type VMStat struct {
 	Read  *float64 // read latency now, ms
 	IOPS  *float64
 	Spark []float64 // write latency, 48 half-hour points (NaN-free: missing = -1)
+	// WriteNormal and ReadNormal are the 4-week median latencies (ms), the
+	// same baseline as the slow-VM causes; omitted when unknown.
+	WriteNormal *float64 `json:",omitempty"`
+	ReadNormal  *float64 `json:",omitempty"`
 }
 
 func (s *Server) vmStats(w http.ResponseWriter, r *http.Request) {
@@ -659,10 +663,11 @@ func (s *Server) vmStats(w http.ResponseWriter, r *http.Request) {
 	sel := fmt.Sprintf("{vm=~%s}", metricRE(names))
 	end := time.Now().Truncate(time.Minute)
 	vk := func(l map[string]string) string { return l["vm"] }
-	// Five independent reads: run them side by side.
+	// Seven independent reads: run them side by side.
 	var (
 		ser             []Series
 		now, rd, wi, ri map[string]float64
+		wn, rn          map[string]float64
 		err, eNow, eRd  error
 		err1, err2      error
 	)
@@ -678,6 +683,13 @@ func (s *Server) vmStats(w http.ResponseWriter, r *http.Request) {
 		},
 		func() { wi, err1 = s.instant(ctx, "sum by (vm) (avg_over_time(sanset_vm_write_iops"+sel+"[15m]))", vk) },
 		func() { ri, err2 = s.instant(ctx, "sum by (vm) (avg_over_time(sanset_vm_read_iops"+sel+"[15m]))", vk) },
+		// Normals: a failed read only leaves them out.
+		func() {
+			wn, _ = s.instant(ctx, "max by (vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))", vk)
+		},
+		func() {
+			rn, _ = s.instant(ctx, "max by (vm) (quantile_over_time(0.5, sanset_vm_read_latency_ms"+sel+"[28d]))", vk)
+		},
 	)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
@@ -701,6 +713,9 @@ func (s *Server) vmStats(w http.ResponseWriter, r *http.Request) {
 		for n, st := range out {
 			st.Read = ptr(rd, n)
 		}
+	}
+	for n, st := range out {
+		st.WriteNormal, st.ReadNormal = ptr(wn, n), ptr(rn, n)
 	}
 	if err1 == nil && err2 == nil {
 		for n, st := range out {
@@ -744,6 +759,7 @@ func (s *Server) groupStats(w http.ResponseWriter, r *http.Request) {
 	var (
 		ser             []Series
 		now, rd, io     map[string]float64
+		wn, rn          map[string]float64
 		err, e1, e2, e3 error
 	)
 	parallel(
@@ -758,6 +774,13 @@ func (s *Server) groupStats(w http.ResponseWriter, r *http.Request) {
 		},
 		func() {
 			io, e3 = s.instant(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", gk)
+		},
+		// Normals (the same 4-week median as the slow-VM causes): a failed read only leaves them out.
+		func() {
+			wn, _ = s.instant(ctx, "max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))", gk)
+		},
+		func() {
+			rn, _ = s.instant(ctx, "max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_read_response_time"+sel+"[28d]))", gk)
 		},
 	)
 	if err != nil {
@@ -781,6 +804,7 @@ func (s *Server) groupStats(w http.ResponseWriter, r *http.Request) {
 		if e3 == nil {
 			st.IOPS = ptr(io, k)
 		}
+		st.WriteNormal, st.ReadNormal = ptr(wn, k), ptr(rn, k)
 	}
 	writeJSON(w, out)
 }

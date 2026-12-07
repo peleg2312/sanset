@@ -74,8 +74,11 @@ export function cellState(now: number | null | undefined, normal: number | null 
  * The write normal for "×normal": the API's 4-week median once the stats carry WriteNormal (the slow list, causes
  * and VM page use that one), else the median of the 24 h line. `week` says which, for the tooltip.
  */
+// The 4-week normals the API adds to the stats (WriteNormal now, ReadNormal later); absent on older APIs.
+type Normals = VMStat & { WriteNormal?: number | null; ReadNormal?: number | null };
+
 function writeNormal(d: VMStat): { normal: number | null; week: boolean } {
-  const w = (d as VMStat & { WriteNormal?: number | null }).WriteNormal;
+  const w = (d as Normals).WriteNormal;
   return w != null && w > 0 ? { normal: w, week: true } : { normal: median(d.Spark ?? []), week: false };
 }
 
@@ -91,7 +94,7 @@ function LatValue({ v, normal, what, week = false }: { v: number; normal: number
   );
 }
 
-/** Write latency now against the median of its last 24 hours. */
+/** Write latency now against its normal: the 4-week WriteNormal when the API sends it, else the 24 h median. */
 export function LatencyCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
   const q = useStat(name, kind);
   if (q.isPending) return <CellSkel />;
@@ -106,7 +109,7 @@ export function ReadCell({ name, kind = "vm" }: { name: string; kind?: StatKind 
   if (q.isPending) return <CellSkel />;
   const v = q.data?.Read;
   if (q.isError || v == null) return <span className="muted">–</span>;
-  return <LatValue v={v} normal={(q.data as VMStat & { ReadNormal?: number | null }).ReadNormal} what="read" week />;
+  return <LatValue v={v} normal={(q.data as Normals).ReadNormal} what="read" week />;
 }
 
 export function SparkCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {

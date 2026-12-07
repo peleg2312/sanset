@@ -257,6 +257,7 @@ export type Estate = {
 };
 export type VMStat = {
   Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null;
+  WriteNormal?: number | null; ReadNormal?: number | null;
   // Trident ontap-san PVs (/api/ontapstats): the NVMe namespace or LUN Harvest knows by the FlexVol name.
   Kind?: string; Cluster?: string; SVM?: string; Path?: string; Subsystem?: string;
 };

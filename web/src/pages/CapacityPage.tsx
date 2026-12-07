@@ -64,10 +64,11 @@ function PoolChart({ p }: { p: Pool }) {
             ctx.save();
             ctx.font = `600 ${11 * r}px Inter, sans-serif`;
             ctx.fillStyle = "#6a6175";
-            ctx.textAlign = "right";
-            // Below the line when the trend crosses it (the trend runs above it at the right edge).
-            ctx.textBaseline = p.DaysLeft !== null ? "top" : "bottom";
-            ctx.fillText(`Pool size ${bytes(p.Total)}`, u.bbox.left + u.bbox.width - 4 * r, y + (p.DaysLeft !== null ? 4 : -4) * r);
+            // At the left end, above the line: the used line starts well below it there, and the
+            // trend and the full-date dot sit at the right end, so the label never collides.
+            ctx.textAlign = "left";
+            ctx.textBaseline = "bottom";
+            ctx.fillText(`Pool size ${bytes(p.Total)}`, u.bbox.left + 6 * r, y - 4 * r);
             if (p.DaysLeft !== null) {
               const xf = u.valToPos(last + p.DaysLeft * day, "x", true);
               if (xf >= u.bbox.left && xf <= u.bbox.left + u.bbox.width) {

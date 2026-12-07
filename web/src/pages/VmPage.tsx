@@ -15,7 +15,7 @@ const ranges = ["1h", "6h", "24h", "168h"];
 const rangeLabel: Record<string, string> = { "1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
 
 // The VM page, top to bottom: who it is and its numbers at a glance, why it
-// is slow (if it is), the SAN path, its disks, the latency chart, and the
+// is slow (if it is), the latency chart, the SAN path, its disks, and the
 // rest (HBAs, shared datastore, inventory findings) folded into tabs.
 export function VmPage() {
   const { vc = "", name = "" } = useParams();
@@ -119,6 +119,17 @@ export function VmPage() {
 
       <Diagnosis vc={vc} name={name} risk={risk} />
 
+      {/* When it started, right under why: the chart answers "since when" before the path details. */}
+      <section className="pn vmp" aria-labelledby="lat-h">
+        <div className="ph">
+          <h2 id="lat-h">Latency</h2>
+          <div className="seg sm" role="group" aria-label="Range">
+            {ranges.map((r) => <button key={r} type="button" aria-pressed={range === r} onClick={() => set("range", r === "6h" ? "" : r)}>{rangeLabel[r]}</button>)}
+          </div>
+        </div>
+        <div className="pb"><LatencyChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} normal={hops?.Write.Normal} /></div>
+      </section>
+
       <section className="pn vmp" aria-labelledby="path-h">
         <div className="ph">
           <h2 id="path-h">SAN path</h2>
@@ -151,16 +162,6 @@ export function VmPage() {
       </section>
 
       <DiskTable disks={disks} selected={selected} hops={hops} onSelect={(n) => set("disk", n)} filter={sp.get("dq") ?? ""} onFilter={(v) => set("dq", v)} />
-
-      <section className="pn vmp" aria-labelledby="lat-h">
-        <div className="ph">
-          <h2 id="lat-h">Latency</h2>
-          <div className="seg sm" role="group" aria-label="Range">
-            {ranges.map((r) => <button key={r} type="button" aria-pressed={range === r} onClick={() => set("range", r === "6h" ? "" : r)}>{rangeLabel[r]}</button>)}
-          </div>
-        </div>
-        <div className="pb"><LatencyChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} normal={hops?.Write.Normal} /></div>
-      </section>
 
       <PathChanges related={`vm:${vc}/${name}`} what="this VM's storage path" />
 
@@ -363,7 +364,16 @@ function DiskTable({ disks, selected, hops, onSelect, filter: urlFilter, onFilte
   const sorted = [...disks].sort((a, b) => rank(a) - rank(b) || (a.via === b.via ? 0 : a.via === "datastore" ? -1 : 1) || devName(a).localeCompare(devName(b)));
   const f = filter.trim().toLowerCase();
   const list = f ? sorted.filter((x) => `${devName(x)} ${x.naa} ${x.group} ${x.pfPool} ${storageOf(x, vols).join(" ")}`.toLowerCase().includes(f)) : sorted;
-  const shown = more || f ? list : list.slice(0, 6);
+  // Many disks at rest: the disks of one PowerMax storage group (same latency, it is per group) fold into one row.
+  const fold = !more && !f && disks.length > 6;
+  const byKey = new Map<string, Disk[]>();
+  for (const x of list) {
+    const k = fold && x.platform === "powermax" ? `${x.via}|${x.array}|${x.group}` : x.naa;
+    byKey.set(k, [...(byKey.get(k) ?? []), x]);
+  }
+  const rows = [...byKey.values()];
+  const shown = fold ? rows.slice(0, 6) : rows;
+  const folded = fold && rows.length < list.length;
   const plats = new Set(disks.map((x) => x.platform));
   const one = plats.size === 1 ? [...plats][0] : "";
   const groupHead = one === "netapp" ? "NetApp volume" : one === "powerflex" ? "PowerFlex pool" : one === "powermax" ? "Storage group" : "Storage group or pool";
@@ -382,12 +392,30 @@ function DiskTable({ disks, selected, hops, onSelect, filter: urlFilter, onFilte
         <table className="disklist">
           <thead><tr><th>Disk</th><th>{groupHead}</th><th className="n">Write</th><th className="n">Read</th><th className="n">Paths</th>{disks.length > 1 && <th />}</tr></thead>
           <tbody>
-            {shown.map((x) => {
+            {shown.map((xs) => {
+              const x = xs[0];
               const h = diskHealth(x, hops);
               const st = latState(h?.Now, h?.Normal, hops?.SlowMs, hops?.SlowRatio);
               const [where, sub] = storageOf(x, vols);
               const blind = x.seen < x.paths;
               const name = x.platform === "netapp" ? vols.get(x.naa)?.Name || devName(x) : devName(x);
+              if (xs.length > 1) {
+                const names = xs.map(devName).sort();
+                const worst = [...xs].sort((a, b) => a.seen - a.paths - (b.seen - b.paths) || a.up - b.up)[0];
+                const gBlind = worst.seen < worst.paths;
+                const same = xs.every((y) => y.up === worst.up && y.paths === worst.paths);
+                const kind = x.via === "rdm" ? "RDMs" : "datastores";
+                return (
+                  <tr key={`g:${x.via}|${x.array}|${x.group}`} className={`dgrp${gBlind ? " hot" : ""}`}>
+                    <td><b>{xs.length} {kind}</b><span className="sub mono">{names[0]} … {names[names.length - 1]}</span></td>
+                    <td><b className="sg">{where}</b><span className="sub">{sub}</span></td>
+                    <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
+                    <td className="n">{ms(h?.Read)}</td>
+                    <td className={`n${gBlind ? " crit" : worst.up < worst.paths ? " warn" : ""}`}>{same ? "" : "worst "}{worst.up} of {worst.paths}</td>
+                    <td className="n"><button className="lnk" type="button" onClick={() => setFilter(where)} aria-label={`Show the ${xs.length} ${kind} in ${where}`}>Show {xs.length}</button></td>
+                  </tr>
+                );
+              }
               return (
                 <tr key={x.naa} aria-selected={disks.length > 1 && selected === x.naa} className={blind ? "hot" : undefined}>
                   <td><Link className="mono" to={`/luns/${enc(x.naa)}`} title={x.naa}>{name}</Link><span className="sub">{x.via === "rdm" ? "RDM" : "Datastore"}</span></td>
@@ -404,7 +432,7 @@ function DiskTable({ disks, selected, hops, onSelect, filter: urlFilter, onFilte
       </div>
       {!f && list.length > 6 && (
         <p className="note dfoot">
-          <span>{more ? list.length : 6} of {list.length}</span>
+          <span>{more ? `${list.length} disks` : folded ? `${list.length} disks${shown.length < rows.length ? `, ${shown.length} of ${rows.length} rows` : ""}, grouped by storage group` : `6 of ${list.length}`}</span>
           <button className="linkish" type="button" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Show fewer" : `Show all ${list.length}`}</button>
         </p>
       )}

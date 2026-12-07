@@ -72,7 +72,7 @@ export function HostPage() {
             <Link className="ent" to={`/vms?view=hosts&cluster=${enc(d.Cluster)}`}><small>Cluster</small><b>{d.Cluster}</b></Link>
             <Link className="ent" to={`/vms?view=hosts&vc=${enc(vc)}`}><small>vCenter</small><b>{d.VC}</b></Link>
             {d.FI && <span className="ent static"><small>UCS</small><b>{d.FI}</b></span>}
-            {profile && <span className="ent static"><small>Service profile</small><b>{profile}</b></span>}
+            {profile && <span className="ent static"><small title="UCS service profile">Profile</small><b>{profile}</b></span>}
             <HealthBadge kind="host" name={`${d.VC}/${d.Name}`} />
           </div>
         </div>
@@ -141,7 +141,7 @@ export function HostPage() {
         </section>
         <section className="pn" aria-labelledby="h-before">
           <div className="ph"><h2 id="h-before">Before maintenance</h2></div>
-          <ol className="pb" style={{ margin: 0, paddingLeft: 38, lineHeight: 1.7 }}>
+          <ol className="pb" style={{ margin: 0, paddingLeft: 38, lineHeight: 1.6 }}>
             {fabrics.size < 2 && knownFabric && <li><b>Bring fabric {lost.join(" and ")} back</b> (HBA {broken.map((s) => `…${s.hop.WWPN.slice(-5)}`).join(", ")}).</li>}
             {blind > 0 && <li><b>Fix masking.</b> Add this host's initiators to the masking view of the {num(blind)} LUN{blind > 1 ? "s" : ""} it does not see.</li>}
             <li><b>Move the {num(vms.length)} VMs off.</b> {rdmVMs.length ? `${rdmVMs.length} of them have RDMs (${rdmVMs.slice(0, 3).map((v) => v.Name).join(", ")}${rdmVMs.length > 3 ? "…" : ""}); check the target hosts see those LUNs too.` : "Every target host in the cluster should see the same datastores."}</li>

@@ -124,8 +124,8 @@ export function OwnersView() {
             {(d.Growers ?? []).map((g) => (
               <li key={g.Array + g.Group}>
                 <span><Link to={`/luns${qs({ group: `${g.Array}/${g.Group}` })}`}><b>{g.Group}</b></Link> <span className="muted">{arrayLabel(g.Array)}, {g.Owners > 1 ? `${g.Owners} owners` : g.Owner}</span></span>
-                <span className="dbar"><span className="dfill warn" style={{ width: `${Math.min(100, ((g.Growth ?? 0) / (d.Growers?.[0].Growth || 1)) * 100)}%` }} /></span>
-                <span>+{bytes(g.Growth ?? 0)} <span className="muted">{g.Used !== null ? `${Math.round((g.Used / g.Bytes) * 100)}% used` : ""}</span></span>
+                <span className="dbar"><span className="dfill" style={{ width: `${Math.min(100, ((g.Growth ?? 0) / (d.Growers?.[0].Growth || 1)) * 100)}%`, background: "#463c55" }} /></span>
+                <span>+{bytes(g.Growth ?? 0)} <span className="muted">{g.Used !== null ? `${Math.round((g.Used / g.Bytes) * 100)}% written` : ""}</span></span>
               </li>
             ))}
           </ul>
@@ -134,7 +134,7 @@ export function OwnersView() {
       <section className="pn pb st-1l">
         <div className="st-bar" style={{ padding: "0 0 8px" }}>
           <FilterInput className="inp st-q" aria-label="Owner" value={q} placeholder="Find owner" onCommit={(v) => update({ q: v })} />
-          <span className="note" style={{ fontSize: 12.5 }}>Owner comes from the group name, else from who uses it. Written: PowerMax only.</span>
+          <span className="note st-push" style={{ fontSize: 12.5 }} title="Owner comes from the group name, else from who uses it. Written is allocated space, from Unisphere.">Written: PowerMax only</span>
         </div>
         <PagedTable<OwnerCap>
           queryKey={["capowners", q, sort]}
@@ -177,7 +177,7 @@ export function GroupsView() {
           </select>
           <AppSelect value={app} onChange={(v) => update({ app: v })} count={(a) => a.Groups} />
           {owner && <button type="button" className="tog" aria-pressed onClick={() => update({ owner: "" })} title="Remove this filter">Owner {owner}</button>}
-          <span className="note" style={{ fontSize: 12.5 }}>Given: sum of LUN sizes. Written: allocated, from Unisphere.</span>
+          <span className="note st-push" style={{ fontSize: 12.5 }} title="Given: sum of LUN sizes. Written: allocated, from Unisphere.">Written: PowerMax only</span>
         </div>
         <PagedTable<GroupCap>
           queryKey={["capgroups", q, owner, array, app, sort]}

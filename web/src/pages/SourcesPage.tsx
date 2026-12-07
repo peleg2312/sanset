@@ -35,6 +35,9 @@ const needs: [string, string, string, string, string][] = [
   ["OpenShift", "4.x", "Service account, get/list PVs and pods", "6443", "Token from a mounted file."],
 ];
 
+// Server reasons say "21m" or "3h"; the page says "21 min" and "3 h" everywhere else.
+const why = (w: string) => w.replace(/\b(\d+)m\b/g, "$1 min").replace(/\b(\d+)h\b/g, "$1 h").replace(/\b(\d+)s\b/g, "$1 s");
+
 function ago(t: number | null): string {
   if (t === null) return "never";
   const s = Math.max(0, Date.now() / 1000 - t);
@@ -53,7 +56,7 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
       <td>{s.Interval}</td>
       <td>
         <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{s.Status}</span> {ago(s.LastSuccess)}
-        {s.Why && <small className="muted" style={{ display: "block" }}>{s.Why}</small>}
+        {s.Why && <small className="muted" style={{ display: "block" }}>{why(s.Why)}</small>}
         {age?.AgeSeconds != null && (
           <small style={{ display: "block" }} className={age.Stale ? "src-stale" : "muted"}>
             {age.Stale && <span className="tag warn">stale</span>} numbers {ageText(age.AgeSeconds)} old, limit {ageText(age.LimitSeconds)}
@@ -120,7 +123,7 @@ export function SourcesPage() {
       {bad.map((x) => (
         <div key={x.Name} className="src-alert" role="alert">
           <span>
-            <b>{x.Name}</b> ({typeName[x.Type] ?? x.Type}) is {x.Status}{x.Why ? `: ${x.Why}` : ""}
+            <b>{x.Name}</b> ({typeName[x.Type] ?? x.Type}) is {x.Status}{x.Why ? `: ${why(x.Why)}` : ""}
             {isStale(x) && <>. Its numbers are {ageText(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds ?? 0)} old.</>}
           </span>
           <button type="button" className="btn xs" onClick={() => show(x)}>Details</button>
@@ -151,11 +154,12 @@ export function SourcesPage() {
                     <td>
                       {g.bad.length ? (
                         <span style={{ whiteSpace: "nowrap" }}>
-                          {g.bad.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => show(x)} title={x.Why || "Show this source"}>{x.Name} {x.Status}</button></Fragment>)}
+                          {g.bad.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => show(x)} title={x.Why ? why(x.Why) : "Show this source"}>{x.Name} {x.Status}</button></Fragment>)}
                           {g.list.length > g.bad.length && g.last > 0 && <span className="muted"> · others {ago(g.last)}</span>}
                         </span>
                       ) : ago(g.last || null)}
-                      {g.stale.length > 0 && <small className="src-stale" style={{ display: "block" }}>stale numbers: {g.stale.map((x) => x.Name).join(", ")}</small>}
+                      {/* A failing source's numbers are stale by definition; name only the stale ones that look healthy. */}
+                      {g.stale.some((x) => !g.bad.includes(x)) && <small className="src-stale" style={{ display: "block" }}>stale numbers: {g.stale.filter((x) => !g.bad.includes(x)).map((x) => x.Name).join(", ")}</small>}
                     </td>
                     <td className="n">{num(Math.round(g.objects))}</td>
                     <td><button type="button" className="more" aria-expanded={isOpen(g.t)} onClick={() => toggle(g.t)}>{isOpen(g.t) ? "Hide" : g.list.length > 1 ? `All ${g.list.length}` : "Details"}</button></td>

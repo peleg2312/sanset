@@ -130,7 +130,7 @@ export function LunList() {
             In a slow group<small>{est.data ? num(slowDevices) : ""}</small>
           </button>
         </div>
-        {group && <button type="button" className="tog" aria-pressed onClick={() => set("group", "")} title="Remove this filter">{group.split("/")[1]} on {arrayLabel(group.split("/")[0])}</button>}
+        {group && <button type="button" className="tog st-x" aria-pressed onClick={() => set("group", "")} title="Remove this filter" aria-label={`Remove filter: ${group.split("/")[1]} on ${arrayLabel(group.split("/")[0])}`}>{group.split("/")[1]} on {arrayLabel(group.split("/")[0])}<span aria-hidden="true">×</span></button>}
         {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
         <select className="sel st-push" aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value)}>
           {sorts.map(([k, label]) => <option key={k} value={k}>Sort: {label}</option>)}
@@ -156,7 +156,7 @@ export function LunList() {
           onSort={setSort}
           sortable={{ naa: "naa", lat: "-lat", iops: "-iops", kind: "kind", group: "group", size: "-size" }}
           label="LUNs"
-          note="Latency and IOPS are the storage group's; shown once per group"
+          note="Latency and IOPS are per storage group"
           onClear={active ? clear : undefined}
           rowHeight={46}
           fit

@@ -89,7 +89,7 @@ export function IdleStorage() {
       ) : (
         <div className="scroll">
           <table className="st-tbl fixed st-1l" style={{ opacity: q.isPlaceholderData ? 0.5 : 1, transition: "opacity .18s" }}>
-            <colgroup><col style={{ width: "24%" }} /><col style={{ width: "10%" }} /><col style={{ width: "9%" }} /><col style={{ width: "9%" }} /><col style={{ width: "16%" }} /><col style={{ width: "9%" }} /><col /></colgroup>
+            <colgroup><col style={{ width: "22%" }} /><col style={{ width: "10%" }} /><col style={{ width: "8%" }} /><col style={{ width: "9%" }} /><col style={{ width: "15%" }} /><col style={{ width: "8%" }} /><col /></colgroup>
             <thead>
               <tr>
                 <Th id="name" first="name" sort={ids} set={sortBy}>Object</Th>
@@ -110,7 +110,7 @@ export function IdleStorage() {
                   </td>
                   <td title={`${it.Array}${it.Where ? ` · ${it.Where}` : ""}`}>{arrayLabel(it.Array)}{it.Where && <span className="sub">{it.Where}</span>}</td>
                   <td className="n">{bytes(it.SizeBytes)}</td>
-                  <td className="n">{it.UsedBytes != null ? bytes(it.UsedBytes) : <span className="muted" title="The source gives no written figure">?</span>}</td>
+                  <td className="n">{it.UsedBytes != null ? bytes(it.UsedBytes) : <span className="muted" title="The source gives no written figure">n/a</span>}</td>
                   <td><Users it={it} /></td>
                   <td title={it.OwnerBy === "name" ? "From the name (owner rules)" : it.OwnerBy === "use" ? "From who uses it" : "No user found"}>{it.OwnerBy === "none" ? <span className="muted">{it.Owner}</span> : it.Owner}</td>
                   <td className="note" title={it.Note}>{it.Note}</td>

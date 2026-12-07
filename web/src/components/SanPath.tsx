@@ -242,6 +242,8 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
       state: l.some((x) => x.state === "crit") ? "crit" : "warn", at: l[0].at, also: l.slice(1).map((x) => x.at),
       title: l.length > 1 ? `${pmaxName(arr)}: ${l.length} front-end ports busy` : `${pmaxName(arr)} port ${l[0].port}`,
       text: `${l.slice(0, 3).map((x) => `${x.port} ${Math.round(x.busy)}%`).join(", ")}${l.length > 3 ? ` and ${l.length - 3} more` : ""} (limit ${lim}%): I/O queues on the array's ports.`,
+      // Who else loads these ports: the noisy neighbours page lists the busiest groups per shared resource.
+      link: { to: "/neighbours", label: "Who else" },
     });
   }
   const seenG = new Set<string>();

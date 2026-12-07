@@ -12,8 +12,10 @@ const states: { state: OpticPort["State"]; title: string; note: string }[] = [
   { state: "dropping", title: "Dropping", note: "above the warning level, falling against its last 7 days" },
 ];
 
+// A true minus, as in the "vs 7 days" and "Margin" columns beside it.
 function dbm(v: number) {
-  return v.toFixed(1);
+  const t = v.toFixed(1);
+  return t.startsWith("-") && t !== "-0.0" ? `−${t.slice(1)}` : t.replace("-", "");
 }
 
 function attached(p: OpticPort) {

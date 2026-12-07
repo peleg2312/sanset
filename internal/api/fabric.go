@@ -15,8 +15,8 @@ import (
 const (
 	portDown   = "down"   // link down while something was cabled (logins seen, or the metric says down)
 	portErrors = "errors" // CRC errors in the last hour
-	portDrain  = "drain"  // TxWait: frames waiting for credits (slow drain)
-	portBusy   = "busy"   // 70% or more utilised
+	portDrain  = "drain"  // TxWait on a link under the busy threshold: frames wait for credits (slow drain)
+	portBusy   = "busy"   // at or over the busy threshold (lim().PortWarn), with or without TxWait
 	portNoZone = "nozone" // logged in, in no active zone
 	portOK     = "ok"
 	portUnused = "unused"
@@ -119,7 +119,8 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		up = try("min by (instance, port) (min_over_time(sanset_mds_port_up[15m]))")
 		// An empty port reports "down" too: only a link that was up in the last day went down.
 		wasUp = try("max by (instance, port) (max_over_time(sanset_mds_port_up[1d]))")
-		txw = try("max by (instance, port) (increase(sanset_mds_port_txwait_total[1h]))")
+		// The same 15-minute window as the congestion page, so the two agree.
+		txw = try("max by (instance, port) (increase(sanset_mds_port_txwait_total[15m]))")
 	}
 	sides := map[string]*FabricSide{}
 	for _, p := range ports {
@@ -135,11 +136,11 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		sd.Logins += p.Logins
 		k := p.Switch + "/" + p.Port
 		used := p.Logins > 0
-		st := portOK
+		var st string
 		pp := ProblemPort{Switch: p.Switch, Fabric: p.Fabric, Port: p.Port, WWPN: p.WWPN, Host: p.Host, Attached: attached(p),
 			Util: ptr(util, k), CRC: ptr(crc, k)}
 		if v, ok := txw[k]; ok {
-			pct := v * 2.5e-6 / 3600 * 100 // TxWait ticks are 2.5 µs
+			pct := ticksPct(v) // TxWait ticks are 2.5 µs, over 15 minutes
 			pp.TxWaitPct = &pct
 		}
 		// Down: the switch metric says a link that was up today is down, or the
@@ -148,25 +149,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		if v, ok := up[k]; ok && v == 0 && (used || wasUp[k] > 0) {
 			mdown = true
 		}
-		switch {
-		case mdown || (strings.EqualFold(p.State, "down") && used):
-			st, pp.Cause = portDown, "Link down"
-		case !used:
-			st = portUnused
-		case pp.CRC != nil && *pp.CRC > 0:
-			st, pp.Cause = portErrors, "Bad cable or SFP"
-			if *pp.CRC <= 100 {
-				pp.Cause = "Rising CRC, check SFP"
-			}
-		case pp.TxWaitPct != nil && *pp.TxWaitPct >= 1:
-			st, pp.Cause = portDrain, "Slow drain: frames wait for credits"
-		case pp.Util != nil && *pp.Util >= 0.9:
-			st, pp.Cause = portBusy, "Port saturated"
-		case pp.Util != nil && *pp.Util >= 0.7:
-			st, pp.Cause = portBusy, "Busy, watch"
-		case p.WWPN != "" && !p.Zoned:
-			st, pp.Cause = portNoZone, "Logged in, not zoned"
-		}
+		st, pp.Cause = fabricPortState(p, pp, mdown, lim().TxWaitWarn, lim().PortWarn/100, lim().PortBad/100)
 		if used {
 			sd.PortsUsed++
 		}
@@ -202,6 +185,40 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 	}
 	h.Errors = uniq(h.Errors)
 	return h, nil
+}
+
+// fabricPortState is a port's state and cause on the fabric page. TxWait is
+// read with the congestion page's rule (txWaitCause): waiting on a link at or
+// over utilWarn is a busy link, not slow drain. Pure, for tests.
+func fabricPortState(p topology.FabricPort, pp ProblemPort, mdown bool, txWarn, utilWarn, utilBad float64) (string, string) {
+	used := p.Logins > 0
+	util := -1.0
+	if pp.Util != nil {
+		util = *pp.Util
+	}
+	switch {
+	case mdown || (strings.EqualFold(p.State, "down") && used):
+		return portDown, "Link down"
+	case !used:
+		return portUnused, ""
+	case pp.CRC != nil && *pp.CRC > 0:
+		if *pp.CRC <= 100 {
+			return portErrors, "Rising CRC, check SFP"
+		}
+		return portErrors, "Bad cable or SFP"
+	case pp.TxWaitPct != nil && *pp.TxWaitPct >= txWarn:
+		if txWaitCause(util, utilWarn) == "over-utilization" {
+			return portBusy, "Busy link: frames wait on a link over the busy threshold"
+		}
+		return portDrain, "Slow drain: frames wait for credits"
+	case util >= utilBad:
+		return portBusy, "Port saturated"
+	case util >= utilWarn:
+		return portBusy, "Busy, watch"
+	case p.WWPN != "" && !p.Zoned:
+		return portNoZone, "Logged in, not zoned"
+	}
+	return portOK, ""
 }
 
 // portLess orders fc1/2 before fc1/10: by module, then port number.

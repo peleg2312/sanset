@@ -255,8 +255,9 @@ a.chip:hover { background: #f6dcb4; color: var(--ink); }
 .pnum.ok { background: var(--ink-2); }
 .spark { display: block; }
 td .sub { display: block; font-size: 12px; color: var(--muted); }
-td.crit, b.crit, span.crit { color: var(--critical); font-weight: 700; }
-td.warn, b.warn, span.warn { color: var(--warning); font-weight: 700; }
+/* Text-level signal colour. Filled marks (numbered dots, badges, pills, severity marks) set their own colours and are left out. */
+td.crit, b.crit, span.crit:not(.pnum, .bdg, .dot, .tag, .sv, .count, .status) { color: var(--critical); font-weight: 700; }
+td.warn, b.warn, span.warn:not(.pnum, .bdg, .dot, .tag, .sv, .count, .status, .dfill) { color: var(--warning); font-weight: 700; }
 tr.hot td { background: #fdf1ed; }
 tbody tr { transition: background-color .18s; }
 tbody tr:hover { background: var(--sand-2); }
@@ -568,6 +569,12 @@ tr.plan-stop { background: #fdf5f2; }
 .pn .skel-title, .pn .skel-row, .pn .skel-pn + .skel-pn { display: none; }
 .pn .skel-pn { height: 120px; }
 .err .btn.xs { margin-left: 10px; vertical-align: middle; }
+/* Skeleton rows inside a panel (LoadingRows): one line per row, text on the left, a short number on the right. */
+.skel-rows { display: flex; flex-direction: column; padding: 2px 16px; }
+.skel-li { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 39px; border-bottom: 1px solid var(--line-2); }
+.skel-li:last-child { border-bottom: 0; }
+.skel-li .skel { height: 12px; min-height: 0; border-radius: 4px; }
+.skel-li .skel + .skel { width: 52px; flex: none; }
 
 /* Skip link (Layout.tsx): hidden until keyboard focus, then a small ink pill over the header. */
 .skip { position: absolute; left: 12px; top: 8px; z-index: 100; padding: 6px 12px; border-radius: 8px; background: #fff; color: var(--ink); font: 600 13px Inter, sans-serif; text-decoration: none; transform: translateY(-160%); transition: transform .15s; }
@@ -594,3 +601,4 @@ main:focus { outline: none; }
 .hs-badge.fair { color: var(--warning); }
 .hs-badge.good { color: var(--ok); }
 .hs-badge.unc { border-style: dashed; }
+a.crit { color: var(--critical); font-weight: 600; }

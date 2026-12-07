@@ -113,7 +113,8 @@ export function MetricsTab({ v, ro, demo, save, reset }: { v: MetricsView; ro: b
         {!dep.mode && (
           <p className="mdb-now">
             <span className="tag info">Now</span>
-            Not set by the Helm chart{demo ? " in this demo" : ""}. SANset reads metrics from {dep.read_url ? <span className="mono">{dep.read_url}</span> : <b className="crit">nowhere</b>}.
+            {/* One span, so the flex gap does not split the sentence from its full stop. */}
+            <span>Not set by the Helm chart{demo ? " in this demo" : ""}. SANset reads metrics from {dep.read_url ? <span className="mono">{dep.read_url}</span> : <b className="crit">nowhere</b>}.</span>
           </p>
         )}
         <div className="mdb-mode">

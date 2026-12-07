@@ -10,6 +10,8 @@ export function HealthBadge({ kind, name }: { kind: HealthScore["Kind"]; name: s
     refetchInterval: 120_000,
     retry: false,
   });
+  // Hold the badge's place while it loads so the header row does not jump; no badge if the score is unknown.
+  if (q.isPending) return <span className="hs-badge hs-sk" aria-hidden="true" />;
   if (!q.data) return null;
   const d = q.data;
   const ds = d.Deductions ?? [];

@@ -192,8 +192,8 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
       </div>
       <div className="st-foot">
         <span>
-          {num(shown.length)} of {num(rows.length)} initiators{from < total ? `, from ${num(from)} of ${num(total)} VMs` : ""}.
-          {oneFabric.length > 0 && <> <b className="warn">{oneFabric.slice(0, 3).join(", ")}{oneFabric.length > 3 ? ` +${oneFabric.length - 3}` : ""}</b> on one fabric only: <Link to="/impact">outage impact</Link>.</>}
+          {num(shown.length)} of {num(rows.length)} initiators{from < total ? `, from ${num(from)} of ${num(total)} VMs` : ""}
+          {oneFabric.length > 0 && <>. <b className="warn">{oneFabric.slice(0, 3).join(", ")}{oneFabric.length > 3 ? ` +${oneFabric.length - 3}` : ""}</b> on one fabric only: <Link to="/impact">outage impact</Link>.</>}
         </span>
         {rows.length > 12 && <button type="button" className="more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${num(rows.length)}`}</button>}
       </div>
@@ -379,7 +379,7 @@ export function LunPage() {
             <div className="vstat"><small>VM write IOPS</small><b>{kilo(vmIOPS)}</b><span>{hq.isError ? "metrics not reachable" : `normal ${kilo(vmIOPSNorm)}`}</span></div>
           </>
         )}
-        <div className="vstat"><small>VMs</small><b>{num(d.VMs)}</b><span>on {num(d.Hosts)} host{d.Hosts === 1 ? "" : "s"}{pvcs.length ? `, ${pvcs.length} PVCs` : ""}</span></div>
+        <div className="vstat"><small>VMs</small><b>{num(d.VMs)}</b><span>{num(d.Hosts)} host{d.Hosts === 1 ? " sees" : "s see"} it{pvcs.length ? `, ${pvcs.length} PVCs` : ""}</span></div>
         {pf ? (
           <div className="vstat"><small>SDCs</small><b>{num(sdcs.length)}</b><span>mapped, over IP</span></div>
         ) : hq.isPending ? (

@@ -8,6 +8,7 @@ import { FilterInput } from "../components/FilterInput";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
 import { Causes } from "../components/Causes";
 import { AppSelect } from "../components/AppSelect";
+import { Failed } from "../components/Status";
 import "./vm.css";
 
 const fabricCell = (r: VMRow) =>
@@ -77,6 +78,15 @@ function Toggle({ on, onChange, label, count, title }: { on: boolean; onChange: 
   return (
     <button type="button" className="tog" aria-pressed={on} onClick={() => onChange(!on)} title={title}>
       {label}{count != null && <small>{num(count)}</small>}
+    </button>
+  );
+}
+
+/** A filter set from elsewhere (a host, a cause): a filled pill that only removes itself. */
+function Remove({ label, onRemove }: { label: string; onRemove: () => void }) {
+  return (
+    <button type="button" className="tog st-x" aria-pressed aria-label={`Remove filter: ${label}`} title="Remove this filter" onClick={onRemove}>
+      {label}<span aria-hidden="true">×</span>
     </button>
   );
 }
@@ -192,13 +202,13 @@ export function VmList() {
           </div>
         )}
         {view === "vms" && show !== "slow" && <Toggle on={f.rdm} onChange={(v) => set("rdm", v ? "1" : "")} label="Has RDMs" />}
-        {f.host && <Toggle on onChange={() => set("host", "")} label={`Host ${f.host}`} title="Remove this filter" />}
-        {cause && <Toggle on onChange={() => set("cause", "")} label={causeName} title="Remove this filter" />}
+        {f.host && <Remove label={`Host ${f.host}`} onRemove={() => set("host", "")} />}
+        {cause && <Remove label={causeName} onRemove={() => set("cause", "")} />}
         {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
       </section>
 
       <section className="pn pb vml-table st-1l">
-        {view === "vms" && show === "slow" ? <SlowTable e={est.data} q={q} vc={f.vc} cluster={f.cluster} cause={cause} app={f.app} onClear={active ? clear : undefined} /> : view === "vms" ? (
+        {view === "vms" && show === "slow" ? <SlowTable e={est.data} failed={est.isError ? est.error : undefined} onRetry={() => est.refetch()} q={q} vc={f.vc} cluster={f.cluster} cause={cause} app={f.app} onClear={active ? clear : undefined} /> : view === "vms" ? (
           <PagedTable<VMRow>
             key="vms"
             queryKey={["vms", f, sort]}
@@ -235,11 +245,13 @@ export function VmList() {
 
 type SlowKey = "now" | "normal" | "ratio" | "name";
 
-function SlowTable({ e, q, vc, cluster, cause, app, onClear }: { e?: Estate; q: string; vc: string; cluster: string; cause: string; app: string; onClear?: () => void }) {
+function SlowTable({ e, failed, onRetry, q, vc, cluster, cause, app, onClear }: { e?: Estate; failed?: unknown; onRetry: () => void; q: string; vc: string; cluster: string; cause: string; app: string; onClear?: () => void }) {
   const [sk, setSk] = useState<SlowKey>("now");
   const [desc, setDesc] = useState(true);
   const box = useRef<HTMLDivElement>(null);
   const top = useFillTop(box);
+  // The estate summary failed: say so, never a skeleton that loads for ever.
+  if (!e && failed) return <Failed error={failed} onRetry={onRetry} />;
   if (!e) return (
     <div className="pt" aria-busy="true">
       <p className="note pt-count" aria-live="polite">Loading slow VMs…</p>

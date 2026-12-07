@@ -90,7 +90,11 @@ function ResourceCard({ r }: { r: Resource }) {
         <h2>
           <span className="nb-kind">{kindText[r.Kind]}</span> {sys(r, r.Platform)}{r.ID ? <span title={r.ID}> · {idText(r.ID, r.Kind)}</span> : ""}
         </h2>
-        {r.Stress && <span className={`tag ${bad ? "crit" : "warn"}`} title={r.Stress.Unit === "ms" ? `Normal ${ms(r.Stress.Normal)}` : undefined}>{stressText(r)}</span>}
+        <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
+          {r.Stress && <span className={`tag ${bad ? "crit" : "warn"}`} title={r.Stress.Unit === "ms" ? `Normal ${ms(r.Stress.Normal)}` : undefined}>{stressText(r)}</span>}
+          {/* Next step: when it started, and who else on the array is off normal. */}
+          <Link className="btn xs" to={`/heatmap?array=${enc(r.System)}`} title={`Latency heatmap of ${sys(r, r.Platform)}`}>Heatmap</Link>
+        </span>
       </div>
       {/* The "(92% busy)" aside repeats the pill beside the title. */}
       <p className="nb-verdict">{r.Stress?.Unit === "%" ? verdictText(r.Verdict).replace(/\s*\(\d+% busy\)/, "") : verdictText(r.Verdict)}</p>

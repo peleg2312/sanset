@@ -11,23 +11,28 @@ const PAGE = 50;
 const kindLabel: Record<string, string> = { powermax: "PowerMax", powerflex: "PowerFlex", netapp: "NetApp", switch: "Switch", host: "ESXi host" };
 const sevLabel: Record<string, string> = { crit: "Critical", warn: "Warning", info: "Info" };
 
+// Short tile titles: the long API labels ("PowerFlex systems") wrap at laptop width.
+const tileLabel: Record<string, string> = { powermax: "PowerMax", powerflex: "PowerFlex", netapp: "NetApp", switch: "Switches", host: "ESXi hosts" };
+
 function Tile({ k, on, click }: { k: HealthKind; on: boolean; click: () => void }) {
   const color = !k.Total ? "" : k.Poor ? "poor" : k.Fair ? "fair" : "good";
   return (
-    <button type="button" className={`pn rp-tile hs-tile${on ? " on" : ""}`} aria-pressed={on} onClick={click} disabled={!k.Total}>
-      <span className="rp-t">{k.Label}</span>
+    <button type="button" className={`pn rp-tile hs-tile${on ? " on" : ""}`} aria-pressed={on} onClick={click} disabled={!k.Total} title={k.Label}>
+      <span className="rp-t">{tileLabel[k.Kind] ?? k.Label}</span>
       <b className={`hs-${color}`}>{k.Lowest ?? "–"}<small> lowest</small></b>
-      <small title={k.Total ? `${num(k.Poor)} poor, ${num(k.Fair)} fair, ${num(k.Good)} good${k.Uncertain ? `, ${num(k.Uncertain)} uncertain` : ""}` : undefined}>
-        {k.Total ? <>{num(k.Poor)} poor · {num(k.Fair)} fair · {num(k.Good)} good</> : "none known"}
-      </small>
-      {k.Uncertain ? <small>{num(k.Uncertain)} uncertain</small> : null}
+      {k.Total ? (
+        <>
+          <small><span className={k.Poor ? "hs-n poor" : "hs-n"}>{num(k.Poor)} poor</span> · <span className={k.Fair ? "hs-n fair" : "hs-n"}>{num(k.Fair)} fair</span></small>
+          <small>{num(k.Total)} scored{k.Uncertain ? ` · ${num(k.Uncertain)} uncertain` : ""}</small>
+        </>
+      ) : <small>none known</small>}
     </button>
   );
 }
 
 function Drill({ o }: { o: HealthScore }) {
   const q = useQuery({ queryKey: ["healthscore", o.Kind, o.Name], queryFn: ({ signal }) => api<HealthScore>(healthPath(o.Kind, o.Name), signal) });
-  if (q.isPending) return <p className="note">Loading…</p>;
+  if (q.isPending) return <div className="hs-drill" aria-busy="true"><span className="skel" style={{ width: 420, maxWidth: "100%" }} /><span className="skel" style={{ width: 280, maxWidth: "100%" }} /></div>;
   if (q.isError) return <p className="note warn">{String(q.error)}</p>;
   const d = q.data;
   return (
@@ -83,6 +88,14 @@ export function HealthPage() {
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
   const poor = d.Kinds.reduce((n, k) => n + k.Poor, 0);
+  // Colour counts follow the kind tile: "Poor 21" when ESXi hosts is picked.
+  const ks = kind ? d.Kinds.filter((k) => k.Kind === kind) : d.Kinds;
+  const byColor: Record<string, number> = {
+    "": ks.reduce((n, k) => n + k.Total, 0),
+    poor: ks.reduce((n, k) => n + k.Poor, 0),
+    fair: ks.reduce((n, k) => n + k.Fair, 0),
+    good: ks.reduce((n, k) => n + k.Good, 0),
+  };
   return (
     <>
       <div className="st-head">
@@ -102,10 +115,11 @@ export function HealthPage() {
       <div className="rp-tools">
         <div className="seg sm" role="group" aria-label="Colour">
           {["", "poor", "fair", "good"].map((c) => (
-            <button key={c} type="button" aria-pressed={color === c} onClick={() => set({ color: c })}>{c ? c[0].toUpperCase() + c.slice(1) : "All"}</button>
+            <button key={c} type="button" aria-pressed={color === c} onClick={() => set({ color: c })}>{c ? c[0].toUpperCase() + c.slice(1) : "All"}<small>{num(byColor[c])}</small></button>
           ))}
         </div>
         <FilterInput className="inp" aria-label="Filter" value={text} placeholder="Name or issue" onCommit={(v) => set({ q: v })} />
+        {kind || color || text ? <button type="button" className="btn xs" onClick={() => set({ kind: "", color: "", q: "" })}>Clear</button> : null}
       </div>
       {!d.Scores.length ? (
         <section className="pn rp-empty hs-empty">
@@ -115,7 +129,7 @@ export function HealthPage() {
       ) : (
         <section className="pn fadein" aria-label="Scores">
           <table className="fixed hs-tbl" style={{ opacity: q.isPlaceholderData ? 0.5 : 1 }}>
-            <thead><tr><th className="r">Score</th><th>Object</th><th>Kind</th><th>Worst</th><th>Top issue</th><th className="r">Issues</th></tr></thead>
+            <thead><tr><th className="r">Score</th><th>Name</th><th>Kind</th><th>Worst</th><th>Top issue</th><th className="r">Issues</th></tr></thead>
             <tbody>
               {d.Scores.map((o) => {
                 const id = `${o.Kind}/${o.Name}`;

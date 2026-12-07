@@ -2,7 +2,7 @@ import "./report.css";
 import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, fmtDateTime, num, qs, type Report, type ReportCount, type ReportSection, type ReportTable } from "../api";
+import { api, arrayLabel, fmtDateTime, num, qs, type Report, type ReportCount, type ReportSection, type ReportTable } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 
@@ -20,19 +20,36 @@ function label(s: string) {
 function Counts({ cs }: { cs: ReportCount[] }) {
   return (
     <ul className="dr-counts">
-      {cs.map((c) => <li key={c.Label} className={c.N > 0 ? c.Level : "zero"}><b>{countText(c)}</b> {label(c.Label)}</li>)}
+      {/* Non-zero first: the eye lands on what is open; zeros stay as reassurance at the end. */}
+      {[...cs].sort((a, b) => Number(b.N > 0) - Number(a.N > 0)).map((c) => <li key={c.Label} className={c.N > 0 ? c.Level : "zero"}><b>{countText(c)}</b> {label(c.Label)}</li>)}
     </ul>
   );
 }
 
 // Numbers, latencies, percentages, sizes and dates sit right-aligned in their column.
+// Array serials (000197900412) are names, not numbers: they stay left.
+const serial = /^\d{9,}$/;
 const numeric = /^[-+−]?[\d.,]+\s?(ms|%|TB|GB|MB|days?|dB|dBm|x|×[\d.]+)?$/;
+const isNum = (v: string) => !serial.test(v) && numeric.test(v);
+
+// Platform and kind tokens as storage people write them.
+const words: Record<string, string> = { powermax: "PowerMax", powerflex: "PowerFlex", netapp: "NetApp", srdf: "SRDF", snapmirror: "SnapMirror", rdm: "RDM" };
+
+// Display text for one cell: short array names (PMAX …0412), 15,699 not 15699, PowerMax not powermax.
+function cell(v: string, numCol = false): string {
+  if (serial.test(v)) return arrayLabel(v);
+  if (numCol && /^\d{4,}$/.test(v)) return num(Number(v));
+  if (words[v]) return words[v];
+  return v.replace(/\bpowermax (\d{9,})\b/gi, (_, a: string) => arrayLabel(a));
+}
+// Short cells (dates, kinds, names) never break mid-word; long unbroken ids (NAA, WWN lists) may.
+const cellClass = (v: string) => (v.length <= 18 ? "nw" : /\S{26,}/.test(v) ? "brk" : undefined);
 const longText = (t: ReportTable) => (t.Rows ?? []).some((r) => r.some((v) => v.length > 60));
 const narrow = (t?: ReportTable) => !!t && t.Cols.length <= 4 && !longText(t);
 
 function Table({ t, half }: { t: ReportTable; half: boolean }) {
   const rows = t.Rows ?? [];
-  const right = t.Cols.map((_, j) => rows.length > 0 && rows.every((r) => !r[j] || numeric.test(r[j])));
+  const right = t.Cols.map((_, j) => rows.length > 0 && rows.every((r) => !r[j] || isNum(r[j])));
   return (
     <div className={`dr-tbl${half ? " half" : ""}`}>
       <h3>{t.Title}<small>{t.Total > rows.length ? `top ${rows.length} of ${num(t.Total)}` : num(t.Total)}</small></h3>
@@ -44,8 +61,8 @@ function Table({ t, half }: { t: ReportTable; half: boolean }) {
               {r.map((v, j) => {
                 const sev = j === 0 && /^(crit|warn)/.test(v) ? v.split(" ")[0] : "";
                 return (
-                  <td key={j} className={sev ? `dr-sev ${sev}` : right[j] ? "r" : undefined}>
-                    {j === 0 && t.Links?.[i] ? <Link to={t.Links[i]}>{v}</Link> : v}
+                  <td key={j} className={sev ? `dr-sev ${sev}` : right[j] ? "r" : cellClass(v)} title={serial.test(v) ? v : undefined}>
+                    {j === 0 && t.Links?.[i] ? <Link to={t.Links[i]}>{cell(v, right[j])}</Link> : cell(v, right[j])}
                   </td>
                 );
               })}
@@ -115,7 +132,7 @@ export function ReportPage() {
             <span className={r.Stale.length ? "dr-stale" : "note"}>{fresh}</span>
           </p>
           <Counts cs={r.Headline} />
-          {!r.Today && <p className="note">Past day: slow storage, new health check findings and changes from that day only. The rest exists only for today.</p>}
+          {!r.Today && <p className="note">Past day: only slow storage, new findings and changes are kept per day.</p>}
         </section>
         {r.Sections.map((s) => <Section key={s.ID} s={s} />)}
       </article>

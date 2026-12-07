@@ -11,7 +11,7 @@ const lines: [string, string, string, number, number[] | undefined][] = [
   ["sanset_vm_read_latency_ms", "Read", "#4b3a9c", 1.5, undefined],
   ["sanset_vm_write_latency_peak_ms", "Write peak (20 s)", "rgba(232,144,42,.75)", 1, [4, 3]],
 ];
-const HEIGHT = 230;
+const HEIGHT = 190;
 const GRID = { stroke: "#efe5d9", width: 1 };
 const AXIS_FONT = "11px Inter, sans-serif";
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -123,7 +123,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal }: { vc:
         cursor: { points: { size: 6 } },
         series: [{}, ...lines.map(([, label, stroke, width, dash]) => ({ label, stroke, width, dash, spanGaps: false, points: { show: false } }))],
         axes: [
-          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false },
+          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 30,
             values: (_u: uPlot, splits: number[]) => splits.map((t) => (multiDay ? (new Date(t * 1000).getHours() === 0 ? dayMon(t) : hhmm(t)) : hhmm(t))) },
           { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 40, label: "ms", labelSize: 14, labelFont: AXIS_FONT },
         ],

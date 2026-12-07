@@ -146,7 +146,7 @@ func (s *Server) flows(w http.ResponseWriter, r *http.Request) {
 			// 2 decimals (10 µs) is finer than the chart draws, and keeps 5,000 pairs short
 			resp.Scatter = append(resp.Scatter, [2]float64{round2(*row.DALMs), round2(*row.ECTMs)})
 		}
-		if show != "all" && !off {
+		if !flowShown(show, row.Verdict) {
 			continue
 		}
 		rows = append(rows, row)
@@ -164,6 +164,20 @@ func (s *Server) flows(w http.ResponseWriter, r *http.Request) {
 		resp.Errors = append(resp.Errors, "trend: "+err.Error())
 	}
 	writeJSON(w, resp)
+}
+
+// flowShown says whether a row is listed for show: "all" lists every flow,
+// "array" the off-baseline flows that lose their time in the array, "fabric"
+// those that lose it between host and array (fabric, link, host); anything
+// else (the default) every off-baseline flow.
+func flowShown(show, verdict string) bool {
+	switch show {
+	case "all":
+		return true
+	case "array", "fabric":
+		return verdict == show
+	}
+	return verdict == "array" || verdict == "fabric"
 }
 
 func flowKey(l map[string]string) string {

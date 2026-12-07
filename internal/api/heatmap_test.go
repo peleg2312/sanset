@@ -66,6 +66,45 @@ func TestHeatmap(t *testing.T) {
 	if out.Total != 1 || out.Rows[0].Name != "SG_ORA_PROD" {
 		t.Errorf("min_iops hides the idle group: %d rows", out.Total)
 	}
+	get(t, h, "/api/heatmap?range=24h&array=0786", &out)
+	if out.Total != 2 {
+		t.Errorf("array=0786 keeps both groups: %d rows", out.Total)
+	}
+	get(t, h, "/api/heatmap?range=24h&array=0412", &out)
+	if out.Total != 0 || len(out.Rows) != 0 {
+		t.Errorf("array=0412 has no rows: %d", out.Total)
+	}
+}
+
+func TestHeatArray(t *testing.T) {
+	rows := []HeatRow{
+		{Platform: "powermax", Array: "000197900412", Name: "SG_A"},
+		{Platform: "powermax", Array: "000120000786", Name: "SG_B"},
+		{Platform: "ontap", Array: "cl-prod-01", Name: "svm1/vol1"},
+		{Platform: "powerflex", Array: "PFX-East", Name: "vol9"},
+	}
+	tests := []struct {
+		array string
+		want  []string
+	}{
+		{"000197900412", []string{"SG_A"}},
+		{"0412", []string{"SG_A"}},
+		{"…0786", []string{"SG_B"}},
+		{"cl-prod-01", []string{"svm1/vol1"}},
+		{"pfx-east", []string{"vol9"}},
+		{"prod", nil}, // no substring match on system names
+		{"12", nil},   // too short to be a serial tail
+		{"9999", nil},
+	}
+	for _, tc := range tests {
+		var got []string
+		for _, r := range heatArray(rows, tc.array) {
+			got = append(got, r.Name)
+		}
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("heatArray(%q) = %v, want %v", tc.array, got, tc.want)
+		}
+	}
 }
 
 func TestPickRowsBaselineMissing(t *testing.T) {
