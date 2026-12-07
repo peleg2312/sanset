@@ -308,9 +308,9 @@ func storage() dashboard {
 		q(`sum by (system, pool) (sanset_powerflex_pool_read_iops + sanset_powerflex_pool_write_iops)`, "{{system}} {{pool}}")))
 	l.row("NetApp (Harvest)")
 	l.add(12, 8, ts("LUN write latency, top 10", "From Harvest's lun_avg_write_latency (microseconds, shown in ms).", "ms",
-		q(`topk_max(10, lun_avg_write_latency / 1000)`, "{{cluster}} {{svm}} {{lun}}")))
+		q(`topk_max(10, lun_avg_write_latency / 1000)`, "{{cluster}} {{svm}} {{volume}} {{lun}}")))
 	l.add(12, 8, ts("LUN read latency, top 10", "", "ms",
-		q(`topk_max(10, lun_avg_read_latency / 1000)`, "{{cluster}} {{svm}} {{lun}}")))
+		q(`topk_max(10, lun_avg_read_latency / 1000)`, "{{cluster}} {{svm}} {{volume}} {{lun}}")))
 	l.row("VMs (Aria)")
 	l.add(12, 9, ts("VM write latency, top 15", "Guest-visible disk latency per VM, from Aria.", "ms",
 		q(`topk_max(15, sanset_vm_write_latency_ms)`, "{{vm}} ({{vc}})")))

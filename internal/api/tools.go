@@ -450,7 +450,10 @@ var toolList = []Tool{
 			"storage groups slow now, slowest first.",
 		Schema: obj(map[string]any{
 			"query": pStr("NAA or name filter"), "kind": pStr("LUN kind"), "array": pStr("array serial or name"),
-			"slow": pBool("only devices in slow storage groups"), "sort": pStr("order, e.g. -size"),
+			// Storage group and PowerFlex volume names repeat across systems: always with the system.
+			"group":    pStr("one PowerMax storage group as array/group (names repeat across arrays)"),
+			"pfvolume": pStr("one PowerFlex volume as system/volume (names repeat across systems)"),
+			"slow":     pBool("only devices in slow storage groups"), "sort": pStr("order, e.g. -size"),
 			"app":   pStr("application (see the apps tool); - for LUNs with no app"),
 			"limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
 		}),
@@ -460,6 +463,8 @@ var toolList = []Tool{
 			q.Set("kind", a.str("kind"))
 			q.Set("array", a.str("array"))
 			q.Set("app", a.str("app"))
+			q.Set("group", a.str("group"))
+			q.Set("pfvolume", a.str("pfvolume"))
 			setFlag(q, "slow", a.flag("slow"))
 			return s.get(ctx, "/api/luns", q)
 		},

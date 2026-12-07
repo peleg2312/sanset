@@ -42,7 +42,8 @@ function verdictText(v: string): string {
 function name(c: Consumer) {
   const label = c.ID;
   if (c.Kind === "sg") return <Link to={`/luns?group=${enc(`${c.System}/${c.ID}`)}`}>{label}</Link>;
-  return <Link to={`/luns?q=${enc(c.ID)}`}>{label}</Link>;
+  // PowerFlex volume names repeat across systems: the link names both.
+  return <Link to={`/luns?pfvolume=${enc(`${c.System}/${c.ID}`)}`}>{label}</Link>;
 }
 
 // Noisy neighbours: shared array resources under stress, the storage groups

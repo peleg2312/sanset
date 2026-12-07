@@ -33,7 +33,8 @@ export type OCPCluster = {
   Backends: Record<string, number>; BackendBytes: Record<string, number>;
 };
 export type OCPSummary = { Clusters: OCPCluster[] | null; Namespaces: { Cluster: string; Namespace: string; PVs: number; SizeBytes: number }[] | null; StorageClasses: { Name: string; N: number }[] | null };
-export type Hit = { Kind: string; Ref: string; Name: string };
+// System: a LUN hit's array or PowerFlex system (names repeat across systems).
+export type Hit = { Kind: string; Ref: string; Name: string; System?: string };
 export type Summary = {
   Summary: { VCenters: number; Clusters: number; Hosts: number; VMs: number; Datastores: number; LUNs: number; LUNsByKind: Record<string, number>; Issues: Record<string, number>; BuiltAt: string };
   Snapshot: { SHA256: string; Loaded: string };
@@ -267,6 +268,8 @@ export type VMStat = {
   Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null;
   // Trident ontap-san PVs (/api/ontapstats): the NVMe namespace or LUN Harvest knows by the FlexVol name.
   Kind?: string; Cluster?: string; SVM?: string; Path?: string; Subsystem?: string;
+  // The FlexVol name is on more than one cluster or SVM ("cluster/svm" each), so no numbers.
+  Ambiguous?: string[];
 };
 
 export function ms(v: number | null | undefined): string {

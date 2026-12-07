@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -452,7 +453,12 @@ WHERE p.lun_id = ? ORDER BY 1`, id)
 }
 
 // Hit is one search result.
-type Hit struct{ Kind, Ref, Name string }
+type Hit struct {
+	Kind, Ref, Name string
+	// System is the storage system of a LUN hit: its PowerMax array or
+	// PowerFlex system, so same-looking devices on two systems tell apart.
+	System string `json:",omitempty"`
+}
 
 const searchMatches = 300
 
@@ -479,7 +485,7 @@ func (s *Snapshot) Search(ctx context.Context, q string, limit int) ([]Hit, erro
 			return nil, err
 		}
 		if len(hits) >= limit {
-			return hits[:limit], nil
+			return s.hitSystems(ctx, hits[:limit])
 		}
 	}
 	rows, err := s.db.QueryContext(ctx, `
@@ -499,7 +505,26 @@ ORDER BY rowid NOT IN (SELECT r FROM n), length(name), name LIMIT ?`, "name : ("
 		}
 		out = append(out, h)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return s.hitSystems(ctx, out)
+}
+
+// hitSystems names the storage system of each LUN hit (one indexed read
+// each; a page of hits is at most 100).
+func (s *Snapshot) hitSystems(ctx context.Context, hits []Hit) ([]Hit, error) {
+	for i := range hits {
+		if hits[i].Kind != "lun" {
+			continue
+		}
+		err := s.db.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(l.pm_array,''),
+  (SELECT 'PowerFlex ' || f.system FROM pflex_volumes f WHERE f.lun_id = l.id LIMIT 1), '') FROM luns l WHERE l.naa = ?`, hits[i].Ref).Scan(&hits[i].System)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
+	return hits, nil
 }
 
 // nameHits returns the first searchMatches hits of a name match, in the

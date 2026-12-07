@@ -65,6 +65,10 @@ export function LunList() {
   const array = sp.get("array") ?? "";
   const slow = sp.get("slow") === "1";
   const group = sp.get("group") ?? "";
+  // Storage group names repeat across arrays: a group is "array/name" (an old ?array=X&group=NAME link still works).
+  const [groupArray, groupName] = group.includes("/") ? [group.slice(0, group.indexOf("/")), group.slice(group.indexOf("/") + 1)] : [array, group];
+  // A PowerFlex volume, "system/volume": its names repeat across systems.
+  const pfvolume = sp.get("pfvolume") ?? "";
   const sort = sp.get("sort") ?? DEF_SORT;
   const isWide = useWide();
   const q = sp.get("q") ?? "";
@@ -87,7 +91,7 @@ export function LunList() {
   };
   const set = (k: string, v: string) => update({ [k]: v });
   const setSort = (v: string) => set("sort", v === DEF_SORT ? "" : v);
-  const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ q, kind, array, group, app, slow: slow ? "1" : "", sort, offset, limit })}`, [q, kind, array, group, app, slow, sort]);
+  const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ q, kind, array, group, pfvolume, app, slow: slow ? "1" : "", sort, offset, limit })}`, [q, kind, array, group, pfvolume, app, slow, sort]);
   const s = sum.data?.Summary;
   const counts = s?.LUNsByKind ?? {};
   const slowGroups = est.data?.Groups ?? [];
@@ -102,7 +106,7 @@ export function LunList() {
     ["kind", "Used by"],
     ["group", "Storage group"],
   ];
-  const active = !!(q || kind || array || slow || group || app);
+  const active = !!(q || kind || array || slow || group || pfvolume || app);
   // A column header can sort the other way round than the select offers: name it, never show the default instead.
   const sortExact = sorts.some(([k]) => k === sort);
   const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1];
@@ -110,7 +114,7 @@ export function LunList() {
   return (
     <>
       <div className="st-head"><h1>LUNs{s && <small>{num(s.LUNs)}</small>}</h1></div>
-      <StaleNote types={["unisphere", "powerflex"]} arrays={array || group ? [array || group.split("/")[0]] : undefined} />
+      <StaleNote types={["unisphere", "powerflex"]} arrays={array || groupArray ? [array || groupArray] : undefined} />
 
       <section className="pn st-bar st-lunbar" aria-label="Filters">
         <FilterInput className="inp mono st-q" aria-label="LUN ID or NAA" value={q} placeholder="LUN ID or NAA" onCommit={(v) => set("q", v)} />
@@ -130,7 +134,8 @@ export function LunList() {
             In a slow group<small>{est.data ? num(slowDevices) : ""}</small>
           </button>
         </div>
-        {group && <button type="button" className="tog" aria-pressed onClick={() => set("group", "")} title="Remove this filter">{group.split("/")[1]} on {arrayLabel(group.split("/")[0])}</button>}
+        {group && <button type="button" className="tog" aria-pressed onClick={() => set("group", "")} title="Remove this filter">{groupName}{groupArray ? <> on {arrayLabel(groupArray)}</> : null}</button>}
+        {pfvolume && <button type="button" className="tog" aria-pressed onClick={() => set("pfvolume", "")} title="Remove this filter">{pfvolume.slice(pfvolume.indexOf("/") + 1)} on PowerFlex {pfvolume.slice(0, pfvolume.indexOf("/"))}</button>}
         {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
         <select className="sel st-push" aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value)}>
           {sorts.map(([k, label]) => <option key={k} value={k}>Sort: {label}</option>)}

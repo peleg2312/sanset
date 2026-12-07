@@ -395,6 +395,7 @@ type LUNFilter struct {
 	Groups         []string
 	NAAs           []string // when not nil, only these LUNs
 	IDs            []int64  // when not nil, only LUNs with these row ids (an app filter)
+	PFVolume       string   // "system/volume": the device of this PowerFlex volume (names repeat across systems)
 }
 
 // lunWhere turns a filter into a WHERE clause over luns l, and a join that
@@ -442,6 +443,13 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 		rank = " JOIN (SELECT m.lun_id AS id, min(CASE m.array || '/' || g.sg " + strings.Join(cases, " ") + " ELSE 1000000 END) AS r" +
 			" FROM pmax_vol_sgs g JOIN pmax_volumes m ON m.id = g.volume WHERE g.sg IN (" + strings.Join(sgLits, ",") +
 			") AND m.array || '/' || g.sg IN (" + strings.Join(gLits, ",") + ") GROUP BY m.lun_id) rk ON rk.id = l.id"
+	}
+	if f.PFVolume != "" {
+		sys, vol, ok := strings.Cut(f.PFVolume, "/")
+		if !ok {
+			return "", nil, "", true
+		}
+		where, args = append(where, "l.id IN (SELECT v.lun_id FROM pflex_volumes v WHERE v.system = ? AND v.name = ?)"), append(args, sys, vol)
 	}
 	if f.Q != "" {
 		where, args = append(where, "l.naa LIKE ? ESCAPE '\\'"), append(args, "%"+likeEscape(strings.ToLower(f.Q))+"%")

@@ -52,15 +52,30 @@ func (s *Server) listLUNs(w http.ResponseWriter, r *http.Request, t *topology.Sn
 	return list(out, lr.Total), nil
 }
 
+// groupKeys makes ?group= values "array/storage group": group names repeat
+// across arrays, so a bare name only counts with ?array= (old links sent
+// ?array=X&group=SG); without it, it matches nothing rather than every array.
+func groupKeys(gs []string, array string) []string {
+	out := make([]string, 0, len(gs))
+	for _, g := range gs {
+		if !strings.Contains(g, "/") && array != "" {
+			g = array + "/" + g
+		}
+		out = append(out, g)
+	}
+	return out
+}
+
 func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot, ai *appIndex) (any, error) {
 	q := r.URL.Query()
-	f := topology.LUNFilter{Q: q.Get("q"), Kind: q.Get("kind"), Array: q.Get("array")}
+	f := topology.LUNFilter{Q: q.Get("q"), Kind: q.Get("kind"), Array: q.Get("array"), PFVolume: q.Get("pfvolume")}
 	app := q.Get("app")
 	if app != "" {
 		f.IDs = ai.lunIDs(app)
 	}
 	_, gen := s.appConf()
-	appKey := fmt.Sprintf("|%q|%d", app, gen)
+	// The cache keys below end in appKey, so filters added later ride on it.
+	appKey := fmt.Sprintf("|%q|%d|%q", app, gen, f.PFVolume)
 	if q.Get("slow") == "1" {
 		// Devices in storage groups that are slow now, slowest group first.
 		if s.Metrics == nil {
@@ -80,7 +95,7 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot, ai *appIndex
 		}
 	}
 	if gs := q["group"]; len(gs) > 0 && f.Groups == nil {
-		f.Groups = gs // array/storage group
+		f.Groups = groupKeys(gs, f.Array) // array/storage group
 	}
 	p := page(r)
 	key := strings.TrimPrefix(p.Sort, "-")

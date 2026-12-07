@@ -35,6 +35,23 @@ destinations with their SnapMirror relationships (one lagging on the first clust
 (one volume with 320). The ESXi NetApp LUNs are among them (`lun_labels{serial_hex}`). A vmagent stand-in copies
 the exporters into VictoriaMetrics every minute (`-harvest-push`, 0 turns it off).
 
+### Names that repeat across systems
+
+As at the site, storage names repeat across systems, and each clash pairs a hot
+object with a calm one, so anything keyed by name alone shows the wrong numbers
+(`TestNameClashes` in `internal/sim/estate_test.go`):
+
+- PowerMax: storage group `SG_SHARED_APP` on arrays 0 and 1 (two RDMs on the
+  first VM of a cluster on each), hot on array 0 only, on a normal day and a bad one.
+  Device ids (`00001`...) repeat on every array anyway.
+- PowerFlex: volume `app-shared-01` is volume 0 of systems 3 and 4 (`pflex-03`,
+  rebuilding on a bad day, and `pflex-04`); both are ESXi datastores.
+- ONTAP: every cluster has `svm_san1..3`, `vol_san_0000`..., `lun_0000_0`... and
+  aggregates `aggr1_01..04`. `vol_san_0000` (with ESXi LUNs) is always on node 01,
+  so on a bad day it sits on the hot aggregate of the hot clusters and on a
+  healthy one elsewhere. Every Harvest series carries `cluster` (fcp too), and the
+  numbers are seeded by cluster, so same-named LUNs answer differently.
+
 The fakes follow the documented behaviour that matters for load and parsing:
 Aria paged resources (UUID resource ids; VMs carry `resourceIdentifiers` `VMEntityVCID`, a UUID per vCenter, and
 `VMEntityObjectID`, a moref) and the "VMwareAdapter Instance" list (`VCURL` `https://vcNN.corp.local/sdk`, so the

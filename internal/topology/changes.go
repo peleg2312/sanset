@@ -724,7 +724,7 @@ WHERE ` + map[bool]string{true: "(v.array, v.dev_id) IN (SELECT array, dev_id FR
 			if !added {
 				act, verb = "LUNs removed", "removed from"
 			}
-			l.add(ChangeSG, act, rows[0][1], fmt.Sprintf("%d LUN%s %s storage group %s on %s: %s", len(devs), pluralS(len(devs)), verb, rows[0][1], rows[0][0], list(devs)), refs...)
+			l.add(ChangeSG, act, rows[0][0]+" "+rows[0][1], fmt.Sprintf("%d LUN%s %s storage group %s on %s: %s", len(devs), pluralS(len(devs)), verb, rows[0][1], rows[0][0], list(devs)), refs...)
 		}
 	}
 }

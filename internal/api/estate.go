@@ -364,16 +364,17 @@ func (s *Server) volumeHealth(ctx context.Context, d *topology.VMDetail, try fun
 		}
 		labels := try("max by (serial_hex, cluster, svm, volume, lun, node) (last_over_time(lun_labels{serial_hex=~\"(?i)"+strings.Join(uniq(serials), "|")+"\"}[2h]))", lk)
 		bySerial := map[string][]string{}
-		var svms, vols, luns []string
+		var clusters, svms, vols, luns []string
 		for k := range labels {
 			f := strings.Split(k, "\x00")
 			bySerial[f[0]] = f[1:]
-			svms, vols, luns = append(svms, f[2]), append(vols, f[3]), append(luns, f[4])
+			clusters, svms, vols, luns = append(clusters, f[1]), append(svms, f[2]), append(vols, f[3]), append(luns, f[4])
 		}
 		if len(luns) > 0 {
-			ls := fmt.Sprintf("{svm=~%s,volume=~%s,lun=~%s}", metricRE(uniq(svms)), metricRE(uniq(vols)), metricRE(uniq(luns)))
-			lkey := func(l map[string]string) string { return l["svm"] + "/" + l["volume"] + "/" + l["lun"] }
-			by := "max by (svm, volume, lun) "
+			// By cluster too: SVM, volume and LUN names repeat across clusters.
+			ls := fmt.Sprintf("{cluster=~%s,svm=~%s,volume=~%s,lun=~%s}", metricRE(uniq(clusters)), metricRE(uniq(svms)), metricRE(uniq(vols)), metricRE(uniq(luns)))
+			lkey := func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], l["volume"], l["lun"]) }
+			by := "max by (cluster, svm, volume, lun) "
 			var w, wn, r, io map[string]float64
 			all(
 				func() { w = try(by+"(avg_over_time(lun_avg_write_latency"+ls+"[15m])) / 1000", lkey) },
@@ -387,7 +388,7 @@ func (s *Server) volumeHealth(ctx context.Context, d *topology.VMDetail, try fun
 					continue
 				}
 				v.System, v.Pool, v.Name, v.Node = f[0], f[1]+"/"+f[2], f[3], f[4]
-				id := f[1] + "/" + f[2] + "/" + f[3]
+				id := naKeyStr(f[0], f[1], f[2], f[3])
 				v.Measure, v.Read, v.IOPS = Measure{ptr(w, id), ptr(wn, id)}, ptr(r, id), ptr(io, id)
 			}
 		}
