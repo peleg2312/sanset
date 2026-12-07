@@ -1,0 +1,118 @@
+package api
+
+import (
+	"context"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/peleg2312/sanset/internal/demo"
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// TestDemoEstate runs the metric-backed endpoints against a small demo estate (the same
+// generator the screenshots use) with its fake VictoriaMetrics, and checks the answers
+// match the faults the demo plants.
+func TestDemoEstate(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a demo estate")
+	}
+	e := demo.Build(demo.Scale{VCenters: 3, Hosts: 160, VMs: 2400})
+	db := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := topology.Build(context.Background(), db, e.Exports, e.Inputs); err != nil {
+		t.Fatal(err)
+	}
+	vm := httptest.NewServer(&demo.Metrics{E: e})
+	defer vm.Close()
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(db); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
+
+	var est Estate
+	if code := get(t, h, "/api/estate", &est); code != 200 {
+		t.Fatalf("estate: %d", code)
+	}
+	if est.SlowTotal == 0 || len(est.Causes) == 0 || est.Causes[0].Group != "SG_ORA_PROD" {
+		t.Fatalf("estate: %d slow, causes %+v", est.SlowTotal, est.Causes)
+	}
+	for _, g := range est.Groups {
+		if *g.Now < slowMs {
+			t.Errorf("group %s counted slow at %.1f ms", g.Name, *g.Now)
+		}
+	}
+
+	var luns struct {
+		Rows  []topology.LUNRow
+		Total int
+	}
+	if get(t, h, "/api/luns?slow=1&limit=500", &luns); luns.Total == 0 {
+		t.Fatal("no devices in slow groups")
+	}
+	slow := map[string]bool{}
+	for _, g := range est.Groups {
+		slow[g.Array+"/"+g.Name] = true
+	}
+	if r := luns.Rows[0]; r.Group != est.Groups[0].Name {
+		t.Errorf("slowest group first: got %s, want %s", r.Group, est.Groups[0].Name)
+	}
+	var dev DeviceHealth
+	if code := get(t, h, "/api/luns/"+luns.Rows[0].NAA+"/health", &dev); code != 200 || len(dev.Groups) == 0 || *dev.Groups[0].Now < slowMs || len(dev.Paths) == 0 || len(dev.VMs) == 0 {
+		t.Errorf("device health: %d %+v", code, dev)
+	}
+	var stats map[string]VMStat
+	g := luns.Rows[0].Array + "/" + luns.Rows[0].Group
+	if get(t, h, "/api/groupstats?g="+g, &stats); stats[g].Write == nil || len(stats[g].Spark) < 40 {
+		t.Errorf("groupstats: %+v", stats)
+	}
+
+	var fab FabricHealth
+	if code := get(t, h, "/api/fabric/health", &fab); code != 200 || len(fab.Sides) != 2 || len(fab.Maps) == 0 {
+		t.Fatalf("fabric health: %d %+v", code, fab.Sides)
+	}
+	errs := 0
+	for _, p := range fab.Problems {
+		if p.State == portErrors {
+			errs++
+		}
+	}
+	if errs == 0 {
+		t.Error("the demo's CRC ports are not reported")
+	}
+	if fab.Symmetry.HBAsNotLoggedIn != 1 {
+		t.Errorf("logged-out HBAs: %d, want 1", fab.Symmetry.HBAsNotLoggedIn)
+	}
+
+	// esx-r07-15 has its fabric B HBA logged out: taking fabric A down must cut its VMs off,
+	// not count the dead B lane as the path that survives.
+	var hosts struct {
+		Rows []topology.HostRow
+	}
+	get(t, h, "/api/hosts?q=esx-r07-15", &hosts)
+	if len(hosts.Rows) != 1 {
+		t.Fatalf("fault host: %+v", hosts.Rows)
+	}
+	hr := hosts.Rows[0]
+	var hd topology.HostDetail
+	if get(t, h, "/api/hosts/"+hr.VC+"/"+hr.Name, &hd); hd.UsedLUNs == 0 || hd.SeenLUNs != hd.UsedLUNs || len(hd.VMList) == 0 {
+		t.Errorf("host detail: used %d seen %d vms %d", hd.UsedLUNs, hd.SeenLUNs, len(hd.VMList))
+	}
+	tp, _ := snaps.Get()
+	im, err := tp.Impact(context.Background(), "fabric", "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost := 0
+	for _, v := range im.LoseAccess {
+		if v.Host == "esx-r07-15" {
+			lost++
+		} else if !strings.HasPrefix(v.Name, "legacy") {
+			t.Errorf("%s on %s loses access on fabric A", v.Name, v.Host)
+		}
+	}
+	if lost == 0 {
+		t.Errorf("fabric A down: no VM on esx-r07-15 loses access (%d lose access, %d redundancy)", len(im.LoseAccess), len(im.LoseRedundancy))
+	}
+}

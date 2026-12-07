@@ -160,7 +160,7 @@ type Impact struct {
 	Target                     string
 	Lanes                      int // VM-device-HBA lanes through the element
 	LoseAccess, LoseRedundancy []ImpactVM
-	Unknown                    int // lanes on HBAs not logged in to a polled switch (cannot judge)
+	Unknown                    int // lanes on HBAs not logged in to a polled switch, when only one fabric is polled (cannot judge)
 }
 
 // ImpactVM is one affected VM.
@@ -202,12 +202,23 @@ func (s *Snapshot) Impact(ctx context.Context, kind, value string) (*Impact, err
 	default:
 		return nil, fmt.Errorf("unknown element %q", kind)
 	}
-	// Per VM and device: lanes in total, lanes through the element.
+	// A lane on an HBA logged in to no switch carries no I/O. When both fabrics are polled,
+	// such a lane is dead, not unknown: it must not count as the path that survives
+	// (the same rule as the single-fabric check in the builder).
+	var fabrics int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(DISTINCT fabric) FROM switches").Scan(&fabrics); err != nil {
+		return nil, err
+	}
+	live := ""
+	if fabrics >= 2 {
+		live = " AND hop.wwpn IS NOT NULL"
+	}
+	// Per VM and device: working lanes in total, lanes through the element.
 	q := `
 WITH lanes AS (
   SELECT p.vm_id, p.lun_id, (CASE WHEN ` + cond + ` THEN 1 ELSE 0 END) AS hit
   FROM vm_paths p LEFT JOIN wwpn_hop hop ON hop.wwpn = p.wwpn
-  WHERE p.host_sees_lun = 1),
+  WHERE p.host_sees_lun = 1` + live + `),
 dev AS (
   SELECT vm_id, lun_id, count(*) AS total, sum(hit) AS hit FROM lanes GROUP BY vm_id, lun_id HAVING sum(hit) > 0)
 SELECT c.name, v.name, v.host_name, v.cluster, sum(dev.hit = dev.total), count(*), sum(dev.hit)
@@ -239,7 +250,7 @@ GROUP BY dev.vm_id ORDER BY c.name, v.name`
 	}
 	if kind == "fi" {
 		err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE NOT EXISTS (SELECT 1 FROM ucs_vhbas u WHERE u.wwpn = p.wwpn)`).Scan(&im.Unknown)
-	} else if kind != "host" {
+	} else if kind != "host" && fabrics < 2 {
 		err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE NOT EXISTS (SELECT 1 FROM wwpn_hop h WHERE h.wwpn = p.wwpn)`).Scan(&im.Unknown)
 	}
 	return im, err
