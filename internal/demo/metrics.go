@@ -17,7 +17,7 @@ type Source struct{ Type, Name string }
 
 // Metrics is a fake VictoriaMetrics query_range endpoint for the estate. It
 // understands only what it needs to: the metric name, label matchers, and a
-// [28d] window meaning "the 4-week normal". Aggregations are ignored; each
+// [28d] window or a median meaning "the normal". Aggregations are ignored; each
 // generated series already carries the labels the API groups by.
 type Metrics struct {
 	E       *Estate
@@ -65,7 +65,8 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil || step <= 0 {
 		step = time.Minute
 	}
-	normal := strings.Contains(q, "[28d]")
+	// [28d], or any median: the normal (the noisy-neighbour page asks for a 7-day one).
+	normal := strings.Contains(q, "[28d]") || strings.Contains(q, "quantile_over_time(0.5")
 	// "max_over_time(...[24h])" or a "[24h:15m]" subquery: the worst point of the last day.
 	peak := strings.Contains(q, "max_over_time(") && strings.Contains(q, "[24h")
 	win := windowOf(q)
@@ -286,7 +287,7 @@ func (m *Metrics) series(name, q string) []gen {
 	case "sanset_powerflex_volume_write_latency_ms", "sanset_powerflex_volume_read_latency_ms", "sanset_powerflex_volume_write_iops", "sanset_powerflex_volume_read_iops":
 		for _, v := range e.PFVols {
 			v := v
-			out = append(out, gen{labels: map[string]string{"system": v.System, "volume": v.Name, "instance": v.System}, f: func(t float64) float64 {
+			out = append(out, gen{labels: map[string]string{"system": v.System, "volume": v.Name, "pool": v.Pool, "instance": v.System}, f: func(t float64) float64 {
 				switch name {
 				case "sanset_powerflex_volume_write_latency_ms":
 					return v.Base*wobble(v.Name, t) + v.Hot*m.ramp(t)

@@ -44,6 +44,7 @@ const SettingsPage = page(pages.SettingsPage, "SettingsPage");
 const ChangePage = page(pages.ChangePage, "ChangePage");
 const HistoryPage = page(pages.HistoryPage, "HistoryPage");
 const ChecksPage = page(pages.ChecksPage, "ChecksPage");
+const NeighboursPage = page(pages.NeighboursPage, "NeighboursPage");
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -81,6 +82,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="history" element={<HistoryPage />} />
               <Route path="checks" element={<ChecksPage />} />
               <Route path="heatmap" element={<HeatmapPage />} />
+              <Route path="neighbours" element={<NeighboursPage />} />
               <Route path="capacity" element={<CapacityPage />} />
               <Route path="sources" element={<SourcesPage />} />
               <Route path="reclaim" element={<ReclaimPage />} />

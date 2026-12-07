@@ -32,6 +32,7 @@ export const pages = {
   ChangePage: once(() => import("./pages/ChangePage")),
   HistoryPage: once(() => import("./pages/HistoryPage")),
   ChecksPage: once(() => import("./pages/ChecksPage")),
+  NeighboursPage: once(() => import("./pages/NeighboursPage")),
 };
 
 const dec = (s: string) => {
@@ -62,6 +63,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "change": return [pages.ChangePage];
     case "history": return [pages.HistoryPage];
     case "checks": return [pages.ChecksPage];
+    case "neighbours": return [pages.NeighboursPage];
     case "capacity": return [pages.CapacityPage];
     case "reclaim": return [pages.ReclaimPage];
     case "heatmap": return [pages.HeatmapPage];

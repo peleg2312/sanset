@@ -13,8 +13,9 @@ type Snapshot struct {
 	db *sql.DB
 
 	mu       sync.Mutex
-	reclaim  *Reclaim  // cached: a snapshot never changes
-	holdings []Holding // cached, as reclaim
+	reclaim  *Reclaim              // cached: a snapshot never changes
+	holdings []Holding             // cached, as reclaim
+	sgPorts  map[GroupKey][]string // cached, as reclaim
 
 	swMu     sync.Mutex
 	switches []Switch // cached: the flows and switch pages read it on every request

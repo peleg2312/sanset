@@ -11,9 +11,9 @@ import (
 
 // PFVolInfo is one PowerFlex volume and its latency, for the fake metrics.
 type PFVolInfo struct {
-	System, Name string
-	Base, Hot    float64 // normal and extra write latency now, ms
-	IOPS         float64
+	System, Name, Pool string
+	Base, Hot          float64 // normal and extra write latency now, ms
+	IOPS               float64
 }
 
 // NANamespace is one Trident ontap-san volume: an NVMe namespace (Path set)
@@ -175,7 +175,7 @@ func (e *Estate) openShift(sc Scale, newDev func(array, sg string, size int64, n
 						if strings.Contains(cl, "edge") && frac(key+"rb") < 0.35 {
 							hot = 4.5 + 3*frac(key+"rh")
 						}
-						e.PFVols = append(e.PFVols, PFVolInfo{System: sys.System, Name: vol.Name, Base: base, Hot: hot, IOPS: 50 + 2500*frac(key+"io")})
+						e.PFVols = append(e.PFVols, PFVolInfo{System: sys.System, Name: vol.Name, Pool: sys.Pools[0].Name, Base: base, Hot: hot, IOPS: 50 + 2500*frac(key+"io")})
 						sys.Volumes = append(sys.Volumes, vol)
 					}
 					// Released or left without a pod: what the reclaim list should find.

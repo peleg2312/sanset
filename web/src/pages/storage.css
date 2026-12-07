@@ -102,3 +102,20 @@
 .st-lead { margin: 0 4px; font-size: 14px; font-weight: 600; color: var(--ink); }
 .st-bar .st-lead { flex: 1 1 360px; }
 .st-lead .note { font-weight: 400; }
+
+/* Noisy neighbours */
+.nb-card { margin-bottom: 12px; }
+.nb-card .ph h2 { font-size: 16px; }
+.nb-kind { font: 600 12px Inter, sans-serif; color: var(--ink-2); text-transform: uppercase; letter-spacing: .04em; margin-right: 6px; }
+.nb-verdict { margin: 0; padding: 10px 16px 2px; font-size: 14px; }
+.nb-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 4px 24px; padding: 6px 16px 12px; }
+.nb-cols h3 { font-size: 14px; margin: 8px 0 4px; }
+.nb-cols h3 small { font: 500 12px Inter, sans-serif; color: var(--muted); margin-left: 8px; }
+.nb-tbl th, .nb-tbl td { padding: 5px 6px; }
+.nb-tbl th:first-child { width: 42%; }
+.nb-tbl .r { text-align: right; }
+.nb-x { font-size: 12px; color: var(--muted); }
+.nb-x.warn { color: var(--warning); font-weight: 600; }
+.nb-foot { padding: 0 16px 10px; margin: 0; }
+.nb-empty { padding: 14px 16px; }
+.nb-empty p { margin: 0 0 4px; }
