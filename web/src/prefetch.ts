@@ -36,6 +36,7 @@ export const pages = {
   CongestionPage: once(() => import("./pages/CongestionPage")),
   OpticsPage: once(() => import("./pages/OpticsPage")),
   ReplicationPage: once(() => import("./pages/ReplicationPage")),
+  SwitchHealthPage: once(() => import("./pages/SwitchHealthPage")),
 };
 
 const dec = (s: string) => {
@@ -70,6 +71,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "congestion": return [pages.CongestionPage];
     case "optics": return [pages.OpticsPage];
     case "replication": return [pages.ReplicationPage];
+    case "switch-health": return [pages.SwitchHealthPage];
     case "capacity": return [pages.CapacityPage];
     case "reclaim": return [pages.ReclaimPage];
     case "heatmap": return [pages.HeatmapPage];

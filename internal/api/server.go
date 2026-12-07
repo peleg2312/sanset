@@ -82,6 +82,7 @@ type Server struct {
 	congCache     cache[*congestionResp]
 	opticsCache   cache[*opticsResp]
 	replCache     cache[*replSet]
+	shCache       cache[*switchHealthResp]
 	naCache       cache[*naSizing]
 	latCache      cache[map[string]float64] // write latency now of every storage group and PowerFlex volume
 	srcMu         sync.Mutex
@@ -119,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/fabric/congestion", s.congestion)
 	mux.HandleFunc("GET /api/fabric/optics", s.optics)
 	mux.HandleFunc("GET /api/replication", s.replication)
+	mux.HandleFunc("GET /api/fabric/switch-health", s.switchHealth)
 	mux.HandleFunc("GET /api/flows", s.flows)
 	mux.HandleFunc("GET /api/flows/luns", s.flowLUNs)
 	mux.HandleFunc("GET /api/luns/{naa}/device-latency", s.deviceLatency)

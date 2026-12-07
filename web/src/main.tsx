@@ -48,6 +48,7 @@ const NeighboursPage = page(pages.NeighboursPage, "NeighboursPage");
 const CongestionPage = page(pages.CongestionPage, "CongestionPage");
 const OpticsPage = page(pages.OpticsPage, "OpticsPage");
 const ReplicationPage = page(pages.ReplicationPage, "ReplicationPage");
+const SwitchHealthPage = page(pages.SwitchHealthPage, "SwitchHealthPage");
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -83,6 +84,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="congestion" element={<CongestionPage />} />
               <Route path="optics" element={<OpticsPage />} />
               <Route path="replication" element={<ReplicationPage />} />
+              <Route path="switch-health" element={<SwitchHealthPage />} />
               <Route path="impact" element={<ImpactPage />} />
               <Route path="change" element={<ChangePage />} />
               <Route path="history" element={<HistoryPage />} />

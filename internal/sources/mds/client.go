@@ -161,7 +161,7 @@ func (c *Client) run(ctx context.Context, typ, format string, cmds []string) ([]
 		outs = []any{o} // one command answers an object, several an array
 	}
 	if len(outs) != len(cmds) {
-		return nil, fmt.Errorf("mds: asked %d commands, got %d outputs", len(cmds), len(outs))
+		return nil, fmt.Errorf("mds: asked %d commands, got %d outputs: %w", len(cmds), len(outs), errOutputCount)
 	}
 	res := make([]Output, len(cmds))
 	for i, x := range outs {
@@ -183,6 +183,10 @@ func (c *Client) run(ctx context.Context, typ, format string, cmds []string) ([]
 	}
 	return res, nil
 }
+
+// errOutputCount: the switch answered a joined call with fewer outputs than
+// commands (some releases stop at a command they do not know).
+var errOutputCount = errors.New("output count mismatch")
 
 // maxCommands is NX-API's limit of show commands per request.
 const maxCommands = 10

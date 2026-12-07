@@ -413,6 +413,18 @@ func (m *Metrics) series(name, q string) []gen {
 				return -11.2
 			}})
 		}
+	case "sanset_mds_health_value", "sanset_mds_health_check", "sanset_mds_health_detail":
+		for _, x := range e.switchHealth(time.Unix(int64(m.now()), 0)) {
+			if x.Name != name {
+				continue
+			}
+			l := map[string]string{}
+			for _, lb := range x.Labels {
+				l[lb.Name] = lb.Value
+			}
+			v := x.Value
+			out = append(out, gen{labels: l, f: func(float64) float64 { return v }})
+		}
 	case "sanset_powermax_storage_group_allocated_capacity":
 		// GB written in each group: 35-85% of what it is given, growing up to
 		// 6% of its size a month; backup and the OpenShift groups grow fastest.

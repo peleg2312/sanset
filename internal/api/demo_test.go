@@ -273,6 +273,28 @@ func TestDemoEstate(t *testing.T) {
 	}
 	if get(t, h, "/api/replication?show=all&kind=snapmirror", &rp); rp.Total != 8 {
 		t.Errorf("all SnapMirror: %d", rp.Total)
+
+	// Switch health: the planted core file and zone lock fail, every switch was read.
+	var sh switchHealthResp
+	if code := get(t, h, "/api/fabric/switch-health", &sh); code != 200 || sh.Fail < 2 || sh.Warn < 3 || sh.Unread != 0 || len(sh.Switches) == 0 {
+		t.Errorf("switch health: %d %+v", code, sh)
+	}
+	fails := map[string]bool{}
+	for _, s := range sh.Switches {
+		for _, c := range s.Checks {
+			if c.State == "fail" {
+				fails[c.Name] = true
+				if c.Name == "locks" && !strings.Contains(c.Reason, "VSAN 20") {
+					t.Errorf("zone lock without its detail: %q", c.Reason)
+				}
+			}
+			if c.State == "unknown" {
+				t.Errorf("%s %s unknown: %s", s.Switch, c.Name, c.Reason)
+			}
+		}
+	}
+	if !fails["cores"] || !fails["locks"] {
+		t.Errorf("switch health fails %v", fails)
 	}
 }
 

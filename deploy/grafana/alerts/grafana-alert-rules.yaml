@@ -426,6 +426,52 @@ groups:
         title: SansetOpticRxWeak
         uid: sanset-opticrxweak
       - annotations:
+          description: A Cisco MDS health check failed (core file, zone lock, module software, bootflash, CPU, memory or credit loss). The SANset Switch health page says why.
+          summary: '{{ $labels.instance }}: switch health check {{ $labels.check }} failed'
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: max by (instance, fabric, check) (last_over_time(sanset_mds_health_check[1h]))
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1.5
+                    type: gt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 0m
+        isPaused: false
+        labels:
+          severity: warning
+          team: san
+        noDataState: OK
+        title: SansetSwitchHealthFail
+        uid: sanset-switchhealthfail
+      - annotations:
           description: 'Rx power is well below its own 7-day normal, still above the warning level: a fibre or optic is starting to fail.'
           summary: '{{ $labels.instance }} {{ $labels.port }}: optic Rx power falling'
         condition: C

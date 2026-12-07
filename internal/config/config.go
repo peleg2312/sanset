@@ -224,6 +224,26 @@ type MDSOptions struct {
 	// Optics: read "show interface transceiver details" (SFP Rx/Tx power,
 	// temperature) hourly in its own call. Default true.
 	Optics *bool `yaml:"optics,omitempty"`
+	// Health: read the switch health checks (CPU, memory, bootflash, cores,
+	// locks, FCNS, modules, credit loss, uptime) in one call every
+	// HealthEvery (default 6h). Default true. docs/switch-health.md.
+	Health      *bool    `yaml:"health,omitempty"`
+	HealthEvery Duration `yaml:"health_every,omitempty"`
+}
+
+// ReadHealth reports whether the switch health checks are read.
+func (o MDSOptions) ReadHealth() bool { return o.Health == nil || *o.Health }
+
+// HealthInterval is how often the health checks are read (default 6h, at least 1h).
+func (o MDSOptions) HealthInterval() time.Duration {
+	switch d := o.HealthEvery.Duration; {
+	case d == 0:
+		return 6 * time.Hour
+	case d < time.Hour:
+		return time.Hour
+	default:
+		return d
+	}
 }
 
 // ReadOptics reports whether this switch's SFP readings are read.

@@ -39,6 +39,7 @@ const icons: Record<string, string> = {
   checks: "M4 6l2 2 4-4 M4 13l2 2 4-4 M4 20l2 2 4-4 M13 6h8 M13 13h8 M13 20h8",
   neighbours: "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M2 20c0-3 2.7-5 6-5s6 2 6 5 M14.5 15.2c.5-.1 1-.2 1.5-.2 3.3 0 6 2 6 5",
   congestion: "M3 12h4l2-5 3 10 2-5h7 M17 8l4 4-4 4",
+  switchhealth: "M4 5h16v6H4z M4 13h16v6H4z M7 8h.01 M7 16h.01 M11 8h6 M11 16h6",
   optics: "M3 12h7 M14 12h7 M10 8h4v8h-4z M5 9l-2 3 2 3 M19 9l2 3-2 3",
   replication: "M4 7h11 M12 4l3 3-3 3 M20 17H9 M12 14l-3 3 3 3",
   history: "M12 7v5l3 2 M3.5 12a8.5 8.5 0 1 0 2.5-6 M3 3v4h4",
@@ -109,6 +110,7 @@ export function Layout() {
           <Item to="/checks" icon="checks" label="Health checks" />
           <Item to="/congestion" icon="congestion" label="Congestion" />
           <Item to="/optics" icon="optics" label="Optics" />
+          <Item to="/switch-health" icon="switchhealth" label="Switch health" />
           <Item to="/flows" icon="flows" label="SAN flows" />
           <Item to="/history" icon="history" label="What changed" />
           <Item to="/change" icon="change" label="Check a change" />

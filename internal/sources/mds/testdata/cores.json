@@ -1,0 +1,4 @@
+{"TABLE_cores": {"ROW_cores": [
+  {"module": "1", "instance": "1", "process_name": "fcdomain", "pid": "4521", "date": "2026-12-03 04:11:52"},
+  {"module": "5", "instance": "1", "process_name": "snmpd", "pid": "3310", "date": "2026-08-14 22:01:07"}
+]}}

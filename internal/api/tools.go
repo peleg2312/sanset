@@ -315,6 +315,21 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "fabric_switch_health", Title: "MDS switch health",
+		Description: "Cisco MDS switch health checks, read every few hours with plain show commands: CPU, memory, bootflash free space, " +
+			"core files, CFS and zone locks held, FCNS vs FLOGI count, module software mismatch or failed module, credit-loss events in 7 days, " +
+			"uptime and last reload. Each check is pass, warn, fail or unknown (not read) with a one-line reason; switches worst first. " +
+			"switch=<name> for one switch.",
+		Schema: obj(map[string]any{"switch": pStr("one switch's name")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{}
+			if sw := a.str("switch"); sw != "" {
+				q.Set("switch", sw)
+			}
+			return s.get(ctx, "/api/fabric/switch-health", q)
+		},
+	},
+	{
 		Name: "vm_latency", Title: "VM latency history",
 		Description: "One VM's write/read latency (ms) and IOPS over a time range, summarised as now, average, peak and when the peak was. " +
 			"Use to see whether a problem is new, recurring or over.",

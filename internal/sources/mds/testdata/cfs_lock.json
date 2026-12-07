@@ -1,0 +1,2 @@
+{"TABLE_cfs_lock": {"ROW_cfs_lock": {"application_name": "device-alias", "scope": "Physical-fc-ip", "switch_wwn": "20:00:00:2a:6a:00:00:01",
+  "ip_address": "10.1.1.5", "user_name": "admin", "user_type": "CLI/SNMP v3", "hostname": "mds-a2"}}}
