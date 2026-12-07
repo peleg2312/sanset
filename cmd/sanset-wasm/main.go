@@ -1,0 +1,145 @@
+//go:build js && wasm
+
+// Command sanset-wasm is the clickable browser demo: the real `sanset api`
+// handlers, the demo estate (internal/demo) and its fake metrics, all running
+// inside the page. SQLite is SQLite's own WebAssembly build (internal/sqlitejs).
+// The UI's fetch("/api/...") calls are routed to sansetFetch instead of a server.
+// A developer tool, like sanset-demo: the chart and the air-gap bundle never ship it.
+//
+//	make demo-web   # builds web/dist-demo
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"syscall/js"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/api"
+	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/demo"
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+var handler http.Handler
+
+func main() {
+	js.Global().Set("sansetBoot", js.FuncOf(func(_ js.Value, args []js.Value) any {
+		vms, hosts, prebuilt, progress := args[0].Int(), args[1].Int(), args[2].Bool(), args[3]
+		return promise(func() (any, error) { return boot(vms, hosts, prebuilt, progress) })
+	}))
+	js.Global().Set("sansetFetch", js.FuncOf(func(_ js.Value, args []js.Value) any {
+		method, url, body := args[0].String(), args[1].String(), ""
+		if len(args) > 2 && args[2].Type() == js.TypeString {
+			body = args[2].String()
+		}
+		return promise(func() (any, error) { return serve(method, url, body) })
+	}))
+	if cb := js.Global().Get("sansetLoaded"); cb.Type() == js.TypeFunction {
+		cb.Invoke()
+	}
+	select {}
+}
+
+// promise runs fn off the JS event loop and resolves with its answer.
+func promise(fn func() (any, error)) js.Value {
+	return js.Global().Get("Promise").New(js.FuncOf(func(_ js.Value, a []js.Value) any {
+		resolve, reject := a[0], a[1]
+		go func() {
+			v, err := fn()
+			if err != nil {
+				reject.Invoke(err.Error())
+				return
+			}
+			resolve.Invoke(v)
+		}()
+		return nil
+	}))
+}
+
+// boot makes the estate and the API. With prebuilt, the page has already put
+// a topology.db built by `sanset-demo -vms N -hosts M` (same estate) at /topology.db,
+// which loads much faster than building it here.
+func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
+	say := func(s string) {
+		if progress.Type() == js.TypeFunction {
+			progress.Invoke(s)
+		}
+	}
+	t0 := time.Now()
+	say(fmt.Sprintf("Generating %d VMs on %d ESXi hosts…", vms, hosts))
+	e := demo.Build(demo.Scale{VCenters: demo.Full.VCenters, Hosts: hosts, VMs: vms})
+	const db = "/topology.db"
+	if !prebuilt {
+		say("Building the topology snapshot (SQLite)…")
+		st, err := topology.BuildInPlace(context.Background(), db, e.Exports, e.Inputs)
+		if err != nil {
+			return nil, fmt.Errorf("build topology: %w", err)
+		}
+		log.Printf("topology built in %v: %+v", st.Duration.Round(time.Millisecond), st)
+	}
+	say("Opening the API…")
+	snaps := &api.Snapshots{}
+	if err := snaps.LoadFile(db); err != nil {
+		return nil, err
+	}
+	srcs, cfg := sources(e)
+	metrics := &demo.Metrics{E: e, Sources: srcs}
+	s := &api.Server{
+		Snaps:   snaps,
+		Sources: api.SourceList(cfg),
+		Metrics: &api.VMClient{URL: "http://metrics.demo", Client: &http.Client{Transport: local{metrics}}},
+	}
+	handler = s.Handler()
+	return fmt.Sprintf("ready in %.1fs", time.Since(t0).Seconds()), nil
+}
+
+// sources is the same source list sanset-demo writes into its config.
+func sources(e *demo.Estate) ([]demo.Source, []config.Source) {
+	var srcs []demo.Source
+	var cfg []config.Source
+	add := func(typ, name string, every time.Duration) {
+		srcs = append(srcs, demo.Source{Type: typ, Name: name})
+		cfg = append(cfg, config.Source{Type: typ, Name: name, URL: "https://" + name + ".example.local", Interval: config.Duration{Duration: every}})
+	}
+	add("aria", "aria-01", 5*time.Minute)
+	add("aria", "aria-02", 5*time.Minute)
+	for i := 1; i <= 5; i++ {
+		add("unisphere", fmt.Sprintf("unis%02d", i), 5*time.Minute)
+	}
+	for _, sw := range e.MDS {
+		add("mds", sw, 5*time.Minute)
+	}
+	add("ucs", "ucs-central", 24*time.Hour)
+	return srcs, cfg
+}
+
+// local is an http.RoundTripper that calls a handler in this process.
+type local struct{ h http.Handler }
+
+func (l local) RoundTrip(r *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	l.h.ServeHTTP(rec, r)
+	return rec.Result(), nil
+}
+
+// serve answers one UI request: {status, body}.
+func serve(method, url, body string) (any, error) {
+	if handler == nil {
+		return nil, fmt.Errorf("demo not booted")
+	}
+	req := httptest.NewRequest(method, url, strings.NewReader(body))
+	req.Header.Set("Accept", "application/json")
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	b, _ := io.ReadAll(rec.Body)
+	return map[string]any{"status": rec.Code, "body": string(b), "type": rec.Header().Get("Content-Type")}, nil
+}
