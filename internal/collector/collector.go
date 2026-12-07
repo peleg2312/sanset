@@ -535,13 +535,20 @@ func (c *Collector) leaderProxy(r *http.Request) http.Handler {
 // and volume's 4-week normal write latency (every 6 hours: it reads 28 days)
 // and each pool's capacity runway (every 15 minutes). Both are state series, re-emitted
 // every 5 minutes until the next run, so alerts never see a gap.
+// BaselineTimeout bounds the 6-hourly 28-day baseline queries.
+const BaselineTimeout = 3 * time.Minute
+
 func (c *Collector) insightsJob(q *metrics.VMClient) sched.Job {
 	var lastBase time.Time
 	return func(ctx context.Context, now time.Time) error {
 		var all []metrics.Sample
 		var errs []error
 		if now.Sub(lastBase) >= 6*time.Hour {
-			b, err := api.BaselineSamples(ctx, q, now)
+			// The 28-day median reads four weeks of every storage group and
+			// volume: give it longer than an interactive query.
+			bctx, cancel := context.WithTimeout(ctx, BaselineTimeout)
+			b, err := api.BaselineSamples(bctx, q, now)
+			cancel()
 			all = append(all, b...)
 			if err == nil {
 				lastBase = now

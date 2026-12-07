@@ -106,7 +106,11 @@ func (g *GapChecker) Run(ctx context.Context, now time.Time) []GapResult {
 		// stops sending is caught by sanset_source_last_success_timestamp.
 		r := GapResult{Source: c.Source, Instance: c.Instance, Latest: 1}
 		q := fmt.Sprintf(`count(count_over_time(%s{instance=%q}[%ds]))`, c.Metric, c.Instance, int(g.Interval.Seconds()))
-		series, err := g.Q.QueryRange(ctx, q, start, end, g.Interval)
+		// Each source gets its own deadline, so one slow query cannot use up
+		// the whole run and leave the other sources unchecked.
+		qctx, cancel := context.WithTimeout(ctx, DefaultQueryTimeout)
+		series, err := g.Q.QueryRange(qctx, q, start, end, g.Interval)
+		cancel()
 		if err != nil {
 			r.Err = err
 			out = append(out, r)

@@ -45,7 +45,9 @@ func NewVMClient(url string, r config.MetricsRead) (*VMClient, error) {
 			}
 			tlsCfg.RootCAs = pool
 		}
-		c.Client = &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: tlsCfg}}
+		// No client Timeout: each query is bounded by its context (see
+		// QueryRange), so a long job such as the 28-day baseline can run longer.
+		c.Client = &http.Client{Transport: &http.Transport{Proxy: nil, TLSClientConfig: tlsCfg}}
 	}
 	if r.Username != "" || r.PasswordFile != "" {
 		user, pwFile := r.Username, r.PasswordFile
@@ -61,9 +63,9 @@ func NewVMClient(url string, r config.MetricsRead) (*VMClient, error) {
 // defaultClient is shared by every VMClient without its own Client, so the
 // process keeps one pool of keep-alive connections to vmauth. A client per
 // query left a Transport (and its idle connections and file descriptors)
-// behind on every call.
+// behind on every call. It has no Timeout: the context of each query is
+// the deadline (DefaultQueryTimeout when it has none).
 var defaultClient = &http.Client{
-	Timeout: 20 * time.Second,
 	Transport: &http.Transport{
 		Proxy:               nil, // dark site: never through a proxy
 		MaxIdleConnsPerHost: 32,
@@ -77,18 +79,32 @@ type Series struct {
 	Points [][2]float64
 }
 
-// QueryRange runs a PromQL range query.
+// DefaultQueryTimeout bounds a query whose context has no deadline.
+const DefaultQueryTimeout = 30 * time.Second
+
+// QueryRange runs a PromQL range query. It is sent as a POST form: the API
+// builds selectors of hundreds of VM names, and a GET URL of 10+ KB is
+// rejected by vmauth and proxies. The query carries VictoriaMetrics'
+// timeout parameter, set to what is left of ctx's deadline, so the server
+// stops work whose answer nobody would read.
 func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error) {
-	v := url.Values{
-		"query": {q},
-		"start": {strconv.FormatInt(start.Unix(), 10)},
-		"end":   {strconv.FormatInt(end.Unix(), 10)},
-		"step":  {strconv.Itoa(int(step.Seconds())) + "s"},
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, DefaultQueryTimeout)
+		defer cancel()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL+"/api/v1/query_range?"+v.Encode(), nil)
+	v := url.Values{
+		"query":   {q},
+		"start":   {strconv.FormatInt(start.Unix(), 10)},
+		"end":     {strconv.FormatInt(end.Unix(), 10)},
+		"step":    {strconv.Itoa(int(step.Seconds())) + "s"},
+		"timeout": {queryTimeout(ctx, time.Now())},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL+"/api/v1/query_range", strings.NewReader(v.Encode()))
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if c.Auth != nil {
 		c.Auth(req)
 	}
@@ -128,6 +144,13 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 		out = append(out, Series{Labels: r.Metric, Points: r.Values})
 	}
 	return out, nil
+}
+
+// queryTimeout is the time left until ctx's deadline as a VictoriaMetrics
+// duration: whole seconds, rounded down, at least 1s. ctx must have a deadline.
+func queryTimeout(ctx context.Context, now time.Time) string {
+	dl, _ := ctx.Deadline()
+	return strconv.FormatInt(max(int64(dl.Sub(now)/time.Second), 1), 10) + "s"
 }
 
 // points are the [unix seconds, "value"] pairs of one query_range series.

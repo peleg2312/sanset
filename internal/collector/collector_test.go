@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -263,5 +264,48 @@ func TestNewLeaderKeepsTheAPISnapshot(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("after this term's build: %d, want 200", resp.StatusCode)
+	}
+}
+
+type nopSink struct{}
+
+func (nopSink) Write(context.Context, []metrics.Sample) error { return nil }
+
+// The 28-day baseline queries get BaselineTimeout, not the job's (shorter or
+// longer) deadline; the runway queries keep the job's.
+func TestInsightsJobBaselineDeadline(t *testing.T) {
+	var mu sync.Mutex
+	timeouts := map[string]string{} // "baseline" | "other" -> last timeout sent
+	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		kind := "other"
+		if strings.Contains(r.FormValue("query"), "[28d]") {
+			kind = "baseline"
+		}
+		mu.Lock()
+		timeouts[kind] = r.FormValue("timeout")
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"status":"success","data":{"result":[]}}`))
+	}))
+	defer vm.Close()
+	for _, tc := range []struct {
+		name     string
+		job      time.Duration
+		baseline []string
+		other    []string
+	}{
+		{"job deadline longer", 7 * time.Minute, []string{"180s", "179s"}, []string{"420s", "419s"}},
+		{"job deadline shorter wins", time.Minute, []string{"60s", "59s"}, []string{"60s", "59s"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Collector{sink: nopSink{}, lv: metrics.NewLastValues(time.Hour)}
+			ctx, cancel := context.WithTimeout(context.Background(), tc.job)
+			defer cancel()
+			_ = c.insightsJob(&metrics.VMClient{URL: vm.URL})(ctx, time.Now())
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Contains(tc.baseline, timeouts["baseline"]) || !slices.Contains(tc.other, timeouts["other"]) {
+				t.Fatalf("timeouts %v, want baseline in %v, other in %v", timeouts, tc.baseline, tc.other)
+			}
+		})
 	}
 }

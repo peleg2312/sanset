@@ -126,7 +126,7 @@ func TestLatency(t *testing.T) {
 	queries := map[string]bool{}
 	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		queries[r.URL.Query().Get("query")] = true
+		queries[r.FormValue("query")] = true
 		mu.Unlock()
 		w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"vm":"db\"01"},"values":[[1765087500,"2.5"],[1765087800,"3"]]}]}}`))
 	}))

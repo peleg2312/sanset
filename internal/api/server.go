@@ -275,9 +275,11 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 	res := make([][]Series, len(names))
 	errs := make([]error, len(names))
 	loads := make([]func(), len(names))
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
 	for i, m := range names {
 		q := fmt.Sprintf(`%s{vm=%s}`, m, strconv.Quote(r.PathValue("name")))
-		loads[i] = func() { res[i], errs[i] = s.Metrics.QueryRange(r.Context(), q, end.Add(-rng), end, step) }
+		loads[i] = func() { res[i], errs[i] = s.Metrics.QueryRange(ctx, q, end.Add(-rng), end, step) }
 	}
 	parallel(loads...)
 	out := map[string][]Series{}
