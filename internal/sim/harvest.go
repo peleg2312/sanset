@@ -1,0 +1,156 @@
+package sim
+
+import (
+	"bytes"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+)
+
+// SimVol is one ONTAP volume a fake Harvest exporter reports.
+type SimVol struct {
+	Cluster, SVM, Name, Aggr, Node string
+	Type, AutosizeMode             string
+	Size, SnapUsed, Overwrite, Max int64
+	ReservePct                     float64
+	LUNs                           []SimLUN
+}
+
+// SimLUN is one ONTAP LUN: its name, 12-character serial and sizes.
+type SimLUN struct {
+	Name, Serial string
+	Size, Used   int64
+}
+
+// ONTAPName is the name of the i-th ONTAP cluster.
+func ONTAPName(i int) string { return fmt.Sprintf("ntap-%02d", i+1) }
+
+const (
+	sGiB = int64(1) << 30
+	sTiB = int64(1) << 40
+)
+
+// ONTAPVolumes lays out the volumes of ONTAP cluster idx: LUN volumes with
+// 1 to 6 LUNs (most sized right, about one in eight too big, one in twelve
+// too small, one in twenty a thick LUN with fractional reserve), a few NAS
+// volumes without LUNs and SnapMirror destinations. The LUNs ESXi sees
+// (NetAppLUNs) go to their cluster round robin.
+func (e *Estate) ONTAPVolumes(idx int) []SimVol {
+	s := e.Scale
+	if s.ONTAPClusters == 0 {
+		return nil
+	}
+	cl := ONTAPName(idx)
+	esx := []string{}
+	for i, sn := range e.NetAppLUNs {
+		if i%s.ONTAPClusters == idx {
+			esx = append(esx, sn)
+		}
+	}
+	want := s.ONTAPLUNs / s.ONTAPClusters
+	var vols []SimVol
+	n := 0
+	for v := 0; n < want; v++ {
+		key := fmt.Sprintf("%s/%d", cl, v)
+		node := fmt.Sprintf("%s-%02d", cl, 1+fnvIdx(key, 4))
+		vol := SimVol{Cluster: cl, SVM: fmt.Sprintf("svm_san%d", 1+v%3), Name: fmt.Sprintf("vol_san_%04d", v), Node: node,
+			Aggr: "aggr1_" + strings.TrimPrefix(node, cl+"-"), Type: "rw", AutosizeMode: "off"}
+		var total int64
+		for l := 0; l < 1+fnvIdx(key+"n", 6) && n < want; l++ {
+			sn := fmt.Sprintf("80Kv%02d%06d", idx, n)
+			if len(esx) > 0 { // the LUNs ESXi sees come first
+				sn, esx = esx[0], esx[1:]
+			}
+			size := int64(100*(1+fnvIdx(key+fmt.Sprint(l), 20))) * sGiB
+			vol.LUNs = append(vol.LUNs, SimLUN{Name: fmt.Sprintf("lun_%04d_%d", v, l), Serial: sn, Size: size, Used: size * int64(30+fnvIdx(sn, 60)) / 100})
+			total += size
+			n++
+		}
+		snap := total * int64(fnvIdx(key+"s", 6)) / 100
+		over := 112 + fnvIdx(key+"o", 6) // % of the LUNs
+		switch {
+		case v%8 == 3: // too big
+			over = 140 + fnvIdx(key+"b", 120)
+		case v%12 == 5: // snapshots spill
+			snap, over = total*int64(15+fnvIdx(key+"x", 10))/100, 105
+		case v%20 == 9: // thick, fractional reserve 100%
+			vol.Overwrite = total
+			over = 205 + fnvIdx(key+"t", 3)
+		case v%25 == 11: // autosize on, a little tight
+			vol.AutosizeMode, vol.Max, over = "grow", total*2, 104
+		case v%10 == 7: // snapshot reserve 20%, sized for it
+			vol.ReservePct, over = 20, 140+fnvIdx(key+"r", 5)
+		}
+		vol.Size = (total*int64(over)/100 + sGiB - 1) / sGiB * sGiB
+		vol.SnapUsed = snap
+		vols = append(vols, vol)
+	}
+	for v := 0; v < 6; v++ { // NAS volumes and mirrors: no right-sizing
+		node := fmt.Sprintf("%s-%02d", cl, 1+v%4)
+		vol := SimVol{Cluster: cl, SVM: "svm_nas", Name: fmt.Sprintf("vol_nas_%02d", v), Node: node, Aggr: "aggr1_" + strings.TrimPrefix(node, cl+"-"),
+			Type: "rw", AutosizeMode: "grow_shrink", Size: 10 * sTiB, SnapUsed: sTiB / 2, Max: 20 * sTiB}
+		if v >= 4 {
+			vol.SVM, vol.Name, vol.Type = "svm_dr", fmt.Sprintf("vol_dst_%02d", v), "dp"
+			vol.LUNs = []SimLUN{{Name: "lun_dst", Serial: fmt.Sprintf("80Kw%02d%06d", idx, v), Size: sTiB, Used: sTiB / 3}}
+		}
+		vols = append(vols, vol)
+	}
+	return vols
+}
+
+// Harvest serves what a Harvest poller's Prometheus exporter serves for one
+// ONTAP cluster: the Volume and Lun objects of the Rest collector, with
+// Harvest's metric and label names.
+func (e *Estate) Harvest(idx int) http.Handler {
+	vols := e.ONTAPVolumes(idx)
+	var b bytes.Buffer
+	esc := func(s string) string { return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) }
+	line := func(name string, l map[string]string, v float64) {
+		keys := make([]string, 0, len(l))
+		for k := range l {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		b.WriteString(name)
+		b.WriteByte('{')
+		for i, k := range keys {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, `%s="%s"`, k, esc(l[k]))
+		}
+		fmt.Fprintf(&b, "} %g\n", v)
+	}
+	for _, v := range vols {
+		vl := map[string]string{"datacenter": "sim", "cluster": v.Cluster, "svm": v.SVM, "volume": v.Name, "aggr": v.Aggr, "node": v.Node, "style": "flexvol"}
+		line("volume_size", vl, float64(v.Size))
+		line("volume_snapshot_reserve_percent", vl, v.ReservePct)
+		line("volume_snapshots_size_used", vl, float64(v.SnapUsed))
+		line("volume_overwrite_reserve_total", vl, float64(v.Overwrite))
+		line("volume_autosize_maximum_size", vl, float64(v.Max))
+		ll := map[string]string{"type": v.Type, "autosize_mode": v.AutosizeMode, "snapshot_policy": "default", "snapshot_autodelete": "false"}
+		for k, x := range vl {
+			ll[k] = x
+		}
+		line("volume_labels", ll, 1)
+		for _, l := range v.LUNs {
+			lb := map[string]string{"datacenter": "sim", "cluster": v.Cluster, "svm": v.SVM, "volume": v.Name, "lun": l.Name, "node": v.Node, "qtree": ""}
+			line("lun_size", lb, float64(l.Size))
+			line("lun_size_used", lb, float64(l.Used))
+			lb["serial_hex"] = hex.EncodeToString([]byte(l.Serial))
+			lb["state"] = "online"
+			line("lun_labels", lb, 1)
+		}
+	}
+	body := b.Bytes()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/metrics" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		w.Write(body)
+	})
+}

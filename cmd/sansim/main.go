@@ -7,6 +7,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -16,6 +17,7 @@ import (
 	"encoding/pem"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"math/big"
 	"net"
@@ -33,6 +35,7 @@ func main() {
 	scale := flag.String("scale", "full", "full or small")
 	port := flag.Int("port", 19000, "first port")
 	vm := flag.String("vm", "http://127.0.0.1:8428", "VictoriaMetrics URL")
+	push := flag.Duration("harvest-push", time.Minute, "copy the fake Harvest exporters into VictoriaMetrics this often (0: off)")
 	flag.Parse()
 	s := sim.Full
 	if *scale == "small" {
@@ -79,6 +82,20 @@ func main() {
 	for i := 0; i < s.OCPClusters; i++ {
 		serve(fmt.Sprintf("ocp-%d", i+1), "openshift", e.OpenShift(i), "")
 	}
+	// Harvest exporters (plain HTTP /metrics, one per ONTAP cluster). On site
+	// vmagent scrapes them; here a stand-in copies them into VictoriaMetrics.
+	var harvest []string
+	for i := 0; i < s.ONTAPClusters; i++ {
+		addr := fmt.Sprintf("127.0.0.1:%d", p)
+		p++
+		ln, err := net.Listen("tcp", addr)
+		must(err)
+		go http.Serve(ln, e.Harvest(i))
+		harvest = append(harvest, "http://"+addr+"/metrics")
+	}
+	if *push > 0 && len(harvest) > 0 {
+		go scrape(harvest, *vm+"/api/v1/import/prometheus", *push)
+	}
 	cfg := fmt.Sprintf(`# Written by sansim. Points SANset at the simulated estate.
 api: {listen: "127.0.0.1:18100", collector_url: "http://127.0.0.1:18080", snapshot_dir: %[1]s/api, vmauth_url: "%[2]s"}
 collector:
@@ -92,8 +109,34 @@ sources:
 %[3]s
 `, *dir, *vm, strings.Join(srcs, "\n"))
 	must(os.WriteFile(filepath.Join(*dir, "config.yaml"), []byte(cfg), 0o644))
-	log.Printf("%d fake sources on ports %d-%d; config %s", len(srcs), *port, p-1, filepath.Join(*dir, "config.yaml"))
+	log.Printf("%d fake sources and %d Harvest exporters on ports %d-%d; config %s", len(srcs), len(harvest), *port, p-1, filepath.Join(*dir, "config.yaml"))
 	select {}
+}
+
+// scrape is a vmagent stand-in: it reads each exporter and posts the text
+// to VictoriaMetrics' Prometheus import, every interval.
+func scrape(targets []string, importURL string, every time.Duration) {
+	c := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	for {
+		n := 0
+		for _, t := range targets {
+			resp, err := c.Get(t)
+			if err != nil {
+				continue
+			}
+			body, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil {
+				continue
+			}
+			if r, err := c.Post(importURL, "text/plain", bytes.NewReader(body)); err == nil {
+				r.Body.Close()
+				n += bytes.Count(body, []byte("\n"))
+			}
+		}
+		log.Printf("harvest: %d samples into VictoriaMetrics", n)
+		time.Sleep(every)
+	}
 }
 
 func selfSigned() (tls.Certificate, []byte) {

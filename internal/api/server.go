@@ -68,6 +68,7 @@ type Server struct {
 	diagCache     cache[*Diagnosis]
 	flowCache     cache[*flowSet]
 	insCache      cache[*insightsResp]
+	naCache       cache[*naSizing]
 	latCache      cache[map[string]float64] // write latency now of every storage group and PowerFlex volume
 	srcMu         sync.Mutex
 }
@@ -169,6 +170,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/reclaim", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return reclaimPage(r, t)
 	}))
+	mux.HandleFunc("GET /api/reclaim/netapp", s.netappSizing)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if _, err := s.Snaps.Get(); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
