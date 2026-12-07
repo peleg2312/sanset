@@ -22,6 +22,9 @@ const (
 	headWarn, headBad         = 85.0, 100.0 // ONTAP headroom used: % of the optimal point
 	oioWarn, oioBad           = 32.0, 64.0  // VM outstanding I/O (vSCSI queue 32-64 per disk)
 	readyWarn, readyBad       = 5.0, 10.0   // VM CPU ready, %
+	partialWarn, partialBad   = 10.0, 30.0  // ONTAP LUN writes that are not 4 KB aligned, %
+	fcpUtilWarn, fcpUtilBad   = 70.0, 90.0  // ONTAP FC target port utilisation, %
+	fcpFullWarn, fcpFullBad   = 1.0, 10.0   // ONTAP FC target port over its command limit, per second
 	netappNAA                 = "naa.600a0980"
 )
 
@@ -39,11 +42,13 @@ type platformData struct {
 	host    string
 	hostVMs []string
 
-	pfW, pfWNorm, pfWPk, pfR, pfIO, pfIONorm         map[string]float64
-	poolRebuild, poolRebal, poolDeg, poolIO, poolIOn map[string]float64
-	sdsDisk, sdsDiskPk                               map[string]float64
+	pfW, pfWNorm, pfWPk, pfR, pfRNorm, pfIO, pfIONorm map[string]float64
+	poolRebuild, poolRebal, poolDeg, poolIO, poolIOn  map[string]float64
+	sdsDisk, sdsDiskPk                                map[string]float64
 
 	naW, naWNorm, naWPk, naR, naIO, naIONorm, naRemote, naQFull map[string]float64
+	naPartial                                                   map[string]float64 // svm/volume/lun -> % of writes not aligned
+	fcpUtil, fcpFull                                            map[string]float64 // node/port -> %, per second
 	naDelay                                                     map[string]float64 // svm/volume/resource -> ms
 	nodeHead, aggrHead                                          map[string]float64
 	aggrOf                                                      map[string]float64 // svm/volume/aggr -> 1
@@ -123,6 +128,7 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 		q.run(by+"(quantile_over_time(0.5, sanset_powerflex_volume_write_latency_ms"+vs+"[28d]))", vk, &p.pfWNorm)
 		q.run(by+"(max_over_time(sanset_powerflex_volume_write_latency_ms"+vs+"[24h]))", vk, &p.pfWPk)
 		q.run(by+"(avg_over_time(sanset_powerflex_volume_read_latency_ms"+vs+"[15m]))", vk, &p.pfR)
+		q.run(by+"(quantile_over_time(0.5, sanset_powerflex_volume_read_latency_ms"+vs+"[28d]))", vk, &p.pfRNorm)
 		q.run("sum by (system, volume) (avg_over_time({__name__=~\"sanset_powerflex_volume_(read|write)_iops\",system=~"+metricRE(uniq(sys))+",volume=~"+metricRE(uniq(vols))+"}[15m]))", vk, &p.pfIO)
 		q.run("sum by (system, volume) (quantile_over_time(0.5, {__name__=~\"sanset_powerflex_volume_(read|write)_iops\",system=~"+metricRE(uniq(sys))+",volume=~"+metricRE(uniq(vols))+"}[28d]))", vk, &p.pfIONorm)
 		ps := fmt.Sprintf("{system=~%s,pool=~%s}", metricRE(uniq(sys)), metricRE(uniq(pools)))
@@ -190,6 +196,7 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 	sub.run(by+"(quantile_over_time(0.5, lun_total_ops"+ls+"[28d]))", lkey, &p.naIONorm)
 	sub.run(by+"(avg_over_time(lun_remote_ops"+ls+"[15m]))", lkey, &p.naRemote)
 	sub.run(by+"(avg_over_time(lun_queue_full"+ls+"[15m]))", lkey, &p.naQFull)
+	sub.run(by+"(avg_over_time(lun_write_partial_blocks"+ls+"[15m]))", lkey, &p.naPartial)
 	vs := fmt.Sprintf("{svm=~%s,volume=~%s}", metricRE(uniq(svms)), metricRE(uniq(vols)))
 	dk := func(l map[string]string) string { return l["svm"] + "/" + l["volume"] + "/" + l["resource"] }
 	// Where ONTAP spends the time (delay centers), from Harvest's workload
@@ -201,6 +208,11 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 	nk := func(l map[string]string) string { return l["node"] }
 	// Headroom: how far the node CPU is along its latency/throughput curve, 100% = the optimal point.
 	sub.run("max by (node) (avg_over_time(headroom_cpu_current_utilization"+ns+"[15m]) / avg_over_time(headroom_cpu_optimal_point_utilization"+ns+"[15m])) * 100", nk, &p.nodeHead)
+	// The node's FC target ports (Harvest fcp object): how busy each is and
+	// how often it had more commands outstanding than it takes.
+	pk := func(l map[string]string) string { return l["node"] + "/" + l["port"] }
+	sub.run("max by (node, port) (avg_over_time(fcp_util_percent"+ns+"[15m]))", pk, &p.fcpUtil)
+	sub.run("max by (node, port) (avg_over_time(fcp_threshold_full"+ns+"[15m]))", pk, &p.fcpFull)
 	sub.wg.Wait()
 	var aggrs []string
 	for k := range p.aggrOf {
@@ -281,7 +293,8 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 			if lat.State == "bad" || lat.State == "warn" {
 				lat.Note = fmt.Sprintf("%.1f× its 4-week normal", *now / *norm)
 			}
-			rd := Check{Label: "Read latency", Unit: "ms", Now: ptr(p.pfR, id), State: stateOf(ptr(p.pfR, id))}
+			rn := ptr(p.pfRNorm, id)
+			rd := Check{Label: "Read latency", Unit: "ms", Now: ptr(p.pfR, id), Normal: rn, State: latCheck(ptr(p.pfR, id), rn)}
 			vols = append(vols, DiagItem{Name: r.volume, Sub: "PowerFlex " + r.system + ", pool " + r.pool, Checks: []Check{lat, rd, iopsCheck(ptr(p.pfIO, id), ptr(p.pfIONorm, id))}})
 			pk := r.system + "/" + r.pool
 			if poolSeen[pk] {
@@ -371,8 +384,12 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 			if qf.State != "ok" && qf.State != "nodata" {
 				qf.Note = "the LUN told the host to back off"
 			}
+			mis := limitCheck("Misaligned writes", "%", ptr(p.naPartial, id), nil, partialWarn, partialBad)
+			if mis.State == "bad" || mis.State == "warn" {
+				mis.Note = "writes that do not start on a 4 KB block: ONTAP reads the block first (read-modify-write)"
+			}
 			luns = append(luns, DiagItem{Name: l.lun, Sub: fmt.Sprintf("NetApp %s, SVM %s, volume %s", l.cluster, l.svm, l.volume),
-				Checks: []Check{lat, rd, iopsCheck(ptr(p.naIO, id), ptr(p.naIONorm, id)), ind, qf}})
+				Checks: []Check{lat, rd, iopsCheck(ptr(p.naIO, id), ptr(p.naIONorm, id)), ind, qf, mis}})
 			vk := l.svm + "/" + l.volume
 			if !volSeen[vk] {
 				volSeen[vk] = true
@@ -417,6 +434,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 						items = append(items, ac)
 					}
 				}
+				items = append(items, p.fcpChecks(l.node)...)
 				nodes = append(nodes, DiagItem{Name: l.node, Sub: "node owning the LUN", Checks: items})
 			}
 		}
@@ -434,6 +452,34 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 		}
 	}
 	return hops
+}
+
+// fcpChecks are the busiest FC target port of an ONTAP node: utilisation and
+// how often it ran out of command slots (queue full to the hosts).
+func (p *platformData) fcpChecks(node string) []Check {
+	worstOf := func(m map[string]float64) (port string, v *float64) {
+		for k, x := range m {
+			if n, pt, ok := strings.Cut(k, "/"); ok && n == node && (v == nil || x > *v || x == *v && pt < port) {
+				x := x
+				port, v = pt, &x
+			}
+		}
+		return port, v
+	}
+	up, u := worstOf(p.fcpUtil)
+	fp, f := worstOf(p.fcpFull)
+	if u == nil && f == nil {
+		return nil
+	}
+	uc := limitCheck("FC target port utilisation", "%", u, nil, fcpUtilWarn, fcpUtilBad)
+	if up != "" {
+		uc.Note = "busiest port " + up
+	}
+	fc := limitCheck("FC target port queue full", "per s", f, nil, fcpFullWarn, fcpFullBad)
+	if fc.State == "bad" || fc.State == "warn" {
+		fc.Note = "port " + fp + ": more commands outstanding than it takes, so hosts are told to wait"
+	}
+	return []Check{uc, fc}
 }
 
 // hostChecks are the VM-side checks: its queued I/O, CPU ready and how many
@@ -482,6 +528,19 @@ func pctOf(part, total float64) *float64 {
 	return &v
 }
 
+// fabricOff tells whether a switch port on the path has a fault the fabric
+// rules explain (credit loss, TxWait, CRC errors, line rate).
+func fabricOff(find func(k, label string, states ...string) (*DiagItem, *Check)) bool {
+	for _, side := range []string{"host-port", "array-port"} {
+		for _, l := range []string{"Credit loss", "TxWait", "CRC errors", "Utilisation"} {
+			if it, _ := find(side, l, "bad"); it != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // platformVerdict explains a slow VM on PowerFlex or ONTAP. It is called
 // with the same set/find helpers as the PowerMax rules.
 func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) (*DiagItem, *Check),
@@ -528,6 +587,16 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 				"Find which volumes drive the extra IOPS (heatmap, PowerFlex).")
 			return
 		}
+		if r := findCheck(it, "Read latency"); r != nil && r.State == "ok" {
+			// Writes go to two SDSs (the primary mirrors to the secondary);
+			// reads come from the primary only. Slow writes with normal reads
+			// point at the SDS-to-SDS network.
+			set("pf-volume", "pf-sds-network", fmt.Sprintf("PowerFlex writes to %s are slow while reads are normal", it.Name),
+				fmt.Sprintf("Writes take %s against a normal of %s; reads are normal at %s. Every write is copied from one SDS to another before it is acknowledged, reads are not, so the time is lost between the SDSs: no rebuild, no rebalance and no slow disk.", msText(c.Now), msText(c.Normal), msText(r.Now)),
+				"Check the SDS-to-SDS data network: retransmits, drops, MTU, and the switch ports between the SDS nodes (often after switch maintenance).",
+				"On each SDS: scli --query_diag_counters, a climbing NET_LONG_RCV_GRP_PROCESS points at this (Dell KB 000223654).")
+			return
+		}
 		set("pf-volume", "pf-volume", fmt.Sprintf("PowerFlex volume %s is slow, but its pool and disks are fine", it.Name),
 			fmt.Sprintf("The volume answers in %s against a normal of %s with no rebuild, no rebalance and no slow disk. What is left is what SANset cannot see: the network between this host and the SDSs, or the SDSs' CPU.", msText(c.Now), msText(c.Normal)),
 			"Check the data network between this ESXi host and the SDSs: drops, errors, MTU.",
@@ -536,8 +605,25 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 	}
 	// ONTAP.
 	if it, c := find("na-lun", "Write latency", "bad", "warn"); it != nil && carries(c) {
+		if n, fc := find("na-node", "FC target port queue full", "bad"); n != nil {
+			set("na-node", "na-fcp-port", fmt.Sprintf("NetApp node %s's FC target port is out of command slots", n.Name),
+				fmt.Sprintf("Its FC port %s ran out of command slots %s times a second, so ONTAP answered queue full and the hosts held their I/O back. The LUN, node and disks are not the limit.", strings.SplitN(strings.TrimPrefix(fc.Note, "port "), ":", 2)[0], num(fc.Now)),
+				"Spread the hosts over more ONTAP FC ports or LIFs (zoning and portsets), so no single port carries too many initiators.",
+				"Check the ESXi HBA queue depth: many hosts with a deep queue on one port overrun it.")
+			return
+		}
+		if l, mc := find("na-lun", "Misaligned writes", "bad"); l != nil {
+			set("na-lun", "na-misaligned", fmt.Sprintf("NetApp LUN %s gets misaligned writes", l.Name),
+				fmt.Sprintf("%s of its writes do not start on a 4 KB block, so ONTAP reads each block before writing it. That turns one write into a read and a write.", pctText(mc.Now)),
+				"Check the LUN's OS type (lun show -fields ostype) matches the host: vmware for VMFS datastores, the guest OS for RDMs.",
+				"Check the guest's partition starts on a 4 KB boundary (old Windows 2003 or Linux partitions start at sector 63).")
+			return
+		}
 		if w, wc := find("na-where", "Time spent here", "bad"); w != nil {
 			code := strings.TrimPrefix(w.Link, "#")
+			if code == "network" && fabricOff(find) {
+				return // ONTAP waits on the fabric: the switch port rules below name the port
+			}
 			share := wc.Note
 			type txt struct {
 				title, detail string
@@ -606,6 +692,15 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 		if l, lc := find("na-lun", "IOPS", "warn"); l != nil {
 			set("na-lun", "na-lun-load", fmt.Sprintf("NetApp LUN %s is slow because its own workload grew", l.Name), "Its IOPS is "+lc.Note+". The node and aggregate are within limits.",
 				"Find which VMs on the datastore drive the extra IOPS.")
+			return
+		}
+		if w, _ := find("na-where", "Time spent here", "ok", "warn", "bad", "nodata"); w == nil {
+			// No delay centers: Harvest's WorkloadDetail templates are off, so
+			// ONTAP's own split (disk, CPU, network, QoS) is not known.
+			set("na-lun", "na-lun-nodetail", fmt.Sprintf("NetApp LUN %s is slow; ONTAP's breakdown of where the time goes is not collected", it.Name),
+				fmt.Sprintf("The LUN answers in %s against a normal of %s, and the node and aggregate are within limits. Without the per-volume delay centers SANset cannot tell disk, CPU, network or a QoS limit apart.", msText(c.Now), msText(c.Normal)),
+				"On the cluster: qos statistics volume latency show -vserver <svm> -volume <volume> splits the latency the same way.",
+				"Turn on Harvest's WorkloadDetailVolume template (it reads the per-volume workloads ONTAP keeps for every volume, QoS policy or not).")
 			return
 		}
 		set("na-lun", "na-lun", fmt.Sprintf("NetApp LUN %s is slow, and nothing else on the path is", it.Name),

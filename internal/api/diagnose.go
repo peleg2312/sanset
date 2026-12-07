@@ -233,7 +233,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		}
 		if p.Switch != "" {
 			hostPorts[portKey{p.Switch, p.SwitchPort, p.Fabric}] = true
-		} else {
+		} else if p.FabricPolled {
 			loggedOut++
 		}
 		if p.Switch != "" && len(p.Targets) == 0 && p.ZonesRead {

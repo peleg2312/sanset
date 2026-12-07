@@ -157,6 +157,11 @@ harvest:
     Lun: lun.yaml
     Node: system_node.yaml
     Volume: volume.yaml
+    # "Why is it slow": node and aggregate headroom, and where ONTAP spends
+    # the time per volume (delay centers; works without a QoS policy).
+    ResourceHeadroomCPU: resource_headroom_cpu.yaml
+    ResourceHeadroomAggr: resource_headroom_aggr.yaml
+    WorkloadDetailVolume: workload_detail_volume.yaml
   # - name: ontap01
   #   addr: ontap01.example.local
   #   extra: {use_insecure_tls: false}   # any other Harvest poller key

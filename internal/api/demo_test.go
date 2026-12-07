@@ -358,3 +358,48 @@ func TestDemoCapacityBreakdown(t *testing.T) {
 		}
 	}
 }
+
+// TestNoSwitches: a site with no MDS polled (PowerFlex or NetApp only, or
+// switches not set up yet). An HBA with no login is then unknown, not down,
+// and the diagnosis must not count it as a lost path.
+func TestNoSwitches(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a demo estate")
+	}
+	e := demo.Build(demo.Scale{VCenters: 3, Hosts: 160, VMs: 2400})
+	e.Inputs.Fabric = nil
+	db := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := topology.Build(context.Background(), db, e.Exports, e.Inputs); err != nil {
+		t.Fatal(err)
+	}
+	vm := httptest.NewServer(&demo.Metrics{E: e})
+	defer vm.Close()
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(db); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
+	checked := 0
+	for _, sc := range e.Scenarios {
+		var d topology.VMDetail
+		if code := get(t, h, "/api/vms/"+sc.VC+"/"+sc.VM, &d); code != 200 {
+			continue
+		}
+		for _, p := range d.Paths {
+			if p.FabricPolled || p.Switch != "" {
+				t.Fatalf("%s: path %+v looks polled with no switches", sc.VM, p)
+			}
+		}
+		var dg Diagnosis
+		if code := get(t, h, "/api/vms/"+sc.VC+"/"+sc.VM+"/diagnosis", &dg); code != 200 {
+			t.Fatalf("%s: diagnosis %d", sc.VM, code)
+		}
+		if dg.PathsDown != 0 {
+			t.Errorf("%s: %d paths down with no switch polled", sc.VM, dg.PathsDown)
+		}
+		checked++
+	}
+	if checked == 0 {
+		t.Fatal("no scenario VM found")
+	}
+}

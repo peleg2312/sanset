@@ -49,10 +49,18 @@ type VolumeHealth struct {
 }
 
 // PortHealth is one MDS port's utilisation and CRC errors in the last hour.
+// FEPortHealth is a PowerMax front-end port's busy % (Unisphere FEPort).
+type FEPortHealth struct {
+	Array, Port       string
+	Busy              *float64 // %, 15-minute average
+	BusyWarn, BusyBad float64
+}
+
 type PortHealth struct {
 	Switch, Port string
 	Util         *float64 // 0..1, 15-minute average
 	CRC          *float64 // errors in the last hour
+	TxWait       *float64 // % of the last 15 minutes at zero transmit credits (slow drain)
 }
 
 // HopHealth is the metric side of a VM's SAN path, hop by hop.
@@ -65,6 +73,7 @@ type HopHealth struct {
 	Groups    []GroupHealth
 	Volumes   []VolumeHealth // PowerFlex volumes and ONTAP LUNs
 	Ports     []PortHealth
+	FEPorts   []FEPortHealth // PowerMax front-end ports the VM's HBAs are zoned to
 	Errors    []string
 	SlowMs    float64
 	SlowRatio float64
@@ -179,6 +188,7 @@ func (s *Server) loadHops(ctx context.Context, d *topology.VMDetail) *HopHealth 
 	// Storage groups and switch ports on the path.
 	groups := map[[2]string]bool{}
 	ports := map[[2]string]bool{}
+	fes := map[[2]string]bool{}
 	for _, p := range d.Paths {
 		for _, g := range p.StorageGroups {
 			groups[[2]string{p.Array, g}] = true
@@ -190,7 +200,24 @@ func (s *Server) loadHops(ctx context.Context, d *topology.VMDetail) *HopHealth 
 			if t.Switch != "" {
 				ports[[2]string{t.Switch, t.SwitchPort}] = true
 			}
+			if t.FEPort != "" {
+				fes[[2]string{t.Array, t.FEPort}] = true
+			}
 		}
+	}
+	if len(fes) > 0 {
+		var arrays, ids []string
+		for k := range fes {
+			arrays, ids = append(arrays, k[0]), append(ids, k[1])
+		}
+		sel := fmt.Sprintf("{array=~%s,id=~%s}", metricRE(uniq(arrays)), metricRE(uniq(ids)))
+		busy := try("max by (array, id) (avg_over_time(sanset_powermax_fe_port_percent_busy"+sel+"[15m]))", func(l map[string]string) string { return l["array"] + "/" + l["id"] })
+		for k := range fes {
+			h.FEPorts = append(h.FEPorts, FEPortHealth{Array: k[0], Port: k[1], Busy: ptr(busy, k[0]+"/"+k[1]), BusyWarn: feBusyWarn, BusyBad: feBusyBad})
+		}
+		sort.Slice(h.FEPorts, func(i, j int) bool {
+			return h.FEPorts[i].Array+h.FEPorts[i].Port < h.FEPorts[j].Array+h.FEPorts[j].Port
+		})
 	}
 	if len(groups) > 0 {
 		var arrays, ids []string
@@ -219,9 +246,13 @@ func (s *Server) loadHops(ctx context.Context, d *topology.VMDetail) *HopHealth 
 		key := func(l map[string]string) string { return l["instance"] + "/" + l["port"] }
 		util := try("max by (instance, port) (avg_over_time(sanset_mds_port_utilization_ratio"+sel+"[15m]))", key)
 		crc := try("max by (instance, port) (increase(sanset_mds_port_crc_errors_total"+sel+"[1h]))", key)
+		tw := try("max by (instance, port) (increase(sanset_mds_port_txwait_total"+sel+"[15m]))", key)
+		for k, v := range tw {
+			tw[k] = v * txwaitTick / 900 * 100
+		}
 		for k := range ports {
 			id := k[0] + "/" + k[1]
-			h.Ports = append(h.Ports, PortHealth{Switch: k[0], Port: k[1], Util: ptr(util, id), CRC: ptr(crc, id)})
+			h.Ports = append(h.Ports, PortHealth{Switch: k[0], Port: k[1], Util: ptr(util, id), CRC: ptr(crc, id), TxWait: ptr(tw, id)})
 		}
 		sort.Slice(h.Ports, func(i, j int) bool { return h.Ports[i].Switch+h.Ports[i].Port < h.Ports[j].Switch+h.Ports[j].Port })
 	}

@@ -37,7 +37,7 @@ type gen struct {
 }
 
 var (
-	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+)`)
+	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+)`)
 	reUnescape = regexp.MustCompile(`\\(.)`)
 	reMatcher  = regexp.MustCompile(`(\w+)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"`)
 	reWindow   = regexp.MustCompile(`\[(\d+)([smhd])`)
@@ -248,7 +248,12 @@ func (m *Metrics) series(name, q string) []gen {
 	case "sanset_vm_write_latency_ms":
 		return vm(func(v VMInfo, t float64) float64 { return v.Base*wobble(v.Name, t) + v.Hot*m.ramp(t) })
 	case "sanset_vm_read_latency_ms":
-		return vm(func(v VMInfo, t float64) float64 { return 0.7*v.Base*wobble(v.Name+"r", t) + 0.3*v.Hot*m.ramp(t) })
+		return vm(func(v VMInfo, t float64) float64 {
+			if v.ReadFlat {
+				return 0.7 * v.Base * wobble(v.Name+"r", t)
+			}
+			return 0.7*v.Base*wobble(v.Name+"r", t) + 0.3*v.Hot*m.ramp(t)
+		})
 	case "sanset_vm_write_latency_peak_ms":
 		return vm(func(v VMInfo, t float64) float64 { return 2.4*v.Base*wobble(v.Name+"p", t) + 1.5*v.Hot*m.ramp(t) })
 	case "sanset_vm_write_iops":
@@ -525,6 +530,9 @@ func (m *Metrics) groupLatency(g GroupInfo, t float64) float64 {
 	return g.Base*wobble(g.Name, t) + g.Hot*m.ramp(t) + pattern(g.Pattern, t)
 }
 
+// naNodes are the demo ONTAP cluster's nodes.
+var naNodes = []string{"ntap-01-01", "ntap-01-02", "ntap-01-03", "ntap-01-04", "ntap-01-05", "ntap-01-06"}
+
 // platformSeries answers the PowerFlex and ONTAP (Harvest) queries of the
 // diagnosis. Like the flows, ratios the API computes in PromQL (latency in
 // µs / 1000, headroom current / optimal * 100) are answered already computed.
@@ -544,6 +552,9 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 				case "sanset_powerflex_volume_write_latency_ms":
 					return v.Base*wobble(v.Name, t) + v.Hot*m.ramp(t)
 				case "sanset_powerflex_volume_read_latency_ms":
+					if v.ReadFlat {
+						return 0.8 * v.Base * wobble(v.Name+"r", t)
+					}
 					return 0.8*v.Base*wobble(v.Name+"r", t) + 0.5*v.Hot*m.ramp(t)
 				}
 				return v.IOPS * wobble(v.Name+"i", t) // read + write IOPS
@@ -610,6 +621,8 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 					return ops * (0.01 + l.RemotePct/100*m.ramp(t))
 				case "lun_queue_full":
 					return 0
+				case "lun_write_partial_blocks":
+					return 1.5*frac(l.LUN) + l.Partial*m.ramp(t)
 				}
 				return math.NaN()
 			})
@@ -629,8 +642,34 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 		for _, l := range e.NALuns {
 			add(map[string]string{"svm": l.SVM, "volume": l.Volume, "aggr": l.Aggr}, func(float64) float64 { return 1 })
 		}
+	case strings.HasPrefix(name, "fcp_"):
+		// Four FC target ports per node; the fcp-port case's node runs out of
+		// command slots on 0e.
+		full := map[string]float64{}
+		for _, l := range e.NALuns {
+			if l.FcpFull > 0 {
+				full[l.Node] = l.FcpFull
+			}
+		}
+		for _, n := range naNodes {
+			for _, pt := range []string{"0e", "0f", "0g", "0h"} {
+				n, pt := n, pt
+				add(map[string]string{"node": n, "port": pt}, func(t float64) float64 {
+					switch name {
+					case "fcp_util_percent":
+						return (18 + 30*frac(n+pt)) * wobble(n+pt, t)
+					case "fcp_threshold_full":
+						if pt == "0e" {
+							return full[n] * m.ramp(t)
+						}
+						return 0
+					}
+					return math.NaN()
+				})
+			}
+		}
 	case name == "headroom_cpu_current_utilization":
-		for _, n := range []string{"ntap-01-01", "ntap-01-02", "ntap-01-03", "ntap-01-04"} {
+		for _, n := range naNodes {
 			n := n
 			add(map[string]string{"node": n}, func(t float64) float64 {
 				v := (45 + 15*frac(n)) * wobble(n, t)

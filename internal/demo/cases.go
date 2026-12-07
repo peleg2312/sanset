@@ -21,6 +21,7 @@ import (
 type PFVolume struct {
 	System, Pool, Name string
 	Base, Hot, IOPS    float64
+	ReadFlat           bool // reads stay normal while writes slow (SDS-to-SDS network)
 }
 
 // PFPool is a PowerFlex storage pool with its rebuild and rebalance state.
@@ -37,6 +38,9 @@ type NALun struct {
 	Cluster, SVM, Volume, LUN, Node, Aggr, Serial string
 	Base, Hot, IOPS, IOPSx, RemotePct             float64
 	Delay                                         map[string]float64 // delay center -> share of latency
+	Partial                                       float64            // % of writes not 4 KB aligned during the incident
+	FcpFull                                       float64            // FC target port 0e over its command limit, per second
+	OwnLIF                                        bool               // zoned to its own LIF pair (fabric cases), on a host of its own
 }
 
 const (
@@ -250,16 +254,29 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	pfCase("pf-disk", "One slow disk in a PowerFlex pool", PFPool{SlowSDS: "sds-03", SlowMs: 36}, 8)
 	pfCase("pf-pool-load", "PowerFlex pool busier than usual", PFPool{IOPSx: 2.5}, 5)
 	pfCase("pf-volume", "PowerFlex volume slow, pool and disks fine (SDC-SDS network, SDS CPU)", PFPool{}, 6)
+	pfCase("pf-sds-network", "PowerFlex writes slow, reads normal: the SDS-to-SDS (mirror) network", PFPool{}, 5.5)
+	if n := len(e.PFCaseVols); n > 0 && strings.HasSuffix(e.PFCaseVols[n-1].Name, "app-pf-sds-network") {
+		e.PFCaseVols[n-1].ReadFlat = true
+		for i := range e.VMs {
+			if e.VMs[i].Name == "app-pf-sds-network" {
+				e.VMs[i].ReadFlat = true
+			}
+		}
+	}
 	if len(pf.Volumes) > 0 {
 		e.Inputs.PowerFlex = append(e.Inputs.PowerFlex, pf)
 	}
 
 	// ONTAP: one volume and LUN per case.
 	naZoned := map[string]bool{}
-	naCase := func(code, story string, l NALun) {
-		v := p.pick("na-"+code, story, "shared", false)
+	naCase := func(code, story string, l NALun) *VMInfo {
+		scope := "shared"
+		if l.OwnLIF {
+			scope = "host"
+		}
+		v := p.pick("na-"+code, story, scope, false)
 		if v == nil {
-			return
+			return nil
 		}
 		l.Cluster, l.SVM = naCluster, naSVM
 		l.Volume, l.LUN = "vol_esx_"+strings.ReplaceAll(code, "-", "_"), "esx_"+strings.ReplaceAll(code, "-", "_")+"_01"
@@ -277,13 +294,18 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		}
 		e.NALuns = append(e.NALuns, l)
 		p.addRDM(v, "naa.600a0980"+l.Serial)
-		if hk := v.VC + "/" + v.Host; !naZoned[hk] { // the host reaches the LUN through the ONTAP LIFs
+		if l.OwnLIF { // its own LIFs, so a fault on their switch ports touches this VM only
+			for k, w := range p.hbas(v) {
+				e.zoneLIFs(v.Host, w, e.swOf[w], k, k%2, e.naFabLIF[k%2:k%2+1])
+			}
+		} else if hk := v.VC + "/" + v.Host; !naZoned[hk] { // the host reaches the LUN through the ONTAP LIFs
 			naZoned[hk] = true
 			for k, w := range p.hbas(v) {
 				e.zoneNetApp(v.Host, w, e.swOf[w], k, k%2)
 			}
 		}
 		v.Hot = l.Hot + 0.4
+		return v
 	}
 	for _, dc := range naDelayCases {
 		d := map[string]float64{dc.resource: 0.75}
@@ -299,6 +321,20 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	naCase("indirect", "I/O to the ONTAP node that does not own the LUN (ALUA)", NALun{Hot: 5, RemotePct: 45})
 	naCase("lun-load", "ONTAP LUN slow because its own IOPS grew", NALun{Hot: 5, IOPSx: 2.6})
 	naCase("lun", "ONTAP LUN slow, node and aggregate fine", NALun{Hot: 5.5})
+	// No delay-center data for the volume (Harvest WorkloadDetail off).
+	naCase("lun-nodetail", "ONTAP LUN slow, no delay-center data from Harvest", NALun{Hot: 5.5, Delay: map[string]float64{}})
+	naCase("fcp-port", "ONTAP FC target port out of command slots (queue full)", NALun{Hot: 5.5, Node: "ntap-01-05", FcpFull: 40})
+	naCase("misaligned", "ONTAP LUN gets writes not aligned to 4 KB", NALun{Hot: 5, Partial: 45})
+	// NetApp over the fabric: slow drain on the switch port facing an ONTAP
+	// LIF. ONTAP's own split puts the time in "network"; the switch port names it.
+	netDelay := map[string]float64{"Network": 0.75, "Frontend": 0.05, "Backend": 0.05, "Disk": 0.1}
+	if v := naCase("fab-slow-drain", "Slow drain on the switch port facing a NetApp LIF", NALun{Hot: 5.5, Delay: netDelay, OwnLIF: true}); v != nil {
+		if pi, ok := p.portOf[e.naFabLIF[0]]; ok {
+			e.Ports[pi].TxWait = 0.14
+		}
+		e.Scenarios[len(e.Scenarios)-1].Cause = "fab-slow-drain-array"
+		v.Hot = 6.5
+	}
 	return p.flowHot
 }
 
