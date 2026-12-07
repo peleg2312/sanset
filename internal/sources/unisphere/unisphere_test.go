@@ -112,6 +112,8 @@ func fakeUnisphere(t *testing.T, versionFile string) *httptest.Server {
 				t.Errorf("%s with select=%q", p, sel)
 			}
 			http.ServeFile(w, r, "testdata/"+p[strings.LastIndex(p, "/")+1:]+".json")
+		case strings.HasSuffix(p, "/ports"):
+			http.ServeFile(w, r, "testdata/ports.json")
 		case strings.Contains(p, "/performance-categories/StorageGroup"):
 			http.ServeFile(w, r, "testdata/perf_StorageGroup.json")
 		case strings.Contains(p, "/performance-categories/FEPort"):
@@ -146,9 +148,9 @@ func TestProbe(t *testing.T) {
 	if r.Objects != 10 {
 		t.Errorf("objects %d, want 10", r.Objects)
 	}
-	// version + arrays + 2 x (2 lists + 2 categories)
-	if r.Calls != 10 {
-		t.Errorf("calls %d, want 10", r.Calls)
+	// version + arrays + 2 x (2 lists + ports + 2 categories)
+	if r.Calls != 12 {
+		t.Errorf("calls %d, want 12", r.Calls)
 	}
 	if r.Version != "T10.1.0.468" || r.Notes["lag"] != "1m0s" {
 		t.Errorf("version %q lag %q", r.Version, r.Notes["lag"])
@@ -163,5 +165,28 @@ func TestProbeRefusesOldUnisphere(t *testing.T) {
 	r := c.Probe(context.Background(), time.Now())
 	if !strings.Contains(r.Err, "10.1 or later") {
 		t.Fatalf("got %q", r.Err)
+	}
+}
+
+func TestParsePorts(t *testing.T) {
+	raw, err := os.ReadFile("testdata/ports.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := parsePorts(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Port{{ID: "FA-1D:4", WWPN: "50:00:09:73:00:a0:10:04"}, {ID: "FA-2D:5", WWPN: "50:00:09:73:00:a0:10:45"}}
+	if len(ps) != len(want) {
+		t.Fatalf("got %+v", ps)
+	}
+	for i := range want {
+		if ps[i] != want[i] {
+			t.Errorf("port %d: %+v, want %+v", i, ps[i], want[i])
+		}
+	}
+	if ps[0].Director() != "FA-1D" {
+		t.Errorf("director %q", ps[0].Director())
 	}
 }

@@ -26,15 +26,27 @@ type Metrics struct {
 }
 
 type gen struct {
-	labels map[string]string
-	f      func(t float64) float64
+	labels  map[string]string
+	f       func(t float64) float64
+	counter bool // f is a rate per second; increase() over a window multiplies it
 }
 
 var (
 	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+)`)
 	reUnescape = regexp.MustCompile(`\\(.)`)
 	reMatcher  = regexp.MustCompile(`(\w+)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"`)
+	reWindow   = regexp.MustCompile(`\[(\d+)([smhd])`)
 )
+
+// windowOf is the first range in a query, in seconds ("[15m]" -> 900).
+func windowOf(q string) float64 {
+	m := reWindow.FindStringSubmatch(q)
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.ParseFloat(m[1], 64)
+	return n * map[string]float64{"s": 1, "m": 60, "h": 3600, "d": 86400}[m[2]]
+}
 
 func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasSuffix(r.URL.Path, "/api/v1/query_range") {
@@ -49,6 +61,9 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		step = time.Minute
 	}
 	normal := strings.Contains(q, "[28d]")
+	// "max_over_time(...[24h])" or a "[24h:15m]" subquery: the worst point of the last day.
+	peak := strings.Contains(q, "max_over_time(") && strings.Contains(q, "[24h")
+	win := windowOf(q)
 	type result struct {
 		Metric map[string]string `json:"metric"`
 		Values [][2]any          `json:"values"`
@@ -68,10 +83,22 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		res := result{Metric: g.labels}
-		for t := start; t <= end+0.5; t += step.Seconds() {
+		val := func(t float64) float64 {
 			v := g.f(t)
-			if normal {
-				v = g.f(-1)
+			if g.counter {
+				v *= win
+			}
+			return v
+		}
+		for t := start; t <= end+0.5; t += step.Seconds() {
+			v := val(t)
+			switch {
+			case normal:
+				v = val(-1)
+			case peak:
+				for tt := t - 86400; tt <= t; tt += 900 {
+					v = math.Max(v, val(tt))
+				}
 			}
 			if math.IsNaN(v) {
 				continue
@@ -198,7 +225,7 @@ func (m *Metrics) series(name, q string) []gen {
 	vm := func(f func(v VMInfo, t float64) float64) []gen {
 		for _, v := range e.VMs {
 			v := v
-			out = append(out, gen{map[string]string{"vm": v.Name, "instance": "aria-01"}, func(t float64) float64 { return f(v, t) }})
+			out = append(out, gen{labels: map[string]string{"vm": v.Name, "instance": "aria-01"}, f: func(t float64) float64 { return f(v, t) }})
 		}
 		return out
 	}
@@ -215,21 +242,62 @@ func (m *Metrics) series(name, q string) []gen {
 		})
 	case "sanset_vm_read_iops":
 		return vm(func(v VMInfo, t float64) float64 { return v.IOPS * 0.4 * wobble(v.Name+"i", t) })
-	case "sanset_powermax_storage_group_write_response_time", "sanset_powermax_storage_group_host_ios":
-		iops := strings.HasSuffix(name, "host_ios")
+	case "sanset_powermax_storage_group_write_response_time", "sanset_powermax_storage_group_host_ios",
+		"sanset_powermax_storage_group_host_io_limit_percent_time_exceeded":
 		for _, g := range e.Groups {
 			g := g
-			out = append(out, gen{map[string]string{"array": g.Array, "id": g.Name, "instance": "unis01"}, func(t float64) float64 {
-				if iops {
-					return g.IOPS * wobble(g.Name+"io", t)
+			out = append(out, gen{labels: map[string]string{"array": g.Array, "id": g.Name, "instance": "unis01"}, f: func(t float64) float64 {
+				switch name {
+				case "sanset_powermax_storage_group_host_ios":
+					x := 1.0
+					if g.IOPSx > 0 {
+						x += (g.IOPSx - 1) * m.ramp(t)
+					}
+					return g.IOPS * wobble(g.Name+"io", t) * x
+				case "sanset_powermax_storage_group_host_io_limit_percent_time_exceeded":
+					return g.IOLimit * m.ramp(t) * wobble(g.Name+"lim", t)
 				}
 				return g.Base*wobble(g.Name, t) + g.Hot*m.ramp(t) + pattern(g.Pattern, t)
 			}})
 		}
-	case "sanset_mds_port_utilization_ratio", "sanset_mds_port_crc_errors_total", "sanset_mds_port_up", "sanset_mds_port_txwait_total":
+	case "sanset_powermax_fe_port_percent_busy", "sanset_powermax_fe_director_percent_busy", "sanset_powermax_fe_director_queue_depth_utilization":
+		dir := !strings.Contains(name, "fe_port")
+		seen := map[string]bool{}
+		for _, p := range e.FE {
+			p := p
+			id := p.ID
+			if dir {
+				id = p.Director
+			}
+			if seen[p.Array+id] {
+				continue
+			}
+			seen[p.Array+id] = true
+			out = append(out, gen{labels: map[string]string{"array": p.Array, "id": id, "instance": "unis01"}, f: func(t float64) float64 {
+				busy := math.Min(98, p.Busy*wobble(p.Array+id, t)+p.Hot*m.ramp(t))
+				if name == "sanset_powermax_fe_director_queue_depth_utilization" {
+					return math.Max(2, busy*busy/110)
+				}
+				return busy
+			}})
+		}
+	case "sanset_powermax_srp_response_time":
+		for _, a := range e.Arrays {
+			a := a
+			out = append(out, gen{labels: map[string]string{"array": a, "id": "SRP_1", "instance": "unis01"}, f: func(t float64) float64 {
+				return (0.5 + 0.4*frac(a+"srp")) * wobble(a+"srp", t)
+			}})
+		}
+	case "sanset_mds_port_utilization_ratio", "sanset_mds_port_crc_errors_total", "sanset_mds_port_up", "sanset_mds_port_txwait_total",
+		"sanset_mds_port_tx_credit_zero_total", "sanset_mds_port_credit_loss_total", "sanset_mds_port_timeout_discards_total":
 		for _, p := range e.Ports {
 			p := p
-			out = append(out, gen{map[string]string{"instance": p.Switch, "fabric": p.Fabric, "port": p.Port}, func(t float64) float64 {
+			out = append(out, gen{labels: map[string]string{"instance": p.Switch, "fabric": p.Fabric, "port": p.Port}, counter: strings.HasSuffix(name, "_total"), f: func(t float64) float64 {
+				// TxWait above 10% is the demo's slow-drain incident; below it, a port near line rate all day.
+				tw := p.TxWait
+				if tw >= 0.1 {
+					tw *= m.ramp(t)
+				}
 				switch name {
 				case "sanset_mds_port_utilization_ratio":
 					return p.Util * wobble(p.Switch+p.Port, t)
@@ -237,12 +305,18 @@ func (m *Metrics) series(name, q string) []gen {
 					if t < 0 {
 						return 0
 					}
-					return p.CRC // the API asks for increase over 1h
+					return p.CRC / 3600
 				case "sanset_mds_port_up":
 					return b(!p.Down)
 				case "sanset_mds_port_txwait_total":
-					if p.Util >= 0.85 && t >= 0 {
-						return 1.2e8 // about 8% of the last hour waiting for credits (2.5 µs ticks)
+					return tw / 2.5e-6 // ticks of 2.5 µs per second
+				case "sanset_mds_port_tx_credit_zero_total":
+					return 0.02 + tw*400 // transitions per second
+				case "sanset_mds_port_credit_loss_total":
+					return p.CreditLoss / 86400
+				case "sanset_mds_port_timeout_discards_total":
+					if tw >= 0.1 {
+						return 0.004
 					}
 				}
 				return 0
@@ -252,7 +326,7 @@ func (m *Metrics) series(name, q string) []gen {
 		now := m.now()
 		for _, s := range e.SRPs {
 			s := s
-			out = append(out, gen{map[string]string{"array": s.Array, "srp": s.Name}, func(t float64) float64 {
+			out = append(out, gen{labels: map[string]string{"array": s.Array, "srp": s.Name}, f: func(t float64) float64 {
 				switch name {
 				case "sanset_powermax_srp_capacity_bytes":
 					return s.Total
@@ -272,7 +346,7 @@ func (m *Metrics) series(name, q string) []gen {
 			f := f
 			l := map[string]string{"instance": f.Switch, "fabric": f.Fabric, "side": "initiator", "port": f.Port,
 				"vsan": strconv.Itoa(f.VSAN), "initiator": f.Init, "target": f.Tgt}
-			out = append(out, gen{l, func(t float64) float64 {
+			out = append(out, gen{labels: l, f: func(t float64) float64 {
 				if base {
 					t = -1
 				}
@@ -309,7 +383,7 @@ func (m *Metrics) series(name, q string) []gen {
 			if name == "sanset_source_info" {
 				l["version"] = map[string]string{"aria": "8.18.2", "unisphere": "10.1.0.6", "mds": "9.3(2)", "ucs": "2.0(1q)", "kuparashit": "1.4", "powerflex": "4.6", "openshift": "4.16"}[s.Type]
 			}
-			out = append(out, gen{l, func(t float64) float64 { return m.pull(s, name, t) }})
+			out = append(out, gen{labels: l, f: func(t float64) float64 { return m.pull(s, name, t) }})
 		}
 	}
 	return out

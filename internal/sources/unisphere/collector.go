@@ -156,7 +156,14 @@ func (col *Collector) inventory(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		inv.Arrays = append(inv.Arrays, ArrayInventory{Array: a, Volumes: vols})
+		ai := ArrayInventory{Array: a, Volumes: vols}
+		// Ports are best effort too: without them the VM diagnosis has no FE port row.
+		if ports, err := col.c.Ports(ctx, a); err != nil {
+			slog.Warn("unisphere ports", "source", col.c.src.Name, "array", a, "err", err)
+		} else {
+			ai.Ports = ports
+		}
+		inv.Arrays = append(inv.Arrays, ai)
 		sgs, err := col.c.ListIDs(ctx, a, "storage-groups")
 		if err != nil {
 			return err

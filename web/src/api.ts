@@ -208,3 +208,18 @@ export type DeviceHealth = {
   SlowMs: number; SlowRatio: number; Groups: GroupHealth[] | null; IOPSNormal: number | null; VMs: VMLoad[] | null; VMsTotal: number;
   Ports: PortHealth[] | null; Paths: DevicePath[] | null; PathsFrom: number; Errors: string[] | null;
 };
+
+// VM diagnosis (GET /api/vms/{vc}/{name}/diagnosis): every hop with its numbers and a verdict.
+export type DiagState = "bad" | "warn" | "ok" | "nodata";
+export type DiagCheck = { Label: string; Unit: "ms" | "%" | "x" | "count" | "iops"; Now: number | null; Peak: number | null; Normal: number | null; Warn: number; Bad: number; State: DiagState; Note: string };
+export type DiagItem = { Name: string; Sub: string; Fabric: string; Link: string; Status: DiagState; Checks: DiagCheck[] };
+export type DiagHop = { Key: string; Layer: string; Status: "cause" | "suspect" | "ok" | "nodata"; Why: string; Items: DiagItem[] | null };
+export type Diagnosis = {
+  VC: string; Name: string;
+  VM: { WriteNow: number | null; WriteNormal: number | null; WritePeak: number | null; ReadNow: number | null; IOPSNow: number | null; Slow: boolean };
+  Verdict: { State: "cause" | "clean" | "nodata"; Layer: string; Title: string; Detail: string; Next: string[] | null; Also: string[] | null };
+  Hops: DiagHop[];
+  Neighbours: { Array: string; Group: string; IOPS: number; Normal: number }[] | null;
+  NotCollected: string[] | null;
+  Errors: string[] | null;
+};

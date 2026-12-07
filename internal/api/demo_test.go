@@ -116,3 +116,46 @@ func TestDemoEstate(t *testing.T) {
 		t.Errorf("fabric A down: no VM on esx-r07-15 loses access (%d lose access, %d redundancy)", len(im.LoseAccess), len(im.LoseRedundancy))
 	}
 }
+
+// TestDemoDiagnosis checks the VM diagnosis tells the demo's planted causes apart:
+// a saturated front end, a host I/O limit, slow drain on a switch port, a delay
+// inside the host, and a healthy VM.
+func TestDemoDiagnosis(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a demo estate")
+	}
+	e := demo.Build(demo.Scale{VCenters: 3, Hosts: 320, VMs: 6000})
+	db := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := topology.Build(context.Background(), db, e.Exports, e.Inputs); err != nil {
+		t.Fatal(err)
+	}
+	vm := httptest.NewServer(&demo.Metrics{E: e})
+	defer vm.Close()
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(db); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
+	if len(e.Scenarios) < 4 {
+		t.Fatalf("scenarios: %+v", e.Scenarios)
+	}
+	for _, sc := range e.Scenarios {
+		var d Diagnosis
+		if code := get(t, h, "/api/vms/"+sc.VC+"/"+sc.VM+"/diagnosis", &d); code != 200 {
+			t.Fatalf("%s: %d", sc.VM, code)
+		}
+		got := d.Verdict.Layer
+		if sc.Cause == "clean" {
+			got = d.Verdict.State
+		}
+		if got != sc.Cause {
+			t.Errorf("%s (%s): verdict %q %q, want %s", sc.VM, sc.Story, d.Verdict.Layer, d.Verdict.Title, sc.Cause)
+		}
+		for _, hp := range d.Hops {
+			if hp.Key != "vm" && hp.Key != "pool" && len(hp.Items) == 0 {
+				t.Errorf("%s: hop %s has no items", sc.VM, hp.Key)
+			}
+		}
+		t.Logf("%s: %s | %s", sc.VM, d.Verdict.Title, d.Verdict.Detail)
+	}
+}
