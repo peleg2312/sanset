@@ -362,26 +362,6 @@ func TestDemoEstate(t *testing.T) {
 		for _, x := range d.Deductions {
 			if x.Rule == rule && x.Link != "" {
 				return true
-	// The daily report carries the planted problems, each section short.
-	var rep Report
-	if code := get(t, h, "/api/report", &rep); code != 200 || !rep.Today || rep.Problems == 0 {
-		t.Fatalf("report: %d %+v", code, rep)
-	}
-	secs := map[string]ReportSection{}
-	for _, s := range rep.Sections {
-		secs[s.ID] = s
-		for _, tb := range s.Tables {
-			if len(tb.Rows) > reportTop || len(tb.Rows) > tb.Total || tb.Link == "" {
-				t.Errorf("report %s %q: %d rows of %d, link %q", s.ID, tb.Title, len(tb.Rows), tb.Total, tb.Link)
-			}
-		}
-	}
-	has := func(id, text string) bool {
-		for _, tb := range secs[id].Tables {
-			for _, r := range tb.Rows {
-				if strings.Contains(strings.Join(r, " "), text) {
-					return true
-				}
 			}
 		}
 		return false
@@ -428,6 +408,32 @@ func TestDemoEstate(t *testing.T) {
 	}
 	if code := get(t, h, "/api/health/scores/host/no/such-host", &struct{}{}); code != 404 {
 		t.Errorf("unknown host: %d", code)
+	}
+
+	// The daily report carries the planted problems, each section short.
+	var rep Report
+	if code := get(t, h, "/api/report", &rep); code != 200 || !rep.Today || rep.Problems == 0 {
+		t.Fatalf("report: %d %+v", code, rep)
+	}
+	secs := map[string]ReportSection{}
+	for _, s := range rep.Sections {
+		secs[s.ID] = s
+		for _, tb := range s.Tables {
+			if len(tb.Rows) > reportTop || len(tb.Rows) > tb.Total || tb.Link == "" {
+				t.Errorf("report %s %q: %d rows of %d, link %q", s.ID, tb.Title, len(tb.Rows), tb.Total, tb.Link)
+			}
+		}
+	}
+	has := func(id, text string) bool {
+		for _, tb := range secs[id].Tables {
+			for _, r := range tb.Rows {
+				if strings.Contains(strings.Join(r, " "), text) {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	if repCount(secs["slow"], "Storage groups slow now") < 1 || repCount(secs["slow"], "Storage groups slow in the last 24 h") < 1 || !has("slow", "SG_ORA_PROD") {
 		t.Errorf("report slow: %+v", secs["slow"])
 	}
