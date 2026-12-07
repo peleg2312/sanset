@@ -240,6 +240,10 @@ func (m *Metrics) series(name, q string) []gen {
 					return p.CRC // the API asks for increase over 1h
 				case "sanset_mds_port_up":
 					return b(!p.Down)
+				case "sanset_mds_port_txwait_total":
+					if p.Util >= 0.85 && t >= 0 {
+						return 1.2e8 // about 8% of the last hour waiting for credits (2.5 µs ticks)
+					}
 				}
 				return 0
 			}})
