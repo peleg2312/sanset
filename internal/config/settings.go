@@ -158,7 +158,7 @@ const MaxHistory = 30
 
 // Sections lists the overlay sections that are set.
 func (o *Overlay) Sections() []string {
-	var out []string
+	out := []string{}
 	if o == nil {
 		return out
 	}

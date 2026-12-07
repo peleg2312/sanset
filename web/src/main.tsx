@@ -32,6 +32,7 @@ const LunList = page(() => import("./pages/LunList"), "LunList");
 const LunPage = page(() => import("./pages/LunPage"), "LunPage");
 const OcpPage = page(() => import("./pages/OcpPage"), "OcpPage");
 const AskPage = page(() => import("./pages/AskPage"), "AskPage");
+const SettingsPage = page(() => import("./pages/SettingsPage"), "SettingsPage");
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -67,6 +68,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="capacity" element={<CapacityPage />} />
               <Route path="sources" element={<SourcesPage />} />
               <Route path="reclaim" element={<ReclaimPage />} />
+              <Route path="settings" element={<SettingsPage />} />
               <Route path="*" element={<NotFound />} />
             </Route>
           </Routes>

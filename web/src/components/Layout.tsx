@@ -37,6 +37,7 @@ const icons: Record<string, string> = {
   reclaim: "M3 12a9 9 0 0 1 15.5-6.2L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-15.5 6.2L3 16 M3 21v-5h5",
   ask: "M4 5h16v11H9l-5 4z M8 9h8 M8 12h5",
   sources: "M9 2v6 M15 2v6 M6 8h12v4a6 6 0 0 1-12 0z M12 18v4",
+  settings: "M4 6h10 M18 6h2 M16 4v4 M4 12h4 M12 12h8 M10 10v4 M4 18h12 M18 18h2 M18 16v4",
 };
 
 export function Icon({ name }: { name: string }) {
@@ -103,6 +104,7 @@ export function Layout() {
           <Item to="/reclaim" icon="reclaim" label="Reclaim and risks" />
           <span className="grp">Platform</span>
           <Item to="/sources" icon="sources" label="Sources" badge={sourceIssues} />
+          <Item to="/settings" icon="settings" label="Settings" />
         </nav>
         <main>
           <PageBoundary key={pathname}>
