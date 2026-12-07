@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, enc, num, type FabricOverview, type Issue, type SwitchDetail } from "../api";
+import { api, enc, num, type FabricOverview, type Issue, type SwitchDetail, type SwitchPort } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 
@@ -247,14 +248,67 @@ export function FabricList() {
   );
 }
 
+// PortTable is virtualised: a switch has up to ~500 ports with up to 8 logins each, over 5,000 DOM nodes drawn at once.
+function PortTable({ sw, ports }: { sw: string; ports: SwitchPort[] }) {
+  const box = useRef<HTMLDivElement>(null);
+  const v = useVirtualizer({ count: ports.length, getScrollElement: () => box.current, estimateSize: () => 58, overscan: 10 });
+  const items = v.getVirtualItems();
+  const padTop = items[0]?.start ?? 0;
+  const padBottom = items.length ? v.getTotalSize() - items[items.length - 1].end : 0;
+  return (
+    <div ref={box} className="scroll" style={{ maxHeight: 720 }} tabIndex={0} aria-label="Ports table">
+      <table className="fixed" style={{ minWidth: 900 }}>
+        <colgroup><col style={{ width: "11%" }} /><col style={{ width: "11%" }} /><col style={{ width: "8%" }} /><col style={{ width: "7%" }} /><col /><col style={{ width: "8%" }} /></colgroup>
+        <thead><tr><th>Port</th><th>State</th><th>Speed</th><th className="n">VSAN</th><th>Logged in</th><th /></tr></thead>
+        <tbody>
+          {padTop > 0 && <tr style={{ height: padTop }} aria-hidden="true" />}
+          {items.map((vi) => {
+            const p = ports[vi.index];
+            const logins = p.Logins ?? [];
+            return (
+              <tr key={p.Port} data-index={vi.index} ref={v.measureElement}>
+                <td className="mono">{p.Port}</td>
+                <td>{["up", "trunking"].includes(p.State.toLowerCase()) ? p.State : <span className="muted">{p.State || "unknown"}</span>}</td>
+                <td>{p.Speed}</td>
+                <td className="n">{p.VSAN || ""}</td>
+                <td>
+                  {logins.length === 0 ? <span className="muted">none</span> : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                      {logins.slice(0, 8).map((l) => (
+                        <span key={l.WWPN}>
+                          <span className="mono">{l.WWPN}</span>{" "}
+                          {l.Host ? <Link to={`/hosts/${enc(l.VC)}/${enc(l.Host)}`}>{l.Host}</Link> : <span className="muted">not an ESXi HBA</span>}
+                          {l.Zones === 0 && <span className="tag warn" style={{ marginLeft: 6 }}>no zone</span>}
+                        </span>
+                      ))}
+                      {logins.length > 8 && <span className="muted">and {logins.length - 8} more</span>}
+                    </div>
+                  )}
+                </td>
+                <td>{logins.length > 0 && <Link to={`/impact?kind=port&value=${enc(`${sw}/${p.Port}`)}`}>Impact</Link>}</td>
+              </tr>
+            );
+          })}
+          {padBottom > 0 && <tr style={{ height: padBottom }} aria-hidden="true" />}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 // SwitchPage lists a switch's ports and who is logged in on each.
 export function SwitchPage() {
   const { name = "" } = useParams();
   const q = useQuery({ queryKey: ["switch", name], queryFn: ({ signal }) => api<SwitchDetail>(`/api/fabric/${enc(name)}`, signal) });
+  const [{ ports: which }, set] = useUrlState({ ports: "" });
   if (q.isPending) return <Loading what={name} />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
   const ports = d.PortList ?? [];
+  // A switch has hundreds of ports and most have no login: list those with logins, the rest on request.
+  const used = ports.filter((p) => (p.Logins ?? []).length > 0);
+  const all = which === "all" || used.length === 0;
+  const shown = all ? ports : used;
   return (
     <>
       <nav className="crumbs" aria-label="Breadcrumb"><Link to="/fabric">Fabrics and zones</Link> / <span>{d.Name}</span></nav>
@@ -269,35 +323,16 @@ export function SwitchPage() {
         <div><Link className="btn" to={`/impact?kind=switch&value=${enc(d.Name)}`}>What breaks if this switch goes down</Link></div>
       </section>
       <section className="pn">
-        <div className="ph"><h2>Ports</h2><span className="note">{num(ports.length)}</span></div>
-        <table>
-          <thead><tr><th>Port</th><th>State</th><th>Speed</th><th className="n">VSAN</th><th>Logged in</th><th /></tr></thead>
-          <tbody>
-            {ports.map((p) => (
-              <tr key={p.Port}>
-                <td className="mono">{p.Port}</td>
-                <td>{["up", "trunking"].includes(p.State.toLowerCase()) ? p.State : <span className="muted">{p.State || "unknown"}</span>}</td>
-                <td>{p.Speed}</td>
-                <td className="n">{p.VSAN || ""}</td>
-                <td>
-                  {(p.Logins ?? []).length === 0 ? <span className="muted">none</span> : (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                      {(p.Logins ?? []).slice(0, 8).map((l) => (
-                        <span key={l.WWPN}>
-                          <span className="mono">{l.WWPN}</span>{" "}
-                          {l.Host ? <Link to={`/hosts/${enc(l.VC)}/${enc(l.Host)}`}>{l.Host}</Link> : <span className="muted">not an ESXi HBA</span>}
-                          {l.Zones === 0 && <span className="tag warn" style={{ marginLeft: 6 }}>no zone</span>}
-                        </span>
-                      ))}
-                      {(p.Logins ?? []).length > 8 && <span className="muted">and {(p.Logins ?? []).length - 8} more</span>}
-                    </div>
-                  )}
-                </td>
-                <td>{(p.Logins ?? []).length > 0 && <Link to={`/impact?kind=port&value=${enc(`${d.Name}/${p.Port}`)}`}>Impact</Link>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="ph">
+          <h2>Ports</h2>
+          <span className="note">
+            {num(used.length)} of {num(ports.length)} with a login
+            {used.length > 0 && used.length < ports.length && (
+              <>{" · "}<button type="button" className="linkish" aria-pressed={all} onClick={() => set({ ports: all ? "" : "all" })}>{all ? "Hide ports with no login" : `Show all ${num(ports.length)} ports`}</button></>
+            )}
+          </span>
+        </div>
+        <PortTable sw={d.Name} ports={shown} />
       </section>
     </>
   );
