@@ -112,3 +112,36 @@ func TestCollectorCycle(t *testing.T) {
 		t.Errorf("refill filter %q, want time_range eq 4", filters)
 	}
 }
+
+func TestInventorySaved(t *testing.T) {
+	t.Setenv("SANSET_TEST_U4P_PW", "pw")
+	for _, reject := range []bool{false, true} {
+		rejectSelect.Store(reject)
+		srv := fakeUnisphere(t, "version.json")
+		c, err := New(testSource(srv.URL), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		col := NewCollector(c)
+		col.Dir = t.TempDir()
+		if _, err := col.Cycle(context.Background(), time.UnixMilli(1765087560000)); err != nil {
+			t.Fatalf("reject=%v: %v", reject, err)
+		}
+		srv.Close()
+		invs, err := LoadDir(col.Dir)
+		if err != nil || len(invs) != 1 || len(invs[0].Arrays) != 2 {
+			t.Fatalf("reject=%v: %v %+v", reject, err, invs)
+		}
+		v := invs[0].Arrays[0].Volumes
+		if len(v) != 3 || v[0].NAA != "naa.60000970000120000001533030303031" || v[0].SizeBytes != 512<<30 || len(v[0].SGs) != 1 || v[0].SGs[0] != "SG_APP01" {
+			t.Errorf("reject=%v: volume %+v", reject, v[0])
+		}
+		if v[1].NAA != "naa.60000970000120000009533030303032" || len(v[1].SGs) != 2 {
+			t.Errorf("effective wwn / sgs: %+v", v[1])
+		}
+		if v[2].SGs != nil {
+			t.Errorf("no sg: %+v", v[2])
+		}
+	}
+	rejectSelect.Store(false)
+}

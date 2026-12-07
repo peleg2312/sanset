@@ -27,13 +27,18 @@ export function SanPath({ vm, rows }: { vm: { VC: string; Name: string }; rows: 
                   <Node label="MDS port" value="not logged in to a polled switch" later />
                 )}
                 <Node {...targetNode(l)} />
-                <Node label={l.HostSeesLUN ? "Device" : "Device, host does not see it"} value={shortNAA(naa)} to={`/luns/${enc(naa)}`} bad={!l.HostSeesLUN} />
+                {l.Array ? (
+                  <Node label={`Storage group, array ${l.Array}`} value={(l.StorageGroups ?? []).join(", ") || "in no storage group"} bad={!(l.StorageGroups ?? []).length} />
+                ) : (
+                  <Node label="Storage group" value="not known to Unisphere" later />
+                )}
+                <Node label={l.HostSeesLUN ? (l.Device ? `Device ${l.Device}` : "Device") : "Device, host does not see it"} value={shortNAA(naa)} to={`/luns/${enc(naa)}`} bad={!l.HostSeesLUN} />
               </div>
             );
           })}
         </figure>
       ))}
-      <p className="note">MDS port and zoned array ports come from the switches' FLOGI database and active zoneset. Array names come with the array port mapping.</p>
+      <p className="note">MDS port and zoned array ports come from the switches' FLOGI database and active zoneset. Storage groups and devices come from Unisphere.</p>
     </div>
   );
 }

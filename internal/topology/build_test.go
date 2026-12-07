@@ -11,6 +11,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/sources/unisphere"
 )
 
 const pfx = "naa.600009700001200000015330303030"
@@ -145,7 +146,7 @@ func TestBuildAtScale(t *testing.T) {
 	}
 	ex := synthEstate(14, 2540, 36180, 83330)
 	path := filepath.Join(t.TempDir(), "topology.db")
-	st, err := Build(context.Background(), path, ex, Inputs{Fabric: synthFabric(ex)})
+	st, err := Build(context.Background(), path, ex, Inputs{Fabric: synthFabric(ex), PowerMax: synthPowerMax(ex)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,6 +251,37 @@ func TestBuildAtScale(t *testing.T) {
 // synthFabric logs every host HBA in to one of 12 switches (6 per fabric,
 // alternating by HBA) and puts it in a single-initiator zone with two of 192
 // array ports, like the real estate's ~6,260 ports in 2 fabrics.
+// synthPowerMax puts every LUN the hosts see on 24 arrays behind 5 Unisphere
+// servers, 20 devices per storage group.
+func synthPowerMax(ex []*kuparashit.Export) []*unisphere.Inventory {
+	seen := map[string]bool{}
+	var naas []string
+	for _, e := range ex {
+		for _, name := range sortedKeys(e.ESX) {
+			for _, n := range e.ESX[name].LUNs {
+				if !seen[n] {
+					seen[n] = true
+					naas = append(naas, n)
+				}
+			}
+		}
+	}
+	invs := make([]*unisphere.Inventory, 5)
+	for i := range invs {
+		invs[i] = &unisphere.Inventory{Source: fmt.Sprintf("u4p-%d", i+1)}
+		for a := i; a < 24; a += 5 {
+			invs[i].Arrays = append(invs[i].Arrays, unisphere.ArrayInventory{Array: fmt.Sprintf("0001200000%02d", a)})
+		}
+	}
+	for n, naa := range naas {
+		a := n % 24
+		arr := &invs[a%5].Arrays[a/5]
+		arr.Volumes = append(arr.Volumes, unisphere.Volume{ID: fmt.Sprintf("%05X", n), NAA: naa, SizeBytes: 1 << 40,
+			SGs: []string{fmt.Sprintf("SG_%04d", n/20)}})
+	}
+	return invs
+}
+
 func synthFabric(ex []*kuparashit.Export) []*mds.Inventory {
 	var fab []*mds.Inventory
 	for i := 0; i < 12; i++ {

@@ -18,6 +18,8 @@ export function VmPage() {
   const d = q.data;
   const paths = d.Paths ?? [];
   const blind = paths.filter((p) => !p.HostSeesLUN).length;
+  const oneFabric = (d.Issues ?? []).some((i) => i.Kind === "single_fabric");
+  const fabric = paths.find((p) => p.HostSeesLUN && p.Fabric)?.Fabric;
   return (
     <>
       <nav className="crumbs" aria-label="Breadcrumb">
@@ -29,8 +31,9 @@ export function VmPage() {
       <section className="pn pb" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
           <h1>{d.Name}</h1>
+          {oneFabric && <span className="tag crit">storage on fabric {fabric} only: no redundancy</span>}
           {blind > 0 ? <span className="tag crit">{blind} path{blind > 1 ? "s" : ""}: host does not see the LUN</span>
-            : paths.length > 0 ? <span className="tag ok">{paths.length} paths, host sees every LUN</span> : <span className="tag warn">no SAN path</span>}
+            : paths.length > 0 ? <span className={oneFabric ? "tag" : "tag ok"}>{paths.length} paths, host sees every LUN</span> : <span className="tag warn">no SAN path</span>}
         </div>
         <div className="facts">
           <div><small>vCenter</small><b>{d.VC}</b></div>

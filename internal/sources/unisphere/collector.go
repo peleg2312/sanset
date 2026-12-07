@@ -20,6 +20,10 @@ import (
 // Collector runs the 5-minute Unisphere cycle for every array of one server.
 type Collector struct {
 	c *Client
+	// Dir is where the hourly device inventory (devices, WWNs, storage
+	// groups) is saved for the topology; empty = not saved.
+	Dir      string
+	lastHash string
 
 	arrays   []string
 	invAt    time.Time
@@ -146,11 +150,13 @@ func (col *Collector) inventory(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	inv := &Inventory{Source: col.c.src.Name, Version: ver.Version, Collected: time.Now().UTC()}
 	for _, a := range arrays {
-		vols, err := col.c.ListIDs(ctx, a, "volumes")
+		vols, err := col.c.Volumes(ctx, a)
 		if err != nil {
 			return err
 		}
+		inv.Arrays = append(inv.Arrays, ArrayInventory{Array: a, Volumes: vols})
 		sgs, err := col.c.ListIDs(ctx, a, "storage-groups")
 		if err != nil {
 			return err
@@ -166,6 +172,12 @@ func (col *Collector) inventory(ctx context.Context) error {
 		}
 	}
 	col.arrays, col.invAt = arrays, time.Now()
+	if h := inv.Hash(); col.Dir != "" && h != col.lastHash {
+		if err := inv.Save(col.Dir); err != nil {
+			return err
+		}
+		col.lastHash = h
+	}
 	return nil
 }
 

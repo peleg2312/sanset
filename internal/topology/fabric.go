@@ -165,8 +165,8 @@ type Impact struct {
 
 // ImpactVM is one affected VM.
 type ImpactVM struct {
-	VC, Name, Host string
-	Devices        int // devices that lose every lane (LoseAccess) or some lanes
+	VC, Name, Host, Cluster string
+	Devices                 int // devices that lose every lane (LoseAccess) or some lanes
 }
 
 // Impact computes the impact of taking down a switch ("switch", name), a
@@ -210,7 +210,7 @@ WITH lanes AS (
   WHERE p.host_sees_lun = 1),
 dev AS (
   SELECT vm_id, lun_id, count(*) AS total, sum(hit) AS hit FROM lanes GROUP BY vm_id, lun_id HAVING sum(hit) > 0)
-SELECT c.name, v.name, v.host_name, sum(dev.hit = dev.total), count(*), sum(dev.hit)
+SELECT c.name, v.name, v.host_name, v.cluster, sum(dev.hit = dev.total), count(*), sum(dev.hit)
 FROM dev JOIN vms v ON v.id = dev.vm_id JOIN vcenters c ON c.id = v.vc_id
 GROUP BY dev.vm_id ORDER BY c.name, v.name`
 	rows, err := s.db.QueryContext(ctx, q, args...)
@@ -222,7 +222,7 @@ GROUP BY dev.vm_id ORDER BY c.name, v.name`
 	for rows.Next() {
 		var v ImpactVM
 		var lost, hitDevs, lanes int
-		if err := rows.Scan(&v.VC, &v.Name, &v.Host, &lost, &hitDevs, &lanes); err != nil {
+		if err := rows.Scan(&v.VC, &v.Name, &v.Host, &v.Cluster, &lost, &hitDevs, &lanes); err != nil {
 			return nil, err
 		}
 		im.Lanes += lanes

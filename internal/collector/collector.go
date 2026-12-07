@@ -292,6 +292,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 			return nil, nil, err
 		}
 		col := unisphere.NewCollector(cl)
+		col.Dir = c.cfg.Collector.InventoryDir // devices and storage groups for the topology
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
 			return c.store(ctx, r.Samples, r.State, r.Pull, err)

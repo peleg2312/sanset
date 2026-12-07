@@ -137,3 +137,78 @@ func TestPortLess(t *testing.T) {
 		t.Error("port order")
 	}
 }
+
+// A VM whose HBA on fabric B is not logged in reaches its disks through fabric
+// A only: the list, the problems filter and the VM page must all say so.
+func TestSingleFabricVM(t *testing.T) {
+	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := func(bLogins []mds.Login) *Snapshot {
+		fab := []*mds.Inventory{
+			{Switch: "mds-a1", Fabric: "A", Logins: []mds.Login{{Port: "fc1/1", VSAN: 10, WWPN: hba1}}},
+			{Switch: "mds-b1", Fabric: "B", Logins: bLogins},
+		}
+		path := filepath.Join(t.TempDir(), "topology.db")
+		if _, err := Build(context.Background(), path, ex, Inputs{Fabric: fab}); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		return s
+	}
+	ctx := context.Background()
+	app01 := func(s *Snapshot, f VMFilter) *VMRow {
+		f.Q = "app01"
+		rows, _, err := s.ListVMs(ctx, f, Page{Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range rows {
+			if rows[i].Name == "app01" {
+				return &rows[i]
+			}
+		}
+		return nil
+	}
+
+	dual := build([]mds.Login{{Port: "fc2/1", VSAN: 20, WWPN: hba2}})
+	if r := app01(dual, VMFilter{}); r == nil || r.Fabrics != 2 {
+		t.Fatalf("dual: %+v", r)
+	}
+	if app01(dual, VMFilter{Problems: true}) != nil {
+		t.Error("dual-fabric VM listed as a problem")
+	}
+
+	single := build(nil)
+	if r := app01(single, VMFilter{}); r == nil || r.Fabrics != 1 {
+		t.Fatalf("single: %+v", r)
+	}
+	if app01(single, VMFilter{Problems: true}) == nil {
+		t.Error("single-fabric VM missing from the problems filter")
+	}
+	d, err := single.VM(ctx, "vc-a", "app01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, i := range d.Issues {
+		found = found || i.Kind == "single_fabric"
+	}
+	if !found {
+		t.Errorf("VM page issues %+v", d.Issues)
+	}
+	rc, err := single.Reclaim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rc.Risks {
+		if r.Kind == "single_fabric" && r.Count == 0 {
+			t.Error("reclaim risk missed it")
+		}
+	}
+}

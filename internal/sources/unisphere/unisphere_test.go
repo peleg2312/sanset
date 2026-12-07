@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -73,6 +74,10 @@ func TestCategoryNewest(t *testing.T) {
 	}
 }
 
+// rejectSelect makes the fake answer 400 to the volume attribute select, like a
+// release that names an attribute differently.
+var rejectSelect atomic.Bool
+
 func fakeUnisphere(t *testing.T, versionFile string) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -94,8 +99,17 @@ func fakeUnisphere(t *testing.T, versionFile string) *httptest.Server {
 		case strings.HasSuffix(p, "/srp/SRP_1"):
 			http.ServeFile(w, r, "testdata/srp.json")
 		case strings.HasSuffix(p, "/volumes") || strings.HasSuffix(p, "/storage-groups"):
-			if r.URL.Query().Get("select") != "id" {
-				t.Errorf("%s without select=id", p)
+			sel := r.URL.Query().Get("select")
+			switch {
+			case sel == "id":
+			case strings.HasSuffix(p, "/volumes") && sel == strings.Join(volumeFields, ","):
+				if rejectSelect.Load() {
+					http.Error(w, `{"message":"invalid select attribute"}`, http.StatusBadRequest)
+					return
+				}
+			case strings.HasSuffix(p, "/volumes") && sel == "" && rejectSelect.Load():
+			default:
+				t.Errorf("%s with select=%q", p, sel)
 			}
 			http.ServeFile(w, r, "testdata/"+p[strings.LastIndex(p, "/")+1:]+".json")
 		case strings.Contains(p, "/performance-categories/StorageGroup"):

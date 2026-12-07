@@ -23,10 +23,11 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/ocp"
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
+	"github.com/peleg2312/sanset/internal/sources/unisphere"
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -49,6 +50,8 @@ CREATE TABLE vms (
   name TEXT NOT NULL, host_id INTEGER REFERENCES hosts(id), datastore_id INTEGER REFERENCES datastores(id), url TEXT,
   -- copies of the host's and datastore's names, so list pages sort on an index
   cluster TEXT NOT NULL DEFAULT '', host_name TEXT NOT NULL DEFAULT '', ds_name TEXT NOT NULL DEFAULT '',
+  -- fabrics the VM's working lanes go through (from MDS logins); NULL = not known (fewer than 2 fabrics polled)
+  fabrics INTEGER,
   UNIQUE (vc_id, name));
 CREATE INDEX vms_cluster_sort ON vms(cluster, host_name, name);
 CREATE INDEX vms_host_sort ON vms(host_name, name);
@@ -101,6 +104,13 @@ CREATE TABLE pflex_volumes (
 CREATE INDEX pflex_volumes_lun ON pflex_volumes(lun_id);
 CREATE TABLE pflex_maps (volume INTEGER NOT NULL, sdc TEXT NOT NULL, ip TEXT, os TEXT, PRIMARY KEY (volume, sdc)) WITHOUT ROWID;
 CREATE INDEX pflex_volumes_vol ON pflex_volumes(vol_id);
+-- PowerMax devices (from Unisphere) and their storage groups, linked to the LUN by NAA.
+CREATE TABLE pmax_volumes (
+  id INTEGER PRIMARY KEY, source TEXT NOT NULL, array TEXT NOT NULL, dev_id TEXT NOT NULL, name TEXT,
+  naa TEXT, size_bytes INTEGER, lun_id INTEGER, UNIQUE (array, dev_id));
+CREATE INDEX pmax_volumes_lun ON pmax_volumes(lun_id);
+CREATE TABLE pmax_vol_sgs (volume INTEGER NOT NULL, sg TEXT NOT NULL, PRIMARY KEY (volume, sg)) WITHOUT ROWID;
+CREATE INDEX pmax_vol_sgs_sg ON pmax_vol_sgs(sg, volume);
 -- OpenShift persistent volumes, linked to the LUN (or PowerFlex volume) behind them.
 CREATE TABLE ocp_clusters (name TEXT PRIMARY KEY, collected TEXT NOT NULL);
 CREATE TABLE ocp_pvs (
@@ -118,6 +128,7 @@ CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extr
 type Stats struct {
 	VCenters, Hosts, HBAs, VMs, Datastores, LUNs, HostLUNs, Paths, Issues int
 	Switches, Logins, Zones                                               int
+	PowerMaxVolumes, PowerMaxLinked                                       int
 	PFVolumes, PFMatched                                                  int
 	PVs, PVsMatched                                                       int
 	VHBAs                                                                 int
@@ -159,6 +170,7 @@ type Inputs struct {
 	PowerFlex []*powerflex.Inventory
 	OpenShift []*ocp.Inventory
 	UCS       []*ucs.Inventory
+	PowerMax  []*unisphere.Inventory
 }
 
 // LoadInputs reads the inventories the collectors saved in dir. A missing dir gives empty inputs.
@@ -174,7 +186,10 @@ func LoadInputs(dir string) (Inputs, error) {
 	if in.OpenShift, err = ocp.LoadDir(dir); err != nil {
 		return in, err
 	}
-	in.UCS, err = ucs.LoadDir(dir)
+	if in.UCS, err = ucs.LoadDir(dir); err != nil {
+		return in, err
+	}
+	in.PowerMax, err = unisphere.LoadDir(dir)
 	return in, err
 }
 
@@ -192,6 +207,9 @@ func (in Inputs) Key() string {
 	}
 	for _, u := range in.UCS {
 		k += "ucs/" + u.Domain + ":" + u.Hash() + ";"
+	}
+	for _, u := range in.PowerMax {
+		k += "powermax/" + u.Source + ":" + u.Hash() + ";"
 	}
 	return k
 }
@@ -340,7 +358,9 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	}
 
 	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName)
+	markFabrics(w, in.Fabric)
 	buildUCS(w, &st, in.UCS)
+	buildPowerMax(w, &st, in.PowerMax, lunID)
 	pfRows := buildPowerFlex(w, &st, in.PowerFlex, lunID)
 	buildOpenShift(w, &st, in.OpenShift, lunID, pfRows)
 
@@ -526,6 +546,59 @@ SELECT wwpn, fabric, switch, port FROM (SELECT wwpn, fabric, switch, port, row_n
 				w.issue("hba_not_logged_in", h.VC, h.Name, fmt.Sprintf("HBA %s is not logged in to any polled switch", p))
 			case zonesRead[f] && !zoned[p]:
 				w.issue("hba_not_zoned", h.VC, h.Name, fmt.Sprintf("HBA %s is in no active zone", p))
+			}
+		}
+	}
+}
+
+// markFabrics counts, per VM, the fabrics its working lanes go through, and
+// flags a VM whose storage reaches one fabric only: losing that fabric takes
+// its disks away. Only when both fabrics were polled; otherwise every VM
+// would look single-fabric.
+func markFabrics(w *writer, fabric []*mds.Inventory) {
+	seen := map[string]bool{}
+	for _, inv := range fabric {
+		seen[inv.Fabric] = true
+	}
+	if len(seen) < 2 {
+		return
+	}
+	w.exec(`UPDATE vms SET fabrics = (SELECT count(DISTINCT h.fabric) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
+WHERE p.vm_id = vms.id AND p.host_sees_lun = 1) WHERE EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = vms.id)`)
+	w.exec(`INSERT INTO issues(kind,vc,object,detail)
+SELECT 'single_fabric', c.name, v.name, 'every working path goes through fabric ' ||
+  (SELECT min(h.fabric) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn WHERE p.vm_id = v.id AND p.host_sees_lun = 1) ||
+  ': if that fabric goes down, this VM loses its disks'
+FROM vms v JOIN vcenters c ON c.id = v.vc_id WHERE v.fabrics = 1`)
+	if w.err == nil {
+		var n int
+		if err := w.tx.QueryRowContext(w.ctx, "SELECT count(*) FROM issues WHERE kind = 'single_fabric'").Scan(&n); err != nil {
+			w.err = err
+		}
+		w.issues += n
+	}
+}
+
+// buildPowerMax stores each array's devices and storage groups and links a
+// device to the LUN ESXi hosts report by its NAA (the effective WWN).
+func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[string]int64) {
+	sort.Slice(invs, func(i, j int) bool { return invs[i].Source < invs[j].Source })
+	id := int64(0)
+	for _, inv := range invs {
+		for _, a := range inv.Arrays {
+			for _, v := range a.Volumes {
+				id++
+				var lun any
+				if l, ok := lunID[v.NAA]; ok && v.NAA != "" {
+					lun = l
+					st.PowerMaxLinked++
+				}
+				w.exec("INSERT OR IGNORE INTO pmax_volumes(id,source,array,dev_id,name,naa,size_bytes,lun_id) VALUES(?,?,?,?,?,?,?,?)",
+					id, inv.Source, a.Array, v.ID, nullable(v.Name), nullable(v.NAA), v.SizeBytes, lun)
+				for _, sg := range v.SGs {
+					w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", id, sg)
+				}
+				st.PowerMaxVolumes++
 			}
 		}
 	}
