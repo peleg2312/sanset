@@ -657,12 +657,57 @@
     },
     {
       "type": "timeseries",
-      "title": "Rx and Tx errors",
+      "title": "Optic Rx power, weakest 15",
+      "description": "SFP light arriving, dBm, read hourly. Each optic has its own warning level (often -11 dBm on 32G short wave).",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
         "y": 31
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "expr": "bottomk_min(15, last_over_time(sanset_mds_sfp_rx_power_dbm{fabric=~\"$fabric\",instance=~\"$switch\"}[2h]))",
+          "legendFormat": "{{instance}} {{port}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dBm"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "max",
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "right",
+          "sortBy": "Max",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 14
+    },
+    {
+      "type": "timeseries",
+      "title": "Rx and Tx errors",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 39
       },
       "datasource": {
         "type": "prometheus",
@@ -702,7 +747,7 @@
           "sort": "desc"
         }
       },
-      "id": 14
+      "id": 15
     },
     {
       "type": "timeseries",
@@ -710,7 +755,7 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 0,
+        "x": 12,
         "y": 39
       },
       "datasource": {
@@ -746,7 +791,7 @@
           "sort": "desc"
         }
       },
-      "id": 15
+      "id": 16
     },
     {
       "type": "timeseries",
@@ -755,8 +800,8 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 12,
-        "y": 39
+        "x": 0,
+        "y": 47
       },
       "datasource": {
         "type": "prometheus",
@@ -791,7 +836,7 @@
           "sort": "desc"
         }
       },
-      "id": 16
+      "id": 17
     },
     {
       "type": "row",
@@ -800,9 +845,9 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 47
+        "y": 55
       },
-      "id": 17,
+      "id": 18,
       "collapsed": false
     },
     {
@@ -813,7 +858,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 48
+        "y": 56
       },
       "datasource": {
         "type": "prometheus",
@@ -848,7 +893,7 @@
           "sort": "desc"
         }
       },
-      "id": 18
+      "id": 19
     },
     {
       "type": "timeseries",
@@ -857,7 +902,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 48
+        "y": 56
       },
       "datasource": {
         "type": "prometheus",
@@ -892,7 +937,7 @@
           "sort": "desc"
         }
       },
-      "id": 19
+      "id": 20
     }
   ],
   "refresh": "5m",

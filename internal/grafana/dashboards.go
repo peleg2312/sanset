@@ -359,6 +359,8 @@ func fabric() dashboard {
 	l.row("Errors and links")
 	l.add(12, 8, ts("CRC errors", "Dirty or failing optics and cables.", "short",
 		q(`increase(sanset_mds_port_crc_errors_total`+s+`[$__rate_interval]) > 0`, "{{instance}} {{port}}")))
+	l.add(12, 8, ts("Optic Rx power, weakest 15", "SFP light arriving, dBm, read hourly. Each optic has its own warning level (often -11 dBm on 32G short wave).", "dBm",
+		q(`bottomk_min(15, last_over_time(sanset_mds_sfp_rx_power_dbm`+s+`[2h]))`, "{{instance}} {{port}}")))
 	l.add(12, 8, ts("Rx and Tx errors", "", "short",
 		q(`increase(sanset_mds_port_rx_errors_total`+s+`[$__rate_interval]) > 0`, "rx {{instance}} {{port}}"),
 		q(`increase(sanset_mds_port_tx_errors_total`+s+`[$__rate_interval]) > 0`, "tx {{instance}} {{port}}")))

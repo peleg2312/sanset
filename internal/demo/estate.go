@@ -117,6 +117,8 @@ type PortInfo struct {
 	TxWait               float64 // fraction of time at zero Tx credits during the incident
 	RxWait               float64 // fraction of time the switch held Rx credits back, during the incident
 	CreditLoss           float64 // credit-loss recoveries in the last 24 h
+	RxDBm                float64 // SFP Rx power 7 days ago (0 = no optic: port channels)
+	RxDrop               float64 // dB lost since then, steadily
 }
 
 // SRPInfo is one PowerMax pool for the capacity page.
@@ -689,9 +691,18 @@ func (e *Estate) hotspots(portOf map[string]int) {
 		v.Hot = 11
 	}
 	add("vdi-a-0014", "clean", "Healthy")
-	if len(e.Ports) > 300 {
-		e.Ports[211].CRC = 1284
-		e.Ports[260].CRC = 37
+	for i := range e.Ports {
+		if p := &e.Ports[i]; strings.HasPrefix(p.Port, "fc") {
+			p.RxDBm = -2.2 - 2.5*frac(p.Switch+p.Port+"rx")
+		}
+	}
+	if len(e.Ports) > 420 {
+		// Optics (docs/optics.md): port 211's Rx is under the warning level
+		// and the link has CRC errors; port 260's fibre is going (Rx falling
+		// all week, the first CRC errors); port 410 is falling with no errors yet.
+		e.Ports[211].CRC, e.Ports[211].RxDBm = 1284, -12.4
+		e.Ports[260].CRC, e.Ports[260].RxDBm, e.Ports[260].RxDrop = 37, -3.4, 4.6
+		e.Ports[410].RxDBm, e.Ports[410].RxDrop = -2.9, 3.4
 	}
 	// One VM per root cause the diagnosis tells apart.
 	flowHot := e.cases(portOf)

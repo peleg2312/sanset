@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -149,6 +150,7 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"show flogi database": "flogi.json", "show zoneset active": "zoneset.json", "show version": "show_version.json",
 		queryPorts: "analytics_ports.txt", flowQuery("initiator"): "it_flow_initiator.txt", flowQuery("target"): "it_flow_target.txt",
 		ITLQuery("initiator", "fc1/1", 10, "0x010000"): "itl_flow.txt",
+		OpticsCommand: "transceiver_details.json",
 	}
 	var outs []map[string]any
 	for _, cmd := range strings.Split(req.API.Input, " ;") {
@@ -210,9 +212,18 @@ func TestCycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Counters and inventory, the hourly analytics check, the flows.
-	if fs.calls.Load() != 3 {
-		t.Errorf("first cycle made %d calls, want 3", fs.calls.Load())
+	// Counters and inventory, the hourly analytics check, the flows, the optics.
+	if fs.calls.Load() != 4 {
+		t.Errorf("first cycle made %d calls, want 4", fs.calls.Load())
+	}
+	rx := map[string]float64{}
+	for _, s := range r.State {
+		if s.Name == "sanset_mds_sfp_rx_power_dbm" {
+			rx[s.Labels[2].Value] = s.Value
+		}
+	}
+	if len(rx) != 3 || rx["fc1/2"] != -10.42 {
+		t.Errorf("optics state %v", rx)
 	}
 	if strings.Join(r.Inventory.AnalyticsPorts, ",") != "fc1/1,fc1/2" {
 		t.Errorf("analytics ports %v", r.Inventory.AnalyticsPorts)
@@ -254,7 +265,7 @@ func TestCycle(t *testing.T) {
 
 	// Five minutes later: counters and flows, inventory unchanged.
 	r, err = col.Cycle(context.Background(), now.Add(5*time.Minute))
-	if err != nil || r.Inventory != nil || fs.calls.Load() != 5 || r.Pull.Progress != 1 {
+	if err != nil || r.Inventory != nil || fs.calls.Load() != 6 || r.Pull.Progress != 1 {
 		t.Fatalf("second cycle: inv %v err %v calls %d progress %v", r.Inventory, err, fs.calls.Load(), r.Pull.Progress)
 	}
 
@@ -282,7 +293,7 @@ func TestProbe(t *testing.T) {
 	if r.Err != "" {
 		t.Fatal(r.Err)
 	}
-	if r.Version != "9.4(2a)" || r.Calls != 4 || r.Notes["flogi logins"] != "3" {
+	if r.Version != "9.4(2a)" || r.Calls != 5 || r.Notes["flogi logins"] != "3" {
 		t.Errorf("report %+v", r)
 	}
 	if r.Notes["sanset_mds_port_txwait_total"] != "tx_wait_cnt" {
@@ -391,7 +402,7 @@ func TestNoAnalytics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Inventory.AnalyticsPorts) != 0 || !strings.Contains(r.Inventory.AnalyticsNote, "not enabled") || fs.calls.Load() != 2 {
+	if len(r.Inventory.AnalyticsPorts) != 0 || !strings.Contains(r.Inventory.AnalyticsNote, "not enabled") || fs.calls.Load() != 3 { // counters+inventory, analytics check, optics
 		t.Errorf("inventory %+v calls %d", r.Inventory, fs.calls.Load())
 	}
 }
@@ -407,5 +418,57 @@ func TestReadITL(t *testing.T) {
 	}
 	if len(rows) != 2 || rows[1].LUN != "0002-0000-0000-0000" || rows[1].WriteLatencyMs() != 1000000.0/300/1000 || rows[1].WriteMaxUs != 60000 {
 		t.Errorf("itl %+v", rows)
+	}
+}
+
+func TestParseOptics(t *testing.T) {
+	got := ParseOptics(body(t, "transceiver_details.json"))
+	if len(got) != 3 {
+		t.Fatalf("ports %v", got)
+	}
+	a := got["fc1/1"]
+	if a.RxDBm != -3.05 || a.TxDBm != -2.31 || a.TempC != 38.25 || a.RxWarnLo != -11 || a.RxAlarmLo != -15 || a.TxWarnLo != -7.2 || a.TxAlarmLo != -11.2 {
+		t.Errorf("fc1/1 %+v", a)
+	}
+	if b := got["fc1/2"]; b.RxDBm != -10.42 || b.RxWarnLo != -11 || b.TempC != 41 {
+		t.Errorf("fc1/2 (strings with units) %+v", b)
+	}
+	// Multi-lane: the weakest lane counts, "N/A" is skipped, no thresholds.
+	if c := got["fc1/4"]; c.RxDBm != -6.7 || c.TxDBm != -1.2 || c.TempC != 45 || !math.IsNaN(c.RxWarnLo) {
+		t.Errorf("fc1/4 lanes %+v", c)
+	}
+	n := len(OpticSamples("mds-a1", "A", got, time.Unix(0, 0)))
+	if n != 7+7+3 {
+		t.Errorf("%d samples, want 17", n)
+	}
+}
+
+func TestOpticField(t *testing.T) {
+	for k, want := range map[string]string{
+		"rx_pwr": "rx", "tx_pwr": "tx", "rx_pwr_warn_lo": "rxwarnlo", "rx_pwr_alrm_lo": "rxalarmlo",
+		"tx_pwr_warn_hi": "", "rx_pwr_flag": "", "temperature": "temp", "temp_warn_lo": "",
+		"RxPower": "rx", "rx_power_low_warning": "rxwarnlo", "current": "", "voltage": "",
+	} {
+		if got := opticField(k); got != want {
+			t.Errorf("%s: %q, want %q", k, got, want)
+		}
+	}
+}
+
+// A release that refuses the optics command is asked again a day later, not hourly.
+func TestOpticsRefused(t *testing.T) {
+	fs := &fakeSwitch{t: t, fail: map[string]bool{OpticsCommand: true}}
+	srv := httptest.NewServer(fs)
+	defer srv.Close()
+	c, _ := New(testSource(t, srv.URL), nil)
+	col := NewCollector(c, "")
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	if _, err := col.Cycle(context.Background(), now); err != nil {
+		t.Fatalf("refused optics is not an error: %v", err)
+	}
+	n := fs.calls.Load()
+	col.Cycle(context.Background(), now.Add(2*time.Hour)) // counters, inventory, analytics, flows; no optics
+	if fs.calls.Load()-n != 3 {
+		t.Errorf("optics asked again within a day: %d calls", fs.calls.Load()-n)
 	}
 }

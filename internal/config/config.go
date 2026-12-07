@@ -221,7 +221,13 @@ type MDSOptions struct {
 	// Zones: read "show zoneset active" hourly. Default true; one switch per
 	// fabric is enough, so it may be turned off on the others.
 	Zones *bool `yaml:"zones,omitempty"`
+	// Optics: read "show interface transceiver details" (SFP Rx/Tx power,
+	// temperature) hourly in its own call. Default true.
+	Optics *bool `yaml:"optics,omitempty"`
 }
+
+// ReadOptics reports whether this switch's SFP readings are read.
+func (o MDSOptions) ReadOptics() bool { return o.Optics == nil || *o.Optics }
 
 // ReadZones reports whether this switch's active zoneset is read.
 func (o MDSOptions) ReadZones() bool { return o.Zones == nil || *o.Zones }

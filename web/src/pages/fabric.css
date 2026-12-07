@@ -159,3 +159,6 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 .cg-fab { font: 700 11px Inter, sans-serif; color: #fff; border-radius: 4px; padding: 0 5px; margin-left: 6px; }
 .cg-fab.fa { background: var(--fabric-a); }
 .cg-fab.fb { background: var(--fabric-b); }
+.op-tbl th:nth-child(1) { width: 20%; }
+.op-tbl th:nth-child(2) { width: 20%; }
+.op-tbl td.op-bad { color: var(--critical); font-weight: 600; }
