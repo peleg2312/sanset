@@ -82,6 +82,9 @@ CREATE TABLE fabric_logins (
   wwpn TEXT NOT NULL, switch TEXT NOT NULL, fabric TEXT NOT NULL, port TEXT NOT NULL, vsan INTEGER, fcid TEXT,
   PRIMARY KEY (wwpn, switch, port)) WITHOUT ROWID;
 CREATE INDEX fabric_logins_port ON fabric_logins(switch, port);
+-- One fabric hop per WWPN (the first login when a WWPN shows on two switches), for impact queries.
+CREATE TABLE wwpn_hop (wwpn TEXT PRIMARY KEY, fabric TEXT NOT NULL, switch TEXT NOT NULL, port TEXT NOT NULL) WITHOUT ROWID;
+CREATE INDEX wwpn_hop_switch ON wwpn_hop(switch, port);
 CREATE TABLE zones (id INTEGER PRIMARY KEY, fabric TEXT NOT NULL, vsan INTEGER, zoneset TEXT, name TEXT NOT NULL, UNIQUE (fabric, vsan, name));
 CREATE TABLE zone_members (wwpn TEXT NOT NULL, zone_id INTEGER NOT NULL, PRIMARY KEY (wwpn, zone_id)) WITHOUT ROWID;
 CREATE INDEX zone_members_zone ON zone_members(zone_id, wwpn);
@@ -493,6 +496,8 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			}
 		}
 	}
+	w.exec(`INSERT INTO wwpn_hop(wwpn,fabric,switch,port)
+SELECT wwpn, fabric, switch, port FROM (SELECT wwpn, fabric, switch, port, row_number() OVER (PARTITION BY wwpn ORDER BY switch, port) rn FROM fabric_logins) WHERE rn = 1`)
 	ids := make([]int64, 0, len(hostWWPNs))
 	for id := range hostWWPNs {
 		ids = append(ids, id)

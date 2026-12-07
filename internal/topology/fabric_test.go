@@ -74,4 +74,55 @@ func TestFabricJoin(t *testing.T) {
 	if issues["hba_not_logged_in"] != 1 { // the vc-b host
 		t.Errorf("hba_not_logged_in %d (%v)", issues["hba_not_logged_in"], issues)
 	}
+
+	// Fabric pages and impact.
+	sw, err := s.Switches(context.Background())
+	if err != nil || len(sw) != 4 || sw[0].Name != "mds-a1" || sw[0].HostHBAs != 1 || sw[0].Ports != 2 {
+		t.Fatalf("switches %+v %v", sw, err)
+	}
+	pg, err := s.SwitchPage(context.Background(), "mds-a1")
+	if err != nil || len(pg.PortList) != 2 || pg.PortList[0].Logins[0].Host != "esx-a1" || pg.PortList[1].Logins[0].Host != "" {
+		t.Fatalf("switch page %+v %v", pg, err)
+	}
+	// app01 runs on esx-a1 with one HBA on fabric A, one on B: losing switch
+	// mds-a1 costs redundancy, losing both fabrics' switches would cost access.
+	im, err := s.Impact(context.Background(), "switch", "mds-a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := func(vs []ImpactVM) (out []string) {
+		for _, v := range vs {
+			out = append(out, v.VC+"/"+v.Name)
+		}
+		return
+	}
+	if len(im.LoseAccess) != 0 || !contains(names(im.LoseRedundancy), "vc-a/app01") {
+		t.Errorf("switch impact: access %v redundancy %v", names(im.LoseAccess), names(im.LoseRedundancy))
+	}
+	im, _ = s.Impact(context.Background(), "port", "mds-a1/fc1/1")
+	if len(im.LoseRedundancy) == 0 {
+		t.Error("port impact empty")
+	}
+	im, _ = s.Impact(context.Background(), "host", "vc-a/esx-a1")
+	if !contains(names(im.LoseAccess), "vc-a/app01") {
+		t.Errorf("host impact %v", names(im.LoseAccess))
+	}
+	if _, err := s.Impact(context.Background(), "rack", "x"); err == nil {
+		t.Error("unknown kind accepted")
+	}
+}
+
+func contains(xs []string, x string) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
+}
+
+func TestPortLess(t *testing.T) {
+	if !portLess("fc1/2", "fc1/10") || portLess("fc1/10", "fc1/2") || !portLess("fc1/48", "fc2/1") {
+		t.Error("port order")
+	}
 }

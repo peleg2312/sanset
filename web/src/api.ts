@@ -13,7 +13,8 @@ export type VMDetail = {
   Datastore: string; DatastoreCluster: string; DatastoreNAA: string; DatastoreSize: number;
   RDMs: string[] | null; Paths: PathRow[] | null; SharedDatastoreVMs: string[] | null; Issues: Issue[] | null;
 };
-export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; VMNames: string[] | null; Issues: Issue[] | null };
+export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number };
+export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; Fabric: HBAHop[] | null; VMNames: string[] | null; Issues: Issue[] | null };
 export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[] };
 export type PFVolume = { System: string; Name: string; Pool: string; Type: string; Snapshot: boolean; SDCs: { SDC: string; IP: string; OS: string }[] | null };
 export type PVCRef = { Cluster: string; PV: string; Claim: string; Phase: string; Pods: string[] | null };
@@ -98,4 +99,15 @@ export const issueText: Record<string, string> = {
   vm_unknown_host: "VM whose host is missing from the export",
   vm_unknown_datastore: "VM whose datastore is missing from the export",
   datastore_without_naa: "Datastore with no LUN",
+  hba_not_logged_in: "HBA not logged in to any polled switch",
+  hba_not_zoned: "HBA in no active zone",
+  zone_member_unresolved: "Zone member without a pWWN",
+  powerflex_volume_unmapped: "PowerFlex volume mapped to no SDC",
+  pv_unbound: "OpenShift PV released but still holding a device",
 };
+export type Switch = { Name: string; Fabric: string; Collected: string; ZonesRead: boolean; Ports: number; PortsUp: number; Logins: number; HostHBAs: number };
+export type PortLogin = { WWPN: string; VC: string; Host: string; Zones: number };
+export type SwitchPort = { Port: string; State: string; Mode: string; Speed: string; VSAN: number; Logins: PortLogin[] | null };
+export type SwitchDetail = Switch & { PortList: SwitchPort[] | null };
+export type ImpactVM = { VC: string; Name: string; Host: string; Devices: number };
+export type Impact = { Target: string; Lanes: number; Unknown: number; LoseAccessCount: number; LoseRedundancyCount: number; LoseAccess: ImpactVM[] | null; LoseRedundancy: ImpactVM[] | null };

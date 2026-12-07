@@ -9,6 +9,8 @@ import "./styles.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { FabricList, SwitchPage } from "./pages/FabricPage";
+import { ImpactPage } from "./pages/ImpactPage";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { Home } from "./pages/Home";
@@ -33,6 +35,9 @@ createRoot(document.getElementById("root")!).render(
             <Route path="hosts/:vc/:name" element={<HostPage />} />
             <Route path="luns" element={<LunList />} />
             <Route path="luns/:naa" element={<LunPage />} />
+            <Route path="fabric" element={<FabricList />} />
+            <Route path="fabric/:name" element={<SwitchPage />} />
+            <Route path="impact" element={<ImpactPage />} />
             <Route path="*" element={<NotFound />} />
           </Route>
         </Routes>

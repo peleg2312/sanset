@@ -211,8 +211,15 @@ type HostDetail struct {
 	HostRow
 	URL     string
 	WWPNs   []string
+	Fabric  []HBAHop // one per WWPN, empty without fabric data
 	VMNames []string
 	Issues  []Issue
+}
+
+// HBAHop is where one host HBA logs in, and how many active zones it is in.
+type HBAHop struct {
+	WWPN, Fabric, Switch, Port string
+	Zones                      int
 }
 
 // Host returns one host, or sql.ErrNoRows.
@@ -231,11 +238,23 @@ FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`,
 		return nil, err
 	}
 	d.HBAs = len(d.WWPNs)
+	for _, w := range d.WWPNs {
+		h := HBAHop{WWPN: w}
+		err := s.db.QueryRowContext(ctx, "SELECT fabric, switch, port FROM wwpn_hop WHERE wwpn = ?", w).Scan(&h.Fabric, &h.Switch, &h.Port)
+		if err != nil && err != sql.ErrNoRows {
+			return nil, err
+		}
+		if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM zone_members WHERE wwpn = ?", w).Scan(&h.Zones); err != nil {
+			return nil, err
+		}
+		d.Fabric = append(d.Fabric, h)
+	}
 	if d.VMNames, err = s.strings(ctx, "SELECT name FROM vms WHERE host_id = ? ORDER BY 1", id); err != nil {
 		return nil, err
 	}
 	d.Issues, err = s.issues(ctx, `SELECT i.kind, COALESCE(i.vc,''), i.object, i.detail FROM issues i
-JOIN vms v ON v.name = i.object JOIN vcenters c ON c.id = v.vc_id AND c.name = i.vc WHERE v.host_id = ?`, id)
+JOIN vms v ON v.name = i.object JOIN vcenters c ON c.id = v.vc_id AND c.name = i.vc WHERE v.host_id = ?
+UNION ALL SELECT kind, COALESCE(vc,''), object, detail FROM issues WHERE vc = ? AND object = ? AND kind IN ('hba_not_logged_in','hba_not_zoned')`, id, vc, name)
 	return d, err
 }
 

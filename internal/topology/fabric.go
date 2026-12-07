@@ -1,0 +1,237 @@
+package topology
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// Switch is one polled MDS switch with its counts.
+type Switch struct {
+	Name, Fabric, Collected string
+	ZonesRead               bool
+	Ports, PortsUp, Logins  int
+	HostHBAs                int // logins that are known ESXi HBAs
+}
+
+// Switches lists every polled switch, fabric A first.
+func (s *Snapshot) Switches(ctx context.Context) ([]Switch, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT w.name, w.fabric, w.collected, w.zones_read,
+ (SELECT count(*) FROM switch_ports p WHERE p.switch = w.name),
+ (SELECT count(*) FROM switch_ports p WHERE p.switch = w.name AND lower(p.state) IN ('up','trunking')),
+ (SELECT count(*) FROM fabric_logins l WHERE l.switch = w.name),
+ (SELECT count(*) FROM fabric_logins l WHERE l.switch = w.name AND EXISTS (SELECT 1 FROM hbas h WHERE h.wwpn = l.wwpn))
+FROM switches w ORDER BY w.fabric, w.name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Switch
+	for rows.Next() {
+		var w Switch
+		if err := rows.Scan(&w.Name, &w.Fabric, &w.Collected, &w.ZonesRead, &w.Ports, &w.PortsUp, &w.Logins, &w.HostHBAs); err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+// SwitchPort is one port and who is logged in on it.
+type SwitchPort struct {
+	Port, State, Mode, Speed string
+	VSAN                     int
+	Logins                   []PortLogin
+}
+
+// PortLogin is one WWPN on a port: a known ESXi HBA (Host set) or another device.
+type PortLogin struct {
+	WWPN, VC, Host string
+	Zones          int
+}
+
+// SwitchDetail is the switch page.
+type SwitchDetail struct {
+	Switch
+	PortList []SwitchPort
+}
+
+// SwitchPage returns one switch with its ports and logins.
+func (s *Snapshot) SwitchPage(ctx context.Context, name string) (*SwitchDetail, error) {
+	all, err := s.Switches(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var d SwitchDetail
+	found := false
+	for _, w := range all {
+		if w.Name == name {
+			d.Switch, found = w, true
+		}
+	}
+	if !found {
+		return nil, sql.ErrNoRows
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT port, COALESCE(state,''), COALESCE(mode,''), COALESCE(speed,''), COALESCE(vsan,0) FROM switch_ports WHERE switch = ?`, name)
+	if err != nil {
+		return nil, err
+	}
+	idx := map[string]int{}
+	for rows.Next() {
+		var p SwitchPort
+		if err := rows.Scan(&p.Port, &p.State, &p.Mode, &p.Speed, &p.VSAN); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		idx[p.Port] = len(d.PortList)
+		d.PortList = append(d.PortList, p)
+	}
+	rows.Close()
+	rows, err = s.db.QueryContext(ctx, `
+SELECT l.port, l.wwpn, COALESCE(c.name,''), COALESCE(h.name,''), (SELECT count(*) FROM zone_members m WHERE m.wwpn = l.wwpn)
+FROM fabric_logins l
+LEFT JOIN hbas b ON b.wwpn = l.wwpn LEFT JOIN hosts h ON h.id = b.host_id LEFT JOIN vcenters c ON c.id = h.vc_id
+WHERE l.switch = ? ORDER BY l.port, l.wwpn`, name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var port string
+		var l PortLogin
+		if err := rows.Scan(&port, &l.WWPN, &l.VC, &l.Host, &l.Zones); err != nil {
+			return nil, err
+		}
+		i, ok := idx[port]
+		if !ok { // login on a port the counters did not list
+			idx[port] = len(d.PortList)
+			i = idx[port]
+			d.PortList = append(d.PortList, SwitchPort{Port: port})
+		}
+		d.PortList[i].Logins = append(d.PortList[i].Logins, l)
+	}
+	sort.SliceStable(d.PortList, func(i, j int) bool { return portLess(d.PortList[i].Port, d.PortList[j].Port) })
+	return &d, rows.Err()
+}
+
+// portLess sorts fc1/2 before fc1/10 and fc ports before port-channels.
+func portLess(a, b string) bool {
+	na, nb := portKey(a), portKey(b)
+	for i := 0; i < len(na) && i < len(nb); i++ {
+		if na[i] != nb[i] {
+			return na[i] < nb[i]
+		}
+	}
+	return len(na) < len(nb)
+}
+
+func portKey(p string) []string {
+	var out []string
+	cur, digit := "", false
+	flush := func() {
+		if cur == "" {
+			return
+		}
+		if digit {
+			cur = fmt.Sprintf("%08s", cur)
+		}
+		out = append(out, cur)
+		cur = ""
+	}
+	for _, r := range p {
+		d := r >= '0' && r <= '9'
+		if d != digit {
+			flush()
+			digit = d
+		}
+		cur += string(r)
+	}
+	flush()
+	return out
+}
+
+// Impact answers "what breaks if I take this down": for every VM with a
+// path through the element, whether it loses a device (no lane left) or only
+// redundancy (some lanes left).
+type Impact struct {
+	Target                     string
+	Lanes                      int // VM-device-HBA lanes through the element
+	LoseAccess, LoseRedundancy []ImpactVM
+	Unknown                    int // lanes on HBAs not logged in to a polled switch (cannot judge)
+}
+
+// ImpactVM is one affected VM.
+type ImpactVM struct {
+	VC, Name, Host string
+	Devices        int // devices that lose every lane (LoseAccess) or some lanes
+}
+
+// Impact computes the impact of taking down a switch ("switch", name),
+// one switch port ("port", "switch/port"), a whole fabric ("fabric", "A")
+// or an ESXi host ("host", "vc/name").
+func (s *Snapshot) Impact(ctx context.Context, kind, value string) (*Impact, error) {
+	var cond string
+	var args []any
+	switch kind {
+	case "switch":
+		cond, args = "hop.switch = ?", []any{value}
+	case "port":
+		sw, port, ok := strings.Cut(value, "/")
+		if !ok {
+			return nil, fmt.Errorf("port must be switch/port")
+		}
+		cond, args = "hop.switch = ? AND hop.port = ?", []any{sw, port}
+	case "fabric":
+		cond, args = "hop.fabric = ?", []any{value}
+	case "host":
+		vc, name, ok := strings.Cut(value, "/")
+		if !ok {
+			return nil, fmt.Errorf("host must be vc/name")
+		}
+		cond, args = "p.host_id = (SELECT h.id FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?)", []any{vc, name}
+	default:
+		return nil, fmt.Errorf("unknown element %q", kind)
+	}
+	// Per VM and device: lanes in total, lanes through the element.
+	q := `
+WITH lanes AS (
+  SELECT p.vm_id, p.lun_id, (CASE WHEN ` + cond + ` THEN 1 ELSE 0 END) AS hit
+  FROM vm_paths p LEFT JOIN wwpn_hop hop ON hop.wwpn = p.wwpn
+  WHERE p.host_sees_lun = 1),
+dev AS (
+  SELECT vm_id, lun_id, count(*) AS total, sum(hit) AS hit FROM lanes GROUP BY vm_id, lun_id HAVING sum(hit) > 0)
+SELECT c.name, v.name, v.host_name, sum(dev.hit = dev.total), count(*), sum(dev.hit)
+FROM dev JOIN vms v ON v.id = dev.vm_id JOIN vcenters c ON c.id = v.vc_id
+GROUP BY dev.vm_id ORDER BY c.name, v.name`
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	im := &Impact{Target: kind + " " + value}
+	for rows.Next() {
+		var v ImpactVM
+		var lost, hitDevs, lanes int
+		if err := rows.Scan(&v.VC, &v.Name, &v.Host, &lost, &hitDevs, &lanes); err != nil {
+			return nil, err
+		}
+		im.Lanes += lanes
+		if lost > 0 {
+			v.Devices = lost
+			im.LoseAccess = append(im.LoseAccess, v)
+		} else {
+			v.Devices = hitDevs
+			im.LoseRedundancy = append(im.LoseRedundancy, v)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if kind != "host" {
+		err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE NOT EXISTS (SELECT 1 FROM wwpn_hop h WHERE h.wwpn = p.wwpn)`).Scan(&im.Unknown)
+	}
+	return im, err
+}
