@@ -730,7 +730,7 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 	type vol struct{ id, name string }
 	var vols []vol
 	for v := 0; v < e.Scale.PFVolumes; v++ {
-		vols = append(vols, vol{PFVolumeID(idx, v), fmt.Sprintf("pf%02d-vol%04d", idx+1, v+1)})
+		vols = append(vols, vol{PFVolumeID(idx, v), e.PFVolumeName(idx, v)})
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /rest/auth/login", func(w http.ResponseWriter, r *http.Request) {

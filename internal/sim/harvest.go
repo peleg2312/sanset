@@ -39,6 +39,13 @@ const (
 // too small, one in twenty a thick LUN with fractional reserve), a few NAS
 // volumes without LUNs and SnapMirror destinations. The LUNs ESXi sees
 // (NetAppLUNs) go to their cluster round robin.
+//
+// Names repeat across clusters, as they do at the site: every cluster has
+// svm_san1..3 with vol_san_0000... and lun_0000_0..., nodes' aggregates are
+// aggr1_01..04 everywhere. vol_san_0000 (svm_san1, with ESXi LUNs) is always
+// on node 01, so on a bad day it sits on the hot aggregate of the hot
+// clusters and on a healthy one elsewhere: the same svm/volume/lun names,
+// different numbers.
 func (e *Estate) ONTAPVolumes(idx int) []SimVol {
 	s := e.Scale
 	if s.ONTAPClusters == 0 {
@@ -57,6 +64,9 @@ func (e *Estate) ONTAPVolumes(idx int) []SimVol {
 	for v := 0; n < want; v++ {
 		key := fmt.Sprintf("%s/%d", cl, v)
 		node := fmt.Sprintf("%s-%02d", cl, 1+fnvIdx(key, 4))
+		if v == 0 {
+			node = cl + "-01" // the clash pair: see above
+		}
 		vol := SimVol{Cluster: cl, SVM: fmt.Sprintf("svm_san%d", 1+v%3), Name: fmt.Sprintf("vol_san_%04d", v), Node: node,
 			Aggr: "aggr1_" + strings.TrimPrefix(node, cl+"-"), Type: "rw", AutosizeMode: "off"}
 		var total int64
