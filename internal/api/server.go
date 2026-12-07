@@ -82,7 +82,12 @@ type Server struct {
 	neighCache    cache[*neighboursResp]
 	naCache       cache[*naSizing]
 	latCache      cache[map[string]float64] // write latency now of every storage group and PowerFlex volume
-	srcMu         sync.Mutex
+	// SAN health checks: the summary per snapshot and ignore rules
+	// generation, the findings per snapshot and check
+	checksCache snapCache[*checksResp]
+	findCache   snapCache[[]topology.Finding]
+	checkGen    uint64 // bumped when CheckIgnores change; under srcMu
+	srcMu       sync.Mutex
 }
 
 // impactCacheMax bounds the impact cache: a whole-fabric answer lists every
@@ -92,6 +97,8 @@ const impactCacheMax = 16
 // Handler builds the routes.
 func (s *Server) Handler() http.Handler {
 	s.impCache.setMax(impactCacheMax)
+	s.checksCache.setMax(4)                      // a few ignore-rule generations
+	s.findCache.setMax(len(topology.Checks) + 1) // one per check
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/summary", s.snapCached("summary", func(ctx context.Context, t *topology.Snapshot) (any, error) {
 		sm, err := t.Summary(ctx)
