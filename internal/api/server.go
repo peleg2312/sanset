@@ -41,7 +41,7 @@ type Server struct {
 	Owners []config.OwnerRule
 	// MCP serves the read-only tools at /mcp for AI clients (api.mcp); nil: off.
 	MCP *MCPConfig
-	// AI is the in-app assistant (api.ai); nil: the Explain button falls back
+	// AI is the in-app assistant (api.ai); nil: Ask SANset falls back
 	// to SANset's own wording and the Ask box is hidden.
 	AI *Assistant
 	// Settings is the Settings screen (view and change SANset's own config); nil: off.
@@ -68,7 +68,6 @@ type Server struct {
 	diagCache     cache[*Diagnosis]
 	flowCache     cache[*flowSet]
 	insCache      cache[*insightsResp]
-	explainCache  cache[*explainResp]
 	latCache      cache[map[string]float64] // write latency now of every storage group and PowerFlex volume
 	srcMu         sync.Mutex
 }
@@ -179,6 +178,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) { metrics.WritePrometheus(w) })
 	s.aiRoutes(mux)
+	s.planRoutes(mux)
 	s.routes = mux
 	if s.MCP != nil {
 		// Its own bearer tokens: the sign-in guard covers /api/ only.

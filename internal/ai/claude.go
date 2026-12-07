@@ -88,22 +88,37 @@ func New(c config.AI) (*Claude, error) {
 // Name is the model shown under each answer.
 func (c *Claude) Name() string { return c.model }
 
-// Complete answers one prompt with no tools, at low effort (a short summary).
-func (c *Claude) Complete(ctx context.Context, system, prompt string) (string, error) {
+// Extract forces one call of tool and returns its arguments.
+func (c *Claude) Extract(ctx context.Context, system, prompt string, tool api.Tool) (map[string]any, error) {
+	props := tool.Schema["properties"]
+	req, _ := tool.Schema["required"].([]string)
+	tp := anthropic.ToolParam{Name: tool.Name, Description: anthropic.String(tool.Description),
+		InputSchema: anthropic.ToolInputSchemaParam{Properties: props, Required: req}}
 	resp, err := c.client.Messages.New(ctx, anthropic.MessageNewParams{
 		Model:        anthropic.Model(c.model),
-		MaxTokens:    2000,
+		MaxTokens:    16000,
 		System:       []anthropic.TextBlockParam{{Text: system}},
+		Tools:        []anthropic.ToolUnionParam{{OfTool: &tp}},
+		ToolChoice:   anthropic.ToolChoiceUnionParam{OfTool: &anthropic.ToolChoiceToolParam{Name: tool.Name}},
 		OutputConfig: anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffortLow},
 		Messages:     []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(prompt))},
 	})
 	if err != nil {
-		return "", describe(err)
+		return nil, describe(err)
 	}
-	if resp.StopReason == anthropic.StopReasonRefusal {
-		return "", errors.New("the model declined to answer")
+	if resp.StopReason == anthropic.StopReasonMaxTokens {
+		return nil, errors.New("the plan is too long for one answer; split it")
 	}
-	return text(resp), nil
+	for _, block := range resp.Content {
+		if tu, ok := block.AsAny().(anthropic.ToolUseBlock); ok && tu.Name == tool.Name {
+			var out map[string]any
+			if err := json.Unmarshal([]byte(tu.JSON.Input.Raw()), &out); err != nil {
+				return nil, fmt.Errorf("model answer is not valid JSON: %w", err)
+			}
+			return out, nil
+		}
+	}
+	return nil, errors.New("the model gave no steps")
 }
 
 // Agent runs the tool loop: ask, run the tools the model asks for (all

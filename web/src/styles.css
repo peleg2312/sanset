@@ -446,10 +446,7 @@ table.fixed { table-layout: fixed; }
 table.fixed th { overflow: hidden; text-overflow: ellipsis; }
 table.fixed td { overflow-wrap: anywhere; }
 
-/* Explain (VM page) and Ask SANset. */
-.explain-btn { min-height: 36px; margin: 8px 0 2px; font-size: 13.5px; }
-.explain { margin: 10px 0 2px; padding: 10px 12px; border-left: 3px solid var(--ink); background: #fbf7f1; border-radius: 0 6px 6px 0; }
-.explain p { margin: 0 0 4px; }
+/* Ask SANset. */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .ask .pb { display: flex; flex-direction: column; gap: 12px; }
 .ask-intro p { margin: 0 0 10px; max-width: 70ch; }
@@ -483,3 +480,25 @@ a.kpi:hover, button.kpi:hover { transform: translateY(-1px); }
 @keyframes ss-toast { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
 .more { display: inline-flex; align-items: center; gap: 4px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); background: none; border: 0; padding: 4px 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .more:hover { color: var(--ink); }
+/* Check a change. */
+.plan-in { width: 100%; box-sizing: border-box; margin: 8px 0 10px; padding: 10px 12px; border: 1px solid #d9cfbf; border-radius: 8px; background: #fdfbf8; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); resize: vertical; }
+.plan-actions { display: flex; gap: 8px; align-items: center; }
+.plan-out { margin-top: 16px; }
+.plan-sum { margin: 0 0 12px; padding: 10px 12px; border-left: 3px solid var(--ink); background: #fbf7f1; border-radius: 0 6px 6px 0; }
+.plan-sum p { margin: 2px 0; }
+.plan-tbl td { vertical-align: top; padding-top: 9px; padding-bottom: 9px; }
+.plan-tbl td.plan-step { width: 30%; }
+.plan-tbl td:nth-child(2) { width: 90px; }
+.plan-tg { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
+.plan-tg span { font-size: 11.5px; background: #f1ebe1; border-radius: 10px; padding: 1px 8px; color: #5b5468; }
+.plan-v-safe { color: #1d7a46; }
+.plan-v-check { color: var(--warning, #8a5a00); }
+.plan-v-stop { color: var(--critical, #cf3f1c); }
+.plan-v-unknown { color: var(--muted, #6b6478); font-weight: 600; }
+tr.plan-stop { background: #fdf5f2; }
+.plan-vms { margin-top: 6px; font-size: 13px; }
+.plan-vms summary { cursor: pointer; color: var(--muted, #6b6478); }
+.plan-vms p { margin: 4px 0 0; }
+.plan-luns td { font-size: 12.5px; padding: 3px 6px; }
+.pv-in_use, .pv-do_not_delete { color: var(--critical, #cf3f1c); font-weight: 600; }
+.pv-safe_to_unmask { color: #1d7a46; }

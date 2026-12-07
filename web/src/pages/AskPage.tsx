@@ -8,7 +8,7 @@ const toolName: Record<string, string> = {
   search: "search", estate_summary: "estate counts", slow_now: "what is slow now", insights: "off normal and filling up", vm: "VM path",
   diagnose_vm: "VM diagnosis", vm_latency: "VM latency history", list_vms: "VM list", host: "host", lun: "LUN", list_luns: "LUN list",
   impact: "maintenance impact", fabric_health: "fabric health", capacity: "pool capacity", capacity_by_owner: "capacity by owner",
-  reclaim: "reclaim", openshift_volumes: "OpenShift volumes", sources: "sources",
+  reclaim: "reclaim", check_change: "change plan check", openshift_volumes: "OpenShift volumes", sources: "sources",
 };
 
 /** Lines starting with "- " or "* " become a list; the rest stay paragraphs. */
@@ -60,7 +60,7 @@ export function AskPage() {
     <>
       <div className="pagehead">
         <h1>Ask SANset</h1>
-        <span className="note">{st.data?.Demo ? "Demo: SANset's basic answers (on site, the model behind your gateway answers)" : model ? `Answers by ${model}, using SANset's read-only data` : "Basic answers from SANset (no AI model set up)"}</span>
+        <span className="note">{model ? `Answers by ${model}, using SANset's read-only data` : "Basic answers from SANset (no AI model set up)"}</span>
       </div>
       <section className="pn ask">
         <div className="pb">

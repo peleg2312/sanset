@@ -9,7 +9,8 @@ SANset or on any source.
 | Piece | Where | Needs a model? |
 | --- | --- | --- |
 | MCP server `/mcp` | `sanset api`, for the storage team's Claude Code brain | The brain's own |
-| Ask SANset page, Explain button | SANset UI | The site's model gateway (optional) |
+| Ask SANset page | SANset UI | The site's model gateway (optional) |
+| Check a change page | SANset UI, MCP tool `check_change` | Optional: the model reads free text; without it SANset matches names |
 | Insights: off normal now, filling up | Home page, `/api/insights`, Grafana series | No |
 
 ## 1. SANset as an MCP server (for the brain)
@@ -44,6 +45,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `lun` | one LUN by NAA: users, and the "can I remove it" check |
 | `list_luns` | paged LUN list by kind, array, slow groups |
 | `impact` | what breaks if a switch, port, fabric, FI or host goes down |
+| `check_change` | a whole change plan, step by step (see section 3) |
 | `fabric_health` | both fabrics: ports with errors, slow drain, logged-out HBAs |
 | `capacity` | every pool with growth and days until full |
 | `capacity_by_owner` | allocated capacity per owner or per storage group |
@@ -77,13 +79,12 @@ brain to start with SANset for VM, LUN and "what breaks" questions and only
 then drill into one box with powermax-mcp, powerflex-mcp, mds-mcp or ucsc-mcp.
 Copy it to the team's `skills/sanset-triage/`.
 
-## 2. Ask SANset and Explain (in the UI)
+## 2. Ask SANset (in the UI)
 
 **Ask SANset** (left menu) takes questions in plain words. With a model set
 up, the model answers using the same tools as the MCP server, only for the
 signed-in user's question, at most 10 tool rounds, and shows which tools it
-looked at. **Explain** on a slow VM's "Why is it slow" panel turns the
-diagnosis into two or three sentences for a ticket.
+looked at.
 
 ```yaml
 api:
@@ -102,8 +103,7 @@ and nothing else new.
 Without `base_url` (and in the browser demo) nothing breaks: Ask answers the
 common questions itself (why is this VM slow, what is slow now, what breaks if
 I reboot X, which pools fill up, what can I reclaim) by picking the tool from
-the question's words, and the Explain button is not shown, because the verdict
-already is SANset's plain wording. If the model fails or times out, the answer
+the question's words. If the model fails or times out, the answer
 falls back to the same basic answer and says why.
 
 Guardrails: the model gets only read-only tools; tool output is marked as data
@@ -111,7 +111,34 @@ in the system prompt (VM names and notes cannot steer it); answers must cite
 tool results; at most 4 questions run at once; nothing is stored except the
 log line per tool call.
 
-## 3. Insights: off normal and filling up
+## 3. Check a change (in the UI and as `check_change`)
+
+Paste a change plan as written (CAB ticket, email, NAA list from Excel) on
+**Check a change**. Each step becomes the things it takes down or removes,
+and SANset checks every step against the SAN map:
+
+| Step | Check | Verdict |
+| --- | --- | --- |
+| switch, port, fabric, FI down | maintenance impact | Stop when a VM loses every path (it already runs on one path through it); else Safe, with how many drop to one path |
+| host reboot, cluster patch | the host's cluster | Safe (maintenance mode first); Check when peers already miss a path or a third of the cluster goes at once; Stop when the whole cluster or a host in no cluster goes |
+| LUN removal | `Delete` verdict per NAA | Stop when any is in use; Check when one needs unmasking first or is unknown |
+| config change (zoning, SG move) | none | Not checked, said so |
+
+Then all network steps are checked **together**: steps that are each fine
+can cut both paths of a VM in one window (fabric A switch + fabric B
+switch). That row says which VMs and to split the windows.
+
+Who reads the plan: with `api.ai` set, the model splits the text into steps
+and names (any wording or language, ranges like `esx-r07-15/16`, "all hosts
+in cluster X") with a forced `plan_steps` tool call, low effort, no tools that
+reach anything. SANset then resolves every name itself, and names it does
+not know are listed, never guessed. Without a model (and in the browser
+demo) SANset reads one step per line and matches the host, cluster, switch,
+port, fabric, FI and NAA names it knows. Verdicts never come from the model.
+At full scale (sansim, 36k VMs) a 9-step plan takes about 1 s, then 10 ms
+when re-checked (impact answers are cached per snapshot).
+
+## 4. Insights: off normal and filling up
 
 `/api/insights` and the Home page's **Off normal now** panel list storage
 groups, PowerFlex volumes and NetApp volumes whose write latency over the last

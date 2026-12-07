@@ -63,9 +63,9 @@ type MCP struct {
 	PerClient  int    `yaml:"per_client"`  // calls one client may run at once; default 4
 }
 
-// AI points the in-app assistant (Explain, Ask) at an Anthropic Messages API
+// AI points the in-app assistant (Ask SANset) at an Anthropic Messages API
 // endpoint on site, e.g. the gateway the Claude Code brain uses. Empty
-// base_url: no model; Explain and Ask still give SANset's own answers.
+// base_url: no model; Ask still gives SANset's own answers.
 type AI struct {
 	BaseURL   string `yaml:"base_url"`   // e.g. https://ai-gateway.corp.local (the same as the brain's ANTHROPIC_BASE_URL)
 	KeyFile   string `yaml:"key_file"`   // mounted Secret holding the key

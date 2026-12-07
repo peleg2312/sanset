@@ -33,6 +33,7 @@ const LunPage = page(() => import("./pages/LunPage"), "LunPage");
 const OcpPage = page(() => import("./pages/OcpPage"), "OcpPage");
 const AskPage = page(() => import("./pages/AskPage"), "AskPage");
 const SettingsPage = page(() => import("./pages/SettingsPage"), "SettingsPage");
+const ChangePage = page(() => import("./pages/ChangePage"), "ChangePage");
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -64,6 +65,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="fabric/:name" element={<SwitchPage />} />
               <Route path="flows" element={<FlowsPage />} />
               <Route path="impact" element={<ImpactPage />} />
+              <Route path="change" element={<ChangePage />} />
               <Route path="heatmap" element={<HeatmapPage />} />
               <Route path="capacity" element={<CapacityPage />} />
               <Route path="sources" element={<SourcesPage />} />

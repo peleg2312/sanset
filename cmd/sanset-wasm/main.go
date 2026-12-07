@@ -98,7 +98,6 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		// On-demand reads (flow LUNs, device latency) go to a fake collector.
 		CollectorURL:    "http://collector.demo",
 		CollectorClient: &http.Client{Transport: local{&demo.OnDemand{M: metrics}}},
-		AI:              api.DemoAssistant(), // shows Explain with a marked sample; no model in the demo
 	}
 	// Settings: anyone may change them in the demo; changes stay in this tab.
 	base := &config.Config{Sources: cfg}

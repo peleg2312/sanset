@@ -178,16 +178,6 @@ func post(t *testing.T, h http.Handler, path string, body any, out any) int {
 
 func TestAssistantWithoutModel(t *testing.T) {
 	_, h := aiDemo(t)
-	var ex explainResp
-	if code := post(t, h, "/api/ai/explain", map[string]string{"VC": "vc-a", "Name": "nope"}, &ex); code == 200 {
-		t.Errorf("explain of a missing VM: %d %+v", code, ex)
-	}
-	var hit struct{ Hits []topology.Hit }
-	get(t, h, "/api/search?q=ora-prod-db71", &hit)
-	vc, name, _ := strings.Cut(hit.Hits[0].Ref, "/")
-	if post(t, h, "/api/ai/explain", map[string]string{"VC": vc, "Name": name}, &ex); ex.By != "sanset" || !strings.Contains(ex.Text, "First check") {
-		t.Fatalf("explain: %+v", ex)
-	}
 	for _, c := range []struct{ q, tool, want string }{
 		{"Why is ora-prod-db71 slow?", "diagnose_vm", "ora-prod-db71"},
 		{"What is slow right now?", "insights", "normal"},
@@ -207,11 +197,11 @@ func TestAssistantWithoutModel(t *testing.T) {
 type fakeModel struct{ asked []string }
 
 func (f *fakeModel) Name() string { return "fake" }
-func (f *fakeModel) Complete(ctx context.Context, system, prompt string) (string, error) {
-	if !strings.Contains(prompt, "pmax-fe-director") {
-		return "", context.DeadlineExceeded
-	}
-	return "Writes are slow because the PowerMax front end is saturated.", nil
+func (f *fakeModel) Extract(ctx context.Context, system, prompt string, tool Tool) (map[string]any, error) {
+	return map[string]any{"steps": []any{
+		map[string]any{"text": "reboot both", "action": "down", "targets": []any{
+			map[string]any{"kind": "host", "name": "esx-r07-15"}, map[string]any{"kind": "host", "name": "no-such-host"}}},
+	}}, nil
 }
 func (f *fakeModel) Agent(ctx context.Context, system string, turns []ChatTurn, tools []Tool, run ToolRunner) (string, []Step, error) {
 	f.asked = append(f.asked, turns[len(turns)-1].Text)
@@ -232,30 +222,5 @@ func TestAssistantWithModel(t *testing.T) {
 	var a askResp
 	if post(t, h, "/api/ai/ask", askReq{Question: "why is ora-prod-db71 slow", History: []ChatTurn{{"user", "hi"}, {"assistant", "hello"}}}, &a); a.Answer != "Verdict: pmax-fe-director" || a.By != "fake" {
 		t.Fatalf("ask: %+v", a)
-	}
-	var hit struct{ Hits []topology.Hit }
-	get(t, h, "/api/search?q=ora-prod-db71", &hit)
-	vc, name, _ := strings.Cut(hit.Hits[0].Ref, "/")
-	var ex explainResp
-	if post(t, h, "/api/ai/explain", map[string]string{"VC": vc, "Name": name}, &ex); ex.By != "fake" || !strings.Contains(ex.Text, "front end") {
-		t.Fatalf("explain: %+v", ex)
-	}
-}
-
-func TestDemoAssistantExplain(t *testing.T) {
-	d := &Diagnosis{}
-	d.Verdict.State = "cause"
-	d.Verdict.Title = "Array front-end ports are saturated"
-	d.Verdict.Next = []string{"Check FE port load.", "Move the SG to other ports.", "Ask the array team.", "extra"}
-	got := explainDemo(d)
-	if !strings.Contains(got, "First check: Check FE port load.") || !strings.Contains(got, "Then: Move the SG to other ports; Ask the array team.") || strings.Contains(got, "extra") {
-		t.Fatalf("explainDemo = %q", got)
-	}
-	if !DemoAssistant().demo() || NewAssistant(nil).demo() {
-		t.Fatal("demo() wrong")
-	}
-	var nilA *Assistant
-	if nilA.demo() {
-		t.Fatal("nil assistant is not demo")
 	}
 }
