@@ -71,7 +71,7 @@ export function Layout() {
   const iss = sum.data?.Summary.Issues ?? {};
   const fabricIssues = (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) + (iss.zone_member_offline ?? 0) + (iss.single_fabric ?? 0);
   const sourceIssues = (src.data?.Sources ?? []).filter((s) => s.Status === "late" || s.Status === "failing").length;
-  const causes = est.data?.Causes?.length ?? 0;
+  const causes = est.data?.CausesTotal ?? est.data?.Causes?.length ?? 0;
   // Same count as the Open problems panel on Home: one per cause, per fabric issue kind, per source.
   const open = causes + ["hba_not_logged_in", "single_fabric", "hba_not_zoned"].filter((k) => iss[k]).length + sourceIssues;
   return (

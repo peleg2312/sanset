@@ -427,7 +427,23 @@ func (s *Server) flowLUNs(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(rows, func(i, j int) bool {
 		return rows[i].ReadAvgMs+rows[i].WriteAvgMs > rows[j].ReadAvgMs+rows[j].WriteAvgMs
 	})
-	writeJSON(w, map[string]any{"Rows": rows, "Note": "Averages since the switch started counting this flow; read live from the switch."})
+	writeJSON(w, cutITL(rows))
+}
+
+// flowLUNsMax bounds /api/flows/luns: a target port with no initiator asked
+// for can carry every host's LUNs (tens of thousands of ITLs).
+const flowLUNsMax = 2000
+
+// cutITL keeps the slowest flowLUNsMax rows (rows are slowest first) and
+// says in Note when rows were left out.
+func cutITL(rows []ITLRow) map[string]any {
+	note := "Averages since the switch started counting this flow; read live from the switch."
+	total := len(rows)
+	if total > flowLUNsMax {
+		rows = rows[:flowLUNsMax]
+		note += fmt.Sprintf(" Showing the slowest %d of %d LUNs.", flowLUNsMax, total)
+	}
+	return map[string]any{"Rows": rows, "Note": note, "Total": total, "Truncated": total > len(rows)}
 }
 
 // DeviceLatency is one PowerMax device's last hour, read live from Unisphere.

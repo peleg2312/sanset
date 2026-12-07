@@ -12,7 +12,11 @@ import (
 // requests are coalesced and cached). After the minute an answer is still
 // served, up to cacheStale old, while one load refreshes it in the
 // background, so no request waits on VictoriaMetrics for a key in use.
+//
+// At most max entries are kept (cacheMax when zero); past that the oldest
+// answer goes first, so odd query strings cannot grow the map without end.
 type cache[T any] struct {
+	max      int // entries kept; 0 means cacheMax
 	mu       sync.Mutex
 	at       map[string]time.Time
 	val      map[string]T
@@ -26,6 +30,7 @@ type call[T any] struct {
 }
 
 const (
+	cacheMax   = 64 // default entry bound of a cache
 	cacheTTL   = time.Minute
 	cacheStale = 10 * time.Minute // served while a refresh runs; older answers are loaded again
 )
@@ -79,6 +84,20 @@ func (c *cache[T]) run(key string, cl *call[T], load func() (T, error)) {
 				delete(c.at, k)
 			}
 		}
+		limit := c.max
+		if limit <= 0 {
+			limit = cacheMax
+		}
+		for len(c.val) > limit { // still too many: the oldest answers go
+			oldest, first := "", true
+			for k, t := range c.at {
+				if first || t.Before(c.at[oldest]) {
+					oldest, first = k, false
+				}
+			}
+			delete(c.val, oldest)
+			delete(c.at, oldest)
+		}
 	}
 	c.mu.Unlock()
 	close(cl.done)
@@ -90,6 +109,7 @@ func (c *cache[T]) run(key string, cl *call[T], load func() (T, error)) {
 // oldest goes first), because some keys come from query strings. Identical
 // concurrent loads are shared, as in cache.
 type snapCache[T any] struct {
+	max      int // entries kept; 0 means snapCacheMax
 	mu       sync.Mutex
 	snap     *topology.Snapshot
 	val      map[string]T
@@ -126,7 +146,11 @@ func (c *snapCache[T]) get(t *topology.Snapshot, key string, load func() (T, err
 	if cl.err == nil && c.snap == t {
 		c.val[key] = cl.val
 		c.order = append(c.order, key)
-		if limit := snapCacheMax; len(c.order) > limit {
+		limit := c.max
+		if limit <= 0 {
+			limit = snapCacheMax
+		}
+		if len(c.order) > limit {
 			for _, k := range c.order[:len(c.order)-limit] {
 				delete(c.val, k)
 			}
@@ -145,5 +169,19 @@ func (c *cache[T]) reset() {
 	if c.inflight == nil {
 		c.inflight = map[string]*call[T]{}
 	}
+	c.mu.Unlock()
+}
+
+// setMax sets the entry bound (0: the default).
+func (c *cache[T]) setMax(n int) {
+	c.mu.Lock()
+	c.max = n
+	c.mu.Unlock()
+}
+
+// setMax sets the entry bound (0: the default).
+func (c *snapCache[T]) setMax(n int) {
+	c.mu.Lock()
+	c.max = n
 	c.mu.Unlock()
 }

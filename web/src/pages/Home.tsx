@@ -160,10 +160,12 @@ export function Home() {
   }
   const hostSide = causes.filter((c) => c.Kind === "host").sort((a, b) => b.Count - a.Count);
   if (hostSide.length) {
-    const vms = hostSide.reduce((n, c) => n + c.Count, 0);
+    // On a bad day the server sends only the biggest causes; it counts them all.
+    const vms = e?.HostSideVMs ?? hostSide.reduce((n, c) => n + c.Count, 0);
+    const hosts = e?.HostSideHosts ?? hostSide.length;
     rows.push({
       key: "host-side", s: "warn", count: vms, right: `${num(vms)} VMs`,
-      title: <b>Host side on {num(hostSide.length)} host{hostSide.length > 1 ? "s" : ""}</b>, sub: "VMs slow, storage normal",
+      title: <b>Host side on {num(hosts)} host{hosts > 1 ? "s" : ""}</b>, sub: "VMs slow, storage normal",
       to: "/vms?slow=1",
       detail: hostSide.map((c) => {
         const vc = (c.VMs ?? [])[0]?.split("/")[0];
@@ -171,8 +173,9 @@ export function Home() {
         return vc ? <Link key={c.Key} className="chip" to={`/hosts/${enc(vc)}/${enc(c.Host)}`}>{label}</Link> : <span key={c.Key} className="chip">{label}</span>;
       }),
     });
-    total += hostSide.length;
+    total += hosts;
   }
+  if (e?.CausesTotal != null) total = e.CausesTotal; // every cause, also those not sent
   const add = (p: Prob) => { rows.push(p); total++; };
   if (iss.hba_not_logged_in) add({ key: "hba-login", s: "crit", title: <>{num(iss.hba_not_logged_in)} HBA{iss.hba_not_logged_in > 1 ? "s" : ""} not logged in to any switch</>, to: "/fabric" });
   if (iss.single_fabric) add({ key: "single", s: "warn", count: iss.single_fabric, right: `${num(iss.single_fabric)} VMs`, title: <>Storage on one fabric only</>, to: "/vms?problems=1" });
