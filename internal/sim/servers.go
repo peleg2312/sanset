@@ -248,6 +248,18 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		}
 		writeJSON(w, map[string]any{"count": len(list), "volumes": list})
 	})
+	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/ports", func(w http.ResponseWriter, r *http.Request) {
+		a, ok := byID[r.PathValue("id")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		var list []any
+		for p, wwpn := range e.FEPorts[a] {
+			list = append(list, map[string]string{"id": fmt.Sprintf("FA-%dD:%d", p/2+1, p%2+4), "identifier": strings.ReplaceAll(wwpn, ":", "")})
+		}
+		writeJSON(w, list)
+	})
 	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/storage-groups", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := byID[r.PathValue("id")]
 		if !ok {

@@ -5,6 +5,7 @@ import { api, arrayLabel, bytes, enc, issueText, latState, ms, refLink, type Hop
 import { Failed, Loading } from "../components/Status";
 import { SanPath, devName, disksOf, groupState, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { LatencyChart } from "../components/LatencyChart";
+import { Diagnosis, causeLabel, useDiagnosis } from "../components/Diagnosis";
 
 const ranges = ["1h", "6h", "24h", "168h"];
 const rangeLabel: Record<string, string> = { "1h": "Last 1 hour", "6h": "Last 6 hours", "24h": "Last 24 hours", "168h": "Last 7 days" };
@@ -25,6 +26,7 @@ export function VmPage() {
   const [range, setRange] = useState("6h");
   const q = useQuery({ queryKey: ["vm", vc, name], queryFn: ({ signal }) => api<VMDetail>(`/api/vms/${enc(vc)}/${enc(name)}`, signal) });
   const hq = useQuery({ queryKey: ["hops", vc, name], queryFn: ({ signal }) => api<HopHealth>(`/api/vms/${enc(vc)}/${enc(name)}/hops`, signal), retry: false, refetchInterval: 60_000 });
+  const dg = useDiagnosis(vc, name);
   const paths = useMemo(() => q.data?.Paths ?? [], [q.data]);
   const disks = useMemo(() => disksOf(paths), [paths]);
   if (q.isPending) return <Loading what={name} />;
@@ -50,7 +52,9 @@ export function VmPage() {
   const vmSt = latState(hops?.Write.Now, hops?.Write.Normal, hops?.SlowMs, hops?.SlowRatio);
   const arrayCause = all.problems.find((p) => p.state === "crit" && p.at.startsWith("group:"));
   const fabricCause = all.problems.find((p) => p.state === "crit" && (p.at.startsWith("hba:") || p.at.startsWith("zone:")));
-  const status = vmSt === "crit" && arrayCause ? { cls: "", text: "Slow: latency starts on the array" }
+  const verdict = dg.data?.Verdict;
+  const status = verdict?.State === "cause" && dg.data?.VM.Slow ? { cls: "", text: `Slow: ${causeLabel[verdict.Layer] ?? "see why below"}` }
+    : vmSt === "crit" && arrayCause ? { cls: "", text: "Slow: latency starts on the array" }
     : vmSt === "crit" ? { cls: "", text: "Slow: not the array" }
       : fabricCause ? { cls: "", text: (d.Issues ?? []).some((i) => i.Kind === "single_fabric") ? "Storage on one fabric only" : "Path problem" }
         : all.problems.length ? { cls: "warn", text: `${all.problems.length} thing${all.problems.length > 1 ? "s" : ""} to look at` }
@@ -91,7 +95,7 @@ export function VmPage() {
         </div>
       </div>
 
-      {top && (
+      {top && !(verdict?.State === "cause" && dg.data?.VM.Slow && (top.at.startsWith("group:") || top.at === "host")) && (
         <section className="callout" aria-labelledby="do-h">
           <div>
             <h2 id="do-h">Do this first: {headline(top)}</h2>
@@ -102,6 +106,8 @@ export function VmPage() {
           </div>
         </section>
       )}
+
+      <Diagnosis vc={vc} name={name} />
 
       <section className="pn" aria-labelledby="path-h">
         <div className="ph">

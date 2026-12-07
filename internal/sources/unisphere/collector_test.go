@@ -142,6 +142,9 @@ func TestInventorySaved(t *testing.T) {
 		if v[2].SGs != nil {
 			t.Errorf("no sg: %+v", v[2])
 		}
+		if ps := invs[0].Arrays[0].Ports; len(ps) != 2 || ps[0].ID != "FA-1D:4" {
+			t.Errorf("ports: %+v", ps)
+		}
 	}
 	rejectSelect.Store(false)
 }
