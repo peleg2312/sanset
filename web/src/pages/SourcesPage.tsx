@@ -7,6 +7,7 @@ import { Failed, Loading } from "../components/Status";
 import { ageText, StaleNote, useFreshness } from "../components/Stale";
 import type { SourceAge } from "../api";
 import "./home.css";
+import { Purpose } from "../components/Purpose";
 
 const typeName: Record<string, string> = {
   aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex",
@@ -114,8 +115,11 @@ export function SourcesPage() {
   return (
     <>
       <div className="pagehead">
-        <h1>Sources<small>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : "all healthy"}{failing && late ? `, ${late} late` : ""}</small></h1>
-        <Link className="more" to="/settings">Edit in Settings</Link>
+        <div>
+          <h1>Sources<small>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : "all healthy"}{failing && late ? `, ${late} late` : ""}</small></h1>
+          <Purpose />
+        </div>
+        <Link className="more" to="/settings?tab=sources">Add or edit in Settings</Link>
       </div>
       {q.data.Error && <div className="err">Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</div>}
       {/* A stale type whose stale sources all have their own alert below needs no second note. */}
@@ -142,7 +146,7 @@ export function SourcesPage() {
         </div>
         <div className="scroll">
           <table>
-            <thead><tr><th>Source</th><th className="n">Instances</th><th>Version</th><th>Every</th><th>Last run</th><th className="n">Objects</th><th /></tr></thead>
+            <thead><tr><th>Source</th><th className="n">Instances</th><th>Version</th><th>Polls every</th><th>Last run</th><th className="n">Objects</th><th /></tr></thead>
             <tbody>
               {byType.map((g) => (
                 <Fragment key={g.t}>

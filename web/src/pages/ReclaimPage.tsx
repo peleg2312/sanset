@@ -6,6 +6,7 @@ import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { NetAppSizing } from "./NetAppSizing";
 import { IdleStorage } from "./IdleStorage";
+import { Purpose } from "../components/Purpose";
 
 const kinds: [string, string][] = [["lun", "Unused LUNs"], ["datastore", "Empty datastores"], ["powerflex", "Unmapped PowerFlex volumes"], ["pv", "Unbound OpenShift PVs"]];
 const kindName = Object.fromEntries(kinds);
@@ -114,7 +115,7 @@ export function ReclaimPage() {
     <>
       <div className="st-head">
         {/* Most candidates need a check first, so the headline does not call it all reclaimable. */}
-        <h1>Reclaim and risks<small>{all.b ? `${bytes(all.b)} in ${num(all.n)} candidates` : `${num(all.n)} candidates`}{`, ${num(all.safe)} safe now`}</small></h1>
+        <div><h1>Reclaim and risks<small>{all.b ? `${bytes(all.b)} in ${num(all.n)} candidates` : `${num(all.n)} candidates`}{`, ${num(all.safe)} safe now`}</small></h1><Purpose /></div>
       </div>
       <div className="st-kpis">
         {kinds.map(([k, label]) => {

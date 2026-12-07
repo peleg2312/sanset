@@ -6,6 +6,7 @@ import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
 import { ChangeList } from "../components/ChangeList";
 import { ageText, useFreshness } from "../components/Stale";
+import { Purpose } from "../components/Purpose";
 import "./home.css";
 
 const enc = encodeURIComponent;
@@ -14,7 +15,7 @@ const tasks: [string, string, string][] = [
   ["/vms?slow=1", "Why is a VM slow?", "Full SAN path, latency by hop, what is off normal"],
   ["/luns", "Can I remove a LUN?", "Every user of a NAA, with a delete check"],
   ["/impact", "What breaks if I reboot?", "Paths lost for a switch, FI, host or array port"],
-  ["/fabric", "Fabric health", "Logins, zones, single-fabric hosts, link errors"],
+  ["/fabric", "Is the fabric OK?", "Logins, zones, single-fabric hosts, link errors"],
   ["/reclaim", "What can I reclaim?", "Orphans with the evidence to prove it"],
 ];
 // Topology issues that already show as open problems; the risks panel leaves them out.
@@ -189,10 +190,12 @@ export function Home() {
   }
   const hostSide = causes.filter((c) => c.Kind === "host").sort((a, b) => b.Count - a.Count);
   if (hostSide.length) {
-    const vms = hostSide.reduce((n, c) => n + c.Count, 0);
+    // On a bad day the server sends only the biggest causes; it counts them all.
+    const vms = e?.HostSideVMs ?? hostSide.reduce((n, c) => n + c.Count, 0);
+    const hosts = e?.HostSideHosts ?? hostSide.length;
     rows.push({
       key: "host-side", s: "warn", count: vms, right: `${num(vms)} VMs`,
-      title: <b>Host side on {num(hostSide.length)} host{hostSide.length > 1 ? "s" : ""}</b>, sub: "VMs slow, storage normal",
+      title: <b>Host side on {num(hosts)} host{hosts > 1 ? "s" : ""}</b>, sub: "VMs slow, storage normal",
       to: "/vms?slow=1",
       detail: hostSide.map((c) => {
         const vc = (c.VMs ?? [])[0]?.split("/")[0];
@@ -242,7 +245,7 @@ export function Home() {
   return (
     <>
       <section className="hm-hero" aria-labelledby="h-home">
-        <h1 id="h-home">Estate health</h1>
+        <div><h1 id="h-home">Home</h1><Purpose /></div>
         <nav className="hm-tasks" aria-label="Common tasks">
           {tasks.map(([to, t, d]) => <Link key={to} className="btn sm" to={to} title={d}>{t}</Link>)}
         </nav>
@@ -255,7 +258,7 @@ export function Home() {
       <div className="hm-grid hm-lead">
         <Problems rows={rows} pending={est.isPending} noMetrics={est.isError} />
         <section className="pn hm-pn" aria-labelledby="h-off">
-          <div className="ph"><h2 id="h-off">Also off normal</h2><span className="note">Write latency vs 4-week normal</span></div>
+          <div className="ph"><h2 id="h-off">Also slower than normal</h2><span className="note">Write latency vs 4-week normal</span></div>
           {!ins.data ? (ins.isPending ? <LoadingRows what="off normal" rows={5} /> : <div className="empty">Metrics are not reachable.</div>) : off.length === 0 ? <div className="empty">{offAll.length ? "Only the open problems are off normal." : "Every storage group and volume is near its normal."}</div> : (
             <>
               <ul className="hm-rows">
@@ -272,13 +275,13 @@ export function Home() {
                   </li>
                 ))}
               </ul>
-              {offMore > 0 && <div className="hm-foot"><Link className="more" to={`/ask?q=${enc("What is off normal right now?")}`}>{num(offMore)} more off normal</Link></div>}
+              {offMore > 0 && <div className="hm-foot"><Link className="more" to={`/ask?q=${enc("What is off normal right now?")}`}>{num(offMore)} more</Link></div>}
             </>
           )}
         </section>
       </div>
       <section className="pn" aria-labelledby="h-arrays">
-        <div className="ph"><h2 id="h-arrays">Arrays by IOPS</h2><span className="note">Worst storage group vs 4-week normal</span></div>
+        <div className="ph"><h2 id="h-arrays">Arrays, busiest first</h2><span className="note">Colour: worst storage group vs 4-week normal</span></div>
         {e ? <Treemap e={e} /> : est.isPending ? <TileSkeleton /> : <div className="empty">Metrics are not reachable, so array health is unknown.</div>}
       </section>
       {/* Space and topology risks: two short lists in one quiet panel, below the live problems. */}
@@ -300,8 +303,8 @@ export function Home() {
           )}
         </section>
         <section className="hm-half" aria-labelledby="h-risk">
-          <div className="ph"><h2 id="h-risk">Topology risks</h2><span className="note">Latest inventory</span></div>
-          {risks.length === 0 ? <div className="empty">No topology risks found.</div> : (
+          <div className="ph"><h2 id="h-risk">Inventory risks</h2></div>
+          {risks.length === 0 ? <div className="empty">No inventory risks found.</div> : (
             <>
               <ul className="hm-rows">
                 {risks.map(([kind, n]) => <li key={kind}><span className="hm-pt"><Link to={riskLink[kind] ?? "/reclaim"}>{riskText[kind] ?? kind}</Link></span><b className="hm-r">{num(n)}</b></li>)}
@@ -312,7 +315,7 @@ export function Home() {
         </section>
       </div>
       <section className="pn" aria-labelledby="h-chg">
-        <div className="ph"><h2 id="h-chg">Changed in the last 24 hours<span className="count">{chg.data ? num(chg.data.Total) : ""}</span></h2><span className="note">Zoning, logins, masking, storage groups, moves</span></div>
+        <div className="ph"><h2 id="h-chg">Changed in the last 24 hours<span className="count">{chg.data ? num(chg.data.Total) : ""}</span></h2></div>
         {!chg.data ? (chg.isPending ? <LoadingRows what="changes" rows={6} /> : <div className="empty">Change history not available.</div>) : !chg.data.Rows?.length ? <div className="empty">Nothing changed in the last 24 hours.</div> : (
           <>
             <div className="scroll"><ChangeList rows={chg.data.Rows} /></div>

@@ -307,6 +307,15 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
 
 type RightNode = { key: string; group: Card; device: Card; pick?: string; ip?: boolean; now?: number | null };
 
+// Pause the moving dashes while the diagram is off screen (scrolled past): Chrome keeps ticking and painting an SVG
+// animation nobody can see. A stable ref callback, so React attaches it once; React 19 runs the returned cleanup.
+function pauseOffscreen(el: SVGSVGElement | null) {
+  if (!el || typeof IntersectionObserver === "undefined") return;
+  const io = new IntersectionObserver(([e]) => el.classList.toggle("off", !e.isIntersecting));
+  io.observe(el);
+  return () => io.disconnect();
+}
+
 export function SanPath(props: {
   vm: { VC: string; Name: string; Host: string; Datastore: string };
   paths: PathRow[];
@@ -557,7 +566,7 @@ export function SanPath(props: {
       const broken = r.hba.state === "crit" || r.target.at?.startsWith("zone:");
       lines.push(<path key={`ln-${r.key}`} className={broken ? undefined : "ln"} pathLength={1} d={route(sx, midY, sx + 10.5, cy, ex)} stroke={broken ? "#cf3f1c" : fc.stroke} strokeWidth={3} strokeDasharray={broken ? "6 6" : undefined} fill="none" strokeLinecap="round" />);
       if (!broken) {
-        lines.push(<path key={`fl-${r.key}`} className="fl" d={`M${cx(2)},${cy} L${ex},${cy}`} stroke="#fff" strokeWidth={1.6} fill="none" />);
+        lines.push(<g key={`fl-${r.key}`} clipPath="url(#sp-flclip)"><path className="fl" d={`M${cx(2) - 16},${cy} L${ex},${cy}`} stroke="#fff" strokeWidth={1.6} fill="none" /></g>);
         right.forEach((n, k) => !n.ip && lines.push(<path key={`lr-${r.key}-${k}`} className="ln" pathLength={1} d={route(ex, cy, ex + 10.5, rightCY(k), cx(6))} stroke={fc.stroke} strokeOpacity={0.5} strokeWidth={2} fill="none" />));
       }
       card(compact && r.fi.value !== "unknown" ? { ...r.hba, label: `${r.fi.label} ${r.fi.value}` } : r.hba, cx(2), cy, `h-${r.key}`);
@@ -571,7 +580,7 @@ export function SanPath(props: {
     const cy = rightCY(i);
     const hot = n.device.state === "crit" || n.group.state === "crit";
     lines.push(<path key={`gd-${n.key}`} className="ln" pathLength={1} d={`M${cx(6) + W},${cy} L${cx(7)},${cy}`} stroke={hot ? "#cf3f1c" : "#1e1b2e"} strokeWidth={hot ? 5 : 3} fill="none" strokeLinecap="round" />);
-    if (hot) lines.push(<path key={`gh-${n.key}`} className="hot" d={`M${cx(6) + W},${cy} L${cx(7)},${cy}`} stroke="#fff" strokeWidth={2} fill="none" strokeLinecap="round" />);
+    if (hot) lines.push(<path key={`gh-${n.key}`} className="hot" d={`M${cx(6) + W - 16},${cy} L${cx(7)},${cy}`} stroke="#fff" strokeWidth={2} fill="none" strokeLinecap="round" />);
     card(n.group, cx(6), cy, `g-${n.key}`);
     card(n.device, cx(7), cy, `d-${n.key}`, n.pick ? () => onSelect(n.pick!) : undefined);
   });
@@ -612,9 +621,10 @@ export function SanPath(props: {
     <div ref={box} style={{ overflowX: "auto" }}>
       {/* Fits a 1180 px laptop without a sideways scroll (the LUN column was cut off); scrolls only below that. */}
       <div style={{ minWidth: 820, padding: "8px 12px 4px" }}>
-        <svg className="sp" viewBox={`0 0 ${cx(7) + W + (compact ? 20 : 31)} ${height}`} style={{ width: "100%", height: "auto", display: "block" }} role="img"
+        <svg ref={pauseOffscreen} className="sp" viewBox={`0 0 ${cx(7) + W + (compact ? 20 : 31)} ${height}`} style={{ width: "100%", height: "auto", display: "block" }} role="img"
           aria-label={`SAN path for ${vm.Name}, ${what}: ${lanes.map((l) => `fabric ${l.f || "unknown"} ${l.up} of ${l.hbas} HBAs up`).join(", ")}${problems.length ? `; ${problems.length} problem${problems.length > 1 ? "s" : ""}` : ""}`}>
           {heads.map(([h, x]) => <text key={h} x={x} y={20} textAnchor="middle" fontSize={12} fontWeight={600} fill="#6a6175">{h}</text>)}
+          <defs><clipPath id="sp-flclip" clipPathUnits="userSpaceOnUse"><rect x={cx(2)} y={0} width={ex - cx(2)} height={height} /></clipPath></defs>
           {lines}
           {nodes}
         </svg>

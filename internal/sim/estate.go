@@ -97,6 +97,7 @@ type Estate struct {
 	NetAppLIFs  [2][]string
 	NetAppHosts map[string]bool
 	NetAppLUNs  []string // serials of the ONTAP LUNs ESXi sees (Harvest serves them, harvest.go)
+	Bad         BadDay   // MakeBadDay (badday.go)
 }
 
 // NetAppNAA is the device id ESXi shows for an ONTAP LUN: 600a0980 and the

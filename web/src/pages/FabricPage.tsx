@@ -3,13 +3,14 @@ import { useMemo, useRef, useState } from "react";
 import "./fabric.css";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, enc, fmtDateTime, num, qs, type Issue, type SwitchDetail, type SwitchPort } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
+import { Purpose } from "../components/Purpose";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -26,6 +27,9 @@ type FabricSide = { Fabric: string; Switches: string[]; Ports: number; PortsUsed
 type FabricHealth = {
   Sides: FabricSide[] | null; Symmetry: { HostsOneFabric: number; HBAsNotLoggedIn: number; Zones: Record<string, number> };
   Maps: Record<string, PortCell[]>; Problems: ProblemPort[] | null; Hygiene: Record<string, number>; Examples: Issue[] | null; Metrics: boolean; Errors: string[] | null; PortsSeen: number;
+  // Problems holds only the worst ports (default 200) of the fabric and kind asked for;
+  // ProblemsTotal counts them all, ProblemCounts counts every problem port per state.
+  ProblemsTotal?: number; ProblemCounts?: Record<string, number> | null; Truncated?: boolean;
 };
 
 const stateLabel: Record<string, string> = { ok: "Healthy", busy: "Over 70% busy", drain: "Slow drain", errors: "Errors", down: "Link down", nozone: "Not zoned", unused: "Not used" };
@@ -105,8 +109,15 @@ function MapLegend({ cells }: { cells: PortCell[] }) {
 // FabricList is the fabric page: both fabrics side by side, port maps, problem ports and zoning hygiene.
 export function FabricList() {
   const q = useQuery(fabricQ());
-  const hq = useQuery(healthQ);
   const [{ fabric, kind, pair, page }, set] = useUrlState({ fabric: "", kind: "", pair: 0, page: 0 });
+  // Unfiltered, this is the switch page's query too. Filtered, the server picks the worst ports of that fabric and kind.
+  const hq = useQuery({
+    queryKey: fabric || kind ? ["fabrichealth", fabric, kind] : ["fabrichealth"],
+    queryFn: ({ signal }) => api<FabricHealth>(`/api/fabric/health${qs({ fabric, kind })}`, signal),
+    refetchInterval: 60_000,
+    placeholderData: keepPreviousData,
+    select: agree,
+  });
   const [open, setOpen] = useState("");
   const nav = useNavigate();
   if (q.isPending || hq.isPending) return <Loading what="the fabric" />;
@@ -120,7 +131,7 @@ export function FabricList() {
   const per = 12;
   const pages = Math.max(1, Math.ceil(probs.length / per));
   const pg = Math.min(page, pages - 1);
-  const count = (st: string) => (h.Problems ?? []).filter((p) => p.State === st).length;
+  const count = (st: string) => h.ProblemCounts ? (h.ProblemCounts[st] ?? 0) : (h.Problems ?? []).filter((p) => p.State === st).length;
   const parts = [
     count("down") && `${count("down")} down`,
     count("errors") && `${count("errors")} with errors`,
@@ -147,8 +158,8 @@ export function FabricList() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <h1>Fabrics and zones<small title="CRC and TxWait over the last hour, load over the last 15 minutes">{parts.length ? `ports: ${parts.join(" · ")}` : "every port normal"}</small></h1>
-        {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">Congestion</Link></div>}
+        <div><h1>Fabrics and zones<small title="CRC and TxWait over the last hour, load over the last 15 minutes">{parts.length ? `ports: ${parts.join(" · ")}` : "every port normal"}</small></h1><Purpose /></div>
+        {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">See congestion</Link></div>}
       </div>
       <StaleNote types={["mds"]} />
       {!h.Metrics && <div className="note">No metrics store: port load and errors are unknown. Logins and zones still show.</div>}
@@ -195,7 +206,7 @@ export function FabricList() {
         </div>
         <div className="scroll">
           <table>
-            <thead><tr><th>Switch port</th><th>Connected to</th><th className="n">CRC, 1 h</th><th className="n">TxWait</th><th className="n">Busy</th><th>Likely cause</th></tr></thead>
+            <thead><tr><th>Switch port</th><th>Connected to</th><th className="n" title="CRC errors, last hour">CRC errors</th><th className="n" title="TxWait: share of time the port had frames to send and no credits">Waiting</th><th className="n">Busy</th><th>Likely cause</th></tr></thead>
             <tbody className="fadein" key={`${fabric}|${kind}|${pg}`}>
               {probs.slice(pg * per, pg * per + per).map((p) => (
                 <tr key={p.Switch + p.Port} className={p.State === "down" || p.State === "errors" ? "hot" : undefined}>
@@ -207,12 +218,12 @@ export function FabricList() {
                   <td>{p.Cause}</td>
                 </tr>
               ))}
-              {!probs.length && <tr><td colSpan={6} className="note">No port matches.</td></tr>}
+              {!probs.length && <tr><td colSpan={6} className="note">{fabric || kind ? "No port matches. Set Type to Any problem." : "No problem ports."}</td></tr>}
             </tbody>
           </table>
         </div>
         <div className="fz-pager">
-          <span>{num(probs.length)} of {num(h.PortsSeen)} ports</span>
+          <span>{h.Truncated ? `Worst ${num(probs.length)} of ${num(h.ProblemsTotal ?? probs.length)} problem ports, ${num(h.PortsSeen)} ports in all` : `${num(probs.length)} of ${num(h.PortsSeen)} ports`}</span>
           {pages > 1 && (
             <span>
               <button type="button" className="btn xs" disabled={pg === 0} onClick={() => set({ page: pg - 1 })}>Previous</button>
@@ -244,7 +255,7 @@ export function FabricList() {
       )}
 
       <section className="pn" aria-labelledby="h-hyg">
-        <div className="ph"><h2 id="h-hyg">Zoning hygiene</h2><span className="note">active zonesets</span></div>
+        <div className="ph"><h2 id="h-hyg">Zoning problems</h2><Link className="note" to="/checks">All setup checks</Link></div>
         <ul className="fz-rows">
           {Object.keys(hygieneText).map((k) => (
             <li key={k}>
@@ -413,6 +424,7 @@ export function SwitchPage() {
           {fsw?.Available && <Link className="btn sm" to={`/flows?switch=${enc(name)}`}>Flows</Link>}
           <Link className="btn sm" to={`/impact?kind=switch&value=${enc(d.Name)}`}>Impact if down</Link>
         </div>
+        <Purpose text="One MDS switch: its ports, who is logged in on each, and which ports need a look." />
       </div>
       <StaleNote types={["mds"]} switches={[d.Name]} />
       <div className="st-kpis sw-kpis">

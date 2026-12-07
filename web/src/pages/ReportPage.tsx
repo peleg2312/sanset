@@ -5,6 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, fmtDateTime, num, qs, type Report, type ReportCount, type ReportSection, type ReportTable } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
+import { Purpose } from "../components/Purpose";
+import { pageFor } from "../components/pages";
 
 function countText(c: ReportCount) {
   if (c.Unit === "GB" && c.N >= 1024) return `${(c.N / 1024).toFixed(1)} TB`;
@@ -96,7 +98,7 @@ function Section({ s }: { s: ReportSection }) {
     <section className="dr-sec" aria-label={s.Title}>
       <div className="dr-sh">
         <h2>{s.Title}</h2>
-        <Link className="dr-open" to={s.Link} aria-label={`Open ${s.Title}`}>Open<span aria-hidden="true"> →</span></Link>
+        <Link className="dr-open" to={s.Link} aria-label={`Open ${pageFor(s.Link.split("?")[0])?.label ?? s.Title}`}>Open {pageFor(s.Link.split("?")[0])?.label ?? "page"}<span aria-hidden="true"> →</span></Link>
       </div>
       {/* The summary sentence repeats the counts; show it only when there are no counts. */}
       {counts ? <Counts cs={s.Counts!} /> : <p className={s.OnlyToday ? "note" : "dr-sum"}>{s.Summary}</p>}
@@ -121,11 +123,11 @@ export function ReportPage() {
   const today = new Date().toLocaleDateString("sv-SE"); // YYYY-MM-DD, local
   const head = (sub: string) => (
     <div className="st-head dr-head">
-      <h1>Daily report{sub && <small>{sub}</small>}</h1>
+      <div><h1>Daily report{sub && <small>{sub}</small>}</h1><Purpose /></div>
       <div className="st-act dr-noprint">
         <input type="date" aria-label="Day" max={today} value={date || today} onChange={(e) => set({ date: e.target.value === today ? "" : e.target.value })} />
-        <a className="btn sm" href={`/api/report${qs({ date, format: "md" })}`} target="_blank" rel="noreferrer">Markdown</a>
-        <button type="button" className="btn sm" onClick={() => window.print()} disabled={!q.data}>Print</button>
+        <a className="btn sm" href={`/api/report${qs({ date, format: "md" })}`} target="_blank" rel="noreferrer" title="The same report as Markdown text, to paste in a ticket or mail">Markdown</a>
+        <button type="button" className="btn sm" onClick={() => window.print()} disabled={!q.data} title="Print, or save as PDF">Print</button>
       </div>
     </div>
   );
@@ -148,7 +150,7 @@ export function ReportPage() {
             <span className={r.Stale.length ? "dr-stale" : "note"}>{fresh}</span>
           </p>
           <Counts cs={r.Headline} />
-          {!r.Today && <p className="note">Past day: only slow storage, new findings and changes are kept per day.</p>}
+          {!r.Today && <p className="note">A past day shows slow storage, new check findings and changes. The rest is today only.</p>}
         </section>
         {r.Sections.map((s) => <Section key={s.ID} s={s} />)}
       </article>

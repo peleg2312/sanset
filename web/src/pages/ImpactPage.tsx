@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, enc, num, qs, type FabricOverview, type Impact, type ImpactVM } from "../api";
 import { Failed, Loading } from "../components/Status";
 import "./fabric.css";
+import { Purpose } from "../components/Purpose";
 
 const kinds: [string, string][] = [["switch", "Switch"], ["port", "Switch port"], ["fi", "FI"], ["fabric", "Fabric"], ["host", "ESXi host"]];
 const placeholder: Record<string, string> = { switch: "e.g. mds-a-01", port: "e.g. mds-a-01/fc1/5", fi: "e.g. ucs-dc1/A", fabric: "A or B", host: "e.g. vcsa-prod-01/esx-r07-15" };
@@ -122,7 +123,7 @@ export function ImpactPage() {
     const domains = [...new Set(fis.map((f) => f.Domain))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     return (
       <div className="fz">
-        <div className="fz-head"><h1>Maintenance impact<small>which VMs lose every path if a part goes down</small></h1></div>
+        <div className="fz-head"><div><h1>Maintenance impact</h1><Purpose /></div></div>
         {picker}
         {fab.isPending && <div className="skel skel-pn" style={{ height: 180 }} aria-hidden="true" />}
         {sws.length > 0 && (
@@ -182,7 +183,7 @@ export function ImpactPage() {
       </div>
     );
   }
-  const head = <div className="fz-head"><h1>Maintenance impact<small>{title(kind, value)}</small></h1></div>;
+  const head = <div className="fz-head"><div><h1>Maintenance impact<small>{title(kind, value)}</small></h1><Purpose /></div></div>;
   if (q.isPending) return <div className="fz">{head}{picker}<Loading what={`impact of ${value}`} /></div>;
   if (q.isError) return <div className="fz">{head}{picker}<Failed error={q.error} /></div>;
   const d = q.data;

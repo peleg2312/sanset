@@ -2,7 +2,7 @@
 
 /* ---------- VM list ---------- */
 .vml-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 20px; border-bottom: 1px solid var(--line); }
-.vml-head h1 { padding-bottom: 8px; }
+.vml-head > div:first-child { padding-bottom: 10px; }
 .vml-head .tabs { border-bottom: 0; }
 
 /* KPI tiles as one slim strip */
@@ -171,3 +171,5 @@
 .vmp .ph.tabbed .vmp-tabs small { font: 400 13px Inter, sans-serif; }
 .vmp .ph.tabbed .tools { padding: 8px 0; }
 .vmp .ph.tabbed .vmp-tabs button:focus-visible { outline-offset: -3px; }
+.vmhead .purpose { grid-column: 1 / -1; margin: 0; }
+.hst .purpose { margin: 0; }

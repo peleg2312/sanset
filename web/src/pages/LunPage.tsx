@@ -9,6 +9,7 @@ import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
+import { Purpose } from "../components/Purpose";
 
 const verdicts: Record<string, [string, string]> = {
   in_use: ["No, in use", "crit"],
@@ -100,9 +101,9 @@ function why(ls: Layer[], h: DeviceHealth, dev: string): string {
   if (!cause) return `Every layer is within its 4-week normal (slow is ${h.SlowMs} ms or more and ${h.SlowRatio}x normal).`;
   const rest = ls.filter((l) => l !== cause && l.st === "ok").map((l) => l.name.toLowerCase());
   const also = ls.filter((l) => l !== cause && l.st === "crit");
-  const tail = also.length ? ` Also off: ${also.map((l) => `${l.name.toLowerCase()} (${l.brief ?? l.note ?? l.now})`).join(", ")}, worth fixing but not the cause.` : "";
+  const tail = also.length ? ` Also off, not the cause: ${also.map((l) => `${l.name.toLowerCase()} (${l.brief ?? l.note ?? l.now})`).join(", ")}.` : "";
   if (cause.name === "Storage group") {
-    return `Storage group ${cause.where.replace(" (Unisphere)", "")} writes at ${cause.now} (normal ${cause.normal}), and ${dev} is in it. ${rest.length ? `${cap(rest.map((r) => (r === "guest and host" ? "host side" : r)).join(" and "))} ${rest.length > 1 ? "are" : "is"} normal: look at the array, its other writers and write cache.` : "Look at the array: its other writers and write cache."}${tail}`;
+    return `Storage group ${cause.where.replace(" (Unisphere)", "")} writes at ${cause.now} (normal ${cause.normal}). ${dev} is in it. ${rest.length ? `${cap(rest.map((r) => (r === "guest and host" ? "hosts" : r)).join(" and "))} ${rest.length > 1 || rest[0] === "guest and host" ? "are" : "is"} normal: check the array, its other writers and write cache.` : "Check the array: its other writers and write cache."}${tail}`;
   }
   if (cause.name === "VMs") return `The VMs write at ${cause.now} against a normal ${cause.normal}. This array is not polled for latency, so check the hosts and the array itself.${tail}`;
   if (cause.name === "Fabric") return `A switch port on the path is off normal (${cause.brief ?? cause.now}). Check cable and optics, and the other devices on that port.`;
@@ -345,7 +346,7 @@ export function LunPage() {
   return (
     <>
       <div className="st-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
-        <h1 className="st-title">{title}</h1>
+        <div><h1 className="st-title">{title}</h1><Purpose text="Who uses this LUN, why it is slow, and if you can remove it." /></div>
         <div className="st-meta">
           <span className="mono">{d.NAA}</span>
           <button type="button" className="btn xs" onClick={copy} aria-live="polite">{copied ? "Copied" : "Copy"}</button>
@@ -355,6 +356,7 @@ export function LunPage() {
           {ds.slice(0, 2).map((x) => <span key={x} className="ent static"><small>Datastore</small><b>{x.split("/")[1]}</b></span>)}
           {pf && <span className="ent static"><small>Pool</small><b>{pf.Pool}</b></span>}
           {pm && <span className="ent static"><small>Unisphere</small><b>{pm.Unisphere}</b></span>}
+          <a className="ent" href="#h-del" title="Can I remove it?"><small>Remove?</small><b className={vtone === "ok" ? undefined : vtone}>{vtitle.split(":")[0]}</b></a>
         </div>
       </div>
 

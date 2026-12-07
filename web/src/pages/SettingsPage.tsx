@@ -6,6 +6,7 @@ import { api, ApiError, fmtDateTime, num, type Sources } from "../api";
 import { useUrlState } from "../components/urlState";
 import { MetricsTab, type MetricsView } from "./SettingsMetrics";
 import "./settings.css";
+import { Purpose } from "../components/Purpose";
 
 // Mirrors internal/api/settings.go.
 type SourceSetting = {
@@ -34,9 +35,16 @@ const every = (v: string) => v.replace(/^(\d+)m$/, "$1 min").replace(/^(\d+)h$/,
 const TYPES: Record<string, string> = { aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS Central" };
 // Short names for chips and buttons; the full names show in the table.
 const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS" };
-const TABS: { id: string; label: string }[] = [
-  { id: "sources", label: "Sources" }, { id: "thresholds", label: "Thresholds" }, { id: "owners", label: "Capacity owners" }, { id: "apps", label: "Apps" },
-  { id: "metrics", label: "Metrics database" }, { id: "ai", label: "AI gateway" }, { id: "system", label: "System" }, { id: "history", label: "History" },
+// Each tab's line under the page title says what that tab is for.
+const TABS: { id: string; label: string; purpose: string }[] = [
+  { id: "sources", label: "Sources", purpose: "Which vCenters, arrays and switches SANset reads, and how often." },
+  { id: "thresholds", label: "Thresholds", purpose: "When SANset calls a VM, port or director slow or busy." },
+  { id: "owners", label: "Capacity owners", purpose: "Who owns each storage group or pool on the Capacity page." },
+  { id: "apps", label: "Apps", purpose: "Which app and team each VM, LUN or group belongs to." },
+  { id: "metrics", label: "Metrics database", purpose: "Where metrics are kept, how many copies, and for how long." },
+  { id: "ai", label: "AI gateway", purpose: "The on-site model behind Ask SANset and Check a change." },
+  { id: "system", label: "System", purpose: "Set at install in config.yaml. Shown here to check, not to edit." },
+  { id: "history", label: "History", purpose: "The last 30 changes made on this screen, and by whom." },
 ];
 
 async function send(method: "PUT" | "DELETE", section: Section, version: string, value?: unknown): Promise<Settings> {
@@ -93,6 +101,7 @@ export function SettingsPage() {
       <div className="set-head">
         <div>
           <h1>Settings</h1>
+          <Purpose text={TABS.find((t) => t.id === tab)?.purpose} />
         </div>
         {(ro || s.demo) && <span className={`set-mode${ro ? " ro" : ""}`} title={s.where}>{ro ? "View only" : "Demo: changes stay in this tab"}</span>}
       </div>
@@ -377,7 +386,7 @@ function ThresholdsTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save:
           </div>
         ))}
       </div>
-      <p className="note pad">Click a default to go back to it.</p>
+      {!isDefault && <p className="note pad">Click the number next to a changed value to go back to its default.</p>}
       <SaveBar dirty={d.dirty} busy={d.busy} what="Thresholds changed" onDiscard={d.discard} onSave={() => d.run(save)} />
     </section>
   );
@@ -528,7 +537,7 @@ function AppsTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: A
           {!ro && <button className="btn xs" onClick={() => setRules([...rules, { kind: "vm", match: "", app: "", owner: "" }])}>+ Add rule</button>}
         </div>
       </div>
-      <p className="note pad">Apps filter the VM, LUN and capacity lists and sum up on <Link to="/apps">Apps</Link>. A CSV tag beats a rule. The first matching rule wins.</p>
+      <p className="note pad">Totals show on <Link to="/apps">Apps</Link>. The first matching rule wins. A CSV tag beats any rule.</p>
       {rules.length === 0 ? <p className="empty">No rules yet.</p> : (
         <table className="set-own set-apps">
           <thead><tr><th style={{ width: 36 }}>#</th><th style={{ width: 150 }}>Kind</th><th>Name pattern (regular expression)</th><th style={{ width: 150 }}>App</th><th style={{ width: 150 }}>Owner team</th><th style={{ width: 110 }} /></tr></thead>
@@ -611,7 +620,7 @@ function SystemTab({ s }: { s: Settings }) {
   const groups = [...new Set(s.fixed.map((f) => f.group))];
   return (
     <section className="pn">
-      <div className="ph"><h2>System</h2><span className="note">Set in config.yaml (Helm values); shown here to check</span></div>
+      <div className="ph"><h2>System</h2></div>
       <table className="set-sys">
         <tbody>
           {groups.map((g) => s.fixed.filter((f) => f.group === g).map((f, i) => (
@@ -630,7 +639,7 @@ function SystemTab({ s }: { s: Settings }) {
 function HistoryTab({ s }: { s: Settings }) {
   return (
     <section className="pn">
-      <div className="ph"><h2>History <span className="count">{s.history.length}</span></h2><span className="note">Last 30 changes made on this screen</span></div>
+      <div className="ph"><h2>History <span className="count">{s.history.length}</span></h2></div>
       {s.history.length === 0 ? <p className="empty">No changes made here yet. Everything comes from config.yaml.</p> : (
         <ol className="set-hist">
           {s.history.map((h, i) => (

@@ -305,3 +305,5 @@
 .fz-start { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 /* Switch page: five stats on one row at laptop width (the shared 200px basis wraps the fifth). */
 .sw-kpis .kpi { flex-basis: 150px; }
+/* Purpose line on the switch page: its own row under the name, tags and buttons. */
+.fz-head > .purpose { flex-basis: 100%; margin-top: -4px; }

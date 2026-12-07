@@ -9,6 +9,7 @@ import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats"
 import { Causes } from "../components/Causes";
 import { AppSelect } from "../components/AppSelect";
 import { Failed } from "../components/Status";
+import { Purpose } from "../components/Purpose";
 import "./vm.css";
 
 const fabricCell = (r: VMRow) =>
@@ -155,7 +156,7 @@ export function VmList() {
   return (
     <>
       <div className="vml-head">
-        <h1>Hosts and VMs</h1>
+        <div><h1>Hosts and VMs</h1><Purpose /></div>
         <div className="tabs" role="tablist" aria-label="Show">
           <button type="button" role="tab" aria-selected={view === "vms"} onClick={() => tab(false)}>VMs<small>{s ? num(s.VMs) : ""}</small></button>
           <button type="button" role="tab" aria-selected={view === "hosts"} onClick={() => tab(true)}>ESXi hosts<small>{s ? num(s.Hosts) : ""}</small></button>
@@ -166,11 +167,21 @@ export function VmList() {
         <nav className="vml-kpis" aria-label="At a glance">
           {kpi(est.data?.SlowTotal, "VMs slow now", kpiTo("slow"), "crit", "List the slow VMs", show === "slow")}
           {kpi(iss.single_fabric, "VMs on one fabric", kpiTo("problems", "fabric"), "warn", "List VMs with path problems: one fabric only, or blind paths", tileOn("problems", "fabric"))}
-          {kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs offline or unzoned", "/fabric", "warn", "HBAs not logged in to the fabric, or not zoned")}
-          {kpi(iss.path_host_blind, "Blind paths", kpiTo("problems", "blind"), "crit", "List VMs with path problems: blind paths (the host does not see the LUN), or one fabric only", tileOn("problems", "blind"))}
+          {kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs down or not zoned", "/fabric", "warn", "HBAs not logged in to a switch, or in no zone. Opens Fabrics and zones")}
+          {kpi(iss.path_host_blind, "Paths the host can't see", kpiTo("problems", "blind"), "crit", "List VMs with path problems: the LUN is zoned and masked, but the host does not see it", tileOn("problems", "blind"))}
         </nav>
       )}
       {view === "vms" && est.data && <Causes e={est.data} limit={3} />}
+      {/* While the estate loads, hold the causes panel's place (its usual three rows), so the filters and table
+          do not drop by ~180 px when it arrives (CLS 0.07 on a narrow window). */}
+      {view === "vms" && est.isPending && (
+        <section className="pn vml-causes" aria-hidden="true">
+          <div className="ph"><h2><span className="skel" style={{ width: 170, height: 24 }} /></h2></div>
+          <ol className="vml-clist">
+            {[0, 1, 2].map((i) => <li key={i}><span /><span className="skel" style={{ width: `${[60, 48, 54][i]}%` }} /><span /><span className="btn xs" style={{ visibility: "hidden" }}>Open</span></li>)}
+          </ol>
+        </section>
+      )}
 
       <section className="pn vml-filters" aria-label="Filters">
         <FilterInput className="inp" value={q} aria-label="Name" placeholder={view === "vms" ? "VM name" : "Host name"} onCommit={(v) => set("q", v)} />

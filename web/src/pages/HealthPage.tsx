@@ -1,11 +1,13 @@
 import "./storage.css";
 import "./report.css";
+import "./fabric.css";
 import { Fragment } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, healthCats, healthPath, num, qs, type HealthKind, type HealthResp, type HealthScore } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { FilterInput } from "../components/FilterInput";
+import { Purpose } from "../components/Purpose";
 
 const PAGE = 50;
 
@@ -115,13 +117,13 @@ export function HealthPage() {
   // The title stays put while the scores load or fail, as on every other page.
   const head = (sub: string, how?: HealthResp["Points"]) => (
     <div className="st-head">
-      <h1>Health scores{sub && <small>{sub}</small>}</h1>
+      <div><h1>Health scores{sub && <small>{sub}</small>}</h1><Purpose /></div>
       {how && (
         <details className="fz-how hs-how">
-          <summary>How scores work</summary>
+          <summary>How it's scored</summary>
           <p>
             Each array, switch and host starts at 100 per category. An open issue takes {how.crit} (critical), {how.warn} (warning) or {how.info} (info).
-            The score is the worst category: good 95+, fair 71–94, poor 70 or less. Stale data marks a score uncertain (?); it never lowers it.
+            The score is the worst category: good 95 and up, fair 71 to 94, poor 70 or less. Stale data marks a score with "?". It never lowers it.
           </p>
         </details>
       )}
@@ -169,6 +171,7 @@ export function HealthPage() {
         </div>
         <FilterInput className="inp" aria-label="Filter" value={text} placeholder="Name or issue" onCommit={(v) => set({ q: v })} />
         {kind || color || text ? <button type="button" className="btn xs" onClick={() => set({ kind: "", color: "", q: "" })}>Clear</button> : null}
+        <span className="note">Click a row to see its issues.</span>
       </div>
       {!d.Scores.length ? (
         <section className="pn rp-empty hs-empty">

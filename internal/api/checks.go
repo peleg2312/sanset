@@ -1,26 +1,54 @@
 package api
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
 // SetCheckIgnores replaces the accepted health check findings (Settings or config reload).
+// Each change bumps a generation, so cached check summaries built with the
+// old rules are no longer served.
 func (s *Server) SetCheckIgnores(rules []config.CheckIgnore) {
 	s.srcMu.Lock()
 	s.CheckIgnores = rules
+	s.checkGen++
 	s.srcMu.Unlock()
 	s.healthCache.reset() // accepted findings no longer deduct
 }
 
 func (s *Server) checkIgnores() []config.CheckIgnore {
+	rules, _ := s.checkIgnoresGen()
+	return rules
+}
+
+// checkIgnoresGen returns the rules and their generation, read together.
+func (s *Server) checkIgnoresGen() ([]config.CheckIgnore, uint64) {
 	s.srcMu.Lock()
 	defer s.srcMu.Unlock()
-	return s.CheckIgnores
+	return s.CheckIgnores, s.checkGen
+}
+
+// findings returns one check's findings (every check's for ""), read once
+// per snapshot: a snapshot never changes, and paging and filtering a check
+// with thousands of findings should not read them all again per page.
+func (s *Server) findings(t *topology.Snapshot, id string) ([]topology.Finding, error) {
+	return s.findCache.get(t, id, func() ([]topology.Finding, error) {
+		// not the request's context: other requests may be waiting on this load
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		f, err := t.Findings(ctx, id)
+		if f == nil && err == nil {
+			f = []topology.Finding{}
+		}
+		return f, err
+	})
 }
 
 // ignoredBy returns the rule that hides a finding, if any.
@@ -55,16 +83,26 @@ type checksResp struct {
 }
 
 // checks lists every SAN health check with its open and ignored findings.
+// The answer is built once per snapshot and set of ignore rules.
 func (s *Server) checks(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-	res, err := t.CheckResults(r.Context())
+	rules, gen := s.checkIgnoresGen()
+	return s.checksCache.get(t, fmt.Sprint(gen), func() (*checksResp, error) {
+		// not the request's context: other requests may be waiting on this load
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return loadChecks(ctx, t, rules)
+	})
+}
+
+func loadChecks(ctx context.Context, t *topology.Snapshot, rules []config.CheckIgnore) (*checksResp, error) {
+	res, err := t.CheckResults(ctx)
 	if err != nil {
 		return nil, err
 	}
-	all, err := t.Findings(r.Context(), "")
+	all, err := t.Findings(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	rules := s.checkIgnores()
 	open := map[string]int{}
 	ign := map[string]int{}
 	newest := map[string]string{}
@@ -94,7 +132,7 @@ func (s *Server) checks(w http.ResponseWriter, r *http.Request, t *topology.Snap
 			out.Passing++
 		}
 	}
-	if sum, err := t.Summary(r.Context()); err == nil {
+	if sum, err := t.Summary(ctx); err == nil {
 		out.BuiltAt = sum.BuiltAt
 	}
 	return out, nil
@@ -115,7 +153,7 @@ func (s *Server) checkFindings(w http.ResponseWriter, r *http.Request, t *topolo
 	if !known {
 		return nil, httpErr{http.StatusNotFound, errUnknownCheck(id)}
 	}
-	all, err := t.Findings(r.Context(), id)
+	all, err := s.findings(t, id)
 	if err != nil {
 		return nil, err
 	}

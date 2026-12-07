@@ -9,6 +9,7 @@ import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { capViews, GroupsView, OwnersView } from "./CapacityBreakdown";
 import { StaleNote } from "../components/Stale";
+import { Purpose } from "../components/Purpose";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax SRPs"], ["ontap", "ONTAP aggregates"], ["powerflex", "PowerFlex pools"]];
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", powerflex: "PowerFlex" };
@@ -162,7 +163,7 @@ export function CapacityPage() {
   const view = sp.get("view") ?? "";
   return (
     <>
-      <div className="st-head"><h1>Capacity</h1></div>
+      <div className="st-head"><div><h1>Capacity</h1><Purpose /></div></div>
       <StaleNote types={["unisphere", "powerflex"]} />
       <div className="tabs" role="tablist" aria-label="Capacity views" style={{ marginTop: -6 }}>
         {capViews.map(([v, l]) => (
@@ -211,7 +212,7 @@ function PoolsView() {
         </select>
       </section>
       <section className="pn">
-        <div className="ph"><h2>Pools, soonest full first</h2><span className="note">Straight-line trend of daily highs; bar spans 1 year</span></div>
+        <div className="ph"><h2>Pools, soonest full first</h2><span className="note" title="Straight-line trend of daily highs. The bar spans 1 year.">Click a pool for its groups and forecast</span></div>
         {pools.length === 0 ? (
           <div className="empty">No capacity data yet. PowerMax fills in hourly; PowerFlex and ONTAP within minutes.</div>
         ) : (
@@ -261,7 +262,7 @@ function PoolsView() {
           </section>
           <section className="pn" style={{ display: "flex", flexDirection: "column" }}>
             <div className="ph">
-              <h2>Forecast</h2>
+              <h2>Forecast<span className="count">{label(sel)} {sel.Name}</span></h2>
               <span className={sel.DaysLeft !== null && sel.DaysLeft < warn ? "crit" : "note"}>
                 {sel.DaysLeft === null
                   ? "Not growing over this window."

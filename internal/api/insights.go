@@ -93,8 +93,26 @@ func BaselineSamples(ctx context.Context, vc *VMClient, now time.Time) ([]metric
 				metrics.L("kind", f.Kind), metrics.L("system", sys), metrics.L("id", id)))
 		}
 	}
+	// VMs too (kind "vm", id = VM name): on a bad day thousands of VMs are
+	// over the slow limit and /api/estate needs each one's normal to tell
+	// slow from always-high; live, that is one 28-day query per minute.
+	ser, err := vc.QueryRange(ctx, vmNormalQuery, now, now, time.Minute)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("vm: %w", err))
+	}
+	for _, x := range ser {
+		n := len(x.Points)
+		if n == 0 || math.IsNaN(x.Points[n-1][1]) || x.Labels["vm"] == "" {
+			continue
+		}
+		out = append(out, metrics.NewSample(BaselineMetric, x.Points[n-1][1], now,
+			metrics.L("kind", "vm"), metrics.L("system", ""), metrics.L("id", x.Labels["vm"])))
+	}
 	return out, errors.Join(errs...)
 }
+
+// vmNormalQuery is every VM's 4-week median write latency.
+const vmNormalQuery = "max by (vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms[28d]))"
 
 // RunwaySamples turns the capacity trend into series Grafana can alert on.
 func RunwaySamples(ctx context.Context, vc *VMClient, now time.Time) ([]metrics.Sample, error) {

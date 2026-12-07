@@ -83,11 +83,13 @@ type flowSet struct {
 }
 
 func (s *Server) flows(w http.ResponseWriter, r *http.Request) {
-	t, err := s.Snaps.Get()
+	ref, err := s.Snaps.Acquire()
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
+	defer ref.Release()
+	t := ref.Snap
 	q := r.URL.Query()
 	resp := &flowsResp{Window: flowWindow}
 	sws, err := t.Switches(r.Context())
@@ -107,12 +109,12 @@ func (s *Server) flows(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, resp)
 		return
 	}
-	sha, _ := s.Snaps.Info()
-	set, err := s.flowCache.get(sha, func() (*flowSet, error) {
+	sha := ref.SHA
+	set, err := s.flowCache.get(sha, held(s.Snaps, t, func() (*flowSet, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		return s.loadFlows(ctx, t)
-	})
+	}))
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -414,11 +416,13 @@ type ITLRow struct {
 
 // flowLUNs reads one flow's per-LUN rows live from the switch.
 func (s *Server) flowLUNs(w http.ResponseWriter, r *http.Request) {
-	t, err := s.Snaps.Get()
+	ref, err := s.Snaps.Acquire()
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
+	defer ref.Release()
+	t := ref.Snap
 	q := r.URL.Query()
 	var rows []ITLRow
 	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
@@ -439,7 +443,23 @@ func (s *Server) flowLUNs(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(rows, func(i, j int) bool {
 		return rows[i].ReadAvgMs+rows[i].WriteAvgMs > rows[j].ReadAvgMs+rows[j].WriteAvgMs
 	})
-	writeJSON(w, map[string]any{"Rows": rows, "Note": "Averages since the switch started counting this flow; read live from the switch."})
+	writeJSON(w, cutITL(rows))
+}
+
+// flowLUNsMax bounds /api/flows/luns: a target port with no initiator asked
+// for can carry every host's LUNs (tens of thousands of ITLs).
+const flowLUNsMax = 2000
+
+// cutITL keeps the slowest flowLUNsMax rows (rows are slowest first) and
+// says in Note when rows were left out.
+func cutITL(rows []ITLRow) map[string]any {
+	note := "Averages since the switch started counting this flow; read live from the switch."
+	total := len(rows)
+	if total > flowLUNsMax {
+		rows = rows[:flowLUNsMax]
+		note += fmt.Sprintf(" Showing the slowest %d of %d LUNs.", flowLUNsMax, total)
+	}
+	return map[string]any{"Rows": rows, "Note": note, "Total": total, "Truncated": total > len(rows)}
 }
 
 // DeviceLatency is one PowerMax device's last hour, read live from Unisphere.
@@ -453,11 +473,13 @@ type DeviceLatency struct {
 
 // deviceLatency answers the device page's "read this device's latency now".
 func (s *Server) deviceLatency(w http.ResponseWriter, r *http.Request) {
-	t, err := s.Snaps.Get()
+	ref, err := s.Snaps.Acquire()
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
+	defer ref.Release()
+	t := ref.Snap
 	d, err := t.LUN(r.Context(), r.PathValue("naa"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)

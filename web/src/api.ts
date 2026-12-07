@@ -254,6 +254,8 @@ export type ArrayHealth = { Array: string; IOPS: number; Groups: number; SlowGro
 export type Estate = {
   SlowMs: number; SlowRatio: number; Slow: SlowVM[] | null; SlowTotal: number; Causes: Cause[] | null;
   Arrays: ArrayHealth[] | null; Groups: GroupHealth[] | null; Errors: string[] | null; At: string;
+  // Causes and Groups are cut on a bad day (300 causes, 2000 groups); these count them all.
+  CausesTotal?: number; GroupsTotal?: number; HostSideHosts?: number; HostSideVMs?: number;
 };
 export type VMStat = {
   Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null;

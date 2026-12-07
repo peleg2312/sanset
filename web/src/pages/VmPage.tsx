@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { arrayLabel, bytes, enc, issueText, latState, ms, platformName, ratio, refLink, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
@@ -10,6 +10,9 @@ import { hopsQ, vmQ } from "../queries";
 import "./vm.css";
 import { PathChanges, usePathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
+import { Purpose } from "../components/Purpose";
+
+const VM_PURPOSE = "One VM: is it slow, why, and the SAN path to each of its disks.";
 
 const ranges = ["1h", "6h", "24h", "168h"];
 const rangeLabel: Record<string, string> = { "1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
@@ -24,14 +27,19 @@ export function VmPage() {
   const hq = useQuery({ ...hopsQ(vc, name), refetchInterval: 60_000 });
   const dg = useDiagnosis(vc, name);
   const chg = usePathChanges(`vm:${vc}/${name}`);
-  const paths = useMemo(() => q.data?.Paths ?? [], [q.data]);
+  // The page renders from deferred copies of the VM and its hop health: when either lands, React draws the
+  // (large) page in an interruptible background render that yields to input every few ms, instead of one
+  // blocking task (~200 ms of script at 4x CPU on a 33-disk VM). Clicks during the load stay responsive.
+  const vm = useDeferredValue(q.data);
+  const hopsNow = useDeferredValue(hq.data);
+  const paths = useMemo(() => vm?.Paths ?? [], [vm]);
   const disks = useMemo(() => disksOf(paths), [paths]);
   const swap = useSmoothSwap(`${sp.get("disk") ?? ""}|${sp.get("paths") ?? ""}`);
   const [copied, setCopied] = useState(false);
-  if (q.isPending) return <VmSkeleton vc={vc} name={name} />;
   if (q.isError) return <Failed error={q.error} />;
-  const d = q.data;
-  const hops = hq.data;
+  if (!vm) return <VmSkeleton vc={vc} name={name} />;
+  const d = vm;
+  const hops = hopsNow;
   // Selected disk: ?disk=<naa>; default: every disk for a VM with several, else its only one.
   const want = sp.get("disk") ?? "";
   const selected = disks.some((x) => x.naa === want) ? want : disks.length === 1 ? disks[0].naa : "";
@@ -102,6 +110,7 @@ export function VmPage() {
           {d.Host && <><span aria-hidden="true">·</span><Link to={`/hosts/${enc(vc)}/${enc(d.Host)}`}>{d.Host}</Link></>}
           {d.Datastore && <><span aria-hidden="true">·</span>{ds ? <Link to={`/luns/${enc(ds.naa)}`}>{d.Datastore}</Link> : <span>{d.Datastore}</span>}{d.DatastoreSize > 0 && <span className="muted">{bytes(d.DatastoreSize)}</span>}</>}
         </p>
+        <Purpose text={VM_PURPOSE} />
       </header>
       <StaleNote types={["aria", "unisphere", "powerflex", "mds"]} arrays={paths.map((p) => p.Array).filter(Boolean)}
         systems={paths.flatMap((p) => (p.PFSystem ? [p.PFSystem] : []))} switches={paths.map((p) => p.Switch).filter(Boolean)} />
@@ -242,6 +251,7 @@ function VmSkeleton({ vc, name }: { vc: string; name: string }) {
           <span className="status pending">Checking…</span>
         </div>
         <p className="vmmeta"><Link to={`/vms?vc=${enc(vc)}`}>{vc}</Link></p>
+        <Purpose text={VM_PURPOSE} />
       </header>
       <div className="vstats" aria-label="At a glance">
         {["Write latency", "Read latency", "IOPS", "Storage", "Paths"].map((l) => <div key={l} className="vstat"><small>{l}</small><Skel /><span>{"\u00a0"}</span></div>)}
@@ -475,7 +485,7 @@ function More({ d, disks, tab, onTab }: { d: VMDetail; disks: Disk[]; tab: strin
   const tabs = [
     { k: "hbas", label: "HBAs", n: hbas.length, show: hbas.length > 0 },
     { k: "shared", label: "Shared datastore", n: shared.length, show: !!d.Datastore },
-    { k: "issues", label: "Inventory findings", n: issues.length, show: issues.length > 0 },
+    { k: "issues", label: "Findings", n: issues.length, show: issues.length > 0 },
   ].filter((t) => t.show);
   if (!tabs.length) return null;
   // ?more=<tab>; default: inventory findings when there are any, else the first tab.

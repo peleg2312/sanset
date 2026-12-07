@@ -30,3 +30,53 @@ func TestIgnoredBy(t *testing.T) {
 		}
 	}
 }
+
+// The checks summary is built once per snapshot and ignore rules: a rule
+// change is seen at once, an unchanged one is served from the cache.
+func TestChecksCached(t *testing.T) {
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{Snaps: snaps}
+	h := srv.Handler()
+	var a checksResp
+	if code := get(t, h, "/api/checks", &a); code != 200 {
+		t.Fatalf("checks: %d", code)
+	}
+	if a.Open == 0 {
+		t.Fatal("fixture has no findings to ignore")
+	}
+	var first *topology.Finding
+	for _, c := range a.Checks {
+		if c.Open > 0 {
+			var fs struct{ Rows []topology.Finding }
+			get(t, h, "/api/checks/"+c.ID, &fs)
+			first = &fs.Rows[0]
+			break
+		}
+	}
+	srv.checksCache.mu.Lock()
+	cached := srv.checksCache.val["0"]
+	srv.checksCache.mu.Unlock()
+	if cached == nil {
+		t.Fatal("summary not cached")
+	}
+	var again checksResp
+	get(t, h, "/api/checks", &again)
+	if again.Open != a.Open {
+		t.Fatalf("cached answer differs: %d open, was %d", again.Open, a.Open)
+	}
+
+	srv.SetCheckIgnores([]config.CheckIgnore{{Check: first.Check, Object: first.Object, Reason: "test"}})
+	var b checksResp
+	get(t, h, "/api/checks", &b)
+	if b.Ignored != a.Ignored+1 || b.Open != a.Open-1 {
+		t.Fatalf("after ignoring one: open %d ignored %d, was %d %d", b.Open, b.Ignored, a.Open, a.Ignored)
+	}
+	var ign struct{ Total int }
+	get(t, h, "/api/checks/"+first.Check+"?ignored=1", &ign)
+	if ign.Total != 1 {
+		t.Errorf("ignored findings of %s: %d, want 1", first.Check, ign.Total)
+	}
+}

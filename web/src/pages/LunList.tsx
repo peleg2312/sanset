@@ -9,6 +9,7 @@ import { FilterInput } from "../components/FilterInput";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
 import { StaleNote } from "../components/Stale";
 import { AppSelect } from "../components/AppSelect";
+import { Purpose } from "../components/Purpose";
 
 type ArrayGroup = { Array: string; Group: string; Devices: number };
 
@@ -110,7 +111,7 @@ export function LunList() {
   const clear = () => setSp(new URLSearchParams(sort !== DEF_SORT ? { sort } : {}), { replace: true });
   return (
     <>
-      <div className="st-head"><h1>LUNs{s && <small>{num(s.LUNs)}</small>}</h1></div>
+      <div className="st-head"><div><h1>LUNs{s && <small>{num(s.LUNs)}</small>}</h1><Purpose /></div></div>
       <StaleNote types={["unisphere", "powerflex"]} arrays={array || group ? [array || group.split("/")[0]] : undefined} />
 
       <section className="pn st-bar st-lunbar" aria-label="Filters">

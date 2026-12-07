@@ -6,6 +6,7 @@ import { FilterInput } from "../components/FilterInput";
 import { Spark } from "../components/Stats";
 import { Failed, Loading } from "../components/Status";
 import "./fabric.css";
+import { Purpose } from "../components/Purpose";
 
 // Array and FEPort (as on the LUN page's Target) name an array front-end port when the API knows it.
 type FlowEnd = { FCID: string; WWPN: string; Switch: string; Port: string; VC: string; Host: string; Cluster: string; VMs: number; Array?: string; FEPort?: string };
@@ -199,8 +200,8 @@ export function FlowsPage() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <h1>SAN flows{r.data && <small>{off === 0 ? "none slow" : `${num(off)} slow`}</small>}</h1>
-        {off - offArr > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion" title="Slow drain and busy links, port by port">Congestion</Link></div>}
+        <div><h1>SAN flows{r.data && <small>{off === 0 ? "none slow" : `${num(off)} slow`}</small>}</h1><Purpose /></div>
+        {off - offArr > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion" title="Slow drain and busy links, port by port">See congestion</Link></div>}
       </div>
       <details className="fz-how">
         <summary>How to read it</summary>
@@ -275,7 +276,7 @@ export function FlowsPage() {
           </div>
           <div className="scroll">
             <table className="fz-flows">
-              <thead><tr><th title="Host, and the switch port the flow is seen on">Initiator</th><th title="Array port the flow goes to, and the switch port it logs in on">Target</th><th>Last {range}</th><th className="n" title="Exchange completion time: total time the switch sees, now, against its last 7 days">Total (ECT)</th><th className="n" title="Data access latency: time spent in the array, now">Array (DAL)</th><th>Time lost in</th><th><span className="sr-only">LUNs</span></th></tr></thead>
+              <thead><tr><th title="Host, and the switch port the flow is seen on">Host</th><th title="Array port the flow goes to, and the switch port it logs in on">Array port</th><th>Last {range}</th><th className="n" title="Exchange completion time: total time the switch sees, now, against its last 7 days">Total (ECT)</th><th className="n" title="Data access latency: time spent in the array, now">Array (DAL)</th><th>Time lost in</th><th><span className="sr-only">LUNs</span></th></tr></thead>
               <tbody>
                 {rows.map((f) => {
                   const key = `${f.Switch}|${f.Initiator.FCID}|${f.Target.FCID}`;

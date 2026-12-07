@@ -5,6 +5,7 @@ import { bytes, num, qs, type AppRow } from "../api";
 import { appsQ } from "../components/AppSelect";
 import { FilterInput } from "../components/FilterInput";
 import { Failed, Loading } from "../components/Status";
+import { Purpose } from "../components/Purpose";
 
 // Apps: showback per application. Apps come from Settings > Apps (rules and
 // CSV tags); storage without a tag takes the app of the VMs that use it.
@@ -58,7 +59,7 @@ export function AppsPage() {
           {/* The name opens the app's VMs (its LUNs when it has no VMs, like OpenShift): one click to the list. */}
           <Link to={a.VMs > 0 ? `/vms${qs({ app })}` : `/luns${qs({ app })}`} title={`Show the ${a.VMs > 0 ? "VMs" : "LUNs"}${none ? " with no app" : ` of ${a.App}`}`}><b>{none ? "No app" : a.App}</b></Link>
           <span className="sub">{none ? "no rule, tag or user with one" : a.Owner || "no owner team"}</span></td>
-        <td className="n">{a.VMs ? <Link to={`/vms${qs({ app })}`}>{num(a.VMs)}</Link> : <span className="muted">0</span>}{!none && a.VMs > a.Tagged && <span className="sub">{a.Tagged ? `${num(a.VMs - a.Tagged)} by cluster` : "all by cluster"}</span>}</td>
+        <td className="n">{a.VMs ? <Link to={`/vms${qs({ app })}`}>{num(a.VMs)}</Link> : <span className="muted">0</span>}{!none && a.VMs > a.Tagged && <span className="sub" title="Got the app from their cluster, not their name or tag">{a.Tagged ? `${num(a.VMs - a.Tagged)} via cluster` : "all via cluster"}</span>}</td>
         <td className="n">{a.Slow === null ? <span className="muted">–</span> : a.Slow > 0 ? <Link to={`/vms${qs({ app, slow: "1" })}`} style={{ color: "var(--critical)", fontWeight: 600 }} title={`Show the slow VMs${none ? " with no app" : ` of ${a.App}`}`}>{num(a.Slow)}</Link> : <span className="muted">0</span>}</td>
         <td className="n">{a.Hosts ? num(a.Hosts) : <span className="muted">0</span>}</td>
         <td className="n">{a.LUNs ? <Link to={`/luns${qs({ app })}`}>{num(a.LUNs)}</Link> : <span className="muted">0</span>}</td>
@@ -72,12 +73,12 @@ export function AppsPage() {
   return (
     <>
       <div className="st-head">
-        <h1>Apps<small>{num(s.Apps.length)} application{s.Apps.length === 1 ? "" : "s"}</small></h1>
+        <div><h1>Apps<small>{num(s.Apps.length)} application{s.Apps.length === 1 ? "" : "s"}</small></h1><Purpose /></div>
         <p className="note" title="Storage with no tag takes the app of the VMs that use it.">From {num(s.Rules)} rule{s.Rules === 1 ? "" : "s"} and {num(s.Tags)} tag{s.Tags === 1 ? "" : "s"} in <Link to="/settings?tab=apps">Settings</Link>.</p>
       </div>
       {s.MetricsErr && <div className="err">Written space or slow VMs unavailable: {s.MetricsErr}</div>}
       {s.Apps.length === 0 ? (
-        <section className="pn"><p className="empty">No apps yet. Add rules (VM name ^sap-prd- is SAP) or import a CSV in <Link to="/settings?tab=apps">Settings, Apps</Link>.</p></section>
+        <section className="pn"><p className="empty">No apps yet. Add a rule (VM name ^sap-prd- is SAP) or a CSV in <Link to="/settings?tab=apps">Settings, Apps</Link>.</p></section>
       ) : (
         <>
           {/* Same stat strip as Reclaim: coverage, slow now, tagged storage; each one click to its list. */}

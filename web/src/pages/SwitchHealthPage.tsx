@@ -9,6 +9,7 @@ import { StaleNote } from "../components/Stale";
 const shortCol: Record<string, string> = {
   cores: "Cores", locks: "Locks", fcns: "Name server", creditloss: "Credit loss", uptime: "Reloads",
 };
+import { Purpose } from "../components/Purpose";
 
 const tagOf: Record<HealthCheck["state"], [string, string]> = {
   fail: ["crit", "Fail"], warn: ["warn", "Warn"], pass: ["ok", "Pass"], unknown: ["info", "–"],
@@ -51,7 +52,7 @@ export function SwitchHealthPage() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <h1>Switch health<small>{d.Fail + d.Warn ? `${num(d.Fail + d.Warn)} of ${num(total)} switches need a look` : `${num(total)} switches, all fine`}{oneAge ? `, ${oneAge}` : ""}</small></h1>
+        <div><h1>Switch health<small>{d.Fail + d.Warn ? `${num(d.Fail + d.Warn)} of ${num(total)} switches need a look` : `${num(total)} switches, all fine`}{oneAge ? `, ${oneAge}` : ""}</small></h1><Purpose /></div>
       </div>
       <StaleNote types={["mds"]} />
       <details className="fz-how">
@@ -64,7 +65,7 @@ export function SwitchHealthPage() {
         </ul>
       </details>
       {d.Errors?.length ? <p className="note warn">Some readings are missing: {d.Errors.join("; ")}</p> : null}
-      {!total && <section className="pn cg-empty"><p>No MDS switches yet.</p></section>}
+      {!total && <section className="pn cg-empty"><p>No MDS switches yet. Add them in <Link to="/sources">Sources</Link>.</p></section>}
       {findings.length > 0 && (
         <section className="pn cg-sec fadein" aria-label="Findings">
           <div className="ph"><h2>Findings<span className="count">{d.FailChecks ? `${num(d.FailChecks)} fail` : ""}{d.FailChecks && d.WarnChecks ? " · " : ""}{d.WarnChecks ? `${num(d.WarnChecks)} warn` : ""}</span></h2></div>

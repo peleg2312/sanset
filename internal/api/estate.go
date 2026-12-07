@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -130,11 +131,13 @@ func (s *Server) hops(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("metrics store not configured"))
 		return
 	}
-	t, err := s.Snaps.Get()
+	ref, err := s.Snaps.Acquire()
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
+	defer ref.Release()
+	t := ref.Snap
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	vc, name := r.PathValue("vc"), r.PathValue("name")
@@ -143,7 +146,9 @@ func (s *Server) hops(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, errors.New("not found"))
 		return
 	}
-	h, err := s.hopsCache.get(vc+"/"+name, func() (*HopHealth, error) {
+	// Keyed by snapshot too: after a rebuild the VM's path (and so its
+	// hops) may differ, and the old answer would be served for 10 minutes.
+	h, err := s.hopsCache.get(ref.SHA+"|"+vc+"/"+name, func() (*HopHealth, error) {
 		// Not the request's context: other requests may be waiting on this
 		// load, and a cancelled request must not leave an all-null answer in
 		// the cache for a minute.
@@ -440,12 +445,55 @@ type Estate struct {
 	SlowTotal         int
 	Causes            []Cause
 	Arrays            []ArrayHealth
-	Groups            []GroupHealth // slow storage groups, worst first
+	Groups            []GroupHealth // slow storage groups, worst first; at most estateGroupsMax sent
 	Errors            []string
 	At                time.Time
+	// Counts before the cut: on a bad day thousands of VMs are slow on
+	// hundreds of hosts, each host a cause of its own.
+	CausesTotal, GroupsTotal int
+	// Host-side causes (no slow storage group on the path) over all causes:
+	// how many hosts and how many slow VMs on them.
+	HostSideHosts, HostSideVMs int
 
 	slowKeys   []string // vc/name of every slow VM (Slow keeps the first 200), for the Apps page
 	slowCapped bool     // more VMs were over the latency floor than were checked against normal
+}
+
+// What /api/estate sends at most (every page polls it each minute). The
+// cached Estate keeps every slow group: the LUN list's slow filter needs them.
+const (
+	estateCausesMax = 300
+	estateGroupsMax = 2000
+)
+
+// cut returns a copy of e (cached and shared) with at most estateCausesMax
+// causes, the biggest, plus any a listed slow VM points to, and at most
+// estateGroupsMax slow groups.
+func (e *Estate) cut() *Estate {
+	out := *e
+	out.CausesTotal, out.GroupsTotal = len(e.Causes), len(e.Groups)
+	for _, c := range e.Causes {
+		if c.Kind == "host" {
+			out.HostSideHosts++
+			out.HostSideVMs += c.Count
+		}
+	}
+	if len(e.Groups) > estateGroupsMax {
+		out.Groups = e.Groups[:estateGroupsMax]
+	}
+	if len(e.Causes) > estateCausesMax {
+		need := map[string]bool{}
+		for _, v := range e.Slow {
+			need[v.Cause] = true
+		}
+		out.Causes = make([]Cause, 0, estateCausesMax+len(need))
+		for i, c := range e.Causes { // already in rank order
+			if i < estateCausesMax || need[c.Key] {
+				out.Causes = append(out.Causes, c)
+			}
+		}
+	}
+	return &out
 }
 
 func (s *Server) estate(w http.ResponseWriter, r *http.Request) {
@@ -453,21 +501,23 @@ func (s *Server) estate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("metrics store not configured"))
 		return
 	}
-	t, err := s.Snaps.Get()
+	ref, err := s.Snaps.Acquire()
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	e, err := s.estateCache.get("estate", func() (*Estate, error) {
+	defer ref.Release()
+	t := ref.Snap
+	e, err := s.estateCache.get("estate", held(s.Snaps, t, func() (*Estate, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		return s.loadEstate(ctx, t)
-	})
+	}))
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, e)
+	writeJSON(w, e.cut())
 }
 
 func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate, error) {
@@ -545,13 +595,22 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		}
 	}
 	sort.Slice(cand, func(i, j int) bool { return vNow[cand[i]] > vNow[cand[j]] })
-	if len(cand) > 500 {
-		cand = cand[:500]
-		e.slowCapped = true
+	// Each VM's normal: the collector's stored 4-week medians (one cheap read
+	// for every VM), else live for the 500 worst only.
+	vNorm, err := s.instant(ctx, `last_over_time(`+BaselineMetric+`{kind="vm"}[12h])`, func(l map[string]string) string { return l["id"] })
+	if err != nil || len(vNorm) == 0 {
+		vNorm = map[string]float64{}
+		if len(cand) > 500 {
+			cand = cand[:500]
+			e.slowCapped = true
+		}
+	} else {
+		cand = slices.DeleteFunc(cand, func(vm string) bool { // a VM without a stored normal is new: judged by the limit alone
+			b, ok := vNorm[vm]
+			return ok && vNow[vm] < lim().SlowRatio*b
+		})
 	}
-	vNorm := map[string]float64{}
-	var err error
-	if len(cand) > 0 {
+	if len(cand) > 0 && len(vNorm) == 0 {
 		vNorm, err = s.instant(ctx, fmt.Sprintf("max by (vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms{vm=~%s}[28d]))", metricRE(cand)),
 			func(l map[string]string) string { return l["vm"] })
 		if err != nil {

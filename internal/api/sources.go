@@ -180,6 +180,7 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.devCache.reset()
 	s.diagCache.reset()
 	s.insCache.reset()
+	s.fabCache.reset() // port busy and TxWait limits
 	s.healthCache.reset()
 	s.reportCache.reset()
 }

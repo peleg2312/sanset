@@ -41,7 +41,7 @@ func TestCapacityEndpoint(t *testing.T) {
 	var calls atomic.Int32
 	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		q := r.URL.Query().Get("query")
+		q := r.FormValue("query")
 		var vals []string
 		for d := 0; d < 30; d++ {
 			vals = append(vals, fmt.Sprintf(`[%d,"%d"]`, 1765000000+d*86400, (100+d)<<40))

@@ -2,6 +2,7 @@
    Classes use the dr- prefix: rp-* belongs to the Replication page (storage.css). */
 .dr { display: flex; flex-direction: column; gap: 12px; max-width: 1040px; }
 .dr-head h1 small { margin-left: 10px; }
+.dr-head .purpose { margin-top: 2px; }
 .dr-head input[type="date"] { height: 32px; border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; font: 500 13px Inter, sans-serif; color: var(--ink-2); background: #fff; }
 .dr-doc { padding: 0; }
 .dr-sec { padding: 14px 20px 16px; display: flex; flex-direction: column; gap: 8px; }

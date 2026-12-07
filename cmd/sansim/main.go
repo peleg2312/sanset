@@ -2,8 +2,9 @@
 // fake versions of every source API, writes the kuparashit exports, and
 // writes a SANset config that points at the fakes. Development only.
 //
-//	sansim -dir /tmp/sansim [-scale full|small] [-port 19000]
+//	sansim -dir /tmp/sansim [-scale full|small] [-day normal|bad] [-port 19000]
 //	SIM_PW=x sanset collector -config /tmp/sansim/config.yaml
+//	sansim backfill [-vm URL]   # 28 days of normal history (backfill.go)
 package main
 
 import (
@@ -31,10 +32,19 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "load" {
+		runLoad(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "backfill" {
+		runBackfill(os.Args[2:])
+		return
+	}
 	dir := flag.String("dir", "/tmp/sansim", "output folder")
 	scale := flag.String("scale", "full", "full or small")
 	port := flag.Int("port", 19000, "first port")
 	vm := flag.String("vm", "http://127.0.0.1:8428", "VictoriaMetrics URL")
+	day := flag.String("day", "normal", "normal or bad (docs/simulation.md: bad day)")
 	push := flag.Duration("harvest-push", time.Minute, "copy the fake Harvest exporters into VictoriaMetrics this often (0: off)")
 	flag.Parse()
 	s := sim.Full
@@ -43,6 +53,9 @@ func main() {
 	}
 	t0 := time.Now()
 	e := sim.New(s, 1)
+	if *day == "bad" {
+		e.MakeBadDay()
+	}
 	must(e.WriteExports(filepath.Join(*dir, "kuparashit")))
 	rdm := 0
 	for _, v := range e.VMs {
@@ -62,7 +75,7 @@ func main() {
 		p++
 		ln, err := tls.Listen("tcp", addr, &tls.Config{Certificates: []tls.Certificate{cert}})
 		must(err)
-		go http.Serve(ln, h)
+		go http.Serve(ln, e.Outage(name, h))
 		srcs = append(srcs, fmt.Sprintf("  - {name: %s, type: %s, url: \"https://%s\", username: sim, password_env: SIM_PW, ca_file: %s%s}", name, typ, addr, ca, extra))
 	}
 	for i := 0; i < s.Arias; i++ {
