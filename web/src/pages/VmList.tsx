@@ -16,32 +16,32 @@ const fabricCell = (r: VMRow) =>
 
 const vmCol = createColumnHelper<VMRow>();
 const vmColumns = [
-  vmCol.accessor("Name", { id: "name", header: "VM", cell: (c) => <Link to={`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`}><b>{c.getValue()}</b></Link> }),
-  vmCol.accessor("Cluster", { id: "cluster", header: "Cluster and host", cell: (c) => (
+  vmCol.accessor("Name", { id: "name", header: "VM", size: 140, cell: (c) => <Link to={`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`}><b>{c.getValue()}</b></Link> }),
+  vmCol.accessor("Cluster", { id: "cluster", header: "Cluster and host", size: 185, cell: (c) => (
     <span>{c.getValue() || <span className="muted">no host</span>}<Link className="sub" to={`/hosts/${enc(c.row.original.VC)}/${enc(c.row.original.Host)}`}>{c.row.original.Host}</Link></span>
   ) }),
-  vmCol.display({ id: "lat", header: "Write latency", meta: { num: true }, cell: (c) => <LatencyCell name={c.row.original.Name} /> }),
-  vmCol.display({ id: "rlat", header: "Read latency", meta: { num: true }, cell: (c) => <ReadCell name={c.row.original.Name} /> }),
-  vmCol.display({ id: "spark", header: "Last 24 h", cell: (c) => <SparkCell name={c.row.original.Name} /> }),
-  vmCol.display({ id: "iops", header: "IOPS", meta: { num: true }, cell: (c) => <IOPSCell name={c.row.original.Name} /> }),
-  vmCol.accessor("Datastore", { id: "datastore", header: "Datastore and device", cell: (c) => (
+  vmCol.display({ id: "lat", header: "Write latency", size: 125, meta: { num: true }, cell: (c) => <LatencyCell name={c.row.original.Name} /> }),
+  vmCol.display({ id: "rlat", header: "Read latency", size: 110, meta: { num: true }, cell: (c) => <ReadCell name={c.row.original.Name} /> }),
+  vmCol.display({ id: "spark", header: "Last 24 h", size: 100, cell: (c) => <SparkCell name={c.row.original.Name} /> }),
+  vmCol.display({ id: "iops", header: "IOPS", size: 90, meta: { num: true }, cell: (c) => <IOPSCell name={c.row.original.Name} /> }),
+  vmCol.accessor("Datastore", { id: "datastore", header: "Datastore and device", size: 220, cell: (c) => (
     <span>{c.getValue() || <span className="muted">none</span>}
       {c.row.original.DatastoreNAA && <Link className="sub mono" to={`/luns/${enc(c.row.original.DatastoreNAA)}`}>{platformOf(c.row.original.DatastoreNAA) && platformOf(c.row.original.DatastoreNAA) !== "powermax" ? `${platformName[platformOf(c.row.original.DatastoreNAA)]} ` : ""}{shortNAA(c.row.original.DatastoreNAA)}</Link>}</span>
   ) }),
-  vmCol.accessor("RDMs", { header: "RDMs", meta: { num: true } }),
-  vmCol.accessor("Fabrics", { header: "Fabrics", cell: (c) => fabricCell(c.row.original) }),
-  vmCol.accessor("VC", { id: "vc", header: "vCenter" }),
+  vmCol.accessor("RDMs", { header: "RDMs", size: 80, meta: { num: true } }),
+  vmCol.accessor("Fabrics", { header: "Fabrics", size: 130, cell: (c) => fabricCell(c.row.original) }),
+  vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 150 }),
 ] as never[];
 
 const hostCol = createColumnHelper<HostRow>();
 const hostColumns = [
-  hostCol.accessor("Name", { id: "name", header: "ESXi host", cell: (c) => <Link to={`/hosts/${enc(c.row.original.VC)}/${enc(c.getValue())}`}><b>{c.getValue()}</b></Link> }),
-  hostCol.accessor("Cluster", { id: "cluster", header: "Cluster" }),
-  hostCol.accessor("VC", { id: "vc", header: "vCenter" }),
-  hostCol.accessor("FI", { header: "Fabric interconnect" }),
-  hostCol.accessor("HBAs", { header: "HBAs", meta: { num: true } }),
-  hostCol.accessor("LUNs", { header: "LUNs seen", meta: { num: true } }),
-  hostCol.accessor("VMs", { header: "VMs", meta: { num: true } }),
+  hostCol.accessor("Name", { id: "name", header: "ESXi host", size: 190, cell: (c) => <Link to={`/hosts/${enc(c.row.original.VC)}/${enc(c.getValue())}`}><b>{c.getValue()}</b></Link> }),
+  hostCol.accessor("Cluster", { id: "cluster", header: "Cluster", size: 175 }),
+  hostCol.accessor("VC", { id: "vc", header: "vCenter", size: 190 }),
+  hostCol.accessor("FI", { header: "Fabric interconnect", size: 260 }),
+  hostCol.accessor("HBAs", { header: "HBAs", size: 110, meta: { num: true } }),
+  hostCol.accessor("LUNs", { header: "LUNs seen", size: 130, meta: { num: true } }),
+  hostCol.accessor("VMs", { header: "VMs", size: 100, meta: { num: true } }),
 ] as never[];
 
 export function causeTitle(c: Cause) {
@@ -222,6 +222,7 @@ export function VmList() {
       <section className="pn pb">
         {view === "vms" && show === "slow" ? <SlowTable e={est.data} q={dq} vc={f.vc} cluster={f.cluster} /> : view === "vms" ? (
           <PagedTable<VMRow>
+            key="vms"
             queryKey={["vms", f, sort]}
             url={vmUrl}
             columns={vmColumns}
@@ -233,6 +234,7 @@ export function VmList() {
           />
         ) : (
           <PagedTable<HostRow>
+            key="hosts"
             queryKey={["hosts", f.q, f.vc, f.cluster, sort]}
             url={hostUrl}
             columns={hostColumns}
@@ -241,6 +243,7 @@ export function VmList() {
             sortable={{ name: "name", vc: "vc", cluster: "cluster", FI: "fi", HBAs: "hbas", LUNs: "-luns", VMs: "-vms" }}
             label="ESXi hosts"
             height={720}
+            rowHeight={41}
           />
         )}
       </section>
