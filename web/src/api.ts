@@ -1,0 +1,95 @@
+// Types mirror the Go JSON (field names as in internal/topology).
+export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number };
+export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number };
+export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number };
+export type PathRow = { VM: string; VC: string; Host: string; Cluster: string; FI: string; WWPN: string; NAA: string; Via: string; LUNKind: string; HostSeesLUN: boolean };
+export type Issue = { Kind: string; VC: string; Object: string; Detail: string };
+export type VMDetail = {
+  VC: string; Name: string; URL: string; Host: string; Cluster: string; FI: string; HostURL: string;
+  Datastore: string; DatastoreCluster: string; DatastoreNAA: string; DatastoreSize: number;
+  RDMs: string[] | null; Paths: PathRow[] | null; SharedDatastoreVMs: string[] | null; Issues: Issue[] | null;
+};
+export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; VMNames: string[] | null; Issues: Issue[] | null };
+export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[] };
+export type LUNDetail = LUNRow & { DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; Delete: DeleteCheck };
+export type Hit = { Kind: string; Ref: string; Name: string };
+export type Summary = {
+  Summary: { VCenters: number; Clusters: number; Hosts: number; VMs: number; Datastores: number; LUNs: number; LUNsByKind: Record<string, number>; Issues: Record<string, number>; BuiltAt: string };
+  Snapshot: { SHA256: string; Loaded: string };
+};
+export type Page<T> = { Rows: T[]; Total: number };
+export type Series = { Labels: Record<string, string>; Points: [number, number][] };
+export type Latency = { Range: string; Step: string; Series: Record<string, Series[]> };
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const r = await fetch(path, { signal, headers: { Accept: "application/json" } });
+  if (!r.ok) {
+    let msg = `HTTP ${r.status}`;
+    try {
+      msg = (await r.json()).Error ?? msg;
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(r.status, msg);
+  }
+  return r.json() as Promise<T>;
+}
+
+export const enc = encodeURIComponent;
+
+export function qs(params: Record<string, string | number | boolean | undefined>): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === "" || v === false) continue;
+    p.set(k, v === true ? "1" : String(v));
+  }
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
+// "vc-a/db01" -> link into the app.
+export function refLink(kind: string, ref: string): string {
+  if (kind === "lun") return `/luns/${enc(ref)}`;
+  const [vc, ...rest] = ref.split("/");
+  const name = rest.join("/");
+  if (kind === "vm") return `/vms/${enc(vc)}/${enc(name)}`;
+  if (kind === "host") return `/hosts/${enc(vc)}/${enc(name)}`;
+  if (kind === "datastore") return `/vms?vc=${enc(vc)}&q=`;
+  return "/";
+}
+
+export function bytes(n: number): string {
+  if (!n) return "";
+  const u = ["B", "KB", "MB", "GB", "TB", "PB"];
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v >= 10 || i === 0 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`;
+}
+
+export function num(n: number): string {
+  return n.toLocaleString("en-US");
+}
+
+// Short device id as storage people say it: last 5 hex digits of a PowerMax NAA.
+export function shortNAA(naa: string): string {
+  return naa.length > 12 ? `…${naa.slice(-8)}` : naa;
+}
+
+export const issueText: Record<string, string> = {
+  path_host_blind: "VM path where the host does not see the LUN",
+  lun_conflict: "LUN that is both a datastore and an RDM",
+  rdm_no_hosts: "RDM that no host sees (stale)",
+  vm_unknown_host: "VM whose host is missing from the export",
+  vm_unknown_datastore: "VM whose datastore is missing from the export",
+  datastore_without_naa: "Datastore with no LUN",
+};

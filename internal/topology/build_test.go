@@ -170,6 +170,40 @@ func TestBuildAtScale(t *testing.T) {
 	if d := time.Since(t0); d > 100*time.Millisecond {
 		t.Errorf("search took %v, target < 100ms", d)
 	}
+	for _, tc := range []struct {
+		name string
+		f    VMFilter
+		p    Page
+	}{
+		{"vm page 1 by name", VMFilter{}, Page{Limit: 50}},
+		{"vm page 400 by cluster", VMFilter{}, Page{Limit: 50, Offset: 20000, Sort: "cluster"}},
+		{"vms with problems", VMFilter{Problems: true}, Page{Limit: 50}},
+		{"vm prefix", VMFilter{Q: "vm-07-001"}, Page{Limit: 50}},
+	} {
+		t0 = time.Now()
+		if _, _, err := s.ListVMs(ctx, tc.f, tc.p); err != nil {
+			t.Fatal(err)
+		}
+		if d := time.Since(t0); d > 150*time.Millisecond {
+			t.Errorf("%s took %v, target < 150ms", tc.name, d)
+		} else {
+			t.Logf("%s: %v", tc.name, d)
+		}
+	}
+	t0 = time.Now()
+	if _, _, err := s.ListLUNs(ctx, "", "unused", Page{Limit: 50, Sort: "-hosts"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("lun page: %v", time.Since(t0))
+	t0 = time.Now()
+	if _, err := s.VM(ctx, "vc-03", "vm-03-00042"); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(t0); d > 300*time.Millisecond {
+		t.Errorf("vm page took %v, target < 300ms", d)
+	} else {
+		t.Logf("vm page: %v", d)
+	}
 	t0 = time.Now()
 	rows, err := s.VMPath(ctx, "vc-03", "vm-03-00042")
 	if err != nil || len(rows) == 0 {

@@ -1,0 +1,171 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+func fixtureDB(t *testing.T) string {
+	t.Helper()
+	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := topology.Build(context.Background(), p, ex); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func get(t *testing.T, h http.Handler, path string, out any) int {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+	if out != nil && rec.Code == 200 {
+		if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+			t.Fatalf("%s: %v: %s", path, err, rec.Body.String())
+		}
+	}
+	return rec.Code
+}
+
+func TestEndpoints(t *testing.T) {
+	snaps := &Snapshots{}
+	srv := &Server{Snaps: snaps, UI: fstest.MapFS{"index.html": {Data: []byte("<html>ui</html>")}, "assets/app.js": {Data: []byte("x")}}}
+	h := srv.Handler()
+
+	if code := get(t, h, "/api/vms", nil); code != 503 {
+		t.Fatalf("before load: %d, want 503", code)
+	}
+	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
+		t.Fatal(err)
+	}
+
+	var vms struct {
+		Rows  []topology.VMRow
+		Total int
+	}
+	if get(t, h, "/api/vms?sort=-name&limit=2", &vms); vms.Total != 5 || len(vms.Rows) != 2 || vms.Rows[0].Name != "mixed" {
+		t.Errorf("vms %+v", vms)
+	}
+	if get(t, h, "/api/vms?problems=1", &vms); vms.Total != 2 {
+		t.Errorf("problems %+v", vms)
+	}
+	var vm topology.VMDetail
+	if code := get(t, h, "/api/vms/vc-a/db01", &vm); code != 200 || vm.Host != "esx-a1" || len(vm.Paths) != 4 {
+		t.Errorf("vm %d %+v", code, vm)
+	}
+	if code := get(t, h, "/api/vms/vc-a/nope", nil); code != 404 {
+		t.Errorf("missing vm: %d", code)
+	}
+	var lun topology.LUNDetail
+	if get(t, h, "/api/luns/naa.600009700001200000015330303030ff", &lun); lun.Delete.Verdict != "unmask_first" {
+		t.Errorf("lun %+v", lun)
+	}
+	var luns struct{ Total int }
+	if get(t, h, "/api/luns?kind=conflict", &luns); luns.Total != 1 {
+		t.Errorf("luns %+v", luns)
+	}
+	var hosts struct{ Total int }
+	if get(t, h, "/api/hosts?vc=vc-a", &hosts); hosts.Total != 2 {
+		t.Errorf("hosts %+v", hosts)
+	}
+	var search struct{ Hits []topology.Hit }
+	// The host, plus the VM that runs on it (search covers related names too).
+	if get(t, h, "/api/search?q=esx-b", &search); len(search.Hits) != 2 {
+		t.Errorf("search %+v", search)
+	}
+	var sum struct{ Summary topology.Summary }
+	if get(t, h, "/api/summary", &sum); sum.Summary.VMs != 5 {
+		t.Errorf("summary %+v", sum)
+	}
+	if code := get(t, h, "/api/vms/vc-a/db01/latency", nil); code != 503 {
+		t.Errorf("latency without metrics store: %d", code)
+	}
+
+	// UI: real file, then client-side route falls back to index.html.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/vms/vc-a/db01", nil))
+	if !strings.Contains(rec.Body.String(), "ui") {
+		t.Errorf("spa fallback: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestLatency(t *testing.T) {
+	var queries []string
+	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.Query().Get("query"))
+		w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"vm":"db\"01"},"values":[[1765087500,"2.5"],[1765087800,"3"]]}]}}`))
+	}))
+	defer vm.Close()
+	snaps := &Snapshots{}
+	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
+	var out struct {
+		Series map[string][]Series
+	}
+	if code := get(t, h, `/api/vms/vc-a/db%2201/latency?range=1h`, &out); code != 200 {
+		t.Fatalf("code %d", code)
+	}
+	s := out.Series["sanset_vm_write_latency_ms"]
+	if len(s) != 1 || len(s[0].Points) != 2 || s[0].Points[1][1] != 3 {
+		t.Errorf("series %+v", out)
+	}
+	if queries[0] != `sanset_vm_write_latency_ms{vm="db\"01"}` {
+		t.Errorf("query not escaped: %s", queries[0])
+	}
+}
+
+func TestFollowVerifiesChecksum(t *testing.T) {
+	db := fixtureDB(t)
+	data, _ := os.ReadFile(db)
+	sum, _ := fileSum(db)
+	bad := false
+	coll := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") == `"`+sum+`"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if bad {
+			w.Header().Set("X-Sanset-SHA256", strings.Repeat("0", 64))
+		} else {
+			w.Header().Set("X-Sanset-SHA256", sum)
+		}
+		w.Write(data)
+	}))
+	defer coll.Close()
+
+	s := &Snapshots{Dir: t.TempDir(), Grace: time.Millisecond}
+	bad = true
+	if err := s.fetch(context.Background(), coll.URL, coll.Client()); err == nil || !strings.Contains(err.Error(), "checksum") {
+		t.Fatalf("corrupt download accepted: %v", err)
+	}
+	if _, err := s.Get(); err == nil {
+		t.Fatal("snapshot loaded from a bad download")
+	}
+	bad = false
+	if err := s.fetch(context.Background(), coll.URL, coll.Client()); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Info(); got != sum {
+		t.Fatalf("loaded %s", got)
+	}
+	if err := s.fetch(context.Background(), coll.URL, coll.Client()); err != nil { // 304 path
+		t.Fatal(err)
+	}
+	files, _ := filepath.Glob(filepath.Join(s.Dir, "*"))
+	if len(files) != 1 {
+		t.Errorf("leftover files: %v", files)
+	}
+}

@@ -1,0 +1,42 @@
+import "@fontsource/inter/400.css";
+import "@fontsource/inter/500.css";
+import "@fontsource/inter/600.css";
+import "@fontsource/inter/700.css";
+import "@fontsource/sora/600.css";
+import "@fontsource/sora/700.css";
+import "uplot/dist/uPlot.min.css";
+import "./styles.css";
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { Layout } from "./components/Layout";
+import { Home } from "./pages/Home";
+import { VmList } from "./pages/VmList";
+import { VmPage } from "./pages/VmPage";
+import { HostPage } from "./pages/HostPage";
+import { LunList } from "./pages/LunList";
+import { LunPage } from "./pages/LunPage";
+import { NotFound } from "./pages/NotFound";
+
+const qc = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false } } });
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <QueryClientProvider client={qc}>
+      <BrowserRouter>
+        <Routes>
+          <Route element={<Layout />}>
+            <Route index element={<Home />} />
+            <Route path="vms" element={<VmList />} />
+            <Route path="vms/:vc/:name" element={<VmPage />} />
+            <Route path="hosts/:vc/:name" element={<HostPage />} />
+            <Route path="luns" element={<LunList />} />
+            <Route path="luns/:naa" element={<LunPage />} />
+            <Route path="*" element={<NotFound />} />
+          </Route>
+        </Routes>
+      </BrowserRouter>
+    </QueryClientProvider>
+  </StrictMode>,
+);

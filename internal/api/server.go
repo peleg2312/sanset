@@ -1,0 +1,205 @@
+// Package api is `sanset api`: JSON over HTTP from the local topology
+// snapshot, latency series from VictoriaMetrics (through vmauth), and the
+// embedded UI. Every list is paged, filtered and sorted on the server.
+package api
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// Server serves the API and the UI.
+type Server struct {
+	Snaps   *Snapshots
+	Metrics *VMClient // nil: latency endpoints answer 503
+	UI      fs.FS     // built web/dist; nil: no UI
+}
+
+// Handler builds the routes.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/summary", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		sm, err := t.Summary(r.Context())
+		if err != nil {
+			return nil, err
+		}
+		sha, loaded := s.Snaps.Info()
+		return map[string]any{"Summary": sm, "Snapshot": map[string]any{"SHA256": sha, "Loaded": loaded}}, nil
+	}))
+	mux.HandleFunc("GET /api/search", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		t0 := time.Now()
+		hits, err := t.Search(r.Context(), r.URL.Query().Get("q"), intParam(r, "limit", 20, 100))
+		return map[string]any{"Hits": hits, "TookMs": time.Since(t0).Milliseconds()}, err
+	}))
+	mux.HandleFunc("GET /api/vms", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		q := r.URL.Query()
+		f := topology.VMFilter{Q: q.Get("q"), VC: q.Get("vc"), Cluster: q.Get("cluster"), Host: q.Get("host"),
+			HasRDM: q.Get("rdm") == "1", Problems: q.Get("problems") == "1"}
+		rows, total, err := t.ListVMs(r.Context(), f, page(r))
+		return list(rows, total), err
+	}))
+	mux.HandleFunc("GET /api/vms/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		return t.VM(r.Context(), r.PathValue("vc"), r.PathValue("name"))
+	}))
+	mux.HandleFunc("GET /api/vms/{vc}/{name}/latency", s.latency)
+	mux.HandleFunc("GET /api/hosts", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		q := r.URL.Query()
+		rows, total, err := t.ListHosts(r.Context(), q.Get("q"), q.Get("vc"), q.Get("cluster"), page(r))
+		return list(rows, total), err
+	}))
+	mux.HandleFunc("GET /api/hosts/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		return t.Host(r.Context(), r.PathValue("vc"), r.PathValue("name"))
+	}))
+	mux.HandleFunc("GET /api/luns", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		q := r.URL.Query()
+		rows, total, err := t.ListLUNs(r.Context(), q.Get("q"), q.Get("kind"), page(r))
+		return list(rows, total), err
+	}))
+	mux.HandleFunc("GET /api/luns/{naa}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		return t.LUN(r.Context(), r.PathValue("naa"))
+	}))
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := s.Snaps.Get(); err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte("ok\n"))
+	})
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) { metrics.WritePrometheus(w) })
+	if s.UI != nil {
+		mux.Handle("GET /", spa(s.UI))
+	}
+	return timing(mux)
+}
+
+type handlerFunc func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error)
+
+// snap gets the live snapshot, runs h and writes JSON or an error.
+func (s *Server) snap(h handlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		t, err := s.Snaps.Get()
+		if err != nil {
+			writeErr(w, http.StatusServiceUnavailable, err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		v, err := h(w, r.WithContext(ctx), t)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			writeErr(w, http.StatusNotFound, errors.New("not found"))
+		case err != nil:
+			slog.Error("api", "path", r.URL.Path, "err", err)
+			writeErr(w, http.StatusInternalServerError, errors.New("query failed"))
+		default:
+			writeJSON(w, v)
+		}
+	}
+}
+
+// latency returns the VM's latency and IOPS series for the chosen range.
+func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
+	if s.Metrics == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("metrics store not configured"))
+		return
+	}
+	rng, err := time.ParseDuration(r.URL.Query().Get("range"))
+	if err != nil || rng <= 0 || rng > 31*24*time.Hour {
+		rng = 6 * time.Hour
+	}
+	end := time.Now()
+	step := max(rng/300, 5*time.Minute).Truncate(time.Minute)
+	out := map[string][]Series{}
+	for _, m := range []string{"sanset_vm_write_latency_ms", "sanset_vm_read_latency_ms", "sanset_vm_write_latency_peak_ms", "sanset_vm_write_iops", "sanset_vm_read_iops"} {
+		q := fmt.Sprintf(`%s{vm=%s}`, m, strconv.Quote(r.PathValue("name")))
+		series, err := s.Metrics.QueryRange(r.Context(), q, end.Add(-rng), end, step)
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, err)
+			return
+		}
+		out[m] = series
+	}
+	writeJSON(w, map[string]any{"Range": rng.String(), "Step": step.String(), "Series": out})
+}
+
+type listResp[T any] struct {
+	Rows  []T
+	Total int
+}
+
+func list[T any](rows []T, total int) listResp[T] {
+	if rows == nil {
+		rows = []T{}
+	}
+	return listResp[T]{rows, total}
+}
+
+func page(r *http.Request) topology.Page {
+	return topology.Page{Offset: intParam(r, "offset", 0, 1<<30), Limit: intParam(r, "limit", 50, 500), Sort: r.URL.Query().Get("sort")}
+}
+
+func intParam(r *http.Request, name string, def, maxV int) int {
+	v, err := strconv.Atoi(r.URL.Query().Get(name))
+	if err != nil || v < 0 {
+		return def
+	}
+	return min(v, maxV)
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"Error": err.Error()})
+}
+
+// spa serves the built UI, and index.html for client-side routes.
+func spa(ui fs.FS) http.Handler {
+	files := http.FileServerFS(ui)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := strings.TrimPrefix(r.URL.Path, "/")
+		if p == "" {
+			p = "index.html"
+		}
+		if _, err := fs.Stat(ui, p); err != nil {
+			r2 := r.Clone(r.Context())
+			r2.URL = &url.URL{Path: "/"}
+			files.ServeHTTP(w, r2)
+			return
+		}
+		if strings.HasPrefix(p, "assets/") { // hashed file names: cache forever
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		files.ServeHTTP(w, r)
+	})
+}
+
+// timing records request durations for the API targets.
+func timing(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t0 := time.Now()
+		next.ServeHTTP(w, r)
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			route := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/api/"), "/", 2)[0]
+			metrics.Self.GetOrCreateHistogram(fmt.Sprintf(`sanset_api_request_duration_seconds{route=%q}`, route)).UpdateDuration(t0)
+		}
+	})
+}

@@ -31,6 +31,8 @@ CREATE TABLE hosts (
   id INTEGER PRIMARY KEY, vc_id INTEGER NOT NULL REFERENCES vcenters(id),
   name TEXT NOT NULL, cluster TEXT, fi TEXT, url TEXT,
   UNIQUE (vc_id, name));
+CREATE INDEX hosts_name ON hosts(name);
+CREATE INDEX hosts_cluster ON hosts(cluster, name);
 CREATE TABLE hbas (wwpn TEXT NOT NULL, host_id INTEGER NOT NULL REFERENCES hosts(id), PRIMARY KEY (wwpn, host_id)) WITHOUT ROWID;
 CREATE INDEX hbas_host ON hbas(host_id);
 CREATE TABLE datastores (
@@ -41,8 +43,14 @@ CREATE INDEX datastores_naa ON datastores(naa);
 CREATE TABLE vms (
   id INTEGER PRIMARY KEY, vc_id INTEGER NOT NULL REFERENCES vcenters(id),
   name TEXT NOT NULL, host_id INTEGER REFERENCES hosts(id), datastore_id INTEGER REFERENCES datastores(id), url TEXT,
+  -- copies of the host's and datastore's names, so list pages sort on an index
+  cluster TEXT NOT NULL DEFAULT '', host_name TEXT NOT NULL DEFAULT '', ds_name TEXT NOT NULL DEFAULT '',
   UNIQUE (vc_id, name));
+CREATE INDEX vms_cluster_sort ON vms(cluster, host_name, name);
+CREATE INDEX vms_host_sort ON vms(host_name, name);
+CREATE INDEX vms_ds_sort ON vms(ds_name, name);
 CREATE INDEX vms_host ON vms(host_id);
+CREATE INDEX vms_name ON vms(name);
 CREATE INDEX vms_datastore ON vms(datastore_id);
 -- LUNs get an integer id so the big link tables stay small (1.3M host_luns rows at full scale).
 CREATE TABLE luns (
@@ -203,8 +211,12 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export) (st S
 			if v.Datastore != "" && !okD {
 				w.issue("vm_unknown_datastore", e.VC, name, fmt.Sprintf("datastore %q not in export", v.Datastore))
 			}
-			w.exec("INSERT INTO vms(id,vc_id,name,host_id,datastore_id,url) VALUES(?,?,?,?,?,?)",
-				vmID, vcID, name, nullID(hid, okH), nullID(did, okD), v.URL)
+			cluster := ""
+			if okH {
+				cluster = e.ESX[v.Hostname].Cluster
+			}
+			w.exec("INSERT INTO vms(id,vc_id,name,host_id,datastore_id,url,cluster,host_name,ds_name) VALUES(?,?,?,?,?,?,?,?,?)",
+				vmID, vcID, name, nullID(hid, okH), nullID(did, okD), v.URL, cluster, v.Hostname, v.Datastore)
 			w.search("vm", ref(e.VC, name), name, v.Hostname+" "+v.Datastore+" "+strings.Join(v.NAAs, " "))
 			st.VMs++
 			for _, n := range v.NAAs {

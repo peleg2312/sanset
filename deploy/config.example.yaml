@@ -1,6 +1,13 @@
 # SANset config. Passwords never go here: point password_file at a mounted
 # Kubernetes Secret (or password_env at an env var for a quick probe run).
 # Use read-only / monitor accounts only.
+api:
+  listen: ":8081"
+  collector_url: http://sanset-collector:8080   # topology.db comes from the active collector
+  snapshot_dir: /data/api
+  vmauth_url: http://vmauth:8427                # VictoriaMetrics reads
+  poll: 30s
+
 collector:
   listen: ":8080"                     # /metrics (self), /healthz, /topology.db for API replicas
   vmagent_url: http://vmagent:8429/api/v1/import/prometheus
