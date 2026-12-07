@@ -87,6 +87,14 @@ api:
     annotations: {}
   nodeSelector: {}
   tolerations: []
+  # Settings screen: members of config.api.auth.admin_group change SANset's
+  # own settings (sources to read, thresholds, owner rules, AI gateway) in the
+  # UI. Changes go to the ConfigMap <release>-settings, which Helm creates
+  # once and never overwrites; every pod reads it on top of config.yaml.
+  # The api gets a Role that may get and update that one ConfigMap only.
+  settings:
+    enabled: true
+    editors: admins   # admins | everyone (labs without sign-in) | nobody
 
 victoriametrics:
   # Use a VictoriaMetrics you already run instead of the two bundled ones.

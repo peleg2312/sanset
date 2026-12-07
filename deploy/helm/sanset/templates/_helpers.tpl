@@ -103,7 +103,11 @@ http://{{ include "sanset.name" . }}-vmauth:8427
     "snapshot_dir" "/data/api"
     "vmauth_url" $read
     "metrics" (deepCopy $mr)
-    "auth" (dict "session_key_file" "/etc/sanset/session/session-key"))
+    "auth" (dict "session_key_file" "/etc/sanset/session/session-key")
+    "settings" (dict
+      "file" "/etc/sanset/settings/settings.yaml"
+      "configmap" (ternary (printf "%s-settings" $n) "" .Values.api.settings.enabled)
+      "editors" (ternary .Values.api.settings.editors "nobody" .Values.api.settings.enabled)))
   "sources" (list) -}}
 {{- toYaml (mustMergeOverwrite $defaults (deepCopy .Values.config)) -}}
 {{- end -}}
@@ -129,5 +133,18 @@ http://{{ include "sanset.name" . }}-vmauth:8427
 {{- else }}
 {{- fail "victoriametrics.external.caFile needs credentials.caSecret or credentials.caConfigMap" }}
 {{- end }}
+{{- end }}
+{{- end -}}
+
+{{/* the Settings overlay ConfigMap, mounted (not subPath) so changes arrive in place */}}
+{{- define "sanset.settingsMount" -}}
+{{- if .Values.api.settings.enabled }}
+- {name: settings, mountPath: /etc/sanset/settings, readOnly: true}
+{{- end }}
+{{- end -}}
+{{- define "sanset.settingsVolume" -}}
+{{- if .Values.api.settings.enabled }}
+- name: settings
+  configMap: {name: {{ include "sanset.name" . }}-settings, optional: true}
 {{- end }}
 {{- end -}}

@@ -111,6 +111,9 @@ const (
 	EditorsNobody   = "nobody"
 )
 
+// CADir is where the chart mounts CA certificates.
+const CADir = "/etc/sanset/ca"
+
 const defaultSettingsFile = "/etc/sanset/settings/settings.yaml"
 
 func (s *Settings) applyDefaults() {
@@ -285,22 +288,27 @@ func CheckOverlay(base *Config, o *Overlay) error {
 	// Files that hold SANset's own secrets are never a source password.
 	own := map[string]bool{base.API.Auth.SessionKeyFile: true, base.API.MCP.TokensFile: true, base.API.AI.KeyFile: true, base.API.Metrics.PasswordFile: true, base.Collector.Metrics.PasswordFile: true}
 	delete(own, "")
-	under := func(p string) bool {
+	under := func(p string, dirs ...string) bool {
 		if p == "" || files[p] {
 			return true
 		}
 		c := filepath.Clean(p)
-		return filepath.IsAbs(c) && strings.HasPrefix(c, filepath.Clean(dir)+string(filepath.Separator))
+		for _, d := range dirs {
+			if filepath.IsAbs(c) && strings.HasPrefix(c, filepath.Clean(d)+string(filepath.Separator)) {
+				return true
+			}
+		}
+		return false
 	}
 	var errs []error
 	for _, s := range *o.Sources {
 		if own[filepath.Clean(s.PasswordFile)] && s.PasswordFile != "" {
 			errs = append(errs, fmt.Errorf("source %q: password_file %s holds a SANset secret, not a source password", s.Name, s.PasswordFile))
-		} else if !under(s.PasswordFile) {
+		} else if !under(s.PasswordFile, dir) {
 			errs = append(errs, fmt.Errorf("source %q: password_file must be under %s", s.Name, dir))
 		}
-		if !under(s.CAFile) {
-			errs = append(errs, fmt.Errorf("source %q: ca_file must be under %s", s.Name, dir))
+		if !under(s.CAFile, dir, CADir) {
+			errs = append(errs, fmt.Errorf("source %q: ca_file must be under %s or %s", s.Name, dir, CADir))
 		}
 		if s.PasswordEnv != "" && !envs[s.PasswordEnv] {
 			errs = append(errs, fmt.Errorf("source %q: password_env %s is not one config.yaml already uses; use a password_file under %s", s.Name, s.PasswordEnv, dir))
