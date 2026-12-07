@@ -76,7 +76,11 @@ func (s *Server) listVMs(w http.ResponseWriter, r *http.Request, t *topology.Sna
 		if err != nil {
 			return nil, httpErr{http.StatusBadGateway, err}
 		}
-		keys, err := t.VMKeys(ctx, f)
+		// not the request's context: other requests (and background
+		// refreshes) wait on this load
+		lctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		keys, err := t.VMKeys(lctx, f)
 		if err != nil {
 			return nil, err
 		}

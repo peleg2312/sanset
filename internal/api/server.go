@@ -60,7 +60,8 @@ type Server struct {
 	breakCache cache[*breakdown]
 	heatCache  cache[*heatmapResp]
 	srcCache   cache[*sourcesResp]
-	// impact answers per snapshot: a fabric's is ~36k VMs, so keep a few dozen
+	// impact answers per snapshot: a fabric's is ~36k VMs (a few MB), so at
+	// most impactCacheMax of them (set in Handler)
 	impCache snapCache[*topology.Impact]
 	// summary, clusters, storage groups and fabric: once per snapshot
 	pageCache   snapCache[any]
@@ -84,8 +85,13 @@ type Server struct {
 	srcMu         sync.Mutex
 }
 
+// impactCacheMax bounds the impact cache: a whole-fabric answer lists every
+// VM behind it (~36k), so 16 of them are already tens of MB.
+const impactCacheMax = 16
+
 // Handler builds the routes.
 func (s *Server) Handler() http.Handler {
+	s.impCache.setMax(impactCacheMax)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/summary", s.snapCached("summary", func(ctx context.Context, t *topology.Snapshot) (any, error) {
 		sm, err := t.Summary(ctx)

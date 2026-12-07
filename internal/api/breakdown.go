@@ -135,14 +135,14 @@ func ownerOf(rules []ownerRule, h *topology.Holding) (owner, by string) {
 
 func (s *Server) capRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/capacity/summary", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		b, err := s.breakdown(r.Context(), t)
+		b, err := s.breakdown(t)
 		if err != nil {
 			return nil, err
 		}
 		return b.summary, nil
 	}))
 	mux.HandleFunc("GET /api/capacity/owners", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		b, err := s.breakdown(r.Context(), t)
+		b, err := s.breakdown(t)
 		if err != nil {
 			return nil, err
 		}
@@ -158,7 +158,7 @@ func (s *Server) capRoutes(mux *http.ServeMux) {
 		return list(cut(rows, p), len(rows)), nil
 	}))
 	mux.HandleFunc("GET /api/capacity/groups", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		b, err := s.breakdown(r.Context(), t)
+		b, err := s.breakdown(t)
 		if err != nil {
 			return nil, err
 		}
@@ -282,9 +282,13 @@ func sortGroups(rows []GroupCap, sort string) {
 }
 
 // breakdown builds (and caches for a minute per snapshot) every group and owner row.
-func (s *Server) breakdown(ctx context.Context, t *topology.Snapshot) (*breakdown, error) {
+// The load does not use a request's context: other requests (and background
+// refreshes) wait on it.
+func (s *Server) breakdown(t *topology.Snapshot) (*breakdown, error) {
 	sha, _ := s.Snaps.Info()
 	return s.breakCache.get(sha, func() (*breakdown, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
 		hs, err := t.Holdings(ctx)
 		if err != nil {
 			return nil, err

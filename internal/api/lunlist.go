@@ -88,7 +88,11 @@ func (s *Server) listLUNs(w http.ResponseWriter, r *http.Request, t *topology.Sn
 		if err != nil {
 			return nil, httpErr{http.StatusBadGateway, err}
 		}
-		keys, err := t.LUNKeys(ctx, f)
+		// not the request's context: other requests (and background
+		// refreshes) wait on this load
+		lctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		keys, err := t.LUNKeys(lctx, f)
 		if err != nil {
 			return nil, err
 		}

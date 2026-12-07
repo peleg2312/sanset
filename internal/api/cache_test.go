@@ -145,3 +145,96 @@ func TestCacheServesStaleWhileRefreshing(t *testing.T) {
 		t.Errorf("too old to serve: got %d, want a fresh load", v)
 	}
 }
+
+func TestCacheMaxEntries(t *testing.T) {
+	var c cache[int]
+	for i := range cacheMax + 10 {
+		c.get(fmt.Sprint(i), func() (int, error) { return i, nil })
+	}
+	if len(c.val) != cacheMax || len(c.at) != cacheMax {
+		t.Fatalf("%d entries (%d times), want %d", len(c.val), len(c.at), cacheMax)
+	}
+	if _, ok := c.val["0"]; ok {
+		t.Error("oldest entry kept")
+	}
+	if _, ok := c.val[fmt.Sprint(cacheMax+9)]; !ok {
+		t.Error("newest entry dropped")
+	}
+
+	var small cache[int]
+	small.setMax(3)
+	for i := range 5 {
+		small.get(fmt.Sprint(i), func() (int, error) { return i, nil })
+	}
+	if len(small.val) != 3 {
+		t.Fatalf("custom bound: %d entries, want 3", len(small.val))
+	}
+	for _, k := range []string{"2", "3", "4"} {
+		if _, ok := small.val[k]; !ok {
+			t.Errorf("entry %s dropped, want the oldest ones gone", k)
+		}
+	}
+}
+
+func TestSnapCacheCustomMax(t *testing.T) {
+	var c snapCache[int]
+	c.setMax(2)
+	s := &topology.Snapshot{}
+	for i := range 4 {
+		c.get(s, fmt.Sprint(i), func() (int, error) { return i, nil })
+	}
+	if len(c.val) != 2 || len(c.order) != 2 || c.order[0] != "2" {
+		t.Fatalf("entries %v order %v", c.val, c.order)
+	}
+}
+
+// Whole-fabric impact answers are tens of thousands of VMs: few are kept.
+func TestImpactCacheBounded(t *testing.T) {
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{Snaps: snaps}
+	h := srv.Handler()
+	for i := range impactCacheMax + 4 {
+		get(t, h, fmt.Sprintf("/api/impact?kind=host&value=vc-a/nohost-%d", i), nil)
+	}
+	get(t, h, "/api/impact?kind=host&value=vc-a/esx-a1", nil)
+	srv.impCache.mu.Lock()
+	n := len(srv.impCache.val)
+	srv.impCache.mu.Unlock()
+	if n != impactCacheMax {
+		t.Fatalf("impact cache holds %d answers, want %d", n, impactCacheMax)
+	}
+}
+
+// Sorted VM and LUN lists and the capacity breakdown are loaded once for
+// every caller (and refreshed in the background), so the load must not run
+// on the first caller's context: a cancelled request still fills the cache.
+func TestSharedLoadsIgnoreCallerCancel(t *testing.T) {
+	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"status":"success","data":{"resultType":"matrix","result":[]}}`)
+	}))
+	defer vm.Close()
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}
+	h := srv.Handler()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, p := range []string{"/api/vms?sort=-lat", "/api/luns?sort=-lat", "/api/capacity/summary"} {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", p, nil).WithContext(ctx))
+	}
+	count := func(mu *sync.Mutex, n func() int) int { mu.Lock(); defer mu.Unlock(); return n() }
+	if n := count(&srv.vmSortCache.mu, func() int { return len(srv.vmSortCache.val) }); n != 1 {
+		t.Errorf("VM sort load died with the caller: %d cached", n)
+	}
+	if n := count(&srv.lunSortCache.mu, func() int { return len(srv.lunSortCache.val) }); n != 1 {
+		t.Errorf("LUN sort load died with the caller: %d cached", n)
+	}
+	if n := count(&srv.breakCache.mu, func() int { return len(srv.breakCache.val) }); n != 1 {
+		t.Errorf("capacity breakdown load died with the caller: %d cached", n)
+	}
+}
