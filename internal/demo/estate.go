@@ -40,7 +40,8 @@ type Estate struct {
 	// Scenarios names one VM per kind of slowness the diagnosis tells apart.
 	Scenarios []Scenario
 	MDS       []string
-	Flows     []FlowInfo // SAN Analytics IT flows (switches with analytics only)
+	Flows     []FlowInfo  // SAN Analytics IT flows (switches with analytics only)
+	PFVols    []PFVolInfo // PowerFlex volumes (OpenShift CSI)
 }
 
 // FlowInfo is one initiator-to-target flow seen by SAN Analytics.
@@ -409,6 +410,8 @@ func Build(sc Scale) *Estate {
 		ex.VMs["legacy-app01"] = kuparashit.VM{Hostname: host, Datastore: ds, NAAs: []string{"naa.60000970000197900412533030303030"}}
 		e.VMs = append(e.VMs, VMInfo{VC: ex.VC, Name: "legacy-app01", Base: 1.1, IOPS: 60})
 	}
+	// OpenShift after every VMware device, so their NAAs stay the same.
+	e.openShift(sc, newDev, group)
 	for _, inv := range invs {
 		e.Inputs.PowerMax = append(e.Inputs.PowerMax, inv)
 	}
@@ -445,7 +448,7 @@ func (e *Estate) hotspots(portOf map[string]int) {
 	// The Oracle groups are slow because the array's front end is saturated by
 	// an RMAN backup on the RAC group next to them; SQL is held back by its
 	// host I/O limit.
-	hot := map[string]float64{"SG_ORA_PROD": 9.7, "SG_ORA_PROD_RDM": 6.2, "SG_SQL_PRD_RDM": 4.6, "SG_ORA_RAC": 2.4}
+	hot := map[string]float64{"SG_ORA_PROD": 9.7, "SG_ORA_PROD_RDM": 6.2, "SG_SQL_PRD_RDM": 4.6, "SG_ORA_RAC": 2.4, "SG_OCP_PROD02": 5.8}
 	ora := e.Arrays[0]
 	for i := range e.Groups {
 		g := &e.Groups[i]

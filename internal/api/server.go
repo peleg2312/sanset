@@ -50,6 +50,7 @@ type Server struct {
 	fabCache      cache[*FabricHealth]
 	diagCache     cache[*Diagnosis]
 	flowCache     cache[*flowSet]
+	latCache      cache[map[string]float64] // write latency now of every storage group and PowerFlex volume
 	srcMu         sync.Mutex
 }
 
@@ -162,6 +163,7 @@ func (s *Server) Handler() http.Handler {
 			return impactPage(im, q.Get("cluster"), intParam(r, "access_offset", 0, 1<<30), intParam(r, "redundancy_offset", 0, 1<<30), intParam(r, "limit", 50, 500)), nil
 		})(w, r)
 	})
+	s.ocpRoutes(mux)
 	mux.HandleFunc("GET /api/capacity", s.capacity)
 	mux.HandleFunc("GET /api/heatmap", s.heatmap)
 	mux.HandleFunc("GET /api/sources", s.sources)

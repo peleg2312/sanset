@@ -119,6 +119,12 @@ func sources(e *demo.Estate) ([]demo.Source, []config.Source) {
 		add("mds", sw, 5*time.Minute)
 	}
 	add("ucs", "ucs-central", 24*time.Hour)
+	for _, n := range demo.PFSystems {
+		add("powerflex", n, 5*time.Minute)
+	}
+	for _, n := range demo.OCPClusters {
+		add("openshift", n, time.Hour)
+	}
 	return srcs, cfg
 }
 
