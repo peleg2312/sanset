@@ -47,6 +47,26 @@ type API struct {
 	// matching, the owner is whoever uses the group (vSphere cluster or
 	// OpenShift namespace).
 	Owners []OwnerRule `yaml:"owners"`
+	MCP    MCP         `yaml:"mcp"` // SANset as a read-only MCP server at /mcp
+	AI     AI          `yaml:"ai"`  // in-app assistant through the site's model gateway
+}
+
+// MCP serves SANset's read-only tools to AI clients (the Claude Code brain)
+// at /mcp, with a bearer token per client.
+type MCP struct {
+	TokensFile string `yaml:"tokens_file"` // mounted Secret: "<client-name> <token>" per line; empty = /mcp off
+	PerClient  int    `yaml:"per_client"`  // calls one client may run at once; default 4
+}
+
+// AI points the in-app assistant (Explain, Ask) at an Anthropic Messages API
+// endpoint on site, e.g. the gateway the Claude Code brain uses. Empty
+// base_url: no model; Explain and Ask still give SANset's own answers.
+type AI struct {
+	BaseURL   string `yaml:"base_url"`   // e.g. https://ai-gateway.corp.local (the same as the brain's ANTHROPIC_BASE_URL)
+	KeyFile   string `yaml:"key_file"`   // mounted Secret holding the key
+	KeyHeader string `yaml:"key_header"` // x-api-key (default) or bearer
+	Model     string `yaml:"model"`      // default claude-opus-5-5; use the name your gateway knows
+	CAFile    string `yaml:"ca_file"`    // CA of the gateway's certificate
 }
 
 // OwnerRule turns a name into an owner, e.g. match '^SG_([A-Z0-9]+)_' owner '$1'.

@@ -263,3 +263,33 @@ export type Diagnosis = {
   PathsDown: number;
   Errors: string[] | null;
 };
+
+/** POST JSON to the API and read JSON back. */
+export async function postJSON<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const r = await fetch(path, { method: "POST", signal, headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (r.status === 401) window.dispatchEvent(new Event("sanset:signed-out"));
+  if (!r.ok) {
+    let msg = `HTTP ${r.status}`;
+    try {
+      msg = (await r.json()).Error ?? msg;
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(r.status, msg);
+  }
+  return r.json() as Promise<T>;
+}
+
+// The assistant (internal/api/ai.go). By is the model's name, or "sanset"
+// when the answer was written without a model.
+export type AIStatus = { Model: string; Examples: string[] };
+export type Explain = { Text: string; By: string; Note?: string };
+export type AskStep = { Tool: string; Args: Record<string, unknown> | null; Ms: number; Error: boolean };
+export type AskAnswer = { Answer: string; Steps: AskStep[]; By: string; Note?: string };
+export type ChatTurn = { Role: "user" | "assistant"; Text: string };
+
+export type OffNormal = { Kind: "sg" | "pflex" | "ontap"; Label: string; System: string; ID: string; NowMs: number; NormalMs: number; Ratio: number };
+export type Insights = {
+  SlowMs: number; SlowRatio: number; OffNormal: OffNormal[]; OffNormalTotal: number; OffNormalByKind: Record<string, number> | null;
+  FillingUp: Pool[]; Days: number; BaselineFrom: "stored" | "computed"; Errors: string[] | null; At: string;
+};

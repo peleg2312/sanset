@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { Explain } from "./Explain";
 import { api, enc, type DiagCheck, type DiagHop, type Diagnosis as Diag } from "../api";
 
 // One word per step, and the mark in front of it.
@@ -94,6 +95,7 @@ export function Diagnosis({ vc, name }: { vc: string; name: string }) {
           <h3>{v.Title}</h3>
           <p>{v.Detail}</p>
           {d.PathsDown > 0 && <p className="pd">{d.PathsDown} of its HBA paths carry no I/O: no redundancy until they are fixed.</p>}
+          {v.State === "cause" && <Explain key={`${vc}/${name}`} vc={vc} name={name} />}
           {next.length > 0 && (
             <details className="next">
               <summary>What to check next</summary>

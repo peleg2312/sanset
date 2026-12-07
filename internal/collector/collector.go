@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/api"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sched"
@@ -241,6 +242,14 @@ func (c *Collector) lead(ctx context.Context) {
 
 	if dir := c.cfg.Collector.KuparashitDir; dir != "" {
 		start(ctx, "topology", 30*time.Second, 0, c.topologyJob(dir, c.cfg.Collector.InventoryDir))
+	}
+	if u := c.cfg.Collector.VMAuthURL; u != "" {
+		q, err := metrics.NewVMClient(u, c.cfg.Collector.Metrics)
+		if err != nil {
+			slog.Error("insights", "err", err)
+			q = &metrics.VMClient{URL: u}
+		}
+		start(ctx, "insights", 15*time.Minute, 7*time.Minute, c.insightsJob(q))
 	}
 	reemit := c.cfg.Collector.Reemit.Duration
 	start(ctx, "reemit", reemit, reemit/2, func(ctx context.Context, now time.Time) error {
@@ -491,4 +500,35 @@ func (c *Collector) leaderProxy(r *http.Request) http.Handler {
 		Transport: peerTransport,
 	}
 	return rp
+}
+
+// insightsJob writes, for Grafana and the Insights page, each storage group's
+// and volume's 4-week normal write latency (every 6 hours: it reads 28 days)
+// and each pool's capacity runway (every 15 minutes). Both are state series, re-emitted
+// every 5 minutes until the next run, so alerts never see a gap.
+func (c *Collector) insightsJob(q *metrics.VMClient) sched.Job {
+	var lastBase time.Time
+	return func(ctx context.Context, now time.Time) error {
+		var all []metrics.Sample
+		var errs []error
+		if now.Sub(lastBase) >= 6*time.Hour {
+			b, err := api.BaselineSamples(ctx, q, now)
+			all = append(all, b...)
+			if err == nil {
+				lastBase = now
+			}
+			errs = append(errs, err)
+			metrics.Gauge("sanset_insights_baselines", float64(len(b)))
+		}
+		r, err := api.RunwaySamples(ctx, q, now)
+		all = append(all, r...)
+		errs = append(errs, err)
+		if len(all) > 0 {
+			if werr := c.sink.Write(ctx, all); werr != nil {
+				return werr
+			}
+			c.lv.Observe(all, true)
+		}
+		return errors.Join(errs...)
+	}
 }

@@ -31,6 +31,7 @@ const HostPage = page(() => import("./pages/HostPage"), "HostPage");
 const LunList = page(() => import("./pages/LunList"), "LunList");
 const LunPage = page(() => import("./pages/LunPage"), "LunPage");
 const OcpPage = page(() => import("./pages/OcpPage"), "OcpPage");
+const AskPage = page(() => import("./pages/AskPage"), "AskPage");
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -51,6 +52,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
           <Routes>
             <Route element={<Layout />}>
               <Route index element={<Home />} />
+              <Route path="ask" element={<AskPage />} />
               <Route path="vms" element={<VmList />} />
               <Route path="vms/:vc/:name" element={<VmPage />} />
               <Route path="hosts/:vc/:name" element={<HostPage />} />
