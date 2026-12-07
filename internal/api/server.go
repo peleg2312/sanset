@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/topology"
 )
@@ -24,11 +25,13 @@ import (
 // Server serves the API and the UI.
 type Server struct {
 	Snaps   *Snapshots
-	Metrics *VMClient // nil: latency endpoints answer 503
-	UI      fs.FS     // built web/dist; nil: no UI
+	Metrics *VMClient       // nil: latency endpoints answer 503
+	UI      fs.FS           // built web/dist; nil: no UI
+	Sources []config.Source // configured sources, for the Sources page (no credentials)
 
 	capCache  cache[*capacityResp]
 	heatCache cache[*heatmapResp]
+	srcCache  cache[*sourcesResp]
 }
 
 // Handler builds the routes.
@@ -113,6 +116,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /api/capacity", s.capacity)
 	mux.HandleFunc("GET /api/heatmap", s.heatmap)
+	mux.HandleFunc("GET /api/sources", s.sources)
 	mux.HandleFunc("GET /api/reclaim", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return reclaimPage(r, t)
 	}))
