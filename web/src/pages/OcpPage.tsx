@@ -66,6 +66,14 @@ function phase(r: PVRow) {
   return <>{r.Pods} pod{r.Pods > 1 ? "s" : ""}<span className="sub" title={r.PodNames}>{r.PodNames.split(", ").map((p) => p.split("/")[1]).join(", ")}{r.Pods > 3 ? ", …" : ""}</span></>;
 }
 
+// Where a long claim name keeps its tail: at a dash, so "…-data-1" shows, never half a word ("s-data-1").
+function tailAt(name: string) {
+  if (name.length <= 20) return 0;
+  let i = name.lastIndexOf("-");
+  while (i > 0 && name.length - i < 6) i = name.lastIndexOf("-", i - 1);
+  return i > 0 && name.length - i <= 12 ? i : name.length - 8;
+}
+
 const col = createColumnHelper<PVRow>();
 const columns = [
   col.accessor("Claim", {
@@ -73,7 +81,8 @@ const columns = [
       const r = c.row.original;
       const name = r.Claim ? r.Claim.split("/").slice(1).join("/") : "";
       // Long claims keep their end (the StatefulSet ordinal tells replicas apart): the middle gives way.
-      return <><b className="st-mid" title={r.Claim || r.PV}>{!name ? <span className="muted">no claim</span> : name.length > 20 ? <><span>{name.slice(0, -8)}</span><span>{name.slice(-8)}</span></> : <span>{name}</span>}</b><span className="sub">{r.Namespace ? `${r.Namespace}, ` : ""}{r.Cluster}</span></>;
+      const cut = tailAt(name);
+      return <><b className="st-mid" title={r.Claim || r.PV}>{!name ? <span className="muted">no claim</span> : cut > 0 ? <><span>{name.slice(0, cut)}</span><span>{name.slice(cut)}</span></> : <span>{name}</span>}</b><span className="sub">{r.Namespace ? `${r.Namespace}, ` : ""}{r.Cluster}</span></>;
     },
   }),
   col.display({ id: "lat", header: "Write latency", size: 118, meta: { num: true }, cell: (c) => { const k = statKey(c.row.original); return k ? <LatencyCell kind={k[0]} name={k[1]} /> : <span className="muted">–</span>; } }),

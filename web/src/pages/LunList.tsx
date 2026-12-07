@@ -30,6 +30,7 @@ function usedBy(r: LUNRow) {
   if (r.Kind === "rdm") return <>{r.RDMNames}{r.RDMVMs > 3 ? ` +${r.RDMVMs - 3}` : ""}<span className="sub">RDM, {num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it</span></>;
   if (r.Kind === "conflict") return <><span className="tag crit">datastore and RDM</span><span className="sub">{r.DatastoreNames}; {r.RDMNames}</span></>;
   if (r.Kind === "unused") return <><span className="warn">Unused</span><span className="sub">{num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it, no datastore or VM</span></>;
+  if (r.Kind === "openshift") return <>OpenShift only<span className="sub">PV, no datastore or RDM</span></>;
   return r.Kind;
 }
 

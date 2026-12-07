@@ -78,9 +78,9 @@ export function HostPage() {
           </div>
         </div>
         <div className="hst-acts">
-          <Link className="btn sm" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`}>Reboot impact</Link>
-          {broken[0]?.hop.Switch && <Link className="btn sm" to={`/fabric/${enc(broken[0].hop.Switch)}`}>Open {broken[0].hop.Switch}</Link>}
-          {d.URL && <a className="btn sm" href={d.URL} rel="noreferrer">Open in vCenter</a>}
+          <Link className="btn xs" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`}>Reboot impact</Link>
+          {broken[0]?.hop.Switch && <Link className="btn xs" to={`/fabric/${enc(broken[0].hop.Switch)}`}>Open {broken[0].hop.Switch}</Link>}
+          {d.URL && <a className="btn xs" href={d.URL} rel="noreferrer">Open in vCenter</a>}
         </div>
       </div>
 
@@ -158,7 +158,7 @@ export function HostPage() {
               <tbody>
                 {[...byDs].slice(0, allVMs ? undefined : 8).map(([ds, names]) => (
                   <tr key={ds}>
-                    <td className="mono">{ds}</td>
+                    <td className="ds">{ds}</td>
                     <td>{names.slice(0, 6).map((n, i) => <span key={n}>{i ? ", " : ""}<Link to={`/vms/${enc(vc)}/${enc(n)}`}>{n}</Link></span>)}{names.length > 6 ? `, +${names.length - 6}` : ""}</td>
                     <td className="n">{num(names.length)}</td>
                   </tr>

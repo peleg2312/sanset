@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { LoadingRows } from "../components/Status";
+import { Sev } from "../components/Sev";
 import { api, arrayLabel, latState, ms, num, postJSON, ratio, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
 
 type Entry = { q: string; a?: AskAnswer; err?: string };
@@ -95,7 +96,8 @@ function RightNow({ onAsk }: { onAsk: (q: string) => void }) {
       <h2 id="ask-now-h">Right now</h2>
       <ul>
         {rows.map((r) => {
-          const body = <><i className={`ask-dot ${r.s}`} aria-hidden="true" /><span className="ask-now-t">{r.text}</span><span className="ask-now-r">{r.right}</span></>;
+          // Same marks as Home: triangle critical, diamond warning; a calm row gets a quiet dot in the same box.
+          const body = <>{r.s === "ok" ? <i className="ask-dot" aria-hidden="true" /> : <Sev s={r.s} compact />}<span className="ask-now-t">{r.text}</span><span className="ask-now-r">{r.right}</span></>;
           return (
             <li key={r.key}>
               {r.to ? <Link to={r.to}>{body}</Link>

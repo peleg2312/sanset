@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { arrayLabel, bytes, enc, issueText, latState, ms, platformName, ratio, refLink, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
@@ -49,9 +49,9 @@ export function VmPage() {
   // SAN path and Disks share one panel, one tab at a time (?view=disks).
   const pane = sp.get("view") === "disks" ? "disks" : "path";
   const paneTabs = (
-    <div className="tabs vmp-tabs" role="tablist" aria-label="SAN path or disks">
-      <button id="path-h" role="tab" type="button" aria-selected={pane === "path"} onClick={() => set("view", "")}>SAN path</button>
-      <button id="disks-h" role="tab" type="button" aria-selected={pane === "disks"} onClick={() => set("view", "disks")}>Disks<small>{disks.length}</small></button>
+    <div className="tabs vmp-tabs" role="tablist" aria-label="SAN path or disks" onKeyDown={tabKeys(["path", "disks"], pane, (k) => set("view", k === "disks" ? k : ""), (k) => `${k}-h`)}>
+      <button id="path-h" role="tab" type="button" aria-selected={pane === "path"} aria-controls="vmp-pane" tabIndex={pane === "path" ? 0 : -1} onClick={() => set("view", "")}>SAN path</button>
+      <button id="disks-h" role="tab" type="button" aria-selected={pane === "disks"} aria-controls="vmp-pane" tabIndex={pane === "disks" ? 0 : -1} onClick={() => set("view", "disks")}>Disks<small>{disks.length}</small></button>
     </div>
   );
   const all = pathProblems(d, paths, disks, "", hops);
@@ -70,7 +70,7 @@ export function VmPage() {
   const status = checking ? { cls: "pending", text: "Checking…" }
     : slowCause ? { cls: "", text: `Slow: ${causeLabel(verdict!.Layer)}` }
     : vmSt === "crit" ? { cls: "", text: "Slow" }
-      : pathBad ? { cls: "", text: (d.Issues ?? []).some((i) => i.Kind === "single_fabric") || fabrics.length === 1 ? "One fabric only" : "Path problem" }
+      : pathBad ? { cls: dg.data && !dg.data.VM.Slow ? "warn" : "", text: (d.Issues ?? []).some((i) => i.Kind === "single_fabric") || fabrics.length === 1 ? "One fabric only" : "Path problem" }
         : all.problems.length ? { cls: "warn", text: `${all.problems.length} to look at` }
           : { cls: "ok", text: "Healthy" };
   const rdms = disks.filter((x) => x.via === "rdm");
@@ -156,7 +156,7 @@ export function VmPage() {
           </div>
         </div>
         {hq.isError && <p className="note pad">Hop health needs the metrics store; showing the topology only.</p>}
-        <div ref={swap} className="vmp-swap">
+        <div ref={swap} className="vmp-swap" id="vmp-pane" role="tabpanel" aria-labelledby="path-h">
         <SanPath vm={d} paths={paths} disks={disks} selected={selected} hops={hops} mode={mode} problems={view.problems} onSelect={(n) => set("disk", n)} />
         {view.problems.length > 0 && (
           <ol className="probs p3" aria-label="Problems on this path">
@@ -258,6 +258,19 @@ function VmSkeleton({ vc, name }: { vc: string; name: string }) {
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** Tabs keyboard (WAI-ARIA): arrow keys, Home and End pick a tab; it gets focus once it is drawn (the panel may remount). */
+function tabKeys(keys: string[], cur: string, go: (k: string) => void, id: (k: string) => string) {
+  return (e: KeyboardEvent) => {
+    const i = keys.indexOf(cur);
+    const n = keys.length;
+    const j = e.key === "ArrowRight" ? (i + 1) % n : e.key === "ArrowLeft" ? (i - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
+    if (j < 0 || j === i) return;
+    e.preventDefault();
+    go(keys[j]);
+    requestAnimationFrame(() => document.getElementById(id(keys[j]))?.focus());
+  };
+}
 
 /** One short line per numbered problem under the SAN path; the diagnosis above carries the explanation. */
 function brief(p: Problem): string {
@@ -398,6 +411,7 @@ function DiskTable({ tabs, disks, selected, hops, onSelect, filter: urlFilter, o
           {disks.length > 6 && <input className="inp sm" placeholder="Filter disks" aria-label="Filter disks" value={filter} onChange={(e) => setFilter(e.target.value)} />}
         </div>
       </div>
+      <div id="vmp-pane" role="tabpanel" aria-labelledby="disks-h">
       <div className="scroll">
         <table className="disklist">
           <thead><tr><th>Disk</th><th>{groupHead}</th><th className="n">Write</th><th className="n">Read</th><th className="n">Paths</th>{disks.length > 1 && <th />}</tr></thead>
@@ -447,6 +461,7 @@ function DiskTable({ tabs, disks, selected, hops, onSelect, filter: urlFilter, o
         </p>
       )}
       {f && list.length === 0 && <p className="note dfoot">No disk matches “{filter.trim()}”.</p>}
+      </div>
     </section>
   );
 }
@@ -467,11 +482,13 @@ function More({ d, disks, tab, onTab }: { d: VMDetail; disks: Disk[]; tab: strin
   const def = issues.length ? "issues" : tabs[0].k;
   const cur = tabs.some((t) => t.k === tab) ? tab : def;
   return (
-    <section className="pn" aria-label="More about this VM">
-      <div className="tabs pad" role="tablist">
-        {tabs.map((t) => <button key={t.k} role="tab" type="button" aria-selected={cur === t.k} onClick={() => onTab(t.k === def ? "" : t.k)}>{t.label}<small>{t.n}</small></button>)}
+    <section className="pn vmp" aria-label="More about this VM">
+      <div className="ph tabbed">
+        <div className="tabs vmp-tabs" role="tablist" aria-label="More about this VM" onKeyDown={tabKeys(tabs.map((t) => t.k), cur, (k) => onTab(k === def ? "" : k), (k) => `more-${k}`)}>
+          {tabs.map((t) => <button key={t.k} id={`more-${t.k}`} role="tab" type="button" aria-selected={cur === t.k} aria-controls="vmp-more" tabIndex={cur === t.k ? 0 : -1} onClick={() => onTab(t.k === def ? "" : t.k)}>{t.label}<small>{t.n}</small></button>)}
+        </div>
       </div>
-      <div className="vmp-more" role="tabpanel">
+      <div className="vmp-more" id="vmp-more" role="tabpanel" aria-labelledby={`more-${cur}`}>
       {cur === "hbas" && (
         <div className="scroll">
           <table>

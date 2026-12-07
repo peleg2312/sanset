@@ -1,4 +1,5 @@
 import "./storage.css";
+import "./report.css";
 import { Fragment } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
@@ -25,7 +26,7 @@ function shortName(o: Pick<HealthScore, "Kind" | "Name" | "Label">): string {
 
 // Sortable columns: server sort key and the direction its first click means (worst score, most issues first).
 const sortCols: Record<string, { label: string; desc: boolean; num?: boolean }> = {
-  score: { label: "Score", desc: false, num: true },
+  score: { label: "Score", desc: false },
   name: { label: "Name", desc: false },
   kind: { label: "Kind", desc: false },
   issues: { label: "Issues", desc: true, num: true },
@@ -111,8 +112,23 @@ export function HealthPage() {
     }),
   });
   const q = useQuery({ queryKey: ["health", url], queryFn: ({ signal }) => api<HealthResp>(url, signal), refetchInterval: 60_000, placeholderData: keepPreviousData });
-  if (q.isPending) return <Loading what="health scores" />;
-  if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
+  // The title stays put while the scores load or fail, as on every other page.
+  const head = (sub: string, how?: HealthResp["Points"]) => (
+    <div className="st-head">
+      <h1>Health scores{sub && <small>{sub}</small>}</h1>
+      {how && (
+        <details className="fz-how hs-how">
+          <summary>How scores work</summary>
+          <p>
+            Each array, switch and host starts at 100 per category. An open issue takes {how.crit} (critical), {how.warn} (warning) or {how.info} (info).
+            The score is the worst category: good 95+, fair 71–94, poor 70 or less. Stale data marks a score uncertain (?); it never lowers it.
+          </p>
+        </details>
+      )}
+    </div>
+  );
+  if (q.isPending) return <>{head("")}<Loading what="health scores" /></>;
+  if (q.isError) return <>{head("")}<Failed error={q.error} onRetry={() => q.refetch()} /></>;
   const d = q.data;
   const poor = d.Kinds.reduce((n, k) => n + k.Poor, 0);
   // Colour counts follow the kind tile: "Poor 21" when ESXi hosts is picked.
@@ -140,16 +156,7 @@ export function HealthPage() {
   };
   return (
     <>
-      <div className="st-head">
-        <h1>Health scores<small>{poor ? `${num(poor)} poor` : "nothing poor"}</small></h1>
-        <details className="fz-how hs-how">
-          <summary>How scores work</summary>
-          <p>
-            Each array, switch and host starts at 100 per category. An open issue takes {d.Points.crit} (critical), {d.Points.warn} (warning) or {d.Points.info} (info).
-            The score is the worst category: good 95+, fair 71–94, poor 70 or less. Stale data marks a score uncertain (?); it never lowers it.
-          </p>
-        </details>
-      </div>
+      {head(poor ? `${num(poor)} poor` : "nothing poor", d.Points)}
       {d.Errors.length ? <p className="note warn">Some inputs were not read: {d.Errors.join("; ")}</p> : null}
       <div className="hs-tiles">
         {d.Kinds.map((k) => <Tile key={k.Kind} k={k} low={lows[kinds.indexOf(k.Kind as (typeof kinds)[number])]?.data?.Scores[0]} on={kind === k.Kind} click={() => set({ kind: kind === k.Kind ? "" : k.Kind })} />)}
@@ -188,7 +195,7 @@ export function HealthPage() {
                       onClick={toggle}
                       onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(); } }}
                     >
-                      <td className="r"><span className={`hs-score ${o.Color}`} title={o.Uncertain ? `Uncertain: ${o.Note}` : undefined}>{o.Score}{o.Uncertain ? <small>?</small> : null}</span></td>
+                      <td><span className={`hs-score ${o.Color}`} title={o.Uncertain ? `Uncertain: ${o.Note}` : undefined}>{o.Score}{o.Uncertain ? <small>?</small> : null}</span></td>
                       <td title={o.Name}><span className="hs-chev" aria-hidden="true">›</span>{o.Link ? <Link to={o.Link} onClick={(e) => e.stopPropagation()}>{lbl}</Link> : <span className="hs-nm">{lbl}</span>}{o.Kind === "host" ? <small className="note"> {o.Name.split("/")[0]}</small> : null}</td>
                       <td>{kl}</td>
                       <td>{o.Worst ? healthCats[o.Worst] : "–"}</td>

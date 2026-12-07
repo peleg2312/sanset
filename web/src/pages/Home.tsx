@@ -103,12 +103,13 @@ function Reveal({ open, id, children }: { open: boolean; id?: string; children: 
   );
 }
 
-type Prob = { key: string; s: "crit" | "warn"; title: ReactNode; sub?: ReactNode; to: string; count?: number; right?: string; detail?: ReactNode };
+// tip: the row's tooltip, on the li, since the stretched title link covers the row.
+type Prob = { key: string; tip?: string; s: "crit" | "warn"; title: ReactNode; sub?: ReactNode; to: string; count?: number; right?: string; detail?: ReactNode };
 
 function ProbRow({ p }: { p: Prob }) {
   const [open, setOpen] = useState(false);
   return (
-    <li>
+    <li title={p.tip}>
       <Sev s={p.s} compact />
       <span className="hm-pt">
         <Link to={p.to}>{p.title}</Link>
@@ -180,7 +181,8 @@ export function Home() {
     const crit = latState(c.Now, c.Normal, e!.SlowMs, e!.SlowRatio) === "crit";
     rows.push({
       key: c.Key, s: crit ? "crit" : "warn", count: c.Count, right: `${num(c.Count)} VM${c.Count === 1 ? "" : "s"}`,
-      title: <b>{c.Group}, {arrayLabel(c.Array)}</b>, sub: <span title={`write latency, normal ${ms(c.Normal)}`}>{ms(c.Now)}{c.Normal ? `, ${ratio((c.Now ?? 0) / c.Normal)} normal` : ""}</span>,
+      title: <b>{c.Group}, {arrayLabel(c.Array)}</b>, tip: `Write latency ${ms(c.Now)}, normal ${ms(c.Normal)}`,
+      sub: <>{ms(c.Now)}{c.Normal ? `, ${ratio((c.Now ?? 0) / c.Normal)} normal` : ""}</>,
       // The row opens the slow-VM list cut to this group's VMs, not one arbitrary VM.
       to: `/vms?slow=1&cause=${enc(c.Key)}`,
     });
@@ -204,7 +206,9 @@ export function Home() {
   if (iss.single_fabric) add({ key: "single", s: "warn", count: iss.single_fabric, right: `${num(iss.single_fabric)} VMs`, title: <>Storage on one fabric only</>, to: "/vms?problems=1" });
   if (iss.hba_not_zoned) add({ key: "hba-zone", s: "warn", title: <>{num(iss.hba_not_zoned)} HBA{iss.hba_not_zoned > 1 ? "s" : ""} logged in but in no active zone</>, to: "/fabric" });
   for (const x of (src.data?.Sources ?? []).filter((x) => x.Status === "late" || x.Status === "failing")) {
-    add({ key: `src-${x.Name}`, s: x.Status === "failing" ? "crit" : "warn", title: <>Source {x.Name} is {x.Status}</>, sub: x.Why, to: `/sources?open=${enc(x.Type)}` });
+    add({ key: `src-${x.Name}`, s: x.Status === "failing" ? "crit" : "warn", title: <>Source {x.Name} is {x.Status}</>,
+      // Age in the app's own words ("21 min"), not the collector's "21m"; the raw reason stays in the tooltip.
+      tip: x.Why || undefined, sub: x.LastSuccess ? `last data ${ageText(Math.max(0, Date.now() / 1000 - x.LastSuccess))} ago` : "no data yet", to: `/sources?open=${enc(x.Type)}` });
   }
   // By impact: VMs affected, doubled for critical; a critical problem with no VM count (HBA, source) weighs as 100 VMs.
   const impact = (p: Prob) => (p.count ?? (p.s === "crit" ? 100 : 0)) * (p.s === "crit" ? 2 : 1);
@@ -259,12 +263,12 @@ export function Home() {
                   <li key={o.Kind + o.System + o.ID} className="hm-one">
                     {/* Same rule as everywhere else: red only past the slow line, not on ratio alone. */}
                     <Sev s={latState(o.NowMs, o.NormalMs, e?.SlowMs, e?.SlowRatio) === "crit" ? "crit" : "warn"} compact />
-                    <span className="hm-pt" title={`${o.ID}, ${o.Kind === "sg" ? arrayLabel(o.System) : o.System}`}>
+                    <span className="hm-pt" title={`${o.ID}, ${o.Kind === "sg" ? arrayLabel(o.System) : o.System}: write ${ms(o.NowMs)}, normal ${ms(o.NormalMs)}`}>
                       {o.Kind === "sg" ? <Link to={`/luns?array=${enc(o.System)}&group=${enc(o.ID)}`}><b>{o.ID}</b></Link>
                         : heatPlatform[o.Kind] ? <Link to={`/heatmap?platform=${heatPlatform[o.Kind]}&array=${enc(o.System)}`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
                       <span className="note"> {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span>
                     </span>
-                    <span className="hm-r" title={`normal ${ms(o.NormalMs)}`}>{ms(o.NowMs)}, <b>{ratio(o.Ratio)}</b></span>
+                    <span className="hm-r">{ms(o.NowMs)}, <b>{ratio(o.Ratio)}</b></span>
                   </li>
                 ))}
               </ul>

@@ -1,6 +1,5 @@
 import "./fabric.css";
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, num, type CongestedPort, type CongestionResp } from "../api";
 import { Failed, Loading } from "../components/Status";
@@ -31,7 +30,17 @@ function attached(p: CongestedPort) {
 
 // Fabric congestion: Cisco's culprit / victim reading of TxWait and RxWait.
 export function CongestionPage() {
-  const [all, setAll] = useState<Record<string, boolean>>({});
+  // "Show all" per section lives in the URL (?all=culprit,victim) so a shared link or Back keeps it.
+  const [sp, setSp] = useSearchParams();
+  const open = new Set((sp.get("all") ?? "").split(",").filter(Boolean));
+  const all = (k: string) => open.has(k);
+  const toggle = (k: string) => {
+    const s = new Set(open);
+    if (s.has(k)) s.delete(k); else s.add(k);
+    const n = new URLSearchParams(sp);
+    if (s.size) n.set("all", [...s].join(",")); else n.delete("all");
+    setSp(n, { replace: true });
+  };
   const q = useQuery({ queryKey: ["congestion"], queryFn: ({ signal }) => api<CongestionResp>("/api/fabric/congestion", signal), refetchInterval: 60_000 });
   if (q.isPending) return <Loading what="fabric congestion" />;
   if (q.isError) return <Failed error={q.error} />;
@@ -62,14 +71,14 @@ export function CongestionPage() {
         if (!rows.length) return null;
         return (
           <section key={role} className="pn fadein" aria-label={title}>
-            <div className="ph"><h2>{title} <span className="note">{num(rows.length)}</span></h2><span className="note">{note}</span></div>
+            <div className="ph"><h2>{title}<span className="count">{num(rows.length)}</span></h2><span className="note">{note}</span></div>
             <div className="scroll">
               <table className="fixed cg-tbl">
                 <thead>
-                  <tr><th>Port</th><th>Attached</th><th>Reading</th><th className="r">TxWait</th><th className="r">RxWait</th><th className="r">Util</th><th className="r" title="Credit loss recoveries, last 24 hours">Loss 24h</th><th className="r" title="Worst 15 minutes of TxWait in the last 24 hours">Peak 24h</th></tr>
+                  <tr><th>Port</th><th>Attached</th><th>Reading</th><th className="r">TxWait</th><th className="r">RxWait</th><th className="r" title="Share of line rate">Busy</th><th className="r" title="Credit loss recoveries, last 24 hours">Loss 24h</th><th className="r" title="Worst 15 minutes of TxWait in the last 24 hours">Peak 24h</th></tr>
                 </thead>
                 <tbody>
-                  {rows.slice(0, all[role] ? 500 : 12).map((p) => (
+                  {rows.slice(0, all(role) ? 500 : 12).map((p) => (
                     <tr key={`${p.Switch}/${p.Port}`} title={p.Text}>
                       <td className="mono"><Link to={`/fabric/${enc(p.Switch)}?port=${enc(p.Port)}`}>{p.Switch} {p.Port}</Link> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></td>
                       <td title={p.Attached}>{attached(p)}</td>
@@ -86,8 +95,8 @@ export function CongestionPage() {
             </div>
             {rows.length > 12 && (
               <div className="fz-pager">
-                <span>{all[role] ? `${num(Math.min(rows.length, 500))} of ${num(rows.length)}` : `12 of ${num(rows.length)}`}</span>
-                <button type="button" className="btn xs" onClick={() => setAll({ ...all, [role]: !all[role] })}>{all[role] ? "Fewer" : `Show all ${num(Math.min(rows.length, 500))}`}</button>
+                <span>{all(role) ? `${num(Math.min(rows.length, 500))} of ${num(rows.length)}` : `12 of ${num(rows.length)}`}</span>
+                <button type="button" className="btn xs" aria-expanded={all(role)} onClick={() => toggle(role)}>{all(role) ? "Fewer" : `Show all ${num(Math.min(rows.length, 500))}`}</button>
               </div>
             )}
           </section>

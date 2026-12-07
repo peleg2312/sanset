@@ -13,15 +13,19 @@ function countText(c: ReportCount) {
 }
 
 // "Storage groups slow now" reads "9 storage groups slow now"; acronyms (VMs, SRDF) keep their case.
-function label(s: string) {
-  return /^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
+// One of a kind reads singular: "1 link spreading congestion", not "1 links".
+const one: Record<string, string> = { links: "link", ports: "port", pools: "pool", changes: "change", findings: "finding", checks: "check", VMs: "VM", groups: "group", culprits: "culprit", warnings: "warning", pairs: "pair", relationships: "relationship", objects: "object", volumes: "volume" };
+function label(s: string, n = 2) {
+  if (words[s]) return words[s];
+  const t = /^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
+  return n === 1 ? t.replace(/\b(links|ports|pools|changes|findings|checks|VMs|groups|culprits|warnings|pairs|relationships|objects|volumes)\b/, (w) => one[w]) : t;
 }
 
 function Counts({ cs }: { cs: ReportCount[] }) {
   return (
     <ul className="dr-counts">
       {/* Non-zero first: the eye lands on what is open; zeros stay as reassurance at the end. */}
-      {[...cs].sort((a, b) => Number(b.N > 0) - Number(a.N > 0)).map((c) => <li key={c.Label} className={c.N > 0 ? c.Level : "zero"}><b>{countText(c)}</b> {label(c.Label)}</li>)}
+      {[...cs].sort((a, b) => Number(b.N > 0) - Number(a.N > 0)).map((c) => <li key={c.Label} className={c.N > 0 ? c.Level : "zero"}><b>{countText(c)}</b> {label(c.Label, c.N)}</li>)}
     </ul>
   );
 }
@@ -139,7 +143,8 @@ export function ReportPage() {
       <article className="pn dr-doc">
         <section className="dr-sec dr-top" aria-label="Headline">
           <p className="dr-verdict">
-            <b className={r.Problems ? "crit" : "ok"}>{r.Problems ? `${r.Problems} kind${r.Problems > 1 ? "s" : ""} of problem open` : "Nothing open"}</b>
+            {/* No total here: the header counts problems one way, this list another. The counts below are the answer. */}
+            <b className={r.Problems ? "crit" : "ok"}>{r.Problems ? "Open problems" : "Nothing open"}</b>
             <span className={r.Stale.length ? "dr-stale" : "note"}>{fresh}</span>
           </p>
           <Counts cs={r.Headline} />

@@ -67,7 +67,7 @@ export function SwitchHealthPage() {
       {!total && <section className="pn cg-empty"><p>No MDS switches yet.</p></section>}
       {findings.length > 0 && (
         <section className="pn cg-sec fadein" aria-label="Findings">
-          <div className="ph"><h2>Findings<small>{d.FailChecks ? `${num(d.FailChecks)} fail` : ""}{d.FailChecks && d.WarnChecks ? " · " : ""}{d.WarnChecks ? `${num(d.WarnChecks)} warn` : ""}</small></h2></div>
+          <div className="ph"><h2>Findings<span className="count">{d.FailChecks ? `${num(d.FailChecks)} fail` : ""}{d.FailChecks && d.WarnChecks ? " · " : ""}{d.WarnChecks ? `${num(d.WarnChecks)} warn` : ""}</span></h2></div>
           <table className="fixed cg-tbl sh-find">
             <thead><tr><th>Switch</th><th>Check</th><th>Why</th></tr></thead>
             <tbody>
@@ -84,7 +84,7 @@ export function SwitchHealthPage() {
       )}
       {total > 0 && (
         <section className="pn cg-sec fadein" aria-label="All switches">
-          <div className="ph"><h2>All switches<small>{num(d.Pass)} pass{d.Unread ? ` · ${num(d.Unread)} not read yet` : ""}</small></h2></div>
+          <div className="ph"><h2>All switches<span className="count">{num(d.Pass)} pass{d.Unread ? ` · ${num(d.Unread)} not read yet` : ""}</span></h2></div>
           <div className="sh-wrap">
             <table className="cg-tbl sh-grid">
               <thead><tr><th>Switch</th>{cols.map(([n, t]) => <th key={n} className="sh-cell" title={t}>{shortCol[n] ?? t}</th>)}</tr></thead>

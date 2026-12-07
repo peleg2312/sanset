@@ -208,7 +208,7 @@ export function VmList() {
       </section>
 
       <section className="pn pb vml-table st-1l">
-        {view === "vms" && show === "slow" ? <SlowTable e={est.data} failed={est.isError ? est.error : undefined} onRetry={() => est.refetch()} q={q} vc={f.vc} cluster={f.cluster} cause={cause} app={f.app} onClear={active ? clear : undefined} /> : view === "vms" ? (
+        {view === "vms" && show === "slow" ? <SlowTable wide={isWide} e={est.data} failed={est.isError ? est.error : undefined} onRetry={() => est.refetch()} q={q} vc={f.vc} cluster={f.cluster} cause={cause} app={f.app} onClear={active ? clear : undefined} /> : view === "vms" ? (
           <PagedTable<VMRow>
             key="vms"
             queryKey={["vms", f, sort]}
@@ -245,7 +245,7 @@ export function VmList() {
 
 type SlowKey = "now" | "normal" | "ratio" | "name";
 
-function SlowTable({ e, failed, onRetry, q, vc, cluster, cause, app, onClear }: { e?: Estate; failed?: unknown; onRetry: () => void; q: string; vc: string; cluster: string; cause: string; app: string; onClear?: () => void }) {
+function SlowTable({ wide, e, failed, onRetry, q, vc, cluster, cause, app, onClear }: { wide: boolean; e?: Estate; failed?: unknown; onRetry: () => void; q: string; vc: string; cluster: string; cause: string; app: string; onClear?: () => void }) {
   const [sk, setSk] = useState<SlowKey>("now");
   const [desc, setDesc] = useState(true);
   const box = useRef<HTMLDivElement>(null);
@@ -278,8 +278,11 @@ function SlowTable({ e, failed, onRetry, q, vc, cluster, cause, app, onClear }: 
     <div>
       <p className="note pt-count">{num(e.SlowTotal)} slow VMs: write ≥ {e.SlowMs} ms and ≥ ×{e.SlowRatio} their 4-week normal{e.SlowTotal > (e.Slow ?? []).length ? ` · slowest ${num((e.Slow ?? []).length)} shown` : ""}{rows.length !== (e.Slow ?? []).length ? ` · ${num(rows.length)} match` : ""}</p>
       <div ref={box} className="scroll pt-box" tabIndex={0} aria-label="Slow VMs table" style={{ maxHeight: `max(360px, calc(100dvh - ${top}px - 16px))` }}>
-        <table>
-          <thead><tr>{th("name", "VM and app", false)}<th>Cluster and host</th>{th("now", "Write latency")}{th("normal", "Normal")}{th("ratio", "×normal")}<th>Last 24 h</th><th>Cause</th><th>Fabrics</th></tr></thead>
+        {/* Fixed columns, like the paged lists: long names end in an ellipsis, never a sideways scroll at 1180 px
+            (there the Normal column gives way; ×normal still says how far off it is). */}
+        <table className="fixed" style={{ minWidth: wide ? 880 : 700 }}>
+          <colgroup>{(wide ? [15, 13, 11, 9, 9, 11, 18, 14] : [17, 15, 13, 10, 12, 19, 14]).map((w, i) => <col key={i} style={{ width: `${w}%` }} />)}</colgroup>
+          <thead><tr>{th("name", "VM and app", false)}<th>Cluster and host</th>{th("now", "Write latency")}{wide && th("normal", "Normal")}{th("ratio", "×normal")}<th>Last 24 h</th><th>Cause</th><th>Fabrics</th></tr></thead>
           <tbody>
             {rows.map((v, i) => {
               const c = causes.get(v.Cause);
@@ -288,8 +291,8 @@ function SlowTable({ e, failed, onRetry, q, vc, cluster, cause, app, onClear }: 
                   <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}><b>{v.Name}</b></Link>{v.App && <Link className="sub" to={`/apps${qs({ q: v.App })}`}>{v.App}</Link>}</td>
                   <td>{v.Cluster}<Link className="sub" to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link></td>
                   <td className="n crit">{ms(v.Now)}</td>
-                  <td className="n">{ms(v.Normal)}</td>
-                  <td className="n">{v.Normal && v.Now ? <b>{ratio(v.Now / v.Normal)}</b> : <span className="muted">–</span>}</td>
+                  {wide && <td className="n">{ms(v.Normal)}</td>}
+                  <td className="n" title={v.Normal ? `Normal ${ms(v.Normal)}, 4-week median` : undefined}>{v.Normal && v.Now ? <b>{ratio(v.Now / v.Normal)}</b> : <span className="muted">–</span>}</td>
                   <td><SparkCell name={v.Name} /></td>
                   <td>{c ? (c.Kind === "group" ? <>{c.Group}<span className="sub">{arrayLabel(c.Array)}</span></> : <>Host side<span className="sub">{c.Host}</span></>) : ""}</td>
                   <td>{v.Fabrics === 1 ? <span className="warn">one fabric only</span> : v.Fabrics === 2 ? "A + B" : <span className="muted">not known</span>}</td>

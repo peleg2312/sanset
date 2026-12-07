@@ -17,7 +17,7 @@ function when(iso: string): string {
 }
 
 function FabricTag({ f }: { f: string }) {
-  return <span className={`tag ${f === "B" ? "lane-b" : "lane-a"}`}>fabric {f || "?"}</span>;
+  return <span className={`tag ${f === "B" ? "lane-b" : "lane-a"}`}>Fabric {f || "?"}</span>;
 }
 
 type PortCell = { Port: string; State: string };
@@ -202,7 +202,7 @@ export function FabricList() {
                   <td className="mono" style={{ whiteSpace: "nowrap" }}><Link to={`/fabric/${enc(p.Switch)}?port=${enc(p.Port)}`}>{p.Switch} {p.Port}</Link> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></td>
                   <td>{p.Host ? <Link to={`/hosts/${enc(p.Host.split("/")[0])}/${enc(p.Host.split("/")[1])}`}>{p.Attached}</Link> : <span className={!p.Attached ? "muted" : undefined} title={p.WWPN || undefined}>{attachedText(p) || "nothing logged in"}</span>}</td>
                   <td className={`n ${(p.CRC ?? 0) > 100 ? "crit" : (p.CRC ?? 0) > 0 ? "warn" : ""}`}>{p.CRC == null ? "–" : num(Math.round(p.CRC))}</td>
-                  <td className={`n ${(p.TxWaitPct ?? 0) >= 1 ? "warn" : ""}`}>{p.TxWaitPct == null ? "–" : `${p.TxWaitPct.toFixed(1)}%`}</td>
+                  <td className={`n ${(p.TxWaitPct ?? 0) >= 1 ? "warn" : ""}`}>{p.TxWaitPct == null ? "–" : `${p.TxWaitPct.toFixed(p.TxWaitPct >= 10 ? 0 : 1)}%`}</td>
                   <td className={`n ${(p.Util ?? 0) >= 0.9 ? "crit" : (p.Util ?? 0) >= 0.7 ? "warn" : ""}`}>{pct(p.Util)}</td>
                   <td>{p.Cause}</td>
                 </tr>
@@ -266,7 +266,7 @@ export function FabricList() {
       <div className="cols">
         <section className="pn">
           <div className="ph">
-            <h2>Switches <span className="note">{num(sw.length)}</span></h2>
+            <h2>Switches<span className="count">{num(sw.length)}</span></h2>
             {sw.length > 0 && <span className="fz-acts"><span className="note">Impact:</span><Link className="btn xs" to="/impact?kind=fabric&value=A">Fabric A</Link><Link className="btn xs" to="/impact?kind=fabric&value=B">Fabric B</Link></span>}
           </div>
           {sw.length === 0 ? <div className="pb muted">No MDS switch configured.</div> : (
@@ -291,7 +291,7 @@ export function FabricList() {
           )}
         </section>
         <section className="pn">
-          <div className="ph"><h2>Fabric interconnects <span className="note">{num(byDomain.size)} domains</span></h2>{fis.length > 0 && <span className={weakN ? "warn" : "note"}>{weakN ? `${num(weakN)} with uplinks down` : "all uplinks up"}</span>}</div>
+          <div className="ph"><h2>Fabric interconnects<span className="count">{num(byDomain.size)} domains</span></h2>{fis.length > 0 && <span className={weakN ? "warn" : "note"}>{weakN ? `${num(weakN)} with uplinks down` : "all uplinks up"}</span>}</div>
           {fis.length === 0 ? <div className="pb muted">No UCS domain configured.</div> : (
             <div className="scroll fz-fis" tabIndex={0} aria-label="Fabric interconnects table">
               <table>
@@ -415,16 +415,16 @@ export function SwitchPage() {
         </div>
       </div>
       <StaleNote types={["mds"]} switches={[d.Name]} />
-      <div className="st-kpis">
+      <div className="st-kpis sw-kpis">
         <div className="kpi"><b>{num(d.PortsUp)} / {num(d.Ports)}</b><div><span>ports up</span></div></div>
         <div className="kpi"><b>{num(d.Logins)}</b><div><span>logins</span></div></div>
         <div className="kpi"><b>{num(d.HostHBAs)}</b><div><span>ESXi HBAs</span></div></div>
         {toLook > 0 ? (
           <button type="button" className="kpi warn" aria-pressed={look} onClick={() => set({ ports: look ? "" : "look", port: "" })} title={look ? "Show ports with a login" : "List only these ports"}><b>{num(toLook)}</b><div><span>ports to look at</span></div></button>
         ) : <div className="kpi"><b>{hq.data ? "0" : "–"}</b><div><span>ports to look at</span></div></div>}
-        <div className="kpi" title={fsw && !fsw.Available ? fsw.Note : undefined}>
+        <div className="kpi" title={fsw && !fsw.Available ? fsw.Note : "Flows seen by SAN Analytics"}>
           <b>{!fq.data ? "–" : fsw?.Available ? num(fsw.Flows) : "off"}</b>
-          <div><span>{fsw?.Available ? "flows (SAN Analytics)" : "SAN Analytics"}</span></div>
+          <div><span>{fsw?.Available ? "SAN flows" : "SAN Analytics"}</span></div>
         </div>
       </div>
 

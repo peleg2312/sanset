@@ -151,7 +151,7 @@ export function ReplicationPage() {
         if (!rows.length) return null;
         return (
           <section key={k} className="pn rp-sec fadein" aria-label={title}>
-            <div className="ph"><h2>{title}<small>{num(rows.length)}</small></h2><span className="note">{note}</span></div>
+            <div className="ph"><h2>{title}<span className="count">{num(rows.length)}</span></h2><span className="note">{note}</span></div>
             <table className={`fixed rp-tbl rp-${k}`} style={{ opacity: q.isPlaceholderData ? 0.5 : 1 }}>
               <thead>
                 <tr><th>State</th><th>{k === "snapmirror" ? "Cluster" : k === "srdf" ? "Array" : "System"}</th>{heads[k].map((h, i) => <th key={h} className={(k === "srdf" && i >= 4) || (k === "snapmirror" && i >= 3) || (k === "snapshots" && (i === 2 || i === 3)) ? "r" : ""}>{h}</th>)}</tr>

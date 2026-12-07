@@ -133,7 +133,7 @@ export function ImpactPage() {
               return (
                 <section key={side} className={`pn fz-start-col ${side === "B" ? "fb" : "fa"}`} aria-label={`Fabric ${side}`}>
                   <div className="ph">
-                    <h2>Fabric {side} <span className="note">{list.length} switch{list.length === 1 ? "" : "es"}</span></h2>
+                    <h2>Fabric {side}<span className="count">{list.length} switch{list.length === 1 ? "" : "es"}</span></h2>
                     <Link className="btn xs" to={`/impact?kind=fabric&value=${side}`}>Whole fabric</Link>
                   </div>
                   <ul className="fz-rows">
@@ -151,7 +151,7 @@ export function ImpactPage() {
             {domains.length > 0 && (
               <section className="pn fz-start-col fz-start-fi" aria-label="Fabric interconnects">
                 <div className="ph">
-                  <h2>Fabric interconnects <span className="note">{num(domains.length)} domain{domains.length === 1 ? "" : "s"}</span></h2>
+                  <h2>Fabric interconnects<span className="count">{num(domains.length)} domain{domains.length === 1 ? "" : "s"}</span></h2>
                 </div>
                 <ul className="fz-rows">
                   {domains.map((dm) => (

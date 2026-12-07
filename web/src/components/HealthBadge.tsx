@@ -1,3 +1,4 @@
+import "../pages/report.css";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, healthCats, healthPath, type HealthScore } from "../api";

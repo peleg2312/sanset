@@ -96,3 +96,12 @@ accessibility, speed feel. Fixed:
 - Cause rows end in "+N more" instead of a fade; OpenShift claim names cut in the middle.
 - Daily report: "Critical NEW" on one line, print page breaks.
 - Reclaim "Check" pill neutral so "Safe" stands out; Settings metrics shows how a plan applies.
+
+## Round 10: final polish
+- Home rows highlight on hover and open as one target; Ask uses the same severity marks.
+- Error boxes and the failing-source banner are white cards with a red edge, not pink fills.
+- VM page tabs (SAN path / Disks, HBAs / Shared datastore) share one look and full keyboard support; amber pill for a VM at risk but not slow.
+- Congestion and Optics keep "Show all" in the URL; one word "Busy" across fabric pages; switch stats on one row at 1180.
+- Daily report: "Open problems" wording matches the header; singular counts.
+- Capacity forecast fills its panel; Settings intervals read "5 min", "1 h".
+- About 60 lines of CSS nothing used any more removed.

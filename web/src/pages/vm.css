@@ -24,7 +24,7 @@
 .vml-clist .sv { display: inline-flex; }
 .vml-clist .ct { min-width: 0; display: flex; align-items: center; gap: 10px; }
 .vml-clist .ct > span:first-child { white-space: nowrap; flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
-.vml-clist .chips { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent); }
+.vml-clist .chips { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; }
 .vml-clist .chip { margin: 0 4px 0 0; font-size: 12px; }
 .vml-clist .cnt { white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
 
@@ -75,8 +75,7 @@
 
 /* ---------- Host page ---------- */
 .hst .ents { margin-top: 6px; }
-.hst-acts { display: flex; gap: 8px; flex-wrap: wrap; }
-.hst-acts { align-items: center; }
+.hst-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .hst-cols { align-items: start; }
 /* Actions stay top right beside the title instead of wrapping under the entity pills at laptop width */
 .pagehead.hst { flex-wrap: nowrap; align-items: flex-start; }
@@ -95,6 +94,8 @@
 .diag .step > button.srow.fold:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .diag .verdict.warn { border-color: #ecd3a5; border-left-color: #d9a441; background: #fdf8ee; }
 .diag .verdict.warn .pd { color: var(--ink); font-weight: 500; }
+/* Risk line right under the headline: the same gap as a detail line, not an extra 6px */
+.diag .verdict h3 + .pd { margin-top: 0; }
 .diag .verdict .pd a { color: var(--warning); font-weight: 600; margin-left: 4px; white-space: nowrap; }
 
 /* SAN path problem list: one short line each */
@@ -102,7 +103,7 @@
 .vmp .probs li > span:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 /* Bottom tabs: a fixed floor so switching tabs does not move the page */
-.vmp-more { min-height: 96px; }
+.vmp-more { min-height: 80px; }
 
 /* Latency chart: fixed height, custom legend, fade while another range loads */
 .lat-wrap { min-height: 214px; transition: opacity .18s; }
@@ -134,7 +135,7 @@
 
 /* Host page: VMs by datastore as a real table */
 .hst-vms td { padding-top: 7px; padding-bottom: 7px; vertical-align: top; }
-.hst-vms td.mono { white-space: nowrap; font-size: 12.5px; color: var(--ink-2); }
+.hst-vms td.ds { white-space: nowrap; color: var(--ink-2); }
 .hst-vms td.n { color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* VM page: inventory findings tab, the finding sized to its text */
@@ -169,3 +170,4 @@
 .vmp .ph.tabbed .vmp-tabs button[aria-selected="true"] { color: var(--ink); }
 .vmp .ph.tabbed .vmp-tabs small { font: 400 13px Inter, sans-serif; }
 .vmp .ph.tabbed .tools { padding: 8px 0; }
+.vmp .ph.tabbed .vmp-tabs button:focus-visible { outline-offset: -3px; }

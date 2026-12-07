@@ -1,6 +1,5 @@
 import "./fabric.css";
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, num, type OpticPort, type OpticsResp } from "../api";
 import { Failed, Loading } from "../components/Status";
@@ -28,7 +27,17 @@ function attached(p: OpticPort) {
 
 // SFP optics: Rx/Tx light levels against each optic's own limits and its own normal.
 export function OpticsPage() {
-  const [all, setAll] = useState<Record<string, boolean>>({});
+  // "Show all" per section lives in the URL (?all=culprit,victim) so a shared link or Back keeps it.
+  const [sp, setSp] = useSearchParams();
+  const open = new Set((sp.get("all") ?? "").split(",").filter(Boolean));
+  const all = (k: string) => open.has(k);
+  const toggle = (k: string) => {
+    const s = new Set(open);
+    if (s.has(k)) s.delete(k); else s.add(k);
+    const n = new URLSearchParams(sp);
+    if (s.size) n.set("all", [...s].join(",")); else n.delete("all");
+    setSp(n, { replace: true });
+  };
   const q = useQuery({ queryKey: ["optics"], queryFn: ({ signal }) => api<OpticsResp>("/api/fabric/optics", signal), refetchInterval: 300_000 });
   if (q.isPending) return <Loading what="optics" />;
   if (q.isError) return <Failed error={q.error} />;
@@ -62,10 +71,10 @@ export function OpticsPage() {
       {states.map(({ state, title, note }) => {
         const rows = d.Ports.filter((p) => p.State === state);
         if (!rows.length) return null;
-        const shown = all[state] ? Math.min(rows.length, 500) : Math.min(rows.length, 12);
+        const shown = all(state) ? Math.min(rows.length, 500) : Math.min(rows.length, 12);
         return (
           <section key={state} className="pn fadein" aria-label={title}>
-            <div className="ph"><h2>{title}<span className="note">{num(rows.length)}</span></h2><span className="note">{note}</span></div>
+            <div className="ph"><h2>{title}<span className="count">{num(rows.length)}</span></h2><span className="note">{note}</span></div>
             <div className="scroll">
               <table className="fixed cg-tbl op-tbl">
                 <thead>
@@ -95,7 +104,7 @@ export function OpticsPage() {
             {rows.length > 12 && (
               <div className="fz-pager">
                 <span>{num(shown)} of {num(rows.length)}</span>
-                <button type="button" className="btn xs" onClick={() => setAll({ ...all, [state]: !all[state] })}>{all[state] ? "Fewer" : `Show all ${num(Math.min(rows.length, 500))}`}</button>
+                <button type="button" className="btn xs" aria-expanded={all(state)} onClick={() => toggle(state)}>{all(state) ? "Fewer" : `Show all ${num(Math.min(rows.length, 500))}`}</button>
               </div>
             )}
           </section>

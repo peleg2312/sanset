@@ -46,7 +46,7 @@ export function ChecksPage() {
           return (
             <button key={sev} type="button" className={`kpi${n && sev !== "info" ? ` ${sev}` : ""}`} aria-pressed={sevF === sev} disabled={!n && sevF !== sev} onClick={() => set({ sev: sevF === sev ? "" : sev, open: "" })}>
               <b>{num(n)}</b>
-              <div><span>{sev === "crit" ? "Critical findings" : sev === "warn" ? "Warnings" : "Best-practice notes"}</span></div>
+              <div><span>{sev === "crit" ? "critical" : sev === "warn" ? "warnings" : "best-practice notes"}</span></div>
             </button>
           );
         })}

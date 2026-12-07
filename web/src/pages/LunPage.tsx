@@ -379,7 +379,7 @@ export function LunPage() {
             <div className="vstat"><small>VM write IOPS</small><b>{kilo(vmIOPS)}</b><span>{hq.isError ? "metrics not reachable" : `normal ${kilo(vmIOPSNorm)}`}</span></div>
           </>
         )}
-        <div className="vstat"><small>VMs</small><b>{num(d.VMs)}</b><span>{num(d.Hosts)} host{d.Hosts === 1 ? " sees" : "s see"} it{pvcs.length ? `, ${pvcs.length} PVCs` : ""}</span></div>
+        <a className="vstat" href={h && g ? "#h-lunvms" : "#why"}><small>VMs</small><b>{num(d.VMs)}</b><span>{num(d.Hosts)} host{d.Hosts === 1 ? " sees" : "s see"} it{pvcs.length ? `, ${pvcs.length} PVCs` : ""}</span></a>
         {pf ? (
           <div className="vstat"><small>SDCs</small><b>{num(sdcs.length)}</b><span>mapped, over IP</span></div>
         ) : hq.isPending ? (
@@ -411,7 +411,7 @@ export function LunPage() {
               <Spark points={gs.data.Spark} state={gst} w={1100} h={44} />
             </div>
           )}
-          <h3 className="lun-subh">VMs on {dev}<small>{num(h.VMsTotal)}, busiest first</small></h3>
+          <h3 className="lun-subh" id="h-lunvms">VMs on {dev}<small>{num(h.VMsTotal)}, busiest first</small></h3>
           <VmTable vms={vms} h={h} maxIOPS={maxIOPS} tone={tone} hostRefs={d.HostRefs ?? []} />
         </section>
       )}

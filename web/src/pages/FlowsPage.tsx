@@ -215,8 +215,8 @@ export function FlowsPage() {
           <button type="button" className={`kpi${off ? " crit" : ""}`} aria-pressed={show === ""} onClick={() => set("show", "")}><b>{num(off)}</b><div><span>slow, off their normal</span></div></button>
           <button type="button" className={`kpi${offArr ? " crit" : ""}`} aria-pressed={show === "array"} disabled={!offArr && show !== "array"} onClick={() => set("show", show === "array" ? "" : "array")}><b>{num(offArr)}</b><div><span>time lost in the array</span></div></button>
           <button type="button" className={`kpi${off - offArr ? " warn" : ""}`} aria-pressed={show === "fabric"} disabled={off - offArr <= 0 && show !== "fabric"} onClick={() => set("show", show === "fabric" ? "" : "fabric")}><b>{num(Math.max(0, off - offArr))}</b><div><span>in the fabric or host</span></div></button>
-          <div className={`kpi${without.length ? " warn" : ""}`} title={without.map((x) => `${x.Name}: ${x.Note}`).join("\n") || undefined}>
-            <b>{withA.length} / {switches.length}</b><div><span>switches with SAN Analytics</span></div>
+          <div className={`kpi${without.length ? " warn" : ""}`} title={without.map((x) => `${x.Name}: ${x.Note}`).join("\n") || "Every switch has SAN Analytics"}>
+            <b>{withA.length} / {switches.length}</b><div><span>switches report flows</span></div>
           </div>
         </div>
       )}
