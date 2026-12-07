@@ -1,6 +1,7 @@
 /* Daily report (/report): compact on screen, A4 on paper. */
 .rp { display: flex; flex-direction: column; gap: 12px; max-width: 1000px; }
 .rp-head small { margin-left: 10px; }
+.rp-head .purpose { margin-top: 2px; }
 .rp-head input[type="date"] { height: 30px; border: 1px solid var(--line); border-radius: 7px; padding: 0 8px; font: inherit; font-size: 13px; background: #fff; }
 .rp-body { padding: 10px 16px 12px; display: flex; flex-direction: column; gap: 8px; }
 .rp-sum { margin: 0; font-weight: 500; }
@@ -15,7 +16,9 @@
 .rp-tbl h3 { font-size: 14px; margin: 4px 0; }
 .rp-tbl h3 small { margin-left: 8px; font: 400 12px Inter, sans-serif; color: var(--muted); }
 .rp-tbl table { width: 100%; font-size: 12.5px; }
-.rp-tbl td { overflow-wrap: anywhere; }
+/* storage.css keeps .rp-tbl cells on one line; here long details wrap so no table runs past its card. */
+.rp .rp-tbl td { overflow-wrap: anywhere; white-space: normal; }
+.rp .rp-tbl th:first-child { width: auto; }
 .rp-sev.crit { color: var(--critical); font-weight: 600; }
 .rp-sev.warn { color: var(--warning); font-weight: 600; }
 .rp-foot { margin: 2px; }

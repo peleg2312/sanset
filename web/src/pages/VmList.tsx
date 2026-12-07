@@ -8,6 +8,7 @@ import { FilterInput } from "../components/FilterInput";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
 import { Causes } from "../components/Causes";
 import { AppSelect } from "../components/AppSelect";
+import { Purpose } from "../components/Purpose";
 import "./vm.css";
 
 const fabricCell = (r: VMRow) =>
@@ -142,7 +143,7 @@ export function VmList() {
   return (
     <>
       <div className="vml-head">
-        <h1>Hosts and VMs</h1>
+        <div><h1>Hosts and VMs</h1><Purpose /></div>
         <div className="tabs" role="tablist" aria-label="Show">
           <button type="button" role="tab" aria-selected={view === "vms"} onClick={() => tab(false)}>VMs<small>{s ? num(s.VMs) : ""}</small></button>
           <button type="button" role="tab" aria-selected={view === "hosts"} onClick={() => tab(true)}>ESXi hosts<small>{s ? num(s.Hosts) : ""}</small></button>
@@ -153,8 +154,8 @@ export function VmList() {
         <nav className="vml-kpis" aria-label="At a glance">
           {kpi(est.data?.SlowTotal, "VMs slow now", kpiTo("slow"), "crit", "List the slow VMs", show === "slow")}
           {kpi(iss.single_fabric, "VMs on one fabric", kpiTo("problems"), "warn", "VMs whose paths use only one fabric: no redundancy", show === "problems")}
-          {kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs offline or unzoned", "/fabric", "warn", "HBAs not logged in to the fabric, or not zoned")}
-          {kpi(iss.path_host_blind, "Blind paths", kpiTo("problems"), "crit", "Paths where the host does not see the LUN", show === "problems")}
+          {kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs down or not zoned", "/fabric", "warn", "HBAs not logged in to a switch, or in no zone. Opens Fabrics and zones")}
+          {kpi(iss.path_host_blind, "Paths the host can't see", kpiTo("problems"), "crit", "The LUN is zoned and masked, but the host does not see it", show === "problems")}
         </nav>
       )}
       {view === "vms" && est.data && <Causes e={est.data} limit={3} />}

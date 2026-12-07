@@ -106,6 +106,7 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .ask-wrap { display: flex; flex-direction: column; gap: 14px; }
 .ask-wrap.fresh { max-width: 760px; width: 100%; margin: 8vh auto 0; }
 .ask-wrap.fresh .pagehead { justify-content: center; }
+.ask-wrap.fresh .pagehead > div:first-child { align-items: center; text-align: center; gap: 4px; }
 .ask-wrap.fresh .ask-form { position: static; background: none; padding: 0; }
 .ask-wrap.fresh .ask-form input { min-height: 46px; font-size: 16px; border-radius: 10px; background: #fff; }
 .ask-wrap.fresh .ask-form .btn { min-height: 46px; padding: 0 18px; }
