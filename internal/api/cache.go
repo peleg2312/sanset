@@ -41,6 +41,8 @@ func (c *cache[T]) get(key string, load func() (T, error)) (T, error) {
 	c.inflight[key] = cl
 	c.mu.Unlock()
 
+	// load must not use a request's context: callers waiting on it would get
+	// that request's cancellation. Errors (timeouts included) are never cached.
 	cl.val, cl.err = load()
 	c.mu.Lock()
 	delete(c.inflight, key)

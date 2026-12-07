@@ -1,0 +1,84 @@
+package api
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+)
+
+// A request that goes away while its load is running must not leave an
+// all-null "context canceled" answer in the cache for the next caller.
+func TestHopsCancelledRequestNotCached(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() { close(started) })
+		<-release
+		fmt.Fprintf(w, `{"status":"success","data":{"result":[{"metric":{},"values":[[%d,"3.5"]]}]}}`, time.Now().Unix())
+	}))
+	defer vm.Close()
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/vms/vc-a/db01/hops", nil).WithContext(ctx))
+	}()
+	<-started
+	cancel()
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	<-done
+
+	var hh HopHealth
+	if code := get(t, h, "/api/vms/vc-a/db01/hops", &hh); code != 200 {
+		t.Fatalf("hops: %d", code)
+	}
+	if hh.Write.Now == nil || *hh.Write.Now != 3.5 || len(hh.Errors) != 0 {
+		t.Fatalf("second caller got the cancelled load: now %v, errors %v", hh.Write.Now, hh.Errors)
+	}
+}
+
+// The impact load is shared by every caller asking the same question, so it
+// must not run on (and die with) the first caller's context.
+func TestImpactIgnoresCallerCancel(t *testing.T) {
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Snaps: snaps}).Handler()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/impact?kind=host&value=vc-a/esx-a1", nil).WithContext(ctx))
+	if rec.Code != 200 {
+		t.Fatalf("impact with a cancelled first caller: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCacheDoesNotKeepErrors(t *testing.T) {
+	var c cache[int]
+	n := 0
+	load := func() (int, error) {
+		n++
+		if n == 1 {
+			return 1, context.Canceled
+		}
+		return 2, nil
+	}
+	if _, err := c.get("k", load); err == nil {
+		t.Fatal("want the first load's error")
+	}
+	if v, err := c.get("k", load); err != nil || v != 2 {
+		t.Fatalf("second get: %d %v", v, err)
+	}
+}

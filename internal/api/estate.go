@@ -119,8 +119,16 @@ func (s *Server) hops(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, errors.New("not found"))
 		return
 	}
-	h, err := s.hopsCache.get(vc+"/"+name, func() (*HopHealth, error) { return s.loadHops(ctx, d), nil })
-	if err != nil {
+	h, err := s.hopsCache.get(vc+"/"+name, func() (*HopHealth, error) {
+		// Not the request's context: other requests may be waiting on this
+		// load, and a cancelled request must not leave an all-null answer in
+		// the cache for a minute.
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		h := s.loadHops(ctx, d)
+		return h, ctx.Err() // out of time: serve what came back, do not cache it
+	})
+	if h == nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}

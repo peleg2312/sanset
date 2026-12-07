@@ -130,7 +130,10 @@ func (s *Server) Handler() http.Handler {
 		s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 			sha, _ := s.Snaps.Info()
 			im, err := s.impCache.get(sha+"|"+q.Get("kind")+"|"+q.Get("value"), func() (*topology.Impact, error) {
-				return t.Impact(r.Context(), q.Get("kind"), q.Get("value"))
+				// not the request's context: a cancelled first caller must not fail the requests waiting on it
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				return t.Impact(ctx, q.Get("kind"), q.Get("value"))
 			})
 			if err != nil {
 				return nil, err
