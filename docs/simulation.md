@@ -41,6 +41,7 @@ UCS Central XML; PowerFlex `querySelectedStatistics`; Kubernetes
 | Topology build (all sources) | ~8.5 s, ~100 MB file |
 | Collector memory, steady | ~600 MB |
 | API: search, lists, VM page | 1-40 ms |
+| API: VM list sorted by latency or IOPS | ~0.4 s for the first page (one VictoriaMetrics query over 36k VMs), 3-5 ms per page after (sorted list cached 1 min) |
 | API: impact of a fabric | ~320 ms; heatmap ~380 ms (VictoriaMetrics) |
 | Links | 12,400 of 12,400 OpenShift PVs, 200 of 200 PowerFlex datastores |
 

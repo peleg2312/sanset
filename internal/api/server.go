@@ -43,11 +43,14 @@ type Server struct {
 	impCache    cache[*topology.Impact]
 	hopsCache   cache[*HopHealth]
 	estateCache cache[*Estate]
-	devCache    cache[*DeviceHealth]
-	fabCache    cache[*FabricHealth]
-	diagCache   cache[*Diagnosis]
-	flowCache   cache[*flowSet]
-	srcMu       sync.Mutex
+	// estate-wide VM metric maps for sorting the VM list by latency or IOPS
+	vmMetricCache cache[map[string]float64]
+	vmSortCache   cache[[]topology.VMKey] // VM names in metric order, per filter
+	devCache      cache[*DeviceHealth]
+	fabCache      cache[*FabricHealth]
+	diagCache     cache[*Diagnosis]
+	flowCache     cache[*flowSet]
+	srcMu         sync.Mutex
 }
 
 // Handler builds the routes.
@@ -66,12 +69,9 @@ func (s *Server) Handler() http.Handler {
 		hits, err := t.Search(r.Context(), r.URL.Query().Get("q"), intParam(r, "limit", 20, 100))
 		return map[string]any{"Hits": hits, "TookMs": time.Since(t0).Milliseconds()}, err
 	}))
-	mux.HandleFunc("GET /api/vms", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		q := r.URL.Query()
-		f := topology.VMFilter{Q: q.Get("q"), VC: q.Get("vc"), Cluster: q.Get("cluster"), Host: q.Get("host"),
-			HasRDM: q.Get("rdm") == "1", Problems: q.Get("problems") == "1"}
-		rows, total, err := t.ListVMs(r.Context(), f, page(r))
-		return list(rows, total), err
+	mux.HandleFunc("GET /api/vms", s.snap(s.listVMs))
+	mux.HandleFunc("GET /api/clusters", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		return t.Clusters(r.Context())
 	}))
 	mux.HandleFunc("GET /api/vms/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return t.VM(r.Context(), r.PathValue("vc"), r.PathValue("name"))
@@ -204,7 +204,10 @@ func (s *Server) snap(h handlerFunc) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 		v, err := h(w, r.WithContext(ctx), t)
+		var he httpErr
 		switch {
+		case errors.As(err, &he):
+			writeErr(w, he.code, he.err)
 		case errors.Is(err, sql.ErrNoRows):
 			writeErr(w, http.StatusNotFound, errors.New("not found"))
 		case err != nil:

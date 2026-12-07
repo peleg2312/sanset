@@ -72,6 +72,61 @@ func TestDemoEstate(t *testing.T) {
 		t.Errorf("groupstats: %+v", stats)
 	}
 
+	// The VM list sorts by latency on the server, across every VM, and pages that order.
+	var vms struct {
+		Rows  []topology.VMRow
+		Total int
+	}
+	if code := get(t, h, "/api/vms?sort=-lat&limit=100", &vms); code != 200 || vms.Total < 2400 || len(vms.Rows) != 100 {
+		t.Fatalf("vms by latency: %d, %d rows of %d", code, len(vms.Rows), vms.Total)
+	}
+	if vms.Rows[0].Name != est.Slow[0].Name {
+		t.Errorf("slowest VM first: got %s, want %s", vms.Rows[0].Name, est.Slow[0].Name)
+	}
+	var lat map[string]VMStat
+	names := ""
+	for _, r := range vms.Rows[:40] {
+		names += "&vm=" + r.Name
+	}
+	get(t, h, "/api/vmstats?"+names[1:], &lat)
+	for i := 1; i < 40; i++ {
+		a, b := lat[vms.Rows[i-1].Name].Write, lat[vms.Rows[i].Name].Write
+		if a != nil && b != nil && *a < *b {
+			t.Fatalf("row %d: %.2f ms after %.2f ms", i, *b, *a)
+		}
+	}
+	var next struct {
+		Rows  []topology.VMRow
+		Total int
+	}
+	get(t, h, "/api/vms?sort=-lat&offset=100&limit=100", &next)
+	seen := map[string]bool{}
+	for _, r := range append(vms.Rows, next.Rows...) {
+		if seen[r.VC+"/"+r.Name] {
+			t.Fatalf("%s on two pages", r.Name)
+		}
+		seen[r.VC+"/"+r.Name] = true
+	}
+	var asc struct {
+		Rows  []topology.VMRow
+		Total int
+	}
+	get(t, h, "/api/vms?sort=lat&limit=5&vc="+vms.Rows[0].VC, &asc)
+	if asc.Total == 0 || asc.Total >= vms.Total || asc.Rows[0].Name == vms.Rows[0].Name {
+		t.Errorf("ascending in one vCenter: %d rows, first %+v", asc.Total, asc.Rows)
+	}
+	var iops struct {
+		Rows  []topology.VMRow
+		Total int
+	}
+	if code := get(t, h, "/api/vms?sort=-iops&rdm=1&limit=5", &iops); code != 200 || len(iops.Rows) == 0 || iops.Rows[0].RDMs == 0 {
+		t.Errorf("busiest VMs with RDMs: %d %+v", code, iops.Rows)
+	}
+	var cl []topology.Cluster
+	if get(t, h, "/api/clusters", &cl); len(cl) == 0 || cl[0].Hosts == 0 {
+		t.Errorf("clusters: %+v", cl)
+	}
+
 	var fab FabricHealth
 	if code := get(t, h, "/api/fabric/health", &fab); code != 200 || len(fab.Sides) != 2 || len(fab.Maps) == 0 {
 		t.Fatalf("fabric health: %d %+v", code, fab.Sides)
