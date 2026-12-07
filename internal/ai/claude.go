@@ -88,24 +88,6 @@ func New(c config.AI) (*Claude, error) {
 // Name is the model shown under each answer.
 func (c *Claude) Name() string { return c.model }
 
-// Complete answers one prompt with no tools, at low effort (a short summary).
-func (c *Claude) Complete(ctx context.Context, system, prompt string) (string, error) {
-	resp, err := c.client.Messages.New(ctx, anthropic.MessageNewParams{
-		Model:        anthropic.Model(c.model),
-		MaxTokens:    2000,
-		System:       []anthropic.TextBlockParam{{Text: system}},
-		OutputConfig: anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffortLow},
-		Messages:     []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(prompt))},
-	})
-	if err != nil {
-		return "", describe(err)
-	}
-	if resp.StopReason == anthropic.StopReasonRefusal {
-		return "", errors.New("the model declined to answer")
-	}
-	return text(resp), nil
-}
-
 // Agent runs the tool loop: ask, run the tools the model asks for (all
 // results of one turn in one message), repeat until it answers.
 func (c *Claude) Agent(ctx context.Context, system string, turns []api.ChatTurn, tools []api.Tool, run api.ToolRunner) (string, []api.Step, error) {
