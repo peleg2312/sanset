@@ -92,11 +92,19 @@ type Server struct {
 
 // impactCacheMax bounds the impact cache: a whole-fabric answer lists every
 // VM behind it (~36k), so 16 of them are already tens of MB.
-const impactCacheMax = 16
+const (
+	impactCacheMax = 16
+	itemCacheMax   = 5000
+)
 
 // Handler builds the routes.
 func (s *Server) Handler() http.Handler {
 	s.impCache.setMax(impactCacheMax)
+	// Per-VM and per-device answers: people open hundreds of slow VMs on a
+	// bad day, and 64 entries made most VM pages a miss (a few KB each).
+	for _, c := range []interface{ setMax(int) }{&s.hopsCache, &s.diagCache, &s.devCache, &s.pageCache} {
+		c.setMax(itemCacheMax)
+	}
 	s.checksCache.setMax(4)                      // a few ignore-rule generations
 	s.findCache.setMax(len(topology.Checks) + 1) // one per check
 	mux := http.NewServeMux()

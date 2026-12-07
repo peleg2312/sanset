@@ -10,8 +10,8 @@ import (
 // A bad day (sansim -day bad): the worst plausible morning at the site, to
 // prove the backend stays fast when most of what it shows is a problem.
 //
-//   - About one VM in six is slow: a fifth of the cluster storage groups and a
-//     quarter of the RDM storage groups on every array are hot (latency in
+//   - About one VM in six is slow: one cluster storage group in seven and one
+//     RDM storage group in five are hot (latency in
 //     Aria, Unisphere, the device POST and SAN Analytics).
 //   - One array in four has saturated front-end directors (85-99% busy,
 //     deep queues), busy FE ports and a slow storage resource pool.
@@ -33,14 +33,12 @@ type BadDay struct {
 // MakeBadDay turns the estate into a bad day. Deterministic.
 func (e *Estate) MakeBadDay() {
 	e.Bad.On = true
+	// The hot set is chosen afresh: one cluster storage group in seven and
+	// one RDM storage group in five (about one VM in six).
 	for a := range e.SGs {
+		e.HotSGs[a] = map[string]bool{}
 		for sg := range e.SGs[a] {
-			switch {
-			case strings.HasSuffix(sg, "_RDM"):
-				if fnvIdx("bad"+sg, 4) == 0 {
-					e.HotSGs[a][sg] = true
-				}
-			case fnvIdx("bad"+sg, 5) == 0:
+			if strings.HasSuffix(sg, "_RDM") && fnvIdx("bad"+sg, 5) == 0 || !strings.HasSuffix(sg, "_RDM") && fnvIdx("bad"+sg, 7) == 0 {
 				e.HotSGs[a][sg] = true
 			}
 		}

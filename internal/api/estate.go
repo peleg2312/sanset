@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -590,12 +591,21 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		}
 	}
 	sort.Slice(cand, func(i, j int) bool { return vNow[cand[i]] > vNow[cand[j]] })
-	if len(cand) > 500 {
-		cand = cand[:500]
+	// Each VM's normal: the collector's stored 4-week medians (one cheap read
+	// for every VM), else live for the 500 worst only.
+	vNorm, err := s.instant(ctx, `last_over_time(`+BaselineMetric+`{kind="vm"}[12h])`, func(l map[string]string) string { return l["id"] })
+	if err != nil || len(vNorm) == 0 {
+		vNorm = map[string]float64{}
+		if len(cand) > 500 {
+			cand = cand[:500]
+		}
+	} else {
+		cand = slices.DeleteFunc(cand, func(vm string) bool { // a VM without a stored normal is new: judged by the limit alone
+			b, ok := vNorm[vm]
+			return ok && vNow[vm] < lim().SlowRatio*b
+		})
 	}
-	vNorm := map[string]float64{}
-	var err error
-	if len(cand) > 0 {
+	if len(cand) > 0 && len(vNorm) == 0 {
 		vNorm, err = s.instant(ctx, fmt.Sprintf("max by (vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms{vm=~%s}[28d]))", metricRE(cand)),
 			func(l map[string]string) string { return l["vm"] })
 		if err != nil {

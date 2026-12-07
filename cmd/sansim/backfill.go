@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -95,7 +96,12 @@ func backfillOne(c *http.Client, vm, name string, days time.Duration, par int) i
 		vals[i] = s.Values[0]
 	}
 	sort.Float64s(vals)
+	// Normal level: the median, or for latency the 20th percentile (on a bad
+	// day a large minority of series is slow, which would pull the median up).
 	norm := vals[len(vals)/2]
+	if strings.Contains(name, "latency") || strings.Contains(name, "response_time") {
+		norm = vals[len(vals)/5]
+	}
 	if norm == 0 {
 		norm = vals[len(vals)*3/4]
 	}

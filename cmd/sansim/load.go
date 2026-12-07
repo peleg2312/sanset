@@ -76,6 +76,9 @@ func runLoad(args []string) {
 		fab = fabWrap.Switches
 	}
 	log.Printf("load: %d slow VMs, %d other VMs, %d LUNs, %d hosts, %d switches", len(vms.Rows), len(other.Rows), len(luns.Rows), len(hosts.Rows), len(fab))
+	if len(vms.Rows) == 0 { // no latency now (an Aria outage): any VMs
+		vms = other
+	}
 	if len(vms.Rows) == 0 || len(luns.Rows) == 0 {
 		log.Fatal("load: the API has no VMs or LUNs yet")
 	}
