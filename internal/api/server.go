@@ -75,7 +75,7 @@ type Server struct {
 	vmMetricCache cache[map[string]float64]
 	vmSortCache   cache[[]topology.VMKey] // VM names in metric order, per filter
 	lunSortCache  cache[[]topology.LUNKey]
-	lunListCache  cache[any] // LUN list pages by name, kind, hosts or slow-group rank, per filter
+	lunListCache  cache[any]                  // LUN list pages by name, kind, hosts or slow-group rank, per filter
 	lunOrderCache snapCache[[]string]         // LUNs by size or storage group, per filter
 	pvKeyCache    snapCache[[]topology.PVKey] // PVs and their latency keys, per filter
 	devCache      cache[*DeviceHealth]
@@ -101,7 +101,7 @@ type Server struct {
 	findCache   snapCache[[]topology.Finding]
 	checkGen    uint64 // bumped when CheckIgnores change; under srcMu
 	srcMu       sync.Mutex
-	reportCache   cache[*Report]            // the daily report, per day and snapshot (10 minutes)
+	reportCache cache[*Report] // the daily report, per day and snapshot (10 minutes)
 }
 
 // impactCacheMax bounds the impact cache: a whole-fabric answer lists every
