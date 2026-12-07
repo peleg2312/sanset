@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 // Scale sets the size of the estate. Full is the site (CLAUDE.md).
@@ -98,6 +99,10 @@ type Estate struct {
 	NetAppHosts map[string]bool
 	NetAppLUNs  []string // serials of the ONTAP LUNs ESXi sees (Harvest serves them, harvest.go)
 	Bad         BadDay   // MakeBadDay (badday.go)
+	// Clash: VMs that share their name with a VM in another vCenter (about
+	// 1%), keyed vc/name: true is the slow one of the pair, false the
+	// healthy one (Aria latency, whatever their storage group does).
+	Clash map[string]bool
 }
 
 // NetAppNAA is the device id ESXi shows for an ONTAP LUN: 600a0980 and the
@@ -274,6 +279,7 @@ func New(s Scale, seed uint64) *Estate {
 		}
 		e.VMs = append(e.VMs, vm)
 	}
+	e.makeClashes()
 	// Orphan LUNs: presented to a cluster, used by nothing.
 	for i := 0; i < s.OrphanLUNs; i++ {
 		cl := clusters[i%len(clusters)]
@@ -290,6 +296,41 @@ func New(s Scale, seed uint64) *Estate {
 		h.LUNs = clusterLUNs[h.Cluster]
 	}
 	return e
+}
+
+// makeClashes renames about 1% of the VMs: in every second vCenter (vc02,
+// vc04...) some VMs take the name of a VM in the vCenter before it. The
+// renamed one is slow in Aria, the other healthy, so a test can prove the
+// two are never mixed. VMs with their own RDM storage group keep their names
+// (the group is named after the VM). Deterministic, draws no random numbers.
+func (e *Estate) makeClashes() {
+	e.Clash = map[string]bool{}
+	want := e.Scale.VMs / 100
+	pairs := e.Scale.VCenters / 2
+	if want == 0 || pairs == 0 {
+		return
+	}
+	byVC := map[string][]*VM{}
+	for _, v := range e.VMs {
+		if !strings.HasPrefix(v.Name, "db") {
+			byVC[v.VC] = append(byVC[v.VC], v)
+		}
+	}
+	per := (want + pairs - 1) / pairs
+	for k := 1; k < e.Scale.VCenters; k += 2 {
+		cur, prev := byVC[fmt.Sprintf("vc%02d", k+1)], byVC[fmt.Sprintf("vc%02d", k)]
+		n := min(per, len(cur), len(prev))
+		if n == 0 {
+			continue
+		}
+		stride := min(len(cur), len(prev)) / n
+		for i := 0; i < n; i++ {
+			v, o := cur[i*stride], prev[i*stride]
+			v.Name = o.Name
+			e.Clash[v.VC+"/"+v.Name] = true
+			e.Clash[o.VC+"/"+o.Name] = false
+		}
+	}
 }
 
 // WriteExports writes one kuparashit export per vCenter into dir, in the

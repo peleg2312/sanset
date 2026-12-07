@@ -3,6 +3,8 @@ package sim
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -57,21 +59,38 @@ const step = 5 * time.Minute
 
 // ---------------------------------------------------------------- Aria
 
-// Aria serves VMs of the vCenters assigned to instance idx.
+// Aria serves VMs of the vCenters assigned to instance idx. Resources carry
+// UUID identifiers and resourceIdentifiers like Aria's: a VM its
+// VMEntityVCID (the vCenter's instance UUID) and VMEntityObjectID (moref);
+// each vCenter adapter instance its VMEntityVCID and VCURL
+// (https://vcNN.corp.local/sdk, matched to the kuparashit name vcNN by its
+// first DNS label).
 func (e *Estate) Aria(idx int) http.Handler {
 	var vms []*VM
-	for _, v := range e.VMs {
+	var morefs []int
+	vcs := map[string]bool{}
+	for i, v := range e.VMs {
 		n, _ := strconv.Atoi(strings.TrimPrefix(v.VC, "vc"))
 		if n%e.Scale.Arias == idx {
 			vms = append(vms, v)
+			morefs = append(morefs, 1000+i)
+			vcs[v.VC] = true
 		}
 	}
+	var adapters []string
+	for vc := range vcs {
+		adapters = append(adapters, vc)
+	}
+	sort.Strings(adapters)
 	hot := e.hotVMs()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /suite-api/api/auth/token/acquire", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"token": "sim-token", "validity": time.Now().Add(6 * time.Hour).UnixMilli()})
 	})
 	mux.HandleFunc("POST /suite-api/api/auth/token/release", func(w http.ResponseWriter, r *http.Request) {})
+	ident := func(kind, value string) map[string]any {
+		return map[string]any{"identifierType": map[string]any{"name": kind, "dataType": "STRING", "isPartOfUniqueness": kind != "VMEntityName"}, "value": value}
+	}
 	mux.HandleFunc("GET /suite-api/api/resources", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		page, _ := strconv.Atoi(q.Get("page"))
@@ -80,11 +99,24 @@ func (e *Estate) Aria(idx int) http.Handler {
 			size = 1000
 		}
 		var list []any
-		for i := page * size; i < min(len(vms), (page+1)*size); i++ {
-			list = append(list, map[string]any{"identifier": "vm-" + vms[i].VC + "-" + vms[i].Name,
-				"resourceKey": map[string]any{"name": vms[i].Name, "adapterKindKey": "VMWARE", "resourceKindKey": "VirtualMachine"}})
+		total := len(vms)
+		if q.Get("resourceKind") == "VMwareAdapter Instance" {
+			total = len(adapters)
+			for i := page * size; i < min(total, (page+1)*size); i++ {
+				vc := adapters[i]
+				list = append(list, map[string]any{"identifier": simUUID("adapter/" + vc),
+					"resourceKey": map[string]any{"name": "vCenter Adapter - " + vc, "adapterKindKey": "VMWARE", "resourceKindKey": "VMwareAdapter Instance",
+						"resourceIdentifiers": []any{ident("AUTODISCOVERY", "true"), ident("VCURL", "https://"+vc+".corp.local/sdk"), ident("VMEntityVCID", VCID(vc))}}})
+			}
+		} else {
+			for i := page * size; i < min(total, (page+1)*size); i++ {
+				v := vms[i]
+				list = append(list, map[string]any{"identifier": AriaID(v),
+					"resourceKey": map[string]any{"name": v.Name, "adapterKindKey": "VMWARE", "resourceKindKey": "VirtualMachine",
+						"resourceIdentifiers": []any{ident("VMEntityName", v.Name), ident("VMEntityObjectID", fmt.Sprintf("vm-%d", morefs[i])), ident("VMEntityVCID", VCID(v.VC))}}})
+			}
 		}
-		writeJSON(w, map[string]any{"pageInfo": map[string]any{"totalCount": len(vms), "page": page, "pageSize": size}, "resourceList": list})
+		writeJSON(w, map[string]any{"pageInfo": map[string]any{"totalCount": total, "page": page, "pageSize": size}, "resourceList": list})
 	})
 	mux.HandleFunc("POST /suite-api/api/resources/stats/query", func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
@@ -123,7 +155,24 @@ func (e *Estate) Aria(idx int) http.Handler {
 	return mux
 }
 
-// hotVMs are the VMs whose storage group is hot (latency in every source).
+// VCID is vCenter vc's instance UUID (Aria's VMEntityVCID).
+func VCID(vc string) string { return simUUID("vcenter/" + vc) }
+
+// AriaID is a VM's Aria resource id.
+func AriaID(v *VM) string { return simUUID("vm/" + v.VC + "/" + v.Name) }
+
+// simUUID is a stable version-4-shaped UUID for a name.
+func simUUID(name string) string {
+	b := sha256.Sum256([]byte(name))
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	h := hex.EncodeToString(b[:16])
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+}
+
+// hotVMs are the Aria ids of the VMs whose storage group is hot (latency in
+// every source), and of the slow side of each name clash; the healthy side
+// of a clash is never hot.
 func (e *Estate) hotVMs() map[string]bool {
 	hotDS := map[string]bool{}
 	for _, h := range e.Hosts {
@@ -137,8 +186,12 @@ func (e *Estate) hotVMs() map[string]bool {
 		hostCl[h.Name] = h.Cluster
 	}
 	for _, v := range e.VMs {
-		if hotDS[hostCl[v.Host]] || e.HotSGs[v.Array]["SG_"+v.Name+"_RDM"] {
-			out["vm-"+v.VC+"-"+v.Name] = true
+		hot := hotDS[hostCl[v.Host]] || e.HotSGs[v.Array]["SG_"+v.Name+"_RDM"]
+		if slow, ok := e.Clash[v.VC+"/"+v.Name]; ok {
+			hot = slow
+		}
+		if hot {
+			out[AriaID(v)] = true
 		}
 	}
 	return out
