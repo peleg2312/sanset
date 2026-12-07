@@ -32,7 +32,12 @@ func orderBy(sort string, allowed map[string]string, def string) string {
 		return def
 	}
 	if desc {
-		return col + " DESC"
+		// every key descends, not only the last tie-breaker
+		parts := strings.Split(col, ", ")
+		for i := range parts {
+			parts[i] += " DESC"
+		}
+		return strings.Join(parts, ", ")
 	}
 	return col
 }
@@ -51,12 +56,12 @@ type VMFilter struct {
 	Cluster  string
 	Host     string
 	HasRDM   bool
-	Problems bool // a path whose host does not see the LUN, no host, or storage on one fabric only
+	Problems bool     // a path whose host does not see the LUN, no host, or storage on one fabric only
+	Names    []string // when not nil, only VMs with these names
 }
 
-// ListVMs returns one page of VMs and the total that match.
-func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, int, error) {
-	p = p.clamp()
+// vmWhere turns a filter into a WHERE clause over vms v / vcenters c.
+func vmWhere(f VMFilter) (string, []any) {
 	var where []string
 	var args []any
 	if f.Q != "" {
@@ -77,17 +82,57 @@ func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, in
 	if f.Problems {
 		where = append(where, "(v.host_id IS NULL OR v.fabrics = 1 OR EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0))")
 	}
-	from := `FROM vms v JOIN vcenters c ON c.id = v.vc_id LEFT JOIN hosts h ON h.id = v.host_id LEFT JOIN datastores d ON d.id = v.datastore_id`
-	w := ""
-	if len(where) > 0 {
-		w = " WHERE " + strings.Join(where, " AND ")
+	if f.Names != nil {
+		if len(f.Names) == 0 {
+			where = append(where, "0")
+		} else {
+			where = append(where, "v.name IN (?"+strings.Repeat(",?", len(f.Names)-1)+")")
+			for _, n := range f.Names {
+				args = append(args, n)
+			}
+		}
 	}
+	if len(where) == 0 {
+		return "", nil
+	}
+	return " WHERE " + strings.Join(where, " AND "), args
+}
+
+// VMKey names one VM.
+type VMKey struct{ VC, Name string }
+
+// VMKeys returns every VM that matches the filter, by name. The API sorts
+// these by a metric (latency, IOPS) and then asks ListVMs for one page.
+func (s *Snapshot) VMKeys(ctx context.Context, f VMFilter) ([]VMKey, error) {
+	w, args := vmWhere(f)
+	rows, err := s.db.QueryContext(ctx, "SELECT c.name, v.name FROM vms v JOIN vcenters c ON c.id = v.vc_id"+w+" ORDER BY v.name, c.name", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []VMKey
+	for rows.Next() {
+		var k VMKey
+		if err := rows.Scan(&k.VC, &k.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+// ListVMs returns one page of VMs and the total that match.
+func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, int, error) {
+	p = p.clamp()
+	from := `FROM vms v JOIN vcenters c ON c.id = v.vc_id LEFT JOIN hosts h ON h.id = v.host_id LEFT JOIN datastores d ON d.id = v.datastore_id`
+	w, args := vmWhere(f)
 	var total int
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) "+from+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	ob := orderBy(p.Sort, map[string]string{
 		"name": "v.name", "vc": "c.name, v.name", "cluster": "v.cluster, v.host_name, v.name", "host": "v.host_name, v.name", "datastore": "v.ds_name, v.name",
+		"rdms": "(SELECT count(*) FROM vm_rdms r WHERE r.vm_id = v.id), v.name", "fabrics": "COALESCE(v.fabrics,0), v.name",
 	}, "v.name")
 	q := `SELECT c.name, v.name, COALESCE(h.cluster,''), COALESCE(h.name,''), COALESCE(d.name,''), COALESCE(d.naa,''),
   (SELECT count(*) FROM vm_rdms r WHERE r.vm_id = v.id),
@@ -108,6 +153,32 @@ func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, in
 		out = append(out, r)
 	}
 	return out, total, rows.Err()
+}
+
+// Cluster is one compute cluster, for the list filters.
+type Cluster struct {
+	VC, Name   string
+	Hosts, VMs int
+}
+
+// Clusters lists every compute cluster with its host and VM counts.
+func (s *Snapshot) Clusters(ctx context.Context) ([]Cluster, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT c.name, h.cluster, count(DISTINCT h.id),
+  (SELECT count(*) FROM vms v WHERE v.vc_id = h.vc_id AND v.cluster = h.cluster)
+FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE h.cluster != '' GROUP BY h.vc_id, h.cluster ORDER BY c.name, h.cluster`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Cluster
+	for rows.Next() {
+		var c Cluster
+		if err := rows.Scan(&c.VC, &c.Name, &c.Hosts, &c.VMs); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 // VMDetail is everything the VM page shows from the topology.
@@ -187,7 +258,8 @@ func (s *Snapshot) ListHosts(ctx context.Context, q, vc, cluster string, p Page)
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*)"+from+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	ob := orderBy(p.Sort, map[string]string{"name": "h.name", "cluster": "h.cluster, h.name", "vc": "c.name, h.name"}, "h.name")
+	ob := orderBy(p.Sort, map[string]string{"name": "h.name", "cluster": "h.cluster, h.name", "vc": "c.name, h.name",
+		"fi": "4, h.name", "hbas": "5, h.name", "luns": "6, h.name", "vms": "7, h.name"}, "h.name")
 	rows, err := s.db.QueryContext(ctx, `SELECT c.name, h.name, COALESCE(h.cluster,''), COALESCE(h.fi,''),
   (SELECT count(*) FROM hbas b WHERE b.host_id = h.id),
   (SELECT count(*) FROM host_luns hl WHERE hl.host_id = h.id),

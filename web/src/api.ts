@@ -21,6 +21,15 @@ export type PFVolume = { System: string; Name: string; Pool: string; Type: strin
 export type PVCRef = { Cluster: string; PV: string; Claim: string; Phase: string; Pods: string[] | null };
 export type PMVolume = { Unisphere: string; Array: string; Device: string; Name: string; SizeBytes: number; StorageGroups: string[] | null };
 export type LUNDetail = LUNRow & { PowerFlex: PFVolume | null; PowerMax: PMVolume | null; PVCs: PVCRef[] | null; OpenShift: boolean; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; Delete: DeleteCheck };
+export type PVRow = {
+  Cluster: string; PV: string; Claim: string; Namespace: string; StorageClass: string; Driver: string; Phase: string; Backend: string; Linked: boolean;
+  Handle: string; SizeBytes: number; Pods: number; PodNames: string; NAA: string; Array: string; Device: string; Group: string; PFSystem: string; PFVolume: string; PFPool: string;
+};
+export type OCPCluster = {
+  Name: string; Collected: string; PVs: number; Bound: number; Unbound: number; NoPods: number; Unlinked: number; Pods: number; Namespaces: number; SizeBytes: number;
+  Backends: Record<string, number>; BackendBytes: Record<string, number>;
+};
+export type OCPSummary = { Clusters: OCPCluster[] | null; Namespaces: { Cluster: string; Namespace: string; PVs: number; SizeBytes: number }[] | null; StorageClasses: { Name: string; N: number }[] | null };
 export type Hit = { Kind: string; Ref: string; Name: string };
 export type Summary = {
   Summary: { VCenters: number; Clusters: number; Hosts: number; VMs: number; Datastores: number; LUNs: number; LUNsByKind: Record<string, number>; Issues: Record<string, number>; BuiltAt: string };
@@ -65,6 +74,11 @@ export function qs(params: Record<string, string | number | boolean | undefined>
 
 // "vc-a/db01" -> link into the app.
 export function refLink(kind: string, ref: string): string {
+  if (kind === "pvc" && ref.startsWith("ocp:")) {
+    // A claim with no block device: its row on the OpenShift volumes page.
+    const [cluster, ...pv] = ref.slice(4).split("/");
+    return `/ocp?cluster=${enc(cluster)}&q=${enc(pv.join("/"))}`;
+  }
   if (kind === "lun" || kind === "pvc") return `/luns/${enc(ref)}`;
   const [vc, ...rest] = ref.split("/");
   const name = rest.join("/");

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, enc, latState, ms, num, qs, shortNAA, type Cause, type Estate, type HostRow, type Summary, type VMRow } from "../api";
+import { api, arrayLabel, enc, latState, ms, num, qs, shortNAA, type Cause, type Estate, type HostRow, type SlowVM, type Summary, type VMRow } from "../api";
 import { PagedTable } from "../components/PagedTable";
 import { useDebounced } from "../components/SearchBox";
 import { IOPSCell, LatencyCell, SparkCell } from "../components/Stats";
@@ -85,33 +85,75 @@ export function Causes({ e, limit = 6 }: { e: Estate; limit?: number }) {
   );
 }
 
+type Cluster = { VC: string; Name: string; Hosts: number; VMs: number };
+
+const vmSorts: [string, string][] = [
+  ["-lat", "Write latency, slowest first"],
+  ["-iops", "IOPS, busiest first"],
+  ["cluster", "Cluster and host"],
+  ["name", "Name"],
+  ["datastore", "Datastore"],
+  ["-rdms", "Most RDMs first"],
+  ["fabrics", "Fewest fabrics first"],
+  ["vc", "vCenter"],
+];
+const hostSorts: [string, string][] = [
+  ["name", "Name"],
+  ["cluster", "Cluster"],
+  ["-vms", "Most VMs first"],
+  ["-luns", "Most LUNs first"],
+  ["hbas", "Fewest HBAs first"],
+  ["vc", "vCenter"],
+];
+
+/** A filter that is on or off: a pill with its count, filled when on. */
+function Toggle({ on, onChange, label, count }: { on: boolean; onChange: (v: boolean) => void; label: string; count?: number | null }) {
+  return (
+    <button type="button" className="tog" aria-pressed={on} onClick={() => onChange(!on)}>
+      {label}{count != null && <small>{num(count)}</small>}
+    </button>
+  );
+}
+
 export function VmList() {
   const [sp, setSp] = useSearchParams();
   const view = sp.get("view") === "hosts" ? "hosts" : "vms";
-  const set = (k: string, v: string) => {
+  const update = (kv: Record<string, string>) => {
     const n = new URLSearchParams(sp);
-    if (v) n.set(k, v);
-    else n.delete(k);
+    for (const [k, v] of Object.entries(kv)) {
+      if (v) n.set(k, v);
+      else n.delete(k);
+    }
     setSp(n, { replace: true });
   };
+  const set = (k: string, v: string) => update({ [k]: v });
   const [q, setQ] = useState(sp.get("q") ?? "");
   const dq = useDebounced(q, 250);
-  const slowOnly = sp.get("slow") === "1";
-  const f = { q: dq, vc: sp.get("vc") ?? "", cluster: sp.get("cluster") ?? "", host: sp.get("host") ?? "", rdm: sp.get("rdm") === "1", problems: sp.get("problems") === "1" };
+  const show = sp.get("slow") === "1" ? "slow" : sp.get("problems") === "1" ? "problems" : "";
+  const f = { q: dq, vc: sp.get("vc") ?? "", cluster: sp.get("cluster") ?? "", host: sp.get("host") ?? "", rdm: sp.get("rdm") === "1", problems: show === "problems" };
   const sort = sp.get("sort") ?? (view === "vms" ? "cluster" : "name");
   const vmUrl = useMemo(() => (offset: number, limit: number) => `/api/vms${qs({ ...f, sort, offset, limit })}`, [JSON.stringify(f), sort]);
   const hostUrl = useMemo(() => (offset: number, limit: number) => `/api/hosts${qs({ q: f.q, vc: f.vc, cluster: f.cluster, sort, offset, limit })}`, [JSON.stringify(f), sort]);
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
+  const clusters = useQuery({ queryKey: ["clusters"], queryFn: ({ signal }) => api<Cluster[]>("/api/clusters", signal), staleTime: 5 * 60_000 });
+  const vcs = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const c of clusters.data ?? []) m.set(c.VC, (m.get(c.VC) ?? 0) + (view === "vms" ? c.VMs : c.Hosts));
+    return [...m];
+  }, [clusters.data, view]);
   const s = sum.data?.Summary;
   const iss = s?.Issues ?? {};
   const kpi = (n: number | undefined, label: string, to: string, cls: string) => (
     <Link className={`kpi ${n ? cls : ""}`} to={to}><b>{n == null ? "–" : num(n)}</b><span>{label}</span></Link>
   );
+  const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show);
+  const sorts = view === "vms" ? vmSorts : hostSorts;
+  const sortVal = sorts.some(([k]) => k === sort) ? sort : sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[0] ?? "";
 
   return (
     <>
-      <nav className="crumbs" aria-label="Breadcrumb"><b>Hosts and VMs</b>{f.cluster && <> / <span>Cluster {f.cluster}</span></>}</nav>
+      <nav className="crumbs" aria-label="Breadcrumb"><b>Hosts and VMs</b>{f.cluster && <> / <span>Cluster {f.cluster}</span></>}{f.host && <> / <span>Host {f.host}</span></>}</nav>
       <div className="pagehead"><div><h1>Hosts and VMs</h1></div></div>
       <div className="tabs" role="tablist" aria-label="Show">
         <button type="button" role="tab" aria-selected={view === "vms"} onClick={() => setSp(new URLSearchParams({ q }))}>VMs<small>{s ? num(s.VMs) : ""}</small></button>
@@ -129,85 +171,119 @@ export function VmList() {
       {view === "vms" && est.data && <Causes e={est.data} limit={3} />}
 
       <section className="pn filters" aria-label="Filters">
-        <label className="fl" style={{ flex: "1 1 280px" }}>Filter
+        <label className="fl" style={{ flex: "1 1 260px" }}>Name
           <input className="inp" type="search" value={q} placeholder={view === "vms" ? "VM name starts with…" : "Host name starts with…"} onChange={(e) => { setQ(e.target.value); set("q", e.target.value); }} />
         </label>
         <label className="fl">vCenter
-          <input className="inp" value={f.vc} onChange={(e) => set("vc", e.target.value)} placeholder="any" />
-        </label>
-        <label className="fl">Cluster
-          <input className="inp" value={f.cluster} onChange={(e) => set("cluster", e.target.value)} placeholder="any" />
-        </label>
-        <label className="fl">Sort by
-          <select className="sel" value={slowOnly ? "slow" : sort} onChange={(e) => { const n = new URLSearchParams(sp); if (e.target.value === "slow") { n.set("slow", "1"); n.delete("sort"); } else { n.delete("slow"); n.set("sort", e.target.value); } setSp(n, { replace: true }); }}>
-            {view === "vms" && <option value="slow">Write latency, slow VMs only</option>}
-            <option value="name">Name</option>
-            {view === "vms" && <option value="cluster">Cluster and host</option>}
-            {view === "vms" && <option value="datastore">Datastore</option>}
-            <option value="vc">vCenter</option>
+          <select className="sel" value={f.vc} onChange={(e) => update({ vc: e.target.value, cluster: "", host: "" })}>
+            <option value="">All vCenters</option>
+            {vcs.map(([vc, n]) => <option key={vc} value={vc}>{vc} ({num(n)})</option>)}
+            {f.vc && !vcs.some(([vc]) => vc === f.vc) && <option value={f.vc}>{f.vc}</option>}
           </select>
         </label>
+        <label className="fl">Cluster
+          <select className="sel" value={f.cluster ? `${f.vc}|${f.cluster}` : ""} onChange={(e) => { const [vc, cl] = e.target.value.split("|"); update({ vc: e.target.value ? vc : f.vc, cluster: cl ?? "", host: "" }); }}>
+            <option value="">All clusters</option>
+            {(clusters.data ?? []).filter((c) => !f.vc || c.VC === f.vc).map((c) => (
+              <option key={`${c.VC}|${c.Name}`} value={`${c.VC}|${c.Name}`}>{c.Name}{f.vc ? "" : ` · ${c.VC}`} ({num(view === "vms" ? c.VMs : c.Hosts)})</option>
+            ))}
+            {f.cluster && !(clusters.data ?? []).some((c) => c.Name === f.cluster && c.VC === f.vc) && <option value={`${f.vc}|${f.cluster}`}>{f.cluster}</option>}
+          </select>
+        </label>
+        {!(view === "vms" && show === "slow") && (
+          <label className="fl">Sort by
+            <select className="sel" value={sortVal} onChange={(e) => set("sort", e.target.value)}>
+              {sorts.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            </select>
+          </label>
+        )}
+        {view === "vms" && (
+          <div className="fl" role="group" aria-label="Show only" style={{ flexBasis: "100%" }}>Show only
+            <div className="togs">
+              <div className="seg" role="radiogroup" aria-label="Health">
+                <button type="button" aria-pressed={show === ""} onClick={() => update({ slow: "", problems: "" })}>All VMs</button>
+                <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "" })}>
+                  Slow now<small>{est.data ? num(est.data.SlowTotal) : ""}</small>
+                </button>
+                <button type="button" aria-pressed={show === "problems"} onClick={() => update({ problems: "1", slow: "" })}>
+                  Path problems<small>{num((iss.single_fabric ?? 0) + (iss.path_host_blind ?? 0))}</small>
+                </button>
+              </div>
+              {show !== "slow" && <Toggle on={f.rdm} onChange={(v) => set("rdm", v ? "1" : "")} label="Has RDMs" />}
+              {f.host && <Toggle on onChange={() => set("host", "")} label={`Host ${f.host}`} />}
+              {active && <button type="button" className="linkish" onClick={() => { setQ(""); setSp(new URLSearchParams(sp.get("sort") ? { sort: sp.get("sort")! } : {}), { replace: true }); }}>Clear filters</button>}
+            </div>
+          </div>
+        )}
       </section>
 
-      <div className={view === "vms" ? "withfacets" : undefined}>
-        {view === "vms" && (
-          <aside className="facets" aria-label="Status filters">
-            <h3>Status</h3>
-            <label><input type="checkbox" checked={slowOnly} onChange={(e) => set("slow", e.target.checked ? "1" : "")} /><span>Slow now</span><span>{est.data ? num(est.data.SlowTotal) : ""}</span></label>
-            <label><input type="checkbox" checked={f.problems} onChange={(e) => set("problems", e.target.checked ? "1" : "")} /><span>Path problems</span><span>{num((iss.single_fabric ?? 0) + (iss.path_host_blind ?? 0))}</span></label>
-            <label><input type="checkbox" checked={f.rdm} onChange={(e) => set("rdm", e.target.checked ? "1" : "")} /><span>Has an RDM</span><span /></label>
-            <p className="note" style={{ margin: "8px 0 0" }}>Inventory from kuparashit, latency from Aria. Filtering, sorting and paging run on the server.</p>
-          </aside>
+      <section className="pn pb">
+        {view === "vms" && show === "slow" ? <SlowTable e={est.data} q={dq} vc={f.vc} cluster={f.cluster} /> : view === "vms" ? (
+          <PagedTable<VMRow>
+            queryKey={["vms", f, sort]}
+            url={vmUrl}
+            columns={vmColumns}
+            sort={sort}
+            onSort={(s) => set("sort", s)}
+            sortable={{ name: "name", vc: "vc", cluster: "cluster", datastore: "datastore", lat: "-lat", iops: "-iops", RDMs: "-rdms", Fabrics: "fabrics" }}
+            label="VMs"
+            height={720}
+          />
+        ) : (
+          <PagedTable<HostRow>
+            queryKey={["hosts", f.q, f.vc, f.cluster, sort]}
+            url={hostUrl}
+            columns={hostColumns}
+            sort={sort}
+            onSort={(s) => set("sort", s)}
+            sortable={{ name: "name", vc: "vc", cluster: "cluster", FI: "fi", HBAs: "hbas", LUNs: "-luns", VMs: "-vms" }}
+            label="ESXi hosts"
+            height={720}
+          />
         )}
-        <section className="pn pb">
-          {view === "vms" && slowOnly ? <SlowTable e={est.data} q={dq} /> : view === "vms" ? (
-            <PagedTable<VMRow>
-              queryKey={["vms", f, sort]}
-              url={vmUrl}
-              columns={vmColumns}
-              sort={sort}
-              onSort={(s) => set("sort", s)}
-              sortable={{ name: "name", vc: "vc", cluster: "cluster", datastore: "datastore" }}
-              label="VMs"
-              height={720}
-            />
-          ) : (
-            <PagedTable<HostRow>
-              queryKey={["hosts", f.q, f.vc, f.cluster, sort]}
-              url={hostUrl}
-              columns={hostColumns}
-              sort={sort}
-              onSort={(s) => set("sort", s)}
-              sortable={{ name: "name", vc: "vc", cluster: "cluster" }}
-              label="ESXi hosts"
-              height={720}
-            />
-          )}
-        </section>
-      </div>
+      </section>
+      {view === "vms" && <p className="note">Inventory from kuparashit, latency and IOPS from Aria (15-minute average). Filtering, sorting and paging run on the server, across every VM.</p>}
     </>
   );
 }
 
-function SlowTable({ e, q }: { e?: Estate; q: string }) {
+type SlowKey = "now" | "normal" | "ratio" | "name";
+
+function SlowTable({ e, q, vc, cluster }: { e?: Estate; q: string; vc: string; cluster: string }) {
+  const [sk, setSk] = useState<SlowKey>("now");
+  const [desc, setDesc] = useState(true);
   if (!e) return <div className="note">Loading slow VMs…</div>;
-  const rows = (e.Slow ?? []).filter((v) => !q || v.Name.startsWith(q));
+  const val = (v: SlowVM): number | string => sk === "name" ? v.Name : sk === "normal" ? v.Normal ?? -1 : sk === "ratio" ? (v.Normal ? (v.Now ?? 0) / v.Normal : Infinity) : v.Now ?? -1;
+  const rows = (e.Slow ?? [])
+    .filter((v) => (!q || v.Name.startsWith(q)) && (!vc || v.VC === vc) && (!cluster || v.Cluster === cluster))
+    .sort((a, b) => { const x = val(a), y = val(b); const c = x < y ? -1 : x > y ? 1 : 0; return desc ? -c : c; });
   const causes = new Map((e.Causes ?? []).map((c) => [c.Key, c]));
+  const th = (k: SlowKey, label: string, n = true) => {
+    const on = sk === k;
+    return (
+      <th className={n ? "n" : undefined} aria-sort={on ? (desc ? "descending" : "ascending") : undefined}>
+        <button type="button" className={on ? "on" : undefined} onClick={() => { if (on) setDesc(!desc); else { setSk(k); setDesc(k !== "name"); } }}>
+          {label}<span className="sortmark" aria-hidden="true">{on ? (desc ? "↓" : "↑") : "↕"}</span>
+        </button>
+      </th>
+    );
+  };
   return (
     <div>
-      <p className="note" style={{ margin: "0 0 8px" }}>{num(e.SlowTotal)} VMs at {e.SlowMs} ms or more and at least {e.SlowRatio}x their 4-week normal, slowest first{e.SlowTotal > rows.length ? `; the slowest ${rows.length} shown` : ""}.</p>
+      <p className="note" style={{ margin: "0 0 8px" }}>{num(e.SlowTotal)} VMs at {e.SlowMs} ms or more and at least {e.SlowRatio}x their 4-week normal{e.SlowTotal > (e.Slow ?? []).length ? `; the slowest ${(e.Slow ?? []).length} are listed` : ""}{rows.length !== (e.Slow ?? []).length ? `, ${num(rows.length)} match the filters` : ""}.</p>
       <div className="scroll" style={{ maxHeight: 720 }}>
         <table>
-          <thead><tr><th>VM</th><th>Cluster and host</th><th className="n">Write latency</th><th className="n">Normal</th><th>Last 24 h</th><th>Cause</th><th>Fabrics</th></tr></thead>
+          <thead><tr>{th("name", "VM", false)}<th>Cluster and host</th>{th("now", "Write latency")}{th("normal", "Normal")}{th("ratio", "Times normal")}<th>Last 24 h</th><th>Cause</th><th>Fabrics</th></tr></thead>
           <tbody>
-            {rows.map((v) => {
+            {rows.map((v, i) => {
               const c = causes.get(v.Cause);
               return (
-                <tr key={`${v.VC}/${v.Name}`} className={v === rows[0] ? "hot" : undefined}>
+                <tr key={`${v.VC}/${v.Name}`} className={i === 0 && sk === "now" && desc ? "hot" : undefined}>
                   <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}><b>{v.Name}</b></Link></td>
                   <td>{v.Cluster}<Link className="sub" to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link></td>
                   <td className="n crit">{ms(v.Now)}</td>
                   <td className="n">{ms(v.Normal)}</td>
+                  <td className="n">{v.Normal && v.Now ? `${(v.Now / v.Normal).toFixed(1)}x` : "–"}</td>
                   <td><SparkCell name={v.Name} /></td>
                   <td>{c ? (c.Kind === "group" ? <>{c.Group}<span className="sub">{arrayLabel(c.Array)}</span></> : <>Host side<span className="sub">{c.Host}</span></>) : ""}</td>
                   <td>{v.Fabrics === 1 ? <span className="warn">one only</span> : v.Fabrics === 2 ? "A + B" : "?"}</td>
@@ -216,6 +292,7 @@ function SlowTable({ e, q }: { e?: Estate; q: string }) {
             })}
           </tbody>
         </table>
+        {rows.length === 0 && <div className="empty">No slow VM matches these filters.</div>}
       </div>
     </div>
   );

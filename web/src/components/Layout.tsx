@@ -87,6 +87,7 @@ export function Layout() {
           <Item to="/" end icon="home" label="Home" />
           <Item to="/vms" icon="vms" label="Hosts and VMs" badge={est.data?.SlowTotal} />
           <Item to="/luns" icon="luns" label="LUNs and devices" />
+          <Item to="/ocp" icon="ocp" label="OpenShift volumes" />
           <Item to="/heatmap" icon="heat" label="Latency heatmap" />
           <span className="grp">Fabric and change</span>
           <Item to="/fabric" icon="fabric" label="Fabrics and zones" badge={fabricIssues} />

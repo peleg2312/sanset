@@ -366,3 +366,16 @@ main > * { animation: ss-rise .45s cubic-bezier(.2,.7,.2,1) both; }
   .diag .lnk { grid-column: 3; grid-row: 2; justify-self: end; }
   .diag .ev { margin-left: 0; }
 }
+/* Filter toggles and sortable headers (VM list) */
+.togs { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-weight: 400; }
+.seg button small, .tog small { margin-left: 8px; font: 600 12px Inter, sans-serif; padding: 1px 7px; border-radius: 999px; background: #f3ebe2; color: var(--ink); font-variant-numeric: tabular-nums; }
+.seg button[aria-pressed="true"] small, .tog[aria-pressed="true"] small { background: rgba(255,255,255,.18); color: #fff; }
+.seg button:focus-visible, .tog:focus-visible { outline: 3px solid #e4572e; outline-offset: -3px; }
+.tog { min-height: 40px; padding: 0 14px; border: 1px solid #c9bcae; border-radius: 999px; background: #fff; font: 500 14px Inter, sans-serif; color: var(--ink-2); cursor: pointer; display: inline-flex; align-items: center; }
+.tog:hover { border-color: var(--ink); color: var(--ink); }
+.tog[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.tog[aria-pressed="true"]::before { content: "✓"; margin-right: 6px; font-size: 12px; }
+th button { display: inline-flex; align-items: center; gap: 4px; }
+th button .sortmark { color: #b4a898; font-size: 12px; width: 10px; }
+th button:hover .sortmark, th button.on .sortmark { color: var(--ink); }
+th button.on { color: var(--ink); }

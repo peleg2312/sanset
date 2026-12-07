@@ -271,6 +271,22 @@ func (m *Metrics) series(name, q string) []gen {
 				return g.Base*wobble(g.Name, t) + g.Hot*m.ramp(t) + pattern(g.Pattern, t)
 			}})
 		}
+	case "sanset_powerflex_volume_write_latency_ms", "sanset_powerflex_volume_read_latency_ms", "sanset_powerflex_volume_write_iops", "sanset_powerflex_volume_read_iops":
+		for _, v := range e.PFVols {
+			v := v
+			out = append(out, gen{labels: map[string]string{"system": v.System, "volume": v.Name, "instance": v.System}, f: func(t float64) float64 {
+				switch name {
+				case "sanset_powerflex_volume_write_latency_ms":
+					return v.Base*wobble(v.Name, t) + v.Hot*m.ramp(t)
+				case "sanset_powerflex_volume_read_latency_ms":
+					return 0.6*v.Base*wobble(v.Name+"r", t) + 0.5*v.Hot*m.ramp(t)
+				case "sanset_powerflex_volume_write_iops":
+					return 0.4 * v.IOPS * wobble(v.Name+"w", t)
+				}
+				return 0.6 * v.IOPS * wobble(v.Name+"i", t)
+			}})
+		}
+		out = append(out, m.platformSeries(name, q)...) // the diagnosis cases' volumes
 	case "sanset_powermax_fe_port_percent_busy", "sanset_powermax_fe_director_percent_busy", "sanset_powermax_fe_director_queue_depth_utilization":
 		dir := !strings.Contains(name, "fe_port")
 		seen := map[string]bool{}
@@ -480,7 +496,7 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 	}
 	switch {
 	case strings.HasPrefix(name, "sanset_powerflex_volume_"):
-		for _, v := range e.PFVols {
+		for _, v := range e.PFCaseVols {
 			v := v
 			l := map[string]string{"system": v.System, "volume": v.Name, "pool": v.Pool}
 			add(l, func(t float64) float64 {

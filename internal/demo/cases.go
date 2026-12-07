@@ -134,13 +134,13 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 				break
 			}
 		}
-		group(v).Hot = 3.6
-		v.Hot = 4.1
+		group(v).Hot = 4.6
+		v.Hot = 5.6
 	}
 	if v := p.pick("pmax-pool", "Array back end (pool) slow", "array", false); v != nil {
 		e.SRPHot[v.Array] = 4.2
-		group(v).Hot = 4.4
-		v.Hot = 4.9
+		group(v).Hot = 4.8
+		v.Hot = 5.6
 	}
 	if v := p.pick("fab-slow-drain-array", "Slow drain on the switch port facing the array", "array", false); v != nil {
 		if pi, ok := portOf[p.targets[p.hbas(v)[0]][0]]; ok {
@@ -150,8 +150,8 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	}
 	if v := p.pick("pmax-group-load", "Storage group slow because its own IOPS grew", "group", false); v != nil {
 		g := group(v)
-		g.Hot, g.IOPSx = 4.2, 2.6
-		v.Hot = 4.8
+		g.Hot, g.IOPSx = 4.8, 2.6
+		v.Hot = 5.6
 	}
 	if v := p.pick("pmax-group", "Storage group slow alone (SRDF/S, snapshots, write pending)", "group", false); v != nil {
 		group(v).Hot = 5.3
@@ -228,7 +228,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		pf.Pools = append(pf.Pools, powerflex.Pool{ID: pid, Name: pool.Name})
 		vid := fmt.Sprintf("%08x%08x", h32(code), h32(v.Name))
 		vol := PFVolume{System: pfSystem, Pool: pool.Name, Name: "vol_" + v.Name, Base: 0.5 + 0.5*frac(v.Name), Hot: hot, IOPS: 800 + 2000*frac(vid)}
-		e.PFVols = append(e.PFVols, vol)
+		e.PFCaseVols = append(e.PFCaseVols, vol)
 		key := v.VC + "/" + v.Host
 		if sdc[key] == "" {
 			sdc[key] = fmt.Sprintf("%016x", h32(key))

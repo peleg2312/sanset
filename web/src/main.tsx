@@ -25,6 +25,7 @@ import { VmPage } from "./pages/VmPage";
 import { HostPage } from "./pages/HostPage";
 import { LunList } from "./pages/LunList";
 import { LunPage } from "./pages/LunPage";
+import { OcpPage } from "./pages/OcpPage";
 import { NotFound } from "./pages/NotFound";
 
 const qc = new QueryClient({
@@ -51,6 +52,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="hosts/:vc/:name" element={<HostPage />} />
               <Route path="luns" element={<LunList />} />
               <Route path="luns/:naa" element={<LunPage />} />
+              <Route path="ocp" element={<OcpPage />} />
               <Route path="fabric" element={<FabricList />} />
               <Route path="fabric/:name" element={<SwitchPage />} />
               <Route path="flows" element={<FlowsPage />} />

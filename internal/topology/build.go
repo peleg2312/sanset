@@ -25,7 +25,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 5
+const SchemaVersion = 6
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -118,7 +118,7 @@ CREATE INDEX pmax_vol_sgs_sg ON pmax_vol_sgs(sg, volume);
 CREATE TABLE ocp_clusters (name TEXT PRIMARY KEY, collected TEXT NOT NULL);
 CREATE TABLE ocp_pvs (
   id INTEGER PRIMARY KEY, cluster TEXT NOT NULL, name TEXT NOT NULL, claim TEXT, storage_class TEXT, driver TEXT,
-  size_bytes INTEGER, phase TEXT, lun_id INTEGER, pflex_volume INTEGER, pods INTEGER NOT NULL, UNIQUE (cluster, name));
+  size_bytes INTEGER, phase TEXT, lun_id INTEGER, pflex_volume INTEGER, pods INTEGER NOT NULL, handle TEXT, UNIQUE (cluster, name));
 CREATE INDEX ocp_pvs_lun ON ocp_pvs(lun_id);
 CREATE INDEX ocp_pvs_pflex ON ocp_pvs(pflex_volume);
 CREATE TABLE ocp_pods (pv INTEGER NOT NULL, pod TEXT NOT NULL, PRIMARY KEY (pv, pod)) WITHOUT ROWID;
@@ -738,8 +738,8 @@ func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[s
 			if lun != nil || pfv != nil {
 				st.PVsMatched++
 			}
-			w.exec("INSERT INTO ocp_pvs(id,cluster,name,claim,storage_class,driver,size_bytes,phase,lun_id,pflex_volume,pods) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-				next, inv.Cluster, pv.Name, pv.Claim, pv.StorageClass, pv.Driver, pv.SizeBytes, pv.Phase, lun, pfv, len(pv.Pods))
+			w.exec("INSERT INTO ocp_pvs(id,cluster,name,claim,storage_class,driver,size_bytes,phase,lun_id,pflex_volume,pods,handle) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+				next, inv.Cluster, pv.Name, pv.Claim, pv.StorageClass, pv.Driver, pv.SizeBytes, pv.Phase, lun, pfv, len(pv.Pods), nullable(pv.Handle))
 			st.PVs++
 			for _, pod := range pv.Pods {
 				w.exec("INSERT OR IGNORE INTO ocp_pods(pv,pod) VALUES(?,?)", next, pod)
@@ -747,6 +747,9 @@ func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[s
 			if id, ok := lun.(int64); ok && pv.Claim != "" {
 				// The search hit opens the device page, which lists the claim.
 				w.search("pvc", naaOf[id], pv.Claim, inv.Cluster+" "+pv.Name)
+			} else if pv.Claim != "" {
+				// No device: the hit opens the OpenShift volumes page on this PV.
+				w.search("pvc", "ocp:"+inv.Cluster+"/"+pv.Name, pv.Claim, inv.Cluster+" "+pv.Name)
 			}
 			if (pv.Phase == "Released" || pv.Phase == "Available") && (pv.NAA != "" || pv.PFVolume != "") {
 				w.issue("pv_unbound", inv.Cluster, pv.Name, fmt.Sprintf("PV is %s and still holds a device (reclaim candidate)", pv.Phase))

@@ -1,0 +1,140 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// Metric sorts for the VM list. The topology has no metrics, so for these the
+// API takes every VM that matches the filters (36k at most, names only), sorts
+// them by one cached estate-wide query, and then reads just the page it needs.
+var vmMetricSorts = map[string]string{
+	"lat":  "max by (vm) (avg_over_time(sanset_vm_write_latency_ms[15m]))",
+	"iops": "", // write + read, two queries summed
+}
+
+func (s *Server) vmMetric(key string) (map[string]float64, error) {
+	return s.vmMetricCache.get(key, func() (map[string]float64, error) {
+		// not the request's context: other requests may be waiting on this load
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		vk := func(l map[string]string) string { return l["vm"] }
+		if key != "iops" {
+			return s.instant(ctx, vmMetricSorts[key], vk)
+		}
+		var ri map[string]float64
+		var rerr error
+		done := make(chan struct{})
+		go func() { // read and write side by side: each is one query over every VM
+			defer close(done)
+			ri, rerr = s.instant(ctx, "sum by (vm) (avg_over_time(sanset_vm_read_iops[15m]))", vk)
+		}()
+		wi, err := s.instant(ctx, "sum by (vm) (avg_over_time(sanset_vm_write_iops[15m]))", vk)
+		<-done
+		if err == nil {
+			err = rerr
+		}
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range ri {
+			wi[k] += v
+		}
+		return wi, nil
+	})
+}
+
+func (s *Server) listVMs(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+	q := r.URL.Query()
+	f := topology.VMFilter{Q: q.Get("q"), VC: q.Get("vc"), Cluster: q.Get("cluster"), Host: q.Get("host"),
+		HasRDM: q.Get("rdm") == "1", Problems: q.Get("problems") == "1"}
+	p := page(r)
+	key := strings.TrimPrefix(p.Sort, "-")
+	if _, ok := vmMetricSorts[key]; !ok {
+		rows, total, err := t.ListVMs(r.Context(), f, p)
+		return list(rows, total), err
+	}
+	if s.Metrics == nil {
+		return nil, httpErr{http.StatusServiceUnavailable, errors.New("metrics store not configured: cannot sort by " + key)}
+	}
+	ctx := r.Context()
+	// The sorted list is kept as long as the metric map, so scrolling down a
+	// 36k-VM list costs one slice and one page read per 100 rows.
+	sha, _ := s.Snaps.Info()
+	ck := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%t|%t", sha, p.Sort, f.Q, f.VC, f.Cluster, f.Host, f.HasRDM, f.Problems)
+	keys, err := s.vmSortCache.get(ck, func() ([]topology.VMKey, error) {
+		vals, err := s.vmMetric(key)
+		if err != nil {
+			return nil, httpErr{http.StatusBadGateway, err}
+		}
+		keys, err := t.VMKeys(ctx, f)
+		if err != nil {
+			return nil, err
+		}
+		sortVMKeys(keys, vals, strings.HasPrefix(p.Sort, "-"))
+		return keys, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	lim := p.Limit
+	if lim <= 0 || lim > 500 {
+		lim = 50
+	}
+	from := min(p.Offset, len(keys))
+	pg := keys[from:min(from+lim, len(keys))]
+	names := make([]string, len(pg))
+	for i, k := range pg {
+		names[i] = k.Name
+	}
+	f.Names = names
+	rows, _, err := t.ListVMs(ctx, f, topology.Page{Limit: 500})
+	if err != nil {
+		return nil, err
+	}
+	byKey := make(map[topology.VMKey]topology.VMRow, len(rows))
+	for _, row := range rows {
+		byKey[topology.VMKey{VC: row.VC, Name: row.Name}] = row
+	}
+	out := make([]topology.VMRow, 0, len(pg))
+	for _, k := range pg {
+		if row, ok := byKey[k]; ok {
+			out = append(out, row)
+		}
+	}
+	return list(out, len(keys)), nil
+}
+
+// sortVMKeys orders VMs by a metric. VMs with no value go last either way, so
+// "slowest first" never opens on VMs Aria has no numbers for; ties keep name order.
+func sortVMKeys(keys []topology.VMKey, vals map[string]float64, desc bool) {
+	sort.SliceStable(keys, func(i, j int) bool {
+		a, aok := vals[keys[i].Name]
+		b, bok := vals[keys[j].Name]
+		if aok != bok {
+			return aok
+		}
+		if !aok || a == b {
+			return false
+		}
+		if desc {
+			return a > b
+		}
+		return a < b
+	})
+}
+
+// httpErr is an error a snap handler returns with its own status and message.
+type httpErr struct {
+	code int
+	err  error
+}
+
+func (e httpErr) Error() string { return e.err.Error() }
