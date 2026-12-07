@@ -431,3 +431,12 @@ export const healthCats: Record<string, string> = {
 export function healthPath(kind: string, name: string): string {
   return `/api/health/scores/${enc(kind)}/${name.split("/").map(enc).join("/")}`;
 }
+/** Daily health and capacity report (internal/api/report.go). */
+export type ReportCount = { Label: string; N: number; Unit?: string; Level: "crit" | "warn" | "ok" | "info" };
+export type ReportTable = { Title: string; Cols: string[]; Rows: string[][] | null; Links?: string[] | null; Total: number; Link: string };
+export type ReportSection = { ID: string; Title: string; Link: string; Summary: string; Counts: ReportCount[] | null; Tables: ReportTable[] | null; Note: string; OnlyToday: boolean };
+export type Report = {
+  Date: string; Today: boolean; From: string; To: string; At: string; BuiltAt: string;
+  Fresh: number; Stale: string[]; FreshNote?: string; Problems: number; Headline: ReportCount[]; Sections: ReportSection[];
+  SlowMs: number; SlowRatio: number; RunwayWarn: number;
+};

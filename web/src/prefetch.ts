@@ -39,6 +39,7 @@ export const pages = {
   SwitchHealthPage: once(() => import("./pages/SwitchHealthPage")),
   AppsPage: once(() => import("./pages/AppsPage")),
   HealthPage: once(() => import("./pages/HealthPage")),
+  ReportPage: once(() => import("./pages/ReportPage")),
 };
 
 const dec = (s: string) => {
@@ -79,6 +80,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "health": return [pages.HealthPage];
     case "reclaim": return [pages.ReclaimPage];
     case "heatmap": return [pages.HeatmapPage];
+    case "report": return [pages.ReportPage];
     case "sources": return [pages.SourcesPage];
     case "ocp": return [pages.OcpPage];
     case "ask": return [pages.AskPage];

@@ -181,6 +181,7 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.diagCache.reset()
 	s.insCache.reset()
 	s.healthCache.reset()
+	s.reportCache.reset()
 }
 
 func (s *Server) sourceList() []config.Source {

@@ -36,6 +36,9 @@ type Tool struct {
 	run  func(ctx context.Context, s *Server, a args) (any, error)
 }
 
+// textAnswer is an answer that is already text (Markdown): sent as it is, not as JSON.
+type textAnswer string
+
 // maxToolBytes caps one answer, so a model's context is never flooded; lists
 // say how to page instead.
 const maxToolBytes = 48 << 10
@@ -615,6 +618,25 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "daily_report", Title: "Daily health and capacity report",
+		Description: "The daily report as Markdown: sources fresh or stale and the open problem counts, then short sections with counts and the top 5 rows: " +
+			"slow storage groups and VMs now and over the last 24 h, fabric (congestion culprits, weak optics, switch health failures, ports down), " +
+			"SAN health check findings (new in 24 h first), replication problems, capacity (pools filling soonest, top growers in 7 days), " +
+			"storage idle for 30 days, and what changed in 24 h. date=YYYY-MM-DD for a past day (slow storage, new findings and changes only).",
+		Schema: obj(map[string]any{"date": pStr("YYYY-MM-DD, default today")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			day, err := parseReportDay(a.str("date"), time.Now())
+			if err != nil {
+				return nil, toolErr{err.Error()}
+			}
+			rep, err := s.loadReportCached(day)
+			if err != nil {
+				return nil, err
+			}
+			return textAnswer(rep.Markdown()), nil
+		},
+	},
+	{
 		Name: "sources", Title: "Data sources",
 		Description: "Each source SANset reads (vCenter exports, Aria, Unisphere, MDS, PowerFlex, UCS, OpenShift, Harvest): version, last success, " +
 			"lag and errors. Check this before trusting a number that looks stale.",
@@ -661,8 +683,10 @@ func (s *Server) RunTool(ctx context.Context, name string, raw map[string]any) (
 	if err != nil {
 		return "", true, err
 	}
-	b, err := json.Marshal(v)
-	if err != nil {
+	var b []byte
+	if txt, ok := v.(textAnswer); ok {
+		b = []byte(txt)
+	} else if b, err = json.Marshal(v); err != nil {
 		return "", true, err
 	}
 	if len(b) > maxToolBytes {

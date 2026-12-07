@@ -48,6 +48,7 @@ const icons: Record<string, string> = {
   history: "M12 7v5l3 2 M3.5 12a8.5 8.5 0 1 0 2.5-6 M3 3v4h4",
   change: "M9 4h6v3H9z M7 5H5v16h14V5h-2 M8 12l3 3 5-6",
   sources: "M9 2v6 M15 2v6 M6 8h12v4a6 6 0 0 1-12 0z M12 18v4",
+  report: "M6 3h9l4 4v14H6z M14 3v5h5 M9 12h7 M9 16h7",
   settings: "M4 6h10 M18 6h2 M16 4v4 M4 12h4 M12 12h8 M10 10v4 M4 18h12 M18 18h2 M18 16v4",
 };
 
@@ -131,6 +132,7 @@ export function Layout() {
           <Item to="/apps" icon="apps" label="Apps" />
           <Item to="/reclaim" icon="reclaim" label="Reclaim and risks" />
           <span className="grp">Platform</span>
+          <Item to="/report" icon="report" label="Daily report" />
           <Item to="/sources" icon="sources" label="Sources" badge={sourceIssues} />
           <Item to="/settings" icon="settings" label="Settings" />
         </nav>

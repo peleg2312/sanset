@@ -93,6 +93,7 @@ type Server struct {
 	idleCache     cache[*idleSet]           // per snapshot, an hour (30-day windows)
 	healthCache   cache[*healthSet]         // health scores, per snapshot
 	latCache      cache[map[string]float64] // write latency now of every storage group and PowerFlex volume
+	reportCache   cache[*Report]            // the daily report, per day and snapshot (10 minutes)
 	srcMu         sync.Mutex
 }
 
@@ -198,6 +199,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/heatmap", s.heatmap)
 	mux.HandleFunc("GET /api/sources", s.sources)
 	mux.HandleFunc("GET /api/freshness", s.freshness)
+	mux.HandleFunc("GET /api/report", s.report)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("POST /api/settings/metrics/test", s.testMetrics)
 	mux.HandleFunc("GET /api/settings/metrics/stats", s.metricsStats)
