@@ -49,10 +49,11 @@ export function causeLabel(layer: string): string {
   } as Record<string, string>)[layer] ?? "see why below";
 }
 
-/** "Why is it slow": a short verdict, one line per step of the path, and the numbers folded under each step. */
+/** "Why is it slow": a short verdict, the steps that matter one line each, and every fine step folded into one line. */
 export function Diagnosis({ vc, name }: { vc: string; name: string }) {
   const q = useDiagnosis(vc, name);
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [showFine, setShowFine] = useState(false);
   const head = (text: string) => <section className="pn diag"><div className="ph"><h2>Why is it slow</h2></div><div className="pb note">{text}</div></section>;
   if (q.isPending) return head("Checking every step of the path…");
   if (q.isError) return head(`Needs the metrics store: ${String(q.error)}`);
@@ -60,17 +61,38 @@ export function Diagnosis({ vc, name }: { vc: string; name: string }) {
   const v = d.Verdict;
   const next = v.Next ?? [];
   const vcls = v.State === "cause" ? "crit" : v.State === "clean" ? "ok" : "info";
+  const fine = d.Hops.filter((h) => h.Status === "ok" || h.Status === "nodata");
+  const notable = d.Hops.filter((h) => !fine.includes(h));
+  const row = (h: DiagHop) => {
+    const t = stepTag[h.Status];
+    const isOpen = open[h.Key] ?? false;
+    const items = h.Items ?? [];
+    const toggle = () => setOpen({ ...open, [h.Key]: !isOpen });
+    return (
+      <li key={h.Key} className={`step ${t.cls}${isOpen ? " open" : ""}`}>
+        <div className="srow">
+          <span className="smk" aria-hidden="true">{t.mark}</span>
+          <span className="slay">{h.Layer}</span>
+          <span className="swhy">{h.Why}</span>
+          {items.length > 0 ? (
+            <button type="button" className="chev" aria-expanded={isOpen} aria-controls={`ev-${h.Key}`} aria-label={`${isOpen ? "Hide" : "Show"} the numbers for ${h.Layer}`} onClick={toggle} />
+          ) : <span />}
+        </div>
+        {isOpen && <Numbers id={`ev-${h.Key}`} hop={h} />}
+      </li>
+    );
+  };
   return (
     <section className="pn diag" aria-labelledby="diag-h" id="why">
       <div className="ph">
         <h2 id="diag-h">{d.VM.Slow ? "Why is it slow" : "Is anything off on the path"}</h2>
-        <span className="note">Last 15 minutes</span>
+        <span className="note">last 15 minutes{d.VM.SlowRead ? ", slow on reads" : ""}</span>
       </div>
       <div className="pb">
         <div className={`verdict ${vcls}`}>
-          <h3><span className={`tag ${vcls}`}>{v.State === "cause" ? "Cause" : v.State === "clean" ? "Fine" : "No data"}</span> {v.Title}</h3>
+          <h3>{v.Title}</h3>
           <p>{v.Detail}</p>
-          {d.PathsDown > 0 && <p className="pd">{d.PathsDown} of its HBA paths carry no I/O, so it has no redundancy until they are fixed.</p>}
+          {d.PathsDown > 0 && <p className="pd">{d.PathsDown} of its HBA paths carry no I/O: no redundancy until they are fixed.</p>}
           {next.length > 0 && (
             <details className="next">
               <summary>What to check next</summary>
@@ -80,32 +102,23 @@ export function Diagnosis({ vc, name }: { vc: string; name: string }) {
         </div>
 
         <ul className="steps" aria-label="Every step from the VM to the storage">
-          {d.Hops.map((h) => {
-            const t = stepTag[h.Status];
-            const isOpen = open[h.Key] ?? false;
-            const items = h.Items ?? [];
-            return (
-              <li key={h.Key} className={`step ${t.cls}`}>
-                <div className="srow">
-                  <span className="smk" aria-hidden="true">{t.mark}</span>
-                  <span className="slay">{h.Layer}</span>
-                  <span className="sst">{t.text}</span>
-                  <span className="swhy">{h.Why}</span>
-                  {items.length > 0 && (
-                    <button type="button" className="lnk" aria-expanded={isOpen} aria-controls={`ev-${h.Key}`} onClick={() => setOpen({ ...open, [h.Key]: !isOpen })}>
-                      {isOpen ? "Hide numbers" : "Numbers"}
-                    </button>
-                  )}
-                </div>
-                {isOpen && <Numbers id={`ev-${h.Key}`} hop={h} />}
-              </li>
-            );
-          })}
+          {notable.map(row)}
+          {fine.length > 0 && (
+            <li className="step ok">
+              <button type="button" className="srow fold" aria-expanded={showFine} onClick={() => setShowFine(!showFine)}>
+                <span className="smk" aria-hidden="true">✓</span>
+                <span className="slay">{notable.length ? `${fine.length} other step${fine.length > 1 ? "s" : ""} fine` : `All ${fine.length} steps fine`}</span>
+                <span className="swhy">{fine.map((h) => h.Layer).join(", ")}</span>
+                <span className="chev" aria-hidden="true" />
+              </button>
+            </li>
+          )}
+          {showFine && fine.map(row)}
         </ul>
 
         {(d.NotCollected ?? []).length > 0 && (
           <details className="nc">
-            <summary>What SANset cannot see on this path</summary>
+            <summary>What SANset cannot see here</summary>
             <ul>{(d.NotCollected ?? []).map((n) => <li key={n}>{n}</li>)}</ul>
           </details>
         )}

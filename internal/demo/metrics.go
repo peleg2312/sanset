@@ -254,7 +254,7 @@ func (m *Metrics) series(name, q string) []gen {
 	case "sanset_vm_read_iops":
 		return vm(func(v VMInfo, t float64) float64 { return v.IOPS * 0.4 * wobble(v.Name+"i", t) })
 	case "sanset_powermax_storage_group_write_response_time", "sanset_powermax_storage_group_host_ios",
-		"sanset_powermax_storage_group_host_io_limit_percent_time_exceeded":
+		"sanset_powermax_storage_group_host_io_limit_percent_time_exceeded", "sanset_powermax_storage_group_read_response_time":
 		for _, g := range e.Groups {
 			g := g
 			out = append(out, gen{labels: map[string]string{"array": g.Array, "id": g.Name, "instance": "unis01"}, f: func(t float64) float64 {
@@ -267,6 +267,9 @@ func (m *Metrics) series(name, q string) []gen {
 					return g.IOPS * wobble(g.Name+"io", t) * x
 				case "sanset_powermax_storage_group_host_io_limit_percent_time_exceeded":
 					return g.IOLimit * m.ramp(t) * wobble(g.Name+"lim", t)
+				case "sanset_powermax_storage_group_read_response_time":
+					// Reads mostly hit cache, so they run below writes; a slow group slows them too.
+					return 0.6*g.Base*wobble(g.Name+"r", t) + 0.6*g.Hot*m.ramp(t)
 				}
 				return g.Base*wobble(g.Name, t) + g.Hot*m.ramp(t) + pattern(g.Pattern, t)
 			}})

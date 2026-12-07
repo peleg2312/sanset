@@ -5,7 +5,7 @@ import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayLabel, bytes, enc, num, qs, type Estate, type LUNRow, type Summary } from "../api";
 import { PagedTable } from "../components/PagedTable";
 import { useDebounced } from "../components/SearchBox";
-import { IOPSCell, LatencyCell, SparkCell } from "../components/Stats";
+import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
 
 export const kindTag: Record<string, [string, string]> = {
   datastore: ["Datastore", "info"],
@@ -37,6 +37,7 @@ const columns = [
     },
   }),
   col.display({ id: "lat", header: "Group write latency", meta: { num: true }, cell: (c) => gkey(c.row.original) ? <LatencyCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
+  col.display({ id: "rlat", header: "Read", meta: { num: true }, cell: (c) => gkey(c.row.original) ? <ReadCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
   col.display({ id: "spark", header: "Last 24 h", cell: (c) => gkey(c.row.original) ? <SparkCell kind="group" name={gkey(c.row.original)} /> : null }),
   col.display({ id: "iops", header: "Group IOPS", meta: { num: true }, cell: (c) => gkey(c.row.original) ? <IOPSCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
   col.accessor("Kind", { id: "kind", header: "Used by", cell: (c) => usedBy(c.row.original) }),

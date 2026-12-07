@@ -17,6 +17,7 @@ import (
 // them by one cached estate-wide query, and then reads just the page it needs.
 var vmMetricSorts = map[string]string{
 	"lat":  "max by (vm) (avg_over_time(sanset_vm_write_latency_ms[15m]))",
+	"rlat": "max by (vm) (avg_over_time(sanset_vm_read_latency_ms[15m]))",
 	"iops": "", // write + read, two queries summed
 }
 

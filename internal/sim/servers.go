@@ -385,6 +385,14 @@ func (e *Estate) switchPorts(i int) []swPort {
 		n++
 	}
 	back := len(ports) - 1
+	if k == 0 { // the ONTAP LIFs log in to the first switch of each fabric
+		for _, w := range e.NetAppLIFs[f] {
+			if back >= n {
+				ports[back] = swPort{name: portName(back), wwpn: w, up: true}
+				back--
+			}
+		}
+	}
 	for a := range e.ArrayIDs {
 		if a%half != k {
 			continue
@@ -537,6 +545,14 @@ func (e *Estate) zoneset(fabric string, vsan int) any {
 			map[string]any{"type": "pwwn", "wwn": fa[t+1], "dev_alias": fmt.Sprintf("pmax%02d_fa%d", h.Array+1, t+1)}}
 		zones = append(zones, map[string]any{"zone_name": fmt.Sprintf("z_%s_hba%d", strings.SplitN(h.Name, ".", 2)[0], f), "zone_vsan_id": vsan,
 			"TABLE_zone_member": map[string]any{"ROW_zone_member": members}})
+		if e.NetAppHosts[h.Name] { // a second zone with the ONTAP FC LIFs of this fabric
+			na := []any{map[string]any{"type": "pwwn", "wwn": h.HBA[f]}}
+			for k, l := range e.NetAppLIFs[f] {
+				na = append(na, map[string]any{"type": "pwwn", "wwn": l, "dev_alias": fmt.Sprintf("ntap01_lif%d", k+1)})
+			}
+			zones = append(zones, map[string]any{"zone_name": fmt.Sprintf("z_%s_hba%d_ntap01", strings.SplitN(h.Name, ".", 2)[0], f), "zone_vsan_id": vsan,
+				"TABLE_zone_member": map[string]any{"ROW_zone_member": na}})
+		}
 	}
 	return map[string]any{"TABLE_zoneset": map[string]any{"ROW_zoneset": map[string]any{"zoneset_name": "ZS_FAB_" + fabric, "zoneset_vsan_id": vsan,
 		"TABLE_zone": map[string]any{"ROW_zone": zones}}}}

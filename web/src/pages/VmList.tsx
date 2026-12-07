@@ -2,10 +2,10 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, enc, latState, ms, num, qs, shortNAA, type Cause, type Estate, type HostRow, type SlowVM, type Summary, type VMRow } from "../api";
+import { api, arrayLabel, enc, latState, ms, num, platformName, platformOf, qs, shortNAA, type Cause, type Estate, type HostRow, type SlowVM, type Summary, type VMRow } from "../api";
 import { PagedTable } from "../components/PagedTable";
 import { useDebounced } from "../components/SearchBox";
-import { IOPSCell, LatencyCell, SparkCell } from "../components/Stats";
+import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
 import { Sev } from "./VmPage";
 
 const fabricCell = (r: VMRow) =>
@@ -21,11 +21,12 @@ const vmColumns = [
     <span>{c.getValue() || <span className="muted">no host</span>}<Link className="sub" to={`/hosts/${enc(c.row.original.VC)}/${enc(c.row.original.Host)}`}>{c.row.original.Host}</Link></span>
   ) }),
   vmCol.display({ id: "lat", header: "Write latency", meta: { num: true }, cell: (c) => <LatencyCell name={c.row.original.Name} /> }),
+  vmCol.display({ id: "rlat", header: "Read latency", meta: { num: true }, cell: (c) => <ReadCell name={c.row.original.Name} /> }),
   vmCol.display({ id: "spark", header: "Last 24 h", cell: (c) => <SparkCell name={c.row.original.Name} /> }),
   vmCol.display({ id: "iops", header: "IOPS", meta: { num: true }, cell: (c) => <IOPSCell name={c.row.original.Name} /> }),
   vmCol.accessor("Datastore", { id: "datastore", header: "Datastore and device", cell: (c) => (
     <span>{c.getValue() || <span className="muted">none</span>}
-      {c.row.original.DatastoreNAA && <Link className="sub mono" to={`/luns/${enc(c.row.original.DatastoreNAA)}`}>{shortNAA(c.row.original.DatastoreNAA)}</Link>}</span>
+      {c.row.original.DatastoreNAA && <Link className="sub mono" to={`/luns/${enc(c.row.original.DatastoreNAA)}`}>{platformOf(c.row.original.DatastoreNAA) && platformOf(c.row.original.DatastoreNAA) !== "powermax" ? `${platformName[platformOf(c.row.original.DatastoreNAA)]} ` : ""}{shortNAA(c.row.original.DatastoreNAA)}</Link>}</span>
   ) }),
   vmCol.accessor("RDMs", { header: "RDMs", meta: { num: true } }),
   vmCol.accessor("Fabrics", { header: "Fabrics", cell: (c) => fabricCell(c.row.original) }),
@@ -89,6 +90,7 @@ type Cluster = { VC: string; Name: string; Hosts: number; VMs: number };
 
 const vmSorts: [string, string][] = [
   ["-lat", "Write latency, slowest first"],
+  ["-rlat", "Read latency, slowest first"],
   ["-iops", "IOPS, busiest first"],
   ["cluster", "Cluster and host"],
   ["name", "Name"],
@@ -225,7 +227,7 @@ export function VmList() {
             columns={vmColumns}
             sort={sort}
             onSort={(s) => set("sort", s)}
-            sortable={{ name: "name", vc: "vc", cluster: "cluster", datastore: "datastore", lat: "-lat", iops: "-iops", RDMs: "-rdms", Fabrics: "fabrics" }}
+            sortable={{ name: "name", vc: "vc", cluster: "cluster", datastore: "datastore", lat: "-lat", rlat: "-rlat", iops: "-iops", RDMs: "-rdms", Fabrics: "fabrics" }}
             label="VMs"
             height={720}
           />

@@ -14,6 +14,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 	"github.com/peleg2312/sanset/internal/topology"
@@ -48,6 +49,12 @@ type Estate struct {
 	PFCaseVols []PFVolume
 	PFPools    []PFPool
 	NALuns     []NALun
+
+	pfInv  *powerflex.Inventory // the ESXi PowerFlex system (datastores and case RDMs)
+	pfSDC  map[string]string    // vc/host -> SDC id
+	naLIFs [2][]string          // ONTAP FC LIF WWPNs per fabric
+	fab    map[string]*mds.Inventory
+	swOf   map[string]string // host WWPN -> switch it logs in to
 }
 
 // FlowInfo is one initiator-to-target flow seen by SAN Analytics.
@@ -135,7 +142,15 @@ var workloads = []workload{
 	{"WEB-PROD", "web-", "DS_WEB_", "SG_WEB_PRD", "web-%03d", 0, 0, 2, 10},
 	{"GEN", "app-", "DS_GEN_", "SG_GEN", "app-%04d", 0, 0, 2, 30},
 	{"BACKUP", "bkp-", "DS_BACKUP_", "SG_BACKUP", "bkp-%03d", 0, 4, 2, 3},
+	// Weight 0: one cluster each, so the weighted mix of the rest stays the same.
+	{"NA-SQL", "na-sql-", "DS_NA_", "", "na-sql-%02d", 0, 3, 2, 0},
+	{"PF-APP", "pf-app-", "DS_PF_", "", "pf-app-%03d", 0, 0, 2, 0},
 }
+
+// platformOf: clusters whose datastores (and RDMs) are not on PowerMax.
+// NetApp LUNs are reached over FC through the ONTAP FC LIFs; PowerFlex
+// volumes over IP by the ESXi SDC.
+var platformOf = map[string]string{"NA-SQL": "netapp", "PF-APP": "powerflex"}
 
 func h32(s string) uint32 {
 	f := fnv.New32a()
@@ -203,7 +218,8 @@ func Build(sc Scale) *Estate {
 	portOf := map[string]int{} // wwpn -> index in e.Ports
 	login := func(sw, wwpn string, vsan int) string {
 		var p string
-		if strings.HasPrefix(wwpn, "50:") { // array ports sit on the last module
+		target := strings.HasPrefix(wwpn, "50:") || strings.Contains(wwpn, ":00:a0:98:")
+		if target { // array ports sit on the last module
 			arrayPortN[sw]++
 			p = fmt.Sprintf("fc9/%d", arrayPortN[sw])
 		} else {
@@ -215,7 +231,7 @@ func Build(sc Scale) *Estate {
 		fcid := fmt.Sprintf("0x%02x%04x", swDomain[sw], loginN[sw])
 		fcids[wwpn] = fcid
 		inv.Logins = append(inv.Logins, mds.Login{Port: p, VSAN: vsan, FCID: fcid, WWPN: wwpn})
-		if analyticsSwitch(sw) && !strings.HasPrefix(wwpn, "50:") {
+		if analyticsSwitch(sw) && !target {
 			inv.AnalyticsPorts = append(inv.AnalyticsPorts, p)
 		}
 		e.Ports = append(e.Ports, PortInfo{Switch: sw, Fabric: inv.Fabric, Port: p})
@@ -251,6 +267,35 @@ func Build(sc Scale) *Estate {
 		ai := arrIdx[array]
 		ai.Volumes = append(ai.Volumes, unisphere.Volume{ID: id, Name: name, NAA: naa, SizeBytes: size, SGs: []string{sg}})
 		return naa
+	}
+	e.pfInv = &powerflex.Inventory{Name: pfSystem, SystemID: pfSystemID, System: pfSystem, Version: "4.6.0", Collected: time.Now()}
+	e.pfSDC = map[string]string{}
+	e.fab, e.swOf = fab, map[string]string{}
+	type naZone struct {
+		host, wwpn, sw string
+		k, f           int
+	}
+	var naZones []naZone
+	// newNA makes an ONTAP LUN; its NAA is 600a0980 + the hex of its serial.
+	newNA := func(name string, size int64) string {
+		l := NALun{Cluster: naCluster, SVM: naSVM, Volume: "vol_" + strings.ToLower(name), LUN: strings.ToLower(name),
+			Node: []string{"ntap-01-01", "ntap-01-02"}[h32(name)%2], Serial: fmt.Sprintf("%x", fmt.Sprintf("80Kd%08X", h32(name))),
+			Base: 0.3 + 0.5*frac(name), IOPS: 300 + 3000*frac(name+"i"), Delay: naNormalDelay}
+		l.Aggr = "aggr1_" + strings.TrimPrefix(l.Node, naCluster+"-")
+		e.NALuns = append(e.NALuns, l)
+		_ = size
+		return "naa.600a0980" + l.Serial
+	}
+	// newPF makes a PowerFlex volume in the ESXi pool; ESXi sees it as eui.<system id><volume id>.
+	newPF := func(name string, size int64) string {
+		if len(e.pfInv.Pools) == 0 {
+			e.pfInv.Pools = append(e.pfInv.Pools, powerflex.Pool{ID: fmt.Sprintf("%016x", h32("SP_ESX")), Name: "SP_ESX"})
+			e.PFPools = append(e.PFPools, PFPool{System: pfSystem, Name: "SP_ESX", IOPS: 40000})
+		}
+		vid := fmt.Sprintf("%08x%08x", h32("esx"), h32(name))
+		e.pfInv.Volumes = append(e.pfInv.Volumes, powerflex.Volume{ID: vid, Name: "vol_" + strings.ToLower(name), SizeInKb: size >> 10, PoolID: e.pfInv.Pools[0].ID, VolumeType: "ThinProvisioned"})
+		e.PFCaseVols = append(e.PFCaseVols, PFVolume{System: pfSystem, Pool: "SP_ESX", Name: "vol_" + strings.ToLower(name), Base: 0.5 + 0.6*frac(name), IOPS: 400 + 2500*frac(name+"i")})
+		return "eui." + pfSystemID + vid
 	}
 	groups := map[string]*GroupInfo{}
 	group := func(array, name string) *GroupInfo {
@@ -306,7 +351,13 @@ func Build(sc Scale) *Estate {
 		if clusterSeq[w.cluster] > 1 {
 			sg = fmt.Sprintf("%s_%02d", w.sg, clusterSeq[w.cluster])
 		}
-		g := group(array, sg)
+		plat := platformOf[w.cluster]
+		var g *GroupInfo
+		if plat == "" {
+			g = group(array, sg)
+		} else {
+			array, g = "", &GroupInfo{}
+		}
 		// Datastores: 12 to 40 per cluster.
 		nds := 12 + int(h32(cluster)%28)
 		var dsNames, clusterLUNs []string
@@ -316,13 +367,21 @@ func Build(sc Scale) *Estate {
 				name = fmt.Sprintf("%s%d_%02d", w.dsPrefix, clusterSeq[w.cluster], i)
 			}
 			size := int64(2+h32(name)%7) << 40
-			naa := newDev(array, sg, size, name)
+			var naa string
+			switch plat {
+			case "netapp":
+				naa = newNA(name, size)
+			case "powerflex":
+				naa = newPF(name, size)
+			default:
+				naa = newDev(array, sg, size, name)
+			}
 			ex.DS[name] = datastore(naa, size)
 			dsNames = append(dsNames, name)
 			clusterLUNs = append(clusterLUNs, naa)
 		}
 		// A few orphans per cluster: presented, used by nothing.
-		for i := 0; i < int(h32(cluster+"o")%3); i++ {
+		for i := 0; i < int(h32(cluster+"o")%3) && plat == ""; i++ {
 			clusterLUNs = append(clusterLUNs, newDev(array, sg, 500<<30, ""))
 		}
 		dom := fmt.Sprintf("ucs-dc%d", c/8+1)
@@ -352,9 +411,17 @@ func Build(sc Scale) *Estate {
 				}
 				sw := swNames[f][hostSeq%6]
 				hp := login(sw, wwpn, 10+10*f)
+				e.swOf[wwpn] = sw
 				// Fault: one HBA logged in but zoned nowhere.
 				if name == unzonedHost && f == 0 {
 					continue
+				}
+				if plat == "netapp" { // zoned to the ONTAP LIFs once they exist (below)
+					naZones = append(naZones, naZone{name, wwpn, sw, k, f})
+					continue
+				}
+				if plat == "powerflex" { // FC still zoned to the cluster's old array (boot LUNs, migration)
+					array = e.Arrays[c%len(e.Arrays)]
 				}
 				ap := arrayPorts[array][f]
 				t := (hostSeq + k/2) % 2
@@ -368,6 +435,12 @@ func Build(sc Scale) *Estate {
 							Init: fcids[wwpn], Tgt: fcids[tp.wwpn], Array: array, Group: g.Name, Key: key, IOPS: 150 + 900*frac(key+"io")})
 					}
 				}
+			}
+			if plat == "powerflex" {
+				array = ""
+				key := vc + "/" + name
+				e.pfSDC[key] = fmt.Sprintf("%016x", h32(key))
+				e.pfInv.SDCs = append(e.pfInv.SDCs, powerflex.SDC{ID: e.pfSDC[key], Name: name, IP: fmt.Sprintf("10.40.%d.%d", h32(key)%250, h32(key+"i")%250), OS: "ESXi"})
 			}
 			ex.ESX[name] = kuparashit.Host{PWWNs: wwpns, LUNs: append([]string(nil), clusterLUNs...), Cluster: cluster, FI: dom, VC: vc}
 			hosts = append(hosts, name)
@@ -393,10 +466,14 @@ func Build(sc Scale) *Estate {
 					k := w.rdmMin + int(h32(vmName)%uint32(w.rdmMax-w.rdmMin+1))
 					rdmSet = nil
 					for j := 0; j < k; j++ {
+						size, rname := int64(100+h32(vmName+fmt.Sprint(j))%900)<<30, fmt.Sprintf("%s_rdm%02d", vmName, j+1)
+						if plat == "netapp" {
+							rdmSet = append(rdmSet, newNA(rname, size))
+							continue
+						}
 						rsg := sg + "_RDM"
 						group(array, rsg)
-						naa := newDev(array, rsg, int64(100+h32(vmName+fmt.Sprint(j))%900)<<30, fmt.Sprintf("%s_rdm%02d", vmName, j+1))
-						rdmSet = append(rdmSet, naa)
+						rdmSet = append(rdmSet, newDev(array, rsg, size, rname))
 					}
 					shareLeft = 1 + int(h32(vmName+"s")%3)
 					// The new devices must be visible to every host in the cluster.
@@ -420,6 +497,26 @@ func Build(sc Scale) *Estate {
 		ds := sortedKeys(ex.DS)[0]
 		ex.VMs["legacy-app01"] = kuparashit.VM{Hostname: host, Datastore: ds, NAAs: []string{"naa.60000970000197900412533030303030"}}
 		e.VMs = append(e.VMs, VMInfo{VC: ex.VC, Name: "legacy-app01", Base: 1.1, IOPS: 60})
+	}
+	// ONTAP FC LIFs: two per fabric, logged in after every other port so the
+	// rest of the fabric keeps its ports and FCIDs.
+	for f := 0; f < 2; f++ {
+		for k := 0; k < 2; k++ {
+			wwpn := fmt.Sprintf("20:%02x:00:a0:98:6e:%02x:%02x", 1+k, 0x10*f, 0x40+k)
+			login(swNames[f][(2+k)%6], wwpn, 10+10*f)
+			e.naLIFs[f] = append(e.naLIFs[f], wwpn)
+		}
+	}
+	for _, z := range naZones {
+		e.zoneNetApp(z.host, z.wwpn, z.sw, z.k, z.f)
+	}
+	// PowerFlex datastores are mapped to every SDC of their cluster.
+	sdcs := make([]string, 0, len(e.pfInv.SDCs))
+	for _, x := range e.pfInv.SDCs {
+		sdcs = append(sdcs, x.ID)
+	}
+	for i := range e.pfInv.Volumes {
+		e.pfInv.Volumes[i].SDCs = sdcs
 	}
 	// OpenShift after every VMware device, so their NAAs stay the same.
 	e.openShift(sc, newDev, group)
@@ -585,6 +682,16 @@ func (e *Estate) hotspots(portOf map[string]int) {
 			f.Hot, f.FabricMs = x[0], x[1]
 		}
 	}
+}
+
+// zoneNetApp zones one host HBA with the ONTAP LIFs of its fabric.
+func (e *Estate) zoneNetApp(host, wwpn, sw string, k, f int) {
+	inv := e.fab[sw]
+	if inv == nil || len(e.naLIFs[f]) == 0 {
+		return
+	}
+	inv.Zones = append(inv.Zones, mds.Zone{VSAN: 10 + 10*f, Zoneset: "zs_" + strings.ToLower(inv.Fabric),
+		Name: fmt.Sprintf("z_%s_hba%d_%s", host, k, naCluster), Members: append([]string{wwpn}, e.naLIFs[f]...)})
 }
 
 func vcName(i int) string {

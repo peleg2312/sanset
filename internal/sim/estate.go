@@ -92,7 +92,17 @@ type Estate struct {
 	HotSGs   []map[string]bool
 	ArrayIDs []string
 	FEPorts  [][]string // array -> FA port WWPNs
+	// NetApp: ONTAP FC LIFs per fabric, and the hosts zoned to them (clusters with NetApp LUNs).
+	NetAppLIFs  [2][]string
+	NetAppHosts map[string]bool
 }
+
+// NetAppNAA is the device id ESXi shows for an ONTAP LUN: 600a0980 and the
+// hex of its 12-character serial.
+func NetAppNAA(serial string) string { return "naa.600a0980" + hex.EncodeToString([]byte(serial)) }
+
+// netappEvery: one cluster in this many has NetApp datastores and RDMs next to its PowerMax ones.
+const netappEvery = 10
 
 type dsInfo struct {
 	Name, NAA, Cluster string
@@ -118,7 +128,12 @@ func ArrayID(i int) string { return fmt.Sprintf("0001200000%02d", i+1) }
 // New generates the estate. The same scale and seed give the same estate.
 func New(s Scale, seed uint64) *Estate {
 	r := rand.New(rand.NewPCG(seed, 7))
-	e := &Estate{Scale: s, DS: map[string][]dsInfo{}}
+	e := &Estate{Scale: s, DS: map[string][]dsInfo{}, NetAppHosts: map[string]bool{}}
+	for f := 0; f < 2; f++ {
+		for k := 0; k < 2; k++ {
+			e.NetAppLIFs[f] = append(e.NetAppLIFs[f], fmt.Sprintf("20:%02x:00:a0:98:5a:%02x:%02x", 1+k, 0x10*f, 0x40+k))
+		}
+	}
 	e.ByArray = make([][]*Device, s.Arrays)
 	e.SGs = make([]map[string]int, s.Arrays)
 	e.HotSGs = make([]map[string]bool, s.Arrays)
@@ -172,13 +187,40 @@ func New(s Scale, seed uint64) *Estate {
 		}
 	}
 	// Some PowerFlex volumes are datastores too; the SDC shows them as eui.<system><volume>.
+	// The first pfOnESXi/2 of them carry VMs, the rest are RDMs.
+	pfRDMs := map[string][]string{}
 	for p := 0; p < s.PowerFlex && len(clusters) > 0; p++ {
 		cl := clusters[(p*7)%len(clusters)]
 		hs := clusterHosts[cl]
 		for v := 0; v < pfOnESXi && v < s.PFVolumes; v++ {
 			id := "eui." + PFSystemID(p) + PFVolumeID(p, v)
-			e.DS[hs[0].VC] = append(e.DS[hs[0].VC], dsInfo{Name: fmt.Sprintf("%s-PF%02d-%02d", cl, p+1, v+1), NAA: id, Cluster: "DSC-" + cl + "-PF", Size: 100 << 30})
 			clusterLUNs[cl] = append(clusterLUNs[cl], id)
+			if v >= pfOnESXi/2 {
+				pfRDMs[cl] = append(pfRDMs[cl], id)
+				continue
+			}
+			e.DS[hs[0].VC] = append(e.DS[hs[0].VC], dsInfo{Name: fmt.Sprintf("%s-PF%02d-%02d", cl, p+1, v+1), NAA: id, Cluster: "DSC-" + cl + "-PF", Size: 100 << 30})
+		}
+	}
+	// NetApp: one cluster in netappEvery gets ONTAP datastores and RDMs over FC.
+	naRDMs := map[string][]string{}
+	for c, cl := range clusters {
+		if c%netappEvery != netappEvery/2 {
+			continue
+		}
+		hs := clusterHosts[cl]
+		for d := 0; d < 4; d++ {
+			id := NetAppNAA(fmt.Sprintf("80Ks%04d%04d", c, d))
+			e.DS[hs[0].VC] = append(e.DS[hs[0].VC], dsInfo{Name: fmt.Sprintf("%s-NA%02d", cl, d+1), NAA: id, Cluster: "DSC-" + cl + "-NA", Size: 4 << 40})
+			clusterLUNs[cl] = append(clusterLUNs[cl], id)
+		}
+		for d := 0; d < 6; d++ {
+			id := NetAppNAA(fmt.Sprintf("80Kr%04d%04d", c, d))
+			naRDMs[cl] = append(naRDMs[cl], id)
+			clusterLUNs[cl] = append(clusterLUNs[cl], id)
+		}
+		for _, h := range hs {
+			e.NetAppHosts[h.Name] = true
 		}
 	}
 	// A few hot storage groups per array (latency).
@@ -197,13 +239,22 @@ func New(s Scale, seed uint64) *Estate {
 	for v := 0; v < s.VMs; v++ {
 		h := e.Hosts[v%len(e.Hosts)]
 		dss := e.DS[h.VC]
-		var mine []dsInfo
+		var mine, other []dsInfo
 		for _, d := range dss {
 			if d.Cluster == "DSC-"+h.Cluster {
 				mine = append(mine, d)
+			} else if d.Cluster == "DSC-"+h.Cluster+"-PF" || d.Cluster == "DSC-"+h.Cluster+"-NA" {
+				other = append(other, d)
 			}
 		}
-		vm := &VM{VC: h.VC, Name: fmt.Sprintf("vm%05d", v+1), Host: h.Name, Datastore: mine[r.IntN(len(mine))].Name, Array: h.Array}
+		pickDS := mine[r.IntN(len(mine))].Name
+		if len(other) > 0 && v%3 == 0 { // a third of the VMs in such a cluster live on PowerFlex or NetApp
+			pickDS = other[(v/3)%len(other)].Name
+		}
+		vm := &VM{VC: h.VC, Name: fmt.Sprintf("vm%05d", v+1), Host: h.Name, Datastore: pickDS, Array: h.Array}
+		if x := append(pfRDMs[h.Cluster], naRDMs[h.Cluster]...); len(x) > 0 && v%5 == 1 { // and some have RDMs there
+			vm.RDMs = append(vm.RDMs, x[(v/5)%len(x)], x[(v/5+1)%len(x)])
+		}
 		if v%rdmEvery == 0 && v/rdmEvery < s.RDMVMs {
 			vm.Name = fmt.Sprintf("db%05d", v+1)
 			n := s.MinRDMs + r.IntN(s.MaxRDMs-s.MinRDMs+1)

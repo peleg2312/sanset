@@ -51,6 +51,14 @@ type PathRow struct {
 	// Array, Device and StorageGroups: the PowerMax device behind the LUN, if Unisphere knows it.
 	Array, Device string
 	StorageGroups []string
+	// Platform behind the device: powermax, powerflex, netapp, or "" (not known).
+	// PowerFlex is reached over IP by the ESXi SDC, never through the FC fabric:
+	// its rows carry no WWPN and no fabric hop, one row per device.
+	Platform string
+	// PFSystem, PFPool and PFVolume: the PowerFlex volume behind the device.
+	PFSystem, PFPool, PFVolume string
+	// NetAppSerial: the ONTAP LUN serial (hex) inside a NetApp NAA, for Harvest's lun_labels.
+	NetAppSerial string
 	// ZonesRead: some switch of this HBA's fabric reported its active zoneset,
 	// so an empty Targets means "not zoned" rather than "not known".
 	ZonesRead bool
@@ -61,6 +69,22 @@ type Target struct {
 	WWPN, Switch, SwitchPort, Zone string
 	// Array and FEPort: the PowerMax front-end port with this WWPN ("FA-1D:4"), if Unisphere listed it.
 	Array, FEPort string
+	// Vendor from the WWPN: powermax (Dell EMC OUI or listed by Unisphere), netapp (OUI 00:a0:98), or "".
+	Vendor string
+}
+
+// wwpnVendor names the storage vendor of a target port from its WWPN.
+// NAA type 5 WWPNs carry the OUI in nibbles 2-7 (PowerMax: 5000097...), NAA
+// type 2 in bytes 3-5 (ONTAP FC LIFs: 20:xx:00:a0:98:...).
+func wwpnVendor(w string) string {
+	h := strings.ToLower(strings.ReplaceAll(w, ":", ""))
+	switch {
+	case len(h) == 16 && h[0] == '5' && h[1:7] == "000097":
+		return "powermax"
+	case len(h) == 16 && h[0] == '5' && h[1:7] == "00a098", len(h) == 16 && h[0] == '2' && h[4:10] == "00a098":
+		return "netapp"
+	}
+	return ""
 }
 
 // VMPath returns every VM → host → HBA → device row for one VM.
@@ -92,12 +116,64 @@ ORDER BY p.via, l.naa, p.wwpn`, vc, vm)
 	if err := s.addDevice(ctx, out); err != nil {
 		return nil, err
 	}
-	return out, s.addFabric(ctx, out)
+	out = ipPaths(out)
+	if err := s.addFabric(ctx, out); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Targets = targetsFor(&out[i], out[i].Targets)
+	}
+	return out, nil
+}
+
+// ipPaths folds the per-HBA rows of PowerFlex devices into one row per
+// device with no WWPN: the SDC reaches PowerFlex over IP, not through an HBA.
+func ipPaths(rows []PathRow) []PathRow {
+	out := rows[:0]
+	seen := map[string]int{}
+	for _, r := range rows {
+		if r.Platform != "powerflex" {
+			out = append(out, r)
+			continue
+		}
+		if i, ok := seen[r.NAA]; ok {
+			out[i].HostSeesLUN = out[i].HostSeesLUN || r.HostSeesLUN
+			continue
+		}
+		seen[r.NAA] = len(out)
+		r.WWPN = ""
+		out = append(out, r)
+	}
+	return out
+}
+
+// targetsFor keeps the zoned ports that can serve this row's device: the
+// ports of its PowerMax array, or the NetApp ports for a NetApp LUN. When none
+// match (ports not listed, or vendor unknown) every zoned port stays.
+func targetsFor(r *PathRow, ts []Target) []Target {
+	if len(ts) == 0 || r.Platform == "" {
+		return ts
+	}
+	var keep []Target
+	for _, t := range ts {
+		v := t.Vendor
+		if t.Array != "" {
+			v = "powermax"
+		}
+		if v == r.Platform && (r.Platform != "powermax" || t.Array == "" || r.Array == "" || t.Array == r.Array) {
+			keep = append(keep, t)
+		}
+	}
+	if len(keep) == 0 {
+		return ts
+	}
+	return keep
 }
 
 // addDevice fills the array device and storage groups of each row, once per LUN.
 func (s *Snapshot) addDevice(ctx context.Context, rows []PathRow) error {
 	done := map[string]*PMVolume{}
+	pfs := map[string]*PFVolume{}
 	for i := range rows {
 		v, ok := done[rows[i].NAA]
 		if !ok {
@@ -109,9 +185,41 @@ func (s *Snapshot) addDevice(ctx context.Context, rows []PathRow) error {
 		}
 		if v != nil {
 			rows[i].Array, rows[i].Device, rows[i].StorageGroups = v.Array, v.Device, v.StorageGroups
+			rows[i].Platform = "powermax"
+			continue
+		}
+		if sr := NetAppSerial(rows[i].NAA); sr != "" {
+			rows[i].Platform, rows[i].NetAppSerial = "netapp", sr
+			continue
+		}
+		if !strings.HasPrefix(strings.ToLower(rows[i].NAA), "eui.") {
+			continue
+		}
+		pf, ok := pfs[rows[i].NAA]
+		if !ok {
+			var err error
+			if pf, err = s.pflexVolume(ctx, rows[i].NAA); err != nil {
+				return err
+			}
+			pfs[rows[i].NAA] = pf
+		}
+		if pf != nil {
+			rows[i].Platform, rows[i].PFSystem, rows[i].PFPool, rows[i].PFVolume = "powerflex", pf.System, pf.Pool, pf.Name
 		}
 	}
 	return nil
+}
+
+// NetAppSerial is the ONTAP LUN serial (hex) inside a NetApp device id, or "".
+// ONTAP builds the NAA as 600a0980 followed by the hex of the 12-character
+// serial, which Harvest exports as lun_labels{serial_hex}.
+func NetAppSerial(naa string) string {
+	const pre = "naa.600a0980"
+	naa = strings.ToLower(naa)
+	if !strings.HasPrefix(naa, pre) || len(naa) != len(pre)+24 {
+		return ""
+	}
+	return naa[len(pre):]
 }
 
 // addFabric fills the MDS hop and zoned targets of each row, once per HBA.
@@ -140,6 +248,9 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 	zr.Close()
 	for i := range rows {
 		w := rows[i].WWPN
+		if w == "" {
+			continue // PowerFlex over IP
+		}
 		h, ok := done[w]
 		if !ok {
 			h = &hop{}
@@ -185,6 +296,9 @@ GROUP BY m2.wwpn ORDER BY m2.wwpn`, wwpn)
 		var t Target
 		if err := rows.Scan(&t.WWPN, &t.Switch, &t.SwitchPort, &t.Zone, &t.Array, &t.FEPort); err != nil {
 			return nil, err
+		}
+		if t.Vendor = wwpnVendor(t.WWPN); t.Array != "" {
+			t.Vendor = "powermax"
 		}
 		out = append(out, t)
 	}

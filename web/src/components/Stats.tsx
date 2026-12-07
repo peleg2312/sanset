@@ -62,6 +62,15 @@ export function LatencyCell({ name, kind = "vm" }: { name: string; kind?: StatKi
   return <b className={st === "crit" ? "crit" : st === "warn" ? "warn" : undefined} style={{ fontWeight: st === "ok" ? 400 : 700 }}>{ms(q.data.Write)}</b>;
 }
 
+/** Read latency now (no 24 h line for reads; coloured only when past the slow mark). */
+export function ReadCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
+  const q = useStat(name, kind);
+  if (q.isPending) return <span className="muted">…</span>;
+  const v = q.data?.Read;
+  if (q.isError || v == null) return <span className="muted">–</span>;
+  return <span className={v >= 20 ? "crit" : v >= 5 ? "warn" : undefined}>{ms(v)}</span>;
+}
+
 export function SparkCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
   const q = useStat(name, kind);
   const pts = q.data?.Spark ?? [];
