@@ -229,7 +229,7 @@ export function FabricList() {
       )}
 
       <section className="pn" aria-labelledby="h-hyg">
-        <div className="ph"><h2 id="h-hyg">Zoning problems</h2><Link className="note" to="/checks">All health checks</Link></div>
+        <div className="ph"><h2 id="h-hyg">Zoning problems</h2><Link className="note" to="/checks">All setup checks</Link></div>
         <ul className="fz-rows">
           {Object.keys(hygieneText).map((k) => (
             <li key={k}>

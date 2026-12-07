@@ -16,9 +16,9 @@ export const sections: Section[] = [
     title: "Find",
     pages: [
       { path: "/vms", label: "Hosts and VMs", icon: "vms", purpose: "Find a VM or ESXi host and see its disks, latency and paths." },
-      { path: "/luns", label: "LUNs", icon: "luns", purpose: "Find a LUN or device: who uses it, its paths, and if it is safe to remove." },
+      { path: "/luns", label: "LUNs", icon: "luns", purpose: "Find a LUN: who uses it, how fast its storage group is, and if you can remove it." },
       { path: "/ocp", label: "OpenShift volumes", icon: "ocp", purpose: "Find an OpenShift volume (PVC) and the storage behind it." },
-      { path: "/apps", label: "Apps", icon: "apps", purpose: "Group VMs and storage by app or owner, and see each app's totals." },
+      { path: "/apps", label: "Apps", icon: "apps", purpose: "Each app's VMs, slow VMs and storage, from the rules in Settings." },
     ],
   },
   {
@@ -34,7 +34,7 @@ export const sections: Section[] = [
     title: "Fabric",
     pages: [
       { path: "/fabric", label: "Fabrics and zones", icon: "fabric", purpose: "Switches, ports and zones in fabric A and B, and what is wrong with them." },
-      { path: "/checks", label: "Health checks", icon: "checks", purpose: "Wiring mistakes: hosts on one fabric, empty zones, unzoned HBAs." },
+      { path: "/checks", label: "Setup checks", icon: "checks", purpose: "Setup mistakes across hosts, zoning, VMware and UCS: one-fabric hosts, unzoned HBAs, LUNs a host cannot see." },
       { path: "/congestion", label: "Congestion", icon: "congestion", purpose: "Ports that wait for credits: which device is slow and who it hurts." },
       { path: "/flows", label: "SAN flows", icon: "flows", purpose: "Latency measured by the switch for each host-to-array flow." },
       { path: "/optics", label: "Optics", icon: "optics", purpose: "Light levels on every switch optic: find a dirty fibre or failing SFP." },
@@ -46,7 +46,7 @@ export const sections: Section[] = [
     pages: [
       { path: "/history", label: "What changed", icon: "history", purpose: "Every change in zoning, masking, logins and firmware, by time." },
       { path: "/change", label: "Check a change", icon: "change", purpose: "Before you change something, see what it would touch." },
-      { path: "/impact", label: "Maintenance impact", icon: "impact", purpose: "What loses its path if you reboot a host, switch or array port." },
+      { path: "/impact", label: "Maintenance impact", icon: "impact", purpose: "What loses its path if you take down a switch, port, FI, fabric or host." },
     ],
   },
   {

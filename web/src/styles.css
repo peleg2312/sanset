@@ -637,3 +637,4 @@ main p.note, main .pagehead p, main .empty { max-width: 78ch; }
 .nav .sec { display: flex; flex-direction: column; gap: 2px; }
 @media (min-width: 1101px) { .nav .sec + .sec { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--line-2); } .nav .sec .grp { padding-top: 12px; } .nav .sec:first-child .grp { padding-top: 6px; } }
 @media (max-width: 1100px) { .nav .sec { flex-direction: row; } }
+.st-head > .purpose, .fz-head > .purpose { flex-basis: 100%; }
