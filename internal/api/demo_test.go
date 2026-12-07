@@ -273,6 +273,7 @@ func TestDemoEstate(t *testing.T) {
 	}
 	if get(t, h, "/api/replication?show=all&kind=snapmirror", &rp); rp.Total != 8 {
 		t.Errorf("all SnapMirror: %d", rp.Total)
+	}
 
 	// Switch health: the planted core file and zone lock fail, every switch was read.
 	var sh switchHealthResp
@@ -295,6 +296,8 @@ func TestDemoEstate(t *testing.T) {
 	}
 	if !fails["cores"] || !fails["locks"] {
 		t.Errorf("switch health fails %v", fails)
+	}
+
 	// No I/O for 30 days: the planted idle objects, and nothing busy or too new.
 	var idle idleResp
 	if code := get(t, h, "/api/reclaim/idle?limit=500", &idle); code != 200 {

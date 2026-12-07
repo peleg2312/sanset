@@ -291,6 +291,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "fabric_optics", Title: "SFP optics",
+		Uses: []string{config.TypeMDS},
 		Description: "Cisco MDS port optics (SFP) read hourly: Rx/Tx power in dBm against each optic's own low warning and alarm levels, " +
 			"and Rx against its own 7-day normal. bad = below the alarm level, weak = below the warning level, dropping = Rx fell 1.5 dB or more " +
 			"below normal. Each with what is attached, temperature and CRC errors in 24 h. all=true lists healthy optics too.",
@@ -299,6 +300,9 @@ var toolList = []Tool{
 			q := url.Values{}
 			setFlag(q, "all", a.flag("all"))
 			return s.get(ctx, "/api/fabric/optics", q)
+		},
+	},
+	{
 		Name: "replication_health", Title: "Replication health",
 		Description: "Replication problems first: PowerMax SRDF pairs per storage group and RDF group that are not Synchronized/Consistent " +
 			"(suspended, split, failed over, syncing) or whose SRDF/A lag is over 2 minutes; NetApp SnapMirror relationships that ONTAP calls " +
