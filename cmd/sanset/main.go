@@ -58,6 +58,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, usage, version)
 		os.Exit(2)
 	}
+	startPprof()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

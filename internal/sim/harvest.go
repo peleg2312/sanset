@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 )
 
 // SimVol is one ONTAP volume a fake Harvest exporter reports.
@@ -145,6 +147,7 @@ func (e *Estate) Harvest(idx int) http.Handler {
 		}
 	}
 	body := b.Bytes()
+	var mu sync.Mutex
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/metrics" {
 			http.NotFound(w, r)
@@ -152,5 +155,11 @@ func (e *Estate) Harvest(idx int) http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		w.Write(body)
+		// The perf part (RestPerf), moving every 5 minutes.
+		mu.Lock()
+		defer mu.Unlock()
+		b = bytes.Buffer{}
+		e.harvestPerf(vols, time.Now().Unix(), line)
+		w.Write(b.Bytes())
 	})
 }

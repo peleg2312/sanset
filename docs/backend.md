@@ -1,0 +1,195 @@
+# How the backend processes data
+
+A plain description of what happens to the data, from the sources to the screen.
+Every statement points at the code it comes from, so it can be checked.
+
+## 1. The pipeline in one picture
+
+```
+ kuparashit files   Aria   Unisphere x5   MDS x12   PowerFlex x20   UCS   OpenShift x4    ONTAP x18
+ (vCenter exports)    |         |             |          |            |         |             |
+        |             +---------+------+------+----------+------------+---------+        Harvest (own binary,
+        |                              |                                                  RestPerf 5 min)
+        |              sanset collector (2 pods, 1 leader via Kubernetes Lease)               |
+        |              one job per source, staggered, 60% deadline, breaker                   |
+        |                     |                         |                                    |
+        |          inventories saved as JSON     samples (source timestamps)                 |
+        |                     |                         |                                    |
+        +------> topology job (every 30 s,        vmagent x2 -----> VictoriaMetrics x2 <-----+
+                 rebuild only on change)                               ^
+                        |                                              | PromQL (vmauth)
+                  topology.db (SQLite)                                 |
+                        | GET /topology.db (ETag = sha256)             |
+                        v                                              |
+              sanset api x3: local copy of topology.db + caches -------+
+                        |                                              |
+                    React UI                                  Grafana (reads VictoriaMetrics directly)
+```
+
+- Leader election: `internal/collector/collector.go` (`Run`, `lead`). Only the leader polls; a standby pod
+  proxies `/topology.db` and on-demand calls to the leader (`leaderProxy`).
+- Each source job runs on a 5-minute boundary plus an offset: Aria +30 s, Unisphere +60 s, PowerFlex +90 s,
+  OpenShift +120 s, UCS +150 s, MDS switch n at n x 25 s (`offsets`, `offset` in `collector.go`).
+- A cycle gets 60% of its interval as a deadline, never overlaps itself, and a breaker pauses a source after
+  3 failures (`internal/sched/runner.go`, `collector.go` `start`).
+- API replicas poll `/topology.db` every 30 s with `If-None-Match`, verify the sha256, and swap the file in.
+  The old file stays open for 2 minutes, then is closed and deleted (`internal/api/snapshot.go`).
+
+## 2. What each collector pulls, and how often
+
+| Source | Inventory (slow) | Numbers (every 5 min) | Code |
+|---|---|---|---|
+| kuparashit | One JSON per vCenter: hosts (HBA WWPNs, NAAs seen), VMs (host, datastore, RDM NAAs), datastores (NAA). File hash decides "changed". | none | `internal/sources/kuparashit/kuparashit.go` |
+| Aria | Resource id list, hourly | VM disk latency, IOPS, KB/s, OIO, CPU ready, per VM | `internal/sources/aria/collector.go` |
+| Unisphere | Hourly: arrays, volumes (id, NAA, size, storage groups), FE ports (WWPN), storage group ids, SRP capacity | Performance categories per array (storage group, FE port, FE director, SRP...) | `internal/sources/unisphere/collector.go`, `inventory.go`, `srp.go` |
+| MDS | Hourly in the same NX-API call: FLOGI database, active zoneset, version; SAN Analytics check | Port counters every cycle; IT-flow totals where Analytics is on | `internal/sources/mds/collector.go`, `analytics.go` |
+| PowerFlex | Hourly: system, pools, volumes, SDCs, SDS/devices | Volume and pool statistics for known ids, batches of 2000 | `internal/sources/powerflex/collector.go` |
+| UCS | Hourly: vHBAs (WWPN, FI side, profile), FC uplinks | counts only | `internal/sources/ucs/ucs.go` |
+| OpenShift | Hourly: PVs, claims, pods, CSI handles | counts only | `internal/sources/ocp/ocp.go` |
+| ONTAP | Not polled by SANset. Harvest writes its own series (`lun_*`, `volume_*`, `lun_labels`...). | | read in `internal/api/*` |
+
+Inventories are saved as JSON files in the inventory dir only when their hash changes. The topology job
+(`topologyJob` in `collector.go`) runs every 30 s, rebuilds only when an export or saved inventory changed,
+and waits at least `topology_gap` (default 5 min) between builds.
+
+No-gap rules, as coded:
+
+- **Source timestamps.** Aria samples keep Aria's sample time; Unisphere keeps each row's `timestamp`
+  (`toSamples` in `unisphere/collector.go`). MDS and PowerFlex counters are stamped with the cycle time; they are
+  cumulative or windowed, so the next delta covers a miss.
+- **Window from last success.** Aria asks from the newest stored sample minus one interval, capped at 24 h back,
+  catching up 30 min per cycle (`aria/collector.go` `Cycle`). Unisphere picks a `time_range` of 1-24 h to cover
+  the gap per array and category (`window`).
+- **Missing objects.** Aria re-fetches ids that came back empty, once. Unisphere and PowerFlex compare expected
+  ids with received ones and export `sanset_pull_missing_objects`.
+- **Re-emit.** `internal/metrics/lastvalue.go` keeps the newest sample of every series (keyed by a 64-bit hash).
+  Every 5 min it resends: performance samples with their original timestamp (a no-op if already stored),
+  state samples (inventory counts, capacity) at the current boundary. Series older than 24 h are dropped.
+- **Gap checker.** Every 5 min (offset 4 min), per source, it counts series of one metric per 5-min bucket over
+  the last 24 h (`refill_max`) (`count(count_over_time(...))`). A bucket under 95% of the best bucket is a gap. Aria and
+  Unisphere get a refill request; a bucket already asked once is only reported (`internal/metrics/gaps.go`).
+
+## 3. How things are joined
+
+Identifiers are normalised first: NAA as `naa.<lower hex>`, WWPN as lower-case colon form
+(`NormNAA`, `NormWWPN` in `kuparashit.go`). All joins below happen at build time in
+`internal/topology/build.go`, except where marked "read time".
+
+| Link | Key | Stored in |
+|---|---|---|
+| VM -> ESXi host | host name, same vCenter | `vms.host_id` |
+| VM -> datastore | datastore name, same vCenter | `vms.datastore_id` |
+| datastore -> device | datastore NAA | `datastores.naa` -> `luns` |
+| VM -> RDM device | RDM NAA | `vm_rdms` |
+| host -> devices it sees | NAA list of the host | `host_luns` |
+| host -> HBA | WWPN | `hbas` |
+| HBA -> switch port | WWPN in FLOGI | `fabric_logins`; first login per WWPN in `wwpn_hop` |
+| HBA -> zone -> array port | WWPN in active zone members | `zones`, `zone_members` (read time: `zonedWith` in `read.go`) |
+| array FE port | target WWPN | `pmax_ports` (array, FA port) |
+| device -> PowerMax volume -> storage groups | NAA | `pmax_volumes.lun_id`, `pmax_vol_sgs` |
+| SRP | per array, from metrics only (label `array`) | not in topology.db |
+| NetApp LUN | serial = the 24 hex chars after `naa.600a0980` | read time: `NetAppSerial` (`read.go`) matched to Harvest `lun_labels{serial_hex}` |
+| PowerFlex volume | `eui.<system id><volume id>` (both orders tried) | `pflex_volumes.lun_id`, `pflex_maps` (SDCs) |
+| OpenShift PV, PowerMax CSI | handle `...-<12-digit array>-<5 hex dev>` -> NAA | `ocp_pvs.lun_id` (`Resolve`, `PowerMaxNAA` in `ocp.go`) |
+| OpenShift PV, FC static | first WWID -> NAA | `ocp_pvs.lun_id` |
+| OpenShift PV, PowerFlex CSI | handle `[system-]volume` | `ocp_pvs.pflex_volume` |
+| OpenShift PV, Trident | `internalName` = ONTAP FlexVol name | `ocp_pvs.ontap_volume`; LUN/namespace found in Harvest at read time |
+| UCS vHBA -> FI side | WWPN | `ucs_vhbas` |
+
+**The path table.** `vm_paths` has one row per VM x device x host HBA, with `via` (datastore or rdm) and
+`host_sees_lun`. It is filled while the VMs are inserted, at every build. After all sources are loaded the build
+adds per-row counts (`addCounts`: `luns.vm_count`, `vms.path_count`, `vms.problem`...) and `vms.fabrics`
+(`markFabrics`), runs the health checks (`runChecks`), records changes against the previous snapshot, and fills
+the FTS5 `search` table. The fabric, zone, FI and array-port hops are NOT precomputed per path: the VM page adds
+them at read time with a few small queries per HBA (`VMPath`, `addDevice`, `addFabric` in `read.go`).
+
+**When a key is missing**, the row is still written and an `issues` row says why:
+
+| Case | What happens |
+|---|---|
+| VM host not in export | `vm_unknown_host`; VM has no paths |
+| Host does not see the VM's device | `path_host_blind`; path rows kept with `host_sees_lun = 0` |
+| RDM that no host sees (stale RDM) | `rdm_no_hosts` |
+| Device only seen by hosts (orphan) | `luns.kind = unused` (reclaim candidate) |
+| Both datastore and RDM | `lun_conflict` |
+| HBA not in any FLOGI (logged out) | `hba_not_logged_in`; path has no switch hop |
+| HBA in no active zone | `hba_not_zoned` (only if that fabric's zones were read) |
+| Zone member is a device-alias or FCID | `zone_member_unresolved` |
+| VM reaches one fabric only | `single_fabric` (only if both fabrics polled) |
+| PowerFlex volume with no SDC | `powerflex_volume_unmapped` |
+| Released/Available PV still holding a device | `pv_unbound` |
+| NAA not known to Unisphere | device row has no array/storage group; platform guessed from NAA prefix |
+
+## 4. Metrics
+
+Series names (labels in brackets), from the collectors:
+
+- Aria: `sanset_vm_{read,write}_latency_ms`, `..._peak_ms`, `sanset_vm_{read,write}_iops`, `..._kbps`,
+  `sanset_vm_outstanding_io`, `sanset_vm_cpu_ready_pct` [`vm`, `aria_id`, `instance`]. Note: the label is the VM
+  name, without vCenter.
+- Unisphere: `sanset_powermax_<category>_<metric>`, e.g. `sanset_powermax_storage_group_write_response_time`,
+  `..._host_ios`, `sanset_powermax_fe_port_percent_busy`, `sanset_powermax_srp_response_time` [`instance`, `array`, `id`].
+- MDS: `sanset_mds_port_*` counters (`_rx_bytes_total`, `_txwait_total`, `_crc_errors_total`...),
+  `sanset_mds_port_up`, `sanset_mds_port_utilization_ratio` [`instance`=switch, `fabric`, `port`];
+  `sanset_mds_flow_*_total` per IT flow.
+- PowerFlex: `sanset_powerflex_volume_{read,write}_{iops,bytes_per_second,latency_ms}` [`system`, `pool`,
+  `volume`, `volume_id`], pool capacity/rebuild, SDS disk latency.
+- Own: `sanset_pull_*`, `sanset_topology_objects`, `sanset_gap_coverage_ratio`, and two precomputed series written
+  by the collector's insights job: `sanset_baseline_write_latency_ms` (4-week median, every 6 h) and the capacity
+  runway (every 15 min) (`insightsJob` in `collector.go`, `BaselineSamples` in `internal/api/insights.go`).
+
+How the API reads them (`internal/metrics/query.go`, `internal/api/estate.go`):
+
+- Only one call exists: `query_range` over GET, 20 s HTTP timeout. An "instant" query is a range query with
+  start = end (`instant` in `estate.go`).
+- "Now" = `avg_over_time(...[15m])`. "Normal" = `quantile_over_time(0.5, ...[28d])` (7d on the neighbours page).
+  "Peak" = `max_over_time(...[24h])`.
+- Range charts: VM latency (`server.go` `latency`), list sparklines (24 h at 30 min step), heatmap, capacity,
+  flow trends.
+- Per-device latency and per-LUN flow rows are not stored: they are read live from Unisphere or the switch
+  through the collector (`/ondemand/...`, 30 s cache, coalesced, `internal/collector/ondemand.go`).
+
+## 5. How "problems" are computed
+
+Thresholds come from `api.thresholds` (Settings screen), defaults in `internal/config/settings.go`:
+slow = write latency now >= 5 ms AND >= 2 x its 4-week median; port 70/90 %; TxWait 1/10 %;
+FE port 50/70 %; director 60/80 %; queue 50/80 %; host I/O limit 5/25 %; IOPS jump 1.8 x
+(`internal/api/limits.go`, `isSlow` in `diagnose.go`).
+
+| Feature | Inputs | Rule | Cost | Cache |
+|---|---|---|---|---|
+| Why is it slow (`diagnose.go`, `diagnose_platforms.go`) | VM path from topology.db; Aria, MDS, Unisphere, PowerFlex, Harvest metrics; flow set | Each hop gets now/normal/peak checks. Verdict order: host I/O limit, then (if a storage group is slow) FE director, FE port, pool, the group itself; then PowerFlex/ONTAP; then fabric (credit loss, slow drain, utilisation, CRC); else host/guest (host-wide, queue, CPU ready). | About 25-45 instant queries, 8 at a time, several over 28 days; one also covers every storage group of the VM's arrays | 1 min fresh, 10 min stale-while-revalidate, key = snapshot + VM, 20 s deadline |
+| VM hops (`estate.go` `loadHops`) | same, lighter | now vs normal per hop | ~10-20 queries, 4 at a time | 1 min / 10 min, key = VM |
+| Estate / home (`estate.go` `loadEstate`) | all storage groups, all VMs | slow groups; slow VMs (top 500 by latency, then their 28 d normal); cause = the VM's slowest slow group, else its host | 5 estate-wide queries incl. a 28 d median over every storage group | 1 min / 10 min, one key |
+| Noisy neighbours (`neighbours.go`) | all SG, FE, SRP, PowerFlex series; stored baselines; SG -> FE ports from zoning (`topology/neighbours.go`) | greedy: IOPS >= 1.8 x 7-day median and +1,000; victim: slow and not greedy; resource stressed at warn % busy, SRP 2 x normal and > 3 ms, or PowerFlex rebuild | ~13-15 estate-wide queries, 7 d medians | 1 min / 10 min, one key, 40 s |
+| Fabric health (`api/fabric.go`) | all switch ports from topology.db, 4 port queries | down > CRC > slow drain (TxWait >= 1 % of the hour) > busy (>= 70/90 %, fixed in code) > logged in but not zoned | 4 estate-wide queries + 3 SQLite reads | 1 min / 10 min, key = snapshot |
+| Heatmap (`heatmap.go`) | per platform: latency, IOPS, 28 d median | cells = worst latency per 30 min / 4 h / 1 d; sort by latency or ratio to median (last 2 cells x10 when >= 2 x) | 3 range queries per platform | 1 min / 10 min per range+platform; paging and sorting done in memory |
+| Insights / off normal (`insights.go`) | stored baseline, or live 28 d median until it exists | now >= slow ratio x normal and > slow ms; plus pools filling within N days | few queries when baselines exist | 1 min / 10 min |
+| Capacity (`capacity.go`) | daily max used/total per pool | straight-line fit, needs 7 days | 1 range query per platform and metric | 1 min / 10 min per window |
+| Checks (`topology/checks.go`) | topology.db | 16 SQL rules (one fabric, single HBA, not zoned, one target, fan-in, partial datastore, FI mismatch...), first-seen carried from the last build | run once per build | stored in `check_findings`; ignore rules applied per request |
+| Impact (`topology/fabric.go` `ImpactMany`) | `vm_paths` + `wwpn_hop` (+ `ucs_vhbas`) | per VM and device: all working lanes through the element = loses access; some = loses redundancy | one scan of `vm_paths` | per snapshot, max 32 answers, 1 min deadline |
+| Flows (`flows.go`) | MDS flow totals | ECT = rate(time)/rate(I/Os) over 10 min; normal = 7 d ending 1 h ago | few estate-wide queries, max 100,000 flows | 1 min / 10 min, key = snapshot |
+
+`cache` in `internal/api/cache.go`: identical requests share one load; an answer is fresh for 1 min, then
+served up to 10 min old while one background load refreshes it; errors are not cached.
+`snapCache`: answers from topology.db only, kept until the next snapshot, at most 32 per cache.
+
+## 6. Request time vs precomputed
+
+| Endpoint | Reads | Precomputed part | Cache |
+|---|---|---|---|
+| `/api/search` | FTS5 `search` | table built at build | none (limit <= 100) |
+| `/api/vms`, `/api/hosts`, `/api/luns` | indexed columns, page <= 500 | counts and sort columns (`addCounts`) | none; metric sorts: sorted key list cached 1 min / 10 min |
+| `/api/vms/{vc}/{name}` | `vm_paths` + per-HBA hop queries | `vm_paths` | none |
+| `/api/vms/.../latency` | 5 range queries | - | none |
+| `/api/vms/.../hops`, `/diagnosis` | see section 5 | path | 1 min / 10 min |
+| `/api/luns/{naa}/health` | SG and up to 200 VMs, 28 d medians | path | 1 min / 10 min, key = snapshot + NAA |
+| `/api/estate` | estate-wide queries | - | 1 min / 10 min |
+| `/api/neighbours`, `/api/insights` | estate-wide queries | 6-hourly baselines | 1 min / 10 min |
+| `/api/heatmap` | range queries per platform | - | 1 min / 10 min |
+| `/api/fabric/health` | all ports + 4 queries | port and zone tables | 1 min / 10 min |
+| `/api/flows` | flow queries | - | 1 min / 10 min |
+| `/api/impact`, plan | `vm_paths` scan | `vm_paths`, `wwpn_hop` | per snapshot (32) |
+| `/api/checks` | all `check_findings` rows | rules run at build | none |
+| `/api/summary`, `/api/clusters`, `/api/groups`, `/api/fabric` | SQLite aggregates | - | per snapshot |
+| `/ondemand/...` (collector) | live Unisphere / switch | - | 30 s, coalesced |

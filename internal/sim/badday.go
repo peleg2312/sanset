@@ -1,0 +1,168 @@
+package sim
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// A bad day (sansim -day bad): the worst plausible morning at the site, to
+// prove the backend stays fast when most of what it shows is a problem.
+//
+//   - About one VM in six is slow: a fifth of the cluster storage groups and a
+//     quarter of the RDM storage groups on every array are hot (latency in
+//     Aria, Unisphere, the device POST and SAN Analytics).
+//   - One array in four has saturated front-end directors (85-99% busy,
+//     deep queues), busy FE ports and a slow storage resource pool.
+//   - About 2% of the host ports on every switch are slow drain (TxWait,
+//     credit loss, timeout discards, Tx credit zero) and array ports on the
+//     busy arrays run near line rate.
+//   - About 1% of host HBAs flap: logged in one 5-minute window, gone the next,
+//     so every topology build sees changes.
+//   - One PowerFlex system in four is rebuilding: rebuild traffic and slow
+//     volumes and SDS disks.
+//   - One ONTAP cluster in three has a hot aggregate: slow LUNs, a busy disk
+//     delay center, FC target ports near full.
+//   - Source outages that leave gaps to refill: every Aria is down minutes
+//     20-34 of each hour, Unisphere 2 minutes 40-49.
+type BadDay struct {
+	On bool
+}
+
+// MakeBadDay turns the estate into a bad day. Deterministic.
+func (e *Estate) MakeBadDay() {
+	e.Bad.On = true
+	for a := range e.SGs {
+		for sg := range e.SGs[a] {
+			switch {
+			case strings.HasSuffix(sg, "_RDM"):
+				if fnvIdx("bad"+sg, 4) == 0 {
+					e.HotSGs[a][sg] = true
+				}
+			case fnvIdx("bad"+sg, 5) == 0:
+				e.HotSGs[a][sg] = true
+			}
+		}
+	}
+}
+
+// busyArray: one array in four has saturated front-end directors.
+func (e *Estate) busyArray(a int) bool { return e.Bad.On && a%4 == 1 }
+
+// slowDrain is a host port that withholds credits (about 2%).
+func (e *Estate) slowDrain(sw, port string) bool {
+	return e.Bad.On && fnvIdx("drain"+sw+port, 50) == 0
+}
+
+// flapping is a host HBA that logs in and out every other 5-minute window (about 1%).
+func (e *Estate) flapping(wwpn string, now int64) bool {
+	return e.Bad.On && fnvIdx("flap"+wwpn, 100) == 0 && (now/300+int64(fnvIdx(wwpn, 7)))%2 == 0
+}
+
+// rebuilding: one PowerFlex system in four.
+func (e *Estate) rebuilding(idx int) bool { return e.Bad.On && idx%4 == 2 }
+
+// hotAggr: the first node's aggregate on one ONTAP cluster in three.
+func (e *Estate) hotAggr(cluster, aggr string) bool {
+	return e.Bad.On && fnvIdx(cluster, 3) == 0 && strings.HasSuffix(aggr, "_01")
+}
+
+// down reports whether a source is in its outage window now.
+func (e *Estate) down(source string) bool {
+	if !e.Bad.On {
+		return false
+	}
+	m := time.Now().Minute()
+	switch {
+	case strings.HasPrefix(source, "aria"):
+		return m >= 20 && m < 35
+	case source == "unisphere-2":
+		return m >= 40 && m < 50
+	}
+	return false
+}
+
+// Outage wraps a source handler so it answers 503 in its outage window.
+func (e *Estate) Outage(source string, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if e.down(source) {
+			http.Error(w, "service unavailable (sansim bad day)", http.StatusServiceUnavailable)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// harvestPerf is the RestPerf part of a Harvest exporter for one cluster:
+// LUN latency and ops, workload delay centers, FC target ports and aggregate
+// headroom. Values move every 5 minutes; hot aggregates are slow on a bad day.
+func (e *Estate) harvestPerf(vols []SimVol, now int64, line func(string, map[string]string, float64)) {
+	t := now / 300
+	if len(vols) == 0 {
+		return
+	}
+	cl := vols[0].Cluster
+	nodes := map[string]bool{}
+	aggrs := map[string]string{}
+	for _, v := range vols {
+		nodes[v.Node] = true
+		aggrs[v.Aggr] = v.Node
+		hot := e.hotAggr(v.Cluster, v.Aggr)
+		disk := 80 + 200*noise(v.Name+"disk", t)
+		if hot {
+			disk = 6000 + 9000*noise(v.Name+"disk", t)
+		}
+		for _, res := range []string{"disk", "network", "cpu_dblade", "cpu_nblade"} {
+			x := 20 + 60*noise(v.Name+res, t)
+			if res == "disk" {
+				x = disk
+			}
+			line("qos_detail_volume_resource_latency", map[string]string{"datacenter": "sim", "cluster": v.Cluster, "svm": v.SVM, "volume": v.Name, "resource": res}, x)
+		}
+		for _, l := range v.LUNs {
+			lb := map[string]string{"datacenter": "sim", "cluster": v.Cluster, "svm": v.SVM, "volume": v.Name, "lun": l.Name, "node": v.Node}
+			k := v.Name + l.Name
+			w := 250 + 700*noise(k+"w", t) // µs
+			if hot {
+				w = 7000 + 14000*noise(k+"w", t)
+			}
+			line("lun_avg_write_latency", lb, w)
+			line("lun_avg_read_latency", lb, w*0.7)
+			line("lun_total_ops", lb, 50+900*noise(k+"ops", t))
+			line("lun_remote_ops", lb, 0)
+			qf := 0.0
+			if hot && noise(k+"qf", t) > 0.7 {
+				qf = 5
+			}
+			line("lun_queue_full", lb, qf)
+			line("lun_write_partial_blocks", lb, 2*noise(k+"pb", t))
+		}
+	}
+	for n := range nodes {
+		busy := 20 + 40*noise(n+"fcp", t)
+		for a, an := range aggrs {
+			if an == n && e.hotAggr(cl, a) {
+				busy = 88 + 10*noise(n+"fcp", t)
+			}
+		}
+		for p := 0; p < 2; p++ {
+			pl := map[string]string{"datacenter": "sim", "node": n, "port": fmt.Sprintf("0%c", 'c'+p)}
+			line("fcp_util_percent", pl, busy)
+			full := 0.0
+			if busy > 85 {
+				full = 3
+			}
+			line("fcp_threshold_full", pl, full)
+		}
+	}
+	for a, n := range aggrs {
+		cur := 30 + 30*noise(a+cl, t)
+		if e.hotAggr(cl, a) {
+			cur = 95 + 20*noise(a+cl, t)
+		}
+		al := map[string]string{"datacenter": "sim", "cluster": cl, "node": n, "aggr": a}
+		line("headroom_aggr_current_utilization", al, cur)
+		line("headroom_aggr_optimal_point_utilization", al, 80)
+	}
+}
