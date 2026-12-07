@@ -1,10 +1,11 @@
-import { Suspense } from "react";
+import { Suspense, useEffect } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, type Estate, type Sources, type Summary } from "../api";
+import { api, fmtDateTime, fmtTime, type Estate, type Sources, type Summary } from "../api";
 import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
 import { PageBoundary } from "./PageBoundary";
+import { Loading } from "./Status";
 import { staleLines, useFreshness } from "./Stale";
 
 export function Logo() {
@@ -60,12 +61,21 @@ export function Icon({ name }: { name: string }) {
   );
 }
 
-function Item({ to, icon, label, badge, end, warn }: { to: string; icon: string; label: string; badge?: number; end?: boolean; warn?: boolean }) {
+// Browser tab titles: the page's nav label (first path segment), so many open tabs stay tellable apart.
+const tabTitle: Record<string, string> = {
+  "": "Home", ask: "Ask", vms: "Hosts and VMs", hosts: "Host", luns: "LUNs", ocp: "OpenShift volumes", heatmap: "Latency heatmap",
+  neighbours: "Noisy neighbours", replication: "Replication", optics: "Optics", "switch-health": "Switch health", apps: "Apps", fabric: "Fabrics and zones", checks: "Health checks", congestion: "Congestion", flows: "SAN flows",
+  history: "What changed", change: "Check a change", impact: "Maintenance impact", capacity: "Capacity", reclaim: "Reclaim and risks",
+  sources: "Sources", settings: "Settings",
+};
+
+// Badges are neutral counts; tone "crit" is kept for things that are broken (failing sources).
+function Item({ to, icon, label, badge, end, tone }: { to: string; icon: string; label: string; badge?: number; end?: boolean; tone?: "crit" | "warn" }) {
   return (
     <NavLink to={to} end={end}>
       <Icon name={icon} />
       <span className="l">{label}</span>
-      {badge ? <span className={`bdg${warn ? " warn" : ""}`} aria-label={`${badge} to look at`}>{badge}</span> : null}
+      {badge ? <span className={`bdg${tone ? ` ${tone}` : ""}`} aria-label={`${badge} to look at`}>{badge}</span> : null}
     </NavLink>
   );
 }
@@ -81,11 +91,23 @@ export function Layout() {
   const iss = sum.data?.Summary.Issues ?? {};
   const fabricIssues = (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) + (iss.zone_member_offline ?? 0) + (iss.single_fabric ?? 0);
   const sourceIssues = (src.data?.Sources ?? []).filter((s) => s.Status === "late" || s.Status === "failing").length;
-  const causes = est.data?.CausesTotal ?? est.data?.Causes?.length ?? 0;
-  // Same count as the Open problems panel on Home: one per cause, per fabric issue kind, per source.
+  const sourcesFailing = (src.data?.Sources ?? []).some((s) => s.Status === "failing");
+  const ageH = built ? (Date.now() - built.getTime()) / 3_600_000 : 0;
+  // Same count as the Open problems panel on Home: one per slow storage group, one row for all host-side
+  // causes together, one per fabric issue kind, one per late or failing source.
+  const cs = est.data?.Causes ?? [];
+  const causes = cs.filter((c) => c.Kind === "group").length + (cs.some((c) => c.Kind === "host") ? 1 : 0);
   const open = causes + ["hba_not_logged_in", "single_fabric", "hba_not_zoned"].filter((k) => iss[k]).length + sourceIssues;
+  // Detail pages (/vms/vc/name, /luns/naa, /fabric/switch) lead with the object's name.
+  useEffect(() => {
+    const [first = "", ...rest] = pathname.split("/").filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
+    const page = tabTitle[first] ?? "Not found";
+    const obj = rest.length ? rest[rest.length - 1] : "";
+    document.title = `${open ? `(${open}) ` : ""}${obj ? `${obj} · ` : ""}${page} · SANset`;
+  }, [pathname, open]);
   return (
     <>
+      <a className="skip" href="#main" onClick={(ev) => { ev.preventDefault(); document.getElementById("main")?.focus(); }}>Skip to content</a>
       <header className="top">
         <Link className="brand" to="/" aria-label="SANset home">
           <Logo />
@@ -93,13 +115,16 @@ export function Layout() {
         </Link>
         <SearchBox />
         <div className="meta">
-          {built && <span>Data as of {built.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>}
+          <span className={`asof${ageH > 2 ? " old" : ""}`} title={built ? `Read-only. Topology built ${fmtDateTime(built)}` : "Read-only"}>
+            {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : `Read-only${built ? ` · as of ${fmtTime(built)}` : ""}`}
+            {built && ageH > 2 && <span className="sr-only"> (built {fmtDateTime(built)})</span>}
+            {sum.isError && <span className="down" role="status">API not answering</span>}
+          </span>
           {stale.length > 0 && (
             <Link className="stale-badge" to="/sources?status=stale" title={staleLines(fresh.data, { types: stale.map((s) => s.Type) }).map((l) => l.text).join("\n")}>
               {stale.length === 1 ? `${stale[0].Label} ${stale[0].Name} stale` : `${stale.length} sources stale`}
             </Link>
           )}
-          <span className="pill">Dark site, read-only</span>
           <Link className={`alerts${open ? "" : " calm"}`} to="/#problems">{open ? `${open} open problem${open > 1 ? "s" : ""}` : "No open problems"}</Link>
           <UserMenu />
         </div>
@@ -111,7 +136,7 @@ export function Layout() {
           <Item to="/" end icon="home" label="Home" />
           <Item to="/ask" icon="ask" label="Ask SANset" />
           <Item to="/vms" icon="vms" label="Hosts and VMs" badge={est.data?.SlowTotal} />
-          <Item to="/luns" icon="luns" label="LUNs and devices" />
+          <Item to="/luns" icon="luns" label="LUNs" />
           <Item to="/ocp" icon="ocp" label="OpenShift volumes" />
           <Item to="/heatmap" icon="heat" label="Latency heatmap" />
           <Item to="/health" icon="health" label="Health scores" />
@@ -131,14 +156,14 @@ export function Layout() {
           <Item to="/capacity" icon="capacity" label="Capacity" />
           <Item to="/apps" icon="apps" label="Apps" />
           <Item to="/reclaim" icon="reclaim" label="Reclaim and risks" />
-          <span className="grp">Platform</span>
+          <hr className="sep" />
           <Item to="/report" icon="report" label="Daily report" />
-          <Item to="/sources" icon="sources" label="Sources" badge={sourceIssues} />
+          <Item to="/sources" icon="sources" label="Sources" badge={sourceIssues} tone={sourcesFailing ? "crit" : undefined} />
           <Item to="/settings" icon="settings" label="Settings" />
         </nav>
-        <main>
+        <main id="main" tabIndex={-1}>
           <PageBoundary key={pathname}>
-            <Suspense fallback={<div className="empty" role="status">Loading…</div>}><Outlet /></Suspense>
+            <Suspense fallback={<Loading what="page" />}><Outlet /></Suspense>
           </PageBoundary>
         </main>
       </div>

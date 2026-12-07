@@ -469,7 +469,7 @@ func neighbourVerdict(r Resource) string {
 	}
 	if len(r.Greedy) > 0 {
 		g := r.Greedy[0]
-		s := fmt.Sprintf("%s runs %.1fx its normal IOPS (+%s) on %s", g.ID, g.IOPS/g.IOPSNormal, kNum(g.IOPS-g.IOPSNormal), where)
+		s := fmt.Sprintf("%s runs %s its normal IOPS (+%s) on %s", g.ID, ratioText(g.IOPS/g.IOPSNormal), kNum(g.IOPS-g.IOPSNormal), where)
 		if st := r.Stress; st != nil && st.Unit == "%" {
 			s += fmt.Sprintf(" (%.0f%% busy)", st.Now)
 		}

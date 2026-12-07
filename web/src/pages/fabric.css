@@ -37,7 +37,7 @@
 a.fz-k:hover { border-color: var(--ink); transform: translateY(-1px); }
 
 /* Fabric summary cards: a title line and one row of facts. */
-.fz-cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.fz-cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
 .fz-card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }
 .fz-card.fa { border-top: 3px solid var(--fabric-a); }
 .fz-card.fb { border-top: 3px solid var(--fabric-b); }
@@ -49,12 +49,13 @@ a.fz-k:hover { border-color: var(--ink); transform: translateY(-1px); }
 .fz-facts > div b { font-weight: 600; font-size: 14.5px; font-variant-numeric: tabular-nums; }
 
 /* Port maps. */
-.fz-pmaps { display: flex; flex-direction: column; gap: 14px; }
+.fz-pmaps { display: flex; flex-direction: column; gap: 14px; overflow-x: auto; }
 .fz-pm > b { display: block; margin-bottom: 4px; font-size: 14px; }
-.fz-pmrow { display: grid; grid-template-columns: 38px repeat(48, 17px); gap: 2px; margin-bottom: 2px; align-items: center; }
+/* Cells shrink to fit the card (17 px at most), so a 48-port module never scrolls sideways at laptop width. */
+.fz-pmrow { display: grid; grid-template-columns: 34px repeat(48, minmax(9px, 17px)); gap: 2px; margin-bottom: 2px; align-items: center; }
 .fz-pmrow > span:first-child { font-size: 11.5px; color: var(--muted); }
 .fz .pc { width: 17px; height: 17px; font-size: 9px; border-radius: 3px; color: #8d8499; background: #efeaf1; transition: transform .12s, box-shadow .12s; position: relative; }
-.fz button.pc { all: unset; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 17px; height: 17px; font-size: 9px; border-radius: 3px; color: #8d8499; background: #efeaf1; cursor: pointer; transition: transform .12s, box-shadow .12s; position: relative; }
+.fz button.pc { all: unset; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 100%; max-width: 17px; height: auto; aspect-ratio: 1; font-size: 9px; border-radius: 3px; color: var(--ink-2); background: #efeaf1; cursor: pointer; transition: transform .12s, box-shadow .12s; position: relative; }
 .fz .pc:hover, .fz button.pc:focus-visible { transform: scale(1.35); z-index: 2; box-shadow: 0 2px 6px rgba(30,27,46,.25); }
 .fz button.pc:focus-visible { outline: 2px solid #e4572e; }
 .fz .pc.busy { background: #f5dfb7; color: var(--ink-2); }
@@ -128,7 +129,8 @@ a.fz-k:hover { border-color: var(--ink); transform: translateY(-1px); }
 .fz-heat .hc.on { outline: 2px solid var(--ink); outline-offset: 1px; z-index: 3; animation: fz-pick .22s ease-out; }
 @keyframes fz-pick { from { transform: scale(1.35); } to { transform: none; } }
 .fz-heat .hy { font-size: 12.5px; transition: color .12s; }
-.fz-heat [role="row"]:hover .hy b { color: var(--critical); }
+.fz-heat [role="row"]:hover .hy b { text-decoration: underline; text-underline-offset: 3px; }
+.fz-heat .fz-hy { text-decoration: none; min-height: 0; font-weight: inherit; }
 .fz-heat .hy.on b { text-decoration: underline; text-underline-offset: 3px; }
 .fz-cell { border-top: 1px solid var(--line-2); padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; animation: fz-slide .22s cubic-bezier(.2,.7,.2,1) both; }
 @keyframes fz-slide { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; } }
@@ -144,24 +146,102 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 .fz-pick .inp { max-width: 480px; }
 .fz .ph h2 .note { font: 400 13px Inter, sans-serif; margin-left: 4px; color: var(--muted); }
 
+/* Port numbers show only on ports that need a look, or on hover and focus. */
+.fz button.pc.ok, .fz button.pc.unused { color: transparent; }
+.fz button.pc.ok:hover, .fz button.pc.ok:focus-visible, .fz button.pc.unused:hover, .fz button.pc.unused:focus-visible, .fz button.pc.sel { color: var(--ink-2); }
+.fz-mapfold > summary .note { margin-left: 4px; }
+.fz-mapfold > .fz-bar { border-bottom: 1px solid var(--line-2); }
+
+/* Row actions appear on row hover or focus (always on touch screens). */
+.fz td.fz-act a, .fz a.fz-act { opacity: 0; transition: opacity .12s; }
+.fz tr:hover .fz-act, .fz tr:hover td.fz-act a, .fz tr:focus-within .fz-act, .fz tr:focus-within td.fz-act a { opacity: 1; }
+@media (hover: none) { .fz td.fz-act a, .fz a.fz-act { opacity: 1; } }
+.fz .ph .fz-acts { display: inline-flex; gap: 6px; align-items: center; }
+
+
+/* Flows: method notes folded under the title. */
+.fz-how { font-size: 13px; margin-top: -8px; }
+.fz-how > summary { cursor: pointer; color: var(--muted); width: fit-content; }
+.fz-how > summary:hover { color: var(--ink); }
+.fz-how .fz-expl { padding: 6px 0 0 18px; max-width: 760px; }
+.fz-scatter { max-width: 760px; }
+
+/* Impact: one-click picks under the picker. */
+.fz-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: -4px; }
+.fz-quick .note + .btn { margin-left: 2px; }
+.fz-quick .btn + .note { margin-left: 10px; }
+.fz-heat.heat { gap: 2px; }
+.fz-heat .hc { border-radius: 2px; }
+
+/* Flows table: fits a 1180 px laptop without sideways scroll. */
+.fz .fz-flows td, .fz .fz-flows th { padding: 6px 8px; }
+.fz .fz-flows .mono { font-size: 12.5px; }
+.fz .fz-flows td .note { font-size: 12px; white-space: nowrap; }
+
+/* Flows: the switch port under the host reads as a note until hovered. */
+.fz a.fz-quiet { color: inherit; text-decoration: none; }
+.fz a.fz-quiet:hover, .fz a.fz-quiet:focus-visible { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+
+/* Impact: starting state, every switch one click away, per fabric. */
+.fz-start { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-items: start; }
+.fz-start-col.fa { border-top: 3px solid var(--fabric-a); }
+.fz-start-col.fb { border-top: 3px solid var(--fabric-b); }
+.fz-start-col .ph { min-height: 42px; }
+.fz-start-col .fz-rows > li { padding: 6px 0; font-size: 13.5px; }
+.fz-start-col .fz-rows a { font-weight: 600; }
+.fz-start-col .fz-rows .warn { color: var(--warning); font-size: 12.5px; }
+
+/* Check a change: what each kind of step is checked for, and the verdict key. */
+.fz-what { margin-top: 16px; padding: 14px 16px; display: grid; gap: 12px 24px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.fz-what > div { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--ink-2); padding-left: 10px; border-left: 2px solid var(--line); }
+.fz-what > div b { font-size: 13.5px; color: var(--ink); }
+.fz-what-key { grid-column: 1 / -1; margin: 0; padding-top: 10px; border-top: 1px solid var(--line-2); display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 13px; color: var(--muted); }
+.fz-what-key b { margin-right: 5px; }
+
+/* Noisy neighbours: "53k ×3.6" and "10.5 ms ×16" stay on one line at laptop width. */
+.nb-tbl td.r { white-space: nowrap; }
 /* Fabric congestion */
-.cg-sec { margin-bottom: 12px; }
-.cg-sec .ph h2 small { font: 500 13px Inter, sans-serif; color: var(--muted); margin-left: 8px; }
-.cg-sec .ph .note { flex: 1 1 360px; text-align: right; margin: 0; }
-.cg-tbl th, .cg-tbl td { padding: 6px 10px; }
-.cg-tbl th:nth-child(1) { width: 20%; }
-.cg-tbl th:nth-child(2) { width: 22%; }
-.cg-tbl th:nth-child(3) { width: 14%; }
-.cg-tbl .r { text-align: right; }
-.cg-foot { padding: 0 16px 10px; margin: 0; }
+.cg-tbl th:nth-child(1) { width: 21%; }
+.cg-tbl th:nth-child(2) { width: 21%; }
+.cg-tbl th:nth-child(3) { width: 13%; }
+.cg-tbl .r { text-align: right; font-variant-numeric: tabular-nums; }
+.cg-tbl td:nth-child(2) { overflow-wrap: anywhere; }
 .cg-empty { padding: 14px 16px; }
 .cg-empty p { margin: 0; }
+
+/* Fabric page: the FI list scrolls inside its card (header pinned), so the two cards end close together. */
+.fz > .cols { align-items: start; }
+.fz .fz-fis { max-height: 432px; overflow-y: auto; }
+.fz .ph > .warn { font-size: 13px; font-weight: 600; }
 .cg-fab { font: 700 11px Inter, sans-serif; color: #fff; border-radius: 4px; padding: 0 5px; margin-left: 6px; }
 .cg-fab.fa { background: var(--fabric-a); }
 .cg-fab.fb { background: var(--fabric-b); }
 .op-tbl th:nth-child(1) { width: 20%; }
 .op-tbl th:nth-child(2) { width: 20%; }
 .op-tbl td.op-bad { color: var(--critical); font-weight: 600; }
+
+/* What changed: range beside the title, search and export on the right, kind chips on one compact row. */
+.chg-head { align-items: center; }
+.chg-head .seg button { min-width: 42px; padding: 0 10px; }
+.chg-head .st-act .inp { width: 220px; height: 32px; font-size: 13.5px; }
+.chg-kinds.chg-one { gap: 5px; padding: 12px 14px; border-bottom: 1px solid var(--line-2); }
+.chg-one .tog { min-height: 28px; padding: 0 9px; font-size: 12.5px; }
+.chg-one .tog::before { margin-right: 4px; font-size: 11px; }
+.chg-one .tog small { margin-left: 5px; padding: 0; background: none; color: var(--muted); font-size: 12px; }
+.chg-one .tog[aria-pressed="true"] small { background: none; color: rgba(255,255,255,.72); }
+
+/* Congestion and optics: long attached names stay on one line (full text on hover). */
+.cg-tbl td:nth-child(2) { overflow-wrap: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.op-tbl th:nth-child(1) { width: 22%; }
+.op-tbl th:nth-child(2) { width: 18%; }
+.op-tbl td.op-bad { color: var(--critical); }
+.fz .ph h2 > .note { font: 500 13px Inter, sans-serif; margin-left: 6px; }
+
+/* Flows: the scatter is a side check, kept small. */
+.fz-scatter { max-width: 620px; }
+.fz-pick .inp { max-width: none; }
+.op-tbl td.op-warn { color: var(--warning); font-weight: 600; }
+.fz-f.grow { flex: 1 1 150px; }
 .sh-wrap { overflow-x: auto; }
 .sh-grid { width: 100%; }
 .cg-tbl.sh-grid th:first-child { width: 18%; text-align: left; }
@@ -173,3 +253,38 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 .cg-tbl.sh-grid th:nth-child(n+2) { width: 9%; }
 .cg-tbl.sh-find th:nth-child(2) { width: 20%; }
 .cg-tbl.sh-find th:nth-child(3) { width: auto; }
+
+/* Switch health: section counts sit apart from the title; Pass is a quiet dot; check names wrap at laptop width. */
+.cg-sec .ph h2 small { font: 500 13px Inter, sans-serif; color: var(--muted); margin-left: 8px; }
+.sh-pass { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); opacity: .45; vertical-align: middle; }
+.sh-grid tbody tr:hover .sh-pass { opacity: .8; }
+.cg-tbl.sh-find td:nth-child(2) { white-space: normal; overflow: visible; }
+.cg-tbl.sh-find th:nth-child(2) { width: 24%; }
+.fz .sh-grid td { padding: 7px 10px; }
+.fz-how code { font-size: 12px; }
+
+/* Replication: the rule list folds beside the title; tiles as slim as the KPI rows elsewhere. */
+.st-head .rp-how { margin: 0; align-self: baseline; }
+.st-head .rp-how[open] { flex-basis: 100%; }
+.rp-tile { padding: 9px 14px; }
+.rp-tile b { font-size: 21px; line-height: 1.2; }
+.rp-sec .ph .note { font-size: 12.5px; }
+
+/* Flows: the scatter folds above the table (a side check, one click away); filters stay on one row at 1180. */
+.fz-scfold .fz-scatter { max-width: 560px; padding: 10px 14px 14px; }
+.fz-bar .fz-f.grow { min-width: 160px; }
+.fz-bar .fz-f.grow .inp { width: 100%; }
+
+/* Impact start: switches per fabric and every FI side, one click each, side by side. */
+.fz-start { grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); }
+.fz-start-fi .fz-rows { max-height: 216px; overflow-y: auto; }
+.fz-start-fi .fz-rows > li { padding: 4px 0; align-items: center; }
+.fz-start-fi .fz-rows > li > span:first-child { font-weight: 600; }
+.fz-fi-picks { display: inline-flex; gap: 6px; }
+.fz-fi-picks .btn.warn { color: var(--warning); border-color: currentColor; }
+
+/* Check a change: before the first check, the plan box and what SANset checks sit side by side. */
+.chk-start { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) 280px; align-items: stretch; }
+.chk-start .fz-what { margin-top: 0; grid-template-columns: 1fr; align-content: start; gap: 12px; }
+.chk-start .fz-what-key { flex-direction: column; gap: 4px; }
+@media (max-width: 1100px) { .chk-start { grid-template-columns: 1fr; } }

@@ -4,7 +4,7 @@ import "./fabric.css";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, enc, num, qs, type Issue, type SwitchDetail, type SwitchPort } from "../api";
+import { api, enc, fmtDateTime, num, qs, type Issue, type SwitchDetail, type SwitchPort } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
@@ -13,7 +13,7 @@ import { StaleNote } from "../components/Stale";
 
 function when(iso: string): string {
   const d = new Date(iso);
-  return isNaN(d.getTime()) || d.getFullYear() < 2000 ? "unknown" : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return isNaN(d.getTime()) || d.getFullYear() < 2000 ? "unknown" : fmtDateTime(d);
 }
 
 function FabricTag({ f }: { f: string }) {
@@ -45,8 +45,11 @@ const mapStates = ["ok", "busy", "drain", "errors", "down", "nozone"];
 
 function PortMap({ name, cells, fabric, pick, sel, title = true }: { name: string; cells: PortCell[]; fabric: string; pick: (port: string) => void; sel?: string; title?: boolean }) {
   const mods = new Map<string, PortCell[]>();
+  // "fc1/5" sits in module fc1; port-channels ("port-channel1") share one short "po" row.
+  const mod = (p: string) => (p.includes("/") ? p.split("/")[0] : "po");
+  const cellNo = (p: string) => (p.includes("/") ? p.split("/")[1] : p.replace(/^\D+/, ""));
   for (const c of cells) {
-    const m = c.Port.split("/")[0];
+    const m = mod(c.Port);
     mods.set(m, [...(mods.get(m) ?? []), c]);
   }
   return (
@@ -54,11 +57,11 @@ function PortMap({ name, cells, fabric, pick, sel, title = true }: { name: strin
       {title && <b className={fabric === "B" ? "lane-b-t" : "lane-a-t"}><Link to={`/fabric/${enc(name)}`}>{name}</Link></b>}
       {[...mods].map(([m, list]) => (
         <div key={m} className="fz-pmrow">
-          <span>{m}</span>
+          <span title={m === "po" ? "port-channels" : undefined}>{m}</span>
           {list.map((c) => (
             <button key={c.Port} type="button" className={`pc ${c.State}${sel === c.Port ? " sel" : ""}`} aria-pressed={sel === c.Port}
               title={`${name} ${c.Port}: ${stateLabel[c.State] ?? c.State}`} aria-label={`${c.Port}, ${stateLabel[c.State] ?? c.State}`}
-              onClick={() => pick(c.Port)}>{c.Port.split("/")[1]}</button>
+              onClick={() => pick(c.Port)}>{cellNo(c.Port)}</button>
           ))}
         </div>
       ))}
@@ -105,6 +108,8 @@ export function FabricList() {
     count("down") && `${count("down")} down`,
     count("errors") && `${count("errors")} with errors`,
     count("drain") && `${count("drain")} slow drain`,
+    count("busy") && `${count("busy")} over 70% busy`,
+    count("nozone") && `${count("nozone")} not zoned`,
   ].filter(Boolean) as string[];
   const a = sides.find((x) => x.Fabric === "A")?.Switches ?? [];
   const b = sides.find((x) => x.Fabric === "B")?.Switches ?? [];
@@ -113,20 +118,29 @@ export function FabricList() {
   const sym = h.Symmetry;
   const zoneDiff = Math.abs((sym.Zones.A ?? 0) - (sym.Zones.B ?? 0));
   const byDomain = new Map<string, typeof fis>();
-  for (const f of fis) byDomain.set(f.Domain, [...(byDomain.get(f.Domain) ?? []), f]);
+  for (const f of [...fis].sort((x, y) => x.Domain.localeCompare(y.Domain, undefined, { numeric: true }))) byDomain.set(f.Domain, [...(byDomain.get(f.Domain) ?? []), f]);
+  // Domains with an uplink down first; the rest scroll inside the card, so it ends level with Switches.
+  const weak = (list: typeof fis) => list.some((f) => f.UplinksUp < f.Uplinks);
+  const domains = [...byDomain].sort(([, x], [, y]) => Number(weak(y)) - Number(weak(x)));
+  const weakN = domains.filter(([, l]) => weak(l)).length;
   const short = (s: string) => s.replace(/^.*-(\w+-\d+)$/, "$1");
+  const mapLook = Object.values(h.Maps).reduce((n, cs) => n + cs.filter((c) => c.State !== "ok" && c.State !== "unused").length, 0);
+  // The Zones column only helps when some switch's zones could not be read.
+  const zonesCol = sw.some((s) => !s.ZonesRead) && sw.some((s) => s.ZonesRead);
   return (
     <div className="fz">
-      <div className="fz-head"><h1>Fabrics {sides.map((x) => x.Fabric).join(" and ")}</h1></div>
+      <div className="fz-head">
+        <h1>Fabrics and zones<small>{parts.length ? `ports: ${parts.join(" · ")}` : "every port normal"}, last hour</small></h1>
+        {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">Congestion</Link></div>}
+      </div>
       <StaleNote types={["mds"]} />
-      <div className="fz-sub">{parts.length ? `Ports: ${parts.join(", ")}.` : "Every port normal."} Last hour.</div>
       {!h.Metrics && <div className="note">No metrics store: port load and errors are unknown. Logins and zones still show.</div>}
 
       <div className="fz-cards">
         {sides.map((x) => (
           <section key={x.Fabric} className={`fz-card ${x.Fabric === "B" ? "fb" : "fa"}`} aria-label={`Fabric ${x.Fabric}`}>
             <div>
-              <h2>Fabric {x.Fabric}<small>{x.Switches.length} switches{x.Switches.length > 1 ? `, ${short(x.Switches[0])} to ${short(x.Switches[x.Switches.length - 1])}` : ""}</small></h2>
+              <h2 title={x.Switches.length > 1 ? `${short(x.Switches[0])} to ${short(x.Switches[x.Switches.length - 1])}` : undefined}>Fabric {x.Fabric}<small>{x.Switches.length} switch{x.Switches.length === 1 ? "" : "es"}</small></h2>
               <button type="button" className={`more ${x.Problems ? "warn" : ""}`} onClick={() => set({ fabric: x.Fabric, kind: "", page: 0 })}>{x.Problems ? `${num(x.Problems)} to look at` : "all normal"}</button>
             </div>
             <div className="fz-facts">
@@ -139,32 +153,12 @@ export function FabricList() {
         <section className="fz-card" aria-labelledby="h-sym">
           <div><h2 id="h-sym">A/B symmetry</h2></div>
           <div className="fz-facts">
-            <div><small>Hosts on one fabric</small><b className={sym.HostsOneFabric ? "crit" : undefined}>{num(sym.HostsOneFabric)}</b></div>
-            <div><small>HBAs offline</small><b className={sym.HBAsNotLoggedIn ? "crit" : undefined}>{num(sym.HBAsNotLoggedIn)}</b></div>
-            <div><small>Zone gap</small><b>{num(zoneDiff)}</b></div>
+            <div title="ESXi hosts with HBAs logged in on one fabric only"><small>One-fabric hosts</small><b className={sym.HostsOneFabric ? "crit" : undefined}>{num(sym.HostsOneFabric)}</b></div>
+            <div title="Host HBAs logged in to no polled switch"><small>HBAs offline</small><b className={sym.HBAsNotLoggedIn ? "crit" : undefined}>{num(sym.HBAsNotLoggedIn)}</b></div>
+            <div title={`Zones in A minus zones in B: ${num(sym.Zones.A ?? 0)} vs ${num(sym.Zones.B ?? 0)}`}><small>Zone gap</small><b>{num(zoneDiff)}</b></div>
           </div>
         </section>
       </div>
-
-      {pairs.length > 0 && (
-        <section className="pn" aria-labelledby="h-map">
-          <div className="ph">
-            <h2 id="h-map">Port maps</h2>
-            <label className="fz-f"><span className="sr-only">Switch pair</span>
-              <select className="sel" value={pair} onChange={(e) => set({ pair: Number(e.target.value) })}>
-                {pairs.map((p, i) => {
-                  const n = p.reduce((s, x) => s + (h.Maps[x] ?? []).filter((c) => c.State !== "ok" && c.State !== "unused").length, 0);
-                  return <option key={i} value={i}>{p.join(" + ")}{n ? ` (${n} to look at)` : ""}</option>;
-                })}
-              </select>
-            </label>
-            <MapLegend cells={pairNow.flatMap((x) => h.Maps[x] ?? [])} />
-          </div>
-          <div className="pb fz-pmaps fadein" key={pair}>
-            {pairNow.map((x) => <PortMap key={x} name={x} cells={h.Maps[x] ?? []} fabric={x === a[pair] ? "A" : "B"} pick={(p) => nav(`/fabric/${enc(x)}?port=${enc(p)}`)} />)}
-          </div>
-        </section>
-      )}
 
       <section className="pn" aria-labelledby="h-pp">
         <div className="ph">
@@ -189,7 +183,7 @@ export function FabricList() {
               {probs.slice(pg * per, pg * per + per).map((p) => (
                 <tr key={p.Switch + p.Port} className={p.State === "down" || p.State === "errors" ? "hot" : undefined}>
                   <td className="mono"><Link to={`/fabric/${enc(p.Switch)}?port=${enc(p.Port)}`}>{p.Switch} {p.Port}</Link></td>
-                  <td>{p.Host ? <Link to={`/hosts/${enc(p.Host.split("/")[0])}/${enc(p.Host.split("/")[1])}`}>{p.Attached}</Link> : <span className={p.WWPN ? "mono" : "muted"}>{p.Attached || "nothing logged in"}</span>}</td>
+                  <td>{p.Host ? <Link to={`/hosts/${enc(p.Host.split("/")[0])}/${enc(p.Host.split("/")[1])}`}>{p.Attached}</Link> : <span className={!p.Attached ? "muted" : p.Attached.includes(":") ? "mono" : undefined} title={p.WWPN || undefined}>{p.Attached || "nothing logged in"}</span>}</td>
                   <td><span className={p.Fabric === "B" ? "lane-b" : "lane-a"}>{p.Fabric}</span></td>
                   <td className={`n ${(p.CRC ?? 0) > 100 ? "crit" : (p.CRC ?? 0) > 0 ? "warn" : ""}`}>{p.CRC == null ? "–" : num(Math.round(p.CRC))}</td>
                   <td className={`n ${(p.TxWaitPct ?? 0) >= 1 ? "warn" : ""}`}>{p.TxWaitPct == null ? "–" : `${p.TxWaitPct.toFixed(1)}%`}</td>
@@ -212,6 +206,26 @@ export function FabricList() {
           )}
         </div>
       </section>
+
+      {pairs.length > 0 && (
+        <details className="fz-fold fz-mapfold">
+          <summary>Port maps<span className="fz-chev" />{mapLook > 0 && <span className="note">{num(mapLook)} to look at</span>}</summary>
+          <div className="fz-bar">
+            <label className="fz-f"><span className="sr-only">Switch pair</span>
+              <select className="sel" value={pair} onChange={(e) => set({ pair: Number(e.target.value) })}>
+                {pairs.map((p, i) => {
+                  const n = p.reduce((s, x) => s + (h.Maps[x] ?? []).filter((c) => c.State !== "ok" && c.State !== "unused").length, 0);
+                  return <option key={i} value={i}>{p.join(" + ")}{n ? ` (${n} to look at)` : ""}</option>;
+                })}
+              </select>
+            </label>
+            <MapLegend cells={pairNow.flatMap((x) => h.Maps[x] ?? [])} />
+          </div>
+          <div className="pb fz-pmaps fadein" key={pair}>
+            {pairNow.map((x) => <PortMap key={x} name={x} cells={h.Maps[x] ?? []} fabric={x === a[pair] ? "A" : "B"} pick={(p) => nav(`/fabric/${enc(x)}?port=${enc(p)}`)} />)}
+          </div>
+        </details>
+      )}
 
       <section className="pn" aria-labelledby="h-hyg">
         <div className="ph"><h2 id="h-hyg">Zoning hygiene</h2><span className="note">active zonesets</span></div>
@@ -237,19 +251,23 @@ export function FabricList() {
         <section className="pn">
           <div className="ph">
             <h2>Switches <span className="note">{num(sw.length)}</span></h2>
-            {sw.length > 0 && <span className="note">If down: <Link to="/impact?kind=fabric&value=A">fabric A</Link> · <Link to="/impact?kind=fabric&value=B">fabric B</Link></span>}
+            {sw.length > 0 && <span className="fz-acts"><span className="note">Impact:</span><Link className="btn xs" to="/impact?kind=fabric&value=A">Fabric A</Link><Link className="btn xs" to="/impact?kind=fabric&value=B">Fabric B</Link></span>}
           </div>
           {sw.length === 0 ? <div className="pb muted">No MDS switch configured.</div> : (
             <table>
-              <thead><tr><th>Switch</th><th className="n">Ports up</th><th className="n">ESXi HBAs</th><th>Zones</th><th /></tr></thead>
+              <thead><tr><th>Switch</th><th className="n">Ports up</th><th className="n">ESXi HBAs</th><th className="n" title="Ports with errors, slow drain, over 70% busy, down or not zoned">To look at</th>{zonesCol && <th>Zones</th>}<th /></tr></thead>
               <tbody>
                 {sw.map((s) => (
                   <tr key={s.Name}>
                     <td style={{ whiteSpace: "nowrap" }}><Link to={`/fabric/${enc(s.Name)}`}>{s.Name}</Link></td>
                     <td className="n">{num(s.PortsUp)} / {num(s.Ports)}</td>
                     <td className="n">{num(s.HostHBAs)}</td>
-                    <td title={`inventory from ${when(s.Collected)}`}>{s.ZonesRead ? "read" : <span className="muted">not read</span>}</td>
-                    <td className="n"><Link to={`/impact?kind=switch&value=${enc(s.Name)}`}>Impact</Link></td>
+                    <td className="n">{(() => {
+                      const n = (h.Maps[s.Name] ?? []).filter((c) => c.State !== "ok" && c.State !== "unused").length;
+                      return n ? <Link className="warn" to={`/fabric/${enc(s.Name)}?ports=look`}>{num(n)}</Link> : <span className="muted">0</span>;
+                    })()}</td>
+                    {zonesCol && <td title={`inventory from ${when(s.Collected)}`}>{s.ZonesRead ? "read" : <span className="muted">not read</span>}</td>}
+                    <td className="n fz-act"><Link to={`/impact?kind=switch&value=${enc(s.Name)}`}>Impact</Link></td>
                   </tr>
                 ))}
               </tbody>
@@ -257,19 +275,19 @@ export function FabricList() {
           )}
         </section>
         <section className="pn">
-          <div className="ph"><h2>Fabric interconnects <span className="note">{num(byDomain.size)} domains</span></h2></div>
+          <div className="ph"><h2>Fabric interconnects <span className="note">{num(byDomain.size)} domains</span></h2>{fis.length > 0 && <span className={weakN ? "warn" : "note"}>{weakN ? `${num(weakN)} with uplinks down` : "all uplinks up"}</span>}</div>
           {fis.length === 0 ? <div className="pb muted">No UCS domain configured.</div> : (
-            <div className="scroll" style={{ maxHeight: 520 }}>
+            <div className="scroll fz-fis" tabIndex={0} aria-label="Fabric interconnects table">
               <table>
                 <thead><tr><th>Domain</th><th className="n">vHBAs</th><th>FI-A uplinks</th><th>FI-B uplinks</th></tr></thead>
                 <tbody>
-                  {[...byDomain].map(([dom, list]) => (
+                  {domains.map(([dom, list]) => (
                     <tr key={dom}>
                       <td>{dom}</td>
                       <td className="n">{num(list.reduce((s2, f) => s2 + f.VHBAs, 0))}</td>
                       {["A", "B"].map((side) => {
                         const f = list.find((x) => x.Side === side);
-                        return <td key={side}>{f ? <><span className={f.UplinksUp < f.Uplinks ? "warn" : undefined}>{num(f.UplinksUp)} / {num(f.Uplinks)}</span> <Link className="note" to={`/impact?kind=fi&value=${enc(`${f.Domain}/${f.Side}`)}`}>impact</Link></> : "–"}</td>;
+                        return <td key={side}>{f ? <><span className={f.UplinksUp < f.Uplinks ? "warn" : undefined}>{num(f.UplinksUp)} / {num(f.Uplinks)}</span> <Link className="note fz-act" to={`/impact?kind=fi&value=${enc(`${f.Domain}/${f.Side}`)}`}>Impact</Link></> : "–"}</td>;
                       })}
                     </tr>
                   ))}
@@ -326,7 +344,7 @@ function PortTable({ sw, ports, health }: { sw: string; ports: SwitchPort[]; hea
                   )}
                 </td>
                 {/* Impact is judged on host HBA logins; an array (target) port would read as "nothing breaks". */}
-                <td className="n">{logins.some((l) => l.Host) && <Link to={`/impact?kind=port&value=${enc(`${sw}/${p.Port}`)}`}>Impact</Link>}</td>
+                <td className="n fz-act">{logins.some((l) => l.Host) && <Link to={`/impact?kind=port&value=${enc(`${sw}/${p.Port}`)}`}>Impact</Link>}</td>
               </tr>
             );
           })}
@@ -365,6 +383,8 @@ export function SwitchPage() {
   const shown = port ? ports.filter((p) => p.Port === port)
     : look ? ports.filter((p) => { const st = health.get(p.Port); return st && st !== "ok" && st !== "unused"; })
     : all ? ports : used;
+  const rank = (p: SwitchPort) => { const st = health.get(p.Port); return st === "down" || st === "errors" ? 0 : st && st !== "ok" && st !== "unused" ? 1 : 2; };
+  const sorted = port ? shown : [...shown].sort((x, y) => rank(x) - rank(y));
   const fsw = fq.data?.Switches?.find((s) => s.Name === name);
   const toLook = cells.filter((c) => c.State !== "ok" && c.State !== "unused").length;
   return (
@@ -372,6 +392,7 @@ export function SwitchPage() {
       <Link className="fz-back" to="/fabric">‹ Fabrics</Link>
       <div className="fz-head">
         <h1>{d.Name}</h1><FabricTag f={d.Fabric} /><HealthBadge kind="switch" name={d.Name} />
+        <span className="note">inventory {when(d.Collected)}</span>
         <div className="fz-acts">
           {fsw?.Available && <Link className="btn sm" to={`/flows?switch=${enc(name)}`}>Flows</Link>}
           <Link className="btn sm" to={`/impact?kind=switch&value=${enc(d.Name)}`}>Impact if down</Link>
@@ -389,7 +410,6 @@ export function SwitchPage() {
           <b>{!fq.data ? "–" : fsw?.Available ? num(fsw.Flows) : "off"}</b>
           <span>{fsw?.Available ? "flows (SAN Analytics)" : "SAN Analytics"}</span>
         </div>
-        <div className="fz-k"><b>{when(d.Collected)}</b><span>inventory</span></div>
       </div>
 
       {cells.length > 0 && (
@@ -417,7 +437,7 @@ export function SwitchPage() {
             )}
           </span>
         </div>
-        <PortTable sw={d.Name} ports={shown} health={health} />
+        <PortTable sw={d.Name} ports={sorted} health={health} />
       </section>
       <PathChanges related={`switch:${d.Name}`} what="this switch" />
     </div>

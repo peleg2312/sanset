@@ -7,7 +7,7 @@ import { Failed, Loading } from "../components/Status";
 import { ChangeList, when } from "../components/ChangeList";
 
 const PAGE = 50;
-const spans: [string, string][] = [["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"], ["90d", "90 days"]];
+const spans: [string, string, string][] = [["24h", "24h", "24 hours"], ["7d", "7d", "7 days"], ["30d", "30d", "30 days"], ["90d", "90d", "90 days"]];
 
 function toCSV(rows: Change[]): string {
   const esc = (s: string | number) => `"${String(s).replace(/"/g, '""')}"`;
@@ -47,10 +47,14 @@ export function HistoryPage() {
   const sum = Object.values(d.Kinds).reduce((a, b) => a + b, 0);
   return (
     <>
-      <div className="st-head">
-        <h1>What changed<small>{d.From ? `history since ${when(d.From)}` : "history starts with the next build"}</small></h1>
+      <div className="st-head chg-head">
+        <h1>What changed</h1>
+        <div className="seg sm" role="group" aria-label="How far back">
+          {spans.map(([v, l, full]) => <button key={v} type="button" aria-pressed={since === v} aria-label={`Last ${full}`} onClick={() => set({ since: v, offset: 0 })}>{l}</button>)}
+        </div>
         <div className="st-act">
-          <button type="button" className="btn sm" onClick={exportCSV} disabled={!d.Total}>Export list</button>
+          <input className="inp" type="search" placeholder="Name, WWPN, NAA, zone…" aria-label="Filter changes" value={text} onChange={(e) => setText(e.target.value)} />
+          <button type="button" className="btn sm" onClick={exportCSV} disabled={!d.Total}>Export CSV</button>
         </div>
       </div>
       {related && (
@@ -59,35 +63,34 @@ export function HistoryPage() {
         </div>
       )}
       <section className="pn">
-        <div className="ph chg-tools">
-          <div className="seg sm" role="group" aria-label="How far back">
-            {spans.map(([v, l]) => <button key={v} type="button" aria-pressed={since === v} onClick={() => set({ since: v, offset: 0 })}>{l}</button>)}
-          </div>
-          <input className="inp" type="search" placeholder="Name, WWPN, NAA, zone…" aria-label="Filter changes" value={text} onChange={(e) => setText(e.target.value)} style={{ width: 240 }} />
-        </div>
-        <div className="chg-kinds" role="group" aria-label="Kind of change">
+        <div className="chg-kinds chg-one" role="group" aria-label="Kind of change">
           <button type="button" className="tog" aria-pressed={!kind} onClick={() => set({ kind: "", offset: 0 })}>All<small>{num(sum)}</small></button>
           {kindsShown.map(([k, l]) => (
             <button key={k} type="button" className="tog" aria-pressed={kind === k} onClick={() => set({ kind: kind === k ? "" : k, offset: 0 })}>{l}<small>{num(d.Kinds[k] ?? 0)}</small></button>
           ))}
         </div>
         {rows.length === 0 ? (
-          <div className="empty">No changes{kind || q ? " match" : ""} in the last {spans.find(([v]) => v === since)?.[1] ?? since}.</div>
+          <div className="empty">No changes{kind || q ? " match" : ""} in the last {spans.find(([v]) => v === since)?.[2] ?? since}.</div>
         ) : (
           <div className="scroll"><ChangeList rows={rows} dim={r.isPlaceholderData} /></div>
         )}
         <div className="st-foot">
-          <span>{d.Total ? `${num(offset + 1)} to ${num(offset + rows.length)} of ${num(d.Total)}` : ""}</span>
-          <span style={{ display: "flex", gap: 6 }}>
-            <button type="button" className="btn xs" disabled={offset === 0} onClick={() => set({ offset: Math.max(0, offset - PAGE) })}>Previous</button>
-            <button type="button" className="btn xs" disabled={offset + PAGE >= d.Total} onClick={() => set({ offset: offset + PAGE })}>Next</button>
-          </span>
+          <span>{d.Total ? `${num(offset + 1)} to ${num(offset + rows.length)} of ${num(d.Total)} · ` : ""}{d.From ? `history since ${when(d.From)}` : "history starts with the next build"}</span>
+          {d.Total > PAGE && (
+            <span style={{ display: "flex", gap: 6 }}>
+              <button type="button" className="btn xs" disabled={offset === 0} onClick={() => set({ offset: Math.max(0, offset - PAGE) })}>Previous</button>
+              <button type="button" className="btn xs" disabled={offset + PAGE >= d.Total} onClick={() => set({ offset: offset + PAGE })}>Next</button>
+            </span>
+          )}
         </div>
       </section>
-      <p className="note" style={{ margin: "4px 2px" }}>
-        SANset compares each topology build with the one before (hourly, or when a source changes), so a change is known to within that window.
-        Sources missing from a build are not compared, so an outage never reads as removals.
-      </p>
+      <details className="how" style={{ margin: "4px 2px" }}>
+        <summary>How it's measured</summary>
+        <p>
+          Each topology build is compared with the one before (hourly, or when a source changes), so a change is known to within that window.
+          Sources missing from a build are not compared, so an outage never reads as removals.
+        </p>
+      </details>
     </>
   );
 }

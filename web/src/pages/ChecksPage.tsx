@@ -9,8 +9,12 @@ import { when } from "../components/ChangeList";
 
 const areas: [string, string][] = [["hosts", "Hosts and HBAs"], ["zoning", "Zoning"], ["vmware", "VMware"], ["ucs", "UCS"]];
 const PAGE = 25;
+const sevRank: Record<string, number> = { crit: 0, warn: 1, info: 2 };
 
 type SettingsLite = { can_edit: boolean; why?: string; version: string; checks: CheckIgnore[] };
+
+/** Titles say LUN, not device: "uses a device its host does not see" reads "uses a LUN …". Why/Fix text also uses device for a port, so it is left as is. */
+const lunTerm = (t: string) => t.replace(/\bdevices\b/g, "LUNs").replace(/\bdevice\b/g, "LUN");
 
 /** "today", "1 day ago", "12 days ago". */
 function age(iso: string): string {
@@ -33,13 +37,13 @@ export function ChecksPage() {
   return (
     <>
       <div className="st-head">
-        <h1>Health checks<small>{num(d.Passing)} of {num(ran)} pass · {num(d.Open)} open finding{d.Open === 1 ? "" : "s"}{d.Ignored ? ` · ${num(d.Ignored)} ignored` : ""}</small></h1>
+        <h1 title="Checked on every topology build from vCenter exports, MDS logins and zones, Unisphere and UCS Central">Health checks<small>{num(d.Passing)} of {num(ran)} pass · {num(d.Open)} open finding{d.Open === 1 ? "" : "s"}{d.Ignored ? ` · ${num(d.Ignored)} ignored` : ""}</small></h1>
       </div>
       <div className="st-kpis">
         {(["crit", "warn", "info"] as const).map((sev) => {
           const n = checks.filter((c) => c.Severity === sev).reduce((a, c) => a + c.Open, 0);
           return (
-            <div key={sev} className={`kpi${sev === "crit" && n ? " crit" : ""}`}>
+            <div key={sev} className={`kpi${n && sev !== "info" ? ` ${sev}` : ""}`}>
               <b>{num(n)}</b>
               <div><span>{sev === "crit" ? "Critical findings" : sev === "warn" ? "Warnings" : "Best-practice notes"}</span></div>
             </div>
@@ -47,8 +51,12 @@ export function ChecksPage() {
         })}
       </div>
       {areas.map(([area, label]) => {
-        const rows = checks.filter((c) => c.Area === area);
-        if (!rows.length) return null;
+        const all = checks.filter((c) => c.Area === area);
+        if (!all.length) return null;
+        // Critical, warning, notes, then not checked; passes fold into one line.
+        const rank = (c: CheckRow) => (!c.Ran ? 3 : sevRank[c.Severity] ?? 2);
+        const rows = all.filter((c) => !c.Ran || c.Open).sort((a, b) => rank(a) - rank(b) || b.Open - a.Open);
+        const pass = all.filter((c) => c.Ran && !c.Open);
         return (
           <section key={area} className="pn" aria-label={label}>
             <div className="ph"><h2>{label}</h2></div>
@@ -57,12 +65,19 @@ export function ChecksPage() {
                 <CheckItem key={c.ID} c={c} open={openId === c.ID} toggle={() => set({ open: openId === c.ID ? "" : c.ID })} />
               ))}
             </ul>
+            {pass.length > 0 && (
+              <details className="ck-pass" open={pass.some((c) => c.ID === openId) || undefined}>
+                <summary><span className="ck-dot ok" aria-hidden="true" />{num(pass.length)} pass</summary>
+                <ul className="ck-list">
+                  {pass.map((c) => (
+                    <CheckItem key={c.ID} c={c} open={openId === c.ID} toggle={() => set({ open: openId === c.ID ? "" : c.ID })} />
+                  ))}
+                </ul>
+              </details>
+            )}
           </section>
         );
       })}
-      <p className="note" style={{ margin: "4px 2px" }}>
-        Checked on every topology build from what SANset already reads (vCenter exports, MDS logins and zones, Unisphere, UCS Central). Nothing is changed on any system.
-      </p>
     </>
   );
 }
@@ -73,12 +88,13 @@ function CheckItem({ c, open, toggle }: { c: CheckRow; open: boolean; toggle: ()
     <li className={`ck-item${open ? " open" : ""}`}>
       <button type="button" className="ck-row" aria-expanded={open} onClick={toggle}>
         <span className={`ck-dot ${state}`} aria-hidden="true" />
-        <span className="ck-title">{c.Title}</span>
+        <span className="ck-title">{lunTerm(c.Title)}</span>
         <span className="ck-meta">
           {!c.Ran ? <span className="muted">not checked: {c.Note}</span>
-            : c.Open ? <>{c.Newest && <span className="note">newest {age(c.Newest)}</span>}<b className={c.Severity === "crit" ? "crit" : c.Severity === "warn" ? "warn" : ""}>{num(c.Open)}</b></>
+            : c.Open ? <>{c.Newest && age(c.Newest) === "today" && <span className="note">new today</span>}<b className={c.Severity === "crit" ? "crit" : c.Severity === "warn" ? "warn" : ""} title={c.Newest ? `Newest finding first seen ${when(c.Newest)}` : undefined}>{num(c.Open)}</b></>
               : <span className="tag ok">Pass</span>}
           {c.Ignored > 0 && <span className="note">{num(c.Ignored)} ignored</span>}
+          <span className="ck-chev" aria-hidden="true">›</span>
         </span>
       </button>
       {open && <CheckDetail c={c} />}

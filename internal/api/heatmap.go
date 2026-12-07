@@ -43,6 +43,9 @@ type HeatRow struct {
 	IOPS                  []*float64
 	Baseline              *float64 // 4-week median write latency, ms
 	Worst                 float64  // highest latency cell (or ratio to baseline when sorted that way)
+	// BaselineMissing: sorted by baseline, this row has no baseline yet, so
+	// Worst is its highest latency (ms), not a ratio. Such rows come last.
+	BaselineMissing bool `json:",omitempty"`
 }
 
 type heatmapResp struct {
@@ -52,6 +55,9 @@ type heatmapResp struct {
 	Rows   []HeatRow
 	Total  int // rows with data after filters
 	Errors []string
+	// BaselineMissing counts rows (after filters) with no baseline when sorted
+	// by baseline: they cannot be called within normal or off normal.
+	BaselineMissing int
 }
 
 func (s *Server) heatmap(w http.ResponseWriter, r *http.Request) {
@@ -91,6 +97,8 @@ func (s *Server) heatmap(w http.ResponseWriter, r *http.Request) {
 }
 
 // pickRows hides cells under minIOPS, scores, sorts worst first and pages.
+// Sorted by baseline, rows without a baseline (a fresh install has none for
+// four weeks) are kept and go after every row with a ratio, by latency.
 // It copies: the cached answer is shared.
 func pickRows(all *heatmapResp, by string, minIOPS float64, offset, limit int) *heatmapResp {
 	out := &heatmapResp{Range: all.Range, Cell: all.Cell, Cells: all.Cells, Errors: all.Errors, Rows: []HeatRow{}}
@@ -98,33 +106,44 @@ func pickRows(all *heatmapResp, by string, minIOPS float64, offset, limit int) *
 	for _, r := range all.Rows {
 		c := r
 		c.Latency = make([]*float64, len(r.Latency))
-		worst := 0.0
+		hasBase := r.Baseline != nil && *r.Baseline > 0
+		worst, ratio := 0.0, 0.0
 		for i, v := range r.Latency {
 			if v == nil || (minIOPS > 0 && (r.IOPS[i] == nil || *r.IOPS[i] < minIOPS)) {
 				continue
 			}
 			c.Latency[i] = v
-			score := *v
-			if by == "baseline" {
-				if r.Baseline == nil || *r.Baseline <= 0 {
-					continue
-				}
-				score = *v / *r.Baseline
+			worst = math.Max(worst, *v)
+			if by == "baseline" && hasBase {
+				score := *v / *r.Baseline
 				// What is off normal now outranks a routine peak earlier in the window:
 				// the last two cells count ten times.
 				if i >= len(r.Latency)-2 && score >= 2 {
 					score *= 10
 				}
+				ratio = math.Max(ratio, score)
 			}
-			worst = math.Max(worst, score)
 		}
 		if worst == 0 {
 			continue
 		}
 		c.Worst = worst
+		if by == "baseline" {
+			if hasBase {
+				c.Worst = ratio
+			} else {
+				c.BaselineMissing = true
+				out.BaselineMissing++
+			}
+		}
 		rows = append(rows, c)
 	}
-	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Worst > rows[j].Worst })
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].BaselineMissing != rows[j].BaselineMissing {
+			return !rows[i].BaselineMissing
+		}
+		return rows[i].Worst > rows[j].Worst
+	})
 	out.Total = len(rows)
 	if offset < len(rows) {
 		out.Rows = rows[offset:min(len(rows), offset+limit)]

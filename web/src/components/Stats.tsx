@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api, latState, ms, type VMStat } from "../api";
+import { api, latState, ms, ratio, type VMStat } from "../api";
 
 // Row cells ask for one VM's (or storage group's, or PowerFlex volume's) numbers; the batcher collects every key asked
 // for within 25 ms and makes one call, so a page of 100 virtual rows costs one request, not 100.
@@ -38,7 +38,8 @@ export function useStat(name: string, kind: StatKind = "vm") {
   return useQuery({ queryKey: ["stat", kind, name], queryFn: () => loadStat(kind, name), staleTime: 60_000, retry: false, enabled: name !== "" });
 }
 
-export function Spark({ points, state, w = 60, h = 22 }: { points: number[]; state?: string; w?: number; h?: number }) {
+/** A 24 h line. `fluid` fills the parent's width (up to 96 px in tables); the stroke keeps its weight when stretched. */
+export function Spark({ points, state, w = 60, h = 22, fluid }: { points: number[]; state?: string; w?: number; h?: number; fluid?: boolean }) {
   if (points.length < 2) return <span className="muted">–</span>;
   const max = Math.max(...points, 1);
   const min = Math.min(...points, 0);
@@ -46,40 +47,69 @@ export function Spark({ points, state, w = 60, h = 22 }: { points: number[]; sta
   const d = points.map((v, i) => `${i ? "L" : "M"}${(i * sx).toFixed(1)},${(h - 2 - ((v - min) / (max - min || 1)) * (h - 4)).toFixed(1)}`).join(" ");
   const stroke = state === "crit" ? "#cf3f1c" : state === "warn" ? "#8a5a00" : "#463c55";
   return (
-    <svg className="spark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
-      <path d={d} fill="none" stroke={stroke} strokeWidth={1.5} strokeLinejoin="round" />
+    <svg className={fluid ? "spark fluid" : "spark"} width={fluid ? "100%" : w} height={h} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio={fluid ? "none" : undefined} aria-hidden="true">
+      <path d={d} fill="none" stroke={stroke} strokeWidth={1.5} strokeLinejoin="round" vectorEffect={fluid ? "non-scaling-stroke" : undefined} />
     </svg>
   );
 }
 
-/** Write latency now, coloured by how far it is from the VM's last 24 hours. */
-export function LatencyCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
-  const q = useStat(name, kind);
-  if (q.isPending) return <span className="muted">…</span>;
-  if (q.isError || !q.data || q.data.Write == null) return <span className="muted">–</span>;
-  const base = median(q.data.Spark ?? []);
-  const st = latState(q.data.Write, base);
-  return <b className={st === "crit" ? "crit" : st === "warn" ? "warn" : undefined} style={{ fontWeight: st === "ok" ? 400 : 700 }}>{ms(q.data.Write)}</b>;
+/** A small shimmer while a cell's numbers load; "–" is kept for loaded-but-empty. */
+const CellSkel = () => <span className="skel cell-sk" aria-hidden="true" />;
+
+/** Never green-lit past this, whatever its normal: a chronically slow LUN or VM is still worth an eye. */
+export const SLOW_FLOOR_MS = 20;
+
+/**
+ * One colour rule for every latency cell (write and read): red = slow by the API's rule (>= 5 ms and >= 2x normal),
+ * amber = drifting from normal, or at/over SLOW_FLOOR_MS even when that is normal for it. Without a normal
+ * (read in lists, until the API sends ReadNormal) only the floor applies: no fixed 5 ms red that write would not get.
+ */
+export function cellState(now: number | null | undefined, normal: number | null | undefined): "crit" | "warn" | "ok" | "none" {
+  if (now == null) return "none";
+  const st = normal != null && normal > 0 ? latState(now, normal) : "ok";
+  return st === "ok" && now >= SLOW_FLOOR_MS ? "warn" : st;
 }
 
-/** Read latency now (no 24 h line for reads; coloured only when past the slow mark). */
+/** A latency, coloured by cellState, with "×normal" when it is off (or when it is past the floor). */
+function LatValue({ v, normal, what }: { v: number; normal: number | null | undefined; what: string }) {
+  const st = cellState(v, normal);
+  const hot = st === "crit" || st === "warn";
+  return (
+    <>
+      <b className={hot ? st : undefined} style={{ fontWeight: hot ? 700 : 400 }}>{ms(v)}</b>
+      {hot && normal != null && normal > 0 && <small className="lat-x" title={`Normal ${what}: ${ms(normal)}, median of the last 24 hours`}>{ratio(v / normal)}</small>}
+    </>
+  );
+}
+
+/** Write latency now against the median of its last 24 hours. */
+export function LatencyCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
+  const q = useStat(name, kind);
+  if (q.isPending) return <CellSkel />;
+  if (q.isError || !q.data || q.data.Write == null) return <span className="muted">–</span>;
+  return <LatValue v={q.data.Write} normal={median(q.data.Spark ?? [])} what="write" />;
+}
+
+/** Read latency now, by the same rule as write; "×normal" once the stats carry ReadNormal. */
 export function ReadCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
   const q = useStat(name, kind);
-  if (q.isPending) return <span className="muted">…</span>;
+  if (q.isPending) return <CellSkel />;
   const v = q.data?.Read;
   if (q.isError || v == null) return <span className="muted">–</span>;
-  return <span className={v >= 20 ? "crit" : v >= 5 ? "warn" : undefined}>{ms(v)}</span>;
+  return <LatValue v={v} normal={(q.data as VMStat & { ReadNormal?: number | null }).ReadNormal} what="read" />;
 }
 
 export function SparkCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
   const q = useStat(name, kind);
+  if (q.isPending) return <CellSkel />;
   const pts = q.data?.Spark ?? [];
-  return <Spark points={pts} state={latState(q.data?.Write, median(pts))} />;
+  return <Spark points={pts} state={cellState(q.data?.Write, median(pts))} w={96} fluid />;
 }
 
 export function IOPSCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
   const q = useStat(name, kind);
-  return <>{q.data?.IOPS != null ? Math.round(q.data.IOPS).toLocaleString("en-US") : "–"}</>;
+  if (q.isPending) return <CellSkel />;
+  return <>{q.data?.IOPS != null ? Math.round(q.data.IOPS).toLocaleString("en-US") : <span className="muted">–</span>}</>;
 }
 
 // The latency and sparkline cells of a row ask for the median of the same array: sort it once.

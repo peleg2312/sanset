@@ -3,24 +3,24 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { enc, issueText, num, type HBAHop } from "../api";
-import { Failed, Loading } from "../components/Status";
+import { Failed } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
 import "./vm.css";
 import { PathChanges } from "../components/ChangeList";
 
-type HBAState = { hop: HBAHop; ok: boolean; why: string };
+type HBAState = { hop: HBAHop; ok: boolean; why: string; short: string };
 
 function hbaState(hop: HBAHop): HBAState {
-  if (!hop.Switch) return { hop, ok: false, why: "Not logged in to any polled switch" };
-  if (hop.Zones === 0) return { hop, ok: false, why: "Logged in, but in no active zone" };
-  return { hop, ok: true, why: "Yes" };
+  if (!hop.Switch) return { hop, ok: false, why: "Not logged in to any polled switch", short: "Not logged in" };
+  if (hop.Zones === 0) return { hop, ok: false, why: "Logged in, but in no active zone", short: "In no zone" };
+  return { hop, ok: true, why: "Yes", short: "Yes" };
 }
 
 export function HostPage() {
   const { vc = "", name = "" } = useParams();
   const [allVMs, setAllVMs] = useState(false);
   const q = useQuery(hostQ(vc, name));
-  if (q.isPending) return <Loading what={name} />;
+  if (q.isPending) return <HostSkeleton name={name} />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
   // A logged-out HBA has no switch to tell its fabric; its UCS fabric interconnect side does.
@@ -40,20 +40,22 @@ export function HostPage() {
   for (const v of vms) byDs.set(v.Datastore || "no datastore", [...(byDs.get(v.Datastore || "no datastore") ?? []), v.Name]);
   const rdmVMs = vms.filter((v) => v.RDMs > 0);
   const profile = hops.find((h) => h.Profile)?.Profile;
+  // Fabric issues already show in the banner and the paths table.
+  const issues = (d.Issues ?? []).filter((i) => !["single_fabric", "hba_not_logged_in", "hba_not_zoned"].includes(i.Kind));
 
   let headline = "";
   let text = "";
   if (!knownFabric) {
-    headline = "Fabric state unknown.";
+    headline = "Fabric state unknown";
     text = "None of this host's HBAs log in to a polled switch, so SANset cannot tell whether a reboot keeps a path. Check that both fabrics are polled.";
   } else if (fabrics.size < 2) {
-    headline = `Storage runs on fabric ${[...fabrics].join("") || "none"} only.`;
-    text = `${broken.map((s) => s.hop.WWPN).join(", ")}: ${broken.map((s) => s.why.toLowerCase()).join("; ")}. Fabric ${lost.join(" and ")} has no working path, so one more failure stops storage for ${num(vms.length)} VMs. Fix the link first, then put the host into maintenance.`;
+    headline = `Storage runs on fabric ${[...fabrics].join("") || "none"} only`;
+    text = `${broken.map((s) => `HBA …${s.hop.WWPN.slice(-5)}: ${s.why.toLowerCase()}`).join("; ")}. ${fabrics.size ? `One more failure on fabric ${[...fabrics].join("")} stops storage for ${num(vms.length)} VMs.` : `No working path: storage for ${num(vms.length)} VMs is down.`} Fix fabric ${lost.join(" and ")} before maintenance.`;
   } else if (blind > 0) {
-    headline = `The host does not see ${num(blind)} device${blind > 1 ? "s" : ""} its VMs use.`;
+    headline = `The host does not see ${num(blind)} LUN${blind > 1 ? "s" : ""} its VMs use`;
     text = "Those VMs reach their disks through another host only, or not at all. Check masking on the array for this host's initiators before maintenance.";
   } else if (broken.length) {
-    headline = `${broken.length} HBA${broken.length > 1 ? "s" : ""} down, both fabrics still up.`;
+    headline = `${broken.length} HBA${broken.length > 1 ? "s" : ""} down, both fabrics still up`;
     text = "Storage survives a single failure, but redundancy is reduced. Fix it when you can.";
   }
 
@@ -61,22 +63,46 @@ export function HostPage() {
     <>
       <div className="pagehead hst">
         <div>
-          <h1>{d.Name} is {ready ? "ready" : "not ready"} for maintenance</h1>
+          <div className="ttl">
+            <h1>{d.Name}</h1>
+            <span className={`status ${ready ? "ok" : fabrics.size < 2 || blind ? "" : "warn"}`}>{ready ? "Ready for maintenance" : "Not ready for maintenance"}</span>
+          </div>
           <div className="ents">
             <Link className="ent" to={`/vms?view=hosts&cluster=${enc(d.Cluster)}`}><small>Cluster</small><b>{d.Cluster}</b></Link>
             <Link className="ent" to={`/vms?view=hosts&vc=${enc(vc)}`}><small>vCenter</small><b>{d.VC}</b></Link>
             {d.FI && <span className="ent static"><small>UCS</small><b>{d.FI}</b></span>}
             {profile && <span className="ent static"><small>Service profile</small><b>{profile}</b></span>}
-            <span className="fact">{num(d.LUNs)} LUNs seen, {num(vms.length)} VMs</span>
             <HealthBadge kind="host" name={`${d.VC}/${d.Name}`} />
           </div>
         </div>
         <div className="hst-acts">
-          <span className={`status ${ready ? "ok" : fabrics.size < 2 || blind ? "" : "warn"}`}>{ready ? "Both fabrics up" : fabrics.size < 2 ? "One fabric only" : "Check first"}</span>
-          <Link className="btn sm" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`}>Impact of taking it down</Link>
+          <Link className="btn sm" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`}>Impact</Link>
           {broken[0]?.hop.Switch && <Link className="btn sm" to={`/fabric/${enc(broken[0].hop.Switch)}`}>Open {broken[0].hop.Switch}</Link>}
           {d.URL && <a className="btn sm" href={d.URL} rel="noreferrer">Open in vCenter</a>}
         </div>
+      </div>
+
+      <div className="vstats" aria-label="At a glance">
+        <a className={`vstat${broken.length ? " crit" : ""}`} href="#h-hba">
+          <small>HBAs</small>
+          <b>{working.length} of {hops.length} up</b>
+          <span>{broken.length ? `${broken.length} ${broken.every((b) => b.short === broken[0].short) ? broken[0].short.toLowerCase() : "down"}` : hops.length ? "logged in and zoned" : "none in inventory"}</span>
+        </a>
+        <a className={`vstat${knownFabric && fabrics.size < 2 ? " crit" : ""}`} href="#h-hba">
+          <small>Fabrics</small>
+          <b>{!knownFabric ? "Unknown" : fabrics.size ? [...fabrics].sort().join(" + ") : "None"}{knownFabric && fabrics.size === 1 ? " only" : ""}</b>
+          <span>{!knownFabric ? "no HBA on a polled switch" : lost.length ? `fabric ${lost.join(" and ")} down` : "redundant"}</span>
+        </a>
+        <div className={`vstat${blind > 0 ? " crit" : ""}`}>
+          <small>LUNs</small>
+          <b>{num(d.LUNs)}</b>
+          <span>{blind > 0 ? `${num(blind)} of ${num(d.UsedLUNs)} in use not seen` : `${num(d.UsedLUNs)} in use, all seen`}</span>
+        </div>
+        <a className="vstat" href="#h-vms">
+          <small>VMs</small>
+          <b>{num(vms.length)}</b>
+          <span>{num(byDs.size)} datastore{byDs.size === 1 ? "" : "s"}{rdmVMs.length ? `, ${rdmVMs.length} with RDMs` : ""}</span>
+        </a>
       </div>
 
       {headline && (
@@ -86,18 +112,20 @@ export function HostPage() {
       )}
 
       <div className="cols hst-cols">
+        {/* Paths and the maintenance steps stacked on the left, so the long VM table on the right leaves no hole. */}
+        <div className="hst-left">
         <section className="pn" aria-labelledby="h-hba">
-          <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">one HBA per fabric, logged in and zoned</span></div>
+          <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">needs one working HBA per fabric</span></div>
           <div className="scroll">
             <table>
-              <thead><tr><th>Initiator</th><th>Fabric</th><th>Logged in</th><th>Through</th><th className="n">Paths</th></tr></thead>
+              <thead><tr><th>Initiator</th><th>Fabric</th><th>Logged in</th><th>Through</th><th className="n" title={`Of the ${num(d.UsedLUNs)} LUNs this host's VMs use`}>LUNs seen</th></tr></thead>
               <tbody>
-                {states.map(({ hop, ok, why }) => (
+                {states.map(({ hop, ok, why, short }) => (
                   <tr key={hop.WWPN} className={ok ? undefined : "hot"}>
                     <td className="mono">{hop.WWPN}</td>
                     <td>{hop.Fabric ? <span className={`tag ${hop.Fabric === "B" ? "lane-b" : "lane-a"}`}>{hop.Fabric}</span> : "?"}</td>
-                    <td>{ok ? "Yes" : <b className="crit">{why}</b>}</td>
-                    <td>
+                    <td>{ok ? "Yes" : <b className="crit" title={why}>{short}</b>}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>
                       {hop.UCSDomain ? <Link to={`/impact?kind=fi&value=${enc(`${hop.UCSDomain}/${hop.FISide}`)}`}>{hop.UCSDomain} FI-{hop.FISide}</Link> : null}
                       {hop.Switch ? <span className={hop.UCSDomain ? "sub" : undefined}><Link to={`/fabric/${enc(hop.Switch)}`}>{hop.Switch}</Link> {hop.Port}</span> : null}
                       {!hop.UCSDomain && !hop.Switch && <span className="muted">unknown</span>}
@@ -108,44 +136,45 @@ export function HostPage() {
               </tbody>
             </table>
           </div>
-          <p className="pb note" style={{ margin: 0 }}>
-            Paths count the {num(d.UsedLUNs)} devices this host's VMs use.
-            {fabrics.size === 1 && ` Each of them has a path on fabric ${[...fabrics][0]} only.`}
-            {blind > 0 && ` The host does not see ${num(blind)} of them.`}
-          </p>
         </section>
+        <section className="pn" aria-labelledby="h-before">
+          <div className="ph"><h2 id="h-before">Before maintenance</h2></div>
+          <ol className="pb" style={{ margin: 0, paddingLeft: 38, lineHeight: 1.7 }}>
+            {fabrics.size < 2 && knownFabric && <li><b>Bring fabric {lost.join(" and ")} back</b> (HBA {broken.map((s) => `…${s.hop.WWPN.slice(-5)}`).join(", ")}).</li>}
+            {blind > 0 && <li><b>Fix masking.</b> Add this host's initiators to the masking view of the {num(blind)} LUN{blind > 1 ? "s" : ""} it does not see.</li>}
+            <li><b>Move the {num(vms.length)} VMs off.</b> {rdmVMs.length ? `${rdmVMs.length} of them have RDMs (${rdmVMs.slice(0, 3).map((v) => v.Name).join(", ")}${rdmVMs.length > 3 ? "…" : ""}); check the target hosts see those LUNs too.` : "Every target host in the cluster should see the same datastores."}</li>
+            <li><b>After the reboot, verify.</b> Open this page again: every HBA logged in and zoned, both fabrics up.</li>
+          </ol>
+        </section>
+        </div>
         <section className="pn" aria-labelledby="h-vms">
-          <div className="ph"><h2 id="h-vms">Running on this host</h2><span className="note">{num(vms.length)} VMs, {num(byDs.size)} datastores{rdmVMs.length ? `, ${rdmVMs.length} with RDMs` : ""}</span></div>
-          <ul className="rows">
-            {[...byDs].slice(0, allVMs ? undefined : 8).map(([ds, names]) => (
-              <li key={ds}>
-                <span>{names.slice(0, 6).map((n, i) => <span key={n}>{i ? ", " : ""}<Link to={`/vms/${enc(vc)}/${enc(n)}`}>{n}</Link></span>)}{names.length > 6 ? ` and ${names.length - 6} more` : ""}</span>
-                <span className="note">{ds}</span>
-              </li>
-            ))}
-            {!vms.length && <li><span className="muted">No VMs.</span><span /></li>}
-          </ul>
-          {byDs.size > 8 && <div className="pb" style={{ paddingTop: 0 }}><button type="button" className="linkish" onClick={() => setAllVMs(!allVMs)}>{allVMs ? "Show fewer" : `Show all ${byDs.size} datastores`}</button></div>}
+          <div className="ph"><h2 id="h-vms">Running on this host</h2><span className="note">by datastore</span></div>
+          <div className="scroll">
+            <table className="hst-vms">
+              <thead><tr><th>Datastore</th><th>VMs</th><th className="n">Count</th></tr></thead>
+              <tbody>
+                {[...byDs].slice(0, allVMs ? undefined : 8).map(([ds, names]) => (
+                  <tr key={ds}>
+                    <td className="mono">{ds}</td>
+                    <td>{names.slice(0, 6).map((n, i) => <span key={n}>{i ? ", " : ""}<Link to={`/vms/${enc(vc)}/${enc(n)}`}>{n}</Link></span>)}{names.length > 6 ? `, +${names.length - 6}` : ""}</td>
+                    <td className="n">{num(names.length)}</td>
+                  </tr>
+                ))}
+                {!vms.length && <tr><td colSpan={3} className="muted">No VMs.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          {byDs.size > 8 && <div className="pb hst-more"><button type="button" className="linkish" aria-expanded={allVMs} onClick={() => setAllVMs(!allVMs)}>{allVMs ? "Show fewer" : `Show all ${byDs.size} datastores`}</button></div>}
         </section>
       </div>
 
       <PathChanges related={`host:${d.VC}/${d.Name}`} what="this host's storage paths" />
 
-      <section className="pn" aria-labelledby="h-before">
-        <div className="ph"><h2 id="h-before">Before maintenance</h2></div>
-        <ol className="pb" style={{ margin: 0, paddingLeft: 38, lineHeight: 1.7 }}>
-          {fabrics.size < 2 && knownFabric && <li><b>Bring fabric {lost.join(" and ")} back.</b> {broken.map((s) => `${s.hop.WWPN}: ${s.why.toLowerCase()}`).join("; ")}. Done when every HBA shows {num(d.SeenLUNs)} of {num(d.UsedLUNs)} paths.</li>}
-          {blind > 0 && <li><b>Fix masking.</b> Add this host's initiators to the masking view of the {num(blind)} device{blind > 1 ? "s" : ""} it does not see.</li>}
-          <li><b>Move the {num(vms.length)} VMs off.</b> {rdmVMs.length ? `${rdmVMs.length} of them have RDMs (${rdmVMs.slice(0, 3).map((v) => v.Name).join(", ")}${rdmVMs.length > 3 ? "…" : ""}); check the target hosts see those devices too.` : "Every target host in the cluster should see the same datastores."}</li>
-          <li><b>After the reboot, verify.</b> Open this page again: every HBA logged in and zoned, both fabrics up.</li>
-        </ol>
-      </section>
-
-      {(d.Issues ?? []).length > 0 && (
+      {issues.length > 0 && (
         <section className="pn" aria-labelledby="h-prob">
           <div className="ph"><h2 id="h-prob">Problems on this host and its VMs</h2></div>
           <ul className="rows">
-            {[...groupBy(d.Issues ?? [], (i) => i.Kind)].map(([kind, list]) => (
+            {[...groupBy(issues, (i) => i.Kind)].map(([kind, list]) => (
               <li key={kind}>
                 <span>
                   <span className="tag crit">{issueText[kind] ?? kind}</span>{" "}
@@ -158,6 +187,27 @@ export function HostPage() {
         </section>
       )}
     </>
+  );
+}
+
+/** The page while the host loads: its name from the URL at once, the rest as placeholders. */
+function HostSkeleton({ name }: { name: string }) {
+  return (
+    <div role="status" aria-busy="true" aria-label={`Loading ${name}`} style={{ display: "contents" }}>
+      <div className="pagehead hst">
+        <div>
+          <div className="ttl"><h1>{name}</h1><span className="status pending">Checking…</span></div>
+          <div className="ents" aria-hidden="true">{[90, 140, 90].map((w, i) => <span key={i} className="skel" style={{ width: w, height: 32, borderRadius: 999 }} />)}</div>
+        </div>
+      </div>
+      <div className="vstats" aria-hidden="true">
+        {["HBAs", "Fabrics", "LUNs", "VMs"].map((l) => <div key={l} className="vstat"><small>{l}</small><span className="skel" style={{ width: 60, height: 22, margin: "2px 0" }} /><span>{"\u00a0"}</span></div>)}
+      </div>
+      <div className="cols hst-cols" aria-hidden="true">
+        <section className="pn"><div className="pb"><div className="skel" style={{ height: 140, borderRadius: 10 }} /></div></section>
+        <section className="pn"><div className="pb"><div className="skel" style={{ height: 140, borderRadius: 10 }} /></div></section>
+      </div>
+    </div>
   );
 }
 

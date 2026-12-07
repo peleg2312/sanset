@@ -162,7 +162,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		group(v).Hot = 5.3
 		v.Hot = 5.8
 	}
-	if v := p.pick("pmax-few-devices", "A few devices slow while the group average is normal (SAN Analytics)", "host", true); v != nil {
+	if v := p.pick("pmax-few-devices", "A few LUNs slow while the group average is normal (SAN Analytics)", "host", true); v != nil {
 		for _, w := range p.hbas(v) {
 			p.flowHot[p.fcid[w]] = [2]float64{6.5, 0}
 		}

@@ -1,5 +1,6 @@
 import { Fragment, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { api, num, type Sources, type SourceStatus } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
@@ -37,8 +38,8 @@ const needs: [string, string, string, string, string][] = [
 function ago(t: number | null): string {
   if (t === null) return "never";
   const s = Math.max(0, Date.now() / 1000 - t);
-  if (s < 90) return `${Math.round(s)} s ago`;
-  if (s < 5400) return `${Math.round(s / 60)} min ago`;
+  if (s < 45) return "just now";
+  if (s < 5400) return `${Math.max(1, Math.round(s / 60))} min ago`;
   if (s < 172800) return `${Math.round(s / 3600)} h ago`;
   return `${Math.round(s / 86400)} days ago`;
 }
@@ -106,12 +107,19 @@ export function SourcesPage() {
   const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["stale", "Stale numbers", count("stale")], ["healthy", "Healthy", count("healthy")]];
   return (
     <>
-      <div className="pagehead"><h1>{num(all.length)} sources{failing ? `, ${failing} failing` : late ? `, ${late} late` : ", all healthy"}</h1></div>
+      <div className="pagehead">
+        <h1>Sources<small>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : "all healthy"}{failing && late ? `, ${late} late` : ""}</small></h1>
+        <Link className="more" to="/settings">Edit in Settings</Link>
+      </div>
       {q.data.Error && <div className="err">Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</div>}
-      <StaleNote types={types} />
+      {/* A stale type whose stale sources all have their own alert below needs no second note. */}
+      <StaleNote types={types.filter((t) => !all.every((x) => x.Type !== t || !isStale(x) || x.Status === "failing" || x.Status === "late"))} />
       {bad.map((x) => (
         <div key={x.Name} className="src-alert" role="alert">
-          <span><b>{x.Name}</b> ({typeName[x.Type] ?? x.Type}) is {x.Status}{x.Why ? `: ${x.Why}` : ""}</span>
+          <span>
+            <b>{x.Name}</b> ({typeName[x.Type] ?? x.Type}) is {x.Status}{x.Why ? `: ${x.Why}` : ""}
+            {isStale(x) && <>. Its numbers are {ageText(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds ?? 0)} old.</>}
+          </span>
           <button type="button" className="btn xs" onClick={() => show(x)}>Details</button>
         </div>
       ))}
@@ -128,25 +136,30 @@ export function SourcesPage() {
         </div>
         <div className="scroll">
           <table>
-            <thead><tr><th>Source</th><th className="n">Instances</th><th>Version</th><th>How it is read</th><th>Every</th><th>Last run</th><th className="n">Objects</th><th /></tr></thead>
+            <thead><tr><th>Source</th><th className="n">Instances</th><th>Version</th><th>Every</th><th>Last run</th><th className="n">Objects</th><th /></tr></thead>
             <tbody>
               {byType.map((g) => (
                 <Fragment key={g.t}>
                   <tr className={g.bad.length || g.stale.length ? "hot" : open === g.t ? "src-open" : undefined}>
-                    <td><b>{typeName[g.t] ?? g.t}</b></td>
+                    <td style={{ whiteSpace: "nowrap" }} title={how[g.t]}><b>{typeName[g.t] ?? g.t}</b></td>
                     <td className="n">{num(g.list.length)}</td>
                     <td>{g.versions.join(", ") || <span className="muted">not reported</span>}</td>
-                    <td className="note">{how[g.t] ?? ""}</td>
                     <td>{[...new Set(g.list.map((x) => x.Interval))].join(", ")}</td>
                     <td>
-                      {g.bad.length ? <b className="crit">{g.bad.map((x) => `${x.Name} ${x.Status}`).join(", ")}</b> : ago(g.last || null)}
+                      {g.bad.length ? (
+                        <span style={{ whiteSpace: "nowrap" }}>
+                          {g.bad.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => show(x)} title={x.Why || "Show this source"}>{x.Name} {x.Status}</button></Fragment>)}
+                          {g.list.length > g.bad.length && g.last > 0 && <span className="muted"> · others {ago(g.last)}</span>}
+                        </span>
+                      ) : ago(g.last || null)}
                       {g.stale.length > 0 && <small className="src-stale" style={{ display: "block" }}>stale numbers: {g.stale.map((x) => x.Name).join(", ")}</small>}
                     </td>
                     <td className="n">{num(Math.round(g.objects))}</td>
                     <td><button type="button" className="more" aria-expanded={open === g.t} onClick={() => toggle(g.t)}>{open === g.t ? "Hide" : g.list.length > 1 ? `All ${g.list.length}` : "Details"}</button></td>
                   </tr>
                   {open === g.t && (
-                    <tr className="fadein"><td colSpan={8} style={{ background: "var(--sand)", padding: 0 }}>
+                    <tr className="fadein"><td colSpan={7} style={{ background: "var(--sand)", padding: 0 }}>
+                      {how[g.t] && <p className="note" style={{ margin: 0, padding: "8px 12px 2px", fontSize: 12.5 }}>{how[g.t]}.</p>}
                       <table className="src-sub">
                         <thead><tr><th>Source</th><th>Version</th><th>Every</th><th>Last success</th><th className="n">Last pull</th><th className="n">Objects</th><th className="n">Calls</th><th className="n">Failures, 1 h</th></tr></thead>
                         <tbody>{g.list.filter(match).map((x) => <Row key={x.Name} s={x} age={ages.get(`${x.Type}/${x.Name}`)} />)}</tbody>
@@ -160,30 +173,15 @@ export function SourcesPage() {
         </div>
         {byType.length === 0 && <div className="empty">No sources match.</div>}
       </section>
-      <section className="pn" aria-labelledby="h-fresh">
-        <div className="ph"><h2 id="h-fresh">Freshness</h2><span className="note">Age of last successful poll</span></div>
-        <div className="src-fresh">
-          <div className="src-cells">
-            {all.map((x) => (
-              <span key={x.Type + x.Name} title={`${x.Name}: ${x.Status}, ${ago(x.LastSuccess)}`} className={`pc ${x.Status === "failing" ? "errors" : x.Status === "late" || isStale(x) ? "drain" : x.Status === "healthy" ? "" : "unused"}`} />
-            ))}
-          </div>
-          <div className="pmlegend">
-            <span><span className="pc" />On time: {count("healthy")}</span>
-            <span><span className="pc drain" />Late or stale: {all.filter((x) => x.Status === "late" || (x.Status !== "failing" && isStale(x))).length}</span>
-            <span><span className="pc errors" />Failing: {all.filter((x) => x.Status === "failing").map((x) => x.Name).join(", ") || 0}</span>
-          </div>
-        </div>
-      </section>
-      <section className="pn" aria-labelledby="h-needs">
-        <div className="ph"><h2 id="h-needs">What each system needs</h2><span className="note">Check each vendor's compatibility matrix</span></div>
+      <details className="pn pn-fold">
+        <summary><h2>What each system needs</h2><span className="note">versions, accounts, ports</span></summary>
         <div className="scroll">
           <table className="src-needs">
             <thead><tr><th>System</th><th>Version</th><th>Account</th><th>Port</th><th>Notes</th></tr></thead>
             <tbody>{needs.map(([a, b, c, d, e]) => <tr key={a}><td><b>{a}</b></td><td>{b}</td><td>{c}</td><td>{d}</td><td className="note">{e}</td></tr>)}</tbody>
           </table>
         </div>
-      </section>
+      </details>
     </>
   );
 }

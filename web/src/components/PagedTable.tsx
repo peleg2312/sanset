@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
@@ -11,12 +11,36 @@ const PAGE = 100;
 // Scroll position per query key, so Back returns to the same row. Module-level: it outlives the page.
 const scrollAt = new Map<string, number>();
 
+// At least 1280 px wide: pages show their optional columns (read latency, 24 h line, vCenter) only then,
+// so a 1180 px laptop gets no sideways scroll.
+const wideMQ = window.matchMedia("(min-width: 1280px)");
+export const useWide = () => useSyncExternalStore((cb) => { wideMQ.addEventListener("change", cb); return () => wideMQ.removeEventListener("change", cb); }, () => wideMQ.matches);
+
+/**
+ * The element's top in the page, kept current, so a scroll box can run to the bottom of the viewport:
+ * height calc(100dvh - top - 16px). Content above (KPIs, causes) can load later and push it down.
+ */
+export function useFillTop(el: RefObject<HTMLElement | null>, on = true) {
+  const [top, setTop] = useState(0);
+  useLayoutEffect(() => {
+    if (!on) return;
+    const measure = () => { if (el.current) setTop(Math.round(el.current.getBoundingClientRect().top + window.scrollY)); };
+    measure();
+    window.addEventListener("resize", measure);
+    const ro = new ResizeObserver(measure);
+    ro.observe(document.body);
+    return () => { window.removeEventListener("resize", measure); ro.disconnect(); };
+  }, [on, el]);
+  return top;
+}
+
 // PagedTable shows a server-paged, server-sorted list with a virtualised
 // body: only the visible rows are in the DOM and the next page loads as you
 // scroll, so 36k VMs stay fast. Columns take their width from the column's `size`
 // (a weight, table-layout fixed) so they do not shift as rows load.
 // While the first page loads it shows skeleton rows at the row height; while a new
 // sort or filter loads it keeps the old rows, faded, so the table never jumps.
+// Without a `height` the box fills the viewport below its own top (one scrollbar, as many rows as fit).
 export function PagedTable<T>(props: {
   queryKey: unknown[];
   url: (offset: number, limit: number) => string;
@@ -26,7 +50,9 @@ export function PagedTable<T>(props: {
   sortable: Record<string, string>; // column id -> server sort key; "-key" sorts descending on the first click (latency, counts)
   label: string;
   height?: number;
+  onClear?: () => void; // a filter is on: shows the "N match" line and "Clear filters" in the empty state
   rowHeight?: number; // first guess per row; rows are measured once drawn
+  fit?: boolean; // one-line cells that end in an ellipsis: columns may shrink to 75% of their size before the box scrolls sideways
 }) {
   const { queryKey, url, columns, sort, onSort, sortable, label, rowHeight = 55 } = props;
   const key = JSON.stringify(queryKey);
@@ -47,6 +73,7 @@ export function PagedTable<T>(props: {
   const total = q.data?.pages[0]?.Total ?? 0;
   const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel(), manualSorting: true });
   const box = useRef<HTMLDivElement>(null);
+  const top = useFillTop(box, props.height == null);
   const v = useVirtualizer({
     count: rows.length,
     getScrollElement: () => box.current,
@@ -83,7 +110,7 @@ export function PagedTable<T>(props: {
     if (nearEnd && q.hasNextPage && !q.isFetchingNextPage) q.fetchNextPage();
   }, [nearEnd, q]);
 
-  if (q.isError) return <Failed error={q.error} />;
+  if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const padTop = items[0]?.start ?? 0;
   const padBottom = last ? v.getTotalSize() - last.end : 0;
   const desc = sort.startsWith("-");
@@ -91,14 +118,17 @@ export function PagedTable<T>(props: {
   const sizes = table.getAllLeafColumns().map((c) => c.getSize());
   const sum = sizes.reduce((a, b) => a + b, 0);
   const busy = q.isPending || q.isPlaceholderData;
+  const empty = q.isSuccess && rows.length === 0;
+  const filtered = !!props.onClear;
   return (
     <div className="pt">
-      <p className="note pt-count" aria-live="polite">
-        {q.isPending ? `Loading ${label}…` : <>{num(total)} {label}{rows.length < total ? <span className="muted">, {num(rows.length)} loaded{q.isFetchingNextPage ? ", loading more…" : ""}</span> : null}</>}
+      {/* The page header already shows the full count: the line shows only when a filter narrows it. */}
+      <p className={filtered ? "note pt-count" : "sr-only"} aria-live="polite">
+        {q.isPending ? `Loading ${label}…` : <>{num(total)} {label}{filtered ? " match" : ""}</>}
         {q.isPlaceholderData && <span className="pt-upd">updating…</span>}
       </p>
-      <div ref={box} className={`scroll pt-box${q.isPlaceholderData ? " pt-busy" : ""}`} style={{ height: props.height ?? 640 }} tabIndex={0} aria-label={`${label} table`} aria-busy={busy} onScroll={onScroll}>
-        <table className="fixed" style={{ minWidth: sum }}>
+      <div ref={box} className={`scroll pt-box${q.isPlaceholderData ? " pt-busy" : ""}`} style={empty ? { height: "auto" } : props.height != null ? { height: props.height } : { height: `calc(100dvh - ${top}px - 16px)`, minHeight: 360 }} tabIndex={0} aria-label={`${label} table`} aria-busy={busy} onScroll={onScroll}>
+        <table className="fixed" style={{ minWidth: props.fit ? Math.round(sum * 0.75) : sum }}>
           <colgroup>{sizes.map((w, i) => <col key={i} style={{ width: `${(100 * w) / sum}%` }} />)}</colgroup>
           <thead>
             {table.getHeaderGroups().map((hg) => (
@@ -148,9 +178,18 @@ export function PagedTable<T>(props: {
               );
             })}
             {padBottom > 0 && <tr style={{ height: padBottom }} aria-hidden="true" />}
+            {q.hasNextPage && rows.length > 0 && (
+              <tr className="pt-sk pt-more" aria-hidden="true" style={{ height: rowHeight }}>
+                {sizes.map((_, j) => <td key={j}><span className="skel" style={{ width: `${[60, 40, 50][j % 3]}%` }} /></td>)}
+              </tr>
+            )}
           </tbody>
         </table>
-        {q.isSuccess && rows.length === 0 && <div className="empty">Nothing matches these filters.</div>}
+        {empty && (
+          <div className="empty pt-empty">
+            No {label} match.{props.onClear && <> <button type="button" className="linkish" onClick={props.onClear}>Clear filters</button></>}
+          </div>
+        )}
       </div>
     </div>
   );

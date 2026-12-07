@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import "./fabric.css";
 import { api, enc, postJSON, type AIStatus, type PlanCheck, type PlanResp } from "../api";
 
 const verdictText: Record<PlanCheck["Verdict"], string> = { safe: "Safe", check: "Check", stop: "Stop", unknown: "Not checked" };
@@ -75,23 +76,38 @@ export function ChangePage() {
   const model = st.data?.Model;
   return (
     <>
-      <div className="pagehead">
-        <h1>Check a change</h1>
-        <span className="note">{model ? `${model} reads the plan; SANset checks each step` : "SANset reads the plan by the names it knows (host, switch, port, fabric, FI, NAA)"}</span>
+      <div className="st-head">
+        <h1>Check a change<small>verdict per step, before the CAB</small></h1>
       </div>
+      <div className={!r && !check.isPending ? "chk-start" : undefined}>
       <section className="pn">
         <div className="pb">
           <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) check.mutate(text); }}>
-            <label htmlFor="plan" className="note">Paste the change plan as written: a CAB ticket, an email, a list of NAAs. Nothing is changed anywhere.</label>
-            <textarea id="plan" className="plan-in" rows={8} value={text} onChange={(e) => setText(e.target.value)} placeholder={example} spellCheck={false} />
+            <label htmlFor="plan" className="note">Paste the plan: CAB ticket, email or NAA list. {model ? `${model} reads it; SANset checks each step.` : "SANset finds hosts, switches, ports, fabrics, FIs and NAAs in it."}</label>
+            <textarea id="plan" className="plan-in" rows={9} value={text} onChange={(e) => setText(e.target.value)} placeholder={example} spellCheck={false} />
             <div className="plan-actions">
-              <button type="submit" className="btn primary" disabled={!text.trim() || check.isPending}>{check.isPending ? "Checking…" : "Check the plan"}</button>
-              {!text && <button type="button" className="btn sm" onClick={() => setText(example)}>Use an example</button>}
+              <button type="submit" className="btn sm primary" disabled={!text.trim() || check.isPending}>{check.isPending ? "Checking…" : "Check the plan"}</button>
+              {!text && <button type="button" className="btn sm" onClick={() => { setText(example); check.mutate(example); }}>Try the example</button>}
             </div>
           </form>
           {check.isError && <p className="crit" role="alert">Could not check: {check.error.message}</p>}
         </div>
       </section>
+      {!r && !check.isPending && (
+        <section className="pn fz-what" aria-label="What SANset checks">
+          <div><b>Switch, port, FI, fabric</b><span>VMs that lose every path</span></div>
+          <div><b>Host reboot</b><span>Can the rest of its cluster take its VMs</span></div>
+          <div><b>NAA list</b><span>LUNs still in use, or to unmask first</span></div>
+          <div><b>Several network steps</b><span>VMs cut off only if done in one window</span></div>
+          <p className="fz-what-key">
+            <span><b className="plan-v plan-v-safe">Safe</b> nothing loses access</span>
+            <span><b className="plan-v plan-v-check">Check</b> confirm first</span>
+            <span><b className="plan-v plan-v-stop">Stop</b> VMs lose access</span>
+          </p>
+        </section>
+      )}
+      </div>
+      {check.isPending && <span className="skel skel-pn" style={{ height: 220, marginTop: 16 }} aria-hidden="true" />}
       {r && (
         <section className="pn plan-out" aria-live="polite">
           <div className="ph">

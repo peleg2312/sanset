@@ -1,10 +1,10 @@
 import "./storage.css";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayLabel, bytes, enc, num, platformName, platformOf, qs, type Estate, type LUNRow, type Summary } from "../api";
-import { PagedTable } from "../components/PagedTable";
+import { PagedTable, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
 import { StaleNote } from "../components/Stale";
@@ -14,34 +14,50 @@ type ArrayGroup = { Array: string; Group: string; Devices: number };
 
 const gkey = (r: LUNRow) => (r.Array && r.Group ? `${r.Array}/${r.Group}` : "");
 
+// Rows of one storage group sit together (sorted by group latency): the group's numbers show on its
+// first row and are quiet on the rows after, so the eye finds each group once.
+type Ctx = { row: { index: number; original: LUNRow }; table: { getRowModel: () => { rows: { original: LUNRow }[] } } };
+const repeat = (c: Ctx) => {
+  const k = gkey(c.row.original);
+  const prev = c.table.getRowModel().rows[c.row.index - 1];
+  return !!k && !!prev && gkey(prev.original) === k;
+};
+const groupCell = (c: Ctx, el: ReactNode) => repeat(c) ? <span className="st-rep" title="Same storage group as the row above">{el}</span> : el;
+
 function usedBy(r: LUNRow) {
   if (r.RDMNoHosts) return <><span className="tag crit">stale RDM</span><span className="sub">{r.RDMNames || "VM"}, no host sees it</span></>;
   if (r.Kind === "datastore") return <>{r.DatastoreNames}<span className="sub">datastore, {num(r.VMs)} VM{r.VMs === 1 ? "" : "s"}, {num(r.Hosts)} host{r.Hosts === 1 ? "" : "s"}</span></>;
   if (r.Kind === "rdm") return <>{r.RDMNames}{r.RDMVMs > 3 ? ` +${r.RDMVMs - 3}` : ""}<span className="sub">RDM, {num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it</span></>;
   if (r.Kind === "conflict") return <><span className="tag crit">datastore and RDM</span><span className="sub">{r.DatastoreNames}; {r.RDMNames}</span></>;
-  if (r.Kind === "unused") return <><span className="warn">Nothing</span><span className="sub">{num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it, no datastore or VM</span></>;
+  if (r.Kind === "unused") return <><span className="warn">Unused</span><span className="sub">{num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it, no datastore or VM</span></>;
   return r.Kind;
 }
 
 const col = createColumnHelper<LUNRow>();
 const columns = [
   col.accessor("NAA", {
-    id: "naa", header: "Device", size: 150, cell: (c) => {
+    id: "naa", header: "LUN", size: 140, cell: (c) => {
       const r = c.row.original;
       const pf = platformOf(r.NAA);
       return <><Link className="mono" to={`/luns/${enc(r.NAA)}`}><b>{r.Device || `…${r.NAA.slice(-8)}`}</b></Link><span className="sub">{r.Array ? arrayLabel(r.Array) : pf ? platformName[pf] : "array not polled"}</span></>;
     },
   }),
   col.accessor("Kind", { id: "kind", header: "Used by", size: 250, cell: (c) => usedBy(c.row.original) }),
-  col.accessor("Group", { id: "group", header: "Group and app", size: 170, cell: (c) => <>{c.getValue() || <span className="muted">–</span>}{c.row.original.App && <Link className="sub" to={`/apps${qs({ q: c.row.original.App })}`}>{c.row.original.App}</Link>}</> }),
+  col.accessor("Group", { id: "group", header: "Storage group", size: 170, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <Link className="st-glink" to={`/luns?group=${enc(gkey(c.row.original))}`} title="Only this group's LUNs">{c.getValue()}</Link> : <>{c.getValue()}</>)}{c.row.original.App && groupCell(c, <Link className="sub" to={`/apps${qs({ q: c.row.original.App })}`}>{c.row.original.App}</Link>)}</> }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => bytes(c.getValue()) || <span className="muted">–</span> }),
-  col.display({ id: "lat", header: "Group write", size: 105, meta: { num: true }, cell: (c) => gkey(c.row.original) ? <LatencyCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
-  col.display({ id: "rlat", header: "Read", size: 80, meta: { num: true }, cell: (c) => gkey(c.row.original) ? <ReadCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
-  col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => gkey(c.row.original) ? <SparkCell kind="group" name={gkey(c.row.original)} /> : null }),
-  col.display({ id: "iops", header: "Group IOPS", size: 95, meta: { num: true }, cell: (c) => gkey(c.row.original) ? <IOPSCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
+  col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <LatencyCell kind="group" name={gkey(c.row.original)} />) : <span className="muted">–</span> }),
+  col.display({ id: "rlat", header: "Group read", size: 95, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <ReadCell kind="group" name={gkey(c.row.original)} />) : <span className="muted">–</span> }),
+  col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => gkey(c.row.original) ? groupCell(c, <SparkCell kind="group" name={gkey(c.row.original)} />) : null }),
+  col.display({ id: "iops", header: "Group IOPS", size: 105, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <IOPSCell kind="group" name={gkey(c.row.original)} />) : <span className="muted">–</span> }),
 ] as never[];
 
-const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Nothing"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift only"]];
+// Under 1280 px wide the Read and Last 24 h columns are left out, so the table needs no sideways scroll.
+const narrowColumns = columns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "spark");
+
+// Default sort: slowest storage group first, so the first screen shows the latency that matters.
+const DEF_SORT = "-lat";
+
+const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Unused"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift only"]];
 
 export function LunList() {
   const [sp, setSp] = useSearchParams();
@@ -49,7 +65,8 @@ export function LunList() {
   const array = sp.get("array") ?? "";
   const slow = sp.get("slow") === "1";
   const group = sp.get("group") ?? "";
-  const sort = sp.get("sort") ?? "";
+  const sort = sp.get("sort") ?? DEF_SORT;
+  const isWide = useWide();
   const q = sp.get("q") ?? "";
   const app = sp.get("app") ?? "";
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
@@ -69,32 +86,36 @@ export function LunList() {
     setSp(n, { replace: true });
   };
   const set = (k: string, v: string) => update({ [k]: v });
+  const setSort = (v: string) => set("sort", v === DEF_SORT ? "" : v);
   const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ q, kind, array, group, app, slow: slow ? "1" : "", sort, offset, limit })}`, [q, kind, array, group, app, slow, sort]);
   const s = sum.data?.Summary;
   const counts = s?.LUNsByKind ?? {};
   const slowGroups = est.data?.Groups ?? [];
   const slowDevices = slowGroups.reduce((n, g) => n + ((groups.data ?? []).find((x) => x.Array === g.Array && x.Group === g.Name)?.Devices ?? 0), 0);
   const sorts: [string, string][] = [
-    ["", slow ? "Slowest group first" : "NAA"],
-    ["-lat", "Slowest group first"],
-    ["-iops", "Busiest group first"],
-    ["-size", "Largest first"],
-    ["-vms", "Most VMs first"],
-    ["-hosts", "Most hosts first"],
+    ["-lat", "Slowest group"],
+    ["-iops", "Busiest group"],
+    ["-size", "Largest"],
+    ["-vms", "Most VMs"],
+    ["-hosts", "Most hosts"],
+    ["naa", "NAA"],
     ["kind", "Used by"],
     ["group", "Storage group"],
   ];
   const active = !!(q || kind || array || slow || group || app);
-  const sortVal = sorts.some(([k]) => k === sort) ? sort : "";
+  // A column header can sort the other way round than the select offers: name it, never show the default instead.
+  const sortExact = sorts.some(([k]) => k === sort);
+  const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1];
+  const clear = () => setSp(new URLSearchParams(sort !== DEF_SORT ? { sort } : {}), { replace: true });
   return (
     <>
-      <div className="st-head"><h1>LUNs and devices{s && <small>{num(s.LUNs)}</small>}</h1></div>
+      <div className="st-head"><h1>LUNs{s && <small>{num(s.LUNs)}</small>}</h1></div>
       <StaleNote types={["unisphere", "powerflex"]} arrays={array || group ? [array || group.split("/")[0]] : undefined} />
 
-      <section className="pn st-bar" aria-label="Filters">
-        <FilterInput className="inp mono st-q" aria-label="Device ID or NAA" value={q} placeholder="Device ID or NAA" onCommit={(v) => set("q", v)} />
+      <section className="pn st-bar st-lunbar" aria-label="Filters">
+        <FilterInput className="inp mono st-q" aria-label="LUN ID or NAA" value={q} placeholder="LUN ID or NAA" onCommit={(v) => set("q", v)} />
         <select className="sel" aria-label="Used by" value={kind} onChange={(e) => set("kind", e.target.value)}>
-          <option value="">Any use{s ? ` (${num(s.LUNs)})` : ""}</option>
+          <option value="">Any use</option>
           {kinds.map(([k, label]) => <option key={k} value={k}>{label} ({num(counts[k] ?? 0)})</option>)}
         </select>
         <select className="sel" aria-label="Array" value={array} onChange={(e) => set("array", e.target.value)}>
@@ -110,14 +131,19 @@ export function LunList() {
           </button>
         </div>
         {group && <button type="button" className="tog" aria-pressed onClick={() => set("group", "")} title="Remove this filter">{group.split("/")[1]} on {arrayLabel(group.split("/")[0])}</button>}
-        {active && <button type="button" className="linkish" onClick={() => { setSp(new URLSearchParams(sort ? { sort } : {}), { replace: true }); }}>Clear</button>}
-        <select className="sel st-push" aria-label="Sort by" value={sortVal} onChange={(e) => set("sort", e.target.value)}>
+        {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
+        <select className="sel st-push" aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value)}>
           {sorts.map(([k, label]) => <option key={k} value={k}>Sort: {label}</option>)}
+          {!sortExact && <option value={sort}>Sort: {sortFlip ? `${sortFlip}, reversed` : "column"}</option>}
         </select>
       </section>
       {slow && slowGroups.length > 0 && (
         <p className="note st-sub">
-          Slow now: {slowGroups.slice(0, 6).map((g) => `${g.Name} on ${arrayLabel(g.Array)}`).join(", ")}{slowGroups.length > 6 ? `, +${slowGroups.length - 6} more` : ""}.
+          Slow now:{" "}
+          {slowGroups.slice(0, 6).map((g, i) => (
+            <span key={`${g.Array}/${g.Name}`}>{i ? ", " : ""}<button type="button" className="linkish" title="Only this group's LUNs" onClick={() => update({ group: `${g.Array}/${g.Name}`, slow: "" })}>{g.Name}</button> <span className="muted">{arrayLabel(g.Array)}</span></span>
+          ))}
+          {slowGroups.length > 6 ? `, +${slowGroups.length - 6} more` : ""}
         </p>
       )}
 
@@ -125,13 +151,14 @@ export function LunList() {
         <PagedTable<LUNRow>
           queryKey={["luns", q, kind, array, group, app, slow, sort]}
           url={url}
-          columns={columns}
-          sort={sort || (slow ? "" : "naa")}
-          onSort={(v) => set("sort", v)}
+          columns={isWide ? columns : narrowColumns}
+          sort={sort}
+          onSort={setSort}
           sortable={{ naa: "naa", lat: "-lat", iops: "-iops", kind: "kind", group: "group", size: "-size" }}
           label="LUNs"
-          height={720}
+          onClear={active ? clear : undefined}
           rowHeight={46}
+          fit
         />
       </section>
     </>

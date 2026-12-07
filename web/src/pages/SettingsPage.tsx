@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, ApiError, num } from "../api";
+import { api, ApiError, fmtDateTime, num, type Sources } from "../api";
 import { useUrlState } from "../components/urlState";
 import { MetricsTab, type MetricsView } from "./SettingsMetrics";
 import "./settings.css";
@@ -28,7 +28,10 @@ type Section = "sources" | "thresholds" | "owners" | "apps" | "ai" | "metrics";
 type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
   | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump";
 
+const defaultEvery: Record<string, string> = { openshift: "1h", ucs: "24h" };
 const TYPES: Record<string, string> = { aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS Central" };
+// Short names for chips and buttons; the full names show in the table.
+const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", mds: "MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS" };
 const TABS: { id: string; label: string }[] = [
   { id: "sources", label: "Sources" }, { id: "thresholds", label: "Thresholds" }, { id: "owners", label: "Capacity owners" }, { id: "apps", label: "Apps" },
   { id: "metrics", label: "Metrics database" }, { id: "ai", label: "AI gateway" }, { id: "system", label: "System" }, { id: "history", label: "History" },
@@ -54,7 +57,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 export function SettingsPage() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => api<Settings>("/api/settings", signal), staleTime: 0 });
-  const [{ tab }, setUrl] = useUrlState({ tab: "sources" });
+  const [{ tab }, setUrl] = useUrlState({ tab: "sources", sq: "", stype: "" });
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
   useEffect(() => {
     if (!toast) return;
@@ -88,18 +91,16 @@ export function SettingsPage() {
       <div className="set-head">
         <div>
           <h1>Settings</h1>
-          <p className="note">SANset's own settings. Nothing here writes to a storage system, switch or vCenter.</p>
         </div>
-        <span className={`set-mode${ro ? " ro" : ""}`} title={s.where}>{ro ? "View only" : s.demo ? "Demo: changes stay in this tab" : "You can change settings"}</span>
+        {(ro || s.demo) && <span className={`set-mode${ro ? " ro" : ""}`} title={s.where}>{ro ? "View only" : "Demo: changes stay in this tab"}</span>}
       </div>
       {ro && s.why && <p className="set-why fadein">{s.why}</p>}
       {s.error && <p className="err">The saved settings do not validate, so config.yaml is in use: {s.error}</p>}
       <nav className="tabs" role="tablist" aria-label="Settings">
         {TABS.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setUrl({ tab: t.id })}>
+          <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setUrl({ tab: t.id, sq: "", stype: "" })}>
             {t.label}
             {["sources", "thresholds", "owners", "apps", "ai", "metrics"].includes(t.id) && changed(t.id as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
-            {t.id === "sources" && <small>{s.sources.length}</small>}
           </button>
         ))}
       </nav>
@@ -162,8 +163,18 @@ const blank = (type: string): SourceSetting => ({
 function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: SourceSetting[]) => Promise<boolean>; reset: ReactNode }) {
   const d = useDraft(s.sources);
   const [open, setOpen] = useState<number | null>(null);
-  const [type, setType] = useState("all");
-  const [q, setQ] = useState("");
+  // Filters live in the URL, so Back and a shared link keep them.
+  const [{ stype: type, sq: q }, setF] = useUrlState({ stype: "all", sq: "" });
+  const setType = (t: string) => setF({ stype: t });
+  const setQ = (v: string) => setF({ sq: v });
+  const [adding, setAdding] = useState(false);
+  // Live status, so a failing source stands out while you edit it (same query as the Sources page).
+  const st = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), staleTime: 60_000 });
+  const status = new Map((st.data?.Sources ?? []).map((x) => [x.Name, x] as const));
+  const add = (t: string) => {
+    d.setDraft([blank(t), ...d.draft]);
+    setF({ stype: "all", sq: "" }); setOpen(0); setAdding(false);
+  };
   const rows = d.draft.map((x, i) => ({ x, i })).filter(({ x }) => (type === "all" || x.type === type) && (!q || x.name.toLowerCase().includes(q.toLowerCase()) || x.url.includes(q)));
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -183,16 +194,12 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
         <h2>Sources <span className="count">{d.draft.length}{paused ? `, ${paused} paused` : ""}</span></h2>
         <div className="tools">
           {reset}
-          {!ro && (
-            <select className="sel sm set-add" aria-label="Add a source" value="" onChange={(e) => {
-              if (!e.target.value) return;
-              d.setDraft([blank(e.target.value), ...d.draft]);
-              setType("all"); setQ(""); setOpen(0);
-            }}>
-              <option value="">+ Add source</option>
-              {Object.entries(TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          )}
+          {!ro && (adding ? (
+            <div className="seg sm fadein" role="group" aria-label="Type of the new source">
+              {Object.entries(TYPES).map(([k, v]) => <button key={k} type="button" title={v} onClick={() => add(k)}>{SHORT[k] ?? v}</button>)}
+              <button type="button" aria-label="Cancel" onClick={() => setAdding(false)}>✕</button>
+            </div>
+          ) : <button type="button" className="btn xs" aria-expanded={false} onClick={() => setAdding(true)}>+ Add source</button>)}
         </div>
       </div>
       <div className="filters">
@@ -200,13 +207,13 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
         <div className="seg sm" role="group" aria-label="Type">
           <button aria-pressed={type === "all"} onClick={() => setType("all")}>All</button>
           {Object.keys(TYPES).filter((t) => counts[t]).map((t) => (
-            <button key={t} aria-pressed={type === t} onClick={() => setType(t)}>{TYPES[t].split(" ")[0]}<small>{counts[t]}</small></button>
+            <button key={t} aria-pressed={type === t} onClick={() => setType(t)}>{SHORT[t] ?? TYPES[t]}<small>{counts[t]}</small></button>
           ))}
         </div>
       </div>
       <table className="set-src">
         <thead>
-          <tr><th style={{ width: 56 }}>On</th><th>Name</th><th>Type</th><th>URL</th><th className="n">Every</th><th className="n">Budget</th><th style={{ width: 70 }} /></tr>
+          <tr><th style={{ width: 44 }}>On</th><th>Name</th><th>Type</th><th>URL</th><th className="n">Every</th><th className="n" title="Sessions at once">Sessions</th><th className="n" title="Calls per second">Calls/s</th><th style={{ width: 70 }} /></tr>
         </thead>
         <tbody>
           {rows.map(({ x, i }) => {
@@ -218,24 +225,31 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
                 <td>
                   <button className="set-sw" role="switch" aria-checked={!x.disabled} aria-label={`${x.disabled ? "Resume" : "Pause"} ${x.name}`} disabled={ro} onClick={() => upd(i, { disabled: !x.disabled })}><i /></button>
                 </td>
-                <td><b>{x.name || <span className="muted">new source</span>}</b>{isNew ? <span className="tag info set-t">new</span> : isChanged ? <span className="tag warn set-t">edited</span> : null}</td>
-                <td>{TYPES[x.type] ?? x.type}{x.type === "mds" && x.fabric ? <span className="muted">, fabric {x.fabric}</span> : null}</td>
+                <td className="set-name">
+                  <b>{x.name || <span className="muted">new source</span>}</b>
+                  {isNew ? <span className="tag info set-t">new</span> : isChanged ? <span className="tag warn set-t">edited</span> : null}
+                  {!x.disabled && (status.get(x.name)?.Status === "failing" || status.get(x.name)?.Status === "late") && (
+                    <Link to={`/sources?open=${x.type}`} className={`tag ${status.get(x.name)?.Status === "failing" ? "crit" : "warn"} set-t`} title={status.get(x.name)?.Why || "See Sources"}>{status.get(x.name)?.Status}</Link>
+                  )}
+                </td>
+                <td className="set-type" title={TYPES[x.type]}>{(x.type === "unisphere" ? "Unisphere" : TYPES[x.type]) ?? x.type}{x.type === "mds" && x.fabric ? <span className="muted">, fabric {x.fabric}</span> : null}</td>
                 <td className="mono set-url">{x.url}</td>
-                <td className="n">{x.interval || <span className="muted">default</span>}</td>
-                <td className="n">{x.max_sessions || "–"} · {x.max_calls_per_second || "–"}/s</td>
-                <td className="n"><button className="btn xs" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : i)}>{isOpen ? "Close" : ro ? "View" : "Edit"}</button></td>
+                <td className="n">{x.interval || <span className="muted" title="Default">{defaultEvery[x.type] ?? "5m"}</span>}</td>
+                <td className="n">{x.max_sessions || <span className="muted" title="Default">–</span>}</td>
+                <td className="n">{x.max_calls_per_second || <span className="muted" title="Default">–</span>}</td>
+                <td className="n"><button className="more" aria-expanded={isOpen} aria-label={`${isOpen ? "Close" : ro ? "View" : "Edit"} ${x.name || "new source"}`} onClick={() => setOpen(isOpen ? null : i)}>{isOpen ? "Close" : ro ? "View" : "Edit"}</button></td>
               </tr>,
               isOpen && (
-                <tr key={`e${i}`} className="set-edit"><td colSpan={7}>
+                <tr key={`e${i}`} className="set-edit"><td colSpan={8}>
                   <SourceForm x={x} ro={ro} onChange={(p) => upd(i, p)} onRemove={() => { d.setDraft(d.draft.filter((_, j) => j !== i)); setOpen(null); }} />
                 </td></tr>
               ),
             ];
           })}
-          {rows.length === 0 && <tr><td colSpan={7} className="empty">No source matches.</td></tr>}
+          {rows.length === 0 && <tr><td colSpan={8} className="empty">No source matches.</td></tr>}
         </tbody>
       </table>
-      <p className="note pad">Passwords stay in the Kubernetes Secret: a source names its file (under /etc/sanset/secrets) and SANset never shows it. Pausing stops polling; the source keeps its place here.</p>
+      <p className="note pad" title="A source names its file under /etc/sanset/secrets; SANset never shows it. Pausing stops polling; the source keeps its place.">Passwords stay in the Kubernetes Secret.</p>
       <SaveBar dirty={d.dirty} busy={d.busy} what={what} onDiscard={() => { d.discard(); setOpen(null); }} onSave={() => d.run(save).then(() => setOpen(null))} />
     </section>
   );
@@ -322,11 +336,11 @@ const TH: { title: string; note: string; rows: { label: string; warn: ThKey; bad
 function ThresholdsTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: Thresholds) => Promise<boolean>; reset: ReactNode }) {
   const d = useDraft(s.thresholds);
   const isDefault = same(d.draft, s.defaults);
-  const inp = (k: ThKey) => {
+  const inp = (k: ThKey, label: string) => {
     const off = d.draft[k] !== s.defaults[k];
     return (
       <span className={`set-num${off ? " off" : ""}`}>
-        <input className="inp sm" type="number" step="any" min={0} aria-label={k} value={d.draft[k]} disabled={ro}
+        <input className="inp sm" type="number" step="any" min={0} aria-label={label} value={d.draft[k]} disabled={ro}
           onChange={(e) => d.setDraft({ ...d.draft, [k]: Number(e.target.value) })} />
         {off && <button className="more" title="Back to default" disabled={ro} onClick={() => d.setDraft({ ...d.draft, [k]: s.defaults[k] })}>{s.defaults[k]}</button>}
       </span>
@@ -351,8 +365,8 @@ function ThresholdsTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save:
                 {g.rows.map((r) => (
                   <tr key={r.warn}>
                     <td>{r.label}</td>
-                    <td className="n">{inp(r.warn)}</td>
-                    {g.rows.some((x) => x.bad) && <td className="n">{r.bad ? inp(r.bad) : null}</td>}
+                    <td className="n">{inp(r.warn, `${r.label}, ${r.bad ? "warning" : "value"} (${r.unit})`)}</td>
+                    {g.rows.some((x) => x.bad) && <td className="n">{r.bad ? inp(r.bad, `${r.label}, bad (${r.unit})`) : null}</td>}
                     <td className="muted">{r.unit}</td>
                   </tr>
                 ))}
@@ -361,7 +375,7 @@ function ThresholdsTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save:
           </div>
         ))}
       </div>
-      <p className="note pad">A changed value shows its default next to it; click it to go back. Pages use new limits within a minute.</p>
+      <p className="note pad">Click a default to go back to it.</p>
       <SaveBar dirty={d.dirty} busy={d.busy} what="Thresholds changed" onDiscard={d.discard} onSave={() => d.run(save)} />
     </section>
   );
@@ -405,7 +419,7 @@ function OwnersTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v:
           {!ro && <button className="btn xs" onClick={() => d.setDraft([...d.draft, { Match: "", On: "group", Owner: "" }])}>+ Add rule</button>}
         </div>
       </div>
-      <p className="note pad">The first rule that matches names the owner on the Capacity page. With no match, the owner is whoever uses the storage (vSphere cluster or OpenShift namespace).</p>
+      <p className="note pad" title="With no match, the owner is whoever uses the storage (vSphere cluster or OpenShift namespace).">First matching rule names the owner.</p>
       {d.draft.length === 0 ? <p className="empty">No rules: owners come from who uses the storage.</p> : (
         <table className="set-own">
           <thead><tr><th style={{ width: 36 }}>#</th><th>Pattern (regular expression)</th><th style={{ width: 150 }}>Match on</th><th style={{ width: 180 }}>Owner</th><th style={{ width: 110 }} /></tr></thead>
@@ -583,7 +597,7 @@ function AITab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: AIS
           <span className={`tag ${s.ai_key ? "ok" : "info"}`}>{s.ai_key ? "set in config.yaml" : "not set"}</span>
         </Field>
       </div>
-      <p className="note pad">The key and its CA stay in config.yaml and the Secret. A new gateway or model is used after the api pods restart.</p>
+      <p className="note pad" title="The key and its CA stay in config.yaml and the Secret.">Gateway or model changes apply after the api pods restart.</p>
       <SaveBar dirty={d.dirty} busy={d.busy} what="AI gateway changed" onDiscard={d.discard} onSave={() => d.run(save)} />
     </section>
   );
@@ -619,7 +633,7 @@ function HistoryTab({ s }: { s: Settings }) {
         <ol className="set-hist">
           {s.history.map((h, i) => (
             <li key={i}>
-              <time dateTime={h.at}>{new Date(h.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</time>
+              <time dateTime={h.at}>{fmtDateTime(h.at)}</time>
               <b>{h.user}</b>
               <span>{h.what}</span>
             </li>

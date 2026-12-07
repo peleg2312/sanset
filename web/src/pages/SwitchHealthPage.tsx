@@ -14,9 +14,14 @@ function readAgo(t: string) {
   return h < 1 ? "read under an hour ago" : `read ${Math.round(h)} h ago`;
 }
 
+// Pass is a quiet dot, so the few Fail and Warn pills stand out in a grid of 100+ cells.
 function Cell({ c }: { c: HealthCheck }) {
   const [cls, label] = tagOf[c.state];
-  return <td className="sh-cell" title={c.reason}><span className={`tag ${cls}`}>{label}</span></td>;
+  return (
+    <td className="sh-cell" title={c.reason}>
+      {c.state === "pass" ? <span className="sh-pass" role="img" aria-label="Pass" /> : <span className={`tag ${cls}`}>{label}</span>}
+    </td>
+  );
 }
 
 function SwitchName({ s }: { s: SwitchHealth }) {
@@ -33,22 +38,33 @@ export function SwitchHealthPage() {
   const findings = d.Switches.flatMap((s) => s.Checks.filter((c) => c.state === "fail" || c.state === "warn").map((c) => ({ s, c })))
     .sort((a, b) => (a.c.state === b.c.state ? 0 : a.c.state === "fail" ? -1 : 1));
   const total = d.Switches.length;
+  // One "read 4 h ago" for the page when every switch was read in the same hour, not one per row.
+  const ages = new Set(d.Switches.filter((s) => s.Checks.length).map((s) => readAgo(s.ReadAt)));
+  const oneAge = ages.size === 1 ? [...ages][0] : "";
   return (
-    <>
-      <div className="st-head">
-        <h1>Switch health<small>{d.Fail + d.Warn ? `${num(d.Fail + d.Warn)} of ${num(total)} switches need a look` : `${num(total)} switches, all fine`}</small></h1>
-        <p className="note">CPU, memory, bootflash, core files, locks, name server, modules, credit loss and reloads, read every few hours with show commands only.</p>
+    <div className="fz">
+      <div className="fz-head">
+        <h1>Switch health<small>{d.Fail + d.Warn ? `${num(d.Fail + d.Warn)} of ${num(total)} switches need a look` : `${num(total)} switches, all fine`}{oneAge ? `, ${oneAge}` : ""}</small></h1>
       </div>
+      <details className="fz-how">
+        <summary>How to read it</summary>
+        <ul className="fz-expl">
+          <li>CPU, memory, bootflash, core files, locks, name server, modules, credit loss and reloads, read every few hours with show commands only.</li>
+          <li><b>Core file</b>: a process crashed. Send it to TAC, then clear it.</li>
+          <li><b>Zone or CFS lock</b> nobody is using blocks every zoning change in the fabric until it is committed or cleared.</li>
+          <li><b>–</b>: the switch's release did not answer that command; <code>sanset probe</code> shows which.</li>
+        </ul>
+      </details>
       {d.Errors?.length ? <p className="note warn">Some readings are missing: {d.Errors.join("; ")}</p> : null}
       {!total && <section className="pn cg-empty"><p>No MDS switches yet.</p></section>}
       {findings.length > 0 && (
         <section className="pn cg-sec fadein" aria-label="Findings">
-          <div className="ph"><h2>Findings<small>{num(d.FailChecks)} fail, {num(d.WarnChecks)} warn</small></h2></div>
+          <div className="ph"><h2>Findings<small>{d.FailChecks ? `${num(d.FailChecks)} fail` : ""}{d.FailChecks && d.WarnChecks ? " · " : ""}{d.WarnChecks ? `${num(d.WarnChecks)} warn` : ""}</small></h2></div>
           <table className="fixed cg-tbl sh-find">
             <thead><tr><th>Switch</th><th>Check</th><th>Why</th></tr></thead>
             <tbody>
               {findings.map(({ s, c }) => (
-                <tr key={`${s.Switch}/${c.name}`}>
+                <tr key={`${s.Switch}/${c.name}`} className={c.state === "fail" ? "hot" : undefined}>
                   <td><SwitchName s={s} /></td>
                   <td><span className={`tag ${tagOf[c.state][0]}`}>{tagOf[c.state][1]}</span> {c.title}</td>
                   <td className="sh-why">{c.reason}</td>
@@ -60,14 +76,14 @@ export function SwitchHealthPage() {
       )}
       {total > 0 && (
         <section className="pn cg-sec fadein" aria-label="All switches">
-          <div className="ph"><h2>All switches<small>{num(d.Pass)} pass{d.Unread ? `, ${num(d.Unread)} not read yet` : ""}</small></h2><span className="note">Hover a cell for the reason.</span></div>
+          <div className="ph"><h2>All switches<small>{num(d.Pass)} pass{d.Unread ? ` · ${num(d.Unread)} not read yet` : ""}</small></h2></div>
           <div className="sh-wrap">
             <table className="cg-tbl sh-grid">
               <thead><tr><th>Switch</th>{cols.map(([n, t]) => <th key={n} className="sh-cell">{t}</th>)}</tr></thead>
               <tbody>
                 {d.Switches.map((s) => (
                   <tr key={s.Switch}>
-                    <td><SwitchName s={s} /><span className="sub">{s.Checks.length ? readAgo(s.ReadAt) : "not read yet"}</span></td>
+                    <td><SwitchName s={s} />{(!oneAge || !s.Checks.length) && <span className="sub">{s.Checks.length ? readAgo(s.ReadAt) : "not read yet"}</span>}</td>
                     {s.Checks.length ? s.Checks.map((c) => <Cell key={c.name} c={c} />) : cols.map(([n]) => <td key={n} className="sh-cell">–</td>)}
                   </tr>
                 ))}
@@ -76,9 +92,6 @@ export function SwitchHealthPage() {
           </div>
         </section>
       )}
-      <p className="note" style={{ margin: "4px 2px" }}>
-        A core file means a process crashed: send it to TAC, then clear it. A zone or CFS lock nobody is using blocks every zoning change in the fabric until it is committed or cleared. "–" means the switch's release did not answer that command; sanset probe shows which.
-      </p>
-    </>
+    </div>
   );
 }
