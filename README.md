@@ -6,8 +6,9 @@ Design and rules: [CLAUDE.md](CLAUDE.md). Plan: [docs/plan.md](docs/plan.md). Pe
 ## Status
 
 - Step 1 (done): config, per-source call budgets, a read-only HTTP client, `sanset probe` for Aria and Unisphere.
-- Step 2 (in progress): kuparashit export parser, LUN classification, SQLite topology with the VM → host → HBA → LUN path.
-  Next: Aria and Unisphere collectors.
+- Step 2 (done): kuparashit parser, LUN classification, SQLite topology (VM → host → HBA → LUN),
+  `sanset collector` with Aria and Unisphere collectors, Kubernetes leader election, vmagent writer.
+- Step 3 (next): API and UI.
 
 ## Build
 
@@ -29,6 +30,23 @@ One JSON file per vCenter (`esx`, `vms`, `ds` maps keyed by name). It prints cou
 `path_host_blind` (a VM's host does not see its LUN), `lun_conflict` (datastore and RDM),
 `rdm_no_hosts` (stale RDM), `vm_unknown_host`, `vm_unknown_datastore`.
 At full estate scale (36k VMs, 2.5k hosts, 88k LUNs, 1.3M host-LUN links) the build takes about 8 s and the file is about 90 MB.
+
+## Run the collector
+
+```sh
+bin/sanset collector -config my-config.yaml
+```
+
+- Inside Kubernetes it takes the `sanset-collector` Lease; only the holder polls. Outside, set `election: false`.
+- Each source runs on the 5-minute grid with its offset (Aria +30 s, Unisphere +60 s), a 60% deadline,
+  its own call budget and a circuit breaker. A cycle never overlaps itself.
+- Every cycle asks from the newest stored sample (minus one interval) to now, so missed cycles are refilled
+  from Aria and Unisphere history (up to `refill_max`). Resources that came back empty are re-fetched once.
+- Samples carry the source timestamp and go to vmagent (`/api/v1/import/prometheus`).
+  The last value of every series is re-sent every 5 minutes with its original timestamp (inventory counts at
+  the current boundary), so a lost write is filled without inventing data.
+- The kuparashit folder is checked every 30 s; topology.db is rebuilt only when an export changed.
+- HTTP: `/metrics` (the `sanset_pull_*` metrics), `/healthz`, `/topology.db` (ETag = sha256, for API replicas).
 
 ## Run the probe
 

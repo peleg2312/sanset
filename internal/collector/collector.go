@@ -1,0 +1,230 @@
+// Package collector is `sanset collector`: while this replica holds the
+// Lease it polls every source on its own staggered schedule, writes samples
+// to vmagent, re-emits last values, and rebuilds topology.db when the
+// kuparashit exports change. It always serves /metrics and /healthz, and
+// /topology.db for the API replicas.
+package collector
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/sched"
+	"github.com/peleg2312/sanset/internal/sources/aria"
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/sources/unisphere"
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// Offsets after each 5-minute boundary (CLAUDE.md load rules).
+var offsets = map[string]time.Duration{
+	config.TypeAria:      30 * time.Second, // Aria publishes just after the interval
+	config.TypeUnisphere: 60 * time.Second, // Unisphere closes its interval a little later
+}
+
+// Collector holds what lives across leadership terms.
+type Collector struct {
+	cfg  *config.Config
+	sink metrics.Sink
+	lv   *metrics.LastValues
+
+	mu      sync.RWMutex
+	leading bool
+	topoSum string
+}
+
+// New builds a collector. sink nil means vmagent at cfg.Collector.VMAgentURL.
+func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
+	if sink == nil {
+		if cfg.Collector.VMAgentURL == "" {
+			return nil, errors.New("collector.vmagent_url is required")
+		}
+		sink = &metrics.Writer{URL: cfg.Collector.VMAgentURL}
+	}
+	return &Collector{cfg: cfg, sink: sink, lv: metrics.NewLastValues(cfg.Collector.RefillMax.Duration)}, nil
+}
+
+// Run serves HTTP and, under leader election, runs the source jobs.
+func (c *Collector) Run(ctx context.Context) error {
+	srv := &http.Server{Addr: c.cfg.Collector.Listen, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(sctx)
+	}()
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("http server", "err", err)
+		}
+	}()
+
+	elect := c.cfg.Collector.Election == nil || *c.cfg.Collector.Election
+	if _, err := os.Stat("/var/run/secrets/kubernetes.io/serviceaccount/token"); err != nil && c.cfg.Collector.Election == nil {
+		elect = false // not in Kubernetes and not asked for: run as the only collector
+	}
+	if !elect {
+		slog.Warn("leader election off: this process polls every source")
+		c.lead(ctx)
+		return ctx.Err()
+	}
+	id, _ := os.Hostname()
+	el, err := sched.InCluster("", c.cfg.Collector.LeaseName, id)
+	if err != nil {
+		return fmt.Errorf("leader election: %w", err)
+	}
+	el.Run(ctx, c.lead)
+	return ctx.Err()
+}
+
+// lead runs every job until ctx ends (shutdown or lost leadership).
+func (c *Collector) lead(ctx context.Context) {
+	c.setLeading(true)
+	defer c.setLeading(false)
+	var wg sync.WaitGroup
+	start := func(name string, interval, offset time.Duration, job sched.Job) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			br := &sched.Breaker{Threshold: 3, Cooldown: interval, MaxCooldown: 30 * time.Minute}
+			sched.Every(ctx, name, interval, offset, br, job)
+		}()
+	}
+
+	for _, src := range c.cfg.Sources {
+		job, err := c.sourceJob(src)
+		if err != nil {
+			slog.Error("source disabled", "source", src.Name, "err", err)
+			continue
+		}
+		start(src.Name, src.Interval.Duration, offsets[src.Type], job)
+	}
+	if dir := c.cfg.Collector.KuparashitDir; dir != "" {
+		start("kuparashit", 30*time.Second, 0, c.kuparashitJob(dir))
+	}
+	reemit := c.cfg.Collector.Reemit.Duration
+	start("reemit", reemit, reemit/2, func(ctx context.Context, now time.Time) error {
+		s := c.lv.Reemit(now, reemit)
+		metrics.Gauge("sanset_reemit_series", float64(len(s)))
+		return c.sink.Write(ctx, s)
+	})
+	wg.Wait()
+}
+
+func (c *Collector) sourceJob(src config.Source) (sched.Job, error) {
+	switch src.Type {
+	case config.TypeAria:
+		cl, err := aria.New(src, nil)
+		if err != nil {
+			return nil, err
+		}
+		col := aria.NewCollector(cl)
+		col.MaxRefill = c.cfg.Collector.RefillMax.Duration
+		return func(ctx context.Context, now time.Time) error {
+			r, err := col.Cycle(ctx, now)
+			return c.store(ctx, r.Samples, r.State, r.Pull, err)
+		}, nil
+	case config.TypeUnisphere:
+		cl, err := unisphere.New(src, nil)
+		if err != nil {
+			return nil, err
+		}
+		col := unisphere.NewCollector(cl)
+		return func(ctx context.Context, now time.Time) error {
+			r, err := col.Cycle(ctx, now)
+			return c.store(ctx, r.Samples, r.State, r.Pull, err)
+		}, nil
+	}
+	return nil, fmt.Errorf("unknown type %q", src.Type)
+}
+
+// store writes whatever a cycle produced, even a partial one, then records pull metrics.
+func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pull metrics.PullResult, cycleErr error) error {
+	all := append(append([]metrics.Sample{}, perf...), state...)
+	werr := c.sink.Write(ctx, all)
+	if werr == nil {
+		c.lv.Observe(perf, false)
+		c.lv.Observe(state, true)
+	}
+	metrics.RecordPull(pull)
+	return errors.Join(cycleErr, werr)
+}
+
+// kuparashitJob rebuilds topology.db when any export changed.
+func (c *Collector) kuparashitJob(dir string) sched.Job {
+	var lastKey string
+	return func(ctx context.Context, now time.Time) error {
+		ex, err := kuparashit.LoadDir(dir)
+		if err != nil {
+			return err
+		}
+		key := ""
+		for _, e := range ex {
+			key += e.VC + ":" + e.Hash + ";"
+		}
+		if key == lastKey || len(ex) == 0 {
+			return nil // diff only: nothing changed
+		}
+		st, err := topology.Build(ctx, c.cfg.Collector.TopologyPath, ex)
+		if err != nil {
+			return fmt.Errorf("topology build: %w", err)
+		}
+		lastKey = key
+		c.mu.Lock()
+		c.topoSum = st.SHA256
+		c.mu.Unlock()
+		slog.Info("topology rebuilt", "vcenters", st.VCenters, "vms", st.VMs, "luns", st.LUNs, "issues", st.Issues, "took", st.Duration)
+		state := []metrics.Sample{}
+		for name, v := range map[string]int{"vcenters": st.VCenters, "hosts": st.Hosts, "vms": st.VMs, "datastores": st.Datastores, "luns": st.LUNs, "issues": st.Issues} {
+			state = append(state, metrics.NewSample("sanset_topology_objects", float64(v), now, metrics.L("kind", name)))
+		}
+		return c.store(ctx, nil, state, metrics.PullResult{Source: "kuparashit", Instance: dir, Duration: st.Duration, Objects: st.VMs + st.Hosts + st.LUNs, Progress: 1, OK: true}, nil)
+	}
+}
+
+func (c *Collector) setLeading(v bool) {
+	c.mu.Lock()
+	c.leading = v
+	c.mu.Unlock()
+	metrics.Gauge("sanset_collector_leader", map[bool]float64{true: 1, false: 0}[v])
+}
+
+// Handler serves /metrics, /healthz and /topology.db.
+func (c *Collector) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		metrics.WritePrometheus(w)
+	})
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		c.mu.RLock()
+		defer c.mu.RUnlock()
+		fmt.Fprintf(w, "ok leader=%s\n", strconv.FormatBool(c.leading))
+	})
+	// API replicas poll this; the checksum header lets them skip unchanged
+	// snapshots and verify the download before swapping it in.
+	mux.HandleFunc("GET /topology.db", func(w http.ResponseWriter, r *http.Request) {
+		sum, err := os.ReadFile(c.cfg.Collector.TopologyPath + ".sha256")
+		if err != nil {
+			http.Error(w, "no snapshot yet", http.StatusServiceUnavailable)
+			return
+		}
+		etag := `"` + string(sum[:min(64, len(sum))]) + `"`
+		w.Header().Set("ETag", etag)
+		w.Header().Set("X-Sanset-SHA256", etag[1:len(etag)-1])
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		http.ServeFile(w, r, c.cfg.Collector.TopologyPath)
+	})
+	return mux
+}

@@ -1,0 +1,70 @@
+// Package metrics moves samples from collectors to vmagent: Prometheus text
+// with explicit SOURCE timestamps, a last-value store for re-emitting, and
+// the collector's own pull metrics.
+package metrics
+
+import (
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Label is one name="value" pair.
+type Label struct{ Name, Value string }
+
+// Sample is one value of one series at its source time.
+type Sample struct {
+	Name   string
+	Labels []Label
+	Value  float64
+	Time   time.Time // source timestamp (no-gap rule 2), never collection time
+}
+
+// NewSample sorts labels so Key is stable.
+func NewSample(name string, value float64, ts time.Time, labels ...Label) Sample {
+	sort.Slice(labels, func(i, j int) bool { return labels[i].Name < labels[j].Name })
+	return Sample{Name: name, Labels: labels, Value: value, Time: ts}
+}
+
+// L builds a label.
+func L(name, value string) Label { return Label{name, value} }
+
+// Key identifies the series (name and labels), not the sample.
+func (s Sample) Key() string {
+	var b strings.Builder
+	s.writeSeries(&b)
+	return b.String()
+}
+
+func (s Sample) writeSeries(b *strings.Builder) {
+	b.WriteString(s.Name)
+	if len(s.Labels) == 0 {
+		return
+	}
+	b.WriteByte('{')
+	for i, l := range s.Labels {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(l.Name)
+		b.WriteString(`="`)
+		b.WriteString(escape(l.Value))
+		b.WriteByte('"')
+	}
+	b.WriteByte('}')
+}
+
+// AppendText writes the sample as one Prometheus exposition line with a millisecond timestamp.
+func (s Sample) AppendText(b *strings.Builder) {
+	s.writeSeries(b)
+	b.WriteByte(' ')
+	b.WriteString(strconv.FormatFloat(s.Value, 'g', -1, 64))
+	b.WriteByte(' ')
+	b.WriteString(strconv.FormatInt(s.Time.UnixMilli(), 10))
+	b.WriteByte('\n')
+}
+
+var escaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+
+func escape(v string) string { return escaper.Replace(v) }

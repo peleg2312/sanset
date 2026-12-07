@@ -1,0 +1,302 @@
+package unisphere
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/httpx"
+	"github.com/peleg2312/sanset/internal/metrics"
+)
+
+// Collector runs the 5-minute Unisphere cycle for every array of one server.
+type Collector struct {
+	c *Client
+
+	arrays   []string
+	invAt    time.Time
+	sgIDs    map[string][]string  // array -> storage group ids (hourly)
+	counts   map[string][2]int    // array -> volumes, storage groups
+	lastEnd  map[string]time.Time // array/category -> newest stored source timestamp
+	maxHours int                  // refill reach, default 24 (the largest time_range Unisphere accepts)
+}
+
+// NewCollector wraps a client.
+func NewCollector(c *Client) *Collector {
+	return &Collector{c: c, sgIDs: map[string][]string{}, counts: map[string][2]int{}, lastEnd: map[string]time.Time{}, maxHours: 24}
+}
+
+// Result of one cycle.
+type Result struct {
+	Samples []metrics.Sample
+	State   []metrics.Sample
+	Pull    metrics.PullResult
+}
+
+// Cycle reads the performance categories of every array, refilling from the
+// last stored interval, plus the hourly inventory.
+func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) {
+	src := col.c.src
+	c0, t0 := col.c.http.Stats(), time.Now()
+	r := Result{Pull: metrics.PullResult{Source: config.TypeUnisphere, Instance: src.Name}}
+	var firstErr error
+	keep := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+
+	if col.arrays == nil || now.Sub(col.invAt) >= time.Hour {
+		keep(col.inventory(ctx))
+		if col.arrays == nil {
+			return col.finish(r, t0, c0, firstErr)
+		}
+	}
+
+	steps, done := len(col.arrays)*len(src.Unisphere.Categories), 0
+	var newest time.Time
+	for _, a := range col.arrays {
+		cnt := col.counts[a]
+		labels := []metrics.Label{metrics.L("array", a), metrics.L("instance", src.Name)}
+		r.State = append(r.State,
+			metrics.NewSample("sanset_powermax_volumes", float64(cnt[0]), now, labels...),
+			metrics.NewSample("sanset_powermax_storage_groups", float64(cnt[1]), now, labels...))
+
+		for _, cat := range src.Unisphere.Categories {
+			key := a + "/" + cat
+			filters := col.window(key, now)
+			m, err := col.c.CategoryFiltered(ctx, a, cat, filters)
+			if err != nil {
+				keep(fmt.Errorf("%s %s: %w", a, cat, err))
+				continue
+			}
+			// No-gap rule 4: storage groups that did not report get one re-fetch by id.
+			if cat == "StorageGroup" {
+				if miss := missingIDs(col.sgIDs[a], m); len(miss) > 0 {
+					for _, ids := range chunk(miss, 50) {
+						more, err := col.c.CategoryFiltered(ctx, a, cat, append(filters, "id in ("+strings.Join(ids, ";")+")"))
+						if err == nil {
+							m.MetricInstances = append(m.MetricInstances, more.MetricInstances...)
+						}
+					}
+					r.State = append(r.State, metrics.NewSample("sanset_pull_missing_objects",
+						float64(len(missingIDs(col.sgIDs[a], m))), now, metrics.L("source", config.TypeUnisphere), metrics.L("instance", src.Name), metrics.L("array", a)))
+				}
+			}
+			samples, ts := toSamples(src.Name, a, cat, m, col.lastEnd[key])
+			r.Samples = append(r.Samples, samples...)
+			r.Pull.Objects += m.Instances()
+			if ts.After(col.lastEnd[key]) {
+				col.lastEnd[key] = ts
+			}
+			if ts.After(newest) {
+				newest = ts
+			}
+			done++
+		}
+	}
+	r.Pull.Progress = float64(done) / float64(max(steps, 1))
+	if !newest.IsZero() {
+		r.Pull.Lag = now.Sub(newest)
+	}
+	return col.finish(r, t0, c0, firstErr)
+}
+
+func (col *Collector) finish(r Result, t0 time.Time, c0 httpx.Stats, err error) (Result, error) {
+	c1 := col.c.http.Stats()
+	r.Pull.Duration, r.Pull.Calls, r.Pull.Bytes, r.Pull.OK = time.Since(t0), c1.Calls-c0.Calls, c1.Bytes-c0.Bytes, err == nil
+	return r, err
+}
+
+// inventory refreshes arrays and per-array id lists (hourly, select=id only).
+func (col *Collector) inventory(ctx context.Context) error {
+	ver, err := col.c.GetVersion(ctx)
+	if err != nil {
+		return err
+	}
+	if !ver.Enhanced() {
+		return fmt.Errorf("unisphere %s has no enhanced API; SANset needs 10.1 or later", ver.Version)
+	}
+	arrays, err := col.c.Arrays(ctx, ver.APIVersion)
+	if err != nil {
+		return err
+	}
+	for _, a := range arrays {
+		vols, err := col.c.ListIDs(ctx, a, "volumes")
+		if err != nil {
+			return err
+		}
+		sgs, err := col.c.ListIDs(ctx, a, "storage-groups")
+		if err != nil {
+			return err
+		}
+		col.sgIDs[a] = sgs
+		col.counts[a] = [2]int{len(vols), len(sgs)}
+	}
+	col.arrays, col.invAt = arrays, time.Now()
+	return nil
+}
+
+// window picks time_range (hours) to cover the gap since the last stored
+// interval. Unisphere accepts 1, 2, 4, 8, 12 or 24. Without a gap, no filter
+// returns just the latest interval.
+func (col *Collector) window(key string, now time.Time) []string {
+	last, ok := col.lastEnd[key]
+	if !ok || now.Sub(last) <= 2*col.c.src.Interval.Duration {
+		return nil
+	}
+	gap := now.Sub(last)
+	for _, h := range []int{1, 2, 4, 8, 12, 24} {
+		if time.Duration(h)*time.Hour >= gap || h >= col.maxHours {
+			return []string{"time_range eq " + strconv.Itoa(h)}
+		}
+	}
+	return []string{"time_range eq 24"}
+}
+
+// CategoryFiltered is Category with enhanced-API filters (joined by commas).
+func (c *Client) CategoryFiltered(ctx context.Context, array, category string, filters []string) (CategoryMetrics, error) {
+	if len(filters) == 0 {
+		return c.Category(ctx, array, category)
+	}
+	var m CategoryMetrics
+	q := "?filter=" + url.QueryEscape(strings.Join(filters, ","))
+	err := c.http.GetJSON(ctx, "/univmax/rest/v1/systems/"+url.PathEscape(array)+"/performance-categories/"+url.PathEscape(category)+q, &m)
+	return m, err
+}
+
+// ListIDs returns the id of every object of one type on an array.
+func (c *Client) ListIDs(ctx context.Context, array, object string) ([]string, error) {
+	q := url.Values{"select": {"id"}}
+	var raw json.RawMessage
+	if err := c.http.GetJSON(ctx, "/univmax/rest/v1/systems/"+url.PathEscape(array)+"/"+object+"?"+q.Encode(), &raw); err != nil {
+		return nil, err
+	}
+	return itemIDs(raw)
+}
+
+func itemIDs(raw json.RawMessage) ([]string, error) {
+	var items []struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(raw, &items); err != nil {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			return nil, fmt.Errorf("unexpected list shape: %w", err)
+		}
+		found := false
+		for _, v := range obj {
+			if json.Unmarshal(v, &items) == nil {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("no list in response (keys: %s)", keys(obj))
+		}
+	}
+	ids := make([]string, 0, len(items))
+	for _, it := range items {
+		ids = append(ids, it.ID)
+	}
+	return ids, nil
+}
+
+func missingIDs(expected []string, m CategoryMetrics) []string {
+	got := make(map[string]bool, len(m.MetricInstances))
+	for _, in := range m.MetricInstances {
+		got[in.ID] = true
+	}
+	var miss []string
+	for _, id := range expected {
+		if !got[id] {
+			miss = append(miss, id)
+		}
+	}
+	return miss
+}
+
+// toSamples turns every numeric field of every row newer than after into a
+// sample at the row's own Timestamp. Returns the newest timestamp seen.
+func toSamples(instance, array, category string, m CategoryMetrics, after time.Time) ([]metrics.Sample, time.Time) {
+	var out []metrics.Sample
+	var newest time.Time
+	prefix := "sanset_powermax_" + snake(category) + "_"
+	for _, inst := range m.MetricInstances {
+		for _, row := range inst.Metrics {
+			var ts time.Time
+			for k, v := range row {
+				if strings.EqualFold(k, "timestamp") {
+					var ms int64
+					if json.Unmarshal(v, &ms) == nil {
+						ts = time.UnixMilli(ms).UTC()
+					}
+				}
+			}
+			if ts.IsZero() || !ts.After(after) {
+				continue
+			}
+			if ts.After(newest) {
+				newest = ts
+			}
+			for k, v := range row {
+				if strings.EqualFold(k, "timestamp") {
+					continue
+				}
+				var f float64
+				if json.Unmarshal(v, &f) != nil {
+					continue // non-numeric field
+				}
+				out = append(out, metrics.NewSample(prefix+snake(k), f, ts,
+					metrics.L("array", array), metrics.L("id", inst.ID), metrics.L("instance", instance)))
+			}
+		}
+	}
+	return out, newest
+}
+
+// snake turns "HostIOs" into "host_ios", "FEPort" into "fe_port".
+func snake(s string) string {
+	var b strings.Builder
+	rs := []rune(s)
+	for i, r := range rs {
+		if unicode.IsUpper(r) {
+			// Split before an upper letter after a lower one ("HostIOs" -> host_),
+			// or at the end of an acronym that starts a word ("FEPort" -> fe_port),
+			// but not before a plural "s" ("IOs" stays ios).
+			if i > 0 && (unicode.IsLower(rs[i-1]) || (unicode.IsUpper(rs[i-1]) && lowerRun(rs[i+1:]) > 1)) {
+				b.WriteByte('_')
+			}
+			b.WriteRune(unicode.ToLower(r))
+		} else if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
+}
+
+func lowerRun(rs []rune) int {
+	n := 0
+	for n < len(rs) && unicode.IsLower(rs[n]) {
+		n++
+	}
+	return n
+}
+
+func chunk(ids []string, n int) [][]string {
+	var out [][]string
+	for len(ids) > 0 {
+		k := min(n, len(ids))
+		out = append(out, ids[:k])
+		ids = ids[k:]
+	}
+	return out
+}

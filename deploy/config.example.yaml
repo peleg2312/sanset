@@ -1,6 +1,15 @@
 # SANset config. Passwords never go here: point password_file at a mounted
 # Kubernetes Secret (or password_env at an env var for a quick probe run).
 # Use read-only / monitor accounts only.
+collector:
+  listen: ":8080"                     # /metrics (self), /healthz, /topology.db for API replicas
+  vmagent_url: http://vmagent:8429/api/v1/import/prometheus
+  kuparashit_dir: /data/kuparashit    # one JSON export per vCenter
+  topology_path: /data/topology.db
+  lease_name: sanset-collector        # Kubernetes Lease; one active collector
+  refill_max: 24h                     # how far back a refill reaches after an outage
+  reemit: 5m
+
 sources:
   - name: aria-dc1
     type: aria

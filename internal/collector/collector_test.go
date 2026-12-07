@@ -1,0 +1,100 @@
+package collector
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/metrics"
+)
+
+type memSink struct {
+	mu sync.Mutex
+	s  []metrics.Sample
+}
+
+func (m *memSink) Write(_ context.Context, s []metrics.Sample) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.s = append(m.s, s...)
+	return nil
+}
+
+func TestKuparashitJobAndTopologyEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	src, _ := os.ReadFile("../sources/kuparashit/testdata/vc-a.json")
+	os.WriteFile(filepath.Join(dir, "vc-a.json"), src, 0o644)
+
+	cfg := &config.Config{}
+	cfg.Collector.TopologyPath = filepath.Join(t.TempDir(), "topology.db")
+	cfg.Collector.RefillMax.Duration = time.Hour
+	sink := &memSink{}
+	c, err := New(cfg, sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(c.Handler())
+	defer srv.Close()
+
+	if resp, _ := http.Get(srv.URL + "/topology.db"); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("before first build: %d", resp.StatusCode)
+	}
+
+	job := c.kuparashitJob(dir)
+	ctx := context.Background()
+	if err := job(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	first := len(sink.s)
+	if first == 0 {
+		t.Fatal("no topology state samples written")
+	}
+	if err := job(ctx, time.Now()); err != nil || len(sink.s) != first {
+		t.Fatalf("unchanged exports rebuilt the topology (%d -> %d samples)", first, len(sink.s))
+	}
+
+	resp, err := http.Get(srv.URL + "/topology.db")
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("download: %v %v", resp.StatusCode, err)
+	}
+	etag := resp.Header.Get("ETag")
+	resp.Body.Close()
+	req, _ := http.NewRequest("GET", srv.URL+"/topology.db", nil)
+	req.Header.Set("If-None-Match", etag)
+	resp, _ = http.DefaultClient.Do(req)
+	if resp.StatusCode != http.StatusNotModified {
+		t.Fatalf("same etag: %d, want 304", resp.StatusCode)
+	}
+
+	// A changed export triggers a rebuild.
+	os.WriteFile(filepath.Join(dir, "vc-a.json"), append(src, '\n'), 0o644)
+	if err := job(ctx, time.Now()); err != nil || len(sink.s) == first {
+		t.Fatalf("changed export not rebuilt: %v", err)
+	}
+}
+
+func TestMetricsEndpoint(t *testing.T) {
+	metrics.RecordPull(metrics.PullResult{Source: "aria", Instance: "a1", Duration: time.Second, Objects: 3, OK: true})
+	c, _ := New(&config.Config{}, &memSink{})
+	rec := httptest.NewRecorder()
+	c.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	body := rec.Body.String()
+	for _, want := range []string{
+		`sanset_pull_duration_seconds{source="aria",instance="a1"} 1`,
+		`sanset_pull_objects{source="aria",instance="a1"} 3`,
+		`sanset_source_last_success_timestamp{source="aria",instance="a1"}`,
+	} {
+		if !contains(body, want) {
+			t.Errorf("missing %s in\n%s", want, body)
+		}
+	}
+}
+
+func contains(s, sub string) bool { return strings.Contains(s, sub) }
