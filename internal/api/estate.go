@@ -145,7 +145,9 @@ func (s *Server) hops(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, errors.New("not found"))
 		return
 	}
-	h, err := s.hopsCache.get(vc+"/"+name, func() (*HopHealth, error) {
+	// Keyed by snapshot too: after a rebuild the VM's path (and so its
+	// hops) may differ, and the old answer would be served for 10 minutes.
+	h, err := s.hopsCache.get(ref.SHA+"|"+vc+"/"+name, func() (*HopHealth, error) {
 		// Not the request's context: other requests may be waiting on this
 		// load, and a cancelled request must not leave an all-null answer in
 		// the cache for a minute.

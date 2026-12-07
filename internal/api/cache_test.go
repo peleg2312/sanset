@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -143,5 +144,50 @@ func TestCacheServesStaleWhileRefreshing(t *testing.T) {
 	c.mu.Unlock()
 	if v, _ := c.get("k", func() (int, error) { return 3, nil }); v != 3 {
 		t.Errorf("too old to serve: got %d, want a fresh load", v)
+	}
+}
+
+// The VM hops answer belongs to one snapshot: after a topology rebuild the
+// VM's path may differ, so a new snapshot must not get the old answer.
+func TestHopsCacheKeyedBySnapshot(t *testing.T) {
+	var calls atomic.Int32
+	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		fmt.Fprintf(w, `{"status":"success","data":{"result":[{"metric":{},"values":[[%d,"3.5"]]}]}}`, time.Now().Unix())
+	}))
+	defer vm.Close()
+	fixture := fixtureDB(t)
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(fixture); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
+	for _, tc := range []struct {
+		name    string
+		swapSHA string // "" keeps the snapshot
+		load    bool   // the answer is loaded again
+	}{
+		{"first request loads", "", true},
+		{"same snapshot: cached", "", false},
+		{"new snapshot: loaded again", "rebuilt-1", true},
+		{"same new snapshot: cached", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.swapSHA != "" {
+				snap, err := topology.Open(fixture)
+				if err != nil {
+					t.Fatal(err)
+				}
+				snaps.swap(&current{snap: snap, sha: tc.swapSHA, path: fixture, at: time.Now()}, false)
+			}
+			before := calls.Load()
+			var hh HopHealth
+			if code := get(t, h, "/api/vms/vc-a/db01/hops", &hh); code != 200 {
+				t.Fatalf("hops: %d", code)
+			}
+			if loaded := calls.Load() > before; loaded != tc.load {
+				t.Fatalf("loaded %v, want %v", loaded, tc.load)
+			}
+		})
 	}
 }
