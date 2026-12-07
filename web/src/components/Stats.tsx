@@ -1,36 +1,41 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, latState, ms, type VMStat } from "../api";
 
-// Row cells ask for one VM's numbers; the batcher collects every name asked
-// for within 25 ms and makes one /api/vmstats call, so a page of 100 virtual
-// rows costs one request, not 100.
-type Waiter = { name: string; resolve: (v: VMStat | null) => void; reject: (e: unknown) => void };
+// Row cells ask for one VM's (or storage group's) numbers; the batcher collects every key asked
+// for within 25 ms and makes one call, so a page of 100 virtual rows costs one request, not 100.
+export type StatKind = "vm" | "group";
+const endpoint: Record<StatKind, [string, string]> = { vm: ["/api/vmstats", "vm"], group: ["/api/groupstats", "g"] };
+type Waiter = { kind: StatKind; name: string; resolve: (v: VMStat | null) => void; reject: (e: unknown) => void };
 let queue: Waiter[] = [];
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 function flush() {
-  const batch = queue;
+  const all = queue;
   queue = [];
   timer = null;
-  const names = [...new Set(batch.map((w) => w.name))];
-  for (let i = 0; i < names.length; i += 150) {
-    const part = names.slice(i, i + 150);
-    const url = `/api/vmstats?${part.map((n) => `vm=${encodeURIComponent(n)}`).join("&")}`;
-    api<Record<string, VMStat>>(url)
-      .then((m) => batch.filter((w) => part.includes(w.name)).forEach((w) => w.resolve(m[w.name] ?? null)))
-      .catch((e) => batch.filter((w) => part.includes(w.name)).forEach((w) => w.reject(e)));
+  for (const kind of Object.keys(endpoint) as StatKind[]) {
+    const batch = all.filter((w) => w.kind === kind);
+    const names = [...new Set(batch.map((w) => w.name))];
+    const [path, param] = endpoint[kind];
+    for (let i = 0; i < names.length; i += 150) {
+      const part = names.slice(i, i + 150);
+      const url = `${path}?${part.map((n) => `${param}=${encodeURIComponent(n)}`).join("&")}`;
+      api<Record<string, VMStat>>(url)
+        .then((m) => batch.filter((w) => part.includes(w.name)).forEach((w) => w.resolve(m[w.name] ?? null)))
+        .catch((e) => batch.filter((w) => part.includes(w.name)).forEach((w) => w.reject(e)));
+    }
   }
 }
 
-export function loadVMStat(name: string): Promise<VMStat | null> {
+export function loadStat(kind: StatKind, name: string): Promise<VMStat | null> {
   return new Promise((resolve, reject) => {
-    queue.push({ name, resolve, reject });
+    queue.push({ kind, name, resolve, reject });
     if (!timer) timer = setTimeout(flush, 25);
   });
 }
 
-export function useVMStat(name: string) {
-  return useQuery({ queryKey: ["vmstat", name], queryFn: () => loadVMStat(name), staleTime: 60_000, retry: false });
+export function useStat(name: string, kind: StatKind = "vm") {
+  return useQuery({ queryKey: ["stat", kind, name], queryFn: () => loadStat(kind, name), staleTime: 60_000, retry: false, enabled: name !== "" });
 }
 
 export function Spark({ points, state, w = 60, h = 22 }: { points: number[]; state?: string; w?: number; h?: number }) {
@@ -48,8 +53,8 @@ export function Spark({ points, state, w = 60, h = 22 }: { points: number[]; sta
 }
 
 /** Write latency now, coloured by how far it is from the VM's last 24 hours. */
-export function LatencyCell({ name }: { name: string }) {
-  const q = useVMStat(name);
+export function LatencyCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
+  const q = useStat(name, kind);
   if (q.isPending) return <span className="muted">…</span>;
   if (q.isError || !q.data || q.data.Write == null) return <span className="muted">–</span>;
   const base = median(q.data.Spark ?? []);
@@ -57,14 +62,14 @@ export function LatencyCell({ name }: { name: string }) {
   return <b className={st === "crit" ? "crit" : st === "warn" ? "warn" : undefined} style={{ fontWeight: st === "ok" ? 400 : 700 }}>{ms(q.data.Write)}</b>;
 }
 
-export function SparkCell({ name }: { name: string }) {
-  const q = useVMStat(name);
+export function SparkCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
+  const q = useStat(name, kind);
   const pts = q.data?.Spark ?? [];
   return <Spark points={pts} state={latState(q.data?.Write, median(pts))} />;
 }
 
-export function IOPSCell({ name }: { name: string }) {
-  const q = useVMStat(name);
+export function IOPSCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
+  const q = useStat(name, kind);
   return <>{q.data?.IOPS != null ? Math.round(q.data.IOPS).toLocaleString("en-US") : "–"}</>;
 }
 

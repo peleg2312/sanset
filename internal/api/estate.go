@@ -462,3 +462,56 @@ func (s *Server) vmStats(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, out)
 }
+
+// groupStats is vmStats for PowerMax storage groups: ?g=array/sg (up to 200). Device rows in the LUN
+// list show their storage group's numbers; per-device latency is on demand on the device page.
+func (s *Server) groupStats(w http.ResponseWriter, r *http.Request) {
+	if s.Metrics == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("metrics store not configured"))
+		return
+	}
+	keys := uniq(r.URL.Query()["g"])
+	if len(keys) > 200 {
+		keys = keys[:200]
+	}
+	out := map[string]*VMStat{}
+	var ids []string
+	for _, k := range keys {
+		if _, g, ok := strings.Cut(k, "/"); ok {
+			out[k] = &VMStat{}
+			ids = append(ids, g)
+		}
+	}
+	if len(ids) == 0 {
+		writeJSON(w, out)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	sel := fmt.Sprintf("{id=~%s}", metricRE(uniq(ids)))
+	gk := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
+	end := time.Now().Truncate(time.Minute)
+	ser, err := s.Metrics.QueryRange(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time"+sel+"[30m]))", end.Add(-24*time.Hour), end, 30*time.Minute)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	for _, x := range ser {
+		if st := out[gk(x.Labels)]; st != nil {
+			for _, p := range x.Points {
+				st.Spark = append(st.Spark, p[1])
+			}
+		}
+	}
+	if now, err := s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time"+sel+"[15m]))", gk); err == nil {
+		for k, st := range out {
+			st.Write = ptr(now, k)
+		}
+	}
+	if io, err := s.instant(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", gk); err == nil {
+		for k, st := range out {
+			st.IOPS = ptr(io, k)
+		}
+	}
+	writeJSON(w, out)
+}

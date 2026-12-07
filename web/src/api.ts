@@ -1,7 +1,7 @@
 // Types mirror the Go JSON (field names as in internal/topology).
 export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number };
 export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number };
-export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string };
+export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string };
 export type Target = { WWPN: string; Switch: string; SwitchPort: string; Zone: string };
 export type PathRow = {
   VM: string; VC: string; Host: string; Cluster: string; FI: string; WWPN: string; NAA: string; Via: string; LUNKind: string; HostSeesLUN: boolean;
@@ -199,3 +199,12 @@ export function latState(now: number | null | undefined, normal: number | null |
 export function arrayLabel(a: string): string {
   return /^\d{9,}$/.test(a) ? `PMAX …${a.slice(-4)}` : a;
 }
+export type VMLoad = { VC: string; Name: string; Host: string; Write: Measure; IOPS: Measure };
+export type DevicePath = {
+  Host: string; WWPN: string; Fabric: string; Switch: string; Port: string; Zone: string; Target: string; TargetSwitch: string; TargetPort: string;
+  LoggedIn: boolean; Zoned: boolean; Sees: boolean;
+};
+export type DeviceHealth = {
+  SlowMs: number; SlowRatio: number; Groups: GroupHealth[] | null; IOPSNormal: number | null; VMs: VMLoad[] | null; VMsTotal: number;
+  Ports: PortHealth[] | null; Paths: DevicePath[] | null; PathsFrom: number; Errors: string[] | null;
+};

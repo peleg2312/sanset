@@ -38,6 +38,7 @@ type Server struct {
 	impCache    cache[*topology.Impact]
 	hopsCache   cache[*HopHealth]
 	estateCache cache[*Estate]
+	devCache    cache[*DeviceHealth]
 	srcMu       sync.Mutex
 }
 
@@ -70,6 +71,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/latency", s.latency)
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/hops", s.hops)
 	mux.HandleFunc("GET /api/estate", s.estate)
+	mux.HandleFunc("GET /api/groupstats", s.groupStats)
+	mux.HandleFunc("GET /api/luns/{naa}/health", s.deviceHealth)
 	mux.HandleFunc("GET /api/vmstats", s.vmStats)
 	mux.HandleFunc("GET /api/groups", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return t.ArrayGroups(r.Context())
@@ -84,7 +87,26 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/luns", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		q := r.URL.Query()
-		rows, total, err := t.ListLUNs(r.Context(), q.Get("q"), q.Get("kind"), page(r))
+		f := topology.LUNFilter{Q: q.Get("q"), Kind: q.Get("kind"), Array: q.Get("array")}
+		if q.Get("slow") == "1" {
+			// Devices in storage groups that are slow now, slowest group first.
+			if s.Metrics == nil {
+				return nil, errors.New("metrics store not configured")
+			}
+			e, err := s.estateCache.get("estate", func() (*Estate, error) {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				return s.loadEstate(ctx, t)
+			})
+			if err != nil {
+				return nil, err
+			}
+			f.Groups = []string{}
+			for _, g := range e.Groups {
+				f.Groups = append(f.Groups, g.Array+"/"+g.Name)
+			}
+		}
+		rows, total, err := t.ListLUNs(r.Context(), f, page(r))
 		return list(rows, total), err
 	}))
 	mux.HandleFunc("GET /api/luns/{naa}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
