@@ -33,6 +33,18 @@ type GroupHealth struct {
 	Array, Name string
 	Measure
 	IOPS *float64
+	Read *float64 `json:",omitempty"` // read response time now, ms (VM page only)
+}
+
+// VolumeHealth is one PowerFlex volume or ONTAP LUN behind a VM's disk.
+type VolumeHealth struct {
+	NAA      string
+	Platform string // powerflex | netapp
+	// PowerFlex: System, Pool, Name (volume). NetApp: System (cluster), Pool (SVM/volume), Name (LUN), Node.
+	System, Pool, Name, Node string
+	Measure                           // write latency, ms
+	Read                     *float64 // read latency now, ms
+	IOPS                     *float64
 }
 
 // PortHealth is one MDS port's utilisation and CRC errors in the last hour.
@@ -45,10 +57,12 @@ type PortHealth struct {
 // HopHealth is the metric side of a VM's SAN path, hop by hop.
 type HopHealth struct {
 	Write     Measure // VM write latency, ms (Aria)
+	Read      Measure // VM read latency, ms (Aria)
 	ReadNow   *float64
 	PeakNow   *float64
 	IOPSNow   *float64
 	Groups    []GroupHealth
+	Volumes   []VolumeHealth // PowerFlex volumes and ONTAP LUNs
 	Ports     []PortHealth
 	Errors    []string
 	SlowMs    float64
@@ -126,7 +140,9 @@ func (s *Server) loadHops(ctx context.Context, d *topology.VMDetail) *HopHealth 
 	}
 	h.Write.Now = ptr(try("max(avg_over_time(sanset_vm_write_latency_ms"+vm+"[15m]))", one), "")
 	h.Write.Normal = ptr(try("max(quantile_over_time(0.5, sanset_vm_write_latency_ms"+vm+"[28d]))", one), "")
-	h.ReadNow = ptr(try("max(avg_over_time(sanset_vm_read_latency_ms"+vm+"[15m]))", one), "")
+	h.Read.Now = ptr(try("max(avg_over_time(sanset_vm_read_latency_ms"+vm+"[15m]))", one), "")
+	h.Read.Normal = ptr(try("max(quantile_over_time(0.5, sanset_vm_read_latency_ms"+vm+"[28d]))", one), "")
+	h.ReadNow = h.Read.Now
 	h.PeakNow = ptr(try("max(max_over_time(sanset_vm_write_latency_peak_ms"+vm+"[15m]))", one), "")
 	if w, rd := try("sum(avg_over_time(sanset_vm_write_iops"+vm+"[15m]))", one), try("sum(avg_over_time(sanset_vm_read_iops"+vm+"[15m]))", one); len(w)+len(rd) > 0 {
 		v := w[""] + rd[""]
@@ -159,12 +175,14 @@ func (s *Server) loadHops(ctx context.Context, d *topology.VMDetail) *HopHealth 
 		now := try("max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time"+sel+"[15m]))", key)
 		norm := try("max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))", key)
 		iops := try("sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", key)
+		read := try("max by (array, id) (avg_over_time(sanset_powermax_storage_group_read_response_time"+sel+"[15m]))", key)
 		for k := range groups {
 			id := k[0] + "/" + k[1]
-			h.Groups = append(h.Groups, GroupHealth{Array: k[0], Name: k[1], Measure: Measure{ptr(now, id), ptr(norm, id)}, IOPS: ptr(iops, id)})
+			h.Groups = append(h.Groups, GroupHealth{Array: k[0], Name: k[1], Measure: Measure{ptr(now, id), ptr(norm, id)}, IOPS: ptr(iops, id), Read: ptr(read, id)})
 		}
 		sort.Slice(h.Groups, func(i, j int) bool { return h.Groups[i].Array+h.Groups[i].Name < h.Groups[j].Array+h.Groups[j].Name })
 	}
+	h.Volumes = s.volumeHealth(ctx, d, try)
 	if len(ports) > 0 {
 		var sws, pts []string
 		for k := range ports {
@@ -182,6 +200,76 @@ func (s *Server) loadHops(ctx context.Context, d *topology.VMDetail) *HopHealth 
 	}
 	h.Errors = uniq(h.Errors)
 	return h
+}
+
+// volumeHealth reads latency for the VM's PowerFlex volumes and ONTAP LUNs.
+// ONTAP LUNs are found by serial in Harvest's lun_labels (Harvest reports µs).
+func (s *Server) volumeHealth(ctx context.Context, d *topology.VMDetail, try func(string, func(map[string]string) string) map[string]float64) []VolumeHealth {
+	var out []VolumeHealth
+	seen := map[string]bool{}
+	var pfSys, pfVol, serials []string
+	for _, p := range d.Paths {
+		if seen[p.NAA] {
+			continue
+		}
+		switch p.Platform {
+		case "powerflex":
+			seen[p.NAA] = true
+			pfSys, pfVol = append(pfSys, p.PFSystem), append(pfVol, p.PFVolume)
+			out = append(out, VolumeHealth{NAA: p.NAA, Platform: "powerflex", System: p.PFSystem, Pool: p.PFPool, Name: p.PFVolume})
+		case "netapp":
+			seen[p.NAA] = true
+			serials = append(serials, p.NetAppSerial)
+			out = append(out, VolumeHealth{NAA: p.NAA, Platform: "netapp"})
+		}
+	}
+	if len(pfVol) > 0 {
+		vs := fmt.Sprintf("{system=~%s,volume=~%s}", metricRE(uniq(pfSys)), metricRE(uniq(pfVol)))
+		vk := func(l map[string]string) string { return l["system"] + "/" + l["volume"] }
+		w := try("max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms"+vs+"[15m]))", vk)
+		wn := try("max by (system, volume) (quantile_over_time(0.5, sanset_powerflex_volume_write_latency_ms"+vs+"[28d]))", vk)
+		r := try("max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_latency_ms"+vs+"[15m]))", vk)
+		io := try("sum by (system, volume) (avg_over_time({__name__=~\"sanset_powerflex_volume_(read|write)_iops\","+strings.TrimPrefix(vs, "{")+"[15m]))", vk)
+		for i := range out {
+			if v := &out[i]; v.Platform == "powerflex" {
+				id := v.System + "/" + v.Name
+				v.Measure, v.Read, v.IOPS = Measure{ptr(w, id), ptr(wn, id)}, ptr(r, id), ptr(io, id)
+			}
+		}
+	}
+	if len(serials) > 0 {
+		lk := func(l map[string]string) string {
+			return strings.ToLower(l["serial_hex"]) + "\x00" + strings.Join([]string{l["cluster"], l["svm"], l["volume"], l["lun"], l["node"]}, "\x00")
+		}
+		labels := try("max by (serial_hex, cluster, svm, volume, lun, node) (last_over_time(lun_labels{serial_hex=~\"(?i)"+strings.Join(uniq(serials), "|")+"\"}[2h]))", lk)
+		bySerial := map[string][]string{}
+		var svms, vols, luns []string
+		for k := range labels {
+			f := strings.Split(k, "\x00")
+			bySerial[f[0]] = f[1:]
+			svms, vols, luns = append(svms, f[2]), append(vols, f[3]), append(luns, f[4])
+		}
+		if len(luns) > 0 {
+			ls := fmt.Sprintf("{svm=~%s,volume=~%s,lun=~%s}", metricRE(uniq(svms)), metricRE(uniq(vols)), metricRE(uniq(luns)))
+			lkey := func(l map[string]string) string { return l["svm"] + "/" + l["volume"] + "/" + l["lun"] }
+			by := "max by (svm, volume, lun) "
+			w := try(by+"(avg_over_time(lun_avg_write_latency"+ls+"[15m])) / 1000", lkey)
+			wn := try(by+"(quantile_over_time(0.5, lun_avg_write_latency"+ls+"[28d])) / 1000", lkey)
+			r := try(by+"(avg_over_time(lun_avg_read_latency"+ls+"[15m])) / 1000", lkey)
+			io := try(by+"(avg_over_time(lun_total_ops"+ls+"[15m]))", lkey)
+			for i := range out {
+				v := &out[i]
+				f, ok := bySerial[topology.NetAppSerial(v.NAA)]
+				if v.Platform != "netapp" || !ok {
+					continue
+				}
+				v.System, v.Pool, v.Name, v.Node = f[0], f[1]+"/"+f[2], f[3], f[4]
+				id := f[1] + "/" + f[2] + "/" + f[3]
+				v.Measure, v.Read, v.IOPS = Measure{ptr(w, id), ptr(wn, id)}, ptr(r, id), ptr(io, id)
+			}
+		}
+	}
+	return out
 }
 
 func uniq(v []string) []string {
@@ -404,6 +492,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 // VMStat is one VM's latency now and its last 24 hours, for list rows.
 type VMStat struct {
 	Write *float64
+	Read  *float64 // read latency now, ms
 	IOPS  *float64
 	Spark []float64 // write latency, 48 half-hour points (NaN-free: missing = -1)
 }
@@ -448,6 +537,11 @@ func (s *Server) vmStats(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		for n, st := range out {
 			st.Write = ptr(now, n)
+		}
+	}
+	if rd, err := s.instant(ctx, "max by (vm) (avg_over_time(sanset_vm_read_latency_ms"+sel+"[15m]))", vk); err == nil {
+		for n, st := range out {
+			st.Read = ptr(rd, n)
 		}
 	}
 	wi, err1 := s.instant(ctx, "sum by (vm) (avg_over_time(sanset_vm_write_iops"+sel+"[15m]))", vk)
@@ -506,6 +600,11 @@ func (s *Server) groupStats(w http.ResponseWriter, r *http.Request) {
 	if now, err := s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time"+sel+"[15m]))", gk); err == nil {
 		for k, st := range out {
 			st.Write = ptr(now, k)
+		}
+	}
+	if rd, err := s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_read_response_time"+sel+"[15m]))", gk); err == nil {
+		for k, st := range out {
+			st.Read = ptr(rd, k)
 		}
 	}
 	if io, err := s.instant(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", gk); err == nil {

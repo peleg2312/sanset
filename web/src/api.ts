@@ -2,11 +2,14 @@
 export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number };
 export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number };
 export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string };
-export type Target = { WWPN: string; Switch: string; SwitchPort: string; Zone: string };
+export type Target = { WWPN: string; Switch: string; SwitchPort: string; Zone: string; Array?: string; FEPort?: string; Vendor?: string };
+/** Where a device lives: PowerMax, PowerFlex (over IP, by the SDC), NetApp ONTAP, or not known. */
+export type Platform = "powermax" | "powerflex" | "netapp" | "";
 export type PathRow = {
   VM: string; VC: string; Host: string; Cluster: string; FI: string; WWPN: string; NAA: string; Via: string; LUNKind: string; HostSeesLUN: boolean;
   Fabric: string; Switch: string; SwitchPort: string; VSAN: number; Targets: Target[] | null; ZonesRead: boolean; UCSDomain: string; FISide: string;
   Array: string; Device: string; StorageGroups: string[] | null;
+  Platform?: Platform; PFSystem?: string; PFPool?: string; PFVolume?: string; NetAppSerial?: string;
 };
 export type Issue = { Kind: string; VC: string; Object: string; Detail: string };
 export type VMDetail = {
@@ -180,11 +183,12 @@ export async function signOut(): Promise<void> {
 
 // Metric side of the SAN path and the estate (internal/api/estate.go).
 export type Measure = { Now: number | null; Normal: number | null };
-export type GroupHealth = Measure & { Array: string; Name: string; IOPS: number | null };
+export type GroupHealth = Measure & { Array: string; Name: string; IOPS: number | null; Read?: number | null };
+export type VolumeHealth = Measure & { NAA: string; Platform: Platform; System: string; Pool: string; Name: string; Node: string; Read: number | null; IOPS: number | null };
 export type PortHealth = { Switch: string; Port: string; Util: number | null; CRC: number | null };
 export type HopHealth = {
-  Write: Measure; ReadNow: number | null; PeakNow: number | null; IOPSNow: number | null;
-  Groups: GroupHealth[] | null; Ports: PortHealth[] | null; Errors: string[] | null; SlowMs: number; SlowRatio: number;
+  Write: Measure; Read?: Measure; ReadNow: number | null; PeakNow: number | null; IOPSNow: number | null;
+  Groups: GroupHealth[] | null; Volumes?: VolumeHealth[] | null; Ports: PortHealth[] | null; Errors: string[] | null; SlowMs: number; SlowRatio: number;
 };
 export type SlowVM = Measure & { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; Fabrics: number; Cause: string };
 export type Cause = Measure & { Key: string; Kind: "group" | "host"; Array: string; Group: string; Host: string; VMs: string[] | null; Count: number };
@@ -193,7 +197,7 @@ export type Estate = {
   SlowMs: number; SlowRatio: number; Slow: SlowVM[] | null; SlowTotal: number; Causes: Cause[] | null;
   Arrays: ArrayHealth[] | null; Groups: GroupHealth[] | null; Errors: string[] | null; At: string;
 };
-export type VMStat = { Write: number | null; IOPS: number | null; Spark: number[] | null };
+export type VMStat = { Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null };
 
 export function ms(v: number | null | undefined): string {
   if (v == null) return "–";
@@ -210,6 +214,16 @@ export function latState(now: number | null | undefined, normal: number | null |
 }
 
 /** Short array label: PowerMax serials are long; storage people say the last 4 digits. */
+/** Platform of a device from its id alone (for lists): PowerMax and NetApp by NAA prefix, PowerFlex by eui. */
+export function platformOf(naa: string): Platform {
+  const n = naa.toLowerCase();
+  if (n.startsWith("naa.60000970")) return "powermax";
+  if (n.startsWith("naa.600a0980")) return "netapp";
+  if (n.startsWith("eui.")) return "powerflex";
+  return "";
+}
+export const platformName: Record<Platform, string> = { powermax: "PowerMax", powerflex: "PowerFlex", netapp: "NetApp", "": "Other" };
+
 export function arrayLabel(a: string): string {
   return /^\d{9,}$/.test(a) ? `PMAX …${a.slice(-4)}` : a;
 }
@@ -230,7 +244,7 @@ export type DiagItem = { Name: string; Sub: string; Fabric: string; Link: string
 export type DiagHop = { Key: string; Layer: string; Status: "cause" | "suspect" | "confirms" | "ok" | "nodata"; Why: string; Items: DiagItem[] | null };
 export type Diagnosis = {
   VC: string; Name: string;
-  VM: { WriteNow: number | null; WriteNormal: number | null; WritePeak: number | null; ReadNow: number | null; IOPSNow: number | null; Slow: boolean };
+  VM: { WriteNow: number | null; WriteNormal: number | null; WritePeak: number | null; ReadNow: number | null; ReadNormal?: number | null; IOPSNow: number | null; Slow: boolean; SlowRead?: boolean };
   Verdict: { State: "cause" | "clean" | "nodata"; Layer: string; Case: string; Title: string; Detail: string; Next: string[] | null; Also: string[] | null };
   Hops: DiagHop[];
   Neighbours: { Array: string; Group: string; IOPS: number; Normal: number }[] | null;

@@ -95,7 +95,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 			return nil, err
 		}
 		for _, p := range paths {
-			if p.NAA != naa {
+			if p.NAA != naa || p.WWPN == "" { // "": PowerFlex over IP, no FC path
 				continue
 			}
 			hostOf[ref] = p.Host

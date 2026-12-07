@@ -32,3 +32,8 @@ shows the fake metrics' view), and latency answers are slower than the server
 
 CI runs `web/demo/smoke.sh`: it builds a 6,000-VM topology through the
 WebAssembly driver in Node and checks the main endpoints.
+
+VMs on other platforms: cluster `NA-SQL` (VMs `na-sql-NN`) has its datastores
+and RDMs on NetApp, reached over FC through the ONTAP LIFs; cluster `PF-APP`
+(VMs `pf-app-NNN`) has its datastores on PowerFlex, drawn as an IP lane (the
+ESXi SDC) instead of HBAs and switch ports.

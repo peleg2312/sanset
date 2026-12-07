@@ -213,8 +213,14 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	}
 
 	// PowerFlex: one pool per case, one volume per VM.
-	pf := &powerflex.Inventory{Name: pfSystem, SystemID: pfSystemID, System: pfSystem, Version: "4.6.0", Collected: time.Now()}
-	sdc := map[string]string{}
+	pf := e.pfInv
+	if pf == nil {
+		pf = &powerflex.Inventory{Name: pfSystem, SystemID: pfSystemID, System: pfSystem, Version: "4.6.0", Collected: time.Now()}
+	}
+	sdc := e.pfSDC
+	if sdc == nil {
+		sdc = map[string]string{}
+	}
 	pfCase := func(code, story string, pool PFPool, hot float64) {
 		v := p.pick(code, story, "shared", false)
 		if v == nil {
@@ -249,6 +255,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	}
 
 	// ONTAP: one volume and LUN per case.
+	naZoned := map[string]bool{}
 	naCase := func(code, story string, l NALun) {
 		v := p.pick("na-"+code, story, "shared", false)
 		if v == nil {
@@ -270,6 +277,12 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		}
 		e.NALuns = append(e.NALuns, l)
 		p.addRDM(v, "naa.600a0980"+l.Serial)
+		if hk := v.VC + "/" + v.Host; !naZoned[hk] { // the host reaches the LUN through the ONTAP LIFs
+			naZoned[hk] = true
+			for k, w := range p.hbas(v) {
+				e.zoneNetApp(v.Host, w, e.swOf[w], k, k%2)
+			}
+		}
 		v.Hot = l.Hot + 0.4
 	}
 	for _, dc := range naDelayCases {

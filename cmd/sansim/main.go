@@ -43,7 +43,7 @@ func main() {
 	must(e.WriteExports(filepath.Join(*dir, "kuparashit")))
 	rdm := 0
 	for _, v := range e.VMs {
-		if len(v.RDMs) > 0 {
+		if len(v.RDMs) >= 20 {
 			rdm++
 		}
 	}

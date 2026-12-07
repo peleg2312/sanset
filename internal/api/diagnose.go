@@ -48,7 +48,9 @@ type Diagnosis struct {
 // DiagVM is the VM's own latency.
 type DiagVM struct {
 	WriteNow, WriteNormal, WritePeak, ReadNow, IOPSNow *float64
-	Slow                                               bool
+	ReadNormal                                         *float64
+	Slow                                               bool // slow on writes or on reads
+	SlowRead                                           bool // slow on reads while writes are not
 }
 
 // Verdict is the one-line answer and the hop it points at.
@@ -220,6 +222,9 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	hbas := map[string]bool{}
 	feName := map[string]string{} // target WWPN -> FE port id
 	for _, p := range d.Paths {
+		if p.WWPN == "" {
+			continue // PowerFlex over IP: no fabric hop
+		}
 		hbas[p.WWPN] = true
 		for _, t := range p.Targets {
 			if t.FEPort != "" {
@@ -252,11 +257,12 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 
 	// VM.
 	vmSel := fmt.Sprintf("{vm=%q}", d.Name)
-	var vNow, vNorm, vPeak, vRead, vW, vR map[string]float64
+	var vNow, vNorm, vPeak, vRead, vReadNorm, vW, vR map[string]float64
 	q.run("max(avg_over_time(sanset_vm_write_latency_ms"+vmSel+"[15m]))", one, &vNow)
 	q.run("max(quantile_over_time(0.5, sanset_vm_write_latency_ms"+vmSel+"[28d]))", one, &vNorm)
 	q.run("max(max_over_time(sanset_vm_write_latency_ms"+vmSel+"[24h]))", one, &vPeak)
 	q.run("max(avg_over_time(sanset_vm_read_latency_ms"+vmSel+"[15m]))", one, &vRead)
+	q.run("max(quantile_over_time(0.5, sanset_vm_read_latency_ms"+vmSel+"[28d]))", one, &vReadNorm)
 	q.run("sum(avg_over_time(sanset_vm_write_iops"+vmSel+"[15m]))", one, &vW)
 	q.run("sum(avg_over_time(sanset_vm_read_iops"+vmSel+"[15m]))", one, &vR)
 
@@ -310,6 +316,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	}
 
 	// Storage groups, pools and the rest of each array.
+	var gRead, gReadNorm map[string]float64
 	var gNow, gNorm, gPeak, gIO, gIONorm, gLim, srpNow, srpNorm, srpPeak, arrIO, arrIONorm map[string]float64
 	if len(groups) > 0 {
 		var arr, ids []string
@@ -325,6 +332,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		q.run(by+"(avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", key, &gIO)
 		q.run(by+"(quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+sel+"[28d]))", key, &gIONorm)
 		q.run(by+"(avg_over_time(sanset_powermax_storage_group_host_io_limit_percent_time_exceeded"+sel+"[15m]))", key, &gLim)
+		q.run(by+"(avg_over_time(sanset_powermax_storage_group_read_response_time"+sel+"[15m]))", key, &gRead)
+		q.run(by+"(quantile_over_time(0.5, sanset_powermax_storage_group_read_response_time"+sel+"[28d]))", key, &gReadNorm)
 	}
 	if len(arrays) > 0 {
 		var arr []string
@@ -357,12 +366,17 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	out.Errors = uniq(q.errs)
 
 	// VM.
-	out.VM = DiagVM{WriteNow: ptr(vNow, ""), WriteNormal: ptr(vNorm, ""), WritePeak: ptr(vPeak, ""), ReadNow: ptr(vRead, "")}
+	out.VM = DiagVM{WriteNow: ptr(vNow, ""), WriteNormal: ptr(vNorm, ""), WritePeak: ptr(vPeak, ""), ReadNow: ptr(vRead, ""), ReadNormal: ptr(vReadNorm, "")}
 	if len(vW)+len(vR) > 0 {
 		v := vW[""] + vR[""]
 		out.VM.IOPSNow = &v
 	}
+	// Reads count too: writes land in array cache, so a slow back end (disks,
+	// pool, cloud tier) often shows in reads first.
 	out.VM.Slow = isSlow(out.VM.WriteNow, out.VM.WriteNormal)
+	if !out.VM.Slow && isSlow(out.VM.ReadNow, out.VM.ReadNormal) {
+		out.VM.Slow, out.VM.SlowRead = true, true
+	}
 
 	// Hops, built from the path inward.
 	var arrayWorst *float64
@@ -389,7 +403,9 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		if lim.State == "nodata" {
 			lim.Note = "no host I/O limit set, or not reported"
 		}
-		groupItems = append(groupItems, DiagItem{Name: k[1], Sub: "PMAX …" + tail(k[0], 4), Link: "/luns?group=" + k[0] + "/" + k[1], Checks: []Check{rt, io, lim}})
+		rd := Check{Label: "Read response time", Unit: "ms", Now: ptr(gRead, id), Normal: ptr(gReadNorm, id)}
+		rd.State = latCheck(rd.Now, rd.Normal)
+		groupItems = append(groupItems, DiagItem{Name: k[1], Sub: "PMAX …" + tail(k[0], 4), Link: "/luns?group=" + k[0] + "/" + k[1], Checks: []Check{rt, io, lim, rd}})
 	}
 	if w := pd.arrayWorst(); w != nil && (arrayWorst == nil || *w > *arrayWorst) {
 		arrayWorst = w
@@ -404,7 +420,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	}
 	vmItem := DiagItem{Name: d.Name, Sub: "on " + d.Host, Checks: []Check{
 		{Label: "Write latency", Unit: "ms", Now: out.VM.WriteNow, Peak: out.VM.WritePeak, Normal: out.VM.WriteNormal, State: latCheck(out.VM.WriteNow, out.VM.WriteNormal)},
-		{Label: "Read latency", Unit: "ms", Now: out.VM.ReadNow, State: stateOf(out.VM.ReadNow)},
+		{Label: "Read latency", Unit: "ms", Now: out.VM.ReadNow, Normal: out.VM.ReadNormal, State: latCheck(out.VM.ReadNow, out.VM.ReadNormal)},
 		{Label: "IOPS", Unit: "iops", Now: out.VM.IOPSNow, State: stateOf(out.VM.IOPSNow)},
 		gap,
 	}}
@@ -630,6 +646,10 @@ func diagVerdict(d *Diagnosis) Verdict {
 		v.State, v.Layer, v.Case, v.Title, v.Detail, v.Next = "cause", key, code, title, detail, next
 	}
 	vmNow := d.VM.WriteNow
+	resp := "Write response" // the group check that matches how the VM is slow
+	if d.VM.SlowRead {
+		vmNow, resp = d.VM.ReadNow, "Read response"
+	}
 	if vmNow == nil {
 		v.State, v.Title = "nodata", "No latency from Aria for this VM yet"
 		v.Detail = "Without the VM's own latency SANset cannot say whether it is slow. The steps below still show the path."
@@ -646,7 +666,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 	// 2. PowerMax. Response time is measured inside the array, so fabric delay
 	// never shows in it: a slow group puts the cause in the array. A group
 	// explains the VM when it is slow itself or carries half its latency.
-	_, arraySlow := find("group", "Write response", "bad", "warn")
+	_, arraySlow := find("group", resp, "bad", "warn")
 	if arraySlow != nil && arraySlow.State == "warn" && (vmNow == nil || *arraySlow.Now < 0.5**vmNow) {
 		arraySlow = nil
 	}
@@ -672,15 +692,15 @@ func diagVerdict(d *Diagnosis) Verdict {
 				fmt.Sprintf("The whole pool on %s is slower than its normal (%s), so every group on it suffers.", it.Sub, msText(c.Normal)),
 				"Check the array in Unisphere: drive or engine faults, rebuilds, write pending near its limit, compression or replication load.")
 		}
-		if it, c := find("group", "Write response", "bad", "warn"); it != nil && c == arraySlow {
+		if it, c := find("group", resp, "bad", "warn"); it != nil && c == arraySlow {
 			if io := it.Checks[1]; io.State == "warn" {
 				set("group", "pmax-group-load", fmt.Sprintf("Storage group %s is slow because its own workload grew", it.Name),
-					fmt.Sprintf("Write response %s against %s normally, with IOPS %s. Front end, pool and fabric are within limits.", msText(c.Now), msText(c.Normal), io.Note),
+					fmt.Sprintf("%s %s against %s normally, with IOPS %s. Front end, pool and fabric are within limits.", resp, msText(c.Now), msText(c.Normal), io.Note),
 					"Find which VMs drive the extra IOPS (device page).",
 					"Check whether it is a scheduled job (the heatmap shows if it repeats).")
 			} else {
 				set("group", "pmax-group", fmt.Sprintf("Storage group %s is slow, and nothing else on the path is", it.Name),
-					fmt.Sprintf("Write response %s against %s normally, with normal IOPS. Front end, pool and fabric are within limits.", msText(c.Now), msText(c.Normal)),
+					fmt.Sprintf("%s %s against %s normally, with normal IOPS. Front end, pool and fabric are within limits.", resp, msText(c.Now), msText(c.Normal)),
 					"Check the group in Unisphere: SRDF/S write time to the remote array, snapshots, write pending near its limit.",
 					"Open the device page for the busiest devices: one hot device can slow a group.")
 			}
@@ -775,14 +795,14 @@ func diagVerdict(d *Diagnosis) Verdict {
 		}
 		if v.Layer == "" {
 			set("vm", "host-guest", "The delay is in the host or the guest, not on the SAN",
-				fmt.Sprintf("The VM writes at %s, but the array answers in %s and every port on its paths is within limits.", msText(d.VM.WriteNow), msText(arrayRT(d))),
+				fmt.Sprintf("The VM sees %s, but the array answers in %s and every port on its paths is within limits.", msText(vmNow), msText(arrayRT(d))),
 				"In esxtop, read DAVG/KAVG for this VM's devices.",
 				"Inside the guest: its own disk queue, one busy disk, antivirus or a filter driver.")
 		}
 	}
 	if v.Layer == "" && v.State == "" {
 		v.State, v.Title = "clean", "Not slow now"
-		v.Detail = fmt.Sprintf("Write latency %s against %s normally.", msText(d.VM.WriteNow), msText(d.VM.WriteNormal))
+		v.Detail = fmt.Sprintf("Write %s (normally %s), read %s (normally %s).", msText(d.VM.WriteNow), msText(d.VM.WriteNormal), msText(d.VM.ReadNow), msText(d.VM.ReadNormal))
 		if d.VM.WritePeak != nil && d.VM.WriteNormal != nil && *d.VM.WritePeak >= slowMs && *d.VM.WritePeak >= slowRatio**d.VM.WriteNormal {
 			v.Detail += fmt.Sprintf(" It peaked at %s in the last 24 hours: the numbers under each step show the peaks.", msText(d.VM.WritePeak))
 		}

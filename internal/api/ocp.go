@@ -150,6 +150,11 @@ func (s *Server) pflexStats(w http.ResponseWriter, r *http.Request) {
 			st.Write = ptr(now, k)
 		}
 	}
+	if rd, err := s.instant(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_latency_ms"+sel+"[15m]))", vk); err == nil {
+		for k, st := range out {
+			st.Read = ptr(rd, k)
+		}
+	}
 	for _, m := range []string{"read", "write"} {
 		n, err := s.instant(ctx, "sum by (system, volume) (avg_over_time(sanset_powerflex_volume_"+m+"_iops"+sel+"[15m]))", vk)
 		if err != nil {

@@ -10,12 +10,19 @@ at its worst in the last 24 hours, and gives one verdict with a stable cause cod
 
 - **Verdict** at the top: the cause in one line, one or two sentences of why, and
   "What to check next" folded.
-- **One line per step**, in path order: a mark, the step, one word (Cause, Off
-  normal, Agrees, Fine, No data) and the single finding that matters (or what was
-  checked when it is fine). Steps the VM's path does not touch are left out.
-- **Numbers** under each step, folded: every port, group, volume or LUN with its
-  value now, its normal, its 24-hour peak and its limit.
-- "What SANset cannot see on this path", folded.
+- **One line per step that is off**, in path order: a mark, the step and the
+  single finding that matters. Every fine step folds into one line ("6 other
+  steps fine: ...") that opens them. Steps the VM's path does not touch are left out.
+- **Numbers** under each step, behind its chevron: every port, group, volume or
+  LUN with its value now, its normal, its 24-hour peak and its limit.
+- "What SANset cannot see here", folded.
+
+**Reads count.** A VM is slow when its write latency or its read latency is
+past the slow mark (5 ms and 2x its 4-week normal). Writes land in the array's
+cache (PowerMax cache, ONTAP NVRAM, PowerFlex SDS), so a slow back end (busy
+disks, a rebuild, a cold FabricPool tier) often shows in reads first. When only
+reads are slow, the storage group step compares PowerMax read response time
+instead of write.
 
 ## Steps and what each reads
 

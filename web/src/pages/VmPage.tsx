@@ -1,14 +1,14 @@
 import { useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, bytes, enc, issueText, latState, ms, refLink, type HopHealth, type VMDetail } from "../api";
+import { api, arrayLabel, bytes, enc, issueText, latState, ms, platformName, refLink, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
 import { Failed, Loading } from "../components/Status";
-import { SanPath, devName, disksOf, groupState, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
+import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { LatencyChart } from "../components/LatencyChart";
 import { Diagnosis, causeLabel, useDiagnosis } from "../components/Diagnosis";
 
 const ranges = ["1h", "6h", "24h", "168h"];
-const rangeLabel: Record<string, string> = { "1h": "Last 1 hour", "6h": "Last 6 hours", "24h": "Last 24 hours", "168h": "Last 7 days" };
+const rangeLabel: Record<string, string> = { "1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
 
 const Tri = () => (
   <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1l7.5 13.5H.5z" fill="currentColor" /><path d="M8 6v3.5M8 11.8v.4" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" /></svg>
@@ -20,6 +20,9 @@ export function Sev({ s }: { s: "crit" | "warn" }) {
   return <span className={`sv ${s}`}>{s === "crit" ? <Tri /> : <Dia />}{s === "crit" ? "Critical" : "Warning"}</span>;
 }
 
+// The VM page, top to bottom: who it is and its numbers at a glance, why it
+// is slow (if it is), the SAN path, its disks, the latency chart, and the
+// rest (HBAs, shared datastore, inventory findings) folded into tabs.
 export function VmPage() {
   const { vc = "", name = "" } = useParams();
   const [sp, setSp] = useSearchParams();
@@ -46,64 +49,69 @@ export function VmPage() {
   const all = pathProblems(d, paths, disks, "", hops);
   const view = selected ? pathProblems(d, paths, disks, selected, hops) : all;
   const top = all.problems[0];
-  const arrays = [...new Set(disks.map((x) => x.array).filter(Boolean))];
-  const hbas = new Set(paths.map((p) => p.WWPN));
-  const upHBAs = new Set(paths.filter((p) => p.HostSeesLUN && p.Switch).map((p) => p.WWPN));
-  const vmSt = latState(hops?.Write.Now, hops?.Write.Normal, hops?.SlowMs, hops?.SlowRatio);
-  const arrayCause = all.problems.find((p) => p.state === "crit" && p.at.startsWith("group:"));
-  const fabricCause = all.problems.find((p) => p.state === "crit" && (p.at.startsWith("hba:") || p.at.startsWith("zone:")));
+  const fc = paths.filter((p) => p.WWPN);
+  const hbas = new Set(fc.map((p) => p.WWPN));
+  const upHBAs = new Set(fc.filter((p) => p.HostSeesLUN && p.Switch).map((p) => p.WWPN));
+  const fabrics = [...new Set(fc.filter((p) => p.HostSeesLUN && p.Switch && p.Fabric).map((p) => p.Fabric))].sort();
   const verdict = dg.data?.Verdict;
-  const status = verdict?.State === "cause" && dg.data?.VM.Slow ? { cls: "", text: `Slow: ${causeLabel(verdict.Layer)}` }
-    : vmSt === "crit" && arrayCause ? { cls: "", text: "Slow: latency starts on the array" }
-    : vmSt === "crit" ? { cls: "", text: "Slow: not the array" }
-      : fabricCause ? { cls: "", text: (d.Issues ?? []).some((i) => i.Kind === "single_fabric") ? "Storage on one fabric only" : "Path problem" }
-        : all.problems.length ? { cls: "warn", text: `${all.problems.length} thing${all.problems.length > 1 ? "s" : ""} to look at` }
-          : { cls: "ok", text: hops ? "Healthy" : "Paths healthy" };
+  const slowCause = verdict?.State === "cause" && dg.data?.VM.Slow;
+  const vmSt = latState(hops?.Write.Now, hops?.Write.Normal, hops?.SlowMs, hops?.SlowRatio);
+  const pathBad = all.problems.find((p) => p.state === "crit" && (p.at.startsWith("hba:") || p.at.startsWith("zone:") || (p.at.startsWith("dev:") && p.text.includes("does not see"))));
+  const status = slowCause ? { cls: "", text: `Slow: ${causeLabel(verdict!.Layer)}` }
+    : vmSt === "crit" ? { cls: "", text: "Slow" }
+      : pathBad ? { cls: "", text: (d.Issues ?? []).some((i) => i.Kind === "single_fabric") || fabrics.length === 1 ? "One fabric only" : "Path problem" }
+        : all.problems.length ? { cls: "warn", text: `${all.problems.length} to look at` }
+          : { cls: "ok", text: "Healthy" };
   const rdms = disks.filter((x) => x.via === "rdm");
   const ds = disks.find((x) => x.via === "datastore");
+  const plats = [...new Set(disks.map((x) => x.platform))].map((p) => platformName[p]);
+  // A path problem the diagnosis does not already lead with gets one line on top.
+  const showCallout = top && top.state === "crit" && !(slowCause && (top.at.startsWith("group:") || top.at === "host" || top.at.startsWith("dev:")));
 
   return (
     <>
       <nav className="crumbs" aria-label="Breadcrumb">
         <Link to="/vms">Hosts and VMs</Link> /
-        {d.Cluster && <><Link to={`/vms?cluster=${enc(d.Cluster)}`}>Cluster {d.Cluster}</Link> /</>}
+        {d.Cluster && <><Link to={`/vms?cluster=${enc(d.Cluster)}`}>{d.Cluster}</Link> /</>}
         {d.Host && <><Link to={`/hosts/${enc(vc)}/${enc(d.Host)}`}>{d.Host}</Link> /</>}
         <b>{d.Name}</b>
       </nav>
 
-      <div className="pagehead">
-        <div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
-            <h1>{d.Name}</h1>
-            <span className={`status ${status.cls}`}>{status.text}</span>
-          </div>
-          <div className="ents">
-            <Link className="ent" to={`/vms?vc=${enc(vc)}`}><small>vCenter</small><b>{vc}</b></Link>
-            {d.Cluster && <Link className="ent" to={`/vms?cluster=${enc(d.Cluster)}`}><small>Cluster</small><b>{d.Cluster}</b></Link>}
-            {d.Host && <Link className="ent" to={`/hosts/${enc(vc)}/${enc(d.Host)}`}><small>Host</small><b>{d.Host}</b></Link>}
-            {d.Datastore && (ds ? <Link className="ent" to={`/luns/${enc(ds.naa)}`} title={`Device behind ${d.Datastore}`}><small>Datastore</small><b>{d.Datastore}</b></Link>
-              : <span className="ent static"><small>Datastore</small><b>{d.Datastore}</b></span>)}
-            {rdms.length === 1 && <Link className="ent" to={`/luns/${enc(rdms[0].naa)}`}><small>RDM</small><b>{devName(rdms[0])}</b></Link>}
-            {rdms.length > 1 && <a className="ent" href="#disks"><small>RDMs</small><b>{rdms.length}</b></a>}
-            {arrays.slice(0, 2).map((a) => <Link key={a} className="ent" to={`/luns?q=`} title={a}><small>Array</small><b>{arrayLabel(a)}</b></Link>)}
-            <span className="fact">{upHBAs.size} of {hbas.size} HBAs logged in{d.DatastoreSize > 0 ? `, datastore ${bytes(d.DatastoreSize)}` : ""}</span>
-          </div>
+      <header className="vmhead">
+        <div className="vmtitle">
+          <h1>{d.Name}</h1>
+          <span className={`status ${status.cls}`}>{status.text}</span>
         </div>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          {d.URL && <a className="btn" href={d.URL} rel="noreferrer">Open in vCenter</a>}
-          <button className="btn" type="button" onClick={() => navigator.clipboard?.writeText(pathReport(d, disks, all.problems))}>Copy path report</button>
+        <div className="vmacts">
+          {d.URL && <a className="btn sm" href={d.URL} rel="noreferrer">Open in vCenter</a>}
+          <button className="btn sm" type="button" onClick={() => navigator.clipboard?.writeText(pathReport(d, disks, all.problems))}>Copy path report</button>
+        </div>
+        <p className="vmmeta">
+          <Link to={`/vms?vc=${enc(vc)}`}>{vc}</Link>
+          {d.Host && <><span aria-hidden="true">·</span><Link to={`/hosts/${enc(vc)}/${enc(d.Host)}`}>{d.Host}</Link></>}
+          {d.Datastore && <><span aria-hidden="true">·</span>{ds ? <Link to={`/luns/${enc(ds.naa)}`}>{d.Datastore}</Link> : <span>{d.Datastore}</span>}{d.DatastoreSize > 0 && <span className="muted">{bytes(d.DatastoreSize)}</span>}</>}
+        </p>
+      </header>
+
+      <div className="vstats" aria-label="At a glance">
+        <Stat label="Write latency" m={hops?.Write} hops={hops} />
+        <Stat label="Read latency" m={hops?.Read ?? (hops ? { Now: hops.ReadNow, Normal: null } : undefined)} hops={hops} />
+        <div className="vstat"><small>IOPS</small><b>{hops?.IOPSNow != null ? Math.round(hops.IOPSNow).toLocaleString("en-US") : "–"}</b><span>last 15 minutes</span></div>
+        <a className="vstat" href="#disks-h">
+          <small>Storage</small><b className={plats.length > 1 ? "two" : undefined}>{plats.join(" + ") || "–"}</b>
+          <span>{ds ? "datastore" : "no datastore"}{rdms.length ? ` + ${rdms.length} RDM${rdms.length > 1 ? "s" : ""}` : ""}</span>
+        </a>
+        <div className={`vstat${pathBad && hbas.size ? " crit" : ""}`}>
+          <small>Paths</small>
+          {hbas.size ? <><b>{upHBAs.size} of {hbas.size} HBAs</b><span>{fabrics.length === 2 ? "fabric A + B" : fabrics.length === 1 ? `fabric ${fabrics[0]} only` : "no fabric"}{disks.some((x) => x.ip) ? ", PowerFlex over IP" : ""}</span></>
+            : <><b>{disks.some((x) => x.ip) ? "IP only" : "none"}</b><span>{disks.some((x) => x.ip) ? "PowerFlex SDC, no FC" : "no path in inventory"}</span></>}
         </div>
       </div>
 
-      {top && !(verdict?.State === "cause" && dg.data?.VM.Slow && (top.at.startsWith("group:") || top.at === "host")) && (
-        <section className="callout" aria-labelledby="do-h">
-          <div>
-            <h2 id="do-h">Do this first: {headline(top)}</h2>
-            <p>{doFirst(top, d.Host)}</p>
-          </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            {top.link && <Link className="btn" to={top.link.to === "/hosts" ? `/hosts/${enc(vc)}/${enc(d.Host)}` : top.link.to}>{top.link.label}</Link>}
-          </div>
+      {showCallout && (
+        <section className="callout crit slim" aria-label="Fix first">
+          <p><b>Fix first:</b> {headline(top!)}. {shortWhy(top!, d.Host)}</p>
+          {top!.link && <Link className="btn sm" to={top!.link.to === "/hosts" ? `/hosts/${enc(vc)}/${enc(d.Host)}` : top!.link.to}>{top!.link.label}</Link>}
         </section>
       )}
 
@@ -111,269 +119,243 @@ export function VmPage() {
 
       <section className="pn" aria-labelledby="path-h">
         <div className="ph">
-          <h2 id="path-h">SAN path, end to end</h2>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+          <h2 id="path-h">SAN path</h2>
+          <div className="tools">
             <DiskPicker disks={disks} selected={selected} hops={hops} onSelect={(n) => set("disk", n)} />
-            <label className="fl" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              Paths
-              <select className="sel" style={{ height: 36, minWidth: 140 }} value={mode} onChange={(e) => set("paths", e.target.value === "grouped" ? "" : e.target.value)}>
-                <option value="grouped">Grouped</option>
+            {hbas.size > 2 && (
+              <select className="sel sm" aria-label="Paths" value={mode} onChange={(e) => set("paths", e.target.value === "grouped" ? "" : e.target.value)}>
+                <option value="grouped">Paths grouped</option>
                 <option value="all">Every path</option>
                 <option value="problems">Problems only</option>
               </select>
-            </label>
+            )}
           </div>
         </div>
-        <div className="pathsum">
-          <span><b>{upHBAs.size} of {hbas.size} HBAs up</b>{selected ? ` for ${devName(disks.find((x) => x.naa === selected)!)}` : disks.length > 1 ? `, ${disks.length} disks` : ""}</span>
-          {view.problems.length ? <span><b className="crit">{view.problems.length} problem{view.problems.length > 1 ? "s" : ""}</b>{whereText(view.problems)}</span> : <span><b>No problems</b> on this path</span>}
-          {hq.isError && <span className="note">Hop health needs the metrics store; showing the topology only.</span>}
-          {hq.isPending && <span className="note">Loading hop health…</span>}
-        </div>
+        {hq.isError && <p className="note pad">Hop health needs the metrics store; showing the topology only.</p>}
         <SanPath vm={d} paths={paths} disks={disks} selected={selected} hops={hops} mode={mode} problems={view.problems} onSelect={(n) => set("disk", n)} />
-        <ol className="probs" aria-label="Problems on this path">
-          {view.problems.map((p) => (
-            <li key={p.n}>
-              <span className={`pnum ${p.state}`}>{p.n}</span>
-              <Sev s={p.state} />
-              <span><b>{p.title}</b> {p.text}</span>
-              {p.link ? <Link className="btn" to={p.link.to === "/hosts" ? `/hosts/${enc(vc)}/${enc(d.Host)}` : p.link.to}>{p.link.label}</Link> : <span />}
-            </li>
-          ))}
-          {view.clean.length > 0 && (
-            <li className="clean">
-              <span className="pnum ok">✓</span>
-              <span className="sv ok">Clean</span>
-              <span>{cap(view.clean.join(", "))}.</span>
-              <span />
-            </li>
-          )}
-        </ol>
+        {view.problems.length > 0 && (
+          <ol className="probs p3" aria-label="Problems on this path">
+            {view.problems.map((p) => (
+              <li key={p.n}>
+                <span className={`pnum ${p.state}`}>{p.n}</span>
+                <span><b>{p.title}</b> {p.text}</span>
+                {p.link ? <Link className="lnk" to={p.link.to === "/hosts" ? `/hosts/${enc(vc)}/${enc(d.Host)}` : p.link.to}>{p.link.label}</Link> : <span />}
+              </li>
+            ))}
+          </ol>
+        )}
       </section>
 
-      {disks.length > 1 && <DiskTable disks={disks} selected={selected} hops={hops} onSelect={(n) => set("disk", n)} />}
+      <DiskTable disks={disks} selected={selected} hops={hops} onSelect={(n) => set("disk", n)} />
 
-      <div className="cols">
-        <LayerPanel hops={hops} disks={selected ? disks.filter((x) => x.naa === selected) : disks} />
-        <section className="pn" aria-labelledby="lat-h">
-          <div className="ph">
-            <h2 id="lat-h">Latency</h2>
-            <label className="fl" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              Range
-              <select className="sel" style={{ height: 36, minWidth: 140 }} value={range} onChange={(e) => setRange(e.target.value)}>
-                {ranges.map((r) => <option key={r} value={r}>{rangeLabel[r]}</option>)}
-              </select>
-            </label>
+      <section className="pn" aria-labelledby="lat-h">
+        <div className="ph">
+          <h2 id="lat-h">Latency</h2>
+          <div className="seg sm" role="group" aria-label="Range">
+            {ranges.map((r) => <button key={r} type="button" aria-pressed={range === r} onClick={() => setRange(r)}>{rangeLabel[r]}</button>)}
           </div>
-          <div className="pb"><LatencyChart vc={vc} name={name} range={range} /></div>
-        </section>
-      </div>
+        </div>
+        <div className="pb"><LatencyChart vc={vc} name={name} range={range} /></div>
+      </section>
 
-      <div className="cols">
-        <section className="pn" aria-labelledby="pl-h">
-          <div className="ph"><h2 id="pl-h">Path list</h2><span className="note">{hbas.size} HBAs, from the inventory snapshot and the switches</span></div>
-          <div className="scroll">
-            <table>
-              <thead><tr><th>HBA</th><th>Fabric</th><th>Through</th><th className="n">Devices seen</th></tr></thead>
-              <tbody>
-                {[...hbas].map((w) => {
-                  const ps = paths.filter((p) => p.WWPN === w);
-                  const p = ps.find((x) => x.Switch) ?? ps[0];
-                  const seen = ps.filter((x) => x.HostSeesLUN).length;
-                  const t = p.Targets ?? [];
-                  return (
-                    <tr key={w} className={!p.Switch || seen < ps.length ? "hot" : undefined}>
-                      <td className="mono">{w}</td>
-                      <td>{p.Fabric || p.FISide || "?"}</td>
-                      <td>{[p.UCSDomain ? `${p.UCSDomain} FI-${p.FISide}` : p.FI, p.Switch ? `${p.Switch} ${p.SwitchPort}` : "not logged in", t.length ? `${t.length} array port${t.length > 1 ? "s" : ""}` : p.Switch ? "no zone" : ""].filter(Boolean).join(", ")}</td>
-                      <td className={`n${seen < ps.length ? " crit" : ""}`}>{seen} of {ps.length}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <p className="note" style={{ padding: "8px 18px 12px", margin: 0 }}>Per-path I/O is not in Aria, so this list shows the paths, not the load on each.</p>
-        </section>
-
-        <section className="pn" aria-labelledby="sh-h">
-          <div className="ph"><h2 id="sh-h">Shared storage</h2><span className="note">other VMs on the same datastore LUN</span></div>
-          <div className="pb" style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 14 }}>
-            <div>Datastore <b>{d.Datastore || "none"}</b>{d.DatastoreSize ? `, ${bytes(d.DatastoreSize)}` : ""}{d.DatastoreCluster ? `, in ${d.DatastoreCluster}` : ""}{ds?.group ? `, storage group ${ds.group}` : ""}</div>
-            {(d.SharedDatastoreVMs ?? []).length === 0 ? <span className="muted">No other VM uses this datastore's LUN.</span> : (
-              <div>
-                {(d.SharedDatastoreVMs ?? []).length} other VM{(d.SharedDatastoreVMs ?? []).length > 1 ? "s" : ""} on the same LUN:{" "}
-                {(d.SharedDatastoreVMs ?? []).slice(0, 24).map((r) => <Link key={r} className="chip" to={refLink("vm", r)}>{r.split("/")[1]}</Link>)}
-                {(d.SharedDatastoreVMs ?? []).length > 24 && <span className="note"> and {(d.SharedDatastoreVMs ?? []).length - 24} more</span>}
-              </div>
-            )}
-            {rdms.length > 0 && <div>{rdms.length} RDM{rdms.length > 1 ? "s" : ""} in {new Set(rdms.map((r) => r.group)).size} storage group{new Set(rdms.map((r) => r.group)).size > 1 ? "s" : ""}: see the disk list.</div>}
-          </div>
-        </section>
-      </div>
-
-      {(d.Issues ?? []).length > 0 && (
-        <section className="pn" aria-labelledby="h-prob">
-          <div className="ph"><h2 id="h-prob">Inventory findings</h2><span className="note">from the last topology build</span></div>
-          <table><tbody>
-            {(d.Issues ?? []).map((i, n) => (
-              <tr key={n}><td><span className="tag crit">{issueText[i.Kind] ?? i.Kind}</span></td><td>{i.Detail}</td></tr>
-            ))}
-          </tbody></table>
-        </section>
-      )}
+      <More d={d} disks={disks} />
     </>
   );
 }
 
-function cap(s: string) {
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-function whereText(ps: Problem[]): string {
-  const at = new Set(ps.map((p) => (p.at.startsWith("group:") || p.at.startsWith("dev:") ? "on the array" : p.at.startsWith("port:") ? "in the fabric" : p.at === "host" ? "on the host side" : "on the host's HBAs")));
-  return `, ${[...at].join(" and ")}`;
+/** One number at the top: now, and how it compares with its 4-week normal. */
+function Stat({ label, m, hops }: { label: string; m?: Measure; hops?: HopHealth }) {
+  const st = latState(m?.Now, m?.Normal, hops?.SlowMs, hops?.SlowRatio);
+  const x = m?.Now != null && m.Normal ? m.Now / m.Normal : null;
+  return (
+    <div className={`vstat ${st === "crit" ? "crit" : st === "warn" ? "warn" : ""}`}>
+      <small>{label}</small>
+      <b>{ms(m?.Now)}</b>
+      <span>{m?.Normal != null ? `normal ${ms(m.Normal)}${x != null && x >= 1.5 ? `, ${x >= 10 ? Math.round(x) : x.toFixed(1)}×` : ""}` : hops ? "no normal yet" : "needs metrics"}</span>
+    </div>
+  );
 }
 
 function headline(p: Problem): string {
-  if (p.at.startsWith("group:")) return `storage group ${p.title} is far off its normal`;
-  if (p.at.startsWith("hba:")) return `bring ${p.title} back into its fabric`;
-  if (p.at.startsWith("zone:")) return `zone ${p.title}`;
-  if (p.at.startsWith("dev:")) return `${p.title} is not seen by the host`;
-  if (p.at.startsWith("port:")) return `check ${p.title}`;
-  return "look at the host queue and the fabric";
+  if (p.at.startsWith("hba:")) return `${p.title} is not logged in`;
+  if (p.at.startsWith("zone:")) return `${p.title} is in no zone`;
+  if (p.at.startsWith("dev:")) return `the host does not see ${p.title.replace(/^Device /, "")}`;
+  if (p.at.startsWith("group:")) return `storage group ${p.title} is slow`;
+  if (p.at.startsWith("port:")) return `${p.title} has errors`;
+  return p.title;
 }
 
-function doFirst(p: Problem, host: string): string {
-  if (p.at.startsWith("group:")) return `${p.title} ${p.text} Every VM with a disk in this group is affected. Check the group on the latency heatmap and what changed on the array; the host and fabric hops are listed below.`;
-  if (p.at.startsWith("hba:")) return `${p.title} ${p.text} Until it is back, ${host} has no redundancy for this VM's storage. Check the HBA, its link to the fabric interconnect and the switch port.`;
-  if (p.at.startsWith("zone:")) return `${p.title} ${p.text} Add the HBA to the zone for this host's array ports on its fabric.`;
-  if (p.at.startsWith("dev:")) return `${p.title} ${p.text} The host has lost or never had the device: check masking on the array and rescan the host.`;
-  if (p.at.startsWith("port:")) return `${p.title}: ${p.text} Check the cable and optics on that port.`;
-  return `${p.title}: ${p.text}`;
+function shortWhy(p: Problem, host: string): string {
+  if (p.at.startsWith("hba:")) return `${host} has no fabric redundancy for this VM until it is back.`;
+  if (p.at.startsWith("zone:")) return "Zone it with the array ports of its fabric.";
+  if (p.at.startsWith("dev:")) return "Check masking on the array and rescan the host.";
+  return p.text;
 }
 
 function DiskPicker({ disks, selected, hops, onSelect }: { disks: Disk[]; selected: string; hops?: HopHealth; onSelect: (n: string) => void }) {
-  const groups = new Map((hops?.Groups ?? []).map((g) => [`${g.Array}/${g.Name}`, g]));
-  const dot = (x: Disk) => {
-    if (x.seen < x.paths) return "#cf3f1c";
-    const s = groupState(groups.get(`${x.array}/${x.group}`), hops).state;
-    return s === "crit" ? "#cf3f1c" : s === "warn" ? "#8a5a00" : "#463c55";
-  };
   if (disks.length <= 1) return null;
+  const flag = (x: Disk) => {
+    if (x.seen < x.paths) return "problem";
+    const h = diskHealth(x, hops);
+    const s = latState(h?.Now, h?.Normal, hops?.SlowMs, hops?.SlowRatio);
+    return s === "crit" ? "slow" : "";
+  };
+  const label = (x: Disk) => `${x.via === "rdm" ? "RDM" : "Datastore"} ${devName(x)}`;
   if (disks.length <= 3) {
     return (
-      <div className="seg" role="group" aria-label="Disk">
+      <div className="seg sm" role="group" aria-label="Disk">
         <button type="button" aria-pressed={!selected} onClick={() => onSelect("")}>All {disks.length} disks</button>
         {disks.map((x) => (
           <button key={x.naa} type="button" aria-pressed={selected === x.naa} onClick={() => onSelect(x.naa)}>
-            <span className="dot" style={{ background: dot(x) }} />{x.via === "rdm" ? "RDM" : "Datastore"}, {devName(x)}
+            {flag(x) && <span className="dot crit" aria-label={flag(x)} />}{label(x)}
           </button>
         ))}
       </div>
     );
   }
-  // Many disks: one select, devices grouped by storage group, problems marked.
+  // Many disks: one select, devices grouped by where they live, problems marked.
   const byG = new Map<string, Disk[]>();
   for (const x of disks) {
-    const k = x.via === "datastore" ? "Datastore" : `RDMs in ${x.group || "no storage group"}${x.array ? ` (${arrayLabel(x.array)})` : ""}`;
+    const k = x.via === "datastore" ? "Datastore"
+      : x.platform === "powerflex" ? `RDMs on PowerFlex ${x.pfSystem}`
+        : x.platform === "netapp" ? "RDMs on NetApp"
+          : `RDMs in ${x.group || "no storage group"}${x.array ? ` (${arrayLabel(x.array)})` : ""}`;
     byG.set(k, [...(byG.get(k) ?? []), x]);
   }
   return (
-    <label className="fl" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      Disk
-      <select className="sel" style={{ height: 36, minWidth: 260 }} value={selected} onChange={(e) => onSelect(e.target.value)}>
-        <option value="">All {disks.length} disks ({disks.filter((x) => x.via === "rdm").length} RDMs)</option>
-        {[...byG.entries()].map(([k, xs]) => (
-          <optgroup key={k} label={k}>
-            {xs.map((x) => <option key={x.naa} value={x.naa}>{`${devName(x)}${dot(x) === "#cf3f1c" ? "  (problem)" : dot(x) === "#8a5a00" ? "  (slow)" : ""}`}</option>)}
-          </optgroup>
-        ))}
-      </select>
-    </label>
+    <select className="sel sm" aria-label="Disk" value={selected} onChange={(e) => onSelect(e.target.value)}>
+      <option value="">All {disks.length} disks</option>
+      {[...byG.entries()].map(([k, xs]) => (
+        <optgroup key={k} label={k}>
+          {xs.map((x) => <option key={x.naa} value={x.naa}>{`${devName(x)}${flag(x) ? `  (${flag(x)})` : ""}`}</option>)}
+        </optgroup>
+      ))}
+    </select>
   );
+}
+
+/** Where a disk lives, in two short lines: platform and box, then the array or system. */
+function storageOf(x: Disk, vols: Map<string, VolumeHealth>): [string, string] {
+  if (x.platform === "powerflex") return [`PowerFlex, ${x.pfPool || "pool not known"}`, x.pfSystem];
+  if (x.platform === "netapp") {
+    const v = vols.get(x.naa);
+    return v?.System ? [`NetApp, ${v.Pool}`, `${v.System}, node ${v.Node}`] : ["NetApp", "Harvest has no labels for it"];
+  }
+  if (x.platform === "powermax") return [`PowerMax, ${x.group || "no storage group"}`, arrayLabel(x.array)];
+  return ["Not known", "not in Unisphere, PowerFlex or Harvest"];
 }
 
 function DiskTable({ disks, selected, hops, onSelect }: { disks: Disk[]; selected: string; hops?: HopHealth; onSelect: (n: string) => void }) {
   const [more, setMore] = useState(false);
   const [filter, setFilter] = useState("");
-  const groups = new Map((hops?.Groups ?? []).map((g) => [`${g.Array}/${g.Name}`, g]));
-  const rank = (x: Disk) => (x.seen < x.paths ? 0 : ["crit", "warn", "unknown", "ok", "none"].indexOf(groupState(groups.get(`${x.array}/${x.group}`), hops).state) + 1);
+  const vols = new Map((hops?.Volumes ?? []).map((v) => [v.NAA, v]));
+  const rank = (x: Disk) => {
+    if (x.seen < x.paths) return 0;
+    const h = diskHealth(x, hops);
+    return ["crit", "warn", "ok", "none"].indexOf(latState(h?.Now, h?.Normal, hops?.SlowMs, hops?.SlowRatio)) + 1;
+  };
   const sorted = [...disks].sort((a, b) => rank(a) - rank(b) || (a.via === b.via ? 0 : a.via === "datastore" ? -1 : 1) || devName(a).localeCompare(devName(b)));
   const f = filter.trim().toLowerCase();
-  const list = f ? sorted.filter((x) => `${devName(x)} ${x.naa} ${x.group}`.toLowerCase().includes(f)) : sorted;
-  const shown = more || f ? list : list.slice(0, 8);
+  const list = f ? sorted.filter((x) => `${devName(x)} ${x.naa} ${x.group} ${x.pfPool} ${storageOf(x, vols).join(" ")}`.toLowerCase().includes(f)) : sorted;
+  const shown = more || f ? list : list.slice(0, 6);
+  const lat = (v: number | null | undefined, st: string) => <span className={st === "crit" ? "crit" : st === "warn" ? "warn" : undefined}>{ms(v)}</span>;
   return (
-    <section className="pn" aria-labelledby="disks-h" id="disks">
+    <section className="pn" aria-labelledby="disks-h">
       <div className="ph">
-        <h2 id="disks-h">Disks, {disks.length}</h2>
-        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-          <span className="note">Problems first. Select a disk to draw only its path.</span>
-          <input className="inp" style={{ height: 36 }} placeholder="Filter device, NAA, group" aria-label="Filter disks" value={filter} onChange={(e) => setFilter(e.target.value)} />
-        </div>
+        <h2 id="disks-h">Disks <small className="count">{disks.length}</small></h2>
+        {disks.length > 6 && <input className="inp sm" placeholder="Filter disks" aria-label="Filter disks" value={filter} onChange={(e) => setFilter(e.target.value)} />}
       </div>
       <div className="scroll">
         <table className="disklist">
-          <thead><tr><th>Device</th><th>Kind</th><th>Array and storage group</th><th className="n">Group write latency</th><th className="n">Paths seen</th><th>Fabrics</th><th /></tr></thead>
+          <thead><tr><th>Disk</th><th>Storage</th><th className="n">Write</th><th className="n">Read</th><th className="n">Paths</th>{disks.length > 1 && <th />}</tr></thead>
           <tbody>
             {shown.map((x) => {
-              const g = groups.get(`${x.array}/${x.group}`);
-              const st = groupState(g, hops).state;
+              const h = diskHealth(x, hops);
+              const st = latState(h?.Now, h?.Normal, hops?.SlowMs, hops?.SlowRatio);
+              const [where, sub] = storageOf(x, vols);
+              const blind = x.seen < x.paths;
+              const name = x.platform === "netapp" ? vols.get(x.naa)?.Name || devName(x) : devName(x);
               return (
-                <tr key={x.naa} aria-selected={selected === x.naa} className={x.seen < x.paths ? "hot" : undefined}>
-                  <td><Link className="mono" to={`/luns/${enc(x.naa)}`}>{devName(x)}</Link><span className="sub mono">{x.naa}</span></td>
-                  <td>{x.via === "rdm" ? "RDM" : "Datastore"}</td>
-                  <td>{x.group || "unknown"}<span className="sub">{x.array ? arrayLabel(x.array) : "not in Unisphere"}</span></td>
-                  <td className={`n${st === "crit" ? " crit" : st === "warn" ? " warn" : ""}`}>{g ? ms(g.Now) : "–"}</td>
-                  <td className={`n${x.seen < x.paths ? " crit" : ""}`}>{x.seen} of {x.paths}</td>
-                  <td>{x.fabrics.length === 2 ? "A + B" : x.fabrics.length === 1 ? <b className="warn">{x.fabrics[0]} only</b> : "?"}</td>
-                  <td className="n"><button className="btn" type="button" style={{ minHeight: 32 }} aria-pressed={selected === x.naa} onClick={() => onSelect(selected === x.naa ? "" : x.naa)}>{selected === x.naa ? "Show all" : "Show path"}</button></td>
+                <tr key={x.naa} aria-selected={selected === x.naa} className={blind ? "hot" : undefined}>
+                  <td><Link className="mono" to={`/luns/${enc(x.naa)}`} title={x.naa}>{name}</Link><span className="sub">{x.via === "rdm" ? "RDM" : "Datastore"}</span></td>
+                  <td>{where}<span className="sub">{sub}</span></td>
+                  <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
+                  <td className="n">{ms(h?.Read)}</td>
+                  <td className={`n${blind ? " crit" : ""}`}>{x.ip ? "IP" : `${x.seen} of ${x.paths}`}{!x.ip && x.fabrics.length === 1 && <span className="sub warn">{x.fabrics[0]} only</span>}</td>
+                  {disks.length > 1 && <td className="n"><button className="lnk" type="button" aria-pressed={selected === x.naa} onClick={() => onSelect(selected === x.naa ? "" : x.naa)}>{selected === x.naa ? "Show all" : "Draw path"}</button></td>}
                 </tr>
               );
             })}
           </tbody>
         </table>
       </div>
-      {!f && list.length > 8 && (
-        <div style={{ padding: "10px 18px" }}><button className="linkish" type="button" onClick={() => setMore(!more)}>{more ? "Show the first 8" : `Show all ${list.length} disks`}</button></div>
-      )}
+      <p className="note pad">Write and read are the {disks.some((x) => x.platform === "powermax") ? "storage group's (PowerMax), " : ""}{disks.some((x) => x.platform === "netapp" || x.platform === "powerflex") ? "LUN's or volume's (NetApp, PowerFlex), " : ""}last 15 minutes.
+        {!f && list.length > 6 && <> <button className="linkish" type="button" onClick={() => setMore(!more)}>{more ? "Show fewer" : `Show all ${list.length}`}</button></>}
+      </p>
     </section>
   );
 }
 
-function LayerPanel({ hops, disks }: { hops?: HopHealth; disks: Disk[] }) {
-  if (!hops) return <section className="pn"><div className="ph"><h2>Latency by layer</h2></div><div className="pb note">Needs the metrics store.</div></section>;
-  const groups = (hops.Groups ?? []).filter((g) => disks.some((d) => d.array === g.Array && d.group === g.Name));
-  const worstG = [...groups].sort((a, b) => (b.Now ?? 0) - (a.Now ?? 0))[0];
-  const vmNow = hops.Write.Now, vmNorm = hops.Write.Normal;
-  const arrNow = worstG?.Now ?? null, arrNorm = worstG?.Normal ?? null;
-  const restNow = vmNow != null && arrNow != null ? Math.max(0, vmNow - arrNow) : null;
-  const restNorm = vmNorm != null && arrNorm != null ? Math.max(0, vmNorm - arrNorm) : null;
-  const scale = Math.max(vmNow ?? 0, vmNorm ?? 0, (arrNow ?? 0) + (restNow ?? 0), 1);
-  const pct = (v: number | null) => `${((v ?? 0) / scale) * 100}%`;
-  const hot = latState(arrNow, arrNorm, hops.SlowMs, hops.SlowRatio) === "crit";
-  const arrColor = hot ? "#cf3f1c" : "#e8902a";
+/** The rest, one tab at a time: HBAs, the shared datastore, inventory findings. */
+function More({ d, disks }: { d: VMDetail; disks: Disk[] }) {
+  const paths = (d.Paths ?? []).filter((p) => p.WWPN);
+  const hbas = [...new Set(paths.map((p) => p.WWPN))];
+  const shared = d.SharedDatastoreVMs ?? [];
+  const issues = d.Issues ?? [];
+  const tabs = [
+    { k: "hbas", label: "HBAs", n: hbas.length, show: hbas.length > 0 },
+    { k: "shared", label: "Shared datastore", n: shared.length, show: !!d.Datastore },
+    { k: "issues", label: "Inventory findings", n: issues.length, show: issues.length > 0 },
+  ].filter((t) => t.show);
+  const [tab, setTab] = useState(issues.length ? "issues" : tabs[0]?.k ?? "");
+  if (!tabs.length) return null;
+  const cur = tabs.some((t) => t.k === tab) ? tab : tabs[0].k;
   return (
-    <section className="pn" aria-labelledby="wf-h">
-      <div className="ph"><h2 id="wf-h">Latency by layer{vmNow != null ? `, ${ms(vmNow)} total` : ""}</h2><span className="note">Now against the 4-week normal, same scale</span></div>
-      <div className="pb" style={{ display: "flex", flexDirection: "column", gap: 12, fontSize: 14 }}>
-        {[["Now", restNow, arrNow, vmNow], ["Normal", restNorm, arrNorm, vmNorm]].map(([label, r, a, t]) => (
-          <div key={label as string} style={{ display: "grid", gridTemplateColumns: "4.5em minmax(0,1fr) 4.5em", gap: 10, alignItems: "center" }}>
-            <span>{label as string}</span>
-            <div className="bar"><span style={{ width: pct(r as number | null), background: "#1e1b2e" }} /><span style={{ width: pct(a as number | null), background: arrColor }} /></div>
-            <b style={{ textAlign: "right" }}>{ms(t as number | null)}</b>
-          </div>
-        ))}
-        <table>
-          <thead><tr><th>Layer</th><th>Source</th><th className="n">Now</th><th className="n">Normal</th></tr></thead>
-          <tbody>
-            <tr><td><span className="sw" style={{ background: "#1e1b2e" }} />Guest, host queue and fabric</td><td>VM write latency minus the array</td><td className="n">{ms(restNow)}</td><td className="n">{ms(restNorm)}</td></tr>
-            <tr><td><span className="sw" style={{ background: arrColor }} /><b>Array</b></td><td>{worstG ? `Storage group ${worstG.Name}` : "no storage group stats"}</td><td className={`n${hot ? " crit" : ""}`}>{ms(arrNow)}</td><td className="n">{ms(arrNorm)}</td></tr>
-            <tr><td>Whole VM</td><td>Aria virtual disk write latency</td><td className="n"><b>{ms(vmNow)}</b></td><td className="n">{ms(vmNorm)}</td></tr>
-          </tbody>
-        </table>
-        <p className="note" style={{ margin: 0 }}>Host kernel and fabric time (KAVG, DAVG) are not collected yet, so they show as one layer. Peak write latency now: {ms(hops.PeakNow)}; IOPS {hops.IOPSNow != null ? Math.round(hops.IOPSNow).toLocaleString("en-US") : "–"}.</p>
+    <section className="pn" aria-label="More about this VM">
+      <div className="tabs pad" role="tablist">
+        {tabs.map((t) => <button key={t.k} role="tab" type="button" aria-selected={cur === t.k} onClick={() => setTab(t.k)}>{t.label}<small>{t.n}</small></button>)}
       </div>
+      {cur === "hbas" && (
+        <div className="scroll">
+          <table>
+            <thead><tr><th>HBA</th><th>Fabric</th><th>Interconnect and switch port</th><th className="n">Array ports</th><th className="n">Disks seen</th></tr></thead>
+            <tbody>
+              {hbas.map((w) => {
+                const ps = paths.filter((p) => p.WWPN === w);
+                const p = ps.find((x) => x.Switch) ?? ps[0];
+                const seen = ps.filter((x) => x.HostSeesLUN).length;
+                const t = new Set(ps.flatMap((x) => (x.Targets ?? []).map((y) => y.WWPN)));
+                return (
+                  <tr key={w} className={!p.Switch || seen < ps.length ? "hot" : undefined}>
+                    <td className="mono">{w}</td>
+                    <td>{p.Fabric || p.FISide || "?"}</td>
+                    <td>{p.UCSDomain ? `${p.UCSDomain} FI-${p.FISide}` : p.FI || "?"}<span className="sub">{p.Switch ? `${p.Switch} ${p.SwitchPort}` : "not logged in"}</span></td>
+                    <td className="n">{t.size || (p.Switch ? "no zone" : "–")}</td>
+                    <td className={`n${seen < ps.length ? " crit" : ""}`}>{seen} of {ps.length}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {cur === "shared" && (
+        <div className="pb shared">
+          <p><b>{d.Datastore}</b>{d.DatastoreCluster ? ` in ${d.DatastoreCluster}` : ""}{d.DatastoreSize ? `, ${bytes(d.DatastoreSize)}` : ""}. {shared.length === 0 ? "No other VM uses it." : `${shared.length} other VM${shared.length > 1 ? "s" : ""} use it:`}</p>
+          {shared.length > 0 && (
+            <div>
+              {shared.slice(0, 40).map((r) => <Link key={r} className="chip" to={refLink("vm", r)}>{r.split("/")[1]}</Link>)}
+              {shared.length > 40 && <span className="note"> and {shared.length - 40} more</span>}
+            </div>
+          )}
+          {disks.some((x) => x.via === "rdm") && <p className="note">RDMs are this VM's own (or its cluster partners'); they are in the disk list.</p>}
+        </div>
+      )}
+      {cur === "issues" && (
+        <table><tbody>
+          {issues.map((i, n) => <tr key={n}><td><span className="tag crit">{issueText[i.Kind] ?? i.Kind}</span></td><td>{i.Detail}</td></tr>)}
+        </tbody></table>
+      )}
     </section>
   );
 }
@@ -381,7 +363,11 @@ function LayerPanel({ hops, disks }: { hops?: HopHealth; disks: Disk[] }) {
 function pathReport(d: VMDetail, disks: Disk[], problems: Problem[]): string {
   const lines = [`SAN path report: ${d.VC}/${d.Name}`, `Host ${d.Host} (cluster ${d.Cluster}), datastore ${d.Datastore}`, ""];
   for (const p of d.Paths ?? []) {
-    lines.push(`${p.NAA} (${p.Via}${p.Device ? `, device ${p.Device}` : ""}${p.Array ? ` on ${p.Array}` : ""}) via HBA ${p.WWPN}, fabric ${p.Fabric || "?"}, ${p.Switch ? `${p.Switch} ${p.SwitchPort}` : "not logged in"}${(p.Targets ?? []).length ? `, ${(p.Targets ?? []).length} array ports` : ""}${p.HostSeesLUN ? "" : ", HOST DOES NOT SEE IT"}`);
+    if (!p.WWPN) {
+      lines.push(`${p.NAA} (${p.Via}, PowerFlex ${p.PFSystem} volume ${p.PFVolume}) over IP by the SDC${p.HostSeesLUN ? "" : ", HOST DOES NOT SEE IT"}`);
+      continue;
+    }
+    lines.push(`${p.NAA} (${p.Via}${p.Device ? `, device ${p.Device}` : ""}${p.Array ? ` on ${p.Array}` : p.Platform === "netapp" ? " on NetApp" : ""}) via HBA ${p.WWPN}, fabric ${p.Fabric || "?"}, ${p.Switch ? `${p.Switch} ${p.SwitchPort}` : "not logged in"}${(p.Targets ?? []).length ? `, ${(p.Targets ?? []).length} array ports` : ""}${p.HostSeesLUN ? "" : ", HOST DOES NOT SEE IT"}`);
   }
   lines.push("", `${disks.length} disks. Problems:`);
   for (const p of problems) lines.push(`${p.n}. ${p.state === "crit" ? "Critical" : "Warning"}: ${p.title} ${p.text}`);
