@@ -75,6 +75,7 @@ type Server struct {
 	vmMetricCache cache[map[string]float64]
 	vmSortCache   cache[[]topology.VMKey] // VM names in metric order, per filter
 	lunSortCache  cache[[]topology.LUNKey]
+	lunListCache  cache[any] // LUN list pages by name, kind, hosts or slow-group rank, per filter
 	lunOrderCache snapCache[[]string]         // LUNs by size or storage group, per filter
 	pvKeyCache    snapCache[[]topology.PVKey] // PVs and their latency keys, per filter
 	devCache      cache[*DeviceHealth]
@@ -115,7 +116,7 @@ func (s *Server) Handler() http.Handler {
 	s.impCache.setMax(impactCacheMax)
 	// Per-VM and per-device answers: people open hundreds of slow VMs on a
 	// bad day, and 64 entries made most VM pages a miss (a few KB each).
-	for _, c := range []interface{ setMax(int) }{&s.hopsCache, &s.diagCache, &s.devCache, &s.pageCache} {
+	for _, c := range []interface{ setMax(int) }{&s.hopsCache, &s.diagCache, &s.devCache, &s.pageCache, &s.lunListCache} {
 		c.setMax(itemCacheMax)
 	}
 	s.checksCache.setMax(4)                      // a few ignore-rule generations

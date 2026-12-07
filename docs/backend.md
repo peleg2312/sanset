@@ -33,7 +33,8 @@ Every statement points at the code it comes from, so it can be checked.
 - A cycle gets 60% of its interval as a deadline, never overlaps itself, and a breaker pauses a source after
   3 failures (`internal/sched/runner.go`, `collector.go` `start`).
 - API replicas poll `/topology.db` every 30 s with `If-None-Match`, verify the sha256, and swap the file in.
-  The old file stays open for 2 minutes, then is closed and deleted (`internal/api/snapshot.go`).
+  Each request pins the snapshot it reads; the old file is closed and deleted once nothing holds it and at
+  least 2 minutes have passed (15 minutes at most) (`internal/api/snapshot.go`).
 
 ## 2. What each collector pulls, and how often
 
