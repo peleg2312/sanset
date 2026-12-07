@@ -238,6 +238,28 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "health_checks", Title: "SAN health checks",
+		Description: "SANset's best-practice checks on the latest topology: hosts on one fabric or with one HBA, HBAs not logged in or zoned, " +
+			"HBAs zoned to one array port, zones with several initiators or no target, offline zone members, array port fan-in, stale zones, " +
+			"datastores and RDMs not seen by every host of a cluster, UCS vHBAs on the wrong fabric. Without check: every check with its count. " +
+			"With check: that check's findings (object, detail, first seen). Accepted findings (ignored in Settings) are left out.",
+		Schema: obj(map[string]any{
+			"check": pStr("check id from the list, e.g. host_one_fabric; empty for the summary"),
+			"query": pStr("text in the finding"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			id := a.str("check")
+			if id == "" {
+				return s.get(ctx, "/api/checks", nil)
+			}
+			q := pageArgs(a, 25)
+			if t := a.str("query"); t != "" {
+				q.Set("q", t)
+			}
+			return s.get(ctx, "/api/checks/"+url.PathEscape(id), q)
+		},
+	},
+	{
 		Name: "vm_latency", Title: "VM latency history",
 		Description: "One VM's write/read latency (ms) and IOPS over a time range, summarised as now, average, peak and when the peak was. " +
 			"Use to see whether a problem is new, recurring or over.",

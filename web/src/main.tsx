@@ -34,6 +34,7 @@ const OcpPage = page(() => import("./pages/OcpPage"), "OcpPage");
 const AskPage = page(() => import("./pages/AskPage"), "AskPage");
 const SettingsPage = page(() => import("./pages/SettingsPage"), "SettingsPage");
 const ChangePage = page(() => import("./pages/ChangePage"), "ChangePage");
+const ChecksPage = page(() => import("./pages/ChecksPage"), "ChecksPage");
 const HistoryPage = page(() => import("./pages/HistoryPage"), "HistoryPage");
 
 const qc = new QueryClient({
@@ -68,6 +69,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="impact" element={<ImpactPage />} />
               <Route path="change" element={<ChangePage />} />
               <Route path="history" element={<HistoryPage />} />
+              <Route path="checks" element={<ChecksPage />} />
               <Route path="heatmap" element={<HeatmapPage />} />
               <Route path="capacity" element={<CapacityPage />} />
               <Route path="sources" element={<SourcesPage />} />

@@ -167,6 +167,7 @@ func (s *Server) owners() []config.OwnerRule {
 func (s *Server) ApplyConfig(c *config.Config) {
 	s.SetSources(config.Enabled(c.Sources))
 	s.SetOwners(c.API.Owners)
+	s.SetCheckIgnores(c.API.CheckIgnores)
 	SetThresholds(c.API.Thresholds)
 	// Answers that depend on these: drop them now rather than within a minute.
 	s.srcCache.reset()

@@ -131,11 +131,12 @@ func (s *Settings) applyDefaults() {
 // Overlay is what the Settings screen changes. A section that is present
 // replaces the same section of config.yaml; an absent one leaves it alone.
 type Overlay struct {
-	Sources    *[]Source    `yaml:"sources,omitempty" json:"sources,omitempty"`
-	Owners     *[]OwnerRule `yaml:"owners,omitempty" json:"owners,omitempty"`
-	Thresholds *Thresholds  `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
-	AI         *AIOverlay   `yaml:"ai,omitempty" json:"ai,omitempty"`
-	History    []Change     `yaml:"history,omitempty" json:"history,omitempty"`
+	Sources    *[]Source      `yaml:"sources,omitempty" json:"sources,omitempty"`
+	Owners     *[]OwnerRule   `yaml:"owners,omitempty" json:"owners,omitempty"`
+	Checks     *[]CheckIgnore `yaml:"checks,omitempty" json:"checks,omitempty"`
+	Thresholds *Thresholds    `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
+	AI         *AIOverlay     `yaml:"ai,omitempty" json:"ai,omitempty"`
+	History    []Change       `yaml:"history,omitempty" json:"history,omitempty"`
 }
 
 // AIOverlay is the part of api.ai the UI may change. The key and CA files
@@ -167,6 +168,9 @@ func (o *Overlay) Sections() []string {
 	}
 	if o.Owners != nil {
 		out = append(out, "owners")
+	}
+	if o.Checks != nil {
+		out = append(out, "checks")
 	}
 	if o.Thresholds != nil {
 		out = append(out, "thresholds")
@@ -235,6 +239,7 @@ func (o *Overlay) Apply(base *Config) *Config {
 	c := *base
 	c.Sources = append([]Source(nil), base.Sources...)
 	c.API.Owners = append([]OwnerRule(nil), base.API.Owners...)
+	c.API.CheckIgnores = append([]CheckIgnore(nil), base.API.CheckIgnores...)
 	if o == nil {
 		return &c
 	}
@@ -243,6 +248,9 @@ func (o *Overlay) Apply(base *Config) *Config {
 	}
 	if o.Owners != nil {
 		c.API.Owners = append([]OwnerRule(nil), (*o.Owners)...)
+	}
+	if o.Checks != nil {
+		c.API.CheckIgnores = append([]CheckIgnore(nil), (*o.Checks)...)
 	}
 	if o.Thresholds != nil {
 		c.API.Thresholds = *o.Thresholds

@@ -39,6 +39,8 @@ type Server struct {
 
 	// Owners name storage group owners on the Capacity page (api.owners).
 	Owners []config.OwnerRule
+	// CheckIgnores hide accepted health check findings (api.check_ignores).
+	CheckIgnores []config.CheckIgnore
 	// MCP serves the read-only tools at /mcp for AI clients (api.mcp); nil: off.
 	MCP *MCPConfig
 	// AI is the in-app assistant (api.ai); nil: Ask SANset falls back
@@ -160,6 +162,8 @@ func (s *Server) Handler() http.Handler {
 	})
 	s.ocpRoutes(mux)
 	mux.HandleFunc("GET /api/changes", s.snap(s.changes))
+	mux.HandleFunc("GET /api/checks", s.snap(s.checks))
+	mux.HandleFunc("GET /api/checks/{id}", s.snap(s.checkFindings))
 	mux.HandleFunc("GET /api/insights", s.insights)
 	mux.HandleFunc("GET /api/capacity", s.capacity)
 	s.capRoutes(mux)

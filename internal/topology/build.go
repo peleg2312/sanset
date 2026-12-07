@@ -129,7 +129,7 @@ CREATE INDEX ocp_pvs_pflex ON ocp_pvs(pflex_volume);
 CREATE TABLE ocp_pods (pv INTEGER NOT NULL, pod TEXT NOT NULL, PRIMARY KEY (pv, pod)) WITHOUT ROWID;
 -- Data problems found while building (dangling names, conflicts, stale RDMs).
 CREATE TABLE issues (kind TEXT NOT NULL, vc TEXT, object TEXT NOT NULL, detail TEXT NOT NULL);
-` + changesSchema + `
+` + changesSchema + checksSchema + `
 CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extra, tokenize = 'unicode61 tokenchars ''-_.:''');
 `
 
@@ -399,6 +399,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	pfRows := buildPowerFlex(w, &st, in.PowerFlex, lunID)
 	buildOpenShift(w, &st, in.OpenShift, lunID, pfRows)
 	addCounts(w)
+	runChecks(w, at.UTC().Format(time.RFC3339))
 
 	st.Issues = w.issues
 

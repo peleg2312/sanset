@@ -149,6 +149,9 @@ func recordChanges(ctx context.Context, db *sql.DB, prev string, at time.Time) (
 	if err := setMeta(ctx, db, "changes_from", from); err != nil {
 		return 0, err
 	}
+	if err := carryFirstSeen(ctx, db); err != nil {
+		return 0, fmt.Errorf("check findings: %w", err)
+	}
 
 	// Snapshots from before schema 7 lack tables the comparison reads.
 	if v := atoi(prevVer); v < 7 || prevAt == "" {
