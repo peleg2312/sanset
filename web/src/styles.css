@@ -72,6 +72,7 @@ main { flex: 1; min-width: 0; padding: 22px 28px 40px; display: flex; flex-direc
   .nav { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); flex-basis: auto; padding: 8px 12px; }
   .nav .grp, .nav .sep { display: none; }
   .nav a { flex: none; white-space: nowrap; }
+  .nav a span.l { contain: none; }
   main { padding: 20px 16px 32px; }
 }
 
