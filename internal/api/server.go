@@ -72,7 +72,12 @@ func (s *Server) Handler() http.Handler {
 		return t.LUN(r.Context(), r.PathValue("naa"))
 	}))
 	mux.HandleFunc("GET /api/fabric", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		return t.Switches(r.Context())
+		sw, err := t.Switches(r.Context())
+		if err != nil {
+			return nil, err
+		}
+		fis, err := t.FIs(r.Context())
+		return map[string]any{"Switches": sw, "FIs": fis}, err
 	}))
 	mux.HandleFunc("GET /api/fabric/{switch}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return t.SwitchPage(r.Context(), r.PathValue("switch"))
@@ -80,9 +85,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/impact", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		switch q.Get("kind") {
-		case "switch", "port", "fabric", "host":
+		case "switch", "port", "fabric", "host", "fi":
 		default:
-			writeErr(w, http.StatusBadRequest, errors.New("kind must be switch, port, fabric or host"))
+			writeErr(w, http.StatusBadRequest, errors.New("kind must be switch, port, fabric, fi or host"))
 			return
 		}
 		if q.Get("value") == "" {

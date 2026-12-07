@@ -36,12 +36,13 @@ export function HostPage() {
         <section className="pn" aria-labelledby="h-hba">
           <div className="ph"><h2 id="h-hba">HBAs</h2></div>
           <table>
-            <thead><tr><th>WWPN</th><th>Fabric, switch port</th></tr></thead>
+            <thead><tr><th>WWPN</th><th>Fabric interconnect</th><th>Fabric, switch port</th></tr></thead>
             <tbody>{wwpns.map((w) => {
               const hop = (d.Fabric ?? []).find((f) => f.WWPN === w);
               return (
                 <tr key={w}>
                   <td className="mono">{w}</td>
+                  <td>{hop?.UCSDomain ? <Link to={`/impact?kind=fi&value=${enc(`${hop.UCSDomain}/${hop.FISide}`)}`}>{hop.UCSDomain} FI-{hop.FISide}</Link> : <span className="muted">{d.FI || "unknown"}</span>}</td>
                   <td>
                     {hop?.Switch ? (
                       <>

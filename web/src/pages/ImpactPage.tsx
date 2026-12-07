@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, enc, num, qs, type Impact, type ImpactVM } from "../api";
 import { Failed, Loading } from "../components/Status";
 
-const what: Record<string, string> = { switch: "MDS switch", port: "switch port", fabric: "fabric", host: "ESXi host" };
+const what: Record<string, string> = { switch: "MDS switch", port: "switch port", fabric: "fabric", host: "ESXi host", fi: "fabric interconnect" };
 
 function VMs({ rows, total, unit }: { rows: ImpactVM[]; total: number; unit: string }) {
   if (total === 0) return <div className="pb muted">None.</div>;
@@ -41,7 +41,7 @@ export function ImpactPage() {
       <>
         <h1 style={{ marginBottom: 12 }}>Maintenance impact</h1>
         <section className="pn pb">
-          Pick what you plan to take down: a switch or port from <Link to="/fabric">Fabrics and zones</Link>, a whole fabric
+          Pick what you plan to take down: a switch, port or fabric interconnect from <Link to="/fabric">Fabrics and zones</Link>, a whole fabric
           (<Link to="/impact?kind=fabric&value=A">A</Link>, <Link to="/impact?kind=fabric&value=B">B</Link>), or an ESXi host from its page.
         </section>
       </>
@@ -59,7 +59,7 @@ export function ImpactPage() {
         <b>{safe ? (d.LoseRedundancyCount ? `No VM loses storage; ${num(d.LoseRedundancyCount)} VMs run on fewer paths until it is back.` : "No VM has a path through it.") : `${num(d.LoseAccessCount)} VMs lose a device.`}</b>
         <span className="note">
           Based on each VM's HBA lanes and where each HBA logs in.
-          {d.Unknown > 0 && ` ${num(d.Unknown)} lanes are on HBAs not seen on a polled switch and are not judged.`}
+          {d.Unknown > 0 && ` ${num(d.Unknown)} lanes are on HBAs ${kind === "fi" ? "no polled UCS domain reports" : "not seen on a polled switch"} and are not judged.`}
           {kind === "host" && " A host going down stops its VMs unless they are moved first."}
         </span>
       </section>

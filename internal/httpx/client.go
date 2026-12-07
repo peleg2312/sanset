@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -113,7 +114,7 @@ var ErrNotReadOnly = errors.New("refused: SANset is read-only")
 
 // GetJSON GETs path (with query) and stream-decodes the answer into v.
 func (c *Client) GetJSON(ctx context.Context, path string, v any) error {
-	return c.do(ctx, http.MethodGet, path, nil, v)
+	return c.do(ctx, http.MethodGet, path, nil, v, false)
 }
 
 // PostJSON POSTs body to an allowlisted query endpoint and decodes into v.
@@ -122,10 +123,17 @@ func (c *Client) PostJSON(ctx context.Context, path string, body, v any) error {
 	if err != nil {
 		return err
 	}
-	return c.do(ctx, http.MethodPost, path, b, v)
+	return c.do(ctx, http.MethodPost, path, b, v, false)
 }
 
-func (c *Client) do(ctx context.Context, method, path string, body []byte, v any) error {
+// PostXML POSTs an XML body to an allowlisted endpoint and decodes the XML
+// answer into v (UCS XML API). The caller is responsible for sending only
+// read methods to an endpoint that also accepts writes.
+func (c *Client) PostXML(ctx context.Context, path string, body []byte, v any) error {
+	return c.do(ctx, http.MethodPost, path, body, v, true)
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body []byte, v any, isXML bool) error {
 	if method != http.MethodGet && !(method == http.MethodPost && c.posts[stripQuery(path)]) {
 		return fmt.Errorf("%s %s: %w", method, path, ErrNotReadOnly)
 	}
@@ -136,7 +144,7 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, v any
 				return err
 			}
 		}
-		retry, err := c.once(ctx, method, path, body, v)
+		retry, err := c.once(ctx, method, path, body, v, isXML)
 		if err == nil {
 			return nil
 		}
@@ -148,7 +156,7 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, v any
 	return lastErr
 }
 
-func (c *Client) once(ctx context.Context, method, path string, body []byte, v any) (retry bool, err error) {
+func (c *Client) once(ctx context.Context, method, path string, body []byte, v any, isXML bool) (retry bool, err error) {
 	release, err := c.opt.Budget.Acquire(ctx)
 	if err != nil {
 		return false, err
@@ -163,10 +171,14 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	if err != nil {
 		return false, err
 	}
-	req.Header.Set("Accept", "application/json")
+	ct := "application/json"
+	if isXML {
+		ct = "application/xml"
+	}
+	req.Header.Set("Accept", ct)
 	req.Header.Set("Accept-Encoding", "gzip")
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", ct)
 	}
 	if c.opt.Auth != nil {
 		c.opt.Auth(req)
@@ -203,7 +215,11 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 		_, err = io.Copy(io.Discard, r)
 		return false, err
 	}
-	if err := json.NewDecoder(r).Decode(v); err != nil {
+	var dec interface{ Decode(any) error } = json.NewDecoder(r)
+	if isXML {
+		dec = xml.NewDecoder(r)
+	}
+	if err := dec.Decode(v); err != nil {
 		return false, fmt.Errorf("%s %s: decode: %w", method, stripQuery(path), err)
 	}
 	_, _ = io.Copy(io.Discard, r) // drain so the connection is reused

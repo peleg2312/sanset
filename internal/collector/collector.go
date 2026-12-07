@@ -24,6 +24,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
+	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 	"github.com/peleg2312/sanset/internal/topology"
 )
@@ -34,6 +35,7 @@ var offsets = map[string]time.Duration{
 	config.TypeUnisphere: 60 * time.Second, // Unisphere closes its interval a little later
 	config.TypePowerFlex: 90 * time.Second, // windowed rates, no history: any free slot
 	config.TypeOCP:       120 * time.Second,
+	config.TypeUCS:       150 * time.Second,
 }
 
 // mdsSpread is the gap between two MDS switches' cycles.
@@ -175,6 +177,16 @@ func (c *Collector) sourceJob(src config.Source) (sched.Job, error) {
 			r, err := col.Cycle(ctx, now)
 			return c.store(ctx, r.Samples, r.State, r.Pull, err)
 		}, nil
+	case config.TypeUCS:
+		cl, err := ucs.New(src, nil)
+		if err != nil {
+			return nil, err
+		}
+		col := ucs.NewCollector(cl, c.cfg.Collector.InventoryDir)
+		return func(ctx context.Context, now time.Time) error {
+			r, err := col.Cycle(ctx, now)
+			return c.store(ctx, nil, r.State, r.Pull, err)
+		}, nil
 	case config.TypeOCP:
 		cl, err := ocp.New(src, nil)
 		if err != nil {
@@ -240,7 +252,7 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		c.mu.Lock()
 		c.topoSum = st.SHA256
 		c.mu.Unlock()
-		slog.Info("topology rebuilt", "vcenters", st.VCenters, "vms", st.VMs, "luns", st.LUNs, "switches", st.Switches, "logins", st.Logins, "zones", st.Zones, "powerflex_volumes", st.PFVolumes, "powerflex_matched", st.PFMatched, "ocp_pvs", st.PVs, "ocp_pvs_matched", st.PVsMatched, "issues", st.Issues, "took", st.Duration)
+		slog.Info("topology rebuilt", "vcenters", st.VCenters, "vms", st.VMs, "luns", st.LUNs, "switches", st.Switches, "logins", st.Logins, "zones", st.Zones, "powerflex_volumes", st.PFVolumes, "powerflex_matched", st.PFMatched, "ocp_pvs", st.PVs, "ocp_pvs_matched", st.PVsMatched, "ucs_vhbas", st.VHBAs, "issues", st.Issues, "took", st.Duration)
 		state := []metrics.Sample{}
 		for name, v := range map[string]int{"vcenters": st.VCenters, "hosts": st.Hosts, "vms": st.VMs, "datastores": st.Datastores, "luns": st.LUNs, "issues": st.Issues, "switches": st.Switches, "fabric_logins": st.Logins, "zones": st.Zones, "powerflex_volumes": st.PFVolumes, "ocp_pvs": st.PVs} {
 			state = append(state, metrics.NewSample("sanset_topology_objects", float64(v), now, metrics.L("kind", name)))

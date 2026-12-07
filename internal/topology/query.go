@@ -220,6 +220,7 @@ type HostDetail struct {
 type HBAHop struct {
 	WWPN, Fabric, Switch, Port string
 	Zones                      int
+	UCSDomain, FISide, Profile string
 }
 
 // Host returns one host, or sql.ErrNoRows.
@@ -241,6 +242,10 @@ FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`,
 	for _, w := range d.WWPNs {
 		h := HBAHop{WWPN: w}
 		err := s.db.QueryRowContext(ctx, "SELECT fabric, switch, port FROM wwpn_hop WHERE wwpn = ?", w).Scan(&h.Fabric, &h.Switch, &h.Port)
+		if err != nil && err != sql.ErrNoRows {
+			return nil, err
+		}
+		err = s.db.QueryRowContext(ctx, "SELECT domain, fi, COALESCE(profile,'') FROM ucs_vhbas WHERE wwpn = ?", w).Scan(&h.UCSDomain, &h.FISide, &h.Profile)
 		if err != nil && err != sql.ErrNoRows {
 			return nil, err
 		}

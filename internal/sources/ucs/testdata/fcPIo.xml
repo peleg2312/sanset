@@ -1,0 +1,4 @@
+<configResolveClass cookie="c1" response="yes" classId="fcPIo"><outConfigs>
+<fcPIo dn="sys/switch-A/slot-1/switch-fc/port-1" operState="up" wwn="20:01:00:de:fb:00:00:01"/>
+<fcPIo dn="sys/switch-B/slot-1/switch-fc/port-1" operState="down" wwn="20:01:00:de:fb:00:00:02"/>
+</outConfigs></configResolveClass>

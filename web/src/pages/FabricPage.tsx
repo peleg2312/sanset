@@ -1,6 +1,6 @@
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, enc, num, type Switch, type SwitchDetail } from "../api";
+import { api, enc, num, type FabricOverview, type SwitchDetail } from "../api";
 import { Failed, Loading } from "../components/Status";
 
 function when(iso: string): string {
@@ -14,10 +14,11 @@ function FabricTag({ f }: { f: string }) {
 
 // FabricList shows every polled MDS switch, fabric A first.
 export function FabricList() {
-  const q = useQuery({ queryKey: ["fabric"], queryFn: ({ signal }) => api<Switch[] | null>("/api/fabric", signal) });
+  const q = useQuery({ queryKey: ["fabric"], queryFn: ({ signal }) => api<FabricOverview>("/api/fabric", signal) });
   if (q.isPending) return <Loading what="switches" />;
   if (q.isError) return <Failed error={q.error} />;
-  const sw = q.data ?? [];
+  const sw = q.data.Switches ?? [];
+  const fis = q.data.FIs ?? [];
   return (
     <>
       <h1 style={{ marginBottom: 12 }}>Fabrics and zones</h1>
@@ -37,6 +38,26 @@ export function FabricList() {
                   <td>{s.ZonesRead ? "yes" : <span className="muted">no</span>}</td>
                   <td className="muted">{when(s.Collected)}</td>
                   <td><Link to={`/impact?kind=switch&value=${enc(s.Name)}`}>What breaks if it goes down</Link></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+      <section className="pn" style={{ marginTop: 16 }}>
+        <div className="ph"><h2>Fabric interconnects</h2><span className="note">{num(fis.length)}</span></div>
+        {fis.length === 0 ? <div className="pb muted">No UCS domain is configured yet (sources of type ucs).</div> : (
+          <table>
+            <thead><tr><th>Domain</th><th>FI</th><th className="n">vHBAs</th><th className="n">ESXi HBAs</th><th className="n">FC uplinks up</th><th>Maintenance</th></tr></thead>
+            <tbody>
+              {fis.map((f) => (
+                <tr key={f.Domain + f.Side}>
+                  <td>{f.Domain}</td>
+                  <td>FI-{f.Side}</td>
+                  <td className="n">{num(f.VHBAs)}</td>
+                  <td className="n">{num(f.ESXiHBAs)}</td>
+                  <td className="n">{f.UplinksUp < f.Uplinks ? <span className="tag warn">{num(f.UplinksUp)} / {num(f.Uplinks)}</span> : `${num(f.UplinksUp)} / ${num(f.Uplinks)}`}</td>
+                  <td><Link to={`/impact?kind=fi&value=${enc(`${f.Domain}/${f.Side}`)}`}>What breaks if it reboots</Link></td>
                 </tr>
               ))}
             </tbody>
