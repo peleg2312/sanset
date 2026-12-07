@@ -1,0 +1,261 @@
+package mds
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/metrics"
+)
+
+// SAN Analytics (MDS 32G/64G ports, NX-OS 8.2+, "feature analytics" and
+// "analytics type fc-scsi" on the ports) counts every initiator-target-LUN
+// conversation it sees. SANset reads it with pull queries only:
+//
+//   - hourly, with the inventory: which ports have analytics
+//     (select port from fc-scsi.logical_port);
+//   - every cycle: initiator-target (IT) flow totals, one query per side.
+//
+// It never sends "clear" (zeroes the counters) or "differential" (moves the
+// baseline that NDFC SAN Insights relies on); config.SafeShow refuses both.
+// Per-LUN (ITL) rows are read on demand only: a fabric has hundreds of
+// thousands of them, too many series to store every 5 minutes.
+// Field names follow Cisco's ShowAnalytics script (github.com/Cisco-SAN/ShowAnalytics);
+// times are microseconds and every metric is a running total.
+
+const (
+	queryPorts = "show analytics query 'select port from fc-scsi.logical_port'"
+	flowCols   = "port,vsan,initiator_id,target_id,total_read_io_count,total_write_io_count," +
+		"total_time_metric_based_read_io_count,total_time_metric_based_write_io_count,total_read_io_time,total_write_io_time," +
+		"total_read_io_initiation_time,total_write_io_initiation_time"
+	itlCols = flowCols + ",lun,read_io_completion_time_max,write_io_completion_time_max"
+)
+
+// FlowSides are the views read every cycle: rows for flows whose initiator,
+// or whose target, is on an analytics port of this switch.
+var FlowSides = []string{"initiator", "target"}
+
+func flowQuery(side string) string {
+	return "show analytics query 'select " + flowCols + " from fc-scsi.scsi_" + side + "_it_flow'"
+}
+
+// ITLQuery reads the per-LUN rows of one initiator on one port. The where
+// clause takes key fields with "=" only.
+func ITLQuery(side, port string, vsan int, initiator string) string {
+	return fmt.Sprintf("show analytics query 'select %s from fc-scsi.scsi_%s_itl_flow where port=%s and vsan=%d and initiator_id=%s'",
+		itlCols, side, port, vsan, initiator)
+}
+
+// Flow is one row of an IT or ITL view: running totals since the switch
+// started counting the flow.
+type Flow struct {
+	Side                    string // initiator | target: which end is on this switch's analytics port
+	Port                    string
+	VSAN                    int
+	Initiator, Target, LUN  string // FCIDs as 0xNNNNNN; LUN only in ITL rows
+	ReadIOs, WriteIOs       float64
+	ReadTimeUs, WriteTimeUs float64 // exchange completion time (ECT): command to status
+	ReadDALUs, WriteDALUs   float64 // data access latency (DAL): command to first data / transfer-ready, time in the array
+	ReadMaxUs, WriteMaxUs   float64 // ITL rows only
+}
+
+// DALMs is the average data access latency (reads and writes) since the flow started.
+func (f Flow) DALMs() float64 { return avgMs(f.ReadDALUs+f.WriteDALUs, f.ReadIOs+f.WriteIOs) }
+
+// ReadLatencyMs is the average read completion time since the flow started.
+func (f Flow) ReadLatencyMs() float64 { return avgMs(f.ReadTimeUs, f.ReadIOs) }
+
+// WriteLatencyMs is the average write completion time since the flow started.
+func (f Flow) WriteLatencyMs() float64 { return avgMs(f.WriteTimeUs, f.WriteIOs) }
+
+func avgMs(us, n float64) float64 {
+	if n <= 0 {
+		return 0
+	}
+	return us / n / 1000
+}
+
+// parseQuery reads the JSON a "show analytics query" prints:
+// {"values": {"1": {"port": "fc1/1", ...}, "2": {...}}}. Values may be
+// strings or numbers. Rows come back in key order.
+func parseQuery(text string) ([]map[string]string, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil, nil
+	}
+	var doc struct {
+		Values map[string]map[string]any `json:"values"`
+	}
+	if err := json.Unmarshal([]byte(text), &doc); err != nil {
+		return nil, fmt.Errorf("analytics answer: %w", err)
+	}
+	keys := make([]string, 0, len(doc.Values))
+	for k := range doc.Values {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, _ := strconv.Atoi(keys[i])
+		b, _ := strconv.Atoi(keys[j])
+		return a < b
+	})
+	rows := make([]map[string]string, 0, len(keys))
+	for _, k := range keys {
+		row := make(map[string]string, len(doc.Values[k]))
+		for f, v := range doc.Values[k] {
+			row[f] = str(v)
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+// ParsePorts reads the analytics-enabled ports.
+func ParsePorts(text string) ([]string, error) {
+	rows, err := parseQuery(text)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range rows {
+		if p := r["port"]; p != "" && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// ParseFlows reads IT or ITL rows of one side.
+func ParseFlows(text, side string) ([]Flow, error) {
+	rows, err := parseQuery(text)
+	if err != nil {
+		return nil, err
+	}
+	f64 := func(s string) float64 { v, _ := strconv.ParseFloat(s, 64); return v }
+	out := make([]Flow, 0, len(rows))
+	for _, r := range rows {
+		f := Flow{Side: side, Port: r["port"], VSAN: int(f64(r["vsan"])), Initiator: fcid(r["initiator_id"]), Target: fcid(r["target_id"]), LUN: r["lun"],
+			ReadTimeUs: f64(r["total_read_io_time"]), WriteTimeUs: f64(r["total_write_io_time"]),
+			ReadDALUs: f64(r["total_read_io_initiation_time"]), WriteDALUs: f64(r["total_write_io_initiation_time"]),
+			ReadMaxUs: f64(r["read_io_completion_time_max"]), WriteMaxUs: f64(r["write_io_completion_time_max"])}
+		// Since 8.3(2) the time totals cover only the I/Os counted in
+		// total_time_metric_based_*; 8.3(1) has only total_*_io_count.
+		f.ReadIOs, f.WriteIOs = f64(r["total_read_io_count"]), f64(r["total_write_io_count"])
+		if v, ok := r["total_time_metric_based_read_io_count"]; ok {
+			f.ReadIOs = f64(v)
+		}
+		if v, ok := r["total_time_metric_based_write_io_count"]; ok {
+			f.WriteIOs = f64(v)
+		}
+		if f.Port == "" || f.Initiator == "" || f.Target == "" {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+// fcid normalises an FCID to 0xNNNNNN (lower case), the form flogi reports.
+func fcid(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" {
+		return ""
+	}
+	v, err := strconv.ParseUint(strings.TrimPrefix(s, "0x"), 16, 32)
+	if err != nil {
+		return s
+	}
+	return fmt.Sprintf("0x%06x", v)
+}
+
+// FlowSamples turns IT rows into running-total series. Latency over a
+// window is rate(time) / rate(ios), so counter resets (a flow aged out and
+// came back) are handled by the query.
+func FlowSamples(sw, fabric string, flows []Flow, now time.Time) []metrics.Sample {
+	out := make([]metrics.Sample, 0, 6*len(flows))
+	for _, f := range flows {
+		ls := []metrics.Label{metrics.L("instance", sw), metrics.L("fabric", fabric), metrics.L("side", f.Side), metrics.L("port", f.Port),
+			metrics.L("vsan", strconv.Itoa(f.VSAN)), metrics.L("initiator", f.Initiator), metrics.L("target", f.Target)}
+		out = append(out,
+			metrics.NewSample("sanset_mds_flow_read_ios_total", f.ReadIOs, now, ls...),
+			metrics.NewSample("sanset_mds_flow_write_ios_total", f.WriteIOs, now, ls...),
+			metrics.NewSample("sanset_mds_flow_read_time_us_total", f.ReadTimeUs, now, ls...),
+			metrics.NewSample("sanset_mds_flow_write_time_us_total", f.WriteTimeUs, now, ls...),
+			metrics.NewSample("sanset_mds_flow_read_dal_us_total", f.ReadDALUs, now, ls...),
+			metrics.NewSample("sanset_mds_flow_write_dal_us_total", f.WriteDALUs, now, ls...))
+	}
+	return out
+}
+
+// readAnalytics checks which ports have analytics. A switch without the
+// feature answers with a CLI error; that is "not available", not a failure.
+func (col *Collector) readAnalytics(ctx context.Context) (ports []string, note string, err error) {
+	outs, err := col.c.ShowText(ctx, queryPorts)
+	if err != nil {
+		return nil, "", err
+	}
+	if outs[0].Err != nil {
+		slog.Debug("analytics query refused", "switch", col.c.src.Name, "err", outs[0].Err)
+		return nil, "SAN Analytics is not enabled (the switch refused the analytics query)", nil
+	}
+	text, _ := outs[0].Body.(string)
+	ports, err = ParsePorts(text)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(ports) == 0 {
+		return nil, "analytics enabled on no port", nil
+	}
+	return ports, "", nil
+}
+
+// readFlows reads both sides' IT rows in one call.
+func (col *Collector) readFlows(ctx context.Context) ([]Flow, error) {
+	cmds := make([]string, len(FlowSides))
+	for i, s := range FlowSides {
+		cmds[i] = flowQuery(s)
+	}
+	outs, err := col.c.ShowText(ctx, cmds...)
+	if err != nil {
+		return nil, err
+	}
+	var all []Flow
+	var errs []string
+	for i, o := range outs {
+		if o.Err != nil {
+			errs = append(errs, o.Err.Error())
+			continue
+		}
+		text, _ := o.Body.(string)
+		fl, err := ParseFlows(text, FlowSides[i])
+		if err != nil {
+			errs = append(errs, err.Error())
+			continue
+		}
+		all = append(all, fl...)
+	}
+	if len(errs) == len(outs) {
+		return nil, fmt.Errorf("analytics flows: %s", strings.Join(errs, "; "))
+	}
+	return all, nil
+}
+
+// ReadITL reads one initiator's per-LUN rows on one port (on demand).
+func (c *Client) ReadITL(ctx context.Context, side, port string, vsan int, initiator string) ([]Flow, error) {
+	outs, err := c.ShowText(ctx, ITLQuery(side, port, vsan, fcid(initiator)))
+	if err != nil {
+		return nil, err
+	}
+	if outs[0].Err != nil {
+		return nil, outs[0].Err
+	}
+	text, _ := outs[0].Body.(string)
+	return ParseFlows(text, side)
+}

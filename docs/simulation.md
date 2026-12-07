@@ -60,3 +60,10 @@ UCS Central XML; PowerFlex `querySelectedStatistics`; Kubernetes
   restarted replica now serves the newest one it has while the collector is
   unreachable and deletes the rest.
 - Kubernetes list paging restarts once on 410 Gone (expired continue token).
+
+## SAN Analytics in the simulator
+3 MDS per fabric answer `show analytics query` (cli_show_ascii); the rest refuse it,
+like a switch without analytics. Each host HBA has IT flows to its two zoned FE
+ports. About 8% of hosts on a hot storage group get slow flows (array verdict) and
+about 0.7% of flows lose time in the fabric (fabric verdict). ITL answers up to 64
+LUNs per initiator. Unisphere answers the per-device Volume/metrics POST (60 min max).

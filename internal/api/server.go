@@ -31,6 +31,9 @@ type Server struct {
 	UI      fs.FS           // built web/dist; nil: no UI
 	Sources []config.Source // configured sources, for the Sources page (no credentials)
 	Auth    *auth.Handler   // nil: no sign-in (dev only)
+	// CollectorURL is where on-demand reads go (SAN flow LUNs, device
+	// latency): the collector Service, which hands them to the leader.
+	CollectorURL string
 
 	capCache    cache[*capacityResp]
 	heatCache   cache[*heatmapResp]
@@ -40,6 +43,7 @@ type Server struct {
 	estateCache cache[*Estate]
 	devCache    cache[*DeviceHealth]
 	fabCache    cache[*FabricHealth]
+	flowCache   cache[*flowSet]
 	srcMu       sync.Mutex
 }
 
@@ -74,6 +78,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/estate", s.estate)
 	mux.HandleFunc("GET /api/groupstats", s.groupStats)
 	mux.HandleFunc("GET /api/fabric/health", s.fabricHealth)
+	mux.HandleFunc("GET /api/flows", s.flows)
+	mux.HandleFunc("GET /api/flows/luns", s.flowLUNs)
+	mux.HandleFunc("GET /api/luns/{naa}/device-latency", s.deviceLatency)
 	mux.HandleFunc("GET /api/luns/{naa}/health", s.deviceHealth)
 	mux.HandleFunc("GET /api/vmstats", s.vmStats)
 	mux.HandleFunc("GET /api/groups", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {

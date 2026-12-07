@@ -25,7 +25,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -76,7 +76,8 @@ CREATE TABLE vm_paths (
 CREATE INDEX vm_paths_lun ON vm_paths(lun_id);
 CREATE INDEX vm_paths_host ON vm_paths(host_id);
 -- Fabric (MDS): switch ports, FLOGI/FDISC logins, active zones. Joined to hbas on wwpn.
-CREATE TABLE switches (name TEXT PRIMARY KEY, fabric TEXT NOT NULL, collected TEXT NOT NULL, zones_read INTEGER NOT NULL);
+CREATE TABLE switches (name TEXT PRIMARY KEY, fabric TEXT NOT NULL, collected TEXT NOT NULL, zones_read INTEGER NOT NULL,
+  analytics_ports TEXT NOT NULL DEFAULT '', analytics_note TEXT NOT NULL DEFAULT '');
 CREATE TABLE switch_ports (
   switch TEXT NOT NULL, port TEXT NOT NULL, vsan INTEGER, state TEXT, mode TEXT, speed TEXT, port_wwn TEXT,
   logins INTEGER NOT NULL, PRIMARY KEY (switch, port)) WITHOUT ROWID;
@@ -84,6 +85,7 @@ CREATE TABLE fabric_logins (
   wwpn TEXT NOT NULL, switch TEXT NOT NULL, fabric TEXT NOT NULL, port TEXT NOT NULL, vsan INTEGER, fcid TEXT,
   PRIMARY KEY (wwpn, switch, port)) WITHOUT ROWID;
 CREATE INDEX fabric_logins_port ON fabric_logins(switch, port);
+CREATE INDEX fabric_logins_fcid ON fabric_logins(fabric, fcid);
 -- One fabric hop per WWPN (the first login when a WWPN shows on two switches), for impact queries.
 CREATE TABLE wwpn_hop (wwpn TEXT PRIMARY KEY, fabric TEXT NOT NULL, switch TEXT NOT NULL, port TEXT NOT NULL) WITHOUT ROWID;
 CREATE INDEX wwpn_hop_switch ON wwpn_hop(switch, port);
@@ -506,7 +508,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	zonesRead := map[string]bool{} // fabric -> some switch reported its zoneset
 	zoneID := map[string]int64{}
 	for _, inv := range fabric {
-		w.exec("INSERT INTO switches(name,fabric,collected,zones_read) VALUES(?,?,?,?)", inv.Switch, inv.Fabric, inv.Collected.UTC().Format(time.RFC3339), boolInt(inv.ZonesRead))
+		w.exec("INSERT INTO switches(name,fabric,collected,zones_read,analytics_ports,analytics_note) VALUES(?,?,?,?,?,?)", inv.Switch, inv.Fabric, inv.Collected.UTC().Format(time.RFC3339), boolInt(inv.ZonesRead), strings.Join(inv.AnalyticsPorts, " "), inv.AnalyticsNote)
 		st.Switches++
 		perPort := map[string]int{}
 		for _, l := range inv.Logins {

@@ -111,6 +111,9 @@ func TestSafeShow(t *testing.T) {
 		"show run | tee bootflash:x": false,
 		"show tech > bootflash:x":    false,
 		"show version\nconfigure":    false,
+		"show analytics query 'select port from fc-scsi.logical_port'":                       true,
+		"show analytics query 'select all from fc-scsi.scsi_initiator_it_flow' clear":        false,
+		"show analytics query 'select all from fc-scsi.scsi_initiator_it_flow' differential": false,
 	} {
 		if config.SafeShow(cmd) != ok {
 			t.Errorf("%q: want %v", cmd, ok)
@@ -135,12 +138,15 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := json.Unmarshal(b, &req); err != nil {
 		f.t.Fatal(err)
 	}
-	if req.API.Type != "cli_show" {
-		f.t.Errorf("type %q: only cli_show may be sent", req.API.Type)
+	ascii := req.API.Type == "cli_show_ascii"
+	if req.API.Type != "cli_show" && !ascii {
+		f.t.Errorf("type %q: only cli_show and cli_show_ascii may be sent", req.API.Type)
 	}
 	files := map[string]string{
 		"show interface": "show_interface.json", "show interface counters detailed": "counters_detailed.json",
 		"show flogi database": "flogi.json", "show zoneset active": "zoneset.json", "show version": "show_version.json",
+		queryPorts: "analytics_ports.txt", flowQuery("initiator"): "it_flow_initiator.txt", flowQuery("target"): "it_flow_target.txt",
+		ITLQuery("initiator", "fc1/1", 10, "0x010000"): "itl_flow.txt",
 	}
 	var outs []map[string]any
 	for _, cmd := range strings.Split(req.API.Input, " ;") {
@@ -151,6 +157,10 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		raw, err := os.ReadFile(filepath.Join("testdata", files[cmd]))
 		if err != nil {
 			f.t.Fatalf("no fixture for %q", cmd)
+		}
+		if ascii {
+			outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": string(raw)})
+			continue
 		}
 		outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": json.RawMessage(raw)})
 	}
@@ -198,8 +208,27 @@ func TestCycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fs.calls.Load() != 1 {
-		t.Errorf("first cycle made %d calls, want 1", fs.calls.Load())
+	// Counters and inventory, the hourly analytics check, the flows.
+	if fs.calls.Load() != 3 {
+		t.Errorf("first cycle made %d calls, want 3", fs.calls.Load())
+	}
+	if strings.Join(r.Inventory.AnalyticsPorts, ",") != "fc1/1,fc1/2" {
+		t.Errorf("analytics ports %v", r.Inventory.AnalyticsPorts)
+	}
+	flows := map[string]float64{}
+	for _, s := range r.Samples {
+		if strings.HasPrefix(s.Name, "sanset_mds_flow_") {
+			l := map[string]string{}
+			for _, x := range s.Labels {
+				l[x.Name] = x.Value
+			}
+			flows[s.Name+"/"+l["side"]+"/"+l["initiator"]] = s.Value
+		}
+	}
+	// Time-metric-based counts, FCIDs padded to six digits.
+	if flows["sanset_mds_flow_read_ios_total/initiator/0x010000"] != 1000 || flows["sanset_mds_flow_read_time_us_total/initiator/0x010001"] != 4000 ||
+		flows["sanset_mds_flow_write_time_us_total/target/0x010000"] != 1100000 || len(flows) != 18 {
+		t.Errorf("flow samples %v", flows)
 	}
 	if r.Inventory == nil || len(r.Inventory.Logins) != 3 || len(r.Inventory.Zones) != 2 || len(r.Inventory.Ports) != 4 || r.Inventory.Fabric != "A" {
 		t.Fatalf("inventory %+v", r.Inventory)
@@ -221,9 +250,9 @@ func TestCycle(t *testing.T) {
 		t.Errorf("fc1/1 utilisation %v, want 0.25", util)
 	}
 
-	// Five minutes later: counters only, still one call, inventory unchanged.
+	// Five minutes later: counters and flows, inventory unchanged.
 	r, err = col.Cycle(context.Background(), now.Add(5*time.Minute))
-	if err != nil || r.Inventory != nil || fs.calls.Load() != 2 || r.Pull.Progress != 1 {
+	if err != nil || r.Inventory != nil || fs.calls.Load() != 5 || r.Pull.Progress != 1 {
 		t.Fatalf("second cycle: inv %v err %v calls %d progress %v", r.Inventory, err, fs.calls.Load(), r.Pull.Progress)
 	}
 
@@ -251,7 +280,7 @@ func TestProbe(t *testing.T) {
 	if r.Err != "" {
 		t.Fatal(r.Err)
 	}
-	if r.Version != "9.4(2a)" || r.Calls != 2 || r.Notes["flogi logins"] != "3" {
+	if r.Version != "9.4(2a)" || r.Calls != 4 || r.Notes["flogi logins"] != "3" {
 		t.Errorf("report %+v", r)
 	}
 	if r.Notes["sanset_mds_port_txwait_total"] != "tx_wait_cnt" {
@@ -346,5 +375,35 @@ func TestTooManyCommands(t *testing.T) {
 	}
 	if _, err := c.Show(context.Background(), cmds...); err == nil {
 		t.Error("11 commands accepted")
+	}
+}
+
+// A switch without SAN Analytics answers the port query with a CLI error:
+// no flows, no error, and the reason is kept for the flows page.
+func TestNoAnalytics(t *testing.T) {
+	fs := &fakeSwitch{t: t, fail: map[string]bool{queryPorts: true}}
+	srv := httptest.NewServer(fs)
+	defer srv.Close()
+	c, _ := New(testSource(t, srv.URL), nil)
+	r, err := NewCollector(c, "").Cycle(context.Background(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Inventory.AnalyticsPorts) != 0 || !strings.Contains(r.Inventory.AnalyticsNote, "not enabled") || fs.calls.Load() != 2 {
+		t.Errorf("inventory %+v calls %d", r.Inventory, fs.calls.Load())
+	}
+}
+
+func TestReadITL(t *testing.T) {
+	fs := &fakeSwitch{t: t}
+	srv := httptest.NewServer(fs)
+	defer srv.Close()
+	c, _ := New(testSource(t, srv.URL), nil)
+	rows, err := c.ReadITL(context.Background(), "initiator", "fc1/1", 10, "0x10000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[1].LUN != "0002-0000-0000-0000" || rows[1].WriteLatencyMs() != 1000000.0/300/1000 || rows[1].WriteMaxUs != 60000 {
+		t.Errorf("itl %+v", rows)
 	}
 }
