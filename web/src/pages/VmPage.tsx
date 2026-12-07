@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, bytes, enc, issueText, latState, ms, platformName, refLink, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
@@ -165,21 +165,31 @@ export function VmPage() {
  * SVG does not replay its entry animation.
  */
 function useSmoothSwap(key: string) {
-  const ref = useRef<HTMLDivElement>(null);
-  const last = useRef<{ key: string; h: number } | null>(null);
+  const ref = useRef<HTMLDivElement | null>(null);
+  // The box's height, kept by a ResizeObserver so that a render does not force a layout to read it
+  // (the page renders several times as its queries land; reading offsetHeight each time cost ~150 ms on a 132-path VM).
+  const h = useRef(0);
+  const last = useRef(key);
+  const attach = useCallback((el: HTMLDivElement | null) => {
+    ref.current = el;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => { h.current = e.borderBoxSize?.[0]?.blockSize ?? el.offsetHeight; });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) return;
-    const h = el.offsetHeight;
-    const prev = last.current;
-    last.current = { key, h };
-    if (!prev || prev.key === key || !prev.h || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!el || last.current === key) return;
+    last.current = key;
+    const from = h.current;
+    if (!from || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const to = el.offsetHeight;
     el.animate(
-      [{ height: `${prev.h}px`, opacity: 0.35 }, { height: `${h}px`, opacity: 1 }],
+      [{ height: `${from}px`, opacity: 0.35 }, { height: `${to}px`, opacity: 1 }],
       { duration: 240, easing: "cubic-bezier(.2,.7,.2,1)" },
     );
-  });
-  return ref;
+  }, [key]);
+  return attach;
 }
 
 /** One number at the top: now, and how it compares with its 4-week normal. */
