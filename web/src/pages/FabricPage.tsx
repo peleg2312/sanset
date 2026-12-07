@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, enc, fmtDateTime, num, qs, type Issue, type SwitchDetail, type SwitchPort } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
+import { HealthBadge } from "../components/HealthBadge";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 
@@ -381,7 +382,7 @@ export function SwitchPage() {
     <div className="fz">
       <Link className="fz-back" to="/fabric">‹ Fabrics</Link>
       <div className="fz-head">
-        <h1>{d.Name}</h1><FabricTag f={d.Fabric} />
+        <h1>{d.Name}</h1><FabricTag f={d.Fabric} /><HealthBadge kind="switch" name={d.Name} />
         <span className="note">inventory {when(d.Collected)}</span>
         <div className="fz-acts">
           {fsw?.Available && <Link className="btn sm" to={`/flows?switch=${enc(name)}`}>Flows</Link>}

@@ -580,3 +580,11 @@ main:focus { outline: none; }
 .stale-badge { display: inline-flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 11px; border-radius: 8px; border: 1px solid #4a4262; color: #e9dcc4; font-size: 13px; font-weight: 500; text-decoration: none; white-space: nowrap; transition: border-color .15s, background-color .15s; }
 .stale-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--fabric-b); }
 .stale-badge:hover { color: #fff; border-color: #8a80a0; background: #2b2640; }
+/* Health score badge on object pages (HealthBadge) */
+.hs-badge { display: inline-flex; align-items: baseline; gap: 5px; padding: 2px 10px; border-radius: 999px; border: 1px solid currentColor; text-decoration: none; font-variant-numeric: tabular-nums; vertical-align: middle; }
+.hs-badge small { font: 600 11px Inter, sans-serif; text-transform: uppercase; letter-spacing: .04em; }
+.hs-badge b { font: 600 15px Sora, sans-serif; }
+.hs-badge.poor { color: var(--critical); }
+.hs-badge.fair { color: var(--warning); }
+.hs-badge.good { color: var(--ok); }
+.hs-badge.unc { border-style: dashed; }

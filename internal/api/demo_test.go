@@ -34,7 +34,8 @@ func TestDemoEstate(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
-	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, CollectorURL: col.URL}).Handler()
+	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, CollectorURL: col.URL}
+	h := srv.Handler()
 
 	var est Estate
 	if code := get(t, h, "/api/estate", &est); code != 200 {
@@ -336,6 +337,138 @@ func TestDemoEstate(t *testing.T) {
 	var pfIdle idleResp
 	if get(t, h, "/api/reclaim/idle?platform=powerflex&sort=name", &pfIdle); pfIdle.Total != 1 || pfIdle.Totals["powerflex"].Bytes != 4<<40 {
 		t.Errorf("idle, PowerFlex only: %+v", pfIdle)
+	}
+
+	// Health scores: the planted problems pull the right objects down.
+	var hs healthResp
+	if code := get(t, h, "/api/health/scores?limit=500", &hs); code != 200 || hs.Total < 160+12 || len(hs.Errors) > 0 {
+		t.Fatalf("health scores: %d, %d objects, errors %v", code, hs.Total, hs.Errors)
+	}
+	scores := map[string]HealthScore{}
+	for i, o := range hs.Scores {
+		scores[o.Kind+" "+o.Name] = o
+		if i > 0 && o.Score < hs.Scores[i-1].Score {
+			t.Fatalf("health scores not worst first at %d", i)
+		}
+	}
+	score := func(kind, name string) HealthScore {
+		var d HealthScore
+		if code := get(t, h, "/api/health/scores/"+kind+"/"+name, &d); code != 200 {
+			t.Fatalf("health score %s %s: %d", kind, name, code)
+		}
+		return d
+	}
+	hasRule := func(d HealthScore, rule string) bool {
+		for _, x := range d.Deductions {
+			if x.Rule == rule && x.Link != "" {
+				return true
+			}
+		}
+		return false
+	}
+	if d := score("host", hr.VC+"/"+hr.Name); d.Score > 40 || d.Color != "poor" || !hasRule(d, "check:host_one_fabric") || !hasRule(d, "check:hba_not_logged_in") {
+		t.Errorf("host with its fabric B HBA logged out: %+v", d)
+	}
+	if d := score("powermax", est.Groups[0].Array); d.Color != "poor" || d.Worst != catPerf || !hasRule(d, "slow_storage") {
+		t.Errorf("array of the slowest group %s: %+v", est.Groups[0].Name, d)
+	}
+	for _, it := range rp.Items {
+		if it.Kind == "srdf" && it.Severity == "crit" {
+			if d := score("powermax", it.System); d.Color != "poor" || !hasRule(d, "srdf") {
+				t.Errorf("array with suspended SRDF: %+v", d)
+			}
+		}
+		if it.Kind == "snapmirror" && it.Severity == "crit" {
+			if d := score("netapp", it.System); d.Score > 70 || !hasRule(d, "snapmirror") {
+				t.Errorf("cluster with an unhealthy SnapMirror: %+v", d)
+			}
+		}
+	}
+	for _, s := range sh.Switches {
+		for _, c := range s.Checks {
+			if c.State == "fail" {
+				if d := score("switch", s.Switch); d.Score > 70 || d.Color != "poor" || !hasRule(d, "switch_"+c.Name) {
+					t.Errorf("switch with a failed %s check: %+v", c.Name, d)
+				}
+			}
+		}
+	}
+	clean := 0
+	for _, o := range hs.Scores {
+		if o.Kind == "host" && o.Score == 100 && o.Color == "good" && o.Issues == 0 {
+			clean++
+		}
+	}
+	if clean < 100 {
+		t.Errorf("only %d clean hosts at 100", clean)
+	}
+	var sw healthResp
+	if get(t, h, "/api/health/scores?kind=switch", &sw); sw.Total != 12 || sw.Scores[0].Kind != "switch" {
+		t.Errorf("switch scores: %d", sw.Total)
+	}
+	if code := get(t, h, "/api/health/scores/host/no/such-host", &struct{}{}); code != 404 {
+		t.Errorf("unknown host: %d", code)
+	}
+
+	// The daily report carries the planted problems, each section short.
+	var rep Report
+	if code := get(t, h, "/api/report", &rep); code != 200 || !rep.Today || rep.Problems == 0 {
+		t.Fatalf("report: %d %+v", code, rep)
+	}
+	secs := map[string]ReportSection{}
+	for _, s := range rep.Sections {
+		secs[s.ID] = s
+		for _, tb := range s.Tables {
+			if len(tb.Rows) > reportTop || len(tb.Rows) > tb.Total || tb.Link == "" {
+				t.Errorf("report %s %q: %d rows of %d, link %q", s.ID, tb.Title, len(tb.Rows), tb.Total, tb.Link)
+			}
+		}
+	}
+	has := func(id, text string) bool {
+		for _, tb := range secs[id].Tables {
+			for _, r := range tb.Rows {
+				if strings.Contains(strings.Join(r, " "), text) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if repCount(secs["slow"], "Storage groups slow now") < 1 || repCount(secs["slow"], "Storage groups slow in the last 24 h") < 1 || !has("slow", "SG_ORA_PROD") {
+		t.Errorf("report slow: %+v", secs["slow"])
+	}
+	if repCount(secs["fabric"], "Congestion culprits") < 1 || repCount(secs["fabric"], "Weak or failing optics") < 1 ||
+		repCount(secs["fabric"], "Switch health checks failing") < 2 || !has("fabric", "Core files") {
+		t.Errorf("report fabric: %+v", secs["fabric"])
+	}
+	if repCount(secs["replication"], "Replication critical") < 4 || !has("replication", "SG_EXCH_02") {
+		t.Errorf("report replication: %+v", secs["replication"])
+	}
+	if len(secs["capacity"].Tables) == 0 || repCount(secs["capacity"], "Pools") < 1 {
+		t.Errorf("report capacity: %+v", secs["capacity"])
+	}
+	if repCount(secs["reclaim"], "Idle 30 days") < 11*1024 || !has("reclaim", "SG_MIGR_2023") {
+		t.Errorf("report reclaim: %+v", secs["reclaim"])
+	}
+	if repCount(secs["checks"], "Open findings") < 1 || secs["changes"].Summary == "" {
+		t.Errorf("report checks %+v, changes %+v", secs["checks"], secs["changes"])
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/report?format=md", nil))
+	if md := rec.Body.String(); rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/markdown") ||
+		!strings.Contains(md, "## Capacity") || !strings.Contains(md, "SG_EXCH_02") {
+		t.Errorf("report md: %d %s", rec.Code, md)
+	}
+	if txt, isErr, err := srv.RunTool(context.Background(), "daily_report", nil); err != nil || isErr || !strings.HasPrefix(txt, "# SANset daily report") {
+		t.Errorf("daily_report tool: %v %v %.200s", isErr, err, txt)
+	}
+	past := time.Now().AddDate(0, 0, -2).Format(time.DateOnly)
+	var old Report
+	if code := get(t, h, "/api/report?date="+past, &old); code != 200 || old.Today || !old.Sections[1].OnlyToday {
+		t.Errorf("past report: %d %+v", code, old.Sections)
+	}
+	if code := get(t, h, "/api/report?date=2999-01-01", nil); code != 400 {
+		t.Errorf("future report: %d", code)
 	}
 }
 

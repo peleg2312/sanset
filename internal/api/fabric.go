@@ -104,7 +104,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 	}
 	h := &FabricHealth{Symmetry: sym, Maps: map[string][]PortCell{}, Hygiene: counts, Examples: ex, PortsSeen: len(ports), Metrics: s.Metrics != nil}
 
-	var util, crc, up, txw map[string]float64
+	var util, crc, up, wasUp, txw map[string]float64
 	if s.Metrics != nil {
 		key := func(l map[string]string) string { return l["instance"] + "/" + l["port"] }
 		try := func(q string) map[string]float64 {
@@ -117,6 +117,8 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		util = try("max by (instance, port) (avg_over_time(sanset_mds_port_utilization_ratio[15m]))")
 		crc = try("max by (instance, port) (increase(sanset_mds_port_crc_errors_total[1h]))")
 		up = try("min by (instance, port) (min_over_time(sanset_mds_port_up[15m]))")
+		// An empty port reports "down" too: only a link that was up in the last day went down.
+		wasUp = try("max by (instance, port) (max_over_time(sanset_mds_port_up[1d]))")
 		txw = try("max by (instance, port) (increase(sanset_mds_port_txwait_total[1h]))")
 	}
 	sides := map[string]*FabricSide{}
@@ -140,9 +142,10 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 			pct := v * 2.5e-6 / 3600 * 100 // TxWait ticks are 2.5 µs
 			pp.TxWaitPct = &pct
 		}
-		// Down: the switch metric says the link is down, or the port is down with logins on record.
+		// Down: the switch metric says a link that was up today is down, or the
+		// port is down with logins on record. Empty ports are down all the time.
 		mdown := false
-		if v, ok := up[k]; ok && v == 0 {
+		if v, ok := up[k]; ok && v == 0 && (used || wasUp[k] > 0) {
 			mdown = true
 		}
 		switch {

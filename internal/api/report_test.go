@@ -1,0 +1,222 @@
+package api
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+func TestParseReportDay(t *testing.T) {
+	now := time.Date(2026, 12, 7, 14, 30, 0, 0, time.UTC)
+	for _, c := range []struct {
+		in        string
+		today, ok bool
+		from      time.Time
+	}{
+		{"", true, true, now.Add(-24 * time.Hour)},
+		{"2026-12-07", true, true, now.Add(-24 * time.Hour)},
+		{"2026-12-05", false, true, time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)},
+		{"2026-12-08", false, false, time.Time{}},
+		{"2025-01-01", false, false, time.Time{}},
+		{"7/12/2026", false, false, time.Time{}},
+	} {
+		d, err := parseReportDay(c.in, now)
+		if (err == nil) != c.ok {
+			t.Errorf("%q: err %v", c.in, err)
+			continue
+		}
+		if c.ok && (d.Today != c.today || !d.From.Equal(c.from) || d.To.Sub(d.From) != 24*time.Hour) {
+			t.Errorf("%q: %+v", c.in, d)
+		}
+	}
+}
+
+func TestPickSlow(t *testing.T) {
+	peak := map[string]float64{"a": 12, "b": 4, "c": 9, "d": 30}
+	norm := map[string]float64{"a": 3, "c": 6, "d": 2}
+	got := pickSlow(peak, norm, 5, 2)
+	// b under the floor; c only 1.5x its normal; d with no... d has a normal and is 15x.
+	if len(got) != 2 || got[0].Key != "d" || got[1].Key != "a" || !got[0].HasNormal {
+		t.Errorf("pickSlow: %+v", got)
+	}
+	if got := pickSlow(map[string]float64{"x": 6}, nil, 5, 2); len(got) != 1 || got[0].HasNormal {
+		t.Errorf("no normal: the floor alone: %+v", got)
+	}
+}
+
+func TestGrowth7d(t *testing.T) {
+	day := 86400.0
+	var h [][2]float64
+	for i := 0; i < 30; i++ {
+		h = append(h, [2]float64{float64(i) * day, float64(i) * 10})
+	}
+	if g, ok := growth7d(h); !ok || g != 70 {
+		t.Errorf("30 days at 10/day: %v %v", g, ok)
+	}
+	if g, ok := growth7d(h[:3]); !ok || g != 20 {
+		t.Errorf("3 days: %v %v", g, ok)
+	}
+	if _, ok := growth7d(h[:1]); ok {
+		t.Error("one point has no growth")
+	}
+}
+
+func f64(v float64) *float64 { return &v }
+
+func reportFixture() *reportIn {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	day := reportDay{Date: "2026-12-07", From: now.Add(-24 * time.Hour), To: now, Today: true}
+	return &reportIn{
+		day: day,
+		fresh: &freshnessResp{Sources: []SourceAge{
+			{Type: "unisphere", Label: "Unisphere", Name: "unis04", Stale: true}, {Type: "aria", Label: "Aria", Name: "aria1"}}},
+		est: &Estate{SlowTotal: 7,
+			Groups: []GroupHealth{{Array: "000197900412", Name: "SG_ORA_PROD", Measure: Measure{f64(14), f64(2)}, IOPS: f64(9000)}},
+			Slow:   []SlowVM{{VC: "vc1", Name: "ora01", Host: "esx01", Measure: Measure{f64(15), f64(2)}, Cause: "group:000197900412/SG_ORA_PROD"}},
+			Causes: []Cause{{Key: "group:000197900412/SG_ORA_PROD", Kind: "group", Group: "SG_ORA_PROD"}}},
+		peaks: &slowPeaks{Groups: []slowPeak{{Key: "000197900412/SG_ORA_PROD", Peak: 16, Normal: 2, HasNormal: true}},
+			VMs: []slowPeak{{Key: "ora01", Peak: 18}}, VMInfo: map[string]topology.VMStorage{"ora01": {VC: "vc1", Name: "ora01", Host: "esx01"}}},
+		cong: &congestionResp{Culprits: 1, Victims: 2, Ports: []CongestedPort{
+			{Switch: "mds-a1", Port: "fc1/5", Role: "culprit", Cause: "slow-drain", Attached: "esx07", Host: "vc1/esx07", TxWaitPct: 4},
+			{Switch: "mds-a1", Port: "fc1/9", Role: "victim", Cause: "victim"}}},
+		optics: &opticsResp{Weak: 1, Dropping: 1, Total: 50, Ports: []OpticPort{
+			{Switch: "mds-b1", Port: "fc2/1", State: "weak", RxDBm: -11.2, RxMargin: -1.1}, {Switch: "mds-b1", Port: "fc2/2", State: "dropping"}}},
+		sh: &switchHealthResp{FailChecks: 1, WarnChecks: 2, Switches: []SwitchHealth{
+			{Switch: "mds-a2", Checks: []mds.Check{{Name: "cores", Title: "Core files", State: "fail", Reason: "2 core files"}, {Name: "cpu", State: "pass"}}}}},
+		fab: &FabricHealth{Problems: []ProblemPort{{Switch: "mds-a1", Fabric: "A", Port: "fc1/3", State: portDown, Attached: "esx09"},
+			{Switch: "mds-a1", Port: "fc1/4", State: portErrors}}},
+		checks: []topology.CheckResult{{Check: topology.Check{ID: "host_one_fabric", Title: "Host reaches one fabric only", Severity: "crit"}, Ran: true},
+			{Check: topology.Check{ID: "zone_dup", Title: "Duplicate zone", Severity: "info"}, Ran: true}},
+		findings: []topology.Finding{
+			{Check: "zone_dup", Object: "z1", FirstSeen: "2026-11-01T00:00:00Z"},
+			{Check: "host_one_fabric", Object: "vc1/esx01", FirstSeen: "2026-12-07T03:00:00Z"},
+			{Check: "host_one_fabric", Object: "vc1/esx02", FirstSeen: "2026-12-01T03:00:00Z"},
+			{Check: "zone_dup", Object: "ignored", FirstSeen: "2026-12-07T03:00:00Z"}},
+		ignores: []config.CheckIgnore{{Check: "zone_dup", Object: "ignored"}},
+		repl: &replSet{SRDF: ReplCount{Total: 8, Crit: 1}, SnapMirror: ReplCount{Total: 8, Warn: 1}, Items: []ReplItem{
+			{Kind: "srdf", Severity: "crit", System: "0412", Object: "SG_EXCH_02", Problem: "suspended"},
+			{Kind: "snapmirror", Severity: "warn", System: "ntap1", Object: "svm:vol", Problem: "late"},
+			{Kind: "srdf", Severity: "ok", Object: "SG_OK"}}},
+		capa: &capacityResp{Pools: []Pool{
+			{Platform: "powermax", Array: "0412", Name: "SRP_1", Used: 80 << 40, Total: 100 << 40, GrowthPerDay: 1 << 40, DaysLeft: f64(20),
+				History: [][2]float64{{0, 70 << 40}, {7 * 86400, 80 << 40}}},
+			{Platform: "ontap", Array: "ntap1", Name: "aggr1", Used: 10 << 40, Total: 100 << 40, DaysLeft: f64(400)},
+			{Platform: "powerflex", Array: "pf1", Name: "pool1", Used: 50 << 40, Total: 100 << 40, DaysLeft: f64(60),
+				History: [][2]float64{{0, 48 << 40}, {86400, 50 << 40}}}}},
+		idle: &idleSet{Totals: map[string]IdleTotal{"powermax": {Count: 1, Bytes: 6 << 40}, "netapp": {Count: 1, Bytes: 1 << 40}},
+			Rows: []IdleItem{{Platform: "netapp", Name: "lun1", SizeBytes: 1 << 40}, {Platform: "powermax", Name: "SG_MIGR_2023", SizeBytes: 6 << 40, Users: []string{"esx01"}}}},
+		changes: &topology.ChangePage{Total: 3, Kinds: map[string]int{"zone": 2, "login": 1},
+			Rows: []topology.Change{{At: "2026-12-07T10:00:00Z", Kind: "zone", Action: "added", Object: "z9"}}},
+	}
+}
+
+func repSection(r *Report, id string) ReportSection {
+	for _, s := range r.Sections {
+		if s.ID == id {
+			return s
+		}
+	}
+	return ReportSection{}
+}
+
+func repCount(s ReportSection, label string) float64 {
+	for _, c := range s.Counts {
+		if c.Label == label {
+			return c.N
+		}
+	}
+	return -1
+}
+
+func TestBuildReport(t *testing.T) {
+	in := reportFixture()
+	r := buildReport(in, in.day.To)
+	if r.Fresh != 1 || len(r.Stale) != 1 || r.Stale[0] != "Unisphere unis04" {
+		t.Errorf("freshness: %d fresh, stale %v", r.Fresh, r.Stale)
+	}
+	for _, c := range []struct {
+		sec, label string
+		n          float64
+	}{
+		{"slow", "Storage groups slow now", 1},
+		{"slow", "VMs slow now", 7},
+		{"slow", "VMs slow in the last 24 h", 1},
+		{"fabric", "Congestion culprits", 1},
+		{"fabric", "Weak or failing optics", 1},
+		{"fabric", "Optics dropping", 1},
+		{"fabric", "Switch health checks failing", 1},
+		{"fabric", "Ports down", 1},
+		{"checks", "New findings in the last 24 h", 1},
+		{"checks", "Open findings", 3},
+		{"checks", "Critical findings", 2},
+		{"replication", "Replication critical", 1},
+		{"replication", "Replication warnings", 1},
+		{"capacity", "Pools full within 30 days", 1},
+		{"capacity", "Pools full within 90 days", 1},
+		{"reclaim", "Idle 30 days", 7 * 1024},
+		{"changes", "Changes", 3},
+	} {
+		if got := repCount(repSection(r, c.sec), c.label); got != c.n {
+			t.Errorf("%s %q: %v, want %v", c.sec, c.label, got, c.n)
+		}
+	}
+	// Headline: now counts and the problem total (crit and warn headline counts).
+	if r.Problems != 11 {
+		t.Errorf("problems %d, headline %+v", r.Problems, r.Headline)
+	}
+	chk := repSection(r, "checks").Tables[0]
+	if chk.Rows[0][2] != "vc1/esx01" || !strings.Contains(chk.Rows[0][0], "new") || chk.Total != 3 {
+		t.Errorf("checks: new first, ignored left out: %+v", chk)
+	}
+	if fab := repSection(r, "fabric"); len(fab.Tables) != 4 || fab.Tables[0].Links[0] != "/hosts/vc1/esx07" {
+		t.Errorf("fabric tables: %+v", fab.Tables)
+	}
+	capa := repSection(r, "capacity")
+	if capa.Tables[0].Rows[0][0] != "powermax 0412 SRP_1" || capa.Tables[1].Rows[0][1] != "+10.0 TB" || capa.Tables[1].Total != 2 {
+		t.Errorf("capacity: %+v", capa.Tables)
+	}
+	if rc := repSection(r, "reclaim"); rc.Tables[0].Rows[0][2] != "SG_MIGR_2023" || !strings.Contains(rc.Summary, "7.0 TB in 2 objects") {
+		t.Errorf("reclaim: %+v", rc)
+	}
+	if rp := repSection(r, "replication"); rp.Tables[0].Total != 2 {
+		t.Errorf("replication: %+v", rp.Tables)
+	}
+	md := r.Markdown()
+	for _, want := range []string{"# SANset daily report, 2026-12-07", "Sources: 1 fresh, 1 stale (Unisphere unis04)", "## Fabric",
+		"| mds-a2 | Core files | 2 core files |", "SG_EXCH_02", "Congestion culprits: 1 **crit**"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("markdown lacks %q:\n%s", want, md)
+		}
+	}
+}
+
+func TestBuildReportPastDayAndErrors(t *testing.T) {
+	in := reportFixture()
+	in.day = reportDay{Date: "2026-12-01", From: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)}
+	in.peaks = nil
+	in.peakEr = errors.New("vm down")
+	r := buildReport(in, time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC))
+	for _, id := range []string{"fabric", "replication", "capacity", "reclaim"} {
+		if s := repSection(r, id); !s.OnlyToday || !strings.HasPrefix(s.Summary, "Only today") {
+			t.Errorf("%s on a past day: %+v", id, s)
+		}
+	}
+	if r.FreshNote == "" || len(r.Stale) != 0 {
+		t.Errorf("freshness on a past day: %q %v", r.FreshNote, r.Stale)
+	}
+	if s := repSection(r, "slow"); !strings.Contains(s.Note, "vm down") || repCount(s, "VMs slow now") != -1 {
+		t.Errorf("slow on a past day: %+v", s)
+	}
+	// Only the finding first seen on Dec 1 that day.
+	if s := repSection(r, "checks"); repCount(s, "New findings that day, still open") != 1 || s.Tables[0].Rows[0][2] != "vc1/esx02" {
+		t.Errorf("checks on a past day: %+v", s)
+	}
+	if strings.Contains(r.Markdown(), "| mds-a2") {
+		t.Error("past-day markdown lists fabric rows")
+	}
+}
