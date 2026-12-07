@@ -76,4 +76,59 @@ func TestOpenShiftJoinAndDeleteCheck(t *testing.T) {
 	if issues["pv_unbound"] != 1 {
 		t.Errorf("issues %v", issues)
 	}
+	// The OpenShift volumes page.
+	sum, err := s.OpenShift(ctx)
+	if err != nil || len(sum.Clusters) != 1 {
+		t.Fatalf("summary %+v %v", sum, err)
+	}
+	c := sum.Clusters[0]
+	if c.PVs != 4 || c.Bound != 3 || c.Unbound != 1 || c.Unlinked != 1 || c.Pods != 1 || c.NoPods != 2 || c.Namespaces != 2 {
+		t.Errorf("cluster %+v", c)
+	}
+	if c.Backends["other"] != 1 || c.Backends["powerflex"] != 1 || c.Backends["fc"] != 2 {
+		t.Errorf("backends %v", c.Backends)
+	}
+	if len(sum.Namespaces) != 2 {
+		t.Errorf("namespaces %+v", sum.Namespaces)
+	}
+	pvs, total, err := s.ListPVs(ctx, PVFilter{}, Page{Limit: 10})
+	if err != nil || total != 4 || pvs[0].Claim != "billing/db-data" || pvs[0].Namespace != "billing" || pvs[0].NAA != orphan || pvs[0].PodNames != "billing/db-0" {
+		t.Fatalf("list %+v %d %v", pvs, total, err)
+	}
+	if pvs[3].PV != "pv-c" || pvs[3].Linked || pvs[3].Backend != "fc" {
+		// pv-c is a block device that no array inventory knows.
+		t.Errorf("last row %+v", pvs[3])
+	}
+	for _, tc := range []struct {
+		f    PVFilter
+		want int
+	}{
+		{PVFilter{Namespace: "web"}, 2},
+		{PVFilter{Backend: "powerflex"}, 1},
+		{PVFilter{Health: "unbound"}, 1},
+		{PVFilter{Health: "nopods"}, 2},
+		{PVFilter{Q: "db-0"}, 1},       // pod name
+		{PVFilter{Q: "3030309999"}, 1}, // NAA
+		{PVFilter{Q: "nothing-here"}, 0},
+		{PVFilter{Cluster: "ocp-prod", Q: "cache"}, 1},
+	} {
+		if _, n, err := s.ListPVs(ctx, tc.f, Page{Limit: 10}); err != nil || n != tc.want {
+			t.Errorf("%+v: %d %v, want %d", tc.f, n, err, tc.want)
+		}
+	}
+	if rows, _, _ := s.ListPVs(ctx, PVFilter{}, Page{Limit: 10, Sort: "-pods"}); rows[0].Pods != 1 {
+		t.Errorf("sort by pods: %+v", rows[0])
+	}
+	keys, err := s.PVKeys(ctx, PVFilter{})
+	if err != nil || len(keys) != 4 || keys[1].Volume != "pf/v6" {
+		t.Fatalf("keys %+v %v", keys, err)
+	}
+	byID, err := s.PVsByID(ctx, []int64{keys[3].ID, keys[0].ID})
+	if err != nil || len(byID) != 2 || byID[0].PV != "pv-c" || byID[1].PV != "pv-a" {
+		t.Errorf("by id %+v %v", byID, err)
+	}
+	// A claim with no device is still found and opens this page.
+	if hits, _ := s.Search(ctx, "shared", 5); len(hits) != 1 || hits[0].Ref != "ocp:ocp-prod/pv-nfs" {
+		t.Errorf("search no device %+v", hits)
+	}
 }

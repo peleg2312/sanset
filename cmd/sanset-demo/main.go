@@ -58,6 +58,12 @@ func main() {
 		add("mds", sw, fmt.Sprintf(", mds: {fabric: %s}", strings.ToUpper(sw[4:5])))
 	}
 	add("ucs", "ucs-central", ", interval: 24h")
+	for _, n := range demo.PFSystems {
+		add("powerflex", n, "")
+	}
+	for _, n := range demo.OCPClusters {
+		add("openshift", n, ", interval: 1h")
+	}
 	if err := os.WriteFile(filepath.Join(*out, "config.yaml"), []byte(cfg.String()), 0o644); err != nil {
 		log.Fatal(err)
 	}
