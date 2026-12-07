@@ -439,9 +439,52 @@ type Estate struct {
 	SlowTotal         int
 	Causes            []Cause
 	Arrays            []ArrayHealth
-	Groups            []GroupHealth // slow storage groups, worst first
+	Groups            []GroupHealth // slow storage groups, worst first; at most estateGroupsMax sent
 	Errors            []string
 	At                time.Time
+	// Counts before the cut: on a bad day thousands of VMs are slow on
+	// hundreds of hosts, each host a cause of its own.
+	CausesTotal, GroupsTotal int
+	// Host-side causes (no slow storage group on the path) over all causes:
+	// how many hosts and how many slow VMs on them.
+	HostSideHosts, HostSideVMs int
+}
+
+// What /api/estate sends at most (every page polls it each minute). The
+// cached Estate keeps every slow group: the LUN list's slow filter needs them.
+const (
+	estateCausesMax = 300
+	estateGroupsMax = 2000
+)
+
+// cut returns a copy of e (cached and shared) with at most estateCausesMax
+// causes, the biggest, plus any a listed slow VM points to, and at most
+// estateGroupsMax slow groups.
+func (e *Estate) cut() *Estate {
+	out := *e
+	out.CausesTotal, out.GroupsTotal = len(e.Causes), len(e.Groups)
+	for _, c := range e.Causes {
+		if c.Kind == "host" {
+			out.HostSideHosts++
+			out.HostSideVMs += c.Count
+		}
+	}
+	if len(e.Groups) > estateGroupsMax {
+		out.Groups = e.Groups[:estateGroupsMax]
+	}
+	if len(e.Causes) > estateCausesMax {
+		need := map[string]bool{}
+		for _, v := range e.Slow {
+			need[v.Cause] = true
+		}
+		out.Causes = make([]Cause, 0, estateCausesMax+len(need))
+		for i, c := range e.Causes { // already in rank order
+			if i < estateCausesMax || need[c.Key] {
+				out.Causes = append(out.Causes, c)
+			}
+		}
+	}
+	return &out
 }
 
 func (s *Server) estate(w http.ResponseWriter, r *http.Request) {
@@ -463,7 +506,7 @@ func (s *Server) estate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, e)
+	writeJSON(w, e.cut())
 }
 
 func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate, error) {
