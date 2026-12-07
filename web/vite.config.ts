@@ -1,9 +1,33 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+
+// Preload the Latin web fonts every page draws with. Without it the browser finds them only after the CSS has
+// applied and text is laid out, paints in the fallback font, then swaps and lays out again: text reflows
+// (chips on Ask rewrapped, CLS 0.017) and the swap costs a second full layout. Same-origin files, no CDN.
+function preloadFonts(): Plugin {
+  const want = /^assets\/(inter-latin-(400|500|600|700)|sora-latin-700)-normal-[\w-]+\.woff2$/;
+  let base = "/";
+  return {
+    name: "sanset-preload-fonts",
+    configResolved(c) {
+      base = c.base;
+    },
+    transformIndexHtml: {
+      order: "post",
+      handler(_html, ctx) {
+        if (!ctx.bundle) return [];
+        return Object.keys(ctx.bundle)
+          .filter((f) => want.test(f))
+          .sort()
+          .map((f) => ({ tag: "link", injectTo: "head" as const, attrs: { rel: "preload", href: base + f, as: "font", type: "font/woff2", crossorigin: "" } }));
+      },
+    },
+  };
+}
 
 // Everything is bundled: no CDN, no external fonts (dark site).
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), preloadFonts()],
   build: {
     outDir: "dist",
     emptyOutDir: true,

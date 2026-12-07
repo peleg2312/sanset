@@ -158,6 +158,16 @@ export function VmList() {
         </nav>
       )}
       {view === "vms" && est.data && <Causes e={est.data} limit={3} />}
+      {/* While the estate loads, hold the causes panel's place (its usual three rows), so the filters and table
+          do not drop by ~180 px when it arrives (CLS 0.07 on a narrow window). */}
+      {view === "vms" && est.isPending && (
+        <section className="pn vml-causes" aria-hidden="true">
+          <div className="ph"><h2><span className="skel" style={{ width: 170, height: 24 }} /></h2></div>
+          <ol className="vml-clist">
+            {[0, 1, 2].map((i) => <li key={i}><span /><span className="skel" style={{ width: `${[60, 48, 54][i]}%` }} /><span /><span className="btn xs" style={{ visibility: "hidden" }}>Open</span></li>)}
+          </ol>
+        </section>
+      )}
 
       <section className="pn vml-filters" aria-label="Filters">
         <FilterInput className="inp" value={q} aria-label="Name" placeholder={view === "vms" ? "VM name" : "Host name"} onCommit={(v) => set("q", v)} />

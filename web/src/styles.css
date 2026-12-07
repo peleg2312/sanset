@@ -41,6 +41,7 @@ a { color: var(--ink); }
 .drop a { display: flex; gap: 10px; align-items: baseline; padding: 10px 14px; text-decoration: none; border-bottom: 1px solid var(--line-2); }
 .drop a[aria-selected="true"], .drop a:hover { background: var(--line-2); color: var(--ink); }
 .meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-left: auto; font-size: 13px; color: #cfc8dc; }
+.meta .ghost { visibility: hidden; }
 .pill { border: 1px solid #4a4262; border-radius: 999px; padding: 4px 10px; }
 .meta .asof { color: #a9a1b8; font-size: 12.5px; white-space: nowrap; }
 .meta .asof.old { color: #f0b45a; font-weight: 600; }
@@ -72,6 +73,7 @@ main { flex: 1; min-width: 0; padding: 22px 28px 40px; display: flex; flex-direc
   .nav { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); flex-basis: auto; padding: 8px 12px; }
   .nav .grp, .nav .sep { display: none; }
   .nav a { flex: none; white-space: nowrap; }
+  .nav a span.l { contain: none; }
   main { padding: 20px 16px 32px; }
 }
 
@@ -289,9 +291,13 @@ a.tm.crit:hover { box-shadow: inset 3px 0 0 var(--critical), inset 0 0 0 2px var
 @keyframes sp-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .sp .ln { stroke-dasharray: 1; stroke-dashoffset: 1; animation: sp-draw 1s cubic-bezier(.4,0,.2,1) .25s forwards; }
 @keyframes sp-draw { to { stroke-dashoffset: 0; } }
+/* The flow dashes move by transform, not stroke-dashoffset: a dashoffset animation repaints the whole SVG on the
+   main thread every frame for as long as the page is open (~60 paints a second); a transform cuts that to about a sixth (measured: 600 paints / 866 ms in 5 s at 4x CPU, now 100 / 157 ms).
+   The paths start 16 units early (one dash period) under a card, so a 16-unit shift loops without a seam. */
 .sp .fl { stroke-dasharray: 2 14; animation: sp-flow 2.4s linear infinite; }
 .sp .hot { stroke-dasharray: 6 10; animation: sp-flow .8s linear infinite; }
-@keyframes sp-flow { to { stroke-dashoffset: -16; } }
+.sp.off .fl, .sp.off .hot, .sp.off .ring { animation-play-state: paused; }
+@keyframes sp-flow { from { transform: translateX(0); } to { transform: translateX(16px); } }
 .sp .ring { transform-box: fill-box; transform-origin: center; animation: sp-ring 2.4s ease-out 1.2s 3 both; }
 @keyframes sp-ring { 0% { opacity: .7; transform: scale(1); } 100% { opacity: 0; transform: scale(1.18); } }
 .sp .lk-svg { cursor: pointer; text-decoration: underline; }

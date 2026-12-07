@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { arrayLabel, bytes, enc, issueText, latState, ms, platformName, ratio, refLink, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
@@ -24,14 +24,19 @@ export function VmPage() {
   const hq = useQuery({ ...hopsQ(vc, name), refetchInterval: 60_000 });
   const dg = useDiagnosis(vc, name);
   const chg = usePathChanges(`vm:${vc}/${name}`);
-  const paths = useMemo(() => q.data?.Paths ?? [], [q.data]);
+  // The page renders from deferred copies of the VM and its hop health: when either lands, React draws the
+  // (large) page in an interruptible background render that yields to input every few ms, instead of one
+  // blocking task (~200 ms of script at 4x CPU on a 33-disk VM). Clicks during the load stay responsive.
+  const vm = useDeferredValue(q.data);
+  const hopsNow = useDeferredValue(hq.data);
+  const paths = useMemo(() => vm?.Paths ?? [], [vm]);
   const disks = useMemo(() => disksOf(paths), [paths]);
   const swap = useSmoothSwap(`${sp.get("disk") ?? ""}|${sp.get("paths") ?? ""}`);
   const [copied, setCopied] = useState(false);
-  if (q.isPending) return <VmSkeleton vc={vc} name={name} />;
   if (q.isError) return <Failed error={q.error} />;
-  const d = q.data;
-  const hops = hq.data;
+  if (!vm) return <VmSkeleton vc={vc} name={name} />;
+  const d = vm;
+  const hops = hopsNow;
   // Selected disk: ?disk=<naa>; default: every disk for a VM with several, else its only one.
   const want = sp.get("disk") ?? "";
   const selected = disks.some((x) => x.naa === want) ? want : disks.length === 1 ? disks[0].naa : "";
