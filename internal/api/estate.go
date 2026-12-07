@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/topology"
@@ -92,6 +93,24 @@ func (s *Server) instant(ctx context.Context, q string, key func(map[string]stri
 		}
 	}
 	return out, nil
+}
+
+// metricsParallel is how many VictoriaMetrics queries one answer runs at once.
+const metricsParallel = 4
+
+// parallel runs the independent loads fns, at most metricsParallel at a time.
+func parallel(fns ...func()) {
+	sem := make(chan struct{}, metricsParallel)
+	var wg sync.WaitGroup
+	for _, f := range fns {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			f()
+		}()
+	}
+	wg.Wait()
 }
 
 func ptr(m map[string]float64, k string) *float64 {
@@ -359,17 +378,28 @@ func (s *Server) estate(w http.ResponseWriter, r *http.Request) {
 func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate, error) {
 	e := &Estate{SlowMs: slowMs, SlowRatio: slowRatio, At: time.Now()}
 	gkey := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
-	gNow, err := s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m]))", gkey)
-	if err != nil {
-		return nil, err
+	var gNow, gNorm, gIOPS, vNow map[string]float64
+	var gErr, normErr, iopsErr, vErr error
+	parallel(
+		func() {
+			gNow, gErr = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m]))", gkey)
+		},
+		func() {
+			gNorm, normErr = s.instant(ctx, "max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time[28d]))", gkey)
+		},
+		func() {
+			gIOPS, iopsErr = s.instant(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))", gkey)
+		},
+		// Every VM's write latency now: the same cached query the VM list sorts by.
+		func() { vNow, vErr = s.vmMetric("lat") },
+	)
+	if gErr != nil {
+		return nil, gErr
 	}
-	gNorm, err := s.instant(ctx, "max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time[28d]))", gkey)
-	if err != nil {
-		e.Errors = append(e.Errors, err.Error())
-	}
-	gIOPS, err := s.instant(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))", gkey)
-	if err != nil {
-		e.Errors = append(e.Errors, err.Error())
+	for _, err := range []error{normErr, iopsErr} {
+		if err != nil {
+			e.Errors = append(e.Errors, err.Error())
+		}
 	}
 	slowGroup := func(k string) bool {
 		n, ok := gNow[k]
@@ -410,9 +440,8 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	sort.Slice(e.Groups, func(i, j int) bool { return *e.Groups[i].Now > *e.Groups[j].Now })
 
 	// Slow VMs: everything at or above slowMs now, then their normal.
-	vNow, err := s.instant(ctx, "max by (vm) (avg_over_time(sanset_vm_write_latency_ms[15m]))", func(l map[string]string) string { return l["vm"] })
-	if err != nil {
-		return nil, err
+	if vErr != nil {
+		return nil, vErr
 	}
 	var cand []string
 	for vm, v := range vNow {
@@ -425,6 +454,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		cand = cand[:500]
 	}
 	vNorm := map[string]float64{}
+	var err error
 	if len(cand) > 0 {
 		vNorm, err = s.instant(ctx, fmt.Sprintf("max by (vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms{vm=~%s}[28d]))", metricRE(cand)),
 			func(l map[string]string) string { return l["vm"] })

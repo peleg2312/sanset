@@ -9,7 +9,9 @@ import (
 
 // cache keeps answers built from VictoriaMetrics for a minute and makes
 // identical concurrent requests share one load (the per-source rule: on-demand
-// requests are coalesced and cached).
+// requests are coalesced and cached). After the minute an answer is still
+// served, up to cacheStale old, while one load refreshes it in the
+// background, so no request waits on VictoriaMetrics for a key in use.
 type cache[T any] struct {
 	mu       sync.Mutex
 	at       map[string]time.Time
@@ -23,35 +25,56 @@ type call[T any] struct {
 	err  error
 }
 
-const cacheTTL = time.Minute
+const (
+	cacheTTL   = time.Minute
+	cacheStale = 10 * time.Minute // served while a refresh runs; older answers are loaded again
+)
 
+// get returns the answer for key. load must not use a request's context:
+// callers waiting on it (and background refreshes) would get that request's
+// cancellation. Errors (timeouts included) are never cached.
 func (c *cache[T]) get(key string, load func() (T, error)) (T, error) {
 	c.mu.Lock()
 	if c.val == nil {
 		c.val, c.at, c.inflight = map[string]T{}, map[string]time.Time{}, map[string]*call[T]{}
 	}
-	if v, ok := c.val[key]; ok && time.Since(c.at[key]) < cacheTTL {
+	v, ok := c.val[key]
+	age := time.Since(c.at[key])
+	if ok && age < cacheTTL {
 		c.mu.Unlock()
 		return v, nil
 	}
-	if cl, ok := c.inflight[key]; ok {
+	cl, running := c.inflight[key]
+	if ok && age < cacheStale {
+		if !running {
+			cl = &call[T]{done: make(chan struct{})}
+			c.inflight[key] = cl
+			go c.run(key, cl, load)
+		}
+		c.mu.Unlock()
+		return v, nil
+	}
+	if running {
 		c.mu.Unlock()
 		<-cl.done
 		return cl.val, cl.err
 	}
-	cl := &call[T]{done: make(chan struct{})}
+	cl = &call[T]{done: make(chan struct{})}
 	c.inflight[key] = cl
 	c.mu.Unlock()
+	c.run(key, cl, load)
+	return cl.val, cl.err
+}
 
-	// load must not use a request's context: callers waiting on it would get
-	// that request's cancellation. Errors (timeouts included) are never cached.
+// run loads key and stores the answer for the callers waiting on cl.
+func (c *cache[T]) run(key string, cl *call[T], load func() (T, error)) {
 	cl.val, cl.err = load()
 	c.mu.Lock()
 	delete(c.inflight, key)
 	if cl.err == nil {
 		c.val[key], c.at[key] = cl.val, time.Now()
 		for k, t := range c.at { // drop old keys so odd query strings cannot grow the map
-			if time.Since(t) >= cacheTTL {
+			if time.Since(t) >= cacheStale {
 				delete(c.val, k)
 				delete(c.at, k)
 			}
@@ -59,7 +82,6 @@ func (c *cache[T]) get(key string, load func() (T, error)) (T, error) {
 	}
 	c.mu.Unlock()
 	close(cl.done)
-	return cl.val, cl.err
 }
 
 // snapCache keeps answers computed from the topology snapshot alone. A

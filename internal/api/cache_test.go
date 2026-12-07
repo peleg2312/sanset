@@ -107,3 +107,41 @@ func TestSnapCache(t *testing.T) {
 		t.Error("oldest entry kept")
 	}
 }
+
+func TestCacheServesStaleWhileRefreshing(t *testing.T) {
+	var c cache[int]
+	c.get("k", func() (int, error) { return 1, nil })
+	c.mu.Lock()
+	c.at["k"] = time.Now().Add(-2 * cacheTTL)
+	c.mu.Unlock()
+
+	release, loads := make(chan struct{}), make(chan int, 4)
+	slow := func() (int, error) { loads <- 1; <-release; return 2, nil }
+	for range 3 { // stale: answered at once, one refresh in the background
+		if v, err := c.get("k", slow); v != 1 || err != nil {
+			t.Fatalf("stale get: %d %v", v, err)
+		}
+	}
+	<-loads
+	close(release)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if v, _ := c.get("k", slow); v == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("refresh never landed")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(loads) != 0 {
+		t.Errorf("%d extra loads", len(loads))
+	}
+
+	c.mu.Lock()
+	c.at["k"] = time.Now().Add(-2 * cacheStale)
+	c.mu.Unlock()
+	if v, _ := c.get("k", func() (int, error) { return 3, nil }); v != 3 {
+		t.Errorf("too old to serve: got %d, want a fresh load", v)
+	}
+}

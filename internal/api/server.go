@@ -225,15 +225,22 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 	}
 	end := time.Now()
 	step := max(rng/300, 5*time.Minute).Truncate(time.Minute)
-	out := map[string][]Series{}
-	for _, m := range []string{"sanset_vm_write_latency_ms", "sanset_vm_read_latency_ms", "sanset_vm_write_latency_peak_ms", "sanset_vm_write_iops", "sanset_vm_read_iops"} {
+	names := []string{"sanset_vm_write_latency_ms", "sanset_vm_read_latency_ms", "sanset_vm_write_latency_peak_ms", "sanset_vm_write_iops", "sanset_vm_read_iops"}
+	res := make([][]Series, len(names))
+	errs := make([]error, len(names))
+	loads := make([]func(), len(names))
+	for i, m := range names {
 		q := fmt.Sprintf(`%s{vm=%s}`, m, strconv.Quote(r.PathValue("name")))
-		series, err := s.Metrics.QueryRange(r.Context(), q, end.Add(-rng), end, step)
-		if err != nil {
-			writeErr(w, http.StatusBadGateway, err)
+		loads[i] = func() { res[i], errs[i] = s.Metrics.QueryRange(r.Context(), q, end.Add(-rng), end, step) }
+	}
+	parallel(loads...)
+	out := map[string][]Series{}
+	for i, m := range names {
+		if errs[i] != nil {
+			writeErr(w, http.StatusBadGateway, errs[i])
 			return
 		}
-		out[m] = series
+		out[m] = res[i]
 	}
 	writeJSON(w, map[string]any{"Range": rng.String(), "Step": step.String(), "Series": out})
 }
