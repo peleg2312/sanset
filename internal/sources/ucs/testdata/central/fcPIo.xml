@@ -1,0 +1,5 @@
+<configResolveClass cookie="c1" response="yes" classId="fcPIo"><outConfigs>
+<fcPIo dn="compute/sys-1008/switch-A/slot-1/switch-fc/port-1" portId="1" slotId="1" switchId="A" operState="up" wwn="20:01:00:DE:FB:00:00:01"/>
+<fcPIo dn="compute/sys-1008/switch-B/slot-1/switch-fc/port-1" portId="1" slotId="1" switchId="B" operState="down" wwn="20:01:00:DE:FB:00:00:02"/>
+<fcPIo dn="compute/sys-1009/switch-A/slot-2/switch-fc/port-3" portId="3" slotId="2" switchId="A" operState="up" wwn="20:01:00:DE:FB:00:00:03"/>
+</outConfigs></configResolveClass>

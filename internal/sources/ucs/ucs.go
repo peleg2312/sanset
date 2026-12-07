@@ -1,6 +1,8 @@
-// Package ucs reads the vHBAs of a Cisco UCS domain (one fabric interconnect
-// pair) through the UCS XML API: which FI (A or B) carries each server vHBA
-// WWPN, its service profile and blade. That fills the "fabric interconnect"
+// Package ucs reads the vHBAs of Cisco UCS domains (one fabric interconnect
+// pair each) through the UCS XML API: which FI (A or B) carries each server
+// vHBA WWPN, its service profile and blade. It reads either UCS Central, which
+// reports every registered domain in one pull (the default), or one UCS
+// Manager domain. That fills the "fabric interconnect"
 // hop of the SAN path per HBA, and lets maintenance impact answer "what breaks
 // if FI-A reboots".
 //
@@ -108,7 +110,7 @@ func (c *Client) call(ctx context.Context, method string, attrs [][2]string) (*a
 	return &out, nil
 }
 
-// Session is one logged-in cookie; always Close it (UCS Manager caps sessions).
+// Session is one logged-in cookie; always Close it (UCS caps sessions).
 type Session struct {
 	c       *Client
 	cookie  string
@@ -164,7 +166,8 @@ type Uplink struct {
 
 // Inventory is one UCS domain; saved hourly as JSON.
 type Inventory struct {
-	Domain    string    `json:"domain"` // source name
+	Domain    string    `json:"domain"`           // UCS Manager: source name; Central: the domain's name
+	Source    string    `json:"source,omitempty"` // the SANset source it came from
 	Version   string    `json:"version"`
 	Collected time.Time `json:"collected"`
 	VHBAs     []VHBA    `json:"vhbas"`
@@ -189,11 +192,21 @@ func (inv *Inventory) Save(dir string) error {
 	if err != nil {
 		return err
 	}
-	p := filepath.Join(dir, "ucs-"+inv.Domain+".json")
+	p := filepath.Join(dir, inv.File())
 	if err := os.WriteFile(p+".tmp", b, 0o644); err != nil {
 		return err
 	}
 	return os.Rename(p+".tmp", p)
+}
+
+var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// File is the inventory file name in the inventory dir.
+func (inv *Inventory) File() string {
+	if inv.Source == "" || inv.Source == inv.Domain {
+		return "ucs-" + unsafeName.ReplaceAllString(inv.Domain, "_") + ".json"
+	}
+	return "ucs-" + unsafeName.ReplaceAllString(inv.Source, "_") + "--" + unsafeName.ReplaceAllString(inv.Domain, "_") + ".json"
 }
 
 // LoadDir reads every saved UCS inventory in dir.
@@ -221,13 +234,51 @@ func LoadDir(dir string) ([]*Inventory, error) {
 var lsDn = regexp.MustCompile(`^(.*/ls-[^/]+)/`)
 var fcPortDn = regexp.MustCompile(`switch-([AB])/slot-(\d+)/switch-fc/port-(\d+)$`)
 
-// ReadInventory logs in, reads vnicFc, lsServer and fcPIo, and logs out (5 calls).
-func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, error) {
+// ReadInventory logs in, reads the domains and logs out. UCS Manager gives
+// one domain (5 calls), UCS Central every registered domain (5 calls).
+func (c *Client) ReadInventory(ctx context.Context, now time.Time) ([]*Inventory, error) {
 	s, err := c.Login(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer s.Close(context.WithoutCancel(ctx))
+	var out []*Inventory
+	if c.src.UCS.Mode == config.UCSManager {
+		inv, err := c.readManager(ctx, s, now)
+		if err != nil {
+			return nil, err
+		}
+		out = []*Inventory{inv}
+	} else if out, err = c.readCentral(ctx, s, now); err != nil {
+		return nil, err
+	}
+	for _, inv := range out {
+		sortInventory(inv)
+	}
+	return out, nil
+}
+
+func sortInventory(inv *Inventory) {
+	sort.Slice(inv.VHBAs, func(i, j int) bool { return inv.VHBAs[i].WWPN < inv.VHBAs[j].WWPN })
+	sort.Slice(inv.Uplinks, func(i, j int) bool {
+		if inv.Uplinks[i].FI != inv.Uplinks[j].FI {
+			return inv.Uplinks[i].FI < inv.Uplinks[j].FI
+		}
+		return inv.Uplinks[i].Port < inv.Uplinks[j].Port
+	})
+}
+
+// usableWWPN drops unassigned and pool-placeholder addresses.
+func usableWWPN(raw string) string {
+	w := kuparashit.NormWWPN(raw)
+	if w == "" || w == "0" || w == "derived" || strings.HasPrefix(w, "00:00:00:00") {
+		return ""
+	}
+	return w
+}
+
+// readManager reads lsServer, vnicFc and fcPIo of one UCS Manager domain.
+func (c *Client) readManager(ctx context.Context, s *Session, now time.Time) (*Inventory, error) {
 	inv := &Inventory{Domain: c.src.Name, Version: s.Version, Collected: now}
 	servers, err := s.Resolve(ctx, "lsServer")
 	if err != nil {
@@ -243,13 +294,12 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		return nil, err
 	}
 	for _, m := range vhbas {
-		dn := m.get("dn")
-		mm := lsDn.FindStringSubmatch(dn)
+		mm := lsDn.FindStringSubmatch(m.get("dn"))
 		if mm == nil {
 			continue // templates and other non-profile vHBAs
 		}
-		w := kuparashit.NormWWPN(m.get("addr"))
-		if w == "" || w == "derived" || strings.HasPrefix(w, "00:00:00:00") {
+		w := usableWWPN(m.get("addr"))
+		if w == "" {
 			continue // not yet assigned from a pool
 		}
 		p := profiles[mm[1]]
@@ -266,33 +316,114 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		}
 		inv.Uplinks = append(inv.Uplinks, Uplink{FI: pm[1], Port: pm[2] + "/" + pm[3], State: m.get("operState"), WWPN: kuparashit.NormWWPN(m.get("wwn"))})
 	}
-	sort.Slice(inv.VHBAs, func(i, j int) bool { return inv.VHBAs[i].WWPN < inv.VHBAs[j].WWPN })
-	sort.Slice(inv.Uplinks, func(i, j int) bool {
-		if inv.Uplinks[i].FI != inv.Uplinks[j].FI {
-			return inv.Uplinks[i].FI < inv.Uplinks[j].FI
-		}
-		return inv.Uplinks[i].Port < inv.Uplinks[j].Port
-	})
 	return inv, nil
+}
+
+var (
+	centralSys     = regexp.MustCompile(`^compute/sys-(\d+)(/|$)`)
+	centralServer  = regexp.MustCompile(`^compute/sys-\d+/(.+?)/adaptor-`)
+	centralProfile = regexp.MustCompile(`/ls-([^/]+)/`)
+)
+
+// readCentral reads computeSystem (the registered domains), adaptorHostFcIf
+// (every server vHBA as the blade adaptor sees it) and fcPIo, and splits them
+// per domain by the compute/sys-<id> prefix of each dn.
+func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]*Inventory, error) {
+	systems, err := s.Resolve(ctx, "computeSystem")
+	if err != nil {
+		return nil, err
+	}
+	doms := map[string]*Inventory{}
+	used := map[string]bool{}
+	sort.Slice(systems, func(i, j int) bool { return systems[i].get("id") < systems[j].get("id") })
+	for _, m := range systems {
+		id := m.get("id")
+		if id == "" {
+			if mm := centralSys.FindStringSubmatch(m.get("dn")); mm != nil {
+				id = mm[1]
+			}
+		}
+		if id == "" {
+			continue
+		}
+		name := m.get("name")
+		if name == "" || used[name] {
+			name = strings.TrimSpace(name + " sys-" + id)
+		}
+		used[name] = true
+		doms[id] = &Inventory{Domain: name, Source: c.src.Name, Version: s.Version, Collected: now}
+	}
+	domain := func(dn string) *Inventory {
+		mm := centralSys.FindStringSubmatch(dn)
+		if mm == nil {
+			return nil
+		}
+		return doms[mm[1]]
+	}
+	ifs, err := s.Resolve(ctx, "adaptorHostFcIf")
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range ifs {
+		inv := domain(m.get("dn"))
+		fi := strings.ToUpper(m.get("switchId"))
+		w := usableWWPN(m.get("wwn"))
+		if inv == nil || w == "" || (fi != "A" && fi != "B") {
+			continue // unknown domain, no vHBA assigned, or not an FC lane
+		}
+		v := VHBA{WWPN: w, FI: fi, Name: m.get("name")}
+		vnic := m.get("vnicDn")
+		if pm := centralProfile.FindStringSubmatch(vnic + "/"); pm != nil {
+			v.Profile = pm[1]
+		}
+		if i := strings.LastIndex(vnic, "/fc-"); i >= 0 {
+			v.Name = vnic[i+4:] // the vHBA name from the profile (fc0), not the adaptor port
+		}
+		if sm := centralServer.FindStringSubmatch(m.get("dn")); sm != nil {
+			v.Server = sm[1]
+		}
+		inv.VHBAs = append(inv.VHBAs, v)
+	}
+	ports, err := s.Resolve(ctx, "fcPIo")
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range ports {
+		inv := domain(m.get("dn"))
+		pm := fcPortDn.FindStringSubmatch(m.get("dn"))
+		if inv == nil || pm == nil {
+			continue
+		}
+		inv.Uplinks = append(inv.Uplinks, Uplink{FI: pm[1], Port: pm[2] + "/" + pm[3], State: m.get("operState"), WWPN: kuparashit.NormWWPN(m.get("wwn"))})
+	}
+	out := make([]*Inventory, 0, len(doms))
+	for _, inv := range doms {
+		out = append(out, inv)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Domain < out[j].Domain })
+	return out, nil
 }
 
 // Collector reads the inventory hourly and re-emits counts every cycle.
 type Collector struct {
-	c        *Client
-	Dir      string
-	inv      *Inventory
-	invAt    time.Time
-	lastHash string
+	c      *Client
+	Dir    string
+	invs   []*Inventory
+	invAt  time.Time
+	hashes map[string]string // file -> hash of what was saved
 }
 
 // NewCollector wraps a client.
-func NewCollector(c *Client, dir string) *Collector { return &Collector{c: c, Dir: dir} }
+func NewCollector(c *Client, dir string) *Collector {
+	return &Collector{c: c, Dir: dir, hashes: map[string]string{}}
+}
 
 // Result of one cycle.
 type Result struct {
-	State     []metrics.Sample
-	Pull      metrics.PullResult
-	Inventory *Inventory
+	State []metrics.Sample
+	Pull  metrics.PullResult
+	// Changed holds the domains whose inventory changed this cycle.
+	Changed []*Inventory
 }
 
 // Cycle refreshes the inventory when it is an hour old.
@@ -300,19 +431,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	c0, t0 := col.c.http.Stats(), time.Now()
 	r := Result{Pull: metrics.PullResult{Source: config.TypeUCS, Instance: col.c.src.Name, Progress: 1}}
 	var err error
-	if col.inv == nil || now.Sub(col.invAt) >= time.Hour {
-		var inv *Inventory
-		if inv, err = col.c.ReadInventory(ctx, now); err == nil {
-			col.inv, col.invAt = inv, now
-			if h := inv.Hash(); h != col.lastHash {
-				if col.Dir != "" {
-					err = inv.Save(col.Dir)
-				}
-				col.lastHash, r.Inventory = h, inv
-			}
+	if col.invs == nil || now.Sub(col.invAt) >= time.Hour {
+		var invs []*Inventory
+		if invs, err = col.c.ReadInventory(ctx, now); err == nil {
+			col.invs, col.invAt = invs, now
+			err = col.save(invs, &r)
 		}
 	}
-	if inv := col.inv; inv != nil {
+	for _, inv := range col.invs {
 		for _, fi := range []string{"A", "B"} {
 			n, up := 0, 0
 			for _, v := range inv.VHBAs {
@@ -330,11 +456,45 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				metrics.NewSample("sanset_ucs_vhbas", float64(n), now, l...),
 				metrics.NewSample("sanset_ucs_fc_uplinks_up", float64(up), now, l...))
 		}
-		r.Pull.Objects = len(inv.VHBAs)
+		r.Pull.Objects += len(inv.VHBAs)
 	}
 	c1 := col.c.http.Stats()
 	r.Pull.Duration, r.Pull.Calls, r.Pull.Bytes, r.Pull.OK = time.Since(t0), c1.Calls-c0.Calls, c1.Bytes-c0.Bytes, err == nil
 	return r, err
+}
+
+// save writes changed domains and removes files of domains that left Central.
+func (col *Collector) save(invs []*Inventory, r *Result) error {
+	seen := map[string]bool{}
+	var errs []error
+	for _, inv := range invs {
+		f := inv.File()
+		seen[f] = true
+		h := inv.Hash()
+		if col.hashes[f] == h {
+			continue
+		}
+		if col.Dir != "" {
+			if err := inv.Save(col.Dir); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
+		col.hashes[f] = h
+		r.Changed = append(r.Changed, inv)
+	}
+	if col.c.src.UCS.Mode != config.UCSManager && col.Dir != "" {
+		// Files this source wrote earlier for a domain no longer registered.
+		old, _ := filepath.Glob(filepath.Join(col.Dir, "ucs-"+unsafeName.ReplaceAllString(col.c.src.Name, "_")+"--*.json"))
+		for _, p := range old {
+			if !seen[filepath.Base(p)] {
+				if err := os.Remove(p); err == nil {
+					delete(col.hashes, filepath.Base(p))
+				}
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Probe reads the inventory once.
@@ -345,23 +505,34 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	})
 	ctx, cancel := context.WithTimeout(ctx, c.src.Deadline())
 	defer cancel()
-	var inv *Inventory
-	err := rec.Step("login, lsServer, vnicFc, fcPIo, logout", func() (n int, err error) {
-		inv, err = c.ReadInventory(ctx, now)
-		if inv != nil {
-			n = len(inv.VHBAs)
+	steps := "login, computeSystem, adaptorHostFcIf, fcPIo, logout"
+	if c.src.UCS.Mode == config.UCSManager {
+		steps = "login, lsServer, vnicFc, fcPIo, logout"
+	}
+	var invs []*Inventory
+	err := rec.Step(steps, func() (n int, err error) {
+		invs, err = c.ReadInventory(ctx, now)
+		for _, inv := range invs {
+			n += len(inv.VHBAs)
 		}
 		return n, err
 	})
-	if inv != nil {
-		rec.R.Version = inv.Version
-		rec.R.Objects = len(inv.VHBAs)
-		perFI := map[string]int{}
-		for _, v := range inv.VHBAs {
-			perFI[v.FI]++
+	if len(invs) > 0 {
+		rec.R.Version = invs[0].Version
+		perFI, uplinks := map[string]int{}, 0
+		for _, inv := range invs {
+			rec.R.Objects += len(inv.VHBAs)
+			uplinks += len(inv.Uplinks)
+			for _, v := range inv.VHBAs {
+				perFI[v.FI]++
+			}
+			if c.src.UCS.Mode != config.UCSManager {
+				rec.R.Note("domain "+inv.Domain, fmt.Sprintf("%d vHBAs, %d FC uplinks", len(inv.VHBAs), len(inv.Uplinks)))
+			}
 		}
+		rec.R.Note("domains", strconv.Itoa(len(invs)))
 		rec.R.Note("vhbas", fmt.Sprintf("FI-A %d, FI-B %d", perFI["A"], perFI["B"]))
-		rec.R.Note("fc uplinks", strconv.Itoa(len(inv.Uplinks)))
+		rec.R.Note("fc uplinks", strconv.Itoa(uplinks))
 	}
 	return rec.Finish(err)
 }

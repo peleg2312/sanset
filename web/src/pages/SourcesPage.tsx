@@ -5,7 +5,7 @@ import { Failed, Loading } from "../components/Status";
 
 const typeName: Record<string, string> = {
   aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex",
-  openshift: "OpenShift", ucs: "UCS Manager", kuparashit: "vCenter inventory (kuparashit)",
+  openshift: "OpenShift", ucs: "UCS Central", kuparashit: "vCenter inventory (kuparashit)",
 };
 const how: Record<string, string> = {
   aria: "Suite API bulk stats query, average and 20-second peak, from the last stored sample",
@@ -26,7 +26,7 @@ const needs: [string, string, string, string, string][] = [
   ["ONTAP", "9.11.1 or later", "readonly role", "443", "Read by Harvest with REST collectors only; ZAPI turns itself off after 30 days unused from 9.14."],
   ["PowerFlex", "4.x (3.x login supported)", "Monitor user", "443", "SDC traffic is not FC: the topology maps volumes to SDCs, not zones."],
   ["Cisco MDS", "NX-OS 9.x recommended", "network-operator role", "8443", "Needs feature nxapi. On 8.4(2) enabling it can hang; upgrade first."],
-  ["UCS Manager", "4.x", "Read-only (LDAP or local)", "443", "Read-only XML API methods only: aaaLogin, configResolveClass, aaaLogout."],
+  ["UCS Central", "2.x (UCS Manager 4.x also works)", "Read-only (LDAP or local)", "443", "Read-only XML API methods only: aaaLogin, configResolveClass, aaaLogout."],
   ["OpenShift", "4.x", "Service account with get/list on PVs and pods", "6443", "Token from a mounted file."],
 ];
 

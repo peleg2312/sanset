@@ -84,12 +84,13 @@ sources:
     password_file: /etc/sanset/secrets/ocp-prod-token
     ca_file: /etc/sanset/ca/ocp-prod-ca.pem
 
-  # One source per UCS domain (FI pair), read through UCS Manager's XML API
-  # with a read-only local user. SANset only sends aaaLogin, configResolveClass
-  # and aaaLogout. For UCS Central, set ucs.endpoint (see docs/ucs.md).
-  - name: ucs-dc1
+  # One source per UCS Central; it reports every registered UCS domain.
+  # Read-only user. SANset only sends aaaLogin, configResolveClass and
+  # aaaLogout. For a single UCS Manager instead, set ucs: {mode: manager}
+  # (see docs/ucs.md).
+  - name: ucsc
     type: ucs
-    url: https://ucsm-dc1.example.local
+    url: https://ucs-central.example.local
     username: sanset-ro
-    password_file: /etc/sanset/secrets/ucs-dc1
+    password_file: /etc/sanset/secrets/ucsc
     ca_file: /etc/sanset/ca/internal-ca.pem
