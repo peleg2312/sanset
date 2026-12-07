@@ -78,7 +78,7 @@ export function boxKey(d: Disk, vols: Map<string, VolumeHealth>): string {
   if (d.platform === "powerflex") return `pf:${d.pfSystem}/${d.pfPool}`;
   if (d.platform === "netapp") {
     const v = vols.get(d.naa);
-    return `na:${v?.System || "?"}/${v?.Pool.split("/")[0] || "?"}`;
+    return `na:${v?.System || "?"}/${v?.Pool || "?"}`; // cluster / svm/volume: the ONTAP volume is the LUN's group
   }
   return d.array ? gkey(d.array, d.group) : "?";
 }
@@ -321,8 +321,8 @@ export function SanPath(props: {
       const [sys, pool] = k.slice(3).split("/");
       group = { label: `PowerFlex ${sys}`, value: pool || "pool", sub: gs.sub, state: gs.state === "none" ? "ok" : gs.state, title: `PowerFlex system ${sys}, pool ${pool}` };
     } else if (k.startsWith("na:")) {
-      const [cl, svm] = k.slice(3).split("/");
-      group = { label: cl !== "?" ? `NetApp ${cl}` : "NetApp", value: svm !== "?" ? svm : "ONTAP", sub: gs.sub, state: gs.state === "none" ? "ok" : gs.state, title: cl !== "?" ? `ONTAP cluster ${cl}, SVM ${svm}` : "ONTAP LUN; Harvest has no labels for it" };
+      const [cl, svm, vol] = k.slice(3).split("/");
+      group = { label: cl !== "?" ? `NetApp ${cl}` : "NetApp", value: vol || "ONTAP", sub: gs.sub, state: gs.state === "none" ? "ok" : gs.state, title: cl !== "?" ? `ONTAP cluster ${cl}, SVM ${svm}, volume ${vol}` : "ONTAP LUN; Harvest has no labels for it" };
     } else if (k === "?") {
       group = { label: "Storage", value: "not known", sub: "no array data", state: "unknown" };
     } else {
@@ -513,7 +513,7 @@ export function SanPath(props: {
     nodes.push(brk(colX(6), colX(7) + W, `Array ${ms(arrNow)}`, arrHot, "b2"));
   }
 
-  const heads = ["VM", "ESXi host", "HBA", "Fabric interconnect", "MDS switch port", "Array port", "Storage", "Device"];
+  const heads = ["VM", "ESXi host", "HBA", "Fabric interconnect", "MDS switch port", "Array port", "Storage group", "Device"];
   const what = selDisk ? `device ${devName(selDisk)}` : `all ${disks.length} disks`;
   return (
     <div style={{ overflowX: "auto" }}>
