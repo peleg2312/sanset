@@ -2,11 +2,11 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, enc, latState, ms, num, platformName, platformOf, qs, shortNAA, type Cause, type Estate, type HostRow, type SlowVM, type Summary, type VMRow } from "../api";
+import { api, arrayLabel, enc, ms, num, platformName, platformOf, qs, shortNAA, type Estate, type HostRow, type SlowVM, type Summary, type VMRow } from "../api";
 import { PagedTable } from "../components/PagedTable";
 import { useDebounced } from "../components/SearchBox";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
-import { Sev } from "./VmPage";
+import { Causes } from "../components/Causes";
 
 const fabricCell = (r: VMRow) =>
   r.Paths === 0 ? <span className="warn">no path</span>
@@ -16,75 +16,33 @@ const fabricCell = (r: VMRow) =>
 
 const vmCol = createColumnHelper<VMRow>();
 const vmColumns = [
-  vmCol.accessor("Name", { id: "name", header: "VM", cell: (c) => <Link to={`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`}><b>{c.getValue()}</b></Link> }),
-  vmCol.accessor("Cluster", { id: "cluster", header: "Cluster and host", cell: (c) => (
+  vmCol.accessor("Name", { id: "name", header: "VM", size: 140, cell: (c) => <Link to={`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`}><b>{c.getValue()}</b></Link> }),
+  vmCol.accessor("Cluster", { id: "cluster", header: "Cluster and host", size: 185, cell: (c) => (
     <span>{c.getValue() || <span className="muted">no host</span>}<Link className="sub" to={`/hosts/${enc(c.row.original.VC)}/${enc(c.row.original.Host)}`}>{c.row.original.Host}</Link></span>
   ) }),
-  vmCol.display({ id: "lat", header: "Write latency", meta: { num: true }, cell: (c) => <LatencyCell name={c.row.original.Name} /> }),
-  vmCol.display({ id: "rlat", header: "Read latency", meta: { num: true }, cell: (c) => <ReadCell name={c.row.original.Name} /> }),
-  vmCol.display({ id: "spark", header: "Last 24 h", cell: (c) => <SparkCell name={c.row.original.Name} /> }),
-  vmCol.display({ id: "iops", header: "IOPS", meta: { num: true }, cell: (c) => <IOPSCell name={c.row.original.Name} /> }),
-  vmCol.accessor("Datastore", { id: "datastore", header: "Datastore and device", cell: (c) => (
+  vmCol.display({ id: "lat", header: "Write latency", size: 125, meta: { num: true }, cell: (c) => <LatencyCell name={c.row.original.Name} /> }),
+  vmCol.display({ id: "rlat", header: "Read latency", size: 110, meta: { num: true }, cell: (c) => <ReadCell name={c.row.original.Name} /> }),
+  vmCol.display({ id: "spark", header: "Last 24 h", size: 100, cell: (c) => <SparkCell name={c.row.original.Name} /> }),
+  vmCol.display({ id: "iops", header: "IOPS", size: 90, meta: { num: true }, cell: (c) => <IOPSCell name={c.row.original.Name} /> }),
+  vmCol.accessor("Datastore", { id: "datastore", header: "Datastore and device", size: 220, cell: (c) => (
     <span>{c.getValue() || <span className="muted">none</span>}
       {c.row.original.DatastoreNAA && <Link className="sub mono" to={`/luns/${enc(c.row.original.DatastoreNAA)}`}>{platformOf(c.row.original.DatastoreNAA) && platformOf(c.row.original.DatastoreNAA) !== "powermax" ? `${platformName[platformOf(c.row.original.DatastoreNAA)]} ` : ""}{shortNAA(c.row.original.DatastoreNAA)}</Link>}</span>
   ) }),
-  vmCol.accessor("RDMs", { header: "RDMs", meta: { num: true } }),
-  vmCol.accessor("Fabrics", { header: "Fabrics", cell: (c) => fabricCell(c.row.original) }),
-  vmCol.accessor("VC", { id: "vc", header: "vCenter" }),
+  vmCol.accessor("RDMs", { header: "RDMs", size: 80, meta: { num: true } }),
+  vmCol.accessor("Fabrics", { header: "Fabrics", size: 130, cell: (c) => fabricCell(c.row.original) }),
+  vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 150 }),
 ] as never[];
 
 const hostCol = createColumnHelper<HostRow>();
 const hostColumns = [
-  hostCol.accessor("Name", { id: "name", header: "ESXi host", cell: (c) => <Link to={`/hosts/${enc(c.row.original.VC)}/${enc(c.getValue())}`}><b>{c.getValue()}</b></Link> }),
-  hostCol.accessor("Cluster", { id: "cluster", header: "Cluster" }),
-  hostCol.accessor("VC", { id: "vc", header: "vCenter" }),
-  hostCol.accessor("FI", { header: "Fabric interconnect" }),
-  hostCol.accessor("HBAs", { header: "HBAs", meta: { num: true } }),
-  hostCol.accessor("LUNs", { header: "LUNs seen", meta: { num: true } }),
-  hostCol.accessor("VMs", { header: "VMs", meta: { num: true } }),
+  hostCol.accessor("Name", { id: "name", header: "ESXi host", size: 190, cell: (c) => <Link to={`/hosts/${enc(c.row.original.VC)}/${enc(c.getValue())}`}><b>{c.getValue()}</b></Link> }),
+  hostCol.accessor("Cluster", { id: "cluster", header: "Cluster", size: 175 }),
+  hostCol.accessor("VC", { id: "vc", header: "vCenter", size: 190 }),
+  hostCol.accessor("FI", { header: "Fabric interconnect", size: 260 }),
+  hostCol.accessor("HBAs", { header: "HBAs", size: 110, meta: { num: true } }),
+  hostCol.accessor("LUNs", { header: "LUNs seen", size: 130, meta: { num: true } }),
+  hostCol.accessor("VMs", { header: "VMs", size: 100, meta: { num: true } }),
 ] as never[];
-
-export function causeTitle(c: Cause) {
-  return c.Kind === "group"
-    ? <><b>Storage group {c.Group} on {arrayLabel(c.Array)}</b> at {ms(c.Now)} write, normal {ms(c.Normal)}</>
-    : <><b>Host side on {c.Host}</b>: the VMs are slow but no storage group on their path is</>;
-}
-
-export function Causes({ e, limit = 6 }: { e: Estate; limit?: number }) {
-  const causes = e.Causes ?? [];
-  const [all, setAll] = useState(false);
-  if (!causes.length) return null;
-  const shown = all ? causes : causes.slice(0, limit);
-  return (
-    <section className="pn" aria-labelledby="causes-h">
-      <div className="ph">
-        <h2 id="causes-h">{num(e.SlowTotal)} slow VM{e.SlowTotal === 1 ? "" : "s"}, {causes.length} cause{causes.length === 1 ? "" : "s"}</h2>
-        <span className="note">Slow VMs grouped by the hop that is off normal. Fix a cause, not each VM.</span>
-      </div>
-      <ol className="probs" style={{ paddingTop: 0 }}>
-        {shown.map((c) => {
-          const crit = c.Kind === "group" && latState(c.Now, c.Normal, e.SlowMs, e.SlowRatio) === "crit";
-          const first = (c.VMs ?? [])[0];
-          return (
-            <li key={c.Key} style={{ gridTemplateColumns: "96px minmax(0,1fr) auto auto" }}>
-              <Sev s={crit ? "crit" : "warn"} />
-              <span>
-                {causeTitle(c)}
-                <span style={{ display: "block", marginTop: 4 }}>
-                  {(c.VMs ?? []).slice(0, 8).map((r) => <Link key={r} className="chip" to={`/vms/${enc(r.split("/")[0])}/${enc(r.split("/")[1])}`}>{r.split("/")[1]}</Link>)}
-                  {c.Count > 8 && <span className="note">and {num(c.Count - 8)} more</span>}
-                </span>
-              </span>
-              <b style={{ whiteSpace: "nowrap" }}>{num(c.Count)} VM{c.Count === 1 ? "" : "s"}</b>
-              {first ? <Link className="btn" to={`/vms/${enc(first.split("/")[0])}/${enc(first.split("/")[1])}`}>Open cause</Link> : <span />}
-            </li>
-          );
-        })}
-      </ol>
-      {causes.length > limit && <div style={{ padding: "0 20px 14px" }}><button type="button" className="linkish" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${causes.length} causes`}</button></div>}
-    </section>
-  );
-}
 
 type Cluster = { VC: string; Name: string; Hosts: number; VMs: number };
 
@@ -222,6 +180,7 @@ export function VmList() {
       <section className="pn pb">
         {view === "vms" && show === "slow" ? <SlowTable e={est.data} q={dq} vc={f.vc} cluster={f.cluster} /> : view === "vms" ? (
           <PagedTable<VMRow>
+            key="vms"
             queryKey={["vms", f, sort]}
             url={vmUrl}
             columns={vmColumns}
@@ -233,6 +192,7 @@ export function VmList() {
           />
         ) : (
           <PagedTable<HostRow>
+            key="hosts"
             queryKey={["hosts", f.q, f.vc, f.cluster, sort]}
             url={hostUrl}
             columns={hostColumns}
@@ -241,6 +201,7 @@ export function VmList() {
             sortable={{ name: "name", vc: "vc", cluster: "cluster", FI: "fi", HBAs: "hbas", LUNs: "-luns", VMs: "-vms" }}
             label="ESXi hosts"
             height={720}
+            rowHeight={41}
           />
         )}
       </section>

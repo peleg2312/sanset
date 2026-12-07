@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
 import { api, num, type Page } from "../api";
@@ -7,9 +7,13 @@ import { Failed } from "./Status";
 
 const PAGE = 100;
 
+// Scroll position per query key, so Back returns to the same row. Module-level: it outlives the page.
+const scrollAt = new Map<string, number>();
+
 // PagedTable shows a server-paged, server-sorted list with a virtualised
 // body: only the visible rows are in the DOM and the next page loads as you
-// scroll, so 36k VMs stay fast.
+// scroll, so 36k VMs stay fast. Columns take their width from the column's `size`
+// (a weight, table-layout fixed) so they do not shift as rows load.
 export function PagedTable<T>(props: {
   queryKey: unknown[];
   url: (offset: number, limit: number) => string;
@@ -19,10 +23,16 @@ export function PagedTable<T>(props: {
   sortable: Record<string, string>; // column id -> server sort key; "-key" sorts descending on the first click (latency, counts)
   label: string;
   height?: number;
+  rowHeight?: number; // first guess per row; rows are measured once drawn
 }) {
-  const { queryKey, url, columns, sort, onSort, sortable, label } = props;
+  const { queryKey, url, columns, sort, onSort, sortable, label, rowHeight = 55 } = props;
+  const key = JSON.stringify(queryKey);
   const q = useInfiniteQuery({
     queryKey,
+    // Keep showing the old rows while a new sort or filter loads, instead of a blank table.
+    placeholderData: keepPreviousData,
+    // Inventory changes hourly at most; Back within 5 minutes reuses the loaded pages.
+    staleTime: 5 * 60_000,
     initialPageParam: 0,
     queryFn: ({ pageParam, signal }) => api<Page<T>>(url(pageParam, PAGE), signal),
     getNextPageParam: (last, all) => {
@@ -34,7 +44,32 @@ export function PagedTable<T>(props: {
   const total = q.data?.pages[0]?.Total ?? 0;
   const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel(), manualSorting: true });
   const box = useRef<HTMLDivElement>(null);
-  const v = useVirtualizer({ count: rows.length, getScrollElement: () => box.current, estimateSize: () => 41, overscan: 12 });
+  const v = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => box.current,
+    estimateSize: () => rowHeight,
+    overscan: 12,
+    initialOffset: () => scrollAt.get(key) ?? 0,
+  });
+  // Restore the saved offset for this key once its own rows (not the previous key's) are in;
+  // a new sort or filter without a saved offset starts at the top.
+  const restore = useRef<{ key: string; to: number } | null>(null);
+  if (restore.current?.key !== key) restore.current = { key, to: scrollAt.get(key) ?? 0 };
+  useLayoutEffect(() => {
+    const r = restore.current;
+    if (!box.current || !r || r.to < 0) return;
+    if (q.isPlaceholderData) {
+      box.current.scrollTop = 0;
+      return;
+    }
+    if (q.isSuccess) {
+      box.current.scrollTop = r.to;
+      r.to = -1;
+    }
+  }, [key, q.isPlaceholderData, q.isSuccess]);
+  const onScroll = () => {
+    if (box.current && restore.current?.to === -1) scrollAt.set(key, box.current.scrollTop);
+  };
   const items = v.getVirtualItems();
   const last = items[items.length - 1];
   const nearEnd = !!last && last.index >= rows.length - 20;
@@ -47,13 +82,16 @@ export function PagedTable<T>(props: {
   const padBottom = last ? v.getTotalSize() - last.end : 0;
   const desc = sort.startsWith("-");
   const sortKey = sort.replace(/^-/, "");
+  const sizes = table.getAllLeafColumns().map((c) => c.getSize());
+  const sum = sizes.reduce((a, b) => a + b, 0);
   return (
     <div>
       <p className="note" aria-live="polite" style={{ margin: "0 0 8px" }}>
-        {q.isPending ? "Loading…" : `${num(total)} ${label}, ${num(rows.length)} loaded`}
+        {q.isPending ? "Loading…" : `${num(total)} ${label}, ${num(rows.length)} loaded${q.isPlaceholderData ? ", updating…" : ""}`}
       </p>
-      <div ref={box} className="scroll" style={{ height: props.height ?? 640 }} tabIndex={0} aria-label={`${label} table`}>
-        <table>
+      <div ref={box} className="scroll" style={{ height: props.height ?? 640 }} tabIndex={0} aria-label={`${label} table`} aria-busy={q.isPlaceholderData} onScroll={onScroll}>
+        <table className="fixed" style={{ minWidth: sum, opacity: q.isPlaceholderData ? 0.6 : undefined }}>
+          <colgroup>{sizes.map((w, i) => <col key={i} style={{ width: `${(100 * w) / sum}%` }} />)}</colgroup>
           <thead>
             {table.getHeaderGroups().map((hg) => (
               <tr key={hg.id}>
@@ -84,7 +122,7 @@ export function PagedTable<T>(props: {
             {items.map((vi) => {
               const row = table.getRowModel().rows[vi.index];
               return (
-                <tr key={row.id} style={{ height: 41 }}>
+                <tr key={row.id} data-index={vi.index} ref={v.measureElement}>
                   {row.getVisibleCells().map((c) => {
                     const meta = c.column.columnDef.meta as { num?: boolean } | undefined;
                     return (

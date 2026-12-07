@@ -435,3 +435,7 @@ a.vstat:hover { border-color: var(--ink); color: var(--ink); }
 }
 .vstat b.two { font-size: 16px; line-height: 1.6; white-space: normal; }
 .disklist .sg { font-weight: 600; }
+/* Server-paged tables: widths from the column definitions, so columns do not shift while rows load. */
+table.fixed { table-layout: fixed; }
+table.fixed th { overflow: hidden; text-overflow: ellipsis; }
+table.fixed td { overflow-wrap: anywhere; }

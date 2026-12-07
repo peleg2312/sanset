@@ -1,6 +1,6 @@
-import { Fragment, useState } from "react";
+import { Fragment, memo, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, enc, num, qs } from "../api";
 import { useDebounced } from "../components/SearchBox";
 import { Spark } from "../components/Stats";
@@ -65,35 +65,69 @@ function LUNs({ f }: { f: FlowRow }) {
   );
 }
 
-function Scatter({ pts }: { pts: [number, number][] }) {
-  // Square-root scale, 0 to 20 ms; DAL across, ECT up.
-  const X = (v: number) => 50 + Math.sqrt(Math.min(v, 20) / 20) * 490;
-  const Y = (v: number) => 290 - Math.sqrt(Math.min(v, 20) / 20) * 270;
+// Square-root scale, 0 to 20 ms; DAL across, ECT up. In the 560 x 330 viewBox units.
+const sx = (v: number) => 50 + Math.sqrt(Math.min(v, 20) / 20) * 490;
+const sy = (v: number) => 290 - Math.sqrt(Math.min(v, 20) / 20) * 270;
+const overlay: CSSProperties = { position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" };
+
+// Up to 5,000 dots: drawn on a canvas (one element) between the axes and the labels, not as SVG circles.
+const Scatter = memo(function Scatter({ pts }: { pts: [number, number][] }) {
+  const cv = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = cv.current;
+    if (!c) return;
+    const draw = () => {
+      const w = c.clientWidth, h = c.clientHeight;
+      if (!w || !h) return;
+      const dpr = window.devicePixelRatio || 1;
+      c.width = Math.round(w * dpr);
+      c.height = Math.round(h * dpr);
+      const g = c.getContext("2d");
+      if (!g) return;
+      g.setTransform((w * dpr) / 560, 0, 0, (h * dpr) / 330, 0, 0);
+      g.clearRect(0, 0, 560, 330);
+      // Normal flows first, faint; slow ones on top.
+      const dot = (d: number, e: number, r: number) => { g.beginPath(); g.arc(sx(d), sy(e), r, 0, 2 * Math.PI); g.fill(); };
+      g.fillStyle = "#1e1b2e";
+      g.globalAlpha = 0.25;
+      for (const [d, e] of pts) if (e < 5) dot(d, e, 3);
+      g.globalAlpha = 0.9;
+      for (const [d, e] of pts) {
+        if (e < 5) continue;
+        g.fillStyle = d < 0.6 * e ? "#8a5a00" : "#cf3f1c";
+        dot(d, e, 5);
+      }
+    };
+    draw();
+    const ro = new ResizeObserver(draw);
+    ro.observe(c);
+    return () => ro.disconnect();
+  }, [pts]);
   const ticks = [0, 1, 5, 10, 20];
   return (
-    <svg viewBox="0 0 560 330" style={{ width: "100%", height: "auto", display: "block" }} role="img"
+    <div style={{ position: "relative" }} role="img"
       aria-label={`Exchange completion time against data access latency for ${num(pts.length)} flows. Dots on the diagonal spend their time in the array; dots above it lose time in the fabric or host.`}>
-      <line x1="50" y1="290" x2="540" y2="290" stroke="#1e1b2e" strokeWidth="1.5" />
-      <line x1="50" y1="290" x2="50" y2="20" stroke="#1e1b2e" strokeWidth="1.5" />
-      <line x1="50" y1="290" x2="540" y2="20" stroke="#c9bcae" strokeWidth="1.5" strokeDasharray="6 5" />
-      {ticks.map((v) => (
-        <Fragment key={v}>
-          <text x={X(v)} y="310" fontSize="12" fill="#6a6175" textAnchor="middle">{v}</text>
-          <text x="40" y={Y(v) + 4} fontSize="12" fill="#6a6175" textAnchor="end">{v}</text>
-        </Fragment>
-      ))}
-      <text x="295" y="328" fontSize="12" fill="#463c55" textAnchor="middle">DAL, time in the array (ms)</text>
-      <text x="14" y="160" fontSize="12" fill="#463c55" textAnchor="middle" transform="rotate(-90 14 160)">ECT, total (ms)</text>
-      {pts.map(([d, e], i) => {
-        const slow = e >= 5;
-        const fabric = slow && d < 0.6 * e;
-        return <circle key={i} cx={X(d)} cy={Y(e)} r={slow ? 5 : 3} fill={!slow ? "#1e1b2e" : fabric ? "#8a5a00" : "#cf3f1c"} fillOpacity={slow ? 0.9 : 0.25} />;
-      })}
-      <text x="300" y="230" fontSize="12" fill="#6a6175">On the line: time is spent in the array</text>
-      <text x="70" y="40" fontSize="12" fill="#6a6175">Above the line: time lost in fabric or host</text>
-    </svg>
+      <svg viewBox="0 0 560 330" style={{ width: "100%", height: "auto", display: "block" }} aria-hidden="true">
+        <line x1="50" y1="290" x2="540" y2="290" stroke="#1e1b2e" strokeWidth="1.5" />
+        <line x1="50" y1="290" x2="50" y2="20" stroke="#1e1b2e" strokeWidth="1.5" />
+        <line x1="50" y1="290" x2="540" y2="20" stroke="#c9bcae" strokeWidth="1.5" strokeDasharray="6 5" />
+        {ticks.map((v) => (
+          <Fragment key={v}>
+            <text x={sx(v)} y="310" fontSize="12" fill="#6a6175" textAnchor="middle">{v}</text>
+            <text x="40" y={sy(v) + 4} fontSize="12" fill="#6a6175" textAnchor="end">{v}</text>
+          </Fragment>
+        ))}
+        <text x="295" y="328" fontSize="12" fill="#463c55" textAnchor="middle">DAL, time in the array (ms)</text>
+        <text x="14" y="160" fontSize="12" fill="#463c55" textAnchor="middle" transform="rotate(-90 14 160)">ECT, total (ms)</text>
+      </svg>
+      <canvas ref={cv} style={overlay} aria-hidden="true" />
+      <svg viewBox="0 0 560 330" style={overlay} aria-hidden="true">
+        <text x="300" y="230" fontSize="12" fill="#6a6175">On the line: time is spent in the array</text>
+        <text x="70" y="40" fontSize="12" fill="#6a6175">Above the line: time lost in fabric or host</text>
+      </svg>
+    </div>
   );
-}
+});
 
 export function FlowsPage() {
   const [sp, setSp] = useSearchParams();
@@ -104,20 +138,38 @@ export function FlowsPage() {
   const [q, setQ] = useState(sp.get("q") ?? "");
   const dq = useDebounced(q, 250);
   const [open, setOpen] = useState<string | null>(null);
-  const [offset, setOffset] = useState(0);
+  const offset = Math.max(0, Number(sp.get("offset")) || 0);
+  // Any filter change starts again at the first page.
   const set = (k: string, v: string) => {
     const n = new URLSearchParams(sp);
     if (v) n.set(k, v);
     else n.delete(k);
+    n.delete("offset");
     setSp(n, { replace: true });
-    setOffset(0);
+  };
+  const setOffset = (o: number) => {
+    const n = new URLSearchParams(sp);
+    if (o > 0) n.set("offset", String(o));
+    else n.delete("offset");
+    setSp(n, { replace: true });
   };
   const limit = 50;
   const r = useQuery({
     queryKey: ["flows", show, fabric, sw, range, dq, offset],
     queryFn: ({ signal }) => api<FlowsResp>(`/api/flows${qs({ show, fabric, switch: sw, range, q: dq, offset, limit })}`, signal),
     refetchInterval: 60_000,
+    placeholderData: keepPreviousData,
   });
+  // The scatter covers every flow of the fabric, switch and filter, not the page: hold it while
+  // paging so Next and Previous do not redraw it. A refetch of the same page (every minute) updates it.
+  const held = useRef<{ key: string; offset: number; seen: number; pts: [number, number][] }>(null);
+  const scatterKey = [fabric, sw, dq].join("|");
+  if (r.data && !r.isPlaceholderData && held.current?.seen !== r.dataUpdatedAt) {
+    const h = held.current;
+    const paged = h && h.key === scatterKey && h.offset !== offset;
+    held.current = { key: scatterKey, offset, seen: r.dataUpdatedAt, pts: paged ? h.pts : r.data.Scatter ?? [] };
+  }
+  const scatter = held.current?.pts ?? r.data?.Scatter ?? [];
   const switches = r.data?.Switches ?? [];
   const withA = switches.filter((s) => s.Available);
   const without = switches.filter((s) => !s.Available);
@@ -231,8 +283,8 @@ export function FlowsPage() {
       {r.data && (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 460px), 1fr))", gap: 20 }}>
           <section className="pn" aria-labelledby="sc-h">
-            <div className="ph"><h2 id="sc-h">ECT against DAL, every flow</h2><span className="note">Square-root scale, {num(r.data.Scatter?.length ?? 0)} flows</span></div>
-            <div style={{ padding: "10px 14px 14px" }}><Scatter pts={r.data.Scatter ?? []} /></div>
+            <div className="ph"><h2 id="sc-h">ECT against DAL, every flow</h2><span className="note">Square-root scale, {num(scatter.length)} flows</span></div>
+            <div style={{ padding: "10px 14px 14px" }}><Scatter pts={scatter} /></div>
           </section>
           <section className="pn" aria-labelledby="rd-h">
             <div className="ph"><h2 id="rd-h">ECT and DAL, explained</h2></div>

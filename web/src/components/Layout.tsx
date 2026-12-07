@@ -1,8 +1,10 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { Suspense } from "react";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Estate, type Sources, type Summary } from "../api";
 import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
+import { PageBoundary } from "./PageBoundary";
 
 export function Logo() {
   return (
@@ -55,6 +57,7 @@ function Item({ to, icon, label, badge, end, warn }: { to: string; icon: string;
 }
 
 export function Layout() {
+  const { pathname } = useLocation();
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal), refetchInterval: 60_000 });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), refetchInterval: 60_000, retry: false });
   const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), refetchInterval: 60_000, retry: false });
@@ -68,15 +71,15 @@ export function Layout() {
   return (
     <>
       <header className="top">
-        <a className="brand" href="/" aria-label="SANset home">
+        <Link className="brand" to="/" aria-label="SANset home">
           <Logo />
           SANset
-        </a>
+        </Link>
         <SearchBox />
         <div className="meta">
           {built && <span>Data as of {built.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>}
           <span className="pill">Dark site, read-only</span>
-          <a className={`alerts${open ? "" : " calm"}`} href="/#problems">{open ? `${open} open problem${open > 1 ? "s" : ""}` : "No open problems"}</a>
+          <Link className={`alerts${open ? "" : " calm"}`} to="/#problems">{open ? `${open} open problem${open > 1 ? "s" : ""}` : "No open problems"}</Link>
           <UserMenu />
         </div>
       </header>
@@ -100,7 +103,9 @@ export function Layout() {
           <Item to="/sources" icon="sources" label="Sources and versions" badge={sourceIssues} />
         </nav>
         <main>
-          <Outlet />
+          <PageBoundary key={pathname}>
+            <Suspense fallback={<div className="empty" role="status">Loading…</div>}><Outlet /></Suspense>
+          </PageBoundary>
         </main>
       </div>
     </>

@@ -10,23 +10,12 @@ import { Diagnosis, causeLabel, useDiagnosis } from "../components/Diagnosis";
 const ranges = ["1h", "6h", "24h", "168h"];
 const rangeLabel: Record<string, string> = { "1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
 
-const Tri = () => (
-  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1l7.5 13.5H.5z" fill="currentColor" /><path d="M8 6v3.5M8 11.8v.4" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" /></svg>
-);
-const Dia = () => (
-  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .8l7.2 7.2L8 15.2.8 8z" fill="currentColor" /><path d="M8 4.8v3.6M8 10.8v.4" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" /></svg>
-);
-export function Sev({ s }: { s: "crit" | "warn" }) {
-  return <span className={`sv ${s}`}>{s === "crit" ? <Tri /> : <Dia />}{s === "crit" ? "Critical" : "Warning"}</span>;
-}
-
 // The VM page, top to bottom: who it is and its numbers at a glance, why it
 // is slow (if it is), the SAN path, its disks, the latency chart, and the
 // rest (HBAs, shared datastore, inventory findings) folded into tabs.
 export function VmPage() {
   const { vc = "", name = "" } = useParams();
   const [sp, setSp] = useSearchParams();
-  const [range, setRange] = useState("6h");
   const q = useQuery({ queryKey: ["vm", vc, name], queryFn: ({ signal }) => api<VMDetail>(`/api/vms/${enc(vc)}/${enc(name)}`, signal) });
   const hq = useQuery({ queryKey: ["hops", vc, name], queryFn: ({ signal }) => api<HopHealth>(`/api/vms/${enc(vc)}/${enc(name)}/hops`, signal), retry: false, refetchInterval: 60_000 });
   const dg = useDiagnosis(vc, name);
@@ -40,6 +29,7 @@ export function VmPage() {
   const want = sp.get("disk") ?? "";
   const selected = disks.some((x) => x.naa === want) ? want : disks.length === 1 ? disks[0].naa : "";
   const mode = (sp.get("paths") as PathMode) || "grouped";
+  const range = sp.get("range") ?? "6h";
   const set = (k: string, v: string) => {
     const n = new URLSearchParams(sp);
     if (v) n.set(k, v);
@@ -152,7 +142,7 @@ export function VmPage() {
         <div className="ph">
           <h2 id="lat-h">Latency</h2>
           <div className="seg sm" role="group" aria-label="Range">
-            {ranges.map((r) => <button key={r} type="button" aria-pressed={range === r} onClick={() => setRange(r)}>{rangeLabel[r]}</button>)}
+            {ranges.map((r) => <button key={r} type="button" aria-pressed={range === r} onClick={() => set("range", r === "6h" ? "" : r)}>{rangeLabel[r]}</button>)}
           </div>
         </div>
         <div className="pb"><LatencyChart vc={vc} name={name} range={range} /></div>

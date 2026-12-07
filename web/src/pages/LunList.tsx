@@ -7,14 +7,6 @@ import { PagedTable } from "../components/PagedTable";
 import { useDebounced } from "../components/SearchBox";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
 
-export const kindTag: Record<string, [string, string]> = {
-  datastore: ["Datastore", "info"],
-  rdm: ["RDM", "info"],
-  unused: ["Unused", "warn"],
-  conflict: ["Datastore and RDM", "crit"],
-  openshift: ["OpenShift only", "info"],
-};
-
 type ArrayGroup = { Array: string; Group: string; Devices: number };
 
 const gkey = (r: LUNRow) => (r.Array && r.Group ? `${r.Array}/${r.Group}` : "");
@@ -31,17 +23,17 @@ function usedBy(r: LUNRow) {
 const col = createColumnHelper<LUNRow>();
 const columns = [
   col.accessor("NAA", {
-    id: "naa", header: "Device and array", cell: (c) => {
+    id: "naa", header: "Device and array", size: 170, cell: (c) => {
       const r = c.row.original;
       return <><Link className="mono" to={`/luns/${enc(r.NAA)}`}><b>{r.Device || `…${r.NAA.slice(-8)}`}</b></Link><span className="sub">{r.Array ? arrayLabel(r.Array) : "array not polled"}</span></>;
     },
   }),
-  col.display({ id: "lat", header: "Group write latency", meta: { num: true }, cell: (c) => gkey(c.row.original) ? <LatencyCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
-  col.display({ id: "rlat", header: "Read", meta: { num: true }, cell: (c) => gkey(c.row.original) ? <ReadCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
-  col.display({ id: "spark", header: "Last 24 h", cell: (c) => gkey(c.row.original) ? <SparkCell kind="group" name={gkey(c.row.original)} /> : null }),
-  col.display({ id: "iops", header: "Group IOPS", meta: { num: true }, cell: (c) => gkey(c.row.original) ? <IOPSCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
-  col.accessor("Kind", { id: "kind", header: "Used by", cell: (c) => usedBy(c.row.original) }),
-  col.accessor("Group", { header: "Storage group and size", cell: (c) => <>{c.getValue() || <span className="muted">–</span>}<span className="sub">{c.row.original.SizeBytes ? bytes(c.row.original.SizeBytes) : ""}</span></> }),
+  col.display({ id: "lat", header: "Group write latency", size: 170, meta: { num: true }, cell: (c) => gkey(c.row.original) ? <LatencyCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
+  col.display({ id: "rlat", header: "Read", size: 110, meta: { num: true }, cell: (c) => gkey(c.row.original) ? <ReadCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
+  col.display({ id: "spark", header: "Last 24 h", size: 100, cell: (c) => gkey(c.row.original) ? <SparkCell kind="group" name={gkey(c.row.original)} /> : null }),
+  col.display({ id: "iops", header: "Group IOPS", size: 110, meta: { num: true }, cell: (c) => gkey(c.row.original) ? <IOPSCell kind="group" name={gkey(c.row.original)} /> : <span className="muted">–</span> }),
+  col.accessor("Kind", { id: "kind", header: "Used by", size: 240, cell: (c) => usedBy(c.row.original) }),
+  col.accessor("Group", { header: "Storage group and size", size: 200, cell: (c) => <>{c.getValue() || <span className="muted">–</span>}<span className="sub">{c.row.original.SizeBytes ? bytes(c.row.original.SizeBytes) : ""}</span></> }),
 ] as never[];
 
 const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Nothing (orphan)"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift only"]];

@@ -4,29 +4,33 @@ import "@fontsource/inter/600.css";
 import "@fontsource/inter/700.css";
 import "@fontsource/sora/600.css";
 import "@fontsource/sora/700.css";
-import "uplot/dist/uPlot.min.css";
 import "./styles.css";
-import { StrictMode } from "react";
+import { StrictMode, lazy, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { FabricList, SwitchPage } from "./pages/FabricPage";
-import { FlowsPage } from "./pages/FlowsPage";
-import { ImpactPage } from "./pages/ImpactPage";
-import { CapacityPage } from "./pages/CapacityPage";
-import { ReclaimPage } from "./pages/ReclaimPage";
-import { HeatmapPage } from "./pages/HeatmapPage";
-import { SourcesPage } from "./pages/SourcesPage";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { AuthGate } from "./components/Auth";
 import { Home } from "./pages/Home";
-import { VmList } from "./pages/VmList";
-import { VmPage } from "./pages/VmPage";
-import { HostPage } from "./pages/HostPage";
-import { LunList } from "./pages/LunList";
-import { LunPage } from "./pages/LunPage";
-import { OcpPage } from "./pages/OcpPage";
 import { NotFound } from "./pages/NotFound";
+
+// Every page but Home loads on first visit, so the first load is the shell and Home only.
+const page = <K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) =>
+  lazy(() => load().then((m) => ({ default: m[name] })));
+const FabricList = page(() => import("./pages/FabricPage"), "FabricList");
+const SwitchPage = page(() => import("./pages/FabricPage"), "SwitchPage");
+const FlowsPage = page(() => import("./pages/FlowsPage"), "FlowsPage");
+const ImpactPage = page(() => import("./pages/ImpactPage"), "ImpactPage");
+const CapacityPage = page(() => import("./pages/CapacityPage"), "CapacityPage");
+const ReclaimPage = page(() => import("./pages/ReclaimPage"), "ReclaimPage");
+const HeatmapPage = page(() => import("./pages/HeatmapPage"), "HeatmapPage");
+const SourcesPage = page(() => import("./pages/SourcesPage"), "SourcesPage");
+const VmList = page(() => import("./pages/VmList"), "VmList");
+const VmPage = page(() => import("./pages/VmPage"), "VmPage");
+const HostPage = page(() => import("./pages/HostPage"), "HostPage");
+const LunList = page(() => import("./pages/LunList"), "LunList");
+const LunPage = page(() => import("./pages/LunPage"), "LunPage");
+const OcpPage = page(() => import("./pages/OcpPage"), "OcpPage");
 
 const qc = new QueryClient({
   defaultOptions: {

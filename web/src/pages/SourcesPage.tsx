@@ -1,6 +1,7 @@
 import { Fragment, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, num, type Sources, type SourceStatus } from "../api";
+import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 
 const typeName: Record<string, string> = {
@@ -59,8 +60,7 @@ function Row({ s }: { s: SourceStatus }) {
 }
 
 export function SourcesPage() {
-  const [type, setType] = useState("");
-  const [status, setStatus] = useState("");
+  const [{ type, status }, set] = useUrlState({ type: "", status: "" });
   const [open, setOpen] = useState("");
   const q = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), refetchInterval: 60_000 });
   if (q.isPending) return <Loading what="sources" />;
@@ -84,13 +84,13 @@ export function SourcesPage() {
       {q.data.Error && <div className="err">Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</div>}
       <section className="pn filters" aria-label="Filters">
         <label className="fl">Source type
-          <select className="sel" value={type} onChange={(e) => setType(e.target.value)}>
+          <select className="sel" value={type} onChange={(e) => set({ type: e.target.value })}>
             <option value="">All types</option>
             {types.map((t) => <option key={t} value={t}>{typeName[t] ?? t}</option>)}
           </select>
         </label>
         <label className="fl">Status
-          <select className="sel" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <select className="sel" value={status} onChange={(e) => set({ status: e.target.value })}>
             <option value="">Any status</option>
             {["failing", "late", "healthy", "unknown"].map((s) => <option key={s} value={s}>{s} ({count(s)})</option>)}
           </select>
