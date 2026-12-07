@@ -23,7 +23,7 @@ func fixtureDB(t *testing.T) string {
 		t.Fatal(err)
 	}
 	p := filepath.Join(t.TempDir(), "topology.db")
-	if _, err := topology.Build(context.Background(), p, ex); err != nil {
+	if _, err := topology.Build(context.Background(), p, ex, nil); err != nil {
 		t.Fatal(err)
 	}
 	return p

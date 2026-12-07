@@ -1,0 +1,13 @@
+{"TABLE_interface": {"ROW_interface": [
+  {"interface": "fc1/1", "state": "up", "port_vsan": 10, "admin_mode": "auto", "oper_mode": "F", "oper_speed": "32 Gbps", "port_wwn": "20:01:00:3a:9c:00:00:01",
+   "rx_rate_bits_ps": 8000000000, "rx_rate_bytes_ps": 1000000000, "rx_rate_frames_ps": 500000,
+   "tx_rate_bits_ps": 1600000000, "tx_rate_bytes_ps": 200000000, "tx_rate_frames_ps": 100000,
+   "rx_frames": 1000, "rx_bytes": 2000000, "tx_frames": 900, "tx_bytes": 1800000,
+   "rx_invalid_crc": 3, "rx_error_frames": 3, "tx_error_frames": 0, "rx_discard_frames": 1, "tx_discard_frames": 2},
+  {"interface": "fc1/2", "state": "up", "port_vsan": 10, "oper_mode": "F", "oper_speed": "32 Gbps", "port_wwn": "20:02:00:3a:9c:00:00:01",
+   "rx_rate_bytes_ps": "100", "tx_rate_bytes_ps": "50", "rx_frames": "10", "rx_bytes": "20", "tx_frames": "9", "tx_bytes": "18", "rx_invalid_crc": "0"},
+  {"interface": "fc1/3", "state": "down", "port_vsan": 10, "oper_speed": "auto", "port_down_reason": "Link failure or not-connected", "rx_bytes": 0, "tx_bytes": 0},
+  {"interface": "port-channel10", "state": "trunking", "oper_mode": "TE", "oper_speed": "64 Gbps",
+   "rx_bytes": 5, "tx_bytes": 6, "TABLE_port_channel_member": {"ROW_port_channel_member": {"interface": "fc1/4"}}}
+]},
+"TABLE_interface_mgmt": {"ROW_interface_mgmt": {"interface": "mgmt0", "state": "up", "rx_bytes": 99}}}

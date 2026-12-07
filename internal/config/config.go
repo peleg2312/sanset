@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 const (
 	TypeAria      = "aria"
 	TypeUnisphere = "unisphere"
+	TypeMDS       = "mds"
 )
 
 // Config is the whole file.
@@ -42,6 +44,7 @@ type Collector struct {
 	VMAgentURL    string   `yaml:"vmagent_url"`    // e.g. http://vmagent:8429/api/v1/import/prometheus
 	KuparashitDir string   `yaml:"kuparashit_dir"` // folder of exports, one JSON per vCenter
 	TopologyPath  string   `yaml:"topology_path"`  // default /data/topology.db
+	InventoryDir  string   `yaml:"inventory_dir"`  // saved switch inventories; default <topology dir>/inventory
 	LeaseName     string   `yaml:"lease_name"`     // default sanset-collector
 	Election      *bool    `yaml:"election"`       // default true inside Kubernetes
 	RefillMax     Duration `yaml:"refill_max"`     // default 24h
@@ -51,7 +54,7 @@ type Collector struct {
 // Source is one system SANset reads from.
 type Source struct {
 	Name string `yaml:"name"` // unique, used as the "instance" label
-	Type string `yaml:"type"` // aria | unisphere
+	Type string `yaml:"type"` // aria | unisphere | mds
 	URL  string `yaml:"url"`  // https://host[:port], no path
 
 	Username     string `yaml:"username"`
@@ -67,6 +70,7 @@ type Source struct {
 
 	Aria      AriaOptions      `yaml:"aria"`
 	Unisphere UnisphereOptions `yaml:"unisphere"`
+	MDS       MDSOptions       `yaml:"mds"`
 }
 
 // Budget caps the load SANset puts on one source.
@@ -89,6 +93,21 @@ type UnisphereOptions struct {
 	Arrays     []string `yaml:"arrays"`     // empty = every local array the server reports
 	Categories []string `yaml:"categories"` // performance categories, default StorageGroup,FEPort,SRP,FEDirector
 }
+
+// MDSOptions tune the NX-API pull of one MDS switch (one source per switch).
+type MDSOptions struct {
+	Fabric string `yaml:"fabric"` // "A" or "B": colours the path and groups switches
+	// CounterCommands run every cycle, joined into one NX-API call.
+	// Default: "show interface" (CRC, frames, bytes, rates, speed) and
+	// "show interface counters detailed" (TxWait, credit loss; assumed, check with probe).
+	CounterCommands []string `yaml:"counter_commands"`
+	// Zones: read "show zoneset active" hourly. Default true; one switch per
+	// fabric is enough, so it may be turned off on the others.
+	Zones *bool `yaml:"zones"`
+}
+
+// ReadZones reports whether this switch's active zoneset is read.
+func (o MDSOptions) ReadZones() bool { return o.Zones == nil || *o.Zones }
 
 // Duration accepts "5m", "30s" etc. in YAML.
 type Duration struct{ time.Duration }
@@ -113,6 +132,8 @@ var DefaultAriaStatKeys = []string{
 	"virtualDisk|read_average",
 	"virtualDisk|write_average",
 }
+
+var DefaultMDSCounterCommands = []string{"show interface", "show interface counters detailed"}
 
 var DefaultUnisphereCategories = []string{"StorageGroup", "FEPort", "SRP", "FEDirector"}
 
@@ -157,6 +178,9 @@ func (c *Config) applyDefaults() {
 	if cc.TopologyPath == "" {
 		cc.TopologyPath = "/data/topology.db"
 	}
+	if cc.InventoryDir == "" {
+		cc.InventoryDir = filepath.Join(filepath.Dir(cc.TopologyPath), "inventory")
+	}
 	if cc.LeaseName == "" {
 		cc.LeaseName = "sanset-collector"
 	}
@@ -195,6 +219,17 @@ func (c *Config) applyDefaults() {
 			if len(s.Aria.StatKeys) == 0 {
 				s.Aria.StatKeys = DefaultAriaStatKeys
 			}
+		case TypeMDS:
+			// One call per cycle; the switch CPU is the limit, not the API.
+			if s.Budget.MaxSessions == 0 {
+				s.Budget.MaxSessions = 1
+			}
+			if s.Budget.MaxCallsPerSecond == 0 {
+				s.Budget.MaxCallsPerSecond = 1
+			}
+			if len(s.MDS.CounterCommands) == 0 {
+				s.MDS.CounterCommands = DefaultMDSCounterCommands
+			}
 		case TypeUnisphere:
 			// Dell's limit is 5 clients and 50 GET/s per Unisphere; stay well below.
 			if s.Budget.MaxSessions == 0 {
@@ -224,6 +259,15 @@ func (c *Config) Validate() error {
 		seen[s.Name] = true
 		switch s.Type {
 		case TypeAria, TypeUnisphere:
+		case TypeMDS:
+			for _, c := range s.MDS.CounterCommands {
+				if !SafeShow(c) {
+					errs = append(errs, fmt.Errorf("%s: counter command %q is not a plain show command", at, c))
+				}
+			}
+			if f := s.MDS.Fabric; f != "" && f != "A" && f != "B" {
+				errs = append(errs, fmt.Errorf("%s: mds.fabric must be A or B", at))
+			}
 		default:
 			errs = append(errs, fmt.Errorf("%s: unknown type %q", at, s.Type))
 		}
@@ -244,6 +288,13 @@ func (c *Config) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// SafeShow reports whether cmd is one read-only NX-OS show command: it starts
+// with "show ", and has no command separator, pipe or redirect that could
+// chain a second command or write a file.
+func SafeShow(cmd string) bool {
+	return strings.HasPrefix(cmd, "show ") && !strings.ContainsAny(cmd, ";|>\n\r")
 }
 
 // Deadline is the cycle deadline: 60% of the interval (load rules in CLAUDE.md).

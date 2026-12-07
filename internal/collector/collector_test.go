@@ -13,6 +13,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/sources/mds"
 )
 
 type memSink struct {
@@ -47,7 +48,8 @@ func TestKuparashitJobAndTopologyEndpoint(t *testing.T) {
 		t.Fatalf("before first build: %d", resp.StatusCode)
 	}
 
-	job := c.kuparashitJob(dir)
+	invDir := t.TempDir()
+	job := c.topologyJob(dir, invDir)
 	ctx := context.Background()
 	if err := job(ctx, time.Now()); err != nil {
 		t.Fatal(err)
@@ -58,6 +60,14 @@ func TestKuparashitJobAndTopologyEndpoint(t *testing.T) {
 	}
 	if err := job(ctx, time.Now()); err != nil || len(sink.s) != first {
 		t.Fatalf("unchanged exports rebuilt the topology (%d -> %d samples)", first, len(sink.s))
+	}
+	// A new switch inventory triggers a rebuild.
+	inv := &mds.Inventory{Switch: "mds-a1", Fabric: "A", Logins: []mds.Login{{Port: "fc1/1", VSAN: 10, WWPN: "20:00:00:25:b5:a0:00:01"}}}
+	if err := inv.Save(invDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := job(ctx, time.Now()); err != nil || len(sink.s) == first {
+		t.Fatalf("switch inventory did not rebuild the topology: %v", err)
 	}
 
 	resp, err := http.Get(srv.URL + "/topology.db")
@@ -98,3 +108,13 @@ func TestMetricsEndpoint(t *testing.T) {
 }
 
 func contains(s, sub string) bool { return strings.Contains(s, sub) }
+
+func TestMDSOffsetsSpread(t *testing.T) {
+	src := config.Source{Type: config.TypeMDS}
+	src.Interval.Duration = 5 * time.Minute
+	for i, want := range map[int]time.Duration{0: 0, 1: 25 * time.Second, 11: 275 * time.Second, 12: 0} {
+		if got := offset(src, i); got != want {
+			t.Errorf("switch %d: %v, want %v", i, got, want)
+		}
+	}
+}

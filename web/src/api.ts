@@ -2,7 +2,11 @@
 export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number };
 export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number };
 export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number };
-export type PathRow = { VM: string; VC: string; Host: string; Cluster: string; FI: string; WWPN: string; NAA: string; Via: string; LUNKind: string; HostSeesLUN: boolean };
+export type Target = { WWPN: string; Switch: string; SwitchPort: string; Zone: string };
+export type PathRow = {
+  VM: string; VC: string; Host: string; Cluster: string; FI: string; WWPN: string; NAA: string; Via: string; LUNKind: string; HostSeesLUN: boolean;
+  Fabric: string; Switch: string; SwitchPort: string; VSAN: number; Targets: Target[] | null; ZonesRead: boolean;
+};
 export type Issue = { Kind: string; VC: string; Object: string; Detail: string };
 export type VMDetail = {
   VC: string; Name: string; URL: string; Host: string; Cluster: string; FI: string; HostURL: string;

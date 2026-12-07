@@ -111,6 +111,8 @@ td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabul
 .nd.later { border-style: dashed; color: #8f86a0; background: transparent; }
 .nd.bad { border-color: var(--critical); }
 .wire { height: 2px; margin: 0 -2px; }
+.path.fabric-a .nd:not(.later):not(.bad) { border-color: var(--fabric-a); }
+.path.fabric-b .nd:not(.later):not(.bad) { border-color: var(--fabric-b); }
 .lane-a { color: var(--fabric-a); }
 .lane-b { color: var(--fabric-b); }
 .empty { padding: 28px; text-align: center; color: var(--muted); }

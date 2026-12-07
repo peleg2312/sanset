@@ -21,6 +21,7 @@ import (
 	"github.com/peleg2312/sanset/internal/probe"
 	"github.com/peleg2312/sanset/internal/sources/aria"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 	"github.com/peleg2312/sanset/internal/topology"
 	"github.com/peleg2312/sanset/web"
@@ -33,7 +34,7 @@ const usage = `sanset %s: offline SAN path and latency explorer
 
 Usage:
   sanset probe     -config FILE [-source NAME] [-format text|markdown|json]
-  sanset topology  -kuparashit DIR [-out topology.db]
+  sanset topology  -kuparashit DIR [-mds DIR] [-out topology.db]
   sanset collector -config FILE
   sanset api       -config FILE
   sanset version
@@ -105,6 +106,8 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 			p, perr = aria.New(src, nil)
 		case config.TypeUnisphere:
 			p, perr = unisphere.New(src, nil)
+		case config.TypeMDS:
+			p, perr = mds.New(src, nil)
 		}
 		if perr != nil {
 			reports = append(reports, &probe.Report{Source: src.Type, Instance: src.Name, Err: perr.Error()})
@@ -148,6 +151,7 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 func runTopology(ctx context.Context, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("topology", flag.ContinueOnError)
 	dir := fs.String("kuparashit", "", "folder with one kuparashit JSON export per vCenter")
+	invDir := fs.String("mds", "", "optional folder of saved switch inventories (mds-*.json, written by the collector)")
 	dst := fs.String("out", "topology.db", "output file")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -162,13 +166,22 @@ func runTopology(ctx context.Context, args []string, out io.Writer) error {
 	if len(ex) == 0 {
 		return fmt.Errorf("no *.json exports in %s", *dir)
 	}
-	st, err := topology.Build(ctx, *dst, ex)
+	var fab []*mds.Inventory
+	if *invDir != "" {
+		if fab, err = mds.LoadDir(*invDir); err != nil {
+			return err
+		}
+	}
+	st, err := topology.Build(ctx, *dst, ex, fab)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "%s built in %s (sha256 %s)\n", *dst, st.Duration.Round(time.Millisecond), st.SHA256[:12])
 	fmt.Fprintf(out, "  vCenters %d, hosts %d, HBAs %d, VMs %d, datastores %d, LUNs %d, host-LUN links %d, VM paths %d\n",
 		st.VCenters, st.Hosts, st.HBAs, st.VMs, st.Datastores, st.LUNs, st.HostLUNs, st.Paths)
+	if st.Switches > 0 {
+		fmt.Fprintf(out, "  switches %d, fabric logins %d, zones %d\n", st.Switches, st.Logins, st.Zones)
+	}
 	snap, err := topology.Open(*dst)
 	if err != nil {
 		return err
