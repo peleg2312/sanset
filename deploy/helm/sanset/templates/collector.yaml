@@ -76,7 +76,7 @@ spec:
   template:
     metadata:
       labels: {{- include "sanset.labels" . | nindent 8 }}
-        {{- include "sanset.selector" $sel | nindent 8 }}
+        app.kubernetes.io/component: {{ $sel.component }}
       annotations:
         # Sources reload in place; only collector/api settings restart the pod.
         checksum/settings: {{ list (omit .Values.config "sources") .Values.victoriametrics.external | toYaml | sha256sum }}
@@ -87,18 +87,20 @@ spec:
       {{- include "sanset.pullSecrets" . | nindent 6 }}
       securityContext: {{- include "sanset.podSecurity" . | nindent 8 }}
       {{- include "sanset.spread" $sel | nindent 6 }}
+      {{- include "sanset.priority" (dict "ctx" $ "tier" "critical") | nindent 6 }}
       {{- with .Values.collector.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}
       {{- with .Values.collector.tolerations }}
       tolerations: {{- toYaml . | nindent 8 }}
       {{- end }}
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: {{ .Values.collector.terminationGracePeriodSeconds }}
       containers:
         - name: collector
           image: {{ include "sanset.image" (dict "ctx" $ "image" .Values.images.sanset) }}
           imagePullPolicy: {{ .Values.global.pullPolicy }}
           args: [collector, -config, /etc/sanset/config/config.yaml]
+          env: {{- include "sanset.goEnv" "collector" | nindent 12 }}
           ports:
             - {name: http, containerPort: 8080}
           readinessProbe:
@@ -142,7 +144,7 @@ spec:
         name: data
       spec:
         accessModes: [ReadWriteOnce]
-        {{- include "sanset.storageClass" . | nindent 8 }}
+        {{- include "sanset.storageClassFor" (dict "ctx" $ "sc" .Values.collector.persistence.storageClass) | nindent 8 }}
         resources:
           requests:
             storage: {{ .Values.collector.persistence.size }}

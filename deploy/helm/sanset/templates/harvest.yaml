@@ -67,7 +67,7 @@ spec:
   template:
     metadata:
       labels: {{- include "sanset.labels" $ | nindent 8 }}
-        {{- include "sanset.selector" $sel | nindent 8 }}
+        app.kubernetes.io/component: {{ $sel.component }}
         sanset.io/harvest: "true"
       annotations:
         checksum/harvest: {{ $h | toYaml | sha256sum }}
@@ -76,6 +76,9 @@ spec:
     spec:
       automountServiceAccountToken: false
       {{- include "sanset.pullSecrets" $ | nindent 6 }}
+      {{- include "sanset.priority" (dict "ctx" $ "tier" "harvest") | nindent 6 }}
+      # All pollers together spread evenly over the nodes.
+      {{- include "sanset.topologySpread" (dict "labels" (dict "app.kubernetes.io/instance" $.Release.Name "sanset.io/harvest" "true")) | nindent 6 }}
       # The image's own user: Harvest writes under /opt/harvest at start.
       securityContext:
         seccompProfile: {type: RuntimeDefault}

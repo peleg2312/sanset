@@ -33,7 +33,7 @@ spec:
   template:
     metadata:
       labels: {{- include "sanset.labels" . | nindent 8 }}
-        {{- include "sanset.selector" $sel | nindent 8 }}
+        app.kubernetes.io/component: {{ $sel.component }}
       annotations:
         # Sources reload in place; only collector/api settings restart the pod.
         checksum/settings: {{ list (omit .Values.config "sources") .Values.victoriametrics.external | toYaml | sha256sum }}
@@ -50,6 +50,9 @@ spec:
       {{- include "sanset.pullSecrets" . | nindent 6 }}
       securityContext: {{- include "sanset.podSecurity" . | nindent 8 }}
       {{- include "sanset.spread" $sel | nindent 6 }}
+      {{- include "sanset.topologySpread" (dict "labels" (include "sanset.selector" $sel | fromYaml)) | nindent 6 }}
+      {{- include "sanset.priority" (dict "ctx" $ "tier" "critical") | nindent 6 }}
+      terminationGracePeriodSeconds: {{ .Values.api.terminationGracePeriodSeconds }}
       {{- with .Values.api.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -61,15 +64,31 @@ spec:
           image: {{ include "sanset.image" (dict "ctx" $ "image" .Values.images.sanset) }}
           imagePullPolicy: {{ .Values.global.pullPolicy }}
           args: [api, -config, /etc/sanset/config/config.yaml]
+          env: {{- include "sanset.goEnv" "api" | nindent 12 }}
           ports:
             - {name: http, containerPort: 8081}
-          # Ready once a topology snapshot is loaded.
+          # Up to 2 minutes to open the snapshot left in /data or download one.
+          startupProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 2
+            failureThreshold: 60
+          # Ready once a topology snapshot is loaded. Not ready (no traffic) but
+          # alive while it waits for its first one, so it is never restarted for
+          # a collector that is down.
           readinessProbe:
             httpGet: {path: /healthz, port: http}
-            periodSeconds: 10
+            periodSeconds: 5
+            failureThreshold: 2
+          # The process answers at all; independent of the snapshot.
           livenessProbe:
             tcpSocket: {port: http}
             periodSeconds: 20
+            failureThreshold: 3
+          {{- if and .Values.api.preStopSleepSeconds (semverCompare ">=1.30-0" .Capabilities.KubeVersion.Version) }}
+          lifecycle:
+            preStop:
+              sleep: {seconds: {{ .Values.api.preStopSleepSeconds }}}
+          {{- end }}
           resources: {{- toYaml .Values.api.resources | nindent 12 }}
           securityContext: {{- include "sanset.containerSecurity" . | nindent 12 }}
           volumeMounts:
@@ -110,7 +129,7 @@ spec:
         {{- end }}
         # The snapshot is re-downloaded from the collector after a restart.
         - name: data
-          emptyDir: {sizeLimit: 10Gi}
+          emptyDir: {sizeLimit: {{ .Values.api.snapshotSizeLimit }}}
         - name: tmp
           emptyDir: {}
 ---
