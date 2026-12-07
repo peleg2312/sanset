@@ -45,7 +45,7 @@ a:hover { color: var(--critical); }
 .nav a, .nav span.soon { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 6px 10px; border-radius: 7px; text-decoration: none; color: var(--ink-2); font-size: 14px; transition: background-color .15s, color .15s; }
 .nav a:hover { background: var(--line-2); color: var(--ink); }
 .nav a.active { background: var(--ink); color: #fff; font-weight: 600; }
-.nav a span.l { flex: 1; }
+.nav a span.l { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nav span.soon { color: #9a91a6; cursor: default; }
 .nav span.soon small { margin-left: auto; font-size: 11px; white-space: nowrap; }
 main { flex: 1; min-width: 0; padding: 22px 28px 40px; display: flex; flex-direction: column; gap: 16px; }

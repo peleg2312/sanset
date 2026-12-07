@@ -102,7 +102,7 @@ export function Layout() {
           <Item to="/capacity" icon="capacity" label="Capacity" />
           <Item to="/reclaim" icon="reclaim" label="Reclaim and risks" />
           <span className="grp">Platform</span>
-          <Item to="/sources" icon="sources" label="Sources and versions" badge={sourceIssues} />
+          <Item to="/sources" icon="sources" label="Sources" badge={sourceIssues} />
         </nav>
         <main>
           <PageBoundary key={pathname}>
