@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayLabel, enc, ms, num, platformName, platformOf, qs, shortNAA, type Estate, type HostRow, type SlowVM, type Summary, type VMRow } from "../api";
 import { PagedTable } from "../components/PagedTable";
-import { useDebounced } from "../components/SearchBox";
+import { FilterInput } from "../components/FilterInput";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
 import { Causes } from "../components/Causes";
 import "./vm.css";
@@ -88,10 +88,9 @@ export function VmList() {
     setSp(n, { replace: true });
   };
   const set = (k: string, v: string) => update({ [k]: v });
-  const [q, setQ] = useState(sp.get("q") ?? "");
-  const dq = useDebounced(q, 250);
+  const q = sp.get("q") ?? "";
   const show = sp.get("slow") === "1" ? "slow" : sp.get("problems") === "1" ? "problems" : "";
-  const f = { q: dq, vc: sp.get("vc") ?? "", cluster: sp.get("cluster") ?? "", host: sp.get("host") ?? "", rdm: sp.get("rdm") === "1", problems: show === "problems" };
+  const f = { q, vc: sp.get("vc") ?? "", cluster: sp.get("cluster") ?? "", host: sp.get("host") ?? "", rdm: sp.get("rdm") === "1", problems: show === "problems" };
   const sort = sp.get("sort") ?? (view === "vms" ? "cluster" : "name");
   const vmUrl = useMemo(() => (offset: number, limit: number) => `/api/vms${qs({ ...f, sort, offset, limit })}`, [JSON.stringify(f), sort]);
   const hostUrl = useMemo(() => (offset: number, limit: number) => `/api/hosts${qs({ q: f.q, vc: f.vc, cluster: f.cluster, sort, offset, limit })}`, [JSON.stringify(f), sort]);
@@ -133,7 +132,7 @@ export function VmList() {
       {view === "vms" && est.data && <Causes e={est.data} limit={3} />}
 
       <section className="pn vml-filters" aria-label="Filters">
-        <input className="inp" type="search" value={q} aria-label="Name" placeholder={view === "vms" ? "VM name" : "Host name"} onChange={(e) => { setQ(e.target.value); set("q", e.target.value); }} />
+        <FilterInput className="inp" value={q} aria-label="Name" placeholder={view === "vms" ? "VM name" : "Host name"} onCommit={(v) => set("q", v)} />
         <select className="sel" aria-label="vCenter" value={f.vc} onChange={(e) => update({ vc: e.target.value, cluster: "", host: "" })}>
           <option value="">All vCenters</option>
           {vcs.map(([vc, n]) => <option key={vc} value={vc}>{vc} ({num(n)})</option>)}
@@ -164,11 +163,11 @@ export function VmList() {
         )}
         {view === "vms" && show !== "slow" && <Toggle on={f.rdm} onChange={(v) => set("rdm", v ? "1" : "")} label="Has RDMs" />}
         {f.host && <Toggle on onChange={() => set("host", "")} label={`Host ${f.host}`} />}
-        {active && <button type="button" className="linkish" onClick={() => { setQ(""); setSp(new URLSearchParams(sp.get("sort") ? { sort: sp.get("sort")! } : {}), { replace: true }); }}>Clear</button>}
+        {active && <button type="button" className="linkish" onClick={() => { setSp(new URLSearchParams(sp.get("sort") ? { sort: sp.get("sort")! } : {}), { replace: true }); }}>Clear</button>}
       </section>
 
       <section className="pn pb vml-table">
-        {view === "vms" && show === "slow" ? <SlowTable e={est.data} q={dq} vc={f.vc} cluster={f.cluster} /> : view === "vms" ? (
+        {view === "vms" && show === "slow" ? <SlowTable e={est.data} q={q} vc={f.vc} cluster={f.cluster} /> : view === "vms" ? (
           <PagedTable<VMRow>
             key="vms"
             queryKey={["vms", f, sort]}

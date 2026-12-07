@@ -1,11 +1,11 @@
 import "./storage.css";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayLabel, bytes, num, qs, type CapSummary, type GroupCap, type OwnerCap } from "../api";
 import { PagedTable } from "../components/PagedTable";
-import { useDebounced } from "../components/SearchBox";
+import { FilterInput } from "../components/FilterInput";
 import { Failed, Loading } from "../components/Status";
 
 // Capacity by owner and by storage group. Given = provisioned (device sizes),
@@ -81,10 +81,9 @@ function useParams() {
 export function OwnersView() {
   const [sp, update] = useParams();
   const sort = sp.get("sort") ?? "";
-  const [q, setQ] = useState(sp.get("q") ?? "");
-  const dq = useDebounced(q, 250);
+  const q = sp.get("q") ?? "";
   const s = useQuery({ queryKey: ["capsummary"], queryFn: ({ signal }) => api<CapSummary>("/api/capacity/summary", signal) });
-  const url = useMemo(() => (offset: number, limit: number) => `/api/capacity/owners${qs({ q: dq, sort, offset, limit })}`, [dq, sort]);
+  const url = useMemo(() => (offset: number, limit: number) => `/api/capacity/owners${qs({ q, sort, offset, limit })}`, [q, sort]);
   if (s.isPending) return <Loading what="capacity by owner" />;
   if (s.isError) return <Failed error={s.error} />;
   const d = s.data;
@@ -133,11 +132,11 @@ export function OwnersView() {
       )}
       <section className="pn pb st-1l">
         <div className="st-bar" style={{ padding: "0 0 8px" }}>
-          <input className="inp st-q" type="search" aria-label="Owner" value={q} placeholder="Find owner" onChange={(e) => { setQ(e.target.value); update({ q: e.target.value }); }} />
+          <FilterInput className="inp st-q" aria-label="Owner" value={q} placeholder="Find owner" onCommit={(v) => update({ q: v })} />
           <span className="note" style={{ fontSize: 12.5 }}>Owner is read from the storage group name, else from the cluster or namespace using it. Written is PowerMax only.</span>
         </div>
         <PagedTable<OwnerCap>
-          queryKey={["capowners", dq, sort]}
+          queryKey={["capowners", q, sort]}
           url={url}
           columns={ownerColumns}
           sort={sort || "-size"}
@@ -157,20 +156,19 @@ export function GroupsView() {
   const sort = sp.get("sort") ?? "";
   const owner = sp.get("owner") ?? "";
   const array = sp.get("array") ?? "";
-  const [q, setQ] = useState(sp.get("q") ?? "");
-  const dq = useDebounced(q, 250);
+  const q = sp.get("q") ?? "";
   const groups = useQuery({ queryKey: ["groups"], queryFn: ({ signal }) => api<{ Array: string; Devices: number }[]>("/api/groups", signal), retry: false });
   const arrays = useMemo(() => {
     const m = new Map<string, number>();
     for (const g of groups.data ?? []) m.set(g.Array, (m.get(g.Array) ?? 0) + 1);
     return [...m].sort((a, b) => b[1] - a[1]);
   }, [groups.data]);
-  const url = useMemo(() => (offset: number, limit: number) => `/api/capacity/groups${qs({ q: dq, owner, array, sort, offset, limit })}`, [dq, owner, array, sort]);
+  const url = useMemo(() => (offset: number, limit: number) => `/api/capacity/groups${qs({ q, owner, array, sort, offset, limit })}`, [q, owner, array, sort]);
   return (
     <>
       <section className="pn pb st-1l">
         <div className="st-bar" style={{ padding: "0 0 8px" }}>
-          <input className="inp st-q" type="search" aria-label="Storage group" value={q} placeholder="Find storage group" onChange={(e) => { setQ(e.target.value); update({ q: e.target.value }); }} />
+          <FilterInput className="inp st-q" aria-label="Storage group" value={q} placeholder="Find storage group" onCommit={(v) => update({ q: v })} />
           <select className="sel" aria-label="Array" value={array} onChange={(e) => update({ array: e.target.value })}>
             <option value="">All arrays</option>
             {arrays.map(([a, n]) => <option key={a} value={a}>{arrayLabel(a)} ({num(n)})</option>)}
@@ -179,7 +177,7 @@ export function GroupsView() {
           <span className="note" style={{ fontSize: 12.5 }}>Given is the sum of device sizes; written is what Unisphere reports allocated.</span>
         </div>
         <PagedTable<GroupCap>
-          queryKey={["capgroups", dq, owner, array, sort]}
+          queryKey={["capgroups", q, owner, array, sort]}
           url={url}
           columns={groupColumns}
           sort={sort || "-size"}

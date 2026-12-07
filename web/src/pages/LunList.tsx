@@ -1,11 +1,11 @@
 import "./storage.css";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayLabel, bytes, enc, num, platformName, platformOf, qs, type Estate, type LUNRow, type Summary } from "../api";
 import { PagedTable } from "../components/PagedTable";
-import { useDebounced } from "../components/SearchBox";
+import { FilterInput } from "../components/FilterInput";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
 
 type ArrayGroup = { Array: string; Group: string; Devices: number };
@@ -48,8 +48,7 @@ export function LunList() {
   const slow = sp.get("slow") === "1";
   const group = sp.get("group") ?? "";
   const sort = sp.get("sort") ?? "";
-  const [q, setQ] = useState(sp.get("q") ?? "");
-  const dq = useDebounced(q, 250);
+  const q = sp.get("q") ?? "";
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
   const groups = useQuery({ queryKey: ["groups"], queryFn: ({ signal }) => api<ArrayGroup[]>("/api/groups", signal), retry: false });
@@ -67,7 +66,7 @@ export function LunList() {
     setSp(n, { replace: true });
   };
   const set = (k: string, v: string) => update({ [k]: v });
-  const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ q: dq, kind, array, group, slow: slow ? "1" : "", sort, offset, limit })}`, [dq, kind, array, group, slow, sort]);
+  const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ q, kind, array, group, slow: slow ? "1" : "", sort, offset, limit })}`, [q, kind, array, group, slow, sort]);
   const s = sum.data?.Summary;
   const counts = s?.LUNsByKind ?? {};
   const slowGroups = est.data?.Groups ?? [];
@@ -89,7 +88,7 @@ export function LunList() {
       <div className="st-head"><h1>LUNs and devices{s && <small>{num(s.LUNs)}</small>}</h1></div>
 
       <section className="pn st-bar" aria-label="Filters">
-        <input className="inp mono st-q" type="search" aria-label="Device ID or NAA" value={q} placeholder="Device ID or NAA" onChange={(e) => { setQ(e.target.value); set("q", e.target.value); }} />
+        <FilterInput className="inp mono st-q" aria-label="Device ID or NAA" value={q} placeholder="Device ID or NAA" onCommit={(v) => set("q", v)} />
         <select className="sel" aria-label="Used by" value={kind} onChange={(e) => set("kind", e.target.value)}>
           <option value="">Any use{s ? ` (${num(s.LUNs)})` : ""}</option>
           {kinds.map(([k, label]) => <option key={k} value={k}>{label} ({num(counts[k] ?? 0)})</option>)}
@@ -106,7 +105,7 @@ export function LunList() {
           </button>
         </div>
         {group && <button type="button" className="tog" aria-pressed onClick={() => set("group", "")} title="Remove this filter">{group.split("/")[1]} on {arrayLabel(group.split("/")[0])}</button>}
-        {active && <button type="button" className="linkish" onClick={() => { setQ(""); setSp(new URLSearchParams(sort ? { sort } : {}), { replace: true }); }}>Clear</button>}
+        {active && <button type="button" className="linkish" onClick={() => { setSp(new URLSearchParams(sort ? { sort } : {}), { replace: true }); }}>Clear</button>}
         <select className="sel st-push" aria-label="Sort by" value={sortVal} onChange={(e) => set("sort", e.target.value)}>
           {sorts.map(([k, label]) => <option key={k} value={k}>Sort: {label}</option>)}
         </select>
@@ -119,7 +118,7 @@ export function LunList() {
 
       <section className="pn pb st-1l">
         <PagedTable<LUNRow>
-          queryKey={["luns", dq, kind, array, group, slow, sort]}
+          queryKey={["luns", q, kind, array, group, slow, sort]}
           url={url}
           columns={columns}
           sort={sort || (slow ? "" : "naa")}

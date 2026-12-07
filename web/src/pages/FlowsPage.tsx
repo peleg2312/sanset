@@ -2,7 +2,7 @@ import { Fragment, memo, useEffect, useRef, useState, type CSSProperties } from 
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, enc, num, qs } from "../api";
-import { useDebounced } from "../components/SearchBox";
+import { FilterInput } from "../components/FilterInput";
 import { Spark } from "../components/Stats";
 import { Failed, Loading } from "../components/Status";
 import "./fabric.css";
@@ -136,8 +136,7 @@ export function FlowsPage() {
   const fabric = sp.get("fabric") ?? "";
   const sw = sp.get("switch") ?? "";
   const range = sp.get("range") ?? "6h";
-  const [q, setQ] = useState(sp.get("q") ?? "");
-  const dq = useDebounced(q, 250);
+  const dq = sp.get("q") ?? "";
   const [open, setOpen] = useState<string | null>(null);
   const offset = Math.max(0, Number(sp.get("offset")) || 0);
   // Any filter change starts again at the first page.
@@ -224,7 +223,7 @@ export function FlowsPage() {
           </select>
         </label>
         <label className="fz-f grow"><span className="sr-only">Filter</span>
-          <input className="inp" type="search" value={q} placeholder="Filter: host, cluster, WWPN or switch port" onChange={(e) => { setQ(e.target.value); set("q", e.target.value); }} />
+          <FilterInput className="inp" value={dq} aria-label="Filter" placeholder="Filter: host, cluster, WWPN or switch port" onCommit={(v) => set("q", v)} />
         </label>
       </section>
 

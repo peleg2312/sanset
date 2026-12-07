@@ -1,11 +1,11 @@
 import "./storage.css";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayLabel, bytes, enc, num, qs, type OCPCluster, type OCPSummary, type PVRow } from "../api";
 import { PagedTable } from "../components/PagedTable";
-import { useDebounced } from "../components/SearchBox";
+import { FilterInput } from "../components/FilterInput";
 import { Failed, Loading } from "../components/Status";
 import { LatencyCell, SparkCell, useStat } from "../components/Stats";
 
@@ -119,8 +119,7 @@ export function OcpPage() {
   const cls = sp.get("class") ?? "";
   const hl = sp.get("health") ?? "";
   const sort = sp.get("sort") ?? "-lat";
-  const [q, setQ] = useState(sp.get("q") ?? "");
-  const dq = useDebounced(q, 250);
+  const q = sp.get("q") ?? "";
   const sum = useQuery({ queryKey: ["ocp"], queryFn: ({ signal }) => api<OCPSummary>("/api/ocp", signal) });
   const set = (k: string, v: string) => {
     const n = new URLSearchParams(sp);
@@ -128,7 +127,7 @@ export function OcpPage() {
     else n.delete(k);
     setSp(n, { replace: true });
   };
-  const url = useMemo(() => (offset: number, limit: number) => `/api/ocp/pvs${qs({ q: dq, cluster, ns, backend, class: cls, health: hl, sort, offset, limit })}`, [dq, cluster, ns, backend, cls, hl, sort]);
+  const url = useMemo(() => (offset: number, limit: number) => `/api/ocp/pvs${qs({ q, cluster, ns, backend, class: cls, health: hl, sort, offset, limit })}`, [q, cluster, ns, backend, cls, hl, sort]);
   if (sum.isPending) return <Loading what="OpenShift volumes" />;
   if (sum.isError) return <Failed error={sum.error} />;
   const cs = sum.data.Clusters ?? [];
@@ -142,7 +141,7 @@ export function OcpPage() {
   const t = cs.reduce((a, c) => ({ pvs: a.pvs + c.PVs, size: a.size + c.SizeBytes, unbound: a.unbound + c.Unbound, nopods: a.nopods + c.NoPods, unlinked: a.unlinked + c.Unlinked }),
     { pvs: 0, size: 0, unbound: 0, nopods: 0, unlinked: 0 });
   const by = (k: string) => cs.reduce((n, c) => n + (c.Backends[k] ?? 0), 0);
-  const clear = () => { setQ(""); setSp(new URLSearchParams(sort !== "-lat" ? { sort } : {}), { replace: true }); };
+  const clear = () => { setSp(new URLSearchParams(sort !== "-lat" ? { sort } : {}), { replace: true }); };
   const filtered = cluster || ns || backend || cls || hl || q;
   return (
     <>
@@ -163,7 +162,7 @@ export function OcpPage() {
       </div>
 
       <section className="pn st-bar" aria-label="Filters">
-        <input className="inp st-q" type="search" aria-label="Find" value={q} placeholder="Claim, PV, pod or NAA" onChange={(e) => { setQ(e.target.value); set("q", e.target.value); }} />
+        <FilterInput className="inp st-q" aria-label="Find" value={q} placeholder="Claim, PV, pod or NAA" onCommit={(v) => set("q", v)} />
         <select className="sel" aria-label="Cluster" value={cluster} onChange={(e) => set("cluster", e.target.value)}>
           <option value="">All clusters</option>
           {cs.map((c) => <option key={c.Name} value={c.Name}>{c.Name} ({num(c.PVs)})</option>)}
@@ -203,7 +202,7 @@ export function OcpPage() {
         </aside>
         <section className="pn pb st-1l">
           <PagedTable<PVRow>
-            queryKey={["ocp-pvs", dq, cluster, ns, backend, cls, hl, sort]}
+            queryKey={["ocp-pvs", q, cluster, ns, backend, cls, hl, sort]}
             url={url}
             columns={columns}
             sort={sort}
