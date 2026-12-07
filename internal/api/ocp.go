@@ -17,8 +17,9 @@ import (
 // paged PV list) and /api/pflexstats (PowerFlex volume latency cells).
 
 func (s *Server) ocpRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/ocp", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		return t.OpenShift(r.Context())
+	// Whole-estate sums over ~12k PVs (~100 ms): once per snapshot.
+	mux.HandleFunc("GET /api/ocp", s.snapCached("ocp", func(ctx context.Context, t *topology.Snapshot) (any, error) {
+		return t.OpenShift(ctx)
 	}))
 	mux.HandleFunc("GET /api/ocp/pvs", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		q := r.URL.Query()
