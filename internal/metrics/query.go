@@ -17,6 +17,19 @@ type VMClient struct {
 	Client *http.Client
 }
 
+// defaultClient is shared by every VMClient without its own Client, so the
+// process keeps one pool of keep-alive connections to vmauth. A client per
+// query left a Transport (and its idle connections and file descriptors)
+// behind on every call.
+var defaultClient = &http.Client{
+	Timeout: 20 * time.Second,
+	Transport: &http.Transport{
+		Proxy:               nil, // dark site: never through a proxy
+		MaxIdleConnsPerHost: 32,
+		IdleConnTimeout:     90 * time.Second,
+	},
+}
+
 // Series is one time series: its labels and [unix seconds, value] points.
 type Series struct {
 	Labels map[string]string
@@ -37,7 +50,7 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 	}
 	hc := c.Client
 	if hc == nil {
-		hc = &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: nil}}
+		hc = defaultClient
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
