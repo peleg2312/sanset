@@ -49,3 +49,25 @@ func TestNewVMClientExternal(t *testing.T) {
 		t.Fatal("want TLS error without ca_file")
 	}
 }
+
+// A bearer token instead of basic auth, and the lab-only certificate skip.
+func TestNewVMClientBearerInsecure(t *testing.T) {
+	var gotAuth string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"result":[]}}`))
+	}))
+	defer srv.Close()
+	tok := filepath.Join(t.TempDir(), "tok")
+	_ = os.WriteFile(tok, []byte("abc\n"), 0o600)
+	c, err := NewVMClient(srv.URL, config.MetricsRead{BearerTokenFile: tok, InsecureSkipVerify: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.QueryRange(context.Background(), "up", time.Unix(0, 0), time.Unix(60, 0), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if gotAuth != "Bearer abc" {
+		t.Fatalf("auth %q", gotAuth)
+	}
+}

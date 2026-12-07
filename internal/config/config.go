@@ -52,6 +52,9 @@ type API struct {
 	CheckIgnores []CheckIgnore `yaml:"check_ignores"`
 	MCP          MCP           `yaml:"mcp"` // SANset as a read-only MCP server at /mcp
 	AI           AI            `yaml:"ai"`  // in-app assistant through the site's model gateway
+	// MetricsDB is the metrics database as deployed (the chart writes it, for
+	// the Settings screen; SANset reads through vmauth_url and metrics).
+	MetricsDB MetricsDB `yaml:"metrics_db"`
 	// Thresholds decide what is slow or busy. Empty fields take the defaults.
 	Thresholds Thresholds `yaml:"thresholds"`
 	// Settings is the Settings screen: who may change SANset's own config
@@ -97,9 +100,12 @@ type OwnerRule struct {
 // already runs (vmauth_url pointing outside the chart). The bundled vmauth
 // needs none.
 type MetricsRead struct {
-	Username     string `yaml:"username"`      // basic auth
-	PasswordFile string `yaml:"password_file"` // e.g. /etc/sanset/secrets/vm-read
-	CAFile       string `yaml:"ca_file"`       // for an https:// URL with an internal CA
+	Username        string `yaml:"username"`          // basic auth
+	PasswordFile    string `yaml:"password_file"`     // e.g. /etc/sanset/secrets/vm-read
+	BearerTokenFile string `yaml:"bearer_token_file"` // instead of basic auth: Authorization: Bearer <file content>
+	CAFile          string `yaml:"ca_file"`           // for an https:// URL with an internal CA
+	// InsecureSkipVerify skips the certificate check (lab only; off by default).
+	InsecureSkipVerify bool `yaml:"insecure_skip_verify"`
 }
 
 // Auth is sign-in with an Active Directory username and password. SANset

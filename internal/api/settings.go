@@ -125,6 +125,7 @@ type settingsResp struct {
 	AIKey      bool                 `json:"ai_key"` // a key file is set in config.yaml
 	Fixed      []fixedSetting       `json:"fixed"`  // shown, changed only in config.yaml / Helm values
 	History    []config.Change      `json:"history"`
+	Metrics    metricsView          `json:"metrics"` // metrics database: deployed and planned
 	Error      string               `json:"error,omitempty"`
 }
 
@@ -177,7 +178,7 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 	sc := s.Settings
 	can, why, _ := s.canEditSettings(r)
 	out := &settingsResp{CanEdit: can, Why: why, Demo: sc.Demo, Where: sc.Store.Where(), Version: ver,
-		Changed: ov.Sections(), Defaults: config.DefaultThresholds, History: []config.Change{}}
+		Changed: ov.Sections(), Defaults: config.DefaultThresholds, History: []config.Change{}, Metrics: buildMetricsView(base, ov)}
 	raw := ov.Apply(base)
 	eff, err := config.Effective(raw)
 	if err != nil {
@@ -450,6 +451,8 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 		}
 		ov.Thresholds = &in
 		return what, nil
+	case "metrics":
+		return setMetricsSection(ov, v, reset)
 	case "ai":
 		if reset {
 			if ov.AI == nil {
