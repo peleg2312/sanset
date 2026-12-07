@@ -24,8 +24,6 @@ const soon: [string, string][] = [
   ["Latency heatmap", "step 5"],
   ["SAN flows", "needs MDS analytics"],
   ["OpenShift volumes", "step 5"],
-  ["Capacity", "step 5"],
-  ["Reclaim and risks", "step 5"],
   ["Sources and versions", "step 5"],
 ];
 
@@ -54,6 +52,9 @@ export function Layout() {
           <NavLink to="/luns">LUNs and devices</NavLink>
           <NavLink to="/fabric">Fabrics and zones</NavLink>
           <NavLink to="/impact">Maintenance impact</NavLink>
+          <span className="grp">Plan and clean up</span>
+          <NavLink to="/capacity">Capacity</NavLink>
+          <NavLink to="/reclaim">Reclaim and risks</NavLink>
           <span className="grp">Coming next</span>
           {soon.map(([label, when]) => (
             <span key={label} className="soon" aria-disabled="true">

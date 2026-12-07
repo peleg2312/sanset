@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strconv"
 	"strings"
@@ -22,10 +23,11 @@ type Collector struct {
 
 	arrays   []string
 	invAt    time.Time
-	sgIDs    map[string][]string  // array -> storage group ids (hourly)
-	counts   map[string][2]int    // array -> volumes, storage groups
-	lastEnd  map[string]time.Time // array/category -> newest stored source timestamp
-	maxHours int                  // refill reach, default 24 (the largest time_range Unisphere accepts)
+	sgIDs    map[string][]string      // array -> storage group ids (hourly)
+	counts   map[string][2]int        // array -> volumes, storage groups
+	srps     map[string][]SRPCapacity // array -> pool capacity (hourly)
+	lastEnd  map[string]time.Time     // array/category -> newest stored source timestamp
+	maxHours int                      // refill reach, default 24 (the largest time_range Unisphere accepts)
 	refill   atomic.Pointer[time.Time]
 }
 
@@ -35,7 +37,7 @@ func (col *Collector) RefillFrom(t time.Time) { col.refill.Store(&t) }
 
 // NewCollector wraps a client.
 func NewCollector(c *Client) *Collector {
-	return &Collector{c: c, sgIDs: map[string][]string{}, counts: map[string][2]int{}, lastEnd: map[string]time.Time{}, maxHours: 24}
+	return &Collector{c: c, sgIDs: map[string][]string{}, counts: map[string][2]int{}, srps: map[string][]SRPCapacity{}, lastEnd: map[string]time.Time{}, maxHours: 24}
 }
 
 // Result of one cycle.
@@ -82,6 +84,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		r.State = append(r.State,
 			metrics.NewSample("sanset_powermax_volumes", float64(cnt[0]), now, labels...),
 			metrics.NewSample("sanset_powermax_storage_groups", float64(cnt[1]), now, labels...))
+		r.State = append(r.State, srpSamples(src.Name, a, col.srps[a], now)...)
 
 		for _, cat := range src.Unisphere.Categories {
 			key := a + "/" + cat
@@ -153,6 +156,13 @@ func (col *Collector) inventory(ctx context.Context) error {
 		}
 		col.sgIDs[a] = sgs
 		col.counts[a] = [2]int{len(vols), len(sgs)}
+		// Capacity is best effort: a failed read keeps last hour's numbers
+		// and never blocks the performance pull.
+		if srps, err := col.c.SRPs(ctx, ver.APIVersion, a); err != nil {
+			slog.Warn("unisphere srp capacity", "source", col.c.src.Name, "array", a, "err", err)
+		} else {
+			col.srps[a] = srps
+		}
 	}
 	col.arrays, col.invAt = arrays, time.Now()
 	return nil

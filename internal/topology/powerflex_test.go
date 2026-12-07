@@ -63,4 +63,28 @@ func TestPowerFlexJoinAndDeleteCheck(t *testing.T) {
 	if issues["powerflex_volume_unmapped"] != 1 {
 		t.Errorf("issues %v", issues)
 	}
+
+	rc, err := s.Reclaim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]ReclaimItem{}
+	for _, it := range rc.Items {
+		got[it.Kind+":"+it.Name] = it
+	}
+	if it, ok := got["powerflex:orphan"]; !ok || it.Safe || it.Where != "pflex-dc1" {
+		t.Errorf("orphan volume: %+v (no OpenShift data, so never safe)", it)
+	}
+	if it, ok := got["lun:"+esxOnly]; !ok || it.SizeBytes != 1024*1024 || it.Safe {
+		t.Errorf("ESXi-only unused volume: %+v", it)
+	}
+	if _, ok := got["lun:"+shared]; ok {
+		t.Error("a volume mapped to a Linux SDC is in use, not a candidate")
+	}
+	if rc.Totals["powerflex"].Count != 1 || rc.FabricRead {
+		t.Errorf("totals %+v fabric %v", rc.Totals, rc.FabricRead)
+	}
+	if again, _ := s.Reclaim(ctx); again != rc {
+		t.Error("reclaim not cached per snapshot")
+	}
 }

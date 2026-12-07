@@ -216,6 +216,20 @@ func TestBuildAtScale(t *testing.T) {
 	if rows[0].Switch == "" || len(rows[0].Targets) != 2 {
 		t.Errorf("vm path has no fabric hop: %+v", rows[0])
 	}
+	t0 = time.Now()
+	rc, err := s.Reclaim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("reclaim: %d items, %d risks, %v", len(rc.Items), len(rc.Risks), time.Since(t0))
+	if d := time.Since(t0); d > 10*time.Second {
+		t.Errorf("reclaim took %v", d)
+	}
+	for _, r := range rc.Risks {
+		if r.Kind == "single_fabric" && r.Count != 0 {
+			t.Errorf("dual-fabric estate has %d single-fabric VMs", r.Count)
+		}
+	}
 	for _, tc := range [][2]string{{"switch", "mds-a1"}, {"fabric", "B"}, {"port", "mds-a1/fc1/1"}} {
 		t0 = time.Now()
 		im, err := s.Impact(ctx, tc[0], tc[1])

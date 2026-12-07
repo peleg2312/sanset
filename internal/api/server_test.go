@@ -101,6 +101,13 @@ func TestEndpoints(t *testing.T) {
 	if code := get(t, h, "/api/fabric/nope", nil); code != 404 {
 		t.Errorf("missing switch: %d", code)
 	}
+	var rc reclaimResp
+	if code := get(t, h, "/api/reclaim?kind=lun&limit=1", &rc); code != 200 || rc.Total < 1 || len(rc.Rows) != 1 || rc.Rows[0].Kind != "lun" {
+		t.Errorf("reclaim: %d %+v", code, rc)
+	}
+	if code := get(t, h, "/api/capacity", nil); code != 503 {
+		t.Errorf("capacity without metrics store: %d", code)
+	}
 	if code := get(t, h, "/api/vms/vc-a/db01/latency", nil); code != 503 {
 		t.Errorf("latency without metrics store: %d", code)
 	}

@@ -104,6 +104,8 @@ export const issueText: Record<string, string> = {
   zone_member_unresolved: "Zone member without a pWWN",
   powerflex_volume_unmapped: "PowerFlex volume mapped to no SDC",
   pv_unbound: "OpenShift PV released but still holding a device",
+  single_fabric: "VM with storage on one fabric only",
+  zone_member_offline: "Active zone with a member that is logged in nowhere",
 };
 export type Switch = { Name: string; Fabric: string; Collected: string; ZonesRead: boolean; Ports: number; PortsUp: number; Logins: number; HostHBAs: number };
 export type PortLogin = { WWPN: string; VC: string; Host: string; Zones: number };
@@ -113,3 +115,12 @@ export type FabricOverview = { Switches: Switch[] | null; FIs: FI[] | null };
 export type SwitchDetail = Switch & { PortList: SwitchPort[] | null };
 export type ImpactVM = { VC: string; Name: string; Host: string; Devices: number };
 export type Impact = { Target: string; Lanes: number; Unknown: number; LoseAccessCount: number; LoseRedundancyCount: number; LoseAccess: ImpactVM[] | null; LoseRedundancy: ImpactVM[] | null };
+export type Pool = {
+  Platform: string; Array: string; Name: string; Used: number; Total: number; Subscribed: number;
+  GrowthPerDay: number; DaysLeft: number | null; DaysLow: number | null; DaysHigh: number | null; History: [number, number][] | null;
+};
+export type Capacity = { Window: string; Pools: Pool[]; Errors: string[] | null };
+export type ReclaimItem = { Kind: string; Ref: string; Name: string; Where: string; SizeBytes: number; Detail: string; Safe: boolean; Reason: string };
+export type ReclaimTotal = { Count: number; Safe: number; Bytes: number };
+export type Risk = { Kind: string; Count: number; Examples: string[] | null };
+export type Reclaim = { Totals: Record<string, ReclaimTotal>; Risks: Risk[]; FabricRead: boolean; Rows: ReclaimItem[]; Total: number };

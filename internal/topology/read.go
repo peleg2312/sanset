@@ -5,10 +5,16 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"sync"
 )
 
 // Snapshot is a read-only handle on a topology.db.
-type Snapshot struct{ db *sql.DB }
+type Snapshot struct {
+	db *sql.DB
+
+	mu      sync.Mutex
+	reclaim *Reclaim // cached: a snapshot never changes
+}
 
 // Open opens a snapshot read-only and checks its schema version.
 func Open(path string) (*Snapshot, error) {

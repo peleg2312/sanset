@@ -26,6 +26,8 @@ type Server struct {
 	Snaps   *Snapshots
 	Metrics *VMClient // nil: latency endpoints answer 503
 	UI      fs.FS     // built web/dist; nil: no UI
+
+	capCache capCache
 }
 
 // Handler builds the routes.
@@ -108,6 +110,10 @@ func (s *Server) Handler() http.Handler {
 			}, nil
 		})(w, r)
 	})
+	mux.HandleFunc("GET /api/capacity", s.capacity)
+	mux.HandleFunc("GET /api/reclaim", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		return reclaimPage(r, t)
+	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if _, err := s.Snaps.Get(); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
