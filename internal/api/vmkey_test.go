@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"math"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
@@ -136,7 +137,7 @@ func TestVMNameClash(t *testing.T) {
 	if st[ka] == nil || st[kb] == nil || st[ka].Write == nil || st[kb].Write == nil {
 		t.Fatalf("vmstats: %+v", st)
 	}
-	if *st[ka].Write != *ha.Write.Now || *st[kb].Write != *hb.Write.Now {
+	if !near(*st[ka].Write, *ha.Write.Now) || !near(*st[kb].Write, *hb.Write.Now) {
 		t.Errorf("vmstats %v / %v, hops %v / %v", *st[ka].Write, *st[kb].Write, *ha.Write.Now, *hb.Write.Now)
 	}
 	if len(st[ka].Spark) == 0 || len(st[kb].Spark) == 0 || st[ka].Spark[len(st[ka].Spark)-1] < 20 || st[kb].Spark[len(st[kb].Spark)-1] > 5 {
@@ -165,7 +166,7 @@ func TestVMNameClash(t *testing.T) {
 		if s.Name == name {
 			slowA = slowA || s.VC == a.VC
 			slowB = slowB || s.VC == b.VC
-			if s.VC == a.VC && (s.Now == nil || *s.Now != *ha.Write.Now) {
+			if s.VC == a.VC && (s.Now == nil || !near(*s.Now, *ha.Write.Now)) {
 				t.Errorf("slow list: %s at %v, hops say %v", ka, fv(s.Now), *ha.Write.Now)
 			}
 		}
@@ -177,7 +178,7 @@ func TestVMNameClash(t *testing.T) {
 	var da, dbg Diagnosis
 	get(t, h, "/api/vms/"+ka+"/diagnosis", &da)
 	get(t, h, "/api/vms/"+kb+"/diagnosis", &dbg)
-	if da.VM.WriteNow == nil || dbg.VM.WriteNow == nil || *da.VM.WriteNow != *ha.Write.Now || *dbg.VM.WriteNow != *hb.Write.Now {
+	if da.VM.WriteNow == nil || dbg.VM.WriteNow == nil || !near(*da.VM.WriteNow, *ha.Write.Now) || !near(*dbg.VM.WriteNow, *hb.Write.Now) {
 		t.Errorf("diagnosis write now %v / %v, hops %v / %v", fv(da.VM.WriteNow), fv(dbg.VM.WriteNow), *ha.Write.Now, *hb.Write.Now)
 	}
 	if !da.VM.Slow || dbg.VM.Slow {
@@ -199,3 +200,7 @@ func fv(p *float64) any {
 	}
 	return *p
 }
+
+// near: the demo's numbers move with the clock, and a slow run (-race) can
+// read the same VM a moment apart; a namesake's numbers differ by far more.
+func near(a, b float64) bool { return math.Abs(a-b) <= 0.01*math.Max(math.Abs(a), math.Abs(b))+1e-6 }
