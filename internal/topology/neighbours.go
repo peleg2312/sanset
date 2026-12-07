@@ -48,8 +48,7 @@ JOIN pmax_ports pp ON pp.wwpn = b.wwpn`, func(rs *sql.Rows) error {
 	}
 	// Group -> hosts that see its devices.
 	sets := map[GroupKey]map[string]bool{}
-	err = s.each(ctx, `SELECT DISTINCT v.array, g.sg, hl.host_id FROM pmax_vol_sgs g
-JOIN pmax_volumes v ON v.id = g.volume JOIN host_luns hl ON hl.lun_id = v.lun_id`, func(rs *sql.Rows) error {
+	err = s.each(ctx, `SELECT array, sg, host_id FROM pmax_sg_hosts`, func(rs *sql.Rows) error {
 		var k GroupKey
 		var id int64
 		if err := rs.Scan(&k.Array, &k.Group, &id); err != nil {

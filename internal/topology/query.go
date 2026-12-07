@@ -473,11 +473,13 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 	return w, args, rank, false
 }
 
-// lunGroupSQL is the PowerMax array and first storage group a LUN row shows.
+// lunArraySQL and lunGroupSQL are the PowerMax array and first storage group
+// a LUN row shows, and lunSizeSQL its size: the datastore's, else the PowerMax
+// or PowerFlex volume's. The builder stores them in luns.pm_array, pm_group
+// and size_bytes (addCounts); reads use those columns.
 const lunArraySQL = "COALESCE((SELECT m.array FROM pmax_volumes m WHERE m.lun_id = l.id LIMIT 1), '')"
 const lunGroupSQL = "COALESCE((SELECT min(g.sg) FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = l.id), '')"
 
-// lunSizeSQL is a LUN row's size: the datastore's, else the PowerMax or PowerFlex volume's.
 const lunSizeSQL = `COALESCE((SELECT max(d.size_bytes) FROM datastores d WHERE d.naa = l.naa),
            (SELECT max(m.size_bytes) FROM pmax_volumes m WHERE m.lun_id = l.id),
            (SELECT max(f.size_bytes) FROM pflex_volumes f WHERE f.lun_id = l.id), 0)`
@@ -492,7 +494,7 @@ func (s *Snapshot) LUNKeys(ctx context.Context, f LUNFilter) ([]LUNKey, error) {
 	if none {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT l.naa, "+lunArraySQL+", "+lunGroupSQL+" FROM luns l"+w+" ORDER BY l.naa", args...)
+	rows, err := s.db.QueryContext(ctx, "SELECT l.naa, l.pm_array, l.pm_group FROM luns l"+w+" ORDER BY l.naa", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -513,7 +515,7 @@ func (s *Snapshot) LUNKeys(ctx context.Context, f LUNFilter) ([]LUNKey, error) {
 // them. Those keys are worked out per row, so the API keeps this order for
 // the snapshot and reads one page at a time.
 func (s *Snapshot) LUNOrder(ctx context.Context, f LUNFilter, sort string) ([]string, error) {
-	col := map[string]string{"size": lunSizeSQL, "group": lunGroupSQL}[strings.TrimPrefix(sort, "-")]
+	col := map[string]string{"size": "l.size_bytes", "group": "l.pm_group"}[strings.TrimPrefix(sort, "-")]
 	if col == "" {
 		return nil, fmt.Errorf("cannot order LUNs by %q", sort)
 	}
@@ -564,9 +566,9 @@ func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow,
 	sortCol := ""
 	switch strings.TrimPrefix(p.Sort, "-") {
 	case "size":
-		sortCol = ", " + lunSizeSQL + " AS size_b"
+		sortCol = ", l.size_bytes AS size_b"
 	case "group":
-		sortCol = ", " + lunGroupSQL + " AS grp"
+		sortCol = ", l.pm_group AS grp"
 	}
 	if rank != "" && p.Sort == "" {
 		ob, sortCol = "rk.r, l.naa", ""
@@ -586,9 +588,9 @@ func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow,
 	rows, err := s.db.QueryContext(ctx, `SELECT l.id, l.naa, l.kind, l.rdm_no_hosts, l.host_count, l.datastore_count, l.rdm_vm_count,
   l.vm_count,
   COALESCE((SELECT group_concat(name, ', ') FROM (SELECT DISTINCT d.name FROM datastores d WHERE d.naa = l.naa LIMIT 5)),''),
-  `+lunSizeSQL+`,
+  l.size_bytes,
   COALESCE((SELECT m.array || char(9) || m.dev_id FROM pmax_volumes m WHERE m.lun_id = l.id LIMIT 1), ''),
-  `+lunGroupSQL+`,
+  l.pm_group,
   COALESCE((SELECT group_concat(name, ', ') FROM (SELECT v.name FROM vm_rdms r JOIN vms v ON v.id = r.vm_id WHERE r.lun_id = l.id ORDER BY v.name LIMIT 3)), '')
 FROM luns l WHERE l.id IN (?`+strings.Repeat(",?", len(ids)-1)+")", in...)
 	if err != nil {
