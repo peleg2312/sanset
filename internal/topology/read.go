@@ -13,7 +13,7 @@ import (
 
 // Snapshot is a read-only handle on a topology.db.
 type Snapshot struct {
-	db *sql.DB
+	db *stmtDB
 
 	mu       sync.Mutex
 	reclaim  *Reclaim              // cached: a snapshot never changes
@@ -44,7 +44,7 @@ func Open(path string) (*Snapshot, error) {
 		db.Close()
 		return nil, fmt.Errorf("open %s: schema %s, this build reads %d", path, v, SchemaVersion)
 	}
-	return &Snapshot{db: db}, nil
+	return &Snapshot{db: newStmtDB(db)}, nil
 }
 
 // Close releases the file.

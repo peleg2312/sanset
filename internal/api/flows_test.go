@@ -39,7 +39,7 @@ func TestFlows(t *testing.T) {
 	}
 	idx := map[string]int{"read_time_us_total": 0, "write_time_us_total": 1, "read_ios_total": 2, "write_ios_total": 3, "read_dal_us_total": 4, "write_dal_us_total": 5}
 	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query().Get("query")
+		q := r.FormValue("query")
 		var res []string
 		for k, v := range flows {
 			p := strings.Split(k, "|")
@@ -57,7 +57,7 @@ func TestFlows(t *testing.T) {
 					}
 				}
 			}
-			res = append(res, fmt.Sprintf(`{"metric":%s,"values":[[%s,"%g"]]}`, lab, r.URL.Query().Get("end"), val))
+			res = append(res, fmt.Sprintf(`{"metric":%s,"values":[[%s,"%g"]]}`, lab, r.FormValue("end"), val))
 		}
 		fmt.Fprintf(w, `{"status":"success","data":{"result":[%s]}}`, strings.Join(res, ","))
 	}))

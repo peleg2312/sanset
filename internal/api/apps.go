@@ -561,7 +561,7 @@ func (s *Server) loadApps(ctx context.Context, t *topology.Snapshot) (*appsResp,
 	// from the capacity breakdown), other devices ESXi sees (NetApp) by size.
 	if hs, err := t.Holdings(ctx); err == nil {
 		var alloc map[string][2]*float64
-		if b, err := s.breakdown(ctx, t); err == nil {
+		if b, err := s.breakdown(t); err == nil {
 			alloc = b.alloc
 			if b.summary.MetricsErr != "" {
 				out.MetricsErr = b.summary.MetricsErr

@@ -82,16 +82,18 @@ func (s *Server) neighbours(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("metrics store not configured"))
 		return
 	}
-	t, err := s.Snaps.Get()
+	ref, err := s.Snaps.Acquire()
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	v, err := s.neighCache.get("all", func() (*neighboursResp, error) {
+	defer ref.Release()
+	t := ref.Snap
+	v, err := s.neighCache.get("all", held(s.Snaps, t, func() (*neighboursResp, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()
 		return s.loadNeighbours(ctx, t)
-	})
+	}))
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return

@@ -126,7 +126,7 @@ func TestLatency(t *testing.T) {
 	queries := map[string]bool{}
 	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		queries[r.URL.Query().Get("query")] = true
+		queries[r.FormValue("query")] = true
 		mu.Unlock()
 		w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"vm":"db\"01"},"values":[[1765087500,"2.5"],[1765087800,"3"]]}]}}`))
 	}))
@@ -167,7 +167,7 @@ func TestFollowVerifiesChecksum(t *testing.T) {
 	}))
 	defer coll.Close()
 
-	s := &Snapshots{Dir: t.TempDir(), Grace: time.Millisecond}
+	s := &Snapshots{Dir: t.TempDir(), MaxHold: time.Millisecond}
 	bad = true
 	if err := s.fetch(context.Background(), coll.URL, coll.Client()); err == nil || !strings.Contains(err.Error(), "checksum") {
 		t.Fatalf("corrupt download accepted: %v", err)
@@ -201,7 +201,7 @@ func TestSnapshotResume(t *testing.T) {
 	os.WriteFile(newest, data, 0o600)
 	old := time.Now().Add(-time.Hour)
 	os.Chtimes(filepath.Join(dir, "topology-aaaa.db"), old, old)
-	s := &Snapshots{Dir: dir, Grace: time.Millisecond}
+	s := &Snapshots{Dir: dir, MaxHold: time.Millisecond}
 	s.resume()
 	if _, err := s.Get(); err != nil {
 		t.Fatal("no snapshot after resume")

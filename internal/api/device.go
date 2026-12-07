@@ -48,18 +48,20 @@ func (s *Server) deviceHealth(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("metrics store not configured"))
 		return
 	}
-	t, err := s.Snaps.Get()
+	ref, err := s.Snaps.Acquire()
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
+	defer ref.Release()
+	t := ref.Snap
 	naa := r.PathValue("naa")
-	sha, _ := s.Snaps.Info()
-	h, err := s.devCache.get(sha+"|"+naa, func() (*DeviceHealth, error) {
+	sha := ref.SHA
+	h, err := s.devCache.get(sha+"|"+naa, held(s.Snaps, t, func() (*DeviceHealth, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		return s.loadDevice(ctx, t, naa)
-	})
+	}))
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return

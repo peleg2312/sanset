@@ -18,9 +18,9 @@ func TestGapChecker(t *testing.T) {
 	empty := short.Add(-30 * time.Minute)
 	var gotQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotQuery = r.URL.Query().Get("query")
-		start, _ := strconv.ParseInt(r.URL.Query().Get("start"), 10, 64)
-		end, _ := strconv.ParseInt(r.URL.Query().Get("end"), 10, 64)
+		gotQuery = r.FormValue("query")
+		start, _ := strconv.ParseInt(r.FormValue("start"), 10, 64)
+		end, _ := strconv.ParseInt(r.FormValue("end"), 10, 64)
 		var vals [][2]any
 		for ts := start; ts <= end; ts += 300 {
 			switch ts {
@@ -65,8 +65,8 @@ func TestGapCheckerNewSource(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 3, 0, 0, time.UTC)
 	first := now.Truncate(5 * time.Minute).Add(-15 * time.Minute)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start, _ := strconv.ParseInt(r.URL.Query().Get("start"), 10, 64)
-		end, _ := strconv.ParseInt(r.URL.Query().Get("end"), 10, 64)
+		start, _ := strconv.ParseInt(r.FormValue("start"), 10, 64)
+		end, _ := strconv.ParseInt(r.FormValue("end"), 10, 64)
 		var vals [][2]any
 		for ts := start; ts <= end; ts += 300 {
 			if ts >= first.Unix() {

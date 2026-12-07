@@ -115,14 +115,16 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("metrics store not configured"))
 		return
 	}
-	t, err := s.Snaps.Get()
+	ref, err := s.Snaps.Acquire()
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
+	defer ref.Release()
+	t := ref.Snap
 	vc, name := r.PathValue("vc"), r.PathValue("name")
-	sha, _ := s.Snaps.Info()
-	d, err := s.diagCache.get(sha+"|"+vc+"/"+name, func() (*Diagnosis, error) {
+	sha := ref.SHA
+	d, err := s.diagCache.get(sha+"|"+vc+"/"+name, held(s.Snaps, t, func() (*Diagnosis, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		vm, err := t.VM(ctx, vc, name)
@@ -130,7 +132,7 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 			return nil, errNotFound
 		}
 		return s.loadDiagnosisIn(ctx, t, vm), nil
-	})
+	}))
 	if errors.Is(err, errNotFound) {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -184,11 +186,11 @@ func (s *Server) vmFlows(t *topology.Snapshot, hbas map[string]bool) ([]FlowRow,
 		return nil, nil
 	}
 	sha, _ := s.Snaps.Info()
-	set, err := s.flowCache.get(sha, func() (*flowSet, error) {
+	set, err := s.flowCache.get(sha, held(s.Snaps, t, func() (*flowSet, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		return s.loadFlows(ctx, t)
-	})
+	}))
 	if err != nil {
 		return nil, err
 	}

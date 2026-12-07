@@ -66,11 +66,11 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot, ai *appIndex
 		if s.Metrics == nil {
 			return nil, httpErr{http.StatusServiceUnavailable, errors.New("metrics store not configured")}
 		}
-		e, err := s.estateCache.get("estate", func() (*Estate, error) {
+		e, err := s.estateCache.get("estate", held(s.Snaps, t, func() (*Estate, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			return s.loadEstate(ctx, t)
-		})
+		}))
 		if err != nil {
 			return nil, httpErr{http.StatusBadGateway, err}
 		}
@@ -107,8 +107,20 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot, ai *appIndex
 		return lunPage(r.Context(), t, f, keys, p)
 	}
 	if key != "lat" && key != "iops" {
-		rows, total, err := t.ListLUNs(r.Context(), f, p)
-		return list(rows, total), err
+		// One page, cached a minute: the count and the ordered pick run over
+		// all 57k LUNs (with the slow filter, against every slow group), and on
+		// a bad day many people page the same slow-device list.
+		sha, _ := s.Snaps.Info()
+		ck := fmt.Sprintf("%s|%s|%s|%s|%s|%t|%q|%d|%d", sha, p.Sort, f.Q, f.Kind, f.Array, f.Groups != nil, f.Groups, p.Offset, p.Limit) + appKey
+		return s.lunListCache.get(ck, held(s.Snaps, t, func() (any, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			rows, total, err := t.ListLUNs(ctx, f, p)
+			if err != nil {
+				return nil, err
+			}
+			return list(rows, total), nil
+		}))
 	}
 	if s.Metrics == nil {
 		return nil, httpErr{http.StatusServiceUnavailable, errors.New("metrics store not configured: cannot sort by " + key)}
@@ -121,7 +133,11 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot, ai *appIndex
 		if err != nil {
 			return nil, httpErr{http.StatusBadGateway, err}
 		}
-		keys, err := t.LUNKeys(ctx, f)
+		// not the request's context: other requests (and background
+		// refreshes) wait on this load
+		lctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		keys, err := t.LUNKeys(lctx, f)
 		if err != nil {
 			return nil, err
 		}

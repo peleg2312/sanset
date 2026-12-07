@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,12 +21,22 @@ import (
 )
 
 // Snapshots holds the topology snapshot this replica serves and swaps in new
-// ones atomically. Readers call Get per request; an old snapshot is closed
-// a while after it was replaced, when no request can still be using it.
+// ones atomically. A request pins the snapshot it uses with Acquire and lets
+// go of it with Release; a replaced snapshot is closed (and its file removed)
+// once nothing holds it any more, or after MaxHold at the latest.
 type Snapshots struct {
-	cur   atomic.Pointer[current]
-	Dir   string // where downloads are kept
-	Grace time.Duration
+	cur atomic.Pointer[current]
+	Dir string // where downloads are kept
+	// MaxHold is how long a replaced snapshot may stay open for requests
+	// still holding it (default 15 minutes); then it is closed anyway.
+	MaxHold time.Duration
+	// MinHold keeps a replaced snapshot open at least this long even when no
+	// request holds it: handlers that only Get() it, and background cache
+	// refreshes, may still read it for a moment. The API sets 2 minutes.
+	MinHold time.Duration
+
+	mu   sync.Mutex // guards open and refs, retired and closed of every current
+	open map[*topology.Snapshot]*current
 }
 
 type current struct {
@@ -33,18 +44,133 @@ type current struct {
 	sha  string
 	path string
 	at   time.Time
+
+	refs    int  // requests holding it
+	retired bool // replaced: close when refs reach 0 (and MinHold has passed)
+	early   bool // refs reached 0 before MinHold: the MinHold timer closes it
+	closed  bool
+	remove  string // file to delete after close ("" keeps it)
+	timer   *time.Timer
 }
 
 // ErrNoSnapshot means nothing has been loaded yet.
 var ErrNoSnapshot = errors.New("no topology snapshot loaded yet")
 
-// Get returns the live snapshot.
+// errSnapshotGone means a background load asked for a snapshot that has
+// already been replaced and closed.
+var errSnapshotGone = errors.New("topology snapshot was replaced")
+
+// Get returns the live snapshot without pinning it: for a quick check only
+// (health, tests). Anything that queries it uses Acquire.
 func (s *Snapshots) Get() (*topology.Snapshot, error) {
 	c := s.cur.Load()
 	if c == nil {
 		return nil, ErrNoSnapshot
 	}
 	return c.snap, nil
+}
+
+// SnapRef is a pinned snapshot: it stays open until Release.
+type SnapRef struct {
+	Snap *topology.Snapshot
+	SHA  string // identity of the snapshot, for cache keys
+	s    *Snapshots
+	c    *current
+	once sync.Once
+}
+
+// Release lets go of the snapshot. Safe to call more than once.
+func (r *SnapRef) Release() {
+	if r == nil || r.c == nil {
+		return
+	}
+	r.once.Do(func() { r.s.unref(r.c) })
+}
+
+// Acquire pins the live snapshot for one request.
+func (s *Snapshots) Acquire() (*SnapRef, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.cur.Load()
+	if c == nil {
+		return nil, ErrNoSnapshot
+	}
+	c.refs++
+	return &SnapRef{Snap: c.snap, SHA: c.sha, s: s, c: c}, nil
+}
+
+// Hold pins t for work that outlives the request that acquired it (a
+// cache refresh that runs in the background). It fails when t has already
+// been closed.
+func (s *Snapshots) Hold(t *topology.Snapshot) (release func(), ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.open[t]
+	if c == nil || c.closed {
+		return nil, false
+	}
+	c.refs++
+	var once sync.Once
+	return func() { once.Do(func() { s.unref(c) }) }, true
+}
+
+// held wraps a cache load that reads t so it holds t while it runs: a load
+// may run in the background after its request has released the snapshot.
+func held[T any](s *Snapshots, t *topology.Snapshot, load func() (T, error)) func() (T, error) {
+	return func() (T, error) {
+		release, ok := s.Hold(t)
+		if !ok {
+			var zero T
+			return zero, errSnapshotGone
+		}
+		defer release()
+		return load()
+	}
+}
+
+func (s *Snapshots) unref(c *current) {
+	s.mu.Lock()
+	c.refs--
+	done := c.retired && c.refs == 0 && !c.closed && !c.early
+	if done {
+		c.closed = true
+	}
+	s.mu.Unlock()
+	if done {
+		s.closeOld(c, false)
+	}
+}
+
+// closeOld closes a replaced snapshot that is no longer held (or held too
+// long) and removes its file. The caller has set c.closed under s.mu.
+func (s *Snapshots) closeOld(c *current, forced bool) {
+	s.mu.Lock()
+	delete(s.open, c.snap)
+	s.mu.Unlock()
+	if c.timer != nil {
+		c.timer.Stop()
+	}
+	if forced {
+		slog.Warn("closing a replaced topology snapshot still in use", "sha256", short(c.sha), "after", s.maxHold())
+	}
+	c.snap.Close()
+	if c.remove != "" {
+		os.Remove(c.remove)
+	}
+}
+
+func (s *Snapshots) maxHold() time.Duration {
+	if s.MaxHold > 0 {
+		return s.MaxHold
+	}
+	return 15 * time.Minute
+}
+
+func short(sha string) string {
+	if len(sha) > 12 {
+		return sha[:12]
+	}
+	return sha
 }
 
 // Info returns the live snapshot's checksum and load time.
@@ -67,20 +193,53 @@ func (s *Snapshots) LoadFile(path string) error {
 }
 
 func (s *Snapshots) swap(n *current, removeOld bool) {
+	s.mu.Lock()
+	if s.open == nil {
+		s.open = map[*topology.Snapshot]*current{}
+	}
+	s.open[n.snap] = n
 	old := s.cur.Swap(n)
 	if old == nil {
+		s.mu.Unlock()
 		return
 	}
-	grace := s.Grace
-	if grace == 0 {
-		grace = 2 * time.Minute
+	old.retired = true
+	if removeOld && old.path != n.path {
+		old.remove = old.path
 	}
-	time.AfterFunc(grace, func() {
-		old.snap.Close()
-		if removeOld && old.path != n.path {
-			os.Remove(old.path)
+	if old.refs == 0 && s.MinHold <= 0 {
+		old.closed = true
+		s.mu.Unlock()
+		s.closeOld(old, false)
+		return
+	}
+	if s.MinHold > 0 {
+		// Not before MinHold; then at once if nothing holds it.
+		old.early = true
+		time.AfterFunc(s.MinHold, func() {
+			s.mu.Lock()
+			old.early = false
+			done := old.refs == 0 && !old.closed
+			if done {
+				old.closed = true
+			}
+			s.mu.Unlock()
+			if done {
+				s.closeOld(old, false)
+			}
+		})
+	}
+	old.timer = time.AfterFunc(s.maxHold(), func() {
+		s.mu.Lock()
+		if old.closed {
+			s.mu.Unlock()
+			return
 		}
+		old.closed = true
+		s.mu.Unlock()
+		s.closeOld(old, true)
 	})
+	s.mu.Unlock()
 }
 
 // Follow polls the collector's /topology.db every interval. A new snapshot is

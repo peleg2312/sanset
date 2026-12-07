@@ -338,16 +338,22 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			for i := n - 1; i >= 0; i-- {
 				t := last.Add(-time.Duration(i) * step)
 				rt := 0.3 + 0.5*noise(id, t.Unix())
-				if e.HotSGs[a][id] {
+				if e.HotSGs[a][id] || (cat == "SRP" && e.busyArray(a)) {
 					rt *= 15
 				}
 				row := map[string]any{"Timestamp": t.UnixMilli(), "HostIOs": math.Round(5000 * noise(id+"io", t.Unix())),
 					"ResponseTime": rt, "ReadResponseTime": rt * 0.8, "WriteResponseTime": rt * 1.3, "HostMBs": 200 * noise(id+"mb", t.Unix())}
 				if cat == "FEPort" || cat == "FEDirector" {
 					row["PercentBusy"] = 10 + 35*noise(id+"busy", t.Unix())
+					if e.busyArray(a) && fnvIdx(id[:min(len(id), 5)], 2) == 0 {
+						row["PercentBusy"] = 85 + 14*noise(id+"busy", t.Unix())
+					}
 				}
 				if cat == "FEDirector" {
 					row["QueueDepthUtilization"] = 5 + 20*noise(id+"qd", t.Unix())
+					if e.busyArray(a) && fnvIdx(id, 2) == 0 {
+						row["QueueDepthUtilization"] = 60 + 30*noise(id+"qd", t.Unix())
+					}
 				}
 				if cat == "RDFA" {
 					row = map[string]any{"Timestamp": t.UnixMilli(), "AvgCycleTime": 15.0, "TimeSinceLastSwitch": 15 * noise(id+"sw", t.Unix()),
@@ -389,7 +395,8 @@ func (e *Estate) SwitchName(i int) (name, fabric string) {
 
 type swPort struct {
 	name, wwpn string
-	up         bool
+	up, host   bool
+	array      int // the array behind an FE port, else -1
 }
 
 func portName(i int) string { return fmt.Sprintf("fc%d/%d", i/48+1, i%48+1) }
@@ -400,7 +407,7 @@ func (e *Estate) switchPorts(i int) []swPort {
 	f, k := i/half, i%half
 	ports := make([]swPort, e.Scale.PortsPerSwitch)
 	for p := range ports {
-		ports[p] = swPort{name: portName(p)}
+		ports[p] = swPort{name: portName(p), array: -1}
 	}
 	n := 0
 	for h, host := range e.Hosts {
@@ -409,7 +416,7 @@ func (e *Estate) switchPorts(i int) []swPort {
 		}
 		up := !(f == 1 && h < e.Scale.SingleFabricHosts)
 		if n < len(ports) {
-			ports[n] = swPort{name: portName(n), wwpn: host.HBA[f], up: up}
+			ports[n] = swPort{name: portName(n), wwpn: host.HBA[f], up: up, host: true, array: -1}
 		}
 		n++
 	}
@@ -417,7 +424,7 @@ func (e *Estate) switchPorts(i int) []swPort {
 	if k == 0 { // the ONTAP LIFs log in to the first switch of each fabric
 		for _, w := range e.NetAppLIFs[f] {
 			if back >= n {
-				ports[back] = swPort{name: portName(back), wwpn: w, up: true}
+				ports[back] = swPort{name: portName(back), wwpn: w, up: true, array: -1}
 				back--
 			}
 		}
@@ -428,7 +435,7 @@ func (e *Estate) switchPorts(i int) []swPort {
 		}
 		for p, w := range e.FEPorts[a] {
 			if p%2 == f && back >= n {
-				ports[back] = swPort{name: portName(back), wwpn: w, up: true}
+				ports[back] = swPort{name: portName(back), wwpn: w, up: true, array: a}
 				back--
 			}
 		}
@@ -500,13 +507,17 @@ func (e *Estate) MDS(i int) http.Handler {
 				var rows []any
 				for _, p := range ports {
 					st := "down"
-					if p.up {
+					if p.up && !e.flapping(p.wwpn, now) {
 						st = "up"
+					}
+					rate := 2e8
+					if p.array >= 0 && e.busyArray(p.array) {
+						rate = 3.8e9 // ~95% of 32 Gbps
 					}
 					c := float64(now) * (1 + 10*noise(name+p.name, 0))
 					row := map[string]any{"interface": p.name, "state": st, "port_vsan": vsan, "admin_mode": "auto", "oper_mode": "F",
 						"oper_speed": "32 Gbps", "port_wwn": fmt.Sprintf("20:%02x:00:3a:9c:%02x:00:01", (i*600+len(rows))%256, i),
-						"rx_rate_bytes_ps": int64(2e8 * noise(p.name, now/300)), "tx_rate_bytes_ps": int64(2e8 * noise(p.name+"t", now/300)),
+						"rx_rate_bytes_ps": int64(rate * noise(p.name, now/300)), "tx_rate_bytes_ps": int64(rate * (0.9 + 0.1*noise(p.name+"t", now/300))),
 						"rx_frames": int64(c), "tx_frames": int64(c * 0.9), "rx_bytes": int64(c * 2048), "tx_bytes": int64(c * 1900),
 						"rx_invalid_crc": int64(c / 1e7), "rx_error_frames": 0, "tx_error_frames": 0, "rx_discard_frames": 0, "tx_discard_frames": 0,
 						"description": "", "hw_addr": "", "port_mode": "F", "trunk_mode": "off", "fcot_type": "short wave laser", "beacon": "off"}
@@ -516,15 +527,20 @@ func (e *Estate) MDS(i int) http.Handler {
 			case "show interface counters detailed":
 				var rows []any
 				for _, p := range ports {
+					tw, loss, disc, zero := float64(now)*noise(name+p.name, 1), 0.0, 0.0, 0.0
+					if p.host && e.slowDrain(name, p.name) {
+						// 2.5 µs ticks: ~30% of every second without credits.
+						tw, loss, disc, zero = float64(now)*120000, float64(now/600), float64(now/20), float64(now*50)
+					}
 					rows = append(rows, map[string]any{"interface": p.name, "TABLE_total": map[string]any{"ROW_total": map[string]any{
-						"tx_wait_cnt": int64(float64(now) * noise(name+p.name, 1)), "rx_wait_cnt": int64(float64(now) * noise(name+p.name+"rx", 1)), "tx_credit_loss": 0, "rx_credit_loss": 0, "timeout_discards": 0,
-						"tx_wait_last_1s_percent": 0, "rx_bb_credit": 32, "tx_bb_credit": 32}}})
+						"tx_wait_cnt": int64(tw), "rx_wait_cnt": int64(float64(now) * noise(name+p.name+"rx", 1)), "tx_credit_loss": int64(loss), "rx_credit_loss": 0, "timeout_discards": int64(disc),
+						"tx_b2b_credit_transitions_to_zero": int64(zero), "tx_wait_last_1s_percent": 0, "rx_bb_credit": 32, "tx_bb_credit": 32}}})
 				}
 				body = map[string]any{"TABLE_interface": map[string]any{"ROW_interface": rows}}
 			case "show flogi database":
 				var rows []any
 				for n, p := range ports {
-					if p.wwpn != "" && p.up {
+					if p.wwpn != "" && p.up && !e.flapping(p.wwpn, now) {
 						rows = append(rows, map[string]any{"interface": p.name, "vsan": vsan, "fcid": fmt.Sprintf("0x%02x%04x", i+1, n),
 							"port_name": p.wwpn, "node_name": strings.Replace(p.wwpn, "20:00", "20:01", 1)})
 					}
@@ -789,16 +805,29 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 						}
 						continue
 					}
+					reb := e.rebuilding(idx)
 					if strings.HasSuffix(p, "LatencyInMicrosec") {
 						props[p] = 150 + 300*noise(id+p, now/60)
+						if reb {
+							props[p] = 3000 + 6000*noise(id+p, now/60)
+						}
 						continue
 					}
 					if strings.Contains(p, "Rebuild") || strings.Contains(p, "rebalance") {
+						if reb && strings.Contains(p, "Rebuild") {
+							n := int64(2000 + 2000*noise(id+p, now/60))
+							props[p] = map[string]any{"numOccured": n, "numSeconds": 5, "totalWeightInKb": n * 256}
+							continue
+						}
 						props[p] = map[string]any{"numOccured": 0, "numSeconds": 5, "totalWeightInKb": 0}
 						continue
 					}
 					n := int64(1000 + 4000*noise(id+p, now/60))
-					props[p] = map[string]any{"numOccured": n, "numSeconds": 5, "totalWeightInKb": n * int64(8+400*noise(id, 0))}
+					w := int64(8 + 400*noise(id, 0))
+					if reb && strings.Contains(p, "Latency") {
+						w = int64(3000 + 6000*noise(id+p, now/60))
+					}
+					props[p] = map[string]any{"numOccured": n, "numSeconds": 5, "totalWeightInKb": n * w}
 				}
 				out[s.Type][id] = props
 			}

@@ -3,7 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import "./fabric.css";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, enc, fmtDateTime, num, qs, type Issue, type SwitchDetail, type SwitchPort } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
@@ -26,6 +26,9 @@ type FabricSide = { Fabric: string; Switches: string[]; Ports: number; PortsUsed
 type FabricHealth = {
   Sides: FabricSide[] | null; Symmetry: { HostsOneFabric: number; HBAsNotLoggedIn: number; Zones: Record<string, number> };
   Maps: Record<string, PortCell[]>; Problems: ProblemPort[] | null; Hygiene: Record<string, number>; Examples: Issue[] | null; Metrics: boolean; Errors: string[] | null; PortsSeen: number;
+  // Problems holds only the worst ports (default 200) of the fabric and kind asked for;
+  // ProblemsTotal counts them all, ProblemCounts counts every problem port per state.
+  ProblemsTotal?: number; ProblemCounts?: Record<string, number> | null; Truncated?: boolean;
 };
 
 const stateLabel: Record<string, string> = { ok: "Healthy", busy: "Over 70% busy", drain: "Slow drain", errors: "Errors", down: "Link down", nozone: "Not zoned", unused: "Not used" };
@@ -79,8 +82,14 @@ function MapLegend({ cells }: { cells: PortCell[] }) {
 // FabricList is the fabric page: both fabrics side by side, port maps, problem ports and zoning hygiene.
 export function FabricList() {
   const q = useQuery(fabricQ());
-  const hq = useQuery({ queryKey: ["fabrichealth"], queryFn: ({ signal }) => api<FabricHealth>("/api/fabric/health", signal), refetchInterval: 60_000 });
   const [{ fabric, kind, pair, page }, set] = useUrlState({ fabric: "", kind: "", pair: 0, page: 0 });
+  // Unfiltered, this is the switch page's query too. Filtered, the server picks the worst ports of that fabric and kind.
+  const hq = useQuery({
+    queryKey: fabric || kind ? ["fabrichealth", fabric, kind] : ["fabrichealth"],
+    queryFn: ({ signal }) => api<FabricHealth>(`/api/fabric/health${qs({ fabric, kind })}`, signal),
+    refetchInterval: 60_000,
+    placeholderData: keepPreviousData,
+  });
   const [open, setOpen] = useState("");
   const nav = useNavigate();
   if (q.isPending || hq.isPending) return <Loading what="the fabric" />;
@@ -94,7 +103,7 @@ export function FabricList() {
   const per = 12;
   const pages = Math.max(1, Math.ceil(probs.length / per));
   const pg = Math.min(page, pages - 1);
-  const count = (st: string) => (h.Problems ?? []).filter((p) => p.State === st).length;
+  const count = (st: string) => h.ProblemCounts ? (h.ProblemCounts[st] ?? 0) : (h.Problems ?? []).filter((p) => p.State === st).length;
   const parts = [
     count("down") && `${count("down")} down`,
     count("errors") && `${count("errors")} with errors`,
@@ -187,7 +196,7 @@ export function FabricList() {
           </table>
         </div>
         <div className="fz-pager">
-          <span>{num(probs.length)} of {num(h.PortsSeen)} ports</span>
+          <span>{h.Truncated ? `Worst ${num(probs.length)} of ${num(h.ProblemsTotal ?? probs.length)} problem ports, ${num(h.PortsSeen)} ports in all` : `${num(probs.length)} of ${num(h.PortsSeen)} ports`}</span>
           {pages > 1 && (
             <span>
               <button type="button" className="btn xs" disabled={pg === 0} onClick={() => set({ page: pg - 1 })}>Previous</button>

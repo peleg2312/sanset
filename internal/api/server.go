@@ -64,7 +64,8 @@ type Server struct {
 	heatCache  cache[*heatmapResp]
 	srcCache   cache[*sourcesResp]
 	freshCache cache[*freshnessResp]
-	// impact answers per snapshot: a fabric's is ~36k VMs, so keep a few dozen
+	// impact answers per snapshot: a fabric's is ~36k VMs (a few MB), so at
+	// most impactCacheMax of them (set in Handler)
 	impCache snapCache[*topology.Impact]
 	// summary, clusters, storage groups and fabric: once per snapshot
 	pageCache   snapCache[any]
@@ -74,6 +75,7 @@ type Server struct {
 	vmMetricCache cache[map[string]float64]
 	vmSortCache   cache[[]topology.VMKey] // VM names in metric order, per filter
 	lunSortCache  cache[[]topology.LUNKey]
+	lunListCache  cache[any]                  // LUN list pages by name, kind, hosts or slow-group rank, per filter
 	lunOrderCache snapCache[[]string]         // LUNs by size or storage group, per filter
 	pvKeyCache    snapCache[[]topology.PVKey] // PVs and their latency keys, per filter
 	devCache      cache[*DeviceHealth]
@@ -93,12 +95,32 @@ type Server struct {
 	idleCache     cache[*idleSet]           // per snapshot, an hour (30-day windows)
 	healthCache   cache[*healthSet]         // health scores, per snapshot
 	latCache      cache[map[string]float64] // write latency now of every storage group and PowerFlex volume
-	reportCache   cache[*Report]            // the daily report, per day and snapshot (10 minutes)
-	srcMu         sync.Mutex
+	// SAN health checks: the summary per snapshot and ignore rules
+	// generation, the findings per snapshot and check
+	checksCache snapCache[*checksResp]
+	findCache   snapCache[[]topology.Finding]
+	checkGen    uint64 // bumped when CheckIgnores change; under srcMu
+	srcMu       sync.Mutex
+	reportCache cache[*Report] // the daily report, per day and snapshot (10 minutes)
 }
+
+// impactCacheMax bounds the impact cache: a whole-fabric answer lists every
+// VM behind it (~36k), so 16 of them are already tens of MB.
+const (
+	impactCacheMax = 16
+	itemCacheMax   = 5000
+)
 
 // Handler builds the routes.
 func (s *Server) Handler() http.Handler {
+	s.impCache.setMax(impactCacheMax)
+	// Per-VM and per-device answers: people open hundreds of slow VMs on a
+	// bad day, and 64 entries made most VM pages a miss (a few KB each).
+	for _, c := range []interface{ setMax(int) }{&s.hopsCache, &s.diagCache, &s.devCache, &s.pageCache, &s.lunListCache} {
+		c.setMax(itemCacheMax)
+	}
+	s.checksCache.setMax(4)                      // a few ignore-rule generations
+	s.findCache.setMax(len(topology.Checks) + 1) // one per check
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/summary", s.snapCached("summary", func(ctx context.Context, t *topology.Snapshot) (any, error) {
 		sm, err := t.Summary(ctx)
@@ -249,11 +271,13 @@ type handlerFunc func(w http.ResponseWriter, r *http.Request, t *topology.Snapsh
 // snap gets the live snapshot, runs h and writes JSON or an error.
 func (s *Server) snap(h handlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		t, err := s.Snaps.Get()
+		ref, err := s.Snaps.Acquire()
 		if err != nil {
 			writeErr(w, http.StatusServiceUnavailable, err)
 			return
 		}
+		defer ref.Release()
+		t := ref.Snap
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 		v, err := h(w, r.WithContext(ctx), t)
@@ -300,9 +324,11 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 	res := make([][]Series, len(names))
 	errs := make([]error, len(names))
 	loads := make([]func(), len(names))
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
 	for i, m := range names {
 		q := fmt.Sprintf(`%s{vm=%s}`, m, strconv.Quote(r.PathValue("name")))
-		loads[i] = func() { res[i], errs[i] = s.Metrics.QueryRange(r.Context(), q, end.Add(-rng), end, step) }
+		loads[i] = func() { res[i], errs[i] = s.Metrics.QueryRange(ctx, q, end.Add(-rng), end, step) }
 	}
 	parallel(loads...)
 	out := map[string][]Series{}

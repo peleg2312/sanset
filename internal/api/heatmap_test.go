@@ -11,9 +11,9 @@ import (
 
 func TestHeatmap(t *testing.T) {
 	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query().Get("query")
-		start, _ := strconv.ParseInt(r.URL.Query().Get("start"), 10, 64)
-		end, _ := strconv.ParseInt(r.URL.Query().Get("end"), 10, 64)
+		q := r.FormValue("query")
+		start, _ := strconv.ParseInt(r.FormValue("start"), 10, 64)
+		end, _ := strconv.ParseInt(r.FormValue("end"), 10, 64)
 		series := func(labels string, v func(i int) float64) string {
 			var pts []string
 			for i, t := 0, start; t <= end; i, t = i+1, t+1800 {

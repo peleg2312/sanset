@@ -79,3 +79,34 @@ like a switch without analytics. Each host HBA has IT flows to its two zoned FE
 ports. About 8% of hosts on a hot storage group get slow flows (array verdict) and
 about 0.7% of flows lose time in the fabric (fabric verdict). ITL answers up to 64
 LUNs per initiator. Unisphere answers the per-device Volume/metrics POST (60 min max).
+
+## A bad day (`-day bad`)
+
+`sansim -day bad` serves the worst plausible morning, to prove the backend
+stays fast when most of what it shows is a problem (`internal/sim/badday.go`):
+
+- 6,325 of 36,180 VMs slow (17%): one cluster storage group in seven and one
+  RDM storage group in five are hot in Aria, Unisphere, the device POST and SAN Analytics.
+- One array in four with saturated front-end directors (85-99% busy, deep
+  queues), a slow SRP and its array ports near line rate.
+- About 2% of host switch ports slow drain (TxWait ~30%, credit loss, timeout
+  discards, Tx credit zero); about 1% of host HBAs flap (logged in every other 5 minutes).
+- One PowerFlex system in four rebuilding (rebuild traffic, slow volumes and SDS disks).
+- One ONTAP cluster in three with a hot aggregate: slow LUNs, busy disk delay
+  center, FC target ports near full (the fake Harvest exporters now also serve
+  RestPerf numbers: LUN latency and ops, delay centers, fcp, headroom).
+- Outages that leave gaps to refill: every Aria answers 503 in minutes 20-34 of
+  each hour, Unisphere 2 in minutes 40-49.
+
+Two helpers make the run realistic and measurable:
+
+    sansim backfill            # 28 days of normal history for what the 28-day medians read (~2 billion samples, ~6 min)
+    sansim load -users 50 -for 3m [-cold] [-json out.json]   # many people on many pages at once
+
+`backfill` copies every series that exists now back in time at 5-minute steps,
+at a normal level, so today's bad day stands out against four normal weeks and
+the long-range queries cost what they cost on site. `load` runs virtual users
+that each open a page (all its API calls at once, as the UI does), pause about a
+second, and open the next; VM and device pages favour the slow VMs. It prints
+p50/p95/p99/max per endpoint. Run the API with `SANSET_PPROF=127.0.0.1:6062` to
+profile it under load (`go tool pprof http://127.0.0.1:6062/debug/pprof/profile?seconds=30`).
