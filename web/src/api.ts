@@ -111,6 +111,12 @@ export function qs(params: Record<string, string | number | boolean | undefined>
 }
 
 // "vc-a/db01" -> link into the app.
+/** The name in a "vc/name" ref (the name may hold "/"). */
+export function refName(ref: string): string {
+  const i = ref.indexOf("/");
+  return i < 0 ? ref : ref.slice(i + 1);
+}
+
 export function refLink(kind: string, ref: string): string {
   if (kind === "pvc" && ref.startsWith("ocp:")) {
     // A claim with no block device: its row on the OpenShift volumes page.

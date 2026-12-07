@@ -921,7 +921,7 @@
       "targets": [
         {
           "expr": "topk_max(15, sanset_vm_write_latency_ms)",
-          "legendFormat": "{{vm}}",
+          "legendFormat": "{{vm}} ({{vc}})",
           "refId": "A"
         }
       ],
@@ -965,7 +965,7 @@
       "targets": [
         {
           "expr": "topk_max(15, sanset_vm_read_latency_ms)",
-          "legendFormat": "{{vm}}",
+          "legendFormat": "{{vm}} ({{vc}})",
           "refId": "A"
         }
       ],
@@ -1010,7 +1010,7 @@
       "targets": [
         {
           "expr": "topk_max(15, sanset_vm_outstanding_io)",
-          "legendFormat": "{{vm}}",
+          "legendFormat": "{{vm}} ({{vc}})",
           "refId": "A"
         }
       ],
@@ -1054,7 +1054,7 @@
       "targets": [
         {
           "expr": "topk_max(15, sanset_vm_read_iops + sanset_vm_write_iops)",
-          "legendFormat": "{{vm}}",
+          "legendFormat": "{{vm}} ({{vc}})",
           "refId": "A"
         }
       ],

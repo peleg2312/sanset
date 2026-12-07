@@ -17,6 +17,9 @@ const fabricCell = (r: VMRow) =>
         : r.Fabrics === 2 ? "A + B" : <span className="muted">not known</span>;
 
 const vmCol = createColumnHelper<VMRow>();
+/** VM numbers are keyed by vCenter and name: names repeat across vCenters. */
+const vmStatKey = (v: { VC: string; Name: string }) => `${v.VC}/${v.Name}`;
+
 const vmColumns = [
   vmCol.accessor("Name", { id: "name", header: "VM and app", size: 150, cell: (c) => (
     <span><Link to={`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`}><b>{c.getValue()}</b></Link>{c.row.original.App && <Link className="sub" to={`/apps${qs({ q: c.row.original.App })}`}>{c.row.original.App}</Link>}</span>
@@ -24,10 +27,10 @@ const vmColumns = [
   vmCol.accessor("Cluster", { id: "cluster", header: "Cluster and host", size: 135, cell: (c) => (
     <span>{c.getValue() || <span className="muted">no host</span>}<Link className="sub" to={`/hosts/${enc(c.row.original.VC)}/${enc(c.row.original.Host)}`}>{c.row.original.Host}</Link></span>
   ) }),
-  vmCol.display({ id: "lat", header: "Write latency", size: 115, meta: { num: true }, cell: (c) => <LatencyCell name={c.row.original.Name} /> }),
-  vmCol.display({ id: "rlat", header: "Read latency", size: 95, meta: { num: true }, cell: (c) => <ReadCell name={c.row.original.Name} /> }),
-  vmCol.display({ id: "spark", header: "Last 24 h", size: 80, cell: (c) => <SparkCell name={c.row.original.Name} /> }),
-  vmCol.display({ id: "iops", header: "IOPS", size: 75, meta: { num: true }, cell: (c) => <IOPSCell name={c.row.original.Name} /> }),
+  vmCol.display({ id: "lat", header: "Write latency", size: 115, meta: { num: true }, cell: (c) => <LatencyCell name={vmStatKey(c.row.original)} /> }),
+  vmCol.display({ id: "rlat", header: "Read latency", size: 95, meta: { num: true }, cell: (c) => <ReadCell name={vmStatKey(c.row.original)} /> }),
+  vmCol.display({ id: "spark", header: "Last 24 h", size: 80, cell: (c) => <SparkCell name={vmStatKey(c.row.original)} /> }),
+  vmCol.display({ id: "iops", header: "IOPS", size: 75, meta: { num: true }, cell: (c) => <IOPSCell name={vmStatKey(c.row.original)} /> }),
   vmCol.accessor("Datastore", { id: "datastore", header: "Datastore and LUN", size: 165, cell: (c) => (
     <span>{c.getValue() || <span className="muted">none</span>}
       {c.row.original.DatastoreNAA && <Link className="sub mono" to={`/luns/${enc(c.row.original.DatastoreNAA)}`}>{platformOf(c.row.original.DatastoreNAA) && platformOf(c.row.original.DatastoreNAA) !== "powermax" ? `${platformName[platformOf(c.row.original.DatastoreNAA)]} ` : ""}{shortNAA(c.row.original.DatastoreNAA)}</Link>}</span>
@@ -285,7 +288,7 @@ function SlowTable({ e, q, vc, cluster, cause, app, onClear }: { e?: Estate; q: 
                   <td className="n crit">{ms(v.Now)}</td>
                   <td className="n">{ms(v.Normal)}</td>
                   <td className="n">{v.Normal && v.Now ? <b>{ratio(v.Now / v.Normal)}</b> : <span className="muted">–</span>}</td>
-                  <td><SparkCell name={v.Name} /></td>
+                  <td><SparkCell name={vmStatKey(v)} /></td>
                   <td>{c ? (c.Kind === "group" ? <>{c.Group}<span className="sub">{arrayLabel(c.Array)}</span></> : <>Host side<span className="sub">{c.Host}</span></>) : ""}</td>
                   <td>{v.Fabrics === 1 ? <span className="warn">one fabric only</span> : v.Fabrics === 2 ? "A + B" : <span className="muted">not known</span>}</td>
                 </tr>

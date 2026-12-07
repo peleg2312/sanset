@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { arrayLabel, enc, latState, ms, num, ratio, type Cause, type Estate } from "../api";
+import { arrayLabel, enc, latState, ms, num, ratio, refLink, refName, type Cause, type Estate } from "../api";
 import { Sev } from "./Sev";
 
 // Short enough to stay whole on a 1180 px laptop: group, array, write now and how far off normal.
@@ -34,11 +34,11 @@ export function Causes({ e, limit = 6 }: { e: Estate; limit?: number }) {
               <span className="ct">
                 <span>{causeTitle(c, crit)}</span>
                 <span className="chips">
-                  {(c.VMs ?? []).slice(0, 8).map((r) => <Link key={r} className="chip" to={`/vms/${enc(r.split("/")[0])}/${enc(r.split("/")[1])}`}>{r.split("/")[1]}</Link>)}
+                  {(c.VMs ?? []).slice(0, 8).map((r) => <Link key={r} className="chip" to={refLink("vm", r)}>{refName(r)}</Link>)}
                 </span>
               </span>
               <Link className="cnt cz-cnt" to={`/vms?slow=1&cause=${enc(c.Key)}`} title="List only these slow VMs">{num(c.Count)} VM{c.Count === 1 ? "" : "s"}</Link>
-              {first ? <Link className="btn xs" to={`/vms/${enc(first.split("/")[0])}/${enc(first.split("/")[1])}`} title={`Open ${first.split("/")[1]}`} aria-label={`Open VM ${first.split("/")[1]}`}>Open</Link> : <span />}
+              {first ? <Link className="btn xs" to={refLink("vm", first)} title={`Open ${refName(first)}`} aria-label={`Open VM ${refName(first)}`}>Open</Link> : <span />}
             </li>
           );
         })}

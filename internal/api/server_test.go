@@ -143,7 +143,8 @@ func TestLatency(t *testing.T) {
 	if len(s) != 1 || len(s[0].Points) != 2 || s[0].Points[1][1] != 3 {
 		t.Errorf("series %+v", out)
 	}
-	if !queries[`sanset_vm_write_latency_ms{vm="db\"01"}`] {
+	// vCenter + name: no snapshot here, so no name-only fallback (vc="").
+	if !queries[`max(sanset_vm_write_latency_ms{vc="vc-a",vm="db\"01"})`] {
 		t.Errorf("query not escaped: %v", queries)
 	}
 }

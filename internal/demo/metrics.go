@@ -243,7 +243,7 @@ func (m *Metrics) series(name, q string) []gen {
 	vm := func(f func(v VMInfo, t float64) float64) []gen {
 		for _, v := range e.VMs {
 			v := v
-			out = append(out, gen{labels: map[string]string{"vm": v.Name, "instance": "aria-01"}, f: func(t float64) float64 { return f(v, t) }})
+			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": "aria-01"}, f: func(t float64) float64 { return f(v, t) }})
 		}
 		return out
 	}

@@ -251,7 +251,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	}
 
 	// VM.
-	vmSel := fmt.Sprintf("{vm=%q}", d.Name)
+	vi := s.vmNameIndex(t)
+	vmSel := vi.sel1(d.VC, d.Name)
 	var vNow, vNorm, vPeak, vRead, vReadNorm, vW, vR map[string]float64
 	q.run("max(avg_over_time(sanset_vm_write_latency_ms"+vmSel+"[15m]))", one, &vNow)
 	q.run("max(quantile_over_time(0.5, sanset_vm_write_latency_ms"+vmSel+"[28d]))", one, &vNorm)

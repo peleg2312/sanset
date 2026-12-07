@@ -40,7 +40,8 @@ type platformData struct {
 	serials []string
 	na      []naLun
 	host    string
-	hostVMs []string
+	hostVMs []string // VM keys (vc/name) of the host's other VMs
+	vi      vmIndex
 
 	pfW, pfWNorm, pfWPk, pfR, pfRNorm, pfIO, pfIONorm map[string]float64
 	poolRebuild, poolRebal, poolDeg, poolIO, poolIOn  map[string]float64
@@ -99,20 +100,20 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 		if h, err := t.Host(q.ctx, d.VC, d.Host); err == nil {
 			for _, n := range h.VMNames {
 				if n != d.Name {
-					p.hostVMs = append(p.hostVMs, n)
+					p.hostVMs = append(p.hostVMs, vmKey(d.VC, n))
 				}
 			}
 		}
 	}
-	vmSel := fmt.Sprintf("{vm=%q}", d.Name)
+	p.vi = s.vmNameIndex(t)
+	vmSel := p.vi.sel1(d.VC, d.Name)
 	one := func(map[string]string) string { return "" }
 	q.run("max(avg_over_time(sanset_vm_outstanding_io"+vmSel+"[15m]))", one, &p.oio)
 	q.run("max(avg_over_time(sanset_vm_cpu_ready_pct"+vmSel+"[15m]))", one, &p.ready)
 	if len(p.hostVMs) > 0 {
-		sel := fmt.Sprintf("{vm=~%s}", metricRE(p.hostVMs))
-		vk := func(l map[string]string) string { return l["vm"] }
-		q.run("max by (vm) (avg_over_time(sanset_vm_write_latency_ms"+sel+"[15m]))", vk, &p.hostNow)
-		q.run("max by (vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))", vk, &p.hostNorm)
+		sel := p.vi.sel(p.hostVMs)
+		q.run("max by (vc, vm) (avg_over_time(sanset_vm_write_latency_ms"+sel+"[15m]))", vmKeyOf, &p.hostNow)
+		q.run("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))", vmKeyOf, &p.hostNorm)
 	}
 
 	// PowerFlex.
@@ -494,6 +495,9 @@ func (p *platformData) hostChecks() []Check {
 		rdy.Note = "the VM waits for a physical CPU: the application is slow even when storage is not"
 	}
 	others := Check{Label: "Other VMs on this host that are slow", Unit: "count", State: "nodata"}
+	if p.hostNow != nil { // the host's VMs only, not their namesakes elsewhere
+		p.hostNow, p.hostNorm = p.vi.pick(p.hostNow, p.hostVMs), p.vi.pick(p.hostNorm, p.hostVMs)
+	}
 	if len(p.hostNow) > 0 {
 		n := 0
 		for vm, v := range p.hostNow {
