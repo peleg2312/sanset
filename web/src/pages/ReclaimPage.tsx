@@ -1,19 +1,22 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { api, bytes, issueText, num, qs, refLink, shortNAA, type Reclaim, type ReclaimItem } from "../api";
+import { api, arrayLabel, bytes, issueText, num, qs, refLink, shortNAA, type Reclaim, type ReclaimItem } from "../api";
 import { Failed, Loading } from "../components/Status";
 
 const kinds: [string, string][] = [["lun", "Unused LUNs"], ["datastore", "Empty datastores"], ["powerflex", "Unmapped PowerFlex volumes"], ["pv", "Unbound OpenShift PVs"]];
 const kindName = Object.fromEntries(kinds);
-const PAGE = 50;
+const PAGE = 15;
+
+const objWord: Record<string, string> = { lun: "Device", datastore: "Datastore", powerflex: "Volume", pv: "PV" };
 
 function Obj({ it }: { it: ReclaimItem }) {
-  const label = it.Kind === "lun" ? shortNAA(it.Name) : it.Name;
+  const isNAA = it.Name.startsWith("naa.");
+  const label = isNAA ? shortNAA(it.Name) : it.Name;
   return (
     <>
-      <small className="muted" style={{ display: "block" }}>{kindName[it.Kind]}</small>
-      {it.Ref ? <Link to={refLink("lun", it.Ref)} className={it.Kind === "lun" ? "mono" : ""}>{label}</Link> : <span>{label}</span>}
+      {objWord[it.Kind] ?? kindName[it.Kind]} {it.Ref ? <Link to={refLink("lun", it.Ref)} className={isNAA ? "mono" : ""}><b>{label}</b></Link> : <b>{label}</b>}
+      {it.Ref && !isNAA && <small className="mono muted" style={{ display: "block" }}>{shortNAA(it.Ref)}</small>}
     </>
   );
 }
@@ -49,47 +52,54 @@ export function ReclaimPage() {
   const pick = (k: string) => { setKind(k); setOffset(0); };
   return (
     <>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 12, justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-        <h1>Reclaim and risks</h1>
-        <button type="button" className="btn" onClick={exportCSV}>Export cleanup list</button>
+      <nav className="crumbs" aria-label="Breadcrumb"><b>Reclaim and risks</b></nav>
+      <div className="pagehead">
+        <div>
+          <h1>{all.b ? `${bytes(all.b)} reclaimable` : `${num(all.n)} reclaim candidates`}</h1>
+          <p className="note" style={{ margin: "6px 0 0" }}>{num(all.n)} candidates. SANset is read-only; the export feeds your change process.</p>
+        </div>
+        <button type="button" className="btn primary" onClick={exportCSV}>Export cleanup list</button>
       </div>
-      <p className="muted" style={{ margin: "0 0 14px" }}>
-        {num(all.n)} candidates{all.b ? `, at least ${bytes(all.b)} where the size is known` : ""}. SANset is read-only; the export feeds your change process.
-      </p>
-      <div className="tiles" style={{ marginBottom: 16 }}>
+      <div className="kpis">
         {kinds.map(([k, label]) => {
           const t = d.Totals?.[k];
           return (
-            <button key={k} type="button" className="tile" aria-pressed={kind === k} onClick={() => pick(kind === k ? "" : k)} style={{ textAlign: "left", cursor: "pointer" }}>
-              <b>{t ? num(t.Count) : 0}</b>
-              <span>{label}{t?.Bytes ? `, ${bytes(t.Bytes)}` : ""}{t?.Safe ? `, ${num(t.Safe)} safe` : ""}</span>
+            <button key={k} type="button" className={`kpi${k === "lun" && t?.Bytes ? " crit" : ""}`} aria-pressed={kind === k} onClick={() => pick(kind === k ? "" : k)} style={{ textAlign: "left", cursor: "pointer", font: "inherit", outline: kind === k ? "2px solid var(--ink)" : undefined }}>
+              <b>{t?.Bytes ? bytes(t.Bytes) : num(t?.Count ?? 0)}</b>
+              <span>{label}: {num(t?.Count ?? 0)}{t?.Safe ? `, ${num(t.Safe)} safe` : ""}</span>
             </button>
           );
         })}
       </div>
+      <section className="pn filters" aria-label="Filters">
+        <label className="fl">Type
+          <select className="sel" value={kind} onChange={(e) => pick(e.target.value)}>
+            <option value="">All {num(all.n)} items</option>
+            {kinds.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+        </label>
+        <label className="fl">Verdict
+          <select className="sel" value={safe} onChange={(e) => { setSafe(e.target.value); setOffset(0); }}>
+            <option value="">Safe and check</option><option value="1">Safe only</option><option value="0">Check only</option>
+          </select>
+        </label>
+      </section>
       <section className="pn">
-        <div className="ph pb">
-          <h2>Reclaim candidates and checks</h2>
-          <div className="seg" role="group" aria-label="Verdict">
-            {[["", "Safe and check"], ["1", "Safe only"], ["0", "Check only"]].map(([v, t]) => (
-              <button key={v} type="button" aria-pressed={safe === v} onClick={() => { setSafe(v); setOffset(0); }}>{t}</button>
-            ))}
-          </div>
-        </div>
+        <div className="ph"><h2>Reclaim candidates and checks</h2><span className="note">Safe only when every check SANset can make passes</span></div>
         {d.Rows.length === 0 ? (
           <div className="empty">Nothing to reclaim{kind ? ` of this type` : ""}.</div>
         ) : (
           <div className="scroll">
             <table>
-              <thead><tr><th>Object</th><th>Where</th><th className="n">Size</th><th>What SANset sees</th><th>Verdict</th></tr></thead>
+              <thead><tr><th>Object</th><th>Array or system</th><th className="n">Size</th><th>What SANset sees</th><th>Verdict</th></tr></thead>
               <tbody>
                 {d.Rows.map((it, i) => (
                   <tr key={it.Kind + it.Where + it.Name + i}>
                     <td><Obj it={it} /></td>
-                    <td>{it.Where || <span className="muted">n/a</span>}</td>
+                    <td>{it.Where ? arrayLabel(it.Where) : <span className="muted">not polled</span>}</td>
                     <td className="n">{it.SizeBytes ? bytes(it.SizeBytes) : <span className="muted">unknown</span>}</td>
                     <td>{it.Detail}</td>
-                    <td><span className={`tag ${it.Safe ? "ok" : "warn"}`}>{it.Safe ? "Safe" : "Check"}</span> <span className="note">{it.Reason}</span></td>
+                    <td>{it.Safe ? <span className="status" style={{ background: "var(--ink)" }}>Safe</span> : <span className="tag warn">Check</span>}<span className="note" style={{ display: "block", marginTop: 4 }}>{it.Reason}</span></td>
                   </tr>
                 ))}
               </tbody>
@@ -97,7 +107,7 @@ export function ReclaimPage() {
           </div>
         )}
         <div className="ph pb">
-          <span className="note">Showing {num(offset + 1)} to {num(offset + d.Rows.length)} of {num(d.Total)}. Safe only when every check SANset can make passes.</span>
+          <span className="note">Showing {num(offset + 1)} to {num(offset + d.Rows.length)} of {num(d.Total)}.</span>
           <span style={{ display: "flex", gap: 8 }}>
             <button type="button" className="btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Previous</button>
             <button type="button" className="btn" disabled={offset + PAGE >= d.Total} onClick={() => setOffset(offset + PAGE)}>Next</button>

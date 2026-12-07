@@ -76,20 +76,25 @@ func (s *Snapshot) buildReclaim(ctx context.Context) (*Reclaim, error) {
 	// LUNs that hosts see but no datastore or VM uses. The same checks as the
 	// LUN page's delete check, done in SQL so thousands of LUNs stay fast.
 	err := s.each(ctx, `SELECT l.naa, l.host_count,
- COALESCE(p.size_bytes, 0), COALESCE(p.system, ''),
+ COALESCE(p.size_bytes, x.size_bytes, 0), COALESCE(p.system, x.array, ''), COALESCE(x.dev_id, ''),
  (SELECT count(*) FROM ocp_pvs o WHERE o.lun_id = l.id),
  (SELECT count(*) FROM pflex_maps m WHERE m.volume = p.id AND lower(COALESCE(m.os,'')) != 'esx')
 FROM luns l LEFT JOIN pflex_volumes p ON p.lun_id = l.id
+LEFT JOIN pmax_volumes x ON x.id = (SELECT min(id) FROM pmax_volumes WHERE lun_id = l.id)
 WHERE l.kind = 'unused' AND l.rdm_no_hosts = 0`, func(rs *sql.Rows) error {
 		var it ReclaimItem
 		var hosts, pvs, nonESX int
-		if err := rs.Scan(&it.Ref, &hosts, &it.SizeBytes, &it.Where, &pvs, &nonESX); err != nil {
+		var dev string
+		if err := rs.Scan(&it.Ref, &hosts, &it.SizeBytes, &it.Where, &dev, &pvs, &nonESX); err != nil {
 			return err
 		}
 		if pvs > 0 || nonESX > 0 {
 			return nil // in use outside VMware: not a candidate
 		}
 		it.Kind, it.Name = "lun", it.Ref
+		if dev != "" {
+			it.Name = dev // PowerMax device id; Ref keeps the NAA
+		}
 		it.Detail = fmt.Sprintf("seen by %s, no datastore or RDM", plural(hosts, "host"))
 		it.Reason = fmt.Sprintf("Unmask from %s and rescan first.", plural(hosts, "host"))
 		if nOCP == 0 {
