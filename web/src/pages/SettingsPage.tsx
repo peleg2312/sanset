@@ -528,7 +528,7 @@ function AppsTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: A
           {!ro && <button className="btn xs" onClick={() => setRules([...rules, { kind: "vm", match: "", app: "", owner: "" }])}>+ Add rule</button>}
         </div>
       </div>
-      <p className="note pad">An app filters the VM, LUN and capacity lists and adds up on the <Link to="/apps">Apps</Link> page. A CSV tag beats a rule; the first rule that matches wins. A VM or host with neither takes its cluster's app; storage with neither takes the app of the VMs that use it.</p>
+      <p className="note pad">Apps filter the VM, LUN and capacity lists and sum up on <Link to="/apps">Apps</Link>. A CSV tag beats a rule. The first matching rule wins.</p>
       {rules.length === 0 ? <p className="empty">No rules yet.</p> : (
         <table className="set-own set-apps">
           <thead><tr><th style={{ width: 36 }}>#</th><th style={{ width: 150 }}>Kind</th><th>Name pattern (regular expression)</th><th style={{ width: 150 }}>App</th><th style={{ width: 150 }}>Owner team</th><th style={{ width: 110 }} /></tr></thead>

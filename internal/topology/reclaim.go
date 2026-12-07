@@ -262,8 +262,9 @@ GROUP BY z.id ORDER BY z.fabric, z.name`, func(rs *sql.Rows) error {
 	return out, nSw > 0, nil
 }
 
-func (s *Snapshot) each(ctx context.Context, q string, fn func(*sql.Rows) error) error {
-	rows, err := s.db.QueryContext(ctx, q)
+// each runs q with args and calls fn for each row.
+func (s *Snapshot) each(ctx context.Context, q string, fn func(*sql.Rows) error, args ...any) error {
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return err
 	}

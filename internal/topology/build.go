@@ -25,7 +25,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 8
+const SchemaVersion = 9
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -654,6 +654,22 @@ func addCounts(w *writer) {
 		`UPDATE vms SET problem = (host_id IS NULL OR COALESCE(fabrics, 0) = 1
   OR EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = vms.id AND p.host_sees_lun = 0))`,
 		"UPDATE hosts SET lun_count = (SELECT count(*) FROM host_luns hl WHERE hl.host_id = hosts.id)",
+		// What a LUN row shows and the list sorts on, worked out once here
+		// rather than per LUN on every sorted list (57k devices at full scale).
+		"ALTER TABLE luns ADD COLUMN pm_array TEXT NOT NULL DEFAULT ''",     // PowerMax array of its device
+		"ALTER TABLE luns ADD COLUMN pm_group TEXT NOT NULL DEFAULT ''",     // first storage group of its device
+		"ALTER TABLE luns ADD COLUMN size_bytes INTEGER NOT NULL DEFAULT 0", // datastore, else PowerMax or PowerFlex size
+		"ALTER TABLE luns ADD COLUMN cluster TEXT NOT NULL DEFAULT ''",      // first compute cluster (by name) whose hosts see it
+		"UPDATE luns AS l SET pm_array = " + lunArraySQL + ", pm_group = " + lunGroupSQL + ", size_bytes = " + lunSizeSQL,
+		`UPDATE luns SET cluster = COALESCE((SELECT min(h.cluster) FROM host_luns hl JOIN hosts h ON h.id = hl.host_id
+  WHERE hl.lun_id = luns.id AND COALESCE(h.cluster,'') != ''), '')`,
+		"CREATE INDEX luns_size ON luns(size_bytes, naa)",
+		"CREATE INDEX luns_group ON luns(pm_group, naa)",
+		// Storage group -> hosts that see its devices (the neighbours page's shared ports).
+		`CREATE TABLE pmax_sg_hosts (array TEXT NOT NULL, sg TEXT NOT NULL, host_id INTEGER NOT NULL,
+  PRIMARY KEY (array, sg, host_id)) WITHOUT ROWID`,
+		`INSERT INTO pmax_sg_hosts(array, sg, host_id) SELECT DISTINCT v.array, g.sg, hl.host_id FROM pmax_vol_sgs g
+JOIN pmax_volumes v ON v.id = g.volume JOIN host_luns hl ON hl.lun_id = v.lun_id`,
 		"CREATE INDEX luns_vm_count ON luns(vm_count, naa)",
 		"CREATE INDEX luns_host_count ON luns(host_count, naa)",
 		"CREATE INDEX vms_rdm_count ON vms(rdm_count, name)",

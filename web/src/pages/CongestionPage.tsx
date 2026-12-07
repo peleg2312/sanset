@@ -60,7 +60,7 @@ export function CongestionPage() {
         </ul>
       </details>
       {d.Errors?.length ? <p className="note warn">Some counters are missing: {d.Errors.join("; ")}</p> : null}
-      {!d.RxWait && <p className="note">No switch reports RxWait (NX-OS 8.5 and later), so victims show only where they also wait to transmit.</p>}
+      {!d.RxWait && <p className="note">No switch reports RxWait (needs NX-OS 8.5+). Victims show only if they also wait to send.</p>}
       {!d.Ports.length && (
         <section className="pn cg-empty">
           <p>No port waits for credits, and none runs over {(d.UtilBad * 100).toFixed(0)}% of line rate.</p>

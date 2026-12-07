@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"unicode/utf8"
 )
 
 // Snapshot is a read-only handle on a topology.db.
@@ -17,6 +20,7 @@ type Snapshot struct {
 	holdings []Holding             // cached, as reclaim
 	appGraph *AppGraph             // cached, as reclaim
 	sgPorts  map[GroupKey][]string // cached, as reclaim
+	ocp      atomic.Int32          // cached: 0 not read yet, 1 no OpenShift inventory in the build, 2 some
 
 	swMu     sync.Mutex
 	switches []Switch // cached: the flows and switch pages read it on every request
@@ -182,20 +186,45 @@ func targetsFor(r *PathRow, ts []Target) []Target {
 	return keep
 }
 
-// addDevice fills the array device and storage groups of each row, once per LUN.
+// addDevice fills the array device and storage groups of each row. It reads
+// every device of the path in three queries, not two or three per device.
 func (s *Snapshot) addDevice(ctx context.Context, rows []PathRow) error {
-	done := map[string]*PMVolume{}
-	pfs := map[string]*PFVolume{}
-	for i := range rows {
-		v, ok := done[rows[i].NAA]
-		if !ok {
-			var err error
-			if v, err = s.pmaxVolume(ctx, rows[i].NAA); err != nil {
-				return err
-			}
-			done[rows[i].NAA] = v
+	var naas, euis []string
+	seen := map[string]bool{}
+	for _, r := range rows {
+		if !seen[r.NAA] {
+			seen[r.NAA] = true
+			naas = append(naas, r.NAA)
 		}
-		if v != nil {
+	}
+	pm, err := s.pmaxVolumes(ctx, naas)
+	if err != nil {
+		return err
+	}
+	for _, n := range naas {
+		if pm[n] == nil && NetAppSerial(n) == "" && strings.HasPrefix(strings.ToLower(n), "eui.") {
+			euis = append(euis, n)
+		}
+	}
+	pfs := map[string]*PFVolume{}
+	// As pflexVolume (the lowest volume id per device), without the SDC mappings a path row does not show.
+	err = s.eachIn(ctx, `SELECT l.naa, p.system, p.name, COALESCE(p.pool,'')
+FROM luns l JOIN pflex_volumes p ON p.lun_id = l.id WHERE l.naa IN (%s) ORDER BY l.naa, p.id`, euis, func(rs *sql.Rows) error {
+		var naa string
+		var v PFVolume
+		if err := rs.Scan(&naa, &v.System, &v.Name, &v.Pool); err != nil {
+			return err
+		}
+		if pfs[naa] == nil {
+			pfs[naa] = &v
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		if v := pm[rows[i].NAA]; v != nil {
 			rows[i].Array, rows[i].Device, rows[i].StorageGroups = v.Array, v.Device, v.StorageGroups
 			rows[i].Platform = "powermax"
 			continue
@@ -204,19 +233,77 @@ func (s *Snapshot) addDevice(ctx context.Context, rows []PathRow) error {
 			rows[i].Platform, rows[i].NetAppSerial = "netapp", sr
 			continue
 		}
-		if !strings.HasPrefix(strings.ToLower(rows[i].NAA), "eui.") {
-			continue
+		if pf := pfs[rows[i].NAA]; pf != nil {
+			rows[i].Platform, rows[i].PFSystem, rows[i].PFPool, rows[i].PFVolume = "powerflex", pf.System, pf.Pool, pf.Name
 		}
-		pf, ok := pfs[rows[i].NAA]
-		if !ok {
-			var err error
-			if pf, err = s.pflexVolume(ctx, rows[i].NAA); err != nil {
+	}
+	return nil
+}
+
+// pmaxVolumes is pmaxVolume for many devices in two queries: the PowerMax
+// device behind each NAA (the lowest volume id when several share it) and
+// its storage groups. NAAs with no device are left out.
+func (s *Snapshot) pmaxVolumes(ctx context.Context, naas []string) (map[string]*PMVolume, error) {
+	out := map[string]*PMVolume{}
+	byID := map[int64]*PMVolume{}
+	var ids []string
+	err := s.eachIn(ctx, `SELECT l.naa, m.id, m.source, m.array, m.dev_id, COALESCE(m.name,''), COALESCE(m.size_bytes,0)
+FROM luns l JOIN pmax_volumes m ON m.lun_id = l.id WHERE l.naa IN (%s) ORDER BY l.naa, m.id`, naas, func(rs *sql.Rows) error {
+		var naa string
+		var id int64
+		var v PMVolume
+		if err := rs.Scan(&naa, &id, &v.Unisphere, &v.Array, &v.Device, &v.Name, &v.SizeBytes); err != nil {
+			return err
+		}
+		if out[naa] == nil {
+			out[naa], byID[id] = &v, &v
+			ids = append(ids, fmt.Sprint(id))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	err = s.eachIn(ctx, "SELECT volume, sg FROM pmax_vol_sgs WHERE volume IN (%s) ORDER BY volume, sg", ids, func(rs *sql.Rows) error {
+		var id int64
+		var sg string
+		if err := rs.Scan(&id, &sg); err != nil {
+			return err
+		}
+		v := byID[id]
+		v.StorageGroups = append(v.StorageGroups, sg)
+		return nil
+	})
+	return out, err
+}
+
+// inChunk bounds the bound parameters of one IN (...) list.
+const inChunk = 500
+
+// eachIn runs q, whose one %s is replaced by an IN list of placeholders,
+// over keys in chunks, and calls fn for each row. No keys, no query.
+func (s *Snapshot) eachIn(ctx context.Context, q string, keys []string, fn func(*sql.Rows) error) error {
+	for len(keys) > 0 {
+		n := min(len(keys), inChunk)
+		args := make([]any, n)
+		for i, k := range keys[:n] {
+			args[i] = k
+		}
+		keys = keys[n:]
+		rows, err := s.db.QueryContext(ctx, fmt.Sprintf(q, strings.TrimSuffix(strings.Repeat("?,", n), ",")), args...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			if err := fn(rows); err != nil {
+				rows.Close()
 				return err
 			}
-			pfs[rows[i].NAA] = pf
 		}
-		if pf != nil {
-			rows[i].Platform, rows[i].PFSystem, rows[i].PFPool, rows[i].PFVolume = "powerflex", pf.System, pf.Pool, pf.Name
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
 		}
 	}
 	return nil
@@ -234,7 +321,8 @@ func NetAppSerial(naa string) string {
 	return naa[len(pre):]
 }
 
-// addFabric fills the MDS hop and zoned targets of each row, once per HBA.
+// addFabric fills the MDS hop and zoned targets of each row. It reads every
+// HBA of the path in four queries, not three per HBA.
 func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 	type hop struct {
 		fabric, sw, port string
@@ -242,7 +330,6 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 		vsan             int
 		targets          []Target
 	}
-	done := map[string]*hop{}
 	zonesRead := map[string]bool{}
 	zr, err := s.db.QueryContext(ctx, "SELECT fabric, max(zones_read) FROM switches GROUP BY fabric")
 	if err != nil {
@@ -258,30 +345,54 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 		zonesRead[f] = r
 	}
 	zr.Close()
-	for i := range rows {
-		w := rows[i].WWPN
-		if w == "" {
-			continue // PowerFlex over IP
+	done := map[string]*hop{}
+	var wwpns []string
+	for _, r := range rows {
+		if r.WWPN != "" && done[r.WWPN] == nil { // "": PowerFlex over IP
+			done[r.WWPN] = &hop{}
+			wwpns = append(wwpns, r.WWPN)
 		}
-		h, ok := done[w]
-		if !ok {
-			h = &hop{}
-			done[w] = h
-			err := s.db.QueryRowContext(ctx, `SELECT fabric, switch, port, COALESCE(vsan,0) FROM fabric_logins WHERE wwpn = ? ORDER BY switch, port LIMIT 1`, w).
-				Scan(&h.fabric, &h.sw, &h.port, &h.vsan)
-			if err != nil && err != sql.ErrNoRows {
-				return err
-			}
-			err = s.db.QueryRowContext(ctx, "SELECT domain, fi FROM ucs_vhbas WHERE wwpn = ?", w).Scan(&h.domain, &h.fi)
-			if err != nil && err != sql.ErrNoRows {
-				return err
-			}
-			if h.targets, err = s.zonedWith(ctx, w); err != nil {
-				return err
-			}
+	}
+	// The first login of each WWPN by switch and port.
+	logged := map[string]bool{}
+	err = s.eachIn(ctx, `SELECT wwpn, fabric, switch, port, COALESCE(vsan,0) FROM fabric_logins WHERE wwpn IN (%s) ORDER BY wwpn, switch, port`, wwpns, func(rs *sql.Rows) error {
+		var w string
+		var h hop
+		if err := rs.Scan(&w, &h.fabric, &h.sw, &h.port, &h.vsan); err != nil {
+			return err
+		}
+		if !logged[w] {
+			logged[w] = true
+			d := done[w]
+			d.fabric, d.sw, d.port, d.vsan = h.fabric, h.sw, h.port, h.vsan
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	err = s.eachIn(ctx, "SELECT wwpn, domain, fi FROM ucs_vhbas WHERE wwpn IN (%s)", wwpns, func(rs *sql.Rows) error {
+		var w, dom, fi string
+		if err := rs.Scan(&w, &dom, &fi); err != nil {
+			return err
+		}
+		done[w].domain, done[w].fi = dom, fi
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	tg, err := s.zonedWithAll(ctx, wwpns)
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		h := done[rows[i].WWPN]
+		if h == nil {
+			continue
 		}
 		r := &rows[i]
-		r.Fabric, r.Switch, r.SwitchPort, r.VSAN, r.Targets = h.fabric, h.sw, h.port, h.vsan, h.targets
+		r.Fabric, r.Switch, r.SwitchPort, r.VSAN, r.Targets = h.fabric, h.sw, h.port, h.vsan, tg[r.WWPN]
 		r.ZonesRead = h.sw != "" && zonesRead[h.fabric]
 		r.FabricPolled = len(zonesRead) > 0
 		r.UCSDomain, r.FISide = h.domain, h.fi
@@ -289,33 +400,31 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 	return nil
 }
 
-// zonedWith lists the non-host WWPNs that share an active zone with wwpn.
-func (s *Snapshot) zonedWith(ctx context.Context, wwpn string) ([]Target, error) {
-	rows, err := s.db.QueryContext(ctx, `
-SELECT m2.wwpn, COALESCE(fl.switch,''), COALESCE(fl.port,''), MIN(z.name), COALESCE(pp.array,''), COALESCE(pp.port,'')
+// zonedWithAll lists, for each of wwpns, the non-host WWPNs that share an
+// active zone with it, in WWPN order. A WWPN zoned with nothing is left out.
+func (s *Snapshot) zonedWithAll(ctx context.Context, wwpns []string) (map[string][]Target, error) {
+	out := map[string][]Target{}
+	err := s.eachIn(ctx, `
+SELECT m1.wwpn, m2.wwpn, COALESCE(fl.switch,''), COALESCE(fl.port,''), MIN(z.name), COALESCE(pp.array,''), COALESCE(pp.port,'')
 FROM zone_members m1
 JOIN zone_members m2 ON m2.zone_id = m1.zone_id AND m2.wwpn != m1.wwpn
 JOIN zones z ON z.id = m1.zone_id
 LEFT JOIN fabric_logins fl ON fl.wwpn = m2.wwpn
 LEFT JOIN pmax_ports pp ON pp.wwpn = m2.wwpn
-WHERE m1.wwpn = ? AND NOT EXISTS (SELECT 1 FROM hbas h WHERE h.wwpn = m2.wwpn)
-GROUP BY m2.wwpn ORDER BY m2.wwpn`, wwpn)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Target
-	for rows.Next() {
+WHERE m1.wwpn IN (%s) AND NOT EXISTS (SELECT 1 FROM hbas h WHERE h.wwpn = m2.wwpn)
+GROUP BY m1.wwpn, m2.wwpn ORDER BY m1.wwpn, m2.wwpn`, wwpns, func(rs *sql.Rows) error {
+		var w string
 		var t Target
-		if err := rows.Scan(&t.WWPN, &t.Switch, &t.SwitchPort, &t.Zone, &t.Array, &t.FEPort); err != nil {
-			return nil, err
+		if err := rs.Scan(&w, &t.WWPN, &t.Switch, &t.SwitchPort, &t.Zone, &t.Array, &t.FEPort); err != nil {
+			return err
 		}
 		if t.Vendor = wwpnVendor(t.WWPN); t.Array != "" {
 			t.Vendor = "powermax"
 		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+		out[w] = append(out[w], t)
+		return nil
+	})
+	return out, err
 }
 
 // LUNUsers answers "can I remove this LUN": every VM that reaches it, and how.
@@ -361,6 +470,18 @@ func (s *Snapshot) Search(ctx context.Context, q string, limit int) ([]Hit, erro
 	// shortest name (the closest to what was typed). Ranking every match of
 	// a short prefix such as "naa.6000" (26k devices) took over 100 ms.
 	m := strings.Join(terms, " ")
+	// Name hits rank before every other hit, so when the name match alone
+	// gives a full page the all-column match cannot change it: skip it. A
+	// short ID prefix ("naa.6000") then costs one prefix scan, not three.
+	if limit > 0 {
+		hits, err := s.nameHits(ctx, "name : ("+m+")")
+		if err != nil {
+			return nil, err
+		}
+		if len(hits) >= limit {
+			return hits[:limit], nil
+		}
+	}
 	rows, err := s.db.QueryContext(ctx, `
 WITH n AS (SELECT rowid AS r FROM search WHERE search MATCH ? LIMIT `+fmt.Sprint(searchMatches)+`),
      a AS (SELECT rowid AS r FROM search WHERE search MATCH ? LIMIT `+fmt.Sprint(searchMatches)+`)
@@ -379,6 +500,36 @@ ORDER BY rowid NOT IN (SELECT r FROM n), length(name), name LIMIT ?`, "name : ("
 		out = append(out, h)
 	}
 	return out, rows.Err()
+}
+
+// nameHits returns the first searchMatches hits of a name match, in the
+// order Search ranks them: the shortest name first, then by name (SQLite's
+// length() counts characters, its BINARY collation compares bytes).
+func (s *Snapshot) nameHits(ctx context.Context, match string) ([]Hit, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT kind, ref, name FROM search WHERE search MATCH ? LIMIT `+fmt.Sprint(searchMatches), match)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Hit
+	for rows.Next() {
+		var h Hit
+		if err := rows.Scan(&h.Kind, &h.Ref, &h.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		li, lj := utf8.RuneCountInString(out[i].Name), utf8.RuneCountInString(out[j].Name)
+		if li != lj {
+			return li < lj
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out, nil
 }
 
 // IssueCounts returns how many of each data problem the build found.

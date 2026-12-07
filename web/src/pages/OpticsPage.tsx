@@ -60,7 +60,7 @@ export function OpticsPage() {
       {d.Errors?.length ? <p className="note warn">Some readings are missing: {d.Errors.join("; ")}</p> : null}
       {!d.Total && (
         <section className="pn cg-empty">
-          <p>No optic readings yet. They arrive within an hour of the collector starting; a switch whose release refuses "show interface transceiver details" is asked again a day later.</p>
+          <p>No optic readings yet. They arrive within an hour.</p>
         </section>
       )}
       {d.Total > 0 && !problems && (

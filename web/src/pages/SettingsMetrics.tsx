@@ -301,7 +301,7 @@ function Apply({ v, copied, setCopied }: { v: MetricsView; copied: string; setCo
     <section className="pn mdb-apply fadein">
       <div className="ph"><h2>Apply the plan</h2><span className="tag warn">needs helm upgrade</span></div>
       <div className="pb">
-        <p className="mdb-p">This changes which pods run and vmagent's settings, so it applies with a Helm upgrade. Pods restart one at a time; vmagent keeps its disk queue, so no samples are lost.</p>
+        <p className="mdb-p">Applies with a Helm upgrade. Pods restart one at a time. No samples are lost.</p>
         <ol className="mdb-steps">
           <li>
             Save these values as <span className="mono">metrics-db.yaml</span>
@@ -317,7 +317,7 @@ function Apply({ v, copied, setCopied }: { v: MetricsView; copied: string; setCo
             <pre className="mdb-pre">{v.command}</pre>
           </li>
         </ol>
-        {toExt && <p className="note">Old data stays on the built-in volumes and is not copied. Delete their volumes later if you no longer need them.</p>}
+        {toExt && <p className="note">Old data stays on the built-in volumes. Delete them later if not needed.</p>}
         {toBuiltin && <p className="note">The built-in database starts empty; history stays in your external VictoriaMetrics.</p>}
         <p className="note">After the upgrade this page shows "Your plan is running".</p>
       </div>
