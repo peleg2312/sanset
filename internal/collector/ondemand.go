@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 )
@@ -19,7 +21,16 @@ import (
 // kept 30 seconds. Only the active collector has clients; a standby hands
 // the request to the leader, like /topology.db.
 
-const ondemandTTL = 30 * time.Second
+const (
+	ondemandTTL = 30 * time.Second
+	// ondemandTimeout bounds one on-demand read: a person is waiting.
+	ondemandTimeout = 15 * time.Second
+	// ondemandDown: after a read fails because the source is down (5xx,
+	// timeout, connection refused), further reads to it fail at once for this
+	// long instead of each waiting out retries: on a bad day dozens of people
+	// open device pages while a Unisphere is out.
+	ondemandDown = 30 * time.Second
+)
 
 type ondemand struct {
 	mu   sync.RWMutex
@@ -31,6 +42,45 @@ type ondemand struct {
 	val      map[string]any
 	inflight map[string]chan struct{}
 	errs     map[string]error
+	down     map[string]downMark // source -> until when reads fail fast
+}
+
+type downMark struct {
+	until time.Time
+	err   error
+}
+
+// guard runs load for source unless the source failed in the last
+// ondemandDown; a failure that means the source is down marks it.
+func (o *ondemand) guard(source string, load func() (any, error)) func() (any, error) {
+	return func() (any, error) {
+		o.cmu.Lock()
+		d, isDown := o.down[source]
+		o.cmu.Unlock()
+		if isDown && time.Now().Before(d.until) {
+			return nil, fmt.Errorf("%s is not answering (retry in %s): %w", source, time.Until(d.until).Round(time.Second), d.err)
+		}
+		v, err := load()
+		if err != nil && sourceDown(err) {
+			o.cmu.Lock()
+			if o.down == nil {
+				o.down = map[string]downMark{}
+			}
+			o.down[source] = downMark{time.Now().Add(ondemandDown), err}
+			o.cmu.Unlock()
+		}
+		return v, err
+	}
+}
+
+// sourceDown: the error says the source itself is unavailable, not that
+// this one request was wrong (a 4xx is about the request).
+func sourceDown(err error) bool {
+	var se *httpx.StatusError
+	if errors.As(err, &se) {
+		return se.Code >= 500
+	}
+	return true // timeout, connection refused, TLS
 }
 
 func (o *ondemand) setMDS(name string, c *mds.Client) {
@@ -121,8 +171,8 @@ func (c *Collector) itl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := "itl|" + q.Get("source") + "|" + side + "|" + q.Get("port") + "|" + q.Get("vsan") + "|" + q.Get("initiator")
-	v, err := c.od.get(key, func() (any, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	v, err := c.od.get(key, c.od.guard(q.Get("source"), func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), ondemandTimeout)
 		defer cancel()
 		flows, err := cl.ReadITL(ctx, side, q.Get("port"), vsan, q.Get("initiator"))
 		if err != nil {
@@ -134,7 +184,7 @@ func (c *Collector) itl(w http.ResponseWriter, r *http.Request) {
 				ReadAvgMs: f.ReadLatencyMs(), WriteAvgMs: f.WriteLatencyMs(), DALMs: f.DALMs(), ReadMaxMs: f.ReadMaxUs / 1000, WriteMaxMs: f.WriteMaxUs / 1000})
 		}
 		return rows, nil
-	})
+	}))
 	odAnswer(w, v, err)
 }
 
@@ -155,15 +205,15 @@ func (c *Collector) device(w http.ResponseWriter, r *http.Request) {
 	}
 	array, dev := q.Get("array"), q.Get("device")
 	key := "dev|" + q.Get("source") + "|" + array + "|" + dev
-	v, err := c.od.get(key, func() (any, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	v, err := c.od.get(key, c.od.guard(q.Get("source"), func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), ondemandTimeout)
 		defer cancel()
 		pts, err := cl.DeviceLatency(ctx, array, dev, time.Now(), unisphere.MaxDeviceWindow)
 		if err != nil {
 			return nil, err
 		}
 		return DeviceSeries{Array: array, Device: dev, Points: pts}, nil
-	})
+	}))
 	odAnswer(w, v, err)
 }
 
