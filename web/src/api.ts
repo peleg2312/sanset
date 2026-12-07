@@ -126,3 +126,8 @@ export type Risk = { Kind: string; Count: number; Examples: string[] | null };
 export type Reclaim = { Totals: Record<string, ReclaimTotal>; Risks: Risk[]; FabricRead: boolean; Rows: ReclaimItem[]; Total: number };
 export type HeatRow = { Platform: string; Array: string; Name: string; Latency: (number | null)[]; IOPS: (number | null)[]; Baseline: number | null; Worst: number };
 export type Heatmap = { Range: string; Cell: string; Cells: number[]; Rows: HeatRow[]; Total: number; Errors: string[] | null };
+export type SourceStatus = {
+  Name: string; Type: string; URL: string; Interval: string; Status: string; Why: string; LastSuccess: number | null;
+  Duration: number | null; Objects: number | null; Calls: number | null; LagSeconds: number | null; Progress: number | null; FailuresHour: number | null; Version: string;
+};
+export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string };

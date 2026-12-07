@@ -1,0 +1,199 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+)
+
+// SourceStatus is one configured source with its latest pull numbers.
+type SourceStatus struct {
+	Name, Type, URL string
+	Interval        string
+	Status          string // healthy | late | failing | unknown
+	Why             string
+	LastSuccess     *int64 // unix seconds
+	Duration        *float64
+	Objects         *float64
+	Calls           *float64
+	LagSeconds      *float64
+	Progress        *float64
+	FailuresHour    *float64
+	Version         string
+}
+
+type sourcesResp struct {
+	Sources []SourceStatus
+	Metrics bool   // false: no metrics store, only the configured list
+	Error   string // metrics store unreachable
+}
+
+// pullSeries are read per (source, instance) for the Sources page.
+var pullSeries = map[string]string{
+	"last":     "sanset_source_last_success_timestamp",
+	"duration": "sanset_pull_duration_seconds",
+	"objects":  "sanset_pull_objects",
+	"calls":    "sanset_pull_calls",
+	"lag":      "sanset_pull_lag_seconds",
+	"progress": "sanset_pull_progress_ratio",
+	"failures": "increase(sanset_pull_failures_total[1h])",
+}
+
+func (s *Server) sources(w http.ResponseWriter, r *http.Request) {
+	resp, err := s.srcCache.get("all", func() (*sourcesResp, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return s.loadSources(ctx, time.Now()), nil
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, resp)
+}
+
+func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
+	resp := &sourcesResp{Sources: []SourceStatus{}}
+	for _, src := range s.Sources {
+		resp.Sources = append(resp.Sources, SourceStatus{Name: src.Name, Type: src.Type, URL: src.URL, Interval: shortDur(src.Interval.Duration)})
+	}
+	if s.Metrics == nil {
+		resp.Error = "metrics store not configured"
+		return resp
+	}
+	resp.Metrics = true
+	vals := map[string]map[string]float64{} // series -> "source/instance" -> value
+	versions := map[string]string{}
+	var errs []error
+	for k, m := range pullSeries {
+		q := fmt.Sprintf("max by (source, instance) (last_over_time(%s[1h]))", m)
+		if k == "failures" { // increase() is already a window
+			q = fmt.Sprintf("max by (source, instance) (%s)", m)
+		}
+		ser, err := s.Metrics.QueryRange(ctx, q, now, now, time.Minute)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		vals[k] = map[string]float64{}
+		for _, x := range ser {
+			if n := len(x.Points); n > 0 {
+				vals[k][x.Labels["source"]+"/"+x.Labels["instance"]] = x.Points[n-1][1]
+			}
+		}
+	}
+	if ser, err := s.Metrics.QueryRange(ctx, "max by (source, instance, version) (last_over_time(sanset_source_info[1d]))", now, now, time.Minute); err == nil {
+		for _, x := range ser {
+			versions[x.Labels["source"]+"/"+x.Labels["instance"]] = x.Labels["version"]
+		}
+	}
+	if len(errs) == len(pullSeries) {
+		resp.Error = errors.Join(errs...).Error()
+		return resp
+	}
+	// Jobs that report but are not in the source list (the kuparashit
+	// topology job) get a row of their own.
+	known := map[string]bool{}
+	for _, st := range resp.Sources {
+		known[st.Type+"/"+st.Name] = true
+	}
+	var extra []string
+	for k := range vals["last"] {
+		if !known[k] {
+			extra = append(extra, k)
+		}
+	}
+	sort.Strings(extra)
+	for _, k := range extra {
+		typ, name, _ := strings.Cut(k, "/")
+		resp.Sources = append(resp.Sources, SourceStatus{Name: name, Type: typ, Interval: "on change"})
+	}
+	for i := range resp.Sources {
+		st := &resp.Sources[i]
+		k := st.Type + "/" + st.Name
+		get := func(name string) *float64 {
+			if v, ok := vals[name][k]; ok {
+				return &v
+			}
+			return nil
+		}
+		st.Duration, st.Objects, st.Calls, st.LagSeconds, st.Progress, st.FailuresHour = get("duration"), get("objects"), get("calls"), get("lag"), get("progress"), get("failures")
+		if v := get("last"); v != nil && *v > 0 {
+			t := int64(*v)
+			st.LastSuccess = &t
+		}
+		st.Version = versions[k]
+		interval := s.sourceInterval(st.Name)
+		if st.Interval == "on change" {
+			interval = 8 * time.Hour // rebuilds only when exports change: failing after a day of silence
+		}
+		st.Status, st.Why = classify(st, interval, now)
+	}
+	sort.SliceStable(resp.Sources, func(i, j int) bool {
+		return statusRank[resp.Sources[i].Status] < statusRank[resp.Sources[j].Status]
+	})
+	return resp
+}
+
+var statusRank = map[string]int{"failing": 0, "late": 1, "unknown": 2, "healthy": 3}
+
+func (s *Server) sourceInterval(name string) time.Duration {
+	for _, src := range s.Sources {
+		if src.Name == name {
+			return src.Interval.Duration
+		}
+	}
+	return 5 * time.Minute
+}
+
+// classify: failing when no success for 3 intervals (or ever, with
+// failures counted), late when the data lags 2 intervals or a cycle did not
+// finish, healthy otherwise.
+func classify(st *SourceStatus, interval time.Duration, now time.Time) (string, string) {
+	if interval <= 0 {
+		interval = 5 * time.Minute
+	}
+	switch {
+	case st.LastSuccess == nil && st.FailuresHour != nil && *st.FailuresHour > 0:
+		return "failing", "never succeeded"
+	case st.LastSuccess == nil:
+		return "unknown", "no pull recorded yet"
+	}
+	age := now.Sub(time.Unix(*st.LastSuccess, 0))
+	switch {
+	case age > 3*interval:
+		return "failing", "no success for " + shortDur(age.Round(time.Minute))
+	case st.LagSeconds != nil && time.Duration(*st.LagSeconds*float64(time.Second)) > 2*interval:
+		return "late", fmt.Sprintf("newest data is %s old", (time.Duration(*st.LagSeconds) * time.Second).Round(time.Minute))
+	case st.Progress != nil && *st.Progress < 1:
+		return "late", fmt.Sprintf("last cycle finished %.0f%%", *st.Progress*100)
+	}
+	return "healthy", ""
+}
+
+// SourceList keeps what the API may show of each source: no credentials.
+func SourceList(srcs []config.Source) []config.Source {
+	out := make([]config.Source, len(srcs))
+	for i, s := range srcs {
+		out[i] = config.Source{Name: s.Name, Type: s.Type, URL: s.URL, Interval: s.Interval}
+	}
+	return out
+}
+
+// shortDur prints 5m instead of 5m0s and 1h2m instead of 1h2m0s.
+func shortDur(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}

@@ -14,6 +14,7 @@ import { ImpactPage } from "./pages/ImpactPage";
 import { CapacityPage } from "./pages/CapacityPage";
 import { ReclaimPage } from "./pages/ReclaimPage";
 import { HeatmapPage } from "./pages/HeatmapPage";
+import { SourcesPage } from "./pages/SourcesPage";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { Home } from "./pages/Home";
@@ -43,6 +44,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="impact" element={<ImpactPage />} />
             <Route path="heatmap" element={<HeatmapPage />} />
             <Route path="capacity" element={<CapacityPage />} />
+            <Route path="sources" element={<SourcesPage />} />
             <Route path="reclaim" element={<ReclaimPage />} />
             <Route path="*" element={<NotFound />} />
           </Route>

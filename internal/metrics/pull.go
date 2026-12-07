@@ -3,6 +3,7 @@ package metrics
 import (
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	vm "github.com/VictoriaMetrics/metrics"
@@ -47,3 +48,22 @@ func gauge(name string, v float64) { Self.GetOrCreateGauge(name, nil).Set(v) }
 
 // WritePrometheus writes all self metrics.
 func WritePrometheus(w io.Writer) { Self.WritePrometheus(w) }
+
+var (
+	infoMu    sync.Mutex
+	infoNames = map[string]string{} // source/instance -> current info series name
+)
+
+// SourceInfo publishes sanset_source_info{source,instance,version} = 1 and
+// drops the series of the version seen before, so an upgrade shows once.
+func SourceInfo(source, instance, version string) {
+	name := fmt.Sprintf(`sanset_source_info{source=%q,instance=%q,version=%q}`, source, instance, version)
+	infoMu.Lock()
+	defer infoMu.Unlock()
+	k := source + "/" + instance
+	if old, ok := infoNames[k]; ok && old != name {
+		Self.UnregisterMetric(old)
+	}
+	infoNames[k] = name
+	gauge(name, 1)
+}

@@ -138,6 +138,7 @@ func (col *Collector) inventory(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	metrics.SourceInfo(config.TypeUnisphere, col.c.src.Name, ver.Version)
 	if !ver.Enhanced() {
 		return fmt.Errorf("unisphere %s has no enhanced API; SANset needs 10.1 or later", ver.Version)
 	}

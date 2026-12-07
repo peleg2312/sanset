@@ -22,8 +22,7 @@ function Logo() {
 
 const soon: [string, string][] = [
   ["SAN flows", "needs MDS analytics"],
-  ["OpenShift volumes", "step 5"],
-  ["Sources and versions", "step 5"],
+  ["OpenShift volumes", "next"],
 ];
 
 export function Layout() {
@@ -55,6 +54,8 @@ export function Layout() {
           <span className="grp">Plan and clean up</span>
           <NavLink to="/capacity">Capacity</NavLink>
           <NavLink to="/reclaim">Reclaim and risks</NavLink>
+          <span className="grp">Platform</span>
+          <NavLink to="/sources">Sources and versions</NavLink>
           <span className="grp">Coming next</span>
           {soon.map(([label, when]) => (
             <span key={label} className="soon" aria-disabled="true">
