@@ -35,6 +35,7 @@ type Server struct {
 	capCache  cache[*capacityResp]
 	heatCache cache[*heatmapResp]
 	srcCache  cache[*sourcesResp]
+	impCache  cache[*topology.Impact]
 	srcMu     sync.Mutex
 }
 
@@ -105,17 +106,14 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-			im, err := t.Impact(r.Context(), q.Get("kind"), q.Get("value"))
+			sha, _ := s.Snaps.Info()
+			im, err := s.impCache.get(sha+"|"+q.Get("kind")+"|"+q.Get("value"), func() (*topology.Impact, error) {
+				return t.Impact(r.Context(), q.Get("kind"), q.Get("value"))
+			})
 			if err != nil {
 				return nil, err
 			}
-			// The lists can hold every VM of a fabric; send the counts and the first 2,000 of each.
-			const max = 2000
-			return map[string]any{
-				"Target": im.Target, "Lanes": im.Lanes, "Unknown": im.Unknown,
-				"LoseAccessCount": len(im.LoseAccess), "LoseRedundancyCount": len(im.LoseRedundancy),
-				"LoseAccess": im.LoseAccess[:min(max, len(im.LoseAccess))], "LoseRedundancy": im.LoseRedundancy[:min(max, len(im.LoseRedundancy))],
-			}, nil
+			return impactPage(im, q.Get("cluster"), intParam(r, "access_offset", 0, 1<<30), intParam(r, "redundancy_offset", 0, 1<<30), intParam(r, "limit", 50, 500)), nil
 		})(w, r)
 	})
 	mux.HandleFunc("GET /api/capacity", s.capacity)
