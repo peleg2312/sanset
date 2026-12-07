@@ -129,6 +129,7 @@ external. Pull health per source:
 `sanset_pull_*` and `sanset_source_last_success_timestamp`; gaps: `sanset_gap_coverage_ratio`.
 Both collector pods are scraped; after a failover the old leader keeps its last pull gauges until it restarts,
 so use `max by (source, instance)`.
+Ready dashboards and alert rules: `grafana/` in the bundle, docs/grafana.md.
 
 ## Assumptions to confirm on site
 - Harvest image `netapp/harvest:26.11.0-1` (bundled from `ghcr.io/netapp/harvest`), started with

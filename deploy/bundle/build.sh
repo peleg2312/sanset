@@ -5,6 +5,7 @@
 #     images.txt      their names inside images.tar
 #     sanset-<v>.tgz  the Helm chart, appVersion = image tag
 #     install.sh, config.example.yaml, deploy.md, SHA256SUMS
+#     grafana/       dashboards, alert rules and provisioning examples (docs/grafana.md)
 #     k3s/            k3s binary, its air-gap images and install script (K3S=0 to leave out)
 # Needs: go, node/npm, helm, curl, docker or podman (ENGINE=podman).
 # EXTERNAL="harvest victoriametrics" leaves out the images of what the site
@@ -34,7 +35,8 @@ printf '%s\n' "${images[@]}" > "$out/images.txt"
 "$ENGINE" save -o "$out/images.tar" "${images[@]}"
 helm lint deploy/helm/sanset
 helm package deploy/helm/sanset --version "$CHART_VERSION" --app-version "$VERSION" -d "$out"
-cp deploy/bundle/install.sh deploy/config.example.yaml docs/deploy.md "$out/"
+cp deploy/bundle/install.sh deploy/config.example.yaml docs/deploy.md docs/grafana.md "$out/"
+cp -r deploy/grafana "$out/grafana"
 if [ "$K3S" = 1 ]; then
   # k3s itself, so the bundle is the only thing carried in. Checked against k3s's own sha256 list.
   mkdir -p "$out/k3s"

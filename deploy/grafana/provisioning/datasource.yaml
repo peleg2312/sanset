@@ -1,0 +1,16 @@
+# Example Grafana data source for SANset. Copy to
+# /etc/grafana/provisioning/datasources/ and set the URL: SANset's vmauth
+# NodePort (http://<k3s-node>:30427), or your own VictoriaMetrics when SANset
+# writes there (victoriametrics.external). The alert rules point at uid
+# sanset-vm; keep it, or replace it in grafana-alert-rules.yaml.
+apiVersion: 1
+datasources:
+  - name: SANset
+    uid: sanset-vm
+    type: prometheus
+    access: proxy
+    url: http://k3s-node-1:30427
+    isDefault: false
+    jsonData:
+      timeInterval: 1m
+      prometheusType: Prometheus
