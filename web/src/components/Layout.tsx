@@ -36,6 +36,7 @@ const icons: Record<string, string> = {
   capacity: "M4 20V10 M10 20V4 M16 20v-7 M22 20H2",
   reclaim: "M3 12a9 9 0 0 1 15.5-6.2L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-15.5 6.2L3 16 M3 21v-5h5",
   ask: "M4 5h16v11H9l-5 4z M8 9h8 M8 12h5",
+  change: "M9 4h6v3H9z M7 5H5v16h14V5h-2 M8 12l3 3 5-6",
   sources: "M9 2v6 M15 2v6 M6 8h12v4a6 6 0 0 1-12 0z M12 18v4",
 };
 
@@ -97,6 +98,7 @@ export function Layout() {
           <span className="grp">Fabric and change</span>
           <Item to="/fabric" icon="fabric" label="Fabrics and zones" badge={fabricIssues} />
           <Item to="/flows" icon="flows" label="SAN flows" />
+          <Item to="/change" icon="change" label="Check a change" />
           <Item to="/impact" icon="impact" label="Maintenance impact" />
           <span className="grp">Plan and clean up</span>
           <Item to="/capacity" icon="capacity" label="Capacity" />

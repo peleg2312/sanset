@@ -178,34 +178,61 @@ type ImpactVM struct {
 // one switch port ("port", "switch/port"), a whole fabric ("fabric", "A")
 // or an ESXi host ("host", "vc/name").
 func (s *Snapshot) Impact(ctx context.Context, kind, value string) (*Impact, error) {
-	var cond string
-	var args []any
+	return s.ImpactMany(ctx, []Element{{kind, value}})
+}
+
+// Element is one thing taken down: Kind as for Impact, Value its name.
+type Element struct{ Kind, Value string }
+
+func elementCond(e Element) (string, []any, error) {
+	kind, value := e.Kind, e.Value
 	switch kind {
 	case "switch":
-		cond, args = "hop.switch = ?", []any{value}
+		return "hop.switch = ?", []any{value}, nil
 	case "port":
 		sw, port, ok := strings.Cut(value, "/")
 		if !ok {
-			return nil, fmt.Errorf("port must be switch/port")
+			return "", nil, fmt.Errorf("port must be switch/port")
 		}
-		cond, args = "hop.switch = ? AND hop.port = ?", []any{sw, port}
+		return "(hop.switch = ? AND hop.port = ?)", []any{sw, port}, nil
 	case "fabric":
-		cond, args = "hop.fabric = ?", []any{value}
+		return "hop.fabric = ?", []any{value}, nil
 	case "fi":
 		dom, side, ok := strings.Cut(value, "/")
 		if !ok {
-			return nil, fmt.Errorf("fi must be domain/A or domain/B")
+			return "", nil, fmt.Errorf("fi must be domain/A or domain/B")
 		}
-		cond, args = "p.wwpn IN (SELECT wwpn FROM ucs_vhbas WHERE domain = ? AND fi = ?)", []any{dom, side}
+		return "p.wwpn IN (SELECT wwpn FROM ucs_vhbas WHERE domain = ? AND fi = ?)", []any{dom, side}, nil
 	case "host":
 		vc, name, ok := strings.Cut(value, "/")
 		if !ok {
-			return nil, fmt.Errorf("host must be vc/name")
+			return "", nil, fmt.Errorf("host must be vc/name")
 		}
-		cond, args = "p.host_id = (SELECT h.id FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?)", []any{vc, name}
-	default:
-		return nil, fmt.Errorf("unknown element %q", kind)
+		return "p.host_id = (SELECT h.id FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?)", []any{vc, name}, nil
 	}
+	return "", nil, fmt.Errorf("unknown element %q", kind)
+}
+
+// ImpactMany is Impact for several elements down at the same time (one
+// change window): a VM loses access when every lane of a device runs
+// through one of them, even if each alone leaves a path.
+func (s *Snapshot) ImpactMany(ctx context.Context, elems []Element) (*Impact, error) {
+	if len(elems) == 0 {
+		return nil, fmt.Errorf("no element")
+	}
+	var conds, targets []string
+	var args []any
+	kinds := map[string]bool{}
+	for _, e := range elems {
+		c, a, err := elementCond(e)
+		if err != nil {
+			return nil, err
+		}
+		conds, args = append(conds, c), append(args, a...)
+		targets = append(targets, e.Kind+" "+e.Value)
+		kinds[e.Kind] = true
+	}
+	cond := strings.Join(conds, " OR ")
 	// A lane on an HBA logged in to no switch carries no I/O. When both fabrics are polled,
 	// such a lane is dead, not unknown: it must not count as the path that survives
 	// (the same rule as the single-fabric check in the builder).
@@ -233,7 +260,7 @@ GROUP BY dev.vm_id ORDER BY c.name, v.name`
 		return nil, err
 	}
 	defer rows.Close()
-	im := &Impact{Target: kind + " " + value}
+	im := &Impact{Target: strings.Join(targets, ", ")}
 	for rows.Next() {
 		var v ImpactVM
 		var lost, hitDevs, lanes int
@@ -252,9 +279,9 @@ GROUP BY dev.vm_id ORDER BY c.name, v.name`
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if kind == "fi" {
+	if kinds["fi"] {
 		err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE NOT EXISTS (SELECT 1 FROM ucs_vhbas u WHERE u.wwpn = p.wwpn)`).Scan(&im.Unknown)
-	} else if kind != "host" && fabrics < 2 {
+	} else if (kinds["switch"] || kinds["port"] || kinds["fabric"]) && fabrics < 2 {
 		err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE NOT EXISTS (SELECT 1 FROM wwpn_hop h WHERE h.wwpn = p.wwpn)`).Scan(&im.Unknown)
 	}
 	return im, err

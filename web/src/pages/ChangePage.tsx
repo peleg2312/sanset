@@ -1,0 +1,119 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { api, enc, postJSON, type AIStatus, type PlanCheck, type PlanResp } from "../api";
+
+const verdictText: Record<PlanCheck["Verdict"], string> = { safe: "Safe", check: "Check", stop: "Stop", unknown: "Not checked" };
+
+const example = `CHG-48213, Tue 22:00
+1. Replace SFP on mds-a-01 fc1/12
+2. NX-OS upgrade on mds-a-03
+3. Reboot esx-r07-15/16 for BIOS
+4. Firmware on mds-b-01
+5. Move SG_SQL_PRD to director FA-3D`;
+
+const kindName: Record<string, string> = { host: "host", cluster: "cluster", switch: "switch", port: "port", fabric: "fabric", fi: "FI", lun: "LUN" };
+
+function targetLabel(k: string, v: string) {
+  if (k === "host") return v.split("/").slice(1).join("/");
+  if (k === "lun") return v.length > 18 ? v.slice(0, 8) + "…" + v.slice(-6) : v;
+  return v;
+}
+
+/** One line per step, for the change ticket. */
+function asText(r: PlanResp) {
+  const lines = ["SANset change check", ""];
+  for (const s of r.Steps ?? []) lines.push(`${s.N}. ${s.Text}: ${verdictText[s.Verdict].toUpperCase()}. ${s.Finding}`);
+  if (r.Together) lines.push(`All network steps in one window: ${verdictText[r.Together.Verdict].toUpperCase()}. ${r.Together.Finding}`);
+  lines.push("", ...r.Summary);
+  return lines.join("\n");
+}
+
+function VMs({ c }: { c: PlanCheck }) {
+  if (!c.VMs?.length) return null;
+  return (
+    <details className="plan-vms">
+      <summary>{c.VMsTotal} VMs that lose every path</summary>
+      <p>{c.VMs.map((v, i) => <span key={v.VC + v.Name}>{i ? ", " : ""}<Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}>{v.Name}</Link></span>)}{(c.VMsTotal ?? 0) > c.VMs.length ? ` and ${(c.VMsTotal ?? 0) - c.VMs.length} more` : ""}</p>
+    </details>
+  );
+}
+
+function LUNs({ c }: { c: PlanCheck }) {
+  if (!c.LUNs?.length) return null;
+  return (
+    <details className="plan-vms">
+      <summary>{c.LUNs.length} LUNs</summary>
+      <table className="plan-luns"><tbody>
+        {c.LUNs.map((l) => (
+          <tr key={l.NAA}><td>{l.Verdict === "not_found" ? l.NAA : <Link to={`/luns/${enc(l.NAA)}`}>{l.NAA}</Link>}</td><td className={`pv-${l.Verdict}`}>{l.Verdict.replace(/_/g, " ")}</td><td>{l.Reason}</td></tr>
+        ))}
+      </tbody></table>
+    </details>
+  );
+}
+
+function Row({ c }: { c: PlanCheck }) {
+  return (
+    <tr className={`plan-${c.Verdict}`}>
+      <td className="plan-step">{c.N ? `${c.N}. ` : ""}{c.Text}
+        {(c.Targets?.length ?? 0) > 0 && <div className="plan-tg">{c.Targets!.slice(0, 8).map((t) => <span key={t.Kind + t.Value}>{kindName[t.Kind] ?? t.Kind} {targetLabel(t.Kind, t.Value)}</span>)}{(c.Targets?.length ?? 0) > 8 && <span>+{c.Targets!.length - 8}</span>}</div>}
+      </td>
+      <td><b className={`plan-v plan-v-${c.Verdict}`}>{verdictText[c.Verdict]}</b></td>
+      <td>{c.Finding}<VMs c={c} /><LUNs c={c} /></td>
+    </tr>
+  );
+}
+
+/** Check a change: paste the plan as written, SANset checks every step against the SAN map. */
+export function ChangePage() {
+  const st = useQuery({ queryKey: ["ai"], queryFn: ({ signal }) => api<AIStatus>("/api/ai", signal), staleTime: Infinity, retry: false });
+  const [text, setText] = useState("");
+  const [copied, setCopied] = useState(false);
+  const check = useMutation({ mutationFn: (t: string) => postJSON<PlanResp>("/api/plan/check", { Text: t }) });
+  const r = check.data;
+  const model = st.data?.Model;
+  return (
+    <>
+      <div className="pagehead">
+        <h1>Check a change</h1>
+        <span className="note">{model ? `${model} reads the plan; SANset checks each step` : "SANset reads the plan by the names it knows (host, switch, port, fabric, FI, NAA)"}</span>
+      </div>
+      <section className="pn">
+        <div className="pb">
+          <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) check.mutate(text); }}>
+            <label htmlFor="plan" className="note">Paste the change plan as written: a CAB ticket, an email, a list of NAAs. Nothing is changed anywhere.</label>
+            <textarea id="plan" className="plan-in" rows={8} value={text} onChange={(e) => setText(e.target.value)} placeholder={example} spellCheck={false} />
+            <div className="plan-actions">
+              <button type="submit" className="btn primary" disabled={!text.trim() || check.isPending}>{check.isPending ? "Checking…" : "Check the plan"}</button>
+              {!text && <button type="button" className="btn sm" onClick={() => setText(example)}>Use an example</button>}
+            </div>
+          </form>
+          {check.isError && <p className="crit" role="alert">Could not check: {check.error.message}</p>}
+        </div>
+      </section>
+      {r && (
+        <section className="pn plan-out" aria-live="polite">
+          <div className="ph">
+            <h2>{(r.Steps ?? []).length} steps checked</h2>
+            <div className="tools">
+              <span className="note">{r.ParsedBy === "sanset" ? "Read by SANset" : `Read by ${r.ParsedBy}`} · {(r.Ms / 1000).toFixed(1)} s</span>
+              <button type="button" className="btn sm" onClick={() => { navigator.clipboard?.writeText(asText(r)).then(() => setCopied(true)); setTimeout(() => setCopied(false), 2000); }}>{copied ? "Copied" : "Copy for the ticket"}</button>
+            </div>
+          </div>
+          <div className="pb">
+            {r.Note && <p className="note">{r.Note}</p>}
+            <div className="plan-sum">{r.Summary.map((s) => <p key={s}>{s}</p>)}</div>
+            <table className="plan-tbl">
+              <thead><tr><th>Step</th><th>Verdict</th><th>What SANset found</th></tr></thead>
+              <tbody>
+                {(r.Steps ?? []).map((c) => <Row key={c.N} c={c} />)}
+                {r.Together && <Row c={r.Together} />}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </>
+  );
+}

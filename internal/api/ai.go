@@ -40,6 +40,9 @@ type ToolRunner func(ctx context.Context, name string, args map[string]any) (tex
 // ModelClient talks to the language model (internal/ai implements it).
 type ModelClient interface {
 	Name() string
+	// Extract makes the model call tool once and returns its arguments
+	// (structured output: the change plan's steps).
+	Extract(ctx context.Context, system, prompt string, tool Tool) (map[string]any, error)
 	// Agent answers the last user turn, calling tools as it needs them.
 	Agent(ctx context.Context, system string, turns []ChatTurn, tools []Tool, run ToolRunner) (string, []Step, error)
 }

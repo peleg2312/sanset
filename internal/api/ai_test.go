@@ -197,6 +197,12 @@ func TestAssistantWithoutModel(t *testing.T) {
 type fakeModel struct{ asked []string }
 
 func (f *fakeModel) Name() string { return "fake" }
+func (f *fakeModel) Extract(ctx context.Context, system, prompt string, tool Tool) (map[string]any, error) {
+	return map[string]any{"steps": []any{
+		map[string]any{"text": "reboot both", "action": "down", "targets": []any{
+			map[string]any{"kind": "host", "name": "esx-r07-15"}, map[string]any{"kind": "host", "name": "no-such-host"}}},
+	}}, nil
+}
 func (f *fakeModel) Agent(ctx context.Context, system string, turns []ChatTurn, tools []Tool, run ToolRunner) (string, []Step, error) {
 	f.asked = append(f.asked, turns[len(turns)-1].Text)
 	txt, isErr := run(ctx, "diagnose_vm", map[string]any{"name": "ora-prod-db71"})
