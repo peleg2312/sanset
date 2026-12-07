@@ -94,6 +94,9 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		Snaps:   snaps,
 		Sources: api.SourceList(cfg),
 		Metrics: &api.VMClient{URL: "http://metrics.demo", Client: &http.Client{Transport: local{metrics}}},
+		// On-demand reads (flow LUNs, device latency) go to a fake collector.
+		CollectorURL:    "http://collector.demo",
+		CollectorClient: &http.Client{Transport: local{&demo.OnDemand{M: metrics}}},
 	}
 	handler = s.Handler()
 	return fmt.Sprintf("ready in %.1fs", time.Since(t0).Seconds()), nil
