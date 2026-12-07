@@ -32,11 +32,13 @@ type Server struct {
 	Sources []config.Source // configured sources, for the Sources page (no credentials)
 	Auth    *auth.Handler   // nil: no sign-in (dev only)
 
-	capCache  cache[*capacityResp]
-	heatCache cache[*heatmapResp]
-	srcCache  cache[*sourcesResp]
-	impCache  cache[*topology.Impact]
-	srcMu     sync.Mutex
+	capCache    cache[*capacityResp]
+	heatCache   cache[*heatmapResp]
+	srcCache    cache[*sourcesResp]
+	impCache    cache[*topology.Impact]
+	hopsCache   cache[*HopHealth]
+	estateCache cache[*Estate]
+	srcMu       sync.Mutex
 }
 
 // Handler builds the routes.
@@ -66,6 +68,12 @@ func (s *Server) Handler() http.Handler {
 		return t.VM(r.Context(), r.PathValue("vc"), r.PathValue("name"))
 	}))
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/latency", s.latency)
+	mux.HandleFunc("GET /api/vms/{vc}/{name}/hops", s.hops)
+	mux.HandleFunc("GET /api/estate", s.estate)
+	mux.HandleFunc("GET /api/vmstats", s.vmStats)
+	mux.HandleFunc("GET /api/groups", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		return t.ArrayGroups(r.Context())
+	}))
 	mux.HandleFunc("GET /api/hosts", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		q := r.URL.Query()
 		rows, total, err := t.ListHosts(r.Context(), q.Get("q"), q.Get("vc"), q.Get("cluster"), page(r))

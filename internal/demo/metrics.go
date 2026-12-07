@@ -1,0 +1,320 @@
+package demo
+
+import (
+	"encoding/json"
+	"math"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Source is one configured source the fake pull metrics report for.
+type Source struct{ Type, Name string }
+
+// Metrics is a fake VictoriaMetrics query_range endpoint for the estate. It
+// understands only what it needs to: the metric name, label matchers, and a
+// [28d] window meaning "the 4-week normal". Aggregations are ignored; each
+// generated series already carries the labels the API groups by.
+type Metrics struct {
+	E       *Estate
+	Sources []Source
+	Now     func() time.Time
+	// Incident is when the hot spots started (default: 50 minutes ago).
+	Incident time.Time
+}
+
+type gen struct {
+	labels map[string]string
+	f      func(t float64) float64
+}
+
+var (
+	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+)`)
+	reUnescape = regexp.MustCompile(`\\(.)`)
+	reMatcher  = regexp.MustCompile(`(\w+)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"`)
+)
+
+func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !strings.HasSuffix(r.URL.Path, "/api/v1/query_range") {
+		http.NotFound(w, r)
+		return
+	}
+	q := r.FormValue("query")
+	start, _ := strconv.ParseFloat(r.FormValue("start"), 64)
+	end, _ := strconv.ParseFloat(r.FormValue("end"), 64)
+	step, err := time.ParseDuration(r.FormValue("step"))
+	if err != nil || step <= 0 {
+		step = time.Minute
+	}
+	normal := strings.Contains(q, "[28d]")
+	type result struct {
+		Metric map[string]string `json:"metric"`
+		Values [][2]any          `json:"values"`
+	}
+	out := []result{}
+	name := reName.FindString(q)
+	var ms [][]string
+	if i := strings.Index(q, name+"{"); i >= 0 {
+		sel := q[i+len(name)+1:]
+		if j := strings.Index(sel, "}"); j >= 0 {
+			ms = reMatcher.FindAllStringSubmatch(sel[:j], -1)
+		}
+	}
+	cms := compile(ms)
+	for _, g := range m.series(name, q) {
+		if !match(g.labels, cms) {
+			continue
+		}
+		res := result{Metric: g.labels}
+		for t := start; t <= end+0.5; t += step.Seconds() {
+			v := g.f(t)
+			if normal {
+				v = g.f(-1)
+			}
+			if math.IsNaN(v) {
+				continue
+			}
+			res.Values = append(res.Values, [2]any{t, strconv.FormatFloat(v, 'f', 4, 64)})
+		}
+		if len(res.Values) > 0 {
+			out = append(out, res)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"resultType": "matrix", "result": out}})
+}
+
+type matcher struct {
+	label, op, val string
+	re             *regexp.Regexp
+	set            map[string]bool // plain alternations of literals, the common case
+}
+
+func compile(ms [][]string) []matcher {
+	var out []matcher
+	for _, m := range ms {
+		pat, _ := strconv.Unquote(`"` + m[3] + `"`)
+		x := matcher{label: m[1], op: m[2], val: pat}
+		if m[2] == "=~" || m[2] == "!~" {
+			x.set = map[string]bool{}
+			for _, alt := range strings.Split(pat, "|") {
+				lit := strings.ReplaceAll(alt, `\`, "")
+				if regexp.QuoteMeta(lit) != alt {
+					x.set = nil
+					break
+				}
+				x.set[lit] = true
+			}
+			if x.set == nil {
+				x.re = regexp.MustCompile("^(?:" + pat + ")$")
+			}
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+func match(l map[string]string, ms []matcher) bool {
+	for _, m := range ms {
+		v := l[m.label]
+		switch m.op {
+		case "=":
+			if v != m.val {
+				return false
+			}
+		case "!=":
+			if v == m.val {
+				return false
+			}
+		default:
+			ok := m.set[v]
+			if m.set == nil {
+				ok = m.re.MatchString(v)
+			}
+			if ok != (m.op == "=~") {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (m *Metrics) now() float64 {
+	if m.Now != nil {
+		return float64(m.Now().Unix())
+	}
+	return float64(time.Now().Unix())
+}
+
+// ramp is 0 before the incident and climbs to 1 over 6 minutes after it.
+func (m *Metrics) ramp(t float64) float64 {
+	inc := m.Incident
+	if inc.IsZero() {
+		inc = time.Unix(int64(m.now()), 0).Add(-50 * time.Minute)
+	}
+	d := t - float64(inc.Unix())
+	if t < 0 || d <= 0 {
+		return 0
+	}
+	return math.Min(1, d/360)
+}
+
+// wobble is a stable slow wave plus noise for a key, around 1.
+func wobble(key string, t float64) float64 {
+	ph := frac(key) * 6.28
+	n := frac(key + strconv.FormatInt(int64(t/300), 10))
+	return 1 + 0.12*math.Sin(t/5400+ph) + 0.1*(n-0.5)
+}
+
+// pattern adds the routine daily shapes (local hour of day).
+func pattern(p string, t float64) float64 {
+	if t < 0 {
+		return 0
+	}
+	h := float64(time.Unix(int64(t), 0).Hour()) + float64(time.Unix(int64(t), 0).Minute())/60
+	switch p {
+	case "backup":
+		if h >= 1 && h < 4 {
+			return 5
+		}
+		return 0.8
+	case "boot":
+		if h >= 7.5 && h < 9 {
+			return 6
+		}
+	case "day":
+		if h >= 8 && h < 18 {
+			return 1.5 * math.Sin((h-8)/10*math.Pi)
+		}
+	}
+	return 0
+}
+
+func (m *Metrics) series(name, q string) []gen {
+	e := m.E
+	var out []gen
+	vm := func(f func(v VMInfo, t float64) float64) []gen {
+		for _, v := range e.VMs {
+			v := v
+			out = append(out, gen{map[string]string{"vm": v.Name, "instance": "aria-01"}, func(t float64) float64 { return f(v, t) }})
+		}
+		return out
+	}
+	switch name {
+	case "sanset_vm_write_latency_ms":
+		return vm(func(v VMInfo, t float64) float64 { return v.Base*wobble(v.Name, t) + v.Hot*m.ramp(t) })
+	case "sanset_vm_read_latency_ms":
+		return vm(func(v VMInfo, t float64) float64 { return 0.7*v.Base*wobble(v.Name+"r", t) + 0.3*v.Hot*m.ramp(t) })
+	case "sanset_vm_write_latency_peak_ms":
+		return vm(func(v VMInfo, t float64) float64 { return 2.4*v.Base*wobble(v.Name+"p", t) + 1.5*v.Hot*m.ramp(t) })
+	case "sanset_vm_write_iops":
+		return vm(func(v VMInfo, t float64) float64 {
+			return v.IOPS * 0.6 * wobble(v.Name+"w", t) * (1 + 0.8*m.ramp(t)*b(v.Hot > 0))
+		})
+	case "sanset_vm_read_iops":
+		return vm(func(v VMInfo, t float64) float64 { return v.IOPS * 0.4 * wobble(v.Name+"i", t) })
+	case "sanset_powermax_storage_group_write_response_time", "sanset_powermax_storage_group_host_ios":
+		iops := strings.HasSuffix(name, "host_ios")
+		for _, g := range e.Groups {
+			g := g
+			out = append(out, gen{map[string]string{"array": g.Array, "id": g.Name, "instance": "unis01"}, func(t float64) float64 {
+				if iops {
+					return g.IOPS * wobble(g.Name+"io", t)
+				}
+				return g.Base*wobble(g.Name, t) + g.Hot*m.ramp(t) + pattern(g.Pattern, t)
+			}})
+		}
+	case "sanset_mds_port_utilization_ratio", "sanset_mds_port_crc_errors_total", "sanset_mds_port_up", "sanset_mds_port_txwait_total":
+		for _, p := range e.Ports {
+			p := p
+			out = append(out, gen{map[string]string{"instance": p.Switch, "fabric": p.Fabric, "port": p.Port}, func(t float64) float64 {
+				switch name {
+				case "sanset_mds_port_utilization_ratio":
+					return p.Util * wobble(p.Switch+p.Port, t)
+				case "sanset_mds_port_crc_errors_total":
+					if t < 0 {
+						return 0
+					}
+					return p.CRC // the API asks for increase over 1h
+				case "sanset_mds_port_up":
+					return b(!p.Down)
+				}
+				return 0
+			}})
+		}
+	case "sanset_powermax_srp_used_bytes", "sanset_powermax_srp_capacity_bytes", "sanset_powermax_srp_subscribed_bytes":
+		now := m.now()
+		for _, s := range e.SRPs {
+			s := s
+			out = append(out, gen{map[string]string{"array": s.Array, "srp": s.Name}, func(t float64) float64 {
+				switch name {
+				case "sanset_powermax_srp_capacity_bytes":
+					return s.Total
+				case "sanset_powermax_srp_subscribed_bytes":
+					return s.Subscribed
+				}
+				return s.Used - s.PerDay*(now-t)/86400
+			}})
+		}
+	case "sanset_source_last_success_timestamp", "sanset_pull_duration_seconds", "sanset_pull_objects", "sanset_pull_calls",
+		"sanset_pull_lag_seconds", "sanset_pull_progress_ratio", "sanset_pull_failures_total", "sanset_source_info":
+		for _, s := range m.Sources {
+			s := s
+			l := map[string]string{"source": s.Type, "instance": s.Name}
+			if name == "sanset_source_info" {
+				l["version"] = map[string]string{"aria": "8.18.2", "unisphere": "10.1.0.6", "mds": "9.3(2)", "ucs": "2.0(1q)", "kuparashit": "1.4", "powerflex": "4.6", "openshift": "4.16"}[s.Type]
+			}
+			out = append(out, gen{l, func(t float64) float64 { return m.pull(s, name, t) }})
+		}
+	}
+	return out
+}
+
+// pull gives plausible per-source pull numbers for the Sources page.
+func (m *Metrics) pull(s Source, name string, t float64) float64 {
+	k := s.Type + s.Name
+	type st struct{ dur, objs, calls, lag float64 }
+	base := map[string]st{
+		"aria":       {62, 41000, 42, 410},
+		"unisphere":  {38, 11800, 24, 95},
+		"mds":        {4.2, 520, 1, 20},
+		"ucs":        {11, 1270, 6, 3600},
+		"kuparashit": {14, 2600, 1, 600},
+		"powerflex":  {6, 1900, 2, 60},
+		"openshift":  {3, 3100, 4, 900},
+	}[s.Type]
+	switch name {
+	case "sanset_source_last_success_timestamp":
+		if s.Name == "unis04" {
+			return m.now() - 18*60
+		}
+		return m.now() - 60 - 200*frac(k)
+	case "sanset_pull_duration_seconds":
+		return base.dur * (0.8 + 0.4*frac(k+"d"))
+	case "sanset_pull_objects":
+		return math.Round(base.objs * (0.8 + 0.4*frac(k+"o")))
+	case "sanset_pull_calls":
+		return math.Round(base.calls * (0.8 + 0.4*frac(k+"c")))
+	case "sanset_pull_lag_seconds":
+		return base.lag * (0.8 + 0.4*frac(k+"l"))
+	case "sanset_pull_progress_ratio":
+		return 1
+	case "sanset_pull_failures_total":
+		if s.Name == "unis04" {
+			return 4
+		}
+		return 0
+	case "sanset_source_info":
+		return 1
+	}
+	return 0
+}
+
+func b(x bool) float64 {
+	if x {
+		return 1
+	}
+	return 0
+}

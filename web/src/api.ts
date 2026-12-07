@@ -163,3 +163,39 @@ export async function signIn(username: string, password: string): Promise<void> 
 export async function signOut(): Promise<void> {
   await fetch("/api/logout", { method: "POST" });
 }
+
+// Metric side of the SAN path and the estate (internal/api/estate.go).
+export type Measure = { Now: number | null; Normal: number | null };
+export type GroupHealth = Measure & { Array: string; Name: string; IOPS: number | null };
+export type PortHealth = { Switch: string; Port: string; Util: number | null; CRC: number | null };
+export type HopHealth = {
+  Write: Measure; ReadNow: number | null; PeakNow: number | null; IOPSNow: number | null;
+  Groups: GroupHealth[] | null; Ports: PortHealth[] | null; Errors: string[] | null; SlowMs: number; SlowRatio: number;
+};
+export type SlowVM = Measure & { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; Fabrics: number; Cause: string };
+export type Cause = Measure & { Key: string; Kind: "group" | "host"; Array: string; Group: string; Host: string; VMs: string[] | null; Count: number };
+export type ArrayHealth = { Array: string; IOPS: number; Groups: number; SlowGroups: number; Worst: string; WorstNow: number | null; Ratio: number };
+export type Estate = {
+  SlowMs: number; SlowRatio: number; Slow: SlowVM[] | null; SlowTotal: number; Causes: Cause[] | null;
+  Arrays: ArrayHealth[] | null; Groups: GroupHealth[] | null; Errors: string[] | null; At: string;
+};
+export type VMStat = { Write: number | null; IOPS: number | null; Spark: number[] | null };
+
+export function ms(v: number | null | undefined): string {
+  if (v == null) return "–";
+  return `${v >= 10 ? v.toFixed(1) : v.toFixed(1)} ms`;
+}
+
+/** Health of a latency against its normal: crit = slow by the API's rule, warn = drifting. */
+export function latState(now: number | null | undefined, normal: number | null | undefined, slowMs = 5, ratio = 2): "crit" | "warn" | "ok" | "none" {
+  if (now == null) return "none";
+  const n = normal ?? 0;
+  if (now >= slowMs && (n === 0 || now >= ratio * n)) return "crit";
+  if (now >= slowMs / 2 && n > 0 && now >= 1.5 * n) return "warn";
+  return "ok";
+}
+
+/** Short array label: PowerMax serials are long; storage people say the last 4 digits. */
+export function arrayLabel(a: string): string {
+  return /^\d{9,}$/.test(a) ? `PMAX …${a.slice(-4)}` : a;
+}

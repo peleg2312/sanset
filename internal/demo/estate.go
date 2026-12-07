@@ -1,0 +1,451 @@
+// Package demo builds a made-up estate shaped like the real one (names,
+// counts, RDM-heavy database VMs, two fabrics, PowerMax storage groups) and a
+// fake metrics store that answers the queries the API sends. It exists for
+// screenshots, UI work and load tests; nothing in the chart uses it.
+package demo
+
+import (
+	"encoding/json"
+	"fmt"
+	"hash/fnv"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/sources/ucs"
+	"github.com/peleg2312/sanset/internal/sources/unisphere"
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// Scale sets the estate's size. Full is the real site.
+type Scale struct {
+	VCenters, Hosts, VMs int
+}
+
+var Full = Scale{VCenters: 14, Hosts: 2540, VMs: 36180}
+
+// Estate is the generated inventory plus what the fake metrics need.
+type Estate struct {
+	Exports []*kuparashit.Export
+	Inputs  topology.Inputs
+
+	VMs    []VMInfo
+	Groups []GroupInfo // PowerMax storage groups
+	Ports  []PortInfo  // MDS ports in use
+	SRPs   []SRPInfo
+	Arrays []string
+	MDS    []string
+}
+
+// VMInfo is one VM and the storage group behind its datastore.
+type VMInfo struct {
+	VC, Name, Cluster string
+	Array, Group      string // datastore device's array and storage group
+	RDMs              int
+	Hot               float64 // extra write latency now, ms (0 = normal)
+	Base              float64 // normal write latency, ms
+	IOPS              float64
+}
+
+// GroupInfo is one storage group's normal and current latency.
+type GroupInfo struct {
+	Array, Name string
+	Base, Hot   float64
+	IOPS        float64
+	Pattern     string // "", "backup" (01:00-04:00), "boot" (07:30-09:00), "day"
+}
+
+// PortInfo is one MDS port.
+type PortInfo struct {
+	Switch, Fabric, Port string
+	Util                 float64 // 0..1
+	CRC                  float64 // errors per hour now
+	Down                 bool
+}
+
+// SRPInfo is one PowerMax pool for the capacity page.
+type SRPInfo struct {
+	Array, Name         string
+	Total, Used, PerDay float64
+	Subscribed          float64
+}
+
+type workload struct {
+	cluster, vmPrefix, dsPrefix, sg string
+	vmFmt                           string // printf with one int
+	rdmMin, rdmMax                  int    // RDMs per VM (shared by groups of 2-4 VMs)
+	hbas                            int    // HBAs per host (2 or 4)
+	weight                          int
+}
+
+// The mix of clusters: most of the estate is VDI and general VMs; database
+// clusters are few but carry 4 to 32 RDMs per VM (Oracle RAC, SAP HANA, SQL FCI).
+var workloads = []workload{
+	{"PROD-ORA", "ora-prod-db", "DS_ORA_", "SG_ORA_PROD", "ora-prod-db%02d", 8, 32, 4, 2},
+	{"ORA-RAC", "ora-rac-", "DS_RAC_", "SG_ORA_RAC", "ora-rac-%02d", 12, 28, 4, 2},
+	{"SAP-PROD", "sap-prd-", "DS_SAP_P", "SG_SAP_PRD", "sap-prd-%02d", 0, 6, 2, 6},
+	{"HANA", "hana-prd-", "DS_HANA_", "SG_HANA_PRD", "hana-prd-%02d", 10, 24, 4, 1},
+	{"SQL-PROD", "sql-prd-", "DS_SQL_", "SG_SQL_PRD", "sql-prd-%02d", 0, 8, 2, 6},
+	{"EXCH", "exch-mbx", "DS_EXCH_", "SG_EXCH_02", "exch-mbx%02d", 0, 2, 2, 3},
+	{"VDI-A", "vdi-a-", "DS_VDI_A", "SG_VDI_A", "vdi-a-%04d", 0, 0, 2, 30},
+	{"VDI-B", "vdi-b-", "DS_VDI_B", "SG_VDI_B", "vdi-b-%04d", 0, 0, 2, 30},
+	{"WEB-PROD", "web-", "DS_WEB_", "SG_WEB_PRD", "web-%03d", 0, 0, 2, 10},
+	{"GEN", "app-", "DS_GEN_", "SG_GEN", "app-%04d", 0, 0, 2, 30},
+	{"BACKUP", "bkp-", "DS_BACKUP_", "SG_BACKUP", "bkp-%03d", 0, 4, 2, 3},
+}
+
+func h32(s string) uint32 {
+	f := fnv.New32a()
+	f.Write([]byte(s))
+	return f.Sum32()
+}
+
+// frac is a stable pseudo-random number in [0,1) for a key.
+func frac(s string) float64 { return float64(h32(s)%10000) / 10000 }
+
+// Build makes the estate. It is deterministic for a given scale.
+func Build(sc Scale) *Estate {
+	e := &Estate{}
+	const perCluster = 16
+	nClusters := (sc.Hosts + perCluster - 1) / perCluster
+	totalWeight := 0
+	for _, w := range workloads {
+		totalWeight += w.weight
+	}
+	// 24 PowerMax arrays behind 5 Unisphere servers.
+	for a := 0; a < 24; a++ {
+		e.Arrays = append(e.Arrays, fmt.Sprintf("0001979%05d", 412+a*37))
+	}
+	invs := make([]*unisphere.Inventory, 5)
+	arrIdx := map[string]*unisphere.ArrayInventory{}
+	for i := range invs {
+		invs[i] = &unisphere.Inventory{Source: fmt.Sprintf("unis%02d", i+1), Version: "10.1.0.6", Collected: time.Now()}
+	}
+	for a, id := range e.Arrays {
+		invs[a%5].Arrays = append(invs[a%5].Arrays, unisphere.ArrayInventory{Array: id})
+	}
+	for _, inv := range invs {
+		for i := range inv.Arrays {
+			arrIdx[inv.Arrays[i].Array] = &inv.Arrays[i]
+		}
+	}
+	// 12 switches, 6 per fabric; every array has 4 front-end ports per fabric.
+	fab := map[string]*mds.Inventory{}
+	var swNames [2][]string
+	for f, fl := range []string{"a", "b"} {
+		for i := 1; i <= 6; i++ {
+			n := fmt.Sprintf("mds-%s-%02d", fl, i)
+			fab[n] = &mds.Inventory{Switch: n, Fabric: strings.ToUpper(fl), ZonesRead: true, Collected: time.Now()}
+			swNames[f] = append(swNames[f], n)
+			e.MDS = append(e.MDS, n)
+		}
+	}
+	portUsed := map[string]int{}
+	nextPort := func(sw string) string {
+		n := portUsed[sw]
+		portUsed[sw]++
+		return fmt.Sprintf("fc%d/%d", n/48+1, n%48+1)
+	}
+	arrayPortN := map[string]int{}
+	login := func(sw, wwpn string, vsan int) string {
+		var p string
+		if strings.HasPrefix(wwpn, "50:") { // array ports sit on the last module
+			arrayPortN[sw]++
+			p = fmt.Sprintf("fc9/%d", arrayPortN[sw])
+		} else {
+			p = nextPort(sw)
+		}
+		inv := fab[sw]
+		inv.Ports = append(inv.Ports, mds.Port{Name: p, VSAN: vsan, State: "up", Mode: "F", Speed: "32G"})
+		inv.Logins = append(inv.Logins, mds.Login{Port: p, VSAN: vsan, WWPN: wwpn})
+		e.Ports = append(e.Ports, PortInfo{Switch: sw, Fabric: inv.Fabric, Port: p})
+		return p
+	}
+	type fePort struct{ wwpn, sw, port string }
+	arrayPorts := map[string][2][]fePort{} // array -> fabric -> ports
+	for a, id := range e.Arrays {
+		var pp [2][]fePort
+		for f := 0; f < 2; f++ {
+			for k := 0; k < 4; k++ {
+				dir := []string{"1D", "2D", "3D", "4D"}[k]
+				w := fmt.Sprintf("50:00:09:73:%02x:%02x:%02x:%02x", a, f, k, 4+f)
+				sw := swNames[f][(a+k)%6]
+				p := login(sw, w, 10+10*f)
+				_ = dir
+				pp[f] = append(pp[f], fePort{w, sw, p})
+			}
+		}
+		arrayPorts[id] = pp
+	}
+	// UCS domains: one per 8 clusters.
+	ucsDom := map[string]*ucs.Inventory{}
+
+	devSeq := 0
+	newDev := func(array, sg string, size int64, name string) string {
+		devSeq++
+		id := fmt.Sprintf("%05X", 0x00100+devSeq)
+		naa := fmt.Sprintf("naa.60000970000%s5330%s", array[len(array)-7:], strings.ToLower(fmt.Sprintf("%010X", devSeq)))
+		ai := arrIdx[array]
+		ai.Volumes = append(ai.Volumes, unisphere.Volume{ID: id, Name: name, NAA: naa, SizeBytes: size, SGs: []string{sg}})
+		return naa
+	}
+	groups := map[string]*GroupInfo{}
+	group := func(array, name string) *GroupInfo {
+		k := array + "/" + name
+		if g, ok := groups[k]; ok {
+			return g
+		}
+		g := &GroupInfo{Array: array, Name: name, Base: 0.4 + 0.9*frac(k), IOPS: 800 + 30000*frac(k+"i")}
+		groups[k] = g
+		return g
+	}
+
+	vmCount := map[string]int{}
+	hostSeq := 0
+	clusterSeq := map[string]int{}
+	vmsLeft := sc.VMs
+	for c := 0; c < nClusters; c++ {
+		vcIdx := c * sc.VCenters / nClusters
+		vc := vcName(vcIdx)
+		var ex *kuparashit.Export
+		if len(e.Exports) <= vcIdx {
+			ex = &kuparashit.Export{VC: vc, ESX: map[string]kuparashit.Host{}, VMs: map[string]kuparashit.VM{}, DS: map[string]kuparashit.Datastore{}}
+			e.Exports = append(e.Exports, ex)
+		}
+		ex = e.Exports[vcIdx]
+		// Pick a workload by weight, stable per cluster index.
+		pick := int(h32(fmt.Sprint("cl", c)) % uint32(totalWeight))
+		if c < len(workloads) { // make sure every workload exists at least once
+			pick = -1
+		}
+		w := workloads[0]
+		if pick < 0 {
+			w = workloads[c]
+		} else {
+			for _, x := range workloads {
+				if pick < x.weight {
+					w = x
+					break
+				}
+				pick -= x.weight
+			}
+		}
+		clusterSeq[w.cluster]++
+		cluster := w.cluster
+		if clusterSeq[w.cluster] > 1 {
+			cluster = fmt.Sprintf("%s-%02d", w.cluster, clusterSeq[w.cluster])
+		}
+		array := e.Arrays[c%len(e.Arrays)]
+		if w.cluster == "PROD-ORA" || w.cluster == "ORA-RAC" {
+			array = e.Arrays[0]
+		}
+		sg := w.sg
+		if clusterSeq[w.cluster] > 1 {
+			sg = fmt.Sprintf("%s_%02d", w.sg, clusterSeq[w.cluster])
+		}
+		g := group(array, sg)
+		// Datastores: 12 to 40 per cluster.
+		nds := 12 + int(h32(cluster)%28)
+		var dsNames, clusterLUNs []string
+		for i := 1; i <= nds; i++ {
+			name := fmt.Sprintf("%s%02d", w.dsPrefix, i)
+			if clusterSeq[w.cluster] > 1 {
+				name = fmt.Sprintf("%s%d_%02d", w.dsPrefix, clusterSeq[w.cluster], i)
+			}
+			size := int64(2+h32(name)%7) << 40
+			naa := newDev(array, sg, size, name)
+			ex.DS[name] = datastore(naa, size)
+			dsNames = append(dsNames, name)
+			clusterLUNs = append(clusterLUNs, naa)
+		}
+		// A few orphans per cluster: presented, used by nothing.
+		for i := 0; i < int(h32(cluster+"o")%3); i++ {
+			clusterLUNs = append(clusterLUNs, newDev(array, sg, 500<<30, ""))
+		}
+		dom := fmt.Sprintf("ucs-dc%d", c/8+1)
+		if ucsDom[dom] == nil {
+			ucsDom[dom] = &ucs.Inventory{Domain: dom, Source: "ucs-central", Version: "2.0(1q)", Collected: time.Now()}
+			for _, side := range []string{"A", "B"} {
+				for p := 1; p <= 8; p++ {
+					ucsDom[dom].Uplinks = append(ucsDom[dom].Uplinks, ucs.Uplink{FI: side, Port: fmt.Sprintf("1/%d", 24+p), State: "up"})
+				}
+			}
+		}
+		// Hosts.
+		var hosts []string
+		for hn := 0; hn < perCluster && hostSeq < sc.Hosts; hn++ {
+			hostSeq++
+			name := fmt.Sprintf("esx-r%02d-%02d", hostSeq/16+1, hostSeq%16+1)
+			var wwpns []string
+			for k := 0; k < w.hbas; k++ {
+				f := k % 2
+				wwpn := fmt.Sprintf("20:00:00:25:b5:%02x:%02x:%02x", hostSeq/256, hostSeq%256, 0x10*f+k/2)
+				wwpns = append(wwpns, wwpn)
+				side := []string{"A", "B"}[f]
+				ucsDom[dom].VHBAs = append(ucsDom[dom].VHBAs, ucs.VHBA{WWPN: wwpn, FI: side, Name: fmt.Sprintf("vmhba%d", k+2), Profile: "sp-" + name, Server: fmt.Sprintf("sys/chassis-%d/blade-%d", hn/8+1, hn%8+1)})
+				// Fault: one host's fabric B HBA is logged out (single-fabric VMs).
+				if name == faultHost && f == 1 {
+					continue
+				}
+				sw := swNames[f][hostSeq%6]
+				login(sw, wwpn, 10+10*f)
+				// Fault: one HBA logged in but zoned nowhere.
+				if name == unzonedHost && f == 0 {
+					continue
+				}
+				ap := arrayPorts[array][f]
+				t := (hostSeq + k/2) % 2
+				fab[sw].Zones = append(fab[sw].Zones, mds.Zone{VSAN: 10 + 10*f, Zoneset: "zs_" + strings.ToLower(fab[sw].Fabric),
+					Name:    fmt.Sprintf("z_%s_hba%d_%s", name, k, array[len(array)-4:]),
+					Members: []string{wwpn, ap[t*2].wwpn, ap[t*2+1].wwpn}})
+			}
+			ex.ESX[name] = kuparashit.Host{PWWNs: wwpns, LUNs: append([]string(nil), clusterLUNs...), Cluster: cluster, FI: dom, VC: vc}
+			hosts = append(hosts, name)
+		}
+		if len(hosts) == 0 {
+			break
+		}
+		// VMs: spread what is left over the clusters left.
+		clustersLeft := nClusters - c
+		n := vmsLeft / clustersLeft
+		vmsLeft -= n
+		// RDM sets shared by 2 to 4 VMs (RAC nodes, failover clusters).
+		var rdmSet []string
+		shareLeft := 0
+		for i := 0; i < n; i++ {
+			vmCount[w.vmPrefix]++
+			vmName := fmt.Sprintf(w.vmFmt, vmCount[w.vmPrefix])
+			host := hosts[i%len(hosts)]
+			ds := dsNames[i%len(dsNames)]
+			vm := kuparashit.VM{Hostname: host, Datastore: ds}
+			if w.rdmMax > 0 {
+				if shareLeft == 0 {
+					k := w.rdmMin + int(h32(vmName)%uint32(w.rdmMax-w.rdmMin+1))
+					rdmSet = nil
+					for j := 0; j < k; j++ {
+						rsg := sg + "_RDM"
+						group(array, rsg)
+						naa := newDev(array, rsg, int64(100+h32(vmName+fmt.Sprint(j))%900)<<30, fmt.Sprintf("%s_rdm%02d", vmName, j+1))
+						rdmSet = append(rdmSet, naa)
+					}
+					shareLeft = 1 + int(h32(vmName+"s")%3)
+					// The new devices must be visible to every host in the cluster.
+					for _, hn := range hosts {
+						hh := ex.ESX[hn]
+						hh.LUNs = append(hh.LUNs, rdmSet...)
+						ex.ESX[hn] = hh
+					}
+				}
+				shareLeft--
+				vm.NAAs = rdmSet
+			}
+			ex.VMs[vmName] = vm
+			e.VMs = append(e.VMs, VMInfo{VC: vc, Name: vmName, Cluster: cluster, Array: array, Group: g.Name, RDMs: len(vm.NAAs),
+				Base: 0.6 + 1.2*frac(vmName), IOPS: 40 + 3000*frac(vmName+"i")*frac(vmName+"j")})
+		}
+	}
+	// Fault: a stale RDM that no host sees.
+	if ex := e.Exports[len(e.Exports)-1]; len(ex.ESX) > 0 {
+		host := sortedKeys(ex.ESX)[0]
+		ds := sortedKeys(ex.DS)[0]
+		ex.VMs["legacy-app01"] = kuparashit.VM{Hostname: host, Datastore: ds, NAAs: []string{"naa.60000970000197900412533030303030"}}
+		e.VMs = append(e.VMs, VMInfo{VC: ex.VC, Name: "legacy-app01", Base: 1.1, IOPS: 60})
+	}
+	for _, inv := range invs {
+		e.Inputs.PowerMax = append(e.Inputs.PowerMax, inv)
+	}
+	for _, n := range e.MDS {
+		e.Inputs.Fabric = append(e.Inputs.Fabric, fab[n])
+	}
+	for _, k := range sortedKeys(ucsDom) {
+		e.Inputs.UCS = append(e.Inputs.UCS, ucsDom[k])
+	}
+	for _, k := range sortedKeys(groups) {
+		e.Groups = append(e.Groups, *groups[k])
+	}
+	e.hotspots()
+	for _, a := range e.Arrays {
+		t := float64(400+int(h32(a)%600)) * (1 << 40)
+		used := t * (0.45 + 0.45*frac(a+"u"))
+		e.SRPs = append(e.SRPs, SRPInfo{Array: a, Name: "SRP_1", Total: t, Used: used, Subscribed: used * (1.3 + frac(a+"s")), PerDay: t * 0.0008 * (0.2 + 2*frac(a+"g"))})
+	}
+	return e
+}
+
+const (
+	faultHost   = "esx-r07-15" // fabric B HBA logged out
+	unzonedHost = "esx-r12-03" // fabric A HBA in no zone
+)
+
+// hotspots sets the incidents the screenshots show: one storage group at its
+// write-pending limit (its VMs slow), a second one slower than normal, the
+// nightly backup and VDI boot patterns, a CRC-error port and some busy ports.
+func (e *Estate) hotspots() {
+	hot := map[string]float64{"SG_ORA_PROD": 9.7, "SG_ORA_PROD_RDM": 6.2, "SG_SQL_PRD_RDM": 4.6}
+	for i := range e.Groups {
+		g := &e.Groups[i]
+		if v, ok := hot[g.Name]; ok {
+			g.Hot = v
+		}
+		switch {
+		case strings.HasPrefix(g.Name, "SG_BACKUP"):
+			g.Pattern = "backup"
+		case strings.HasPrefix(g.Name, "SG_VDI"):
+			g.Pattern = "boot"
+		case strings.HasPrefix(g.Name, "SG_WEB"):
+			g.Pattern = "day"
+		}
+	}
+	gHot := map[string]float64{}
+	for _, g := range e.Groups {
+		gHot[g.Array+"/"+g.Name] = g.Hot
+	}
+	for i := range e.VMs {
+		v := &e.VMs[i]
+		// A VM on a slow group sees the group's latency plus a little host time.
+		if h := gHot[v.Array+"/"+v.Group]; h > 0 {
+			v.Hot = h + 0.2 + 0.6*frac(v.Name+"h")
+		}
+		if h := gHot[v.Array+"/"+v.Group+"_RDM"]; h > 0 && v.RDMs > 0 {
+			v.Hot = max(v.Hot, h+0.2+0.6*frac(v.Name+"r"))
+		}
+	}
+	for i := range e.Ports {
+		p := &e.Ports[i]
+		p.Util = 0.05 + 0.5*frac(p.Switch+p.Port)
+		if frac(p.Switch+p.Port+"busy") > 0.985 {
+			p.Util = 0.72 + 0.2*frac(p.Port)
+		}
+	}
+	if len(e.Ports) > 300 {
+		e.Ports[211].CRC = 1284
+		e.Ports[260].CRC = 37
+	}
+}
+
+func vcName(i int) string {
+	names := []string{"vcsa-prod-01", "vcsa-prod-02", "vcsa-prod-03", "vcsa-prod-04", "vcsa-vdi-01", "vcsa-vdi-02", "vcsa-sap-01",
+		"vcsa-db-01", "vcsa-db-02", "vcsa-gen-01", "vcsa-gen-02", "vcsa-web-01", "vcsa-dmz-01", "vcsa-dr-01"}
+	if i < len(names) {
+		return names[i]
+	}
+	return fmt.Sprintf("vcsa-%02d", i)
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// datastore builds a Datastore through JSON (its size type is unexported).
+func datastore(naa string, size int64) kuparashit.Datastore {
+	var d kuparashit.Datastore
+	_ = json.Unmarshal([]byte(fmt.Sprintf(`{"naa":%q,"size":%d}`, naa, size)), &d)
+	return d
+}
