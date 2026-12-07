@@ -211,15 +211,16 @@ export type DeviceHealth = {
 
 // VM diagnosis (GET /api/vms/{vc}/{name}/diagnosis): every hop with its numbers and a verdict.
 export type DiagState = "bad" | "warn" | "ok" | "nodata";
-export type DiagCheck = { Label: string; Unit: "ms" | "%" | "x" | "count" | "iops"; Now: number | null; Peak: number | null; Normal: number | null; Warn: number; Bad: number; State: DiagState; Note: string };
+export type DiagCheck = { Label: string; Unit: "ms" | "%" | "x" | "count" | "iops" | "MB/s" | "GB"; Now: number | null; Peak: number | null; Normal: number | null; Warn: number; Bad: number; State: DiagState; Note: string };
 export type DiagItem = { Name: string; Sub: string; Fabric: string; Link: string; Status: DiagState; Checks: DiagCheck[] };
 export type DiagHop = { Key: string; Layer: string; Status: "cause" | "suspect" | "confirms" | "ok" | "nodata"; Why: string; Items: DiagItem[] | null };
 export type Diagnosis = {
   VC: string; Name: string;
   VM: { WriteNow: number | null; WriteNormal: number | null; WritePeak: number | null; ReadNow: number | null; IOPSNow: number | null; Slow: boolean };
-  Verdict: { State: "cause" | "clean" | "nodata"; Layer: string; Title: string; Detail: string; Next: string[] | null; Also: string[] | null };
+  Verdict: { State: "cause" | "clean" | "nodata"; Layer: string; Case: string; Title: string; Detail: string; Next: string[] | null; Also: string[] | null };
   Hops: DiagHop[];
   Neighbours: { Array: string; Group: string; IOPS: number; Normal: number }[] | null;
   NotCollected: string[] | null;
+  PathsDown: number;
   Errors: string[] | null;
 };

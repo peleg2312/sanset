@@ -41,6 +41,12 @@ type Estate struct {
 	Scenarios []Scenario
 	MDS       []string
 	Flows     []FlowInfo // SAN Analytics IT flows (switches with analytics only)
+	// SRPHot is extra pool response time during the incident, per array (ms).
+	SRPHot map[string]float64
+	// PowerFlex and ONTAP devices of the diagnosis cases (cases.go).
+	PFVols  []PFVolume
+	PFPools []PFPool
+	NALuns  []NALun
 }
 
 // FlowInfo is one initiator-to-target flow seen by SAN Analytics.
@@ -65,6 +71,7 @@ type VMInfo struct {
 	Hot                     float64 // extra write latency now, ms (0 = normal)
 	Base                    float64 // normal write latency, ms
 	IOPS                    float64
+	OIO, Ready              float64 // extra outstanding I/O and CPU ready % during the incident
 }
 
 // GroupInfo is one storage group's normal and current latency.
@@ -140,7 +147,7 @@ func frac(s string) float64 { return float64(h32(s)%10000) / 10000 }
 
 // Build makes the estate. It is deterministic for a given scale.
 func Build(sc Scale) *Estate {
-	e := &Estate{}
+	e := &Estate{SRPHot: map[string]float64{}}
 	const perCluster = 16
 	nClusters := (sc.Hosts + perCluster - 1) / perCluster
 	totalWeight := 0
@@ -179,7 +186,11 @@ func Build(sc Scale) *Estate {
 	nextPort := func(sw string) string {
 		n := portUsed[sw]
 		portUsed[sw]++
-		return fmt.Sprintf("fc%d/%d", n/48+1, n%48+1)
+		mod := n/48 + 1
+		if mod >= 9 { // module 9 holds the array ports
+			mod++
+		}
+		return fmt.Sprintf("fc%d/%d", mod, n%48+1)
 	}
 	arrayPortN := map[string]int{}
 	fcids := map[string]string{} // wwpn -> FCID
@@ -515,16 +526,16 @@ func (e *Estate) hotspots(portOf map[string]int) {
 		e.Scenarios = append(e.Scenarios, Scenario{VC: v.VC, VM: vm, Cause: cause, Story: story})
 		return v
 	}
-	add("ora-prod-db71", "fe", "Array front end saturated by the RMAN backup on SG_ORA_RAC")
+	add("ora-prod-db71", "pmax-fe-director", "Array front end saturated by the RMAN backup on SG_ORA_RAC")
 	for _, v := range e.VMs {
 		if v.Group == "SG_SQL_PRD" && v.RDMs > 0 {
-			add(v.Name, "group", "Storage group held back by its host I/O limit")
+			add(v.Name, "pmax-io-limit", "Storage group held back by its host I/O limit")
 			break
 		}
 	}
 	// Slow drain: the fabric A port of app-0420's host waits for credits; only
 	// the VMs on that host are slow and the array is fine.
-	if v := add("app-0420", "host-port", "Slow drain on the switch port facing the host"); v != nil {
+	if v := add("app-0420", "fab-slow-drain-host", "Slow drain on the switch port facing the host"); v != nil {
 		if x := exp[v.VC]; x != nil {
 			for _, w := range x.ESX[v.Host].PWWNs {
 				if pi, ok := portOf[w]; ok && e.Ports[pi].Fabric == "A" {
@@ -540,13 +551,18 @@ func (e *Estate) hotspots(portOf map[string]int) {
 		}
 	}
 	// Host or guest: one VM is slow and nothing on its SAN path is.
-	if v := add("web-017", "vm", "Delay inside the host or guest; the SAN is clean"); v != nil {
+	if v := add("web-017", "host-guest", "Delay inside the host or guest; the SAN is clean"); v != nil {
 		v.Hot = 11
 	}
 	add("vdi-a-0014", "clean", "Healthy")
 	if len(e.Ports) > 300 {
 		e.Ports[211].CRC = 1284
 		e.Ports[260].CRC = 37
+	}
+	// One VM per root cause the diagnosis tells apart.
+	flowHot := e.cases(portOf)
+	for _, g := range e.Groups {
+		gHot[g.Array+"/"+g.Name] = g.Hot
 	}
 	// Flows: the array's slowness shows on its groups' flows; flows through a
 	// congested or erroring host port lose time in the fabric instead.
@@ -561,6 +577,9 @@ func (e *Estate) hotspots(portOf map[string]int) {
 		f.Hot = max(gHot[f.Array+"/"+f.Group], gHot[f.Array+"/"+f.Group+"_RDM"])
 		if bad[f.Switch+"|"+f.Port] || frac(f.Key+"fab") > 0.996 {
 			f.FabricMs = 5 + 7*frac(f.Key+"fm")
+		}
+		if x, ok := flowHot[f.Init]; ok {
+			f.Hot, f.FabricMs = x[0], x[1]
 		}
 	}
 }

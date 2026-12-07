@@ -194,7 +194,7 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 	dk := func(l map[string]string) string { return l["svm"] + "/" + l["volume"] + "/" + l["resource"] }
 	// Where ONTAP spends the time (delay centers), from Harvest's workload
 	// detail templates; µs. Volumes in a QoS policy and autovol volumes.
-	sub.run("max by (svm, volume, resource) (avg_over_time({__name__=~\"qos_detail_resource_latency|qos_detail_volume_resource_latency\""+strings.TrimPrefix(vs, "{")+"[15m])) / 1000", dk, &p.naDelay)
+	sub.run("max by (svm, volume, resource) (avg_over_time({__name__=~\"qos_detail_resource_latency|qos_detail_volume_resource_latency\","+strings.TrimPrefix(vs, "{")+"[15m])) / 1000", dk, &p.naDelay)
 	ak := func(l map[string]string) string { return l["svm"] + "/" + l["volume"] + "/" + l["aggr"] }
 	sub.run("max by (svm, volume, aggr) (last_over_time(volume_labels"+vs+"[2h]))", ak, &p.aggrOf)
 	ns := fmt.Sprintf("{node=~%s}", metricRE(uniq(nodes)))
@@ -336,9 +336,9 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 			}
 		}
 		hops = append(hops, DiagHop{Key: "pf-volume", Layer: "PowerFlex volume", Items: vols},
-			DiagHop{Key: "pf-pool", Layer: "PowerFlex pool: rebuild and rebalance", Items: pools})
+			DiagHop{Key: "pf-pool", Layer: "PowerFlex pool", Items: pools})
 		if len(disks) > 0 {
-			hops = append(hops, DiagHop{Key: "pf-disk", Layer: "PowerFlex disks (slowest per SDS)", Items: disks})
+			hops = append(hops, DiagHop{Key: "pf-disk", Layer: "PowerFlex disks", Items: disks})
 		} else {
 			out.NotCollected = append(out.NotCollected, "PowerFlex per-disk latency: the gateway did not report it (needs the SDS and device lists).")
 		}
@@ -460,7 +460,7 @@ func (p *platformData) hostChecks() []Check {
 		others.Now, others.State = &f, "ok"
 		others.Note = fmt.Sprintf("%d of %d", n, len(p.hostNow))
 		if n >= 2 && float64(n) >= 0.3*float64(len(p.hostNow)) {
-			others.State, others.Note = "bad", fmt.Sprintf("%d of %d VMs on %s are slow too", n, len(p.hostNow), p.host)
+			others.State, others.Note = "bad", fmt.Sprintf("%d of the %d other VMs on %s are slow too", n, len(p.hostNow), p.host)
 		}
 	}
 	return []Check{oio, rdy, others}
@@ -485,7 +485,7 @@ func pctOf(part, total float64) *float64 {
 // platformVerdict explains a slow VM on PowerFlex or ONTAP. It is called
 // with the same set/find helpers as the PowerMax rules.
 func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) (*DiagItem, *Check),
-	set func(key, title, detail string, next ...string)) {
+	set func(key, code, title, detail string, next ...string)) {
 	if !d.VM.Slow {
 		return
 	}
@@ -496,39 +496,39 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 	// PowerFlex.
 	if it, c := find("pf-volume", "Write latency", "bad", "warn"); it != nil && carries(c) {
 		if p, r := find("pf-pool", "Rebuild traffic", "bad"); p != nil {
-			set("pf-pool", fmt.Sprintf("PowerFlex is rebuilding data in pool %s", p.Name),
+			set("pf-pool", "pf-rebuild", fmt.Sprintf("PowerFlex is rebuilding data in pool %s", p.Name),
 				fmt.Sprintf("The pool is rebuilding at %s after a disk or node failure. Rebuild uses the same disks and network as the VMs, so volume %s answers in %s instead of %s.", valText(r.Now, "MB/s"), it.Name, msText(c.Now), msText(c.Normal)),
 				"In PowerFlex Manager, find which SDS or disk failed and when it will be back.",
 				"If users suffer, set the pool's rebuild I/O priority to favour application I/O (Dell KB 000059280).")
 			return
 		}
 		if p, r := find("pf-pool", "Data not fully protected", "bad"); p != nil {
-			set("pf-pool", fmt.Sprintf("PowerFlex pool %s is degraded", p.Name),
+			set("pf-pool", "pf-degraded", fmt.Sprintf("PowerFlex pool %s is degraded", p.Name),
 				fmt.Sprintf("%s of data in the pool is not fully protected, so PowerFlex is or will be rebuilding it. That work competes with the VMs' I/O.", valText(r.Now, "GB")),
 				"In PowerFlex Manager, find the failed or removed SDS or disk.",
 				"Check the pool's rebuild I/O priority and SDS network throttling (Dell KB 000059280).")
 			return
 		}
 		if p, r := find("pf-pool", "Rebalance traffic", "bad"); p != nil {
-			set("pf-pool", fmt.Sprintf("PowerFlex is rebalancing pool %s", p.Name),
+			set("pf-pool", "pf-rebalance", fmt.Sprintf("PowerFlex is rebalancing pool %s", p.Name),
 				fmt.Sprintf("The pool is moving data at %s, usually after a node or disk was added or removed. Rebalance competes with the VMs' I/O.", valText(r.Now, "MB/s")),
 				"Let it finish, or lower the pool's rebalance I/O priority until a quiet hour.")
 			return
 		}
 		if s, r := find("pf-disk", "Slowest disk", "bad"); s != nil {
-			set("pf-disk", fmt.Sprintf("A disk on PowerFlex SDS %s is slow: %s", s.Name, msText(r.Now)),
+			set("pf-disk", "pf-disk", fmt.Sprintf("A disk on PowerFlex SDS %s is slow: %s", s.Name, msText(r.Now)),
 				"PowerFlex spreads every volume over every disk in the pool, so one slow disk slows all of them.",
 				"Check that disk's errors and SMART health on the SDS (scli --query_device).",
 				"If it is failing, take it out of the pool; PowerFlex rebuilds its data on the others.")
 			return
 		}
 		if p, r := find("pf-pool", "IOPS", "warn"); p != nil {
-			set("pf-pool", fmt.Sprintf("PowerFlex pool %s is busier than usual", p.Name),
+			set("pf-pool", "pf-pool-load", fmt.Sprintf("PowerFlex pool %s is busier than usual", p.Name),
 				fmt.Sprintf("The pool's IOPS is %s. No rebuild or slow disk, so the pool is serving more than usual.", r.Note),
 				"Find which volumes drive the extra IOPS (heatmap, PowerFlex).")
 			return
 		}
-		set("pf-volume", fmt.Sprintf("PowerFlex volume %s is slow, but its pool and disks are fine", it.Name),
+		set("pf-volume", "pf-volume", fmt.Sprintf("PowerFlex volume %s is slow, but its pool and disks are fine", it.Name),
 			fmt.Sprintf("The volume answers in %s against a normal of %s with no rebuild, no rebalance and no slow disk. What is left is what SANset cannot see: the network between this host and the SDSs, or the SDSs' CPU.", msText(c.Now), msText(c.Normal)),
 			"Check the data network between this ESXi host and the SDSs: drops, errors, MTU.",
 			"Check SDS CPU and memory, and data role-switching (Dell KB 000450312).")
@@ -581,34 +581,34 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 			if t.title == "" {
 				t = txt{"NetApp spends the time in " + strings.ToLower(w.Name), "This part of ONTAP takes most of the LUN's latency.", []string{"Look at that part of the node in Harvest."}}
 			}
-			set("na-where", t.title, fmt.Sprintf("The LUN answers in %s against a normal of %s; %s of it is %s (%s). %s", msText(c.Now), msText(c.Normal), msText(wc.Now), strings.ToLower(w.Name), share, t.detail), t.next...)
+			set("na-where", "na-"+code, t.title, fmt.Sprintf("%s of the LUN's %s (normally %s) goes to %s (%s). %s", msText(wc.Now), msText(c.Now), msText(c.Normal), w.Name, strings.TrimSuffix(share, " of the volume's latency"), t.detail), t.next...)
 			return
 		}
 		if n, nc := find("na-node", "Node CPU headroom", "bad"); n != nil {
-			set("na-node", fmt.Sprintf("NetApp node %s is past its optimal point", n.Name),
+			set("na-node", "na-node", fmt.Sprintf("NetApp node %s is past its optimal point", n.Name),
 				fmt.Sprintf("Its CPU is at %s of the point where latency starts to climb, so every LUN it owns slows down.", pctText(nc.Now)),
 				"Find what else the node is doing (Harvest node dashboard): busy volumes, efficiency jobs, SnapMirror.",
 				"Move busy volumes to the HA partner.")
 			return
 		}
 		if n, nc := find("na-node", "Aggregate", "bad"); n != nil {
-			set("na-node", "The NetApp aggregate is past its optimal point",
+			set("na-node", "na-aggr", "The NetApp aggregate is past its optimal point",
 				fmt.Sprintf("%s is at %s: its disks are the limit.", nc.Label, pctText(nc.Now)),
 				"Move a busy volume to a quieter aggregate.")
 			return
 		}
 		if l, lc := find("na-lun", "I/O through the partner node", "bad"); l != nil {
-			set("na-lun", "NetApp I/O takes the indirect path through the partner node",
+			set("na-lun", "na-indirect", "NetApp I/O takes the indirect path through the partner node",
 				fmt.Sprintf("%s of the LUN's I/O arrives on the node that does not own it and crosses the cluster interconnect.", pctText(lc.Now)),
 				"Check the ESXi path policy uses the active-optimised paths (ALUA).")
 			return
 		}
 		if l, lc := find("na-lun", "IOPS", "warn"); l != nil {
-			set("na-lun", fmt.Sprintf("NetApp LUN %s is slow because its own workload grew", l.Name), "Its IOPS is "+lc.Note+". The node and aggregate are within limits.",
+			set("na-lun", "na-lun-load", fmt.Sprintf("NetApp LUN %s is slow because its own workload grew", l.Name), "Its IOPS is "+lc.Note+". The node and aggregate are within limits.",
 				"Find which VMs on the datastore drive the extra IOPS.")
 			return
 		}
-		set("na-lun", fmt.Sprintf("NetApp LUN %s is slow, and nothing else on the path is", it.Name),
+		set("na-lun", "na-lun", fmt.Sprintf("NetApp LUN %s is slow, and nothing else on the path is", it.Name),
 			fmt.Sprintf("The LUN answers in %s against a normal of %s while the node and aggregate are within limits.", msText(c.Now), msText(c.Normal)),
 			"Turn on Harvest's WorkloadDetail templates to see where ONTAP spends the time.",
 			"Check the volume in ONTAP: QoS policy, SnapMirror, efficiency jobs.")

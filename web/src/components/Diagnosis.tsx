@@ -3,12 +3,13 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, type DiagCheck, type DiagHop, type Diagnosis as Diag } from "../api";
 
-const hopTag: Record<DiagHop["Status"], { cls: string; text: string }> = {
-  cause: { cls: "crit", text: "Likely cause" },
-  suspect: { cls: "warn", text: "Off normal" },
-  confirms: { cls: "info", text: "Confirms it" },
-  ok: { cls: "ok", text: "Ruled out" },
-  nodata: { cls: "info", text: "No data" },
+// One word per step, and the mark in front of it.
+const stepTag: Record<DiagHop["Status"], { cls: string; text: string; mark: string }> = {
+  cause: { cls: "crit", text: "Cause", mark: "✕" },
+  suspect: { cls: "warn", text: "Off normal", mark: "!" },
+  confirms: { cls: "info", text: "Agrees", mark: "✓" },
+  ok: { cls: "ok", text: "Fine", mark: "✓" },
+  nodata: { cls: "nd", text: "No data", mark: "–" },
 };
 
 function fmt(v: number | null | undefined, unit: DiagCheck["Unit"]): string {
@@ -18,15 +19,15 @@ function fmt(v: number | null | undefined, unit: DiagCheck["Unit"]): string {
     case "%": return `${v < 10 ? v.toFixed(1) : v.toFixed(0)}%`;
     case "iops": return v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v.toFixed(0);
     case "x": return `${v.toFixed(1)}×`;
+    case "MB/s": case "GB": return `${Math.round(v).toLocaleString("en-US")} ${unit}`;
   }
   return Math.round(v).toLocaleString("en-US");
 }
 
 function limit(c: DiagCheck): string {
   if (c.Unit === "count" && c.Bad === 1) return "any is bad";
-  if (c.Bad > 0 && c.Warn > 0 && c.Warn !== c.Bad) return `warn ${fmt(c.Warn, c.Unit)}, bad ${fmt(c.Bad, c.Unit)}`;
-  if (c.Bad > 0) return `bad from ${fmt(c.Bad, c.Unit)}`;
-  if (c.Unit === "ms" && c.Normal != null) return "slow at 5 ms and 2× normal";
+  if (c.Bad > 0 && c.Warn > 0 && c.Warn !== c.Bad) return `limit ${fmt(c.Warn, c.Unit)} / ${fmt(c.Bad, c.Unit)}`;
+  if (c.Bad > 0) return `limit ${fmt(c.Bad, c.Unit)}`;
   return "";
 }
 
@@ -38,107 +39,69 @@ export function useDiagnosis(vc: string, name: string) {
   });
 }
 
-/** Short name of the hop a verdict points at, for the page's status pill. */
-export const causeLabel: Record<string, string> = {
-  vm: "in the host or guest", "host-port": "fabric, host side", "array-port": "fabric, array side",
-  fe: "array front end", group: "storage group", pool: "array back end",
-};
+/** Short name of where the cause is, for the page's status pill. */
+export function causeLabel(layer: string): string {
+  if (layer.startsWith("pf-")) return "PowerFlex";
+  if (layer.startsWith("na-")) return "NetApp";
+  return ({
+    vm: "in the host or guest", "host-port": "fabric, host side", "array-port": "fabric, array side", flows: "between host and array",
+    fe: "array front end", group: "storage group", pool: "array back end",
+  } as Record<string, string>)[layer] ?? "see why below";
+}
 
-/** "Why is it slow": the verdict, each hop ruled out or not, and the numbers behind it. */
+/** "Why is it slow": a short verdict, one line per step of the path, and the numbers folded under each step. */
 export function Diagnosis({ vc, name }: { vc: string; name: string }) {
   const q = useDiagnosis(vc, name);
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  if (q.isPending) return <section className="pn"><div className="ph"><h2>Why is it slow</h2></div><div className="pb note">Checking every hop…</div></section>;
-  if (q.isError) return <section className="pn"><div className="ph"><h2>Why is it slow</h2></div><div className="pb note">Needs the metrics store: {String(q.error)}</div></section>;
+  const head = (text: string) => <section className="pn diag"><div className="ph"><h2>Why is it slow</h2></div><div className="pb note">{text}</div></section>;
+  if (q.isPending) return head("Checking every step of the path…");
+  if (q.isError) return head(`Needs the metrics store: ${String(q.error)}`);
   const d = q.data;
   const v = d.Verdict;
-  const isOpen = (h: DiagHop) => open[h.Key] ?? (h.Status === "cause" || h.Status === "suspect" || h.Status === "confirms");
+  const next = v.Next ?? [];
   const vcls = v.State === "cause" ? "crit" : v.State === "clean" ? "ok" : "info";
   return (
     <section className="pn diag" aria-labelledby="diag-h" id="why">
       <div className="ph">
         <h2 id="diag-h">{d.VM.Slow ? "Why is it slow" : "Is anything off on the path"}</h2>
-        <span className="note">Every hop checked now (15 min) and at its worst in the last 24 h</span>
+        <span className="note">Last 15 minutes</span>
       </div>
       <div className="pb">
         <div className={`verdict ${vcls}`}>
-          <div className="vk">{v.State === "cause" ? "Likely cause" : v.State === "clean" ? "Verdict" : "Not enough data"}</div>
-          <h3>{v.Title}</h3>
+          <h3><span className={`tag ${vcls}`}>{v.State === "cause" ? "Cause" : v.State === "clean" ? "Fine" : "No data"}</span> {v.Title}</h3>
           <p>{v.Detail}</p>
-          {(v.Next ?? []).length > 0 && (
-            <>
-              <div className="vk" style={{ marginTop: 10 }}>Check next</div>
-              <ol>{(v.Next ?? []).map((n) => <li key={n}>{n}</li>)}</ol>
-            </>
-          )}
-          {(v.Also ?? []).length > 0 && (
-            <>
-              <div className="vk" style={{ marginTop: 10 }}>{v.State === "cause" ? "Also off normal" : "Worth a look"}</div>
-              <ul>{(v.Also ?? []).map((n) => <li key={n}>{n}</li>)}</ul>
-            </>
-          )}
-          {(d.Neighbours ?? []).length > 0 && (
-            <p className="nb">
-              IOPS jumped on the same array:{" "}
-              {(d.Neighbours ?? []).map((n, i) => (
-                <span key={n.Group}>{i > 0 && ", "}<Link to={`/luns?group=${enc(n.Array + "/" + n.Group)}`}>{n.Group}</Link> {fmt(n.IOPS, "iops")} vs {fmt(n.Normal, "iops")} normal</span>
-              ))}
-            </p>
+          {d.PathsDown > 0 && <p className="pd">{d.PathsDown} of its HBA paths carry no I/O, so it has no redundancy until they are fixed.</p>}
+          {next.length > 0 && (
+            <details className="next">
+              <summary>What to check next</summary>
+              <ol>{next.map((n) => <li key={n}>{n}</li>)}</ol>
+            </details>
           )}
         </div>
 
-        <ol className="ladder" aria-label="Hops from the VM to the array">
+        <ul className="steps" aria-label="Every step from the VM to the storage">
           {d.Hops.map((h) => {
-            const t = hopTag[h.Status];
+            const t = stepTag[h.Status];
+            const isOpen = open[h.Key] ?? false;
+            const items = h.Items ?? [];
             return (
-              <li key={h.Key} className={`rung ${t.cls}`}>
-                <button type="button" aria-expanded={isOpen(h)} aria-controls={`ev-${h.Key}`} onClick={() => setOpen({ ...open, [h.Key]: !isOpen(h) })}>
-                  <span className="rl">{h.Layer}</span>
-                  <span className={`tag ${t.cls}`}>{t.text}</span>
-                  <span className="rw">{h.Why}</span>
-                </button>
+              <li key={h.Key} className={`step ${t.cls}`}>
+                <div className="srow">
+                  <span className="smk" aria-hidden="true">{t.mark}</span>
+                  <span className="slay">{h.Layer}</span>
+                  <span className="sst">{t.text}</span>
+                  <span className="swhy">{h.Why}</span>
+                  {items.length > 0 && (
+                    <button type="button" className="lnk" aria-expanded={isOpen} aria-controls={`ev-${h.Key}`} onClick={() => setOpen({ ...open, [h.Key]: !isOpen })}>
+                      {isOpen ? "Hide numbers" : "Numbers"}
+                    </button>
+                  )}
+                </div>
+                {isOpen && <Numbers id={`ev-${h.Key}`} hop={h} />}
               </li>
             );
           })}
-        </ol>
-
-        {d.Hops.filter((h) => (h.Items ?? []).length > 0).map((h) => {
-          const items = h.Items ?? [];
-          const labels = items[0].Checks.map((c) => c.Label);
-          return (
-            <div key={h.Key} id={`ev-${h.Key}`} className="ev" hidden={!isOpen(h)}>
-              <h3>{h.Layer} <span className={`tag ${hopTag[h.Status].cls}`}>{hopTag[h.Status].text}</span></h3>
-              <div className="tw">
-                <table>
-                  <thead>
-                    <tr>
-                      <th scope="col">{h.Key.endsWith("port") ? "Switch port" : h.Key === "fe" ? "Port or director" : h.Key === "vm" ? "VM" : "Name"}</th>
-                      {labels.map((l, i) => <th key={l} scope="col">{l}<small>{limit(items.find((it) => it.Checks[i].Normal != null)?.Checks[i] ?? items[0].Checks[i])}</small></th>)}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {items.map((it) => (
-                      <tr key={it.Name + it.Sub} className={it.Status === "bad" ? "rowbad" : ""}>
-                        <th scope="row">
-                          {it.Link ? <Link to={it.Link}>{it.Name}</Link> : <b>{it.Name}</b>}
-                          <small>{it.Fabric ? `Fabric ${it.Fabric}, ` : ""}{it.Sub}</small>
-                        </th>
-                        {it.Checks.map((c) => (
-                          <td key={c.Label} className={`ck ${c.State}`} title={c.Note || undefined}>
-                            <b>{fmt(c.Now, c.Unit)}</b>
-                            {c.Peak != null && <small>peak {fmt(c.Peak, c.Unit)}</small>}
-                            {c.Normal != null && <small>normal {fmt(c.Normal, c.Unit)}</small>}
-                            {c.Note && (c.State === "bad" || c.State === "warn") && <small className="cn">{c.Note}</small>}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          );
-        })}
+        </ul>
 
         {(d.NotCollected ?? []).length > 0 && (
           <details className="nc">
@@ -152,3 +115,44 @@ export function Diagnosis({ vc, name }: { vc: string; name: string }) {
   );
 }
 
+/** The numbers behind one step: one row per port, group, volume or LUN. */
+function Numbers({ id, hop }: { id: string; hop: DiagHop }) {
+  const items = hop.Items ?? [];
+  // Items of one step mostly share their checks; a NetApp node lists one per aggregate.
+  const labels = [...new Set(items.flatMap((it) => it.Checks.map((c) => c.Label)))];
+  const first = (l: string) => items.flatMap((it) => it.Checks).find((c) => c.Label === l)!;
+  return (
+    <div id={id} className="ev">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col" />
+            {labels.map((l) => <th key={l} scope="col">{l}<small>{limit(first(l))}</small></th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((it) => (
+            <tr key={it.Name + it.Sub}>
+              <th scope="row">
+                {it.Link ? <Link to={it.Link}>{it.Name}</Link> : it.Name}
+                <small>{it.Fabric ? `Fabric ${it.Fabric}, ` : ""}{it.Sub}</small>
+              </th>
+              {labels.map((l) => {
+                const c = it.Checks.find((x) => x.Label === l);
+                if (!c) return <td key={l} />;
+                return (
+                  <td key={l} className={`ck ${c.State}`} title={c.Note || undefined}>
+                    <b>{fmt(c.Now, c.Unit)}</b>
+                    {c.Normal != null && <small>normal {fmt(c.Normal, c.Unit)}</small>}
+                    {c.Peak != null && <small>24 h peak {fmt(c.Peak, c.Unit)}</small>}
+                    {c.Note && (c.State === "bad" || c.State === "warn") && <small className="cn">{c.Note}</small>}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
