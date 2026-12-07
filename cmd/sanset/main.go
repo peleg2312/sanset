@@ -229,6 +229,7 @@ func runCollector(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	go config.Watch(ctx, *cfgPath, 30*time.Second, c.Reload)
 	err = c.Run(ctx)
 	if errors.Is(err, context.Canceled) {
 		return nil
@@ -258,6 +259,7 @@ func runAPI(ctx context.Context, args []string) error {
 		return errors.New("api: set collector_url (or topology_path for a local file)")
 	}
 	s := &api.Server{Snaps: snaps, UI: web.Dist(), Sources: api.SourceList(cfg.Sources)}
+	go config.Watch(ctx, *cfgPath, 30*time.Second, func(n *config.Config) { s.SetSources(n.Sources) })
 	if cfg.API.VMAuthURL != "" {
 		s.Metrics = &api.VMClient{URL: cfg.API.VMAuthURL}
 	}

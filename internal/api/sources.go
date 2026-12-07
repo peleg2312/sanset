@@ -60,7 +60,7 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	resp := &sourcesResp{Sources: []SourceStatus{}}
-	for _, src := range s.Sources {
+	for _, src := range s.sourceList() {
 		resp.Sources = append(resp.Sources, SourceStatus{Name: src.Name, Type: src.Type, URL: src.URL, Interval: shortDur(src.Interval.Duration)})
 	}
 	if s.Metrics == nil {
@@ -143,8 +143,21 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 
 var statusRank = map[string]int{"failing": 0, "late": 1, "unknown": 2, "healthy": 3}
 
+// SetSources swaps the source list after a config reload.
+func (s *Server) SetSources(srcs []config.Source) {
+	s.srcMu.Lock()
+	s.Sources = SourceList(srcs)
+	s.srcMu.Unlock()
+}
+
+func (s *Server) sourceList() []config.Source {
+	s.srcMu.Lock()
+	defer s.srcMu.Unlock()
+	return s.Sources
+}
+
 func (s *Server) sourceInterval(name string) time.Duration {
-	for _, src := range s.Sources {
+	for _, src := range s.sourceList() {
 		if src.Name == name {
 			return src.Interval.Duration
 		}

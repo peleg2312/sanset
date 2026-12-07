@@ -15,6 +15,8 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"reflect"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -63,6 +65,11 @@ type Collector struct {
 	leading bool
 	topoSum string
 	holder  func() string // current leader identity; nil without election
+
+	srcMu  sync.Mutex
+	srcs   []config.Source
+	reload chan struct{} // a new source list is waiting (capacity 1)
+	active []string      // names of the running source jobs
 }
 
 // New builds a collector. sink nil means vmagent at cfg.Collector.VMAgentURL.
@@ -73,7 +80,30 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 		}
 		sink = &metrics.Writer{URL: cfg.Collector.VMAgentURL}
 	}
-	return &Collector{cfg: cfg, sink: sink, lv: metrics.NewLastValues(cfg.Collector.RefillMax.Duration)}, nil
+	return &Collector{cfg: cfg, sink: sink, lv: metrics.NewLastValues(cfg.Collector.RefillMax.Duration),
+		srcs: cfg.Sources, reload: make(chan struct{}, 1)}, nil
+}
+
+// Reload takes a new config. Sources apply at once, also mid-term: only
+// the changed ones restart. Collector settings (URLs, paths, lease) need a
+// restart, so a change there is logged and otherwise ignored.
+func (c *Collector) Reload(n *config.Config) {
+	if !reflect.DeepEqual(n.Collector, c.cfg.Collector) {
+		slog.Warn("collector settings changed; they apply after a restart, sources apply now")
+	}
+	c.srcMu.Lock()
+	c.srcs = n.Sources
+	c.srcMu.Unlock()
+	select {
+	case c.reload <- struct{}{}:
+	default: // one is already pending; it will read the newest list
+	}
+}
+
+func (c *Collector) sources() []config.Source {
+	c.srcMu.Lock()
+	defer c.srcMu.Unlock()
+	return c.srcs
 }
 
 // Run serves HTTP and, under leader election, runs the source jobs.
@@ -117,7 +147,7 @@ func (c *Collector) lead(ctx context.Context) {
 	c.setLeading(true)
 	defer c.setLeading(false)
 	var wg sync.WaitGroup
-	start := func(name string, interval, offset time.Duration, job sched.Job) {
+	start := func(ctx context.Context, name string, interval, offset time.Duration, job sched.Job) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -125,48 +155,100 @@ func (c *Collector) lead(ctx context.Context) {
 			sched.Every(ctx, name, interval, offset, br, job)
 		}()
 	}
+	defer wg.Wait()
 
-	nMDS := 0
-	var checks []metrics.GapCheck
-	for _, src := range c.cfg.Sources {
-		off := offset(src, nMDS)
-		if src.Type == config.TypeMDS {
-			nMDS++
-		}
-		job, gc, err := c.sourceJob(src)
-		if err != nil {
-			slog.Error("source disabled", "source", src.Name, "err", err)
-			continue
-		}
-		start(src.Name, src.Interval.Duration, off, job)
-		if gc != nil {
-			checks = append(checks, *gc)
-		}
+	// Source jobs and the gap checker follow config reloads: a changed or
+	// removed source stops, a new or changed one starts, the rest keep running
+	// with their state (last stored interval, cached ids).
+	type running struct {
+		src    config.Source
+		gc     *metrics.GapCheck
+		cancel context.CancelFunc
 	}
-	// No-gap rule 5: compare stored samples with what each source should have written.
-	if u := c.cfg.Collector.VMAuthURL; u != "" && len(checks) > 0 {
-		g := &metrics.GapChecker{Q: &metrics.VMClient{URL: u}, Checks: checks, Lookback: c.cfg.Collector.RefillMax.Duration}
-		start("gap-checker", 5*time.Minute, 4*time.Minute, func(ctx context.Context, now time.Time) error {
-			for _, r := range g.Run(ctx, now) {
-				if r.Err != nil {
-					return r.Err
-				}
+	jobs := map[string]*running{}
+	var stopGaps context.CancelFunc = func() {}
+	apply := func(srcs []config.Source) {
+		want := map[string]config.Source{}
+		for _, src := range srcs {
+			want[src.Name] = src
+		}
+		for name, r := range jobs {
+			if w, ok := want[name]; !ok || !reflect.DeepEqual(w, r.src) {
+				r.cancel()
+				delete(jobs, name)
+				slog.Info("source stopped", "source", name, "reason", map[bool]string{true: "changed", false: "removed"}[ok])
 			}
-			return nil
-		})
-	} else {
-		slog.Warn("gap checker off: set collector.vmauth_url")
+		}
+		nMDS := 0
+		for _, src := range srcs {
+			off := offset(src, nMDS)
+			if src.Type == config.TypeMDS {
+				nMDS++
+			}
+			if _, ok := jobs[src.Name]; ok {
+				continue
+			}
+			job, gc, err := c.sourceJob(src)
+			if err != nil {
+				slog.Error("source disabled", "source", src.Name, "err", err)
+				continue
+			}
+			jctx, cancel := context.WithCancel(ctx)
+			jobs[src.Name] = &running{src: src, gc: gc, cancel: cancel}
+			start(jctx, src.Name, src.Interval.Duration, off, job)
+		}
+		names := make([]string, 0, len(jobs))
+		for n := range jobs {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		c.srcMu.Lock()
+		c.active = names
+		c.srcMu.Unlock()
+		// No-gap rule 5: compare stored samples with what each source should have written.
+		stopGaps()
+		stopGaps = func() {}
+		var checks []metrics.GapCheck
+		for _, src := range srcs {
+			if r, ok := jobs[src.Name]; ok && r.gc != nil {
+				checks = append(checks, *r.gc)
+			}
+		}
+		if u := c.cfg.Collector.VMAuthURL; u != "" && len(checks) > 0 {
+			g := &metrics.GapChecker{Q: &metrics.VMClient{URL: u}, Checks: checks, Lookback: c.cfg.Collector.RefillMax.Duration}
+			gctx, cancel := context.WithCancel(ctx)
+			stopGaps = cancel
+			start(gctx, "gap-checker", 5*time.Minute, 4*time.Minute, func(ctx context.Context, now time.Time) error {
+				for _, r := range g.Run(ctx, now) {
+					if r.Err != nil {
+						return r.Err
+					}
+				}
+				return nil
+			})
+		} else if u == "" {
+			slog.Warn("gap checker off: set collector.vmauth_url")
+		}
 	}
+	apply(c.sources())
+
 	if dir := c.cfg.Collector.KuparashitDir; dir != "" {
-		start("topology", 30*time.Second, 0, c.topologyJob(dir, c.cfg.Collector.InventoryDir))
+		start(ctx, "topology", 30*time.Second, 0, c.topologyJob(dir, c.cfg.Collector.InventoryDir))
 	}
 	reemit := c.cfg.Collector.Reemit.Duration
-	start("reemit", reemit, reemit/2, func(ctx context.Context, now time.Time) error {
+	start(ctx, "reemit", reemit, reemit/2, func(ctx context.Context, now time.Time) error {
 		s := c.lv.Reemit(now, reemit)
 		metrics.Gauge("sanset_reemit_series", float64(len(s)))
 		return c.sink.Write(ctx, s)
 	})
-	wg.Wait()
+	for { // until leadership or the process ends; then the deferred Wait drains every job
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.reload:
+			apply(c.sources())
+		}
+	}
 }
 
 // gapMetric is the metric each source writes for every object every cycle;

@@ -156,3 +156,46 @@ func TestLeaderProxyChoice(t *testing.T) {
 		t.Error("no election: must serve locally")
 	}
 }
+
+func TestReloadRestartsOnlyChangedSources(t *testing.T) {
+	mk := func(name, url string) config.Source {
+		s := config.Source{Name: name, Type: config.TypeOCP, URL: url, PasswordEnv: "SANSET_TEST_TOKEN"}
+		s.Interval.Duration = time.Hour
+		return s
+	}
+	cfg := &config.Config{}
+	cfg.Collector.TopologyPath = filepath.Join(t.TempDir(), "topology.db")
+	cfg.Collector.Reemit.Duration = time.Hour
+	cfg.Sources = []config.Source{mk("ocp-1", "https://a"), mk("ocp-2", "https://b")}
+	c, _ := New(cfg, &memSink{})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { c.lead(ctx); close(done) }()
+	active := func() string {
+		c.srcMu.Lock()
+		defer c.srcMu.Unlock()
+		return strings.Join(c.active, ",")
+	}
+	waitFor := func(want string) {
+		t.Helper()
+		for i := 0; i < 200 && active() != want; i++ {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if got := active(); got != want {
+			t.Fatalf("active %q, want %q", got, want)
+		}
+	}
+	waitFor("ocp-1,ocp-2")
+
+	n := *cfg
+	n.Sources = []config.Source{mk("ocp-2", "https://b"), mk("ocp-3", "https://c")}
+	c.Reload(&n)
+	waitFor("ocp-2,ocp-3")
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("lead did not return after cancel")
+	}
+}
