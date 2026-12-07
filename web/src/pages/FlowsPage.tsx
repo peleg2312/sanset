@@ -5,6 +5,7 @@ import { api, enc, num, qs } from "../api";
 import { useDebounced } from "../components/SearchBox";
 import { Spark } from "../components/Stats";
 import { Failed, Loading } from "../components/Status";
+import "./fabric.css";
 
 type FlowEnd = { FCID: string; WWPN: string; Switch: string; Port: string; VC: string; Host: string; Cluster: string; VMs: number };
 type FlowRow = {
@@ -50,8 +51,8 @@ function LUNs({ f }: { f: FlowRow }) {
   if (q.isError) return <Failed error={q.error} />;
   const rows = (q.data.Rows ?? []).filter((r) => r.Target === f.Target.FCID);
   return (
-    <div style={{ padding: "8px 0 12px" }}>
-      <p className="note" style={{ margin: "0 0 6px" }}>{q.data.Note}</p>
+    <div className="fz-luns">
+      {q.data.Note && <p className="note" style={{ margin: "0 0 6px" }}>{q.data.Note}</p>}
       <table>
         <thead><tr><th>LUN</th><th className="n">Read ECT</th><th className="n">Write ECT</th><th className="n">DAL</th><th className="n">Worst read</th><th className="n">Worst write</th></tr></thead>
         <tbody>
@@ -174,58 +175,56 @@ export function FlowsPage() {
   const withA = switches.filter((s) => s.Available);
   const without = switches.filter((s) => !s.Available);
   const rows = r.data?.Rows ?? [];
-  let title = "SAN flows";
-  if (r.data && !show) {
-    title = r.data.Off === 0 ? "No flow is off its normal" : `${num(r.data.Off)} slow flows: ${num(r.data.OffArray)} lose their time in the array, ${num(r.data.Off - r.data.OffArray)} in the fabric or host`;
-  }
+  const off = r.data?.Off ?? 0;
+  const offArr = r.data?.OffArray ?? 0;
   return (
-    <>
-      <nav className="crumbs" aria-label="Breadcrumb"><b>SAN flows</b></nav>
-      <div className="pagehead"><h1>{title}</h1></div>
-
-      <div className="callout">
-        <div>
-          <h2 style={{ fontSize: 16 }}>Needs MDS SAN Analytics</h2>
-          <p>
-            32G or 64G ports with analytics turned on. {switches.length > 0 && `${withA.length} of ${switches.length} switches have it; flows through the others are not shown. `}
-            Without it, the per-port TxWait and CRC counters on <Link to="/fabric" style={{ color: "#fff" }}>Fabrics and zones</Link> still work.
-          </p>
-          {without.length > 0 && (
-            <details style={{ marginTop: 8, fontSize: 13 }}>
-              <summary style={{ cursor: "pointer" }}>Not available on {without.length} {without.length === 1 ? "switch" : "switches"}</summary>
-              <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-                {without.map((s) => <li key={s.Name}><b>{s.Name}</b> (fabric {s.Fabric}): {s.Note}</li>)}
-              </ul>
-            </details>
-          )}
+    <div className="fz">
+      <div className="fz-head"><h1>{r.data && !show ? (off === 0 ? "No slow flow" : `${num(off)} slow flows`) : "SAN flows"}</h1></div>
+      {r.data && (
+        <div className="fz-kpis">
+          <button type="button" className={`fz-k ${off ? "crit" : ""}`} aria-pressed={!show} onClick={() => set("show", "")}><b>{num(off)}</b><span>slow, off their normal</span></button>
+          <div className={`fz-k ${offArr ? "crit" : ""}`}><b>{num(offArr)}</b><span>time lost in the array</span></div>
+          <div className={`fz-k ${off - offArr ? "warn" : ""}`}><b>{num(off - offArr)}</b><span>in the fabric or host</span></div>
+          <div className={`fz-k ${without.length ? "warn" : ""}`} title={without.map((x) => `${x.Name}: ${x.Note}`).join("\n") || undefined}>
+            <b>{withA.length} / {switches.length}</b><span>switches with SAN Analytics</span>
+          </div>
         </div>
-      </div>
+      )}
+      {without.length > 0 && (
+        <div className="fz-info">
+          Flows through switches without SAN Analytics are not shown; their TxWait and CRC still show on <Link to="/fabric">Fabrics</Link>
+          <details>
+            <summary>Which {without.length}</summary>
+            <ul>{without.map((x) => <li key={x.Name}><Link to={`/fabric/${enc(x.Name)}`}>{x.Name}</Link>: {x.Note}</li>)}</ul>
+          </details>
+        </div>
+      )}
 
-      <section className="pn filters" aria-label="Filters">
-        <label className="fl">Show
+      <section className="pn fz-bar" aria-label="Filters">
+        <label className="fz-f">Show
           <select className="sel" value={show} onChange={(e) => set("show", e.target.value)}>
-            <option value="">Off their normal{r.data ? ` (${num(r.data.Off)})` : ""}</option>
+            <option value="">Slow only</option>
             <option value="all">All flows</option>
           </select>
         </label>
-        <label className="fl">Fabric
+        <label className="fz-f">Fabric
           <select className="sel" value={fabric} onChange={(e) => set("fabric", e.target.value)}>
             <option value="">A and B</option><option value="A">A</option><option value="B">B</option>
           </select>
         </label>
-        <label className="fl">Switch
+        <label className="fz-f">Switch
           <select className="sel" value={sw} onChange={(e) => set("switch", e.target.value)}>
-            <option value="">Any switch with analytics</option>
-            {withA.map((s) => <option key={s.Name} value={s.Name}>{s.Name} ({num(s.Flows)} flows)</option>)}
+            <option value="">Any</option>
+            {withA.map((x) => <option key={x.Name} value={x.Name}>{x.Name} ({num(x.Flows)})</option>)}
           </select>
         </label>
-        <label className="fl" style={{ flex: "1 1 240px" }}>Filter
-          <input className="inp" type="search" value={q} placeholder="Host, cluster, WWPN or switch port" onChange={(e) => { setQ(e.target.value); set("q", e.target.value); }} />
-        </label>
-        <label className="fl">Time range
+        <label className="fz-f">Range
           <select className="sel" value={range} onChange={(e) => set("range", e.target.value)}>
-            <option value="1h">Last 1 hour</option><option value="6h">Last 6 hours</option><option value="24h">Last 24 hours</option>
+            <option value="1h">1 hour</option><option value="6h">6 hours</option><option value="24h">24 hours</option>
           </select>
+        </label>
+        <label className="fz-f grow"><span className="sr-only">Filter</span>
+          <input className="inp" type="search" value={q} placeholder="Filter: host, cluster, WWPN or switch port" onChange={(e) => { setQ(e.target.value); set("q", e.target.value); }} />
         </label>
       </section>
 
@@ -236,8 +235,8 @@ export function FlowsPage() {
       {r.data && (
         <section className="pn" aria-labelledby="fl-h">
           <div className="ph">
-            <h2 id="fl-h">Initiator and target flows{show ? "" : " off their normal"}</h2>
-            <span className="note">ECT: total time the switch sees. DAL: time spent in the array. Now = last {r.data.Window}; normal = last 7 days.</span>
+            <h2 id="fl-h">{show ? "All flows" : "Slow flows"}</h2>
+            <span className="note" title="ECT: total time the switch sees. DAL: time spent in the array.">Now = last {r.data.Window}, normal = last 7 days</span>
           </div>
           <div className="scroll">
             <table style={{ minWidth: 1080 }}>
@@ -258,7 +257,7 @@ export function FlowsPage() {
                         <td className="n">{ms(f.DALMs)}</td>
                         <td className="n">{num(Math.round(f.IOPS))}</td>
                         <td><span className={`tag ${tone}`} title={f.Verdict === "array" ? "Most of the time is before the first data comes back from the array (DAL)" : f.Verdict === "fabric" ? "The array answers fast, the time is lost between switch and host" : undefined}>{vt}</span></td>
-                        <td><button type="button" className="linkish" aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>{open === key ? "Hide LUNs" : "LUNs"}</button></td>
+                        <td><button type="button" className="more" aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>LUNs<span className="fz-chev" /></button></td>
                       </tr>
                       {open === key && <tr><td colSpan={10}><LUNs f={f} /></td></tr>}
                     </Fragment>
@@ -269,11 +268,11 @@ export function FlowsPage() {
             </table>
           </div>
           {r.data.Total > limit && (
-            <div className="ph" style={{ borderTop: "1px solid #efe5d9", borderBottom: 0 }}>
-              <span className="note">{num(offset + 1)} to {num(Math.min(offset + limit, r.data.Total))} of {num(r.data.Total)}</span>
-              <span style={{ display: "flex", gap: 8 }}>
-                <button type="button" className="btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - limit))}>Previous</button>
-                <button type="button" className="btn" disabled={offset + limit >= r.data.Total} onClick={() => setOffset(offset + limit)}>Next</button>
+            <div className="fz-pager">
+              <span>{num(offset + 1)} to {num(Math.min(offset + limit, r.data.Total))} of {num(r.data.Total)}</span>
+              <span>
+                <button type="button" className="btn xs" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - limit))}>Previous</button>
+                <button type="button" className="btn xs" disabled={offset + limit >= r.data.Total} onClick={() => setOffset(offset + limit)}>Next</button>
               </span>
             </div>
           )}
@@ -281,22 +280,23 @@ export function FlowsPage() {
       )}
 
       {r.data && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 460px), 1fr))", gap: 20 }}>
+        <div className="cols">
           <section className="pn" aria-labelledby="sc-h">
-            <div className="ph"><h2 id="sc-h">ECT against DAL, every flow</h2><span className="note">Square-root scale, {num(scatter.length)} flows</span></div>
+            <div className="ph"><h2 id="sc-h">ECT against DAL</h2><span className="note">{num(scatter.length)} flows</span></div>
             <div style={{ padding: "10px 14px 14px" }}><Scatter pts={scatter} /></div>
           </section>
           <section className="pn" aria-labelledby="rd-h">
-            <div className="ph"><h2 id="rd-h">ECT and DAL, explained</h2></div>
-            <ul style={{ margin: 0, padding: "12px 18px 16px 34px", display: "flex", flexDirection: "column", gap: 10, fontSize: 14 }}>
-              <li>When ECT and DAL rise together, the array is the bottleneck. Open the device from the LUN list or the VM page.</li>
-              <li>When ECT rises and DAL stays low, the time is lost between host and array: a bad link, slow drain or congestion. Check the ports on the path in <Link to="/fabric">Fabrics and zones</Link>.</li>
-              <li>A flow is off its normal at 5 ms or more and at least twice its own last 7 days, so a busy flow is not flagged just for being busy.</li>
-              <li>LUN rows are read live from the switch when you open them; they are averages since the switch started counting that flow.</li>
+            <div className="ph"><h2 id="rd-h">How to read it</h2></div>
+            <ul className="fz-expl">
+              <li><b>ECT</b> is the total time the switch sees; <b>DAL</b> is the part spent in the array.</li>
+              <li>Both high: the array is slow. Open the device from the VM or LUN page.</li>
+              <li>ECT high, DAL low: time lost between host and array (bad link, slow drain). Check <Link to="/fabric">Fabrics</Link>.</li>
+              <li>Slow means 5 ms or more and at least twice its own last 7 days.</li>
+              <li>LUN rows are read live from the switch, averaged since it started counting.</li>
             </ul>
           </section>
         </div>
       )}
-    </>
+    </div>
   );
 }

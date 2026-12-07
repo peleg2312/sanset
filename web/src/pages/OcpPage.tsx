@@ -1,3 +1,4 @@
+import "./storage.css";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -51,22 +52,22 @@ function phase(r: PVRow) {
 const col = createColumnHelper<PVRow>();
 const columns = [
   col.accessor("Claim", {
-    id: "claim", header: "Claim", cell: (c) => {
+    id: "claim", header: "Claim", size: 230, cell: (c) => {
       const r = c.row.original;
-      return <><b>{r.Claim ? r.Claim.split("/").slice(1).join("/") : <span className="muted">no claim</span>}</b><span className="sub">{r.Namespace ? `${r.Namespace}, ` : ""}{r.Cluster}</span></>;
+      return <><b title={r.Claim || r.PV}>{r.Claim ? r.Claim.split("/").slice(1).join("/") : <span className="muted">no claim</span>}</b><span className="sub">{r.Namespace ? `${r.Namespace}, ` : ""}{r.Cluster}</span></>;
     },
   }),
-  col.display({ id: "lat", header: "Write latency", meta: { num: true }, cell: (c) => { const k = statKey(c.row.original); return k ? <LatencyCell kind={k[0]} name={k[1]} /> : <span className="muted">–</span>; } }),
-  col.display({ id: "spark", header: "Last 24 h", cell: (c) => { const k = statKey(c.row.original); return k ? <SparkCell kind={k[0]} name={k[1]} /> : null; } }),
-  col.display({ id: "dev", header: "Device", cell: (c) => device(c.row.original) }),
-  col.accessor("SizeBytes", { id: "size", header: "Size", meta: { num: true }, cell: (c) => <>{bytes(c.getValue()) || "–"}<span className="sub">{c.row.original.StorageClass}</span></> }),
-  col.accessor("Pods", { id: "pods", header: "Used by", cell: (c) => phase(c.row.original) }),
+  col.display({ id: "lat", header: "Write latency", size: 105, meta: { num: true }, cell: (c) => { const k = statKey(c.row.original); return k ? <LatencyCell kind={k[0]} name={k[1]} /> : <span className="muted">–</span>; } }),
+  col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => { const k = statKey(c.row.original); return k ? <SparkCell kind={k[0]} name={k[1]} /> : null; } }),
+  col.display({ id: "dev", header: "Device", size: 190, cell: (c) => device(c.row.original) }),
+  col.accessor("SizeBytes", { id: "size", header: "Size", size: 95, meta: { num: true }, cell: (c) => <>{bytes(c.getValue()) || "–"}<span className="sub">{c.row.original.StorageClass}</span></> }),
+  col.accessor("Pods", { id: "pods", header: "Used by", size: 150, cell: (c) => phase(c.row.original) }),
 ] as never[];
 
 function Bar({ c }: { c: OCPCluster }) {
   const total = c.SizeBytes || 1;
   return (
-    <span style={{ display: "flex", height: 10, borderRadius: 5, overflow: "hidden", background: "var(--line-2)" }} aria-hidden="true">
+    <span style={{ display: "flex", height: 6, borderRadius: 3, overflow: "hidden", background: "var(--line-2)" }} aria-hidden="true">
       {backends.map(([k, , color]) => (c.BackendBytes[k] ? <span key={k} style={{ width: `${(c.BackendBytes[k] / total) * 100}%`, background: color }} /> : null))}
     </span>
   );
@@ -74,25 +75,21 @@ function Bar({ c }: { c: OCPCluster }) {
 
 function ClusterCard({ c, on, pick }: { c: OCPCluster; on: boolean; pick: () => void }) {
   const age = (Date.now() - new Date(c.Collected).getTime()) / 3_600_000;
+  const mix = backends.filter(([k]) => c.Backends[k]).map(([k, l]) => `${l.split(" (")[0]} ${num(c.Backends[k])}`).join(", ");
   return (
-    <button type="button" onClick={pick} aria-pressed={on}
-      style={{ all: "unset", cursor: "pointer", display: "flex", flexDirection: "column", gap: 8, background: "#fff", border: `1px solid ${on ? "var(--ink)" : "var(--line)"}`, boxShadow: on ? "0 0 0 2px var(--ink)" : undefined, borderRadius: 12, padding: "14px 16px" }}>
-      <span style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>
-        <b style={{ font: "700 17px Sora, sans-serif" }}>{c.Name}</b>
-        <span className={age > 2 ? "warn" : "note"}>{age > 2 ? `data ${Math.round(age)} h old` : "hourly"}</span>
+    <button type="button" className="st-card" onClick={pick} aria-pressed={on} title={mix}>
+      <span className="st-cardtop">
+        <b>{c.Name}</b>
+        {age > 2 ? <span className="warn" style={{ fontSize: 12 }}>data {Math.round(age)} h old</span> : null}
       </span>
-      <span style={{ fontSize: 14 }}><b>{num(c.PVs)}</b> volumes, <b>{bytes(c.SizeBytes)}</b> in {num(c.Namespaces)} namespaces</span>
+      <span className="st-cardline" title={`${num(c.Namespaces)} namespaces`}><b>{num(c.PVs)}</b> volumes · <b>{bytes(c.SizeBytes)}</b></span>
       <Bar c={c} />
-      <span className="note" style={{ display: "flex", flexWrap: "wrap", gap: "2px 12px" }}>
-        {backends.filter(([k]) => c.Backends[k]).map(([k, l]) => <span key={k}>{l.split(" (")[0]} {num(c.Backends[k])}</span>)}
+      <span className="st-cardline" style={{ fontSize: 12.5 }}>
+        {c.Unbound > 0 && <span className="warn">{num(c.Unbound)} released</span>}
+        {c.Unbound > 0 && c.Unlinked > 0 && ", "}
+        {c.Unlinked > 0 && <span className="warn">{num(c.Unlinked)} not on the array</span>}
+        {!c.Unbound && !c.Unlinked && <span className="muted">no stale volumes</span>}
       </span>
-      {(c.Unbound > 0 || c.Unlinked > 0) && (
-        <span style={{ fontSize: 13 }}>
-          {c.Unbound > 0 && <span className="warn">{num(c.Unbound)} released</span>}
-          {c.Unbound > 0 && c.Unlinked > 0 && ", "}
-          {c.Unlinked > 0 && <span className="warn">{num(c.Unlinked)} not on the array</span>}
-        </span>
-      )}
     </button>
   );
 }
@@ -121,7 +118,7 @@ export function OcpPage() {
   if (cs.length === 0)
     return (
       <>
-        <nav className="crumbs" aria-label="Breadcrumb"><b>OpenShift volumes</b></nav>
+        <div className="st-head"><h1>OpenShift volumes</h1></div>
         <section className="pn"><div className="empty">No OpenShift cluster is polled yet. Add a source of type openshift (docs/openshift.md).</div></section>
       </>
     );
@@ -132,79 +129,62 @@ export function OcpPage() {
   const filtered = cluster || ns || backend || cls || hl || q;
   return (
     <>
-      <nav className="crumbs" aria-label="Breadcrumb"><b>OpenShift volumes</b>{cluster && <> / <span>{cluster}</span></>}{ns && <> / <span>{ns}</span></>}</nav>
-      <div className="pagehead">
-        <div>
-          <h1>{num(t.pvs)} OpenShift volumes, {bytes(t.size)} on {cs.length} cluster{cs.length > 1 ? "s" : ""}</h1>
-          <p className="note" style={{ margin: 0 }}>
-            {num(by("powermax"))} on PowerMax, {num(by("powerflex"))} on PowerFlex{by("fc") ? `, ${num(by("fc"))} on other FC arrays` : ""}, {num(by("other"))} with no block device.{" "}
-            {t.unbound > 0 && <><button type="button" className="linkish warn" onClick={() => set("health", "unbound")}>{num(t.unbound)} released</button> still hold a device. </>}
-            {t.unlinked > 0 && <><button type="button" className="linkish warn" onClick={() => set("health", "unlinked")}>{num(t.unlinked)}</button> point at a device the array does not list.</>}
-          </p>
-        </div>
+      <div className="st-head">
+        <h1>OpenShift volumes<small>{num(t.pvs)} · {bytes(t.size)} · {cs.length} cluster{cs.length > 1 ? "s" : ""}</small></h1>
+        <p className="note">
+          {num(by("powermax"))} PowerMax, {num(by("powerflex"))} PowerFlex{by("fc") ? `, ${num(by("fc"))} other FC` : ""}, {num(by("other"))} no block device.{" "}
+          {t.unbound > 0 && <><button type="button" className="linkish warn" onClick={() => set("health", "unbound")}>{num(t.unbound)} released</button> still hold a device. </>}
+          {t.unlinked > 0 && <><button type="button" className="linkish warn" onClick={() => set("health", "unlinked")}>{num(t.unlinked)} not on the array</button>.</>}
+        </p>
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
+      <div className="st-cards">
         {cs.map((c) => <ClusterCard key={c.Name} c={c} on={cluster === c.Name} pick={() => set("cluster", cluster === c.Name ? "" : c.Name)} />)}
       </div>
-      <div className="legend" aria-label="Bar colours">
-        {backends.map(([k, l, color]) => <span key={k}><i style={{ background: color }} />{l}</span>)}
+      <div className="legend" aria-label="Bar colours" style={{ marginTop: -8 }}>
+        {backends.map(([k, l, color]) => <span key={k}><i style={{ background: color, width: 10, height: 10 }} />{l}</span>)}
       </div>
 
-      <section className="pn filters" aria-label="Filters">
-        <label className="fl" style={{ flex: "1 1 280px" }}>Find
-          <input className="inp" type="search" value={q} placeholder="Claim, PV, namespace, pod or NAA" onChange={(e) => { setQ(e.target.value); set("q", e.target.value); }} />
-        </label>
-        <label className="fl">Cluster
-          <select className="sel" value={cluster} onChange={(e) => set("cluster", e.target.value)}>
-            <option value="">All clusters</option>
-            {cs.map((c) => <option key={c.Name} value={c.Name}>{c.Name} ({num(c.PVs)})</option>)}
-          </select>
-        </label>
-        <label className="fl">Array
-          <select className="sel" value={backend} onChange={(e) => set("backend", e.target.value)}>
-            <option value="">Any array</option>
-            {backends.map(([k, l]) => <option key={k} value={k}>{l} ({num(by(k))})</option>)}
-          </select>
-        </label>
-        <label className="fl">Storage class
-          <select className="sel" value={cls} onChange={(e) => set("class", e.target.value)}>
-            <option value="">Any class</option>
-            {(sum.data.StorageClasses ?? []).map((c) => <option key={c.Name} value={c.Name}>{c.Name} ({num(c.N)})</option>)}
-          </select>
-        </label>
-        <label className="fl">Show
-          <select className="sel" value={hl} onChange={(e) => set("health", e.target.value)}>
-            {health.map(([k, l]) => <option key={k} value={k}>{l}{k === "unbound" ? ` (${num(t.unbound)})` : k === "nopods" ? ` (${num(t.nopods)})` : k === "unlinked" ? ` (${num(t.unlinked)})` : ""}</option>)}
-          </select>
-        </label>
-        <label className="fl">Order
-          <select className="sel" value={sort} onChange={(e) => set("sort", e.target.value === "-lat" ? "" : e.target.value)}>
-            {orders.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-            {!orders.some(([k]) => k === sort) && <option value={sort}>Column order</option>}
-          </select>
-        </label>
-        {filtered && <button type="button" className="linkish" style={{ alignSelf: "center" }} onClick={clear}>Clear filters</button>}
+      <section className="pn st-bar" aria-label="Filters">
+        <input className="inp st-q" type="search" aria-label="Find" value={q} placeholder="Claim, PV, pod or NAA" onChange={(e) => { setQ(e.target.value); set("q", e.target.value); }} />
+        <select className="sel" aria-label="Cluster" value={cluster} onChange={(e) => set("cluster", e.target.value)}>
+          <option value="">All clusters</option>
+          {cs.map((c) => <option key={c.Name} value={c.Name}>{c.Name} ({num(c.PVs)})</option>)}
+        </select>
+        <select className="sel" aria-label="Array" value={backend} onChange={(e) => set("backend", e.target.value)}>
+          <option value="">Any array</option>
+          {backends.map(([k, l]) => <option key={k} value={k}>{l} ({num(by(k))})</option>)}
+        </select>
+        <select className="sel" aria-label="Storage class" value={cls} onChange={(e) => set("class", e.target.value)}>
+          <option value="">Any storage class</option>
+          {(sum.data.StorageClasses ?? []).map((c) => <option key={c.Name} value={c.Name}>{c.Name} ({num(c.N)})</option>)}
+        </select>
+        <select className="sel" aria-label="Show" value={hl} onChange={(e) => set("health", e.target.value)}>
+          {health.map(([k, l]) => <option key={k} value={k}>{l}{k === "unbound" ? ` (${num(t.unbound)})` : k === "nopods" ? ` (${num(t.nopods)})` : k === "unlinked" ? ` (${num(t.unlinked)})` : ""}</option>)}
+        </select>
+        {ns && <button type="button" className="tog" aria-pressed onClick={() => { const p = new URLSearchParams(sp); p.delete("ns"); setSp(p, { replace: true }); }}>{ns}</button>}
+        {filtered && <button type="button" className="linkish" onClick={clear}>Clear</button>}
+        <select className="sel st-push" aria-label="Sort by" value={sort} onChange={(e) => set("sort", e.target.value === "-lat" ? "" : e.target.value)}>
+          {orders.map(([k, l]) => <option key={k} value={k}>Sort: {l}</option>)}
+          {!orders.some(([k]) => k === sort) && <option value={sort}>Sort: column</option>}
+        </select>
       </section>
 
       <div className="withfacets">
         <aside className="facets" aria-label="Largest namespaces">
           <h3>Largest namespaces</h3>
-          <p className="note" style={{ margin: "0 0 6px" }}>Space claimed, all clusters. Pick one to list its volumes.</p>
           {(sum.data.Namespaces ?? []).map((n) => {
             const on = ns === n.Namespace && cluster === n.Cluster;
             return (
-              <button key={n.Cluster + n.Namespace} type="button" aria-pressed={on}
-                onClick={() => { const p = new URLSearchParams(sp); if (on) { p.delete("ns"); p.delete("cluster"); } else { p.set("ns", n.Namespace); p.set("cluster", n.Cluster); } setSp(p, { replace: true }); }}
-                style={{ all: "unset", cursor: "pointer", display: "grid", gridTemplateColumns: "1fr auto", gap: 8, padding: "6px 8px", margin: "0 -8px", borderRadius: 6, background: on ? "var(--line-2)" : undefined, fontSize: 14 }}>
-                <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}><b style={{ fontWeight: 600 }}>{n.Namespace}</b><span className="note" style={{ display: "block" }}>{n.Cluster}, {num(n.PVs)} volumes</span></span>
-                <span style={{ fontVariantNumeric: "tabular-nums" }}>{bytes(n.SizeBytes)}</span>
+              <button key={n.Cluster + n.Namespace} type="button" className="st-ns" aria-pressed={on}
+                onClick={() => { const p = new URLSearchParams(sp); if (on) { p.delete("ns"); p.delete("cluster"); } else { p.set("ns", n.Namespace); p.set("cluster", n.Cluster); } setSp(p, { replace: true }); }}>
+                <span><b style={{ fontWeight: 600 }}>{n.Namespace}</b><small>{n.Cluster}, {num(n.PVs)} volumes</small></span>
+                <span>{bytes(n.SizeBytes)}</span>
               </button>
             );
           })}
-          <p className="note" style={{ margin: "10px 0 0" }}>Latency is the PowerMax storage group (Unisphere, 5 min) or the PowerFlex volume. A device page shows the full SAN path.</p>
         </aside>
-        <section className="pn pb">
+        <section className="pn pb st-1l">
           <PagedTable<PVRow>
             queryKey={["ocp-pvs", dq, cluster, ns, backend, cls, hl, sort]}
             url={url}
@@ -214,6 +194,7 @@ export function OcpPage() {
             sortable={{ claim: "claim", lat: "lat", size: "size", pods: "pods" }}
             label="volumes"
             height={720}
+            rowHeight={46}
           />
         </section>
       </div>

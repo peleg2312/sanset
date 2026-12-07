@@ -1,3 +1,4 @@
+import "./storage.css";
 import { Link } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { api, arrayLabel, bytes, issueText, num, qs, refLink, shortNAA, type Reclaim, type ReclaimItem } from "../api";
@@ -15,8 +16,8 @@ function Obj({ it }: { it: ReclaimItem }) {
   const label = isNAA ? shortNAA(it.Name) : it.Name;
   return (
     <>
-      {objWord[it.Kind] ?? kindName[it.Kind]} {it.Ref ? <Link to={refLink("lun", it.Ref)} className={isNAA ? "mono" : ""}><b>{label}</b></Link> : <b>{label}</b>}
-      {it.Ref && !isNAA && <small className="mono muted" style={{ display: "block" }}>{shortNAA(it.Ref)}</small>}
+      <span title={it.Name}>{it.Ref ? <Link to={refLink("lun", it.Ref)} className={isNAA ? "mono" : ""}><b>{label}</b></Link> : <b>{label}</b>}</span>
+      <span className="sub">{objWord[it.Kind] ?? kindName[it.Kind]}{it.Ref && !isNAA ? <span className="mono"> {shortNAA(it.Ref)}</span> : ""}</span>
     </>
   );
 }
@@ -50,81 +51,78 @@ export function ReclaimPage() {
   const pick = (k: string) => set({ kind: k, offset: 0 });
   return (
     <>
-      <nav className="crumbs" aria-label="Breadcrumb"><b>Reclaim and risks</b></nav>
-      <div className="pagehead">
-        <div>
-          <h1>{all.b ? `${bytes(all.b)} reclaimable` : `${num(all.n)} reclaim candidates`}</h1>
-          <p className="note" style={{ margin: "6px 0 0" }}>{num(all.n)} candidates. SANset is read-only; the export feeds your change process.</p>
+      <div className="st-head">
+        <h1>Reclaim and risks<small>{all.b ? `${bytes(all.b)} reclaimable · ` : ""}{num(all.n)} candidates</small></h1>
+        <div className="st-act">
+          <button type="button" className="btn sm primary" onClick={exportCSV} title="CSV of the filtered list, for your change process. SANset changes nothing.">Export list</button>
         </div>
-        <button type="button" className="btn primary" onClick={exportCSV}>Export cleanup list</button>
       </div>
-      <div className="kpis">
+      <div className="st-kpis">
         {kinds.map(([k, label]) => {
           const t = d.Totals?.[k];
           return (
-            <button key={k} type="button" className={`kpi${k === "lun" && t?.Bytes ? " crit" : ""}`} aria-pressed={kind === k} onClick={() => pick(kind === k ? "" : k)} style={{ textAlign: "left", cursor: "pointer", font: "inherit", outline: kind === k ? "2px solid var(--ink)" : undefined }}>
+            <button key={k} type="button" className={`kpi${k === "lun" && t?.Bytes ? " crit" : ""}`} aria-pressed={kind === k} onClick={() => pick(kind === k ? "" : k)} title={kind === k ? "Show all types" : `Show only ${label.toLowerCase()}`}>
               <b>{t?.Bytes ? bytes(t.Bytes) : num(t?.Count ?? 0)}</b>
-              <span>{label}: {num(t?.Count ?? 0)}{t?.Safe ? `, ${num(t.Safe)} safe` : ""}</span>
+              <div><span>{label}</span>{(t?.Bytes || t?.Safe) ? <small>{t?.Bytes ? `${num(t.Count)} items` : ""}{t?.Bytes && t?.Safe ? ", " : ""}{t?.Safe ? `${num(t.Safe)} safe` : ""}</small> : null}</div>
             </button>
           );
         })}
       </div>
-      <section className="pn filters" aria-label="Filters">
-        <label className="fl">Type
-          <select className="sel" value={kind} onChange={(e) => pick(e.target.value)}>
-            <option value="">All {num(all.n)} items</option>
-            {kinds.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-          </select>
-        </label>
-        <label className="fl">Verdict
-          <select className="sel" value={safe} onChange={(e) => set({ safe: e.target.value, offset: 0 })}>
-            <option value="">Safe and check</option><option value="1">Safe only</option><option value="0">Check only</option>
-          </select>
-        </label>
-      </section>
       <section className="pn">
-        <div className="ph"><h2>Reclaim candidates and checks</h2><span className="note">Safe only when every check SANset can make passes</span></div>
+        <div className="ph">
+          <h2>Candidates<span className="count">{num(d.Total)}{kind ? `, ${kindName[kind].toLowerCase()}` : ""}</span></h2>
+          <div className="tools">
+            <div className="seg sm" role="group" aria-label="Verdict">
+              {([["", "All"], ["1", "Safe"], ["0", "Check"]] as const).map(([v, l]) => (
+                <button key={v} type="button" aria-pressed={safe === v} onClick={() => set({ safe: v, offset: 0 })}>{l}</button>
+              ))}
+            </div>
+            {kind && <button type="button" className="linkish" style={{ fontSize: 13 }} onClick={() => pick("")}>All types</button>}
+          </div>
+        </div>
         {d.Rows.length === 0 ? (
-          <div className="empty">Nothing to reclaim{kind ? ` of this type` : ""}.</div>
+          <div className="empty">Nothing to reclaim{kind ? " of this type" : ""}.</div>
         ) : (
           <div className="scroll">
-            <table>
-              <thead><tr><th>Object</th><th>Array or system</th><th className="n">Size</th><th>What SANset sees</th><th>Verdict</th></tr></thead>
+            <table className="st-tbl fixed st-1l" style={{ opacity: q.isPlaceholderData ? 0.5 : 1, transition: "opacity .18s" }}>
+              <colgroup><col style={{ width: "27%" }} /><col style={{ width: "12%" }} /><col style={{ width: "8%" }} /><col style={{ width: "30%" }} /><col style={{ width: "23%" }} /></colgroup>
+              <thead><tr><th>Object</th><th>Where</th><th className="n">Size</th><th>What SANset sees</th><th>Verdict</th></tr></thead>
               <tbody>
                 {d.Rows.map((it, i) => (
                   <tr key={it.Kind + it.Where + it.Name + i}>
                     <td><Obj it={it} /></td>
                     <td>{it.Where ? arrayLabel(it.Where) : <span className="muted">not polled</span>}</td>
-                    <td className="n">{it.SizeBytes ? bytes(it.SizeBytes) : <span className="muted">unknown</span>}</td>
-                    <td>{it.Detail}</td>
-                    <td>{it.Safe ? <span className="status" style={{ background: "var(--ink)" }}>Safe</span> : <span className="tag warn">Check</span>}<span className="note" style={{ display: "block", marginTop: 4 }}>{it.Reason}</span></td>
+                    <td className="n">{it.SizeBytes ? bytes(it.SizeBytes) : <span className="muted">?</span>}</td>
+                    <td title={it.Detail}>{it.Detail}</td>
+                    <td title={it.Reason}>{it.Safe ? <span className="tag ok">Safe</span> : <span className="tag warn">Check</span>}<span className="sub">{it.Reason}</span></td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-        <div className="ph pb">
-          <span className="note">Showing {num(offset + 1)} to {num(offset + d.Rows.length)} of {num(d.Total)}.</span>
-          <span style={{ display: "flex", gap: 8 }}>
-            <button type="button" className="btn" disabled={offset === 0} onClick={() => set({ offset: Math.max(0, offset - PAGE) })}>Previous</button>
-            <button type="button" className="btn" disabled={offset + PAGE >= d.Total} onClick={() => set({ offset: offset + PAGE })}>Next</button>
+        <div className="st-foot">
+          <span>{d.Total ? `${num(offset + 1)} to ${num(offset + d.Rows.length)} of ${num(d.Total)}` : ""}</span>
+          <span style={{ display: "flex", gap: 6 }}>
+            <button type="button" className="btn xs" disabled={offset === 0} onClick={() => set({ offset: Math.max(0, offset - PAGE) })}>Previous</button>
+            <button type="button" className="btn xs" disabled={offset + PAGE >= d.Total} onClick={() => set({ offset: offset + PAGE })}>Next</button>
           </span>
         </div>
       </section>
-      <section className="pn" style={{ marginTop: 16 }}>
-        <div className="ph pb"><h2>Topology risks</h2>{!d.FabricRead && <span className="note">No switch data yet, so single-fabric VMs are not checked.</span>}</div>
+      <section className="pn">
+        <div className="ph"><h2>Topology risks</h2>{!d.FabricRead && <span className="note">No switch data yet, so single-fabric VMs are not checked.</span>}</div>
         {d.Risks.length === 0 ? (
           <div className="empty">No topology risks found.</div>
         ) : (
-          <table>
+          <table className="st-tbl fixed st-1l">
+            <colgroup><col style={{ width: "30%" }} /><col style={{ width: "8%" }} /><col /></colgroup>
             <thead><tr><th>Risk</th><th className="n">Count</th><th>Examples</th></tr></thead>
             <tbody>
               {d.Risks.map((r) => (
                 <tr key={r.Kind}>
-                  <td>{issueText[r.Kind] ?? r.Kind}</td>
-                  <td className="n"><span className={`tag ${r.Count ? "warn" : "ok"}`}>{num(r.Count)}</span></td>
-                  <td className="note">
+                  <td title={issueText[r.Kind] ?? r.Kind}>{issueText[r.Kind] ?? r.Kind}</td>
+                  <td className={`n ${r.Count ? "warn" : ""}`}>{num(r.Count)}</td>
+                  <td className="note" title={(r.Examples ?? []).join("; ")}>
                     {r.Kind === "single_fabric"
                       ? (r.Examples ?? []).map((e, i) => <span key={e}>{i > 0 && ", "}<Link to={refLink("vm", e)}>{e.split("/").slice(1).join("/")}</Link></span>)
                       : (r.Examples ?? []).join("; ")}

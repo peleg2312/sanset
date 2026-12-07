@@ -1,11 +1,30 @@
 import { Link, useSearchParams } from "react-router-dom";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, enc, num, qs, type Impact, type ImpactVM } from "../api";
+import { api, enc, num, qs, type FabricOverview, type Impact, type ImpactVM } from "../api";
 import { Failed, Loading } from "../components/Status";
+import "./fabric.css";
 
-const what: Record<string, string> = { switch: "MDS switch", port: "switch port", fi: "fabric interconnect", fabric: "fabric", host: "ESXi host" };
-const placeholder: Record<string, string> = { switch: "mds-a-01", port: "mds-a-01 fc1/5", fi: "ucs-dc1/A", fabric: "A or B", host: "vcenter/host, e.g. vcsa-prod-01/esx-r07-15" };
+const kinds: [string, string][] = [["switch", "Switch"], ["port", "Switch port"], ["fi", "FI"], ["fabric", "Fabric"], ["host", "ESXi host"]];
+const placeholder: Record<string, string> = { switch: "mds-a-01", port: "mds-a-01/fc1/5", fi: "ucs-dc1/A", fabric: "A or B", host: "vcenter/host, e.g. vcsa-prod-01/esx-r07-15" };
+
+// The API wants switch/port; people paste "mds-a-01 fc1/5" as the switch prints it.
+function normalise(kind: string, v: string): string {
+  v = v.trim();
+  if (kind === "port" || kind === "host" || kind === "fi") v = v.replace(/\s+/, "/");
+  if (kind === "fabric") v = v.toUpperCase();
+  return v;
+}
+
+function title(kind: string, value: string): string {
+  switch (kind) {
+    case "fabric": return `If fabric ${value} goes down`;
+    case "fi": return `If FI ${value} reboots`;
+    case "port": return `If port ${value} goes down`;
+    case "host": return `If host ${value.split("/").pop()} goes down`;
+    default: return `If ${value} goes down`;
+  }
+}
 
 function VMs({ rows, total, unit, offset, limit, onPage }: { rows: ImpactVM[]; total: number; unit: string; offset: number; limit: number; onPage: (o: number) => void }) {
   if (total === 0) return <div className="pb muted">None.</div>;
@@ -13,10 +32,10 @@ function VMs({ rows, total, unit, offset, limit, onPage }: { rows: ImpactVM[]; t
     <>
       <table>
         <thead><tr><th>VM</th><th>Cluster</th><th>Host</th><th className="n">{unit}</th></tr></thead>
-        <tbody>
+        <tbody className="fadein" key={offset}>
           {rows.map((v) => (
             <tr key={v.VC + v.Name}>
-              <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}>{v.Name}</Link> <span className="muted">{v.VC}</span></td>
+              <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}>{v.Name}</Link> <span className="note">{v.VC}</span></td>
               <td>{v.Cluster || <span className="muted">none</span>}</td>
               <td><Link to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link></td>
               <td className="n">{num(v.Devices)}</td>
@@ -25,17 +44,28 @@ function VMs({ rows, total, unit, offset, limit, onPage }: { rows: ImpactVM[]; t
         </tbody>
       </table>
       {total > limit && (
-        <div className="pb" style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <span className="note">Showing {num(offset + 1)} to {num(offset + rows.length)} of {num(total)}.</span>
-          <button type="button" className="btn" disabled={offset === 0} onClick={() => onPage(Math.max(0, offset - limit))}>Previous</button>
-          <button type="button" className="btn" disabled={offset + limit >= total} onClick={() => onPage(offset + limit)}>Next</button>
+        <div className="fz-pager">
+          <span>{num(offset + 1)} to {num(offset + rows.length)} of {num(total)}</span>
+          <span>
+            <button type="button" className="btn xs" disabled={offset === 0} onClick={() => onPage(Math.max(0, offset - limit))}>Previous</button>
+            <button type="button" className="btn xs" disabled={offset + limit >= total} onClick={() => onPage(offset + limit)}>Next</button>
+          </span>
         </div>
       )}
     </>
   );
 }
 
-// ImpactPage answers "what breaks if I take this down".
+function Fold({ title, note, open, children }: { title: string; note?: ReactNode; open?: boolean; children: ReactNode }) {
+  return (
+    <details className="fz-fold" open={open}>
+      <summary><span className="fz-chev" />{title}{note != null && <span className="note">{note}</span>}</summary>
+      {children}
+    </details>
+  );
+}
+
+// ImpactPage answers "what breaks if I take this down": a verdict first, the lists folded below.
 export function ImpactPage() {
   const [sp, setSp] = useSearchParams();
   const kind = sp.get("kind") ?? "";
@@ -46,10 +76,11 @@ export function ImpactPage() {
   const [allCl, setAllCl] = useState(false);
   const [draftKind, setDraftKind] = useState(kind || "switch");
   const [draft, setDraft] = useState(value);
+  const fab = useQuery({ queryKey: ["fabric"], queryFn: ({ signal }) => api<FabricOverview>("/api/fabric", signal), staleTime: 300_000 });
   const go = () => {
     setAOff(0);
     setROff(0);
-    setSp(new URLSearchParams({ kind: draftKind, value: draft.trim() }));
+    setSp(new URLSearchParams({ kind: draftKind, value: normalise(draftKind, draft) }));
   };
   const q = useQuery({
     queryKey: ["impact", kind, value, cluster, aOff, rOff],
@@ -65,104 +96,115 @@ export function ImpactPage() {
     else n.delete("cluster");
     setSp(n);
   };
+  const suggest: Record<string, string[]> = {
+    switch: (fab.data?.Switches ?? []).map((s) => s.Name),
+    fi: (fab.data?.FIs ?? []).map((f) => `${f.Domain}/${f.Side}`),
+    fabric: ["A", "B"],
+  };
   const picker = (
-    <section className="pn filters" aria-label="Pick a component">
-      <div className="fl" style={{ flex: "1 1 100%" }}>
-        What to take down
-        <div className="seg" role="group" aria-label="Component type">
-          {Object.entries(what).map(([k, l]) => (
-            <button key={k} type="button" aria-pressed={draftKind === k} onClick={() => setDraftKind(k)}>{l[0].toUpperCase() + l.slice(1)}</button>
-          ))}
-        </div>
+    <form className="pn fz-pick" aria-label="Pick a component" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) go(); }}>
+      <div className="seg" role="group" aria-label="Component type">
+        {kinds.map(([k, l]) => (
+          <button key={k} type="button" aria-pressed={draftKind === k} onClick={() => { setDraftKind(k); if (k !== kind) setDraft(""); }}>{l}</button>
+        ))}
       </div>
-      <label className="fl" style={{ flex: "1 1 320px" }}>Component
-        <input className="inp" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={placeholder[draftKind] ?? ""} onKeyDown={(e) => e.key === "Enter" && go()} />
-      </label>
-      <button type="button" className="btn primary" style={{ alignSelf: "end" }} disabled={!draft.trim()} onClick={go}>Check impact</button>
-    </section>
+      <input className="inp" aria-label="Component" value={draft} list={suggest[draftKind] ? `imp-${draftKind}` : undefined}
+        onChange={(e) => setDraft(e.target.value)} placeholder={placeholder[draftKind] ?? ""} />
+      {suggest[draftKind] && <datalist id={`imp-${draftKind}`}>{suggest[draftKind].map((x) => <option key={x} value={x} />)}</datalist>}
+      <button type="submit" className="btn sm primary" disabled={!draft.trim()}>Check</button>
+    </form>
   );
   if (!kind || !value) {
     return (
-      <>
-        <nav className="crumbs" aria-label="Breadcrumb"><b>Maintenance impact</b></nav>
-        <div className="pagehead"><h1>What breaks if I take this down?</h1></div>
+      <div className="fz">
+        <div className="fz-head"><h1>What breaks if I take this down?</h1></div>
         {picker}
-        <p className="note">Or start from <Link to="/fabric">Fabrics and zones</Link>, a whole fabric (<Link to="/impact?kind=fabric&value=A">A</Link>, <Link to="/impact?kind=fabric&value=B">B</Link>), or an ESXi host's page.</p>
-      </>
+        <p className="note" style={{ margin: 0 }}>Or a whole fabric: <Link to="/impact?kind=fabric&value=A">A</Link> · <Link to="/impact?kind=fabric&value=B">B</Link>. Array ports are not judged yet; pick the host-side switch port or the switch.</p>
+      </div>
     );
   }
-  if (q.isPending) return <Loading what={`impact of ${value}`} />;
-  if (q.isError) return <Failed error={q.error} />;
+  const head = <div className="fz-head"><h1>{title(kind, value)}</h1></div>;
+  if (q.isPending) return <div className="fz">{head}{picker}<Loading what={`impact of ${value}`} /></div>;
+  if (q.isError) return <div className="fz">{head}{picker}<Failed error={q.error} /></div>;
   const d = q.data;
   const safe = d.LoseAccessCount === 0;
   const clusters = d.Clusters ?? [];
   const hit = clusters.filter((c) => c.LoseAccess > 0);
   const shownCl = allCl ? clusters : clusters.slice(0, 8);
-  const label = kind === "fabric" ? `fabric ${value}` : value;
   const losers = d.LoseAccess ?? [];
   const hosts = [...new Set(losers.map((v) => v.Host))];
+  const none = safe && d.LoseRedundancyCount === 0;
+  const tone = !safe ? "crit" : none && kind === "port" ? "unk" : "ok";
+  const verdict = !safe && kind === "host" ? `${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} stop unless moved first`
+    : !safe ? `Not safe: ${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} lose all paths`
+    : none ? (kind === "port" ? "No ESXi host uses this port" : "Safe: no VM uses it")
+    : "Safe: every VM keeps a path";
+  const why = !safe && kind === "host"
+    ? `They run on this host${hit.length ? ` (${hit.map((c) => c.Cluster || "no cluster").join(", ")})` : ""}. vMotion them off before the change; RDM VMs need a host that sees the same devices.`
+    : !safe
+    ? `${hosts.length ? `On ${hosts.length > 3 ? `${hosts.length} hosts` : hosts.join(", ")}${d.LoseAccessTotal > losers.length ? " and more" : ""}` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => c.Cluster || "no cluster").join(", ")}` : ""}. Fix them first; everything else keeps a path.`
+    : none ? (kind === "port" ? "Nothing on it maps to a host HBA. Array (target) ports are not judged yet." : "No VM has a path through it.")
+    : `${num(d.LoseRedundancyCount)} VMs run on fewer paths until it is back.`;
   return (
-    <>
-      <nav className="crumbs" aria-label="Breadcrumb"><Link to="/impact">Maintenance impact</Link> / <b>{what[kind] ?? kind} {value}</b></nav>
-      <div className="pagehead"><h1>Impact of taking down {label}</h1></div>
+    <div className="fz">
+      {head}
       {picker}
-      <section className={`callout ${safe ? (d.LoseRedundancyCount ? "" : "ok") : "crit"}`} aria-label="Verdict">
+      <section className={`fz-verdict ${tone}`} aria-live="polite" key={kind + value}>
+        <span className="ic" aria-hidden="true">{tone === "crit" ? "!" : tone === "unk" ? "?" : "✓"}</span>
         <div>
-          <h2>{safe ? (d.LoseRedundancyCount ? `Safe: no VM loses storage. ${num(d.LoseRedundancyCount)} VMs run on fewer paths until it is back.` : "Safe: no VM has a path through it.") : `Not safe yet: ${num(d.LoseAccessCount)} VMs would lose storage${hosts.length ? ` on ${hosts.length > 3 ? `${hosts.length} hosts` : hosts.join(", ")}` : ""}.`}</h2>
+          <h2>{verdict}</h2>
           <p>
-            {safe ? "Every VM keeps at least one working path through the other side." : `Fix ${hit.length > 1 ? `the problems in ${hit.length} clusters` : "the hosts below"} first; everything else keeps a path.`}
+            {why}
             {d.Unknown > 0 && ` ${num(d.Unknown)} lanes are on HBAs ${kind === "fi" ? "no polled UCS domain reports" : "not seen on a polled switch"} and are not judged.`}
-            {kind === "host" && " A host going down stops its VMs unless they are moved first."}
           </p>
         </div>
       </section>
-      <div className="kpis">
-        <div className={`kpi ${d.LoseAccessCount ? "crit" : ""}`}><b>{num(d.LoseAccessCount)}</b><span>VMs lose storage</span></div>
-        <div className={`kpi ${hosts.length ? "crit" : ""}`}><b>{num(hosts.length)}</b><span>hosts whose VMs lose storage{d.LoseAccessTotal > losers.length ? " (first page)" : ""}</span></div>
-        <div className="kpi"><b>{num(d.LoseRedundancyCount)}</b><span>VMs drop to fewer paths</span></div>
-        <div className="kpi"><b>{num(clusters.length)}</b><span>clusters touched</span></div>
-      </div>
-      {!safe && (
-        <section className="pn" aria-labelledby="h-lose">
-          <div className="ph"><h2 id="h-lose">VMs losing every path{cluster && ` in ${cluster}`}</h2><span className="note">Fix before the change window</span></div>
-          <VMs rows={losers} total={d.LoseAccessTotal} unit="Devices lost" offset={d.AccessOffset} limit={d.Limit} onPage={setAOff} />
-        </section>
+      {!none && (
+        <div className="fz-kpis">
+          <div className={`fz-k ${d.LoseAccessCount ? "crit" : ""}`}><b>{num(d.LoseAccessCount)}</b><span>VMs lose all paths</span></div>
+          <div className={`fz-k ${hosts.length ? "crit" : ""}`}><b>{num(hosts.length)}{d.LoseAccessTotal > losers.length ? "+" : ""}</b><span>hosts affected</span></div>
+          <div className="fz-k"><b>{num(d.LoseRedundancyCount)}</b><span>VMs on fewer paths</span></div>
+          <div className="fz-k"><b>{num(clusters.length)}</b><span>clusters touched</span></div>
+        </div>
       )}
-      <div className="cols">
-        {clusters.length > 1 && (
-          <section className="pn" aria-labelledby="h-cl">
-            <div className="ph"><h2 id="h-cl">By cluster</h2><span className="note">{num(clusters.length)} clusters, worst first</span>
-              {cluster && <button type="button" className="linkish" onClick={() => pickCluster("")}>Every cluster</button>}</div>
-            <table>
-              <thead><tr><th>Cluster</th><th className="n">Lose storage</th><th className="n">Fewer paths</th></tr></thead>
-              <tbody>
-                {shownCl.map((c) => (
-                  <tr key={c.Cluster} aria-selected={c.Cluster === cluster} className={c.LoseAccess ? "hot" : undefined}>
-                    <td><button type="button" className="linkish" onClick={() => pickCluster(c.Cluster)}>{c.Cluster || "no cluster"}</button></td>
-                    <td className="n">{c.LoseAccess ? <b className="crit">{num(c.LoseAccess)}</b> : 0}</td>
-                    <td className="n">{num(c.LoseRedundancy)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {clusters.length > 8 && <div className="pb"><button type="button" className="linkish" onClick={() => setAllCl(!allCl)}>{allCl ? "Show fewer" : `Show all ${clusters.length} clusters`}</button></div>}
-          </section>
-        )}
-        <section className="pn" aria-labelledby="h-before">
-          <div className="ph"><h2 id="h-before">Before you start</h2></div>
-          <ol className="pb" style={{ margin: 0, paddingLeft: 38, lineHeight: 1.7 }}>
-            {!safe && <li>Fix the {num(d.LoseAccessCount)} VMs above (a logged-out HBA, a missing zone or masking), then run the check again.</li>}
-            {kind !== "host" && <li>Confirm the other side is clean: no CRC or slow-drain ports on <Link to="/fabric">the fabric page</Link>.</li>}
-            {kind !== "host" && <li>Check the <Link to="/vms?slow=1">slow VMs</Link> list is empty, so a latency problem is not mistaken for the change.</li>}
-            {kind === "host" && <li>Move the host's VMs off with vMotion first; RDM VMs need a target host that sees the same devices.</li>}
-            <li>After the change, open this page again: every VM back on all its paths.</li>
+      {!safe && (
+        <Fold title={`VMs that lose all paths${cluster ? ` in ${cluster}` : ""}`} note={num(d.LoseAccessTotal)} open>
+          <VMs rows={losers} total={d.LoseAccessTotal} unit="Devices lost" offset={d.AccessOffset} limit={d.Limit} onPage={setAOff} />
+        </Fold>
+      )}
+      {clusters.length > 1 && (
+        <Fold title="By cluster" note={cluster ? <>showing {cluster} · <button type="button" className="more" onClick={(e) => { e.preventDefault(); pickCluster(""); }}>all clusters</button></> : `${num(clusters.length)}, worst first`} open={!!cluster}>
+          <table>
+            <thead><tr><th>Cluster</th><th className="n">Lose all paths</th><th className="n">Fewer paths</th></tr></thead>
+            <tbody>
+              {shownCl.map((c) => (
+                <tr key={c.Cluster} aria-selected={c.Cluster === cluster} className={c.LoseAccess ? "hot" : undefined}>
+                  <td><button type="button" className="linkish" onClick={() => pickCluster(c.Cluster)}>{c.Cluster || "no cluster"}</button></td>
+                  <td className="n">{c.LoseAccess ? <b className="crit">{num(c.LoseAccess)}</b> : 0}</td>
+                  <td className="n">{num(c.LoseRedundancy)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {clusters.length > 8 && <div className="fz-pager"><button type="button" className="more" onClick={() => setAllCl(!allCl)}>{allCl ? "Fewer" : `All ${clusters.length} clusters`}</button></div>}
+        </Fold>
+      )}
+      {d.LoseRedundancyTotal > 0 && (
+        <Fold title={`VMs on fewer paths${cluster ? ` in ${cluster}` : ""}`} note={`${num(d.LoseRedundancyTotal)}, keep working`}>
+          <VMs rows={d.LoseRedundancy ?? []} total={d.LoseRedundancyTotal} unit="Devices on fewer paths" offset={d.RedundancyOffset} limit={d.Limit} onPage={setROff} />
+        </Fold>
+      )}
+      {!none && (
+        <Fold title="Before you start">
+          <ol className="fz-steps">
+            {!safe && kind !== "host" && <li>Fix the {num(d.LoseAccessCount)} VMs above (logged-out HBA, missing zone or masking), then check again.</li>}
+            {kind !== "host" && <li>Make sure the other side is clean: no CRC or slow-drain ports on <Link to="/fabric">Fabrics</Link>.</li>}
+            {kind !== "host" && <li>Make sure <Link to="/vms?slow=1">slow VMs</Link> is empty, so an old problem is not blamed on the change.</li>}
+            {kind === "host" && <li>vMotion the VMs off first; RDM VMs need a host that sees the same devices.</li>}
+            <li>After the change, check again: every VM back on all its paths.</li>
           </ol>
-        </section>
-      </div>
-      <section className="pn" aria-labelledby="h-red">
-        <div className="ph"><h2 id="h-red">Drop to fewer paths{cluster && ` in ${cluster}`}</h2><span className="note">{num(d.LoseRedundancyTotal)}, keep working on the other side</span></div>
-        <VMs rows={d.LoseRedundancy ?? []} total={d.LoseRedundancyTotal} unit="Devices on fewer paths" offset={d.RedundancyOffset} limit={d.Limit} onPage={setROff} />
-      </section>
-    </>
+        </Fold>
+      )}
+    </div>
   );
 }

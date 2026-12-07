@@ -32,14 +32,16 @@ export function LatencyChart({ vc, name, range }: { vc: string; name: string; ra
     const plot = new uPlot(
       {
         width: el.current.clientWidth,
-        height: 260,
-        series: [{}, ...lines.map(([, label, stroke]) => ({ label, stroke, width: 2, spanGaps: false }))],
-        axes: [{}, { label: "ms" }],
+        height: 230,
+        legend: { live: false },
+        cursor: { points: { size: 6 } },
+        series: [{}, ...lines.map(([, label, stroke]) => ({ label, stroke, width: 2, spanGaps: false, points: { show: false } }))],
+        axes: [{ stroke: "#6a6175", grid: { stroke: "#f0e8de" } }, { stroke: "#6a6175", grid: { stroke: "#f0e8de" }, size: 44 }],
       },
       [x, ...ys] as uPlot.AlignedData,
       el.current,
     );
-    const ro = new ResizeObserver(() => el.current && plot.setSize({ width: el.current.clientWidth, height: 260 }));
+    const ro = new ResizeObserver(() => el.current && plot.setSize({ width: el.current.clientWidth, height: 230 }));
     ro.observe(el.current);
     return () => {
       ro.disconnect();
@@ -54,5 +56,5 @@ export function LatencyChart({ vc, name, range }: { vc: string; name: string; ra
   if (q.isPending) return <div className="note" role="status">Loading latency…</div>;
   const empty = lines.every(([m]) => !(q.data.Series[m]?.length));
   if (empty) return <div className="note">No samples from Aria for this VM in the last {range}.</div>;
-  return <div ref={el} role="img" aria-label={`Latency of ${name}, last ${range}`} />;
+  return <div ref={el} className="fadein" role="img" aria-label={`Latency of ${name}, last ${range}`} />;
 }

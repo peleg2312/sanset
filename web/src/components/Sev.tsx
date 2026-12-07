@@ -5,6 +5,13 @@ const Tri = () => (
 const Dia = () => (
   <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .8l7.2 7.2L8 15.2.8 8z" fill="currentColor" /><path d="M8 4.8v3.6M8 10.8v.4" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" /></svg>
 );
-export function Sev({ s }: { s: "crit" | "warn" }) {
-  return <span className={`sv ${s}`}>{s === "crit" ? <Tri /> : <Dia />}{s === "crit" ? "Critical" : "Warning"}</span>;
+/** compact: shape only (triangle = critical, diamond = warning); the word stays for screen readers and the tooltip. */
+export function Sev({ s, compact = false }: { s: "crit" | "warn"; compact?: boolean }) {
+  const word = s === "crit" ? "Critical" : "Warning";
+  return (
+    <span className={`sv ${s}`} title={compact ? word : undefined}>
+      {s === "crit" ? <Tri /> : <Dia />}
+      {compact ? <span className="sr">{word}</span> : word}
+    </span>
+  );
 }

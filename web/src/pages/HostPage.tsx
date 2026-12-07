@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, issueText, num, type HBAHop, type HostDetail } from "../api";
 import { Failed, Loading } from "../components/Status";
+import "./vm.css";
 
 type HBAState = { hop: HBAHop; ok: boolean; why: string };
 
@@ -55,13 +56,10 @@ export function HostPage() {
 
   return (
     <>
-      <nav className="crumbs" aria-label="Breadcrumb">
-        <Link to="/vms?view=hosts">Hosts and VMs</Link> / <Link to={`/vms?view=hosts&cluster=${enc(d.Cluster)}`}>Cluster {d.Cluster}</Link> / <b>{d.Name}</b>
-      </nav>
-      <div className="pagehead">
+      <div className="pagehead hst">
         <div>
           <h1>{d.Name} is {ready ? "ready" : "not ready"} for maintenance</h1>
-          <div className="ents" style={{ marginTop: 8 }}>
+          <div className="ents">
             <Link className="ent" to={`/vms?view=hosts&cluster=${enc(d.Cluster)}`}><small>Cluster</small><b>{d.Cluster}</b></Link>
             <Link className="ent" to={`/vms?view=hosts&vc=${enc(vc)}`}><small>vCenter</small><b>{d.VC}</b></Link>
             {d.FI && <span className="ent static"><small>UCS</small><b>{d.FI}</b></span>}
@@ -69,12 +67,12 @@ export function HostPage() {
             <span className="fact">{num(d.LUNs)} LUNs seen, {num(vms.length)} VMs</span>
           </div>
         </div>
-        <span className={`status ${ready ? "ok" : fabrics.size < 2 || blind ? "" : "warn"}`}>{ready ? "Both fabrics up" : fabrics.size < 2 ? "One fabric only" : "Check first"}</span>
-      </div>
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-        <Link className="btn" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`}>Check impact of taking it down</Link>
-        {broken[0]?.hop.Switch && <Link className="btn" to={`/fabric/${enc(broken[0].hop.Switch)}`}>Open {broken[0].hop.Switch}</Link>}
-        {d.URL && <a className="btn" href={d.URL} rel="noreferrer">Open in vCenter</a>}
+        <div className="hst-acts">
+          <span className={`status ${ready ? "ok" : fabrics.size < 2 || blind ? "" : "warn"}`}>{ready ? "Both fabrics up" : fabrics.size < 2 ? "One fabric only" : "Check first"}</span>
+          <Link className="btn sm" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`}>Impact of taking it down</Link>
+          {broken[0]?.hop.Switch && <Link className="btn sm" to={`/fabric/${enc(broken[0].hop.Switch)}`}>Open {broken[0].hop.Switch}</Link>}
+          {d.URL && <a className="btn sm" href={d.URL} rel="noreferrer">Open in vCenter</a>}
+        </div>
       </div>
 
       {headline && (
@@ -83,9 +81,9 @@ export function HostPage() {
         </section>
       )}
 
-      <div className="cols">
+      <div className="cols hst-cols">
         <section className="pn" aria-labelledby="h-hba">
-          <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">Expected: an HBA on each fabric, logged in and zoned</span></div>
+          <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">one HBA per fabric, logged in and zoned</span></div>
           <div className="scroll">
             <table>
               <thead><tr><th>Initiator</th><th>Fabric</th><th>Logged in</th><th>Through</th><th className="n">Paths</th></tr></thead>
@@ -97,8 +95,7 @@ export function HostPage() {
                     <td>{ok ? "Yes" : <b className="crit">{why}</b>}</td>
                     <td>
                       {hop.UCSDomain ? <Link to={`/impact?kind=fi&value=${enc(`${hop.UCSDomain}/${hop.FISide}`)}`}>{hop.UCSDomain} FI-{hop.FISide}</Link> : null}
-                      {hop.UCSDomain && hop.Switch ? ", " : ""}
-                      {hop.Switch ? <><Link to={`/fabric/${enc(hop.Switch)}`}>{hop.Switch}</Link> {hop.Port}</> : null}
+                      {hop.Switch ? <span className={hop.UCSDomain ? "sub" : undefined}><Link to={`/fabric/${enc(hop.Switch)}`}>{hop.Switch}</Link> {hop.Port}</span> : null}
                       {!hop.UCSDomain && !hop.Switch && <span className="muted">unknown</span>}
                     </td>
                     <td className={`n ${ok ? "" : "crit"}`}><b>{num(ok ? d.SeenLUNs : 0)} of {num(d.UsedLUNs)}</b></td>

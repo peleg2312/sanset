@@ -4,11 +4,14 @@ import { Link } from "react-router-dom";
 import { api, arrayLabel, enc, num, qs, type Heatmap, type HeatRow } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { useUrlState } from "../components/urlState";
+import { Spark } from "../components/Stats";
+import "./fabric.css";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["ontap", "ONTAP"], ["powerflex", "PowerFlex"]];
-const ranges: [string, string][] = [["24h", "Last 24 hours, 30-min cells"], ["7d", "Last 7 days, 4-hour cells"], ["30d", "Last 30 days, daily cells"]];
-const colours: [string, string][] = [["latency", "Write latency"], ["baseline", "Latency vs own 4-week normal"]];
-const hides: [number, string][] = [[0, "No filter"], [100, "100 IOPS"], [1000, "1,000 IOPS"]];
+const ranges: [string, string][] = [["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
+const cellSize: Record<string, string> = { "24h": "30-min cells", "7d": "4-hour cells", "30d": "daily cells" };
+const colours: [string, string][] = [["latency", "Write latency"], ["baseline", "vs own normal"]];
+const hides: [number, string][] = [[0, "none"], [100, "100 IOPS"], [1000, "1,000 IOPS"]];
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", powerflex: "PowerFlex" };
 
 // Sequential sand-to-red scale; each step is darker, so it reads without hue.
@@ -49,7 +52,7 @@ type RowProps = {
 const Row = memo(function Row({ r, ri, label, labels, by, bands, on, tab, pick }: RowProps) {
   return (
     <div role="row" style={{ display: "contents" }}>
-      <span role="rowheader" className="hy"><b>{r.Name}</b> <small>{label}</small></span>
+      <span role="rowheader" className={`hy${on >= 0 ? " on" : ""}`} title={`${r.Name}, ${label}`}><b>{r.Name}</b> <small>{label}</small></span>
       {labels.map((t, i) => {
         const v = cellValue(r, i, by);
         const l = r.Latency[i];
@@ -142,42 +145,44 @@ export function HeatmapPage() {
     grid.current?.querySelector<HTMLElement>(`[data-r="${r}"][data-c="${c}"]`)?.focus();
   };
   const where = (r: HeatRow) => (r.Platform === "powermax" ? arrayLabel(r.Array) : `${platformName[r.Platform]} ${r.Array}`);
+  const reset = () => { setSel(null); setFocus(null); };
+  const pv = picked ? picked.r.Latency[picked.i] : null;
+  const ratio = picked && pv != null && picked.r.Baseline ? pv / picked.r.Baseline : null;
   return (
-    <>
-      <nav className="crumbs" aria-label="Breadcrumb"><b>Latency heatmap</b></nav>
-      <div className="pagehead"><h1>{headline}</h1></div>
+    <div className="fz">
+      <div className="fz-head"><h1>{headline}</h1></div>
       {d.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
-      <section className="pn filters" aria-label="Filters">
-        <label className="fl">Rows
-          <select className="sel" value={rows} onChange={(e) => { set({ rows: e.target.value }); setSel(null); setFocus(null); }}>
-            <option value="baseline">Farthest from their normal</option>
-            <option value="latency">Highest write latency</option>
+      <section className="pn fz-bar" aria-label="Filters">
+        <label className="fz-f">Rows
+          <select className="sel" value={rows} onChange={(e) => { set({ rows: e.target.value }); reset(); }}>
+            <option value="baseline">Farthest from normal</option>
+            <option value="latency">Highest latency</option>
           </select>
         </label>
-        <label className="fl">Platform
-          <select className="sel" value={platform} onChange={(e) => { set({ platform: e.target.value }); setSel(null); setFocus(null); }}>
+        <label className="fz-f">Platform
+          <select className="sel" value={platform} onChange={(e) => { set({ platform: e.target.value }); reset(); }}>
             {platforms.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
-        <label className="fl">Time range
-          <select className="sel" value={rng} onChange={(e) => { set({ range: e.target.value }); setSel(null); setFocus(null); }}>
+        <label className="fz-f">Range
+          <select className="sel" value={rng} onChange={(e) => { set({ range: e.target.value }); reset(); }}>
             {ranges.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
-        <label className="fl">Colour by
+        <label className="fz-f">Colour
           <select className="sel" value={by} onChange={(e) => set({ by: e.target.value })}>
             {colours.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
-        <label className="fl">Hide cells under
+        <label className="fz-f">Hide under
           <select className="sel" value={hide} onChange={(e) => set({ hide: Number(e.target.value) })}>
             {hides.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
       </section>
       <section className="pn">
-        <div className="ph pb">
-          <h2>{colours.find(([v]) => v === by)?.[1]}, {ranges.find(([v]) => v === rng)?.[1].split(",")[0].toLowerCase()}</h2>
+        <div className="ph">
+          <h2>{colours.find(([v]) => v === by)?.[1]} <span className="note">{cellSize[rng]}</span></h2>
           <div className="legend" aria-label="Colour scale">
             {bands.map(([, label], i) => <span key={label}><i style={{ background: steps[i] }} />{label}</span>)}
             <span><i className="none" />no data{hide ? ` or under ${num(hide)} IOPS` : ""}</span>
@@ -187,10 +192,10 @@ export function HeatmapPage() {
           <div className="empty">No latency series for this choice yet.</div>
         ) : (
           <div className="scroll pb">
-            <div ref={grid} className="heat" style={{ gridTemplateColumns: `minmax(180px, 250px) repeat(${d.Cells.length}, minmax(12px, 1fr))` }} role="grid" aria-label="Latency heatmap" onKeyDown={onKey}>
+            <div ref={grid} className="heat fz-heat" style={{ gridTemplateColumns: `minmax(170px, 230px) repeat(${d.Cells.length}, minmax(12px, 1fr))` }} role="grid" aria-label="Latency heatmap" onKeyDown={onKey}>
               <div role="row" style={{ display: "contents" }}>
                 <span role="columnheader" />
-                {d.Cells.map((t, i) => <span key={t} role="columnheader" className="hx">{i === lastI ? "now" : i % labelEvery === 0 ? labels[i] : ""}</span>)}
+                {d.Cells.map((t, i) => <span key={t} role="columnheader" className="hx">{i === lastI ? "now" : i % labelEvery === 0 && lastI - i >= labelEvery ? labels[i] : ""}</span>)}
               </div>
               {d.Rows.map((r, ri) => (
                 <Row
@@ -209,43 +214,40 @@ export function HeatmapPage() {
             </div>
           </div>
         )}
-        <div className="ph pb">
-          <span className="note">Showing {num(d.Rows.length)} of {num(d.Total)} storage groups, volumes and pools. Array side only: a fabric problem shows on the VM and fabric pages.</span>
-          {d.Rows.length < d.Total && <button type="button" className="linkish" onClick={() => set({ limit: limit + 50 })}>Show the next 50</button>}
+        {picked && (
+          <div className="fz-cell" key={`${cur?.[0]}-${cur?.[1]}`} aria-live="polite">
+            <div className="t">{picked.r.Name}<small>{where(picked.r)} · {time(d.Cells[picked.i], rng)}</small></div>
+            <div className="fz-facts">
+              <div><small>Write latency</small><b className={ratio != null && ratio >= 2 ? "crit" : undefined}>{pv === null ? "no data" : `${pv.toFixed(1)} ms`}</b></div>
+              <div><small>Normal (4 weeks)</small><b>{picked.r.Baseline === null ? "–" : `${picked.r.Baseline.toFixed(1)} ms`}</b></div>
+              {ratio != null && <div><small>vs normal</small><b className={ratio >= 2 ? "crit" : undefined}>{ratio >= 10 ? ratio.toFixed(0) : ratio.toFixed(1)}x</b></div>}
+              <div><small>IOPS</small><b>{picked.r.IOPS[picked.i] === null ? "–" : num(Math.round(picked.r.IOPS[picked.i]!))}</b></div>
+            </div>
+            <Spark points={picked.r.Latency.map((v) => v ?? 0)} state={ratio != null && ratio >= 2 ? "crit" : undefined} w={160} h={30} />
+            <div className="acts">
+              {picked.r.Platform === "powermax" && <Link className="btn sm" to={`/luns?group=${enc(`${picked.r.Array}/${picked.r.Name}`)}`}>Devices</Link>}
+              <Link className="btn sm" to="/vms?slow=1">Slow VMs</Link>
+            </div>
+          </div>
+        )}
+        <div className="fz-pager">
+          <span>{num(d.Rows.length)} of {num(d.Total)} groups, volumes and pools · array side only</span>
+          {d.Rows.length < d.Total && <button type="button" className="btn xs" onClick={() => set({ limit: limit + 50 })}>50 more</button>}
         </div>
       </section>
-      <div className="cols">
-        <section className="pn" aria-labelledby="h-cell">
-          <div className="ph"><h2 id="h-cell">Selected cell</h2>{picked && <span className="note">{picked.r.Name}, {time(d.Cells[picked.i], rng)}</span>}</div>
-          {!picked ? <div className="pb note">Click a cell to see its numbers.</div> : (
-            <div className="pb">
-              <p style={{ margin: "0 0 12px", lineHeight: 1.7 }}>
-                Write latency <b className={picked.r.Latency[picked.i] != null && picked.r.Baseline && picked.r.Latency[picked.i]! >= 2 * picked.r.Baseline ? "crit" : undefined}>{picked.r.Latency[picked.i] === null ? "no data" : `${picked.r.Latency[picked.i]!.toFixed(1)} ms`}</b>
-                {" · "}4-week normal <b>{picked.r.Baseline === null ? "not enough history" : `${picked.r.Baseline.toFixed(1)} ms`}</b>
-                {" · "}IOPS <b>{picked.r.IOPS[picked.i] === null ? "no data" : num(Math.round(picked.r.IOPS[picked.i]!))}</b>
-                {" · "}{where(picked.r)}
-              </p>
-              <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                {picked.r.Platform === "powermax" && <Link className="btn" to={`/luns?group=${enc(`${picked.r.Array}/${picked.r.Name}`)}`}>Open its devices</Link>}
-                <Link className="btn" to="/vms?slow=1">Slow VMs now</Link>
-              </div>
-            </div>
-          )}
-        </section>
+      {pats.length > 0 && (
         <section className="pn" aria-labelledby="h-pat">
           <div className="ph"><h2 id="h-pat">Recurring patterns</h2><span className="note">past 2x normal earlier, normal now</span></div>
-          {pats.length === 0 ? <div className="pb note">No routine peaks among the rows shown.</div> : (
-            <ul className="rows">
-              {pats.map((p) => (
-                <li key={p.from}>
-                  <span><b>{time(d.Cells[p.from], rng)} to {time(d.Cells[Math.min(p.to + 1, lastI)], rng)}</b>: {p.rows.slice(0, 4).map((r) => r.Name).join(", ")}{p.rows.length > 4 ? ` and ${p.rows.length - 4} more` : ""}</span>
-                  <span className="note">{p.rows.length} row{p.rows.length > 1 ? "s" : ""}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+          <ul className="fz-rows">
+            {pats.map((p) => (
+              <li key={p.from} style={{ gridTemplateColumns: "minmax(0,1fr) auto" }}>
+                <span><b>{time(d.Cells[p.from], rng)} to {time(d.Cells[Math.min(p.to + 1, lastI)], rng)}</b>: {p.rows.slice(0, 4).map((r) => r.Name).join(", ")}{p.rows.length > 4 ? ` and ${p.rows.length - 4} more` : ""}</span>
+                <span className="note">{p.rows.length} row{p.rows.length > 1 ? "s" : ""}</span>
+              </li>
+            ))}
+          </ul>
         </section>
-      </div>
-    </>
+      )}
+    </div>
   );
 }
