@@ -16,6 +16,8 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      - run: go test -race ./...
+      - run: go test -race -short ./...
+      - name: topology build at full estate scale
+        run: go test -run TestBuildAtScale -v ./internal/topology/
       - name: static build
         run: CGO_ENABLED=0 go build -o /dev/null ./cmd/sanset

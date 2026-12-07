@@ -1,0 +1,232 @@
+package topology
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+)
+
+const pfx = "naa.600009700001200000015330303030"
+
+func buildFixture(t *testing.T) (*Snapshot, Stats) {
+	t.Helper()
+	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "topology.db")
+	st, err := Build(context.Background(), path, ex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := os.ReadFile(path + ".sha256")
+	if err != nil || !strings.HasPrefix(string(sum), st.SHA256) {
+		t.Fatalf("checksum file %q, %v", sum, err)
+	}
+	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
+		t.Error("temp file left behind")
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s, st
+}
+
+func TestBuildCounts(t *testing.T) {
+	_, st := buildFixture(t)
+	want := Stats{VCenters: 2, Hosts: 3, HBAs: 4, VMs: 5, Datastores: 3, LUNs: 5, HostLUNs: 7}
+	got := st
+	got.Duration, got.SHA256, got.Paths, got.Issues = 0, "", 0, 0
+	if got != want {
+		t.Errorf("stats %+v\nwant  %+v", got, want)
+	}
+}
+
+func TestVMPath(t *testing.T) {
+	s, _ := buildFixture(t)
+	ctx := context.Background()
+	tests := []struct {
+		vc, vm    string
+		rows      int
+		blindRows int
+	}{
+		{"vc-a", "db01", 4, 0},  // datastore + RDM, x2 HBAs
+		{"vc-a", "app01", 2, 0}, // datastore only
+		{"vc-a", "ghost", 2, 1}, // RDM nobody sees: one HBA on esx-a2
+		{"vc-b", "app01", 1, 0}, // same VM name in another vCenter stays separate
+		{"vc-a", "nope", 0, 0},
+	}
+	for _, tc := range tests {
+		rows, err := s.VMPath(ctx, tc.vc, tc.vm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		blind := 0
+		for _, r := range rows {
+			if !r.HostSeesLUN {
+				blind++
+			}
+		}
+		if len(rows) != tc.rows || blind != tc.blindRows {
+			t.Errorf("%s/%s: %d rows (%d blind), want %d (%d)", tc.vc, tc.vm, len(rows), blind, tc.rows, tc.blindRows)
+		}
+	}
+}
+
+func TestLUNUsers(t *testing.T) {
+	s, _ := buildFixture(t)
+	kind, vms, err := s.LUNUsers(context.Background(), pfx+"31")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kind != "datastore" || len(vms) != 5 {
+		t.Errorf("kind %s vms %v", kind, vms)
+	}
+	kind, vms, _ = s.LUNUsers(context.Background(), pfx+"ff")
+	if kind != "unused" || len(vms) != 0 {
+		t.Errorf("orphan: kind %s vms %v", kind, vms)
+	}
+}
+
+func TestSearchAndIssues(t *testing.T) {
+	s, _ := buildFixture(t)
+	ctx := context.Background()
+	tests := []struct {
+		q        string
+		wantKind string
+		min      int
+	}{
+		{"esx-a", "host", 2},
+		{"20:00:00:25:b5:aa:00:01", "host", 1},
+		{"db0", "vm", 1},
+		{pfx + "ff", "lun", 1},
+	}
+	for _, tc := range tests {
+		hits, err := s.Search(ctx, tc.q, 10)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.q, err)
+		}
+		n := 0
+		for _, h := range hits {
+			if h.Kind == tc.wantKind {
+				n++
+			}
+		}
+		if n < tc.min {
+			t.Errorf("%q: %d %s hits in %v", tc.q, n, tc.wantKind, hits)
+		}
+	}
+	issues, err := s.IssueCounts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"path_host_blind": 2, "lun_conflict": 1, "rdm_no_hosts": 1}
+	for k, v := range want {
+		if issues[k] != v {
+			t.Errorf("issue %s: %d, want %d (all: %v)", k, issues[k], v, issues)
+		}
+	}
+}
+
+// TestBuildAtScale builds a snapshot the size of the real estate.
+// Skipped with -short; CI runs it once without the race detector.
+func TestBuildAtScale(t *testing.T) {
+	if testing.Short() {
+		t.Skip("scale test")
+	}
+	ex := synthEstate(14, 2540, 36180, 83330)
+	path := filepath.Join(t.TempDir(), "topology.db")
+	st, err := Build(context.Background(), path, ex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := os.Stat(path)
+	t.Logf("built %+v, file %.1f MiB", st, float64(fi.Size())/(1<<20))
+	if st.Issues != 0 {
+		t.Errorf("%d issues in a clean synthetic estate", st.Issues)
+	}
+	if st.Duration > 3*time.Minute {
+		t.Errorf("build took %v, budget 3m", st.Duration)
+	}
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	t0 := time.Now()
+	if _, err := s.Search(ctx, "vm-1234", 20); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(t0); d > 100*time.Millisecond {
+		t.Errorf("search took %v, target < 100ms", d)
+	}
+	t0 = time.Now()
+	rows, err := s.VMPath(ctx, "vc-03", "vm-03-00042")
+	if err != nil || len(rows) == 0 {
+		t.Fatalf("vm path: %d rows, %v", len(rows), err)
+	}
+	if d := time.Since(t0); d > 50*time.Millisecond {
+		t.Errorf("vm path took %v", d)
+	}
+}
+
+// synthEstate makes exports shaped like the real estate: clusters of 16 hosts
+// sharing their datastores, a few RDMs, and some orphans.
+func synthEstate(vcs, hosts, vms, luns int) []*kuparashit.Export {
+	const perCluster = 16
+	lunsPerCluster := luns * perCluster / hosts
+	naa := func(i int) string { return fmt.Sprintf("naa.6000097000012000%016x", i) }
+	var out []*kuparashit.Export
+	lunSeq := 0
+	for v := 0; v < vcs; v++ {
+		vc := fmt.Sprintf("vc-%02d", v)
+		e := &kuparashit.Export{VC: vc, ESX: map[string]kuparashit.Host{}, VMs: map[string]kuparashit.VM{}, DS: map[string]kuparashit.Datastore{}}
+		nh, nv := hosts/vcs, vms/vcs
+		var hostNames []string
+		for c := 0; c*perCluster < nh; c++ {
+			var clusterLUNs []string
+			for i := 0; i < lunsPerCluster; i++ {
+				clusterLUNs = append(clusterLUNs, naa(lunSeq))
+				lunSeq++
+			}
+			// 70% datastores, rest RDM or orphan.
+			nds := lunsPerCluster * 7 / 10
+			for i := 0; i < nds; i++ {
+				name := fmt.Sprintf("ds-%02d-%03d-%03d", v, c, i)
+				e.DS[name] = kuparashit.Datastore{NAA: clusterLUNs[i], Size: 1 << 40}
+			}
+			for h := 0; h < perCluster && c*perCluster+h < nh; h++ {
+				name := fmt.Sprintf("esx-%02d-%03d-%02d", v, c, h)
+				e.ESX[name] = kuparashit.Host{
+					PWWNs:   []string{fmt.Sprintf("20:00:00:25:b5:%02x:%02x:%02x", v, c, h*2), fmt.Sprintf("20:00:00:25:b5:%02x:%02x:%02x", v, c, h*2+1)},
+					LUNs:    clusterLUNs,
+					Cluster: fmt.Sprintf("cl-%02d-%03d", v, c), FI: "fi-a", VC: vc,
+				}
+				hostNames = append(hostNames, name)
+			}
+		}
+		for i := 0; i < nv; i++ {
+			// Place the VM on a datastore its host's cluster actually sees.
+			host := hostNames[i%len(hostNames)]
+			c := (i % len(hostNames)) / perCluster
+			vm := kuparashit.VM{Hostname: host, Datastore: fmt.Sprintf("ds-%02d-%03d-%03d", v, c, i%(lunsPerCluster*7/10))}
+			if i%50 == 0 { // 2% have an RDM
+				host := e.ESX[vm.Hostname]
+				vm.NAAs = []string{host.LUNs[len(host.LUNs)-1-(i/50)%10]}
+			}
+			e.VMs[fmt.Sprintf("vm-%02d-%05d", v, i)] = vm
+		}
+		out = append(out, e)
+	}
+	return out
+}
