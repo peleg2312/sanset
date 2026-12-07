@@ -72,7 +72,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 	if err != nil {
 		return nil, err
 	}
-	h := &DeviceHealth{SlowMs: slowMs, SlowRatio: slowRatio, VMsTotal: len(d.VMRefs)}
+	h := &DeviceHealth{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, VMsTotal: len(d.VMRefs)}
 	try := func(q string, key func(map[string]string) string) map[string]float64 {
 		v, err := s.instant(ctx, q, key)
 		if err != nil {

@@ -514,7 +514,7 @@ func (p *platformData) hostChecks() []Check {
 
 func iopsCheck(now, norm *float64) Check {
 	c := Check{Label: "IOPS", Unit: "iops", Now: now, Normal: norm, State: stateOf(now)}
-	if now != nil && norm != nil && *norm > 0 && *now / *norm >= iopsJump {
+	if now != nil && norm != nil && *norm > 0 && *now / *norm >= lim().IOPSJump {
 		c.State, c.Note = "warn", fmt.Sprintf("%.1f× its normal: the workload grew", *now / *norm)
 	}
 	return c

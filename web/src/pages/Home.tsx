@@ -1,21 +1,26 @@
-import { useEffect } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, issueText, latState, ms, num, type ArrayHealth, type Capacity, type Estate, type Insights, type Sources, type Summary } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { SearchBox } from "../components/SearchBox";
-import { causeTitle } from "../components/Causes";
 import { Sev } from "../components/Sev";
+import "./home.css";
 
 const enc = encodeURIComponent;
+const vmLink = (ref: string) => `/vms/${enc(ref.split("/")[0])}/${enc(ref.split("/")[1])}`;
+// [link, short label, longer hint shown as a tooltip]
 const tasks: [string, string, string][] = [
-  ["/ask", "Ask in plain words", "Any VM, LUN, fabric or pool question, answered from SANset"],
-  ["/vms?slow=1", "Why is this VM slow?", "Full SAN path, latency by hop, what is off normal"],
-  ["/luns", "Can I remove this LUN?", "Every user of a NAA, with a delete check"],
-  ["/impact", "What breaks if I reboot this?", "Paths lost for a switch, FI, host or array port"],
-  ["/fabric", "Is the fabric healthy?", "Logins, zones, single-fabric hosts, link errors"],
+  ["/ask", "Ask SANset", "Any VM, LUN, fabric or pool question, answered from SANset"],
+  ["/vms?slow=1", "Why is a VM slow?", "Full SAN path, latency by hop, what is off normal"],
+  ["/luns", "Can I remove a LUN?", "Every user of a NAA, with a delete check"],
+  ["/impact", "What breaks if I reboot?", "Paths lost for a switch, FI, host or array port"],
+  ["/fabric", "Fabric health", "Logins, zones, single-fabric hosts, link errors"],
   ["/reclaim", "What can I reclaim?", "Orphans with the evidence to prove it"],
 ];
+// Topology issues that already show as open problems; the risks panel leaves them out.
+const asProblem = ["hba_not_logged_in", "single_fabric", "hba_not_zoned"];
+const TOP = 6;
 
 function kilo(n: number): string {
   if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
@@ -46,7 +51,7 @@ function Treemap({ e }: { e: Estate }) {
             <b>{arrayLabel(a.Array)}</b>
             {kilo(a.IOPS)} IOPS
             <br />
-            {st ? `${a.Ratio.toFixed(1)}x normal latency, ${a.Worst}` : "normal"}
+            {st ? `${a.Ratio.toFixed(1)}x normal, ${a.Worst}` : "normal"}
           </Link>
         );
       })}
@@ -60,7 +65,61 @@ function Treemap({ e }: { e: Estate }) {
   );
 }
 
-type Row = { s: "crit" | "warn"; text: React.ReactNode; to: string; right?: string };
+/** Animated open/close: the grid row grows from 0fr to 1fr; closed content is inert (not focusable). */
+function Reveal({ open, id, children }: { open: boolean; id?: string; children: ReactNode }) {
+  return (
+    <div id={id} className={`hm-reveal${open ? " open" : ""}`} inert={!open}>
+      <div>{children}</div>
+    </div>
+  );
+}
+
+type Prob = { key: string; s: "crit" | "warn"; title: ReactNode; sub?: ReactNode; to: string; count?: number; right?: string; detail?: ReactNode };
+
+function ProbRow({ p }: { p: Prob }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li>
+      <Sev s={p.s} compact />
+      <span className="hm-pt">
+        <Link to={p.to}>{p.title}</Link>
+        {p.sub && <span className="note"> {p.sub}</span>}
+        {p.detail && (
+          <>
+            {" "}
+            <button type="button" className="more" aria-expanded={open} aria-controls={`d-${p.key}`} onClick={() => setOpen(!open)}>{open ? "Hide" : "Which?"}</button>
+            <Reveal open={open} id={`d-${p.key}`}><div className="hm-detail">{p.detail}</div></Reveal>
+          </>
+        )}
+      </span>
+      <span className="hm-r">{p.right}</span>
+    </li>
+  );
+}
+
+function Problems({ rows, total }: { rows: Prob[]; total: number }) {
+  const [all, setAll] = useState(false);
+  return (
+    <section className="pn hm-pn" aria-labelledby="problems" id="problems-panel">
+      <div className="ph"><h2 id="problems">Open problems<span className="count">{num(total)}</span></h2></div>
+      {rows.length === 0 ? <div className="empty">Nothing is off normal right now.</div> : (
+        <>
+          <ul className="hm-rows">{rows.slice(0, TOP).map((p) => <ProbRow key={p.key} p={p} />)}</ul>
+          {rows.length > TOP && (
+            <>
+              <Reveal open={all} id="problems-more"><ul className="hm-rows hm-more">{rows.slice(TOP).map((p) => <ProbRow key={p.key} p={p} />)}</ul></Reveal>
+              <div className="hm-foot">
+                <button type="button" className="more" aria-expanded={all} aria-controls="problems-more" onClick={() => setAll(!all)}>
+                  {all ? "Show fewer" : `Show all ${rows.length}`}
+                </button>
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
 
 export function Home() {
   const q = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
@@ -83,38 +142,61 @@ export function Home() {
   const arrays = e?.Arrays ?? [];
   const slowArrays = arrays.filter((a) => a.SlowGroups > 0).length;
 
-  // Open problems: one line per cause, not per VM.
-  const rows: Row[] = [];
-  for (const c of e?.Causes ?? []) {
-    const crit = c.Kind === "group" && latState(c.Now, c.Normal, e!.SlowMs, e!.SlowRatio) === "crit";
+  // Open problems: one row per slow storage group; every host-side cause folds into one row.
+  const rows: Prob[] = [];
+  let total = 0;
+  const causes = e?.Causes ?? [];
+  for (const c of causes.filter((c) => c.Kind === "group")) {
+    const crit = latState(c.Now, c.Normal, e!.SlowMs, e!.SlowRatio) === "crit";
     const first = (c.VMs ?? [])[0];
-    rows.push({ s: crit ? "crit" : "warn", text: <>{causeTitle(c)}</>, to: first ? `/vms/${enc(first.split("/")[0])}/${enc(first.split("/")[1])}` : "/vms?slow=1", right: `${num(c.Count)} VMs` });
+    rows.push({
+      key: c.Key, s: crit ? "crit" : "warn", count: c.Count, right: `${num(c.Count)} VM${c.Count === 1 ? "" : "s"}`,
+      title: <b>{c.Group}, {arrayLabel(c.Array)}</b>, sub: <>{ms(c.Now)} write, normal {ms(c.Normal)}</>,
+      to: first ? vmLink(first) : "/vms?slow=1",
+    });
+    total++;
   }
-  if (iss.hba_not_logged_in) rows.push({ s: "crit", text: <>{num(iss.hba_not_logged_in)} host HBA{iss.hba_not_logged_in > 1 ? "s" : ""} not logged in to any switch</>, to: "/fabric" });
-  if (iss.single_fabric) rows.push({ s: "warn", text: <>{num(iss.single_fabric)} VMs with storage on one fabric only</>, to: "/vms?problems=1" });
-  if (iss.hba_not_zoned) rows.push({ s: "warn", text: <>{num(iss.hba_not_zoned)} HBA{iss.hba_not_zoned > 1 ? "s" : ""} logged in but in no active zone</>, to: "/fabric" });
+  const hostSide = causes.filter((c) => c.Kind === "host").sort((a, b) => b.Count - a.Count);
+  if (hostSide.length) {
+    const vms = hostSide.reduce((n, c) => n + c.Count, 0);
+    rows.push({
+      key: "host-side", s: "warn", count: vms, right: `${num(vms)} VMs`,
+      title: <b>Host side on {num(hostSide.length)} host{hostSide.length > 1 ? "s" : ""}</b>, sub: "VMs slow, storage normal",
+      to: "/vms?slow=1",
+      detail: hostSide.map((c) => {
+        const vc = (c.VMs ?? [])[0]?.split("/")[0];
+        const label = <>{c.Host} <small>{num(c.Count)}</small></>;
+        return vc ? <Link key={c.Key} className="chip" to={`/hosts/${enc(vc)}/${enc(c.Host)}`}>{label}</Link> : <span key={c.Key} className="chip">{label}</span>;
+      }),
+    });
+    total += hostSide.length;
+  }
+  const add = (p: Prob) => { rows.push(p); total++; };
+  if (iss.hba_not_logged_in) add({ key: "hba-login", s: "crit", title: <>{num(iss.hba_not_logged_in)} HBA{iss.hba_not_logged_in > 1 ? "s" : ""} not logged in to any switch</>, to: "/fabric" });
+  if (iss.single_fabric) add({ key: "single", s: "warn", count: iss.single_fabric, right: `${num(iss.single_fabric)} VMs`, title: <>Storage on one fabric only</>, to: "/vms?problems=1" });
+  if (iss.hba_not_zoned) add({ key: "hba-zone", s: "warn", title: <>{num(iss.hba_not_zoned)} HBA{iss.hba_not_zoned > 1 ? "s" : ""} logged in but in no active zone</>, to: "/fabric" });
   for (const x of (src.data?.Sources ?? []).filter((x) => x.Status === "late" || x.Status === "failing")) {
-    rows.push({ s: x.Status === "failing" ? "crit" : "warn", text: <>{x.Name} is {x.Status}{x.Why ? `: ${x.Why}` : ""}</>, to: "/sources" });
+    add({ key: `src-${x.Name}`, s: x.Status === "failing" ? "crit" : "warn", title: <>Source {x.Name} is {x.Status}</>, sub: x.Why, to: `/sources?open=${enc(x.Type)}` });
   }
+  // By impact: VMs affected, doubled for critical; a critical problem with no VM count (HBA, source) weighs as 100 VMs.
+  const impact = (p: Prob) => (p.count ?? (p.s === "crit" ? 100 : 0)) * (p.s === "crit" ? 2 : 1);
+  rows.sort((a, b) => impact(b) - impact(a));
+
   const pools = [...(cap.data?.Pools ?? [])].filter((p) => p.DaysLeft != null).sort((a, b) => a.DaysLeft! - b.DaysLeft!).slice(0, 5);
-  const risks = Object.entries(iss).sort((a, b) => b[1] - a[1]);
+  const risks = Object.entries(iss).filter(([kind]) => !asProblem.includes(kind)).sort((a, b) => b[1] - a[1]);
+  const built = new Date(s.BuiltAt).toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" });
 
   return (
     <>
-      <div className="pagehead">
-        <h1>Search and estate health</h1>
-        <span className="note">Topology built {new Date(s.BuiltAt).toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" })}</span>
-      </div>
-      <section aria-label="Search">
-        <b style={{ display: "block", marginBottom: 8 }}>Search by VM, host, datastore, NAA, WWN or PVC</b>
-        <SearchBox hero />
-        <p className="note" style={{ marginTop: 6 }}>Partial names, IDs and WWNs with or without colons all work. Press / anywhere to search.</p>
-      </section>
-      <section aria-labelledby="h-tasks">
-        <h2 id="h-tasks" style={{ marginBottom: 10 }}>Common tasks</h2>
-        <div className="tasks">
-          {tasks.map(([to, t, d]) => <Link key={to} className="task" to={to}><b>{t}</b><span>{d}</span></Link>)}
+      <section className="hm-hero" aria-labelledby="h-home">
+        <div className="hm-head">
+          <h1 id="h-home">Estate health</h1>
+          <span className="note">Topology built {built}</span>
         </div>
+        <SearchBox hero />
+        <nav className="hm-tasks" aria-label="Common tasks">
+          {tasks.map(([to, t, d]) => <Link key={to} className="btn sm" to={to} title={d}>{t}</Link>)}
+        </nav>
       </section>
       <section className="kpis" aria-label="Estate size">
         <Link className={`kpi${slowArrays ? " crit" : ""}`} to="/heatmap"><b>{arrays.length || "–"}</b><span>arrays{arrays.length ? `, ${slowArrays ? `${slowArrays} slow` : "all normal"}` : ""}</span></Link>
@@ -125,70 +207,64 @@ export function Home() {
         <Link className="kpi" to="/luns?kind=datastore"><b>{num(s.Datastores)}</b><span>datastores</span></Link>
       </section>
       <section className="pn" aria-labelledby="h-arrays">
-        <div className="ph"><h2 id="h-arrays">Arrays by IOPS and distance from normal</h2><span className="note">Normal = 4-week median of the worst storage group</span></div>
+        <div className="ph"><h2 id="h-arrays">Arrays by IOPS</h2><span className="note">Colour = worst storage group against its 4-week normal</span></div>
         {e ? <Treemap e={e} /> : est.isPending ? <Loading what="array metrics" /> : <div className="empty">Metrics are not reachable, so array health is unknown.</div>}
       </section>
-      <div className="home2">
-        <section className="pn" aria-labelledby="problems" id="problems-panel">
-          <div className="ph"><h2 id="problems">Open problems</h2><span className="note">{rows.length}</span></div>
-          {rows.length === 0 ? <div className="empty">Nothing is off normal right now.</div> : (
-            <ul className="rows">
-              {rows.map((r, i) => (
-                <li key={i}>
-                  <span><Sev s={r.s} /> <Link to={r.to}>{r.text}</Link></span>
-                  <span className="note">{r.right}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-        <section className="pn" aria-labelledby="h-off">
-          <div className="ph"><h2 id="h-off">Off normal now</h2><span className="note">Write latency against its 4-week normal</span></div>
+      <div className="hm-grid">
+        <Problems rows={rows} total={total} />
+        <section className="pn hm-pn" aria-labelledby="h-off">
+          <div className="ph"><h2 id="h-off">Off normal now</h2><span className="note">Write latency vs 4-week normal</span></div>
           {!ins.data ? <div className="empty">{ins.isPending ? "Loading…" : "Metrics are not reachable."}</div> : ins.data.OffNormal.length === 0 ? <div className="empty">Every storage group and volume is near its normal.</div> : (
-            <ul className="rows">
-              {ins.data.OffNormal.slice(0, 6).map((o) => (
-                <li key={o.Kind + o.System + o.ID}>
-                  <span><Sev s={o.Ratio >= 4 ? "crit" : "warn"} /> {o.Kind === "sg" ? <Link to={`/luns?array=${enc(o.System)}&q=`}>{o.ID}</Link> : o.ID} <span className="note">{o.Label}, {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span></span>
-                  <b title={`normal ${ms(o.NormalMs)}`}>{ms(o.NowMs)}, {o.Ratio.toFixed(1)}×</b>
-                </li>
-              ))}
-              {ins.data.OffNormalTotal > 6 && <li><Link to="/ask">{num(ins.data.OffNormalTotal - 6)} more: ask what is slow now</Link><span /></li>}
-            </ul>
+            <>
+              <ul className="hm-rows">
+                {ins.data.OffNormal.slice(0, TOP).map((o) => (
+                  <li key={o.Kind + o.System + o.ID}>
+                    <Sev s={o.Ratio >= 4 ? "crit" : "warn"} compact />
+                    <span className="hm-pt">
+                      {o.Kind === "sg" ? <Link to={`/luns?array=${enc(o.System)}&q=`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
+                      <span className="note"> {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span>
+                    </span>
+                    <span className="hm-r" title={`normal ${ms(o.NormalMs)}`}>{ms(o.NowMs)}, <b>{o.Ratio.toFixed(1)}×</b></span>
+                  </li>
+                ))}
+              </ul>
+              {ins.data.OffNormalTotal > TOP && <div className="hm-foot"><Link className="more" to="/ask">{num(ins.data.OffNormalTotal - TOP)} more: ask what is slow</Link></div>}
+            </>
           )}
         </section>
-        <section className="pn" aria-labelledby="h-space">
-          <div className="ph"><h2 id="h-space">Running out of space</h2><span className="note">Straight-line forecast, last 30 days</span></div>
+        <section className="pn hm-pn" aria-labelledby="h-space">
+          <div className="ph"><h2 id="h-space">Running out of space</h2><span className="note">30-day trend</span></div>
           {pools.length === 0 ? <div className="empty">{cap.isPending ? "Loading…" : "No pool is growing toward full."}</div> : (
-            <ul className="rows">
-              {pools.map((p) => (
-                <li key={p.Platform + p.Array + p.Name}>
-                  <span>{p.Name}, {arrayLabel(p.Array)}</span>
-                  <b className={p.DaysLeft! < 90 ? "crit" : ""} style={{ color: p.DaysLeft! < 90 ? "var(--critical)" : undefined }}>{Math.round(p.DaysLeft!)} days</b>
-                </li>
-              ))}
-              <li><Link to="/capacity">All {num(cap.data?.Pools.length ?? 0)} pools on Capacity</Link><span /></li>
-            </ul>
+            <>
+              <ul className="hm-rows">
+                {pools.map((p) => (
+                  <li key={p.Platform + p.Array + p.Name}>
+                    <span className="hm-pt">{p.Name} <span className="note">{arrayLabel(p.Array)}</span></span>
+                    <b className={`hm-r${p.DaysLeft! < 90 ? " crit" : ""}`}>{Math.round(p.DaysLeft!)} days</b>
+                  </li>
+                ))}
+              </ul>
+              <div className="hm-foot"><Link className="more" to="/capacity">All {num(cap.data?.Pools.length ?? 0)} pools</Link></div>
+            </>
           )}
         </section>
-        <section className="pn" aria-labelledby="h-risk">
-          <div className="ph"><h2 id="h-risk">Topology risks</h2><span className="note">from the latest inventory</span></div>
+        <section className="pn hm-pn" aria-labelledby="h-risk">
+          <div className="ph"><h2 id="h-risk">Topology risks</h2><span className="note">Latest inventory</span></div>
           {risks.length === 0 ? <div className="empty">No data problems found.</div> : (
-            <ul className="rows">
-              {risks.map(([kind, n]) => (
-                <li key={kind}><span>{issueText[kind] ?? kind}</span><b>{num(n)}</b></li>
-              ))}
+            <ul className="hm-rows">
+              {risks.map(([kind, n]) => <li key={kind}><span className="hm-pt">{issueText[kind] ?? kind}</span><b className="hm-r">{num(n)}</b></li>)}
             </ul>
           )}
-        </section>
-        <section className="pn" aria-labelledby="h-luns">
-          <div className="ph"><h2 id="h-luns">LUNs by use</h2><span className="note">from kuparashit</span></div>
-          <ul className="rows">
-            {[["datastore", "Datastores"], ["rdm", "RDMs"], ["unused", "Unused (orphans)"], ["conflict", "Both datastore and RDM"], ["stale_rdm", "Stale RDMs, no host sees them"]].map(([kind, label]) => (
-              <li key={kind}><Link to={`/luns?kind=${kind}`}>{label}</Link><b>{num(k[kind] ?? 0)}</b></li>
-            ))}
-          </ul>
         </section>
       </div>
+      <section className="pn" aria-labelledby="h-luns">
+        <div className="ph"><h2 id="h-luns">LUNs by use</h2></div>
+        <div className="hm-uses">
+          {[["datastore", "Datastores"], ["rdm", "RDMs"], ["unused", "Unused"], ["conflict", "Datastore and RDM"], ["stale_rdm", "Stale RDMs"]].map(([kind, label]) => (
+            <Link key={kind} to={`/luns?kind=${kind}`}><b>{num(k[kind] ?? 0)}</b><span>{label}</span></Link>
+          ))}
+        </div>
+      </section>
     </>
   );
 }

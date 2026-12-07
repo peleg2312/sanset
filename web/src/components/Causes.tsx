@@ -9,38 +9,39 @@ export function causeTitle(c: Cause) {
     : <><b>Host side on {c.Host}</b>: the VMs are slow but no storage group on their path is</>;
 }
 
+/** Slow VMs grouped by cause: one compact row per cause, its VMs as chips on one line. */
 export function Causes({ e, limit = 6 }: { e: Estate; limit?: number }) {
   const causes = e.Causes ?? [];
   const [all, setAll] = useState(false);
   if (!causes.length) return null;
   const shown = all ? causes : causes.slice(0, limit);
   return (
-    <section className="pn" aria-labelledby="causes-h">
+    <section className="pn vml-causes" aria-labelledby="causes-h">
       <div className="ph">
-        <h2 id="causes-h">{num(e.SlowTotal)} slow VM{e.SlowTotal === 1 ? "" : "s"}, {causes.length} cause{causes.length === 1 ? "" : "s"}</h2>
-        <span className="note">Slow VMs grouped by the hop that is off normal. Fix a cause, not each VM.</span>
+        <h2 id="causes-h">Slow VMs by cause<span className="count">{num(causes.length)}</span></h2>
+        {causes.length > limit && (
+          <button type="button" className="linkish" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show top " + limit : `Show all ${causes.length}`}</button>
+        )}
       </div>
-      <ol className="probs" style={{ paddingTop: 0 }}>
+      <ol className="vml-clist">
         {shown.map((c) => {
           const crit = c.Kind === "group" && latState(c.Now, c.Normal, e.SlowMs, e.SlowRatio) === "crit";
           const first = (c.VMs ?? [])[0];
           return (
-            <li key={c.Key} style={{ gridTemplateColumns: "96px minmax(0,1fr) auto auto" }}>
-              <Sev s={crit ? "crit" : "warn"} />
-              <span>
-                {causeTitle(c)}
-                <span style={{ display: "block", marginTop: 4 }}>
+            <li key={c.Key}>
+              <Sev s={crit ? "crit" : "warn"} compact />
+              <span className="ct">
+                <span>{causeTitle(c)}</span>
+                <span className="chips">
                   {(c.VMs ?? []).slice(0, 8).map((r) => <Link key={r} className="chip" to={`/vms/${enc(r.split("/")[0])}/${enc(r.split("/")[1])}`}>{r.split("/")[1]}</Link>)}
-                  {c.Count > 8 && <span className="note">and {num(c.Count - 8)} more</span>}
                 </span>
               </span>
-              <b style={{ whiteSpace: "nowrap" }}>{num(c.Count)} VM{c.Count === 1 ? "" : "s"}</b>
-              {first ? <Link className="btn" to={`/vms/${enc(first.split("/")[0])}/${enc(first.split("/")[1])}`}>Open cause</Link> : <span />}
+              <span className="cnt">{num(c.Count)} VM{c.Count === 1 ? "" : "s"}</span>
+              {first ? <Link className="btn xs" to={`/vms/${enc(first.split("/")[0])}/${enc(first.split("/")[1])}`} aria-label={`Open cause: ${c.Kind === "group" ? c.Group : c.Host}`}>Open</Link> : <span />}
             </li>
           );
         })}
       </ol>
-      {causes.length > limit && <div style={{ padding: "0 20px 14px" }}><button type="button" className="linkish" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${causes.length} causes`}</button></div>}
     </section>
   );
 }

@@ -74,12 +74,16 @@ export function Diagnosis({ vc, name }: { vc: string; name: string }) {
         <div className="srow">
           <span className="smk" aria-hidden="true">{t.mark}</span>
           <span className="slay">{h.Layer}</span>
-          <span className="swhy">{h.Why}</span>
+          <span className="swhy" title={h.Why}>{h.Why}</span>
           {items.length > 0 ? (
             <button type="button" className="chev" aria-expanded={isOpen} aria-controls={`ev-${h.Key}`} aria-label={`${isOpen ? "Hide" : "Show"} the numbers for ${h.Layer}`} onClick={toggle} />
           ) : <span />}
         </div>
-        {isOpen && <Numbers id={`ev-${h.Key}`} hop={h} />}
+        {items.length > 0 && (
+          <div className={`vmp-x${isOpen ? " open" : ""}`} inert={!isOpen}>
+            <div><Numbers id={`ev-${h.Key}`} hop={h} /></div>
+          </div>
+        )}
       </li>
     );
   };
@@ -114,7 +118,11 @@ export function Diagnosis({ vc, name }: { vc: string; name: string }) {
               </button>
             </li>
           )}
-          {showFine && fine.map(row)}
+          {fine.length > 0 && (
+            <li className={`vmp-x${showFine ? " open" : ""}`} inert={!showFine}>
+              <div><ul className="steps">{fine.map(row)}</ul></div>
+            </li>
+          )}
         </ul>
 
         {(d.NotCollected ?? []).length > 0 && (

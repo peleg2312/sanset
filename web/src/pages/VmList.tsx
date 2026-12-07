@@ -7,6 +7,7 @@ import { PagedTable } from "../components/PagedTable";
 import { useDebounced } from "../components/SearchBox";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
 import { Causes } from "../components/Causes";
+import "./vm.css";
 
 const fabricCell = (r: VMRow) =>
   r.Paths === 0 ? <span className="warn">no path</span>
@@ -16,32 +17,32 @@ const fabricCell = (r: VMRow) =>
 
 const vmCol = createColumnHelper<VMRow>();
 const vmColumns = [
-  vmCol.accessor("Name", { id: "name", header: "VM", size: 140, cell: (c) => <Link to={`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`}><b>{c.getValue()}</b></Link> }),
-  vmCol.accessor("Cluster", { id: "cluster", header: "Cluster and host", size: 185, cell: (c) => (
+  vmCol.accessor("Name", { id: "name", header: "VM", size: 125, cell: (c) => <Link to={`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`}><b>{c.getValue()}</b></Link> }),
+  vmCol.accessor("Cluster", { id: "cluster", header: "Cluster and host", size: 145, cell: (c) => (
     <span>{c.getValue() || <span className="muted">no host</span>}<Link className="sub" to={`/hosts/${enc(c.row.original.VC)}/${enc(c.row.original.Host)}`}>{c.row.original.Host}</Link></span>
   ) }),
-  vmCol.display({ id: "lat", header: "Write latency", size: 125, meta: { num: true }, cell: (c) => <LatencyCell name={c.row.original.Name} /> }),
-  vmCol.display({ id: "rlat", header: "Read latency", size: 110, meta: { num: true }, cell: (c) => <ReadCell name={c.row.original.Name} /> }),
-  vmCol.display({ id: "spark", header: "Last 24 h", size: 100, cell: (c) => <SparkCell name={c.row.original.Name} /> }),
-  vmCol.display({ id: "iops", header: "IOPS", size: 90, meta: { num: true }, cell: (c) => <IOPSCell name={c.row.original.Name} /> }),
-  vmCol.accessor("Datastore", { id: "datastore", header: "Datastore and device", size: 220, cell: (c) => (
+  vmCol.display({ id: "lat", header: "Write latency", size: 100, meta: { num: true }, cell: (c) => <LatencyCell name={c.row.original.Name} /> }),
+  vmCol.display({ id: "rlat", header: "Read latency", size: 95, meta: { num: true }, cell: (c) => <ReadCell name={c.row.original.Name} /> }),
+  vmCol.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => <SparkCell name={c.row.original.Name} /> }),
+  vmCol.display({ id: "iops", header: "IOPS", size: 75, meta: { num: true }, cell: (c) => <IOPSCell name={c.row.original.Name} /> }),
+  vmCol.accessor("Datastore", { id: "datastore", header: "Datastore and device", size: 175, cell: (c) => (
     <span>{c.getValue() || <span className="muted">none</span>}
       {c.row.original.DatastoreNAA && <Link className="sub mono" to={`/luns/${enc(c.row.original.DatastoreNAA)}`}>{platformOf(c.row.original.DatastoreNAA) && platformOf(c.row.original.DatastoreNAA) !== "powermax" ? `${platformName[platformOf(c.row.original.DatastoreNAA)]} ` : ""}{shortNAA(c.row.original.DatastoreNAA)}</Link>}</span>
   ) }),
-  vmCol.accessor("RDMs", { header: "RDMs", size: 80, meta: { num: true } }),
-  vmCol.accessor("Fabrics", { header: "Fabrics", size: 130, cell: (c) => fabricCell(c.row.original) }),
-  vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 150 }),
+  vmCol.accessor("RDMs", { header: "RDMs", size: 60, meta: { num: true } }),
+  vmCol.accessor("Fabrics", { header: "Fabrics", size: 110, cell: (c) => fabricCell(c.row.original) }),
+  vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 120 }),
 ] as never[];
 
 const hostCol = createColumnHelper<HostRow>();
 const hostColumns = [
-  hostCol.accessor("Name", { id: "name", header: "ESXi host", size: 190, cell: (c) => <Link to={`/hosts/${enc(c.row.original.VC)}/${enc(c.getValue())}`}><b>{c.getValue()}</b></Link> }),
-  hostCol.accessor("Cluster", { id: "cluster", header: "Cluster", size: 175 }),
-  hostCol.accessor("VC", { id: "vc", header: "vCenter", size: 190 }),
-  hostCol.accessor("FI", { header: "Fabric interconnect", size: 260 }),
-  hostCol.accessor("HBAs", { header: "HBAs", size: 110, meta: { num: true } }),
-  hostCol.accessor("LUNs", { header: "LUNs seen", size: 130, meta: { num: true } }),
-  hostCol.accessor("VMs", { header: "VMs", size: 100, meta: { num: true } }),
+  hostCol.accessor("Name", { id: "name", header: "ESXi host", size: 160, cell: (c) => <Link to={`/hosts/${enc(c.row.original.VC)}/${enc(c.getValue())}`}><b>{c.getValue()}</b></Link> }),
+  hostCol.accessor("Cluster", { id: "cluster", header: "Cluster", size: 150 }),
+  hostCol.accessor("VC", { id: "vc", header: "vCenter", size: 150 }),
+  hostCol.accessor("FI", { header: "Fabric interconnect", size: 190 }),
+  hostCol.accessor("HBAs", { header: "HBAs", size: 80, meta: { num: true } }),
+  hostCol.accessor("LUNs", { header: "LUNs seen", size: 100, meta: { num: true }, cell: (c) => num(c.getValue() as number) }),
+  hostCol.accessor("VMs", { header: "VMs", size: 80, meta: { num: true }, cell: (c) => num(c.getValue() as number) }),
 ] as never[];
 
 type Cluster = { VC: string; Name: string; Hosts: number; VMs: number };
@@ -105,7 +106,7 @@ export function VmList() {
   const s = sum.data?.Summary;
   const iss = s?.Issues ?? {};
   const kpi = (n: number | undefined, label: string, to: string, cls: string) => (
-    <Link className={`kpi ${n ? cls : ""}`} to={to}><b>{n == null ? "–" : num(n)}</b><span>{label}</span></Link>
+    <Link className={`vml-kpi ${n ? cls : ""}`} to={to}><b>{n == null ? "–" : num(n)}</b><span>{label}</span></Link>
   );
   const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show);
   const sorts = view === "vms" ? vmSorts : hostSorts;
@@ -113,71 +114,60 @@ export function VmList() {
 
   return (
     <>
-      <nav className="crumbs" aria-label="Breadcrumb"><b>Hosts and VMs</b>{f.cluster && <> / <span>Cluster {f.cluster}</span></>}{f.host && <> / <span>Host {f.host}</span></>}</nav>
-      <div className="pagehead"><div><h1>Hosts and VMs</h1></div></div>
-      <div className="tabs" role="tablist" aria-label="Show">
-        <button type="button" role="tab" aria-selected={view === "vms"} onClick={() => setSp(new URLSearchParams({ q }))}>VMs<small>{s ? num(s.VMs) : ""}</small></button>
-        <button type="button" role="tab" aria-selected={view === "hosts"} onClick={() => setSp(new URLSearchParams({ view: "hosts", q }))}>ESXi hosts<small>{s ? num(s.Hosts) : ""}</small></button>
+      <div className="vml-head">
+        <h1>Hosts and VMs</h1>
+        <div className="tabs" role="tablist" aria-label="Show">
+          <button type="button" role="tab" aria-selected={view === "vms"} onClick={() => setSp(new URLSearchParams({ q }))}>VMs<small>{s ? num(s.VMs) : ""}</small></button>
+          <button type="button" role="tab" aria-selected={view === "hosts"} onClick={() => setSp(new URLSearchParams({ view: "hosts", q }))}>ESXi hosts<small>{s ? num(s.Hosts) : ""}</small></button>
+        </div>
       </div>
 
       {view === "vms" && (
-        <div className="kpis">
-          {kpi(est.data?.SlowTotal, `VMs slow now${est.data?.Causes?.length ? `, ${est.data.Causes.length} cause${est.data.Causes.length > 1 ? "s" : ""}` : ""}`, "/vms?slow=1", "crit")}
-          {kpi(iss.single_fabric, "VMs with storage on one fabric", "/vms?problems=1", "warn")}
-          {kpi((iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0), "host HBAs not logged in or not zoned", "/fabric", "warn")}
-          {kpi(iss.path_host_blind, "VM paths where the host does not see the LUN", "/vms?problems=1", "crit")}
-        </div>
+        <nav className="vml-kpis" aria-label="At a glance">
+          {kpi(est.data?.SlowTotal, "VMs slow now", "/vms?slow=1", "crit")}
+          {kpi(iss.single_fabric, "VMs on one fabric only", "/vms?problems=1", "warn")}
+          {kpi((iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0), "HBAs not logged in or zoned", "/fabric", "warn")}
+          {kpi(iss.path_host_blind, "paths where the host misses the LUN", "/vms?problems=1", "crit")}
+        </nav>
       )}
       {view === "vms" && est.data && <Causes e={est.data} limit={3} />}
 
-      <section className="pn filters" aria-label="Filters">
-        <label className="fl" style={{ flex: "1 1 260px" }}>Name
-          <input className="inp" type="search" value={q} placeholder={view === "vms" ? "VM name starts with…" : "Host name starts with…"} onChange={(e) => { setQ(e.target.value); set("q", e.target.value); }} />
-        </label>
-        <label className="fl">vCenter
-          <select className="sel" value={f.vc} onChange={(e) => update({ vc: e.target.value, cluster: "", host: "" })}>
-            <option value="">All vCenters</option>
-            {vcs.map(([vc, n]) => <option key={vc} value={vc}>{vc} ({num(n)})</option>)}
-            {f.vc && !vcs.some(([vc]) => vc === f.vc) && <option value={f.vc}>{f.vc}</option>}
-          </select>
-        </label>
-        <label className="fl">Cluster
-          <select className="sel" value={f.cluster ? `${f.vc}|${f.cluster}` : ""} onChange={(e) => { const [vc, cl] = e.target.value.split("|"); update({ vc: e.target.value ? vc : f.vc, cluster: cl ?? "", host: "" }); }}>
-            <option value="">All clusters</option>
-            {(clusters.data ?? []).filter((c) => !f.vc || c.VC === f.vc).map((c) => (
-              <option key={`${c.VC}|${c.Name}`} value={`${c.VC}|${c.Name}`}>{c.Name}{f.vc ? "" : ` · ${c.VC}`} ({num(view === "vms" ? c.VMs : c.Hosts)})</option>
-            ))}
-            {f.cluster && !(clusters.data ?? []).some((c) => c.Name === f.cluster && c.VC === f.vc) && <option value={`${f.vc}|${f.cluster}`}>{f.cluster}</option>}
-          </select>
-        </label>
+      <section className="pn vml-filters" aria-label="Filters">
+        <input className="inp" type="search" value={q} aria-label="Name" placeholder={view === "vms" ? "VM name" : "Host name"} onChange={(e) => { setQ(e.target.value); set("q", e.target.value); }} />
+        <select className="sel" aria-label="vCenter" value={f.vc} onChange={(e) => update({ vc: e.target.value, cluster: "", host: "" })}>
+          <option value="">All vCenters</option>
+          {vcs.map(([vc, n]) => <option key={vc} value={vc}>{vc} ({num(n)})</option>)}
+          {f.vc && !vcs.some(([vc]) => vc === f.vc) && <option value={f.vc}>{f.vc}</option>}
+        </select>
+        <select className="sel" aria-label="Cluster" value={f.cluster ? `${f.vc}|${f.cluster}` : ""} onChange={(e) => { const [vc, cl] = e.target.value.split("|"); update({ vc: e.target.value ? vc : f.vc, cluster: cl ?? "", host: "" }); }}>
+          <option value="">All clusters</option>
+          {(clusters.data ?? []).filter((c) => !f.vc || c.VC === f.vc).map((c) => (
+            <option key={`${c.VC}|${c.Name}`} value={`${c.VC}|${c.Name}`}>{c.Name}{f.vc ? "" : ` · ${c.VC}`} ({num(view === "vms" ? c.VMs : c.Hosts)})</option>
+          ))}
+          {f.cluster && !(clusters.data ?? []).some((c) => c.Name === f.cluster && c.VC === f.vc) && <option value={`${f.vc}|${f.cluster}`}>{f.cluster}</option>}
+        </select>
         {!(view === "vms" && show === "slow") && (
-          <label className="fl">Sort by
-            <select className="sel" value={sortVal} onChange={(e) => set("sort", e.target.value)}>
-              {sorts.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-            </select>
-          </label>
+          <select className="sel sort" aria-label="Sort by" value={sortVal} onChange={(e) => set("sort", e.target.value)}>
+            {sorts.map(([k, label]) => <option key={k} value={k}>Sort: {label}</option>)}
+          </select>
         )}
         {view === "vms" && (
-          <div className="fl" role="group" aria-label="Show only" style={{ flexBasis: "100%" }}>Show only
-            <div className="togs">
-              <div className="seg" role="radiogroup" aria-label="Health">
-                <button type="button" aria-pressed={show === ""} onClick={() => update({ slow: "", problems: "" })}>All VMs</button>
-                <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "" })}>
-                  Slow now<small>{est.data ? num(est.data.SlowTotal) : ""}</small>
-                </button>
-                <button type="button" aria-pressed={show === "problems"} onClick={() => update({ problems: "1", slow: "" })}>
-                  Path problems<small>{num((iss.single_fabric ?? 0) + (iss.path_host_blind ?? 0))}</small>
-                </button>
-              </div>
-              {show !== "slow" && <Toggle on={f.rdm} onChange={(v) => set("rdm", v ? "1" : "")} label="Has RDMs" />}
-              {f.host && <Toggle on onChange={() => set("host", "")} label={`Host ${f.host}`} />}
-              {active && <button type="button" className="linkish" onClick={() => { setQ(""); setSp(new URLSearchParams(sp.get("sort") ? { sort: sp.get("sort")! } : {}), { replace: true }); }}>Clear filters</button>}
-            </div>
+          <div className="seg" role="group" aria-label="Show only">
+            <button type="button" aria-pressed={show === ""} onClick={() => update({ slow: "", problems: "" })}>All VMs</button>
+            <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "" })}>
+              Slow now<small>{est.data ? num(est.data.SlowTotal) : ""}</small>
+            </button>
+            <button type="button" aria-pressed={show === "problems"} onClick={() => update({ problems: "1", slow: "" })}>
+              Path problems<small>{num((iss.single_fabric ?? 0) + (iss.path_host_blind ?? 0))}</small>
+            </button>
           </div>
         )}
+        {view === "vms" && show !== "slow" && <Toggle on={f.rdm} onChange={(v) => set("rdm", v ? "1" : "")} label="Has RDMs" />}
+        {f.host && <Toggle on onChange={() => set("host", "")} label={`Host ${f.host}`} />}
+        {active && <button type="button" className="linkish" onClick={() => { setQ(""); setSp(new URLSearchParams(sp.get("sort") ? { sort: sp.get("sort")! } : {}), { replace: true }); }}>Clear</button>}
       </section>
 
-      <section className="pn pb">
+      <section className="pn pb vml-table">
         {view === "vms" && show === "slow" ? <SlowTable e={est.data} q={dq} vc={f.vc} cluster={f.cluster} /> : view === "vms" ? (
           <PagedTable<VMRow>
             key="vms"
@@ -189,6 +179,7 @@ export function VmList() {
             sortable={{ name: "name", vc: "vc", cluster: "cluster", datastore: "datastore", lat: "-lat", rlat: "-rlat", iops: "-iops", RDMs: "-rdms", Fabrics: "fabrics" }}
             label="VMs"
             height={720}
+            rowHeight={46}
           />
         ) : (
           <PagedTable<HostRow>
@@ -201,11 +192,11 @@ export function VmList() {
             sortable={{ name: "name", vc: "vc", cluster: "cluster", FI: "fi", HBAs: "hbas", LUNs: "-luns", VMs: "-vms" }}
             label="ESXi hosts"
             height={720}
-            rowHeight={41}
+            rowHeight={36}
           />
         )}
       </section>
-      {view === "vms" && <p className="note">Inventory from kuparashit, latency and IOPS from Aria (15-minute average). Filtering, sorting and paging run on the server, across every VM.</p>}
+      {view === "vms" && <p className="note">Inventory from kuparashit; latency and IOPS from Aria, 15-minute average.</p>}
     </>
   );
 }

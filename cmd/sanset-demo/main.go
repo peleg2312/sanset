@@ -45,6 +45,8 @@ func main() {
 	var cfg strings.Builder
 	// collector_url only serves on-demand reads here (flow LUNs, device latency): topology_path wins for the snapshot.
 	fmt.Fprintf(&cfg, "api:\n  listen: %q\n  topology_path: %q\n  vmauth_url: http://%s\n  collector_url: http://%s\n", *apiListen, db, *listen, *listen)
+	// Settings screen: anyone may change settings in this local demo; changes go next to the topology.
+	fmt.Fprintf(&cfg, "  settings: {editors: everyone, file: %q}\n", filepath.Join(filepath.Dir(db), "settings.yaml"))
 	cfg.WriteString("  owners:\n")
 	for _, o := range demo.OwnerRules {
 		fmt.Fprintf(&cfg, "    - {match: %q, owner: %q}\n", o.Match, o.Owner)

@@ -3,8 +3,8 @@ package api
 // Insights: what stands out now, without anyone asking about one VM.
 //
 //   - Off normal: storage groups, PowerFlex volumes and NetApp volumes whose
-//     write latency over the last 15 minutes is at least slowRatio times
-//     their normal and over slowMs. "Normal" is the 4-week median, the same
+//     write latency over the last 15 minutes is at least lim().SlowRatio times
+//     their normal and over lim().SlowMs. "Normal" is the 4-week median, the same
 //     baseline the VM diagnosis uses. The collector precomputes it every six
 //     hours as sanset_baseline_write_latency_ms (BaselineSamples), so this
 //     page reads a few thousand stored numbers instead of 28 days of samples;
@@ -166,7 +166,7 @@ func (s *Server) insights(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) loadInsights(ctx context.Context) (*insightsResp, error) {
-	out := &insightsResp{SlowMs: slowMs, SlowRatio: slowRatio, OffNormal: []OffNormal{}, FillingUp: []Pool{}, At: time.Now().UTC()}
+	out := &insightsResp{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, OffNormal: []OffNormal{}, FillingUp: []Pool{}, At: time.Now().UTC()}
 	nows := make([]map[string]float64, len(baseFamilies))
 	norms := make([]map[string]float64, len(baseFamilies))
 	errs := make([]error, 2*len(baseFamilies))
@@ -214,7 +214,7 @@ func (s *Server) loadInsights(ctx context.Context) (*insightsResp, error) {
 		}
 		for k, now := range nows[i] {
 			norm, ok := norms[i][k]
-			if !ok || now < slowMs || now < slowRatio*norm {
+			if !ok || now < lim().SlowMs || now < lim().SlowRatio*norm {
 				continue
 			}
 			sys, id, _ := strings.Cut(k, "\x00")

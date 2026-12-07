@@ -4,6 +4,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
 import { api, num, type Page } from "../api";
 import { Failed } from "./Status";
+import "../pages/storage.css";
 
 const PAGE = 100;
 
@@ -14,6 +15,8 @@ const scrollAt = new Map<string, number>();
 // body: only the visible rows are in the DOM and the next page loads as you
 // scroll, so 36k VMs stay fast. Columns take their width from the column's `size`
 // (a weight, table-layout fixed) so they do not shift as rows load.
+// While the first page loads it shows skeleton rows at the row height; while a new
+// sort or filter loads it keeps the old rows, faded, so the table never jumps.
 export function PagedTable<T>(props: {
   queryKey: unknown[];
   url: (offset: number, limit: number) => string;
@@ -84,13 +87,15 @@ export function PagedTable<T>(props: {
   const sortKey = sort.replace(/^-/, "");
   const sizes = table.getAllLeafColumns().map((c) => c.getSize());
   const sum = sizes.reduce((a, b) => a + b, 0);
+  const busy = q.isPending || q.isPlaceholderData;
   return (
-    <div>
-      <p className="note" aria-live="polite" style={{ margin: "0 0 8px" }}>
-        {q.isPending ? "Loading…" : `${num(total)} ${label}, ${num(rows.length)} loaded${q.isPlaceholderData ? ", updating…" : ""}`}
+    <div className="pt">
+      <p className="note pt-count" aria-live="polite">
+        {q.isPending ? `Loading ${label}…` : <>{num(total)} {label}{rows.length < total ? <span className="muted">, {num(rows.length)} loaded{q.isFetchingNextPage ? ", loading more…" : ""}</span> : null}</>}
+        {q.isPlaceholderData && <span className="pt-upd">updating…</span>}
       </p>
-      <div ref={box} className="scroll" style={{ height: props.height ?? 640 }} tabIndex={0} aria-label={`${label} table`} aria-busy={q.isPlaceholderData} onScroll={onScroll}>
-        <table className="fixed" style={{ minWidth: sum, opacity: q.isPlaceholderData ? 0.6 : undefined }}>
+      <div ref={box} className={`scroll pt-box${q.isPlaceholderData ? " pt-busy" : ""}`} style={{ height: props.height ?? 640 }} tabIndex={0} aria-label={`${label} table`} aria-busy={busy} onScroll={onScroll}>
+        <table className="fixed" style={{ minWidth: sum }}>
           <colgroup>{sizes.map((w, i) => <col key={i} style={{ width: `${(100 * w) / sum}%` }} />)}</colgroup>
           <thead>
             {table.getHeaderGroups().map((hg) => (
@@ -118,6 +123,11 @@ export function PagedTable<T>(props: {
             ))}
           </thead>
           <tbody>
+            {q.isPending && Array.from({ length: 8 }, (_, i) => (
+              <tr key={`sk${i}`} className="pt-sk" aria-hidden="true" style={{ height: rowHeight }}>
+                {sizes.map((_, j) => <td key={j}><span className="skel" style={{ width: `${[70, 45, 60, 35, 55][(i + j) % 5]}%` }} /></td>)}
+              </tr>
+            ))}
             {padTop > 0 && <tr style={{ height: padTop }} aria-hidden="true" />}
             {items.map((vi) => {
               const row = table.getRowModel().rows[vi.index];

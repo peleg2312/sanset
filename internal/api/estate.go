@@ -17,11 +17,7 @@ import (
 )
 
 // Thresholds for "slow": a VM or storage group is slow when its write latency
-// now is at least slowMs AND at least slowRatio times its 4-week median.
-const (
-	slowMs    = 5.0
-	slowRatio = 2.0
-)
+// now is at least lim().SlowMs AND at least lim().SlowRatio times its 4-week median.
 
 // Measure is a value now (15-minute average) and its 4-week median.
 type Measure struct {
@@ -164,7 +160,7 @@ func (s *Server) hops(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) loadHops(ctx context.Context, d *topology.VMDetail) *HopHealth {
-	h := &HopHealth{SlowMs: slowMs, SlowRatio: slowRatio}
+	h := &HopHealth{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio}
 	one := func(m map[string]string) string { return "" }
 	vm := fmt.Sprintf("{vm=%s}", strconv.Quote(d.Name))
 	try := func(q string, key func(map[string]string) string) map[string]float64 {
@@ -213,7 +209,7 @@ func (s *Server) loadHops(ctx context.Context, d *topology.VMDetail) *HopHealth 
 		sel := fmt.Sprintf("{array=~%s,id=~%s}", metricRE(uniq(arrays)), metricRE(uniq(ids)))
 		busy := try("max by (array, id) (avg_over_time(sanset_powermax_fe_port_percent_busy"+sel+"[15m]))", func(l map[string]string) string { return l["array"] + "/" + l["id"] })
 		for k := range fes {
-			h.FEPorts = append(h.FEPorts, FEPortHealth{Array: k[0], Port: k[1], Busy: ptr(busy, k[0]+"/"+k[1]), BusyWarn: feBusyWarn, BusyBad: feBusyBad})
+			h.FEPorts = append(h.FEPorts, FEPortHealth{Array: k[0], Port: k[1], Busy: ptr(busy, k[0]+"/"+k[1]), BusyWarn: lim().FEBusyWarn, BusyBad: lim().FEBusyBad})
 		}
 		sort.Slice(h.FEPorts, func(i, j int) bool {
 			return h.FEPorts[i].Array+h.FEPorts[i].Port < h.FEPorts[j].Array+h.FEPorts[j].Port
@@ -407,7 +403,7 @@ func (s *Server) estate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate, error) {
-	e := &Estate{SlowMs: slowMs, SlowRatio: slowRatio, At: time.Now()}
+	e := &Estate{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, At: time.Now()}
 	gkey := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
 	var gNow, gNorm, gIOPS, vNow map[string]float64
 	var gErr, normErr, iopsErr, vErr error
@@ -434,11 +430,11 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	}
 	slowGroup := func(k string) bool {
 		n, ok := gNow[k]
-		if !ok || n < slowMs {
+		if !ok || n < lim().SlowMs {
 			return false
 		}
 		b, ok := gNorm[k]
-		return !ok || n >= slowRatio*b
+		return !ok || n >= lim().SlowRatio*b
 	}
 	arrays := map[string]*ArrayHealth{}
 	for k, now := range gNow {
@@ -470,13 +466,13 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	sort.Slice(e.Arrays, func(i, j int) bool { return e.Arrays[i].IOPS > e.Arrays[j].IOPS })
 	sort.Slice(e.Groups, func(i, j int) bool { return *e.Groups[i].Now > *e.Groups[j].Now })
 
-	// Slow VMs: everything at or above slowMs now, then their normal.
+	// Slow VMs: everything at or above lim().SlowMs now, then their normal.
 	if vErr != nil {
 		return nil, vErr
 	}
 	var cand []string
 	for vm, v := range vNow {
-		if v >= slowMs {
+		if v >= lim().SlowMs {
 			cand = append(cand, vm)
 		}
 	}
@@ -495,7 +491,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	}
 	var slow []string
 	for _, vm := range cand {
-		if b, ok := vNorm[vm]; !ok || vNow[vm] >= slowRatio*b {
+		if b, ok := vNorm[vm]; !ok || vNow[vm] >= lim().SlowRatio*b {
 			slow = append(slow, vm)
 		}
 	}

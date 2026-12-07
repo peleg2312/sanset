@@ -1,0 +1,519 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+)
+
+// SettingsConf turns on the Settings screen. SANset changes only its own
+// config there (sources to read, thresholds, owner rules, the AI gateway);
+// it never writes to a source system.
+type SettingsConf struct {
+	// Base is config.yaml as written (no defaults), read fresh each time so
+	// a ConfigMap update is seen.
+	Base    func() (*config.Config, error)
+	Store   SettingsStore
+	Editors string // config.EditorsAdmins (default), EditorsEveryone, EditorsNobody
+	Demo    bool   // browser demo: anyone edits, nothing leaves the tab
+	// Apply takes a saved config in this process at once; other pods pick
+	// the overlay up from the mounted ConfigMap within about a minute.
+	Apply func(*config.Config)
+
+	mu sync.Mutex // one save at a time in this process
+}
+
+// SourceSetting is one source as the screen edits it. Fields the screen does
+// not show (Aria stat keys, MDS commands, Unisphere categories...) are kept
+// from the current config on save.
+type SourceSetting struct {
+	Name              string   `json:"name"`
+	Type              string   `json:"type"`
+	URL               string   `json:"url"`
+	Username          string   `json:"username"`
+	PasswordFile      string   `json:"password_file"`
+	PasswordEnv       string   `json:"password_env"`
+	AuthSource        string   `json:"auth_source"`
+	CAFile            string   `json:"ca_file"`
+	Insecure          bool     `json:"insecure"`
+	Disabled          bool     `json:"disabled"`
+	Interval          string   `json:"interval"`
+	MaxSessions       int      `json:"max_sessions"`
+	MaxCallsPerSecond float64  `json:"max_calls_per_second"`
+	Fabric            string   `json:"fabric"`
+	Zones             *bool    `json:"zones"`
+	Arrays            []string `json:"arrays"`
+	UCSMode           string   `json:"ucs_mode"`
+}
+
+func toSetting(s config.Source) SourceSetting {
+	out := SourceSetting{Name: s.Name, Type: s.Type, URL: s.URL, Username: s.Username, PasswordFile: s.PasswordFile,
+		PasswordEnv: s.PasswordEnv, AuthSource: s.AuthSource, CAFile: s.CAFile, Insecure: s.InsecureSkipVerify,
+		Disabled: s.Disabled, MaxSessions: s.Budget.MaxSessions, MaxCallsPerSecond: s.Budget.MaxCallsPerSecond,
+		Fabric: s.MDS.Fabric, Zones: s.MDS.Zones, Arrays: s.Unisphere.Arrays, UCSMode: s.UCS.Mode}
+	if s.Interval.Duration > 0 {
+		out.Interval = shortDur(s.Interval.Duration)
+	}
+	if out.Arrays == nil {
+		out.Arrays = []string{}
+	}
+	return out
+}
+
+func fromSetting(in SourceSetting, prev *config.Source) (config.Source, error) {
+	var s config.Source
+	if prev != nil && prev.Type == in.Type {
+		s = *prev
+	}
+	s.Name, s.Type, s.URL = strings.TrimSpace(in.Name), in.Type, strings.TrimRight(strings.TrimSpace(in.URL), "/")
+	s.Username, s.PasswordFile, s.PasswordEnv = strings.TrimSpace(in.Username), strings.TrimSpace(in.PasswordFile), strings.TrimSpace(in.PasswordEnv)
+	s.AuthSource, s.CAFile, s.InsecureSkipVerify, s.Disabled = in.AuthSource, strings.TrimSpace(in.CAFile), in.Insecure, in.Disabled
+	s.Budget.MaxSessions, s.Budget.MaxCallsPerSecond = in.MaxSessions, in.MaxCallsPerSecond
+	s.Interval = config.Duration{}
+	if v := strings.TrimSpace(in.Interval); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return s, fmt.Errorf("source %q: interval %q: use a duration like 5m or 1h", s.Name, v)
+		}
+		s.Interval.Duration = d
+	}
+	switch s.Type {
+	case config.TypeMDS:
+		s.MDS.Fabric, s.MDS.Zones = in.Fabric, in.Zones
+	case config.TypeUnisphere:
+		s.Unisphere.Arrays = slices.DeleteFunc(slices.Clone(in.Arrays), func(a string) bool { return strings.TrimSpace(a) == "" })
+		if len(s.Unisphere.Arrays) == 0 {
+			s.Unisphere.Arrays = nil
+		}
+	case config.TypeUCS:
+		if s.UCS.Mode != in.UCSMode {
+			s.UCS.Endpoint = "" // the default endpoint of the new mode
+		}
+		s.UCS.Mode = in.UCSMode
+	}
+	return s, nil
+}
+
+type fixedSetting struct {
+	Group string `json:"group"`
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+type settingsResp struct {
+	CanEdit    bool               `json:"can_edit"`
+	Why        string             `json:"why,omitempty"` // why not
+	Demo       bool               `json:"demo"`
+	Where      string             `json:"where"`
+	Version    string             `json:"version"`
+	Changed    []string           `json:"changed"` // sections set on this screen (not from config.yaml)
+	Sources    []SourceSetting    `json:"sources"`
+	Owners     []config.OwnerRule `json:"owners"`
+	Thresholds config.Thresholds  `json:"thresholds"` // in effect
+	Defaults   config.Thresholds  `json:"defaults"`
+	AI         config.AIOverlay   `json:"ai"`
+	AIKey      bool               `json:"ai_key"` // a key file is set in config.yaml
+	Fixed      []fixedSetting     `json:"fixed"`  // shown, changed only in config.yaml / Helm values
+	History    []config.Change    `json:"history"`
+	Error      string             `json:"error,omitempty"`
+}
+
+func (s *Server) canEditSettings(r *http.Request) (bool, string, string) {
+	sc := s.Settings
+	user := "anonymous"
+	if s.Auth != nil {
+		if ses, ok := s.Auth.Session(r); ok {
+			user = ses.User
+			if sc.Demo || sc.Editors == config.EditorsEveryone {
+				return true, "", user
+			}
+			if sc.Editors == config.EditorsNobody {
+				return false, "Settings are view-only here (api.settings.editors is nobody).", user
+			}
+			if ses.Admin {
+				return true, "", user
+			}
+			return false, "Only members of the SANset admin group (api.auth.admin_group) can change settings.", user
+		}
+	}
+	switch {
+	case sc.Demo:
+		return true, "", "demo"
+	case sc.Editors == config.EditorsEveryone:
+		return true, "", user
+	case sc.Editors == config.EditorsNobody:
+		return false, "Settings are view-only here (api.settings.editors is nobody).", user
+	}
+	return false, "Sign-in is off, so nobody is an admin. Set api.auth with an admin_group to change settings here.", user
+}
+
+func (s *Server) readSettings(ctx context.Context) (*config.Config, *config.Overlay, string, error) {
+	base, err := s.Settings.Base()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	data, ver, err := s.Settings.Store.Read(ctx)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	ov, err := config.ParseOverlay(data)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return base, ov, ver, nil
+}
+
+func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.Overlay, ver string) *settingsResp {
+	sc := s.Settings
+	can, why, _ := s.canEditSettings(r)
+	out := &settingsResp{CanEdit: can, Why: why, Demo: sc.Demo, Where: sc.Store.Where(), Version: ver,
+		Changed: ov.Sections(), Defaults: config.DefaultThresholds, History: []config.Change{}}
+	raw := ov.Apply(base)
+	eff, err := config.Effective(raw)
+	if err != nil {
+		out.Error = err.Error()
+		eff, _ = config.Effective(base)
+	}
+	if eff == nil {
+		eff = raw
+	}
+	out.Sources = make([]SourceSetting, len(raw.Sources))
+	for i, src := range raw.Sources {
+		out.Sources[i] = toSetting(src)
+	}
+	out.Owners = raw.API.Owners
+	if out.Owners == nil {
+		out.Owners = []config.OwnerRule{}
+	}
+	out.Thresholds = eff.API.Thresholds
+	out.AI = config.AIOverlay{BaseURL: raw.API.AI.BaseURL, Model: raw.API.AI.Model, KeyHeader: raw.API.AI.KeyHeader}
+	out.AIKey = raw.API.AI.KeyFile != ""
+	for i := len(ov.History) - 1; i >= 0; i-- {
+		out.History = append(out.History, ov.History[i])
+	}
+	onOff := func(on bool, s string) string {
+		if !on {
+			return "off"
+		}
+		return s
+	}
+	a := eff.API.Auth
+	admin := a.AdminGroup
+	if admin == "" {
+		admin = "not set"
+	}
+	out.Fixed = []fixedSetting{
+		{"Sign-in", "Active Directory", onOff(a.Enabled(), strings.Join(a.LDAPURLs, ", "))},
+		{"Sign-in", "Allowed group", onOff(a.Enabled(), a.Group)},
+		{"Sign-in", "Admin group (may change settings)", onOff(a.Enabled(), admin)},
+		{"Metrics", "Read from (VictoriaMetrics or vmauth)", onOff(eff.API.VMAuthURL != "", eff.API.VMAuthURL)},
+		{"Metrics", "Collector writes to (vmagent)", onOff(eff.Collector.VMAgentURL != "", eff.Collector.VMAgentURL)},
+		{"Topology", "Snapshot from", firstNonEmpty(eff.API.CollectorURL, eff.API.TopologyPath, "not set")},
+		{"AI", "MCP server for AI clients (/mcp)", onOff(eff.API.MCP.TokensFile != "", "on")},
+		{"Settings", "Saved in", sc.Store.Where()},
+	}
+	return out
+}
+
+func firstNonEmpty(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
+	if s.Settings == nil {
+		writeErr(w, http.StatusNotFound, errors.New("the Settings screen is off in this build"))
+		return
+	}
+	base, ov, ver, err := s.readSettings(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	writeJSON(w, s.settingsView(r, base, ov, ver))
+}
+
+// putSettings saves one section (PUT) or hands it back to config.yaml (DELETE).
+func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
+	sc := s.Settings
+	if sc == nil {
+		writeErr(w, http.StatusNotFound, errors.New("the Settings screen is off in this build"))
+		return
+	}
+	can, why, user := s.canEditSettings(r)
+	if !can {
+		writeErr(w, http.StatusForbidden, errors.New(why))
+		return
+	}
+	reset := r.Method == http.MethodDelete
+	if !reset && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		writeErr(w, http.StatusUnsupportedMediaType, errors.New("send JSON"))
+		return
+	}
+	var in struct {
+		Version string          `json:"version"`
+		Value   json.RawMessage `json:"value"`
+	}
+	if reset {
+		in.Version = r.URL.Query().Get("version")
+	} else if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("bad request: %w", err))
+		return
+	}
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	base, ov, ver, err := s.readSettings(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	if in.Version != ver {
+		writeErr(w, http.StatusConflict, ErrSettingsConflict)
+		return
+	}
+	section := r.PathValue("section")
+	before := ov.Apply(base)
+	what, err := setSection(ov, section, in.Value, reset, before)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := config.CheckOverlay(base, ov); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	eff, err := config.Effective(ov.Apply(base))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if what == "" { // nothing changed: show what is stored, save nothing
+		if base, ov, ver, err = s.readSettings(r.Context()); err != nil {
+			writeErr(w, http.StatusServiceUnavailable, err)
+			return
+		}
+		writeJSON(w, s.settingsView(r, base, ov, ver))
+		return
+	}
+	ov.History = append(ov.History, config.Change{At: time.Now().UTC().Truncate(time.Second), User: user, What: what})
+	if n := len(ov.History); n > config.MaxHistory {
+		ov.History = ov.History[n-config.MaxHistory:]
+	}
+	data, err := config.MarshalOverlay(ov)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	nv, err := sc.Store.Write(r.Context(), data, ver)
+	if errors.Is(err, ErrSettingsConflict) {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	if err != nil {
+		slog.Error("settings: save failed", "user", user, "err", err)
+		writeErr(w, http.StatusBadGateway, fmt.Errorf("could not save: %w", err))
+		return
+	}
+	slog.Info("settings changed", "user", user, "section", section, "what", what, "where", sc.Store.Where())
+	if sc.Apply != nil {
+		sc.Apply(eff)
+	}
+	writeJSON(w, s.settingsView(r, base, ov, nv))
+}
+
+// setSection changes one overlay section and says what changed ("" = nothing).
+func setSection(ov *config.Overlay, section string, v json.RawMessage, reset bool, before *config.Config) (string, error) {
+	dec := func(dst any) error {
+		d := json.NewDecoder(strings.NewReader(string(v)))
+		d.DisallowUnknownFields()
+		if err := d.Decode(dst); err != nil {
+			return fmt.Errorf("%s: %w", section, err)
+		}
+		return nil
+	}
+	switch section {
+	case "sources":
+		if reset {
+			if ov.Sources == nil {
+				return "", nil
+			}
+			ov.Sources = nil
+			return "Sources back to config.yaml", nil
+		}
+		var in []SourceSetting
+		if err := dec(&in); err != nil {
+			return "", err
+		}
+		prev := map[string]*config.Source{}
+		for i := range before.Sources {
+			prev[before.Sources[i].Name] = &before.Sources[i]
+		}
+		out := make([]config.Source, 0, len(in))
+		for _, si := range in {
+			src, err := fromSetting(si, prev[si.Name])
+			if err != nil {
+				return "", err
+			}
+			out = append(out, src)
+		}
+		ov.Sources = &out
+		return diffSources(before.Sources, out), nil
+	case "owners":
+		if reset {
+			if ov.Owners == nil {
+				return "", nil
+			}
+			ov.Owners = nil
+			return "Owner rules back to config.yaml", nil
+		}
+		var in []config.OwnerRule
+		if err := dec(&in); err != nil {
+			return "", err
+		}
+		if in == nil {
+			in = []config.OwnerRule{}
+		}
+		if slices.Equal(in, before.API.Owners) {
+			return "", nil
+		}
+		ov.Owners = &in
+		return fmt.Sprintf("Owner rules: %d rule%s", len(in), plural(len(in))), nil
+	case "thresholds":
+		if reset {
+			if ov.Thresholds == nil {
+				return "", nil
+			}
+			ov.Thresholds = nil
+			return "Thresholds back to config.yaml", nil
+		}
+		var in config.Thresholds
+		if err := dec(&in); err != nil {
+			return "", err
+		}
+		old := before.API.Thresholds
+		if old == (config.Thresholds{}) {
+			old = config.DefaultThresholds
+		}
+		what := diffThresholds(old, in)
+		if what == "" {
+			return "", nil
+		}
+		ov.Thresholds = &in
+		return what, nil
+	case "ai":
+		if reset {
+			if ov.AI == nil {
+				return "", nil
+			}
+			ov.AI = nil
+			return "AI gateway back to config.yaml", nil
+		}
+		var in config.AIOverlay
+		if err := dec(&in); err != nil {
+			return "", err
+		}
+		in.BaseURL = strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")
+		if in.BaseURL != "" && !strings.HasPrefix(in.BaseURL, "https://") && !strings.HasPrefix(in.BaseURL, "http://") {
+			return "", errors.New("ai: base URL must start with https:// or http://")
+		}
+		if h := in.KeyHeader; h != "" && h != "x-api-key" && h != "bearer" {
+			return "", errors.New("ai: key header must be x-api-key or bearer")
+		}
+		cur := before.API.AI
+		if in.BaseURL == cur.BaseURL && in.Model == cur.Model && in.KeyHeader == cur.KeyHeader {
+			return "", nil
+		}
+		ov.AI = &in
+		return "AI gateway: " + firstNonEmpty(in.BaseURL, "off") + ", model " + firstNonEmpty(in.Model, "default"), nil
+	}
+	return "", fmt.Errorf("unknown section %q", section)
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+func diffSources(old, cur []config.Source) string {
+	om := map[string]config.Source{}
+	for _, s := range old {
+		om[s.Name] = s
+	}
+	var added, changed, paused, resumed []string
+	seen := map[string]bool{}
+	for _, s := range cur {
+		seen[s.Name] = true
+		o, ok := om[s.Name]
+		switch {
+		case !ok:
+			added = append(added, s.Name)
+		case o.Disabled != s.Disabled && s.Disabled:
+			paused = append(paused, s.Name)
+		case o.Disabled != s.Disabled:
+			resumed = append(resumed, s.Name)
+		default:
+			ob, _ := json.Marshal(o)
+			nb, _ := json.Marshal(s)
+			if string(ob) != string(nb) {
+				changed = append(changed, s.Name)
+			}
+		}
+	}
+	var removed []string
+	for _, s := range old {
+		if !seen[s.Name] {
+			removed = append(removed, s.Name)
+		}
+	}
+	var parts []string
+	for _, p := range []struct {
+		verb  string
+		names []string
+	}{{"added", added}, {"changed", changed}, {"paused", paused}, {"resumed", resumed}, {"removed", removed}} {
+		if len(p.names) > 0 {
+			parts = append(parts, p.verb+" "+strings.Join(p.names, ", "))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "Sources: " + strings.Join(parts, "; ")
+}
+
+func diffThresholds(old, cur config.Thresholds) string {
+	ob, _ := json.Marshal(old)
+	nb, _ := json.Marshal(cur)
+	var om, nm map[string]float64
+	json.Unmarshal(ob, &om)
+	json.Unmarshal(nb, &nm)
+	var parts []string
+	keys := make([]string, 0, len(nm))
+	for k := range nm {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		if nm[k] != om[k] && nm[k] != 0 {
+			parts = append(parts, fmt.Sprintf("%s %g→%g", k, om[k], nm[k]))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "Thresholds: " + strings.Join(parts, ", ")
+}

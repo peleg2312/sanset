@@ -137,3 +137,13 @@ func (c *snapCache[T]) get(t *topology.Snapshot, key string, load func() (T, err
 	close(cl.done)
 	return cl.val, cl.err
 }
+
+// reset drops every stored answer (a settings change); running loads finish.
+func (c *cache[T]) reset() {
+	c.mu.Lock()
+	c.val, c.at = map[string]T{}, map[string]time.Time{}
+	if c.inflight == nil {
+		c.inflight = map[string]*call[T]{}
+	}
+	c.mu.Unlock()
+}

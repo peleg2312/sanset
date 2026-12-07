@@ -380,7 +380,7 @@ export function SanPath(props: {
     let group: Card;
     if (k.startsWith("pf:")) {
       const [sys, pool] = k.slice(3).split("/");
-      group = { label: `PowerFlex ${sys}`, value: pool || "pool", sub: gs.sub, state: gs.state === "none" ? "ok" : gs.state, title: `PowerFlex system ${sys}, pool ${pool}` };
+      group = { label: `${sys} pool`, value: pool || "pool", sub: gs.sub, state: gs.state === "none" ? "ok" : gs.state, title: `PowerFlex system ${sys}, pool ${pool}` };
     } else if (k.startsWith("na:")) {
       const [cl, svm, vol] = k.slice(3).split("/");
       group = { label: cl !== "?" ? `NetApp ${cl}` : "NetApp", value: vol || "ONTAP", sub: gs.sub, state: gs.state === "none" ? "ok" : gs.state, title: cl !== "?" ? `ONTAP cluster ${cl}, SVM ${svm}, volume ${vol}` : "ONTAP LUN; Harvest has no labels for it" };
@@ -484,7 +484,7 @@ export function SanPath(props: {
     const fc = FAB[l.f] ?? FAB[""];
     const y0 = laneY[li];
     nodes.push(<rect key={`lane-${l.f}`} x={colX(2) - 14} y={y0} width={ex - colX(2) + 28} height={laneH[li]} rx={14} fill={fc.stroke} fillOpacity={fc.op} />);
-    nodes.push(
+    if (!(l.f === "IP" && lanes.length === 1)) nodes.push( // an IP-only path: the column head already says SDC over IP
       <text key={`lt-${l.f}`} x={colX(2) - 2} y={li === 0 ? y0 + 17 : y0 + laneH[li] - 8} fontSize={12} fontWeight={700} fill={fc.text}>
         {l.f === "IP" ? "IP network (PowerFlex)" : `${l.f ? `Fabric ${l.f}` : "Fabric unknown"}: ${l.up} of ${l.hbas} HBA${l.hbas === 1 ? "" : "s"} up${mode === "all" ? `, ${l.total} paths` : ""}`}
       </text>,
@@ -574,14 +574,23 @@ export function SanPath(props: {
     nodes.push(brk(colX(6), colX(7) + W, `Array ${ms(arrNow)}`, arrHot, "b2"));
   }
 
-  const heads = ["VM", "ESXi host", "HBA", "Fabric interconnect", "MDS switch port", "Array port", "Storage group", "Device"];
+  // Column heads follow what is drawn: no FC heads over a PowerFlex-only (SDC over IP) path,
+  // and the storage columns named for the platform.
+  const plats = new Set(selDisks.map((d) => d.platform));
+  const only = plats.size === 1 ? [...plats][0] : "";
+  const groupHead = only === "netapp" ? "NetApp volume" : only === "powerflex" ? "PowerFlex pool" : only === "powermax" || !only && !plats.has("netapp") && !plats.has("powerflex") ? "Storage group" : "Group, volume or pool";
+  const devHead = only === "netapp" ? "NetApp LUN" : only === "powerflex" ? "PowerFlex volume" : "Device";
+  const fcHeads = rowsAll.length ? ["HBA", "Fabric interconnect", "MDS switch port", only === "netapp" ? "NetApp LIF" : "Array port"] : [];
+  const heads: [string, number][] = [["VM", colX(0) + W / 2], ["ESXi host", colX(1) + W / 2],
+    ...(fcHeads.length ? fcHeads.map((h, i): [string, number] => [h, colX(2 + i) + W / 2]) : [["SDC over IP", (colX(2) + ex) / 2] as [string, number]]),
+    [groupHead, colX(6) + W / 2], [devHead, colX(7) + W / 2]];
   const what = selDisk ? `device ${devName(selDisk)}` : `all ${disks.length} disks`;
   return (
     <div style={{ overflowX: "auto" }}>
       <div style={{ minWidth: 1040, padding: "8px 16px 4px" }}>
         <svg className="sp" viewBox={`0 0 1180 ${height}`} style={{ width: "100%", height: "auto", display: "block" }} role="img"
           aria-label={`SAN path for ${vm.Name}, ${what}: ${lanes.map((l) => `fabric ${l.f || "unknown"} ${l.up} of ${l.hbas} HBAs up`).join(", ")}${problems.length ? `; ${problems.length} problem${problems.length > 1 ? "s" : ""}` : ""}`}>
-          {heads.map((h, i) => <text key={h} x={colX(i) + W / 2} y={20} textAnchor="middle" fontSize={12} fontWeight={600} fill="#6a6175">{h}</text>)}
+          {heads.map(([h, x]) => <text key={h} x={x} y={20} textAnchor="middle" fontSize={12} fontWeight={600} fill="#6a6175">{h}</text>)}
           {lines}
           {nodes}
         </svg>

@@ -1,0 +1,514 @@
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, ApiError } from "../api";
+import { useUrlState } from "../components/urlState";
+import "./settings.css";
+
+// Mirrors internal/api/settings.go.
+type SourceSetting = {
+  name: string; type: string; url: string; username: string; password_file: string; password_env: string; auth_source: string;
+  ca_file: string; insecure: boolean; disabled: boolean; interval: string; max_sessions: number; max_calls_per_second: number;
+  fabric: string; zones: boolean | null; arrays: string[]; ucs_mode: string;
+};
+type OwnerRule = { Match: string; On: string; Owner: string };
+type Thresholds = Record<ThKey, number>;
+type AISetting = { base_url: string; model: string; key_header: string };
+type Change = { at: string; user: string; what: string };
+type Settings = {
+  can_edit: boolean; why?: string; demo: boolean; where: string; version: string; changed: string[];
+  sources: SourceSetting[]; owners: OwnerRule[]; thresholds: Thresholds; defaults: Thresholds; ai: AISetting; ai_key: boolean;
+  fixed: { group: string; name: string; value: string }[]; history: Change[]; error?: string;
+};
+type Section = "sources" | "thresholds" | "owners" | "ai";
+type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
+  | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump";
+
+const TYPES: Record<string, string> = { aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS Central" };
+const TABS: { id: string; label: string }[] = [
+  { id: "sources", label: "Sources" }, { id: "thresholds", label: "Thresholds" }, { id: "owners", label: "Capacity owners" },
+  { id: "ai", label: "AI gateway" }, { id: "system", label: "System" }, { id: "history", label: "History" },
+];
+
+async function send(method: "PUT" | "DELETE", section: Section, version: string, value?: unknown): Promise<Settings> {
+  const url = method === "DELETE" ? `/api/settings/${section}?version=${encodeURIComponent(version)}` : `/api/settings/${section}`;
+  const r = await fetch(url, {
+    method, headers: { Accept: "application/json", ...(method === "PUT" ? { "Content-Type": "application/json" } : {}) },
+    body: method === "PUT" ? JSON.stringify({ version, value }) : undefined,
+  });
+  if (r.status === 401) window.dispatchEvent(new Event("sanset:signed-out"));
+  if (!r.ok) {
+    let msg = `HTTP ${r.status}`;
+    try { msg = (await r.json()).Error ?? msg; } catch { /* not JSON */ }
+    throw new ApiError(r.status, msg);
+  }
+  return r.json();
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+export function SettingsPage() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => api<Settings>("/api/settings", signal), staleTime: 0 });
+  const [{ tab }, setUrl] = useUrlState({ tab: "sources" });
+  const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), toast.bad ? 6000 : 3200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  if (q.isPending) return <div className="set"><h1>Settings</h1><span className="skel" style={{ height: 240 }} /></div>;
+  if (q.isError) return <div className="err">Settings are not available: {(q.error as Error).message}</div>;
+  const s = q.data;
+
+  const save = async (section: Section, value: unknown, reset = false) => {
+    try {
+      const next = await send(reset ? "DELETE" : "PUT", section, s.version, value);
+      qc.setQueryData(["settings"], next);
+      ["sources", "estate", "capacity", "breakdown"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+      setToast({ text: s.demo ? "Saved for this tab. The demo keeps it until you reload." : reset ? "Back to config.yaml." : "Saved. Every SANset pod uses it within a minute." });
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) qc.invalidateQueries({ queryKey: ["settings"] });
+      setToast({ text: (e as Error).message, bad: true });
+      return false;
+    }
+  };
+  const ro = !s.can_edit;
+  const changed = (sec: Section) => s.changed.includes(sec);
+  const resetLink = (sec: Section) => changed(sec) && !ro && <ResetLink onReset={() => save(sec, undefined, true)} />;
+
+  return (
+    <div className="set">
+      <div className="set-head">
+        <div>
+          <h1>Settings</h1>
+          <p className="note">SANset's own settings. Nothing here writes to a storage system, switch or vCenter.</p>
+        </div>
+        <span className={`set-mode${ro ? " ro" : ""}`} title={s.where}>{ro ? "View only" : s.demo ? "Demo: changes stay in this tab" : "You can change settings"}</span>
+      </div>
+      {ro && s.why && <p className="set-why fadein">{s.why}</p>}
+      {s.error && <p className="err">The saved settings do not validate, so config.yaml is in use: {s.error}</p>}
+      <nav className="tabs" role="tablist" aria-label="Settings">
+        {TABS.map((t) => (
+          <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setUrl({ tab: t.id })}>
+            {t.label}
+            {(t.id === "sources" || t.id === "thresholds" || t.id === "owners" || t.id === "ai") && changed(t.id as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
+            {t.id === "sources" && <small>{s.sources.length}</small>}
+          </button>
+        ))}
+      </nav>
+      <div key={tab} className="set-body fadein">
+        {tab === "sources" && <SourcesTab s={s} ro={ro} save={(v) => save("sources", v)} reset={resetLink("sources")} />}
+        {tab === "thresholds" && <ThresholdsTab s={s} ro={ro} save={(v) => save("thresholds", v)} reset={resetLink("thresholds")} />}
+        {tab === "owners" && <OwnersTab s={s} ro={ro} save={(v) => save("owners", v)} reset={resetLink("owners")} />}
+        {tab === "ai" && <AITab s={s} ro={ro} save={(v) => save("ai", v)} reset={resetLink("ai")} />}
+        {tab === "system" && <SystemTab s={s} />}
+        {tab === "history" && <HistoryTab s={s} />}
+      </div>
+      {toast && createPortal(<div className={`toast${toast.bad ? " crit" : ""}`} role="status">{toast.text}</div>, document.body)}
+    </div>
+  );
+}
+
+/** Two clicks: drop this screen's changes to a section and use config.yaml again. */
+function ResetLink({ onReset }: { onReset: () => void }) {
+  const [sure, setSure] = useState(false);
+  if (!sure) return <button className="more" title="Drop the changes made here" onClick={() => setSure(true)}>Back to config.yaml</button>;
+  return (
+    <span className="fadein set-sure">Use config.yaml again? <button className="btn xs danger" onClick={() => { setSure(false); onReset(); }}>Yes</button> <button className="btn xs" onClick={() => setSure(false)}>No</button></span>
+  );
+}
+
+/** The bar that slides up while a tab has unsaved changes. */
+function SaveBar({ dirty, busy, onSave, onDiscard, what }: { dirty: boolean; busy: boolean; onSave: () => void; onDiscard: () => void; what: string }) {
+  if (!dirty) return null;
+  return (
+    <div className="set-bar" role="region" aria-label="Unsaved changes">
+      <span>{what}</span>
+      <button className="btn sm" onClick={onDiscard} disabled={busy}>Discard</button>
+      <button className="btn sm primary" onClick={onSave} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+    </div>
+  );
+}
+
+function useDraft<T>(server: T) {
+  const [draft, setDraft] = useState<T>(server);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setDraft(server), [server]);
+  const dirty = !same(draft, server);
+  const run = async (save: (v: T) => Promise<boolean>) => {
+    setBusy(true);
+    await save(draft);
+    setBusy(false);
+  };
+  return { draft, setDraft, dirty, busy, run, discard: () => setDraft(server) };
+}
+
+// ---------- Sources ----------
+
+const blank = (type: string): SourceSetting => ({
+  name: "", type, url: "https://", username: "", password_file: "/etc/sanset/secrets/", password_env: "", auth_source: "", ca_file: "",
+  insecure: false, disabled: false, interval: "", max_sessions: 0, max_calls_per_second: 0, fabric: type === "mds" ? "A" : "", zones: null, arrays: [], ucs_mode: type === "ucs" ? "central" : "",
+});
+
+function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: SourceSetting[]) => Promise<boolean>; reset: ReactNode }) {
+  const d = useDraft(s.sources);
+  const [open, setOpen] = useState<number | null>(null);
+  const [type, setType] = useState("all");
+  const [q, setQ] = useState("");
+  const rows = d.draft.map((x, i) => ({ x, i })).filter(({ x }) => (type === "all" || x.type === type) && (!q || x.name.toLowerCase().includes(q.toLowerCase()) || x.url.includes(q)));
+  const counts = useMemo(() => {
+    const c: Record<string, number> = {};
+    d.draft.forEach((x) => { c[x.type] = (c[x.type] ?? 0) + 1; });
+    return c;
+  }, [d.draft]);
+  const upd = (i: number, p: Partial<SourceSetting>) => d.setDraft(d.draft.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  const added = d.draft.filter((x) => !s.sources.some((o) => o.name === x.name)).length;
+  const removed = s.sources.filter((o) => !d.draft.some((x) => x.name === o.name)).length;
+  const edited = d.draft.filter((x) => { const o = s.sources.find((y) => y.name === x.name); return o && !same(o, x); }).length;
+  const what = [added && `${added} added`, edited && `${edited} changed`, removed && `${removed} removed`].filter(Boolean).join(", ") || "Unsaved changes";
+  const paused = d.draft.filter((x) => x.disabled).length;
+
+  return (
+    <section className="pn">
+      <div className="ph">
+        <h2>Sources <span className="count">{d.draft.length}{paused ? `, ${paused} paused` : ""}</span></h2>
+        <div className="tools">
+          {reset}
+          {!ro && (
+            <select className="sel sm set-add" aria-label="Add a source" value="" onChange={(e) => {
+              if (!e.target.value) return;
+              d.setDraft([blank(e.target.value), ...d.draft]);
+              setType("all"); setQ(""); setOpen(0);
+            }}>
+              <option value="">+ Add source</option>
+              {Object.entries(TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          )}
+        </div>
+      </div>
+      <div className="filters">
+        <input className="inp sm" type="search" placeholder="Name or URL" aria-label="Filter sources" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="seg sm" role="group" aria-label="Type">
+          <button aria-pressed={type === "all"} onClick={() => setType("all")}>All</button>
+          {Object.keys(TYPES).filter((t) => counts[t]).map((t) => (
+            <button key={t} aria-pressed={type === t} onClick={() => setType(t)}>{TYPES[t].split(" ")[0]}<small>{counts[t]}</small></button>
+          ))}
+        </div>
+      </div>
+      <table className="set-src">
+        <thead>
+          <tr><th style={{ width: 56 }}>On</th><th>Name</th><th>Type</th><th>URL</th><th className="n">Every</th><th className="n">Budget</th><th style={{ width: 70 }} /></tr>
+        </thead>
+        <tbody>
+          {rows.map(({ x, i }) => {
+            const isOpen = open === i;
+            const isNew = !s.sources.some((o) => o.name === x.name) || x.name === "";
+            const isChanged = !isNew && !same(s.sources.find((o) => o.name === x.name), x);
+            return [
+              <tr key={`r${i}`} className={`${x.disabled ? "off" : ""}${isOpen ? " open" : ""}`}>
+                <td>
+                  <button className="set-sw" role="switch" aria-checked={!x.disabled} aria-label={`${x.disabled ? "Resume" : "Pause"} ${x.name}`} disabled={ro} onClick={() => upd(i, { disabled: !x.disabled })}><i /></button>
+                </td>
+                <td><b>{x.name || <span className="muted">new source</span>}</b>{isNew ? <span className="tag info set-t">new</span> : isChanged ? <span className="tag warn set-t">edited</span> : null}</td>
+                <td>{TYPES[x.type] ?? x.type}{x.type === "mds" && x.fabric ? <span className="muted">, fabric {x.fabric}</span> : null}</td>
+                <td className="mono set-url">{x.url}</td>
+                <td className="n">{x.interval || <span className="muted">default</span>}</td>
+                <td className="n">{x.max_sessions || "–"} · {x.max_calls_per_second || "–"}/s</td>
+                <td className="n"><button className="btn xs" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : i)}>{isOpen ? "Close" : ro ? "View" : "Edit"}</button></td>
+              </tr>,
+              isOpen && (
+                <tr key={`e${i}`} className="set-edit"><td colSpan={7}>
+                  <SourceForm x={x} ro={ro} onChange={(p) => upd(i, p)} onRemove={() => { d.setDraft(d.draft.filter((_, j) => j !== i)); setOpen(null); }} />
+                </td></tr>
+              ),
+            ];
+          })}
+          {rows.length === 0 && <tr><td colSpan={7} className="empty">No source matches.</td></tr>}
+        </tbody>
+      </table>
+      <p className="note pad">Passwords stay in the Kubernetes Secret: a source names its file (under /etc/sanset/secrets) and SANset never shows it. Pausing stops polling; the source keeps its place here.</p>
+      <SaveBar dirty={d.dirty} busy={d.busy} what={what} onDiscard={() => { d.discard(); setOpen(null); }} onSave={() => d.run(save).then(() => setOpen(null))} />
+    </section>
+  );
+}
+
+function Field({ label, hint, children, wide }: { label: string; hint?: string; children: ReactNode; wide?: boolean }) {
+  return (
+    <label className={`set-f${wide ? " wide" : ""}`}>
+      <span>{label}</span>
+      {children}
+      {hint && <small>{hint}</small>}
+    </label>
+  );
+}
+
+function SourceForm({ x, ro, onChange, onRemove }: { x: SourceSetting; ro: boolean; onChange: (p: Partial<SourceSetting>) => void; onRemove: () => void }) {
+  const [sure, setSure] = useState(false);
+  const txt = (k: keyof SourceSetting, ph = "") => (
+    <input className="inp sm" value={String(x[k] ?? "")} placeholder={ph} disabled={ro} onChange={(e) => onChange({ [k]: e.target.value } as Partial<SourceSetting>)} />
+  );
+  const n = (k: "max_sessions" | "max_calls_per_second", ph: string) => (
+    <input className="inp sm" type="number" min={0} step={k === "max_sessions" ? 1 : 0.5} value={x[k] || ""} placeholder={ph} disabled={ro}
+      onChange={(e) => onChange({ [k]: Number(e.target.value) || 0 } as Partial<SourceSetting>)} />
+  );
+  return (
+    <div className="set-form">
+      <Field label="Name">{txt("name", "unis06")}</Field>
+      <Field label="URL" hint="https:// and host, no path" wide>{txt("url", "https://host:8443")}</Field>
+      <Field label="Username" hint={x.type === "openshift" ? "not used: the token is the password" : "read-only account"}>{txt("username")}</Field>
+      <Field label="Password file" hint="a key of the mounted Secret">{txt("password_file", "/etc/sanset/secrets/name")}</Field>
+      <Field label="Every" hint="empty = 5m (OpenShift 1h, UCS 24h)">{txt("interval", "5m")}</Field>
+      <Field label="Sessions" hint="at once">{n("max_sessions", "default")}</Field>
+      <Field label="Calls per second">{n("max_calls_per_second", "default")}</Field>
+      <Field label="CA file" hint="empty = system CAs">{txt("ca_file", "/etc/sanset/ca/ca.crt")}</Field>
+      {x.type === "aria" && <Field label="Auth source" hint="AD source name; empty = local">{txt("auth_source")}</Field>}
+      {x.type === "mds" && (
+        <Field label="Fabric">
+          <div className="seg sm">{["A", "B"].map((f) => <button key={f} type="button" disabled={ro} aria-pressed={x.fabric === f} onClick={() => onChange({ fabric: f })}>{f}</button>)}</div>
+        </Field>
+      )}
+      {x.type === "mds" && (
+        <Field label="Read zones" hint="one switch per fabric is enough">
+          <div className="seg sm">{[true, false].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={(x.zones ?? true) === v} onClick={() => onChange({ zones: v })}>{v ? "Yes" : "No"}</button>)}</div>
+        </Field>
+      )}
+      {x.type === "unisphere" && (
+        <Field label="Arrays" hint="serials, comma separated; empty = all local arrays" wide>
+          <input className="inp sm" value={x.arrays.join(", ")} disabled={ro} placeholder="000197900123, 000197900456" onChange={(e) => onChange({ arrays: e.target.value.split(",").map((a) => a.trim()) })} />
+        </Field>
+      )}
+      {x.type === "ucs" && (
+        <Field label="Mode">
+          <div className="seg sm">{["central", "manager"].map((m) => <button key={m} type="button" disabled={ro} aria-pressed={x.ucs_mode === m} onClick={() => onChange({ ucs_mode: m })}>{m === "central" ? "UCS Central" : "UCS Manager"}</button>)}</div>
+        </Field>
+      )}
+      <label className="chk set-insecure">
+        <input type="checkbox" checked={x.insecure} disabled={ro} onChange={(e) => onChange({ insecure: e.target.checked })} /> Skip certificate check (lab only)
+      </label>
+      {!ro && (
+        <div className="set-rm">
+          {sure ? (
+            <span className="fadein">Remove {x.name || "this source"}? <button className="btn xs danger" onClick={onRemove}>Remove</button> <button className="btn xs" onClick={() => setSure(false)}>Keep</button></span>
+          ) : <button className="more" onClick={() => setSure(true)}>Remove source</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- Thresholds ----------
+
+const TH: { title: string; note: string; rows: { label: string; warn: ThKey; bad?: ThKey; unit: string }[] }[] = [
+  { title: "Slow", note: "A VM or storage group is slow when both are true.", rows: [
+    { label: "Write latency at least", warn: "slow_ms", unit: "ms" },
+    { label: "And times its 4-week normal", warn: "slow_ratio", unit: "×" },
+    { label: "IOPS jump that means the workload grew", warn: "iops_jump", unit: "× normal" },
+  ] },
+  { title: "Switch ports", note: "Cisco congestion guidance.", rows: [
+    { label: "Port use", warn: "port_warn", bad: "port_bad", unit: "% of line rate" },
+    { label: "TxWait (no credits)", warn: "txwait_warn", bad: "txwait_bad", unit: "% of time" },
+  ] },
+  { title: "PowerMax front end", note: "Dell planning figures.", rows: [
+    { label: "FE port busy", warn: "fe_busy_warn", bad: "fe_busy_bad", unit: "%" },
+    { label: "FE director busy", warn: "dir_busy_warn", bad: "dir_busy_bad", unit: "%" },
+    { label: "Director queue depth", warn: "queue_warn", bad: "queue_bad", unit: "%" },
+    { label: "Time over host I/O limit", warn: "io_limit_warn", bad: "io_limit_bad", unit: "% of time" },
+  ] },
+];
+
+function ThresholdsTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: Thresholds) => Promise<boolean>; reset: ReactNode }) {
+  const d = useDraft(s.thresholds);
+  const isDefault = same(d.draft, s.defaults);
+  const inp = (k: ThKey) => {
+    const off = d.draft[k] !== s.defaults[k];
+    return (
+      <span className={`set-num${off ? " off" : ""}`}>
+        <input className="inp sm" type="number" step="any" min={0} aria-label={k} value={d.draft[k]} disabled={ro}
+          onChange={(e) => d.setDraft({ ...d.draft, [k]: Number(e.target.value) })} />
+        {off && <button className="more" title="Back to default" disabled={ro} onClick={() => d.setDraft({ ...d.draft, [k]: s.defaults[k] })}>{s.defaults[k]}</button>}
+      </span>
+    );
+  };
+  return (
+    <section className="pn">
+      <div className="ph">
+        <h2>Thresholds</h2>
+        <div className="tools">
+          {reset}
+          {!ro && !isDefault && <button className="btn xs" onClick={() => d.setDraft(s.defaults)}>All defaults</button>}
+        </div>
+      </div>
+      <div className="set-th">
+        {TH.map((g) => (
+          <div key={g.title} className="set-thg">
+            <h3>{g.title} <small>{g.note}</small></h3>
+            <table>
+              <thead><tr><th /><th className="n">{g.rows.some((r) => r.bad) ? "Warning" : "Value"}</th>{g.rows.some((r) => r.bad) && <th className="n">Bad</th>}<th /></tr></thead>
+              <tbody>
+                {g.rows.map((r) => (
+                  <tr key={r.warn}>
+                    <td>{r.label}</td>
+                    <td className="n">{inp(r.warn)}</td>
+                    {g.rows.some((x) => x.bad) && <td className="n">{r.bad ? inp(r.bad) : null}</td>}
+                    <td className="muted">{r.unit}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ))}
+      </div>
+      <p className="note pad">A changed value shows its default next to it; click it to go back. Pages use new limits within a minute.</p>
+      <SaveBar dirty={d.dirty} busy={d.busy} what="Thresholds changed" onDiscard={d.discard} onSave={() => d.run(save)} />
+    </section>
+  );
+}
+
+// ---------- Owners ----------
+
+/** Go RE2 and JS regexps agree on the simple patterns owner rules use. */
+function tryOwner(rules: OwnerRule[], name: string, on: string): string {
+  for (const r of rules) {
+    if ((r.On || "group") !== on) continue;
+    let re: RegExp;
+    try { re = new RegExp(r.Match); } catch { continue; }
+    const m = name.match(re);
+    if (!m) continue;
+    const tpl = r.Owner || (m.length > 1 ? "$1" : "$0");
+    return tpl.replace(/\$\{?(\d+)\}?/g, (_, i) => m[Number(i)] ?? "").replace(/\$\{name\}/g, name) || "(empty)";
+  }
+  return "";
+}
+
+function OwnersTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: OwnerRule[]) => Promise<boolean>; reset: ReactNode }) {
+  const d = useDraft(s.owners);
+  const [probe, setProbe] = useState("SG_ORA_PROD");
+  const [probeOn, setProbeOn] = useState("group");
+  const upd = (i: number, p: Partial<OwnerRule>) => d.setDraft(d.draft.map((r, j) => (j === i ? { ...r, ...p } : r)));
+  const move = (i: number, by: number) => {
+    const n = [...d.draft];
+    const [r] = n.splice(i, 1);
+    n.splice(i + by, 0, r);
+    d.setDraft(n);
+  };
+  const bad = (re: string) => { try { new RegExp(re); return false; } catch { return true; } };
+  const got = tryOwner(d.draft, probe, probeOn);
+  return (
+    <section className="pn">
+      <div className="ph">
+        <h2>Capacity owners <span className="count">{d.draft.length} rule{d.draft.length === 1 ? "" : "s"}</span></h2>
+        <div className="tools">
+          {reset}
+          {!ro && <button className="btn xs" onClick={() => d.setDraft([...d.draft, { Match: "", On: "group", Owner: "" }])}>+ Add rule</button>}
+        </div>
+      </div>
+      <p className="note pad">The first rule that matches names the owner on the Capacity page. With no match, the owner is whoever uses the storage (vSphere cluster or OpenShift namespace).</p>
+      {d.draft.length === 0 ? <p className="empty">No rules: owners come from who uses the storage.</p> : (
+        <table className="set-own">
+          <thead><tr><th style={{ width: 36 }}>#</th><th>Pattern (regular expression)</th><th style={{ width: 150 }}>Match on</th><th style={{ width: 180 }}>Owner</th><th style={{ width: 110 }} /></tr></thead>
+          <tbody>
+            {d.draft.map((r, i) => (
+              <tr key={i} className="fadein">
+                <td className="muted">{i + 1}</td>
+                <td><input className={`inp sm mono${bad(r.Match) || !r.Match ? " bad" : ""}`} value={r.Match} disabled={ro} placeholder="^SG_([A-Z0-9]+)_" aria-label={`Rule ${i + 1} pattern`} onChange={(e) => upd(i, { Match: e.target.value })} /></td>
+                <td>
+                  <select className="sel sm" value={r.On || "group"} disabled={ro} aria-label={`Rule ${i + 1} matches on`} onChange={(e) => upd(i, { On: e.target.value === "group" ? "" : e.target.value })}>
+                    <option value="group">Storage group</option><option value="cluster">Cluster</option><option value="namespace">Namespace</option>
+                  </select>
+                </td>
+                <td><input className="inp sm mono" value={r.Owner} disabled={ro} placeholder="$1" aria-label={`Rule ${i + 1} owner`} onChange={(e) => upd(i, { Owner: e.target.value })} /></td>
+                <td className="n set-acts">
+                  {!ro && <>
+                    <button className="btn xs" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+                    <button className="btn xs" aria-label="Move down" disabled={i === d.draft.length - 1} onClick={() => move(i, 1)}>↓</button>
+                    <button className="btn xs danger" aria-label="Remove rule" onClick={() => d.setDraft(d.draft.filter((_, j) => j !== i))}>✕</button>
+                  </>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="set-try">
+        <span>Try a name</span>
+        <select className="sel sm" value={probeOn} onChange={(e) => setProbeOn(e.target.value)} aria-label="Name kind">
+          <option value="group">Storage group</option><option value="cluster">Cluster</option><option value="namespace">Namespace</option>
+        </select>
+        <input className="inp sm mono" value={probe} onChange={(e) => setProbe(e.target.value)} aria-label="Name to try" />
+        <span aria-live="polite">→ {got ? <b>{got}</b> : <span className="muted">no rule matches, owner is who uses it</span>}</span>
+      </div>
+      <SaveBar dirty={d.dirty} busy={d.busy} what="Owner rules changed" onDiscard={d.discard} onSave={() => d.run(save)} />
+    </section>
+  );
+}
+
+// ---------- AI ----------
+
+function AITab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: AISetting) => Promise<boolean>; reset: ReactNode }) {
+  const d = useDraft(s.ai);
+  return (
+    <section className="pn">
+      <div className="ph"><h2>AI gateway</h2><div className="tools">{reset}</div></div>
+      <div className="set-form set-ai">
+        <Field label="Gateway URL" hint="Anthropic Messages API on site; empty = no model (SANset's own answers)" wide>
+          <input className="inp sm" value={d.draft.base_url} disabled={ro} placeholder="https://ai-gateway.corp.local" onChange={(e) => d.setDraft({ ...d.draft, base_url: e.target.value })} />
+        </Field>
+        <Field label="Model" hint="the name your gateway knows">
+          <input className="inp sm" value={d.draft.model} disabled={ro} placeholder="claude-opus-5-5" onChange={(e) => d.setDraft({ ...d.draft, model: e.target.value })} />
+        </Field>
+        <Field label="Key header">
+          <div className="seg sm">{["x-api-key", "bearer"].map((h) => <button key={h} type="button" disabled={ro} aria-pressed={(d.draft.key_header || "x-api-key") === h} onClick={() => d.setDraft({ ...d.draft, key_header: h })}>{h}</button>)}</div>
+        </Field>
+        <Field label="Key">
+          <span className={`tag ${s.ai_key ? "ok" : "info"}`}>{s.ai_key ? "set in config.yaml" : "not set"}</span>
+        </Field>
+      </div>
+      <p className="note pad">The key and its CA stay in config.yaml and the Secret. A new gateway or model is used after the api pods restart.</p>
+      <SaveBar dirty={d.dirty} busy={d.busy} what="AI gateway changed" onDiscard={d.discard} onSave={() => d.run(save)} />
+    </section>
+  );
+}
+
+// ---------- System and history ----------
+
+function SystemTab({ s }: { s: Settings }) {
+  const groups = [...new Set(s.fixed.map((f) => f.group))];
+  return (
+    <section className="pn">
+      <div className="ph"><h2>System</h2><span className="note">Set in config.yaml (Helm values); shown here to check</span></div>
+      <table className="set-sys">
+        <tbody>
+          {groups.map((g) => s.fixed.filter((f) => f.group === g).map((f, i) => (
+            <tr key={g + f.name}>
+              <th scope="row">{i === 0 ? g : ""}</th>
+              <td>{f.name}</td>
+              <td className={f.value === "off" || f.value === "not set" ? "muted" : "mono"}>{f.value}</td>
+            </tr>
+          )))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function HistoryTab({ s }: { s: Settings }) {
+  return (
+    <section className="pn">
+      <div className="ph"><h2>History <span className="count">{s.history.length}</span></h2><span className="note">Last 30 changes made on this screen</span></div>
+      {s.history.length === 0 ? <p className="empty">No changes made here yet. Everything comes from config.yaml.</p> : (
+        <ol className="set-hist">
+          {s.history.map((h, i) => (
+            <li key={i}>
+              <time dateTime={h.at}>{new Date(h.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</time>
+              <b>{h.user}</b>
+              <span>{h.what}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}

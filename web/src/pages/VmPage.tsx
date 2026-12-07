@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, bytes, enc, issueText, latState, ms, platformName, refLink, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
@@ -6,6 +6,7 @@ import { Failed, Loading } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { LatencyChart } from "../components/LatencyChart";
 import { Diagnosis, causeLabel, useDiagnosis } from "../components/Diagnosis";
+import "./vm.css";
 
 const ranges = ["1h", "6h", "24h", "168h"];
 const rangeLabel: Record<string, string> = { "1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
@@ -21,6 +22,8 @@ export function VmPage() {
   const dg = useDiagnosis(vc, name);
   const paths = useMemo(() => q.data?.Paths ?? [], [q.data]);
   const disks = useMemo(() => disksOf(paths), [paths]);
+  const swap = useSmoothSwap(`${sp.get("disk") ?? ""}|${sp.get("paths") ?? ""}`);
+  const [copied, setCopied] = useState(false);
   if (q.isPending) return <Loading what={name} />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
@@ -61,24 +64,20 @@ export function VmPage() {
 
   return (
     <>
-      <nav className="crumbs" aria-label="Breadcrumb">
-        <Link to="/vms">Hosts and VMs</Link> /
-        {d.Cluster && <><Link to={`/vms?cluster=${enc(d.Cluster)}`}>{d.Cluster}</Link> /</>}
-        {d.Host && <><Link to={`/hosts/${enc(vc)}/${enc(d.Host)}`}>{d.Host}</Link> /</>}
-        <b>{d.Name}</b>
-      </nav>
-
       <header className="vmhead">
         <div className="vmtitle">
           <h1>{d.Name}</h1>
           <span className={`status ${status.cls}`}>{status.text}</span>
         </div>
         <div className="vmacts">
-          {d.URL && <a className="btn sm" href={d.URL} rel="noreferrer">Open in vCenter</a>}
-          <button className="btn sm" type="button" onClick={() => navigator.clipboard?.writeText(pathReport(d, disks, all.problems))}>Copy path report</button>
+          {d.URL && <a className="btn xs" href={d.URL} rel="noreferrer">Open in vCenter</a>}
+          <button className="btn xs" type="button" aria-live="polite" onClick={() => {
+            navigator.clipboard?.writeText(pathReport(d, disks, all.problems)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); }, () => {});
+          }}>{copied ? "Copied" : "Copy path report"}</button>
         </div>
         <p className="vmmeta">
           <Link to={`/vms?vc=${enc(vc)}`}>{vc}</Link>
+          {d.Cluster && <><span aria-hidden="true">·</span><Link to={`/vms?vc=${enc(vc)}&cluster=${enc(d.Cluster)}`}>{d.Cluster}</Link></>}
           {d.Host && <><span aria-hidden="true">·</span><Link to={`/hosts/${enc(vc)}/${enc(d.Host)}`}>{d.Host}</Link></>}
           {d.Datastore && <><span aria-hidden="true">·</span>{ds ? <Link to={`/luns/${enc(ds.naa)}`}>{d.Datastore}</Link> : <span>{d.Datastore}</span>}{d.DatastoreSize > 0 && <span className="muted">{bytes(d.DatastoreSize)}</span>}</>}
         </p>
@@ -94,8 +93,8 @@ export function VmPage() {
         </a>
         <div className={`vstat${pathBad && hbas.size ? " crit" : ""}`}>
           <small>Paths</small>
-          {hbas.size ? <><b>{upHBAs.size} of {hbas.size} HBAs</b><span>{noSwitches ? "switches not polled" : fabrics.length === 2 ? "fabric A + B" : fabrics.length === 1 ? `fabric ${fabrics[0]} only` : "no fabric"}{disks.some((x) => x.ip) ? ", PowerFlex over IP" : ""}</span></>
-            : <><b>{disks.some((x) => x.ip) ? "IP only" : "none"}</b><span>{disks.some((x) => x.ip) ? "PowerFlex SDC, no FC" : "no path in inventory"}</span></>}
+          {hbas.size ? <><b>{upHBAs.size} of {hbas.size} HBAs</b><span>{noSwitches ? "switches not polled" : fabrics.length === 2 ? "fabric A + B" : fabrics.length === 1 ? `fabric ${fabrics[0]} only` : "no fabric"}{disks.some((x) => x.ip) ? ", SDC over IP" : ""}</span></>
+            : <><b>{disks.some((x) => x.ip) ? "SDC over IP" : "none"}</b><span>{disks.some((x) => x.ip) ? "PowerFlex, no FC HBA" : "no path in inventory"}</span></>}
         </div>
       </div>
 
@@ -108,7 +107,7 @@ export function VmPage() {
 
       <Diagnosis vc={vc} name={name} />
 
-      <section className="pn" aria-labelledby="path-h">
+      <section className="pn vmp" aria-labelledby="path-h">
         <div className="ph">
           <h2 id="path-h">SAN path</h2>
           <div className="tools">
@@ -123,6 +122,7 @@ export function VmPage() {
           </div>
         </div>
         {hq.isError && <p className="note pad">Hop health needs the metrics store; showing the topology only.</p>}
+        <div ref={swap} className="vmp-swap">
         <SanPath vm={d} paths={paths} disks={disks} selected={selected} hops={hops} mode={mode} problems={view.problems} onSelect={(n) => set("disk", n)} />
         {view.problems.length > 0 && (
           <ol className="probs p3" aria-label="Problems on this path">
@@ -135,11 +135,12 @@ export function VmPage() {
             ))}
           </ol>
         )}
+        </div>
       </section>
 
       <DiskTable disks={disks} selected={selected} hops={hops} onSelect={(n) => set("disk", n)} />
 
-      <section className="pn" aria-labelledby="lat-h">
+      <section className="pn vmp" aria-labelledby="lat-h">
         <div className="ph">
           <h2 id="lat-h">Latency</h2>
           <div className="seg sm" role="group" aria-label="Range">
@@ -152,6 +153,29 @@ export function VmPage() {
       <More d={d} disks={disks} />
     </>
   );
+}
+
+/**
+ * Smooth swap: when key changes (another disk, another path mode), the box
+ * eases from its old height to its new one and fades in. No remount, so the
+ * SVG does not replay its entry animation.
+ */
+function useSmoothSwap(key: string) {
+  const ref = useRef<HTMLDivElement>(null);
+  const last = useRef<{ key: string; h: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const h = el.offsetHeight;
+    const prev = last.current;
+    last.current = { key, h };
+    if (!prev || prev.key === key || !prev.h || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    el.animate(
+      [{ height: `${prev.h}px`, opacity: 0.35 }, { height: `${h}px`, opacity: 1 }],
+      { duration: 240, easing: "cubic-bezier(.2,.7,.2,1)" },
+    );
+  });
+  return ref;
 }
 
 /** One number at the top: now, and how it compares with its 4-week normal. */
@@ -228,12 +252,12 @@ function DiskPicker({ disks, selected, hops, onSelect }: { disks: Disk[]; select
 
 /** A disk's storage group by name (PowerMax storage group, ONTAP volume, PowerFlex pool), then where it is. */
 function storageOf(x: Disk, vols: Map<string, VolumeHealth>): [string, string] {
-  if (x.platform === "powerflex") return [x.pfPool || "pool not known", `PowerFlex ${x.pfSystem}, pool`];
+  if (x.platform === "powerflex") return [x.pfPool || "pool not known", `PowerFlex ${x.pfSystem}`];
   if (x.platform === "netapp") {
     const v = vols.get(x.naa);
     if (!v?.System) return ["not known", "NetApp, Harvest has no labels for it"];
     const [svm, vol] = v.Pool.split("/");
-    return [vol, `NetApp ${v.System}, SVM ${svm}, volume`];
+    return [vol, `NetApp ${v.System}, SVM ${svm}`];
   }
   if (x.platform === "powermax") return [x.group || "no storage group", `PowerMax ${arrayLabel(x.array).replace(/^PMAX /, "")}`];
   return ["not known", "not in Unisphere, PowerFlex or Harvest"];
@@ -252,16 +276,19 @@ function DiskTable({ disks, selected, hops, onSelect }: { disks: Disk[]; selecte
   const f = filter.trim().toLowerCase();
   const list = f ? sorted.filter((x) => `${devName(x)} ${x.naa} ${x.group} ${x.pfPool} ${storageOf(x, vols).join(" ")}`.toLowerCase().includes(f)) : sorted;
   const shown = more || f ? list : list.slice(0, 6);
+  const plats = new Set(disks.map((x) => x.platform));
+  const one = plats.size === 1 ? [...plats][0] : "";
+  const groupHead = one === "netapp" ? "NetApp volume" : one === "powerflex" ? "PowerFlex pool" : one === "powermax" ? "Storage group" : "Storage group or pool";
   const lat = (v: number | null | undefined, st: string) => <span className={st === "crit" ? "crit" : st === "warn" ? "warn" : undefined}>{ms(v)}</span>;
   return (
-    <section className="pn" aria-labelledby="disks-h">
+    <section className="pn vmp" aria-labelledby="disks-h">
       <div className="ph">
         <h2 id="disks-h">Disks <small className="count">{disks.length}</small></h2>
         {disks.length > 6 && <input className="inp sm" placeholder="Filter disks" aria-label="Filter disks" value={filter} onChange={(e) => setFilter(e.target.value)} />}
       </div>
       <div className="scroll">
         <table className="disklist">
-          <thead><tr><th>Disk</th><th>Storage group</th><th className="n">Write</th><th className="n">Read</th><th className="n">Paths</th>{disks.length > 1 && <th />}</tr></thead>
+          <thead><tr><th>Disk</th><th>{groupHead}</th><th className="n">Write</th><th className="n">Read</th><th className="n">Paths</th>{disks.length > 1 && <th />}</tr></thead>
           <tbody>
             {shown.map((x) => {
               const h = diskHealth(x, hops);
@@ -270,12 +297,12 @@ function DiskTable({ disks, selected, hops, onSelect }: { disks: Disk[]; selecte
               const blind = x.seen < x.paths;
               const name = x.platform === "netapp" ? vols.get(x.naa)?.Name || devName(x) : devName(x);
               return (
-                <tr key={x.naa} aria-selected={selected === x.naa} className={blind ? "hot" : undefined}>
+                <tr key={x.naa} aria-selected={disks.length > 1 && selected === x.naa} className={blind ? "hot" : undefined}>
                   <td><Link className="mono" to={`/luns/${enc(x.naa)}`} title={x.naa}>{name}</Link><span className="sub">{x.via === "rdm" ? "RDM" : "Datastore"}</span></td>
                   <td><b className="sg">{where}</b><span className="sub">{sub}</span></td>
                   <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
                   <td className="n">{ms(h?.Read)}</td>
-                  <td className={`n${blind ? " crit" : ""}`}>{x.ip ? "IP" : `${x.seen} of ${x.paths}`}{!x.ip && x.fabrics.length === 1 && <span className="sub warn">{x.fabrics[0]} only</span>}</td>
+                  <td className={`n${blind ? " crit" : ""}`}>{x.ip ? (x.seen ? "SDC" : <>SDC<span className="sub">not seen</span></>) : `${x.seen} of ${x.paths}`}{!x.ip && x.fabrics.length === 1 && <span className="sub warn">{x.fabrics[0]} only</span>}</td>
                   {disks.length > 1 && <td className="n"><button className="lnk" type="button" aria-pressed={selected === x.naa} onClick={() => onSelect(selected === x.naa ? "" : x.naa)}>{selected === x.naa ? "Show all" : "Draw path"}</button></td>}
                 </tr>
               );
@@ -283,8 +310,9 @@ function DiskTable({ disks, selected, hops, onSelect }: { disks: Disk[]; selecte
           </tbody>
         </table>
       </div>
-      <p className="note pad">Write and read are the {disks.some((x) => x.platform === "powermax") ? "storage group's (PowerMax), " : ""}{disks.some((x) => x.platform === "netapp" || x.platform === "powerflex") ? "LUN's or volume's (NetApp, PowerFlex), " : ""}last 15 minutes.
-        {!f && list.length > 6 && <> <button className="linkish" type="button" onClick={() => setMore(!more)}>{more ? "Show fewer" : `Show all ${list.length}`}</button></>}
+      <p className="note dfoot">
+        <span>Last 15 minutes, {[plats.has("powermax") && "per storage group", (plats.has("netapp") || plats.has("powerflex")) && `per ${plats.has("netapp") ? "LUN" : "volume"}`].filter(Boolean).join(", ") || "per disk"}.</span>
+        {!f && list.length > 6 && <button className="linkish" type="button" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Show fewer" : `Show all ${list.length}`}</button>}
       </p>
     </section>
   );

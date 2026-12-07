@@ -1,0 +1,59 @@
+# Settings screen
+
+`/settings` shows SANset's own config and lets admins change part of it in the
+UI. It never writes to a source system: it only changes what SANset reads and
+how it judges what it reads.
+
+| Tab | What you can change | Applies |
+|---|---|---|
+| Sources | Pause or resume a source, add, edit or remove one (URL, user, password file, interval, budget, MDS fabric and zones, Unisphere arrays, UCS mode) | Collector and api within about a minute, no restart |
+| Thresholds | What is slow (ms and times normal) and the switch port and PowerMax front-end limits used by "Why is it slow" | Within a minute (cached answers age out) |
+| Capacity owners | The owner rules of the Capacity page, with a box to try a name | Within a minute |
+| AI gateway | Gateway URL, model, key header (the key file stays in config.yaml) | After the api pods restart |
+| System | Read only: sign-in, metrics URLs, topology source, MCP, where settings are saved | Change in Helm values |
+| History | The last 30 changes, who and what | |
+
+## Who can change settings
+
+    api:
+      auth:
+        group: SANset Users          # who may sign in
+        admin_group: SANset Admins   # who may change settings (also needs group)
+      settings:
+        editors: admins              # admins (default) | everyone | nobody
+
+Membership is checked at sign-in (nested groups count). Without sign-in
+(`api.auth` empty) nobody is an admin, so the screen is view-only unless
+`editors: everyone` (labs only). The browser demo always lets you edit, and its
+changes stay in the tab.
+
+## Where changes go
+
+Changes are an overlay on top of config.yaml: a section saved on the screen
+(sources, owners, thresholds, ai) replaces the same section of config.yaml;
+"Back to config.yaml" drops it again. In Kubernetes the overlay is the
+ConfigMap `<release>-settings` (key `settings.yaml`):
+
+- Helm creates it once and keeps it across upgrades (`helm.sh/resource-policy: keep`).
+- Every api and collector pod mounts it at `/etc/sanset/settings` and reloads
+  within about a minute.
+- The api's service account has a Role that may `get` and `update` that one
+  ConfigMap and nothing else (`api.settings.enabled: false` in values removes
+  the Role, the ConfigMap and the screen's write access).
+- Two people saving at once: the second gets "settings changed since you
+  opened them" and reloads.
+
+Outside Kubernetes the api writes `api.settings.file` directly.
+
+## Safety rules (in code)
+
+- Passwords are never shown or stored here. A source names a password file,
+  which must be under `api.settings.secrets_dir` (default
+  `/etc/sanset/secrets`) or already be used in config.yaml; SANset's own
+  secrets (session key, MCP tokens, AI key, metrics password) are refused.
+  `password_env` may only name a variable config.yaml already uses.
+- CA files must be under the secrets folder or `/etc/sanset/ca`.
+- The whole result is validated like config.yaml before it is saved (https
+  URLs, budgets, plain `show` commands for MDS...). A bad overlay never stops
+  a pod: it starts from config.yaml alone and logs why.
+- Every save is logged (`settings changed`, user, section, what).

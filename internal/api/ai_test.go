@@ -149,7 +149,7 @@ func TestInsights(t *testing.T) {
 	kinds := map[string]bool{}
 	for _, o := range in.OffNormal {
 		kinds[o.Kind] = true
-		if o.NowMs < slowMs || o.NowMs < slowRatio*o.NormalMs {
+		if o.NowMs < lim().SlowMs || o.NowMs < lim().SlowRatio*o.NormalMs {
 			t.Errorf("not off normal: %+v", o)
 		}
 	}

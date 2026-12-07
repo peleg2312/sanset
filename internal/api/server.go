@@ -44,6 +44,8 @@ type Server struct {
 	// AI is the in-app assistant (api.ai); nil: Ask SANset falls back
 	// to SANset's own wording and the Ask box is hidden.
 	AI *Assistant
+	// Settings is the Settings screen (view and change SANset's own config); nil: off.
+	Settings *SettingsConf
 
 	routes http.Handler // the /api routes without sign-in, for tools run in-process
 
@@ -161,6 +163,9 @@ func (s *Server) Handler() http.Handler {
 	s.capRoutes(mux)
 	mux.HandleFunc("GET /api/heatmap", s.heatmap)
 	mux.HandleFunc("GET /api/sources", s.sources)
+	mux.HandleFunc("GET /api/settings", s.getSettings)
+	mux.HandleFunc("PUT /api/settings/{section}", s.putSettings)
+	mux.HandleFunc("DELETE /api/settings/{section}", s.putSettings)
 	mux.HandleFunc("GET /api/reclaim", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return reclaimPage(r, t)
 	}))

@@ -40,7 +40,13 @@ spec:
         sanset.io/scrape: "true"
         sanset.io/port: "8081"
     spec:
+      {{- if .Values.api.settings.enabled }}
+      # Only to save the Settings screen into the <release>-settings ConfigMap.
+      serviceAccountName: {{ $n }}-api
+      automountServiceAccountToken: true
+      {{- else }}
       automountServiceAccountToken: false
+      {{- end }}
       {{- include "sanset.pullSecrets" . | nindent 6 }}
       securityContext: {{- include "sanset.podSecurity" . | nindent 8 }}
       {{- include "sanset.spread" $sel | nindent 6 }}
@@ -69,6 +75,7 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/sanset/config, readOnly: true}
             - {name: session, mountPath: /etc/sanset/session, readOnly: true}
+            {{- include "sanset.settingsMount" . | nindent 12 }}
             {{- if and .Values.victoriametrics.external.enabled .Values.victoriametrics.external.passwordKey }}
             # Only the external VictoriaMetrics read password, not the source credentials.
             - {name: secrets, mountPath: /etc/sanset/secrets, readOnly: true}
@@ -84,6 +91,7 @@ spec:
         # Signs the sign-in cookie; the same key on every replica.
         - name: session
           secret: {secretName: {{ $n }}-session, defaultMode: 0440}
+        {{- include "sanset.settingsVolume" . | nindent 8 }}
         {{- with .Values.victoriametrics.external }}
         {{- if and .enabled .passwordKey }}
         - name: secrets
@@ -147,4 +155,51 @@ spec:
               service:
                 name: {{ $n }}-api
                 port: {name: http}
+{{- end }}
+{{- if .Values.api.settings.enabled }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $n }}-api
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# The Settings screen saves here: get and update this one ConfigMap, nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $n }}-api-settings
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ $n }}-settings]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $n }}-api-settings
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $n }}-api-settings
+subjects:
+  - kind: ServiceAccount
+    name: {{ $n }}-api
+    namespace: {{ .Release.Namespace }}
+---
+# Created once; Helm keeps what the Settings screen saved across upgrades.
+{{- $old := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-settings" $n) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $n }}-settings
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+  settings.yaml: {{ if $old }}{{ index $old.data "settings.yaml" | default "" | quote }}{{ else }}{{ "# Written by the SANset Settings screen.\n" | quote }}{{ end }}
 {{- end }}

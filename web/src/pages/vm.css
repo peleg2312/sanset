@@ -1,0 +1,78 @@
+/* VM list, VM page and host page. Classes are prefixed vml- / vmp- / hst-. */
+
+/* ---------- VM list ---------- */
+.vml-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 20px; border-bottom: 1px solid var(--line); }
+.vml-head h1 { padding-bottom: 8px; }
+.vml-head .tabs { border-bottom: 0; }
+
+/* KPI tiles as one slim strip */
+.vml-kpis { display: flex; flex-wrap: wrap; background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.vml-kpi { flex: 1 1 200px; display: flex; align-items: baseline; gap: 8px; padding: 9px 14px; color: var(--ink-2); text-decoration: none; font-size: 13.5px; border-right: 1px solid var(--line-2); transition: background-color .15s; min-width: 0; }
+.vml-kpi:last-child { border-right: 0; }
+.vml-kpi:hover { background: var(--sand-2); color: var(--ink); }
+.vml-kpi b { font: 700 19px/1.2 Sora, sans-serif; color: var(--ink); font-variant-numeric: tabular-nums; }
+.vml-kpi.crit b { color: var(--critical); }
+.vml-kpi.warn b { color: var(--warning); }
+.vml-kpi span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Causes: compact rows, chips on one line */
+.vml-causes .ph { padding: 8px 14px; }
+.vml-causes .ph h2 { font-size: 15px; }
+.vml-clist { list-style: none; margin: 0; padding: 0 14px; }
+.vml-clist li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid #f3ebe2; font-size: 13.5px; animation: ss-fade .2s ease-out both; }
+.vml-clist li:first-child { border-top: 0; }
+.vml-clist .sv { display: inline-flex; }
+.vml-clist .ct { min-width: 0; display: flex; align-items: center; gap: 10px; }
+.vml-clist .ct > span:first-child { white-space: nowrap; flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.vml-clist .chips { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent); }
+.vml-clist .chip { margin: 0 4px 0 0; font-size: 12px; }
+.vml-clist .cnt { white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* Filters in one row */
+.vml-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; }
+.vml-filters .inp { flex: 1 1 140px; min-width: 130px; }
+.vml-filters .sel { flex: 0 1 150px; min-width: 120px; }
+.vml-filters .sel.sort { flex-basis: 190px; }
+.vml-filters .seg button { padding: 0 10px; }
+.vml-filters .linkish { font-size: 13px; }
+
+/* Table: a bit denser */
+.vml-table td { padding-top: 5px; padding-bottom: 5px; }
+.vml-table td .sub { font-size: 11.5px; line-height: 1.3; }
+.vml-table th { padding-top: 6px; padding-bottom: 6px; }
+
+/* ---------- VM page ---------- */
+.vmhead { gap: 2px 16px; }
+.vmhead h1 { font-size: 28px; }
+.vmhead .vmmeta { font-size: 13.5px; }
+.vmhead .vmacts .btn { min-height: 28px; padding: 0 10px; font-size: 12.5px; border-radius: 7px; }
+.vstats .vstat { padding: 8px 12px; }
+.vstats .vstat b { font-size: 19px; }
+.vstats .vstat b.two { font-size: 15px; line-height: 1.55; }
+.vstats .vstat span { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vmp .ph .seg.sm button, .vmp .ph .sel.sm { min-height: 30px; height: 30px; font-size: 13px; }
+.vmp .ph .seg.sm button { padding: 0 10px; }
+.vmp-swap { overflow: hidden; }
+
+/* Disks table */
+.disklist td { padding-top: 6px; padding-bottom: 6px; vertical-align: middle; }
+.disklist td .sub { font-size: 11.5px; line-height: 1.3; }
+.disklist td button { min-height: 26px; }
+.disklist th:first-child, .disklist td:first-child { padding-left: 16px; }
+.disklist th:last-child, .disklist td:last-child { padding-right: 16px; }
+.disklist tr td { transition: background-color .2s; }
+.vmp .dfoot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 8px 16px; margin: 0; }
+
+/* Diagnosis: one line per step; numbers open with a short height and opacity transition */
+.diag .srow .swhy { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vmp-x { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .22s ease-out, opacity .2s ease-out; }
+.vmp-x.open { grid-template-rows: 1fr; opacity: 1; }
+.vmp-x > div { overflow: hidden; min-height: 0; }
+.diag .steps .steps { margin: 0; border-top: 0; }
+.diag .steps li.vmp-x { border-bottom: 0; }
+
+/* ---------- Host page ---------- */
+.hst .ents { margin-top: 6px; }
+.hst-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.hst-acts { align-items: center; }
+.hst-cols { align-items: start; }
