@@ -40,6 +40,24 @@ const pct = (v: number | null, d = 0) => (v == null ? "–" : `${(v * 100).toFix
 
 const mapStates = ["ok", "busy", "drain", "errors", "down", "nozone"];
 
+// Waiting for credits on a link over 70% busy is the link being too small, not a slow device: the
+// congestion page calls it "Busy link", so the fabric page, its counts and the port maps say the same.
+const rankOf: Record<string, number> = { down: 0, errors: 1, drain: 2, busy: 3, nozone: 4 };
+function agree(h: FabricHealth): FabricHealth {
+  const moved = new Set<string>();
+  const probs = (h.Problems ?? []).map((p) => {
+    if (p.State !== "drain" || (p.Util ?? 0) < 0.7) return p;
+    moved.add(`${p.Switch}|${p.Port}`);
+    return { ...p, State: "busy", Cause: "Busy link: needs more bandwidth" };
+  });
+  if (!moved.size) return h;
+  probs.sort((x, y) => (rankOf[x.State] ?? 5) - (rankOf[y.State] ?? 5));
+  const maps: Record<string, PortCell[]> = {};
+  for (const [sw, cs] of Object.entries(h.Maps)) maps[sw] = cs.map((c) => (moved.has(`${sw}|${c.Port}`) ? { ...c, State: "busy" } : c));
+  return { ...h, Problems: probs, Maps: maps };
+}
+const healthQ = { queryKey: ["fabrichealth"], queryFn: ({ signal }: { signal: AbortSignal }) => api<FabricHealth>("/api/fabric/health", signal), refetchInterval: 60_000, select: agree };
+
 function PortMap({ name, cells, fabric, pick, sel, title = true }: { name: string; cells: PortCell[]; fabric: string; pick: (port: string) => void; sel?: string; title?: boolean }) {
   const mods = new Map<string, PortCell[]>();
   // "fc1/5" sits in module fc1; port-channels ("port-channel1") share one short "po" row.
@@ -79,7 +97,7 @@ function MapLegend({ cells }: { cells: PortCell[] }) {
 // FabricList is the fabric page: both fabrics side by side, port maps, problem ports and zoning hygiene.
 export function FabricList() {
   const q = useQuery(fabricQ());
-  const hq = useQuery({ queryKey: ["fabrichealth"], queryFn: ({ signal }) => api<FabricHealth>("/api/fabric/health", signal), refetchInterval: 60_000 });
+  const hq = useQuery(healthQ);
   const [{ fabric, kind, pair, page }, set] = useUrlState({ fabric: "", kind: "", pair: 0, page: 0 });
   const [open, setOpen] = useState("");
   const nav = useNavigate();
@@ -144,8 +162,8 @@ export function FabricList() {
         <section className="fz-card" aria-labelledby="h-sym">
           <div><h2 id="h-sym">A/B symmetry</h2></div>
           <div className="fz-facts">
-            <div title="ESXi hosts with HBAs logged in on one fabric only"><small>One-fabric hosts</small><b className={sym.HostsOneFabric ? "crit" : undefined}>{num(sym.HostsOneFabric)}</b></div>
-            <div title="Host HBAs logged in to no polled switch"><small>HBAs offline</small><b className={sym.HBAsNotLoggedIn ? "crit" : undefined}>{num(sym.HBAsNotLoggedIn)}</b></div>
+            <div title="ESXi hosts with HBAs logged in on one fabric only"><small>One-fabric hosts</small><b>{sym.HostsOneFabric ? <Link className="crit" to="/checks?open=host_one_fabric">{num(sym.HostsOneFabric)}</Link> : "0"}</b></div>
+            <div title="Host HBAs logged in to no polled switch"><small>HBAs offline</small><b>{sym.HBAsNotLoggedIn ? <Link className="crit" to="/checks?open=hba_not_logged_in">{num(sym.HBAsNotLoggedIn)}</Link> : "0"}</b></div>
             <div title={`Zones in A minus zones in B: ${num(sym.Zones.A ?? 0)} vs ${num(sym.Zones.B ?? 0)}`}><small>Zone gap</small><b>{num(zoneDiff)}</b></div>
           </div>
         </section>
@@ -200,7 +218,7 @@ export function FabricList() {
 
       {pairs.length > 0 && (
         <details className="fz-fold fz-mapfold">
-          <summary>Port maps<span className="fz-chev" />{mapLook > 0 && <span className="note">{num(mapLook)} to look at</span>}</summary>
+          <summary><span className="fz-chev" />Port maps{mapLook > 0 && <span className="note">{num(mapLook)} to look at</span>}</summary>
           <div className="fz-bar">
             <label className="fz-f"><span className="sr-only">Switch pair</span>
               <select className="sel" value={pair} onChange={(e) => set({ pair: Number(e.target.value) })}>
@@ -354,7 +372,7 @@ export function SwitchPage() {
   const { name = "" } = useParams();
   const q = useQuery({ queryKey: ["switch", name], queryFn: ({ signal }) => api<SwitchDetail>(`/api/fabric/${enc(name)}`, signal) });
   // Same query as the fabric page, so going from there to here costs nothing.
-  const hq = useQuery({ queryKey: ["fabrichealth"], queryFn: ({ signal }) => api<FabricHealth>("/api/fabric/health", signal), refetchInterval: 60_000 });
+  const hq = useQuery(healthQ);
   const fq = useQuery({
     queryKey: ["flowswitch", name],
     queryFn: ({ signal }) => api<{ Switches: FlowSwitch[] | null }>(`/api/flows${qs({ switch: name, limit: 1 })}`, signal),

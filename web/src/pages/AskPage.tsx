@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, arrayLabel, ms, num, postJSON, ratio, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
+import { api, arrayLabel, latState, ms, num, postJSON, ratio, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
 
 type Entry = { q: string; a?: AskAnswer; err?: string };
 
@@ -72,7 +72,8 @@ function RightNow({ onAsk }: { onAsk: (q: string) => void }) {
   }
   const worst = ins.data?.OffNormal?.[0];
   if (worst) {
-    rows.push({ key: "off", s: worst.Ratio >= 4 ? "crit" : "warn", ask: "What is off normal right now?", right: `${ms(worst.NowMs)}, ${ratio(worst.Ratio)}`,
+    // Same rule as Home: red only past the slow line, not on ratio alone.
+    rows.push({ key: "off", s: latState(worst.NowMs, worst.NormalMs, e?.SlowMs, e?.SlowRatio) === "crit" ? "crit" : "warn", ask: "What is off normal right now?", right: `${ms(worst.NowMs)}, ${ratio(worst.Ratio)}`,
       text: <><b>{num(ins.data!.OffNormalTotal)} off normal</b><span className="note"> worst {worst.ID}</span></> });
   }
   const pool = [...(ins.data?.FillingUp ?? [])].filter((p) => p.DaysLeft != null).sort((a, b) => a.DaysLeft! - b.DaysLeft!)[0];
@@ -97,7 +98,7 @@ function RightNow({ onAsk }: { onAsk: (q: string) => void }) {
           return (
             <li key={r.key}>
               {r.to ? <Link to={r.to}>{body}</Link>
-                : r.ask ? <button type="button" onClick={() => onAsk(r.ask!)} title={`Ask: ${r.ask}`}>{body}<span className="ask-go" aria-hidden="true">Ask ›</span></button>
+                : r.ask ? <button type="button" onClick={() => onAsk(r.ask!)} title={`Ask: ${r.ask}`}>{body}<span className="ask-go" aria-hidden="true">›</span></button>
                 : <div>{body}</div>}
             </li>
           );

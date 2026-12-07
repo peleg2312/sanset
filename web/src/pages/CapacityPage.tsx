@@ -56,6 +56,33 @@ function PoolChart({ p }: { p: Pool }) {
         height: 220,
         legend: { show: false },
         cursor: { points: { size: 6 } },
+        // Name the pool-size line at its right end, and dot where the trend meets it.
+        hooks: {
+          draw: [(u) => {
+            const ctx = u.ctx, r = uPlot.pxRatio, tb = p.Total / 2 ** 40;
+            const y = u.valToPos(tb, "y", true);
+            ctx.save();
+            ctx.font = `600 ${11 * r}px Inter, sans-serif`;
+            ctx.fillStyle = "#6a6175";
+            ctx.textAlign = "right";
+            // Below the line when the trend crosses it (the trend runs above it at the right edge).
+            ctx.textBaseline = p.DaysLeft !== null ? "top" : "bottom";
+            ctx.fillText(`Pool size ${bytes(p.Total)}`, u.bbox.left + u.bbox.width - 4 * r, y + (p.DaysLeft !== null ? 4 : -4) * r);
+            if (p.DaysLeft !== null) {
+              const xf = u.valToPos(last + p.DaysLeft * day, "x", true);
+              if (xf >= u.bbox.left && xf <= u.bbox.left + u.bbox.width) {
+                ctx.beginPath();
+                ctx.arc(xf, y, 4 * r, 0, 2 * Math.PI);
+                ctx.fillStyle = "#1e1b2e";
+                ctx.strokeStyle = "#fff";
+                ctx.lineWidth = 1.5 * r;
+                ctx.fill();
+                ctx.stroke();
+              }
+            }
+            ctx.restore();
+          }],
+        },
         series: [{}, ...fc.map(([label, stroke, width, dash]) => ({ label, stroke, width, dash, points: { show: false } }))],
         axes: [
           { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false } },
@@ -78,14 +105,14 @@ function PoolChart({ p }: { p: Pool }) {
   return (
     <>
       <ul className="lat-legend" aria-label="Legend">
-        {fc.map(([label, stroke, , dash], i) => (
+        {fc.slice(0, 2).map(([label, stroke, , dash], i) => (
           <li key={label}>
             <span className="lat-sw" style={{ borderTop: `2px ${dash ? "dashed" : "solid"} ${stroke}` }} aria-hidden="true" />
             {label}<b>{vals[i]}</b>
           </li>
         ))}
       </ul>
-      <div ref={el} role="img" aria-label={`Used space of ${p.Name} with its trend`} />
+      <div ref={el} role="img" aria-label={`Used space of ${p.Name} with its trend, pool size ${bytes(p.Total)}`} />
     </>
   );
 }

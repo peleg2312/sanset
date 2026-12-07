@@ -199,7 +199,9 @@ export function FlowsPage() {
         <div className="fz-kpis">
           <button type="button" className={`fz-k ${off ? "crit" : ""}`} aria-pressed={!show} onClick={() => set("show", "")}><b>{num(off)}</b><span>slow, off their normal</span></button>
           <div className={`fz-k ${offArr ? "crit" : ""}`}><b>{num(offArr)}</b><span>time lost in the array</span></div>
-          <div className={`fz-k ${off - offArr ? "warn" : ""}`}><b>{num(off - offArr)}</b><span>in the fabric or host</span></div>
+          {off - offArr > 0
+            ? <Link className="fz-k warn" to="/congestion" title="Open fabric congestion: slow drain and busy links"><b>{num(off - offArr)}</b><span>in the fabric or host ›</span></Link>
+            : <div className="fz-k"><b>0</b><span>in the fabric or host</span></div>}
           <div className={`fz-k ${without.length ? "warn" : ""}`} title={without.map((x) => `${x.Name}: ${x.Note}`).join("\n") || undefined}>
             <b>{withA.length} / {switches.length}</b><span>switches with SAN Analytics</span>
           </div>
@@ -242,7 +244,7 @@ export function FlowsPage() {
           </select>
         </label>
         <label className="fz-f grow"><span className="sr-only">Filter</span>
-          <FilterInput className="inp" value={dq} aria-label="Filter" placeholder="Host, cluster, WWPN or port" onCommit={(v) => set("q", v)} />
+          <FilterInput className="inp" value={dq} aria-label="Filter" placeholder="Host, cluster or WWPN" onCommit={(v) => set("q", v)} />
         </label>
       </section>
 

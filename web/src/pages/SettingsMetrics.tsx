@@ -40,6 +40,14 @@ function strip(m: MetricsDB): Partial<MetricsDB> {
   return { mode, write_urls: write_urls.map((u) => u.trim()).filter(Boolean), read_url: read_url.trim().replace(/\/+$/, ""), username, password_key, bearer_token_key, ca_file, insecure_skip_verify };
 }
 
+/** "2 × 300Gi = 600Gi": the disk the plan asks for in all, when the size parses. */
+function footprint(m: MetricsDB): string {
+  const r = /^(\d+(?:\.\d+)?)\s*([KMGTP]i?B?|B)?$/i.exec(m.disk_size.trim());
+  if (!r) return `${m.replicas} × ${m.disk_size || "?"} disk`;
+  const n = Number(r[1]) * m.replicas;
+  return `${m.replicas} × ${m.disk_size} = ${Number.isInteger(n) ? n : n.toFixed(1)}${r[2] ?? ""} disk`;
+}
+
 function Field({ label, hint, children, wide, group }: { label: string; hint?: ReactNode; children: ReactNode; wide?: boolean; group?: boolean }) {
   const body = <><span>{label}</span>{children}{hint && <small>{hint}</small>}</>;
   // A group of buttons is not one labelled control: name the group instead.
@@ -94,13 +102,20 @@ export function MetricsTab({ v, ro, demo, save, reset }: { v: MetricsView; ro: b
 
   return (
     <>
-      <Running dep={dep} applied={v.applied} hasPlan={!!v.plan} demo={demo} />
+      {dep.mode && <Running dep={dep} applied={v.applied} hasPlan={!!v.plan} demo={demo} />}
 
       <section className="pn">
         <div className="ph">
-          <h2>Plan a change</h2>
+          <h2>{dep.mode ? "Plan a change" : "Metrics database"}</h2>
           <div className="tools">{reset}<span className="note" title="Changes which pods run and vmagent's flags">Applies with helm upgrade</span></div>
         </div>
+        {/* Nothing set by the chart: one line here, not a near-empty panel of its own. */}
+        {!dep.mode && (
+          <p className="mdb-now">
+            <span className="tag info">Now</span>
+            Not set by the Helm chart{demo ? " in this demo" : ""}. SANset reads metrics from {dep.read_url ? <span className="mono">{dep.read_url}</span> : <b className="crit">nowhere</b>}.
+          </p>
+        )}
         <div className="mdb-mode">
           <div className="seg" role="radiogroup" aria-label="Where metrics are kept">
             <button role="radio" aria-pressed={m.mode === "builtin"} aria-checked={m.mode === "builtin"} disabled={ro} onClick={() => set({ mode: "builtin", ...(m.retention ? {} : BUILTIN) })}>Built-in</button>
@@ -111,7 +126,7 @@ export function MetricsTab({ v, ro, demo, save, reset }: { v: MetricsView; ro: b
             : "Your own VictoriaMetrics; vmagent queues on disk and writes to each URL."}</span>
         </div>
 
-        {m.mode === "builtin" ? (
+        {m.mode === "builtin" ? (<>
           <div key="b" className="set-form mdb-form mdb-b fadein">
             <Field label="Copies" hint="each on its own node" group><div className="seg sm">{[1, 2, 3].map((n) => <button key={n} type="button" disabled={ro} aria-pressed={m.replicas === n} onClick={() => set({ replicas: n })}>{n}</button>)}</div>
             </Field>
@@ -128,7 +143,13 @@ export function MetricsTab({ v, ro, demo, save, reset }: { v: MetricsView; ro: b
               <input className="inp sm" value={m.dedup} disabled={ro} onChange={(e) => set({ dedup: e.target.value.trim() })} />
             </Field>
           </div>
-        ) : (
+          <p className="mdb-sum" aria-live="polite">
+            <span className="muted">In all</span>
+            <b>{footprint(m)}</b>
+            <span>{m.replicas === 1 ? "no second copy if a node fails" : `${m.replicas} nodes each hold all the data`}</span>
+            <span>keeps {m.retention || "?"}</span>
+          </p>
+        </>) : (
           <div key="x" className="set-form mdb-form fadein">
             <Field label="Write URLs" hint="remote write, one per copy you keep, e.g. https://vm01.corp.local:8428/api/v1/write" wide>
               <div className="mdb-urls">

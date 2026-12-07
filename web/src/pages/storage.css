@@ -2,7 +2,7 @@
    Classes are prefixed st- (pages) and pt- (PagedTable). */
 
 /* PagedTable: count line, loading skeleton and the fade while a new sort or filter loads. */
-.pt-count { margin: 0 0 6px; font-size: 12.5px; min-height: 18px; }
+.pt-count { margin: 0 0 6px; font-size: 12.5px; line-height: 18px; height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pt-upd { margin-left: 8px; color: var(--ink-2); display: inline-block; animation: ss-fade .2s ease-out both; }
 .pt-box tbody { transition: opacity .18s ease-out; }
 .pt-busy tbody { opacity: .5; }
@@ -164,8 +164,12 @@
 .st-tbl tr[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 0 var(--ink); }
 
 /* LUN list: a storage group's numbers show once; the next rows of the same group are quiet. */
-.st-rep { opacity: .38; }
-.st-rep .crit, .st-rep .warn { color: var(--ink-2); }
+/* Muted text, not faded: a faded row reads as loading or disabled (the busy table fades too). */
+.st-rep, .st-rep a { color: var(--muted); }
+.st-rep .crit, .st-rep .warn { color: var(--muted); }
+.st-rep b { font-weight: 400 !important; }
+.st-rep .lat-x { display: none; }
+.st-rep .spark { opacity: .3; }
 
 /* 24 h line that fills its column (Spark fluid). */
 .spark.fluid { display: block; width: 100%; min-width: 56px; max-width: 96px; }
@@ -182,16 +186,27 @@
 .st-legend { min-height: 18px; }
 
 /* Slow VMs by cause: the group opens its LUNs, the count lists only its VMs; both read as text until hovered. */
-.vml-clist .cz-group, .vml-clist .cz-cnt { color: var(--ink); text-decoration: none; }
-.vml-clist .cz-group:hover, .vml-clist .cz-cnt:hover { text-decoration: underline; text-underline-offset: 3px; }
-.vml-clist .cz-cnt { padding: 4px 2px; border-radius: 4px; }
+.vml-clist .cz-group { color: var(--ink); text-decoration: none; }
+.vml-clist .cz-group:hover { text-decoration: underline; text-underline-offset: 3px; }
+/* The row's one action: list the cause's VMs. Numbers line up down the list. */
+.vml-causes .vml-clist li { grid-template-columns: 22px minmax(0, 1fr) auto; }
+.vml-clist .btn.cz-cnt { min-width: 76px; justify-content: flex-end; font-variant-numeric: tabular-nums; }
 
 /* VM list KPI tiles: the one whose filter is on reads as pressed (same look as the storage KPI buttons). */
 .vml-kpi[aria-current="true"] { background: var(--line-2); color: var(--ink); box-shadow: inset 0 -3px 0 var(--ink); }
 .vml-kpi:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 
-/* VM list filters: the name box stops at the LUN list's width so the toggles sit beside it, not far right. */
+/* VM list filters: the name box stops at the LUN list's width so the toggles sit beside it, not far right.
+   Same 32 px controls as the LUN and OpenShift filter rows. */
 .vml-filters .inp { max-width: 360px; }
+.pn.vml-filters .inp, .pn.vml-filters .sel { height: 32px; font-size: 13.5px; }
+.pn.vml-filters .seg button, .pn.vml-filters .tog { min-height: 32px; font-size: 13px; }
+/* On a laptop the selects size to the picked option, so "All vCenters" is never cut. */
+@supports (field-sizing: content) {
+  @media (max-width: 1279px) {
+    .pn.vml-filters .sel { field-sizing: content; flex: 0 0 auto; min-width: 0; max-width: 190px; }
+  }
+}
 
 /* Storage group in the LUN list: a quiet link that narrows the list to that group. */
 .st-glink { color: inherit; text-decoration: none; }

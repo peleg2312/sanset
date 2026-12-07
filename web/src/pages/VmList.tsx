@@ -32,7 +32,7 @@ const vmColumns = [
     <span>{c.getValue() || <span className="muted">none</span>}
       {c.row.original.DatastoreNAA && <Link className="sub mono" to={`/luns/${enc(c.row.original.DatastoreNAA)}`}>{platformOf(c.row.original.DatastoreNAA) && platformOf(c.row.original.DatastoreNAA) !== "powermax" ? `${platformName[platformOf(c.row.original.DatastoreNAA)]} ` : ""}{shortNAA(c.row.original.DatastoreNAA)}</Link>}</span>
   ) }),
-  vmCol.accessor("RDMs", { header: "RDMs", size: 60, meta: { num: true }, cell: (c) => c.getValue() ? num(c.getValue() as number) : <span className="muted">0</span> }),
+  vmCol.accessor("RDMs", { header: "RDMs", size: 72, meta: { num: true }, cell: (c) => c.getValue() ? num(c.getValue() as number) : <span className="muted">0</span> }),
   vmCol.accessor("Fabrics", { header: "Fabrics", size: 105, cell: (c) => fabricCell(c.row.original) }),
   vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 120 }),
 ] as never[];
@@ -73,9 +73,9 @@ const hostSorts: [string, string][] = [
 ];
 
 /** A filter that is on or off: a pill with its count, filled when on. */
-function Toggle({ on, onChange, label, count }: { on: boolean; onChange: (v: boolean) => void; label: string; count?: number | null }) {
+function Toggle({ on, onChange, label, count, title }: { on: boolean; onChange: (v: boolean) => void; label: string; count?: number | null; title?: string }) {
   return (
-    <button type="button" className="tog" aria-pressed={on} onClick={() => onChange(!on)}>
+    <button type="button" className="tog" aria-pressed={on} onClick={() => onChange(!on)} title={title}>
       {label}{count != null && <small>{num(count)}</small>}
     </button>
   );
@@ -113,10 +113,13 @@ export function VmList() {
   const s = sum.data?.Summary;
   const iss = s?.Issues ?? {};
   // A tile that filters the list: keeps the name, vCenter and cluster filters; on when its filter is, and a click then turns it off.
-  const kpiTo = (k: "slow" | "problems") => {
+  // Two tiles share the path-problems filter: `tile` names the one clicked, so only it reads as on.
+  const tile = sp.get("tile") ?? "";
+  const tileOn = (k: "slow" | "problems", t = "") => show === k && tile === t;
+  const kpiTo = (k: "slow" | "problems", t = "") => {
     const n = new URLSearchParams();
     for (const x of ["q", "vc", "cluster"]) { const v = sp.get(x); if (v) n.set(x, v); }
-    if (show !== k) n.set(k, "1");
+    if (!tileOn(k, t)) { n.set(k, "1"); if (t) n.set("tile", t); }
     const str = n.toString();
     return `/vms${str ? `?${str}` : ""}`;
   };
@@ -152,9 +155,9 @@ export function VmList() {
       {view === "vms" && (
         <nav className="vml-kpis" aria-label="At a glance">
           {kpi(est.data?.SlowTotal, "VMs slow now", kpiTo("slow"), "crit", "List the slow VMs", show === "slow")}
-          {kpi(iss.single_fabric, "VMs on one fabric", kpiTo("problems"), "warn", "VMs whose paths use only one fabric: no redundancy", show === "problems")}
+          {kpi(iss.single_fabric, "VMs on one fabric", kpiTo("problems", "fabric"), "warn", "List VMs with path problems: one fabric only, or blind paths", tileOn("problems", "fabric"))}
           {kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs offline or unzoned", "/fabric", "warn", "HBAs not logged in to the fabric, or not zoned")}
-          {kpi(iss.path_host_blind, "Blind paths", kpiTo("problems"), "crit", "Paths where the host does not see the LUN", show === "problems")}
+          {kpi(iss.path_host_blind, "Blind paths", kpiTo("problems", "blind"), "crit", "List VMs with path problems: blind paths (the host does not see the LUN), or one fabric only", tileOn("problems", "blind"))}
         </nav>
       )}
       {view === "vms" && est.data && <Causes e={est.data} limit={3} />}
@@ -183,14 +186,14 @@ export function VmList() {
         {view === "vms" && (
           <div className="seg" role="group" aria-label="Show only">
             {/* Counts are in the strip above; the buttons stay short. */}
-            <button type="button" aria-pressed={show === ""} onClick={() => update({ slow: "", problems: "", cause: "" })}>All</button>
-            <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "", cause: "" })}>Slow now</button>
-            <button type="button" aria-pressed={show === "problems"} onClick={() => update({ problems: "1", slow: "", cause: "" })}>Path problems</button>
+            <button type="button" aria-pressed={show === ""} onClick={() => update({ slow: "", problems: "", cause: "", tile: "" })}>All</button>
+            <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "", cause: "", tile: "" })}>Slow now</button>
+            <button type="button" aria-pressed={show === "problems"} onClick={() => update({ problems: "1", slow: "", cause: "", tile: "" })}>Path problems</button>
           </div>
         )}
         {view === "vms" && show !== "slow" && <Toggle on={f.rdm} onChange={(v) => set("rdm", v ? "1" : "")} label="Has RDMs" />}
-        {f.host && <Toggle on onChange={() => set("host", "")} label={`Host ${f.host}`} />}
-        {cause && <Toggle on onChange={() => set("cause", "")} label={causeName} />}
+        {f.host && <Toggle on onChange={() => set("host", "")} label={`Host ${f.host}`} title="Remove this filter" />}
+        {cause && <Toggle on onChange={() => set("cause", "")} label={causeName} title="Remove this filter" />}
         {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
       </section>
 
@@ -205,6 +208,7 @@ export function VmList() {
             onSort={(s) => set("sort", s)}
             sortable={{ name: "name", vc: "vc", cluster: "cluster", datastore: "datastore", lat: "-lat", rlat: "-rlat", iops: "-iops", RDMs: "-rdms", Fabrics: "fabrics" }}
             label="VMs"
+            note="Latency and IOPS: Aria, 15-minute average"
             onClear={active ? clear : undefined}
             rowHeight={46}
             fit
@@ -225,7 +229,6 @@ export function VmList() {
           />
         )}
       </section>
-      {view === "vms" && <p className="note">Inventory from kuparashit; latency and IOPS from Aria, 15-minute average.</p>}
     </>
   );
 }

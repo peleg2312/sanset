@@ -69,20 +69,20 @@ function phase(r: PVRow) {
 const col = createColumnHelper<PVRow>();
 const columns = [
   col.accessor("Claim", {
-    id: "claim", header: "Claim", size: 230, cell: (c) => {
+    id: "claim", header: "Claim", size: 260, cell: (c) => {
       const r = c.row.original;
       return <><b title={r.Claim || r.PV}>{r.Claim ? r.Claim.split("/").slice(1).join("/") : <span className="muted">no claim</span>}</b><span className="sub">{r.Namespace ? `${r.Namespace}, ` : ""}{r.Cluster}</span></>;
     },
   }),
   col.display({ id: "lat", header: "Write latency", size: 125, meta: { num: true }, cell: (c) => { const k = statKey(c.row.original); return k ? <LatencyCell kind={k[0]} name={k[1]} /> : <span className="muted">–</span>; } }),
   col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => { const k = statKey(c.row.original); return k ? <SparkCell kind={k[0]} name={k[1]} /> : null; } }),
-  col.display({ id: "dev", header: "LUN", size: 190, cell: (c) => device(c.row.original) }),
+  col.display({ id: "dev", header: "LUN", size: 170, cell: (c) => device(c.row.original) }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => <span title={c.row.original.StorageClass ? `Storage class ${c.row.original.StorageClass}` : undefined}>{bytes(c.getValue()) || <span className="muted">–</span>}</span> }),
   col.accessor("Pods", { id: "pods", header: "Used by", size: 150, cell: (c) => phase(c.row.original) }),
 ] as never[];
 // Under 1280 px the namespace list takes room beside the table: no 24 h line, and the long text columns
 // give way so Size and the latency header stay whole.
-const narrowSize: Record<string, number> = { claim: 190, lat: 130, dev: 160, size: 80, pods: 120 };
+const narrowSize: Record<string, number> = { claim: 215, lat: 118, dev: 150, size: 72, pods: 115 };
 const narrowColumns = columns.filter((c: { id?: string }) => c.id !== "spark").map((c: { id?: string }) => ({ ...c, size: narrowSize[c.id ?? ""] })) as never[];
 
 function Bar({ c }: { c: OCPCluster }) {
@@ -228,6 +228,7 @@ export function OcpPage() {
             onSort={(v) => set("sort", v === "-lat" ? "" : v)}
             sortable={{ claim: "claim", lat: "-lat", size: "-size", pods: "-pods" }}
             label="volumes"
+            note="Latency is the backing storage group's or volume's"
             onClear={filtered ? clear : undefined}
             rowHeight={46}
             fit

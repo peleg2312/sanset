@@ -1,41 +1,90 @@
-/* Daily report (/report): compact on screen, A4 on paper. */
-.rp { display: flex; flex-direction: column; gap: 12px; max-width: 1000px; }
-.rp-head small { margin-left: 10px; }
-.rp-head input[type="date"] { height: 30px; border: 1px solid var(--line); border-radius: 7px; padding: 0 8px; font: inherit; font-size: 13px; background: #fff; }
-.rp-body { padding: 10px 16px 12px; display: flex; flex-direction: column; gap: 8px; }
-.rp-sum { margin: 0; font-weight: 500; }
-.rp-stale { margin: 0; font-weight: 600; color: var(--warning); }
-.rp-body > .note { margin: 0; }
-.rp-link { font-size: 13px; }
-.rp-counts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--ink-2); }
-.rp-counts b { font-variant-numeric: tabular-nums; }
-.rp-counts .crit b { color: var(--critical); }
-.rp-counts .warn b { color: var(--warning); }
-.rp-counts .ok b { color: var(--ok); }
-.rp-tbl h3 { font-size: 14px; margin: 4px 0; }
-.rp-tbl h3 small { margin-left: 8px; font: 400 12px Inter, sans-serif; color: var(--muted); }
-.rp-tbl table { width: 100%; font-size: 12.5px; }
-.rp-tbl td { overflow-wrap: anywhere; }
-.rp-sev.crit { color: var(--critical); font-weight: 600; }
-.rp-sev.warn { color: var(--warning); font-weight: 600; }
-.rp-foot { margin: 2px; }
+/* Daily report (/report): one calm document panel on screen, A4 on paper.
+   Classes use the dr- prefix: rp-* belongs to the Replication page (storage.css). */
+.dr { display: flex; flex-direction: column; gap: 12px; max-width: 1040px; }
+.dr-head h1 small { margin-left: 10px; }
+.dr-head input[type="date"] { height: 32px; border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; font: 500 13px Inter, sans-serif; color: var(--ink-2); background: #fff; }
+.dr-doc { padding: 0; }
+.dr-sec { padding: 14px 20px 16px; display: flex; flex-direction: column; gap: 8px; }
+.dr-sec + .dr-sec { border-top: 1px solid var(--line-2); }
+.dr-sh { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.dr-sh h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.dr-open { font-size: 12.5px; font-weight: 500; color: var(--muted); text-decoration: none; }
+.dr-open:hover, .dr-open:focus-visible { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.dr-sum { margin: 0; color: var(--ink-2); }
+.dr-sec > .note { margin: 0; }
+.dr-top { gap: 6px; padding-top: 16px; }
+.dr-verdict { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.dr-verdict b { font: 600 17px Sora, sans-serif; }
+.dr-verdict b.crit { color: var(--ink); }
+.dr-verdict b.crit::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--critical); margin-right: 8px; vertical-align: 2px; }
+.dr-verdict b.ok { color: var(--ok); }
+.dr-stale { font-size: 13px; font-weight: 600; color: var(--warning); }
+.dr-verdict .note { font-size: 13px; }
+.dr-counts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 3px 16px; font-size: 13px; color: var(--ink-2); }
+.dr-counts b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.dr-counts .crit b { color: var(--critical); }
+.dr-counts .warn b { color: var(--warning); }
+.dr-counts .zero { color: var(--muted); }
+.dr-counts .zero b { color: var(--muted); font-weight: 500; }
+/* Tables: two narrow ones share a row; wide ones take the full width. Text wraps, never runs past the panel. */
+.dr-tbls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 24px; }
+.dr-tbl { grid-column: 1 / -1; min-width: 0; }
+.dr-tbl.half { grid-column: auto; }
+.dr-tbl h3 { font: 600 13px Inter, sans-serif; margin: 6px 0 4px; color: var(--ink); }
+.dr-tbl h3 small { margin-left: 8px; font: 400 12px Inter, sans-serif; color: var(--muted); }
+.dr-tbl table { width: 100%; font-size: 12.5px; table-layout: auto; }
+.dr-tbl th { position: static; background: none; padding: 4px 8px; font-size: 11.5px; border-bottom: 1px solid var(--line); }
+.dr-tbl td { padding: 5px 8px; vertical-align: top; overflow-wrap: anywhere; white-space: normal; border-bottom: 1px solid #f3ece3; }
+.dr-tbl tr:last-child td { border-bottom: 0; }
+.dr-tbl .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dr-tbl td a { font-weight: 500; }
+.dr-sev { font-weight: 600; white-space: nowrap; }
+.dr-sev.crit { color: var(--critical); }
+.dr-sev.warn { color: var(--warning); }
+.dr-note { font-size: 12.5px; }
+.dr-foot { margin: 0 2px; font-size: 12px; }
+@media (max-width: 1100px) { .dr-tbls { grid-template-columns: 1fr; } }
+
+/* Health scores page and the health badge (classes from storage.css / styles.css, refined here). */
+.hs-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.hs-tiles .hs-tile { padding: 9px 14px; min-width: 0; }
+.hs-tiles .hs-tile b { font-size: 21px; line-height: 1.2; }
+.hs-tiles .hs-tile > small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.hs-tiles .hs-tile:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.hs-how { margin: 0; align-self: baseline; }
+.hs-how[open] { flex-basis: 100%; }
+.hs-how p { margin: 6px 0 0; font-size: 13px; color: var(--ink-2); max-width: 760px; }
+.hs-tbl .hs-score { color: var(--ink); background: #f3ece3; font-weight: 600; }
+.hs-tbl .hs-score.poor { color: var(--critical); background: #cf3f1c14; box-shadow: inset 0 0 0 1px #cf3f1c40; }
+.hs-tbl .hs-score.fair { color: var(--warning); background: #8a5a0012; box-shadow: inset 0 0 0 1px #8a5a0038; }
+.hs-tbl .hs-score.good { color: var(--ok); background: transparent; box-shadow: inset 0 0 0 1px currentColor; opacity: .85; }
+.hs-tbl th:nth-child(4) { width: 132px; }
+.hs-tbl td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hs-tbl .hs-open > td { white-space: normal; overflow: visible; }
+.hs-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.hs-row .hs-chev { display: inline-block; width: 10px; margin-right: 4px; text-align: center; color: var(--muted); transition: transform .15s; }
+.hs-row.on .hs-chev { transform: rotate(90deg); }
+.hs-empty { display: flex; align-items: center; gap: 10px; }
+.hs-badge .hs-of { font: 500 11px Inter, sans-serif; text-transform: none; letter-spacing: 0; opacity: .7; margin-left: -3px; }
+.hs-badge:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 @page { size: A4; margin: 12mm 11mm; }
 @media print {
   body.print-report { background: #fff; font-size: 11px; }
-  body.print-report .top, body.print-report .hz, body.print-report .nav, body.print-report .rp-noprint, body.print-report .rp-link { display: none !important; }
+  body.print-report .top, body.print-report .hz, body.print-report .nav, body.print-report .dr-noprint, body.print-report .dr-open { display: none !important; }
   body.print-report .shell { display: block; min-height: 0; }
   body.print-report main { padding: 0; gap: 0; }
-  body.print-report .rp { max-width: none; gap: 6px; }
-  body.print-report .rp h1 { font-size: 18px; }
-  body.print-report .rp h2 { font-size: 13px; }
-  body.print-report .pn { border-color: #ccc; border-radius: 4px; box-shadow: none !important; break-inside: avoid; }
-  body.print-report .ph { padding: 4px 8px; }
-  body.print-report .rp-body { padding: 4px 8px 6px; gap: 4px; }
-  body.print-report .rp-tbl { break-inside: avoid; }
-  body.print-report .rp-tbl table { font-size: 9.5px; }
-  body.print-report .rp-tbl th, body.print-report .rp-tbl td { padding: 2px 4px; }
-  body.print-report .rp-counts { font-size: 10px; }
+  body.print-report .dr { max-width: none; gap: 6px; }
+  body.print-report .dr h1 { font-size: 18px; }
+  body.print-report .dr-sh h2 { font-size: 13px; }
+  body.print-report .dr-doc { border: 0; box-shadow: none !important; border-radius: 0; }
+  body.print-report .dr-sec { padding: 6px 0 8px; gap: 4px; break-inside: avoid; }
+  body.print-report .dr-verdict b { font-size: 14px; }
+  body.print-report .dr-tbls { grid-template-columns: 1fr 1fr; gap: 4px 16px; }
+  body.print-report .dr-tbl { break-inside: avoid; }
+  body.print-report .dr-tbl table { font-size: 9.5px; }
+  body.print-report .dr-tbl th, body.print-report .dr-tbl td { padding: 2px 4px; }
+  body.print-report .dr-counts { font-size: 10px; }
   body.print-report a { color: inherit; text-decoration: none; }
   body.print-report * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

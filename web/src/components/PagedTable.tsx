@@ -50,7 +50,8 @@ export function PagedTable<T>(props: {
   sortable: Record<string, string>; // column id -> server sort key; "-key" sorts descending on the first click (latency, counts)
   label: string;
   height?: number;
-  onClear?: () => void; // a filter is on: shows the "N match" line and "Clear filters" in the empty state
+  onClear?: () => void; // a filter is on: the line above the table says "N match"; "Clear filters" in the empty state
+  note?: string; // the line above the table while no filter is on (default: the row count)
   rowHeight?: number; // first guess per row; rows are measured once drawn
   fit?: boolean; // one-line cells that end in an ellipsis: columns may shrink to 75% of their size before the box scrolls sideways
 }) {
@@ -122,9 +123,9 @@ export function PagedTable<T>(props: {
   const filtered = !!props.onClear;
   return (
     <div className="pt">
-      {/* The page header already shows the full count: the line shows only when a filter narrows it. */}
-      <p className={filtered ? "note pt-count" : "sr-only"} aria-live="polite">
-        {q.isPending ? `Loading ${label}…` : <>{num(total)} {label}{filtered ? " match" : ""}</>}
+      {/* Always one line tall, so the table does not jump when a filter turns on: "N match" then, else the page's note. */}
+      <p className="note pt-count" aria-live="polite">
+        {q.isPending ? `Loading ${label}…` : filtered || !props.note ? <>{num(total)} {label}{filtered ? " match" : ""}</> : props.note}
         {q.isPlaceholderData && <span className="pt-upd">updating…</span>}
       </p>
       <div ref={box} className={`scroll pt-box${q.isPlaceholderData ? " pt-busy" : ""}`} style={empty ? { height: "auto" } : props.height != null ? { height: props.height } : { height: `calc(100dvh - ${top}px - 16px)`, minHeight: 360 }} tabIndex={0} aria-label={`${label} table`} aria-busy={busy} onScroll={onScroll}>

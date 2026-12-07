@@ -5,6 +5,7 @@ import { api, arrayLabel, issueText, latState, ms, num, ratio, type ArrayHealth,
 import { Failed, Loading } from "../components/Status";
 import { Sev } from "../components/Sev";
 import { ChangeList } from "../components/ChangeList";
+import { ageText, useFreshness } from "../components/Stale";
 import "./home.css";
 
 const enc = encodeURIComponent;
@@ -29,6 +30,10 @@ function kilo(n: number): string {
 // Arrays by IOPS: one even grid of tiles, busiest first, coloured by how far their worst storage group is from normal.
 // Every off-normal array gets a tile; calm arrays fill the grid to whole rows of five; the calm tail folds into one line.
 function Treemap({ e }: { e: Estate }) {
+  // Arrays whose Unisphere is stale show faded, with the age in the tooltip: their IOPS is not live.
+  const f = useFreshness().data;
+  const oldSrc = new Map((f?.Sources ?? []).filter((x) => x.Stale && x.Type === "unisphere").map((x) => [x.Name, x]));
+  const old = (a: string) => oldSrc.get(f?.Arrays[a] ?? "");
   const arrays = [...(e.Arrays ?? [])].sort((a, b) => b.IOPS - a.IOPS);
   if (!arrays.length) return <div className="empty">No array metrics yet.</div>;
   // Warn when the worst group is close to the slow rule: within 80% of slowMs and already past the ratio.
@@ -45,10 +50,11 @@ function Treemap({ e }: { e: Estate }) {
       <div className="hm-arrs">
         {shown.map((a) => {
           const st = a.SlowGroups > 0 ? "crit" : drift(a) ? "warn" : "";
+          const o = old(a.Array);
           return (
             // An off-normal tile opens its worst storage group's LUNs (as Also off normal does); a calm one the heatmap.
-            <Link key={a.Array} className={`hm-arr ${st}`} to={st && a.Worst ? `/luns?array=${enc(a.Array)}&group=${enc(a.Worst)}` : "/heatmap"}
-              title={`${a.Groups} storage groups, worst ${a.Worst} at ${ms(a.WorstNow)}${st ? `, ${ratio(a.Ratio)} normal` : ""}`}>
+            <Link key={a.Array} className={`hm-arr ${st}${o ? " old" : ""}`} to={st && a.Worst ? `/luns?array=${enc(a.Array)}&group=${enc(a.Worst)}` : "/heatmap"}
+              title={`${o ? `Stale: numbers ${ageText(o.AgeSeconds ?? 0)} old (${o.Name}). ` : ""}${a.Groups} storage groups, worst ${a.Worst} at ${ms(a.WorstNow)}${st ? `, ${ratio(a.Ratio)} normal` : ""}`}>
               <span className="hm-arr-t"><b>{arrayLabel(a.Array)}</b>{st && <em>{ratio(a.Ratio)}</em>}</span>
               <span className="hm-arr-s">{kilo(a.IOPS)} IOPS{st && <span className="note"> · {a.Worst}</span>}</span>
               <i className="hm-arr-bar" aria-hidden="true"><i style={{ width: `${Math.max(2, (a.IOPS / max) * 100)}%` }} /></i>
@@ -99,8 +105,8 @@ function ProbRow({ p }: { p: Prob }) {
 function Problems({ rows, pending, noMetrics }: { rows: Prob[]; pending: boolean; noMetrics: boolean }) {
   const [all, setAll] = useState(false);
   return (
-    <section className="pn hm-pn" aria-labelledby="problems" id="problems-panel">
-      <div className="ph"><h2 id="problems">Open problems<span className="count">{num(rows.length)}</span></h2></div>
+    <section className="pn hm-pn hm-first" aria-labelledby="problems" id="problems-panel">
+      <div className="ph"><h2 id="problems">Open problems<span className={`count${rows.some((r) => r.s === "crit") ? " crit" : ""}`}>{num(rows.length)}</span></h2><span className="note">Worst first</span></div>
       {rows.length === 0 ? (pending ? <Loading what="open problems" /> : <div className="empty">{noMetrics ? "No topology problems. Latency is unknown: metrics are not reachable." : "Nothing is off normal right now."}</div>) : (
         <>
           <ul className="hm-rows">{rows.slice(0, TOP).map((p) => <ProbRow key={p.key} p={p} />)}</ul>
@@ -217,7 +223,7 @@ export function Home() {
           <Link key={to} to={to} className={st} title={tip}><b>{n}</b> {label}</Link>
         ))}
       </nav>
-      <div className="hm-grid">
+      <div className="hm-grid hm-lead">
         <Problems rows={rows} pending={est.isPending} noMetrics={est.isError} />
         <section className="pn hm-pn" aria-labelledby="h-off">
           <div className="ph"><h2 id="h-off">Also off normal</h2><span className="note">Write latency vs 4-week normal</span></div>
@@ -245,15 +251,16 @@ export function Home() {
         <div className="ph"><h2 id="h-arrays">Arrays by IOPS</h2><span className="note">Worst storage group vs 4-week normal</span></div>
         {e ? <Treemap e={e} /> : est.isPending ? <Loading what="array metrics" /> : <div className="empty">Metrics are not reachable, so array health is unknown.</div>}
       </section>
-      <div className="hm-grid">
-        <section className="pn hm-pn" aria-labelledby="h-space">
+      {/* Space and topology risks: two short lists in one quiet panel, below the live problems. */}
+      <div className="pn hm-pair">
+        <section className="hm-half" aria-labelledby="h-space">
           <div className="ph"><h2 id="h-space">Running out of space</h2><span className="note">30-day trend</span></div>
           {pools.length === 0 ? (cap.isPending ? <Loading what="pools" /> : <div className="empty">No pool is growing toward full.</div>) : (
             <>
               <ul className="hm-rows">
                 {pools.map((p) => (
                   <li key={p.Platform + p.Array + p.Name}>
-                    <span className="hm-pt"><Link to="/capacity">{p.Name}</Link> <span className="note">{arrayLabel(p.Array)}</span></span>
+                    <span className="hm-pt"><Link to="/capacity">{arrayLabel(p.Array)}</Link> <span className="note">{p.Name}</span></span>
                     <b className={`hm-r${p.DaysLeft! < 90 ? " crit" : ""}`}>{Math.round(p.DaysLeft!)} days</b>
                   </li>
                 ))}
@@ -262,9 +269,9 @@ export function Home() {
             </>
           )}
         </section>
-        <section className="pn hm-pn" aria-labelledby="h-risk">
+        <section className="hm-half" aria-labelledby="h-risk">
           <div className="ph"><h2 id="h-risk">Topology risks</h2><span className="note">Latest inventory</span></div>
-          {risks.length === 0 ? <div className="empty">No data problems found.</div> : (
+          {risks.length === 0 ? <div className="empty">No topology risks found.</div> : (
             <>
               <ul className="hm-rows">
                 {risks.map(([kind, n]) => <li key={kind}><span className="hm-pt"><Link to="/reclaim">{issueText[kind] ?? kind}</Link></span><b className="hm-r">{num(n)}</b></li>)}

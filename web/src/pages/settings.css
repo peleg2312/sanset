@@ -139,3 +139,14 @@
 .set-tags h3 small { font: 400 12.5px Inter, sans-serif; color: var(--muted); margin-left: 6px; }
 .set-tags textarea { width: 100%; font-size: 12.5px; resize: vertical; }
 .set-tagbar { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12.5px; }
+
+/* Metrics database: the "now" line when the chart sets nothing, and the plan's total. */
+.mdb-now { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 10px 16px; font-size: 13.5px; color: var(--ink-2); border-bottom: 1px solid var(--line-2); background: var(--sand-2); }
+.mdb-now .tag { font-size: 11px; }
+.mdb-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 12px 16px 14px; padding: 9px 12px; border-radius: 8px; background: var(--sand-2); font-size: 13.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.mdb-sum b { color: var(--ink); font-weight: 600; }
+.mdb-sum > span + span::before, .mdb-sum b + span::before { content: "·"; margin-right: 14px; color: var(--muted); }
+/* Fabric colour dot next to an MDS source's fabric, as on the fabric pages. */
+.set-fab { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin: 0 5px 1px 2px; background: var(--muted); vertical-align: middle; }
+.set-fab.fa { background: var(--fabric-a); }
+.set-fab.fb { background: var(--fabric-b); }

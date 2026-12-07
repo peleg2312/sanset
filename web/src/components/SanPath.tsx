@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { arrayLabel, enc, latState, ms, shortNAA, type FEPortHealth, type GroupHealth, type HopHealth, type Measure, type PathRow, type Platform, type PortHealth, type VolumeHealth } from "../api";
+import { arrayLabel, enc, latState, ms, ratio, shortNAA, type FEPortHealth, type GroupHealth, type HopHealth, type Measure, type PathRow, type Platform, type PortHealth, type VolumeHealth } from "../api";
 
 // The SAN path, drawn as one SVG: VM and ESXi host on the left, one lane per
 // fabric in the middle (a row per HBA: HBA, fabric interconnect, MDS port,
@@ -107,16 +107,16 @@ function feState(fe: Map<string, FEPortHealth> | undefined, array: string, port:
   return { state: st, sub: `${Math.round(h.Busy)}% busy` };
 }
 
-/** PowerMax arrays by the last digits of their serial, as Unisphere shows them. */
-function pmaxName(a: string): string {
-  return /^\d{9,}$/.test(a) ? `PMAX ${a.slice(-4)}` : arrayLabel(a);
-}
+/** PowerMax arrays as every page names them ("PMAX …0412"). */
+const pmaxName = arrayLabel;
+/** The LUN list filtered to one storage group: the group's own page. */
+const groupLink = (array: string, group: string) => `/luns?group=${enc(gkey(array, group))}`;
 
 export function groupState(h: GroupHealth | undefined, hops?: HopHealth): { state: State; sub: string } {
   if (!h || h.Now == null) return { state: hops ? "unknown" : "none", sub: hops ? "no stats" : "" };
   const st = latState(h.Now, h.Normal, hops?.SlowMs, hops?.SlowRatio);
   const x = h.Normal ? h.Now / h.Normal : 0;
-  return { state: st === "none" ? "ok" : st, sub: `${ms(h.Now)}${x >= 1.5 ? `, ${x >= 10 ? Math.round(x) : x.toFixed(1)}x normal` : h.Normal != null ? ", normal" : ""}` };
+  return { state: st === "none" ? "ok" : st, sub: `${ms(h.Now)}${x >= 1.5 ? `, ${ratio(x)} normal` : h.Normal != null ? ", normal" : ""}` };
 }
 
 /** Rows for the lanes: one per HBA (grouped) or one per HBA and zoned array port (all). */
@@ -271,7 +271,7 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
         out.push({
           state: st.state, at: `group:${k}`, title: d.group,
           text: `on ${arrayLabel(d.array)} averages ${ms(g.Now)} write against a 4-week normal of ${ms(g.Normal)}${n > 1 ? `; ${n} of this VM's disks are in it` : ""}.`,
-          link: { to: "/heatmap", label: "Open heatmap" },
+          link: { to: groupLink(d.array, d.group), label: "Open group" },
         });
       }
     }
@@ -403,7 +403,7 @@ export function SanPath(props: {
       group = { label: "Storage", value: "not known", sub: "no array data", state: "unknown" };
     } else {
       const [array, g] = k.split("/");
-      group = { at: `group:${k}`, label: pmaxName(array), title: `PowerMax ${array}`, value: g || "no storage group", sub: g ? gs.sub : "LUN in no group", state: g ? gs.state : "crit", to: "/heatmap" };
+      group = { at: `group:${k}`, label: pmaxName(array), title: `PowerMax ${array}`, value: g || "no storage group", sub: g ? gs.sub : "LUN in no group", state: g ? gs.state : "crit", to: g ? groupLink(array, g) : undefined };
     }
     const devLabel = (d: Disk) => (d.platform === "netapp" ? "NetApp LUN" : d.platform === "powerflex" ? "PowerFlex volume" : d.platform === "powermax" ? `PowerMax ${kind(d) === "RDM" ? "RDM" : "LUN"}` : `${kind(d)} LUN`);
     const devValue = (d: Disk) => (d.platform === "netapp" ? vols.get(d.naa)?.Name || devName(d) : devName(d));

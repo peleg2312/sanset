@@ -11,7 +11,7 @@ const kinds: [string, string][] = [["lun", "Unused LUNs"], ["datastore", "Empty 
 const kindName = Object.fromEntries(kinds);
 const PAGE = 15;
 
-const objWord: Record<string, string> = { lun: "LUN", datastore: "Datastore", powerflex: "Volume", pv: "PV" };
+const objWord: Record<string, string> = { lun: "LUN", datastore: "Datastore", powerflex: "PowerFlex volume", pv: "PV" };
 const countWord: Record<string, string> = { lun: "LUNs", datastore: "datastores", powerflex: "volumes", pv: "PVs" };
 
 // Examples often end by repeating the risk name ("x: RDM that no host sees"); keep only the new part.
@@ -193,6 +193,7 @@ export function ReclaimPage() {
                     {r.Kind === "single_fabric"
                       ? (r.Examples ?? []).map((e, i) => <span key={e}>{i > 0 && ", "}<Link to={refLink("vm", e)}>{e.split("/").slice(1).join("/")}</Link></span>)
                       : (r.Examples ?? []).map((e, i) => <span key={e}>{i > 0 && "; "}<Example text={example(e, issueText[r.Kind] ?? r.Kind)} kind={r.Kind} /></span>)}
+                    {r.Count > (r.Examples ?? []).length && (r.Examples ?? []).length > 0 && <span className="muted">{r.Kind === "single_fabric" ? "," : ";"} {num(r.Count - (r.Examples ?? []).length)} more</span>}
                   </td>
                 </tr>
               ))}

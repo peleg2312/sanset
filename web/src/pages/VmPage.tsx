@@ -159,7 +159,7 @@ export function VmPage() {
             {ranges.map((r) => <button key={r} type="button" aria-pressed={range === r} onClick={() => set("range", r === "6h" ? "" : r)}>{rangeLabel[r]}</button>)}
           </div>
         </div>
-        <div className="pb"><LatencyChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} /></div>
+        <div className="pb"><LatencyChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} normal={hops?.Write.Normal} /></div>
       </section>
 
       <PathChanges related={`vm:${vc}/${name}`} what="this VM's storage path" />
@@ -340,7 +340,7 @@ function storageOf(x: Disk, vols: Map<string, VolumeHealth>): [string, string] {
     const [svm, vol] = v.Pool.split("/");
     return [vol, `NetApp ${v.System}, SVM ${svm}`];
   }
-  if (x.platform === "powermax") return [x.group || "no storage group", `PowerMax ${arrayLabel(x.array).replace(/^PMAX /, "")}`];
+  if (x.platform === "powermax") return [x.group || "no storage group", x.array ? arrayLabel(x.array) : "PowerMax"];
   return ["not known", "not in Unisphere, PowerFlex or Harvest"];
 }
 

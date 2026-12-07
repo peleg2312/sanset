@@ -156,6 +156,7 @@ export function LunList() {
           onSort={setSort}
           sortable={{ naa: "naa", lat: "-lat", iops: "-iops", kind: "kind", group: "group", size: "-size" }}
           label="LUNs"
+          note="Latency and IOPS are the storage group's; shown once per group"
           onClear={active ? clear : undefined}
           rowHeight={46}
           fit

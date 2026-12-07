@@ -149,7 +149,6 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 /* Port numbers show only on ports that need a look, or on hover and focus. */
 .fz button.pc.ok, .fz button.pc.unused { color: transparent; }
 .fz button.pc.ok:hover, .fz button.pc.ok:focus-visible, .fz button.pc.unused:hover, .fz button.pc.unused:focus-visible, .fz button.pc.sel { color: var(--ink-2); }
-.fz-mapfold > summary .note { margin-left: 4px; }
 .fz-mapfold > .fz-bar { border-bottom: 1px solid var(--line-2); }
 
 /* Row actions appear on row hover or focus (always on touch screens). */
@@ -288,3 +287,30 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 .chk-start .fz-what { margin-top: 0; grid-template-columns: 1fr; align-content: start; gap: 12px; }
 .chk-start .fz-what-key { flex-direction: column; gap: 4px; }
 @media (max-width: 1100px) { .chk-start { grid-template-columns: 1fr; } }
+
+/* Replication: fixed widths for the short columns, so names, "Last transfer" and "async mirror" are not cut at 1180. */
+.rp-tbl.rp-srdf th:nth-child(1), .rp-tbl.rp-snapmirror th:nth-child(1) { width: 120px; }
+.rp-tbl.rp-srdf th:nth-child(2) { width: 100px; }
+.rp-tbl.rp-srdf th:nth-child(4) { width: 110px; }
+.rp-tbl.rp-srdf th:nth-child(5) { width: 100px; }
+.rp-tbl.rp-srdf th:nth-child(6) { width: 92px; }
+.rp-tbl.rp-srdf th:nth-child(7) { width: 56px; }
+.rp-tbl.rp-srdf th:nth-child(8) { width: 104px; }
+.rp-tbl.rp-snapmirror th:nth-child(2) { width: 90px; }
+.rp-tbl.rp-snapmirror th:nth-child(3), .rp-tbl.rp-snapmirror th:nth-child(4) { width: auto; }
+.rp-tbl.rp-snapmirror th:nth-child(5) { width: 110px; }
+.rp-tbl.rp-snapmirror th:nth-child(6) { width: 60px; }
+.rp-tbl.rp-snapmirror th:nth-child(7) { width: 104px; }
+.rp-tbl.rp-snapmirror th:nth-child(8) { width: 72px; }
+.rp-foot b { color: var(--ink); font-weight: 600; }
+
+/* Impact start: the FI card runs full width under the fabrics, domains in columns, all visible without scrolling. */
+.fz-start .fz-start-fi { grid-column: 1 / -1; }
+.fz-start-fi .fz-rows { max-height: none; overflow: visible; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); column-gap: 28px; }
+.fz-start-fi .fz-rows > li:last-child { border-bottom: 1px solid var(--line-2); }
+
+/* Heatmap: the array filter chip from a Home tile. */
+.fz-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff; font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.fz-chip button { all: unset; cursor: pointer; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); font-size: 14px; line-height: 1; }
+.fz-chip button:hover { background: #f1ebe3; color: var(--ink); }
+.fz-chip button:focus-visible { outline: 2px solid #e4572e; }

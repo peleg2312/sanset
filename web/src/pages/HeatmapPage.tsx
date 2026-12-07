@@ -99,15 +99,21 @@ function patterns(d: Heatmap): Pattern[] {
 }
 
 export function HeatmapPage() {
-  const [{ platform, range: rng, by, rows, hide, limit }, set] = useUrlState({ platform: "", range: "24h", by: "latency", rows: "baseline", hide: 0, limit: 15 });
+  const [{ platform, range: rng, by, rows, hide, limit, array }, set] = useUrlState({ platform: "", range: "24h", by: "latency", rows: "baseline", hide: 0, limit: 15, array: "" });
   const [sel, setSel] = useState<[number, number] | null>(null);
   const [focus, setFocus] = useState<[number, number] | null>(null);
   const grid = useRef<HTMLDivElement>(null);
   const pick = useCallback((ri: number, i: number) => { setSel([ri, i]); setFocus([ri, i]); }, []);
   const q = useQuery({
-    queryKey: ["heatmap", platform, rng, rows, hide, limit],
-    queryFn: ({ signal }) => api<Heatmap>(`/api/heatmap${qs({ platform, range: rng, sort: rows, min_iops: hide || undefined, limit })}`, signal),
+    queryKey: ["heatmap", platform, rng, rows, hide, array ? 5000 : limit, array],
+    // ?array= (from a Home array tile): the API does not filter by array yet, so ask for every row and keep that array's.
+    queryFn: ({ signal }) => api<Heatmap>(`/api/heatmap${qs({ platform, range: rng, sort: rows, min_iops: hide || undefined, limit: array ? 5000 : limit, array: array || undefined })}`, signal),
     placeholderData: keepPreviousData,
+    select: (h: Heatmap) => {
+      if (!array) return h;
+      const all = h.Rows.filter((r) => r.Array === array);
+      return { ...h, Rows: all.slice(0, limit), Total: all.length };
+    },
   });
   const cells = q.data?.Cells;
   const labels = useMemo(() => (cells ?? []).map((t) => time(t, rng)), [cells, rng]);
@@ -156,6 +162,9 @@ export function HeatmapPage() {
       <StaleNote types={["unisphere", "powerflex"]} />
       {d.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
       <section className="pn fz-bar" aria-label="Filters">
+        {array && (
+          <span className="fz-chip">{arrayLabel(array)}<button type="button" aria-label="Show every array" title="Show every array" onClick={() => { set({ array: "", limit: 15 }); reset(); }}>×</button></span>
+        )}
         <label className="fz-f">Sort
           <select className="sel" value={rows} onChange={(e) => { set({ rows: e.target.value }); reset(); }}>
             <option value="baseline">Off normal</option>
@@ -233,7 +242,7 @@ export function HeatmapPage() {
           </div>
         )}
         <div className="fz-pager">
-          <span>{num(d.Rows.length)} of {num(d.Total)} groups, volumes and pools · array side only</span>
+          <span>{num(d.Rows.length)} of {num(d.Total)} groups, volumes and pools{array ? ` on ${arrayLabel(array)}` : ""} · array side only</span>
           {d.Rows.length < d.Total && <button type="button" className="btn xs" onClick={() => set({ limit: limit + 50 })}>50 more</button>}
         </div>
       </section>

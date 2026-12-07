@@ -93,7 +93,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
       </section>
     );
   }
-  if (q.isError) return <section className="pn diag"><div className="ph"><h2>Why is it slow</h2></div><div className="pb note">{`Needs the metrics store: ${String(q.error)}`}</div></section>;
+  if (q.isError) return <section className="pn diag"><div className="ph"><h2>Why is it slow</h2></div><div className="pb note">Diagnosis not available: {(q.error as Error).message}</div></section>;
   const d = q.data;
   const v = d.Verdict;
   const next = v.Next ?? [];

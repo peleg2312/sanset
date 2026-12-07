@@ -158,7 +158,8 @@ export function ReplicationPage() {
               </thead>
               <tbody>{rows.map((it) => <Row key={`${it.Kind}/${it.System}/${it.Object}/${it.Group}`} it={it} />)}</tbody>
             </table>
-            {k !== "snapshots" && rows[0].Severity !== "ok" && <p className="note rp-foot">{rows[0].Text}</p>}
+            {/* The worst row's reading, named, so it is not read as true of every row. */}
+            {k !== "snapshots" && rows[0].Severity !== "ok" && <p className="note rp-foot"><b>{rows[0].Object}</b>: {rows[0].Text}</p>}
           </section>
         );
       })}

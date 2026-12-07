@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { api, arrayLabel, bytes, num, qs, refLink, type IdleItem, type IdleResp } from "../api";
 import { useUrlState } from "../components/urlState";
+import { FilterInput } from "../components/FilterInput";
 
 const PAGE = 10;
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["powerflex", "PowerFlex"], ["netapp", "NetApp"]];
@@ -68,12 +69,12 @@ export function IdleStorage() {
   return (
     <section className="pn">
       <div className="ph">
-        <h2>No I/O for {d?.Days ?? 30} days<span className="count">{d ? `${num(all.n)} objects${all.b ? `, ${bytes(all.b)}` : ""}` : ""}</span></h2>
+        <h2>No I/O for {d?.Days ?? 30} days{d && all.b ? <span className="count">{bytes(all.b)}</span> : null}</h2>
         <div className="tools">
-          <input className="inp st-q" type="search" placeholder="Name, array, owner or user" value={idq} onChange={(e) => set({ idq: e.target.value, ido: 0 })} aria-label="Find an idle object" />
+          <FilterInput className="inp sm" style={{ width: 220 }} type="search" placeholder="Name, array, owner or user" value={idq} onCommit={(v) => set({ idq: v, ido: 0 })} aria-label="Find an idle object" />
           <div className="seg sm" role="group" aria-label="Platform">
             {platforms.map(([v, l]) => (
-              <button key={v} type="button" aria-pressed={idp === v} onClick={() => set({ idp: v, ido: 0 })}>{l}{v && d?.Totals?.[v] ? ` ${num(d.Totals[v].Count)}` : ""}</button>
+              <button key={v} type="button" aria-pressed={idp === v} onClick={() => set({ idp: v, ido: 0 })}>{l}{v ? (d?.Totals?.[v] ? <small>{num(d.Totals[v].Count)}</small> : null) : d ? <small>{num(all.n)}</small> : null}</button>
             ))}
           </div>
           <button type="button" className="btn xs" disabled={!d || d.Total === 0} onClick={exportCSV} title="CSV of the filtered list. SANset changes nothing.">Export</button>

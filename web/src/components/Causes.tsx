@@ -27,7 +27,6 @@ export function Causes({ e, limit = 6 }: { e: Estate; limit?: number }) {
       <ol className="vml-clist">
         {shown.map((c) => {
           const crit = c.Kind === "group" && latState(c.Now, c.Normal, e.SlowMs, e.SlowRatio) === "crit";
-          const first = (c.VMs ?? [])[0];
           return (
             <li key={c.Key}>
               <Sev s={crit ? "crit" : "warn"} compact />
@@ -37,8 +36,8 @@ export function Causes({ e, limit = 6 }: { e: Estate; limit?: number }) {
                   {(c.VMs ?? []).slice(0, 8).map((r) => <Link key={r} className="chip" to={`/vms/${enc(r.split("/")[0])}/${enc(r.split("/")[1])}`}>{r.split("/")[1]}</Link>)}
                 </span>
               </span>
-              <Link className="cnt cz-cnt" to={`/vms?slow=1&cause=${enc(c.Key)}`} title="List only these slow VMs">{num(c.Count)} VM{c.Count === 1 ? "" : "s"}</Link>
-              {first ? <Link className="btn xs" to={`/vms/${enc(first.split("/")[0])}/${enc(first.split("/")[1])}`} title={`Open ${first.split("/")[1]}`} aria-label={`Open VM ${first.split("/")[1]}`}>Open</Link> : <span />}
+              {/* One next step per cause: list its VMs (each chip opens one VM). */}
+              <Link className="btn xs cnt cz-cnt" to={`/vms?slow=1&cause=${enc(c.Key)}`} title="List only these slow VMs">{num(c.Count)} VM{c.Count === 1 ? "" : "s"}</Link>
             </li>
           );
         })}

@@ -92,7 +92,8 @@ function ResourceCard({ r }: { r: Resource }) {
         </h2>
         {r.Stress && <span className={`tag ${bad ? "crit" : "warn"}`} title={r.Stress.Unit === "ms" ? `Normal ${ms(r.Stress.Normal)}` : undefined}>{stressText(r)}</span>}
       </div>
-      <p className="nb-verdict">{verdictText(r.Verdict)}</p>
+      {/* The "(92% busy)" aside repeats the pill beside the title. */}
+      <p className="nb-verdict">{r.Stress?.Unit === "%" ? verdictText(r.Verdict).replace(/\s*\(\d+% busy\)/, "") : verdictText(r.Verdict)}</p>
       <div className="nb-cols">
         <div>
           <h3>{grew ? "Grew" : "Biggest users now"}<small>{num(r.Members)} {r.Platform === "powermax" ? "group" : "volume"}{r.Members === 1 ? " uses" : "s share"} it · {iops(r.IOPS)} IOPS</small></h3>

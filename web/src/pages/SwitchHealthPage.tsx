@@ -3,6 +3,12 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, num, type HealthCheck, type SwitchHealth, type SwitchHealthResp } from "../api";
 import { Failed, Loading } from "../components/Status";
+import { StaleNote } from "../components/Stale";
+
+// Grid headers stay on one line at laptop width; the full check name is on hover and in Findings.
+const shortCol: Record<string, string> = {
+  cores: "Cores", locks: "Locks", fcns: "Name server", creditloss: "Credit loss", uptime: "Reloads",
+};
 
 const tagOf: Record<HealthCheck["state"], [string, string]> = {
   fail: ["crit", "Fail"], warn: ["warn", "Warn"], pass: ["ok", "Pass"], unknown: ["info", "–"],
@@ -25,7 +31,8 @@ function Cell({ c }: { c: HealthCheck }) {
 }
 
 function SwitchName({ s }: { s: SwitchHealth }) {
-  return <><Link to={`/fabric/${enc(s.Switch)}`}>{s.Switch}</Link><span className={`cg-fab f${s.Fabric.toLowerCase()}`}>{s.Fabric}</span></>;
+  // Same quiet fabric letter as the congestion, optics and fabric tables.
+  return <><Link to={`/fabric/${enc(s.Switch)}`}>{s.Switch}</Link> <span className={s.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${s.Fabric}`}>{s.Fabric}</span></>;
 }
 
 // MDS switch health: the checks TAC runs first, read every few hours with plain show commands.
@@ -46,6 +53,7 @@ export function SwitchHealthPage() {
       <div className="fz-head">
         <h1>Switch health<small>{d.Fail + d.Warn ? `${num(d.Fail + d.Warn)} of ${num(total)} switches need a look` : `${num(total)} switches, all fine`}{oneAge ? `, ${oneAge}` : ""}</small></h1>
       </div>
+      <StaleNote types={["mds"]} />
       <details className="fz-how">
         <summary>How to read it</summary>
         <ul className="fz-expl">
@@ -79,7 +87,7 @@ export function SwitchHealthPage() {
           <div className="ph"><h2>All switches<small>{num(d.Pass)} pass{d.Unread ? ` · ${num(d.Unread)} not read yet` : ""}</small></h2></div>
           <div className="sh-wrap">
             <table className="cg-tbl sh-grid">
-              <thead><tr><th>Switch</th>{cols.map(([n, t]) => <th key={n} className="sh-cell">{t}</th>)}</tr></thead>
+              <thead><tr><th>Switch</th>{cols.map(([n, t]) => <th key={n} className="sh-cell" title={t}>{shortCol[n] ?? t}</th>)}</tr></thead>
               <tbody>
                 {d.Switches.map((s) => (
                   <tr key={s.Switch}>

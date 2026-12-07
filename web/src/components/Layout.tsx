@@ -116,13 +116,13 @@ export function Layout() {
         <SearchBox />
         <div className="meta">
           <span className={`asof${ageH > 2 ? " old" : ""}`} title={built ? `Read-only. Topology built ${fmtDateTime(built)}` : "Read-only"}>
-            {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : `Read-only${built ? ` · as of ${fmtTime(built)}` : ""}`}
+            {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : <><span className="ro">Read-only{built ? " · " : ""}</span>{built ? `as of ${fmtTime(built)}` : ""}</>}
             {built && ageH > 2 && <span className="sr-only"> (built {fmtDateTime(built)})</span>}
             {sum.isError && <span className="down" role="status">API not answering</span>}
           </span>
           {stale.length > 0 && (
-            <Link className="stale-badge" to="/sources?status=stale" title={staleLines(fresh.data, { types: stale.map((s) => s.Type) }).map((l) => l.text).join("\n")}>
-              {stale.length === 1 ? `${stale[0].Label} ${stale[0].Name} stale` : `${stale.length} sources stale`}
+            <Link className="stale-badge" to="/sources?status=stale" title={staleLines(fresh.data, { types: stale.map((s) => s.Type) }).map((l) => `${l.text}. ${l.detail}`).join("\n")}>
+              {stale.length === 1 ? `${stale[0].Name} stale` : `${stale.length} sources stale`}
             </Link>
           )}
           <Link className={`alerts${open ? "" : " calm"}`} to="/#problems">{open ? `${open} open problem${open > 1 ? "s" : ""}` : "No open problems"}</Link>

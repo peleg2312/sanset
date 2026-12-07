@@ -104,19 +104,20 @@ export function PathChanges({ related, what }: { related: string; what: string }
   const q = usePathChanges(related);
   const rows = q.data?.Rows ?? [];
   const SHOW = 6;
+  // Nothing changed: one header line says so, no empty panel body under it.
+  const none = q.isSuccess && rows.length === 0;
+  const since = q.data?.From && new Date(q.data.From) > new Date(Date.now() - 30 * 864e5) ? q.data.From : "";
   return (
     <section className="pn" aria-labelledby="h-chg">
-      <div className="ph">
-        <h2 id="h-chg">What changed<span className="count">{q.data ? num(q.data.Total) : ""}</span></h2>
-        <span className="note">on {what}, last 30 days</span>
+      <div className="ph" style={none ? { borderBottom: 0 } : undefined}>
+        <h2 id="h-chg">What changed<span className="count">{q.data && !none ? num(q.data.Total) : ""}</span></h2>
+        <span className="note">{none ? `nothing on ${what} ${since ? `since ${when(since)}` : "in 30 days"}` : `on ${what}, last 30 days`}</span>
       </div>
       {q.isPending ? (
         <div className="pb vmp-sk" role="status" aria-label="Loading changes">
           {[72, 58, 64].map((w) => <div key={w} className="skel" style={{ height: 18, width: `${w}%` }} />)}
         </div>
-      ) : q.isError ? <div className="empty">Change history not available.</div> : rows.length === 0 ? (
-        <div className="empty">No changes{q.data.From && new Date(q.data.From) > new Date(Date.now() - 30 * 864e5) ? `; history starts ${when(q.data.From)}` : ""}.</div>
-      ) : (
+      ) : q.isError ? <div className="empty">Change history not available.</div> : none ? null : (
         <>
           <div className="scroll"><ChangeList rows={rows.slice(0, SHOW)} compact /></div>
           {q.data.Total > SHOW && <div className="chg-foot"><Link className="more" to={`/history${qs({ related, since: "30d" })}`}>All {num(q.data.Total)} changes</Link></div>}

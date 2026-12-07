@@ -44,6 +44,8 @@ a { color: var(--ink); }
 .pill { border: 1px solid #4a4262; border-radius: 999px; padding: 4px 10px; }
 .meta .asof { color: #a9a1b8; font-size: 12.5px; white-space: nowrap; }
 .meta .asof.old { color: #f0b45a; font-weight: 600; }
+/* At laptop widths the header keeps the time and the two signals; "Read-only" moves to the tooltip. */
+@media (max-width: 1279px) { .meta .asof .ro { display: none; } }
 .meta .asof .down { color: #f0b45a; font-weight: 600; margin-left: 8px; }
 .hz { height: 1px; background: var(--line); }
 /* On the ink header an ink ring is invisible: use a light one. */
@@ -575,8 +577,12 @@ main:focus { outline: none; }
 .drop .drop-none { padding: 14px; font-size: 14px; color: var(--muted); border-bottom: 1px solid var(--line-2); }
 .drop .drop-none a { display: inline; padding: 0; border: 0; font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; background: none; }
 /* Stale-data marker (components/Stale.tsx, docs/freshness.md) */
-.stale-note { display: flex; flex-direction: column; gap: 2px; margin: 0 0 12px; padding: 7px 12px; border-radius: 8px; background: #fbf3e2; border: 1px solid #ead7ae; color: var(--warning); font-size: 13px; }
-.stale-note b { font-weight: 700; }
+/* One quiet line per stale source, sized to its text; the object list sits in the tooltip. */
+.stale-note { align-self: flex-start; width: fit-content; max-width: 100%; display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 5px 11px; border-radius: 8px; background: #fbf3e2; border: 1px solid #ead7ae; color: var(--warning); font-size: 13px; }
+.stale-note > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stale-note b { font-weight: 600; }
+.stale-note a { color: inherit; text-underline-offset: 3px; }
+.stale-note a:hover { color: var(--ink); }
 .stale-badge { display: inline-flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 11px; border-radius: 8px; border: 1px solid #4a4262; color: #e9dcc4; font-size: 13px; font-weight: 500; text-decoration: none; white-space: nowrap; transition: border-color .15s, background-color .15s; }
 .stale-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--fabric-b); }
 .stale-badge:hover { color: #fff; border-color: #8a80a0; background: #2b2640; }

@@ -65,3 +65,14 @@ accessibility, speed feel. Fixed:
 - Switch health, Replication, Apps and Idle storage brought to the shared look (folded explanations, quiet pass cells, no sideways scroll).
 - Capacity pools lead with the array; Reclaim headline honest ("181 TB in 422 candidates, 2 safe now").
 - Impact start screen adds fabric interconnects; Flows scatter folded above the table.
+
+## Round 7 (adds Health scores and Daily report)
+- Home: Open problems leads (wider, firmer), space and risks share one panel, stale arrays faded.
+- Stale notes are one short line; header badge "unis04 stale".
+- Daily report reads as one calm document: tables fit, side-by-side short tables, no repeated sentences.
+- Health scores: title matches nav, tinted score pills, keyboard rows.
+- One array label ("PMAX …0412") on the VM page and SAN path; group cards open the group's LUNs.
+- VM latency chart draws the 4-week normal.
+- Lists: no jump when a filter turns on; only the clicked tile looks active.
+- Fabrics and Congestion agree on "Busy link" vs "Slow drain"; heatmap filters by array.
+- Capacity forecast labels the pool size at the edge; Sources ?status=stale opens the stale source.

@@ -70,14 +70,23 @@ export function cellState(now: number | null | undefined, normal: number | null 
   return st === "ok" && now >= SLOW_FLOOR_MS ? "warn" : st;
 }
 
+/**
+ * The write normal for "×normal": the API's 4-week median once the stats carry WriteNormal (the slow list, causes
+ * and VM page use that one), else the median of the 24 h line. `week` says which, for the tooltip.
+ */
+function writeNormal(d: VMStat): { normal: number | null; week: boolean } {
+  const w = (d as VMStat & { WriteNormal?: number | null }).WriteNormal;
+  return w != null && w > 0 ? { normal: w, week: true } : { normal: median(d.Spark ?? []), week: false };
+}
+
 /** A latency, coloured by cellState, with "×normal" when it is off (or when it is past the floor). */
-function LatValue({ v, normal, what }: { v: number; normal: number | null | undefined; what: string }) {
+function LatValue({ v, normal, what, week = false }: { v: number; normal: number | null | undefined; what: string; week?: boolean }) {
   const st = cellState(v, normal);
   const hot = st === "crit" || st === "warn";
   return (
     <>
       <b className={hot ? st : undefined} style={{ fontWeight: hot ? 700 : 400 }}>{ms(v)}</b>
-      {hot && normal != null && normal > 0 && <small className="lat-x" title={`Normal ${what}: ${ms(normal)}, median of the last 24 hours`}>{ratio(v / normal)}</small>}
+      {hot && normal != null && normal > 0 && <small className="lat-x" title={`Normal ${what}: ${ms(normal)}, median of the last ${week ? "4 weeks" : "24 hours"}`}>{ratio(v / normal)}</small>}
     </>
   );
 }
@@ -87,7 +96,8 @@ export function LatencyCell({ name, kind = "vm" }: { name: string; kind?: StatKi
   const q = useStat(name, kind);
   if (q.isPending) return <CellSkel />;
   if (q.isError || !q.data || q.data.Write == null) return <span className="muted">–</span>;
-  return <LatValue v={q.data.Write} normal={median(q.data.Spark ?? [])} what="write" />;
+  const n = writeNormal(q.data);
+  return <LatValue v={q.data.Write} normal={n.normal} week={n.week} what="write" />;
 }
 
 /** Read latency now, by the same rule as write; "×normal" once the stats carry ReadNormal. */
@@ -96,14 +106,14 @@ export function ReadCell({ name, kind = "vm" }: { name: string; kind?: StatKind 
   if (q.isPending) return <CellSkel />;
   const v = q.data?.Read;
   if (q.isError || v == null) return <span className="muted">–</span>;
-  return <LatValue v={v} normal={(q.data as VMStat & { ReadNormal?: number | null }).ReadNormal} what="read" />;
+  return <LatValue v={v} normal={(q.data as VMStat & { ReadNormal?: number | null }).ReadNormal} what="read" week />;
 }
 
 export function SparkCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
   const q = useStat(name, kind);
   if (q.isPending) return <CellSkel />;
   const pts = q.data?.Spark ?? [];
-  return <Spark points={pts} state={cellState(q.data?.Write, median(pts))} w={96} fluid />;
+  return <Spark points={pts} state={cellState(q.data?.Write, q.data ? writeNormal(q.data).normal : null)} w={96} fluid />;
 }
 
 export function IOPSCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {

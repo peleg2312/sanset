@@ -17,10 +17,10 @@ function Tile({ k, on, click }: { k: HealthKind; on: boolean; click: () => void 
     <button type="button" className={`pn rp-tile hs-tile${on ? " on" : ""}`} aria-pressed={on} onClick={click} disabled={!k.Total}>
       <span className="rp-t">{k.Label}</span>
       <b className={`hs-${color}`}>{k.Lowest ?? "–"}<small> lowest</small></b>
-      <small>
-        {k.Total ? <>{num(k.Poor)} poor, {num(k.Fair)} fair, {num(k.Good)} good</> : "none known"}
-        {k.Uncertain ? <>, {num(k.Uncertain)} uncertain</> : null}
+      <small title={k.Total ? `${num(k.Poor)} poor, ${num(k.Fair)} fair, ${num(k.Good)} good${k.Uncertain ? `, ${num(k.Uncertain)} uncertain` : ""}` : undefined}>
+        {k.Total ? <>{num(k.Poor)} poor · {num(k.Fair)} fair · {num(k.Good)} good</> : "none known"}
       </small>
+      {k.Uncertain ? <small>{num(k.Uncertain)} uncertain</small> : null}
     </button>
   );
 }
@@ -80,20 +80,23 @@ export function HealthPage() {
   const url = `/api/health/scores${qs({ kind, color, q: text, offset, limit: PAGE })}`;
   const q = useQuery({ queryKey: ["health", url], queryFn: ({ signal }) => api<HealthResp>(url, signal), refetchInterval: 60_000, placeholderData: keepPreviousData });
   if (q.isPending) return <Loading what="health scores" />;
-  if (q.isError) return <Failed error={q.error} />;
+  if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
   const poor = d.Kinds.reduce((n, k) => n + k.Poor, 0);
   return (
     <>
       <div className="st-head">
-        <h1>Health<small>{poor ? `${num(poor)} poor` : "nothing poor"}</small></h1>
-        <p className="note">
-          Each array, switch and host starts at 100. Every open issue takes {d.Points.crit} (critical), {d.Points.warn} (warning) or {d.Points.info} (info).
-          The colour is the worst category's: good 95+, fair 71-94, poor 70 or less. Stale data marks a score uncertain, it never lowers it.
-        </p>
+        <h1>Health scores<small>{poor ? `${num(poor)} poor` : "nothing poor"}</small></h1>
+        <details className="fz-how hs-how">
+          <summary>How scores work</summary>
+          <p>
+            Each array, switch and host starts at 100 per category. An open issue takes {d.Points.crit} (critical), {d.Points.warn} (warning) or {d.Points.info} (info).
+            The score is the worst category: good 95+, fair 71–94, poor 70 or less. Stale data marks a score uncertain (?); it never lowers it.
+          </p>
+        </details>
       </div>
       {d.Errors.length ? <p className="note warn">Some inputs were not read: {d.Errors.join("; ")}</p> : null}
-      <div className="rp-tiles">
+      <div className="hs-tiles">
         {d.Kinds.map((k) => <Tile key={k.Kind} k={k} on={kind === k.Kind} click={() => set({ kind: kind === k.Kind ? "" : k.Kind })} />)}
       </div>
       <div className="rp-tools">
@@ -105,7 +108,10 @@ export function HealthPage() {
         <FilterInput className="inp" aria-label="Filter" value={text} placeholder="Name or issue" onCommit={(v) => set({ q: v })} />
       </div>
       {!d.Scores.length ? (
-        <section className="pn rp-empty"><p>Nothing matches.</p></section>
+        <section className="pn rp-empty hs-empty">
+          <p>Nothing matches.</p>
+          {(kind || color || text) && <button type="button" className="btn xs" onClick={() => set({ kind: "", color: "", q: "" })}>Clear filters</button>}
+        </section>
       ) : (
         <section className="pn fadein" aria-label="Scores">
           <table className="fixed hs-tbl" style={{ opacity: q.isPlaceholderData ? 0.5 : 1 }}>
@@ -114,14 +120,24 @@ export function HealthPage() {
               {d.Scores.map((o) => {
                 const id = `${o.Kind}/${o.Name}`;
                 const isOpen = open === o.Name;
+                const toggle = () => set({ open: isOpen ? "" : o.Name, offset: offset ? String(offset) : "" });
+                const kl = kindLabel[o.Kind];
+                // "PowerMax 000197900597" under Kind "PowerMax": drop the repeated kind.
+                const lbl = kl && o.Label.startsWith(kl + " ") ? o.Label.slice(kl.length + 1) : o.Label;
                 return (
                   <Fragment key={id}>
-                    <tr className={`hs-row${isOpen ? " on" : ""}`} onClick={() => set({ open: isOpen ? "" : o.Name, offset: offset ? String(offset) : "" })}>
-                      <td className="r"><span className={`hs-score ${o.Color}`}>{o.Score}{o.Uncertain ? <small title={o.Note}>?</small> : null}</span></td>
-                      <td title={o.Name}>{o.Link ? <Link to={o.Link} onClick={(e) => e.stopPropagation()}>{o.Label}</Link> : o.Label}{o.Kind === "host" ? <small className="note"> {o.Name.split("/")[0]}</small> : null}</td>
-                      <td>{kindLabel[o.Kind]}</td>
+                    <tr
+                      className={`hs-row${isOpen ? " on" : ""}`}
+                      tabIndex={0}
+                      aria-expanded={isOpen}
+                      onClick={toggle}
+                      onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(); } }}
+                    >
+                      <td className="r"><span className={`hs-score ${o.Color}`} title={o.Uncertain ? `Uncertain: ${o.Note}` : undefined}>{o.Score}{o.Uncertain ? <small>?</small> : null}</span></td>
+                      <td title={o.Name}><span className="hs-chev" aria-hidden="true">›</span>{o.Link ? <Link to={o.Link} onClick={(e) => e.stopPropagation()}>{lbl}</Link> : lbl}{o.Kind === "host" ? <small className="note"> {o.Name.split("/")[0]}</small> : null}</td>
+                      <td>{kl}</td>
                       <td>{o.Worst ? healthCats[o.Worst] : "–"}</td>
-                      <td>{o.Top || "–"}</td>
+                      <td title={o.Top || undefined}>{o.Top || "–"}</td>
                       <td className="r">{o.Issues ? num(o.Issues) : "–"}</td>
                     </tr>
                     {isOpen && <tr className="hs-open"><td colSpan={6}><Drill o={o} /></td></tr>}

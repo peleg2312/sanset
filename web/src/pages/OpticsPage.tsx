@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, num, type OpticPort, type OpticsResp } from "../api";
 import { Failed, Loading } from "../components/Status";
+import { StaleNote } from "../components/Stale";
 
 const states: { state: OpticPort["State"]; title: string; note: string }[] = [
   { state: "bad", title: "Failing", note: "below the alarm level: link down or about to drop" },
@@ -36,6 +37,7 @@ export function OpticsPage() {
       <div className="fz-head">
         <h1>Optics<small>{problems ? `${num(problems)} of ${num(d.Total)} need a look` : d.Total ? `${num(d.Total)} optics, all fine` : "no readings yet"}, read hourly</small></h1>
       </div>
+      <StaleNote types={["mds"]} />
       <details className="fz-how">
         <summary>How to read it</summary>
         <ul className="fz-expl">

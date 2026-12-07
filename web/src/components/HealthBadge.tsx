@@ -17,8 +17,13 @@ export function HealthBadge({ kind, name }: { kind: HealthScore["Kind"]; name: s
     ? ds.slice(0, 5).map((x) => `−${x.Points} ${healthCats[x.Category] ?? x.Category}: ${x.Title}`).join("\n") + (ds.length > 5 ? `\n…and ${ds.length - 5} more` : "")
     : "No open issue";
   return (
-    <Link className={`hs-badge ${d.Color}${d.Uncertain ? " unc" : ""}`} to={`/health?kind=${enc(kind)}&q=${enc(name)}&open=${enc(name)}`} title={d.Uncertain ? `${title}\n\nUncertain: ${d.Note}` : title}>
-      <small>Health</small><b>{d.Score}</b>{d.Uncertain ? <small>?</small> : null}
+    <Link
+      className={`hs-badge ${d.Color}${d.Uncertain ? " unc" : ""}`}
+      to={`/health?kind=${enc(kind)}&q=${enc(name)}&open=${enc(name)}`}
+      title={d.Uncertain ? `${title}\n\nUncertain: ${d.Note}` : title}
+      aria-label={`Health ${d.Score} of 100, ${d.Color}${d.Uncertain ? ", uncertain" : ""}${ds.length ? `, ${ds.length} open issue${ds.length > 1 ? "s" : ""}` : ""}`}
+    >
+      <small>Health</small><b>{d.Score}</b><span className="hs-of">/100</span>{d.Uncertain ? <small>?</small> : null}
     </Link>
   );
 }

@@ -7,6 +7,7 @@ import { Failed } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
 import "./vm.css";
 import { PathChanges } from "../components/ChangeList";
+import { StaleNote } from "../components/Stale";
 
 type HBAState = { hop: HBAHop; ok: boolean; why: string; short: string };
 
@@ -76,12 +77,13 @@ export function HostPage() {
           </div>
         </div>
         <div className="hst-acts">
-          <Link className="btn sm" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`}>Impact</Link>
+          <Link className="btn sm" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`}>Reboot impact</Link>
           {broken[0]?.hop.Switch && <Link className="btn sm" to={`/fabric/${enc(broken[0].hop.Switch)}`}>Open {broken[0].hop.Switch}</Link>}
           {d.URL && <a className="btn sm" href={d.URL} rel="noreferrer">Open in vCenter</a>}
         </div>
       </div>
 
+      <StaleNote types={["mds"]} switches={hops.map((h) => h.Switch).filter(Boolean)} />
       <div className="vstats" aria-label="At a glance">
         <a className={`vstat${broken.length ? " crit" : ""}`} href="#h-hba">
           <small>HBAs</small>
@@ -164,7 +166,12 @@ export function HostPage() {
               </tbody>
             </table>
           </div>
-          {byDs.size > 8 && <div className="pb hst-more"><button type="button" className="linkish" aria-expanded={allVMs} onClick={() => setAllVMs(!allVMs)}>{allVMs ? "Show fewer" : `Show all ${byDs.size} datastores`}</button></div>}
+          {byDs.size > 8 && (
+            <div className="st-foot">
+              <span>{allVMs ? num(byDs.size) : 8} of {num(byDs.size)} datastores</span>
+              <button type="button" className="more" aria-expanded={allVMs} onClick={() => setAllVMs(!allVMs)}>{allVMs ? "Show fewer" : `Show all ${num(byDs.size)}`}</button>
+            </div>
+          )}
         </section>
       </div>
 
