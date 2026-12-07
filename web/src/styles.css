@@ -118,3 +118,12 @@ td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabul
 .empty { padding: 28px; text-align: center; color: var(--muted); }
 .err { padding: 16px 18px; border-radius: 10px; background: #fdf1ed; border: 1px solid #f0c4b6; color: #7a2410; }
 .sr { position: absolute; left: -9999px; }
+/* Capacity: days-until-full bar (0 to 365 days). */
+.dbar { display: inline-block; width: 120px; height: 8px; border-radius: 4px; background: var(--line-2); margin-right: 10px; vertical-align: middle; overflow: hidden; }
+.dfill { display: block; height: 100%; border-radius: 4px; background: var(--ok); }
+.dfill.warn { background: #c98a1a; }
+.dfill.crit { background: var(--critical); }
+.linkish { all: unset; cursor: pointer; text-decoration: underline; font-weight: 600; min-height: 24px; }
+.linkish:focus-visible { outline: 3px solid #e4572e; }
+tr[aria-selected="true"] td { background: var(--sand-2); }
+button.tile[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }

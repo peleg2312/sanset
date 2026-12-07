@@ -89,6 +89,10 @@ func fakeUnisphere(t *testing.T, versionFile string) *httptest.Server {
 			http.ServeFile(w, r, "testdata/"+versionFile)
 		case p == "/univmax/restapi/101/sloprovisioning/symmetrix":
 			http.ServeFile(w, r, "testdata/symmetrix.json")
+		case strings.HasSuffix(p, "/sloprovisioning/symmetrix/000120000001/srp"):
+			w.Write([]byte(`{"srpId":["SRP_1"]}`))
+		case strings.HasSuffix(p, "/srp/SRP_1"):
+			http.ServeFile(w, r, "testdata/srp.json")
 		case strings.HasSuffix(p, "/volumes") || strings.HasSuffix(p, "/storage-groups"):
 			if r.URL.Query().Get("select") != "id" {
 				t.Errorf("%s without select=id", p)

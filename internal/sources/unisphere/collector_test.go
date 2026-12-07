@@ -88,6 +88,16 @@ func TestCollectorCycle(t *testing.T) {
 		}
 	}
 
+	var srp map[string]float64 = map[string]float64{}
+	for _, s := range res.State {
+		if strings.HasPrefix(s.Name, "sanset_powermax_srp_") {
+			srp[s.Name] = s.Value
+		}
+	}
+	if srp["sanset_powermax_srp_capacity_bytes"] != 300*(1<<40) || srp["sanset_powermax_srp_used_bytes"] != 252*(1<<40) || srp["sanset_powermax_srp_subscribed_bytes"] != 630*(1<<40) {
+		t.Errorf("srp capacity %v", srp)
+	}
+
 	// Same interval again: nothing new is emitted.
 	filters = nil
 	res, _ = col.Cycle(context.Background(), now.Add(time.Minute))
