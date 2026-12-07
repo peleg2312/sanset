@@ -126,8 +126,13 @@ func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, in
 	p = p.clamp()
 	from := `FROM vms v JOIN vcenters c ON c.id = v.vc_id LEFT JOIN hosts h ON h.id = v.host_id LEFT JOIN datastores d ON d.id = v.datastore_id`
 	w, args := vmWhere(f)
+	// The count needs no joins: the filter reads only vms, and vcenters when filtering by vCenter.
+	cfrom := "FROM vms v"
+	if f.VC != "" {
+		cfrom += " JOIN vcenters c ON c.id = v.vc_id"
+	}
 	var total int
-	if err := s.db.QueryRowContext(ctx, "SELECT count(*) "+from+w, args...).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) "+cfrom+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	ob := orderBy(p.Sort, map[string]string{
@@ -377,6 +382,7 @@ type LUNRow struct {
 // listed, ordered as given (the API passes the slowest first).
 type LUNFilter struct {
 	Q, Kind, Array string
+	NAA            string // exactly this device
 	Groups         []string
 	NAAs           []string // when not nil, only these LUNs
 }
@@ -403,6 +409,9 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 	}
 	if f.Q != "" {
 		where, args = append(where, "l.naa LIKE ? ESCAPE '\\'"), append(args, "%"+likeEscape(strings.ToLower(f.Q))+"%")
+	}
+	if f.NAA != "" {
+		where, args = append(where, "l.naa = ?"), append(args, f.NAA)
 	}
 	if f.Kind == "stale_rdm" {
 		where = append(where, "l.rdm_no_hosts = 1")
@@ -570,7 +579,7 @@ type DeleteCheck struct {
 
 // LUN returns one LUN by NAA, or sql.ErrNoRows.
 func (s *Snapshot) LUN(ctx context.Context, naa string) (*LUNDetail, error) {
-	rows, _, err := s.ListLUNs(ctx, LUNFilter{Q: naa}, Page{Limit: 2})
+	rows, _, err := s.ListLUNs(ctx, LUNFilter{NAA: naa}, Page{Limit: 1})
 	if err != nil {
 		return nil, err
 	}
