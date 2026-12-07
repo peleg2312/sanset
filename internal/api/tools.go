@@ -270,6 +270,16 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "fabric_congestion", Title: "Fabric congestion",
+		Description: "Cisco MDS ports in congestion now (last 15 minutes), read as Cisco does: culprits (TxWait on a host or array port = slow drain; " +
+			"waiting on a busy link = over-utilization), links between switches spreading it, and victims (RxWait on a device port: the switch " +
+			"holds credits back). Each with TxWait %, RxWait %, utilization, credit loss and the worst TxWait in 24 h.",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/fabric/congestion", nil)
+		},
+	},
+	{
 		Name: "vm_latency", Title: "VM latency history",
 		Description: "One VM's write/read latency (ms) and IOPS over a time range, summarised as now, average, peak and when the peak was. " +
 			"Use to see whether a problem is new, recurring or over.",

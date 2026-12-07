@@ -380,3 +380,10 @@ export function fmtDateTime(d: Date | string | number): string {
   const t = toDate(d);
   return Number.isNaN(t.getTime()) ? "–" : `${months[t.getMonth()]} ${t.getDate()} ${hhmm(t)}`;
 }
+// Fabric congestion (/api/fabric/congestion): culprit, victim and spreading ports.
+export type CongestedPort = {
+  Switch: string; Fabric: string; Port: string; Kind: "host" | "array" | "isl" | "fi" | "other"; Attached: string; Host: string;
+  Role: "culprit" | "victim" | "spreading"; Cause: string; Text: string;
+  TxWaitPct: number; RxWaitPct: number; Util: number; CreditLoss: number; Discards: number; TxWaitPeak: number;
+};
+export type CongestionResp = { Ports: CongestedPort[]; Culprits: number; Victims: number; Spreading: number; RxWait: boolean; TxWaitWarn: number; UtilWarn: number; UtilBad: number; Errors: string[] | null; At: string };

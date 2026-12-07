@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, ApiError, fmtDateTime, type Sources } from "../api";
 import { useUrlState } from "../components/urlState";
+import { MetricsTab, type MetricsView } from "./SettingsMetrics";
 import "./settings.css";
 
 // Mirrors internal/api/settings.go.
@@ -19,9 +20,9 @@ type Change = { at: string; user: string; what: string };
 type Settings = {
   can_edit: boolean; why?: string; demo: boolean; where: string; version: string; changed: string[];
   sources: SourceSetting[]; owners: OwnerRule[]; thresholds: Thresholds; defaults: Thresholds; ai: AISetting; ai_key: boolean;
-  fixed: { group: string; name: string; value: string }[]; history: Change[]; error?: string;
+  fixed: { group: string; name: string; value: string }[]; history: Change[]; error?: string; metrics: MetricsView;
 };
-type Section = "sources" | "thresholds" | "owners" | "ai";
+type Section = "sources" | "thresholds" | "owners" | "ai" | "metrics";
 type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
   | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump";
 
@@ -29,7 +30,7 @@ const defaultEvery: Record<string, string> = { openshift: "1h", ucs: "24h" };
 const TYPES: Record<string, string> = { aria: "Aria Operations", unisphere: "Unisphere for PowerMax", mds: "Cisco MDS", powerflex: "PowerFlex", openshift: "OpenShift", ucs: "UCS Central" };
 const TABS: { id: string; label: string }[] = [
   { id: "sources", label: "Sources" }, { id: "thresholds", label: "Thresholds" }, { id: "owners", label: "Capacity owners" },
-  { id: "ai", label: "AI gateway" }, { id: "system", label: "System" }, { id: "history", label: "History" },
+  { id: "metrics", label: "Metrics database" }, { id: "ai", label: "AI gateway" }, { id: "system", label: "System" }, { id: "history", label: "History" },
 ];
 
 async function send(method: "PUT" | "DELETE", section: Section, version: string, value?: unknown): Promise<Settings> {
@@ -69,7 +70,7 @@ export function SettingsPage() {
       const next = await send(reset ? "DELETE" : "PUT", section, s.version, value);
       qc.setQueryData(["settings"], next);
       ["sources", "estate", "capacity", "breakdown"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
-      setToast({ text: s.demo ? "Saved for this tab. The demo keeps it until you reload." : reset ? "Back to config.yaml." : "Saved. Every SANset pod uses it within a minute." });
+      setToast({ text: section === "metrics" ? (reset ? "Plan dropped." : "Plan saved. Apply it with the Helm upgrade shown below.") : s.demo ? "Saved for this tab. The demo keeps it until you reload." : reset ? "Back to config.yaml." : "Saved. Every SANset pod uses it within a minute." });
       return true;
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) qc.invalidateQueries({ queryKey: ["settings"] });
@@ -95,7 +96,7 @@ export function SettingsPage() {
         {TABS.map((t) => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setUrl({ tab: t.id })}>
             {t.label}
-            {(t.id === "sources" || t.id === "thresholds" || t.id === "owners" || t.id === "ai") && changed(t.id as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
+            {["sources", "thresholds", "owners", "ai", "metrics"].includes(t.id) && changed(t.id as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
           </button>
         ))}
       </nav>
@@ -103,6 +104,7 @@ export function SettingsPage() {
         {tab === "sources" && <SourcesTab s={s} ro={ro} save={(v) => save("sources", v)} reset={resetLink("sources")} />}
         {tab === "thresholds" && <ThresholdsTab s={s} ro={ro} save={(v) => save("thresholds", v)} reset={resetLink("thresholds")} />}
         {tab === "owners" && <OwnersTab s={s} ro={ro} save={(v) => save("owners", v)} reset={resetLink("owners")} />}
+        {tab === "metrics" && <MetricsTab v={s.metrics} ro={ro} demo={s.demo} save={(v) => save("metrics", v)} reset={resetLink("metrics")} />}
         {tab === "ai" && <AITab s={s} ro={ro} save={(v) => save("ai", v)} reset={resetLink("ai")} />}
         {tab === "system" && <SystemTab s={s} />}
         {tab === "history" && <HistoryTab s={s} />}
@@ -245,14 +247,11 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
   );
 }
 
-function Field({ label, hint, children, wide }: { label: string; hint?: string; children: ReactNode; wide?: boolean }) {
-  return (
-    <label className={`set-f${wide ? " wide" : ""}`}>
-      <span>{label}</span>
-      {children}
-      {hint && <small>{hint}</small>}
-    </label>
-  );
+function Field({ label, hint, children, wide, group }: { label: string; hint?: string; children: ReactNode; wide?: boolean; group?: boolean }) {
+  const body = <><span>{label}</span>{children}{hint && <small>{hint}</small>}</>;
+  // A group of buttons is not one labelled control: name the group instead.
+  if (group) return <div className={`set-f${wide ? " wide" : ""}`} role="group" aria-label={label}>{body}</div>;
+  return <label className={`set-f${wide ? " wide" : ""}`}>{body}</label>;
 }
 
 function SourceForm({ x, ro, onChange, onRemove }: { x: SourceSetting; ro: boolean; onChange: (p: Partial<SourceSetting>) => void; onRemove: () => void }) {
@@ -276,13 +275,11 @@ function SourceForm({ x, ro, onChange, onRemove }: { x: SourceSetting; ro: boole
       <Field label="CA file" hint="empty = system CAs">{txt("ca_file", "/etc/sanset/ca/ca.crt")}</Field>
       {x.type === "aria" && <Field label="Auth source" hint="AD source name; empty = local">{txt("auth_source")}</Field>}
       {x.type === "mds" && (
-        <Field label="Fabric">
-          <div className="seg sm">{["A", "B"].map((f) => <button key={f} type="button" disabled={ro} aria-pressed={x.fabric === f} onClick={() => onChange({ fabric: f })}>{f}</button>)}</div>
+        <Field label="Fabric" group><div className="seg sm">{["A", "B"].map((f) => <button key={f} type="button" disabled={ro} aria-pressed={x.fabric === f} onClick={() => onChange({ fabric: f })}>{f}</button>)}</div>
         </Field>
       )}
       {x.type === "mds" && (
-        <Field label="Read zones" hint="one switch per fabric is enough">
-          <div className="seg sm">{[true, false].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={(x.zones ?? true) === v} onClick={() => onChange({ zones: v })}>{v ? "Yes" : "No"}</button>)}</div>
+        <Field label="Read zones" hint="one switch per fabric is enough" group><div className="seg sm">{[true, false].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={(x.zones ?? true) === v} onClick={() => onChange({ zones: v })}>{v ? "Yes" : "No"}</button>)}</div>
         </Field>
       )}
       {x.type === "unisphere" && (
@@ -291,8 +288,7 @@ function SourceForm({ x, ro, onChange, onRemove }: { x: SourceSetting; ro: boole
         </Field>
       )}
       {x.type === "ucs" && (
-        <Field label="Mode">
-          <div className="seg sm">{["central", "manager"].map((m) => <button key={m} type="button" disabled={ro} aria-pressed={x.ucs_mode === m} onClick={() => onChange({ ucs_mode: m })}>{m === "central" ? "UCS Central" : "UCS Manager"}</button>)}</div>
+        <Field label="Mode" group><div className="seg sm">{["central", "manager"].map((m) => <button key={m} type="button" disabled={ro} aria-pressed={x.ucs_mode === m} onClick={() => onChange({ ucs_mode: m })}>{m === "central" ? "UCS Central" : "UCS Manager"}</button>)}</div>
         </Field>
       )}
       <label className="chk set-insecure">
@@ -469,10 +465,9 @@ function AITab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: AIS
         <Field label="Model" hint="the name your gateway knows">
           <input className="inp sm" value={d.draft.model} disabled={ro} placeholder="claude-opus-5-5" onChange={(e) => d.setDraft({ ...d.draft, model: e.target.value })} />
         </Field>
-        <Field label="Key header">
-          <div className="seg sm">{["x-api-key", "bearer"].map((h) => <button key={h} type="button" disabled={ro} aria-pressed={(d.draft.key_header || "x-api-key") === h} onClick={() => d.setDraft({ ...d.draft, key_header: h })}>{h}</button>)}</div>
+        <Field label="Key header" group><div className="seg sm">{["x-api-key", "bearer"].map((h) => <button key={h} type="button" disabled={ro} aria-pressed={(d.draft.key_header || "x-api-key") === h} onClick={() => d.setDraft({ ...d.draft, key_header: h })}>{h}</button>)}</div>
         </Field>
-        <Field label="Key">
+        <Field label="Key" group>
           <span className={`tag ${s.ai_key ? "ok" : "info"}`}>{s.ai_key ? "set in config.yaml" : "not set"}</span>
         </Field>
       </div>

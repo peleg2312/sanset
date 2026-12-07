@@ -84,6 +84,15 @@ jobs:
           grep -q 'password_file: /etc/sanset/secrets/vm-password' /tmp/external.yaml
           ! helm template t deploy/helm/sanset --set victoriametrics.external.enabled=true --set victoriametrics.external.readURL=http://x 2>/dev/null
           test "$(EXTERNAL='harvest victoriametrics' deploy/bundle/images.sh | wc -l)" -eq 1
+      - name: external VictoriaMetrics with a bearer token
+        run: |
+          helm template t deploy/helm/sanset -n sanset -f deploy/helm/ci/external-values.yaml --set victoriametrics.external.passwordKey= --set victoriametrics.external.bearerTokenKey=vm-token > /tmp/bearer.yaml
+          grep -q -- '-remoteWrite.bearerTokenFile=/etc/sanset/secrets/vm-token' /tmp/bearer.yaml
+          grep -q 'bearer_token_file: /etc/sanset/secrets/vm-token' /tmp/bearer.yaml
+          ! grep -q 'tlsInsecureSkipVerify' /tmp/bearer.yaml
+          grep -q 'mode: external' /tmp/bearer.yaml
+          grep -q 'mode: builtin' /tmp/default.yaml
+          ! helm template t deploy/helm/sanset -f deploy/helm/ci/external-values.yaml --set victoriametrics.external.bearerTokenKey=x 2>/dev/null
       - name: rendered config is valid for sanset
         uses: actions/setup-go@v5
         with:

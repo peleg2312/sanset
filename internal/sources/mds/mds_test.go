@@ -74,6 +74,7 @@ func TestInterfacesAndCounters(t *testing.T) {
 		"sanset_mds_port_crc_errors_total":       3,
 		"sanset_mds_port_rx_bytes_total":         2000000,
 		"sanset_mds_port_txwait_total":           4000,
+		"sanset_mds_port_rxwait_total":           1500,
 		"sanset_mds_port_credit_loss_total":      2, // tx + rx
 		"sanset_mds_port_timeout_discards_total": 7,
 		"sanset_mds_port_tx_credit_zero_total":   12,
