@@ -215,6 +215,16 @@ type HostDetail struct {
 	Fabric  []HBAHop // one per WWPN, empty without fabric data
 	VMNames []string
 	Issues  []Issue
+	// UsedLUNs: devices the VMs on this host use; SeenLUNs: of those, the ones the host sees.
+	// A logged-in, zoned HBA carries one path to each seen device.
+	UsedLUNs, SeenLUNs int
+	VMList             []HostVM
+}
+
+// HostVM is one VM on a host, with its datastore and RDM count.
+type HostVM struct {
+	Name, Datastore string
+	RDMs            int
 }
 
 // HBAHop is where one host HBA logs in, and how many active zones it is in.
@@ -258,6 +268,24 @@ FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`,
 	if d.VMNames, err = s.strings(ctx, "SELECT name FROM vms WHERE host_id = ? ORDER BY 1", id); err != nil {
 		return nil, err
 	}
+	if err := s.db.QueryRowContext(ctx, `SELECT count(DISTINCT lun_id), count(DISTINCT CASE WHEN host_sees_lun = 1 THEN lun_id END)
+FROM vm_paths WHERE host_id = ?`, id).Scan(&d.UsedLUNs, &d.SeenLUNs); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT v.name, v.ds_name, (SELECT count(*) FROM vm_rdms r WHERE r.vm_id = v.id)
+FROM vms v WHERE v.host_id = ? ORDER BY v.name`, id)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var v HostVM
+		if err := rows.Scan(&v.Name, &v.Datastore, &v.RDMs); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		d.VMList = append(d.VMList, v)
+	}
+	rows.Close()
 	d.Issues, err = s.issues(ctx, `SELECT i.kind, COALESCE(i.vc,''), i.object, i.detail FROM issues i
 JOIN vms v ON v.name = i.object JOIN vcenters c ON c.id = v.vc_id AND c.name = i.vc WHERE v.host_id = ?
 UNION ALL SELECT kind, COALESCE(vc,''), object, detail FROM issues WHERE vc = ? AND object = ? AND kind IN ('hba_not_logged_in','hba_not_zoned')`, id, vc, name)
