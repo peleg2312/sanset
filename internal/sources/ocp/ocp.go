@@ -56,22 +56,22 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 
 // PV is one persistent volume and the device behind it.
 type PV struct {
-	Name         string   `json:"name"`
-	Claim        string   `json:"claim,omitempty"` // namespace/name
-	StorageClass string   `json:"storage_class,omitempty"`
-	Driver       string   `json:"driver,omitempty"`
-	Handle       string   `json:"handle,omitempty"`
-	SizeBytes    int64    `json:"size_bytes,omitempty"`
-	Phase        string   `json:"phase,omitempty"`
-	NAA          string   `json:"naa,omitempty"`       // PowerMax or static FC device
-	PFSystem     string   `json:"pf_system,omitempty"` // PowerFlex system id
-	PFVolume     string   `json:"pf_volume,omitempty"` // PowerFlex volume id
+	Name         string `json:"name"`
+	Claim        string `json:"claim,omitempty"` // namespace/name
+	StorageClass string `json:"storage_class,omitempty"`
+	Driver       string `json:"driver,omitempty"`
+	Handle       string `json:"handle,omitempty"`
+	SizeBytes    int64  `json:"size_bytes,omitempty"`
+	Phase        string `json:"phase,omitempty"`
+	NAA          string `json:"naa,omitempty"`       // PowerMax or static FC device
+	PFSystem     string `json:"pf_system,omitempty"` // PowerFlex system id
+	PFVolume     string `json:"pf_volume,omitempty"` // PowerFlex volume id
 	// Trident (NetApp ONTAP): the FlexVol Trident made for the PV (volumeAttributes
 	// internalName, "trident_pvc_..."), and "block" (ontap-san: NVMe namespace or
 	// LUN inside that FlexVol) or "file" (ontap-nas).
-	ONTAPVolume string `json:"ontap_volume,omitempty"`
-	Protocol    string `json:"protocol,omitempty"`
-	Pods         []string `json:"pods,omitempty"`      // namespace/name of pods mounting the claim
+	ONTAPVolume string   `json:"ontap_volume,omitempty"`
+	Protocol    string   `json:"protocol,omitempty"`
+	Pods        []string `json:"pods,omitempty"` // namespace/name of pods mounting the claim
 }
 
 // Inventory is one cluster's PVs; saved hourly as JSON next to topology.db.
