@@ -165,12 +165,12 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, map[string]any{"auth": false})
 		})
-		return timing(mux)
+		return timing(gzipped(mux))
 	}
 	mux.HandleFunc("POST /api/login", s.Auth.Login)
 	mux.HandleFunc("POST /api/logout", s.Auth.Logout)
 	mux.HandleFunc("GET /api/me", s.Auth.Me)
-	return timing(s.Auth.Guard(mux))
+	return timing(gzipped(s.Auth.Guard(mux)))
 }
 
 type handlerFunc func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error)

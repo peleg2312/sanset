@@ -143,7 +143,8 @@ func (s *Server) flows(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if row.ECTMs != nil && row.DALMs != nil && len(resp.Scatter) < 5000 {
-			resp.Scatter = append(resp.Scatter, [2]float64{*row.DALMs, *row.ECTMs})
+			// 2 decimals (10 µs) is finer than the chart draws, and keeps 5,000 pairs short
+			resp.Scatter = append(resp.Scatter, [2]float64{round2(*row.DALMs), round2(*row.ECTMs)})
 		}
 		if show != "all" && !off {
 			continue
@@ -268,6 +269,8 @@ func (s *Server) loadFlows(ctx context.Context, t *topology.Snapshot) (*flowSet,
 	})
 	return set, nil
 }
+
+func round2(v float64) float64 { return math.Round(v*100) / 100 }
 
 func val(p *float64) float64 {
 	if p == nil {
