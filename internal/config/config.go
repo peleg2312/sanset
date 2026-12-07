@@ -39,7 +39,25 @@ type API struct {
 	TopologyPath string   `yaml:"topology_path"` // instead of collector_url: serve this local file (dev)
 	VMAuthURL    string   `yaml:"vmauth_url"`    // e.g. http://vmauth:8427
 	Poll         Duration `yaml:"poll"`          // default 30s
+	Auth         Auth     `yaml:"auth"`          // sign-in; empty ldap_urls = no sign-in (dev only)
 }
+
+// Auth is sign-in with an Active Directory username and password. SANset
+// binds to AD as the user (user@domain) and lets them in only if they are a
+// member, directly or through nested groups, of Group.
+type Auth struct {
+	LDAPURLs       []string `yaml:"ldap_urls"`        // ldaps://dc1.corp.local:636 (tried in order); ldap:// needs start_tls
+	StartTLS       bool     `yaml:"start_tls"`        // for ldap:// URLs
+	CAFile         string   `yaml:"ca_file"`          // CA of the domain controllers' certificates
+	Domain         string   `yaml:"domain"`           // UPN suffix, e.g. corp.local
+	BaseDN         string   `yaml:"base_dn"`          // default: DC=corp,DC=local from domain
+	Group          string   `yaml:"group"`            // allowed AD group: its name (cn) or full DN
+	SessionKeyFile string   `yaml:"session_key_file"` // shared by all api replicas (signs the session cookie)
+	SessionTTL     Duration `yaml:"session_ttl"`      // default 12h
+}
+
+// Enabled reports whether sign-in is configured.
+func (a Auth) Enabled() bool { return len(a.LDAPURLs) > 0 }
 
 // Collector configures `sanset collector`.
 type Collector struct {
@@ -190,6 +208,18 @@ func (c *Config) applyDefaults() {
 	if c.API.SnapshotDir == "" {
 		c.API.SnapshotDir = "/data/api"
 	}
+	if a := &c.API.Auth; a.Enabled() {
+		if a.SessionTTL.Duration == 0 {
+			a.SessionTTL.Duration = 12 * time.Hour
+		}
+		if a.BaseDN == "" && a.Domain != "" {
+			parts := strings.Split(a.Domain, ".")
+			for i, p := range parts {
+				parts[i] = "DC=" + p
+			}
+			a.BaseDN = strings.Join(parts, ",")
+		}
+	}
 	if c.API.Poll.Duration == 0 {
 		c.API.Poll.Duration = 30 * time.Second
 	}
@@ -301,6 +331,24 @@ func (c *Config) applyDefaults() {
 // Validate reports every problem at once.
 func (c *Config) Validate() error {
 	var errs []error
+	if a := c.API.Auth; a.Enabled() {
+		if a.Domain == "" {
+			errs = append(errs, errors.New("api.auth: domain is required (the UPN suffix, e.g. corp.local)"))
+		}
+		if a.Group == "" {
+			errs = append(errs, errors.New("api.auth: group is required (the AD group allowed to sign in)"))
+		}
+		if a.SessionKeyFile == "" {
+			errs = append(errs, errors.New("api.auth: session_key_file is required"))
+		}
+		for _, u := range a.LDAPURLs {
+			if strings.HasPrefix(u, "ldap://") && !a.StartTLS {
+				errs = append(errs, fmt.Errorf("api.auth: %s sends passwords in clear; use ldaps:// or set start_tls", u))
+			} else if !strings.HasPrefix(u, "ldap://") && !strings.HasPrefix(u, "ldaps://") {
+				errs = append(errs, fmt.Errorf("api.auth: %s must start with ldaps:// or ldap://", u))
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for i, s := range c.Sources {
 		at := fmt.Sprintf("sources[%d] %q", i, s.Name)

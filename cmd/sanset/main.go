@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/api"
+	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/collector"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/probe"
@@ -262,6 +263,20 @@ func runAPI(ctx context.Context, args []string) error {
 	go config.Watch(ctx, *cfgPath, 30*time.Second, func(n *config.Config) { s.SetSources(n.Sources) })
 	if cfg.API.VMAuthURL != "" {
 		s.Metrics = &api.VMClient{URL: cfg.API.VMAuthURL}
+	}
+	if a := cfg.API.Auth; a.Enabled() {
+		chk, err := auth.NewLDAP(a)
+		if err != nil {
+			return err
+		}
+		sess, err := auth.NewSessions(a.SessionKeyFile, a.SessionTTL.Duration)
+		if err != nil {
+			return err
+		}
+		s.Auth = &auth.Handler{Check: chk, Sessions: sess}
+		slog.Info("sign-in with Active Directory", "domain", a.Domain, "group", a.Group)
+	} else {
+		slog.Warn("api.auth is not set: anyone who reaches the UI can use it")
 	}
 	srv := &http.Server{Addr: cfg.API.Listen, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {

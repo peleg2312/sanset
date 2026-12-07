@@ -68,16 +68,43 @@ spec:
           securityContext: {{- include "sanset.containerSecurity" . | nindent 12 }}
           volumeMounts:
             - {name: config, mountPath: /etc/sanset/config, readOnly: true}
+            - {name: session, mountPath: /etc/sanset/session, readOnly: true}
+            {{- if or .Values.credentials.caSecret .Values.credentials.caConfigMap }}
+            - {name: ca, mountPath: /etc/sanset/ca, readOnly: true}
+            {{- end }}
             - {name: data, mountPath: /data}
             - {name: tmp, mountPath: /tmp}
       volumes:
         - name: config
           configMap: {name: {{ $n }}-config}
+        # Signs the sign-in cookie; the same key on every replica.
+        - name: session
+          secret: {secretName: {{ $n }}-session, defaultMode: 0440}
+        {{- if .Values.credentials.caSecret }}
+        - name: ca
+          secret: {secretName: {{ .Values.credentials.caSecret }}}
+        {{- else if .Values.credentials.caConfigMap }}
+        - name: ca
+          configMap: {name: {{ .Values.credentials.caConfigMap }}}
+        {{- end }}
         # The snapshot is re-downloaded from the collector after a restart.
         - name: data
           emptyDir: {sizeLimit: 10Gi}
         - name: tmp
           emptyDir: {}
+---
+# Generated once and kept across upgrades (lookup); delete it to sign everyone out.
+{{- $old := lookup "v1" "Secret" .Release.Namespace (printf "%s-session" $n) }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $n }}-session
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  session-key: {{ if $old }}{{ index $old.data "session-key" }}{{ else }}{{ randAlphaNum 48 | b64enc }}{{ end }}
 {{- if .Values.api.ingress.enabled }}
 ---
 apiVersion: networking.k8s.io/v1

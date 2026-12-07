@@ -1,0 +1,359 @@
+// Package auth is SANset sign-in: an Active Directory username and password,
+// checked by binding to AD as that user, and membership (direct or nested) in
+// one AD group set in config. A signed cookie carries the session, so every
+// api replica accepts it without shared state.
+package auth
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+
+	"github.com/peleg2312/sanset/internal/config"
+)
+
+// Errors a sign-in can end with. The UI shows one message for both, so a
+// caller cannot tell a wrong password from a missing group membership.
+var (
+	ErrBadCredentials = errors.New("wrong username or password")
+	ErrNotInGroup     = errors.New("not a member of the allowed group")
+)
+
+// conn is the part of *ldap.Conn this package uses (a fake in tests).
+type conn interface {
+	Bind(user, password string) error
+	Search(*ldap.SearchRequest) (*ldap.SearchResult, error)
+	Close() error
+}
+
+// LDAP checks a user against Active Directory.
+type LDAP struct {
+	cfg  config.Auth
+	tls  *tls.Config
+	dial func(ctx context.Context, url string) (conn, error)
+}
+
+// NewLDAP builds the checker; it does not connect yet.
+func NewLDAP(cfg config.Auth) (*LDAP, error) {
+	tc := &tls.Config{MinVersion: tls.VersionTLS12}
+	if cfg.CAFile != "" {
+		pem, err := os.ReadFile(cfg.CAFile)
+		if err != nil {
+			return nil, err
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("auth: no certificates in %s", cfg.CAFile)
+		}
+		tc.RootCAs = pool
+	}
+	l := &LDAP{cfg: cfg, tls: tc}
+	l.dial = l.dialLDAP
+	return l, nil
+}
+
+func (l *LDAP) dialLDAP(ctx context.Context, url string) (conn, error) {
+	tc := l.tls.Clone()
+	if host, _, err := net.SplitHostPort(strings.TrimPrefix(strings.TrimPrefix(url, "ldaps://"), "ldap://")); err == nil {
+		tc.ServerName = host
+	} else {
+		tc.ServerName = strings.TrimPrefix(strings.TrimPrefix(url, "ldaps://"), "ldap://")
+	}
+	d := &net.Dialer{Timeout: 5 * time.Second}
+	c, err := ldap.DialURL(url, ldap.DialWithDialer(d), ldap.DialWithTLSConfig(tc))
+	if err != nil {
+		return nil, err
+	}
+	c.SetTimeout(10 * time.Second)
+	if l.cfg.StartTLS && strings.HasPrefix(url, "ldap://") {
+		if err := c.StartTLS(tc); err != nil {
+			c.Close()
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+// Username reduces "CORP\user", "user@corp.local" and "user" to "user".
+func Username(in string) string {
+	u := strings.TrimSpace(in)
+	if i := strings.LastIndex(u, `\`); i >= 0 {
+		u = u[i+1:]
+	}
+	if i := strings.Index(u, "@"); i >= 0 {
+		u = u[:i]
+	}
+	return u
+}
+
+// nestedMember is AD's LDAP_MATCHING_RULE_IN_CHAIN: membership through nested groups.
+const nestedMember = "1.2.840.113556.1.4.1941"
+
+// Check binds as the user and confirms group membership. It returns the
+// user's display name.
+func (l *LDAP) Check(ctx context.Context, username, password string) (string, error) {
+	user := Username(username)
+	// An empty password is an "unauthenticated bind", which AD accepts for any name.
+	if user == "" || password == "" || strings.ContainsAny(user, "()*\\/,=+<>;\"\x00") {
+		return "", ErrBadCredentials
+	}
+	var c conn
+	var err error
+	for _, u := range l.cfg.LDAPURLs {
+		if c, err = l.dial(ctx, u); err == nil {
+			break
+		}
+		slog.Warn("auth: domain controller unreachable", "url", u, "err", err)
+	}
+	if c == nil {
+		return "", fmt.Errorf("auth: no domain controller reachable: %w", err)
+	}
+	defer c.Close()
+	if err := c.Bind(user+"@"+l.cfg.Domain, password); err != nil {
+		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
+			return "", ErrBadCredentials
+		}
+		return "", fmt.Errorf("auth: bind: %w", err)
+	}
+	group, err := l.groupDN(c)
+	if err != nil {
+		return "", err
+	}
+	res, err := c.Search(ldap.NewSearchRequest(l.cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 10, false,
+		fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s)(memberOf:%s:=%s))", ldap.EscapeFilter(user), nestedMember, ldap.EscapeFilter(group)),
+		[]string{"displayName", "sAMAccountName"}, nil))
+	if err != nil {
+		return "", fmt.Errorf("auth: membership search: %w", err)
+	}
+	if len(res.Entries) != 1 {
+		return "", ErrNotInGroup
+	}
+	if n := res.Entries[0].GetAttributeValue("displayName"); n != "" {
+		return n, nil
+	}
+	return user, nil
+}
+
+// groupDN takes the configured group as a DN, or looks a name up.
+func (l *LDAP) groupDN(c conn) (string, error) {
+	g := l.cfg.Group
+	if strings.Contains(g, "=") {
+		return g, nil
+	}
+	f := ldap.EscapeFilter(g)
+	res, err := c.Search(ldap.NewSearchRequest(l.cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 10, false,
+		fmt.Sprintf("(&(objectClass=group)(|(cn=%s)(sAMAccountName=%s)))", f, f), []string{"dn"}, nil))
+	if err != nil {
+		return "", fmt.Errorf("auth: group search: %w", err)
+	}
+	if len(res.Entries) != 1 {
+		return "", fmt.Errorf("auth: group %q matched %d groups under %s; set api.auth.group to its full DN", g, len(res.Entries), l.cfg.BaseDN)
+	}
+	return res.Entries[0].DN, nil
+}
+
+// Checker is what the HTTP layer needs (LDAP, or a stub in tests).
+type Checker interface {
+	Check(ctx context.Context, username, password string) (string, error)
+}
+
+// CookieName is the session cookie.
+const CookieName = "sanset_session"
+
+// Session is what the cookie carries.
+type Session struct {
+	User    string `json:"u"`
+	Name    string `json:"n"`
+	Expires int64  `json:"e"`
+}
+
+// Sessions signs and checks session cookies.
+type Sessions struct {
+	key []byte
+	ttl time.Duration
+	now func() time.Time
+}
+
+// NewSessions reads the shared signing key.
+func NewSessions(keyFile string, ttl time.Duration) (*Sessions, error) {
+	b, err := os.ReadFile(keyFile)
+	if err != nil {
+		return nil, err
+	}
+	key := []byte(strings.TrimSpace(string(b)))
+	if len(key) < 32 {
+		return nil, fmt.Errorf("auth: %s holds %d bytes; use at least 32 random bytes", keyFile, len(key))
+	}
+	return &Sessions{key: key, ttl: ttl, now: time.Now}, nil
+}
+
+func (s *Sessions) sign(b []byte) string {
+	m := hmac.New(sha256.New, s.key)
+	m.Write(b)
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+// Issue returns a cookie value for user.
+func (s *Sessions) Issue(user, name string) (string, time.Time) {
+	exp := s.now().Add(s.ttl)
+	b, _ := json.Marshal(Session{User: user, Name: name, Expires: exp.Unix()})
+	return base64.RawURLEncoding.EncodeToString(b) + "." + s.sign(b), exp
+}
+
+// Parse checks a cookie value.
+func (s *Sessions) Parse(v string) (*Session, bool) {
+	body, sig, ok := strings.Cut(v, ".")
+	if !ok {
+		return nil, false
+	}
+	b, err := base64.RawURLEncoding.DecodeString(body)
+	if err != nil || !hmac.Equal([]byte(sig), []byte(s.sign(b))) {
+		return nil, false
+	}
+	var ss Session
+	if json.Unmarshal(b, &ss) != nil || s.now().Unix() >= ss.Expires {
+		return nil, false
+	}
+	return &ss, true
+}
+
+// Handler serves /api/login, /api/logout and /api/me, and guards the rest of /api/.
+type Handler struct {
+	Check    Checker
+	Sessions *Sessions
+
+	mu       sync.Mutex
+	failures map[string][]time.Time // per username, last 15 minutes
+}
+
+const (
+	maxFailures   = 5
+	failureWindow = 15 * time.Minute
+)
+
+// locked reports whether user had too many recent failures (it adds one when fail).
+func (h *Handler) locked(user string, fail bool) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.failures == nil {
+		h.failures = map[string][]time.Time{}
+	}
+	now := time.Now()
+	var keep []time.Time
+	for _, t := range h.failures[user] {
+		if now.Sub(t) < failureWindow {
+			keep = append(keep, t)
+		}
+	}
+	if fail {
+		keep = append(keep, now)
+	}
+	if len(keep) == 0 {
+		delete(h.failures, user)
+	} else {
+		h.failures[user] = keep
+	}
+	return len(keep) >= maxFailures
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func secure(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+// Login takes {"username","password"} as JSON.
+func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "send JSON"})
+		return
+	}
+	var in struct{ Username, Password string }
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
+	}
+	user := strings.ToLower(Username(in.Username))
+	if h.locked(user, false) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "Too many failed sign-ins. Try again in 15 minutes."})
+		return
+	}
+	name, err := h.Check.Check(r.Context(), in.Username, in.Password)
+	switch {
+	case errors.Is(err, ErrBadCredentials), errors.Is(err, ErrNotInGroup):
+		h.locked(user, true)
+		slog.Info("sign-in refused", "user", user, "reason", err.Error())
+		time.Sleep(time.Second)
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Wrong username or password, or you are not in the SANset group."})
+		return
+	case err != nil:
+		slog.Error("sign-in failed", "user", user, "err", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Cannot reach Active Directory. Try again, or check api.auth in the config."})
+		return
+	}
+	slog.Info("signed in", "user", user)
+	v, exp := h.Sessions.Issue(user, name)
+	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: v, Path: "/", Expires: exp, HttpOnly: true, Secure: secure(r), SameSite: http.SameSiteStrictMode})
+	writeJSON(w, http.StatusOK, map[string]string{"user": user, "name": name})
+}
+
+// Logout clears the cookie.
+func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: secure(r), SameSite: http.SameSiteStrictMode})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Session returns the caller's session, if any.
+func (h *Handler) Session(r *http.Request) (*Session, bool) {
+	c, err := r.Cookie(CookieName)
+	if err != nil {
+		return nil, false
+	}
+	return h.Sessions.Parse(c.Value)
+}
+
+// Me answers who is signed in.
+func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
+	s, ok := h.Session(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"auth": true})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"auth": true, "user": s.User, "name": s.Name, "expires": strconv.FormatInt(s.Expires, 10)})
+}
+
+// Guard requires a session for /api/ except sign-in itself. The UI files,
+// /healthz and /metrics stay open (the UI shows its sign-in page).
+func (h *Handler) Guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if strings.HasPrefix(p, "/api/") && p != "/api/login" && p != "/api/logout" && p != "/api/me" {
+			if _, ok := h.Session(r); !ok {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "sign in"})
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}

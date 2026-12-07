@@ -1,9 +1,10 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Summary } from "../api";
+import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
 
-function Logo() {
+export function Logo() {
   return (
     <svg width="34" height="28" viewBox="0 0 34 28" aria-hidden="true">
       <defs>
@@ -39,6 +40,7 @@ export function Layout() {
         <div className="meta">
           {built && <span>Topology as of {built.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>}
           <span className="pill">Dark site, read-only</span>
+          <UserMenu />
         </div>
       </header>
       <div className="hz" aria-hidden="true" />
