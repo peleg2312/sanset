@@ -18,8 +18,21 @@ type Switch struct {
 	AnalyticsNote           string // why there is no flow data, when AnalyticsPorts is empty
 }
 
-// Switches lists every polled switch, fabric A first.
+// Switches lists every polled switch, fabric A first. Read once per snapshot.
 func (s *Snapshot) Switches(ctx context.Context) ([]Switch, error) {
+	s.swMu.Lock()
+	defer s.swMu.Unlock()
+	if s.switches == nil {
+		sw, err := s.readSwitches(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.switches = append([]Switch{}, sw...) // not nil: no switches is an answer too
+	}
+	return append([]Switch(nil), s.switches...), nil
+}
+
+func (s *Snapshot) readSwitches(ctx context.Context) ([]Switch, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT w.name, w.fabric, w.collected, w.zones_read, w.analytics_ports, w.analytics_note,
  (SELECT count(*) FROM switch_ports p WHERE p.switch = w.name),
