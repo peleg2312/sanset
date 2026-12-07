@@ -1,0 +1,355 @@
+// Package topology builds topology.db: a read-only SQLite snapshot of the
+// estate that API replicas download and swap in atomically. The collector
+// builds it after each inventory sync; nothing ever updates it in place.
+package topology
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite" // pure Go driver "sqlite"
+
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+)
+
+// SchemaVersion goes up on every incompatible schema change.
+const SchemaVersion = 1
+
+const schema = `
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE vcenters (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, snapshot_hash TEXT NOT NULL);
+CREATE TABLE hosts (
+  id INTEGER PRIMARY KEY, vc_id INTEGER NOT NULL REFERENCES vcenters(id),
+  name TEXT NOT NULL, cluster TEXT, fi TEXT, url TEXT,
+  UNIQUE (vc_id, name));
+CREATE TABLE hbas (wwpn TEXT NOT NULL, host_id INTEGER NOT NULL REFERENCES hosts(id), PRIMARY KEY (wwpn, host_id)) WITHOUT ROWID;
+CREATE INDEX hbas_host ON hbas(host_id);
+CREATE TABLE datastores (
+  id INTEGER PRIMARY KEY, vc_id INTEGER NOT NULL REFERENCES vcenters(id),
+  name TEXT NOT NULL, naa TEXT, ds_cluster TEXT, size_bytes INTEGER, url TEXT,
+  UNIQUE (vc_id, name));
+CREATE INDEX datastores_naa ON datastores(naa);
+CREATE TABLE vms (
+  id INTEGER PRIMARY KEY, vc_id INTEGER NOT NULL REFERENCES vcenters(id),
+  name TEXT NOT NULL, host_id INTEGER REFERENCES hosts(id), datastore_id INTEGER REFERENCES datastores(id), url TEXT,
+  UNIQUE (vc_id, name));
+CREATE INDEX vms_host ON vms(host_id);
+CREATE INDEX vms_datastore ON vms(datastore_id);
+-- LUNs get an integer id so the big link tables stay small (1.3M host_luns rows at full scale).
+CREATE TABLE luns (
+  id INTEGER PRIMARY KEY, naa TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, rdm_no_hosts INTEGER NOT NULL,
+  host_count INTEGER NOT NULL, datastore_count INTEGER NOT NULL, rdm_vm_count INTEGER NOT NULL);
+CREATE INDEX luns_kind ON luns(kind);
+CREATE TABLE host_luns (lun_id INTEGER NOT NULL, host_id INTEGER NOT NULL, PRIMARY KEY (lun_id, host_id)) WITHOUT ROWID;
+CREATE INDEX host_luns_host ON host_luns(host_id, lun_id);
+CREATE TABLE vm_rdms (vm_id INTEGER NOT NULL, lun_id INTEGER NOT NULL, PRIMARY KEY (vm_id, lun_id)) WITHOUT ROWID;
+CREATE INDEX vm_rdms_lun ON vm_rdms(lun_id);
+-- Precomputed VM -> device path: one row per VM, device and host HBA.
+-- Later steps extend it outward (FI, MDS port, array port, storage group) by joining on wwpn and naa.
+CREATE TABLE vm_paths (
+  vm_id INTEGER NOT NULL, lun_id INTEGER NOT NULL, via TEXT NOT NULL,  -- via: datastore | rdm
+  host_id INTEGER NOT NULL, wwpn TEXT NOT NULL,
+  host_sees_lun INTEGER NOT NULL,                                       -- 0 = broken path (host does not see it)
+  PRIMARY KEY (vm_id, lun_id, wwpn)) WITHOUT ROWID;
+CREATE INDEX vm_paths_lun ON vm_paths(lun_id);
+CREATE INDEX vm_paths_host ON vm_paths(host_id);
+-- Data problems found while building (dangling names, conflicts, stale RDMs).
+CREATE TABLE issues (kind TEXT NOT NULL, vc TEXT, object TEXT NOT NULL, detail TEXT NOT NULL);
+CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extra, tokenize = 'unicode61 tokenchars ''-_.:''');
+`
+
+// Stats summarises one build.
+type Stats struct {
+	VCenters, Hosts, HBAs, VMs, Datastores, LUNs, HostLUNs, Paths, Issues int
+	Duration                                                              time.Duration
+	SHA256                                                                string
+}
+
+// Build writes a complete topology.db at path: it builds a temp file next to
+// it, then renames it over the old one so readers never see a half file. It
+// also writes path+".sha256" for replicas to verify the download.
+func Build(ctx context.Context, path string, exports []*kuparashit.Export) (Stats, error) {
+	t0 := time.Now()
+	tmp := path + ".tmp"
+	_ = os.Remove(tmp)
+	st, err := build(ctx, tmp, exports)
+	if err != nil {
+		_ = os.Remove(tmp)
+		return st, err
+	}
+	sum, err := fileSHA256(tmp)
+	if err != nil {
+		return st, err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return st, err
+	}
+	if err := writeAtomic(path+".sha256", []byte(sum+"  "+filepath.Base(path)+"\n")); err != nil {
+		return st, err
+	}
+	st.SHA256 = sum
+	st.Duration = time.Since(t0)
+	return st, nil
+}
+
+func build(ctx context.Context, file string, exports []*kuparashit.Export) (st Stats, err error) {
+	db, err := sql.Open("sqlite", "file:"+file+"?_pragma=journal_mode(OFF)&_pragma=synchronous(OFF)&_pragma=foreign_keys(OFF)")
+	if err != nil {
+		return st, err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, schema); err != nil {
+		return st, fmt.Errorf("schema: %w", err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return st, err
+	}
+	defer func() {
+		if err != nil {
+			tx.Rollback()
+		}
+	}()
+	w := &writer{tx: tx, ctx: ctx, stmts: map[string]*sql.Stmt{}}
+	defer w.close()
+
+	// Stable order so two builds from the same input give the same ids.
+	sort.Slice(exports, func(i, j int) bool { return exports[i].VC < exports[j].VC })
+	luns := kuparashit.Classify(exports)
+
+	lunID := make(map[string]int64, len(luns))
+	for i, naa := range sortedKeys(luns) {
+		l := luns[naa]
+		id := int64(i + 1)
+		lunID[naa] = id
+		w.exec("INSERT INTO luns(id,naa,kind,rdm_no_hosts,host_count,datastore_count,rdm_vm_count) VALUES(?,?,?,?,?,?,?)",
+			id, naa, l.Kind, boolInt(l.RDMNoHosts), len(l.Hosts), len(l.Datastores), len(l.RDMVMs))
+		w.search("lun", naa, naa, l.Kind)
+		st.LUNs++
+		if l.Kind == kuparashit.KindConflict {
+			w.issue("lun_conflict", "", naa, "LUN is both a datastore and an RDM")
+		}
+		if l.RDMNoHosts {
+			w.issue("rdm_no_hosts", "", naa, "RDM that no host sees (stale)")
+		}
+	}
+
+	hostID := map[kuparashit.Ref]int64{}
+	dsID := map[kuparashit.Ref]int64{}
+	hostWWPNs := map[int64][]string{}
+	hostSees := map[int64]map[int64]bool{}
+	var nextHost, nextDS, nextVM int64
+
+	for vcIdx, e := range exports {
+		vcID := int64(vcIdx + 1)
+		w.exec("INSERT INTO vcenters(id,name,snapshot_hash) VALUES(?,?,?)", vcID, e.VC, e.Hash)
+		w.search("vcenter", e.VC, e.VC, "")
+		st.VCenters++
+
+		for _, name := range sortedKeys(e.ESX) {
+			h := e.ESX[name]
+			nextHost++
+			id := nextHost
+			hostID[kuparashit.Ref{VC: e.VC, Name: name}] = id
+			w.exec("INSERT INTO hosts(id,vc_id,name,cluster,fi,url) VALUES(?,?,?,?,?,?)", id, vcID, name, h.Cluster, h.FI, h.URL)
+			w.search("host", ref(e.VC, name), name, strings.Join(append([]string{h.Cluster, h.FI}, h.PWWNs...), " "))
+			st.Hosts++
+			for _, p := range h.PWWNs {
+				w.exec("INSERT INTO hbas(wwpn,host_id) VALUES(?,?)", p, id)
+				st.HBAs++
+			}
+			hostWWPNs[id] = h.PWWNs
+			sees := make(map[int64]bool, len(h.LUNs))
+			for _, n := range h.LUNs {
+				w.exec("INSERT INTO host_luns(lun_id,host_id) VALUES(?,?)", lunID[n], id)
+				sees[lunID[n]] = true
+				st.HostLUNs++
+			}
+			hostSees[id] = sees
+		}
+
+		for _, name := range sortedKeys(e.DS) {
+			d := e.DS[name]
+			nextDS++
+			dsID[kuparashit.Ref{VC: e.VC, Name: name}] = nextDS
+			w.exec("INSERT INTO datastores(id,vc_id,name,naa,ds_cluster,size_bytes,url) VALUES(?,?,?,?,?,?,?)",
+				nextDS, vcID, name, nullable(d.NAA), d.Cluster, int64(d.Size), d.URL)
+			w.search("datastore", ref(e.VC, name), name, d.NAA+" "+d.Cluster)
+			st.Datastores++
+			if d.NAA == "" {
+				w.issue("datastore_without_naa", e.VC, name, "datastore has no naa")
+			}
+		}
+
+		for _, name := range sortedKeys(e.VMs) {
+			v := e.VMs[name]
+			nextVM++
+			vmID := nextVM
+			hid, okH := hostID[kuparashit.Ref{VC: e.VC, Name: v.Hostname}]
+			did, okD := dsID[kuparashit.Ref{VC: e.VC, Name: v.Datastore}]
+			if !okH {
+				w.issue("vm_unknown_host", e.VC, name, fmt.Sprintf("host %q not in export", v.Hostname))
+			}
+			if v.Datastore != "" && !okD {
+				w.issue("vm_unknown_datastore", e.VC, name, fmt.Sprintf("datastore %q not in export", v.Datastore))
+			}
+			w.exec("INSERT INTO vms(id,vc_id,name,host_id,datastore_id,url) VALUES(?,?,?,?,?,?)",
+				vmID, vcID, name, nullID(hid, okH), nullID(did, okD), v.URL)
+			w.search("vm", ref(e.VC, name), name, v.Hostname+" "+v.Datastore+" "+strings.Join(v.NAAs, " "))
+			st.VMs++
+			for _, n := range v.NAAs {
+				w.exec("INSERT INTO vm_rdms(vm_id,lun_id) VALUES(?,?)", vmID, lunID[n])
+			}
+
+			if !okH {
+				continue // no host, no path
+			}
+			type dev struct{ naa, via string }
+			var devs []dev
+			if okD {
+				if naa := e.DS[v.Datastore].NAA; naa != "" {
+					devs = append(devs, dev{naa, "datastore"})
+				}
+			}
+			for _, n := range v.NAAs {
+				devs = append(devs, dev{n, "rdm"})
+			}
+			for _, d := range devs {
+				sees := hostSees[hid][lunID[d.naa]]
+				if !sees {
+					w.issue("path_host_blind", e.VC, name, fmt.Sprintf("host %s does not see %s (%s)", v.Hostname, d.naa, d.via))
+				}
+				for _, p := range hostWWPNs[hid] {
+					w.exec("INSERT OR IGNORE INTO vm_paths(vm_id,lun_id,via,host_id,wwpn,host_sees_lun) VALUES(?,?,?,?,?,?)",
+						vmID, lunID[d.naa], d.via, hid, p, boolInt(sees))
+					st.Paths++
+				}
+			}
+		}
+	}
+
+	st.Issues = w.issues
+
+	for k, v := range map[string]string{
+		"schema_version": fmt.Sprint(SchemaVersion),
+		"built_at":       time.Now().UTC().Format(time.RFC3339),
+	} {
+		w.exec("INSERT INTO meta(key,value) VALUES(?,?)", k, v)
+	}
+	if w.err != nil {
+		return st, w.err
+	}
+	if err = tx.Commit(); err != nil {
+		return st, err
+	}
+	for _, q := range []string{"INSERT INTO search(search) VALUES('optimize')", "ANALYZE", "PRAGMA journal_mode=DELETE"} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			return st, fmt.Errorf("%s: %w", q, err)
+		}
+	}
+	return st, nil
+}
+
+// writer keeps prepared statements and the first error, so the build reads as a list of inserts.
+type writer struct {
+	tx     *sql.Tx
+	ctx    context.Context
+	stmts  map[string]*sql.Stmt
+	err    error
+	issues int
+}
+
+func (w *writer) exec(q string, args ...any) {
+	if w.err != nil {
+		return
+	}
+	s, ok := w.stmts[q]
+	if !ok {
+		s, w.err = w.tx.PrepareContext(w.ctx, q)
+		if w.err != nil {
+			return
+		}
+		w.stmts[q] = s
+	}
+	if _, err := s.ExecContext(w.ctx, args...); err != nil {
+		w.err = fmt.Errorf("%s: %w", q, err)
+	}
+}
+
+func (w *writer) search(kind, ref, name, extra string) {
+	w.exec("INSERT INTO search(kind,ref,name,extra) VALUES(?,?,?,?)", kind, ref, name, extra)
+}
+
+func (w *writer) issue(kind, vc, object, detail string) {
+	w.exec("INSERT INTO issues(kind,vc,object,detail) VALUES(?,?,?,?)", kind, vc, object, detail)
+	w.issues++
+}
+
+func (w *writer) close() {
+	for _, s := range w.stmts {
+		s.Close()
+	}
+}
+
+func ref(vc, name string) string { return vc + "/" + name }
+
+func sortedKeys[V any](m map[string]V) []string {
+	ks := make([]string, 0, len(m))
+	for k := range m {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	return ks
+}
+
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func nullID(id int64, ok bool) any {
+	if !ok {
+		return nil
+	}
+	return id
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func writeAtomic(path string, b []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

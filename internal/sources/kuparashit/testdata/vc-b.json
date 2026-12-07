@@ -1,0 +1,4 @@
+{"esx":{
+  "esx-b1":{"pwwns":["20-00-00-25-b5-bb-00-01"],"luns":["naa.60000970000120000001533030303031","naa.60000970000120000001533030303032"],"cluster":"CL-DR","fi":"FI-C","url":"https://vc-b/esx-b1","vc":"vc-b"}},
+ "vms":{"app01":{"hostname":"esx-b1","datastore":"DS-B","naas":null,"url":"https://vc-b/app01"}},
+ "ds":{"DS-B":{"naa":"naa.60000970000120000001533030303031","cluster":"","size":1099511627776,"url":"https://vc-b/dsb"}}}

@@ -5,8 +5,9 @@ Design and rules: [CLAUDE.md](CLAUDE.md). Plan: [docs/plan.md](docs/plan.md). Pe
 
 ## Status
 
-Build step 1 of 5: config, per-source call budgets, a read-only HTTP client, and `sanset probe` for
-Aria / VCF Operations and Unisphere for PowerMax. `collector` and `api` modes come in steps 2 and 3.
+- Step 1 (done): config, per-source call budgets, a read-only HTTP client, `sanset probe` for Aria and Unisphere.
+- Step 2 (in progress): kuparashit export parser, LUN classification, SQLite topology with the VM → host → HBA → LUN path.
+  Next: Aria and Unisphere collectors.
 
 ## Build
 
@@ -17,6 +18,17 @@ go test ./...
 
 The binary is static and makes no outbound calls except to the sources in its config.
 It ignores `HTTPS_PROXY`.
+
+## Build a topology from kuparashit exports
+
+```sh
+bin/sanset topology -kuparashit /path/to/exports -out topology.db
+```
+
+One JSON file per vCenter (`esx`, `vms`, `ds` maps keyed by name). It prints counts and data problems:
+`path_host_blind` (a VM's host does not see its LUN), `lun_conflict` (datastore and RDM),
+`rdm_no_hosts` (stale RDM), `vm_unknown_host`, `vm_unknown_datastore`.
+At full estate scale (36k VMs, 2.5k hosts, 88k LUNs, 1.3M host-LUN links) the build takes about 8 s and the file is about 90 MB.
 
 ## Run the probe
 

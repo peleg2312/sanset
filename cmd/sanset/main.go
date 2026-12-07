@@ -17,7 +17,9 @@ import (
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/probe"
 	"github.com/peleg2312/sanset/internal/sources/aria"
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
+	"github.com/peleg2312/sanset/internal/topology"
 )
 
 // version is set at build time: -ldflags "-X main.version=..."
@@ -27,6 +29,7 @@ const usage = `sanset %s: offline SAN path and latency explorer
 
 Usage:
   sanset probe     -config FILE [-source NAME] [-format text|markdown|json]
+  sanset topology  -kuparashit DIR [-out topology.db]
   sanset collector -config FILE   (build step 2)
   sanset api       -config FILE   (build step 3)
   sanset version
@@ -45,6 +48,8 @@ func main() {
 	switch os.Args[1] {
 	case "probe":
 		err = runProbe(ctx, os.Args[2:], os.Stdout)
+	case "topology":
+		err = runTopology(ctx, os.Args[2:], os.Stdout)
 	case "collector", "api":
 		err = fmt.Errorf("%s mode is not built yet (see build order in CLAUDE.md)", os.Args[1])
 	case "version":
@@ -128,6 +133,47 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 		if r.Err != "" {
 			return fmt.Errorf("probe of %s failed", r.Instance)
 		}
+	}
+	return nil
+}
+
+// runTopology builds topology.db once from a folder of kuparashit exports and
+// prints what it found, including data problems. Useful to try real exports.
+func runTopology(ctx context.Context, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("topology", flag.ContinueOnError)
+	dir := fs.String("kuparashit", "", "folder with one kuparashit JSON export per vCenter")
+	dst := fs.String("out", "topology.db", "output file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *dir == "" {
+		return errors.New("-kuparashit is required")
+	}
+	ex, err := kuparashit.LoadDir(*dir)
+	if err != nil {
+		return err
+	}
+	if len(ex) == 0 {
+		return fmt.Errorf("no *.json exports in %s", *dir)
+	}
+	st, err := topology.Build(ctx, *dst, ex)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "%s built in %s (sha256 %s)\n", *dst, st.Duration.Round(time.Millisecond), st.SHA256[:12])
+	fmt.Fprintf(out, "  vCenters %d, hosts %d, HBAs %d, VMs %d, datastores %d, LUNs %d, host-LUN links %d, VM paths %d\n",
+		st.VCenters, st.Hosts, st.HBAs, st.VMs, st.Datastores, st.LUNs, st.HostLUNs, st.Paths)
+	snap, err := topology.Open(*dst)
+	if err != nil {
+		return err
+	}
+	defer snap.Close()
+	issues, err := snap.IssueCounts(ctx)
+	if err != nil {
+		return err
+	}
+	for k, n := range issues {
+		fmt.Fprintf(out, "  issue %s: %d\n", k, n)
 	}
 	return nil
 }

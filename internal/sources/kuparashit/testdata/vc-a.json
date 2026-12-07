@@ -1,0 +1,12 @@
+{"vc":"vc-a",
+ "esx":{
+  "esx-a1":{"pwwns":["20:00:00:25:B5:AA:00:01","2000002535aa0002"],"luns":["naa.60000970000120000001533030303031","60000970000120000001533030303032","naa.60000970000120000001533030303033","naa.600009700001200000015330303030ff"],"cluster":"CL-PROD","fi":"FI-A","url":"https://vc-a/esx-a1","vc":"vc-a"},
+  "esx-a2":{"pwwns":["20:00:00:25:b5:aa:00:03"],"luns":["naa.60000970000120000001533030303031"],"cluster":"CL-PROD","fi":"FI-B","url":"https://vc-a/esx-a2","vc":"vc-a"}},
+ "vms":{
+  "app01":{"hostname":"esx-a1","datastore":"DS-01","naas":"not found","url":"https://vc-a/app01"},
+  "db01":{"hostname":"esx-a1","datastore":"DS-01","naas":["naa.60000970000120000001533030303032"],"url":"https://vc-a/db01"},
+  "ghost":{"hostname":"esx-a2","datastore":"DS-01","naas":["naa.600009700001200000015330303030ee"],"url":"https://vc-a/ghost"},
+  "mixed":{"hostname":"esx-a2","datastore":"DS-01","naas":"naa.60000970000120000001533030303033","url":"https://vc-a/mixed"}},
+ "ds":{
+  "DS-01":{"naa":"naa.60000970000120000001533030303031","cluster":"DSC-GOLD","size":1099511627776,"url":"https://vc-a/ds01"},
+  "DS-02":{"naa":"naa.60000970000120000001533030303033","cluster":"","size":"549755813888","url":"https://vc-a/ds02"}}}
