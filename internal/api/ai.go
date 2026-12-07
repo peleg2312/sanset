@@ -136,7 +136,7 @@ func explainPlain(d *Diagnosis) string {
 		}
 		fmt.Fprintf(&b, "%s take %s", which, num(now))
 		if now != nil && norm != nil && *norm > 0 {
-			fmt.Fprintf(&b, ", %.1fx the normal %s", *now / *norm, num(norm))
+			fmt.Fprintf(&b, ", %s the normal %s", ratioText(*now / *norm), num(norm))
 		}
 		b.WriteString(". ")
 	}
@@ -381,7 +381,8 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 			fmt.Fprintf(&b, "%v objects are well above their normal latency now. The worst:", m["OffNormalTotal"])
 			for _, o := range off[:min(len(off), 6)] {
 				om, _ := o.(map[string]any)
-				fmt.Fprintf(&b, "\n- %v %v %v: %.1f ms, %.1fx its normal %.1f ms", om["Label"], om["System"], om["ID"], om["NowMs"], om["Ratio"], om["NormalMs"])
+				r, _ := om["Ratio"].(float64)
+				fmt.Fprintf(&b, "\n- %v %v %v: %.1f ms, %s its normal %.1f ms", om["Label"], om["System"], om["ID"], om["NowMs"], ratioText(r), om["NormalMs"])
 			}
 		}
 		if pools, _ := m["FillingUp"].([]any); len(pools) > 0 {

@@ -1,7 +1,7 @@
 import "./storage.css";
 import { Link } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { api, arrayLabel, bytes, issueText, num, qs, refLink, shortNAA, type Reclaim, type ReclaimItem } from "../api";
+import { api, arrayLabel, bytes, enc, issueText, num, qs, refLink, shortNAA, type Reclaim, type ReclaimItem } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { NetAppSizing } from "./NetAppSizing";
@@ -11,9 +11,60 @@ const kinds: [string, string][] = [["lun", "Unused LUNs"], ["datastore", "Empty 
 const kindName = Object.fromEntries(kinds);
 const PAGE = 15;
 
-const objWord: Record<string, string> = { lun: "Device", datastore: "Datastore", powerflex: "Volume", pv: "PV" };
+const objWord: Record<string, string> = { lun: "LUN", datastore: "Datastore", powerflex: "Volume", pv: "PV" };
+const countWord: Record<string, string> = { lun: "LUNs", datastore: "datastores", powerflex: "volumes", pv: "PVs" };
+
+// Examples often end by repeating the risk name ("x: RDM that no host sees"); keep only the new part.
+const example = (e: string, label: string) => {
+  const i = e.indexOf(": ");
+  return i > 0 && e.slice(i + 2).toLowerCase() === label.toLowerCase() ? e.slice(0, i) : e;
+};
+
+// What the first word of a risk example names, by risk kind.
+const exampleObj: Record<string, "host" | "lun" | "vm"> = {
+  hba_not_logged_in: "host", hba_not_zoned: "host", rdm_no_hosts: "lun", lun_conflict: "lun", path_host_blind: "vm",
+};
+const objTo = (kind: "host" | "lun" | "vm", name: string) =>
+  kind === "lun" ? `/luns/${enc(name)}` : kind === "host" ? `/vms${qs({ view: "hosts", q: name })}` : `/vms${qs({ q: name })}`;
+
+// One risk example with the hosts, VMs and LUNs it names turned into links.
+function Example({ text, kind }: { text: string; kind: string }) {
+  const i = text.indexOf(": ");
+  const head = i > 0 ? text.slice(0, i) : text;
+  const rest = i > 0 ? text.slice(i) : "";
+  const k = exampleObj[kind] ?? (head.startsWith("naa.") ? "lun" : undefined);
+  const parts = rest.split(/(naa\.[0-9a-f]+|\bhost [\w.-]+)/i).map((t, j) => {
+    if (/^naa\./i.test(t)) return <Link key={j} to={objTo("lun", t)} className="mono" title={t}>{shortNAA(t)}</Link>;
+    if (/^host /i.test(t)) return <span key={j}>host <Link to={objTo("host", t.slice(5))}>{t.slice(5)}</Link></span>;
+    return t;
+  });
+  return (
+    <>
+      {k ? <Link to={objTo(k, head)} className={head.startsWith("naa.") ? "mono" : undefined} title={head}>{head.startsWith("naa.") ? shortNAA(head) : head}</Link> : head}
+      {parts}
+    </>
+  );
+}
+
+// A PV row: "Released PV, no pods, last claim ns/name". The claim is what people know it by.
+const pvClaim = (it: ReclaimItem) => (it.Kind === "pv" ? /, last claim (.+)$/.exec(it.Detail)?.[1] ?? "" : "");
+const evidence = (it: ReclaimItem) => (it.Kind === "pv" ? it.Detail.replace(/ PV, no pods.*$/, ", no pods") : it.Detail);
 
 function Obj({ it }: { it: ReclaimItem }) {
+  if (it.Kind === "pv") {
+    const claim = pvClaim(it);
+    return (
+      <>
+        <span title={claim ? `${claim} (${it.Name})` : it.Name}>
+          <Link to={`/ocp${qs({ cluster: it.Where, q: it.Name })}`}><b>{claim || it.Name}</b></Link>
+        </span>
+        <span className="sub">
+          PV{claim && <span className="mono" title={it.Name}> {it.Name.length > 14 ? `${it.Name.slice(0, 12)}…` : it.Name}</span>}
+          {it.Ref && <> on <Link to={refLink("lun", it.Ref)} className="mono" title={it.Ref}>{shortNAA(it.Ref)}</Link></>}
+        </span>
+      </>
+    );
+  }
   const isNAA = it.Name.startsWith("naa.");
   const label = isNAA ? shortNAA(it.Name) : it.Name;
   return (
@@ -23,6 +74,9 @@ function Obj({ it }: { it: ReclaimItem }) {
     </>
   );
 }
+
+// One next step per type for the "Check" rows: the server's reason with counts made general.
+const stepOf = (it: ReclaimItem) => it.Reason.replace(/from \d+ hosts?/, "from the hosts that see it").replace(/\.$/, "");
 
 function toCSV(rows: ReclaimItem[]): string {
   const esc = (s: string | number) => `"${String(s).replace(/"/g, '""')}"`;
@@ -39,7 +93,9 @@ export function ReclaimPage() {
   if (q.isPending) return <Loading what="reclaim candidates" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
-  const all = Object.values(d.Totals ?? {}).reduce((a, t) => ({ n: a.n + t.Count, b: a.b + t.Bytes }), { n: 0, b: 0 });
+  const all = Object.values(d.Totals ?? {}).reduce((a, t) => ({ n: a.n + t.Count, b: a.b + t.Bytes, safe: a.safe + t.Safe }), { n: 0, b: 0, safe: 0 });
+  // Verdict counts for the chosen type (or all types), for the filter buttons.
+  const vc = Object.entries(d.Totals ?? {}).filter(([k]) => !kind || k === kind).reduce((a, [, t]) => ({ n: a.n + t.Count, safe: a.safe + t.Safe }), { n: 0, safe: 0 });
   const exportCSV = async () => {
     const full = await api<Reclaim>(`/api/reclaim${qs({ kind, safe, limit: 500, offset: 0 })}`);
     let rows = full.Rows;
@@ -51,35 +107,37 @@ export function ReclaimPage() {
     URL.revokeObjectURL(a.href);
   };
   const pick = (k: string) => set({ kind: k, offset: 0 });
+  // Before you reclaim: the first step for each type on this page that needs a check.
+  const steps = [...new Map(d.Rows.filter((it) => !it.Safe && it.Reason).reverse().map((it) => [it.Kind, stepOf(it)] as const))].sort(([a], [b]) => kinds.findIndex(([k]) => k === a) - kinds.findIndex(([k]) => k === b));
   return (
     <>
       <div className="st-head">
-        <h1>Reclaim and risks<small>{all.b ? `${bytes(all.b)} reclaimable · ` : ""}{num(all.n)} candidates</small></h1>
-        <div className="st-act">
-          <button type="button" className="btn sm primary" onClick={exportCSV} title="CSV of the filtered list, for your change process. SANset changes nothing.">Export list</button>
-        </div>
+        {/* Most candidates need a check first, so the headline does not call it all reclaimable. */}
+        <h1>Reclaim and risks<small>{all.b ? `${bytes(all.b)} in ${num(all.n)} candidates` : `${num(all.n)} candidates`}{`, ${num(all.safe)} safe now`}</small></h1>
       </div>
       <div className="st-kpis">
         {kinds.map(([k, label]) => {
           const t = d.Totals?.[k];
+          if (!t?.Count && kind !== k) return null;
           return (
-            <button key={k} type="button" className={`kpi${k === "lun" && t?.Bytes ? " crit" : ""}`} aria-pressed={kind === k} onClick={() => pick(kind === k ? "" : k)} title={kind === k ? "Show all types" : `Show only ${label.toLowerCase()}`}>
+            <button key={k} type="button" className="kpi" aria-pressed={kind === k} onClick={() => pick(kind === k ? "" : k)} title={kind === k ? "Show all types" : `Show only ${label.toLowerCase()}`}>
               <b>{t?.Bytes ? bytes(t.Bytes) : num(t?.Count ?? 0)}</b>
-              <div><span>{label}</span>{(t?.Bytes || t?.Safe) ? <small>{t?.Bytes ? `${num(t.Count)} items` : ""}{t?.Bytes && t?.Safe ? ", " : ""}{t?.Safe ? `${num(t.Safe)} safe` : ""}</small> : null}</div>
+              <div><span>{label}</span>{(t?.Bytes || t?.Safe) ? <small>{t?.Bytes ? `${num(t.Count)} ${countWord[k] ?? "items"}` : ""}{t?.Bytes && t?.Safe ? ", " : ""}{t?.Safe ? `${num(t.Safe)} safe` : ""}</small> : null}</div>
             </button>
           );
         })}
       </div>
       <section className="pn">
         <div className="ph">
-          <h2>Candidates<span className="count">{num(d.Total)}{kind ? `, ${kindName[kind].toLowerCase()}` : ""}</span></h2>
+          <h2>Candidates{kind && <span className="count">{kindName[kind].toLowerCase()}</span>}</h2>
           <div className="tools">
             <div className="seg sm" role="group" aria-label="Verdict">
-              {([["", "All"], ["1", "Safe"], ["0", "Check"]] as const).map(([v, l]) => (
-                <button key={v} type="button" aria-pressed={safe === v} onClick={() => set({ safe: v, offset: 0 })}>{l}</button>
+              {([["", "All", vc.n], ["1", "Safe", vc.safe], ["0", "Check", vc.n - vc.safe]] as const).map(([v, l, n]) => (
+                <button key={v} type="button" aria-pressed={safe === v} disabled={!n && safe !== v} onClick={() => set({ safe: v, offset: 0 })}>{l}<small>{num(n)}</small></button>
               ))}
             </div>
             {kind && <button type="button" className="linkish" style={{ fontSize: 13 }} onClick={() => pick("")}>All types</button>}
+            <button type="button" className="btn xs" disabled={!d.Total} onClick={exportCSV} title="CSV of the filtered list, for your change process. SANset changes nothing.">Export</button>
           </div>
         </div>
         {d.Rows.length === 0 ? (
@@ -87,21 +145,26 @@ export function ReclaimPage() {
         ) : (
           <div className="scroll">
             <table className="st-tbl fixed st-1l" style={{ opacity: q.isPlaceholderData ? 0.5 : 1, transition: "opacity .18s" }}>
-              <colgroup><col style={{ width: "27%" }} /><col style={{ width: "12%" }} /><col style={{ width: "8%" }} /><col style={{ width: "30%" }} /><col style={{ width: "23%" }} /></colgroup>
-              <thead><tr><th>Object</th><th>Where</th><th className="n">Size</th><th>What SANset sees</th><th>Verdict</th></tr></thead>
+              <colgroup><col style={{ width: "30%" }} /><col style={{ width: "14%" }} /><col style={{ width: "9%" }} /><col /><col style={{ width: 90 }} /></colgroup>
+              <thead><tr><th>Object</th><th>Where</th><th className="n">Size</th><th>Evidence</th><th>Verdict</th></tr></thead>
               <tbody>
                 {d.Rows.map((it, i) => (
                   <tr key={it.Kind + it.Where + it.Name + i}>
                     <td><Obj it={it} /></td>
                     <td>{it.Where ? arrayLabel(it.Where) : <span className="muted">not polled</span>}</td>
                     <td className="n">{it.SizeBytes ? bytes(it.SizeBytes) : <span className="muted">?</span>}</td>
-                    <td title={it.Detail}>{it.Detail}</td>
-                    <td title={it.Reason}>{it.Safe ? <span className="tag ok">Safe</span> : <span className="tag warn">Check</span>}<span className="sub">{it.Reason}</span></td>
+                    <td title={it.Detail}>{evidence(it)}</td>
+                    <td title={it.Reason}>{it.Safe ? <span className="tag ok">Safe</span> : <span className="tag warn">Check</span>}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+        )}
+        {steps.length > 0 && (
+          <ul className="note" style={{ listStyle: "none", margin: 0, padding: "8px 14px 0", fontSize: 12.5, display: "flex", flexDirection: "column", gap: 2 }} aria-label="What to check first">
+            {steps.map(([k, r]) => <li key={k}><b style={{ color: "var(--warning)", fontWeight: 600 }}>Check {countWord[k] ?? k}:</b> {r}.</li>)}
+          </ul>
         )}
         <div className="st-foot">
           <span>{d.Total ? `${num(offset + 1)} to ${num(offset + d.Rows.length)} of ${num(d.Total)}` : ""}</span>
@@ -129,7 +192,7 @@ export function ReclaimPage() {
                   <td className="note" title={(r.Examples ?? []).join("; ")}>
                     {r.Kind === "single_fabric"
                       ? (r.Examples ?? []).map((e, i) => <span key={e}>{i > 0 && ", "}<Link to={refLink("vm", e)}>{e.split("/").slice(1).join("/")}</Link></span>)
-                      : (r.Examples ?? []).join("; ")}
+                      : (r.Examples ?? []).map((e, i) => <span key={e}>{i > 0 && "; "}<Example text={example(e, issueText[r.Kind] ?? r.Kind)} kind={r.Kind} /></span>)}
                   </td>
                 </tr>
               ))}

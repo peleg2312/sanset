@@ -19,8 +19,8 @@
 /* Compact filter row: one line, no stacked labels (each control has an aria-label). */
 .st-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; }
 .st-bar .inp, .st-bar .sel { height: 32px; font-size: 13.5px; }
-.st-bar .sel { flex: 0 1 175px; min-width: 120px; text-overflow: ellipsis; }
-.st-bar .st-q { flex: 1 1 160px; min-width: 140px; max-width: 360px; }
+.st-bar .sel { flex: 0 1 150px; min-width: 120px; text-overflow: ellipsis; }
+.st-bar .st-q { flex: 1 1 140px; min-width: 140px; max-width: 360px; }
 .st-bar .seg button { min-height: 32px; font-size: 13px; padding: 0 11px; }
 .st-bar .tog { min-height: 32px; font-size: 13px; }
 .st-bar .st-push { margin-left: auto; }
@@ -69,7 +69,7 @@
 .st-card { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; gap: 6px; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; transition: border-color .15s, box-shadow .15s; }
 .st-card:hover { border-color: var(--ink); }
 .st-card[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
-.st-card:focus-visible { outline: 3px solid #e4572e; }
+.st-card:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .st-card .st-cardtop { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .st-card .st-cardtop b { font: 700 15px Sora, sans-serif; }
 .st-card .st-cardline { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
@@ -77,10 +77,16 @@
 .st-ns { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 5px 8px; margin: 0 -8px; border-radius: 6px; font-size: 13px; transition: background-color .15s; }
 .st-ns:hover { background: #faf6f1; }
 .st-ns[aria-pressed="true"] { background: var(--line-2); }
-.st-ns:focus-visible { outline: 3px solid #e4572e; }
-.st-ns > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.st-ns > span:last-child { font-variant-numeric: tabular-nums; }
-.st-ns small { display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.st-ns:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.st-ns { row-gap: 0; }
+.st-ns .st-nsn { grid-row: 1; grid-column: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-ns .st-nss { grid-row: 1; grid-column: 2; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.st-ns small { grid-row: 2; grid-column: 1; display: block; min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* On a laptop the narrower list gives the namespace the full line; its size moves beside the volume count. */
+@media (max-width: 1279px) {
+  .st-ns .st-nsn { grid-column: 1 / -1; }
+  .st-ns .st-nss { grid-row: 2; font-size: 12px; color: var(--ink-2); }
+}
 
 /* Capacity */
 .st-treemap { padding: 10px; gap: 4px; }
@@ -120,6 +126,76 @@
 .nb-empty { padding: 14px 16px; }
 .nb-empty p { margin: 0 0 4px; }
 
+/* PagedTable: header stays in view inside the scroller; the box height fills the viewport (set inline). */
+.pt-box thead th { position: sticky; top: 0; z-index: 2; background: #fff; border-bottom-color: transparent; box-shadow: inset 0 -1.5px 0 var(--ink); }
+.pt-more td { border-bottom: 0; }
+.pt-empty { padding: 24px; }
+.pt-empty .linkish { font-size: inherit; margin-left: 4px; }
+/* Stat cells (latency, IOPS, 24 h line) while their numbers load. */
+.skel.cell-sk { display: inline-block; vertical-align: middle; width: 56px; height: 12px; min-height: 12px; }
+/* Column headers sort the table on wide screens; the Sort select is only for narrow ones. */
+@media (min-width: 1101px) { .pt-sortsel { display: none; } }
+
+/* Tab counts keep their width so the tabs do not shift when the numbers arrive. */
+.tabs small { min-width: 4ch; display: inline-block; }
+
+/* Slow VMs by cause: the VM chips give way before the sentence is cut. */
+.vml-causes .vml-clist .ct > span:first-child { flex: 0 1 auto; max-width: none; min-width: 0; }
+.vml-causes .vml-clist .ct .chips { flex: 1 1 0; min-width: 0; }
+.vml-causes .vml-clist .ct .muted { font-weight: 400; }
+
+/* "×normal" after a hot write latency: quiet, so the coloured number stays the signal. */
+.lat-x { margin-left: 5px; font-size: 11.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* OpenShift: stale-volume flags beside the title; legend counts. */
+.st-flags { display: flex; gap: 14px; align-self: center; }
+.st-flags .linkish { font-size: 13px; font-weight: 600; }
+.st-flags .linkish[aria-pressed="true"] { text-decoration-thickness: 2px; }
+.legend .st-lgn { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; margin-left: 2px; }
+
+/* VM list on a laptop: the filter row stays on one line. */
+@media (max-width: 1279px) {
+  .pn.vml-filters .inp { flex-basis: 120px; min-width: 120px; }
+  .pn.vml-filters .sel { flex-basis: 110px; min-width: 100px; }
+}
+
+/* A picked row in a storage table: sand fill, ink mark on the left. */
+.st-tbl tr[aria-selected="true"] td { background: var(--sand-2, #faf6f1); }
+.st-tbl tr[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 0 var(--ink); }
+
+/* LUN list: a storage group's numbers show once; the next rows of the same group are quiet. */
+.st-rep { opacity: .38; }
+.st-rep .crit, .st-rep .warn { color: var(--ink-2); }
+
+/* 24 h line that fills its column (Spark fluid). */
+.spark.fluid { display: block; width: 100%; min-width: 56px; max-width: 96px; }
+
+/* Sort select sized to its label, never cut. */
+.st-bar .sel.st-push { flex: 0 0 auto; }
+
+/* OpenShift on a laptop: a narrower namespace list leaves the table room for latency and ×normal. */
+@media (max-width: 1279px) { .st-ocp.withfacets { grid-template-columns: 196px minmax(0, 1fr); gap: 14px; } }
+
+/* OpenShift while its summary loads: cards and namespaces as skeletons at their real size, so nothing jumps. */
+.skel.st-cardsk { display: block; height: 101px; border-radius: 10px; }
+.skel.st-nssk { display: block; height: 34px; margin: 4px 0 8px; border-radius: 6px; }
+.st-legend { min-height: 18px; }
+
+/* Slow VMs by cause: the group opens its LUNs, the count lists only its VMs; both read as text until hovered. */
+.vml-clist .cz-group, .vml-clist .cz-cnt { color: var(--ink); text-decoration: none; }
+.vml-clist .cz-group:hover, .vml-clist .cz-cnt:hover { text-decoration: underline; text-underline-offset: 3px; }
+.vml-clist .cz-cnt { padding: 4px 2px; border-radius: 4px; }
+
+/* VM list KPI tiles: the one whose filter is on reads as pressed (same look as the storage KPI buttons). */
+.vml-kpi[aria-current="true"] { background: var(--line-2); color: var(--ink); box-shadow: inset 0 -3px 0 var(--ink); }
+.vml-kpi:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+
+/* VM list filters: the name box stops at the LUN list's width so the toggles sit beside it, not far right. */
+.vml-filters .inp { max-width: 360px; }
+
+/* Storage group in the LUN list: a quiet link that narrows the list to that group. */
+.st-glink { color: inherit; text-decoration: none; }
+.st-glink:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* Replication */
 .rp-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 12px; }
 .rp-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 16px; text-align: left; cursor: pointer; font: inherit; color: inherit; }
@@ -155,6 +231,18 @@
 .ap-w .dbar { width: 60px; }
 .ap-w > span:last-child { min-width: 88px; text-align: right; }
 
+/* LUN list on a laptop: narrower selects so the sort stays on the filter line. */
+@media (max-width: 1279px) {
+  .st-lunbar .st-q { flex-basis: 120px; min-width: 120px; }
+  .st-lunbar .sel { flex-basis: 108px; min-width: 100px; }
+  .st-lunbar .seg button { padding: 0 9px; }
+}
+/* A quiet group cell that holds a second line (the app) keeps it on its own line. */
+.st-rep:has(> .sub) { display: block; }
+
+/* List tables: only the sorted column shows its arrow; the others show theirs on hover or focus. */
+.pt-box th button:not(.on) .sortmark { opacity: 0; transition: opacity .12s; }
+.pt-box th button:hover .sortmark, .pt-box th button:focus-visible .sortmark { opacity: 1; }
 /* Health scores */
 .hs-tile b small { font: 500 12px Inter, sans-serif; color: var(--muted); }
 .hs-tile:disabled { cursor: default; opacity: .6; }

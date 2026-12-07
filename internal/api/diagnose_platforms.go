@@ -291,7 +291,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 			now, norm := ptr(p.pfW, id), ptr(p.pfWNorm, id)
 			lat := Check{Label: "Write latency", Unit: "ms", Now: now, Peak: ptr(p.pfWPk, id), Normal: norm, State: latCheck(now, norm)}
 			if lat.State == "bad" || lat.State == "warn" {
-				lat.Note = fmt.Sprintf("%.1f× its 4-week normal", *now / *norm)
+				lat.Note = ratioText(*now / *norm) + " its 4-week normal"
 			}
 			rn := ptr(p.pfRNorm, id)
 			rd := Check{Label: "Read latency", Unit: "ms", Now: ptr(p.pfR, id), Normal: rn, State: latCheck(ptr(p.pfR, id), rn)}
@@ -370,7 +370,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 			now, norm := ptr(p.naW, id), ptr(p.naWNorm, id)
 			lat := Check{Label: "Write latency", Unit: "ms", Now: now, Peak: ptr(p.naWPk, id), Normal: norm, State: latCheck(now, norm)}
 			if lat.State == "bad" || lat.State == "warn" {
-				lat.Note = fmt.Sprintf("%.1f× its 4-week normal", *now / *norm)
+				lat.Note = ratioText(*now / *norm) + " its 4-week normal"
 			}
 			rd := Check{Label: "Read latency", Unit: "ms", Now: ptr(p.naR, id), State: stateOf(ptr(p.naR, id))}
 			ind := Check{Label: "I/O through the partner node", Unit: "%", State: "nodata"}
@@ -515,7 +515,7 @@ func (p *platformData) hostChecks() []Check {
 func iopsCheck(now, norm *float64) Check {
 	c := Check{Label: "IOPS", Unit: "iops", Now: now, Normal: norm, State: stateOf(now)}
 	if now != nil && norm != nil && *norm > 0 && *now / *norm >= lim().IOPSJump {
-		c.State, c.Note = "warn", fmt.Sprintf("%.1f× its normal: the workload grew", *now / *norm)
+		c.State, c.Note = "warn", ratioText(*now / *norm)+" its normal: the workload grew"
 	}
 	return c
 }

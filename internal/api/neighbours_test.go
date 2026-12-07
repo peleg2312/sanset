@@ -45,7 +45,7 @@ func TestFindNeighbours(t *testing.T) {
 	if r.Victims[0].ID != "ORA" { // 9x normal before 6x
 		t.Errorf("worst victim first: %+v", r.Victims)
 	}
-	if !strings.Contains(r.Verdict, "RAC runs 3.0x its normal IOPS (+20.0k) on directors FA-1D, FA-2D (92% busy); 2 storage groups") {
+	if !strings.Contains(r.Verdict, "RAC runs ×3.0 its normal IOPS (+20.0k) on directors FA-1D, FA-2D (92% busy); 2 storage groups") {
 		t.Errorf("verdict %q", r.Verdict)
 	}
 	p := out.Resources[1]

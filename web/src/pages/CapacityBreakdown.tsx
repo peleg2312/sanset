@@ -63,7 +63,7 @@ const groupColumns = [
   gc.accessor("Bytes", { id: "size", header: "Given", size: 100, meta: { num: true }, cell: (c) => bytes(c.getValue()) || "0" }),
   gc.display({ id: "used", header: "Written", size: 200, meta: { num: true }, cell: (c) => <Written used={c.row.original.Used} of={c.row.original.Bytes} /> }),
   gc.accessor("Growth", { id: "growth", header: "Last 30 days", size: 110, meta: { num: true }, cell: (c) => <Growth g={c.getValue()} /> }),
-  gc.accessor("Devices", { id: "devices", header: "Devices", size: 90, meta: { num: true }, cell: (c) => num(c.getValue()) }),
+  gc.accessor("Devices", { id: "devices", header: "LUNs", size: 90, meta: { num: true }, cell: (c) => num(c.getValue()) }),
 ] as never[];
 
 function useParams() {
@@ -134,7 +134,7 @@ export function OwnersView() {
       <section className="pn pb st-1l">
         <div className="st-bar" style={{ padding: "0 0 8px" }}>
           <FilterInput className="inp st-q" aria-label="Owner" value={q} placeholder="Find owner" onCommit={(v) => update({ q: v })} />
-          <span className="note" style={{ fontSize: 12.5 }}>Owner is read from the storage group name, else from the cluster or namespace using it. Written is PowerMax only.</span>
+          <span className="note" style={{ fontSize: 12.5 }}>Owner comes from the group name, else from who uses it. Written: PowerMax only.</span>
         </div>
         <PagedTable<OwnerCap>
           queryKey={["capowners", q, sort]}
@@ -177,7 +177,7 @@ export function GroupsView() {
           </select>
           <AppSelect value={app} onChange={(v) => update({ app: v })} count={(a) => a.Groups} />
           {owner && <button type="button" className="tog" aria-pressed onClick={() => update({ owner: "" })} title="Remove this filter">Owner {owner}</button>}
-          <span className="note" style={{ fontSize: 12.5 }}>Given is the sum of device sizes; written is what Unisphere reports allocated.</span>
+          <span className="note" style={{ fontSize: 12.5 }}>Given: sum of LUN sizes. Written: allocated, from Unisphere.</span>
         </div>
         <PagedTable<GroupCap>
           queryKey={["capgroups", q, owner, array, app, sort]}

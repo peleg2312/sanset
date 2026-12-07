@@ -827,7 +827,7 @@ func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[s
 				w.search("pvc", "ocp:"+inv.Cluster+"/"+pv.Name, pv.Claim, inv.Cluster+" "+pv.Name)
 			}
 			if (pv.Phase == "Released" || pv.Phase == "Available") && (pv.NAA != "" || pv.PFVolume != "" || (pv.ONTAPVolume != "" && pv.Protocol == "block")) {
-				w.issue("pv_unbound", inv.Cluster, pv.Name, fmt.Sprintf("PV is %s and still holds a device (reclaim candidate)", pv.Phase))
+				w.issue("pv_unbound", inv.Cluster, pv.Name, fmt.Sprintf("PV is %s and still holds a LUN (reclaim candidate)", pv.Phase))
 			}
 		}
 	}

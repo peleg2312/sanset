@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { api, postJSON, type AIStatus, type AskAnswer, type ChatTurn } from "../api";
+import { Link, useSearchParams } from "react-router-dom";
+import { api, arrayLabel, ms, num, postJSON, ratio, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
 
 type Entry = { q: string; a?: AskAnswer; err?: string };
 
@@ -31,6 +32,81 @@ function Answer({ text }: { text: string }) {
   return <>{blocks}</>;
 }
 
+// Questions asked on this browser, newest first, so the next shift can ask them again in one click.
+const RECENT = "sanset.ask.recent";
+function loadRecent(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(RECENT) ?? "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 4) : [];
+  } catch {
+    return [];
+  }
+}
+function saveRecent(q: string) {
+  try {
+    localStorage.setItem(RECENT, JSON.stringify([q, ...loadRecent().filter((x) => x !== q)].slice(0, 4)));
+  } catch {
+    /* storage off: no recents */
+  }
+}
+
+const NOW_ASKS = ["What is slow right now?", "What is off normal right now?", "Which pools fill up in the next 90 days?"];
+
+type NowRow = { key: string; s: "crit" | "warn" | "ok"; text: React.ReactNode; right?: string; ask?: string; to?: string };
+
+/** The empty page answers the usual first questions before anyone types: live, one line each, one click to ask more. */
+function RightNow({ onAsk }: { onAsk: (q: string) => void }) {
+  // Same query keys as Home and the header, so these come from cache when the user arrives from there.
+  const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
+  const ins = useQuery({ queryKey: ["insights"], queryFn: ({ signal }) => api<Insights>("/api/insights", signal), retry: false });
+  const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
+  const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), retry: false });
+  const rows: NowRow[] = [];
+  const e = est.data;
+  if (e) {
+    const top = [...(e.Causes ?? [])].filter((c) => c.Kind === "group").sort((a, b) => b.Count - a.Count)[0];
+    rows.push(e.SlowTotal
+      ? { key: "slow", s: "crit", ask: "What is slow right now?", right: `${num(e.SlowTotal)} VMs`,
+          text: <><b>VMs slow</b>{top && <span className="note"> most on {top.Group}, {arrayLabel(top.Array)}</span>}</> }
+      : { key: "slow", s: "ok", text: <b>No VM is slow</b>, right: "0 VMs" });
+  }
+  const worst = ins.data?.OffNormal?.[0];
+  if (worst) {
+    rows.push({ key: "off", s: worst.Ratio >= 4 ? "crit" : "warn", ask: "What is off normal right now?", right: `${ms(worst.NowMs)}, ${ratio(worst.Ratio)}`,
+      text: <><b>{num(ins.data!.OffNormalTotal)} off normal</b><span className="note"> worst {worst.ID}</span></> });
+  }
+  const pool = [...(ins.data?.FillingUp ?? [])].filter((p) => p.DaysLeft != null).sort((a, b) => a.DaysLeft! - b.DaysLeft!)[0];
+  if (pool) {
+    rows.push({ key: "pool", s: pool.DaysLeft! < 90 ? "crit" : "ok", ask: "Which pools fill up in the next 90 days?", right: `${Math.round(pool.DaysLeft!)} days`,
+      text: <><b>Next pool to fill</b><span className="note"> {pool.Name}, {arrayLabel(pool.Array)}</span></> });
+  }
+  const one = sum.data?.Summary.Issues?.single_fabric;
+  if (one) rows.push({ key: "fab", s: "warn", to: "/vms?problems=1", right: `${num(one)} VMs`, text: <b>Storage on one fabric only</b> });
+  const bad = (src.data?.Sources ?? []).filter((x) => x.Status === "failing" || x.Status === "late");
+  if (bad.length) {
+    rows.push({ key: "src", s: bad.some((x) => x.Status === "failing") ? "crit" : "warn", to: "/sources", right: bad.length > 1 ? `${bad.length} sources` : bad[0].Status,
+      text: <><b>{bad.length > 1 ? "Sources behind" : `Source ${bad[0].Name}`}</b><span className="note"> answers may be stale</span></> });
+  }
+  if (!rows.length) return est.isPending || ins.isPending ? <div className="ask-now skel" style={{ height: 150 }} aria-hidden="true" /> : null;
+  return (
+    <section className="ask-now" aria-labelledby="ask-now-h">
+      <h2 id="ask-now-h">Right now</h2>
+      <ul>
+        {rows.map((r) => {
+          const body = <><i className={`ask-dot ${r.s}`} aria-hidden="true" /><span className="ask-now-t">{r.text}</span><span className="ask-now-r">{r.right}</span></>;
+          return (
+            <li key={r.key}>
+              {r.to ? <Link to={r.to}>{body}</Link>
+                : r.ask ? <button type="button" onClick={() => onAsk(r.ask!)} title={`Ask: ${r.ask}`}>{body}<span className="ask-go" aria-hidden="true">Ask ›</span></button>
+                : <div>{body}</div>}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 /** Ask SANset: questions in plain words, answered from SANset's own read-only data. */
 export function AskPage() {
   const st = useQuery({ queryKey: ["ai"], queryFn: ({ signal }) => api<AIStatus>("/api/ai", signal), staleTime: Infinity });
@@ -45,6 +121,17 @@ export function AskPage() {
     onSuccess: (a, question) => setLog((l) => l.map((e) => (e.q === question && !e.a && !e.err ? { ...e, a } : e))),
     onError: (err, question) => setLog((l) => l.map((e) => (e.q === question && !e.a && !e.err ? { ...e, err: err.message } : e))),
   });
+  // /ask?q=... (links from other pages) asks that question once on arrival, then clears it from the URL.
+  const [sp, setSp] = useSearchParams();
+  const asked = useRef(false);
+  useEffect(() => {
+    const pre = sp.get("q")?.trim();
+    if (!pre || asked.current) return;
+    asked.current = true;
+    setSp({}, { replace: true });
+    send(pre);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sp]);
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
   }, [log]);
@@ -52,55 +139,68 @@ export function AskPage() {
     const t = text.trim();
     if (!t || ask.isPending) return;
     setLog((l) => [...l, { q: t }]);
+    saveRecent(t);
     setQ("");
     ask.mutate(t);
   };
-  const model = st.data?.Model;
+  const model = st.data?.Model || undefined;
+  // Recent questions first, then the server's examples; one row of chips, no repeats.
+  const [recent] = useState(loadRecent);
+  // The "Right now" rows already ask these, so they are not offered twice as chips.
+  const chips = [...new Set([...recent, ...(st.data?.Examples ?? [])])].filter((c) => !NOW_ASKS.includes(c)).slice(0, 6);
+  const empty = log.length === 0;
+  const form = (
+    <form className="ask-form" onSubmit={(ev) => { ev.preventDefault(); send(q); }}>
+      <label htmlFor="ask-input" className="sr-only">Your question</label>
+      <input id="ask-input" value={q} onChange={(ev) => setQ(ev.target.value)} placeholder="e.g. Why is ora-prod-db71 slow?" maxLength={2000} autoComplete="off" autoFocus={empty} />
+      <button type="submit" className="btn primary" disabled={ask.isPending}>Ask</button>
+    </form>
+  );
   return (
-    <>
+    <div className={`ask-wrap${empty ? " fresh" : ""}`}>
       <div className="pagehead">
-        <h1>Ask SANset</h1>
-        <span className="note">{model ? `Answers by ${model}, using SANset's read-only data` : "Basic answers from SANset (no AI model set up)"}</span>
+        <h1>Ask SANset<small title={model ? `Answers by ${model}` : "No AI model set up"}>{model ?? "basic answers"}</small></h1>
+        {!empty && <button type="button" className="btn sm" onClick={() => { setLog([]); setQ(""); }} disabled={ask.isPending}>New question</button>}
       </div>
-      <section className="pn ask">
-        <div className="pb">
-          {log.length === 0 && (
-            <div className="ask-intro">
-              <p>Ask about any VM, LUN, host, fabric or pool in plain words. Answers use only what SANset already knows, and nothing is ever changed.</p>
-              <div className="chips">
-                {(st.data?.Examples ?? []).map((e) => <button key={e} type="button" className="ask-chip" onClick={() => send(e)}>{e}</button>)}
-              </div>
-            </div>
-          )}
-          <ol className="ask-log" aria-live="polite">
-            {log.map((e, i) => (
-              <li key={i}>
-                <div className="ask-q">{e.q}</div>
-                <div className="ask-a">
-                  {e.err ? <p className="crit">Could not answer: {e.err}</p> : !e.a ? <p className="note" role="status">Looking it up…</p> : (
-                    <>
-                      <Answer text={e.a.Answer} />
-                      {e.a.Note && <p className="note">{e.a.Note}</p>}
-                      {e.a.Steps.length > 0 && (
-                        <details className="ask-steps">
-                          <summary>Looked at {[...new Set(e.a.Steps.map((s) => toolName[s.Tool] ?? s.Tool))].join(", ")}</summary>
-                          <ul>{e.a.Steps.map((s, j) => <li key={j}><code>{s.Tool}</code> {s.Args ? JSON.stringify(s.Args) : ""} <span className="note">{s.Ms} ms{s.Error ? ", no answer" : ""}</span></li>)}</ul>
-                        </details>
-                      )}
-                    </>
-                  )}
-                </div>
-              </li>
+      {empty ? (
+        <>
+          {form}
+          <div className="ask-sugg">
+            {chips.map((e) => (
+              <button key={e} type="button" className={`ask-chip${recent.includes(e) ? " recent" : ""}`} title={recent.includes(e) ? "Asked before" : undefined} onClick={() => send(e)}>{e}</button>
             ))}
-          </ol>
-          <div ref={end} />
-          <form className="ask-form" onSubmit={(ev) => { ev.preventDefault(); send(q); }}>
-            <label htmlFor="ask-input" className="sr-only">Your question</label>
-            <input id="ask-input" value={q} onChange={(ev) => setQ(ev.target.value)} placeholder="e.g. Why is ora-prod-db71 slow?" maxLength={2000} autoComplete="off" />
-            <button type="submit" className="btn primary" disabled={!q.trim() || ask.isPending}>Ask</button>
-          </form>
-        </div>
-      </section>
-    </>
+          </div>
+          <RightNow onAsk={send} />
+        </>
+      ) : (
+        <section className="pn ask">
+          <div className="pb">
+            <ol className="ask-log" aria-live="polite">
+              {log.map((e, i) => (
+                <li key={i}>
+                  <div className="ask-q">{e.q}</div>
+                  <div className="ask-a">
+                    {e.err ? <div className="err">Could not answer: {e.err}</div> : !e.a ? <p className="note" role="status">Looking it up…</p> : (
+                      <>
+                        <Answer text={e.a.Answer} />
+                        {e.a.Note && <p className="note">{e.a.Note}</p>}
+                        {e.a.Steps.length > 0 && (
+                          <details className="ask-steps">
+                            <summary>Looked at {[...new Set(e.a.Steps.map((s) => toolName[s.Tool] ?? s.Tool))].join(", ")}</summary>
+                            <ul>{e.a.Steps.map((s, j) => <li key={j}><code>{s.Tool}</code> {s.Args ? JSON.stringify(s.Args) : ""} <span className="note">{s.Ms} ms{s.Error ? ", no answer" : ""}</span></li>)}</ul>
+                          </details>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <div ref={end} />
+            {form}
+          </div>
+        </section>
+      )}
+    </div>
   );
 }

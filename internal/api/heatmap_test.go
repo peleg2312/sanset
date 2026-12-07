@@ -67,3 +67,49 @@ func TestHeatmap(t *testing.T) {
 		t.Errorf("min_iops hides the idle group: %d rows", out.Total)
 	}
 }
+
+func TestPickRowsBaselineMissing(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	row := func(name string, base *float64, lat ...float64) HeatRow {
+		r := HeatRow{Platform: "powermax", Name: name, Baseline: base}
+		for _, v := range lat {
+			r.Latency = append(r.Latency, f(v))
+			r.IOPS = append(r.IOPS, f(100))
+		}
+		return r
+	}
+	tests := []struct {
+		name    string
+		rows    []HeatRow
+		want    []string
+		missing int
+	}{
+		{"fresh install, no baselines: sorted by latency", []HeatRow{row("a", nil, 1, 2), row("b", nil, 9, 3), row("c", f(0), 4, 4)}, []string{"b", "c", "a"}, 3},
+		{"rows with a ratio come first", []HeatRow{row("nobase", nil, 50, 50), row("low", f(10), 11, 11), row("high", f(1), 3, 1)}, []string{"high", "low", "nobase"}, 1},
+		{"all have baselines", []HeatRow{row("x", f(2), 2, 2), row("y", f(1), 3, 3)}, []string{"y", "x"}, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			out := pickRows(&heatmapResp{Rows: tc.rows}, "baseline", 0, 0, 15)
+			var got []string
+			for _, r := range out.Rows {
+				got = append(got, r.Name)
+			}
+			if strings.Join(got, ",") != strings.Join(tc.want, ",") || out.Total != len(tc.want) {
+				t.Errorf("rows %v total %d, want %v", got, out.Total, tc.want)
+			}
+			if out.BaselineMissing != tc.missing {
+				t.Errorf("BaselineMissing %d, want %d", out.BaselineMissing, tc.missing)
+			}
+			for _, r := range out.Rows {
+				if r.BaselineMissing != (r.Baseline == nil || *r.Baseline <= 0) {
+					t.Errorf("%s: row BaselineMissing %v", r.Name, r.BaselineMissing)
+				}
+			}
+			// Sorted by latency nothing is flagged.
+			if lat := pickRows(&heatmapResp{Rows: tc.rows}, "latency", 0, 0, 15); lat.BaselineMissing != 0 || lat.Total != len(tc.rows) {
+				t.Errorf("latency sort: missing %d total %d", lat.BaselineMissing, lat.Total)
+			}
+		})
+	}
+}

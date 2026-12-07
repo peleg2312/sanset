@@ -1,15 +1,22 @@
 import "uplot/dist/uPlot.min.css";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import { useQuery } from "@tanstack/react-query";
-import { ApiError, type Change, type Latency } from "../api";
+import { ApiError, fmtDateTime, ms, type Change, type Latency } from "../api";
 import { latencyQ } from "../queries";
 
-const lines: [string, string, string][] = [
-  ["sanset_vm_write_latency_ms", "Write latency, ms", "#cf3f1c"],
-  ["sanset_vm_read_latency_ms", "Read latency, ms", "#4b3a9c"],
-  ["sanset_vm_write_latency_peak_ms", "Write peak (20 s), ms", "#e8902a"],
+// Metric, legend label, colour, width, dash: the peak is a thin dashed line so it is not the boldest.
+const lines: [string, string, string, number, number[] | undefined][] = [
+  ["sanset_vm_write_latency_ms", "Write", "#cf3f1c", 1.5, undefined],
+  ["sanset_vm_read_latency_ms", "Read", "#4b3a9c", 1.5, undefined],
+  ["sanset_vm_write_latency_peak_ms", "Write peak (20 s)", "rgba(232,144,42,.75)", 1, [4, 3]],
 ];
+const HEIGHT = 230;
+const GRID = { stroke: "#efe5d9", width: 1 };
+const AXIS_FONT = "11px Inter, sans-serif";
+const pad = (n: number) => String(n).padStart(2, "0");
+const hhmm = (t: number) => { const d = new Date(t * 1000); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const dayMon = (t: number) => new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
 // changeMarks draws a dashed line at each change on the VM's path, so a
 // latency step can be read against what changed just before it.
@@ -44,10 +51,29 @@ function changeMarks(marks: Change[]): uPlot.Plugin {
 }
 
 const noMarks: Change[] = [];
+const rangeText: Record<string, string> = { "1h": "hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
+
+/** "3 path changes at Dec 7 16:23", or "4 path changes: Dec 7 16:23 (3), Dec 3 21:23": one entry per dashed line. */
+function markText(shown: Change[]): string {
+  const at = new Map<string, number>();
+  for (const m of shown) { const k = fmtDateTime(m.At); at.set(k, (at.get(k) ?? 0) + 1); }
+  const n = shown.length;
+  const head = `${n} path change${n > 1 ? "s" : ""}`;
+  if (at.size === 1) return `${head} at ${[...at.keys()][0]}`;
+  const list = [...at].slice(0, 3).map(([t, c]) => (c > 1 ? `${t} (${c})` : t)).join(", ");
+  return `${head}: ${list}${at.size > 3 ? ` and ${at.size - 3} more times` : ""}`;
+}
 
 export function LatencyChart({ vc, name, range, marks = noMarks }: { vc: string; name: string; range: string; marks?: Change[] }) {
   const q = useQuery(latencyQ(vc, name, range));
   const el = useRef<HTMLDivElement>(null);
+  const data = useRef<uPlot.AlignedData | null>(null);
+  const [hover, setHover] = useState<number | null>(null);
+  // Bumped when new data is merged, so the legend's "now" values render without waiting for a hover.
+  const [, setDrawn] = useState(0);
+  // The marks only matter by their times: a refetch with the same changes does not redraw the chart.
+  const markKey = marks.map((m) => m.At).join("|");
+  const plugin = useMemo(() => changeMarks(marks), [markKey]);
 
   useEffect(() => {
     if (!q.data || !el.current) return;
@@ -60,49 +86,88 @@ export function LatencyChart({ vc, name, range, marks = noMarks }: { vc: string;
       const m = new Map(pts.map(([t, v]) => [t, v]));
       return x.map((t) => m.get(t) ?? null);
     });
+    const multiDay = x.length > 1 && x[x.length - 1] - x[0] > 2 * 86400;
+    data.current = [x, ...ys] as uPlot.AlignedData;
+    setHover(null);
+    setDrawn((n) => n + 1);
     const plot = new uPlot(
       {
         width: el.current.clientWidth,
-        height: 230,
-        legend: { live: false },
+        height: HEIGHT,
+        legend: { show: false },
         cursor: { points: { size: 6 } },
-        series: [{}, ...lines.map(([, label, stroke]) => ({ label, stroke, width: 2, spanGaps: false, points: { show: false } }))],
-        axes: [{ stroke: "#6a6175", grid: { stroke: "#f0e8de" } }, { stroke: "#6a6175", grid: { stroke: "#f0e8de" }, size: 44 }],
-        plugins: [changeMarks(marks)],
+        series: [{}, ...lines.map(([, label, stroke, width, dash]) => ({ label, stroke, width, dash, spanGaps: false, points: { show: false } }))],
+        axes: [
+          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false },
+            values: (_u: uPlot, splits: number[]) => splits.map((t) => (multiDay ? (new Date(t * 1000).getHours() === 0 ? dayMon(t) : hhmm(t)) : hhmm(t))) },
+          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 40, label: "ms", labelSize: 14, labelFont: AXIS_FONT },
+        ],
+        hooks: { setCursor: [(u) => setHover(u.cursor.idx ?? null)] },
+        plugins: [plugin],
       },
-      [x, ...ys] as uPlot.AlignedData,
+      data.current,
       el.current,
     );
-    const ro = new ResizeObserver(() => el.current && plot.setSize({ width: el.current.clientWidth, height: 230 }));
+    const ro = new ResizeObserver(() => el.current && plot.setSize({ width: el.current.clientWidth, height: HEIGHT }));
     ro.observe(el.current);
     return () => {
       ro.disconnect();
       plot.destroy();
     };
-  }, [q.data, marks]);
+  }, [q.data, plugin]);
 
   if (q.isError) {
     const e = q.error;
     return <div className="note">{e instanceof ApiError && e.status === 503 ? "Latency needs the metrics store (vmauth_url); not configured on this API." : `Latency not available: ${e.message}`}</div>;
   }
-  if (q.isPending) return <div className="note" role="status">Loading latency…</div>;
+  if (q.isPending) return <div className="lat-wrap" role="status" aria-label="Loading latency"><div className="skel" style={{ height: HEIGHT }} /></div>;
   const empty = lines.every(([m]) => !(q.data.Series[m]?.length));
-  if (empty) return <div className="note">No samples from Aria for this VM in the last {range}.</div>;
+  if (empty) return <div className="lat-wrap lat-empty note">No samples from Aria for this VM in the last {rangeText[range] ?? range}.</div>;
   const shown = visibleMarks(marks, q.data);
+  const d = data.current;
+  // At rest the legend reads the latest sample ("now"); under the cursor, the hovered one.
+  const last = d ? d[0].length - 1 : -1;
+  const idx = hover ?? (last >= 0 ? last : null);
+  const at = idx != null && d ? (d[0][idx] as number | undefined) : undefined;
   return (
-    <>
-      <div ref={el} className="fadein" role="img" aria-label={`Latency of ${name}, last ${range}`} />
+    <div className={`lat-wrap${q.isPlaceholderData ? " stale" : ""}`} aria-busy={q.isPlaceholderData}>
+      <ul className="lat-legend" aria-label="Legend">
+        {lines.map(([m, label, stroke, , dash], i) => {
+          const v = idx != null && d ? (hover == null ? lastVal(d[i + 1] as (number | null)[]) : (d[i + 1][idx] as number | null | undefined)) : undefined;
+          return (
+            <li key={m}>
+              <span className="lat-sw" style={{ borderTop: `2px ${dash ? "dashed" : "solid"} ${stroke}` }} aria-hidden="true" />
+              {label}
+              {at != null && <b>{v != null ? ms(v) : "–"}</b>}
+            </li>
+          );
+        })}
+        {at != null && <li className="lat-at">{hover == null ? "now" : multiDayLabel(at, d)}</li>}
+      </ul>
+      <div ref={el} className="lat-plot" role="img" aria-label={`Latency of ${name}, last ${rangeText[range] ?? range}`} onMouseLeave={() => setHover(null)} />
       {shown.length > 0 && (
         <p className="note chg-marks">
           <span className="chg-dash" aria-hidden="true" />
           <span>
-            Changes on this VM's path: {shown.slice(0, 3).map((m) => `${new Date(m.At).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} ${m.Action}`).join("; ")}
-            {shown.length > 3 ? ` and ${shown.length - 3} more` : ""}. Details under What changed.
+            {markText(shown)}. <a href="#h-chg">See What changed</a>.
           </span>
         </p>
       )}
-    </>
+    </div>
   );
+}
+
+/** A series' newest sample that is not a gap. */
+function lastVal(ys: (number | null)[]): number | null {
+  for (let i = ys.length - 1; i >= 0; i--) if (ys[i] != null) return ys[i];
+  return null;
+}
+
+/** The hovered time: HH:MM, with the day when the chart spans several days. */
+function multiDayLabel(t: number, d: uPlot.AlignedData | null): string {
+  const x = d?.[0] ?? [];
+  const multi = x.length > 1 && (x[x.length - 1] as number) - (x[0] as number) > 86400;
+  return multi ? `${dayMon(t)} ${hhmm(t)}` : hhmm(t);
 }
 
 function visibleMarks(marks: Change[], d: Latency): Change[] {

@@ -383,13 +383,13 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		rt := Check{Label: "Write response time", Unit: "ms", Now: now, Peak: ptr(gPeak, id), Normal: norm}
 		rt.State = latCheck(now, norm)
 		if rt.State != "nodata" && rt.State != "ok" {
-			rt.Note = fmt.Sprintf("%.1f× its 4-week normal", *now / *norm)
+			rt.Note = ratioText(*now / *norm) + " its 4-week normal"
 		}
 		io := Check{Label: "IOPS", Unit: "iops", Now: ptr(gIO, id), Normal: ptr(gIONorm, id), State: "nodata"}
 		if io.Now != nil {
 			io.State = "ok"
 			if io.Normal != nil && *io.Normal > 0 && *io.Now / *io.Normal >= lim().IOPSJump {
-				io.State, io.Note = "warn", fmt.Sprintf("%.1f× its normal: the workload grew", *io.Now / *io.Normal)
+				io.State, io.Note = "warn", ratioText(*io.Now / *io.Normal)+" its normal: the workload grew"
 			}
 		}
 		ioLim := limitCheck("Time over its host I/O limit", "%", ptr(gLim, id), nil, lim().IOLimitWarn, lim().IOLimitBad)
@@ -581,7 +581,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		"ESXi device and kernel latency (DAVG, KAVG) and HBA counters: no ESXi source, so the host is judged by the gap between the VM and the array, its queued I/O and the other VMs on the host.")
 	if len(groupItems) > 0 {
 		out.NotCollected = append(out.NotCollected,
-			"PowerMax per-device latency, write-pending and SRDF/S numbers: the storage group stands in for its devices (the device page reads one device on demand).")
+			"PowerMax per-LUN latency, write-pending and SRDF/S numbers: the storage group stands in for its LUNs (the LUN page reads one LUN on demand).")
 	}
 	if len(fes) == 0 && len(arrayPorts) > 0 {
 		out.NotCollected = append(out.NotCollected, "Which PowerMax front-end port each target WWPN is: Unisphere did not list the ports, so the front-end rows are missing.")
@@ -654,7 +654,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 		set("group", "pmax-io-limit", fmt.Sprintf("Storage group %s is held back by its host I/O limit", it.Name),
 			fmt.Sprintf("It was over the limit %s of the last 15 minutes, so PowerMax queues its I/O on purpose. A setting, not a fault.", pctText(c.Now)),
 			"Check the limit on the group in Unisphere against what the application needs now.",
-			"See which VMs in the group drive the IOPS (device page).")
+			"See which VMs in the group drive the IOPS (LUN page).")
 	}
 	// 2. PowerMax. Response time is measured inside the array, so fabric delay
 	// never shows in it: a slow group puts the cause in the array. A group
@@ -665,7 +665,21 @@ func diagVerdict(d *Diagnosis) Verdict {
 	}
 	if arraySlow != nil && slow {
 		if it, c := findSub("fe", "Busy", "director", "bad"); it != nil {
-			detail := fmt.Sprintf("Director %s is %s busy (limit %.0f%%), so every group on its ports waits for it.", it.Name, pctText(c.Now), lim().DirBusyBad)
+			// Name the VM's own ports on that director: the path view may show
+			// another target of the same HBA first.
+			var own []string
+			if h := hop("fe"); h != nil {
+				for _, p := range h.Items {
+					if strings.HasPrefix(p.Sub, "front-end port") && strings.HasPrefix(p.Name, it.Name+":") {
+						own = append(own, p.Name)
+					}
+				}
+			}
+			via := ""
+			if len(own) > 0 {
+				via = " (this VM's paths use its port" + plural(len(own)) + " " + strings.Join(own, ", ") + ")"
+			}
+			detail := fmt.Sprintf("Director %s%s is %s busy (limit %.0f%%), so every group on its ports waits for it.", it.Name, via, pctText(c.Now), lim().DirBusyBad)
 			if len(d.Neighbours) > 0 {
 				n := d.Neighbours[0]
 				detail += fmt.Sprintf(" %s on the same array is doing %s IOPS against %s normally: the likely load behind it.", n.Group, kNum(n.IOPS), kNum(n.Normal))
@@ -689,13 +703,13 @@ func diagVerdict(d *Diagnosis) Verdict {
 			if io := it.Checks[1]; io.State == "warn" {
 				set("group", "pmax-group-load", fmt.Sprintf("Storage group %s is slow because its own workload grew", it.Name),
 					fmt.Sprintf("%s %s against %s normally, with IOPS %s. Front end, pool and fabric are within limits.", resp, msText(c.Now), msText(c.Normal), io.Note),
-					"Find which VMs drive the extra IOPS (device page).",
+					"Find which VMs drive the extra IOPS (LUN page).",
 					"Check whether it is a scheduled job (the heatmap shows if it repeats).")
 			} else {
 				set("group", "pmax-group", fmt.Sprintf("Storage group %s is slow, and nothing else on the path is", it.Name),
 					fmt.Sprintf("%s %s against %s normally, with normal IOPS. Front end, pool and fabric are within limits.", resp, msText(c.Now), msText(c.Normal)),
 					"Check the group in Unisphere: SRDF/S write time to the remote array, snapshots, write pending near its limit.",
-					"Open the device page for the busiest devices: one hot device can slow a group.")
+					"Open the LUN page for the busiest LUNs: one hot LUN can slow a group.")
 			}
 		}
 	}
@@ -753,10 +767,10 @@ func diagVerdict(d *Diagnosis) Verdict {
 	// Flows: the array is slow for this VM's devices though the group average is not.
 	if arraySlow == nil {
 		if it, c := find("flows", "Of which in the array", "bad"); it != nil && slow {
-			set("flows", "pmax-few-devices", "The array is slow for this VM's devices, though its storage group looks normal",
-				fmt.Sprintf("SAN Analytics (%s) measures %s in the array for this VM's flow: one or a few devices are slow.", strings.TrimPrefix(it.Sub, "seen on "), msText(c.Now)),
-				"Open the device page for the VM's devices and read the per-device latency.",
-				"Check those devices in Unisphere: a hot device, replication or a snapshot on it.")
+			set("flows", "pmax-few-devices", "The array is slow for this VM's LUNs, though its storage group looks normal",
+				fmt.Sprintf("SAN Analytics (%s) measures %s in the array for this VM's flow: one or a few LUNs are slow.", strings.TrimPrefix(it.Sub, "seen on "), msText(c.Now)),
+				"Open the LUN page for the VM's LUNs and read the per-LUN latency.",
+				"Check those LUNs in Unisphere: a hot LUN, replication or a snapshot on it.")
 		}
 	}
 	for _, side := range []string{"host-port", "array-port"} {
@@ -789,7 +803,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 		if v.Layer == "" {
 			set("vm", "host-guest", "The delay is in the host or the guest, not on the SAN",
 				fmt.Sprintf("The VM sees %s, but the array answers in %s and every port on its paths is within limits.", msText(vmNow), msText(arrayRT(d))),
-				"In esxtop, read DAVG/KAVG for this VM's devices.",
+				"In esxtop, read DAVG/KAVG for this VM's LUNs.",
 				"Inside the guest: its own disk queue, one busy disk, antivirus or a filter driver.")
 		}
 	}
@@ -1060,6 +1074,14 @@ func num(v *float64) string {
 		return "unknown"
 	}
 	return fmt.Sprintf("%.0f", *v)
+}
+
+// ratioText writes a ratio as the UI does: "×3.6" under 10, "×12" from 10.
+func ratioText(r float64) string {
+	if r < 9.95 {
+		return fmt.Sprintf("×%.1f", r)
+	}
+	return fmt.Sprintf("×%.0f", r)
 }
 
 func kNum(v float64) string {

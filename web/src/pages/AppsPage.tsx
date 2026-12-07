@@ -1,5 +1,4 @@
 import "./storage.css";
-import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { bytes, num, qs, type AppRow } from "../api";
@@ -19,19 +18,18 @@ const val = (a: AppRow, k: Key): number | string =>
 function Written({ a }: { a: AppRow }) {
   if (a.Used === null || !a.UsedOf) return <span className="muted">–</span>;
   const p = Math.round((a.Used / a.UsedOf) * 100);
-  return (
-    <span className="ap-w">
-      <span className="dbar"><span className={`dfill ${p >= 90 ? "crit" : p >= 80 ? "warn" : ""}`} style={{ width: `${Math.min(100, p)}%` }} /></span>
-      <span>{bytes(a.Used) || "0"} <span className="muted">{p}%</span></span>
-    </span>
-  );
+  // No bar: at laptop width it pushed the table into a side scroll. The % carries the colour only when high.
+  return <span title={`${p}% of ${bytes(a.UsedOf)} given`}>{bytes(a.Used) || "0"} <span className={p >= 90 ? "crit" : p >= 80 ? "warn" : "muted"}>{p}%</span></span>;
 }
 
 export function AppsPage() {
   const [sp, setSp] = useSearchParams();
   const q = sp.get("q") ?? "";
-  const [sk, setSk] = useState<Key>("size");
-  const [desc, setDesc] = useState(true);
+  // Sort lives in the URL (?sort=-size), so Back and a shared link keep it.
+  const sort = sp.get("sort") ?? "-size";
+  const sk = sort.replace(/^-/, "") as Key;
+  const desc = sort.startsWith("-");
+  const setSort = (k: Key, d: boolean) => { const n = new URLSearchParams(sp); n.set("sort", `${d ? "-" : ""}${k}`); setSp(n, { replace: true }); };
   const d = useQuery(appsQ);
   if (d.isPending) return <Loading what="applications" />;
   if (d.isError) return <Failed error={d.error} />;
@@ -41,11 +39,11 @@ export function AppsPage() {
   const totalVMs = s.Apps.reduce((n, a) => n + a.VMs, 0) + s.None.VMs;
   const slow = s.Apps.reduce((n, a) => n + (a.Slow ?? 0), 0);
   const worst = [...s.Apps].sort((a, b) => (b.Slow ?? 0) - (a.Slow ?? 0))[0];
-  const th = (k: Key, label: string, n = true) => {
+  const th = (k: Key, label: string, n = true, tip?: string) => {
     const on = sk === k;
     return (
-      <th className={n ? "n" : undefined} aria-sort={on ? (desc ? "descending" : "ascending") : undefined}>
-        <button type="button" className={on ? "on" : undefined} onClick={() => { if (on) setDesc(!desc); else { setSk(k); setDesc(k !== "app" && k !== "owner"); } }}>
+      <th className={n ? "n" : undefined} aria-sort={on ? (desc ? "descending" : "ascending") : undefined} title={tip}>
+        <button type="button" className={on ? "on" : undefined} onClick={() => (on ? setSort(k, !desc) : setSort(k, k !== "app" && k !== "owner"))}>
           {label}<span className="sortmark" aria-hidden="true">{on ? (desc ? "↓" : "↑") : "↕"}</span>
         </button>
       </th>
@@ -71,7 +69,7 @@ export function AppsPage() {
     <>
       <div className="st-head">
         <h1>Apps<small>{num(s.Apps.length)} application{s.Apps.length === 1 ? "" : "s"}</small></h1>
-        <p className="note">From {num(s.Rules)} rule{s.Rules === 1 ? "" : "s"} and {num(s.Tags)} tag{s.Tags === 1 ? "" : "s"} in <Link to="/settings?tab=apps">Settings</Link>. Storage with no tag takes the app of the VMs that use it.</p>
+        <p className="note" title="Storage with no tag takes the app of the VMs that use it.">From {num(s.Rules)} rule{s.Rules === 1 ? "" : "s"} and {num(s.Tags)} tag{s.Tags === 1 ? "" : "s"} in <Link to="/settings?tab=apps">Settings</Link>.</p>
       </div>
       {s.MetricsErr && <div className="err">Written space or slow VMs unavailable: {s.MetricsErr}</div>}
       {s.Apps.length === 0 ? (
@@ -87,12 +85,12 @@ export function AppsPage() {
           </p>
           <section className="pn pb">
             <div className="st-bar" style={{ padding: "0 0 8px" }}>
-              <FilterInput className="inp st-q" aria-label="App or owner" value={q} placeholder="Find app or owner" onCommit={(v) => setSp(v ? { q: v } : {}, { replace: true })} />
-              <span className="note" style={{ fontSize: 12.5 }}>Given is device size; written is PowerMax allocated. A device shared by apps counts for the app most of its VMs have.</span>
+              <FilterInput className="inp st-q" aria-label="App or owner" value={q} placeholder="Find app or owner" onCommit={(v) => { const n = new URLSearchParams(sp); if (v) n.set("q", v); else n.delete("q"); setSp(n, { replace: true }); }} />
+              {q && <span className="note" style={{ fontSize: 12.5 }}>{num(rows.length)} of {num(s.Apps.length)}</span>}
             </div>
             <div className="scroll">
               <table className="ap-tbl">
-                <thead><tr>{th("app", "App and owner", false)}{th("vms", "VMs")}{th("slow", "Slow now")}{th("hosts", "Hosts")}{th("luns", "LUNs")}{th("groups", "Groups")}{th("size", "Given")}{th("used", "Written")}{th("growth", "Last 30 days")}</tr></thead>
+                <thead><tr>{th("app", "App and owner", false)}{th("vms", "VMs")}{th("slow", "Slow now")}{th("hosts", "Hosts")}{th("luns", "LUNs")}{th("groups", "Groups")}{th("size", "Given", true, "LUN size. A LUN shared by apps counts for the app most of its VMs have.")}{th("used", "Written", true, "PowerMax allocated, and % of given")}{th("growth", "30 days", true, "Change in written space over the last 30 days")}</tr></thead>
                 <tbody>
                   {rows.map((a) => line(a))}
                   {!q && (s.None.VMs > 0 || s.None.LUNs > 0) && line(s.None, true)}

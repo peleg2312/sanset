@@ -26,6 +26,8 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
     queryKey: ["search", dq],
     queryFn: ({ signal }) => api<{ Hits: Hit[] | null; TookMs: number }>(`/api/search${qs({ q: dq, limit: 12 })}`, signal),
     enabled: dq.length >= 2,
+    // Keep the last hits while the next keystroke's answer is on its way: no empty flash, no list jump.
+    placeholderData: (prev) => prev,
   });
   const hits = res.data?.Hits ?? [];
 
@@ -49,6 +51,13 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
     nav(refLink(h.Kind, h.Ref));
   };
 
+  // Nothing matched by name: offer the question to Ask SANset instead of a dead end.
+  const askIt = () => {
+    setOpen(false);
+    setQ("");
+    nav(`/ask${qs({ q: dq })}`);
+  };
+
   return (
     <div className={hero ? "search hero" : "search"}>
       <label htmlFor={id} className="sr">Search the estate</label>
@@ -60,7 +69,8 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
         aria-autocomplete="list"
         aria-expanded={open && hits.length > 0}
         autoComplete="off"
-        placeholder={hero ? "VM, host, datastore, NAA, WWN or PVC. Partial names work." : "Search a VM, host, datastore, NAA or WWN"}
+        autoFocus={hero}
+        placeholder="Search a VM, host, datastore, NAA, WWN or PVC"
         value={q}
         onChange={(e) => {
           setQ(e.target.value);
@@ -73,12 +83,15 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
           if (e.key === "ArrowDown") setSel((s) => Math.min(s + 1, hits.length - 1));
           else if (e.key === "ArrowUp") setSel((s) => Math.max(s - 1, 0));
           else if (e.key === "Enter" && hits[sel]) go(hits[sel]);
-          else if (e.key === "Escape") setOpen(false);
+          else if (e.key === "Enter" && res.isSuccess && !res.isPlaceholderData && hits.length === 0 && dq) askIt();
+          // Escape closes the list; a second Escape clears the box and hands the keys back to the page.
+          else if (e.key === "Escape" && open && dq.length >= 2) setOpen(false);
+          else if (e.key === "Escape") { setQ(""); input.current?.blur(); }
           else return;
           e.preventDefault();
         }}
         aria-controls={`${id}-results`}
-        aria-activedescendant={hits[sel] ? `${id}-hit-${sel}` : undefined}
+        aria-activedescendant={open && hits[sel] ? `${id}-hit-${sel}` : undefined}
       />
       {!hero && <kbd aria-hidden="true">/</kbd>}
       {open && dq.length >= 2 && (
@@ -100,8 +113,13 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
               <span className="muted">{h.Kind === "lun" || h.Kind === "pvc" ? "" : h.Ref.split("/")[0]}</span>
             </a>
           ))}
-          {res.isSuccess && hits.length === 0 && <div className="empty">No matches for “{dq}”.</div>}
-          {res.isSuccess && <div className="note" style={{ padding: "8px 14px" }}>{res.data.TookMs} ms</div>}
+          {res.isPending && <div className="note" style={{ padding: "10px 14px" }} role="status">Searching…</div>}
+          {res.isSuccess && !res.isPlaceholderData && hits.length === 0 && (
+            <div className="drop-none">
+              No name matches “{dq}”.{" "}
+              <a href={`/ask${qs({ q: dq })}`} onMouseDown={(e) => { e.preventDefault(); askIt(); }}>Ask SANset instead ›</a>
+            </div>
+          )}
         </div>
       )}
     </div>

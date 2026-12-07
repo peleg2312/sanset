@@ -1,6 +1,7 @@
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { api, bytes, num, qs, type NetAppSizing as Sizing, type NetAppVol } from "../api";
 import { useUrlState } from "../components/urlState";
+import { FilterInput } from "../components/FilterInput";
 
 const PAGE = 10;
 
@@ -28,15 +29,15 @@ export function NetAppSizing() {
       <div className="ph">
         <h2>NetApp volume sizes<span className="count">{d ? `${num(d.Checked)} volumes with LUNs, ${num(d.Fine)} sized right${d.Shrink.Bytes ? `, ${bytes(d.Shrink.Bytes)} to give back` : ""}` : ""}</span></h2>
         <div className="tools">
-          <input className="inp st-q" type="search" placeholder="Volume, SVM or cluster" value={naq} onChange={(e) => set({ naq: e.target.value, nao: 0 })} aria-label="Find a volume" />
+          <FilterInput className="inp st-q" placeholder="Volume, SVM or cluster" value={naq} onCommit={(v) => set({ naq: v, nao: 0 })} aria-label="Find a volume" />
           <div className="seg sm" role="group" aria-label="Too small or too big">
-            <button type="button" aria-pressed={na === "grow"} onClick={() => set({ na: "grow", nao: 0 })}>Too small{d ? ` ${num(d.Grow.Count)}` : ""}</button>
-            <button type="button" aria-pressed={na === "shrink"} onClick={() => set({ na: "shrink", nao: 0 })}>Too big{d ? ` ${num(d.Shrink.Count)}` : ""}</button>
+            <button type="button" aria-pressed={na === "grow"} onClick={() => set({ na: "grow", nao: 0 })}>Too small{d && <small>{num(d.Grow.Count)}</small>}</button>
+            <button type="button" aria-pressed={na === "shrink"} onClick={() => set({ na: "shrink", nao: 0 })}>Too big{d && <small>{num(d.Shrink.Count)}</small>}</button>
           </div>
         </div>
       </div>
       {q.isPending ? (
-        <div className="empty">Loading NetApp volumes…</div>
+        <div className="pb" aria-busy="true"><span className="skel" style={{ display: "block", height: 150 }} /></div>
       ) : q.isError ? (
         <div className="empty">No NetApp numbers: {(q.error as Error).message}</div>
       ) : !d || d.Checked === 0 ? (
@@ -51,7 +52,7 @@ export function NetAppSizing() {
             <tbody>
               {d.Rows.map((v) => (
                 <tr key={v.Cluster + v.SVM + v.Volume}>
-                  <td title={`${v.Cluster} / ${v.SVM} / ${v.Volume}${v.Aggr ? ` on ${v.Aggr}` : ""}`}><b className="mono">{v.Volume}</b><span className="sub">{v.Cluster} · {v.SVM}</span></td>
+                  <td title={`${v.Cluster} / ${v.SVM} / ${v.Volume}${v.Aggr ? ` on ${v.Aggr}` : ""}`}><b>{v.Volume}</b><span className="sub">{v.Cluster} · {v.SVM}</span></td>
                   <td className="n" title={`${bytes(v.WrittenBytes)} written`}>{bytes(v.LUNBytes)}<span className="sub">{v.LUNs} LUN{v.LUNs === 1 ? "" : "s"}</span></td>
                   <td className="n">{bytes(v.SizeBytes)}</td>
                   <td className="n" title={v.Detail}>{bytes(v.RightBytes)}</td>
@@ -72,7 +73,7 @@ export function NetAppSizing() {
           </span>
         </div>
       )}
-      <div className="st-foot"><span>Right size = LUNs + fractional reserve + snapshot space, plus 10% room, keeping each volume's snapshot reserve %. SANset changes nothing.</span></div>
+      <div className="st-foot"><span>Right size = LUNs + fractional reserve + snapshot space + 10%, keeping the snapshot reserve %.</span></div>
     </section>
   );
 }

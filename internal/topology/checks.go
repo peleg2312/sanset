@@ -68,13 +68,13 @@ FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id
 JOIN zone_members m ON m.wwpn = b.wwpn JOIN zone_members m2 ON m2.zone_id = m.zone_id AND m2.wwpn NOT IN (SELECT wwpn FROM hbas)
 GROUP BY b.wwpn, h.id HAVING count(DISTINCT m2.wwpn) = 1`},
 	{ID: "zoned_no_devices", Area: "zoning", Severity: "info", needs: "pmax",
-		Title: "Host zoned to an array it uses no device from",
+		Title: "Host zoned to an array it uses no LUN from",
 		Why:   "A zone to an array the host takes nothing from is left over from a migration or a decommission: it costs logins on the array port and confuses the next change.",
 		Fix:   "Check with the owner, then remove the host's zones to that array.",
 		sql: `WITH zoned AS (SELECT DISTINCT b.host_id, pp.array FROM hbas b JOIN zone_members m ON m.wwpn = b.wwpn
     JOIN zone_members m2 ON m2.zone_id = m.zone_id JOIN pmax_ports pp ON pp.wwpn = m2.wwpn),
   seen AS (SELECT DISTINCT x.host_id, v.array FROM host_luns x JOIN pmax_volumes v ON v.lun_id = x.lun_id)
-SELECT c.name || '/' || h.name || ' ' || z.array, 'zoned to array ' || z.array || ' but sees none of its devices',
+SELECT c.name || '/' || h.name || ' ' || z.array, 'zoned to array ' || z.array || ' but sees none of its LUNs',
   'host:' || c.name || '/' || h.name || ' array:' || z.array
 FROM zoned z JOIN hosts h ON h.id = z.host_id JOIN vcenters c ON c.id = h.vc_id
 WHERE NOT EXISTS (SELECT 1 FROM seen s WHERE s.host_id = z.host_id AND s.array = z.array)`},
@@ -124,14 +124,14 @@ GROUP BY h.id HAVING count(DISTINCT sp.speed) > 1`},
 		Fix:   "Fix the host's other fabric (see Host reaches one fabric only), or move the VM to a host with both.",
 		sql:   `SELECT i.vc || '/' || i.object, i.detail, 'vm:' || i.vc || '/' || i.object FROM issues i WHERE i.kind = 'single_fabric'`},
 	{ID: "vm_path_blind", Area: "vmware", Severity: "crit",
-		Title: "VM uses a device its host does not see",
+		Title: "VM uses a LUN its host does not see",
 		Why:   "The VM's datastore or RDM is not visible to the host it runs on: the disk is unreachable from there.",
-		Fix:   "Present the device to the host (masking), or move the VM back to a host that sees it.",
+		Fix:   "Present the LUN to the host (masking), or move the VM back to a host that sees it.",
 		sql:   `SELECT i.vc || '/' || i.object, i.detail, 'vm:' || i.vc || '/' || i.object FROM issues i WHERE i.kind = 'path_host_blind'`},
 	{ID: "cluster_datastore_partial", Area: "vmware", Severity: "warn",
 		Title: "Datastore not seen by every host of the cluster",
 		Why:   "VMs on it cannot vMotion or restart (HA) on the hosts that do not see it, so DRS and HA work with fewer hosts than the cluster has.",
-		Fix:   "Present the device to the missing hosts, or keep the datastore out of the cluster.",
+		Fix:   "Present the LUN to the missing hosts, or keep the datastore out of the cluster.",
 		sql: `WITH cl AS (SELECT vc_id, cluster, count(*) n FROM hosts WHERE COALESCE(cluster, '') <> '' GROUP BY 1, 2),
   used AS (SELECT DISTINCT h.vc_id, h.cluster, v.datastore_id FROM vms v JOIN hosts h ON h.id = v.host_id WHERE v.datastore_id IS NOT NULL AND COALESCE(h.cluster, '') <> ''),
   seen AS (SELECT u.vc_id, u.cluster, u.datastore_id, l.id lun, count(x.host_id) k FROM used u JOIN datastores d ON d.id = u.datastore_id
@@ -146,7 +146,7 @@ WHERE s.k < cl.n`},
 	{ID: "cluster_rdm_partial", Area: "vmware", Severity: "warn",
 		Title: "RDM not seen by every host of the VM's cluster",
 		Why:   "The VM cannot vMotion or restart (HA) on a host that does not see one of its RDMs.",
-		Fix:   "Present the RDM's device to the missing hosts.",
+		Fix:   "Present the RDM's LUN to the missing hosts.",
 		sql: `WITH cl AS (SELECT vc_id, cluster, count(*) n FROM hosts WHERE COALESCE(cluster, '') <> '' GROUP BY 1, 2),
   r AS (SELECT v.id vm, v.vc_id, v.cluster, r.lun_id FROM vm_rdms r JOIN vms v ON v.id = r.vm_id WHERE v.cluster <> ''),
   seen AS (SELECT r.vm, r.vc_id, r.cluster, r.lun_id, (SELECT count(*) FROM host_luns x JOIN hosts h ON h.id = x.host_id

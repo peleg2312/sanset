@@ -1,20 +1,19 @@
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, changeKinds, changeRefLink, num, qs, type Change, type ChangePage } from "../api";
+import { api, changeKinds, changeRefLink, fmtDateTime, fmtTime, num, qs, type Change, type ChangePage } from "../api";
+import "../pages/vm.css"; // .chg-det link and clamp rules
 
 const kindName = Object.fromEntries(changeKinds);
 
-// Words a person scans for: removals and failures in red, additions calm.
-function tone(c: Change): "crit" | "warn" | "info" {
-  const a = c.Action.toLowerCase();
-  if (c.Kind === "problem") return a === "cleared" ? "info" : "crit";
-  if (/logged out|down|deleted|unpresented|removed|unmapped|shrunk/.test(a)) return "warn";
-  return "info";
+// Calm by default: red only where something was taken away for good (a LUN unpresented, a zone deleted).
+// Problems that appear and ports that log out are already red where they matter (status pills, banners).
+function tone(c: Change): "crit" | "info" {
+  return /deleted|unpresented|removed|unmapped/.test(c.Action.toLowerCase()) ? "crit" : "info";
 }
 
+/** 24-hour local time, with the day unless withDay is false: "Dec 7 21:23" or "21:23". */
 export function when(iso: string, withDay = true): string {
-  const d = new Date(iso);
-  return d.toLocaleString(undefined, withDay ? { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+  return withDay ? fmtDateTime(iso) : fmtTime(iso);
 }
 
 /** The object a change is mostly about, as a link: the first VM, host, device or switch it touches. */
@@ -26,15 +25,40 @@ function mainLink(c: Change): string {
   return "";
 }
 
+/** The app says LUN where Unisphere says device. */
+const lunWords = (s: string) => s.replace(/(?<!raw )\bdevices\b/g, "LUNs").replace(/(?<!raw )\bdevice\b/g, "LUN").replace(/^Devices\b/, "LUNs").replace(/^Device\b/, "LUN");
+
+/** Long NAAs as "…" + their last 10 characters, and LUN for device; the full text stays in the cell's title. */
+const shortDetail = (s: string) => lunWords(s.replace(/\b(naa\.)?[0-9a-f]{24,32}\b/gi, (m) => `…${m.slice(-10)}`));
+
+/**
+ * A problem's detail starts with its name ("Single fabric (vm1): ..." or "Single fabric: 9 appeared: ...").
+ * With a What column the name goes there and the detail keeps the rest.
+ * Compact (object pages, no What column): the object is the page itself and the rest of the sentence already
+ * says the problem, so "HBA not logged in (esx1): HBA … is not logged in" reads "HBA … is not logged in",
+ * and a list of every object it hit ("14 appeared: vm1, vm2, …") becomes its count.
+ */
+function split(c: Change, compact: boolean): { what: string; detail: string } {
+  const what = kindName[c.Kind] ?? c.Kind;
+  if (c.Kind !== "problem") return { what, detail: c.Detail };
+  const m = /^([^:(]+?)(?: \(([^)]*)\))?: (.*)$/s.exec(c.Detail);
+  if (!m) return { what, detail: c.Detail };
+  if (compact) {
+    const n = /^(\d+) (appeared|cleared): /.exec(m[3]);
+    return { what, detail: n ? `${m[1]} (${n[1]})` : m[2] ? m[3].charAt(0).toUpperCase() + m[3].slice(1) : `${m[1]}: ${m[3]}` };
+  }
+  return { what: m[1], detail: m[2] ? `${m[2]}: ${m[3]}` : m[3] };
+}
+
 /** Changes newest first, grouped by day. compact drops the kind column (used on object pages). */
 export function ChangeList({ rows, compact = false, dim = false }: { rows: Change[]; compact?: boolean; dim?: boolean }) {
   let lastDay = "";
   return (
     <table className="st-tbl fixed chg-tbl" style={{ opacity: dim ? 0.5 : 1, transition: "opacity .18s" }}>
       <colgroup>
-        <col style={{ width: 92 }} />
-        {!compact && <col style={{ width: 128 }} />}
-        <col style={{ width: compact ? 150 : 170 }} />
+        <col style={{ width: 64 }} />
+        {!compact && <col style={{ width: 200 }} />}
+        <col style={{ width: 128 }} />
         <col />
       </colgroup>
       <thead><tr><th>When</th>{!compact && <th>What</th>}<th>Change</th><th>Detail</th></tr></thead>
@@ -44,16 +68,18 @@ export function ChangeList({ rows, compact = false, dim = false }: { rows: Chang
           const head = day !== lastDay;
           lastDay = day;
           const link = mainLink(c);
+          const { what, detail } = split(c, compact);
+          const text = shortDetail(detail);
           return [
             head ? (
               <tr key={`d${c.ID}`} className="chg-day"><td colSpan={compact ? 3 : 4}>{new Date(c.At).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</td></tr>
             ) : null,
             <tr key={c.ID}>
               <td title={`Seen between ${when(c.Since)} and ${when(c.At)} (two topology builds)`}>{when(c.At, false)}</td>
-              {!compact && <td>{kindName[c.Kind] ?? c.Kind}</td>}
-              <td><span className={`tag ${tone(c)}`}>{c.Action}</span></td>
+              {!compact && <td title={what !== kindName[c.Kind] ? kindName[c.Kind] : undefined}>{what}</td>}
+              <td><span className={`tag ${tone(c)}`}>{lunWords(c.Action)}</span></td>
               <td className="chg-det" title={c.Detail}>
-                {link ? <Link to={link}>{c.Detail}</Link> : c.Detail}
+                {link ? <Link to={link}><span className="chg-txt">{text}</span></Link> : <span className="chg-txt">{text}</span>}
               </td>
             </tr>,
           ];
@@ -84,8 +110,12 @@ export function PathChanges({ related, what }: { related: string; what: string }
         <h2 id="h-chg">What changed<span className="count">{q.data ? num(q.data.Total) : ""}</span></h2>
         <span className="note">on {what}, last 30 days</span>
       </div>
-      {q.isPending ? <div className="empty" role="status">Loading…</div> : q.isError ? <div className="empty">Change history not available.</div> : rows.length === 0 ? (
-        <div className="empty">Nothing changed on {what} in the last 30 days{q.data.From && new Date(q.data.From) > new Date(Date.now() - 30 * 864e5) ? ` (history starts ${when(q.data.From)})` : ""}.</div>
+      {q.isPending ? (
+        <div className="pb vmp-sk" role="status" aria-label="Loading changes">
+          {[72, 58, 64].map((w) => <div key={w} className="skel" style={{ height: 18, width: `${w}%` }} />)}
+        </div>
+      ) : q.isError ? <div className="empty">Change history not available.</div> : rows.length === 0 ? (
+        <div className="empty">No changes{q.data.From && new Date(q.data.From) > new Date(Date.now() - 30 * 864e5) ? `; history starts ${when(q.data.From)}` : ""}.</div>
       ) : (
         <>
           <div className="scroll"><ChangeList rows={rows.slice(0, SHOW)} compact /></div>

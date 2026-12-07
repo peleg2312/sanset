@@ -1,18 +1,15 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, issueText, latState, ms, num, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Sources, type Summary } from "../api";
+import { api, arrayLabel, issueText, latState, ms, num, ratio, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Sources, type Summary } from "../api";
 import { Failed, Loading } from "../components/Status";
-import { SearchBox } from "../components/SearchBox";
 import { Sev } from "../components/Sev";
 import { ChangeList } from "../components/ChangeList";
 import "./home.css";
 
 const enc = encodeURIComponent;
-const vmLink = (ref: string) => `/vms/${enc(ref.split("/")[0])}/${enc(ref.split("/")[1])}`;
 // [link, short label, longer hint shown as a tooltip]
 const tasks: [string, string, string][] = [
-  ["/ask", "Ask SANset", "Any VM, LUN, fabric or pool question, answered from SANset"],
   ["/vms?slow=1", "Why is a VM slow?", "Full SAN path, latency by hop, what is off normal"],
   ["/luns", "Can I remove a LUN?", "Every user of a NAA, with a delete check"],
   ["/impact", "What breaks if I reboot?", "Paths lost for a switch, FI, host or array port"],
@@ -29,40 +26,40 @@ function kilo(n: number): string {
   return `${Math.round(n)}`;
 }
 
-// Arrays sized by IOPS, coloured by how far their worst storage group is from normal.
-// The top arrays get their own tile; the calm tail folds into one striped tile so 45 arrays still fit.
+// Arrays by IOPS: one even grid of tiles, busiest first, coloured by how far their worst storage group is from normal.
+// Every off-normal array gets a tile; calm arrays fill the grid to whole rows of five; the calm tail folds into one line.
 function Treemap({ e }: { e: Estate }) {
   const arrays = [...(e.Arrays ?? [])].sort((a, b) => b.IOPS - a.IOPS);
   if (!arrays.length) return <div className="empty">No array metrics yet.</div>;
   // Warn when the worst group is close to the slow rule: within 80% of slowMs and already past the ratio.
   const drift = (a: ArrayHealth) => a.SlowGroups > 0 || ((a.WorstNow ?? 0) >= 0.8 * e.SlowMs && a.Ratio >= e.SlowRatio);
   const off = arrays.filter(drift);
-  const big = arrays.filter((a) => !off.includes(a)).slice(0, Math.max(0, 9 - off.length));
+  const target = Math.max(10, Math.ceil(off.length / 5) * 5);
+  const big = arrays.filter((a) => !off.includes(a)).slice(0, Math.max(0, target - off.length));
   const shown = [...off, ...big].sort((a, b) => b.IOPS - a.IOPS);
   const rest = arrays.filter((a) => !shown.includes(a));
   const restIOPS = rest.reduce((s, a) => s + a.IOPS, 0);
   const max = arrays[0].IOPS || 1;
   return (
-    <div className="treemap">
-      {shown.map((a) => {
-        const st = a.SlowGroups > 0 ? "crit" : drift(a) ? "warn" : "";
-        return (
-          <Link key={a.Array} className={`tm ${st}`} to="/heatmap" style={{ flex: `${Math.max(1, (a.IOPS / max) * 4)} 1 140px` }}
-            title={`${a.Groups} storage groups, worst ${a.Worst} at ${ms(a.WorstNow)}`}>
-            <b>{arrayLabel(a.Array)}</b>
-            {kilo(a.IOPS)} IOPS
-            <br />
-            {st ? `${a.Ratio.toFixed(1)}x normal, ${a.Worst}` : "normal"}
-          </Link>
-        );
-      })}
+    <>
+      <div className="hm-arrs">
+        {shown.map((a) => {
+          const st = a.SlowGroups > 0 ? "crit" : drift(a) ? "warn" : "";
+          return (
+            // An off-normal tile opens its worst storage group's LUNs (as Also off normal does); a calm one the heatmap.
+            <Link key={a.Array} className={`hm-arr ${st}`} to={st && a.Worst ? `/luns?array=${enc(a.Array)}&group=${enc(a.Worst)}` : "/heatmap"}
+              title={`${a.Groups} storage groups, worst ${a.Worst} at ${ms(a.WorstNow)}${st ? `, ${ratio(a.Ratio)} normal` : ""}`}>
+              <span className="hm-arr-t"><b>{arrayLabel(a.Array)}</b>{st && <em>{ratio(a.Ratio)}</em>}</span>
+              <span className="hm-arr-s">{kilo(a.IOPS)} IOPS{st && <span className="note"> · {a.Worst}</span>}</span>
+              <i className="hm-arr-bar" aria-hidden="true"><i style={{ width: `${Math.max(2, (a.IOPS / max) * 100)}%` }} /></i>
+            </Link>
+          );
+        })}
+      </div>
       {rest.length > 0 && (
-        <Link className="tm rest" to="/heatmap" style={{ flex: "3 1 260px" }}>
-          <b>{rest.length} more arrays</b>
-          {kilo(restIOPS)} IOPS, all within normal
-        </Link>
+        <div className="hm-foot"><Link className="more" to="/heatmap">{num(rest.length)} more arrays, {kilo(restIOPS)} IOPS, all normal</Link></div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -98,12 +95,13 @@ function ProbRow({ p }: { p: Prob }) {
   );
 }
 
-function Problems({ rows, total }: { rows: Prob[]; total: number }) {
+// While latency is still loading (or unreachable), "nothing is off normal" would be a false all-clear.
+function Problems({ rows, pending, noMetrics }: { rows: Prob[]; pending: boolean; noMetrics: boolean }) {
   const [all, setAll] = useState(false);
   return (
     <section className="pn hm-pn" aria-labelledby="problems" id="problems-panel">
-      <div className="ph"><h2 id="problems">Open problems<span className="count">{num(total)}</span></h2></div>
-      {rows.length === 0 ? <div className="empty">Nothing is off normal right now.</div> : (
+      <div className="ph"><h2 id="problems">Open problems<span className="count">{num(rows.length)}</span></h2></div>
+      {rows.length === 0 ? (pending ? <Loading what="open problems" /> : <div className="empty">{noMetrics ? "No topology problems. Latency is unknown: metrics are not reachable." : "Nothing is off normal right now."}</div>) : (
         <>
           <ul className="hm-rows">{rows.slice(0, TOP).map((p) => <ProbRow key={p.key} p={p} />)}</ul>
           {rows.length > TOP && (
@@ -136,7 +134,7 @@ export function Home() {
     if (drawn && hash === "#problems") document.getElementById("problems-panel")?.scrollIntoView({ block: "start" });
   }, [drawn, hash, key]);
   if (q.isPending) return <Loading what="the estate" />;
-  if (q.isError) return <Failed error={q.error} />;
+  if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const s = q.data.Summary;
   const k = s.LUNsByKind;
   const iss = s.Issues ?? {};
@@ -146,17 +144,15 @@ export function Home() {
 
   // Open problems: one row per slow storage group; every host-side cause folds into one row.
   const rows: Prob[] = [];
-  let total = 0;
   const causes = e?.Causes ?? [];
   for (const c of causes.filter((c) => c.Kind === "group")) {
     const crit = latState(c.Now, c.Normal, e!.SlowMs, e!.SlowRatio) === "crit";
-    const first = (c.VMs ?? [])[0];
     rows.push({
       key: c.Key, s: crit ? "crit" : "warn", count: c.Count, right: `${num(c.Count)} VM${c.Count === 1 ? "" : "s"}`,
-      title: <b>{c.Group}, {arrayLabel(c.Array)}</b>, sub: <>{ms(c.Now)} write, normal {ms(c.Normal)}</>,
-      to: first ? vmLink(first) : "/vms?slow=1",
+      title: <b>{c.Group}, {arrayLabel(c.Array)}</b>, sub: <span title={`write latency, normal ${ms(c.Normal)}`}>{ms(c.Now)}{c.Normal ? `, ${ratio((c.Now ?? 0) / c.Normal)} normal` : ""}</span>,
+      // The row opens the slow-VM list cut to this group's VMs, not one arbitrary VM.
+      to: `/vms?slow=1&cause=${enc(c.Key)}`,
     });
-    total++;
   }
   const hostSide = causes.filter((c) => c.Kind === "host").sort((a, b) => b.Count - a.Count);
   if (hostSide.length) {
@@ -171,9 +167,8 @@ export function Home() {
         return vc ? <Link key={c.Key} className="chip" to={`/hosts/${enc(vc)}/${enc(c.Host)}`}>{label}</Link> : <span key={c.Key} className="chip">{label}</span>;
       }),
     });
-    total += hostSide.length;
   }
-  const add = (p: Prob) => { rows.push(p); total++; };
+  const add = (p: Prob) => { rows.push(p); };
   if (iss.hba_not_logged_in) add({ key: "hba-login", s: "crit", title: <>{num(iss.hba_not_logged_in)} HBA{iss.hba_not_logged_in > 1 ? "s" : ""} not logged in to any switch</>, to: "/fabric" });
   if (iss.single_fabric) add({ key: "single", s: "warn", count: iss.single_fabric, right: `${num(iss.single_fabric)} VMs`, title: <>Storage on one fabric only</>, to: "/vms?problems=1" });
   if (iss.hba_not_zoned) add({ key: "hba-zone", s: "warn", title: <>{num(iss.hba_not_zoned)} HBA{iss.hba_not_zoned > 1 ? "s" : ""} logged in but in no active zone</>, to: "/fabric" });
@@ -184,64 +179,81 @@ export function Home() {
   const impact = (p: Prob) => (p.count ?? (p.s === "crit" ? 100 : 0)) * (p.s === "crit" ? 2 : 1);
   rows.sort((a, b) => impact(b) - impact(a));
 
-  const pools = [...(cap.data?.Pools ?? [])].filter((p) => p.DaysLeft != null).sort((a, b) => a.DaysLeft! - b.DaysLeft!).slice(0, 5);
+  // Off normal now leaves out storage groups already listed as open problems, so no row shows twice.
+  const inProblems = new Set(causes.filter((c) => c.Kind === "group").map((c) => `${c.Array}|${c.Group}`));
+  const offAll = ins.data?.OffNormal ?? [];
+  const off = offAll.filter((o) => !(o.Kind === "sg" && inProblems.has(`${o.System}|${o.ID}`)));
+  const offMore = Math.max(0, (ins.data?.OffNormalTotal ?? 0) - (offAll.length - off.length) - Math.min(TOP, off.length));
+
   const risks = Object.entries(iss).filter(([kind]) => !asProblem.includes(kind)).sort((a, b) => b[1] - a[1]);
-  const built = new Date(s.BuiltAt).toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" });
+  // Space and risks sit side by side: show as many pools as risk rows (3 to 5) so neither panel has a hole.
+  const pools = [...(cap.data?.Pools ?? [])].filter((p) => p.DaysLeft != null).sort((a, b) => a.DaysLeft! - b.DaysLeft!).slice(0, Math.min(5, Math.max(3, risks.length)));
+
+  // [link, number, label, tone, tooltip]. One line at 1440; below that a clean two-row grid (see home.css).
+  const strip: [string, ReactNode, string, string?, string?][] = [
+    // Red goes on the slow count, not the array total.
+    slowArrays ? ["/heatmap", num(slowArrays), `of ${num(arrays.length)} arrays slow`, "crit"] : ["/heatmap", arrays.length ? num(arrays.length) : "–", arrays.length ? "arrays, all normal" : "arrays", "em"],
+    ["/vms?slow=1", num(e?.SlowTotal ?? 0), "VMs slow", e?.SlowTotal ? "crit" : "em"],
+    ["/vms", num(s.VMs), "VMs", undefined, `${num(s.VCenters)} vCenters`],
+    ["/vms?view=hosts", num(s.Hosts), "hosts", undefined, `${num(s.Clusters)} clusters`],
+    ["/luns", num(s.LUNs), "LUNs"],
+    ["/luns?kind=datastore", num(s.Datastores), "datastores"],
+    ["/luns?kind=rdm", num(k.rdm ?? 0), "RDMs"],
+    ["/luns?kind=unused", num(k.unused ?? 0), "unused LUNs"],
+  ];
+  if (k.conflict) strip.push(["/luns?kind=conflict", num(k.conflict), "datastore and RDM", "warn"]);
+  if (k.stale_rdm) strip.push(["/luns?kind=stale_rdm", num(k.stale_rdm), `stale RDM${k.stale_rdm > 1 ? "s" : ""}`, "warn"]);
 
   return (
     <>
       <section className="hm-hero" aria-labelledby="h-home">
-        <div className="hm-head">
-          <h1 id="h-home">Estate health</h1>
-          <span className="note">Topology built {built}</span>
-        </div>
-        <SearchBox hero />
+        <h1 id="h-home">Estate health</h1>
         <nav className="hm-tasks" aria-label="Common tasks">
           {tasks.map(([to, t, d]) => <Link key={to} className="btn sm" to={to} title={d}>{t}</Link>)}
         </nav>
       </section>
-      <section className="kpis" aria-label="Estate size">
-        <Link className={`kpi${slowArrays ? " crit" : ""}`} to="/heatmap"><b>{arrays.length || "–"}</b><span>arrays{arrays.length ? `, ${slowArrays ? `${slowArrays} slow` : "all normal"}` : ""}</span></Link>
-        <Link className={`kpi${e?.SlowTotal ? " crit" : ""}`} to="/vms?slow=1"><b>{num(e?.SlowTotal ?? 0)}</b><span>VMs slow now</span></Link>
-        <Link className="kpi" to="/vms"><b>{num(s.VMs)}</b><span>VMs on {num(s.VCenters)} vCenters</span></Link>
-        <Link className="kpi" to="/vms?view=hosts"><b>{num(s.Hosts)}</b><span>ESXi hosts in {num(s.Clusters)} clusters</span></Link>
-        <Link className="kpi" to="/luns"><b>{num(s.LUNs)}</b><span>LUNs and devices</span></Link>
-        <Link className="kpi" to="/luns?kind=datastore"><b>{num(s.Datastores)}</b><span>datastores</span></Link>
-      </section>
-      <section className="pn" aria-labelledby="h-arrays">
-        <div className="ph"><h2 id="h-arrays">Arrays by IOPS</h2><span className="note">Colour = worst storage group against its 4-week normal</span></div>
-        {e ? <Treemap e={e} /> : est.isPending ? <Loading what="array metrics" /> : <div className="empty">Metrics are not reachable, so array health is unknown.</div>}
-      </section>
+      <nav className="hm-strip" aria-label="Estate size" style={{ "--n": Math.ceil(strip.length / 2) } as CSSProperties}>
+        {strip.map(([to, n, label, st, tip]) => (
+          <Link key={to} to={to} className={st} title={tip}><b>{n}</b> {label}</Link>
+        ))}
+      </nav>
       <div className="hm-grid">
-        <Problems rows={rows} total={total} />
+        <Problems rows={rows} pending={est.isPending} noMetrics={est.isError} />
         <section className="pn hm-pn" aria-labelledby="h-off">
-          <div className="ph"><h2 id="h-off">Off normal now</h2><span className="note">Write latency vs 4-week normal</span></div>
-          {!ins.data ? <div className="empty">{ins.isPending ? "Loading…" : "Metrics are not reachable."}</div> : ins.data.OffNormal.length === 0 ? <div className="empty">Every storage group and volume is near its normal.</div> : (
+          <div className="ph"><h2 id="h-off">Also off normal</h2><span className="note">Write latency vs 4-week normal</span></div>
+          {!ins.data ? (ins.isPending ? <Loading what="off normal" /> : <div className="empty">Metrics are not reachable.</div>) : off.length === 0 ? <div className="empty">{offAll.length ? "Only the open problems are off normal." : "Every storage group and volume is near its normal."}</div> : (
             <>
               <ul className="hm-rows">
-                {ins.data.OffNormal.slice(0, TOP).map((o) => (
+                {off.slice(0, TOP).map((o) => (
                   <li key={o.Kind + o.System + o.ID}>
-                    <Sev s={o.Ratio >= 4 ? "crit" : "warn"} compact />
+                    {/* Same rule as everywhere else: red only past the slow line, not on ratio alone. */}
+                    <Sev s={latState(o.NowMs, o.NormalMs, e?.SlowMs, e?.SlowRatio) === "crit" ? "crit" : "warn"} compact />
                     <span className="hm-pt">
-                      {o.Kind === "sg" ? <Link to={`/luns?array=${enc(o.System)}&q=`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
+                      {o.Kind === "sg" ? <Link to={`/luns?array=${enc(o.System)}&group=${enc(o.ID)}`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
                       <span className="note"> {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span>
                     </span>
-                    <span className="hm-r" title={`normal ${ms(o.NormalMs)}`}>{ms(o.NowMs)}, <b>{o.Ratio.toFixed(1)}×</b></span>
+                    <span className="hm-r" title={`normal ${ms(o.NormalMs)}`}>{ms(o.NowMs)}, <b>{ratio(o.Ratio)}</b></span>
                   </li>
                 ))}
               </ul>
-              {ins.data.OffNormalTotal > TOP && <div className="hm-foot"><Link className="more" to="/ask">{num(ins.data.OffNormalTotal - TOP)} more: ask what is slow</Link></div>}
+              {offMore > 0 && <div className="hm-foot"><Link className="more" to={`/ask?q=${enc("What is off normal right now?")}`}>{num(offMore)} more off normal</Link></div>}
             </>
           )}
         </section>
+      </div>
+      <section className="pn" aria-labelledby="h-arrays">
+        <div className="ph"><h2 id="h-arrays">Arrays by IOPS</h2><span className="note">Worst storage group vs 4-week normal</span></div>
+        {e ? <Treemap e={e} /> : est.isPending ? <Loading what="array metrics" /> : <div className="empty">Metrics are not reachable, so array health is unknown.</div>}
+      </section>
+      <div className="hm-grid">
         <section className="pn hm-pn" aria-labelledby="h-space">
           <div className="ph"><h2 id="h-space">Running out of space</h2><span className="note">30-day trend</span></div>
-          {pools.length === 0 ? <div className="empty">{cap.isPending ? "Loading…" : "No pool is growing toward full."}</div> : (
+          {pools.length === 0 ? (cap.isPending ? <Loading what="pools" /> : <div className="empty">No pool is growing toward full.</div>) : (
             <>
               <ul className="hm-rows">
                 {pools.map((p) => (
                   <li key={p.Platform + p.Array + p.Name}>
-                    <span className="hm-pt">{p.Name} <span className="note">{arrayLabel(p.Array)}</span></span>
+                    <span className="hm-pt"><Link to="/capacity">{p.Name}</Link> <span className="note">{arrayLabel(p.Array)}</span></span>
                     <b className={`hm-r${p.DaysLeft! < 90 ? " crit" : ""}`}>{Math.round(p.DaysLeft!)} days</b>
                   </li>
                 ))}
@@ -253,28 +265,23 @@ export function Home() {
         <section className="pn hm-pn" aria-labelledby="h-risk">
           <div className="ph"><h2 id="h-risk">Topology risks</h2><span className="note">Latest inventory</span></div>
           {risks.length === 0 ? <div className="empty">No data problems found.</div> : (
-            <ul className="hm-rows">
-              {risks.map(([kind, n]) => <li key={kind}><span className="hm-pt">{issueText[kind] ?? kind}</span><b className="hm-r">{num(n)}</b></li>)}
-            </ul>
+            <>
+              <ul className="hm-rows">
+                {risks.map(([kind, n]) => <li key={kind}><span className="hm-pt"><Link to="/reclaim">{issueText[kind] ?? kind}</Link></span><b className="hm-r">{num(n)}</b></li>)}
+              </ul>
+              <div className="hm-foot"><Link className="more" to="/reclaim">All risks</Link></div>
+            </>
           )}
         </section>
       </div>
       <section className="pn" aria-labelledby="h-chg">
         <div className="ph"><h2 id="h-chg">Changed in the last 24 hours<span className="count">{chg.data ? num(chg.data.Total) : ""}</span></h2><span className="note">zoning, logins, masking, storage groups, moves</span></div>
-        {!chg.data ? <div className="empty">{chg.isPending ? "Loading…" : "Change history not available."}</div> : !chg.data.Rows?.length ? <div className="empty">Nothing changed in the last 24 hours.</div> : (
+        {!chg.data ? (chg.isPending ? <Loading what="changes" /> : <div className="empty">Change history not available.</div>) : !chg.data.Rows?.length ? <div className="empty">Nothing changed in the last 24 hours.</div> : (
           <>
             <div className="scroll"><ChangeList rows={chg.data.Rows} /></div>
-            <div className="chg-foot"><Link className="more" to="/history?since=24h">{chg.data.Total > chg.data.Rows.length ? `All ${num(chg.data.Total)} changes` : "Open What changed"}</Link></div>
+            <div className="chg-foot"><Link className="more" to="/history?since=24h">All {num(chg.data.Total)} change{chg.data.Total === 1 ? "" : "s"}</Link></div>
           </>
         )}
-      </section>
-      <section className="pn" aria-labelledby="h-luns">
-        <div className="ph"><h2 id="h-luns">LUNs by use</h2></div>
-        <div className="hm-uses">
-          {[["datastore", "Datastores"], ["rdm", "RDMs"], ["unused", "Unused"], ["conflict", "Datastore and RDM"], ["stale_rdm", "Stale RDMs"]].map(([kind, label]) => (
-            <Link key={kind} to={`/luns?kind=${kind}`}><b>{num(k[kind] ?? 0)}</b><span>{label}</span></Link>
-          ))}
-        </div>
       </section>
     </>
   );

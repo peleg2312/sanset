@@ -23,7 +23,9 @@ function Th({ id, first, sort, set, children, n }: { id: string; first: string; 
   const desc = sort.startsWith("-");
   return (
     <th className={n ? "n" : undefined} aria-sort={active ? (desc ? "descending" : "ascending") : undefined}>
-      <button type="button" className="linkish" onClick={() => set(active ? (desc ? id : `-${id}`) : first)}>{children}{active ? (desc ? " ↓" : " ↑") : ""}</button>
+      <button type="button" className={active ? "on" : undefined} onClick={() => set(active ? (desc ? id : `-${id}`) : first)}>
+        {children}<span className="sortmark" aria-hidden="true">{active ? (desc ? "↓" : "↑") : "↕"}</span>
+      </button>
     </th>
   );
 }
@@ -78,7 +80,7 @@ export function IdleStorage() {
         </div>
       </div>
       {q.isPending ? (
-        <div className="empty">Reading 30 days of I/O…</div>
+        <div className="pb" aria-busy="true"><span className="skel" style={{ display: "block", height: 150 }} /></div>
       ) : q.isError ? (
         <div className="empty">No I/O numbers: {(q.error as Error).message}</div>
       ) : !d || d.Rows.length === 0 ? (
@@ -86,7 +88,7 @@ export function IdleStorage() {
       ) : (
         <div className="scroll">
           <table className="st-tbl fixed st-1l" style={{ opacity: q.isPlaceholderData ? 0.5 : 1, transition: "opacity .18s" }}>
-            <colgroup><col style={{ width: "24%" }} /><col style={{ width: "10%" }} /><col style={{ width: "9%" }} /><col style={{ width: "9%" }} /><col style={{ width: "22%" }} /><col style={{ width: "10%" }} /><col /></colgroup>
+            <colgroup><col style={{ width: "24%" }} /><col style={{ width: "10%" }} /><col style={{ width: "9%" }} /><col style={{ width: "9%" }} /><col style={{ width: "16%" }} /><col style={{ width: "9%" }} /><col /></colgroup>
             <thead>
               <tr>
                 <Th id="name" first="name" sort={ids} set={sortBy}>Object</Th>
@@ -103,7 +105,7 @@ export function IdleStorage() {
                 <tr key={it.Platform + it.Array + it.Where + it.Name}>
                   <td title={`${it.Name}, highest ${it.PeakIOPS.toFixed(2)} IOPS in ${d.Days} days`}>
                     {it.Ref ? <Link to={refLink("lun", it.Ref)}><b>{it.Name}</b></Link> : <b>{it.Name}</b>}
-                    <span className="sub">{platName[it.Platform]} {kindWord[it.Kind]?.toLowerCase()}{it.Kind === "group" && it.Devices > 1 ? `, ${num(it.Devices)} devices` : ""}</span>
+                    <span className="sub">{platName[it.Platform]} {it.Kind === "lun" ? "LUN" : kindWord[it.Kind]?.toLowerCase()}{it.Kind === "group" && it.Devices > 1 ? `, ${num(it.Devices)} LUNs` : ""}</span>
                   </td>
                   <td title={`${it.Array}${it.Where ? ` · ${it.Where}` : ""}`}>{arrayLabel(it.Array)}{it.Where && <span className="sub">{it.Where}</span>}</td>
                   <td className="n">{bytes(it.SizeBytes)}</td>
@@ -127,10 +129,10 @@ export function IdleStorage() {
         </div>
       )}
       <div className="st-foot">
-        <span>
-          Under {d?.FloorIOPS ?? 1} IOPS at every sample for {d?.Days ?? 30} days. Only objects with numbers from {d?.Days ?? 30} days ago count:
-          {young ? ` ${num(young)} quiet but newer, not listed.` : " none newer were left out."}
-          {noData ? ` ${num(noData)} have no I/O numbers.` : ""} SnapMirror destinations are left out; an SRDF R2 gets no host I/O by design, so check replication. SANset changes nothing.
+        <span title={`Only objects with numbers from ${d?.Days ?? 30} days ago count. SnapMirror destinations are left out; an SRDF R2 gets no host I/O by design, so check replication. SANset changes nothing.`}>
+          Under {d?.FloorIOPS ?? 1} IOPS at every sample for {d?.Days ?? 30} days.
+          {young ? ` ${num(young)} quiet but newer than ${d?.Days ?? 30} days, not listed.` : ""}
+          {noData ? ` ${num(noData)} without I/O numbers.` : ""} SRDF R2s get no host I/O by design.
         </span>
       </div>
       {d?.Errors?.length ? <div className="st-foot"><span className="warn">Partial: {d.Errors.join("; ")}</span></div> : null}

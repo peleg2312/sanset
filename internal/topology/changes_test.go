@@ -2,6 +2,7 @@ package topology
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -106,7 +107,7 @@ func TestChangeHistory(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"vm/moved", "datastore/grown", "masking/unpresented", "login/logged out", "port/down",
-		"zone/members removed", "sg/devices added", "source/removed"} {
+		"zone/members removed", "sg/LUNs added", "source/removed"} {
 		if _, ok := got[want]; !ok {
 			t.Errorf("missing change %s; got %v", want, keys(got))
 		}
@@ -132,6 +133,67 @@ func TestChangeHistory(t *testing.T) {
 	}
 	if vmPage.Kinds[ChangeVM] != 1 {
 		t.Errorf("VM page changes %v", vmPage.Kinds)
+	}
+	// The VM relation is direct: no whole switch, fabric, FI or array, and no
+	// WWPN but its own host's HBAs (not the array ports other hosts zone to).
+	vmHost := "vc-00/esx-00-000-05"
+	own := map[string]bool{}
+	hr, err := s.db.QueryContext(ctx, `SELECT b.wwpn FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id WHERE c.name || '/' || h.name = ?`, vmHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for hr.Next() {
+		var w string
+		_ = hr.Scan(&w)
+		own[w] = true
+	}
+	hr.Close()
+	if len(own) == 0 {
+		t.Fatalf("no HBAs on %s", vmHost)
+	}
+	refSet := map[string]bool{}
+	for _, r := range refs {
+		refSet[r] = true
+		p, v, _ := strings.Cut(r, ":")
+		switch p {
+		case "switch", "fabric", "fi", "array":
+			t.Errorf("VM relation names a whole %s: %s", p, r)
+		case "wwpn":
+			if !own[v] {
+				t.Errorf("VM relation names WWPN %s, not an HBA of its host", v)
+			}
+		case "host":
+			if v != vmHost {
+				t.Errorf("VM relation names host %s", v)
+			}
+		}
+	}
+	if !refSet["host:"+vmHost] || !refSet["vm:vc-00/vm-00-00001"] {
+		t.Errorf("VM relation misses itself or its host: %v", refs)
+	}
+	// Logins and zones of other hosts on the same switch or array ports stay off the VM page.
+	all, _ := s.Changes(ctx, ChangeQuery{Kinds: []string{ChangeLogin, ChangeZone}}, Page{Limit: 1000})
+	onVM := map[int64]bool{}
+	for _, c := range vmPage.Rows {
+		onVM[c.ID] = true
+	}
+	others := 0
+	for _, c := range all.Rows {
+		mine := false
+		for _, r := range c.Refs {
+			if r == "host:"+vmHost || strings.HasPrefix(r, "wwpn:") && own[strings.TrimPrefix(r, "wwpn:")] {
+				mine = true
+			}
+		}
+		if !mine {
+			others++
+			if onVM[c.ID] {
+				t.Errorf("VM page shows another host's %s change: %s", c.Kind, c.Detail)
+			}
+		}
+	}
+	if others == 0 {
+		t.Error("test needs a login or zone change on another host")
 	}
 	hostRefs, _ := s.RelatedRefs(ctx, "host", "vc-00/esx-00-001-03")
 	hp, _ := s.Changes(ctx, ChangeQuery{Refs: hostRefs}, Page{})
@@ -231,5 +293,46 @@ func TestChangesAtScale(t *testing.T) {
 		t.Errorf("VM change query %v (%d refs), budget 300 ms", d, len(refs))
 	} else {
 		t.Logf("VM change query %v, %d refs", d, len(refs))
+	}
+}
+
+func TestProblemGroup(t *testing.T) {
+	var hba [][]string
+	for h := 0; h < 5; h++ {
+		for p := 0; p < 2; p++ {
+			hba = append(hba, []string{"hba_not_logged_in", "vc1", fmt.Sprintf("esx%02d", h), fmt.Sprintf("HBA %d", p)})
+		}
+	}
+	hba = append(hba, []string{"hba_not_logged_in", "vc2", "esx00", "HBA 0"}) // same name, other vCenter
+	var luns [][]string
+	for i := 0; i < 9; i++ {
+		luns = append(luns, []string{"rdm_no_hosts", "", fmt.Sprintf("naa.%d", i), "stale"})
+	}
+	tests := []struct {
+		name, kind string
+		rows       [][]string
+		want       string
+		refs       int
+	}{
+		{"HBAs counted on hosts, names once", "hba_not_logged_in", hba,
+			"HBA not logged in: 11 HBAs on 6 hosts cleared: esx00, esx01, esx02, esx03, esx04", 6},
+		{"one row per object keeps the plain count", "rdm_no_hosts", luns, "Stale RDM: 9 cleared: naa.0", 9},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, refs := problemGroup(tc.kind, "cleared", tc.rows)
+			if !strings.HasPrefix(got, tc.want) {
+				t.Errorf("got %q, want prefix %q", got, tc.want)
+			}
+			if strings.Count(got, "esx00") > 1 {
+				t.Errorf("host listed twice: %q", got)
+			}
+			if len(refs) != tc.refs {
+				t.Errorf("%d refs, want %d", len(refs), tc.refs)
+			}
+		})
+	}
+	if c := commas(4651); c != "4,651" {
+		t.Errorf("commas %s", c)
 	}
 }
