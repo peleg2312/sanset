@@ -46,6 +46,7 @@ type Server struct {
 	// estate-wide VM metric maps for sorting the VM list by latency or IOPS
 	vmMetricCache cache[map[string]float64]
 	vmSortCache   cache[[]topology.VMKey] // VM names in metric order, per filter
+	lunSortCache  cache[[]topology.LUNKey]
 	devCache      cache[*DeviceHealth]
 	fabCache      cache[*FabricHealth]
 	diagCache     cache[*Diagnosis]
@@ -98,33 +99,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/hosts/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return t.Host(r.Context(), r.PathValue("vc"), r.PathValue("name"))
 	}))
-	mux.HandleFunc("GET /api/luns", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		q := r.URL.Query()
-		f := topology.LUNFilter{Q: q.Get("q"), Kind: q.Get("kind"), Array: q.Get("array")}
-		if q.Get("slow") == "1" {
-			// Devices in storage groups that are slow now, slowest group first.
-			if s.Metrics == nil {
-				return nil, errors.New("metrics store not configured")
-			}
-			e, err := s.estateCache.get("estate", func() (*Estate, error) {
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				return s.loadEstate(ctx, t)
-			})
-			if err != nil {
-				return nil, err
-			}
-			f.Groups = []string{}
-			for _, g := range e.Groups {
-				f.Groups = append(f.Groups, g.Array+"/"+g.Name)
-			}
-		}
-		if gs := q["group"]; len(gs) > 0 && f.Groups == nil {
-			f.Groups = gs // array/storage group
-		}
-		rows, total, err := t.ListLUNs(r.Context(), f, page(r))
-		return list(rows, total), err
-	}))
+	mux.HandleFunc("GET /api/luns", s.snap(s.listLUNs))
 	mux.HandleFunc("GET /api/luns/{naa}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return t.LUN(r.Context(), r.PathValue("naa"))
 	}))

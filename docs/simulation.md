@@ -42,6 +42,7 @@ UCS Central XML; PowerFlex `querySelectedStatistics`; Kubernetes
 | Collector memory, steady | ~600 MB |
 | API: search, lists, VM page | 1-40 ms |
 | API: VM list sorted by latency or IOPS | ~0.4 s for the first page (one VictoriaMetrics query over 36k VMs), 3-5 ms per page after (sorted list cached 1 min) |
+| API: LUN list sorted by storage group latency or IOPS (57k devices) | ~0.25 s first page, 3-5 ms per page after |
 | API: impact of a fabric | ~320 ms; heatmap ~380 ms (VictoriaMetrics) |
 | Links | 12,400 of 12,400 OpenShift PVs, 200 of 200 PowerFlex datastores |
 

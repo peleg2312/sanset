@@ -1,0 +1,131 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// groupMetric is one estate-wide storage group number, keyed "array/group":
+// "lat" write response time, "iops" host IOs, both 15-minute averages.
+func (s *Server) groupMetric(key string) (map[string]float64, error) {
+	return s.vmMetricCache.get("group:"+key, func() (map[string]float64, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		gk := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
+		if key == "iops" {
+			return s.instant(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))", gk)
+		}
+		return s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m]))", gk)
+	})
+}
+
+func (s *Server) listLUNs(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+	q := r.URL.Query()
+	f := topology.LUNFilter{Q: q.Get("q"), Kind: q.Get("kind"), Array: q.Get("array")}
+	if q.Get("slow") == "1" {
+		// Devices in storage groups that are slow now, slowest group first.
+		if s.Metrics == nil {
+			return nil, httpErr{http.StatusServiceUnavailable, errors.New("metrics store not configured")}
+		}
+		e, err := s.estateCache.get("estate", func() (*Estate, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			return s.loadEstate(ctx, t)
+		})
+		if err != nil {
+			return nil, httpErr{http.StatusBadGateway, err}
+		}
+		f.Groups = []string{}
+		for _, g := range e.Groups {
+			f.Groups = append(f.Groups, g.Array+"/"+g.Name)
+		}
+	}
+	if gs := q["group"]; len(gs) > 0 && f.Groups == nil {
+		f.Groups = gs // array/storage group
+	}
+	p := page(r)
+	key := strings.TrimPrefix(p.Sort, "-")
+	if key != "lat" && key != "iops" {
+		rows, total, err := t.ListLUNs(r.Context(), f, p)
+		return list(rows, total), err
+	}
+	if s.Metrics == nil {
+		return nil, httpErr{http.StatusServiceUnavailable, errors.New("metrics store not configured: cannot sort by " + key)}
+	}
+	ctx := r.Context()
+	sha, _ := s.Snaps.Info()
+	ck := fmt.Sprintf("%s|%s|%s|%s|%s|%t|%q", sha, p.Sort, f.Q, f.Kind, f.Array, f.Groups != nil, f.Groups) // nil (no slow filter) and empty (no slow groups) print alike
+	keys, err := s.lunSortCache.get(ck, func() ([]topology.LUNKey, error) {
+		vals, err := s.groupMetric(key)
+		if err != nil {
+			return nil, httpErr{http.StatusBadGateway, err}
+		}
+		keys, err := t.LUNKeys(ctx, f)
+		if err != nil {
+			return nil, err
+		}
+		sortLUNKeys(keys, vals, strings.HasPrefix(p.Sort, "-"))
+		return keys, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	lim := p.Limit
+	if lim <= 0 || lim > 500 {
+		lim = 50
+	}
+	from := min(p.Offset, len(keys))
+	pg := keys[from:min(from+lim, len(keys))]
+	f.NAAs = make([]string, len(pg))
+	for i, k := range pg {
+		f.NAAs[i] = k.NAA
+	}
+	rows, _, err := t.ListLUNs(ctx, f, topology.Page{Limit: 500})
+	if err != nil {
+		return nil, err
+	}
+	byNAA := make(map[string]topology.LUNRow, len(rows))
+	for _, row := range rows {
+		byNAA[row.NAA] = row
+	}
+	out := make([]topology.LUNRow, 0, len(pg))
+	for _, k := range pg {
+		if row, ok := byNAA[k.NAA]; ok {
+			out = append(out, row)
+		}
+	}
+	return list(out, len(keys)), nil
+}
+
+// sortLUNKeys orders LUNs by their storage group's number. LUNs with no group
+// or no number go last either way; ties keep NAA order.
+func sortLUNKeys(keys []topology.LUNKey, vals map[string]float64, desc bool) {
+	val := func(k topology.LUNKey) (float64, bool) {
+		if k.Group == "" {
+			return 0, false
+		}
+		v, ok := vals[k.Array+"/"+k.Group]
+		return v, ok
+	}
+	sort.SliceStable(keys, func(i, j int) bool {
+		a, aok := val(keys[i])
+		b, bok := val(keys[j])
+		if aok != bok {
+			return aok
+		}
+		if !aok || a == b {
+			return false
+		}
+		if desc {
+			return a > b
+		}
+		return a < b
+	})
+}
