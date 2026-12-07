@@ -20,7 +20,7 @@ export function SanPath({ vm, rows }: { vm: { VC: string; Name: string }; rows: 
                 <Node label="VM" value={vm.Name} />
                 <Node label="ESXi host" value={l.Host} to={`/hosts/${enc(l.VC)}/${enc(l.Host)}`} />
                 <Node label={`HBA ${i + 1}${l.Fabric ? `, fabric ${l.Fabric}` : ""}`} value={l.WWPN} />
-                <Node label="Fabric interconnect" value={l.FI || "unknown"} />
+                <Node label="Fabric interconnect" value={l.UCSDomain ? `${l.UCSDomain} FI-${l.FISide}` : l.FI || "unknown"} />
                 {l.Switch ? (
                   <Node label={`MDS port, VSAN ${l.VSAN}`} value={`${l.Switch} ${l.SwitchPort}`} />
                 ) : (

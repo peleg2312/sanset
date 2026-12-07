@@ -22,6 +22,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
+	"github.com/peleg2312/sanset/internal/sources/ucs"
 )
 
 // SchemaVersion goes up on every incompatible schema change.
@@ -88,6 +89,10 @@ CREATE INDEX wwpn_hop_switch ON wwpn_hop(switch, port);
 CREATE TABLE zones (id INTEGER PRIMARY KEY, fabric TEXT NOT NULL, vsan INTEGER, zoneset TEXT, name TEXT NOT NULL, UNIQUE (fabric, vsan, name));
 CREATE TABLE zone_members (wwpn TEXT NOT NULL, zone_id INTEGER NOT NULL, PRIMARY KEY (wwpn, zone_id)) WITHOUT ROWID;
 CREATE INDEX zone_members_zone ON zone_members(zone_id, wwpn);
+-- UCS: which fabric interconnect (domain, side A/B) carries each server vHBA.
+CREATE TABLE ucs_vhbas (wwpn TEXT PRIMARY KEY, domain TEXT NOT NULL, fi TEXT NOT NULL, vhba TEXT, profile TEXT, server TEXT) WITHOUT ROWID;
+CREATE INDEX ucs_vhbas_fi ON ucs_vhbas(domain, fi);
+CREATE TABLE ucs_uplinks (domain TEXT NOT NULL, fi TEXT NOT NULL, port TEXT NOT NULL, state TEXT, wwpn TEXT, PRIMARY KEY (domain, fi, port)) WITHOUT ROWID;
 -- PowerFlex volumes and their SDC mappings. lun_id links a volume to the device ESXi hosts see.
 CREATE TABLE pflex_volumes (
   id INTEGER PRIMARY KEY, source TEXT NOT NULL, system TEXT NOT NULL, system_id TEXT NOT NULL, vol_id TEXT NOT NULL, name TEXT NOT NULL,
@@ -115,6 +120,7 @@ type Stats struct {
 	Switches, Logins, Zones                                               int
 	PFVolumes, PFMatched                                                  int
 	PVs, PVsMatched                                                       int
+	VHBAs                                                                 int
 	Duration                                                              time.Duration
 	SHA256                                                                string
 }
@@ -152,6 +158,7 @@ type Inputs struct {
 	Fabric    []*mds.Inventory
 	PowerFlex []*powerflex.Inventory
 	OpenShift []*ocp.Inventory
+	UCS       []*ucs.Inventory
 }
 
 // LoadInputs reads the inventories the collectors saved in dir. A missing dir gives empty inputs.
@@ -164,7 +171,10 @@ func LoadInputs(dir string) (Inputs, error) {
 	if in.PowerFlex, err = powerflex.LoadDir(dir); err != nil {
 		return in, err
 	}
-	in.OpenShift, err = ocp.LoadDir(dir)
+	if in.OpenShift, err = ocp.LoadDir(dir); err != nil {
+		return in, err
+	}
+	in.UCS, err = ucs.LoadDir(dir)
 	return in, err
 }
 
@@ -179,6 +189,9 @@ func (in Inputs) Key() string {
 	}
 	for _, o := range in.OpenShift {
 		k += "ocp/" + o.Cluster + ":" + o.Hash() + ";"
+	}
+	for _, u := range in.UCS {
+		k += "ucs/" + u.Domain + ":" + u.Hash() + ";"
 	}
 	return k
 }
@@ -327,6 +340,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	}
 
 	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName)
+	buildUCS(w, &st, in.UCS)
 	pfRows := buildPowerFlex(w, &st, in.PowerFlex, lunID)
 	buildOpenShift(w, &st, in.OpenShift, lunID, pfRows)
 
@@ -614,6 +628,20 @@ func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[s
 			if (pv.Phase == "Released" || pv.Phase == "Available") && (pv.NAA != "" || pv.PFVolume != "") {
 				w.issue("pv_unbound", inv.Cluster, pv.Name, fmt.Sprintf("PV is %s and still holds a device (reclaim candidate)", pv.Phase))
 			}
+		}
+	}
+}
+
+// buildUCS stores each domain's vHBAs (WWPN -> FI side) and FC uplinks.
+func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
+	sort.Slice(domains, func(i, j int) bool { return domains[i].Domain < domains[j].Domain })
+	for _, d := range domains {
+		for _, v := range d.VHBAs {
+			w.exec("INSERT OR IGNORE INTO ucs_vhbas(wwpn,domain,fi,vhba,profile,server) VALUES(?,?,?,?,?,?)", v.WWPN, d.Domain, v.FI, v.Name, v.Profile, v.Server)
+			st.VHBAs++
+		}
+		for _, u := range d.Uplinks {
+			w.exec("INSERT OR IGNORE INTO ucs_uplinks(domain,fi,port,state,wwpn) VALUES(?,?,?,?,?)", d.Domain, u.FI, u.Port, u.State, nullable(u.WWPN))
 		}
 	}
 }

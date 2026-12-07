@@ -169,7 +169,8 @@ type ImpactVM struct {
 	Devices        int // devices that lose every lane (LoseAccess) or some lanes
 }
 
-// Impact computes the impact of taking down a switch ("switch", name),
+// Impact computes the impact of taking down a switch ("switch", name), a
+// UCS fabric interconnect ("fi", "domain/A"),
 // one switch port ("port", "switch/port"), a whole fabric ("fabric", "A")
 // or an ESXi host ("host", "vc/name").
 func (s *Snapshot) Impact(ctx context.Context, kind, value string) (*Impact, error) {
@@ -186,6 +187,12 @@ func (s *Snapshot) Impact(ctx context.Context, kind, value string) (*Impact, err
 		cond, args = "hop.switch = ? AND hop.port = ?", []any{sw, port}
 	case "fabric":
 		cond, args = "hop.fabric = ?", []any{value}
+	case "fi":
+		dom, side, ok := strings.Cut(value, "/")
+		if !ok {
+			return nil, fmt.Errorf("fi must be domain/A or domain/B")
+		}
+		cond, args = "p.wwpn IN (SELECT wwpn FROM ucs_vhbas WHERE domain = ? AND fi = ?)", []any{dom, side}
 	case "host":
 		vc, name, ok := strings.Cut(value, "/")
 		if !ok {
@@ -230,8 +237,41 @@ GROUP BY dev.vm_id ORDER BY c.name, v.name`
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if kind != "host" {
+	if kind == "fi" {
+		err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE NOT EXISTS (SELECT 1 FROM ucs_vhbas u WHERE u.wwpn = p.wwpn)`).Scan(&im.Unknown)
+	} else if kind != "host" {
 		err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE NOT EXISTS (SELECT 1 FROM wwpn_hop h WHERE h.wwpn = p.wwpn)`).Scan(&im.Unknown)
 	}
 	return im, err
+}
+
+// FI is one side of a UCS domain.
+type FI struct {
+	Domain, Side              string
+	VHBAs, Uplinks, UplinksUp int
+	ESXiHBAs                  int // vHBAs that are known ESXi HBAs
+}
+
+// FIs lists every fabric interconnect UCS reported.
+func (s *Snapshot) FIs(ctx context.Context) ([]FI, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT d.domain, d.fi,
+ (SELECT count(*) FROM ucs_vhbas v WHERE v.domain = d.domain AND v.fi = d.fi),
+ (SELECT count(*) FROM ucs_uplinks u WHERE u.domain = d.domain AND u.fi = d.fi),
+ (SELECT count(*) FROM ucs_uplinks u WHERE u.domain = d.domain AND u.fi = d.fi AND lower(u.state) = 'up'),
+ (SELECT count(*) FROM ucs_vhbas v WHERE v.domain = d.domain AND v.fi = d.fi AND EXISTS (SELECT 1 FROM hbas h WHERE h.wwpn = v.wwpn))
+FROM (SELECT domain, fi FROM ucs_vhbas UNION SELECT domain, fi FROM ucs_uplinks) d ORDER BY d.domain, d.fi`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []FI
+	for rows.Next() {
+		var f FI
+		if err := rows.Scan(&f.Domain, &f.Side, &f.VHBAs, &f.Uplinks, &f.UplinksUp, &f.ESXiHBAs); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
 }

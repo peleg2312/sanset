@@ -40,6 +40,8 @@ type PathRow struct {
 	VSAN                       int
 	// Targets are the WWPNs zoned with this HBA (array ports), with where they log in.
 	Targets []Target
+	// UCSDomain and FISide: the fabric interconnect carrying this vHBA (from UCS), if known.
+	UCSDomain, FISide string
 	// ZonesRead: some switch of this HBA's fabric reported its active zoneset,
 	// so an empty Targets means "not zoned" rather than "not known".
 	ZonesRead bool
@@ -83,6 +85,7 @@ ORDER BY p.via, l.naa, p.wwpn`, vc, vm)
 func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 	type hop struct {
 		fabric, sw, port string
+		domain, fi       string
 		vsan             int
 		targets          []Target
 	}
@@ -113,6 +116,10 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 			if err != nil && err != sql.ErrNoRows {
 				return err
 			}
+			err = s.db.QueryRowContext(ctx, "SELECT domain, fi FROM ucs_vhbas WHERE wwpn = ?", w).Scan(&h.domain, &h.fi)
+			if err != nil && err != sql.ErrNoRows {
+				return err
+			}
 			if h.targets, err = s.zonedWith(ctx, w); err != nil {
 				return err
 			}
@@ -120,6 +127,7 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 		r := &rows[i]
 		r.Fabric, r.Switch, r.SwitchPort, r.VSAN, r.Targets = h.fabric, h.sw, h.port, h.vsan, h.targets
 		r.ZonesRead = h.sw != "" && zonesRead[h.fabric]
+		r.UCSDomain, r.FISide = h.domain, h.fi
 	}
 	return nil
 }

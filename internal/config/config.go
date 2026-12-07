@@ -21,6 +21,7 @@ const (
 	TypeMDS       = "mds"
 	TypePowerFlex = "powerflex"
 	TypeOCP       = "openshift"
+	TypeUCS       = "ucs"
 )
 
 // Config is the whole file.
@@ -56,7 +57,7 @@ type Collector struct {
 // Source is one system SANset reads from.
 type Source struct {
 	Name string `yaml:"name"` // unique, used as the "instance" label
-	Type string `yaml:"type"` // aria | unisphere | mds | powerflex | openshift
+	Type string `yaml:"type"` // aria | unisphere | mds | powerflex | openshift | ucs
 	URL  string `yaml:"url"`  // https://host[:port], no path
 
 	Username     string `yaml:"username"`
@@ -73,6 +74,14 @@ type Source struct {
 	Aria      AriaOptions      `yaml:"aria"`
 	Unisphere UnisphereOptions `yaml:"unisphere"`
 	MDS       MDSOptions       `yaml:"mds"`
+	UCS       UCSOptions       `yaml:"ucs"`
+}
+
+// UCSOptions tune the UCS XML API pull (one source per UCS domain).
+type UCSOptions struct {
+	// Endpoint is the XML API path: "/nuova" on UCS Manager (default).
+	// UCS Central serves the XML API elsewhere; set it if you point SANset at Central.
+	Endpoint string `yaml:"endpoint"`
 }
 
 // Budget caps the load SANset puts on one source.
@@ -232,6 +241,16 @@ func (c *Config) applyDefaults() {
 			if len(s.MDS.CounterCommands) == 0 {
 				s.MDS.CounterCommands = DefaultMDSCounterCommands
 			}
+		case TypeUCS:
+			if s.Budget.MaxSessions == 0 {
+				s.Budget.MaxSessions = 1
+			}
+			if s.Budget.MaxCallsPerSecond == 0 {
+				s.Budget.MaxCallsPerSecond = 2
+			}
+			if s.UCS.Endpoint == "" {
+				s.UCS.Endpoint = "/nuova"
+			}
 		case TypeOCP:
 			// The inventory is hourly; the 5-minute cycle only re-emits counts.
 			if s.Budget.MaxSessions == 0 {
@@ -275,7 +294,7 @@ func (c *Config) Validate() error {
 		}
 		seen[s.Name] = true
 		switch s.Type {
-		case TypeAria, TypeUnisphere, TypePowerFlex, TypeOCP:
+		case TypeAria, TypeUnisphere, TypePowerFlex, TypeOCP, TypeUCS:
 		case TypeMDS:
 			for _, c := range s.MDS.CounterCommands {
 				if !SafeShow(c) {

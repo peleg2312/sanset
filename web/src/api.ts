@@ -5,7 +5,7 @@ export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: nu
 export type Target = { WWPN: string; Switch: string; SwitchPort: string; Zone: string };
 export type PathRow = {
   VM: string; VC: string; Host: string; Cluster: string; FI: string; WWPN: string; NAA: string; Via: string; LUNKind: string; HostSeesLUN: boolean;
-  Fabric: string; Switch: string; SwitchPort: string; VSAN: number; Targets: Target[] | null; ZonesRead: boolean;
+  Fabric: string; Switch: string; SwitchPort: string; VSAN: number; Targets: Target[] | null; ZonesRead: boolean; UCSDomain: string; FISide: string;
 };
 export type Issue = { Kind: string; VC: string; Object: string; Detail: string };
 export type VMDetail = {
@@ -13,7 +13,7 @@ export type VMDetail = {
   Datastore: string; DatastoreCluster: string; DatastoreNAA: string; DatastoreSize: number;
   RDMs: string[] | null; Paths: PathRow[] | null; SharedDatastoreVMs: string[] | null; Issues: Issue[] | null;
 };
-export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number };
+export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number; UCSDomain: string; FISide: string; Profile: string };
 export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; Fabric: HBAHop[] | null; VMNames: string[] | null; Issues: Issue[] | null };
 export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[] };
 export type PFVolume = { System: string; Name: string; Pool: string; Type: string; Snapshot: boolean; SDCs: { SDC: string; IP: string; OS: string }[] | null };
@@ -108,6 +108,8 @@ export const issueText: Record<string, string> = {
 export type Switch = { Name: string; Fabric: string; Collected: string; ZonesRead: boolean; Ports: number; PortsUp: number; Logins: number; HostHBAs: number };
 export type PortLogin = { WWPN: string; VC: string; Host: string; Zones: number };
 export type SwitchPort = { Port: string; State: string; Mode: string; Speed: string; VSAN: number; Logins: PortLogin[] | null };
+export type FI = { Domain: string; Side: string; VHBAs: number; Uplinks: number; UplinksUp: number; ESXiHBAs: number };
+export type FabricOverview = { Switches: Switch[] | null; FIs: FI[] | null };
 export type SwitchDetail = Switch & { PortList: SwitchPort[] | null };
 export type ImpactVM = { VC: string; Name: string; Host: string; Devices: number };
 export type Impact = { Target: string; Lanes: number; Unknown: number; LoseAccessCount: number; LoseRedundancyCount: number; LoseAccess: ImpactVM[] | null; LoseRedundancy: ImpactVM[] | null };

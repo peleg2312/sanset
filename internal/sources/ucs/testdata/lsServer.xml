@@ -1,0 +1,4 @@
+<configResolveClass cookie="c1" response="yes" classId="lsServer"><outConfigs>
+<lsServer dn="org-root/org-ESX/ls-esx-a1" name="esx-a1" pnDn="sys/chassis-1/blade-1" assocState="associated"/>
+<lsServer dn="org-root/org-ESX/ls-tmpl" name="tmpl" pnDn="" type="initial-template"/>
+</outConfigs></configResolveClass>

@@ -7,6 +7,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/sources/ucs"
 )
 
 const (
@@ -32,8 +33,10 @@ func TestFabricJoin(t *testing.T) {
 		// Fabric C reads zones but has no zone for hba3, so it is flagged.
 		{Switch: "mds-c1", Fabric: "C", ZonesRead: true, Logins: []mds.Login{{Port: "fc1/1", VSAN: 30, WWPN: "20:00:00:25:b5:aa:00:03"}}},
 	}
+	dom := &ucs.Inventory{Domain: "ucs-dc1", VHBAs: []ucs.VHBA{{WWPN: hba1, FI: "A", Profile: "esx-a1"}, {WWPN: hba2, FI: "B", Profile: "esx-a1"}},
+		Uplinks: []ucs.Uplink{{FI: "A", Port: "1/1", State: "up"}, {FI: "B", Port: "1/1", State: "down"}}}
 	path := filepath.Join(t.TempDir(), "topology.db")
-	st, err := Build(context.Background(), path, ex, Inputs{Fabric: fab})
+	st, err := Build(context.Background(), path, ex, Inputs{Fabric: fab, UCS: []*ucs.Inventory{dom}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +57,7 @@ func TestFabricJoin(t *testing.T) {
 		by[r.WWPN] = r
 	}
 	a := by[hba1]
-	if a.Fabric != "A" || a.Switch != "mds-a1" || a.SwitchPort != "fc1/1" || a.VSAN != 10 {
+	if a.Fabric != "A" || a.Switch != "mds-a1" || a.SwitchPort != "fc1/1" || a.VSAN != 10 || a.UCSDomain != "ucs-dc1" || a.FISide != "A" {
 		t.Errorf("fabric A hop %+v", a)
 	}
 	if len(a.Targets) != 1 || a.Targets[0].WWPN != target || a.Targets[0].SwitchPort != "fc1/2" || a.Targets[0].Zone != zone.Name {
@@ -106,6 +109,14 @@ func TestFabricJoin(t *testing.T) {
 	im, _ = s.Impact(context.Background(), "host", "vc-a/esx-a1")
 	if !contains(names(im.LoseAccess), "vc-a/app01") {
 		t.Errorf("host impact %v", names(im.LoseAccess))
+	}
+	im, _ = s.Impact(context.Background(), "fi", "ucs-dc1/B")
+	if !contains(names(im.LoseRedundancy), "vc-a/app01") || len(im.LoseAccess) != 0 {
+		t.Errorf("FI-B impact: access %v redundancy %v", names(im.LoseAccess), names(im.LoseRedundancy))
+	}
+	fis, err := s.FIs(context.Background())
+	if err != nil || len(fis) != 2 || fis[1].Side != "B" || fis[1].UplinksUp != 0 || fis[0].ESXiHBAs != 1 {
+		t.Errorf("fis %+v %v", fis, err)
 	}
 	if _, err := s.Impact(context.Background(), "rack", "x"); err == nil {
 		t.Error("unknown kind accepted")

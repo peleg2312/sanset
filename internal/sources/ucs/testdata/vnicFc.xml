@@ -1,0 +1,6 @@
+<configResolveClass cookie="c1" response="yes" classId="vnicFc"><outConfigs>
+<vnicFc dn="org-root/org-ESX/ls-esx-a1/fc-fc0" name="fc0" addr="20:00:00:25:B5:AA:00:01" switchId="A"/>
+<vnicFc dn="org-root/org-ESX/ls-esx-a1/fc-fc1" name="fc1" addr="20:00:00:25:B5:AA:00:03" switchId="B"/>
+<vnicFc dn="org-root/org-ESX/ls-tmpl/fc-fc0" name="fc0" addr="derived" switchId="A"/>
+<vnicFc dn="org-root/org-ESX/san-conn-pol-x/fc-fc0" name="fc0" addr="20:00:00:25:b5:ff:00:01" switchId="A"/>
+</outConfigs></configResolveClass>
