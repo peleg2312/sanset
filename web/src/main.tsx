@@ -32,11 +32,16 @@ const qc = new QueryClient({
   },
 });
 
-createRoot(document.getElementById("root")!).render(
+// The browser demo (VITE_DEMO=1) serves the app from a sub-path and starts
+// its in-browser API first; the shipped UI skips all of it.
+const demo = import.meta.env.VITE_DEMO === "1";
+const basename = demo ? location.pathname.replace(/\/(index\.html)?$/, "") || "/" : "/";
+
+const render = () => createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={qc}>
       <AuthGate>
-        <BrowserRouter>
+        <BrowserRouter basename={basename}>
           <Routes>
             <Route element={<Layout />}>
               <Route index element={<Home />} />
@@ -60,3 +65,6 @@ createRoot(document.getElementById("root")!).render(
     </QueryClientProvider>
   </StrictMode>,
 );
+
+if (demo) import("./demo").then((d) => d.startDemo()).then(render, () => {});
+else render();

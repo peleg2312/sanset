@@ -16,8 +16,6 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // pure Go driver "sqlite"
-
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
@@ -163,6 +161,16 @@ func Build(ctx context.Context, path string, exports []*kuparashit.Export, in In
 	st.SHA256 = sum
 	st.Duration = time.Since(t0)
 	return st, nil
+}
+
+// BuildInPlace writes the snapshot straight to path, with no temporary file,
+// checksum or rename. Only for the browser demo (cmd/sanset-wasm), whose
+// in-memory file system has none of those.
+func BuildInPlace(ctx context.Context, path string, exports []*kuparashit.Export, in Inputs) (Stats, error) {
+	t0 := time.Now()
+	st, err := build(ctx, path, exports, in)
+	st.Duration = time.Since(t0)
+	return st, err
 }
 
 // Inputs are the saved inventories of the other collectors.

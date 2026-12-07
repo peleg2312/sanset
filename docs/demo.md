@@ -1,0 +1,34 @@
+# Clickable browser demo
+
+A static build of SANset that runs entirely in the browser, for trying the UI
+without a site, a cluster or any install. It is a developer tool: the Helm chart
+and the air-gap bundle never contain it.
+
+    make demo-web            # or: web/demo/build.sh [VMS HOSTS]
+    # serve web/dist-demo from any static web server, or publish it as a page
+
+What runs where:
+
+- The UI is the real one (`VITE_DEMO=1`), served from any sub-path. `src/demo.ts`
+  starts a Web Worker and routes every `fetch("/api/...")` to it.
+- The worker runs the real `sanset api` handlers compiled to WebAssembly
+  (`cmd/sanset-wasm`) over the demo estate of `internal/demo` (the same
+  generator as `sanset-demo`, including its fake metrics).
+- SQLite is SQLite's own WebAssembly build (`@sqlite.org/sqlite-wasm`, fetched
+  at build time, not a dependency of the UI). `internal/sqlitejs` is a
+  `database/sql` driver named `sqlite` over it, used only when `GOOS=js`; the
+  real binary keeps `modernc.org/sqlite`.
+- `topology.db` is built ahead of time by `sanset-demo` at the same scale
+  (default: the site, 36,180 VMs) because building it in the browser takes
+  about a minute at that size. `demo.Build` is deterministic, so the estate the
+  worker generates for the metrics matches the prebuilt file.
+- The API and the snapshot travel gzipped inside the custom section of a
+  `.wasm` file (`web/demo/wrap.mjs`), because some static hosts refuse `.gz`.
+  About 18 MB to download in all.
+
+What differs from a real install: no sign-in, no collectors (the Sources page
+shows the fake metrics' view), and latency answers are slower than the server
+(estate about 1 s, fabric impact about 1.5 s at site scale).
+
+CI runs `web/demo/smoke.sh`: it builds a 6,000-VM topology through the
+WebAssembly driver in Node and checks the main endpoints.

@@ -41,6 +41,21 @@ jobs:
           ! grep -rEn 'fonts\.(googleapis|gstatic)|unpkg\.com|jsdelivr|cdnjs|(src|href)="https?://' web/dist
       - name: binary with embedded UI
         run: CGO_ENABLED=0 go build -o bin/sanset ./cmd/sanset
+  demo:
+    # The clickable browser demo (docs/demo.md): the API as WebAssembly over SQLite's WebAssembly build.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: vet (js/wasm)
+        run: GOOS=js GOARCH=wasm go vet ./cmd/sanset-wasm ./internal/sqlitejs
+      - name: API in WebAssembly answers
+        run: web/demo/smoke.sh
   helm:
     runs-on: ubuntu-latest
     steps:
