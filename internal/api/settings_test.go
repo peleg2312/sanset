@@ -21,6 +21,7 @@ api:
     - {match: '^SG_([A-Z]+)_'}
 sources:
   - {name: aria-01, type: aria, url: https://aria.local, username: ro, password_file: /etc/sanset/secrets/aria}
+  - {name: unis01, type: unisphere, url: https://unis.local, username: ro, password_file: /etc/sanset/secrets/u}
   - {name: mds-a-01, type: mds, url: https://mds.local, username: ro, password_env: MDS_PW, mds: {fabric: A}}
 `
 
@@ -58,8 +59,14 @@ func TestSettingsFlow(t *testing.T) {
 	s, ovPath := settingsServer(t, "everyone")
 	h := s.Handler()
 	var cur settingsResp
-	if code := get(t, h, "/api/settings", &cur); code != 200 || !cur.CanEdit || len(cur.Sources) != 2 || cur.Thresholds.SlowMs != 5 {
+	if code := get(t, h, "/api/settings", &cur); code != 200 || !cur.CanEdit || len(cur.Sources) != 3 || cur.Thresholds.SlowMs != 5 {
 		t.Fatalf("get: %d %+v", code, cur)
+	}
+
+	// Saving the sources unchanged is not a change.
+	b0, _ := json.Marshal(map[string]any{"version": cur.Version, "value": cur.Sources})
+	if rec, got := put(t, h, "PUT", "/api/settings/sources", string(b0)); rec.Code != 200 || len(got.History) != 0 || len(got.Changed) != 0 {
+		t.Fatalf("no-op save: %d %s", rec.Code, rec.Body)
 	}
 
 	// Thresholds: saved, applied in-process, recorded in history.
@@ -77,13 +84,13 @@ func TestSettingsFlow(t *testing.T) {
 
 	// Sources: pause one; fields the screen does not show are kept.
 	srcs := got.Sources
-	srcs[1].Disabled = true
+	srcs[2].Disabled = true
 	b, _ = json.Marshal(map[string]any{"version": got.Version, "value": srcs})
 	rec, got = put(t, h, "PUT", "/api/settings/sources", string(b))
-	if rec.Code != 200 || !got.Sources[1].Disabled || !strings.Contains(got.History[0].What, "paused mds-a-01") {
+	if rec.Code != 200 || !got.Sources[2].Disabled || !strings.Contains(got.History[0].What, "paused mds-a-01") {
 		t.Fatalf("pause: %d %s", rec.Code, rec.Body)
 	}
-	if len(s.sourceList()) != 1 {
+	if len(s.sourceList()) != 2 {
 		t.Fatalf("paused source still listed: %+v", s.sourceList())
 	}
 	ov, _ := os.ReadFile(ovPath)

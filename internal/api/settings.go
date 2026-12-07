@@ -91,6 +91,9 @@ func fromSetting(in SourceSetting, prev *config.Source) (config.Source, error) {
 		s.MDS.Fabric, s.MDS.Zones = in.Fabric, in.Zones
 	case config.TypeUnisphere:
 		s.Unisphere.Arrays = slices.DeleteFunc(slices.Clone(in.Arrays), func(a string) bool { return strings.TrimSpace(a) == "" })
+		if len(s.Unisphere.Arrays) == 0 {
+			s.Unisphere.Arrays = nil
+		}
 	case config.TypeUCS:
 		if s.UCS.Mode != in.UCSMode {
 			s.UCS.Endpoint = "" // the default endpoint of the new mode
@@ -297,7 +300,11 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if what == "" {
+	if what == "" { // nothing changed: show what is stored, save nothing
+		if base, ov, ver, err = s.readSettings(r.Context()); err != nil {
+			writeErr(w, http.StatusServiceUnavailable, err)
+			return
+		}
 		writeJSON(w, s.settingsView(r, base, ov, ver))
 		return
 	}

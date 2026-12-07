@@ -168,6 +168,14 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.SetSources(config.Enabled(c.Sources))
 	s.SetOwners(c.API.Owners)
 	SetThresholds(c.API.Thresholds)
+	// Answers that depend on these: drop them now rather than within a minute.
+	s.srcCache.reset()
+	s.breakCache.reset()
+	s.estateCache.reset()
+	s.hopsCache.reset()
+	s.devCache.reset()
+	s.diagCache.reset()
+	s.insCache.reset()
 }
 
 func (s *Server) sourceList() []config.Source {
