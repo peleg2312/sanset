@@ -4,6 +4,9 @@
   "victoriametrics" (list "vmagent" "vmauth")
   "vmagent" (list "collector")
   "collector" (list "api" "collector" "vmagent") -}}
+{{- if .Values.victoriametrics.external.enabled }}
+{{- $_ := unset $from "victoriametrics" }}
+{{- end }}
 {{- range $to, $peers := $from }}
 ---
 apiVersion: networking.k8s.io/v1

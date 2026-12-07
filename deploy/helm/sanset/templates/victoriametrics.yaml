@@ -1,3 +1,4 @@
+{{- if not .Values.victoriametrics.external.enabled }}
 {{- $n := include "sanset.name" . -}}
 {{- $sel := dict "ctx" $ "component" "victoriametrics" -}}
 {{- $v := .Values.victoriametrics -}}
@@ -79,3 +80,4 @@ spec:
         resources:
           requests:
             storage: {{ $v.persistence.size }}
+{{- end }}

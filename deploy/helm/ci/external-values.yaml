@@ -1,0 +1,16 @@
+# Used by CI: a site that already runs Harvest and VictoriaMetrics.
+global:
+  imageRegistry: registry.local:5000
+credentials:
+  caConfigMap: site-ca
+victoriametrics:
+  external:
+    enabled: true
+    writeURLs: [https://vm01.corp.local:8428/api/v1/write]
+    readURL: https://vm01.corp.local:8428/
+    username: sanset
+    passwordKey: vm-password
+    caFile: ca.crt
+harvest:
+  external:
+    scrapeTargets: [harvest01.corp.local:12990, harvest01.corp.local:12991]

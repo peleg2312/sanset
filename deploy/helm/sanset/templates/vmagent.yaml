@@ -1,6 +1,17 @@
 {{- $n := include "sanset.name" . -}}
 {{- $sel := dict "ctx" $ "component" "vmagent" -}}
 {{- $v := .Values.vmagent -}}
+{{- $x := .Values.victoriametrics.external -}}
+{{- $hx := .Values.harvest.external -}}
+{{- $targets := list -}}
+{{- if $x.enabled -}}
+{{- if not $x.writeURLs }}{{ fail "victoriametrics.external.writeURLs is required when external.enabled" }}{{ end -}}
+{{- $targets = $x.writeURLs -}}
+{{- else -}}
+{{- range $i := until (int .Values.victoriametrics.replicas) -}}
+{{- $targets = append $targets (printf "http://%s-vm-%d.%s-vm:8428/api/v1/write" $n $i $n) -}}
+{{- end -}}
+{{- end -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -64,6 +75,15 @@ data:
             target_label: component
           - source_labels: [__meta_kubernetes_pod_name]
             target_label: pod
+      {{- with $hx.scrapeTargets }}
+      # Harvest the site already runs: its Prometheus exporter, read only.
+      # honor_labels keeps Harvest's own datacenter/cluster labels.
+      - job_name: harvest
+        honor_labels: true
+        scrape_interval: {{ $hx.scrapeInterval }}
+        static_configs:
+          - targets: {{- toYaml . | nindent 14 }}
+      {{- end }}
 ---
 # The collector pushes here; either replica writes to both VictoriaMetrics.
 apiVersion: v1
@@ -93,7 +113,7 @@ spec:
       labels: {{- include "sanset.labels" . | nindent 8 }}
         {{- include "sanset.selector" $sel | nindent 8 }}
       annotations:
-        checksum/scrape: {{ $v | toYaml | sha256sum }}
+        checksum/scrape: {{ list $v $x $hx | toYaml | sha256sum }}
         sanset.io/scrape: "true"
         sanset.io/port: "8429"
     spec:
@@ -110,8 +130,20 @@ spec:
             - -promscrape.config=/etc/vmagent/scrape.yml
             - -remoteWrite.tmpDataPath=/queue
             - -remoteWrite.maxDiskUsagePerURL={{ $v.queueMaxDiskUsagePerURL }}
-            {{- range $i := until (int .Values.victoriametrics.replicas) }}
-            - -remoteWrite.url=http://{{ $n }}-vm-{{ $i }}.{{ $n }}-vm:8428/api/v1/write
+            # Auth flags repeat per URL: vmagent applies the i-th value to the i-th URL.
+            {{- range $targets }}
+            - -remoteWrite.url={{ . }}
+            {{- if $x.enabled }}
+            {{- with $x.username }}
+            - -remoteWrite.basicAuth.username={{ . }}
+            {{- end }}
+            {{- with $x.passwordKey }}
+            - -remoteWrite.basicAuth.passwordFile=/etc/sanset/secrets/{{ . }}
+            {{- end }}
+            {{- with $x.caFile }}
+            - -remoteWrite.tlsCAFile=/etc/sanset/ca/{{ . }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- range $v.extraArgs }}
             - {{ . }}
@@ -130,9 +162,16 @@ spec:
             - {name: scrape, mountPath: /etc/vmagent, readOnly: true}
             - {name: queue, mountPath: /queue}
             - {name: tmp, mountPath: /tmp}
+            {{- if and $x.enabled $x.passwordKey }}
+            - {name: secrets, mountPath: /etc/sanset/secrets, readOnly: true}
+            {{- end }}
+            {{- if and $x.enabled $x.caFile }}
+            - {name: ca, mountPath: /etc/sanset/ca, readOnly: true}
+            {{- end }}
       volumes:
         - name: scrape
           configMap: {name: {{ $n }}-vmagent}
+        {{- include "sanset.externalMetricsVolumes" . | nindent 8 }}
         - name: tmp
           emptyDir: {}
   volumeClaimTemplates:

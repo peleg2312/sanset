@@ -217,7 +217,12 @@ func (c *Collector) lead(ctx context.Context) {
 			}
 		}
 		if u := c.cfg.Collector.VMAuthURL; u != "" && len(checks) > 0 {
-			g := &metrics.GapChecker{Q: &metrics.VMClient{URL: u}, Checks: checks, Lookback: c.cfg.Collector.RefillMax.Duration}
+			q, err := metrics.NewVMClient(u, c.cfg.Collector.Metrics)
+			if err != nil {
+				slog.Error("gap checker off", "err", err)
+				q = &metrics.VMClient{URL: u} // still try without credentials
+			}
+			g := &metrics.GapChecker{Q: q, Checks: checks, Lookback: c.cfg.Collector.RefillMax.Duration}
 			gctx, cancel := context.WithCancel(ctx)
 			stopGaps = cancel
 			start(gctx, "gap-checker", 5*time.Minute, 4*time.Minute, func(ctx context.Context, now time.Time) error {

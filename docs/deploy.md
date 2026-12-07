@@ -14,6 +14,56 @@ Sizing check: about 1M active series at 5-minute resolution is about 288M sample
 VictoriaMetrics compression, so 1 year is about 110 GB per copy. Raise `victoriametrics.persistence.size` if
 `vm_free_disk_space_bytes` says otherwise after the first weeks.
 
+## Use the Harvest and VictoriaMetrics you already have
+Both bundled parts are optional. Nothing changes for the sources: SANset still only reads them.
+
+**VictoriaMetrics.** Set `victoriametrics.external`:
+```yaml
+victoriametrics:
+  external:
+    enabled: true
+    writeURLs: [http://vm01.corp.local:8428/api/v1/write]   # one per copy you keep
+    readURL: http://vm01.corp.local:8428
+    # username: sanset            # only if it sits behind vmauth or a proxy
+    # passwordKey: vm-password    # key in credentials.existingSecret
+    # caFile: ca.crt              # for https, a file in credentials.caSecret/caConfigMap
+```
+The chart then runs no VictoriaMetrics and no vmauth. SANset pushes into your VictoriaMetrics; you do not need to
+add a scrape job there. We push rather than let your VictoriaMetrics scrape SANset because the collector writes
+samples with the source's own timestamp and refills missed windows hours later (docs/gaps.md); a scrape only takes
+"now" and would drop both. vmagent stays (2 pods): it keeps an on-disk queue, so nothing is lost while your
+VictoriaMetrics is down or restarting, and it scrapes SANset's own `/metrics` (`sanset_pull_*`). The API and the gap
+checker read from `readURL` (Prometheus query API, reads only). Grafana keeps using your VictoriaMetrics.
+Size it for about 1M more active series at 5-minute resolution, roughly 0.3 GB/day.
+`victoriametrics.replicas`, `vmauth.*` and the 140 Gi volumes no longer apply.
+
+**Harvest.** Leave `harvest.pollers` empty, so the chart starts no poller. SANset reads Harvest's metrics
+(`lun_*`, `volume_*`, `aggr_space_*`, `qos_detail_*`) from the same VictoriaMetrics, by their
+usual names and labels. Then either:
+- your Harvest already lands in the VictoriaMetrics SANset reads: nothing more to set; or
+- it does not: list its Prometheus exporter ports and SANset's vmagent scrapes them (plain GET `/metrics`, it never
+  talks to ONTAP):
+  ```yaml
+  harvest:
+    external:
+      scrapeTargets: [harvest01.corp.local:12990, harvest01.corp.local:12991]   # one port per poller
+  ```
+SANset needs Harvest's default Rest `Lun`, `Volume` and `Aggregate` templates (it finds NetApp LUNs by
+`lun_labels{serial_hex}`) and RestPerf `Lun` and `Volume`. `WorkloadDetail` is optional (where ONTAP spends the time).
+
+**Bundle.** Leave the images out of the air-gap tarball:
+`EXTERNAL="harvest victoriametrics" VERSION=v0.1.0 deploy/bundle/build.sh`. Compressed image sizes (amd64):
+
+| Image | Size |
+|---|---|
+| sanset | ~11 MB |
+| vmagent v1.157.0 | ~16.5 MB |
+| VictoriaMetrics v1.157.0 | ~19 MB (left out) |
+| vmauth v1.157.0 | ~12.6 MB (left out) |
+| Harvest 26.11.0-1 | ~35.7 MB (left out) |
+
+So the bundle drops from about 95 MB to about 28 MB.
+
 ## Hardening in the chart
 - Every pod: non-root (65532, except Harvest which keeps its image user), read-only root filesystem, no privilege
   escalation, all capabilities dropped, seccomp RuntimeDefault.
@@ -64,7 +114,8 @@ jobs; the others keep their state. A config that does not parse or validate is l
 15 s, and samples missed meanwhile are refilled (docs/gaps.md).
 
 ## Grafana
-Add a Prometheus data source pointing at `http://<node>:30427` (vmauth). Pull health per source:
+Add a Prometheus data source pointing at `http://<node>:30427` (vmauth), or at your own VictoriaMetrics when it is
+external. Pull health per source:
 `sanset_pull_*` and `sanset_source_last_success_timestamp`; gaps: `sanset_gap_coverage_ratio`.
 Both collector pods are scraped; after a failover the old leader keeps its last pull gauges until it restarts,
 so use `max by (source, instance)`.

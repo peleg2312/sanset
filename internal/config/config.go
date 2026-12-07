@@ -33,13 +33,23 @@ type Config struct {
 
 // API configures `sanset api`.
 type API struct {
-	Listen       string   `yaml:"listen"`        // default :8081
-	CollectorURL string   `yaml:"collector_url"` // where to fetch topology.db, e.g. http://sanset-collector:8080
-	SnapshotDir  string   `yaml:"snapshot_dir"`  // local copies, default /data/api
-	TopologyPath string   `yaml:"topology_path"` // instead of collector_url: serve this local file (dev)
-	VMAuthURL    string   `yaml:"vmauth_url"`    // e.g. http://vmauth:8427
-	Poll         Duration `yaml:"poll"`          // default 30s
-	Auth         Auth     `yaml:"auth"`          // sign-in; empty ldap_urls = no sign-in (dev only)
+	Listen       string      `yaml:"listen"`        // default :8081
+	CollectorURL string      `yaml:"collector_url"` // where to fetch topology.db, e.g. http://sanset-collector:8080
+	SnapshotDir  string      `yaml:"snapshot_dir"`  // local copies, default /data/api
+	TopologyPath string      `yaml:"topology_path"` // instead of collector_url: serve this local file (dev)
+	VMAuthURL    string      `yaml:"vmauth_url"`    // e.g. http://vmauth:8427, or an external VictoriaMetrics
+	Metrics      MetricsRead `yaml:"metrics"`       // optional credentials and CA for vmauth_url
+	Poll         Duration    `yaml:"poll"`          // default 30s
+	Auth         Auth        `yaml:"auth"`          // sign-in; empty ldap_urls = no sign-in (dev only)
+}
+
+// MetricsRead holds optional read credentials for a VictoriaMetrics the site
+// already runs (vmauth_url pointing outside the chart). The bundled vmauth
+// needs none.
+type MetricsRead struct {
+	Username     string `yaml:"username"`      // basic auth
+	PasswordFile string `yaml:"password_file"` // e.g. /etc/sanset/secrets/vm-read
+	CAFile       string `yaml:"ca_file"`       // for an https:// URL with an internal CA
 }
 
 // Auth is sign-in with an Active Directory username and password. SANset
@@ -61,18 +71,19 @@ func (a Auth) Enabled() bool { return len(a.LDAPURLs) > 0 }
 
 // Collector configures `sanset collector`.
 type Collector struct {
-	Listen        string   `yaml:"listen"`         // /metrics, /healthz, /topology.db; default :8080
-	VMAgentURL    string   `yaml:"vmagent_url"`    // e.g. http://vmagent:8429/api/v1/import/prometheus
-	VMAuthURL     string   `yaml:"vmauth_url"`     // reads for the gap checker, e.g. http://vmauth:8427; empty = no gap checker
-	KuparashitDir string   `yaml:"kuparashit_dir"` // folder of exports, one JSON per vCenter
-	TopologyPath  string   `yaml:"topology_path"`  // default /data/topology.db
-	InventoryDir  string   `yaml:"inventory_dir"`  // saved switch inventories; default <topology dir>/inventory
-	LeaseName     string   `yaml:"lease_name"`     // default sanset-collector
-	PeerService   string   `yaml:"peer_service"`   // headless Service of the collector pods; standbys proxy /topology.db to the leader through it
-	Election      *bool    `yaml:"election"`       // default true inside Kubernetes
-	RefillMax     Duration `yaml:"refill_max"`     // default 24h
-	Reemit        Duration `yaml:"reemit"`         // default 5m
-	TopologyGap   Duration `yaml:"topology_gap"`   // least time between two rebuilds once the first is built; default 5m
+	Listen        string      `yaml:"listen"`         // /metrics, /healthz, /topology.db; default :8080
+	VMAgentURL    string      `yaml:"vmagent_url"`    // e.g. http://vmagent:8429/api/v1/import/prometheus
+	VMAuthURL     string      `yaml:"vmauth_url"`     // reads for the gap checker, e.g. http://vmauth:8427; empty = no gap checker
+	Metrics       MetricsRead `yaml:"metrics"`        // optional credentials and CA for vmauth_url
+	KuparashitDir string      `yaml:"kuparashit_dir"` // folder of exports, one JSON per vCenter
+	TopologyPath  string      `yaml:"topology_path"`  // default /data/topology.db
+	InventoryDir  string      `yaml:"inventory_dir"`  // saved switch inventories; default <topology dir>/inventory
+	LeaseName     string      `yaml:"lease_name"`     // default sanset-collector
+	PeerService   string      `yaml:"peer_service"`   // headless Service of the collector pods; standbys proxy /topology.db to the leader through it
+	Election      *bool       `yaml:"election"`       // default true inside Kubernetes
+	RefillMax     Duration    `yaml:"refill_max"`     // default 24h
+	Reemit        Duration    `yaml:"reemit"`         // default 5m
+	TopologyGap   Duration    `yaml:"topology_gap"`   // least time between two rebuilds once the first is built; default 5m
 }
 
 // Source is one system SANset reads from.

@@ -3,19 +3,59 @@ package metrics
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
 )
 
-// VMClient queries VictoriaMetrics through vmauth (Prometheus query API).
+// VMClient queries VictoriaMetrics through vmauth (Prometheus query API), or
+// a VictoriaMetrics the site already runs (docs/deploy.md, external metrics).
 // The API uses it for latency charts, the gap checker for sample counts.
 type VMClient struct {
 	URL    string // e.g. http://vmauth:8427
 	Client *http.Client
+	// Auth, when set, adds credentials to every query (basic auth for an
+	// external VictoriaMetrics behind vmauth or a proxy).
+	Auth func(*http.Request)
+}
+
+// NewVMClient builds a client for url with the optional read credentials
+// and CA of r. Reads only: it never calls a write path.
+func NewVMClient(url string, r config.MetricsRead) (*VMClient, error) {
+	c := &VMClient{URL: strings.TrimRight(url, "/")}
+	if r.CAFile != "" || strings.HasPrefix(url, "https://") {
+		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+		if r.CAFile != "" {
+			pem, err := os.ReadFile(r.CAFile)
+			if err != nil {
+				return nil, fmt.Errorf("metrics: %w", err)
+			}
+			pool := x509.NewCertPool()
+			if !pool.AppendCertsFromPEM(pem) {
+				return nil, fmt.Errorf("metrics: no certificates in %s", r.CAFile)
+			}
+			tlsCfg.RootCAs = pool
+		}
+		c.Client = &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: tlsCfg}}
+	}
+	if r.Username != "" || r.PasswordFile != "" {
+		user, pwFile := r.Username, r.PasswordFile
+		c.Auth = func(req *http.Request) {
+			// Read on each call so a rotated Secret takes effect without a restart.
+			pw, _ := os.ReadFile(pwFile)
+			req.SetBasicAuth(user, strings.TrimRight(string(pw), "\r\n"))
+		}
+	}
+	return c, nil
 }
 
 // defaultClient is shared by every VMClient without its own Client, so the
@@ -49,6 +89,9 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 	if err != nil {
 		return nil, err
 	}
+	if c.Auth != nil {
+		c.Auth(req)
+	}
 	hc := c.Client
 	if hc == nil {
 		hc = defaultClient
@@ -58,6 +101,9 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, fmt.Errorf("metrics: HTTP %d from %s: check the metrics username and password", resp.StatusCode, c.URL)
+	}
 	var body struct {
 		Status string `json:"status"`
 		Error  string `json:"error"`
