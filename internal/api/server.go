@@ -37,10 +37,13 @@ type Server struct {
 	// CollectorClient sends those reads; nil means a plain client (40 s timeout).
 	CollectorClient *http.Client
 
-	capCache    cache[*capacityResp]
-	heatCache   cache[*heatmapResp]
-	srcCache    cache[*sourcesResp]
-	impCache    cache[*topology.Impact]
+	capCache  cache[*capacityResp]
+	heatCache cache[*heatmapResp]
+	srcCache  cache[*sourcesResp]
+	// impact answers per snapshot: a fabric's is ~36k VMs, so keep a few dozen
+	impCache snapCache[*topology.Impact]
+	// summary, clusters, storage groups and fabric: once per snapshot
+	pageCache   snapCache[any]
 	hopsCache   cache[*HopHealth]
 	estateCache cache[*Estate]
 	// estate-wide VM metric maps for sorting the VM list by latency or IOPS
@@ -58,8 +61,8 @@ type Server struct {
 // Handler builds the routes.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/summary", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		sm, err := t.Summary(r.Context())
+	mux.HandleFunc("GET /api/summary", s.snapCached("summary", func(ctx context.Context, t *topology.Snapshot) (any, error) {
+		sm, err := t.Summary(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -72,8 +75,8 @@ func (s *Server) Handler() http.Handler {
 		return map[string]any{"Hits": hits, "TookMs": time.Since(t0).Milliseconds()}, err
 	}))
 	mux.HandleFunc("GET /api/vms", s.snap(s.listVMs))
-	mux.HandleFunc("GET /api/clusters", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		return t.Clusters(r.Context())
+	mux.HandleFunc("GET /api/clusters", s.snapCached("clusters", func(ctx context.Context, t *topology.Snapshot) (any, error) {
+		return t.Clusters(ctx)
 	}))
 	mux.HandleFunc("GET /api/vms/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return t.VM(r.Context(), r.PathValue("vc"), r.PathValue("name"))
@@ -89,8 +92,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/luns/{naa}/device-latency", s.deviceLatency)
 	mux.HandleFunc("GET /api/luns/{naa}/health", s.deviceHealth)
 	mux.HandleFunc("GET /api/vmstats", s.vmStats)
-	mux.HandleFunc("GET /api/groups", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		return t.ArrayGroups(r.Context())
+	mux.HandleFunc("GET /api/groups", s.snapCached("groups", func(ctx context.Context, t *topology.Snapshot) (any, error) {
+		return t.ArrayGroups(ctx)
 	}))
 	mux.HandleFunc("GET /api/hosts", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		q := r.URL.Query()
@@ -104,12 +107,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/luns/{naa}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return t.LUN(r.Context(), r.PathValue("naa"))
 	}))
-	mux.HandleFunc("GET /api/fabric", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		sw, err := t.Switches(r.Context())
+	mux.HandleFunc("GET /api/fabric", s.snapCached("fabric", func(ctx context.Context, t *topology.Snapshot) (any, error) {
+		sw, err := t.Switches(ctx)
 		if err != nil {
 			return nil, err
 		}
-		fis, err := t.FIs(r.Context())
+		fis, err := t.FIs(ctx)
 		return map[string]any{"Switches": sw, "FIs": fis}, err
 	}))
 	mux.HandleFunc("GET /api/fabric/{switch}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
@@ -128,8 +131,7 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-			sha, _ := s.Snaps.Info()
-			im, err := s.impCache.get(sha+"|"+q.Get("kind")+"|"+q.Get("value"), func() (*topology.Impact, error) {
+			im, err := s.impCache.get(t, q.Get("kind")+"|"+q.Get("value"), func() (*topology.Impact, error) {
 				// not the request's context: a cancelled first caller must not fail the requests waiting on it
 				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 				defer cancel()
@@ -197,6 +199,18 @@ func (s *Server) snap(h handlerFunc) http.HandlerFunc {
 			writeJSON(w, v)
 		}
 	}
+}
+
+// snapCached is snap for answers that depend on the snapshot alone: each is
+// computed once per snapshot and kept until the next one is swapped in.
+func (s *Server) snapCached(key string, load func(ctx context.Context, t *topology.Snapshot) (any, error)) http.HandlerFunc {
+	return s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		return s.pageCache.get(t, key, func() (any, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			return load(ctx, t)
+		})
+	})
 }
 
 // latency returns the VM's latency and IOPS series for the chosen range.

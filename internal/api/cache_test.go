@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/topology"
 )
 
 // A request that goes away while its load is running must not leave an
@@ -80,5 +82,28 @@ func TestCacheDoesNotKeepErrors(t *testing.T) {
 	}
 	if v, err := c.get("k", load); err != nil || v != 2 {
 		t.Fatalf("second get: %d %v", v, err)
+	}
+}
+
+func TestSnapCache(t *testing.T) {
+	var c snapCache[int]
+	a, b := &topology.Snapshot{}, &topology.Snapshot{}
+	loads := 0
+	load := func(v int) func() (int, error) { return func() (int, error) { loads++; return v, nil } }
+	c.get(a, "k", load(1))
+	if v, _ := c.get(a, "k", load(2)); v != 1 || loads != 1 {
+		t.Fatalf("same snapshot: %d after %d loads", v, loads)
+	}
+	if v, _ := c.get(b, "k", load(3)); v != 3 {
+		t.Fatalf("new snapshot served the old answer: %d", v)
+	}
+	for i := range snapCacheMax + 5 {
+		c.get(b, fmt.Sprint(i), load(i))
+	}
+	if len(c.val) != snapCacheMax || len(c.order) != snapCacheMax {
+		t.Fatalf("%d entries, %d keys, max %d", len(c.val), len(c.order), snapCacheMax)
+	}
+	if _, ok := c.val["k"]; ok {
+		t.Error("oldest entry kept")
 	}
 }
