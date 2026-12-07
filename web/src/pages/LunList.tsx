@@ -7,14 +7,6 @@ import { PagedTable } from "../components/PagedTable";
 import { useDebounced } from "../components/SearchBox";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
 
-export const kindTag: Record<string, [string, string]> = {
-  datastore: ["Datastore", "info"],
-  rdm: ["RDM", "info"],
-  unused: ["Unused", "warn"],
-  conflict: ["Datastore and RDM", "crit"],
-  openshift: ["OpenShift only", "info"],
-};
-
 type ArrayGroup = { Array: string; Group: string; Devices: number };
 
 const gkey = (r: LUNRow) => (r.Array && r.Group ? `${r.Array}/${r.Group}` : "");

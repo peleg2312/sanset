@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, bytes, enc, latState, ms, num, refLink, type DeviceHealth, type DevicePath, type LUNDetail } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { Spark, useStat } from "../components/Stats";
-import { kindTag } from "./LunList";
+import { kindTag } from "../components/kindTag";
 
 const verdicts: Record<string, [string, string]> = {
   in_use: ["No, in use", "crit"],

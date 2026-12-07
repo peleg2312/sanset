@@ -1,8 +1,10 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { Suspense } from "react";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Estate, type Sources, type Summary } from "../api";
 import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
+import { PageBoundary } from "./PageBoundary";
 
 export function Logo() {
   return (
@@ -55,6 +57,7 @@ function Item({ to, icon, label, badge, end, warn }: { to: string; icon: string;
 }
 
 export function Layout() {
+  const { pathname } = useLocation();
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal), refetchInterval: 60_000 });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), refetchInterval: 60_000, retry: false });
   const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), refetchInterval: 60_000, retry: false });
@@ -100,7 +103,9 @@ export function Layout() {
           <Item to="/sources" icon="sources" label="Sources and versions" badge={sourceIssues} />
         </nav>
         <main>
-          <Outlet />
+          <PageBoundary key={pathname}>
+            <Suspense fallback={<div className="empty" role="status">Loading…</div>}><Outlet /></Suspense>
+          </PageBoundary>
         </main>
       </div>
     </>

@@ -10,16 +10,6 @@ import { Diagnosis, causeLabel, useDiagnosis } from "../components/Diagnosis";
 const ranges = ["1h", "6h", "24h", "168h"];
 const rangeLabel: Record<string, string> = { "1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
 
-const Tri = () => (
-  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1l7.5 13.5H.5z" fill="currentColor" /><path d="M8 6v3.5M8 11.8v.4" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" /></svg>
-);
-const Dia = () => (
-  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .8l7.2 7.2L8 15.2.8 8z" fill="currentColor" /><path d="M8 4.8v3.6M8 10.8v.4" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" /></svg>
-);
-export function Sev({ s }: { s: "crit" | "warn" }) {
-  return <span className={`sv ${s}`}>{s === "crit" ? <Tri /> : <Dia />}{s === "crit" ? "Critical" : "Warning"}</span>;
-}
-
 // The VM page, top to bottom: who it is and its numbers at a glance, why it
 // is slow (if it is), the SAN path, its disks, the latency chart, and the
 // rest (HBAs, shared datastore, inventory findings) folded into tabs.

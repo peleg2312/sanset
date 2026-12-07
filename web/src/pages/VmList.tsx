@@ -2,11 +2,11 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, enc, latState, ms, num, platformName, platformOf, qs, shortNAA, type Cause, type Estate, type HostRow, type SlowVM, type Summary, type VMRow } from "../api";
+import { api, arrayLabel, enc, ms, num, platformName, platformOf, qs, shortNAA, type Estate, type HostRow, type SlowVM, type Summary, type VMRow } from "../api";
 import { PagedTable } from "../components/PagedTable";
 import { useDebounced } from "../components/SearchBox";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
-import { Sev } from "./VmPage";
+import { Causes } from "../components/Causes";
 
 const fabricCell = (r: VMRow) =>
   r.Paths === 0 ? <span className="warn">no path</span>
@@ -43,48 +43,6 @@ const hostColumns = [
   hostCol.accessor("LUNs", { header: "LUNs seen", size: 130, meta: { num: true } }),
   hostCol.accessor("VMs", { header: "VMs", size: 100, meta: { num: true } }),
 ] as never[];
-
-export function causeTitle(c: Cause) {
-  return c.Kind === "group"
-    ? <><b>Storage group {c.Group} on {arrayLabel(c.Array)}</b> at {ms(c.Now)} write, normal {ms(c.Normal)}</>
-    : <><b>Host side on {c.Host}</b>: the VMs are slow but no storage group on their path is</>;
-}
-
-export function Causes({ e, limit = 6 }: { e: Estate; limit?: number }) {
-  const causes = e.Causes ?? [];
-  const [all, setAll] = useState(false);
-  if (!causes.length) return null;
-  const shown = all ? causes : causes.slice(0, limit);
-  return (
-    <section className="pn" aria-labelledby="causes-h">
-      <div className="ph">
-        <h2 id="causes-h">{num(e.SlowTotal)} slow VM{e.SlowTotal === 1 ? "" : "s"}, {causes.length} cause{causes.length === 1 ? "" : "s"}</h2>
-        <span className="note">Slow VMs grouped by the hop that is off normal. Fix a cause, not each VM.</span>
-      </div>
-      <ol className="probs" style={{ paddingTop: 0 }}>
-        {shown.map((c) => {
-          const crit = c.Kind === "group" && latState(c.Now, c.Normal, e.SlowMs, e.SlowRatio) === "crit";
-          const first = (c.VMs ?? [])[0];
-          return (
-            <li key={c.Key} style={{ gridTemplateColumns: "96px minmax(0,1fr) auto auto" }}>
-              <Sev s={crit ? "crit" : "warn"} />
-              <span>
-                {causeTitle(c)}
-                <span style={{ display: "block", marginTop: 4 }}>
-                  {(c.VMs ?? []).slice(0, 8).map((r) => <Link key={r} className="chip" to={`/vms/${enc(r.split("/")[0])}/${enc(r.split("/")[1])}`}>{r.split("/")[1]}</Link>)}
-                  {c.Count > 8 && <span className="note">and {num(c.Count - 8)} more</span>}
-                </span>
-              </span>
-              <b style={{ whiteSpace: "nowrap" }}>{num(c.Count)} VM{c.Count === 1 ? "" : "s"}</b>
-              {first ? <Link className="btn" to={`/vms/${enc(first.split("/")[0])}/${enc(first.split("/")[1])}`}>Open cause</Link> : <span />}
-            </li>
-          );
-        })}
-      </ol>
-      {causes.length > limit && <div style={{ padding: "0 20px 14px" }}><button type="button" className="linkish" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${causes.length} causes`}</button></div>}
-    </section>
-  );
-}
 
 type Cluster = { VC: string; Name: string; Hosts: number; VMs: number };
 

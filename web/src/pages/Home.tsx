@@ -3,8 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, issueText, latState, ms, num, type ArrayHealth, type Capacity, type Estate, type Sources, type Summary } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { SearchBox } from "../components/SearchBox";
-import { causeTitle } from "./VmList";
-import { Sev } from "./VmPage";
+import { causeTitle } from "../components/Causes";
+import { Sev } from "../components/Sev";
 
 const enc = encodeURIComponent;
 const tasks: [string, string, string][] = [
