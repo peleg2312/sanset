@@ -544,7 +544,7 @@ func slowSection(in *reportIn) ReportSection {
 				for _, v := range in.est.Slow[:min(reportTop, len(in.est.Slow))] {
 					cause := "host or fabric"
 					if c := causes[v.Cause]; c.Kind == "group" {
-						cause = "storage group " + c.Group
+						cause = "storage group " + c.Group + " on " + c.Array // names repeat across arrays
 					}
 					tb.Rows = append(tb.Rows, []string{v.Name, v.Host, msp(v.Now), msp(v.Normal), cause})
 					tb.Links = append(tb.Links, vmLink(v.VC, v.Name))

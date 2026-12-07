@@ -776,7 +776,7 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 		for _, l := range e.NALuns {
 			for res, share := range l.Delay {
 				l, res, share := l, res, share
-				add(map[string]string{"svm": l.SVM, "volume": l.Volume, "resource": res}, func(t float64) float64 {
+				add(map[string]string{"cluster": l.Cluster, "svm": l.SVM, "volume": l.Volume, "resource": res}, func(t float64) float64 {
 					// The case's center takes its share of the extra latency;
 					// the normal latency splits the usual way.
 					return naNormalDelay[res]*l.Base*wobble(l.LUN, t) + share*l.Hot*m.ramp(t)
@@ -848,7 +848,7 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 		for _, n := range naNodes {
 			for _, pt := range []string{"0e", "0f", "0g", "0h"} {
 				n, pt := n, pt
-				add(map[string]string{"node": n, "port": pt}, func(t float64) float64 {
+				add(map[string]string{"cluster": naCluster, "node": n, "port": pt}, func(t float64) float64 {
 					switch name {
 					case "fcp_util_percent":
 						return (18 + 30*frac(n+pt)) * wobble(n+pt, t)
@@ -865,7 +865,7 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 	case name == "headroom_cpu_current_utilization":
 		for _, n := range naNodes {
 			n := n
-			add(map[string]string{"node": n}, func(t float64) float64 {
+			add(map[string]string{"cluster": naCluster, "node": n}, func(t float64) float64 {
 				v := (45 + 15*frac(n)) * wobble(n, t)
 				if n == "ntap-01-03" {
 					v += 70 * m.ramp(t)
@@ -877,11 +877,11 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 		seen := map[string]bool{}
 		for _, l := range e.NALuns {
 			a := l.Aggr
-			if seen[a] {
+			if seen[l.Cluster+"/"+a] {
 				continue
 			}
-			seen[a] = true
-			add(map[string]string{"aggr": a}, func(t float64) float64 {
+			seen[l.Cluster+"/"+a] = true
+			add(map[string]string{"cluster": l.Cluster, "aggr": a}, func(t float64) float64 {
 				v := (40 + 20*frac(a)) * wobble(a, t)
 				if strings.HasPrefix(a, "aggr2_") {
 					v += 75 * m.ramp(t)

@@ -743,10 +743,12 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 
 // buildPowerFlex stores volumes and SDC mappings and links each volume to the
 // device ESXi hosts report, trying both orders of system id and volume id.
-// It returns the row of each volume, keyed by "system id/volume id" and by bare volume id.
+// It returns the row of each volume, keyed by "system id/volume id" and by bare
+// volume id; a bare id two systems share is left out (it would pick one at random).
 func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[string]int64) map[string]pfRow {
 	sort.Slice(pf, func(i, j int) bool { return pf[i].Name < pf[j].Name })
 	rows := map[string]pfRow{}
+	bare := map[string]int{} // bare volume id -> systems that have it
 	var next int64
 	for _, inv := range pf {
 		sdc := map[string]powerflex.SDC{}
@@ -772,6 +774,7 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 			r := pfRow{id: next, lun: lun}
 			rows[strings.ToLower(inv.SystemID)+"/"+strings.ToLower(v.ID)] = r
 			rows[strings.ToLower(v.ID)] = r
+			bare[strings.ToLower(v.ID)]++
 			st.PFVolumes++
 			for _, id := range v.SDCs {
 				s := sdc[id]
@@ -784,6 +787,11 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 			if len(v.SDCs) == 0 {
 				w.issue("powerflex_volume_unmapped", "", inv.System+"/"+v.Name, "volume is mapped to no SDC (reclaim candidate)")
 			}
+		}
+	}
+	for id, n := range bare {
+		if n > 1 {
+			delete(rows, id)
 		}
 	}
 	return rows

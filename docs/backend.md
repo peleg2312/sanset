@@ -97,6 +97,16 @@ Identifiers are normalised first: NAA as `naa.<lower hex>`, WWPN as lower-case c
 | OpenShift PV, Trident | `internalName` = ONTAP FlexVol name | `ocp_pvs.ontap_volume`; LUN/namespace found in Harvest at read time |
 | UCS vHBA -> FI side | WWPN | `ucs_vhbas` |
 
+**Names repeat across systems.** Storage group names and device ids repeat across PowerMax arrays,
+PowerFlex volume and pool names across systems, ONTAP SVM, volume, LUN, node and aggregate names across
+clusters. So every storage key carries its system: `array/group`, `array` + device id, `system/volume`,
+`cluster/svm/volume[/lun]`, `cluster/node`, `cluster/aggr`, `switch/port`, in topology.db, in every metric
+read (selector and `by (...)`), in URLs (`/luns?group=array/SG`, `/luns?pfvolume=system/volume`) and in
+tool arguments. Only NAA and WWPN are unique alone. A Trident PV knows only its FlexVol name:
+`/api/ontapstats` takes `cluster/svm/flexvol` or a bare name, and a bare name Harvest has on more than one
+cluster or SVM gets no numbers (`Ambiguous`). A PowerFlex PV handle without its system id links only when
+the volume id is unique across systems.
+
 **The path table.** `vm_paths` has one row per VM x device x host HBA, with `via` (datastore or rdm) and
 `host_sees_lun`. It is filled while the VMs are inserted, at every build. After all sources are loaded the build
 adds per-row counts (`addCounts`: `luns.vm_count`, `vms.path_count`, `vms.problem`...) and `vms.fabrics`
