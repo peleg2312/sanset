@@ -1,4 +1,9 @@
-{{- range $c, $min := dict "api" 2 "collector" 1 "victoriametrics" 1 "vmagent" 1 "vmauth" 1 }}
+{{- $pdb := dict "api" 2 "collector" 1 "vmagent" 1 -}}
+{{- if not .Values.victoriametrics.external.enabled }}
+{{- $_ := set $pdb "victoriametrics" 1 }}
+{{- $_ := set $pdb "vmauth" 1 }}
+{{- end }}
+{{- range $c, $min := $pdb }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

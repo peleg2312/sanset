@@ -19,6 +19,7 @@ import (
 	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/collector"
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/probe"
 	"github.com/peleg2312/sanset/internal/sources/aria"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
@@ -262,7 +263,11 @@ func runAPI(ctx context.Context, args []string) error {
 	s := &api.Server{Snaps: snaps, UI: web.Dist(), Sources: api.SourceList(cfg.Sources), CollectorURL: cfg.API.CollectorURL, Owners: cfg.API.Owners}
 	go config.Watch(ctx, *cfgPath, 30*time.Second, func(n *config.Config) { s.SetSources(n.Sources) })
 	if cfg.API.VMAuthURL != "" {
-		s.Metrics = &api.VMClient{URL: cfg.API.VMAuthURL}
+		vc, err := metrics.NewVMClient(cfg.API.VMAuthURL, cfg.API.Metrics)
+		if err != nil {
+			return err
+		}
+		s.Metrics = vc
 	}
 	if a := cfg.API.Auth; a.Enabled() {
 		chk, err := auth.NewLDAP(a)

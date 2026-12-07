@@ -6,6 +6,8 @@
 #     sanset-<v>.tgz  the Helm chart, appVersion = image tag
 #     install.sh, config.example.yaml, deploy.md, SHA256SUMS
 # Needs: go, node/npm, helm, docker or podman (ENGINE=podman).
+# EXTERNAL="harvest victoriametrics" leaves out the images of what the site
+# already runs (docs/deploy.md, "Use the Harvest and VictoriaMetrics you have").
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ENGINE=${ENGINE:-docker}

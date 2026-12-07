@@ -79,7 +79,7 @@ spec:
         {{- include "sanset.selector" $sel | nindent 8 }}
       annotations:
         # Sources reload in place; only collector/api settings restart the pod.
-        checksum/settings: {{ omit .Values.config "sources" | toYaml | sha256sum }}
+        checksum/settings: {{ list (omit .Values.config "sources") .Values.victoriametrics.external | toYaml | sha256sum }}
         sanset.io/scrape: "true"
         sanset.io/port: "8080"
     spec:

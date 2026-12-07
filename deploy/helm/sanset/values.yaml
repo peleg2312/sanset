@@ -79,6 +79,26 @@ api:
   tolerations: []
 
 victoriametrics:
+  # Use a VictoriaMetrics you already run instead of the two bundled ones.
+  # SANset then deploys no VictoriaMetrics and no vmauth. vmagent stays: it
+  # keeps the on-disk queue (nothing is lost while your VictoriaMetrics is
+  # down), scrapes the SANset pods and an external Harvest, and writes to
+  # writeURLs. The API and the gap checker read from readURL. docs/deploy.md.
+  external:
+    enabled: false
+    # Remote write targets, one per copy you keep:
+    #   [http://vm01.corp.local:8428/api/v1/write]
+    writeURLs: []
+    # Prometheus query API base, no path: http://vm01.corp.local:8428
+    readURL: ""
+    # Optional basic auth for both, if your VictoriaMetrics sits behind vmauth
+    # or a proxy: the user name, and the key in credentials.existingSecret
+    # that holds the password.
+    username: ""
+    passwordKey: ""
+    # Optional CA for https URLs: a file name in credentials.caSecret or
+    # caConfigMap, for example ca.crt.
+    caFile: ""
   replicas: 2
   # About 1M active series at 5-minute resolution is roughly 0.3 GB/day after
   # compression; 1 year fits in 120 Gi with headroom (docs/deploy.md).
@@ -141,6 +161,14 @@ harvest:
   #   addr: ontap01.example.local
   #   extra: {use_insecure_tls: false}   # any other Harvest poller key
   pollers: []
+  # Harvest you already run. Leave pollers empty so the chart starts none.
+  # If its metrics already reach the VictoriaMetrics SANset reads, set
+  # nothing more. Otherwise list its Prometheus exporter addresses here and
+  # SANset's vmagent scrapes them (GET /metrics only, never ONTAP).
+  external:
+    # [harvest01.corp.local:12990, harvest01.corp.local:12991]
+    scrapeTargets: []
+    scrapeInterval: 1m
   resources:
     requests: {cpu: 50m, memory: 128Mi}
     limits: {memory: 512Mi}

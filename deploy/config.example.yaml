@@ -5,7 +5,8 @@ api:
   listen: ":8081"
   collector_url: http://sanset-collector:8080   # topology.db comes from the active collector
   snapshot_dir: /data/api
-  vmauth_url: http://vmauth:8427                # VictoriaMetrics reads
+  vmauth_url: http://vmauth:8427                # VictoriaMetrics reads (or your own VictoriaMetrics)
+  # metrics: {username: sanset, password_file: /etc/sanset/secrets/vm-password, ca_file: /etc/sanset/ca/ca.crt}
   poll: 30s
   # Sign-in with AD usernames; only members of `group` get in (docs/signin.md).
   auth:

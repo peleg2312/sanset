@@ -60,14 +60,39 @@ storageClassName: {{ . }}
 {{- end }}
 {{- end -}}
 
+{{/* where the API and the gap checker read metrics: vmauth, or an external VictoriaMetrics */}}
+{{- define "sanset.readURL" -}}
+{{- $x := .Values.victoriametrics.external -}}
+{{- if $x.enabled -}}
+{{- required "victoriametrics.external.readURL is required when external.enabled" $x.readURL | trimSuffix "/" -}}
+{{- else -}}
+http://{{ include "sanset.name" . }}-vmauth:8427
+{{- end -}}
+{{- end -}}
+
+{{/* read credentials for an external VictoriaMetrics (config "metrics" block) */}}
+{{- define "sanset.metricsRead" -}}
+{{- $x := .Values.victoriametrics.external -}}
+{{- $m := dict -}}
+{{- if $x.enabled -}}
+{{- with $x.username }}{{ $_ := set $m "username" . }}{{ end -}}
+{{- with $x.passwordKey }}{{ $_ := set $m "password_file" (printf "/etc/sanset/secrets/%s" .) }}{{ end -}}
+{{- with $x.caFile }}{{ $_ := set $m "ca_file" (printf "/etc/sanset/ca/%s" .) }}{{ end -}}
+{{- end -}}
+{{- toJson $m -}}
+{{- end -}}
+
 {{/* sanset config.yaml: in-cluster defaults, then the user's config on top. */}}
 {{- define "sanset.config" -}}
 {{- $n := include "sanset.name" . -}}
+{{- $read := include "sanset.readURL" . -}}
+{{- $mr := include "sanset.metricsRead" . | fromJson -}}
 {{- $defaults := dict
   "collector" (dict
     "listen" ":8080"
     "vmagent_url" (printf "http://%s-vmagent:8429/api/v1/import/prometheus" $n)
-    "vmauth_url" (printf "http://%s-vmauth:8427" $n)
+    "vmauth_url" $read
+    "metrics" (deepCopy $mr)
     "kuparashit_dir" "/kuparashit"
     "topology_path" "/data/topology.db"
     "lease_name" (printf "%s-collector" $n)
@@ -76,8 +101,33 @@ storageClassName: {{ . }}
     "listen" ":8081"
     "collector_url" (printf "http://%s-collector:8080" $n)
     "snapshot_dir" "/data/api"
-    "vmauth_url" (printf "http://%s-vmauth:8427" $n)
+    "vmauth_url" $read
+    "metrics" (deepCopy $mr)
     "auth" (dict "session_key_file" "/etc/sanset/session/session-key"))
   "sources" (list) -}}
 {{- toYaml (mustMergeOverwrite $defaults (deepCopy .Values.config)) -}}
+{{- end -}}
+
+
+{{/* the password key and CA of an external VictoriaMetrics, for vmagent and the API */}}
+{{- define "sanset.externalMetricsVolumes" -}}
+{{- $x := .Values.victoriametrics.external -}}
+{{- if and $x.enabled $x.passwordKey }}
+- name: secrets
+  secret:
+    secretName: {{ .Values.credentials.existingSecret }}
+    defaultMode: 0440
+    items: [{key: {{ $x.passwordKey }}, path: {{ $x.passwordKey }}}]
+{{- end }}
+{{- if and $x.enabled $x.caFile }}
+{{- if .Values.credentials.caSecret }}
+- name: ca
+  secret: {secretName: {{ .Values.credentials.caSecret }}}
+{{- else if .Values.credentials.caConfigMap }}
+- name: ca
+  configMap: {name: {{ .Values.credentials.caConfigMap }}}
+{{- else }}
+{{- fail "victoriametrics.external.caFile needs credentials.caSecret or credentials.caConfigMap" }}
+{{- end }}
+{{- end }}
 {{- end -}}

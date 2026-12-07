@@ -65,15 +65,30 @@ jobs:
         run: |
           helm lint deploy/helm/sanset
           helm lint deploy/helm/sanset -f deploy/helm/ci/full-values.yaml
+          helm lint deploy/helm/sanset -f deploy/helm/ci/external-values.yaml
       - name: render
         run: |
           helm template t deploy/helm/sanset > /tmp/default.yaml
           helm template t deploy/helm/sanset -n sanset -f deploy/helm/ci/full-values.yaml > /tmp/full.yaml
+          helm template t deploy/helm/sanset -n sanset -f deploy/helm/ci/external-values.yaml > /tmp/external.yaml
+      - name: external Harvest and VictoriaMetrics
+        run: |
+          ! grep -q 'component: victoriametrics$' /tmp/external.yaml
+          ! grep -q 'component: vmauth$' /tmp/external.yaml
+          ! grep -q 'harvest-' /tmp/external.yaml
+          grep -q -- '-remoteWrite.url=https://vm01.corp.local:8428/api/v1/write' /tmp/external.yaml
+          grep -q -- '-remoteWrite.basicAuth.passwordFile=/etc/sanset/secrets/vm-password' /tmp/external.yaml
+          grep -q -- '-remoteWrite.tlsCAFile=/etc/sanset/ca/ca.crt' /tmp/external.yaml
+          grep -q 'job_name: harvest' /tmp/external.yaml
+          grep -q 'vmauth_url: https://vm01.corp.local:8428$' /tmp/external.yaml
+          grep -q 'password_file: /etc/sanset/secrets/vm-password' /tmp/external.yaml
+          ! helm template t deploy/helm/sanset --set victoriametrics.external.enabled=true --set victoriametrics.external.readURL=http://x 2>/dev/null
+          test "$(EXTERNAL='harvest victoriametrics' deploy/bundle/images.sh | wc -l)" -eq 1
       - name: rendered config is valid for sanset
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go run ./deploy/helm/ci/checkconfig /tmp/full.yaml
+      - run: go run ./deploy/helm/ci/checkconfig /tmp/full.yaml && go run ./deploy/helm/ci/checkconfig /tmp/external.yaml
       - name: bundle image list matches the chart
         run: |
           deploy/bundle/images.sh | tee /tmp/images.txt

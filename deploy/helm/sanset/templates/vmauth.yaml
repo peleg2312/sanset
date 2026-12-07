@@ -1,3 +1,4 @@
+{{- if not .Values.victoriametrics.external.enabled }}
 {{- $n := include "sanset.name" . -}}
 {{- $sel := dict "ctx" $ "component" "vmauth" -}}
 {{- $v := .Values.vmauth -}}
@@ -98,3 +99,4 @@ spec:
       volumes:
         - name: auth
           configMap: {name: {{ $n }}-vmauth}
+{{- end }}

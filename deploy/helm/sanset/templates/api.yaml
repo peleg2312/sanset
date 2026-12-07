@@ -36,7 +36,7 @@ spec:
         {{- include "sanset.selector" $sel | nindent 8 }}
       annotations:
         # Sources reload in place; only collector/api settings restart the pod.
-        checksum/settings: {{ omit .Values.config "sources" | toYaml | sha256sum }}
+        checksum/settings: {{ list (omit .Values.config "sources") .Values.victoriametrics.external | toYaml | sha256sum }}
         sanset.io/scrape: "true"
         sanset.io/port: "8081"
     spec:
@@ -69,6 +69,10 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/sanset/config, readOnly: true}
             - {name: session, mountPath: /etc/sanset/session, readOnly: true}
+            {{- if and .Values.victoriametrics.external.enabled .Values.victoriametrics.external.passwordKey }}
+            # Only the external VictoriaMetrics read password, not the source credentials.
+            - {name: secrets, mountPath: /etc/sanset/secrets, readOnly: true}
+            {{- end }}
             {{- if or .Values.credentials.caSecret .Values.credentials.caConfigMap }}
             - {name: ca, mountPath: /etc/sanset/ca, readOnly: true}
             {{- end }}
@@ -80,6 +84,15 @@ spec:
         # Signs the sign-in cookie; the same key on every replica.
         - name: session
           secret: {secretName: {{ $n }}-session, defaultMode: 0440}
+        {{- with .Values.victoriametrics.external }}
+        {{- if and .enabled .passwordKey }}
+        - name: secrets
+          secret:
+            secretName: {{ $.Values.credentials.existingSecret }}
+            defaultMode: 0440
+            items: [{key: {{ .passwordKey }}, path: {{ .passwordKey }}}]
+        {{- end }}
+        {{- end }}
         {{- if .Values.credentials.caSecret }}
         - name: ca
           secret: {secretName: {{ .Values.credentials.caSecret }}}
