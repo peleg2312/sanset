@@ -288,3 +288,6 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 .chk-start .fz-what { margin-top: 0; grid-template-columns: 1fr; align-content: start; gap: 12px; }
 .chk-start .fz-what-key { flex-direction: column; gap: 4px; }
 @media (max-width: 1100px) { .chk-start { grid-template-columns: 1fr; } }
+
+/* Purpose line on the switch page: its own row under the name, tags and buttons. */
+.fz-head > .purpose { flex-basis: 100%; margin-top: -4px; }

@@ -4,11 +4,12 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, num, type OpticPort, type OpticsResp } from "../api";
 import { Failed, Loading } from "../components/Status";
+import { Purpose } from "../components/Purpose";
 
 const states: { state: OpticPort["State"]; title: string; note: string }[] = [
   { state: "bad", title: "Failing", note: "below the alarm level: link down or about to drop" },
-  { state: "weak", title: "Weak", note: "below the warning level: bits get lost, CRC errors follow" },
-  { state: "dropping", title: "Dropping", note: "above the warning level, falling against its last 7 days" },
+  { state: "weak", title: "Weak", note: "below the warning level: expect CRC errors" },
+  { state: "dropping", title: "Dropping", note: "still OK, but lower than last week" },
 ];
 
 function dbm(v: number) {
@@ -34,7 +35,7 @@ export function OpticsPage() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <h1>Optics<small>{problems ? `${num(problems)} of ${num(d.Total)} need a look` : d.Total ? `${num(d.Total)} optics, all fine` : "no readings yet"}, read hourly</small></h1>
+        <div><h1>Optics<small>{problems ? `${num(problems)} of ${num(d.Total)} need a look` : d.Total ? `${num(d.Total)} optics, all fine` : "no readings yet"}, read hourly</small></h1><Purpose /></div>
       </div>
       <details className="fz-how">
         <summary>How to read it</summary>
@@ -66,7 +67,7 @@ export function OpticsPage() {
               <table className="fixed cg-tbl op-tbl">
                 <thead>
                   <tr>
-                    <th>Port</th><th>Attached</th><th className="r" title="Received light now">Rx dBm</th>
+                    <th>Port</th><th>Connected to</th><th className="r" title="Received light now">Rx dBm</th>
                     <th className="r" title="Against its median of the last 7 days">vs 7 days</th>
                     <th className="r" title="Distance to the optic's own low warning level; negative is below it">Margin</th>
                     <th className="r" title="Transmitted light now">Tx dBm</th><th className="r">Temp</th><th className="r" title="CRC errors, last 24 hours">CRC 24h</th>

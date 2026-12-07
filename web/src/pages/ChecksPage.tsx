@@ -6,6 +6,7 @@ import { api, ApiError, changeRefLink, num, qs, type CheckIgnore, type CheckRow,
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { when } from "../components/ChangeList";
+import { Purpose } from "../components/Purpose";
 
 const areas: [string, string][] = [["hosts", "Hosts and HBAs"], ["zoning", "Zoning"], ["vmware", "VMware"], ["ucs", "UCS"]];
 const PAGE = 25;
@@ -37,7 +38,7 @@ export function ChecksPage() {
   return (
     <>
       <div className="st-head">
-        <h1 title="Checked on every topology build from vCenter exports, MDS logins and zones, Unisphere and UCS Central">Health checks<small>{num(d.Passing)} of {num(ran)} pass · {num(d.Open)} open finding{d.Open === 1 ? "" : "s"}{d.Ignored ? ` · ${num(d.Ignored)} ignored` : ""}</small></h1>
+        <div><h1 title="Checked on every topology build from vCenter exports, MDS logins and zones, Unisphere and UCS Central">Health checks<small>{num(d.Passing)} of {num(ran)} pass · {num(d.Open)} open finding{d.Open === 1 ? "" : "s"}{d.Ignored ? ` · ${num(d.Ignored)} ignored` : ""}</small></h1><Purpose /></div>
       </div>
       <div className="st-kpis">
         {(["crit", "warn", "info"] as const).map((sev) => {
