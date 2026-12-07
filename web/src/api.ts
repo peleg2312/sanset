@@ -292,3 +292,12 @@ export type Insights = {
   SlowMs: number; SlowRatio: number; OffNormal: OffNormal[]; OffNormalTotal: number; OffNormalByKind: Record<string, number> | null;
   FillingUp: Pool[]; Days: number; BaselineFrom: "stored" | "computed"; Errors: string[] | null; At: string;
 };
+
+export type PlanTarget = { Kind: string; Value: string };
+export type PlanVM = { VC: string; Name: string; Host: string; Cluster: string; Devices: number };
+export type PlanLUN = { NAA: string; Verdict: string; Reason: string };
+export type PlanCheck = {
+  N: number; Text: string; Action: string; Targets: PlanTarget[] | null; Unknown?: string[];
+  Verdict: "safe" | "check" | "stop" | "unknown"; Finding: string; VMs?: PlanVM[]; VMsTotal?: number; OnePath?: number; LUNs?: PlanLUN[];
+};
+export type PlanResp = { Steps: PlanCheck[] | null; Together?: PlanCheck; Summary: string[]; ParsedBy: string; Note?: string; Ms: number };

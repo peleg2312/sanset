@@ -28,9 +28,12 @@ box. Start with SANset, then drill into one box only when SANset points at it.
 5. **"What breaks if I reboot X?"** `sanset.impact` with kind switch, port,
    fabric, fi or host. Report VMs that lose all access first, then those that
    lose redundancy.
-6. **What stands out now.** `sanset.insights` (off normal, filling up) and
+6. **"Is this change safe?"** Pass the whole plan text to `sanset.check_change`.
+   Report Stop steps first, then the "together" row, then Check steps. Say
+   which steps SANset could not check.
+7. **What stands out now.** `sanset.insights` (off normal, filling up) and
    `sanset.slow_now`.
-7. **Stale data?** `sanset.sources` shows each source's last success and lag.
+8. **Stale data?** `sanset.sources` shows each source's last success and lag.
 
 ## Rules
 
