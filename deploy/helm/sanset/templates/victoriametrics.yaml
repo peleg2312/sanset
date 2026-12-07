@@ -1,0 +1,81 @@
+{{- $n := include "sanset.name" . -}}
+{{- $sel := dict "ctx" $ "component" "victoriametrics" -}}
+{{- $v := .Values.victoriametrics -}}
+# Two independent single-node VictoriaMetrics. vmagent writes every sample to
+# both; vmauth reads from the first one that answers.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $n }}-vm
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {{- include "sanset.selector" $sel | nindent 4 }}
+  ports:
+    - {name: http, port: 8428, targetPort: http}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $n }}-vm
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+    app.kubernetes.io/component: victoriametrics
+spec:
+  serviceName: {{ $n }}-vm
+  replicas: {{ $v.replicas }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- include "sanset.selector" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "sanset.labels" . | nindent 8 }}
+        {{- include "sanset.selector" $sel | nindent 8 }}
+      annotations:
+        sanset.io/scrape: "true"
+        sanset.io/port: "8428"
+    spec:
+      automountServiceAccountToken: false
+      {{- include "sanset.pullSecrets" . | nindent 6 }}
+      securityContext: {{- include "sanset.podSecurity" . | nindent 8 }}
+      {{- include "sanset.spread" $sel | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: victoriametrics
+          image: {{ include "sanset.image" (dict "ctx" $ "image" .Values.images.victoriametrics) }}
+          imagePullPolicy: {{ .Values.global.pullPolicy }}
+          args:
+            - -httpListenAddr=:8428
+            - -storageDataPath=/storage
+            - -retentionPeriod={{ $v.retention }}
+            # Both vmagents scrape the same targets and re-emitted samples repeat:
+            # keep one sample per series per interval.
+            - -dedup.minScrapeInterval={{ $v.dedupInterval }}
+            {{- range $v.extraArgs }}
+            - {{ . }}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: 8428}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 20
+            failureThreshold: 6
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          securityContext: {{- include "sanset.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: storage, mountPath: /storage}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: storage
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- include "sanset.storageClass" . | nindent 8 }}
+        resources:
+          requests:
+            storage: {{ $v.persistence.size }}

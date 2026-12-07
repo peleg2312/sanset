@@ -41,3 +41,26 @@ jobs:
           ! grep -rEn 'fonts\.(googleapis|gstatic)|unpkg\.com|jsdelivr|cdnjs|(src|href)="https?://' web/dist
       - name: binary with embedded UI
         run: CGO_ENABLED=0 go build -o bin/sanset ./cmd/sanset
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: lint
+        run: |
+          helm lint deploy/helm/sanset
+          helm lint deploy/helm/sanset -f deploy/helm/ci/full-values.yaml
+      - name: render
+        run: |
+          helm template t deploy/helm/sanset > /tmp/default.yaml
+          helm template t deploy/helm/sanset -n sanset -f deploy/helm/ci/full-values.yaml > /tmp/full.yaml
+      - name: rendered config is valid for sanset
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go run ./deploy/helm/ci/checkconfig /tmp/full.yaml
+      - name: bundle image list matches the chart
+        run: |
+          deploy/bundle/images.sh | tee /tmp/images.txt
+          test "$(wc -l < /tmp/images.txt)" -eq 4
+          for img in $(cut -d' ' -f1 /tmp/images.txt); do grep -q "image: registry.local:5000/$img" /tmp/full.yaml || { echo "missing $img"; exit 1; }; done

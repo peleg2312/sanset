@@ -1,0 +1,17 @@
+SANset {{ .Chart.AppVersion }} installed as "{{ .Release.Name }}" in {{ .Release.Namespace }}.
+
+UI and API:   {{ if eq .Values.api.service.type "NodePort" }}http://<any node>:{{ .Values.api.service.nodePort }}{{ else }}service {{ include "sanset.name" . }}-api{{ end }}
+Grafana data source (Prometheus type): {{ if eq .Values.vmauth.service.type "NodePort" }}http://<any node>:{{ .Values.vmauth.service.nodePort }}{{ else }}http://{{ include "sanset.name" . }}-vmauth.{{ .Release.Namespace }}:8427{{ end }}
+
+Check:
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+  kubectl -n {{ .Release.Namespace }} get lease {{ include "sanset.name" . }}-collector -o jsonpath='{.spec.holderIdentity}'
+{{- if hasKey .Values.kuparashit.volume "emptyDir" }}
+
+WARNING: kuparashit.volume is an emptyDir. Point it at the volume where the
+kuparashit exports arrive, or the topology stays empty.
+{{- end }}
+{{- if not .Values.config.sources }}
+
+WARNING: config.sources is empty, so nothing is polled. See deploy/config.example.yaml.
+{{- end }}

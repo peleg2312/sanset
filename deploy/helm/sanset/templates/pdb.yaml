@@ -1,0 +1,12 @@
+{{- range $c, $min := dict "api" 2 "collector" 1 "victoriametrics" 1 "vmagent" 1 "vmauth" 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "sanset.name" $ }}-{{ $c }}
+  labels: {{- include "sanset.labels" $ | nindent 4 }}
+spec:
+  minAvailable: {{ $min }}
+  selector:
+    matchLabels: {{- include "sanset.selector" (dict "ctx" $ "component" $c) | nindent 6 }}
+{{- end }}

@@ -1,0 +1,110 @@
+{{- if and .Values.harvest.enabled .Values.harvest.pollers }}
+{{- $n := include "sanset.name" . -}}
+{{- $h := .Values.harvest -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $n }}-harvest
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+data:
+  harvest.yml: |
+    Tools:
+      autosupport_disabled: true   # no phone-home
+    Exporters:
+      prom:
+        exporter: Prometheus
+        port: 12990
+    Defaults:
+      datacenter: {{ $h.datacenter }}
+      auth_style: basic_auth
+      credentials_file: /etc/harvest/secrets/{{ $h.credentialsKey }}
+      exporters: [prom]
+      collectors:
+        - Rest:
+            - sanset.yaml
+        - RestPerf:
+            - sanset.yaml
+    Pollers:
+    {{- range $h.pollers }}
+      {{ .name }}:
+        addr: {{ .addr }}
+        {{- with .extra }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    {{- end }}
+  # Collector templates trimmed to the objects SANset shows.
+  rest-sanset.yaml: |
+    collector: Rest
+    schedule:
+      - counter: 24h
+      - data: {{ $h.restSchedule }}
+    jitter: {{ $h.jitter }}
+    objects:
+      {{- toYaml $h.restObjects | nindent 6 }}
+  restperf-sanset.yaml: |
+    collector: RestPerf
+    schedule:
+      - counter: 24h
+      - instance: {{ $h.restSchedule }}
+      - data: {{ $h.perfSchedule }}
+    jitter: {{ $h.jitter }}
+    objects:
+      {{- toYaml $h.perfObjects | nindent 6 }}
+{{- range $h.pollers }}
+{{- $sel := dict "ctx" $ "component" (printf "harvest-%s" .name) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $n }}-harvest-{{ .name }}
+  labels: {{- include "sanset.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: harvest-{{ .name }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "sanset.selector" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "sanset.labels" $ | nindent 8 }}
+        {{- include "sanset.selector" $sel | nindent 8 }}
+        sanset.io/harvest: "true"
+      annotations:
+        checksum/harvest: {{ $h | toYaml | sha256sum }}
+        sanset.io/scrape: "true"
+        sanset.io/port: "12990"
+    spec:
+      automountServiceAccountToken: false
+      {{- include "sanset.pullSecrets" $ | nindent 6 }}
+      # The image's own user: Harvest writes under /opt/harvest at start.
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: harvest
+          image: {{ include "sanset.image" (dict "ctx" $ "image" $.Values.images.harvest) }}
+          imagePullPolicy: {{ $.Values.global.pullPolicy }}
+          args: [--poller, {{ .name | quote }}, --promPort, "12990", --config, /etc/harvest/harvest.yml]
+          ports:
+            - {name: metrics, containerPort: 12990}
+          readinessProbe:
+            tcpSocket: {port: metrics}
+            periodSeconds: 20
+          resources: {{- toYaml $h.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/harvest/harvest.yml, subPath: harvest.yml, readOnly: true}
+            - {name: config, mountPath: /opt/harvest/conf/rest/sanset.yaml, subPath: rest-sanset.yaml, readOnly: true}
+            - {name: config, mountPath: /opt/harvest/conf/restperf/sanset.yaml, subPath: restperf-sanset.yaml, readOnly: true}
+            - {name: secrets, mountPath: /etc/harvest/secrets, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: {{ $n }}-harvest}
+        - name: secrets
+          secret:
+            secretName: {{ $.Values.credentials.existingSecret }}
+            items:
+              - {key: {{ $h.credentialsKey }}, path: {{ $h.credentialsKey }}}
+{{- end }}
+{{- end }}

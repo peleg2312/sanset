@@ -1,0 +1,100 @@
+{{- $n := include "sanset.name" . -}}
+{{- $sel := dict "ctx" $ "component" "vmauth" -}}
+{{- $v := .Values.vmauth -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $n }}-vmauth
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+data:
+  auth.yml: |
+    # Reads only: query paths go to the first healthy VictoriaMetrics.
+    # Writes (/api/v1/write, /api/v1/import) are not routed, so Grafana and
+    # the SANset API cannot change stored data through here.
+    unauthorized_user:
+      url_map:
+        - src_paths:
+            - /api/v1/query
+            - /api/v1/query_range
+            - /api/v1/query_exemplars
+            - /api/v1/series
+            - /api/v1/labels
+            - /api/v1/label/[^/]+/values
+            - /api/v1/metadata
+            - /api/v1/status/.+
+            - /api/v1/export
+          url_prefix:
+            {{- range $i := until (int .Values.victoriametrics.replicas) }}
+            - http://{{ $n }}-vm-{{ $i }}.{{ $n }}-vm:8428/
+            {{- end }}
+          load_balancing_policy: first_available
+          retry_status_codes: [500, 502, 503, 504]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $n }}-vmauth
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+spec:
+  type: {{ $v.service.type }}
+  selector: {{- include "sanset.selector" $sel | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $v.service.port }}
+      targetPort: http
+      {{- if and (eq $v.service.type "NodePort") $v.service.nodePort }}
+      nodePort: {{ $v.service.nodePort }}
+      {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $n }}-vmauth
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+    app.kubernetes.io/component: vmauth
+spec:
+  replicas: {{ $v.replicas }}
+  selector:
+    matchLabels: {{- include "sanset.selector" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "sanset.labels" . | nindent 8 }}
+        {{- include "sanset.selector" $sel | nindent 8 }}
+      annotations:
+        checksum/auth: {{ .Values.victoriametrics.replicas | toString | sha256sum }}
+        sanset.io/scrape: "true"
+        sanset.io/port: "8427"
+    spec:
+      automountServiceAccountToken: false
+      {{- include "sanset.pullSecrets" . | nindent 6 }}
+      securityContext: {{- include "sanset.podSecurity" . | nindent 8 }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: {{- include "sanset.selector" $sel | nindent 20 }}
+      containers:
+        - name: vmauth
+          image: {{ include "sanset.image" (dict "ctx" $ "image" .Values.images.vmauth) }}
+          imagePullPolicy: {{ .Values.global.pullPolicy }}
+          args:
+            - -httpListenAddr=:8427
+            - -auth.config=/etc/vmauth/auth.yml
+          ports:
+            - {name: http, containerPort: 8427}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 20
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          securityContext: {{- include "sanset.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: auth, mountPath: /etc/vmauth, readOnly: true}
+      volumes:
+        - name: auth
+          configMap: {name: {{ $n }}-vmauth}

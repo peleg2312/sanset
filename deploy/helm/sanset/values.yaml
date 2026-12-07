@@ -1,0 +1,145 @@
+# SANset Helm values. Everything is pulled from the internal registry; nothing
+# here reaches the internet. See docs/deploy.md.
+
+global:
+  # Internal registry that holds every image of the air-gap bundle.
+  # Empty = use the repository names as they are (for example after
+  # `k3s ctr images import`, see deploy/bundle/README.md).
+  imageRegistry: ""
+  imagePullSecrets: []
+  pullPolicy: IfNotPresent
+  # k3s ships the local-path provisioner; "" = cluster default.
+  storageClass: ""
+
+images:
+  sanset: {repository: sanset/sanset, tag: ""} # "" = Chart appVersion
+  victoriametrics: {repository: victoriametrics/victoria-metrics, tag: v1.157.0}
+  vmagent: {repository: victoriametrics/vmagent, tag: v1.157.0}
+  vmauth: {repository: victoriametrics/vmauth, tag: v1.157.0}
+  harvest: {repository: netapp/harvest, tag: 26.11.0}
+
+# Credentials stay out of values. Create this Secret yourself (one key per
+# password file) and point password_file in config at /etc/sanset/secrets/<key>.
+credentials:
+  existingSecret: sanset-credentials
+  # Optional Secret or ConfigMap with CA bundles, mounted at /etc/sanset/ca.
+  caSecret: ""
+  caConfigMap: ""
+
+# Where the kuparashit exports arrive (one JSON per vCenter). Any volume
+# source works; both collector pods mount it read-only, only the leader reads.
+# Example: {nfs: {server: nas01, path: /exports/kuparashit}}
+kuparashit:
+  volume:
+    emptyDir: {}
+
+# sanset config.yaml (see deploy/config.example.yaml). The chart fills the
+# in-cluster URLs and paths; anything set here wins.
+config:
+  collector: {}
+  api: {}
+  sources: []
+
+collector:
+  replicas: 2
+  resources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {memory: 3Gi}
+  persistence:
+    size: 20Gi
+  nodeSelector: {}
+  tolerations: []
+
+api:
+  replicas: 3
+  resources:
+    requests: {cpu: 250m, memory: 1Gi}
+    limits: {memory: 2Gi}
+  service:
+    type: NodePort
+    port: 80
+    nodePort: 30081
+  ingress:
+    enabled: false
+    className: ""
+    host: sanset.local
+    tlsSecret: ""
+    annotations: {}
+  nodeSelector: {}
+  tolerations: []
+
+victoriametrics:
+  replicas: 2
+  # About 1M active series at 5-minute resolution is roughly 0.3 GB/day after
+  # compression; 1 year fits in 120 Gi with headroom (docs/deploy.md).
+  retention: 1y
+  dedupInterval: 1m
+  persistence:
+    size: 140Gi
+  resources:
+    requests: {cpu: "1", memory: 4Gi}
+    limits: {memory: 6Gi}
+  extraArgs: []
+
+vmagent:
+  replicas: 2
+  scrapeInterval: 1m
+  # On-disk queue per VictoriaMetrics target, survives restarts.
+  queueMaxDiskUsagePerURL: 8GiB
+  persistence:
+    size: 20Gi
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 1Gi}
+  extraArgs: []
+
+vmauth:
+  replicas: 2
+  # Grafana reads through this (Prometheus data source URL http://<node>:30427).
+  service:
+    type: NodePort
+    port: 8427
+    nodePort: 30427
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 256Mi}
+
+# NetApp Harvest, unchanged binary, one pod per poller. Rest hourly, RestPerf
+# 5 minutes, objects trimmed to what SANset shows, jitter on, AutoSupport off.
+harvest:
+  enabled: true
+  datacenter: site
+  # Key in credentials.existingSecret holding a Harvest credentials file:
+  #   Pollers: {ontap01: {username: harvest, password: ...}, ...}
+  credentialsKey: harvest-credentials.yaml
+  restSchedule: 1h
+  perfSchedule: 5m
+  jitter: 1m
+  restObjects:
+    Aggregate: aggr.yaml
+    LIF: lif.yaml
+    Lun: lun.yaml
+    Node: node.yaml
+    Volume: volume.yaml
+  perfObjects:
+    FCP: fcp.yaml
+    LIF: lif.yaml
+    Lun: lun.yaml
+    Node: system_node.yaml
+    Volume: volume.yaml
+  # - name: ontap01
+  #   addr: ontap01.example.local
+  #   extra: {use_insecure_tls: false}   # any other Harvest poller key
+  pollers: []
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+
+# Ingress allow-lists between the components (k3s enforces NetworkPolicy).
+networkPolicy:
+  enabled: true
+
+podSecurity:
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532

@@ -85,9 +85,10 @@ func TestElectionOneLeaderAndFailover(t *testing.T) {
 	defer stopB()
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); newElector("a").Run(ctxA, lead) }()
+	ea, eb := newElector("a"), newElector("b")
+	go func() { defer wg.Done(); ea.Run(ctxA, lead) }()
 	time.Sleep(200 * time.Millisecond)
-	go func() { defer wg.Done(); newElector("b").Run(ctxB, lead) }()
+	go func() { defer wg.Done(); eb.Run(ctxB, lead) }()
 	time.Sleep(1500 * time.Millisecond) // longer than the lease: b must still not take it
 
 	api.mu.Lock()
@@ -95,6 +96,9 @@ func TestElectionOneLeaderAndFailover(t *testing.T) {
 	api.mu.Unlock()
 	if holder != "a" || leaders.Load() != 1 {
 		t.Fatalf("holder %q, leaders %d; want a, 1", holder, leaders.Load())
+	}
+	if ea.Holder() != "a" || eb.Holder() != "a" {
+		t.Fatalf("Holder() a=%q b=%q; want a, a", ea.Holder(), eb.Holder())
 	}
 
 	stopA() // a dies; b must take over once the lease expires
@@ -104,6 +108,9 @@ func TestElectionOneLeaderAndFailover(t *testing.T) {
 	api.mu.Unlock()
 	if holder != "b" || leaders.Load() != 1 {
 		t.Fatalf("after failover holder %q, leaders %d; want b, 1", holder, leaders.Load())
+	}
+	if eb.Holder() != "b" {
+		t.Fatalf("b.Holder() = %q after failover", eb.Holder())
 	}
 	stopB()
 	wg.Wait()

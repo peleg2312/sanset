@@ -118,3 +118,41 @@ func TestMDSOffsetsSpread(t *testing.T) {
 		}
 	}
 }
+
+func TestLeaderProxyChoice(t *testing.T) {
+	me, _ := os.Hostname()
+	cfg := &config.Config{}
+	cfg.Collector.Listen = ":8080"
+	cfg.Collector.PeerService = "sanset-collector-peers"
+	c, _ := New(cfg, &memSink{})
+	req := func(proxied bool) *http.Request {
+		r := httptest.NewRequest("GET", "/topology.db", nil)
+		if proxied {
+			r.Header.Set("X-Sanset-Proxied", "1")
+		}
+		return r
+	}
+	for _, tc := range []struct {
+		name    string
+		leading bool
+		holder  string
+		proxied bool
+		want    bool
+	}{
+		{"standby proxies", false, "sanset-collector-1", false, true},
+		{"leader serves", true, "sanset-collector-1", false, false},
+		{"no holder known", false, "", false, false},
+		{"holder is me", false, me, false, false},
+		{"never twice", false, "sanset-collector-1", true, false},
+	} {
+		h := tc.holder
+		c.leading, c.holder = tc.leading, func() string { return h }
+		if got := c.leaderProxy(req(tc.proxied)) != nil; got != tc.want {
+			t.Errorf("%s: proxy=%v, want %v", tc.name, got, tc.want)
+		}
+	}
+	c.holder = nil
+	if c.leaderProxy(req(false)) != nil {
+		t.Error("no election: must serve locally")
+	}
+}

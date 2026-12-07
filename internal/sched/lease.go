@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -29,6 +30,15 @@ type Elector struct {
 	LeaseDuration time.Duration // default 15s
 	RenewEvery    time.Duration // default 5s
 	now           func() time.Time
+
+	holder atomic.Value // string: identity of the current valid holder, "" if none
+}
+
+// Holder returns the identity that held a valid lease at the last check,
+// or "" when none is known. Standby replicas use it to find the leader.
+func (e *Elector) Holder() string {
+	h, _ := e.holder.Load().(string)
+	return h
 }
 
 // InCluster builds an Elector from the pod's service account.
@@ -167,8 +177,10 @@ func (e *Elector) tryAcquireOrRenew(ctx context.Context) (bool, error) {
 		renew, _ := time.Parse(microTime, l.Spec.RenewTime)
 		dur := time.Duration(l.Spec.LeaseDurationSeconds) * time.Second
 		if l.Spec.HolderIdentity != "" && now.Before(renew.Add(dur)) {
+			e.holder.Store(l.Spec.HolderIdentity)
 			return false, nil // held by someone else and still valid
 		}
+		e.holder.Store("")
 	}
 	e.fill(&l, now, !mine)
 	// PUT carries resourceVersion: if another replica wrote first we get 409 and lose the race cleanly.
@@ -178,6 +190,9 @@ func (e *Elector) tryAcquireOrRenew(ctx context.Context) (bool, error) {
 	}
 	if code == http.StatusConflict {
 		return false, nil
+	}
+	if code/100 == 2 {
+		e.holder.Store(e.Identity)
 	}
 	return code/100 == 2, nil
 }
