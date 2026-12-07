@@ -43,7 +43,8 @@ func main() {
 
 	var srcs []demo.Source
 	var cfg strings.Builder
-	fmt.Fprintf(&cfg, "api:\n  listen: %q\n  topology_path: %q\n  vmauth_url: http://%s\n\nsources:\n", *apiListen, db, *listen)
+	// collector_url only serves on-demand reads here (flow LUNs, device latency): topology_path wins for the snapshot.
+	fmt.Fprintf(&cfg, "api:\n  listen: %q\n  topology_path: %q\n  vmauth_url: http://%s\n  collector_url: http://%s\n\nsources:\n", *apiListen, db, *listen, *listen)
 	add := func(typ, name, extra string) {
 		srcs = append(srcs, demo.Source{Type: typ, Name: name})
 		fmt.Fprintf(&cfg, "  - {name: %s, type: %s, url: https://%s.example.local, username: ro, password_env: DEMO_PW, budget: {max_sessions: 1, max_calls_per_second: 5}%s}\n", name, typ, name, extra)
@@ -64,6 +65,9 @@ func main() {
 		return
 	}
 	m := &demo.Metrics{E: e, Sources: srcs}
-	log.Printf("fake metrics on http://%s", *listen)
-	log.Fatal(http.ListenAndServe(*listen, m))
+	mux := http.NewServeMux()
+	mux.Handle("/ondemand/", &demo.OnDemand{M: m})
+	mux.Handle("/", m)
+	log.Printf("fake metrics and on-demand reads on http://%s", *listen)
+	log.Fatal(http.ListenAndServe(*listen, mux))
 }

@@ -28,6 +28,7 @@ const want = {
   "/api/capacity": (b) => b.Pools.length > 0,
   "/api/reclaim": (b) => b.Total >= 0,
   "/api/sources": (b) => b.Sources.length > 0,
+  "/api/flows": (b) => b.Total > 0 && b.OffArray > 0 && b.Rows[0].Initiator.Host !== "",
 };
 for (const [u, ok] of Object.entries(want)) {
   const r = await globalThis.sansetFetch("GET", u);
@@ -38,6 +39,25 @@ for (const [u, ok] of Object.entries(want)) {
     pass = false;
   }
   console.log(pass ? "ok  " : "FAIL", r.status, u);
+  if (!pass) failed++;
+}
+// The on-demand reads go to the demo's fake collector.
+const get = async (u) => JSON.parse((await globalThis.sansetFetch("GET", u)).body);
+const lun = (await get("/api/luns?slow=1&limit=1")).Rows[0];
+const flow = (await get("/api/flows?limit=1")).Rows[0];
+const extra = {
+  [`/api/luns/${lun.NAA}/device-latency`]: (b) => b.Points.length >= 10,
+  [`/api/flows/luns?switch=${flow.Switch}&fabric=${flow.Fabric}&side=${flow.Side}&port=${encodeURIComponent(flow.Port)}&vsan=${flow.VSAN}&initiator=${flow.Initiator.FCID}`]: (b) => b.Rows.length > 0,
+};
+for (const [u, ok] of Object.entries(extra)) {
+  const r = await globalThis.sansetFetch("GET", u);
+  let pass = r.status === 200;
+  try {
+    pass = pass && ok(JSON.parse(r.body));
+  } catch {
+    pass = false;
+  }
+  console.log(pass ? "ok  " : "FAIL", r.status, u.split("?")[0]);
   if (!pass) failed++;
 }
 process.exit(failed ? 1 : 0);

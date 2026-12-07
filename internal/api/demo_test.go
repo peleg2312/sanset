@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -23,13 +24,16 @@ func TestDemoEstate(t *testing.T) {
 	if _, err := topology.Build(context.Background(), db, e.Exports, e.Inputs); err != nil {
 		t.Fatal(err)
 	}
-	vm := httptest.NewServer(&demo.Metrics{E: e})
+	dm := &demo.Metrics{E: e}
+	vm := httptest.NewServer(dm)
 	defer vm.Close()
+	col := httptest.NewServer(&demo.OnDemand{M: dm})
+	defer col.Close()
 	snaps := &Snapshots{}
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
-	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
+	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, CollectorURL: col.URL}).Handler()
 
 	var est Estate
 	if code := get(t, h, "/api/estate", &est); code != 200 {
@@ -114,5 +118,33 @@ func TestDemoEstate(t *testing.T) {
 	}
 	if lost == 0 {
 		t.Errorf("fabric A down: no VM on esx-r07-15 loses access (%d lose access, %d redundancy)", len(im.LoseAccess), len(im.LoseRedundancy))
+	}
+
+	// SAN flows: analytics on three switches per fabric; the slow storage
+	// group's flows lose their time in the array, slow-drain hosts in the fabric.
+	var fl flowsResp
+	if code := get(t, h, "/api/flows?limit=500", &fl); code != 200 || fl.Total == 0 || len(fl.Scatter) <= fl.Off || fl.OffArray == 0 || fl.Off <= fl.OffArray {
+		t.Fatalf("flows: %d total %d off %d array %d errors %v", code, fl.Total, fl.Off, fl.OffArray, fl.Errors)
+	}
+	on := 0
+	for _, sw := range fl.Switches {
+		if sw.Available {
+			on++
+		}
+	}
+	if on != 6 {
+		t.Errorf("switches with analytics: %d, want 6", on)
+	}
+	f := fl.Rows[0]
+	if f.Initiator.Host == "" || f.Target.WWPN == "" || f.Verdict != "array" || len(f.Trend) == 0 {
+		t.Errorf("first flow: %+v", f)
+	}
+	var itl struct{ Rows []ITLRow }
+	if code := get(t, h, fmt.Sprintf("/api/flows/luns?switch=%s&fabric=%s&side=%s&port=%s&vsan=%d&initiator=%s", f.Switch, f.Fabric, f.Side, f.Port, f.VSAN, f.Initiator.FCID), &itl); code != 200 || len(itl.Rows) == 0 || itl.Rows[0].TargetEnd.WWPN == "" {
+		t.Errorf("flow LUNs: %d %+v", code, itl.Rows)
+	}
+	var dl DeviceLatency
+	if code := get(t, h, "/api/luns/"+luns.Rows[0].NAA+"/device-latency", &dl); code != 200 || len(dl.Points) < 10 || dl.Points[len(dl.Points)-1].Values["WriteResponseTime"] < slowMs {
+		t.Errorf("device latency: %d %+v", code, dl)
 	}
 }

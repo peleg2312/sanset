@@ -276,12 +276,7 @@ func (m *Metrics) series(name, q string) []gen {
 				if base {
 					t = -1
 				}
-				arr := (0.35 + 0.9*frac(f.Key)) * wobble(f.Key, t)
-				fabric := 0.1 * wobble(f.Key+"f", t)
-				if t >= 0 {
-					arr += 1.1 * f.Hot * m.ramp(t)
-					fabric += f.FabricMs * m.ramp(t)
-				}
+				arr, fabric := m.flowLatency(f, t)
 				if ect {
 					return arr + fabric
 				}
@@ -360,4 +355,21 @@ func b(x bool) float64 {
 		return 1
 	}
 	return 0
+}
+
+// flowLatency is a flow's time in the array (DAL share) and in the fabric at
+// t, in ms; t < 0 is the normal. Also used by the on-demand per-LUN rows.
+func (m *Metrics) flowLatency(f FlowInfo, t float64) (arr, fabric float64) {
+	arr = (0.35 + 0.9*frac(f.Key)) * wobble(f.Key, t)
+	fabric = 0.1 * wobble(f.Key+"f", t)
+	if t >= 0 {
+		arr += 1.1 * f.Hot * m.ramp(t)
+		fabric += f.FabricMs * m.ramp(t)
+	}
+	return arr, fabric
+}
+
+// groupLatency is a storage group's write response time at t (ms).
+func (m *Metrics) groupLatency(g GroupInfo, t float64) float64 {
+	return g.Base*wobble(g.Name, t) + g.Hot*m.ramp(t) + pattern(g.Pattern, t)
 }
