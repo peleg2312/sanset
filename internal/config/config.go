@@ -21,8 +21,19 @@ const (
 
 // Config is the whole file.
 type Config struct {
+	API       API       `yaml:"api"`
 	Collector Collector `yaml:"collector"`
 	Sources   []Source  `yaml:"sources"`
+}
+
+// API configures `sanset api`.
+type API struct {
+	Listen       string   `yaml:"listen"`        // default :8081
+	CollectorURL string   `yaml:"collector_url"` // where to fetch topology.db, e.g. http://sanset-collector:8080
+	SnapshotDir  string   `yaml:"snapshot_dir"`  // local copies, default /data/api
+	TopologyPath string   `yaml:"topology_path"` // instead of collector_url: serve this local file (dev)
+	VMAuthURL    string   `yaml:"vmauth_url"`    // e.g. http://vmauth:8427
+	Poll         Duration `yaml:"poll"`          // default 30s
 }
 
 // Collector configures `sanset collector`.
@@ -130,6 +141,15 @@ func Parse(b []byte) (*Config, error) {
 }
 
 func (c *Config) applyDefaults() {
+	if c.API.Listen == "" {
+		c.API.Listen = ":8081"
+	}
+	if c.API.SnapshotDir == "" {
+		c.API.SnapshotDir = "/data/api"
+	}
+	if c.API.Poll.Duration == 0 {
+		c.API.Poll.Duration = 30 * time.Second
+	}
 	cc := &c.Collector
 	if cc.Listen == "" {
 		cc.Listen = ":8080"

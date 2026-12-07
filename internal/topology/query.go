@@ -1,0 +1,447 @@
+package topology
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+)
+
+// Page asks for one page of a list. Sort is a column key from the list's
+// allowed set, with a leading "-" for descending.
+type Page struct {
+	Offset, Limit int
+	Sort          string
+}
+
+func (p Page) clamp() Page {
+	if p.Limit <= 0 || p.Limit > 500 {
+		p.Limit = 50
+	}
+	if p.Offset < 0 {
+		p.Offset = 0
+	}
+	return p
+}
+
+// orderBy maps a sort key to SQL through an allowlist, never string-builds user input.
+func orderBy(sort string, allowed map[string]string, def string) string {
+	desc := strings.HasPrefix(sort, "-")
+	col, ok := allowed[strings.TrimPrefix(sort, "-")]
+	if !ok {
+		return def
+	}
+	if desc {
+		return col + " DESC"
+	}
+	return col
+}
+
+// VMRow is one line of the Hosts and VMs list.
+type VMRow struct {
+	VC, Name, Cluster, Host, Datastore, DatastoreNAA string
+	RDMs, Paths, BlindPaths                          int
+}
+
+// VMFilter narrows the VM list.
+type VMFilter struct {
+	Q        string // name prefix
+	VC       string
+	Cluster  string
+	Host     string
+	HasRDM   bool
+	Problems bool // a path whose host does not see the LUN, or no host
+}
+
+// ListVMs returns one page of VMs and the total that match.
+func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, int, error) {
+	p = p.clamp()
+	var where []string
+	var args []any
+	if f.Q != "" {
+		where, args = append(where, "v.name LIKE ? ESCAPE '\\'"), append(args, likePrefix(f.Q))
+	}
+	if f.VC != "" {
+		where, args = append(where, "c.name = ?"), append(args, f.VC)
+	}
+	if f.Cluster != "" {
+		where, args = append(where, "v.cluster = ?"), append(args, f.Cluster)
+	}
+	if f.Host != "" {
+		where, args = append(where, "v.host_name = ?"), append(args, f.Host)
+	}
+	if f.HasRDM {
+		where = append(where, "EXISTS (SELECT 1 FROM vm_rdms r WHERE r.vm_id = v.id)")
+	}
+	if f.Problems {
+		where = append(where, "(v.host_id IS NULL OR EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0))")
+	}
+	from := `FROM vms v JOIN vcenters c ON c.id = v.vc_id LEFT JOIN hosts h ON h.id = v.host_id LEFT JOIN datastores d ON d.id = v.datastore_id`
+	w := ""
+	if len(where) > 0 {
+		w = " WHERE " + strings.Join(where, " AND ")
+	}
+	var total int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) "+from+w, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	ob := orderBy(p.Sort, map[string]string{
+		"name": "v.name", "vc": "c.name, v.name", "cluster": "v.cluster, v.host_name, v.name", "host": "v.host_name, v.name", "datastore": "v.ds_name, v.name",
+	}, "v.name")
+	q := `SELECT c.name, v.name, COALESCE(h.cluster,''), COALESCE(h.name,''), COALESCE(d.name,''), COALESCE(d.naa,''),
+  (SELECT count(*) FROM vm_rdms r WHERE r.vm_id = v.id),
+  (SELECT count(*) FROM vm_paths p WHERE p.vm_id = v.id),
+  (SELECT count(*) FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0) ` +
+		from + w + " ORDER BY " + ob + " LIMIT ? OFFSET ?"
+	rows, err := s.db.QueryContext(ctx, q, append(args, p.Limit, p.Offset)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var out []VMRow
+	for rows.Next() {
+		var r VMRow
+		if err := rows.Scan(&r.VC, &r.Name, &r.Cluster, &r.Host, &r.Datastore, &r.DatastoreNAA, &r.RDMs, &r.Paths, &r.BlindPaths); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, r)
+	}
+	return out, total, rows.Err()
+}
+
+// VMDetail is everything the VM page shows from the topology.
+type VMDetail struct {
+	VC, Name, URL               string
+	Host, Cluster, FI, HostURL  string
+	Datastore, DatastoreCluster string
+	DatastoreNAA                string
+	DatastoreSize               int64
+	RDMs                        []string
+	Paths                       []PathRow
+	SharedDatastoreVMs          []string // other VMs on the same datastore LUN
+	Issues                      []Issue
+}
+
+// Issue is one data problem from the build.
+type Issue struct{ Kind, VC, Object, Detail string }
+
+// VM returns one VM, or sql.ErrNoRows.
+func (s *Snapshot) VM(ctx context.Context, vc, name string) (*VMDetail, error) {
+	d := &VMDetail{VC: vc, Name: name}
+	var vmID int64
+	err := s.db.QueryRowContext(ctx, `
+SELECT v.id, COALESCE(v.url,''), COALESCE(h.name,''), COALESCE(h.cluster,''), COALESCE(h.fi,''), COALESCE(h.url,''),
+       COALESCE(ds.name,''), COALESCE(ds.ds_cluster,''), COALESCE(ds.naa,''), COALESCE(ds.size_bytes,0)
+FROM vms v JOIN vcenters c ON c.id = v.vc_id
+LEFT JOIN hosts h ON h.id = v.host_id LEFT JOIN datastores ds ON ds.id = v.datastore_id
+WHERE c.name = ? AND v.name = ?`, vc, name).Scan(&vmID, &d.URL, &d.Host, &d.Cluster, &d.FI, &d.HostURL,
+		&d.Datastore, &d.DatastoreCluster, &d.DatastoreNAA, &d.DatastoreSize)
+	if err != nil {
+		return nil, err
+	}
+	if d.RDMs, err = s.strings(ctx, "SELECT l.naa FROM vm_rdms r JOIN luns l ON l.id = r.lun_id WHERE r.vm_id = ? ORDER BY 1", vmID); err != nil {
+		return nil, err
+	}
+	if d.Paths, err = s.VMPath(ctx, vc, name); err != nil {
+		return nil, err
+	}
+	if d.DatastoreNAA != "" {
+		if d.SharedDatastoreVMs, err = s.strings(ctx, `
+SELECT DISTINCT c.name || '/' || v.name FROM vm_paths p JOIN luns l ON l.id = p.lun_id
+JOIN vms v ON v.id = p.vm_id JOIN vcenters c ON c.id = v.vc_id
+WHERE l.naa = ? AND p.vm_id != ? ORDER BY 1 LIMIT 200`, d.DatastoreNAA, vmID); err != nil {
+			return nil, err
+		}
+	}
+	d.Issues, err = s.issues(ctx, "SELECT kind, COALESCE(vc,''), object, detail FROM issues WHERE vc = ? AND object = ?", vc, name)
+	return d, err
+}
+
+// HostRow is one ESXi host in the list.
+type HostRow struct {
+	VC, Name, Cluster, FI string
+	HBAs, LUNs, VMs       int
+}
+
+// ListHosts returns one page of hosts.
+func (s *Snapshot) ListHosts(ctx context.Context, q, vc, cluster string, p Page) ([]HostRow, int, error) {
+	p = p.clamp()
+	var where []string
+	var args []any
+	if q != "" {
+		where, args = append(where, "h.name LIKE ? ESCAPE '\\'"), append(args, likePrefix(q))
+	}
+	if vc != "" {
+		where, args = append(where, "c.name = ?"), append(args, vc)
+	}
+	if cluster != "" {
+		where, args = append(where, "h.cluster = ?"), append(args, cluster)
+	}
+	w := ""
+	if len(where) > 0 {
+		w = " WHERE " + strings.Join(where, " AND ")
+	}
+	from := " FROM hosts h JOIN vcenters c ON c.id = h.vc_id"
+	var total int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*)"+from+w, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	ob := orderBy(p.Sort, map[string]string{"name": "h.name", "cluster": "h.cluster, h.name", "vc": "c.name, h.name"}, "h.name")
+	rows, err := s.db.QueryContext(ctx, `SELECT c.name, h.name, COALESCE(h.cluster,''), COALESCE(h.fi,''),
+  (SELECT count(*) FROM hbas b WHERE b.host_id = h.id),
+  (SELECT count(*) FROM host_luns hl WHERE hl.host_id = h.id),
+  (SELECT count(*) FROM vms v WHERE v.host_id = h.id)`+from+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var out []HostRow
+	for rows.Next() {
+		var r HostRow
+		if err := rows.Scan(&r.VC, &r.Name, &r.Cluster, &r.FI, &r.HBAs, &r.LUNs, &r.VMs); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, r)
+	}
+	return out, total, rows.Err()
+}
+
+// HostDetail is the host page.
+type HostDetail struct {
+	HostRow
+	URL     string
+	WWPNs   []string
+	VMNames []string
+	Issues  []Issue
+}
+
+// Host returns one host, or sql.ErrNoRows.
+func (s *Snapshot) Host(ctx context.Context, vc, name string) (*HostDetail, error) {
+	d := &HostDetail{}
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT h.id, c.name, h.name, COALESCE(h.cluster,''), COALESCE(h.fi,''), COALESCE(h.url,''),
+  (SELECT count(*) FROM host_luns hl WHERE hl.host_id = h.id),
+  (SELECT count(*) FROM vms v WHERE v.host_id = h.id)
+FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`, vc, name).Scan(
+		&id, &d.VC, &d.Name, &d.Cluster, &d.FI, &d.URL, &d.LUNs, &d.VMs)
+	if err != nil {
+		return nil, err
+	}
+	if d.WWPNs, err = s.strings(ctx, "SELECT wwpn FROM hbas WHERE host_id = ? ORDER BY 1", id); err != nil {
+		return nil, err
+	}
+	d.HBAs = len(d.WWPNs)
+	if d.VMNames, err = s.strings(ctx, "SELECT name FROM vms WHERE host_id = ? ORDER BY 1", id); err != nil {
+		return nil, err
+	}
+	d.Issues, err = s.issues(ctx, `SELECT i.kind, COALESCE(i.vc,''), i.object, i.detail FROM issues i
+JOIN vms v ON v.name = i.object JOIN vcenters c ON c.id = v.vc_id AND c.name = i.vc WHERE v.host_id = ?`, id)
+	return d, err
+}
+
+// LUNRow is one LUN in the list.
+type LUNRow struct {
+	NAA, Kind                      string
+	RDMNoHosts                     bool
+	Hosts, Datastores, RDMVMs, VMs int
+	DatastoreNames                 string
+	SizeBytes                      int64
+}
+
+// ListLUNs returns one page of LUNs, optionally of one kind.
+func (s *Snapshot) ListLUNs(ctx context.Context, q, kind string, p Page) ([]LUNRow, int, error) {
+	p = p.clamp()
+	var where []string
+	var args []any
+	if q != "" {
+		where, args = append(where, "l.naa LIKE ? ESCAPE '\\'"), append(args, "%"+likeEscape(strings.ToLower(q))+"%")
+	}
+	if kind == "stale_rdm" {
+		where = append(where, "l.rdm_no_hosts = 1")
+	} else if kind != "" {
+		where, args = append(where, "l.kind = ?"), append(args, kind)
+	}
+	w := ""
+	if len(where) > 0 {
+		w = " WHERE " + strings.Join(where, " AND ")
+	}
+	var total int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM luns l"+w, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	ob := orderBy(p.Sort, map[string]string{"naa": "l.naa", "kind": "l.kind, l.naa", "hosts": "l.host_count, l.naa", "vms": "vm_count, l.naa"}, "l.naa")
+	rows, err := s.db.QueryContext(ctx, `SELECT l.naa, l.kind, l.rdm_no_hosts, l.host_count, l.datastore_count, l.rdm_vm_count,
+  (SELECT count(DISTINCT p.vm_id) FROM vm_paths p WHERE p.lun_id = l.id) AS vm_count,
+  COALESCE((SELECT group_concat(name, ', ') FROM (SELECT DISTINCT d.name FROM datastores d WHERE d.naa = l.naa LIMIT 5)),''),
+  COALESCE((SELECT max(d.size_bytes) FROM datastores d WHERE d.naa = l.naa),0)
+FROM luns l`+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var out []LUNRow
+	for rows.Next() {
+		var r LUNRow
+		if err := rows.Scan(&r.NAA, &r.Kind, &r.RDMNoHosts, &r.Hosts, &r.Datastores, &r.RDMVMs, &r.VMs, &r.DatastoreNames, &r.SizeBytes); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, r)
+	}
+	return out, total, rows.Err()
+}
+
+// LUNDetail is the device page with its delete check.
+type LUNDetail struct {
+	LUNRow
+	DatastoreRefs []string // vc/name
+	RDMVMRefs     []string
+	HostRefs      []string
+	VMRefs        []string // every VM whose path reaches it
+	Delete        DeleteCheck
+}
+
+// DeleteCheck answers "can I remove this LUN" from what SANset can see.
+type DeleteCheck struct {
+	Verdict string // safe_to_unmask | in_use | do_not_delete | remove_mapping_first | unmask_first
+	Reason  string
+	Checked []string // which sources the answer covers
+	Missing []string // sources not covered yet, so the answer may be incomplete
+}
+
+// LUN returns one LUN by NAA, or sql.ErrNoRows.
+func (s *Snapshot) LUN(ctx context.Context, naa string) (*LUNDetail, error) {
+	rows, _, err := s.ListLUNs(ctx, naa, "", Page{Limit: 2})
+	if err != nil {
+		return nil, err
+	}
+	var d LUNDetail
+	found := false
+	for _, r := range rows {
+		if r.NAA == naa {
+			d.LUNRow, found = r, true
+		}
+	}
+	if !found {
+		return nil, sql.ErrNoRows
+	}
+	if d.DatastoreRefs, err = s.strings(ctx, "SELECT c.name || '/' || d.name FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = ? ORDER BY 1", naa); err != nil {
+		return nil, err
+	}
+	if d.RDMVMRefs, err = s.strings(ctx, `SELECT c.name || '/' || v.name FROM vm_rdms r JOIN luns l ON l.id = r.lun_id
+JOIN vms v ON v.id = r.vm_id JOIN vcenters c ON c.id = v.vc_id WHERE l.naa = ? ORDER BY 1`, naa); err != nil {
+		return nil, err
+	}
+	if d.HostRefs, err = s.strings(ctx, `SELECT c.name || '/' || h.name FROM host_luns hl JOIN luns l ON l.id = hl.lun_id
+JOIN hosts h ON h.id = hl.host_id JOIN vcenters c ON c.id = h.vc_id WHERE l.naa = ? ORDER BY 1`, naa); err != nil {
+		return nil, err
+	}
+	if _, d.VMRefs, err = s.LUNUsers(ctx, naa); err != nil {
+		return nil, err
+	}
+	d.Delete = deleteCheck(&d)
+	return &d, nil
+}
+
+func deleteCheck(d *LUNDetail) DeleteCheck {
+	c := DeleteCheck{
+		Checked: []string{"VMware datastores, RDMs and host visibility (kuparashit)"},
+		Missing: []string{"OpenShift PVCs", "non-VMware hosts in masking views", "replication and snapshots"},
+	}
+	switch {
+	case d.Kind == "conflict":
+		c.Verdict, c.Reason = "do_not_delete", fmt.Sprintf("It backs datastore %s and is also mapped as an RDM to %d VMs.", strings.Join(d.DatastoreRefs, ", "), len(d.RDMVMRefs))
+	case d.Kind == "datastore":
+		c.Verdict, c.Reason = "in_use", fmt.Sprintf("It backs datastore %s, used by %d VMs.", strings.Join(d.DatastoreRefs, ", "), len(d.VMRefs))
+	case d.RDMNoHosts:
+		verb := "maps"
+		if len(d.RDMVMRefs) > 1 {
+			verb = "map"
+		}
+		c.Verdict, c.Reason = "remove_mapping_first", fmt.Sprintf("No host sees it, but %s still %s it as an RDM. Remove the stale mapping first.", strings.Join(d.RDMVMRefs, ", "), verb)
+	case d.Kind == "rdm":
+		c.Verdict, c.Reason = "in_use", fmt.Sprintf("It is an RDM of %s.", strings.Join(d.RDMVMRefs, ", "))
+	case d.Hosts > 0:
+		c.Verdict, c.Reason = "unmask_first", fmt.Sprintf("No datastore or VM uses it, but %d hosts still see it. Unmask it from them, rescan, then delete.", d.Hosts)
+	default:
+		c.Verdict, c.Reason = "safe_to_unmask", "No VMware host, datastore or VM uses or sees it."
+	}
+	return c
+}
+
+// Summary is the Home page's estate counts.
+type Summary struct {
+	VCenters, Clusters, Hosts, VMs, Datastores, LUNs int
+	LUNsByKind                                       map[string]int
+	Issues                                           map[string]int
+	BuiltAt                                          string
+}
+
+// Summary counts the estate.
+func (s *Snapshot) Summary(ctx context.Context) (*Summary, error) {
+	sm := &Summary{LUNsByKind: map[string]int{}}
+	err := s.db.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM vcenters), (SELECT count(DISTINCT vc_id || '/' || cluster) FROM hosts WHERE cluster != ''),
+ (SELECT count(*) FROM hosts), (SELECT count(*) FROM vms), (SELECT count(*) FROM datastores), (SELECT count(*) FROM luns),
+ (SELECT value FROM meta WHERE key = 'built_at')`).Scan(&sm.VCenters, &sm.Clusters, &sm.Hosts, &sm.VMs, &sm.Datastores, &sm.LUNs, &sm.BuiltAt)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT kind, count(*) FROM luns GROUP BY kind")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k string
+		var n int
+		if err := rows.Scan(&k, &n); err != nil {
+			return nil, err
+		}
+		sm.LUNsByKind[k] = n
+	}
+	var stale int
+	s.db.QueryRowContext(ctx, "SELECT count(*) FROM luns WHERE rdm_no_hosts = 1").Scan(&stale)
+	sm.LUNsByKind["stale_rdm"] = stale
+	sm.Issues, err = s.IssueCounts(ctx)
+	return sm, err
+}
+
+func (s *Snapshot) strings(ctx context.Context, q string, args ...any) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+func (s *Snapshot) issues(ctx context.Context, q string, args ...any) ([]Issue, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Issue
+	for rows.Next() {
+		var i Issue
+		if err := rows.Scan(&i.Kind, &i.VC, &i.Object, &i.Detail); err != nil {
+			return nil, err
+		}
+		out = append(out, i)
+	}
+	return out, rows.Err()
+}
+
+func likeEscape(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}
+
+func likePrefix(s string) string { return likeEscape(s) + "%" }

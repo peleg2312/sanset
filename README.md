@@ -8,14 +8,20 @@ Design and rules: [CLAUDE.md](CLAUDE.md). Plan: [docs/plan.md](docs/plan.md). Pe
 - Step 1 (done): config, per-source call budgets, a read-only HTTP client, `sanset probe` for Aria and Unisphere.
 - Step 2 (done): kuparashit parser, LUN classification, SQLite topology (VM → host → HBA → LUN),
   `sanset collector` with Aria and Unisphere collectors, Kubernetes leader election, vmagent writer.
-- Step 3 (next): API and UI.
+- Step 3 (done): `sanset api` with the embedded UI: search, Hosts and VMs, VM page with SAN path and latency,
+  host page, LUN list, LUN page with the delete check.
+- Step 4 (next): MDS, UCS Central, PowerFlex, OpenShift; fabric, flows and maintenance impact pages.
 
 ## Build
 
 ```sh
-CGO_ENABLED=0 go build -ldflags "-X main.version=$(git describe --always)" -o bin/sanset ./cmd/sanset
-go test ./...
+make build        # npm ci + UI build, then one static Go binary with the UI embedded: bin/sanset
+make test         # go vet, race tests, UI type check
+make test-scale   # topology build and list queries at full estate size
 ```
+
+`npm ci` needs a registry: on the dark site use the internal mirror, or build on the connected side
+and carry the binary over (step 5 makes the air-gap bundle). Fonts (Inter, Sora) are bundled in the UI.
 
 The binary is static and makes no outbound calls except to the sources in its config.
 It ignores `HTTPS_PROXY`.
@@ -47,6 +53,17 @@ bin/sanset collector -config my-config.yaml
   the current boundary), so a lost write is filled without inventing data.
 - The kuparashit folder is checked every 30 s; topology.db is rebuilt only when an export changed.
 - HTTP: `/metrics` (the `sanset_pull_*` metrics), `/healthz`, `/topology.db` (ETag = sha256, for API replicas).
+
+## Run the API and UI
+
+```sh
+bin/sanset api -config my-config.yaml   # http://localhost:8081
+```
+
+It downloads topology.db from the collector (`collector_url`), checks its sha256, and swaps it in
+without a restart. For a quick look at a local file set `api.topology_path` instead.
+Latency charts read VictoriaMetrics through `vmauth_url`.
+UI development: `cd web && npm run dev` (proxies `/api` to :8081).
 
 ## Run the probe
 

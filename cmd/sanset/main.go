@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/api"
 	"github.com/peleg2312/sanset/internal/collector"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/probe"
@@ -21,6 +23,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 	"github.com/peleg2312/sanset/internal/topology"
+	"github.com/peleg2312/sanset/web"
 )
 
 // version is set at build time: -ldflags "-X main.version=..."
@@ -32,7 +35,7 @@ Usage:
   sanset probe     -config FILE [-source NAME] [-format text|markdown|json]
   sanset topology  -kuparashit DIR [-out topology.db]
   sanset collector -config FILE
-  sanset api       -config FILE   (build step 3)
+  sanset api       -config FILE
   sanset version
 `
 
@@ -54,7 +57,7 @@ func main() {
 	case "collector":
 		err = runCollector(ctx, os.Args[2:])
 	case "api":
-		err = fmt.Errorf("%s mode is not built yet (see build order in CLAUDE.md)", os.Args[1])
+		err = runAPI(ctx, os.Args[2:])
 	case "version":
 		fmt.Println(version)
 	default:
@@ -200,4 +203,43 @@ func runCollector(ctx context.Context, args []string) error {
 		return nil
 	}
 	return err
+}
+
+func runAPI(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("api", flag.ContinueOnError)
+	cfgPath := fs.String("config", "/etc/sanset/config.yaml", "config file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+	snaps := &api.Snapshots{Dir: cfg.API.SnapshotDir}
+	switch {
+	case cfg.API.TopologyPath != "":
+		if err := snaps.LoadFile(cfg.API.TopologyPath); err != nil {
+			return err
+		}
+	case cfg.API.CollectorURL != "":
+		go snaps.Follow(ctx, cfg.API.CollectorURL, cfg.API.Poll.Duration, nil)
+	default:
+		return errors.New("api: set collector_url (or topology_path for a local file)")
+	}
+	s := &api.Server{Snaps: snaps, UI: web.Dist()}
+	if cfg.API.VMAuthURL != "" {
+		s.Metrics = &api.VMClient{URL: cfg.API.VMAuthURL}
+	}
+	srv := &http.Server{Addr: cfg.API.Listen, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(sctx)
+	}()
+	slog.Info("api listening", "addr", cfg.API.Listen)
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }

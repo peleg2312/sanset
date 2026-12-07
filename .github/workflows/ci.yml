@@ -21,3 +21,23 @@ jobs:
         run: go test -run TestBuildAtScale -v ./internal/topology/
       - name: static build
         run: CGO_ENABLED=0 go build -o /dev/null ./cmd/sanset
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: build UI
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: nothing loaded from the internet (dark site)
+        run: |
+          ! grep -rEn 'fonts\.(googleapis|gstatic)|unpkg\.com|jsdelivr|cdnjs|(src|href)="https?://' web/dist
+      - name: binary with embedded UI
+        run: CGO_ENABLED=0 go build -o bin/sanset ./cmd/sanset

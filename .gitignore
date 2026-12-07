@@ -3,6 +3,7 @@
 *.db
 *.db-*
 node_modules/
-/web/dist/
 .env
 secrets/
+/web/dist/*
+!/web/dist/.keep

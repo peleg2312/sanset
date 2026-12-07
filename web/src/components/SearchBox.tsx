@@ -1,0 +1,104 @@
+import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { api, qs, refLink, type Hit } from "../api";
+
+const kindLabel: Record<string, string> = { vm: "VM", host: "Host", datastore: "Datastore", lun: "LUN", vcenter: "vCenter" };
+
+export function useDebounced<T>(v: T, ms = 150): T {
+  const [d, setD] = useState(v);
+  useEffect(() => {
+    const t = setTimeout(() => setD(v), ms);
+    return () => clearTimeout(t);
+  }, [v, ms]);
+  return d;
+}
+
+export function SearchBox() {
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(false);
+  const [sel, setSel] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const nav = useNavigate();
+  const dq = useDebounced(q.trim());
+  const res = useQuery({
+    queryKey: ["search", dq],
+    queryFn: ({ signal }) => api<{ Hits: Hit[] | null; TookMs: number }>(`/api/search${qs({ q: dq, limit: 12 })}`, signal),
+    enabled: dq.length >= 2,
+  });
+  const hits = res.data?.Hits ?? [];
+
+  // "/" focuses search from anywhere, like the mockup.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.key === "/" && t.tagName !== "INPUT" && t.tagName !== "TEXTAREA" && t.tagName !== "SELECT") {
+        e.preventDefault();
+        input.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const go = (h: Hit) => {
+    setOpen(false);
+    setQ("");
+    nav(refLink(h.Kind, h.Ref));
+  };
+
+  return (
+    <div className="search" role="combobox" aria-expanded={open && hits.length > 0} aria-haspopup="listbox" aria-owns="search-results">
+      <label htmlFor="q" className="sr">Search the estate</label>
+      <input
+        id="q"
+        ref={input}
+        type="search"
+        autoComplete="off"
+        placeholder="Search a VM, host, datastore, NAA or WWN"
+        value={q}
+        onChange={(e) => {
+          setQ(e.target.value);
+          setOpen(true);
+          setSel(0);
+        }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") setSel((s) => Math.min(s + 1, hits.length - 1));
+          else if (e.key === "ArrowUp") setSel((s) => Math.max(s - 1, 0));
+          else if (e.key === "Enter" && hits[sel]) go(hits[sel]);
+          else if (e.key === "Escape") setOpen(false);
+          else return;
+          e.preventDefault();
+        }}
+        aria-controls="search-results"
+        aria-activedescendant={hits[sel] ? `hit-${sel}` : undefined}
+      />
+      <kbd aria-hidden="true">/</kbd>
+      {open && dq.length >= 2 && (
+        <div className="drop" id="search-results" role="listbox">
+          {hits.map((h, i) => (
+            <a
+              key={h.Kind + h.Ref}
+              id={`hit-${i}`}
+              role="option"
+              aria-selected={i === sel}
+              href={refLink(h.Kind, h.Ref)}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                go(h);
+              }}
+            >
+              <span className="tag info">{kindLabel[h.Kind] ?? h.Kind}</span>
+              <b className="mono">{h.Name}</b>
+              <span className="muted">{h.Kind === "lun" ? "" : h.Ref.split("/")[0]}</span>
+            </a>
+          ))}
+          {res.isSuccess && hits.length === 0 && <div className="empty">No matches for “{dq}”.</div>}
+          {res.isSuccess && <div className="note" style={{ padding: "8px 14px" }}>{res.data.TookMs} ms</div>}
+        </div>
+      )}
+    </div>
+  );
+}
