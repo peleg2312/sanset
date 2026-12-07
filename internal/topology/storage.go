@@ -98,12 +98,13 @@ WHERE p.vm_id IN `+in+` GROUP BY p.vm_id, l.id ORDER BY p.vm_id, min(p.via), l.n
 type ArrayGroup struct {
 	Array, Group string
 	Devices      int
+	Bytes        int64 // allocated size of its devices
 }
 
 // ArrayGroups lists every storage group with its device count.
 func (s *Snapshot) ArrayGroups(ctx context.Context) ([]ArrayGroup, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT v.array, g.sg, count(*) FROM pmax_vol_sgs g JOIN pmax_volumes v ON v.id = g.volume GROUP BY v.array, g.sg ORDER BY v.array, g.sg`)
+SELECT v.array, g.sg, count(*), COALESCE(sum(v.size_bytes),0) FROM pmax_vol_sgs g JOIN pmax_volumes v ON v.id = g.volume GROUP BY v.array, g.sg ORDER BY v.array, g.sg`)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +112,7 @@ SELECT v.array, g.sg, count(*) FROM pmax_vol_sgs g JOIN pmax_volumes v ON v.id =
 	var out []ArrayGroup
 	for rows.Next() {
 		var a ArrayGroup
-		if err := rows.Scan(&a.Array, &a.Group, &a.Devices); err != nil {
+		if err := rows.Scan(&a.Array, &a.Group, &a.Devices, &a.Bytes); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
