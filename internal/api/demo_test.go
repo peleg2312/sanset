@@ -156,6 +156,13 @@ func TestDemoDiagnosis(t *testing.T) {
 				t.Errorf("%s: hop %s has no items", sc.VM, hp.Key)
 			}
 		}
+		flows := false
+		for _, hp := range d.Hops {
+			flows = flows || hp.Key == "flows"
+		}
+		if !flows && (sc.VM == "ora-prod-db71" || sc.VM == "app-0420") { // the others may sit on the switches without analytics
+			t.Errorf("%s: no SAN Analytics flows hop (%v)", sc.VM, d.NotCollected)
+		}
 		t.Logf("%s: %s | %s", sc.VM, d.Verdict.Title, d.Verdict.Detail)
 	}
 }

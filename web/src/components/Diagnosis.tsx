@@ -6,6 +6,7 @@ import { api, enc, type DiagCheck, type DiagHop, type Diagnosis as Diag } from "
 const hopTag: Record<DiagHop["Status"], { cls: string; text: string }> = {
   cause: { cls: "crit", text: "Likely cause" },
   suspect: { cls: "warn", text: "Off normal" },
+  confirms: { cls: "info", text: "Confirms it" },
   ok: { cls: "ok", text: "Ruled out" },
   nodata: { cls: "info", text: "No data" },
 };
@@ -51,7 +52,7 @@ export function Diagnosis({ vc, name }: { vc: string; name: string }) {
   if (q.isError) return <section className="pn"><div className="ph"><h2>Why is it slow</h2></div><div className="pb note">Needs the metrics store: {String(q.error)}</div></section>;
   const d = q.data;
   const v = d.Verdict;
-  const isOpen = (h: DiagHop) => open[h.Key] ?? (h.Status === "cause" || h.Status === "suspect");
+  const isOpen = (h: DiagHop) => open[h.Key] ?? (h.Status === "cause" || h.Status === "suspect" || h.Status === "confirms");
   const vcls = v.State === "cause" ? "crit" : v.State === "clean" ? "ok" : "info";
   return (
     <section className="pn diag" aria-labelledby="diag-h" id="why">

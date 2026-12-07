@@ -325,7 +325,7 @@ main > * { animation: ss-rise .45s cubic-bezier(.2,.7,.2,1) both; }
 .diag .verdict ol, .diag .verdict ul { margin: 4px 0 0; padding-left: 20px; color: var(--ink-2); }
 .diag .verdict .nb { margin-top: 10px; font-size: 14px; }
 .diag .vk { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
-.diag .ladder { list-style: none; margin: 16px 0 6px; padding: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); counter-reset: hop; }
+.diag .ladder { list-style: none; margin: 16px 0 6px; padding: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }
 .diag .rung button { width: 100%; height: 100%; text-align: left; background: #fff; border: 1px solid var(--line); border-top: 4px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; font: inherit; color: var(--ink); }
 .diag .rung.crit button { border-top-color: var(--critical); background: #fdf6f3; }
 .diag .rung.warn button { border-top-color: #d9a441; }
@@ -352,3 +352,4 @@ main > * { animation: ss-rise .45s cubic-bezier(.2,.7,.2,1) both; }
 .diag .ev tbody th { color: var(--ink); font-size: 14px; font-weight: 400; border-bottom: 1px solid #f3ebe2; position: static; background: transparent; }
 .diag .ev thead th { white-space: normal; min-width: 92px; }
 .diag .ev tr.rowbad th { box-shadow: inset 4px 0 0 var(--critical); }
+.diag .rung.info button { border-top-color: #8f86b8; }

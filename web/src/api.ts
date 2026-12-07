@@ -213,7 +213,7 @@ export type DeviceHealth = {
 export type DiagState = "bad" | "warn" | "ok" | "nodata";
 export type DiagCheck = { Label: string; Unit: "ms" | "%" | "x" | "count" | "iops"; Now: number | null; Peak: number | null; Normal: number | null; Warn: number; Bad: number; State: DiagState; Note: string };
 export type DiagItem = { Name: string; Sub: string; Fabric: string; Link: string; Status: DiagState; Checks: DiagCheck[] };
-export type DiagHop = { Key: string; Layer: string; Status: "cause" | "suspect" | "ok" | "nodata"; Why: string; Items: DiagItem[] | null };
+export type DiagHop = { Key: string; Layer: string; Status: "cause" | "suspect" | "confirms" | "ok" | "nodata"; Why: string; Items: DiagItem[] | null };
 export type Diagnosis = {
   VC: string; Name: string;
   VM: { WriteNow: number | null; WriteNormal: number | null; WritePeak: number | null; ReadNow: number | null; IOPSNow: number | null; Slow: boolean };

@@ -15,6 +15,7 @@ out or without data, and gives one verdict with what to check next.
 | Array front end | Unisphere FEDirector, FEPort | director busy 60 / 80 %; director queue depth used 50 / 80 %; port busy 50 / 70 % |
 | Storage group | Unisphere StorageGroup | write response time (slow at 5 ms and 2× normal); IOPS against normal (1.8× = the workload grew); time over the host I/O limit 5 / 25 % |
 | Storage pool | Unisphere SRP | response time, bad at 2× normal and 3 ms |
+| SAN Analytics flows (when the host's switch has analytics) | MDS flows (docs/flows.md) | per HBA-to-array-port flow: ECT against its 7-day normal, DAL (the array's share), ECT minus DAL (between host and array); the flows page's rule: off when ECT ≥ 5 ms and 2× normal, in the array when DAL ≥ 0.6 × ECT, else in between |
 | Noisy neighbours | Unisphere StorageGroup | other groups on the same array with IOPS at least 2× normal and 2,000 more |
 
 TxWait is counted in 2.5 µs ticks; `increase()` over 15 minutes × 2.5 µs / 900 s gives the percent.
@@ -37,15 +38,16 @@ The order:
 
    Host-side TxWait means the FI uplink or the HBAs behind it return credits slowly (slow drain).
    Array-side TxWait means the array port does. High TxWait together with high utilisation is over-utilisation.
-4. The VM is slow and nothing on the SAN is: the host or the guest (queue depth, DAVG/KAVG, inside the guest).
+4. SAN Analytics: time lost between host and array with no port counter to explain it (ISLs, links in between); or, when no group is slow, DAL high on the VM's flows (a few slow devices the group average hides).
+5. The VM is slow and nothing on the SAN is: the host or the guest (queue depth, DAVG/KAVG, inside the guest).
 
-Hops that are off but are not the cause are listed under "Also off normal". When the VM has HBA paths that are not logged in or not zoned, the verdict says so, because the VM has no redundancy.
+Hops that are off but are not the cause are listed under "Also off normal". Flows that point the same way as the verdict are marked "Confirms it". When the VM has HBA paths that are not logged in or not zoned, the verdict says so, because the VM has no redundancy.
 
 ## What it cannot see
 
 - ESXi DAVG/KAVG and HBA counters: there is no ESXi source, so the host is judged by the VM-minus-array gap.
 - Per-device array latency: the storage group stands in for its devices.
-- SAN Analytics flow times (ECT/DAL per initiator and target) are added when the MDS flows collection lands.
+- SAN Analytics on switches without the feature: the flows hop is left out and listed here.
 
 ## Inputs added for it
 
@@ -63,4 +65,4 @@ Hops that are off but are not the cause are listed under "Also off normal". When
 | web-017 | 11 ms added in the host; the SAN path is clean | host or guest |
 | vdi-a-0014 | Not slow; its host has a fabric B HBA logged out | not slow, no redundancy |
 
-`internal/api/demo_test.go` (TestDemoDiagnosis) checks each one.
+In the demo, SAN Analytics is on every switch but mds-a-06 and mds-b-06, so sql-prd-01 has no flows row and the others do. `internal/api/demo_test.go` (TestDemoDiagnosis) checks each one.

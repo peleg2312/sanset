@@ -35,7 +35,8 @@ type Estate struct {
 	Groups []GroupInfo // PowerMax storage groups
 	Ports  []PortInfo  // MDS ports in use
 	SRPs   []SRPInfo
-	FE     []FEInfo // PowerMax front-end ports
+	FE     []FEInfo   // PowerMax front-end ports
+	Flows  []FlowInfo // SAN Analytics initiator-target flows (switches with analytics only)
 	Arrays []string
 	// Scenarios names one VM per kind of slowness the diagnosis tells apart.
 	Scenarios []Scenario
@@ -66,6 +67,15 @@ type GroupInfo struct {
 type FEInfo struct {
 	Array, ID, Director string
 	Busy, Hot           float64 // % busy normally, extra % during the incident
+}
+
+// FlowInfo is one host HBA to array port flow as SAN Analytics on the host's switch sees it.
+type FlowInfo struct {
+	Switch, Fabric, Port string // host-side switch and port
+	VSAN                 int
+	Initiator, Target    string // FCIDs
+	Array, Group         string // the host's datastore storage group
+	PortIdx              int    // the host-side port in Estate.Ports
 }
 
 // Scenario is one demo VM and what the diagnosis should find for it.
@@ -168,6 +178,17 @@ func Build(sc Scale) *Estate {
 	}
 	arrayPortN := map[string]int{}
 	portOf := map[string]int{} // wwpn -> index in e.Ports
+	fcidOf := map[string]string{}
+	swIdx := map[string]int{}
+	for i, n := range e.MDS {
+		swIdx[n] = i
+		// SAN Analytics on every switch but the sixth of each fabric.
+		if !strings.HasSuffix(n, "-06") {
+			fab[n].AnalyticsPorts = []string{"fc1/1-48", "fc2/1-48", "fc9/1-48"}
+		} else {
+			fab[n].AnalyticsNote = "feature analytics is not enabled"
+		}
+	}
 	login := func(sw, wwpn string, vsan int) string {
 		var p string
 		if strings.HasPrefix(wwpn, "50:") { // array ports sit on the last module
@@ -178,7 +199,9 @@ func Build(sc Scale) *Estate {
 		}
 		inv := fab[sw]
 		inv.Ports = append(inv.Ports, mds.Port{Name: p, VSAN: vsan, State: "up", Mode: "F", Speed: "32G"})
-		inv.Logins = append(inv.Logins, mds.Login{Port: p, VSAN: vsan, WWPN: wwpn})
+		fcid := fmt.Sprintf("0x%02x%04x", 0x10+swIdx[sw], len(inv.Logins)+1)
+		fcidOf[wwpn] = fcid
+		inv.Logins = append(inv.Logins, mds.Login{Port: p, VSAN: vsan, WWPN: wwpn, FCID: fcid})
 		e.Ports = append(e.Ports, PortInfo{Switch: sw, Fabric: inv.Fabric, Port: p})
 		portOf[wwpn] = len(e.Ports) - 1
 		return p
@@ -322,6 +345,12 @@ func Build(sc Scale) *Estate {
 				fab[sw].Zones = append(fab[sw].Zones, mds.Zone{VSAN: 10 + 10*f, Zoneset: "zs_" + strings.ToLower(fab[sw].Fabric),
 					Name:    fmt.Sprintf("z_%s_hba%d_%s", name, k, array[len(array)-4:]),
 					Members: []string{wwpn, ap[t*2].wwpn, ap[t*2+1].wwpn}})
+				if len(fab[sw].AnalyticsPorts) > 0 {
+					for _, tp := range ap[t*2 : t*2+2] {
+						e.Flows = append(e.Flows, FlowInfo{Switch: sw, Fabric: fab[sw].Fabric, Port: e.Ports[portOf[wwpn]].Port, VSAN: 10 + 10*f,
+							Initiator: fcidOf[wwpn], Target: fcidOf[tp.wwpn], Array: array, Group: sg, PortIdx: portOf[wwpn]})
+					}
+				}
 			}
 			ex.ESX[name] = kuparashit.Host{PWWNs: wwpns, LUNs: append([]string(nil), clusterLUNs...), Cluster: cluster, FI: dom, VC: vc}
 			hosts = append(hosts, name)

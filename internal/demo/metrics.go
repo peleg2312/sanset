@@ -60,7 +60,7 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil || step <= 0 {
 		step = time.Minute
 	}
-	normal := strings.Contains(q, "[28d]")
+	normal := strings.Contains(q, "[28d]") || strings.Contains(q, "[7d]")
 	// "max_over_time(...[24h])" or a "[24h:15m]" subquery: the worst point of the last day.
 	peak := strings.Contains(q, "max_over_time(") && strings.Contains(q, "[24h")
 	win := windowOf(q)
@@ -70,6 +70,10 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []result{}
 	name := reName.FindString(q)
+	// The flows page asks for ECT as one expression (time over I/Os); answer it whole.
+	if strings.HasPrefix(name, "sanset_mds_flow_") && strings.Contains(q, ") / (") {
+		name = "sanset_mds_flow_ect_ms"
+	}
 	var ms [][]string
 	if i := strings.Index(q, name+"{"); i >= 0 {
 		sel := q[i+len(name)+1:]
@@ -85,7 +89,7 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		res := result{Metric: g.labels}
 		val := func(t float64) float64 {
 			v := g.f(t)
-			if g.counter {
+			if g.counter && !strings.Contains(q, "rate(") { // rate() is already per second
 				v *= win
 			}
 			return v
@@ -279,6 +283,41 @@ func (m *Metrics) series(name, q string) []gen {
 					return math.Max(2, busy*busy/110)
 				}
 				return busy
+			}})
+		}
+	case "sanset_mds_flow_read_ios_total", "sanset_mds_flow_write_ios_total", "sanset_mds_flow_read_time_us_total", "sanset_mds_flow_write_time_us_total",
+		"sanset_mds_flow_read_dal_us_total", "sanset_mds_flow_write_dal_us_total", "sanset_mds_flow_ect_ms":
+		lat := map[string]GroupInfo{}
+		for _, g := range e.Groups {
+			lat[g.Array+"/"+g.Name] = g
+		}
+		glat := func(k string, t float64) float64 {
+			g, ok := lat[k]
+			if !ok {
+				return 0
+			}
+			return g.Base*wobble(g.Name, t) + g.Hot*m.ramp(t) + pattern(g.Pattern, t)
+		}
+		for _, fl := range e.Flows {
+			fl := fl
+			l := map[string]string{"instance": fl.Switch, "fabric": fl.Fabric, "side": "initiator", "port": fl.Port, "vsan": strconv.Itoa(fl.VSAN), "initiator": fl.Initiator, "target": fl.Target}
+			out = append(out, gen{labels: l, counter: name != "sanset_mds_flow_ect_ms", f: func(t float64) float64 {
+				// The array part is the busier of the host's groups; a slow-drain port adds fabric time.
+				arr := max(glat(fl.Array+"/"+fl.Group, t), glat(fl.Array+"/"+fl.Group+"_RDM", t))
+				ect := arr + 0.12
+				if p := e.Ports[fl.PortIdx]; p.TxWait >= 0.1 {
+					ect += 40 * p.TxWait * m.ramp(t)
+				}
+				iops := 90 * wobble(fl.Initiator+fl.Target, t) // per direction
+				switch name {
+				case "sanset_mds_flow_ect_ms":
+					return ect
+				case "sanset_mds_flow_read_ios_total", "sanset_mds_flow_write_ios_total":
+					return iops
+				case "sanset_mds_flow_read_time_us_total", "sanset_mds_flow_write_time_us_total":
+					return iops * ect * 1000
+				}
+				return iops * arr * 0.9 * 1000 // DAL: the array's share
 			}})
 		}
 	case "sanset_powermax_srp_response_time":
