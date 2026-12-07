@@ -167,7 +167,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
             <li className="step ok">
               <button type="button" className="srow fold" aria-expanded={showFine} onClick={() => setShowFine(!showFine)}>
                 <span className="smk" aria-hidden="true">✓</span>
-                <span className="slay">{notable.length ? `${fine.length} other step${fine.length > 1 ? "s" : ""} fine` : `All ${fine.length} steps fine`}</span>
+                <span className="slay">{notable.length ? `${fine.length} other step${fine.length > 1 ? "s" : ""} fine` : atRisk ? `All ${fine.length} steps fast` : `All ${fine.length} steps fine`}</span>
                 <span className="swhy">{fineSummary(fine.map((h) => h.Layer))}</span>
                 <span className="chev" aria-hidden="true" />
               </button>

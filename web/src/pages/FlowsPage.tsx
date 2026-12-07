@@ -211,6 +211,13 @@ export function FlowsPage() {
         </div>
       )}
 
+      {r.data && scatter.length > 0 && (
+        <details className="fz-fold fz-scfold">
+          <summary><span className="fz-chev" />Where the time goes<span className="note">total (ECT) against array (DAL), {num(scatter.length)} flows</span></summary>
+          <div className="fz-scatter"><Scatter pts={scatter} /></div>
+        </details>
+      )}
+
       <section className="pn fz-bar" aria-label="Filters">
         <label className="fz-f">Show
           <select className="sel" value={show} onChange={(e) => set("show", e.target.value)}>
@@ -235,7 +242,7 @@ export function FlowsPage() {
           </select>
         </label>
         <label className="fz-f grow"><span className="sr-only">Filter</span>
-          <FilterInput className="inp" value={dq} aria-label="Filter" placeholder="Filter: host, cluster, WWPN or switch port" onCommit={(v) => set("q", v)} />
+          <FilterInput className="inp" value={dq} aria-label="Filter" placeholder="Host, cluster, WWPN or port" onCommit={(v) => set("q", v)} />
         </label>
       </section>
 
@@ -287,12 +294,6 @@ export function FlowsPage() {
         </section>
       )}
 
-      {r.data && (
-        <section className="pn fz-scatter" aria-labelledby="sc-h">
-          <div className="ph"><h2 id="sc-h">Total (ECT) against array (DAL)</h2><span className="note">{num(scatter.length)} flows</span></div>
-          <div style={{ padding: "10px 14px 14px" }}><Scatter pts={scatter} /></div>
-        </section>
-      )}
     </div>
   );
 }

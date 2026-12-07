@@ -79,11 +79,12 @@ export function ChangePage() {
       <div className="st-head">
         <h1>Check a change<small>verdict per step, before the CAB</small></h1>
       </div>
+      <div className={!r && !check.isPending ? "chk-start" : undefined}>
       <section className="pn">
         <div className="pb">
           <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) check.mutate(text); }}>
             <label htmlFor="plan" className="note">Paste the plan: CAB ticket, email or NAA list. {model ? `${model} reads it; SANset checks each step.` : "SANset finds hosts, switches, ports, fabrics, FIs and NAAs in it."}</label>
-            <textarea id="plan" className="plan-in" rows={8} value={text} onChange={(e) => setText(e.target.value)} placeholder={example} spellCheck={false} />
+            <textarea id="plan" className="plan-in" rows={9} value={text} onChange={(e) => setText(e.target.value)} placeholder={example} spellCheck={false} />
             <div className="plan-actions">
               <button type="submit" className="btn sm primary" disabled={!text.trim() || check.isPending}>{check.isPending ? "Checking…" : "Check the plan"}</button>
               {!text && <button type="button" className="btn sm" onClick={() => { setText(example); check.mutate(example); }}>Try the example</button>}
@@ -105,6 +106,7 @@ export function ChangePage() {
           </p>
         </section>
       )}
+      </div>
       {check.isPending && <span className="skel skel-pn" style={{ height: 220, marginTop: 16 }} aria-hidden="true" />}
       {r && (
         <section className="pn plan-out" aria-live="polite">

@@ -62,7 +62,7 @@ export function Icon({ name }: { name: string }) {
 // Browser tab titles: the page's nav label (first path segment), so many open tabs stay tellable apart.
 const tabTitle: Record<string, string> = {
   "": "Home", ask: "Ask", vms: "Hosts and VMs", hosts: "Host", luns: "LUNs", ocp: "OpenShift volumes", heatmap: "Latency heatmap",
-  neighbours: "Noisy neighbours", fabric: "Fabrics and zones", checks: "Health checks", congestion: "Congestion", flows: "SAN flows",
+  neighbours: "Noisy neighbours", replication: "Replication", optics: "Optics", "switch-health": "Switch health", apps: "Apps", fabric: "Fabrics and zones", checks: "Health checks", congestion: "Congestion", flows: "SAN flows",
   history: "What changed", change: "Check a change", impact: "Maintenance impact", capacity: "Capacity", reclaim: "Reclaim and risks",
   sources: "Sources", settings: "Settings",
 };
@@ -153,7 +153,7 @@ export function Layout() {
           <Item to="/capacity" icon="capacity" label="Capacity" />
           <Item to="/apps" icon="apps" label="Apps" />
           <Item to="/reclaim" icon="reclaim" label="Reclaim and risks" />
-          <span className="grp">Platform</span>
+          <hr className="sep" />
           <Item to="/sources" icon="sources" label="Sources" badge={sourceIssues} tone={sourcesFailing ? "crit" : undefined} />
           <Item to="/settings" icon="settings" label="Settings" />
         </nav>

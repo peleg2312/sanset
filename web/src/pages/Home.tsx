@@ -46,7 +46,8 @@ function Treemap({ e }: { e: Estate }) {
         {shown.map((a) => {
           const st = a.SlowGroups > 0 ? "crit" : drift(a) ? "warn" : "";
           return (
-            <Link key={a.Array} className={`hm-arr ${st}`} to="/heatmap"
+            // An off-normal tile opens its worst storage group's LUNs (as Also off normal does); a calm one the heatmap.
+            <Link key={a.Array} className={`hm-arr ${st}`} to={st && a.Worst ? `/luns?array=${enc(a.Array)}&group=${enc(a.Worst)}` : "/heatmap"}
               title={`${a.Groups} storage groups, worst ${a.Worst} at ${ms(a.WorstNow)}${st ? `, ${ratio(a.Ratio)} normal` : ""}`}>
               <span className="hm-arr-t"><b>{arrayLabel(a.Array)}</b>{st && <em>{ratio(a.Ratio)}</em>}</span>
               <span className="hm-arr-s">{kilo(a.IOPS)} IOPS{st && <span className="note"> · {a.Worst}</span>}</span>
@@ -225,7 +226,8 @@ export function Home() {
               <ul className="hm-rows">
                 {off.slice(0, TOP).map((o) => (
                   <li key={o.Kind + o.System + o.ID}>
-                    <Sev s={o.Ratio >= 4 ? "crit" : "warn"} compact />
+                    {/* Same rule as everywhere else: red only past the slow line, not on ratio alone. */}
+                    <Sev s={latState(o.NowMs, o.NormalMs, e?.SlowMs, e?.SlowRatio) === "crit" ? "crit" : "warn"} compact />
                     <span className="hm-pt">
                       {o.Kind === "sg" ? <Link to={`/luns?array=${enc(o.System)}&group=${enc(o.ID)}`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
                       <span className="note"> {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span>
@@ -234,7 +236,7 @@ export function Home() {
                   </li>
                 ))}
               </ul>
-              {offMore > 0 && <div className="hm-foot"><Link className="more" to={`/ask?q=${enc("What is off normal right now?")}`}>{num(offMore)} more: ask what is off normal</Link></div>}
+              {offMore > 0 && <div className="hm-foot"><Link className="more" to={`/ask?q=${enc("What is off normal right now?")}`}>{num(offMore)} more off normal</Link></div>}
             </>
           )}
         </section>

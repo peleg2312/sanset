@@ -43,7 +43,7 @@ const columns = [
     },
   }),
   col.accessor("Kind", { id: "kind", header: "Used by", size: 250, cell: (c) => usedBy(c.row.original) }),
-  col.accessor("Group", { id: "group", header: "Storage group", size: 170, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <Link className="st-glink" to={`/luns?group=${enc(gkey(c.row.original))}`} title="Only this group's LUNs">{c.getValue()}</Link> : <>{c.getValue()}</>)}{c.row.original.App && <Link className="sub" to={`/apps${qs({ q: c.row.original.App })}`}>{c.row.original.App}</Link>}</> }),
+  col.accessor("Group", { id: "group", header: "Storage group", size: 170, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <Link className="st-glink" to={`/luns?group=${enc(gkey(c.row.original))}`} title="Only this group's LUNs">{c.getValue()}</Link> : <>{c.getValue()}</>)}{c.row.original.App && groupCell(c, <Link className="sub" to={`/apps${qs({ q: c.row.original.App })}`}>{c.row.original.App}</Link>)}</> }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => bytes(c.getValue()) || <span className="muted">–</span> }),
   col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <LatencyCell kind="group" name={gkey(c.row.original)} />) : <span className="muted">–</span> }),
   col.display({ id: "rlat", header: "Group read", size: 95, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <ReadCell kind="group" name={gkey(c.row.original)} />) : <span className="muted">–</span> }),
@@ -103,14 +103,16 @@ export function LunList() {
     ["group", "Storage group"],
   ];
   const active = !!(q || kind || array || slow || group || app);
-  const sortVal = sorts.some(([k]) => k === sort) ? sort : DEF_SORT;
+  // A column header can sort the other way round than the select offers: name it, never show the default instead.
+  const sortExact = sorts.some(([k]) => k === sort);
+  const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1];
   const clear = () => setSp(new URLSearchParams(sort !== DEF_SORT ? { sort } : {}), { replace: true });
   return (
     <>
       <div className="st-head"><h1>LUNs{s && <small>{num(s.LUNs)}</small>}</h1></div>
       <StaleNote types={["unisphere", "powerflex"]} arrays={array || group ? [array || group.split("/")[0]] : undefined} />
 
-      <section className="pn st-bar" aria-label="Filters">
+      <section className="pn st-bar st-lunbar" aria-label="Filters">
         <FilterInput className="inp mono st-q" aria-label="LUN ID or NAA" value={q} placeholder="LUN ID or NAA" onCommit={(v) => set("q", v)} />
         <select className="sel" aria-label="Used by" value={kind} onChange={(e) => set("kind", e.target.value)}>
           <option value="">Any use</option>
@@ -130,8 +132,9 @@ export function LunList() {
         </div>
         {group && <button type="button" className="tog" aria-pressed onClick={() => set("group", "")} title="Remove this filter">{group.split("/")[1]} on {arrayLabel(group.split("/")[0])}</button>}
         {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
-        <select className="sel st-push" aria-label="Sort by" value={sortVal} onChange={(e) => setSort(e.target.value)}>
+        <select className="sel st-push" aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value)}>
           {sorts.map(([k, label]) => <option key={k} value={k}>Sort: {label}</option>)}
+          {!sortExact && <option value={sort}>Sort: {sortFlip ? `${sortFlip}, reversed` : "column"}</option>}
         </select>
       </section>
       {slow && slowGroups.length > 0 && (

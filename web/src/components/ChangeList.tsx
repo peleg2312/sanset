@@ -115,7 +115,7 @@ export function PathChanges({ related, what }: { related: string; what: string }
           {[72, 58, 64].map((w) => <div key={w} className="skel" style={{ height: 18, width: `${w}%` }} />)}
         </div>
       ) : q.isError ? <div className="empty">Change history not available.</div> : rows.length === 0 ? (
-        <div className="empty">Nothing changed on {what} in the last 30 days{q.data.From && new Date(q.data.From) > new Date(Date.now() - 30 * 864e5) ? ` (history starts ${when(q.data.From)})` : ""}.</div>
+        <div className="empty">No changes{q.data.From && new Date(q.data.From) > new Date(Date.now() - 30 * 864e5) ? `; history starts ${when(q.data.From)}` : ""}.</div>
       ) : (
         <>
           <div className="scroll"><ChangeList rows={rows.slice(0, SHOW)} compact /></div>

@@ -8,9 +8,9 @@ import { FilterInput } from "../components/FilterInput";
 const PAGE = 100;
 
 const kinds: { kind: ReplItem["Kind"]; title: string; note: string }[] = [
-  { kind: "srdf", title: "PowerMax SRDF", note: "Per storage group and RDF group. Hourly state; SRDF/A lag every 5 minutes." },
-  { kind: "snapmirror", title: "NetApp SnapMirror", note: "Per relationship, from Harvest. Late when lag is over twice the schedule." },
-  { kind: "snapshots", title: "Snapshot sprawl", note: "SnapVX snapshots per storage group, ONTAP snapshots per volume." },
+  { kind: "srdf", title: "PowerMax SRDF", note: "per storage group and RDF group" },
+  { kind: "snapmirror", title: "NetApp SnapMirror", note: "per relationship" },
+  { kind: "snapshots", title: "Snapshot sprawl", note: "SnapVX per storage group, ONTAP per volume" },
 ];
 
 function dur(s: number | null | undefined): string {
@@ -19,6 +19,11 @@ function dur(s: number | null | undefined): string {
   if (s < 7200) return `${Math.round(s / 60)}m`;
   if (s < 48 * 3600) return `${(s / 3600).toFixed(1).replace(/\.0$/, "")}h`;
   return `${Math.round(s / 86400)}d`;
+}
+
+// "Asynchronous" and "Synchronous" cut off at laptop width; the full word is on hover.
+function shortMode(m: string): string {
+  return m.replace(/^asynchronous/i, "Async").replace(/^synchronous/i, "Sync").replace(/^async_mirror$/i, "async mirror");
 }
 
 function ago(unix: number | null): string {
@@ -40,7 +45,7 @@ function Tile({ title, c, on, click }: { title: string; c: ReplCount; on: boolea
     <button type="button" className={`pn rp-tile${on ? " on" : ""}`} aria-pressed={on} onClick={click}>
       <span className="rp-t">{title}</span>
       <b className={c.Crit ? "crit" : c.Warn ? "warn" : "ok"}>{bad ? num(bad) : "OK"}</b>
-      <small>{bad ? `${num(c.Crit)} critical · ${num(c.Warn)} warning of ${num(c.Total)}` : `${num(c.Total)} checked`}</small>
+      <small>{bad ? `${[c.Crit ? `${num(c.Crit)} critical` : "", c.Warn ? `${num(c.Warn)} warning` : ""].filter(Boolean).join(" · ")} · ${num(c.Total)} checked` : `${num(c.Total)} checked`}</small>
     </button>
   );
 }
@@ -56,7 +61,7 @@ function Row({ it }: { it: ReplItem }) {
         <>
           <td>{it.Group}</td>
           <td><span className="mono" title={it.Remote}>{arrayLabel(it.Remote)}</span></td>
-          <td>{it.Mode}{it.State ? <small className="rp-sub">{it.State}</small> : null}</td>
+          <td title={it.Mode}>{shortMode(it.Mode)}{it.State ? <small className="rp-sub">{it.State}</small> : null}</td>
           <td className={`r${lagBad ? " warn" : ""}`}>{it.LagSec != null ? dur(it.LagSec) : it.Mode.toLowerCase().includes("async") ? "–" : "sync"}</td>
           <td className="r">{it.Tracks ? num(Math.round(it.Tracks)) : "–"}</td>
         </>
@@ -64,7 +69,7 @@ function Row({ it }: { it: ReplItem }) {
       {it.Kind === "snapmirror" && (
         <>
           <td className="mono" title={it.Source}>{it.Source}</td>
-          <td>{it.Schedule || "none"}<small className="rp-sub">{it.Mode}</small></td>
+          <td>{it.Schedule || "none"}<small className="rp-sub">{shortMode(it.Mode)}</small></td>
           <td className={`r${lagBad ? " warn" : ""}`}>{dur(it.LagSec)}</td>
           <td className="r">{ago(it.LastTransfer)}</td>
           <td className="r">{it.TransferBytes ? bytes(it.TransferBytes) : "–"}</td>
@@ -114,7 +119,14 @@ export function ReplicationPage() {
     <>
       <div className="st-head">
         <h1>Replication<small>{bad ? `${num(bad)} problem${bad === 1 ? "" : "s"}` : "all healthy"}</small></h1>
-        <p className="note">SRDF not Synchronized or Consistent, SRDF/A lag over {dur(d.SRDFLagWarn)}, SnapMirror unhealthy or over twice its schedule, {d.SnapWarn}+ snapshots or snapshots past their reserve.</p>
+        <details className="fz-how rp-how">
+          <summary>What counts as a problem</summary>
+          <ul className="fz-expl">
+            <li><b>SRDF</b>: not Synchronized or Consistent, or SRDF/A lag over {dur(d.SRDFLagWarn)}. State hourly, lag every 5 minutes.</li>
+            <li><b>SnapMirror</b>: unhealthy, or lag over twice its schedule (from Harvest).</li>
+            <li><b>Snapshots</b>: {d.SnapWarn}+ on a group or volume, or past their reserve.</li>
+          </ul>
+        </details>
       </div>
       {d.Errors?.length ? <p className="note warn">Some data is missing: {d.Errors.join("; ")}</p> : null}
       <div className="rp-tiles">
@@ -146,7 +158,7 @@ export function ReplicationPage() {
               </thead>
               <tbody>{rows.map((it) => <Row key={`${it.Kind}/${it.System}/${it.Object}/${it.Group}`} it={it} />)}</tbody>
             </table>
-            {rows[0].Severity !== "ok" && <p className="note rp-foot">{rows[0].Text}</p>}
+            {k !== "snapshots" && rows[0].Severity !== "ok" && <p className="note rp-foot">{rows[0].Text}</p>}
           </section>
         );
       })}

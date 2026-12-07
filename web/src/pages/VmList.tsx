@@ -28,7 +28,7 @@ const vmColumns = [
   vmCol.display({ id: "rlat", header: "Read latency", size: 95, meta: { num: true }, cell: (c) => <ReadCell name={c.row.original.Name} /> }),
   vmCol.display({ id: "spark", header: "Last 24 h", size: 80, cell: (c) => <SparkCell name={c.row.original.Name} /> }),
   vmCol.display({ id: "iops", header: "IOPS", size: 75, meta: { num: true }, cell: (c) => <IOPSCell name={c.row.original.Name} /> }),
-  vmCol.accessor("Datastore", { id: "datastore", header: "Datastore and device", size: 165, cell: (c) => (
+  vmCol.accessor("Datastore", { id: "datastore", header: "Datastore and LUN", size: 165, cell: (c) => (
     <span>{c.getValue() || <span className="muted">none</span>}
       {c.row.original.DatastoreNAA && <Link className="sub mono" to={`/luns/${enc(c.row.original.DatastoreNAA)}`}>{platformOf(c.row.original.DatastoreNAA) && platformOf(c.row.original.DatastoreNAA) !== "powermax" ? `${platformName[platformOf(c.row.original.DatastoreNAA)]} ` : ""}{shortNAA(c.row.original.DatastoreNAA)}</Link>}</span>
   ) }),
@@ -135,7 +135,9 @@ export function VmList() {
   const causeRow = cause ? (est.data?.Causes ?? []).find((c) => c.Key === cause) : undefined;
   const causeName = causeRow ? (causeRow.Kind === "group" ? causeRow.Group : `Host side, ${causeRow.Host}`) : cause;
   const sorts = view === "vms" ? vmSorts : hostSorts;
-  const sortVal = sorts.some(([k]) => k === sort) ? sort : sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[0] ?? "";
+  // A column header can sort the other way round than the select offers: name it, never a wrong label.
+  const sortExact = sorts.some(([k]) => k === sort);
+  const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1].split(",")[0];
 
   return (
     <>
@@ -173,8 +175,9 @@ export function VmList() {
         </select>
         {view === "vms" && <AppSelect value={f.app} onChange={(v) => set("app", v)} count={(a) => a.VMs} />}
         {!(view === "vms" && show === "slow") && (
-          <select className="sel sort pt-sortsel" aria-label="Sort by" value={sortVal} onChange={(e) => set("sort", e.target.value)}>
+          <select className="sel sort pt-sortsel" aria-label="Sort by" value={sort} onChange={(e) => set("sort", e.target.value)}>
             {sorts.map(([k, label]) => <option key={k} value={k}>Sort: {label}</option>)}
+            {!sortExact && <option value={sort}>Sort: {sortFlip ? `${sortFlip}, reversed` : "column"}</option>}
           </select>
         )}
         {view === "vms" && (
@@ -261,13 +264,13 @@ function SlowTable({ e, q, vc, cluster, cause, app, onClear }: { e?: Estate; q: 
       <p className="note pt-count">{num(e.SlowTotal)} slow VMs: write ≥ {e.SlowMs} ms and ≥ ×{e.SlowRatio} their 4-week normal{e.SlowTotal > (e.Slow ?? []).length ? ` · slowest ${num((e.Slow ?? []).length)} shown` : ""}{rows.length !== (e.Slow ?? []).length ? ` · ${num(rows.length)} match` : ""}</p>
       <div ref={box} className="scroll pt-box" tabIndex={0} aria-label="Slow VMs table" style={{ maxHeight: `max(360px, calc(100dvh - ${top}px - 16px))` }}>
         <table>
-          <thead><tr>{th("name", "VM", false)}<th>Cluster and host</th>{th("now", "Write latency")}{th("normal", "Normal")}{th("ratio", "×normal")}<th>Last 24 h</th><th>Cause</th><th>Fabrics</th></tr></thead>
+          <thead><tr>{th("name", "VM and app", false)}<th>Cluster and host</th>{th("now", "Write latency")}{th("normal", "Normal")}{th("ratio", "×normal")}<th>Last 24 h</th><th>Cause</th><th>Fabrics</th></tr></thead>
           <tbody>
             {rows.map((v, i) => {
               const c = causes.get(v.Cause);
               return (
                 <tr key={`${v.VC}/${v.Name}`} className={i === 0 && sk === "now" && desc ? "hot" : undefined}>
-                  <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}><b>{v.Name}</b></Link>{v.App && <span className="sub">{v.App}</span>}</td>
+                  <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}><b>{v.Name}</b></Link>{v.App && <Link className="sub" to={`/apps${qs({ q: v.App })}`}>{v.App}</Link>}</td>
                   <td>{v.Cluster}<Link className="sub" to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link></td>
                   <td className="n crit">{ms(v.Now)}</td>
                   <td className="n">{ms(v.Normal)}</td>

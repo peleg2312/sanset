@@ -104,7 +104,7 @@ function GroupBreakdown({ p, groups }: { p: Pool; groups: ArrayGroup[] }) {
   return (
     <div className="pb">
       <div className="treemap st-treemap" style={{ padding: 0, marginBottom: 6 }}>
-        <div className="tm" style={{ flex: `${p.Used} 1 0`, background: "var(--ink)", color: "#fff" }}><b>{p.Name}</b>{bytes(p.Used)} of {bytes(p.Total)} used</div>
+        <div className="tm" style={{ flex: `${p.Used} 1 0`, background: "var(--ink)", color: "#fff" }}><b>{bytes(p.Used)} used</b>{Math.round((p.Used / (p.Total || 1)) * 100)}% of {bytes(p.Total)}</div>
         <div className="tm rest" style={{ flex: `${Math.max(free, p.Total * 0.08)} 1 0` }}>{bytes(free)} free</div>
       </div>
       <ul className="st-grow" style={{ padding: 0 }}>
@@ -164,7 +164,7 @@ function PoolsView() {
       {q.data.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
       <section className="pn st-bar" aria-label="Filters">
         <p className="st-lead" style={{ flexBasis: 240 }}>
-          {first ? <>{first.Name} on {label(first)} fills first, in about <b className={first.DaysLeft !== null && first.DaysLeft < warn ? "crit" : first.DaysLeft !== null && first.DaysLeft < 2 * warn ? "warn" : undefined}>{days(first.DaysLeft)} days</b>.</> : "No pool is growing toward full."}
+          {first ? <>{label(first)} <span className="muted" style={{ fontWeight: 500 }}>{first.Name}</span> fills first, in about <b className={first.DaysLeft !== null && first.DaysLeft < warn ? "crit" : first.DaysLeft !== null && first.DaysLeft < 2 * warn ? "warn" : undefined}>{days(first.DaysLeft)} days</b>.</> : "No pool is growing toward full."}
           {under > 1 && <span className="note"> {under} pools under {warn} days.</span>}
         </p>
         <select className="sel st-push" style={fit} aria-label="Platform" value={platform} onChange={(e) => set({ platform: e.target.value, pool: "" })}>
@@ -184,7 +184,7 @@ function PoolsView() {
         ) : (
           <div className="scroll">
             <table className="st-tbl">
-              <thead><tr><th>Pool</th><th>Array</th><th className="n">Used</th><th className="n">Growth / month</th><th style={{ width: "32%" }}>Days until full</th><th className="n">Subscribed</th></tr></thead>
+              <thead><tr><th>Array</th><th>Pool</th><th className="n">Used</th><th className="n">Growth / month</th><th style={{ width: "32%" }}>Days until full</th><th className="n">Subscribed</th></tr></thead>
               <tbody>
                 {shown.map((p) => {
                   const d = p.DaysLeft;
@@ -192,8 +192,8 @@ function PoolsView() {
                   return (
                     <tr key={key(p)} aria-selected={sel === p} onClick={() => setPick(key(p))}
                       style={{ cursor: "pointer", ...(sel === p ? { background: "var(--sand-2)", boxShadow: "inset 3px 0 0 var(--ink)" } : {}) }}>
-                      <td><button type="button" className="linkish" aria-pressed={sel === p} onClick={(e) => { e.stopPropagation(); setPick(key(p)); }}><b>{p.Name}</b></button>{p.Platform !== "powermax" && <span className="muted"> {platformName[p.Platform]}</span>}</td>
-                      <td>{label(p)}</td>
+                      <td><button type="button" className="linkish" style={{ textDecoration: "none" }} aria-pressed={sel === p} title={`Show ${p.Name} on ${label(p)} below`} onClick={(e) => { e.stopPropagation(); setPick(key(p)); }}><b>{label(p)}</b></button>{p.Platform !== "powermax" && <span className="muted"> {platformName[p.Platform]}</span>}</td>
+                      <td className="muted">{p.Name}</td>
                       <td className="n">{bytes(p.Used)} of {bytes(p.Total)}</td>
                       <td className="n">{p.GrowthPerDay > 0 ? "+" : ""}{bytes(Math.abs(p.GrowthPerDay * 30)) || "0"}{p.GrowthPerDay < 0 ? " less" : ""}</td>
                       <td>
@@ -223,7 +223,7 @@ function PoolsView() {
       {sel && (
         <div className="cols">
           <section className="pn">
-            <div className="ph"><h2>Storage groups<span className="count">{sel.Name} on {label(sel)}</span></h2></div>
+            <div className="ph"><h2>Storage groups<span className="count">{label(sel)} {sel.Name}</span></h2></div>
             {sel.Platform === "powermax" ? <GroupBreakdown p={sel} groups={gq.data ?? []} /> : <div className="pb note">Breakdown by storage group is for PowerMax pools.</div>}
           </section>
           <section className="pn">

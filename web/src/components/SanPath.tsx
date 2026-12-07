@@ -1,4 +1,4 @@
-import { useMemo, useState, type JSX } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
 import { arrayLabel, enc, latState, ms, shortNAA, type FEPortHealth, type GroupHealth, type HopHealth, type Measure, type PathRow, type Platform, type PortHealth, type VolumeHealth } from "../api";
 
@@ -15,7 +15,6 @@ export type PathMode = "grouped" | "all" | "problems";
 export type Problem = { n: number; state: "crit" | "warn"; at: string; also?: string[]; title: string; text: string; link?: { to: string; label: string } };
 
 const COL = 145, W = 124, H = 70, X0 = 10, ROW = 82, RSTEP = 84;
-const colX = (i: number) => X0 + i * COL;
 const FAB: Record<string, { stroke: string; text: string }> = {
   IP: { stroke: "#2f7d6d", text: "#2f7d6d" },
   A: { stroke: "#4b3a9c", text: "#4b3a9c" },
@@ -35,7 +34,7 @@ export const worst = (...s: State[]): State => RANK.find((x) => s.includes(x)) ?
 /** One device the VM uses, with what every path to it says. */
 export type Disk = {
   naa: string; via: string; array: string; device: string; group: string;
-  paths: number; seen: number; fabrics: string[];
+  paths: number; seen: number; up: number; fabrics: string[]; // up: seen on a working path (HBA logged in, or SDC over IP)
   platform: Platform; ip: boolean; // ip: PowerFlex, reached over IP by the SDC (no FC path)
   pfSystem: string; pfPool: string; pfVolume: string;
 };
@@ -45,13 +44,14 @@ export function disksOf(paths: PathRow[]): Disk[] {
   for (const p of paths) {
     let d = by.get(p.NAA);
     if (!d) {
-      d = { naa: p.NAA, via: p.Via, array: p.Array, device: p.Device || p.PFVolume || "", group: (p.StorageGroups ?? [])[0] ?? "", paths: 0, seen: 0, fabrics: [],
+      d = { naa: p.NAA, via: p.Via, array: p.Array, device: p.Device || p.PFVolume || "", group: (p.StorageGroups ?? [])[0] ?? "", paths: 0, seen: 0, up: 0, fabrics: [],
         platform: p.Platform ?? "", ip: p.WWPN === "", pfSystem: p.PFSystem ?? "", pfPool: p.PFPool ?? "", pfVolume: p.PFVolume ?? "" };
       by.set(p.NAA, d);
     }
     d.paths++;
     if (p.HostSeesLUN) {
       d.seen++;
+      if (p.Switch || p.WWPN === "" || p.FabricPolled === false) d.up++;
       if (p.Switch && p.Fabric && !d.fabrics.includes(p.Fabric)) d.fabrics.push(p.Fabric);
       if (p.WWPN === "" && !d.fabrics.includes("IP")) d.fabrics.push("IP");
     }
@@ -308,10 +308,25 @@ export function SanPath(props: {
   const { vm, paths, disks, selected, hops, mode, problems, onSelect } = props;
   const nav = useNavigate();
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  // Below about 1000 px (a 1180 px laptop) the fabric interconnect column folds into the HBA card
+  // and the columns close up, so the drawing scales down less and its text stays readable.
+  const box = useRef<HTMLDivElement>(null);
+  const [boxW, setBoxW] = useState(0);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    setBoxW(el.clientWidth);
+    const ro = new ResizeObserver(([e]) => setBoxW(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [paths.length === 0]);
   const ports = useMemo(() => new Map((hops?.Ports ?? []).map((p) => [`${p.Switch}/${p.Port}`, p])), [hops]);
   const fe = useMemo(() => new Map((hops?.FEPorts ?? []).map((f) => [`${f.Array}/${f.Port}`, f])), [hops]);
   const groups = useMemo(() => new Map((hops?.Groups ?? []).map((g) => [gkey(g.Array, g.Name), g])), [hops]);
   const vols = useMemo(() => new Map((hops?.Volumes ?? []).map((v) => [v.NAA, v])), [hops]);
+  const compact = boxW > 0 && boxW < 1000;
+  const step = compact ? 138 : COL;
+  const cx = (i: number) => X0 + (compact && i >= 3 ? i - 1 : i) * step;
   if (paths.length === 0) return <div className="empty">No path: the VM has no host or no LUN in the inventory.</div>;
   const sel = selected ? paths.filter((p) => p.NAA === selected) : paths;
   const selDisks = selected ? disks.filter((d) => d.naa === selected) : disks;
@@ -468,20 +483,20 @@ export function SanPath(props: {
   const vmSt = latState(hops?.Write.Now, hops?.Write.Normal, hops?.SlowMs, hops?.SlowRatio);
   const selDisk = disks.find((d) => d.naa === selected);
   card({ label: selected ? `VM, ${selDisk?.via === "rdm" ? "RDM" : "datastore"}` : `VM, ${disks.length} disk${disks.length === 1 ? "" : "s"}`, value: vm.Name,
-    sub: hops?.Write.Now != null ? `W ${ms(hops.Write.Now)}${hops.ReadNow != null ? `, R ${hops.ReadNow.toFixed(1)}` : ""}` : hops ? "no Aria samples" : "", state: vmSt === "none" ? "ok" : vmSt }, colX(0), midY, "vm");
+    sub: hops?.Write.Now != null ? `W ${ms(hops.Write.Now)}${hops.ReadNow != null ? `, R ${hops.ReadNow.toFixed(1)}` : ""}` : hops ? "no Aria samples" : "", state: vmSt === "none" ? "ok" : vmSt }, cx(0), midY, "vm");
   const upF = [...new Set(rowsAll.filter((r) => r.hba.state !== "crit" && r.fabric).map((r) => r.fabric))];
   const downH = new Set(rowsAll.filter((r) => r.hba.state === "crit").map((r) => r.wwpn)).size;
   card({ at: "host", label: "ESXi", value: vm.Host || "unknown", to: vm.Host ? `/hosts/${enc(vm.VC)}/${enc(vm.Host)}` : undefined,
     sub: !rowsAll.length && ipDisks.length ? "PowerFlex SDC" : upF.length === 1 ? `fabric ${upF[0]} only` : downH ? `${downH} HBA${downH > 1 ? "s" : ""} down` : `${new Set(rowsAll.map((r) => r.wwpn)).size} HBAs up`,
-    state: rowsAll.length && (upF.length === 1 || downH) ? "crit" : "ok" }, colX(1), midY, "esx");
-  lines.push(<path key="l-vm" className="ln" pathLength={1} d={`M${colX(0) + W},${midY} L${colX(1)},${midY}`} stroke="#1e1b2e" strokeWidth={3} fill="none" />);
+    state: rowsAll.length && (upF.length === 1 || downH) ? "crit" : "ok" }, cx(1), midY, "esx");
+  lines.push(<path key="l-vm" className="ln" pathLength={1} d={`M${cx(0) + W},${midY} L${cx(1)},${midY}`} stroke="#1e1b2e" strokeWidth={3} fill="none" />);
 
-  const sx = colX(1) + W, ex = colX(5) + W;
+  const sx = cx(1) + W, ex = cx(5) + W;
   lanes.forEach((l, li) => {
     const fc = FAB[l.f] ?? FAB[""];
     const y0 = laneY[li];
     if (!(l.f === "IP" && lanes.length === 1)) nodes.push( // an IP-only path: the column head already says SDC over IP
-      <text key={`lt-${l.f}`} x={colX(2) - 2} y={li === 0 ? y0 + 17 : y0 + laneH[li] - 8} fontSize={11.5} fontWeight={600} fill={fc.text}>
+      <text key={`lt-${l.f}`} x={cx(2) - 2} y={li === 0 ? y0 + 17 : y0 + laneH[li] - 8} fontSize={11.5} fontWeight={600} fill={fc.text}>
         {l.f === "IP" ? "IP network (PowerFlex)" : `${l.f ? `Fabric ${l.f}` : "Fabric unknown"}: ${l.up} of ${l.hbas} HBA${l.hbas === 1 ? "" : "s"} up${mode === "all" ? `, ${l.total} paths` : ""}`}
       </text>,
     );
@@ -494,15 +509,15 @@ export function SanPath(props: {
       );
     }
     if (l.rows.length === 0) {
-      nodes.push(<text key={`none-${l.f}`} x={colX(2)} y={y0 + 50} fontSize={13} fill="#6a6175">No problems on this fabric.</text>);
+      nodes.push(<text key={`none-${l.f}`} x={cx(2)} y={y0 + 50} fontSize={13} fill="#6a6175">No problems on this fabric.</text>);
     }
     l.rows.forEach((r, ri) => {
       const cy = rowCY(li, ri);
       if (r.collapsed === -1) { // the IP lane: one wide card, lines to the PowerFlex boxes
-        const x = colX(2), yy = cy - H / 2;
+        const x = cx(2), yy = cy - H / 2;
         const bad = r.state === "crit";
         lines.push(<path key={`ln-${r.key}`} className="ln" pathLength={1} d={route(sx, midY, sx + 10.5, cy, x)} stroke={bad ? "#cf3f1c" : "#2f7d6d"} strokeWidth={3} strokeDasharray="1 7" strokeLinecap="round" fill="none" />);
-        right.forEach((n, k) => n.ip && lines.push(<path key={`lr-ip-${k}`} className="ln" pathLength={1} d={route(ex, cy, ex + 10.5, rightCY(k), colX(6))} stroke="#2f7d6d" strokeOpacity={0.6} strokeWidth={2} strokeDasharray="1 6" strokeLinecap="round" fill="none" />));
+        right.forEach((n, k) => n.ip && lines.push(<path key={`lr-ip-${k}`} className="ln" pathLength={1} d={route(ex, cy, ex + 10.5, rightCY(k), cx(6))} stroke="#2f7d6d" strokeOpacity={0.6} strokeWidth={2} strokeDasharray="1 6" strokeLinecap="round" fill="none" />));
         lines.push(<path key={`ip-${r.key}`} d={`M${x + 6},${cy} L${ex},${cy}`} stroke="#2f7d6d" strokeOpacity={0.5} strokeWidth={2} strokeDasharray="1 7" strokeLinecap="round" fill="none" />);
         nodes.push(
           <g key={`ipc-${r.key}`} className="cd">
@@ -514,8 +529,8 @@ export function SanPath(props: {
         return;
       }
       if (r.collapsed) {
-        lines.push(<path key={`ln-${r.key}`} d={route(sx, midY, sx + 10.5, cy, colX(2))} stroke={fc.stroke} strokeWidth={2} strokeDasharray="3 5" fill="none" />);
-        const x = colX(2), yy = cy - H / 2;
+        lines.push(<path key={`ln-${r.key}`} d={route(sx, midY, sx + 10.5, cy, cx(2))} stroke={fc.stroke} strokeWidth={2} strokeDasharray="3 5" fill="none" />);
+        const x = cx(2), yy = cy - H / 2;
         const expand = () => setOpen({ ...open, [l.f]: true });
         nodes.push(
           <g key={`more-${r.key}`} className="cd pick" role="button" tabIndex={0} aria-label={`Show ${r.collapsed} more paths on fabric ${l.f}`}
@@ -530,23 +545,23 @@ export function SanPath(props: {
       const broken = r.hba.state === "crit" || r.target.at?.startsWith("zone:");
       lines.push(<path key={`ln-${r.key}`} className={broken ? undefined : "ln"} pathLength={1} d={route(sx, midY, sx + 10.5, cy, ex)} stroke={broken ? "#cf3f1c" : fc.stroke} strokeWidth={3} strokeDasharray={broken ? "6 6" : undefined} fill="none" strokeLinecap="round" />);
       if (!broken) {
-        lines.push(<path key={`fl-${r.key}`} className="fl" d={`M${colX(2)},${cy} L${ex},${cy}`} stroke="#fff" strokeWidth={1.6} fill="none" />);
-        right.forEach((n, k) => !n.ip && lines.push(<path key={`lr-${r.key}-${k}`} className="ln" pathLength={1} d={route(ex, cy, ex + 10.5, rightCY(k), colX(6))} stroke={fc.stroke} strokeOpacity={0.5} strokeWidth={2} fill="none" />));
+        lines.push(<path key={`fl-${r.key}`} className="fl" d={`M${cx(2)},${cy} L${ex},${cy}`} stroke="#fff" strokeWidth={1.6} fill="none" />);
+        right.forEach((n, k) => !n.ip && lines.push(<path key={`lr-${r.key}-${k}`} className="ln" pathLength={1} d={route(ex, cy, ex + 10.5, rightCY(k), cx(6))} stroke={fc.stroke} strokeOpacity={0.5} strokeWidth={2} fill="none" />));
       }
-      card(r.hba, colX(2), cy, `h-${r.key}`);
-      card(r.fi, colX(3), cy, `f-${r.key}`);
-      card(r.port, colX(4), cy, `p-${r.key}`);
-      card(r.target, colX(5), cy, `t-${r.key}`);
+      card(compact && r.fi.value !== "unknown" ? { ...r.hba, label: `${r.fi.label} ${r.fi.value}` } : r.hba, cx(2), cy, `h-${r.key}`);
+      if (!compact) card(r.fi, cx(3), cy, `f-${r.key}`);
+      card(r.port, cx(4), cy, `p-${r.key}`);
+      card(r.target, cx(5), cy, `t-${r.key}`);
     });
   });
 
   right.forEach((n, i) => {
     const cy = rightCY(i);
     const hot = n.device.state === "crit" || n.group.state === "crit";
-    lines.push(<path key={`gd-${n.key}`} className="ln" pathLength={1} d={`M${colX(6) + W},${cy} L${colX(7)},${cy}`} stroke={hot ? "#cf3f1c" : "#1e1b2e"} strokeWidth={hot ? 5 : 3} fill="none" strokeLinecap="round" />);
-    if (hot) lines.push(<path key={`gh-${n.key}`} className="hot" d={`M${colX(6) + W},${cy} L${colX(7)},${cy}`} stroke="#fff" strokeWidth={2} fill="none" strokeLinecap="round" />);
-    card(n.group, colX(6), cy, `g-${n.key}`);
-    card(n.device, colX(7), cy, `d-${n.key}`, n.pick ? () => onSelect(n.pick!) : undefined);
+    lines.push(<path key={`gd-${n.key}`} className="ln" pathLength={1} d={`M${cx(6) + W},${cy} L${cx(7)},${cy}`} stroke={hot ? "#cf3f1c" : "#1e1b2e"} strokeWidth={hot ? 5 : 3} fill="none" strokeLinecap="round" />);
+    if (hot) lines.push(<path key={`gh-${n.key}`} className="hot" d={`M${cx(6) + W},${cy} L${cx(7)},${cy}`} stroke="#fff" strokeWidth={2} fill="none" strokeLinecap="round" />);
+    card(n.group, cx(6), cy, `g-${n.key}`);
+    card(n.device, cx(7), cy, `d-${n.key}`, n.pick ? () => onSelect(n.pick!) : undefined);
   });
 
   // Where the time goes: the array's share is its storage group's latency;
@@ -566,8 +581,8 @@ export function SanPath(props: {
       </g>
     );
     nodes.push(<text key="where" x={X0} y={by - 12} fontSize={12} fontWeight={600} fill="#6a6175">{`Where the ${ms(vmNow)} goes`}</text>);
-    nodes.push(brk(colX(0), ex, `${rowsAll.length ? "Guest, host queue and fabric" : "Guest, host and IP network"} ${ms(rest)}`, restHot, "b1"));
-    nodes.push(brk(colX(6), colX(7) + W, `Array ${ms(arrNow)}`, arrHot, "b2"));
+    nodes.push(brk(cx(0), ex, `${rowsAll.length ? "Guest, host queue and fabric" : "Guest, host and IP network"} ${ms(rest)}`, restHot, "b1"));
+    nodes.push(brk(cx(6), cx(7) + W, `Array ${ms(arrNow)}`, arrHot, "b2"));
   }
 
   // Column heads follow what is drawn: no FC heads over a PowerFlex-only (SDC over IP) path,
@@ -576,16 +591,16 @@ export function SanPath(props: {
   const only = plats.size === 1 ? [...plats][0] : "";
   const groupHead = only === "netapp" ? "NetApp volume" : only === "powerflex" ? "PowerFlex pool" : only === "powermax" || !only && !plats.has("netapp") && !plats.has("powerflex") ? "Storage group" : "Group, volume or pool";
   const devHead = only === "netapp" ? "NetApp LUN" : only === "powerflex" ? "PowerFlex volume" : "LUN";
-  const fcHeads = rowsAll.length ? ["HBA", "Fabric interconnect", "MDS switch port", only === "netapp" ? "NetApp LIF" : "Array port"] : [];
-  const heads: [string, number][] = [["VM", colX(0) + W / 2], ["ESXi host", colX(1) + W / 2],
-    ...(fcHeads.length ? fcHeads.map((h, i): [string, number] => [h, colX(2 + i) + W / 2]) : [["SDC over IP", (colX(2) + ex) / 2] as [string, number]]),
-    [groupHead, colX(6) + W / 2], [devHead, colX(7) + W / 2]];
+  const fcHeads = rowsAll.length ? ([["HBA", 2], ["Fabric interconnect", 3], ["MDS switch port", 4], [only === "netapp" ? "NetApp LIF" : "Array port", 5]] as [string, number][]).filter(([, i]) => !(compact && i === 3)) : [];
+  const heads: [string, number][] = [["VM", cx(0) + W / 2], ["ESXi host", cx(1) + W / 2],
+    ...(fcHeads.length ? fcHeads.map(([h, i]): [string, number] => [compact && i === 2 ? "HBA and FI" : h, cx(i) + W / 2]) : [["SDC over IP", (cx(2) + ex) / 2] as [string, number]]),
+    [groupHead, cx(6) + W / 2], [devHead, cx(7) + W / 2]];
   const what = selDisk ? `LUN ${devName(selDisk)}` : `all ${disks.length} disks`;
   return (
-    <div style={{ overflowX: "auto" }}>
+    <div ref={box} style={{ overflowX: "auto" }}>
       {/* Fits a 1180 px laptop without a sideways scroll (the LUN column was cut off); scrolls only below that. */}
       <div style={{ minWidth: 820, padding: "8px 12px 4px" }}>
-        <svg className="sp" viewBox={`0 0 1180 ${height}`} style={{ width: "100%", height: "auto", display: "block" }} role="img"
+        <svg className="sp" viewBox={`0 0 ${cx(7) + W + (compact ? 20 : 31)} ${height}`} style={{ width: "100%", height: "auto", display: "block" }} role="img"
           aria-label={`SAN path for ${vm.Name}, ${what}: ${lanes.map((l) => `fabric ${l.f || "unknown"} ${l.up} of ${l.hbas} HBAs up`).join(", ")}${problems.length ? `; ${problems.length} problem${problems.length > 1 ? "s" : ""}` : ""}`}>
           {heads.map(([h, x]) => <text key={h} x={x} y={20} textAnchor="middle" fontSize={12} fontWeight={600} fill="#6a6175">{h}</text>)}
           {lines}

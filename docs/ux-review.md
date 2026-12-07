@@ -55,3 +55,13 @@ accessibility, speed feel. Fixed:
 - What changed: filters on one row; Optics page in the fabric style; Flows 25 rows per page.
 - Capacity forecast legend matches the latency chart; Reclaim explains "Check" once per type.
 - Sidebar stays in view while the page scrolls; Ask "Right now" list left-aligned.
+
+## Round 6 (new pages from other threads included)
+- Sidebar fits a 760 px laptop with 24 items, no cut labels; stale-source badge matches the header.
+- Duplicate CSS from merges cleaned up.
+- SAN path folds the FI column into the HBA card below 1000 px, so text stays readable at 1180.
+- VM disks show working paths ("1 of 2, A only"), matching the Paths tile.
+- LUN masking: one row per initiator; filters in the URL.
+- Switch health, Replication, Apps and Idle storage brought to the shared look (folded explanations, quiet pass cells, no sideways scroll).
+- Capacity pools lead with the array; Reclaim headline honest ("181 TB in 422 candidates, 2 safe now").
+- Impact start screen adds fabric interconnects; Flows scatter folded above the table.

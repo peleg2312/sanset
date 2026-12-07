@@ -26,6 +26,8 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
     queryKey: ["search", dq],
     queryFn: ({ signal }) => api<{ Hits: Hit[] | null; TookMs: number }>(`/api/search${qs({ q: dq, limit: 12 })}`, signal),
     enabled: dq.length >= 2,
+    // Keep the last hits while the next keystroke's answer is on its way: no empty flash, no list jump.
+    placeholderData: (prev) => prev,
   });
   const hits = res.data?.Hits ?? [];
 
@@ -81,7 +83,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
           if (e.key === "ArrowDown") setSel((s) => Math.min(s + 1, hits.length - 1));
           else if (e.key === "ArrowUp") setSel((s) => Math.max(s - 1, 0));
           else if (e.key === "Enter" && hits[sel]) go(hits[sel]);
-          else if (e.key === "Enter" && res.isSuccess && hits.length === 0 && dq) askIt();
+          else if (e.key === "Enter" && res.isSuccess && !res.isPlaceholderData && hits.length === 0 && dq) askIt();
           // Escape closes the list; a second Escape clears the box and hands the keys back to the page.
           else if (e.key === "Escape" && open && dq.length >= 2) setOpen(false);
           else if (e.key === "Escape") { setQ(""); input.current?.blur(); }
@@ -112,7 +114,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
             </a>
           ))}
           {res.isPending && <div className="note" style={{ padding: "10px 14px" }} role="status">Searching…</div>}
-          {res.isSuccess && hits.length === 0 && (
+          {res.isSuccess && !res.isPlaceholderData && hits.length === 0 && (
             <div className="drop-none">
               No name matches “{dq}”.{" "}
               <a href={`/ask${qs({ q: dq })}`} onMouseDown={(e) => { e.preventDefault(); askIt(); }}>Ask SANset instead ›</a>

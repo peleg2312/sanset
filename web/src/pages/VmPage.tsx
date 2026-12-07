@@ -70,7 +70,7 @@ export function VmPage() {
   const critTop = top && top.state === "crit" && !(slowCause && (top.at.startsWith("group:") || top.at.startsWith("fe:") || top.at.startsWith("port:") || top.at === "host" || top.at.startsWith("dev:")));
   const topLink = top?.link ? { to: top.link.to === "/hosts" ? `/hosts/${enc(vc)}/${enc(d.Host)}` : top.link.to, label: top.link.label } : undefined;
   const showCallout = critTop && (dg.isError || (dg.isSuccess && dg.data.VM.Slow));
-  const risk: PathRisk | undefined = critTop && dg.isSuccess && !dg.data.VM.Slow ? { title: cap(headline(top!)).replace(/\b(?:[0-9a-f]{2}:){6}([0-9a-f]{2}:[0-9a-f]{2})\b/i, "…$1"), text: shortWhy(top!, d.Host), link: topLink } : undefined;
+  const risk: PathRisk | undefined = critTop && dg.isSuccess && !dg.data.VM.Slow ? { title: shortWWN(cap(headline(top!))), text: shortWhy(top!, d.Host), link: topLink } : undefined;
 
   return (
     <>
@@ -112,7 +112,7 @@ export function VmPage() {
 
       {showCallout && (
         <section className="callout crit slim" aria-label="Fix first">
-          <p><b>Fix first:</b> {headline(top!)}. {shortWhy(top!, d.Host)}</p>
+          <p><b>Fix first:</b> {shortWWN(headline(top!))}. {shortWhy(top!, d.Host)}</p>
           {topLink && <Link className="btn sm" to={topLink.to}>{topLink.label}</Link>}
         </section>
       )}
@@ -250,6 +250,13 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** One short line per numbered problem under the SAN path; the diagnosis above carries the explanation. */
 function brief(p: Problem): string {
+  return shortWWN(briefLong(p));
+}
+
+/** WWNs as their last two bytes ("HBA …6e:10"), as in the verdict above; the full WWN stays in the row's tooltip. */
+const shortWWN = (s: string) => s.replace(/\b(?:[0-9a-f]{2}:){6}([0-9a-f]{2}:[0-9a-f]{2})\b/gi, "…$1");
+
+function briefLong(p: Problem): string {
   const t = p.text.replace(/\.$/, "");
   if (p.at.startsWith("hba:")) return `${p.title} not logged in`;
   if (p.at.startsWith("zone:")) return `${p.title} in no zone`;
@@ -387,7 +394,7 @@ function DiskTable({ disks, selected, hops, onSelect, filter: urlFilter, onFilte
                   <td><b className="sg">{where}</b><span className="sub">{sub}</span></td>
                   <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
                   <td className="n">{ms(h?.Read)}</td>
-                  <td className={`n${blind ? " crit" : ""}`}>{x.ip ? (x.seen ? "SDC" : <>SDC<span className="sub">not seen</span></>) : `${x.seen} of ${x.paths}`}{!x.ip && x.fabrics.length === 1 && <span className="sub warn">{x.fabrics[0]} only</span>}</td>
+                  <td className={`n${blind ? " crit" : x.up < x.paths ? " warn" : ""}`} title={x.up < x.seen ? `${x.seen - x.up} more path${x.seen - x.up > 1 ? "s" : ""} through an HBA that is not logged in` : undefined}>{x.ip ? (x.seen ? "SDC" : <>SDC<span className="sub">not seen</span></>) : `${x.up} of ${x.paths}`}{!x.ip && x.fabrics.length === 1 && <span className="sub warn">{x.fabrics[0]} only</span>}</td>
                   {disks.length > 1 && <td className="n"><button className="lnk" type="button" aria-pressed={selected === x.naa} onClick={() => onSelect(selected === x.naa ? "" : x.naa)}>{selected === x.naa ? "Show all" : "Path"}</button></td>}
                 </tr>
               );

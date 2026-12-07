@@ -253,3 +253,38 @@ button.fz-k[aria-pressed="true"] { border-color: var(--warning); background: #fd
 .cg-tbl.sh-grid th:nth-child(n+2) { width: 9%; }
 .cg-tbl.sh-find th:nth-child(2) { width: 20%; }
 .cg-tbl.sh-find th:nth-child(3) { width: auto; }
+
+/* Switch health: section counts sit apart from the title; Pass is a quiet dot; check names wrap at laptop width. */
+.cg-sec .ph h2 small { font: 500 13px Inter, sans-serif; color: var(--muted); margin-left: 8px; }
+.sh-pass { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); opacity: .45; vertical-align: middle; }
+.sh-grid tbody tr:hover .sh-pass { opacity: .8; }
+.cg-tbl.sh-find td:nth-child(2) { white-space: normal; overflow: visible; }
+.cg-tbl.sh-find th:nth-child(2) { width: 24%; }
+.fz .sh-grid td { padding: 7px 10px; }
+.fz-how code { font-size: 12px; }
+
+/* Replication: the rule list folds beside the title; tiles as slim as the KPI rows elsewhere. */
+.st-head .rp-how { margin: 0; align-self: baseline; }
+.st-head .rp-how[open] { flex-basis: 100%; }
+.rp-tile { padding: 9px 14px; }
+.rp-tile b { font-size: 21px; line-height: 1.2; }
+.rp-sec .ph .note { font-size: 12.5px; }
+
+/* Flows: the scatter folds above the table (a side check, one click away); filters stay on one row at 1180. */
+.fz-scfold .fz-scatter { max-width: 560px; padding: 10px 14px 14px; }
+.fz-bar .fz-f.grow { min-width: 160px; }
+.fz-bar .fz-f.grow .inp { width: 100%; }
+
+/* Impact start: switches per fabric and every FI side, one click each, side by side. */
+.fz-start { grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); }
+.fz-start-fi .fz-rows { max-height: 216px; overflow-y: auto; }
+.fz-start-fi .fz-rows > li { padding: 4px 0; align-items: center; }
+.fz-start-fi .fz-rows > li > span:first-child { font-weight: 600; }
+.fz-fi-picks { display: inline-flex; gap: 6px; }
+.fz-fi-picks .btn.warn { color: var(--warning); border-color: currentColor; }
+
+/* Check a change: before the first check, the plan box and what SANset checks sit side by side. */
+.chk-start { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) 280px; align-items: stretch; }
+.chk-start .fz-what { margin-top: 0; grid-template-columns: 1fr; align-content: start; gap: 12px; }
+.chk-start .fz-what-key { flex-direction: column; gap: 4px; }
+@media (max-width: 1100px) { .chk-start { grid-template-columns: 1fr; } }

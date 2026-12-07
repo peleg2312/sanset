@@ -19,7 +19,7 @@ export function Causes({ e, limit = 6 }: { e: Estate; limit?: number }) {
   return (
     <section className="pn vml-causes" aria-labelledby="causes-h">
       <div className="ph">
-        <h2 id="causes-h">Slow VMs by cause<span className="count">{num(causes.length)}</span></h2>
+        <h2 id="causes-h">Slow VMs by cause<span className="count">{num(causes.length)} cause{causes.length === 1 ? "" : "s"}</span></h2>
         {causes.length > limit && (
           <button type="button" className="linkish" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show top " + limit : `Show all ${causes.length}`}</button>
         )}

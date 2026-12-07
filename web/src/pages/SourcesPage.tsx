@@ -112,10 +112,14 @@ export function SourcesPage() {
         <Link className="more" to="/settings">Edit in Settings</Link>
       </div>
       {q.data.Error && <div className="err">Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</div>}
-      <StaleNote types={types} />
+      {/* A stale type whose stale sources all have their own alert below needs no second note. */}
+      <StaleNote types={types.filter((t) => !all.every((x) => x.Type !== t || !isStale(x) || x.Status === "failing" || x.Status === "late"))} />
       {bad.map((x) => (
         <div key={x.Name} className="src-alert" role="alert">
-          <span><b>{x.Name}</b> ({typeName[x.Type] ?? x.Type}) is {x.Status}{x.Why ? `: ${x.Why}` : ""}</span>
+          <span>
+            <b>{x.Name}</b> ({typeName[x.Type] ?? x.Type}) is {x.Status}{x.Why ? `: ${x.Why}` : ""}
+            {isStale(x) && <>. Its numbers are {ageText(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds ?? 0)} old.</>}
+          </span>
           <button type="button" className="btn xs" onClick={() => show(x)}>Details</button>
         </div>
       ))}

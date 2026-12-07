@@ -93,7 +93,7 @@ export function ReclaimPage() {
   if (q.isPending) return <Loading what="reclaim candidates" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
-  const all = Object.values(d.Totals ?? {}).reduce((a, t) => ({ n: a.n + t.Count, b: a.b + t.Bytes }), { n: 0, b: 0 });
+  const all = Object.values(d.Totals ?? {}).reduce((a, t) => ({ n: a.n + t.Count, b: a.b + t.Bytes, safe: a.safe + t.Safe }), { n: 0, b: 0, safe: 0 });
   // Verdict counts for the chosen type (or all types), for the filter buttons.
   const vc = Object.entries(d.Totals ?? {}).filter(([k]) => !kind || k === kind).reduce((a, [, t]) => ({ n: a.n + t.Count, safe: a.safe + t.Safe }), { n: 0, safe: 0 });
   const exportCSV = async () => {
@@ -112,10 +112,8 @@ export function ReclaimPage() {
   return (
     <>
       <div className="st-head">
-        <h1>Reclaim and risks<small>{all.b ? `${bytes(all.b)} reclaimable` : `${num(all.n)} candidates`}</small></h1>
-        <div className="st-act">
-          <button type="button" className="btn sm primary" onClick={exportCSV} title="CSV of the filtered list, for your change process">Export list</button>
-        </div>
+        {/* Most candidates need a check first, so the headline does not call it all reclaimable. */}
+        <h1>Reclaim and risks<small>{all.b ? `${bytes(all.b)} in ${num(all.n)} candidates` : `${num(all.n)} candidates`}{`, ${num(all.safe)} safe now`}</small></h1>
       </div>
       <div className="st-kpis">
         {kinds.map(([k, label]) => {
@@ -139,6 +137,7 @@ export function ReclaimPage() {
               ))}
             </div>
             {kind && <button type="button" className="linkish" style={{ fontSize: 13 }} onClick={() => pick("")}>All types</button>}
+            <button type="button" className="btn xs" disabled={!d.Total} onClick={exportCSV} title="CSV of the filtered list, for your change process. SANset changes nothing.">Export</button>
           </div>
         </div>
         {d.Rows.length === 0 ? (

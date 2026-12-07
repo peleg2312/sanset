@@ -50,6 +50,8 @@ function saveRecent(q: string) {
   }
 }
 
+const NOW_ASKS = ["What is slow right now?", "What is off normal right now?", "Which pools fill up in the next 90 days?"];
+
 type NowRow = { key: string; s: "crit" | "warn" | "ok"; text: React.ReactNode; right?: string; ask?: string; to?: string };
 
 /** The empty page answers the usual first questions before anyone types: live, one line each, one click to ask more. */
@@ -144,7 +146,8 @@ export function AskPage() {
   const model = st.data?.Model || undefined;
   // Recent questions first, then the server's examples; one row of chips, no repeats.
   const [recent] = useState(loadRecent);
-  const chips = [...new Set([...recent, ...(st.data?.Examples ?? [])])].slice(0, 6);
+  // The "Right now" rows already ask these, so they are not offered twice as chips.
+  const chips = [...new Set([...recent, ...(st.data?.Examples ?? [])])].filter((c) => !NOW_ASKS.includes(c)).slice(0, 6);
   const empty = log.length === 0;
   const form = (
     <form className="ask-form" onSubmit={(ev) => { ev.preventDefault(); send(q); }}>
@@ -157,6 +160,7 @@ export function AskPage() {
     <div className={`ask-wrap${empty ? " fresh" : ""}`}>
       <div className="pagehead">
         <h1>Ask SANset<small title={model ? `Answers by ${model}` : "No AI model set up"}>{model ?? "basic answers"}</small></h1>
+        {!empty && <button type="button" className="btn sm" onClick={() => { setLog([]); setQ(""); }} disabled={ask.isPending}>New question</button>}
       </div>
       {empty ? (
         <>
@@ -176,7 +180,7 @@ export function AskPage() {
                 <li key={i}>
                   <div className="ask-q">{e.q}</div>
                   <div className="ask-a">
-                    {e.err ? <p className="crit">Could not answer: {e.err}</p> : !e.a ? <p className="note" role="status">Looking it up…</p> : (
+                    {e.err ? <div className="err">Could not answer: {e.err}</div> : !e.a ? <p className="note" role="status">Looking it up…</p> : (
                       <>
                         <Answer text={e.a.Answer} />
                         {e.a.Note && <p className="note">{e.a.Note}</p>}

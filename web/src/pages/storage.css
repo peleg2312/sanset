@@ -78,9 +78,15 @@
 .st-ns:hover { background: #faf6f1; }
 .st-ns[aria-pressed="true"] { background: var(--line-2); }
 .st-ns:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
-.st-ns > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.st-ns > span:last-child { font-variant-numeric: tabular-nums; }
-.st-ns small { display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.st-ns { row-gap: 0; }
+.st-ns .st-nsn { grid-row: 1; grid-column: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-ns .st-nss { grid-row: 1; grid-column: 2; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.st-ns small { grid-row: 2; grid-column: 1; display: block; min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* On a laptop the narrower list gives the namespace the full line; its size moves beside the volume count. */
+@media (max-width: 1279px) {
+  .st-ns .st-nsn { grid-column: 1 / -1; }
+  .st-ns .st-nss { grid-row: 2; font-size: 12px; color: var(--ink-2); }
+}
 
 /* Capacity */
 .st-treemap { padding: 10px; gap: 4px; }
@@ -148,7 +154,10 @@
 .legend .st-lgn { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; margin-left: 2px; }
 
 /* VM list on a laptop: the filter row stays on one line. */
-@media (max-width: 1279px) { .vml-filters .sel { flex-basis: 130px; } }
+@media (max-width: 1279px) {
+  .pn.vml-filters .inp { flex-basis: 120px; min-width: 120px; }
+  .pn.vml-filters .sel { flex-basis: 110px; min-width: 100px; }
+}
 
 /* A picked row in a storage table: sand fill, ink mark on the left. */
 .st-tbl tr[aria-selected="true"] td { background: var(--sand-2, #faf6f1); }
@@ -221,3 +230,16 @@
 .ap-w { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .ap-w .dbar { width: 60px; }
 .ap-w > span:last-child { min-width: 88px; text-align: right; }
+
+/* LUN list on a laptop: narrower selects so the sort stays on the filter line. */
+@media (max-width: 1279px) {
+  .st-lunbar .st-q { flex-basis: 120px; min-width: 120px; }
+  .st-lunbar .sel { flex-basis: 108px; min-width: 100px; }
+  .st-lunbar .seg button { padding: 0 9px; }
+}
+/* A quiet group cell that holds a second line (the app) keeps it on its own line. */
+.st-rep:has(> .sub) { display: block; }
+
+/* List tables: only the sorted column shows its arrow; the others show theirs on hover or focus. */
+.pt-box th button:not(.on) .sortmark { opacity: 0; transition: opacity .12s; }
+.pt-box th button:hover .sortmark, .pt-box th button:focus-visible .sortmark { opacity: 1; }

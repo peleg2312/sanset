@@ -213,7 +213,7 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
       </div>
       <table className="set-src">
         <thead>
-          <tr><th style={{ width: 56 }}>On</th><th>Name</th><th>Type</th><th>URL</th><th className="n">Every</th><th className="n" title="Sessions at once">Sessions</th><th className="n" title="Calls per second">Calls/s</th><th style={{ width: 70 }} /></tr>
+          <tr><th style={{ width: 44 }}>On</th><th>Name</th><th>Type</th><th>URL</th><th className="n">Every</th><th className="n" title="Sessions at once">Sessions</th><th className="n" title="Calls per second">Calls/s</th><th style={{ width: 70 }} /></tr>
         </thead>
         <tbody>
           {rows.map(({ x, i }) => {

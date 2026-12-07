@@ -118,6 +118,8 @@ export function ImpactPage() {
     // Starting state: every switch one click away, per fabric, with whole-fabric and weak-FI picks.
     const weakFIs = (fab.data?.FIs ?? []).filter((f) => f.UplinksUp < f.Uplinks).slice(0, 6);
     const sws = fab.data?.Switches ?? [];
+    const fis = fab.data?.FIs ?? [];
+    const domains = [...new Set(fis.map((f) => f.Domain))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     return (
       <div className="fz">
         <div className="fz-head"><h1>Maintenance impact<small>which VMs lose every path if a part goes down</small></h1></div>
@@ -146,6 +148,27 @@ export function ImpactPage() {
                 </section>
               );
             })}
+            {domains.length > 0 && (
+              <section className="pn fz-start-col fz-start-fi" aria-label="Fabric interconnects">
+                <div className="ph">
+                  <h2>Fabric interconnects <span className="note">{num(domains.length)} domain{domains.length === 1 ? "" : "s"}</span></h2>
+                </div>
+                <ul className="fz-rows">
+                  {domains.map((dm) => (
+                    <li key={dm}>
+                      <span>{dm}</span>
+                      <span className="fz-fi-picks">
+                        {fis.filter((f) => f.Domain === dm).map((f) => (
+                          <Link key={f.Side} className={`btn xs${f.UplinksUp < f.Uplinks ? " warn" : ""}`} to={`/impact?kind=fi&value=${enc(`${f.Domain}/${f.Side}`)}`}
+                            title={`${num(f.ESXiHBAs)} ESXi HBAs, uplinks ${f.UplinksUp} of ${f.Uplinks} up`}>FI-{f.Side}</Link>
+                        ))}
+                      </span>
+                      <span />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
           </div>
         )}
         {weakFIs.length > 0 && (

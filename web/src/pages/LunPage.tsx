@@ -1,7 +1,7 @@
 import { lunHealthQ, lunQ } from "../queries";
 import "./storage.css";
 import { useMemo, useState, type ReactNode } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, bytes, enc, latState, ms, num, platformName, platformOf, ratio, refLink, type DeviceHealth, type DevicePath } from "../api";
 import { Failed } from "../components/Status";
@@ -124,55 +124,67 @@ function LayerTable({ ls, children }: { ls: Layer[]; children?: ReactNode }) {
 function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: number; total: number; hostRefs: string[] }) {
   // Host name to its vCenter/name ref, to link each leg's host.
   const hostRef = useMemo(() => new Map(hostRefs.map((r) => [r.split("/").slice(1).join("/"), r])), [hostRefs]);
-  const [host, setHost] = useState("");
-  const [fabric, setFabric] = useState("");
+  // Host and fabric filters live in the URL (?mhost=, ?mfab=), so a filtered view can be shared.
+  const [sp, setSp] = useSearchParams();
+  const host = sp.get("mhost") ?? "";
+  const fabric = sp.get("mfab") ?? "";
+  const set = (k: string, v: string) => setSp((prev) => { const n = new URLSearchParams(prev); if (v) n.set(k, v); else n.delete(k); return n; }, { replace: true });
   const [all, setAll] = useState(false);
   const hosts = useMemo(() => [...new Set(paths.map((p) => p.Host))].sort(), [paths]);
-  const rows = paths.filter((p) => (!host || p.Host === host) && (!fabric || p.Fabric === fabric));
+  const legs = paths.filter((p) => (!host || p.Host === host) && (!fabric || p.Fabric === fabric));
+  // One row per initiator: its legs (one per zoned array port) fold into the array-port cell.
+  const byInit = new Map<string, DevicePath[]>();
+  for (const p of legs) byInit.set(`${p.Host}|${p.WWPN}`, [...(byInit.get(`${p.Host}|${p.WWPN}`) ?? []), p]);
+  const rows = [...byInit.values()];
   const shown = all ? rows : rows.slice(0, 12);
   const fabrics = new Map<string, Set<string>>();
   for (const p of paths) if (p.LoggedIn && p.Zoned && p.Sees) fabrics.set(p.Host, (fabrics.get(p.Host) ?? new Set()).add(p.Fabric));
   const oneFabric = hosts.filter((h) => (fabrics.get(h)?.size ?? 0) < 2);
+  const reason = (p: DevicePath) => (!p.LoggedIn ? "Not logged in, check HBA" : !p.Zoned ? "Not zoned" : "Host does not see it");
   return (
     <section className="pn" aria-labelledby="h-mask">
       <div className="ph">
-        <h2 id="h-mask">Masking and paths<span className="count">{num(rows.length)} legs</span></h2>
+        <h2 id="h-mask">Masking and paths<span className="count">{num(rows.length)} initiators, {num(legs.length)} legs</span></h2>
         <div className="tools">
-          <select className="sel sm" aria-label="Host" value={host} onChange={(e) => setHost(e.target.value)}>
+          <select className="sel sm" aria-label="Host" value={host} onChange={(e) => set("mhost", e.target.value)}>
             <option value="">All {hosts.length} hosts</option>
             {hosts.map((h) => <option key={h}>{h}</option>)}
           </select>
-          <select className="sel sm" aria-label="Fabric" value={fabric} onChange={(e) => setFabric(e.target.value)}>
+          <select className="sel sm" aria-label="Fabric" value={fabric} onChange={(e) => set("mfab", e.target.value)}>
             <option value="">Fabric A and B</option><option value="A">Fabric A</option><option value="B">Fabric B</option>
           </select>
         </div>
       </div>
       <div className="scroll">
         <table className="st-tbl">
-          <thead><tr><th>Host</th><th>Initiator</th><th>Fabric</th><th>Host port</th><th>Zone</th><th title="Switch port the array port logs in on">Switch port to array</th><th>State</th></tr></thead>
+          <thead><tr><th>Host</th><th>Initiator</th><th>Fabric</th><th>Host port</th><th>Zone</th><th title="Switch ports the zoned array ports log in on, one per leg">Array ports</th><th>State</th></tr></thead>
           <tbody>
-            {shown.map((p, i) => {
-              const ok = p.LoggedIn && p.Zoned && p.Sees;
-              // A host's legs follow each other: name it on its first leg only.
-              const again = i > 0 && shown[i - 1].Host === p.Host;
+            {shown.map((ls, i) => {
+              const p = ls[0];
+              const bad = ls.filter((x) => !(x.LoggedIn && x.Zoned && x.Sees));
+              const zones = [...new Set(ls.map((x) => x.Zone).filter(Boolean))];
+              // A host's initiators follow each other: name it on its first row only.
+              const again = i > 0 && shown[i - 1][0].Host === p.Host;
               return (
-                <tr key={i} className={ok ? undefined : "hot"}>
+                <tr key={`${p.Host}|${p.WWPN}`} className={bad.length ? "hot" : undefined}>
                   <td>{again ? <span className="sr-only">{p.Host}</span> : hostRef.has(p.Host) ? <Link to={refLink("host", hostRef.get(p.Host)!)}>{p.Host}</Link> : p.Host}</td>
                   <td className="mono">{p.WWPN}</td>
                   <td>{p.Fabric ? <span className={`tag ${p.Fabric === "B" ? "lane-b" : "lane-a"}`}>{p.Fabric}</span> : "?"}</td>
                   <td>{p.Switch ? `${p.Switch} ${p.Port}` : <span className="muted">not logged in</span>}</td>
-                  <td className="mono">{p.Zone || <span className="muted">none</span>}</td>
-                  <td>{p.TargetSwitch ? `${p.TargetSwitch} ${p.TargetPort}` : p.Target ? <span className="mono">{p.Target}</span> : "–"}</td>
-                  <td>{ok ? <span style={{ color: "var(--ok)" }}>OK</span> : <b className="crit">{!p.LoggedIn ? "Not logged in, check HBA" : !p.Zoned ? "Not zoned" : "Host does not see it"}</b>}</td>
+                  <td className="mono">{zones.length ? zones.join(", ") : <span className="muted">none</span>}</td>
+                  <td>{ls.map((x, k) => <span key={k}>{k ? ", " : ""}{x.TargetSwitch ? `${x.TargetSwitch} ${x.TargetPort}` : x.Target ? <span className="mono">{x.Target}</span> : "–"}</span>)}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{!bad.length ? <span style={{ color: "var(--ok)" }}>OK{ls.length > 1 ? `, ${ls.length} legs` : ""}</span>
+                    : <b className="crit">{bad.length < ls.length ? `${bad.length} of ${ls.length} legs: ` : ""}{reason(bad[0])}</b>}</td>
                 </tr>
               );
             })}
+            {!rows.length && <tr><td colSpan={7} className="note">No leg matches these filters.</td></tr>}
           </tbody>
         </table>
       </div>
       <div className="st-foot">
         <span>
-          {num(shown.length)} of {num(rows.length)} legs{from < total ? `, from ${num(from)} of ${num(total)} VMs` : ""}.
+          {num(shown.length)} of {num(rows.length)} initiators{from < total ? `, from ${num(from)} of ${num(total)} VMs` : ""}.
           {oneFabric.length > 0 && <> <b className="warn">{oneFabric.slice(0, 3).join(", ")}{oneFabric.length > 3 ? ` +${oneFabric.length - 3}` : ""}</b> on one fabric only: <Link to="/impact">outage impact</Link>.</>}
         </span>
         {rows.length > 12 && <button type="button" className="more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${num(rows.length)}`}</button>}
@@ -197,7 +209,7 @@ function VmTable({ vms, h, maxIOPS, tone }: { vms: DeviceHealth["VMs"]; h: Devic
                 <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}>{v.Name}</Link></td>
                 <td className="mono note">{v.Host}</td>
                 <td className="n">
-                  <span className="st-iobar" style={{ width: `${Math.max(2, ((v.IOPS.Now ?? 0) / maxIOPS) * 70)}px`, background: up ? "var(--critical)" : "#cbbfb0" }} />
+                  <span className="st-iobar" style={{ width: `${Math.max(2, ((v.IOPS.Now ?? 0) / maxIOPS) * 70)}px`, background: up ? "#d9a441" : "#d8cdbf" }} title={up ? "Well above its normal" : undefined} />
                   <b>{kilo(v.IOPS.Now)}</b>
                 </td>
                 <td className="n">{kilo(v.IOPS.Normal)}</td>
