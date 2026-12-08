@@ -39,7 +39,13 @@ type Collector struct {
 	vcKey    string            // the names and adapters vcOf was built from
 	vcOf     map[string]string // lower-case VMEntityVCID -> kuparashit vCenter name
 	lastEnd  time.Time         // newest source timestamp stored so far
-	gapFrom  time.Time         // pending refill range [gapFrom, gapTo); zero when none
+	// vcNewest is the newest stored source timestamp per vCenter (lower-case
+	// VMEntityVCID). A vCenter whose Aria collector (a remote collector or
+	// cloud proxy) publishes later than the others keeps the window open
+	// back to its own newest sample, so its late samples are still read.
+	vcNewest map[string]time.Time
+	wideAt   time.Time // last cycle that looked back a whole step for vCenters never read
+	gapFrom  time.Time // pending refill range [gapFrom, gapTo); zero when none
 	gapTo    time.Time
 	refill   atomic.Pointer[time.Time]
 }
@@ -71,7 +77,8 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	c0 := col.c.http.Stats()
 	t0 := time.Now()
 	r := Result{Pull: metrics.PullResult{Source: config.TypeAria, Instance: src.Name}, Commit: func() {}}
-	var newEnd, gapDone time.Time // applied by Commit, after the write
+	var newEnd, gapDone time.Time  // applied by Commit, after the write
+	var vcEnd map[string]time.Time // newest per vCenter in this cycle, applied by Commit
 	finish := func(err error) (Result, error) {
 		c1 := col.c.http.Stats()
 		r.Pull.Duration, r.Pull.Calls, r.Pull.Bytes, r.Pull.OK = time.Since(t0), c1.Calls-c0.Calls, c1.Bytes-c0.Bytes, err == nil
@@ -79,7 +86,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			r.Pull.Lag = now.Sub(last)
 		}
 		r.Newest = newEnd
-		r.Commit = func() { col.commit(newEnd, gapDone) }
+		r.Commit = func() { col.commit(newEnd, gapDone, vcEnd) }
 		return r, err
 	}
 
@@ -91,15 +98,25 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	// Resource IDs are cached for an hour; the 5-minute cycle only asks for numbers.
 	if col.res == nil || now.Sub(col.resAt) >= time.Hour {
 		res, total, err := col.c.ListResources(ctx)
-		if err != nil && col.res == nil {
+		if err != nil && col.res == nil && len(res) == 0 {
 			return finish(fmt.Errorf("list resources: %w", err))
 		}
-		if err == nil && len(res) == total {
-			col.res, col.resAt = res, now
-			col.byID = make(map[string]Resource, len(res))
-			for _, x := range res {
-				col.byID[x.ID] = x
-			}
+		complete := err == nil && len(res) >= total
+		if complete {
+			col.setResources(res)
+			col.resAt = now
+		} else if len(res) > 0 {
+			// VMs created or deleted while paging (36k VMs: often), or a
+			// page that failed. Not the whole list: add what came to the
+			// list we have, so no VM is dropped and new ones get numbers,
+			// and list again next cycle (resAt does not move). Before, the
+			// first list after a start that came back short left this Aria
+			// with no VMs, and no numbers, until a list matched its total.
+			col.setResources(mergeResources(col.res, res))
+			slog.Warn("aria: resource list incomplete, merged with the last one; listing again next cycle",
+				"instance", src.Name, "announced", total, "received", len(res), "err", err)
+		}
+		if complete || col.adapters == nil {
 			// One more short list per hour: which vCenter each VCID is.
 			if ad, err := col.c.ListAdapters(ctx); err != nil {
 				slog.Warn("aria: vCenter adapter instances", "instance", src.Name, "err", err)
@@ -107,7 +124,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				col.adapters = ad
 			}
 			col.mapVCenters()
-			col.logUnmapped()
+			if complete {
+				col.logUnmapped()
+			}
 		}
 	}
 	col.mapVCenters() // the vCenter names may have arrived since (first topology build)
@@ -144,6 +163,8 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	begin := last.Add(-iv) // one interval overlap: resources publish at slightly different times
 	if last.IsZero() {
 		begin = now.Add(-2 * iv)
+	} else if late := col.lateStart(now); !late.IsZero() && late.Before(begin) {
+		begin = late
 	}
 	if cur := now.Add(-2 * iv); col.RefillStep > 0 && now.Sub(begin) > col.RefillStep {
 		col.addGap(begin, cur)
@@ -178,6 +199,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	r.Samples, newest = col.append(r.Samples, samples)
 	if err == nil {
 		newEnd = newest
+		vcEnd = col.newestPerVC(samples)
+	}
+	// How old each vCenter's newest numbers are: one Aria can be fine while
+	// one of its vCenter adapters stopped collecting (password, certificate).
+	for vc, t := range col.vcAges(vcEnd) {
+		r.State = append(r.State, metrics.NewSample("sanset_aria_vcenter_newest_timestamp_seconds", float64(t.Unix()), now,
+			metrics.L("instance", src.Name), metrics.L("vc", vc)))
 	}
 	if err != nil {
 		// The window does not move; the next cycle asks again from the same
@@ -208,6 +236,98 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	r.State = append(r.State, metrics.NewSample("sanset_pull_refill_pending_seconds", behind, now,
 		metrics.L("source", config.TypeAria), metrics.L("instance", src.Name)))
 	return finish(nil)
+}
+
+// lateStart is where the current window must start so that a vCenter
+// published late by its Aria collector is read again from its own newest
+// sample: the oldest per-vCenter newest that is still within a refill step
+// of now. A vCenter further behind has stopped (adapter down), not lagging;
+// it must not hold every cycle's window open. Zero when none.
+func (col *Collector) lateStart(now time.Time) time.Time {
+	iv := col.c.src.Interval.Duration
+	span := col.RefillStep
+	if span <= 0 {
+		span = 6 * iv
+	}
+	// A vCenter with VMs but no sample stored yet may be one published so
+	// late that it was never in a window: once an hour, look back almost a
+	// whole step (not past it: that would become a refill) to find it.
+	if now.Sub(col.wideAt) >= time.Hour && span > 2*iv {
+		for _, x := range col.res {
+			if _, ok := col.vcNewest[strings.ToLower(x.VCID)]; !ok {
+				col.wideAt = now
+				return now.Add(-span + iv)
+			}
+		}
+	}
+	var out time.Time
+	for _, t := range col.vcNewest {
+		if now.Sub(t) >= span {
+			continue
+		}
+		if out.IsZero() || t.Before(out) {
+			out = t
+		}
+	}
+	return out
+}
+
+// newestPerVC is the newest sample time per vCenter (lower-case VCID).
+func (col *Collector) newestPerVC(in []Sample) map[string]time.Time {
+	out := map[string]time.Time{}
+	for _, s := range in {
+		id := strings.ToLower(col.byID[s.ResourceID].VCID)
+		if s.Time.After(out[id]) {
+			out[id] = s.Time
+		}
+	}
+	return out
+}
+
+// vcAges is the newest sample time per mapped vCenter name, stored and
+// pending (this cycle's) together. vCenters not mapped to a name are left
+// out.
+func (col *Collector) vcAges(pending map[string]time.Time) map[string]time.Time {
+	out := map[string]time.Time{}
+	for _, m := range []map[string]time.Time{col.vcNewest, pending} {
+		for id, t := range m {
+			vc := col.vcOf[id]
+			if vc == "" {
+				continue
+			}
+			if t.After(out[vc]) {
+				out[vc] = t
+			}
+		}
+	}
+	return out
+}
+
+// setResources makes res the VM list.
+func (col *Collector) setResources(res []Resource) {
+	col.res = res
+	col.byID = make(map[string]Resource, len(res))
+	for _, x := range res {
+		col.byID[x.ID] = x
+	}
+}
+
+// mergeResources is old with the entries of add (new ones appended, known
+// ones updated: a renamed VM takes its new name).
+func mergeResources(old, add []Resource) []Resource {
+	at := make(map[string]int, len(old)+len(add))
+	out := make([]Resource, 0, len(old)+len(add))
+	for _, list := range [][]Resource{old, add} {
+		for _, x := range list {
+			if i, ok := at[x.ID]; ok {
+				out[i] = x
+				continue
+			}
+			at[x.ID] = len(out)
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // addGap widens the pending refill range to cover [from, to).
@@ -255,9 +375,23 @@ func (col *Collector) append(out []metrics.Sample, in []Sample) ([]metrics.Sampl
 
 // commit applies a written cycle: the current window ends at newEnd, and
 // the refill range starts at gapDone.
-func (col *Collector) commit(newEnd, gapDone time.Time) {
+func (col *Collector) commit(newEnd, gapDone time.Time, vcEnd map[string]time.Time) {
 	if newEnd.After(col.lastEnd) {
 		col.lastEnd = newEnd
+	}
+	for id, t := range vcEnd {
+		if col.vcNewest == nil {
+			col.vcNewest = map[string]time.Time{}
+		}
+		if t.After(col.vcNewest[id]) {
+			col.vcNewest[id] = t
+		}
+	}
+	// Forget vCenters gone longer than a refill reaches.
+	for id, t := range col.vcNewest {
+		if col.lastEnd.Sub(t) > col.MaxRefill && col.MaxRefill > 0 {
+			delete(col.vcNewest, id)
+		}
 	}
 	if !gapDone.IsZero() && gapDone.After(col.gapFrom) && !col.gapFrom.IsZero() {
 		if col.gapFrom = gapDone; !col.gapFrom.Before(col.gapTo) {
