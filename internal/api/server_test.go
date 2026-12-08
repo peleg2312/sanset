@@ -74,7 +74,7 @@ func TestEndpoints(t *testing.T) {
 		t.Errorf("missing vm: %d", code)
 	}
 	var lun topology.LUNDetail
-	if get(t, h, "/api/luns/naa.600009700001200000015330303030ff", &lun); lun.Delete.Verdict != "unmask_first" {
+	if get(t, h, "/api/luns/naa.600009700001200000015330303030ff", &lun); lun.Delete.Verdict != "check_first" { // seen by a host, but no array SANset reads vouches for who else sees it
 		t.Errorf("lun %+v", lun)
 	}
 	var luns struct{ Total int }

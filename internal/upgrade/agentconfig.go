@@ -1,9 +1,13 @@
 package upgrade
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -84,12 +88,47 @@ func LoadAgentConfig(path string) (*AgentConfig, error) {
 	case err != nil:
 		return nil, err
 	default:
-		if err := yaml.Unmarshal(b, c); err != nil {
+		unknown, err := decodeAgentConfig(b, c)
+		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		for _, u := range unknown {
+			// A typo (node_ips, keep_count) must not pass unnoticed, but an
+			// agent must still start: the file may be from a newer release.
+			slog.Warn("upgrade agent config: unknown key ignored (docs/upgrades.md lists the keys)", "file", path, "key", u)
 		}
 	}
 	c.Defaults()
 	return c, nil
+}
+
+// decodeAgentConfig reads b into c. Unknown keys are not an error: they are
+// returned (as yaml.v3 words them) and the rest is read; any other problem is.
+func decodeAgentConfig(b []byte, c *AgentConfig) ([]string, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	err := dec.Decode(c)
+	if err == nil || errors.Is(err, io.EOF) {
+		return nil, nil
+	}
+	var te *yaml.TypeError
+	if !errors.As(err, &te) {
+		return nil, err
+	}
+	var unknown []string
+	for _, e := range te.Errors {
+		if !strings.Contains(e, " not found in type ") {
+			return nil, err
+		}
+		unknown = append(unknown, e)
+	}
+	// yaml.v3 stops filling fields at an unknown one only for that field;
+	// decode again without the check so every known key is set.
+	*c = AgentConfig{}
+	if err := yaml.Unmarshal(b, c); err != nil {
+		return nil, err
+	}
+	return unknown, nil
 }
 
 // Defaults fills every empty field.
