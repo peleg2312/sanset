@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/peleg2312/sanset/internal/demo"
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -86,5 +87,46 @@ func TestDemoReclaim(t *testing.T) {
 		if len(d.PVCs) > 0 {
 			t.Errorf("unused LUN %s has OpenShift PVs", r.NAA)
 		}
+	}
+}
+
+// A vCenter whose export could not be read may use any LUN: nothing in
+// Reclaim is safe, and the LUN page says check first.
+func TestReclaimUnreadVCenter(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a demo estate")
+	}
+	e := demo.Build(demo.Scale{VCenters: 3, Hosts: 160, VMs: 2400})
+	ex := append(e.Exports, &kuparashit.Export{VC: "vc-broken", File: "vc-broken.json", Unread: true, Problems: []string{"vc-broken.json did not parse"}})
+	db := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := topology.Build(context.Background(), db, ex, e.Inputs); err != nil {
+		t.Fatal(err)
+	}
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(db); err != nil {
+		t.Fatal(err)
+	}
+	vm := httptest.NewServer(&demo.Metrics{E: e})
+	defer vm.Close()
+	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
+	var rc reclaimResp
+	if code := get(t, h, "/api/reclaim?limit=5000", &rc); code != 200 || len(rc.Rows) == 0 {
+		t.Fatalf("reclaim: %d rows %d", code, len(rc.Rows))
+	}
+	noted := 0
+	for _, it := range rc.Rows {
+		if it.Safe {
+			t.Fatalf("%s %s safe while vc-broken is unread", it.Kind, it.Name)
+		}
+		if strings.Contains(it.Reason, "vc-broken could not be read") {
+			noted++
+		}
+	}
+	if noted == 0 {
+		t.Error("no row says why")
+	}
+	var lun struct{ Delete topology.DeleteCheck }
+	if code := get(t, h, "/api/luns/"+rc.Rows[0].Ref, &lun); code == 200 && lun.Delete.Verdict == "safe_to_unmask" {
+		t.Errorf("LUN page says safe: %+v", lun.Delete)
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
 )
 
 func TestSnake(t *testing.T) {
@@ -73,6 +75,7 @@ func TestCollectorCycle(t *testing.T) {
 	col := NewCollector(c)
 	now := time.UnixMilli(1765087560000)
 	res, err := col.Cycle(context.Background(), now)
+	res.Commit()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +108,7 @@ func TestCollectorCycle(t *testing.T) {
 	if len(res.Samples) != 0 {
 		t.Errorf("repeat interval emitted %d samples", len(res.Samples))
 	}
+	res.Commit()
 
 	// After a 3-hour outage the bulk call asks for a 4-hour window.
 	filters = nil
@@ -148,4 +152,59 @@ func TestInventorySaved(t *testing.T) {
 		}
 	}
 	rejectSelect.Store(false)
+}
+
+// A cycle that was not written (no Commit) emits the same interval again.
+func TestCollectorNoCommitRepeats(t *testing.T) {
+	t.Setenv("SANSET_TEST_U4P_PW", "pw")
+	srv := fakeUnisphere(t, "version.json")
+	defer srv.Close()
+	c, err := New(testSource(srv.URL), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := NewCollector(c)
+	now := time.UnixMilli(1765087560000)
+	r1, err := col.Cycle(context.Background(), now)
+	if err != nil || len(r1.Samples) == 0 {
+		t.Fatalf("first cycle: %v, %d samples", err, len(r1.Samples))
+	}
+	r2, _ := col.Cycle(context.Background(), now.Add(time.Minute))
+	if len(r2.Samples) != len(r1.Samples) {
+		t.Fatalf("after a failed write: %d samples, want %d again", len(r2.Samples), len(r1.Samples))
+	}
+	r2.Commit()
+	r3, _ := col.Cycle(context.Background(), now.Add(2*time.Minute))
+	if len(r3.Samples) != 0 {
+		t.Fatalf("after commit: %d samples, want 0", len(r3.Samples))
+	}
+}
+
+// window() measures the gap on the source's clock (smallest delay of the day).
+func TestWindowSourceClock(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name  string
+		delay time.Duration // source newest is this far behind our clock
+		last  time.Duration // lastEnd = now - last
+		want  string
+	}{
+		{"in step, no gap", 0, 5 * time.Minute, ""},
+		{"no delay known, 12m old", -1, 12 * time.Minute, "time_range eq 1"},
+		{"source 10m behind, one interval since", 10 * time.Minute, 15 * time.Minute, ""},
+		{"source 10m behind, real 3h gap", 10 * time.Minute, 3*time.Hour + 10*time.Minute, "time_range eq 4"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			col := &Collector{c: &Client{src: config.Source{Interval: config.Duration{Duration: 5 * time.Minute}}}, lastEnd: map[string]time.Time{"a/SG": now.Add(-tc.last)}, maxHours: 24}
+			if tc.delay >= 0 {
+				col.noteSkew(now.Add(-time.Hour), now.Add(-time.Hour-tc.delay))
+				col.noteSkew(now.Add(-30*time.Minute), now.Add(-30*time.Minute-tc.delay-time.Minute))
+			}
+			got := strings.Join(col.window("a/SG", now), ",")
+			if got != tc.want {
+				t.Errorf("window %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

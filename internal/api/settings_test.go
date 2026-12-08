@@ -136,3 +136,32 @@ func TestSettingsEditors(t *testing.T) {
 		}
 	}
 }
+
+func TestKuparashitSourceSetting(t *testing.T) {
+	tests := []struct {
+		name string
+		in   SourceSetting
+		ok   func(config.Source) bool
+	}{
+		{"token file and paths", SourceSetting{Name: "kup", Type: config.TypeKuparashit, URL: "https://kup/ ", TokenFile: " /s/kup ", ESXPath: "/api/esx", Username: "ignored"},
+			func(s config.Source) bool {
+				return s.TokenFile == "/s/kup" && s.Kup.ESXPath == "/api/esx" && s.Username == "" && s.URL == "https://kup"
+			}},
+		{"token env and header", SourceSetting{Name: "kup", Type: config.TypeKuparashit, URL: "https://kup", TokenEnv: "KUP", TokenHeader: "X-Auth-Token"},
+			func(s config.Source) bool { return s.TokenEnv == "KUP" && s.Kup.TokenHeader == "X-Auth-Token" }},
+		{"token dropped on other types", SourceSetting{Name: "a", Type: config.TypeAria, URL: "https://a", TokenFile: "/x", Username: "u", PasswordEnv: "P"},
+			func(s config.Source) bool { return s.TokenFile == "" && s.Username == "u" }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := fromSetting(tc.in, nil)
+			if err != nil || !tc.ok(s) {
+				t.Fatalf("%+v %v", s, err)
+			}
+			back := toSetting(s)
+			if back.TokenFile != s.TokenFile || back.TokenEnv != s.TokenEnv || back.ESXPath != s.Kup.ESXPath {
+				t.Errorf("round trip %+v", back)
+			}
+		})
+	}
+}

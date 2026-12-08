@@ -56,7 +56,10 @@ config:
   #     ldap_urls: [ldaps://dc1.corp.local:636, ldaps://dc2.corp.local:636]
   #     domain: corp.local
   #     group: SANset Users          # the AD group allowed in: name or full DN
-  #     ca_file: /etc/sanset/ca/ad-ca.pem
+  #     ca_file: /etc/sanset/ca/ad-ca.pem # required: the image has no CA roots
+  #     max_failures: 1              # wrong passwords per username per api pod, 30 minutes (3 pods: 3 < AD lockout 5)
+  #     max_failures_per_ip: 20      # per client address per api pod
+  #     allow_insecure_login: false  # true takes passwords over plain HTTP (lab only)
   #   # Owner of each storage group on the Capacity page, from its name (docs/capacity.md).
   #   owners:
   #     - {match: '^SG_([A-Z0-9]+)_', owner: '$1'}
@@ -66,6 +69,7 @@ config:
   #       - {kind: vm, match: '^sap-prd-', app: SAP, owner: SAP Basis}
   #   # SANset as a read-only MCP server at /mcp for the Claude Code brain (docs/ai.md).
   #   # Key mcp-tokens in credentials.existingSecret: one "<client> <token>" per line.
+  #   # The api mounts the key named by any /etc/sanset/secrets/<key> path here.
   #   mcp:
   #     tokens_file: /etc/sanset/secrets/mcp-tokens
   #   # Explain and Ask SANset through the site's model gateway (docs/ai.md).
@@ -74,6 +78,8 @@ config:
   #     key_file: /etc/sanset/secrets/ai-key
   #     model: claude-opus-5-5                      # the name your gateway knows
   #     ca_file: /etc/sanset/ca/corp-ca.pem
+  #   # How many of the pages' first answers the warm pass loads at once (default 3).
+  #   warm_parallel: 3
   api: {}
   sources: []
 
@@ -96,12 +102,17 @@ collector:
 api:
   # One per node (required anti-affinity): any node serves the UI.
   replicas: 3
-  # Two snapshots are open for 2 minutes after each swap (2 x 250 MB mapped
-  # plus SQLite caches). Memory request = limit; GOMAXPROCS and GOMEMLIMIT
-  # follow the limits.
+  # The api does the work so browsers do not: every page's first answer is
+  # precomputed and kept in memory (warm pass after each swap and every
+  # 5 minutes, api.warm_parallel at a time). Two snapshots are open for
+  # 2 minutes after each swap (2 x 250 MB mapped plus SQLite caches), plus
+  # the answer caches. Memory request = limit. GOMAXPROCS follows limits.cpu
+  # (8) and GOMEMLIMIT is 85% of limits.memory. Sized for 3 nodes of
+  # 16 vCPU / 32 GiB (docs/deploy.md "Layout on 3 nodes"): the busiest node
+  # asks 7.2 of 14 vCPU and 22 of 28 GiB.
   resources:
-    requests: {cpu: "1", memory: 3Gi}
-    limits: {cpu: "6", memory: 3Gi}
+    requests: {cpu: "3", memory: 6Gi}
+    limits: {cpu: "8", memory: 6Gi}
   # Local copy of the topology snapshot. emptyDir survives container
   # restarts, so a restarted container serves the last snapshot at once.
   snapshotSizeLimit: 10Gi
@@ -134,6 +145,22 @@ api:
   settings:
     enabled: true
     editors: admins   # admins | everyone (labs without sign-in) | nobody
+  # More keys of credentials.existingSecret the api mounts at
+  # /etc/sanset/secrets (for files set on the Settings screen). The keys
+  # named by config.api.ai.key_file and config.api.mcp.tokens_file, and the
+  # external VictoriaMetrics password or token, are mounted without this.
+  secretKeys: []
+  # Signs the sign-in cookie. "" = the chart makes <release>-session once
+  # (lookup). With helm template / GitOps lookup finds nothing: create the
+  # Secret yourself (key session-key, 48+ random characters) and name it here.
+  session:
+    existingSecret: ""
+  # HTTPS in the api pods: a kubernetes.io/tls Secret (tls.crt, tls.key).
+  # Sign-in refuses plain HTTP unless config.api.auth.allow_insecure_login
+  # is true, or an ingress in front terminates TLS (X-Forwarded-Proto).
+  tls:
+    secret: ""
+    servicePort: 443   # Service port when tls.secret is set (nodePort stays)
 
 victoriametrics:
   # Simpler: enter the URL on Settings > Metrics database (live, no helm; the
@@ -171,7 +198,9 @@ victoriametrics:
   dedupInterval: 1m
   # VictoriaMetrics stops taking writes (vmagent queues them) before the
   # node's disk gets this full, so it can never fill the disk etcd is on.
-  minFreeDiskSpace: 60GB
+  # Above the kubelet's eviction threshold (nodefs.available 10%: 60 GB of a
+  # 600 GB disk), so VictoriaMetrics stops first and no pod is evicted.
+  minFreeDiskSpace: 120GB
   persistence:
     size: 300Gi
     storageClass: ""
@@ -182,6 +211,15 @@ victoriametrics:
     requests: {cpu: "2", memory: 8Gi}
     limits: {cpu: "4", memory: 8Gi}
   terminationGracePeriodSeconds: 60
+  # Query limits for SANset's estate-wide queries (~1M series). The defaults
+  # (16 KB query, 30 s, 1e9 samples, 300k series) refuse some of them.
+  # An external VictoriaMetrics needs the same flags (docs/deploy.md).
+  search:
+    maxQueryLen: 262144
+    maxQueryDuration: 5m
+    maxSamplesPerQuery: 5000000000
+    maxUniqueTimeseries: 3000000
+    maxSeries: 3000000
   extraArgs: []
 
 vmagent:
@@ -218,6 +256,14 @@ harvest:
   # Key in credentials.existingSecret holding a Harvest credentials file:
   #   Pollers: {ontap01: {username: harvest, password: ...}, ...}
   credentialsKey: harvest-credentials.yaml
+  # CA of the ONTAP certificates: a file in credentials.caSecret or
+  # caConfigMap (mounted at /etc/harvest/ca), for every poller. A poller's
+  # caFile overrides it. "" = Harvest's own trust (use_insecure_tls stays off).
+  caFile: ""
+  # Rest first, ZAPI where REST lacks the object (ONTAP 9.8-9.11). On ONTAP
+  # before 9.12.1 the LUN serial (serial_hex) is missing, so NetApp LUNs do
+  # not map to VMware devices (NAA) there (docs/deploy.md).
+  zapiFallback: true
   restSchedule: 1h
   perfSchedule: 5m
   jitter: 1m
@@ -242,6 +288,7 @@ harvest:
     WorkloadDetailVolume: workload_detail_volume.yaml
   # - name: ontap01
   #   addr: ontap01.example.local
+  #   caFile: ontap-ca.pem                # optional, overrides harvest.caFile
   #   extra: {use_insecure_tls: false}   # any other Harvest poller key
   pollers: []
   # Harvest you already run. Leave pollers empty so the chart starts none.

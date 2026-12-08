@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -28,11 +29,18 @@ import (
 
 // Options configure a Client.
 type Options struct {
-	BaseURL            string
-	CAFile             string
+	BaseURL string
+	CAFile  string
+	// TLSServerName is the name checked against the server certificate when
+	// BaseURL uses an IP address but the certificate carries a host name.
+	TLSServerName      string
 	InsecureSkipVerify bool
-	Budget             *sched.Budget
-	Retries            int
+	// ResponseHeaderTimeout bounds the wait for an answer's headers after the
+	// request is sent, so a source that accepts the connection and never
+	// answers cannot hold a job. Zero means DefaultResponseHeaderTimeout.
+	ResponseHeaderTimeout time.Duration
+	Budget                *sched.Budget
+	Retries               int
 	// PostAllowlist holds the only paths that may be POSTed to: read-only
 	// query endpoints (Aria stats query) and login. Everything else must be GET.
 	PostAllowlist []string
@@ -43,6 +51,12 @@ type Options struct {
 	// Jar keeps session cookies between calls (NX-API nxapi_auth).
 	Jar http.CookieJar
 }
+
+// DefaultResponseHeaderTimeout is the wait for headers when Options leaves it zero.
+const DefaultResponseHeaderTimeout = 30 * time.Second
+
+// MaxRetryAfter caps a server's Retry-After so one answer cannot park a job.
+const MaxRetryAfter = 60 * time.Second
 
 // Client is safe for concurrent use.
 type Client struct {
@@ -64,7 +78,7 @@ type Stats struct {
 func New(opt Options) (*Client, error) {
 	rt := opt.Transport
 	if rt == nil {
-		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: opt.InsecureSkipVerify} //nolint:gosec // opt-in per source for lab use
+		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: opt.InsecureSkipVerify, ServerName: opt.TLSServerName} //nolint:gosec // opt-in per source for lab use
 		if opt.CAFile != "" {
 			pem, err := os.ReadFile(opt.CAFile)
 			if err != nil {
@@ -76,13 +90,18 @@ func New(opt Options) (*Client, error) {
 			}
 			tlsCfg.RootCAs = pool
 		}
+		rht := opt.ResponseHeaderTimeout
+		if rht <= 0 {
+			rht = DefaultResponseHeaderTimeout
+		}
 		rt = &http.Transport{
-			Proxy:               nil, // dark site: never use an environment proxy
-			DialContext:         (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-			TLSClientConfig:     tlsCfg,
-			TLSHandshakeTimeout: 10 * time.Second,
-			MaxIdleConnsPerHost: 8,
-			IdleConnTimeout:     90 * time.Second,
+			ResponseHeaderTimeout: rht,
+			Proxy:                 nil, // dark site: never use an environment proxy
+			DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			TLSClientConfig:       tlsCfg,
+			TLSHandshakeTimeout:   10 * time.Second,
+			MaxIdleConnsPerHost:   8,
+			IdleConnTimeout:       90 * time.Second,
 			// We ask for gzip ourselves so that Bytes counts what crossed the wire.
 			DisableCompression: true,
 		}
@@ -194,7 +213,7 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	defer resp.Body.Close()
 
 	var r io.Reader = &countingReader{r: resp.Body, n: &c.bytes}
-	if resp.Header.Get("Content-Encoding") == "gzip" {
+	if ce := strings.TrimSpace(resp.Header.Get("Content-Encoding")); strings.EqualFold(ce, "gzip") || strings.EqualFold(ce, "x-gzip") {
 		gz, err := gzip.NewReader(r)
 		if err != nil {
 			return false, err
@@ -213,30 +232,52 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		msg, _ := io.ReadAll(io.LimitReader(r, 512))
 		se := &StatusError{Method: method, Path: stripQuery(path), Code: resp.StatusCode, Body: string(bytes.TrimSpace(msg))}
-		if ra := resp.Header.Get("Retry-After"); ra != "" {
-			if s, err := strconv.Atoi(ra); err == nil {
-				return true, &retryAfter{StatusError: se, d: time.Duration(s) * time.Second}
+		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
+		if !retryable {
+			return false, se
+		}
+		if d, ok := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); ok {
+			return true, &retryAfter{StatusError: se, d: d}
+		}
+		if resp.StatusCode == http.StatusTooManyRequests {
+			if d, ok := bodyRetryAfter(msg); ok {
+				return true, &retryAfter{StatusError: se, d: d}
 			}
 		}
-		return resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500, se
+		return true, se
 	}
+	// A body cut mid-stream is worth another try for a GET: it is idempotent.
+	cut := func(err error) bool { return method == http.MethodGet && errors.Is(err, io.ErrUnexpectedEOF) }
 	if v == nil {
 		_, err = io.Copy(io.Discard, r)
-		return false, err
+		return cut(err), err
 	}
 	if raw, ok := v.(*[]byte); ok { // the caller decodes (answers that may be JSON or XML)
 		*raw, err = io.ReadAll(r)
-		return false, err
+		return cut(err), err
+	}
+	if sd, ok := v.(StreamDecoder); ok { // the caller decodes as the bytes arrive
+		if err := sd.DecodeStream(r); err != nil {
+			return cut(err), fmt.Errorf("%s %s: decode: %w", method, stripQuery(path), err)
+		}
+		_, _ = io.Copy(io.Discard, r)
+		return false, nil
 	}
 	var dec interface{ Decode(any) error } = json.NewDecoder(r)
 	if isXML {
 		dec = xml.NewDecoder(r)
 	}
 	if err := dec.Decode(v); err != nil {
-		return false, fmt.Errorf("%s %s: decode: %w", method, stripQuery(path), err)
+		return cut(err), fmt.Errorf("%s %s: decode: %w", method, stripQuery(path), err)
 	}
 	_, _ = io.Copy(io.Discard, r) // drain so the connection is reused
 	return false, nil
+}
+
+// StreamDecoder reads an answer itself, as it arrives (a large download
+// stream-decoded). It is called again from the start on a retry.
+type StreamDecoder interface {
+	DecodeStream(io.Reader) error
 }
 
 type retryAfter struct {
@@ -245,6 +286,39 @@ type retryAfter struct {
 }
 
 func (r *retryAfter) Unwrap() error { return r.StatusError }
+
+// parseRetryAfter reads a Retry-After header: seconds or an HTTP-date,
+// capped at MaxRetryAfter.
+func parseRetryAfter(v string, now time.Time) (time.Duration, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, false
+	}
+	var d time.Duration
+	if s, err := strconv.Atoi(v); err == nil {
+		d = time.Duration(s) * time.Second
+	} else if t, err := http.ParseTime(v); err == nil {
+		d = t.Sub(now)
+	} else {
+		return 0, false
+	}
+	return clampRetry(d), true
+}
+
+// bodyRetryAfter reads {"retry_after_ms": N} from a 429 body (Unisphere 10.5+).
+func bodyRetryAfter(body []byte) (time.Duration, bool) {
+	var b struct {
+		RetryAfterMS *float64 `json:"retry_after_ms"`
+	}
+	if json.Unmarshal(body, &b) != nil || b.RetryAfterMS == nil {
+		return 0, false
+	}
+	return clampRetry(time.Duration(*b.RetryAfterMS * float64(time.Millisecond))), true
+}
+
+func clampRetry(d time.Duration) time.Duration {
+	return max(0, min(d, MaxRetryAfter))
+}
 
 // backoff is exponential with full jitter, base 500 ms, cap 30 s, or the server's Retry-After.
 func backoff(attempt int, last error) time.Duration {
@@ -288,4 +362,14 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.n.Add(int64(n))
 	return n, err
+}
+
+// CleanupTimeout bounds a logout or session close.
+const CleanupTimeout = 10 * time.Second
+
+// CleanupContext is for a logout or session close: it runs even after ctx is
+// cancelled (the session should still be released), but never longer than
+// CleanupTimeout, so a source that stops answering cannot hold the job.
+func CleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), CleanupTimeout)
 }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -72,7 +73,11 @@ func (c *cache[T]) getTTL(key string, ttl time.Duration, load func() (T, error))
 		if !running {
 			cl = &call[T]{done: make(chan struct{})}
 			c.inflight[key] = cl
-			go c.run(key, cl, load)
+			done := refreshes.start() // before returning, so a warm pass sees it
+			go func() {
+				defer done()
+				c.run(key, cl, load)
+			}()
 		}
 		c.mu.Unlock()
 		return v, nil
@@ -87,6 +92,68 @@ func (c *cache[T]) getTTL(key string, ttl time.Duration, load func() (T, error))
 	c.mu.Unlock()
 	c.run(key, cl, load)
 	return cl.val, cl.err
+}
+
+// refreshes tracks the background refreshes of every cache, so a warm pass
+// can wait for the ones its requests started: a stale answer is returned at
+// once and reloaded behind it, and without the wait a pass would end before
+// any answer is new, and would start every reload at the same moment.
+var refreshes refreshTracker
+
+type refreshTracker struct {
+	mu      sync.Mutex
+	next    uint64
+	running map[uint64]chan struct{}
+}
+
+// start records a refresh; call the returned func when it ends.
+func (r *refreshTracker) start() func() {
+	r.mu.Lock()
+	if r.running == nil {
+		r.running = map[uint64]chan struct{}{}
+	}
+	id, ch := r.next, make(chan struct{})
+	r.next++
+	r.running[id] = ch
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		delete(r.running, id)
+		r.mu.Unlock()
+		close(ch)
+	}
+}
+
+// mark is the id the next refresh gets.
+func (r *refreshTracker) mark() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.next
+}
+
+// wait returns when every refresh started at or after mark has ended,
+// including refreshes those start (an answer built from other cached
+// answers), or when ctx ends.
+func (r *refreshTracker) wait(ctx context.Context, mark uint64) error {
+	for {
+		r.mu.Lock()
+		var ch chan struct{}
+		for id, c := range r.running {
+			if id >= mark {
+				ch = c
+				break
+			}
+		}
+		r.mu.Unlock()
+		if ch == nil {
+			return nil
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 // peek reports whether key has an answer (of any age still kept), without loading.

@@ -56,6 +56,21 @@ func TestFlatten(t *testing.T) {
 
 func fakeAria(t *testing.T) *httptest.Server {
 	t.Helper()
+	return fakeAriaSchemes(t, schemeOps)
+}
+
+// fakeAriaSchemes accepts the token only under the given schemes
+// (vROps 8.6-8.10 know only vRealizeOpsToken).
+func fakeAriaSchemes(t *testing.T, schemes ...string) *httptest.Server {
+	t.Helper()
+	ok := func(h string) bool {
+		for _, s := range schemes {
+			if h == s+" t0k" {
+				return true
+			}
+		}
+		return false
+	}
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == pathAcquire:
@@ -66,7 +81,7 @@ func fakeAria(t *testing.T) *httptest.Server {
 				return
 			}
 			w.Write([]byte(`{"token":"t0k","validity":1800000}`))
-		case r.Header.Get("Authorization") != "OpsToken t0k":
+		case !ok(r.Header.Get("Authorization")):
 			http.Error(w, "no token", http.StatusUnauthorized)
 		case r.URL.Path == pathRelease:
 			w.WriteHeader(http.StatusOK)
@@ -209,5 +224,59 @@ func TestMapVCenters(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAuthScheme(t *testing.T) {
+	tests := []struct {
+		name      string
+		accept    []string
+		wantCalls int64 // login + 4 list pages + 2 stats + logout = 8, plus one 401
+		want      string
+	}{
+		{"8.14+ / VCF Operations", []string{schemeOps}, 8, schemeOps},
+		{"both accepted", []string{schemeOps, schemeLegacy}, 8, schemeOps},
+		{"8.6-8.10 legacy only", []string{schemeLegacy}, 9, schemeLegacy},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("SANSET_TEST_ARIA_PW", "pw")
+			srv := fakeAriaSchemes(t, tc.accept...)
+			defer srv.Close()
+			c, err := New(testSource(srv.URL), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := c.Probe(context.Background(), time.UnixMilli(1765087560000))
+			if r.Err != "" {
+				t.Fatalf("probe failed: %s", r.Err)
+			}
+			if r.Calls != tc.wantCalls {
+				t.Errorf("calls %d, want %d", r.Calls, tc.wantCalls)
+			}
+			got := c.scheme
+			if got == "" {
+				got = schemeOps
+			}
+			if got != tc.want || !c.schemeOK {
+				t.Errorf("scheme %q ok=%v, want %q", got, c.schemeOK, tc.want)
+			}
+		})
+	}
+}
+
+func TestAuthSchemeBadTokenNotStuck(t *testing.T) {
+	t.Setenv("SANSET_TEST_ARIA_PW", "pw")
+	srv := fakeAriaSchemes(t) // accepts no scheme
+	defer srv.Close()
+	c, _ := New(testSource(srv.URL), nil)
+	if err := c.Login(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.ListResources(context.Background()); err == nil {
+		t.Fatal("want 401")
+	}
+	if c.schemeOK {
+		t.Fatal("no scheme worked, none must be remembered")
 	}
 }

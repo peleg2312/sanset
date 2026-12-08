@@ -1,0 +1,426 @@
+package kuparashit
+
+// Reading the kuparashit HTTP API. It has three downloads (esx, vm, ds), each
+// covering every vCenter. Their exact shape is not known yet, so the parser
+// accepts the likely ones and says which it saw:
+//
+//	by-vcenter: {"<vc>": {"<name>": {...}}}  (also {"<vc>": {"esx": {...}}} and {"<vc>": [rows]})
+//	rows:       [{"vc": "<vc>", "name": "<name>", ...}]
+//	by-name:    {"<name>": {"vc": "<vc>", ...}}
+//
+// any of them inside {"data"|"items"|"results"|"value": ...}. Each item has
+// the same fields as in today's export files (Host, VM, Datastore).
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Download kinds, as the API names them.
+const (
+	KindESX = "esx"
+	KindVM  = "vm"
+	KindDS  = "ds"
+)
+
+// Kinds are the three downloads, in fetch order.
+var Kinds = []string{KindESX, KindVM, KindDS}
+
+// Shapes the parser recognises.
+const (
+	ShapeByVC   = "by-vcenter"
+	ShapeRows   = "rows"
+	ShapeByName = "by-name"
+)
+
+// VCKeys name the vCenter in a row or item, tried in order.
+var VCKeys = []string{"vc", "vcenter", "vCenter", "vc_name", "vcenter_name", "vcName"}
+
+// NameKeys name the object in a row, per kind, tried in order. A VM row's
+// "hostname" is its ESXi host, so it is never a VM's name.
+var NameKeys = map[string][]string{
+	KindESX: {"name", "hostname", "esx", "host", "esx_name"},
+	KindVM:  {"name", "vm", "vm_name", "vmname"},
+	KindDS:  {"name", "ds", "datastore", "ds_name"},
+}
+
+// ItemFields are the per-item fields the parser uses (Host, VM, Datastore tags).
+var ItemFields = map[string][]string{
+	KindESX: {"pwwns", "luns", "cluster", "fi"},
+	KindVM:  {"hostname", "datastore", "naas"},
+	KindDS:  {"naa", "size", "cluster"},
+}
+
+// section is the export file's key for a kind.
+var section = map[string]string{KindESX: "esx", KindVM: "vms", KindDS: "ds"}
+
+// sectionAliases are keys a per-vCenter object may use for its section.
+var sectionAliases = map[string][]string{
+	KindESX: {"esx", "hosts", "esxi"},
+	KindVM:  {"vms", "vm", "virtual_machines"},
+	KindDS:  {"ds", "datastores"},
+}
+
+var wrapperKeys = []string{"data", "items", "results", "value", "result"}
+
+// Download is one parsed download: raw items by vCenter and name.
+type Download struct {
+	Kind     string
+	Shape    string                                // ShapeByVC, ShapeRows, ShapeByName, or "a+b" when mixed
+	Wrapper  string                                // "data", "items"... when the answer was wrapped
+	Items    map[string]map[string]json.RawMessage // vCenter -> name -> item
+	Keys     map[string]int                        // item key -> items carrying a non-empty value
+	TopKeys  []string                              // top-level keys of the answer
+	Problems []string                              // rows without vCenter or name, duplicates
+	count    int
+}
+
+// Count is the number of items.
+func (d *Download) Count() int { return d.count }
+
+// VCs are the vCenters in the download, sorted.
+func (d *Download) VCs() []string {
+	out := make([]string, 0, len(d.Items))
+	for vc := range d.Items {
+		out = append(out, vc)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ParseDownload stream-decodes one download. It fails on a shape it does not
+// know, naming the top-level keys it saw, and on an empty download.
+func ParseDownload(kind string, r io.Reader) (*Download, error) {
+	if NameKeys[kind] == nil {
+		return nil, fmt.Errorf("unknown download kind %q", kind)
+	}
+	d := &Download{Kind: kind, Items: map[string]map[string]json.RawMessage{}, Keys: map[string]int{}}
+	shapes := map[string]bool{}
+	noVC, noName, dup := 0, 0, 0
+	add := func(vc, name string, item json.RawMessage, fields map[string]json.RawMessage) {
+		vc, name = strings.TrimSpace(vc), strings.TrimSpace(name)
+		if vc == "" {
+			noVC++
+			return
+		}
+		if name == "" {
+			noName++
+			return
+		}
+		m := d.Items[vc]
+		if m == nil {
+			m = map[string]json.RawMessage{}
+			d.Items[vc] = m
+		}
+		if _, ok := m[name]; ok {
+			dup++
+		} else {
+			d.count++
+		}
+		m[name] = item
+		for k, v := range fields {
+			if nonEmpty(v) {
+				d.Keys[k]++
+			}
+		}
+	}
+	// row: one object carrying its vCenter (or vc given) and its name (or name given).
+	row := func(raw json.RawMessage, vc, name string) error {
+		var f map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &f); err != nil {
+			return fmt.Errorf("%s item: %w", kind, err)
+		}
+		if vc == "" {
+			vc = pick(f, VCKeys)
+		}
+		if name == "" {
+			name = pick(f, NameKeys[kind])
+		}
+		add(vc, name, raw, f)
+		return nil
+	}
+
+	var walk func(dec *json.Decoder, depth int) error
+	walk = func(dec *json.Decoder, depth int) error {
+		t, err := dec.Token()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return fmt.Errorf("%s download is empty", kind)
+			}
+			return fmt.Errorf("%s download: %w", kind, err)
+		}
+		switch t {
+		case json.Delim('['):
+			shapes[ShapeRows] = true
+			for dec.More() {
+				var raw json.RawMessage
+				if err := dec.Decode(&raw); err != nil {
+					return fmt.Errorf("%s download: %w", kind, err)
+				}
+				if err := row(raw, "", ""); err != nil {
+					return err
+				}
+			}
+			_, err = dec.Token()
+			return err
+		case json.Delim('{'):
+		default:
+			return fmt.Errorf("%s download is not a JSON object or array", kind)
+		}
+		for dec.More() {
+			kt, err := dec.Token()
+			if err != nil {
+				return fmt.Errorf("%s download: %w", kind, err)
+			}
+			key, _ := kt.(string)
+			if depth == 0 {
+				d.TopKeys = append(d.TopKeys, key)
+			}
+			if depth < 2 && isWrapper(key) {
+				// Look at the next byte: a wrapper holds an object or array.
+				var raw json.RawMessage
+				if err := dec.Decode(&raw); err != nil {
+					return fmt.Errorf("%s download: %w", kind, err)
+				}
+				if b := bytes.TrimSpace(raw); len(b) > 0 && (b[0] == '{' || b[0] == '[') {
+					d.Wrapper = key
+					if err := walk(json.NewDecoder(bytes.NewReader(raw)), depth+1); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			var raw json.RawMessage
+			if err := dec.Decode(&raw); err != nil {
+				return fmt.Errorf("%s download: %w", kind, err)
+			}
+			b := bytes.TrimSpace(raw)
+			if len(b) == 0 {
+				continue
+			}
+			switch b[0] {
+			case '[': // {"<vc>": [rows]}
+				var rows []json.RawMessage
+				if err := json.Unmarshal(b, &rows); err != nil {
+					return fmt.Errorf("%s download, %q: %w", kind, key, err)
+				}
+				shapes[ShapeByVC] = true
+				for _, x := range rows {
+					if err := row(x, key, ""); err != nil {
+						return err
+					}
+				}
+			case '{':
+				var f map[string]json.RawMessage
+				if err := json.Unmarshal(b, &f); err != nil {
+					return fmt.Errorf("%s download, %q: %w", kind, key, err)
+				}
+				if !hasSection(kind, f) && isItem(kind, f) { // {"<name>": {"vc": ...}}
+					shapes[ShapeByName] = true
+					add(pick(f, VCKeys), key, raw, f)
+					continue
+				}
+				shapes[ShapeByVC] = true
+				// {"<vc>": {"esx": {...}}}: today's file under its vCenter.
+				for _, s := range sectionAliases[kind] {
+					if sec, ok := f[s]; ok && len(bytes.TrimSpace(sec)) > 0 && bytes.TrimSpace(sec)[0] == '{' {
+						var inner map[string]json.RawMessage
+						if err := json.Unmarshal(sec, &inner); err != nil {
+							return fmt.Errorf("%s download, %q.%s: %w", kind, key, s, err)
+						}
+						f = inner
+						break
+					}
+				}
+				for name, item := range f {
+					var fields map[string]json.RawMessage
+					if json.Unmarshal(item, &fields) != nil {
+						continue // a scalar beside the items (a count, a timestamp)
+					}
+					add(key, name, item, fields)
+				}
+			}
+		}
+		_, err = dec.Token()
+		return err
+	}
+	if err := walk(json.NewDecoder(r), 0); err != nil {
+		return nil, err
+	}
+	var sh []string
+	for _, s := range []string{ShapeByVC, ShapeRows, ShapeByName} {
+		if shapes[s] {
+			sh = append(sh, s)
+		}
+	}
+	d.Shape = strings.Join(sh, "+")
+	if noVC > 0 {
+		d.Problems = append(d.Problems, fmt.Sprintf("%d %s items without a vCenter (looked for %s); left out", noVC, kind, strings.Join(VCKeys, ", ")))
+	}
+	if noName > 0 {
+		d.Problems = append(d.Problems, fmt.Sprintf("%d %s items without a name (looked for %s); left out", noName, kind, strings.Join(NameKeys[kind], ", ")))
+	}
+	if dup > 0 {
+		d.Problems = append(d.Problems, fmt.Sprintf("%d duplicate %s names in one vCenter (last one kept)", dup, kind))
+	}
+	if d.count == 0 {
+		top := d.TopKeys
+		if len(top) > 12 {
+			top = append(top[:12:12], "...")
+		}
+		why := "no items"
+		if noVC > 0 {
+			why = fmt.Sprintf("%d items but none names its vCenter (looked for %s)", noVC, strings.Join(VCKeys, ", "))
+		} else if noName > 0 {
+			why = fmt.Sprintf("%d items but none has a name (looked for %s)", noName, strings.Join(NameKeys[kind], ", "))
+		}
+		return nil, fmt.Errorf("%s download: unknown shape or empty: %s; top-level keys seen: [%s]", kind, why, strings.Join(top, " "))
+	}
+	return d, nil
+}
+
+func isWrapper(k string) bool {
+	for _, w := range wrapperKeys {
+		if strings.EqualFold(k, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// isItem says whether an object is one item (has a vCenter key or a field
+// of its kind) rather than a map of items.
+func isItem(kind string, f map[string]json.RawMessage) bool {
+	if pick(f, VCKeys) != "" {
+		return true
+	}
+	for _, k := range ItemFields[kind] {
+		if v, ok := f[k]; ok {
+			if b := bytes.TrimSpace(v); len(b) == 0 || b[0] != '{' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasSection says whether a per-vCenter object holds its items under a
+// section key, like today's file ({"vc": ..., "esx": {...}}).
+func hasSection(kind string, f map[string]json.RawMessage) bool {
+	for _, s := range sectionAliases[kind] {
+		if b := bytes.TrimSpace(f[s]); len(b) > 0 && b[0] == '{' {
+			return true
+		}
+	}
+	return false
+}
+
+// pick returns the first of keys that holds a non-empty string.
+func pick(f map[string]json.RawMessage, keys []string) string {
+	for _, k := range keys {
+		if v, ok := f[k]; ok {
+			var s string
+			if json.Unmarshal(v, &s) == nil && strings.TrimSpace(s) != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func nonEmpty(v json.RawMessage) bool {
+	switch s := string(bytes.TrimSpace(v)); s {
+	case "", "null", `""`, "[]", "{}":
+		return false
+	}
+	return true
+}
+
+// fileDoc is one vCenter's file as the Loader reads it.
+type fileDoc struct {
+	VC  string                     `json:"vc"`
+	ESX map[string]json.RawMessage `json:"esx"`
+	VMs map[string]json.RawMessage `json:"vms"`
+	DS  map[string]json.RawMessage `json:"ds"`
+}
+
+// Split joins the three downloads into one export document per vCenter, in
+// the format of the export files. A vCenter missing from one download gets
+// an empty map there.
+func Split(dl map[string]*Download) map[string][]byte {
+	docs := map[string]*fileDoc{}
+	get := func(vc string) *fileDoc {
+		if docs[vc] == nil {
+			docs[vc] = &fileDoc{VC: vc, ESX: map[string]json.RawMessage{}, VMs: map[string]json.RawMessage{}, DS: map[string]json.RawMessage{}}
+		}
+		return docs[vc]
+	}
+	for kind, d := range dl {
+		for vc, items := range d.Items {
+			doc := get(vc)
+			dst := map[string]map[string]json.RawMessage{KindESX: doc.ESX, KindVM: doc.VMs, KindDS: doc.DS}[kind]
+			for n, it := range items {
+				dst[n] = it
+			}
+		}
+	}
+	out := map[string][]byte{}
+	for vc, doc := range docs {
+		b, _ := json.Marshal(doc) // raw items are valid JSON: cannot fail
+		out[vc] = b
+	}
+	return out
+}
+
+var unsafeFile = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// FileName is the export file of a vCenter in the folder.
+func FileName(vc string) string {
+	n := strings.Trim(unsafeFile.ReplaceAllString(vc, "_"), "._")
+	if n == "" {
+		n = "vcenter"
+	}
+	return n + ".json"
+}
+
+// WriteFileAtomic writes b to path through a temporary file, fsync and rename.
+func WriteFileAtomic(path string, b []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp, 0o644)
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if d, err := os.Open(filepath.Dir(path)); err == nil {
+		d.Sync()
+		d.Close()
+	}
+	return nil
+}
+
+// Section is the export file's key for a download kind (esx, vms, ds).
+func Section(kind string) string { return section[kind] }

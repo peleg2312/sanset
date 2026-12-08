@@ -1,0 +1,82 @@
+# Supported versions
+
+What SANset is built and tested against, and the differences that matter.
+`sanset probe` checks each line on site (docs/site-day.md, "Site checks").
+
+| Source | Supported | Not supported | Probe check |
+|---|---|---|---|
+| Unisphere for PowerMax | 10.1 and later | 10.0 and older (no enhanced API) | `unisphere version`, `arrays (model, ucode)`, `remote arrays` |
+| PowerFlex | 3.5 to 4.6 | 5.x (Gen2) | `powerflex version`, `bulk querySelectedStatistics` |
+| Aria Operations / vROps | 8.6 to 8.18; VCF Operations 9.0 | older vROps | `aria version`, `auth header` |
+| Cisco MDS NX-OS | 8.4 to 9.4 | | `nx-os version`, `modules`, `SAN Analytics`, `64G ports`, `NX-API answer size` |
+| UCS Central | 2.0, 2.1 (XML API) | IMM (Intersight) domains | `ucs version`, `domains with no servers` |
+| ONTAP (through Harvest) | 9.12.1 and later, full | 9.8 to 9.11 partial; ZAPI gone in 9.18.1 | `ONTAP clusters with no serial_hex on lun_labels` |
+| OpenShift | 4.12 to 4.17 (Kubernetes 1.25 to 1.30) | | `kubernetes version`, `token expiry`, `csi ...` |
+| VictoriaMetrics | single node | | `search.maxQueryLen`, `search.maxQueryDuration`, `retentionPeriod` |
+
+## Unisphere
+
+- 10.1 or later. 10.0 has no enhanced API; SANset refuses it.
+- Enhanced API v1 is stable across 10.1 to 10.2.
+- The performance API returns KPI metrics only by default. SANset asks `metric_type=All` and falls back to KPI.
+- Each array has one local Unisphere. Remote arrays have no performance data on that server:
+  make sure every array is local to one Unisphere in the config.
+
+## PowerFlex
+
+- 3.5 to 4.6 (generation 1). 3.x logs in with GET `/api/login`, 4.x with POST `/rest/auth/login`.
+- 5.x is the Gen2 architecture with a different API. Not supported.
+- One bulk `querySelectedStatistics` call per cycle. If it fails, the version or the account is the problem.
+
+## Aria Operations
+
+- vROps / Aria 8.6 to 8.18, VCF Operations 9.0.
+- Auth header: `OpsToken <token>`. Old vROps took only `vRealizeOpsToken`. The probe tries `OpsToken`,
+  notes a 401, then tries the old one.
+- Version: GET `/suite-api/api/versions/current`.
+
+## Cisco MDS
+
+- NX-OS 8.4 to 9.4. There is no public JSON reference for 8.4: the probe's field check confirms the keys.
+- SAN Analytics needs 32G or 64G hardware: 9700 48-port 32G/64G modules (DS-X9648-1536K9, DS-X9748-3072K9),
+  9132T, 9148T, 9396T, 9124V, 9148V, 9396V, 9220i. Not on 16G: 9148S, 9250i, 9396S, DS-X9448-768K9.
+- RxWait counters: 64G ports only, NX-OS 9.3(2) and later.
+- NX-API answers XML instead of JSON past about 1 MB. SANset reads both, but large answers are slow;
+  the probe warns past 800 KB.
+
+## UCS Central
+
+- 2.0 and 2.1, XML API.
+- Domains managed by Intersight (IMM) do not show their servers in Central. They appear with no vHBA.
+  Their host WWNs must come from MDS FLOGI instead.
+
+## ONTAP and Harvest
+
+- 9.12.1 and later: full support through Harvest's Rest and RestPerf collectors.
+- 9.8 to 9.11: through Harvest's ZAPI collector. ZAPI exports no LUN serial, so NetApp LUNs cannot be mapped to
+  ESXi devices on those clusters.
+- ZAPI is removed in ONTAP 9.18.1: use the Rest collectors.
+- Harvest labels SANset reads: `lun_*` carry `cluster svm volume lun` (and `node`, `qtree`), never `path` or `serial`.
+  `lun_labels` carries `serial_hex` with the Rest collector only. `volume_*`: `cluster svm volume`.
+  `namespace_*`: `cluster svm path`. Latency breakdown: `qos_detail_volume_resource_latency` (workload_detail_volume
+  template). FC port use: `fcp_util_percent`. Headroom: `headroom_aggr_*`, `headroom_cpu_*`.
+
+## OpenShift
+
+- 4.12 to 4.17 (Kubernetes 1.25 to 1.30).
+- Token: a service account token secret (type `kubernetes.io/service-account-token`, no expiry) or
+  `oc create token <sa> --duration=8760h`. Bound tokens from a pod last 1 hour: do not use them.
+  The probe reads the token's `exp` locally and warns under 30 days.
+- PowerMax CSI handles must end in `-<12-digit array>-<5 hex device>`. SRDF/Metro handles carry a remote part
+  after `:` and are counted as unmapped.
+
+## VictoriaMetrics (what SANset needs)
+
+- `search.maxQueryLen` 256KB or more (default 16KB).
+- `search.maxQueryDuration` 5m or more (default 30s).
+- `retentionPeriod` 35d or more (default 1 month).
+
+## k3s
+
+- k3s certificates last 12 months and renew on restart within 90 days of expiry. Restart each node once a year,
+  or run `k3s certificate rotate`.

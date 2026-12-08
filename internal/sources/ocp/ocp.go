@@ -27,6 +27,7 @@ import (
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/probe"
 	"github.com/peleg2312/sanset/internal/sched"
+	"github.com/peleg2312/sanset/internal/sources"
 )
 
 // Client talks to one cluster's API server.
@@ -42,9 +43,10 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 	c.http, err = httpx.New(httpx.Options{
 		BaseURL:            src.URL,
 		CAFile:             src.CAFile,
+		TLSServerName:      src.TLSServerName,
 		InsecureSkipVerify: src.InsecureSkipVerify,
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
-		Retries:            src.Budget.Retries,
+		Retries:            src.Budget.RetryCount(),
 		Auth: func(r *http.Request) {
 			tok, _ := src.Password() // read per request: a rotated token is picked up
 			r.Header.Set("Authorization", "Bearer "+tok)
@@ -325,10 +327,34 @@ type Collector struct {
 	inv      *Inventory
 	invAt    time.Time
 	lastHash string
+	guard    sources.Guard
 }
 
 // NewCollector wraps a client.
 func NewCollector(c *Client, dir string) *Collector { return &Collector{c: c, Dir: dir} }
+
+// allow says whether inv may replace the last good inventory (in memory, or
+// saved by an earlier run). 0 PVs or less than half of them (an API server
+// answering an empty list during an upgrade) is believed only after three
+// reads in a row; until then the last good one stays and the next cycle reads again.
+func (col *Collector) allow(inv *Inventory) bool {
+	prev := col.inv
+	if prev == nil && col.Dir != "" {
+		if b, err := os.ReadFile(filepath.Join(col.Dir, "ocp-"+inv.Cluster+".json")); err == nil {
+			var saved Inventory
+			if json.Unmarshal(b, &saved) == nil {
+				prev = &saved
+			}
+		}
+	}
+	if prev == nil || col.guard.Allow(config.TypeOCP, inv.Cluster, "pvs", len(prev.PVs), len(inv.PVs)) {
+		return true
+	}
+	if col.inv == nil {
+		col.inv = prev // invAt stays zero: read again next cycle
+	}
+	return false
+}
 
 // Result of one cycle.
 type Result struct {
@@ -344,7 +370,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	var err error
 	if col.inv == nil || now.Sub(col.invAt) >= time.Hour {
 		var inv *Inventory
-		if inv, err = col.c.ReadInventory(ctx, now); err == nil {
+		if inv, err = col.c.ReadInventory(ctx, now); err == nil && col.allow(inv) {
 			col.inv, col.invAt = inv, now
 			if h := inv.Hash(); h != col.lastHash {
 				if col.Dir != "" {

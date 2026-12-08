@@ -80,11 +80,13 @@ type Observer struct {
 	n        int
 	perKind  map[string]int
 	captured int
+	// Site collects versions and limits from the answers (site.go).
+	Site *SiteObserver
 }
 
 // For makes the observer of one source instance. check may be nil.
 func (c *Capture) For(source, instance string, check *Checker) *Observer {
-	return &Observer{c: c, source: source, dir: filepath.Join(source, c.San.Name(instance)), check: check, perKind: map[string]int{}}
+	return &Observer{c: c, source: source, dir: filepath.Join(source, c.San.Name(instance)), check: check, perKind: map[string]int{}, Site: newSiteObserver(source)}
 }
 
 // Observe implements httpx.Observer: it queues the answer and returns.
@@ -120,6 +122,7 @@ func (o *Observer) process(r httpx.Response) {
 			o.check.Observe(key, tree)
 		}
 	}
+	o.Site.observe(r.Path, r.Status, len(r.Body), tree)
 	if o.source == "harvest" {
 		key += ":" + metricOf(r.Path)
 	}
@@ -237,7 +240,8 @@ func cmdWords(cmd string) string {
 
 var callWords = set("StorageGroup", "FEPort", "FEDirector", "SRP", "RDFA", "BEPort", "BEDirector", "Array", "System",
 	"StoragePool", "Volume", "Sdc", "Sds", "Device", "VTree", "ProtectionDomain", "querySelectedStatistics", "rdf_group",
-	"storagegroup", "srp", "snapshot", "storage-groups", "masking-views", "hosts", "export", "select")
+	"storagegroup", "srp", "snapshot", "storage-groups", "masking-views", "hosts", "export", "select",
+	"esx", "vm", "vms", "ds", "datastores") // kuparashit API downloads
 
 // CallKey names a call without its variable parts: path words SANset knows
 // are kept, anything else (array ids, group names, UUIDs) becomes "*".
@@ -406,6 +410,11 @@ func SanitizeReports(s *Sanitizer, reports []*Report) []*Report {
 		for j, f := range r.Fields {
 			f.Detail = s.Text(f.Detail)
 			c.Fields[j] = f
+		}
+		c.Checks = make([]Check, len(r.Checks))
+		for j, ch := range r.Checks {
+			ch.Name, ch.Detail = s.Text(ch.Name), s.Text(ch.Detail)
+			c.Checks[j] = ch
 		}
 		c.Harvest = make([]MetricCoverage, len(r.Harvest))
 		for j, m := range r.Harvest {
