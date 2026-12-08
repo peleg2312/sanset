@@ -2,8 +2,10 @@ package sim
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -87,5 +89,38 @@ func TestSimPowerFlexGen2(t *testing.T) {
 			t.Fatalf("rebuilding system: volume latency %v ms", names["sanset_powerflex_volume_read_latency_ms"])
 		}
 		srv.Close()
+	}
+}
+
+// A system upgraded from 4.6 to 5.x while SANset runs: the cycle after the
+// upgrade sees the old call refused and reads the inventory again, so the
+// cycle after that has 5.x numbers (not up to an hour later).
+func TestSimPowerFlexUpgradeToGen2(t *testing.T) {
+	t.Setenv("SIM_PW", "x")
+	old, upg := New(Small, 1), New(Small, 1)
+	upg.PFGen2 = "all"
+	var h atomic.Value
+	h.Store(old.PowerFlex(1))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.Load().(http.Handler).ServeHTTP(w, r) }))
+	defer srv.Close()
+	src := config.Source{Name: "pf", Type: config.TypePowerFlex, URL: srv.URL, Username: "ro", PasswordEnv: "SIM_PW"}
+	src.Budget = config.Budget{MaxSessions: 2, MaxCallsPerSecond: 1000}
+	src.Interval.Duration = 5 * time.Minute
+	c, err := powerflex.New(src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := powerflex.NewCollector(c, "")
+	now := time.Now()
+	if r, err := col.Cycle(context.Background(), now); err != nil || r.Inventory == nil || r.Inventory.Gen2 {
+		t.Fatalf("before: %v %+v", err, r.Inventory)
+	}
+	h.Store(upg.PowerFlex(1))
+	if _, err := col.Cycle(context.Background(), now.Add(5*time.Minute)); err == nil || !strings.Contains(err.Error(), "GenType EC") {
+		t.Fatalf("upgrade cycle: %v", err)
+	}
+	r, err := col.Cycle(context.Background(), now.Add(10*time.Minute))
+	if err != nil || r.Inventory == nil || !r.Inventory.Gen2 || len(r.Samples) == 0 {
+		t.Fatalf("after: %v %+v samples %d", err, r.Inventory, len(r.Samples))
 	}
 }
