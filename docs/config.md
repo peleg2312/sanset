@@ -1,0 +1,329 @@
+# config.yaml: every key
+
+`sanset collector`, `sanset api` and `sanset probe` read one YAML file (`-config`, default
+`/etc/sanset/config.yaml`). In Kubernetes the chart writes it from `config:` in the Helm values and fills
+the in-cluster URLs and paths itself (marked **chart** below); anything set under `config:` wins.
+A worked example: `deploy/config.example.yaml`. Check a file before an upgrade:
+`sanset config check -config FILE [-settings FILE]`.
+
+- **Unknown keys are errors.** A misspelled key stops `sanset` at start with the line and the key
+  (`field slow_mss not found in type config.Thresholds`), so a typo never silently falls back to a default.
+  A Settings overlay with an unknown key (after a rollback) does not stop a pod: every section that still
+  reads is used, the rest comes from config.yaml, and the error is logged.
+- **Every problem at once.** Missing required keys and bad values are listed together, each with its path
+  (`sources[2] "u4p-dc1": set exactly one of password_file or password_env`).
+- **Secrets never live here.** Files (`*_file`, mounted Secrets) or environment variables (`*_env`) are named;
+  they are read on every use, so a rotated Secret needs no restart.
+- Durations: `30s`, `5m`, `1h`, `24h`. Empty or 0 means the default.
+- The Settings screen keeps its changes in an overlay (`api.settings.file`) whose sections replace the same
+  sections here: sources, owners, checks, triage, expiries, golden rules, thresholds, ai, auth, metrics, brain
+  ([docs/settings.md](settings.md)).
+
+`docs/config.md` is checked by `go test ./internal/config/` (TestConfigKeysDocumented): a key the code reads
+that is not listed here, or a key listed here the code does not read, fails the test.
+
+## api (`sanset api`)
+
+| Key | Default | What |
+|---|---|---|
+| `api.listen` | `:8081` | HTTP (or HTTPS with `api.tls`) address for the UI and API. |
+| `api.collector_url` | **chart** | Where to download `topology.db`, e.g. `http://sanset-collector:8080`. |
+| `api.snapshot_dir` | `/data/api` | Local copies of the topology snapshot. |
+| `api.topology_path` | | Instead of `collector_url`: serve this local file (dev, demos). |
+| `api.vmauth_url` | **chart** | Metrics reads: the bundled vmauth, or an external VictoriaMetrics. |
+| `api.metrics` | | Credentials and CA for `vmauth_url` (external VictoriaMetrics only). |
+| `api.metrics.username` | | Basic auth user. |
+| `api.metrics.password_file` | | Basic auth password file. |
+| `api.metrics.bearer_token_file` | | Instead of basic auth: `Authorization: Bearer <file content>`. |
+| `api.metrics.ca_file` | | CA for an `https://` URL. |
+| `api.metrics.insecure_skip_verify` | false | Skip the certificate check (lab only). |
+| `api.poll` | `30s` | How often the api asks the collector for a new snapshot. |
+| `api.warm_parallel` | 3 | Page first answers the warm pass loads at once ([docs/backend.md](backend.md) "Request time vs precomputed"). |
+| `api.stale_after` | per source type | Map of source type to age, e.g. `{unisphere: 10m}`: when pages mark numbers stale ([docs/freshness.md](freshness.md)). |
+| `api.owners` | | Owner of each storage group on Capacity ([docs/capacity.md](capacity.md)); first match wins. |
+| `api.owners[].match` | required | Go regular expression. |
+| `api.owners[].on` | `group` | What is matched: `group`, `cluster` or `namespace`. |
+| `api.owners[].owner` | `$1` | Template with `$1`, `${name}`. |
+| `api.check_ignores` | | Accepted health check findings, set from the Health checks page (overlay section `checks`). |
+| `api.check_ignores[].check` | | Check id, e.g. `host_single_hba`. |
+| `api.check_ignores[].object` | | The finding's object; `*` matches any run of characters. |
+| `api.check_ignores[].reason` | required | Why it is accepted. |
+| `api.check_ignores[].by` | | Who (written by the UI). |
+| `api.check_ignores[].at` | | When (written by the UI). |
+| `api.triage` | | Acks, assignees, snoozes and maintenance windows ([docs/triage.md](triage.md)). Written by the pages into the overlay; rarely set by hand. |
+| `api.triage.marks` | | One per finding or root cause. |
+| `api.triage.marks[].key` | | `check:<id>\|<object>`, `cause:<key>` or `drift:<source>/<field>`. |
+| `api.triage.marks[].ack` | | Acknowledged. |
+| `api.triage.marks[].ack_by` | | |
+| `api.triage.marks[].ack_at` | | |
+| `api.triage.marks[].note` | | |
+| `api.triage.marks[].assignee` | | A person or team, free text. |
+| `api.triage.marks[].snooze_until` | | RFC 3339 time. |
+| `api.triage.marks[].by` | | Last change by. |
+| `api.triage.marks[].at` | | Last change at. |
+| `api.triage.windows` | | Maintenance windows. |
+| `api.triage.windows[].id` | | |
+| `api.triage.windows[].object` | | What is in maintenance. |
+| `api.triage.windows[].from` | | RFC 3339 time. |
+| `api.triage.windows[].to` | | RFC 3339 time. |
+| `api.triage.windows[].reason` | | |
+| `api.triage.windows[].by` | | |
+| `api.triage.windows[].at` | | |
+| `api.triage.audit` | | Last changes, newest last (written by the api). |
+| `api.triage.audit[].at` | | |
+| `api.triage.audit[].user` | | |
+| `api.triage.audit[].key` | | |
+| `api.triage.audit[].what` | | |
+| `api.expiries` | | Licences and support contracts to warn about ([docs/expiry.md](expiry.md)). |
+| `api.expiries[].name` | required | |
+| `api.expiries[].kind` | | `licence`, `support`, `certificate` or `other`. |
+| `api.expiries[].ends` | required | `YYYY-MM-DD`. |
+| `api.expiries[].note` | | |
+| `api.golden_rules` | built-in rules | MDS config sections every switch must have alike ([docs/config-backup.md](config-backup.md)); overlay section `golden`. |
+| `api.golden_rules[].name` | | |
+| `api.golden_rules[].match` | | Top-level running-config line prefix, e.g. `ntp server`. |
+| `api.golden_rules[].fabric` | both | `A`, `B` or empty. |
+| `api.apps` | | No longer used (the Apps page was removed); still read so an old file loads. |
+| `api.apps.rules` | | |
+| `api.apps.rules[].kind` | | |
+| `api.apps.rules[].match` | | |
+| `api.apps.rules[].app` | | |
+| `api.apps.rules[].owner` | | |
+| `api.apps.tags` | | |
+| `api.thresholds` | | What is slow or busy ([docs/diagnosis.md](diagnosis.md)). 0 or unset takes the default. |
+| `api.thresholds.slow_ms` | 5 | Write latency floor for "slow", ms. |
+| `api.thresholds.slow_ratio` | 2 | And at least this many times its 4-week normal. |
+| `api.thresholds.port_warn` | 70 | MDS port, % of line rate. |
+| `api.thresholds.port_bad` | 90 | |
+| `api.thresholds.txwait_warn` | 1 | % of time at zero Tx credits. |
+| `api.thresholds.txwait_bad` | 10 | |
+| `api.thresholds.fe_busy_warn` | 50 | PowerMax FE port % busy. |
+| `api.thresholds.fe_busy_bad` | 70 | |
+| `api.thresholds.dir_busy_warn` | 60 | PowerMax FE director % busy. |
+| `api.thresholds.dir_busy_bad` | 80 | |
+| `api.thresholds.queue_warn` | 50 | FE director queue depth use, %. |
+| `api.thresholds.queue_bad` | 80 | |
+| `api.thresholds.io_limit_warn` | 5 | % of time over the host I/O limit. |
+| `api.thresholds.io_limit_bad` | 25 | |
+| `api.thresholds.iops_jump` | 1.8 | IOPS this many times normal = the workload grew. |
+| `api.thresholds.anomaly_z` | 3 | Seasonal anomaly score ([docs/anomaly.md](anomaly.md)). |
+| `api.thresholds.learn_days` | 14 | History before an object has a normal. |
+| `api.thresholds.surge_tb` | 5 | Capacity surge: TB grown in 3 hours ([docs/capacity-surge.md](capacity-surge.md)). |
+| `api.thresholds.surge_pct` | 3 | Or % of the pool's size in 3 hours. |
+| `api.thresholds.pvc_full_pct` | 90 | OpenShift PVC full at. |
+| `api.thresholds.pvc_empty_pct` | 5 | PVC "barely used" under this %... |
+| `api.thresholds.pvc_empty_gib` | 200 | ...when at least this big. |
+| `api.auth` | off | Sign-in with AD ([docs/signin.md](signin.md)). Empty `ldap_urls`: no sign-in (lab only). |
+| `api.auth.ldap_urls` | | `ldaps://dc1.corp.local:636`, tried in order. `ldap://` needs `start_tls` or `allow_plain_ldap`. |
+| `api.auth.start_tls` | false | StartTLS on `ldap://` URLs. |
+| `api.auth.ca_file` | required with TLS | CA of the DCs' certificates (the image has no CA roots). |
+| `api.auth.insecure_skip_verify` | false | TLS without checking the DCs' certificate, instead of `ca_file`. |
+| `api.auth.allow_plain_ldap` | false | `ldap://` without StartTLS: passwords in clear. |
+| `api.auth.domain` | required | UPN suffix, e.g. `corp.local`. |
+| `api.auth.base_dn` | from domain | e.g. `DC=corp,DC=local`. |
+| `api.auth.group` | required | AD group allowed in: name or full DN (nested groups count). |
+| `api.auth.admin_group` | | May change settings in the UI. Empty: nobody edits in the UI. |
+| `api.auth.session_key_file` | **chart** (required) | Signs the session cookie; shared by all api replicas. |
+| `api.auth.session_ttl` | `12h` | |
+| `api.auth.max_failures` | 1 | Wrong passwords per username per api pod in 30 minutes. |
+| `api.auth.max_failures_per_ip` | 20 | Per client address per api pod. |
+| `api.auth.allow_insecure_login` | false | Take passwords over plain HTTP (lab only). |
+| `api.tls` | off | HTTPS on `listen`; both files or neither. |
+| `api.tls.cert_file` | **chart** | PEM chain (`api.tls.secret` in the Helm values). |
+| `api.tls.key_file` | **chart** | PEM key. |
+| `api.mcp` | off | SANset as a read-only MCP server at `/mcp` ([docs/ai.md](ai.md)). |
+| `api.mcp.tokens_file` | | `<client-name> <token>` per line. Empty: `/mcp` off. |
+| `api.mcp.per_client` | 4 | Calls one client may run at once. |
+| `api.ai` | off | Ask SANset through the site's model gateway ([docs/ai.md](ai.md)). |
+| `api.ai.base_url` | | e.g. `https://ai-gateway.corp.local`. Empty: SANset's own answers only. |
+| `api.ai.key_file` | | Optional key. |
+| `api.ai.key_header` | `x-api-key` | Or `bearer`. |
+| `api.ai.model` | `claude-opus-5-5` | The name your gateway knows. |
+| `api.ai.ca_file` | | CA of the gateway. |
+| `api.ai.insecure_skip_verify` | false | Lab only. |
+| `api.events` | off | Syslog events in VictoriaLogs ([docs/events.md](events.md)). |
+| `api.events.url` | **chart** with `victorialogs.enabled` | e.g. `http://sanset-vlogs:9428`. Empty: events off. |
+| `api.events.max_lines` | 20000 | Lines one read brings back. |
+| `api.events.username` | | Basic auth. |
+| `api.events.password_file` | | |
+| `api.events.bearer_token_file` | | |
+| `api.events.ca_file` | | |
+| `api.events.insecure_skip_verify` | false | |
+| `api.settings` | | The Settings screen ([docs/settings.md](settings.md)). |
+| `api.settings.file` | `/etc/sanset/settings/settings.yaml` | The overlay as the pods see it; missing = no overlay. |
+| `api.settings.configmap` | **chart** | Where the api saves changes. Empty: it writes `file` (one node, dev). |
+| `api.settings.namespace` | the pod's | |
+| `api.settings.editors` | `admins` | `admins`, `everyone` (labs without sign-in) or `nobody`. |
+| `api.settings.secrets_dir` | `/etc/sanset/secrets` | Password and CA files set in the UI must be under it. |
+| `api.upgrade` | | Upgrades from Settings > System ([docs/upgrades.md](upgrades.md)). |
+| `api.upgrade.enabled` | **chart** | |
+| `api.upgrade.agent_port` | 9440 | The node agent's port. |
+| `api.upgrade.token_file` | `/etc/sanset/upgrade/token` | |
+| `api.upgrade.ca_file` | `/etc/sanset/upgrade/ca.crt` | CA of the agents' certificates. |
+| `api.upgrade.status_configmap` | **chart** | Empty: status is asked of the agent. |
+| `api.upgrade.namespace` | the pod's | |
+| `api.upgrade.host_ip_env` | `HOST_IP` | Variable holding this node's IP. |
+| `api.upgrade.demo` | false | Made-up upgrades (demos only). |
+| `api.advisories` | | Signed advisory pack ([docs/advisories.md](advisories.md)). |
+| `api.advisories.keys_file` | `/etc/sanset/release.pub` (**chart**: `/etc/sanset/advisory-keys/release.pub`) | Trusted signing keys. |
+| `api.advisories.configmap` | **chart** | Empty: the api writes `file`. |
+| `api.advisories.namespace` | the pod's | |
+| `api.advisories.file` | `/data/api/advisories.json` | |
+| `api.advisories.demo` | false | Sample pack (demos only). |
+| `api.incidents` | on | Incidents ([docs/incidents.md](incidents.md)). |
+| `api.incidents.disabled` | false | No incidents page, series or webhook. |
+| `api.incidents.configmap` | **chart** | History shared by the replicas. Empty: `file`. |
+| `api.incidents.namespace` | the pod's | |
+| `api.incidents.file` | `<snapshot_dir>/incidents.state` | |
+| `api.incidents.webhook_token_file` | **chart** from `api.incidents.webhookTokenKey` | Grafana webhook token(s). Empty: webhook off. |
+| `api.metrics_db` | **chart** | The metrics database as deployed, shown on Settings > Metrics database. Written by the chart; not set by hand. |
+| `api.metrics_db.mode` | | `builtin` or `external`. |
+| `api.metrics_db.replicas` | | |
+| `api.metrics_db.retention` | | |
+| `api.metrics_db.dedup` | | |
+| `api.metrics_db.min_free_disk` | | |
+| `api.metrics_db.disk_size` | | |
+| `api.metrics_db.storage_class` | | |
+| `api.metrics_db.write_urls` | | |
+| `api.metrics_db.read_url` | | |
+| `api.metrics_db.username` | | |
+| `api.metrics_db.password_key` | | |
+| `api.metrics_db.bearer_token_key` | | |
+| `api.metrics_db.ca_file` | | |
+| `api.metrics_db.insecure_skip_verify` | | |
+| `api.metrics_db.release` | | |
+| `api.metrics_db.namespace` | | |
+
+## collector (`sanset collector`)
+
+| Key | Default | What |
+|---|---|---|
+| `collector.listen` | `:8080` | `/metrics`, `/healthz`, `/topology.db`. |
+| `collector.vmagent_url` | **chart** | Where samples go, e.g. `http://vmagent:8429/api/v1/import/prometheus`. |
+| `collector.vmauth_url` | **chart** | Reads for the gap checker and refill. Empty: no gap checker. |
+| `collector.metrics` | | Credentials and CA for `vmauth_url`, as `api.metrics`. |
+| `collector.metrics.username` | | |
+| `collector.metrics.password_file` | | |
+| `collector.metrics.bearer_token_file` | | |
+| `collector.metrics.ca_file` | | |
+| `collector.metrics.insecure_skip_verify` | false | |
+| `collector.kuparashit_dir` | `<inventory_dir>/kuparashit` with a kuparashit source (**chart**: `/kuparashit`) | Folder of kuparashit exports, one JSON per vCenter. |
+| `collector.topology_path` | `/data/topology.db` | |
+| `collector.inventory_dir` | `<topology dir>/inventory` | Saved switch, PowerFlex, OpenShift and UCS inventories. |
+| `collector.lease_name` | `sanset-collector` (**chart**: `<release>-collector`) | Kubernetes Lease for leader election. |
+| `collector.peer_service` | **chart** | Headless Service; standbys proxy `/topology.db` to the leader through it. |
+| `collector.election` | true inside Kubernetes | `false` outside Kubernetes (one collector). |
+| `collector.refill_max` | `24h` | How far back a missed window is refilled ([docs/gaps.md](gaps.md)). |
+| `collector.drift_every` | `1h` | How often one cycle per source is sampled for answer changes ([docs/drift.md](drift.md)). |
+| `collector.reemit` | `5m` | Last-value re-emit interval. |
+| `collector.topology_gap` | `5m` | Least time between two topology rebuilds after the first. |
+| `collector.topology_warmup` | `6m` | A new leader with a topology on disk waits this long before its first build. |
+| `collector.min_queue_depth` | 32 | ESXi device queue depth below which `mp_queue_depth` flags a LUN ([docs/multipath.md](multipath.md)). |
+
+## sources
+
+One entry per system read. Common keys first, then the per-type blocks.
+
+| Key | Default | What |
+|---|---|---|
+| `sources[].name` | required | Unique; the `instance` label. |
+| `sources[].type` | required | `aria`, `unisphere`, `mds`, `powerflex`, `openshift`, `ucs` or `kuparashit`. |
+| `sources[].url` | required | `https://host[:port]`, no path. |
+| `sources[].disabled` | false | Paused (kept, shown as paused). |
+| `sources[].username` | required except openshift, kuparashit | A read-only or monitor account. |
+| `sources[].password_file` | one of the two | Mounted Secret, e.g. `/etc/sanset/secrets/aria-1`. For openshift: the service account token. |
+| `sources[].password_env` | one of the two | Environment variable name instead. |
+| `sources[].auth_source` | local | Aria only: LDAP/AD source name. |
+| `sources[].token_file` | kuparashit: one of token or password | kuparashit API token file. |
+| `sources[].token_env` | | kuparashit API token variable. |
+| `sources[].ca_file` | | CA of the source's certificate. |
+| `sources[].tls_server_name` | the URL's host | Name to check the certificate against when `url` is an IP. |
+| `sources[].insecure_skip_verify` | false | Lab only. |
+| `sources[].interval` | `5m` (kuparashit `1h`) | Metric cycle; at least 30s. Deadline is 60% of it. |
+| `sources[].budget` | per type | Load cap on the source ([docs/source-load.md](source-load.md)). |
+| `sources[].budget.max_sessions` | 1 (aria 2) | Concurrent requests. |
+| `sources[].budget.max_calls_per_second` | aria 5, unisphere 10, mds 1, ucs 2, kuparashit 1, powerflex 5, openshift 5 | |
+| `sources[].budget.retries` | 3 | On 429, 5xx and network errors; `0` = none. |
+| `sources[].aria` | | Aria / VCF Operations ([docs/sources.md](sources.md)). |
+| `sources[].aria.batch_size` | 1000 | Resource IDs per stats query. |
+| `sources[].aria.page_size` | 5000 | Resources per list page. |
+| `sources[].aria.resource_kind` | `VirtualMachine` | |
+| `sources[].aria.stat_keys` | 10 built-in keys | Latency avg and peak, IOPS, throughput, OIO, CPU ready. |
+| `sources[].aria.vcenters` | automatic | Map of Aria adapter (VCURL, host, name or UUID) to kuparashit vCenter name. |
+| `sources[].unisphere` | | Unisphere for PowerMax. |
+| `sources[].unisphere.arrays` | every local array | |
+| `sources[].unisphere.categories` | `StorageGroup, FEPort, SRP, FEDirector` | |
+| `sources[].mds` | | One source per MDS switch ([docs/mds.md](mds.md)). |
+| `sources[].mds.fabric` | | `A` or `B`. |
+| `sources[].mds.counter_commands` | `show interface`, `show interface counters detailed` | Plain `show` commands only. |
+| `sources[].mds.zones` | true | Read the active zoneset hourly (one switch per fabric is enough). |
+| `sources[].mds.optics` | true | SFP readings hourly. |
+| `sources[].mds.health` | true | Switch health checks ([docs/switch-health.md](switch-health.md)). |
+| `sources[].mds.health_every` | `6h` (at least `1h`) | |
+| `sources[].mds.config_backup` | true | Daily running-config copy ([docs/config-backup.md](config-backup.md)). |
+| `sources[].ucs` | | UCS Central or Manager ([docs/ucs.md](ucs.md)). |
+| `sources[].ucs.mode` | `central` | Or `manager` (one source per domain). |
+| `sources[].ucs.endpoint` | `/xmlIM/central-mgr` (manager: `/nuova`) | |
+| `sources[].kuparashit` | | kuparashit HTTP API ([docs/kuparashit.md](kuparashit.md)). |
+| `sources[].kuparashit.token_header` | `Authorization` | |
+| `sources[].kuparashit.token_prefix` | `Bearer ` with Authorization, else none | `""` = no prefix. |
+| `sources[].kuparashit.esx_path` | `/esx` | May carry a query. |
+| `sources[].kuparashit.vms_path` | `/vm` | |
+| `sources[].kuparashit.ds_path` | `/ds` | |
+| `sources[].openshift` | | OpenShift PVC fullness ([docs/openshift.md](openshift.md)). |
+| `sources[].openshift.thanos_url` | | Thanos querier. Empty: no PVC fullness. |
+| `sources[].openshift.thanos_token_file` | the source's token | cluster-monitoring-view token. |
+| `sources[].openshift.thanos_token_env` | | |
+
+## metrics (Settings > Metrics database)
+
+External VictoriaMetrics and Harvest, live without helm ([docs/settings.md](settings.md)). `*_key` names a key of
+the mounted credentials Secret, never the secret itself.
+
+| Key | Default | What |
+|---|---|---|
+| `metrics.url` | built-in | An external VictoriaMetrics; the api reads it and the collector also writes to it. |
+| `metrics.username` | | |
+| `metrics.password_key` | | |
+| `metrics.bearer_token_key` | | |
+| `metrics.ca_file` | | Under `/etc/sanset/ca` or the secrets folder. |
+| `metrics.insecure_skip_verify` | false | |
+| `metrics.harvest` | **chart** | Where Harvest's NetApp metrics are ([docs/deploy.md](deploy.md)). |
+| `metrics.harvest.url` | | Query API of the database Harvest writes to (read only). |
+| `metrics.harvest.exporters` | | Or `host:port` of Harvest exporters to scrape (up to 64). |
+| `metrics.harvest.same_db` | false | Harvest writes into SANset's own database. |
+| `metrics.harvest.username` | | |
+| `metrics.harvest.password_key` | | |
+| `metrics.harvest.bearer_token_key` | | |
+| `metrics.harvest.ca_file` | | |
+| `metrics.harvest.insecure_skip_verify` | false | |
+
+## brain (the storage team's Claude Code brain in GitLab)
+
+[docs/brain.md](brain.md). Empty `gitlab_url`: off.
+
+| Key | Default | What |
+|---|---|---|
+| `brain.gitlab_url` | | e.g. `https://gitlab.corp.local`. |
+| `brain.project` | | `group/name` or the numeric id. |
+| `brain.ref` | `main` | Branch or tag. |
+| `brain.plugin` | the folder with `.claude-plugin/plugin.json` | |
+| `brain.docs` | every Markdown file outside skills/agents | Folders to keep, e.g. `[knowledge, rules]`. |
+| `brain.token_file` | `/etc/sanset/brain/gitlab-token` | Read-only GitLab token. |
+| `brain.token_header` | `private-token` | Or `bearer`. |
+| `brain.ca_file` | | The site CA, for GitLab and the brain's MCP servers. |
+| `brain.insecure_skip_verify` | false | |
+| `brain.every` | `15m` (at least `5m`) | How often to ask GitLab for a new commit. |
+| `brain.ask` | true | Ask SANset may use the brain. |
+| `brain.servers` | | Per MCP server in the brain's `.mcp.json`. |
+| `brain.servers[].name` | | |
+| `brain.servers[].disabled` | false | |
+| `brain.servers[].calls_per_minute` | 30 | Whole SANset. |
+| `brain.servers[].max_concurrent` | 2 | Per api replica. |
+| `brain.servers[].deny` | | Tool names to hide; `*` wildcard. |
+| `brain.live` | the brain's own servers | "Check live" buttons. |
+| `brain.live[].on` | | `sg`, `array_port`, `switch_port` or `wwpn`. |
+| `brain.live[].server` | | |
+| `brain.live[].tool` | | |
+| `brain.live[].args` | | Values may hold `{name}`, `{array}`, `{director}`, `{port}`, `{switch}`, `{interface}`, `{wwpn}`. |
+| `brain.demo` | false | Built-in sample brain (demos only). |
