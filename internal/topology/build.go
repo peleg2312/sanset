@@ -635,6 +635,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		w.exec("INSERT INTO ocp_unread(name,why) VALUES(?,?)", u[0], u[1])
 	}
 	buildONTAP(w, &st, in.ONTAP, lunID)
+	linkTridentEconomy(w)
 	w.exec(`INSERT OR IGNORE INTO initiators(wwpn) SELECT wwpn FROM hbas UNION
 SELECT wwpn FROM (SELECT wwpn FROM ucs_vhbas UNION SELECT wwpn FROM pmax_ig_wwpns)
 WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs)`)
@@ -1143,6 +1144,17 @@ func markOpenShiftUse(w *writer) {
   AND (EXISTS (SELECT 1 FROM ocp_pvs o WHERE o.lun_id = luns.id) OR id IN (` + tridentLUNs + `))`)
 }
 
+// linkTridentEconomy links a Trident ontap-san-economy PV to its LUN. That
+// driver puts many PVs' LUNs in one shared FlexVol (trident_lun_pool_...),
+// and the PV's internalName is the LUN's name, not a FlexVol's, so
+// tridentLUNs finds nothing and the LUN looked unused (offered on Reclaim).
+// Trident names are unique (they carry the PV's UUID).
+func linkTridentEconomy(w *writer) {
+	w.exec(`UPDATE ocp_pvs SET lun_id = (SELECT n.lun_id FROM ontap_luns n WHERE n.name = ocp_pvs.ontap_volume AND n.lun_id IS NOT NULL ORDER BY n.id LIMIT 1)
+WHERE lun_id IS NULL AND ontap_volume IS NOT NULL AND COALESCE(protocol, '') != 'file'
+  AND NOT EXISTS (SELECT 1 FROM ontap_luns m WHERE m.volume = ocp_pvs.ontap_volume)`)
+}
+
 // tridentLUNs selects the ids of the ONTAP LUNs in a FlexVol a Trident block
 // PV names (ocp_pvs.ontap_volume). NFS PVs (protocol file) have no LUN.
 const tridentLUNs = `SELECT n.lun_id FROM ontap_luns n JOIN ocp_pvs o ON o.ontap_volume = n.volume
@@ -1483,7 +1495,7 @@ func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[s
 				// No device: the hit opens the OpenShift volumes page on this PV.
 				w.searchAt("pvc", "ocp:"+inv.Cluster+"/"+pv.Name, pv.Claim, inv.Cluster+" "+pv.Name, "OpenShift "+inv.Cluster)
 			}
-			if (pv.Phase == "Released" || pv.Phase == "Available") && (pv.NAA != "" || pv.PFVolume != "" || (pv.ONTAPVolume != "" && pv.Protocol == "block")) {
+			if (pv.Phase == "Released" || pv.Phase == "Available" || pv.Phase == "Failed") && (pv.NAA != "" || pv.PFVolume != "" || (pv.ONTAPVolume != "" && pv.Protocol == "block")) {
 				w.issue("pv_unbound", inv.Cluster, pv.Name, fmt.Sprintf("PV is %s and still holds a LUN (reclaim candidate)", pv.Phase))
 			}
 		}

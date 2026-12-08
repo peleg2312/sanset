@@ -238,7 +238,36 @@ func LoadDir(dir string) ([]*Inventory, error) {
 }
 
 var lsDn = regexp.MustCompile(`^(.*/ls-[^/]+)/`)
-var fcPortDn = regexp.MustCompile(`switch-([AB])/slot-(\d+)/switch-fc/port-(\d+)$`)
+
+// fcPortDn: "switch-A/slot-1/switch-fc/port-3", or a breakout FC port
+// ("switch-A/slot-1/switch-fc/aggr-port-33/port-1", 6536 FIs), stored as
+// "1/33/1" as NX-OS and UCS Manager name it.
+var fcPortDn = regexp.MustCompile(`switch-([AB])/slot-(\d+)/switch-fc/(?:aggr-port-(\d+)/)?port-(\d+)$`)
+
+// uplink turns one fcPIo into an FC uplink, or false for a port that is no
+// uplink: admin disabled, a storage port (FC direct attach) or a port with no
+// SFP. A converted unified-port block often has FC ports nobody cabled; kept,
+// every FI showed "uplinks 2 / 4 up" in amber on the fabric and impact pages.
+func uplink(m mo) (Uplink, bool) {
+	pm := fcPortDn.FindStringSubmatch(m.get("dn"))
+	if pm == nil {
+		return Uplink{}, false
+	}
+	if strings.EqualFold(m.get("adminState"), "disabled") {
+		return Uplink{}, false
+	}
+	if r := strings.ToLower(m.get("ifRole")); r != "" && r != "network" {
+		return Uplink{}, false
+	}
+	if strings.EqualFold(m.get("operState"), "sfp-not-present") {
+		return Uplink{}, false
+	}
+	port := pm[2] + "/" + pm[4]
+	if pm[3] != "" {
+		port = pm[2] + "/" + pm[3] + "/" + pm[4]
+	}
+	return Uplink{FI: pm[1], Port: port, State: m.get("operState"), WWPN: kuparashit.NormWWPN(m.get("wwn"))}, true
+}
 
 // ReadInventory logs in, reads the domains and logs out. UCS Manager gives
 // one domain (5 calls), UCS Central every registered domain (5 calls).
@@ -316,11 +345,9 @@ func (c *Client) readManager(ctx context.Context, s *Session, now time.Time) (*I
 		return nil, err
 	}
 	for _, m := range ports {
-		pm := fcPortDn.FindStringSubmatch(m.get("dn"))
-		if pm == nil {
-			continue
+		if u, ok := uplink(m); ok {
+			inv.Uplinks = append(inv.Uplinks, u)
 		}
-		inv.Uplinks = append(inv.Uplinks, Uplink{FI: pm[1], Port: pm[2] + "/" + pm[3], State: m.get("operState"), WWPN: kuparashit.NormWWPN(m.get("wwn"))})
 	}
 	return inv, nil
 }
@@ -396,11 +423,9 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 	}
 	for _, m := range ports {
 		inv := domain(m.get("dn"))
-		pm := fcPortDn.FindStringSubmatch(m.get("dn"))
-		if inv == nil || pm == nil {
-			continue
+		if u, ok := uplink(m); ok && inv != nil {
+			inv.Uplinks = append(inv.Uplinks, u)
 		}
-		inv.Uplinks = append(inv.Uplinks, Uplink{FI: pm[1], Port: pm[2] + "/" + pm[3], State: m.get("operState"), WWPN: kuparashit.NormWWPN(m.get("wwn"))})
 	}
 	out := make([]*Inventory, 0, len(doms))
 	for _, inv := range doms {

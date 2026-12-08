@@ -31,6 +31,18 @@ of the SAN path, the host page shows it per HBA, and maintenance impact answers
   Not yet run against a real Central. `sanset probe -source <name>` prints
   vHBAs and FC uplinks per domain; if a domain shows 0 vHBAs, Central may not
   have finished its inventory sync for it.
+- FC uplinks: an `fcPIo` that is admin disabled, has a role other than
+  `network` (FC storage port, direct attach) or has no SFP (`sfp-not-present`:
+  an uncabled port of a converted unified-port block) is not an uplink and is
+  left out, so the fabric page's "uplinks up" is not amber for ports nobody
+  uses. Breakout FC ports (`.../switch-fc/aggr-port-<n>/port-<m>`, 6536) are
+  kept as `slot/n/m`. Check with the probe that `adminState` and `ifRole` are
+  filled on Central's `fcPIo`.
+- Hosts and blades are joined by WWPN only (vHBA = ESXi HBA), never by host,
+  service profile or blade name, so FQDN vs short names and profile names that
+  differ from the host name do not matter.
+- Domains in Intersight Managed Mode are not in UCS Central: their vHBAs have
+  no FI and count as "unknown" in FI impact.
 - Only vHBAs of servers with an associated service profile show up (the adaptor
   reports a WWPN only then). That is all the SAN path needs.
 - One `configResolveClass` per class returns every domain. At this site's size
