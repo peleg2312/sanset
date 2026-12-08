@@ -7,7 +7,7 @@ import { api, arrayLabel, bytes, enc, ms, num, qs, ratio, type CapSummary, type 
 import { PagedTable } from "../components/PagedTable";
 import { ArrayLink } from "../components/ArrayLink";
 import { FilterInput } from "../components/FilterInput";
-import { Failed, Loading } from "../components/Status";
+import { ErrLine, Failed, Loading } from "../components/Status";
 import { setFilters } from "../components/urlState";
 
 // Capacity by owner and by storage group. Given = provisioned (device sizes),
@@ -144,7 +144,7 @@ export function OwnersView() {
   const first = top[0];
   return (
     <>
-      {d.MetricsErr && <div className="err">Written space unavailable: {d.MetricsErr}</div>}
+      {d.MetricsErr && <ErrLine onRetry={() => void s.refetch()}>Written space unavailable: {d.MetricsErr}</ErrLine>}
       <p className="st-lead" style={{ margin: 0 }}>
         {first ? <>{first.Owner} holds the most: {bytes(first.Bytes)} of {bytes(d.Bytes)}.</> : "No storage known yet."}
         <span className="note">

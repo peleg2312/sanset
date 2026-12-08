@@ -9,7 +9,7 @@ import { ListFilters } from "../components/ListFilters";
 import { Select } from "../components/Select";
 import { sortRows } from "../components/SortTh";
 import { matchText } from "../components/listFilter";
-import { Failed, Loading } from "../components/Status";
+import { ErrLine, Failed, Loading, LoadingRows } from "../components/Status";
 import { when } from "../components/ChangeList";
 import { Purpose } from "../components/Purpose";
 import { ArrayLink } from "../components/ArrayLink";
@@ -249,7 +249,7 @@ function CheckDetail({ c }: { c: CheckRow }) {
             {!canEdit && st.data?.why && <span className="note">{st.data.why}</span>}
           </div>
           {err && <div className="note crit" role="alert">{err}</div>}
-          {f.isPending ? <div className="empty" role="status">Loading…</div> : rows.length === 0 ? <div className="empty">{ignored ? "Nothing ignored." : view === "muted" ? "Nothing snoozed or in maintenance." : "No open findings."}</div> : (
+          {f.isPending ? <LoadingRows what="findings" rows={Math.min(6, Math.max(1, ignored ? c.Ignored : c.Open))} /> : f.isError && !f.data ? <ErrLine onRetry={() => void f.refetch()}>Could not load the findings: {(f.error as Error).message}</ErrLine> : rows.length === 0 ? <div className="empty">{ignored ? "Nothing ignored." : view === "muted" ? "Nothing snoozed or in maintenance." : "No open findings."}</div> : (
             <table className="st-tbl fixed ck-tbl" style={{ opacity: f.isPlaceholderData ? 0.5 : 1 }}>
               <colgroup><col style={{ width: "24%" }} /><col /><col style={{ width: 100 }} />{!ignored && <col style={{ width: 230 }} />}<col style={{ width: ignored ? 260 : 120 }} /></colgroup>
               <thead><tr><th>Object</th><th>Detail</th><th>First seen</th>{!ignored && <th>State</th>}<th>{ignored ? "Ignored because" : ""}</th></tr></thead>

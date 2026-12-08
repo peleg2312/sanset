@@ -59,3 +59,10 @@
 .inc table.inc-tbl th:nth-child(5) { width: 200px; }
 .inc table.inc-tbl th:nth-child(3) { width: 20%; }
 .inc table.inc-tbl th:nth-child(6) { width: 84px; }
+
+/* ux-sweep s-states */
+/* Notes with none yet: a single header line, no empty body. */
+.mem-none > .ph { border-bottom: 0; padding-top: 6px; padding-bottom: 6px; }
+.mem-none > .ph h2 { font-size: 14px; }
+.mem-rb.mem-none > .ph { justify-content: flex-start; gap: 10px; }
+.mem-rb.mem-none > .ph > .note:last-child { margin-left: auto; }

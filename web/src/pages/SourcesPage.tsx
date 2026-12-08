@@ -5,7 +5,7 @@ import { Link, useLocation } from "react-router-dom";
 import { api, fmtDate, fmtDateTime, num, srcName, type Expiries, type Sources, type SourceStatus } from "../api";
 import { numbersAge } from "../stalelate";
 import { useUrlState } from "../components/urlState";
-import { Failed, Loading } from "../components/Status";
+import { ErrLine, Failed, Loading } from "../components/Status";
 import { ageText, StaleNote, useFreshness } from "../components/Stale";
 import type { SourceAge } from "../api";
 import "./home.css";
@@ -211,7 +211,7 @@ export function SourcesPage() {
         </div>
         <Link className="more" to="/settings?tab=sources">Add or edit in Settings</Link>
       </div>
-      {q.data.Error && <div className="err">Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</div>}
+      {q.data.Error && <ErrLine onRetry={() => void q.refetch()}>Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</ErrLine>}
       {/* A stale type whose stale sources all have their own alert below needs no second note. */}
       <StaleNote types={types.filter((t) => !all.every((x) => x.Type !== t || !isStale(x) || x.Status === "failing" || x.Status === "late"))} />
       {bad.map((x) => (

@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, qs } from "../api";
+import { ErrLine } from "./Status";
 
 // Team notes: the storage team's own text (runbooks, past incidents, notes) from the
 // synced brain, shown as written. Nothing here is model output.
@@ -102,7 +103,7 @@ function Hit({ h }: { h: BrainHit }) {
       {h.snippet && !open && <p className="tn-snip">{h.snippet}</p>}
       <span className="mono tn-path">{h.path}</span>
       {open && (f.isPending ? <span className="skel" style={{ height: 60, display: "block" }} aria-hidden="true" />
-        : f.isError ? <p className="note">Could not read the file: {(f.error as Error).message}</p>
+        : f.isError ? <ErrLine onRetry={() => void f.refetch()}>Could not read the file: {(f.error as Error).message}</ErrLine>
           : <MdText text={f.data.Text} />)}
     </li>
   );

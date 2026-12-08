@@ -29,7 +29,7 @@ export class PageBoundary extends Component<{ children: ReactNode }, { error: Er
       <div className="err" role="alert">
         <b>{chunk ? "SANset was updated while this page was open." : "This page hit an error."}</b>{" "}
         {chunk ? "Reload to get the new version." : `Reload to try again. (${e.message})`}{" "}
-        <button type="button" className="linkish" onClick={() => location.reload()}>Reload</button>
+        <button type="button" className="btn xs" onClick={() => location.reload()}>Reload</button>
       </div>
     );
   }
