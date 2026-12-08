@@ -1,0 +1,33 @@
+// A VM's datastores on the VM page: a VM may have disks on several
+// datastores (home first), a VMFS may span several devices, and an NFS or
+// vSAN datastore has no SAN device.
+import type { VMDetail } from "./api";
+
+type DS = Pick<VMDetail, "Datastore" | "DatastoreNAA" | "Datastores">;
+
+/** "Datastore ds02" for a datastore disk: the datastore(s) on that device. */
+export function dsLabel(d: Pick<VMDetail, "Datastores">, naa: string): string {
+  const names = (d.Datastores ?? []).filter((x) => x.NAAs?.includes(naa)).map((x) => x.Name);
+  return names.length ? `Datastore ${names.join(", ")}` : "Datastore";
+}
+
+/** The home datastore's own device among the disks; never another datastore's (the header links it). */
+export function homeDisk<T extends { naa: string; via: string }>(d: DS, disks: T[]): T | undefined {
+  if (!d.DatastoreNAA) return undefined;
+  return disks.find((x) => x.via === "datastore" && x.naa === d.DatastoreNAA);
+}
+
+/** The Storage tile's line: "3 datastores", "NFS or vSAN", "datastore", "no datastore". */
+export function dsSummary(d: DS): string {
+  const all = d.Datastores ?? [];
+  const n = all.length || (d.Datastore ? 1 : 0);
+  if (n > 1) return `${n} datastores`;
+  if (all.length && all.every((x) => x.NotSAN)) return "NFS or vSAN";
+  return n ? "datastore" : "no datastore";
+}
+
+/** Every datastore of the VM is on no SAN device (NFS, vSAN, or the export gave none) and it has no RDM: no SAN path is expected. */
+export function noSANDevice(d: Pick<VMDetail, "Datastores" | "RDMs">): boolean {
+  const all = d.Datastores ?? [];
+  return all.length > 0 && all.every((x) => !x.NAAs?.length) && !(d.RDMs ?? []).length;
+}
