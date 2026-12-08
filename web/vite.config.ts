@@ -29,6 +29,10 @@ function preloadFonts(): Plugin {
 export default defineConfig({
   plugins: [react(), preloadFonts()],
   build: {
+    // The site's browsers (air-gapped, not all kept current): Chrome/Edge 109 (last on Windows 7/8/Server 2012)
+    // and Firefox ESR 115. Vite's default is Chrome 111 / Firefox 114, which would let newer CSS and JS syntax
+    // through untouched. Runtime APIs are not polyfilled: web/test/compat.test.ts checks the built files for them.
+    target: ["chrome109", "edge109", "firefox115", "safari16"],
     outDir: "dist",
     emptyOutDir: true,
     assetsInlineLimit: 0,

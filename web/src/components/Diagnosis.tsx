@@ -2,7 +2,7 @@ import { diagnosisQ } from "../queries";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { num, ratio, type DiagCheck, type DiagHop } from "../api";
+import { iopsShort, num, ratio, type DiagCheck, type DiagHop } from "../api";
 
 // One word per step, and the mark in front of it.
 const stepTag: Record<DiagHop["Status"], { cls: string; text: string; mark: string }> = {
@@ -18,7 +18,7 @@ function fmt(v: number | null | undefined, unit: DiagCheck["Unit"]): string {
   switch (unit) {
     case "ms": return `${v < 10 ? v.toFixed(1) : v.toFixed(0)} ms`;
     case "%": return `${v < 10 ? v.toFixed(1) : v.toFixed(0)}%`;
-    case "iops": return v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v.toFixed(0);
+    case "iops": return iopsShort(v);
     case "x": return ratio(v);
     case "MB/s": case "GB": case "KB": return `${num(Math.round(v))} ${unit}`;
     case "per s": return `${v < 10 ? v.toFixed(1) : num(Math.round(v))}/s`;

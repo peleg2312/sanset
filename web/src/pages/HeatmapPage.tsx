@@ -21,10 +21,16 @@ const steps = ["#f1ebe3", "#f1c27d", "#e88f4e", "#cf5a2a", "#8f2a14"];
 const latencyBands: [number, string][] = [[1, "under 1 ms"], [2, "1 to 2"], [5, "2 to 5"], [10, "5 to 10"], [Infinity, "10 ms and up"]];
 const ratioBands: [number, string][] = [[1.5, "normal"], [2, "×1.5 to 2"], [4, "×2 to 4"], [8, "×4 to 8"], [Infinity, "×8 and up"]];
 
-function cellValue(r: HeatRow, i: number, by: string): number | null {
+// "Times normal" divides by at least the server's floor (as its sort does): an idle volume's
+// 0.05 ms normal would otherwise turn a harmless 0.4 ms dark red.
+function timesNormal(v: number, base: number, floor: number): number {
+  return v / Math.max(base, floor);
+}
+
+function cellValue(r: HeatRow, i: number, by: string, floor: number): number | null {
   const v = r.Latency[i];
   if (v === null) return null;
-  if (by === "baseline") return r.Baseline ? v / r.Baseline : null;
+  if (by === "baseline") return r.Baseline ? timesNormal(v, r.Baseline, floor) : null;
   return v;
 }
 
@@ -41,21 +47,21 @@ function time(t: number, rng: string): string {
 }
 
 type RowProps = {
-  r: HeatRow; ri: number; label: string; labels: string[]; by: string; bands: [number, string][];
+  r: HeatRow; ri: number; label: string; labels: string[]; by: string; bands: [number, string][]; floor: number;
   on: number; // selected column in this row, -1 if none
   tab: number; // column that holds the grid's single tab stop, -1 if not in this row
   pick: (ri: number, i: number) => void;
 };
 
 // One row of cells. Memoised: a click re-renders only the row that loses and the row that gains the selection.
-const Row = memo(function Row({ r, ri, label, labels, by, bands, on, tab, pick }: RowProps) {
+const Row = memo(function Row({ r, ri, label, labels, by, bands, floor, on, tab, pick }: RowProps) {
   return (
     <div role="row" style={{ display: "contents" }}>
       <span role="rowheader" className={`hy${on >= 0 ? " on" : ""}`} title={`${r.Name}, ${r.Platform === "powermax" ? label : `${platformName[r.Platform] ?? r.Platform} ${r.Array}`}`}>
         <button type="button" className="linkish fz-hy" tabIndex={-1} onClick={() => pick(ri, labels.length - 1)}><b>{r.Name}</b></button> <small>{label}</small>
       </span>
       {labels.map((t, i) => {
-        const v = cellValue(r, i, by);
+        const v = cellValue(r, i, by, floor);
         const l = r.Latency[i];
         return (
           <button
@@ -119,6 +125,7 @@ export function HeatmapPage() {
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
   const bands = by === "baseline" ? ratioBands : latencyBands;
+  const floor = d.RatioFloorMs ?? 0.5;
   const lastI = d.Cells.length - 1;
   const offNow = d.Rows.filter((r) => r.Baseline && r.Latency[lastI] != null && r.Latency[lastI]! >= 5 && r.Latency[lastI]! >= 2 * r.Baseline);
   const pats = patterns(d);
@@ -153,7 +160,7 @@ export function HeatmapPage() {
   const short = (r: HeatRow) => (r.Platform === "powermax" ? arrayLabel(r.Array) : r.Array);
   const reset = () => { setSel(null); setFocus(null); };
   const pv = picked ? picked.r.Latency[picked.i] : null;
-  const ratio = picked && pv != null && picked.r.Baseline ? pv / picked.r.Baseline : null;
+  const ratio = picked && pv != null && picked.r.Baseline ? timesNormal(pv, picked.r.Baseline, floor) : null;
   return (
     <div className="fz">
       <div className="fz-head"><div><h1>Latency heatmap<small>{headline}</small></h1><Purpose /></div></div>
@@ -216,6 +223,7 @@ export function HeatmapPage() {
                   labels={labels}
                   by={by}
                   bands={bands}
+                  floor={floor}
                   on={cur?.[0] === ri ? cur[1] : -1}
                   tab={tabAt[0] === ri ? tabAt[1] : -1}
                   pick={pick}

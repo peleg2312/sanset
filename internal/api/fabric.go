@@ -174,7 +174,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 	}
 	h := &FabricHealth{Symmetry: sym, Maps: map[string][]PortCell{}, Hygiene: counts, Examples: ex, PortsSeen: len(ports), Metrics: s.Metrics != nil}
 
-	var util, crc, up, wasUp, txw, flaps, downs map[string]float64
+	var util, crc, up, upNow, wasUp, txw, flaps, downs map[string]float64
 	if s.Metrics != nil {
 		key := func(l map[string]string) string { return l["instance"] + "/" + l["port"] }
 		try := func(q string) map[string]float64 {
@@ -187,6 +187,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		util = try("max by (instance, port) (avg_over_time(sanset_mds_port_utilization_ratio[15m]))")
 		crc = try("max by (instance, port) (" + counterInc("sanset_mds_port_crc_errors_total", "", "1h") + ")")
 		up = try("min by (instance, port) (min_over_time(sanset_mds_port_up[15m]))")
+		upNow = try("min by (instance, port) (last_over_time(sanset_mds_port_up[15m]))")
 		// An empty port reports "down" too: only a link that was up in the last day went down.
 		wasUp = try("max by (instance, port) (max_over_time(sanset_mds_port_up[1d]))")
 		// The same 15-minute window as the congestion page, so the two agree.
@@ -217,14 +218,20 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		}
 		// Down: the switch metric says a link that was up today is down, or the
 		// port is down with logins on record. Empty ports are down all the time.
-		mdown := false
-		if v, ok := up[k]; ok && v == 0 && (used || wasUp[k] > 0) {
-			mdown = true
+		mdown, bounced := linkDown(up, upNow, wasUp, k, used)
+		if mdown {
+			// Busy and waiting are 15-minute averages: on a link down now
+			// they are from before it went down.
+			pp.Util, pp.TxWaitPct = nil, nil
 		}
 		classifyPort(&pp, p, mdown, th)
-		if flaps[k] > flapChanges {
+		switch {
+		case flaps[k] > flapChanges:
 			pp.State, pp.DownPolls = portFlap, int(downs[k])
 			pp.Cause = flapText(pp.DownPolls)
+		case bounced:
+			pp.State, pp.DownPolls = portFlap, int(downs[k])
+			pp.Cause = fmt.Sprintf("Went down and came back: down %d of last %d polls, up now", pp.DownPolls, flapPolls)
 		}
 		if used {
 			sd.PortsUsed++
@@ -274,6 +281,27 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 	}
 	h.Errors = uniq(h.Errors)
 	return h, nil
+}
+
+// linkDown reads the switch's up/down metric for port k: down is a link
+// down at the last poll that was up today or has logins (an empty port is
+// down all the time); bounced is a link up now that was down in the last
+// 15 minutes. up is the 15-minute minimum, upNow the last poll.
+func linkDown(up, upNow, wasUp map[string]float64, k string, used bool) (down, bounced bool) {
+	cabled := used || wasUp[k] > 0
+	if !cabled {
+		return false, false
+	}
+	now, okNow := upNow[k]
+	if !okNow { // older store or no last value: the 15-minute minimum
+		v, ok := up[k]
+		return ok && v == 0, false
+	}
+	if now == 0 {
+		return true, false
+	}
+	v, ok := up[k]
+	return false, ok && v == 0
 }
 
 // classifyPort sets pp's State and Cause from its numbers (pp.CRC, Util,

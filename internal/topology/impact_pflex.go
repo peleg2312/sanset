@@ -120,7 +120,34 @@ func (s *Snapshot) pfResolve(ctx context.Context, elems []Element) (sds map[[2]s
 				// The SDS giving the domain (or pool) most capacity: the worst case for spare.
 				pools := "SELECT pool_id FROM pflex_pools WHERE source = ?1 AND pd_id = (SELECT pd_id FROM pflex_pds WHERE source = ?1 AND (name = ?2 OR pd_id = ?2))"
 				if e.Kind == "pfpool" {
-					pools = "SELECT pool_id FROM pflex_pools WHERE source = ?1 AND (name = ?2 OR pool_id = ?2)"
+					// Pool names repeat across protection domains: "PD/pool"
+					// names one; a bare name must name one pool.
+					pd, pl, withPD := strings.Cut(name, "/")
+					if !withPD {
+						pd, pl = "", name
+					}
+					var pds []string
+					err = s.each(ctx, `SELECT DISTINCT COALESCE(d.name, p.pd_id, '') FROM pflex_pools p LEFT JOIN pflex_pds d ON d.source = p.source AND d.pd_id = p.pd_id
+WHERE p.source = ?1 AND (p.name = ?2 OR p.pool_id = ?2) AND (?3 = '' OR d.name = ?3 OR p.pd_id = ?3) ORDER BY 1`, func(rs *sql.Rows) error {
+						var n string
+						if err := rs.Scan(&n); err != nil {
+							return err
+						}
+						pds = append(pds, n)
+						return nil
+					}, src, pl, pd)
+					if err != nil {
+						return nil, nil, err
+					}
+					if len(pds) > 1 {
+						return nil, nil, BadElement(fmt.Sprintf("pool %s is in protection domains %s: give system/protection domain/pool, e.g. %s/%s/%s",
+							pl, strings.Join(pds, ", "), sys, pds[0], pl))
+					}
+					pools = `SELECT p.pool_id FROM pflex_pools p LEFT JOIN pflex_pds d ON d.source = p.source AND d.pd_id = p.pd_id
+WHERE p.source = ?1 AND (p.name = ?3 OR p.pool_id = ?3) AND (?4 = '' OR d.name = ?4 OR p.pd_id = ?4)`
+					err = s.db.QueryRowContext(ctx, `SELECT x.sds_id FROM pflex_sds_pools x JOIN pflex_sds d ON d.source = x.source AND d.sds_id = x.sds_id
+WHERE x.source = ?1 AND x.pool_id IN (`+pools+`) GROUP BY x.sds_id ORDER BY sum(x.bytes) DESC, sum(x.disks) DESC, min(d.name) LIMIT 1`, src, name, pl, pd).Scan(&id)
+					break
 				}
 				err = s.db.QueryRowContext(ctx, `SELECT x.sds_id FROM pflex_sds_pools x JOIN pflex_sds d ON d.source = x.source AND d.sds_id = x.sds_id
 WHERE x.source = ?1 AND x.pool_id IN (`+pools+`) GROUP BY x.sds_id ORDER BY sum(x.bytes) DESC, sum(x.disks) DESC, min(d.name) LIMIT 1`, src, name).Scan(&id)
@@ -202,7 +229,9 @@ func (s *Snapshot) pfImpact(ctx context.Context, elems []Element) (*PFImpact, ma
 		worse(v)
 		im.Reasons = append(im.Reasons, fmt.Sprintf(f, a...))
 	}
-	poolKeys := map[[2]string]bool{} // source, pool name: volumes hit
+	// source, pool id: volumes hit. By id, not name: pool names repeat
+	// across protection domains of one system (SP1 in PD1 and PD2).
+	poolKeys := map[[2]string]bool{}
 	lostPools := map[[2]string]bool{}
 	for _, key := range order {
 		d := doms[key]
@@ -211,13 +240,13 @@ func (s *Snapshot) pfImpact(ctx context.Context, elems []Element) (*PFImpact, ma
 			label = d.d.System + " (protection domain not known)"
 			reason(PFCheckFirst, "%s: SANset does not know the protection domain of %s, so it cannot tell what else shares its data.", d.d.System, strings.Join(d.d.SDSDown, ", "))
 			// Volumes of the pools the SDS holds disks in.
-			err := s.each(ctx, `SELECT DISTINCT p.name FROM pflex_sds_pools sp JOIN pflex_pools p ON p.source = sp.source AND p.pool_id = sp.pool_id
+			err := s.each(ctx, `SELECT DISTINCT p.pool_id, p.name FROM pflex_sds_pools sp JOIN pflex_pools p ON p.source = sp.source AND p.pool_id = sp.pool_id
 JOIN pflex_sds d ON d.source = sp.source AND d.sds_id = sp.sds_id WHERE sp.source = ? AND d.name IN (SELECT value FROM json_each(?))`, func(rs *sql.Rows) error {
-				var n string
-				if err := rs.Scan(&n); err != nil {
+				var id, n string
+				if err := rs.Scan(&id, &n); err != nil {
 					return err
 				}
-				poolKeys[[2]string{d.source, n}] = true
+				poolKeys[[2]string{d.source, id}] = true
 				d.d.Pools = append(d.d.Pools, n)
 				return nil
 			}, d.source, jsonList(d.d.SDSDown))
@@ -319,9 +348,9 @@ WHERE source = ? AND pd_id = ? ORDER BY name`, func(rs *sql.Rows) error {
 			}
 			d.d.Pools = append(d.d.Pools, p.name)
 			d.d.ReadAt = p.readAt
-			poolKeys[[2]string{d.source, p.name}] = true
+			poolKeys[[2]string{d.source, p.id}] = true
 			if len(d.down) >= 2 {
-				lostPools[[2]string{d.source, p.name}] = true
+				lostPools[[2]string{d.source, p.id}] = true
 			}
 			pl := d.d.System + "/" + p.name
 			if !p.read {
@@ -376,15 +405,15 @@ WHERE source = ? AND pd_id = ? ORDER BY name`, func(rs *sql.Rows) error {
 	var volNames []string
 	addVol := func(rs *sql.Rows) error {
 		var id int64
-		var src, sys, pl, name string
-		if err := rs.Scan(&id, &src, &sys, &pl, &name); err != nil {
+		var src, sys, pl, plID, name string
+		if err := rs.Scan(&id, &src, &sys, &pl, &plID, &name); err != nil {
 			return err
 		}
 		if vols[id] {
 			return nil
 		}
 		vols[id] = true
-		if lostPools[[2]string{src, pl}] {
+		if lostPools[[2]string{src, plID}] {
 			lostVols[id] = true
 		}
 		if len(volNames) < 200 {
@@ -398,7 +427,7 @@ WHERE source = ? AND pd_id = ? ORDER BY name`, func(rs *sql.Rows) error {
 	}
 	sort.Slice(pks, func(i, j int) bool { return pks[i][0]+pks[i][1] < pks[j][0]+pks[j][1] })
 	for _, k := range pks {
-		if err := s.each(ctx, "SELECT id, source, system, COALESCE(pool,''), name FROM pflex_volumes WHERE source = ? AND pool = ? ORDER BY name", addVol, k[0], k[1]); err != nil {
+		if err := s.each(ctx, "SELECT id, source, system, COALESCE(pool,''), COALESCE(pool_id,''), name FROM pflex_volumes WHERE source = ? AND pool_id = ? ORDER BY name", addVol, k[0], k[1]); err != nil {
 			return nil, nil, nil, err
 		}
 	}

@@ -3,7 +3,7 @@ import "./storage.css";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, ApiError, arrayLabel, bytes, enc, ioMixText, latState, ms, num, platformName, platformOf, ratio, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth } from "../api";
+import { api, ApiError, arrayLabel, bytes, copyText, enc, ioMixText, latState, ms, num, platformName, platformOf, ratio, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth } from "../api";
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
@@ -380,7 +380,7 @@ export function LunPage() {
   ];
   const cause = ls.find((l) => l.primary);
   const fab = ls.find((l) => l.name === "Fabric" && l.st !== "none");
-  const copy = () => { navigator.clipboard?.writeText(d.NAA); setCopied(true); setTimeout(() => setCopied(false), 1200); };
+  const copy = () => { copyText(d.NAA).then((ok) => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1200); } }); };
   const tone = (st: string) => (st === "crit" ? "crit" : st === "warn" ? "warn" : "");
   const tile = tone;
   return (
