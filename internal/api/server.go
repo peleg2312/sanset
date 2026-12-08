@@ -207,6 +207,7 @@ func (s *Server) Handler() http.Handler {
 	s.opsRoutes(mux)
 	s.ocpRoutes(mux)
 	s.capacityRoutes(mux)
+	s.arraysRoutes(mux)
 	s.capRoutes(mux)
 	s.upgradeRoutes(mux)
 	s.advisoryRoutes(mux)

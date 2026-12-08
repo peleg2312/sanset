@@ -4,7 +4,7 @@ import "./fabric.css";
 import { Fragment } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
-import { api, errorText, arrayLabel, healthCats, healthPath, num, qs, type HealthKind, type HealthResp, type HealthScore } from "../api";
+import { api, errorText, arrayHref, arrayLabel, healthCats, healthPath, num, qs, type HealthKind, type HealthResp, type HealthScore } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { TriageBadges } from "../components/Triage";
 import { FilterInput } from "../components/FilterInput";
@@ -19,6 +19,9 @@ const sevLabel: Record<string, string> = { crit: "Critical", warn: "Warning", in
 // Short tile titles: the long API labels ("PowerFlex systems") wrap at laptop width.
 const tileLabel: Record<string, string> = { powermax: "PowerMax", powerflex: "PowerFlex", netapp: "NetApp", switch: "Switches", host: "ESXi hosts" };
 const kinds = ["powermax", "powerflex", "netapp", "switch", "host"] as const;
+
+// Arrays have their own page (/arrays/<name>).
+const isArrayKind = (k: string) => k === "powermax" || k === "powerflex" || k === "netapp";
 
 // Display name: PowerMax serials as everywhere else (PMAX …0597), the vCenter prefix off host names (shown beside).
 function shortName(o: Pick<HealthScore, "Kind" | "Name" | "Label">): string {
@@ -203,7 +206,7 @@ export function HealthPage() {
                       onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(); } }}
                     >
                       <td><span className={`hs-score ${o.Color}`} title={o.Uncertain ? `Uncertain: ${o.Note}` : undefined}>{o.Score}{o.Uncertain ? <small>?</small> : null}</span></td>
-                      <td title={o.Name}><span className="hs-chev" aria-hidden="true">›</span>{o.Link ? <Link to={o.Link} onClick={(e) => e.stopPropagation()}>{lbl}</Link> : <span className="hs-nm">{lbl}</span>}{o.Kind === "host" ? <small className="note"> {o.Name.split("/")[0]}</small> : null}</td>
+                      <td title={o.Name}><span className="hs-chev" aria-hidden="true">›</span>{o.Link || isArrayKind(o.Kind) ? <Link to={o.Link || arrayHref(o.Name)} onClick={(e) => e.stopPropagation()}>{lbl}</Link> : <span className="hs-nm">{lbl}</span>}{o.Kind === "host" ? <small className="note"> {o.Name.split("/")[0]}</small> : null}</td>
                       <td>{kl}</td>
                       <td>{o.Worst ? healthCats[o.Worst] : "–"}</td>
                       <td title={o.Top || undefined}>{o.Top || "–"}</td>
