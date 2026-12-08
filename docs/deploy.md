@@ -140,6 +140,11 @@ Two nodes down: etcd loses quorum. Running pods keep serving, nothing can be res
 ## Use the Harvest and VictoriaMetrics you already have
 Both bundled parts are optional. Nothing changes for the sources: SANset still only reads them.
 
+**Easiest: Settings, Metrics database tab.** Enter your VictoriaMetrics URL, or nothing for the built-in.
+Enter Harvest exporters (`host:port`) or the URL of the database Harvest writes to (read only). Test, save.
+It applies live, no helm; the built-in keeps a copy (docs/settings.md). The Helm values below are the
+alternative that also drops the bundled pods.
+
 **VictoriaMetrics.** Set `victoriametrics.external`:
 ```yaml
 victoriametrics:

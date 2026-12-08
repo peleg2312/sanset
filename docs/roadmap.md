@@ -28,6 +28,10 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 
 ## Done
 
+- 2026-12-08, metrics database live from Settings: external VictoriaMetrics URL (api reads it, collector also
+  writes it, built-in keeps a copy), Harvest exporters scraped by the collector or Harvest's database read only.
+  Test must pass before save. No helm.
+
 - 2026-12-08, stored normals and partial outages:
   - #13 VM hops, the slow-VM list and Home read the collector's stored normals (one cached read; VM read normals
     stored too, `kind="vm_read"`), no 28-day query. The slow list has its own fast answer (`/api/estate/slow`);

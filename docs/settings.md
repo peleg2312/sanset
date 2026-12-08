@@ -12,8 +12,26 @@ how it judges what it reads.
 | Apps | App rules and CSV tags (docs/apps.md), with a box to try a name | Within a minute |
 | Sign-in | AD URLs, domain, allowed group, admin group, base DN, CA, StartTLS. Save needs a test sign-in by a new admin (docs/signin.md) | Within a minute, no restart |
 | AI gateway | Gateway URL, model, key header (the key file stays in config.yaml) | After the api pods restart |
+| Metrics database | External VictoriaMetrics URL (empty = built-in), Harvest exporters or Harvest's own database | Live, within a minute |
 | System | Read only: session length, metrics URLs, topology source, MCP, where settings are saved | Change in Helm values |
 | History | The last 30 changes, who and what | |
+
+## Metrics database
+
+Live, no helm. "Test connection" must pass before save (the api tests again on save).
+
+- **No URL** (default): the built-in VictoriaMetrics on the 3 nodes. Nothing to set.
+- **External URL** (base, e.g. `http://vm01:8428`): the api reads from it. The collector also writes to it
+  (`/api/v1/import/prometheus`), best effort with retry; the 5-minute re-emit fills gaps. The built-in keeps
+  getting every write, so going back is safe.
+- **Harvest, exporters** (`host:port` list): the active collector scrapes each `/metrics` once a minute
+  (GET only, two at a time) and pushes with `job="harvest"`, `instance=host:port`, Harvest's labels kept.
+- **Harvest, its database** (query URL): every Harvest query (`lun_*`, `volume_*`, `aggr_*`, `qos_*`,
+  `snapmirror_*`...) is read there. Read only: SANset never writes to it. The test counts `lun_labels`.
+- Password or token: name a key of the credentials Secret (mounted at `secrets_dir`). Never stored in the
+  ConfigMap. A key that is not mounted fails the test. A secret typed on the screen is used for the test only.
+- No Prometheus option as SANset's store (docs/deploy.md).
+- The overlay key is `metrics`. An old `metrics_db` plan still parses and is ignored.
 
 ## Who can change settings
 
