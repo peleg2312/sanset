@@ -168,7 +168,7 @@ CREATE INDEX ocp_pvs_ontap ON ocp_pvs(ontap_volume);
 CREATE TABLE ocp_pods (pv INTEGER NOT NULL, pod TEXT NOT NULL, PRIMARY KEY (pv, pod)) WITHOUT ROWID;
 -- Data problems found while building (dangling names, conflicts, stale RDMs).
 CREATE TABLE issues (kind TEXT NOT NULL, vc TEXT, object TEXT NOT NULL, detail TEXT NOT NULL);
-` + changesSchema + checksSchema + `
+` + changesSchema + checksSchema + versionsSchema + `
 -- place: where the object lives (vCenter, array, cluster), shown with the hit.
 CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extra, place UNINDEXED, tokenize = 'unicode61 tokenchars ''-_.:''');
 `
@@ -575,6 +575,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	addCounts(w)
 	addLUNText(w)
 	searchRows(w)
+	buildVersions(w, exports, in)
 	runChecks(w, at.UTC().Format(time.RFC3339))
 
 	st.Issues = w.issues

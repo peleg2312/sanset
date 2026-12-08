@@ -65,11 +65,12 @@ const (
 	ChangeUCS       = "ucs"       // vHBA moved to another FI or profile; FC uplink state
 	ChangeProblem   = "problem"   // a problem SANset flags appeared or cleared
 	ChangeSource    = "source"    // a source started or stopped reporting
+	// ChangeVersion ("version", versions.go): software or firmware version of an array, switch, system, domain or host
 )
 
 // ChangeKinds lists every kind in display order.
 var ChangeKinds = []string{ChangeLogin, ChangePort, ChangeZone, ChangeMasking, ChangeSG, ChangeDevice, ChangeRDM,
-	ChangeDatastore, ChangeVM, ChangeHost, ChangePowerFlex, ChangeOpenShift, ChangeUCS, ChangeProblem, ChangeSource}
+	ChangeDatastore, ChangeVM, ChangeHost, ChangePowerFlex, ChangeOpenShift, ChangeUCS, ChangeVersion, ChangeProblem, ChangeSource}
 
 type changeRow struct {
 	kind, action, object, detail string
@@ -176,6 +177,7 @@ func recordChanges(ctx context.Context, db *sql.DB, prev string, at time.Time) (
 	d.openshift(&log)
 	d.ucs(&log)
 	d.problems(&log)
+	d.versions(&log)
 	if d.err != nil {
 		return 0, d.err
 	}

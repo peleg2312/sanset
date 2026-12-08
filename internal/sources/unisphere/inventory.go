@@ -38,6 +38,10 @@ type ArrayInventory struct {
 	Array   string   `json:"array"`
 	Volumes []Volume `json:"volumes"`
 	Ports   []Port   `json:"ports,omitempty"`
+	// Ucode is the array's PowerMaxOS code ("ucode" of
+	// /sloprovisioning/symmetrix/{id}, e.g. 10.1.0.2), for the version
+	// history and the Rollouts page. Empty when unread.
+	Ucode string `json:"ucode,omitempty"`
 }
 
 // Port is one front-end port: its id as the FEPort performance category

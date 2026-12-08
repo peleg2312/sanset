@@ -38,6 +38,8 @@ type Collector struct {
 	maxHours int                       // refill reach, default 24 (the largest time_range Unisphere accepts)
 	good     map[string]ArrayInventory // array -> last good inventory
 	local    map[string]bool           // array -> local to this Unisphere (asked once)
+	ucode    map[string]string         // array -> PowerMaxOS code, re-read every ucodeEvery
+	ucodeAt  map[string]time.Time
 	guard    sources.Guard
 	refill   atomic.Pointer[time.Time]
 	delays   []delaySample // now minus newest source timestamp, last 24h (noteSkew)
@@ -327,7 +329,7 @@ func (col *Collector) readArray(ctx context.Context, apiVersion, a string) (Arra
 	if err != nil {
 		return ArrayInventory{}, nil, err
 	}
-	ai := ArrayInventory{Array: a, Volumes: vols}
+	ai := ArrayInventory{Array: a, Volumes: vols, Ucode: col.arrayCode(ctx, apiVersion, a)}
 	// Ports are best effort: without them the VM diagnosis has no FE port row.
 	if ports, err := col.c.Ports(ctx, a); err != nil {
 		slog.Warn("unisphere ports", "source", name, "array", a, "err", err)
@@ -375,6 +377,34 @@ func (col *Collector) loadGood() {
 			col.good[ai.Array] = ai
 		}
 	}
+}
+
+// ucodeEvery: the array's code level is re-read this often (one small call
+// per array), so an upgrade shows in the version history within hours.
+const ucodeEvery = 6 * time.Hour
+
+// arrayCode returns the array's PowerMaxOS code from
+// /sloprovisioning/symmetrix/{id} ("ucode"), best effort: a failed read keeps
+// the last one.
+func (col *Collector) arrayCode(ctx context.Context, apiVersion, a string) string {
+	if col.ucode == nil {
+		col.ucode, col.ucodeAt = map[string]string{}, map[string]time.Time{}
+	}
+	if at, ok := col.ucodeAt[a]; ok && time.Since(at) < ucodeEvery {
+		return col.ucode[a]
+	}
+	var d struct {
+		Ucode string `json:"ucode"`
+	}
+	if err := col.c.http.GetJSON(ctx, "/univmax/restapi/"+apiVersion+"/sloprovisioning/symmetrix/"+url.PathEscape(a), &d); err != nil {
+		slog.Warn("unisphere array code", "source", col.c.src.Name, "array", a, "err", err)
+		return col.ucode[a]
+	}
+	col.ucodeAt[a] = time.Now()
+	if d.Ucode != "" {
+		col.ucode[a] = d.Ucode
+	}
+	return col.ucode[a]
 }
 
 // localOnly drops arrays this Unisphere sees only remotely (SRDF partners
