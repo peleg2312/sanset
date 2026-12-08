@@ -44,6 +44,8 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `insights` | groups and volumes far off their 4-week normal; pools full soon |
 | `list_incidents` | incidents (problems that started together on one part of the SAN): id, element, start, end, blast radius; `state`, `since`, `query` (docs/incidents.md) |
 | `incident` | one incident by id: element and its path, blast radius with sample VMs, hosts and PVs, every member signal |
+| `similar_incidents` | past incidents built like this one (weighted Jaccard over cause codes, element kinds, objects, metric shape, time of day; not text), with what people confirmed and fixed, and a "Seen before" line; by `incident`, `vm` + `case`, or `element` + `causes` (docs/memory.md) |
+| `object_notes` | engineers' notes on objects (array, director, switch, storage group, host, incident); `element`, `query`. Read-only: notes are added on the object's page |
 | `vm` | one VM's full SAN path and disks |
 | `diagnose_vm` | why one VM is slow: verdict, cause code, every hop |
 | `peer_outliers` | the odd one out among peers: a host slower than the others on its storage, a busy FE port, a slow SDS, one HBA with errors or all the traffic, one port-channel member carrying the channel's load (docs/outliers.md, docs/portchannel.md) |

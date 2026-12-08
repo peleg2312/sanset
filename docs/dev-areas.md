@@ -33,6 +33,7 @@ the usual clash. Add lines; don't reorder, reformat or move what is there.
 
 - `internal/api/server.go` (`Handler`): add one `s.<area>Routes(mux)` line for a new area, nothing else.
 - `internal/config/config.go`: a new block of settings goes in its own file (`internal/config/<area>.go`), with one field in the parent struct.
+- A new config key needs a row in `docs/config.md` (key, default, what): `go test ./internal/config/` fails without it.
 - `cmd/sanset/main.go`, `deploy/helm/sanset/values.yaml`, `deploy/config.example.yaml`.
 - `web/src/main.tsx` (routes), `web/src/prefetch.ts` and `components/pages.ts` (menu): one line per new page.
 - `web/src/styles.css`: shared look only. Page styles go in the page's CSS file.

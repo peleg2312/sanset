@@ -348,9 +348,9 @@ func judgeSG(k string, l map[string]string, res map[string]*qres, now time.Time)
 
 func sizeGiB(b float64) string {
 	if math.Abs(b) >= 1<<40 {
-		return fmt.Sprintf("%.1f TiB", b/(1<<40))
+		return fmt.Sprintf("%.1f TB", b/(1<<40))
 	}
-	return fmt.Sprintf("%.0f GiB", b/(1<<30))
+	return fmt.Sprintf("%.0f GB", b/(1<<30))
 }
 
 func ransomRank(s string) int {
