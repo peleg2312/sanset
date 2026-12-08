@@ -2,8 +2,10 @@ package topology
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -232,5 +234,48 @@ func TestTridentSANLunIsOpenShift(t *testing.T) {
 	rows, _, err := s.ListPVs(ctx, PVFilter{Health: "unbound"}, Page{Limit: 5, Sort: "pv"})
 	if err != nil || len(rows) != 1 || rows[0].PV != "pv-eco" || rows[0].Backend != "ontap" {
 		t.Errorf("unbound PVs %+v %v, want pv-eco on ontap", rows, err)
+	}
+}
+
+// TestTridentEconomyUsesIndexes: the economy link looks ONTAP LUNs up by name
+// and by volume once per Trident PV. Scanning all ONTAP LUNs per PV took 16 s
+// of a 59 s build at twice the site (5,000 Trident PVs x 48,000 LUNs).
+func TestTridentEconomyUsesIndexes(t *testing.T) {
+	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := Build(context.Background(), path, ex, Inputs{}); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Query("EXPLAIN QUERY PLAN " + tridentEconomySQL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	for _, want := range []string{"ontap_luns_name", "ontap_luns_volume"} {
+		if !slices.ContainsFunc(plan, func(d string) bool { return strings.Contains(d, want) }) {
+			t.Errorf("plan %q: want index %s", plan, want)
+		}
+	}
+	for _, d := range plan {
+		if strings.HasPrefix(d, "SCAN n") || strings.HasPrefix(d, "SCAN m") {
+			t.Errorf("plan %q scans ontap_luns", plan)
+		}
 	}
 }
