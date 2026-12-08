@@ -1,10 +1,11 @@
 import "./storage.css";
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, copyText, fmtDateTime, num, postJSON, type AlertDraft, type AlertsInfo, type DraftAnswer, type NoiseState } from "../api";
 import { Purpose } from "../components/Purpose";
 import { Failed } from "../components/Status";
+import { GuardNote, Marked } from "../components/Guard";
 
 const verdictTag: Record<string, [string, string]> = {
   never: ["info", "Never fired"], quiet: ["ok", "Quiet"], ok: ["ok", "OK"], noisy: ["crit", "Too noisy"], error: ["warn", "Could not run"],
@@ -42,6 +43,8 @@ function Result({ a, onRetest, busy }: { a: DraftAnswer; onRetest: (d: AlertDraf
             <span className="note">{d.Severity}</span>
             <button type="submit" className="btn xs" disabled={busy || !changed}>Backtest again</button>
           </form>
+          {d.Summary && a.By !== "sanset" && <p className="note">Summary: <Marked text={d.Summary} guard={a.Guard} /></p>}
+          <GuardNote guard={a.Guard} />
           {a.Note && <p className="note">{a.Note}</p>}
         </div>
       </section>
@@ -143,6 +146,18 @@ export function AlertsPage() {
   const [lval, setLval] = useState("");
   const draft = useMutation({ mutationFn: (body: unknown) => postJSON<DraftAnswer>("/api/alerts/draft", body) });
   const t = info.data?.Templates.find((x) => x.Key === tpl);
+  // /alerts?sentence=... (Replay on Settings, AI activity) drafts that sentence once on arrival.
+  const [sp, setSp] = useSearchParams();
+  const replayed = useRef(false);
+  useEffect(() => {
+    const pre = sp.get("sentence")?.trim();
+    if (!pre || replayed.current) return;
+    replayed.current = true;
+    setSp({}, { replace: true });
+    setSentence(pre);
+    draft.mutate({ Sentence: pre });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sp]);
   useEffect(() => { if (t) { setValue(String(t.Value)); setLbl(""); setLval(""); } }, [t]);
   if (info.isError) return <Failed error={info.error} onRetry={() => info.refetch()} />;
   const model = info.data?.Model;

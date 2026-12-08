@@ -9,13 +9,16 @@ SANset can explain line by line. No model (LLM) involved; no source is called.
 
 ## What you pick
 
-- Objects: PowerMax storage groups, PowerFlex volumes, NetApp volumes, VMs
-  (`vm:name`) or an OpenShift namespace (`namespace:cluster/ns`). VMs and
+- Objects: PowerMax storage groups (`sg:array/name`), PowerFlex volumes
+  (`pfvol:system/name`), NetApp volumes (`navol:cluster/svm/name`), VMs
+  (`vm:vcenter/name`) or an OpenShift namespace (`namespace:cluster/ns`). Names
+  repeat across arrays, clusters and vCenters: the picker always sends the
+  qualified form; a bare name takes every object of that name. VMs and
   namespaces are turned into the groups and volumes they sit on; the whole group
   is simulated (the page says so). At most 20 groups and volumes.
 - Action: scale the load x0.5 to 3, move to an array or pool, clone to an array
   or pool (the copy runs x0 to 3 of the load, default 1), or a new workload
-  (IOPS, MB/s, size, host cluster).
+  (IOPS, MB/s, size, host cluster as `vcenter/cluster`).
 - New workload with no target: placement. Every PowerMax array is ranked by path
   fit (the cluster's hosts zoned on both fabrics, one, none), then by the smallest
   headroom left after placing it. PowerFlex pools and ONTAP aggregates follow, on

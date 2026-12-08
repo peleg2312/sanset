@@ -198,6 +198,9 @@ type AIOverlay struct {
 	KeyHeader string `yaml:"key_header" json:"key_header"`
 	// Insecure: https:// gateway without a certificate check (no CA file).
 	Insecure bool `yaml:"insecure_skip_verify,omitempty" json:"insecure_skip_verify"`
+	// Off: no model call anywhere; Disabled: features that make none.
+	Off      bool     `yaml:"off,omitempty" json:"off"`
+	Disabled []string `yaml:"disabled_features,omitempty" json:"disabled_features"`
 }
 
 // AuthOverlay is the part of api.auth the UI may change. The session key
@@ -365,6 +368,7 @@ func (o *Overlay) Apply(base *Config) *Config {
 	if o.AI != nil {
 		c.API.AI.BaseURL, c.API.AI.Model, c.API.AI.KeyHeader = o.AI.BaseURL, o.AI.Model, o.AI.KeyHeader
 		c.API.AI.InsecureSkipVerify = o.AI.Insecure
+		c.API.AI.Off, c.API.AI.DisabledFeatures = o.AI.Off, append([]string(nil), o.AI.Disabled...)
 	}
 	if a := o.Auth; a != nil {
 		c.API.Auth.LDAPURLs = append([]string(nil), a.LDAPURLs...)
@@ -659,6 +663,12 @@ func lenientOverlay(b []byte) *Overlay {
 			o.Owners = x.Owners
 		case "checks":
 			o.Checks = x.Checks
+		case "triage":
+			o.Triage = x.Triage
+		case "expiries":
+			o.Expiries = x.Expiries
+		case "golden":
+			o.Golden = x.Golden
 		case "apps":
 			o.Apps = x.Apps
 		case "thresholds":
@@ -696,6 +706,9 @@ func salvage(base *Config, o *Overlay) *Config {
 	try("sources", func(x *Overlay) { x.Sources = o.Sources }, o.Sources != nil)
 	try("owners", func(x *Overlay) { x.Owners = o.Owners }, o.Owners != nil)
 	try("checks", func(x *Overlay) { x.Checks = o.Checks }, o.Checks != nil)
+	try("triage", func(x *Overlay) { x.Triage = o.Triage }, o.Triage != nil)
+	try("expiries", func(x *Overlay) { x.Expiries = o.Expiries }, o.Expiries != nil)
+	try("golden", func(x *Overlay) { x.Golden = o.Golden }, o.Golden != nil)
 	try("apps", func(x *Overlay) { x.Apps = o.Apps }, o.Apps != nil)
 	try("thresholds", func(x *Overlay) { x.Thresholds = o.Thresholds }, o.Thresholds != nil)
 	try("ai", func(x *Overlay) { x.AI = o.AI }, o.AI != nil)
