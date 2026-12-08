@@ -847,7 +847,10 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		writeJSON(w, []any{map[string]any{"id": sysID, "name": fmt.Sprintf("pflex-%02d", idx+1), "systemVersionName": v}})
 	})
 	mux.HandleFunc("GET /api/types/StoragePool/instances", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, []any{map[string]any{"id": pool, "name": "SP-SSD-1", "protectionDomainId": "pd01"}})
+		writeJSON(w, []any{map[string]any{"id": pool, "name": "SP-SSD-1", "protectionDomainId": "pd01", "sparePercentage": pflexSparePct}})
+	})
+	mux.HandleFunc("GET /api/types/ProtectionDomain/instances", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, []any{map[string]any{"id": "pd01", "name": "PD1", "protectionDomainState": "Active"}})
 	})
 	mux.HandleFunc("GET /api/types/Volume/instances", func(w http.ResponseWriter, r *http.Request) {
 		var list []any
@@ -876,7 +879,8 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 	mux.HandleFunc("GET /api/types/Sds/instances", func(w http.ResponseWriter, r *http.Request) {
 		var list []any
 		for s := 0; s < 8; s++ {
-			list = append(list, map[string]any{"id": fmt.Sprintf("sds%04x%08x", idx, s), "name": fmt.Sprintf("sds-%02d-%02d", idx+1, s+1)})
+			list = append(list, map[string]any{"id": fmt.Sprintf("sds%04x%08x", idx, s), "name": fmt.Sprintf("sds-%02d-%02d", idx+1, s+1),
+				"protectionDomainId": "pd01", "sdsState": "Normal", "mdmConnectionState": "Connected"})
 		}
 		writeJSON(w, list)
 	})
@@ -885,7 +889,7 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		for s := 0; s < 8; s++ {
 			for d := 0; d < 6; d++ {
 				list = append(list, map[string]any{"id": fmt.Sprintf("dev%04x%04x%04x", idx, s, d), "name": fmt.Sprintf("/dev/nvme%dn1", d),
-					"sdsId": fmt.Sprintf("sds%04x%08x", idx, s), "storagePoolId": pool})
+					"sdsId": fmt.Sprintf("sds%04x%08x", idx, s), "storagePoolId": pool, "maxCapacityInKb": pflexRawKb / 48})
 			}
 		}
 		writeJSON(w, list)
@@ -955,12 +959,19 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 	return mux
 }
 
+// The one pool of each system: 16 TiB raw on 8 SDSs (2 TiB each), 13% spare
+// (just over one SDS), so one SDS down is survivable unless the system rebuilds.
+const (
+	pflexRawKb    = int64(1) << 34
+	pflexSparePct = 13
+)
+
 // pflexPoolKb is a pool's capacity in KB, raw (both mirror copies) and net
-// (one copy), like the gateway reports it: 10% spare, 35-90% used; every
+// (one copy), like the gateway reports it: 13% spare, 35-90% used; every
 // tenth system (3, 13) has a pool at 97% so Home shows a full pool.
 func pflexPoolKb(idx int, id, prop string) (int64, bool) {
-	const raw = int64(1) << 34
-	spare := raw / 10
+	const raw = pflexRawKb
+	spare := raw * pflexSparePct / 100
 	f := 0.35 + 0.55*noise(id+"/cap", 0)
 	if idx%10 == 3 {
 		f = 0.97
