@@ -726,3 +726,7 @@ button.grp .bdg { text-transform: none; letter-spacing: 0; }
 .lc-kv div { display: flex; gap: 8px; min-width: 0; }
 .lc-kv dt { color: var(--muted); }
 .lc-kv dd { margin: 0; font-size: 12.5px; overflow-wrap: anywhere; }
+
+/* AI guard: a value in a model's text that the data it got does not hold (internal/aiguard) */
+mark.guard-miss { background: #fbf1dc; color: inherit; border-bottom: 1px dashed var(--warning); padding: 0 1px; cursor: help; }
+.guard-note { color: var(--warning); font-size: 12px; margin: 4px 0 6px; }
