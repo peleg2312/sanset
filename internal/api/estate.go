@@ -483,7 +483,7 @@ type SlowVM struct {
 // what is behind it, or the host side of slow VMs.
 type Cause struct {
 	Key  string
-	Kind string // director | writepend | srdf | array | group | pool | aggr | fabric | host
+	Kind string // director | writepend | srdf | array | group | pool | aggr | fabric | fi | host
 	// Platform: powermax | powerflex | netapp | fabric; "" for the host side.
 	Platform string `json:",omitempty"`
 	// Array: PowerMax array, PowerFlex system or ONTAP cluster. Group: the
@@ -800,7 +800,14 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	var soft [9]error
 	var gRead, wp, rdfs map[string]float64
 	sync := map[string]rdfSync{}
+	var fis fiBad
+	var hostFIs map[string][]string
 	parallel(
+		func() { // UCS fabric interconnects (fihome.go); best effort
+			if hostFIs, _ = t.HostFIs(ctx); len(hostFIs) > 0 {
+				fis, _ = s.badFIs(ctx, t)
+			}
+		},
 		func() {
 			gNow, gErr = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m]))", gkey)
 		},
@@ -956,7 +963,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 
 	in := rcIn{dm: dm, gNow: gNow, gNorm: gNorm, ports: ports, dirBusy: dirBusy, pfNow: pfNow, pfNorm: pfNorm, pfPool: pfPool,
 		rebuild: rebuild, naNow: naNow, naNorm: naNorm, slow: slow, dirBad: lim().DirBusyBad,
-		gRead: gRead, wp: wp, sync: sync, rdfs: rdfs}
+		gRead: gRead, wp: wp, sync: sync, rdfs: rdfs, fiBad: fis, hostFIs: hostFIs}
 	if cong != nil {
 		in.culprits = cong.Ports
 	}

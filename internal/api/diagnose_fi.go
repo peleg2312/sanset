@@ -158,7 +158,10 @@ func (fd *fiDiag) items() []DiagItem {
 		util := limitCheck("Utilisation (UCS counters)", "%", pct(h.Util), nil, lim().PortWarn, lim().PortBad)
 		errs := limitCheck("Errors, last hour (UCS: CRC, discards, link failures)", "count", h.Errors, nil, fiErrWarn, fiErrBad)
 		if util.State == "nodata" {
-			util.Note = "UCS keeps no port counters here (UCS Central 2.0 and later): the MDS end stands in"
+			util.Note = "UCS Central gives no port counters; showing the MDS port the uplink lands on"
+		}
+		if errs.State == "nodata" {
+			errs.Note = "UCS Central gives no port counters; see CRC at the MDS end"
 		}
 		if errs.State == "bad" || errs.State == "warn" {
 			errs.Note = "bad SFP or cable on the uplink: frames are dropped and retried"

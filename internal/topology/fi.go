@@ -224,3 +224,38 @@ func isUp(state string) bool {
 	st := strings.ToLower(state)
 	return st == "up" || st == "link-up"
 }
+
+// HostFIs maps each ESXi host ("vc/host") to the fabric interconnects its
+// HBAs go through ("domain/A"), by WWPN.
+func (s *Snapshot) HostFIs(ctx context.Context) (map[string][]string, error) {
+	out := map[string][]string{}
+	err := s.each(ctx, `SELECT DISTINCT c.name, h.name, u.domain, u.fi FROM ucs_vhbas u JOIN hbas b ON b.wwpn = u.wwpn
+JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id ORDER BY c.name, h.name, u.domain, u.fi`, func(rs *sql.Rows) error {
+		var vc, host, dom, fi string
+		if err := rs.Scan(&vc, &host, &dom, &fi); err != nil {
+			return err
+		}
+		k := vc + "/" + host
+		out[k] = append(out[k], dom+"/"+fi)
+		return nil
+	})
+	return out, err
+}
+
+// FIUplinkPort is one FI uplink and the MDS port its pWWN logged in on.
+type FIUplinkPort struct{ Domain, Side, Port, State, Switch, SwitchPort string }
+
+// FIUplinkPorts lists every FI uplink with its MDS port ("" when not seen).
+func (s *Snapshot) FIUplinkPorts(ctx context.Context) ([]FIUplinkPort, error) {
+	var out []FIUplinkPort
+	err := s.each(ctx, `SELECT u.domain, u.fi, u.port, COALESCE(u.state,''), COALESCE(min(l.switch),''), COALESCE(min(l.port),'')
+FROM ucs_uplinks u LEFT JOIN fabric_logins l ON l.wwpn = u.wwpn GROUP BY u.domain, u.fi, u.port ORDER BY u.domain, u.fi, u.port`, func(rs *sql.Rows) error {
+		var p FIUplinkPort
+		if err := rs.Scan(&p.Domain, &p.Side, &p.Port, &p.State, &p.Switch, &p.SwitchPort); err != nil {
+			return err
+		}
+		out = append(out, p)
+		return nil
+	})
+	return out, err
+}

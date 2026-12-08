@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { RolloutAlert } from "../components/RolloutAlert";
-import { api, apiDown, arrayHref, elemName, serialsShort, notReached, srcName, arrayLabel, fmtTime, fmtWhen, issueText, kilo, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type TriageResp, type TriageState, type IncidentsResp, type Insights, type OCPSummary, type OpticsResp, type Present, type Summary, POOL_FULL } from "../api";
+import { api, apiDown, arrayHref, fiLink, elemName, serialsShort, notReached, srcName, arrayLabel, fmtTime, fmtWhen, issueText, kilo, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type TriageResp, type TriageState, type IncidentsResp, type Insights, type OCPSummary, type OpticsResp, type Present, type Summary, POOL_FULL } from "../api";
 import type { FabricHealth } from "./FabricPage";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
@@ -119,7 +119,7 @@ function Reveal({ open, id, children }: { open: boolean; id?: string; children: 
 // Words the team's notes use for each kind of root cause (team notes search on Home).
 const causeWords: Record<string, string> = {
   director: "front end director busy", writepend: "write pending cache", srdf: "srdf replication", array: "array slow",
-  group: "storage group slow", pool: "powerflex pool", aggr: "netapp aggregate", fabric: "slow drain fabric", host: "host side",
+  group: "storage group slow", pool: "powerflex pool", aggr: "netapp aggregate", fabric: "slow drain fabric", fi: "ucs fabric interconnect fi uplink", host: "host side",
 };
 
 // inc: the open incident this row is part of (a link beside the row).
@@ -357,6 +357,11 @@ export function Home() {
         sub = `${num(c.Hosts ?? 0)} host${c.Hosts === 1 ? "" : "s"} behind them`;
         to = "/congestion";
         break;
+      case "fi": // a UCS fabric interconnect: uplinks down, busy, errors or a fault
+        title = <b>UCS FI-{c.Group} of {c.Array}: {c.Items?.[0] ?? "uplinks"}</b>;
+        sub = `${num(c.Hosts ?? 0)} host${c.Hosts === 1 ? "" : "s"} behind it`;
+        to = fiLink(c.Array, c.Group);
+        break;
       default:
         title = <b>{c.Group}, {arrayLabel(c.Array)}</b>;
         sub = lat;
@@ -418,7 +423,7 @@ export function Home() {
   // Open incidents join the same list. One built only from root causes is already a row above: the row links to it.
   const causeEl = (c: (typeof causes)[number]): string =>
     c.Kind === "host" ? c.Key : c.Kind === "group" ? `sg:${c.Array}/${c.Group}` : c.Kind === "pool" ? `pfpool:${c.Array}/${c.Group}`
-      : c.Kind === "aggr" ? (c.Group ? `aggr:${c.Array}/${c.Group}` : `ontap:${c.Array}`) : c.Kind === "fabric" ? "" : `array:${c.Array}`;
+      : c.Kind === "aggr" ? (c.Group ? `aggr:${c.Array}/${c.Group}` : `ontap:${c.Array}`) : c.Kind === "fabric" || c.Kind === "fi" ? "" : `array:${c.Array}`;
   const byEl = new Map(causes.map((c) => [causeEl(c), c.Kind === "host" ? "host-side" : c.Key]));
   for (const r of (incs?.Incidents ?? []).filter((r) => r.Open)) {
     const rowKey = byEl.get(r.Element);
@@ -468,7 +473,7 @@ export function Home() {
 
   // Layer cards: one per part of the SAN the site has.
   const hostSideN = e?.HostSideHosts ?? causes.filter((c) => c.Kind === "host").length;
-  const storageCauses = causes.filter((c) => c.Kind !== "host" && c.Kind !== "fabric");
+  const storageCauses = causes.filter((c) => c.Kind !== "host" && c.Kind !== "fabric" && c.Kind !== "fi");
   const storageCrit = storageCauses.some((c) => causeSev(c, e!) === "crit");
   const fhd = fh.data;
   const lookN = fhd ? (fhd.ProblemCounts ? Object.entries(fhd.ProblemCounts).reduce((n, [st, k]) => (st === "ok" || st === "unused" ? n : n + k), 0) : fhd.ProblemsTotal ?? 0) : 0;

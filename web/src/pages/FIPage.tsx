@@ -119,6 +119,7 @@ export function FIPage() {
       </div>
       <StaleNote types={["ucs", "mds"]} />
       <Answer tone={v.tone} headline={v.headline} checks={v.checks} />
+      {d.StatsAvailable === false && <p className="note fi-src">UCS Central gives no port counters; load, errors and slow drain below are from the MDS port each uplink lands on.</p>}
 
       {pcs.length > 0 && (
         <section className="pn fadein" aria-labelledby="fi-pc">
