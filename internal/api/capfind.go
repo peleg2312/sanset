@@ -70,19 +70,63 @@ type capOverview struct {
 
 func (s *Server) capFindRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/capacity/find", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		ix, err := s.capIndex(t, capWindow(r))
+		ix, err := s.capIndexAt(w, r, t)
 		if err != nil {
 			return nil, err
 		}
 		return findCap(ix, r.URL.Query(), page(r)), nil
 	}))
 	mux.HandleFunc("GET /api/capacity/overview", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		ix, err := s.capIndex(t, capWindow(r))
+		ix, err := s.capIndexAt(w, r, t)
 		if err != nil {
 			return nil, err
 		}
 		return capOverviewOf(ix, intParam(r, "warn", 90, 3650)), nil
 	}))
+}
+
+// capSiteMap: the site of each array, PowerFlex system, ONTAP cluster and vCenter (docs/sites.md).
+type capSiteMap struct{ pmax, pflex, ontap, vc map[string]string }
+
+func capSites(ctx context.Context, t *topology.Snapshot) capSiteMap {
+	return capSiteMap{t.SiteMap(ctx, topology.SiteArray), t.SiteMap(ctx, topology.SitePFlex), t.SiteMap(ctx, topology.SiteONTAP), t.SiteMap(ctx, topology.SiteVCenter)}
+}
+
+// of: a row's site, by its array (platform) or, for datastores, its vCenter.
+func (m capSiteMap) of(platform, array, vc string) string {
+	if vc != "" {
+		return m.vc[vc]
+	}
+	switch platform {
+	case "powermax":
+		return m.pmax[array]
+	case "powerflex":
+		return m.pflex[array]
+	case "ontap":
+		return m.ontap[array]
+	}
+	return ""
+}
+
+// capIndexAt: the index for the request's window, narrowed to its site= when one is picked.
+// Owners span sites (their totals are estate-wide), so a site view leaves them out.
+func (s *Server) capIndexAt(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (*capIndex, error) {
+	ix, err := s.capIndex(t, capWindow(r))
+	if err != nil {
+		return nil, err
+	}
+	site, err := siteParam(w, r, t)
+	if err != nil || site == "" {
+		return ix, err
+	}
+	sm := capSites(r.Context(), t)
+	out := &capIndex{errors: ix.errors, rows: make([]CapRow, 0, len(ix.rows)/2)}
+	for _, x := range ix.rows {
+		if x.Kind != "owner" && sm.of(x.Platform, x.Array, x.VC) == site {
+			out.rows = append(out.rows, x)
+		}
+	}
+	return out, nil
 }
 
 func capWindow(r *http.Request) string {
