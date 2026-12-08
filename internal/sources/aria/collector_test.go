@@ -185,7 +185,7 @@ func TestCollectorCurrentFirstAfterGap(t *testing.T) {
 	}))
 	defer srv.Close()
 	src := testSource(srv.URL)
-	src.Budget.Retries = 0
+	src.Budget.Retries = new(int) // no retries
 	c, err := New(src, nil)
 	if err != nil {
 		t.Fatal(err)

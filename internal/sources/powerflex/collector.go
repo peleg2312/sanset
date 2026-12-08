@@ -505,6 +505,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 	base := []metrics.Label{metrics.L("instance", src.Name), metrics.L("system", inv.System)}
 	r.State = append(r.State,
+		// Always written (also 0), so a re-emitted old count never outlives the fix.
+		metrics.NewSample("sanset_pull_missing_objects", float64(len(volIDs)-recv), now,
+			metrics.L("source", config.TypePowerFlex), metrics.L("instance", src.Name)),
 		metrics.NewSample("sanset_powerflex_volumes", float64(len(inv.Volumes)), now, base...),
 		metrics.NewSample("sanset_powerflex_sdcs", float64(len(inv.SDCs)), now, base...))
 	return col.finish(r, t0, c0, errors.Join(errs...))
