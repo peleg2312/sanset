@@ -187,7 +187,9 @@ Series names (labels in brackets), from the collectors:
   warning per hour. The API keys every VM number by `vc/name` (`internal/api/vmkey.go`): queries group by
   `(vc, vm)`; a series without `vc` counts only when its name belongs to one VM in the topology.
 - Unisphere: `sanset_powermax_<category>_<metric>`, e.g. `sanset_powermax_storage_group_write_response_time`,
-  `..._host_ios`, `sanset_powermax_fe_port_percent_busy`, `sanset_powermax_srp_response_time` [`instance`, `array`, `id`].
+  `..._host_ios`, `sanset_powermax_fe_port_percent_busy`, `sanset_powermax_srp_response_time` [`instance`, `array`, `id`]. The call asks for every metric
+  (`metric_type=All`); only the fields in `CategoryFields` (`internal/sources/unisphere/collector.go`) become
+  series. Add a field there before a page or panel reads it.
 - MDS: `sanset_mds_port_*` counters (`_rx_bytes_total`, `_txwait_total`, `_crc_errors_total`...),
   `sanset_mds_port_up`, `sanset_mds_port_utilization_ratio` [`instance`=switch, `fabric`, `port`];
   `sanset_mds_flow_*_total` per IT flow.

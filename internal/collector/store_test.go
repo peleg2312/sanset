@@ -84,3 +84,33 @@ func TestStoreCommitOnlyAfterWrite(t *testing.T) {
 		})
 	}
 }
+
+// A cycle cut off by a stopped job (source removed, leadership lost) must not
+// put the pull metrics back after ForgetInstance; one that ran out of time records.
+func TestStoreSkipsPullMetricsWhenStopped(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ctx  func() (context.Context, context.CancelFunc)
+		want bool
+	}{
+		{"stopped", func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx, cancel
+		}, false},
+		{"deadline", func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), -time.Second)
+		}, true},
+	} {
+		ctx, cancel := tc.ctx()
+		c := &Collector{sink: failSink{}, lv: metrics.NewLastValues(time.Hour)}
+		inst := "store-" + tc.name
+		_ = c.store(ctx, nil, nil, metrics.PullResult{Source: "test", Instance: inst, OK: true}, nil, nil)
+		cancel()
+		var b strings.Builder
+		metrics.WritePrometheus(&b)
+		if got := strings.Contains(b.String(), `instance="`+inst+`"`); got != tc.want {
+			t.Errorf("%s: pull metrics recorded %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

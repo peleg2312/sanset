@@ -23,7 +23,8 @@ Live, no helm. "Test connection" must pass before save (the api tests again on s
 - **No URL** (default): the built-in VictoriaMetrics on the 3 nodes. Nothing to set.
 - **External URL** (base, e.g. `http://vm01:8428`): the api reads from it. The collector also writes to it
   (`/api/v1/import/prometheus`), best effort with retry; the 5-minute re-emit fills gaps. The built-in keeps
-  getting every write, so going back is safe. The test reads the oldest `sanset_` sample of the last 28 days.
+  getting every write, so going back is safe. The leader also copies its own metrics there once a minute
+  (`sanset_pull_*`, last success, gap coverage, leader), so the Sources page and the Grafana pack work on it. The test reads the oldest `sanset_` sample of the last 28 days.
   Under 3 days of history it warns ("normal" needs 3 days; slow-VM checks use the plain ms limit until then).
   A warning does not block; the screen asks to confirm it before Save.
 - **Harvest, its database** is the default choice: SANset reads Harvest where Harvest already writes, never

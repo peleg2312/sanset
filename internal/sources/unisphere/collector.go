@@ -168,6 +168,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 			samples, ts := toSamples(src.Name, a, cat, m, col.lastEnd[key])
 			r.Samples = append(r.Samples, samples...)
+			if cat == "Array" { // listed by hand: the same write-pending names as the default call
+				wp, _ := pickSamples(src.Name, a, "id", ArrayWPKeys, m, col.lastEnd[key])
+				r.Samples = append(r.Samples, wp...)
+			}
 			if cat == "RDFA" {
 				lag, _ := rdfaSamples(src.Name, a, m, col.lastEnd[key])
 				r.Samples = append(r.Samples, lag...)
@@ -497,8 +501,41 @@ func missingIDs(expected []string, m CategoryMetrics) []string {
 	return miss
 }
 
-// toSamples turns every numeric field of every row newer than after into a
-// sample at the row's own Timestamp. Returns the newest timestamp seen.
+// CategoryFields are the fields kept per performance category (lower case).
+// The call asks for metric_type=All (StorageGroup alone has ~100 metrics),
+// and writing every one would add several hundred thousand series at site
+// scale that nothing reads. A category not listed here (added by hand in
+// unisphere.categories) keeps every numeric field. Array and RDFS keep none
+// here: pickSamples writes them under their fixed names (ArrayWPKeys, RDFSKeys).
+var CategoryFields = map[string][]string{
+	"StorageGroup": {"HostIOs", "HostMBs", "HostReads", "HostWrites", "ResponseTime", "ReadResponseTime", "WriteResponseTime",
+		"AllocatedCapacity", "TotalCapacity", "HostIOLimitPercentTimeExceeded"},
+	"FEPort":     {"PercentBusy", "HostIOs", "HostMBs", "ResponseTime", "ReadResponseTime", "WriteResponseTime"},
+	"FEDirector": {"PercentBusy", "QueueDepthUtilization", "HostIOs", "HostMBs", "ResponseTime", "ReadResponseTime", "WriteResponseTime"},
+	"SRP":        {"HostIOs", "HostMBs", "ResponseTime", "ReadResponseTime", "WriteResponseTime"},
+	"RDFA":       {"AvgCycleTime", "TimeSinceLastSwitch", "DurationOfLastCycle"},
+	"Array":      {},
+	"RDFS":       {},
+}
+
+// keepField reports whether toSamples writes field k of category cat.
+func keepField(cat, k string) bool {
+	for c, fs := range CategoryFields {
+		if strings.EqualFold(c, cat) {
+			for _, f := range fs {
+				if strings.EqualFold(f, k) {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return true
+}
+
+// toSamples turns the kept numeric fields (CategoryFields) of every row newer
+// than after into samples at the row's own Timestamp. Returns the newest
+// timestamp seen.
 func toSamples(instance, array, category string, m CategoryMetrics, after time.Time) ([]metrics.Sample, time.Time) {
 	var out []metrics.Sample
 	var newest time.Time
@@ -521,7 +558,7 @@ func toSamples(instance, array, category string, m CategoryMetrics, after time.T
 				newest = ts
 			}
 			for k, v := range row {
-				if strings.EqualFold(k, "timestamp") {
+				if strings.EqualFold(k, "timestamp") || !keepField(category, k) {
 					continue
 				}
 				var f float64
