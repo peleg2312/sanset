@@ -110,6 +110,22 @@ func (s *Server) capacity(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	if r.URL.Query().Get("site") != "" && s.Snaps != nil {
+		// The site picker: only that site's pools (a copy: the cached answer is shared).
+		ref, aerr := s.Snaps.Acquire()
+		if aerr == nil {
+			defer ref.Release()
+			site, serr := siteParam(w, r, ref.Snap)
+			if serr != nil {
+				writeErr(w, http.StatusBadRequest, serr)
+				return
+			}
+			sm := capSites(r.Context(), ref.Snap)
+			c := *v
+			c.Pools = onSite(v.Pools, site, func(p Pool) string { return sm.of(p.Platform, p.Array, "") })
+			v = &c
+		}
+	}
 	writeJSON(w, v)
 }
 
