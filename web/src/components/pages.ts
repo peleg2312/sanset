@@ -33,7 +33,7 @@ export const sections: Section[] = [
     title: "Fabric",
     pages: [
       { path: "/fabric", label: "Fabrics and zones", icon: "fabric", purpose: "Switches, ports and zones in fabric A and B, and what is wrong with them." },
-      { path: "/checks", label: "Setup checks", icon: "checks", purpose: "Setup mistakes across hosts, zoning, VMware and UCS: one-fabric hosts, unzoned HBAs, LUNs a host cannot see." },
+      { path: "/checks", label: "Setup checks", icon: "checks", purpose: "Setup mistakes across hosts, zoning, VMware, multipathing and UCS: one-fabric hosts, unzoned HBAs, LUNs not on Round Robin." },
       { path: "/congestion", label: "Congestion", icon: "congestion", purpose: "Ports that wait for credits: which device is slow and who it hurts." },
       { path: "/flows", label: "SAN flows", icon: "flows", purpose: "Latency measured by the switch for each host-to-array flow." },
       { path: "/optics", label: "Optics", icon: "optics", purpose: "Light levels on every switch optic: find a dirty fibre or failing SFP." },
@@ -43,7 +43,7 @@ export const sections: Section[] = [
   {
     title: "Change and maintenance",
     pages: [
-      { path: "/history", label: "What changed", icon: "history", purpose: "Every change in zoning, masking, logins and firmware, by time." },
+      { path: "/history", label: "What changed", icon: "history", purpose: "Every change in zoning, masking, logins and firmware, and ONTAP events, by time." },
       { path: "/change", label: "Check a change", icon: "change", purpose: "Before you change something, see what it would touch." },
       { path: "/impact", label: "Maintenance impact", icon: "impact", purpose: "What loses its path if you take down a switch, port, FI, array port, director or host." },
     ],
