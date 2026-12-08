@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, arrayLabel, enc, fmtDateTime, fmtTime, num, qs, ratio as times, type Heatmap, type HeatRow } from "../api";
+import { api, arrayHref, arrayLabel, enc, fmtDateTime, fmtTime, num, qs, ratio as times, type Heatmap, type HeatRow } from "../api";
 import { heatHeadline } from "../heatline";
 import { Failed, Loading } from "../components/Status";
 import { useUrlState } from "../components/urlState";
@@ -9,6 +9,7 @@ import "./fabric.css";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { hasPlatform, usePresent } from "../components/present";
+import { Select } from "../components/Select";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["ontap", "ONTAP"], ["powerflex", "PowerFlex"]];
 const ranges: [string, string][] = [["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
@@ -176,32 +177,13 @@ export function HeatmapPage() {
         {array && (
           <span className="fz-chip">{arrayLabel(array)}<button type="button" aria-label="Show every array" title="Show every array" onClick={() => { set({ array: "", limit: 15 }); reset(); }}>×</button></span>
         )}
-        <label className="fz-f">Sort
-          <select className="sel" value={rows} onChange={(e) => { set({ rows: e.target.value }); reset(); }}>
-            <option value="baseline">Off normal</option>
-            <option value="latency">Highest latency</option>
-          </select>
-        </label>
-        <label className="fz-f">Platform
-          <select className="sel" value={platform} onChange={(e) => { set({ platform: e.target.value }); reset(); }}>
-            {platforms.filter(([v]) => hasPlatform(present, v)).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-          </select>
-        </label>
-        <label className="fz-f">Range
-          <select className="sel" value={rng} onChange={(e) => { set({ range: e.target.value }); reset(); }}>
-            {ranges.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-          </select>
-        </label>
-        <label className="fz-f">Show
-          <select className="sel" value={by} onChange={(e) => set({ by: e.target.value })}>
-            {colours.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-          </select>
-        </label>
-        <label className="fz-f" title="Hide cells under this many IOPS">Min IOPS
-          <select className="sel" value={hide} onChange={(e) => set({ hide: Number(e.target.value) })}>
-            {hides.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-          </select>
-        </label>
+        <Select size="sm" label="Sort" prefix="Sort" value={rows} onChange={(v) => { set({ rows: v }); reset(); }}
+          options={[{ value: "baseline", label: "Off normal" }, { value: "latency", label: "Highest latency" }]} />
+        <Select size="sm" label="Platform" prefix="Platform" value={platform} onChange={(v) => { set({ platform: v }); reset(); }}
+          options={platforms.filter(([v]) => hasPlatform(present, v)).map(([v, l]) => ({ value: v, label: l }))} />
+        <Select size="sm" label="Range" prefix="Range" value={rng} onChange={(v) => { set({ range: v }); reset(); }} options={ranges.map(([v, l]) => ({ value: v, label: l }))} />
+        <Select size="sm" label="Show" prefix="Show" value={by} onChange={(v) => set({ by: v })} options={colours.map(([v, l]) => ({ value: v, label: l }))} />
+        <Select size="sm" label="Min IOPS" prefix="Min IOPS" title="Hide cells under this many IOPS" value={String(hide)} onChange={(v) => set({ hide: Number(v) })} options={hides.map(([v, l]) => ({ value: String(v), label: l }))} />
       </section>
       <section className="pn">
         <div className="ph">
@@ -249,6 +231,7 @@ export function HeatmapPage() {
             </div>
             <div className="acts">
               {picked.r.Platform === "powermax" && <Link className="btn sm" to={`/luns?group=${enc(`${picked.r.Array}/${picked.r.Name}`)}`}>LUNs</Link>}
+              <Link className="btn sm" to={arrayHref(picked.r.Array, "groups")}>{picked.r.Platform === "powermax" ? "Array" : "System"}</Link>
               <Link className="btn sm" to="/vms?slow=1">Slow VMs</Link>
               <button type="button" className="btn sm fz-x" aria-label="Close the cell detail" title="Close (Esc)" onClick={() => setClosed(true)}>×</button>
             </div>

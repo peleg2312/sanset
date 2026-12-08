@@ -1,6 +1,6 @@
 # SFP optics
 
-`/optics` (API `GET /api/fabric/optics`, `?all=1` for healthy optics too; MCP tool `fabric_optics`) shows
+`/optics` (API `GET /api/fabric/optics`, `?all=1` for healthy optics too, `?switch=` for one switch with its own counts; MCP tool `fabric_optics`) shows
 the Cisco MDS optics whose light level is a problem, before the CRC errors and link resets they cause.
 
 ## Reading

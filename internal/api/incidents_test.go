@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -225,5 +226,35 @@ func TestWebhookAuthSchemes(t *testing.T) {
 	st, _ := ic.Engine.Get(context.Background())
 	if len(st.Incidents) != 1 || st.Incidents[0].Start.Location() != time.UTC || !strings.HasPrefix(st.Incidents[0].ID, "INC-20261208-0718-") {
 		t.Fatalf("%+v", st.Incidents)
+	}
+}
+
+func TestSortIncidentRows(t *testing.T) {
+	t0 := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	base := []IncidentRow{
+		{ID: "a", Title: "Bravo", Element: "port:x", Start: t0.Add(2 * time.Hour), Minutes: 5, VMs: 1, Signals: 3},
+		{ID: "b", Title: "alpha", Element: "sg:y", Start: t0, Minutes: 90, VMs: 10, Hosts: 2, Signals: 1},
+		{ID: "c", Title: "Charlie", Element: "array:z", Start: t0.Add(time.Hour), Minutes: 30, PVs: 4, Signals: 3},
+	}
+	for _, tc := range []struct{ sort, want string }{
+		{"", "abc"},
+		{"nope", "abc"},
+		{"start", "bca"},
+		{"-start", "acb"},
+		{"-minutes", "bca"},
+		{"-blast", "bca"},
+		{"-signals", "acb"},
+		{"title", "bac"},
+		{"where", "cab"},
+	} {
+		rows := slices.Clone(base)
+		sortIncidentRows(rows, tc.sort)
+		got := ""
+		for _, r := range rows {
+			got += r.ID
+		}
+		if got != tc.want {
+			t.Errorf("sort %q: %s, want %s", tc.sort, got, tc.want)
+		}
 	}
 }

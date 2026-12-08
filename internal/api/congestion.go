@@ -71,7 +71,33 @@ func (s *Server) congestion(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, v)
+	writeJSON(w, congestionView(v, r.URL.Query().Get("switch")))
+}
+
+// congestionView keeps one switch's ports and counts them (the switch page's
+// Congestion tab); no switch: the cached answer as it is.
+func congestionView(v *congestionResp, sw string) *congestionResp {
+	if sw == "" {
+		return v
+	}
+	c := *v
+	c.Ports = []CongestedPort{}
+	c.Culprits, c.Victims, c.Spreading = 0, 0, 0
+	for _, p := range v.Ports {
+		if p.Switch != sw {
+			continue
+		}
+		switch p.Role {
+		case "culprit":
+			c.Culprits++
+		case "victim":
+			c.Victims++
+		default:
+			c.Spreading++
+		}
+		c.Ports = append(c.Ports, p)
+	}
+	return &c
 }
 
 // congCounters is what the rules read per "switch/port".

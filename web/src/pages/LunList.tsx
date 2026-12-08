@@ -6,6 +6,8 @@ import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayLabel, bytes, enc, ioMixText, num, platformName, platformOf, qs, type Estate, type LUNRow, type Summary } from "../api";
 import { PagedTable, rowStat, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
+import { Select } from "../components/Select";
+import { useVcOpts } from "../components/ListFilters";
 import { StatIOPS, StatLine, StatRead, StatWrite, useStat } from "../components/Stats";
 import { href } from "../base";
 import { StaleNote } from "../components/Stale";
@@ -86,6 +88,7 @@ export function LunList() {
   const [sp, setSp] = useSearchParams();
   const kind = sp.get("kind") ?? "";
   const array = sp.get("array") ?? "";
+  const vc = sp.get("vc") ?? "";
   const slow = sp.get("slow") === "1";
   const group = sp.get("group") ?? "";
   // Storage group names repeat across arrays: a group is "array/name" (an old ?array=X&group=NAME link still works).
@@ -121,7 +124,7 @@ export function LunList() {
   const setSort = (v: string) => set("sort", v === DEF_SORT ? "" : v);
   // One set of list parameters for both the request and the cache key, so a filter can never change the
   // rows asked for without changing the key (?pfvolume= once missed the key: its rows stayed after "remove").
-  const params = useMemo(() => ({ q, kind, array, group, pfvolume, mingb, slow: slow ? "1" : "", sort }), [q, kind, array, group, pfvolume, mingb, slow, sort]);
+  const params = useMemo(() => ({ q, kind, array, vc, group, pfvolume, mingb, slow: slow ? "1" : "", sort }), [q, kind, array, vc, group, pfvolume, mingb, slow, sort]);
   const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ ...params, offset, limit })}`, [params]);
   const s = sum.data?.Summary;
   const counts = s?.LUNsByKind ?? {};
@@ -141,7 +144,8 @@ export function LunList() {
     ["kind", "Used by"],
     ["group", "Storage group"],
   ] as [string, string][]).filter(([k]) => vmw || (k !== "-vms" && k !== "-hosts")); // no vCenter: VM and host counts are not known
-  const active = !!(q || kind || array || slow || group || pfvolume || mingb);
+  const active = !!(q || kind || array || vc || slow || group || pfvolume || mingb);
+  const vcOpts = useVcOpts();
   // A column header can sort the other way round than the select offers: name it, never show the default instead.
   const sortExact = sorts.some(([k]) => k === sort);
   const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1];
@@ -152,16 +156,15 @@ export function LunList() {
       <StaleNote types={["unisphere", "powerflex"]} arrays={array || groupArray ? [array || groupArray] : undefined} />
 
       <section className="pn st-bar st-lunbar" aria-label="Filters">
-        <FilterInput className="inp mono st-q" aria-label="NAA, LUN, group, array or volume" value={q} placeholder="NAA, LUN, group or volume" onCommit={(v) => set("q", v)} />
-        <select className="sel" aria-label="Used by" value={kind} onChange={(e) => set("kind", e.target.value)}>
-          <option value="">All uses</option>
-          {kinds.filter(([k]) => k === kind || has(sum.data?.Present, kindNeeds[k])).map(([k, label]) => <option key={k} value={k}>{k === "no_host" && !vmw ? "Host not known" : label} ({num(counts[k] ?? 0)})</option>)}
-        </select>
-        <select className="sel" aria-label="Array" value={array} onChange={(e) => set("array", e.target.value)}>
-          <option value="">All arrays</option>
-          {arrays.map(([a, n]) => <option key={a} value={a}>{arrayLabel(a)} ({num(n)})</option>)}
-          {array && !arrays.some(([a]) => a === array) && <option value={array}>{arrayLabel(array)}</option>}
-        </select>
+        <FilterInput className="inp search mono st-q" aria-label="NAA, LUN, group, array or volume" value={q} placeholder="NAA, LUN, group or volume" onCommit={(v) => set("q", v)} />
+        <Select size="sm" label="Used by" prefix="Used by" value={kind} onChange={(v) => set("kind", v)}
+          options={[{ value: "", label: "All" }, ...kinds.filter(([k]) => k === kind || has(sum.data?.Present, kindNeeds[k])).map(([k, label]) => ({ value: k, label: k === "no_host" && !vmw ? "Host not known" : label, count: counts[k] ?? 0 }))]} />
+        <Select size="sm" label="Array" prefix="Array" value={array} onChange={(v) => set("array", v)}
+          options={[{ value: "", label: "All" }, ...arrays.map(([a, n]) => ({ value: a, label: arrayLabel(a), count: n })), ...(array && !arrays.some(([a]) => a === array) ? [{ value: array, label: arrayLabel(array) }] : [])]} />
+        {vmw && vcOpts.length > 0 && (
+          <Select size="sm" label="vCenter" prefix="vCenter" value={vc} onChange={(v) => set("vc", v)}
+            options={[{ value: "", label: "All" }, ...vcOpts.map((o) => ({ value: o.value, label: o.label })), ...(vc && !vcOpts.some((o) => o.value === vc) ? [{ value: vc, label: vc }] : [])]} />
+        )}
         <div className="seg" role="group" aria-label="Health">
           <button type="button" aria-pressed={!slow} onClick={() => set("slow", "")}>All</button>
           <button type="button" aria-pressed={slow} onClick={() => update({ slow: "1", group: "" })}>
@@ -172,10 +175,8 @@ export function LunList() {
         {pfvolume && <button type="button" className="tog" aria-pressed onClick={() => set("pfvolume", "")} title="Remove this filter">{pfvolume.slice(pfvolume.indexOf("/") + 1)} on PowerFlex {pfvolume.slice(0, pfvolume.indexOf("/"))}</button>}
         {mingb && <button type="button" className="tog st-x" aria-pressed onClick={() => set("mingb", "")} title="Remove this filter" aria-label={`Remove filter: at least ${bytes(Number(mingb) * 2 ** 30)}`}>At least {bytes(Number(mingb) * 2 ** 30)}<span aria-hidden="true">×</span></button>}
         {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
-        <select className="sel st-push" aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value)}>
-          {sorts.map(([k, label]) => <option key={k} value={k}>Sort: {label}</option>)}
-          {!sortExact && <option value={sort}>Sort: {sortFlip ? `${sortFlip}, reversed` : "column"}</option>}
-        </select>
+        <Select size="sm" className="st-push" label="Sort by" prefix="Sort" value={sort} onChange={setSort}
+          options={[...sorts.map(([k, label]) => ({ value: k, label })), ...(!sortExact ? [{ value: sort, label: sortFlip ? `${sortFlip}, reversed` : "column" }] : [])]} />
       </section>
       {slow && slowGroups.length > 0 && (
         <p className="note st-sub">

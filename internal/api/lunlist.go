@@ -47,7 +47,7 @@ func groupKeys(gs []string, array string) []string {
 
 func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot) (any, error) {
 	q := r.URL.Query()
-	f := topology.LUNFilter{Q: q.Get("q"), Kind: q.Get("kind"), Array: q.Get("array"), PFVolume: q.Get("pfvolume")}
+	f := topology.LUNFilter{Q: q.Get("q"), Kind: q.Get("kind"), Array: q.Get("array"), PFVolume: q.Get("pfvolume"), VC: q.Get("vc")}
 	// mingb: only LUNs of at least this many GiB.
 	if gb, err := strconv.ParseFloat(q.Get("mingb"), 64); err == nil && gb > 0 && gb < 1<<30 {
 		f.MinBytes = int64(gb * (1 << 30))
@@ -58,7 +58,7 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot) (any, error)
 		return nil, err
 	}
 	f.Site = site
-	appKey := fmt.Sprintf("|%q|%d|%q", f.PFVolume, f.MinBytes, f.Site)
+	appKey := fmt.Sprintf("|%q|%d|%q|%q", f.PFVolume, f.MinBytes, f.Site, f.VC)
 	if q.Get("slow") == "1" {
 		// Devices in storage groups that are slow now, slowest group first.
 		if s.Metrics == nil {

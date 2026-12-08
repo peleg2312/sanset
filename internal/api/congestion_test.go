@@ -50,3 +50,25 @@ func TestTxWaitCause(t *testing.T) {
 		}
 	}
 }
+
+func TestCongestionView(t *testing.T) {
+	v := &congestionResp{Ports: []CongestedPort{
+		{Switch: "s1", Port: "fc1/1", Role: "culprit"},
+		{Switch: "s2", Port: "fc1/1", Role: "culprit"},
+		{Switch: "s1", Port: "port-channel1", Role: "spreading"},
+		{Switch: "s1", Port: "fc1/4", Role: "victim"},
+	}, Culprits: 2, Spreading: 1, Victims: 1}
+	if got := congestionView(v, ""); got != v {
+		t.Error("no switch: the cached answer as it is")
+	}
+	got := congestionView(v, "s1")
+	if len(got.Ports) != 3 || got.Culprits != 1 || got.Spreading != 1 || got.Victims != 1 {
+		t.Errorf("s1: %+v", got)
+	}
+	if got := congestionView(v, "s9"); got.Ports == nil || len(got.Ports) != 0 || got.Culprits != 0 {
+		t.Errorf("s9: %+v", got)
+	}
+	if len(v.Ports) != 4 || v.Culprits != 2 {
+		t.Fatal("the cached answer changed")
+	}
+}

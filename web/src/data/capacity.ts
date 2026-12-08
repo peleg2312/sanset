@@ -25,7 +25,7 @@ export type Capacity = { Window: string; Pools: Pool[]; Errors: string[] | null;
 export type ReclaimItem = { Kind: string; Ref: string; Name: string; Where: string; SizeBytes: number; AllocBytes: number | null; Detail: string; Safe: boolean; Reason: string; Array?: string; Groups?: string[] };
 export type ReclaimTotal = { Count: number; Safe: number; Bytes: number; AllocBytes: number; AllocKnown: number };
 export type Risk = { Kind: string; Count: number; Examples: string[] | null };
-export type Reclaim = { Totals: Record<string, ReclaimTotal>; Risks: Risk[]; FabricRead: boolean; Rows: ReclaimItem[]; Total: number };
+export type Reclaim = { Totals: Record<string, ReclaimTotal>; Risks: Risk[]; FabricRead: boolean; Rows: ReclaimItem[]; Total: number; Wheres?: Record<string, number> };
 export type NetAppVol = {
   Cluster: string; SVM: string; Volume: string; Aggr: string; LUNs: number; LUNBytes: number; WrittenBytes: number; SizeBytes: number;
   ReservePct: number; SnapBytes: number; OverwriteBytes: number; NeedBytes: number; RightBytes: number; Dir: "shrink" | "grow"; Change: number;

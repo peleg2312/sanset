@@ -8,7 +8,7 @@ import { SitePicker } from "./SitePicker";
 import { PageBoundary } from "./PageBoundary";
 import { Loading } from "./Status";
 import { staleLines, useFreshness } from "./Stale";
-import { pageFor, sections as allSections } from "./pages";
+import { hubs, pageFor, sections as allSections, type PageInfo } from "./pages";
 import { has, NotConfigured, nothing, storage, usePresent } from "./present";
 import { docTitle } from "../doctitle";
 
@@ -33,6 +33,7 @@ export function Logo() {
 const icons: Record<string, string> = {
   home: "M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z",
   vms: "M3 5h18v11H3z M8 20h8 M12 16v4",
+  arrays: "M3 4h18v5H3z M3 10h18v5H3z M3 16h18v5H3z M6 6.5h.01 M6 12.5h.01 M6 18.5h.01 M10 6.5h8 M10 12.5h8 M10 18.5h8",
   luns: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6 M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
   heat: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   fabric: "M6 6l12 12 M18 6L6 18 M4 4h4v4H4z M16 4h4v4h-4z M4 16h4v4H4z M16 16h4v4h-4z",
@@ -73,6 +74,24 @@ export function Icon({ name }: { name: string }) {
   );
 }
 
+// A hub's pages share one menu entry: the first page of each hub in a section stands for it.
+function menuItems(pages: PageInfo[]): PageInfo[] {
+  const seen = new Set<string>();
+  return pages.filter((p) => !p.hub || (!seen.has(p.hub) && !!seen.add(p.hub)));
+}
+
+// The tabs above a hub's pages (Fabric: Fabrics and zones, Congestion, Optics...). Only on the list pages
+// themselves: an object page under them (/fabric/<switch>) has its own tabs.
+function HubTabs({ hub, pages, pathname }: { hub: string; pages: PageInfo[]; pathname: string }) {
+  if (pages.length < 2 || pathname.split("/").filter(Boolean).length > 1) return null;
+  return (
+    <nav className="hubtabs" aria-label={hubs[hub]?.label ?? hub}>
+      <span className="hubtabs-t">{hubs[hub]?.label}</span>
+      {pages.map((p) => <NavLink key={p.path} to={p.path} title={p.purpose}>{p.label}</NavLink>)}
+    </nav>
+  );
+}
+
 // Browser tab titles: the page's nav label (first path segment), so many open tabs stay tellable apart.
 const tabLabel = (first: string) => (first === "hosts" ? "Host" : pageFor(`/${first}`)?.label);
 
@@ -89,9 +108,9 @@ function useShortScreen(): boolean {
 }
 
 // Badges are neutral counts; tone "crit" is kept for things that are broken (failing sources).
-function Item({ to, icon, label, purpose, badge, hint = "to look at", end, tone, plus }: { to: string; icon: string; label: string; purpose: string; badge?: number; hint?: string; end?: boolean; tone?: "crit" | "warn"; plus?: boolean }) {
+function Item({ to, icon, label, purpose, badge, hint = "to look at", end, tone, plus, on }: { to: string; icon: string; label: string; purpose: string; badge?: number; hint?: string; end?: boolean; tone?: "crit" | "warn"; plus?: boolean; on?: boolean }) {
   return (
-    <NavLink to={to} end={end} title={purpose}>
+    <NavLink to={to} end={end} title={purpose} className={({ isActive }) => (isActive || on ? "active" : "")} aria-current={on ? "page" : undefined}>
       <Icon name={icon} />
       <span className="l">{label}</span>
       {badge ? <span className={`bdg${tone ? ` ${tone}` : ""}`} aria-label={`${plus ? "at least " : ""}${badge} ${hint}`} title={`${plus ? "At least " : ""}${num(badge)} ${hint}`}>{num(badge)}{plus ? "+" : ""}</span> : null}
@@ -228,9 +247,11 @@ export function Layout() {
                 ) : (
                   <span className="grp">{sec.title}</span>
                 )}
-                {isOpen && sec.pages.map((p) => {
+                {isOpen && menuItems(sec.pages).map((p) => {
                   const b = badges[p.path];
-                  return <Item key={p.path} to={p.path} end={p.path === "/"} icon={p.icon} label={p.label} purpose={p.purpose} badge={b?.[0]} tone={b?.[1]} hint={b?.[2]} plus={p.path === "/vms" && !!est.data?.SlowCapped} />;
+                  const h = p.hub ? hubs[p.hub] : undefined;
+                  return <Item key={p.path} to={p.path} end={p.path === "/"} icon={h?.icon ?? p.icon} label={h?.label ?? p.label} purpose={h?.purpose ?? p.purpose} badge={b?.[0]} tone={b?.[1]} hint={b?.[2]} plus={p.path === "/vms" && !!est.data?.SlowCapped}
+                    on={!!p.hub && cur?.hub === p.hub} />;
                 })}
               </div>
             );
@@ -238,6 +259,7 @@ export function Layout() {
         </nav>
         <main id="main" tabIndex={-1}>
           <PageBoundary key={pathname}>
+            {!absent && cur?.hub && <HubTabs hub={cur.hub} pages={sections.flatMap((sec) => sec.pages).filter((p) => p.hub === cur.hub)} pathname={pathname} />}
             {absent ? <NotConfigured title={absent.label} needs={absent.needs ?? []} /> : <Suspense fallback={<Loading what="page" />}><Outlet /></Suspense>}
           </PageBoundary>
         </main>

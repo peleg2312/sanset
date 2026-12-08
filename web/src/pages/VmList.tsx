@@ -7,6 +7,8 @@ import { slowListFilteredQ, slowListQ } from "../queries";
 import { api, arrayLabel, enc, fmtTime, ms, num, platformName, platformOf, qs, ratio, shortNAA, type Estate, type HostRow, type Summary, type VMRow } from "../api";
 import { PagedTable, rowStat, useFillTop, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
+import { Select, type Opt } from "../components/Select";
+import { useArrayOpts } from "../components/ListFilters";
 import { loadStats, StatIOPS, StatLine, StatRead, StatWrite } from "../components/Stats";
 import { Causes, causeName } from "../components/Causes";
 import { Failed } from "../components/Status";
@@ -154,9 +156,10 @@ export function VmList() {
     return [...m];
   }, [clusters.data, view]);
   // 159 clusters at full scale: the options are built once per answer, not on every render of the page.
-  const clusterOpts = useMemo(() => (clusters.data ?? []).filter((c) => !f.vc || c.VC === f.vc).map((c) => (
-    <option key={`${c.VC}|${c.Name}`} value={`${c.VC}|${c.Name}`}>{c.Name}{f.vc ? "" : ` · ${c.VC}`} ({num(view === "vms" ? c.VMs : c.Hosts)})</option>
-  )), [clusters.data, f.vc, view]);
+  const clusterOpts = useMemo<Opt[]>(() => [{ value: "", label: "All" }, ...(clusters.data ?? []).filter((c) => !f.vc || c.VC === f.vc).map((c) => (
+    { value: `${c.VC}|${c.Name}`, label: c.Name, hint: f.vc ? undefined : c.VC, count: view === "vms" ? c.VMs : c.Hosts }
+  ))], [clusters.data, f.vc, view]);
+  const arrayOpts = useArrayOpts();
   const s = sum.data?.Summary;
   const iss = s?.Issues ?? {};
   // A tile that filters the list: keeps the name, vCenter and cluster filters; on when its filter is, and a click then turns it off.
@@ -220,22 +223,18 @@ export function VmList() {
       )}
 
       <section className="pn vml-filters" aria-label="Filters">
-        <FilterInput className="inp" value={q} aria-label="Name" placeholder={view === "vms" ? "VM name" : "Host name"} onCommit={(v) => set("q", v)} />
-        <select className="sel" aria-label="vCenter" value={f.vc} onChange={(e) => update({ vc: e.target.value, cluster: "", host: "" })}>
-          <option value="">All vCenters</option>
-          {vcs.map(([vc, n]) => <option key={vc} value={vc}>{vc} ({num(n)})</option>)}
-          {f.vc && !vcs.some(([vc]) => vc === f.vc) && <option value={f.vc}>{f.vc}</option>}
-        </select>
-        <select className="sel" aria-label="Cluster" value={f.cluster ? `${f.vc}|${f.cluster}` : ""} onChange={(e) => { const [vc, cl] = e.target.value.split("|"); update({ vc: e.target.value ? vc : f.vc, cluster: cl ?? "", host: "" }); }}>
-          <option value="">All clusters</option>
-          {clusterOpts}
-          {f.cluster && !(clusters.data ?? []).some((c) => c.Name === f.cluster && c.VC === f.vc) && <option value={`${f.vc}|${f.cluster}`}>{f.cluster}</option>}
-        </select>
+        <FilterInput className="inp search" value={q} aria-label="Name" placeholder={view === "vms" ? "VM name" : "Host name"} onCommit={(v) => set("q", v)} />
+        <Select size="sm" label="vCenter" prefix="vCenter" value={f.vc} onChange={(v) => update({ vc: v, cluster: "", host: "" })}
+          options={[{ value: "", label: "All" }, ...vcs.map(([vc, n]) => ({ value: vc, label: vc, count: n })), ...(f.vc && !vcs.some(([vc]) => vc === f.vc) ? [{ value: f.vc, label: f.vc }] : [])]} />
+        <Select size="sm" label="Cluster" prefix="Cluster" value={f.cluster ? `${f.vc}|${f.cluster}` : ""} onChange={(v) => { const [vc, cl] = v.split("|"); update({ vc: v ? vc : f.vc, cluster: cl ?? "", host: "" }); }}
+          options={f.cluster && !(clusters.data ?? []).some((c) => c.Name === f.cluster && c.VC === f.vc) ? [...clusterOpts, { value: `${f.vc}|${f.cluster}`, label: f.cluster }] : clusterOpts} />
+        {view === "vms" && show !== "slow" && arrayOpts.length > 0 && (
+          <Select size="sm" label="Array" prefix="Array" value={f.array} onChange={(v) => set("array", v)}
+            options={[{ value: "", label: "All" }, ...arrayOpts, ...(f.array && !arrayOpts.some((o) => o.value === f.array) ? [{ value: f.array, label: arrayLabel(f.array) }] : [])]} />
+        )}
         {!(view === "vms" && show === "slow") && (
-          <select className="sel sort pt-sortsel" aria-label="Sort by" value={sort} onChange={(e) => set("sort", e.target.value)}>
-            {sorts.map(([k, label]) => <option key={k} value={k}>Sort: {label}</option>)}
-            {!sortExact && <option value={sort}>Sort: {sortFlip ? `${sortFlip}, reversed` : "column"}</option>}
-          </select>
+          <Select size="sm" className="pt-sortsel" label="Sort by" prefix="Sort" value={sort} onChange={(v) => set("sort", v)}
+            options={[...sorts.map(([k, label]) => ({ value: k, label })), ...(!sortExact ? [{ value: sort, label: sortFlip ? `${sortFlip}, reversed` : "column" }] : [])]} />
         )}
         {view === "vms" && (
           <div className="seg" role="group" aria-label="Show only">
@@ -247,7 +246,7 @@ export function VmList() {
         )}
         {view === "vms" && show !== "slow" && <Toggle on={f.rdm} onChange={(v) => set("rdm", v ? "1" : "")} label="Has RDMs" />}
         {f.host && <Remove label={`Host ${f.host}`} onRemove={() => set("host", "")} />}
-        {f.array && <Remove label={`On ${arrayLabel(f.array)}`} onRemove={() => set("array", "")} />}
+        {f.array && !arrayOpts.length && <Remove label={`On ${arrayLabel(f.array)}`} onRemove={() => set("array", "")} />}
         {f.minlat && <Remove label={`Writes ≥ ${f.minlat} ms`} onRemove={() => set("minlat", "")} />}
         {cause && <Remove label={causeLabel} onRemove={() => set("cause", "")} />}
         {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}

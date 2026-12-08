@@ -4,6 +4,9 @@ import { csvName, download, toCSV } from "../csv";
 import { Link } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { api, arrayLabel, bytes, enc, issueText, num, qs, refLink, shortNAA, type Reclaim, type ReclaimItem } from "../api";
+import { ListFilters } from "../components/ListFilters";
+import { Select } from "../components/Select";
+import { SortTh } from "../components/SortTh";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { NetAppSizing } from "./NetAppSizing";
@@ -90,11 +93,11 @@ function reclaimCSV(rows: ReclaimItem[]): string {
 
 export function ReclaimPage() {
   const present = usePresent();
-  const [{ kind, safe, offset }, set] = useUrlState({ kind: "", safe: "", offset: 0 });
+  const [{ kind, safe, offset, q: text, where, sort }, set] = useUrlState({ kind: "", safe: "", offset: 0, q: "", where: "", sort: "" });
   const [exp, setExp] = useState("");
   const q = useQuery({
-    queryKey: ["reclaim", kind, safe, offset],
-    queryFn: ({ signal }) => api<Reclaim>(`/api/reclaim${qs({ kind, safe, offset, limit: PAGE })}`, signal),
+    queryKey: ["reclaim", kind, safe, offset, text, where, sort],
+    queryFn: ({ signal }) => api<Reclaim>(`/api/reclaim${qs({ kind, safe, q: text, where, sort, offset, limit: PAGE })}`, signal),
     placeholderData: keepPreviousData,
   });
   if (q.isPending) return <Loading what="reclaim candidates" />;
@@ -106,9 +109,9 @@ export function ReclaimPage() {
   const exportCSV = async () => {
     setExp("Exporting…");
     try {
-      const full = await api<Reclaim>(`/api/reclaim${qs({ kind, safe, limit: 500, offset: 0 })}`);
+      const full = await api<Reclaim>(`/api/reclaim${qs({ kind, safe, q: text, where, sort, limit: 500, offset: 0 })}`);
       let rows = full.Rows;
-      for (let o = 500; o < full.Total; o += 500) rows = rows.concat((await api<Reclaim>(`/api/reclaim${qs({ kind, safe, limit: 500, offset: o })}`)).Rows);
+      for (let o = 500; o < full.Total; o += 500) rows = rows.concat((await api<Reclaim>(`/api/reclaim${qs({ kind, safe, q: text, where, sort, limit: 500, offset: o })}`)).Rows);
       download(csvName("sanset-reclaim"), reclaimCSV(rows));
       setExp("");
     } catch (e) {
@@ -148,17 +151,24 @@ export function ReclaimPage() {
               ))}
             </div>
             {kind && <button type="button" className="linkish" style={{ fontSize: 13 }} onClick={() => pick("")}>All types</button>}
+            <ListFilters f={{ q: text, array: "", vc: "", where }} clear={["where"]} set={(kv) => set({ ...kv, offset: 0 })} placeholder="Name, NAA or detail">
+              {(Object.keys(d.Wheres ?? {}).length > 1 || where) && (
+                <Select size="sm" label="Array or vCenter" prefix="On" value={where} onChange={(v) => set({ where: v, offset: 0 })}
+                  options={[{ value: "", label: "All" }, ...Object.entries(d.Wheres ?? {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) => ({ value: k, label: arrayLabel(k), count: n })),
+                    ...(where && !d.Wheres?.[where] ? [{ value: where, label: arrayLabel(where) }] : [])]} />
+              )}
+            </ListFilters>
             <button type="button" className="btn xs" disabled={!d.Total || exp === "Exporting…"} onClick={exportCSV} title="CSV of the filtered list, for your change process. SANset changes nothing.">Export</button>
             {exp && <span className="note" role="status">{exp}</span>}
           </div>
         </div>
         {d.Rows.length === 0 ? (
-          <div className="empty">Nothing to reclaim{kind ? " of this type" : ""}.</div>
+          <div className="empty">{text || where ? "Nothing matches these filters." : `Nothing to reclaim${kind ? " of this type" : ""}.`}</div>
         ) : (
           <div className="scroll">
             <table className="st-tbl fixed st-1l" style={{ opacity: q.isPlaceholderData ? 0.5 : 1, transition: "opacity .18s" }}>
               <colgroup><col style={{ width: "30%" }} /><col style={{ width: "14%" }} /><col style={{ width: "9%" }} /><col /><col style={{ width: 90 }} /></colgroup>
-              <thead><tr><th>Object</th><th>Where</th><th className="n" title="Allocated (space back), and provisioned below">Back</th><th>Evidence</th><th>Verdict</th></tr></thead>
+              <thead><tr><SortTh id="name" sort={sort} onSort={(v) => set({ sort: v, offset: 0 })}>Object</SortTh><SortTh id="where" sort={sort} onSort={(v) => set({ sort: v, offset: 0 })}>Where</SortTh><SortTh id="size" first="-" className="n" title="Allocated (space back), and provisioned below" sort={sort} onSort={(v) => set({ sort: v, offset: 0 })}>Back</SortTh><th>Evidence</th><th>Verdict</th></tr></thead>
               <tbody>
                 {d.Rows.map((it, i) => (
                   <tr key={it.Kind + it.Where + it.Name + i}>

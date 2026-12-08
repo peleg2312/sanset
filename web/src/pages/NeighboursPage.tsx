@@ -2,11 +2,23 @@ import "./storage.css";
 import "./fabric.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, bytes, enc, iopsShort, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
+import { api, arrayHref, arrayLabel, bytes, enc, iopsShort, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { hasPlatform, usePresent } from "../components/present";
+import { ListFilters } from "../components/ListFilters";
+import { Select, optsFrom } from "../components/Select";
+import { sortRows } from "../components/SortTh";
+import { matchText } from "../components/listFilter";
+
+const nbSorts = [
+  { value: "", label: "As found" },
+  { value: "-slowed", label: "Most slowed" },
+  { value: "-stress", label: "Most stressed" },
+  { value: "-iops", label: "Most IOPS" },
+  { value: "system", label: "Array or switch" },
+];
 import { setFilters } from "../components/urlState";
 import { neighboursQuiet } from "../sitetext";
 
@@ -80,11 +92,13 @@ function name(c: Consumer) {
 export function NeighboursPage() {
   const [sp, setSp] = useSearchParams();
   const type = sp.get("type") ?? "";
-  const setType = (t: string) => {
+  const setType = (t: string) => set({ type: t });
+  const set = (kv: Record<string, string>) => {
     const n = new URLSearchParams(sp);
-    if (t) n.set("type", t); else n.delete("type");
+    for (const [k, v] of Object.entries(kv)) { if (v) n.set(k, v); else n.delete(k); }
     setFilters(setSp, sp, n);
   };
+  const f = { q: sp.get("q") ?? "", array: sp.get("array") ?? "", vc: "", sort: sp.get("sort") ?? "" };
   const present = usePresent();
   const q = useQuery({ queryKey: ["neighbours"], queryFn: ({ signal }) => api<NeighboursResp>("/api/neighbours", signal), refetchInterval: 60_000 });
   if (q.isPending) return <Loading what="shared resources" />;
@@ -99,7 +113,11 @@ export function NeighboursPage() {
     hasPlatform(present, "netapp") && `${num(d.Aggrs ?? 0)} NetApp aggregates`,
     hasPlatform(present, "mds") && `${num(d.ISLs ?? 0)} ISL ports`,
   ].filter(Boolean).join(", ");
-  const rs = pick ? all.filter((r) => pick.kinds.includes(r.Kind)) : all;
+  const byType = pick ? all.filter((r) => pick.kinds.includes(r.Kind)) : all;
+  const member = (c: Consumer) => c.ID;
+  const rs = sortRows(byType.filter((r) => (!f.array || r.System === f.array) && matchText(f.q, r.System, sys(r, r.Platform), r.ID, kindText[r.Kind], ...r.Greedy.map(member), ...r.Top.map(member), ...r.Victims.map(member))), f.sort, {
+    slowed: (r) => r.VictimsTotal, stress: (r) => (r.Stress && r.Stress.Normal ? r.Stress.Now / r.Stress.Normal : NaN), iops: (r) => r.IOPS, system: (r) => sys(r, r.Platform),
+  });
   const count = (kinds: Resource["Kind"][]) => all.filter((r) => kinds.includes(r.Kind)).length;
   const hurt = rs.reduce((a, r) => a + r.VictimsTotal, 0);
   return (
@@ -124,10 +142,15 @@ export function NeighboursPage() {
           <button type="button" aria-pressed={!pick} onClick={() => setType("")}>All</button>
           {types.filter((t) => hasPlatform(present, t.key === "fe" ? "powermax" : t.key)).map((t) => <button key={t.key} type="button" aria-pressed={pick?.key === t.key} onClick={() => setType(t.key)}>{t.label} <span className="muted">{count(t.kinds)}</span></button>)}
         </div>
+        {all.length > 0 && (
+          <ListFilters f={f} set={set} placeholder="Array, port, group or host" arrays={optsFrom(byType, (r) => r.System, (k) => { const r = byType.find((x) => x.System === k)!; return sys({ System: k }, r.Platform); })}>
+            <Select size="sm" label="Sort by" prefix="Sort" value={f.sort} onChange={(v) => set({ sort: v })} options={nbSorts} />
+          </ListFilters>
+        )}
       </section>
       {!rs.length && (
         <section className="pn nb-empty">
-          <p>{pick ? `Nothing to do on ${pick.label} resources.` : neighboursQuiet({ powermax: hasPlatform(present, "powermax"), powerflex: hasPlatform(present, "powerflex"), netapp: hasPlatform(present, "netapp"), mds: hasPlatform(present, "mds") })}</p>
+          <p>{f.q || f.array ? "Nothing matches these filters." : pick ? `Nothing to do on ${pick.label} resources.` : neighboursQuiet({ powermax: hasPlatform(present, "powermax"), powerflex: hasPlatform(present, "powerflex"), netapp: hasPlatform(present, "netapp"), mds: hasPlatform(present, "mds") })}</p>
           <p className="note">Looked at {lookedAt}.</p>
         </section>
       )}
@@ -145,6 +168,7 @@ function ResourceCard({ r }: { r: Resource }) {
   // Next step: when it started (heatmap), or the switch for an ISL.
   const next = r.Platform === "mds" ? <Link className="btn xs" to={`/fabric/${enc(r.System)}`} title={`Switch ${r.System}`}>Switch</Link>
     : <Link className="btn xs" to={r.Platform === "powermax" ? `/heatmap?array=${enc(r.System)}` : `/heatmap?platform=${r.Platform}&array=${enc(r.System)}`} title={`Latency heatmap of ${sys(r, r.Platform)}`}>Heatmap</Link>;
+  const own = r.Platform === "mds" ? null : <Link className="btn xs" to={arrayHref(r.System, r.Kind === "director" || r.Kind === "port" ? "frontend" : r.Kind === "pool" || r.Kind === "aggr" ? "capacity" : "groups")} title={`Open ${sys(r, r.Platform)}`}>Array</Link>;
   return (
     <section className="pn nb-card fadein" aria-label={`${kindText[r.Kind]} ${r.ID}`}>
       <div className="ph">
@@ -153,7 +177,7 @@ function ResourceCard({ r }: { r: Resource }) {
         </h2>
         <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
           {r.Stress && <span className={`tag ${bad ? "crit" : "warn"}`} title={r.Stress.Unit === "ms" ? `Normal ${ms(r.Stress.Normal)}` : undefined}>{stressText(r)}</span>}
-          {next}
+          {own}{next}
         </span>
       </div>
       {/* The "(92% busy)" aside repeats the pill beside the title. */}

@@ -2,7 +2,7 @@
 // Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
 
 export type Switch = { Name: string; Fabric: string; Collected: string; ZonesRead: boolean; Ports: number; PortsUp: number; Logins: number; HostHBAs: number };
-export type PortLogin = { WWPN: string; VC: string; Host: string; Zones: number };
+export type PortLogin = { WWPN: string; VC: string; Host: string; Zones: number; Array?: string; ArrayPort?: string };
 export type SwitchPort = { Port: string; State: string; Mode: string; Speed: string; VSAN: number; Logins: PortLogin[] | null };
 export type FI = { Domain: string; Side: string; VHBAs: number; Uplinks: number; UplinksUp: number; ESXiHBAs: number };
 export type FabricOverview = { Switches: Switch[] | null; FIs: FI[] | null };
@@ -44,6 +44,8 @@ export type ReplCount = { Total: number; Crit: number; Warn: number };
 export type ReplicationResp = {
   Items: ReplItem[]; Total: number; SRDF: ReplCount; SnapMirror: ReplCount; Snapshots: ReplCount;
   SRDFLagWarn: number; SRDFLagCrit: number; SnapWarn: number; Errors: string[] | null; At: string;
+  /** Rows per array or cluster matching every filter but array. */
+  Systems?: Record<string, number>;
 };
 export type HealthCheck = { name: string; title: string; state: "pass" | "warn" | "fail" | "unknown"; reason: string };
 export type SwitchHealth = { Switch: string; Fabric: string; State: "pass" | "warn" | "fail" | "unknown"; ReadAt: string; Checks: HealthCheck[] };

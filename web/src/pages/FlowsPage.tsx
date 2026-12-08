@@ -3,6 +3,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, enc, num, qs, ratio } from "../api";
 import { FilterInput } from "../components/FilterInput";
+import { Select } from "../components/Select";
+import { Chips } from "../components/Chips";
 import { Spark } from "../components/Stats";
 import { Failed, Loading } from "../components/Status";
 import "./fabric.css";
@@ -11,7 +13,7 @@ import { setFilters } from "../components/urlState";
 
 // Array and FEPort (as on the LUN page's Target) name an array front-end port when the API knows it.
 type FlowEnd = { FCID: string; WWPN: string; Switch: string; Port: string; VC: string; Host: string; Cluster: string; VMs: number; Array?: string; FEPort?: string };
-type FlowRow = {
+export type FlowRow = {
   Switch: string; Fabric: string; Side: string; Port: string; VSAN: number; Initiator: FlowEnd; Target: FlowEnd;
   ECTMs: number | null; DALMs: number | null; ReadMs: number | null; WriteMs: number | null; NormalMs: number | null; IOPS: number;
   Verdict: string; Trend: [number, number][] | null;
@@ -20,8 +22,8 @@ type FlowSwitch = { Name: string; Fabric: string; Available: boolean; AnalyticsP
 export type FlowsResp = { Window: string; Switches: FlowSwitch[] | null; Rows: FlowRow[] | null; Total: number; Off: number; OffArray: number; Scatter: [number, number][] | null; Errors: string[] | null };
 type ITLRow = { Target: string; LUN: string; ReadIOs: number; WriteIOs: number; ReadAvgMs: number; WriteAvgMs: number; DALMs: number; ReadMaxMs: number; WriteMaxMs: number; TargetEnd: FlowEnd };
 
-const ms = (v: number | null | undefined) => (v == null ? "–" : `${v < 9.95 ? v.toFixed(1) : v.toFixed(0)} ms`);
-const verdictText: Record<string, [string, string]> = {
+export const ms = (v: number | null | undefined) => (v == null ? "–" : `${v < 9.95 ? v.toFixed(1) : v.toFixed(0)} ms`);
+export const verdictText: Record<string, [string, string]> = {
   array: ["Array", "crit"],
   fabric: ["Fabric/host", "warn"],
   normal: ["Normal", "info"],
@@ -30,7 +32,7 @@ const verdictText: Record<string, [string, string]> = {
 
 // The initiator cell carries the switch port the flow is seen on (the host's edge port), so the table
 // needs no separate "Seen on" column and fits a 1180 px laptop. The WWPN shows on hover.
-function Initiator({ f }: { f: FlowRow }) {
+export function Initiator({ f }: { f: FlowRow }) {
   const e = f.Initiator;
   return (
     <>
@@ -50,7 +52,7 @@ function vendorOf(w: string): string {
   const x = w.toLowerCase();
   return x.startsWith("50:00:09:7") ? "PowerMax" : x.includes(":00:a0:98:") ? "NetApp" : "";
 }
-function Target({ e }: { e: FlowEnd }) {
+export function Target({ e }: { e: FlowEnd }) {
   const v = vendorOf(e.WWPN ?? "");
   const main = e.Array ? `${arrayLabel(e.Array)}${e.FEPort ? ` ${e.FEPort}` : ""}`
     : v ? `${v} …${e.WWPN.split(":").slice(-2).join(":")}` : "";
@@ -236,32 +238,15 @@ export function FlowsPage() {
       )}
 
       <section className="pn fz-bar" aria-label="Filters">
-        <label className="fz-f">Show
-          <select className="sel" value={show} onChange={(e) => set("show", e.target.value)}>
-            <option value="">Slow</option>
-            <option value="array">Slow: array</option>
-            <option value="fabric">Slow: fabric/host</option>
-            <option value="all">All flows</option>
-          </select>
-        </label>
-        <label className="fz-f">Fabric
-          <select className="sel" value={fabric} onChange={(e) => set("fabric", e.target.value)}>
-            <option value="">A and B</option><option value="A">A</option><option value="B">B</option>
-          </select>
-        </label>
-        <label className="fz-f">Switch
-          <select className="sel" value={sw} onChange={(e) => set("switch", e.target.value)}>
-            <option value="">Any</option>
-            {withA.map((x) => <option key={x.Name} value={x.Name}>{x.Name} ({num(x.Flows)})</option>)}
-          </select>
-        </label>
-        <label className="fz-f">Range
-          <select className="sel" value={range} onChange={(e) => set("range", e.target.value)}>
-            <option value="1h">1 hour</option><option value="6h">6 hours</option><option value="24h">24 hours</option>
-          </select>
-        </label>
+        <Select size="sm" label="Show" prefix="Show" value={show} onChange={(v) => set("show", v)}
+          options={[{ value: "", label: "Slow" }, { value: "array", label: "Slow: array" }, { value: "fabric", label: "Slow: fabric/host" }, { value: "all", label: "All flows" }]} />
+        <Chips label="Fabric" value={fabric} onChange={(v) => set("fabric", v)} options={[{ value: "A", label: "Fabric A" }, { value: "B", label: "Fabric B" }]} />
+        <Select size="sm" label="Switch" prefix="Switch" value={sw} onChange={(v) => set("switch", v)}
+          options={[{ value: "", label: "Any" }, ...withA.map((x) => ({ value: x.Name, label: x.Name, count: x.Flows })), ...(sw && !withA.some((x) => x.Name === sw) ? [{ value: sw, label: sw }] : [])]} />
+        <Select size="sm" label="Range" prefix="Range" value={range} onChange={(v) => set("range", v)}
+          options={[{ value: "1h", label: "1 hour" }, { value: "6h", label: "6 hours" }, { value: "24h", label: "24 hours" }]} />
         <label className="fz-f grow"><span className="sr-only">Filter</span>
-          <FilterInput className="inp" value={dq} aria-label="Filter" placeholder="Host, cluster or WWPN" onCommit={(v) => set("q", v)} />
+          <FilterInput className="inp search" value={dq} aria-label="Filter" placeholder="Host, cluster or WWPN" onCommit={(v) => set("q", v)} />
         </label>
       </section>
 

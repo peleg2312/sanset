@@ -10,6 +10,13 @@ const shortCol: Record<string, string> = {
   cores: "Cores", locks: "Locks", fcns: "Name server", creditloss: "Credit loss", uptime: "Reloads",
 };
 import { Purpose } from "../components/Purpose";
+import { ListFilters, useListFilters } from "../components/ListFilters";
+import { Chips } from "../components/Chips";
+import { optsFrom } from "../components/Select";
+import { SortTh, sortRows } from "../components/SortTh";
+import { matchText } from "../components/listFilter";
+
+const stateRank: Record<string, number> = { fail: 0, warn: 1, unknown: 2, pass: 3 };
 
 const tagOf: Record<HealthCheck["state"], [string, string]> = {
   fail: ["crit", "Fail"], warn: ["warn", "Warn"], pass: ["ok", "Pass"], unknown: ["info", "–"],
@@ -38,12 +45,15 @@ function SwitchName({ s }: { s: SwitchHealth }) {
 
 // MDS switch health: the checks TAC runs first, read every few hours with plain show commands.
 export function SwitchHealthPage() {
+  const [f, set] = useListFilters("", { fabric: "", state: "" });
   const q = useQuery({ queryKey: ["switch-health"], queryFn: ({ signal }) => api<SwitchHealthResp>("/api/fabric/switch-health", signal), refetchInterval: 300_000 });
   if (q.isPending) return <Loading what="switch health" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
+  const keep = (s: SwitchHealth) => (!f.fabric || s.Fabric === f.fabric) && (!f.state || s.State === f.state) && matchText(f.q, s.Switch, ...s.Checks.filter((c) => c.state !== "pass").map((c) => c.title));
+  const shown = sortRows(d.Switches.filter(keep), f.sort, { sw: (s) => s.Switch, state: (s) => stateRank[s.State] ?? 9 });
   const cols = d.Switches.find((s) => s.Checks.length)?.Checks.map((c) => [c.name, c.title]) ?? [];
-  const findings = d.Switches.flatMap((s) => s.Checks.filter((c) => c.state === "fail" || c.state === "warn").map((c) => ({ s, c })))
+  const findings = shown.flatMap((s) => s.Checks.filter((c) => c.state === "fail" || c.state === "warn").map((c) => ({ s, c })))
     .sort((a, b) => (a.c.state === b.c.state ? 0 : a.c.state === "fail" ? -1 : 1));
   const total = d.Switches.length;
   // One "read 4 h ago" for the page when every switch was read in the same hour, not one per row.
@@ -66,6 +76,12 @@ export function SwitchHealthPage() {
       </details>
       {d.Errors?.length ? <p className="note warn">Some readings are missing: {d.Errors.join("; ")}</p> : null}
       {!total && <section className="pn cg-empty"><p>No MDS switches yet. Add them in <Link to="/sources">Sources</Link>.</p></section>}
+      {total > 0 && (
+        <ListFilters f={f} set={set} className="solo" clear={["fabric", "state"]} placeholder="Switch or check" count={shown.length !== total ? `${num(shown.length)} of ${num(total)}` : undefined}>
+          <Chips label="Fabric" value={f.fabric} onChange={(v) => set({ fabric: v })} options={optsFrom(d.Switches, (s) => s.Fabric).sort((a, b) => a.value.localeCompare(b.value)).map((o) => ({ ...o, label: `Fabric ${o.value}` }))} />
+          <Chips label="State" value={f.state} onChange={(v) => set({ state: v })} options={(["fail", "warn", "pass"] as const).map((k) => ({ value: k, label: tagOf[k][1], count: d.Switches.filter((s) => s.State === k).length }))} />
+        </ListFilters>
+      )}
       {findings.length > 0 && (
         <section className="pn cg-sec fadein" aria-label="Findings">
           <div className="ph"><h2>Findings<span className="count">{d.FailChecks ? `${num(d.FailChecks)} fail` : ""}{d.FailChecks && d.WarnChecks ? " · " : ""}{d.WarnChecks ? `${num(d.WarnChecks)} warn` : ""}</span></h2></div>
@@ -85,12 +101,13 @@ export function SwitchHealthPage() {
       )}
       {total > 0 && (
         <section className="pn cg-sec fadein" aria-label="All switches">
-          <div className="ph"><h2>All switches<span className="count">{num(d.Pass)} pass{d.Unread ? ` · ${num(d.Unread)} not read yet` : ""}</span></h2></div>
+          <div className="ph"><h2>All switches<span className="count">{num(d.Pass)} pass{d.Unread ? ` · ${num(d.Unread)} not read yet` : ""}</span></h2>
+          </div>
           <div className="sh-wrap">
             <table className="cg-tbl sh-grid">
-              <thead><tr><th>Switch</th>{cols.map(([n, t]) => <th key={n} className="sh-cell" title={t}>{shortCol[n] ?? t}</th>)}</tr></thead>
+              <thead><tr><SortTh id="sw" sort={f.sort} onSort={(v) => set({ sort: v })}>Switch</SortTh>{cols.map(([n, t]) => <th key={n} className="sh-cell" title={t}>{shortCol[n] ?? t}</th>)}</tr></thead>
               <tbody>
-                {d.Switches.map((s) => (
+                {shown.map((s) => (
                   <tr key={s.Switch}>
                     <td><SwitchName s={s} />{(!oneAge || !s.Checks.length) && <span className="sub">{s.Checks.length ? readAgo(s.ReadAt) : "not read yet"}</span>}</td>
                     {s.Checks.length ? s.Checks.map((c) => <Cell key={c.name} c={c} />) : cols.map(([n]) => <td key={n} className="sh-cell">–</td>)}

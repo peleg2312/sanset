@@ -354,3 +354,53 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 .wi-model .wi-list { margin-top: 8px; }
 .wi-form .seg { align-self: flex-start; }
 .wi-r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Array pages (ArrayPage.tsx): the list, then one array's head, KPIs and tabs. Prefixed ar-. */
+.ar { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.ar-back { font-size: 13px; color: var(--muted); text-decoration: none; width: fit-content; margin-bottom: -8px; }
+.ar-back:hover { color: var(--ink); }
+.ar-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.ar-head h1 { margin-right: 2px; }
+.ar-head > .purpose { flex-basis: 100%; margin-top: -4px; }
+.ar-head .ar-acts { margin-left: auto; display: flex; gap: 8px; }
+.ar-list td .sub, .ar-units td .sub, .ar-repl td .sub, .ar-hosts td .sub { display: block; color: var(--muted); }
+.ar-list .ar-name { font-weight: 600; }
+.ar-list td.n .sub { font-size: 11.5px; }
+.ar tr.ar-hot td:first-child { box-shadow: inset 3px 0 0 var(--critical); }
+.ar-used { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ar-used .sub { display: inline !important; font-size: 12px; }
+.ar-bar { display: inline-block; width: 64px; height: 6px; border-radius: 3px; background: var(--line-2); overflow: hidden; flex: none; }
+.ar-bar i { display: block; height: 100%; background: #8f8a9e; border-radius: 3px; }
+.ar-bar.warn i, .ar-dir.warn .ar-bar i { background: var(--warning); }
+.ar-bar.crit i, .ar-dir.crit .ar-bar i { background: var(--critical); }
+.ar td.crit, .ar b.crit, .ar a.crit, .ar-dir.crit b { color: var(--critical); }
+.ar td.warn, .ar b.warn, .ar a.warn, .ar-dir.warn b { color: var(--warning); }
+.ar-tag { margin-left: 8px; font-family: Inter, sans-serif; }
+.ar-fab { margin-left: 6px; font-size: 11.5px; font-weight: 700; }
+
+/* KPIs: label under the number, as on the switch page. */
+.ar-kpis .kpi { flex: 1 1 0; flex-direction: column; align-items: flex-start; gap: 0; padding: 8px 12px; }
+.ar-kpis .kpi span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ar-kpis .kpi > div { max-width: 100%; }
+.ar-kpis button.kpi:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+
+/* One panel of tabs (the switch page's look). */
+.ar-tabs .ph.tabbed { padding: 0 8px; min-height: 0; }
+.ar-tabs .ph.tabbed .tabs { border-bottom: 0; align-self: flex-end; gap: 2px; }
+.ar-tabs .ph.tabbed .tabs button { padding: 12px 12px 10px; }
+.ar-tabs .tabs small.warn { color: var(--warning); font-weight: 600; }
+.ar-tabs .tabs button:focus-visible { outline-offset: -3px; }
+.ar-chg > .pn { border: 0; border-radius: 0; box-shadow: none; margin: 0; }
+
+/* Front end: one chip per FE director with its busy bar. */
+.ar-dirs { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 14px; border-bottom: 1px solid var(--line-2); }
+.ar-dir { display: grid; grid-template-columns: 56px 1fr auto; align-items: center; gap: 0 8px; font-size: 13px; }
+.ar-dir b { font-variant-numeric: tabular-nums; }
+.ar-dir small { grid-column: 2 / 4; color: var(--muted); font-size: 11.5px; }
+.ar-dir .ar-bar { width: 100%; }
+
+/* Hosts: clusters beside the hosts. */
+.ar-hosts { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(0, 2fr); }
+.ar-hosts > div:first-child { border-right: 1px solid var(--line-2); }
+.ar-sub { display: flex; align-items: baseline; gap: 10px; padding: 10px 12px 4px; }
+.ar-sub h3 { margin: 0; font-size: 14px; }
+@media (max-width: 900px) { .ar-hosts { grid-template-columns: 1fr; } .ar-hosts > div:first-child { border-right: 0; } }

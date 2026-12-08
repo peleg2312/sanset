@@ -70,6 +70,8 @@ const IncidentPage = page(pages.IncidentsPage, "IncidentPage");
 const InvestigationsPage = page(pages.InvestigationsPage, "InvestigationsPage");
 const InvestigationPage = page(pages.InvestigationsPage, "InvestigationPage");
 const AlertsPage = page(pages.AlertsPage, "AlertsPage");
+const ArrayList = page(pages.ArrayPage, "ArrayList");
+const ArrayPage = page(pages.ArrayPage, "ArrayPage");
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -101,6 +103,8 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="luns" element={<LunList />} />
               <Route path="luns/:naa" element={<LunPage />} />
               <Route path="ocp" element={<OcpPage />} />
+              <Route path="arrays" element={<ArrayList />} />
+              <Route path="arrays/:name" element={<ArrayPage />} />
               <Route path="fabric" element={<FabricList />} />
               <Route path="fabric/:name" element={<SwitchPage />} />
               <Route path="flows" element={<FlowsPage />} />

@@ -6,6 +6,7 @@ import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayLabel, bytes, enc, num, qs, type OCPCluster, type OCPSummary, type PVCFull, type PVCFullResp, type PVRow } from "../api";
 import { PagedTable, rowStat, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
+import { Select } from "../components/Select";
 import { Failed } from "../components/Status";
 import { StatLine, StatWrite, useStat, type RowStat } from "../components/Stats";
 import { href } from "../base";
@@ -199,30 +200,19 @@ export function OcpPage() {
       </div>
 
       <section className="pn st-bar" aria-label="Filters">
-        <FilterInput className="inp st-q" aria-label="Find" value={q} placeholder="Claim, PV, pod or NAA" onCommit={(v) => set("q", v)} />
-        <select className="sel" aria-label="Cluster" value={cluster} onChange={(e) => set("cluster", e.target.value)}>
-          <option value="">All clusters</option>
-          {cs.map((c) => <option key={c.Name} value={c.Name}>{c.Name} ({num(c.PVs)})</option>)}
-          {cluster && !cs.some((c) => c.Name === cluster) && <option value={cluster}>{cluster}</option>}
-        </select>
-        <select className="sel" aria-label="Array" value={backend} onChange={(e) => set("backend", e.target.value)}>
-          <option value="">All arrays</option>
-          {backends.map(([k, l]) => <option key={k} value={k}>{l}{sum.data ? ` (${num(by(k))})` : ""}</option>)}
-        </select>
-        <select className="sel" aria-label="Storage class" value={cls} onChange={(e) => set("class", e.target.value)}>
-          <option value="">All classes</option>
-          {(sum.data?.StorageClasses ?? []).map((c) => <option key={c.Name} value={c.Name}>{c.Name} ({num(c.N)})</option>)}
-          {cls && !(sum.data?.StorageClasses ?? []).some((c) => c.Name === cls) && <option value={cls}>{cls}</option>}
-        </select>
-        <select className="sel" aria-label="Show" value={hl} onChange={(e) => set("health", e.target.value)}>
-          {health.map(([k, l]) => <option key={k} value={k}>{l}{!sum.data ? "" : k === "unbound" ? ` (${num(t.unbound)})` : k === "nopods" ? ` (${num(t.nopods)})` : k === "unlinked" ? ` (${num(t.unlinked)})` : ""}</option>)}
-        </select>
+        <FilterInput className="inp search st-q" aria-label="Find" value={q} placeholder="Claim, PV, pod or NAA" onCommit={(v) => set("q", v)} />
+        <Select size="sm" label="Cluster" prefix="Cluster" value={cluster} onChange={(v) => set("cluster", v)}
+          options={[{ value: "", label: "All" }, ...cs.map((c) => ({ value: c.Name, label: c.Name, count: c.PVs })), ...(cluster && !cs.some((c) => c.Name === cluster) ? [{ value: cluster, label: cluster }] : [])]} />
+        <Select size="sm" label="Array" prefix="Array" value={backend} onChange={(v) => set("backend", v)}
+          options={[{ value: "", label: "All" }, ...backends.map(([k, l]) => ({ value: k, label: l, count: sum.data ? by(k) : undefined }))]} />
+        <Select size="sm" label="Storage class" prefix="Class" value={cls} onChange={(v) => set("class", v)}
+          options={[{ value: "", label: "All" }, ...(sum.data?.StorageClasses ?? []).map((c) => ({ value: c.Name, label: c.Name, count: c.N })), ...(cls && !(sum.data?.StorageClasses ?? []).some((c) => c.Name === cls) ? [{ value: cls, label: cls }] : [])]} />
+        <Select size="sm" label="Show" prefix="Show" value={hl} onChange={(v) => set("health", v)}
+          options={health.map(([k, l]) => ({ value: k, label: l, count: !sum.data ? undefined : k === "unbound" ? t.unbound : k === "nopods" ? t.nopods : k === "unlinked" ? t.unlinked : undefined }))} />
         {ns && <button type="button" className="tog st-x" aria-pressed aria-label={`Remove filter: namespace ${ns}`} title="Remove this filter" onClick={() => { const p = new URLSearchParams(sp); p.delete("ns"); setFilters(setSp, sp, p); }}>{ns}<span aria-hidden="true">×</span></button>}
         {filtered && <button type="button" className="linkish" onClick={clear}>Clear</button>}
-        <select className="sel st-push pt-sortsel" aria-label="Sort by" value={sort} onChange={(e) => set("sort", e.target.value === "-lat" ? "" : e.target.value)}>
-          {orders.map(([k, l]) => <option key={k} value={k}>Sort: {l}</option>)}
-          {!orders.some(([k]) => k === sort) && <option value={sort}>Sort: column</option>}
-        </select>
+        <Select size="sm" className="st-push pt-sortsel" label="Sort by" prefix="Sort" value={sort} onChange={(v) => set("sort", v === "-lat" ? "" : v)}
+          options={[...orders.map(([k, l]) => ({ value: k, label: l })), ...(!orders.some(([k]) => k === sort) ? [{ value: sort, label: "column" }] : [])]} />
       </section>
 
       <div className="withfacets st-ocp">

@@ -524,6 +524,7 @@ type LUNFilter struct {
 	IDs            []int64  // when not nil, only LUNs with these row ids (an app filter)
 	PFVolume       string   // "system/volume": the device of this PowerFlex volume (names repeat across systems)
 	MinBytes       int64    // at least this size (luns.size_bytes); 0: any
+	VC             string   // seen by a host of this vCenter
 }
 
 // KindOrphan is a LUN list filter, not a stored kind: devices no VM, datastore
@@ -576,6 +577,9 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 		rank = " JOIN (SELECT m.lun_id AS id, min(CASE m.array || '/' || g.sg " + strings.Join(cases, " ") + " ELSE 1000000 END) AS r" +
 			" FROM pmax_vol_sgs g JOIN pmax_volumes m ON m.id = g.volume WHERE g.sg IN (" + strings.Join(sgLits, ",") +
 			") AND m.array || '/' || g.sg IN (" + strings.Join(gLits, ",") + ") GROUP BY m.lun_id) rk ON rk.id = l.id"
+	}
+	if f.VC != "" {
+		where, args = append(where, "l.id IN (SELECT hl.lun_id FROM host_luns hl JOIN hosts h ON h.id = hl.host_id JOIN vcenters v ON v.id = h.vc_id WHERE v.name = ?)"), append(args, f.VC)
 	}
 	if f.PFVolume != "" {
 		sys, vol, ok := strings.Cut(f.PFVolume, "/")

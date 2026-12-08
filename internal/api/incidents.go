@@ -972,7 +972,7 @@ type incidentsResp struct {
 }
 
 // incidentsList is GET /api/incidents: state=open|closed|all (all), q=text,
-// since=24h|7d (by start), limit, offset. Open first, then newest.
+// since=24h|7d (by start), sort (sortIncidentRows), limit, offset. Open first, then newest.
 func (s *Server) incidentsList(w http.ResponseWriter, r *http.Request) {
 	c := s.Incidents
 	if c == nil {
@@ -1027,6 +1027,7 @@ func (s *Server) incidentsList(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, incRow(in, now))
 	}
+	sortIncidentRows(rows, q.Get("sort"))
 	out.Total = len(rows)
 	off, lim := intParam(r, "offset", 0, 1<<30), intParam(r, "limit", 50, 500)
 	if lim == 0 {
@@ -1036,6 +1037,38 @@ func (s *Server) incidentsList(w http.ResponseWriter, r *http.Request) {
 		out.Incidents = rows[off:min(len(rows), off+lim)]
 	}
 	writeJSON(w, out)
+}
+
+// sortIncidentRows orders the list by sort: "" keeps open first, then newest;
+// start, minutes, blast (VMs + hosts + PVs), signals, title, where; "-" for
+// descending. Ties keep the default order.
+func sortIncidentRows(rows []IncidentRow, sortBy string) {
+	var key func(a, b *IncidentRow) int
+	switch strings.TrimPrefix(sortBy, "-") {
+	case "start":
+		key = func(a, b *IncidentRow) int { return a.Start.Compare(b.Start) }
+	case "minutes":
+		key = func(a, b *IncidentRow) int { return cmp.Compare(a.Minutes, b.Minutes) }
+	case "blast":
+		key = func(a, b *IncidentRow) int { return cmp.Compare(a.VMs+a.Hosts+a.PVs, b.VMs+b.Hosts+b.PVs) }
+	case "signals":
+		key = func(a, b *IncidentRow) int { return cmp.Compare(a.Signals, b.Signals) }
+	case "title":
+		key = func(a, b *IncidentRow) int {
+			return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title))
+		}
+	case "where":
+		key = func(a, b *IncidentRow) int { return strings.Compare(a.Element, b.Element) }
+	default:
+		return
+	}
+	desc := strings.HasPrefix(sortBy, "-")
+	slices.SortStableFunc(rows, func(a, b IncidentRow) int {
+		if desc {
+			return key(&b, &a)
+		}
+		return key(&a, &b)
+	})
 }
 
 func incMatches(in *incidents.Incident, q string) bool {

@@ -3,8 +3,10 @@ import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, arrayLabel, bytes, enc, num, qs, type ProtResp, type ReplCount, type ReplItem, type ReplicationResp } from "../api";
+import { ArrayLink } from "../components/ArrayLink";
 import { Failed, Loading } from "../components/Status";
-import { FilterInput } from "../components/FilterInput";
+import { ListFilters } from "../components/ListFilters";
+import { SortTh } from "../components/SortTh";
 import { Purpose } from "../components/Purpose";
 import { hasPlatform, usePresent } from "../components/present";
 import { setFilters } from "../components/urlState";
@@ -36,7 +38,7 @@ function ago(unix: number | null): string {
 }
 
 function sys(it: ReplItem) {
-  return it.Platform === "PowerMax" ? <span className="mono" title={it.System}>{arrayLabel(it.System)}</span> : it.System;
+  return <ArrayLink name={it.System} className={it.Platform === "PowerMax" ? "mono" : undefined} title={it.System}>{it.Platform === "PowerMax" ? arrayLabel(it.System) : it.System}</ArrayLink>;
 }
 
 function object(it: ReplItem) {
@@ -64,7 +66,7 @@ function Row({ it }: { it: ReplItem }) {
       {it.Kind === "srdf" && (
         <>
           <td>{it.Group}</td>
-          <td><span className="mono" title={it.Remote}>{arrayLabel(it.Remote)}</span></td>
+          <td><ArrayLink name={it.Remote} className="mono" title={it.Remote} /></td>
           <td title={it.Mode}>{shortMode(it.Mode)}{it.State ? <small className="rp-sub">{it.State}</small> : null}</td>
           <td className={`r${lagBad ? " warn" : ""}`}>{it.LagSec != null ? dur(it.LagSec) : it.Mode.toLowerCase().includes("async") ? "–" : "sync"}</td>
           <td className="r">{it.Tracks ? num(Math.round(it.Tracks)) : "–"}</td>
@@ -103,6 +105,8 @@ export function ReplicationPage() {
   const kind = (sp.get("kind") ?? "") as ReplItem["Kind"] | "";
   const all = sp.get("show") === "all";
   const text = sp.get("q") ?? "";
+  const array = sp.get("array") ?? "";
+  const sort = sp.get("sort") ?? "";
   const offset = Number(sp.get("offset") ?? 0) || 0;
   const set = (kv: Record<string, string>) => {
     const n = new URLSearchParams(sp);
@@ -116,7 +120,7 @@ export function ReplicationPage() {
   // Only what the site replicates with: no "SRDF 0 checked, OK" where there is no PowerMax.
   const present = usePresent();
   const pmax = hasPlatform(present, "powermax"), na = hasPlatform(present, "netapp");
-  const url = `/api/replication${qs({ kind, show: all ? "all" : "", q: text, offset, limit: PAGE })}`;
+  const url = `/api/replication${qs({ kind, show: all ? "all" : "", q: text, array, sort, offset, limit: PAGE })}`;
   const q = useQuery({ queryKey: ["replication", url], queryFn: ({ signal }) => api<ReplicationResp>(url, signal), refetchInterval: 60_000, placeholderData: keepPreviousData });
   if (q.isPending) return <Loading what="replication" />;
   if (q.isError) return <Failed error={q.error} />;
@@ -141,13 +145,15 @@ export function ReplicationPage() {
         {na && <Tile title="SnapMirror" c={d.SnapMirror} on={kind === "snapmirror"} click={() => set({ kind: kind === "snapmirror" ? "" : "snapmirror" })} />}
         <Tile title="Snapshots" c={d.Snapshots} on={kind === "snapshots"} click={() => set({ kind: kind === "snapshots" ? "" : "snapshots" })} />
       </div>
-      <section className="pn st-bar" aria-label="Filters">
-        <div className="seg sm" role="group" aria-label="Which rows">
-          <button type="button" aria-pressed={!all} onClick={() => set({ show: "" })}>Problems</button>
-          <button type="button" aria-pressed={all} onClick={() => set({ show: "all" })}>All</button>
-        </div>
-        <FilterInput className="inp st-q" aria-label="Filter" value={text} placeholder="Array, cluster, group, volume" onCommit={(v) => set({ q: v })} />
-        {(kind || text) && <button type="button" className="linkish" onClick={() => set({ kind: "", q: "" })}>Clear</button>}
+      <section className="pn" aria-label="Filters">
+        <ListFilters f={{ q: text, array, vc: "", kind: kind as string }} clear={["kind"]} set={(kv) => set(kv as Record<string, string>)} placeholder="Array, group or volume"
+          arrays={Object.entries(d.Systems ?? {}).sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([k, n]) => ({ value: k, label: /^\d{12}$/.test(k) ? arrayLabel(k) : k, count: n }))}>
+          <div className="seg sm" role="group" aria-label="Which rows">
+            <button type="button" aria-pressed={!all} onClick={() => set({ show: "" })}>Problems</button>
+            <button type="button" aria-pressed={all} onClick={() => set({ show: "all" })}>All</button>
+          </div>
+          {kind && <button type="button" className="ss-chip" aria-pressed onClick={() => set({ kind: "" })} title="Remove filter">{kinds.find((x) => x.kind === kind)?.title ?? kind}<span className="ss-x" aria-hidden="true">×</span></button>}
+        </ListFilters>
       </section>
       {!d.Items.length && (
         <section className="pn rp-empty">
@@ -162,7 +168,12 @@ export function ReplicationPage() {
             <div className="ph"><h2>{title}<span className="count">{num(rows.length)}</span></h2><span className="note">{note}</span></div>
             <table className={`fixed rp-tbl rp-${k}`} style={{ opacity: q.isPlaceholderData ? 0.5 : 1 }}>
               <thead>
-                <tr><th>State</th><th>{k === "snapmirror" ? "Cluster" : k === "srdf" ? "Array" : "System"}</th>{heads[k].map((h, i) => <th key={h} className={(k === "srdf" && i >= 4) || (k === "snapmirror" && i >= 3) || (k === "snapshots" && (i === 2 || i === 3)) ? "r" : ""}>{h}</th>)}</tr>
+                <tr><th>State</th><SortTh id="system" sort={sort} onSort={(v) => set({ sort: v })}>{k === "snapmirror" ? "Cluster" : k === "srdf" ? "Array" : "System"}</SortTh>{heads[k].map((h, i) => {
+                  const cls = (k === "srdf" && i >= 4) || (k === "snapmirror" && i >= 3) || (k === "snapshots" && (i === 2 || i === 3)) ? "r" : "";
+                  return i === 0 ? <SortTh key={h} id="object" sort={sort} onSort={(v) => set({ sort: v })}>{h}</SortTh>
+                    : h === "Lag" ? <SortTh key={h} id="lag" first="-" className={cls} sort={sort} onSort={(v) => set({ sort: v })}>{h}</SortTh>
+                    : <th key={h} className={cls}>{h}</th>;
+                })}</tr>
               </thead>
               <tbody>{rows.map((it) => <Row key={`${it.Kind}/${it.System}/${it.Object}/${it.Group}`} it={it} />)}</tbody>
             </table>

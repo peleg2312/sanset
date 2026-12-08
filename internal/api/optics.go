@@ -63,17 +63,42 @@ func (s *Server) optics(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	if r.URL.Query().Get("all") != "1" {
-		c := *v
-		c.Ports = []OpticPort{}
-		for _, p := range v.Ports {
-			if p.State != "ok" {
-				c.Ports = append(c.Ports, p)
+	q := r.URL.Query()
+	writeJSON(w, opticsView(v, q.Get("all") == "1", q.Get("switch")))
+}
+
+// opticsView filters the cached answer: without all only the optics that need
+// a look; with switch only that switch's optics, and the counts are then that
+// switch's (the switch page's Optics tab). The cache is shared, never changed.
+func opticsView(v *opticsResp, all bool, sw string) *opticsResp {
+	if all && sw == "" {
+		return v
+	}
+	c := *v
+	c.Ports = []OpticPort{}
+	if sw != "" {
+		c.Bad, c.Weak, c.Dropping, c.Total = 0, 0, 0, 0
+	}
+	for _, p := range v.Ports {
+		if sw != "" {
+			if p.Switch != sw {
+				continue
+			}
+			c.Total++
+			switch p.State {
+			case "bad":
+				c.Bad++
+			case "weak":
+				c.Weak++
+			case "dropping":
+				c.Dropping++
 			}
 		}
-		v = &c
+		if all || p.State != "ok" {
+			c.Ports = append(c.Ports, p)
+		}
 	}
-	writeJSON(w, v)
+	return &c
 }
 
 // opticReadings is what the rules read per "switch/port".

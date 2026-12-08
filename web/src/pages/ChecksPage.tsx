@@ -5,6 +5,10 @@ import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-quer
 import { api, ApiError, changeRefLink, localDate, num, qs, type CheckIgnore, type CheckRow, type ChecksResp, type Finding, type Page, type TriageResp } from "../api";
 import { MaintPanel, TriageActions, TriageBadges } from "../components/Triage";
 import { useUrlState } from "../components/urlState";
+import { ListFilters } from "../components/ListFilters";
+import { Select } from "../components/Select";
+import { sortRows } from "../components/SortTh";
+import { matchText } from "../components/listFilter";
 import { Failed, Loading } from "../components/Status";
 import { when } from "../components/ChangeList";
 import { Purpose } from "../components/Purpose";
@@ -29,7 +33,7 @@ function age(iso: string): string {
 // SAN health checks: best-practice rules on the latest topology, each finding
 // with when it was first seen; accepted ones can be ignored with a reason.
 export function ChecksPage() {
-  const [{ open: openId, sev: sevF }, set] = useUrlState({ open: "", sev: "" });
+  const [{ open: openId, sev: sevF, q: text, area: areaF, sort }, set] = useUrlState({ open: "", sev: "", q: "", area: "", sort: "" });
   const q = useQuery({ queryKey: ["checks"], queryFn: ({ signal }) => api<ChecksResp>("/api/checks", signal), refetchInterval: 120_000 });
   // A link like /checks?open=vm_path_blind (Home, the morning brief, health scores) scrolls to that check once drawn.
   const drawn = q.isSuccess;
@@ -42,6 +46,8 @@ export function ChecksPage() {
   const d = q.data;
   const checks = d.Checks ?? [];
   const ran = d.Passing + d.Failing;
+  const keep = (c: CheckRow) => (!sevF || (c.Ran && c.Open > 0 && c.Severity === sevF)) && (!areaF || c.Area === areaF) && matchText(text, c.Title, lunTerm(c.Title), c.ID, c.Why, c.Fix);
+  const shownChecks = checks.filter((c) => areas.some(([a]) => a === c.Area) && keep(c)).length;
   return (
     <>
       <div className="st-head">
@@ -60,12 +66,21 @@ export function ChecksPage() {
           );
         })}
       </div>
+      <ListFilters f={{ q: text, array: "", vc: "", area: areaF }} set={set} clear={["area"]} className="solo" placeholder="Check name or why"
+        count={shownChecks !== checks.length ? `${num(shownChecks)} of ${num(checks.length)} checks` : undefined}>
+        <Select size="sm" label="Area" prefix="Area" value={areaF} onChange={(v) => set({ area: v })}
+          options={[{ value: "", label: "All" }, ...areas.map(([a, l]) => ({ value: a, label: l, count: checks.filter((c) => c.Area === a && c.Open > 0).reduce((n, c) => n + c.Open, 0) }))]} />
+        <Select size="sm" label="Sort by" prefix="Sort" value={sort} onChange={(v) => set({ sort: v })}
+          options={[{ value: "", label: "Severity" }, { value: "-open", label: "Most findings" }, { value: "-newest", label: "Newest finding" }, { value: "title", label: "Name" }]} />
+      </ListFilters>
+      {shownChecks === 0 && <section className="pn"><div className="empty">No check matches these filters.</div></section>}
       {areas.map(([area, label]) => {
-        const all = checks.filter((c) => c.Area === area && (!sevF || (c.Ran && c.Open > 0 && c.Severity === sevF)));
+        const all = checks.filter((c) => c.Area === area && keep(c));
         if (!all.length) return null;
         // Critical, warning, notes, then not checked; passes fold into one line.
         const rank = (c: CheckRow) => (!c.Ran ? 3 : sevRank[c.Severity] ?? 2);
-        const rows = all.filter((c) => !c.Ran || c.Open).sort((a, b) => rank(a) - rank(b) || b.Open - a.Open);
+        const bySev = all.filter((c) => !c.Ran || c.Open).sort((a, b) => rank(a) - rank(b) || b.Open - a.Open);
+        const rows = sort ? sortRows(bySev, sort, { open: (c) => c.Open, newest: (c) => (c.Newest ? Date.parse(c.Newest) : NaN), title: (c) => lunTerm(c.Title) }) : bySev;
         const pass = all.filter((c) => c.Ran && !c.Open);
         return (
           <section key={area} className="pn" aria-label={label}>
