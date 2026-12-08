@@ -149,6 +149,9 @@ func (m *Metrics) securitySeries(name, q string) ([]gen, bool) {
 	case "ems_events":
 		now := m.now()
 		last := strings.Contains(q, "tlast_over_time")
+		if !last { // the planted EMS cases (ems.go) next to the ARP events; tlast_over_time asks for times
+			out = append(out, m.emsSeries(q)...)
+		}
 		for i, v := range e.NAVols {
 			if len(v.LUNs) == 0 || arpRaw(v) != "enabled" || i%7 != 0 {
 				continue
