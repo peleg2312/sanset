@@ -510,6 +510,9 @@ func humanSpan(d time.Duration) string {
 // when the question is neither (the keyword router then answers).
 func (s *Server) askTabular(ctx context.Context, q string) (askResp, bool) {
 	out := askResp{By: "sanset", Steps: []Step{}}
+	if !s.presentOrAll().Any() {
+		return out, false // no source at all: the plain answer says so
+	}
 	if title, query, rng, ok := s.planChart(ctx, q); ok {
 		t0 := time.Now()
 		c, err := s.runChart(ctx, title, query, rng)

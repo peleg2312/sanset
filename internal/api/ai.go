@@ -111,6 +111,8 @@ var askNeeds = map[string]func(Present) bool{
 	"What breaks if I reboot fabric B?":        func(p Present) bool { return p.MDS || p.UCS },
 	"Which pools fill up in the next 90 days?": Present.Storage,
 	"Can I remove LUNs nobody uses?":           func(p Present) bool { return p.VMware || p.Storage() },
+	"List orphan LUNs over 1 TB":               func(p Present) bool { return p.VMware || p.Storage() },
+	"VMs slower than 20 ms":                    func(p Present) bool { return p.VMware && p.Aria },
 }
 
 func askExamplesFor(p Present) []string {
