@@ -763,10 +763,17 @@ const islModes = "('E', 'TE')"
 func (s *Snapshot) transit(ctx context.Context, d *down, b *impactBase) (*Transit, error) {
 	tr := &Transit{}
 	fabrics := map[string]bool{}
+	// Member ports of a port-channel are not counted next to their port-channel.
+	notMember := ""
+	if pcs, err := s.PortChannels(ctx); err != nil {
+		return nil, err
+	} else if pcs.Known {
+		notMember = " AND port NOT IN (SELECT member FROM port_channel_members WHERE switch = ?1)"
+	}
 	for sw := range d.switches {
 		var n int
 		var fab string
-		if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM switch_ports WHERE switch = ?1 AND upper(COALESCE(mode, '')) IN `+islModes+`),
+		if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM switch_ports WHERE switch = ?1 AND upper(COALESCE(mode, '')) IN `+islModes+notMember+`),
  (SELECT fabric FROM switches WHERE name = ?1)`, sw).Scan(&n, &fab); err != nil {
 			return nil, err
 		}

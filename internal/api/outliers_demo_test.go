@@ -62,6 +62,26 @@ func TestDemoOutliersShareContention(t *testing.T) {
 		t.Errorf("host %s not among the outliers: %+v", host, out.Outliers)
 	}
 
+	// The uneven port-channel: its loaded member, and no other channel.
+	pcs := 0
+	for _, o := range out.Outliers {
+		if o.Kind != "pc-member" {
+			continue
+		}
+		pcs++
+		if o.Group != e.PCUneven[0]+" "+e.PCUneven[1] || o.Member != e.PCUneven[0]+" "+e.PCUneven[2] || o.Ratio < 2 {
+			t.Errorf("port-channel outlier %+v, want %v", o, e.PCUneven)
+		}
+	}
+	if pcs != 1 || out.Checked["pc-member"] != 2*len(e.MDS) {
+		t.Errorf("%d port-channel outliers, %d channels checked", pcs, out.Checked["pc-member"])
+	}
+	for _, nc := range out.NotCovered {
+		if strings.Contains(nc, "Port-channel") {
+			t.Errorf("still not covered: %s", nc)
+		}
+	}
+
 	// Its diagnosis names it.
 	var d Diagnosis
 	get(t, h, "/api/vms/"+po.VC+"/"+po.VM+"/diagnosis", &d)

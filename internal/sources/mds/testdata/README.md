@@ -13,3 +13,9 @@ zoneset.json member rows follow the NX-API reference for "show zone active"
 member carries the SWITCH WWN in "wwn". device_alias.json follows the reference
 for "show device-alias database" (dev_alias_name, pwwn). wwn_switch.txt is the
 CLI line of "show wwn switch" (read as text).
+
+port_channel_database.json is an assumed layout for "show port-channel database"
+(TABLE_port_channel / ROW_port_channel with port_channel, TABLE_member /
+ROW_member with port and port_status), built from the CLI columns. The parser
+picks rows by the keys they carry; check the real keys with `sanset probe`
+(docs/portchannel.md).
