@@ -93,13 +93,15 @@ func (s *Snapshot) Reclaim(ctx context.Context) (*Reclaim, error) {
 func (s *Snapshot) buildReclaim(ctx context.Context) (*Reclaim, error) {
 	r := &Reclaim{}
 	add := func(it ReclaimItem) { r.Items = append(r.Items, it) }
-	var nOCP int
-	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM ocp_clusters").Scan(&nOCP); err != nil {
+	// Safe needs every configured OpenShift cluster read: a cluster not read
+	// may have a PV on the device.
+	cov, err := s.openShift(ctx)
+	if err != nil {
 		return nil, err
 	}
 	ocpNote := ""
-	if nOCP == 0 {
-		ocpNote = " OpenShift not checked."
+	if n := cov.Note(); n != "" {
+		ocpNote = " Check first: " + n + "."
 	}
 	groups := func(v string) []string {
 		if v == "" {
@@ -111,7 +113,7 @@ func (s *Snapshot) buildReclaim(ctx context.Context) (*Reclaim, error) {
 	// LUNs that hosts see but no datastore, VM or OpenShift PV uses. The same
 	// checks as the LUN page's delete check, done in SQL so thousands of LUNs
 	// stay fast. Never safe: hosts still see them.
-	err := s.each(ctx, `SELECT l.naa, l.host_count, l.size_bytes, COALESCE(x.array, p.system, ''), COALESCE(x.dev_id, ''),
+	err = s.each(ctx, `SELECT l.naa, l.host_count, l.size_bytes, COALESCE(x.array, p.system, ''), COALESCE(x.dev_id, ''),
  COALESCE(x.alloc_bytes, p.alloc_bytes), COALESCE(p.snapshot, 0),
  COALESCE((SELECT group_concat(sg, char(9)) FROM (SELECT sg FROM pmax_vol_sgs WHERE volume = x.id ORDER BY sg)), ''),
  (SELECT count(*) FROM ocp_pvs o WHERE o.lun_id = l.id),
@@ -262,7 +264,7 @@ WHERE p.sdc_count = 0 AND NOT EXISTS (SELECT 1 FROM ocp_pvs o WHERE o.pflex_volu
 		}
 		it.Kind, it.Ref, it.AllocBytes = "powerflex", naa, nullInt(alloc)
 		it.Detail = "mapped to no SDC, volume id " + volID
-		it.Safe, it.Reason = nOCP > 0, "Mapped nowhere; no host or PV uses it."
+		it.Safe, it.Reason = cov.Read, "Mapped nowhere; no host or PV uses it."
 		if snap {
 			it.Detail = "snapshot, mapped to no SDC, volume id " + volID
 			it.Safe, it.Reason = false, "Check first: snapshot (a restore point)."

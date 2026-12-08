@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
@@ -30,7 +31,7 @@ func TestPowerFlexNameClash(t *testing.T) {
 		{Name: "pf-3", System: "pflex-03", SystemID: sysA, Volumes: []powerflex.Volume{{ID: vol, Name: "app-shared-01", SizeInKb: 1 << 20}}},
 		{Name: "pf-4", System: "pflex-04", SystemID: sysB, Volumes: []powerflex.Volume{{ID: vol, Name: "app-shared-01", SizeInKb: 2 << 20}}},
 	}
-	pvs := &ocp.Inventory{Cluster: "ocp-1", PVs: []ocp.PV{
+	pvs := &ocp.Inventory{Cluster: "ocp-1", Collected: time.Now(), PVs: []ocp.PV{
 		{Name: "pv-qualified", PFSystem: sysB, PFVolume: vol, Phase: "Bound"},
 		{Name: "pv-bare", PFVolume: vol, Phase: "Bound"}, // which system? not known: no link
 	}}

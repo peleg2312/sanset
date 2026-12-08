@@ -635,6 +635,11 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		configured := c.names
 		c.srcMu.Unlock()
 		in = in.Only(configured)
+		for _, s := range c.sources() { // each configured OpenShift cluster must be read for "safe"
+			if s.Type == config.TypeOCP {
+				in.OCPExpected = append(in.OCPExpected, s.Name)
+			}
+		}
 		key := in.Key()
 		for _, e := range ex {
 			key += e.VC + ":" + e.Hash + ";"
@@ -713,6 +718,18 @@ func (c *Collector) Handler() http.Handler {
 		if !built && r.Header.Get("If-None-Match") != "" {
 			w.WriteHeader(http.StatusNotModified)
 			return
+		}
+		// An API replica that names its schema never downloads a file it
+		// cannot open (mid-upgrade or rollback): 409, and it keeps its own.
+		if want := r.Header.Get("X-Sanset-Schema"); want != "" {
+			have, err := topology.SchemaVersion, error(nil)
+			if !built {
+				have, err = topology.FileSchema(c.cfg.Collector.TopologyPath)
+			}
+			if err == nil && want != strconv.Itoa(have) {
+				http.Error(w, fmt.Sprintf("snapshot schema %d, you read %s", have, want), http.StatusConflict)
+				return
+			}
 		}
 		// File and checksum come from the same build (OpenSnapshot).
 		f, sum, err := topology.OpenSnapshot(c.cfg.Collector.TopologyPath)
