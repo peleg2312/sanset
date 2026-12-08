@@ -64,10 +64,11 @@ type VMFilter struct {
 	Cluster  string
 	Host     string
 	HasRDM   bool
-	Problems bool     // a path whose host does not see the LUN, no host, or storage on one fabric only
-	Array    string   // a path reaches a LUN on this PowerMax array, NetApp cluster or PowerFlex system
-	Names    []string // when not nil, only VMs with these names
-	IDs      []int64  // when not nil, only VMs with these row ids (an app filter)
+	Problems bool       // a path whose host does not see the LUN, no host, or storage on one fabric only
+	Array    string     // a path reaches a LUN on this PowerMax array, NetApp cluster or PowerFlex system
+	Groups   []GroupKey // when not nil, a path reaches a LUN in one of these PowerMax storage groups
+	Names    []string   // when not nil, only VMs with these names
+	IDs      []int64    // when not nil, only VMs with these row ids (an app filter)
 }
 
 // vmWhere turns a filter into a WHERE clause over vms v / vcenters c.
@@ -97,6 +98,10 @@ func vmWhere(f VMFilter) (string, []any) {
 		where = append(where, "v.id IN (SELECT p.vm_id FROM vm_paths p WHERE p.lun_id IN (SELECT l.id FROM luns l WHERE l.sys = ? OR l.pm_array = ?))")
 		args = append(args, f.Array, f.Array)
 	}
+	if f.Groups != nil {
+		w, a := groupsWhere(f.Groups)
+		where, args = append(where, w), append(args, a...)
+	}
 	if f.Problems {
 		where = append(where, "v.problem = 1") // no host, one fabric, or a path whose host does not see the LUN
 	}
@@ -118,6 +123,34 @@ func vmWhere(f VMFilter) (string, []any) {
 		return "", nil
 	}
 	return " WHERE " + strings.Join(where, " AND "), args
+}
+
+// groupsWhere: a path of the VM reaches a LUN in one of the storage groups
+// (pmax_vol_sgs_sg, then vm_paths_lun; datastores and RDMs alike).
+func groupsWhere(gs []GroupKey) (string, []any) {
+	by := map[string][]string{}
+	var arrays []string
+	for _, g := range gs {
+		if by[g.Array] == nil {
+			arrays = append(arrays, g.Array)
+		}
+		by[g.Array] = append(by[g.Array], g.Group)
+	}
+	if len(arrays) == 0 {
+		return "0", nil
+	}
+	slices.Sort(arrays)
+	var or []string
+	var args []any
+	for _, a := range arrays {
+		or = append(or, "(pv.array = ? AND g.sg IN (?"+strings.Repeat(",?", len(by[a])-1)+"))")
+		args = append(args, a)
+		for _, g := range by[a] {
+			args = append(args, g)
+		}
+	}
+	return "v.id IN (SELECT p.vm_id FROM vm_paths p WHERE p.lun_id IN (SELECT pv.lun_id FROM pmax_vol_sgs g JOIN pmax_volumes pv ON pv.id = g.volume WHERE " +
+		strings.Join(or, " OR ") + "))", args
 }
 
 // VMKey names one VM.

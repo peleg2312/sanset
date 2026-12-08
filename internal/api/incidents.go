@@ -272,7 +272,20 @@ func blastOf(in *incidents.Incident, idx *topology.Elements) []string {
 	if idx.Has(in.Element) && (incidents.Level(in.Element) < broadLevel || len(subj) == 0 || slices.Contains(subj, in.Element)) {
 		return []string{in.Element}
 	}
-	return subj
+	// An RDF group names its array for context; its blast is its storage
+	// groups, not every VM on the array.
+	var out []string
+	for _, e := range subj {
+		if a, ok := strings.CutPrefix(e, "array:"); ok && hasPrefixIn(subj, "srdf:"+a+"/") && hasPrefixIn(subj, "sg:"+a+"/") {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func hasPrefixIn(l []string, prefix string) bool {
+	return slices.ContainsFunc(l, func(s string) bool { return strings.HasPrefix(s, prefix) })
 }
 
 // broadLevel: elements this broad (a fabric, a vCenter) are never a blast
@@ -412,7 +425,12 @@ func causeSignals(e *Estate, p *pathCache) []incidents.Signal {
 			subj = []string{"array:" + c.Array}
 			sig.Severity = "crit"
 		case "srdf":
+			// The slow groups on the RDF group are its blast radius: RDF
+			// groups are not in the element index (blastOf).
 			subj = []string{"srdf:" + c.Array + "/" + c.Group, "array:" + c.Array}
+			for _, g := range c.Members {
+				subj = append(subj, "sg:"+c.Array+"/"+g)
+			}
 			sig.Severity = "crit"
 		case "array":
 			subj = []string{"array:" + c.Array}

@@ -588,6 +588,7 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 	pfLostAlone := map[string]int{} // "system/pd" -> most SDSs one step takes down there when it loses access
 	lostAlone := map[string]bool{}
 	var stepDomains [][]string // PowerFlex "system/pd" each step takes an SDS of
+	var stepPF []string        // each step's PowerFlex sentences, as in its finding
 	var transitSw []string     // transit switches or ISL ports, for the one caveat
 	byZoning := false
 	for _, st := range steps {
@@ -674,6 +675,7 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 			netSteps++
 		}
 		var doms []string
+		pfText := ""
 		if len(pf) > 0 && st.Action == "down" {
 			im, err := impact(pf)
 			if err != nil {
@@ -681,6 +683,7 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 			}
 			v, f := pfStep(im)
 			worse(v)
+			pfText = strings.Join(f, " ")
 			findings = append(findings, f...)
 			c.PFVerdict = im.PowerFlex.Verdict
 			if len(im.LoseAccess) > 0 {
@@ -703,6 +706,7 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 			pfSteps++
 		}
 		stepDomains = append(stepDomains, doms)
+		stepPF = append(stepPF, pfText)
 		if len(hosts) > 0 && st.Action == "down" {
 			v, f := hostStep(hosts, n)
 			worse(v)
@@ -741,7 +745,7 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 		c.Verdict, c.Finding = verdict, strings.Join(findings, " ")
 		out.Steps = append(out.Steps, c)
 	}
-	pfSequence(stepDomains, out.Steps)
+	pfSequence(stepDomains, stepPF, out.Steps)
 	// Steps that are fine alone can still cut both paths in one window, or
 	// take two SDSs of one protection domain down at once.
 	if netSteps+pfSteps >= 2 {
@@ -1168,10 +1172,25 @@ func pfModelTarget(kind, name, system string, n *topology.PlanNames) (PlanTarget
 
 // pfSequence adds to each PowerFlex step what the steps before it mean: an SDS
 // of a protection domain an earlier step took down must wait for that
-// rebuild. Domains are "system/pd" by step.
-func pfSequence(stepDomains [][]string, checks []PlanCheck) {
+// rebuild. Domains are "system/pd" by step. A step on domains an earlier
+// step already took down, with the same PowerFlex effect, says so in a few
+// words instead of repeating the earlier step's sentences (pfText by step).
+func pfSequence(stepDomains [][]string, pfText []string, checks []PlanCheck) {
 	first := map[string]int{}
 	for i, doms := range stepDomains {
+		same := 0 // the earlier step whose PowerFlex sentences this one repeats
+		if pfText[i] != "" && len(doms) > 0 {
+			for j := range i {
+				if pfText[j] == pfText[i] && !slices.ContainsFunc(doms, func(d string) bool { return !slices.Contains(stepDomains[j], d) }) {
+					same = checks[j].N
+					break
+				}
+			}
+		}
+		if same > 0 {
+			head, _, _ := strings.Cut(pfText[i], ". ") // "PowerFlex: survivable, not safe"
+			checks[i].Finding = strings.TrimSpace(strings.Replace(checks[i].Finding, pfText[i], fmt.Sprintf("%s, as in step %d.", strings.TrimSuffix(head, "."), same), 1))
+		}
 		var prev []string
 		for _, d := range doms {
 			if k, ok := first[d]; ok && k != checks[i].N {
