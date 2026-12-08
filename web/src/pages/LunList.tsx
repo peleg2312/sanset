@@ -18,6 +18,8 @@ import { setFilters } from "../components/urlState";
 
 export type ArrayGroup = { Array: string; Group: string; Devices: number; OwnDevices: number };
 /** An ONTAP volume with no LUN in the list (NAS), from /api/ontap/volumes. */
+/** Trident names a volume trident_pvc_<uuid>: the PV is pvc-<uuid>. */
+const tridentPV = (vol: string) => /^trident_pvc_[0-9a-f_]{36}$/.test(vol) ? `pvc-${vol.slice(12).replaceAll("_", "-")}` : "";
 export type OntapVol = { Cluster: string; SVM: string; Name: string; Aggr: string; Type: string; SizeBytes: number };
 
 const gkey = (r: LUNRow) => (r.Array && r.Group ? `${r.Array}/${r.Group}` : "");
@@ -39,7 +41,7 @@ function usedBy(r: LUNRow) {
   if (r.Kind === "rdm") return <><span title={r.RDMNames}>{r.RDMNames}</span>{r.RDMVMs > 3 ? ` +${r.RDMVMs - 3}` : ""}<span className="sub" title="Raw device mapping: the VM uses the LUN directly, not through a datastore">RDM, {num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it</span></>;
   if (r.Kind === "conflict") return <><span className="tag crit" title="One LUN used as a datastore and also mapped directly to a VM (RDM): two users write to it">datastore and RDM</span><span className="sub">{r.DatastoreNames}; {r.RDMNames}</span></>;
   if (r.Kind === "unused") return <><span className="warn">Unused</span><span className="sub">{num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it, no datastore or VM</span></>;
-  if (r.Kind === "openshift") return <>OpenShift<span className="sub" title="PV: an OpenShift persistent volume">PV, no datastore or RDM{r.Hosts ? `; ${num(r.Hosts)} ESXi host${r.Hosts === 1 ? " sees" : "s see"} it` : ""}</span></>;
+  if (r.Kind === "openshift") return <><a href={href(`/ocp${qs({ q: r.NAA })}`)} title="Open its OpenShift volume: the claim, cluster and pods">OpenShift claim</a><span className="sub" title="PV: an OpenShift persistent volume">PV, no datastore or RDM{r.Hosts ? `; ${num(r.Hosts)} ESXi host${r.Hosts === 1 ? " sees" : "s see"} it` : ""}</span></>;
   if (r.Kind === "no_host") return <NoHost r={r} />;
   return r.Kind;
 }
@@ -67,8 +69,8 @@ export const lunColumns = [
       return <><a className="mono" href={href(`/luns/${enc(r.NAA)}`)} title={r.Volume || undefined}><b>{name}</b></a><span className="sub">{sys ? <a className="lul-arr" href={href(arrayHref(sys))} title={`Open ${where}`}>{where}</a> : where}{r.Site ? ` · ${r.Site}` : ""}</span></>;
     },
   }),
-  col.accessor("Kind", { id: "kind", header: "Used by", size: 175, cell: (c) => usedBy(c.row.original) }),
-  col.accessor("Group", { id: "group", header: "Storage group", size: 145, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <a className="st-glink" href={href(`/luns?group=${enc(gkey(c.row.original))}`)} title={`${c.getValue()}: only this group's LUNs`}>{c.getValue()}</a> : <>{c.getValue()}</>)}</> }),
+  col.accessor("Kind", { id: "kind", header: "Used by", size: 160, cell: (c) => usedBy(c.row.original) }),
+  col.accessor("Group", { id: "group", header: "Storage group", size: 165, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <a className="st-glink" href={href(`/luns?group=${enc(gkey(c.row.original))}`)} title={`${c.getValue()}: only this group's LUNs`}>{c.getValue()}</a> : <>{c.getValue()}</>)}</> }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 90, meta: { num: true }, cell: (c) => bytes(c.getValue()) || <span className="muted">–</span> }),
   col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true, title: "Write latency of the storage group this LUN is in: its LUNs share one number" }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatWrite s={rowStat(c)} />) : <span className="muted">–</span> }),
   col.display({ id: "rlat", header: "Group read", size: 112, meta: { num: true, title: "Read latency of the storage group this LUN is in" }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatRead s={rowStat(c)} />) : <span className="muted">–</span> }),
@@ -81,6 +83,9 @@ export const lunNarrow = lunColumns.filter((c: { id?: string }) => c.id !== "rla
 
 // Default sort: slowest storage group first, so the first screen shows the latency that matters.
 const DEF_SORT = "-lat";
+// The uses that answer "can I take it back": biggest first, not slowest group (an unused LUN's group speed says nothing).
+const spare = new Set(["unused", "orphan", "no_host", "stale_rdm"]);
+const defSort = (kind: string) => (spare.has(kind) ? "-size" : DEF_SORT);
 
 // A use only shows as a filter where the site has the source that finds it.
 const kindNeeds: Record<string, Need[]> = { datastore: ["VMware"], rdm: ["VMware"], conflict: ["VMware"], unused: ["VMware"], stale_rdm: ["VMware"], openshift: ["OpenShift"], no_host: ["PowerMax", "PowerFlex", "NetApp"], orphan: ["VMware", "PowerMax", "PowerFlex", "NetApp"] };
@@ -99,7 +104,8 @@ export function LunList() {
   const pfvolume = sp.get("pfvolume") ?? "";
   // A size floor in GiB (from Ask: "LUNs over 1 TB").
   const mingb = sp.get("mingb") ?? "";
-  const sort = sp.get("sort") ?? DEF_SORT;
+  const def = defSort(kind);
+  const sort = sp.get("sort") ?? def;
   const isWide = useWide();
   const q = sp.get("q") ?? "";
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
@@ -118,7 +124,7 @@ export function LunList() {
     setFilters(setSp, sp, n);
   };
   const set = (k: string, v: string) => update({ [k]: v });
-  const setSort = (v: string) => set("sort", v === DEF_SORT ? "" : v);
+  const setSort = (v: string) => set("sort", v === def ? "" : v);
   // One set of list parameters for both the request and the cache key, so a filter can never change the
   // rows asked for without changing the key (?pfvolume= once missed the key: its rows stayed after "remove").
   const params = useMemo(() => ({ q, kind, array, vc, group, pfvolume, mingb, slow: slow ? "1" : "", sort }), [q, kind, array, vc, group, pfvolume, mingb, slow, sort]);
@@ -148,12 +154,13 @@ export function LunList() {
   // A column header can sort the other way round than the select offers: name it, never show the default instead.
   const sortExact = sorts.some(([k]) => k === sort);
   const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1];
-  const clear = (keepQ = false) => setFilters(setSp, sp, new URLSearchParams({ ...(sort !== DEF_SORT ? { sort } : {}), ...(keepQ && q ? { q } : {}) }));
+  const clear = (keepQ = false) => setFilters(setSp, sp, new URLSearchParams({ ...(sp.get("sort") && sort !== DEF_SORT ? { sort } : {}), ...(keepQ && q ? { q } : {}) }));
   // Nothing matched: what was searched, where it looks, and the next thing to try.
   const others = !!(kind || array || vc || slow || group || pfvolume || mingb);
   const empty = (
     <>
       {q ? <>No LUN has “<b>{q}</b>” in its NAA, LUN number, storage group or volume{others ? ", with the filters set" : ""}. Try fewer characters; a VM, host or datastore name goes in the search at the top. </>
+        : array && (vols.data?.Total ?? 0) > 0 && !kind && !slow ? <>{arrayLabel(array)} has no LUN in this list: its {num(vols.data!.Total)} volumes are NAS or NVMe, listed above. <a href={href(`/ocp${qs({ backend: "ontap" })}`)}>OpenShift volumes on NetApp</a>. </>
         : <>No LUNs match the filters set. </>}
       {others && <button type="button" className="linkish" onClick={() => clear(true)}>{q ? "Clear the other filters" : "Clear filters"}</button>}
       {q && !others && <button type="button" className="linkish" onClick={() => clear()}>Clear the search</button>}
@@ -197,12 +204,21 @@ export function LunList() {
         </p>
       )}
 
+      {spare.has(kind) && (
+        <p className="note st-sub">
+          Before removing one: <a href={href(`/reclaim${qs({ kind: "lun", where: array })}`)}>Reclaim</a> says which are safe to take back, and why.
+        </p>
+      )}
       {ioMixText(gstat.data) && <p className="note st-sub">{groupName}: {ioMixText(gstat.data)}</p>}
       {(vols.data?.Total ?? 0) > 0 && (
-        <p className="note st-sub">
-          Volumes with no LUN <span className="muted">({num(vols.data!.Total)})</span>:{" "}
-          {vols.data!.Rows.slice(0, 12).map((v, i) => <span key={`${v.SVM}/${v.Name}`}>{i ? ", " : ""}<b className="mono">{v.SVM}/{v.Name}</b> <span className="muted">{bytes(v.SizeBytes)}{v.Type === "dp" ? ", mirror" : ""}</span></span>)}
-          {vols.data!.Total > 12 ? `, +${num(vols.data!.Total - 12)} more` : ""}
+        <p className="note st-sub lul-vols" title="NetApp volumes on this cluster that hold no LUN: NAS (NFS or SMB) or NVMe namespaces">
+          <span>Volumes with no LUN <span className="muted">({num(vols.data!.Total)})</span>:{" "}
+          {vols.data!.Rows.slice(0, 12).map((v, i) => {
+            const pv = tridentPV(v.Name);
+            const name = <b className="mono">{v.SVM}/{v.Name}</b>;
+            return <span key={`${v.SVM}/${v.Name}`}>{i ? ", " : ""}{pv ? <a href={href(`/ocp${qs({ q: pv })}`)} title="Trident volume: open its OpenShift claim">{name}</a> : name} <span className="muted">{bytes(v.SizeBytes)}{v.Type === "dp" ? ", mirror" : ""}</span></span>;
+          })}</span>
+          {vols.data!.Total > 12 ? <span className="lul-more">+{num(vols.data!.Total - 12)} more</span> : null}
         </p>
       )}
 
