@@ -330,6 +330,16 @@ func runAPI(ctx context.Context, args []string) error {
 		return errors.New("api: set collector_url (or topology_path for a local file)")
 	}
 	s := &api.Server{Snaps: snaps, UI: web.Dist(), CollectorURL: cfg.API.CollectorURL}
+	// Built-in VictoriaMetrics through vmauth; the Settings screen may route
+	// reads to an external one or Harvest's database (live, see ApplyConfig).
+	if u := firstNonEmpty(cfg.API.VMAuthURL, cfg.Metrics.URL); u != "" {
+		vc, err := metrics.NewVMClient(u, cfg.API.Metrics)
+		if err != nil {
+			return err
+		}
+		vc.Routes = s.MetricsRoutes()
+		s.Metrics = vc
+	}
 	// Sign-in is always wired: Settings can turn it on or change it live.
 	s.Auth = &auth.Handler{}
 	s.ApplyLive(cfg)
@@ -357,13 +367,6 @@ func runAPI(ctx context.Context, args []string) error {
 				return st.Base, nil
 			}}
 		slog.Info("settings screen", "editors", st.Editors, "saved_in", store.Where())
-	}
-	if cfg.API.VMAuthURL != "" {
-		vc, err := metrics.NewVMClient(cfg.API.VMAuthURL, cfg.API.Metrics)
-		if err != nil {
-			return err
-		}
-		s.Metrics = vc
 	}
 	if m := cfg.API.MCP; m.TokensFile != "" {
 		s.MCP = &api.MCPConfig{TokensFile: m.TokensFile, PerClient: m.PerClient, Version: version}
@@ -413,4 +416,13 @@ func goMemLimit(getenv func(string) string) int64 {
 		return 0
 	}
 	return n / 100 * 85
+}
+
+func firstNonEmpty(v ...string) string {
+	for _, x := range v {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
 }

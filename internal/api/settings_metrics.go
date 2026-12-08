@@ -11,103 +11,104 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/metrics"
 )
 
-// The metrics database section of the Settings screen: built-in
-// VictoriaMetrics in the cluster or an external one. What is deployed comes
-// from api.metrics_db (the chart writes it); a plan saved here is not applied
-// to the running pods. It takes effect with helm upgrade, because it changes
-// which pods run and vmagent's flags; the screen gives the values to use.
+// The metrics database section of the Settings screen. Live, no helm:
+//   - no URL: the built-in VictoriaMetrics on the 3 nodes;
+//   - a URL: the api reads from it and the collector also writes to it (the
+//     built-in keeps getting every write, a safe fallback);
+//   - Harvest: exporters the collector scrapes, or the database Harvest
+//     already writes to, read only (SANset never writes there).
+// A save runs the connection test first and is refused if any check fails.
+// Passwords are never stored here: the section names keys of the mounted
+// credentials Secret, like a source's password_file.
 
 type metricsView struct {
-	Deployed config.MetricsDB  `json:"deployed"`
-	Plan     *config.MetricsDB `json:"plan"`    // nil: none saved
-	Applied  bool              `json:"applied"` // the plan is what runs
-	Values   string            `json:"values"`  // helm values for the plan (or for what runs)
-	Command  string            `json:"command"` // helm upgrade command
+	Live    config.MetricsLive `json:"live"`    // what runs now
+	Saved   bool               `json:"saved"`   // set on this screen
+	InUse   string             `json:"in_use"`  // one line: which database
+	Harvest string             `json:"harvest"` // one line: where Harvest comes from
+	Builtin config.MetricsDB   `json:"builtin"` // copies, retention (Helm values)
 }
 
-// deployedMetrics is api.metrics_db, or what can be told without it.
-func deployedMetrics(c *config.Config) config.MetricsDB {
-	m := c.API.MetricsDB
-	if m.Mode == "" {
-		m.ReadURL = c.API.VMAuthURL // not deployed by the chart: only the read URL is known
+func harvestLine(m config.MetricsLive) string {
+	switch h := m.Harvest; {
+	case h.URL != "":
+		return "Harvest: read from " + h.URL + " (read only)"
+	case len(h.Exporters) > 0:
+		return fmt.Sprintf("Harvest: %d exporter%s, scraped every minute", len(h.Exporters), plural(len(h.Exporters)))
 	}
-	if m.Mode == config.MetricsExternal && m.ReadURL == "" {
-		m.ReadURL = c.API.VMAuthURL
-	}
-	if m.WriteURLs == nil {
-		m.WriteURLs = []string{}
-	}
-	return m
+	return "Harvest: in the metrics database"
 }
 
 func buildMetricsView(base *config.Config, ov *config.Overlay) metricsView {
-	v := metricsView{Deployed: deployedMetrics(base), Plan: ov.Metrics}
-	show := v.Deployed
-	if v.Plan != nil {
-		show = *v.Plan
-		v.Applied = v.Plan.Same(v.Deployed)
+	m := ov.Apply(base).Metrics
+	if m.Harvest.Exporters == nil {
+		m.Harvest.Exporters = []string{}
 	}
-	if show.Mode != "" {
-		v.Values = show.HelmValues()
+	return metricsView{Live: m, Saved: ov.Metrics != nil, InUse: m.InUse(), Harvest: harvestLine(m), Builtin: base.API.MetricsDB}
+}
+
+func cleanLive(in config.MetricsLive) config.MetricsLive {
+	in.URL = strings.TrimRight(strings.TrimSpace(in.URL), "/")
+	in.Harvest.URL = strings.TrimRight(strings.TrimSpace(in.Harvest.URL), "/")
+	ex := []string{}
+	for _, t := range in.Harvest.Exporters {
+		t = strings.TrimPrefix(strings.TrimSpace(t), "http://")
+		if t != "" && !slices.Contains(ex, t) {
+			ex = append(ex, t)
+		}
 	}
-	rel, ns := firstNonEmpty(v.Deployed.Release, "sanset"), firstNonEmpty(v.Deployed.Namespace, "sanset")
-	v.Command = fmt.Sprintf("helm upgrade %s sanset-*.tgz -n %s --reuse-values -f metrics-db.yaml", rel, ns)
-	return v
+	in.Harvest.Exporters = ex
+	if in.URL == "" {
+		in.RemoteAuth = config.RemoteAuth{}
+	}
+	if in.Harvest.URL == "" {
+		in.Harvest.RemoteAuth = config.RemoteAuth{}
+	}
+	return in
 }
 
 func setMetricsSection(ov *config.Overlay, v json.RawMessage, reset bool) (string, error) {
 	if reset {
-		if ov.Metrics == nil {
+		if ov.Metrics == nil && ov.LegacyPlan == nil {
 			return "", nil
 		}
-		ov.Metrics = nil
-		return "Metrics database plan dropped", nil
+		ov.Metrics, ov.LegacyPlan = nil, nil
+		return "Metrics database back to config.yaml", nil
 	}
-	var in config.MetricsDB
+	var in config.MetricsLive
 	d := json.NewDecoder(bytes.NewReader(v))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&in); err != nil {
 		return "", fmt.Errorf("metrics: %w", err)
 	}
-	in.WriteURLs = slices.DeleteFunc(in.WriteURLs, func(u string) bool { return strings.TrimSpace(u) == "" })
-	for i := range in.WriteURLs {
-		in.WriteURLs[i] = strings.TrimSpace(in.WriteURLs[i])
-	}
-	in.ReadURL = strings.TrimRight(strings.TrimSpace(in.ReadURL), "/")
-	if in.Mode == config.MetricsBuiltin { // keep only the fields of the mode
-		in = config.MetricsDB{Mode: in.Mode, Replicas: in.Replicas, Retention: in.Retention, Dedup: in.Dedup,
-			MinFreeDisk: in.MinFreeDisk, DiskSize: in.DiskSize, StorageClass: in.StorageClass}
-	} else {
-		in.Replicas, in.Retention, in.Dedup, in.MinFreeDisk, in.DiskSize, in.StorageClass = 0, "", "", "", "", ""
-	}
-	in.Release, in.Namespace = "", ""
-	if err := in.ValidatePlan(); err != nil {
+	in = cleanLive(in)
+	if err := in.Validate(); err != nil {
 		return "", err
 	}
-	if ov.Metrics != nil && ov.Metrics.Same(in) {
+	if ov.Metrics != nil && reflect.DeepEqual(*ov.Metrics, in) && ov.LegacyPlan == nil {
 		return "", nil
 	}
-	ov.Metrics = &in
-	if in.Mode == config.MetricsBuiltin {
-		return fmt.Sprintf("Metrics database plan: built-in, %d copies, keep %s", in.Replicas, in.Retention), nil
-	}
-	return fmt.Sprintf("Metrics database plan: external, %d write URL%s, read %s", len(in.WriteURLs), plural(len(in.WriteURLs)), in.ReadURL), nil
+	ov.Metrics, ov.LegacyPlan = &in, nil
+	return "Metrics: " + firstNonEmpty(in.URL, "built-in") + "; " + harvestLine(in), nil
 }
 
 // ---- Test connection ----
 
 type connCheck struct {
-	What   string `json:"what"` // "write" or "read"
+	What   string `json:"what"` // write, read, harvest
 	URL    string `json:"url"`
 	OK     bool   `json:"ok"`
 	Status int    `json:"status"`
@@ -115,10 +116,17 @@ type connCheck struct {
 	Detail string `json:"detail"`
 }
 
-// testMetrics checks an external plan from this api pod: an empty remote
-// write to each write URL (VictoriaMetrics answers 204 and stores nothing)
-// and a query to the read URL. Credentials typed on the screen are used for
-// this test only and never stored or logged.
+// typed are credentials typed on the screen: used for one test, never
+// stored or logged. Empty: the mounted Secret keys are used.
+type typedCreds struct {
+	Password        string `json:"password"`
+	Token           string `json:"token"`
+	HarvestPassword string `json:"harvest_password"`
+	HarvestToken    string `json:"harvest_token"`
+}
+
+// testMetrics checks a metrics section from this api pod, all reads but
+// one empty import (VictoriaMetrics answers 204 and stores nothing).
 func (s *Server) testMetrics(w http.ResponseWriter, r *http.Request) {
 	sc := s.Settings
 	if sc == nil {
@@ -130,86 +138,19 @@ func (s *Server) testMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Plan     config.MetricsDB `json:"plan"`
-		Password string           `json:"password"`
-		Token    string           `json:"token"`
+		Live config.MetricsLive `json:"live"`
+		typedCreds
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("bad request: %w", err))
 		return
 	}
-	p := in.Plan
-	if p.Mode != config.MetricsExternal {
-		writeErr(w, http.StatusBadRequest, errors.New("only an external database needs a connection test"))
-		return
-	}
-	if err := p.ValidatePlan(); err != nil {
+	live := cleanLive(in.Live)
+	if err := live.Validate(); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if sc.Demo {
-		out := []connCheck{}
-		for _, u := range p.WriteURLs {
-			out = append(out, connCheck{What: "write", URL: u, Detail: "not tested: the demo runs in your browser with no network"})
-		}
-		out = append(out, connCheck{What: "read", URL: p.ReadURL, Detail: "not tested: the demo runs in your browser with no network"})
-		writeJSON(w, map[string]any{"checks": out, "notes": []string{}})
-		return
-	}
-	var notes []string
-	secrets := "/etc/sanset/secrets"
-	if base, err := sc.Base(); err == nil && base.API.Settings.SecretsDir != "" {
-		secrets = base.API.Settings.SecretsDir
-	}
-	readKey := func(key string) string {
-		if key == "" {
-			return ""
-		}
-		b, err := os.ReadFile(filepath.Join(secrets, filepath.Base(key)))
-		if err != nil {
-			notes = append(notes, fmt.Sprintf("Secret key %s is not mounted in the api pod yet; type it above to test, it is used once and not saved.", key))
-			return ""
-		}
-		return strings.TrimSpace(string(b))
-	}
-	pw, tok := in.Password, in.Token
-	if pw == "" && p.PasswordKey != "" {
-		pw = readKey(p.PasswordKey)
-	}
-	if tok == "" && p.BearerTokenKey != "" {
-		tok = readKey(p.BearerTokenKey)
-	}
-	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: p.InsecureSkipVerify}
-	if p.CAFile != "" {
-		if pem, err := os.ReadFile(filepath.Join(config.CADir, filepath.Base(p.CAFile))); err != nil {
-			notes = append(notes, fmt.Sprintf("CA file %s is not mounted in the api pod yet; testing with the system CAs.", p.CAFile))
-		} else {
-			pool := x509.NewCertPool()
-			pool.AppendCertsFromPEM(pem)
-			tlsCfg.RootCAs = pool
-		}
-	}
-	hc := &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: tlsCfg},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	auth := func(req *http.Request) {
-		switch {
-		case tok != "":
-			req.Header.Set("Authorization", "Bearer "+tok)
-		case p.Username != "":
-			req.SetBasicAuth(p.Username, pw)
-		}
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
-	checks := make([]connCheck, len(p.WriteURLs)+1)
-	var wg sync.WaitGroup
-	for i, u := range p.WriteURLs {
-		wg.Add(1)
-		go func() { defer wg.Done(); checks[i] = checkWrite(ctx, hc, auth, u) }()
-	}
-	wg.Add(1)
-	go func() { defer wg.Done(); checks[len(checks)-1] = checkRead(ctx, hc, auth, p.ReadURL) }()
-	wg.Wait()
+	checks, notes := s.liveChecks(r.Context(), live, in.typedCreds)
 	ok := 0
 	for _, c := range checks {
 		if c.OK {
@@ -218,10 +159,215 @@ func (s *Server) testMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _, user := s.canEditSettings(r)
 	slog.Info("metrics connection test", "user", user, "ok", ok, "of", len(checks))
-	if notes == nil {
-		notes = []string{}
-	}
 	writeJSON(w, map[string]any{"checks": checks, "notes": notes})
+}
+
+// verifyMetrics is the test a save must pass, with the mounted keys only.
+func (s *Server) verifyMetrics(ctx context.Context, m config.MetricsLive) error {
+	if s.Settings != nil && s.Settings.Demo {
+		return nil
+	}
+	checks, notes := s.liveChecks(ctx, m, typedCreds{})
+	var bad []string
+	for _, c := range checks {
+		if !c.OK {
+			bad = append(bad, c.URL+": "+c.Detail)
+		}
+	}
+	bad = append(bad, notes...) // a key or CA the pods cannot read would fail at run time
+	if len(bad) == 0 {
+		return nil
+	}
+	return fmt.Errorf("not saved, test failed: %s", strings.Join(bad, "; "))
+}
+
+func (s *Server) liveChecks(ctx context.Context, m config.MetricsLive, typed typedCreds) ([]connCheck, []string) {
+	notes := []string{}
+	out := []connCheck{}
+	if s.Settings != nil && s.Settings.Demo {
+		why := "not tested: the demo runs in your browser with no network"
+		if m.URL != "" {
+			out = append(out, connCheck{What: "write", URL: m.URL, Detail: why}, connCheck{What: "read", URL: m.URL, Detail: why})
+		}
+		if m.Harvest.URL != "" {
+			out = append(out, connCheck{What: "harvest", URL: m.Harvest.URL, Detail: why})
+		}
+		for _, t := range m.Harvest.Exporters {
+			out = append(out, connCheck{What: "harvest", URL: t, Detail: why})
+		}
+		return out, notes
+	}
+	secrets := "/etc/sanset/secrets"
+	if s.Settings != nil && s.Settings.Base != nil {
+		if base, err := s.Settings.Base(); err == nil && base.API.Settings.SecretsDir != "" {
+			secrets = base.API.Settings.SecretsDir
+		}
+	}
+	client := func(a config.RemoteAuth, pw, tok string) (*http.Client, func(*http.Request)) {
+		readKey := func(key string) string {
+			if key == "" {
+				return ""
+			}
+			b, err := os.ReadFile(filepath.Join(secrets, filepath.Base(key)))
+			if err != nil {
+				notes = append(notes, fmt.Sprintf("Secret key %s is not mounted yet: add it to the credentials Secret.", key))
+				return ""
+			}
+			return strings.TrimSpace(string(b))
+		}
+		if pw == "" {
+			pw = readKey(a.PasswordKey)
+		}
+		if tok == "" {
+			tok = readKey(a.BearerTokenKey)
+		}
+		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: a.InsecureSkipVerify}
+		if a.CAFile != "" {
+			if pem, err := os.ReadFile(filepath.Join(config.CADir, filepath.Base(a.CAFile))); err != nil {
+				notes = append(notes, fmt.Sprintf("CA file %s is not mounted yet; testing with the system CAs.", a.CAFile))
+			} else {
+				pool := x509.NewCertPool()
+				pool.AppendCertsFromPEM(pem)
+				tlsCfg.RootCAs = pool
+			}
+		}
+		hc := &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: tlsCfg},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		return hc, func(req *http.Request) {
+			switch {
+			case tok != "":
+				req.Header.Set("Authorization", "Bearer "+tok)
+			case a.Username != "":
+				req.SetBasicAuth(a.Username, pw)
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var fns []func() connCheck
+	if m.URL != "" {
+		hc, auth := client(m.RemoteAuth, typed.Password, typed.Token)
+		fns = append(fns, func() connCheck { return checkImport(ctx, hc, auth, m.URL) },
+			func() connCheck { return checkRead(ctx, hc, auth, m.URL) })
+	}
+	if m.Harvest.URL != "" {
+		hc, auth := client(m.Harvest.RemoteAuth, typed.HarvestPassword, typed.HarvestToken)
+		fns = append(fns, func() connCheck { return checkHarvestDB(ctx, hc, auth, m.Harvest.URL) })
+	}
+	if len(m.Harvest.Exporters) > 0 {
+		hc := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{Proxy: nil}}
+		for _, t := range m.Harvest.Exporters {
+			fns = append(fns, func() connCheck { return checkExporter(ctx, hc, t) })
+		}
+	}
+	checks := make([]connCheck, len(fns))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for i, f := range fns {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			checks[i] = f()
+		}()
+	}
+	wg.Wait()
+	return checks, notes
+}
+
+// checkImport sends an empty Prometheus text import: nothing is stored.
+func checkImport(ctx context.Context, hc *http.Client, auth func(*http.Request), base string) connCheck {
+	c := connCheck{What: "write", URL: base}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v1/import/prometheus", strings.NewReader(""))
+	if err != nil {
+		c.Detail = err.Error()
+		return c
+	}
+	req.Header.Set("Content-Type", "text/plain")
+	auth(req)
+	t0 := time.Now()
+	resp, err := hc.Do(req)
+	c.Ms = time.Since(t0).Milliseconds()
+	if err != nil {
+		c.Detail = describe(err)
+		return c
+	}
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	resp.Body.Close()
+	c.Status = resp.StatusCode
+	c.OK, c.Detail = statusDetail(resp.StatusCode, "takes writes")
+	return c
+}
+
+// checkHarvestDB asks Harvest's database, read only, how many LUNs it has.
+func checkHarvestDB(ctx context.Context, hc *http.Client, auth func(*http.Request), base string) connCheck {
+	c := connCheck{What: "harvest", URL: base}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/query?query="+url.QueryEscape("count(last_over_time(lun_labels[2h]))"), nil)
+	if err != nil {
+		c.Detail = err.Error()
+		return c
+	}
+	auth(req)
+	t0 := time.Now()
+	resp, err := hc.Do(req)
+	c.Ms = time.Since(t0).Milliseconds()
+	if err != nil {
+		c.Detail = describe(err)
+		return c
+	}
+	defer resp.Body.Close()
+	c.Status = resp.StatusCode
+	if c.OK, c.Detail = statusDetail(resp.StatusCode, ""); !c.OK {
+		return c
+	}
+	var body struct {
+		Status string `json:"status"`
+		Data   struct {
+			Result []struct {
+				Value [2]any `json:"value"`
+			} `json:"result"`
+		} `json:"data"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body) != nil || body.Status != "success" {
+		c.OK, c.Detail = false, "answers, but not the Prometheus query API: use the base URL, no path"
+		return c
+	}
+	n := "0"
+	if len(body.Data.Result) > 0 {
+		n, _ = body.Data.Result[0].Value[1].(string)
+	}
+	if n == "0" {
+		c.Detail = "answers, but no lun_labels: does Harvest write here?"
+	} else {
+		c.Detail = "found lun_labels for " + n + " LUNs"
+	}
+	return c
+}
+
+// checkExporter reads one Harvest exporter's /metrics.
+func checkExporter(ctx context.Context, hc *http.Client, target string) connCheck {
+	c := connCheck{What: "harvest", URL: target}
+	t0 := time.Now()
+	s, _, err := metrics.ScrapeExporter(ctx, hc, target, t0)
+	c.Ms = time.Since(t0).Milliseconds()
+	if err != nil {
+		c.Detail = describe(err)
+		return c
+	}
+	luns := 0
+	for _, x := range s {
+		if x.Name == "lun_labels" {
+			luns++
+		}
+	}
+	c.OK, c.Status = true, http.StatusOK
+	if luns == 0 {
+		c.Detail = fmt.Sprintf("%d samples, no lun_labels yet", len(s))
+	} else {
+		c.Detail = fmt.Sprintf("%d samples, lun_labels for %d LUNs", len(s), luns)
+	}
+	return c
 }
 
 func describe(err error) string {
@@ -251,33 +397,6 @@ func statusDetail(code int, okMsg string) (bool, string) {
 		return false, fmt.Sprintf("HTTP %d redirect: use the final URL", code)
 	}
 	return false, fmt.Sprintf("reached, but HTTP %d", code)
-}
-
-// checkWrite sends an empty remote-write request: a zero-length protobuf,
-// snappy-encoded (one 0x00 byte). Nothing is stored.
-func checkWrite(ctx context.Context, hc *http.Client, auth func(*http.Request), u string) connCheck {
-	c := connCheck{What: "write", URL: u}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader([]byte{0}))
-	if err != nil {
-		c.Detail = err.Error()
-		return c
-	}
-	req.Header.Set("Content-Type", "application/x-protobuf")
-	req.Header.Set("Content-Encoding", "snappy")
-	req.Header.Set("X-Prometheus-Remote-Write-Version", "0.1.0")
-	auth(req)
-	t0 := time.Now()
-	resp, err := hc.Do(req)
-	c.Ms = time.Since(t0).Milliseconds()
-	if err != nil {
-		c.Detail = describe(err)
-		return c
-	}
-	io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	resp.Body.Close()
-	c.Status = resp.StatusCode
-	c.OK, c.Detail = statusDetail(resp.StatusCode, "accepts remote write")
-	return c
 }
 
 func checkRead(ctx context.Context, hc *http.Client, auth func(*http.Request), base string) connCheck {
@@ -417,4 +536,38 @@ func (s *Server) metricsStats(w http.ResponseWriter, r *http.Request) {
 		resp["error"] = firstErr.Error()
 	}
 	writeJSON(w, resp)
+}
+
+// MetricsRoutes is where s.Metrics sends queries; ApplyConfig sets it from
+// the metrics section (external VictoriaMetrics, Harvest's own database).
+func (s *Server) MetricsRoutes() *metrics.Routes { return &s.metricsRoutes }
+
+func (s *Server) applyMetricsLive(c *config.Config) {
+	m := c.Metrics
+	s.metricsMu.Lock()
+	defer s.metricsMu.Unlock()
+	if s.metricsLive != nil && reflect.DeepEqual(*s.metricsLive, m) {
+		return
+	}
+	s.metricsLive = &m
+	dir := c.API.Settings.SecretsDir
+	var main, harvest *metrics.VMClient
+	if m.URL != "" {
+		q, err := metrics.NewVMClient(m.URL, m.Read(dir))
+		if err != nil {
+			slog.Error("external VictoriaMetrics: reading the built-in", "url", m.URL, "err", err)
+		} else {
+			main = q
+		}
+	}
+	if m.Harvest.URL != "" {
+		q, err := metrics.NewVMClient(m.Harvest.URL, m.Harvest.Read(dir))
+		if err != nil {
+			slog.Error("harvest database: not read", "url", m.Harvest.URL, "err", err)
+		} else {
+			harvest = q
+		}
+	}
+	s.metricsRoutes.Set(main, harvest)
+	slog.Info("metrics database", "in_use", m.InUse(), "harvest", harvestLine(m))
 }

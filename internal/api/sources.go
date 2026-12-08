@@ -185,6 +185,7 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.SetApps(c.API.Apps)
 	SetThresholds(c.API.Thresholds)
 	SetStaleAfter(c.API.StaleAfter)
+	s.applyMetricsLive(c)
 	// Answers that depend on these: drop them now rather than within a minute.
 	s.srcCache.reset()
 	s.freshCache.reset()

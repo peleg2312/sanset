@@ -319,6 +319,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if section == "metrics" && !reset && what != "" { // applies live: test it first
+		if err := s.verifyMetrics(r.Context(), *ov.Metrics); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
 	eff, err := config.Effective(ov.Apply(base))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
