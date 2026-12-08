@@ -33,7 +33,26 @@ func (st *VMStat) dress() {
 	}
 	st.WState = cellState(st.Write, st.Normal)
 	st.RState = cellState(st.Read, st.ReadNormal)
+	// Red follows the slow rule every other screen uses (the VM page, the
+	// slow list, the diagnosis): against the 4-week normal, or on the 5 ms
+	// mark alone while there is none. Without this, the first days after
+	// install the list showed amber "x1.0" (against its 24 h median) for a
+	// VM the "VMs slow now" tile counts and its own page calls Slow.
+	if isSlow(st.Write, posOrNil(st.WriteNormal)) {
+		st.WState = "crit"
+	}
+	if isSlow(st.Read, posOrNil(st.ReadNormal)) {
+		st.RState = "crit"
+	}
 	st.Line = sparkPath(st.Spark, lineW, lineH)
+}
+
+// posOrNil is p when it is above zero, else nil (a zero normal is no normal).
+func posOrNil(p *float64) *float64 {
+	if p == nil || *p <= 0 {
+		return nil
+	}
+	return p
 }
 
 // dressAll dresses every stat; ?slim=1 (the lists) then leaves out the raw 24 h
