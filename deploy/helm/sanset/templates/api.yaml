@@ -73,7 +73,7 @@ spec:
           imagePullPolicy: {{ .Values.global.pullPolicy }}
           args: [api, -config, /etc/sanset/config/config.yaml]
           env:
-            {{- include "sanset.goEnv" "api" | nindent 12 }}
+            {{- include "sanset.goEnv" (dict "c" "api" "ctx" $) | nindent 12 }}
             # Each brain MCP server's calls_per_minute is split over the replicas.
             - {name: SANSET_API_REPLICAS, value: {{ .Values.api.replicas | quote }}}
             {{- if and $brain .Values.api.settings.enabled }}

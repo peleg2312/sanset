@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, srcName, arrayLabel, fmtTime, issueText, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Problems as ProblemsResp, type Sources, type Summary, POOL_FULL } from "../api";
+import { api, srcName, arrayLabel, fmtTime, issueText, kilo, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Problems as ProblemsResp, type Sources, type Summary, POOL_FULL } from "../api";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
 import { ChangeList } from "../components/ChangeList";
@@ -36,11 +36,6 @@ const riskText: Record<string, string> = { ...issueText, pv_unbound: "Released O
 const heatPlatform: Record<string, string> = { ontap: "ontap", pflex: "powerflex" };
 const TOP = 6;
 
-function kilo(n: number): string {
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
-  if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
-  return `${Math.round(n)}`;
-}
 
 // Arrays by IOPS: one even grid of tiles, busiest first, coloured by how far their worst storage group is from normal.
 // Every off-normal array gets a tile; calm arrays fill the grid to whole rows of five; the calm tail folds into one line.
