@@ -224,6 +224,12 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		}
 		e.mpHost[v.VC+"/"+v.Host] = mpMRU
 	}
+	// Peer outlier (docs/outliers.md): a host with two VMs left on it, both
+	// slow, while the 15 other hosts on the same storage group are fine. Too
+	// few VMs to say "many on this host", but against its peers it stands out.
+	if v := p.pick("host-peer-outlier", "Host far slower than the other hosts on the same storage group", "host", false); v != nil {
+		p.peerOutlier(v)
+	}
 
 	// PowerFlex: one pool per case, one volume per VM.
 	pf := e.pfInv
@@ -475,4 +481,42 @@ func candidate(name string) bool {
 		}
 	}
 	return false
+}
+
+// peerOutlier keeps the picked VM and one other on its host, moves the rest
+// to another host of the cluster no case uses, and slows the two.
+func (p *picker) peerOutlier(v *VMInfo) {
+	e, x := p.e, p.exp[v.VC]
+	hk := v.VC + "/" + v.Host
+	to := ""
+	for _, hn := range sortedNames(x.ESX) {
+		if hn != v.Host && x.ESX[hn].Cluster == x.ESX[v.Host].Cluster && hn != faultHost && hn != unzonedHost && !p.usedHost[v.VC+"/"+hn] && p.shared[v.VC+"/"+hn] == 0 {
+			to = hn
+			break
+		}
+	}
+	if to == "" {
+		return
+	}
+	p.usedHost[v.VC+"/"+to] = true
+	tk := v.VC + "/" + to
+	kept := 0
+	var stay []int
+	for _, i := range p.hostVMs[hk] {
+		w := &e.VMs[i]
+		if w == v || kept < 1 && w.RDMs == 0 && w.Hot == 0 {
+			if w != v {
+				kept++
+			}
+			stay = append(stay, i)
+			w.Hot = 6.5 + 1.5*frac(w.Name+"po")
+			continue
+		}
+		vm := x.VMs[w.Name]
+		vm.Hostname = to
+		x.VMs[w.Name] = vm
+		w.Host = to
+		p.hostVMs[tk] = append(p.hostVMs[tk], i)
+	}
+	p.hostVMs[hk] = stay
 }

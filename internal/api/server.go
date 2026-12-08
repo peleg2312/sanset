@@ -107,6 +107,9 @@ type Server struct {
 	surgeCache    cache[*surgesResp]       // capacity surges (surge.go)
 	pvcCache      cache[*pvcFullResp]      // PVC fullness (pvcfull.go)
 	neighCache    cache[*neighboursResp]
+	outCache      cache[*outliersResp]   // peer outliers (outliers.go)
+	shareCache    cache[*sharedResp]     // what the slow VMs share (bubbleup.go)
+	contCache     cache[*contentionResp] // who is hurting it (contention.go)
 	congCache     cache[*congestionResp]
 	opticsCache   cache[*opticsResp]
 	replCache     cache[*replSet]
@@ -178,6 +181,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/diagnosis", s.diagnose)
 	mux.HandleFunc("GET /api/estate", s.estate)
 	mux.HandleFunc("GET /api/estate/slow", s.slowList)
+	mux.HandleFunc("GET /api/estate/slow/shared", s.slowShared)
+	mux.HandleFunc("GET /api/outliers", s.outliers)
+	mux.HandleFunc("GET /api/contention", s.contention)
 	mux.HandleFunc("GET /api/groupstats", s.groupStats)
 	mux.HandleFunc("GET /api/fabric/health", s.fabricHealth)
 	mux.HandleFunc("GET /api/fabric/congestion", s.congestion)

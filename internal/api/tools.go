@@ -331,6 +331,68 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "peer_outliers", Title: "Odd one out among peers",
+		Uses: []string{config.TypeAria, config.TypeUnisphere, config.TypeMDS, config.TypePowerFlex},
+		Description: "Objects that behave unlike their peers now (robust median and MAD): an ESXi host whose VMs see several times the latency " +
+			"of the other hosts on the same storage group, PowerFlex pool or ONTAP aggregate (host, HBA or path problem, not the array), a " +
+			"PowerMax front-end port far busier than the array's other ports, a PowerFlex SDS slower than its pool's others, and an HBA with " +
+			"CRC errors or all the traffic while its host's other HBAs have none. Each with value, peers' median, ratio and what to check.",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/outliers", nil)
+		},
+	},
+	{
+		Name: "slow_vms_share", Title: "What the slow VMs share",
+		Uses: []string{config.TypeAria},
+		Description: "Compares the VMs slow now with all VMs over every part of their SAN path (vCenter, cluster, ESXi host, datastore, FI, " +
+			"MDS switch, ISLs, array, front-end director and port, storage group, PowerFlex pool, ONTAP node and aggregate) and ranks the parts " +
+			"most slow VMs share and few VMs overall do, e.g. '82% of slow VMs use director FA-1D on 000197900123; 3% of all VMs do'. " +
+			"Use it first when many VMs are slow at once: it points at the common component.",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/estate/slow/shared", nil)
+		},
+	},
+	{
+		Name: "who_is_hurting", Title: "Who is hurting it (contention)",
+		Uses: []string{config.TypeAria, config.TypeUnisphere, config.TypePowerFlex},
+		Description: "For one slow object over a window (default 3h): self-inflicted (its own IOPS, MB/s or I/O size rose with its latency) or " +
+			"contention (its load flat, latency up). For contention, up to 5 objects sharing a front-end director, array pool, PowerFlex pool, " +
+			"ONTAP aggregate or the VM's host, whose load rose in the same window, ranked by which changed first and by correlation. " +
+			"kind=vm needs name (vcenter optional); kind=sg needs array and sg; kind=pf-volume needs system and volume; kind=na-lun needs cluster, svm, volume, lun.",
+		Schema: obj(map[string]any{
+			"kind":    pEnum("what to attribute", "vm", "sg", "pf-volume", "na-lun"),
+			"name":    pStr("VM name (kind vm)"),
+			"vcenter": pStr("vCenter of the VM, when its name is in two"),
+			"array":   pStr("PowerMax array id (kind sg)"),
+			"sg":      pStr("storage group name (kind sg)"),
+			"system":  pStr("PowerFlex system (kind pf-volume)"),
+			"cluster": pStr("ONTAP cluster (kind na-lun)"),
+			"svm":     pStr("ONTAP SVM (kind na-lun)"),
+			"volume":  pStr("PowerFlex or ONTAP volume"),
+			"lun":     pStr("ONTAP LUN name (kind na-lun)"),
+			"window":  pEnum("how far back to look, default 3h", "1h", "3h", "6h", "12h"),
+		}, "kind"),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			v := url.Values{"kind": {a.str("kind")}}
+			if a.str("kind") == "vm" {
+				vc, name, err := s.resolve(ctx, "vm", a.str("vcenter"), a.str("name"))
+				if err != nil {
+					return nil, err
+				}
+				v.Set("vc", vc)
+				v.Set("name", name)
+			}
+			for _, k := range []string{"array", "sg", "system", "cluster", "svm", "volume", "lun", "window"} {
+				if x := a.str(k); x != "" {
+					v.Set(k, x)
+				}
+			}
+			return s.get(ctx, "/api/contention", v)
+		},
+	},
+	{
 		Name: "fabric_congestion", Title: "Fabric congestion",
 		Uses: []string{config.TypeMDS},
 		Description: "Cisco MDS ports in congestion now (last 15 minutes), read as Cisco does: culprits (TxWait on a host or array port = slow drain; " +

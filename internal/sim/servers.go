@@ -185,8 +185,9 @@ func (e *Estate) hotVMs() map[string]bool {
 	for _, h := range e.Hosts {
 		hostCl[h.Name] = h.Cluster
 	}
+	po := e.PeerOutlierHost()
 	for _, v := range e.VMs {
-		hot := hotDS[hostCl[v.Host]] || e.HotSGs[v.Array]["SG_"+v.Name+"_RDM"]
+		hot := hotDS[hostCl[v.Host]] || e.HotSGs[v.Array]["SG_"+v.Name+"_RDM"] || v.Host == po
 		if slow, ok := e.Clash[v.VC+"/"+v.Name]; ok {
 			hot = slow
 		}
@@ -195,6 +196,23 @@ func (e *Estate) hotVMs() map[string]bool {
 		}
 	}
 	return out
+}
+
+// PeerOutlierHost is the planted peer outlier (docs/outliers.md): every VM
+// on it is slow in Aria while its storage group is not hot and the other
+// hosts of its cluster are fine, so the latency is the host's, not the
+// array's. The second host of the first cluster whose group is cool; "" when
+// clusters have fewer than 4 hosts.
+func (e *Estate) PeerOutlierHost() string {
+	if e.Scale.HostsPerCluster < 4 {
+		return ""
+	}
+	for i, h := range e.Hosts {
+		if i%e.Scale.HostsPerCluster == 1 && !e.HotSGs[h.Array]["SG_"+h.Cluster] {
+			return h.Name
+		}
+	}
+	return ""
 }
 
 // ---------------------------------------------------------------- Unisphere

@@ -11,6 +11,7 @@ import { causeSev } from "../components/Causes";
 import { MorningBrief } from "../components/MorningBrief";
 import { IncidentsCard } from "../components/IncidentsCard";
 import "./incidents.css";
+import { PeerOutliers } from "../components/Analysis";
 import "./home.css";
 
 const enc = encodeURIComponent;
@@ -373,6 +374,7 @@ export function Home() {
           )}
         </section>
       </div>
+      <PeerOutliers />
       <section className="pn" aria-labelledby="h-arrays">
         <div className="ph"><h2 id="h-arrays">Arrays, busiest first</h2><span className="note">Colour: worst storage group vs 4-week normal</span></div>
         {e ? <Treemap e={e} /> : est.isPending ? <TileSkeleton /> : <div className="empty">Metrics are not reachable, so array health is unknown.</div>}
