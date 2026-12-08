@@ -147,7 +147,7 @@ JOIN hosts ho ON ho.id = h.host_id JOIN vcenters c ON c.id = ho.vc_id
 JOIN fabric_logins l ON l.wwpn = h.wwpn
 JOIN zone_members a ON a.wwpn = h.wwpn JOIN zone_members b ON b.zone_id = a.zone_id AND b.wwpn != a.wwpn
 JOIN fabric_logins t ON t.wwpn = b.wwpn AND t.fabric = l.fabric AND t.switch != l.switch
-WHERE NOT EXISTS (SELECT 1 FROM hbas x WHERE x.wwpn = b.wwpn)
+WHERE NOT EXISTS (SELECT 1 FROM initiators x WHERE x.wwpn = b.wwpn)
 ORDER BY l.fabric, l.switch, c.name, ho.name, l.port`, func(rs *sql.Rows) error {
 		var h ISLHost
 		if err := rs.Scan(&h.Fabric, &h.Switch, &h.Port, &h.VC, &h.Host); err != nil {

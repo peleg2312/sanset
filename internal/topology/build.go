@@ -110,6 +110,10 @@ CREATE INDEX zone_members_zone ON zone_members(zone_id, wwpn);
 -- UCS: which fabric interconnect (domain, side A/B) carries each server vHBA.
 CREATE TABLE ucs_vhbas (wwpn TEXT PRIMARY KEY, domain TEXT NOT NULL, fi TEXT NOT NULL, vhba TEXT, profile TEXT, server TEXT) WITHOUT ROWID;
 CREATE INDEX ucs_vhbas_fi ON ucs_vhbas(domain, fi);
+-- WWPNs known to be initiators: ESXi HBAs, UCS vHBAs and PowerMax initiator
+-- group members that are no array port. A zone member in it is never taken
+-- for an array target (a multi-initiator zone with a bare-metal or Windows host).
+CREATE TABLE initiators (wwpn TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE TABLE ucs_uplinks (domain TEXT NOT NULL, fi TEXT NOT NULL, port TEXT NOT NULL, state TEXT, wwpn TEXT, PRIMARY KEY (domain, fi, port)) WITHOUT ROWID;
 -- PowerFlex volumes and their SDC mappings. lun_id links a volume to the device ESXi hosts see.
 CREATE TABLE pflex_volumes (
@@ -593,6 +597,9 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		w.exec("INSERT INTO ocp_unread(name,why) VALUES(?,?)", u[0], u[1])
 	}
 	buildONTAP(w, &st, in.ONTAP, lunID)
+	w.exec(`INSERT OR IGNORE INTO initiators(wwpn) SELECT wwpn FROM hbas UNION
+SELECT wwpn FROM (SELECT wwpn FROM ucs_vhbas UNION SELECT wwpn FROM pmax_ig_wwpns)
+WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs)`)
 	markOpenShiftUse(w)
 	addCounts(w)
 	addLUNText(w)
@@ -842,15 +849,37 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	zoned := map[string]bool{}
 	zonesRead := map[string]bool{} // fabric -> some switch reported its zoneset
 	zoneID := map[string]int64{}
+	// Zone members by fcid resolve through the FLOGI database of the same
+	// fabric and VSAN; fabric-port (fwwn) members through the switch port
+	// with that WWN: every WWPN logged in on it.
+	byFCID := map[string]string{}      // fabric/vsan/fcid -> wwpn
+	byFCIDAny := map[string][]string{} // fabric/fcid -> wwpns (zone VSAN not given)
+	byPortWWN := map[string][]string{} // fabric/port wwn -> wwpns logged in on it
 	for _, inv := range fabric {
 		w.exec("INSERT INTO switches(name,fabric,collected,zones_read,analytics_ports,analytics_note) VALUES(?,?,?,?,?,?)", inv.Switch, inv.Fabric, inv.Collected.UTC().Format(time.RFC3339), boolInt(inv.ZonesRead), strings.Join(inv.AnalyticsPorts, " "), inv.AnalyticsNote)
 		st.Switches++
 		perPort := map[string]int{}
+		portWWN := map[string]string{}
+		for _, p := range inv.Ports {
+			if p.PortWWN != "" {
+				portWWN[p.Name] = p.PortWWN
+			}
+		}
 		for _, l := range inv.Logins {
 			w.exec("INSERT OR IGNORE INTO fabric_logins(wwpn,switch,fabric,port,vsan,fcid) VALUES(?,?,?,?,?,?)", l.WWPN, inv.Switch, inv.Fabric, l.Port, l.VSAN, l.FCID)
 			loggedIn[l.WWPN] = inv.Fabric
 			perPort[l.Port]++
 			st.Logins++
+			if l.FCID != "" {
+				byFCID[fmt.Sprintf("%s/%d/%s", inv.Fabric, l.VSAN, l.FCID)] = l.WWPN
+				k := inv.Fabric + "/" + l.FCID
+				if !slices.Contains(byFCIDAny[k], l.WWPN) {
+					byFCIDAny[k] = append(byFCIDAny[k], l.WWPN)
+				}
+			}
+			if pw := portWWN[l.Port]; pw != "" {
+				byPortWWN[inv.Fabric+"/"+pw] = append(byPortWWN[inv.Fabric+"/"+pw], l.WWPN)
+			}
 		}
 		for _, p := range inv.Ports {
 			w.exec("INSERT OR IGNORE INTO switch_ports(switch,port,vsan,state,mode,speed,port_wwn,logins) VALUES(?,?,?,?,?,?,?,?)",
@@ -859,6 +888,8 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 		if inv.ZonesRead {
 			zonesRead[inv.Fabric] = true
 		}
+	}
+	for _, inv := range fabric {
 		for _, z := range inv.Zones {
 			key := fmt.Sprintf("%s/%d/%s", inv.Fabric, z.VSAN, z.Name)
 			if _, dup := zoneID[key]; dup {
@@ -868,12 +899,30 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			zoneID[key] = id
 			w.exec("INSERT INTO zones(id,fabric,vsan,zoneset,name) VALUES(?,?,?,?,?)", id, inv.Fabric, z.VSAN, z.Zoneset, z.Name)
 			st.Zones++
+			var members []string
 			for _, m := range z.Members {
+				if ws := byPortWWN[inv.Fabric+"/"+m]; len(ws) > 0 {
+					members = append(members, ws...) // an fwwn member: the switch port's logins
+					continue
+				}
+				members = append(members, m)
+			}
+			unresolved := z.Unresolved
+			for _, f := range z.FCIDs {
+				if ww, ok := byFCID[fmt.Sprintf("%s/%d/%s", inv.Fabric, z.VSAN, f)]; ok {
+					members = append(members, ww)
+					unresolved--
+				} else if ws := byFCIDAny[inv.Fabric+"/"+f]; z.VSAN == 0 && len(ws) == 1 {
+					members = append(members, ws[0])
+					unresolved--
+				}
+			}
+			for _, m := range members {
 				w.exec("INSERT OR IGNORE INTO zone_members(wwpn,zone_id) VALUES(?,?)", m, id)
 				zoned[m] = true
 			}
-			if z.Unresolved > 0 {
-				w.issue("zone_member_unresolved", "", key, fmt.Sprintf("%d members without a pWWN (device-alias or fcid)", z.Unresolved))
+			if unresolved > 0 {
+				w.issue("zone_member_unresolved", "", key, fmt.Sprintf("%d members without a pWWN (device-alias, fcid or interface that matches no login)", unresolved))
 			}
 		}
 	}
