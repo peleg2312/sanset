@@ -1,10 +1,22 @@
-/* Advisories and Ransomware signals pages (AdvisoriesPage.tsx, RansomwarePage.tsx). */
+/* Advisories, Ransomware signals and Alert drafts pages (AdvisoriesPage.tsx, RansomwarePage.tsx, AlertsPage.tsx). */
 .adv-pack { padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; font-size: 13.5px; }
 .adv-pack p { margin: 0; }
 .adv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .adv-tbl td, .adv-hits td { vertical-align: top; }
 .adv-tbl th:nth-child(1) { width: 92px; }
 .adv-tbl th:nth-child(2) { width: 22%; }
+/* Matches table: a short ID column, the systems (with names) wide enough to read. */
+.adv-match th:nth-child(2) { width: 190px; }
+.adv-match th:nth-child(4) { width: 28%; }
+.adv-match th:nth-child(5) { width: 130px; }
+.adv-eos th:nth-child(1) { width: 150px; }
+.adv-eos th:nth-child(3) { width: 34%; }
+.adv-names { margin-top: 2px; }
+.adv-names a { color: inherit; }
+.adv-link { overflow-wrap: anywhere; }
+.adv-packline { margin: 0 0 8px; }
+.adv-kpis { margin-bottom: 12px; }
+.adv-kpis .kpi { flex-basis: 150px; }
 .adv-row { cursor: pointer; }
 .adv-row:hover td { background: var(--sand-2, #faf6f1); }
 .adv-detail > td { background: var(--sand-2, #faf6f1); padding: 8px 16px 12px; font-size: 13.5px; }
@@ -18,3 +30,23 @@
 .adv-text { white-space: pre-wrap; font-size: 12.5px; background: var(--sand-2, #faf6f1); border-radius: 8px; padding: 10px 12px; max-height: 320px; overflow: auto; }
 .adv-edit textarea { width: 100%; font-size: 12.5px; padding: 8px 10px; resize: vertical; margin-bottom: 6px; }
 .rw-gaps { margin: 0; padding: 10px 16px 12px 32px; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }
+/* Ransomware page: long lists scroll inside their panel (sticky head), so the page stays short. */
+.rw-scroll { max-height: 440px; overflow-y: auto; }
+.rw-scroll-sm { max-height: 300px; }
+.rw-scroll thead th { position: sticky; top: 0; z-index: 1; background: #fff; }
+.rw-groups th:nth-child(1) { width: 92px; }
+.rw-groups th:nth-child(2) { width: 190px; }
+.rw-groups th:nth-child(3) { width: 16%; }
+.rw-groups th:nth-child(4), .rw-groups th:nth-child(5), .rw-groups th:nth-child(6), .rw-groups th:nth-child(7) { width: 84px; }
+.rw-groups td:nth-child(3) { overflow-wrap: anywhere; }
+.rw-vols th:nth-child(2), .rw-vols th:nth-child(3) { width: 16%; }
+.rw-events th:nth-child(1) { width: 150px; }
+.rw-events th:nth-child(2) { width: 16%; }
+.rw-events th:nth-child(3) { width: 26%; }
+.rp-sec .ph h2 small.crit { color: var(--critical-ink); font-weight: 600; }
+.rw-abbr { text-decoration: underline dotted; cursor: help; }
+/* Alert drafts page (AlertsPage.tsx): example chips line up under the input, not centred. */
+.al-sugg { justify-content: flex-start; margin-top: 8px; }
+.adv-tbl .r { text-align: right; }
+.adv-packh { font: 600 14px Sora, sans-serif; margin-right: 6px; }
+.rw-groups th:nth-child(4) { width: 100px; }
