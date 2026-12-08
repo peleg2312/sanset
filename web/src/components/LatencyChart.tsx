@@ -5,8 +5,10 @@ import { useQuery } from "@tanstack/react-query";
 import { ApiError, fmtDateTime, fmtDayMonth, ms, type Change, type Latency } from "../api";
 import { latencyQ } from "../queries";
 
-// Metric, legend label, colour, width, dash: the peak is a thin dashed line so it is not the boldest.
-const lines: [string, string, string, number, number[] | undefined][] = [
+/** Metric, legend label, colour, width, dash. */
+export type ChartLine = [string, string, string, number, number[] | undefined];
+// The VM's: the peak is a thin dashed line so it is not the boldest.
+const vmLines: ChartLine[] = [
   ["sanset_vm_write_latency_ms", "Write", "#cf3f1c", 1.5, undefined],
   ["sanset_vm_read_latency_ms", "Read", "#4b3a9c", 1.5, undefined],
   ["sanset_vm_write_latency_peak_ms", "Write peak (20 s)", "rgba(232,144,42,.75)", 1, [4, 3]],
@@ -97,8 +99,15 @@ function markText(shown: Change[]): string {
   return `${head}: ${list}${at.size > 3 ? ` and ${at.size - 3} more times` : ""}`;
 }
 
-export function LatencyChart({ vc, name, range, marks = noMarks, normal }: { vc: string; name: string; range: string; marks?: Change[]; normal?: number | null }) {
-  const q = useQuery(latencyQ(vc, name, range));
+/**
+ * A latency chart with the hour-of-week normal band when there is one. The VM's by default; a storage
+ * object (device page) passes its own query, lines and empty text.
+ */
+export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, lines = vmLines, empty: emptyText }: {
+  vc: string; name: string; range: string; marks?: Change[]; normal?: number | null;
+  query?: ReturnType<typeof latencyQ>; lines?: ChartLine[]; empty?: string;
+}) {
+  const q = useQuery(query ?? latencyQ(vc, name, range));
   const el = useRef<HTMLDivElement>(null);
   const data = useRef<uPlot.AlignedData | null>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -156,7 +165,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal }: { vc:
       ro.disconnect();
       plot.destroy();
     };
-  }, [q.data, plugin, norm]);
+  }, [q.data, plugin, norm, lines]);
 
   if (q.isError) {
     const e = q.error;
@@ -164,7 +173,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal }: { vc:
   }
   if (q.isPending) return <div className="lat-wrap" role="status" aria-label="Loading latency"><div className="skel" style={{ height: HEIGHT }} /></div>;
   const empty = lines.every(([m]) => !(q.data.Series[m]?.length));
-  if (empty) return <div className="lat-wrap lat-empty note">No samples from Aria for this VM in the last {rangeText[range] ?? range}.</div>;
+  if (empty) return <div className="lat-wrap lat-empty note">{emptyText ?? "No samples from Aria for this VM"} in the last {rangeText[range] ?? range}.</div>;
   const shown = visibleMarks(marks, q.data);
   const d = data.current;
   // At rest the legend reads the latest sample ("now"); under the cursor, the hovered one.
