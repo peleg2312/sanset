@@ -116,7 +116,8 @@ type Server struct {
 	// generation, the findings per snapshot and check
 	checksCache snapCache[*checksResp]
 	findCache   snapCache[[]topology.Finding]
-	checkGen    uint64 // bumped when CheckIgnores change; under srcMu
+	checkGen    uint64              // bumped when CheckIgnores change; under srcMu
+	goldenRules []config.GoldenRule // golden config rules (api.golden_rules); under srcMu
 	srcMu       sync.Mutex
 	reportCache cache[*Report] // the daily report, per day and snapshot (10 minutes)
 	briefCache  cache[*Brief]  // the morning brief, per window and snapshot (5 minutes)
@@ -215,6 +216,9 @@ func (s *Server) Handler() http.Handler {
 		fis, err := t.FIs(ctx)
 		return map[string]any{"Switches": sw, "FIs": fis}, err
 	}))
+	mux.HandleFunc("GET /api/fabric/{switch}/config", s.snap(s.switchConfig))
+	mux.HandleFunc("POST /api/fabric/{switch}/config/explain", s.configExplain)
+	mux.HandleFunc("GET /api/config-compare", s.snap(s.configCompare))
 	mux.HandleFunc("GET /api/fabric/{switch}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return t.SwitchPage(r.Context(), r.PathValue("switch"))
 	}))

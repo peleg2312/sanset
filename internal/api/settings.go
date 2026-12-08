@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/sources/mds"
 )
 
 // SettingsConf turns on the Settings screen. SANset changes only its own
@@ -136,6 +137,8 @@ type settingsResp struct {
 	Sources    []SourceSetting      `json:"sources"`
 	Owners     []config.OwnerRule   `json:"owners"`
 	Checks     []config.CheckIgnore `json:"checks"`
+	Golden     []config.GoldenRule  `json:"golden"`          // golden config rules in effect (config backup)
+	GoldenDef  []config.GoldenRule  `json:"golden_defaults"` // the built-in rules, used when none are set
 	Thresholds config.Thresholds    `json:"thresholds"` // in effect
 	Defaults   config.Thresholds    `json:"defaults"`
 	AI         config.AIOverlay     `json:"ai"`
@@ -219,6 +222,11 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 	if out.Checks == nil {
 		out.Checks = []config.CheckIgnore{}
 	}
+	out.Golden = raw.API.GoldenRules
+	if out.Golden == nil {
+		out.Golden = []config.GoldenRule{}
+	}
+	out.GoldenDef = mds.DefaultGoldenRules
 	out.Thresholds = eff.API.Thresholds
 	out.AI = config.AIOverlay{BaseURL: raw.API.AI.BaseURL, Model: raw.API.AI.Model, KeyHeader: raw.API.AI.KeyHeader, Insecure: raw.API.AI.InsecureSkipVerify}
 	out.AIKey = raw.API.AI.KeyFile != ""
@@ -470,6 +478,35 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 		}
 		ov.Checks = &in
 		return fmt.Sprintf("Health check ignores: %d", len(in)), nil
+	case "golden":
+		if reset {
+			if ov.Golden == nil {
+				return "", nil
+			}
+			ov.Golden = nil
+			return "Golden config rules back to config.yaml", nil
+		}
+		var in []config.GoldenRule
+		if err := dec(&in); err != nil {
+			return "", err
+		}
+		if in == nil {
+			in = []config.GoldenRule{}
+		}
+		for i := range in {
+			in[i].Name, in[i].Fabric = strings.TrimSpace(in[i].Name), strings.ToUpper(strings.TrimSpace(in[i].Fabric))
+			if in[i].Name == "" || strings.TrimSpace(in[i].Match) == "" {
+				return "", fmt.Errorf("golden[%d]: name and match are required", i)
+			}
+			if f := in[i].Fabric; f != "" && f != "A" && f != "B" {
+				return "", fmt.Errorf("golden[%d]: fabric must be A, B or empty", i)
+			}
+		}
+		if slices.Equal(in, before.API.GoldenRules) {
+			return "", nil
+		}
+		ov.Golden = &in
+		return fmt.Sprintf("Golden config rules: %d", len(in)), nil
 	case "thresholds":
 		if reset {
 			if ov.Thresholds == nil {

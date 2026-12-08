@@ -200,6 +200,7 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.SetSources(config.Enabled(c.Sources))
 	s.SetOwners(c.API.Owners)
 	s.SetCheckIgnores(c.API.CheckIgnores)
+	s.SetGoldenRules(c.API.GoldenRules)
 	SetThresholds(c.API.Thresholds)
 	SetStaleAfter(c.API.StaleAfter)
 	s.applyMetricsLive(c)

@@ -47,6 +47,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `impact` | what breaks if a switch, port, fabric, FI, host, array port or director goes down |
 | `check_change` | a whole change plan, step by step (see section 3) |
 | `fabric_health` | both fabrics: ports with errors, slow drain, logged-out HBAs |
+| `switch_config_diff` | MDS daily config backups: one switch's changes per day with the diff, hosts on changed ports and zones, twin and golden compare; without `switch`, golden and twin over every switch (docs/config-backup.md) |
 | `capacity` | every pool with growth and days until full |
 | `capacity_by_owner` | allocated capacity per owner or per storage group |
 | `reclaim` | orphan LUNs, stale RDMs, unused OpenShift volumes |

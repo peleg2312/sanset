@@ -2,6 +2,8 @@ package mds
 
 import (
 	"fmt"
+
+	"github.com/peleg2312/sanset/internal/config"
 	"sort"
 	"strings"
 )
@@ -594,13 +596,8 @@ func TwinOf(sw string, fabrics map[string]string) string {
 	return ""
 }
 
-// GoldenRule says every switch in scope must have the same lines under the
-// top-level config lines that start with Match (and their sub-lines).
-type GoldenRule struct {
-	Name   string `yaml:"name" json:"name"`
-	Match  string `yaml:"match" json:"match"`                       // e.g. "feature ", "port-monitor", "ntp server"
-	Fabric string `yaml:"fabric,omitempty" json:"fabric,omitempty"` // "A", "B" or "" (both fabrics)
-}
+// GoldenRule is config.GoldenRule (Settings > Golden rules).
+type GoldenRule = config.GoldenRule
 
 // DefaultGoldenRules apply when Settings has none.
 var DefaultGoldenRules = []GoldenRule{

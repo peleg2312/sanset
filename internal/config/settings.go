@@ -138,6 +138,7 @@ type Overlay struct {
 	Sources    *[]Source      `yaml:"sources,omitempty" json:"sources,omitempty"`
 	Owners     *[]OwnerRule   `yaml:"owners,omitempty" json:"owners,omitempty"`
 	Checks     *[]CheckIgnore `yaml:"checks,omitempty" json:"checks,omitempty"`
+	Golden     *[]GoldenRule  `yaml:"golden,omitempty" json:"golden,omitempty"`
 	Apps       *Apps          `yaml:"apps,omitempty" json:"apps,omitempty"`
 	Thresholds *Thresholds    `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
 	AI         *AIOverlay     `yaml:"ai,omitempty" json:"ai,omitempty"`
@@ -205,6 +206,9 @@ func (o *Overlay) Sections() []string {
 	}
 	if o.Checks != nil {
 		out = append(out, "checks")
+	}
+	if o.Golden != nil {
+		out = append(out, "golden")
 	}
 	if o.Apps != nil {
 		out = append(out, "apps")
@@ -286,6 +290,7 @@ func (o *Overlay) Apply(base *Config) *Config {
 	c.Sources = append([]Source(nil), base.Sources...)
 	c.API.Owners = append([]OwnerRule(nil), base.API.Owners...)
 	c.API.CheckIgnores = append([]CheckIgnore(nil), base.API.CheckIgnores...)
+	c.API.GoldenRules = append([]GoldenRule(nil), base.API.GoldenRules...)
 	c.API.Apps.Rules = append([]AppRule(nil), base.API.Apps.Rules...)
 	if o == nil {
 		return &c
@@ -298,6 +303,9 @@ func (o *Overlay) Apply(base *Config) *Config {
 	}
 	if o.Checks != nil {
 		c.API.CheckIgnores = append([]CheckIgnore(nil), (*o.Checks)...)
+	}
+	if o.Golden != nil {
+		c.API.GoldenRules = append([]GoldenRule(nil), (*o.Golden)...)
 	}
 	if o.Apps != nil {
 		c.API.Apps = Apps{Rules: append([]AppRule(nil), o.Apps.Rules...), Tags: o.Apps.Tags}

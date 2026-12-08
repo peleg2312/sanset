@@ -63,6 +63,9 @@ type API struct {
 	// CheckIgnores hide SAN health check findings that are known and accepted
 	// (a host that is single-HBA on purpose). Set from the Health checks page.
 	CheckIgnores []CheckIgnore `yaml:"check_ignores"`
+	// GoldenRules: config sections every MDS switch (of one fabric, or of
+	// both) must have alike (docs/config-backup.md). Empty: the built-in rules.
+	GoldenRules []GoldenRule `yaml:"golden_rules"`
 	// Apps is no longer used (the Apps page was removed, 2026-12). Still
 	// parsed, so an old config.yaml or settings overlay with apps loads.
 	Apps Apps `yaml:"apps"`
@@ -106,6 +109,14 @@ type AI struct {
 }
 
 // OwnerRule turns a name into an owner, e.g. match '^SG_([A-Z0-9]+)_' owner '$1'.
+// GoldenRule says every switch in scope must have the same lines under the
+// top-level running-config lines that start with Match (and their sub-lines).
+type GoldenRule struct {
+	Name   string `yaml:"name" json:"name"`
+	Match  string `yaml:"match" json:"match"`                       // e.g. "feature ", "port-monitor", "ntp server"
+	Fabric string `yaml:"fabric,omitempty" json:"fabric,omitempty"` // "A", "B" or "" (both fabrics)
+}
+
 // CheckIgnore hides the findings of one check whose object matches.
 type CheckIgnore struct {
 	Check  string `yaml:"check" json:"check"`   // check id, e.g. host_single_hba

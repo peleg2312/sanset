@@ -583,6 +583,7 @@ func Build(sc Scale) *Estate {
 		used := t * (0.45 + 0.45*frac(a+"u"))
 		e.SRPs = append(e.SRPs, SRPInfo{Array: a, Name: "SRP_1", Total: t, Used: used, Subscribed: used * (1.3 + frac(a+"s")), PerDay: t * 0.0008 * (0.2 + 2*frac(a+"g"))})
 	}
+	e.configs(time.Now()) // after the zones: the configs list them
 	return e
 }
 
