@@ -122,9 +122,28 @@ func (s *Server) RunIncidents(ctx context.Context) {
 		}
 		select {
 		case <-ctx.Done():
+			s.releaseIncidents()
 			return
 		case <-tick.C:
 		}
+	}
+}
+
+// releaseIncidents gives up the lease when the pod stops (a rolling
+// upgrade), so another replica computes at once instead of after the lease.
+func (s *Server) releaseIncidents() {
+	eng := s.Incidents.Engine
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := eng.Update(ctx, func(st *incidents.State) (bool, error) {
+		if st.Owner != eng.Self {
+			return false, nil
+		}
+		st.Owner, st.OwnerUntil = "", time.Time{}
+		return true, nil
+	})
+	if err != nil {
+		slog.Warn("incidents: releasing the lease", "err", err)
 	}
 }
 
@@ -177,12 +196,12 @@ func (s *Server) incidentCycle(ctx context.Context, now time.Time) error {
 		return err
 	}
 	full := s.incidentSignals(ctx, ref.Snap, idx, st, now)
-	_, err = eng.Update(ctx, func(st *incidents.State) (bool, error) {
+	st, err = eng.Update(ctx, func(st *incidents.State) (bool, error) {
 		if !eng.Mine(st, now) {
 			return false, nil // another replica took over meanwhile
 		}
 		eng.Claim(st, now)
-		incidents.Apply(st, now, incidents.Observation{Full: full}, eng.Params)
+		incidents.Apply(st, now, incidents.Observation{Full: full, Remap: remapAlerts(st, idx)}, eng.Params)
 		st.Computed = now
 		st.Sources = st.Sources[:0]
 		for k := range full {
@@ -195,8 +214,32 @@ func (s *Server) incidentCycle(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	s.recordClosed(ctx, st, now) // incident memory: a record per closed incident
 	s.nameIncidents(ctx, now)
 	return nil
+}
+
+// remapAlerts: active Grafana alerts filed under their own name because
+// their labels named nothing known when they came in (no snapshot yet on a
+// fresh install or a new pod, an object added since), now mapped by the
+// labels they were sent with. Apply moves them to where they belong.
+func remapAlerts(st *incidents.State, idx *topology.Elements) []incidents.Signal {
+	var out []incidents.Signal
+	for _, in := range st.Incidents {
+		if !in.Open() {
+			continue
+		}
+		for _, m := range in.Members {
+			if m.Source != incidents.SrcGrafana || !m.Active() || !incidents.Unmapped(m.Element) || len(m.Labels) == 0 {
+				continue
+			}
+			if el, elems := alertElements(m.Labels, idx); el != "" {
+				m.Element, m.Subjects, m.Elements, m.Above = el, nil, elems, idx.Up(el)
+				out = append(out, m)
+			}
+		}
+	}
+	return out
 }
 
 // fillBlast sets the blast radius of every open incident (and of closed
@@ -699,7 +742,10 @@ func (s *Server) alertsGrafana(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("webhook off: set api.incidents.webhook_token_file"))
 		return
 	}
-	got := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	got := strings.TrimSpace(r.Header.Get("Authorization")) // a bare token too
+	if scheme, tok, ok := strings.Cut(got, " "); ok && strings.EqualFold(scheme, "Bearer") {
+		got = strings.TrimSpace(tok) // the scheme is case-insensitive (RFC 9110)
+	}
 	if _, pw, ok := r.BasicAuth(); ok {
 		got = pw
 	}
@@ -897,7 +943,7 @@ func (s *Server) incidentsList(w http.ResponseWriter, r *http.Request) {
 	}
 	text := strings.ToLower(q.Get("q"))
 	out := incidentsResp{Incidents: []IncidentRow{}, Sources: append([]string{}, st.Sources...), Where: c.Engine.Store.Where(),
-		Webhook: len(c.tokens()) > 0, Model: s.aiModel() != nil, Configured: true}
+		Webhook: len(c.tokens()) > 0, Model: s.aiModelFor(FeatIncidentTitles) != nil, Configured: true}
 	if !st.Computed.IsZero() {
 		t := st.Computed
 		out.Computed = &t
@@ -1107,7 +1153,7 @@ func (s *Server) incidentBlastText(st *incidents.State) []byte {
 // have none (at most incTitles per cycle). The title only names; the
 // element, members and numbers stay SANset's.
 func (s *Server) nameIncidents(ctx context.Context, now time.Time) {
-	mc := s.aiModel()
+	mc := s.aiModelFor(FeatIncidentTitles)
 	if mc == nil || s.Incidents == nil {
 		return
 	}
@@ -1127,15 +1173,23 @@ func (s *Server) nameIncidents(ctx context.Context, now time.Time) {
 		for _, m := range in.Members[:min(len(in.Members), 12)] {
 			fmt.Fprintf(&b, "- [%s] %s\n", m.Source, m.Title)
 		}
-		tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		rctx, rec := s.startAIRun(ctx, FeatIncidentTitles, mc.Name(), in.ID+": "+in.Element)
+		tctx, cancel := context.WithTimeout(rctx, 30*time.Second)
 		args, err := mc.Extract(tctx, incTitleSystem, b.String(), incTitleTool)
 		cancel()
 		if err != nil {
+			rec.finish("", nil, err, nil)
 			slog.Info("incidents: no model title", "id", in.ID, "err", shortErr(err))
 			continue
 		}
-		if t, _ := args["title"].(string); strings.TrimSpace(t) != "" {
-			titles[in.ID] = clipTitle(strings.TrimSpace(t))
+		t, _ := args["title"].(string)
+		t = strings.TrimSpace(t)
+		// A title is a name, never a finding: one with a number or name the
+		// signals do not hold is dropped, and SANset's own title stays.
+		g := s.guardText(ctx, FeatIncidentTitles, t, []string{b.String()})
+		rec.finish(t, nil, nil, g)
+		if t != "" && (g == nil || len(g.Unsupported) == 0) {
+			titles[in.ID] = clipTitle(t)
 		}
 	}
 	if len(titles) == 0 {

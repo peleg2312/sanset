@@ -600,10 +600,15 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	})
 	if len(invs) > 0 {
 		rec.R.Version = invs[0].Version
-		perFI, uplinks := map[string]int{}, 0
+		perFI, uplinks, breakout := map[string]int{}, 0, 0
 		for _, inv := range invs {
 			rec.R.Objects += len(inv.VHBAs)
 			uplinks += len(inv.Uplinks)
+			for _, u := range inv.Uplinks {
+				if strings.Count(u.Port, "/") == 2 {
+					breakout++
+				}
+			}
 			for _, v := range inv.VHBAs {
 				perFI[v.FI]++
 			}
@@ -613,7 +618,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		}
 		rec.R.Note("domains", strconv.Itoa(len(invs)))
 		rec.R.Note("vhbas", fmt.Sprintf("FI-A %d, FI-B %d", perFI["A"], perFI["B"]))
-		rec.R.Note("fc uplinks", strconv.Itoa(uplinks))
+		rec.R.Note("fc uplinks", fmt.Sprintf("%d, %d on breakout ports (6536 FI)", uplinks, breakout))
 	}
 	return rec.Finish(err)
 }

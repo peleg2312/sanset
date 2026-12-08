@@ -22,6 +22,8 @@ const val = (v: number | null, unit: string) => (v == null ? "—" : unit === "%
 function objKey(o: WIOption) {
   if (o.Kind === "sg") return `sg:${o.System}/${o.Name}`;
   if (o.Kind === "namespace") return `namespace:${o.System}/${o.Name}`;
+  // Volume names repeat across PowerFlex systems and NetApp clusters/SVMs (System is "cluster/svm"): name the one picked.
+  if ((o.Kind === "pfvol" || o.Kind === "navol") && o.System) return `${o.Kind}:${o.System}/${o.Name}`;
   return `${o.Kind}:${o.Name}`;
 }
 
@@ -227,7 +229,7 @@ export function WhatIfPage() {
                 <label>MB/s<input className="inp sm wi-n" type="number" min={0} value={u.mbs || ""} onChange={(e) => set({ mbs: Number(e.target.value) })} /></label>
                 <label>Size GB<input className="inp sm wi-n" type="number" min={0} value={u.size || ""} onChange={(e) => set({ size: Number(e.target.value) })} /></label>
                 <label>Host cluster<input className="inp sm" list="wi-clusters" value={u.cluster} onChange={(e) => set({ cluster: e.target.value })} placeholder="for path fit" /></label>
-                <datalist id="wi-clusters">{clusters.map((c) => <option key={c.Name} value={c.Name}>{c.Extra}</option>)}</datalist>
+                <datalist id="wi-clusters">{clusters.map((c) => <option key={c.System + "/" + c.Name} value={c.System ? `${c.System}/${c.Name}` : c.Name}>{c.Extra}</option>)}</datalist>
               </>}
               {action !== "scale" && <>
                 <label>{action === "new" ? "Array (empty: rank all)" : "To array or pool"}
