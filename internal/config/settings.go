@@ -141,6 +141,7 @@ type Overlay struct {
 	Apps       *Apps          `yaml:"apps,omitempty" json:"apps,omitempty"`
 	Thresholds *Thresholds    `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
 	AI         *AIOverlay     `yaml:"ai,omitempty" json:"ai,omitempty"`
+	Auth       *AuthOverlay   `yaml:"auth,omitempty" json:"auth,omitempty"`
 	// Metrics is the planned metrics database. It is not applied to the
 	// running config: it takes effect with helm upgrade (MetricsDB).
 	Metrics *MetricsDB `yaml:"metrics_db,omitempty" json:"metrics_db,omitempty"`
@@ -153,6 +154,19 @@ type AIOverlay struct {
 	BaseURL   string `yaml:"base_url" json:"base_url"`
 	Model     string `yaml:"model" json:"model"`
 	KeyHeader string `yaml:"key_header" json:"key_header"`
+}
+
+// AuthOverlay is the part of api.auth the UI may change. The session key
+// and session length stay as config.yaml has them. No password is kept:
+// SANset binds as the person signing in.
+type AuthOverlay struct {
+	LDAPURLs   []string `yaml:"ldap_urls" json:"ldap_urls"`
+	Domain     string   `yaml:"domain" json:"domain"`
+	Group      string   `yaml:"group" json:"group"`
+	AdminGroup string   `yaml:"admin_group" json:"admin_group"`
+	BaseDN     string   `yaml:"base_dn,omitempty" json:"base_dn"`
+	StartTLS   bool     `yaml:"start_tls,omitempty" json:"start_tls"`
+	CAFile     string   `yaml:"ca_file,omitempty" json:"ca_file"`
 }
 
 // Change is one saved edit, newest last.
@@ -188,6 +202,9 @@ func (o *Overlay) Sections() []string {
 	}
 	if o.AI != nil {
 		out = append(out, "ai")
+	}
+	if o.Auth != nil {
+		out = append(out, "auth")
 	}
 	if o.Metrics != nil {
 		out = append(out, "metrics")
@@ -276,6 +293,11 @@ func (o *Overlay) Apply(base *Config) *Config {
 	if o.AI != nil {
 		c.API.AI.BaseURL, c.API.AI.Model, c.API.AI.KeyHeader = o.AI.BaseURL, o.AI.Model, o.AI.KeyHeader
 	}
+	if a := o.Auth; a != nil {
+		c.API.Auth.LDAPURLs = append([]string(nil), a.LDAPURLs...)
+		c.API.Auth.Domain, c.API.Auth.Group, c.API.Auth.AdminGroup = a.Domain, a.Group, a.AdminGroup
+		c.API.Auth.BaseDN, c.API.Auth.StartTLS, c.API.Auth.CAFile = a.BaseDN, a.StartTLS, a.CAFile
+	}
 	return &c
 }
 
@@ -300,12 +322,18 @@ func Effective(raw *Config) (*Config, error) {
 // that file or variable), so a UI edit can never send another secret
 // to a source.
 func CheckOverlay(base *Config, o *Overlay) error {
-	if o == nil || o.Sources == nil {
+	if o == nil {
 		return nil
 	}
 	dir := base.API.Settings.SecretsDir
 	if dir == "" {
 		dir = "/etc/sanset/secrets"
+	}
+	if a := o.Auth; a != nil && a.CAFile != "" && a.CAFile != base.API.Auth.CAFile && !underDir(a.CAFile, dir, CADir) {
+		return fmt.Errorf("auth: ca_file must be under %s or %s", dir, CADir)
+	}
+	if o.Sources == nil {
+		return nil
 	}
 	files, envs := map[string]bool{}, map[string]bool{}
 	for _, s := range base.Sources {
@@ -315,16 +343,7 @@ func CheckOverlay(base *Config, o *Overlay) error {
 	own := map[string]bool{base.API.Auth.SessionKeyFile: true, base.API.MCP.TokensFile: true, base.API.AI.KeyFile: true, base.API.Metrics.PasswordFile: true, base.Collector.Metrics.PasswordFile: true}
 	delete(own, "")
 	under := func(p string, dirs ...string) bool {
-		if p == "" || files[p] {
-			return true
-		}
-		c := filepath.Clean(p)
-		for _, d := range dirs {
-			if filepath.IsAbs(c) && strings.HasPrefix(c, filepath.Clean(d)+string(filepath.Separator)) {
-				return true
-			}
-		}
-		return false
+		return p == "" || files[p] || underDir(p, dirs...)
 	}
 	var errs []error
 	for _, s := range *o.Sources {
@@ -341,6 +360,16 @@ func CheckOverlay(base *Config, o *Overlay) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func underDir(p string, dirs ...string) bool {
+	c := filepath.Clean(p)
+	for _, d := range dirs {
+		if filepath.IsAbs(c) && strings.HasPrefix(c, filepath.Clean(d)+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 // LoadState reads config.yaml and the Settings overlay named in it.

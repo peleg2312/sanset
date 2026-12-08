@@ -3,6 +3,8 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -40,5 +42,51 @@ func TestThresholdsValidate(t *testing.T) {
 	th.PortWarn = 95
 	if len(th.validate()) == 0 {
 		t.Fatal("warn above bad accepted")
+	}
+}
+
+func TestAuthOverlay(t *testing.T) {
+	base := &Config{API: API{Auth: Auth{LDAPURLs: []string{"ldaps://old:636"}, Domain: "old.local", Group: "Old", SessionKeyFile: "/k", CAFile: "/etc/sanset/ca/old.pem"}}}
+	for _, tc := range []struct {
+		name    string
+		ov      *AuthOverlay
+		urls    string
+		group   string
+		admin   string
+		keyFile string
+		on      bool
+		bad     bool // CheckOverlay refuses
+	}{
+		{name: "none", ov: nil, urls: "ldaps://old:636", group: "Old", keyFile: "/k", on: true},
+		{name: "replaces", ov: &AuthOverlay{LDAPURLs: []string{"ldaps://dc1:636", "ldaps://dc2:636"}, Domain: "corp.local", Group: "Users", AdminGroup: "Admins"},
+			urls: "ldaps://dc1:636,ldaps://dc2:636", group: "Users", admin: "Admins", keyFile: "/k", on: true},
+		{name: "fresh install", ov: &AuthOverlay{}, keyFile: "/k"},
+		{name: "ca under /etc/sanset/ca", ov: &AuthOverlay{LDAPURLs: []string{"ldaps://dc1:636"}, CAFile: "/etc/sanset/ca/ad.pem"}, urls: "ldaps://dc1:636", keyFile: "/k", on: true},
+		{name: "ca elsewhere", ov: &AuthOverlay{LDAPURLs: []string{"ldaps://dc1:636"}, CAFile: "/etc/passwd"}, urls: "ldaps://dc1:636", keyFile: "/k", on: true, bad: true},
+		{name: "ca as config.yaml", ov: &AuthOverlay{LDAPURLs: []string{"ldaps://dc1:636"}, CAFile: "/etc/sanset/ca/old.pem"}, urls: "ldaps://dc1:636", keyFile: "/k", on: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := &Overlay{Auth: tc.ov}
+			c := o.Apply(base)
+			a := c.API.Auth
+			if got := strings.Join(a.LDAPURLs, ","); got != tc.urls || a.Group != tc.group || a.AdminGroup != tc.admin || a.SessionKeyFile != tc.keyFile || a.Enabled() != tc.on {
+				t.Fatalf("applied: %+v", a)
+			}
+			if err := CheckOverlay(base, o); (err != nil) != tc.bad {
+				t.Fatalf("check: %v", err)
+			}
+			if base.API.Auth.Group != "Old" || base.API.Auth.LDAPURLs[0] != "ldaps://old:636" {
+				t.Fatal("base changed")
+			}
+			// Round trip through YAML; the section is listed.
+			b, err := MarshalOverlay(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			back, err := ParseOverlay(b)
+			if err != nil || (tc.ov != nil) != (back.Auth != nil) || (tc.ov != nil) != slices.Contains(back.Sections(), "auth") {
+				t.Fatalf("round trip: %v %s", err, b)
+			}
+		})
 	}
 }
