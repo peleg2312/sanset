@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,8 +48,12 @@ func groupKeys(gs []string, array string) []string {
 func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot) (any, error) {
 	q := r.URL.Query()
 	f := topology.LUNFilter{Q: q.Get("q"), Kind: q.Get("kind"), Array: q.Get("array"), PFVolume: q.Get("pfvolume")}
+	// mingb: only LUNs of at least this many GiB.
+	if gb, err := strconv.ParseFloat(q.Get("mingb"), 64); err == nil && gb > 0 && gb < 1<<30 {
+		f.MinBytes = int64(gb * (1 << 30))
+	}
 	// The cache keys below end in appKey, so filters added later ride on it.
-	appKey := fmt.Sprintf("|%q", f.PFVolume)
+	appKey := fmt.Sprintf("|%q|%d", f.PFVolume, f.MinBytes)
 	if q.Get("slow") == "1" {
 		// Devices in storage groups that are slow now, slowest group first.
 		if s.Metrics == nil {

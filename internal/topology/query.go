@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 )
 
 // Page asks for one page of a list. Sort is a column key from the list's
@@ -58,6 +60,7 @@ type VMFilter struct {
 	Host     string
 	HasRDM   bool
 	Problems bool     // a path whose host does not see the LUN, no host, or storage on one fabric only
+	Array    string   // a path reaches a LUN on this PowerMax array, NetApp cluster or PowerFlex system
 	Names    []string // when not nil, only VMs with these names
 	IDs      []int64  // when not nil, only VMs with these row ids (an app filter)
 }
@@ -80,6 +83,11 @@ func vmWhere(f VMFilter) (string, []any) {
 	}
 	if f.HasRDM {
 		where = append(where, "v.rdm_count > 0")
+	}
+	if f.Array != "" {
+		// Driven from the LUNs of the array (luns_sys, then vm_paths_lun).
+		where = append(where, "v.id IN (SELECT p.vm_id FROM vm_paths p WHERE p.lun_id IN (SELECT l.id FROM luns l WHERE l.sys = ? OR l.pm_array = ?))")
+		args = append(args, f.Array, f.Array)
 	}
 	if f.Problems {
 		where = append(where, "v.problem = 1") // no host, one fabric, or a path whose host does not see the LUN
@@ -404,7 +412,13 @@ type LUNFilter struct {
 	NAAs           []string // when not nil, only these LUNs
 	IDs            []int64  // when not nil, only LUNs with these row ids (an app filter)
 	PFVolume       string   // "system/volume": the device of this PowerFlex volume (names repeat across systems)
+	MinBytes       int64    // at least this size (luns.size_bytes); 0: any
 }
+
+// KindOrphan is a LUN list filter, not a stored kind: devices no VM, datastore
+// or PV uses (unused or no_host), the "orphan LUNs" people ask for.
+const KindOrphan = "orphan"
+
 
 // lunWhere turns a filter into a WHERE clause over luns l, and a join that
 // gives each LUN its rank rk.r: the position of its first storage group in
@@ -467,8 +481,13 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 	if f.NAA != "" {
 		where, args = append(where, "l.naa = ?"), append(args, f.NAA)
 	}
+	if f.MinBytes > 0 {
+		where, args = append(where, "l.size_bytes >= ?"), append(args, f.MinBytes)
+	}
 	if f.Kind == "stale_rdm" {
 		where = append(where, "l.rdm_no_hosts = 1")
+	} else if f.Kind == KindOrphan {
+		where = append(where, "l.kind IN ('"+kuparashit.KindUnused+"', '"+KindNoHost+"')")
 	} else if f.Kind != "" {
 		where, args = append(where, "l.kind = ?"), append(args, f.Kind)
 	}
