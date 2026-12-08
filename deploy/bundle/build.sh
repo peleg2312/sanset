@@ -15,6 +15,12 @@
 #                     virtual IP, k3s-selinux rpms for el8/el9 (K3S=0 to leave out)
 # Needs: go, node/npm, curl, docker or podman (ENGINE=podman). helm on the build
 # machine is optional (the downloaded linux one is used if there is none).
+# Build machines behind a filtering proxy:
+#   HELM_BIN=/path/helm   use this linux helm instead of downloading get.helm.sh
+#                         (e.g. built with: CGO_ENABLED=0 go install helm.sh/helm/v4/cmd/helm@$HELM_VERSION)
+#   PULL_MIRROR=mirror.gcr.io   pull docker.io images through this mirror (same digests)
+#   KUBE_VIP_PULL=docker.io/plndr/kube-vip   kube-vip's own Docker Hub copy when ghcr.io is blocked
+#                         (saved under its ghcr.io name, which the manifest uses)
 # EXTERNAL lists what the site already runs, whose images stay out. Default
 # "harvest": the site runs its own Harvest VM and SANset only reads it.
 # EXTERNAL="harvest victoriametrics" also drops VictoriaMetrics; EXTERNAL= keeps
@@ -67,18 +73,29 @@ install -m 0755 bin/sanset "$out/bin/sanset"
 
 # Helm, checked against its published sha256.
 tmp=$(mktemp -d) && trap 'rm -rf "$tmp"' EXIT
-helm_tgz=helm-$HELM_VERSION-linux-$arch.tar.gz
-curl -fsSL --retry 3 -o "$tmp/$helm_tgz" "https://get.helm.sh/$helm_tgz"
-curl -fsSL --retry 3 -o "$tmp/$helm_tgz.sha256sum" "https://get.helm.sh/$helm_tgz.sha256sum"
-(cd "$tmp" && sha256sum -c --quiet "$helm_tgz.sha256sum")
-tar -xzf "$tmp/$helm_tgz" -C "$tmp" "linux-$arch/helm"
-install -m 0755 "$tmp/linux-$arch/helm" "$out/bin/helm"
+if [ -n "${HELM_BIN:-}" ]; then
+  "$HELM_BIN" version --short | grep -q "^${HELM_VERSION}" ||
+    { echo "HELM_BIN $HELM_BIN is not helm $HELM_VERSION ($("$HELM_BIN" version --short))"; exit 1; }
+  install -m 0755 "$HELM_BIN" "$out/bin/helm"
+else
+  helm_tgz=helm-$HELM_VERSION-linux-$arch.tar.gz
+  curl -fsSL --retry 3 -o "$tmp/$helm_tgz" "https://get.helm.sh/$helm_tgz"
+  curl -fsSL --retry 3 -o "$tmp/$helm_tgz.sha256sum" "https://get.helm.sh/$helm_tgz.sha256sum"
+  (cd "$tmp" && sha256sum -c --quiet "$helm_tgz.sha256sum")
+  tar -xzf "$tmp/$helm_tgz" -C "$tmp" "linux-$arch/helm"
+  install -m 0755 "$tmp/linux-$arch/helm" "$out/bin/helm"
+fi
 HELM=${HELM:-helm}
 command -v "$HELM" > /dev/null || HELM=$out/bin/helm
 
 images=("sanset/sanset:$VERSION")
 while read -r local remote; do
-  "$ENGINE" pull --platform "$PLATFORM" "$remote"
+  if [ -n "${PULL_MIRROR:-}" ] && [[ $remote == docker.io/* ]]; then
+    "$ENGINE" pull --platform "$PLATFORM" "$PULL_MIRROR/${remote#docker.io/}"
+    "$ENGINE" tag "$PULL_MIRROR/${remote#docker.io/}" "$remote"
+  else
+    "$ENGINE" pull --platform "$PLATFORM" "$remote"
+  fi
   "$ENGINE" tag "$remote" "$local"
   images+=("$local")
 done < <(EXTERNAL="$EXTERNAL" deploy/bundle/images.sh)
@@ -111,7 +128,12 @@ if [ "$K3S" = 1 ]; then
   done
   # kube-vip: the UI's virtual IP (docs/deploy.md "Reaching the UI: a virtual IP"). k3s imports
   # the tar at start; install.sh writes the manifest only when VIP is set.
-  "$ENGINE" pull --platform "$PLATFORM" "ghcr.io/kube-vip/kube-vip:$KUBE_VIP_VERSION"
+  if [ -n "${KUBE_VIP_PULL:-}" ]; then
+    "$ENGINE" pull --platform "$PLATFORM" "$KUBE_VIP_PULL:$KUBE_VIP_VERSION"
+    "$ENGINE" tag "$KUBE_VIP_PULL:$KUBE_VIP_VERSION" "ghcr.io/kube-vip/kube-vip:$KUBE_VIP_VERSION"
+  else
+    "$ENGINE" pull --platform "$PLATFORM" "ghcr.io/kube-vip/kube-vip:$KUBE_VIP_VERSION"
+  fi
   "$ENGINE" save -o "$out/k3s/kube-vip.tar" "ghcr.io/kube-vip/kube-vip:$KUBE_VIP_VERSION"
   sed "s/__TAG__/$KUBE_VIP_VERSION/" deploy/bundle/kube-vip.yaml > "$out/k3s/kube-vip.yaml"
 fi

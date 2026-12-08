@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -110,6 +111,9 @@ func (c *fakeCluster) deployedApp() string {
 		if c.revs[i].Status == "deployed" {
 			return c.revs[i].AppVersion
 		}
+	}
+	if len(c.revs) > 0 { // a failed last action: the pods run what it left
+		return c.revs[len(c.revs)-1].AppVersion
 	}
 	return ""
 }
@@ -344,8 +348,15 @@ func (c *fakeCluster) helm(ctx context.Context, args []string) ([]byte, error) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		rev, _ := strconv.Atoi(args[2])
+		if _, ok := c.cms["sanset-incidents"]; ok && !slices.Contains(args, "--force-conflicts") {
+			// Helm 4 (server-side apply) against a ConfigMap the api wrote.
+			return nil, fail("helm rollback", 1, `Error: conflict occurred while applying object sanset/sanset-incidents /v1, Kind=ConfigMap: Apply failed with 1 conflict: conflict with "Go-http-client" using v1: .data.state`)
+		}
 		for _, r := range c.revs {
 			if r.Revision == rev {
+				if _, ok := c.cms["sanset-incidents"]; ok {
+					c.cms["sanset-incidents"] = map[string]string{"state": ""} // the old revision's copy
+				}
 				c.deploy(r.AppVersion)
 				if v, ok := c.revSettings[rev]; ok {
 					c.cms["sanset-settings"] = map[string]string{"settings.yaml": v}

@@ -14,6 +14,7 @@
 #   ./install.sh node init|join set up this node only (cluster does it; the join one-liner
 #                               runs "node join")
 #   ./install.sh status         health summary of the cluster and SANset
+#   ./install.sh support        read-only tarball of logs and state from the nodes (no Secrets)
 # Plain-language guide: docs/deploy.md "Install the 3 nodes".
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -84,6 +85,9 @@ check_env() {
   case $JOIN in ssh | manual) ;; *) die "JOIN is '$JOIN': use ssh or manual" ;; esac
 }
 
+# same_file A B: same bytes. Not cmp: diffutils is not on every minimal RHEL.
+same_file() { [ "$(sha256sum < "$1")" = "$(sha256sum < "$2")" ]; }
+
 is_ipv4() {
   local IFS=. o
   # shellcheck disable=SC2206
@@ -111,18 +115,25 @@ current_flannel() {
   echo "${b:-vxlan}"
 }
 
-# pick_flannel: FLANNEL_BACKEND if set, the one in use, else host-gw when every
-# node is on node 1's own subnet (plain routing, no VXLAN wrapping: less CPU per
-# packet, full 1500 MTU; k3s docs: needs layer 2 between the nodes), else vxlan.
+# pick_flannel: the backend in use (a re-run never switches), else vxlan, k3s'
+# default. vxlan wraps pod traffic in node-to-node UDP, so it passes anything that
+# filters by IP between the VMs (NSX SpoofGuard, a distributed firewall by IP,
+# switch IP source guard): proven in the offline rig, where such a filter dropped
+# every host-gw packet and pods on different nodes could not reach each other
+# (DNS timeouts, api never ready). FLANNEL_BACKEND=host-gw (plain routing: less
+# CPU per packet) only when every node is on node 1's own subnet.
 pick_flannel() {
   local cur ip
-  [ -n "${FLANNEL_BACKEND:-}" ] && { echo "$FLANNEL_BACKEND"; return; }
   cur=$(current_flannel)
   [ -n "$cur" ] && { echo "$cur"; return; }
-  for ip in "${NODE_LIST[@]}"; do
-    on_link "$ip" || { echo vxlan; return; }
-  done
-  echo host-gw
+  case ${FLANNEL_BACKEND:-vxlan} in
+    host-gw)
+      for ip in "${NODE_LIST[@]}"; do
+        on_link "$ip" || { echo "FLANNEL_BACKEND=host-gw needs every node on node 1's subnet ($ip is routed): using vxlan" >&2; echo vxlan; return; }
+      done
+      echo host-gw ;;
+    *) echo "${FLANNEL_BACKEND:-vxlan}" ;;
+  esac
 }
 
 # k3s_cidrs: k3s' IPv4 pod and service networks (config.yaml, else 10.42.0.0/16 10.43.0.0/16).
@@ -193,11 +204,19 @@ kubelet-arg+:
   - system-reserved=cpu=1,memory=2Gi,ephemeral-storage=10Gi
   - kube-reserved=cpu=1,memory=2Gi
   - eviction-hard=memory.available<500Mi,nodefs.available<10%,imagefs.available<10%
+YAML
+  # Kubernetes 1.35+ refuses cgroup v1 (RHEL 8's default) unless told otherwise.
+  # Inside the one kubelet-arg list: a second list would be a duplicate YAML key.
+  cgroup_v2 || echo "  - fail-cgroupv1=false # cgroup v1 here (RHEL 8): allowed until switched to v2"
+  cat << 'YAML'
 etcd-snapshot-schedule-cron: "0 */6 * * *"
 etcd-snapshot-retention: 28
 YAML
   echo "flannel-backend: ${FLANNEL_BACKEND:-vxlan}"
 }
+
+# cgroup_v2: this node runs the unified cgroup hierarchy (CGROUP_FS for tests).
+cgroup_v2() { [ "$(stat -fc %T "${CGROUP_FS:-/sys/fs/cgroup}" 2> /dev/null)" = cgroup2fs ]; }
 
 # ---------------------------------------------------------------- checks
 
@@ -215,6 +234,10 @@ line() {
   return 0
 }
 
+# node_name: the name k3s gives this node: the kernel hostname, lowercased (k3s
+# lowercases it). uname, not hostname: minimal RHEL images can lack the hostname tool.
+node_name() { uname -n | tr '[:upper:]' '[:lower:]'; }
+
 # valid_node_name NAME: Kubernetes node names are lowercase DNS names.
 valid_node_name() {
   [[ $1 =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$ ]] && [ ${#1} -le 253 ]
@@ -224,7 +247,7 @@ valid_node_name() {
 check() {
   CHECK_FAILS=0 CHECK_WARNS=0
   local host el os cpu mem disk dir me used p k3s_up=0
-  host=$(hostname)
+  host=$(node_name)
   echo "Checks on $host"
   if [ "$(id -u)" = 0 ]; then line ok "running as root"; else line FAIL "not root" "run with sudo"; fi
 
@@ -253,11 +276,25 @@ check() {
     if [ "$(timedatectl show -p NTPSynchronized --value 2> /dev/null)" = yes ]; then line ok "clock NTP-synchronized"
     else line FAIL "clock not NTP-synchronized" "point chronyd at the site NTP servers (/etc/chrony.conf), systemctl restart chronyd, wait a minute"; fi
   else line WARN "no timedatectl: cannot tell if the clock is synced" "make sure chronyd/ntpd runs"; fi
-  if [ "$(stat -fc %T /sys/fs/cgroup 2> /dev/null)" = cgroup2fs ]; then line ok "cgroup v2"
-  else line WARN "cgroup v1" "RHEL 8 default; Kubernetes is dropping v1: grubby --update-kernel=ALL --args=systemd.unified_cgroup_hierarchy=1, reboot"; fi
+  if cgroup_v2; then line ok "cgroup v2"
+  else line WARN "cgroup v1 (RHEL 8 default): k3s is set to allow it" "better: switch to v2 before installing: grubby --update-kernel=ALL --args=systemd.unified_cgroup_hierarchy=1, reboot"; fi
   if findmnt -no OPTIONS /tmp 2> /dev/null | tr ',' '\n' | grep -qx noexec; then
     line FAIL "/tmp is mounted noexec" "remount /tmp without noexec (k3s runs helpers from it)"
   else line ok "/tmp allows exec"; fi
+  # Inodes: containerd's image layers are many small files; a filesystem made
+  # with few inodes (ext4 -T largefile) fills up with GBs still free.
+  local inodes
+  inodes=$(df -i --output=iavail "$dir" 2> /dev/null | tail -1 | tr -dc 0-9)
+  if [ -n "$inodes" ] && [ "$inodes" -gt 0 ] && [ "$inodes" -lt 1000000 ]; then
+    line WARN "only $inodes free inodes for $dir" "images and VictoriaMetrics need many files: use XFS (RHEL default) or more inodes"
+  fi
+  # A proxy in the environment goes into k3s' service file (its installer copies
+  # it). Nothing is pulled from the internet, so it is never needed here.
+  local pv
+  pv=$(env | grep -iE '^(https?|all)_proxy=.' | cut -d= -f1 | tr '\n' ' ' || true)
+  if [ -n "$pv" ]; then
+    line WARN "proxy set in the environment ($pv)" "k3s is installed without it (nothing here needs the internet); SANset pods never see it"
+  fi
 
   if ! valid_node_name "$host"; then
     line FAIL "hostname '$host' is not a valid Kubernetes node name" "lowercase letters, digits, '-' and '.': hostnamectl set-hostname sanset-01"
@@ -322,6 +359,10 @@ check() {
   if systemctl is-active -q k3s 2> /dev/null; then
     k3s_up=1
     line ok "k3s already running here (kept)"
+  elif systemctl cat k3s > /dev/null 2>&1; then
+    # Installed but failing (a restart loop holds its own ports between tries).
+    k3s_up=1
+    line WARN "k3s is installed here but not running" "the install restarts it; if it fails again: journalctl -u k3s -n 200"
   fi
   if [ $k3s_up = 0 ]; then
     used=$(ss -Hltn 2> /dev/null | awk '{print $4}' | sed 's/.*://' | sort -u)
@@ -337,6 +378,27 @@ check() {
 }
 
 # ---------------------------------------------------------------- one node
+
+# Written once k3s on this node was Ready: from then on its etcd holds the cluster.
+READY_MARK=${READY_MARK:-/var/lib/sanset/k3s-ready}
+
+# reset_unborn_etcd: k3s' very first start on a node can fail half way (a missing
+# kernel setting, a wrong flag). Its etcd folder is then left without the cluster's
+# bootstrap data, and every later start fails with "no bootstrap data found in
+# datastore", so running the install again could never fix the node. Only on a
+# node that was never Ready (no READY_MARK) and that logs exactly that, the empty
+# etcd folder is moved aside (never deleted) so k3s starts fresh.
+reset_unborn_etcd() {
+  local db=/var/lib/rancher/k3s/server/db
+  [ -d "$db" ] && [ ! -f "$READY_MARK" ] || return 0
+  # grep without -q: with pipefail, -q quitting early fails the pipe on a long log.
+  journalctl -u k3s --no-pager -n 400 2> /dev/null | grep "no bootstrap data found in datastore" > /dev/null || return 0
+  local aside
+  aside=$db.failed-$(date +%Y%m%d%H%M%S)
+  systemctl stop k3s 2> /dev/null || true
+  mv "$db" "$aside"
+  echo "k3s' first start here had failed and left an empty etcd: moved it to $aside, starting fresh"
+}
 
 # wait_node_ready NAME MINUTES
 wait_node_ready() {
@@ -366,7 +428,7 @@ node_setup() {
   case $role in init | join) ;; *) die "usage: ./install.sh node init|join" ;; esac
   if [ -z "${SKIP_CHECK:-}" ]; then check || die "fix the FAIL lines above, then run again"; fi
   me=$(my_ip)
-  host=$(hostname)
+  host=$(node_name)
   token=${SANSET_TOKEN:-$(current_token)}
   [ -n "$token" ] || { [ "$role" = init ] && token=$(new_token); }
   local had
@@ -382,13 +444,23 @@ node_setup() {
     h=${h%:*}
     timeout 5 bash -c "exec 3<>/dev/tcp/$h/6443" 2> /dev/null ||
       die "cannot reach node 1 at $h:6443. Is k3s up there, and does the network/firewall allow 6443/tcp between the nodes?"
+    # Clocks: etcd members more than a second or two apart misbehave. The
+    # SSH install checks it; a pasted join line checks it here, against the
+    # Date of node 1's API server.
+    local d1 skew
+    d1=$(curl -sk -m 5 -o /dev/null -D - "https://$h:6443/ping" 2> /dev/null | sed -n 's/^[Dd]ate: *//p' | tr -d '\r')
+    if [ -n "$d1" ]; then
+      skew=$(($(date +%s) - $(date -d "$d1" +%s)))
+      [ ${skew#-} -le 2 ] || die "this clock is ${skew}s off node 1: fix NTP (chronyc tracking) on both, then run again"
+      echo "clock within 2 s of node 1"
+    fi
   fi
 
   tmp=$(mktemp)
   render_dropin "$role" "$me" "$token" "$server" "$host" "${NODE_LIST[@]}" > "$tmp"
   install -d -m 0755 "$(dirname "$DROPIN")"
   local changed=0
-  if [ -f "$DROPIN" ] && cmp -s "$tmp" "$DROPIN"; then rm -f "$tmp"
+  if [ -f "$DROPIN" ] && same_file "$tmp" "$DROPIN"; then rm -f "$tmp"
   else install -m 0600 "$tmp" "$DROPIN" && rm -f "$tmp" && changed=1 && echo "wrote $DROPIN"; fi
 
   if systemctl is-active -q k3s 2> /dev/null; then
@@ -399,6 +471,7 @@ node_setup() {
       systemctl restart k3s
     else echo "k3s already running on $host: kept"; fi
   else
+    reset_unborn_etcd
     local args=()
     [ "$role" = init ] && args=(--cluster-init)
     NODES="${NODE_LIST[*]}" VIP_INTERFACE=$VIP_INTERFACE ./install.sh k3s-node "${args[@]}"
@@ -409,10 +482,14 @@ node_setup() {
   wait_readyz 5 || die "the API server on $host does not answer after 5 minutes: journalctl -u k3s -n 100"
   wait_node_ready "$host" 5 || die "$host is not Ready after 5 minutes: journalctl -u k3s -n 100"
   echo "$host Ready"
+  install -d /var/lib/sanset && date -u +%FT%TZ > "$READY_MARK"
 
   if [ -f images.tar ]; then
     echo "loading the images into k3s..."
     ./install.sh k3s 2>&1 | tail -1
+    # Tells node 1 this node holds this bundle's images: Helm waits for every
+    # node, or a pod placed here first would try the internet (ErrImagePull).
+    k label node "$host" --overwrite "$IMAGES_LABEL=$(images_label)" > /dev/null
   else echo "no images.tar in this bundle: images come from the registry"; fi
   if [ -f bin/sanset ]; then
     AGENT_NODE_IPS="${NODE_LIST[*]}" NAMESPACE=$NAMESPACE RELEASE=$RELEASE ./install.sh agent
@@ -453,7 +530,7 @@ rrun() {
 copy_bundle() {
   local node=$1 d
   d=$(remote_dir)
-  if sshn "$node" "cat $d/.copied 2>/dev/null" 2> /dev/null | cmp -s - SHA256SUMS; then
+  if [ "$(sshn "$node" "cat $d/.copied 2>/dev/null" 2> /dev/null)" = "$(cat SHA256SUMS)" ]; then
     echo "  [$node] bundle already there ($d)"
     return
   fi
@@ -510,8 +587,8 @@ cluster() {
     done
     [ $fails = 0 ] || die "fix the FAIL lines above on that node, then run again (here)"
     # Across the nodes: one name each, clocks together.
-    local names=("$(hostname)")
-    for n in "${others[@]}"; do names+=("$(sshn "$n" hostname)"); done
+    local names=("$(node_name)")
+    for n in "${others[@]}"; do names+=("$(sshn "$n" uname -n | tr '[:upper:]' '[:lower:]')"); done
     [ "$(printf '%s\n' "${names[@]}" | sort -u | wc -l)" = "$nodes" ] ||
       die "two nodes share a hostname (${names[*]}): give each its own (hostnamectl set-hostname)"
     echo "  hostnames: ${names[*]}"
@@ -527,7 +604,7 @@ cluster() {
     die "the virtual IP $VIP already answers ping: is it taken? Pick a free address on the nodes' subnet"
   fi
 
-  say "3/7 k3s on node 1 ($(hostname), $me)"
+  say "3/7 k3s on node 1 ($(node_name), $me)"
   token=$(current_token)
   [ -n "$token" ] || token=$(new_token)
   FLANNEL_BACKEND=$(pick_flannel)
@@ -554,6 +631,15 @@ cluster() {
       done
     fi
     [ "$(ready_nodes)" -ge "$nodes" ] || die "only $(ready_nodes) of $nodes nodes Ready: k3s kubectl get nodes"
+    if [ -f images.tar ]; then
+      echo "  waiting for every node to finish loading the images..."
+      for ((i = 0; i < 240; i++)); do
+        [ "$(image_nodes)" -ge "$nodes" ] && break
+        sleep 5
+      done
+      [ "$(image_nodes)" -ge "$nodes" ] ||
+        die "only $(image_nodes) of $nodes nodes loaded the images ($IMAGES_LABEL=$(images_label)): finish ./install.sh node join there"
+    fi
   fi
   echo "  $(ready_nodes) of $nodes nodes Ready, $(etcd_members) etcd members"
 
@@ -568,6 +654,14 @@ cluster() {
   wait_pods "$WAIT_MINUTES" || true
   say "7/7 Summary"
   status
+}
+
+# The node label that says which bundle's images a node holds.
+IMAGES_LABEL=sanset.io/images
+# images_label: this bundle's version as a label value (letters, digits, - _ .).
+images_label() { tr -c 'A-Za-z0-9._-' '_' < VERSION | cut -c1-63 | sed 's/_*$//'; }
+image_nodes() {
+  k get nodes -l "$IMAGES_LABEL=$(images_label)" --no-headers 2> /dev/null | wc -l
 }
 
 ready_nodes() {
@@ -758,14 +852,16 @@ status() {
     echo "  none"
     problems+=("no SANset pods: helm list -n $NAMESPACE")
   else
-    awk '{printf "  %-44s %-6s %-18s %s\n", $1, $2, $3, $7}' <<< "$pods"
+    # The node is third from the end: RESTARTS can be "3 (11m ago)", two more words.
+    awk '{printf "  %-44s %-6s %-18s %s\n", $1, $2, $3, $(NF-2)}' <<< "$pods"
     total=$(wc -l <<< "$pods")
     running=$(awk '$3 == "Running"' <<< "$pods" | wc -l)
-    echo "  $running of $total running. Per node: $(awk '{print $7}' <<< "$pods" | sort | uniq -c | awk '{printf "%s %s  ", $2, $1}')"
+    echo "  $running of $total running. Per node: $(awk '{print $(NF-2)}' <<< "$pods" | sort | uniq -c | awk '{printf "%s %s  ", $2, $1}')"
     notready=$(pods_not_ready)
     [ -z "$notready" ] || problems+=("pods not up: $(echo "$notready" | tr '\n' ' ')")
     if awk '$1 ~ /-api-/ && $3 == "Running" { split($2, r, "/"); if (r[1] != r[2]) f=1 } END { exit !f }' <<< "$pods"; then
-      echo "  api pods running but not Ready: normal until the collector's first topology (a few minutes after the sources answer)"
+      echo "  api pods running but not Ready: normal until the collector's first topology (a few minutes after the sources answer;"
+      echo "  if kuparashit does not answer, about 10 minutes, then the UI opens empty so Settings > Sources can fix it)"
     fi
   fi
   pvc=$(k -n "$NAMESPACE" get pvc --no-headers 2> /dev/null || true)
@@ -805,6 +901,120 @@ status() {
   fi
 }
 
+# ---------------------------------------------------------------- support
+
+# support: a read-only tarball of what is needed to see why something fails,
+# from this node, and from nodes 2 and 3 over SSH when JOIN=ssh works. Never
+# Secrets: the cluster token and passwords are cut out. Changes nothing.
+support() {
+  [ "$(id -u)" = 0 ] || die "run as root: sudo ./install.sh support"
+  local host ts out d
+  host=$(node_name)
+  ts=$(date +%Y%m%d-%H%M%S)
+  out=${SUPPORT_DIR:-/tmp}/sanset-support-$host-$ts
+  d=$out/$host
+  mkdir -p "$d"
+  node_facts "$d"
+  if systemctl is-active -q k3s 2> /dev/null; then
+    cluster_facts "$out/cluster"
+  fi
+  if [ "$JOIN" = ssh ] && [ ${#NODE_LIST[@]} -gt 1 ]; then
+    local n me
+    me=$(my_ip)
+    for n in "${NODE_LIST[@]}"; do
+      [ "$n" = "$me" ] && continue
+      if sshn "$n" true 2> /dev/null; then
+        echo "  collecting from $n..."
+        rrun "$n" "SUPPORT_NODE_ONLY=1 SUPPORT_DIR=/tmp ./install.sh support" > /dev/null || true
+        # shellcheck disable=SC2029
+        sshn "$n" "f=\$(ls -t /tmp/sanset-support-*.tar.gz 2>/dev/null | head -1); [ -n \"\$f\" ] && cat \"\$f\"" 2> /dev/null |
+          tar -C "$out" -xzf - --strip-components=1 2> /dev/null || echo "  $n: could not fetch (run ./install.sh support there)"
+      else
+        echo "  $n: no SSH: run 'sudo ./install.sh support' there too"
+      fi
+    done
+  fi
+  tar -C "$(dirname "$out")" -czf "$out.tar.gz" "$(basename "$out")"
+  rm -rf "$out"
+  echo "support bundle: $out.tar.gz ($(du -h "$out.tar.gz" | cut -f1)). Look through it before it leaves the site."
+}
+
+# redact: cut tokens, passwords and keys out of text.
+redact() {
+  sed -E 's/((token|password|passwd|secret|key)[^:=]*[:=][[:space:]]*)[^[:space:]]+/\1<cut>/Ig'
+}
+
+# node_facts DIR: this node: OS, resources, clock, SELinux, firewall, k3s logs and config.
+node_facts() {
+  local d=$1
+  set +e # collect what can be collected; a missing tool is no reason to stop
+  {
+    echo "== $(node_name) $(date -Is)"
+    cat /etc/os-release 2> /dev/null
+    uname -a
+    echo "== cpu/mem/disk"
+    nproc
+    free -m
+    df -h / /var /var/lib/rancher /tmp 2> /dev/null
+    df -i /var/lib/rancher 2> /dev/null
+    echo "== cgroup: $(stat -fc %T /sys/fs/cgroup 2> /dev/null)"
+    echo "== clock"
+    timedatectl 2> /dev/null
+    chronyc tracking 2> /dev/null
+    echo "== network"
+    ip -br addr 2> /dev/null
+    ip route 2> /dev/null
+    cat /etc/resolv.conf 2> /dev/null
+    env | grep -iE '^(https?|no|all)_proxy=' | redact
+    echo "== selinux: $(getenforce 2> /dev/null)"
+    rpm -q container-selinux k3s-selinux selinux-policy 2> /dev/null
+    ausearch -m avc -ts today 2> /dev/null | tail -200
+    echo "== firewall"
+    firewall-cmd --state 2> /dev/null && firewall-cmd --list-all-zones 2> /dev/null
+    echo "== listening"
+    ss -ltnup 2> /dev/null
+  } > "$d/node.txt" 2>&1
+  ./install.sh check > "$d/check.txt" 2>&1 || true
+  journalctl -u k3s --no-pager -n 3000 > "$d/k3s.log" 2>&1 || true
+  journalctl -u sanset-upgrade-agent --no-pager -n 1000 > "$d/upgrade-agent.log" 2>&1 || true
+  for f in /etc/rancher/k3s/config.yaml /etc/rancher/k3s/config.yaml.d/*.yaml /etc/sanset/upgrade-agent.yaml; do
+    [ -f "$f" ] && { echo "== $f"; redact < "$f"; }
+  done > "$d/config.txt" 2> /dev/null
+  [ -f cluster.env ] && redact < cluster.env > "$d/cluster.env.txt"
+  /usr/local/bin/sanset-upgrade status > "$d/upgrade-status.txt" 2>&1 || true
+  [ -n "${SUPPORT_NODE_ONLY:-}" ] && tar -C "$(dirname "$(dirname "$d")")" -czf "$(dirname "$d").tar.gz" "$(basename "$(dirname "$d")")" && rm -rf "$(dirname "$d")"
+  set -e
+  return 0
+}
+
+# cluster_facts DIR: Kubernetes state of SANset and kube-system, and pod logs. No Secrets.
+cluster_facts() {
+  local d=$1 ns p c
+  set +e
+  mkdir -p "$d/logs"
+  {
+    k get nodes -o wide
+    k get pods -A -o wide
+    k get pvc,svc,endpoints -A
+    k -n "$NAMESPACE" get events --sort-by=.lastTimestamp
+    k -n kube-system get events --sort-by=.lastTimestamp
+    "$(helm_bin)" --kubeconfig /etc/rancher/k3s/k3s.yaml history "$RELEASE" -n "$NAMESPACE"
+  } > "$d/kubernetes.txt" 2>&1
+  k -n "$NAMESPACE" describe pods > "$d/describe-pods.txt" 2>&1
+  k -n "$NAMESPACE" get configmap "$RELEASE-config" -o jsonpath='{.data.config\.yaml}' 2> /dev/null | redact > "$d/config.yaml.txt"
+  for ns in "$NAMESPACE" kube-system; do
+    for p in $(k -n "$ns" get pods -o name 2> /dev/null); do
+      for c in $(k -n "$ns" get "$p" -o jsonpath='{.spec.containers[*].name}' 2> /dev/null); do
+        k -n "$ns" logs "$p" -c "$c" --tail=3000 2>&1 | redact > "$d/logs/$ns.${p#pod/}.$c.log"
+        k -n "$ns" logs "$p" -c "$c" --tail=500 --previous > "$d/logs/$ns.${p#pod/}.$c.previous.log" 2> /dev/null || rm -f "$d/logs/$ns.${p#pod/}.$c.previous.log"
+      done
+    done
+  done
+  ./install.sh status > "$d/status.txt" 2>&1
+  set -e
+  return 0
+}
+
 # ---------------------------------------------------------------- main
 
 load_env
@@ -813,5 +1023,6 @@ case ${1:-} in
   check) check ;;
   node) node_setup "${2:-}" ;;
   status) status ;;
+  support) support ;;
   *) awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "$0"; exit 2 ;;
 esac

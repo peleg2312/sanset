@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -297,6 +298,10 @@ func ParseOverlay(b []byte) (*Overlay, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
 	if err := dec.Decode(&o); err != nil {
+		if errors.Is(err, io.EOF) {
+			// Only comments or "---" (the chart's first, empty overlay): nothing set yet.
+			return &Overlay{}, nil
+		}
 		return nil, fmt.Errorf("settings overlay: %w", err)
 	}
 	return &o, nil

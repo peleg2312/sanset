@@ -887,8 +887,10 @@ const inventoryWait = 10 * time.Minute
 // topology, so the UI shows what is there instead of "No topology yet".
 // It waits instead when sources are configured but none has saved an
 // inventory yet, when a kuparashit API source is configured (its first
-// download is on the way), when this process has read exports before (an
-// emptied folder is a hiccup, not a site without VMware), and when the
+// download is on the way; up to inventoryWait: a kuparashit that does not
+// answer on install day must not keep the UI, and so Settings > Sources where
+// it is fixed, from ever opening), when this process has read exports before
+// (an emptied folder is a hiccup, not a site without VMware), and when the
 // saved topology has vCenters (same, across a restart).
 func (c *Collector) buildWithoutExports(hadEx bool, in topology.Inputs, waited time.Duration) bool {
 	if hadEx {
@@ -898,7 +900,9 @@ func (c *Collector) buildWithoutExports(hadEx bool, in topology.Inputs, waited t
 	for _, s := range c.sources() {
 		switch s.Type {
 		case config.TypeKuparashit:
-			return false
+			if waited < inventoryWait {
+				return false
+			}
 		case config.TypeUnisphere, config.TypeMDS, config.TypeUCS, config.TypePowerFlex, config.TypeOCP:
 			invSources = true
 		}

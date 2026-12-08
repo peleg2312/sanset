@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SANset __VERSION__: read this first</title>
+<style>
+@font-face { font-family: Inter; font-weight: 400; src: url(guide/fonts/inter-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: Inter; font-weight: 600; src: url(guide/fonts/inter-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: Sora; font-weight: 700; src: url(guide/fonts/sora-latin-700-normal.woff2) format("woff2"); }
+:root { --sand: #f8f3ec; --ink: #1e1b2e; --muted: #5d5870; --line: #e4dccf; --critical: #cf3f1c; --warning: #8a5a00; --a: #4b3a9c; --b: #e8902a; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--sand); color: var(--ink); font: 15px/1.55 Inter, "Segoe UI", system-ui, sans-serif; }
+main { max-width: 920px; margin: 0 auto; padding: 32px 24px 80px; }
+h1, h2, h3 { font-family: Sora, Inter, "Segoe UI", sans-serif; line-height: 1.25; }
+h1 { font-size: 30px; margin: 0 0 4px; }
+h2 { font-size: 21px; margin: 36px 0 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+h3 { font-size: 16px; margin: 22px 0 6px; }
+.sub { color: var(--muted); margin: 0 0 20px; }
+.card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; margin: 12px 0; }
+.card.warn { border-left: 4px solid var(--warning); }
+.card.crit { border-left: 4px solid var(--critical); }
+code, pre { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 13px; }
+code { background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+pre { background: var(--ink); color: #f3efe8; border-radius: 8px; padding: 12px 14px; overflow-x: auto; }
+pre code { background: none; border: 0; padding: 0; color: inherit; }
+table { border-collapse: collapse; width: 100%; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+th { background: #f1eadf; font-weight: 600; }
+ol li, ul li { margin: 4px 0; }
+.tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: #ece6f8; color: var(--a); }
+a { color: var(--a); }
+</style>
+</head>
+<body>
+<main>
+<h1>SANset __VERSION__</h1>
+<p class="sub">The offline install. Read this page first, then <a href="guide/index.html">the guide</a> (what SANset does and how to use it).</p>
+
+<div class="card">
+<b>In this zip</b>
+<table>
+<tr><th>File</th><th>What it is</th></tr>
+<tr><td><code>sanset-bundle-__VERSION__.tar.gz</code> (__BUNDLE_SIZE__)</td><td>Everything the 3 nodes need, with no internet: k3s __K3S__, every image, the Helm chart, Helm, the upgrade agent, the SELinux policy, the install scripts. The same file is the upgrade file for later versions.</td></tr>
+<tr><td><code>README-FIRST.html</code></td><td>This page.</td></tr>
+<tr><td><code>offline-install.md</code></td><td>The full checklist: what to prepare, every check the install does, what was proven in a no-network test, and fixes for each problem.</td></tr>
+<tr><td><code>guide/</code></td><td>The SANset guide (open <code>guide/index.html</code>) and the slide deck. Works with no network.</td></tr>
+<tr><td><code>release.pub</code></td><td>The release key (id <code>__KEYID__</code>). The install trusts it for later upgrades.</td></tr>
+<tr><td><code>SHA256SUMS</code></td><td>Checksums of the files above.</td></tr>
+</table>
+</div>
+
+<h2>1. Check the files</h2>
+<p>On a Linux machine (or Git Bash) in the unzipped folder:</p>
+<pre><code>sha256sum -c SHA256SUMS</code></pre>
+<p>Every line must say <code>OK</code>. On Windows PowerShell: <code>Get-FileHash .\sanset-bundle-__VERSION__.tar.gz</code> and compare with the line in <code>SHA256SUMS</code>.</p>
+
+<h2>2. Before the install day</h2>
+<p>The install stops with the exact fix when one of these is missing, but each costs a round trip on the day.</p>
+<table>
+<tr><th>What</th><th>Why</th><th>How to check</th></tr>
+<tr><td>3 RHEL 8 or 9 VMs: 16 vCPU, 32 GiB (fully reserved), 600 GB on flash, DRS anti-affinity, VMXNET3 and PVSCSI</td><td>The layout is sized for this</td><td><code>nproc; free -g; df -h /var</code></td></tr>
+<tr><td>Static IPs on one subnet, plus one free IP there for the UI (virtual IP)</td><td>The UI lives on the virtual IP and moves between nodes</td><td><code>ping &lt;free IP&gt;</code> gets no answer</td></tr>
+<tr><td>Each VM its own lowercase hostname</td><td>Kubernetes node names</td><td><code>hostnamectl set-hostname sanset-01</code></td></tr>
+<tr><td>Clock synced to the site NTP, Israel time zone</td><td>etcd and certificates need it</td><td><code>chronyc tracking</code>, <code>timedatectl</code></td></tr>
+<tr><td>Swap off</td><td>The kubelet refuses swap</td><td><code>swapoff -a</code> and remove it from <code>/etc/fstab</code></td></tr>
+<tr><td><b>SELinux enforcing: <code>container-selinux</code> installed</b></td><td>Needed by the k3s SELinux policy in the bundle. It comes from RHEL's own AppStream, so it cannot ship in the bundle</td><td><code>rpm -q container-selinux</code>. If missing, from the RHEL ISO: see below</td></tr>
+<tr><td>RHEL 8: cgroup v2 (better; v1 still works)</td><td>Kubernetes is dropping cgroup v1</td><td><code>stat -fc %T /sys/fs/cgroup</code> says <code>cgroup2fs</code>. To switch: <code>grubby --update-kernel=ALL --args=systemd.unified_cgroup_hierarchy=1</code>, reboot</td></tr>
+<tr><td>The site DNS servers in <code>/etc/resolv.conf</code></td><td>Pods resolve the sources' names through the node</td><td><code>getent hosts kuparashit.&lt;domain&gt;</code></td></tr>
+<tr><td>Root SSH from node 1 to nodes 2 and 3 (or none: <code>JOIN=manual</code>)</td><td>So node 1 installs the others</td><td><code>ssh root@&lt;node 2&gt; true</code></td></tr>
+<tr><td>Ports between the 3 nodes: 6443, 2379-2380, 10250, 9440 tcp, 8472 udp. From desks: 443 to the virtual IP</td><td>k3s, etcd, the upgrade agent, the pod network, the UI</td><td>The install opens them in firewalld</td></tr>
+<tr><td>The CA file(s) of the internal PKI (PEM)</td><td>The image has no CA roots: sources and AD over TLS need them</td><td>Put them in a folder, <code>CA_DIR</code></td></tr>
+<tr><td>A TLS certificate and key for the UI name</td><td>Sign-in refuses passwords over plain HTTP</td><td><code>TLS_CERT</code>, <code>TLS_KEY</code></td></tr>
+<tr><td>AD: LDAPS URLs, domain, the allowed group</td><td>Sign-in</td><td><code>site-values.yaml</code></td></tr>
+<tr><td>kuparashit API URL and token, Harvest URL, read-only accounts of each source</td><td>The data</td><td>Can also be added later on Settings &gt; Sources</td></tr>
+</table>
+
+<div class="card warn"><b>container-selinux from the RHEL ISO</b> (when the VMs have no RHEL repo). Mount the RHEL ISO of the same minor version, then:
+<pre><code>mount -o loop rhel-9.x-x86_64-dvd.iso /mnt/rhel
+dnf --disablerepo='*' --repofrompath=baseos,file:///mnt/rhel/BaseOS \
+    --repofrompath=appstream,file:///mnt/rhel/AppStream install container-selinux</code></pre>
+</div>
+
+<h2>3. Install</h2>
+<p>Copy <code>sanset-bundle-__VERSION__.tar.gz</code> to node 1 (WinSCP is fine), then as root on node 1:</p>
+<pre><code>mkdir -p /opt/sanset &amp;&amp; cd /opt/sanset
+tar xzf /path/to/sanset-bundle-__VERSION__.tar.gz &amp;&amp; cd sanset-bundle-__VERSION__
+cp cluster.env.example cluster.env               # node IPs (node 1 first), VIP, network card, folders
+cp site-values.example.yaml site-values.yaml     # AD sign-in, kuparashit API, your Harvest
+vi cluster.env site-values.yaml
+./install.sh check                               # read-only checks of this node: fix every FAIL
+./install.sh cluster                             # the whole cluster; safe to run again</code></pre>
+<p><code>cluster</code> checks every node, installs k3s on node 1, joins nodes 2 and 3 over SSH (or prints one line to paste there with <code>JOIN=manual</code>), loads the images on every node, installs the upgrade agents, runs Helm and prints a health summary ending in <code>ALL GOOD</code> or a list of what to look at. About 10 to 15 minutes.</p>
+<p>Then open <b>https://&lt;virtual IP&gt;/</b> and sign in with an AD account in the allowed group. <code>./install.sh status</code> prints the summary again any time.</p>
+
+<div class="card"><b>The first minutes.</b> The UI opens after the collector built its first topology: a few minutes once kuparashit answers. If kuparashit does not answer (wrong URL or token), the UI still opens after about 10 minutes, empty, so you can fix the source on <b>Settings &gt; Sources</b>.</div>
+
+<h2>4. If something goes wrong</h2>
+<table>
+<tr><th>You see</th><th>Do</th></tr>
+<tr><td>A <code>FAIL</code> line in the checks</td><td>It names the fix. Fix it and run the same command again.</td></tr>
+<tr><td>"k3s did not start" with its last errors</td><td>The lines under it say why (cgroup, SELinux, a port, the token). Fix it and run <code>./install.sh cluster</code> again: a node whose first start failed is reset by the install.</td></tr>
+<tr><td><code>SELinux enforcing, container-selinux missing</code></td><td>Install it from the RHEL ISO (box above), run again.</td></tr>
+<tr><td>Pods stay <code>ContainerCreating</code> / <code>ErrImagePull</code></td><td>On that node: <code>./install.sh k3s</code> (loads the images again). Nothing is ever pulled from the internet.</td></tr>
+<tr><td>The api pods are <code>Running</code> but not Ready after 15 minutes</td><td><code>k3s kubectl -n sanset logs sanset-collector-0 | tail</code>: usually a source URL, token or CA. Pods on different nodes that cannot reach each other show DNS timeouts in the api log: open 8472/udp between the nodes.</td></tr>
+<tr><td>The UI does not answer on the virtual IP</td><td>Does it answer on a node: <code>curl -k https://&lt;node IP&gt;:30081/</code>? Then check the virtual IP is free and on the same subnet, and that 443 is allowed from desks to it. Still no: see "firewalld" in <code>offline-install.md</code>.</td></tr>
+<tr><td>Sign-in fails</td><td><code>k3s kubectl -n sanset logs deploy/sanset-api | grep -i ldap</code> says why (CA, URL, group). Fix <code>config.api.auth</code> in <code>site-values.yaml</code> and run <code>./install.sh cluster</code> again (<code>signin.md</code> in the bundle). Careful: AD locks an account after 5 wrong passwords.</td></tr>
+<tr><td>One node is down</td><td>SANset keeps working on the other two (etcd needs 2 of 3). Bring it back; nothing to do in SANset.</td></tr>
+</table>
+
+<h2>5. Upgrades later</h2>
+<p>Each new version comes as the same kind of zip. Take its <code>sanset-bundle-&lt;version&gt;.tar.gz</code> and upload it on <b>Settings &gt; System</b> (admins), or on node 1: <code>sudo sanset-upgrade apply sanset-bundle-&lt;version&gt;.tar.gz</code>. It checks the signature, updates one node at a time and rolls back by itself if the new version is not healthy.</p>
+
+<p class="sub" style="margin-top:40px">Built from commit <code>__COMMIT__</code> on __DATE__. Bundle sha256 <code>__BUNDLE_SHA__</code>.</p>
+</main>
+</body>
+</html>

@@ -263,6 +263,11 @@ func Build(ctx context.Context, path string, exports []*kuparashit.Export, in In
 	if _, err := os.Stat(path); err == nil {
 		if v, err := FileSchema(path); err != nil || v > SchemaVersion || v <= 0 {
 			slog.Warn("topology: previous snapshot unreadable, building without history", "schema", v, "err", err)
+		} else if n, _ := FileVCenters(path); n == 0 && len(exports) > 0 {
+			// The first VMware inventory after a start without one (the
+			// kuparashit API did not answer at first): every VM, host and
+			// LUN would show as "added". History starts here instead.
+			slog.Info("topology: first vCenter inventory, change history starts now")
 		} else {
 			prev = path
 		}

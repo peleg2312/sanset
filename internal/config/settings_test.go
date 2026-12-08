@@ -225,3 +225,12 @@ func TestEveryOverlaySectionHandled(t *testing.T) {
 		}
 	}
 }
+
+func TestParseOverlayCommentOnly(t *testing.T) {
+	for _, in := range []string{"# saved from the Settings screen\n", "---\n", "--- # empty\n"} {
+		o, err := ParseOverlay([]byte(in))
+		if err != nil || o == nil {
+			t.Fatalf("%q: %v", in, err)
+		}
+	}
+}

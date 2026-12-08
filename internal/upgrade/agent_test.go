@@ -433,3 +433,45 @@ func TestAgentTokenReread(t *testing.T) {
 		t.Errorf("unreadable: %q, want the last one", got)
 	}
 }
+
+// Helm 4 rolls back with server-side apply: the api's own ConfigMaps
+// (incidents, memory, plans) conflict unless forced, and the old revision's
+// copy would drop what was written since. Both found in the offline rig.
+func TestRollbackKeepsAppData(t *testing.T) {
+	h := newHarness(t)
+	h.c.mu.Lock()
+	h.c.unhealthy = "1.2.0"
+	h.c.cms["sanset-incidents"] = map[string]string{"state": "{\"open\":[1]}"}
+	h.c.mu.Unlock()
+	if _, err := h.upload("node-1", h.bundle("v1.2.0", bundleOpts{}), UploadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	st := h.wait("node-1")
+	if st.State != StateRolledBack || !strings.Contains(st.Step(StepRollback).Detail, "incidents, memory and plans kept") {
+		t.Fatalf("%s %+v", stepStates(st), st.Step(StepRollback))
+	}
+	if got := h.c.cms["sanset-incidents"]["state"]; got != "{\"open\":[1]}" {
+		t.Errorf("incidents after rollback %q", got)
+	}
+}
+
+// After a failed rollback Helm has no deployed revision; the next upgrade
+// must still go (it stopped at backup before, found in the offline rig).
+func TestUpgradeOverFailedHelmRevision(t *testing.T) {
+	h := newHarness(t)
+	h.c.mu.Lock()
+	for i := range h.c.revs {
+		if h.c.revs[i].Status == "deployed" {
+			h.c.revs[i].Status = "superseded"
+		}
+	}
+	h.c.revs = append(h.c.revs, helmRevision{Revision: len(h.c.revs) + 1, Status: "failed", AppVersion: "1.1.0"})
+	h.c.mu.Unlock()
+	if _, err := h.upload("node-1", h.bundle("v1.2.0", bundleOpts{}), UploadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	st := h.wait("node-1")
+	if st.State != StateDone || !strings.Contains(st.Step(StepBackup).Detail, "upgrading over it") {
+		t.Fatalf("%s %+v %+v", stepStates(st), st.Step(StepPreflight), st.Step(StepBackup))
+	}
+}
