@@ -83,3 +83,38 @@ switch command.
   fabric, site, search and ranking are applied on the cached set, so a chip
   click does not query VictoriaMetrics again. CRC and TxWait use the
   congestion page's plausible-step rule, so a counter reset is not counted.
+
+## Zones and End devices (NDFC Zoning / End devices, read-only)
+
+- `/zones`: every active zone, one row each: fabric, VSAN, zoneset, members
+  (host HBAs and targets), how many are logged in, and best-practice flags:
+  **Member offline** (a member logs in nowhere), **No array port** (only
+  initiators), **No host** (no known initiator), **One member**, **Several
+  hosts** (more than one initiator: Cisco advises single-initiator zones or
+  smart zoning), **Not resolved** (a device-alias, FCID or interface member
+  that matches no login and no alias). Problems first. Search matches the zone,
+  zoneset, a member's WWPN, device-alias or host. Fabric, VSAN and flag chips
+  show counts over the other filters. `?zone=&zf=&zv=` opens the zone panel:
+  each member with how it was zoned (pWWN, device-alias, FCID, interface,
+  switch port WWN), its device-alias, what it is (ESXi host and HBA, UCS
+  vHBA, PowerMax FE port, NetApp LIF, FI uplink, unknown) with links, where it
+  is logged in (switch, port, speed), and the 10 zones of the same fabric
+  sharing the most members. SANset never changes zoning.
+- `/devices`: every FLOGI/FDISC login: WWPN, device-alias, what it is, switch
+  port (links to `/fabric/<switch>?port=`), VSAN, FCID, speed, and how many
+  zones it is in ("no zone" when none). Chips per kind (hosts, array ports,
+  FI uplinks, unknown) and "In no zone".
+- API: `GET /api/fabric/zones?fabric=&vsan=&switch=&q=&flag=a,b&sort=&offset=&limit=`
+  (or `page=&size=`; `flag` takes every listed flag; `switch` keeps zones with
+  a member logged in on it), `GET /api/fabric/zones/detail?fabric=&vsan=&zone=`,
+  `GET /api/fabric/devices?fabric=&switch=&kind=host|storage|fi|unknown&q=&notzoned=1&sort=&offset=&limit=`.
+  `fabric` is the letter or `site/letter`; `site=` scopes as everywhere. Each
+  answer has a `Summary` (counts per flag or kind and fabric, zonesets and when
+  they were read); `limit=0` returns only that.
+- Data: the topology build now also keeps the device-alias database
+  (`device_aliases`) and how each member not given by pWWN was given
+  (`zone_refs`, with `''` for unresolved), without a schema bump; an older
+  snapshot shows every member as a pWWN. The index is read once per snapshot
+  and warmed (`/api/fabric/zones?limit=0`). Full scale (11,184 zones, 5,530
+  logins): first read about 0.5 s, then a 50-row page 3 to 80 ms (search is the
+  slowest), a zone's members about 3 ms.

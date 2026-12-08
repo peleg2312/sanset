@@ -241,6 +241,7 @@ export function FabricList() {
             <div className="fz-facts fz-facts-line">
               <span><small>Ports used</small> <b>{num(x.PortsUsed)} / {num(x.Ports)}</b></span>
               <span><small>Logins</small> <b>{num(x.Logins)}</b></span>
+              <span><small>Zones</small> <b><Link to={`/zones?fabric=${enc(x.Fabric)}`} title={`Every active zone in fabric ${x.Fabric}`}>{num(x.Zones)}</Link></b></span>
             </div>
           </section>
         ))}

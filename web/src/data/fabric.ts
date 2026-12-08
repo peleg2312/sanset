@@ -72,3 +72,18 @@ export type TopPortsResp = {
   Ports: TopPort[]; Total: number; Kinds: Record<string, number>; By: "load" | "errors" | "txwait"; Kind: string; Window: "1h" | "24h"; Fabric: string;
   UtilWarn: number; UtilBad: number; TxWait: boolean; Errors: string[] | null; At: string;
 };
+// Zones browser and end devices (/api/fabric/zones, /api/fabric/devices; docs/fabric-pages.md). Read-only.
+export type ZoneFlag = "member_offline" | "no_target" | "no_initiator" | "single_member" | "multi_initiator" | "unresolved";
+export type ZoneRow = { Fabric: string; Site: string; VSAN: number; Zoneset: string; Name: string; Members: number; Initiators: number; Targets: number; LoggedIn: number; Unresolved: number; Flags: ZoneFlag[] };
+export type Zoneset = { Fabric: string; Site: string; VSAN: number; Name: string; Zones: number; Read: string };
+export type ZonesSummary = { Zones: number; Flags: Record<string, number>; Fabrics: Record<string, number>; VSANs: Record<string, number>; Zonesets: Zoneset[]; RefsKnown: boolean };
+export type ZonesResp = { Rows: ZoneRow[]; Total: number; Summary: ZonesSummary };
+/** What a WWPN is: ESXi host HBA, UCS vHBA, PowerMax or NetApp port, FI uplink, or unknown. */
+export type DevWho = { Kind: "host" | "storage" | "fi" | "unknown"; Initiator: boolean; VC?: string; Host?: string; HBA?: string; Server?: string; Platform?: string; Array?: string; ArrayPort?: string; FI?: string; FIPort?: string; Text: string };
+export type DevLogin = { Switch: string; Fabric: string; Site: string; Port: string; VSAN: number; FCID: string; Speed: string };
+export type ZoneMember = DevWho & { Given: "pwwn" | "fwwn" | "fcid" | "interface" | "device-alias"; GivenAs: string; Alias: string; WWPN: string; Logins: DevLogin[] | null; Zones: number };
+export type SharedZone = { Fabric: string; Site: string; VSAN: number; Name: string; Shared: number; Members: number };
+export type ZoneDetail = ZoneRow & { List: ZoneMember[]; Shared: SharedZone[]; SharedTotal: number; RefsKnown: boolean };
+export type EndDevice = DevLogin & DevWho & { WWPN: string; Alias: string; Zones: number };
+export type DevicesSummary = { Devices: number; Kinds: Record<string, number>; Fabrics: Record<string, number>; NotZoned: number; Switches: string[] };
+export type DevicesResp = { Rows: EndDevice[]; Total: number; Summary: DevicesSummary };
