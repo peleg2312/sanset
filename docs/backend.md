@@ -174,6 +174,9 @@ How the API reads them (`internal/metrics/query.go`, `internal/api/estate.go`):
 - Only one call exists: `query_range` over GET, 20 s HTTP timeout. An "instant" query is a range query with
   start = end (`instant` in `estate.go`).
 - "Now" = `avg_over_time(...[15m])`. "Normal" = `quantile_over_time(0.5, ...[28d])` (7d on the neighbours page).
+  A normal needs 3 days of history (`BaselineMinAge`, `norm28` in `insights.go`): the median is kept only for
+  series with samples 3 days ago. Before that the object has no normal; the UI says "normal not known yet" and
+  the slow rule uses the limit alone. The stored baseline reruns hourly while over a tenth of objects are that young.
   "Peak" = `max_over_time(...[24h])`.
 - Range charts: VM latency (`server.go` `latency`), list sparklines (24 h at 30 min step), heatmap, capacity,
   flow trends.
@@ -183,7 +186,7 @@ How the API reads them (`internal/metrics/query.go`, `internal/api/estate.go`):
 ## 5. How "problems" are computed
 
 Thresholds come from `api.thresholds` (Settings screen), defaults in `internal/config/settings.go`:
-slow = write latency now >= 5 ms AND >= 2 x its 4-week median; port 70/90 %; TxWait 1/10 %;
+slow = write latency now >= 5 ms AND (no normal yet OR >= 2 x its 4-week median) (`slowRule`: Home, Insights, Health, lists); port 70/90 %; TxWait 1/10 %;
 FE port 50/70 %; director 60/80 %; queue 50/80 %; host I/O limit 5/25 %; IOPS jump 1.8 x
 (`internal/api/limits.go`, `isSlow` in `diagnose.go`).
 
@@ -191,11 +194,11 @@ FE port 50/70 %; director 60/80 %; queue 50/80 %; host I/O limit 5/25 %; IOPS ju
 |---|---|---|---|---|
 | Why is it slow (`diagnose.go`, `diagnose_platforms.go`) | VM path from topology.db; Aria, MDS, Unisphere, PowerFlex, Harvest metrics; flow set | Each hop gets now/normal/peak checks. Verdict order: host I/O limit, then (if a storage group is slow) FE director, FE port, pool, the group itself; then PowerFlex/ONTAP; then fabric (credit loss, slow drain, utilisation, CRC); else host/guest (host-wide, queue, CPU ready). | About 25-45 instant queries, 8 at a time, several over 28 days; one also covers every storage group of the VM's arrays | 1 min fresh, 10 min stale-while-revalidate, key = snapshot + VM, 20 s deadline |
 | VM hops (`estate.go` `loadHops`) | same, lighter | now vs normal per hop | ~10-20 queries, 4 at a time | 1 min / 10 min, key = VM |
-| Estate / home (`estate.go` `loadEstate`) | all storage groups, all VMs | slow groups; slow VMs (top 500 by latency, then their 28 d normal); cause = the VM's slowest slow group, else its host | 5 estate-wide queries incl. a 28 d median over every storage group | 1 min / 10 min, one key |
+| Estate / home (`estate.go` `loadEstate`) | all storage groups, all VMs | slow groups; slow VMs (top 500 by latency, then their 28 d normal); cause = the VM's slowest slow group, else its host | 4 estate-wide queries; group normals from the stored baseline (live 28 d median only before it exists) | 1 min / 10 min, one key |
 | Noisy neighbours (`neighbours.go`) | all SG, FE, SRP, PowerFlex series; stored baselines; SG -> FE ports from zoning (`topology/neighbours.go`) | greedy: IOPS >= 1.8 x 7-day median and +1,000; victim: slow and not greedy; resource stressed at warn % busy, SRP 2 x normal and > 3 ms, or PowerFlex rebuild | ~13-15 estate-wide queries, 7 d medians | 1 min / 10 min, one key, 40 s |
 | Fabric health (`api/fabric.go`) | all switch ports from topology.db, 4 port queries | down > CRC > slow drain (TxWait >= 1 % of the hour) > busy (>= 70/90 %, fixed in code) > logged in but not zoned | 4 estate-wide queries + 3 SQLite reads | 1 min / 10 min, key = snapshot |
 | Heatmap (`heatmap.go`) | per platform: latency, IOPS, 28 d median | cells = worst latency per 30 min / 4 h / 1 d; sort by latency or ratio to median (last 2 cells x10 when >= 2 x) | 3 range queries per platform | 1 min / 10 min per range+platform; paging and sorting done in memory |
-| Insights / off normal (`insights.go`) | stored baseline, or live 28 d median until it exists | now >= slow ratio x normal and > slow ms; plus pools filling within N days | few queries when baselines exist | 1 min / 10 min |
+| Insights / off normal (`insights.go`) | stored baseline, or live 28 d median until it exists | the slow rule (same as Home's slow groups); plus pools filling within N days | few queries when baselines exist | 1 min / 10 min |
 | Capacity (`capacity.go`) | daily max used/total per pool | straight-line fit, needs 7 days | 1 range query per platform and metric | 1 min / 10 min per window |
 | Checks (`topology/checks.go`) | topology.db | 16 SQL rules (one fabric, single HBA, not zoned, one target, fan-in, partial datastore, FI mismatch...), first-seen carried from the last build | run once per build | stored in `check_findings`; ignore rules applied per request |
 | Impact (`topology/impact.go` `ImpactMany`) | `vm_paths` + `wwpn_hop` + zones + `pmax_ports` (+ `ucs_vhbas`) | a lane is cut by its HBA side or by all its zoned array ports; per VM and device: every lane cut = loses access; some = loses redundancy | fabric tables whole, then `vm_paths` of touched hosts | per snapshot, max 32 answers, 1 min deadline |

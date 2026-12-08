@@ -331,7 +331,7 @@ func (s *Server) loadSlowPeaks(ctx context.Context, t *topology.Snapshot, end ti
 			gPk, e[0] = s.instantAt(ctx, "max by (array, id) (max_over_time(avg_over_time(sanset_powermax_storage_group_write_response_time[15m])[24h:15m]))", end, gkey)
 		},
 		func() {
-			gNorm, e[1] = s.instantAt(ctx, "max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time[28d]))", end, gkey)
+			gNorm, e[1] = s.instantAt(ctx, norm28("max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time[28d]))"), end, gkey)
 		},
 		func() {
 			vPk, e[2] = s.instantAt(ctx, "max by (vc, vm) (max_over_time(avg_over_time(sanset_vm_write_latency_ms[15m])[24h:15m]))", end, vmKeyOf)
@@ -365,7 +365,7 @@ func (s *Server) loadSlowPeaks(ctx context.Context, t *topology.Snapshot, end ti
 	vNorm := map[string]float64{}
 	if len(cand) > 0 {
 		var err error
-		vNorm, err = s.instantAt(ctx, "max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+vi.sel(cand)+"[28d]))", end, vmKeyOf)
+		vNorm, err = s.instantAt(ctx, norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+vi.sel(cand)+"[28d]))"), end, vmKeyOf)
 		if err != nil {
 			out.Errors = append(out.Errors, "VM normal: "+err.Error())
 		}

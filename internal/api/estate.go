@@ -186,9 +186,11 @@ func (s *Server) loadHops(ctx context.Context, vi vmIndex, d *topology.VMDetail)
 	var wNow, wNorm, rNow, rNorm, peak, wIOPS, rIOPS map[string]float64
 	loads := []func(){
 		func() { wNow = try("max(avg_over_time(sanset_vm_write_latency_ms"+vm+"[15m]))", one) },
-		func() { wNorm = try("max(quantile_over_time(0.5, sanset_vm_write_latency_ms"+vm+"[28d]))", one) },
+		func() {
+			wNorm = try(norm28("max(quantile_over_time(0.5, sanset_vm_write_latency_ms"+vm+"[28d]))"), one)
+		},
 		func() { rNow = try("max(avg_over_time(sanset_vm_read_latency_ms"+vm+"[15m]))", one) },
-		func() { rNorm = try("max(quantile_over_time(0.5, sanset_vm_read_latency_ms"+vm+"[28d]))", one) },
+		func() { rNorm = try(norm28("max(quantile_over_time(0.5, sanset_vm_read_latency_ms"+vm+"[28d]))"), one) },
 		func() { peak = try("max(max_over_time(sanset_vm_write_latency_peak_ms"+vm+"[15m]))", one) },
 		func() { wIOPS = try("sum(avg_over_time(sanset_vm_write_iops"+vm+"[15m]))", one) },
 		func() { rIOPS = try("sum(avg_over_time(sanset_vm_read_iops"+vm+"[15m]))", one) },
@@ -239,7 +241,7 @@ func (s *Server) loadHops(ctx context.Context, vi vmIndex, d *topology.VMDetail)
 				gNow = try("max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time"+sel+"[15m]))", arrayKey)
 			},
 			func() {
-				gNorm = try("max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))", arrayKey)
+				gNorm = try(norm28("max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))"), arrayKey)
 			},
 			func() {
 				gIOPS = try("sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", arrayKey)
@@ -348,7 +350,7 @@ func (s *Server) volumeHealth(ctx context.Context, paths []topology.PathRow, try
 				w = try("max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms"+vs+"[15m]))", vk)
 			},
 			func() {
-				wn = try("max by (system, volume) (quantile_over_time(0.5, sanset_powerflex_volume_write_latency_ms"+vs+"[28d]))", vk)
+				wn = try(norm28("max by (system, volume) (quantile_over_time(0.5, sanset_powerflex_volume_write_latency_ms"+vs+"[28d]))"), vk)
 			},
 			func() {
 				r = try("max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_latency_ms"+vs+"[15m]))", vk)
@@ -383,7 +385,9 @@ func (s *Server) volumeHealth(ctx context.Context, paths []topology.PathRow, try
 			var w, wn, r, io map[string]float64
 			all(
 				func() { w = try(by+"(avg_over_time(lun_avg_write_latency"+ls+"[15m])) / 1000", lkey) },
-				func() { wn = try(by+"(quantile_over_time(0.5, lun_avg_write_latency"+ls+"[28d])) / 1000", lkey) },
+				func() {
+					wn = try(norm28(by+"(quantile_over_time(0.5, lun_avg_write_latency"+ls+"[28d])) / 1000"), lkey)
+				},
 				func() { r = try(by+"(avg_over_time(lun_avg_read_latency"+ls+"[15m])) / 1000", lkey) },
 				func() { io = try(by+"(avg_over_time(lun_total_ops"+ls+"[15m]))", lkey) })
 			for i := range out {
@@ -535,9 +539,9 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		func() {
 			gNow, gErr = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m]))", gkey)
 		},
-		func() {
-			gNorm, normErr = s.instant(ctx, "max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time[28d]))", gkey)
-		},
+		// Normals: the collector's stored baselines (the ones Insights and
+		// Health read), else live; both only for groups old enough to have one.
+		func() { gNorm, normErr = s.groupNormals(ctx) },
 		func() {
 			gIOPS, iopsErr = s.instant(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))", gkey)
 		},
@@ -554,11 +558,11 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	}
 	slowGroup := func(k string) bool {
 		n, ok := gNow[k]
-		if !ok || n < lim().SlowMs {
+		if !ok {
 			return false
 		}
-		b, ok := gNorm[k]
-		return !ok || n >= lim().SlowRatio*b
+		b, known := gNorm[k]
+		return slowRule(n, b, known)
 	}
 	arrays := map[string]*ArrayHealth{}
 	for k, now := range gNow {
@@ -620,7 +624,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		})
 	}
 	if len(cand) > 0 && len(vNorm) == 0 {
-		vNorm, err = s.instant(ctx, "max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+vi.sel(cand)+"[28d]))", vmKeyOf)
+		vNorm, err = s.instant(ctx, norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+vi.sel(cand)+"[28d]))"), vmKeyOf)
 		if err != nil {
 			e.Errors = append(e.Errors, err.Error())
 		}
@@ -789,10 +793,10 @@ func (s *Server) vmStats(w http.ResponseWriter, r *http.Request) {
 		},
 		// Normals: a failed read only leaves them out.
 		func() {
-			wn, _ = s.instant(ctx, "max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))", vmKeyOf)
+			wn, _ = s.instant(ctx, norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))"), vmKeyOf)
 		},
 		func() {
-			rn, _ = s.instant(ctx, "max by (vc, vm) (quantile_over_time(0.5, sanset_vm_read_latency_ms"+sel+"[28d]))", vmKeyOf)
+			rn, _ = s.instant(ctx, norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_read_latency_ms"+sel+"[28d]))"), vmKeyOf)
 		},
 	)
 	if err != nil {
@@ -888,10 +892,10 @@ func (s *Server) groupStats(w http.ResponseWriter, r *http.Request) {
 		},
 		// Normals (the same 4-week median as the slow-VM causes): a failed read only leaves them out.
 		func() {
-			wn, _ = s.instant(ctx, "max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))", gk)
+			wn, _ = s.instant(ctx, norm28("max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))"), gk)
 		},
 		func() {
-			rn, _ = s.instant(ctx, "max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_read_response_time"+sel+"[28d]))", gk)
+			rn, _ = s.instant(ctx, norm28("max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_read_response_time"+sel+"[28d]))"), gk)
 		},
 	)
 	if err != nil {

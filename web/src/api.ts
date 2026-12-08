@@ -356,7 +356,7 @@ export type AskStep = { Tool: string; Args: Record<string, unknown> | null; Ms: 
 export type AskAnswer = { Answer: string; Steps: AskStep[]; By: string; Note?: string };
 export type ChatTurn = { Role: "user" | "assistant"; Text: string };
 
-export type OffNormal = { Kind: "sg" | "pflex" | "ontap"; Label: string; System: string; ID: string; NowMs: number; NormalMs: number; Ratio: number };
+export type OffNormal = { Kind: "sg" | "pflex" | "ontap"; Label: string; System: string; ID: string; NowMs: number; NormalMs: number; Ratio: number; NoNormal?: boolean };
 export type Insights = {
   SlowMs: number; SlowRatio: number; OffNormal: OffNormal[]; OffNormalTotal: number; OffNormalByKind: Record<string, number> | null;
   FillingUp: Pool[]; Days: number; BaselineFrom: "stored" | "computed"; Errors: string[] | null; At: string;

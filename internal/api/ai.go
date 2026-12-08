@@ -123,6 +123,9 @@ func explainPlain(d *Diagnosis) string {
 	case "nodata":
 		return "SANset has no latency for this VM yet, so it cannot say whether it is slow."
 	case "clean":
+		if v.WriteNow != nil && v.WriteNormal == nil {
+			return fmt.Sprintf("Storage looks healthy: writes take %s (its normal is not known yet: under 3 days of history), and no hop on the path is off normal.", num(v.WriteNow))
+		}
 		if v.WriteNow != nil {
 			return fmt.Sprintf("Storage looks healthy: writes take %s against a normal of %s, and no hop on the path is off normal.", num(v.WriteNow), num(v.WriteNormal))
 		}
@@ -388,10 +391,14 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 		if len(off) == 0 {
 			b.WriteString("Nothing is far off its normal latency right now.")
 		} else {
-			fmt.Fprintf(&b, "%v objects are well above their normal latency now. The worst:", m["OffNormalTotal"])
+			fmt.Fprintf(&b, "%v objects are slow now (over the limit and, where known, well above their normal). The worst:", m["OffNormalTotal"])
 			for _, o := range off[:min(len(off), 6)] {
 				om, _ := o.(map[string]any)
 				r, _ := om["Ratio"].(float64)
+				if nn, _ := om["NoNormal"].(bool); nn {
+					fmt.Fprintf(&b, "\n- %v %v %v: %.1f ms, normal not known yet", om["Label"], om["System"], om["ID"], om["NowMs"])
+					continue
+				}
 				fmt.Fprintf(&b, "\n- %v %v %v: %.1f ms, %s its normal %.1f ms", om["Label"], om["System"], om["ID"], om["NowMs"], ratioText(r), om["NormalMs"])
 			}
 		}

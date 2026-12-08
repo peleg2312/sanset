@@ -119,7 +119,7 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 	if len(p.hostVMs) > 0 {
 		sel := p.vi.sel(p.hostVMs)
 		q.run("max by (vc, vm) (avg_over_time(sanset_vm_write_latency_ms"+sel+"[15m]))", vmKeyOf, &p.hostNow)
-		q.run("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))", vmKeyOf, &p.hostNorm)
+		q.run(norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))"), vmKeyOf, &p.hostNorm)
 	}
 
 	// PowerFlex.
@@ -132,12 +132,12 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 		vk := func(l map[string]string) string { return l["system"] + "/" + l["volume"] }
 		by := "max by (system, volume) "
 		q.run(by+"(avg_over_time(sanset_powerflex_volume_write_latency_ms"+vs+"[15m]))", vk, &p.pfW)
-		q.run(by+"(quantile_over_time(0.5, sanset_powerflex_volume_write_latency_ms"+vs+"[28d]))", vk, &p.pfWNorm)
+		q.run(norm28(by+"(quantile_over_time(0.5, sanset_powerflex_volume_write_latency_ms"+vs+"[28d]))"), vk, &p.pfWNorm)
 		q.run(by+"(max_over_time(sanset_powerflex_volume_write_latency_ms"+vs+"[24h]))", vk, &p.pfWPk)
 		q.run(by+"(avg_over_time(sanset_powerflex_volume_read_latency_ms"+vs+"[15m]))", vk, &p.pfR)
-		q.run(by+"(quantile_over_time(0.5, sanset_powerflex_volume_read_latency_ms"+vs+"[28d]))", vk, &p.pfRNorm)
+		q.run(norm28(by+"(quantile_over_time(0.5, sanset_powerflex_volume_read_latency_ms"+vs+"[28d]))"), vk, &p.pfRNorm)
 		q.run("sum by (system, volume) (avg_over_time({__name__=~\"sanset_powerflex_volume_(read|write)_iops\",system=~"+metricRE(uniq(sys))+",volume=~"+metricRE(uniq(vols))+"}[15m]))", vk, &p.pfIO)
-		q.run("sum by (system, volume) (quantile_over_time(0.5, {__name__=~\"sanset_powerflex_volume_(read|write)_iops\",system=~"+metricRE(uniq(sys))+",volume=~"+metricRE(uniq(vols))+"}[28d]))", vk, &p.pfIONorm)
+		q.run(norm28("sum by (system, volume) (quantile_over_time(0.5, {__name__=~\"sanset_powerflex_volume_(read|write)_iops\",system=~"+metricRE(uniq(sys))+",volume=~"+metricRE(uniq(vols))+"}[28d]))"), vk, &p.pfIONorm)
 		ps := fmt.Sprintf("{system=~%s,pool=~%s}", metricRE(uniq(sys)), metricRE(uniq(pools)))
 		pk := func(l map[string]string) string { return l["system"] + "/" + l["pool"] }
 		pby := "max by (system, pool) "
@@ -145,7 +145,7 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 		q.run(pby+"(avg_over_time(sanset_powerflex_pool_rebalance_bytes_per_second"+ps+"[15m]))", pk, &p.poolRebal)
 		q.run(pby+"(avg_over_time(sanset_powerflex_pool_degraded_bytes"+ps+"[15m]))", pk, &p.poolDeg)
 		q.run(pby+"(avg_over_time(sanset_powerflex_pool_write_iops"+ps+"[15m]))", pk, &p.poolIO)
-		q.run(pby+"(quantile_over_time(0.5, sanset_powerflex_pool_write_iops"+ps+"[28d]))", pk, &p.poolIOn)
+		q.run(norm28(pby+"(quantile_over_time(0.5, sanset_powerflex_pool_write_iops"+ps+"[28d]))"), pk, &p.poolIOn)
 		sk := func(l map[string]string) string { return l["system"] + "/" + l["pool"] + "/" + l["sds"] }
 		q.run("max by (system, pool, sds) (avg_over_time(sanset_powerflex_sds_disk_write_latency_ms"+ps+"[15m]))", sk, &p.sdsDisk)
 		q.run("max by (system, pool, sds) (max_over_time(sanset_powerflex_sds_disk_write_latency_ms"+ps+"[24h]))", sk, &p.sdsDiskPk)
@@ -203,11 +203,11 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 	by := "max by (cluster, svm, volume, lun) "
 	// Harvest LUN latency is in microseconds; the API wants ms.
 	sub.run(by+"(avg_over_time(lun_avg_write_latency"+ls+"[15m])) / 1000", lkey, &p.naW)
-	sub.run(by+"(quantile_over_time(0.5, lun_avg_write_latency"+ls+"[28d])) / 1000", lkey, &p.naWNorm)
+	sub.run(norm28(by+"(quantile_over_time(0.5, lun_avg_write_latency"+ls+"[28d])) / 1000"), lkey, &p.naWNorm)
 	sub.run(by+"(max_over_time(lun_avg_write_latency"+ls+"[24h])) / 1000", lkey, &p.naWPk)
 	sub.run(by+"(avg_over_time(lun_avg_read_latency"+ls+"[15m])) / 1000", lkey, &p.naR)
 	sub.run(by+"(avg_over_time(lun_total_ops"+ls+"[15m]))", lkey, &p.naIO)
-	sub.run(by+"(quantile_over_time(0.5, lun_total_ops"+ls+"[28d]))", lkey, &p.naIONorm)
+	sub.run(norm28(by+"(quantile_over_time(0.5, lun_total_ops"+ls+"[28d]))"), lkey, &p.naIONorm)
 	sub.run(by+"(avg_over_time(lun_remote_ops"+ls+"[15m]))", lkey, &p.naRemote)
 	sub.run(by+"(avg_over_time(lun_queue_full"+ls+"[15m]))", lkey, &p.naQFull)
 	sub.run(by+"(avg_over_time(lun_write_partial_blocks"+ls+"[15m]))", lkey, &p.naPartial)

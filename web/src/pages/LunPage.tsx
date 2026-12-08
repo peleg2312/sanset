@@ -91,7 +91,7 @@ function layers(h: DeviceHealth, platform: Plat): Layer[] {
   }
   for (const x of h.Groups ?? []) {
     out.push({
-      name: "Storage group", where: `${x.Name} (Unisphere)`, measure: "Write response time", now: ms(x.Now), normal: ms(x.Normal),
+      name: "Storage group", where: `${x.Name} (Unisphere)`, measure: "Write response time", now: ms(x.Now), normal: x.Normal == null ? "not known yet" : ms(x.Normal),
       st: latState(x.Now, x.Normal, h.SlowMs, h.SlowRatio),
     });
   }
@@ -115,7 +115,11 @@ function Mark({ st, primary }: { st: St; primary?: boolean }) {
 
 function why(ls: Layer[], h: DeviceHealth, dev: string): string {
   const cause = ls.find((l) => l.primary);
-  if (!cause) return `Every layer is within its 4-week normal (slow is ${h.SlowMs} ms or more and ${h.SlowRatio}x normal).`;
+  if (!cause) {
+    // Without 3 days of history there is no normal to be within.
+    if ((h.Groups ?? []).some((g) => g.Now != null && g.Normal == null)) return `Nothing is slow. The storage group's normal is not known yet: under 3 days of history.`;
+    return `Every layer is within its 4-week normal (slow is ${h.SlowMs} ms or more and ${h.SlowRatio}x normal).`;
+  }
   const rest = ls.filter((l) => l !== cause && l.st === "ok").map((l) => l.name.toLowerCase());
   const also = ls.filter((l) => l !== cause && l.st === "crit");
   const tail = also.length ? ` Also off, not the cause: ${also.map((l) => `${l.name.toLowerCase()} (${l.brief ?? l.note ?? l.now})`).join(", ")}.` : "";

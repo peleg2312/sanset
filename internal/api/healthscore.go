@@ -231,7 +231,8 @@ func buildHealth(in healthInputs) *healthSet {
 		}
 	}
 
-	// Arrays: storage off its normal (Insights' rule, all of them, not the 15 shown).
+	// Arrays: slow storage (the one slow rule Home and Insights use, all of
+	// them, not the 15 shown).
 	if in.ins != nil {
 		type tally struct {
 			n     int
@@ -248,7 +249,7 @@ func buildHealth(in healthInputs) *healthSet {
 				order = append(order, k)
 			}
 			x.n++
-			if o.Ratio > x.worst.Ratio {
+			if o.Ratio > x.worst.Ratio || x.worst.NoNormal && !o.NoNormal || x.worst.NoNormal && o.NowMs > x.worst.NowMs {
 				x.worst = o
 			}
 		}
@@ -272,8 +273,11 @@ func buildHealth(in healthInputs) *healthSet {
 				link += url.QueryEscape(x.worst.System)
 			}
 			title := fmt.Sprintf("%s slow", nWord(x.n, f.what))
-			add(f.kind, x.worst.System, HealthDeduction{Category: catPerf, Severity: sev, Rule: "slow_storage", Title: title, Link: link,
-				Detail: fmt.Sprintf("%s: %.1f ms write latency, %.1fx its normal %.1f ms", x.worst.ID, x.worst.NowMs, x.worst.Ratio, x.worst.NormalMs)})
+			detail := fmt.Sprintf("%s: %.1f ms write latency, %.1fx its normal %.1f ms", x.worst.ID, x.worst.NowMs, x.worst.Ratio, x.worst.NormalMs)
+			if x.worst.NoNormal {
+				detail = fmt.Sprintf("%s: %.1f ms write latency, normal not known yet", x.worst.ID, x.worst.NowMs)
+			}
+			add(f.kind, x.worst.System, HealthDeduction{Category: catPerf, Severity: sev, Rule: "slow_storage", Title: title, Link: link, Detail: detail})
 		}
 	}
 

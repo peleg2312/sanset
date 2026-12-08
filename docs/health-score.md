@@ -30,7 +30,7 @@ cache (same key, same loader), so a warm page costs the score nothing.
 
 | Object | Rule | Category | Severity | From |
 | --- | --- | --- | --- | --- |
-| PowerMax, PowerFlex, NetApp | storage off its normal (Insights rule: ≥ slow_ms and ≥ slow_ratio x 4-week median) | Performance | crit if 3+ objects or one at 2x slow_ratio, else warn | Insights (all objects, not the 15 shown) |
+| PowerMax, PowerFlex, NetApp | slow storage (the slow rule Home uses: ≥ slow_ms and, when the normal is known, ≥ slow_ratio x 4-week median) | Performance | crit if 3+ objects or one at 2x slow_ratio, else warn | Insights (all objects, not the 15 shown) |
 | PowerMax, PowerFlex | FE director, FE port, SRP or pool under stress | Performance (rebuild: Components) | crit at the "bad" level, warn at "warning" | Noisy neighbours |
 | PowerMax, PowerFlex, NetApp | pool filling up | Capacity | crit: full within 30 days or 95% used; warn: within 90 days or 85% used | Capacity (90-day trend) |
 | PowerMax, NetApp | SRDF, SnapMirror, snapshot problems | Data protection | the worst item's | Replication |

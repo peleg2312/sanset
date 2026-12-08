@@ -586,7 +586,9 @@ func (c *Collector) leaderProxy(r *http.Request) http.Handler {
 // and volume's 4-week normal write latency (every 6 hours: it reads 28 days)
 // and each pool's capacity runway (every 15 minutes). Both are state series, re-emitted
 // every 5 minutes until the next run, so alerts never see a gap.
-// BaselineTimeout bounds the 6-hourly 28-day baseline queries.
+// Objects with less than api.BaselineMinAge of history get no baseline; while
+// more than a tenth of them are that young (new install), it reruns hourly.
+// BaselineTimeout bounds the 28-day baseline queries.
 const BaselineTimeout = 3 * time.Minute
 
 // ontapJob saves the ONTAP inventory Harvest reports (clusters, SVMs,
@@ -611,23 +613,40 @@ func ontapJob(q ontap.Querier, dir string) sched.Job {
 	}
 }
 
+// Baseline intervals: normal, and while history is young.
+const (
+	baselineEvery      = 6 * time.Hour
+	baselineEveryYoung = time.Hour
+)
+
+// baselineDue says whether the baseline should run again.
+func baselineDue(now, last time.Time, young, total int) bool {
+	every := baselineEvery
+	if total == 0 || young*10 > total {
+		every = baselineEveryYoung
+	}
+	return now.Sub(last) >= every
+}
+
 func (c *Collector) insightsJob(q *metrics.VMClient) sched.Job {
 	var lastBase time.Time
+	var young, total int
 	return func(ctx context.Context, now time.Time) error {
 		var all []metrics.Sample
 		var errs []error
-		if now.Sub(lastBase) >= 6*time.Hour {
+		if baselineDue(now, lastBase, young, total) {
 			// The 28-day median reads four weeks of every storage group and
 			// volume: give it longer than an interactive query.
 			bctx, cancel := context.WithTimeout(ctx, BaselineTimeout)
-			b, err := api.BaselineSamples(bctx, q, now)
+			b, y, n, err := api.BaselineSamples(bctx, q, now)
 			cancel()
 			all = append(all, b...)
 			if err == nil {
-				lastBase = now
+				lastBase, young, total = now, y, n
 			}
 			errs = append(errs, err)
 			metrics.Gauge("sanset_insights_baselines", float64(len(b)))
+			metrics.Gauge("sanset_insights_baselines_young", float64(y))
 		}
 		r, err := api.RunwaySamples(ctx, q, now)
 		all = append(all, r...)
