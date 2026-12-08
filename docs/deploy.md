@@ -223,10 +223,13 @@ So the bundle drops from about 95 MB to about 28 MB.
 4. `config.sources` and `harvest.pollers` in your values file. The chart fills every in-cluster URL and path.
 
 ## Air-gap bundle
-On a connected build machine (go, npm, helm, docker or podman):
+On a connected build machine (go, npm, curl, docker or podman):
 ```
-VERSION=v0.1.0 deploy/bundle/build.sh      # -> dist/sanset-bundle-v0.1.0.tar.gz
+SANSET_SIGNING_KEY=release.key SANSET_PUBLIC_KEY=release.pub \
+  VERSION=v0.1.0 deploy/bundle/build.sh    # -> dist/sanset-bundle-v0.1.0.tar.gz
 ```
+Without the signing key the bundle installs but cannot be used for upgrades (the build warns).
+`MIN_UPGRADE_FROM=v0.1.0` sets the oldest version that may upgrade straight to this one (docs/upgrades.md).
 The image list comes from `images:` in the chart's values, so the bundle and the chart cannot disagree.
 Carry the tarball in, unpack it, then either:
 ```
@@ -239,22 +242,39 @@ or, without a registry, on each of the 3 nodes `./install.sh k3s`, then the same
 
 The bundle also carries k3s (`k3s/`: binary, air-gap images, install script, pinned by `K3S_VERSION`,
 default `v1.36.7+k3s1`, checked against k3s's own checksums at build time), so it is the only thing carried in.
-`K3S=0` leaves it out (about 255 MB smaller). To install k3s from it, as root on each node:
+`K3S=0` leaves it out (about 255 MB smaller). With SELinux on (RHEL), `k3s-node` also installs the bundled
+`k3s-selinux` policy RPM (`K3S_SELINUX_VERSION`, built for `RHEL_MAJOR=9`; it needs `container-selinux` from the
+RHEL repo) and starts k3s with `--selinux`. To install k3s from it, as root on each node:
 ```
 ./install.sh k3s-node --cluster-init                                   # first node
 K3S_TOKEN=<from /var/lib/rancher/k3s/server/token on node 1> \
   ./install.sh k3s-node --server https://<node1>:6443                  # nodes 2 and 3
+./install.sh k3s                                                       # every node: import the images
+./install.sh agent                                                     # every node: the upgrade agent
 ```
-Helm itself is not in the bundle; carry the `helm` binary in if the site has none.
+`agent` installs `sanset-upgrade`, the release key (`/etc/sanset/release.pub`, first install only; it prints the
+key id, check it), Helm, and the systemd service `sanset-upgrade-agent` on port 9440 (opened in firewalld when
+it runs), and records this bundle as installed. `NAMESPACE` and `RELEASE` if not `sanset`.
+
+The bundle carries Helm (`bin/helm`, pinned by `HELM_VERSION`, checked against Helm's sha256 at build time);
+`./install.sh agent` puts it at `/usr/local/lib/sanset/helm` and links `/usr/local/bin/helm` if the node has none,
+so the site needs no Helm of its own.
 
 ## Upgrades
-`helm upgrade` with a new bundle. The API rolls one pod at a time (no spare node, so maxSurge 0), StatefulSets roll
-one pod at a time, and PodDisruptionBudgets keep 2 API pods and one of each other component up during node drains.
-Sources reload without a restart: both binaries re-read the mounted config every 30 s (Kubernetes updates the
-ConfigMap file within about a minute of `helm upgrade`). Only the changed, added or removed sources restart their
-jobs; the others keep their state. A config that does not parse or validate is logged and ignored. A change to the
-`collector` or `api` settings restarts those pods (checksum annotation); the standby collector takes the Lease within
-15 s, and samples missed meanwhile are refilled (docs/gaps.md).
+One signed file per release: the same `sanset-bundle-<version>.tar.gz`. Upload it on Settings > System, or on any
+node `sudo sanset-upgrade apply sanset-bundle-<version>.tar.gz` (or `./install.sh upgrade` inside the unpacked new
+bundle). The node agents check the signature, load the images on all 3 nodes, back up, upgrade k3s if the file
+carries a newer one, run `helm upgrade` and roll back by themselves if health checks fail. Details: docs/upgrades.md.
+
+No downtime: the api rolls one pod at a time (no spare node, so `maxSurge 0, maxUnavailable 1`, and a new pod is
+ready only once it has a topology snapshot), StatefulSets roll one pod at a time, PodDisruptionBudgets keep 2 api
+pods and one of each other component, and `preStop` lets the Service drop a pod before it stops. Sources reload
+without a restart (config re-read every 30 s); only `collector` or `api` settings restart those pods.
+
+The api reaches the agent on its own node at `status.hostIP:9440` (`upgrade.agentPort`) with the token in the
+Secret `<release>-upgrade` (made once, kept). NetworkPolicies here only limit ingress, so nothing more is needed in
+the cluster; with firewalld on, the port must also accept the pod network (`firewall-cmd --permanent
+--zone=trusted --add-source=10.42.0.0/16` is k3s' own advice). `upgrade.enabled: false` turns the upload off.
 
 An install made before the 3-node layout (VictoriaMetrics 140 Gi, vmagent 20 Gi) cannot change a StatefulSet's
 volume size in place; keep `victoriametrics.persistence.size: 140Gi` and `vmagent.persistence.size: 20Gi` in its

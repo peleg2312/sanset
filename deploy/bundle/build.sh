@@ -4,13 +4,22 @@
 #     images.tar      every image (sanset + VictoriaMetrics, vmagent, vmauth, Harvest)
 #     images.txt      their names inside images.tar
 #     sanset-<v>.tgz  the Helm chart, appVersion = image tag
-#     install.sh, config.example.yaml, deploy.md, SHA256SUMS
+#     bin/sanset      the static binary: upgrade agent, sanset-upgrade, config check
+#     bin/helm        Helm (HELM_VERSION), so the site needs none
+#     install.sh, config.example.yaml, deploy.md, upgrades.md, VERSION, SHA256SUMS
+#     sanset-upgrade-agent.service, upgrade-agent.yaml   the node agent (./install.sh agent)
+#     release.pub, release.json, release.sig   signature (docs/upgrades.md); only when signed
 #     grafana/       dashboards, alert rules and provisioning examples (docs/grafana.md)
 #     k3s/            k3s binary, its air-gap images and install script, kube-vip for the UI
-#                     virtual IP (K3S=0 to leave out)
-# Needs: go, node/npm, helm, curl, docker or podman (ENGINE=podman).
+#                     virtual IP, the k3s-selinux RPM for RHEL (K3S=0 to leave out)
+# Needs: go, node/npm, curl, docker or podman (ENGINE=podman). helm on the build
+# machine is optional (the downloaded linux one is used if there is none).
 # EXTERNAL="harvest victoriametrics" leaves out the images of what the site
 # already runs (docs/deploy.md, "Use the Harvest and VictoriaMetrics you have").
+# Signing (needed for upgrades): SANSET_SIGNING_KEY=release.key SANSET_PUBLIC_KEY=release.pub,
+# made once with `sanset release keygen` (SANSET="go run ./cmd/sanset" when the build
+# machine is not linux/amd64). MIN_UPGRADE_FROM=v1.2.0: oldest version
+# that may upgrade straight to this one. Without a key the bundle installs but cannot upgrade.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ENGINE=${ENGINE:-docker}
@@ -20,11 +29,40 @@ PLATFORM=${PLATFORM:-linux/amd64}
 K3S=${K3S:-1}
 K3S_VERSION=${K3S_VERSION:-v1.36.7+k3s1}
 KUBE_VIP_VERSION=${KUBE_VIP_VERSION:-v1.3.2}
+HELM_VERSION=${HELM_VERSION:-v4.3.3}
+# SELinux policy for k3s on RHEL (github.com/k3s-io/k3s-selinux); K3S_SELINUX=0 leaves it out.
+K3S_SELINUX=${K3S_SELINUX:-1}
+K3S_SELINUX_VERSION=${K3S_SELINUX_VERSION:-v1.6.stable.1}
+RHEL_MAJOR=${RHEL_MAJOR:-9}
+export MIN_UPGRADE_FROM=${MIN_UPGRADE_FROM:-}
+arch=${PLATFORM#linux/}
 out=dist/sanset-bundle-$VERSION
-rm -rf "$out" && mkdir -p "$out"
+
+if [ -n "${SANSET_SIGNING_KEY:-}" ]; then
+  # Fail now, not after an hour of building.
+  [ -r "$SANSET_SIGNING_KEY" ] || { echo "SANSET_SIGNING_KEY: cannot read $SANSET_SIGNING_KEY"; exit 1; }
+  [ -r "${SANSET_PUBLIC_KEY:-}" ] || { echo "set SANSET_PUBLIC_KEY to the public key file of SANSET_SIGNING_KEY"; exit 1; }
+  [[ $VERSION =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
+    { echo "VERSION=$VERSION: a signed release needs vMAJOR.MINOR.PATCH"; exit 1; }
+else
+  echo "WARNING: SANSET_SIGNING_KEY not set: this bundle will NOT be usable for upgrades." >&2
+fi
+rm -rf "$out" && mkdir -p "$out/bin"
 
 make build VERSION="$VERSION"
+install -m 0755 bin/sanset "$out/bin/sanset"
 "$ENGINE" build --platform "$PLATFORM" -t "sanset/sanset:$VERSION" .
+
+# Helm, checked against its published sha256.
+tmp=$(mktemp -d) && trap 'rm -rf "$tmp"' EXIT
+helm_tgz=helm-$HELM_VERSION-linux-$arch.tar.gz
+curl -fsSL --retry 3 -o "$tmp/$helm_tgz" "https://get.helm.sh/$helm_tgz"
+curl -fsSL --retry 3 -o "$tmp/$helm_tgz.sha256sum" "https://get.helm.sh/$helm_tgz.sha256sum"
+(cd "$tmp" && sha256sum -c --quiet "$helm_tgz.sha256sum")
+tar -xzf "$tmp/$helm_tgz" -C "$tmp" "linux-$arch/helm"
+install -m 0755 "$tmp/linux-$arch/helm" "$out/bin/helm"
+HELM=${HELM:-helm}
+command -v "$HELM" > /dev/null || HELM=$out/bin/helm
 
 images=("sanset/sanset:$VERSION")
 while read -r local remote; do
@@ -35,10 +73,13 @@ done < <(deploy/bundle/images.sh)
 
 printf '%s\n' "${images[@]}" > "$out/images.txt"
 "$ENGINE" save -o "$out/images.tar" "${images[@]}"
-helm lint deploy/helm/sanset
-helm package deploy/helm/sanset --version "$CHART_VERSION" --app-version "$VERSION" -d "$out"
-cp deploy/bundle/install.sh deploy/config.example.yaml docs/deploy.md docs/grafana.md "$out/"
+"$HELM" lint deploy/helm/sanset
+"$HELM" package deploy/helm/sanset --version "$CHART_VERSION" --app-version "$VERSION" -d "$out"
+cp deploy/bundle/install.sh deploy/config.example.yaml docs/deploy.md docs/upgrades.md docs/grafana.md "$out/"
+cp deploy/bundle/sanset-upgrade-agent.service deploy/bundle/upgrade-agent.yaml "$out/"
 cp -r deploy/grafana "$out/grafana"
+echo "$VERSION" > "$out/VERSION"
+[ -n "${SANSET_SIGNING_KEY:-}" ] && install -m 0644 "$SANSET_PUBLIC_KEY" "$out/release.pub"
 if [ "$K3S" = 1 ]; then
   # k3s itself, so the bundle is the only thing carried in. Checked against k3s's own sha256 list.
   mkdir -p "$out/k3s"
@@ -54,8 +95,18 @@ if [ "$K3S" = 1 ]; then
   "$ENGINE" pull --platform "$PLATFORM" "ghcr.io/kube-vip/kube-vip:$KUBE_VIP_VERSION"
   "$ENGINE" save -o "$out/k3s/kube-vip.tar" "ghcr.io/kube-vip/kube-vip:$KUBE_VIP_VERSION"
   sed "s/__TAG__/$KUBE_VIP_VERSION/" deploy/bundle/kube-vip.yaml > "$out/k3s/kube-vip.yaml"
+  if [ "$K3S_SELINUX" = 1 ]; then
+    # v1.6.stable.1 -> k3s-selinux-1.6-1.el9.noarch.rpm. install.sh k3s-node installs it
+    # when SELinux is on. K3S_SELINUX_SHA256 pins its checksum (the release lists none).
+    v=${K3S_SELINUX_VERSION#v}
+    rpm=k3s-selinux-${v%%.stable.*}-${v##*.stable.}.el$RHEL_MAJOR.noarch.rpm
+    curl -fsSL --retry 3 -o "$out/k3s/$rpm" \
+      "https://github.com/k3s-io/k3s-selinux/releases/download/$K3S_SELINUX_VERSION/$rpm"
+    [ -z "${K3S_SELINUX_SHA256:-}" ] || echo "$K3S_SELINUX_SHA256  $out/k3s/$rpm" | sha256sum -c --quiet
+  fi
 fi
-(cd "$out" && find . -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs sha256sum -- > SHA256SUMS)
+# SHA256SUMS, then release.json + release.sig over every file (warns loudly without a key).
+deploy/bundle/sign.sh "$out"
 tar -C dist -czf "$out.tar.gz" "$(basename "$out")"
 echo "bundle: $out.tar.gz"
 cat "$out/images.txt"
