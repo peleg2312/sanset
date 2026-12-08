@@ -1,3 +1,4 @@
+import { smooth } from "../base";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
@@ -146,7 +147,7 @@ export function AskPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sp]);
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+    end.current?.scrollIntoView({ block: "end", behavior: smooth() });
   }, [log]);
   const send = (text: string) => {
     const t = text.trim();
