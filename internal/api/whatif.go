@@ -580,7 +580,7 @@ func (s *Server) wiResolve(ctx context.Context, t *topology.Snapshot, in WhatIfR
 				missing = append(missing, raw)
 				continue
 			}
-			out.Resolved = append(out.Resolved, fmt.Sprintf("Namespace %s: %d PVs on %d groups or volumes; each whole group is simulated.", name, len(pvs), len(m)))
+			out.Resolved = append(out.Resolved, fmt.Sprintf("Namespace %s: %s on %s; each whole group is simulated.", name, nWord(len(pvs), "PV"), pl(len(m), "group or volume", "groups or volumes")))
 			if err := backing(m); err != nil {
 				return nil, err
 			}
@@ -658,7 +658,7 @@ func (s *Server) wiResolve(ctx context.Context, t *topology.Snapshot, in WhatIfR
 			}
 		}
 		if len(got) > 0 {
-			out.Resolved = append(out.Resolved, fmt.Sprintf("%s on %d groups or volumes; each whole group is simulated, not only the VM's share.", nWord(len(got), "VM"), len(m)))
+			out.Resolved = append(out.Resolved, fmt.Sprintf("%s on %s; each whole group is simulated, not only the VM's share.", nWord(len(got), "VM"), pl(len(m), "group or volume", "groups or volumes")))
 			if err := backing(m); err != nil {
 				return nil, err
 			}
@@ -940,6 +940,7 @@ func (s *Server) whatIf(ctx context.Context, t *topology.Snapshot, in WhatIfReq,
 	sort.Strings(arrs)
 	ad, aerrs := s.wiArrays(ctx, t, arrs, now, true)
 	errs = append(errs, aerrs...)
+	var unzoned []string // targets the hosts are not zoned to: the verdict says so, not only a caveat
 	for i := range flows {
 		f := &flows[i]
 		if len(f.ports) == 0 && f.sign > 0 {
@@ -949,6 +950,9 @@ func (s *Server) whatIf(ctx context.Context, t *topology.Snapshot, in WhatIfReq,
 			if len(f.ports) > 0 {
 				out.NotCounted = append(out.NotCounted, fmt.Sprintf("Hosts of %s are not zoned to %s yet: its load is spread over all %d front-end ports there. Zone them on both fabrics first.",
 					f.what, arrayName(f.array), len(f.ports)))
+				if !slices.Contains(unzoned, arrayName(f.array)) {
+					unzoned = append(unzoned, arrayName(f.array))
+				}
 			}
 		}
 	}
@@ -982,6 +986,16 @@ func (s *Server) whatIf(ctx context.Context, t *topology.Snapshot, in WhatIfReq,
 	out.Arrays = wiArrayView(rows, involved, tg)
 	out.Errors = append(out.Errors, uniq(errs)...)
 	out.Verdict, out.VerdictText = wiVerdict(rows)
+	// "Fits" is about load; the steps the move still needs read with it.
+	if len(unzoned) > 0 {
+		out.VerdictText += " First zone the hosts to " + strings.Join(unzoned, ", ") + " on both fabrics."
+	}
+	for _, r := range rows {
+		if r.Kind == "srdf" && strings.HasPrefix(r.Note, "replication does not move") {
+			out.VerdictText += " SRDF does not move with it: plan replication from the target."
+			break
+		}
+	}
 	out.NotCounted = uniq(out.NotCounted)
 	out.Ms = time.Since(t0).Milliseconds()
 	return out, nil

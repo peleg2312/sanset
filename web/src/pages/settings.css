@@ -244,3 +244,6 @@
 .set-sub { align-self: flex-start; margin-top: -4px; }
 .set-sub .set-dot { background: var(--fabric-b); }
 .set-sub button[aria-pressed="true"] .set-dot { background: #fff; outline: 1px solid currentColor; }
+
+/* ux-sweep r3-security */
+.set-f:has(.inp.bad) small { color: var(--critical); }

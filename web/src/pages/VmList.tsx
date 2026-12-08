@@ -46,8 +46,8 @@ export const vmColumns = [
     <span>{c.getValue() || <span className="muted">none</span>}
       {c.row.original.DatastoreNAA && <a className="sub mono" href={href(`/luns/${enc(c.row.original.DatastoreNAA)}`)}>{platformOf(c.row.original.DatastoreNAA) && platformOf(c.row.original.DatastoreNAA) !== "powermax" ? `${platformName[platformOf(c.row.original.DatastoreNAA)]} ` : ""}{shortNAA(c.row.original.DatastoreNAA)}</a>}</span>
   ) }),
-  vmCol.accessor("RDMs", { header: "RDMs", size: 62, meta: { num: true }, cell: (c) => <span title="Raw device mappings: LUNs the VM uses directly, not through a datastore">{c.getValue() ? num(c.getValue() as number) : <span className="muted">0</span>}</span> }),
-  vmCol.accessor("Fabrics", { header: "Fabrics", size: 110, cell: (c) => fabricCell(c.row.original) }),
+  vmCol.accessor("RDMs", { header: "RDMs", size: 62, meta: { num: true, title: "Raw device mappings: LUNs the VM uses directly, not through a datastore" }, cell: (c) => <span title="Raw device mappings: LUNs the VM uses directly, not through a datastore">{c.getValue() ? num(c.getValue() as number) : <span className="muted">0</span>}</span> }),
+  vmCol.accessor("Fabrics", { header: "Fabrics", size: 110, meta: { title: "The two SAN networks (A and B) the VM's disk paths go through: both means one can fail" }, cell: (c) => fabricCell(c.row.original) }),
   vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 118, cell: (c) => <span>{c.getValue()}{c.row.original.Site && <span className="sub">{c.row.original.Site}</span>}</span> }),
 ] as never[];
 // The full set needs ~1,110 px of table: a 1440 px screen (VM_WIDE_PX). Narrower: no Read latency or
@@ -75,9 +75,9 @@ const hostColumns = [
   hostCol.accessor("Name", { id: "name", header: "ESXi host", size: 160, cell: (c) => <a href={href(`/hosts/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a> }),
   hostCol.accessor("Cluster", { id: "cluster", header: "Cluster", size: 150, cell: (c) => c.getValue() ? <a className="vml-cl" href={href(`/vms${qs({ view: "hosts", vc: c.row.original.VC, cluster: c.getValue() })}`)} title="List only this cluster's hosts">{c.getValue()}</a> : <span className="muted">none</span> }),
   hostCol.accessor("VC", { id: "vc", header: "vCenter", size: 150, cell: (c) => <span>{c.getValue()}{c.row.original.Site && <span className="sub">{c.row.original.Site}</span>}</span> }),
-  hostCol.accessor("FI", { header: "Fabric interconnect", size: 190, cell: (c) => c.getValue() ? <span title="The UCS fabric interconnect pair the host's HBAs go through">{c.getValue()}</span> : <span className="muted">none</span> }),
-  hostCol.accessor("HBAs", { header: "HBAs", size: 80, meta: { num: true } }),
-  hostCol.accessor("LUNs", { header: "LUNs seen", size: 100, meta: { num: true }, cell: (c) => num(c.getValue() as number) }),
+  hostCol.accessor("FI", { header: "Fabric interconnect", size: 190, meta: { title: "The UCS fabric interconnect pair the host's HBAs go through" }, cell: (c) => c.getValue() ? <span title="The UCS fabric interconnect pair the host's HBAs go through">{c.getValue()}</span> : <span className="muted">none</span> }),
+  hostCol.accessor("HBAs", { header: "HBAs", size: 80, meta: { num: true, title: "Fibre Channel cards (host bus adapters): one per fabric is the minimum. Which are up: open the host" } }),
+  hostCol.accessor("LUNs", { header: "LUNs seen", size: 100, meta: { num: true, title: "LUNs the host sees on its paths" }, cell: (c) => num(c.getValue() as number) }),
   hostCol.accessor("VMs", { header: "VMs", size: 80, meta: { num: true }, cell: (c) => num(c.getValue() as number) }),
 ] as never[];
 
@@ -196,6 +196,9 @@ export function VmList() {
   // narrows the list to a name, cluster or path problem (it would push the rows looked for below the fold).
   const narrowed = !!(q || f.vc || f.cluster || f.host || f.rdm || f.array || f.minlat || show === "problems");
   const showCauses = view === "vms" && aria && !narrowed;
+  // The slow list reads only the name, vCenter, cluster and cause: "Slow now" drops the other filters, so none
+  // stays in the URL looking applied while the list ignores it (an array or "Has RDMs" kept, every slow VM shown).
+  const slowDrops = { array: "", rdm: "", host: "", minlat: "" };
   const short = useShort();
   const causeN = short ? 2 : 3;
   // A name typed in the wrong tab (a host name under VMs): say how many of the other kind match, one click away.
@@ -270,14 +273,14 @@ export function VmList() {
           <div className="seg" role="group" aria-label="Show only">
             {/* Counts are in the strip above; the buttons stay short. */}
             <button type="button" aria-pressed={show === ""} onClick={() => update({ slow: "", problems: "", cause: "", tile: "" })}>All</button>
-            {aria && <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "", cause: "", tile: "" })}>Slow now</button>}
+            {aria && <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "", cause: "", tile: "", ...slowDrops })}>Slow now</button>}
             <button type="button" aria-pressed={show === "problems"} onClick={() => update({ problems: "1", slow: "", cause: "", tile: "" })}>Path problems</button>
           </div>
         )}
         {view === "vms" && show !== "slow" && <Toggle on={f.rdm} onChange={(v) => set("rdm", v ? "1" : "")} label="Has RDMs" />}
-        {f.host && <Remove label={`Host ${f.host}`} onRemove={() => set("host", "")} />}
-        {f.array && !arrayOpts.length && <Remove label={`On ${arrayLabel(f.array)}`} onRemove={() => set("array", "")} />}
-        {f.minlat && <Remove label={`Writes ≥ ${f.minlat} ms`} onRemove={() => set("minlat", "")} />}
+        {f.host && show !== "slow" && <Remove label={`Host ${f.host}`} onRemove={() => set("host", "")} />}
+        {f.array && !arrayOpts.length && show !== "slow" && <Remove label={`On ${arrayLabel(f.array)}`} onRemove={() => set("array", "")} />}
+        {f.minlat && show !== "slow" && <Remove label={`Writes ≥ ${f.minlat} ms`} onRemove={() => set("minlat", "")} />}
         {cause && <Remove label={causeLabel} onRemove={() => set("cause", "")} />}
         {active && <button type="button" className="linkish" onClick={() => clear()}>Clear</button>}
       </section>

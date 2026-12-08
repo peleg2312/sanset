@@ -87,6 +87,14 @@ const Row = memo(function Row({ r, ri, label, labels, by, bands, floor, on, tab,
   );
 });
 
+// Where a row opens: a PowerMax group's LUNs; a PowerFlex volume's LUN (names repeat across systems);
+// an ONTAP volume on its cluster page (latency, LUNs, hosts).
+function objHref(r: HeatRow): string {
+  if (r.Platform === "powermax") return `/luns?group=${enc(`${r.Array}/${r.Name}`)}`;
+  if (r.Platform === "powerflex") return `/luns?pfvolume=${enc(`${r.Array}/${r.Name}`)}`;
+  return `${arrayHref(r.Array, "volumes")}&uq=${enc(r.Name)}`;
+}
+
 type Pattern = { from: number; to: number; rows: HeatRow[] };
 
 // Recurring patterns: rows that are normal now but went past 2x their normal earlier in the window,
@@ -199,9 +207,7 @@ export function HeatmapPage() {
         {picked && !closed && (
           <div className="fz-cell hm-cell" key={`${cur?.[0]}-${cur?.[1]}`} aria-live="polite">
             <div className="t">
-              {picked.r.Platform === "powermax"
-                ? <Link to={`/luns?group=${enc(`${picked.r.Array}/${picked.r.Name}`)}`} title="LUNs of this storage group">{picked.r.Name}</Link>
-                : picked.r.Name}
+              <Link to={objHref(picked.r)} title={picked.r.Platform === "powermax" ? "LUNs of this storage group" : "Open this volume"}>{picked.r.Name}</Link>
               <small><ArrayLink name={picked.r.Array} tab="groups">{where(picked.r)}</ArrayLink> · {time(d.Cells[picked.i], rng)}</small>
             </div>
             <div className="fz-facts">
@@ -211,12 +217,10 @@ export function HeatmapPage() {
               <div><small>IOPS</small><b>{picked.r.IOPS[picked.i] === null ? "–" : num(Math.round(picked.r.IOPS[picked.i]!))}</b></div>
             </div>
             <div className="acts">
-              {picked.r.Platform === "powermax" && <Link className="btn sm" to={`/luns?group=${enc(`${picked.r.Array}/${picked.r.Name}`)}`}>LUNs</Link>}
+              <Link className="btn sm" to={objHref(picked.r)}>{picked.r.Platform === "powermax" ? "LUNs" : "Volume"}</Link>
               <Link className="btn sm" to={arrayHref(picked.r.Array, "groups")}>{picked.r.Platform === "powermax" ? "Array" : "System"}</Link>
-              {/* PowerMax: the VMs on this array, slowest first; elsewhere the slow VM list. */}
-              {picked.r.Platform === "powermax"
-                ? <Link className="btn sm" to={`/vms${qs({ array: picked.r.Array })}`} title={`VMs with disks on ${where(picked.r)}, slowest first`}>VMs on it</Link>
-                : <Link className="btn sm" to="/vms?slow=1">Slow VMs</Link>}
+              {/* The VMs on this array or system, slowest first (not every slow VM on the site). */}
+              <Link className="btn sm" to={`/vms${qs({ array: picked.r.Array })}`} title={`VMs with disks on ${where(picked.r)}, slowest first`}>VMs on it</Link>
               <button type="button" className="btn sm fz-x" aria-label="Close the cell detail" title="Close (Esc)" onClick={() => setClosed(true)}>×</button>
             </div>
           </div>

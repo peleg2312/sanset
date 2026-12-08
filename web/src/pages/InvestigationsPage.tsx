@@ -9,6 +9,7 @@ import { ErrLine, Failed, Loading, LoadingRows } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { Sev } from "../components/Sev";
 import { InvestigateButton } from "../components/InvestigateButton";
+import { ArrayLink } from "../components/ArrayLink";
 import { blast, Elem, sev } from "./IncidentsPage";
 
 const statusText: Record<InvStatus, string> = { supported: "supported", ruled_out: "ruled out", unknown: "unknown" };
@@ -221,7 +222,7 @@ export function InvestigationPage() {
             <p className="inv-cause">{d.LeadingCause}</p>
             {d.Summary && <p className="sub">{d.Summary}</p>}
             {(d.Objects ?? []).length > 0 && (
-              <p className="sub">Looked at: {d.Objects!.map((o, i) => <span key={i}>{i ? ", " : ""}{o.Kind === "vm" && o.VC ? <Link to={`/vms/${encodeURIComponent(o.VC)}/${encodeURIComponent(o.Name)}`}>{o.Name}</Link> : o.Link ? <Link to={o.Link}>{o.Name}</Link> : o.Name}</span>)}
+              <p className="sub">Looked at: {d.Objects!.map((o, i) => <span key={i}>{i ? ", " : ""}{o.Kind === "vm" && o.VC ? <Link to={`/vms/${encodeURIComponent(o.VC)}/${encodeURIComponent(o.Name)}`}>{o.Name}</Link> : o.Link ? <Link to={o.Link}>{o.Name}</Link> : /^(array|ontap|pfsystem)$/.test(o.Kind) ? <ArrayLink name={o.Name} /> : o.Name}</span>)}
                 {(d.Incidents ?? []).length > 0 && <> · incidents {d.Incidents!.map((x, i) => <span key={x}>{i ? ", " : ""}<Link to={`/incidents/${x}`}>{x}</Link></span>)}</>}
               </p>
             )}

@@ -504,3 +504,9 @@ td.rc-step { white-space: normal; }
 .st-bar .sel.ar-plat { flex: 0 0 auto; }
 .ar-head > h1, .ar-head > .hs-badge { flex: none; }
 .ar-head > .note { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ux-sweep r3-lists */
+/* NetApp volumes with no LUN: one line, cut with an ellipsis; the count stays visible at the end. */
+.lul-vols { display: flex; gap: 6px; align-items: baseline; }
+.lul-vols > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lul-vols .lul-more { flex: none; color: var(--muted, #6b6577); }
