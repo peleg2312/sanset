@@ -40,18 +40,21 @@ type platformData struct {
 	serials []string
 	na      []naLun
 	host    string
-	hostVMs []string
+	hostVMs []string // VM keys (vc/name) of the host's other VMs
+	vi      vmIndex
 
 	pfW, pfWNorm, pfWPk, pfR, pfRNorm, pfIO, pfIONorm map[string]float64
 	poolRebuild, poolRebal, poolDeg, poolIO, poolIOn  map[string]float64
 	sdsDisk, sdsDiskPk                                map[string]float64
 
 	naW, naWNorm, naWPk, naR, naIO, naIONorm, naRemote, naQFull map[string]float64
-	naPartial                                                   map[string]float64 // svm/volume/lun -> % of writes not aligned
-	fcpUtil, fcpFull                                            map[string]float64 // node/port -> %, per second
-	naDelay                                                     map[string]float64 // svm/volume/resource -> ms
-	nodeHead, aggrHead                                          map[string]float64
-	aggrOf                                                      map[string]float64 // svm/volume/aggr -> 1
+	// ONTAP keys start with the cluster: SVM, volume, LUN and aggregate
+	// names repeat across clusters (naKey).
+	naPartial          map[string]float64 // cluster/svm/volume/lun -> % of writes not aligned
+	fcpUtil, fcpFull   map[string]float64 // cluster/node/port -> %, per second
+	naDelay            map[string]float64 // cluster/svm/volume/resource -> ms
+	nodeHead, aggrHead map[string]float64 // cluster/node, cluster/aggr
+	aggrOf             map[string]float64 // cluster/svm/volume/aggr -> 1
 
 	oio, ready, hostNow, hostNorm map[string]float64
 }
@@ -66,6 +69,10 @@ func netappSerial(naa string) string {
 	}
 	return naa[len(netappNAA):]
 }
+
+// naKeyStr joins ONTAP names into a map key that starts with the cluster.
+// ONTAP object names cannot hold "/", so the parts stay apart.
+func naKeyStr(parts ...string) string { return strings.Join(parts, "/") }
 
 // platformQueries finds the VM's PowerFlex and ONTAP devices and queues the
 // queries for them and for the VM's host.
@@ -99,20 +106,20 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 		if h, err := t.Host(q.ctx, d.VC, d.Host); err == nil {
 			for _, n := range h.VMNames {
 				if n != d.Name {
-					p.hostVMs = append(p.hostVMs, n)
+					p.hostVMs = append(p.hostVMs, vmKey(d.VC, n))
 				}
 			}
 		}
 	}
-	vmSel := fmt.Sprintf("{vm=%q}", d.Name)
+	p.vi = s.vmNameIndex(t)
+	vmSel := p.vi.sel1(d.VC, d.Name)
 	one := func(map[string]string) string { return "" }
 	q.run("max(avg_over_time(sanset_vm_outstanding_io"+vmSel+"[15m]))", one, &p.oio)
 	q.run("max(avg_over_time(sanset_vm_cpu_ready_pct"+vmSel+"[15m]))", one, &p.ready)
 	if len(p.hostVMs) > 0 {
-		sel := fmt.Sprintf("{vm=~%s}", metricRE(p.hostVMs))
-		vk := func(l map[string]string) string { return l["vm"] }
-		q.run("max by (vm) (avg_over_time(sanset_vm_write_latency_ms"+sel+"[15m]))", vk, &p.hostNow)
-		q.run("max by (vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))", vk, &p.hostNorm)
+		sel := p.vi.sel(p.hostVMs)
+		q.run("max by (vc, vm) (avg_over_time(sanset_vm_write_latency_ms"+sel+"[15m]))", vmKeyOf, &p.hostNow)
+		q.run("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))", vmKeyOf, &p.hostNorm)
 	}
 
 	// PowerFlex.
@@ -175,18 +182,25 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 		f := strings.Split(k, "\x00")
 		p.na = append(p.na, naLun{f[0], f[1], f[2], f[3], f[4]})
 	}
-	sort.Slice(p.na, func(i, j int) bool { return p.na[i].svm+p.na[i].lun < p.na[j].svm+p.na[j].lun })
+	sort.Slice(p.na, func(i, j int) bool {
+		a, b := p.na[i], p.na[j]
+		return naKeyStr(a.cluster, a.svm, a.volume, a.lun) < naKeyStr(b.cluster, b.svm, b.volume, b.lun)
+	})
 	if len(p.na) == 0 {
 		return
 	}
-	var svms, vols, luns, nodes []string
+	var clusters, svms, vols, luns, nodes []string
 	for _, l := range p.na {
-		svms, vols, luns, nodes = append(svms, l.svm), append(vols, l.volume), append(luns, l.lun), append(nodes, l.node)
+		clusters, svms, vols, luns, nodes = append(clusters, l.cluster), append(svms, l.svm), append(vols, l.volume), append(luns, l.lun), append(nodes, l.node)
 	}
+	// Every read is by cluster too: SVM, volume, LUN and aggregate names
+	// repeat across clusters, and without it the healthy cluster's LUN
+	// would show the hot one's numbers.
+	cl := "cluster=~" + metricRE(uniq(clusters))
 	sub := &queries{s: s, ctx: q.ctx, sem: q.sem}
-	ls := fmt.Sprintf("{svm=~%s,volume=~%s,lun=~%s}", metricRE(uniq(svms)), metricRE(uniq(vols)), metricRE(uniq(luns)))
-	lkey := func(l map[string]string) string { return l["svm"] + "/" + l["volume"] + "/" + l["lun"] }
-	by := "max by (svm, volume, lun) "
+	ls := fmt.Sprintf("{%s,svm=~%s,volume=~%s,lun=~%s}", cl, metricRE(uniq(svms)), metricRE(uniq(vols)), metricRE(uniq(luns)))
+	lkey := func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], l["volume"], l["lun"]) }
+	by := "max by (cluster, svm, volume, lun) "
 	// Harvest LUN latency is in microseconds; the API wants ms.
 	sub.run(by+"(avg_over_time(lun_avg_write_latency"+ls+"[15m])) / 1000", lkey, &p.naW)
 	sub.run(by+"(quantile_over_time(0.5, lun_avg_write_latency"+ls+"[28d])) / 1000", lkey, &p.naWNorm)
@@ -197,22 +211,22 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 	sub.run(by+"(avg_over_time(lun_remote_ops"+ls+"[15m]))", lkey, &p.naRemote)
 	sub.run(by+"(avg_over_time(lun_queue_full"+ls+"[15m]))", lkey, &p.naQFull)
 	sub.run(by+"(avg_over_time(lun_write_partial_blocks"+ls+"[15m]))", lkey, &p.naPartial)
-	vs := fmt.Sprintf("{svm=~%s,volume=~%s}", metricRE(uniq(svms)), metricRE(uniq(vols)))
-	dk := func(l map[string]string) string { return l["svm"] + "/" + l["volume"] + "/" + l["resource"] }
+	vs := fmt.Sprintf("{%s,svm=~%s,volume=~%s}", cl, metricRE(uniq(svms)), metricRE(uniq(vols)))
+	dk := func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], l["volume"], l["resource"]) }
 	// Where ONTAP spends the time (delay centers), from Harvest's workload
 	// detail templates; µs. Volumes in a QoS policy and autovol volumes.
-	sub.run("max by (svm, volume, resource) (avg_over_time({__name__=~\"qos_detail_resource_latency|qos_detail_volume_resource_latency\","+strings.TrimPrefix(vs, "{")+"[15m])) / 1000", dk, &p.naDelay)
-	ak := func(l map[string]string) string { return l["svm"] + "/" + l["volume"] + "/" + l["aggr"] }
-	sub.run("max by (svm, volume, aggr) (last_over_time(volume_labels"+vs+"[2h]))", ak, &p.aggrOf)
-	ns := fmt.Sprintf("{node=~%s}", metricRE(uniq(nodes)))
-	nk := func(l map[string]string) string { return l["node"] }
+	sub.run("max by (cluster, svm, volume, resource) (avg_over_time({__name__=~\"qos_detail_resource_latency|qos_detail_volume_resource_latency\","+strings.TrimPrefix(vs, "{")+"[15m])) / 1000", dk, &p.naDelay)
+	ak := func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], l["volume"], l["aggr"]) }
+	sub.run("max by (cluster, svm, volume, aggr) (last_over_time(volume_labels"+vs+"[2h]))", ak, &p.aggrOf)
+	ns := fmt.Sprintf("{%s,node=~%s}", cl, metricRE(uniq(nodes)))
+	nk := func(l map[string]string) string { return naKeyStr(l["cluster"], l["node"]) }
 	// Headroom: how far the node CPU is along its latency/throughput curve, 100% = the optimal point.
-	sub.run("max by (node) (avg_over_time(headroom_cpu_current_utilization"+ns+"[15m]) / avg_over_time(headroom_cpu_optimal_point_utilization"+ns+"[15m])) * 100", nk, &p.nodeHead)
+	sub.run("max by (cluster, node) (avg_over_time(headroom_cpu_current_utilization"+ns+"[15m]) / avg_over_time(headroom_cpu_optimal_point_utilization"+ns+"[15m])) * 100", nk, &p.nodeHead)
 	// The node's FC target ports (Harvest fcp object): how busy each is and
 	// how often it had more commands outstanding than it takes.
-	pk := func(l map[string]string) string { return l["node"] + "/" + l["port"] }
-	sub.run("max by (node, port) (avg_over_time(fcp_util_percent"+ns+"[15m]))", pk, &p.fcpUtil)
-	sub.run("max by (node, port) (avg_over_time(fcp_threshold_full"+ns+"[15m]))", pk, &p.fcpFull)
+	pk := func(l map[string]string) string { return naKeyStr(l["cluster"], l["node"], l["port"]) }
+	sub.run("max by (cluster, node, port) (avg_over_time(fcp_util_percent"+ns+"[15m]))", pk, &p.fcpUtil)
+	sub.run("max by (cluster, node, port) (avg_over_time(fcp_threshold_full"+ns+"[15m]))", pk, &p.fcpFull)
 	sub.wg.Wait()
 	var aggrs []string
 	for k := range p.aggrOf {
@@ -221,8 +235,10 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 		}
 	}
 	if len(aggrs) > 0 {
-		as := fmt.Sprintf("{aggr=~%s}", metricRE(uniq(aggrs)))
-		sub.run("max by (aggr) (avg_over_time(headroom_aggr_current_utilization"+as+"[15m]) / avg_over_time(headroom_aggr_optimal_point_utilization"+as+"[15m])) * 100", func(l map[string]string) string { return l["aggr"] }, &p.aggrHead)
+		// Aggregate names repeat too (aggr1_01 on every cluster): by cluster.
+		as := fmt.Sprintf("{%s,aggr=~%s}", cl, metricRE(uniq(aggrs)))
+		sub.run("max by (cluster, aggr) (avg_over_time(headroom_aggr_current_utilization"+as+"[15m]) / avg_over_time(headroom_aggr_optimal_point_utilization"+as+"[15m])) * 100",
+			func(l map[string]string) string { return naKeyStr(l["cluster"], l["aggr"]) }, &p.aggrHead)
 		sub.wg.Wait()
 	}
 	if len(sub.errs) > 0 {
@@ -366,7 +382,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 		var luns, where, nodes []DiagItem
 		volSeen, nodeSeen := map[string]bool{}, map[string]bool{}
 		for _, l := range p.na {
-			id := l.svm + "/" + l.volume + "/" + l.lun
+			id := naKeyStr(l.cluster, l.svm, l.volume, l.lun)
 			now, norm := ptr(p.naW, id), ptr(p.naWNorm, id)
 			lat := Check{Label: "Write latency", Unit: "ms", Now: now, Peak: ptr(p.naWPk, id), Normal: norm, State: latCheck(now, norm)}
 			if lat.State == "bad" || lat.State == "warn" {
@@ -390,7 +406,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 			}
 			luns = append(luns, DiagItem{Name: l.lun, Sub: fmt.Sprintf("NetApp %s, SVM %s, volume %s", l.cluster, l.svm, l.volume),
 				Checks: []Check{lat, rd, iopsCheck(ptr(p.naIO, id), ptr(p.naIONorm, id)), ind, qf, mis}})
-			vk := l.svm + "/" + l.volume
+			vk := naKeyStr(l.cluster, l.svm, l.volume)
 			if !volSeen[vk] {
 				volSeen[vk] = true
 				var total float64
@@ -419,23 +435,23 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 							c.State = "bad"
 						}
 					}
-					where = append(where, DiagItem{Name: x.name, Sub: "volume " + l.volume, Link: "#" + x.code, Checks: []Check{c}})
+					where = append(where, DiagItem{Name: x.name, Sub: "volume " + l.volume + " on " + l.cluster, Link: "#" + x.code, Checks: []Check{c}})
 				}
 			}
-			if !nodeSeen[l.node] {
-				nodeSeen[l.node] = true
-				c := limitCheck("Node CPU headroom used", "%", ptr(p.nodeHead, l.node), nil, headWarn, headBad)
+			if nk := naKeyStr(l.cluster, l.node); !nodeSeen[nk] {
+				nodeSeen[nk] = true
+				c := limitCheck("Node CPU headroom used", "%", ptr(p.nodeHead, nk), nil, headWarn, headBad)
 				c.Note = "100% = the node's optimal point; past it, latency climbs fast"
 				items := []Check{c}
 				for k := range p.aggrOf {
 					if strings.HasPrefix(k, vk+"/") {
 						a := strings.TrimPrefix(k, vk+"/")
-						ac := limitCheck("Aggregate "+a+" headroom used", "%", ptr(p.aggrHead, a), nil, headWarn, headBad)
+						ac := limitCheck("Aggregate "+a+" headroom used", "%", ptr(p.aggrHead, naKeyStr(l.cluster, a)), nil, headWarn, headBad)
 						items = append(items, ac)
 					}
 				}
-				items = append(items, p.fcpChecks(l.node)...)
-				nodes = append(nodes, DiagItem{Name: l.node, Sub: "node owning the LUN", Checks: items})
+				items = append(items, p.fcpChecks(nk)...)
+				nodes = append(nodes, DiagItem{Name: l.node, Sub: "node owning the LUN, cluster " + l.cluster, Checks: items})
 			}
 		}
 		hops = append(hops, DiagHop{Key: "na-lun", Layer: "NetApp LUN", Items: luns})
@@ -454,12 +470,12 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 	return hops
 }
 
-// fcpChecks are the busiest FC target port of an ONTAP node: utilisation and
-// how often it ran out of command slots (queue full to the hosts).
+// fcpChecks are the busiest FC target port of an ONTAP node ("cluster/node"):
+// utilisation and how often it ran out of command slots (queue full to the hosts).
 func (p *platformData) fcpChecks(node string) []Check {
 	worstOf := func(m map[string]float64) (port string, v *float64) {
 		for k, x := range m {
-			if n, pt, ok := strings.Cut(k, "/"); ok && n == node && (v == nil || x > *v || x == *v && pt < port) {
+			if pt, ok := strings.CutPrefix(k, node+"/"); ok && !strings.Contains(pt, "/") && (v == nil || x > *v || x == *v && pt < port) {
 				x := x
 				port, v = pt, &x
 			}
@@ -494,6 +510,9 @@ func (p *platformData) hostChecks() []Check {
 		rdy.Note = "the VM waits for a physical CPU: the application is slow even when storage is not"
 	}
 	others := Check{Label: "Other VMs on this host that are slow", Unit: "count", State: "nodata"}
+	if p.hostNow != nil { // the host's VMs only, not their namesakes elsewhere
+		p.hostNow, p.hostNorm = p.vi.pick(p.hostNow, p.hostVMs), p.vi.pick(p.hostNorm, p.hostVMs)
+	}
 	if len(p.hostNow) > 0 {
 		n := 0
 		for vm, v := range p.hostNow {

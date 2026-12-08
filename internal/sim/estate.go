@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 // Scale sets the size of the estate. Full is the site (CLAUDE.md).
@@ -98,6 +99,10 @@ type Estate struct {
 	NetAppHosts map[string]bool
 	NetAppLUNs  []string // serials of the ONTAP LUNs ESXi sees (Harvest serves them, harvest.go)
 	Bad         BadDay   // MakeBadDay (badday.go)
+	// Clash: VMs that share their name with a VM in another vCenter (about
+	// 1%), keyed vc/name: true is the slow one of the pair, false the
+	// healthy one (Aria latency, whatever their storage group does).
+	Clash map[string]bool
 }
 
 // NetAppNAA is the device id ESXi shows for an ONTAP LUN: 600a0980 and the
@@ -121,6 +126,38 @@ func naa(array, dev int) string {
 // PFSystemID and PFVolumeID are the ids PowerFlex system idx and its volume v report.
 func PFSystemID(idx int) string    { return fmt.Sprintf("7b2f7c3a%08x", idx+1) }
 func PFVolumeID(idx, v int) string { return fmt.Sprintf("4a1b%04x%08x", idx, v+1) }
+
+// Names that repeat across storage systems, as they do at the site: storage
+// group names across arrays, PowerFlex volume names across systems (and ONTAP
+// SVM, volume, LUN and aggregate names across clusters, see ONTAPVolumes).
+// Each clash pairs a hot object with a calm one of the same name, so a
+// number keyed by name alone shows up as the wrong one.
+const (
+	SharedSG       = "SG_SHARED_APP" // on arrays 0 and 1; hot on array 0 only
+	SharedPFVolume = "app-shared-01" // volume 0 of two PowerFlex systems (PFClashSystems)
+)
+
+// PFClashSystems are the two PowerFlex systems whose first volume is named
+// SharedPFVolume: at full scale systems 2 (rebuilding on a bad day) and 3.
+func (e *Estate) PFClashSystems() (int, int) {
+	a := max(0, min(2, e.Scale.PowerFlex-2))
+	return a, a + 1
+}
+
+// PFVolumeName is the name of volume v of PowerFlex system idx.
+func (e *Estate) PFVolumeName(idx, v int) string {
+	if a, b := e.PFClashSystems(); v == 0 && (idx == a || idx == b) {
+		return SharedPFVolume
+	}
+	return fmt.Sprintf("pf%02d-vol%04d", idx+1, v+1)
+}
+
+// sharedSGHot keeps the storage group clash: hot on array 0, calm on array 1.
+func (e *Estate) sharedSGHot() {
+	if len(e.HotSGs) > 1 {
+		e.HotSGs[0][SharedSG], e.HotSGs[1][SharedSG] = true, false
+	}
+}
 
 // pfOnESXi is how many volumes of each PowerFlex system are datastores on ESXi.
 const pfOnESXi = 10
@@ -274,12 +311,39 @@ func New(s Scale, seed uint64) *Estate {
 		}
 		e.VMs = append(e.VMs, vm)
 	}
+	e.makeClashes()
 	// Orphan LUNs: presented to a cluster, used by nothing.
 	for i := 0; i < s.OrphanLUNs; i++ {
 		cl := clusters[i%len(clusters)]
 		dev := newDev(clusterHosts[cl][0].Array, 100<<30, "SG_"+cl)
 		clusterLUNs[cl] = append(clusterLUNs[cl], dev.NAA)
 	}
+	// The storage group clash: the same name on arrays 0 and 1, two RDMs on
+	// the first VM of a cluster on each (after the random picks, so the rest
+	// of the estate is what it was without it).
+	for a := 0; a < 2 && a < s.Arrays; a++ {
+		for _, cl := range clusters {
+			if clusterHosts[cl][0].Array != a {
+				continue
+			}
+			var vm *VM
+			for _, v := range e.VMs {
+				if v.Host == clusterHosts[cl][0].Name {
+					vm = v
+					break
+				}
+			}
+			for i := 0; i < 2; i++ {
+				dev := newDev(a, 200<<30, SharedSG)
+				clusterLUNs[cl] = append(clusterLUNs[cl], dev.NAA)
+				if vm != nil {
+					vm.RDMs = append(vm.RDMs, dev.NAA)
+				}
+			}
+			break
+		}
+	}
+	e.sharedSGHot()
 	// Unmapped devices (in no storage group) and devices in a spare group.
 	for a := 0; a < s.Arrays; a++ {
 		for i := 0; i < 40; i++ {
@@ -290,6 +354,41 @@ func New(s Scale, seed uint64) *Estate {
 		h.LUNs = clusterLUNs[h.Cluster]
 	}
 	return e
+}
+
+// makeClashes renames about 1% of the VMs: in every second vCenter (vc02,
+// vc04...) some VMs take the name of a VM in the vCenter before it. The
+// renamed one is slow in Aria, the other healthy, so a test can prove the
+// two are never mixed. VMs with their own RDM storage group keep their names
+// (the group is named after the VM). Deterministic, draws no random numbers.
+func (e *Estate) makeClashes() {
+	e.Clash = map[string]bool{}
+	want := e.Scale.VMs / 100
+	pairs := e.Scale.VCenters / 2
+	if want == 0 || pairs == 0 {
+		return
+	}
+	byVC := map[string][]*VM{}
+	for _, v := range e.VMs {
+		if !strings.HasPrefix(v.Name, "db") {
+			byVC[v.VC] = append(byVC[v.VC], v)
+		}
+	}
+	per := (want + pairs - 1) / pairs
+	for k := 1; k < e.Scale.VCenters; k += 2 {
+		cur, prev := byVC[fmt.Sprintf("vc%02d", k+1)], byVC[fmt.Sprintf("vc%02d", k)]
+		n := min(per, len(cur), len(prev))
+		if n == 0 {
+			continue
+		}
+		stride := min(len(cur), len(prev)) / n
+		for i := 0; i < n; i++ {
+			v, o := cur[i*stride], prev[i*stride]
+			v.Name = o.Name
+			e.Clash[v.VC+"/"+v.Name] = true
+			e.Clash[o.VC+"/"+o.Name] = false
+		}
+	}
 }
 
 // WriteExports writes one kuparashit export per vCenter into dir, in the

@@ -37,7 +37,7 @@ func TestGapChecker(t *testing.T) {
 	defer srv.Close()
 
 	var refill time.Time
-	g := &GapChecker{Q: &VMClient{URL: srv.URL}, Checks: []GapCheck{{Source: "aria", Instance: "aria-dc1", Metric: "sanset_vm_read_latency_ms", Refill: func(t time.Time) { refill = t }}}}
+	g := &GapChecker{Q: &VMClient{URL: srv.URL}, Checks: []GapCheck{{Source: "aria", Instance: "aria-dc1", Metric: "sanset_vm_read_latency_ms", By: "aria_id", Refill: func(t time.Time) { refill = t }}}}
 	res := g.Run(context.Background(), now)
 	if len(res) != 1 || res[0].Err != nil {
 		t.Fatalf("%+v", res)
@@ -54,7 +54,8 @@ func TestGapChecker(t *testing.T) {
 	if r2 := g.Run(context.Background(), now)[0]; len(r2.Gaps) != 2 || !r2.Refilled.IsZero() || !refill.IsZero() {
 		t.Errorf("repeated refill for a permanent gap: %+v", r2)
 	}
-	if !strings.Contains(gotQuery, `sanset_vm_read_latency_ms{instance="aria-dc1"}[300s]`) {
+	// Objects, not series: a VM whose labels change (vc added) counts once.
+	if !strings.Contains(gotQuery, `count(count by (aria_id) (count_over_time(sanset_vm_read_latency_ms{instance="aria-dc1"}[300s])))`) {
 		t.Errorf("query %s", gotQuery)
 	}
 }

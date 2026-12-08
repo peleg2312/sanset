@@ -41,7 +41,7 @@ Every statement points at the code it comes from, so it can be checked.
 | Source | Inventory (slow) | Numbers (every 5 min) | Code |
 |---|---|---|---|
 | kuparashit | One JSON per vCenter: hosts (HBA WWPNs, NAAs seen), VMs (host, datastore, RDM NAAs), datastores (NAA). File hash decides "changed". | none | `internal/sources/kuparashit/kuparashit.go` |
-| Aria | Resource id list, hourly | VM disk latency, IOPS, KB/s, OIO, CPU ready, per VM | `internal/sources/aria/collector.go` |
+| Aria | Resource id list and vCenter adapter instances, hourly (VM -> vCenter) | VM disk latency, IOPS, KB/s, OIO, CPU ready, per VM | `internal/sources/aria/collector.go` |
 | Unisphere | Hourly: arrays, volumes (id, NAA, size, storage groups), FE ports (WWPN), storage group ids, SRP capacity | Performance categories per array (storage group, FE port, FE director, SRP...) | `internal/sources/unisphere/collector.go`, `inventory.go`, `srp.go` |
 | MDS | Hourly in the same NX-API call: FLOGI database, active zoneset, version; SAN Analytics check | Port counters every cycle; IT-flow totals where Analytics is on | `internal/sources/mds/collector.go`, `analytics.go` |
 | PowerFlex | Hourly: system, pools, volumes, SDCs, SDS/devices | Volume and pool statistics for known ids, batches of 2000 | `internal/sources/powerflex/collector.go` |
@@ -67,7 +67,8 @@ No-gap rules, as coded:
   Every 5 min it resends: performance samples with their original timestamp (a no-op if already stored),
   state samples (inventory counts, capacity) at the current boundary. Series older than 24 h are dropped.
 - **Gap checker.** Every 5 min (offset 4 min), per source, it counts series of one metric per 5-min bucket over
-  the last 24 h (`refill_max`) (`count(count_over_time(...))`). A bucket under 95% of the best bucket is a gap. Aria and
+  the last 24 h (`refill_max`) (`count(count_over_time(...))`; Aria counts VMs by `aria_id`, so a VM whose labels
+  change, such as gaining `vc`, is not counted twice). A bucket under 95% of the best bucket is a gap. Aria and
   Unisphere get a refill request; a bucket already asked once is only reported (`internal/metrics/gaps.go`).
 
 ## 3. How things are joined
@@ -96,6 +97,16 @@ Identifiers are normalised first: NAA as `naa.<lower hex>`, WWPN as lower-case c
 | OpenShift PV, PowerFlex CSI | handle `[system-]volume` | `ocp_pvs.pflex_volume` |
 | OpenShift PV, Trident | `internalName` = ONTAP FlexVol name | `ocp_pvs.ontap_volume`; LUN/namespace found in Harvest at read time |
 | UCS vHBA -> FI side | WWPN | `ucs_vhbas` |
+
+**Names repeat across systems.** Storage group names and device ids repeat across PowerMax arrays,
+PowerFlex volume and pool names across systems, ONTAP SVM, volume, LUN, node and aggregate names across
+clusters. So every storage key carries its system: `array/group`, `array` + device id, `system/volume`,
+`cluster/svm/volume[/lun]`, `cluster/node`, `cluster/aggr`, `switch/port`, in topology.db, in every metric
+read (selector and `by (...)`), in URLs (`/luns?group=array/SG`, `/luns?pfvolume=system/volume`) and in
+tool arguments. Only NAA and WWPN are unique alone. A Trident PV knows only its FlexVol name:
+`/api/ontapstats` takes `cluster/svm/flexvol` or a bare name, and a bare name Harvest has on more than one
+cluster or SVM gets no numbers (`Ambiguous`). A PowerFlex PV handle without its system id links only when
+the volume id is unique across systems.
 
 **The path table.** `vm_paths` has one row per VM x device x host HBA, with `via` (datastore or rdm) and
 `host_sees_lun`. It is filled while the VMs are inserted, at every build. After all sources are loaded the build
@@ -126,8 +137,12 @@ them at read time with a few small queries per HBA (`VMPath`, `addDevice`, `addF
 Series names (labels in brackets), from the collectors:
 
 - Aria: `sanset_vm_{read,write}_latency_ms`, `..._peak_ms`, `sanset_vm_{read,write}_iops`, `..._kbps`,
-  `sanset_vm_outstanding_io`, `sanset_vm_cpu_ready_pct` [`vm`, `aria_id`, `instance`]. Note: the label is the VM
-  name, without vCenter.
+  `sanset_vm_outstanding_io`, `sanset_vm_cpu_ready_pct` [`vm`, `vc`, `aria_id`, `instance`]. `vm` is the VM name and
+  `vc` the kuparashit vCenter name: VM names repeat across vCenters. The collector reads each VM's `VMEntityVCID`
+  and maps it through Aria's vCenter adapter instances (`VCURL` host, full or first DNS label, or adapter name,
+  case-insensitive; `aria.vcenters` overrides) to the topology's vCenter names; unmapped VMs get `vc=""` and one
+  warning per hour. The API keys every VM number by `vc/name` (`internal/api/vmkey.go`): queries group by
+  `(vc, vm)`; a series without `vc` counts only when its name belongs to one VM in the topology.
 - Unisphere: `sanset_powermax_<category>_<metric>`, e.g. `sanset_powermax_storage_group_write_response_time`,
   `..._host_ios`, `sanset_powermax_fe_port_percent_busy`, `sanset_powermax_srp_response_time` [`instance`, `array`, `id`].
 - MDS: `sanset_mds_port_*` counters (`_rx_bytes_total`, `_txwait_total`, `_crc_errors_total`...),
@@ -137,7 +152,8 @@ Series names (labels in brackets), from the collectors:
   `volume`, `volume_id`], pool capacity/rebuild, SDS disk latency.
 - Own: `sanset_pull_*`, `sanset_topology_objects`, `sanset_gap_coverage_ratio`, and two precomputed series written
   by the collector's insights job: `sanset_baseline_write_latency_ms` (4-week median, every 6 h) and the capacity
-  runway (every 15 min) (`insightsJob` in `collector.go`, `BaselineSamples` in `internal/api/insights.go`).
+  runway (every 15 min) (`insightsJob` in `collector.go`, `BaselineSamples` in `internal/api/insights.go`). VM
+  baselines have `kind="vm"`, `system` = vCenter and `id` = `vc/name`.
 
 How the API reads them (`internal/metrics/query.go`, `internal/api/estate.go`):
 

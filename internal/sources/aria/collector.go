@@ -3,6 +3,8 @@ package aria
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,12 +25,19 @@ type Collector struct {
 	// peaked at 700 MB per Aria, 30 minutes at about 350 MB. A day is caught
 	// up in about four hours of normal cycles.
 	RefillStep time.Duration
+	// VCNames returns the kuparashit vCenter names (the topology's), which
+	// each VM's Aria vCenter is matched to; nil leaves every vc empty unless
+	// aria.vcenters maps it.
+	VCNames func() []string
 
-	res     []Resource
-	names   map[string]string
-	resAt   time.Time
-	lastEnd time.Time // newest source timestamp stored so far
-	refill  atomic.Pointer[time.Time]
+	res      []Resource
+	byID     map[string]Resource
+	resAt    time.Time
+	adapters []Resource        // vCenter adapter instances, listed with the resources
+	vcKey    string            // the names and adapters vcOf was built from
+	vcOf     map[string]string // lower-case VMEntityVCID -> kuparashit vCenter name
+	lastEnd  time.Time         // newest source timestamp stored so far
+	refill   atomic.Pointer[time.Time]
 }
 
 // NewCollector wraps a client.
@@ -75,12 +84,21 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		if err == nil && len(res) == total {
 			col.res, col.resAt = res, now
-			col.names = make(map[string]string, len(res))
+			col.byID = make(map[string]Resource, len(res))
 			for _, x := range res {
-				col.names[x.ID] = x.Name
+				col.byID[x.ID] = x
 			}
+			// One more short list per hour: which vCenter each VCID is.
+			if ad, err := col.c.ListAdapters(ctx); err != nil {
+				slog.Warn("aria: vCenter adapter instances", "instance", src.Name, "err", err)
+			} else {
+				col.adapters = ad
+			}
+			col.mapVCenters()
+			col.logUnmapped()
 		}
 	}
+	col.mapVCenters() // the vCenter names may have arrived since (first topology build)
 	r.State = append(r.State, metrics.NewSample("sanset_aria_resources", float64(len(col.res)), now,
 		metrics.L("instance", src.Name), metrics.L("kind", src.Aria.ResourceKind)))
 
@@ -120,8 +138,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		metrics.L("source", config.TypeAria), metrics.L("instance", src.Name)))
 
 	for _, s := range samples {
+		res := col.byID[s.ResourceID]
 		r.Samples = append(r.Samples, metrics.NewSample(MetricName(s.Key), s.Value, s.Time,
-			metrics.L("vm", col.names[s.ResourceID]), metrics.L("aria_id", s.ResourceID), metrics.L("instance", src.Name)))
+			metrics.L("vm", res.Name), metrics.L("vc", col.VC(res)), metrics.L("aria_id", s.ResourceID), metrics.L("instance", src.Name)))
 		if s.Time.After(col.lastEnd) && err == nil {
 			col.lastEnd = s.Time
 		}
@@ -134,6 +153,55 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	// Only advance the window when every batch succeeded; otherwise the next
 	// cycle asks again from the same point and refills.
 	return finish(err)
+}
+
+// VC is the kuparashit vCenter name of a VM resource, "" when unknown.
+func (col *Collector) VC(r Resource) string {
+	return col.vcOf[strings.ToLower(r.VCID)]
+}
+
+// mapVCenters rebuilds VCID -> vCenter name when the names or adapters changed.
+func (col *Collector) mapVCenters() {
+	var names []string
+	if col.VCNames != nil {
+		names = col.VCNames()
+	}
+	var b strings.Builder
+	for _, n := range names {
+		b.WriteString(n + "\x00")
+	}
+	for _, a := range col.adapters {
+		b.WriteString(a.VCID + "\x01" + a.VCURL + "\x01" + a.Name + "\x00")
+	}
+	if b.String() == col.vcKey && col.vcOf != nil {
+		return
+	}
+	col.vcKey = b.String()
+	col.vcOf = MapVCenters(col.adapters, names, col.c.src.Aria.VCenters)
+}
+
+// logUnmapped says, once per resource list (hourly), how many VMs have no
+// vCenter: their samples carry vc="" and the API matches them by name only
+// where that name is unique.
+func (col *Collector) logUnmapped() {
+	var none int
+	ids := map[string]bool{}
+	for _, x := range col.res {
+		if col.VC(x) == "" {
+			none++
+			ids[x.VCID] = true
+		}
+	}
+	if none == 0 {
+		return
+	}
+	var unknown []string
+	for id := range ids {
+		unknown = append(unknown, id)
+	}
+	sort.Strings(unknown)
+	slog.Warn("aria: VMs without a vCenter (map them with aria.vcenters)", "instance", col.c.src.Name,
+		"vms", none, "of", len(col.res), "adapters", len(col.adapters), "vcids", strings.Join(unknown, ","))
 }
 
 // fetch runs batches in parallel up to the session budget.

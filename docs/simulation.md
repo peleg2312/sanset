@@ -25,6 +25,9 @@ groups per cluster and per RDM VM, a few hot groups per array for latency),
 12 MDS switches in 2 fabrics, 16 UCS domains under one UCS Central, 20
 PowerFlex systems, 4 OpenShift clusters with 3,100 PVs each (PowerMax and
 PowerFlex CSI, one in ten Trident NVMe and one in ten Trident NFS). Six hosts have their fabric-B HBA logged out on purpose.
+VM names clash across vCenters, as on site: in every second vCenter (vc02, vc04...) about 1% of the estate's VMs
+(364 at full scale, 52 per pair of vCenters) take the name of a VM in the vCenter before it; the renamed one is slow in Aria and the other
+healthy, whatever their storage groups do (`makeClashes` in `estate.go`, `Estate.Clash`).
 18 ONTAP clusters behind fake Harvest exporters (plain HTTP `/metrics`, the ports after
 the sources, not in the config): 24,000 LUNs in ~6,800 LUN volumes (most sized right, some too big,
 some too small, some thick with fractional reserve, some covered by autosize), NAS volumes and SnapMirror
@@ -32,8 +35,27 @@ destinations with their SnapMirror relationships (one lagging on the first clust
 (one volume with 320). The ESXi NetApp LUNs are among them (`lun_labels{serial_hex}`). A vmagent stand-in copies
 the exporters into VictoriaMetrics every minute (`-harvest-push`, 0 turns it off).
 
+### Names that repeat across systems
+
+As at the site, storage names repeat across systems, and each clash pairs a hot
+object with a calm one, so anything keyed by name alone shows the wrong numbers
+(`TestNameClashes` in `internal/sim/estate_test.go`):
+
+- PowerMax: storage group `SG_SHARED_APP` on arrays 0 and 1 (two RDMs on the
+  first VM of a cluster on each), hot on array 0 only, on a normal day and a bad one.
+  Device ids (`00001`...) repeat on every array anyway.
+- PowerFlex: volume `app-shared-01` is volume 0 of systems 3 and 4 (`pflex-03`,
+  rebuilding on a bad day, and `pflex-04`); both are ESXi datastores.
+- ONTAP: every cluster has `svm_san1..3`, `vol_san_0000`..., `lun_0000_0`... and
+  aggregates `aggr1_01..04`. `vol_san_0000` (with ESXi LUNs) is always on node 01,
+  so on a bad day it sits on the hot aggregate of the hot clusters and on a
+  healthy one elsewhere. Every Harvest series carries `cluster` (fcp too), and the
+  numbers are seeded by cluster, so same-named LUNs answer differently.
+
 The fakes follow the documented behaviour that matters for load and parsing:
-Aria paged resources and the stats query; Unisphere enhanced performance
+Aria paged resources (UUID resource ids; VMs carry `resourceIdentifiers` `VMEntityVCID`, a UUID per vCenter, and
+`VMEntityObjectID`, a moref) and the "VMwareAdapter Instance" list (`VCURL` `https://vcNN.corp.local/sdk`, so the
+collector maps it to the kuparashit name `vcNN` by its first DNS label) and the stats query; Unisphere enhanced performance
 categories with `time_range` and `id in` filters (RDFA too); the classic replication API (RDF groups, replicated
 storage groups with SRDF state and SnapVX counts: on the first array one group suspended, one with 248 snapshots); NX-API switching to XML above
 1 MB, refusing more than 10 commands, and the `nxapi_auth` session cookie;

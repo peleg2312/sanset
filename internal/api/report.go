@@ -308,14 +308,14 @@ func runLimited(n int, fns ...func()) {
 
 // slowPeak is one storage group or VM by its worst 15 minutes in the window.
 type slowPeak struct {
-	Key          string // array/sg, or the VM name
+	Key          string // array/sg, or the VM key (vc/name)
 	Peak, Normal float64
 	HasNormal    bool
 }
 
 type slowPeaks struct {
 	Groups, VMs []slowPeak                    // slow at some point in the window, worst first
-	VMInfo      map[string]topology.VMStorage // the top VMs, by name
+	VMInfo      map[string]topology.VMStorage // the top VMs, by VM key (vc/name)
 	Capped      bool
 	Errors      []string
 }
@@ -324,7 +324,6 @@ type slowPeaks struct {
 // the 24 hours before end, and their 4-week normal, as of end.
 func (s *Server) loadSlowPeaks(ctx context.Context, t *topology.Snapshot, end time.Time) (*slowPeaks, error) {
 	gkey := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
-	vkey := func(l map[string]string) string { return l["vm"] }
 	var gPk, gNorm, vPk map[string]float64
 	var e [3]error
 	parallel(
@@ -335,7 +334,7 @@ func (s *Server) loadSlowPeaks(ctx context.Context, t *topology.Snapshot, end ti
 			gNorm, e[1] = s.instantAt(ctx, "max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time[28d]))", end, gkey)
 		},
 		func() {
-			vPk, e[2] = s.instantAt(ctx, "max by (vm) (max_over_time(avg_over_time(sanset_vm_write_latency_ms[15m])[24h:15m]))", end, vkey)
+			vPk, e[2] = s.instantAt(ctx, "max by (vc, vm) (max_over_time(avg_over_time(sanset_vm_write_latency_ms[15m])[24h:15m]))", end, vmKeyOf)
 		},
 	)
 	if e[0] != nil && e[2] != nil {
@@ -348,6 +347,8 @@ func (s *Server) loadSlowPeaks(ctx context.Context, t *topology.Snapshot, end ti
 		}
 	}
 	out.Groups = pickSlow(gPk, gNorm, lim().SlowMs, lim().SlowRatio)
+	vi := s.vmNameIndex(t)
+	vPk = vi.canon(vPk) // keys vc/name
 	// VMs over the floor, worst first; their normal for the first 500 (as the estate does).
 	var cand []string
 	for vm, v := range vPk {
@@ -364,10 +365,11 @@ func (s *Server) loadSlowPeaks(ctx context.Context, t *topology.Snapshot, end ti
 	vNorm := map[string]float64{}
 	if len(cand) > 0 {
 		var err error
-		vNorm, err = s.instantAt(ctx, fmt.Sprintf("max by (vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms{vm=~%s}[28d]))", metricRE(cand)), end, vkey)
+		vNorm, err = s.instantAt(ctx, "max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+vi.sel(cand)+"[28d]))", end, vmKeyOf)
 		if err != nil {
 			out.Errors = append(out.Errors, "VM normal: "+err.Error())
 		}
+		vNorm = vi.pick(vNorm, cand)
 	}
 	sub := map[string]float64{}
 	for _, vm := range cand {
@@ -375,14 +377,17 @@ func (s *Server) loadSlowPeaks(ctx context.Context, t *topology.Snapshot, end ti
 	}
 	out.VMs = pickSlow(sub, vNorm, lim().SlowMs, lim().SlowRatio)
 	var top []string
+	want := map[string]bool{}
 	for _, v := range out.VMs[:min(reportTop, len(out.VMs))] {
-		top = append(top, v.Key)
+		_, n := splitVMKey(v.Key)
+		top = append(top, n)
+		want[v.Key] = true
 	}
 	if len(top) > 0 {
-		if vms, err := t.VMsStorage(ctx, top); err == nil {
+		if vms, err := t.VMsStorage(ctx, uniq(top)); err == nil {
 			for _, v := range vms {
-				if _, ok := out.VMInfo[v.Name]; !ok {
-					out.VMInfo[v.Name] = v
+				if k := vmKey(v.VC, v.Name); want[k] {
+					out.VMInfo[k] = v
 				}
 			}
 		}
@@ -544,7 +549,7 @@ func slowSection(in *reportIn) ReportSection {
 				for _, v := range in.est.Slow[:min(reportTop, len(in.est.Slow))] {
 					cause := "host or fabric"
 					if c := causes[v.Cause]; c.Kind == "group" {
-						cause = "storage group " + c.Group
+						cause = "storage group " + c.Group + " on " + c.Array // names repeat across arrays
 					}
 					tb.Rows = append(tb.Rows, []string{v.Name, v.Host, msp(v.Now), msp(v.Normal), cause})
 					tb.Links = append(tb.Links, vmLink(v.VC, v.Name))
@@ -581,7 +586,8 @@ func slowSection(in *reportIn) ReportSection {
 				if ok {
 					link = vmLink(info.VC, info.Name)
 				}
-				tb.Rows = append(tb.Rows, []string{v.Key, info.Host, ms(v.Peak), normalText(v)})
+				_, name := splitVMKey(v.Key)
+				tb.Rows = append(tb.Rows, []string{name, info.Host, ms(v.Peak), normalText(v)})
 				tb.Links = append(tb.Links, link)
 			}
 			sec.Tables = append(sec.Tables, tb)

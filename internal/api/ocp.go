@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -67,17 +69,21 @@ func (s *Server) pvsByLatency(ctx context.Context, t *topology.Snapshot, f topol
 			g[k] = x
 		}
 		// Trident ontap-san FlexVols, through Harvest (optional: no Harvest, no numbers).
-		if n, err := s.instant(c, "max by (path) (avg_over_time(namespace_avg_write_latency[15m])) / 1000",
-			func(l map[string]string) string { return "na:" + flexVolOf(l["path"]) }); err == nil {
+		// Read per cluster and SVM: a PV knows only its FlexVol name, so a
+		// name found on two clusters gets no number rather than the other's.
+		na := map[string]float64{}
+		if n, err := s.instant(c, "max by (cluster, svm, path) (avg_over_time(namespace_avg_write_latency[15m])) / 1000",
+			func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], flexVolOf(l["path"])) }); err == nil {
+			maps.Copy(na, n)
+		}
+		if n, err := s.instant(c, "max by (cluster, svm, volume) (avg_over_time(lun_avg_write_latency[15m])) / 1000",
+			func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], l["volume"]) }); err == nil {
 			for k, x := range n {
-				g[k] = max(g[k], x)
+				na[k] = max(na[k], x)
 			}
 		}
-		if n, err := s.instant(c, "max by (volume) (avg_over_time(lun_avg_write_latency[15m])) / 1000",
-			func(l map[string]string) string { return "na:" + l["volume"] }); err == nil {
-			for k, x := range n {
-				g[k] = max(g[k], x)
-			}
+		for k, x := range byFlexVol(na) {
+			g["na:"+k] = x
 		}
 		return g, nil
 	})
@@ -220,6 +226,9 @@ type OntapStat struct {
 	Cluster   string // ONTAP cluster
 	SVM, Path string // namespace path or LUN path ("/vol/<flexvol>/<name>")
 	Subsystem string // NVMe subsystem, when Harvest's namespace_labels names it
+	// Ambiguous: asked by FlexVol name alone, and Harvest has that name on
+	// more than one cluster or SVM ("cluster/svm" each), so no numbers.
+	Ambiguous []string `json:",omitempty"`
 }
 
 // flexVolOf is the FlexVol in an ONTAP path: "/vol/<flexvol>/<namespace or lun>".
@@ -231,23 +240,51 @@ func flexVolOf(path string) string {
 	return ""
 }
 
-// ontapStats is pflexStats for Trident ontap-san PVs: ?v=<flexvol> (up to
-// 200). Trident puts one NVMe namespace (sanType nvme) or one LUN (iscsi,
-// fcp) in a FlexVol of its own, so the FlexVol name finds it in Harvest:
-// namespace_* by path (/vol/<flexvol>/...), lun_* by volume. Harvest reports
-// latency in microseconds.
+// byFlexVol turns ONTAP numbers keyed "cluster/svm/flexvol" into numbers
+// keyed by FlexVol name alone, for what knows only the name (a Trident PV).
+// A name found in more than one cluster or SVM is left out: the numbers of
+// one would be shown for the other.
+func byFlexVol(m map[string]float64) map[string]float64 {
+	out, owner := map[string]float64{}, map[string]string{}
+	for k, v := range m {
+		i := strings.LastIndex(k, "/")
+		name, where := k[i+1:], k[:i]
+		if o, ok := owner[name]; ok && o != where {
+			owner[name] = "\x00" // ambiguous
+			continue
+		}
+		owner[name] = where
+		out[name] = v
+	}
+	for name, o := range owner {
+		if o == "\x00" {
+			delete(out, name)
+		}
+	}
+	return out
+}
+
+// ontapStats is pflexStats for Trident ontap-san PVs: ?v=<flexvol> or
+// ?v=<cluster>/<svm>/<flexvol> (up to 200). Trident puts one NVMe namespace
+// (sanType nvme) or one LUN (iscsi, fcp) in a FlexVol of its own, so the
+// FlexVol name finds it in Harvest: namespace_* by path (/vol/<flexvol>/...),
+// lun_* by volume. Harvest reports latency in microseconds. Every number is
+// read per cluster and SVM: a bare FlexVol name that Harvest has on more than
+// one cluster or SVM gets no numbers and lists them in Ambiguous.
 func (s *Server) ontapStats(w http.ResponseWriter, r *http.Request) {
 	if s.Metrics == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("metrics store not configured"))
 		return
 	}
-	vols := uniq(r.URL.Query()["v"])
-	if len(vols) > 200 {
-		vols = vols[:200]
+	keys := uniq(r.URL.Query()["v"])
+	if len(keys) > 200 {
+		keys = keys[:200]
 	}
 	out := map[string]*OntapStat{}
-	for _, v := range vols {
-		out[v] = &OntapStat{}
+	var vols []string
+	for _, k := range keys {
+		out[k] = &OntapStat{}
+		vols = append(vols, k[strings.LastIndex(k, "/")+1:])
 	}
 	if len(vols) == 0 {
 		writeJSON(w, out)
@@ -255,7 +292,7 @@ func (s *Server) ontapStats(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	re := metricRE(vols)
+	re := metricRE(uniq(vols))
 	nsSel := `{path=~"/vol/(` + strings.Trim(re, `"`) + `)/.*"}`
 	lunSel := "{volume=~" + re + "}"
 	end := time.Now().Truncate(time.Minute)
@@ -269,22 +306,72 @@ func (s *Server) ontapStats(w http.ResponseWriter, r *http.Request) {
 		{"lun", lunSel, "cluster, svm, volume, lun", func(l map[string]string) string { return l["volume"] },
 			func(l map[string]string) string { return "/vol/" + l["volume"] + "/" + l["lun"] }},
 	}
+	// Where (cluster/svm) each requested key is: the one it names, else the
+	// only place Harvest has its FlexVol.
+	where := map[string]string{}
+	{
+		places := map[string]map[string]bool{} // flexvol -> cluster/svm
+		for _, k := range kinds {
+			ser, err := s.Metrics.QueryRange(ctx, "max by (cluster, svm, "+map[string]string{"namespace": "path", "lun": "volume"}[k.name]+") (last_over_time("+k.name+"_avg_write_latency"+k.sel+"[2h]))", end, end, time.Minute)
+			if err != nil {
+				continue
+			}
+			for _, x := range ser {
+				v := k.vol(x.Labels)
+				if places[v] == nil {
+					places[v] = map[string]bool{}
+				}
+				places[v][naKeyStr(x.Labels["cluster"], x.Labels["svm"])] = true
+			}
+		}
+		for key, st := range out {
+			if i := strings.LastIndex(key, "/"); i >= 0 {
+				where[key] = key[:i]
+				continue
+			}
+			switch len(places[key]) {
+			case 0:
+			case 1:
+				for p := range places[key] {
+					where[key] = p
+				}
+			default:
+				for p := range places[key] {
+					st.Ambiguous = append(st.Ambiguous, p)
+				}
+				sort.Strings(st.Ambiguous)
+			}
+		}
+	}
+	// stat finds the entry a series belongs to: the key that names its
+	// cluster/svm/flexvol, or its bare FlexVol name when that is the only place.
+	stat := func(k kind, l map[string]string) (string, *OntapStat) {
+		v, at := k.vol(l), naKeyStr(l["cluster"], l["svm"])
+		if st := out[naKeyStr(at, v)]; st != nil {
+			return naKeyStr(at, v), st
+		}
+		if st := out[v]; st != nil && where[v] == at {
+			return v, st
+		}
+		return "", nil
+	}
+	label := map[string]string{"namespace": "nvme", "lun": "lun"}
 	for _, k := range kinds {
 		ser, err := s.Metrics.QueryRange(ctx, "max by ("+k.by+") (avg_over_time("+k.name+"_avg_write_latency"+k.sel+"[30m])) / 1000", end.Add(-24*time.Hour), end, 30*time.Minute)
 		if err != nil {
 			continue
 		}
 		for _, x := range ser {
-			st := out[k.vol(x.Labels)]
+			_, st := stat(k, x.Labels)
 			if st == nil || st.Kind != "" {
 				continue
 			}
-			st.Kind, st.Cluster, st.SVM, st.Path = map[string]string{"namespace": "nvme", "lun": "lun"}[k.name], x.Labels["cluster"], x.Labels["svm"], k.path(x.Labels)
+			st.Kind, st.Cluster, st.SVM, st.Path = label[k.name], x.Labels["cluster"], x.Labels["svm"], k.path(x.Labels)
 			for _, p := range x.Points {
 				st.Spark = append(st.Spark, p[1])
 			}
 		}
-		key := func(l map[string]string) string { return k.vol(l) }
+		key := func(l map[string]string) string { id, _ := stat(k, l); return id }
 		if now, err := s.instant(ctx, "max by ("+k.by+") (avg_over_time("+k.name+"_avg_write_latency"+k.sel+"[15m])) / 1000", key); err == nil {
 			for v, st := range out {
 				if x, ok := now[v]; ok && st.Write == nil {
@@ -305,7 +392,7 @@ func (s *Server) ontapStats(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			for v, st := range out {
-				if x, ok := io[v]; ok && st.Kind == map[string]string{"namespace": "nvme", "lun": "lun"}[k.name] {
+				if x, ok := io[v]; ok && st.Kind == label[k.name] {
 					if st.IOPS != nil && op == "write" {
 						x += *st.IOPS
 					}
@@ -315,9 +402,9 @@ func (s *Server) ontapStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// The NVMe subsystem the namespace is mapped to (Harvest's REST namespace template).
-	if sub, err := s.Metrics.QueryRange(ctx, "max by (path, subsystem) (last_over_time(namespace_labels"+nsSel+"[2h]))", end, end, time.Minute); err == nil {
+	if sub, err := s.Metrics.QueryRange(ctx, "max by (cluster, svm, path, subsystem) (last_over_time(namespace_labels"+nsSel+"[2h]))", end, end, time.Minute); err == nil {
 		for _, x := range sub {
-			if st := out[flexVolOf(x.Labels["path"])]; st != nil && x.Labels["subsystem"] != "" {
+			if _, st := stat(kinds[0], x.Labels); st != nil && x.Labels["subsystem"] != "" {
 				st.Subsystem = x.Labels["subsystem"]
 			}
 		}

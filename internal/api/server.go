@@ -90,6 +90,7 @@ type Server struct {
 	replCache     cache[*replSet]
 	shCache       cache[*switchHealthResp]
 	appCache      snapCache[*appIndex] // every object's app, per settings generation
+	vmNameCache   snapCache[vmIndex]   // VM name -> its only vCenter, per snapshot (vmkey.go)
 	appsCache     cache[*appsResp]     // the Apps page (with used space and slow VMs)
 	naCache       cache[*naSizing]
 	idleCache     cache[*idleSet]           // per snapshot, an hour (30-day windows)
@@ -326,8 +327,16 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 	loads := make([]func(), len(names))
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	var vi vmIndex
+	if ref, err := s.Snaps.Acquire(); err == nil {
+		vi = s.vmNameIndex(ref.Snap)
+		ref.Release()
+	}
+	// This VM's series only (vCenter + name); max() joins its series from
+	// before the vc label existed with the newer one into one line.
+	sel := vi.sel1(r.PathValue("vc"), r.PathValue("name"))
 	for i, m := range names {
-		q := fmt.Sprintf(`%s{vm=%s}`, m, strconv.Quote(r.PathValue("name")))
+		q := fmt.Sprintf(`max(%s%s)`, m, sel)
 		loads[i] = func() { res[i], errs[i] = s.Metrics.QueryRange(ctx, q, end.Add(-rng), end, step) }
 	}
 	parallel(loads...)

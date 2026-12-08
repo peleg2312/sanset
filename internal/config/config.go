@@ -210,6 +210,12 @@ type AriaOptions struct {
 	PageSize     int      `yaml:"page_size,omitempty"`     // resources per list page, default 5000
 	ResourceKind string   `yaml:"resource_kind,omitempty"` // default VirtualMachine
 	StatKeys     []string `yaml:"stat_keys,omitempty"`
+	// VCenters maps an Aria vCenter adapter instance to the kuparashit
+	// vCenter name (the topology's vcenters.name), when the automatic match
+	// on the adapter's VCURL host or name does not find it. Keys: a VCURL
+	// (or its host), an adapter instance name or a vCenter instance UUID
+	// (VMEntityVCID), case-insensitive.
+	VCenters map[string]string `yaml:"vcenters,omitempty"`
 }
 
 // UnisphereOptions tune the Unisphere for PowerMax pull.

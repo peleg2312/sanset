@@ -43,6 +43,7 @@ func (e *Estate) MakeBadDay() {
 			}
 		}
 	}
+	e.sharedSGHot()
 }
 
 // busyArray: one array in four has saturated front-end directors.
@@ -107,12 +108,13 @@ func (e *Estate) harvestPerf(vols []SimVol, now int64, line func(string, map[str
 		nodes[v.Node] = true
 		aggrs[v.Aggr] = v.Node
 		hot := e.hotAggr(v.Cluster, v.Aggr)
-		disk := 80 + 200*noise(v.Name+"disk", t)
+		vk := v.Cluster + "/" + v.SVM + "/" + v.Name // names repeat across clusters; the numbers do not
+		disk := 80 + 200*noise(vk+"disk", t)
 		if hot {
-			disk = 6000 + 9000*noise(v.Name+"disk", t)
+			disk = 6000 + 9000*noise(vk+"disk", t)
 		}
 		for _, res := range []string{"disk", "network", "cpu_dblade", "cpu_nblade"} {
-			x := 20 + 60*noise(v.Name+res, t)
+			x := 20 + 60*noise(vk+res, t)
 			if res == "disk" {
 				x = disk
 			}
@@ -120,7 +122,7 @@ func (e *Estate) harvestPerf(vols []SimVol, now int64, line func(string, map[str
 		}
 		for _, l := range v.LUNs {
 			lb := map[string]string{"datacenter": "sim", "cluster": v.Cluster, "svm": v.SVM, "volume": v.Name, "lun": l.Name, "node": v.Node}
-			k := v.Name + l.Name
+			k := vk + l.Name
 			w := 250 + 700*noise(k+"w", t) // µs
 			if hot {
 				w = 7000 + 14000*noise(k+"w", t)
@@ -145,7 +147,7 @@ func (e *Estate) harvestPerf(vols []SimVol, now int64, line func(string, map[str
 			}
 		}
 		for p := 0; p < 2; p++ {
-			pl := map[string]string{"datacenter": "sim", "node": n, "port": fmt.Sprintf("0%c", 'c'+p)}
+			pl := map[string]string{"datacenter": "sim", "cluster": cl, "node": n, "port": fmt.Sprintf("0%c", 'c'+p)}
 			line("fcp_util_percent", pl, busy)
 			full := 0.0
 			if busy > 85 {

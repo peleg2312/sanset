@@ -17,17 +17,19 @@ import (
 // API takes every VM that matches the filters (36k at most, names only), sorts
 // them by one cached estate-wide query, and then reads just the page it needs.
 var vmMetricSorts = map[string]string{
-	"lat":  "max by (vm) (avg_over_time(sanset_vm_write_latency_ms[15m]))",
-	"rlat": "max by (vm) (avg_over_time(sanset_vm_read_latency_ms[15m]))",
+	"lat":  "max by (vc, vm) (avg_over_time(sanset_vm_write_latency_ms[15m]))",
+	"rlat": "max by (vc, vm) (avg_over_time(sanset_vm_read_latency_ms[15m]))",
 	"iops": "", // write + read, two queries summed
 }
 
+// vmMetric is one estate-wide VM metric keyed by vmKeyOf (series without a
+// vCenter under "/name": read it with vmIndex.get or canon).
 func (s *Server) vmMetric(key string) (map[string]float64, error) {
 	return s.vmMetricCache.get(key, func() (map[string]float64, error) {
 		// not the request's context: other requests may be waiting on this load
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		vk := func(l map[string]string) string { return l["vm"] }
+		vk := vmKeyOf
 		if key != "iops" {
 			return s.instant(ctx, vmMetricSorts[key], vk)
 		}
@@ -36,9 +38,9 @@ func (s *Server) vmMetric(key string) (map[string]float64, error) {
 		done := make(chan struct{})
 		go func() { // read and write side by side: each is one query over every VM
 			defer close(done)
-			ri, rerr = s.instant(ctx, "sum by (vm) (avg_over_time(sanset_vm_read_iops[15m]))", vk)
+			ri, rerr = s.instant(ctx, "sum by (vc, vm) (avg_over_time(sanset_vm_read_iops[15m]))", vk)
 		}()
-		wi, err := s.instant(ctx, "sum by (vm) (avg_over_time(sanset_vm_write_iops[15m]))", vk)
+		wi, err := s.instant(ctx, "sum by (vc, vm) (avg_over_time(sanset_vm_write_iops[15m]))", vk)
 		<-done
 		if err == nil {
 			err = rerr
@@ -116,7 +118,7 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot, ai *appIndex)
 		if err != nil {
 			return nil, err
 		}
-		sortVMKeys(keys, vals, strings.HasPrefix(p.Sort, "-"))
+		sortVMKeys(keys, vals, s.vmNameIndex(t), strings.HasPrefix(p.Sort, "-"))
 		return keys, nil
 	})
 	if err != nil {
@@ -152,10 +154,9 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot, ai *appIndex)
 
 // sortVMKeys orders VMs by a metric. VMs with no value go last either way, so
 // "slowest first" never opens on VMs Aria has no numbers for; ties keep name order.
-func sortVMKeys(keys []topology.VMKey, vals map[string]float64, desc bool) {
+func sortVMKeys(keys []topology.VMKey, vals map[string]float64, vi vmIndex, desc bool) {
 	sortByValue(keys, func(k topology.VMKey) (float64, bool) {
-		v, ok := vals[k.Name]
-		return v, ok
+		return vi.get(vals, k.VC, k.Name)
 	}, desc)
 }
 

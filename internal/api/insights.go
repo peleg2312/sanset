@@ -93,7 +93,7 @@ func BaselineSamples(ctx context.Context, vc *VMClient, now time.Time) ([]metric
 				metrics.L("kind", f.Kind), metrics.L("system", sys), metrics.L("id", id)))
 		}
 	}
-	// VMs too (kind "vm", id = VM name): on a bad day thousands of VMs are
+	// VMs too (kind "vm", system = vCenter, id = vCenter/name, vmKey): on a bad day thousands of VMs are
 	// over the slow limit and /api/estate needs each one's normal to tell
 	// slow from always-high; live, that is one 28-day query per minute.
 	ser, err := vc.QueryRange(ctx, vmNormalQuery, now, now, time.Minute)
@@ -105,14 +105,25 @@ func BaselineSamples(ctx context.Context, vc *VMClient, now time.Time) ([]metric
 		if n == 0 || math.IsNaN(x.Points[n-1][1]) || x.Labels["vm"] == "" {
 			continue
 		}
+		// A series without vc (older data, unmapped vCenter) is stored as
+		// "/name"; readers match it by name only where the name is unique.
 		out = append(out, metrics.NewSample(BaselineMetric, x.Points[n-1][1], now,
-			metrics.L("kind", "vm"), metrics.L("system", ""), metrics.L("id", x.Labels["vm"])))
+			metrics.L("kind", "vm"), metrics.L("system", x.Labels["vc"]), metrics.L("id", vmKeyOf(x.Labels))))
 	}
 	return out, errors.Join(errs...)
 }
 
 // vmNormalQuery is every VM's 4-week median write latency.
-const vmNormalQuery = "max by (vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms[28d]))"
+const vmNormalQuery = "max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms[28d]))"
+
+// baselineVMKey is the VM key of a stored VM baseline. Baselines stored
+// before VMs were keyed by vCenter have id = name: read as "/name".
+func baselineVMKey(l map[string]string) string {
+	if id := l["id"]; strings.Contains(id, "/") {
+		return id
+	}
+	return vmKey("", l["id"])
+}
 
 // RunwaySamples turns the capacity trend into series Grafana can alert on.
 func RunwaySamples(ctx context.Context, vc *VMClient, now time.Time) ([]metrics.Sample, error) {

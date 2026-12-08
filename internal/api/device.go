@@ -159,20 +159,15 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 		refs = refs[:200]
 	}
 	if len(refs) > 0 {
-		var names []string
+		vi := s.vmNameIndex(t)
+		sel := vi.sel(refs) // refs are vc/name, the VM key
+		wNow := vi.pick(try("max by (vc, vm) (avg_over_time(sanset_vm_write_latency_ms"+sel+"[15m]))", vmKeyOf), refs)
+		wNorm := vi.pick(try("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))", vmKeyOf), refs)
+		iNow := vi.pick(try("sum by (vc, vm) (avg_over_time(sanset_vm_write_iops"+sel+"[15m]))", vmKeyOf), refs)
+		iNorm := vi.pick(try("sum by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_iops"+sel+"[28d]))", vmKeyOf), refs)
 		for _, ref := range refs {
-			_, n, _ := strings.Cut(ref, "/")
-			names = append(names, n)
-		}
-		sel := fmt.Sprintf("{vm=~%s}", metricRE(uniq(append([]string(nil), names...))))
-		key := func(l map[string]string) string { return l["vm"] }
-		wNow := try("max by (vm) (avg_over_time(sanset_vm_write_latency_ms"+sel+"[15m]))", key)
-		wNorm := try("max by (vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))", key)
-		iNow := try("sum by (vm) (avg_over_time(sanset_vm_write_iops"+sel+"[15m]))", key)
-		iNorm := try("sum by (vm) (quantile_over_time(0.5, sanset_vm_write_iops"+sel+"[28d]))", key)
-		for _, ref := range refs {
-			vc, n, _ := strings.Cut(ref, "/")
-			h.VMs = append(h.VMs, VMLoad{VC: vc, Name: n, Host: hostOf[ref], Write: Measure{ptr(wNow, n), ptr(wNorm, n)}, IOPS: Measure{ptr(iNow, n), ptr(iNorm, n)}})
+			vc, n := splitVMKey(ref)
+			h.VMs = append(h.VMs, VMLoad{VC: vc, Name: n, Host: hostOf[ref], Write: Measure{ptr(wNow, ref), ptr(wNorm, ref)}, IOPS: Measure{ptr(iNow, ref), ptr(iNorm, ref)}})
 		}
 		val := func(p *float64) float64 {
 			if p == nil {

@@ -63,7 +63,7 @@ function Treemap({ e }: { e: Estate }) {
           const o = old(a.Array);
           return (
             // An off-normal tile opens its worst storage group's LUNs (as Also off normal does); a calm one the heatmap.
-            <Link key={a.Array} className={`hm-arr ${st}${o ? " old" : ""}`} to={st && a.Worst ? `/luns?array=${enc(a.Array)}&group=${enc(a.Worst)}` : "/heatmap"}
+            <Link key={a.Array} className={`hm-arr ${st}${o ? " old" : ""}`} to={st && a.Worst ? `/luns?group=${enc(`${a.Array}/${a.Worst}`)}` : "/heatmap"}
               title={`${o ? `Stale: numbers ${ageText(o.AgeSeconds ?? 0)} old (${o.Name}). ` : ""}${a.Groups} storage groups, worst ${a.Worst} at ${ms(a.WorstNow)}${st ? `, ${ratio(a.Ratio)} normal` : ""}`}>
               <span className="hm-arr-t"><b>{arrayLabel(a.Array)}</b>{st && <em>{ratio(a.Ratio)}</em>}</span>
               <span className="hm-arr-s">{kilo(a.IOPS)} IOPS{st && <span className="note"> · {a.Worst}</span>}</span>
@@ -267,7 +267,8 @@ export function Home() {
                     {/* Same rule as everywhere else: red only past the slow line, not on ratio alone. */}
                     <Sev s={latState(o.NowMs, o.NormalMs, e?.SlowMs, e?.SlowRatio) === "crit" ? "crit" : "warn"} compact />
                     <span className="hm-pt" title={`${o.ID}, ${o.Kind === "sg" ? arrayLabel(o.System) : o.System}: write ${ms(o.NowMs)}, normal ${ms(o.NormalMs)}`}>
-                      {o.Kind === "sg" ? <Link to={`/luns?array=${enc(o.System)}&group=${enc(o.ID)}`}><b>{o.ID}</b></Link>
+                      {o.Kind === "sg" ? <Link to={`/luns?group=${enc(`${o.System}/${o.ID}`)}`}><b>{o.ID}</b></Link>
+                        : o.Kind === "pflex" ? <Link to={`/luns?pfvolume=${enc(`${o.System}/${o.ID}`)}`}><b>{o.ID}</b></Link>
                         : heatPlatform[o.Kind] ? <Link to={`/heatmap?platform=${heatPlatform[o.Kind]}&array=${enc(o.System)}`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
                       <span className="note"> {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span>
                     </span>

@@ -148,6 +148,12 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		return nil, fmt.Errorf("powerflex: gateway reports %d systems, want 1 (one source per system)", len(systems))
 	}
 	inv.SystemID, inv.System, inv.Version = systems[0].ID, systems[0].Name, systems[0].Version
+	if inv.System == "" {
+		// A system with no name: its id, so the "system" label and the
+		// topology still tell it from the other systems (volume and pool
+		// names repeat across systems and are keyed by system everywhere).
+		inv.System = systems[0].ID
+	}
 	if err := c.get(ctx, "/api/types/StoragePool/instances", &inv.Pools); err != nil {
 		return nil, err
 	}

@@ -154,7 +154,7 @@ func (s *Server) hops(w http.ResponseWriter, r *http.Request) {
 		// the cache for a minute.
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		h := s.loadHops(ctx, d)
+		h := s.loadHops(ctx, s.vmNameIndex(t), d)
 		return h, ctx.Err() // out of time: serve what came back, do not cache it
 	})
 	if h == nil {
@@ -164,10 +164,10 @@ func (s *Server) hops(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, h)
 }
 
-func (s *Server) loadHops(ctx context.Context, d *topology.VMDetail) *HopHealth {
+func (s *Server) loadHops(ctx context.Context, vi vmIndex, d *topology.VMDetail) *HopHealth {
 	h := &HopHealth{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio}
 	one := func(m map[string]string) string { return "" }
-	vm := fmt.Sprintf("{vm=%s}", strconv.Quote(d.Name))
+	vm := vi.sel1(d.VC, d.Name)
 	// The reads are independent: they run side by side, at most
 	// metricsParallel at once for this answer (try holds the slot).
 	sem := make(chan struct{}, metricsParallel)
@@ -364,16 +364,17 @@ func (s *Server) volumeHealth(ctx context.Context, d *topology.VMDetail, try fun
 		}
 		labels := try("max by (serial_hex, cluster, svm, volume, lun, node) (last_over_time(lun_labels{serial_hex=~\"(?i)"+strings.Join(uniq(serials), "|")+"\"}[2h]))", lk)
 		bySerial := map[string][]string{}
-		var svms, vols, luns []string
+		var clusters, svms, vols, luns []string
 		for k := range labels {
 			f := strings.Split(k, "\x00")
 			bySerial[f[0]] = f[1:]
-			svms, vols, luns = append(svms, f[2]), append(vols, f[3]), append(luns, f[4])
+			clusters, svms, vols, luns = append(clusters, f[1]), append(svms, f[2]), append(vols, f[3]), append(luns, f[4])
 		}
 		if len(luns) > 0 {
-			ls := fmt.Sprintf("{svm=~%s,volume=~%s,lun=~%s}", metricRE(uniq(svms)), metricRE(uniq(vols)), metricRE(uniq(luns)))
-			lkey := func(l map[string]string) string { return l["svm"] + "/" + l["volume"] + "/" + l["lun"] }
-			by := "max by (svm, volume, lun) "
+			// By cluster too: SVM, volume and LUN names repeat across clusters.
+			ls := fmt.Sprintf("{cluster=~%s,svm=~%s,volume=~%s,lun=~%s}", metricRE(uniq(clusters)), metricRE(uniq(svms)), metricRE(uniq(vols)), metricRE(uniq(luns)))
+			lkey := func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], l["volume"], l["lun"]) }
+			by := "max by (cluster, svm, volume, lun) "
 			var w, wn, r, io map[string]float64
 			all(
 				func() { w = try(by+"(avg_over_time(lun_avg_write_latency"+ls+"[15m])) / 1000", lkey) },
@@ -387,7 +388,7 @@ func (s *Server) volumeHealth(ctx context.Context, d *topology.VMDetail, try fun
 					continue
 				}
 				v.System, v.Pool, v.Name, v.Node = f[0], f[1]+"/"+f[2], f[3], f[4]
-				id := f[1] + "/" + f[2] + "/" + f[3]
+				id := naKeyStr(f[0], f[1], f[2], f[3])
 				v.Measure, v.Read, v.IOPS = Measure{ptr(w, id), ptr(wn, id)}, ptr(r, id), ptr(io, id)
 			}
 		}
@@ -588,6 +589,8 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	if vErr != nil {
 		return nil, vErr
 	}
+	vi := s.vmNameIndex(t)
+	vNow = vi.canon(vNow) // keys vc/name from here on
 	var cand []string
 	for vm, v := range vNow {
 		if v >= lim().SlowMs {
@@ -597,7 +600,8 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	sort.Slice(cand, func(i, j int) bool { return vNow[cand[i]] > vNow[cand[j]] })
 	// Each VM's normal: the collector's stored 4-week medians (one cheap read
 	// for every VM), else live for the 500 worst only.
-	vNorm, err := s.instant(ctx, `last_over_time(`+BaselineMetric+`{kind="vm"}[12h])`, func(l map[string]string) string { return l["id"] })
+	vNorm, err := s.instant(ctx, `last_over_time(`+BaselineMetric+`{kind="vm"}[12h])`, baselineVMKey)
+	vNorm = vi.canon(vNorm)
 	if err != nil || len(vNorm) == 0 {
 		vNorm = map[string]float64{}
 		if len(cand) > 500 {
@@ -611,11 +615,11 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		})
 	}
 	if len(cand) > 0 && len(vNorm) == 0 {
-		vNorm, err = s.instant(ctx, fmt.Sprintf("max by (vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms{vm=~%s}[28d]))", metricRE(cand)),
-			func(l map[string]string) string { return l["vm"] })
+		vNorm, err = s.instant(ctx, "max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+vi.sel(cand)+"[28d]))", vmKeyOf)
 		if err != nil {
 			e.Errors = append(e.Errors, err.Error())
 		}
+		vNorm = vi.canon(vNorm)
 	}
 	var slow []string
 	for _, vm := range cand {
@@ -624,12 +628,23 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		}
 	}
 	e.SlowTotal = len(slow)
-	vms, err := t.VMsStorage(ctx, slow)
+	slowSet := make(map[string]bool, len(slow))
+	slowNames := make([]string, 0, len(slow))
+	for _, k := range slow {
+		slowSet[k] = true
+		_, n := splitVMKey(k)
+		slowNames = append(slowNames, n)
+	}
+	vms, err := t.VMsStorage(ctx, uniq(slowNames))
 	if err != nil {
 		return nil, err
 	}
 	causes := map[string]*Cause{}
 	for _, v := range vms {
+		ref := vmKey(v.VC, v.Name)
+		if !slowSet[ref] {
+			continue // a namesake in another vCenter that is not slow
+		}
 		// The cause is the VM's slow storage group with the highest latency;
 		// with none slow, it is the host side (host queue or fabric).
 		best, bestNow := "", 0.0
@@ -650,13 +665,12 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 			causes[c.Key] = c
 		}
 		c.Count++
-		ref := v.VC + "/" + v.Name
 		if len(c.VMs) < 12 {
 			c.VMs = append(c.VMs, ref)
 		}
 		e.slowKeys = append(e.slowKeys, ref)
 		e.Slow = append(e.Slow, SlowVM{VC: v.VC, Name: v.Name, Cluster: v.Cluster, Host: v.Host, Datastore: v.Datastore, Fabrics: v.Fabrics,
-			Measure: Measure{ptr(vNow, v.Name), ptr(vNorm, v.Name)}, Cause: c.Key})
+			Measure: Measure{ptr(vNow, ref), ptr(vNorm, ref)}, Cause: c.Key})
 	}
 	sort.Slice(e.Slow, func(i, j int) bool { return *e.Slow[i].Now > *e.Slow[j].Now })
 	// VMs within a cause are slowest first: e.Slow is sorted, rebuild in that order.
@@ -705,81 +719,114 @@ func (s *Server) vmStats(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("metrics store not configured"))
 		return
 	}
-	names := uniq(r.URL.Query()["vm"])
-	if len(names) > 200 {
-		names = names[:200]
+	// ?vm=vc/name (a bare name is taken as "/name": answered only when the
+	// name is unique). The answer is keyed by what was asked.
+	asked := uniq(r.URL.Query()["vm"])
+	if len(asked) > 200 {
+		asked = asked[:200]
 	}
 	out := map[string]*VMStat{}
-	if len(names) == 0 {
+	if len(asked) == 0 {
 		writeJSON(w, out)
 		return
 	}
-	for _, n := range names {
-		out[n] = &VMStat{}
+	ref, err := s.Snaps.Acquire()
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	vi := s.vmNameIndex(ref.Snap)
+	ref.Release()
+	keyOf := map[string]string{} // VM key -> asked
+	var keys []string
+	for _, a := range asked {
+		out[a] = &VMStat{}
+		k := a
+		if !strings.Contains(a, "/") {
+			k = vi.resolve(vmKey("", a))
+		}
+		if k != "" {
+			keyOf[k] = a
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		writeJSON(w, out)
+		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	sel := fmt.Sprintf("{vm=~%s}", metricRE(names))
+	sel := vi.sel(keys)
 	end := time.Now().Truncate(time.Minute)
-	vk := func(l map[string]string) string { return l["vm"] }
 	// Seven independent reads: run them side by side.
 	var (
 		ser             []Series
 		now, rd, wi, ri map[string]float64
 		wn, rn          map[string]float64
-		err, eNow, eRd  error
+		eNow, eRd       error
 		err1, err2      error
 	)
 	parallel(
 		func() {
-			ser, err = s.Metrics.QueryRange(ctx, "max by (vm) (avg_over_time(sanset_vm_write_latency_ms"+sel+"[30m]))", end.Add(-24*time.Hour), end, 30*time.Minute)
+			ser, err = s.Metrics.QueryRange(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_write_latency_ms"+sel+"[30m]))", end.Add(-24*time.Hour), end, 30*time.Minute)
 		},
 		func() {
-			now, eNow = s.instant(ctx, "max by (vm) (avg_over_time(sanset_vm_write_latency_ms"+sel+"[15m]))", vk)
+			now, eNow = s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_write_latency_ms"+sel+"[15m]))", vmKeyOf)
 		},
 		func() {
-			rd, eRd = s.instant(ctx, "max by (vm) (avg_over_time(sanset_vm_read_latency_ms"+sel+"[15m]))", vk)
+			rd, eRd = s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_read_latency_ms"+sel+"[15m]))", vmKeyOf)
 		},
-		func() { wi, err1 = s.instant(ctx, "sum by (vm) (avg_over_time(sanset_vm_write_iops"+sel+"[15m]))", vk) },
-		func() { ri, err2 = s.instant(ctx, "sum by (vm) (avg_over_time(sanset_vm_read_iops"+sel+"[15m]))", vk) },
+		func() {
+			wi, err1 = s.instant(ctx, "sum by (vc, vm) (avg_over_time(sanset_vm_write_iops"+sel+"[15m]))", vmKeyOf)
+		},
+		func() {
+			ri, err2 = s.instant(ctx, "sum by (vc, vm) (avg_over_time(sanset_vm_read_iops"+sel+"[15m]))", vmKeyOf)
+		},
 		// Normals: a failed read only leaves them out.
 		func() {
-			wn, _ = s.instant(ctx, "max by (vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))", vk)
+			wn, _ = s.instant(ctx, "max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))", vmKeyOf)
 		},
 		func() {
-			rn, _ = s.instant(ctx, "max by (vm) (quantile_over_time(0.5, sanset_vm_read_latency_ms"+sel+"[28d]))", vk)
+			rn, _ = s.instant(ctx, "max by (vc, vm) (quantile_over_time(0.5, sanset_vm_read_latency_ms"+sel+"[28d]))", vmKeyOf)
 		},
 	)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	// Sparklines: a series with its vCenter wins over one matched by name.
+	exact := map[string]bool{}
 	for _, x := range ser {
-		st := out[x.Labels["vm"]]
-		if st == nil {
+		if x.Labels["vc"] != "" {
+			exact[vmKeyOf(x.Labels)] = true
+		}
+	}
+	for _, x := range ser {
+		k := vi.resolve(vmKeyOf(x.Labels))
+		if k == "" || (x.Labels["vc"] == "" && exact[k]) {
+			continue
+		}
+		st := out[keyOf[k]]
+		if _, ok := keyOf[k]; !ok || st == nil {
 			continue
 		}
 		for _, p := range x.Points {
 			st.Spark = append(st.Spark, p[1])
 		}
 	}
-	if eNow == nil {
-		for n, st := range out {
-			st.Write = ptr(now, n)
+	now, rd, wi, ri, wn, rn = vi.canon(now), vi.canon(rd), vi.canon(wi), vi.canon(ri), vi.canon(wn), vi.canon(rn)
+	for k, a := range keyOf {
+		st := out[a]
+		if eNow == nil {
+			st.Write = ptr(now, k)
 		}
-	}
-	if eRd == nil {
-		for n, st := range out {
-			st.Read = ptr(rd, n)
+		if eRd == nil {
+			st.Read = ptr(rd, k)
 		}
-	}
-	for n, st := range out {
-		st.WriteNormal, st.ReadNormal = ptr(wn, n), ptr(rn, n)
-	}
-	if err1 == nil && err2 == nil {
-		for n, st := range out {
-			if _, ok := wi[n]; ok {
-				v := wi[n] + ri[n]
+		st.WriteNormal, st.ReadNormal = ptr(wn, k), ptr(rn, k)
+		if err1 == nil && err2 == nil {
+			if _, ok := wi[k]; ok {
+				v := wi[k] + ri[k]
 				st.IOPS = &v
 			}
 		}

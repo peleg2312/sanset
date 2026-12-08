@@ -71,7 +71,11 @@ func fakeAria(t *testing.T) *httptest.Server {
 		case r.URL.Path == pathRelease:
 			w.WriteHeader(http.StatusOK)
 		case r.URL.Path == pathList && r.Method == http.MethodGet:
-			http.ServeFile(w, r, "testdata/resources_page"+r.URL.Query().Get("page")+".json")
+			kind := "resources"
+			if r.URL.Query().Get("resourceKind") == AdapterKind {
+				kind = "adapters"
+			}
+			http.ServeFile(w, r, "testdata/"+kind+"_page"+r.URL.Query().Get("page")+".json")
 		case r.URL.Path == pathQuery && r.Method == http.MethodPost:
 			b, _ := io.ReadAll(r.Body)
 			if !strings.Contains(string(b), `"rollUpType":"AVG"`) {
@@ -129,5 +133,78 @@ func TestProbeBadPassword(t *testing.T) {
 	r := c.Probe(context.Background(), time.Now())
 	if !strings.Contains(r.Err, "401") {
 		t.Fatalf("want 401 error, got %q", r.Err)
+	}
+}
+
+func TestListResourcesIdentifiers(t *testing.T) {
+	t.Setenv("SANSET_TEST_ARIA_PW", "pw")
+	srv := fakeAria(t)
+	defer srv.Close()
+	c, _ := New(testSource(srv.URL), nil)
+	ctx := context.Background()
+	if err := c.Login(ctx); err != nil {
+		t.Fatal(err)
+	}
+	res, total, err := c.ListResources(ctx)
+	if err != nil || total != 3 || len(res) != 3 {
+		t.Fatalf("res %v total %d err %v", res, total, err)
+	}
+	want := Resource{ID: "vm-2", Name: "app01", VCID: "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d", ObjectID: "vm-877"}
+	if res[1] != want {
+		t.Errorf("vm-2: %+v, want %+v", res[1], want)
+	}
+	ad, err := c.ListAdapters(ctx)
+	if err != nil || len(ad) != 3 {
+		t.Fatalf("adapters %v err %v", ad, err)
+	}
+	if ad[0].VCURL != "https://VC01.corp.local/sdk" || ad[0].VCID != "4f1c2d3e-0a1b-4c5d-8e9f-0123456789ab" || ad[0].Name != "vCenter vc01" {
+		t.Errorf("adapter 0: %+v", ad[0])
+	}
+}
+
+func TestMapVCenters(t *testing.T) {
+	ad := func(id, u, name string) Resource { return Resource{VCID: id, VCURL: u, Name: name} }
+	tests := []struct {
+		name      string
+		adapters  []Resource
+		names     []string
+		overrides map[string]string
+		want      map[string]string
+	}{
+		{"first DNS label of the VCURL host", []Resource{ad("U1", "https://vc07.corp.local/sdk", "x")}, []string{"vc06", "vc07"}, nil,
+			map[string]string{"u1": "vc07"}},
+		{"full host, any case", []Resource{ad("u1", "https://VC07.Corp.Local:443/sdk", "")}, []string{"vc07.corp.local", "vc07.lab.local"}, nil,
+			map[string]string{"u1": "vc07.corp.local"}},
+		{"bare host", []Resource{ad("u1", "vc07.corp.local", "")}, []string{"VC07"}, nil,
+			map[string]string{"u1": "VC07"}},
+		{"adapter name", []Resource{ad("u1", "https://10.0.0.7/sdk", "vc07")}, []string{"vc07"}, nil,
+			map[string]string{"u1": "vc07"}},
+		{"short VCURL, FQDN kuparashit name", []Resource{ad("u1", "https://vc07/sdk", "")}, []string{"vc07.corp.local"}, nil,
+			map[string]string{"u1": "vc07.corp.local"}},
+		{"short VCURL, two FQDNs share the label: no guess", []Resource{ad("u1", "https://vc07/sdk", "")}, []string{"vc07.a.local", "vc07.b.local"}, nil,
+			map[string]string{}},
+		{"override by VCURL wins over a match", []Resource{ad("u1", "https://vc07.corp.local/sdk", "")}, []string{"vc07"},
+			map[string]string{"HTTPS://vc07.corp.local/sdk": "vc-seven"}, map[string]string{"u1": "vc-seven"}},
+		{"override by VCID", []Resource{ad("U1", "https://10.0.0.7/sdk", "lab")}, nil,
+			map[string]string{"u1": "vc-lab"}, map[string]string{"u1": "vc-lab"}},
+		{"override by adapter name", []Resource{ad("u1", "", "Lab vCenter")}, nil,
+			map[string]string{"lab vcenter": "vc-lab"}, map[string]string{"u1": "vc-lab"}},
+		{"override by host", []Resource{ad("u1", "https://10.0.0.7/sdk", "")}, nil,
+			map[string]string{"10.0.0.7": "vc-lab"}, map[string]string{"u1": "vc-lab"}},
+		{"no match", []Resource{ad("u1", "https://10.0.0.7/sdk", "lab")}, []string{"vc07"}, nil, map[string]string{}},
+		{"no VCID: skipped", []Resource{ad("", "https://vc07.corp.local/sdk", "")}, []string{"vc07"}, nil, map[string]string{}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := MapVCenters(tc.adapters, tc.names, tc.overrides)
+			if len(got) != len(tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+			for k, v := range tc.want {
+				if got[k] != v {
+					t.Errorf("%s: got %q, want %q", k, got[k], v)
+				}
+			}
+		})
 	}
 }

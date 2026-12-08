@@ -308,18 +308,18 @@ func storage() dashboard {
 		q(`sum by (system, pool) (sanset_powerflex_pool_read_iops + sanset_powerflex_pool_write_iops)`, "{{system}} {{pool}}")))
 	l.row("NetApp (Harvest)")
 	l.add(12, 8, ts("LUN write latency, top 10", "From Harvest's lun_avg_write_latency (microseconds, shown in ms).", "ms",
-		q(`topk_max(10, lun_avg_write_latency / 1000)`, "{{cluster}} {{svm}} {{lun}}")))
+		q(`topk_max(10, lun_avg_write_latency / 1000)`, "{{cluster}} {{svm}} {{volume}} {{lun}}")))
 	l.add(12, 8, ts("LUN read latency, top 10", "", "ms",
-		q(`topk_max(10, lun_avg_read_latency / 1000)`, "{{cluster}} {{svm}} {{lun}}")))
+		q(`topk_max(10, lun_avg_read_latency / 1000)`, "{{cluster}} {{svm}} {{volume}} {{lun}}")))
 	l.row("VMs (Aria)")
 	l.add(12, 9, ts("VM write latency, top 15", "Guest-visible disk latency per VM, from Aria.", "ms",
-		q(`topk_max(15, sanset_vm_write_latency_ms)`, "{{vm}}")))
+		q(`topk_max(15, sanset_vm_write_latency_ms)`, "{{vm}} ({{vc}})")))
 	l.add(12, 9, ts("VM read latency, top 15", "", "ms",
-		q(`topk_max(15, sanset_vm_read_latency_ms)`, "{{vm}}")))
+		q(`topk_max(15, sanset_vm_read_latency_ms)`, "{{vm}} ({{vc}})")))
 	l.add(12, 8, ts("VM outstanding I/O, top 15", "I/O queued in the guest. High with low latency means the guest is pushing hard.", "short",
-		q(`topk_max(15, sanset_vm_outstanding_io)`, "{{vm}}")))
+		q(`topk_max(15, sanset_vm_outstanding_io)`, "{{vm}} ({{vc}})")))
 	l.add(12, 8, ts("VM IOPS, top 15", "", "iops",
-		q(`topk_max(15, sanset_vm_read_iops + sanset_vm_write_iops)`, "{{vm}}")))
+		q(`topk_max(15, sanset_vm_read_iops + sanset_vm_write_iops)`, "{{vm}} ({{vc}})")))
 	return dashboard{File: "sanset-storage.json", UID: "sanset-storage", Title: "SANset / Storage latency",
 		Desc:   "Where latency is: storage groups, array front end, PowerFlex, NetApp and the VMs that feel it.",
 		Vars:   []variable{{"array", "PowerMax array", `label_values(sanset_powermax_storage_group_write_response_time, array)`, true}},
