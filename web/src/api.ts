@@ -513,3 +513,10 @@ export type Report = {
   Fresh: number; Stale: string[]; FreshNote?: string; Problems: number; Headline: ReportCount[]; Sections: ReportSection[];
   SlowMs: number; SlowRatio: number; RunwayWarn: number;
 };
+/** Morning brief (internal/api/brief.go): GET /api/brief?hours=12. */
+export type BriefItem = { Text: string; Level: "crit" | "warn" | "ok" | "info"; Link?: string; Start?: string; End?: string; Open: boolean };
+export type Brief = {
+  Hours: number; From: string; To: string; At: string; Headline: string;
+  Broke: BriefItem[]; Changes: BriefItem[]; ChangesN: number; Runway: BriefItem[]; Checks: BriefItem[]; ChecksN: number;
+  Stale: BriefItem[]; Todo: BriefItem[]; Notes?: string[];
+};

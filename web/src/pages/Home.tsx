@@ -8,6 +8,7 @@ import { ChangeList } from "../components/ChangeList";
 import { ageText, useFreshness } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { causeSev } from "../components/Causes";
+import { MorningBrief } from "../components/MorningBrief";
 import "./home.css";
 
 const enc = encodeURIComponent;
@@ -319,6 +320,7 @@ export function Home() {
           {tasks.map(([to, t, d]) => <Link key={to} className="btn sm" to={to} title={d}>{t}</Link>)}
         </nav>
       </section>
+      <MorningBrief />
       <nav className="hm-strip" aria-label="Estate size" style={{ "--n": Math.ceil(strip.length / 2) } as CSSProperties}>
         {strip.map(([to, n, label, st, tip]) => (
           <Link key={to} to={to} className={st} title={tip}><b>{n}</b> {label}</Link>
