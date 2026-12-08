@@ -3,9 +3,12 @@ import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, bytes, enc, num, qs, type CapFind, type CapKind, type CapOverview, type CapRow } from "../api";
+import { api, arrayHref, arrayLabel, bytes, enc, num, qs, type CapFind, type CapKind, type CapOverview, type CapRow } from "../api";
 import { PagedTable } from "../components/PagedTable";
-import { FilterInput } from "../components/FilterInput";
+import { ListFilters, useVcOpts } from "../components/ListFilters";
+import { Select } from "../components/Select";
+import { Chips } from "../components/Chips";
+import { ArrayLink } from "../components/ArrayLink";
 import { hasPlatform, usePresent } from "../components/present";
 import { Failed, Loading } from "../components/Status";
 
@@ -22,7 +25,6 @@ const poolWord: Record<string, string> = { powermax: "SRP", ontap: "aggregate", 
 const statuses: [string, string][] = [["", "Any state"], ["soon", "Full soon"], ["full", "90% or more used"], ["growing", "Growing"], ["shrinking", "Shrinking"]];
 const warns = [30, 60, 90, 180];
 const windows = ["30d", "90d", "180d"];
-const fit = { flex: "0 0 auto", width: "auto" } as const;
 
 /** Where a row's array lives, in words: "PowerMax 000120000560", "NetApp na-c01". */
 function where(r: CapRow): string {
@@ -33,7 +35,7 @@ function where(r: CapRow): string {
 /** The page a row opens: its LUNs, its forecast, its groups, or this list narrowed to it. */
 export function capLink(r: CapRow): string {
   switch (r.Kind) {
-    case "array": return `/capacity${qs({ array: r.Array, platform: r.Platform })}`;
+    case "array": return arrayHref(r.Array, "capacity");
     case "pool": return `/capacity${qs({ view: "pools", platform: r.Platform, pool: `${r.Platform}/${r.Array}/${r.Name}` })}`;
     case "group": return r.Platform === "powermax" ? `/luns${qs({ group: `${r.Array}/${r.Name}` })}` : `/capacity${qs({ view: "groups", array: r.Array, q: r.Name })}`;
     case "owner": return `/capacity${qs({ view: "groups", owner: r.Name })}`;
@@ -192,36 +194,31 @@ export function FindView() {
     [q, kind, platform, status, array, vc, parent, sort, warn, win]);
   const k = counts.data?.Kinds ?? {};
   const all = Object.values(k).reduce((a, b) => a + (b ?? 0), 0);
-  const narrowed = array || vc || parent;
+  // Array choices: every array with pools (PowerMax, PowerFlex, NetApp), from the same search.
+  const arrq = useQuery({ queryKey: ["capfind-arrays"], queryFn: ({ signal }) => api<CapFind>(`/api/capacity/find${qs({ kind: "array", sort: "name", limit: 500 })}`, signal), staleTime: 5 * 60_000 });
+  const arrayOpts = useMemo(() => (arrq.data?.Rows ?? []).map((r) => ({ value: r.Array, label: where(r), count: r.Count })), [arrq.data]);
+  const vcOpts = useVcOpts();
   return (
     <>
       <Overview win={win} warn={warn} onStatus={(s) => update({ status: s, kind: "pool" })} />
       <section className="pn pb st-1l" aria-label="Find capacity">
-        <div className="st-bar" style={{ padding: "0 0 8px" }}>
-          <FilterInput className="inp st-q" aria-label="Find" value={q} placeholder="Find array, pool, group, owner, datastore" onCommit={(v) => update({ q: v })} />
-          <select className="sel" style={fit} aria-label="Platform" value={platform} onChange={(e) => update({ platform: e.target.value })}>
-            <option value="">All platforms</option>
-            {Object.entries(platformName).filter(([v]) => hasPlatform(present, v)).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-          </select>
-          <select className="sel" style={fit} aria-label="State" value={status} onChange={(e) => update({ status: e.target.value })}>
-            {statuses.map(([v, l]) => <option key={v} value={v}>{v === "soon" ? `Full within ${warn} days` : l}</option>)}
-          </select>
-          <select className="sel" style={fit} aria-label="Warn below" value={warn} onChange={(e) => update({ warn: e.target.value === "90" ? "" : e.target.value })}>
-            {warns.map((w) => <option key={w} value={w}>Warn: {w} days</option>)}
-          </select>
-          <select className="sel" style={fit} aria-label="Trend from" value={win} onChange={(e) => update({ window: e.target.value === "90d" ? "" : e.target.value })}>
-            {windows.map((w) => <option key={w} value={w}>Trend: {w.replace("d", " days")}</option>)}
-          </select>
-        </div>
-        <div className="st-bar" style={{ padding: "0 0 8px" }} role="group" aria-label="Kind">
-          <button type="button" className="tog" aria-pressed={!kind} onClick={() => update({ kind: "" })}>All<small>{num(all)}</small></button>
-          {kinds.map(([v, l]) => (k[v] ?? 0) > 0 || kind === v ? (
-            <button key={v} type="button" className="tog" aria-pressed={kind === v} onClick={() => update({ kind: kind === v ? "" : v })}>{l}<small>{num(k[v] ?? 0)}</small></button>
-          ) : null)}
-          {array && <Remove label={`Array ${platform === "powermax" || /^\d{9,}$/.test(array) ? arrayLabel(array) : array}`} onRemove={() => update({ array: "" })} />}
-          {vc && <Remove label={`vCenter ${vc}`} onRemove={() => update({ vc: "" })} />}
+        <ListFilters f={{ q, array, vc }} set={(kv) => update(kv as Record<string, string>)} placeholder="Find array, pool, group, owner, datastore"
+          arrays={arrayOpts} vcs={vcOpts} clear={[]}>
+          <Select size="sm" label="Platform" prefix="Platform" value={platform} onChange={(v) => update({ platform: v })}
+            options={[{ value: "", label: "All" }, ...Object.entries(platformName).filter(([v]) => hasPlatform(present, v)).map(([v, l]) => ({ value: v, label: l }))]} />
+          <Select size="sm" label="State" prefix="State" value={status} onChange={(v) => update({ status: v })}
+            options={statuses.map(([v, l]) => ({ value: v, label: v === "soon" ? `Full within ${warn} days` : v ? l : "Any" }))} />
+          <Select size="sm" label="Warn below" prefix="Warn" value={String(warn)} onChange={(v) => update({ warn: v === "90" ? "" : v })}
+            options={warns.map((w) => ({ value: String(w), label: `${w} days` }))} />
+          <Select size="sm" label="Trend from" prefix="Trend" value={win} onChange={(v) => update({ window: v === "90d" ? "" : v })}
+            options={windows.map((w) => ({ value: w, label: w.replace("d", " days") }))} />
+        </ListFilters>
+        <div className="st-bar" style={{ padding: "8px 0" }}>
+          <Chips label="Kind" value={kind} onChange={(v) => update({ kind: v })}
+            options={kinds.filter(([v]) => (k[v] ?? 0) > 0 || kind === v).map(([v, l]) => ({ value: v, label: l, count: k[v] ?? 0 }))} />
+          <span className="note">{num(all)} in all</span>
           {parent && <Remove label={`In ${parent}`} onRemove={() => update({ parent: "" })} />}
-          {narrowed && array && <Link className="linkish st-push" to={`/capacity${qs({ view: "pools", platform })}`}>Forecasts</Link>}
+          {array && <ArrayLink className="linkish st-push" name={array} tab="capacity">Open {arrayLabel(array)}</ArrayLink>}
         </div>
         {counts.data?.Errors?.map((e) => <div key={e} className="note" role="status">Could not read {e}</div>)}
         <PagedTable<CapRow>
