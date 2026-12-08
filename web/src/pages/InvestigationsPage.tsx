@@ -33,13 +33,14 @@ const example = "Payroll users say the app is slow since Tuesday, worst at 02:00
 function FirstOne() {
   const q = useQuery({
     queryKey: ["incidents", "inv-first"],
-    queryFn: ({ signal }) => api<IncidentsResp>(`/api/incidents${qs({ state: "open", sort: "-blast", limit: 5 })}`, signal),
+    queryFn: ({ signal }) => api<IncidentsResp>(`/api/incidents${qs({ state: "open", sort: "-blast", limit: 25 })}`, signal),
     retry: false,
   });
-  const rows = q.data?.Incidents ?? [];
+  // Critical first, then biggest: a stale source with a big blast radius is not where to start at 3 am.
+  const rows = [...(q.data?.Incidents ?? [])].sort((a, b) => Number(b.Severity === "crit") - Number(a.Severity === "crit") || b.VMs - a.VMs).slice(0, 5);
   return (
     <>
-      <div className="ph"><h2>No investigation yet</h2>{q.data && q.data.Open > 0 && <span className="note">Start with an open incident, biggest first</span>}</div>
+      <div className="ph"><h2>No investigation yet</h2>{q.data && q.data.Open > 0 && <span className="note">Start with an open incident, critical and biggest first</span>}</div>
       {q.isPending ? <LoadingRows what="open incidents" rows={5} /> : q.isError ? <ErrLine onRetry={() => void q.refetch()}>Could not read the open incidents: {(q.error as Error).message}</ErrLine> : rows.length === 0 ? (
         <div className="empty">Nothing is open right now. Paste a complaint above, or press Investigate on a VM, LUN or incident page.</div>
       ) : (
