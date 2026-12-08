@@ -98,6 +98,7 @@ Identifiers are normalised first: NAA as `naa.<lower hex>`, WWPN as lower-case c
 | OpenShift PV, Trident | `internalName` = ONTAP FlexVol name | `ocp_pvs.ontap_volume`; LUN/namespace found in Harvest at read time |
 | UCS vHBA -> FI side | WWPN | `ucs_vhbas` |
 | NetApp LUN -> device | `naa.600a0980` + hex of the LUN serial (Harvest `lun_labels{serial_hex}`) | `ontap_luns.lun_id` |
+| NetApp FC LIF -> switch port, cluster, SVM | LIF WWPN (Harvest `fc_lif_labels{wwpn}`) in FLOGI and zones | `ontap_lifs` (schema 12); read time: `zonedWithAll`, `targetsFor` |
 
 **Names repeat across systems.** Storage group names and device ids repeat across PowerMax arrays,
 PowerFlex volume and pool names across systems, ONTAP SVM, volume, LUN, node and aggregate names across
@@ -123,6 +124,8 @@ and `ontap_luns`, so a NetApp device names its cluster, SVM, volume and LUN on t
 like a PowerMax device names its array, group and device. `luns.sys` and `luns.vol` hold the NetApp cluster or
 PowerFlex system and the volume; `luns.q` is the text the LUN list's `q` matches (NAA, array, device ids and
 names, storage groups, datastores, volumes). `?array=` takes a PowerMax serial, NetApp cluster or PowerFlex system.
+Schema 12 adds `ontap_lifs` from `fc_lif_labels`: a zoned LIF names its cluster, SVM and home port, and a NetApp
+LUN's lanes (VM page and impact) keep only its own cluster's LIFs.
 
 **Devices no ESXi host sees (schema 11).** Every ONTAP LUN with a serial and every PowerFlex volume has a `luns`
 row, like a PowerMax device in no storage group: kind `no_host` when no ESXi host reports it. So

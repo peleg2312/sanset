@@ -42,6 +42,7 @@ var (
 var HarvestMetrics = []HarvestMetric{
 	{"lun_labels", []string{"cluster", "svm", "volume", "lun", "path", "node", "serial", "serial_hex"}, "docs/inactive.md, internal/api/estate.go"},
 	{"lun_size", lunL, "internal/api/ontapsize.go"},
+	{"fc_lif_labels", []string{"cluster", "svm", "lif", "wwpn", "home_node", "home_port", "state"}, "docs/sources.md (SANset's fc_lif template)"},
 	{"lun_size_used", lunL, "internal/api/ontapsize.go"},
 	{"lun_avg_read_latency", lunL, "docs/diagnosis.md"},
 	{"lun_avg_write_latency", lunL, "docs/diagnosis.md"},

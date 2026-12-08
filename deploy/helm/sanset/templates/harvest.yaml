@@ -41,6 +41,29 @@ data:
     jitter: {{ $h.jitter }}
     objects:
       {{- toYaml $h.restObjects | nindent 6 }}
+  # FC LIFs: read-only GET /api/network/fc/interfaces, hourly with the rest.
+  # Exports fc_lif_labels{cluster,svm,lif,wwpn,home_node,home_port,state}.
+  rest-fc-lif.yaml: |
+    name: FcLif
+    query: api/network/fc/interfaces
+    object: fc_lif
+    counters:
+      - ^^uuid => uuid
+      - ^name => lif
+      - ^svm.name => svm
+      - ^wwpn => wwpn
+      - ^location.home_node.name => home_node
+      - ^location.home_port.name => home_port
+      - ^state => state
+    export_options:
+      instance_keys:
+        - lif
+        - svm
+      instance_labels:
+        - wwpn
+        - home_node
+        - home_port
+        - state
   restperf-sanset.yaml: |
     collector: RestPerf
     schedule:
@@ -100,6 +123,7 @@ spec:
             - {name: config, mountPath: /etc/harvest/harvest.yml, subPath: harvest.yml, readOnly: true}
             - {name: config, mountPath: /opt/harvest/conf/rest/sanset.yaml, subPath: rest-sanset.yaml, readOnly: true}
             - {name: config, mountPath: /opt/harvest/conf/restperf/sanset.yaml, subPath: restperf-sanset.yaml, readOnly: true}
+            - {name: config, mountPath: /opt/harvest/conf/rest/9.10.0/sanset_fc_lif.yaml, subPath: rest-fc-lif.yaml, readOnly: true}
             - {name: secrets, mountPath: /etc/harvest/secrets, readOnly: true}
       volumes:
         - name: config

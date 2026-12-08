@@ -17,7 +17,6 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 | # | Item | Why |
 |---|---|---|
 | 6 | Impact: PowerFlex SDS or gateway down | PowerFlex VMs have no maintenance answer |
-| 8 | NetApp FC LIF WWPNs from Harvest | LIF to cluster link now comes from LUNs on the same HBA |
 
 ## Later
 
@@ -30,6 +29,9 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 - 2026-12-08, PowerMax write pending and SRDF/S write time in the slow-VM diagnosis (`pmax-write-pending`,
   `pmax-srdf-sync`). One Array call per array, one RDFS call per array with a sync group. Key names: probe first.
 - 2026-12-08, morning brief: "Since yesterday" card on top of Home, `GET /api/brief?hours=12`, AI "what happened overnight" (docs/brief.md).
+- 2026-12-08, #8 NetApp FC LIF WWPNs from Harvest: SANset's `FcLif` Harvest template (`/api/network/fc/interfaces`)
+  gives each LIF's WWPN, SVM and home port. Path: HBA -> MDS port -> LIF -> SVM -> LUN, only the LUN's own
+  cluster's LIFs (VM page and impact). Old LUN-based guess stays when no LIF data. Schema 12. Sim and demo carry it.
 
 - 2026-12-08, metrics database live from Settings: external VictoriaMetrics URL (api reads it, collector also
   writes it, built-in keeps a copy), Harvest exporters scraped by the collector or Harvest's database read only.
