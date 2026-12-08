@@ -132,7 +132,10 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if f := r.URL.Query().Get("format"); f == "md" || f == "markdown" || f == "text" {
-		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		// text/plain, not text/markdown: Firefox offers text/markdown as a download
+		// instead of showing it, and the button opens it in a tab to copy from.
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write([]byte(rep.Markdown()))
 		return
@@ -544,6 +547,18 @@ func sizeText(b float64) string {
 	return fmt.Sprintf("%.1f GB", b/(1<<30))
 }
 
+// vcHost names a VM's vCenter with its host: VM names repeat across
+// vCenters, and a printed or Markdown report has no links to tell them apart.
+func vcHost(vc, host string) string {
+	switch {
+	case vc == "":
+		return host
+	case host == "":
+		return vc
+	}
+	return vc + " · " + host
+}
+
 func vmLink(vc, name string) string { return "/vms/" + url.PathEscape(vc) + "/" + url.PathEscape(name) }
 
 func hostLink(ref string) string {
@@ -582,14 +597,14 @@ func slowSection(in *reportIn) ReportSection {
 				sec.Tables = append(sec.Tables, tb)
 			}
 			if len(in.est.Slow) > 0 {
-				tb := ReportTable{Title: "Slowest VMs now", Cols: []string{"VM", "Host", "Write now", "Normal", "Cause"}, Total: in.est.SlowTotal, Link: "/vms?sort=-lat"}
+				tb := ReportTable{Title: "Slowest VMs now", Cols: []string{"VM", "vCenter · host", "Write now", "Normal", "Cause"}, Total: in.est.SlowTotal, Link: "/vms?sort=-lat"}
 				causes := map[string]Cause{}
 				for _, c := range in.est.Causes {
 					causes[c.Key] = c
 				}
 				for _, v := range in.est.Slow[:min(reportTop, len(in.est.Slow))] {
 					cause := causeText(causes[v.Cause]) // with the array: group names repeat across arrays
-					tb.Rows = append(tb.Rows, []string{v.Name, v.Host, msp(v.Now), msp(v.Normal), cause})
+					tb.Rows = append(tb.Rows, []string{v.Name, vcHost(v.VC, v.Host), msp(v.Now), msp(v.Normal), cause})
 					tb.Links = append(tb.Links, vmLink(v.VC, v.Name))
 				}
 				sec.Tables = append(sec.Tables, tb)
@@ -620,15 +635,18 @@ func slowSection(in *reportIn) ReportSection {
 			sec.Tables = append(sec.Tables, tb)
 		}
 		if len(in.peaks.VMs) > 0 {
-			tb := ReportTable{Title: "Worst VMs " + span, Cols: []string{"VM", "Host", "Worst 15 min", "Normal"}, Total: len(in.peaks.VMs), Link: "/vms?sort=-lat"}
+			tb := ReportTable{Title: "Worst VMs " + span, Cols: []string{"VM", "vCenter · host", "Worst 15 min", "Normal"}, Total: len(in.peaks.VMs), Link: "/vms?sort=-lat"}
 			for _, v := range in.peaks.VMs[:min(reportTop, len(in.peaks.VMs))] {
 				info, ok := in.peaks.VMInfo[v.Key]
 				link := ""
 				if ok {
 					link = vmLink(info.VC, info.Name)
 				}
-				_, name := splitVMKey(v.Key)
-				tb.Rows = append(tb.Rows, []string{name, info.Host, ms(v.Peak), normalText(v)})
+				vc, name := splitVMKey(v.Key)
+				if info.VC != "" {
+					vc = info.VC
+				}
+				tb.Rows = append(tb.Rows, []string{name, vcHost(vc, info.Host), ms(v.Peak), normalText(v)})
 				tb.Links = append(tb.Links, link)
 			}
 			sec.Tables = append(sec.Tables, tb)

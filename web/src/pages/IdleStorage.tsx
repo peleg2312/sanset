@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { csvName, download, toCSV } from "../csv";
 import { Link } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { api, arrayLabel, bytes, num, qs, refLink, type IdleItem, type IdleResp } from "../api";
@@ -10,12 +12,9 @@ const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["
 const kindWord: Record<string, string> = { group: "Storage group", volume: "Volume", lun: "LUN" };
 const platName: Record<string, string> = { powermax: "PowerMax", powerflex: "PowerFlex", netapp: "NetApp" };
 
-function toCSV(rows: IdleItem[]): string {
-  const esc = (s: string | number) => `"${String(s).replace(/"/g, '""')}"`;
-  return [
-    "platform,type,array,name,where,device,devices,size_bytes,used_bytes,peak_iops_30d,hosts,vms,pvs,users,owner,note",
-    ...rows.map((r) => [r.Platform, r.Kind, r.Array, r.Name, r.Where, r.Ref, r.Devices, r.SizeBytes, r.UsedBytes ?? "", r.PeakIOPS, r.Hosts, r.VMs, r.PVs, (r.Users ?? []).join("; "), r.Owner, r.Note].map(esc).join(",")),
-  ].join("\n");
+function idleCSV(rows: IdleItem[]): string {
+  return toCSV(["platform", "type", "array", "name", "where", "device", "devices", "size_bytes", "used_bytes", "peak_iops_30d", "hosts", "vms", "pvs", "users", "owner", "note"],
+    rows.map((r) => [r.Platform, r.Kind, r.Array, r.Name, r.Where, r.Ref, r.Devices, r.SizeBytes, r.UsedBytes ?? "", r.PeakIOPS, r.Hosts, r.VMs, r.PVs, (r.Users ?? []).join("; "), r.Owner, r.Note]));
 }
 
 /** Sortable header: first click sorts the way `first` says, the next flips it. */
@@ -46,6 +45,7 @@ function Users({ it }: { it: IdleItem }) {
 export function IdleStorage() {
   const present = usePresent();
   const [{ idp, idq, ido, ids }, set] = useUrlState({ idp: "", idq: "", ido: 0, ids: "-size" });
+  const [exp, setExp] = useState("");
   const q = useQuery({
     queryKey: ["reclaim-idle", idp, idq, ido, ids],
     queryFn: ({ signal }) => api<IdleResp>(`/api/reclaim/idle${qs({ platform: idp, q: idq, sort: ids, offset: ido, limit: PAGE })}`, signal),
@@ -57,15 +57,17 @@ export function IdleStorage() {
   const young = d ? Object.values(d.Young ?? {}).reduce((a, n) => a + n, 0) : 0;
   const noData = d ? Object.values(d.NoData ?? {}).reduce((a, n) => a + n, 0) : 0;
   const exportCSV = async () => {
-    const one = (o: number) => api<IdleResp>(`/api/reclaim/idle${qs({ platform: idp, q: idq, sort: ids, offset: o, limit: 500 })}`);
-    const full = await one(0);
-    let rows = full.Rows;
-    for (let o = 500; o < full.Total; o += 500) rows = rows.concat((await one(o)).Rows);
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([toCSV(rows)], { type: "text/csv" }));
-    a.download = "sanset-no-io-30d.csv";
-    a.click();
-    URL.revokeObjectURL(a.href);
+    setExp("Exporting…");
+    try {
+      const one = (o: number) => api<IdleResp>(`/api/reclaim/idle${qs({ platform: idp, q: idq, sort: ids, offset: o, limit: 500 })}`);
+      const full = await one(0);
+      let rows = full.Rows;
+      for (let o = 500; o < full.Total; o += 500) rows = rows.concat((await one(o)).Rows);
+      download(csvName("sanset-no-io-30d"), idleCSV(rows));
+      setExp("");
+    } catch (e) {
+      setExp(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
   };
   const sortBy = (s: string) => set({ ids: s, ido: 0 });
   return (
@@ -79,7 +81,8 @@ export function IdleStorage() {
               <button key={v} type="button" aria-pressed={idp === v} onClick={() => set({ idp: v, ido: 0 })}>{l}{v ? (d?.Totals?.[v] ? <small>{num(d.Totals[v].Count)}</small> : null) : d ? <small>{num(all.n)}</small> : null}</button>
             ))}
           </div>
-          <button type="button" className="btn xs" disabled={!d || d.Total === 0} onClick={exportCSV} title="CSV of the filtered list. SANset changes nothing.">Export</button>
+          <button type="button" className="btn xs" disabled={!d || d.Total === 0 || exp === "Exporting…"} onClick={exportCSV} title="CSV of the filtered list. SANset changes nothing.">Export</button>
+          {exp && <span className="note" role="status">{exp}</span>}
         </div>
       </div>
       {q.isPending ? (

@@ -6,13 +6,15 @@ import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { ChangeList, when } from "../components/ChangeList";
 import { Purpose } from "../components/Purpose";
+import { csvName, csvTime, download, toCSV } from "../csv";
 
 const PAGE = 50;
 const spans: [string, string, string][] = [["24h", "24h", "24 hours"], ["7d", "7d", "7 days"], ["30d", "30d", "30 days"], ["90d", "90d", "90 days"]];
 
-function toCSV(rows: Change[]): string {
-  const esc = (s: string | number) => `"${String(s).replace(/"/g, '""')}"`;
-  return ["at,since,kind,action,object,detail", ...rows.map((r) => [r.At, r.Since, r.Kind, r.Action, r.Object, r.Detail].map(esc).join(","))].join("\n");
+const CSV_MAX = 20000;
+
+function changesCSV(rows: Change[]): string {
+  return toCSV(["at (local time)", "since (local time)", "kind", "action", "object", "detail"], rows.map((r) => [csvTime(r.At), csvTime(r.Since), r.Kind, r.Action, r.Object, r.Detail]));
 }
 
 // What changed, and when: every difference between two topology builds
@@ -20,6 +22,7 @@ function toCSV(rows: Change[]): string {
 export function HistoryPage() {
   const [{ since, kind, q, related, offset }, set] = useUrlState({ since: "7d", kind: "", q: "", related: "", offset: 0 });
   const [text, setText] = useState(q);
+  const [exp, setExp] = useState("");
   useEffect(() => setText(q), [q]);
   useEffect(() => {
     const t = setTimeout(() => text !== q && set({ q: text, offset: 0 }), 300);
@@ -36,13 +39,15 @@ export function HistoryPage() {
   const d = r.data;
   const rows = d.Rows ?? [];
   const exportCSV = async () => {
-    let all: Change[] = [];
-    for (let o = 0; o < Math.min(d.Total, 20000); o += 500) all = all.concat((await api<ChangePage>(`/api/changes${qs({ ...params, offset: o, limit: 500 })}`)).Rows ?? []);
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([toCSV(all)], { type: "text/csv" }));
-    a.download = "sanset-changes.csv";
-    a.click();
-    URL.revokeObjectURL(a.href);
+    setExp("Exporting…");
+    try {
+      let all: Change[] = [];
+      for (let o = 0; o < Math.min(d.Total, CSV_MAX); o += 500) all = all.concat((await api<ChangePage>(`/api/changes${qs({ ...params, offset: o, limit: 500 })}`)).Rows ?? []);
+      download(csvName("sanset-changes"), changesCSV(all));
+      setExp(d.Total > CSV_MAX ? `Exported the newest ${num(CSV_MAX)} of ${num(d.Total)}. Pick fewer days or a kind for the rest.` : "");
+    } catch (e) {
+      setExp(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
   };
   const kindsShown = changeKinds.filter(([k]) => d.Kinds[k] || kind === k);
   const sum = Object.values(d.Kinds).reduce((a, b) => a + b, 0);
@@ -55,7 +60,8 @@ export function HistoryPage() {
         </div>
         <div className="st-act">
           <input className="inp" type="search" placeholder="Name, WWPN, NAA, zone…" aria-label="Filter changes" value={text} onChange={(e) => setText(e.target.value)} />
-          <button type="button" className="btn sm" onClick={exportCSV} disabled={!d.Total}>Export CSV</button>
+          <button type="button" className="btn sm" onClick={exportCSV} disabled={!d.Total || exp === "Exporting…"} title={d.Total > CSV_MAX ? `CSV of the newest ${num(CSV_MAX)} of ${num(d.Total)}` : "CSV of this list"}>Export CSV</button>
+          {exp && <span className="note" role="status">{exp}</span>}
         </div>
       </div>
       {related && (
