@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"strings"
 	"sync"
 	"time"
 )
@@ -24,10 +23,10 @@ type Store interface {
 }
 
 // IsConflict reports whether a Store write failed because someone wrote in
-// between. Stores signal it with an error whose text says "changed since"
-// (api.ErrSettingsConflict) or that wraps ErrConflict.
+// between: its error is ErrConflict for errors.Is (api.ErrSettingsConflict
+// is; a match on its words broke when they were reworded).
 func IsConflict(err error) bool {
-	return errors.Is(err, ErrConflict) || err != nil && strings.Contains(err.Error(), "changed since")
+	return errors.Is(err, ErrConflict)
 }
 
 // ErrConflict: the document changed since it was read.
@@ -86,6 +85,10 @@ type Engine struct {
 	Lease time.Duration
 	// ReadEvery: List serves the last read state this long (30 s).
 	ReadEvery time.Duration
+	// MaxBytes bounds the stored document (512 KiB): a ConfigMap holds at
+	// most 1 MiB, and Helm keeps a copy of it in its release Secret (also
+	// 1 MiB, with the whole chart). Past it the oldest closed incidents go.
+	MaxBytes int
 
 	mu     sync.Mutex
 	cur    *State
@@ -160,6 +163,9 @@ func (e *Engine) Update(ctx context.Context, fn func(st *State) (bool, error)) (
 			return st, ferr
 		}
 		out, eerr := Encode(st)
+		for eerr == nil && len(out) > e.maxBytes() && Shed(st) {
+			out, eerr = Encode(st)
+		}
 		if eerr != nil {
 			return nil, eerr
 		}
@@ -172,6 +178,16 @@ func (e *Engine) Update(ctx context.Context, fn func(st *State) (bool, error)) (
 		}
 	}
 	return nil, err
+}
+
+// DefaultMaxBytes is MaxBytes when unset.
+const DefaultMaxBytes = 512 << 10
+
+func (e *Engine) maxBytes() int {
+	if e.MaxBytes > 0 {
+		return e.MaxBytes
+	}
+	return DefaultMaxBytes
 }
 
 func (e *Engine) lease() time.Duration {

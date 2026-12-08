@@ -18,13 +18,26 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/incidents"
 )
 
 // ErrSettingsConflict: someone saved in between; read again and retry.
 // The screen fetches the settings again on a conflict: a tab whose section
 // did not change keeps its unsaved edits, so reloading the page (which drops
 // them) is not the advice.
-var ErrSettingsConflict = errors.New("Someone else saved settings meanwhile. Check what this tab shows now and save again.")
+// It is also incidents.ErrConflict (errors.Is), so the incident state, kept
+// in the same stores, rereads and retries instead of failing the cycle or
+// the Grafana webhook.
+var ErrSettingsConflict error = settingsConflict{}
+
+type settingsConflict struct{}
+
+func (settingsConflict) Error() string {
+	return "Someone else saved settings meanwhile. Check what this tab shows now and save again."
+}
+
+func (settingsConflict) Is(target error) bool { return target == incidents.ErrConflict }
 
 // SettingsStore keeps the Settings overlay (SANset's own config, never a
 // source's). Version is opaque: a hash or a Kubernetes resourceVersion.
