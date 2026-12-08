@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -403,6 +404,17 @@ func (s *Server) brainTest(w http.ResponseWriter, r *http.Request) {
 	cfg := c.WithDefaults()
 	tok := strings.TrimSpace(in.Token)
 	if tok == "" && s.Brain != nil && s.Brain.Token != nil {
+		// The kept token goes only to the GitLab it was saved for: a test
+		// leaves no trace in the change history, so it must not send the
+		// token to an address typed on the screen.
+		saved := ""
+		if rt := s.brainRuntime(); rt != nil {
+			saved = rt.Config().GitLabURL
+		}
+		if !sameURLOrigin(saved, cfg.GitLabURL) {
+			writeErr(w, http.StatusBadRequest, errors.New("type the token to test another GitLab address: the saved token is sent only to "+firstNonEmpty(originOf(saved), "the saved address")))
+			return
+		}
 		tok = s.Brain.Token()
 	}
 	// CA files only from the allowed folders (as a save would).
@@ -651,4 +663,18 @@ func (s *Server) brainLive(w http.ResponseWriter, r *http.Request) {
 		res["Text"] = text
 	}
 	writeJSON(w, res)
+}
+
+// originOf is scheme://host[:port] of an address, "" when it has none.
+func originOf(s string) string {
+	u, err := url.Parse(strings.TrimSpace(s))
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host)
+}
+
+// sameURLOrigin says whether two addresses have the same scheme, host and port.
+func sameURLOrigin(a, b string) bool {
+	return originOf(a) != "" && originOf(a) == originOf(b)
 }
