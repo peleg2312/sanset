@@ -2,6 +2,10 @@ module github.com/peleg2312/sanset
 
 go 1.26.0
 
+// Builds use at least this Go: each 1.26.x patch fixes security bugs in the
+// standard library (net/http, crypto/tls, archive/tar...) that the binary ships.
+toolchain go1.26.12
+
 require (
 	github.com/VictoriaMetrics/metrics v1.45.0
 	github.com/anthropics/anthropic-sdk-go/v2 v2.18.0
