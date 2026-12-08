@@ -85,6 +85,14 @@ deploy/bundle/              air-gap tarball build
 docs/
 ```
 
+## Merging (every thread)
+- Merge only with `MERGE_WHO="<thread>" scripts/merge.sh <PR>...` (docs/merging.md): a lock so one thread
+  merges at a time, main merged into the branch, quick checks on that exact commit, squash-merge pinned to it,
+  then the full tier once per batch on main (culprit reverted automatically if it fails).
+- Merge your own PRs on these local checks without asking Gilad. Never use or wait for GitHub Actions.
+- Small PRs, one area each (docs/dev-areas.md), merged as soon as quick checks pass. Several branches = several PRs in one
+  `merge.sh` call, not one big PR. In shared files only add lines.
+
 ## Build order
 1. Repo skeleton, config, `sanset probe` for Aria and Unisphere. Run probe on real sources; record timings in docs/probe-results.md.
 2. Collectors: kuparashit, Aria, Unisphere. Topology builder with the VM-to-device path.
