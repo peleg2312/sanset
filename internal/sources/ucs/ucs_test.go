@@ -246,3 +246,28 @@ func TestCentralGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestUplinkFilter(t *testing.T) {
+	for _, tc := range []struct {
+		attrs map[string]string
+		ok    bool
+		port  string
+	}{
+		{map[string]string{"dn": "sys/switch-A/slot-1/switch-fc/port-1", "operState": "up"}, true, "1/1"},
+		{map[string]string{"dn": "sys/switch-B/slot-1/switch-fc/port-2", "adminState": "enabled", "ifRole": "network", "operState": "link-down"}, true, "1/2"},
+		{map[string]string{"dn": "compute/sys-1008/switch-A/slot-1/switch-fc/aggr-port-33/port-2", "ifRole": "network", "operState": "up"}, true, "1/33/2"},
+		{map[string]string{"dn": "sys/switch-A/slot-1/switch-fc/port-3", "adminState": "disabled", "operState": "admin-down"}, false, ""},
+		{map[string]string{"dn": "sys/switch-A/slot-1/switch-fc/port-4", "ifRole": "storage", "operState": "up"}, false, ""},
+		{map[string]string{"dn": "sys/switch-A/slot-1/switch-fc/port-5", "operState": "sfp-not-present"}, false, ""},
+		{map[string]string{"dn": "sys/switch-A/slot-1/switch-ether/port-5", "operState": "up"}, false, ""},
+	} {
+		var m mo
+		for k, v := range tc.attrs {
+			m.Attrs = append(m.Attrs, xml.Attr{Name: xml.Name{Local: k}, Value: v})
+		}
+		u, ok := uplink(m)
+		if ok != tc.ok || (ok && u.Port != tc.port) {
+			t.Errorf("%v: got %+v %v", tc.attrs, u, ok)
+		}
+	}
+}
