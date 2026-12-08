@@ -69,7 +69,7 @@ function LUNs({ c }: { c: PlanCheck }) {
   if (!c.LUNs?.length) return null;
   return (
     <details className="plan-vms">
-      <summary>{c.LUNs.length} LUNs</summary>
+      <summary>{c.LUNs.length} {c.LUNs.length === 1 ? "LUN" : "LUNs"}</summary>
       <table className="plan-luns"><tbody>
         {c.LUNs.map((l) => (
           <tr key={l.NAA}><td>{l.Verdict === "not_found" ? l.NAA : <Link to={`/luns/${enc(l.NAA)}`}>{l.NAA}</Link>}</td><td className={`pv-${l.Verdict}`}>{l.Verdict.replace(/_/g, " ")}</td><td>{l.Reason}</td></tr>
@@ -91,9 +91,9 @@ function targetHref(k: string, v: string): string {
   return "";
 }
 
-function Target({ k, v }: { k: string; v: string }) {
+function Target({ k, v, gone }: { k: string; v: string; gone?: boolean }) {
   const label = `${kindName[k] ?? k} ${targetLabel(k, v)}`;
-  const href = targetHref(k, v);
+  const href = gone ? "" : targetHref(k, v); // a NAA SANset does not know has no page to open
   return href ? <Link className="chg-tg" to={href} title={href.startsWith("/impact") ? "What loses its path if it goes down" : `Open ${targetLabel(k, v)}`}>{label}</Link> : <span>{label}</span>;
 }
 
@@ -102,7 +102,7 @@ function Row({ c }: { c: PlanCheck }) {
   return (
     <tr className={`plan-${c.Verdict}`}>
       <td className="plan-step">{c.N ? `${c.N}. ` : ""}{c.Text}
-        {(c.Targets?.length ?? 0) > 0 && <div className="plan-tg">{c.Targets!.slice(0, 8).map((t) => <Target key={t.Kind + t.Value} k={t.Kind} v={t.Value} />)}{one && <Link to={`/impact?kind=${enc(one.Kind)}&value=${enc(one.Value)}`} className="chg-imp">full impact</Link>}{(c.Targets?.length ?? 0) > 8 && <span>+{c.Targets!.length - 8}</span>}{c.Sites?.map((s) => <span key={"site:" + s} className="plan-site" title="Site">@ {s}</span>)}</div>}
+        {(c.Targets?.length ?? 0) > 0 && <div className="plan-tg">{c.Targets!.slice(0, 8).map((t) => <Target key={t.Kind + t.Value} k={t.Kind} v={t.Value} gone={t.Kind === "lun" && c.LUNs?.some((l) => l.Verdict === "not_found" && l.NAA.toLowerCase() === t.Value.toLowerCase())} />)}{one && <Link to={`/impact?kind=${enc(one.Kind)}&value=${enc(one.Value)}`} className="chg-imp">full impact</Link>}{(c.Targets?.length ?? 0) > 8 && <span>+{c.Targets!.length - 8}</span>}{c.Sites?.map((s) => <span key={"site:" + s} className="plan-site" title="Site">@ {s}</span>)}</div>}
       </td>
       <td><b className={`plan-v plan-v-${c.Verdict}`}>{verdictText[c.Verdict]}</b>{c.PFVerdict && <div className="note">PowerFlex: {c.PFVerdict}</div>}</td>
       <td>{c.Finding}<VMs c={c} /><LUNs c={c} /></td>

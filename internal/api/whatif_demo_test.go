@@ -72,6 +72,9 @@ func TestWhatIfDemo(t *testing.T) {
 	if code != 200 || r.Verdict != "over" || !strings.Contains(r.VerdictText, "FE ") {
 		t.Fatalf("move: %d %s", code, body)
 	}
+	if !strings.Contains(r.VerdictText, "First zone the hosts to") { // the move's next step reads with the verdict
+		t.Errorf("move verdict misses the zoning step: %s", r.VerdictText)
+	}
 	var tgtBad, srcDown, pools int
 	for _, x := range r.Rows {
 		switch {
