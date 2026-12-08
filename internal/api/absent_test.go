@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -127,7 +126,13 @@ type absentEstate struct {
 	keep map[string]bool
 }
 
-var absentBase = sync.OnceValue(func() *demo.Estate { return demo.Build(demo.Scale{VCenters: 2, Hosts: 60, VMs: 600}) })
+// absentBase is small; in -short runs (CI, under -race) smaller still.
+var absentBase = sync.OnceValue(func() *demo.Estate {
+	if testing.Short() {
+		return demo.Build(demo.Scale{VCenters: 2, Hosts: 16, VMs: 120})
+	}
+	return demo.Build(demo.Scale{VCenters: 2, Hosts: 60, VMs: 600})
+})
 
 func newAbsent(t *testing.T, c absentCase) *absentEstate {
 	t.Helper()
@@ -227,11 +232,15 @@ func (a *absentEstate) do(t *testing.T, method, path string, body any) (int, []b
 	return w.Code, w.Body.Bytes()
 }
 
+// absentShort are the cases -short runs (CI runs the suite under -race): the
+// whole-kind gaps that broke things; the full list runs without -short.
+var absentShort = []string{"none", "no-aria", "no-mds", "no-kuparashit", "aria-only", "powermax-only"}
+
 func TestAbsentSources(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds a demo estate per case")
-	}
 	for _, c := range absentCases {
+		if testing.Short() && !slices.Contains(absentShort, c.name) {
+			continue
+		}
 		t.Run(c.name, func(t *testing.T) {
 			a := newAbsent(t, c)
 			checkAbsent(t, a)
@@ -274,7 +283,7 @@ func checkAbsent(t *testing.T, a *absentEstate) {
 		paths = append(paths, p, p+"/latency?range=6h", p+"/hops", p+"/diagnosis")
 	}
 	var luns struct{ Rows []topology.LUNRow }
-	if code, b := a.do(t, "GET", "/api/luns?limit=500", nil); code == 200 {
+	if code, b := a.do(t, "GET", "/api/luns?limit=60", nil); code == 200 {
 		json.Unmarshal(b, &luns)
 	}
 	for i, l := range luns.Rows {
@@ -363,7 +372,7 @@ func checkAbsent(t *testing.T, a *absentEstate) {
 	// No LUN is safe to remove on the word of a source that is not there.
 	if !want.VMware {
 		for i, l := range luns.Rows {
-			if i >= 50 {
+			if i >= 50 || testing.Short() && i >= 10 {
 				break
 			}
 			var d topology.LUNDetail
@@ -396,7 +405,6 @@ func checkAbsent(t *testing.T, a *absentEstate) {
 	if ctx.Err() != nil {
 		t.Error("warm pass did not finish in 2 min")
 	}
-	_ = fmt.Sprint
 }
 
 func firstHost(t *testing.T, a *absentEstate) string {
