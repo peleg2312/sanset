@@ -158,7 +158,7 @@ func (s *Server) canEditSettings(r *http.Request) (bool, string, string) {
 	case sc.Editors == config.EditorsNobody:
 		return false, "Settings are view-only here (api.settings.editors is nobody).", user
 	}
-	return false, "Sign-in is off, so nobody is an admin. Set api.auth with an admin_group to change settings here.", user
+	return false, "Set sign-in first (Sign-in tab). Then admins can change settings.", user
 }
 
 func (s *Server) readSettings(ctx context.Context) (*config.Config, *config.Overlay, string, error) {

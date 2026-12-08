@@ -20,12 +20,15 @@ type AppsSetting = { rules: AppRule[]; tags: string };
 type Thresholds = Record<ThKey, number>;
 type AISetting = { base_url: string; model: string; key_header: string };
 type Change = { at: string; user: string; what: string };
+type AuthSetting = { ldap_urls: string[]; domain: string; group: string; admin_group: string; base_dn: string; start_tls: boolean; ca_file: string };
+type AuthView = AuthSetting & { on: boolean; can_edit: boolean; why?: string };
 type Settings = {
   can_edit: boolean; why?: string; demo: boolean; where: string; version: string; changed: string[];
   sources: SourceSetting[]; owners: OwnerRule[]; apps: AppsSetting; thresholds: Thresholds; defaults: Thresholds; ai: AISetting; ai_key: boolean;
   fixed: { group: string; name: string; value: string }[]; history: Change[]; error?: string; metrics: MetricsView;
+  auth: AuthView;
 };
-type Section = "sources" | "thresholds" | "owners" | "apps" | "ai" | "metrics";
+type Section = "sources" | "thresholds" | "owners" | "apps" | "ai" | "metrics" | "auth";
 type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
   | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump";
 
@@ -43,6 +46,7 @@ const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "apps", label: "Apps", purpose: "Which app and team each VM, LUN or group belongs to." },
   { id: "metrics", label: "Metrics database", purpose: "Where metrics are kept, how many copies, and for how long." },
   { id: "ai", label: "AI gateway", purpose: "The on-site model behind Ask SANset and Check a change." },
+  { id: "signin", label: "Sign-in", purpose: "Who may sign in with Active Directory, and who may change settings." },
   { id: "system", label: "System", purpose: "Set at install in config.yaml. Shown here to check, not to edit." },
   { id: "history", label: "History", purpose: "The last 30 changes made on this screen, and by whom." },
 ];
@@ -84,7 +88,7 @@ export function SettingsPage() {
       const next = await send(reset ? "DELETE" : "PUT", section, s.version, value);
       qc.setQueryData(["settings"], next);
       ["sources", "estate", "capacity", "breakdown", "apps", "vms", "luns", "capgroups"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
-      setToast({ text: section === "metrics" ? (reset ? "Plan dropped." : "Plan saved. Apply it with the Helm upgrade shown below.") : s.demo ? "Saved for this tab. The demo keeps it until you reload." : reset ? "Back to config.yaml." : "Saved. Every SANset pod uses it within a minute." });
+      setToast({ text: section === "auth" && !s.demo ? "Saved. Sign-in is on now." : section === "metrics" ? (reset ? "Plan dropped." : "Plan saved. Apply it with the Helm upgrade shown below.") : s.demo ? "Saved for this tab. The demo keeps it until you reload." : reset ? "Back to config.yaml." : "Saved. Every SANset pod uses it within a minute." });
       return true;
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) qc.invalidateQueries({ queryKey: ["settings"] });
@@ -105,13 +109,14 @@ export function SettingsPage() {
         </div>
         {(ro || s.demo) && <span className={`set-mode${ro ? " ro" : ""}`} title={s.where}>{ro ? "View only" : "Demo: changes stay in this tab"}</span>}
       </div>
+      {!s.auth.on && !s.demo && <p className="set-why fadein">Anyone can use SANset until sign-in is set.</p>}
       {ro && s.why && <p className="set-why fadein">{s.why}</p>}
       {s.error && <p className="err">The saved settings do not validate, so config.yaml is in use: {s.error}</p>}
       <nav className="tabs" role="tablist" aria-label="Settings">
         {TABS.map((t) => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setUrl({ tab: t.id, sq: "", stype: "" })}>
             {t.label}
-            {["sources", "thresholds", "owners", "apps", "ai", "metrics"].includes(t.id) && changed(t.id as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
+            {["sources", "thresholds", "owners", "apps", "ai", "metrics", "signin"].includes(t.id) && changed((t.id === "signin" ? "auth" : t.id) as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
           </button>
         ))}
       </nav>
@@ -122,6 +127,7 @@ export function SettingsPage() {
         {tab === "apps" && <AppsTab s={s} ro={ro} save={(v) => save("apps", v)} reset={resetLink("apps")} />}
         {tab === "metrics" && <MetricsTab v={s.metrics} ro={ro} demo={s.demo} save={(v) => save("metrics", v)} reset={resetLink("metrics")} />}
         {tab === "ai" && <AITab s={s} ro={ro} save={(v) => save("ai", v)} reset={resetLink("ai")} />}
+        {tab === "signin" && <SignInTab s={s} save={(v) => save("auth", v)} />}
         {tab === "system" && <SystemTab s={s} />}
         {tab === "history" && <HistoryTab s={s} />}
       </div>
@@ -610,6 +616,89 @@ function AITab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: AIS
       </div>
       <p className="note pad" title="The key and its CA stay in config.yaml and the Secret.">Gateway or model changes apply after the api pods restart.</p>
       <SaveBar dirty={d.dirty} busy={d.busy} what="AI gateway changed" onDiscard={d.discard} onSave={() => d.run(save)} />
+    </section>
+  );
+}
+
+// ---------- Sign-in ----------
+
+const authOf = (a: AuthView): AuthSetting => ({ ldap_urls: a.ldap_urls, domain: a.domain, group: a.group, admin_group: a.admin_group, base_dn: a.base_dn, start_tls: a.start_tls, ca_file: a.ca_file });
+
+/** Save needs a working test sign-in by a member of the new admin group, so nobody locks the admins out. The password is sent, never kept. */
+function SignInTab({ s, save }: { s: Settings; save: (v: AuthSetting & { test_user: string; test_password: string }) => Promise<boolean> }) {
+  const server = useMemo(() => authOf(s.auth), [s.auth]);
+  const d = useDraft(server);
+  const ro = !s.auth.can_edit;
+  const [user, setUser] = useState("");
+  const [pw, setPw] = useState("");
+  const [ok, setOk] = useState(""); // the fields and user that passed the test
+  const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const key = JSON.stringify([d.draft, user]);
+  const tested = ok === key && pw !== "";
+  const set = (p: Partial<AuthSetting>) => d.setDraft({ ...d.draft, ...p });
+  const txt = (k: "domain" | "group" | "admin_group" | "base_dn" | "ca_file", ph: string) => (
+    <input className="inp sm" value={d.draft[k]} placeholder={ph} disabled={ro} onChange={(e) => set({ [k]: e.target.value })} />
+  );
+  const test = async () => {
+    setBusy(true); setMsg(null); setOk("");
+    try {
+      const r = await fetch("/api/settings/auth/test", {
+        method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ version: s.version, value: { ...d.draft, test_user: user, test_password: pw } }),
+      });
+      const j = await r.json();
+      if (!r.ok) throw new ApiError(r.status, j.Error ?? `HTTP ${r.status}`);
+      setOk(key);
+      setMsg({ text: `${j.name || j.user} signed in and is an admin. You can save.` });
+    } catch (e) {
+      setMsg({ text: (e as Error).message, bad: true });
+    }
+    setBusy(false);
+  };
+  const doSave = async () => {
+    setBusy(true);
+    if (await save({ ...d.draft, test_user: user, test_password: pw })) { setPw(""); setOk(""); setMsg(null); }
+    setBusy(false);
+  };
+  return (
+    <section className="pn">
+      <div className="ph"><h2>Sign-in</h2><div className="tools"><span className={`tag ${s.auth.on ? "ok" : "info"}`}>{s.auth.on ? "on" : "off"}</span></div></div>
+      {ro && s.auth.why && <p className="note pad">{s.auth.why}</p>}
+      <div className="set-form">
+        <Field label="LDAP URLs" hint="one per line, tried in order; ldaps:// or ldap:// with StartTLS" wide>
+          <textarea className="inp sm mono" rows={2} spellCheck={false} disabled={ro} value={d.draft.ldap_urls.join("\n")} placeholder={"ldaps://dc1.corp.local:636\nldaps://dc2.corp.local:636"}
+            onChange={(e) => set({ ldap_urls: e.target.value.split("\n") })} />
+        </Field>
+        <Field label="Domain" hint="SANset binds as user@domain">{txt("domain", "corp.local")}</Field>
+        <Field label="Allowed group" hint="name or full DN">{txt("group", "SANset Users")}</Field>
+        <Field label="Admin group" hint="may change settings">{txt("admin_group", "SANset Admins")}</Field>
+        <Field label="Base DN" hint="empty = from domain">{txt("base_dn", "DC=corp,DC=local")}</Field>
+        <Field label="CA file" hint="under /etc/sanset/ca or the secrets folder">{txt("ca_file", "/etc/sanset/ca/ad-ca.pem")}</Field>
+        <Field label="StartTLS" group>
+          <div className="seg sm">{[false, true].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={d.draft.start_tls === v} onClick={() => set({ start_tls: v })}>{v ? "on" : "off"}</button>)}</div>
+        </Field>
+      </div>
+      {!ro && <div className="set-form">
+        <Field label="Test user" hint="must be in the admin group">
+          <input className="inp sm" value={user} autoComplete="off" placeholder="jdoe" onChange={(e) => setUser(e.target.value)} />
+        </Field>
+        <Field label="Password" hint="used once, never stored">
+          <input className="inp sm" type="password" value={pw} autoComplete="new-password" onChange={(e) => setPw(e.target.value)} />
+        </Field>
+        <Field label=" " group>
+          <button className="btn sm" disabled={busy || !user || !pw} onClick={test}>{busy ? "Testing…" : "Test sign-in"}</button>
+        </Field>
+      </div>}
+      {msg && <p className={`note pad${msg.bad ? " crit" : ""}`} role="status">{msg.text}</p>}
+      <p className="note pad">Applies at once. Signed-in people stay signed in until their session ends.</p>
+      {!ro && (d.dirty || tested) && (
+        <div className="set-bar" role="region" aria-label="Unsaved changes">
+          <span>{tested ? "Sign-in tested" : "Test sign-in before saving"}</span>
+          <button className="btn sm" onClick={() => { d.discard(); setOk(""); setMsg(null); }} disabled={busy}>Discard</button>
+          <button className="btn sm primary" onClick={doSave} disabled={busy || !tested}>{busy ? "Saving…" : "Save"}</button>
+        </div>
+      )}
     </section>
   );
 }
