@@ -1,0 +1,25 @@
+/* Incidents list and page (IncidentsPage.tsx). */
+.inc .inc-tbl th:nth-child(1) { width: 34px; }
+.inc .inc-tbl th:nth-child(3) { width: 24%; }
+.inc .inc-tbl th:nth-child(4) { width: 15%; }
+.inc .inc-tbl th:nth-child(5) { width: 16%; }
+.inc .inc-tbl th:nth-child(6) { width: 70px; }
+.inc .inc-tbl.dim { opacity: .55; }
+.inc .inc-t a { color: var(--ink); }
+.inc .inc-when { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.inc-el { text-decoration: none; color: var(--ink); }
+.inc-el .note { color: var(--muted); }
+.inc-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 14px; }
+@media (max-width: 900px) { .inc-grid { grid-template-columns: 1fr; } }
+.inc .inc-where { font-size: 15px; margin: 0 0 6px; }
+.inc .pb .sub { font-size: 12.5px; color: var(--muted); margin: 0; }
+.inc-chips h3 { font: 600 13px Inter, sans-serif; margin: 4px 0 2px; }
+.inc-tl { list-style: none; margin: 0; padding: 4px 14px 10px; }
+.inc-sig { display: grid; grid-template-columns: 96px 108px minmax(0, 1fr); gap: 10px; padding: 7px 0; border-top: 1px solid #efe7dc; align-items: baseline; }
+.inc-sig:first-child { border-top: 0; }
+.inc-sig .inc-time { font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: 13px; }
+.inc-sig .sub { display: block; font-size: 12.5px; color: var(--muted); }
+.inc-sig:not(.open) b { font-weight: 500; }
+/* Home card */
+.hm-inc .hm-pt b { font-weight: 600; }
+.hm-inc .hm-r { color: var(--ink-2); font-weight: 400; }
