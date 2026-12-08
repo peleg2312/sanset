@@ -412,3 +412,8 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
   .lul-bar { gap: 6px; }
   .lul-bar .seg button { padding: 0 8px; }
 }
+/* ux-sweep g-change */
+.wi-tbl td.wi-sys { white-space: nowrap; }
+.wi-caveats { border-left: 3px solid var(--warning); }
+.wi-caveats .pb { padding-top: 8px; padding-bottom: 8px; }
+.wi-nomatch { margin: 4px 0 0; }
