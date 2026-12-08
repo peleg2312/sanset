@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -89,16 +90,38 @@ func (e *Estate) down(source string) bool {
 	return false
 }
 
-// Outage wraps a source handler so it answers 503 in its outage window.
+// Outage wraps a source handler so it answers 503 in its outage window and,
+// with the throttle fault, 429 above ThrottleRate calls a second.
 func (e *Estate) Outage(source string, h http.Handler) http.Handler {
+	var mu sync.Mutex
+	tokens, at := float64(ThrottleRate), time.Now()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if e.down(source) {
 			http.Error(w, "service unavailable (sansim bad day)", http.StatusServiceUnavailable)
 			return
 		}
+		if e.Fault(FaultThrottle) {
+			mu.Lock()
+			now := time.Now()
+			tokens = min(ThrottleRate, tokens+now.Sub(at).Seconds()*ThrottleRate)
+			at = now
+			ok := tokens >= 1
+			if ok {
+				tokens--
+			}
+			mu.Unlock()
+			if !ok {
+				w.Header().Set("Retry-After", "1")
+				http.Error(w, "too many requests (sansim throttle)", http.StatusTooManyRequests)
+				return
+			}
+		}
 		h.ServeHTTP(w, r)
 	})
 }
+
+// ThrottleRate is the calls a second each fake source allows with the throttle fault.
+const ThrottleRate = 2
 
 // harvestPerf is the RestPerf part of a Harvest exporter for one cluster:
 // LUN latency and ops, workload delay centers, FC target ports and aggregate

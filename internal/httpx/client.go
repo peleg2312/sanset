@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sched"
 )
 
@@ -41,6 +42,9 @@ type Options struct {
 	ResponseHeaderTimeout time.Duration
 	Budget                *sched.Budget
 	Retries               int
+	// Source and Instance label the per-source request counters
+	// (sanset_source_requests_total, sanset_source_busy_total).
+	Source, Instance string
 	// PostAllowlist holds the only paths that may be POSTed to: read-only
 	// query endpoints (Aria stats query) and login. Everything else must be GET.
 	PostAllowlist []string
@@ -206,6 +210,7 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	}
 
 	c.calls.Add(1)
+	c.count("sanset_source_requests_total")
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return ctx.Err() == nil, err // network errors retry unless we were cancelled
@@ -236,13 +241,18 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 		if !retryable {
 			return false, se
 		}
-		if d, ok := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); ok {
-			return true, &retryAfter{StatusError: se, d: d}
+		d, hasRA := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+		if !hasRA && resp.StatusCode == http.StatusTooManyRequests {
+			d, hasRA = bodyRetryAfter(msg)
 		}
-		if resp.StatusCode == http.StatusTooManyRequests {
-			if d, ok := bodyRetryAfter(msg); ok {
-				return true, &retryAfter{StatusError: se, d: d}
-			}
+		if busy(resp.StatusCode) {
+			// The source says it is overloaded: slow every call to it, not
+			// only this one's retry (sched.Budget.Slow).
+			c.opt.Budget.Slow(d)
+			c.count("sanset_source_busy_total")
+		}
+		if hasRA {
+			return true, &retryAfter{StatusError: se, d: d}
 		}
 		return true, se
 	}
@@ -273,6 +283,23 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	_, _ = io.Copy(io.Discard, r) // drain so the connection is reused
 	return false, nil
 }
+
+// busy: answers that mean "too much load", as opposed to a broken request.
+func busy(code int) bool {
+	return code == http.StatusTooManyRequests || code == http.StatusServiceUnavailable
+}
+
+// count adds one to a per-source counter; a client without labels counts nothing.
+func (c *Client) count(name string) {
+	if c.opt.Source == "" {
+		return
+	}
+	metrics.Self.GetOrCreateCounter(fmt.Sprintf(`%s{source=%q,instance=%q}`, name, c.opt.Source, c.opt.Instance)).Inc()
+}
+
+// Budget is the client's per-source budget (shared by its scheduled cycle
+// and on-demand reads).
+func (c *Client) Budget() *sched.Budget { return c.opt.Budget }
 
 // StreamDecoder reads an answer itself, as it arrives (a large download
 // stream-decoded). It is called again from the start on a retry.

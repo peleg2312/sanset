@@ -52,9 +52,6 @@ type Server struct {
 	Owners []config.OwnerRule
 	// CheckIgnores hide accepted health check findings (api.check_ignores).
 	CheckIgnores []config.CheckIgnore
-	// Apps tags objects with an application (api.apps); set with SetApps.
-	Apps   config.Apps
-	appGen int // bumped on each SetApps, so cached app answers are rebuilt
 	// MCP serves the read-only tools at /mcp for AI clients (api.mcp); nil: off.
 	MCP *MCPConfig
 	// AI is the in-app assistant (api.ai); nil: Ask SANset falls back
@@ -107,10 +104,8 @@ type Server struct {
 	replCache     cache[*replSet]
 	naLunCache    cache[map[string]naLUN] // ONTAP LUNs by serial, for delete checks (deleteguard.go)
 	shCache       cache[*switchHealthResp]
-	appCache      snapCache[*appIndex]       // every object's app, per settings generation
 	vmNameCache   snapCache[vmIndex]         // VM name -> its only vCenter, per snapshot (vmkey.go)
 	vmSetCache    snapCache[map[string]bool] // every VM key of a snapshot (vmkey.go)
-	appsCache     cache[*appsResp]           // the Apps page (with used space and slow VMs)
 	naCache       cache[*naSizing]
 	idleCache     cache[*idleSet]           // per snapshot, an hour (30-day windows)
 	healthCache   cache[*healthSet]         // health scores, per snapshot
@@ -307,7 +302,6 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) { metrics.WritePrometheus(w) })
 	s.aiRoutes(mux)
-	s.appsRoutes(mux)
 	s.planRoutes(mux)
 	s.routes = mux
 	if s.MCP != nil {

@@ -38,7 +38,6 @@ const icons: Record<string, string> = {
   ocp: "M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 12l8-4.5 M12 12v9 M12 12L4 7.5",
   impact: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z",
   capacity: "M4 20V10 M10 20V4 M16 20v-7 M22 20H2",
-  apps: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M16.5 13v7 M13 16.5h7",
   reclaim: "M3 12a9 9 0 0 1 15.5-6.2L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-15.5 6.2L3 16 M3 21v-5h5",
   ask: "M4 5h16v11H9l-5 4z M8 9h8 M8 12h5",
   health: "M3 12h4l2-4 3 8 2-4h7 M12 21s-8-4.5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 6.5-8 11-8 11z",
@@ -66,8 +65,9 @@ export function Icon({ name }: { name: string }) {
 // Browser tab titles: the page's nav label (first path segment), so many open tabs stay tellable apart.
 const tabTitle = (first: string) => pageFor(`/${first}`)?.label ?? (first === "hosts" ? "Host" : "Not found");
 
-// On short laptop screens the full menu does not fit: sections fold to their title,
-// and the section of the open page (plus Start here) stays open.
+// Every section starts open (Gilad's choice); the menu scrolls if it does not fit.
+// On short laptop screens a section can be folded to its title by hand; the section
+// of the open page (plus Start here) always stays open.
 const shortQuery = "(min-width: 1101px) and (max-height: 1199px)";
 function useShortScreen(): boolean {
   return useSyncExternalStore(
@@ -97,8 +97,8 @@ export function Layout() {
   const cur = pageFor(pathname);
   const absent = cur && !has(present, cur.needs) ? cur : undefined;
   const here = sections.find((sec) => sec.pages.some((p) => p === pageFor(pathname)))?.title;
-  const [opened, setOpened] = useState<Set<string>>(() => new Set());
-  const toggle = (t: string) => setOpened((o) => { const n = new Set(o); if (n.has(t)) n.delete(t); else n.add(t); return n; });
+  const [folded, setFolded] = useState<Set<string>>(() => new Set());
+  const toggle = (t: string) => setFolded((o) => { const n = new Set(o); if (n.has(t)) n.delete(t); else n.add(t); return n; });
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal), refetchInterval: 60_000 });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), refetchInterval: 60_000, retry: false });
   const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), refetchInterval: 60_000, retry: false });
@@ -162,7 +162,7 @@ export function Layout() {
       <div className="shell">
         <nav className={`nav${short ? " folds" : ""}`} aria-label="Main">
           {sections.map((sec) => {
-            const isOpen = !short || sec.title === sections[0].title || sec.title === here || opened.has(sec.title);
+            const isOpen = !short || sec.title === sections[0].title || sec.title === here || !folded.has(sec.title);
             const count = sec.pages.reduce((n, p) => n + (badges[p.path]?.[1] ? badges[p.path]?.[0] ?? 0 : 0), 0);
             return (
               <div className={`sec${isOpen ? "" : " shut"}`} key={sec.title}>

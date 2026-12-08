@@ -63,10 +63,6 @@ config:
   #   # Owner of each storage group on the Capacity page, from its name (docs/capacity.md).
   #   owners:
   #     - {match: '^SG_([A-Z0-9]+)_', owner: '$1'}
-  #   # Apps and owner teams (docs/apps.md); usually set in Settings > Apps.
-  #   apps:
-  #     rules:
-  #       - {kind: vm, match: '^sap-prd-', app: SAP, owner: SAP Basis}
   #   # SANset as a read-only MCP server at /mcp for the Claude Code brain (docs/ai.md).
   #   # Key mcp-tokens in credentials.existingSecret: one "<client> <token>" per line.
   #   # The api mounts the key named by any /etc/sanset/secrets/<key> path here.
@@ -304,11 +300,24 @@ harvest:
   #   extra: {use_insecure_tls: false}   # any other Harvest poller key
   pollers: []
   # Harvest you already run. Leave pollers empty so the chart starts none.
-  # Or set its exporters or its database URL on Settings > Metrics database (live).
-  # If its metrics already reach the VictoriaMetrics SANset reads, set
-  # nothing more. Otherwise list its Prometheus exporter addresses here and
-  # SANset's vmagent scrapes them (GET /metrics only, never ONTAP).
+  # Default: SANset reads Harvest from Harvest's OWN database (url below),
+  # read only, never from where SANset writes its metrics. Or set it later on
+  # Settings > Metrics database (live). With pollers here, or scrapeTargets,
+  # Harvest's samples land in SANset's database and SANset reads them there.
   external:
+    # Query URL of the database your Harvest writes to (Prometheus or
+    # VictoriaMetrics base, no /api/v1): http://harvest-vm.corp.local:8428
+    url: ""
+    # Optional sign-in for it: a user name and the key in
+    # credentials.existingSecret holding the password, or a bearer token key.
+    username: ""
+    passwordKey: ""
+    bearerTokenKey: ""
+    # Optional CA for https: a file name in credentials.caSecret/caConfigMap.
+    caFile: ""
+    insecureSkipVerify: false
+    # Or: its Prometheus exporters, scraped by SANset's vmagent into SANset's
+    # database (GET /metrics only, never ONTAP). Not together with url.
     # [harvest01.corp.local:12990, harvest01.corp.local:12991]
     scrapeTargets: []
     scrapeInterval: 1m

@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -401,5 +402,24 @@ func TestTopologyWithoutExports(t *testing.T) {
 	// New process (restart), folder still empty: waits too.
 	if ok, _, _ := build(nil, path); ok {
 		t.Error("restart with an emptied folder replaced the topology")
+	}
+}
+
+func TestSourceJitterFixedAndBounded(t *testing.T) {
+	seen := map[time.Duration]bool{}
+	for i := 0; i < 20; i++ {
+		src := config.Source{Type: config.TypePowerFlex, Name: fmt.Sprintf("pflex-%02d", i+1)}
+		src.Interval.Duration = 5 * time.Minute
+		got := offset(src, 0)
+		if got < offsets[config.TypePowerFlex] || got >= offsets[config.TypePowerFlex]+maxJitter {
+			t.Fatalf("%s: offset %v outside [%v, +%v)", src.Name, got, offsets[config.TypePowerFlex], maxJitter)
+		}
+		if offset(src, 0) != got {
+			t.Fatalf("%s: offset changes between calls", src.Name)
+		}
+		seen[got] = true
+	}
+	if len(seen) < 15 {
+		t.Fatalf("20 gateways share only %d start times", len(seen))
 	}
 }

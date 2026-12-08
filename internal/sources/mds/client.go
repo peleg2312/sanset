@@ -79,8 +79,9 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		TLSServerName:      src.TLSServerName,
 		InsecureSkipVerify: src.InsecureSkipVerify,
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
-		Retries:            src.Budget.RetryCount(),
-		PostAllowlist:      []string{"/ins"}, // NX-API takes show commands as POST; Show checks each one
+		Source:             src.Type, Instance: src.Name,
+		Retries:       src.Budget.RetryCount(),
+		PostAllowlist: []string{"/ins"}, // NX-API takes show commands as POST; Show checks each one
 		Auth: func(r *http.Request) {
 			if !c.jar.has() { // with a session cookie the switch skips AAA
 				r.SetBasicAuth(src.Username, c.pw)

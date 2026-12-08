@@ -319,7 +319,6 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		ai, _ := s.appIndex(t)
 		for _, v := range rows {
 			k := vmKey(v.VC, v.Name)
 			if !want[k] {
@@ -327,9 +326,6 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 			}
 			sv := SlowVM{VC: v.VC, Name: v.Name, Cluster: v.Cluster, Host: v.Host, Datastore: v.Datastore, Fabrics: v.Fabrics,
 				Measure: Measure{ptr(ss.vNow, k), ptr(ss.vNorm, k)}}
-			if ai != nil {
-				sv.App = ai.vmApp(v.VC, v.Name)
-			}
 			out.Slow = append(out.Slow, sv)
 		}
 	}

@@ -1,8 +1,8 @@
 import { forgetAnswers } from "./persist";
 // Types mirror the Go JSON (field names as in internal/topology).
-export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number; App?: string };
+export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number };
 export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number };
-export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string; App?: string;
+export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string;
   System?: string; Volume?: string }; // NetApp cluster and svm/volume/lun, or PowerFlex system and volume
 export type Target = {
   WWPN: string; Switch: string; SwitchPort: string; Zone: string; Array?: string; FEPort?: string; Vendor?: string;
@@ -31,7 +31,7 @@ export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; 
 export type PFVolume = { System: string; Name: string; Pool: string; Type: string; Snapshot: boolean; SDCs: { SDC: string; IP: string; OS: string }[] | null };
 export type PVCRef = { Cluster: string; PV: string; Claim: string; Phase: string; Pods: string[] | null };
 export type PMVolume = { Unisphere: string; Array: string; Device: string; Name: string; SizeBytes: number; StorageGroups: string[] | null };
-export type LUNDetail = LUNRow & { PowerFlex: PFVolume | null; PowerMax: PMVolume | null; NetApp?: NALUN | null; PVCs: PVCRef[] | null; OpenShift: boolean; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; Delete: DeleteCheck };
+export type LUNDetail = LUNRow & { PowerFlex: PFVolume | null; PowerMax: PMVolume | null; NetApp?: NALUN | null; PVCs: PVCRef[] | null; OpenShift: boolean; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; VMCountNote?: string; Delete: DeleteCheck };
 export type PVRow = {
   Cluster: string; PV: string; Claim: string; Namespace: string; StorageClass: string; Driver: string; Phase: string; Backend: string; Linked: boolean;
   Handle: string; SizeBytes: number; Pods: number; PodNames: string; NAA: string; Array: string; Device: string; Group: string; PFSystem: string; PFVolume: string; PFPool: string; ONTAPVolume: string; NASVolume?: string;
@@ -212,14 +212,8 @@ export type Pool = {
 };
 export type GroupCap = {
   Platform: string; Array: string; Group: string; Devices: number; Bytes: number; Used: number | null; Growth: number | null;
-  Owner: string; OwnerBy: string; Owners: number; App?: string;
+  Owner: string; OwnerBy: string; Owners: number;
 };
-/** One application on the Apps page (internal/api/apps.go AppRow). */
-export type AppRow = {
-  App: string; Owner: string; VMs: number; Hosts: number; Datastores: number; LUNs: number; Groups: number; Tagged: number;
-  Bytes: number; Used: number | null; Growth: number | null; UsedOf: number; Slow: number | null;
-};
-export type Apps = { Apps: AppRow[]; None: AppRow; Rules: number; Tags: number; Bytes: number; MetricsErr?: string; SlowCapped?: boolean; Kinds: string[] };
 export type OwnerCap = { Owner: string; By: string; Bytes: number; Used: number | null; Growth: number | null; UsedOf: number; Groups: number; Devices: number };
 export type CapSummary = {
   Bytes: number; Used: number | null; Growth: number | null; UsedOf: number; Owners: number; Groups: number;
@@ -236,6 +230,7 @@ export type Heatmap = { Range: string; Cell: string; Cells: number[]; Rows: Heat
 export type SourceStatus = {
   Name: string; Type: string; URL: string; Interval: string; Status: string; Why: string; LastSuccess: number | null;
   Duration: number | null; Objects: number | null; Calls: number | null; LagSeconds: number | null; Progress: number | null; FailuresHour: number | null; Version: string;
+  MaxSessions: number; MaxCallsPerSecond: number; CallsPerMinute: number | null; BusyHour: number | null;
 };
 export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string };
 /** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */
@@ -286,7 +281,7 @@ export type HopHealth = {
   Write: Measure; Read?: Measure; ReadNow: number | null; PeakNow: number | null; IOPSNow: number | null;
   Groups: GroupHealth[] | null; Volumes?: VolumeHealth[] | null; Ports: PortHealth[] | null; Errors: string[] | null; SlowMs: number; SlowRatio: number;
 };
-export type SlowVM = Measure & { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; Fabrics: number; Cause: string; App?: string };
+export type SlowVM = Measure & { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; Fabrics: number; Cause: string };
 // A root cause on Home: director (busy PowerMax front end), array (several slow groups), group, pool (PowerFlex),
 // aggr (ONTAP aggregate), fabric (slow-drain or busy host ports), host (VMs slow, storage normal),
 // writepend (PowerMax cache near its write-pending limit), srdf (SRDF/S write time; Group is the RDF group).

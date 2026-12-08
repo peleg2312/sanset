@@ -182,17 +182,18 @@ WHERE l.kind = ? AND NOT EXISTS (SELECT 1 FROM pmax_vol_sgs g WHERE g.volume = x
  COALESCE((SELECT group_concat(sg, char(9)) FROM (SELECT sg FROM pmax_vol_sgs WHERE volume = x.id ORDER BY sg)), ''),
  COALESCE(l.rdm_vm_count, 0),
  (SELECT count(*) FROM ocp_pvs o WHERE o.lun_id = l.id),
- (SELECT count(*) FROM pflex_maps m WHERE m.volume = p.id AND lower(COALESCE(m.os,'')) != 'esx')
+ (SELECT count(*) FROM pflex_maps m WHERE m.volume = p.id AND lower(COALESCE(m.os,'')) != 'esx'),
+ (SELECT min(c.multi_ds) FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = n.naa)
 FROM (SELECT DISTINCT naa FROM datastores WHERE COALESCE(naa, '') != '') n
 LEFT JOIN luns l ON l.naa = n.naa
 LEFT JOIN pflex_volumes p ON p.lun_id = l.id
 LEFT JOIN pmax_volumes x ON x.id = (SELECT min(id) FROM pmax_volumes WHERE lun_id = l.id)
-WHERE NOT EXISTS (SELECT 1 FROM datastores d JOIN vms v ON v.datastore_id = d.id WHERE d.naa = n.naa)`, func(rs *sql.Rows) error {
+WHERE NOT EXISTS (SELECT 1 FROM datastores d JOIN vm_datastores vd ON vd.ds_id = d.id WHERE d.naa = n.naa)`, func(rs *sql.Rows) error {
 		var it ReclaimItem
 		var refs, array, sgs string
-		var hosts, rdms, pvs, nonESX int
+		var hosts, rdms, pvs, nonESX, multi int
 		var alloc sql.NullInt64
-		if err := rs.Scan(&it.Ref, &refs, &it.SizeBytes, &hosts, &array, &alloc, &sgs, &rdms, &pvs, &nonESX); err != nil {
+		if err := rs.Scan(&it.Ref, &refs, &it.SizeBytes, &hosts, &array, &alloc, &sgs, &rdms, &pvs, &nonESX, &multi); err != nil {
 			return err
 		}
 		if rdms > 0 || pvs > 0 || nonESX > 0 {
@@ -212,14 +213,20 @@ WHERE NOT EXISTS (SELECT 1 FROM datastores d JOIN vms v ON v.datastore_id = d.id
 			names = append(names, name)
 		}
 		it.Name, it.Where = strings.Join(names, ", "), strings.Join(vcs, ", ")
-		it.Detail = "no VM homed here, mounted on " + plural(hosts, "host")
-		it.Reason = "Check for VM disks and files (ISOs, templates, backups): the export names one datastore per VM. Then unmount and unmask."
+		// multi: every vCenter with it lists all of a VM's datastores, so
+		// no VM disk is there; files still may be.
+		none, check := "no VM homed here", "Check for VM disks and files (ISOs, templates, backups): the export names one datastore per VM."
+		if multi == 1 {
+			none, check = "no VM disk here", "Check for files (ISOs, templates, backups)."
+		}
+		it.Detail = none + ", mounted on " + plural(hosts, "host")
+		it.Reason = check + " Then unmount and unmask."
 		if len(list) > 1 {
-			it.Detail = fmt.Sprintf("no VM homed here in any of %d vCenters, mounted on %s", len(vcs), plural(hosts, "host"))
+			it.Detail = fmt.Sprintf("%s in any of %d vCenters, mounted on %s", none, len(vcs), plural(hosts, "host"))
 			if len(vcs) == 1 {
-				it.Detail = fmt.Sprintf("%d datastores on one device, no VM homed here, mounted on %s", len(list), plural(hosts, "host"))
+				it.Detail = fmt.Sprintf("%d datastores on one device, %s, mounted on %s", len(list), none, plural(hosts, "host"))
 			}
-			it.Reason = "Check for VM disks and files (ISOs, templates, backups): the export names one datastore per VM. Then unmount in every vCenter (" + strings.Join(vcs, ", ") + "), then unmask."
+			it.Reason = check + " Then unmount in every vCenter (" + strings.Join(vcs, ", ") + "), then unmask."
 		}
 		it.Reason += ocpNote
 		add(it)
@@ -230,7 +237,7 @@ WHERE NOT EXISTS (SELECT 1 FROM datastores d JOIN vms v ON v.datastore_id = d.id
 	}
 	// Datastores without an NAA cannot be matched across vCenters: one each.
 	err = s.each(ctx, `SELECT c.name, d.name, COALESCE(d.size_bytes,0) FROM datastores d JOIN vcenters c ON c.id = d.vc_id
-WHERE COALESCE(d.naa, '') = '' AND NOT EXISTS (SELECT 1 FROM vms v WHERE v.datastore_id = d.id)`, func(rs *sql.Rows) error {
+WHERE COALESCE(d.naa, '') = '' AND NOT EXISTS (SELECT 1 FROM vm_datastores vd WHERE vd.ds_id = d.id)`, func(rs *sql.Rows) error {
 		it := ReclaimItem{Kind: "datastore"}
 		if err := rs.Scan(&it.Where, &it.Name, &it.SizeBytes); err != nil {
 			return err

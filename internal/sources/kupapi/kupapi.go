@@ -45,7 +45,8 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		// The downloads are large: allow the server time to build them.
 		ResponseHeaderTimeout: 2 * time.Minute,
 		Budget:                sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
-		Retries:               src.Budget.RetryCount(),
+		Source:                src.Type, Instance: src.Name,
+		Retries: src.Budget.RetryCount(),
 		Auth: func(r *http.Request) {
 			tok, _ := src.Token() // read per request: a rotated token is picked up
 			r.Header.Set(header, prefix+tok)
@@ -256,6 +257,9 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		}
 		sort.Strings(keys)
 		rec.R.Note(kind+" item keys", strings.Join(keys, ", "))
+		if kind == kuparashit.KindVM {
+			rec.R.Note("vm datastore keys", kuparashit.FormsText(kuparashit.DatastoreFormsRaw(d.Items)))
+		}
 		for _, p := range d.Problems {
 			rec.R.Check(probe.Warn, kind+" data", p)
 		}

@@ -49,6 +49,7 @@ func main() {
 	pfNoBulk := flag.Bool("pflex-no-bulk", false, "PowerFlex gateways answer 404 to the bulk statistics query (per-type form only)")
 	kupShape := flag.String("kup-shape", "a", "shape of the fake kuparashit API's downloads: a (by vCenter), b (rows), c (by name); docs/kuparashit.md")
 	kupFolder := flag.Bool("kup-folder", false, "point the config at the kuparashit export folder instead of the fake kuparashit API")
+	meterAddr := flag.String("meter", "127.0.0.1:19099", "serve per-source request counts at this address (/load, /load?paths=1, POST /load/reset); empty: off")
 	faults := flag.String("fault", "", "partial outages, comma list: "+strings.Join(sim.FaultModes, ", ")+" (docs/simulation.md)")
 	flag.Parse()
 	s := sim.Full
@@ -76,6 +77,14 @@ func main() {
 	}
 	log.Printf("estate: %d hosts, %d VMs (%d with 20+ RDMs), %d PowerMax devices, built in %v", len(e.Hosts), len(e.VMs), rdm, len(e.Devices), time.Since(t0))
 
+	var meter *sim.Meter
+	if *meterAddr != "" {
+		meter = sim.NewMeter()
+		ln, err := net.Listen("tcp", *meterAddr)
+		must(err)
+		go http.Serve(ln, meter.Handler())
+		log.Printf("request meter on http://%s/load", *meterAddr)
+	}
 	cert, caPEM := selfSigned()
 	must(os.WriteFile(filepath.Join(*dir, "ca.pem"), caPEM, 0o644))
 	ca := filepath.Join(*dir, "ca.pem")
@@ -86,7 +95,7 @@ func main() {
 		p++
 		ln, err := tls.Listen("tcp", addr, &tls.Config{Certificates: []tls.Certificate{cert}})
 		must(err)
-		go http.Serve(ln, e.Outage(name, h))
+		go http.Serve(ln, meter.Wrap(name, e.Outage(name, h)))
 		srcs = append(srcs, fmt.Sprintf("  - {name: %s, type: %s, url: \"https://%s\", username: sim, password_env: SIM_PW, ca_file: %s%s}", name, typ, addr, ca, extra))
 	}
 	for i := 0; i < s.Arias; i++ {
@@ -111,7 +120,7 @@ func main() {
 		p++
 		ln, err := tls.Listen("tcp", addr, &tls.Config{Certificates: []tls.Certificate{cert}})
 		must(err)
-		go http.Serve(ln, e.Outage("kuparashit", h))
+		go http.Serve(ln, meter.Wrap("kuparashit", e.Outage("kuparashit", h)))
 		srcs = append(srcs, fmt.Sprintf("  - {name: kuparashit, type: kuparashit, url: \"https://%s\", token_file: %s, ca_file: %s, interval: 10m}", addr, tokFile, ca))
 		kupDir = filepath.Join(*dir, "kuparashit-api") // the API source writes here; the folder export stays for sanset topology
 		log.Printf("kuparashit API on https://%s (shape %s, token in %s)", addr, *kupShape, tokFile)
@@ -130,7 +139,7 @@ func main() {
 		p++
 		ln, err := net.Listen("tcp", addr)
 		must(err)
-		go http.Serve(ln, e.Harvest(i))
+		go http.Serve(ln, meter.Wrap(fmt.Sprintf("harvest-%02d", i+1), e.Harvest(i)))
 		harvest = append(harvest, "http://"+addr+"/metrics")
 	}
 	pushed := harvest
@@ -150,6 +159,8 @@ collector:
   kuparashit_dir: %[4]s
   topology_path: %[1]s/topology.db
   inventory_dir: %[1]s/inventory
+# sansim copies the fake Harvest exporters into this VictoriaMetrics.
+metrics: {harvest: {same_db: true}}
 sources:
 %[3]s
 `, *dir, *vm, strings.Join(srcs, "\n"), kupDir)

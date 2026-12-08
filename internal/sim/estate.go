@@ -69,6 +69,7 @@ type Host struct {
 // VM is one virtual machine.
 type VM struct {
 	VC, Name, Host, Datastore string
+	DataDS                    []string // data disks on other datastores; only vc01's export lists them (roadmap #19)
 	RDMs                      []string
 	Array                     int
 }
@@ -330,6 +331,13 @@ func New(s Scale, seed uint64) *Estate {
 			pickDS = other[(v/3)%len(other)].Name
 		}
 		vm := &VM{VC: h.VC, Name: fmt.Sprintf("vm%05d", v+1), Host: h.Name, Datastore: pickDS, Array: h.Array}
+		if h.VC == "vc01" && v%7 == 2 && len(mine) > 1 { // a data disk on a second datastore
+			second := mine[(v/7)%len(mine)].Name
+			if second == pickDS {
+				second = mine[(v/7+1)%len(mine)].Name
+			}
+			vm.DataDS = []string{second}
+		}
 		if x := append(pfRDMs[h.Cluster], naRDMs[h.Cluster]...); len(x) > 0 && v%5 == 1 { // and some have RDMs there
 			vm.RDMs = append(vm.RDMs, x[(v/5)%len(x)], x[(v/5+1)%len(x)])
 		}
@@ -432,7 +440,7 @@ func (e *Estate) staleAndConflicts() {
 	}
 	plain := func(v *VM) bool {
 		_, clash := e.Clash[v.VC+"/"+v.Name]
-		return !clash && !strings.HasPrefix(v.Name, "db") && len(v.RDMs) == 0 && strings.Contains(v.Datastore, "-DS")
+		return !clash && !strings.HasPrefix(v.Name, "db") && len(v.RDMs) == 0 && len(v.DataDS) == 0 && strings.Contains(v.Datastore, "-DS")
 	}
 	n := len(e.VMs)
 	for k := 0; k < 3; k++ {
@@ -521,7 +529,7 @@ type kupHost struct {
 
 type kupVM struct {
 	Hostname  string `json:"hostname"`
-	Datastore string `json:"datastore"`
+	Datastore any    `json:"datastore"` // a name, or a list (home first) when the VM has data disks elsewhere
 	NAAs      any    `json:"naas"`
 	URL       string `json:"url"`
 }
@@ -567,7 +575,11 @@ func (e *Estate) kupExports() map[string]*kupExport {
 		if len(v.RDMs) > 0 {
 			naas = v.RDMs
 		}
-		get(v.VC).VMs[v.Name] = vm{Hostname: v.Host, Datastore: v.Datastore, NAAs: naas, URL: "https://" + v.VC + "/vm/" + v.Name}
+		var dss any = v.Datastore
+		if v.VC == "vc01" { // vc01's export uses the list form for every VM
+			dss = append([]string{v.Datastore}, v.DataDS...)
+		}
+		get(v.VC).VMs[v.Name] = vm{Hostname: v.Host, Datastore: dss, NAAs: naas, URL: "https://" + v.VC + "/vm/" + v.Name}
 	}
 	return out
 }

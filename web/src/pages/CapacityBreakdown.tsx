@@ -7,7 +7,6 @@ import { api, arrayLabel, bytes, num, qs, type CapSummary, type GroupCap, type O
 import { PagedTable } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { Failed, Loading } from "../components/Status";
-import { AppSelect } from "../components/AppSelect";
 
 // Capacity by owner and by storage group. Given = provisioned (device sizes),
 // written = allocated (Unisphere), both summed on the server.
@@ -52,7 +51,7 @@ const groupColumns = [
     cell: (c) => {
       const g = c.row.original;
       return g.Platform === "powermax"
-        ? <><Link to={`/luns${qs({ group: `${g.Array}/${g.Group}` })}`}><b>{g.Group}</b></Link><span className="sub">{arrayLabel(g.Array)}{g.App ? `, ${g.App}` : ""}</span></>
+        ? <><Link to={`/luns${qs({ group: `${g.Array}/${g.Group}` })}`}><b>{g.Group}</b></Link><span className="sub">{arrayLabel(g.Array)}</span></>
         : <><b>{g.Group}</b><span className="sub">PowerFlex pool, {g.Array}</span></>;
     },
   }),
@@ -157,7 +156,6 @@ export function GroupsView() {
   const sort = sp.get("sort") ?? "";
   const owner = sp.get("owner") ?? "";
   const array = sp.get("array") ?? "";
-  const app = sp.get("app") ?? "";
   const q = sp.get("q") ?? "";
   const groups = useQuery({ queryKey: ["groups"], queryFn: ({ signal }) => api<{ Array: string; Devices: number }[]>("/api/groups", signal), retry: false });
   const arrays = useMemo(() => {
@@ -165,7 +163,7 @@ export function GroupsView() {
     for (const g of groups.data ?? []) m.set(g.Array, (m.get(g.Array) ?? 0) + 1);
     return [...m].sort((a, b) => b[1] - a[1]);
   }, [groups.data]);
-  const url = useMemo(() => (offset: number, limit: number) => `/api/capacity/groups${qs({ q, owner, array, app, sort, offset, limit })}`, [q, owner, array, app, sort]);
+  const url = useMemo(() => (offset: number, limit: number) => `/api/capacity/groups${qs({ q, owner, array, sort, offset, limit })}`, [q, owner, array, sort]);
   return (
     <>
       <section className="pn pb st-1l">
@@ -175,12 +173,11 @@ export function GroupsView() {
             <option value="">All arrays</option>
             {arrays.map(([a, n]) => <option key={a} value={a}>{arrayLabel(a)} ({num(n)})</option>)}
           </select>
-          <AppSelect value={app} onChange={(v) => update({ app: v })} count={(a) => a.Groups} />
           {owner && <button type="button" className="tog st-x" aria-pressed onClick={() => update({ owner: "" })} title="Remove this filter" aria-label={`Remove filter: owner ${owner}`}>Owner {owner}<span aria-hidden="true">×</span></button>}
           <span className="note st-push" style={{ fontSize: 12.5 }} title="Given: sum of LUN sizes. Written: allocated, from Unisphere.">Given: LUN sizes. Written: space the array allocated (PowerMax only).</span>
         </div>
         <PagedTable<GroupCap>
-          queryKey={["capgroups", q, owner, array, app, sort]}
+          queryKey={["capgroups", q, owner, array, sort]}
           url={url}
           columns={groupColumns}
           sort={sort || "-size"}

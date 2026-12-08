@@ -22,7 +22,6 @@ export const sections: Section[] = [
       { path: "/vms", label: "Hosts and VMs", icon: "vms", purpose: "Find a VM or ESXi host and see its disks, latency and paths.", needs: ["VMware"] },
       { path: "/luns", label: "LUNs", icon: "luns", purpose: "Find a LUN: who uses it, how fast its storage group is, and if you can remove it.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp"] },
       { path: "/ocp", label: "OpenShift volumes", icon: "ocp", purpose: "Find an OpenShift volume (PVC) and the storage behind it.", needs: ["OpenShift"] },
-      { path: "/apps", label: "Apps", icon: "apps", purpose: "Each app's VMs, slow VMs and storage, from the rules in Settings.", needs: ["VMware", "OpenShift", "PowerMax"] },
     ],
   },
   {
@@ -64,7 +63,7 @@ export const sections: Section[] = [
     title: "System",
     pages: [
       { path: "/sources", label: "Sources", icon: "sources", purpose: "Is SANset getting fresh data from every vCenter, array and switch?" },
-      { path: "/settings", label: "Settings", icon: "settings", purpose: "Sources, owners, apps, thresholds and the metrics database." },
+      { path: "/settings", label: "Settings", icon: "settings", purpose: "Sources, owners, thresholds and the metrics database." },
     ],
   },
 ];

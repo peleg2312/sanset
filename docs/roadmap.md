@@ -16,7 +16,6 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 
 | # | Item | Why |
 |---|---|---|
-| 19 | VMs with disks on a second datastore: export names only the home datastore | Impact can miss that device (needs per-disk datastores from kuparashit) |
 
 ## Later
 
@@ -30,6 +29,10 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 
 ## Done
 
+- 2026-12-08, #19 VMs on several datastores: the parser reads a datastore list (`datastore` as a list,
+  `datastores`, `ds`, `disks[].datastore`) and every listed datastore gets paths. A vCenter whose export
+  names one datastore per VM gives a floor, not a count: "VMs homed here: N ... check first". Key names
+  to confirm on site (probe note `vm datastore keys`).
 - 2026-12-08, #20 Settings refuses a Harvest database with 0 `lun_labels`; warns (confirm before Save) when an
   external VictoriaMetrics has under 3 days of SANset history. #21 Harvest routing matches metric names only,
   never label names, never `sanset_*`.
