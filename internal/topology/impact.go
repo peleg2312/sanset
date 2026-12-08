@@ -22,6 +22,9 @@ type Impact struct {
 	// Transit is set when a switch or port taken down carries ISLs: lanes
 	// that only pass through it are not counted (see transit).
 	Transit *Transit `json:",omitempty"`
+	// PowerFlex is set when the window takes down an SDS, a protection
+	// domain's SDS or a PowerFlex gateway (impact_pflex.go).
+	PowerFlex *PFImpact `json:",omitempty"`
 }
 
 // Transit says what an impact answer leaves out for ISLs. SANset reads no
@@ -51,10 +54,11 @@ type ImpactVM struct {
 //   - host: "vc/name"
 //   - arrayport: "array/FA-2D:4" (PowerMax), or a target WWPN (any array, e.g. a NetApp LIF)
 //   - director: "array/1D" or "array/FA-1D" (PowerMax front-end director)
+//   - sds, pfpd, pfpool, pfgateway: PowerFlex (see pflexKinds)
 type Element struct{ Kind, Value string }
 
 // ImpactKinds are the element kinds Impact knows.
-var ImpactKinds = []string{"switch", "port", "fabric", "fi", "host", "arrayport", "director"}
+var ImpactKinds = []string{"switch", "port", "fabric", "fi", "host", "arrayport", "director", "sds", "pfpd", "pfpool", "pfgateway"}
 
 // UnknownError says an element names nothing in the snapshot.
 type UnknownError struct{ Kind, Value string }
@@ -302,13 +306,36 @@ func (s *Snapshot) ImpactMany(ctx context.Context, elems []Element) (*Impact, er
 		initiators: map[string]bool{}, targets: map[string]bool{}, hosts: map[int64]bool{}}
 	var names []string
 	kinds := map[string]bool{}
+	fc := 0
 	for _, e := range elems {
+		names = append(names, e.Kind+" "+e.Value)
+		if pflexKinds[e.Kind] {
+			continue
+		}
+		fc++
 		if err := s.resolve(ctx, e, d); err != nil {
 			return nil, err
 		}
-		names = append(names, e.Kind+" "+e.Value)
 		kinds[e.Kind] = true
 	}
+	pf, pfLost, pfWeak, err := s.pfImpact(ctx, elems)
+	if err != nil {
+		return nil, err
+	}
+	if fc == 0 {
+		im := &Impact{Target: strings.Join(names, ", "), PowerFlex: pf}
+		return im, s.addPFVMs(ctx, im, pfLost, pfWeak)
+	}
+	im, err := s.impactFC(ctx, d, kinds, names)
+	if err != nil {
+		return nil, err
+	}
+	im.PowerFlex = pf
+	return im, s.addPFVMs(ctx, im, pfLost, pfWeak)
+}
+
+// impactFC is the FC part of ImpactMany.
+func (s *Snapshot) impactFC(ctx context.Context, d *down, kinds map[string]bool, names []string) (*Impact, error) {
 	b, err := s.loadImpactBase(ctx)
 	if err != nil {
 		return nil, err
