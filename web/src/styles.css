@@ -688,3 +688,5 @@ button.grp .bdg { text-transform: none; letter-spacing: 0; }
 .tri-audit ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
 .ck-state { font-size: 12.5px; }
 .ck-state .tri-acts { margin-top: 2px; }
+button.chip { border: 0; cursor: pointer; font-family: inherit; }
+.chip.on { background: var(--ink); color: #fff; }

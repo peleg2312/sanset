@@ -1,7 +1,8 @@
 import "./storage.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, bytes, enc, num, qs, type ReplCount, type ReplItem, type ReplicationResp } from "../api";
+import { useEffect, useState } from "react";
+import { api, arrayLabel, bytes, enc, num, qs, type ProtResp, type ReplCount, type ReplItem, type ReplicationResp } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { FilterInput } from "../components/FilterInput";
 import { Purpose } from "../components/Purpose";
@@ -173,6 +174,83 @@ export function ReplicationPage() {
           </span>
         </div>
       )}
+      <Protection />
     </>
+  );
+}
+
+const platLabel: Record<string, string> = { powermax: "PowerMax groups", netapp: "ONTAP volumes", openshift: "OpenShift PVs" };
+const PROT_PAGE = 25;
+
+/** Protection gaps (docs/protection.md): storage with no copy at all, by owner. */
+function Protection() {
+  const [platform, setPlatform] = useState("");
+  const [owner, setOwner] = useState("");
+  const [offset, setOffset] = useState(0);
+  const q = useQuery({
+    queryKey: ["protection", platform, owner, offset],
+    queryFn: ({ signal }) => api<ProtResp>(`/api/protection${qs({ platform, owner, offset, limit: PROT_PAGE })}`, signal),
+    placeholderData: keepPreviousData, retry: false,
+  });
+  const drawn = q.isSuccess;
+  useEffect(() => {
+    if (drawn && location.hash === "#protection") requestAnimationFrame(() => document.getElementById("protection")?.scrollIntoView({ block: "start" }));
+  }, [drawn]);
+  if (q.isError) return <section className="pn" id="protection"><div className="ph"><h2>No copy at all</h2></div><p className="note pad">Not available: {String(q.error)}</p></section>;
+  const d = q.data;
+  if (!d) return null;
+  const counts = Object.entries(d.Counts ?? {});
+  return (
+    <section className="pn rp-sec" id="protection" aria-labelledby="h-prot">
+      <div className="ph">
+        <h2 id="h-prot">No copy at all<span className="count">{num(d.Total)}</span></h2>
+        <span className="note">No SRDF, SnapVX, SnapMirror, snapshots or snapshot policy. Owners from the capacity owner rules.</span>
+      </div>
+      <div className="seg sm" role="group" aria-label="Platform" style={{ margin: "0 12px 8px" }}>
+        <button type="button" aria-pressed={!platform} onClick={() => { setPlatform(""); setOffset(0); }}>All</button>
+        {counts.map(([p, c]) => (
+          <button key={p} type="button" aria-pressed={platform === p} onClick={() => { setPlatform(p); setOffset(0); }} title={`${num(c.Gaps)} of ${num(c.Checked)} checked have no copy`}>
+            {platLabel[p] ?? p}<small>{num(c.Gaps)}</small>
+          </button>
+        ))}
+      </div>
+      {d.Owners.length > 0 && (
+        <p className="note pad">
+          Most uncopied: {d.Owners.slice(0, 8).map((o) => (
+            <button key={o.Owner} type="button" className={`chip${owner === o.Owner ? " on" : ""}`} aria-pressed={owner === o.Owner} onClick={() => { setOwner(owner === o.Owner ? "" : o.Owner); setOffset(0); }}>
+              {o.Owner} {bytes(o.Bytes)}
+            </button>
+          ))}
+        </p>
+      )}
+      {d.Items.length === 0 ? <div className="empty">{owner || platform ? "Nothing matches." : "Everything checked has a copy."}</div> : (
+        <table className="st-tbl fixed" style={{ opacity: q.isPlaceholderData ? 0.5 : 1 }}>
+          <colgroup><col style={{ width: 150 }} /><col /><col style={{ width: 100 }} /><col style={{ width: "22%" }} /><col style={{ width: "28%" }} /></colgroup>
+          <thead><tr><th>System</th><th>Object</th><th className="r">Size</th><th>Owner</th><th>Why</th></tr></thead>
+          <tbody>
+            {d.Items.map((it) => (
+              <tr key={it.Platform + it.System + it.Object}>
+                <td>{it.Platform === "powermax" ? <span className="mono" title={it.System}>{arrayLabel(it.System)}</span> : it.System}</td>
+                <td>{it.Platform === "powermax" ? <Link to={`/luns?group=${enc(`${it.System}/${it.Object}`)}`}>{it.Object}</Link> : <span title={it.Backing}>{it.Object}</span>}
+                  {it.Devices ? <span className="note"> {num(it.Devices)} devices</span> : null}</td>
+                <td className="r">{bytes(it.Bytes)}</td>
+                <td title={it.OwnerBy === "name" ? "from an owner rule" : "who uses it"}>{it.Owner}</td>
+                <td className="note">{it.Backing ? `${it.Backing}: ` : ""}{it.Why}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {d.Total > PROT_PAGE && (
+        <div className="st-foot">
+          <span>{num(offset + 1)} to {num(offset + d.Items.length)} of {num(d.Total)}</span>
+          <span style={{ display: "flex", gap: 6 }}>
+            <button type="button" className="btn xs" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PROT_PAGE))}>Previous</button>
+            <button type="button" className="btn xs" disabled={offset + PROT_PAGE >= d.Total} onClick={() => setOffset(offset + PROT_PAGE)}>Next</button>
+          </span>
+        </div>
+      )}
+      {(d.NotChecked?.length ?? 0) > 0 && <p className="note pad">Not checked: {d.NotChecked!.join("; ")}.</p>}
+    </section>
   );
 }
