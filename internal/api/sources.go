@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -161,6 +162,19 @@ func (s *Server) owners() []config.OwnerRule {
 	s.srcMu.Lock()
 	defer s.srcMu.Unlock()
 	return s.Owners
+}
+
+// ApplyLive is ApplyConfig plus sign-in (api.auth), for the running api:
+// sign-in can be turned on or changed from Settings without a restart.
+func (s *Server) ApplyLive(c *config.Config) {
+	s.ApplyConfig(c)
+	if s.Auth != nil {
+		if err := s.Auth.Configure(c.API.Auth); err != nil {
+			slog.Error("sign-in change rejected, keeping the running sign-in", "err", err)
+		} else if c.API.Auth.Enabled() {
+			slog.Info("sign-in with Active Directory", "domain", c.API.Auth.Domain, "group", c.API.Auth.Group)
+		}
+	}
 }
 
 // ApplyConfig takes a new config's sources, owner rules and thresholds.

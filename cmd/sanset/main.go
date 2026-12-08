@@ -330,8 +330,13 @@ func runAPI(ctx context.Context, args []string) error {
 		return errors.New("api: set collector_url (or topology_path for a local file)")
 	}
 	s := &api.Server{Snaps: snaps, UI: web.Dist(), CollectorURL: cfg.API.CollectorURL}
-	s.ApplyConfig(cfg)
-	go config.Watch(ctx, *cfgPath, 30*time.Second, s.ApplyConfig)
+	// Sign-in is always wired: Settings can turn it on or change it live.
+	s.Auth = &auth.Handler{}
+	s.ApplyLive(cfg)
+	if !cfg.API.Auth.Enabled() {
+		slog.Warn("api.auth is not set: anyone who reaches the UI can use it until sign-in is set in Settings")
+	}
+	go config.Watch(ctx, *cfgPath, 30*time.Second, s.ApplyLive)
 	{
 		st := cfg.API.Settings
 		var store api.SettingsStore = &api.FileStore{Path: st.File}
@@ -343,7 +348,7 @@ func runAPI(ctx context.Context, args []string) error {
 			store = cm
 		}
 		path := *cfgPath
-		s.Settings = &api.SettingsConf{Store: store, Editors: st.Editors, Apply: s.ApplyConfig,
+		s.Settings = &api.SettingsConf{Store: store, Editors: st.Editors, Apply: s.ApplyLive,
 			Base: func() (*config.Config, error) {
 				st, err := config.LoadState(path)
 				if err != nil {
@@ -372,19 +377,11 @@ func runAPI(ctx context.Context, args []string) error {
 		s.AI = api.NewAssistant(m)
 		slog.Info("assistant uses the model gateway", "url", a.BaseURL, "model", m.Name())
 	}
-	if a := cfg.API.Auth; a.Enabled() {
-		chk, err := auth.NewLDAP(a)
-		if err != nil {
+	if a := cfg.API.Auth; a.Enabled() && !s.Auth.On() {
+		// A bad CA or key file at start is fatal, as before; later edits only log.
+		if err := s.Auth.Configure(a); err != nil {
 			return err
 		}
-		sess, err := auth.NewSessions(a.SessionKeyFile, a.SessionTTL.Duration)
-		if err != nil {
-			return err
-		}
-		s.Auth = &auth.Handler{Check: chk, Sessions: sess}
-		slog.Info("sign-in with Active Directory", "domain", a.Domain, "group", a.Group)
-	} else {
-		slog.Warn("api.auth is not set: anyone who reaches the UI can use it")
 	}
 	srv := &http.Server{Addr: cfg.API.Listen, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	// Keep the heavy estate-wide answers loaded after each swap and 5-minute tick (docs/backend.md).

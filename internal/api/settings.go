@@ -29,7 +29,8 @@ type SettingsConf struct {
 	// the overlay up from the mounted ConfigMap within about a minute.
 	Apply func(*config.Config)
 
-	mu sync.Mutex // one save at a time in this process
+	mu    sync.Mutex // one save at a time in this process
+	tests signInTests
 }
 
 // SourceSetting is one source as the screen edits it. Fields the screen does
@@ -127,6 +128,7 @@ type settingsResp struct {
 	Fixed      []fixedSetting       `json:"fixed"`  // shown, changed only in config.yaml / Helm values
 	History    []config.Change      `json:"history"`
 	Metrics    metricsView          `json:"metrics"` // metrics database: deployed and planned
+	Auth       authView             `json:"auth"`    // sign-in
 	Error      string               `json:"error,omitempty"`
 }
 
@@ -218,14 +220,14 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 		return s
 	}
 	a := eff.API.Auth
-	admin := a.AdminGroup
-	if admin == "" {
-		admin = "not set"
+	out.Auth = toAuthView(raw.API.Auth)
+	out.Auth.CanEdit, out.Auth.Why, _ = s.canEditAuth(r, out.Auth.On)
+	ttl := "off"
+	if a.Enabled() {
+		ttl = a.SessionTTL.Duration.String()
 	}
 	out.Fixed = []fixedSetting{
-		{"Sign-in", "Active Directory", onOff(a.Enabled(), strings.Join(a.LDAPURLs, ", "))},
-		{"Sign-in", "Allowed group", onOff(a.Enabled(), a.Group)},
-		{"Sign-in", "Admin group (may change settings)", onOff(a.Enabled(), admin)},
+		{"Sign-in", "Session length", ttl},
 		{"Metrics", "Read from (VictoriaMetrics or vmauth)", onOff(eff.API.VMAuthURL != "", eff.API.VMAuthURL)},
 		{"Metrics", "Collector writes to (vmagent)", onOff(eff.Collector.VMAgentURL != "", eff.Collector.VMAgentURL)},
 		{"Topology", "Snapshot from", firstNonEmpty(eff.API.CollectorURL, eff.API.TopologyPath, "not set")},
@@ -262,6 +264,10 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	sc := s.Settings
 	if sc == nil {
 		writeErr(w, http.StatusNotFound, errors.New("the Settings screen is off in this build"))
+		return
+	}
+	if r.PathValue("section") == "auth" {
+		s.putAuth(w, r)
 		return
 	}
 	can, why, user := s.canEditSettings(r)
