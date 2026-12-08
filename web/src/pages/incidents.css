@@ -47,3 +47,15 @@
 .mem-md { max-height: 360px; overflow: auto; font-size: 12px; }
 .mem-seen.compact { margin: 10px 0 0; box-shadow: none; }
 .mem-seen.compact .ph { padding: 8px 12px; }
+/* ux-sweep a-ai: incident page summary and next steps; quieter signal links; Notes header aligned. */
+.inc .inc-say { margin: 8px 0 0; font-size: 13.5px; color: var(--ink-2); }
+.inc .inc-next { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.inc .inc-next .note { font-size: 12px; }
+.inc-sig .inc-body > a { text-decoration: none; color: var(--ink); }
+.inc-sig .inc-body > a:hover { text-decoration: underline; }
+.mem-notes .ph { justify-content: flex-start; gap: 10px; }
+.mem-notes .ph > .btn { margin-left: auto; }
+.inc table.inc-tbl th:nth-child(4) { width: 140px; }
+.inc table.inc-tbl th:nth-child(5) { width: 200px; }
+.inc table.inc-tbl th:nth-child(3) { width: 20%; }
+.inc table.inc-tbl th:nth-child(6) { width: 84px; }
