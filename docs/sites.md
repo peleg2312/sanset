@@ -66,6 +66,19 @@ never mixes. With a site picked, the fabric page shows that site's A and B,
 `value=A` is fabric A at every site), the switch-config twin of a switch is at
 its own site, and zone changes and zoning checks name the site ("maof/A/zone").
 
+## Every page follows the picker
+
+With a site picked, `api()` adds `site=` to every call. Pages that filter
+themselves (lists, Home, estate, fabric, OpenShift, capacity, What-if, checks)
+do it server side. Every other list answer goes through one filter
+(`internal/api/sitefilter.go`): rows that name an object at another site (by
+VC, Array, System, Switch, Host, Ref, Refs, Object, Link and similar fields, or
+a report table cell) are dropped; rows that name nothing known stay. Pages of
+one object (a VM, host, LUN, array or switch) are never cut, so a link to
+another site's object still opens whole. Checks count findings per site. Ask
+SANset is told the picked site. Totals that are not lists (a few header
+counts) can still be estate-wide.
+
 ## In the snapshot
 
 `sites(name, ord)`, `object_sites(kind, name, site, how)` with kinds
