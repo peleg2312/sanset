@@ -8,6 +8,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 )
 
@@ -133,5 +134,60 @@ func TestSitesAtScale(t *testing.T) {
 	}
 	if d := time.Since(t0); d > 300*time.Millisecond {
 		t.Errorf("LUN page at one site took %v", d)
+	}
+}
+
+// Each site has its own fabrics A and B: fabric B's zones read at one site
+// do not make an HBA on the other site's fabric B (whose zone-reading switch
+// is down or not set) show as "no zone"; it stays "zones not read".
+func TestSiteFabricZonesRead(t *testing.T) {
+	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zone := mds.Zone{VSAN: 10, Zoneset: "ZS_A", Name: "esx-a1_hba0__fa1", Members: []string{hba1, target}}
+	fab := []*mds.Inventory{
+		{Switch: "mds-a1", Fabric: "A", ZonesRead: true,
+			Logins: []mds.Login{{Port: "fc1/1", VSAN: 10, WWPN: hba1}, {Port: "fc1/2", VSAN: 10, WWPN: target}}, Zones: []mds.Zone{zone}},
+		// fn's fabric B: hba2 logs in, zones not read.
+		{Switch: "mds-b1", Fabric: "B", Logins: []mds.Login{{Port: "fc2/1", VSAN: 20, WWPN: hba2}}},
+		// maof's fabric B reads its zones (none for hba2).
+		{Switch: "mds-b9", Fabric: "B", ZonesRead: true},
+	}
+	cfg := &config.Config{Sites: []config.Site{{Name: "maof", Match: []string{"vc-a", "mds-a1", "mds-b9"}}, {Name: "fn", Match: []string{"vc-b", "mds-b1"}}}}
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := Build(ctx, path, ex, Inputs{Fabric: fab, Sites: cfg.SiteRules()}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rows, err := s.VMPath(ctx, "vc-a", "app01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		switch r.WWPN {
+		case hba1:
+			if !r.ZonesRead || len(r.Targets) != 1 {
+				t.Errorf("maof/A hop %+v: want zones read and one target", r)
+			}
+		case hba2:
+			if r.Switch != "mds-b1" || r.ZonesRead {
+				t.Errorf("fn/B hop %+v: zones of fn's fabric B were not read", r)
+			}
+		}
+	}
+	if n, _ := s.IssueCounts(ctx); n["hba_not_zoned"] != 0 {
+		t.Errorf("hba_not_zoned %d, want 0 (fn/B zones not read)", n["hba_not_zoned"])
+	}
+	// Taking down a fabric A switch: the lanes on fn's unread fabric B are
+	// not judged for zoning, so they count as unknown.
+	im, err := s.Impact(ctx, "switch", "mds-a1")
+	if err != nil || im.Unknown == 0 || im.UnknownWhy != "zoning" {
+		t.Errorf("impact of mds-a1: unknown %d %q %v, want fn/B lanes unknown", im.Unknown, im.UnknownWhy, err)
 	}
 }
