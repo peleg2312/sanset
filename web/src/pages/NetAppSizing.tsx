@@ -2,6 +2,7 @@ import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { api, bytes, num, qs, type NetAppSizing as Sizing, type NetAppVol } from "../api";
 import { useUrlState } from "../components/urlState";
 import { FilterInput } from "../components/FilterInput";
+import { ArrayLink } from "../components/ArrayLink";
 
 const PAGE = 10;
 
@@ -52,7 +53,7 @@ export function NetAppSizing() {
             <tbody>
               {d.Rows.map((v) => (
                 <tr key={v.Cluster + v.SVM + v.Volume}>
-                  <td title={`${v.Cluster} / ${v.SVM} / ${v.Volume}${v.Aggr ? ` on ${v.Aggr}` : ""}`}><b>{v.Volume}</b><span className="sub">{v.Cluster} · {v.SVM}</span></td>
+                  <td title={`${v.Cluster} / ${v.SVM} / ${v.Volume}${v.Aggr ? ` on ${v.Aggr}` : ""}`}><b>{v.Volume}</b><span className="sub"><ArrayLink name={v.Cluster} tab="capacity" /> · {v.SVM}</span></td>
                   <td className="n" title={`${bytes(v.WrittenBytes)} written`}>{bytes(v.LUNBytes)}<span className="sub">{v.LUNs} LUN{v.LUNs === 1 ? "" : "s"}</span></td>
                   <td className="n">{bytes(v.SizeBytes)}</td>
                   <td className="n" title={v.Detail}>{bytes(v.RightBytes)}</td>

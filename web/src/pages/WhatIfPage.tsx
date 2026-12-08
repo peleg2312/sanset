@@ -5,6 +5,15 @@ import { Purpose } from "../components/Purpose";
 import { useUrlState } from "../components/urlState";
 import { api, arrayLabel, bytes, enc, num, postJSON, type WhatIfExample, type WhatIfReq, type WhatIfResp, type WIArray, type WICandidate, type WIOption, type WIRow } from "../api";
 import { WhatIfDSClusters, WhatIfScope } from "./WhatIfDSClusters";
+import { ArrayLink } from "../components/ArrayLink";
+import { Link } from "react-router-dom";
+
+/** A PowerMax serial links to its array page; a switch to its fabric page; anything else is plain text. */
+function Sys({ s }: { s: string }) {
+  if (/^\d{9,}$/.test(s)) return <ArrayLink name={s} />;
+  if (/^mds-/i.test(s)) return <Link to={`/fabric/${enc(s)}`}>{s}</Link>;
+  return <>{arrayLabel(s)}</>;
+}
 
 type Action = WhatIfReq["Action"];
 const actions: [Action, string][] = [["scale", "Scale load"], ["move", "Move"], ["clone", "Clone"], ["new", "New workload"]];
@@ -71,6 +80,9 @@ function Picker({ value, onChange }: { value: string[]; onChange: (v: string[]) 
           onChange={(e) => { setQ(e.target.value); setShut(false); }}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(list[0] ? objKey(list[0]) : q.trim()); } }} />
       </div>
+      {!shut && q.trim().length >= 2 && !opts.isFetching && opts.isSuccess && list.length === 0 && (
+        <p className="note wi-nomatch">{/^vm:/i.test(q.trim()) ? <>Enter adds VM <b>{q.trim().slice(3)}</b>.</> : <>No group, volume or namespace matches. VMs are not listed: type vm:name and press Enter.</>}</p>
+      )}
       {open && (
         <ul className="wi-opts" id={listId} aria-label="Matches">
           {list.map((o) => (
@@ -107,7 +119,7 @@ function ArrayCard({ a, lim }: { a: WIArray; lim: WhatIfResp["Limits"] }) {
   const name = a.Platform === "powermax" ? arrayLabel(a.System) : `${a.System}/${a.Pool}`;
   return (
     <div className={`wi-card wi-card-${stateCls[a.State] ?? "ok"}`}>
-      <div className="wi-card-h"><b className="mono" title={a.System}>{name}</b><span className="muted">{a.Role === "same" ? "" : a.Role}</span></div>
+      <div className="wi-card-h"><b title={a.System}>{a.Platform === "powermax" ? <ArrayLink name={a.System} /> : name}</b><span className="muted">{a.Role === "same" ? "" : a.Role}</span></div>
       <Bar label="Pool" before={a.CapBefore} after={a.CapAfter} warn={l("pool", [85, 95])[0]} bad={l("pool", [85, 95])[1]} />
       {a.Platform === "powermax" && <>
         <Bar label="Director" before={a.DirBefore} after={a.DirAfter} warn={l("fedir", [60, 80])[0]} bad={l("fedir", [60, 80])[1]} />
@@ -135,7 +147,7 @@ function Rows({ rows }: { rows: WIRow[] }) {
             {shown.map((r) => (
               <tr key={r.Kind + r.System + r.ID + r.Side}>
                 <td>{r.Label}{r.Fabric && <span className={`tag info wi-fab-${r.Fabric}`}>{r.Fabric}</span>}</td>
-                <td className="mono" title={r.System}>{arrayLabel(r.System)} <span className="muted">{r.Side === "same" || r.Side === "path" ? "" : r.Side}</span></td>
+                <td className="wi-sys" title={r.System}><Sys s={r.System} />{r.Side === "same" || r.Side === "path" ? null : <span className="muted"> {r.Side}</span>}</td>
                 <td className="wi-r">{val(r.Before, r.Unit)}{r.DaysBefore != null && <div className="muted">{num(Math.round(r.DaysBefore))} d</div>}</td>
                 <td className={`wi-r wi-${stateCls[r.State]}`}><b>{val(r.After, r.Unit)}</b>{r.DaysAfter != null && <div>{num(Math.round(r.DaysAfter))} d</div>}</td>
                 <td className="muted">{r.PeakAt}</td>
@@ -162,7 +174,7 @@ function Placement({ c: all, onPick }: { c: WICandidate[]; onPick: (target: stri
           return (
             <tr key={t}>
               <td>{x.Rank}</td>
-              <td className="mono" title={x.System}>{x.Platform === "powermax" ? arrayLabel(x.System) : t}</td>
+              <td className="wi-sys" title={x.System}>{x.Platform === "powermax" ? <ArrayLink name={x.System} /> : t}</td>
               <td title={x.FitNote}><span className={`tag ${x.Fit === "both" ? "ok" : x.Fit === "n/a" ? "info" : "warn"}`}>{fitText[x.Fit]}</span></td>
               <td className="wi-r">{pct(x.CapAfter)}</td>
               <td className="wi-r">{pct(x.DirAfter)}</td>
@@ -273,6 +285,11 @@ function Result({ r, onPick }: { r: WhatIfResp; onPick: (target: string) => void
           {r.Resolved?.map((x) => <span key={x} className="note"> {x}</span>)}
         </p>
       )}
+      {((r.NotCounted?.length ?? 0) > 0 || (r.Errors?.length ?? 0) > 0) && (
+        <section className="pn wi-caveats" aria-label="Not counted"><div className="pb">
+          <ul className="wi-list">{r.Errors?.map((x) => <li key={x} className="crit">{x}</li>)}{r.NotCounted?.map((x) => <li key={x}>{x}</li>)}</ul>
+        </div></section>
+      )}
       {(r.Arrays?.length ?? 0) > 0 && <div className="wi-cards">{r.Arrays!.map((a) => <ArrayCard key={a.System + a.Pool} a={a} lim={r.Limits} />)}</div>}
       {(r.Placement?.length ?? 0) > 0 && (
         <section className="pn"><div className="ph"><h2>Where it fits best</h2><span className="note">{(r.Ms / 1000).toFixed(1)} s</span></div>
@@ -285,11 +302,6 @@ function Result({ r, onPick }: { r: WhatIfResp; onPick: (target: string) => void
       {r.Rows.length > 0 && (
         <section className="pn"><div className="ph"><h2>Before and after</h2><span className="note">busiest hour of the week · {(r.Ms / 1000).toFixed(1)} s</span></div>
           <div className="pb scroll"><Rows rows={r.Rows} /></div></section>
-      )}
-      {((r.NotCounted?.length ?? 0) > 0 || (r.Errors?.length ?? 0) > 0) && (
-        <section className="pn"><div className="pb">
-          <ul className="wi-list">{r.NotCounted?.map((x) => <li key={x}>{x}</li>)}{r.Errors?.map((x) => <li key={x} className="crit">{x}</li>)}</ul>
-        </div></section>
       )}
       <details className="pn wi-model"><summary>How SANset worked this out</summary><ul className="wi-list">{r.Model.map((x) => <li key={x}>{x}</li>)}</ul></details>
     </div>

@@ -45,6 +45,9 @@ func TestClassifyOptics(t *testing.T) {
 			t.Errorf("%s: %s, want %s (%s)", p.Port, p.State, want[p.Port], p.Text)
 		}
 	}
+	if len(out.Switches) != 1 || out.Switches[0].Total != 6 || out.Switches[0].Bad != 1 || out.Switches[0].Weak != 2 || out.Switches[0].CRC24h != 1284 || !out.Switches[0].HasMargin {
+		t.Errorf("switch summary %+v", out.Switches)
+	}
 	if out.Ports[0].Port != "fc1/3" {
 		t.Errorf("bad optic first: %s", out.Ports[0].Port)
 	}

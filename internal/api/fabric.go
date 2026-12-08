@@ -116,7 +116,13 @@ func (s *Server) fabricHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	writeJSON(w, h.cut(q.Get("fabric"), q.Get("kind"), intParam(r, "limit", fabricProblemsDefault, fabricProblemsMax)))
+	out := h.cut(q.Get("fabric"), q.Get("kind"), intParam(r, "limit", fabricProblemsDefault, fabricProblemsMax))
+	if q.Get("maps") == "0" {
+		// Counts only (Home's Fabric card): the per-port maps are ~200 KB of
+		// the ~240 KB answer at full scale, and Home asks every minute.
+		out.Maps = map[string][]PortCell{}
+	}
+	writeJSON(w, out)
 }
 
 // cut returns a copy of h (which is cached and shared) with only the worst

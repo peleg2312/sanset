@@ -6,10 +6,13 @@ import "./storage.css";
 import "./fabric.css";
 import "./security.css";
 import { Fragment, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, arrayLabel, enc, fmtDateTime, num } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
+import { ArrayLink } from "../components/ArrayLink";
+import { useUrlState } from "../components/urlState";
 
 type Range = { from?: string; to?: string; below?: string; prefix?: string };
 type Rule = {
@@ -37,8 +40,25 @@ function ranges(r: Rule): string {
   return parts.join(", ") || "any version";
 }
 
+/** A system that a rule hits, linked to its page: PowerMax and PowerFlex to the array, an ONTAP node to its cluster, MDS to the switch. */
 function hitName(h: Hit, product: string) {
-  return product === "powermax" ? <span className="mono" title={h.name}>{arrayLabel(h.name)}</span> : <span className="mono">{h.name}</span>;
+  switch (product) {
+    case "powermax": case "powerflex": return <ArrayLink name={h.name} />;
+    case "ontap": return h.where ? <ArrayLink name={h.where} title={`Open cluster ${h.where}`}>{h.name}</ArrayLink> : <>{h.name}</>;
+    case "mds": return <Link to={`/fabric/${enc(h.name)}`}>{h.name}</Link>;
+    default: return <>{h.name}</>;
+  }
+}
+
+/** The first few systems inline (linked), the rest counted: the culprits without opening the row. */
+function HitList({ hits, product, max = 3 }: { hits: Hit[]; product: string; max?: number }) {
+  if (!hits.length) return null;
+  return (
+    <small className="rp-sub adv-names" onClick={(e) => e.stopPropagation()}>
+      {hits.slice(0, max).map((h, i) => <Fragment key={h.name}>{i ? ", " : ""}{hitName(h, product)}</Fragment>)}
+      {hits.length > max ? ` +${num(hits.length - max)} more` : ""}
+    </small>
+  );
 }
 
 async function send(method: string, path: string, body?: BodyInit, ctype = "application/json"): Promise<unknown> {
@@ -61,21 +81,21 @@ function MatchRow({ m }: { m: Match }) {
         <td><span className={`tag ${sevTag(r.severity)}`}>{r.severity}</span></td>
         <td className="mono"><button type="button" className="linkish" aria-expanded={open} onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>{r.id}</button>{r.source?.startsWith("draft:") && <small className="rp-sub" title="Drafted by the model from the advisory text and confirmed by an admin">reviewed draft</small>}</td>
         <td>{r.title}<small className="rp-sub">{PRODUCT[r.product]} {ranges(r)}{r.features?.length ? ` · needs ${r.features.join(", ")}` : ""}</small></td>
-        <td className="r"><b>{num(m.affected)}</b> of {num(m.of)}{m.check ? <small className="rp-sub">{num(m.check)} to check</small> : null}</td>
-        <td>{r.fixed_in?.join(", ") || "–"}</td>
+        <td><b>{num(m.affected)}</b> of {num(m.of)} affected{m.check ? <>, <span title="The version matches; a condition SANset cannot see decides it">{num(m.check)} to check</span></> : null}<HitList hits={m.hits.filter((h) => h.status === "affected").length ? m.hits.filter((h) => h.status === "affected") : m.hits} product={r.product} /></td>
+        <td className="mono">{r.fixed_in?.join(", ") || "–"}</td>
       </tr>
       {open && (
         <tr className="adv-detail">
           <td colSpan={5}>
             {r.summary && <p>{r.summary}</p>}
             {r.workaround && <p><b>Workaround:</b> {r.workaround}</p>}
-            {r.link && <p className="note">Vendor page (open on a connected PC): <span className="mono">{r.link}</span></p>}
+            {r.link && <p className="note">Vendor page (open on a connected PC): <span className="mono adv-link">{r.link}</span></p>}
             <table className="fixed adv-hits">
               <thead><tr><th>System</th><th>Where</th><th>Model</th><th>Version</th><th>Fix</th><th>State</th></tr></thead>
               <tbody>
                 {m.hits.map((h) => (
                   <tr key={h.name}>
-                    <td>{hitName(h, r.product)}</td><td>{h.where || "–"}</td><td>{h.model || "–"}</td><td className="mono">{h.version}</td><td className="mono">{h.fix || "–"}</td>
+                    <td className="mono">{hitName(h, r.product)}</td><td>{h.where || "–"}</td><td>{h.model || "–"}</td><td className="mono">{h.version}</td><td className="mono">{h.fix || "–"}</td>
                     <td>{h.status === "affected" ? <span className="tag crit">affected</span> : <span className="tag warn" title={h.why}>check: {h.why?.replace(/^SANset cannot see: /, "")}</span>}</td>
                   </tr>
                 ))}
@@ -175,15 +195,26 @@ function Upload({ d, onDone }: { d: Resp; onDone: () => void }) {
 export function AdvisoriesPage() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["advisories"], queryFn: ({ signal }) => api<Resp>("/api/advisories", signal), refetchInterval: 5 * 60_000 });
-  const [sev, setSev] = useState("");
+  const [{ sev }, setUrl] = useUrlState({ sev: "" });
+  const setSev = (v: string) => setUrl({ sev: v });
   if (q.isPending) return <Loading what="advisories" />;
-  if (q.isError) return <Failed error={q.error} />;
+  if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
   const refresh = () => { qc.invalidateQueries({ queryKey: ["advisories"] }); qc.invalidateQueries({ queryKey: ["problems"] }); };
   const matches = d.Matches.filter((m) => !sev || (sev === "other" ? m.rule.severity !== "critical" && m.rule.severity !== "high" : m.rule.severity === sev));
   const pending = d.Docs.filter((x) => x.Status === "none" || x.Status === "draft").length;
   const crit = d.Counts.critical ?? 0, high = d.Counts.high ?? 0;
   const other = d.Matches.filter((m) => m.affected > 0 && m.rule.severity !== "critical" && m.rule.severity !== "high").length;
+  const packPanel = (
+    <section className="pn adv-pack" aria-label="Pack" id="pack">
+      {d.Pack ? (
+        <p><span className="adv-packh">Advisory pack</span> <b>{d.Pack.Name}</b> {d.Pack.Version} · {num(d.Pack.Active)} rules in use ({num(d.Pack.Rules)} in the pack), {num(d.Pack.EOS)} end-of-support dates, {num(d.Pack.Docs)} text advisories · signed by key <span className="mono">{d.Pack.Signer}</span> · loaded {fmtDateTime(d.Pack.LoadedAt)} by {d.Pack.LoadedBy}{d.Demo ? " (sample pack)" : ""}</p>
+      ) : (
+        <p>No advisory pack is loaded. Build one on the connected side with <span className="mono">sanset advisory-pack build</span> (docs/advisories.md) and load it here.</p>
+      )}
+      <Upload d={d} onDone={refresh} />
+    </section>
+  );
   return (
     <>
       <div className="st-head">
@@ -199,17 +230,11 @@ export function AdvisoriesPage() {
       </div>
       {d.Off && <p className="note warn">{d.Off}</p>}
       {d.Errors.length ? <p className="note warn">Some versions are missing: {d.Errors.join("; ")}</p> : null}
-      <section className="pn adv-pack" aria-label="Pack">
-        {d.Pack ? (
-          <p><b>{d.Pack.Name}</b> {d.Pack.Version} · {num(d.Pack.Active)} rules in use ({num(d.Pack.Rules)} in the pack), {num(d.Pack.EOS)} end-of-support dates, {num(d.Pack.Docs)} text advisories · signed by key <span className="mono">{d.Pack.Signer}</span> · loaded {fmtDateTime(d.Pack.LoadedAt)} by {d.Pack.LoadedBy}{d.Demo ? " (sample pack)" : ""}</p>
-        ) : (
-          <p>No advisory pack is loaded. Build one on the connected side with <span className="mono">sanset advisory-pack build</span> (docs/advisories.md) and load it here.</p>
-        )}
-        <Upload d={d} onDone={refresh} />
-      </section>
+      {!d.Pack && packPanel}
       {d.Pack && (
         <>
-          <div className="st-kpis">
+          <p className="note adv-packline">Pack <b>{d.Pack.Name}</b> {d.Pack.Version}{d.Demo ? " (sample)" : ""}, loaded {fmtDateTime(d.Pack.LoadedAt)} by {d.Pack.LoadedBy}. <a href="#pack">Pack details</a></p>
+          <div className="st-kpis adv-kpis">
             {([["critical", "Critical", crit, "crit"], ["high", "High", high, "warn"], ["other", "Medium and low", other, ""]] as const).map(([k, t, n, cls]) => (
               <button key={k} type="button" className={`kpi${n ? ` ${cls}` : ""}`} aria-pressed={sev === k} onClick={() => setSev(sev === k ? "" : k)}>
                 <b>{num(n)}</b><div><span>{t}</span><small>advisories that hit</small></div>
@@ -221,7 +246,7 @@ export function AdvisoriesPage() {
           <section className="pn rp-sec" aria-label="Matches">
             <div className="ph"><h2>Advisories that hit the estate<span className="count">{num(matches.length)}</span></h2><span className="note">Worst first. Click a row for the systems.</span></div>
             {matches.length ? (
-              <table className="fixed adv-tbl">
+              <table className="fixed adv-tbl adv-match">
                 <thead><tr><th>Severity</th><th>Advisory</th><th>What</th><th className="r">Systems</th><th>Fixed in</th></tr></thead>
                 <tbody>{matches.map((m) => <MatchRow key={m.rule.id} m={m} />)}</tbody>
               </table>
@@ -230,14 +255,14 @@ export function AdvisoriesPage() {
           <section className="pn rp-sec" aria-label="End of support" id="eos">
             <div className="ph"><h2>End of support<span className="count">{num(d.EOS.length)}</span></h2><span className="note">Nearest first</span></div>
             {d.EOS.length ? (
-              <table className="fixed adv-tbl">
+              <table className="fixed adv-tbl adv-eos">
                 <thead><tr><th>When</th><th>What</th><th>Systems</th><th>Next step</th></tr></thead>
                 <tbody>
                   {d.EOS.map((e) => (
                     <tr key={e.eos.product + e.eos.title}>
-                      <td><span className={`tag ${e.days < 0 ? "crit" : e.days < 180 ? "warn" : "info"}`}>{e.days < 0 ? `since ${e.eos.end_of_support}` : e.eos.end_of_support}</span></td>
-                      <td>{PRODUCT[e.eos.product]} {e.eos.title}</td>
-                      <td title={e.hits.map((h) => `${h.name} ${h.version}`).join("\n")}>{num(e.hits.length)}: {e.hits.slice(0, 4).map((h) => (e.eos.product === "powermax" ? arrayLabel(h.name) : h.name)).join(", ")}{e.hits.length > 4 ? "…" : ""}</td>
+                      <td><span className={`tag ${e.days < 0 ? "crit" : e.days < 180 ? "warn" : "info"}`}>{e.days < 0 ? `since ${e.eos.end_of_support}` : e.eos.end_of_support}</span><small className="rp-sub">{e.days < 0 ? `ended ${num(-e.days)} days ago` : `in ${num(e.days)} days`}</small></td>
+                      <td>{e.eos.title.startsWith(PRODUCT[e.eos.product] ?? "\u0000") ? "" : `${PRODUCT[e.eos.product] ?? ""} `}{e.eos.title}</td>
+                      <td title={e.hits.map((h) => `${e.eos.product === "powermax" ? arrayLabel(h.name) : h.name} ${h.version}`).join("\n")}><b>{num(e.hits.length)}</b> {e.hits.length === 1 ? "system" : "systems"}<HitList hits={e.hits} product={e.eos.product} /></td>
                       <td>{e.eos.note || "–"}</td>
                     </tr>
                   ))}
@@ -251,6 +276,7 @@ export function AdvisoriesPage() {
           </div>
         </>
       )}
+      {d.Pack && packPanel}
       <section className="pn rp-sec" aria-label="Coverage">
         <div className="ph"><h2>What SANset can match</h2><span className="note">Versions it polls, per product</span></div>
         <table className="fixed adv-tbl">

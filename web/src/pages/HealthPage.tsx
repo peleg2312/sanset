@@ -43,9 +43,10 @@ const sortCols: Record<string, { label: string; desc: boolean; num?: boolean }> 
 function Tile({ k, low, on, click }: { k: HealthKind; low?: HealthScore; on: boolean; click: () => void }) {
   const color = !k.Total ? "" : k.Poor ? "poor" : k.Fair ? "fair" : "good";
   // Name the lowest object so the tile answers "which one" without a click.
-  const lowName = low && low.Score === k.Lowest ? shortName(low) : "";
+  // The tile already says PowerMax: the serial alone fits a laptop-width tile (full name in the hover title).
+  const lowName = low && low.Score === k.Lowest ? shortName(low).replace(/^PowerMax /, "") : "";
   return (
-    <button type="button" className={`pn rp-tile hs-tile${on ? " on" : ""}`} aria-pressed={on} onClick={click} disabled={!k.Total} title={lowName ? `${k.Label}: lowest ${low!.Name} (${k.Lowest})` : k.Label}>
+    <button type="button" className={`pn rp-tile hs-tile${on ? " on" : ""}`} aria-pressed={on} onClick={click} disabled={!k.Total} title={lowName ? `${k.Label}: lowest ${shortName(low!)} (${k.Lowest})` : k.Label}>
       <span className="rp-t">{tileLabel[k.Kind] ?? k.Label}</span>
       <span className="hs-low"><b className={`hs-${color}`}>{k.Lowest ?? "–"}</b><small>{lowName || (k.Total ? "lowest" : "")}</small></span>
       {k.Total ? (
@@ -189,7 +190,7 @@ export function HealthPage() {
       ) : (
         <section className="pn fadein" aria-label="Scores">
           <table className="fixed hs-tbl" style={{ opacity: q.isPlaceholderData ? 0.5 : 1 }}>
-            <thead><tr>{th("score")}{th("name")}{th("kind")}<th>Worst</th><th>Top issue</th>{th("issues")}</tr></thead>
+            <thead><tr>{th("score")}{th("name")}{th("kind")}<th title="The category with the lowest score: performance, configuration, components, data protection…">Worst area</th><th>Top issue</th>{th("issues")}</tr></thead>
             <tbody>
               {d.Scores.map((o) => {
                 const id = `${o.Kind}/${o.Name}`;

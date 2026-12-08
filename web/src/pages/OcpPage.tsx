@@ -10,6 +10,7 @@ import { Select } from "../components/Select";
 import { Failed } from "../components/Status";
 import { StatLine, StatWrite, useStat, type RowStat } from "../components/Stats";
 import { href } from "../base";
+import { Answer, type Check } from "../components/Answer";
 import { Purpose } from "../components/Purpose";
 import { setFilters } from "../components/urlState";
 
@@ -92,7 +93,9 @@ export const pvColumns = [
       const name = r.Claim ? r.Claim.split("/").slice(1).join("/") : "";
       // Long claims keep their end (the StatefulSet ordinal tells replicas apart): the middle gives way.
       const cut = tailAt(name);
-      return <><b className="st-mid" title={r.Claim || r.PV}>{!name ? <span className="muted">no claim</span> : cut > 0 ? <><span>{name.slice(0, cut)}</span><span>{name.slice(cut)}</span></> : <span>{name}</span>}</b><span className="sub">{r.Namespace ? `${r.Namespace}, ` : ""}{r.Cluster}</span></>;
+      const label = !name ? <span className="muted">no claim</span> : cut > 0 ? <><span>{name.slice(0, cut)}</span><span>{name.slice(cut)}</span></> : <span>{name}</span>;
+      // The claim opens its volume page (the LUN page: its speed, the storage behind it, who to call).
+      return <><b className="st-mid" title={r.Claim || r.PV}>{r.NAA && name ? <a href={href(`/luns/${enc(r.NAA)}`)}>{label}</a> : label}</b><span className="sub">{r.Namespace ? `${r.Namespace}, ` : ""}{r.Cluster}</span></>;
     },
   }),
   col.display({ id: "lat", header: "Write latency", size: 118, meta: { num: true }, cell: (c) => (pvStatRef(c.row.original) ? <StatWrite s={rowStat(c)} /> : <span className="muted">–</span>) }),
@@ -186,6 +189,7 @@ export function OcpPage() {
           {cs.map((c) => <ClusterCard key={c.Name} c={c} on={cluster === c.Name} pick={() => set("cluster", cluster === c.Name ? "" : c.Name)} />)}
         </div>
       )}
+      {sum.data && <OcpAnswer t={t} clusters={cs.length} pick={(k) => set("health", hl === k ? "" : k)} />}
       {/* One line under the cards: what the bar colours are, then the estate's stale volumes as filters (each card breaks them down). */}
       <div className="st-legline">
         <div className="legend st-legend" aria-label="Bar colours">
@@ -252,6 +256,25 @@ export function OcpPage() {
       </div>
       <PVCFullness cluster={cluster} pickNs={(c, n) => { const p = new URLSearchParams(sp); p.set("cluster", c); p.set("ns", n); setFilters(setSp, sp, p); }} />
     </>
+  );
+}
+
+/** In plain words, for an app owner: how to find a volume, and what in the estate needs tidying. */
+function OcpAnswer({ t, clusters, pick }: { t: { pvs: number; unbound: number; nopods: number; unlinked: number }; clusters: number; pick: (k: string) => void }) {
+  const fq = useQuery({ queryKey: ["pvcfull"], queryFn: ({ signal }) => api<PVCFullResp>("/api/ocp/pvcfull", signal), retry: false, staleTime: 5 * 60_000 });
+  const full = fq.data?.FullN ?? 0;
+  const checks: Check[] = [
+    { k: "released", label: "Released", tone: t.unbound ? "warn" : "ok", text: t.unbound ? `${num(t.unbound)} released volumes still hold storage on the arrays` : "No released volume holds storage", onOpen: t.unbound ? () => pick("unbound") : undefined, open: "Show" },
+    { k: "unlinked", label: "Not on an array", tone: t.unlinked ? "warn" : "ok", text: t.unlinked ? `${num(t.unlinked)} volumes not found on any array SANset reads: no speed for them` : "Every volume is found on its array", onOpen: t.unlinked ? () => pick("unlinked") : undefined, open: "Show" },
+    { k: "full", label: "Nearly full", tone: fq.isPending ? "pending" : !fq.data || fq.data.Claims === 0 ? "none" : full ? "warn" : "ok", text: fq.isPending ? "checking…" : !fq.data || fq.data.Claims === 0 ? "Not reported by the clusters" : full ? `${num(full)} claims ${fq.data.FullPct}% full or more inside` : "No claim is nearly full", to: full ? "#h-pvcfull" : undefined, open: "See" },
+    { k: "nopods", label: "Unused", tone: t.nopods ? "warn" : "ok", text: t.nopods ? `${num(t.nopods)} bound volumes no pod uses` : "Every bound volume has a pod", onOpen: t.nopods ? () => pick("nopods") : undefined, open: "Show" },
+  ];
+  const todo = t.unbound + t.unlinked + t.nopods + full;
+  return (
+    <Answer tone={todo ? "warn" : "ok"} label="OpenShift volumes in plain words"
+      headline={`${num(t.pvs)} volumes on ${clusters} cluster${clusters > 1 ? "s" : ""}. ${todo ? "Nothing is down; a few things to tidy up." : "Nothing needs you now."}`}
+      lines={[{ label: "Find yours", body: <>Type your claim, pod or namespace in the box below, then click the claim: it shows its speed, the storage behind it and who to call. Slowest volumes are listed first.</> }]}
+      checks={checks} />
   );
 }
 

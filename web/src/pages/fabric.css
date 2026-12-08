@@ -378,3 +378,43 @@
 /* Fabric overview Switches table: optics, congestion and health per switch. */
 .fz-swt td.n a, .fz-swt td.c a { text-decoration: none; }
 .fz-swt .c { text-align: center; }
+
+/* ux-sweep d-fabric1 */
+/* Congestion and optics: a PowerMax links to its page, its front-end port follows in grey and may wrap
+   to a second line at laptop width instead of being cut. Narrower number columns keep "Peak 24h" whole. */
+.cg-tbl td.cg-to { white-space: normal; overflow: hidden; text-overflow: clip; }
+.cg-tbl .cg-fe { color: var(--muted); white-space: nowrap; }
+.cg-tbl td.cg-to a { white-space: nowrap; }
+.cg-tbl.cg-cong th:nth-child(1) { width: 20%; }
+.cg-tbl.cg-cong th:nth-child(2) { width: 24%; }
+.cg-tbl.cg-cong th:nth-child(4), .cg-tbl.cg-cong th:nth-child(5) { width: 8%; }
+.cg-tbl.cg-cong th:nth-child(6) { width: 7%; }
+.cg-tbl.cg-cong th:nth-child(7) { width: 10.5%; }
+.cg-tbl.cg-cong th:nth-child(8) { width: 9.5%; }
+/* Optics: what each problem means and what to do, as a grey line under its row. */
+.op-tbl tr.op-has-why td { border-bottom: 0; padding-bottom: 2px; }
+.op-tbl tr.op-why td { padding-top: 0; font-size: 12.5px; color: var(--muted); white-space: normal; overflow: visible; }
+/* Optics: per-switch sums under the problem lists. */
+.cg-tbl.op-sw th:nth-child(1) { width: 28%; }
+.cg-tbl.op-sw th:nth-child(2) { width: auto; }
+.cg-tbl.op-sw td:nth-child(2) { overflow: visible; }
+.cg-tbl.op-sw td.op-warn { color: var(--warning); }
+.cg-tbl.op-sw td.op-bad { color: var(--critical); }
+/* Flows: the switches without SAN Analytics are listed under the table (the stat tile flags them). */
+.fl-without { margin-top: 4px; }
+/* ux-sweep e-fabric2 */
+.scp-warn { color: var(--warning); font-weight: 600; font-variant-numeric: tabular-nums; }
+.scp-nw { white-space: nowrap; }
+/* ux-sweep g-change */
+.fz-verdict .imp-caveat { margin-top: 6px; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.fz-verdict .imp-open { white-space: nowrap; font-size: 13px; }
+.imp-hosts .fz-rows li { grid-template-columns: auto 1fr auto; }
+.plan-tg .chg-tg { font-size: 11.5px; background: #f1ebe1; border-radius: 10px; padding: 1px 8px; color: #5b5468; text-decoration: none; }
+.plan-tg .chg-tg:hover { background: #e8dfd1; color: var(--ink); }
+.plan-tg .chg-imp { font-size: 11.5px; padding: 1px 4px; }
+.chg-tally { display: inline-flex; gap: 10px; margin-left: 10px; font-size: 13px; font-weight: 500; }
+/* ux-sweep j-perf */
+.fz-cell.hm-cell { border-top: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2); }
+.fz-cell.hm-cell .t a { color: inherit; }
+.fz-cell.hm-cell .t small a { color: inherit; }
+.linkish.hm-pat { font: inherit; min-height: 0; padding: 0; }

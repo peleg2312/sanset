@@ -142,10 +142,8 @@ func (s *Server) hops(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ref.Release()
 	t := ref.Snap
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	defer cancel()
 	vc, name := r.PathValue("vc"), r.PathValue("name")
-	d, err := t.VM(ctx, vc, name)
+	d, err := s.vmDetail(t, vc, name)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, errors.New("not found"))
 		return

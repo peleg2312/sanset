@@ -34,14 +34,14 @@
 .hm-brief .br-head { font-size: 13.5px; }
 
 /* Layer cards: one per part of the SAN, a dot, two or three numbers; the whole card is one link. */
-.hm-layers { display: grid; gap: 10px; }
+.hm-layers { display: grid; gap: 12px; }
 @media (max-width: 1000px) { .hm-layers { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }
-.hm-layer { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 13px 11px; background: #fff; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); text-decoration: none; transition: border-color .15s; }
+.hm-layer { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 16px; background: #fff; border: 1px solid var(--line-2); border-radius: 12px; box-shadow: 0 1px 2px #1e1b2e0a; color: var(--ink); text-decoration: none; transition: border-color .15s; }
 .hm-layer:hover { border-color: var(--ink); color: var(--ink); }
 /* Signal colour stays on the dot, the edge and the numbers (the global a.crit would redden the whole card). */
 .hm-layer.crit, .hm-layer.warn { color: var(--ink); font-weight: 400; }
-.hm-layer.crit { box-shadow: inset 3px 0 0 var(--critical); }
-.hm-layer.warn { box-shadow: inset 3px 0 0 #c98a1a; }
+.hm-layer.crit { box-shadow: inset 3px 0 0 var(--critical), 0 1px 2px #1e1b2e0a; }
+.hm-layer.warn { box-shadow: inset 3px 0 0 #c98a1a, 0 1px 2px #1e1b2e0a; }
 .hm-layer-h { display: flex; align-items: center; gap: 8px; }
 .hm-layer-h b { font: 600 14.5px/1.3 Sora, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hm-go { margin-left: auto; color: var(--muted); font-size: 16px; line-height: 1; }
@@ -52,48 +52,56 @@
 .hm-fig b { font: 600 15px/1.35 Sora, sans-serif; color: var(--ink); font-variant-numeric: tabular-nums; }
 .hm-fig.is-crit b { color: var(--critical); }
 .hm-fig.is-warn b { color: var(--warning); }
-.hm-layer-s { margin-top: auto; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hm-layer-s { margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line-2); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 
 /* Five cards on a 1180-1365 px screen: tighter, so titles and labels stay whole. */
 @media (max-width: 1365px) {
   .hm-layers { gap: 8px; }
-  .hm-layer { padding: 9px 10px 10px; }
+  .hm-layer { padding: 10px 12px; }
   .hm-layer-h { gap: 6px; }
   .hm-layer-h b { font-size: 13.5px; }
   .hm-dot { width: 8px; height: 8px; }
   .hm-band h1 .hm-dot { width: 10px; height: 10px; }
   .hm-fig { font-size: 12.5px; }
   .hm-fig b { font-size: 14px; }
-  .hm-layer-s { font-size: 12px; }
 }
 
-/* Needs you now: the footer carries "show all" and the incidents link side by side. */
-.hm-foot-row { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; }
-.hm-inc-l { position: relative; z-index: 1; margin-right: 10px; font: 600 11px/18px Inter, sans-serif; padding: 0 6px; border-radius: 999px; background: var(--sand-2); color: var(--ink-2); text-decoration: none; text-transform: uppercase; letter-spacing: .03em; }
-.hm-inc-l:hover { text-decoration: underline; }
+/* Needs you now beside a rail of short lists. The rail sets the row's height (Needs you now has no height of its
+   own: contain size), so the two columns end on one line; the open problems scroll inside their panel. */
+.hm-top { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: stretch; }
+.hm-main { display: flex; flex-direction: column; min-width: 0; contain: size; min-height: 380px; }
+.hm-main > .pn { flex: 1; min-height: 0; }
+.hm-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.hm-list:focus-visible { outline-offset: -2px; }
+.hm-rail { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.hm-rail > .pn:last-child:not(.hm-slim) { flex: 1; }
+/* In the rail a row is one line: long labels truncate (full text on hover). */
+.hm-rail .hm-pt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1000px) {
+  .hm-top { grid-template-columns: minmax(0, 1fr); }
+  .hm-main { contain: none; min-height: 0; max-height: 70vh; }
+}
+/* Changes beside arrays, equal heights; a side with nothing to show folds to one line and the other takes the row. */
+.hm-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.hm-two.one { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 1000px) { .hm-two { grid-template-columns: minmax(0, 1fr); } }
+/* A panel with nothing to show: its title line and one short sentence, no empty box. */
+.hm-slim .ph { border-bottom: 0; }
+.hm-empty { font-size: 13px; color: var(--muted); }
 
-.hm-grid { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
-@media (max-width: 1000px) { .hm-grid { grid-template-columns: minmax(0, 1fr); } }
+/* Needs you now: the footer carries the incidents link and what is snoozed. */
+.hm-foot-row { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; }
+.hm-inc-l { position: relative; z-index: 1; font: 600 11px/18px Inter, sans-serif; padding: 0 6px; border-radius: 999px; background: var(--sand-2); color: var(--ink-2); text-decoration: none; text-transform: uppercase; letter-spacing: .03em; }
+.hm-inc-l:hover { text-decoration: underline; }
 .hm-first { border-color: var(--line); box-shadow: 0 1px 2px #1e1b2e0f, 0 4px 14px -6px #1e1b2e1f; }
 .hm-first .ph h2 { font-size: 17px; }
 .hm-first .count.crit { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: 999px; background: #fbe9e3; color: var(--critical-ink); font: 600 12.5px/20px Inter, sans-serif; vertical-align: 2px; }
-/* Space and topology risks: one panel, two halves split by a hairline. */
-.hm-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.hm-half { display: flex; flex-direction: column; min-width: 0; }
-.hm-half + .hm-half { border-left: 1px solid var(--line-2); }
-.hm-half > .empty, .hm-half > .skel-page, .hm-half > .skel-rows { flex: 1; }
-.hm-half .skel-pn { height: 180px; }
-@media (max-width: 1000px) {
-  .hm-pair { grid-template-columns: minmax(0, 1fr); }
-  .hm-half + .hm-half { border-left: 0; border-top: 1px solid var(--line-2); }
-}
 .hm-pn { display: flex; flex-direction: column; }
 .hm-pn > .empty, .hm-pn > .skel-page, .hm-pn > .skel-rows { flex: 1; }
 /* Skeletons about the height of what replaces them, so the page does not jump when metrics arrive. */
-.hm-pn .skel-pn { height: 236px; }
-section[aria-labelledby="h-arrays"] .skel-pn { height: 166px; }
+.hm-pn .skel-pn { height: 200px; }
 
-.hm-rows { list-style: none; margin: 0; padding: 2px 16px; }
+.hm-rows { list-style: none; margin: 0; padding: 0 16px; }
 .hm-rows li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 9px 0; border-bottom: 1px solid var(--line-2); font-size: 14px; }
 .hm-rows li:last-child { border-bottom: 0; }
 /* Hover: the whole row lights up to the panel edges and is one click target (its first link, stretched). */
@@ -113,8 +121,15 @@ section[aria-labelledby="h-arrays"] .skel-pn { height: 166px; }
 .hm-r { white-space: nowrap; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 b.hm-r { color: var(--ink); }
 .hm-r.crit { color: var(--critical); }
-.hm-more { border-top: 1px solid var(--line-2); }
-.hm-foot { margin-top: auto; padding: 6px 16px 10px; border-top: 1px solid var(--line-2); }
+/* A problem is one line: title and detail truncate; badges, Which?, Triage and the VM count sit at the right edge
+   (the count in a fixed column so the numbers line up); what Which? or Triage opens drops in under the row. */
+.hm-rows li.hm-prob { row-gap: 0; }
+.hm-prob .hm-pt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hm-acts { display: flex; align-items: baseline; gap: 10px; }
+.hm-acts .more { position: relative; z-index: 1; }
+.hm-n { min-width: 64px; text-align: right; }
+.hm-under { grid-column: 2 / -1; min-width: 0; position: relative; z-index: 1; }
+.hm-foot { margin-top: auto; padding: 8px 16px 10px; border-top: 1px solid var(--line-2); }
 .hm-detail { padding-top: 6px; }
 .hm-detail .chip small { color: var(--muted); margin-left: 4px; }
 
@@ -122,50 +137,34 @@ b.hm-r { color: var(--ink); }
 /* Height snaps open in one layout (animating grid rows re-laid the page every frame); the content fades in. */
 .hm-reveal.open { display: block; animation: ss-fade var(--t2) var(--ease) both; }
 
-/* Arrays by IOPS: even tiles, five to a row; a thin bar shows each array's share of the busiest. */
-.hm-arrs { display: grid; gap: 8px; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 14px 16px; }
-@media (max-width: 760px) { .hm-arrs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.hm-arr { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 9px 11px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--sand-2); color: var(--ink); text-decoration: none; transition: border-color .15s, background-color .15s; }
+/* Arrays by IOPS: small tiles, as many to a row as fit; a thin bar shows each array's share of the busiest. */
+.hm-arrs { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); padding: 12px 16px; }
+.hm-arr { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 7px 10px 8px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--sand-2); color: var(--ink); text-decoration: none; transition: border-color .15s, background-color .15s; }
 .hm-arr:hover { border-color: var(--ink); color: var(--ink); background: #fff; }
 /* Off-normal tiles lift to white with a signal edge; red stays a line and a number, not a wash. */
 .hm-arr.crit { background: #fff; border-color: #f0d6cc; box-shadow: inset 3px 0 0 var(--critical); }
 .hm-arr.warn { background: #fff; border-color: #eedcb6; box-shadow: inset 3px 0 0 #c98a1a; }
 .hm-arr.crit:hover, .hm-arr.warn:hover { border-color: var(--ink); }
-/* Stale source: the tile fades and its IOPS line says so, without a banner on Home. */
-/* Dashed and unfilled, like a "not live" path node; text keeps full contrast. */
+/* Stale source: dashed and unfilled, like a "not live" path node; text keeps full contrast. */
 .hm-arr.old { background: transparent; border-style: dashed; border-color: #d9cdbf; box-shadow: none; }
 .hm-arr.old .hm-arr-bar > i { opacity: .5; }
 .hm-arr.old:hover { background: #fff; border-color: var(--ink); }
-.hm-arr.old .hm-arr-s::before { content: "stale · "; color: var(--warning); font-weight: 600; }
-.hm-arr-t { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.hm-arr.old .hm-arr-t b::after { content: " · stale"; color: var(--warning); font: 600 12px Inter, sans-serif; }
+.hm-arr-t { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 /* Names stay ink on off-normal tiles (a.crit would turn every name red); the ×normal number carries the signal. */
 .hm-arr.crit, .hm-arr.warn { color: var(--ink); font-weight: 400; }
-.hm-arr-t b { font: 600 14px/1.3 Sora, sans-serif; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hm-arr-t em { font-style: normal; font-weight: 700; font-size: 13.5px; font-variant-numeric: tabular-nums; color: var(--warning); }
+.hm-arr-t b { font: 600 13.5px/1.3 Sora, sans-serif; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hm-arr-t em { flex: none; white-space: nowrap; font-style: normal; font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--warning); }
 .hm-arr.crit .hm-arr-t em { color: var(--critical); }
-.hm-arr-t em { white-space: nowrap; flex: none; }
-/* Five tiles in ~860 px (1180 and 1280 wide screens): a tighter title so "000120000010  FE 96%" is whole. */
-@media (max-width: 1365px) {
-  .hm-arr { padding-left: 9px; padding-right: 9px; }
-  .hm-arr-t { gap: 4px; }
-  .hm-arr-t b { font-size: 13px; }
-  .hm-arr-t em { font-size: 12px; }
-}
-/* 1180-wide screens: every tile is a PowerMax, so the "PowerMax " prefix goes (the tooltip and Heatmap keep it). */
-@media (max-width: 1599px) { .hm-pfx { display: none; } }
-/* The full serial never cuts: on narrow tiles the signal ("FE 91%") wraps under it instead. */
-.hm-arr-t { flex-wrap: wrap; column-gap: 4px; }
-.hm-arr-t b { flex: none; max-width: 100%; }
-.hm-arr-s { font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-.hm-arr-bar { display: block; height: 3px; margin-top: 6px; border-radius: 2px; background: var(--line-2); overflow: hidden; }
+.hm-arr-bar { display: block; height: 3px; border-radius: 2px; background: var(--line-2); overflow: hidden; }
 .hm-arr-bar > i { display: block; height: 100%; border-radius: 2px; background: #8f86a0; }
 .hm-arr.crit .hm-arr-bar > i { background: var(--critical); }
 .hm-arr.warn .hm-arr-bar > i { background: #c98a1a; }
 .hm-arr:focus-visible { outline-offset: 1px; }
-/* Loading tiles: same box as a real tile, three quiet bars. */
-.hm-arr-skel { gap: 7px; padding-top: 11px; pointer-events: none; }
+/* Loading tiles: same box as a real tile, two quiet bars. */
+.hm-arr-skel { gap: 8px; padding-top: 9px; pointer-events: none; }
 .hm-arr-skel .skel { height: 11px; min-height: 0; border-radius: 4px; }
-.hm-arr-skel .skel.hm-arr-bar { width: 100%; height: 3px; margin-top: 4px; }
+.hm-arr-skel .skel.hm-arr-bar { width: 100%; height: 3px; }
 
 /* Sources */
 /* Failing source: a white card with a critical left rule; red stays a line and a name, not a wash. */
@@ -285,3 +284,4 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .ask-brain:hover { border-color: var(--ink); color: var(--ink); }
 .ask-wrap.fresh .ask-brain { align-self: center; }
 .ro-alert { margin-bottom: 16px; }
+

@@ -34,12 +34,12 @@ const repeat = (c: Ctx) => {
 const groupCell = (c: Ctx, el: ReactNode) => repeat(c) ? <span className="st-rep" title="Same storage group as the row above">{el}</span> : el;
 
 function usedBy(r: LUNRow) {
-  if (r.RDMNoHosts) return <><span className="tag crit">stale RDM</span><span className="sub">{r.RDMNames || "VM"}, no host sees it</span></>;
+  if (r.RDMNoHosts) return <><span className="tag crit" title="A VM still maps this LUN directly (RDM), but no ESXi host sees it: the VM's disk is broken or left over">stale RDM</span><span className="sub">{r.RDMNames || "VM"}, no host sees it</span></>;
   if (r.Kind === "datastore") return <>{r.DatastoreNames}<span className="sub">datastore, {num(r.VMs)} VM{r.VMs === 1 ? "" : "s"}, {num(r.Hosts)} host{r.Hosts === 1 ? "" : "s"}</span></>;
-  if (r.Kind === "rdm") return <>{r.RDMNames}{r.RDMVMs > 3 ? ` +${r.RDMVMs - 3}` : ""}<span className="sub">RDM, {num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it</span></>;
-  if (r.Kind === "conflict") return <><span className="tag crit">datastore and RDM</span><span className="sub">{r.DatastoreNames}; {r.RDMNames}</span></>;
+  if (r.Kind === "rdm") return <><span title={r.RDMNames}>{r.RDMNames}</span>{r.RDMVMs > 3 ? ` +${r.RDMVMs - 3}` : ""}<span className="sub" title="Raw device mapping: the VM uses the LUN directly, not through a datastore">RDM, {num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it</span></>;
+  if (r.Kind === "conflict") return <><span className="tag crit" title="One LUN used as a datastore and also mapped directly to a VM (RDM): two users write to it">datastore and RDM</span><span className="sub">{r.DatastoreNames}; {r.RDMNames}</span></>;
   if (r.Kind === "unused") return <><span className="warn">Unused</span><span className="sub">{num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it, no datastore or VM</span></>;
-  if (r.Kind === "openshift") return <>OpenShift<span className="sub">PV, no datastore or RDM{r.Hosts ? `; ${num(r.Hosts)} ESXi host${r.Hosts === 1 ? " sees" : "s see"} it` : ""}</span></>;
+  if (r.Kind === "openshift") return <>OpenShift<span className="sub" title="PV: an OpenShift persistent volume">PV, no datastore or RDM{r.Hosts ? `; ${num(r.Hosts)} ESXi host${r.Hosts === 1 ? " sees" : "s see"} it` : ""}</span></>;
   if (r.Kind === "no_host") return <NoHost r={r} />;
   return r.Kind;
 }
@@ -56,7 +56,7 @@ function NoHost({ r }: { r: LUNRow }) {
 const col = createColumnHelper<LUNRow>();
 export const lunColumns = [
   col.accessor("NAA", {
-    id: "naa", header: "LUN", size: 140, cell: (c) => {
+    id: "naa", header: "LUN", size: 200, cell: (c) => {
       const r = c.row.original;
       const pf = platformOf(r.NAA);
       // NetApp: the LUN name and its cluster (Volume is "svm/volume/lun"); PowerFlex: the volume and its system.
@@ -65,13 +65,13 @@ export const lunColumns = [
       return <><a className="mono" href={href(`/luns/${enc(r.NAA)}`)} title={r.Volume || undefined}><b>{name}</b></a><span className="sub">{where}{r.Site ? ` · ${r.Site}` : ""}</span></>;
     },
   }),
-  col.accessor("Kind", { id: "kind", header: "Used by", size: 250, cell: (c) => usedBy(c.row.original) }),
-  col.accessor("Group", { id: "group", header: "Storage group", size: 170, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <a className="st-glink" href={href(`/luns?group=${enc(gkey(c.row.original))}`)} title="Only this group's LUNs">{c.getValue()}</a> : <>{c.getValue()}</>)}</> }),
-  col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => bytes(c.getValue()) || <span className="muted">–</span> }),
+  col.accessor("Kind", { id: "kind", header: "Used by", size: 175, cell: (c) => usedBy(c.row.original) }),
+  col.accessor("Group", { id: "group", header: "Storage group", size: 145, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <a className="st-glink" href={href(`/luns?group=${enc(gkey(c.row.original))}`)} title={`${c.getValue()}: only this group's LUNs`}>{c.getValue()}</a> : <>{c.getValue()}</>)}</> }),
+  col.accessor("SizeBytes", { id: "size", header: "Size", size: 90, meta: { num: true }, cell: (c) => bytes(c.getValue()) || <span className="muted">–</span> }),
   col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatWrite s={rowStat(c)} />) : <span className="muted">–</span> }),
-  col.display({ id: "rlat", header: "Group read", size: 95, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatRead s={rowStat(c)} />) : <span className="muted">–</span> }),
-  col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatLine s={rowStat(c)} />) : null }),
-  col.display({ id: "iops", header: "Group IOPS", size: 105, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatIOPS s={rowStat(c)} />) : <span className="muted">–</span> }),
+  col.display({ id: "rlat", header: "Group read", size: 112, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatRead s={rowStat(c)} />) : <span className="muted">–</span> }),
+  col.display({ id: "spark", header: "Last 24 h", size: 82, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatLine s={rowStat(c)} />) : null }),
+  col.display({ id: "iops", header: "Group IOPS", size: 120, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatIOPS s={rowStat(c)} />) : <span className="muted">–</span> }),
 ] as never[];
 
 // Under 1280 px wide the Read and Last 24 h columns are left out, so the table needs no sideways scroll.
@@ -155,7 +155,7 @@ export function LunList() {
       <div className="st-head"><div><h1>LUNs{s && <small>{num(s.LUNs)}</small>}</h1><Purpose /></div></div>
       <StaleNote types={["unisphere", "powerflex"]} arrays={array || groupArray ? [array || groupArray] : undefined} />
 
-      <section className="pn st-bar st-lunbar" aria-label="Filters">
+      <section className="pn st-bar st-lunbar lul-bar" aria-label="Filters">
         <FilterInput className="inp search mono st-q" aria-label="NAA, LUN, group, array or volume" value={q} placeholder="NAA, LUN, group or volume" onCommit={(v) => set("q", v)} />
         <Select size="sm" label="Used by" prefix="Used by" value={kind} onChange={(v) => set("kind", v)}
           options={[{ value: "", label: "All" }, ...kinds.filter(([k]) => k === kind || has(sum.data?.Present, kindNeeds[k])).map(([k, label]) => ({ value: k, label: k === "no_host" && !vmw ? "Host not known" : label, count: counts[k] ?? 0 }))]} />

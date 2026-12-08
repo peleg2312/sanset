@@ -404,3 +404,48 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 .ar-sub { display: flex; align-items: baseline; gap: 10px; padding: 10px 12px 4px; }
 .ar-sub h3 { margin: 0; font-size: 14px; }
 @media (max-width: 900px) { .ar-hosts { grid-template-columns: 1fr; } .ar-hosts > div:first-child { border-right: 0; } }
+
+/* ux-sweep b-lists */
+/* LUN list from 1280 to 1439 px: with a filter set ("Used by: VMware RDM", Clear) the sort still fits on the line. */
+@media (min-width: 1280px) and (max-width: 1439px) {
+  .lul-bar .st-q { flex: 1 1 100px; min-width: 100px; }
+  .lul-bar { gap: 6px; }
+  .lul-bar .seg button { padding: 0 8px; }
+}
+/* ux-sweep g-change */
+.wi-tbl td.wi-sys { white-space: nowrap; }
+.wi-caveats { border-left: 3px solid var(--warning); }
+.wi-caveats .pb { padding-top: 8px; padding-bottom: 8px; }
+.wi-nomatch { margin: 4px 0 0; }
+/* ux-sweep i-ops */
+.ck-maint-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0 0 10px; font-size: 13px; color: var(--ink-2); }
+.ck-maint-line > a { margin-left: auto; font-size: 12.5px; color: var(--muted); text-decoration: none; }
+.ck-maint-line > a:hover { color: var(--ink); text-decoration: underline; }
+.ck-maint-at { scroll-margin-top: 76px; margin-top: 12px; }
+/* ux-sweep j-perf */
+.nb-bar .ss-bar { flex: 1 1 420px; }
+.nb-bar .ss-bar > .inp { flex: 1 1 180px; max-width: 320px; }
+.nb-more { font-size: 13px; margin: 6px 0 0 6px; }
+.nb-sum { margin-bottom: 12px; padding: 4px 10px 6px; }
+.nb-sum th, .nb-sum td { padding: 6px; vertical-align: baseline; }
+.nb-sum td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nb-sum .r { text-align: right; }
+.nb-sum .nb-kind { font-size: 11px; }
+.linkish.nb-jump { font: inherit; font-weight: 600; min-height: 0; padding: 0; }
+.nb-card { scroll-margin-top: 12px; }
+.nb-res { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.nb-res .nb-kind { flex: none; }
+.nb-res .nb-jump { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+/* ux-sweep k-capacity */
+/* Capacity overview: each list as tall as its rows, names get the room (array names stay readable). */
+.cap-ov { align-items: start; }
+.cap-ov .st-grow li { grid-template-columns: minmax(0, 3fr) minmax(40px, 1fr) auto; }
+.cap-more { margin: 0; padding: 0 14px 10px; font-size: 12.5px; }
+.cap-more .linkish { font-size: 12.5px; }
+/* Reclaim: verdict, search, "On" and Export on one line at laptop width. */
+.rc-tools { flex-wrap: nowrap; }
+.rc-tools .ss-bar { flex-wrap: nowrap; }
+.rc-tools .ss-bar > .inp { flex: 0 1 200px; min-width: 120px; }
+.rc-jump { font: inherit; color: inherit; font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
+.cap-arr { color: inherit; font-weight: inherit; text-decoration: none; }
+.cap-arr:hover { text-decoration: underline; }
