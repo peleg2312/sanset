@@ -97,7 +97,10 @@ func (a *Agent) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer os.Remove(f.Name())
-	_, err = io.Copy(f, http.MaxBytesReader(w, r.Body, a.Cfg.MaxUpload))
+	guard, err := newDiskGuard(f, a.incomingDir())
+	if err == nil {
+		_, err = io.Copy(guard, http.MaxBytesReader(w, r.Body, a.Cfg.MaxUpload))
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -105,6 +108,11 @@ func (a *Agent) handleUpload(w http.ResponseWriter, r *http.Request) {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
 			writeErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("the file is larger than %d bytes", a.Cfg.MaxUpload))
+			return
+		}
+		var full *DiskFullError
+		if errors.As(err, &full) {
+			writeErr(w, http.StatusInsufficientStorage, full.Error())
 			return
 		}
 		writeErr(w, http.StatusBadRequest, "upload: "+err.Error())
@@ -137,7 +145,7 @@ func (a *Agent) StartUpgrade(ctx context.Context, file string, opt UploadOptions
 		return Status{}, refuse(http.StatusInternalServerError, "%v", err)
 	}
 	tmp := filepath.Join(a.releasesDir(), ".new-"+randHex(4))
-	rel, err := Open(file, tmp, keys)
+	rel, err := open(file, tmp, keys, true) // on the node: keep disk for k3s and etcd
 	if err != nil {
 		return Status{}, refuse(http.StatusBadRequest, "refused: %v", err)
 	}

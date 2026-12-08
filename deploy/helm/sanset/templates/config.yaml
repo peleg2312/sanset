@@ -1,3 +1,8 @@
+{{- include "sanset.defaults" . }}
+{{- $cfg := include "sanset.config" . }}
+{{- if and (contains "/etc/sanset/ca/" $cfg) (not (or .Values.credentials.caSecret .Values.credentials.caConfigMap)) }}
+{{- fail "config names a file in /etc/sanset/ca (ca_file), but credentials.caConfigMap and credentials.caSecret are empty, so nothing is mounted there and sanset stops on the missing file. Create the ConfigMap (kubectl -n <namespace> create configmap sanset-ca --from-file=internal-ca.pem) and set credentials.caConfigMap: sanset-ca (./install.sh cluster: CA_DIR in cluster.env does both)" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -5,4 +10,4 @@ metadata:
   labels: {{- include "sanset.labels" . | nindent 4 }}
 data:
   config.yaml: |
-    {{- include "sanset.config" . | nindent 4 }}
+    {{- $cfg | nindent 4 }}

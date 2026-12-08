@@ -1,7 +1,10 @@
 package api
 
 import (
+	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -43,5 +46,63 @@ func TestStatsNormals(t *testing.T) {
 	}
 	if b := gs["0786/SG_B"]; b == nil || b.WriteNormal != nil {
 		t.Errorf("SG_B %+v", b)
+	}
+}
+
+// The VM list asks vmstats for the same rows for everyone: one load serves
+// the same set in any order and either form (slim or not); an answer with a
+// failed read is shown but not kept, so the next ask reads again.
+func TestVMStatsShared(t *testing.T) {
+	var calls atomic.Int32
+	var failRead atomic.Bool
+	failRead.Store(true)
+	fake := fakeVM{"avg_over_time(sanset_vm_write_latency_ms": {{"vc": "vc-a", "vm": "db01", "value": "4"}}}
+	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if failRead.Load() && strings.Contains(r.FormValue("query"), "avg_over_time(sanset_vm_read_latency_ms") {
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		fake.ServeHTTP(w, r)
+	}))
+	defer vm.Close()
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
+	ask := func(q string) map[string]*VMStat {
+		t.Helper()
+		var vs map[string]*VMStat
+		if code := get(t, h, "/api/vmstats?"+q, &vs); code != 200 {
+			t.Fatalf("%s: code %d", q, code)
+		}
+		return vs
+	}
+	// A read failed: the write numbers still show, nothing is kept.
+	vs := ask("vm=vc-a/db01&vm=vc-a/ghost")
+	if w := vs["vc-a/db01"]; w == nil || w.Write == nil || *w.Write != 4 || w.Read != nil {
+		t.Fatalf("partial %+v", w)
+	}
+	first := calls.Load()
+	failRead.Store(false)
+	ask("vm=vc-a/db01&vm=vc-a/ghost")
+	if n := calls.Load(); n == first {
+		t.Fatalf("a partial answer was kept")
+	}
+	loaded := calls.Load()
+	vs = ask("vm=vc-a/ghost&vm=vc-a/db01&slim=1")
+	if n := calls.Load(); n != loaded {
+		t.Errorf("same rows in another order read the store again (%d -> %d reads)", loaded, n)
+	}
+	if w := vs["vc-a/db01"]; w == nil || w.Write == nil || *w.Write != 4 || w.Spark != nil || w.WState == "" {
+		t.Errorf("cached answer, slim: %+v", w)
+	}
+	if g := vs["vc-a/ghost"]; g == nil || g.Write != nil {
+		t.Errorf("ghost %+v", g)
+	}
+	ask("vm=vc-a/db01")
+	if n := calls.Load(); n == loaded {
+		t.Errorf("another set of rows was answered from the cache")
 	}
 }

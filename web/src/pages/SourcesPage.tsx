@@ -1,8 +1,9 @@
 import { smooth } from "../base";
 import { Fragment, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
-import { api, num, srcName, type Sources, type SourceStatus } from "../api";
+import { Link, useLocation } from "react-router-dom";
+import { api, num, srcName, type Expiries, type Sources, type SourceStatus } from "../api";
+import { numbersAge } from "../stalelate";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { ageText, StaleNote, useFreshness } from "../components/Stale";
@@ -49,12 +50,81 @@ function ago(t: number | null): string {
   return `${Math.round(s / 86400)} days ago`;
 }
 
+/** "cert 20 days" under the version, coloured from 60 days (docs/expiry.md). */
+function CertDays({ end }: { end: number }) {
+  const d = Math.floor((end - Date.now() / 1000) / 86400);
+  const cls = d <= 7 ? "crit" : d <= 30 ? "warn" : "";
+  return <small className={cls ? undefined : "muted"} style={{ display: "block" }} title={`TLS certificate ends ${new Date(end * 1000).toLocaleDateString()}`}>
+    {cls ? <span className={`tag ${cls}`}>{d < 0 ? "cert ended" : `cert ${d} days`}</span> : `cert ${d} days`}
+  </small>;
+}
+
+const lvlTag: Record<string, string> = { crit: "crit", warn: "warn", note: "info", ok: "ok" };
+
+/** Source answers that changed shape (docs/drift.md): one line per change. */
+function Drift({ all }: { all: SourceStatus[] }) {
+  const items = all.flatMap((x) => x.Drift ?? []);
+  if (!items.length) return null;
+  return (
+    <section className="pn" aria-labelledby="h-drift">
+      <div className="ph"><h2 id="h-drift">Answer changes</h2><span className="note">Fields SANset reads that are gone or changed type are critical; new fields are notes. <Link to="/checks?open=source_field_drift">Acknowledge in Setup checks</Link></span></div>
+      <table className="st-tbl">
+        <thead><tr><th>Seen</th><th>Change</th><th>Source</th></tr></thead>
+        <tbody>{items.map((d, i) => (
+          <tr key={i}>
+            <td>{new Date(d.Since).toLocaleString()}</td>
+            <td><span className={`tag ${d.Severity}`}>{d.Change}{d.Used ? ", used" : ""}</span> {d.Text}</td>
+            <td>{srcName(d.Instance)}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+    </section>
+  );
+}
+
+/** Certificates, licences and contracts with their end dates (docs/expiry.md). */
+function EndDates() {
+  const q = useQuery({ queryKey: ["expiries", "all"], queryFn: ({ signal }) => api<Expiries>("/api/expiries?all=1", signal), retry: false });
+  const loc = useLocation();
+  const drawn = q.isSuccess;
+  useEffect(() => {
+    if (drawn && loc.hash === "#expiries") requestAnimationFrame(() => document.getElementById("expiries")?.scrollIntoView({ block: "start" }));
+  }, [drawn, loc.hash]);
+  if (!q.data) return null;
+  const d = q.data;
+  return (
+    <section className="pn" id="expiries" aria-labelledby="h-exp">
+      <div className="ph"><h2 id="h-exp">End dates</h2><span className="note">Source certificates (seen when SANset connects), SANset's own, and licences and contracts from Settings. Warns at {d.NoteDays}, {d.WarnDays} and {d.CritDays} days.</span>
+        <Link className="more" to="/settings?tab=dates">Edit licences and contracts</Link></div>
+      {d.Error && <p className="note warn">{d.Error}</p>}
+      {d.Items.length === 0 ? <div className="empty">No end dates known yet.</div> : (
+        <table className="st-tbl">
+          <thead><tr><th>What</th><th>Kind</th><th>Ends</th><th className="n">Days left</th><th>Note</th></tr></thead>
+          <tbody>{d.Items.map((x, i) => (
+            <tr key={i}>
+              <td><b>{x.Kind === "certificate" && x.Source ? srcName(x.Name) : x.Name}</b></td>
+              <td>{x.Kind}{x.Source ? ` (${typeName[x.Source] ?? x.Source})` : ""}</td>
+              <td>{new Date(x.Ends).toLocaleDateString()}</td>
+              <td className="n">{x.Level === "ok" ? num(x.DaysLeft) : <span className={`tag ${lvlTag[x.Level]}`}>{x.DaysLeft < 0 ? "ended" : num(x.DaysLeft)}</span>}</td>
+              <td className="note">{x.Note}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
 function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
   const bad = s.Status === "failing" || s.Status === "late" || age?.Stale;
   return (
     <tr id={`src-${s.Name}`} className={bad ? "hot" : undefined}>
       <td title={s.Name !== srcName(s.Name) ? s.Name : undefined}><b>{srcName(s.Name)}</b></td>
-      <td>{s.Version || <span className="muted">not reported</span>}</td>
+      <td>
+        {s.Version || <span className="muted">not reported</span>}
+        {s.CertExpiry != null && <CertDays end={s.CertExpiry} />}
+        {(s.Drift ?? []).some((d) => d.Severity !== "info") && <small style={{ display: "block" }}><span className="tag crit">answer changed</span></small>}
+      </td>
       <td>{why(s.Interval)}</td>
       <td>
         <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{s.Status}</span> {ago(s.LastSuccess)}
@@ -62,6 +132,11 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
         {age?.AgeSeconds != null && (
           <small style={{ display: "block" }} className={age.Stale ? "src-stale" : "muted"}>
             {age.Stale && <span className="tag warn">stale</span>} numbers {ageText(age.AgeSeconds)} old, limit {ageText(age.LimitSeconds)}
+          </small>
+        )}
+        {!age?.Stale && age?.LateVCs && Object.keys(age.LateVCs).length > 0 && (
+          <small style={{ display: "block" }} className="src-stale">
+            <span className="tag warn">stale</span> no new numbers for {Object.entries(age.LateVCs).sort(([a], [b]) => a.localeCompare(b)).map(([vc, sec]) => `${vc} (${ageText(sec)})`).join(", ")}: check its vCenter adapter in Aria
           </small>
         )}
       </td>
@@ -131,7 +206,8 @@ export function SourcesPage() {
         <div key={x.Name} className="src-alert" role="alert">
           <span>
             <b>{srcName(x.Name)}</b> ({typeName[x.Type] ?? x.Type}) is {x.Status}{x.Why ? `: ${why(x.Why)}` : ""}
-            {isStale(x) && <>. Its numbers are {ageText(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds ?? 0)} old.</>}
+            {/* A source that never answered has no numbers: no "Its numbers are 0 min old". */}
+            {isStale(x) && numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds) && <>.{numbersAge(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds)}</>}
           </span>
           <button type="button" className="btn xs" onClick={() => show(x)}>Details</button>
         </div>
@@ -188,6 +264,8 @@ export function SourcesPage() {
         {all.length === 0 && <div className="empty">No sources configured yet. Add vCenters (kuparashit), Aria, arrays and switches in <Link to="/settings">Settings</Link>.</div>}
         {byType.length === 0 && all.length > 0 && <div className="empty">{status === "stale" ? "No source has stale numbers now." : status ? `No source is ${status} now.` : "No sources match."} <button type="button" className="linkish" onClick={() => set({ status: "", open: "" })}>Show all</button></div>}
       </section>
+      <Drift all={all} />
+      <EndDates />
       <details className="pn pn-fold">
         <summary><h2>What each system needs</h2><span className="note">versions, accounts, ports</span></summary>
         <div className="scroll">

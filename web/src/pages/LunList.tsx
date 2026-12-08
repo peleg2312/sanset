@@ -13,9 +13,9 @@ import { Purpose } from "../components/Purpose";
 import { has, usePresent, type Need } from "../components/present";
 import { ObjectNotes } from "../components/Memory";
 
-type ArrayGroup = { Array: string; Group: string; Devices: number; OwnDevices: number };
+export type ArrayGroup = { Array: string; Group: string; Devices: number; OwnDevices: number };
 /** An ONTAP volume with no LUN in the list (NAS), from /api/ontap/volumes. */
-type OntapVol = { Cluster: string; SVM: string; Name: string; Aggr: string; Type: string; SizeBytes: number };
+export type OntapVol = { Cluster: string; SVM: string; Name: string; Aggr: string; Type: string; SizeBytes: number };
 
 const gkey = (r: LUNRow) => (r.Array && r.Group ? `${r.Array}/${r.Group}` : "");
 export const lunStatRef = (r: LUNRow) => (r.Array && r.Group ? (["group", gkey(r)] as const) : null);
@@ -151,7 +151,7 @@ export function LunList() {
       <StaleNote types={["unisphere", "powerflex"]} arrays={array || groupArray ? [array || groupArray] : undefined} />
 
       <section className="pn st-bar st-lunbar" aria-label="Filters">
-        <FilterInput className="inp mono st-q" aria-label="NAA, device, group, array or volume" value={q} placeholder="NAA, device, group or volume" onCommit={(v) => set("q", v)} />
+        <FilterInput className="inp mono st-q" aria-label="NAA, LUN, group, array or volume" value={q} placeholder="NAA, LUN, group or volume" onCommit={(v) => set("q", v)} />
         <select className="sel" aria-label="Used by" value={kind} onChange={(e) => set("kind", e.target.value)}>
           <option value="">All uses</option>
           {kinds.filter(([k]) => k === kind || has(sum.data?.Present, kindNeeds[k])).map(([k, label]) => <option key={k} value={k}>{k === "no_host" && !vmw ? "Host not known" : label} ({num(counts[k] ?? 0)})</option>)}

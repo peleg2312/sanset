@@ -1,5 +1,6 @@
 import { WhoIsHurting } from "../components/Analysis";
-import { lunHealthQ, lunQ } from "../queries";
+import { lunHealthQ, lunQ, objLatencyQ } from "../queries";
+import { LatencyChart, type ChartLine } from "../components/LatencyChart";
 import "./storage.css";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -8,6 +9,7 @@ import { api, ApiError, arrayLabel, bytes, copyText, enc, ioMixText, latState, m
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
+import { LogEvents } from "../components/LogEvents";
 import { PathChanges } from "../components/ChangeList";
 import { OntapEvents } from "../components/OntapEvents";
 import { StaleNote } from "../components/Stale";
@@ -122,7 +124,7 @@ function why(ls: Layer[], h: DeviceHealth, dev: string): string {
   if (!cause) {
     // Without 3 days of history there is no normal to be within.
     if ((h.Groups ?? []).some((g) => g.Now != null && g.Normal == null)) return `Nothing is slow. The storage group's normal is not known yet: under 3 days of history.`;
-    return `Every layer is within its 4-week normal (slow is ${h.SlowMs} ms or more and ${h.SlowRatio}x normal).`;
+    return `Every layer is within its 4-week normal (slow is ${h.SlowMs} ms or more and ×${h.SlowRatio} normal).`;
   }
   const rest = ls.filter((l) => l !== cause && l.st === "ok").map((l) => l.name.toLowerCase());
   const also = ls.filter((l) => l !== cause && l.st === "crit");
@@ -178,7 +180,7 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
   const fabrics = new Map<string, Set<string>>();
   for (const p of paths) if (p.LoggedIn && p.Zoned && p.Sees) fabrics.set(p.Host, (fabrics.get(p.Host) ?? new Set()).add(p.Fabric));
   const oneFabric = hosts.filter((h) => (fabrics.get(h)?.size ?? 0) < 2);
-  const reason = (p: DevicePath) => (!p.LoggedIn ? "Not logged in, check HBA" : !p.Zoned ? "Not zoned" : "Host does not see it");
+  const reason = (p: DevicePath) => (!p.LoggedIn ? "Not logged in, check HBA" : !p.Zoned ? (p.NotInPortGroup ? "Zoned to no port in the port group" : "Not zoned") : "Host does not see it");
   return (
     <section className="pn" aria-labelledby="h-mask">
       <div className="ph">
@@ -265,6 +267,31 @@ function VmTable({ vms, h, maxIOPS, tone, hostRefs }: { vms: DeviceHealth["VMs"]
 }
 
 type DevicePoint = { Time: string; Values: Record<string, number> };
+
+const latRanges: [string, string][] = [["1h", "1 hour"], ["6h", "6 hours"], ["24h", "24 hours"], ["168h", "7 days"]];
+const objLines: ChartLine[] = [["write", "Write", "#cf3f1c", 1.5, undefined], ["read", "Read", "#4b3a9c", 1.5, undefined]];
+
+// ObjLatency charts the device's storage group (or PowerFlex or NetApp volume) like the VM chart:
+// write and read with the normal for this hour of the week and its band. Hidden when the device has no such object.
+function ObjLatency({ naa }: { naa: string }) {
+  const [range, setRange] = useState("6h");
+  const q = useQuery(objLatencyQ(naa, range));
+  const d = q.data;
+  if (!d?.Kind) return null;
+  const banded = !!d.Series.normal?.length;
+  return (
+    <section className="pn" aria-labelledby="h-objlat">
+      <div className="ph">
+        <h2 id="h-objlat">{d.Label} latency<span className="count">{d.ID}</span></h2>
+        <span className="note">{banded ? "Shaded: normal for this hour of the week" : "No hour-of-week normal yet (learning)"}</span>
+        <div className="seg sm" role="group" aria-label="Range">
+          {latRanges.map(([r, l]) => <button key={r} type="button" aria-pressed={range === r} onClick={() => setRange(r)}>{l}</button>)}
+        </div>
+      </div>
+      <div className="pb"><LatencyChart vc="" name={d.ID ?? naa} range={range} query={objLatencyQ(naa, range)} lines={objLines} empty={`No samples for ${d.ID}`} /></div>
+    </section>
+  );
+}
 
 // DeviceNow reads one PowerMax device's last hour from Unisphere when asked.
 // Per-device numbers are not pulled in bulk; this goes through the
@@ -435,6 +462,7 @@ export function LunPage() {
         ) : null}
       </div>
 
+      <ObjLatency naa={d.NAA} />
       {hq.isPending && (
         <section className="pn" aria-label="Checking latency by layer" aria-busy="true">
           <div className="ph"><h2>Latency by layer</h2><span className="note">checking…</span></div>
@@ -489,6 +517,7 @@ export function LunPage() {
       {legs.length > 0 && h && <Paths paths={legs} from={h.PathsFrom} total={h.VMsTotal} hostRefs={d.HostRefs ?? []} />}
 
       {platform === "netapp" && <OntapEvents naa={naa} />}
+      <LogEvents params={{ naa }} title="Host logs for this LUN" what="this LUN" />
       <PathChanges related={`lun:${naa}`} what="this LUN" />
     </>
   );

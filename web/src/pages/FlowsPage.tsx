@@ -16,7 +16,7 @@ type FlowRow = {
   Verdict: string; Trend: [number, number][] | null;
 };
 type FlowSwitch = { Name: string; Fabric: string; Available: boolean; AnalyticsPorts: number; Note: string; Flows: number };
-type FlowsResp = { Window: string; Switches: FlowSwitch[] | null; Rows: FlowRow[] | null; Total: number; Off: number; OffArray: number; Scatter: [number, number][] | null; Errors: string[] | null };
+export type FlowsResp = { Window: string; Switches: FlowSwitch[] | null; Rows: FlowRow[] | null; Total: number; Off: number; OffArray: number; Scatter: [number, number][] | null; Errors: string[] | null };
 type ITLRow = { Target: string; LUN: string; ReadIOs: number; WriteIOs: number; ReadAvgMs: number; WriteAvgMs: number; DALMs: number; ReadMaxMs: number; WriteMaxMs: number; TargetEnd: FlowEnd };
 
 const ms = (v: number | null | undefined) => (v == null ? "–" : `${v < 9.95 ? v.toFixed(1) : v.toFixed(0)} ms`);

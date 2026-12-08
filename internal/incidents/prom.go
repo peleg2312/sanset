@@ -17,13 +17,24 @@ import (
 //
 // The API adds sanset_incident_vm and sanset_incident_host (the blast
 // radius), so per-VM alert rules can leave out VMs under an open incident.
-func WritePrometheus(w io.Writer, st *State) {
+//
+// names false (sign-in on: /metrics is open) leaves out the element and its
+// labels: sanset_incident_open{incident,kind,severity}. At most max open
+// incidents get a series (0: no limit); sanset_incidents_open counts all.
+func WritePrometheus(w io.Writer, st *State, names bool, max int) {
 	n := 0
 	for _, in := range st.Incidents {
 		if !in.Open() {
 			continue
 		}
 		n++
+		if max > 0 && n > max {
+			continue
+		}
+		if !names {
+			fmt.Fprintf(w, "sanset_incident_open{incident=%s,kind=%s,severity=%s} 1\n", Quote(in.ID), Quote(Kind(in.Element)), Quote(in.Severity))
+			continue
+		}
 		var extra strings.Builder
 		for _, l := range ElementLabels(in.Element) {
 			fmt.Fprintf(&extra, ",%s=%s", l[0], Quote(l[1]))

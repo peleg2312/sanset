@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -67,7 +68,8 @@ var HarvestMetrics = []HarvestMetric{
 	{"namespace_labels", []string{"cluster", "svm", "path", "volume", "subsystem"}, "docs/openshift.md"},
 	{"namespace_avg_read_latency", nsL, "docs/openshift.md"},
 	{"namespace_avg_write_latency", nsL, "docs/openshift.md"},
-	{"namespace_total_ops", nsL, "docs/openshift.md"},
+	{"namespace_read_ops", nsL, "docs/openshift.md"}, // Harvest has no namespace_total_ops
+	{"namespace_write_ops", nsL, "docs/openshift.md"},
 	{"namespace_size", nsL, "docs/openshift.md"},
 	{"namespace_size_used", nsL, "docs/openshift.md"},
 	{"qos_detail_volume_resource_latency", []string{"cluster", "svm", "volume", "resource"}, "docs/diagnosis.md"},
@@ -76,7 +78,7 @@ var HarvestMetrics = []HarvestMetric{
 	{"headroom_aggr_current_utilization", []string{"cluster", "aggr"}, "docs/diagnosis.md"},
 	{"headroom_aggr_optimal_point_utilization", []string{"cluster", "aggr"}, "docs/diagnosis.md"},
 	{"headroom_cpu_current_utilization", []string{"cluster", "node"}, "docs/diagnosis.md"},
-	{"snapmirror_labels", []string{"cluster", "relationship_id", "healthy", "source_volume", "destination_volume"}, "docs/replication.md"},
+	{"snapmirror_labels", []string{"cluster", "relationship_id", "healthy", "source_cluster", "source_volume", "destination_volume"}, "docs/replication.md"},
 	{"snapmirror_lag_time", []string{"cluster", "relationship_id"}, "docs/replication.md"},
 }
 
@@ -217,8 +219,12 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 		var err error
 		for _, m := range clusterMetrics {
 			sel := m
-			if m == "lun_labels_serial" {
+			switch m {
+			case "lun_labels_serial":
 				sel = `lun_labels{serial_hex!=""}`
+			case "qos_detail_volume_resource_latency":
+				// Harvest names it qos_detail_resource_latency (object qos_detail).
+				sel = `{__name__=~"qos_detail_resource_latency|qos_detail_volume_resource_latency"}`
 			}
 			if per[m], err = q("count by (cluster) (last_over_time(" + sel + "[2h]))"); err != nil {
 				return 0, err
@@ -226,6 +232,14 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 		}
 		for _, c := range HarvestClusterChecks(per) {
 			rec.R.Check(c.Level, c.Name, c.Detail)
+		}
+		if len(per["volume_labels"])+len(per["lun_labels"]) == 0 {
+			// Harvest's Prometheus exporter global_prefix (netapp_lun_labels):
+			// SANset reads Harvest's own metric names only.
+			pre, _ := groupCount(ctx, h, `count by (__name__) (last_over_time({__name__=~".+_(lun|volume)_labels"}[2h]))`, "__name__", now)
+			if c, ok := PrefixCheck(pre); ok {
+				rec.R.Check(c.Level, c.Name, c.Detail)
+			}
 		}
 		vers, _ := groupCount(ctx, h, `count by (version) (last_over_time({__name__=~"poller_status|metadata_component_status|metadata_exporter_count",version!=""}[2h]))`, "version", now)
 		rec.R.Check(Info, "harvest version", harvestVersion(vers))
@@ -326,7 +340,7 @@ func HarvestClusterChecks(per map[string]map[string]int) []Check {
 		out = append(out, Check{"ONTAP clusters with no serial_hex on lun_labels", OK, "none"})
 	}
 	for _, m := range []struct{ metric, what string }{
-		{"qos_detail_volume_resource_latency", "latency breakdown (Harvest workload_detail_volume template)"},
+		{"qos_detail_volume_resource_latency", "latency breakdown (Harvest 25.02 and later ship no workload_detail_volume template: add SANset's, docs/diagnosis.md)"},
 		{"fcp_util_percent", "FC port utilization (Harvest fcp template)"},
 		{"headroom_aggr_current_utilization", "headroom (Harvest headroom template)"},
 	} {
@@ -343,6 +357,28 @@ func HarvestClusterChecks(per map[string]map[string]int) []Check {
 		}
 	}
 	return out
+}
+
+// PrefixCheck: Harvest's metrics are there, but under a prefix (the
+// Prometheus exporter's global_prefix, e.g. netapp_lun_labels), so SANset
+// finds none of them. names: metric name -> series.
+func PrefixCheck(names map[string]int) (Check, bool) {
+	var pre []string
+	seen := map[string]bool{}
+	for n := range names {
+		for _, base := range []string{"lun_labels", "volume_labels"} {
+			if p, ok := strings.CutSuffix(n, base); ok && p != "" && !seen[p] {
+				seen[p] = true
+				pre = append(pre, p)
+			}
+		}
+	}
+	if len(pre) == 0 {
+		return Check{}, false
+	}
+	sort.Strings(pre)
+	return Check{"Harvest metric prefix", Warn, "Harvest writes its metrics with a prefix (" + strings.Join(pre, " ") +
+		"): SANset reads lun_labels, volume_size... without one. Remove global_prefix from Harvest's Prometheus exporter."}, true
 }
 
 func harvestVersion(v map[string]int) string {

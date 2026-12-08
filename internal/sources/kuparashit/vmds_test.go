@@ -60,6 +60,7 @@ func TestDatastoreDevices(t *testing.T) {
 	 "vmfs":   {"naa":"60000970000120000001533030304101"},
 	 "span":   {"naa":["naa.60000970000120000001533030304102","NAA.60000970000120000001533030304103","naa.60000970000120000001533030304102"]},
 	 "nf":     {"naa":"not found"},
+	 "empty":  {"naa":""},
 	 "nfs":    {"naa":"10.1.2.3:/vol/vm_nfs"},
 	 "vsan":   {"naa":"vsan:52a1b2c3d4e5f607-8899aabbccddeeff"},
 	 "none":   {"size":5},
@@ -73,14 +74,15 @@ func TestDatastoreDevices(t *testing.T) {
 		devs   []string
 		notSAN string
 	}{
-		"vmfs": {[]string{p + "01"}, ""},
-		"span": {[]string{p + "02", p + "03"}, ""},
-		"nf":   {nil, ""},
-		"nfs":  {nil, "10.1.2.3:/vol/vm_nfs"},
-		"vsan": {nil, "vsan:52a1b2c3d4e5f607-8899aabbccddeeff"},
-		"none": {nil, ""},
-		"nvme": {[]string{"eui.0025384c41a00001"}, ""},
-		"t10":  {[]string{"t10.ata_____samsung_ssd"}, ""},
+		"vmfs":  {[]string{p + "01"}, ""},
+		"span":  {[]string{p + "02", p + "03"}, ""},
+		"nf":    {nil, "NFS"},
+		"empty": {nil, "NFS"},
+		"nfs":   {nil, "10.1.2.3:/vol/vm_nfs"},
+		"vsan":  {nil, "vsan:52a1b2c3d4e5f607-8899aabbccddeeff"},
+		"none":  {nil, "NFS"},
+		"nvme":  {[]string{"eui.0025384c41a00001"}, ""},
+		"t10":   {[]string{"t10.ata_____samsung_ssd"}, ""},
 	} {
 		d := e.DS[name]
 		if !slices.Equal(d.Devices(), want.devs) || d.NotSAN != want.notSAN {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"github.com/peleg2312/sanset/internal/sources/mds"
 	"hash/fnv"
 	"io"
 	"math"
@@ -258,7 +259,14 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		writeJSON(w, map[string]any{"symmetrixId": id, "model": "PowerMax_8000", "ucode": "5978.711.711", "local": id != remote})
+		// Mixed microcode, for the advisories page: PowerMaxOS 10 on most, 5978 on one in four.
+		model, ucode := "PowerMax_8500", "6079.225.0"
+		if a, ok := byID[id]; ok && a%4 == 3 {
+			model, ucode = "PowerMax_8000", "5978.711.711"
+		} else if ok && a%6 == 0 {
+			ucode = "6079.175.0"
+		}
+		writeJSON(w, map[string]any{"symmetrixId": id, "model": model, "ucode": ucode, "local": id != remote})
 	})
 	mux.HandleFunc("GET /univmax/restapi/101/sloprovisioning/symmetrix/{id}/srp", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"srpId": []string{"SRP_1"}})
@@ -361,20 +369,6 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		}
 		writeJSON(w, list)
 	})
-	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/storage-groups", func(w http.ResponseWriter, r *http.Request) {
-		a, ok := byID[r.PathValue("id")]
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		var list []any
-		for _, sg := range sortedKeys(e.SGs[a]) {
-			list = append(list, map[string]string{"id": sg})
-		}
-		writeJSON(w, list)
-	})
-	e.replicationRoutes(mux, byID)
-	e.maskingRoutes(mux, byID)
 	sgGB := make([]map[string]float64, len(e.ByArray))
 	for a, devs := range e.ByArray {
 		sgGB[a] = map[string]float64{}
@@ -384,6 +378,31 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			}
 		}
 	}
+	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/storage-groups", func(w http.ResponseWriter, r *http.Request) {
+		a, ok := byID[r.PathValue("id")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		// The hourly id list also asks for each group's data reduction
+		// (ransomware signal, docs/ransomware.md); one planted group per
+		// estate turns unreducible an hour after start.
+		dr := strings.Contains(r.URL.Query().Get("select"), "unreducible_data_gb")
+		var list []any
+		for _, sg := range sortedKeys(e.SGs[a]) {
+			if !dr {
+				list = append(list, map[string]string{"id": sg})
+				continue
+			}
+			gb := sgGB[a][sg]
+			share, drr := e.SGUnreducible(a, sg, time.Now())
+			list = append(list, map[string]any{"id": sg, "data_reduction_ratio": drr,
+				"reducible_data_gb": gb * 0.6 * (1 - share), "unreducible_data_gb": gb * 0.6 * share})
+		}
+		writeJSON(w, list)
+	})
+	e.replicationRoutes(mux, byID)
+	e.maskingRoutes(mux, byID)
 	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/performance-categories/{cat}", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := byID[r.PathValue("id")]
 		if !ok {
@@ -464,6 +483,10 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 					if e.busyArray(a) && fnvIdx(id[:min(len(id), 5)], 2) == 0 {
 						row["PercentBusy"] = 85 + 14*noise(id+"busy", t.Unix())
 					}
+				}
+				if cat == "FEPort" && e.fieldDrifted(idx) {
+					row["PercentBusyPct"] = row["PercentBusy"]
+					delete(row, "PercentBusy")
 				}
 				if cat == "FEDirector" {
 					row["QueueDepthUtilization"] = 5 + 20*noise(id+"qd", t.Unix())
@@ -580,9 +603,11 @@ func (e *Estate) MDS(i int) http.Handler {
 	}
 	ports := e.switchPorts(i)
 	zoneset := e.zoneset(fabric, vsan)
+	aliases := e.deviceAliases(fabric)
 	an := e.analytics(i, vsan)
 	var cookies sync.Map
 	var counter atomic.Int64
+	var chunks sync.Map // sid -> remaining pieces of a chunked answer
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie("nxapi_auth"); err == nil {
 			if _, ok := cookies.Load(c.Value); !ok {
@@ -599,11 +624,31 @@ func (e *Estate) MDS(i int) http.Handler {
 		}
 		var req struct {
 			API struct {
-				Type, Input string
+				Type, Input, Chunk, SID string
+				OutputFormat            string `json:"output_format"`
 			} `json:"ins_api"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.API.Type != "cli_show" && req.API.Type != "cli_show_ascii") {
 			http.Error(w, "bad request", 400)
+			return
+		}
+		chunked := req.API.Chunk == "1"
+		if chunked && (req.API.OutputFormat != "xml" || strings.Contains(req.API.Input, " ;")) {
+			http.Error(w, "Chunking allows only XML output of one command", http.StatusNotImplemented)
+			return
+		}
+		if chunked && req.API.SID != "" && req.API.SID != "1" {
+			// The next piece of a chunked answer (or "clear": drop it).
+			v, ok := chunks.LoadAndDelete(req.API.SID)
+			if req.API.SID == "clear" {
+				w.Write([]byte(`<?xml version="1.0"?><ins_api><sid>eoc</sid><outputs><output><body></body><code>200</code><msg>Success</msg></output></outputs></ins_api>`))
+				return
+			}
+			if !ok {
+				http.Error(w, "unknown sid", 400)
+				return
+			}
+			writeChunk(w, &chunks, v.([]string))
 			return
 		}
 		ascii := req.API.Type == "cli_show_ascii"
@@ -623,6 +668,15 @@ func (e *Estate) MDS(i int) http.Handler {
 				continue
 			}
 			var body any
+			if ascii && strings.TrimSpace(cmd) == mds.RunningConfigCommand {
+				// Daily config backup: a running config that changes a little each day.
+				outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": e.runningConfig(i, name, fabric, vsan, zoneset, now)})
+				continue
+			}
+			if ascii && strings.TrimSpace(cmd) == "show wwn switch" {
+				outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": "Switch WWN is " + e.SwitchWWN(i) + "\n"})
+				continue
+			}
 			if ascii {
 				text, ok := an.answer(strings.TrimSpace(cmd), now)
 				if !ok {
@@ -634,7 +688,7 @@ func (e *Estate) MDS(i int) http.Handler {
 			}
 			switch strings.TrimSpace(cmd) {
 			case "show version":
-				body = map[string]any{"nxos_ver_str": "9.4(1)", "chassis_id": "MDS 9706",
+				body = map[string]any{"nxos_ver_str": e.switchVersion(i), "chassis_id": "MDS 9706",
 					"kern_uptm_days": 180 + 37*i, "kern_uptm_hrs": 5, "kern_uptm_mins": 12, "kern_uptm_secs": 40,
 					"rr_reason": "Reset due to upgrade", "rr_sys_ver": "9.3(2)"}
 			case "show interface":
@@ -665,6 +719,19 @@ func (e *Estate) MDS(i int) http.Handler {
 					pcRate := 2e9
 					if e.busyISL(i, pc) {
 						pcRate = 15e9
+					}
+					// Its 32G members (show port-channel database); the channel carries their sum.
+					mr := pcMemberRates(e.unevenPC(i, pc), pcRate)
+					pcRate = 0
+					for k, r := range mr {
+						pcRate += r
+						mc := c / pcMembers
+						rows = append(rows, map[string]any{"interface": pcMemberName(pc, k), "state": "up", "port_vsan": 1, "admin_mode": "E", "oper_mode": "TE",
+							"oper_speed": "32 Gbps", "port_wwn": fmt.Sprintf("25:%02x:00:3a:9c:%02x:00:01", (pc-1)*pcMembers+k, i),
+							"rx_rate_bytes_ps": int64(r * (0.95 + 0.05*noise(name+"pcm", now/300))), "tx_rate_bytes_ps": int64(r * (0.95 + 0.05*noise(name+"pcmt", now/300))),
+							"rx_frames": int64(mc * 40), "tx_frames": int64(mc * 40), "rx_bytes": int64(mc * 80000), "tx_bytes": int64(mc * 80000),
+							"rx_invalid_crc": 0, "rx_error_frames": 0, "tx_error_frames": 0, "rx_discard_frames": 0, "tx_discard_frames": 0,
+							"port_mode": "TE", "trunk_mode": "on"})
 					}
 					rows = append(rows, map[string]any{"interface": fmt.Sprintf("port-channel%d", pc), "state": "up", "port_vsan": 1, "admin_mode": "E", "oper_mode": "TE",
 						"oper_speed": "128 Gbps", "port_wwn": fmt.Sprintf("24:%02x:00:3a:9c:%02x:00:01", pc, i),
@@ -698,6 +765,10 @@ func (e *Estate) MDS(i int) http.Handler {
 				body = map[string]any{"TABLE_flogi_entry": map[string]any{"ROW_flogi_entry": rows}}
 			case "show zoneset active":
 				body = zoneset
+			case "show device-alias database":
+				body = aliases
+			case "show port-channel database":
+				body = portChannelDB()
 			case "show interface transceiver details":
 				// Ports with something plugged in have an optic; one in about
 				// 150 is weak (Rx just under its -11 dBm warning level).
@@ -737,8 +808,29 @@ func (e *Estate) MDS(i int) http.Handler {
 		if len(outs) == 1 {
 			out = outs[0]
 		}
+		if chunked {
+			// Chunk mode: the output as NX-OS XML, handed out in 256 KB pieces.
+			var doc bytes.Buffer
+			doc.WriteString(`<?xml version="1.0" encoding="ISO-8859-1"?><nf:rpc-reply xmlns:nf="urn:ietf:params:xml:ns:netconf:base:1.0"><nf:data><__readonly__>`)
+			if o, _ := out.(map[string]any); o != nil {
+				writeXML(&doc, "body", o["body"])
+			}
+			doc.WriteString(`</__readonly__></nf:data></nf:rpc-reply>`)
+			var pieces []string
+			for d := doc.String(); len(d) > 0; {
+				n := min(len(d), 256<<10)
+				pieces, d = append(pieces, d[:n]), d[n:]
+			}
+			writeChunk(w, &chunks, pieces)
+			return
+		}
 		resp := map[string]any{"ins_api": map[string]any{"type": "cli_show", "version": "1.0", "sid": "eoc", "outputs": map[string]any{"output": out}}}
 		b, _ := json.Marshal(resp)
+		if e.Fault(FaultNXAPILarge) && len(b) > 1<<20 {
+			// Like NX-API above 10 MB: too large for one reply.
+			http.Error(w, "Response size too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		if len(b) > 1<<20 { // NX-API: above 1 MB the answer is XML
 			w.Header().Set("Content-Type", "text/xml")
 			var buf bytes.Buffer
@@ -752,13 +844,85 @@ func (e *Estate) MDS(i int) http.Handler {
 	})
 }
 
+// writeChunk sends the first piece, escaped in <body>, and keeps the rest
+// under a new sid ("eoc" on the last piece).
+func writeChunk(w http.ResponseWriter, store *sync.Map, pieces []string) {
+	sid := "eoc"
+	if len(pieces) > 1 {
+		sid = fmt.Sprintf("sid%d", time.Now().UnixNano())
+		store.Store(sid, pieces[1:])
+	}
+	first := ""
+	if len(pieces) > 0 {
+		first = pieces[0]
+	}
+	var esc bytes.Buffer
+	xml.EscapeText(&esc, []byte(first))
+	w.Header().Set("Content-Type", "text/xml")
+	fmt.Fprintf(w, `<?xml version="1.0"?><ins_api><type>cli_show</type><version>1.0</version><sid>%s</sid><outputs><output><body>%s</body><code>200</code><msg>Success</msg></output></outputs></ins_api>`, sid, esc.String())
+}
+
+// SwitchWWN is switch i's own WWN ("show wwn switch").
+func (e *Estate) SwitchWWN(i int) string { return fmt.Sprintf("20:00:00:3a:9c:%02x:00:00", i) }
+
+// hostSwitchPort is where host h's HBA of fabric f logs in (switchPorts):
+// switch index and port name; ok false when the switch has no port left.
+func (e *Estate) hostSwitchPort(h, f int) (sw int, port string, ok bool) {
+	half := e.Scale.Switches / 2
+	if half == 0 || h/half >= e.Scale.PortsPerSwitch {
+		return 0, "", false
+	}
+	return f*half + h%half, portName(h / half), true
+}
+
+func hostAlias(name string, f int) string {
+	return fmt.Sprintf("%s_hba%d", strings.SplitN(name, ".", 2)[0], f)
+}
+
+// deviceAliases is the fabric's device-alias database: every array port
+// and every host HBA.
+func (e *Estate) deviceAliases(fabric string) any {
+	f := 0
+	if fabric == "B" {
+		f = 1
+	}
+	var rows []any
+	for a := range e.ArrayIDs {
+		for p, w := range e.FEPorts[a] {
+			if p%2 == f {
+				rows = append(rows, map[string]any{"dev_alias_name": fmt.Sprintf("pmax%02d_fa%d", a+1, p/2), "pwwn": w})
+			}
+		}
+	}
+	for _, h := range e.Hosts {
+		rows = append(rows, map[string]any{"dev_alias_name": hostAlias(h.Name, f), "pwwn": h.HBA[f]})
+	}
+	return map[string]any{"TABLE_device_alias_database": map[string]any{"ROW_device_alias_database": rows}, "number_of_entries": len(rows)}
+}
+
+// hostMember is how host h's HBA appears in its zones: mostly by pWWN; one
+// host in 20 by device-alias only (enhanced mode), one in 50 by the switch
+// port it logs in on ("interface fc1/5 swwn ...").
+func (e *Estate) hostMember(hi int, f int) map[string]any {
+	h := e.Hosts[hi]
+	if hi%50 == 7 {
+		if sw, port, ok := e.hostSwitchPort(hi, f); ok {
+			return map[string]any{"type": "interface", "intf_fc": port, "wwn": e.SwitchWWN(sw)}
+		}
+	}
+	if hi%20 == 3 {
+		return map[string]any{"type": "device-alias", "dev_alias": hostAlias(h.Name, f)}
+	}
+	return map[string]any{"type": "pwwn", "wwn": h.HBA[f]}
+}
+
 func (e *Estate) zoneset(fabric string, vsan int) any {
 	f := 0
 	if fabric == "B" {
 		f = 1
 	}
 	var zones []any
-	for _, h := range e.Hosts {
+	for hi, h := range e.Hosts {
 		var fa []string
 		for p, w := range e.FEPorts[h.Array] {
 			if p%2 == f {
@@ -766,13 +930,13 @@ func (e *Estate) zoneset(fabric string, vsan int) any {
 			}
 		}
 		t := fnvIdx(h.Name, len(fa)-1)
-		members := []any{map[string]any{"type": "pwwn", "wwn": h.HBA[f]},
+		members := []any{e.hostMember(hi, f),
 			map[string]any{"type": "pwwn", "wwn": fa[t], "dev_alias": fmt.Sprintf("pmax%02d_fa%d", h.Array+1, t)},
 			map[string]any{"type": "pwwn", "wwn": fa[t+1], "dev_alias": fmt.Sprintf("pmax%02d_fa%d", h.Array+1, t+1)}}
 		zones = append(zones, map[string]any{"zone_name": fmt.Sprintf("z_%s_hba%d", strings.SplitN(h.Name, ".", 2)[0], f), "zone_vsan_id": vsan,
 			"TABLE_zone_member": map[string]any{"ROW_zone_member": members}})
 		if e.NetAppHosts[h.Name] { // a second zone with the ONTAP FC LIFs of this fabric
-			na := []any{map[string]any{"type": "pwwn", "wwn": h.HBA[f]}}
+			na := []any{e.hostMember(hi, f)}
 			for k, l := range e.NetAppLIFs[f] {
 				na = append(na, map[string]any{"type": "pwwn", "wwn": l, "dev_alias": fmt.Sprintf("ntap%02d_lif%d", k/2+1, k%2+1)})
 			}
@@ -961,6 +1125,7 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		for s := 0; s < 40; s++ {
 			list = append(list, map[string]any{"id": fmt.Sprintf("sdc%04x%08x", idx, s), "name": fmt.Sprintf("lnx%02d%02d", idx, s), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, s+1), "osType": "Linux", "mdmConnectionState": "Connected"})
 		}
+		list = append(list, e.pfESXiSDCs(idx)...)
 		writeJSON(w, list)
 	})
 	// 8 SDSs with 6 disks each in the one pool.
@@ -1077,6 +1242,19 @@ const (
 // pflexPoolKb is a pool's capacity in KB, raw (both mirror copies) and net
 // (one copy), like the gateway reports it: 13% spare, 35-90% used; every
 // tenth system (3, 13) has a pool at 97% so Home shows a full pool.
+// pfESXiSDCs are the ESXi hosts running this system's SDC (osType Esx).
+func (e *Estate) pfESXiSDCs(idx int) []any {
+	if idx >= len(e.PFESXi) {
+		return nil
+	}
+	var out []any
+	for i, h := range e.PFESXi[idx] {
+		out = append(out, map[string]any{"id": PFESXiSDCID(idx, i), "name": h.Name, "sdcIp": fmt.Sprintf("10.3.%d.%d", idx, i+1),
+			"osType": "Esx", "mdmConnectionState": "Connected", "hostType": "SdcHost"})
+	}
+	return out
+}
+
 func pflexPoolKb(idx int, id, prop string) (int64, bool) {
 	const raw = pflexRawKb
 	spare := raw * pflexSparePct / 100

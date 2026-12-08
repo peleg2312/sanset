@@ -7,6 +7,7 @@ package api
 // keyword router over the same tools. The answer says which.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/topology"
 )
 
 // ChatTurn is one earlier message of an Ask conversation.
@@ -433,8 +435,26 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 		case hit.Kind == "host":
 			kind, value = "host", hit.Ref
 		}
+		// Read the question as a one-line change plan, as the Change plan
+		// check does, so both answer the same for the same words: a short
+		// host name, a switch, a port, an FI, an array port or director, an
+		// SDS, a protection domain or pool. One element goes to the impact
+		// tool (the Impact page's answer); several are one window.
+		if els, unknown := s.askElements(ctx, q); len(els) == 1 && els[0].Kind != "cluster" {
+			kind, value = els[0].Kind, els[0].Value
+		} else if len(els) > 1 {
+			m, ok := call("check_change", map[string]any{"plan": q})
+			if !ok {
+				return out
+			}
+			out.Answer = planPlain(m)
+			return out
+		} else if kind == "" && len(unknown) > 0 {
+			out.Answer = "SANset could not tell which one goes down: " + strings.Join(unknown, "; ") + ". Name it fully, or use the Impact page."
+			return out
+		}
 		if kind == "" {
-			out.Answer = "Name what goes down: a host, a switch, or fabric A or B. For example: \"What breaks if I reboot fabric B?\""
+			out.Answer = "Name what goes down: a host, a switch or port, an FI, an array port, an SDS, or fabric A or B. For example: \"What breaks if I reboot fabric B?\""
 			return out
 		}
 		m, ok := call("impact", map[string]any{"kind": kind, "value": value, "limit": 10})
@@ -628,18 +648,106 @@ func impactPlain(kind, value string, m map[string]any) string {
 		return 0
 	}
 	lose, red := n("LoseAccessCount"), n("LoseRedundancyCount")
-	what := kind + " " + value
-	if kind == "fabric" {
-		what = "fabric " + value
+	word := map[string]string{"switch": "switch", "port": "switch port", "fabric": "fabric", "fi": "FI", "host": "host", "arrayport": "array port",
+		"director": "director", "sds": "SDS", "pfpd": "an SDS of", "pfpool": "an SDS of pool", "pfgateway": "PowerFlex gateway"}[kind]
+	what := cmp.Or(word, kind) + " " + value
+	if kind == "host" {
+		// As the Impact page: a host down stops its own VMs unless they move first.
+		_, name, _ := strings.Cut(value, "/")
+		if lose == 0 {
+			return fmt.Sprintf("Host %s runs no VM with SAN storage SANset maps: nothing else loses a path.", name)
+		}
+		return fmt.Sprintf("Host %s runs %s VMs: they stop unless moved first (vMotion them off; RDM VMs need a host that sees the same LUNs). Other hosts keep their paths.", name, commas(lose))
 	}
+	// What the Impact page and Change plan check also say: lanes not judged,
+	// ISLs (routes not read), lanes judged by zoning alone.
+	var more string
+	if u, _ := m["Unknown"].(float64); u > 0 {
+		why, _ := m["UnknownWhy"].(string)
+		more += fmt.Sprintf(" SANset could not judge %s paths (%s).", commas(u),
+			cmp.Or(map[string]string{"zoning": "zoning not read on that fabric", "ucs": "HBAs no polled UCS domain reports"}[why], "HBAs SANset cannot place"))
+	}
+	if tr, ok := m["Transit"].(map[string]any); ok {
+		if note, _ := tr["Note"].(string); note != "" {
+			more += " " + note
+		}
+	}
+	if note, _ := m["ByZoning"].(float64); note > 0 {
+		more += fmt.Sprintf(" %s paths were judged by zoning alone (no masking view known).", commas(note))
+	}
+	more += pfPlain(m)
 	if lose == 0 && red == 0 {
-		b, _ := json.Marshal(m)
-		return fmt.Sprintf("SANset's impact answer for %s: %s", what, string(b[:min(len(b), 600)]))
+		if _, isl := m["Transit"].(map[string]any); isl {
+			return fmt.Sprintf("No VM's HBA or array port is on %s.", what) + more
+		}
+		return fmt.Sprintf("Taking down %s cuts no VM off its storage and no VM loses a path.", what) + more
 	}
 	if lose == 0 {
-		return fmt.Sprintf("Taking down %s cuts no VM off its storage. %s VMs lose path redundancy until it is back.", what, commas(red))
+		return fmt.Sprintf("Taking down %s cuts no VM off its storage. %s VMs lose path redundancy until it is back.", what, commas(red)) + more
 	}
-	return fmt.Sprintf("Taking down %s cuts %s VMs off their storage, and %s more lose redundancy. Open the Impact page for the list.", what, commas(lose), commas(red))
+	return fmt.Sprintf("Taking down %s cuts %s VMs off their storage, and %s more lose redundancy. Open the Impact page for the list.", what, commas(lose), commas(red)) + more
+}
+
+// pfPlain is the PowerFlex verdict of an impact answer, as a sentence ("" without one).
+func pfPlain(m map[string]any) string {
+	pf, _ := m["PowerFlex"].(map[string]any)
+	v, _ := pf["Verdict"].(string)
+	say := map[string]string{
+		topology.PFSurvivable:     " PowerFlex: its data stays reachable on one copy and a rebuild starts; nothing is protected until it is back.",
+		topology.PFCheckFirst:     " PowerFlex: check first, the protection domain is not healthy now. Open the Impact page for why.",
+		topology.PFLoseAccess:     " PowerFlex: VMs on its pools lose access (two units of one protection domain down).",
+		topology.PFManagementOnly: " PowerFlex: management only, data I/O goes on.",
+	}[v]
+	return say
+}
+
+// askElements reads a what-if question as a one-line change plan (the
+// Change plan check's parser): the outage elements it names, and the names
+// it could not pin down ("FA-1D:4 (on which array?)").
+func (s *Server) askElements(ctx context.Context, q string) ([]topology.Element, []string) {
+	ref, err := s.Snaps.Acquire()
+	if err != nil {
+		return nil, nil
+	}
+	defer ref.Release()
+	names, err := ref.Snap.PlanNames(ctx)
+	if err != nil {
+		return nil, nil
+	}
+	var els []topology.Element
+	var unknown []string
+	for _, st := range parsePlan(strings.Join(strings.Fields(q), " "), names) {
+		unknown = append(unknown, st.Unknown...)
+		for _, t := range st.Targets {
+			if slices.Contains(topology.ImpactKinds, t.Kind) || t.Kind == "cluster" {
+				els = append(els, topology.Element{Kind: t.Kind, Value: t.Value})
+			}
+		}
+	}
+	return els, unknown
+}
+
+// planPlain is a check_change answer in one or two sentences.
+func planPlain(m map[string]any) string {
+	var out []string
+	if ss, ok := m["Summary"].([]any); ok {
+		for _, x := range ss {
+			if t, ok := x.(string); ok {
+				out = append(out, t)
+			}
+		}
+	}
+	if st, ok := m["Steps"].([]any); ok && len(st) == 1 {
+		if c, ok := st[0].(map[string]any); ok {
+			if f, _ := c["Finding"].(string); f != "" {
+				return f + " Open Change plan check for the list."
+			}
+		}
+	}
+	if len(out) == 0 {
+		return "SANset checked it as one change window. Open Change plan check for the list."
+	}
+	return strings.Join(out, " ") + " Open Change plan check for the list."
 }
 
 func lunPlain(naa string, m map[string]any) string {

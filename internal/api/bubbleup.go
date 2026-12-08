@@ -2,7 +2,7 @@ package api
 
 // What the slow VMs share (docs/bubbleup.md): the slow VMs now against all
 // VMs, over every attribute of their SAN path (vCenter, cluster, host, FI,
-// switch, ISL, array, director, front-end port, storage group, PowerFlex
+// HBA driver and firmware, switch, ISL, array, director, front-end port, storage group, PowerFlex
 // pool, ONTAP node and aggregate, datastore). An attribute most slow VMs
 // have and few VMs overall have is where to look first. The path attributes
 // are built once per snapshot (topology.PathAttrs); each answer is a count.
@@ -45,7 +45,7 @@ var attrLabel = map[string]string{
 	topology.AttrISL: "ISLs of switch", topology.AttrArray: "array", topology.AttrDirector: "director",
 	topology.AttrFEPort: "front-end port", topology.AttrSG: "storage group", topology.AttrPFSystem: "PowerFlex system",
 	topology.AttrPFPool: "PowerFlex pool", topology.AttrONTAP: "ONTAP cluster", topology.AttrONTAPNode: "ONTAP node",
-	topology.AttrONTAPAggr: "ONTAP aggregate",
+	topology.AttrONTAPAggr: "ONTAP aggregate", topology.AttrHBADriver: "HBA driver", topology.AttrHBAFW: "HBA firmware",
 }
 
 // attrName shows a value: array ids shortened, vCenter prefixes kept off.

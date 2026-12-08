@@ -549,7 +549,7 @@ func TestDemoDiagnosis(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
-	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
+	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, Events: demo.Events(e)}).Handler()
 	if len(e.Scenarios) < 40 {
 		t.Fatalf("scenarios: %+v", e.Scenarios)
 	}
@@ -630,6 +630,18 @@ func TestDemoMultipathAndEMS(t *testing.T) {
 		if !found {
 			t.Errorf("%s: planted host %s not among %+v", check, host, res.Rows)
 		}
+	}
+	// HBA versions: one cluster mixed, and the host page shows each HBA's model, driver and firmware.
+	var mixed struct {
+		Rows []struct{ Object, Detail string }
+	}
+	if code := get(t, h, "/api/checks/hba_mixed_cluster", &mixed); code != 200 || len(mixed.Rows) != 1 || mixed.Rows[0].Object != e.HBAMixedCluster() {
+		t.Errorf("hba_mixed_cluster %d: %+v, want %s", code, mixed.Rows, e.HBAMixedCluster())
+	}
+	hk := planted["mp_not_rr"]
+	var hd topology.HostDetail
+	if code := get(t, h, "/api/hosts/"+hk, &hd); code != 200 || len(hd.Fabric) == 0 || hd.Fabric[0].Driver == "" || hd.Fabric[0].Firmware == "" || hd.Fabric[0].Model == "" {
+		t.Errorf("host %s %d: HBAs %+v", hk, code, hd.Fabric)
 	}
 	var ev ontapEventsResp
 	if code := get(t, h, "/api/ontap/events?since=7d", &ev); code != 200 || ev.Total < 4 || ev.Active < 1 {

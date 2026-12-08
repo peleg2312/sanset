@@ -4,16 +4,19 @@ import "./fabric.css";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { SwitchConfig } from "./SwitchConfig";
 import { api, enc, fmtDateTime, num, qs, refLink, type Issue, type SwitchDetail, type SwitchPort } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
+import { LogEvents } from "../components/LogEvents";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { has, usePresent } from "../components/present";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveCheck } from "../components/LiveCheck";
+import { PortChannels } from "../components/PortChannels";
 import { ObjectNotes } from "../components/Memory";
 
 function when(iso: string): string {
@@ -28,7 +31,7 @@ function FabricTag({ f }: { f: string }) {
 type PortCell = { Port: string; State: string };
 type ProblemPort = { Switch: string; Fabric: string; Port: string; State: string; WWPN: string; Host: string; Attached: string; CRC: number | null; Util: number | null; TxWaitPct: number | null; Cause: string };
 type FabricSide = { Fabric: string; Switches: string[]; Ports: number; PortsUsed: number; Logins: number; Zones: number; Problems: number };
-type FabricHealth = {
+export type FabricHealth = {
   Sides: FabricSide[] | null; Symmetry: { HostsOneFabric: number; HBAsNotLoggedIn: number; Zones: Record<string, number> };
   Maps: Record<string, PortCell[]>; MapCounts?: Record<string, Record<string, number>>; Problems: ProblemPort[] | null; Hygiene: Record<string, number>; Examples: Issue[] | null; Metrics: boolean; Errors: string[] | null; PortsSeen: number;
   // Problems holds only the worst ports (default 200) of the fabric and kind asked for;
@@ -430,7 +433,7 @@ export function SwitchPage() {
     queryFn: ({ signal }) => api<{ Switches: FlowSwitch[] | null }>(`/api/flows${qs({ switch: name, limit: 1 })}`, signal),
     staleTime: 300_000,
   });
-  const [{ ports: which, port }, set] = useUrlState({ ports: "", port: "" });
+  const [{ ports: which, port, cfg }, set] = useUrlState({ ports: "", port: "", cfg: "" });
   const cells = hq.data?.Maps[name] ?? [];
   const health = useMemo(() => new Map(cells.map((c) => [c.Port, c.State])), [cells]);
   if (q.isPending) return <Loading what={name} />;
@@ -459,7 +462,7 @@ export function SwitchPage() {
           {fsw?.Available && <Link className="btn sm" to={`/flows?switch=${enc(name)}`}>Flows</Link>}
           <Link className="btn sm" to={`/impact?kind=switch&value=${enc(d.Name)}`}>Impact if down</Link>
         </div>
-        <Purpose text="One MDS switch: its ports, who is logged in on each, and which ports need a look." />
+        <Purpose text="One MDS switch: its ports, who is logged in on each, its port-channels and their members, and which ports need a look." />
       </div>
       <StaleNote types={["mds"]} switches={[d.Name]} />
       <div className="st-kpis sw-kpis">
@@ -487,6 +490,15 @@ export function SwitchPage() {
         </section>
       )}
 
+      {(d.PortChannels?.length || !d.PortChannelsKnown) && ports.some((p) => p.Port.toLowerCase().includes("port-channel")) && (
+        <section className="pn" aria-labelledby="h-pcs">
+          <div className="ph"><h2 id="h-pcs">Port-channels</h2><span className="note">member ports of each ISL; a member carrying more than its share is marked</span></div>
+          <div className="pb">
+            <PortChannels sw={d.Name} list={d.PortChannels ?? []} known={d.PortChannelsKnown ?? false} sel={port} pick={(p) => set({ port: p === port ? "" : p, ports: "" })} />
+          </div>
+        </section>
+      )}
+
       <section className="pn">
         <div className="ph">
           <h2>Ports</h2>
@@ -506,6 +518,8 @@ export function SwitchPage() {
         {port && <div className="lc-bar"><LiveCheck kind="switch_port" params={{ Switch: d.Name, Interface: port }} what={`${d.Name} ${port}`} /></div>}
         <PortTable sw={d.Name} ports={sorted} health={health} />
       </section>
+      <LogEvents params={{ switch: d.Name }} title="This switch's log" what="this switch" />
+      <SwitchConfig name={d.Name} day={cfg} pick={(day) => set({ cfg: day })} />
       <PathChanges related={`switch:${d.Name}`} what="this switch" />
     </div>
   );

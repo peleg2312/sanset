@@ -47,3 +47,31 @@ a note in its section; the rest still answers.
 
 SANset sends nothing. Anything inside the site that wants it (a mail job, Grafana's text panel, the AI brain)
 fetches `GET /api/report?format=md` with its own credentials, or calls the MCP tool `daily_report`.
+
+## Estate export (XLSX)
+
+The **Estate export** button on the Report page downloads `sanset-estate-<date>.xlsx`, like an RVTools or
+Live Optics export: `GET /api/export/estate.xlsx`. One sheet is also served as CSV:
+`GET /api/export/estate/<sheet>.csv` with `<sheet>` one of `vms`, `hosts`, `luns`, `groups`, `pools`, `ports`, `profile`.
+
+| Sheet | One row per | Columns |
+| --- | --- | --- |
+| VMs | VM | vCenter, cluster, host, home datastore, devices (NAA), arrays or systems, storage groups, fabric path (fabric:switch/port of its host's HBAs), fabrics, write and read latency p95 and average IOPS over 7 days |
+| Hosts | ESXi host | cluster, fabric interconnect, HBA WWPNs, fabric logins, VM and LUN counts |
+| LUNs | device (all platforms, array-only devices too) | use, platform, array or system, device, size and allocated GB, storage groups or pool, host, datastore and RDM counts, datastore names |
+| Storage groups | PowerMax storage group, PowerFlex volume, NetApp volume | pool or aggregate, devices, size and allocated GB, SDCs |
+| Pools capacity | pool | the Capacity page's numbers (90 days): used, total, used %, subscribed, growth per day, days until full |
+| Switch ports | MDS port | state, mode, speed, VSAN, logins, WWPNs, ESXi hosts |
+| Performance profile | PowerMax array, PowerFlex system, NetApp cluster | from 30 days of hourly averages: IOPS average, p95 and peak, MB/s average and p95, read %, average I/O size, peak hour (UTC), days of data. For refresh sizing |
+| About | | export time, topology build time, row counts, windows, notes (a metric read that failed) |
+
+How it is built: the workbook is written in Go with the standard library (`internal/xlsx`: `archive/zip` and
+XML, inline strings, a bold frozen header row and an autofilter per sheet). Rows stream from the snapshot into
+the response; memory holds only the per-VM numbers (three VictoriaMetrics reads, one map) and the hourly
+series of the profile (twelve range reads, 720 points per array). At most 2 exports run at once per api pod.
+Full demo scale (36k VMs, 2,540 hosts, 37k devices): 4.7 s, a 4 MB file. Without a metrics store the
+latency, IOPS, pools and profile columns stay empty and About says so.
+
+Assumptions to check on site: the PowerFlex profile sums `sanset_powerflex_volume_*` by `system`; NetApp sums
+Harvest's `lun_read_ops`/`lun_write_ops`/`lun_read_data`/`lun_write_data` by `cluster` (the same metrics
+the diagnosis reads for I/O mix).

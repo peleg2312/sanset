@@ -69,3 +69,12 @@ test("DST days in Israel: clock changes show local wall time", { skip: !inIsrael
   assert.equal(fmtTime("2026-03-26T23:59:00Z"), "01:59");
   assert.equal(fmtTime("2026-03-27T00:00:00Z"), "03:00");
 });
+
+test("a source's numbers age: none when it never answered", async () => {
+  const { ageText, numbersAge } = await import("../src/stalelate.ts");
+  assert.equal(numbersAge(null), "");
+  assert.equal(numbersAge(undefined), "");
+  assert.equal(numbersAge(0), " Its numbers are 0 min old.");
+  assert.equal(numbersAge(21 * 60), " Its numbers are 21 min old.");
+  assert.equal(ageText(3 * 3600), "3 h");
+});

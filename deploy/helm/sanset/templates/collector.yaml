@@ -1,3 +1,4 @@
+{{- include "sanset.defaults" . }}
 {{- $n := include "sanset.name" . -}}
 {{- $sel := dict "ctx" $ "component" "collector" -}}
 apiVersion: v1
@@ -115,6 +116,9 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/sanset/config, readOnly: true}
             - {name: secrets, mountPath: /etc/sanset/secrets, readOnly: true}
+            # The api's session key: the brain access key when the brain's GitLab
+            # project needs no token, so /brain.json is never open (docs/brain.md).
+            - {name: session, mountPath: /etc/sanset/session, readOnly: true}
             {{- include "sanset.settingsMount" . | nindent 12 }}
             {{- include "sanset.brainMount" . | nindent 12 }}
             {{- if or .Values.credentials.caSecret .Values.credentials.caConfigMap }}
@@ -128,6 +132,8 @@ spec:
           configMap: {name: {{ $n }}-config}
         - name: secrets
           secret: {secretName: {{ .Values.credentials.existingSecret }}, defaultMode: 0440}
+        - name: session
+          secret: {secretName: {{ include "sanset.sessionSecret" . }}, defaultMode: 0440, optional: true}
         {{- include "sanset.settingsVolume" . | nindent 8 }}
         {{- include "sanset.brainVolume" . | nindent 8 }}
         {{- if .Values.credentials.caSecret }}
@@ -138,7 +144,7 @@ spec:
           configMap: {name: {{ .Values.credentials.caConfigMap }}}
         {{- end }}
         - name: kuparashit
-          {{- toYaml .Values.kuparashit.volume | nindent 10 }}
+          {{- include "sanset.kuparashitVolume" . | nindent 10 }}
         - name: tmp
           emptyDir: {}
   volumeClaimTemplates:

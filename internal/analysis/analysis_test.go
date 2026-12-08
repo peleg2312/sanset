@@ -207,4 +207,40 @@ func TestAttribute(t *testing.T) {
 	if a := Attribute(lat, Load{IOPS: flat}, []Candidate{{Name: "quiet", Load: Load{IOPS: quiet}}}, AttribOpts{}); a.Verdict != "unclear" {
 		t.Errorf("nobody rose: %s", a.Verdict)
 	}
+	// A neighbour that went from 1 to 2 IOPS rose x2 with the latency but
+	// adds nothing: seen live as a "who is hurting it" VM (IOPS 1 -> 2).
+	tiny := steps(n, at-2, 1, 2)
+	if a := Attribute(lat, Load{IOPS: flat}, []Candidate{{Name: "tiny", Kind: "vm", Load: Load{IOPS: tiny}}}, AttribOpts{}); a.Verdict != "unclear" || len(a.Suspects) != 0 {
+		t.Errorf("tiny riser counted: %s %+v", a.Verdict, a.Suspects)
+	}
+	// Only MB/s known: 5 MB/s more counts, 1 MB/s more does not.
+	if a := Attribute(lat, Load{IOPS: flat}, []Candidate{{Name: "mbs", Load: Load{MBs: steps(n, at-2, 10, 40)}}, {Name: "mbs-tiny", Load: Load{MBs: steps(n, at-2, 0.5, 1.5)}}}, AttribOpts{}); len(a.Suspects) != 1 || a.Suspects[0].Name != "mbs" {
+		t.Errorf("MB/s floor: %+v", a.Suspects)
+	}
+}
+
+func TestPCMemberRule(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		vals []float64
+		want []string
+	}{
+		{"four members, one carries the load", []float64{0.08, 0.07, 0.64, 0.09}, []string{"m2"}},
+		{"four members, even", []float64{0.55, 0.6, 0.58, 0.62}, nil},
+		{"four members, all quiet but one at 15%", []float64{0.01, 0.02, 0.15, 0.01}, nil},
+		{"eight members, one at 2.5x", []float64{0.3, 0.32, 0.31, 0.29, 0.3, 0.33, 0.3, 0.78}, []string{"m7"}},
+		{"two members, one idle", []float64{0.05, 0.45}, []string{"m1"}},
+		{"two members, both busy", []float64{0.35, 0.6}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := Outliers(Group{Kind: "pc-member", Key: "mds-a1 port-channel1", Members: members(c.vals...)}, PCMemberRule)
+			var names []string
+			for _, o := range got {
+				names = append(names, o.Member)
+			}
+			if fmt.Sprint(names) != fmt.Sprint(c.want) {
+				t.Errorf("got %v, want %v (%+v)", names, c.want, got)
+			}
+		})
+	}
 }

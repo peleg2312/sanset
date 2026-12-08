@@ -6,6 +6,7 @@ import { enc, issueText, num, type HBAHop } from "../api";
 import { Failed } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
 import "./vm.css";
+import { LogEvents } from "../components/LogEvents";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
@@ -20,6 +21,11 @@ function hbaState(hop: HBAHop): HBAState {
   if (!hop.Switch) return { hop, ok: false, why: "Not logged in to any polled switch", short: "Not logged in" };
   if (hop.Zones === 0) return { hop, ok: false, why: "Logged in, but in no active zone", short: "In no zone" };
   return { hop, ok: true, why: "Yes", short: "Yes" };
+}
+
+/** "Cisco VIC 1440 · nfnic 5.0.0.43 · fw 5.2(3c)", or "" when the export gives none. */
+function hbaText(h: HBAHop): string {
+  return [h.Model, h.Driver, h.Firmware ? `fw ${h.Firmware}` : ""].filter(Boolean).join(" · ");
 }
 
 export function HostPage() {
@@ -135,7 +141,7 @@ export function HostPage() {
               <tbody>
                 {states.map(({ hop, ok, why, short }) => (
                   <tr key={hop.WWPN} className={ok ? undefined : "hot"}>
-                    <td className="mono">{hop.WWPN}</td>
+                    <td><span className="mono">{hop.WWPN}</span>{hbaText(hop) && <span className="sub" title="Model, driver and firmware from the kuparashit esx export">{hbaText(hop)}</span>}</td>
                     <td>{hop.Fabric ? <span className={`tag ${hop.Fabric === "B" ? "lane-b" : "lane-a"}`}>{hop.Fabric}</span> : "?"}</td>
                     <td>{ok ? "Yes" : <b className="crit" title={why}>{short}</b>}</td>
                     <td style={{ whiteSpace: "nowrap" }}>
@@ -186,6 +192,7 @@ export function HostPage() {
         </section>
       </div>
 
+      <LogEvents params={{ host: d.Name }} title="This host's storage log" what="this host" />
       <PathChanges related={`host:${d.VC}/${d.Name}`} what="this host's storage paths" />
 
       {issues.length > 0 && (

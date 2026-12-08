@@ -5,7 +5,7 @@ All timings are estimates for this estate; replace them with `sanset probe` resu
 
 | Source | Every 5 min | Hourly / on change | Parallel | Estimated cycle |
 |---|---|---|---|---|
-| Aria / VCF Operations (2 instances, ~41k objects) | `POST /suite-api/api/resources/stats/query`, ~1,000 resource IDs per call, explicit statKeys (~8: disk latency avg + peak, IOPS, throughput), `metrics: true`, `begin` = last successful end | Resource ID list (with each VM's `VMEntityVCID`) and the vCenter adapter instances (`VCURL`, `VMEntityVCID`), one short list | 2 calls per Aria | 45–90 s |
+| Aria / VCF Operations (2 instances, ~41k objects) | `POST /suite-api/api/resources/stats/query`, ~1,000 resource IDs per call, explicit statKeys (~8: disk latency avg + peak, IOPS, throughput), `metrics: true`, `begin` = last successful end minus one interval, or the newest sample of a vCenter published late (up to 30 min) | Resource ID list (with each VM's `VMEntityVCID`) and the vCenter adapter instances (`VCURL`, `VMEntityVCID`), one short list | 2 calls per Aria | 45–90 s |
 | Unisphere (5 servers, 24 arrays) | Enhanced API (10.1+): `GET /univmax/rest/v1/systems/{id}/performance-categories/{StorageGroup,FEPort,SRP,FEDirector}` with select/filter; read just after the 5-min interval closes | `GET /univmax/rest/v1/systems/{id}/volumes` and `/storage-groups` with select, paged; staggered across the hour; masking for impact: `/masking-views` (id, storage group, port group, host or host group), `/port-groups` (id, ports), `/hosts` (id, initiators), `/host-groups` (id, hosts), 4 calls per array per hour, best effort, last good kept; a Unisphere without these objects (404) falls back to classic `/sloprovisioning/symmetrix/{id}/maskingview`, `/portgroup/{id}`, `/host/{id}`, `/hostgroup/{id}` at most 400 calls per array per hour, details cached and the oldest refreshed first; SRDF groups, replicated storage groups and snapshot counts via the classic replication API (GETs, at most 200 SGs per array per hour, docs/replication.md); RDFA category every 5 min only on arrays with SRDF/A | 1 session per Unisphere (Dell limit: 5 clients, 50 GET/s) | 30–60 s |
 | ONTAP via Harvest (18 clusters) | RestPerf, objects trimmed to what SANset shows (volume, lun, node, aggr, fcp, lif) | Rest collector (adds SnapMirror for the replication page; Aggregate for capacity). SANset reads the LUN, volume and FC LIF labels from VictoriaMetrics hourly for the topology, never ONTAP itself | 1 poller per cluster group, jitter | 10–40 s per cluster |
 | PowerFlex (20 systems) | One bulk statistics call per system (verify `querySelectedStatistics` on the gateway version) | Inventory via the delta mechanism | 5 at a time | 10–20 s total |
@@ -15,6 +15,12 @@ All timings are estimates for this estate; replace them with `sanset probe` resu
 | UCS Central | — | Daily, plus on demand for one host | 1 | — |
 
 Per-device PowerMax metrics and per-path detail: on demand only, through the per-source queue.
+
+PowerMax identity: a device's NAA is its `effective_wwn` (what hosts see). An SRDF/Metro R2 or a migration
+target answers with another device's WWN, so two devices on two arrays share one NAA; the LUN's device is the
+one whose own `wwn` it is (the R1). An array that two Unisphere servers both see as local is stored once in the
+topology (first source by name); its metrics come in twice (one `instance` each), so every per-group number is
+read with `max by`, never summed across instances.
 Caps, busy-answer slow-down and measured calls per minute: docs/source-load.md.
 
 ## ONTAP FC LIFs

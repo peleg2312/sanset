@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -119,8 +120,15 @@ type VMKey struct{ VC, Name string }
 // VMKeys returns every VM that matches the filter, by name. The API sorts
 // these by a metric (latency, IOPS) and then asks ListVMs for one page.
 func (s *Snapshot) VMKeys(ctx context.Context, f VMFilter) ([]VMKey, error) {
+	return s.VMKeysSorted(ctx, f, "")
+}
+
+// VMKeysSorted is VMKeys in a VM list order (ListVMs' sort keys: name, vc,
+// cluster, ...; "" is by name), ties by vCenter.
+func (s *Snapshot) VMKeysSorted(ctx context.Context, f VMFilter, sort string) ([]VMKey, error) {
 	w, args := vmWhere(f)
-	rows, err := s.db.QueryContext(ctx, "SELECT c.name, v.name FROM vms v JOIN vcenters c ON c.id = v.vc_id"+w+" ORDER BY v.name, c.name", args...)
+	ob := orderBy(sort, vmOrder, "v.name") + ", c.name"
+	rows, err := s.db.QueryContext(ctx, "SELECT c.name, v.name FROM vms v JOIN vcenters c ON c.id = v.vc_id"+w+" ORDER BY "+ob, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +142,12 @@ func (s *Snapshot) VMKeys(ctx context.Context, f VMFilter) ([]VMKey, error) {
 		out = append(out, k)
 	}
 	return out, rows.Err()
+}
+
+// vmOrder is the VM list's sort keys (columns of vms v and vcenters c).
+var vmOrder = map[string]string{
+	"name": "v.name", "vc": "c.name, v.name", "cluster": "v.cluster, v.host_name, v.name", "host": "v.host_name, v.name", "datastore": "v.ds_name, v.name",
+	"rdms": "v.rdm_count, v.name", "fabrics": "COALESCE(v.fabrics,0), v.name",
 }
 
 // ListVMs returns one page of VMs and the total that match.
@@ -150,10 +164,7 @@ func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, in
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) "+cfrom+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	ob := orderBy(p.Sort, map[string]string{
-		"name": "v.name", "vc": "c.name, v.name", "cluster": "v.cluster, v.host_name, v.name", "host": "v.host_name, v.name", "datastore": "v.ds_name, v.name",
-		"rdms": "v.rdm_count, v.name", "fabrics": "COALESCE(v.fabrics,0), v.name",
-	}, "v.name")
+	ob := orderBy(p.Sort, vmOrder, "v.name")
 	q := `SELECT c.name, v.name, COALESCE(h.cluster,''), COALESCE(h.name,''), COALESCE(d.name,''), COALESCE(d.naa,''),
   v.rdm_count, v.path_count,
   (SELECT count(*) FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0), COALESCE(v.fabrics, 0) ` +
@@ -354,6 +365,8 @@ type HBAHop struct {
 	WWPN, Fabric, Switch, Port string
 	Zones                      int
 	UCSDomain, FISide, Profile string
+	// Model, Driver, Firmware: from the kuparashit esx export when it has them (hba_info), else "".
+	Model, Driver, Firmware string
 }
 
 // Host returns one host, or sql.ErrNoRows.
@@ -370,15 +383,17 @@ FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`,
 	// Each HBA with its fabric hop, FI and zone count in one query (wwpn_hop
 	// and ucs_vhbas hold at most one row per WWPN).
 	hr, err := s.db.QueryContext(ctx, `SELECT b.wwpn, COALESCE(hop.fabric,''), COALESCE(hop.switch,''), COALESCE(hop.port,''),
-  COALESCE(u.domain,''), COALESCE(u.fi,''), COALESCE(u.profile,''), (SELECT count(*) FROM zone_members z WHERE z.wwpn = b.wwpn)
+  COALESCE(u.domain,''), COALESCE(u.fi,''), COALESCE(u.profile,''), (SELECT count(*) FROM zone_members z WHERE z.wwpn = b.wwpn),
+  COALESCE(i.model,''), COALESCE(i.driver,''), COALESCE(i.firmware,'')
 FROM hbas b LEFT JOIN wwpn_hop hop ON hop.wwpn = b.wwpn LEFT JOIN ucs_vhbas u ON u.wwpn = b.wwpn
+LEFT JOIN hba_info i ON i.wwpn = b.wwpn AND i.host_id = b.host_id
 WHERE b.host_id = ? ORDER BY b.wwpn`, id)
 	if err != nil {
 		return nil, err
 	}
 	for hr.Next() {
 		var h HBAHop
-		if err := hr.Scan(&h.WWPN, &h.Fabric, &h.Switch, &h.Port, &h.UCSDomain, &h.FISide, &h.Profile, &h.Zones); err != nil {
+		if err := hr.Scan(&h.WWPN, &h.Fabric, &h.Switch, &h.Port, &h.UCSDomain, &h.FISide, &h.Profile, &h.Zones, &h.Model, &h.Driver, &h.Firmware); err != nil {
 			hr.Close()
 			return nil, err
 		}
@@ -543,7 +558,7 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 // a LUN row shows, and lunSizeSQL its size: the datastore's, else the PowerMax
 // or PowerFlex volume's. The builder stores them in luns.pm_array, pm_group
 // and size_bytes (addCounts); reads use those columns.
-const lunArraySQL = "COALESCE((SELECT m.array FROM pmax_volumes m WHERE m.lun_id = l.id LIMIT 1), '')"
+const lunArraySQL = "COALESCE((SELECT m.array FROM pmax_volumes m WHERE m.lun_id = l.id ORDER BY m.id LIMIT 1), '')"
 const lunGroupSQL = "COALESCE((SELECT min(g.sg) FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = l.id), '')"
 
 const lunSizeSQL = `COALESCE((SELECT max(d.size_bytes) FROM datastores d WHERE d.naa = l.naa),
@@ -557,6 +572,14 @@ type LUNKey struct{ NAA, Array, Group string }
 // LUNKeys returns every LUN that matches the filter, in NAA order, with the
 // storage group its row shows. The API sorts these by that group's latency or IOPS.
 func (s *Snapshot) LUNKeys(ctx context.Context, f LUNFilter) ([]LUNKey, error) {
+	if lunIndexed(f) {
+		return s.lunKeysIndexed(ctx, f)
+	}
+	return s.lunKeysSQL(ctx, f)
+}
+
+// lunKeysSQL is LUNKeys through SQLite, for any filter.
+func (s *Snapshot) lunKeysSQL(ctx context.Context, f LUNFilter) ([]LUNKey, error) {
 	w, args, _, none := lunWhere(f)
 	if none {
 		return nil, nil
@@ -586,6 +609,14 @@ func (s *Snapshot) LUNOrder(ctx context.Context, f LUNFilter, sort string) ([]st
 	if col == "" {
 		return nil, fmt.Errorf("cannot order LUNs by %q", sort)
 	}
+	if lunIndexed(f) {
+		return s.lunOrderIndexed(ctx, f, sort)
+	}
+	return s.lunOrderSQL(ctx, f, sort, col)
+}
+
+// lunOrderSQL is LUNOrder through SQLite, for any filter.
+func (s *Snapshot) lunOrderSQL(ctx context.Context, f LUNFilter, sort, col string) ([]string, error) {
 	w, args, _, none := lunWhere(f)
 	if none {
 		return nil, nil
@@ -656,7 +687,7 @@ func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow,
   l.vm_count,
   COALESCE((SELECT group_concat(name, ', ') FROM (SELECT DISTINCT d.name FROM ds_devices dd JOIN datastores d ON d.id = dd.ds_id WHERE dd.naa = l.naa LIMIT 5)),''),
   l.size_bytes,
-  COALESCE((SELECT m.array || char(9) || m.dev_id FROM pmax_volumes m WHERE m.lun_id = l.id LIMIT 1), ''),
+  COALESCE((SELECT m.array || char(9) || m.dev_id FROM pmax_volumes m WHERE m.lun_id = l.id ORDER BY m.id LIMIT 1), ''),
   l.pm_group,
   COALESCE((SELECT group_concat(name, ', ') FROM (SELECT v.name FROM vm_rdms r JOIN vms v ON v.id = r.vm_id WHERE r.lun_id = l.id ORDER BY v.name LIMIT 3)), ''),
   l.sys, l.vol
@@ -744,7 +775,7 @@ func (s *Snapshot) pmaxVolume(ctx context.Context, naa string) (*PMVolume, error
 	var v PMVolume
 	var id int64
 	err := s.db.QueryRowContext(ctx, `SELECT m.id, m.source, m.array, m.dev_id, COALESCE(m.name,''), COALESCE(m.size_bytes,0)
-FROM pmax_volumes m JOIN luns l ON l.id = m.lun_id WHERE l.naa = ? LIMIT 1`, naa).Scan(&id, &v.Unisphere, &v.Array, &v.Device, &v.Name, &v.SizeBytes)
+FROM pmax_volumes m JOIN luns l ON l.id = m.lun_id WHERE l.naa = ? ORDER BY m.id LIMIT 1`, naa).Scan(&id, &v.Unisphere, &v.Array, &v.Device, &v.Name, &v.SizeBytes)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -1203,7 +1234,15 @@ func likeEscape(s string) string {
 func likePrefix(s string) string { return likeEscape(s) + "%" }
 
 // sqlQuote quotes a string literal for SQLite (used only for ORDER BY ranks; values are also bound in WHERE).
-func sqlQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", "''") + "'" }
+// sqlQuote is v as an SQL string literal. SQLite ends the statement text at
+// a NUL, so a value holding one (a pasted or crafted URL) is written as a
+// blob cast to text: same value, no truncated statement.
+func sqlQuote(v string) string {
+	if strings.IndexByte(v, 0) >= 0 {
+		return "CAST(x'" + hex.EncodeToString([]byte(v)) + "' AS TEXT)"
+	}
+	return "'" + strings.ReplaceAll(v, "'", "''") + "'"
+}
 
 // PowerFlexVolume is the PowerFlex volume behind a device (eui.…), or nil.
 func (s *Snapshot) PowerFlexVolume(ctx context.Context, naa string) (*PFVolume, error) {

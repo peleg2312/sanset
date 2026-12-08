@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { arrayLabel, enc, latState, ms, ratio, shortNAA, type FEPortHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VolumeHealth } from "../api";
+import { arrayLabel, enc, latState, ms, ratio, shortNAA, type FEPortHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VMDetail, type VolumeHealth } from "../api";
+import { boxDevices, dsName } from "../vmds";
 
 // The SAN path, drawn as one SVG: VM and ESXi host on the left, one lane per
 // fabric in the middle (a row per HBA: HBA, fabric interconnect, MDS port,
@@ -52,7 +53,9 @@ export function disksOf(paths: PathRow[]): Disk[] {
     d.paths++;
     if (p.HostSeesLUN) {
       d.seen++;
-      if (p.Switch || p.WWPN === "" || p.FabricPolled === false) d.up++;
+      // Zoned only to ports outside the device's port group: no path, as impact counts it.
+      const unmasked = !!p.WWPN && (p.Targets ?? []).length === 0 && (p.Unmasked ?? []).length > 0;
+      if (!unmasked && (p.Switch || p.WWPN === "" || p.FabricPolled === false)) d.up++;
       if (p.Switch && p.Fabric && !d.fabrics.includes(p.Fabric)) d.fabrics.push(p.Fabric);
       if (p.WWPN === "" && !d.fabrics.includes("IP")) d.fabrics.push("IP");
     }
@@ -143,6 +146,13 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
     // One lane per HBA for every disk: the ports it is zoned to for any of them.
     const tseen = new Set<string>();
     const p = { ...p0, Targets: ps.flatMap((x) => x.Targets ?? []).filter((t) => !tseen.has(t.WWPN) && !!tseen.add(t.WWPN)) };
+    // Zoned ports in no port group of any of these devices: they carry none of their I/O, so they are not drawn.
+    const useen = new Set<string>();
+    const unmasked = ps.flatMap((x) => x.Unmasked ?? []).filter((t) => !tseen.has(t.WWPN) && !useen.has(t.WWPN) && !!useen.add(t.WWPN));
+    const pgs = [...new Set(ps.flatMap((x) => x.PortGroups ?? []))].sort();
+    const outside = unmasked.length
+      ? `; zoned but not in port group ${pgs.join(", ") || "?"} (no I/O for these disks): ${unmasked.map((t) => t.FEPort || t.WWPN).join(", ")}`
+      : "";
     // The ONTAP cluster the NetApp LIFs belong to, when this HBA reaches one NetApp cluster's LUNs.
     const naCl = [...new Set(ps.flatMap((x) => (x.NetApp ? [x.NetApp.Cluster] : [])))];
     const lif = naCl.length === 1 ? `${naCl[0]} LIF` : "NetApp LIF";
@@ -183,7 +193,7 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
           label: t.Switch ? `${t.Switch} ${t.SwitchPort}` : "not logged in",
           // the LIF alone: the card has room for ~17 characters, and the NetApp volume card names the cluster
           value: `${t.FEPort || t.LIF || lif}${more}`,
-          title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : t.LIF ? `NetApp ${t.Cluster} SVM ${t.SVM} FC LIF ${t.LIF}${t.HomeNode ? ` (home ${t.HomeNode} ${t.HomePort ?? ""})`.replace(" )", ")") : ""}` : `NetApp ONTAP FC LIF${naCl.length ? ` (${naCl.join(", ")}, from the LUNs on this HBA)` : ""}`} ${t.WWPN}, zone ${t.Zone}${extra > 0 ? `; ${extra} more zoned port${extra > 1 ? "s" : ""}, the worst is shown` : ""}`,
+          title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : t.LIF ? `NetApp ${t.Cluster} SVM ${t.SVM} FC LIF ${t.LIF}${t.HomeNode ? ` (home ${t.HomeNode} ${t.HomePort ?? ""})`.replace(" )", ")") : ""}` : `NetApp ONTAP FC LIF${naCl.length ? ` (${naCl.join(", ")}, from the LUNs on this HBA)` : ""}`} ${t.WWPN}, zone ${t.Zone}${extra > 0 ? `; ${extra} more port${extra > 1 ? "s" : ""}, the worst is shown` : ""}${outside}`,
           sub: h.sub, state: h.state, to: t.Switch ? `/fabric/${enc(t.Switch)}` : undefined,
         };
       }
@@ -191,11 +201,12 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
         score: t.Switch ? swScore(ports, t.Switch, t.SwitchPort) : 0,
         at: t.Switch ? `port:${t.Switch} ${t.SwitchPort}` : undefined,
         label: t.Switch ? `${t.Switch}${extra > 0 ? ` +${extra}` : ""}` : extra > 0 ? `Array port +${extra}` : "Array port", value: t.Switch ? t.SwitchPort : shortW(t.WWPN),
-        title: `${t.Vendor === "netapp" ? "NetApp LIF " : t.FEPort ? `PowerMax ${t.FEPort} ` : ""}${t.WWPN}, zone ${t.Zone}`, sub: th.sub, state: th.state, to: t.Switch ? `/fabric/${enc(t.Switch)}` : undefined,
+        title: `${t.Vendor === "netapp" ? "NetApp LIF " : t.FEPort ? `PowerMax ${t.FEPort} ` : ""}${t.WWPN}, zone ${t.Zone}${outside}`, sub: th.sub, state: th.state, to: t.Switch ? `/fabric/${enc(t.Switch)}` : undefined,
       };
     };
     if (targets.length === 0) {
       const none: Card = !p.Switch ? { label: "Array port", value: "unknown", sub: "", state: "unknown" }
+        : unmasked.length ? { at: `pg:${wwpn}`, label: "Array port", value: "not in port group", sub: `${unmasked.length} zoned, none masked`, state: "crit", title: `Zoned to ${unmasked.map((t) => t.FEPort || t.WWPN).join(", ")}, none in port group ${pgs.join(", ") || "?"}: this HBA has no path to these disks` }
         : !p.ZonesRead ? { label: "Array port", value: "zones not read", sub: `fabric ${fabric || "?"}`, state: "unknown" }
           : { at: `zone:${wwpn}`, label: "Array port", value: "no zone", sub: "HBA in no active zone", state: "crit" };
       rows.push({ key: wwpn, fabric, wwpn, hba, fi, port, target: none, state: worst(hba.state, port.state, none.state === "unknown" ? "ok" : none.state) });
@@ -235,6 +246,10 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
     if (r.target.state === "crit" && r.target.at?.startsWith("zone:") && !seenHBA.has(`z${r.wwpn}`)) {
       seenHBA.add(`z${r.wwpn}`);
       out.push({ state: "crit", at: r.target.at, title: `HBA ${r.wwpn}`, text: "is logged in but in no active zone: it reaches no array port." });
+    }
+    if (r.target.state === "crit" && r.target.at?.startsWith("pg:") && !seenHBA.has(`g${r.wwpn}`)) {
+      seenHBA.add(`g${r.wwpn}`);
+      out.push({ state: "crit", at: r.target.at, title: `HBA ${r.wwpn}`, text: "is zoned only to array ports outside the device's port group (masking view): it has no path to it." });
     }
   }
   const seenPort = new Set<string>();
@@ -311,7 +326,7 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
   const bad = (pre: string) => problems.some((p) => p.at.startsWith(pre));
   if (!bad("hba:") && rows.length) clean.push(`${new Set(rows.map((r) => r.wwpn)).size} HBAs logged in`);
   if (!bad("port:") && hops?.Ports?.length) clean.push(`${hops.Ports.length} switch ports within normal`);
-  if (!bad("zone:") && rows.some((r) => r.target.at?.startsWith("port:"))) clean.push("every HBA zoned");
+  if (!bad("zone:") && !bad("pg:") && rows.some((r) => r.target.at?.startsWith("port:"))) clean.push("every HBA zoned");
   if (!bad("group:") && hops?.Groups?.length) clean.push(`${seenG.size} storage group${seenG.size === 1 ? "" : "s"} within normal`);
   if (!bad("dev:") && ds.length) clean.push(ds.length === 1 ? "host sees the LUN" : `host sees all ${ds.length} LUNs`);
   if (!rows.length && ds.some((d) => d.ip)) clean.push("PowerFlex reached over IP");
@@ -330,7 +345,7 @@ function pauseOffscreen(el: SVGSVGElement | null) {
 }
 
 export function SanPath(props: {
-  vm: { VC: string; Name: string; Host: string; Datastore: string };
+  vm: { VC: string; Name: string; Host: string; Datastore: string } & Pick<VMDetail, "Datastores">;
   paths: PathRow[];
   disks: Disk[];
   selected: string; // naa, or "" for every disk
@@ -447,8 +462,8 @@ export function SanPath(props: {
       pick: one ? undefined : ds[0].naa,
       group,
       device: one
-        ? { at: `dev:${one.naa}`, label: devLabel(one), value: devValue(one), title: one.naa, sub: one.seen < one.paths ? "host does not see it" : one.via === "rdm" ? "raw device map" : vm.Datastore, state: devState, to: `/luns/${enc(one.naa)}` }
-        : { at: hidden[0] ? `dev:${hidden[0].naa}` : undefined, label: `${ds.length} LUNs`, value: ds.some((d) => d.via === "datastore") ? `${ds.length - 1} RDM + DS` : `${ds.length} RDMs`, sub: hidden.length ? `${hidden.length} not seen by host` : "select to list", state: devState },
+        ? { at: `dev:${one.naa}`, label: devLabel(one), value: devValue(one), title: one.naa, sub: one.seen < one.paths ? "host does not see it" : one.via === "rdm" ? "raw device map" : dsName(vm, one.naa, vm.Datastore), state: devState, to: `/luns/${enc(one.naa)}` }
+        : { at: hidden[0] ? `dev:${hidden[0].naa}` : undefined, label: `${ds.length} LUNs`, value: boxDevices(ds), sub: hidden.length ? `${hidden.length} not seen by host` : "select to list", state: devState },
     });
   }
   if (gk.length > MAXR) {
@@ -575,7 +590,7 @@ export function SanPath(props: {
         );
         return;
       }
-      const broken = r.hba.state === "crit" || r.target.at?.startsWith("zone:");
+      const broken = r.hba.state === "crit" || r.target.at?.startsWith("zone:") || r.target.at?.startsWith("pg:");
       lines.push(<path key={`ln-${r.key}`} className={broken ? undefined : "ln"} pathLength={1} d={route(sx, midY, sx + 10.5, cy, ex)} stroke={broken ? "#cf3f1c" : fc.stroke} strokeWidth={3} strokeDasharray={broken ? "6 6" : undefined} fill="none" strokeLinecap="round" />);
       if (!broken) {
         lines.push(<g key={`fl-${r.key}`} clipPath="url(#sp-flclip)"><path className="fl" d={`M${cx(2) - 16},${cy} L${ex},${cy}`} stroke="#fff" strokeWidth={1.6} fill="none" /></g>);
