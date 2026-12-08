@@ -540,6 +540,37 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "capacity_surges", Title: "Capacity surges in the last 3 hours",
+		Uses: []string{config.TypeUnisphere, config.TypePowerFlex},
+		Description: "Pools (PowerMax SRP, PowerFlex pool, ONTAP aggregate) that grew far more in the last 3 hours than usual (at least surge_tb TiB or surge_pct % of the pool, " +
+			"and 4x the usual 3-hour growth), with the storage groups or FlexVols that grew and the OpenShift claims on them. Text is one line per surge. Empty Surges = none.",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/capacity/surges", nil)
+		},
+	},
+	{
+		Name: "pvc_fullness", Title: "OpenShift PVCs full or barely used",
+		Uses:        []string{config.TypeOCP},
+		Description: "OpenShift claims whose filesystem is nearly full (pvc_full_pct, an application problem the array cannot see) or big and barely used (reclaim hint), from each cluster's Prometheus. Clusters lists the clusters that report it.",
+		Schema:      obj(map[string]any{"limit": pInt("rows of each list, default 25, at most 100")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			v, err := s.get(ctx, "/api/ocp/pvcfull", nil)
+			if err != nil {
+				return nil, err
+			}
+			if m, ok := v.(map[string]any); ok {
+				n := a.num("limit", 25, 100)
+				for _, k := range []string{"Full", "Empty"} {
+					if l, ok := m[k].([]any); ok {
+						m[k] = l[:min(len(l), n)]
+					}
+				}
+			}
+			return v, nil
+		},
+	},
+	{
 		Name: "capacity_by_owner", Title: "Capacity by owner",
 		Uses:        []string{config.TypeUnisphere, config.TypePowerFlex},
 		Description: "Allocated capacity per owner (from the storage group name, else who uses it) or, with view=groups, per storage group / volume.",

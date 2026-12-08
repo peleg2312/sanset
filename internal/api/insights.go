@@ -194,9 +194,6 @@ type storedSet struct {
 	obj      map[string]float64 // storage families: kind\x00system\x00id
 	vmW, vmR map[string]float64 // VM write and read normals, keyed like vmKeyOf (not canon'd)
 	kinds    map[string]bool    // kinds with at least one baseline: absent from a kind that has some = too young
-	// seas: hour-of-week normals of the storage families (anomaly.go), keyed
-	// like obj; absent = learning.
-	seas map[string]Normal
 }
 
 // normCacheTTL is how long the stored baselines are kept (they change every 6 h).
@@ -214,7 +211,6 @@ func (s *Server) stored() (*storedSet, error) {
 			return nil, err
 		}
 		st := &storedSet{obj: map[string]float64{}, vmW: map[string]float64{}, vmR: map[string]float64{}, kinds: map[string]bool{}}
-		st.seas = s.seasonalStored(ctx)
 		for k, v := range m {
 			kind, rest, _ := strings.Cut(k, "\x00")
 			_, id, _ := strings.Cut(rest, "\x00")
@@ -235,7 +231,16 @@ func (s *Server) stored() (*storedSet, error) {
 // seasonalStored reads the stored hour-of-week normals of storage groups
 // and volumes (not VMs: the VM page reads its own). Written hourly; a
 // normal older than 2 hours is not this hour's.
-func (s *Server) seasonalStored(ctx context.Context) map[string]Normal {
+func (s *Server) seasonalStored() map[string]Normal {
+	m, _ := s.seasCache.getTTL("all", normCacheTTL, func() (map[string]Normal, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return s.readSeasonal(ctx), nil
+	})
+	return m
+}
+
+func (s *Server) readSeasonal(ctx context.Context) map[string]Normal {
 	key := func(l map[string]string) string { return normKey(l["kind"], l["system"], l["id"]) }
 	out := map[string]Normal{}
 	mean, err := s.instant(ctx, `last_over_time(`+NormalMetric+`{kind!="vm"}[2h])`, key)
@@ -404,10 +409,7 @@ func (s *Server) loadInsights(ctx context.Context) (*insightsResp, error) {
 	}}
 	// Stored baselines first: one cheap read for every family.
 	stored, serr := s.storedNormals(ctx)
-	var seas map[string]Normal
-	if st, err := s.stored(); err == nil {
-		seas = st.seas
-	}
+	seas := s.seasonalStored()
 	out.Seasonal = len(seas)
 	out.BaselineFrom = "stored"
 	if serr != nil || len(stored) == 0 {

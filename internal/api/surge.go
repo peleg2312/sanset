@@ -322,8 +322,12 @@ func surgeText(s Surge) string {
 	names := make([]string, 0, len(s.Top))
 	for _, b := range s.Top {
 		x := fmt.Sprintf("%s +%s", b.Name, tib(b.Grew))
-		if len(b.Namespaces) > 0 {
-			x += " (ns " + strings.Join(b.Namespaces[:min(2, len(b.Namespaces))], ", ") + ")"
+		if n := len(b.Namespaces); n > 0 {
+			ns := strings.Join(b.Namespaces[:min(2, n)], ", ")
+			if n > 2 {
+				ns += fmt.Sprintf(" and %d more", n-2)
+			}
+			x += fmt.Sprintf(" (%d PVC%s in ns %s)", len(b.Claims), plural(len(b.Claims)), ns)
 		}
 		names = append(names, x)
 	}

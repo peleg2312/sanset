@@ -1,0 +1,179 @@
+package api
+
+import (
+	"context"
+	"math"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/demo"
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+func TestAnomalyScore(t *testing.T) {
+	th := config.DefaultThresholds
+	for _, tc := range []struct {
+		name            string
+		now, mean, std  float64
+		off             bool
+		scoreMin, scMax float64
+	}{
+		{"normal", 2, 2, 0.5, false, -0.1, 0.1},
+		{"far above, over the floor", 12, 2, 0.5, true, 9, 99},
+		{"far above in Z but under the slow floor", 1.5, 0.3, 0.02, false, 1, 1},
+		{"noisy object: 2x is not enough when the spread is wide", 8, 4, 3, false, 1, 1.4},
+		{"flat object: the band is at least slow_ratio x normal", 7.5, 4, 0.01, false, 2, 3},
+		{"flat object past 2x", 8.5, 4, 0.01, true, 3, 4},
+		{"below normal", 0.1, 3, 1, false, -3, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, off := anomalyScore(tc.now, tc.mean, tc.std, &th)
+			if off != tc.off || s < tc.scoreMin || s > tc.scMax {
+				t.Fatalf("score %.2f off %v, want %v in [%g, %g]", s, off, tc.off, tc.scoreMin, tc.scMax)
+			}
+			if hi := bandHigh(tc.mean, tc.std, &th); off != (tc.now > hi && tc.now >= th.SlowMs) {
+				t.Fatalf("band %.2f disagrees with off=%v", hi, off)
+			}
+		})
+	}
+}
+
+func TestSeason(t *testing.T) {
+	for _, tc := range []struct {
+		days   float64
+		period time.Duration
+		need   int
+	}{{14, 168 * time.Hour, 2}, {7, 168 * time.Hour, 1}, {21, 168 * time.Hour, 3}, {2, 24 * time.Hour, 2}, {0.5, 24 * time.Hour, 1}} {
+		th := config.Thresholds{LearnDays: tc.days}
+		if p, n := season(&th); p != tc.period || n != tc.need {
+			t.Errorf("%g days: %v %d, want %v %d", tc.days, p, n, tc.period, tc.need)
+		}
+	}
+}
+
+func TestIsSurge(t *testing.T) {
+	th := config.DefaultThresholds
+	tb := float64(1 << 40)
+	for _, tc := range []struct {
+		name               string
+		grew, usual, total float64
+		want               bool
+	}{
+		{"9 TiB in 3 h, usually 0.1", 9 * tb, 0.1 * tb, 1000 * tb, true},
+		{"6 TiB but it always grows 2 TiB", 6 * tb, 2 * tb, 1000 * tb, false},
+		{"small pool +4%", 2 * tb, 0, 50 * tb, true},
+		{"small growth", 0.5 * tb, 0, 1000 * tb, false},
+		{"shrank", -3 * tb, 0, 100 * tb, false},
+	} {
+		if got := isSurge(poolGrowth{grew: tc.grew, usual: tc.usual, total: tc.total}, &th); got != tc.want {
+			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+}
+
+func TestSurgeText(t *testing.T) {
+	tb := float64(1 << 40)
+	s := Surge{Grew: 9 * tb, Usual: 0.2 * tb, Share: 0.8, Top: []SurgeBy{
+		{Kind: "volume", Name: "svm1/trident_a", Grew: 4 * tb, Claims: []string{"etl/a", "etl/b"}, Namespaces: []string{"etl"}},
+		{Kind: "volume", Name: "svm1/trident_b", Grew: 3.2 * tb, Claims: []string{"etl/c", "etl/d"}, Namespaces: []string{"etl"}},
+	}}
+	if got, want := surgeText(s), "+9.0 TiB in 3 h (usually 205 GiB); 80% from 4 PVCs in ns etl"; got != want {
+		t.Fatalf("%q, want %q", got, want)
+	}
+	s.Top[1].Namespaces, s.Top[1].Claims = nil, nil
+	if got := surgeText(s); !strings.Contains(got, "trident_a +4.0 TiB (2 PVCs in ns etl), svm1/trident_b +3.2 TiB") {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestBuildPVCFull(t *testing.T) {
+	gib := float64(1 << 30)
+	used := map[string]float64{"c1\x00etl/a": 97 * gib, "c1\x00etl/b": 3 * gib, "c1\x00etl/c": 1, "c2\x00x/d": 50 * gib}
+	capa := map[string]float64{"c1\x00etl/a": 100 * gib, "c1\x00etl/b": 1000 * gib, "c1\x00etl/c": 10 * gib, "c2\x00x/d": 100 * gib}
+	r := buildPVCFull(used, capa, map[string]string{"c1\x00etl/a": "000197900123/SG_OCP"}, 90, 5, 200)
+	if r.FullN != 1 || r.Full[0].Claim != "a" || r.Full[0].Array != "000197900123/SG_OCP" || r.Full[0].Pct != 97 {
+		t.Fatalf("full %+v", r.Full)
+	}
+	if r.EmptyN != 1 || r.Empty[0].Claim != "b" { // c is barely used but small
+		t.Fatalf("empty %+v", r.Empty)
+	}
+	if r.Claims != 4 || len(r.Clusters) != 2 {
+		t.Fatalf("%d claims, clusters %v", r.Claims, r.Clusters)
+	}
+}
+
+// TestDemoAnomaly runs the seasonal insights, the surge check and PVC
+// fullness against the demo estate's fake metrics.
+func TestDemoAnomaly(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a demo estate")
+	}
+	e := demo.Build(demo.Scale{VCenters: 3, Hosts: 160, VMs: 2400})
+	db := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := topology.Build(context.Background(), db, e.Exports, e.Inputs); err != nil {
+		t.Fatal(err)
+	}
+	dm := &demo.Metrics{E: e}
+	vm := httptest.NewServer(dm)
+	defer vm.Close()
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(db); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}
+	h := srv.Handler()
+
+	var ins insightsResp
+	if code := get(t, h, "/api/insights", &ins); code != 200 {
+		t.Fatalf("insights: %d", code)
+	}
+	var seasonal, learn int
+	for _, o := range ins.OffNormal {
+		if o.Seasonal {
+			seasonal++
+			if o.Score <= lim().AnomalyZ || o.NowMs < lim().SlowMs || o.NowMs <= o.BandMs {
+				t.Errorf("%s %s flagged: %+v", o.Kind, o.ID, o)
+			}
+		}
+		if o.Learning {
+			learn++
+		}
+	}
+	if ins.Seasonal == 0 || seasonal == 0 {
+		t.Fatalf("no seasonal normals: %d stored, %d off normal of %d", ins.Seasonal, seasonal, len(ins.OffNormal))
+	}
+
+	var sr surgesResp
+	if code := get(t, h, "/api/capacity/surges", &sr); code != 200 {
+		t.Fatalf("surges: %d", code)
+	}
+	if len(sr.Surges) != 1 || sr.Surges[0].Platform != "powermax" || math.Abs(sr.Surges[0].Grew-9*(1<<40)) > 0.2*(1<<40) {
+		t.Fatalf("surges %+v", sr.Surges)
+	}
+	s := sr.Surges[0]
+	if len(s.Top) == 0 || !strings.HasPrefix(s.Top[0].Name, "SG_OCP_PROD") || len(s.Top[0].Claims) == 0 || !strings.Contains(s.Text, "SG_OCP_PROD") {
+		t.Fatalf("attribution %+v", s)
+	}
+	t.Log(s.Text)
+
+	var pf pvcFullResp
+	if code := get(t, h, "/api/ocp/pvcfull", &pf); code != 200 {
+		t.Fatalf("pvcfull: %d", code)
+	}
+	if pf.FullN == 0 || pf.EmptyN == 0 || pf.Full[0].Array == "" {
+		t.Fatalf("pvc fullness: %d full, %d empty, first %+v", pf.FullN, pf.EmptyN, pf.Full)
+	}
+
+	var lat struct{ Series map[string][]Series }
+	v := e.VMs[0]
+	if code := get(t, h, "/api/vms/"+v.VC+"/"+v.Name+"/latency?range=6h", &lat); code != 200 {
+		t.Fatalf("latency: %d", code)
+	}
+	if len(lat.Series["normal"]) != 1 || len(lat.Series["band_high"]) != 1 {
+		t.Logf("VM %s has no band (learning?)", v.Name)
+	}
+}

@@ -243,3 +243,24 @@ func NormalIndex(ns []Normal) map[string]Normal {
 	}
 	return m
 }
+
+// normalBand turns stored normal and spread series into the normal line
+// and the top of its band (one series each), or nil without a normal.
+func normalBand(mean, std []Series, t *config.Thresholds) []Series {
+	if len(mean) == 0 || len(mean[0].Points) == 0 {
+		return nil
+	}
+	sd := map[float64]float64{}
+	if len(std) > 0 {
+		for _, p := range std[0].Points {
+			sd[p[0]] = p[1]
+		}
+	}
+	m := Series{Labels: map[string]string{}}
+	hi := Series{Labels: map[string]string{}}
+	for _, p := range mean[0].Points {
+		m.Points = append(m.Points, [2]float64{p[0], round3(p[1])})
+		hi.Points = append(hi.Points, [2]float64{p[0], round3(bandHigh(p[1], sd[p[0]], t))})
+	}
+	return []Series{m, hi}
+}
