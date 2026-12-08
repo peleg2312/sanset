@@ -32,7 +32,7 @@
 .fm-legend i.lv-down { border-top-style: dashed; border-color: var(--critical); }
 .fm-card { margin-top: 12px; }
 .fm-card.hot { border-color: var(--critical); }
-.fm-card .lc-bar { padding: 8px 16px 12px; font-size: 13px; }
+.fm-card .fm-acts { padding: 0 16px 12px; font-size: 13px; }
 .fm-tbl td { vertical-align: top; }
 .fm-tbl tr.sel td { background: var(--sand-2); }
 .fm-tbl td.warn, .fm-tbl td.warn > :not(.note) { color: var(--warning); }
@@ -57,8 +57,12 @@
 .hw-bar i.isl { background: var(--fabric-a); }
 .hw-bar i.dn { background: #d8ccbd; }
 .inv-kpis { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
-.inv-kpis > div { background: #fff; border: 1px solid var(--line-2); border-radius: 12px; padding: 10px 16px; min-width: 150px; }
+.inv-kpis > div { background: #fff; border: 1px solid var(--line-2); border-radius: 12px; padding: 10px 14px; min-width: 120px; }
 .inv-kpis small { display: block; color: var(--muted); font-size: 12px; }
 .inv-kpis b { font: 600 20px Sora, Inter, sans-serif; font-variant-numeric: tabular-nums; }
 .inv-kpis b.crit { color: var(--critical-ink); }
 .inv-kpis b.warn { color: var(--warning); }
+.fm-tbl { width: 100%; }
+.fm-tbl td.mono { white-space: nowrap; }
+.hw-grid h3 { margin: 4px 0 6px; font-size: 14.5px; }
+.hw-grid h3 .count { margin-left: 6px; font-weight: 500; color: var(--muted); font-size: 13px; }

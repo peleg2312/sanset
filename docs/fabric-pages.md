@@ -47,6 +47,8 @@
   (`system/pool`) take down one SDS (for a domain or pool: the one holding
   most). `pfgateway` (`system`) is the gateway or MDM. Rules in docs/powerflex.md.
 
+Fabric map, Hardware tab and Switch inventory: docs/fabric-map.md.
+
 Transit: a lane is placed by where its two ends log in. SANset reads no FSPF
 routes or ISL peers, so it does not know which ISLs a lane crosses. When a
 switch (or ISL port) taken down has E/TE ports, and some host HBA on that

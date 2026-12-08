@@ -24,7 +24,7 @@ export function PortBar({ u }: { u: PortUsage }) {
   return (
     <div title={`${num(u.Up - u.ISL)} up to hosts and storage, ${num(u.ISL)} ISL, ${num(u.Total - u.Up)} not up (${num(u.Free)} with nothing logged in)`}>
       <div className="hw-bar" aria-hidden="true"><i className="up" style={{ width: w(u.Up - u.ISL) }} /><i className="isl" style={{ width: w(u.ISL) }} /></div>
-      <span className="note">{num(u.Up)} of {num(u.Total)} up · {num(u.Free)} free{u.Licensed ? ` · ${num(u.Licensed)} licensed` : ""}</span>
+      <span className="note" style={{ whiteSpace: "nowrap" }}>{num(u.Up)}/{num(u.Total)} up · {num(u.Free)} free</span>{u.Licensed ? <span className="note" style={{ whiteSpace: "nowrap" }}> · {num(u.Licensed)} licensed</span> : null}
     </div>
   );
 }
@@ -37,7 +37,8 @@ export function SwitchHardware({ name }: { name: string }) {
   const d = q.data;
   const h = d.HW;
   if (!h) return <p className="note fz-foot">No hardware read for {name} yet. SANset reads it every few hours with show inventory, show environment, show license usage and show vsan.</p>;
-  const mods = (h.items ?? []).filter((x) => !/chassis/i.test(x.name));
+  // Fans and power supplies are listed with their state below.
+  const mods = (h.items ?? []).filter((x) => !/chassis|power|fan|psu/i.test(x.name));
   const chassis = (h.items ?? []).find((x) => /chassis/i.test(x.name));
   const speeds = Object.entries(d.Ports.BySpeed ?? {}).sort((a, b) => b[1] - a[1]);
   return (
@@ -110,7 +111,7 @@ export function SwitchInventoryPage() {
   return (
     <div className="fz inv">
       <div className="fz-head">
-        <div><h1>Switch inventory<small>{num(d.Rows.length)} switches{bad.length ? ` · ${num(bad.length)} with hardware faults` : ""}{d.Licences.length ? ` · ${num(d.Licences.length)} licences ending` : ""}</small></h1><Purpose /></div>
+        <div><h1>Switch inventory<small>{num(d.Rows.length)} switches{bad.length ? ` · ${num(bad.length)} with hardware faults` : ""}{d.Licences.length ? ` · ${num(d.Licences.length)} licence${d.Licences.length === 1 ? "" : "s"} ending` : ""}</small></h1><Purpose /></div>
       </div>
       <StaleNote types={["mds"]} />
       <div className="inv-kpis">
@@ -137,7 +138,7 @@ export function SwitchInventoryPage() {
             <Chips label="Show" value={u.show} onChange={(v) => set({ show: v })} options={[{ value: "faults", label: "Hardware faults", count: bad.length }, { value: "licences", label: "Licence ending", count: d.Rows.filter((r) => r.LicenceEnd).length }]} />
           </span></div>
         <div className="scroll">
-          <table className="fixed fm-tbl">
+          <table className="fm-tbl">
             <thead><tr>{th("name", "Switch")}{th("model", "Model")}<th>Serial</th>{th("version", "NX-OS")}<th className="r">Modules</th>{th("used", "Ports", "-")}{th("faults", "Hardware", "-")}<th>Licence</th></tr></thead>
             <tbody>
               {rows.map((r) => (

@@ -44,20 +44,29 @@ function groups(d: FabricMapResp): Group[] {
 /** One site and fabric: switches on a circle, ISLs as lines. */
 function GroupMap({ g, sel, pick, utilShown }: { g: Group; sel: string; pick: (k: string) => void; utilShown: boolean }) {
   const nav = useNavigate();
-  const W = 560, H = g.switches.length > 4 ? 380 : 300, R = Math.min(W, H) / 2 - 62, cx = W / 2, cy = H / 2;
+  const W = 560, H = g.switches.length > 4 ? 380 : g.switches.length > 2 ? 280 : 200, R = Math.min(W, H) / 2 - 62, cx = W / 2, cy = H / 2;
   const pos = new Map<string, [number, number]>();
   g.switches.forEach((s, i) => {
     const n = g.switches.length;
     const a = n === 1 ? 0 : (2 * Math.PI * i) / n - Math.PI / 2;
     pos.set(s.Name, n === 1 ? [cx, cy] : n === 2 ? [cx + (i ? 1 : -1) * R * 1.3, cy] : [cx + R * 1.35 * Math.cos(a), cy + R * Math.sin(a)]);
   });
+  // Centre the drawing (a triangle leaves the bottom empty).
+  if (g.switches.length > 2) {
+    const ys = [...pos.values()].map((p) => p[1]);
+    const dy = cy - (Math.min(...ys) + Math.max(...ys)) / 2;
+    for (const [k, p] of pos) pos.set(k, [p[0], p[1] + dy]);
+  }
+  // Crop to the drawing plus room for the boxes.
+  const ys2 = [...pos.values()].map((p) => p[1]);
+  const vy = Math.max(0, Math.min(...ys2) - 44), vh = Math.min(H, Math.max(...ys2) + 44 - vy);
   // Several ISLs between the same two switches bend apart.
   const pairN = new Map<string, number>();
   const pairI = new Map<string, number>();
   for (const l of g.links) { const p = [l.A, l.B].sort().join("|"); pairN.set(p, (pairN.get(p) ?? 0) + 1); }
   const fabCls = g.fabric === "B" ? "fm-b" : "fm-a";
   return (
-    <svg className={`fm-svg ${fabCls}`} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Fabric ${g.fabric}${g.site ? ` at ${g.site}` : ""}: ${g.switches.length} switches, ${g.links.length} ISLs`}>
+    <svg className={`fm-svg ${fabCls}`} viewBox={`0 ${vy} ${W} ${vh}`} role="img" aria-label={`Fabric ${g.fabric}${g.site ? ` at ${g.site}` : ""}: ${g.switches.length} switches, ${g.links.length} ISLs`}>
       {g.links.map((l) => {
         const a = pos.get(l.A), b = pos.get(l.B);
         if (!a || !b) return null;
@@ -130,7 +139,7 @@ function LinkCard({ l, d, close }: { l: MapLink; d: FabricMapResp; close: () => 
         </>}
         {l.OneSided && <div className="fz-who"><small>Note</small><b className="note">Only one end lists this link. The far switch's last read is older, or it refused <span className="mono">show topology</span>.</b></div>}
       </div>
-      <div className="lc-bar"><Link to={`/impact?kind=port&value=${enc(`${l.A}/${l.APort}`)}`}>What uses this ISL</Link> · <Link to={`/fabric/${enc(l.A)}?port=${enc(l.APort)}`}>Traffic chart</Link></div>
+      <div className="fm-acts"><Link to={`/impact?kind=port&value=${enc(`${l.A}/${l.APort}`)}`}>What uses this ISL</Link> · <Link to={`/fabric/${enc(l.A)}?port=${enc(l.APort)}`}>Traffic chart</Link></div>
     </section>
   );
 }
@@ -185,7 +194,7 @@ export function FabricMapPage() {
           <Chips label="Show" value={u.show} onChange={(v) => set({ show: v })} options={[{ value: "problems", label: "To look at", count: probs.length }]} /></div>
         {rows.length === 0 ? <p className="note pad">{u.show ? "Every ISL is fine." : "No ISL read yet."}</p> : (
           <div className="scroll">
-            <table className="fixed fm-tbl">
+            <table className="fm-tbl">
               <thead><tr>
                 <SortTh id="name" sort={u.sort} onSort={(v) => set({ sort: v })}>From</SortTh><th>To</th>
                 {th("speed", "Speed")}<th className="r">Members</th>
@@ -219,7 +228,7 @@ export function FabricMapPage() {
           <div className="ph"><h2 id="h-unm">ISLs to switches SANset does not poll<span className="count">{num(d.Unmatched.length)}</span></h2>
             <span className="note">Add the far switch as a source to see both ends, or check the peer read.</span></div>
           <div className="scroll">
-            <table className="fixed fm-tbl">
+            <table className="fm-tbl">
               <thead><tr><th>Port</th><th>Far end</th><th>Why</th></tr></thead>
               <tbody>
                 {d.Unmatched.map((x) => (

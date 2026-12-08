@@ -5,7 +5,7 @@ import "./fabric.css";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, enc, fmtDateTime, healthPath, num, qs, ratio, refLink, type CongestedPort, type CongestionResp, type HealthScore, type Issue, type OpticPort, type OpticsResp, type PortLogin, type SwitchDetail, type SwitchHealthResp, type SwitchPort, type Switch, type HealthCheck, type FabricMapResp } from "../api";
+import { api, arrayLabel, enc, fmtDateTime, healthPath, num, qs, ratio, refLink, type CongestedPort, type CongestionResp, type HealthScore, type Issue, type OpticPort, type OpticsResp, type PortLogin, type SwitchDetail, type SwitchHealthResp, type SwitchPort, type Switch, type HealthCheck, type FabricMapResp, type ZonesResp } from "../api";
 import { SwitchHardware } from "./SwitchInventoryPage";
 import { SwitchConfig } from "./SwitchConfig";
 import { LogEvents } from "../components/LogEvents";
@@ -61,6 +61,8 @@ const hygieneText: Record<string, string> = {
   hba_not_logged_in: "Host HBAs logged in to no polled switch",
   zone_member_unresolved: "Zone members without a pWWN",
 };
+// Rows counted by the Zones page's flags (docs/fabric-pages.md), so /fabric and /zones agree.
+const zoneFlagOf: Record<string, string> = { zone_member_offline: "member_offline", zone_member_unresolved: "unresolved" };
 // "unknown device 20:03:00:a0:98:6e:00:42" reads as "NetApp port …00:42" (NetApp's OUI), full WWPN on hover.
 function attachedText(p: ProblemPort): string {
   if (!p.Attached.startsWith("unknown device") || !p.WWPN) return p.Attached;
@@ -166,6 +168,8 @@ export function FabricList() {
   const cq = useQuery({ queryKey: ["congestion"], queryFn: ({ signal }) => api<CongestionResp>("/api/fabric/congestion", signal), refetchInterval: 60_000, retry: false });
   const sq = useQuery({ queryKey: ["switch-health"], queryFn: ({ signal }) => api<SwitchHealthResp>("/api/fabric/switch-health", signal), refetchInterval: 300_000, retry: false });
   const mq = useQuery({ queryKey: ["fabric-map"], queryFn: ({ signal }) => api<FabricMapResp>("/api/fabric/map", signal), refetchInterval: 60_000, retry: false });
+  // Zone flags from the Zones page (the same rules), so the two pages agree.
+  const zq = useQuery({ queryKey: ["zones-summary"], queryFn: ({ signal }) => api<ZonesResp>("/api/fabric/zones?limit=0", signal), staleTime: 60_000, retry: false });
   const perSwitch = useMemo(() => {
     const n = (rows: { Switch: string }[] | undefined) => {
       const m = new Map<string, number>();
@@ -247,7 +251,7 @@ export function FabricList() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Fabrics and zones<small title={parts.length ? `ports: ${parts.join(" · ")}` : "CRC and TxWait over the last hour, load over the last 15 minutes"}>{!mds ? mdsNote.slice(0, -1).replace(/^No/, "no") : allParts.length || hbaOff ? <>{partLinks(allParts)}{hbaOff > 0 && <>{allParts.length > 0 && " · "}<Link className="crit" to="/checks?open=host_one_fabric">{num(hbaOff)} host{hbaOff === 1 ? "" : "s"} or HBAs on one fabric or offline</Link></>}</> : "switches, ISLs, ports and optics all normal"}</small></h1><Purpose /></div>
+        <div><h1>Fabrics and zones<small title={parts.length ? `ports: ${parts.join(" · ")}` : "CRC and TxWait over the last hour, load over the last 15 minutes"}>{!mds ? mdsNote.slice(0, -1).replace(/^No/, "no") : allParts.length || hbaOff ? <>{partLinks(allParts)}{hbaOff > 0 && <>{allParts.length > 0 && " · "}<Link className="crit" to="/checks?open=host_one_fabric">{num(hbaOff)} HBA{hbaOff === 1 ? "" : "s"} offline or on one fabric</Link></>}</> : "switches, ISLs, ports and optics all normal"}</small></h1><Purpose /></div>
         {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">See congestion</Link></div>}
       </div>
       <StaleNote types={["mds"]} />
@@ -346,11 +350,16 @@ export function FabricList() {
       <section className="pn" aria-labelledby="h-hyg">
         <div className="ph"><h2 id="h-hyg">Zoning problems</h2><Link className="note" to="/checks">All setup checks</Link></div>
         <ul className="fz-rows">
-          {Object.keys(hygieneText).map((k) => (
+          {Object.keys(hygieneText).map((k) => {
+            const zf = zoneFlagOf[k];
+            const zn = zf && zq.data ? zq.data.Summary.Flags[zf] ?? 0 : undefined;
+            const n = zn ?? h.Hygiene[k] ?? 0;
+            return (
             <li key={k}>
               <span>{hygieneText[k]}</span>
-              <b className={(h.Hygiene[k] ?? 0) > 0 ? "warn" : undefined}>{num(h.Hygiene[k] ?? 0)}</b>
-              {(h.Hygiene[k] ?? 0) > 0
+              <b className={n > 0 ? "warn" : undefined}>{num(n)}</b>
+              {zn !== undefined ? (zn > 0 ? <Link className="more" to={`/zones?flag=${zf}`}>List</Link> : <span />)
+                : n > 0
                 ? <button type="button" className="more" aria-expanded={open === k} onClick={() => setOpen(open === k ? "" : k)}>List<span className="fz-chev" /></button>
                 : <span />}
               {open === k && (
@@ -359,7 +368,8 @@ export function FabricList() {
                 </div>
               )}
             </li>
-          ))}
+            );
+          })}
         </ul>
       </section>
 
@@ -760,7 +770,9 @@ export function SwitchPage() {
   }
   const far = farMap.size ? "" : peers.length === 1 ? peers[0].Name : "";
   const connBad = ports.filter((p) => !isISL(p) && (p.Logins ?? []).length > 0 && ["errors", "down", "flap", "log"].includes(health.get(p.Port) ?? "")).length;
-  const counts: Record<string, number> = { ports: toLook, connected: connBad, isls: islN, optics: opticN, congestion: cong.length, flows: slowFlows, health: healthN, log: lq.data?.RecentN ?? 0 };
+  const hwSw = mq.data?.Switches.find((x) => x.Name === d.Name);
+  const islBad = (mq.data?.Links ?? []).filter((l) => (l.A === d.Name || l.B === d.Name) && l.Level !== "ok").length;
+  const counts: Record<string, number> = { ports: toLook, connected: connBad, isls: Math.max(islN, islBad), optics: opticN, congestion: cong.length, flows: slowFlows, health: healthN, hardware: hwSw ? hwSw.FanBad + hwSw.PowerBad + hwSw.TempHot : 0, log: lq.data?.RecentN ?? 0 };
   const portHref = (sw: string, p: string) => `/fabric/${enc(sw)}${qs({ tab: cur === "ports" ? "" : cur, port: p })}`;
   const selPort = port ? ports.find((p) => p.Port === port) : undefined;
   // The picker: every switch, fabric A first, each with its "to look at" count.
