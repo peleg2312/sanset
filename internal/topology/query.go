@@ -350,6 +350,16 @@ type HostDetail struct {
 	// A logged-in, zoned HBA carries one path to each seen device.
 	UsedLUNs, SeenLUNs int
 	VMList             []HostVM
+	// Arrays: the PowerMax arrays, NetApp clusters and PowerFlex systems
+	// behind the LUNs this host sees, most LUNs first.
+	Arrays []HostArray
+}
+
+// HostArray is one array a host reaches: its name (PowerMax serial, NetApp
+// cluster or PowerFlex system), platform and how many of the host's LUNs are on it.
+type HostArray struct {
+	Name, Platform string // Platform: powermax | netapp | powerflex
+	LUNs           int
 }
 
 // HostVM is one VM on a host, with its datastore and RDM count. FC: the VM
@@ -368,6 +378,12 @@ type HBAHop struct {
 	UCSDomain, FISide, Profile string
 	// Model, Driver, Firmware: from the kuparashit esx export when it has them (hba_info), else "".
 	Model, Driver, Firmware string
+	// PortState, PortSpeed: the MDS port the HBA logs in on, as the switch
+	// reports it ("" when the port is not in the switch's port list).
+	PortState, PortSpeed string
+	// FIUplinks, FIUplinksUp: the FC uplinks of the UCS fabric interconnect
+	// the vHBA is pinned to, and how many are up (0, 0 without UCS data).
+	FIUplinks, FIUplinksUp int
 }
 
 // Host returns one host, or sql.ErrNoRows.
@@ -385,16 +401,21 @@ FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`,
 	// and ucs_vhbas hold at most one row per WWPN).
 	hr, err := s.db.QueryContext(ctx, `SELECT b.wwpn, COALESCE(hop.fabric,''), COALESCE(hop.switch,''), COALESCE(hop.port,''),
   COALESCE(u.domain,''), COALESCE(u.fi,''), COALESCE(u.profile,''), (SELECT count(*) FROM zone_members z WHERE z.wwpn = b.wwpn),
-  COALESCE(i.model,''), COALESCE(i.driver,''), COALESCE(i.firmware,'')
+  COALESCE(i.model,''), COALESCE(i.driver,''), COALESCE(i.firmware,''),
+  COALESCE(sp.state,''), COALESCE(sp.speed,''),
+  (SELECT count(*) FROM ucs_uplinks x WHERE x.domain = u.domain AND x.fi = u.fi),
+  (SELECT count(*) FROM ucs_uplinks x WHERE x.domain = u.domain AND x.fi = u.fi AND lower(x.state) = 'up')
 FROM hbas b LEFT JOIN wwpn_hop hop ON hop.wwpn = b.wwpn LEFT JOIN ucs_vhbas u ON u.wwpn = b.wwpn
 LEFT JOIN hba_info i ON i.wwpn = b.wwpn AND i.host_id = b.host_id
+LEFT JOIN switch_ports sp ON sp.switch = hop.switch AND sp.port = hop.port
 WHERE b.host_id = ? ORDER BY b.wwpn`, id)
 	if err != nil {
 		return nil, err
 	}
 	for hr.Next() {
 		var h HBAHop
-		if err := hr.Scan(&h.WWPN, &h.Fabric, &h.Switch, &h.Port, &h.UCSDomain, &h.FISide, &h.Profile, &h.Zones, &h.Model, &h.Driver, &h.Firmware); err != nil {
+		if err := hr.Scan(&h.WWPN, &h.Fabric, &h.Switch, &h.Port, &h.UCSDomain, &h.FISide, &h.Profile, &h.Zones, &h.Model, &h.Driver, &h.Firmware,
+			&h.PortState, &h.PortSpeed, &h.FIUplinks, &h.FIUplinksUp); err != nil {
 			hr.Close()
 			return nil, err
 		}
@@ -428,10 +449,37 @@ FROM vms v WHERE v.host_id = ? ORDER BY v.name`, id)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if d.Arrays, err = s.hostArrays(ctx, id); err != nil {
+		return nil, err
+	}
 	d.Issues, err = s.issues(ctx, `SELECT i.kind, COALESCE(i.vc,''), i.object, i.detail FROM issues i
 JOIN vms v ON v.name = i.object JOIN vcenters c ON c.id = v.vc_id AND c.name = i.vc WHERE v.host_id = ?
 UNION ALL SELECT kind, COALESCE(vc,''), object, detail FROM issues WHERE vc = ? AND object = ? AND kind IN ('hba_not_logged_in','hba_not_zoned')`, id, vc, name)
 	return d, err
+}
+
+// hostArrays lists the arrays behind the LUNs a host sees: one pass over the
+// host's host_luns rows (host_luns_host index), grouped by array; the
+// NetApp/PowerFlex split is read from one LUN per system.
+func (s *Snapshot) hostArrays(ctx context.Context, hostID int64) ([]HostArray, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT a, n, CASE WHEN pm THEN 'powermax'
+  WHEN EXISTS (SELECT 1 FROM ontap_luns o WHERE o.lun_id = mid) THEN 'netapp' ELSE 'powerflex' END
+FROM (SELECT CASE WHEN l.pm_array != '' THEN l.pm_array ELSE l.sys END AS a, l.pm_array != '' AS pm, count(*) AS n, min(l.id) AS mid
+  FROM host_luns h JOIN luns l ON l.id = h.lun_id WHERE h.host_id = ? GROUP BY 1, 2)
+WHERE a != '' ORDER BY n DESC, a`, hostID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []HostArray
+	for rows.Next() {
+		var a HostArray
+		if err := rows.Scan(&a.Name, &a.LUNs, &a.Platform); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 // LUNRow is one LUN in the list.

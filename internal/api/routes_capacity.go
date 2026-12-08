@@ -17,4 +17,5 @@ func (s *Server) capacityRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET /api/reclaim/netapp", s.netappSizing)
 	mux.HandleFunc("GET /api/reclaim/idle", s.idleInactive)
+	s.capFindRoutes(mux) // capacity search and overview (capfind.go)
 }

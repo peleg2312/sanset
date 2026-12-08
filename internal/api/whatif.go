@@ -451,13 +451,6 @@ func director(port string) string {
 	return d
 }
 
-func shortArray(a string) string {
-	if len(a) > 4 && isDigits(a) {
-		return "…" + a[len(a)-4:]
-	}
-	return a
-}
-
 func isDigits(s string) bool {
 	for _, c := range s {
 		if c < '0' || c > '9' {
@@ -904,13 +897,13 @@ func (s *Server) whatIf(ctx context.Context, t *topology.Snapshot, in WhatIfReq,
 			}
 			if len(f.ports) > 0 {
 				out.NotCounted = append(out.NotCounted, fmt.Sprintf("Hosts of %s are not zoned to %s yet: its load is spread over all %d front-end ports there. Zone them on both fabrics first.",
-					f.what, shortArray(f.array), len(f.ports)))
+					f.what, arrayName(f.array), len(f.ports)))
 			}
 		}
 	}
 	for _, a := range arrs {
 		if ad[a].borrowed {
-			out.NotCounted = append(out.NotCounted, "No I/O history on "+shortArray(a)+": its busy per IOPS is the median of the other arrays.")
+			out.NotCounted = append(out.NotCounted, "No I/O history on "+arrayName(a)+": its busy per IOPS is the median of the other arrays.")
 		}
 	}
 	rows := wiFERows(flows, ad, involved)
@@ -927,7 +920,7 @@ func (s *Server) whatIf(ctx context.Context, t *topology.Snapshot, in WhatIfReq,
 	if perr == nil {
 		for _, o := range loads {
 			if o.Kind == "sg" && poolFor(pools, "powermax", o.System, "") == nil {
-				out.NotCounted = append(out.NotCounted, "Capacity of "+shortArray(o.System)+": no SRP numbers from Unisphere.")
+				out.NotCounted = append(out.NotCounted, "Capacity of "+arrayName(o.System)+": no SRP numbers from Unisphere.")
 			}
 		}
 	}
@@ -1246,7 +1239,7 @@ func (s *Server) wiISLRows(ctx context.Context, t *topology.Snapshot, flows []wi
 			continue
 		}
 		if len(f.lanes) == 0 {
-			nc = append(nc, fmt.Sprintf("ISLs for %s on %s: not counted (no zoned host paths known).", f.what, shortArray(f.array)))
+			nc = append(nc, fmt.Sprintf("ISLs for %s on %s: not counted (no zoned host paths known).", f.what, arrayName(f.array)))
 			continue
 		}
 		n := float64(len(f.lanes))
@@ -1576,9 +1569,9 @@ func wiVerdict(rows []WIRow) (string, string) {
 		}
 	}
 	desc := func(r WIRow) string {
-		s := fmt.Sprintf("%s on %s reaches %s%s", r.Label, shortArray(r.System), fmtVal(*r.After, r.Unit), atHour(r.PeakAt))
+		s := fmt.Sprintf("%s on %s reaches %s%s", r.Label, arrayName(r.System), fmtVal(*r.After, r.Unit), atHour(r.PeakAt))
 		if r.Kind == "pool" && r.DaysAfter != nil && (r.State == "bad" || r.State == "warn") && *r.After < r.Warn {
-			s = fmt.Sprintf("%s on %s is full in %.0f days", r.Label, shortArray(r.System), *r.DaysAfter)
+			s = fmt.Sprintf("%s on %s is full in %.0f days", r.Label, arrayName(r.System), *r.DaysAfter)
 		}
 		lim := r.Bad
 		if r.State == "warn" {
@@ -1795,7 +1788,7 @@ func (s *Server) wiPlace(ctx context.Context, t *topology.Snapshot, in WhatIfReq
 		if c.State == "nodata" {
 			continue
 		}
-		where := shortArray(c.System)
+		where := arrayName(c.System)
 		if c.Platform != "powermax" {
 			where = c.System + "/" + c.Pool
 		}

@@ -39,7 +39,7 @@ func TestHostPeerGroups(t *testing.T) {
 	if len(rows) != 1 || rows[0].Member != "vc/esx4" || rows[0].N != 3 || rows[0].Value != 9 {
 		t.Fatalf("outliers: %+v", rows)
 	}
-	if !strings.Contains(rows[0].What, "storage group SG_A on …0123") || rows[0].Link != "/hosts/vc/esx4" {
+	if !strings.Contains(rows[0].What, "storage group SG_A on PowerMax 0") || rows[0].Link != "/hosts/vc/esx4" {
 		t.Errorf("row: %+v", rows[0])
 	}
 	if gs := hostPeerGroups(ix, lat, map[string]bool{"sg|000197900123/SG_B": true}); len(gs) != 0 {
@@ -61,7 +61,7 @@ func TestSharedOf(t *testing.T) {
 		b.Add(id, topology.AttrDirector, "000197900123 "+dir)
 	}
 	r := sharedOf(b.Build(), slow)
-	if len(r.Shared) != 1 || r.Shared[0].Name != "FA-1D on 000197900123" || r.Shared[0].Text != "100% of slow VMs use director FA-1D on 000197900123; 12% of all VMs do" {
+	if len(r.Shared) != 1 || r.Shared[0].Name != "FA-1D on PowerMax 000197900123" || r.Shared[0].Text != "100% of slow VMs use director FA-1D on PowerMax 000197900123; 12% of all VMs do" {
 		t.Fatalf("%+v", r.Shared)
 	}
 	if !strings.HasPrefix(r.Verdict, "Most slow VMs share director FA-1D") {

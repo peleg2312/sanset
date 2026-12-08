@@ -50,8 +50,10 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		InsecureSkipVerify: src.InsecureSkipVerify,
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
 		Source:             src.Type, Instance: src.Name,
-		Retries:   src.Budget.RetryCount(),
-		Auth:      func(r *http.Request) { r.SetBasicAuth(src.Username, c.pw) },
+		Retries: src.Budget.RetryCount(),
+		// Read per request: a rotated Secret is used at once, not after
+		// many refusals with the old password (which can lock the account).
+		Auth:      func(r *http.Request) { r.SetBasicAuth(src.Username, c.password()) },
 		Transport: transport,
 		// The one POST: the per-device metrics query, a read (see device.go).
 		PostAllowlist: []string{pathVolumeMetrics},
@@ -376,4 +378,13 @@ func (c *Client) probeFields(ctx context.Context, rec *probe.Recorder, apiVersio
 		s, err := c.SRPs(ctx, apiVersion, a)
 		return len(s), err
 	})
+}
+
+// password reads the source's password now (a rotated Secret is used at
+// once); while the file cannot be read, the last one read is used.
+func (c *Client) password() string {
+	if pw, err := c.src.Password(); err == nil {
+		return pw
+	}
+	return c.pw
 }

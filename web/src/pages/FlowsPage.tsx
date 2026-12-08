@@ -7,6 +7,7 @@ import { Spark } from "../components/Stats";
 import { Failed, Loading } from "../components/Status";
 import "./fabric.css";
 import { Purpose } from "../components/Purpose";
+import { setFilters } from "../components/urlState";
 
 // Array and FEPort (as on the LUN page's Target) name an array front-end port when the API knows it.
 type FlowEnd = { FCID: string; WWPN: string; Switch: string; Port: string; VC: string; Host: string; Cluster: string; VMs: number; Array?: string; FEPort?: string };
@@ -43,7 +44,7 @@ function Initiator({ f }: { f: FlowRow }) {
   );
 }
 
-// The array and its port when known ("PMAX …0412 FA-1D:4"); otherwise the maker from the WWPN's OUI and
+// The array and its port when known ("PowerMax 000120000412 FA-1D:4"); otherwise the maker from the WWPN's OUI and
 // its last bytes ("PowerMax …02:04"). The full WWPN is on hover; the switch port is a quiet link below.
 function vendorOf(w: string): string {
   const x = w.toLowerCase();
@@ -166,13 +167,13 @@ export function FlowsPage() {
     if (v) n.set(k, v);
     else n.delete(k);
     n.delete("offset");
-    setSp(n, { replace: true });
+    setFilters(setSp, sp, n);
   };
   const setOffset = (o: number) => {
     const n = new URLSearchParams(sp);
     if (o > 0) n.set("offset", String(o));
     else n.delete("offset");
-    setSp(n, { replace: true });
+    setFilters(setSp, sp, n);
   };
   const limit = 25;
   const r = useQuery({

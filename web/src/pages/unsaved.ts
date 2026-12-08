@@ -7,10 +7,24 @@ const dirty = new Set<string>();
 
 export const LEAVE_TEXT = "You have unsaved changes on this tab. Leave without saving?";
 
+const subs = new Set<() => void>();
+
+/** Calls fn whenever "anything unsaved" turns on or off; returns the unsubscribe. */
+export function onDirtyChange(fn: () => void): () => void {
+  subs.add(fn);
+  return () => { subs.delete(fn); };
+}
+
+function changed(was: boolean): void {
+  if (was !== anyDirty()) for (const fn of [...subs]) fn();
+}
+
 /** Marks one tab's draft as dirty or clean. */
 export function markDirty(id: string, on: boolean): void {
+  const was = anyDirty();
   if (on) dirty.add(id);
   else dirty.delete(id);
+  changed(was);
 }
 
 export function anyDirty(): boolean {
@@ -22,6 +36,7 @@ export function okToLeave(ask: (text: string) => boolean): boolean {
   if (!anyDirty()) return true;
   if (!ask(LEAVE_TEXT)) return false;
   dirty.clear();
+  changed(true);
   return true;
 }
 
@@ -33,4 +48,14 @@ export function leavesInApp(href: string | null, target: string | null, origin: 
   if (u.origin !== origin) return false;
   const h = new URL(here);
   return u.pathname !== h.pathname; // same page (tab or filter in the URL): the page itself decides
+}
+
+/**
+ * The browser's Back button. The router cannot block it, so while edits are unsaved one extra history entry with
+ * the same address sits on top: Back lands on Settings itself, and the page then asks. step says what to do:
+ * "stay" (put the entry back), "leave" (go one more step back) or "none" (no guard was up, or nothing unsaved).
+ */
+export function backStep(guarded: boolean, ask: (text: string) => boolean): "stay" | "leave" | "none" {
+  if (!guarded || !anyDirty()) return "none";
+  return okToLeave(ask) ? "leave" : "stay";
 }

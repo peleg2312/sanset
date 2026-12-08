@@ -9,6 +9,7 @@ import { useUrlState } from "../components/urlState";
 import { hasPlatform, usePresent } from "../components/present";
 import { Failed, Loading } from "../components/Status";
 import { capViews, GroupsView, OwnersView } from "./CapacityBreakdown";
+import { FindView } from "./CapacityFind";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 
@@ -172,7 +173,8 @@ function GroupBreakdown({ p, groups }: { p: Pool; groups: ArrayGroup[] }) {
 
 export function CapacityPage() {
   const [sp, setSp] = useSearchParams();
-  const view = sp.get("view") ?? "";
+  // A link with ?pool= (Home's pool rows) and no view still opens that pool's forecast.
+  const view = sp.get("view") ?? (sp.get("pool") ? "pools" : "");
   return (
     <>
       <div className="st-head"><div><h1>Capacity</h1><Purpose /></div></div>
@@ -183,7 +185,7 @@ export function CapacityPage() {
             onClick={() => setSp(v ? new URLSearchParams({ view: v }) : new URLSearchParams(), { replace: true })}>{l}</button>
         ))}
       </div>
-      {view === "owners" ? <OwnersView /> : view === "groups" ? <GroupsView /> : <PoolsView />}
+      {view === "owners" ? <OwnersView /> : view === "groups" ? <GroupsView /> : view === "pools" ? <PoolsView /> : <FindView />}
     </>
   );
 }

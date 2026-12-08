@@ -17,6 +17,7 @@ SANset or on any source.
 | Rollouts: stop/continue note | Rollouts page, `/api/rollouts/note` | Optional: the model words the 3-line note from SANset's numbers; checked, else SANset's own (docs/rollouts.md) |
 | Advisory drafts | Advisories page: a text-only advisory becomes a draft rule (forced `advisory_rule` tool, strict schema, evidence quote); an admin confirms it | Optional: without it the rule is written by hand. Matching is SANset's code (docs/advisories.md) |
 | Ransomware signals | Ransomware signals page, MCP tool `ransomware_signals` | No (docs/ransomware.md) |
+| Investigations page, MCP `investigate` | SANset UI | Optional: the model tests hypotheses; without it SANset's evidence and rules (docs/investigations.md) |
 
 ## 1. SANset as an MCP server (for the brain)
 
@@ -46,11 +47,12 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `incident` | one incident by id: element and its path, blast radius with sample VMs, hosts and PVs, every member signal |
 | `similar_incidents` | past incidents built like this one (weighted Jaccard over cause codes, element kinds, objects, metric shape, time of day; not text), with what people confirmed and fixed, and a "Seen before" line; by `incident`, `vm` + `case`, or `element` + `causes` (docs/memory.md) |
 | `object_notes` | engineers' notes on objects (array, director, switch, storage group, host, incident); `element`, `query`. Read-only: notes are added on the object's page |
+| `investigate` | investigate an incident, a complaint as written or an object over a past window: evidence, hypotheses tested, leading cause, unknowns, read-only next steps; or read one by `id` (docs/investigations.md) |
 | `vm` | one VM's full SAN path and disks |
 | `diagnose_vm` | why one VM is slow: verdict, cause code, every hop |
 | `peer_outliers` | the odd one out among peers: a host slower than the others on its storage, a busy FE port, a slow SDS, one HBA with errors or all the traffic, one port-channel member carrying the channel's load (docs/outliers.md, docs/portchannel.md) |
 | `slow_vms_share` | what the slow VMs share: path parts ranked by lift against all VMs (docs/bubbleup.md) |
-| `who_is_hurting` | one slow VM, group, PowerFlex volume or ONTAP LUN: self-inflicted or contention, top 5 neighbours that rose first (docs/contention.md) |
+| `who_is_hurting` | one slow VM, group, PowerFlex volume or ONTAP LUN: self-inflicted or contention, top 5 neighbours that rose first; `end` for a past window (docs/contention.md) |
 | `vm_latency` | one VM's latency and IOPS over 1 h to 30 d, summarised |
 | `list_vms` | paged, filtered, sorted by latency or IOPS |
 | `host` | one ESXi host: HBAs (login state, model, driver, firmware), LUNs, VMs |

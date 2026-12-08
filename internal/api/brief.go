@@ -585,7 +585,7 @@ func briefBroke(in *briefIn, notes *[]string) []BriefItem {
 		}
 		for _, k := range ks {
 			_, g, _ := strings.Cut(k, "/")
-			emit("storage group "+g+" on "+arr+" slow", []string{k})
+			emit("storage group "+g+" on "+arrayName(arr)+" slow", []string{k})
 		}
 	}
 	// Open first (most VMs first, as Home), then fixed ones by start.

@@ -10,6 +10,7 @@ import { Failed } from "../components/Status";
 import { StatLine, StatWrite, useStat, type RowStat } from "../components/Stats";
 import { href } from "../base";
 import { Purpose } from "../components/Purpose";
+import { setFilters } from "../components/urlState";
 
 // Arrays behind the volumes, in the order the bars stack them.
 const backends: [string, string, string][] = [
@@ -149,7 +150,7 @@ export function OcpPage() {
     const n = new URLSearchParams(sp);
     if (v) n.set(k, v);
     else n.delete(k);
-    setSp(n, { replace: true });
+    setFilters(setSp, sp, n);
   };
   const url = useMemo(() => (offset: number, limit: number) => `/api/ocp/pvs${qs({ q, cluster, ns, backend, class: cls, health: hl, sort, offset, limit })}`, [q, cluster, ns, backend, cls, hl, sort]);
   if (sum.isError) return <Failed error={sum.error} onRetry={() => sum.refetch()} />;
@@ -164,7 +165,7 @@ export function OcpPage() {
   const t = cs.reduce((a, c) => ({ pvs: a.pvs + c.PVs, size: a.size + c.SizeBytes, unbound: a.unbound + c.Unbound, nopods: a.nopods + c.NoPods, unlinked: a.unlinked + c.Unlinked }),
     { pvs: 0, size: 0, unbound: 0, nopods: 0, unlinked: 0 });
   const by = (k: string) => cs.reduce((n, c) => n + (c.Backends[k] ?? 0), 0);
-  const clear = () => { setSp(new URLSearchParams(sort !== "-lat" ? { sort } : {}), { replace: true }); };
+  const clear = () => { setFilters(setSp, sp, new URLSearchParams(sort !== "-lat" ? { sort } : {})); };
   const filtered = cluster || ns || backend || cls || hl || q;
   // A picked cluster narrows the namespace list too (the API sends the estate's largest 15).
   const nss = (sum.data?.Namespaces ?? []).filter((n) => !cluster || n.Cluster === cluster).slice(0, 10);
@@ -216,7 +217,7 @@ export function OcpPage() {
         <select className="sel" aria-label="Show" value={hl} onChange={(e) => set("health", e.target.value)}>
           {health.map(([k, l]) => <option key={k} value={k}>{l}{!sum.data ? "" : k === "unbound" ? ` (${num(t.unbound)})` : k === "nopods" ? ` (${num(t.nopods)})` : k === "unlinked" ? ` (${num(t.unlinked)})` : ""}</option>)}
         </select>
-        {ns && <button type="button" className="tog st-x" aria-pressed aria-label={`Remove filter: namespace ${ns}`} title="Remove this filter" onClick={() => { const p = new URLSearchParams(sp); p.delete("ns"); setSp(p, { replace: true }); }}>{ns}<span aria-hidden="true">×</span></button>}
+        {ns && <button type="button" className="tog st-x" aria-pressed aria-label={`Remove filter: namespace ${ns}`} title="Remove this filter" onClick={() => { const p = new URLSearchParams(sp); p.delete("ns"); setFilters(setSp, sp, p); }}>{ns}<span aria-hidden="true">×</span></button>}
         {filtered && <button type="button" className="linkish" onClick={clear}>Clear</button>}
         <select className="sel st-push pt-sortsel" aria-label="Sort by" value={sort} onChange={(e) => set("sort", e.target.value === "-lat" ? "" : e.target.value)}>
           {orders.map(([k, l]) => <option key={k} value={k}>Sort: {l}</option>)}
@@ -233,7 +234,7 @@ export function OcpPage() {
             const on = ns === n.Namespace && cluster === n.Cluster;
             return (
               <button key={n.Cluster + n.Namespace} type="button" className="st-ns" aria-pressed={on}
-                onClick={() => { const p = new URLSearchParams(sp); if (on) { p.delete("ns"); p.delete("cluster"); } else { p.set("ns", n.Namespace); p.set("cluster", n.Cluster); } setSp(p, { replace: true }); }}>
+                onClick={() => { const p = new URLSearchParams(sp); if (on) { p.delete("ns"); p.delete("cluster"); } else { p.set("ns", n.Namespace); p.set("cluster", n.Cluster); } setFilters(setSp, sp, p); }}>
                 <b className="st-nsn" title={n.Namespace}>{n.Namespace}</b>
                 <span className="st-nss">{bytes(n.SizeBytes)}</span>
                 <small title={`${num(n.PVs)} volumes on ${n.Cluster}`}>{num(n.PVs)} volumes{cluster ? "" : ` · ${n.Cluster}`}</small>
@@ -259,7 +260,7 @@ export function OcpPage() {
           />
         </section>
       </div>
-      <PVCFullness cluster={cluster} pickNs={(c, n) => { const p = new URLSearchParams(sp); p.set("cluster", c); p.set("ns", n); setSp(p, { replace: true }); }} />
+      <PVCFullness cluster={cluster} pickNs={(c, n) => { const p = new URLSearchParams(sp); p.set("cluster", c); p.set("ns", n); setFilters(setSp, sp, p); }} />
     </>
   );
 }

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import "./storage.css";
 import { Purpose } from "../components/Purpose";
 import { useUrlState } from "../components/urlState";
-import { api, bytes, enc, num, postJSON, type WhatIfExample, type WhatIfReq, type WhatIfResp, type WIArray, type WICandidate, type WIOption, type WIRow } from "../api";
+import { api, arrayLabel, bytes, enc, num, postJSON, type WhatIfExample, type WhatIfReq, type WhatIfResp, type WIArray, type WICandidate, type WIOption, type WIRow } from "../api";
 
 type Action = WhatIfReq["Action"];
 const actions: [Action, string][] = [["scale", "Scale load"], ["move", "Move"], ["clone", "Clone"], ["new", "New workload"]];
@@ -14,7 +14,6 @@ const verdictCls: Record<WhatIfResp["Verdict"], string> = { over: "crit", tight:
 const verdictWord: Record<WhatIfResp["Verdict"], string> = { over: "Does not fit", tight: "Tight", fits: "Fits", unknown: "Not enough data" };
 const fitText: Record<WICandidate["Fit"], string> = { both: "Both fabrics", one: "One fabric", none: "Not zoned", "n/a": "Not checked" };
 
-const shortArr = (a: string) => (/^\d{8,}$/.test(a) ? `…${a.slice(-4)}` : a);
 const pct = (v?: number | null) => (v == null ? "—" : `${v.toFixed(0)}%`);
 const val = (v: number | null, unit: string) => (v == null ? "—" : unit === "%" ? `${v.toFixed(0)}%` : `${num(Math.round(v))} ${unit}`);
 
@@ -75,7 +74,7 @@ function Picker({ value, onChange }: { value: string[]; onChange: (v: string[]) 
         <ul className="wi-opts" id={listId} aria-label="Matches">
           {list.map((o) => (
             <li key={o.Kind + o.System + o.Name}><button type="button" onClick={() => add(objKey(o))}>
-              <span className="tag info">{kindLabel[o.Kind] ?? o.Kind}</span> <b>{o.Name}</b> <span className="muted">{shortArr(o.System)} {o.Extra}</span>
+              <span className="tag info">{kindLabel[o.Kind] ?? o.Kind}</span> <b>{o.Name}</b> <span className="muted">{arrayLabel(o.System)} {o.Extra}</span>
             </button></li>
           ))}
         </ul>
@@ -104,7 +103,7 @@ function Bar({ label, before, after, warn, bad }: { label: string; before?: numb
 
 function ArrayCard({ a, lim }: { a: WIArray; lim: WhatIfResp["Limits"] }) {
   const l = (k: string, d: [number, number]) => lim?.[k] ?? d;
-  const name = a.Platform === "powermax" ? shortArr(a.System) : `${a.System}/${a.Pool}`;
+  const name = a.Platform === "powermax" ? arrayLabel(a.System) : `${a.System}/${a.Pool}`;
   return (
     <div className={`wi-card wi-card-${stateCls[a.State] ?? "ok"}`}>
       <div className="wi-card-h"><b className="mono" title={a.System}>{name}</b><span className="muted">{a.Role === "same" ? "" : a.Role}</span></div>
@@ -135,7 +134,7 @@ function Rows({ rows }: { rows: WIRow[] }) {
             {shown.map((r) => (
               <tr key={r.Kind + r.System + r.ID + r.Side}>
                 <td>{r.Label}{r.Fabric && <span className={`tag info wi-fab-${r.Fabric}`}>{r.Fabric}</span>}</td>
-                <td className="mono" title={r.System}>{shortArr(r.System)} <span className="muted">{r.Side === "same" || r.Side === "path" ? "" : r.Side}</span></td>
+                <td className="mono" title={r.System}>{arrayLabel(r.System)} <span className="muted">{r.Side === "same" || r.Side === "path" ? "" : r.Side}</span></td>
                 <td className="wi-r">{val(r.Before, r.Unit)}{r.DaysBefore != null && <div className="muted">{num(Math.round(r.DaysBefore))} d</div>}</td>
                 <td className={`wi-r wi-${stateCls[r.State]}`}><b>{val(r.After, r.Unit)}</b>{r.DaysAfter != null && <div>{num(Math.round(r.DaysAfter))} d</div>}</td>
                 <td className="muted">{r.PeakAt}</td>
@@ -162,7 +161,7 @@ function Placement({ c: all, onPick }: { c: WICandidate[]; onPick: (target: stri
           return (
             <tr key={t}>
               <td>{x.Rank}</td>
-              <td className="mono" title={x.System}>{x.Platform === "powermax" ? shortArr(x.System) : t}</td>
+              <td className="mono" title={x.System}>{x.Platform === "powermax" ? arrayLabel(x.System) : t}</td>
               <td title={x.FitNote}><span className={`tag ${x.Fit === "both" ? "ok" : x.Fit === "n/a" ? "info" : "warn"}`}>{fitText[x.Fit]}</span></td>
               <td className="wi-r">{pct(x.CapAfter)}</td>
               <td className="wi-r">{pct(x.DirAfter)}</td>
@@ -268,7 +267,7 @@ function Result({ r, onPick }: { r: WhatIfResp; onPick: (target: string) => void
       {(r.Objects?.length ?? 0) > 0 && (
         <p className="wi-objs">
           {r.Objects!.map((o) => (
-            <span key={o.Kind + o.System + o.Name} className="chip"><b>{o.Name}</b> {shortArr(o.System)} · {bytes(o.Alloc)}{o.PeakIOPS != null ? ` · ${num(Math.round(o.PeakIOPS))} IOPS` : ""}{o.PeakMBs != null ? ` · ${num(Math.round(o.PeakMBs))} MB/s` : ""}{o.Hosts ? ` · ${o.Hosts} hosts` : ""}</span>
+            <span key={o.Kind + o.System + o.Name} className="chip"><b>{o.Name}</b> {arrayLabel(o.System)} · {bytes(o.Alloc)}{o.PeakIOPS != null ? ` · ${num(Math.round(o.PeakIOPS))} IOPS` : ""}{o.PeakMBs != null ? ` · ${num(Math.round(o.PeakMBs))} MB/s` : ""}{o.Hosts ? ` · ${o.Hosts} hosts` : ""}</span>
           ))}
           {r.Resolved?.map((x) => <span key={x} className="note"> {x}</span>)}
         </p>
