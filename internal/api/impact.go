@@ -60,7 +60,7 @@ func impactPage(im *topology.Impact, cluster string, accessOff, redundancyOff, l
 	}
 	access, redundancy := filter(im.LoseAccess), filter(im.LoseRedundancy)
 	return map[string]any{
-		"Target": im.Target, "Lanes": im.Lanes, "Unknown": im.Unknown, "Transit": im.Transit, "PowerFlex": im.PowerFlex,
+		"Target": im.Target, "Lanes": im.Lanes, "Unknown": im.Unknown, "UnknownWhy": im.UnknownWhy, "Transit": im.Transit, "PowerFlex": im.PowerFlex,
 		"LoseAccessCount": len(im.LoseAccess), "LoseRedundancyCount": len(im.LoseRedundancy),
 		"Clusters": clusters, "Cluster": cluster,
 		"LoseAccessTotal": len(access), "LoseRedundancyTotal": len(redundancy),
