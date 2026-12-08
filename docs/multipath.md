@@ -44,8 +44,18 @@ Record fields (case and `_` ignored): device `naa`, `lun`, `device`, `canonical_
 `path_count`, `num_paths`; states `active`, `standby`, `dead` (counts) or `path_states` / `states` (a list).
 
 HBA details: `hbas`, `hba`, `adapters` or `hba_info` (list or map by WWPN, fields `wwpn`, `model`, `driver`,
-`firmware`), or host fields `hba_model`, `hba_driver`, `hba_firmware`. Stored per HBA (`hba_info` table) for later
-peer comparisons; not shown yet.
+`firmware`), or host fields `hba_model`, `hba_driver`, `hba_firmware`. Stored per HBA (`hba_info` table).
+
+## HBA model, driver and firmware
+
+- Host page, "Storage paths by fabric": each HBA row shows model, driver and firmware under the WWPN. Same in
+  `GET /api/hosts/{vc}/{name}` (`Fabric[].Model`, `Driver`, `Firmware`, "" when not given) and the MCP `host` tool.
+- What the slow VMs share (docs/bubbleup.md): HBA driver and HBA firmware (with the model) are path attributes.
+- Check `hba_mixed_cluster` (warn, area hosts): a compute cluster whose hosts run more than one driver or firmware
+  for the same HBA model. One finding per cluster: each version with its host count, refs to the hosts not on the
+  most common one. "No data" when no HBA has a driver or firmware.
+- Demo: every HBA is Cisco VIC 1440, nfnic 5.0.0.43, 5.2(3c); one cluster with no slow VM has a third of its hosts
+  on nfnic 5.0.0.37, 5.2(1a). sansim: vc01's 9th host runs the older pair.
 
 Storage: distinct records go to `mp_profiles`; `host_luns.mp` points at one (most LUNs of a host share it), so 1.3M
 host-LUN links add a few MB. Topology schema 20.
@@ -58,5 +68,7 @@ host-LUN links add a few MB. Topology schema 20.
 - The key names above are guesses until then.
 - Expected SATPs: PowerMax `VMW_SATP_SYMM`, ONTAP FC `VMW_SATP_ALUA`. A site that runs PowerMax with ALUA
   (SRDF/Metro uniform) should ignore `mp_satp` for those hosts with a reason.
+- HBA driver and firmware strings compared as given: "nfnic 5.0.0.43" and "5.0.0.43" from two export forms would count
+  as two versions.
 - Queue depth floor 32 (set `collector.min_queue_depth`); the right value depends on the HBA driver.
 - Dell KB 000207080 covers PowerMax; it says nothing about PowerFlex.
