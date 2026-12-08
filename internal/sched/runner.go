@@ -2,9 +2,33 @@ package sched
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 )
+
+// PartialError marks a cycle that made progress but did not get everything
+// (one array or category failed, some objects missing). It is logged and
+// counted in pull metrics, but it does not count against the breaker: the
+// source answered, and skipping whole cycles would lose the parts that work.
+type PartialError struct{ Err error }
+
+func (p *PartialError) Error() string { return "partial: " + p.Err.Error() }
+func (p *PartialError) Unwrap() error { return p.Err }
+
+// Partial wraps err as a PartialError; nil stays nil.
+func Partial(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &PartialError{Err: err}
+}
+
+// IsPartial reports whether err is (or wraps) a PartialError.
+func IsPartial(err error) bool {
+	var p *PartialError
+	return errors.As(err, &p)
+}
 
 // Job is one source's cycle. It must return before ctx's deadline.
 type Job func(ctx context.Context, now time.Time) error
@@ -35,7 +59,11 @@ func Every(ctx context.Context, name string, interval, offset time.Duration, br 
 			br.Record(time.Now(), err)
 		}
 		if err != nil && ctx.Err() == nil {
-			slog.Error("cycle failed", "job", name, "err", err)
+			if IsPartial(err) {
+				slog.Warn("cycle partly failed", "job", name, "err", err)
+			} else {
+				slog.Error("cycle failed", "job", name, "err", err)
+			}
 		}
 	}
 }
@@ -64,9 +92,10 @@ type Breaker struct {
 // Allow reports whether a call may go out at now.
 func (b *Breaker) Allow(now time.Time) bool { return !now.Before(b.openUntil) }
 
-// Record notes the result of a call.
+// Record notes the result of a call. A partial error counts as success:
+// only a cycle that got nothing (connection, auth, server errors) opens it.
 func (b *Breaker) Record(now time.Time, err error) {
-	if err == nil {
+	if err == nil || IsPartial(err) {
 		b.fails, b.cur = 0, 0
 		return
 	}

@@ -32,6 +32,14 @@ type Elector struct {
 	now           func() time.Time
 
 	holder atomic.Value // string: identity of the current valid holder, "" if none
+
+	// What this replica last saw in the Lease, and when by its own clock.
+	// Expiry is judged on that local time, never on the holder's renewTime:
+	// two pods with skewed clocks would otherwise both think they lead
+	// (client-go does the same).
+	observed   string    // holder + renewTime + resourceVersion
+	observedAt time.Time // local time the record last changed
+	lastRenew  time.Time // local time taken before our last successful renew
 }
 
 // Holder returns the identity that held a valid lease at the last check,
@@ -111,23 +119,27 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 		}
 	}
 	defer stop()
-	lastRenew := time.Time{}
 	tick := time.NewTicker(e.RenewEvery)
 	defer tick.Stop()
 	for {
-		ok, err := e.tryAcquireOrRenew(ctx)
+		// The time is taken before the calls: the lease runs from when we
+		// asked, not from when the answer came back.
+		start := e.now()
+		ok, err := e.tryAcquireOrRenew(ctx, cur != nil)
 		if err != nil {
 			slog.Warn("lease call failed", "err", err)
 		}
 		if ok {
-			lastRenew = e.now()
+			e.lastRenew = start
 			if cur == nil {
 				cur = startTerm(ctx, lead)
 				slog.Info("became leader", "lease", e.Name, "identity", e.Identity)
 			}
-		} else if cur != nil && (err == nil || e.now().Sub(lastRenew) > e.LeaseDuration*2/3) {
-			// Someone else holds it, or we could not renew in time: step down
-			// before the lease can expire so two leaders never overlap.
+		}
+		// Step down when someone else holds it, or when the last renew is
+		// 2/3 of a lease old (failed or slow calls alike), well before
+		// another replica may take the lease.
+		if cur != nil && ((!ok && err == nil) || e.now().Sub(e.lastRenew) > e.stepDown()) {
 			stop()
 		}
 		select {
@@ -136,6 +148,31 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 		case <-tick.C:
 		}
 	}
+}
+
+func (e *Elector) stepDown() time.Duration { return e.LeaseDuration * 2 / 3 }
+
+// callTimeout bounds one API call: 2 s, and while leading never past the
+// step-down point.
+func (e *Elector) callTimeout(leading bool) time.Duration {
+	d := 2 * time.Second
+	if leading {
+		left := e.lastRenew.Add(e.stepDown()).Sub(e.now())
+		d = max(min(d, left), 10*time.Millisecond)
+	}
+	return d
+}
+
+// observe records the Lease as seen now and says whether another holder's
+// lease is still valid, judged by this replica's own clock.
+func (e *Elector) observe(l *lease) bool {
+	rec := l.Spec.HolderIdentity + "|" + l.Spec.RenewTime + "|" + l.Metadata.ResourceVersion
+	now := e.now()
+	if rec != e.observed || e.observedAt.IsZero() {
+		e.observed, e.observedAt = rec, now
+	}
+	dur := time.Duration(l.Spec.LeaseDurationSeconds) * time.Second
+	return l.Spec.HolderIdentity != "" && now.Before(e.observedAt.Add(dur))
 }
 
 // term is one period of leadership.
@@ -155,9 +192,9 @@ func (e *Elector) url() string {
 	return fmt.Sprintf("%s/apis/coordination.k8s.io/v1/namespaces/%s/leases/%s", e.APIServer, e.Namespace, e.Name)
 }
 
-func (e *Elector) tryAcquireOrRenew(ctx context.Context) (bool, error) {
+func (e *Elector) tryAcquireOrRenew(ctx context.Context, leading bool) (bool, error) {
 	var l lease
-	code, err := e.call(ctx, http.MethodGet, e.url(), nil, &l)
+	code, err := e.call(ctx, e.callTimeout(leading), http.MethodGet, e.url(), nil, &l)
 	if err != nil {
 		return false, err
 	}
@@ -166,17 +203,16 @@ func (e *Elector) tryAcquireOrRenew(ctx context.Context) (bool, error) {
 		l = lease{APIVersion: "coordination.k8s.io/v1", Kind: "Lease"}
 		l.Metadata.Name, l.Metadata.Namespace = e.Name, e.Namespace
 		e.fill(&l, now, true)
-		code, err = e.call(ctx, http.MethodPost, strings.TrimSuffix(e.url(), "/"+e.Name), l, nil)
+		code, err = e.call(ctx, e.callTimeout(leading), http.MethodPost, strings.TrimSuffix(e.url(), "/"+e.Name), l, nil)
 		return err == nil && code/100 == 2, err
 	}
 	if code != http.StatusOK {
 		return false, fmt.Errorf("get lease: HTTP %d", code)
 	}
 	mine := l.Spec.HolderIdentity == e.Identity
+	valid := e.observe(&l)
 	if !mine {
-		renew, _ := time.Parse(microTime, l.Spec.RenewTime)
-		dur := time.Duration(l.Spec.LeaseDurationSeconds) * time.Second
-		if l.Spec.HolderIdentity != "" && now.Before(renew.Add(dur)) {
+		if valid {
 			e.holder.Store(l.Spec.HolderIdentity)
 			return false, nil // held by someone else and still valid
 		}
@@ -184,7 +220,7 @@ func (e *Elector) tryAcquireOrRenew(ctx context.Context) (bool, error) {
 	}
 	e.fill(&l, now, !mine)
 	// PUT carries resourceVersion: if another replica wrote first we get 409 and lose the race cleanly.
-	code, err = e.call(ctx, http.MethodPut, e.url(), l, nil)
+	code, err = e.call(ctx, e.callTimeout(leading), http.MethodPut, e.url(), l, nil)
 	if err != nil {
 		return false, err
 	}
@@ -207,7 +243,9 @@ func (e *Elector) fill(l *lease, now time.Time, acquire bool) {
 	}
 }
 
-func (e *Elector) call(ctx context.Context, method, url string, in, out any) (int, error) {
+func (e *Elector) call(ctx context.Context, timeout time.Duration, method, url string, in, out any) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)

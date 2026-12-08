@@ -64,7 +64,7 @@ func TestCollectorCycle(t *testing.T) {
 	col := NewCollector(c)
 	col.VCNames = func() []string { return []string{"vc01", "vc02"} }
 	now := time.UnixMilli(1765087560000)
-	res, err := col.Cycle(context.Background(), now)
+	res, err := cycleCommit(col, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestCollectorCycle(t *testing.T) {
 	// Second cycle, 20 minutes later (missed cycles): window starts one interval
 	// before the newest stored sample, so the gap is refilled.
 	begins = nil
-	if _, err := col.Cycle(context.Background(), now.Add(20*time.Minute)); err != nil {
+	if _, err := cycleCommit(col, now.Add(20*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	want := time.UnixMilli(1765087500000).Add(-5 * time.Minute).UnixMilli()
@@ -130,7 +130,7 @@ func TestCollectorCycle(t *testing.T) {
 	col.RefillFrom(from)
 	begins, ends = nil, nil
 	now3 := now.Add(25 * time.Minute)
-	if _, err := col.Cycle(context.Background(), now3); err != nil {
+	if _, err := cycleCommit(col, now3); err != nil {
 		t.Fatal(err)
 	}
 	// 2 current batches + 1 re-fetch, then 2 refill batches.
@@ -192,13 +192,13 @@ func TestCollectorCurrentFirstAfterGap(t *testing.T) {
 	}
 	col := NewCollector(c)
 	t0 := time.Date(2026, 12, 1, 0, 0, 30, 0, time.UTC)
-	if _, err := col.Cycle(context.Background(), t0); err != nil {
+	if _, err := cycleCommit(col, t0); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
 	down = true
 	mu.Unlock()
-	if _, err := col.Cycle(context.Background(), t0.Add(5*time.Minute)); err == nil {
+	if _, err := cycleCommit(col, t0.Add(5*time.Minute)); err == nil {
 		t.Fatal("want error while Aria is down")
 	}
 	mu.Lock()
@@ -211,7 +211,7 @@ func TestCollectorCurrentFirstAfterGap(t *testing.T) {
 		mu.Lock()
 		wins = nil
 		mu.Unlock()
-		res, err := col.Cycle(context.Background(), now)
+		res, err := cycleCommit(col, now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -291,6 +291,82 @@ func proxy(base string, w http.ResponseWriter, r *http.Request) {
 		w.Write(buf[:n])
 		if err != nil {
 			return
+		}
+	}
+}
+
+// cycleCommit runs a cycle and commits it, as the collector does after a good write.
+func cycleCommit(col *Collector, now time.Time) (Result, error) {
+	r, err := col.Cycle(context.Background(), now)
+	r.Commit()
+	return r, err
+}
+
+// A cycle whose write failed (no Commit) asks for the same window again;
+// a source clock ahead of ours never moves the window past now.
+func TestCollectorWindowCommitAndSkew(t *testing.T) {
+	t.Setenv("SANSET_TEST_ARIA_PW", "pw")
+	inner := fakeAria(t)
+	defer inner.Close()
+	var mu sync.Mutex
+	var begins []int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != pathQuery {
+			proxy(inner.URL, w, r)
+			return
+		}
+		var q statsQuery
+		json.NewDecoder(r.Body).Decode(&q)
+		mu.Lock()
+		begins = append(begins, q.Begin)
+		mu.Unlock()
+		ts := time.UnixMilli(q.End).Truncate(5 * time.Minute).UnixMilli()
+		var out []map[string]any
+		for _, id := range q.ResourceID {
+			out = append(out, map[string]any{"resourceId": id, "stat-list": map[string]any{"stat": []any{
+				map[string]any{"timestamps": []int64{ts}, "statKey": map[string]string{"key": "virtualDisk|totalReadLatency_average"}, "data": []float64{1}},
+			}}})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"values": out})
+	}))
+	defer srv.Close()
+	c, err := New(testSource(srv.URL), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 12, 1, 0, 0, 30, 0, time.UTC)
+	col := NewCollector(c)
+	tests := []struct {
+		name      string
+		now       time.Time
+		setLast   time.Time // forced lastEnd before the cycle (zero: keep)
+		commit    bool
+		wantBegin time.Time
+	}{
+		{"first cycle", t0, time.Time{}, true, t0.Add(-10 * time.Minute)},
+		{"written: from newest minus one interval", t0.Add(5 * time.Minute), time.Time{}, false, t0.Truncate(5 * time.Minute).Add(-5 * time.Minute)},
+		{"not written: same start again", t0.Add(10 * time.Minute), time.Time{}, true, t0.Truncate(5 * time.Minute).Add(-5 * time.Minute)},
+		{"source clock 1h ahead: clamped to now", t0.Add(15 * time.Minute), t0.Add(75 * time.Minute), true, t0.Add(10 * time.Minute)},
+	}
+	for _, tc := range tests {
+		if !tc.setLast.IsZero() {
+			col.lastEnd = tc.setLast
+		}
+		mu.Lock()
+		begins = nil
+		mu.Unlock()
+		r, err := col.Cycle(context.Background(), tc.now)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if tc.commit {
+			r.Commit()
+		}
+		mu.Lock()
+		got := time.UnixMilli(begins[0]).UTC()
+		mu.Unlock()
+		if !got.Equal(tc.wantBegin) {
+			t.Errorf("%s: begin %v, want %v", tc.name, got, tc.wantBegin)
 		}
 	}
 }

@@ -105,3 +105,66 @@ func TestGapCheckerNothingYet(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+func TestExpectedMedianOfRecent(t *testing.T) {
+	series := func(vals ...float64) map[int64]float64 {
+		m := map[int64]float64{}
+		for i, v := range vals {
+			m[int64(i)*300] = v
+		}
+		return m
+	}
+	tests := []struct {
+		name string
+		got  map[int64]float64
+		want int
+	}{
+		{"empty", map[int64]float64{}, 0},
+		{"steady", series(100, 100, 100), 100},
+		{"VMs retired 6h ago: recent count, not the old max", series(append(repeat(1000, 200), repeat(900, 72)...)...), 900},
+		{"a few short recent buckets do not lower it", series(append(repeat(100, 9), 40, 50, 0, 60)...), 100},
+		{"empty buckets ignored", series(append(repeat(100, 20), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)...), 100},
+	}
+	for _, tc := range tests {
+		if got := expected(tc.got); got != tc.want {
+			t.Errorf("%s: %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+func repeat(v float64, n int) []float64 {
+	out := make([]float64, n)
+	for i := range out {
+		out[i] = v
+	}
+	return out
+}
+
+// A new checker sharing GapMemory (config reload) does not ask again.
+func TestGapMemorySurvivesReload(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 3, 0, 0, time.UTC)
+	hole := now.Truncate(5 * time.Minute).Add(-60 * time.Minute)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start, _ := strconv.ParseInt(r.FormValue("start"), 10, 64)
+		end, _ := strconv.ParseInt(r.FormValue("end"), 10, 64)
+		var vals [][2]any
+		for ts := start; ts <= end; ts += 300 {
+			if ts != hole.Unix() {
+				vals = append(vals, [2]any{float64(ts), "100"})
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"result": []any{map[string]any{"metric": map[string]string{}, "values": vals}}}})
+	}))
+	defer srv.Close()
+	mem := &GapMemory{}
+	refills := 0
+	for range 3 { // three reloads, three new checkers
+		g := &GapChecker{Q: &VMClient{URL: srv.URL}, Mem: mem, Checks: []GapCheck{{Source: "aria", Instance: "a", Metric: "m", Refill: func(time.Time) { refills++ }}}}
+		if r := g.Run(context.Background(), now)[0]; len(r.Gaps) != 1 {
+			t.Fatalf("gaps %v", r.Gaps)
+		}
+	}
+	if refills != 1 {
+		t.Fatalf("refilled %d times, want once", refills)
+	}
+}
