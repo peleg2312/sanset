@@ -513,3 +513,37 @@ func (s *Snapshot) LUNSite(ctx context.Context, naa string) string {
 	_ = s.db.QueryRowContext(ctx, "SELECT site FROM luns WHERE naa = ?", naa).Scan(&site)
 	return site
 }
+
+// SummaryAt is Summary for one site: its vCenters, clusters, hosts, VMs,
+// datastores and LUNs. Issues stay estate-wide.
+func (s *Snapshot) SummaryAt(ctx context.Context, site string) (*Summary, error) {
+	sm, err := s.Summary(ctx)
+	if err != nil || site == "" {
+		return sm, err
+	}
+	out := *sm
+	out.LUNsByKind = map[string]int{}
+	err = s.db.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM vcenters WHERE site = ?1),
+ (SELECT count(DISTINCT h.vc_id || '/' || h.cluster) FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE h.cluster != '' AND c.site = ?1),
+ (SELECT count(*) FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.site = ?1),
+ (SELECT count(*) FROM vms v JOIN vcenters c ON c.id = v.vc_id WHERE c.site = ?1),
+ (SELECT count(*) FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE c.site = ?1),
+ (SELECT count(*) FROM luns WHERE site = ?1)`, site).Scan(&out.VCenters, &out.Clusters, &out.Hosts, &out.VMs, &out.Datastores, &out.LUNs)
+	if err != nil {
+		return nil, err
+	}
+	err = s.each(ctx, "SELECT kind, count(*) FROM luns WHERE site = ? GROUP BY kind", func(rs *sql.Rows) error {
+		var k string
+		var n int
+		if err := rs.Scan(&k, &n); err != nil {
+			return err
+		}
+		out.LUNsByKind[k] = n
+		return nil
+	}, site)
+	var stale int
+	s.db.QueryRowContext(ctx, "SELECT count(*) FROM luns WHERE rdm_no_hosts = 1 AND site = ?", site).Scan(&stale)
+	out.LUNsByKind["stale_rdm"] = stale
+	return &out, err
+}

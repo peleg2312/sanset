@@ -12,10 +12,14 @@ import (
 // Routes live by area so parallel work on different pages does not edit one list (docs/dev-areas.md).
 func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/summary", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		sm, err := s.pageCache.get(t, "summary", func() (any, error) {
+		site, err := siteParam(w, r, t)
+		if err != nil {
+			return nil, err
+		}
+		sm, err := s.pageCache.get(t, "summary|"+site, func() (any, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			return t.Summary(ctx)
+			return t.SummaryAt(ctx, site)
 		})
 		if err != nil {
 			return nil, err

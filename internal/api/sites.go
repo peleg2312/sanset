@@ -56,3 +56,42 @@ func onSite[T any](rows []T, site string, of func(T) string) []T {
 	}
 	return out
 }
+
+// estateAt narrows the estate to one site: slow VMs of its vCenters, the
+// causes whose slow VMs (else whose storage or switch) are there, and its
+// arrays and storage groups. SlowTotal is the sum of the kept causes.
+func estateAt(ctx context.Context, t *topology.Snapshot, e *Estate, site string) *Estate {
+	vc := t.SiteMap(ctx, topology.SiteVCenter)
+	sys := map[string]string{}
+	for _, k := range []string{topology.SiteSwitch, topology.SiteONTAP, topology.SitePFlex, topology.SiteArray} {
+		for n, s := range t.SiteMap(ctx, k) {
+			sys[n] = s
+		}
+	}
+	vmAt := func(ref string) bool {
+		v, _, _ := strings.Cut(ref, "/")
+		return vc[v] == site
+	}
+	out := *e
+	out.Slow = onSite(e.Slow, site, func(v SlowVM) string { return vc[v.VC] })
+	out.Causes = []Cause{}
+	out.SlowTotal, out.SlowOutside = 0, 0
+	for _, c := range e.Causes {
+		keep := false
+		if len(c.VMs) > 0 {
+			keep = vmAt(c.VMs[0])
+		} else {
+			keep = sys[c.Array] == site
+		}
+		if keep {
+			out.Causes = append(out.Causes, c)
+			out.SlowTotal += c.Count
+		}
+	}
+	if out.SlowTotal < len(out.Slow) {
+		out.SlowTotal = len(out.Slow)
+	}
+	out.Arrays = onSite(e.Arrays, site, func(a ArrayHealth) string { return sys[a.Array] })
+	out.Groups = onSite(e.Groups, site, func(g GroupHealth) string { return sys[g.Array] })
+	return &out
+}

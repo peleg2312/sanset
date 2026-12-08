@@ -60,3 +60,22 @@ error. Sites can also be edited from Settings (overlay section `sites`).
   `X-Sanset-Site`, so the UI can mark a page that shows every site anyway.
   Endpoints that read it: `/api/vms`, `/api/hosts`, `/api/luns` (more as
   pages gain it).
+  More since: `/api/clusters`, `/api/fabric` (switches and UCS FIs), `/api/ocp`
+  and `/api/ocp/pvs`, `/api/summary` (counts for the site), `/api/estate`
+  (slow VMs, causes, arrays and groups of the site; slow total is the sum of
+  the kept causes).
+
+## Pages
+
+- Top bar: the site picker (hidden with no sites). One choice for the whole
+  app, kept in the URL (`?site=`) and the browser.
+- VM, host and LUN lists show each row's site; Home, the VM list's causes,
+  Fabrics, OpenShift follow the picker.
+- What if, new workload for a host cluster: only storage that cluster's
+  vCenter already reaches (devices its hosts see, or arrays the cluster is
+  zoned to), and never storage at another site. Below the ranking, the
+  datastore clusters the cluster's hosts mount, ranked by the storage under
+  them; the verdict names the best fully mounted one. With no cluster and a
+  site picked, only that site's storage is ranked.
+- Check a change: each step shows the sites it touches; a plan over several
+  sites says so, with lost VMs per site.
