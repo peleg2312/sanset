@@ -25,6 +25,7 @@ var warmPaths = []string{
 	"/api/problems", // the health scores: also replication, congestion, optics, switch health, neighbours
 	"/api/health/scores",
 	"/api/report",
+	"/api/brief",
 	"/api/vms?sort=-iops&limit=50",
 	"/api/vms?sort=-lat&limit=50",
 	"/api/heatmap", // one answer per range serves every platform and array filter

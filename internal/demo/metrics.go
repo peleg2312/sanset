@@ -724,7 +724,13 @@ func (m *Metrics) pull(s Source, name string, t float64) float64 {
 		if s.Name == "unis04" { // the demo's stale source: its numbers are 25 min old (docs/freshness.md)
 			return m.now() - 21*60
 		}
-		return m.now() - 60 - 200*frac(k)
+		at := min(t, m.now())
+		if s.Name == "unis02" { // went quiet overnight for 45 minutes, fine since (the morning brief shows it)
+			if out := m.now() - 6*3600; at >= out && at < out+45*60 {
+				return out
+			}
+		}
+		return at - 60 - 200*frac(k)
 	case "sanset_pull_duration_seconds":
 		return base.dur * (0.8 + 0.4*frac(k+"d"))
 	case "sanset_pull_objects":

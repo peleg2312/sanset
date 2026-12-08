@@ -1,0 +1,114 @@
+package api
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+func TestSpans(t *testing.T) {
+	bad := func(v float64) bool { return v >= 5 }
+	pts := func(vs ...float64) [][2]float64 {
+		var out [][2]float64
+		for i, v := range vs {
+			out = append(out, [2]float64{float64(i * 600), v})
+		}
+		return out
+	}
+	end := float64(5 * 600)
+	for _, tc := range []struct {
+		name string
+		in   [][2]float64
+		want []span
+	}{
+		{"none", pts(1, 2, 3, 1, 1, 1), nil},
+		{"one fixed", pts(1, 6, 8, 1, 1, 1), []span{{Start: 600, End: 1200, Worst: 8}}},
+		{"open at the end", pts(1, 1, 1, 1, 7, 6), []span{{Start: 2400, End: 3000, Worst: 7, Open: true}}},
+		{"two", pts(6, 1, 9, 1, 1, 1), []span{{Start: 0, End: 0, Worst: 6}, {Start: 1200, End: 1200, Worst: 9}}},
+		{"gap ends a span", [][2]float64{{0, 6}, {600, 6}, {2400, 6}}, []span{{Start: 0, End: 600, Worst: 6}, {Start: 2400, End: 2400, Worst: 6, Open: true}}},
+	} {
+		got := spans(tc.in, 600, end, bad)
+		if len(got) != len(tc.want) {
+			t.Errorf("%s: %+v", tc.name, got)
+			continue
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Errorf("%s: %d = %+v, want %+v", tc.name, i, got[i], tc.want[i])
+			}
+		}
+	}
+}
+
+func TestBuildBrief(t *testing.T) {
+	now := time.Date(2026, 12, 8, 8, 0, 0, 0, time.UTC)
+	from := now.Add(-12 * time.Hour)
+	days := 12.0
+	last := now.Add(-3 * time.Hour).Unix()
+	at := func(h float64) float64 { return float64(now.Add(time.Duration(h * float64(time.Hour))).Unix()) }
+	in := &briefIn{from: from, to: now,
+		est: &Estate{Causes: []Cause{
+			{Kind: "director", Array: "0412", Members: []string{"SG_A"}, Count: 40, VMsOn: 300},
+			{Kind: "host", Host: "esx1", Count: 1},
+		}},
+		groups: map[string][]span{
+			"0412/SG_A": {{Start: at(-1), End: at(0), Worst: 30, Open: true}},
+			"0500/SG_B": {{Start: at(-6), End: at(-5), Worst: 12}},
+			"0600/SG_1": {{Start: at(-4), End: at(-3), Worst: 9}},
+			"0600/SG_2": {{Start: at(-4.5), End: at(-3), Worst: 11}},
+			"0600/SG_3": {{Start: at(-4), End: at(-2), Worst: 8}},
+		},
+		fresh: &freshnessResp{Sources: []SourceAge{{Type: "unisphere", Name: "unis04", Label: "Unisphere", Stale: true, LastSuccess: &last}, {Type: "mds", Name: "mds-a1", Label: "MDS"}}},
+		srcGaps: map[string][]span{
+			"mds/mds-a1":       {{Start: at(-7), End: at(-6.5)}},
+			"unisphere/unis04": {{Start: at(-3), End: at(0), Open: true}},
+		},
+		srcLabel: map[string]string{"mds/mds-a1": "MDS mds-a1"},
+		capa:     &capacityResp{Pools: []Pool{{Platform: "powermax", Array: "0412", Name: "SRP_1", Used: 90, Total: 100, DaysLeft: &days}}},
+		checks:   []topology.CheckResult{{Check: topology.Check{ID: "one_fabric", Title: "Host reaches one fabric only", Severity: "crit"}}},
+		findings: []topology.Finding{
+			{Check: "one_fabric", Object: "esx7", FirstSeen: now.Add(-2 * time.Hour).Format(time.RFC3339)},
+			{Check: "one_fabric", Object: "esx8", FirstSeen: now.Add(-48 * time.Hour).Format(time.RFC3339)}, // old: not new
+		},
+		chgErr: errors.New("boom"),
+	}
+	b := buildBrief(in, 12, now)
+	if len(b.Broke) != 3 || !b.Broke[0].Open || b.Broke[0].Start == nil || b.Broke[0].Start.Unix() != int64(at(-1)) ||
+		!strings.Contains(b.Broke[0].Text, "40 VMs slow") {
+		t.Fatalf("broke: %+v", b.Broke)
+	}
+	// fixed ones by start: SG_B (-6 h) first, then the three 0600 groups as one line.
+	if b.Broke[1].Open || !strings.Contains(b.Broke[1].Text, "SG_B") || !strings.HasPrefix(b.Broke[2].Text, "3 storage groups slow on PowerMax 0600") ||
+		b.Broke[2].Start.Unix() != int64(at(-4.5)) || b.Broke[2].End.Unix() != int64(at(-2))+600 {
+		t.Errorf("fixed: %+v", b.Broke[1:])
+	}
+	if len(b.Stale) != 2 || !b.Stale[0].Open || b.Stale[1].Open || b.Stale[1].Text != "MDS mds-a1 was stale" {
+		t.Errorf("stale: %+v", b.Stale)
+	}
+	if len(b.Runway) != 1 || len(b.Checks) != 1 || b.ChecksN != 1 || b.Checks[0].Text != "Host reaches one fabric only: esx7" {
+		t.Errorf("runway %+v checks %+v", b.Runway, b.Checks)
+	}
+	if len(b.Todo) != 3 || !strings.HasPrefix(b.Todo[0].Text, "Fix busy FE directors") || !strings.HasPrefix(b.Todo[1].Text, "Get Unisphere unis04") ||
+		!strings.HasPrefix(b.Todo[2].Text, "Add space") {
+		t.Errorf("todo: %+v", b.Todo)
+	}
+	if b.Headline != "1 problem open now, 2 fixed overnight. 1 pool full within 30 days. 1 new finding. 1 source stale now." {
+		t.Errorf("headline: %q", b.Headline)
+	}
+	if len(b.Notes) != 1 || !strings.Contains(b.Notes[0], "boom") {
+		t.Errorf("notes: %v", b.Notes)
+	}
+	md := b.Markdown()
+	for _, w := range []string{"## To do today", "still open", ", fixed", "Not read: Changes: boom"} {
+		if !strings.Contains(md, w) {
+			t.Errorf("markdown lacks %q:\n%s", w, md)
+		}
+	}
+	quiet := buildBrief(&briefIn{from: from, to: now, est: &Estate{}, capa: &capacityResp{}, changes: &topology.ChangePage{}}, 12, now)
+	if quiet.Headline != "Quiet night: nothing broke." || len(quiet.Todo) != 1 || quiet.Todo[0].Level != "ok" {
+		t.Errorf("quiet: %+v", quiet)
+	}
+}

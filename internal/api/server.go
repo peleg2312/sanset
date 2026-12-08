@@ -113,6 +113,7 @@ type Server struct {
 	checkGen    uint64 // bumped when CheckIgnores change; under srcMu
 	srcMu       sync.Mutex
 	reportCache cache[*Report] // the daily report, per day and snapshot (10 minutes)
+	briefCache  cache[*Brief]  // the morning brief, per window and snapshot (5 minutes)
 	inner       http.Handler   // the routes without sign-in, for Warm
 }
 
@@ -246,6 +247,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sources", s.sources)
 	mux.HandleFunc("GET /api/freshness", s.freshness)
 	mux.HandleFunc("GET /api/report", s.report)
+	mux.HandleFunc("GET /api/brief", s.brief)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("POST /api/settings/metrics/test", s.testMetrics)
 	mux.HandleFunc("POST /api/settings/auth/test", s.testAuth)
