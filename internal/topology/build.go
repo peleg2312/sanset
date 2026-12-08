@@ -4,6 +4,7 @@
 package topology
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -108,6 +109,18 @@ CREATE TABLE pflex_volumes (
 CREATE INDEX pflex_volumes_lun ON pflex_volumes(lun_id);
 CREATE TABLE pflex_maps (volume INTEGER NOT NULL, sdc TEXT NOT NULL, ip TEXT, os TEXT, PRIMARY KEY (volume, sdc)) WITHOUT ROWID;
 CREATE INDEX pflex_volumes_vol ON pflex_volumes(vol_id);
+-- PowerFlex protection domains, pools and SDSs (storage servers), for the SDS-down impact.
+-- Health columns are as the hourly inventory read them (read_at); health_read = 0: not read.
+CREATE TABLE pflex_pds (source TEXT NOT NULL, system TEXT NOT NULL, pd_id TEXT NOT NULL, name TEXT NOT NULL, state TEXT,
+  PRIMARY KEY (source, pd_id)) WITHOUT ROWID;
+CREATE TABLE pflex_pools (source TEXT NOT NULL, system TEXT NOT NULL, pool_id TEXT NOT NULL, name TEXT NOT NULL, pd_id TEXT,
+  spare_pct INTEGER NOT NULL, raw_bytes INTEGER NOT NULL, degraded_bytes INTEGER NOT NULL, rebuild_bps INTEGER NOT NULL,
+  health_read INTEGER NOT NULL, read_at TEXT NOT NULL, PRIMARY KEY (source, pool_id)) WITHOUT ROWID;
+CREATE TABLE pflex_sds (source TEXT NOT NULL, system TEXT NOT NULL, sds_id TEXT NOT NULL, name TEXT NOT NULL, pd_id TEXT,
+  fault_set TEXT, state TEXT, mdm_conn TEXT, PRIMARY KEY (source, sds_id)) WITHOUT ROWID;
+-- Capacity each SDS gives each pool (sum of its disks; 0 = disk sizes not reported).
+CREATE TABLE pflex_sds_pools (source TEXT NOT NULL, sds_id TEXT NOT NULL, pool_id TEXT NOT NULL, disks INTEGER NOT NULL,
+  bytes INTEGER NOT NULL, PRIMARY KEY (source, sds_id, pool_id)) WITHOUT ROWID;
 -- PowerMax devices (from Unisphere) and their storage groups, linked to the LUN by NAA.
 CREATE TABLE pmax_volumes (
   id INTEGER PRIMARY KEY, source TEXT NOT NULL, array TEXT NOT NULL, dev_id TEXT NOT NULL, name TEXT,
@@ -874,6 +887,7 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 		for _, p := range inv.Pools {
 			pool[p.ID] = p.Name
 		}
+		buildPowerFlexNodes(w, inv)
 		for _, v := range inv.Volumes {
 			next++
 			var lun any
@@ -918,6 +932,55 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 		}
 	}
 	return rows
+}
+
+// buildPowerFlexNodes stores the protection domains, pools, SDSs and the
+// capacity each SDS gives each pool, for the SDS-down impact.
+func buildPowerFlexNodes(w *writer, inv *powerflex.Inventory) {
+	at := inv.Collected.UTC().Format(time.RFC3339)
+	for _, d := range inv.PDs {
+		w.exec("INSERT OR IGNORE INTO pflex_pds(source,system,pd_id,name,state) VALUES(?,?,?,?,?)", inv.Name, inv.System, d.ID, cmp.Or(d.Name, d.ID), d.State)
+	}
+	for _, p := range inv.Pools {
+		var raw, deg, reb int64
+		read := 0
+		if h := p.Health; h != nil {
+			raw, deg, reb, read = h.RawBytes, h.DegradedBytes, h.RebuildBps, 1
+		}
+		w.exec("INSERT OR IGNORE INTO pflex_pools(source,system,pool_id,name,pd_id,spare_pct,raw_bytes,degraded_bytes,rebuild_bps,health_read,read_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+			inv.Name, inv.System, p.ID, p.Name, p.PDID, p.SparePct, raw, deg, reb, read, at)
+	}
+	for _, s := range inv.SDSs {
+		w.exec("INSERT OR IGNORE INTO pflex_sds(source,system,sds_id,name,pd_id,fault_set,state,mdm_conn) VALUES(?,?,?,?,?,?,?,?)",
+			inv.Name, inv.System, s.ID, cmp.Or(s.Name, s.ID), s.PDID, s.FaultSet, s.State, s.MDMConn)
+	}
+	type sp struct{ sds, pool string }
+	type agg struct {
+		disks int
+		bytes int64
+		sized bool
+	}
+	per := map[sp]*agg{}
+	var keys []sp
+	for _, d := range inv.Devices {
+		k := sp{d.SDSID, d.PoolID}
+		a := per[k]
+		if a == nil {
+			a = &agg{sized: true}
+			per[k] = a
+			keys = append(keys, k)
+		}
+		a.disks++
+		a.bytes += d.MaxKb * 1024
+		a.sized = a.sized && d.MaxKb > 0
+	}
+	for _, k := range keys {
+		a := per[k]
+		if !a.sized {
+			a.bytes = 0
+		}
+		w.exec("INSERT OR IGNORE INTO pflex_sds_pools(source,sds_id,pool_id,disks,bytes) VALUES(?,?,?,?,?)", inv.Name, k.sds, k.pool, a.disks, a.bytes)
+	}
 }
 
 // unmappedInUse sorts the unmapped PowerFlex volumes ESXi knows: one that
