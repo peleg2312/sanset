@@ -195,11 +195,19 @@ inline_fast() {
 	echo "inline quick checks on $(in_wt git rev-parse --short HEAD), $(nproc) cores:"
 	if [ ${#gofiles[@]} -gt 0 ]; then
 		mapfile -t pkgs < <(printf '%s\n' "${pkgs[@]}" | sort -u)
+		local wasmpkgs=()
+		mapfile -t wasmpkgs < <(printf '%s\n' "${pkgs[@]}" | grep -E '^\./(cmd/sanset-wasm|internal/sqlitejs)$')
+		mapfile -t pkgs < <(printf '%s\n' "${pkgs[@]}" | grep -v -E '^\./(cmd/sanset-wasm|internal/sqlitejs)$')
+		if [ ${#wasmpkgs[@]} -gt 0 ]; then
+			in_wt env GOOS=js GOARCH=wasm go vet "${wasmpkgs[@]}" && echo "ok   vet js/wasm (changed)" || { echo "FAIL vet js/wasm"; fail=1; }
+		fi
 		bad=$(in_wt gofmt -l "${gofiles[@]}")
 		[ -z "$bad" ] && echo "ok   gofmt" || { echo "FAIL gofmt: $bad"; fail=1; }
 		in_wt go build ./... && echo "ok   go build ./..." || { echo "FAIL go build ./..."; fail=1; }
-		in_wt go vet "${pkgs[@]}" && echo "ok   go vet (changed)" || { echo "FAIL go vet"; fail=1; }
-		in_wt go test -short "${pkgs[@]}" && echo "ok   go test -short (changed)" || { echo "FAIL go test -short"; fail=1; }
+		if [ ${#pkgs[@]} -gt 0 ]; then
+			in_wt go vet "${pkgs[@]}" && echo "ok   go vet (changed)" || { echo "FAIL go vet"; fail=1; }
+			in_wt go test -short "${pkgs[@]}" && echo "ok   go test -short (changed)" || { echo "FAIL go test -short"; fail=1; }
+		fi
 	fi
 	if [ $web = 1 ]; then
 		[ -d "$WT/web/node_modules" ] || in_wt bash -c 'cd web && npm ci --no-audit --no-fund >/dev/null'

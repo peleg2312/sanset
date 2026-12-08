@@ -56,11 +56,17 @@ fast)
 		esac
 	done
 	mapfile -t pkgs < <(printf '%s\n' "${pkgs[@]}" | sort -u | grep -v '^$')
+	# js/wasm-only packages have no files for the host build: vet them for js/wasm
+	mapfile -t wasmpkgs < <(printf '%s\n' "${pkgs[@]}" | grep -E '^\./(cmd/sanset-wasm|internal/sqlitejs)$')
+	mapfile -t pkgs < <(printf '%s\n' "${pkgs[@]}" | grep -v -E '^\./(cmd/sanset-wasm|internal/sqlitejs)$')
 	if [ ${#gofiles[@]} -gt 0 ]; then
 		step "gofmt (changed files)" gofmt_clean "${gofiles[@]}"
 		step "go build ./..." go build ./...
-		step "go vet (${#pkgs[@]} changed packages)" go vet "${pkgs[@]}"
-		step "go test -short (changed packages)" go test -short "${pkgs[@]}"
+		if [ ${#pkgs[@]} -gt 0 ]; then
+			step "go vet (${#pkgs[@]} changed packages)" go vet "${pkgs[@]}"
+			step "go test -short (changed packages)" go test -short "${pkgs[@]}"
+		fi
+		[ ${#wasmpkgs[@]} -eq 0 ] || step "vet js/wasm (changed)" env GOOS=js GOARCH=wasm go vet "${wasmpkgs[@]}"
 	else
 		echo "no Go changes since $(git rev-parse --short "$base")"
 	fi
