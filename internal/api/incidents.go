@@ -58,6 +58,8 @@ type IncidentConf struct {
 	tokStamp string    // its size and mtime then
 	tokFile  []string  // its tokens then
 
+	offBefore map[string]bool // off-normal signals of the last cycle (one cycle at a time)
+
 	promMu  sync.Mutex
 	promKey string // snapshot and open incidents the text was built for
 	promTxt []byte // the named blast radius series (sign-in off only)
@@ -298,7 +300,7 @@ func (s *Server) incidentSignals(ctx context.Context, t *topology.Snapshot, idx 
 				defer cancel()
 				return s.loadInsights(ctx)
 			}); err == nil {
-				out[incidents.SrcOffNormal] = offNormalSignals(ins.offAll, e, &paths)
+				out[incidents.SrcOffNormal], s.Incidents.offBefore = settle(offNormalSignals(ins.offAll, e, &paths), s.Incidents.offBefore, known)
 			}
 		}
 		if f, err := s.loadFreshness(); err == nil && f.Error == "" {
@@ -320,6 +322,14 @@ func (s *Server) incidentSignals(ctx context.Context, t *topology.Snapshot, idx 
 type pathCache struct {
 	idx *topology.Elements
 	m   map[string][]string
+	ups map[string][]string // tests: Up without an index
+}
+
+func (p *pathCache) up(el string) []string {
+	if p.ups != nil {
+		return p.ups[el]
+	}
+	return p.idx.Up(el)
 }
 
 func (p *pathCache) path(el string) []string {
@@ -473,11 +483,12 @@ func causeDetail(c Cause) string {
 // (the worst incMaxOffNormal).
 func offNormalSignals(off []OffNormal, e *Estate, p *pathCache) []incidents.Signal {
 	covered := e.coveredSet()
+	under := causeParents(e)
 	var out []incidents.Signal
 	for _, o := range off {
 		var el, link string
 		el = offElement(o)
-		if el == "" || covered(el) {
+		if el == "" || covered(el) || slices.ContainsFunc(p.up(el), func(u string) bool { return under[u] }) {
 			continue
 		}
 		if o.Kind == "sg" {
@@ -494,6 +505,51 @@ func offNormalSignals(off []OffNormal, e *Estate, p *pathCache) []incidents.Sign
 		}
 	}
 	return out
+}
+
+// causeParents is what each root cause is about above single volumes and
+// groups: its busy directors, its array (write pending, slow pool), its
+// PowerFlex pool, its aggregate (the cluster when the aggregate is unknown).
+// An object off its normal under one of them is that cause's doing, even
+// when it is not slow enough to be one of its members: on the bad day a
+// rebuilding pool's other volumes (5 ms) opened one incident each, apart
+// from the rebuild's incident.
+func causeParents(e *Estate) map[string]bool {
+	m := map[string]bool{}
+	for _, c := range e.Causes {
+		switch c.Kind {
+		case "director":
+			for _, d := range c.Items {
+				m["director:"+c.Array+"/"+d] = true
+			}
+		case "writepend", "array":
+			m["array:"+c.Array] = true
+		case "pool":
+			m["pfpool:"+c.Array+"/"+c.Group] = true
+		case "aggr":
+			if c.Group != "" {
+				m["aggr:"+c.Array+"/"+c.Group] = true
+			} else {
+				m["ontap:"+c.Array] = true
+			}
+		}
+	}
+	return m
+}
+
+// settle keeps new off-normal signals back until they were also off normal
+// in the cycle before (the worst objects change from cycle to cycle: on the
+// bad day 95 NetApp volumes showed for one cycle and became 95 incidents of
+// one minute). Signals already in an incident pass. next is this cycle's list.
+func settle(sigs []incidents.Signal, before, known map[string]bool) (out []incidents.Signal, next map[string]bool) {
+	next = make(map[string]bool, len(sigs))
+	for _, s := range sigs {
+		next[s.Key] = true
+		if before[s.Key] || known[s.Key] {
+			out = append(out, s)
+		}
+	}
+	return out, next
 }
 
 // staleSignals: sources whose newest numbers are past their limit.
@@ -565,7 +621,7 @@ func (s *Server) findingSignals(t *topology.Snapshot, p *pathCache, known map[st
 			elems = append(elems, el)
 		}
 		out = append(out, incidents.Signal{Key: key, Title: x.c.Title + ": " + x.f.Object, Detail: x.f.Detail, Severity: sev,
-			Link: "/checks?check=" + x.c.ID, Element: cmp.Or(el, subj[0]), Subjects: subj, Elements: elems, Start: x.at})
+			Link: "/checks?open=" + x.c.ID, Element: cmp.Or(el, subj[0]), Subjects: subj, Elements: elems, Start: x.at})
 		if len(out) == incMaxFindings {
 			break
 		}

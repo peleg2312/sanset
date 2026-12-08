@@ -106,7 +106,7 @@ export function elemLink(el: string): string {
     case "pv": return `/ocp?cluster=${enc(a)}&q=${enc(r)}`;
     case "ocp": return `/ocp?cluster=${enc(v)}`;
     case "source": return "/sources";
-    case "check": return `/checks?check=${enc(v)}`;
+    case "check": return `/checks?open=${enc(v)}`;
   }
   return "";
 }
