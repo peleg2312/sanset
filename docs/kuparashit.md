@@ -145,7 +145,10 @@ NFS and vSAN datastores have no device: `naa` "not found", empty, an NFS
 export (`10.1.2.3:/vol/x`) or a vSAN id. They get no LUN (before, every one
 became one shared fake LUN `naa.not found`, and every VM on NFS showed "host
 does not see" it). On Reclaim an empty one says "not on a SAN device". The
-probe note `datastores` counts both kinds.
+probe note `datastores` counts both kinds. At the site NFS datastores have an
+empty or missing `naa` (Gilad, 2026-12-08): such a datastore is marked "NFS",
+never a "Datastore with no LUN" problem. PowerFlex datastores and RDMs carry
+`eui.<system id><volume id>` in `naa` / `naas` / `luns` (docs/powerflex.md).
 
 ## Check on site
 

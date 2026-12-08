@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -463,6 +464,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 
 	// Stable order so two builds from the same input give the same ids.
 	sort.Slice(exports, func(i, j int) bool { return exports[i].VC < exports[j].VC })
+	exports = dropSDCDevices(exports, in.PowerFlex)
 	luns := kuparashit.Classify(exports)
 
 	lunID := make(map[string]int64, len(luns))
@@ -635,6 +637,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		w.exec("INSERT INTO ocp_unread(name,why) VALUES(?,?)", u[0], u[1])
 	}
 	buildONTAP(w, &st, in.ONTAP, lunID)
+	linkTridentEconomy(w)
 	w.exec(`INSERT OR IGNORE INTO initiators(wwpn) SELECT wwpn FROM hbas UNION
 SELECT wwpn FROM (SELECT wwpn FROM ucs_vhbas UNION SELECT wwpn FROM pmax_ig_wwpns)
 WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs)`)
@@ -1143,6 +1146,17 @@ func markOpenShiftUse(w *writer) {
   AND (EXISTS (SELECT 1 FROM ocp_pvs o WHERE o.lun_id = luns.id) OR id IN (` + tridentLUNs + `))`)
 }
 
+// linkTridentEconomy links a Trident ontap-san-economy PV to its LUN. That
+// driver puts many PVs' LUNs in one shared FlexVol (trident_lun_pool_...),
+// and the PV's internalName is the LUN's name, not a FlexVol's, so
+// tridentLUNs finds nothing and the LUN looked unused (offered on Reclaim).
+// Trident names are unique (they carry the PV's UUID).
+func linkTridentEconomy(w *writer) {
+	w.exec(`UPDATE ocp_pvs SET lun_id = (SELECT n.lun_id FROM ontap_luns n WHERE n.name = ocp_pvs.ontap_volume AND n.lun_id IS NOT NULL ORDER BY n.id LIMIT 1)
+WHERE lun_id IS NULL AND ontap_volume IS NOT NULL AND COALESCE(protocol, '') != 'file'
+  AND NOT EXISTS (SELECT 1 FROM ontap_luns m WHERE m.volume = ocp_pvs.ontap_volume)`)
+}
+
 // tridentLUNs selects the ids of the ONTAP LUNs in a FlexVol a Trident block
 // PV names (ocp_pvs.ontap_volume). NFS PVs (protocol file) have no LUN.
 const tridentLUNs = `SELECT n.lun_id FROM ontap_luns n JOIN ocp_pvs o ON o.ontap_volume = n.volume
@@ -1218,31 +1232,44 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 	sort.Slice(invs, func(i, j int) bool { return invs[i].Source < invs[j].Source })
 	id := int64(0)
 	seen := map[string]int64{} // array/device -> row id: an array two Unisphere servers report is stored once
+	// Devices with their own identity first, then those that borrow another
+	// device's (SRDF/Metro R2, migration target): where two devices share an
+	// NAA, readers take the lowest row id, so the LUN's device is the one the
+	// identity belongs to, not whichever array sorts first.
+	for _, borrowed := range []bool{false, true} {
+		for _, inv := range invs {
+			for _, a := range inv.Arrays {
+				for _, v := range a.Volumes {
+					if v.Borrowed != borrowed {
+						continue
+					}
+					if first, ok := seen[a.Array+"\x00"+v.ID]; ok {
+						for _, sg := range v.SGs {
+							w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", first, sg)
+						}
+						continue
+					}
+					id++
+					seen[a.Array+"\x00"+v.ID] = id
+					var lun any
+					if l, ok := lunID[v.NAA]; ok && v.NAA != "" {
+						lun = l
+						if !arrayOnly[v.NAA] {
+							st.PowerMaxLinked++
+						}
+					}
+					w.exec("INSERT OR IGNORE INTO pmax_volumes(id,source,array,dev_id,name,naa,size_bytes,lun_id,alloc_bytes,sgs_sig) VALUES(?,?,?,?,?,?,?,?,?,?)",
+						id, inv.Source, a.Array, v.ID, nullable(v.Name), nullable(v.NAA), v.SizeBytes, lun, v.AllocBytes, sig(v.SGs))
+					for _, sg := range v.SGs {
+						w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", id, sg)
+					}
+					st.PowerMaxVolumes++
+				}
+			}
+		}
+	}
 	for _, inv := range invs {
 		for _, a := range inv.Arrays {
-			for _, v := range a.Volumes {
-				if first, ok := seen[a.Array+"\x00"+v.ID]; ok {
-					for _, sg := range v.SGs {
-						w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", first, sg)
-					}
-					continue
-				}
-				id++
-				seen[a.Array+"\x00"+v.ID] = id
-				var lun any
-				if l, ok := lunID[v.NAA]; ok && v.NAA != "" {
-					lun = l
-					if !arrayOnly[v.NAA] {
-						st.PowerMaxLinked++
-					}
-				}
-				w.exec("INSERT OR IGNORE INTO pmax_volumes(id,source,array,dev_id,name,naa,size_bytes,lun_id,alloc_bytes,sgs_sig) VALUES(?,?,?,?,?,?,?,?,?,?)",
-					id, inv.Source, a.Array, v.ID, nullable(v.Name), nullable(v.NAA), v.SizeBytes, lun, v.AllocBytes, sig(v.SGs))
-				for _, sg := range v.SGs {
-					w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", id, sg)
-				}
-				st.PowerMaxVolumes++
-			}
 			for _, p := range a.Ports {
 				w.exec("INSERT OR IGNORE INTO pmax_ports(wwpn,array,port) VALUES(?,?,?)", kuparashit.NormWWPN(p.WWPN), a.Array, p.ID)
 			}
@@ -1296,6 +1323,7 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 	sort.Slice(pf, func(i, j int) bool { return pf[i].Name < pf[j].Name })
 	rows := map[string]pfRow{}
 	bare := map[string]int{} // bare volume id -> systems that have it
+	tail := pfTailMatches(pf, lunID)
 	var next int64
 	for _, inv := range pf {
 		sdc := map[string]powerflex.SDC{}
@@ -1316,6 +1344,10 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 					st.PFMatched++
 					break
 				}
+			}
+			if l, ok := tail[powerflex.Hex16(v.ID)]; lun == nil && ok {
+				lun = l
+				st.PFMatched++
 			}
 			if lun == nil {
 				// No ESXi host reports it: give it a LUN row of its own, so
@@ -1350,6 +1382,97 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 		}
 	}
 	return rows
+}
+
+// dropSDCDevices takes the PowerFlex SDC control device (eui.<system id><SDC
+// id>, size 0, one per ESXi host running the SDC) out of the host LUN lists:
+// it is no volume, and kept it would be one "unused LUN, unmask from 1 host"
+// per ESXi host on Reclaim and the LUN list. Exports are shared with the
+// loader's cache, so a changed one is a copy.
+func dropSDCDevices(exports []*kuparashit.Export, pf []*powerflex.Inventory) []*kuparashit.Export {
+	ghost := map[string]bool{}
+	for _, inv := range pf {
+		for _, id := range inv.SDCDeviceIDs() {
+			ghost[id] = true
+		}
+	}
+	if len(ghost) == 0 {
+		return exports
+	}
+	for _, inv := range pf { // never drop a real volume's device
+		for _, v := range inv.Volumes {
+			for _, id := range inv.DeviceIDs(v.ID) {
+				delete(ghost, id)
+			}
+		}
+	}
+	out := make([]*kuparashit.Export, len(exports))
+	for i, e := range exports {
+		out[i] = e
+		var esx map[string]kuparashit.Host
+		for name, h := range e.ESX {
+			if !slices.ContainsFunc(h.LUNs, func(n string) bool { return ghost[n] }) {
+				continue
+			}
+			if esx == nil {
+				esx = maps.Clone(e.ESX)
+			}
+			var luns []string
+			var mp []kuparashit.PathInfo
+			for j, n := range h.LUNs {
+				if ghost[n] {
+					continue
+				}
+				luns = append(luns, n)
+				if j < len(h.MP) {
+					mp = append(mp, h.MP[j])
+				}
+			}
+			h.LUNs, h.MP = luns, mp
+			if len(h.MP) == 0 {
+				h.MP = nil
+			}
+			esx[name] = h
+		}
+		if esx != nil {
+			c := *e
+			c.ESX = esx
+			out[i] = &c
+		}
+	}
+	return out
+}
+
+// pfTailMatches links volumes whose host device is not eui.<system id><volume id>
+// (a system id written another way, or a prefix that is not the system id)
+// by the last 16 digits alone, which Dell documents as the volume id. Only
+// when that is unambiguous: one volume with the id over all systems, one
+// 32-digit eui. device ending in it, and that device no exact match of
+// another volume. Keyed by Hex16(volume id).
+func pfTailMatches(pf []*powerflex.Inventory, lunID map[string]int64) map[string]int64 {
+	vols := map[string]int{}
+	exact := map[string]bool{}
+	for _, inv := range pf {
+		for _, v := range inv.Volumes {
+			vols[powerflex.Hex16(v.ID)]++
+			for _, id := range inv.DeviceIDs(v.ID) {
+				exact[id] = true
+			}
+		}
+	}
+	devs := map[string][]int64{}
+	for naa, id := range lunID {
+		if hex, ok := strings.CutPrefix(naa, "eui."); ok && len(hex) == 32 && !exact[naa] {
+			devs[hex[16:]] = append(devs[hex[16:]], id)
+		}
+	}
+	out := map[string]int64{}
+	for v, n := range vols {
+		if n == 1 && len(devs[v]) == 1 {
+			out[v] = devs[v][0]
+		}
+	}
+	return out
 }
 
 // buildPowerFlexNodes stores the protection domains, pools, SDSs and the
@@ -1483,7 +1606,7 @@ func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[s
 				// No device: the hit opens the OpenShift volumes page on this PV.
 				w.searchAt("pvc", "ocp:"+inv.Cluster+"/"+pv.Name, pv.Claim, inv.Cluster+" "+pv.Name, "OpenShift "+inv.Cluster)
 			}
-			if (pv.Phase == "Released" || pv.Phase == "Available") && (pv.NAA != "" || pv.PFVolume != "" || (pv.ONTAPVolume != "" && pv.Protocol == "block")) {
+			if (pv.Phase == "Released" || pv.Phase == "Available" || pv.Phase == "Failed") && (pv.NAA != "" || pv.PFVolume != "" || (pv.ONTAPVolume != "" && pv.Protocol == "block")) {
 				w.issue("pv_unbound", inv.Cluster, pv.Name, fmt.Sprintf("PV is %s and still holds a LUN (reclaim candidate)", pv.Phase))
 			}
 		}

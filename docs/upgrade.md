@@ -22,6 +22,10 @@ One bundle per version. Nothing on the sources changes; SANset only reads them.
    ```
    helm upgrade sanset sanset-<v>.tgz -n sanset -f site-values.yaml --timeout 15m --wait
    ```
+   No values file at hand? `--reset-then-reuse-values` (Helm 3.14+, the bundle's `bin/helm`): the new chart's
+   defaults with your own values on top, as the upgrade agent does. Not `--reuse-values`: it keeps the defaults
+   of the chart you installed before (api memory, VictoriaMetrics sizes and image tags). The chart adds the keys an
+   older chart lacks so it still installs, and NOTES then says to run it again with `--reset-then-reuse-values`.
    `--timeout 15m`: the api rolls one pod at a time (each up to 2 minutes to load the topology), the two
    VictoriaMetrics one at a time (each flushes on stop, up to 60 s, and reopens its data), then vmagent,
    collectors and Harvest pollers. Helm's default 5 minutes is too short and marks a good upgrade failed.

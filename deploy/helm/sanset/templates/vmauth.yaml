@@ -1,3 +1,4 @@
+{{- include "sanset.defaults" . }}
 {{- if not .Values.victoriametrics.external.enabled }}
 {{- $n := include "sanset.name" . -}}
 {{- $sel := dict "ctx" $ "component" "vmauth" -}}
