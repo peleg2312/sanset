@@ -149,7 +149,7 @@ func TestSearchWholeNameFirst(t *testing.T) {
 	}
 }
 
-// The short serial the UI shows for a PowerMax ("PMAX …0001") finds the
+// The short serial the UI shows for a PowerMax ("…0001", as people type it) finds the
 // array first, before devices whose id starts the same way.
 func TestSearchArrayBySerialTail(t *testing.T) {
 	s := estateWithEverything(t)

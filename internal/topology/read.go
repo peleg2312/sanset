@@ -630,7 +630,7 @@ func (s *Snapshot) Search(ctx context.Context, q string, limit int) ([]Hit, erro
 			whole = append(whole, h)
 		}
 	}
-	// An array by the short serial the UI shows ("0020" for PMAX …0020): it
+	// An array by the short serial the UI shows ("0020"): it
 	// would rank after hundreds of devices whose id starts the same way.
 	if len(typed) == 1 {
 		arr, err := s.nameHits(ctx, "extra : "+exact[0])

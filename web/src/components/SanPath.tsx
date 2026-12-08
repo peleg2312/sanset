@@ -121,7 +121,7 @@ function feState(fe: Map<string, FEPortHealth> | undefined, array: string, port:
   return { state: st, sub: `${Math.round(h.Busy)}% busy` };
 }
 
-/** PowerMax arrays as every page names them ("PMAX …0412"). */
+/** PowerMax arrays as every page names them ("PowerMax 000120000412"). */
 const pmaxName = arrayLabel;
 /** The LUN list filtered to one storage group: the group's own page. */
 const groupLink = (array: string, group: string) => `/luns?group=${enc(gkey(array, group))}`;

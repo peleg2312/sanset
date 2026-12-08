@@ -20,7 +20,7 @@ const sevLabel: Record<string, string> = { crit: "Critical", warn: "Warning", in
 const tileLabel: Record<string, string> = { powermax: "PowerMax", powerflex: "PowerFlex", netapp: "NetApp", switch: "Switches", host: "ESXi hosts" };
 const kinds = ["powermax", "powerflex", "netapp", "switch", "host"] as const;
 
-// Display name: PowerMax serials as everywhere else (PMAX …0597), the vCenter prefix off host names (shown beside).
+// Display name: PowerMax serials as everywhere else (PowerMax 000120000597), the vCenter prefix off host names (shown beside).
 function shortName(o: Pick<HealthScore, "Kind" | "Name" | "Label">): string {
   const kl = kindLabel[o.Kind];
   // "PowerMax 000197900597" under Kind "PowerMax": drop the repeated kind.
