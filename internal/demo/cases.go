@@ -217,6 +217,13 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	if v := p.pick("host-cpu", "VM waits for CPU (CPU ready)", "host", false); v != nil {
 		v.Hot, v.Ready = 7, 14
 	}
+	if v := p.pick("host-psp-not-rr", "Host sends the VM's LUN I/O down one path (MRU, not Round Robin)", "host", false); v != nil {
+		v.Hot = 6.5
+		if e.mpHost == nil {
+			e.mpHost = map[string]kuparashit.PathInfo{}
+		}
+		e.mpHost[v.VC+"/"+v.Host] = mpMRU
+	}
 
 	// PowerFlex: one pool per case, one volume per VM.
 	pf := e.pfInv

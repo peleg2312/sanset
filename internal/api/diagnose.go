@@ -863,7 +863,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 		// array that wants Round Robin (docs/multipath.md).
 		if it, c := find("host-mp", "Path policy", "bad"); it != nil {
 			set("host-mp", "host-psp-not-rr", fmt.Sprintf("The host uses one path for LUN %s: %s, not Round Robin", tail(it.Name, 10), strings.SplitN(c.Note, ":", 2)[0]),
-				fmt.Sprintf("ESXi sends all of this %s's I/O down a single path, so that path, its HBA and its array port queue while the others idle. The array and the fabric answer normally; the VM sees %s.", strings.ToLower(it.Sub), msText(vmNow)),
+				fmt.Sprintf("ESXi sends all of this %s's I/O down a single path, so that path, its HBA and its array port queue while the others idle. The array and the fabric answer normally; the VM sees %s.", it.Sub, msText(vmNow)),
 				"Set the device to Round Robin: esxcli storage nmp device set -d "+it.Name+" --psp VMW_PSP_RR (PowerMax: also -O iops=1, Dell KB 000207080).",
 				"Fix the SATP claim rule so new LUNs get Round Robin, then check every host of the cluster (Health checks, ESXi multipathing).")
 		}
