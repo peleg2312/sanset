@@ -2,6 +2,7 @@ import "./storage.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, bytes, enc, num, qs, type ReplCount, type ReplItem, type ReplicationResp } from "../api";
+import { ArrayLink } from "../components/ArrayLink";
 import { Failed, Loading } from "../components/Status";
 import { FilterInput } from "../components/FilterInput";
 import { Purpose } from "../components/Purpose";
@@ -33,7 +34,7 @@ function ago(unix: number | null): string {
 }
 
 function sys(it: ReplItem) {
-  return it.Platform === "PowerMax" ? <span className="mono" title={it.System}>{arrayLabel(it.System)}</span> : it.System;
+  return <ArrayLink name={it.System} className={it.Platform === "PowerMax" ? "mono" : undefined} title={it.System}>{it.Platform === "PowerMax" ? arrayLabel(it.System) : it.System}</ArrayLink>;
 }
 
 function object(it: ReplItem) {
@@ -61,7 +62,7 @@ function Row({ it }: { it: ReplItem }) {
       {it.Kind === "srdf" && (
         <>
           <td>{it.Group}</td>
-          <td><span className="mono" title={it.Remote}>{arrayLabel(it.Remote)}</span></td>
+          <td><ArrayLink name={it.Remote} className="mono" title={it.Remote} /></td>
           <td title={it.Mode}>{shortMode(it.Mode)}{it.State ? <small className="rp-sub">{it.State}</small> : null}</td>
           <td className={`r${lagBad ? " warn" : ""}`}>{it.LagSec != null ? dur(it.LagSec) : it.Mode.toLowerCase().includes("async") ? "–" : "sync"}</td>
           <td className="r">{it.Tracks ? num(Math.round(it.Tracks)) : "–"}</td>

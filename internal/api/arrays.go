@@ -1,0 +1,702 @@
+package api
+
+// Array pages (docs/arrays.md): one row per PowerMax array, PowerFlex system
+// and NetApp cluster on /api/arrays, and everything about one on
+// /api/arrays/{name}. Built from what other pages already read: the
+// topology's storage tables, the cached capacity, replication, estate and
+// health answers, plus one instant query per storage family for latency and
+// IOPS now (the same queries Home and Noisy neighbours run). The whole set is
+// built once a minute and both endpoints filter it.
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// ArrayRow is one array on the list (and the head of its page).
+type ArrayRow struct {
+	topology.ArrayInv
+	Label string // "PowerMax 000197900412", "PowerFlex pf-01", "NetApp na-01"
+	// Capacity: the sum of its pools (SRPs, storage pools, aggregates); Total 0 = not known.
+	Used, Total float64
+	Pools       int
+	DaysLeft    *float64 // the soonest pool to fill
+	SoonestPool string   `json:",omitempty"`
+	// Latency now (15 min) of its storage groups or volumes against their 4-week normal.
+	IOPS        *float64
+	Measured    int // groups or volumes with a latency now
+	Slow        int // of those, slow (the slow rule of Home)
+	Worst       string
+	WorstNow    *float64
+	WorstNormal *float64
+	WorstRatio  float64 `json:",omitempty"`
+	// PowerMax front end: the busiest FE director (% busy) and the highest queue use (%).
+	Busy  *float64 `json:",omitempty"`
+	Queue *float64 `json:",omitempty"`
+	Cause string   `json:",omitempty"` // Home's root cause on this array: director | writepend | srdf | array
+	// Health score (healthscore.go), when it is computed.
+	Score     *int   `json:",omitempty"`
+	Color     string `json:",omitempty"`
+	Top       string `json:",omitempty"`
+	Issues    int    `json:",omitempty"`
+	Uncertain bool   `json:",omitempty"`
+	// Replication rows on it (SRDF and SnapMirror) and how many are in trouble.
+	Repl, ReplCrit, ReplWarn int
+
+	worstSlow bool    // Worst is slow
+	worstCmp  float64 // Worst's ratio for ordering (1 without a normal)
+}
+
+// ArrayUnitRow is one storage group or volume with its numbers now.
+type ArrayUnitRow struct {
+	topology.ArrayUnit
+	Now, Normal, IOPS *float64
+	Ratio             float64 `json:",omitempty"`
+	Slow              bool    `json:",omitempty"`
+}
+
+// ArrayDirector is one PowerMax FE director.
+type ArrayDirector struct {
+	ID          string
+	Busy, Queue *float64
+	Ports       int
+}
+
+// ArrayPortRow is one front-end port with its busy % (PowerMax).
+type ArrayPortRow struct {
+	topology.ArrayFEPort
+	Busy *float64 `json:",omitempty"`
+}
+
+// ArrayCluster is one compute cluster that uses the array.
+type ArrayCluster struct {
+	Cluster     string
+	Hosts, LUNs int
+}
+
+// ArrayPage is /api/arrays/{name}.
+type ArrayPage struct {
+	ArrayRow
+	Units      []ArrayUnitRow // slow first, then worst ratio; at most arrayUnitsMax
+	UnitsTotal int
+	PoolList   []Pool // History left out
+	Directors  []ArrayDirector
+	FEPorts    []ArrayPortRow
+	Repl       []ReplItem
+	Clusters   []ArrayCluster // most hosts first
+	Hosts      []topology.ArrayHost
+	HostsTotal int
+	Health     *HealthScore `json:",omitempty"`
+	Errors     []string
+	At         time.Time
+}
+
+type arraysResp struct {
+	Arrays []ArrayRow
+	Total  int // before the platform filter
+	Counts map[string]int
+	Errors []string
+	At     time.Time
+}
+
+const (
+	arrayUnitsMax = 500
+	arrayHostsMax = 200
+)
+
+// arrayHealthKind maps the platform to the health score's kind.
+var arrayHealthKind = map[string]string{topology.PlatPowerMax: hkPowerMax, topology.PlatPowerFlex: hkPowerFlex, topology.PlatONTAP: hkNetApp}
+
+var arrayPlatLabel = map[string]string{topology.PlatPowerMax: "PowerMax", topology.PlatPowerFlex: "PowerFlex", topology.PlatONTAP: "NetApp"}
+
+// unitStat is one group or volume's numbers now.
+type unitStat struct {
+	now, normal, iops *float64
+}
+
+// arraySet is everything both endpoints filter, built once a minute.
+type arraySet struct {
+	rows   []ArrayRow
+	units  map[string]map[string]unitStat // platform\x00array -> unit id -> numbers
+	dirs   map[string]map[string]*ArrayDirector
+	ports  map[string]float64 // array\x00port -> % busy
+	pools  map[string][]Pool
+	repl   map[string][]ReplItem
+	health map[string]*HealthScore // platform\x00array (with deductions)
+	errors []string
+	at     time.Time
+}
+
+var arrayCaches sync.Map // *Server -> *cache[*arraySet]
+
+func (s *Server) arrayCache() *cache[*arraySet] {
+	v, _ := arrayCaches.LoadOrStore(s, &cache[*arraySet]{})
+	return v.(*cache[*arraySet])
+}
+
+// arrayInv is the topology's array list, kept per snapshot.
+func (s *Server) arrayInv(t *topology.Snapshot) ([]topology.ArrayInv, error) {
+	v, err := s.pageCache.get(t, "arrays-inv", func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return t.ArrayInventory(ctx)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.([]topology.ArrayInv), nil
+}
+
+func (s *Server) arraysFor(t *topology.Snapshot) (*arraySet, error) {
+	sha, _ := s.Snaps.Info()
+	return s.arrayCache().get("arrays|"+sha, held(s.Snaps, t, func() (*arraySet, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return s.loadArrays(ctx, t)
+	}))
+}
+
+// arrayData is what buildArrays reads: pure inputs, for tests.
+type arrayData struct {
+	inv                 []topology.ArrayInv
+	now, iops           [3]map[string]float64 // by family (sg, pflex, ontap), keyed system\x00id
+	normal              func(kind, system, id string) (float64, bool)
+	dirBusy, dirQ, port map[string]float64 // array\x00id
+	capr                *capacityResp
+	repl                *replSet
+	est                 *Estate
+	health              *healthSet
+}
+
+func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySet, error) {
+	inv, err := s.arrayInv(t)
+	if err != nil {
+		return nil, err
+	}
+	d := arrayData{inv: inv, normal: func(string, string, string) (float64, bool) { return 0, false }}
+	var errs []string
+	var mu sync.Mutex
+	note := func(what string, err error) {
+		if err != nil {
+			mu.Lock()
+			errs = append(errs, what+": "+err.Error())
+			mu.Unlock()
+		}
+	}
+	if s.Metrics == nil {
+		errs = append(errs, "metrics store not configured: inventory only")
+	} else {
+		two := func(a, b string) func(map[string]string) string {
+			return func(l map[string]string) string { return l[a] + "\x00" + l[b] }
+		}
+		iopsQ := []string{
+			"max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))",
+			"max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_iops[15m]) + avg_over_time(sanset_powerflex_volume_write_iops[15m]))",
+			"sum by (cluster, svm, volume) (avg_over_time(lun_total_ops[15m]))",
+		}
+		var st *storedSet
+		var gNorm map[string]float64
+		loads := []func(){
+			func() {
+				var err error
+				st, err = s.stored()
+				note("normals", err)
+			},
+			func() {
+				var err error
+				d.dirBusy, err = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_fe_director_percent_busy[15m]))", two("array", "id"))
+				note("FE directors", err)
+			},
+			func() {
+				d.dirQ, _ = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_fe_director_queue_depth_utilization[15m]))", two("array", "id"))
+			},
+			func() {
+				var err error
+				d.port, err = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_fe_port_percent_busy[15m]))", two("array", "id"))
+				note("FE ports", err)
+			},
+			func() {
+				var err error
+				d.capr, err = s.capCache.getFresh("90d", func() (*capacityResp, error) {
+					c, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+					defer cancel()
+					return s.loadCapacity(c, "90d", 90, time.Now()), nil
+				})
+				note("capacity", err)
+			},
+			func() {
+				var err error
+				d.repl, err = s.replCache.getFresh("", func() (*replSet, error) {
+					c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					return s.loadReplication(c)
+				})
+				note("replication", err)
+			},
+		}
+		for i, f := range baseFamilies {
+			loads = append(loads, func() {
+				var err error
+				d.now[i], err = s.instant(ctx, f.nowQuery(), f.key)
+				note(f.Label+" latency", err)
+			}, func() {
+				// IOPS keys match the family's: system\x00id.
+				d.iops[i], _ = s.instant(ctx, iopsQ[i], f.key)
+			})
+		}
+		parallel(loads...)
+		if st == nil || !st.kinds["sg"] {
+			gNorm, _ = s.groupNormals(ctx)
+		}
+		d.normal = func(kind, system, id string) (float64, bool) {
+			if v, ok, known := st.norm(kind, system, id); known {
+				return v, ok
+			}
+			if kind == "sg" {
+				v, ok := gNorm[system+"/"+id]
+				return v, ok
+			}
+			return 0, false
+		}
+		// Health and Home's causes: only when already computed (both take
+		// seconds cold); otherwise start them and show the rest now.
+		sha, _ := s.Snaps.Info()
+		if s.healthCache.peek(sha) {
+			d.health, _ = s.health(t)
+		} else {
+			go s.health(t)
+		}
+		if k := "estate|" + s.freshSig(); s.estateCache.peek(k) {
+			d.est, _ = s.estateFor(t, false)
+		}
+	}
+	set := buildArrays(d)
+	set.errors = append(set.errors, errs...)
+	if d.capr != nil {
+		set.errors = append(set.errors, d.capr.Errors...)
+	}
+	return set, nil
+}
+
+// buildArrays joins the inventory with the numbers. Pure, for tests.
+func buildArrays(d arrayData) *arraySet {
+	set := &arraySet{units: map[string]map[string]unitStat{}, dirs: map[string]map[string]*ArrayDirector{}, ports: d.port,
+		pools: map[string][]Pool{}, repl: map[string][]ReplItem{}, health: map[string]*HealthScore{}, at: time.Now().UTC()}
+	if set.ports == nil {
+		set.ports = map[string]float64{}
+	}
+	family := map[string]int{topology.PlatPowerMax: 0, topology.PlatPowerFlex: 1, topology.PlatONTAP: 2}
+	byKey := map[string]*ArrayRow{}
+	inv := slices.Clone(d.inv)
+	// Systems the metrics know and the topology does not (NetApp clusters
+	// when Harvest's labels were not read into it): a row of their own.
+	known := map[string]bool{}
+	for _, a := range inv {
+		known[a.Platform+"\x00"+a.Name] = true
+	}
+	extra := func(plat, sys string) {
+		if sys != "" && !known[plat+"\x00"+sys] {
+			known[plat+"\x00"+sys] = true
+			inv = append(inv, topology.ArrayInv{Platform: plat, Name: sys})
+		}
+	}
+	for plat, fi := range family {
+		for k := range d.now[fi] {
+			sys, _, _ := strings.Cut(k, "\x00")
+			extra(plat, sys)
+		}
+	}
+	if d.capr != nil {
+		for _, p := range d.capr.Pools {
+			extra(p.Platform, p.Array)
+		}
+	}
+	for _, a := range inv {
+		r := ArrayRow{ArrayInv: a, Label: arrayPlatLabel[a.Platform] + " " + a.Name}
+		set.rows = append(set.rows, r)
+	}
+	for i := range set.rows {
+		r := &set.rows[i]
+		byKey[r.Platform+"\x00"+r.Name] = r
+	}
+	// Latency and IOPS by group or volume.
+	for plat, fi := range family {
+		f := baseFamilies[fi]
+		for k, now := range d.now[fi] {
+			sys, id, _ := strings.Cut(k, "\x00")
+			r := byKey[plat+"\x00"+sys]
+			if r == nil {
+				continue
+			}
+			u := unitStat{now: fp(now)}
+			if io, ok := d.iops[fi][k]; ok {
+				u.iops = fp(io)
+			}
+			nrm, known := d.normal(f.Kind, sys, id)
+			if known {
+				u.normal = fp(nrm)
+			}
+			key := plat + "\x00" + sys
+			if set.units[key] == nil {
+				set.units[key] = map[string]unitStat{}
+			}
+			set.units[key][id] = u
+			r.Measured++
+			if r.Volumes == 0 && r.Groups < r.Measured {
+				r.Groups = r.Measured // known from the metrics only
+			}
+			slow := slowRule(now, nrm, known)
+			if slow {
+				r.Slow++
+			}
+			ratio := 1.0
+			if known && now >= 1 {
+				ratio = normRatio(now, nrm)
+			}
+			if worseUnit(slow, ratio, now, r) {
+				r.Worst, r.WorstNow, r.WorstNormal, r.worstSlow, r.worstCmp = id, fp(now), u.normal, slow, ratio
+				r.WorstRatio = 0
+				if known {
+					r.WorstRatio = ratio
+				}
+			}
+		}
+		for k, io := range d.iops[fi] {
+			sys, _, _ := strings.Cut(k, "\x00")
+			if r := byKey[plat+"\x00"+sys]; r != nil {
+				r.IOPS = fp(io + deref(r.IOPS))
+			}
+		}
+	}
+	// PowerMax front end.
+	for k, v := range d.dirBusy {
+		arr, id, _ := strings.Cut(k, "\x00")
+		dirOf(set, arr, id).Busy = fp(round2(v))
+		if r := byKey[topology.PlatPowerMax+"\x00"+arr]; r != nil && (r.Busy == nil || v > *r.Busy) {
+			r.Busy = fp(round2(v))
+		}
+	}
+	for k, v := range d.dirQ {
+		arr, id, _ := strings.Cut(k, "\x00")
+		dirOf(set, arr, id).Queue = fp(round2(v))
+		if r := byKey[topology.PlatPowerMax+"\x00"+arr]; r != nil && (r.Queue == nil || v > *r.Queue) {
+			r.Queue = fp(round2(v))
+		}
+	}
+	if d.est != nil {
+		for _, a := range d.est.Arrays {
+			if r := byKey[topology.PlatPowerMax+"\x00"+a.Array]; r != nil {
+				r.Cause = a.Cause
+			}
+		}
+	}
+	// Capacity.
+	if d.capr != nil {
+		for _, p := range d.capr.Pools {
+			key := p.Platform + "\x00" + p.Array
+			r := byKey[key]
+			if r == nil {
+				continue
+			}
+			p.History = nil
+			set.pools[key] = append(set.pools[key], p)
+			r.Pools++
+			r.Used += p.Used
+			r.Total += p.Total
+			if p.DaysLeft != nil && (r.DaysLeft == nil || *p.DaysLeft < *r.DaysLeft) {
+				r.DaysLeft, r.SoonestPool = p.DaysLeft, p.Name
+			}
+		}
+	}
+	// Replication: rows where the array is the system (or the SRDF remote).
+	if d.repl != nil {
+		for _, it := range d.repl.Items {
+			if it.Kind == "snapshots" {
+				continue
+			}
+			plat := topology.PlatPowerMax
+			if it.Kind == "snapmirror" {
+				plat = topology.PlatONTAP
+			}
+			for _, sys := range uniq([]string{it.System, it.Remote, it.SourceCluster}) {
+				key := plat + "\x00" + sys
+				r := byKey[key]
+				if r == nil || sys == "" {
+					continue
+				}
+				set.repl[key] = append(set.repl[key], it)
+				r.Repl++
+				switch it.Severity {
+				case "crit":
+					r.ReplCrit++
+				case "warn":
+					r.ReplWarn++
+				}
+			}
+		}
+	}
+	// Health scores.
+	if d.health != nil {
+		for i := range set.rows {
+			r := &set.rows[i]
+			o := d.health.by[hkey(arrayHealthKind[r.Platform], r.Name)]
+			if o == nil {
+				continue
+			}
+			set.health[r.Platform+"\x00"+r.Name] = o
+			sc := o.Score
+			r.Score, r.Color, r.Top, r.Issues, r.Uncertain = &sc, o.Color, o.Top, o.Issues, o.Uncertain
+		}
+	}
+	slices.SortStableFunc(set.rows, arrayOrder)
+	return set
+}
+
+// worseUnit: slow beats not slow, then the higher ratio, then the higher
+// latency (as worseGroup on Home).
+func worseUnit(slow bool, ratio, now float64, r *ArrayRow) bool {
+	if r.WorstNow == nil {
+		return true
+	}
+	if slow != r.worstSlow {
+		return slow
+	}
+	if ratio != r.worstCmp {
+		return ratio > r.worstCmp
+	}
+	return now > *r.WorstNow
+}
+
+func dirOf(set *arraySet, arr, id string) *ArrayDirector {
+	m := set.dirs[arr]
+	if m == nil {
+		m = map[string]*ArrayDirector{}
+		set.dirs[arr] = m
+	}
+	if m[id] == nil {
+		m[id] = &ArrayDirector{ID: id}
+	}
+	return m[id]
+}
+
+// arrayOrder: worst first. The health score when known, then slow groups,
+// the worst ratio, the soonest pool to fill, then platform and name.
+func arrayOrder(a, b ArrayRow) int {
+	sc := func(r ArrayRow) int {
+		if r.Score == nil {
+			return 101
+		}
+		return *r.Score
+	}
+	days := func(r ArrayRow) float64 {
+		if r.DaysLeft == nil {
+			return 1e9
+		}
+		return *r.DaysLeft
+	}
+	return cmp.Or(
+		cmp.Compare(sc(a), sc(b)),
+		cmp.Compare(b.Slow, a.Slow),
+		cmp.Compare(b.ReplCrit, a.ReplCrit),
+		cmp.Compare(b.WorstRatio, a.WorstRatio),
+		cmp.Compare(days(a), days(b)),
+		cmp.Compare(a.Platform, b.Platform),
+		cmp.Compare(a.Name, b.Name),
+	)
+}
+
+// arrays answers /api/arrays?platform=&q=.
+func (s *Server) arrays(w http.ResponseWriter, r *http.Request) {
+	ref, err := s.Snaps.Acquire()
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	defer ref.Release()
+	set, err := s.arraysFor(ref.Snap)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, filterArrays(set, r.URL.Query().Get("platform"), r.URL.Query().Get("q")))
+}
+
+func filterArrays(set *arraySet, plat, q string) *arraysResp {
+	q = strings.ToLower(strings.TrimSpace(q))
+	out := &arraysResp{Arrays: []ArrayRow{}, Counts: map[string]int{}, Errors: set.errors, At: set.at}
+	if out.Errors == nil {
+		out.Errors = []string{}
+	}
+	for _, r := range set.rows {
+		out.Total++
+		out.Counts[r.Platform]++
+		if plat != "" && r.Platform != plat || q != "" && !strings.Contains(strings.ToLower(r.Name+" "+r.Label), q) {
+			continue
+		}
+		out.Arrays = append(out.Arrays, r)
+	}
+	return out
+}
+
+// array answers /api/arrays/{name}?platform= (platform only when two platforms share a name).
+func (s *Server) array(w http.ResponseWriter, r *http.Request) {
+	ref, err := s.Snaps.Acquire()
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	defer ref.Release()
+	t := ref.Snap
+	set, err := s.arraysFor(t)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	name, plat := r.PathValue("name"), r.URL.Query().Get("platform")
+	var row *ArrayRow
+	for i := range set.rows {
+		if x := &set.rows[i]; x.Name == name && (plat == "" || x.Platform == plat) {
+			row = x
+			break
+		}
+	}
+	if row == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("no array, PowerFlex system or NetApp cluster named %s", name))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	det, err := t.ArrayPage(ctx, row.ArrayInv)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, errors.New("query failed: "+err.Error()))
+		return
+	}
+	writeJSON(w, arrayPage(set, *row, det))
+}
+
+// arrayPage joins one array's inventory with the set's numbers. Pure, for tests.
+func arrayPage(set *arraySet, row ArrayRow, det *topology.ArrayDetail) *ArrayPage {
+	key := row.Platform + "\x00" + row.Name
+	p := &ArrayPage{ArrayRow: row, Units: []ArrayUnitRow{}, PoolList: set.pools[key], Directors: []ArrayDirector{}, FEPorts: []ArrayPortRow{},
+		Repl: set.repl[key], Clusters: []ArrayCluster{}, Hosts: []topology.ArrayHost{}, Health: set.health[key], Errors: set.errors, At: set.at}
+	if p.PoolList == nil {
+		p.PoolList = []Pool{}
+	}
+	if p.Repl == nil {
+		p.Repl = []ReplItem{}
+	}
+	if p.Errors == nil {
+		p.Errors = []string{}
+	}
+	stats := set.units[key]
+	for _, u := range det.Units {
+		x := ArrayUnitRow{ArrayUnit: u}
+		if st, ok := stats[u.ID]; ok {
+			x.Now, x.Normal, x.IOPS = st.now, st.normal, st.iops
+			x.Slow = slowRule(*st.now, deref(st.normal), st.normal != nil)
+			if st.normal != nil && *st.now >= 1 {
+				x.Ratio = normRatio(*st.now, *st.normal)
+			}
+		}
+		p.Units = append(p.Units, x)
+	}
+	// Groups or volumes with numbers the topology does not list.
+	have := map[string]bool{}
+	for _, u := range det.Units {
+		have[u.ID] = true
+	}
+	for id, st := range stats {
+		if have[id] {
+			continue
+		}
+		x := ArrayUnitRow{ArrayUnit: topology.ArrayUnit{ID: id}, Now: st.now, Normal: st.normal, IOPS: st.iops}
+		x.Slow = slowRule(*st.now, deref(st.normal), st.normal != nil)
+		if st.normal != nil && *st.now >= 1 {
+			x.Ratio = normRatio(*st.now, *st.normal)
+		}
+		p.Units = append(p.Units, x)
+	}
+	slices.SortStableFunc(p.Units, func(a, b ArrayUnitRow) int {
+		bv := func(v bool) int {
+			if v {
+				return 0
+			}
+			return 1
+		}
+		return cmp.Or(cmp.Compare(bv(a.Slow), bv(b.Slow)), cmp.Compare(b.Ratio, a.Ratio), cmp.Compare(deref(b.Now), deref(a.Now)),
+			cmp.Compare(deref(b.IOPS), deref(a.IOPS)), cmp.Compare(a.ID, b.ID))
+	})
+	p.UnitsTotal = len(p.Units)
+	if len(p.Units) > arrayUnitsMax {
+		p.Units = p.Units[:arrayUnitsMax]
+	}
+	// Front end: ports (one row per login) with their busy %, directors with their port count.
+	dirs := set.dirs[row.Name]
+	nPorts := map[string]map[string]bool{}
+	for _, fe := range det.Ports {
+		x := ArrayPortRow{ArrayFEPort: fe}
+		if row.Platform == topology.PlatPowerMax {
+			if v, ok := set.ports[row.Name+"\x00"+fe.Port]; ok {
+				x.Busy = fp(round2(v))
+			}
+			if nPorts[fe.Director] == nil {
+				nPorts[fe.Director] = map[string]bool{}
+			}
+			nPorts[fe.Director][fe.Port] = true
+		}
+		p.FEPorts = append(p.FEPorts, x)
+	}
+	if row.Platform == topology.PlatPowerMax {
+		seen := map[string]bool{}
+		for id, dr := range dirs {
+			x := *dr
+			x.Ports = len(nPorts[id])
+			p.Directors = append(p.Directors, x)
+			seen[id] = true
+		}
+		for id, ps := range nPorts {
+			if !seen[id] {
+				p.Directors = append(p.Directors, ArrayDirector{ID: id, Ports: len(ps)})
+			}
+		}
+		slices.SortFunc(p.Directors, func(a, b ArrayDirector) int {
+			return cmp.Or(cmp.Compare(deref(b.Busy), deref(a.Busy)), cmp.Compare(a.ID, b.ID))
+		})
+		// Busiest ports first; ports with no number keep their order after them.
+		slices.SortStableFunc(p.FEPorts, func(a, b ArrayPortRow) int {
+			return cmp.Compare(deref(b.Busy), deref(a.Busy))
+		})
+	}
+	// Hosts and clusters.
+	cl := map[string]*ArrayCluster{}
+	for _, h := range det.Hosts {
+		c := cl[h.Cluster]
+		if c == nil {
+			c = &ArrayCluster{Cluster: h.Cluster}
+			cl[h.Cluster] = c
+		}
+		c.Hosts++
+		c.LUNs = max(c.LUNs, h.LUNs)
+	}
+	for _, c := range cl {
+		p.Clusters = append(p.Clusters, *c)
+	}
+	slices.SortFunc(p.Clusters, func(a, b ArrayCluster) int {
+		return cmp.Or(cmp.Compare(b.Hosts, a.Hosts), cmp.Compare(a.Cluster, b.Cluster))
+	})
+	p.HostsTotal = len(det.Hosts)
+	p.Hosts = det.Hosts
+	if len(p.Hosts) > arrayHostsMax {
+		p.Hosts = p.Hosts[:arrayHostsMax]
+	}
+	return p
+}

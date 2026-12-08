@@ -171,6 +171,7 @@ func (s *Server) Handler() http.Handler {
 	s.opsRoutes(mux)
 	s.ocpRoutes(mux)
 	s.capacityRoutes(mux)
+	s.arraysRoutes(mux)
 	s.capRoutes(mux)
 	s.upgradeRoutes(mux)
 	// /healthz also says the version and the loaded snapshot's schema (the

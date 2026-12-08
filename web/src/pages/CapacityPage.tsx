@@ -5,6 +5,7 @@ import uPlot from "uplot";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, arrayLabel, bytes, enc, fmtDate, num, qs, type Capacity, type Pool, type Surges } from "../api";
+import { ArrayLink } from "../components/ArrayLink";
 import { useUrlState } from "../components/urlState";
 import { hasPlatform, usePresent } from "../components/present";
 import { Failed, Loading } from "../components/Status";
@@ -300,7 +301,7 @@ function SurgePanel() {
           <tbody>
             {list.map((x) => (
               <tr key={x.Platform + x.Array + x.Pool}>
-                <td>{x.Platform === "powermax" ? arrayLabel(x.Array) : x.Array} <span className="note">{platformName[x.Platform] ?? x.Platform}</span></td>
+                <td><ArrayLink name={x.Array} tab="capacity" /> <span className="note">{platformName[x.Platform] ?? x.Platform}</span></td>
                 <td>{x.Pool}</td>
                 <td className="n crit">+{bytes(x.Grew)}</td>
                 <td className="n">{bytes(x.Usual)}</td>

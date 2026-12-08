@@ -2,7 +2,7 @@ import "./storage.css";
 import "./fabric.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, bytes, enc, iopsShort, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
+import { api, arrayHref, bytes, enc, iopsShort, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
@@ -142,6 +142,7 @@ function ResourceCard({ r }: { r: Resource }) {
   // Next step: when it started (heatmap), or the switch for an ISL.
   const next = r.Platform === "mds" ? <Link className="btn xs" to={`/fabric/${enc(r.System)}`} title={`Switch ${r.System}`}>Switch</Link>
     : <Link className="btn xs" to={r.Platform === "powermax" ? `/heatmap?array=${enc(r.System)}` : `/heatmap?platform=${r.Platform}&array=${enc(r.System)}`} title={`Latency heatmap of ${sys(r, r.Platform)}`}>Heatmap</Link>;
+  const own = r.Platform === "mds" ? null : <Link className="btn xs" to={arrayHref(r.System, r.Kind === "director" || r.Kind === "port" ? "frontend" : r.Kind === "pool" || r.Kind === "aggr" ? "capacity" : "groups")} title={`Open ${sys(r, r.Platform)}`}>Array</Link>;
   return (
     <section className="pn nb-card fadein" aria-label={`${kindText[r.Kind]} ${r.ID}`}>
       <div className="ph">
@@ -150,7 +151,7 @@ function ResourceCard({ r }: { r: Resource }) {
         </h2>
         <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
           {r.Stress && <span className={`tag ${bad ? "crit" : "warn"}`} title={r.Stress.Unit === "ms" ? `Normal ${ms(r.Stress.Normal)}` : undefined}>{stressText(r)}</span>}
-          {next}
+          {own}{next}
         </span>
       </div>
       {/* The "(92% busy)" aside repeats the pill beside the title. */}
