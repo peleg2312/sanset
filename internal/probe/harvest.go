@@ -52,7 +52,7 @@ var HarvestMetrics = []HarvestMetric{
 	{"volume_size_used", volL, "internal/api/ontapsize.go"},
 	{"volume_total_ops", volL, "docs/heatmap.md"},
 	{"volume_write_latency", volL, "docs/heatmap.md"},
-	{"volume_snapshot_count", volL, "docs/replication.md"},
+	{"volume_snapshot_count", volL, "docs/replication.md (delete check)"},
 	{"aggr_labels", []string{"cluster", "aggr", "node"}, "capacity"},
 	{"aggr_space_used", []string{"cluster", "aggr", "node"}, "docs/capacity.md"},
 	{"aggr_space_total", []string{"cluster", "aggr", "node"}, "docs/capacity.md"},

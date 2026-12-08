@@ -19,12 +19,15 @@ func testGuard() *delGuard {
 				{Kind: "snapmirror", System: "ntap-01", Object: "svm_dr:vol_dst_05", Source: "svm_san1:vol_san_0005", State: "snapmirrored"},
 			},
 			pmSnaps:  map[string]float64{"000120000001/SG_SNAP": 12},
+			naSnaps:  map[string]float64{"ntap-01/svm_san1/vol_san_0006": 0, "ntap-01/svm_san1/vol_san_0007": 24},
 			srdfRead: true, smRead: true, snapRead: true,
 		},
 		ontap: map[string]naLUN{
 			"38304b733030303530303030": {Cluster: "ntap-01", SVM: "svm_san1", Volume: "vol_san_0005", LUN: "lun_0005_0", Used: ptrInt(40 << 30)},
 			"38304b773031303030303035": {Cluster: "ntap-01", SVM: "svm_dr", Volume: "vol_dst_05", LUN: "lun_dst"},
 			"38304b733030303630303030": {Cluster: "ntap-01", SVM: "svm_san1", Volume: "vol_san_0006", LUN: "lun_0006_0", Used: ptrInt(1 << 30)},
+			"38304b733030303730303030": {Cluster: "ntap-01", SVM: "svm_san1", Volume: "vol_san_0007", LUN: "lun_0007_0"},
+			"38304b733030303830303030": {Cluster: "ntap-01", SVM: "svm_san1", Volume: "vol_san_0008", LUN: "lun_0008_0"},
 		},
 	}
 }
@@ -48,7 +51,9 @@ func TestDeleteGuardLUN(t *testing.T) {
 			&topology.PMVolume{Array: "000120000003", StorageGroups: []string{"SG_CL-073"}}, "safe_to_unmask", "", ""},
 		{"SnapMirror source", "naa.600a098038304b733030303530303030", "unused", nil, "replicated", "is the source", ""},
 		{"SnapMirror destination", "naa.600a098038304b773031303030303035", "unused", nil, "replicated", "is the destination", ""},
-		{"NetApp, no mirror", "naa.600a098038304b733030303630303030", "unused", nil, "safe_to_unmask", "", "ONTAP snapshots"},
+		{"NetApp, no mirror, no snapshots", "naa.600a098038304b733030303630303030", "unused", nil, "safe_to_unmask", "", ""},
+		{"NetApp, volume snapshots", "naa.600a098038304b733030303730303030", "unused", nil, "check_first", "24 ONTAP snapshots", ""},
+		{"NetApp, snapshot count not reported", "naa.600a098038304b733030303830303030", "unused", nil, "safe_to_unmask", "", "no volume_snapshot_count"},
 		{"NetApp, not in Harvest", "naa.600a098038304b733939393930303030", "unused", nil, "safe_to_unmask", "", "Harvest has no LUN"},
 		{"in use stays in use", "naa.60000970000120000001533030384433", "datastore",
 			&topology.PMVolume{Array: "000120000001", StorageGroups: []string{"SG_CL-073"}}, "in_use", "In SRDF", ""},
