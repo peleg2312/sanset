@@ -80,6 +80,10 @@ func TestDemoOutliersShareContention(t *testing.T) {
 		if strings.Contains(nc, "Port-channel") {
 			t.Errorf("still not covered: %s", nc)
 		}
+		// HBA driver and firmware come in the kuparashit esx export (hba_mixed_cluster): not "missing from the exports".
+		if strings.Contains(nc, "firmware: not in") {
+			t.Errorf("says HBA data is missing: %s", nc)
+		}
 	}
 
 	// Its diagnosis names it.

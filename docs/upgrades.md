@@ -189,11 +189,15 @@ The agent can start an upgrade or a rollback, so it is closed three ways:
    network (`./install.sh agent-firewall` after adding a node).
 3. **Token.** Still required on every call, compared in constant time (sha256 of both, then
    `subtle.ConstantTimeCompare`).
-4. **The file before its signature is read.** An upload is unpacked before `release.sig` is checked, so the
-   unpack trusts nothing in it: only regular files and folders (no links), no absolute or `..` paths, no file twice,
-   at most 8 GiB in all; anything unverified is deleted. Upload and unpack stop (HTTP 507) when the disk under
-   `state_dir` would drop below a tenth of its size plus 2 GiB (the kubelet evicts pods below a tenth), so a wrong
-   or huge file cannot fill the disk that k3s and etcd use.
+4. **The signature before the file is unpacked.** The agent first reads `release.json` and `release.sig` straight
+   out of the uploaded file (the bundle packs them first, so this is a few kilobytes; an older bundle is read
+   through once without writing) and checks the signature. Only then does it unpack, and only the files the
+   signed `release.json` lists, each checked against its sha256 as it is written: an unlisted or changed file
+   stops it there and everything unpacked is deleted. The unpack still trusts nothing: only regular files and
+   folders (no links), no absolute or `..` paths, no file twice, at most 8 GiB in all. Upload and unpack stop
+   (HTTP 507) when the disk under `state_dir` would drop below a tenth of its size plus 2 GiB (the kubelet evicts
+   pods below a tenth), so a wrong or huge file cannot fill the disk that k3s and etcd use. The upload itself is
+   still written to `incoming/` first (the signature can only be read from the whole file).
 
 **Upgrading from a release before agent TLS (one time).** The upgrade itself works as before: the agents that run
 it are the old ones and talk plain HTTP to each other. The new agent binary is put in place during the upgrade but,
@@ -251,12 +255,12 @@ added when an upgrade goes back by itself. A manual rollback runs `backup`, `rol
   `state_dir` (`/var/lib/sanset/upgrade`), `trust_file` (`/etc/sanset/release.pub`), `node_name` (hostname; must be
   the Kubernetes node name), `token_file` (else the Secret is read with `k3s kubectl`), `k3s`, `k3s_binary`
   (`/usr/local/bin/k3s`), `k3s_service`, `images_dir` (`/var/lib/rancher/k3s/agent/images`), `helm` (used when the file
-  has no `bin/helm`), `self_path` (`/usr/local/bin/sanset-upgrade`), `keep` (2), `max_upload`, `collector_lease`
+  has no `bin/helm`), `systemctl`, `restorecon` (relabels the swapped k3s binary for SELinux), `self_path` (`/usr/local/bin/sanset-upgrade`), `keep` (2), `max_upload`, `collector_lease`
   (`<release>-collector`), `peers` (node name to `host:port`, when InternalIP:port is not the way), `health_timeout`
   (20m), `k3s_timeout` (10m per node), `helm_timeout` (30m), `poll_every` (10s), `lease_duration` (2m);
   security: `listen` (default node IP + 127.0.0.1), `node_ip`, `allow` (extra CIDRs/IPs), `k3s_config`
   (`/etc/rancher/k3s/config.yaml`, read for `node-ip` and `cluster-cidr`), `tls_ca`, `tls_ca_key` (k3s' server CA),
-  `tls_cert`, `tls_key`, `tls_sans`.
+  `tls_cert`, `tls_key`, `tls_sans`. An unknown key (a typo) is logged as a warning at start and ignored.
 - It talks to the cluster only through `k3s kubectl` (the node's own admin kubeconfig); no client library.
 - The installed version is `installed` in the status ConfigMap; before the first upgrade it is read from
   `<state_dir>/installed` (one line, written by `install.sh agent`). Empty means "first registration": any version.

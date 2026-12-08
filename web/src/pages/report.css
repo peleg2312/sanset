@@ -86,7 +86,7 @@
 a.hs-badge { gap: 4px; padding: 1px 10px; }
 a.hs-badge small { font: 500 12px Inter, sans-serif; text-transform: none; letter-spacing: 0; }
 a.hs-badge b { font: 700 14px Inter, sans-serif; }
-.hs-badge .hs-of { font: 500 11px Inter, sans-serif; text-transform: none; letter-spacing: 0; opacity: .7; margin-left: -3px; }
+.hs-badge .hs-of { font: 500 11px Inter, sans-serif; text-transform: none; letter-spacing: 0; margin-left: -3px; }
 .hs-badge.hs-sk { width: 96px; height: 24px; border-color: var(--line); background: #f1e9df; animation: ss-pulse 1s ease-in-out infinite alternate; }
 .hs-badge:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 

@@ -1,6 +1,6 @@
 package api
 
-// Root causes for Home (docs/home.md): slow storage grouped by what is
+// Root causes for Home (docs/diagnosis.md): slow storage grouped by what is
 // behind it, in the order the VM diagnosis rules things out (diagVerdict),
 // cheap enough for the whole estate:
 //

@@ -6,6 +6,7 @@
 package ocp
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,11 +14,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -237,8 +240,13 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 			pv.Driver, pv.Handle = csi.Driver, csi.VolumeHandle
 			Resolve(&pv, csi.VolumeAttributes)
 		}
-		if fc := it.Spec.FC; fc != nil && len(fc.WWIDs) > 0 {
-			pv.Driver, pv.NAA = "fc", WWIDToNAA(fc.WWIDs[0])
+		if fc := it.Spec.FC; fc != nil {
+			// Static FC: given by WWID, or by targetWWNs + lun (no device can
+			// be named from those; the probe counts them).
+			pv.Driver = "fc"
+			if len(fc.WWIDs) > 0 {
+				pv.NAA = WWIDToNAA(fc.WWIDs[0])
+			}
 		}
 		// A claim deleted and made again leaves the old PV Released with
 		// the same claimRef: the pods belong to the Bound one.
@@ -482,21 +490,73 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	if inv != nil {
 		rec.R.Objects = len(inv.PVs)
 		drivers := map[string][2]int{}
+		failed := 0
+		classPVs := map[string]int{}
 		for _, pv := range inv.PVs {
 			d := drivers[pv.Driver]
 			d[0]++
-			if pv.NAA != "" || pv.PFVolume != "" {
+			// Trident PVs resolve to their FlexVol here; the LUN or namespace
+			// inside it comes from Harvest at read time.
+			if pv.NAA != "" || pv.PFVolume != "" || pv.ONTAPVolume != "" {
 				d[1]++
 			}
 			drivers[pv.Driver] = d
+			if pv.Phase == "Failed" {
+				failed++
+			}
+			classPVs[pv.StorageClass]++
 		}
 		for d, n := range drivers {
-			if d == "" {
+			what := "resolved to a device"
+			switch {
+			case d == "":
 				d = "(no csi/fc)"
+			case strings.Contains(d, "trident"):
+				what = "resolved to an ONTAP volume"
+			case d == "fc":
+				d, what = "fc (static)", "with a WWID (the others give targetWWNs + lun: no device)"
 			}
-			rec.R.Note("driver "+d, fmt.Sprintf("%d PVs, %d resolved to a device", n[0], n[1]))
+			rec.R.Note("driver "+d, fmt.Sprintf("%d PVs, %d %s", n[0], n[1], what))
 		}
+		rec.R.Note("failed pvs", strconv.Itoa(failed))
 		rec.R.Note("pods", strconv.Itoa(inv.Pods))
+		c.probeClasses(ctx, rec, classPVs)
 	}
 	return rec.Finish(err)
+}
+
+// probeClasses lists the storage classes once (one small GET, probe only)
+// and notes the Trident backend types: ontap-san-economy puts many LUNs in
+// one FlexVol, so a PV maps to a shared volume, not to its own LUN.
+func (c *Client) probeClasses(ctx context.Context, rec *probe.Recorder, classPVs map[string]int) {
+	type class struct {
+		Metadata struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Provisioner string            `json:"provisioner"`
+		Parameters  map[string]string `json:"parameters"`
+	}
+	var sc struct{ Items []class }
+	rec.Step("storage classes", func() (int, error) {
+		err := list(ctx, c, "/apis/storage.k8s.io/v1/storageclasses", "", func(it class) { sc.Items = append(sc.Items, it) })
+		return len(sc.Items), err
+	})
+	types := map[string]int{} // backendType -> PVs
+	for _, it := range sc.Items {
+		if !strings.Contains(it.Provisioner, "trident") {
+			continue
+		}
+		bt := it.Parameters["backendType"]
+		if bt == "" {
+			bt = "(no backendType)"
+		}
+		types[bt] += classPVs[it.Metadata.Name]
+	}
+	var parts []string
+	for _, k := range slices.Sorted(maps.Keys(types)) {
+		parts = append(parts, fmt.Sprintf("%s %d PVs", k, types[k]))
+	}
+	if len(sc.Items) > 0 {
+		rec.R.Note("trident backend types", cmp.Or(strings.Join(parts, ", "), "no Trident storage class"))
+	}
 }

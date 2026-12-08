@@ -32,6 +32,10 @@ One bundle per version. Nothing on the sources changes; SANset only reads them.
 3. Check: `kubectl -n sanset get pods`, the Sources page (every source green within 10 minutes), Grafana
    `sanset_gap_coverage_ratio`. Samples missed during the restart are refilled (docs/gaps.md).
 
+**Grafana sign-in (first upgrade that brings it):** vmauth (30427) now asks every reader to sign in. Until the
+Grafana data source has basic auth (user `grafana`, password in the Secret `sanset-vmauth-auth`), its SANset
+panels and alerts answer 401. Steps: docs/grafana.md "Sign in to SANset's vmauth".
+
 k3s itself: upgrade one node at a time with the new bundle's `./install.sh k3s-node` (same arguments as at
 install), waiting for the node to be Ready before the next. Restarting k3s also renews certificates due within 90
 days (docs/deploy.md "k3s certificates and etcd").

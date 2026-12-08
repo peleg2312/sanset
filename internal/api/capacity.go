@@ -35,6 +35,45 @@ type Pool struct {
 	DaysLeft              *float64
 	DaysLow, DaysHigh     *float64     // 95% band of the slope
 	History               [][2]float64 // [unix day start, that day's highest used bytes], one point per day
+	// New: fewer than minTrendDays days of history, so no trend yet (not "not
+	// growing"): a fresh install or a new pool.
+	New bool `json:",omitempty"`
+	// Stale: no number since before yesterday (source down, array gone):
+	// Used and Total are the last known, from the History's last day.
+	Stale bool `json:",omitempty"`
+}
+
+// minTrendDays: daily points needed before a pool gets a growth rate and a date.
+const minTrendDays = 7
+
+// capacityCaveats: what a "no pool fills soon" line leaves out, for the
+// report and the morning brief: pools too new for a trend, pools with old
+// numbers, and systems with no pool numbers at all. Without them the first
+// week on site reads "No pool fills within 90 days" with no trend behind it.
+func capacityCaveats(c *capacityResp) []string {
+	var out []string
+	var fresh, stale int
+	for _, p := range c.Pools {
+		switch {
+		case p.Stale:
+			stale++
+		case p.New:
+			fresh++
+		}
+	}
+	plural := func(n int) string {
+		if n == 1 {
+			return "1 pool has"
+		}
+		return fmt.Sprintf("%d pools have", n)
+	}
+	if fresh > 0 {
+		out = append(out, fmt.Sprintf("%s under %d days of history: no forecast for them yet.", plural(fresh), minTrendDays))
+	}
+	if stale > 0 {
+		out = append(out, fmt.Sprintf("%s no numbers since before yesterday: no forecast.", plural(stale)))
+	}
+	return append(out, c.NoData...)
 }
 
 type capacityResp struct {
@@ -78,6 +117,7 @@ func (s *Server) loadCapacity(ctx context.Context, win string, days int, now tim
 	resp := &capacityResp{Window: win, Pools: []Pool{}}
 	end := now.Truncate(24 * time.Hour).Add(24 * time.Hour)
 	start := end.Add(-time.Duration(days) * 24 * time.Hour)
+	known := s.knownSystems()
 	for _, src := range capacitySources {
 		pools, err := s.platformPools(ctx, src, start, end)
 		if err != nil {
@@ -85,8 +125,8 @@ func (s *Server) loadCapacity(ctx context.Context, win string, days int, now tim
 			continue
 		}
 		resp.Pools = append(resp.Pools, pools...)
-		if len(pools) == 0 && s.platformKnown(src.Platform) {
-			resp.NoData = append(resp.NoData, fmt.Sprintf("%s: no data from %s (%s)", platformLabel[src.Platform], src.From, src.Used))
+		if msg := missingPools(src, pools, known[src.Platform]); msg != "" {
+			resp.NoData = append(resp.NoData, msg)
 		}
 	}
 	sort.SliceStable(resp.Pools, func(i, j int) bool {
@@ -104,23 +144,69 @@ func (s *Server) loadCapacity(ctx context.Context, win string, days int, now tim
 
 var platformLabel = map[string]string{"powermax": "PowerMax", "powerflex": "PowerFlex", "ontap": "NetApp"}
 
-// platformKnown: the served topology has objects of this platform. With no
-// snapshot loaded yet every platform counts; without snapshots at all (the
-// collector's runway job) none does.
-func (s *Server) platformKnown(platform string) bool {
+// systemWord names a platform's systems in the "no data" line.
+var systemWord = map[string][2]string{"powermax": {"array", "arrays"}, "powerflex": {"system", "systems"}, "ontap": {"cluster", "clusters"}}
+
+// knownSystems: per platform, the arrays, PowerFlex systems and ONTAP clusters
+// the served topology has; a platform it lacks is not in the map. With no
+// snapshot loaded yet (or one that cannot be read) every platform is in it,
+// with an empty list. Without snapshots at all (the collector's runway job)
+// the map is empty.
+func (s *Server) knownSystems() map[string]map[string]string {
+	out := map[string]map[string]string{}
 	if s.Snaps == nil {
-		return false
+		return out
 	}
+	all := map[string]map[string]string{"powermax": {}, "powerflex": {}, "ontap": {}}
 	ref, err := s.Snaps.Acquire()
 	if err != nil {
-		return true
+		return all
 	}
 	defer ref.Release()
 	so, err := ref.Snap.SourceObjects(context.Background())
 	if err != nil {
-		return true
+		return all
 	}
-	return len(map[string]map[string]string{"powermax": so.Arrays, "powerflex": so.PowerFlex, "ontap": so.ONTAP}[platform]) > 0
+	for k, m := range map[string]map[string]string{"powermax": so.Arrays, "powerflex": so.PowerFlex, "ontap": so.ONTAP} {
+		if len(m) > 0 {
+			out[k] = m
+		}
+	}
+	return out
+}
+
+// missingPools says which known systems of a platform have no pool numbers at
+// all, so the page does not quietly show 19 of 24 arrays (one Unisphere down,
+// or its SRP read refused) and the totals look complete. "" when none is
+// missing. known nil: the platform is not on site; empty: not known which systems.
+func missingPools(src poolSource, pools []Pool, known map[string]string) string {
+	label := platformLabel[src.Platform]
+	if known == nil {
+		return ""
+	}
+	if len(pools) == 0 {
+		return fmt.Sprintf("%s: no data from %s (%s)", label, src.From, src.Used)
+	}
+	have := map[string]bool{}
+	for _, p := range pools {
+		have[p.Array] = true
+	}
+	var miss []string
+	for k := range known {
+		if !have[k] {
+			miss = append(miss, k)
+		}
+	}
+	if len(miss) == 0 {
+		return ""
+	}
+	sort.Strings(miss)
+	w := systemWord[src.Platform]
+	names := strings.Join(miss[:min(len(miss), 6)], ", ")
+	if len(miss) > 6 {
+		names += fmt.Sprintf(" and %d more", len(miss)-6)
+	}
+	return fmt.Sprintf("%s: no pool numbers from %s for %d of %d %s (%s). Totals leave them out.", label, src.From, len(miss), len(known), w[1], names)
 }
 
 // platformPools reads one platform: daily max of used, total and subscribed.
@@ -138,7 +224,9 @@ func (s *Server) platformPools(ctx context.Context, src poolSource, start, end t
 		if m == "" {
 			return out, nil
 		}
-		ser, err := s.Metrics.QueryRange(ctx, q(m), end.Add(-2*day), end, day)
+		// Over the whole window, so a pool whose source stopped keeps its last
+		// known size instead of "used 40 TB of nothing".
+		ser, err := s.Metrics.QueryRange(ctx, q(m), start, end, day)
 		if err != nil {
 			return nil, err
 		}
@@ -172,18 +260,28 @@ func (s *Server) platformPools(ctx context.Context, src poolSource, start, end t
 		}
 		p := Pool{Platform: src.Platform, Array: x.Labels[src.By[0]], Name: x.Labels[src.By[1]],
 			Used: x.Points[n-1][1], Total: total[key(x.Labels)], Subscribed: sub[key(x.Labels)], History: hist}
-		forecast(&p)
+		// No point for today or yesterday: the numbers are old, and a trend
+		// from them would date "full" from a day long past.
+		if x.Points[n-1][0] < float64(end.Add(-day).Unix()) {
+			p.Stale = true
+		} else {
+			forecast(&p)
+		}
 		out = append(out, p)
 	}
 	return out, nil
 }
 
 // forecast fits a straight line to the daily used points and says when the
-// pool is full. With fewer than 7 days of history, or no growth, there is no
-// date. The band uses the slope's 95% interval.
+// pool is full. With fewer than minTrendDays of history (New), or no growth,
+// there is no date. The band uses the slope's 95% interval.
 func forecast(p *Pool) {
 	n := float64(len(p.History))
-	if n < 7 || p.Total <= 0 {
+	if n < minTrendDays {
+		p.New = true
+		return
+	}
+	if p.Total <= 0 {
 		return
 	}
 	var sx, sy, sxx, sxy float64

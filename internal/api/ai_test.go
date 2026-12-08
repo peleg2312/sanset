@@ -124,7 +124,7 @@ func TestMCP(t *testing.T) {
 	if _, isErr := toolText(t, res); !isErr {
 		t.Fatal("unknown tool answered")
 	}
-	_, res = rpc(t, h, tok, `{"jsonrpc":"2.0","id":8,"method":"resources/list"}`)
+	_, res = rpc(t, h, tok, `{"jsonrpc":"2.0","id":8,"method":"completion/complete"}`)
 	if res["error"].(map[string]any)["code"].(float64) != -32601 {
 		t.Fatalf("unknown method: %+v", res)
 	}
@@ -187,9 +187,10 @@ func TestAssistantWithoutModel(t *testing.T) {
 	_, h := aiDemo(t)
 	for _, c := range []struct{ q, tool, want string }{
 		{"Why is ora-prod-db71 slow?", "diagnose_vm", "ora-prod-db71"},
-		{"What is slow right now?", "insights", "normal"},
+		{"What is slow right now?", "slow_now", "VMs are slow now"},
+		{"What is off normal right now?", "insights", "normal"},
 		{"What breaks if I reboot fabric B?", "impact", "fabric B"},
-		{"Which pools fill up soon?", "insights", "pool"},
+		{"Which pools fill up soon?", "capacity", "pool"},
 		{"Can I remove LUNs nobody uses?", "reclaim", "Reclaim page"},
 		{"What is wrong right now?", "slow_now", "worst first (as on Home)"},
 		{"Is the fabric ok?", "fabric_congestion", "The fabric is not OK"},
@@ -203,7 +204,10 @@ func TestAssistantWithoutModel(t *testing.T) {
 }
 
 // fakeModel asks for one tool, then answers with what the tool said.
-type fakeModel struct{ asked []string }
+type fakeModel struct {
+	asked  []string
+	system string
+}
 
 func (f *fakeModel) Name() string { return "fake" }
 func (f *fakeModel) Extract(ctx context.Context, system, prompt string, tool Tool) (map[string]any, error) {
@@ -214,6 +218,7 @@ func (f *fakeModel) Extract(ctx context.Context, system, prompt string, tool Too
 }
 func (f *fakeModel) Agent(ctx context.Context, system string, turns []ChatTurn, tools []Tool, run ToolRunner) (string, []Step, error) {
 	f.asked = append(f.asked, turns[len(turns)-1].Text)
+	f.system = system
 	txt, isErr := run(ctx, "diagnose_vm", map[string]any{"name": "ora-prod-db71"})
 	var d Diagnosis
 	json.Unmarshal([]byte(txt), &d)
@@ -319,7 +324,7 @@ func TestAskReclaimUnknownSizes(t *testing.T) {
 		return `{"Totals":{"lun":{"Count":2500,"Safe":0,"Bytes":0,"AllocBytes":0,"AllocKnown":0},"datastore":{"Count":310,"Safe":3,"Bytes":3096224743817216,"AllocBytes":0,"AllocKnown":0}}}`, false
 	}
 	a := s.askPlain(context.Background(), "Can I remove LUNs nobody uses?", run)
-	if strings.Contains(a.Answer, "0 GiB") || !strings.Contains(a.Answer, "2,500 LUNs, 310 datastores (2816.0 TiB provisioned)") || !strings.Contains(a.Answer, "3 of them") {
+	if strings.Contains(a.Answer, "0 GB") || !strings.Contains(a.Answer, "2,500 LUNs, 310 datastores (2816.0 TB provisioned)") || !strings.Contains(a.Answer, "3 of them") {
 		t.Fatalf("reclaim: %q", a.Answer)
 	}
 }

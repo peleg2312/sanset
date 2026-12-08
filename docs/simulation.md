@@ -5,7 +5,7 @@ real `sanset collector`, topology build and API run end to end without the site.
 No outbound calls: everything listens on 127.0.0.1.
 
     go build -o /tmp/sansim ./cmd/sansim && go build -o /tmp/sanset ./cmd/sanset
-    /tmp/sansim -dir /tmp/sansim -scale full -port 19000      # or -scale small; -vm URL if VictoriaMetrics is not on 127.0.0.1:8428
+    /tmp/sansim -dir /tmp/sansim -scale full -port 19000      # or -scale small (or 2x: twice the site); -vm URL if VictoriaMetrics is not on 127.0.0.1:8428
     SIM_PW=x /tmp/sanset probe     -config /tmp/sansim/config.yaml
     SIM_PW=x /tmp/sanset collector -config /tmp/sansim/config.yaml
     SIM_PW=x /tmp/sanset api       -config /tmp/sansim/config.yaml   # UI on 127.0.0.1:18100
@@ -124,6 +124,30 @@ UCS Central XML; PowerFlex `querySelectedStatistics`; Kubernetes
 | API: impact of a fabric | ~320 ms; heatmap ~380 ms (VictoriaMetrics) |
 | API: NetApp volume sizes (24k LUNs, 6.8k volumes) | ~0.44 s first answer (9 queries), under 1 ms per page after (cached 1 min) |
 | Links | 9,920 of 9,920 PowerMax and PowerFlex OpenShift PVs (plus 1,240 Trident NVMe and 1,240 Trident NFS since PR 45), 200 of 200 PowerFlex datastores |
+
+## Twice the site (`-scale 2x`)
+
+`sansim -scale 2x` serves 28 vCenters, 5,080 hosts, 72,360 VMs, 48 PowerMax
+arrays on 10 Unispheres (~128k devices), 36 ONTAP clusters (48k LUNs), 24 MDS
+switches of 1,000 ports, 40 PowerFlex systems, 8 OpenShift clusters and 4 Aria
+instances: ~188k LUNs, 1.8M host-LUN rows, ~2.2M active series. It needs
+~2 GB for sansim alone (use `GOMEMLIMIT`), so run it only on a machine with
+room. Measured Dec 8 2026 on the shared 4-vCPU sandbox (load average 20-70,
+so wall times are high; CPU times are the steadier number):
+
+| Step | 1x | 2x |
+| --- | --- | --- |
+| kuparashit parse (LoadDir) | 3.9-5.2 s | 7.3-8.2 s |
+| Topology build, offline (`sanset topology`) | 18 s, peak 294 MB | 27-37 s, peak 620 MB (59 s before the Trident index fix) |
+| Topology build in the collector (busy box) | ~22 s | 231 s (budget 10 min) |
+| topology.db | 195 MB | 400 MB |
+| API snapshot download + swap (loopback) | - | 0.7 s |
+| Collector peak RSS | ~0.75 GB | 2.3 GB (limit 4 GiB) |
+| API RSS after warm pass | ~0.8 GB | 1.4 GB (limit 6 GiB); warm pass 31 s |
+| Aria / Unisphere / MDS cycle | 5 s / 3.4 s / 1 s | 28 s avg (44 s with refill) / 4.1 s / 3.5 s avg (28 s max); deadline 180 s |
+| API search, lists, VM page, Home (warm) | 0-60 ms | 0-170 ms (VM diagnosis 125-170 ms) |
+| VM latency map (one query over all VMs) | 2.5 MB, ~0.2 s | 5.4 MB, 2.7-4 s |
+| Largest estate-wide query (ONTAP `lun_labels`) | - | 7.7 MB, 3.4 s |
 
 ## Found and fixed by the simulation
 

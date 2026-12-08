@@ -121,6 +121,7 @@ spec:
             - {name: session, mountPath: /etc/sanset/session, readOnly: true}
             {{- include "sanset.settingsMount" . | nindent 12 }}
             {{- include "sanset.brainMount" . | nindent 12 }}
+            {{- include "sanset.vmauthTokenMount" . | nindent 12 }}
             {{- if or .Values.credentials.caSecret .Values.credentials.caConfigMap }}
             - {name: ca, mountPath: /etc/sanset/ca, readOnly: true}
             {{- end }}
@@ -136,6 +137,7 @@ spec:
           secret: {secretName: {{ include "sanset.sessionSecret" . }}, defaultMode: 0440, optional: true}
         {{- include "sanset.settingsVolume" . | nindent 8 }}
         {{- include "sanset.brainVolume" . | nindent 8 }}
+        {{- include "sanset.vmauthTokenVolume" . | nindent 8 }}
         {{- if .Values.credentials.caSecret }}
         - name: ca
           secret: {secretName: {{ .Values.credentials.caSecret }}}

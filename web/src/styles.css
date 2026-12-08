@@ -14,6 +14,7 @@
   --ok: #2f6b3a;
   --fabric-a: #4b3a9c;
   --fabric-b: #e8902a;
+  --fabric-b-ink: #a35a0c; /* fabric B as text: the fill orange is 2.5:1 on white */
   --mono: ui-monospace, Menlo, Consolas, monospace;
   color-scheme: light;
 }
@@ -316,7 +317,7 @@ a.tm.crit:hover { box-shadow: inset 3px 0 0 var(--critical), inset 0 0 0 2px var
 .pn.fab.fa { border-top: 4px solid var(--fab-a, #4b3a9c); }
 .pn.fab.fb { border-top: 4px solid var(--fab-b, #e8902a); }
 .lane-a-t a { color: #4b3a9c; }
-.lane-b-t a { color: #b86610; }
+.lane-b-t a { color: var(--fabric-b-ink); }
 .pmrow { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 3px; }
 .pc { display: inline-flex; align-items: center; justify-content: center; width: 19px; height: 20px; border-radius: 3px; font-size: 10px; color: var(--ink-2); background: #ebe6ee; }
 .pc.busy { background: #f5dfb7; }
@@ -691,7 +692,7 @@ button.grp .bdg { text-transform: none; letter-spacing: 0; }
    blank: keep those as drawn. Selected and current states that were a fill or a coloured edge use system colours. */
 @media (forced-colors: active) {
   .hc, .legend i, .dbar, .dfill, .ck-dot, .seg .dot, .dot, .st-iobar, .sh-pass, .set-fab, .lat-sw, .mdb-bar, .demo-bar,
-  .ocp-bar, .stale-badge::before, .alerts::before { forced-color-adjust: none; }
+  .ocp-bar, .stale-badge::before, .alerts::before, .wi-track, .wi-before, .wi-lim, .an-bars i { forced-color-adjust: none; }
   .hc.on, .hc:focus-visible { outline: 2px solid Highlight; }
   .nav a.active { outline: 2px solid Highlight; outline-offset: -2px; }
   .tabs [aria-current="page"], .tabs [aria-selected="true"] { border-bottom-color: Highlight; }
@@ -700,6 +701,18 @@ button.grp .bdg { text-transform: none; letter-spacing: 0; }
   .seg button[aria-pressed="true"] small, .tog[aria-pressed="true"] small { background: Canvas; color: CanvasText; }
   /* Inputs drew focus as a border plus a shadow; shadows are dropped here, so give them a real outline. */
   input:focus-visible, select:focus-visible, textarea:focus-visible, .search input:focus { outline: 2px solid Highlight !important; outline-offset: 1px; }
+  /* Selected states drawn only as a fill or an inset shadow (both dropped here) get an outline instead. */
+  .chip.on, .ask-tbl-tools .btn[aria-pressed="true"], .st-kpis button.kpi[aria-pressed="true"], .vml-kpi[aria-current="true"],
+  .st-ns[aria-pressed="true"], .drop a[aria-selected="true"], .hs-row.on, .ev-chip.on { outline: 2px solid Highlight; outline-offset: -2px; }
+  tr[aria-selected="true"], .plan-list tr.sel, .cfg-days tr.sel { outline: 2px solid Highlight; outline-offset: -2px; }
+  /* Switches: the knob is a filled dot and on is a filled track; keep them, in system colours.
+     Doubled class: settings.css loads later and its `all: unset` would reset forced-color-adjust. */
+  .set-sw.set-sw { forced-color-adjust: none; background: Canvas; border-color: ButtonText; }
+  .set-sw.set-sw i { background: ButtonText; box-shadow: none; }
+  .set-sw.set-sw[aria-checked="true"] { background: Highlight; border-color: Highlight; }
+  .set-sw.set-sw[aria-checked="true"] i { background: HighlightText; }
+  .set-sw.set-sw:disabled { border-color: GrayText; }
+  .set-sw.set-sw:disabled i { background: GrayText; }
 }
 
 /* Alert drafts */
@@ -765,3 +778,7 @@ button.chip { border: 0; cursor: pointer; font-family: inherit; }
 @keyframes signin-wait-in { from { opacity: 0; } to { opacity: 1; } }
 .signin .signin-wait button.linkish { all: unset; cursor: pointer; text-decoration: underline; font-weight: 600; }
 .signin .signin-wait button.linkish:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* AI guard: a value in a model's text that the data it got does not hold (internal/aiguard) */
+mark.guard-miss { background: #fbf1dc; color: inherit; border-bottom: 1px dashed var(--warning); padding: 0 1px; cursor: help; }
+.guard-note { color: var(--warning); font-size: 12px; margin: 4px 0 6px; }

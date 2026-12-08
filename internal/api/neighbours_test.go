@@ -70,7 +70,7 @@ func TestNeighboursAggrAndISL(t *testing.T) {
 		naIONorm: map[string]float64{k("c1", "svm/batch"): 3000, k("c1", "svm/db"): 1500, k("c1", "svm/web"): 900, k("c2", "svm/db"): 1500},
 		naLat:    map[string]float64{k("c1", "svm/batch"): 9, k("c1", "svm/db"): 12, k("c1", "svm/web"): 7, k("c2", "svm/db"): 0.5},
 		naNorm:   map[string]float64{k("c1", "svm/batch"): 0.5, k("c1", "svm/db"): 0.6, k("c1", "svm/web"): 0.5, k("c2", "svm/db"): 0.5},
-		naAggr:   map[string]string{k("c1", "svm/batch"): "aggr1", k("c1", "svm/db"): "aggr1", k("c1", "svm/web"): "aggr1", k("c2", "svm/db"): "aggr1"},
+		naAggr:   map[string][]string{k("c1", "svm/batch"): {"aggr1"}, k("c1", "svm/db"): {"aggr1"}, k("c1", "svm/web"): {"aggr1"}, k("c2", "svm/db"): {"aggr1"}},
 		aggrHead: map[string]float64{k("c1", "aggr1"): 112, k("c2", "aggr1"): 40},
 		// sw1's port-channel1 is 92% busy; esx-a grew 4x, esx-b's VMs slowed.
 		islPorts:     map[string]string{k("sw1", "port-channel1"): "A", k("sw1", "port-channel2"): "A", k("sw2", "port-channel1"): "A"},
@@ -158,5 +158,32 @@ func TestDemoNeighbours(t *testing.T) {
 	}
 	if !found || isl.Greedy[0].VMs == 0 {
 		t.Errorf("ISL victims %+v", isl.Victims)
+	}
+}
+
+// A FlexGroup's volume_labels aggr label lists every aggregate ("aggr2,aggr3"):
+// the volume counts on each of them, so a hot aggr3 names it as hurt.
+func TestNeighboursFlexGroupAggrs(t *testing.T) {
+	k := func(a, b string) string { return a + "\x00" + b }
+	d := neighbourData{
+		naIO:     map[string]float64{k("c1", "svm/batch"): 12000, k("c1", "svm/fg"): 1500},
+		naIONorm: map[string]float64{k("c1", "svm/batch"): 3000, k("c1", "svm/fg"): 1500},
+		naLat:    map[string]float64{k("c1", "svm/batch"): 9, k("c1", "svm/fg"): 12},
+		naNorm:   map[string]float64{k("c1", "svm/batch"): 0.5, k("c1", "svm/fg"): 0.6},
+		naAggr:   map[string][]string{k("c1", "svm/batch"): {"aggr3"}, k("c1", "svm/fg"): topology.SplitAggrs("aggr2, aggr3")},
+		aggrHead: map[string]float64{k("c1", "aggr3"): 112},
+	}
+	out := findNeighbours(d, 5, 2, 1.8, 60, 80, 50, 70)
+	var a *Resource
+	for i, r := range out.Resources {
+		if r.Kind == "aggr" && r.ID == "aggr3" {
+			a = &out.Resources[i]
+		}
+	}
+	if a == nil || a.VictimsTotal != 1 || a.Victims[0].ID != "svm/fg" {
+		t.Fatalf("aggr3 should name the FlexGroup as hurt: %+v", out.Resources)
+	}
+	if out.Aggrs != 2 {
+		t.Errorf("aggregates looked at %d, want 2", out.Aggrs)
 	}
 }

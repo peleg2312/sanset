@@ -1,0 +1,31 @@
+{
+  "mcpServers": {
+    "victoriametrics": {
+      "type": "http",
+      "url": "http://HOST:8080/mcp",
+      "headers": {"Authorization": "Bearer TOKEN"},
+      "description": "Read-only MetricsQL over SANset's VictoriaMetrics (through vmauth, which routes reads only). docs/mcp-companions.md"
+    },
+    "grafana": {
+      "type": "http",
+      "url": "http://HOST:8000/mcp",
+      "headers": {"Authorization": "Bearer TOKEN"},
+      "description": "The site's Grafana: dashboards, data sources, alert rules, Prometheus queries. Started with --disable-write and --usage-stats=disabled."
+    },
+    "kubernetes": {
+      "type": "http",
+      "url": "http://HOST:8080/mcp",
+      "description": "OpenShift / k3s objects, events and pod logs, read_only = true, Secrets denied, ServiceAccount bound to the view ClusterRole."
+    },
+    "ontap": {
+      "type": "http",
+      "url": "http://HOST:8083",
+      "description": "ONTAP REST, live. Started with --read-only and a readonly ONTAP role. Reads the cluster: keep its budget small."
+    },
+    "harvest": {
+      "type": "http",
+      "url": "http://HOST:8082",
+      "description": "Harvest metrics (ONTAP, StorageGRID, Cisco switches) from Harvest's time-series database. HARVEST_RULES_PATH unset: no rule-writing tools."
+    }
+  }
+}
