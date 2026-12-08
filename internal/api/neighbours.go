@@ -119,11 +119,11 @@ type neighbourData struct {
 	naAggr                        map[string]string  // volume -> aggregate
 	aggrHead                      map[string]float64 // cluster\x00aggr: headroom used, % of the optimal point
 	// Fabric, keyed switch\x00port.
-	islPorts         map[string]string  // ISL ports -> fabric
-	portUtil         map[string]float64 // %, last 15 minutes
-	portUtilNorm     map[string]float64 // %, 7-day median
-	islTxWait        map[string]float64 // % of time at zero Tx credits
-	crossing         []topology.ISLHost
+	islPorts          map[string]string  // ISL ports -> fabric
+	portUtil          map[string]float64 // %, last 15 minutes
+	portUtilNorm      map[string]float64 // %, 7-day median
+	islTxWait         map[string]float64 // % of time at zero Tx credits
+	crossing          []topology.ISLHost
 	hostLat, hostNorm map[string]float64 // vc\x00host: mean write latency of its VMs, and of their normals
 }
 
@@ -284,7 +284,7 @@ func (s *Server) loadNeighbours(ctx context.Context, t *topology.Snapshot) (*nei
 // findNeighbours applies the rules. Pure, for tests.
 func findNeighbours(d neighbourData, slowMs, slowRatio, jump, dirWarn, dirBad, portWarn, portBad float64) *neighboursResp {
 	out := &neighboursResp{Resources: []Resource{}, SlowMs: slowMs, SlowRatio: slowRatio, IOPSJump: jump, At: time.Now().UTC()}
-	const minExtra = 1000 // IOPS above normal before a member counts as greedy
+	const minExtra = 1000  // IOPS above normal before a member counts as greedy
 	const minExtraPct = 20 // utilisation points above normal before a host port counts as greedy
 	member := func(kind, key string, lat, norm, io, ioNorm map[string]float64) Consumer {
 		sys, id, _ := strings.Cut(key, "\x00")

@@ -334,6 +334,17 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	}
 	naCase("node", "ONTAP node past its optimal point (headroom)", NALun{Hot: 6, Node: "ntap-01-03"})
 	naCase("aggr", "ONTAP aggregate past its optimal point (headroom)", NALun{Hot: 5.5, Node: "ntap-01-04"})
+	// Noisy neighbours on that aggregate: a batch volume grew 4x into it and
+	// a database and a web volume slowed beside it (no VM on either: the page reads
+	// Harvest only).
+	for _, x := range []struct {
+		code      string
+		hot, iops float64
+		x         float64
+	}{{"aggr_batch", 0, 3500, 4}, {"aggr_db", 6, 1800, 0}, {"aggr_web", 7, 900, 0}} {
+		e.NALuns = append(e.NALuns, NALun{Cluster: naCluster, SVM: naSVM, Volume: "vol_" + x.code, LUN: x.code + "_01", Node: "ntap-01-04", Aggr: "aggr2_04",
+			Serial: fmt.Sprintf("%x", fmt.Sprintf("80Kq%08X", h32(x.code))), Base: 0.4, Hot: x.hot, IOPS: x.iops, IOPSx: x.x, Delay: naNormalDelay})
+	}
 	naCase("indirect", "I/O to the ONTAP node that does not own the LUN (ALUA)", NALun{Hot: 5, RemotePct: 45})
 	naCase("lun-load", "ONTAP LUN slow because its own IOPS grew", NALun{Hot: 5, IOPSx: 2.6})
 	naCase("lun", "ONTAP LUN slow, node and aggregate fine", NALun{Hot: 5.5})

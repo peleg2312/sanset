@@ -1,8 +1,13 @@
 package api
 
 import (
+	"context"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/peleg2312/sanset/internal/demo"
 
 	"github.com/peleg2312/sanset/internal/topology"
 )
@@ -105,5 +110,53 @@ func TestNeighboursAggrAndISL(t *testing.T) {
 	}
 	if out.Aggrs != 2 || out.ISLs != 3 {
 		t.Errorf("counts %d aggregates, %d ISLs", out.Aggrs, out.ISLs)
+	}
+}
+
+func TestDemoNeighbours(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a demo estate")
+	}
+	e := demo.Build(demo.Scale{VCenters: 3, Hosts: 160, VMs: 2400})
+	db := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := topology.Build(context.Background(), db, e.Exports, e.Inputs); err != nil {
+		t.Fatal(err)
+	}
+	vm := httptest.NewServer(&demo.Metrics{E: e})
+	defer vm.Close()
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(db); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
+	var out neighboursResp
+	if code := get(t, h, "/api/neighbours", &out); code != 200 {
+		t.Fatalf("neighbours: %d", code)
+	}
+	if len(out.Errors) > 0 {
+		t.Errorf("errors: %v", out.Errors)
+	}
+	var aggr, isl *Resource
+	for i, r := range out.Resources {
+		t.Logf("%s %s %s %s: %s", r.Kind, r.System, r.Fabric, r.ID, r.Verdict)
+		switch {
+		case r.Kind == "aggr" && r.ID == "aggr2_04":
+			aggr = &out.Resources[i]
+		case r.Kind == "isl" && r.System == e.ISLCase[0]:
+			isl = &out.Resources[i]
+		}
+	}
+	if aggr == nil || aggr.System != "ntap-01" || len(aggr.Greedy) == 0 || aggr.Greedy[0].ID != "svm_esx/vol_aggr_batch" || aggr.VictimsTotal < 2 {
+		t.Errorf("hot aggregate: %+v", aggr)
+	}
+	if isl == nil || len(isl.Greedy) == 0 || isl.Greedy[0].ID != e.ISLCase[1] || isl.VictimsTotal == 0 {
+		t.Fatalf("busy ISL on %s: %+v", e.ISLCase[0], isl)
+	}
+	found := false
+	for _, v := range isl.Victims {
+		found = found || v.ID == e.ISLCase[2]
+	}
+	if !found || isl.Greedy[0].VMs == 0 {
+		t.Errorf("ISL victims %+v", isl.Victims)
 	}
 }

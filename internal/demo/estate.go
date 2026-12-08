@@ -55,7 +55,8 @@ type Estate struct {
 	PFCaseVols []PFVolume
 	PFPools    []PFPool
 	NALuns     []NALun
-	NAVols     []NAVol // every ONTAP volume Harvest reports (sizes for right-sizing)
+	NAVols     []NAVol   // every ONTAP volume Harvest reports (sizes for right-sizing)
+	ISLCase    [3]string // the busy ISL's switch, its greedy host and a slowed host (noisy neighbours)
 	// Replication page: SRDF pairs, SnapMirror relationships, SnapVX counts.
 	SRDF      []SRDFInfo
 	Mirrors   []MirrorInfo
@@ -128,6 +129,7 @@ type PortInfo struct {
 	Down                 bool
 	TxWait               float64 // fraction of time at zero Tx credits during the incident
 	RxWait               float64 // fraction of time the switch held Rx credits back, during the incident
+	Grow                 float64 // utilisation multiplier during the incident (0 = 1)
 	CreditLoss           float64 // credit-loss recoveries in the last 24 h
 	RxDBm                float64 // SFP Rx power 7 days ago (0 = no optic: port channels)
 	RxDrop               float64 // dB lost since then, steadily
@@ -732,6 +734,7 @@ func (e *Estate) hotspots(portOf map[string]int) {
 	}
 	// One VM per root cause the diagnosis tells apart.
 	flowHot := e.cases(portOf)
+	e.islCase()
 	for _, g := range e.Groups {
 		gHot[g.Array+"/"+g.Name] = g.Hot
 	}

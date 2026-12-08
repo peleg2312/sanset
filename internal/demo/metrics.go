@@ -498,6 +498,9 @@ func (m *Metrics) series(name, q string) []gen {
 				switch name {
 				case "sanset_mds_port_utilization_ratio":
 					u := p.Util * wobble(p.Switch+p.Port, t)
+					if p.Grow > 0 {
+						u *= 1 + (p.Grow-1)*m.ramp(t)
+					}
 					if p.Util >= 0.9 {
 						// The overloaded-port case must stay over the threshold at any hour,
 						// or the demo (and TestDemoDiagnosis) reads it as slow drain.
@@ -1197,7 +1200,7 @@ func (m *Metrics) baselines() []gen {
 		}
 		if v := g.f(-1); !math.IsNaN(v) {
 			k := [2]string{g.labels["cluster"], g.labels["svm"] + "/" + g.labels["volume"]}
-			na[k] = math.Max(na[k], v/1000)
+			na[k] = math.Max(na[k], v) // ms already: the fake ignores the API's "/ 1000"
 		}
 	}
 	for k, v := range na {
