@@ -48,8 +48,8 @@ spec:
         sanset.io/port: "8081"
     spec:
       {{- if include "sanset.apiAccount" . }}
-      # Only to save the Settings screen into the <release>-settings ConfigMap
-      # and to read the upgrade status ConfigMap.
+      # Only to save the Settings screen into the <release>-settings ConfigMap,
+      # incident history into <release>-incidents, and to read the upgrade status ConfigMap.
       serviceAccountName: {{ $n }}-api
       automountServiceAccountToken: true
       {{- else }}
@@ -298,4 +298,44 @@ metadata:
 type: Opaque
 data:
   gitlab-token: {{ if $old }}{{ index $old.data "gitlab-token" | default "" | quote }}{{ else }}""{{ end }}
+{{- end }}
+{{- if .Values.api.incidents.enabled }}
+---
+# Incident history (docs/incidents.md): get and update this one ConfigMap, nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $n }}-api-incidents
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ $n }}-incidents]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $n }}-api-incidents
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $n }}-api-incidents
+subjects:
+  - kind: ServiceAccount
+    name: {{ $n }}-api
+    namespace: {{ .Release.Namespace }}
+---
+# Created once; Helm keeps the history across upgrades. Written by the api.
+{{- $oldInc := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-incidents" $n) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $n }}-incidents
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+  state: {{ if $oldInc }}{{ index $oldInc.data "state" | default "" | quote }}{{ else }}""{{ end }}
 {{- end }}

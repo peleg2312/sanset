@@ -171,6 +171,43 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "list_incidents", Title: "Incidents",
+		Description: "Incidents: problems that started close together on one part of the SAN, grouped by SANset (root causes, objects off normal, " +
+			"new check findings, stale sources, Grafana alerts). Each has a stable id, the lowest element its signals share (sg:array/group, " +
+			"director:array/FA-1D, port:switch/port, host:vc/name, ...), start, end (none while open), blast radius (VMs, hosts, OpenShift PVs) " +
+			"and signal count. Open first, then newest. Use for 'what is going on', 'what happened last night'.",
+		Schema: obj(map[string]any{"state": pEnum("open, closed or all (default all)", "open", "closed", "all"),
+			"since": pStr("only incidents that started within this, e.g. 24h or 7d (open ones always)"),
+			"query": pStr("text in the id, title, element or a signal"), "limit": pInt("rows, default 20, at most 100"), "offset": pInt("rows to skip")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{"limit": {strconv.Itoa(a.num("limit", 20, 100))}, "offset": {strconv.Itoa(a.num("offset", 0, 1<<30))}}
+			for k, arg := range map[string]string{"state": "state", "since": "since", "q": "query"} {
+				if v := a.str(arg); v != "" {
+					q.Set(k, v)
+				}
+			}
+			return s.get(ctx, "/api/incidents", q)
+		},
+	},
+	{
+		Name: "incident", Title: "One incident",
+		Description: "One incident by id (from list_incidents): its element and the path above it, start and end, blast radius with sample " +
+			"VMs, hosts and PVs, and every member signal with source, element, start, end and the page that shows it. " +
+			"Follow up with diagnose_vm, impact or the element's own tool.",
+		Schema: obj(map[string]any{"id": pStr("incident id, e.g. INC-20261208-0712-3fa2")}, "id"),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			id := a.str("id")
+			d, err := s.Incident(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if d == nil {
+				return nil, toolErr{"no incident " + strconv.Quote(id) + "; list_incidents gives the ids"}
+			}
+			return d, nil
+		},
+	},
+	{
 		Name: "insights", Title: "Off normal and filling up",
 		Uses: []string{config.TypeUnisphere, config.TypePowerFlex},
 		Description: "What stands out now: storage groups, PowerFlex volumes and NetApp volumes whose write latency is several times their " +

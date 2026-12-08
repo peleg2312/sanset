@@ -248,3 +248,23 @@ groups:
         annotations:
           description: Little headroom left, whatever the growth rate.
           summary: '{{ $labels.array }} {{ $labels.pool }}: over 90% used'
+  - name: sanset-incidents
+    interval: 1m
+    rules:
+      - alert: SansetIncidentCritical
+        expr: max by (incident, kind, element) (last_over_time(sanset_incident_open{severity="crit"}[10m])) > 0
+        labels:
+          severity: critical
+          team: san
+        annotations:
+          description: SANset grouped problems that started together on this part of the SAN (Incidents page). Open the incident for its signals and blast radius.
+          summary: Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}
+      - alert: SansetIncident
+        expr: max by (incident, kind, element) (last_over_time(sanset_incident_open{severity!="crit"}[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: SANset grouped problems that started together on this part of the SAN (Incidents page).
+          summary: Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}

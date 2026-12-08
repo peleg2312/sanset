@@ -133,7 +133,11 @@ http://{{ include "sanset.name" . }}-vmauth:8427
       "enabled" (.Values.upgrade.enabled | default false)
       "agent_port" (int .Values.upgrade.agentPort)
       "token_file" "/etc/sanset/upgrade/token"
-      "status_configmap" (printf "%s-upgrade-status" $n)))
+      "status_configmap" (printf "%s-upgrade-status" $n))
+    "incidents" (dict
+      "disabled" (not .Values.api.incidents.enabled)
+      "configmap" (ternary (printf "%s-incidents" $n) "" .Values.api.incidents.enabled)
+      "webhook_token_file" (ternary (printf "/etc/sanset/secrets/%s" .Values.api.incidents.webhookTokenKey) "" (not (empty .Values.api.incidents.webhookTokenKey)))))
   "sources" (list)
   "metrics" (dict "harvest" (include "sanset.harvestRead" . | fromJson)) -}}
 {{- toYaml (mustMergeOverwrite $defaults (deepCopy .Values.config)) -}}
@@ -205,7 +209,7 @@ http://{{ include "sanset.name" . }}-vmauth:8427
 
 {{/* "true" when the api needs its own service account: the Settings screen or the upgrade status */}}
 {{- define "sanset.apiAccount" -}}
-{{- if or .Values.api.settings.enabled .Values.upgrade.enabled }}true{{ end -}}
+{{- if or .Values.api.settings.enabled .Values.upgrade.enabled .Values.api.incidents.enabled }}true{{ end -}}
 {{- end -}}
 
 {{/* priorityClassName for a tier: include with (dict "ctx" $ "tier" "critical") */}}
@@ -297,6 +301,7 @@ topologySpreadConstraints:
 {{- $hx := .Values.harvest.external | default dict -}}
 {{- if $hx.url }}{{ with $hx.passwordKey }}{{ $keys = append $keys . }}{{ end }}{{ with $hx.bearerTokenKey }}{{ $keys = append $keys . }}{{ end }}{{ end -}}
 {{- range .Values.api.secretKeys }}{{ $keys = append $keys . }}{{ end -}}
+{{- with .Values.api.incidents.webhookTokenKey }}{{ $keys = append $keys . }}{{ end -}}
 {{- toJson (uniq $keys) -}}
 {{- end -}}
 
