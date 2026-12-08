@@ -422,3 +422,17 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 .ck-maint-line > a { margin-left: auto; font-size: 12.5px; color: var(--muted); text-decoration: none; }
 .ck-maint-line > a:hover { color: var(--ink); text-decoration: underline; }
 .ck-maint-at { scroll-margin-top: 76px; margin-top: 12px; }
+/* ux-sweep j-perf */
+.nb-bar .ss-bar { flex: 1 1 420px; }
+.nb-bar .ss-bar > .inp { flex: 1 1 180px; max-width: 320px; }
+.nb-more { font-size: 13px; margin: 6px 0 0 6px; }
+.nb-sum { margin-bottom: 12px; padding: 4px 10px 6px; }
+.nb-sum th, .nb-sum td { padding: 6px; vertical-align: baseline; }
+.nb-sum td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nb-sum .r { text-align: right; }
+.nb-sum .nb-kind { font-size: 11px; }
+.linkish.nb-jump { font: inherit; font-weight: 600; min-height: 0; padding: 0; }
+.nb-card { scroll-margin-top: 12px; }
+.nb-res { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.nb-res .nb-kind { flex: none; }
+.nb-res .nb-jump { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
