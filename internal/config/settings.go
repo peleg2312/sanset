@@ -145,6 +145,9 @@ type Overlay struct {
 	// Metrics replaces config.yaml's metrics section: external
 	// VictoriaMetrics and Harvest, applied live.
 	Metrics *MetricsLive `yaml:"metrics,omitempty" json:"metrics,omitempty"`
+	// Brain replaces config.yaml's brain section, except token_file (the
+	// token itself lives in a Secret, never here).
+	Brain *Brain `yaml:"brain,omitempty" json:"brain,omitempty"`
 	// LegacyPlan is the old helm plan (metrics_db). Read so old overlays
 	// still parse; ignored, and dropped on the next metrics save.
 	LegacyPlan *MetricsDB `yaml:"metrics_db,omitempty" json:"-"`
@@ -217,6 +220,9 @@ func (o *Overlay) Sections() []string {
 	}
 	if o.Metrics != nil {
 		out = append(out, "metrics")
+	}
+	if o.Brain != nil {
+		out = append(out, "brain")
 	}
 	return out
 }
@@ -312,6 +318,13 @@ func (o *Overlay) Apply(base *Config) *Config {
 	if o.Metrics != nil {
 		c.Metrics = *o.Metrics
 	}
+	if o.Brain != nil {
+		b := *o.Brain
+		b.TokenFile, b.Demo = base.Brain.TokenFile, base.Brain.Demo
+		b.Servers = append([]BrainServer(nil), o.Brain.Servers...)
+		b.Docs = append([]string(nil), o.Brain.Docs...)
+		c.Brain = b
+	}
 	return &c
 }
 
@@ -345,6 +358,9 @@ func CheckOverlay(base *Config, o *Overlay) error {
 	}
 	if a := o.Auth; a != nil && a.CAFile != "" && a.CAFile != base.API.Auth.CAFile && !underDir(a.CAFile, dir, CADir) {
 		return fmt.Errorf("auth: ca_file must be under %s or %s", dir, CADir)
+	}
+	if b := o.Brain; b != nil && b.CAFile != "" && b.CAFile != base.Brain.CAFile && !underDir(b.CAFile, dir, CADir) {
+		return fmt.Errorf("brain: ca_file must be under %s or %s", dir, CADir)
 	}
 	if o.Sources == nil {
 		return nil

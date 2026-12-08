@@ -27,6 +27,7 @@ import (
 	"github.com/peleg2312/sanset/internal/api"
 	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/collector"
+	"github.com/peleg2312/sanset/internal/brain"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
@@ -485,6 +486,48 @@ func runAPI(ctx context.Context, args []string) error {
 	if m := cfg.API.MCP; m.TokensFile != "" {
 		s.MCP = &api.MCPConfig{TokensFile: m.TokensFile, PerClient: m.PerClient, Version: version}
 		slog.Info("MCP server on /mcp", "tokens", m.TokensFile)
+	}
+	{
+		// The team brain from GitLab (docs/brain.md): synced by the collector,
+		// read here every 30 s; the token typed on Settings goes to a Secret.
+		bc := cfg.Brain.WithDefaults()
+		rt := brain.NewRuntime(cfg.Brain, version)
+		tokFile := bc.TokenFile
+		token := func() string {
+			b, err := os.ReadFile(tokFile)
+			if err != nil {
+				return ""
+			}
+			return strings.TrimSpace(string(b))
+		}
+		s.Brain = &api.BrainConf{Runtime: rt, Token: token}
+		if name := os.Getenv("SANSET_BRAIN_SECRET"); name != "" {
+			if st, err := api.InClusterSecret(cfg.API.Settings.Namespace, name); err == nil {
+				s.Brain.TokenStore = st
+			} else {
+				slog.Warn("brain: the token cannot be set from Settings", "err", err)
+			}
+		} else if cfg.API.Settings.ConfigMap == "" {
+			s.Brain.TokenStore = &api.FileTokenStore{Path: tokFile}
+		}
+		switch {
+		case cfg.API.CollectorURL != "":
+			go rt.Follow(ctx, cfg.API.CollectorURL, token)
+		case cfg.Brain.On() && !cfg.Brain.Demo:
+			// One process, no collector (dev): sync here.
+			sy := brain.NewSyncer(filepath.Join(cfg.API.SnapshotDir, "brain.json"), cfg.Brain)
+			go sy.Run(ctx)
+			go func() {
+				for {
+					rt.Set(&brain.State{Status: sy.State().Status, Bundle: sy.State().Bundle})
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(15 * time.Second):
+					}
+				}
+			}()
+		}
 	}
 	if a := cfg.API.AI; a.BaseURL != "" {
 		// A bad key or CA file must not stop the api: Ask falls back to SANset's own answers.

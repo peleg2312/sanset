@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/api"
+	"github.com/peleg2312/sanset/internal/brain"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
@@ -99,6 +100,8 @@ type Collector struct {
 	od ondemand // clients for on-demand reads (ondemand.go)
 
 	live liveMetrics // external VictoriaMetrics and Harvest from Settings (metricslive.go)
+
+	brain *brain.Syncer // the team's Claude Code brain from GitLab (docs/brain.md)
 
 	// vCenter names of the last kuparashit read, which Aria's vCenters are
 	// matched to (label vc on every VM sample).
@@ -190,6 +193,7 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 		srcs: config.Enabled(cfg.Sources), names: sourceNames(cfg.Sources), reload: make(chan struct{}, 1),
 		live: liveMetrics{tee: tee, routes: &metrics.Routes{}}}
 	c.applyMetrics(cfg)
+	c.brain = brain.NewSyncer(filepath.Join(filepath.Dir(cfg.Collector.TopologyPath), "brain.json"), cfg.Brain)
 	return c, nil
 }
 
@@ -198,6 +202,7 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 // restart, so a change there is logged and otherwise ignored.
 func (c *Collector) Reload(n *config.Config) {
 	c.applyMetrics(n) // live: external VictoriaMetrics and Harvest
+	c.brain.SetConfig(n.Brain)
 	if !reflect.DeepEqual(n.Collector, c.cfg.Collector) {
 		slog.Warn("collector settings changed; they apply after a restart, sources apply now")
 	}
@@ -403,6 +408,12 @@ func (c *Collector) lead(ctx context.Context) {
 		start(ctx, "ontap-inventory", time.Hour, 0, oj)
 	}
 	start(ctx, "harvest-exporters", time.Minute, 15*time.Second, c.harvestScrapeJob(exporterClient))
+	// The team brain from GitLab: its own timer (brain.every) and Sync now.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		c.brain.Run(ctx)
+	}()
 	reemit := c.cfg.Collector.Reemit.Duration
 	start(ctx, "reemit", reemit, reemit/2, func(ctx context.Context, now time.Time) error {
 		s := c.lv.Reemit(now, reemit)
@@ -714,6 +725,31 @@ func (c *Collector) Handler() http.Handler {
 			h(w, r)
 		})
 	}
+	// The team brain (skills, notes, the brain's MCP server list) for the
+	// api replicas; only the leader syncs it, a standby hands the request on.
+	mux.HandleFunc("GET /brain.json", func(w http.ResponseWriter, r *http.Request) {
+		if p := c.leaderProxy(r); p != nil {
+			p.ServeHTTP(w, r)
+			return
+		}
+		c.brain.ServeHTTP(w, r)
+	})
+	// Sync now (Settings > Brain): at most once a minute.
+	mux.HandleFunc("POST /brain/sync", func(w http.ResponseWriter, r *http.Request) {
+		if p := c.leaderProxy(r); p != nil {
+			p.ServeHTTP(w, r)
+			return
+		}
+		if !c.brain.Authorized(r) {
+			http.Error(w, "brain: wrong or missing access key", http.StatusForbidden)
+			return
+		}
+		if err := c.brain.Kick(false); err != nil {
+			http.Error(w, err.Error(), http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	})
 	// API replicas poll this; the checksum header lets them skip unchanged
 	// snapshots and verify the download before swapping it in.
 	mux.HandleFunc("GET /topology.db", func(w http.ResponseWriter, r *http.Request) {

@@ -37,6 +37,8 @@ type Config struct {
 	// Metrics: an external VictoriaMetrics and Harvest, set on the Settings
 	// screen; live for the api and the collector (MetricsLive).
 	Metrics MetricsLive `yaml:"metrics"`
+	// Brain: the storage team's Claude Code brain in GitLab (docs/brain.md).
+	Brain Brain `yaml:"brain"`
 }
 
 // API configures `sanset api`.
@@ -632,6 +634,9 @@ func (c *Config) applyDefaults() {
 func (c *Config) Validate() error {
 	var errs []error
 	if err := c.Metrics.Validate(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.Brain.Validate(); err != nil {
 		errs = append(errs, err)
 	}
 	if a := c.API.Auth; a.Enabled() {
