@@ -2,6 +2,8 @@ package sim
 
 import (
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -93,15 +95,25 @@ func (e *Estate) KuparashitAPI(shape, token string) (http.Handler, error) {
 				http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
 				return
 			}
+			body, _ := json.Marshal(answer(kind))
+			// Like a web server serving the latest snapshot file: an ETag
+			// from the content, and 304 when the client already has it.
+			sum := sha256.Sum256(body)
+			etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+			w.Header().Set("ETag", etag)
+			if r.Header.Get("If-None-Match") == etag {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 				w.Header().Set("Content-Encoding", "gzip")
 				gz := gzip.NewWriter(w)
 				defer gz.Close()
-				json.NewEncoder(gz).Encode(answer(kind))
+				gz.Write(body)
 				return
 			}
-			json.NewEncoder(w).Encode(answer(kind))
+			w.Write(body)
 		})
 	}
 	return mux, nil
