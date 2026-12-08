@@ -194,12 +194,13 @@ func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, in
 type Cluster struct {
 	VC, Name   string
 	Hosts, VMs int
+	Site       string // its vCenter's data center
 }
 
 // Clusters lists every compute cluster with its host and VM counts.
 func (s *Snapshot) Clusters(ctx context.Context) ([]Cluster, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT c.name, h.cluster, count(DISTINCT h.id),
-  (SELECT count(*) FROM vms v WHERE v.vc_id = h.vc_id AND v.cluster = h.cluster)
+  (SELECT count(*) FROM vms v WHERE v.vc_id = h.vc_id AND v.cluster = h.cluster), c.site
 FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE h.cluster != '' GROUP BY h.vc_id, h.cluster ORDER BY c.name, h.cluster`)
 	if err != nil {
 		return nil, err
@@ -208,7 +209,7 @@ FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE h.cluster != '' GROUP BY h.
 	var out []Cluster
 	for rows.Next() {
 		var c Cluster
-		if err := rows.Scan(&c.VC, &c.Name, &c.Hosts, &c.VMs); err != nil {
+		if err := rows.Scan(&c.VC, &c.Name, &c.Hosts, &c.VMs, &c.Site); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

@@ -20,13 +20,44 @@ import (
 
 func (s *Server) ocpRoutes(mux *http.ServeMux) {
 	// Whole-estate sums over ~12k PVs (~100 ms): once per snapshot.
-	mux.HandleFunc("GET /api/ocp", s.snapCached("ocp", func(ctx context.Context, t *topology.Snapshot) (any, error) {
-		return t.OpenShift(ctx)
+	mux.HandleFunc("GET /api/ocp", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		site, err := siteParam(w, r, t)
+		if err != nil {
+			return nil, err
+		}
+		v, err := s.pageCache.get(t, "ocp", func() (any, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			return t.OpenShift(ctx)
+		})
+		if err != nil || site == "" {
+			return v, err
+		}
+		// One site: its clusters, and the namespaces of those clusters.
+		all := v.(*topology.OCPSummary)
+		out := *all
+		out.Clusters = onSite(all.Clusters, site, func(c topology.OCPCluster) string { return c.Site })
+		keep := map[string]bool{}
+		for _, c := range out.Clusters {
+			keep[c.Name] = true
+		}
+		out.Namespaces = nil
+		for _, n := range all.Namespaces {
+			if keep[n.Cluster] {
+				out.Namespaces = append(out.Namespaces, n)
+			}
+		}
+		return &out, nil
 	}))
 	mux.HandleFunc("GET /api/ocp/pvs", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		q := r.URL.Query()
 		f := topology.PVFilter{Q: q.Get("q"), Cluster: q.Get("cluster"), Namespace: q.Get("ns"), Backend: q.Get("backend"),
 			StorageClass: q.Get("class"), Health: q.Get("health")}
+		site, err := siteParam(w, r, t)
+		if err != nil {
+			return nil, err
+		}
+		f.Site = site
 		p := page(r)
 		if k := strings.TrimPrefix(p.Sort, "-"); k == "lat" {
 			rows, total, err := s.pvsByLatency(r.Context(), t, f, p)

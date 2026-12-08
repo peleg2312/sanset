@@ -506,3 +506,10 @@ WHERE NOT EXISTS (SELECT 1 FROM object_sites s WHERE s.kind = x.kind AND s.name 
 		}
 	}
 }
+
+// LUNSite is the site of one device by NAA ("" = none or unknown).
+func (s *Snapshot) LUNSite(ctx context.Context, naa string) string {
+	var site string
+	_ = s.db.QueryRowContext(ctx, "SELECT site FROM luns WHERE naa = ?", naa).Scan(&site)
+	return site
+}

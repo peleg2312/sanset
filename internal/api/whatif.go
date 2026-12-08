@@ -33,6 +33,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -56,6 +57,9 @@ type WhatIfReq struct {
 	MBs     float64 `json:",omitempty"`
 	SizeGB  float64 `json:",omitempty"`
 	Cluster string  `json:",omitempty"` // compute cluster whose hosts will use it
+	// Site: with no cluster, place only on storage at this data center
+	// (docs/sites.md); the page's site picker sends it as site=.
+	Site string `json:",omitempty"`
 }
 
 // WIRow is one resource before and after.
@@ -114,8 +118,12 @@ type WhatIfResp struct {
 	Rows        []WIRow
 	Arrays      []WIArray     `json:",omitempty"`
 	Placement   []WICandidate `json:",omitempty"`
-	NotCounted  []string      `json:",omitempty"`
-	Model       []string
+	// Scope: what placement was limited to; DSClusters: the datastore
+	// clusters the cluster's hosts mount, best first (whatif_sites.go).
+	Scope      *WIScope     `json:",omitempty"`
+	DSClusters []WIDSChoice `json:",omitempty"`
+	NotCounted []string     `json:",omitempty"`
+	Model      []string
 	// Limits are the warning and bad limits in use (Settings), by row kind, for the per-array bars.
 	Limits map[string][2]float64
 	Errors []string `json:",omitempty"`
@@ -269,6 +277,9 @@ func (s *Server) whatIfRoutes(mux *http.ServeMux) {
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 			writeErr(w, http.StatusBadRequest, errors.New("send a JSON scenario: Objects, Action, Factor, Target, IOPS, MBs, SizeGB, Cluster"))
 			return
+		}
+		if in.Site == "" {
+			in.Site = strings.TrimSpace(r.URL.Query().Get("site"))
 		}
 		out, err := s.WhatIf(r.Context(), in)
 		if err != nil {
@@ -1661,6 +1672,42 @@ func (s *Server) wiPlace(ctx context.Context, t *topology.Snapshot, in WhatIfReq
 	} else {
 		out.NotCounted = append(out.NotCounted, "No host cluster given: path fit is not checked.")
 	}
+	site := ""
+	if in.Site != "" {
+		n, ok := t.HasSite(ctx, in.Site)
+		if !ok {
+			return nil, toolErr{"unknown site " + strconv.Quote(in.Site)}
+		}
+		site = n
+	}
+	// Only storage the cluster's vCenter reaches at its site (whatif_sites.go).
+	sc, err := placeScope(ctx, t, hosts, fit, site, arrs)
+	if err != nil {
+		return nil, err
+	}
+	if sc.on {
+		n := len(arrs)
+		arrs = slices.DeleteFunc(arrs, func(a string) bool { return !sc.ok("powermax", a) })
+		left := n - len(arrs)
+		for _, p := range pools {
+			if p.Platform != "powermax" && p.Total > 0 && !sc.ok(p.Platform, p.Array) {
+				left++
+			}
+		}
+		out.Scope = &WIScope{VCenters: sc.vcs, Site: sc.site, Left: left}
+		where := "site " + sc.site
+		if len(sc.vcs) > 0 {
+			where = strings.Join(sc.vcs, ", ") + " (storage its hosts see or are zoned to"
+			if sc.site != "" {
+				where += ", at site " + sc.site
+			}
+			where += ")"
+		}
+		out.Model = append(out.Model, "Placement stays in "+where+": other storage is not offered.")
+	}
+	if sc.note != "" {
+		out.NotCounted = append(out.NotCounted, sc.note)
+	}
 	zoned := map[string][]string{}
 	for _, l := range lanes {
 		zoned[l.Array] = append(zoned[l.Array], l.Port)
@@ -1745,7 +1792,7 @@ func (s *Server) wiPlace(ctx context.Context, t *topology.Snapshot, in WhatIfReq
 		cands = append(cands, c)
 	}
 	for _, p := range pools {
-		if p.Platform == "powermax" || p.Total <= 0 {
+		if p.Platform == "powermax" || p.Total <= 0 || !sc.ok(p.Platform, p.Array) {
 			continue
 		}
 		c := WICandidate{WIArray: WIArray{Platform: p.Platform, System: p.Array, Pool: p.Name, Role: "candidate", State: "ok"}, Fit: "n/a",
@@ -1778,6 +1825,9 @@ func (s *Server) wiPlace(ctx context.Context, t *topology.Snapshot, in WhatIfReq
 		cands = cands[:30]
 	}
 	out.Placement = cands
+	if out.DSClusters, err = placeDS(ctx, t, sc, cands); err != nil {
+		return nil, err
+	}
 	out.Verdict, out.VerdictText = "unknown", "No candidate with numbers."
 	for _, c := range cands {
 		if c.State == "nodata" {
@@ -1798,6 +1848,12 @@ func (s *Server) wiPlace(ctx context.Context, t *topology.Snapshot, in WhatIfReq
 			out.Verdict, out.VerdictText = "fits", fmt.Sprintf("Place it on %s: %.0f%% headroom left at the busiest hour (%s).", where, c.Headroom, c.Why)
 		}
 		break
+	}
+	for _, d := range out.DSClusters {
+		if d.Rank > 0 && !d.Lone && d.Mounted == d.Datastores && out.Verdict != "unknown" {
+			out.VerdictText += fmt.Sprintf(" Best datastore cluster in %s: %s.", d.VC, d.Name)
+			break
+		}
 	}
 	out.Model = append(out.Model, "Placement: each array's busiest hour of the last 4 weeks (hourly p95) plus the new load, spread over the ports the cluster is zoned to there (all ports if none). Ranked by path fit, then by the smallest headroom left.")
 	out.Ms = time.Since(t0).Milliseconds()

@@ -378,7 +378,7 @@ func Build(sc Scale) *Estate {
 		if clusterSeq[w.cluster] > 1 {
 			cluster = fmt.Sprintf("%s-%02d", w.cluster, clusterSeq[w.cluster])
 		}
-		array := e.Arrays[c%len(e.Arrays)]
+		array := e.arrayFor(c, vc) // one of its site's arrays (sites.go)
 		if w.cluster == "PROD-ORA" || w.cluster == "ORA-RAC" {
 			array = e.Arrays[0]
 		}
@@ -411,7 +411,11 @@ func Build(sc Scale) *Estate {
 			default:
 				naa = newDev(array, sg, size, name)
 			}
-			ex.DS[name] = datastore(naa, size)
+			ds := datastore(naa, size)
+			if c%5 != 4 { // most clusters keep their datastores in a datastore cluster (What if placement)
+				ds.Cluster = "DSC-" + cluster
+			}
+			ex.DS[name] = ds
 			dsNames = append(dsNames, name)
 			clusterLUNs = append(clusterLUNs, naa)
 		}
@@ -456,7 +460,7 @@ func Build(sc Scale) *Estate {
 					continue
 				}
 				if plat == "powerflex" { // FC still zoned to the cluster's old array (boot LUNs, migration)
-					array = e.Arrays[c%len(e.Arrays)]
+					array = e.arrayFor(c, vc)
 				}
 				ap := arrayPorts[array][f]
 				t := (hostSeq + k/2) % 2
@@ -601,6 +605,7 @@ func Build(sc Scale) *Estate {
 		e.SRPs = append(e.SRPs, SRPInfo{Array: a, Name: "SRP_1", Total: t, Used: used, Subscribed: used * (1.3 + frac(a+"s")), PerDay: t * 0.0008 * (0.2 + 2*frac(a+"g"))})
 	}
 	e.configs(time.Now()) // after the zones: the configs list them
+	e.Inputs.Sites = SiteRules()
 	return e
 }
 

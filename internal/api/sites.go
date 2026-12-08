@@ -45,3 +45,14 @@ func siteParam(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (st
 	}
 	return n, nil
 }
+
+// onSite keeps the rows at site (never nil: an empty list is an answer).
+func onSite[T any](rows []T, site string, of func(T) string) []T {
+	out := []T{}
+	for _, r := range rows {
+		if of(r) == site {
+			out = append(out, r)
+		}
+	}
+	return out
+}

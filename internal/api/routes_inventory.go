@@ -41,8 +41,26 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 		}
 		return s.listVMs(w, r, t)
 	}))
-	mux.HandleFunc("GET /api/clusters", s.snapCached("clusters", func(ctx context.Context, t *topology.Snapshot) (any, error) {
-		return t.Clusters(ctx)
+	mux.HandleFunc("GET /api/clusters", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		site, err := siteParam(w, r, t)
+		if err != nil {
+			return nil, err
+		}
+		all, err := s.pageCache.get(t, "clusters", func() (any, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			return t.Clusters(ctx)
+		})
+		if err != nil || site == "" {
+			return all, err
+		}
+		out := []topology.Cluster{}
+		for _, c := range all.([]topology.Cluster) {
+			if c.Site == site {
+				out = append(out, c)
+			}
+		}
+		return out, nil
 	}))
 	mux.HandleFunc("GET /api/vms/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return t.VM(r.Context(), r.PathValue("vc"), r.PathValue("name"))

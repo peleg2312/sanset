@@ -58,7 +58,7 @@ export const lunColumns = [
       // NetApp: the LUN name and its cluster (Volume is "svm/volume/lun"); PowerFlex: the volume and its system.
       const name = r.Device || (r.Volume ? r.Volume.split("/").pop() : "") || `…${r.NAA.slice(-8)}`;
       const where = r.Array ? arrayLabel(r.Array) : r.System ? `${pf ? platformName[pf] : ""} ${r.System}`.trim() : pf ? platformName[pf] : "array not polled";
-      return <><a className="mono" href={href(`/luns/${enc(r.NAA)}`)} title={r.Volume || undefined}><b>{name}</b></a><span className="sub">{where}</span></>;
+      return <><a className="mono" href={href(`/luns/${enc(r.NAA)}`)} title={r.Volume || undefined}><b>{name}</b></a><span className="sub">{where}{r.Site ? ` · ${r.Site}` : ""}</span></>;
     },
   }),
   col.accessor("Kind", { id: "kind", header: "Used by", size: 250, cell: (c) => usedBy(c.row.original) }),

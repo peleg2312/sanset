@@ -93,7 +93,7 @@ export async function signOut(): Promise<void> {
 
 /** POST JSON to the API and read JSON back. */
 export async function postJSON<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  const r = await fetch(path, { method: "POST", signal, headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch(withSite(path), { method: "POST", signal, headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (r.status === 401) window.dispatchEvent(new Event("sanset:signed-out"));
   if (!r.ok) {
     let msg = `HTTP ${r.status}`;

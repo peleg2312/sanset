@@ -4,6 +4,7 @@ import "./storage.css";
 import { Purpose } from "../components/Purpose";
 import { useUrlState } from "../components/urlState";
 import { api, bytes, enc, num, postJSON, type WhatIfExample, type WhatIfReq, type WhatIfResp, type WIArray, type WICandidate, type WIOption, type WIRow } from "../api";
+import { WhatIfDSClusters, WhatIfScope } from "./WhatIfDSClusters";
 
 type Action = WhatIfReq["Action"];
 const actions: [Action, string][] = [["scale", "Scale load"], ["move", "Move"], ["clone", "Clone"], ["new", "New workload"]];
@@ -256,7 +257,11 @@ function Result({ r, onPick }: { r: WhatIfResp; onPick: (target: string) => void
       {(r.Arrays?.length ?? 0) > 0 && <div className="wi-cards">{r.Arrays!.map((a) => <ArrayCard key={a.System + a.Pool} a={a} lim={r.Limits} />)}</div>}
       {(r.Placement?.length ?? 0) > 0 && (
         <section className="pn"><div className="ph"><h2>Where it fits best</h2><span className="note">{(r.Ms / 1000).toFixed(1)} s</span></div>
-          <div className="pb scroll"><Placement c={r.Placement!} onPick={onPick} /></div></section>
+          <div className="pb scroll"><WhatIfScope s={r.Scope} /><Placement c={r.Placement!} onPick={onPick} /></div></section>
+      )}
+      {(r.DSClusters?.length ?? 0) > 0 && (
+        <section className="pn"><div className="ph"><h2>Datastore clusters in this vCenter</h2></div>
+          <div className="pb scroll"><WhatIfDSClusters c={r.DSClusters!} /></div></section>
       )}
       {r.Rows.length > 0 && (
         <section className="pn"><div className="ph"><h2>Before and after</h2><span className="note">busiest hour of the week · {(r.Ms / 1000).toFixed(1)} s</span></div>
