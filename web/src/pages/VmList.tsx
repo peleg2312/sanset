@@ -47,10 +47,15 @@ const vmColumns = [
 // Under 1280 px: no Read latency or vCenter column (the cluster filter names the vCenter).
 const vmNarrow = vmColumns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "vc");
 // No Aria: no latency or IOPS columns (they would all read "not known").
-const ariaCols = new Set(["lat", "rlat", "spark", "iops"]);
-const noAria = (cols: typeof vmColumns) => cols.filter((c: { id?: string }) => !ariaCols.has(c.id ?? ""));
-const vmColumnsNoAria = noAria(vmColumns);
-const vmNarrowNoAria = noAria(vmNarrow);
+// No switch or UCS: no Fabrics column (every row would read "not known").
+const ariaCols = ["lat", "rlat", "spark", "iops"];
+const colKey = (c: { id?: string; accessorKey?: string }) => c.id ?? c.accessorKey ?? "";
+const colSets = new Map<string, typeof vmColumns>();
+const vmCols = (wide: boolean, aria: boolean, fabric: boolean) => {
+  const k = `${wide}${aria}${fabric}`;
+  if (!colSets.has(k)) colSets.set(k, (wide ? vmColumns : vmNarrow).filter((c) => (aria || !ariaCols.includes(colKey(c))) && (fabric || colKey(c) !== "Fabrics")));
+  return colSets.get(k)!;
+};
 
 const hostCol = createColumnHelper<HostRow>();
 const hostColumns = [
@@ -167,7 +172,7 @@ export function VmList() {
   const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show);
   const causeRow = cause ? (est.data?.Causes ?? []).find((c) => c.Key === cause) : undefined;
   const causeLabel = causeRow ? causeName(causeRow).join(", ") : cause;
-  const sorts = view === "vms" ? vmSorts.filter(([k]) => aria || !["-lat", "-rlat", "-iops"].includes(k)) : hostSorts;
+  const sorts = view === "vms" ? vmSorts.filter(([k]) => (aria || !["-lat", "-rlat", "-iops"].includes(k)) && (k !== "fabrics" || mds || has(pr, ["UCS"]))) : hostSorts;
   // A column header can sort the other way round than the select offers: name it, never a wrong label.
   const sortExact = sorts.some(([k]) => k === sort);
   const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1].split(",")[0];
@@ -240,7 +245,7 @@ export function VmList() {
             key="vms"
             queryKey={["vms", f, sort]}
             url={vmUrl}
-            columns={aria ? (isWide ? vmColumns : vmNarrow) : isWide ? vmColumnsNoAria : vmNarrowNoAria}
+            columns={vmCols(isWide, aria, mds || has(pr, ["UCS"]))}
             sort={sort}
             onSort={(s) => set("sort", s)}
             sortable={{ name: "name", vc: "vc", cluster: "cluster", datastore: "datastore", lat: "-lat", rlat: "-rlat", iops: "-iops", RDMs: "-rdms", Fabrics: "fabrics" }}
