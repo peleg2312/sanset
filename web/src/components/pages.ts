@@ -23,7 +23,7 @@ export const sections: Section[] = [
     title: "Start here",
     pages: [
       { path: "/", label: "Home", icon: "home", purpose: "What needs you now, across the whole SAN." },
-      { path: "/incidents", label: "Incidents", icon: "incidents", purpose: "Problems that started together on one part of the SAN, as one incident each, with what fixed the ones like it before.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
+      { path: "/incidents", label: "Incidents", icon: "incidents", purpose: "Problems that started together, as one incident each, with what fixed similar ones.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/investigations", label: "Investigations", icon: "investigate", purpose: "Paste a complaint or pick an incident: SANset gathers the evidence and tests each possible cause.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/ask", label: "Ask SANset", icon: "ask", purpose: "Ask a question in plain words and get an answer from SANset's data.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/report", label: "Daily report", icon: "report", purpose: "One printable page for the morning: slow storage, new findings, changes.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
@@ -41,13 +41,13 @@ export const sections: Section[] = [
   {
     title: "Across the SAN",
     pages: [
-      { path: "/heatmap", hub: "perf", label: "Latency heatmap", icon: "heat", purpose: "See which arrays and groups were slow, hour by hour.", needs: ["PowerMax", "PowerFlex", "NetApp"] },
+      { path: "/heatmap", hub: "perf", label: "Latency heatmap", icon: "heat", purpose: "See which arrays and groups were slow, and when.", needs: ["PowerMax", "PowerFlex", "NetApp"] },
       { path: "/health", hub: "perf", label: "Health scores", icon: "health", purpose: "One score per array, switch and host, worst first.", needs: ["PowerMax", "PowerFlex", "NetApp", "MDS", "VMware"] },
       { path: "/neighbours", hub: "perf", label: "Noisy neighbours", icon: "neighbours", purpose: "Who is using too much of a shared port or pool, and who suffers.", needs: ["PowerMax", "PowerFlex", "NetApp", "MDS"] },
       { path: "/replication", hub: "perf", label: "Replication", icon: "replication", purpose: "Is SRDF and SnapMirror in sync, are snapshots piling up, and what has no copy at all?", needs: ["PowerMax", "NetApp"] },
-      { path: "/ransomware", hub: "perf", label: "Ransomware signals", icon: "ransomware", purpose: "Storage groups whose data suddenly stopped compressing, and which NetApp SAN volumes have ransomware protection.", needs: ["PowerMax", "NetApp"] },
+      { path: "/ransomware", hub: "perf", label: "Ransomware signals", icon: "ransomware", purpose: "Groups whose data suddenly stopped compressing, and NetApp ransomware protection.", needs: ["PowerMax", "NetApp"] },
       { path: "/fabric", hub: "fabric", label: "Fabrics and zones", icon: "fabric", purpose: "Switches, ports and zones in fabric A and B, and what is wrong with them.", needs: ["MDS", "UCS"] },
-      { path: "/checks", label: "Setup checks", icon: "checks", purpose: "Setup mistakes across hosts, zoning, VMware, multipathing and UCS, and source answers that changed. Acknowledge, assign, snooze, or set maintenance windows.", needs: ["VMware", "MDS", "UCS", "PowerMax"] },
+      { path: "/checks", label: "Setup checks", icon: "checks", purpose: "Setup mistakes in hosts, zoning, VMware, multipathing and UCS. Acknowledge, assign or snooze.", needs: ["VMware", "MDS", "UCS", "PowerMax"] },
       { path: "/congestion", hub: "fabric", label: "Congestion", icon: "congestion", purpose: "Ports that wait for credits: which device is slow and who it hurts.", needs: ["MDS"] },
       { path: "/flows", hub: "fabric", label: "SAN flows", icon: "flows", purpose: "Latency measured by the switch for each host-to-array flow.", needs: ["MDS"] },
       { path: "/optics", hub: "fabric", label: "Optics", icon: "optics", purpose: "Light levels on every switch optic: find a dirty fibre or failing SFP.", needs: ["MDS"] },
@@ -60,20 +60,20 @@ export const sections: Section[] = [
   {
     title: "Change and maintenance",
     pages: [
-      { path: "/history", hub: "changes", label: "What changed", icon: "history", purpose: "Every change in zoning, masking, logins and firmware, and ONTAP events, by time.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
+      { path: "/history", hub: "changes", label: "What changed", icon: "history", purpose: "Zoning, masking, login, firmware and ONTAP changes, by time.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/events", hub: "changes", label: "Events", icon: "events", purpose: "What hosts and switches logged: QUEUE FULL, dead paths, port-monitor trips, new log lines." },
       { path: "/rollouts", hub: "changes", label: "Rollouts", icon: "rollouts", purpose: "Is a new firmware or ESXi build bringing more faults than the old one? Stop or continue.", needs: ["VMware", "PowerMax", "PowerFlex", "MDS", "UCS"] },
-      { path: "/change", hub: "plan", label: "Check a change", icon: "change", purpose: "Before a change: what it touches, what the plan misses, the quietest window. After it: what really changed.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
+      { path: "/change", hub: "plan", label: "Check a change", icon: "change", purpose: "Before a change: what it touches and the quietest window. After: what changed.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/whatif", hub: "plan", label: "What if", icon: "whatif", purpose: "Before you move, clone or grow a workload, see what it does to pools, ports and ISLs.", needs: ["PowerMax", "PowerFlex", "NetApp", "MDS"] },
       { path: "/advisories", hub: "changes", label: "Advisories", icon: "advisories", purpose: "Vendor advisories, known bugs and end-of-support dates that hit the versions you run.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS"] },
-      { path: "/impact", hub: "plan", label: "Maintenance impact", icon: "impact", purpose: "What loses its path if you take down a switch, port, FI, array port, director, host or PowerFlex SDS.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
+      { path: "/impact", hub: "plan", label: "Maintenance impact", icon: "impact", purpose: "What loses its path if a switch, port, FI, array port, host or SDS goes down.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
     ],
   },
   {
     title: "System",
     pages: [
       { path: "/alerts", label: "Alert drafts", icon: "alerts", purpose: "Write an alert in plain words, see how often it would have fired in 30 days, copy it to Grafana." },
-      { path: "/sources", label: "Sources", icon: "sources", purpose: "Is SANset getting fresh data from every vCenter, array and switch, did an answer change shape, and which certificates or contracts end soon?" },
+      { path: "/sources", label: "Sources", icon: "sources", purpose: "Is every vCenter, array and switch sending fresh data, and what certificates end soon?" },
       { path: "/settings", label: "Settings", icon: "settings", purpose: "Sources, owners, thresholds and the metrics database." },
     ],
   },
