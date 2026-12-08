@@ -113,9 +113,12 @@ func TestProbe(t *testing.T) {
 	if r.Objects != 3 {
 		t.Errorf("objects %d, want 3 (two pages)", r.Objects)
 	}
-	// login + 2 list pages + 2 stats batches + logout
-	if r.Calls != 6 {
-		t.Errorf("calls %d, want 6", r.Calls)
+	// login + 2 list pages + 2 adapter pages + 2 stats batches + logout
+	if r.Calls != 8 {
+		t.Errorf("calls %d, want 8", r.Calls)
+	}
+	if !strings.HasPrefix(r.Notes["vcenter adapters"], "3, 3 with") {
+		t.Errorf("adapters note %q", r.Notes["vcenter adapters"])
 	}
 	if r.Notes["lag"] != "1m0s" {
 		t.Errorf("lag %q, want 1m0s", r.Notes["lag"])

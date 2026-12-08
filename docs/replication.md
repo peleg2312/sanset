@@ -47,6 +47,8 @@ cycle time. Schedules read: `5min`, `10min`, `hourly`, `8hour`, `daily`, `weekly
 
 ## Assumptions to check on site
 
+`sanset probe` checks each of these keys in its field check table (found / empty / MISSING). See docs/site-day.md.
+
 From PyU4V and its test data, not yet seen on the site's Unisphere and Harvest:
 
 - Replication API keys: `rdfGroupID[].rdfgNumber`, `remoteSymmetrix`, `remoteRdfgNumber`, `numDevices`, `modes`,

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/topology"
@@ -19,13 +20,16 @@ import (
 type DeviceHealth struct {
 	SlowMs, SlowRatio float64
 	Groups            []GroupHealth
-	IOPSNormal        *float64 // its groups' 4-week median IOPS, summed
-	VMs               []VMLoad // busiest first, at most 15
-	VMsTotal          int
-	Ports             []PortHealth
-	Paths             []DevicePath
-	PathsFrom         int // VMs whose paths were read (at most 64)
-	Errors            []string
+	// Volumes: the NetApp LUN (Harvest) or PowerFlex volume behind the
+	// device, with its latency and IOPS. Empty for PowerMax (Groups).
+	Volumes    []VolumeHealth `json:",omitempty"`
+	IOPSNormal *float64       // its groups' 4-week median IOPS, summed
+	VMs        []VMLoad       // busiest first, at most 15
+	VMsTotal   int
+	Ports      []PortHealth
+	Paths      []DevicePath
+	PathsFrom  int // VMs whose paths were read (at most 64)
+	Errors     []string
 }
 
 // VMLoad is one VM on the device with its write latency and IOPS now and normal.
@@ -42,6 +46,20 @@ type DevicePath struct {
 }
 
 const devicePathVMs = 64
+
+// deviceRow is the one path row volumeHealth needs for a NetApp or PowerFlex
+// device (Platform "" for others).
+func deviceRow(d *topology.LUNDetail) topology.PathRow {
+	r := topology.PathRow{NAA: d.NAA}
+	switch {
+	case d.PowerMax != nil:
+	case topology.NetAppSerial(d.NAA) != "":
+		r.Platform, r.NetAppSerial, r.NetApp = "netapp", topology.NetAppSerial(d.NAA), d.NetApp
+	case d.PowerFlex != nil:
+		r.Platform, r.PFSystem, r.PFPool, r.PFVolume = "powerflex", d.PowerFlex.System, d.PowerFlex.Pool, d.PowerFlex.Name
+	}
+	return r
+}
 
 func (s *Server) deviceHealth(w http.ResponseWriter, r *http.Request) {
 	if s.Metrics == nil {
@@ -75,12 +93,19 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 		return nil, err
 	}
 	h := &DeviceHealth{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, VMsTotal: len(d.VMRefs)}
+	var mu sync.Mutex // volumeHealth calls try from several goroutines
 	try := func(q string, key func(map[string]string) string) map[string]float64 {
 		v, err := s.instant(ctx, q, key)
 		if err != nil {
+			mu.Lock()
 			h.Errors = append(h.Errors, err.Error())
+			mu.Unlock()
 		}
 		return v
+	}
+	// NetApp LUN (Harvest) or PowerFlex volume: the array layer's numbers.
+	if dev := deviceRow(d); dev.Platform != "" {
+		h.Volumes = s.volumeHealth(ctx, []topology.PathRow{dev}, try)
 	}
 
 	// Paths: read from the first VMs that use it; legs are deduplicated per host HBA and array port.
@@ -140,9 +165,9 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 		sel := fmt.Sprintf("{array=%q,id=~%s}", d.PowerMax.Array, metricRE(d.PowerMax.StorageGroups))
 		key := func(l map[string]string) string { return l["id"] }
 		now := try("max by (id) (avg_over_time(sanset_powermax_storage_group_write_response_time"+sel+"[15m]))", key)
-		norm := try("max by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))", key)
+		norm := try(norm28("max by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))"), key)
 		iops := try("sum by (id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", key)
-		inorm := try("sum by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+sel+"[28d]))", key)
+		inorm := try(norm28("sum by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+sel+"[28d]))"), key)
 		var sum float64
 		for _, g := range d.PowerMax.StorageGroups {
 			h.Groups = append(h.Groups, GroupHealth{Array: d.PowerMax.Array, Name: g, Measure: Measure{ptr(now, g), ptr(norm, g)}, IOPS: ptr(iops, g)})
@@ -162,9 +187,9 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 		vi := s.vmNameIndex(t)
 		sel := vi.sel(refs) // refs are vc/name, the VM key
 		wNow := vi.pick(try("max by (vc, vm) (avg_over_time(sanset_vm_write_latency_ms"+sel+"[15m]))", vmKeyOf), refs)
-		wNorm := vi.pick(try("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))", vmKeyOf), refs)
+		wNorm := vi.pick(try(norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))"), vmKeyOf), refs)
 		iNow := vi.pick(try("sum by (vc, vm) (avg_over_time(sanset_vm_write_iops"+sel+"[15m]))", vmKeyOf), refs)
-		iNorm := vi.pick(try("sum by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_iops"+sel+"[28d]))", vmKeyOf), refs)
+		iNorm := vi.pick(try(norm28("sum by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_iops"+sel+"[28d]))"), vmKeyOf), refs)
 		for _, ref := range refs {
 			vc, n := splitVMKey(ref)
 			h.VMs = append(h.VMs, VMLoad{VC: vc, Name: n, Host: hostOf[ref], Write: Measure{ptr(wNow, ref), ptr(wNorm, ref)}, IOPS: Measure{ptr(iNow, ref), ptr(iNorm, ref)}})

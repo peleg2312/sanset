@@ -37,7 +37,7 @@ type gen struct {
 }
 
 var (
-	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|namespace_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+|snapmirror_[a-z_]+)`)
+	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|namespace_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+|snapmirror_[a-z_]+|aggr_[a-z_]+)`)
 	reUnescape = regexp.MustCompile(`\\(.)`)
 	reMatcher  = regexp.MustCompile(`(\w+)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"`)
 	reWindow   = regexp.MustCompile(`\[(\d+)([smhd])`)
@@ -457,6 +457,33 @@ func (m *Metrics) series(name, q string) []gen {
 				return s.Used - s.PerDay*(now-t)/86400
 			}})
 		}
+	case "aggr_space_used", "aggr_space_total":
+		// ONTAP aggregates (Harvest): the volumes on each, plus headroom. The
+		// first aggregate grows 1% of its size a day, so the forecast has a date.
+		now := m.now()
+		type ag struct{ cluster, node, aggr string }
+		used := map[ag]float64{}
+		var keys []ag
+		for _, v := range e.NAVols {
+			k := ag{v.Cluster, v.Node, v.Aggr}
+			if _, ok := used[k]; !ok {
+				keys = append(keys, k)
+			}
+			used[k] += float64(v.Size)
+		}
+		for i, k := range keys {
+			u, total := used[k], used[k]*(1.4+0.4*frac(k.aggr+k.cluster))
+			perDay := 0.001 * total
+			if i == 0 {
+				perDay = 0.01 * total
+			}
+			out = append(out, gen{labels: map[string]string{"cluster": k.cluster, "node": k.node, "aggr": k.aggr}, f: func(t float64) float64 {
+				if name == "aggr_space_total" {
+					return total
+				}
+				return u - perDay*(now-t)/86400
+			}})
+		}
 	case "sanset_mds_flow_read_time_us_total", "sanset_mds_flow_write_time_us_total", "sanset_mds_flow_read_ios_total",
 		"sanset_mds_flow_write_ios_total", "sanset_mds_flow_read_dal_us_total", "sanset_mds_flow_write_dal_us_total":
 		// The API asks for rates (per second) or, for trends and the 7-day
@@ -634,6 +661,10 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 					return p.RebalanceMBs * r * (1 << 20)
 				case "sanset_powerflex_pool_degraded_bytes":
 					return p.Deg * r * (1 << 30)
+				case "sanset_powerflex_pool_capacity_bytes":
+					return (100 + 200*frac(p.System+p.Name)) * (1 << 40)
+				case "sanset_powerflex_pool_used_bytes":
+					return (0.4 + 0.4*frac(p.Name+p.System+"u")) * (100 + 200*frac(p.System+p.Name)) * (1 << 40)
 				case "sanset_powerflex_pool_write_iops":
 					x := 1.0
 					if p.IOPSx > 0 {

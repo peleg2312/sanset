@@ -56,7 +56,8 @@ func TestHealthChecks(t *testing.T) {
 	got := map[string]CheckResult{}
 	for _, r := range res {
 		got[r.ID] = r
-		if !r.Ran && r.ID != "ucs_fi_fabric_mismatch" && r.ID != "zoned_no_devices" { // no UCS or Unisphere ports in this estate
+		if !r.Ran && r.ID != "ucs_fi_fabric_mismatch" && r.ID != "zoned_no_devices" && // no UCS or Unisphere ports in this estate
+			r.ID != "volume_two_owners" && r.ID != "pflex_unmapped_in_use" { // nor OpenShift or PowerFlex
 			t.Errorf("%s did not run: %s", r.ID, r.Note)
 		}
 	}

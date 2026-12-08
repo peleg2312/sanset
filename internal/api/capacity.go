@@ -15,14 +15,15 @@ import (
 type poolSource struct {
 	Platform, Used, Total, Subscribed string
 	By                                [2]string // array label, pool label
+	From                              string    // who writes the metrics, for "no data from ..."
 }
 
 // capacitySources: PowerMax SRPs from the Unisphere collector, PowerFlex
 // storage pools from the PowerFlex collector, ONTAP aggregates from Harvest.
 var capacitySources = []poolSource{
-	{"powermax", "sanset_powermax_srp_used_bytes", "sanset_powermax_srp_capacity_bytes", "sanset_powermax_srp_subscribed_bytes", [2]string{"array", "srp"}},
-	{"powerflex", "sanset_powerflex_pool_used_bytes", "sanset_powerflex_pool_capacity_bytes", "", [2]string{"system", "pool"}},
-	{"ontap", "aggr_space_used", "aggr_space_total", "", [2]string{"cluster", "aggr"}},
+	{"powermax", "sanset_powermax_srp_used_bytes", "sanset_powermax_srp_capacity_bytes", "sanset_powermax_srp_subscribed_bytes", [2]string{"array", "srp"}, "the Unisphere collector"},
+	{"powerflex", "sanset_powerflex_pool_used_bytes", "sanset_powerflex_pool_capacity_bytes", "", [2]string{"system", "pool"}, "the PowerFlex collector"},
+	{"ontap", "aggr_space_used", "aggr_space_total", "", [2]string{"cluster", "aggr"}, "Harvest"},
 }
 
 // Pool is one row of the Capacity page.
@@ -40,6 +41,9 @@ type capacityResp struct {
 	Window string
 	Pools  []Pool
 	Errors []string // platforms whose query failed; the rest still answer
+	// NoData: platforms the topology knows (arrays, systems or clusters) whose
+	// pool metrics are absent, so the page says so instead of hiding them.
+	NoData []string `json:",omitempty"`
 }
 
 // capacity answers /api/capacity?window=90d. Identical requests are
@@ -81,6 +85,9 @@ func (s *Server) loadCapacity(ctx context.Context, win string, days int, now tim
 			continue
 		}
 		resp.Pools = append(resp.Pools, pools...)
+		if len(pools) == 0 && s.platformKnown(src.Platform) {
+			resp.NoData = append(resp.NoData, fmt.Sprintf("%s: no data from %s (%s)", platformLabel[src.Platform], src.From, src.Used))
+		}
 	}
 	sort.SliceStable(resp.Pools, func(i, j int) bool {
 		a, b := resp.Pools[i].DaysLeft, resp.Pools[j].DaysLeft
@@ -93,6 +100,27 @@ func (s *Server) loadCapacity(ctx context.Context, win string, days int, now tim
 		return resp.Pools[i].Used/max(resp.Pools[i].Total, 1) > resp.Pools[j].Used/max(resp.Pools[j].Total, 1)
 	})
 	return resp
+}
+
+var platformLabel = map[string]string{"powermax": "PowerMax", "powerflex": "PowerFlex", "ontap": "NetApp"}
+
+// platformKnown: the served topology has objects of this platform. With no
+// snapshot loaded yet every platform counts; without snapshots at all (the
+// collector's runway job) none does.
+func (s *Server) platformKnown(platform string) bool {
+	if s.Snaps == nil {
+		return false
+	}
+	ref, err := s.Snaps.Acquire()
+	if err != nil {
+		return true
+	}
+	defer ref.Release()
+	so, err := ref.Snap.SourceObjects(context.Background())
+	if err != nil {
+		return true
+	}
+	return len(map[string]map[string]string{"powermax": so.Arrays, "powerflex": so.PowerFlex, "ontap": so.ONTAP}[platform]) > 0
 }
 
 // platformPools reads one platform: daily max of used, total and subscribed.

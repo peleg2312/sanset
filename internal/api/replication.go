@@ -69,6 +69,10 @@ type replSet struct {
 	Items                       []ReplItem
 	SRDF, SnapMirror, Snapshots ReplCount
 	Errors                      []string
+	// For the delete checks (deleteguard.go): SnapVX snapshots of every
+	// storage group (array/sg), and which reads worked.
+	pmSnaps                    map[string]float64
+	srdfRead, smRead, snapRead bool
 }
 
 type replResp struct {
@@ -193,6 +197,17 @@ func (s *Server) loadReplication(ctx context.Context) (*replSet, error) {
 	out := classifyReplication(d, time.Now())
 	sort.Strings(errs)
 	out.Errors = errs
+	out.srdfRead, out.smRead, out.snapRead = true, true, true
+	for _, e := range errs {
+		switch {
+		case strings.HasPrefix(e, "SRDF state:"):
+			out.srdfRead = false
+		case strings.HasPrefix(e, "SnapMirror:"):
+			out.smRead = false
+		case strings.HasPrefix(e, "PowerMax snapshots:"):
+			out.snapRead = false
+		}
+	}
 	return out, nil
 }
 
@@ -200,7 +215,7 @@ func fp(v float64) *float64 { return &v }
 
 // classifyReplication applies the rules. Pure, for tests.
 func classifyReplication(d replData, now time.Time) *replSet {
-	out := &replSet{Items: []ReplItem{}}
+	out := &replSet{Items: []ReplItem{}, pmSnaps: d.snaps}
 	add := func(c *ReplCount, it ReplItem) {
 		c.Total++
 		switch it.Severity {

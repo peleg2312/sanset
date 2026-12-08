@@ -1,7 +1,7 @@
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, fmtDateTime, fmtTime, num, type Estate, type Sources, type Summary } from "../api";
+import { api, fmtDateTime, fmtTime, num, type Estate, type Problems, type Sources, type Summary } from "../api";
 import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
 import { PageBoundary } from "./PageBoundary";
@@ -65,6 +65,17 @@ export function Icon({ name }: { name: string }) {
 // Browser tab titles: the page's nav label (first path segment), so many open tabs stay tellable apart.
 const tabTitle = (first: string) => pageFor(`/${first}`)?.label ?? (first === "hosts" ? "Host" : "Not found");
 
+// On short laptop screens the full menu does not fit: sections fold to their title,
+// and the section of the open page (plus Start here) stays open.
+const shortQuery = "(min-width: 1101px) and (max-height: 1199px)";
+function useShortScreen(): boolean {
+  return useSyncExternalStore(
+    (cb) => { const m = window.matchMedia(shortQuery); m.addEventListener("change", cb); return () => m.removeEventListener("change", cb); },
+    () => window.matchMedia(shortQuery).matches,
+    () => false,
+  );
+}
+
 // Badges are neutral counts; tone "crit" is kept for things that are broken (failing sources).
 function Item({ to, icon, label, purpose, badge, hint = "to look at", end, tone }: { to: string; icon: string; label: string; purpose: string; badge?: number; hint?: string; end?: boolean; tone?: "crit" | "warn" }) {
   return (
@@ -78,9 +89,14 @@ function Item({ to, icon, label, purpose, badge, hint = "to look at", end, tone 
 
 export function Layout() {
   const { pathname } = useLocation();
+  const short = useShortScreen();
+  const here = sections.find((sec) => sec.pages.some((p) => p === pageFor(pathname)))?.title;
+  const [opened, setOpened] = useState<Set<string>>(() => new Set());
+  const toggle = (t: string) => setOpened((o) => { const n = new Set(o); if (n.has(t)) n.delete(t); else n.add(t); return n; });
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal), refetchInterval: 60_000 });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), refetchInterval: 60_000, retry: false });
   const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), refetchInterval: 60_000, retry: false });
+  const crit = useQuery({ queryKey: ["problems"], queryFn: ({ signal }) => api<Problems>("/api/problems", signal), refetchInterval: 60_000, retry: false });
   const fresh = useFreshness();
   const stale = (fresh.data?.Sources ?? []).filter((s) => s.Stale);
   const built = sum.data?.Summary.BuiltAt ? new Date(sum.data.Summary.BuiltAt) : null;
@@ -96,10 +112,11 @@ export function Layout() {
   };
   const ageH = built ? (Date.now() - built.getTime()) / 3_600_000 : 0;
   // Same count as the Open problems panel on Home: one per slow storage group, one row for all host-side
-  // causes together, one per fabric issue kind, one per late or failing source.
+  // causes together, one per fabric issue kind, one per late or failing source, one per critical kind
+  // from the health scores (replication, switch health, full pools, parts).
   const cs = est.data?.Causes ?? [];
   const causes = cs.filter((c) => c.Kind === "group").length + (cs.some((c) => c.Kind === "host") ? 1 : 0);
-  const open = causes + ["hba_not_logged_in", "single_fabric", "hba_not_zoned"].filter((k) => iss[k]).length + sourceIssues;
+  const open = causes + ["hba_not_logged_in", "single_fabric", "hba_not_zoned"].filter((k) => iss[k]).length + sourceIssues + (crit.data?.Problems.length ?? 0);
   // Detail pages (/vms/vc/name, /luns/naa, /fabric/switch) lead with the object's name.
   useEffect(() => {
     const [first = "", ...rest] = pathname.split("/").filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
@@ -133,16 +150,28 @@ export function Layout() {
       </header>
       <div className="hz" aria-hidden="true" />
       <div className="shell">
-        <nav className="nav" aria-label="Main">
-          {sections.map((sec) => (
-            <div className="sec" key={sec.title}>
-              <span className="grp">{sec.title}</span>
-              {sec.pages.map((p) => {
-                const b = badges[p.path];
-                return <Item key={p.path} to={p.path} end={p.path === "/"} icon={p.icon} label={p.label} purpose={p.purpose} badge={b?.[0]} tone={b?.[1]} hint={b?.[2]} />;
-              })}
-            </div>
-          ))}
+        <nav className={`nav${short ? " folds" : ""}`} aria-label="Main">
+          {sections.map((sec) => {
+            const isOpen = !short || sec.title === sections[0].title || sec.title === here || opened.has(sec.title);
+            const count = sec.pages.reduce((n, p) => n + (badges[p.path]?.[1] ? badges[p.path]?.[0] ?? 0 : 0), 0);
+            return (
+              <div className={`sec${isOpen ? "" : " shut"}`} key={sec.title}>
+                {short && sec.title !== sections[0].title && sec.title !== here ? (
+                  <button type="button" className="grp" aria-expanded={isOpen} onClick={() => toggle(sec.title)}>
+                    {sec.title}
+                    {!isOpen && count > 0 && <span className="bdg">{count}</span>}
+                    <span className="chev" aria-hidden="true">{isOpen ? "−" : "+"}</span>
+                  </button>
+                ) : (
+                  <span className="grp">{sec.title}</span>
+                )}
+                {isOpen && sec.pages.map((p) => {
+                  const b = badges[p.path];
+                  return <Item key={p.path} to={p.path} end={p.path === "/"} icon={p.icon} label={p.label} purpose={p.purpose} badge={b?.[0]} tone={b?.[1]} hint={b?.[2]} />;
+                })}
+              </div>
+            );
+          })}
         </nav>
         <main id="main" tabIndex={-1}>
           <PageBoundary key={pathname}>

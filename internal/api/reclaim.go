@@ -1,6 +1,8 @@
 package api
 
 import (
+	"fmt"
+	"hash/fnv"
 	"net/http"
 
 	"github.com/peleg2312/sanset/internal/topology"
@@ -14,20 +16,27 @@ type reclaimResp struct {
 	Total      int // rows matching the filter
 }
 
-// reclaimPage filters (kind, safe=1|0) and pages the cached candidate list.
-func reclaimPage(r *http.Request, t *topology.Snapshot) (*reclaimResp, error) {
+// reclaimPage filters (kind, safe=1|0) and pages the cached candidate list,
+// after the replication check (deleteguard.go): a replicated device is never safe.
+func (s *Server) reclaimPage(r *http.Request, t *topology.Snapshot) (*reclaimResp, error) {
 	rc, err := t.Reclaim(r.Context())
 	if err != nil {
 		return nil, err
 	}
+	serials := reclaimSerials(rc.Items)
+	h := fnv.New64a()
+	for _, sr := range serials {
+		h.Write([]byte(sr))
+	}
+	items := s.guard(fmt.Sprintf("reclaim|%d|%x", len(serials), h.Sum64()), serials).guardReclaim(rc.Items)
 	q := r.URL.Query()
 	kind, safe := q.Get("kind"), q.Get("safe")
 	p := page(r)
-	out := &reclaimResp{Totals: rc.Totals, Risks: rc.Risks, FabricRead: rc.FabricRead, Rows: []topology.ReclaimItem{}}
+	out := &reclaimResp{Totals: topology.ReclaimTotals(items), Risks: rc.Risks, FabricRead: rc.FabricRead, Rows: []topology.ReclaimItem{}}
 	if out.Risks == nil {
 		out.Risks = []topology.Risk{}
 	}
-	for _, it := range rc.Items {
+	for _, it := range items {
 		if (kind != "" && it.Kind != kind) || (safe == "1" && !it.Safe) || (safe == "0" && it.Safe) {
 			continue
 		}

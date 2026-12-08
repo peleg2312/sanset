@@ -631,3 +631,16 @@ main p.note, main .pagehead p, main .empty { max-width: 78ch; }
 @media (min-width: 1101px) { .nav .sec + .sec { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--line-2); } .nav .sec .grp { padding-top: 12px; } .nav .sec:first-child .grp { padding-top: 6px; } }
 @media (max-width: 1100px) { .nav .sec { flex-direction: row; } }
 .st-head > .purpose, .fz-head > .purpose { flex-basis: 100%; }
+
+/* Short laptop screens: rows a little tighter, sections fold to their title (Layout.tsx). */
+.nav .grp { background: none; border: 0; font-family: inherit; text-align: left; }
+button.grp { display: flex; align-items: center; gap: 6px; width: 100%; cursor: pointer; border-radius: 7px; }
+button.grp:hover { color: var(--ink); background: var(--line-2); }
+button.grp .chev { margin-left: auto; font-size: 13px; line-height: 14px; }
+button.grp .bdg { text-transform: none; letter-spacing: 0; }
+@media (min-width: 1101px) and (max-height: 1199px) {
+  .nav { padding-top: 8px; }
+  .nav a { min-height: 30px; padding: 4px 12px; }
+  .nav .grp, .nav .sec .grp, .nav .sec:first-child .grp { padding: 8px 12px 4px; }
+  .nav .sec.shut .grp { padding-bottom: 8px; }
+}

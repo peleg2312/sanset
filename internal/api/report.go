@@ -326,12 +326,19 @@ func (s *Server) loadSlowPeaks(ctx context.Context, t *topology.Snapshot, end ti
 	gkey := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
 	var gPk, gNorm, vPk map[string]float64
 	var e [3]error
+	// The last 24 hours read the collector's stored normals (one cheap read,
+	// the ones Home uses); an older day computes them as of its end.
+	recent := time.Since(end) < time.Hour
 	parallel(
 		func() {
 			gPk, e[0] = s.instantAt(ctx, "max by (array, id) (max_over_time(avg_over_time(sanset_powermax_storage_group_write_response_time[15m])[24h:15m]))", end, gkey)
 		},
 		func() {
-			gNorm, e[1] = s.instantAt(ctx, "max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time[28d]))", end, gkey)
+			if recent {
+				gNorm, e[1] = s.groupNormals(ctx)
+				return
+			}
+			gNorm, e[1] = s.instantAt(ctx, norm28("max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time[28d]))"), end, gkey)
 		},
 		func() {
 			vPk, e[2] = s.instantAt(ctx, "max by (vc, vm) (max_over_time(avg_over_time(sanset_vm_write_latency_ms[15m])[24h:15m]))", end, vmKeyOf)
@@ -363,13 +370,25 @@ func (s *Server) loadSlowPeaks(ctx context.Context, t *topology.Snapshot, end ti
 		cand, out.Capped = cand[:500], true
 	}
 	vNorm := map[string]float64{}
-	if len(cand) > 0 {
-		var err error
-		vNorm, err = s.instantAt(ctx, "max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+vi.sel(cand)+"[28d]))", end, vmKeyOf)
+	need := cand // VMs whose normal is read live
+	if recent && len(cand) > 0 {
+		if all, err := s.instant(ctx, `last_over_time(`+BaselineMetric+`{kind="vm"}[12h])`, baselineVMKey); err == nil && len(all) > 0 {
+			for _, vm := range cand {
+				if v, ok := all[vm]; ok {
+					vNorm[vm] = v
+				}
+			}
+			need = nil // VMs without a stored normal are new: the limit alone, as on Home
+		}
+	}
+	if len(need) > 0 {
+		live, err := s.instantAt(ctx, norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+vi.sel(need)+"[28d]))"), end, vmKeyOf)
 		if err != nil {
 			out.Errors = append(out.Errors, "VM normal: "+err.Error())
 		}
-		vNorm = vi.pick(vNorm, cand)
+		for k, v := range vi.pick(live, need) {
+			vNorm[k] = v
+		}
 	}
 	sub := map[string]float64{}
 	for _, vm := range cand {

@@ -75,7 +75,13 @@ UI development: `cd web && npm run dev` (proxies `/api` to :8081).
 bin/sanset probe -config my-config.yaml                    # human-readable
 bin/sanset probe -config my-config.yaml -format markdown   # paste into docs/probe-results.md
 bin/sanset probe -config my-config.yaml -source u4p-dc1    # one source only
+bin/sanset probe -config my-config.yaml -format markdown -capture /tmp/site-day   # site day
 ```
+
+Site day (first run on the real estate): [docs/site-day.md](docs/site-day.md). `-capture DIR` saves each answer
+sanitized (names, addresses and secrets hashed or redacted) plus a sanitized `probe.md`, safe to carry out after
+review. Every run also checks each field the parsers rely on (found / empty / MISSING) and, through
+`api.vmauth_url`, which Harvest metrics and labels VictoriaMetrics holds.
 
 What each probe does:
 

@@ -1,7 +1,8 @@
 // Types mirror the Go JSON (field names as in internal/topology).
 export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number; App?: string };
 export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number };
-export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string; App?: string };
+export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string; App?: string;
+  System?: string; Volume?: string }; // NetApp cluster and svm/volume/lun, or PowerFlex system and volume
 export type Target = { WWPN: string; Switch: string; SwitchPort: string; Zone: string; Array?: string; FEPort?: string; Vendor?: string };
 /** Where a device lives: PowerMax, PowerFlex (over IP, by the SDC), NetApp ONTAP, or not known. */
 export type Platform = "powermax" | "powerflex" | "netapp" | "";
@@ -10,7 +11,9 @@ export type PathRow = {
   Fabric: string; Switch: string; SwitchPort: string; VSAN: number; Targets: Target[] | null; ZonesRead: boolean; UCSDomain: string; FISide: string;
   Array: string; Device: string; StorageGroups: string[] | null;
   Platform?: Platform; FabricPolled?: boolean; PFSystem?: string; PFPool?: string; PFVolume?: string; NetAppSerial?: string;
+  NetApp?: NALUN; // the ONTAP LUN behind a NetApp device (Harvest's labels, in the topology)
 };
+export type NALUN = { Cluster: string; SVM: string; Volume: string; LUN: string; Node: string; SizeBytes: number; Aggr: string };
 export type Issue = { Kind: string; VC: string; Object: string; Detail: string };
 export type VMDetail = {
   VC: string; Name: string; URL: string; Host: string; Cluster: string; FI: string; HostURL: string;
@@ -19,22 +22,22 @@ export type VMDetail = {
 };
 export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number; UCSDomain: string; FISide: string; Profile: string };
 export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; Fabric: HBAHop[] | null; VMNames: string[] | null; Issues: Issue[] | null; UsedLUNs: number; SeenLUNs: number; VMList: { Name: string; Datastore: string; RDMs: number }[] | null };
-export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[] };
+export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[]; Hold?: string[] };
 export type PFVolume = { System: string; Name: string; Pool: string; Type: string; Snapshot: boolean; SDCs: { SDC: string; IP: string; OS: string }[] | null };
 export type PVCRef = { Cluster: string; PV: string; Claim: string; Phase: string; Pods: string[] | null };
 export type PMVolume = { Unisphere: string; Array: string; Device: string; Name: string; SizeBytes: number; StorageGroups: string[] | null };
-export type LUNDetail = LUNRow & { PowerFlex: PFVolume | null; PowerMax: PMVolume | null; PVCs: PVCRef[] | null; OpenShift: boolean; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; Delete: DeleteCheck };
+export type LUNDetail = LUNRow & { PowerFlex: PFVolume | null; PowerMax: PMVolume | null; NetApp?: NALUN | null; PVCs: PVCRef[] | null; OpenShift: boolean; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; Delete: DeleteCheck };
 export type PVRow = {
   Cluster: string; PV: string; Claim: string; Namespace: string; StorageClass: string; Driver: string; Phase: string; Backend: string; Linked: boolean;
-  Handle: string; SizeBytes: number; Pods: number; PodNames: string; NAA: string; Array: string; Device: string; Group: string; PFSystem: string; PFVolume: string; PFPool: string; ONTAPVolume: string;
+  Handle: string; SizeBytes: number; Pods: number; PodNames: string; NAA: string; Array: string; Device: string; Group: string; PFSystem: string; PFVolume: string; PFPool: string; ONTAPVolume: string; NASVolume?: string;
 };
 export type OCPCluster = {
   Name: string; Collected: string; PVs: number; Bound: number; Unbound: number; NoPods: number; Unlinked: number; Pods: number; Namespaces: number; SizeBytes: number;
   Backends: Record<string, number>; BackendBytes: Record<string, number>;
 };
 export type OCPSummary = { Clusters: OCPCluster[] | null; Namespaces: { Cluster: string; Namespace: string; PVs: number; SizeBytes: number }[] | null; StorageClasses: { Name: string; N: number }[] | null };
-// System: a LUN hit's array or PowerFlex system (names repeat across systems).
-export type Hit = { Kind: string; Ref: string; Name: string; System?: string };
+/** A search hit. Ref is the object's key (vm, host, datastore, lun, pvc, vcenter) or the page to open ("/..."). System: a LUN hit's array or PowerFlex system. */
+export type Hit = { Kind: string; Ref: string; Name: string; Where?: string; System?: string };
 export type Summary = {
   Summary: { VCenters: number; Clusters: number; Hosts: number; VMs: number; Datastores: number; LUNs: number; LUNsByKind: Record<string, number>; Issues: Record<string, number>; BuiltAt: string };
   Snapshot: { SHA256: string; Loaded: string };
@@ -119,6 +122,7 @@ export function refName(ref: string): string {
 }
 
 export function refLink(kind: string, ref: string): string {
+  if (ref.startsWith("/")) return ref; // storage groups, arrays, switches, ports, NetApp and PowerFlex objects
   if (kind === "pvc" && ref.startsWith("ocp:")) {
     // A claim with no block device: its row on the OpenShift volumes page.
     const [cluster, ...pv] = ref.slice(4).split("/");
@@ -165,6 +169,7 @@ export const issueText: Record<string, string> = {
   hba_not_zoned: "HBA in no active zone",
   zone_member_unresolved: "Zone member without a pWWN",
   powerflex_volume_unmapped: "PowerFlex volume mapped to no SDC",
+  powerflex_unmapped_in_use: "PowerFlex volume ESXi uses, mapped to no SDC",
   pv_unbound: "Released OpenShift PV still holding storage",
   single_fabric: "VM with storage on one fabric only",
   zone_member_offline: "Active zone with a member that is logged in nowhere",
@@ -177,8 +182,14 @@ export type FabricOverview = { Switches: Switch[] | null; FIs: FI[] | null };
 export type SwitchDetail = Switch & { PortList: SwitchPort[] | null };
 export type ImpactVM = { VC: string; Name: string; Host: string; Cluster: string; Devices: number };
 export type ImpactCluster = { Cluster: string; LoseAccess: number; LoseRedundancy: number };
-export type Impact = { Target: string; Lanes: number; Unknown: number; LoseAccessCount: number; LoseRedundancyCount: number; LoseAccess: ImpactVM[] | null; LoseRedundancy: ImpactVM[] | null;
+export type ImpactTransit = { Switches: string[]; ISLPorts: number; Crossing: number; Note: string };
+export type Impact = { Target: string; Lanes: number; Unknown: number; Transit?: ImpactTransit | null; LoseAccessCount: number; LoseRedundancyCount: number; LoseAccess: ImpactVM[] | null; LoseRedundancy: ImpactVM[] | null;
   Clusters: ImpactCluster[] | null; Cluster: string; LoseAccessTotal: number; LoseRedundancyTotal: number; AccessOffset: number; RedundancyOffset: number; Limit: number };
+// GET /api/problems: critical issues beyond slow storage (replication, switches, full pools, parts), from the health scores.
+export type Problem = { Rule: string; Category: string; Title: string; Detail: string; Link: string; Objects: string[] | null; Count: number };
+export type Problems = { Problems: Problem[]; Errors: string[]; At: string };
+/** Pool used share that is critical: Home lists such a pool whatever its growth (server: poolFullCrit). */
+export const POOL_FULL = 0.95;
 export type Pool = {
   Platform: string; Array: string; Name: string; Used: number; Total: number; Subscribed: number;
   GrowthPerDay: number; DaysLeft: number | null; DaysLow: number | null; DaysHigh: number | null; History: [number, number][] | null;
@@ -198,9 +209,10 @@ export type CapSummary = {
   Bytes: number; Used: number | null; Growth: number | null; UsedOf: number; Owners: number; Groups: number;
   Top: OwnerCap[] | null; Growers: GroupCap[] | null; NotInUse: OwnerCap; Rules: number; MetricsErr?: string;
 };
-export type Capacity = { Window: string; Pools: Pool[]; Errors: string[] | null };
-export type ReclaimItem = { Kind: string; Ref: string; Name: string; Where: string; SizeBytes: number; Detail: string; Safe: boolean; Reason: string };
-export type ReclaimTotal = { Count: number; Safe: number; Bytes: number };
+export type Capacity = { Window: string; Pools: Pool[]; Errors: string[] | null; NoData?: string[] };
+// SizeBytes is provisioned; AllocBytes what the array says it holds (null: not reported).
+export type ReclaimItem = { Kind: string; Ref: string; Name: string; Where: string; SizeBytes: number; AllocBytes: number | null; Detail: string; Safe: boolean; Reason: string; Array?: string; Groups?: string[] };
+export type ReclaimTotal = { Count: number; Safe: number; Bytes: number; AllocBytes: number; AllocKnown: number };
 export type Risk = { Kind: string; Count: number; Examples: string[] | null };
 export type Reclaim = { Totals: Record<string, ReclaimTotal>; Risks: Risk[]; FabricRead: boolean; Rows: ReclaimItem[]; Total: number };
 export type HeatRow = { Platform: string; Array: string; Name: string; Latency: (number | null)[]; IOPS: (number | null)[]; Baseline: number | null; Worst: number };
@@ -308,6 +320,7 @@ export type DevicePath = {
 };
 export type DeviceHealth = {
   SlowMs: number; SlowRatio: number; Groups: GroupHealth[] | null; IOPSNormal: number | null; VMs: VMLoad[] | null; VMsTotal: number;
+  Volumes?: VolumeHealth[] | null; // the NetApp LUN (Harvest) or PowerFlex volume behind the device
   Ports: PortHealth[] | null; Paths: DevicePath[] | null; PathsFrom: number; Errors: string[] | null;
 };
 
@@ -350,7 +363,7 @@ export type AskStep = { Tool: string; Args: Record<string, unknown> | null; Ms: 
 export type AskAnswer = { Answer: string; Steps: AskStep[]; By: string; Note?: string };
 export type ChatTurn = { Role: "user" | "assistant"; Text: string };
 
-export type OffNormal = { Kind: "sg" | "pflex" | "ontap"; Label: string; System: string; ID: string; NowMs: number; NormalMs: number; Ratio: number };
+export type OffNormal = { Kind: "sg" | "pflex" | "ontap"; Label: string; System: string; ID: string; NowMs: number; NormalMs: number; Ratio: number; NoNormal?: boolean };
 export type Insights = {
   SlowMs: number; SlowRatio: number; OffNormal: OffNormal[]; OffNormalTotal: number; OffNormalByKind: Record<string, number> | null;
   FillingUp: Pool[]; Days: number; BaselineFrom: "stored" | "computed"; Errors: string[] | null; At: string;

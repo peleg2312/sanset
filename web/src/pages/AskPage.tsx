@@ -76,7 +76,7 @@ function RightNow({ onAsk }: { onAsk: (q: string) => void }) {
   const worst = ins.data?.OffNormal?.[0];
   if (worst) {
     // Same rule as Home: red only past the slow line, not on ratio alone.
-    rows.push({ key: "off", s: latState(worst.NowMs, worst.NormalMs, e?.SlowMs, e?.SlowRatio) === "crit" ? "crit" : "warn", ask: "What is off normal right now?", right: `${ms(worst.NowMs)}, ${ratio(worst.Ratio)}`,
+    rows.push({ key: "off", s: latState(worst.NowMs, worst.NormalMs, e?.SlowMs, e?.SlowRatio) === "crit" ? "crit" : "warn", ask: "What is off normal right now?", right: `${ms(worst.NowMs)}, ${worst.NoNormal ? "normal not known yet" : ratio(worst.Ratio)}`,
       text: <><b>{num(ins.data!.OffNormalTotal)} slower than normal</b><span className="note"> worst {worst.ID}</span></> });
   }
   const pool = [...(ins.data?.FillingUp ?? [])].filter((p) => p.DaysLeft != null).sort((a, b) => a.DaysLeft! - b.DaysLeft!)[0];

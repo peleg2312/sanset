@@ -114,8 +114,19 @@ func TestCycle(t *testing.T) {
 			t.Fatalf("v3=%v: %v", v3, err)
 		}
 		inv := r.Inventory
-		if inv == nil || inv.SystemID != "7b2f7c3a3fa1e00f" || len(inv.Volumes) != 3 || len(inv.SDCs) != 3 || strings.Join(inv.Volumes[0].SDCs, ",") != "sdc0000000000001,sdc0000000000002" {
+		if inv == nil || inv.SystemID != "7b2f7c3a3fa1e00f" || len(inv.Volumes) != 4 || len(inv.SDCs) != 3 || strings.Join(inv.Volumes[0].SDCs, ",") != "sdc0000000000001,sdc0000000000002" {
 			t.Fatalf("inventory %+v", inv)
+		}
+		// Space held: alone in its VTree gives the VTree's; a VTree shared with
+		// a snapshot gives nothing (the two cannot be told apart).
+		if a := inv.Volumes[0].AllocBytes; a == nil || *a != 268435456*1024 {
+			t.Errorf("v3=%v vmfs-pflex-01 allocated %v, want 256 GiB", v3, a)
+		}
+		if inv.Volumes[1].AllocBytes != nil || inv.Volumes[2].AllocBytes != nil || inv.Volumes[3].AllocBytes != nil {
+			t.Errorf("v3=%v allocated set without a VTree of its own", v3)
+		}
+		if inv.Volumes[3].Ancestor != "4a1b3c2d00000007" {
+			t.Errorf("v3=%v snapshot ancestor %q", v3, inv.Volumes[3].Ancestor)
 		}
 		if saved, _ := LoadDir(dir); len(saved) != 1 {
 			t.Error("inventory not saved")
@@ -139,7 +150,8 @@ func TestCycle(t *testing.T) {
 			"sanset_powerflex_volume_read_iops":              1000,
 			"sanset_powerflex_volume_read_bytes_per_second":  8000 * 1024,
 			"sanset_powerflex_volume_read_latency_ms":        0.5,
-			"sanset_powerflex_pool_used_bytes":               2147483648 * 1024,
+			"sanset_powerflex_pool_used_bytes":               2147483648 * 1024 / 2, // usable: one mirror copy
+			"sanset_powerflex_pool_raw_used_bytes":           2147483648 * 1024,
 			"sanset_powerflex_pool_read_iops":                4000,
 			"sanset_powerflex_pool_rebuild_bytes_per_second": 2 * 512000 * 1024 / 5,
 			"sanset_powerflex_pool_degraded_bytes":           1048576 * 1024,
@@ -193,7 +205,46 @@ func TestProbe(t *testing.T) {
 	defer srv.Close()
 	c, _ := New(source(t, srv.URL), nil)
 	r := c.Probe(context.Background(), time.Now())
-	if r.Err != "" || r.Notes["auth"] != "4.x /rest/auth/login" || r.Notes["volumes"] != "3" || r.Version == "" {
+	if r.Err != "" || r.Notes["auth"] != "4.x /rest/auth/login" || r.Notes["volumes"] != "4" || r.Version == "" {
 		t.Errorf("%+v", r)
+	}
+	steps := map[string]bool{}
+	for _, s := range r.Steps {
+		steps[s.Name] = s.Err == ""
+	}
+	for _, s := range []string{"pool net capacity (field check)", "vtrees (field check)", "vtree net capacity (field check)"} {
+		if !steps[s] {
+			t.Errorf("step %q missing or failed: %+v", s, r.Steps)
+		}
+	}
+}
+
+// Pool capacity is usable (one mirror copy), from the net fields when the
+// gateway has them, else raw / 2.
+func TestPoolCapacity(t *testing.T) {
+	tests := []struct {
+		name       string
+		props      string
+		total, use float64 // bytes
+	}{
+		{"net fields", `{"maxCapacityInKb":1000,"capacityInUseInKb":600,"netCapacityInUseInKb":300,"netUnusedCapacityInKb":150}`, 450 * 1024, 300 * 1024},
+		{"raw only: half", `{"maxCapacityInKb":1000,"capacityInUseInKb":600}`, 500 * 1024, 300 * 1024},
+		{"nothing", `{}`, 0, 0},
+	}
+	for _, tt := range tests {
+		var props map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(tt.props), &props); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]float64{}
+		for _, c := range poolCapacity(props) {
+			got[c.name] = c.bytes
+		}
+		if got["sanset_powerflex_pool_capacity_bytes"] != tt.total || got["sanset_powerflex_pool_used_bytes"] != tt.use {
+			t.Errorf("%s: %v", tt.name, got)
+		}
+		if tt.total > 0 && got["sanset_powerflex_pool_raw_capacity_bytes"] != 1000*1024 {
+			t.Errorf("%s: raw kept as %v", tt.name, got["sanset_powerflex_pool_raw_capacity_bytes"])
+		}
 	}
 }

@@ -298,7 +298,7 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 				sgs = append(sgs, map[string]string{"id": sg})
 			}
 			list = append(list, map[string]any{"id": d.ID, "wwn": strings.TrimPrefix(d.NAA, "naa."), "effective_wwn": strings.TrimPrefix(d.NAA, "naa."),
-				"cap_gb": float64(d.SizeBytes) / (1 << 30), "storage_groups": sgs})
+				"cap_gb": float64(d.SizeBytes) / (1 << 30), "allocated_percent": float64(5 + fnvIdx(d.NAA, 76)), "storage_groups": sgs})
 		}
 		writeJSON(w, map[string]any{"count": len(list), "volumes": list})
 	})
@@ -576,6 +576,17 @@ func (e *Estate) MDS(i int) http.Handler {
 						"description": "", "hw_addr": "", "port_mode": "F", "trunk_mode": "off", "fcot_type": "short wave laser", "beacon": "off"}
 					rows = append(rows, row)
 				}
+				// Two trunking port channels to the rest of the fabric (ISLs):
+				// every switch carries transit lanes, which impact flags.
+				for pc := 1; pc <= islPortChannels; pc++ {
+					c := float64(now) * (1 + noise(name+"pc", int64(pc)))
+					rows = append(rows, map[string]any{"interface": fmt.Sprintf("port-channel%d", pc), "state": "up", "port_vsan": 1, "admin_mode": "E", "oper_mode": "TE",
+						"oper_speed": "128 Gbps", "port_wwn": fmt.Sprintf("24:%02x:00:3a:9c:%02x:00:01", pc, i),
+						"rx_rate_bytes_ps": int64(2e9 * noise(name+"pc", now/300)), "tx_rate_bytes_ps": int64(2e9 * noise(name+"pct", now/300)),
+						"rx_frames": int64(c * 40), "tx_frames": int64(c * 40), "rx_bytes": int64(c * 80000), "tx_bytes": int64(c * 80000),
+						"rx_invalid_crc": 0, "rx_error_frames": 0, "tx_error_frames": 0, "rx_discard_frames": 0, "tx_discard_frames": 0,
+						"port_mode": "TE", "trunk_mode": "on"})
+				}
 				body = map[string]any{"TABLE_interface": map[string]any{"ROW_interface": rows}}
 			case "show interface counters detailed":
 				var rows []any
@@ -780,10 +791,18 @@ func (e *Estate) UCSCentral() http.Handler {
 func (e *Estate) PowerFlex(idx int) http.Handler {
 	sysID := PFSystemID(idx)
 	pool := fmt.Sprintf("a1b2c3d4%08x", idx+1)
-	type vol struct{ id, name string }
+	type vol struct{ id, name, ancestor string }
 	var vols []vol
 	for v := 0; v < e.Scale.PFVolumes; v++ {
-		vols = append(vols, vol{PFVolumeID(idx, v), e.PFVolumeName(idx, v)})
+		vols = append(vols, vol{PFVolumeID(idx, v), e.PFVolumeName(idx, v), ""})
+	}
+	// Two snapshots per system, mapped to nothing: restore points, which
+	// Reclaim must never call safe. The first is of volume 0, which every
+	// tenth-volume rule also leaves unmapped while ESXi uses it as a datastore.
+	for k, of := range []int{0, 2} {
+		if of < len(vols) {
+			vols = append(vols, vol{PFVolumeID(idx, e.Scale.PFVolumes+k), fmt.Sprintf("%s-snap%d", vols[of].name, k+1), vols[of].id})
+		}
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /rest/auth/login", func(w http.ResponseWriter, r *http.Request) {
@@ -803,10 +822,15 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		var list []any
 		for n, v := range vols {
 			var maps []any
-			if n%10 != 0 { // every tenth volume is mapped to nothing
+			if n%10 != 0 && v.ancestor == "" { // every tenth volume is mapped to nothing
 				maps = []any{map[string]any{"sdcId": fmt.Sprintf("sdc%04x%08x", idx, n%40), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, n%40+1)}}
 			}
-			list = append(list, map[string]any{"id": v.id, "name": v.name, "sizeInKb": 104857600, "storagePoolId": pool, "volumeType": "ThinProvisioned", "mappedSdcInfo": maps})
+			m := map[string]any{"id": v.id, "name": v.name, "sizeInKb": 104857600, "storagePoolId": pool, "volumeType": "ThinProvisioned",
+				"vtreeId": "77" + v.id[2:], "mappedSdcInfo": maps}
+			if v.ancestor != "" {
+				m["volumeType"], m["ancestorVolumeId"], m["vtreeId"] = "Snapshot", v.ancestor, "77"+v.ancestor[2:]
+			}
+			list = append(list, m)
 		}
 		writeJSON(w, list)
 	})
@@ -851,6 +875,16 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 			for _, id := range s.IDs {
 				props := map[string]any{}
 				for _, p := range s.Properties {
+					if s.Type == "VTree" { // space in use: 10% to 70% of the 100 GiB volume
+						props[p] = 104857600 * (10 + fnvIdx(id, 61)) / 100
+						continue
+					}
+					if s.Type == "StoragePool" {
+						if v, ok := pflexPoolKb(idx, id, p); ok {
+							props[p] = v
+							continue
+						}
+					}
 					if strings.Contains(p, "Kb") && !strings.Contains(p, "Bwc") {
 						props[p] = 1 << 33
 						if strings.HasPrefix(p, "degraded") || strings.HasPrefix(p, "failed") {
@@ -890,6 +924,30 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 	return mux
 }
 
+// pflexPoolKb is a pool's capacity in KB, raw (both mirror copies) and net
+// (one copy), like the gateway reports it: 10% spare, 35-90% used; every
+// tenth system (3, 13) has a pool at 97% so Home shows a full pool.
+func pflexPoolKb(idx int, id, prop string) (int64, bool) {
+	const raw = int64(1) << 34
+	spare := raw / 10
+	f := 0.35 + 0.55*noise(id+"/cap", 0)
+	if idx%10 == 3 {
+		f = 0.97
+	}
+	inUse := int64(f * float64(raw-spare))
+	switch prop {
+	case "maxCapacityInKb":
+		return raw, true
+	case "capacityInUseInKb":
+		return inUse, true
+	case "netCapacityInUseInKb":
+		return inUse / 2, true
+	case "netUnusedCapacityInKb", "capacityAvailableForVolumeAllocationInKb":
+		return (raw - spare - inUse) / 2, true
+	}
+	return 0, false
+}
+
 // ---------------------------------------------------------------- OpenShift
 
 // OpenShift serves cluster idx: PVs on PowerMax and PowerFlex, and pods.
@@ -900,16 +958,15 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 	}
 	var pvs []pv
 	for p := 0; p < e.Scale.PVsPerOCP; p++ {
-		a := (idx*7 + p) % len(e.ArrayIDs)
-		devs := e.ByArray[a]
-		d := devs[(p*31+idx)%len(devs)]
-		x := pv{name: fmt.Sprintf("pvc-%d-%05d", idx, p), ns: fmt.Sprintf("ns%03d", p%300), claim: fmt.Sprintf("data-%05d", p), phase: "Bound",
-			driver: "csi-powermax.dellemc.com", handle: fmt.Sprintf("csi-ocp%d-pmax-%08x-%s-%s", idx, p, e.ArrayIDs[a], d.ID)}
-		if p%4 == 0 {
-			x.driver, x.handle = "csi-vxflexos.dellemc.com", fmt.Sprintf("7b2f7c3a%08x-4a1b%04x%08x", p%e.Scale.PowerFlex+1, p%e.Scale.PowerFlex, p%e.Scale.PFVolumes+1)
-		}
-		switch p % 10 {
-		case 3, 7: // Trident on ONTAP: ontap-san with NVMe/TCP, or ontap-nas
+		x := pv{name: fmt.Sprintf("pvc-%d-%05d", idx, p), ns: fmt.Sprintf("ns%03d", p%300), claim: fmt.Sprintf("data-%05d", p), phase: "Bound"}
+		switch ocpBackend(p) { // placeOCP chose the device or volume
+		case "pmax":
+			d := e.ocpDev[idx][p]
+			x.driver, x.handle = "csi-powermax.dellemc.com", fmt.Sprintf("csi-ocp%d-pmax-%08x-%s-%s", idx, p, e.ArrayIDs[d.Array], d.ID)
+		case "pflex":
+			r := e.ocpPF[idx][p]
+			x.driver, x.handle = "csi-vxflexos.dellemc.com", PFSystemID(r.sys)+"-"+PFVolumeID(r.sys, r.vol)
+		case "trident": // Trident on ONTAP: ontap-san with NVMe/TCP, or ontap-nas
 			uuid := fmt.Sprintf("%08x-%04x-4%03x-8%03x-%012x", idx, p/65536, p%4096, idx, p)
 			x.driver, x.handle = "csi.trident.netapp.io", "pvc-"+uuid
 			x.attrs = map[string]string{"backendUUID": fmt.Sprintf("0d6f9b3e-0000-4000-8000-%012x", idx), "name": x.handle,

@@ -31,7 +31,8 @@ function usedBy(r: LUNRow) {
   if (r.Kind === "rdm") return <>{r.RDMNames}{r.RDMVMs > 3 ? ` +${r.RDMVMs - 3}` : ""}<span className="sub">RDM, {num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it</span></>;
   if (r.Kind === "conflict") return <><span className="tag crit">datastore and RDM</span><span className="sub">{r.DatastoreNames}; {r.RDMNames}</span></>;
   if (r.Kind === "unused") return <><span className="warn">Unused</span><span className="sub">{num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it, no datastore or VM</span></>;
-  if (r.Kind === "openshift") return <>OpenShift only<span className="sub">PV, no datastore or RDM</span></>;
+  if (r.Kind === "openshift") return <>OpenShift<span className="sub">PV, no datastore or RDM{r.Hosts ? `; ${num(r.Hosts)} ESXi host${r.Hosts === 1 ? " sees" : "s see"} it` : ""}</span></>;
+  if (r.Kind === "no_host") return <><span className="warn">No host</span><span className="sub">{r.Group ? `in ${r.Group}, no ESXi host or PV` : "in no storage group, no host"}</span></>;
   return r.Kind;
 }
 
@@ -41,7 +42,10 @@ const columns = [
     id: "naa", header: "LUN", size: 140, cell: (c) => {
       const r = c.row.original;
       const pf = platformOf(r.NAA);
-      return <><Link className="mono" to={`/luns/${enc(r.NAA)}`}><b>{r.Device || `…${r.NAA.slice(-8)}`}</b></Link><span className="sub">{r.Array ? arrayLabel(r.Array) : pf ? platformName[pf] : "array not polled"}</span></>;
+      // NetApp: the LUN name and its cluster (Volume is "svm/volume/lun"); PowerFlex: the volume and its system.
+      const name = r.Device || (r.Volume ? r.Volume.split("/").pop() : "") || `…${r.NAA.slice(-8)}`;
+      const where = r.Array ? arrayLabel(r.Array) : r.System ? `${pf ? platformName[pf] : ""} ${r.System}`.trim() : pf ? platformName[pf] : "array not polled";
+      return <><Link className="mono" to={`/luns/${enc(r.NAA)}`} title={r.Volume || undefined}><b>{name}</b></Link><span className="sub">{where}</span></>;
     },
   }),
   col.accessor("Kind", { id: "kind", header: "Used by", size: 250, cell: (c) => usedBy(c.row.original) }),
@@ -59,7 +63,7 @@ const narrowColumns = columns.filter((c: { id?: string }) => c.id !== "rlat" && 
 // Default sort: slowest storage group first, so the first screen shows the latency that matters.
 const DEF_SORT = "-lat";
 
-const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Unused"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift only"]];
+const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Unused"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift"], ["no_host", "No host"]];
 
 export function LunList() {
   const [sp, setSp] = useSearchParams();
@@ -119,7 +123,7 @@ export function LunList() {
       <StaleNote types={["unisphere", "powerflex"]} arrays={array || groupArray ? [array || groupArray] : undefined} />
 
       <section className="pn st-bar st-lunbar" aria-label="Filters">
-        <FilterInput className="inp mono st-q" aria-label="LUN ID or NAA" value={q} placeholder="LUN ID or NAA" onCommit={(v) => set("q", v)} />
+        <FilterInput className="inp mono st-q" aria-label="NAA, device, group, array or volume" value={q} placeholder="NAA, device, group or volume" onCommit={(v) => set("q", v)} />
         <select className="sel" aria-label="Used by" value={kind} onChange={(e) => set("kind", e.target.value)}>
           <option value="">All uses</option>
           {kinds.map(([k, label]) => <option key={k} value={k}>{label} ({num(counts[k] ?? 0)})</option>)}

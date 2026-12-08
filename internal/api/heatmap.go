@@ -202,7 +202,7 @@ func (s *Server) loadHeatmap(ctx context.Context, rng, platform string, now time
 			var iops, base []Series
 			iops, err = s.Metrics.QueryRange(ctx, fmt.Sprintf("sum by (%s) (avg_over_time(%s[%s]))", by, src.IOPS, win), start.Add(cell), end.Add(cell), cell)
 			if err == nil {
-				base, err = s.Metrics.QueryRange(ctx, fmt.Sprintf("max by (%s) (quantile_over_time(0.5, %s[28d]))", by, src.Latency), end, end, time.Hour)
+				base, err = s.Metrics.QueryRange(ctx, norm28(fmt.Sprintf("max by (%s) (quantile_over_time(0.5, %s[28d]))", by, src.Latency)), end, end, time.Hour)
 			}
 			if err == nil {
 				resp.Rows = append(resp.Rows, heatRows(src, key, lat, iops, base, idx, len(resp.Cells), cell)...)

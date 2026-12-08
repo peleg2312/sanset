@@ -130,6 +130,7 @@ func (e *Estate) openShift(sc Scale, newDev func(array, sg string, size int64, n
 					case app.nfs:
 						pv.Driver, pv.StorageClass = "csi.trident.netapp.io", "ontap-nas"
 						pv.Handle = fmt.Sprintf("pvc-%08x", h32(key))
+						pv.ONTAPVolume, pv.Protocol = fmt.Sprintf("trident_pvc_%08x", h32(key)), "file"
 						pv.Pods = []string{pod, fmt.Sprintf("%s/%s-web-%d", ns, inst, r+1), fmt.Sprintf("%s/%s-web-%d", ns, inst, r+2)}
 					case pick < pmax:
 						a := arrays[int(h32(key+"ar"))%len(arrays)]
@@ -195,4 +196,15 @@ func (e *Estate) openShift(sc Scale, newDev func(array, sg string, size int64, n
 		e.Inputs.OpenShift = append(e.Inputs.OpenShift, inv)
 	}
 	e.Inputs.PowerFlex = append(e.Inputs.PowerFlex, pf...)
+	// Fault: a restore into the second cluster bound a PowerFlex volume the
+	// first cluster still uses. Two owners write to it.
+	if invs := e.Inputs.OpenShift; len(invs) >= 2 {
+		for _, pv := range invs[0].PVs {
+			if pv.PFVolume != "" && pv.Phase == "Bound" {
+				pv.Name, pv.Claim, pv.Pods = "pvc-restore-"+pv.Name[4:12], "restore/"+strings.SplitN(pv.Claim, "/", 2)[1], nil
+				invs[1].PVs = append(invs[1].PVs, pv)
+				break
+			}
+		}
+	}
 }

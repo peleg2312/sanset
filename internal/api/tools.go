@@ -124,8 +124,10 @@ func Tools() []Tool { return toolList }
 var toolList = []Tool{
 	{
 		Name: "search", Title: "Find anything",
-		Description: "Find VMs, ESXi hosts, datastores, LUNs/devices (by NAA or WWN), OpenShift PVCs and vCenters by name prefix. " +
-			"Start here when you only have a name, a WWPN or part of an NAA. Returns kind, ref and name of each hit.",
+		Description: "Find VMs, ESXi hosts, datastores, LUNs/devices (by NAA, with or without 'naa.', or PowerMax device id), storage groups, arrays, " +
+			"switches and switch ports, array target ports (FA port or WWPN, with or without colons), PowerFlex volumes, NetApp clusters, SVMs, " +
+			"volumes and LUNs, OpenShift PVCs and vCenters by name prefix. Start here when you only have a name, a WWPN or part of an NAA. " +
+			"Returns kind, ref, name and where (vCenter, array or cluster) of each hit; a ref that starts with / is the page to open.",
 		Schema: obj(map[string]any{"query": pStr("one or more name prefixes, e.g. 'ora-prod' or '60000970'"), "limit": pInt("hits to return, default 20, at most 50")}, "query"),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			return s.get(ctx, "/api/search", url.Values{"q": {a.str("query")}, "limit": {strconv.Itoa(a.num("limit", 20, 50))}})
@@ -449,8 +451,7 @@ var toolList = []Tool{
 		Description: "Page through LUNs and devices. kind: datastore, rdm, orphan, stale_rdm, conflict, openshift. slow=true lists devices in " +
 			"storage groups slow now, slowest first.",
 		Schema: obj(map[string]any{
-			"query": pStr("NAA or name filter"), "kind": pStr("LUN kind"), "array": pStr("array serial or name"),
-			// Storage group and PowerFlex volume names repeat across systems: always with the system.
+			"query": pStr("NAA, device id, storage group, array, datastore or NetApp/PowerFlex volume filter"), "kind": pStr("LUN kind"), "array": pStr("PowerMax array serial, NetApp cluster or PowerFlex system"),
 			"group":    pStr("one PowerMax storage group as array/group (names repeat across arrays)"),
 			"pfvolume": pStr("one PowerFlex volume as system/volume (names repeat across systems)"),
 			"slow":     pBool("only devices in slow storage groups"), "sort": pStr("order, e.g. -size"),
@@ -472,10 +473,11 @@ var toolList = []Tool{
 	{
 		Name: "impact", Title: "What breaks if",
 		Description: "Maintenance impact: which VMs lose all storage access, and which lose redundancy, if a switch, switch port, whole fabric, " +
-			"fabric interconnect or ESXi host goes down. Answers 'what breaks if I reboot X'.",
+			"fabric interconnect, ESXi host, array front-end port or array director goes down. Answers 'what breaks if I reboot X'.",
 		Schema: obj(map[string]any{
-			"kind":  pEnum("what goes down", "switch", "port", "fabric", "fi", "host"),
-			"value": pStr("its name: switch name, 'switch/fc1/5' for a port, 'A' or 'B' for a fabric, FI name, or 'vcenter/host'"),
+			"kind": pEnum("what goes down", "switch", "port", "fabric", "fi", "host", "arrayport", "director"),
+			"value": pStr("its name: switch name, 'switch/fc1/5' for a port, 'A' or 'B' for a fabric, 'domain/A' for an FI, 'vcenter/host', " +
+				"'array/FA-2D:4' or a target WWPN for an array port, 'array/1D' for a director"),
 			"limit": pInt("VMs listed per group, default 25, at most 200"),
 		}, "kind", "value"),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {

@@ -1,0 +1,619 @@
+package topology
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Impact answers "what breaks if I take this down": for every VM with a
+// path through the element, whether it loses a device (no lane left) or only
+// redundancy (some lanes left).
+type Impact struct {
+	Target                     string
+	Lanes                      int // VM-device-HBA lanes the element cuts or weakens
+	LoseAccess, LoseRedundancy []ImpactVM
+	Unknown                    int // lanes SANset cannot judge (HBA or zoning not known)
+	// Transit is set when a switch or port taken down carries ISLs: lanes
+	// that only pass through it are not counted (see transit).
+	Transit *Transit `json:",omitempty"`
+}
+
+// Transit says what an impact answer leaves out for ISLs. SANset reads no
+// FSPF routes or ISL peers, so it cannot tell which lanes cross a switch
+// when neither the host HBA nor the array port logs in to it.
+type Transit struct {
+	Switches []string // switches (or switch/port for an ISL port) taken down that carry ISLs
+	ISLPorts int      // E/TE ports and port channels on them
+	// Crossing: host HBAs on the same fabric, not on a switch taken down,
+	// zoned to an array port on another switch also not taken down. Some or
+	// all of them may route through it.
+	Crossing int
+	Note     string
+}
+
+// ImpactVM is one affected VM.
+type ImpactVM struct {
+	VC, Name, Host, Cluster string
+	Devices                 int // devices that lose every lane (LoseAccess) or some lanes
+}
+
+// Element is one thing taken down. Kind and Value:
+//   - switch: switch name
+//   - port: "switch/port" (host side or array side)
+//   - fabric: "A"
+//   - fi: UCS "domain/A"
+//   - host: "vc/name"
+//   - arrayport: "array/FA-2D:4" (PowerMax), or a target WWPN (any array, e.g. a NetApp LIF)
+//   - director: "array/1D" or "array/FA-1D" (PowerMax front-end director)
+type Element struct{ Kind, Value string }
+
+// ImpactKinds are the element kinds Impact knows.
+var ImpactKinds = []string{"switch", "port", "fabric", "fi", "host", "arrayport", "director"}
+
+// UnknownError says an element names nothing in the snapshot.
+type UnknownError struct{ Kind, Value string }
+
+func (e *UnknownError) Error() string {
+	w := map[string]string{"arrayport": "array port", "fi": "fabric interconnect"}[e.Kind]
+	if w == "" {
+		w = e.Kind
+	}
+	return fmt.Sprintf("unknown %s %q", w, e.Value)
+}
+
+// BadElement says an element is malformed ("port must be switch/port").
+type BadElement string
+
+func (e BadElement) Error() string { return string(e) }
+
+// IsBadElement reports whether err is a BadElement.
+func IsBadElement(err error) bool {
+	var b BadElement
+	return errors.As(err, &b)
+}
+
+// IsUnknown reports whether err is an UnknownError.
+func IsUnknown(err error) bool {
+	var u *UnknownError
+	return errors.As(err, &u)
+}
+
+// Impact computes the impact of taking down one element (see Element).
+func (s *Snapshot) Impact(ctx context.Context, kind, value string) (*Impact, error) {
+	return s.ImpactMany(ctx, []Element{{kind, value}})
+}
+
+// down is what a change window takes down, resolved to names and WWPNs.
+type down struct {
+	switches, fabrics, ports map[string]bool // ports: "switch/port"
+	initiators               map[string]bool // host HBAs cut at the host side (FI)
+	targets                  map[string]bool // array ports taken down by name
+	hosts                    map[int64]bool
+}
+
+// impactBase is the small part of the fabric every impact reads whole.
+type impactBase struct {
+	hop     map[string][3]string // wwpn -> fabric, switch, port (first login)
+	hbaHost map[string]int64
+	zoned   map[string][]Target // host HBA -> zoned non-host WWPNs, with Array and Vendor
+	fabrics int
+}
+
+func (s *Snapshot) loadImpactBase(ctx context.Context) (*impactBase, error) {
+	b := &impactBase{hop: map[string][3]string{}, hbaHost: map[string]int64{}, zoned: map[string][]Target{}}
+	if err := s.db.QueryRowContext(ctx, "SELECT count(DISTINCT fabric) FROM switches").Scan(&b.fabrics); err != nil {
+		return nil, err
+	}
+	err := s.each(ctx, "SELECT wwpn, fabric, switch, port FROM wwpn_hop", func(rs *sql.Rows) error {
+		var w string
+		var h [3]string
+		if err := rs.Scan(&w, &h[0], &h[1], &h[2]); err != nil {
+			return err
+		}
+		b.hop[w] = h
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	err = s.each(ctx, "SELECT wwpn, host_id FROM hbas", func(rs *sql.Rows) error {
+		var w string
+		var id int64
+		if err := rs.Scan(&w, &id); err != nil {
+			return err
+		}
+		b.hbaHost[w] = id
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	// The same pairs as the VM page's targets (zonedWithAll), for every HBA.
+	err = s.each(ctx, `
+SELECT DISTINCT m1.wwpn, m2.wwpn, COALESCE((SELECT pp.array FROM pmax_ports pp WHERE pp.wwpn = m2.wwpn LIMIT 1),'')
+FROM hbas h JOIN zone_members m1 ON m1.wwpn = h.wwpn
+JOIN zone_members m2 ON m2.zone_id = m1.zone_id AND m2.wwpn != m1.wwpn
+WHERE NOT EXISTS (SELECT 1 FROM hbas x WHERE x.wwpn = m2.wwpn)
+ORDER BY m1.wwpn, m2.wwpn`, func(rs *sql.Rows) error {
+		var hba string
+		var t Target
+		if err := rs.Scan(&hba, &t.WWPN, &t.Array); err != nil {
+			return err
+		}
+		if t.Vendor = wwpnVendor(t.WWPN); t.Array != "" {
+			t.Vendor = "powermax"
+		}
+		b.zoned[hba] = append(b.zoned[hba], t)
+		return nil
+	})
+	return b, err
+}
+
+var wwpnRe = regexp.MustCompile(`^(?:[0-9a-f]{2}:){7}[0-9a-f]{2}$`)
+
+// feDirector splits a PowerMax front-end port id "FA-2D:4" into "FA-2D".
+func feDirector(port string) string {
+	d, _, _ := strings.Cut(port, ":")
+	return d
+}
+
+// sameDirector matches "1D", "FA-1D" or "fa-1d" against a port's director "FA-1D".
+func sameDirector(dir, want string) bool {
+	if strings.EqualFold(dir, want) {
+		return true
+	}
+	_, short, ok := strings.Cut(dir, "-")
+	return ok && strings.EqualFold(short, want)
+}
+
+// resolve adds one element to d. It fails with an UnknownError when the
+// element names nothing SANset knows.
+func (s *Snapshot) resolve(ctx context.Context, e Element, d *down) error {
+	exists := func(q string, args ...any) (bool, error) {
+		var n int
+		err := s.db.QueryRowContext(ctx, "SELECT EXISTS ("+q+")", args...).Scan(&n)
+		return n == 1, err
+	}
+	unknown := &UnknownError{e.Kind, e.Value}
+	var ok bool
+	var err error
+	switch e.Kind {
+	case "switch":
+		if ok, err = exists("SELECT 1 FROM switches WHERE name = ?", e.Value); ok {
+			d.switches[e.Value] = true
+		}
+	case "fabric":
+		if ok, err = exists("SELECT 1 FROM switches WHERE fabric = ?", e.Value); ok {
+			d.fabrics[e.Value] = true
+		}
+	case "port":
+		sw, port, cut := strings.Cut(e.Value, "/")
+		if !cut {
+			return BadElement("port must be switch/port")
+		}
+		if ok, err = exists("SELECT 1 FROM switch_ports WHERE switch = ? AND port = ? UNION ALL SELECT 1 FROM fabric_logins WHERE switch = ? AND port = ?", sw, port, sw, port); ok {
+			d.ports[e.Value] = true
+		}
+	case "fi":
+		dom, side, cut := strings.Cut(e.Value, "/")
+		if !cut {
+			return BadElement("fi must be domain/A or domain/B")
+		}
+		err = s.each(ctx, "SELECT wwpn FROM ucs_vhbas WHERE domain = ? AND fi = ?", func(rs *sql.Rows) error {
+			var w string
+			ok = true
+			if err := rs.Scan(&w); err != nil {
+				return err
+			}
+			d.initiators[w] = true
+			return nil
+		}, dom, side)
+		if err == nil && !ok {
+			ok, err = exists("SELECT 1 FROM ucs_uplinks WHERE domain = ? AND fi = ?", dom, side)
+		}
+	case "host":
+		vc, name, cut := strings.Cut(e.Value, "/")
+		if !cut {
+			return BadElement("host must be vc/name")
+		}
+		var id int64
+		err = s.db.QueryRowContext(ctx, "SELECT h.id FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?", vc, name).Scan(&id)
+		if ok = err == nil; ok {
+			d.hosts[id] = true
+		} else if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
+	case "arrayport", "director":
+		v := strings.TrimSpace(e.Value)
+		if e.Kind == "arrayport" && wwpnRe.MatchString(strings.ToLower(v)) {
+			w := strings.ToLower(v)
+			ok, err = exists(`SELECT 1 FROM zone_members WHERE wwpn = ?1 UNION ALL SELECT 1 FROM fabric_logins WHERE wwpn = ?1
+UNION ALL SELECT 1 FROM pmax_ports WHERE wwpn = ?1`, w)
+			if ok {
+				var host bool
+				if host, err = exists("SELECT 1 FROM hbas WHERE wwpn = ?", w); host {
+					ok = false // a host HBA is not an array port
+				}
+			}
+			if ok {
+				d.targets[w] = true
+			}
+			break
+		}
+		arr, port, cut := strings.Cut(v, "/")
+		if !cut {
+			if e.Kind == "director" {
+				return BadElement("director must be array/director, e.g. 000120000001/1D")
+			}
+			return BadElement("arrayport must be array/port (000120000001/FA-2D:4) or a WWPN")
+		}
+		err = s.each(ctx, "SELECT wwpn, port FROM pmax_ports WHERE array = ?", func(rs *sql.Rows) error {
+			var w, p string
+			if err := rs.Scan(&w, &p); err != nil {
+				return err
+			}
+			hit := strings.EqualFold(p, port)
+			if e.Kind == "arrayport" && !hit {
+				// "2D:4" for "FA-2D:4"
+				_, short, _ := strings.Cut(p, "-")
+				hit = strings.EqualFold(short, port)
+			}
+			if e.Kind == "director" {
+				hit = sameDirector(feDirector(p), port)
+			}
+			if hit {
+				ok = true
+				d.targets[w] = true
+			}
+			return nil
+		}, arr)
+	default:
+		return BadElement(fmt.Sprintf("unknown element kind %q", e.Kind))
+	}
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return unknown
+	}
+	return nil
+}
+
+// ImpactMany is Impact for several elements down at the same time (one
+// change window): a VM loses access when every lane of a device runs
+// through one of them, even if each alone leaves a path.
+//
+// A lane is one VM-device-HBA path. It is cut when its HBA, the host, the
+// FI or the switch port the HBA logs in to goes down, or when every array
+// port zoned with the HBA that can serve the device goes down (the array
+// side counts as much as the host side: a switch reboot also cuts hosts
+// cabled to other switches whose array ports sit on it). PowerFlex lanes
+// go over IP (WWPN ""): only the host takes them down.
+func (s *Snapshot) ImpactMany(ctx context.Context, elems []Element) (*Impact, error) {
+	if len(elems) == 0 {
+		return nil, BadElement("no element")
+	}
+	d := &down{switches: map[string]bool{}, fabrics: map[string]bool{}, ports: map[string]bool{},
+		initiators: map[string]bool{}, targets: map[string]bool{}, hosts: map[int64]bool{}}
+	var names []string
+	kinds := map[string]bool{}
+	for _, e := range elems {
+		if err := s.resolve(ctx, e, d); err != nil {
+			return nil, err
+		}
+		names = append(names, e.Kind+" "+e.Value)
+		kinds[e.Kind] = true
+	}
+	b, err := s.loadImpactBase(ctx)
+	if err != nil {
+		return nil, err
+	}
+	fabricHit := func(w string) bool {
+		h, ok := b.hop[w]
+		return ok && (d.fabrics[h[0]] || d.switches[h[1]] || d.ports[h[1]+"/"+h[2]])
+	}
+	initHit := func(w string) bool { return d.initiators[w] || fabricHit(w) }
+	tgtHit := func(w string) bool { return d.targets[w] || fabricHit(w) }
+
+	// Hosts with a lane the window touches: all their lanes are read, so a
+	// device with a lane left elsewhere is not counted lost.
+	hosts := map[int64]bool{}
+	for id := range d.hosts {
+		hosts[id] = true
+	}
+	for w, id := range b.hbaHost {
+		if hosts[id] {
+			continue
+		}
+		if initHit(w) {
+			hosts[id] = true
+			continue
+		}
+		for _, t := range b.zoned[w] {
+			if tgtHit(t.WWPN) {
+				hosts[id] = true
+				break
+			}
+		}
+	}
+	im := &Impact{Target: strings.Join(names, ", ")}
+	if err := s.impactUnknown(ctx, im, kinds, b.fabrics); err != nil {
+		return nil, err
+	}
+	if im.Transit, err = s.transit(ctx, d, b); err != nil {
+		return nil, err
+	}
+	if len(hosts) == 0 {
+		return im, nil
+	}
+
+	// Lane states: 0 untouched, 1 weakened (some array ports down), 2 cut.
+	const (
+		untouched = iota
+		weakened
+		cut
+	)
+	type laneKey struct{ hba, platform, array string }
+	laneState := map[laneKey]int{}
+	state := func(hostID int64, hba, platform, array string) int {
+		if d.hosts[hostID] {
+			return cut
+		}
+		if hba == "" { // PowerFlex over IP
+			return untouched
+		}
+		k := laneKey{hba, platform, array}
+		if st, ok := laneState[k]; ok {
+			return st
+		}
+		st := untouched
+		if initHit(hba) {
+			st = cut
+		} else {
+			ts := targetsFor(&PathRow{Platform: platform, Array: array}, b.zoned[hba])
+			hit := 0
+			for _, t := range ts {
+				if tgtHit(t.WWPN) {
+					hit++
+				}
+			}
+			switch {
+			case hit > 0 && hit == len(ts):
+				st = cut
+			case hit > 0:
+				st = weakened
+			}
+		}
+		laneState[k] = st
+		return st
+	}
+
+	type dev struct{ total, cut, touched int }
+	type vmAgg struct {
+		devs  map[int64]*dev
+		lanes int
+	}
+	vms := map[int64]*vmAgg{}
+	ids := make([]int64, 0, len(hosts))
+	for id := range hosts {
+		ids = append(ids, id)
+	}
+	hj, _ := json.Marshal(ids)
+	platformOf := map[int64][2]string{}
+	err = s.each(ctx, `
+SELECT p.vm_id, p.lun_id, p.wwpn, p.host_id, l.pm_array, l.naa
+FROM vm_paths p JOIN luns l ON l.id = p.lun_id
+WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, func(rs *sql.Rows) error {
+		var vm, lun, host int64
+		var wwpn, arr, naa string
+		if err := rs.Scan(&vm, &lun, &wwpn, &host, &arr, &naa); err != nil {
+			return err
+		}
+		// A lane on an HBA logged in to no switch carries no I/O. When both
+		// fabrics are polled such a lane is dead, not unknown: it must not
+		// count as the path that survives (as the builder's single-fabric check).
+		if wwpn != "" && b.fabrics >= 2 {
+			if _, ok := b.hop[wwpn]; !ok {
+				return nil
+			}
+		}
+		pa, ok := platformOf[lun]
+		if !ok {
+			switch {
+			case arr != "":
+				pa = [2]string{"powermax", arr}
+			case NetAppSerial(naa) != "":
+				pa = [2]string{"netapp", ""}
+			}
+			platformOf[lun] = pa
+		}
+		st := state(host, wwpn, pa[0], pa[1])
+		a := vms[vm]
+		if a == nil {
+			a = &vmAgg{devs: map[int64]*dev{}}
+			vms[vm] = a
+		}
+		dv := a.devs[lun]
+		if dv == nil {
+			dv = &dev{}
+			a.devs[lun] = dv
+		}
+		dv.total++
+		if st == cut {
+			dv.cut++
+		}
+		if st != untouched {
+			dv.touched++
+			a.lanes++
+		}
+		return nil
+	}, string(hj))
+	if err != nil {
+		return nil, err
+	}
+	type res struct {
+		id   int64
+		v    ImpactVM
+		lost bool
+	}
+	var hit []res
+	var hitIDs []int64
+	for id, a := range vms {
+		if a.lanes == 0 {
+			continue
+		}
+		r := res{id: id}
+		lost, touched := 0, 0
+		for _, dv := range a.devs {
+			if dv.touched > 0 {
+				touched++
+			}
+			if dv.cut == dv.total {
+				lost++
+			}
+		}
+		r.lost = lost > 0
+		r.v.Devices = touched
+		if r.lost {
+			r.v.Devices = lost
+		}
+		im.Lanes += a.lanes
+		hit = append(hit, r)
+		hitIDs = append(hitIDs, id)
+	}
+	if len(hit) == 0 {
+		return im, nil
+	}
+	vj, _ := json.Marshal(hitIDs)
+	info := map[int64]ImpactVM{}
+	err = s.each(ctx, `SELECT v.id, c.name, v.name, COALESCE(v.host_name,''), COALESCE(v.cluster,'')
+FROM vms v JOIN vcenters c ON c.id = v.vc_id WHERE v.id IN (SELECT value FROM json_each(?))`, func(rs *sql.Rows) error {
+		var id int64
+		var v ImpactVM
+		if err := rs.Scan(&id, &v.VC, &v.Name, &v.Host, &v.Cluster); err != nil {
+			return err
+		}
+		info[id] = v
+		return nil
+	}, string(vj))
+	if err != nil {
+		return nil, err
+	}
+	for i := range hit {
+		n := hit[i].v.Devices
+		hit[i].v = info[hit[i].id]
+		hit[i].v.Devices = n
+	}
+	sort.Slice(hit, func(i, j int) bool {
+		if hit[i].v.VC != hit[j].v.VC {
+			return hit[i].v.VC < hit[j].v.VC
+		}
+		return hit[i].v.Name < hit[j].v.Name
+	})
+	for _, r := range hit {
+		if r.lost {
+			im.LoseAccess = append(im.LoseAccess, r.v)
+		} else {
+			im.LoseRedundancy = append(im.LoseRedundancy, r.v)
+		}
+	}
+	return im, nil
+}
+
+// islModes are the port modes of a link between two switches.
+const islModes = "('E', 'TE')"
+
+// transit reports the ISLs on the switches and ports taken down. A lane is
+// placed only by where its two ends log in, so a core switch that only
+// carries ISL traffic would look like "nothing breaks". SANset does not read
+// FSPF routes or ISL peers (show fspf, show topology), so it does not guess
+// which lanes cross it: it says they are not counted, and how many host
+// HBAs reach their array ports over some ISL. Nil when no ISL is down, the
+// whole fabric is, or no lane has both ends on other switches (then none
+// can only pass through).
+func (s *Snapshot) transit(ctx context.Context, d *down, b *impactBase) (*Transit, error) {
+	tr := &Transit{}
+	fabrics := map[string]bool{}
+	for sw := range d.switches {
+		var n int
+		var fab string
+		if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM switch_ports WHERE switch = ?1 AND upper(COALESCE(mode, '')) IN `+islModes+`),
+ (SELECT fabric FROM switches WHERE name = ?1)`, sw).Scan(&n, &fab); err != nil {
+			return nil, err
+		}
+		if n > 0 && !d.fabrics[fab] {
+			tr.Switches = append(tr.Switches, sw)
+			tr.ISLPorts += n
+			fabrics[fab] = true
+		}
+	}
+	for p := range d.ports {
+		sw, port, _ := strings.Cut(p, "/")
+		if d.switches[sw] {
+			continue
+		}
+		var isl int
+		var fab string
+		err := s.db.QueryRowContext(ctx, `SELECT count(*), COALESCE((SELECT fabric FROM switches WHERE name = ?1), '') FROM switch_ports
+WHERE switch = ?1 AND port = ?2 AND upper(COALESCE(mode, '')) IN `+islModes, sw, port).Scan(&isl, &fab)
+		if err != nil {
+			return nil, err
+		}
+		if isl > 0 && !d.fabrics[fab] {
+			tr.Switches = append(tr.Switches, p)
+			tr.ISLPorts++
+			fabrics[fab] = true
+		}
+	}
+	if len(tr.Switches) == 0 {
+		return nil, nil
+	}
+	sort.Strings(tr.Switches)
+	downSw := func(sw string) bool { return d.switches[sw] }
+	for w := range b.hbaHost {
+		h, ok := b.hop[w]
+		if !ok || !fabrics[h[0]] || downSw(h[1]) {
+			continue
+		}
+		for _, t := range b.zoned[w] {
+			if th, ok := b.hop[t.WWPN]; ok && th[0] == h[0] && th[1] != h[1] && !downSw(th[1]) {
+				tr.Crossing++
+				break
+			}
+		}
+	}
+	if tr.Crossing == 0 {
+		// Every lane on this fabric has an end on a switch taken down, or
+		// both ends on one switch: none can only pass through.
+		return nil, nil
+	}
+	what := "carries"
+	if len(tr.Switches) > 1 {
+		what = "carry"
+	}
+	tr.Note = fmt.Sprintf("Transit: %s %s %d ISL port%s. Lanes that only pass through (neither the host HBA nor the array port on it) are not counted: SANset does not read FSPF routes.",
+		strings.Join(tr.Switches, ", "), what, tr.ISLPorts, map[bool]string{true: "", false: "s"}[tr.ISLPorts == 1])
+	tr.Note += fmt.Sprintf(" %d host HBAs on this fabric reach array ports on another switch; check which of them route through it (show fspf internal route).", tr.Crossing)
+	return tr, nil
+}
+
+// impactUnknown counts the FC lanes SANset cannot judge for these kinds.
+func (s *Snapshot) impactUnknown(ctx context.Context, im *Impact, kinds map[string]bool, fabrics int) error {
+	switch {
+	case kinds["fi"]:
+		return s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE p.wwpn != '' AND NOT EXISTS (SELECT 1 FROM ucs_vhbas u WHERE u.wwpn = p.wwpn)`).Scan(&im.Unknown)
+	case (kinds["switch"] || kinds["port"] || kinds["fabric"]) && fabrics < 2:
+		return s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE p.wwpn != '' AND NOT EXISTS (SELECT 1 FROM wwpn_hop h WHERE h.wwpn = p.wwpn)`).Scan(&im.Unknown)
+	case kinds["arrayport"] || kinds["director"]:
+		// Lanes on a fabric whose zoneset no switch reported: which array ports they use is not known.
+		return s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
+WHERE h.fabric IN (SELECT fabric FROM switches GROUP BY fabric HAVING max(zones_read) = 0)`).Scan(&im.Unknown)
+	}
+	return nil
+}

@@ -28,11 +28,14 @@ for it in the Secret named by `password_file`.
 | `csi-vxflexos.dellemc.com`, handle `<system id>-<volume id>` or `<volume id>` | the PowerFlex volume, then its ESXi device if any |
 | `spec.fc.wwids` (static FC) | `naa.` + WWID without the leading `3` |
 | `csi.trident.netapp.io`, `protocol: block` (ontap-san: NVMe/TCP or iSCSI/FC) | the FlexVol Trident made (`internalName`, `trident_pvc_...`); the NVMe namespace or LUN in it comes from Harvest |
-| anything else (Trident ontap-nas, NFS, ...) | kept, no device |
+| `csi.trident.netapp.io`, ontap-nas | the FlexVol (NFS, no LUN); backend ONTAP, never "LUN not on the array" |
+| anything else (NFS, ...) | kept, no device |
 
 The LUN page lists the claims and pods on a device, and the delete check says
 "in use" for any PV on it. `pv_unbound` marks Released or Available PVs that
-still hold a device (reclaim candidates).
+still hold a device (reclaim candidates). The setup check `volume_two_owners`
+flags a volume bound by PVs in two clusters, or by a PV and an ESXi datastore
+or RDM (docs/checks.md).
 
 Check on site: `sanset probe -source ocp-prod` prints, per CSI driver, how many
 PVs resolved to a device.

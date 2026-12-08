@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, issueText, latState, ms, num, ratio, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Sources, type Summary } from "../api";
+import { api, arrayLabel, issueText, latState, ms, num, ratio, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Problems as ProblemsResp, type Sources, type Summary, POOL_FULL } from "../api";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
 import { ChangeList } from "../components/ChangeList";
@@ -23,7 +23,7 @@ const asProblem = ["hba_not_logged_in", "single_fabric", "hba_not_zoned"];
 // Each risk row opens the list that holds those objects; the rest open Reclaim and risks.
 const riskLink: Record<string, string> = {
   pv_unbound: "/reclaim?kind=pv", powerflex_volume_unmapped: "/reclaim?kind=powerflex", rdm_no_hosts: "/luns?kind=stale_rdm",
-  lun_conflict: "/luns?kind=conflict", datastore_without_naa: "/reclaim?kind=datastore",
+  lun_conflict: "/luns?kind=conflict", powerflex_unmapped_in_use: "/checks?open=pflex_unmapped_in_use", datastore_without_naa: "/reclaim?kind=datastore",
 };
 // Short labels on Home; "LUN", not "device".
 const riskText: Record<string, string> = { ...issueText, pv_unbound: "Released OpenShift PV still holding storage" };
@@ -159,6 +159,7 @@ export function Home() {
   const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), retry: false });
   const ins = useQuery({ queryKey: ["insights"], queryFn: ({ signal }) => api<Insights>("/api/insights", signal), retry: false, refetchInterval: 120_000 });
   const chg = useQuery({ queryKey: ["changes", "home"], queryFn: ({ signal }) => api<ChangePage>("/api/changes?since=24h&limit=6", signal), retry: false, refetchInterval: 300_000 });
+  const crit = useQuery({ queryKey: ["problems"], queryFn: ({ signal }) => api<ProblemsResp>("/api/problems", signal), retry: false, refetchInterval: 60_000 });
   const cap = useQuery({ queryKey: ["capacity", "30d"], queryFn: ({ signal }) => api<Capacity>("/api/capacity?window=30d", signal), retry: false });
   // The header's "open problems" link is /#problems: scroll there once the panel is drawn.
   const { hash, key } = useLocation();
@@ -213,6 +214,14 @@ export function Home() {
       // Age in the app's own words ("21 min"), not the collector's "21m"; the raw reason stays in the tooltip.
       tip: x.Why || undefined, sub: x.LastSuccess ? `last data ${ageText(Math.max(0, Date.now() / 1000 - x.LastSuccess))} ago` : "no data yet", to: `/sources?open=${enc(x.Type)}` });
   }
+  // Criticals the health scores hold beyond slow storage: replication, switch health, full pools, failed parts.
+  for (const x of crit.data?.Problems ?? []) {
+    add({
+      key: `crit-${x.Rule}-${x.Title}`, s: "crit", title: <b>{x.Title}</b>, to: x.Link || "/health",
+      sub: x.Count === 1 ? x.Detail : undefined, right: x.Count > 1 ? `${num(x.Count)} systems` : undefined,
+      detail: x.Count > 1 ? (x.Objects ?? []).map((o) => <span key={o} className="chip">{o}</span>) : undefined,
+    });
+  }
   // By impact: VMs affected, doubled for critical; a critical problem with no VM count (HBA, source) weighs as 100 VMs.
   const impact = (p: Prob) => (p.count ?? (p.s === "crit" ? 100 : 0)) * (p.s === "crit" ? 2 : 1);
   rows.sort((a, b) => impact(b) - impact(a));
@@ -225,7 +234,11 @@ export function Home() {
 
   const risks = Object.entries(iss).filter(([kind]) => !asProblem.includes(kind)).sort((a, b) => b[1] - a[1]);
   // Space and risks sit side by side: show as many pools as risk rows (3 to 5) so neither panel has a hole.
-  const pools = [...(cap.data?.Pools ?? [])].filter((p) => p.DaysLeft != null).sort((a, b) => a.DaysLeft! - b.DaysLeft!).slice(0, Math.min(5, Math.max(3, risks.length)));
+  // Full pools first, whatever their growth (a pool at 100% does not grow); then the ones growing toward full.
+  const usedOf = (p: { Used: number; Total: number }) => (p.Total > 0 ? p.Used / p.Total : 0);
+  const fullPools = [...(cap.data?.Pools ?? [])].filter((p) => usedOf(p) >= POOL_FULL).sort((a, b) => usedOf(b) - usedOf(a));
+  const growing = [...(cap.data?.Pools ?? [])].filter((p) => p.DaysLeft != null && usedOf(p) < POOL_FULL).sort((a, b) => a.DaysLeft! - b.DaysLeft!);
+  const pools = [...fullPools, ...growing].slice(0, Math.max(Math.min(5, Math.max(3, risks.length)), Math.min(fullPools.length, 8)));
 
   // [link, number, label, tone, tooltip]. One line at 1440; below that a clean two-row grid (see home.css).
   const strip: [string, ReactNode, string, string?, string?][] = [
@@ -266,13 +279,13 @@ export function Home() {
                   <li key={o.Kind + o.System + o.ID} className="hm-one">
                     {/* Same rule as everywhere else: red only past the slow line, not on ratio alone. */}
                     <Sev s={latState(o.NowMs, o.NormalMs, e?.SlowMs, e?.SlowRatio) === "crit" ? "crit" : "warn"} compact />
-                    <span className="hm-pt" title={`${o.ID}, ${o.Kind === "sg" ? arrayLabel(o.System) : o.System}: write ${ms(o.NowMs)}, normal ${ms(o.NormalMs)}`}>
+                    <span className="hm-pt" title={`${o.ID}, ${o.Kind === "sg" ? arrayLabel(o.System) : o.System}: write ${ms(o.NowMs)}, ${o.NoNormal ? "normal not known yet" : `normal ${ms(o.NormalMs)}`}`}>
                       {o.Kind === "sg" ? <Link to={`/luns?group=${enc(`${o.System}/${o.ID}`)}`}><b>{o.ID}</b></Link>
                         : o.Kind === "pflex" ? <Link to={`/luns?pfvolume=${enc(`${o.System}/${o.ID}`)}`}><b>{o.ID}</b></Link>
                         : heatPlatform[o.Kind] ? <Link to={`/heatmap?platform=${heatPlatform[o.Kind]}&array=${enc(o.System)}`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
                       <span className="note"> {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span>
                     </span>
-                    <span className="hm-r">{ms(o.NowMs)}, <b>{ratio(o.Ratio)}</b></span>
+                    <span className="hm-r">{ms(o.NowMs)}{o.NoNormal ? <span className="note">, normal not known yet</span> : <>, <b>{ratio(o.Ratio)}</b></>}</span>
                   </li>
                 ))}
               </ul>
@@ -288,14 +301,15 @@ export function Home() {
       {/* Space and topology risks: two short lists in one quiet panel, below the live problems. */}
       <div className="pn hm-pair">
         <section className="hm-half" aria-labelledby="h-space">
-          <div className="ph"><h2 id="h-space">Running out of space</h2><span className="note">30-day trend</span></div>
-          {pools.length === 0 ? (cap.isPending ? <LoadingRows what="pools" /> : <div className="empty">No pool is growing toward full.</div>) : (
+          <div className="ph"><h2 id="h-space">Running out of space</h2><span className="note">Full now, then 30-day trend</span></div>
+          {pools.length === 0 ? (cap.isPending ? <LoadingRows what="pools" /> : <div className="empty">No pool is full or growing toward full.</div>) : (
             <>
               <ul className="hm-rows">
                 {pools.map((p) => (
                   <li key={p.Platform + p.Array + p.Name}>
                     <span className="hm-pt"><Link to={`/capacity?pool=${enc(`${p.Platform}/${p.Array}/${p.Name}`)}`}>{arrayLabel(p.Array)}</Link> <span className="note">{p.Name}</span></span>
-                    <b className={`hm-r${p.DaysLeft! < 90 ? " crit" : ""}`}>{Math.round(p.DaysLeft!)} days</b>
+                    {usedOf(p) >= POOL_FULL ? <b className="hm-r crit">{Math.round(usedOf(p) * 100)}% used</b>
+                      : <b className={`hm-r${p.DaysLeft! < 90 ? " crit" : ""}`}>{Math.round(p.DaysLeft!)} days</b>}
                   </li>
                 ))}
               </ul>

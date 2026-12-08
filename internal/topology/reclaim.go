@@ -5,18 +5,26 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // ReclaimItem is one object that may be removed to free space.
 type ReclaimItem struct {
 	Kind      string // lun | datastore | powerflex | pv
-	Ref       string // what the UI links to: NAA for lun/powerflex/pv when known, vc/name for datastore
+	Ref       string // what the UI links to: NAA for lun/powerflex/pv/datastore when known
 	Name      string
-	Where     string // vCenter, PowerFlex system or OpenShift cluster
-	SizeBytes int64  // 0 = unknown (kuparashit exports carry no LUN size)
-	Detail    string
-	Safe      bool   // every check SANset can make passed
-	Reason    string // why, or what to do first
+	Where     string // vCenter(s), array, PowerFlex system or OpenShift cluster
+	SizeBytes int64  // provisioned; 0 = unknown (kuparashit exports carry no LUN size)
+	// AllocBytes is the space the array says the object holds (PowerMax
+	// allocated, PowerFlex VTree in use, ONTAP LUN used): what removing it
+	// gives back. Nil when the array does not report it.
+	AllocBytes *int64
+	Detail     string
+	Safe       bool   // every check SANset can make passed
+	Reason     string // why, or what to do first
+	// The PowerMax array and storage groups behind it, for the replication check.
+	Array  string   `json:",omitempty"`
+	Groups []string `json:",omitempty"`
 }
 
 // Risk is one kind of topology risk with a count and a few examples.
@@ -37,7 +45,29 @@ type Reclaim struct {
 // ReclaimTotal sums one kind of candidate.
 type ReclaimTotal struct {
 	Count, Safe int
-	Bytes       int64
+	Bytes       int64 // provisioned
+	AllocBytes  int64 // space back, over the AllocKnown candidates that report it
+	AllocKnown  int
+}
+
+// ReclaimTotals sums candidates by kind. Each object is one item, so no byte
+// is counted twice.
+func ReclaimTotals(items []ReclaimItem) map[string]ReclaimTotal {
+	out := map[string]ReclaimTotal{}
+	for _, it := range items {
+		t := out[it.Kind]
+		t.Count++
+		t.Bytes += it.SizeBytes
+		if it.AllocBytes != nil {
+			t.AllocBytes += *it.AllocBytes
+			t.AllocKnown++
+		}
+		if it.Safe {
+			t.Safe++
+		}
+		out[it.Kind] = t
+	}
+	return out
 }
 
 // Reclaim lists reclaim candidates and topology risks. The result depends
@@ -56,27 +86,34 @@ func (s *Snapshot) Reclaim(ctx context.Context) (*Reclaim, error) {
 	return r, nil
 }
 
+// pflexNotRead is said on every PowerFlex candidate: an unmapped volume may
+// be a replication target, and SANset does not read PowerFlex replication.
+const pflexNotRead = "PowerFlex replication is not read."
+
 func (s *Snapshot) buildReclaim(ctx context.Context) (*Reclaim, error) {
-	r := &Reclaim{Totals: map[string]ReclaimTotal{}}
-	add := func(it ReclaimItem) {
-		r.Items = append(r.Items, it)
-		t := r.Totals[it.Kind]
-		t.Count++
-		t.Bytes += it.SizeBytes
-		if it.Safe {
-			t.Safe++
-		}
-		r.Totals[it.Kind] = t
-	}
+	r := &Reclaim{}
+	add := func(it ReclaimItem) { r.Items = append(r.Items, it) }
 	var nOCP int
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM ocp_clusters").Scan(&nOCP); err != nil {
 		return nil, err
 	}
+	ocpNote := ""
+	if nOCP == 0 {
+		ocpNote = " OpenShift not checked."
+	}
+	groups := func(v string) []string {
+		if v == "" {
+			return nil
+		}
+		return strings.Split(v, "\t")
+	}
 
-	// LUNs that hosts see but no datastore or VM uses. The same checks as the
-	// LUN page's delete check, done in SQL so thousands of LUNs stay fast.
-	err := s.each(ctx, `SELECT l.naa, l.host_count,
- COALESCE(p.size_bytes, x.size_bytes, 0), COALESCE(p.system, x.array, ''), COALESCE(x.dev_id, ''),
+	// LUNs that hosts see but no datastore, VM or OpenShift PV uses. The same
+	// checks as the LUN page's delete check, done in SQL so thousands of LUNs
+	// stay fast. Never safe: hosts still see them.
+	err := s.each(ctx, `SELECT l.naa, l.host_count, l.size_bytes, COALESCE(x.array, p.system, ''), COALESCE(x.dev_id, ''),
+ COALESCE(x.alloc_bytes, p.alloc_bytes), COALESCE(p.snapshot, 0),
+ COALESCE((SELECT group_concat(sg, char(9)) FROM (SELECT sg FROM pmax_vol_sgs WHERE volume = x.id ORDER BY sg)), ''),
  (SELECT count(*) FROM ocp_pvs o WHERE o.lun_id = l.id),
  (SELECT count(*) FROM pflex_maps m WHERE m.volume = p.id AND lower(COALESCE(m.os,'')) != 'esx')
 FROM luns l LEFT JOIN pflex_volumes p ON p.lun_id = l.id
@@ -84,22 +121,25 @@ LEFT JOIN pmax_volumes x ON x.id = (SELECT min(id) FROM pmax_volumes WHERE lun_i
 WHERE l.kind = 'unused' AND l.rdm_no_hosts = 0`, func(rs *sql.Rows) error {
 		var it ReclaimItem
 		var hosts, pvs, nonESX int
-		var dev string
-		if err := rs.Scan(&it.Ref, &hosts, &it.SizeBytes, &it.Where, &dev, &pvs, &nonESX); err != nil {
+		var snap bool
+		var dev, sgs string
+		var alloc sql.NullInt64
+		if err := rs.Scan(&it.Ref, &hosts, &it.SizeBytes, &it.Where, &dev, &alloc, &snap, &sgs, &pvs, &nonESX); err != nil {
 			return err
 		}
 		if pvs > 0 || nonESX > 0 {
 			return nil // in use outside VMware: not a candidate
 		}
-		it.Kind, it.Name = "lun", it.Ref
+		it.Kind, it.Name, it.AllocBytes = "lun", it.Ref, nullInt(alloc)
 		if dev != "" {
-			it.Name = dev // PowerMax device id; Ref keeps the NAA
+			it.Name, it.Array, it.Groups = dev, it.Where, groups(sgs) // PowerMax device id; Ref keeps the NAA
 		}
 		it.Detail = fmt.Sprintf("seen by %s, no datastore or RDM", plural(hosts, "host"))
 		it.Reason = fmt.Sprintf("Unmask from %s and rescan first.", plural(hosts, "host"))
-		if nOCP == 0 {
-			it.Reason += " OpenShift not checked."
+		if snap {
+			it.Reason += " Check first: snapshot (a restore point)."
 		}
+		it.Reason += ocpNote
 		add(it)
 		return nil
 	})
@@ -107,20 +147,94 @@ WHERE l.kind = 'unused' AND l.rdm_no_hosts = 0`, func(rs *sql.Rows) error {
 		return nil, err
 	}
 
-	// Datastores no VM lives on. kuparashit lists no files, so always a check.
-	err = s.each(ctx, `SELECT c.name, d.name, COALESCE(d.naa,''), COALESCE(d.size_bytes,0),
- (SELECT count(*) FROM host_luns hl JOIN luns l ON l.id = hl.lun_id WHERE l.naa = d.naa)
-FROM datastores d JOIN vcenters c ON c.id = d.vc_id
-WHERE NOT EXISTS (SELECT 1 FROM vms v WHERE v.datastore_id = d.id)`, func(rs *sql.Rows) error {
-		var it ReclaimItem
-		var naa string
-		var hosts int
-		if err := rs.Scan(&it.Where, &it.Name, &naa, &it.SizeBytes, &hosts); err != nil {
+	// PowerMax devices in no storage group that no host or PV reports. No
+	// masking view, so no host reaches them; but SRDF and SnapVX are read per
+	// storage group, so a replication or snapshot target is not ruled out.
+	err = s.each(ctx, `SELECT l.naa, x.array, x.dev_id, COALESCE(x.size_bytes, 0), x.alloc_bytes
+FROM luns l JOIN pmax_volumes x ON x.lun_id = l.id
+WHERE l.kind = ? AND NOT EXISTS (SELECT 1 FROM pmax_vol_sgs g WHERE g.volume = x.id)`, func(rs *sql.Rows) error {
+		it := ReclaimItem{Kind: "lun"}
+		var alloc sql.NullInt64
+		if err := rs.Scan(&it.Ref, &it.Where, &it.Name, &it.SizeBytes, &alloc); err != nil {
 			return err
 		}
-		it.Kind, it.Ref = "datastore", naa
+		it.Array, it.AllocBytes = it.Where, nullInt(alloc)
+		it.Detail = "in no storage group, no host"
+		it.Reason = "Check first: SRDF and SnapVX are read per storage group, so a replication or snapshot target is not ruled out."
+		add(it)
+		return nil
+	}, KindNoHost)
+	if err != nil {
+		return nil, err
+	}
+
+	// Datastores no VM lives on, judged per device across every vCenter: a
+	// LUN mounted as a datastore in two vCenters is a candidate only when
+	// neither has a VM on it, and is listed (and sized) once.
+	// kuparashit lists no files, so always a check.
+	err = s.each(ctx, `SELECT n.naa,
+ (SELECT group_concat(ref, char(9)) FROM (SELECT c.name || '/' || d.name AS ref FROM datastores d JOIN vcenters c ON c.id = d.vc_id
+   WHERE d.naa = n.naa ORDER BY c.name, d.name)),
+ (SELECT max(size_bytes) FROM datastores d WHERE d.naa = n.naa),
+ COALESCE(l.host_count, 0), COALESCE(x.array, p.system, ''), COALESCE(x.alloc_bytes, p.alloc_bytes),
+ COALESCE((SELECT group_concat(sg, char(9)) FROM (SELECT sg FROM pmax_vol_sgs WHERE volume = x.id ORDER BY sg)), ''),
+ COALESCE(l.rdm_vm_count, 0),
+ (SELECT count(*) FROM ocp_pvs o WHERE o.lun_id = l.id),
+ (SELECT count(*) FROM pflex_maps m WHERE m.volume = p.id AND lower(COALESCE(m.os,'')) != 'esx')
+FROM (SELECT DISTINCT naa FROM datastores WHERE COALESCE(naa, '') != '') n
+LEFT JOIN luns l ON l.naa = n.naa
+LEFT JOIN pflex_volumes p ON p.lun_id = l.id
+LEFT JOIN pmax_volumes x ON x.id = (SELECT min(id) FROM pmax_volumes WHERE lun_id = l.id)
+WHERE NOT EXISTS (SELECT 1 FROM datastores d JOIN vms v ON v.datastore_id = d.id WHERE d.naa = n.naa)`, func(rs *sql.Rows) error {
+		var it ReclaimItem
+		var refs, array, sgs string
+		var hosts, rdms, pvs, nonESX int
+		var alloc sql.NullInt64
+		if err := rs.Scan(&it.Ref, &refs, &it.SizeBytes, &hosts, &array, &alloc, &sgs, &rdms, &pvs, &nonESX); err != nil {
+			return err
+		}
+		if rdms > 0 || pvs > 0 || nonESX > 0 {
+			return nil // an RDM, an OpenShift volume or a non-VMware SDC uses the device
+		}
+		it.Kind, it.AllocBytes = "datastore", nullInt(alloc)
+		if len(groups(sgs)) > 0 {
+			it.Array, it.Groups = array, groups(sgs)
+		}
+		list := strings.Split(refs, "\t")
+		var vcs, names []string
+		for _, ref := range list {
+			vc, name, _ := strings.Cut(ref, "/")
+			if len(vcs) == 0 || vcs[len(vcs)-1] != vc {
+				vcs = append(vcs, vc)
+			}
+			names = append(names, name)
+		}
+		it.Name, it.Where = strings.Join(names, ", "), strings.Join(vcs, ", ")
 		it.Detail = "no VMs, mounted on " + plural(hosts, "host")
 		it.Reason = "Check for files (ISOs, templates, backups), unmount, then unmask."
+		if len(list) > 1 {
+			it.Detail = fmt.Sprintf("no VMs in any of %d vCenters, mounted on %s", len(vcs), plural(hosts, "host"))
+			if len(vcs) == 1 {
+				it.Detail = fmt.Sprintf("%d datastores on one device, no VMs, mounted on %s", len(list), plural(hosts, "host"))
+			}
+			it.Reason = "Check for files (ISOs, templates, backups), unmount in every vCenter (" + strings.Join(vcs, ", ") + "), then unmask."
+		}
+		it.Reason += ocpNote
+		add(it)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	// Datastores without an NAA cannot be matched across vCenters: one each.
+	err = s.each(ctx, `SELECT c.name, d.name, COALESCE(d.size_bytes,0) FROM datastores d JOIN vcenters c ON c.id = d.vc_id
+WHERE COALESCE(d.naa, '') = '' AND NOT EXISTS (SELECT 1 FROM vms v WHERE v.datastore_id = d.id)`, func(rs *sql.Rows) error {
+		it := ReclaimItem{Kind: "datastore"}
+		if err := rs.Scan(&it.Where, &it.Name, &it.SizeBytes); err != nil {
+			return err
+		}
+		it.Detail = "no VMs, device unknown (no NAA in the export)"
+		it.Reason = "Check for files, find the device, unmount, then unmask."
 		add(it)
 		return nil
 	})
@@ -128,26 +242,32 @@ WHERE NOT EXISTS (SELECT 1 FROM vms v WHERE v.datastore_id = d.id)`, func(rs *sq
 		return nil, err
 	}
 
-	// PowerFlex volumes mapped to no SDC that no OpenShift PV uses.
-	err = s.each(ctx, `SELECT p.system, p.name, p.vol_id, COALESCE(p.size_bytes,0), p.snapshot, COALESCE(l.naa,'')
+	// PowerFlex volumes mapped to no SDC that nothing uses: no host sees them,
+	// no datastore or RDM names them, no OpenShift PV points at them. Never
+	// safe: an unmapped volume may be a replication target, and snapshots are
+	// restore points.
+	err = s.each(ctx, `SELECT p.system, p.name, p.vol_id, COALESCE(p.size_bytes,0), p.snapshot, COALESCE(l.naa,''), p.alloc_bytes
 FROM pflex_volumes p LEFT JOIN luns l ON l.id = p.lun_id
-WHERE p.sdc_count = 0 AND NOT EXISTS (SELECT 1 FROM ocp_pvs o WHERE o.pflex_volume = p.id)`, func(rs *sql.Rows) error {
+WHERE p.sdc_count = 0 AND NOT EXISTS (SELECT 1 FROM ocp_pvs o WHERE o.pflex_volume = p.id)
+ AND (l.id IS NULL OR (l.host_count = 0 AND l.datastore_count = 0 AND l.rdm_vm_count = 0
+  AND NOT EXISTS (SELECT 1 FROM datastores d WHERE d.naa = l.naa)
+  AND NOT EXISTS (SELECT 1 FROM vm_rdms r WHERE r.lun_id = l.id)
+  AND NOT EXISTS (SELECT 1 FROM ocp_pvs o WHERE o.lun_id = l.id)))`, func(rs *sql.Rows) error {
 		var it ReclaimItem
 		var volID, naa string
 		var snap bool
-		if err := rs.Scan(&it.Where, &it.Name, &volID, &it.SizeBytes, &snap, &naa); err != nil {
+		var alloc sql.NullInt64
+		if err := rs.Scan(&it.Where, &it.Name, &volID, &it.SizeBytes, &snap, &naa, &alloc); err != nil {
 			return err
 		}
-		it.Kind, it.Ref = "powerflex", naa
+		it.Kind, it.Ref, it.AllocBytes = "powerflex", naa, nullInt(alloc)
 		it.Detail = "mapped to no SDC, volume id " + volID
+		it.Reason = "Mapped nowhere; no host or PV uses it. Check first: " + pflexNotRead
 		if snap {
 			it.Detail = "snapshot, mapped to no SDC, volume id " + volID
+			it.Reason = "Check first: snapshot (a restore point). " + pflexNotRead
 		}
-		if nOCP > 0 {
-			it.Safe, it.Reason = true, "Mapped nowhere and no OpenShift PV points at it."
-		} else {
-			it.Reason = "Mapped nowhere. OpenShift not checked."
-		}
+		it.Reason += ocpNote
 		add(it)
 		return nil
 	})
@@ -157,16 +277,19 @@ WHERE p.sdc_count = 0 AND NOT EXISTS (SELECT 1 FROM ocp_pvs o WHERE o.pflex_volu
 
 	// OpenShift PVs that are not bound to a claim.
 	err = s.each(ctx, `SELECT o.cluster, o.name, COALESCE(o.claim,''), COALESCE(o.phase,''), COALESCE(o.size_bytes,0),
- COALESCE(l.naa, pl.naa, '')
+ COALESCE(l.naa, pl.naa, ''), COALESCE(x.alloc_bytes, p.alloc_bytes), COALESCE(x.array, ''),
+ COALESCE((SELECT group_concat(sg, char(9)) FROM (SELECT sg FROM pmax_vol_sgs WHERE volume = x.id ORDER BY sg)), '')
 FROM ocp_pvs o LEFT JOIN luns l ON l.id = o.lun_id
 LEFT JOIN pflex_volumes p ON p.id = o.pflex_volume LEFT JOIN luns pl ON pl.id = p.lun_id
+LEFT JOIN pmax_volumes x ON x.id = (SELECT min(id) FROM pmax_volumes WHERE lun_id = o.lun_id)
 WHERE COALESCE(o.phase,'') != 'Bound' AND o.pods = 0`, func(rs *sql.Rows) error {
 		var it ReclaimItem
-		var claim, phase string
-		if err := rs.Scan(&it.Where, &it.Name, &claim, &phase, &it.SizeBytes, &it.Ref); err != nil {
+		var claim, phase, sgs string
+		var alloc sql.NullInt64
+		if err := rs.Scan(&it.Where, &it.Name, &claim, &phase, &it.SizeBytes, &it.Ref, &alloc, &it.Array, &sgs); err != nil {
 			return err
 		}
-		it.Kind = "pv"
+		it.Kind, it.AllocBytes, it.Groups = "pv", nullInt(alloc), groups(sgs)
 		it.Detail = phase + " PV, no pods"
 		if claim != "" {
 			it.Detail += ", last claim " + claim
@@ -178,12 +301,8 @@ WHERE COALESCE(o.phase,'') != 'Bound' AND o.pods = 0`, func(rs *sql.Rows) error 
 	if err != nil {
 		return nil, err
 	}
-	sort.SliceStable(r.Items, func(i, j int) bool {
-		if r.Items[i].Safe != r.Items[j].Safe {
-			return r.Items[i].Safe
-		}
-		return r.Items[i].SizeBytes > r.Items[j].SizeBytes
-	})
+	SortReclaim(r.Items)
+	r.Totals = ReclaimTotals(r.Items)
 
 	risks, fabric, err := s.risks(ctx)
 	if err != nil {
@@ -193,8 +312,32 @@ WHERE COALESCE(o.phase,'') != 'Bound' AND o.pods = 0`, func(rs *sql.Rows) error 
 	return r, nil
 }
 
+// SortReclaim puts safe candidates first, then the most space back: the
+// allocated size where the array reports it, else the provisioned size.
+func SortReclaim(items []ReclaimItem) {
+	back := func(it ReclaimItem) int64 {
+		if it.AllocBytes != nil {
+			return *it.AllocBytes
+		}
+		return it.SizeBytes
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Safe != items[j].Safe {
+			return items[i].Safe
+		}
+		return back(items[i]) > back(items[j])
+	})
+}
+
+func nullInt(v sql.NullInt64) *int64 {
+	if !v.Valid {
+		return nil
+	}
+	return &v.Int64
+}
+
 // riskKinds are the build issues shown as topology risks, in page order.
-var riskKinds = []string{"hba_not_logged_in", "zone_member_unresolved", "hba_not_zoned", "rdm_no_hosts", "lun_conflict", "path_host_blind"}
+var riskKinds = []string{"hba_not_logged_in", "zone_member_unresolved", "hba_not_zoned", "rdm_no_hosts", "lun_conflict", "powerflex_unmapped_in_use", "path_host_blind"}
 
 func (s *Snapshot) risks(ctx context.Context) ([]Risk, bool, error) {
 	var out []Risk

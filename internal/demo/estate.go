@@ -563,6 +563,8 @@ func Build(sc Scale) *Estate {
 	e.netappVolumes()
 	e.replication()
 	e.idleVolumes()
+	e.reclaimCases()
+	e.ontapInventory()
 	for _, a := range e.Arrays {
 		t := float64(400+int(h32(a)%600)) * (1 << 40)
 		used := t * (0.45 + 0.45*frac(a+"u"))

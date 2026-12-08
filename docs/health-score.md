@@ -30,7 +30,7 @@ cache (same key, same loader), so a warm page costs the score nothing.
 
 | Object | Rule | Category | Severity | From |
 | --- | --- | --- | --- | --- |
-| PowerMax, PowerFlex, NetApp | storage off its normal (Insights rule: ≥ slow_ms and ≥ slow_ratio x 4-week median) | Performance | crit if 3+ objects or one at 2x slow_ratio, else warn | Insights (all objects, not the 15 shown) |
+| PowerMax, PowerFlex, NetApp | slow storage (the slow rule Home uses: ≥ slow_ms and, when the normal is known, ≥ slow_ratio x 4-week median) | Performance | crit if 3+ objects or one at 2x slow_ratio, else warn | Insights (all objects, not the 15 shown) |
 | PowerMax, PowerFlex | FE director, FE port, SRP or pool under stress | Performance (rebuild: Components) | crit at the "bad" level, warn at "warning" | Noisy neighbours |
 | PowerMax, PowerFlex, NetApp | pool filling up | Capacity | crit: full within 30 days or 95% used; warn: within 90 days or 85% used | Capacity (90-day trend) |
 | PowerMax, NetApp | SRDF, SnapMirror, snapshot problems | Data protection | the worst item's | Replication |
@@ -41,6 +41,8 @@ cache (same key, same loader), so a warm page costs the score nothing.
 | Host | SAN health check findings that name the host, or a VM on it (single fabric, single HBA, not logged in, path-blind VM, ...) | Configuration | the check's own | Health checks (accepted findings do not count) |
 | Host | its HBA link is a congestion culprit, has a weak optic, or is down | Performance / Components | as for the switch; link down warn | Congestion, Optics, Fabric |
 | Host | slow VMs with nothing slow on the array (the estate's "host side" cause) | Performance | crit at 5+ VMs, else warn | Estate |
+
+| PowerMax, PowerFlex, NetApp | storage setup checks: two owners on one volume; PowerFlex volume ESXi uses mapped to no SDC | Data protection (two owners, so Home lists it); Configuration | the check's own | Health checks |
 
 Fabric-wide findings (zones) and findings about array ports are not scored on an object.
 
@@ -58,6 +60,9 @@ Uncertain never lowers the score; it says the score may be too good.
 - `GET /api/health/scores/{kind}/{name}` is one object with every deduction (category, severity, points,
   title, detail, and a link to the page that shows it). Kinds: `powermax`, `powerflex`, `netapp`, `switch`,
   `host` (name `vcenter/host`).
+- `GET /api/problems` is the critical deductions in capacity, protection and components, plus failed
+  switch checks, grouped by rule (`buildProblems`). Home lists them and the header counts them, so Home
+  and Health agree on criticals. A pool at 95% or more is critical whatever its growth.
 
 The scores are cached per topology snapshot for a minute and served stale while one load refreshes them
 (cache[T]); accepting a health check finding in Settings drops them. With warm inputs a rebuild is a few
@@ -67,5 +72,5 @@ milliseconds; cold, it takes as long as the slowest input page (they load side b
 
 - The rules lean on the other pages' readings; their site checks (docs/congestion.md, docs/optics.md,
   docs/switch-health.md, docs/replication.md) apply here too.
-- NetApp clusters are known only from Harvest's metrics (aggregates, SnapMirror, volumes); a cluster
-  Harvest does not report is not listed.
+- NetApp clusters come from the topology's ONTAP inventory (Harvest's volume and LUN labels), so every
+  cluster Harvest reports scores, even with no capacity or latency data. A cluster Harvest does not report is not listed.

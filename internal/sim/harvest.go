@@ -177,6 +177,24 @@ func (e *Estate) Harvest(idx int) http.Handler {
 			line("lun_labels", lb, 1)
 		}
 	}
+	// Aggregates (Harvest's Aggregate object): the volumes on each, plus headroom.
+	type ag struct{ node, aggr string }
+	aggrUsed := map[ag]int64{}
+	for _, v := range vols {
+		aggrUsed[ag{v.Node, v.Aggr}] += v.Size
+	}
+	aggrs := make([]ag, 0, len(aggrUsed))
+	for k := range aggrUsed {
+		aggrs = append(aggrs, k)
+	}
+	sort.Slice(aggrs, func(i, j int) bool { return aggrs[i].aggr < aggrs[j].aggr })
+	for _, k := range aggrs {
+		al := map[string]string{"datacenter": "sim", "cluster": ONTAPName(idx), "node": k.node, "aggr": k.aggr}
+		used := aggrUsed[k]
+		line("aggr_space_used", al, float64(used))
+		line("aggr_space_total", al, float64(used*int64(140+fnvIdx(k.aggr+al["cluster"], 60))/100))
+		line("aggr_labels", al, 1)
+	}
 	body := b.Bytes()
 	var mu sync.Mutex
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

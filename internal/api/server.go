@@ -18,6 +18,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -88,6 +89,7 @@ type Server struct {
 	congCache     cache[*congestionResp]
 	opticsCache   cache[*opticsResp]
 	replCache     cache[*replSet]
+	naLunCache    cache[map[string]naLUN] // ONTAP LUNs by serial, for delete checks (deleteguard.go)
 	shCache       cache[*switchHealthResp]
 	appCache      snapCache[*appIndex] // every object's app, per settings generation
 	vmNameCache   snapCache[vmIndex]   // VM name -> its only vCenter, per snapshot (vmkey.go)
@@ -103,6 +105,7 @@ type Server struct {
 	checkGen    uint64 // bumped when CheckIgnores change; under srcMu
 	srcMu       sync.Mutex
 	reportCache cache[*Report] // the daily report, per day and snapshot (10 minutes)
+	inner       http.Handler   // the routes without sign-in, for Warm
 }
 
 // impactCacheMax bounds the impact cache: a whole-fabric answer lists every
@@ -154,6 +157,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/replication", s.replication)
 	mux.HandleFunc("GET /api/fabric/switch-health", s.switchHealth)
 	mux.HandleFunc("GET /api/health/scores", s.healthScores)
+	mux.HandleFunc("GET /api/problems", s.problems)
 	mux.HandleFunc("GET /api/health/scores/{kind}/{name...}", s.healthScore)
 	mux.HandleFunc("GET /api/flows", s.flows)
 	mux.HandleFunc("GET /api/flows/luns", s.flowLUNs)
@@ -173,7 +177,7 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/luns", s.snap(s.listLUNs))
 	mux.HandleFunc("GET /api/luns/{naa}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		return t.LUN(r.Context(), r.PathValue("naa"))
+		return s.lunDetail(r.Context(), t, r.PathValue("naa"))
 	}))
 	mux.HandleFunc("GET /api/fabric", s.snapCached("fabric", func(ctx context.Context, t *topology.Snapshot) (any, error) {
 		sw, err := t.Switches(ctx)
@@ -188,10 +192,8 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/impact", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		switch q.Get("kind") {
-		case "switch", "port", "fabric", "host", "fi":
-		default:
-			writeErr(w, http.StatusBadRequest, errors.New("kind must be switch, port, fabric, fi or host"))
+		if !slices.Contains(topology.ImpactKinds, q.Get("kind")) {
+			writeErr(w, http.StatusBadRequest, errors.New("kind must be one of "+strings.Join(topology.ImpactKinds, ", ")))
 			return
 		}
 		if q.Get("value") == "" {
@@ -205,7 +207,12 @@ func (s *Server) Handler() http.Handler {
 				defer cancel()
 				return t.Impact(ctx, q.Get("kind"), q.Get("value"))
 			})
-			if err != nil {
+			switch {
+			case topology.IsUnknown(err):
+				return nil, httpErr{http.StatusNotFound, err}
+			case topology.IsBadElement(err):
+				return nil, httpErr{http.StatusBadRequest, err}
+			case err != nil:
 				return nil, err
 			}
 			return impactPage(im, q.Get("cluster"), intParam(r, "access_offset", 0, 1<<30), intParam(r, "redundancy_offset", 0, 1<<30), intParam(r, "limit", 50, 500)), nil
@@ -229,7 +236,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/settings/{section}", s.putSettings)
 	mux.HandleFunc("DELETE /api/settings/{section}", s.putSettings)
 	mux.HandleFunc("GET /api/reclaim", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		return reclaimPage(r, t)
+		return s.reclaimPage(r, t)
 	}))
 	mux.HandleFunc("GET /api/reclaim/netapp", s.netappSizing)
 	mux.HandleFunc("GET /api/reclaim/idle", s.idleInactive)
@@ -255,6 +262,7 @@ func (s *Server) Handler() http.Handler {
 	if s.UI != nil {
 		mux.Handle("GET /", spa(s.UI))
 	}
+	s.inner = mux // for Warm: the same routes without sign-in
 	if s.Auth == nil {
 		mux.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, map[string]any{"auth": false})

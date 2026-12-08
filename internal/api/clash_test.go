@@ -267,7 +267,7 @@ func TestVolumeHealthONTAPClash(t *testing.T) {
 		{NAA: hexSerialNAA(serialB), Platform: "netapp", NetAppSerial: serialB},
 	}}
 	got := map[string]float64{}
-	for _, v := range s.volumeHealth(context.Background(), d, try) {
+	for _, v := range s.volumeHealth(context.Background(), d.Paths, try) {
 		if v.Now == nil {
 			t.Fatalf("%+v: no number", v)
 		}

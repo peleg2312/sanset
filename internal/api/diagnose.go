@@ -255,10 +255,10 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	vmSel := vi.sel1(d.VC, d.Name)
 	var vNow, vNorm, vPeak, vRead, vReadNorm, vW, vR map[string]float64
 	q.run("max(avg_over_time(sanset_vm_write_latency_ms"+vmSel+"[15m]))", one, &vNow)
-	q.run("max(quantile_over_time(0.5, sanset_vm_write_latency_ms"+vmSel+"[28d]))", one, &vNorm)
+	q.run(norm28("max(quantile_over_time(0.5, sanset_vm_write_latency_ms"+vmSel+"[28d]))"), one, &vNorm)
 	q.run("max(max_over_time(sanset_vm_write_latency_ms"+vmSel+"[24h]))", one, &vPeak)
 	q.run("max(avg_over_time(sanset_vm_read_latency_ms"+vmSel+"[15m]))", one, &vRead)
-	q.run("max(quantile_over_time(0.5, sanset_vm_read_latency_ms"+vmSel+"[28d]))", one, &vReadNorm)
+	q.run(norm28("max(quantile_over_time(0.5, sanset_vm_read_latency_ms"+vmSel+"[28d]))"), one, &vReadNorm)
 	q.run("sum(avg_over_time(sanset_vm_write_iops"+vmSel+"[15m]))", one, &vW)
 	q.run("sum(avg_over_time(sanset_vm_read_iops"+vmSel+"[15m]))", one, &vR)
 
@@ -323,13 +323,13 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		key := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
 		by := "max by (array, id) "
 		q.run(by+"(avg_over_time(sanset_powermax_storage_group_write_response_time"+sel+"[15m]))", key, &gNow)
-		q.run(by+"(quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))", key, &gNorm)
+		q.run(norm28(by+"(quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))"), key, &gNorm)
 		q.run(by+"(max_over_time(sanset_powermax_storage_group_write_response_time"+sel+"[24h]))", key, &gPeak)
 		q.run(by+"(avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", key, &gIO)
-		q.run(by+"(quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+sel+"[28d]))", key, &gIONorm)
+		q.run(norm28(by+"(quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+sel+"[28d]))"), key, &gIONorm)
 		q.run(by+"(avg_over_time(sanset_powermax_storage_group_host_io_limit_percent_time_exceeded"+sel+"[15m]))", key, &gLim)
 		q.run(by+"(avg_over_time(sanset_powermax_storage_group_read_response_time"+sel+"[15m]))", key, &gRead)
-		q.run(by+"(quantile_over_time(0.5, sanset_powermax_storage_group_read_response_time"+sel+"[28d]))", key, &gReadNorm)
+		q.run(norm28(by+"(quantile_over_time(0.5, sanset_powermax_storage_group_read_response_time"+sel+"[28d]))"), key, &gReadNorm)
 	}
 	if len(arrays) > 0 {
 		var arr []string
@@ -339,11 +339,11 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		as := fmt.Sprintf("{array=~%s}", metricRE(uniq(arr)))
 		akey := func(l map[string]string) string { return l["array"] }
 		q.run("max by (array) (avg_over_time(sanset_powermax_srp_response_time"+as+"[15m]))", akey, &srpNow)
-		q.run("max by (array) (quantile_over_time(0.5, sanset_powermax_srp_response_time"+as+"[28d]))", akey, &srpNorm)
+		q.run(norm28("max by (array) (quantile_over_time(0.5, sanset_powermax_srp_response_time"+as+"[28d]))"), akey, &srpNorm)
 		q.run("max by (array) (max_over_time(sanset_powermax_srp_response_time"+as+"[24h]))", akey, &srpPeak)
 		gkey := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
 		q.run("max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+as+"[15m]))", gkey, &arrIO)
-		q.run("max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+as+"[28d]))", gkey, &arrIONorm)
+		q.run(norm28("max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+as+"[28d]))"), gkey, &arrIONorm)
 	}
 	pd := s.platformQueries(q, t, d)
 	var flows []FlowRow
@@ -814,7 +814,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 	}
 	if v.Layer == "" && v.State == "" {
 		v.State, v.Title = "clean", "Not slow now"
-		v.Detail = fmt.Sprintf("Write %s (normally %s), read %s (normally %s).", msText(d.VM.WriteNow), msText(d.VM.WriteNormal), msText(d.VM.ReadNow), msText(d.VM.ReadNormal))
+		v.Detail = fmt.Sprintf("Write %s (%s), read %s (%s).", msText(d.VM.WriteNow), normText(d.VM.WriteNormal), msText(d.VM.ReadNow), normText(d.VM.ReadNormal))
 		if d.VM.WritePeak != nil && d.VM.WriteNormal != nil && *d.VM.WritePeak >= lim().SlowMs && *d.VM.WritePeak >= lim().SlowRatio**d.VM.WriteNormal {
 			v.Detail += fmt.Sprintf(" It peaked at %s in the last 24 hours: the numbers under each step show the peaks.", msText(d.VM.WritePeak))
 		}
@@ -992,7 +992,14 @@ func shortLabel(l string) string {
 }
 
 func isSlow(now, norm *float64) bool {
-	return now != nil && *now >= lim().SlowMs && (norm == nil || *now >= lim().SlowRatio**norm)
+	return now != nil && slowRule(*now, deref(norm), norm != nil)
+}
+
+func deref(p *float64) float64 {
+	if p == nil {
+		return 0
+	}
+	return *p
 }
 
 func latCheck(now, norm *float64) string {
@@ -1089,6 +1096,15 @@ func msText(v *float64) string {
 		return fmt.Sprintf("%.1f ms", *v)
 	}
 	return fmt.Sprintf("%.0f ms", *v)
+}
+
+// normText is "normally 1.2 ms", or "normal not known yet" when the object
+// has too little history for a 4-week normal (BaselineMinAge).
+func normText(v *float64) string {
+	if v == nil {
+		return "normal not known yet"
+	}
+	return "normally " + msText(v)
 }
 
 func pctText(v *float64) string {

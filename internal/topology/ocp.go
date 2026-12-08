@@ -22,6 +22,8 @@ type PVRow struct {
 	// ONTAPVolume is the FlexVol Trident made for an ontap-san PV; the NVMe
 	// namespace or LUN in it, its SVM and latency come from Harvest.
 	ONTAPVolume string
+	// NASVolume is the FlexVol of a Trident ontap-nas PV (NFS, no LUN).
+	NASVolume string
 }
 
 // PVFilter narrows the PV list.
@@ -39,13 +41,13 @@ type PVFilter struct {
 
 // pvBackend names the array behind a PV: the CSI driver, or for static FC
 // PVs the array that owns the device (powermax, powerflex, fc for any other
-// FC array, ontap for Trident ontap-san (NVMe namespace or LUN), other for
-// file and unknown drivers).
+// FC array, ontap for Trident (ontap-san: NVMe namespace or LUN; ontap-nas:
+// an NFS FlexVol), other for other file and unknown drivers).
 const pvBackend = `CASE
   WHEN p.pflex_volume IS NOT NULL OR p.driver LIKE '%vxflexos%' OR p.driver LIKE '%powerflex%' THEN 'powerflex'
   WHEN p.driver LIKE '%powermax%' OR EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = p.lun_id) THEN 'powermax'
   WHEN p.driver = 'fc' OR p.lun_id IS NOT NULL THEN 'fc'
-  WHEN p.ontap_volume IS NOT NULL AND p.protocol = 'block' THEN 'ontap'
+  WHEN p.ontap_volume IS NOT NULL OR p.driver LIKE '%trident.netapp.io%' THEN 'ontap'
   ELSE 'other' END`
 
 // pvNamespace is the namespace part of "namespace/claim".
@@ -53,9 +55,10 @@ const pvNamespace = `CASE WHEN instr(COALESCE(p.claim,''), '/') > 0 THEN substr(
 
 // pvLinked: a PowerMax or FC PV is linked when Unisphere knows the device; a
 // PowerFlex PV when the volume is in a PowerFlex inventory; a Trident SAN PV
-// always (its namespace or LUN is looked up in Harvest's metrics).
-const pvLinked = `(p.pflex_volume IS NOT NULL OR (p.ontap_volume IS NOT NULL AND p.protocol = 'block') OR EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = p.lun_id)
-  OR (p.lun_id IS NOT NULL AND EXISTS (SELECT 1 FROM luns l WHERE l.id = p.lun_id AND l.kind != 'openshift')))`
+// always (its namespace or LUN is looked up in Harvest's metrics), and a
+// Trident NAS PV always (NFS: there is no LUN to miss).
+const pvLinked = `(p.pflex_volume IS NOT NULL OR p.ontap_volume IS NOT NULL OR (p.driver LIKE '%trident.netapp.io%' AND COALESCE(p.protocol,'') != 'block') OR EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = p.lun_id)
+  OR (p.lun_id IS NOT NULL AND EXISTS (SELECT 1 FROM luns l WHERE l.id = p.lun_id AND l.host_count > 0)))`
 
 func (f PVFilter) where() (string, []any) {
 	var where []string
@@ -100,7 +103,8 @@ const pvCols = `p.id, p.cluster, p.name, COALESCE(p.claim,''), ` + pvNamespace +
   COALESCE((SELECT m.array || char(9) || m.dev_id FROM pmax_volumes m WHERE m.lun_id = p.lun_id LIMIT 1),''),
   COALESCE((SELECT min(g.sg) FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = p.lun_id),''),
   COALESCE((SELECT f.system || char(9) || f.name || char(9) || COALESCE(f.pool,'') FROM pflex_volumes f WHERE f.id = p.pflex_volume),''),
-  CASE WHEN p.protocol = 'block' THEN COALESCE(p.ontap_volume,'') ELSE '' END`
+  CASE WHEN p.protocol = 'block' THEN COALESCE(p.ontap_volume,'') ELSE '' END,
+  CASE WHEN COALESCE(p.protocol,'') != 'block' THEN COALESCE(p.ontap_volume,'') ELSE '' END`
 
 var pvSort = map[string]string{
 	"claim":   "COALESCE(p.claim,'') = '', p.claim, p.cluster, p.name",
@@ -228,7 +232,7 @@ func (s *Snapshot) pvRows(ctx context.Context, q string, args ...any) ([]PVRow, 
 		var id int64
 		var dev, pf string
 		if err := rows.Scan(&id, &r.Cluster, &r.PV, &r.Claim, &r.Namespace, &r.StorageClass, &r.Driver, &r.Phase, &r.Backend, &r.Linked,
-			&r.Handle, &r.SizeBytes, &r.Pods, &r.PodNames, &r.NAA, &dev, &r.Group, &pf, &r.ONTAPVolume); err != nil {
+			&r.Handle, &r.SizeBytes, &r.Pods, &r.PodNames, &r.NAA, &dev, &r.Group, &pf, &r.ONTAPVolume, &r.NASVolume); err != nil {
 			return nil, nil, err
 		}
 		r.Array, r.Device, _ = strings.Cut(dev, "\t")

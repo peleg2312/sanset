@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -35,6 +36,10 @@ type Report struct {
 	Steps    []Step            `json:"steps"`
 	Notes    map[string]string `json:"notes,omitempty"`
 	Err      string            `json:"error,omitempty"`
+	// Fields: the field check (docs' assumptions) against the real answers.
+	Fields []FieldResult `json:"fields,omitempty"`
+	// Harvest: Harvest metrics found in VictoriaMetrics (source "harvest").
+	Harvest []MetricCoverage `json:"harvest,omitempty"`
 }
 
 // Note records a fact worth keeping (e.g. "arrays": "4").
@@ -93,17 +98,52 @@ func WriteText(w io.Writer, reports []*Report) {
 		fmt.Fprintf(w, "\n== %s %s %s\n", r.Source, r.Instance, r.Version)
 		fmt.Fprintf(w, "   %s, %d objects, %d calls, %s, %s\n",
 			r.Duration.Round(time.Millisecond), r.Objects, r.Calls, humanBytes(r.Bytes), status)
-		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "   step\tduration\tobjects\tcalls\tbytes\terror")
-		for _, s := range r.Steps {
-			fmt.Fprintf(tw, "   %s\t%s\t%d\t%d\t%s\t%s\n", s.Name, s.Duration.Round(time.Millisecond), s.Objects, s.Calls, humanBytes(s.Bytes), s.Err)
+		if len(r.Steps) > 0 {
+			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(tw, "   step\tduration\tobjects\tcalls\tbytes\terror")
+			for _, s := range r.Steps {
+				fmt.Fprintf(tw, "   %s\t%s\t%d\t%d\t%s\t%s\n", s.Name, s.Duration.Round(time.Millisecond), s.Objects, s.Calls, humanBytes(s.Bytes), s.Err)
+			}
+			tw.Flush()
 		}
-		tw.Flush()
-		for k, v := range r.Notes {
-			fmt.Fprintf(w, "   note %s: %s\n", k, v)
+		for _, k := range sortedKeys(r.Notes) {
+			fmt.Fprintf(w, "   note %s: %s\n", k, r.Notes[k])
+		}
+		if len(r.Fields) > 0 {
+			n := map[string]int{}
+			for _, f := range r.Fields {
+				n[f.Status]++
+			}
+			fmt.Fprintf(w, "   field check: %d found, %d empty, %d MISSING, %d not asked\n", n[Found], n[Empty], n[Missing], n[NotAsked])
+			for _, f := range r.Fields {
+				if f.Status != Found {
+					fmt.Fprintf(w, "     %-9s %s  (%s)%s\n", f.Status, f.Field, f.Doc, prefixed(" ", f.Detail))
+				}
+			}
+		}
+		for _, m := range r.Harvest {
+			fmt.Fprintf(w, "   %-42s %7d series  missing labels: %s%s\n", m.Name, m.Series, orDash(strings.Join(m.Missing, " ")), prefixed("  error: ", m.Err))
 		}
 	}
 }
+
+func prefixed(p, s string) string {
+	if s == "" {
+		return ""
+	}
+	return p + s
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+func cell(s string) string { return strings.ReplaceAll(strings.ReplaceAll(s, "|", "/"), "\n", " ") }
 
 // WriteMarkdown prints a table to paste into docs/probe-results.md.
 func WriteMarkdown(w io.Writer, reports []*Report) {
@@ -116,6 +156,49 @@ func WriteMarkdown(w io.Writer, reports []*Report) {
 		}
 		fmt.Fprintf(w, "| %s | %s | %s | %s | %s | %d | %d | %s | %s |\n", r.Source, r.Instance, r.Version,
 			r.Duration.Round(time.Second), r.Deadline.Round(time.Second), r.Objects, r.Calls, humanBytes(r.Bytes), res)
+	}
+
+	fmt.Fprintln(w, "\n## Notes")
+	for _, r := range reports {
+		var lines []string
+		for _, s := range r.Steps {
+			if s.Err != "" {
+				lines = append(lines, fmt.Sprintf("- step %s: %s", s.Name, cell(s.Err)))
+			}
+		}
+		for _, k := range sortedKeys(r.Notes) {
+			lines = append(lines, fmt.Sprintf("- %s: %s", k, cell(r.Notes[k])))
+		}
+		if len(lines) > 0 {
+			fmt.Fprintf(w, "\n%s %s\n\n%s\n", r.Source, r.Instance, strings.Join(lines, "\n"))
+		}
+	}
+
+	if fields := MergeFields(reports); len(fields) > 0 {
+		fmt.Fprintln(w, "\n## Field check")
+		fmt.Fprintln(w, "\nEvery field a parser relies on, against the real answers. found: has a value. empty: key there, no value.")
+		fmt.Fprintln(w, "MISSING: the call answered without it. not asked: the call failed or is not used in this mode.")
+		fmt.Fprintln(w, "\n| Source | Field | Assumed in | Result |")
+		fmt.Fprintln(w, "|---|---|---|---|")
+		for _, f := range fields {
+			fmt.Fprintf(w, "| %s | `%s` | %s | %s%s |\n", f.Source, cell(f.Field), cell(f.Doc), f.Status, prefixed(": ", cell(f.Detail)))
+		}
+	}
+
+	for _, r := range reports {
+		if len(r.Harvest) == 0 {
+			continue
+		}
+		fmt.Fprintln(w, "\n## Harvest metrics in VictoriaMetrics")
+		fmt.Fprintln(w, "\n| Metric | Series | Labels present | Labels missing | Assumed in |")
+		fmt.Fprintln(w, "|---|---|---|---|---|")
+		for _, m := range r.Harvest {
+			miss := orDash(strings.Join(m.Missing, " "))
+			if m.Err != "" {
+				miss += " (error: " + cell(m.Err) + ")"
+			}
+			fmt.Fprintf(w, "| `%s` | %d | %s | %s | %s |\n", m.Name, m.Series, orDash(strings.Join(m.Present, " ")), miss, m.Doc)
+		}
 	}
 }
 

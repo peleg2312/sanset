@@ -23,6 +23,8 @@ of the SAN path, the host page shows it per HBA, and maintenance impact answers
 
 ## Assumptions to check
 
+`sanset probe` checks each of these keys in its field check table (found / empty / MISSING). See docs/site-day.md.
+
 - Class and attribute names come from Cisco's UCS Central Python SDK (ucscsdk
   0.9): `adaptorHostFcIf.wwn`, `switchId`, `vnicDn`; `computeSystem.id`, `name`;
   `fcPIo` under `compute/sys-<id>/switch-<A|B>/slot-<n>/switch-fc/port-<n>`.

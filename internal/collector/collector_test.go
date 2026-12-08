@@ -309,3 +309,30 @@ func TestInsightsJobBaselineDeadline(t *testing.T) {
 		})
 	}
 }
+
+// Baselines rerun hourly while many objects are too young for one, else every 6 h.
+func TestBaselineDue(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name         string
+		since        time.Duration
+		young, total int
+		want         bool
+	}{
+		{"never ran", 0, 0, 0, true}, // zero last: always due
+		{"nothing known yet, 1h", time.Hour, 0, 0, true},
+		{"mostly young, 1h", time.Hour, 500, 1000, true},
+		{"mostly young, 30m", 30 * time.Minute, 500, 1000, false},
+		{"settled, 1h", time.Hour, 50, 1000, false},
+		{"settled, 6h", 6 * time.Hour, 50, 1000, true},
+	}
+	for _, tt := range tests {
+		last := t0.Add(-tt.since)
+		if tt.name == "never ran" {
+			last = time.Time{}
+		}
+		if got := baselineDue(t0, last, tt.young, tt.total); got != tt.want {
+			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}

@@ -19,13 +19,14 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 9
+const SchemaVersion = 10
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -102,6 +103,7 @@ CREATE TABLE ucs_uplinks (domain TEXT NOT NULL, fi TEXT NOT NULL, port TEXT NOT 
 CREATE TABLE pflex_volumes (
   id INTEGER PRIMARY KEY, source TEXT NOT NULL, system TEXT NOT NULL, system_id TEXT NOT NULL, vol_id TEXT NOT NULL, name TEXT NOT NULL,
   pool TEXT, size_bytes INTEGER, type TEXT, snapshot INTEGER NOT NULL, lun_id INTEGER, sdc_count INTEGER NOT NULL,
+  alloc_bytes INTEGER, -- space held in the pool (VTree in use); NULL = not reported
   UNIQUE (source, vol_id));
 CREATE INDEX pflex_volumes_lun ON pflex_volumes(lun_id);
 CREATE TABLE pflex_maps (volume INTEGER NOT NULL, sdc TEXT NOT NULL, ip TEXT, os TEXT, PRIMARY KEY (volume, sdc)) WITHOUT ROWID;
@@ -110,6 +112,7 @@ CREATE INDEX pflex_volumes_vol ON pflex_volumes(vol_id);
 CREATE TABLE pmax_volumes (
   id INTEGER PRIMARY KEY, source TEXT NOT NULL, array TEXT NOT NULL, dev_id TEXT NOT NULL, name TEXT,
   naa TEXT, size_bytes INTEGER, lun_id INTEGER,
+  alloc_bytes INTEGER, -- space held in the SRP (allocated_percent of size); NULL = not reported
   sgs_sig TEXT NOT NULL DEFAULT '', -- digest of the device's storage groups (change history)
   UNIQUE (array, dev_id));
 CREATE INDEX pmax_volumes_lun ON pmax_volumes(lun_id);
@@ -118,6 +121,14 @@ CREATE TABLE pmax_vol_sgs (volume INTEGER NOT NULL, sg TEXT NOT NULL, PRIMARY KE
 -- PowerMax front-end ports by WWPN: maps a zoned target to its FEPort and FEDirector metrics.
 CREATE TABLE pmax_ports (wwpn TEXT NOT NULL, array TEXT NOT NULL, port TEXT NOT NULL, PRIMARY KEY (wwpn, array)) WITHOUT ROWID;
 CREATE INDEX pmax_vol_sgs_sg ON pmax_vol_sgs(sg, volume);
+-- NetApp ONTAP volumes and LUNs, from Harvest's labels (sources/ontap). lun_id links
+-- a LUN to the device ESXi sees: naa.600a0980 + the hex of its serial.
+CREATE TABLE ontap_volumes (cluster TEXT NOT NULL, svm TEXT NOT NULL, name TEXT NOT NULL, aggr TEXT, node TEXT, type TEXT,
+  size_bytes INTEGER, PRIMARY KEY (cluster, svm, name)) WITHOUT ROWID;
+CREATE TABLE ontap_luns (
+  id INTEGER PRIMARY KEY, cluster TEXT NOT NULL, svm TEXT NOT NULL, volume TEXT NOT NULL, name TEXT NOT NULL,
+  node TEXT, serial TEXT, size_bytes INTEGER, lun_id INTEGER, UNIQUE (cluster, svm, volume, name));
+CREATE INDEX ontap_luns_lun ON ontap_luns(lun_id);
 -- OpenShift persistent volumes, linked to the LUN (or PowerFlex volume) behind them.
 CREATE TABLE ocp_clusters (name TEXT PRIMARY KEY, collected TEXT NOT NULL);
 CREATE TABLE ocp_pvs (
@@ -130,7 +141,8 @@ CREATE TABLE ocp_pods (pv INTEGER NOT NULL, pod TEXT NOT NULL, PRIMARY KEY (pv, 
 -- Data problems found while building (dangling names, conflicts, stale RDMs).
 CREATE TABLE issues (kind TEXT NOT NULL, vc TEXT, object TEXT NOT NULL, detail TEXT NOT NULL);
 ` + changesSchema + checksSchema + `
-CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extra, tokenize = 'unicode61 tokenchars ''-_.:''');
+-- place: where the object lives (vCenter, array, cluster), shown with the hit.
+CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extra, place UNINDEXED, tokenize = 'unicode61 tokenchars ''-_.:''');
 `
 
 // Stats summarises one build.
@@ -140,6 +152,7 @@ type Stats struct {
 	PowerMaxVolumes, PowerMaxLinked                                       int
 	PFVolumes, PFMatched                                                  int
 	PVs, PVsMatched, PVsONTAP                                             int
+	ONTAPLUNs, ONTAPLinked                                                int
 	VHBAs                                                                 int
 	Changes                                                               int // changes recorded against the previous snapshot
 	ChangesTook                                                           time.Duration
@@ -196,6 +209,7 @@ type Inputs struct {
 	OpenShift []*ocp.Inventory
 	UCS       []*ucs.Inventory
 	PowerMax  []*unisphere.Inventory
+	ONTAP     *ontap.Inventory // from Harvest; nil when there is none
 	// At is the build time recorded in the snapshot (zero: now). Only the
 	// demo sets it, to build a history of past snapshots.
 	At time.Time
@@ -217,7 +231,10 @@ func LoadInputs(dir string) (Inputs, error) {
 	if in.UCS, err = ucs.LoadDir(dir); err != nil {
 		return in, err
 	}
-	in.PowerMax, err = unisphere.LoadDir(dir)
+	if in.PowerMax, err = unisphere.LoadDir(dir); err != nil {
+		return in, err
+	}
+	in.ONTAP, err = ontap.Load(dir)
 	return in, err
 }
 
@@ -238,6 +255,9 @@ func (in Inputs) Key() string {
 	}
 	for _, u := range in.PowerMax {
 		k += "powermax/" + u.Source + ":" + u.Hash() + ";"
+	}
+	if in.ONTAP != nil {
+		k += "ontap:" + in.ONTAP.Hash() + ";"
 	}
 	return k
 }
@@ -281,8 +301,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		lunID[naa] = id
 		w.exec("INSERT INTO luns(id,naa,kind,rdm_no_hosts,host_count,datastore_count,rdm_vm_count) VALUES(?,?,?,?,?,?,?)",
 			id, naa, l.Kind, boolInt(l.RDMNoHosts), len(l.Hosts), len(l.Datastores), len(l.RDMVMs))
-		w.search("lun", naa, naa, l.Kind)
-		st.LUNs++
+		st.LUNs++ // its search row is written last (searchRows), with its array
 		if l.Kind == kuparashit.KindConflict {
 			w.issue("lun_conflict", "", naa, "LUN is both a datastore and an RDM")
 		}
@@ -310,7 +329,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			id := nextHost
 			hostID[kuparashit.Ref{VC: e.VC, Name: name}] = id
 			w.exec("INSERT INTO hosts(id,vc_id,name,cluster,fi,url,luns_sig) VALUES(?,?,?,?,?,?,?)", id, vcID, name, h.Cluster, h.FI, h.URL, sig(h.LUNs))
-			w.search("host", ref(e.VC, name), name, strings.Join(append([]string{h.Cluster, h.FI}, h.PWWNs...), " "))
+			w.searchAt("host", ref(e.VC, name), name, strings.Join(append(append([]string{h.Cluster, h.FI}, h.PWWNs...), bareWWPNs(h.PWWNs)...), " "), e.VC)
 			st.Hosts++
 			for _, p := range h.PWWNs {
 				w.exec("INSERT INTO hbas(wwpn,host_id) VALUES(?,?)", p, id)
@@ -333,7 +352,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			dsID[kuparashit.Ref{VC: e.VC, Name: name}] = nextDS
 			w.exec("INSERT INTO datastores(id,vc_id,name,naa,ds_cluster,size_bytes,url) VALUES(?,?,?,?,?,?,?)",
 				nextDS, vcID, name, nullable(d.NAA), d.Cluster, int64(d.Size), d.URL)
-			w.search("datastore", ref(e.VC, name), name, d.NAA+" "+d.Cluster)
+			w.searchAt("datastore", ref(e.VC, name), name, d.NAA+" "+bareID(d.NAA)+" "+d.Cluster, e.VC)
 			st.Datastores++
 			if d.NAA == "" {
 				w.issue("datastore_without_naa", e.VC, name, "datastore has no naa")
@@ -358,7 +377,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			}
 			w.exec("INSERT INTO vms(id,vc_id,name,host_id,datastore_id,url,cluster,host_name,ds_name,rdm_sig) VALUES(?,?,?,?,?,?,?,?,?,?)",
 				vmID, vcID, name, nullID(hid, okH), nullID(did, okD), v.URL, cluster, v.Hostname, v.Datastore, sig(v.NAAs))
-			w.search("vm", ref(e.VC, name), name, v.Hostname+" "+v.Datastore+" "+strings.Join(v.NAAs, " "))
+			w.searchAt("vm", ref(e.VC, name), name, v.Hostname+" "+v.Datastore+" "+strings.Join(v.NAAs, " "), e.VC)
 			st.VMs++
 			for _, n := range v.NAAs {
 				w.exec("INSERT INTO vm_rdms(vm_id,lun_id) VALUES(?,?)", vmID, lunID[n])
@@ -392,13 +411,19 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	}
 
 	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName)
-	markFabrics(w, in.Fabric)
 	buildUCS(w, &st, in.UCS)
 	addOpenShiftDevices(w, &st, in.OpenShift, lunID)
-	buildPowerMax(w, &st, in.PowerMax, lunID)
+	arrayOnly := addArrayOnlyDevices(w, &st, in.PowerMax, lunID)
+	buildPowerMax(w, &st, in.PowerMax, lunID, arrayOnly)
 	pfRows := buildPowerFlex(w, &st, in.PowerFlex, lunID)
+	ipLanes(w, &st)
+	markFabrics(w, in.Fabric) // after ipLanes: PowerFlex lanes use no fabric
 	buildOpenShift(w, &st, in.OpenShift, lunID, pfRows)
+	buildONTAP(w, &st, in.ONTAP, lunID)
+	markOpenShiftUse(w)
 	addCounts(w)
+	addLUNText(w)
+	searchRows(w)
 	runChecks(w, at.UTC().Format(time.RFC3339))
 
 	st.Issues = w.issues
@@ -455,7 +480,12 @@ func (w *writer) exec(q string, args ...any) {
 }
 
 func (w *writer) search(kind, ref, name, extra string) {
-	w.exec("INSERT INTO search(kind,ref,name,extra) VALUES(?,?,?,?)", kind, ref, name, extra)
+	w.searchAt(kind, ref, name, extra, "")
+}
+
+// searchAt adds a search row with where the object lives (place).
+func (w *writer) searchAt(kind, ref, name, extra, place string) {
+	w.exec("INSERT INTO search(kind,ref,name,extra,place) VALUES(?,?,?,?,?)", kind, ref, name, extra, place)
 }
 
 func (w *writer) issue(kind, vc, object, detail string) {
@@ -608,6 +638,35 @@ SELECT wwpn, fabric, switch, port FROM (SELECT wwpn, fabric, switch, port, row_n
 	}
 }
 
+// ipLanes turns the per-HBA path rows of PowerFlex devices into one row per
+// VM and device with WWPN "": the ESXi SDC reaches PowerFlex over IP, not
+// through an HBA, so switch, FI and fabric impact and the single-fabric check
+// must not count them. A device is PowerFlex as on the VM page (ipPaths): an
+// eui. name, a PowerFlex volume, no PowerMax device. Hosts with no HBA get
+// the row too. Runs after buildPowerFlex linked the volumes.
+func ipLanes(w *writer, st *Stats) {
+	for _, q := range []string{
+		`CREATE TEMP TABLE pf_luns (id INTEGER PRIMARY KEY)`,
+		`INSERT INTO pf_luns SELECT DISTINCT l.id FROM luns l JOIN pflex_volumes f ON f.lun_id = l.id
+WHERE l.naa LIKE 'eui.%' AND NOT EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = l.id)`,
+		`DELETE FROM vm_paths WHERE lun_id IN (SELECT id FROM pf_luns)`,
+		`INSERT OR IGNORE INTO vm_paths(vm_id,lun_id,via,host_id,wwpn,host_sees_lun)
+SELECT v.id, l.id, 'datastore', v.host_id, '', EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = l.id AND hl.host_id = v.host_id)
+FROM vms v JOIN datastores d ON d.id = v.datastore_id JOIN luns l ON l.naa = d.naa
+WHERE v.host_id IS NOT NULL AND l.id IN (SELECT id FROM pf_luns)`,
+		`INSERT OR IGNORE INTO vm_paths(vm_id,lun_id,via,host_id,wwpn,host_sees_lun)
+SELECT v.id, r.lun_id, 'rdm', v.host_id, '', EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = r.lun_id AND hl.host_id = v.host_id)
+FROM vm_rdms r JOIN vms v ON v.id = r.vm_id
+WHERE v.host_id IS NOT NULL AND r.lun_id IN (SELECT id FROM pf_luns)`,
+		`DROP TABLE pf_luns`,
+	} {
+		w.exec(q)
+	}
+	if w.err == nil {
+		w.err = w.tx.QueryRowContext(w.ctx, "SELECT count(*) FROM vm_paths").Scan(&st.Paths)
+	}
+}
+
 // markFabrics counts, per VM, the fabrics its working lanes go through, and
 // flags a VM whose storage reaches one fabric only: losing that fabric takes
 // its disks away. Only when both fabrics were polled; otherwise every VM
@@ -620,8 +679,9 @@ func markFabrics(w *writer, fabric []*mds.Inventory) {
 	if len(seen) < 2 {
 		return
 	}
+	// Only VMs with an FC lane: a VM on PowerFlex alone uses no fabric (NULL, not 0 or 1).
 	w.exec(`UPDATE vms SET fabrics = (SELECT count(DISTINCT h.fabric) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
-WHERE p.vm_id = vms.id AND p.host_sees_lun = 1) WHERE EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = vms.id)`)
+WHERE p.vm_id = vms.id AND p.host_sees_lun = 1) WHERE EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = vms.id AND p.wwpn != '')`)
 	w.exec(`INSERT INTO issues(kind,vc,object,detail)
 SELECT 'single_fabric', c.name, v.name, 'every working path goes through fabric ' ||
   (SELECT min(h.fabric) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn WHERE p.vm_id = v.id AND p.host_sees_lun = 1) ||
@@ -680,9 +740,56 @@ JOIN pmax_volumes v ON v.id = g.volume JOIN host_luns hl ON hl.lun_id = v.lun_id
 	}
 }
 
-// KindOpenShift marks a device that only OpenShift uses: ESXi hosts do not
-// see it, so kuparashit does not list it.
+// KindOpenShift marks a device an OpenShift PV sits on and no datastore or
+// RDM uses. ESXi hosts may still see it (a storage group shared with
+// bare-metal nodes); it is never "unused".
 const KindOpenShift = "openshift"
+
+// KindNoHost marks a PowerMax device that no ESXi host and no OpenShift PV
+// reports: in no storage group, or masked only to hosts SANset does not read.
+const KindNoHost = "no_host"
+
+// markOpenShiftUse turns an "unused" LUN (hosts see it, no datastore or RDM)
+// into an OpenShift one when a PV sits on it: the full simulation listed 265
+// such LUNs as unused although OpenShift had data on them.
+func markOpenShiftUse(w *writer) {
+	w.exec(`UPDATE luns SET kind = '` + KindOpenShift + `' WHERE kind = '` + kuparashit.KindUnused + `'
+  AND EXISTS (SELECT 1 FROM ocp_pvs o WHERE o.lun_id = luns.id)`)
+}
+
+// addArrayOnlyDevices adds a LUN row for each PowerMax device that no ESXi
+// host or OpenShift PV reports, so its device page opens and Reclaim lists the
+// ones in no storage group. The full simulation had 854 such devices, invisible.
+func addArrayOnlyDevices(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[string]int64) map[string]bool {
+	var naas []string
+	seen := map[string]bool{}
+	for _, inv := range invs {
+		for _, a := range inv.Arrays {
+			for _, v := range a.Volumes {
+				if v.NAA == "" || seen[v.NAA] {
+					continue
+				}
+				seen[v.NAA] = true
+				if _, ok := lunID[v.NAA]; !ok {
+					naas = append(naas, v.NAA)
+				}
+			}
+		}
+	}
+	sort.Strings(naas)
+	next := int64(len(lunID))
+	for _, naa := range naas {
+		next++
+		lunID[naa] = next
+		w.exec("INSERT INTO luns(id,naa,kind,rdm_no_hosts,host_count,datastore_count,rdm_vm_count) VALUES(?,?,?,0,0,0,0)", next, naa, KindNoHost)
+		st.LUNs++
+	}
+	added := make(map[string]bool, len(naas))
+	for _, n := range naas {
+		added[n] = true
+	}
+	return added
+}
 
 // addOpenShiftDevices adds a LUN row for each device an OpenShift PV sits on
 // (PowerMax CSI or static FC) that no ESXi host reports, so the PV links to
@@ -708,14 +815,15 @@ func addOpenShiftDevices(w *writer, st *Stats, clusters []*ocp.Inventory, lunID 
 		next++
 		lunID[naa] = next
 		w.exec("INSERT INTO luns(id,naa,kind,rdm_no_hosts,host_count,datastore_count,rdm_vm_count) VALUES(?,?,?,0,0,0,0)", next, naa, KindOpenShift)
-		w.search("lun", naa, naa, KindOpenShift)
 		st.LUNs++
 	}
 }
 
 // buildPowerMax stores each array's devices and storage groups and links a
 // device to the LUN ESXi hosts report by its NAA (the effective WWN).
-func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[string]int64) {
+// arrayOnly are the devices no host reports (addArrayOnlyDevices): linked to
+// their own LUN row, not counted as linked.
+func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[string]int64, arrayOnly map[string]bool) {
 	sort.Slice(invs, func(i, j int) bool { return invs[i].Source < invs[j].Source })
 	id := int64(0)
 	for _, inv := range invs {
@@ -725,10 +833,12 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 				var lun any
 				if l, ok := lunID[v.NAA]; ok && v.NAA != "" {
 					lun = l
-					st.PowerMaxLinked++
+					if !arrayOnly[v.NAA] {
+						st.PowerMaxLinked++
+					}
 				}
-				w.exec("INSERT OR IGNORE INTO pmax_volumes(id,source,array,dev_id,name,naa,size_bytes,lun_id,sgs_sig) VALUES(?,?,?,?,?,?,?,?,?)",
-					id, inv.Source, a.Array, v.ID, nullable(v.Name), nullable(v.NAA), v.SizeBytes, lun, sig(v.SGs))
+				w.exec("INSERT OR IGNORE INTO pmax_volumes(id,source,array,dev_id,name,naa,size_bytes,lun_id,alloc_bytes,sgs_sig) VALUES(?,?,?,?,?,?,?,?,?,?)",
+					id, inv.Source, a.Array, v.ID, nullable(v.Name), nullable(v.NAA), v.SizeBytes, lun, v.AllocBytes, sig(v.SGs))
 				for _, sg := range v.SGs {
 					w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", id, sg)
 				}
@@ -769,8 +879,8 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 					break
 				}
 			}
-			w.exec("INSERT INTO pflex_volumes(id,source,system,system_id,vol_id,name,pool,size_bytes,type,snapshot,lun_id,sdc_count) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-				next, inv.Name, inv.System, strings.ToLower(inv.SystemID), v.ID, v.Name, pool[v.PoolID], v.SizeInKb*1024, v.VolumeType, boolInt(v.Ancestor != ""), lun, len(v.SDCs))
+			w.exec("INSERT INTO pflex_volumes(id,source,system,system_id,vol_id,name,pool,size_bytes,type,snapshot,lun_id,sdc_count,alloc_bytes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+				next, inv.Name, inv.System, strings.ToLower(inv.SystemID), v.ID, v.Name, pool[v.PoolID], v.SizeInKb*1024, v.VolumeType, boolInt(v.Ancestor != ""), lun, len(v.SDCs), v.AllocBytes)
 			r := pfRow{id: next, lun: lun}
 			rows[strings.ToLower(inv.SystemID)+"/"+strings.ToLower(v.ID)] = r
 			rows[strings.ToLower(v.ID)] = r
@@ -784,17 +894,47 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 				}
 				w.exec("INSERT OR IGNORE INTO pflex_maps(volume,sdc,ip,os) VALUES(?,?,?,?)", next, name, s.IP, s.OS)
 			}
-			if len(v.SDCs) == 0 {
+			if len(v.SDCs) == 0 && lun == nil {
 				w.issue("powerflex_volume_unmapped", "", inv.System+"/"+v.Name, "volume is mapped to no SDC (reclaim candidate)")
 			}
 		}
 	}
+	unmappedInUse(w)
 	for id, n := range bare {
 		if n > 1 {
 			delete(rows, id)
 		}
 	}
 	return rows
+}
+
+// unmappedInUse sorts the unmapped PowerFlex volumes ESXi knows: one that
+// hosts still see, or a datastore or RDM names, is a risk (the hosts lost it,
+// or the mapping was removed by mistake), not a reclaim candidate.
+func unmappedInUse(w *writer) {
+	rows := w.read(`SELECT p.system, p.name, l.naa, l.datastore_count, l.rdm_vm_count, l.host_count,
+ COALESCE((SELECT group_concat(c.name || '/' || d.name, ', ') FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = l.naa), ''),
+ COALESCE((SELECT group_concat(n, ', ') FROM (SELECT c.name || '/' || v.name n FROM vm_rdms r JOIN vms v ON v.id = r.vm_id
+   JOIN vcenters c ON c.id = v.vc_id WHERE r.lun_id = l.id ORDER BY 1 LIMIT 3)), '')
+FROM pflex_volumes p JOIN luns l ON l.id = p.lun_id WHERE p.sdc_count = 0 ORDER BY p.id`, 8)
+	for _, r := range rows {
+		vol := r[0] + "/" + r[1]
+		var use []string
+		if r[6] != "" {
+			use = append(use, "datastore "+r[6])
+		}
+		if r[7] != "" {
+			use = append(use, "RDM of "+r[7])
+		}
+		if len(use) == 0 && r[5] != "0" {
+			use = append(use, r[5]+" ESXi hosts still see it")
+		}
+		if len(use) == 0 {
+			w.issue("powerflex_volume_unmapped", "", vol, "volume is mapped to no SDC (reclaim candidate)")
+			continue
+		}
+		w.issue("powerflex_unmapped_in_use", "", r[2], "PowerFlex "+vol+" is mapped to no SDC but ESXi uses it: "+strings.Join(use, "; "))
+	}
 }
 
 type pfRow struct {
@@ -845,10 +985,10 @@ func buildOpenShift(w *writer, st *Stats, clusters []*ocp.Inventory, lunID map[s
 			}
 			if id, ok := lun.(int64); ok && pv.Claim != "" {
 				// The search hit opens the device page, which lists the claim.
-				w.search("pvc", naaOf[id], pv.Claim, inv.Cluster+" "+pv.Name)
+				w.searchAt("pvc", naaOf[id], pv.Claim, inv.Cluster+" "+pv.Name, "OpenShift "+inv.Cluster)
 			} else if pv.Claim != "" {
 				// No device: the hit opens the OpenShift volumes page on this PV.
-				w.search("pvc", "ocp:"+inv.Cluster+"/"+pv.Name, pv.Claim, inv.Cluster+" "+pv.Name)
+				w.searchAt("pvc", "ocp:"+inv.Cluster+"/"+pv.Name, pv.Claim, inv.Cluster+" "+pv.Name, "OpenShift "+inv.Cluster)
 			}
 			if (pv.Phase == "Released" || pv.Phase == "Available") && (pv.NAA != "" || pv.PFVolume != "" || (pv.ONTAPVolume != "" && pv.Protocol == "block")) {
 				w.issue("pv_unbound", inv.Cluster, pv.Name, fmt.Sprintf("PV is %s and still holds a LUN (reclaim candidate)", pv.Phase))

@@ -86,7 +86,7 @@ func TestOpenShiftJoinAndDeleteCheck(t *testing.T) {
 	if c.PVs != 5 || c.Bound != 4 || c.Unbound != 1 || c.Unlinked != 1 || c.Pods != 2 || c.NoPods != 2 || c.Namespaces != 2 {
 		t.Errorf("cluster %+v", c)
 	}
-	if c.Backends["other"] != 1 || c.Backends["powerflex"] != 1 || c.Backends["fc"] != 2 || c.Backends["ontap"] != 1 {
+	if c.Backends["other"] != 0 || c.Backends["powerflex"] != 1 || c.Backends["fc"] != 2 || c.Backends["ontap"] != 2 { // Trident NAS and SAN
 		t.Errorf("backends %v", c.Backends)
 	}
 	if len(sum.Namespaces) != 2 {
@@ -105,8 +105,8 @@ func TestOpenShiftJoinAndDeleteCheck(t *testing.T) {
 		want int
 	}{
 		{PVFilter{Namespace: "web"}, 2},
-		{PVFilter{Backend: "ontap"}, 1},
-		{PVFilter{Health: "unlinked"}, 1}, // the Trident SAN PV is not "missing"
+		{PVFilter{Backend: "ontap"}, 2},
+		{PVFilter{Health: "unlinked"}, 1}, // the Trident SAN and NAS PVs are not "missing"
 		{PVFilter{Backend: "powerflex"}, 1},
 		{PVFilter{Health: "unbound"}, 1},
 		{PVFilter{Health: "nopods"}, 2},
@@ -131,8 +131,9 @@ func TestOpenShiftJoinAndDeleteCheck(t *testing.T) {
 		t.Errorf("by id %+v %v", byID, err)
 	}
 	// A claim with no device is still found and opens this page.
-	if rows, _, _ := s.ListPVs(ctx, PVFilter{Backend: "ontap"}, Page{Limit: 5}); len(rows) != 1 || rows[0].ONTAPVolume != "trident_pvc_ledger" || !rows[0].Linked {
-		t.Errorf("ontap row %+v", rows)
+	if rows, _, _ := s.ListPVs(ctx, PVFilter{Backend: "ontap"}, Page{Limit: 5, Sort: "pv"}); len(rows) != 2 || rows[0].NASVolume != "trident_pvc_nfs" || rows[0].ONTAPVolume != "" || !rows[0].Linked ||
+		rows[1].ONTAPVolume != "trident_pvc_ledger" || rows[1].NASVolume != "" || !rows[1].Linked {
+		t.Errorf("ontap rows %+v", rows)
 	}
 	if hits, _ := s.Search(ctx, "ledger", 5); len(hits) != 1 || hits[0].Ref != "ocp:ocp-prod/pv-nvme" {
 		t.Errorf("search nvme %+v", hits)

@@ -3,7 +3,7 @@ import "./storage.css";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, bytes, enc, latState, ms, num, platformName, platformOf, ratio, refLink, type DeviceHealth, type DevicePath } from "../api";
+import { api, arrayLabel, bytes, enc, latState, ms, num, platformName, platformOf, ratio, refLink, type DeviceHealth, type DevicePath, type GroupHealth } from "../api";
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
@@ -16,6 +16,8 @@ const verdicts: Record<string, [string, string]> = {
   do_not_delete: ["No, used two ways", "crit"],
   remove_mapping_first: ["Not yet: remove the stale RDM mappings first", "warn"],
   unmask_first: ["Not yet: unmask it from its hosts first", "warn"],
+  replicated: ["No, replicated", "crit"],
+  check_first: ["Check first", "warn"],
   safe_to_unmask: ["No VMware user found", "ok"],
 };
 
@@ -33,9 +35,20 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const times = (now: number | null | undefined, normal: number | null | undefined) => (now != null && normal ? (now / normal >= 1.5 ? `, ${ratio(now / normal)}` : "") : "");
 const kilo = (n: number | null | undefined) => (n == null ? "–" : Math.round(n).toLocaleString("en-US"));
 
-function layers(h: DeviceHealth, platform: "powermax" | "powerflex" | "other"): Layer[] {
+type Plat = "powermax" | "powerflex" | "netapp" | "other";
+/** The array layer of a NetApp or PowerFlex device: its own LUN or volume (Harvest, PowerFlex), shaped as a group. */
+function volLayer(h: DeviceHealth | undefined, platform: Plat): (GroupHealth & { label: string; src: string }) | undefined {
+  if (platform !== "netapp" && platform !== "powerflex") return undefined;
+  const v = (h?.Volumes ?? []).find((x) => x.Now != null);
+  if (!v) return undefined;
+  return { Array: v.System, Name: v.Name, Now: v.Now, Normal: v.Normal, IOPS: v.IOPS, Read: v.Read,
+    label: platform === "netapp" ? "NetApp LUN" : "PowerFlex volume", src: platform === "netapp" ? `${v.System}, Harvest` : `${v.System}, PowerFlex` };
+}
+
+function layers(h: DeviceHealth, platform: Plat): Layer[] {
   const out: Layer[] = [];
-  const g = [...(h.Groups ?? [])].sort((a, b) => (b.Now ?? 0) - (a.Now ?? 0))[0];
+  const vl = volLayer(h, platform);
+  const g = [...(h.Groups ?? [])].sort((a, b) => (b.Now ?? 0) - (a.Now ?? 0))[0] ?? vl;
   const vms = h.VMs ?? [];
   const vNow = med(vms.flatMap((v) => (v.Write.Now == null ? [] : [v.Write.Now])));
   const vNorm = med(vms.flatMap((v) => (v.Write.Normal == null ? [] : [v.Write.Normal])));
@@ -78,14 +91,18 @@ function layers(h: DeviceHealth, platform: "powermax" | "powerflex" | "other"): 
   }
   for (const x of h.Groups ?? []) {
     out.push({
-      name: "Storage group", where: `${x.Name} (Unisphere)`, measure: "Write response time", now: ms(x.Now), normal: ms(x.Normal),
+      name: "Storage group", where: `${x.Name} (Unisphere)`, measure: "Write response time", now: ms(x.Now), normal: x.Normal == null ? "not known yet" : ms(x.Normal),
       st: latState(x.Now, x.Normal, h.SlowMs, h.SlowRatio),
     });
   }
+  if (vl) {
+    out.push({ name: vl.label, where: `${vl.Name} (${vl.src})`, measure: "Write latency", now: ms(vl.Now), normal: ms(vl.Normal), st: latState(vl.Now, vl.Normal, h.SlowMs, h.SlowRatio) });
+  }
   if (!(h.Groups ?? []).length && platform === "powermax") out.push({ name: "Array", where: "not polled", measure: "Write response time", now: "–", normal: "–", st: "none" });
+  if (!vl && platform === "netapp") out.push({ name: "NetApp LUN", where: "no data from Harvest", measure: "Write latency", now: "–", normal: "–", st: "none" });
   // One cause: the layer that adds the milliseconds. A slow storage group explains the latency before
   // host time does, and link errors only after both; other off-normal layers are shown as "Also off".
-  const primary = ["Storage group", "Guest and host", "VMs", "Fabric"].map((n) => out.find((l) => l.name === n && l.st === "crit")).find(Boolean);
+  const primary = ["Storage group", "NetApp LUN", "PowerFlex volume", "Guest and host", "VMs", "Fabric"].map((n) => out.find((l) => l.name === n && l.st === "crit")).find(Boolean);
   if (primary) primary.primary = true;
   return out;
 }
@@ -98,12 +115,20 @@ function Mark({ st, primary }: { st: St; primary?: boolean }) {
 
 function why(ls: Layer[], h: DeviceHealth, dev: string): string {
   const cause = ls.find((l) => l.primary);
-  if (!cause) return `Every layer is within its 4-week normal (slow is ${h.SlowMs} ms or more and ${h.SlowRatio}x normal).`;
+  if (!cause) {
+    // Without 3 days of history there is no normal to be within.
+    if ((h.Groups ?? []).some((g) => g.Now != null && g.Normal == null)) return `Nothing is slow. The storage group's normal is not known yet: under 3 days of history.`;
+    return `Every layer is within its 4-week normal (slow is ${h.SlowMs} ms or more and ${h.SlowRatio}x normal).`;
+  }
   const rest = ls.filter((l) => l !== cause && l.st === "ok").map((l) => l.name.toLowerCase());
   const also = ls.filter((l) => l !== cause && l.st === "crit");
   const tail = also.length ? ` Also off, not the cause: ${also.map((l) => `${l.name.toLowerCase()} (${l.brief ?? l.note ?? l.now})`).join(", ")}.` : "";
   if (cause.name === "Storage group") {
     return `Storage group ${cause.where.replace(" (Unisphere)", "")} writes at ${cause.now} (normal ${cause.normal}). ${dev} is in it. ${rest.length ? `${cap(rest.map((r) => (r === "guest and host" ? "hosts" : r)).join(" and "))} ${rest.length > 1 || rest[0] === "guest and host" ? "are" : "is"} normal: check the array, its other writers and write cache.` : "Check the array: its other writers and write cache."}${tail}`;
+  }
+  if (cause.name === "NetApp LUN" || cause.name === "PowerFlex volume") {
+    const on = cause.where.replace(/ \(.*\)$/, "");
+    return `${cause.name} ${on} writes at ${cause.now} (normal ${cause.normal}). ${rest.length ? `${cap(rest.map((r) => (r === "guest and host" ? "hosts" : r)).join(" and "))} ${rest.length > 1 || rest[0] === "guest and host" ? "are" : "is"} normal: ` : ""}check the ${cause.name === "NetApp LUN" ? "cluster: its node, aggregate and the other volumes there" : "pool: its SDSs and the other volumes there"}.${tail}`;
   }
   if (cause.name === "VMs") return `The VMs write at ${cause.now} against a normal ${cause.normal}. This array is not polled for latency, so check the hosts and the array itself.${tail}`;
   if (cause.name === "Fabric") return `A switch port on the path is off normal (${cause.brief ?? cause.now}). Check cable and optics, and the other devices on that port.`;
@@ -288,16 +313,20 @@ export function LunPage() {
   const pm = d.PowerMax;
   const pf = d.PowerFlex;
   const plat = platformOf(d.NAA);
-  const platform = pm || plat === "powermax" ? "powermax" : pf || plat === "powerflex" ? "powerflex" : "other";
+  const platform: Plat = pm || plat === "powermax" ? "powermax" : pf || plat === "powerflex" ? "powerflex" : plat === "netapp" ? "netapp" : "other";
+  const na = d.NetApp;
   const h = hq.data;
   const [vtitle, vtone] = verdicts[d.Delete.Verdict] ?? [d.Delete.Verdict, "warn"];
   const [klabel] = kindTag[d.Kind] ?? [d.Kind];
-  const dev = pm ? pm.Device : pf ? pf.Name : `…${d.NAA.slice(-8)}`;
+  const dev = pm ? pm.Device : pf ? pf.Name : na ? na.LUN : `…${d.NAA.slice(-8)}`;
   const title = pm ? <>LUN {pm.Device} <small>on {arrayLabel(pm.Array)}</small></>
     : pf ? <>Volume {pf.Name} <small>on {pf.System}</small></>
+    : na ? <>LUN {na.LUN} <small>on NetApp {na.Cluster}</small></>
       : <>{plat ? `${platformName[plat]} LUN` : "LUN"} <span className="mono">{dev}</span></>;
   const ls = h ? layers(h, platform) : [];
-  const g = [...(h?.Groups ?? [])].sort((a, b) => (b.Now ?? 0) - (a.Now ?? 0))[0];
+  const vl = volLayer(h, platform);
+  const g = [...(h?.Groups ?? [])].sort((a, b) => (b.Now ?? 0) - (a.Now ?? 0))[0] ?? vl;
+  const gWord = vl && g === vl ? (platform === "netapp" ? "LUN" : "Volume") : "Group";
   const gst = g ? latState(g.Now, g.Normal, h!.SlowMs, h!.SlowRatio) : "none";
   const vms = h?.VMs ?? [];
   const vNow = med(vms.flatMap((v) => (v.Write.Now == null ? [] : [v.Write.Now])));
@@ -327,6 +356,8 @@ export function LunPage() {
     ...(rdms.length ? [{ k: "rdm", body: <>RDM of <Refs kind="vm" refs={d.RDMVMRefs} max={3} />{!ds.length && users}</> }] : []),
     ...(pvcs.length ? [{ k: "pvc", body: <>OpenShift volume {pvcs.map((p) => `${p.Cluster}/${p.Claim || p.PV}`).join(", ")}{pvcs.some((p) => (p.Pods ?? []).length) && <span className="sub">pods {pvcs.map((p) => (p.Pods ?? []).join(", ")).filter(Boolean).join("; ")}</span>}</> }] : []),
     ...(busy ? [{ k: "io", body: <>Active I/O: {kilo(vmIOPS)} write IOPS from its VMs now</> }] : []),
+    // Replication, snapshots, no storage group: what the arrays say, one sentence each.
+    ...(d.Delete.Hold ?? []).map((h, i) => ({ k: `hold${i}`, body: <>{h}</> })),
   ];
   // Still masked or mapped although nothing in VMware uses it: say to whom, without a cross.
   const facts: { k: string; body: ReactNode }[] = [
@@ -355,6 +386,8 @@ export function LunPage() {
           {(pm?.StorageGroups ?? []).map((sg) => <Link key={sg} className="ent" to={`/luns?group=${enc(`${pm!.Array}/${sg}`)}`}><small>Group</small><b>{sg}</b></Link>)}
           {ds.slice(0, 2).map((x) => <span key={x} className="ent static"><small>Datastore</small><b>{x.split("/")[1]}</b></span>)}
           {pf && <span className="ent static"><small>Pool</small><b>{pf.Pool}</b></span>}
+          {na && <Link className="ent" to={`/luns${`?array=${enc(na.Cluster)}&q=${enc(`${na.SVM}/${na.Volume}/`)}`}`} title={`SVM ${na.SVM}, volume ${na.Volume}${na.Aggr ? `, aggregate ${na.Aggr}` : ""}${na.Node ? `, node ${na.Node}` : ""}`}><small>Volume</small><b>{na.SVM}/{na.Volume}</b></Link>}
+          {na?.Node && <span className="ent static"><small>Node</small><b>{na.Node}</b></span>}
           {pm && <span className="ent static"><small>Unisphere</small><b>{pm.Unisphere}</b></span>}
           <a className="ent" href="#h-del" title="Can I remove it?"><small>Remove?</small><b className={vtone === "ok" ? undefined : vtone}>{vtitle.split(":")[0]}</b></a>
         </div>
@@ -367,8 +400,8 @@ export function LunPage() {
           ["Write latency", "IOPS"].map((l) => <div key={l} className="vstat"><small>{l}</small><TileSkel /><span>{"\u00a0"}</span></div>)
         ) : g ? (
           <>
-            <a className={`vstat ${tile(gst)}`} href="#why"><small>Group write</small><b>{ms(g.Now)}</b><span>normal {ms(g.Normal)}{times(g.Now, g.Normal)}</span></a>
-            <div className="vstat"><small>Group IOPS</small><b>{kilo(g.IOPS)}</b><span>normal {kilo(h?.IOPSNormal)}</span></div>
+            <a className={`vstat ${tile(gst)}`} href="#why"><small>{gWord} write</small><b>{ms(g.Now)}</b><span>normal {ms(g.Normal)}{times(g.Now, g.Normal)}{g.Read != null && g === vl ? `, read ${ms(g.Read)}` : ""}</span></a>
+            <div className="vstat"><small>{gWord} IOPS</small><b>{kilo(g.IOPS)}</b><span>{g === vl ? (vl!.src.split(", ")[1]) : `normal ${kilo(h?.IOPSNormal)}`}</span></div>
           </>
         ) : ps.data?.Write != null ? (
           <>
@@ -419,7 +452,7 @@ export function LunPage() {
       )}
       {h && !g && (
         <section className="pn" id="why" aria-labelledby="h-why">
-          <div className="ph"><h2 id="h-why">VMs on it<span className="count">{num(h.VMsTotal)}</span></h2><span className="note">{ps.data?.Write != null ? "VM numbers from Aria" : `VM numbers from Aria; ${platform === "powerflex" ? "PowerFlex" : plat ? platformName[plat] : "this array"} latency is not polled`}{fab ? `. Fabric ${verdictText[fab.st].toLowerCase()}, busiest port ${fab.util ?? fab.now}` : ""}</span></div>
+          <div className="ph"><h2 id="h-why">VMs on it<span className="count">{num(h.VMsTotal)}</span></h2><span className="note">{ps.data?.Write != null ? "VM numbers from Aria" : platform === "netapp" ? "VM numbers from Aria; no LUN numbers from Harvest" : `VM numbers from Aria; ${platform === "powerflex" ? "PowerFlex" : plat ? platformName[plat] : "this array"} latency is not polled`}{fab ? `. Fabric ${verdictText[fab.st].toLowerCase()}, busiest port ${fab.util ?? fab.now}` : ""}</span></div>
           {cause && <div className="callout slim st-why crit"><p>{why(ls, h, dev)}</p></div>}
           <VmTable vms={vms} h={h} maxIOPS={maxIOPS} tone={tone} hostRefs={d.HostRefs ?? []} />
         </section>

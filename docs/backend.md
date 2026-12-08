@@ -97,6 +97,7 @@ Identifiers are normalised first: NAA as `naa.<lower hex>`, WWPN as lower-case c
 | OpenShift PV, PowerFlex CSI | handle `[system-]volume` | `ocp_pvs.pflex_volume` |
 | OpenShift PV, Trident | `internalName` = ONTAP FlexVol name | `ocp_pvs.ontap_volume`; LUN/namespace found in Harvest at read time |
 | UCS vHBA -> FI side | WWPN | `ucs_vhbas` |
+| NetApp LUN -> device | `naa.600a0980` + hex of the LUN serial (Harvest `lun_labels{serial_hex}`) | `ontap_luns.lun_id` |
 
 **Names repeat across systems.** Storage group names and device ids repeat across PowerMax arrays,
 PowerFlex volume and pool names across systems, ONTAP SVM, volume, LUN, node and aggregate names across
@@ -114,6 +115,19 @@ adds per-row counts (`addCounts`: `luns.vm_count`, `vms.path_count`, `vms.proble
 (`markFabrics`), runs the health checks (`runChecks`), records changes against the previous snapshot, and fills
 the FTS5 `search` table. The fabric, zone, FI and array-port hops are NOT precomputed per path: the VM page adds
 them at read time with a few small queries per HBA (`VMPath`, `addDevice`, `addFabric` in `read.go`).
+
+**NetApp in the topology (schema 10).** SANset does not poll ONTAP. Every hour the collector reads Harvest's
+`lun_labels`, `lun_size`, `volume_labels` and `volume_size` from VictoriaMetrics (`sources/ontap`) and saves
+`ontap-harvest.json` in the inventory dir. An empty answer keeps the last file. The build fills `ontap_volumes`
+and `ontap_luns`, so a NetApp device names its cluster, SVM, volume and LUN on the VM path and the LUN page,
+like a PowerMax device names its array, group and device. `luns.sys` and `luns.vol` hold the NetApp cluster or
+PowerFlex system and the volume; `luns.q` is the text the LUN list's `q` matches (NAA, array, device ids and
+names, storage groups, datastores, volumes). `?array=` takes a PowerMax serial, NetApp cluster or PowerFlex system.
+
+**Search.** One FTS5 row per VM, host, datastore, LUN, PowerMax device id, storage group, array or cluster,
+switch, switch port, PowerMax FA port, target WWPN, PowerFlex volume, NetApp SVM, volume and LUN, and PVC.
+NAAs are also indexed without `naa.`/`eui.` and WWPNs without colons. `place` says where the object lives
+(vCenter, array, cluster, fabric); hits show it, since names repeat. For the new kinds `ref` is the UI page.
 
 **When a key is missing**, the row is still written and an `issues` row says why:
 
@@ -160,6 +174,9 @@ How the API reads them (`internal/metrics/query.go`, `internal/api/estate.go`):
 - Only one call exists: `query_range` over GET, 20 s HTTP timeout. An "instant" query is a range query with
   start = end (`instant` in `estate.go`).
 - "Now" = `avg_over_time(...[15m])`. "Normal" = `quantile_over_time(0.5, ...[28d])` (7d on the neighbours page).
+  A normal needs 3 days of history (`BaselineMinAge`, `norm28` in `insights.go`): the median is kept only for
+  series with samples 3 days ago. Before that the object has no normal; the UI says "normal not known yet" and
+  the slow rule uses the limit alone. The stored baseline reruns hourly while over a tenth of objects are that young.
   "Peak" = `max_over_time(...[24h])`.
 - Range charts: VM latency (`server.go` `latency`), list sparklines (24 h at 30 min step), heatmap, capacity,
   flow trends.
@@ -169,7 +186,7 @@ How the API reads them (`internal/metrics/query.go`, `internal/api/estate.go`):
 ## 5. How "problems" are computed
 
 Thresholds come from `api.thresholds` (Settings screen), defaults in `internal/config/settings.go`:
-slow = write latency now >= 5 ms AND >= 2 x its 4-week median; port 70/90 %; TxWait 1/10 %;
+slow = write latency now >= 5 ms AND (no normal yet OR >= 2 x its 4-week median) (`slowRule`: Home, Insights, Health, lists); port 70/90 %; TxWait 1/10 %;
 FE port 50/70 %; director 60/80 %; queue 50/80 %; host I/O limit 5/25 %; IOPS jump 1.8 x
 (`internal/api/limits.go`, `isSlow` in `diagnose.go`).
 
@@ -177,14 +194,14 @@ FE port 50/70 %; director 60/80 %; queue 50/80 %; host I/O limit 5/25 %; IOPS ju
 |---|---|---|---|---|
 | Why is it slow (`diagnose.go`, `diagnose_platforms.go`) | VM path from topology.db; Aria, MDS, Unisphere, PowerFlex, Harvest metrics; flow set | Each hop gets now/normal/peak checks. Verdict order: host I/O limit, then (if a storage group is slow) FE director, FE port, pool, the group itself; then PowerFlex/ONTAP; then fabric (credit loss, slow drain, utilisation, CRC); else host/guest (host-wide, queue, CPU ready). | About 25-45 instant queries, 8 at a time, several over 28 days; one also covers every storage group of the VM's arrays | 1 min fresh, 10 min stale-while-revalidate, key = snapshot + VM, 20 s deadline |
 | VM hops (`estate.go` `loadHops`) | same, lighter | now vs normal per hop | ~10-20 queries, 4 at a time | 1 min / 10 min, key = VM |
-| Estate / home (`estate.go` `loadEstate`) | all storage groups, all VMs | slow groups; slow VMs (top 500 by latency, then their 28 d normal); cause = the VM's slowest slow group, else its host | 5 estate-wide queries incl. a 28 d median over every storage group | 1 min / 10 min, one key |
+| Estate / home (`estate.go` `loadEstate`) | all storage groups, all VMs | slow groups; slow VMs (top 500 by latency, then their 28 d normal); cause = the VM's slowest slow group, else its host | 4 estate-wide queries; group normals from the stored baseline (live 28 d median only before it exists) | 1 min / 10 min, one key |
 | Noisy neighbours (`neighbours.go`) | all SG, FE, SRP, PowerFlex series; stored baselines; SG -> FE ports from zoning (`topology/neighbours.go`) | greedy: IOPS >= 1.8 x 7-day median and +1,000; victim: slow and not greedy; resource stressed at warn % busy, SRP 2 x normal and > 3 ms, or PowerFlex rebuild | ~13-15 estate-wide queries, 7 d medians | 1 min / 10 min, one key, 40 s |
 | Fabric health (`api/fabric.go`) | all switch ports from topology.db, 4 port queries | down > CRC > slow drain (TxWait >= 1 % of the hour) > busy (>= 70/90 %, fixed in code) > logged in but not zoned | 4 estate-wide queries + 3 SQLite reads | 1 min / 10 min, key = snapshot |
 | Heatmap (`heatmap.go`) | per platform: latency, IOPS, 28 d median | cells = worst latency per 30 min / 4 h / 1 d; sort by latency or ratio to median (last 2 cells x10 when >= 2 x) | 3 range queries per platform | 1 min / 10 min per range+platform; paging and sorting done in memory |
-| Insights / off normal (`insights.go`) | stored baseline, or live 28 d median until it exists | now >= slow ratio x normal and > slow ms; plus pools filling within N days | few queries when baselines exist | 1 min / 10 min |
+| Insights / off normal (`insights.go`) | stored baseline, or live 28 d median until it exists | the slow rule (same as Home's slow groups); plus pools filling within N days | few queries when baselines exist | 1 min / 10 min |
 | Capacity (`capacity.go`) | daily max used/total per pool | straight-line fit, needs 7 days | 1 range query per platform and metric | 1 min / 10 min per window |
 | Checks (`topology/checks.go`) | topology.db | 16 SQL rules (one fabric, single HBA, not zoned, one target, fan-in, partial datastore, FI mismatch...), first-seen carried from the last build | run once per build | stored in `check_findings`; ignore rules applied per request |
-| Impact (`topology/fabric.go` `ImpactMany`) | `vm_paths` + `wwpn_hop` (+ `ucs_vhbas`) | per VM and device: all working lanes through the element = loses access; some = loses redundancy | one scan of `vm_paths` | per snapshot, max 32 answers, 1 min deadline |
+| Impact (`topology/impact.go` `ImpactMany`) | `vm_paths` + `wwpn_hop` + zones + `pmax_ports` (+ `ucs_vhbas`) | a lane is cut by its HBA side or by all its zoned array ports; per VM and device: every lane cut = loses access; some = loses redundancy | fabric tables whole, then `vm_paths` of touched hosts | per snapshot, max 32 answers, 1 min deadline |
 | Flows (`flows.go`) | MDS flow totals | ECT = rate(time)/rate(I/Os) over 10 min; normal = 7 d ending 1 h ago | few estate-wide queries, max 100,000 flows | 1 min / 10 min, key = snapshot |
 
 `cache` in `internal/api/cache.go`: identical requests share one load; an answer is fresh for 1 min, then
@@ -210,6 +227,11 @@ served up to 10 min old while one background load refreshes it; errors are not c
 | `/api/checks` | all `check_findings` rows | rules run at build | none |
 | `/api/summary`, `/api/clusters`, `/api/groups`, `/api/fabric` | SQLite aggregates | - | per snapshot |
 | `/ondemand/...` (collector) | live Unisphere / switch | - | 30 s, coalesced |
+
+Warm (`warm.go`): each API replica asks the heavy routes itself (`warmPaths`: summary, estate, insights,
+capacity, problems and health scores, report, VM list sorted by IOPS and latency) after every topology swap
+and every 5 minutes at +90 s, one at a time. People then get a cached answer: cold, these took 0.8-1.6 s
+at full scale. Home, estate and the report read stored normals, not a live 28-day median over every group.
 
 ## 7. A bad day, measured (Dec 7 2026)
 

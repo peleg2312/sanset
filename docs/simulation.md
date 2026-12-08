@@ -20,7 +20,7 @@ VictoriaMetrics at 127.0.0.1:8428 if one runs there.
 36,180 VMs of which 1,100 carry 20 to 60 RDMs, 9,740 datastores (100 of them on
 PowerFlex, the other 100 PowerFlex volumes are RDMs; one cluster in ten also has
 4 NetApp datastores and 6 NetApp RDMs, reached over FC through 2 ONTAP LIFs per
-fabric; a third of the VMs in those clusters live there), 24 PowerMax arrays on 5 Unisphere servers (57k devices, storage
+fabric; a third of the VMs in those clusters live there), 24 PowerMax arrays on 5 Unisphere servers (64k devices, 6,800 of them OpenShift PVs, storage
 groups per cluster and per RDM VM, a few hot groups per array for latency),
 12 MDS switches in 2 fabrics, 16 UCS domains under one UCS Central, 20
 PowerFlex systems, 4 OpenShift clusters with 3,100 PVs each (PowerMax and
@@ -28,12 +28,25 @@ PowerFlex CSI, one in ten Trident NVMe and one in ten Trident NFS). Six hosts ha
 VM names clash across vCenters, as on site: in every second vCenter (vc02, vc04...) about 1% of the estate's VMs
 (364 at full scale, 52 per pair of vCenters) take the name of a VM in the vCenter before it; the renamed one is slow in Aria and the other
 healthy, whatever their storage groups do (`makeClashes` in `estate.go`, `Estate.Clash`).
+`TestSimVMNameClash` (internal/api) runs them through the Aria collector and the API: VM page, list sort, diagnosis.
+Every OpenShift PV has its own volume: PowerMax PVs get new devices in `SG_OCP1..4`, PowerFlex PVs a
+volume past the ESXi and unmapped ones. Two cases on purpose (`Estate.TwoOwners`): one PowerFlex volume
+bound by PVs in clusters 1 and 2, and the first datastore's device also under a PV (check `volume_two_owners`).
+Data problems: three VMs keep an RDM no host sees (`rdm_no_hosts`), and two datastores in use are also
+an RDM of another VM of their cluster (`lun_conflict`). Every switch has two TE port channels (ISLs).
+`TestSimTopologyCases` (internal/sim) builds the topology and finds each case.
 18 ONTAP clusters behind fake Harvest exporters (plain HTTP `/metrics`, the ports after
 the sources, not in the config): 24,000 LUNs in ~6,800 LUN volumes (most sized right, some too big,
 some too small, some thick with fractional reserve, some covered by autosize), NAS volumes and SnapMirror
 destinations with their SnapMirror relationships (one lagging on the first cluster) and `volume_snapshot_count`
-(one volume with 320). The ESXi NetApp LUNs are among them (`lun_labels{serial_hex}`). A vmagent stand-in copies
+(one volume with 320). The ESXi NetApp LUNs are among them (`lun_labels{serial_hex}`). Each aggregate
+has `aggr_space_used` and `aggr_space_total` for the Capacity page. A vmagent stand-in copies
 the exporters into VictoriaMetrics every minute (`-harvest-push`, 0 turns it off).
+Reclaim cases: every tenth PowerFlex volume is mapped to no SDC (the ones ESXi uses as datastores show as
+`powerflex_unmapped_in_use` risks), plus two
+unmapped snapshots per system; 40 PowerMax devices per array in no storage group; two devices are datastores in
+two vCenters (one used in one and empty in the other, one empty in both). Unisphere reports `allocated_percent`
+and PowerFlex VTree space in use.
 
 ### Names that repeat across systems
 

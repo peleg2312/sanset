@@ -4,15 +4,28 @@
   HBAs, whether its zoneset is read, and when the inventory was taken.
 - `/fabric/{switch}`: ports, state, speed, VSAN and every WWPN logged in on
   each, named by ESXi host where it is a known HBA, flagged when in no zone.
-- `/impact?kind=switch|port|fabric|host&value=...`: "what breaks if I take
-  this down". For every VM, each device it uses is reached over one lane per
-  HBA (`vm_paths`). A lane is lost when its HBA logs in through the element
-  (`wwpn_hop`), or when the element is the VM's host. A VM **loses access**
-  when some device loses every lane, and **loses redundancy** when it keeps at
-  least one. Lanes on HBAs that no polled switch reports are counted but not
-  judged. At full scale a whole-fabric answer takes about 0.3 s.
+- `/impact?kind=...&value=...`: "what breaks if I take this down". Kinds:
+  `switch`, `port` (`switch/fc1/5`), `fabric`, `fi` (`domain/A`), `host`
+  (`vc/name`), `arrayport` (`array/FA-2D:4` or a target WWPN, also NetApp
+  LIFs) and `director` (`array/1D`). An unknown name is a 404.
+  For every VM, each device it uses is reached over one lane per HBA
+  (`vm_paths`). A lane is cut when its HBA, host or FI goes, when the switch
+  port it logs in on goes, or when every array port zoned with the HBA that
+  serves the device goes (the same targets the VM page shows). So a switch
+  reboot also cuts hosts on other switches whose array ports sit on it.
+  A VM **loses access** when some device loses every lane, and **loses
+  redundancy** when it keeps one. PowerFlex lanes go over IP (one row, WWPN
+  ""): only a host reboot takes them down. At full scale a whole-fabric
+  answer takes about 0.3 s.
 
-Not covered yet: fabric interconnects (the kuparashit `fi` field is per host,
-not per HBA; UCS Central will give the per-vHBA FI), array ports going down
-(needs the array port WWNs from Unisphere), and per-flow I/O (needs MDS SAN
-analytics).
+Transit: a lane is placed by where its two ends log in. SANset reads no FSPF
+routes or ISL peers, so it does not know which ISLs a lane crosses. When a
+switch (or ISL port) taken down has E/TE ports, and some host HBA on that
+fabric reaches its array ports on another switch with neither end on it, the
+answer says "Check first: transit lanes are not counted" with that HBA count
+(`Transit` in the answer; the change plan says "check"). If every lane has an
+end on the switch, nothing can pass through unseen and no warning shows.
+Modelling routes would need `show fspf internal route` or `show topology` per
+switch; not read today.
+
+Not covered: per-flow I/O (needs MDS SAN analytics).

@@ -4,5 +4,6 @@ export const kindTag: Record<string, [string, string]> = {
   rdm: ["RDM", "info"],
   unused: ["Unused", "warn"],
   conflict: ["Datastore and RDM", "crit"],
-  openshift: ["OpenShift only", "info"],
+  openshift: ["OpenShift", "info"],
+  no_host: ["No host", "warn"],
 };

@@ -37,3 +37,8 @@ VMs on other platforms: cluster `NA-SQL` (VMs `na-sql-NN`) has its datastores
 and RDMs on NetApp, reached over FC through the ONTAP LIFs; cluster `PF-APP`
 (VMs `pf-app-NNN`) has its datastores on PowerFlex, drawn as an IP lane (the
 ESXi SDC) instead of HBAs and switch ports.
+
+Reclaim cases (`internal/demo/reclaim.go`): two devices in no storage group, an orphan in SG_EXCH_02 (SRDF
+suspended), an orphan with an OpenShift PV, an unmapped PowerFlex volume and its snapshot, a PowerFlex volume ESXi sees with no SDC mapping
+(`vol_lost_mapping`), a PowerFlex volume bound in two OpenShift clusters (a restore PV), and two datastores
+shared by two vCenters. None shows as safe.

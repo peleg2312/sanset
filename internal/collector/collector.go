@@ -29,6 +29,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
@@ -297,6 +298,18 @@ func (c *Collector) lead(ctx context.Context) {
 			q = &metrics.VMClient{URL: u}
 		}
 		start(ctx, "insights", 15*time.Minute, 7*time.Minute, c.insightsJob(q))
+		// NetApp inventory: Harvest's LUN and volume labels, hourly, for the topology.
+		// It also runs once at start: on the hourly grid alone, a fresh install
+		// would show no NetApp for up to an hour.
+		oj := ontapJob(q, c.cfg.Collector.InventoryDir)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := oj(ctx, time.Now()); err != nil {
+				slog.Warn("ontap-inventory at start", "err", err)
+			}
+		}()
+		start(ctx, "ontap-inventory", time.Hour, 0, oj)
 	}
 	reemit := c.cfg.Collector.Reemit.Duration
 	start(ctx, "reemit", reemit, reemit/2, func(ctx context.Context, now time.Time) error {
@@ -583,26 +596,67 @@ func (c *Collector) leaderProxy(r *http.Request) http.Handler {
 // and volume's 4-week normal write latency (every 6 hours: it reads 28 days)
 // and each pool's capacity runway (every 15 minutes). Both are state series, re-emitted
 // every 5 minutes until the next run, so alerts never see a gap.
-// BaselineTimeout bounds the 6-hourly 28-day baseline queries.
+// Objects with less than api.BaselineMinAge of history get no baseline; while
+// more than a tenth of them are that young (new install), it reruns hourly.
+// BaselineTimeout bounds the 28-day baseline queries.
 const BaselineTimeout = 3 * time.Minute
+
+// ontapJob saves the ONTAP inventory Harvest reports (clusters, SVMs,
+// volumes, LUNs) to the inventory dir when it changed; the topology job then
+// links each LUN to its ESXi device. An empty answer keeps the last file:
+// a Harvest outage must not empty the NetApp side of the topology.
+func ontapJob(q ontap.Querier, dir string) sched.Job {
+	return func(ctx context.Context, now time.Time) error {
+		inv, err := ontap.FromHarvest(ctx, q, now)
+		if err != nil {
+			return err
+		}
+		metrics.Gauge("sanset_ontap_inventory_luns", float64(len(inv.LUNs)))
+		if len(inv.LUNs)+len(inv.Volumes) == 0 {
+			return nil
+		}
+		old, err := ontap.Load(dir)
+		if err == nil && old != nil && old.Hash() == inv.Hash() {
+			return nil
+		}
+		return inv.Save(dir)
+	}
+}
+
+// Baseline intervals: normal, and while history is young.
+const (
+	baselineEvery      = 6 * time.Hour
+	baselineEveryYoung = time.Hour
+)
+
+// baselineDue says whether the baseline should run again.
+func baselineDue(now, last time.Time, young, total int) bool {
+	every := baselineEvery
+	if total == 0 || young*10 > total {
+		every = baselineEveryYoung
+	}
+	return now.Sub(last) >= every
+}
 
 func (c *Collector) insightsJob(q *metrics.VMClient) sched.Job {
 	var lastBase time.Time
+	var young, total int
 	return func(ctx context.Context, now time.Time) error {
 		var all []metrics.Sample
 		var errs []error
-		if now.Sub(lastBase) >= 6*time.Hour {
+		if baselineDue(now, lastBase, young, total) {
 			// The 28-day median reads four weeks of every storage group and
 			// volume: give it longer than an interactive query.
 			bctx, cancel := context.WithTimeout(ctx, BaselineTimeout)
-			b, err := api.BaselineSamples(bctx, q, now)
+			b, y, n, err := api.BaselineSamples(bctx, q, now)
 			cancel()
 			all = append(all, b...)
 			if err == nil {
-				lastBase = now
+				lastBase, young, total = now, y, n
 			}
 			errs = append(errs, err)
 			metrics.Gauge("sanset_insights_baselines", float64(len(b)))
+			metrics.Gauge("sanset_insights_baselines_young", float64(y))
 		}
 		r, err := api.RunwaySamples(ctx, q, now)
 		all = append(all, r...)

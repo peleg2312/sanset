@@ -29,6 +29,11 @@ type Volume struct {
 	VolumeType string   `json:"volumeType"`
 	Ancestor   string   `json:"ancestorVolumeId,omitempty"` // set on snapshots
 	SDCs       []string `json:"sdcs"`                       // SDC ids
+	VTree      string   `json:"vtreeId,omitempty"`          // the volume and its snapshots
+	// AllocBytes is the space the volume holds in its pool (its VTree's
+	// netCapacityInUseInKb) when the VTree holds this volume only. Nil when
+	// not known: the gateway refused the read, or snapshots share the VTree.
+	AllocBytes *int64 `json:"alloc_bytes,omitempty"`
 }
 
 // SDC is one host running the PowerFlex client (an ESXi host or not).
@@ -133,7 +138,8 @@ func (inv *Inventory) DeviceIDs(volID string) []string {
 	return []string{"eui." + s + v, "eui." + v + s}
 }
 
-// ReadInventory reads system, pools, volumes and SDCs (4 GET calls), then SDSs and devices (2 more, best effort).
+// ReadInventory reads system, pools, volumes and SDCs (4 GET calls), then the
+// space each VTree holds (1 statistics call), SDSs and devices (3 more, best effort).
 func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, error) {
 	inv := &Inventory{Name: c.src.Name, Collected: now}
 	var systems []struct {
@@ -176,6 +182,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		inv.Volumes = append(inv.Volumes, vol)
 	}
 	sort.Slice(inv.Volumes, func(i, j int) bool { return inv.Volumes[i].ID < inv.Volumes[j].ID })
+	c.readAllocated(ctx, inv.Volumes) // best effort: without it Reclaim shows provisioned size only
 	if err := c.get(ctx, "/api/types/Sdc/instances", &inv.SDCs); err != nil {
 		return nil, err
 	}
@@ -190,6 +197,43 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		inv.Devices, inv.SDSs = devs, sdss
 	}
 	return inv, nil
+}
+
+// vtreeProps is the space a VTree (a volume and its snapshots) holds in its
+// pool. Assumed name; the probe shows whether the gateway returns it.
+var vtreeProps = []string{"netCapacityInUseInKb"}
+
+// readAllocated sets AllocBytes on each volume that is alone in its VTree,
+// from one statistics call. A refused call or a missing value leaves it nil.
+func (c *Client) readAllocated(ctx context.Context, vols []Volume) {
+	per := map[string]int{}
+	var ids []string
+	for _, v := range vols {
+		if v.VTree == "" {
+			continue
+		}
+		if per[v.VTree] == 0 {
+			ids = append(ids, v.VTree)
+		}
+		per[v.VTree]++
+	}
+	if len(ids) == 0 {
+		return
+	}
+	out := Stats{}
+	if c.query(ctx, map[string]any{"selectedStatisticsList": []selected{{"VTree", ids, vtreeProps}}}, &out) != nil {
+		return
+	}
+	for i, v := range vols {
+		if per[v.VTree] != 1 {
+			continue
+		}
+		var kb float64
+		if raw, ok := out["VTree"][v.VTree]["netCapacityInUseInKb"]; ok && json.Unmarshal(raw, &kb) == nil && kb >= 0 {
+			b := int64(kb * 1024)
+			vols[i].AllocBytes = &b
+		}
+	}
 }
 
 // BWC is PowerFlex's windowed counter: numOccured operations carrying
@@ -219,6 +263,8 @@ func (b BWC) AvgLatencyUs() (float64, bool) {
 
 var volumeProps = []string{"userDataReadBwc", "userDataWriteBwc", "userDataSdcReadLatency", "userDataSdcWriteLatency"}
 var poolProps = []string{"maxCapacityInKb", "capacityInUseInKb", "capacityAvailableForVolumeAllocationInKb",
+	// Net (usable) capacity: one copy of the 2-copy mesh mirror (docs/powerflex.md).
+	"netCapacityInUseInKb", "netUnusedCapacityInKb",
 	// User I/O and the background work that competes with it (Dell KB 000059280):
 	// rebuild after a disk or node failure, rebalance after one is added or removed.
 	"primaryReadBwc", "primaryWriteBwc",
@@ -440,20 +486,54 @@ func Samples(inv *Inventory, st Stats, now time.Time) []metrics.Sample {
 			continue
 		}
 		labels := []metrics.Label{metrics.L("instance", inv.Name), metrics.L("system", inv.System), metrics.L("pool", p.Name)}
-		for prop, name := range map[string]string{
-			"maxCapacityInKb":                          "sanset_powerflex_pool_capacity_bytes",
-			"capacityInUseInKb":                        "sanset_powerflex_pool_used_bytes",
-			"capacityAvailableForVolumeAllocationInKb": "sanset_powerflex_pool_allocatable_bytes",
-		} {
-			var kb float64
-			if json.Unmarshal(props[prop], &kb) == nil {
-				out = append(out, metrics.NewSample(name, kb*1024, now, labels...))
-			}
+		for _, c := range poolCapacity(props) {
+			out = append(out, metrics.NewSample(c.name, c.bytes, now, labels...))
 		}
 	}
 	out = append(out, poolActivity(inv, st, now)...)
 	out = append(out, diskLatency(inv, st, now)...)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+type capSample struct {
+	name  string
+	bytes float64
+}
+
+// poolCapacity reports a pool's usable capacity, not raw. maxCapacityInKb
+// and capacityInUseInKb count both copies of the mesh mirror. Usable comes
+// from the gateway's net fields (used = netCapacityInUseInKb, total = net
+// used + netUnusedCapacityInKb); without them, raw / 2 (2-copy mirror, an
+// on-site assumption: docs/powerflex.md). Raw is kept as *_raw_* metrics.
+func poolCapacity(props map[string]json.RawMessage) []capSample {
+	kb := func(prop string) (float64, bool) {
+		var v float64
+		if json.Unmarshal(props[prop], &v) != nil {
+			return 0, false
+		}
+		return v * 1024, true
+	}
+	var out []capSample
+	rawMax, okMax := kb("maxCapacityInKb")
+	rawUsed, okUsed := kb("capacityInUseInKb")
+	netUsed, okNU := kb("netCapacityInUseInKb")
+	netFree, okNF := kb("netUnusedCapacityInKb")
+	if okMax {
+		out = append(out, capSample{"sanset_powerflex_pool_raw_capacity_bytes", rawMax})
+	}
+	if okUsed {
+		out = append(out, capSample{"sanset_powerflex_pool_raw_used_bytes", rawUsed})
+	}
+	switch {
+	case okNU && okNF:
+		out = append(out, capSample{"sanset_powerflex_pool_capacity_bytes", netUsed + netFree}, capSample{"sanset_powerflex_pool_used_bytes", netUsed})
+	case okMax && okUsed:
+		out = append(out, capSample{"sanset_powerflex_pool_capacity_bytes", rawMax / 2}, capSample{"sanset_powerflex_pool_used_bytes", rawUsed / 2})
+	}
+	if v, ok := kb("capacityAvailableForVolumeAllocationInKb"); ok {
+		out = append(out, capSample{"sanset_powerflex_pool_allocatable_bytes", v}) // already net
+	}
 	return out
 }
 
@@ -595,5 +675,39 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	})
 	rec.R.Objects = res.Pull.Objects
 	rec.R.Note("samples", strconv.Itoa(len(res.Samples)))
+	c.probeNetCapacity(ctx, rec, inv)
 	return rec.Finish(err)
+}
+
+// probeNetCapacity asks, for the field check only, the net (after data
+// reduction) capacity of pools and of up to 50 VTrees, which reclaim will
+// need. Each is its own call so an unknown property cannot hide the other.
+// Best effort: noted, never failing the probe.
+func (c *Client) probeNetCapacity(ctx context.Context, rec *probe.Recorder, inv *Inventory) {
+	var pools []string
+	for _, p := range inv.Pools {
+		pools = append(pools, p.ID)
+	}
+	if len(pools) > 0 {
+		rec.Step("pool net capacity (field check)", func() (int, error) {
+			out := Stats{}
+			err := c.query(ctx, map[string]any{"selectedStatisticsList": []selected{{"StoragePool", pools, []string{"netCapacityInUseInKb", "netUnusedCapacityInKb"}}}}, &out)
+			return len(out["StoragePool"]), err
+		})
+	}
+	var vts []struct {
+		ID string `json:"id"`
+	}
+	if rec.Step("vtrees (field check)", func() (int, error) { return len(vts), c.get(ctx, "/api/types/VTree/instances", &vts) }) != nil || len(vts) == 0 {
+		return
+	}
+	ids := make([]string, 0, 50)
+	for _, v := range vts[:min(50, len(vts))] {
+		ids = append(ids, v.ID)
+	}
+	rec.Step("vtree net capacity (field check)", func() (int, error) {
+		out := Stats{}
+		err := c.query(ctx, map[string]any{"selectedStatisticsList": []selected{{"VTree", ids, []string{"netCapacityInUseInKb", "baseNetCapacityInUseInKb", "snapNetCapacityInUseInKb"}}}}, &out)
+		return len(out["VTree"]), err
+	})
 }

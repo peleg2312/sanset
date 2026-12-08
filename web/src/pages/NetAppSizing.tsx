@@ -25,7 +25,7 @@ export function NetAppSizing() {
   });
   const d = q.data;
   return (
-    <section className="pn">
+    <section className="pn" id="netapp">
       <div className="ph">
         <h2>NetApp volume sizes<span className="count">{d ? `${num(d.Checked)} volumes with LUNs, ${num(d.Fine)} sized right${d.Shrink.Bytes ? `, ${bytes(d.Shrink.Bytes)} to give back` : ""}` : ""}</span></h2>
         <div className="tools">

@@ -45,6 +45,7 @@ func TestBuildHealth(t *testing.T) {
 	in := healthInputs{
 		objs:     &topology.HealthObjects{Hosts: map[string]string{"vc1/esx1": "c1", "vc1/esx2": "c1"}, VMHosts: map[string]string{"vc1/vm1": "vc1/esx2"}},
 		arrays:   map[string]string{"0412": "unis01", "0500": "unis02"},
+		ontap:    map[string]string{"ntap-01": "harvest", "ntap-02": "harvest"}, // ntap-02: no capacity, no latency, still counted
 		switches: []topology.Switch{{Name: "mds-a"}, {Name: "mds-b"}},
 		findings: []topology.Finding{
 			{Check: "host_one_fabric", Object: "vc1/esx1", Detail: "fabric A only", Refs: []string{"host:vc1/esx1"}},
@@ -96,8 +97,11 @@ func TestBuildHealth(t *testing.T) {
 			t.Fatalf("not worst first at %d", i)
 		}
 	}
-	if len(set.all) != 7 {
-		t.Errorf("%d objects, want 7", len(set.all))
+	if o := get(hkNetApp, "ntap-02"); o.Score != 100 {
+		t.Errorf("cluster known from the topology only: %+v", o)
+	}
+	if len(set.all) != 8 {
+		t.Errorf("%d objects, want 8", len(set.all))
 	}
 }
 
@@ -134,5 +138,22 @@ func TestSortHealth(t *testing.T) {
 	}
 	if names(all) != "b,a,C,d" {
 		t.Errorf("sortHealth changed its input: %s", names(all))
+	}
+}
+
+// A storage group slow with no normal yet counts on Health as on Home, and
+// the detail says the normal is not known (not "0.0x its normal 0.0 ms").
+func TestBuildHealthNoNormal(t *testing.T) {
+	set := buildHealth(healthInputs{
+		arrays: map[string]string{"0412": "unis01"},
+		ins:    &insightsResp{SlowRatio: 2, offAll: []OffNormal{{Kind: "sg", System: "0412", ID: "SG_NEW", NowMs: 9, NoNormal: true}}},
+		notes:  map[string][]string{},
+	})
+	o := set.by[hkey(hkPowerMax, "0412")]
+	if o == nil || o.Color == "good" || len(o.Deductions) != 1 {
+		t.Fatalf("0412: %+v", o)
+	}
+	if d := o.Deductions[0].Detail; !strings.Contains(d, "normal not known yet") {
+		t.Errorf("detail %q", d)
 	}
 }

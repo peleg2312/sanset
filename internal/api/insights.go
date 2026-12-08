@@ -2,9 +2,9 @@ package api
 
 // Insights: what stands out now, without anyone asking about one VM.
 //
-//   - Off normal: storage groups, PowerFlex volumes and NetApp volumes whose
-//     write latency over the last 15 minutes is at least lim().SlowRatio times
-//     their normal and over lim().SlowMs. "Normal" is the 4-week median, the same
+//   - Off normal: storage groups, PowerFlex volumes and NetApp volumes slow by
+//     the one rule (slowRule): write latency over the last 15 minutes over
+//     lim().SlowMs and, when the normal is known, lim().SlowRatio times it. "Normal" is the 4-week median, the same
 //     baseline the VM diagnosis uses. The collector precomputes it every six
 //     hours as sanset_baseline_write_latency_ms (BaselineSamples), so this
 //     page reads a few thousand stored numbers instead of 28 days of samples;
@@ -65,7 +65,29 @@ func (f baseFamily) key(l map[string]string) string {
 }
 
 func (f baseFamily) normalQuery() string {
-	return f.scale(fmt.Sprintf("max by (%s) (quantile_over_time(0.5, %s[28d]))", f.by(), f.Metric))
+	return f.scale(norm28(fmt.Sprintf("max by (%s) (quantile_over_time(0.5, %s[28d]))", f.by(), f.Metric)))
+}
+
+// recentQuery counts the objects that reported in the last hour.
+func (f baseFamily) recentQuery() string {
+	return fmt.Sprintf("count(max by (%s) (last_over_time(%s[1h])))", f.by(), f.Metric)
+}
+
+// BaselineMinAge is how much history an object needs before its 4-week
+// median counts as its normal. A median of the first minutes or hours is
+// not a normal: one storage group stored 14.57 ms from its first minutes
+// against a real 28-day median of 0.51 ms. Without it an object has no
+// normal ("normal not known yet") and is judged by the slow limit alone.
+const BaselineMinAge = 72 * time.Hour
+
+// norm28 keeps a 4-week median only for series that already had samples
+// BaselineMinAge ago. q holds "quantile_over_time(0.5, SEL[28d])" once; the
+// same text with count_over_time(SEL[1d] offset 3d) is the age test, so the
+// labels of both sides match for "and".
+func norm28(q string) string {
+	age := strings.Replace(q, "quantile_over_time(0.5, ", "count_over_time(", 1)
+	age = strings.Replace(age, "[28d]", fmt.Sprintf("[1d] offset %dh", int(BaselineMinAge.Hours())), 1)
+	return "(" + q + ") and (" + age + ")"
 }
 
 func (f baseFamily) nowQuery() string {
@@ -74,15 +96,27 @@ func (f baseFamily) nowQuery() string {
 
 // BaselineSamples computes every family's 4-week median write latency, for
 // the collector to store (state series: re-emitted until the next run).
-func BaselineSamples(ctx context.Context, vc *VMClient, now time.Time) ([]metrics.Sample, error) {
-	var out []metrics.Sample
+// Objects with less than BaselineMinAge of history get none. young is how
+// many objects reported in the last hour but have no baseline yet: while it
+// is a large share the collector recomputes sooner.
+func BaselineSamples(ctx context.Context, vc *VMClient, now time.Time) (out []metrics.Sample, young, total int, err error) {
 	var errs []error
+	recent := func(q string) int {
+		ser, err := vc.QueryRange(ctx, q, now, now, time.Minute)
+		if err != nil || len(ser) == 0 || len(ser[0].Points) == 0 {
+			return 0
+		}
+		return int(ser[0].Points[len(ser[0].Points)-1][1])
+	}
 	for _, f := range baseFamilies {
 		ser, err := vc.QueryRange(ctx, f.normalQuery(), now, now, time.Minute)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", f.Kind, err))
 			continue
 		}
+		n := recent(f.recentQuery())
+		total += n
+		young += max(0, n-len(ser))
 		for _, x := range ser {
 			n := len(x.Points)
 			if n == 0 || math.IsNaN(x.Points[n-1][1]) {
@@ -96,9 +130,13 @@ func BaselineSamples(ctx context.Context, vc *VMClient, now time.Time) ([]metric
 	// VMs too (kind "vm", system = vCenter, id = vCenter/name, vmKey): on a bad day thousands of VMs are
 	// over the slow limit and /api/estate needs each one's normal to tell
 	// slow from always-high; live, that is one 28-day query per minute.
-	ser, err := vc.QueryRange(ctx, vmNormalQuery, now, now, time.Minute)
-	if err != nil {
-		errs = append(errs, fmt.Errorf("vm: %w", err))
+	ser, verr := vc.QueryRange(ctx, vmNormalQuery, now, now, time.Minute)
+	if verr != nil {
+		errs = append(errs, fmt.Errorf("vm: %w", verr))
+	} else {
+		n := recent("count(max by (vc, vm) (last_over_time(sanset_vm_write_latency_ms[1h])))")
+		total += n
+		young += max(0, n-len(ser))
 	}
 	for _, x := range ser {
 		n := len(x.Points)
@@ -110,11 +148,11 @@ func BaselineSamples(ctx context.Context, vc *VMClient, now time.Time) ([]metric
 		out = append(out, metrics.NewSample(BaselineMetric, x.Points[n-1][1], now,
 			metrics.L("kind", "vm"), metrics.L("system", x.Labels["vc"]), metrics.L("id", vmKeyOf(x.Labels))))
 	}
-	return out, errors.Join(errs...)
+	return out, young, total, errors.Join(errs...)
 }
 
-// vmNormalQuery is every VM's 4-week median write latency.
-const vmNormalQuery = "max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms[28d]))"
+// vmNormalQuery is every VM's 4-week median write latency (old enough VMs only).
+var vmNormalQuery = norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms[28d]))")
 
 // baselineVMKey is the VM key of a stored VM baseline. Baselines stored
 // before VMs were keyed by vCenter have id = name: read as "/name".
@@ -123,6 +161,41 @@ func baselineVMKey(l map[string]string) string {
 		return id
 	}
 	return vmKey("", l["id"])
+}
+
+// slowRule is the one slow rule for Home, Insights, Health and the lists:
+// write latency now at least lim().SlowMs and, when its normal is known, at
+// least lim().SlowRatio times that normal. Without a normal (too little
+// history) the limit alone decides.
+func slowRule(now, normal float64, known bool) bool {
+	return now >= lim().SlowMs && (!known || now >= lim().SlowRatio*normal)
+}
+
+// storedNormals reads the collector's stored baselines of the storage
+// families (not VMs), keyed kind\x00system\x00id.
+func (s *Server) storedNormals(ctx context.Context) (map[string]float64, error) {
+	return s.instant(ctx, `last_over_time(`+BaselineMetric+`{kind!="vm"}[12h])`, func(l map[string]string) string {
+		return l["kind"] + "\x00" + l["system"] + "\x00" + l["id"]
+	})
+}
+
+// groupNormals are the PowerMax storage groups' normals keyed array/id:
+// stored, else computed live (both only for groups old enough to have one).
+func (s *Server) groupNormals(ctx context.Context) (map[string]float64, error) {
+	stored, err := s.storedNormals(ctx)
+	out := map[string]float64{}
+	if err == nil {
+		for k, v := range stored {
+			if kind, rest, _ := strings.Cut(k, "\x00"); kind == "sg" {
+				sys, id, _ := strings.Cut(rest, "\x00")
+				out[sys+"/"+id] = v
+			}
+		}
+	}
+	if len(out) > 0 {
+		return out, nil
+	}
+	return s.instant(ctx, baseFamilies[0].normalQuery(), func(l map[string]string) string { return l["array"] + "/" + l["id"] })
 }
 
 // RunwaySamples turns the capacity trend into series Grafana can alert on.
@@ -151,6 +224,9 @@ func RunwaySamples(ctx context.Context, vc *VMClient, now time.Time) ([]metrics.
 type OffNormal struct {
 	Kind, Label, System, ID string
 	NowMs, NormalMs, Ratio  float64
+	// NoNormal: too little history for a normal (BaselineMinAge); slow by
+	// the limit alone. NormalMs and Ratio are 0.
+	NoNormal bool `json:",omitempty"`
 }
 
 type insightsResp struct {
@@ -213,9 +289,7 @@ func (s *Server) loadInsights(ctx context.Context) (*insightsResp, error) {
 		}
 	}}
 	// Stored baselines first: one cheap read for every family.
-	stored, serr := s.instant(ctx, `last_over_time(`+BaselineMetric+`[12h])`, func(l map[string]string) string {
-		return l["kind"] + "\x00" + l["system"] + "\x00" + l["id"]
-	})
+	stored, serr := s.storedNormals(ctx)
 	out.BaselineFrom = "stored"
 	if serr != nil || len(stored) == 0 {
 		out.BaselineFrom = "computed"
@@ -244,17 +318,21 @@ func (s *Server) loadInsights(ctx context.Context) (*insightsResp, error) {
 			continue
 		}
 		for k, now := range nows[i] {
+			// Home's rule: over the limit and, when known, SlowRatio x normal.
 			norm, ok := norms[i][k]
-			if !ok || now < lim().SlowMs || now < lim().SlowRatio*norm {
+			if !slowRule(now, norm, ok) {
 				continue
 			}
 			sys, id, _ := strings.Cut(k, "\x00")
-			ratio := math.Inf(1)
-			if norm > 0 {
-				ratio = now / norm
+			o := OffNormal{Kind: f.Kind, Label: f.Label, System: sys, ID: id, NowMs: round2(now), NoNormal: !ok}
+			if ok {
+				ratio := math.Inf(1)
+				if norm > 0 {
+					ratio = now / norm
+				}
+				o.NormalMs, o.Ratio = round2(norm), math.Round(math.Min(ratio, 999)*10)/10
 			}
-			out.OffNormal = append(out.OffNormal, OffNormal{Kind: f.Kind, Label: f.Label, System: sys, ID: id,
-				NowMs: round2(now), NormalMs: round2(norm), Ratio: math.Round(math.Min(ratio, 999)*10) / 10})
+			out.OffNormal = append(out.OffNormal, o)
 		}
 	}
 	sort.Slice(out.OffNormal, func(i, j int) bool {

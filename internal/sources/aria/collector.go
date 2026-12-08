@@ -19,11 +19,12 @@ import (
 type Collector struct {
 	c         *Client
 	MaxRefill time.Duration // how far back a refill may reach, default 24h
-	// RefillStep caps the window one cycle asks for, default 30m. A refill of
-	// a day for 18k VMs in one cycle is ~40M samples (over 10 GB) and ran the
-	// collector out of memory in the full-scale simulation; a 1-hour step
-	// peaked at 700 MB per Aria, 30 minutes at about 350 MB. A day is caught
-	// up in about four hours of normal cycles.
+	// RefillStep caps the refill window one cycle asks for, default 30m. A
+	// refill of a day for 18k VMs in one cycle is ~40M samples (over 10 GB)
+	// and ran the collector out of memory in the full-scale simulation; a
+	// 1-hour step peaked at 700 MB per Aria, 30 minutes at about 350 MB.
+	// Each cycle pulls the current window first and then one refill step if
+	// time is left, so current data keeps flowing during a catch-up.
 	RefillStep time.Duration
 	// VCNames returns the kuparashit vCenter names (the topology's), which
 	// each VM's Aria vCenter is matched to; nil leaves every vc empty unless
@@ -37,6 +38,8 @@ type Collector struct {
 	vcKey    string            // the names and adapters vcOf was built from
 	vcOf     map[string]string // lower-case VMEntityVCID -> kuparashit vCenter name
 	lastEnd  time.Time         // newest source timestamp stored so far
+	gapFrom  time.Time         // pending refill range [gapFrom, gapTo); zero when none
+	gapTo    time.Time
 	refill   atomic.Pointer[time.Time]
 }
 
@@ -56,7 +59,7 @@ type Result struct {
 	Pull    metrics.PullResult
 }
 
-// Cycle pulls everything from the last stored sample to now.
+// Cycle pulls the current window, then refills older gaps with the time left.
 func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) {
 	src := col.c.src
 	c0 := col.c.http.Stats()
@@ -102,33 +105,41 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	r.State = append(r.State, metrics.NewSample("sanset_aria_resources", float64(len(col.res)), now,
 		metrics.L("instance", src.Name), metrics.L("kind", src.Aria.ResourceKind)))
 
-	if t := col.refill.Swap(nil); t != nil && (col.lastEnd.IsZero() || t.Before(col.lastEnd)) {
-		col.lastEnd = *t
-	}
-	// Window: from the newest stored sample (refill after an outage), capped.
-	// It overlaps one interval because resources publish at slightly different
-	// times; VictoriaMetrics stores a repeated (series, timestamp) once.
-	begin := col.lastEnd.Add(-src.Interval.Duration)
-	if col.lastEnd.IsZero() {
-		begin = now.Add(-2 * src.Interval.Duration)
-	}
-	if floor := now.Add(-col.MaxRefill); begin.Before(floor) {
-		begin = floor
-	}
-
-	end := now
-	if col.RefillStep > 0 && end.Sub(begin) > col.RefillStep {
-		end = begin.Add(col.RefillStep) // catching up: one step per cycle
-	}
-
+	iv := src.Interval.Duration
 	ids := make([]string, len(col.res))
 	for i, x := range col.res {
 		ids[i] = x.ID
 	}
-	samples, missing, done, total, err := col.fetch(ctx, ids, begin, end)
+
+	// Current first. After an outage the current window is the last two
+	// intervals; the older part becomes a refill gap, pulled below with the
+	// time left in this cycle. Current data never waits behind a refill.
+	begin := col.lastEnd.Add(-iv) // one interval overlap: resources publish at slightly different times
+	if col.lastEnd.IsZero() {
+		begin = now.Add(-2 * iv)
+	}
+	if cur := now.Add(-2 * iv); col.RefillStep > 0 && now.Sub(begin) > col.RefillStep {
+		col.addGap(begin, cur)
+		begin = cur
+	}
+	if t := col.refill.Swap(nil); t != nil {
+		col.addGap(*t, begin)
+	}
+	if col.gapTo.After(begin) {
+		col.gapTo = begin
+	}
+	if floor := now.Add(-col.MaxRefill); col.gapFrom.Before(floor) {
+		col.gapFrom = floor
+	}
+	if !col.gapFrom.Before(col.gapTo) {
+		col.gapFrom, col.gapTo = time.Time{}, time.Time{}
+	}
+
+	t1 := time.Now()
+	samples, missing, done, total, err := col.fetch(ctx, ids, begin, now)
 	// No-gap rule 4: re-fetch resources that came back empty, once.
 	if err == nil && len(missing) > 0 {
-		more, still, _, _, err2 := col.fetch(ctx, missing, begin, end)
+		more, still, _, _, err2 := col.fetch(ctx, missing, begin, now)
 		samples = append(samples, more...)
 		missing, err = still, err2
 	}
@@ -136,23 +147,78 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	r.Pull.Objects = len(ids) - len(missing)
 	r.State = append(r.State, metrics.NewSample("sanset_pull_missing_objects", float64(len(missing)), now,
 		metrics.L("source", config.TypeAria), metrics.L("instance", src.Name)))
+	r.Samples = col.append(r.Samples, samples, err == nil)
+	if err != nil {
+		// The window does not move; the next cycle asks again from the same
+		// point (and turns it into a refill gap if it grew too long).
+		return finish(err)
+	}
 
-	for _, s := range samples {
+	// Refill with what is left: one step of at most RefillStep, oldest first,
+	// only if the time left before the cycle deadline covers its estimate.
+	if !col.gapFrom.IsZero() && col.refillFits(ctx, time.Since(t1), now.Sub(begin)) {
+		end := col.gapFrom.Add(col.RefillStep)
+		if col.RefillStep <= 0 || end.After(col.gapTo) {
+			end = col.gapTo
+		}
+		old, _, _, _, rerr := col.fetch(ctx, ids, col.gapFrom, end)
+		r.Samples = col.append(r.Samples, old, false)
+		if rerr != nil {
+			// Current data is in; the refill tries the same step next cycle.
+			slog.Warn("aria refill step", "source", src.Name, "from", col.gapFrom, "to", end, "err", rerr)
+		} else if col.gapFrom = end; !col.gapFrom.Before(col.gapTo) {
+			col.gapFrom, col.gapTo = time.Time{}, time.Time{}
+		}
+	}
+	behind := 0.0
+	if !col.gapFrom.IsZero() {
+		behind = col.gapTo.Sub(col.gapFrom).Seconds()
+	}
+	r.State = append(r.State, metrics.NewSample("sanset_pull_refill_pending_seconds", behind, now,
+		metrics.L("source", config.TypeAria), metrics.L("instance", src.Name)))
+	return finish(nil)
+}
+
+// addGap widens the pending refill range to cover [from, to).
+func (col *Collector) addGap(from, to time.Time) {
+	if !from.Before(to) {
+		return
+	}
+	if col.gapFrom.IsZero() || from.Before(col.gapFrom) {
+		col.gapFrom = from
+	}
+	if to.After(col.gapTo) {
+		col.gapTo = to
+	}
+}
+
+// refillFits says whether a refill step should start. Its cost is estimated
+// from the current pull, scaled by window length (a 30-minute step against a
+// 10-minute current window costs about three times as much).
+func (col *Collector) refillFits(ctx context.Context, took, curWin time.Duration) bool {
+	dl, ok := ctx.Deadline()
+	if !ok {
+		return true
+	}
+	est := took
+	if curWin > 0 && col.RefillStep > curWin {
+		est = time.Duration(float64(took) * float64(col.RefillStep) / float64(curWin))
+	}
+	return time.Until(dl) > est
+}
+
+// append converts samples and, for current data, moves lastEnd forward.
+func (col *Collector) append(out []metrics.Sample, in []Sample, current bool) []metrics.Sample {
+	src := col.c.src
+	for _, s := range in {
 		res := col.byID[s.ResourceID]
-		r.Samples = append(r.Samples, metrics.NewSample(MetricName(s.Key), s.Value, s.Time,
+		out = append(out, metrics.NewSample(MetricName(s.Key), s.Value, s.Time,
 			metrics.L("vm", res.Name), metrics.L("vc", col.VC(res)), metrics.L("aria_id", s.ResourceID), metrics.L("instance", src.Name)))
-		if s.Time.After(col.lastEnd) && err == nil {
+		if current && s.Time.After(col.lastEnd) {
 			col.lastEnd = s.Time
 		}
 	}
-	// A catch-up step moves on even if Aria had nothing in it (it may not
-	// keep 5-minute data that far back), or the refill would never finish.
-	if err == nil && end.Before(now) && end.After(col.lastEnd) {
-		col.lastEnd = end
-	}
-	// Only advance the window when every batch succeeded; otherwise the next
-	// cycle asks again from the same point and refills.
-	return finish(err)
+	return out
 }
 
 // VC is the kuparashit vCenter name of a VM resource, "" when unknown.

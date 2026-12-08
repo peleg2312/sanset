@@ -202,6 +202,13 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 		defer gz.Close()
 		r = gz
 	}
+	if obs := observerFrom(ctx); obs != nil {
+		tee := &capped{max: MaxObserved}
+		r = io.TeeReader(r, tee)
+		defer func() {
+			obs.Observe(Response{Method: method, Path: path, Status: resp.StatusCode, Body: tee.b, Truncated: tee.over, XML: isXML})
+		}()
+	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		msg, _ := io.ReadAll(io.LimitReader(r, 512))

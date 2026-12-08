@@ -59,6 +59,12 @@ var healthCats = []string{catPerf, catCap, catConfig, catProt, catComp}
 // Points each open issue deducts, by severity.
 var sevPoints = map[string]int{"crit": 30, "warn": 10, "info": 2}
 
+// Pool used share that is critical (Home lists it whatever its growth) and warning.
+const (
+	poolFullCrit = 0.95
+	poolFullWarn = 0.85
+)
+
 // Colour bands (CloudIQ): good 95-100, fair 71-94, poor 0-70.
 const (
 	healthGood = 95
@@ -136,12 +142,59 @@ func scoreObject(ds []HealthDeduction) (score int, cats []HealthCategory, color,
 	return score, cats, color, worst
 }
 
+// storageCheckCat is the category of each storage-area check: two owners on
+// one volume is data protection (Home lists it), the rest configuration.
+var storageCheckCat = map[string]string{"volume_two_owners": catProt}
+
+// storageFindings charges storage-area check findings to the arrays and
+// systems they name (refs array:, pflex:, ontap:), one deduction per system
+// and check.
+func storageFindings(meta map[string]topology.Check, fs []topology.Finding, add func(kind, name string, d HealthDeduction)) {
+	type grp struct {
+		kind, name string
+		c          topology.Check
+		first      topology.Finding
+		n          int
+	}
+	g := map[string]*grp{}
+	var order []string
+	for _, f := range fs {
+		c := meta[f.Check]
+		if c.Area != "storage" {
+			continue
+		}
+		for _, r := range f.Refs {
+			k, v, _ := strings.Cut(r, ":")
+			kind := map[string]string{"array": hkPowerMax, "pflex": hkPowerFlex, "ontap": hkNetApp}[k]
+			if kind == "" || v == "" {
+				continue
+			}
+			key := kind + "\x00" + v + "\x00" + c.ID
+			if g[key] == nil {
+				g[key] = &grp{kind: kind, name: v, c: c, first: f}
+				order = append(order, key)
+			}
+			g[key].n++
+		}
+	}
+	for _, k := range order {
+		x := g[k]
+		title := x.c.Title
+		if x.n > 1 {
+			title = fmt.Sprintf("%s (%d)", title, x.n)
+		}
+		add(x.kind, x.name, HealthDeduction{Category: cmp.Or(storageCheckCat[x.c.ID], catConfig), Severity: x.c.Severity, Rule: "check:" + x.c.ID,
+			Title: title, Detail: x.first.Object + ": " + x.first.Detail, Link: "/checks?open=" + x.c.ID})
+	}
+}
+
 // healthInputs are the cached answers a score is built from. A nil field
 // was not read (no metrics store, or its load failed: see notes).
 type healthInputs struct {
 	objs     *topology.HealthObjects
 	arrays   map[string]string // PowerMax serial -> Unisphere source
 	pflex    map[string]string // PowerFlex system -> source
+	ontap    map[string]string // NetApp cluster -> "harvest" (topology, from Harvest's labels)
 	switches []topology.Switch
 	findings []topology.Finding // open ones (ignored findings left out)
 	est      *Estate
@@ -216,6 +269,9 @@ func buildHealth(in healthInputs) *healthSet {
 	for p := range in.pflex {
 		obj(hkPowerFlex, p)
 	}
+	for c := range in.ontap {
+		obj(hkNetApp, c)
+	}
 	for _, sw := range in.switches {
 		obj(hkSwitch, sw.Name)
 	}
@@ -227,7 +283,8 @@ func buildHealth(in healthInputs) *healthSet {
 		}
 	}
 
-	// Arrays: storage off its normal (Insights' rule, all of them, not the 15 shown).
+	// Arrays: slow storage (the one slow rule Home and Insights use, all of
+	// them, not the 15 shown).
 	if in.ins != nil {
 		type tally struct {
 			n     int
@@ -244,7 +301,7 @@ func buildHealth(in healthInputs) *healthSet {
 				order = append(order, k)
 			}
 			x.n++
-			if o.Ratio > x.worst.Ratio {
+			if o.Ratio > x.worst.Ratio || x.worst.NoNormal && !o.NoNormal || x.worst.NoNormal && o.NowMs > x.worst.NowMs {
 				x.worst = o
 			}
 		}
@@ -268,8 +325,11 @@ func buildHealth(in healthInputs) *healthSet {
 				link += url.QueryEscape(x.worst.System)
 			}
 			title := fmt.Sprintf("%s slow", nWord(x.n, f.what))
-			add(f.kind, x.worst.System, HealthDeduction{Category: catPerf, Severity: sev, Rule: "slow_storage", Title: title, Link: link,
-				Detail: fmt.Sprintf("%s: %.1f ms write latency, %.1fx its normal %.1f ms", x.worst.ID, x.worst.NowMs, x.worst.Ratio, x.worst.NormalMs)})
+			detail := fmt.Sprintf("%s: %.1f ms write latency, %.1fx its normal %.1f ms", x.worst.ID, x.worst.NowMs, x.worst.Ratio, x.worst.NormalMs)
+			if x.worst.NoNormal {
+				detail = fmt.Sprintf("%s: %.1f ms write latency, normal not known yet", x.worst.ID, x.worst.NowMs)
+			}
+			add(f.kind, x.worst.System, HealthDeduction{Category: catPerf, Severity: sev, Rule: "slow_storage", Title: title, Link: link, Detail: detail})
 		}
 	}
 
@@ -325,15 +385,19 @@ func buildHealth(in healthInputs) *healthSet {
 			switch {
 			case p.DaysLeft != nil && *p.DaysLeft <= 30:
 				sev, detail = "crit", fmt.Sprintf("full in %.0f days at its growth (%.0f%% used)", *p.DaysLeft, used*100)
-			case used >= 0.95:
+			case used >= poolFullCrit:
 				sev, detail = "crit", fmt.Sprintf("%.0f%% used", used*100)
 			case p.DaysLeft != nil && *p.DaysLeft <= 90:
 				sev, detail = "warn", fmt.Sprintf("full in %.0f days at its growth (%.0f%% used)", *p.DaysLeft, used*100)
-			case used >= 0.85:
+			case used >= poolFullWarn:
 				sev, detail = "warn", fmt.Sprintf("%.0f%% used", used*100)
 			}
 			if sev != "" {
-				add(kind, p.Array, HealthDeduction{Category: catCap, Severity: sev, Rule: "pool_runway", Title: "Pool " + p.Name + " filling up", Detail: detail, Link: "/capacity"})
+				title := "Pool " + p.Name + " filling up"
+				if used >= poolFullCrit {
+					title = fmt.Sprintf("Pool %s %.0f%% full", p.Name, used*100)
+				}
+				add(kind, p.Array, HealthDeduction{Category: catCap, Severity: sev, Rule: "pool_runway", Title: title, Detail: detail, Link: "/capacity"})
 			}
 		}
 	}
@@ -552,6 +616,9 @@ func buildHealth(in healthInputs) *healthSet {
 		g := map[string]*grp{}
 		var order []string
 		for _, f := range in.findings {
+			if meta[f.Check].Area == "storage" {
+				continue // storageFindings
+			}
 			host := ""
 			for _, r := range f.Refs {
 				if h, ok := strings.CutPrefix(r, "host:"); ok {
@@ -586,6 +653,7 @@ func buildHealth(in healthInputs) *healthSet {
 			}
 			add(hkHost, host, HealthDeduction{Category: catConfig, Severity: c.Severity, Rule: "check:" + c.ID, Title: title, Detail: detail, Link: "/checks"})
 		}
+		storageFindings(meta, in.findings, add)
 	}
 
 	// Hosts: slow VMs with nothing slow on the array (the host side or its links).
@@ -720,9 +788,9 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 		func() {
 			so, err := t.SourceObjects(ctx)
 			if err == nil {
-				in.arrays, in.pflex = so.Arrays, so.PowerFlex
+				in.arrays, in.pflex, in.ontap = so.Arrays, so.PowerFlex, so.ONTAP
 			}
-			note("arrays", err, hkPowerMax, hkPowerFlex)
+			note("arrays", err, hkPowerMax, hkPowerFlex, hkNetApp)
 		},
 		func() {
 			var err error
