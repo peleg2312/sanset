@@ -28,10 +28,10 @@ import (
 
 // AdvisoryConf is where the pack is kept and which keys may sign one.
 type AdvisoryConf struct {
-	Store SettingsStore                         // shared by every api pod (a ConfigMap)
-	Keys  func() ([]ed25519.PublicKey, error)   // trusted signing keys
-	Demo  bool                                  // the sample pack, in memory
-	Off   string                                // why the page cannot load packs ("" = it can)
+	Store SettingsStore                       // shared by every api pod (a ConfigMap)
+	Keys  func() ([]ed25519.PublicKey, error) // trusted signing keys
+	Demo  bool                                // the sample pack, in memory
+	Off   string                              // why the page cannot load packs ("" = it can)
 
 	mu    sync.Mutex
 	at    time.Time
@@ -41,10 +41,10 @@ type AdvisoryConf struct {
 
 // advState is what the store keeps: the verified pack and the drafts.
 type advState struct {
-	Pack     *advisory.Pack        `json:"pack,omitempty"`
-	LoadedAt time.Time             `json:"loaded_at"`
-	LoadedBy string                `json:"loaded_by"`
-	Drafts   map[string]*advDraft  `json:"drafts"` // by doc id
+	Pack     *advisory.Pack       `json:"pack,omitempty"`
+	LoadedAt time.Time            `json:"loaded_at"`
+	LoadedBy string               `json:"loaded_by"`
+	Drafts   map[string]*advDraft `json:"drafts"` // by doc id
 }
 
 // advDraft is a model-drafted rule and what an admin did with it. Only an

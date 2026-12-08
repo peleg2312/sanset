@@ -23,6 +23,7 @@ type advEstateSet struct {
 //     array details, read with the hourly inventory);
 //   - MDS, PowerFlex, UCS Central: sanset_source_info{version};
 //   - ONTAP: Harvest's node_labels{version} (assumption: docs/advisories.md).
+//
 // Features: SRDF and SnapVX from the replication state, SAN Analytics and
 // port speeds from the topology. ESXi builds and HBA firmware are not polled.
 func (s *Server) advEstate(ctx context.Context) (*advEstateSet, error) {

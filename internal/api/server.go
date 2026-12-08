@@ -71,12 +71,12 @@ type Server struct {
 	upgradeFrom config.Upgrade // what upgradeAuto was built from
 	// Advisories is the signed advisory pack (advisories.go). nil: built from
 	// config.yaml's api.advisories (read through Settings.Base), or the demo's sample.
-	Advisories *AdvisoryConf
-	advMu      sync.Mutex
-	advAuto    *AdvisoryConf
-	advFrom    config.Advisories
-	advCache   cache[*advEstateSet] // versions of every object, 5 minutes
-	ransomCache cache[*ransomSet]   // ransomware signals (ransomware.go)
+	Advisories  *AdvisoryConf
+	advMu       sync.Mutex
+	advAuto     *AdvisoryConf
+	advFrom     config.Advisories
+	advCache    cache[*advEstateSet] // versions of every object, 5 minutes
+	ransomCache cache[*ransomSet]    // ransomware signals (ransomware.go)
 
 	routes http.Handler // the /api routes without sign-in, for tools run in-process
 
