@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/peleg2312/sanset/internal/demo"
@@ -148,6 +149,18 @@ func TestVMNameClash(t *testing.T) {
 	}
 	if x := st[name]; x == nil || x.Write != nil {
 		t.Errorf("bare shared name answered %+v: it could be either VM", x)
+	}
+
+	// Ask without a model answers for both, saying which vCenter, the slow one first.
+	var ask askResp
+	post(t, h, "/api/ai/ask", askReq{Question: "why is " + name + " slow"}, &ask)
+	ia, ib := strings.Index(ask.Answer, "in "+a.VC+":"), strings.Index(ask.Answer, "in "+b.VC+":")
+	if !strings.HasPrefix(ask.Answer, "2 VMs are named "+name) || ia < 0 || ib < ia {
+		t.Errorf("ask with a shared name: %s", ask.Answer)
+	}
+	post(t, h, "/api/ai/ask", askReq{Question: "why is " + name + " in " + b.VC + " slow"}, &ask)
+	if !strings.HasPrefix(ask.Answer, name+": ") || len(ask.Steps) == 0 || ask.Steps[len(ask.Steps)-1].Args["vcenter"] != b.VC {
+		t.Errorf("ask naming the vCenter: %s %+v", ask.Answer, ask.Steps)
 	}
 
 	var list struct {

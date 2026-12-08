@@ -161,6 +161,16 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "problems", Title: "Open problems (critical)",
+		Uses: []string{config.TypeUnisphere, config.TypePowerFlex, config.TypeMDS},
+		Description: "The critical problems Home lists beyond slow storage: replication, switch health, full pools, failed parts, " +
+			"each grouped over the systems that have it. Use with slow_now and sources for 'what is wrong right now'.",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/problems", nil)
+		},
+	},
+	{
 		Name: "insights", Title: "Off normal and filling up",
 		Uses: []string{config.TypeUnisphere, config.TypePowerFlex},
 		Description: "What stands out now: storage groups, PowerFlex volumes and NetApp volumes whose write latency is several times their " +
