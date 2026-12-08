@@ -12,7 +12,7 @@ const rowKind: Record<WIRow["Kind"], string> = { pool: "Capacity", fedir: "FE di
 const stateCls: Record<string, string> = { bad: "crit", warn: "warn", ok: "ok", nodata: "info", info: "info" };
 const verdictCls: Record<WhatIfResp["Verdict"], string> = { over: "crit", tight: "warn", fits: "ok", unknown: "" };
 const verdictWord: Record<WhatIfResp["Verdict"], string> = { over: "Does not fit", tight: "Tight", fits: "Fits", unknown: "Not enough data" };
-const fitText: Record<WICandidate["Fit"], string> = { both: "Both fabrics", one: "One fabric", none: "Not zoned", "n/a": "—" };
+const fitText: Record<WICandidate["Fit"], string> = { both: "Both fabrics", one: "One fabric", none: "Not zoned", "n/a": "Not checked" };
 
 const shortArr = (a: string) => (/^\d{8,}$/.test(a) ? `…${a.slice(-4)}` : a);
 const pct = (v?: number | null) => (v == null ? "—" : `${v.toFixed(0)}%`);
@@ -106,7 +106,7 @@ function Rows({ rows }: { rows: WIRow[] }) {
   }, [rows]);
   return (
     <table className="plan-tbl wi-tbl">
-      <thead><tr><th>Resource</th><th>Array / switch</th><th className="pnum">Before</th><th className="pnum">After</th><th>Busiest hour</th><th>Note</th></tr></thead>
+      <thead><tr><th>Resource</th><th>Array / switch</th><th className="wi-r">Before</th><th className="wi-r">After</th><th>Busiest hour</th><th>Note</th></tr></thead>
       {groups.map(([k, rs]) => {
         const shown = all || rs.length <= 8 ? rs : rs.slice(0, 8);
         return (
@@ -116,8 +116,8 @@ function Rows({ rows }: { rows: WIRow[] }) {
               <tr key={r.Kind + r.System + r.ID + r.Side}>
                 <td>{r.Label}{r.Fabric && <span className={`tag info wi-fab-${r.Fabric}`}>{r.Fabric}</span>}</td>
                 <td className="mono" title={r.System}>{shortArr(r.System)} <span className="muted">{r.Side === "same" || r.Side === "path" ? "" : r.Side}</span></td>
-                <td className="pnum">{val(r.Before, r.Unit)}{r.DaysBefore != null && <div className="muted">{num(Math.round(r.DaysBefore))} d</div>}</td>
-                <td className={`pnum wi-${stateCls[r.State]}`}><b>{val(r.After, r.Unit)}</b>{r.DaysAfter != null && <div>{num(Math.round(r.DaysAfter))} d</div>}</td>
+                <td className="wi-r">{val(r.Before, r.Unit)}{r.DaysBefore != null && <div className="muted">{num(Math.round(r.DaysBefore))} d</div>}</td>
+                <td className={`wi-r wi-${stateCls[r.State]}`}><b>{val(r.After, r.Unit)}</b>{r.DaysAfter != null && <div>{num(Math.round(r.DaysAfter))} d</div>}</td>
                 <td className="muted">{r.PeakAt}</td>
                 <td className="muted">{r.Note}</td>
               </tr>
@@ -130,10 +130,12 @@ function Rows({ rows }: { rows: WIRow[] }) {
   );
 }
 
-function Placement({ c, onPick }: { c: WICandidate[]; onPick: (target: string) => void }) {
-  return (
+function Placement({ c: all, onPick }: { c: WICandidate[]; onPick: (target: string) => void }) {
+  const [more, setMore] = useState(false);
+  const c = more ? all : all.slice(0, 10);
+  return (<>
     <table className="plan-tbl wi-tbl">
-      <thead><tr><th>#</th><th>Array or pool</th><th>Paths</th><th className="pnum">Pool after</th><th className="pnum">Director after</th><th className="pnum">Port after</th><th className="pnum">Headroom</th><th>Why</th><th /></tr></thead>
+      <thead><tr><th>#</th><th>Array or pool</th><th>Paths</th><th className="wi-r">Pool after</th><th className="wi-r">Director after</th><th className="wi-r">Port after</th><th className="wi-r">Headroom</th><th>Why</th><th /></tr></thead>
       <tbody>
         {c.map((x) => {
           const t = x.Platform === "powermax" ? x.System : `${x.System}/${x.Pool}`;
@@ -142,18 +144,19 @@ function Placement({ c, onPick }: { c: WICandidate[]; onPick: (target: string) =
               <td>{x.Rank}</td>
               <td className="mono" title={x.System}>{x.Platform === "powermax" ? shortArr(x.System) : t}</td>
               <td title={x.FitNote}><span className={`tag ${x.Fit === "both" ? "ok" : x.Fit === "n/a" ? "info" : "warn"}`}>{fitText[x.Fit]}</span></td>
-              <td className="pnum">{pct(x.CapAfter)}</td>
-              <td className="pnum">{pct(x.DirAfter)}</td>
-              <td className="pnum">{pct(x.PortAfter)}</td>
-              <td className={`pnum wi-${stateCls[x.State]}`}><b>{x.State === "nodata" ? "—" : `${x.Headroom.toFixed(0)}%`}</b></td>
-              <td className="muted">{x.Why}{x.FitNote && x.Fit !== "both" ? `; ${x.FitNote}` : ""}</td>
+              <td className="wi-r">{pct(x.CapAfter)}</td>
+              <td className="wi-r">{pct(x.DirAfter)}</td>
+              <td className="wi-r">{pct(x.PortAfter)}</td>
+              <td className={`wi-r wi-${stateCls[x.State]}`}><b>{x.State === "nodata" ? "—" : `${x.Headroom.toFixed(0)}%`}</b></td>
+              <td className="muted">{x.Why}{x.FitNote?.includes("borrowed") ? " (busy per IOPS borrowed)" : ""}</td>
               <td>{x.Platform === "powermax" && <button type="button" className="btn sm" onClick={() => onPick(x.System)}>Detail</button>}</td>
             </tr>
           );
         })}
       </tbody>
     </table>
-  );
+    {c.length < all.length && <button type="button" className="linkish" onClick={() => setMore(true)}>Show all {all.length}</button>}
+  </>);
 }
 
 /** What if: pick objects and an action; SANset projects the load from 4 weeks of history. */
@@ -241,7 +244,7 @@ export function WhatIfPage() {
 function Result({ r, onPick }: { r: WhatIfResp; onPick: (target: string) => void }) {
   return (
     <div className="wi-out" aria-live="polite">
-      <div className={`verdict ${verdictCls[r.Verdict]}`}><b>{verdictWord[r.Verdict]}</b><span>{r.VerdictText}</span></div>
+      <div className={`verdict ${verdictCls[r.Verdict]}`}><b>{verdictWord[r.Verdict]}</b><span>{r.VerdictText.replace(/^(Does not fit|Fits, but tight|Fits): /, "")}</span></div>
       {(r.Objects?.length ?? 0) > 0 && (
         <p className="wi-objs">
           {r.Objects!.map((o) => (

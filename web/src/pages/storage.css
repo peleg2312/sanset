@@ -345,3 +345,5 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 .wi-model { padding: 10px 14px; font-size: 13px; }
 .wi-model summary { cursor: pointer; color: var(--muted); }
 .wi-model .wi-list { margin-top: 8px; }
+.wi-form .seg { align-self: flex-start; }
+.wi-r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
