@@ -18,3 +18,10 @@ a.ev-chip:hover { background: #ece1d4; }
 .ev-samples pre { margin: 4px 0 0; font-size: 11.5px; white-space: pre-wrap; word-break: break-all; }
 .ev-tbl th.r { text-align: right; }
 .ev-tbl td.mono { white-space: nowrap; }
+/* ux-sweep e-fabric2 */
+button.evp-chip { font: inherit; font-size: 12.5px; cursor: pointer; }
+button.evp-chip:hover { background: #ece1d4; }
+.evp-tbl td { white-space: nowrap; }
+.evp-last .note { margin-left: 6px; }
+.evp-filter { display: inline-flex; align-items: center; gap: 6px; }
+.evp-open { font-size: 12.5px; }

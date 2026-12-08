@@ -402,3 +402,6 @@
 .cg-tbl.op-sw td.op-bad { color: var(--critical); }
 /* Flows: the switches without SAN Analytics are listed under the table (the stat tile flags them). */
 .fl-without { margin-top: 4px; }
+/* ux-sweep e-fabric2 */
+.scp-warn { color: var(--warning); font-weight: 600; font-variant-numeric: tabular-nums; }
+.scp-nw { white-space: nowrap; }

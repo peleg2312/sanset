@@ -7,7 +7,7 @@ import { StaleNote } from "../components/Stale";
 
 // Grid headers stay on one line at laptop width; the full check name is on hover and in Findings.
 const shortCol: Record<string, string> = {
-  cores: "Cores", locks: "Locks", fcns: "Name server", creditloss: "Credit loss", uptime: "Reloads",
+  cores: "Cores", locks: "Locks", fcns: "FCNS", creditloss: "Credit loss", uptime: "Reloads",
 };
 import { Purpose } from "../components/Purpose";
 import { ListFilters, useListFilters } from "../components/ListFilters";
@@ -48,7 +48,7 @@ export function SwitchHealthPage() {
   const [f, set] = useListFilters("", { fabric: "", state: "" });
   const q = useQuery({ queryKey: ["switch-health"], queryFn: ({ signal }) => api<SwitchHealthResp>("/api/fabric/switch-health", signal), refetchInterval: 300_000 });
   if (q.isPending) return <Loading what="switch health" />;
-  if (q.isError) return <Failed error={q.error} />;
+  if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
   const keep = (s: SwitchHealth) => (!f.fabric || s.Fabric === f.fabric) && (!f.state || s.State === f.state) && matchText(f.q, s.Switch, ...s.Checks.filter((c) => c.state !== "pass").map((c) => c.title));
   const shown = sortRows(d.Switches.filter(keep), f.sort, { sw: (s) => s.Switch, state: (s) => stateRank[s.State] ?? 9 });
@@ -105,7 +105,7 @@ export function SwitchHealthPage() {
           </div>
           <div className="sh-wrap">
             <table className="cg-tbl sh-grid">
-              <thead><tr><SortTh id="sw" sort={f.sort} onSort={(v) => set({ sort: v })}>Switch</SortTh>{cols.map(([n, t]) => <th key={n} className="sh-cell" title={t}>{shortCol[n] ?? t}</th>)}</tr></thead>
+              <thead><tr><SortTh id="sw" sort={f.sort} onSort={(v) => set({ sort: v })}>Switch</SortTh>{cols.map(([n, t]) => <th key={n} className="sh-cell" title={n === "fcns" ? `${t}: the fabric name server (FCNS), which tells hosts where their storage is` : t}>{shortCol[n] ?? t}</th>)}</tr></thead>
               <tbody>
                 {shown.map((s) => (
                   <tr key={s.Switch}>
