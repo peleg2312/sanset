@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, bytes, enc, ms, num, qs, ratio, type CapSummary, type GroupCap, type Insights, type OffNormal, type OwnerCap } from "../api";
+import { api, arrayHref, arrayLabel, bytes, enc, ms, num, qs, ratio, type CapSummary, type GroupCap, type Insights, type OffNormal, type OwnerCap } from "../api";
 import { PagedTable } from "../components/PagedTable";
 import { ArrayLink } from "../components/ArrayLink";
 import { FilterInput } from "../components/FilterInput";
@@ -83,9 +83,9 @@ function useParams() {
 
 const kindWord: Record<string, string> = { sg: "storage group", pflex: "PowerFlex volume", ontap: "NetApp volume" };
 
-/** Where an off-normal object opens: its devices in the LUN list (NetApp: the heatmap). */
+/** Where an off-normal object opens: its devices in the LUN list (NetApp: the volume on its cluster page). */
 function offLink(o: OffNormal): string {
-  return o.Kind === "sg" ? `/luns?group=${enc(`${o.System}/${o.ID}`)}` : o.Kind === "pflex" ? `/luns?pfvolume=${enc(`${o.System}/${o.ID}`)}` : `/heatmap?platform=ontap&array=${enc(o.System)}`;
+  return o.Kind === "sg" ? `/luns?group=${enc(`${o.System}/${o.ID}`)}` : o.Kind === "pflex" ? `/luns?pfvolume=${enc(`${o.System}/${o.ID}`)}` : `${arrayHref(o.System, "volumes")}&uq=${enc(o.ID)}`;
 }
 
 /** Off normal now, counted per owner (internal/api/anomaly_owner.go). Hidden when nothing is off normal. */

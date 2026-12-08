@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, arrayLabel, bytes, enc, fmtDate, fmtDayMonth, num, qs, type Capacity, type Pool, type Surges } from "../api";
+import { api, arrayHref, arrayLabel, bytes, enc, fmtDate, fmtDayMonth, num, qs, type Capacity, type Pool, type Surges } from "../api";
 import { ArrayLink } from "../components/ArrayLink";
 import { useUrlState } from "../components/urlState";
 import { hasPlatform, usePresent } from "../components/present";
@@ -288,7 +288,9 @@ function PoolsView() {
           )}
           <section className="pn" style={{ display: "flex", flexDirection: "column" }}>
             <div className="ph">
-              <h2>Forecast<span className="count"><ArrayLink name={sel.Array} tab="capacity">{label(sel)}</ArrayLink> {sel.Name}</span></h2>
+              <h2>Forecast<span className="count"><ArrayLink name={sel.Array} tab="capacity">{label(sel)}</ArrayLink> {sel.Name}
+                {/* What fills it: the volumes on this aggregate or pool, largest first (PowerMax shows its groups beside the chart). */}
+                {sel.Platform !== "powermax" && <> · <Link to={`${arrayHref(sel.Array, "volumes")}&${qs({ uq: sel.Name, usort: "-size" }).slice(1)}`} title={`Volumes on ${sel.Name}, largest first`}>what fills it</Link></>}</span></h2>
               <span className={sel.DaysLeft !== null && sel.DaysLeft < warn ? "crit" : "note"}>
                 {sel.Stale
                   ? `No numbers since ${lastDay(sel)}: no forecast.`
@@ -302,6 +304,7 @@ function PoolsView() {
               </span>
             </div>
             <div className="pb" style={{ flex: "1 1 auto", display: "flex", flexDirection: "column" }}><PoolChart p={sel} /></div>
+
           </section>
         </div>
       )}
