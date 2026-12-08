@@ -116,8 +116,8 @@ type neighbourData struct {
 
 	// ONTAP, keyed cluster\x00svm/volume (names repeat across clusters).
 	naIO, naIONorm, naLat, naNorm map[string]float64
-	naAggr                        map[string]string  // volume -> aggregate
-	aggrHead                      map[string]float64 // cluster\x00aggr: headroom used, % of the optimal point
+	naAggr                        map[string][]string // volume -> aggregates (a FlexGroup has several)
+	aggrHead                      map[string]float64  // cluster\x00aggr: headroom used, % of the optimal point
 	// Fabric, keyed switch\x00port.
 	islPorts          map[string]string  // ISL ports -> fabric
 	portUtil          map[string]float64 // %, last 15 minutes

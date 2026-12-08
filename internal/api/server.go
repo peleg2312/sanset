@@ -85,6 +85,8 @@ type Server struct {
 	evFail         atomic.Int64 // unix nanoseconds of the last failed events read
 	patCache       cache[*patternsResp]
 
+	// Memory is the incident memory: records, notes, runbook drafts (api.memory); nil: off.
+	Memory *MemoryConf
 	// Version is this binary's version (`sanset version`); "" shows as dev.
 	Version string
 	// Upgrade is the upload and status on Settings > System. nil: built from
@@ -243,6 +245,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/incidents/{id}", s.incidentGet)
 	// Grafana's webhook contact point: its own token, not a sign-in (auth.Guard lets it through).
 	mux.HandleFunc("POST /api/alerts/grafana", s.alertsGrafana)
+	s.memRoutes(mux)
 	s.aiRoutes(mux)
 	s.brainRoutes(mux)
 	s.alertRoutes(mux)
@@ -316,16 +319,29 @@ func (s *Server) snapCached(key string, load func(ctx context.Context, t *topolo
 	})
 }
 
+// rangeParam reads a chart's range=: a Go duration ("6h", "168h") or whole
+// days ("7d", "30d", as links and bookmarks write them). Anything else, or
+// outside (0, 31 days], is 6 h.
+func rangeParam(v string) time.Duration {
+	rng, err := time.ParseDuration(v)
+	if n, ok := strings.CutSuffix(v, "d"); err != nil && ok {
+		if days, e := strconv.Atoi(n); e == nil {
+			rng, err = time.Duration(days)*24*time.Hour, nil
+		}
+	}
+	if err != nil || rng <= 0 || rng > 31*24*time.Hour {
+		return 6 * time.Hour
+	}
+	return rng
+}
+
 // latency returns the VM's latency and IOPS series for the chosen range.
 func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 	if s.Metrics == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("metrics store not configured"))
 		return
 	}
-	rng, err := time.ParseDuration(r.URL.Query().Get("range"))
-	if err != nil || rng <= 0 || rng > 31*24*time.Hour {
-		rng = 6 * time.Hour
-	}
+	rng := rangeParam(r.URL.Query().Get("range"))
 	end := time.Now()
 	step := max(rng/300, 5*time.Minute).Truncate(time.Minute)
 	names := []string{"sanset_vm_write_latency_ms", "sanset_vm_read_latency_ms", "sanset_vm_write_latency_peak_ms", "sanset_vm_write_iops", "sanset_vm_read_iops"}

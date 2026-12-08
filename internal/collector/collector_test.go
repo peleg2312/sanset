@@ -495,6 +495,20 @@ func TestSourceJitterFixedAndBounded(t *testing.T) {
 	}
 }
 
+// The newest-sample age is exported under a name that does not call the
+// normal publishing lag a clock skew.
+func TestSampleAgeName(t *testing.T) {
+	sampleAge(metrics.PullResult{Source: "aria", Instance: "aria-age-test"}, time.Now().Add(-6*time.Minute))
+	var b strings.Builder
+	metrics.WritePrometheus(&b)
+	if !strings.Contains(b.String(), `sanset_source_newest_sample_age_seconds{source="aria",instance="aria-age-test"} 36`) {
+		t.Fatalf("missing age series:\n%s", b.String())
+	}
+	if strings.Contains(b.String(), "clock_skew") {
+		t.Fatal("old clock_skew name still exported")
+	}
+}
+
 func TestSinkTimeoutGrowsWithSamples(t *testing.T) {
 	for _, tc := range []struct {
 		n    int

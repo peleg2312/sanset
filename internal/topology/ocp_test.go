@@ -202,7 +202,7 @@ func TestTridentSANLunIsOpenShift(t *testing.T) {
 		{sanLUN, KindOpenShift, "in_use", "shop/orders"},
 		{esxLUN, KindOpenShift, "in_use", "shop/seen"},
 		{nfsLUN, KindNoHost, "check_first", ""},
-		{freeLUN, kuparashit.KindUnused, "unmask_first", ""},
+		{freeLUN, kuparashit.KindUnused, "check_first", ""}, // ONTAP igroups are not read
 		{ecoLUN, KindOpenShift, "in_use", "shop/eco"},
 	} {
 		d, err := s.LUN(ctx, tc.naa)

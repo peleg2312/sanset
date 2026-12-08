@@ -213,7 +213,7 @@ func (s *Server) outliersFor(t *topology.Snapshot, sha string) (*outliersResp, e
 func (s *Server) loadOutliers(ctx context.Context, t *topology.Snapshot) (*outliersResp, error) {
 	out := &outliersResp{Checked: map[string]int{}, At: time.Now(), Outliers: []PeerOutlier{},
 		NotCovered: []string{
-			"ESXi build, HBA model, driver and firmware: not in the vCenter exports, so hosts are not grouped by them.",
+			"ESXi build: not in the vCenter exports. HBA driver and firmware are not peer groups here: Setup checks compares them per cluster (Mixed HBA driver or firmware).",
 		}}
 	var ix *analysis.AttrIndex
 	var lat, feBusy, sds, crc, util map[string]float64
