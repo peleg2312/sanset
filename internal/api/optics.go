@@ -33,6 +33,10 @@ type OpticPort struct {
 	TxWarnLo, TxAlarmLo  float64
 	TempC                float64
 	CRC24h               float64 // CRC errors in the last 24 h
+	// Array and ArrayPort: the array front-end port on an array link
+	// (PowerMax serial or NetApp cluster, and its port), for a link.
+	Array     string `json:",omitempty"`
+	ArrayPort string `json:",omitempty"`
 }
 
 // OpticSwitch sums one switch's optics, so the Optics page shows every switch
@@ -165,6 +169,7 @@ func classifyOptics(ports []topology.FabricPort, o opticReadings, dropDB float64
 		}
 		kind := portKind(p)
 		op := OpticPort{Switch: p.Switch, Fabric: p.Fabric, Port: p.Port, Kind: kind, Attached: attachedName(p, kind), Host: p.Host,
+			Array: arrayOf(p, kind), ArrayPort: arrayPortOf(p, kind),
 			RxDBm: round2(rx), TxDBm: round2(tx), TempC: round2(o.temp[k]), CRC24h: math.Round(o.crc[k]),
 			RxWarnLo: o.rxWarn[k], RxAlarmLo: o.rxAlarm[k], TxWarnLo: o.txWarn[k], TxAlarmLo: o.txAlarm[k]}
 		if n, ok := o.rxNorm[k]; ok && okRx {

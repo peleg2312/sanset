@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, enc, fmtDateTime, num, postJSON, qs, refLink, type AIStatus } from "../api";
+import { api, enc, fmtDateTime, fmtDayMonth, num, postJSON, qs, refLink, type AIStatus } from "../api";
 
 type DiffRow = {
   Switch: string; Day: string; At: string; Since: string; PrevDay: string; Added: number; Removed: number;
@@ -15,6 +15,9 @@ export type SwitchConfigResp = {
   Copies: { Day: string; At: string; Lines: number }[]; Changes: DiffRow[]; Day: string; Diff: DiffRow | null;
   Affected: Affected | null; Twin: { Switch: string; Day: string; OnlyHere: string[]; OnlyTwin: string[] } | null; Golden: Golden[];
 };
+
+/** A backup day "2026-12-08" as "Dec 8", the date style of the change history (noon: no time-zone shift). */
+const dayText = (day: string) => (day ? fmtDayMonth(`${day}T12:00:00`) : "");
 
 /** A unified diff, one line per row: added in green, removed in red, hunk heads muted. */
 function DiffText({ text }: { text: string }) {
@@ -66,7 +69,7 @@ export function SwitchConfig({ name, day, pick }: { name: string; day: string; p
       <div className="ph">
         <h2 id="h-cfg">Config changes<span className="count">{d?.Available ? num(d.Changes.length) : ""}</span></h2>
         <span className="note">
-          {d?.Available ? `daily running-config backup, secrets masked; ${num(d.Copies.length)} copies, newest ${d.Copies[0]?.Day}` : "daily running-config backup"}
+          {d?.Available ? `daily running-config backup, secrets masked; ${num(d.Copies.length)} copies, newest ${dayText(d.Copies[0]?.Day)}` : "daily running-config backup"}
           {d?.Available && <> · <Link to="/switch-config">All switches</Link></>}
         </span>
       </div>
@@ -80,7 +83,7 @@ export function SwitchConfig({ name, day, pick }: { name: string; day: string; p
               <tbody>
                 {d!.Changes.map((c) => (
                   <tr key={c.Day} className={c.Day === d!.Day ? "sel" : undefined} onClick={() => pick(c.Day)} style={{ cursor: "pointer" }}>
-                    <td className="nw"><button type="button" className="lnk" aria-pressed={c.Day === d!.Day}>{c.Day}</button></td>
+                    <td className="nw"><button type="button" className="lnk" aria-pressed={c.Day === d!.Day}>{dayText(c.Day)}</button></td>
                     <td>{c.Summary}</td>
                     <td className="r nw"><span className="cfg-add">+{num(c.Added)}</span> <span className="cfg-del">−{num(c.Removed)}</span></td>
                   </tr>
@@ -90,7 +93,7 @@ export function SwitchConfig({ name, day, pick }: { name: string; day: string; p
           )}
           {d!.Diff && (
             <div className="cfg-sel">
-              <h3>{d!.Diff.PrevDay} → {d!.Diff.Day} <small>read {fmtDateTime(d!.Diff.At)}</small></h3>
+              <h3>{dayText(d!.Diff.PrevDay)} → {dayText(d!.Diff.Day)} <small>read {fmtDateTime(d!.Diff.At)}</small></h3>
               <div className="cfg-items">{(d!.Diff.Items ?? []).map((it) => <span key={it} className="tag info">{it}</span>)}</div>
               {d!.Affected && d!.Affected.Facts.length > 0 && (
                 <div className="cfg-facts">
@@ -135,7 +138,7 @@ export function SwitchConfig({ name, day, pick }: { name: string; day: string; p
           </details>
           {d!.Twin && (
             <details className="cfg-cmp">
-              <summary>Twin in the other fabric: <Link to={`/fabric/${enc(d!.Twin.Switch)}#config`}>{d!.Twin.Switch}</Link>, {twinN ? `${num(twinN)} lines differ` : "alike"} <span className="note">(names, WWNs, VSAN ids, addresses and zoning left out)</span></summary>
+              <summary>Twin in the other fabric: <Link to={`/fabric/${enc(d!.Twin.Switch)}?tab=changes`}>{d!.Twin.Switch}</Link>, {twinN ? `${num(twinN)} lines differ` : "alike"} <span className="note">(names, WWNs, VSAN ids, addresses and zoning left out)</span></summary>
               <div className="cfg-two"><Lines title={`Only on ${name}`} lines={d!.Twin.OnlyHere} /><Lines title={`Only on ${d!.Twin.Switch}`} lines={d!.Twin.OnlyTwin} /></div>
             </details>
           )}
