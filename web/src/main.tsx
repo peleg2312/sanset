@@ -56,6 +56,7 @@ const CongestionPage = page(pages.CongestionPage, "CongestionPage");
 const OpticsPage = page(pages.OpticsPage, "OpticsPage");
 const ReplicationPage = page(pages.ReplicationPage, "ReplicationPage");
 const SwitchHealthPage = page(pages.SwitchHealthPage, "SwitchHealthPage");
+const EventsPage = page(pages.EventsPage, "EventsPage");
 const HealthPage = page(pages.HealthPage, "HealthPage");
 const ReportPage = page(pages.ReportPage, "ReportPage");
 
@@ -91,6 +92,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="optics" element={<OpticsPage />} />
               <Route path="replication" element={<ReplicationPage />} />
               <Route path="switch-health" element={<SwitchHealthPage />} />
+              <Route path="events" element={<EventsPage />} />
               <Route path="impact" element={<ImpactPage />} />
               <Route path="change" element={<ChangePage />} />
               <Route path="history" element={<HistoryPage />} />

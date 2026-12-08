@@ -46,6 +46,7 @@ const icons: Record<string, string> = {
   switchhealth: "M4 5h16v6H4z M4 13h16v6H4z M7 8h.01 M7 16h.01 M11 8h6 M11 16h6",
   optics: "M3 12h7 M14 12h7 M10 8h4v8h-4z M5 9l-2 3 2 3 M19 9l2 3-2 3",
   replication: "M4 7h11 M12 4l3 3-3 3 M20 17H9 M12 14l-3 3 3 3",
+  events: "M4 4h16v16H4z M7 8h10 M7 12h6 M7 16h8",
   history: "M12 7v5l3 2 M3.5 12a8.5 8.5 0 1 0 2.5-6 M3 3v4h4",
   change: "M9 4h6v3H9z M7 5H5v16h14V5h-2 M8 12l3 3 5-6",
   sources: "M9 2v6 M15 2v6 M6 8h12v4a6 6 0 0 1-12 0z M12 18v4",

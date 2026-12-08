@@ -6,6 +6,7 @@ import { enc, issueText, num, type HBAHop } from "../api";
 import { Failed } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
 import "./vm.css";
+import { LogEvents } from "../components/LogEvents";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
@@ -182,6 +183,7 @@ export function HostPage() {
         </section>
       </div>
 
+      <LogEvents params={{ host: d.Name }} title="This host's storage log" what="this host" />
       <PathChanges related={`host:${d.VC}/${d.Name}`} what="this host's storage paths" />
 
       {issues.length > 0 && (

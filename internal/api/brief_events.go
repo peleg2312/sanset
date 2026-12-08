@@ -12,7 +12,8 @@ import (
 
 // briefLogs is the brief's "From the logs": per host the QUEUE FULL and dead
 // path counts, per switch port the port-monitor trips, link failures and
-// credit loss, zone changes, and how many log patterns are new. Counted by
+// credit loss, zone changes, and how many log patterns are new. Start is
+// when each was last logged. Counted by
 // SANset from syslog; nothing here comes from the model.
 func briefLogs(in *briefIn, notes *[]string) []BriefItem {
 	if in.logsErr != nil {
@@ -51,7 +52,6 @@ func briefLogs(in *briefIn, notes *[]string) []BriefItem {
 				h = &hostAcc{host: e.Host, devs: map[string]bool{}, last: e.Time}
 				hosts[k] = h
 			}
-			h.first = e.Time
 			switch e.Kind {
 			case events.KQueueFull:
 				h.qf++
@@ -68,7 +68,6 @@ func briefLogs(in *briefIn, notes *[]string) []BriefItem {
 				p = &portAcc{sw: e.Host, port: e.Port, last: e.Time}
 				ports[k] = p
 			}
-			p.first = e.Time
 			switch e.Kind {
 			case events.KPMON:
 				p.pmon++
@@ -111,7 +110,7 @@ func briefLogs(in *briefIn, notes *[]string) []BriefItem {
 			parts = append(parts, fmt.Sprintf("%d QUEUE FULL from %s", h.qf, briefN(len(h.devs), "device", "devices")))
 		}
 		out = append(out, BriefItem{Text: h.host + ": " + strings.Join(parts, ", "), Level: lvl, Link: link(url.Values{"host": {h.host}}),
-			Start: at(h.first), End: at(h.last), Open: true})
+			Start: at(h.last)})
 	}
 	ps := make([]*portAcc, 0, len(ports))
 	for _, p := range ports {
@@ -136,11 +135,11 @@ func briefLogs(in *briefIn, notes *[]string) []BriefItem {
 			parts = append(parts, briefN(p.credit, "credit loss", "credit losses"))
 		}
 		out = append(out, BriefItem{Text: strings.TrimSpace(p.sw+" "+p.port) + ": " + strings.Join(parts, ", "), Level: "warn",
-			Link: link(url.Values{"switch": {p.sw}, "port": {p.port}}), Start: at(p.first), End: at(p.last), Open: true})
+			Link: link(url.Values{"switch": {p.sw}, "port": {p.port}}), Start: at(p.last)})
 	}
 	if zones > 0 {
 		out = append(out, BriefItem{Text: briefN(zones, "zone change", "zone changes") + " on the fabrics", Level: "info",
-			Link: link(url.Values{"kind": {events.KZoneChange}, "since": {"24h"}}), Start: at(zoneLast), Open: true})
+			Link: link(url.Values{"kind": {events.KZoneChange}, "since": {"24h"}}), Start: at(zoneLast)})
 	}
 	if len(out) > briefMaxRows {
 		more := len(out) - briefMaxRows + 1
