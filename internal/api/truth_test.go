@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -286,15 +287,8 @@ func truthReport(t *testing.T, base string, truth map[string]sim.Planted, sample
 		if slices.Contains(p.Home, kind) {
 			x.homeOK++
 		} else {
-			x.homeWrong[cmpOr(kind, "(none)")]++
+			x.homeWrong[cmp.Or(kind, "(none)")]++
 		}
 	}
 	return rep
-}
-
-func cmpOr(s, d string) string {
-	if s == "" {
-		return d
-	}
-	return s
 }
