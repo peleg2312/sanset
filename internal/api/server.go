@@ -262,6 +262,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sources", s.sources)
 	mux.HandleFunc("GET /api/freshness", s.freshness)
 	mux.HandleFunc("GET /api/report", s.report)
+	mux.HandleFunc("GET /api/export/estate.xlsx", s.exportXLSX)
+	mux.HandleFunc("GET /api/export/estate/{sheet}", s.exportCSV)
 	mux.HandleFunc("GET /api/brief", s.brief)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("POST /api/settings/metrics/test", s.testMetrics)
