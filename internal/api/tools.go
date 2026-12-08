@@ -588,6 +588,51 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "rollouts", Title: "Rollouts (bad-change check)",
+		Description: "Software and firmware rollouts SANset saw in its version history (PowerMaxOS, NX-OS, PowerFlex, UCS, ESXi build, HBA driver), " +
+			"grouped by component and from -> to version, with progress (6 of 24 arrays) and the fault rates of upgraded objects against those " +
+			"still on the old version in the same window: path flaps, port errors, slow drain, off-normal latency, new setup findings, PowerFlex rebuilds. " +
+			"Verdict fine / watch / stop with the numbers (votes = faults after the change, vetoes = faults on the old version). " +
+			"Use for 'is the new ESXi build OK', 'can we continue the NX-OS upgrade', 'did the firmware update break anything'.",
+		Schema: obj(map[string]any{
+			"component": pStr("only this component: ESXi, HBA driver, NX-OS, PowerMaxOS, PowerFlex, UCS Manager"),
+			"verdict":   pEnum("only rollouts with this verdict", "stop", "watch", "fine"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			v, err := s.get(ctx, "/api/rollouts", url.Values{})
+			if err != nil {
+				return nil, err
+			}
+			m, ok := v.(map[string]any)
+			if !ok {
+				return v, nil
+			}
+			list, _ := m["Rollouts"].([]any)
+			var keep []any
+			for _, x := range list {
+				ro, _ := x.(map[string]any)
+				if c := a.str("component"); c != "" && !strings.EqualFold(fmt.Sprint(ro["Component"]), c) {
+					continue
+				}
+				if vd := a.str("verdict"); vd != "" && fmt.Sprint(ro["Verdict"]) != vd {
+					continue
+				}
+				// The member lists are for the page; the tool keeps the first few names.
+				for _, k := range []string{"Members", "Pending"} {
+					if l, ok := ro[k].([]any); ok && len(l) > 12 {
+						ro[k] = l[:12]
+					}
+				}
+				keep = append(keep, ro)
+			}
+			if keep == nil {
+				keep = []any{}
+			}
+			m["Rollouts"] = keep
+			return m, nil
+		},
+	},
+	{
 		Name: "netapp_volume_sizes", Title: "NetApp volume sizes",
 		Description: "ONTAP volumes that hold LUNs and are too small (grow) or too big (shrink) for their LUNs + snapshot reserve + snapshot space + fractional reserve, plus 10% room. From Harvest.",
 		Schema:      obj(map[string]any{"dir": pEnum("too small (grow) or too big (shrink)", "grow", "shrink"), "query": pStr("volume, SVM or cluster filter"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip")}),
