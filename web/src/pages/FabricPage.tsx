@@ -1,4 +1,5 @@
 import { fabricValue } from "../site";
+import { fabricPeers } from "./infraLinks";
 import { fabricQ } from "../queries";
 import { Fragment, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import "./fabric.css";
@@ -771,7 +772,7 @@ export function SwitchPage() {
   const islN = isls.filter((p) => !isUp(p.State) || bad(health.get(p.Port))).length + spreading.length;
   const slowFlows = fsw?.Available ? fq.data?.Off ?? 0 : 0;
   // ISL peers from show topology (fabric map); before they are read, the far end is known only when the fabric has one other switch.
-  const peers = (fab.data?.Switches ?? []).filter((s) => s.Fabric === d.Fabric && s.Name !== d.Name);
+  const peers = fabricPeers(fab.data?.Switches ?? [], d);
   const farMap = new Map<string, { sw: string; port: string }>();
   for (const l of mq.data?.Links ?? []) {
     if (l.A === d.Name) farMap.set(l.APort, { sw: l.B, port: l.BPort });
@@ -801,7 +802,7 @@ export function SwitchPage() {
               options={[...swList].sort((x, y) => x.Fabric.localeCompare(y.Fabric) || x.Name.localeCompare(y.Name, undefined, { numeric: true })).map((s) => {
                 const n = hq.data ? lookOf(countsOf(hq.data, s.Name)) : 0;
                 const st = swHealth.get(s.Name);
-                return { value: s.Name, label: s.Name, hint: [`Fabric ${s.Fabric}`, n ? `${num(n)} to look at` : "", st === "fail" ? "health fail" : st === "warn" ? "health warn" : ""].filter(Boolean).join(" · ") };
+                return { value: s.Name, label: s.Name, hint: [s.Site ? `${s.Site} · Fabric ${s.Fabric}` : `Fabric ${s.Fabric}`, n ? `${num(n)} to look at` : "", st === "fail" ? "health fail" : st === "warn" ? "health warn" : ""].filter(Boolean).join(" · ") };
               })} />
           )}
           {notes.isSuccess && !adding && <button type="button" className="btn sm" onClick={() => setAdding(true)}>Add note</button>}

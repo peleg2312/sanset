@@ -27,7 +27,7 @@ export type ArrayHostRow = { VC: string; Host: string; Cluster: string; LUNs: nu
 // The page sends Repl, Clusters and Hosts as lists (they replace the list row's counts).
 export type ArrayPageResp = Omit<ArrayRow, "Repl" | "Clusters" | "Hosts"> & {
   Units: ArrayUnit[]; UnitsTotal: number; PoolList: Pool[]; Directors: ArrayDirector[]; FEPorts: ArrayFEPort[]; Repl: ReplItem[];
-  Clusters: { Cluster: string; Hosts: number; LUNs: number }[]; Hosts: ArrayHostRow[]; HostsTotal: number;
+  Clusters: { VC?: string; Cluster: string; Hosts: number; LUNs: number }[]; Hosts: ArrayHostRow[]; HostsTotal: number;
   Health?: HealthScore; Errors: string[]; At: string;
   /** SRDF groups in trouble: the first sample in that state (last 7 days, unix seconds), by storage group. */
   ReplSince?: Record<string, number>;
