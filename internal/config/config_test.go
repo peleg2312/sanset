@@ -141,7 +141,7 @@ func TestAuthAndTLSValidation(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if c.API.Auth.MaxFailures != 3 || c.API.Auth.MaxFailuresPerIP != 20 {
+				if c.API.Auth.MaxFailures != 1 || c.API.Auth.MaxFailuresPerIP != 20 {
 					t.Errorf("defaults %+v", c.API.Auth)
 				}
 				return

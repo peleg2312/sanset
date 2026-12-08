@@ -57,7 +57,7 @@ config:
   #     domain: corp.local
   #     group: SANset Users          # the AD group allowed in: name or full DN
   #     ca_file: /etc/sanset/ca/ad-ca.pem # required: the image has no CA roots
-  #     max_failures: 3              # wrong passwords per username per api pod, 15 minutes
+  #     max_failures: 1              # wrong passwords per username per api pod, 30 minutes (3 pods: 3 < AD lockout 5)
   #     max_failures_per_ip: 20      # per client address per api pod
   #     allow_insecure_login: false  # true takes passwords over plain HTTP (lab only)
   #   # Owner of each storage group on the Capacity page, from its name (docs/capacity.md).

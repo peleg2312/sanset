@@ -14,8 +14,8 @@ api:
     # base_dn: DC=corp,DC=local         # default: built from domain
     # start_tls: true                   # only for ldap:// URLs
     # session_ttl: 12h
-    # max_failures: 3                   # wrong passwords per username, per api pod, 15 minutes
-    # max_failures_per_ip: 20           # failures per client address, per api pod, 15 minutes
+    # max_failures: 1                   # wrong passwords per username, per api pod, 30 minutes
+    # max_failures_per_ip: 20           # failures per client address, per api pod, 30 minutes
     # allow_insecure_login: false       # true: take passwords over plain HTTP (lab only)
 ```
 
@@ -55,8 +55,9 @@ restart. People already signed in stay signed in until their session ends.
 
 On a fresh install Settings shows "Anyone can use SANset until sign-in is
 set", and anyone who opens it may set sign-in. After that only admins can.
-Sign-in cannot be turned off from the screen. Five failed tests in 15
-minutes pause testing on that pod for 15 minutes.
+Sign-in cannot be turned off from the screen. One wrong-password test pauses
+testing on that pod for 30 minutes (the site's AD locks an account after 5).
+A test with an empty username or password sends nothing to AD.
 
 ## How it works
 
@@ -101,15 +102,14 @@ access until their session ends (12 hours by default).
 
 Each attempt is counted as failed before AD is asked, so parallel guesses
 cannot pass the limit; it is taken back when the password was right. After
-`max_failures` (default 3) wrong passwords for a username in 15 minutes,
-SANset refuses that name for 15 minutes, even with the right password. The
-count is per api pod: with 3 pods, at most 3 x 3 = 9 wrong passwords reach AD
-in 15 minutes. Keep that below the AD lockout threshold (set `max_failures: 1`
-or `2` if AD locks at 5). A right password for someone not in the group, and
+`max_failures` (default 1) wrong password for a username in 30 minutes,
+SANset refuses that name for 30 minutes, even with the right password. The
+count is per api pod: with 3 pods, at most 3 wrong passwords reach AD in 30
+minutes, below the site's AD lockout of 5. A failed bind is never retried. A right password for someone not in the group, and
 "AD not reachable", do not count.
 
 A client address is refused after `max_failures_per_ip` (default 20) failures
-in 15 minutes, across all names. The pod sees the address after Kubernetes
+in 30 minutes, across all names. The pod sees the address after Kubernetes
 NAT: through a NodePort or kube-vip with the default traffic policy that may
 be a node address, shared by everyone. Raise the limit if people are refused
 together.

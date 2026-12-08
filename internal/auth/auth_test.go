@@ -204,7 +204,7 @@ func TestHTTP(t *testing.T) {
 	if r := login(`{"username":"down","password":"x"}`, "application/json"); r.StatusCode != 503 {
 		t.Errorf("AD down: %d", r.StatusCode)
 	}
-	// Three failures lock the name for 15 minutes, even with the right password.
+	// One failure per replica (default) locks the name for 30 minutes, even with the right password.
 	for i := 0; i < defaultMaxFailures; i++ {
 		if r := login(`{"username":"alice","password":"x"}`, "application/json"); r.StatusCode != 401 {
 			t.Fatalf("wrong password %d: %d", i, r.StatusCode)
@@ -350,9 +350,9 @@ func TestLockout(t *testing.T) {
 		steps [][3]string // user, password, ip
 		want  []int
 	}{
-		{"user locked after 3", 0, 0,
-			[][3]string{{"a", "x", "1.1.1.1"}, {"a", "x", "1.1.1.2"}, {"a", "x", "1.1.1.3"}, {"a", "pw", "1.1.1.4"}, {"b", "pw", "1.1.1.1"}},
-			[]int{401, 401, 401, 429, 200}},
+		{"user locked after 1 (default: 3 replicas stay under AD's 5)", 0, 0,
+			[][3]string{{"a", "x", "1.1.1.1"}, {"a", "x", "1.1.1.2"}, {"a", "pw", "1.1.1.4"}, {"b", "pw", "1.1.1.1"}},
+			[]int{401, 429, 429, 200}},
 		{"configurable limit", 2, 0,
 			[][3]string{{"a", "x", "1.1.1.1"}, {"a", "x", "1.1.1.1"}, {"a", "pw", "1.1.1.1"}},
 			[]int{401, 401, 429}},

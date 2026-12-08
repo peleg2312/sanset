@@ -437,9 +437,9 @@ func (h *Handler) On() bool {
 }
 
 const (
-	defaultMaxFailures      = 3
+	defaultMaxFailures      = 1 // per replica: 3 replicas stay under the site's AD lockout of 5
 	defaultMaxFailuresPerIP = 20
-	failureWindow           = 15 * time.Minute
+	failureWindow           = 30 * time.Minute
 )
 
 func (h *Handler) limits() (user, ip int, insecure bool) {

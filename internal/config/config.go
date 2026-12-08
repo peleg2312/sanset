@@ -134,9 +134,9 @@ type Auth struct {
 	// AdminGroup may change settings in the UI (name or DN, nested groups
 	// count). Members must also be in Group. Empty: nobody edits in the UI.
 	AdminGroup string `yaml:"admin_group"`
-	// Lockout, counted per api replica over 15 minutes: a username is locked
-	// after MaxFailures wrong passwords (default 3, so up to 3 x replicas in
-	// all, below a usual AD lockout of 5-10), a client address after
+	// Lockout, counted per api replica over 30 minutes: a username is locked
+	// after MaxFailures wrong passwords (default 1, so at most 3 with 3
+	// replicas, below the site's AD lockout of 5), a client address after
 	// MaxFailuresPerIP (default 20).
 	MaxFailures      int `yaml:"max_failures"`
 	MaxFailuresPerIP int `yaml:"max_failures_per_ip"`
@@ -356,7 +356,7 @@ func (c *Config) applyDefaults() {
 			a.SessionTTL.Duration = 12 * time.Hour
 		}
 		if a.MaxFailures == 0 {
-			a.MaxFailures = 3
+			a.MaxFailures = 1
 		}
 		if a.MaxFailuresPerIP == 0 {
 			a.MaxFailuresPerIP = 20

@@ -57,7 +57,7 @@ Install and deploy
 
 Sign-in
 - LDAPS needs `ca_file` (the image has no CA list): now required.
-- AD lockout: the per-user limit was 5 per pod (15 across 3 pods). Now 3 per pod by default, counted before the bind, plus a per-IP limit; not-in-group does not count.
+- AD lockout (site locks after 5): the per-user limit was 5 per pod (15 across 3 pods). Now 1 per pod per 30 minutes (3 in all), counted before the bind, never retried, plus a per-IP limit; not-in-group does not count. The Settings test allows one wrong password per 30 minutes.
 - `user@domain` and `DOMAIN\user` both work; next DC is tried on timeout or busy.
 - HTTPS for the UI (`api.tls`); sign-in over plain HTTP is refused unless allowed.
 - The session key is re-read when it changes, so a rotation no longer gives random sign-outs.
@@ -75,8 +75,8 @@ Run `sanset probe` (docs/site-day.md). Each of these is a row in its "Site check
 - kuparashit: does it write files in place (half-written files possible) or by rename? Duplicate VM names?
 - Clocks: every source and node within 30 s (probe reads each source's Date header).
 - VictoriaMetrics (built-in or yours): flags and retention of 35 days or more.
-- AD: lockout threshold (often 3 on hardened sites); whether the ingress sets X-Forwarded-Proto.
-- Nodes: RHEL or Ubuntu, SELinux mode, firewall.
+- AD: whether the ingress sets X-Forwarded-Proto.
+- Nodes (RHEL): SELinux mode (install assumes enforcing), firewalld.
 
 ## Known limits left
 
