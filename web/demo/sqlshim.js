@@ -60,30 +60,57 @@ export function installSQL(sqlite3) {
     reset: safe((sid) => {
       stmts.get(sid)?.reset();
     }),
-    // One row as [type, value, ...]: 1 int, 6 int as text, 2 float, 3 text, 4 blob, 5 null.
-    step: safe((sid) => {
+    // Up to max rows in one crossing (the Go driver reads rows this way: a
+    // crossing per cell cost seconds on the estate-wide scans). Per cell two
+    // numbers in nums: [type, value], where type is 1 int, 2 float, 3 text,
+    // 4 blob, 5 null, and value is the number, or for text and blob the
+    // length of its bytes, which follow one another in bytes. An int beyond
+    // 2^53 travels as text with type 6. n < max: the statement is done.
+    steps: safe((sid, max) => {
       const st = stmts.get(sid);
-      if (!st.step()) return null;
-      const n = st.columnCount;
-      const out = new Array(2 * n);
-      for (let i = 0; i < n; i++) {
-        const t = capi.sqlite3_column_type(st.pointer, i);
-        let v = null;
-        let k = t;
-        if (t === 1) {
-          v = st.get(i);
-          if (typeof v === "bigint") {
-            if (v <= Number.MAX_SAFE_INTEGER && v >= -Number.MAX_SAFE_INTEGER) v = Number(v);
-            else {
-              v = v.toString();
-              k = 6;
+      const x = sqlite3.wasm.exports;
+      const p = st.pointer;
+      const cols = x.sqlite3_column_count(p);
+      let nums = new Float64Array(Math.max(2 * cols * max, 2));
+      let bytes = new Uint8Array(1 << 16);
+      let nb = 0;
+      let k = 0;
+      const put = (src) => {
+        if (nb + src.length > bytes.length) {
+          const b = new Uint8Array(Math.max(2 * bytes.length, nb + src.length));
+          b.set(bytes.subarray(0, nb));
+          bytes = b;
+        }
+        bytes.set(src, nb);
+        nb += src.length;
+      };
+      const enc = new TextEncoder();
+      let n = 0;
+      for (; n < max; n++) {
+        const rc = x.sqlite3_step(p);
+        if (rc === 101) break; // SQLITE_DONE
+        if (rc !== 100) throw new Error(capi.sqlite3_errmsg(st._db.pointer) || `step: code ${rc}`);
+        for (let i = 0; i < cols; i++) {
+          let t = x.sqlite3_column_type(p, i);
+          let v = 0;
+          if (t === 1 || t === 2) {
+            v = x.sqlite3_column_double(p, i);
+            if (t === 1 && !(Math.abs(v) <= Number.MAX_SAFE_INTEGER)) {
+              const s = enc.encode(String(capi.sqlite3_column_int64(p, i)));
+              put(s);
+              t = 6;
+              v = s.length;
             }
+          } else if (t === 3 || t === 4) {
+            const ptr = t === 3 ? x.sqlite3_column_text(p, i) : x.sqlite3_column_blob(p, i);
+            v = x.sqlite3_column_bytes(p, i);
+            if (v) put(sqlite3.wasm.heap8u().subarray(ptr, ptr + v));
           }
-        } else if (t === 2 || t === 3 || t === 4) v = st.get(i);
-        out[2 * i] = k;
-        out[2 * i + 1] = v;
+          nums[k++] = t;
+          nums[k++] = v;
+        }
       }
-      return out;
+      return [n, new Uint8Array(nums.buffer, 0, k * 8), bytes.subarray(0, nb)];
     }),
   };
 }

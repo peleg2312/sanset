@@ -367,7 +367,8 @@ func (s *Server) loadSlowPeaks(ctx context.Context, t *topology.Snapshot, end ti
 	vNorm := map[string]float64{}
 	need := cand // VMs whose normal is read live
 	if recent && len(cand) > 0 {
-		if all, err := s.instant(ctx, `last_over_time(`+BaselineMetric+`{kind="vm"}[12h])`, baselineVMKey); err == nil && len(all) > 0 {
+		if st, err := s.stored(); err == nil && len(st.vmW) > 0 {
+			all := st.vmW // the cached stored set: no second baseline query
 			for _, vm := range cand {
 				if v, ok := all[vm]; ok {
 					vNorm[vm] = v

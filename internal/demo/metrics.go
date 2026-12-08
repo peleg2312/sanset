@@ -1,6 +1,7 @@
 package demo
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -11,6 +12,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/jsyield"
+	"github.com/peleg2312/sanset/internal/metrics"
 )
 
 // Source is one configured source the fake pull metrics report for.
@@ -80,6 +84,42 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil || step <= 0 {
 		step = time.Minute
 	}
+	type result struct {
+		Metric map[string]string `json:"metric"`
+		Values [][2]any          `json:"values"`
+	}
+	out := []result{}
+	for _, x := range m.query(q, start, end, step) {
+		res := result{Metric: x.Labels, Values: make([][2]any, len(x.Points))}
+		for i, p := range x.Points {
+			res.Values[i] = [2]any{p[0], strconv.FormatFloat(p[1], 'f', 4, 64)}
+		}
+		out = append(out, res)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"resultType": "matrix", "result": out}})
+}
+
+// QueryRange answers a range query in process, the same series ServeHTTP
+// sends, without the JSON round trip (metrics.VMClient.Direct): the browser
+// demo runs on one thread, where encoding and decoding megabytes of JSON per
+// estate-wide query was most of the wait.
+func (m *Metrics) QueryRange(_ context.Context, q string, start, end time.Time, step time.Duration) ([]metrics.Series, error) {
+	if step <= 0 {
+		step = time.Minute
+	}
+	ser := m.query(q, float64(start.Unix()), float64(end.Unix()), step)
+	for _, x := range ser {
+		for i := range x.Points {
+			// The same 4 decimals the JSON answer carries.
+			x.Points[i][1], _ = strconv.ParseFloat(strconv.FormatFloat(x.Points[i][1], 'f', 4, 64), 64)
+		}
+	}
+	return ser, nil
+}
+
+// query is the answer to one range query: the matching series and their points.
+func (m *Metrics) query(q string, start, end float64, step time.Duration) []metrics.Series {
 	// [28d], or any median: the normal (the noisy-neighbour page asks for a 7-day one).
 	normal := strings.Contains(q, "[28d]") || strings.Contains(q, "quantile_over_time(0.5")
 	// "max_over_time(...[24h])" or a "[24h:15m]" subquery: the worst point of the last day.
@@ -91,11 +131,7 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		n, _ := strconv.ParseFloat(m[1], 64)
 		steps = n * map[string]float64{"h": 3600, "d": 86400}[m[2]] / 900
 	}
-	type result struct {
-		Metric map[string]string `json:"metric"`
-		Values [][2]any          `json:"values"`
-	}
-	out := []result{}
+	out := []metrics.Series{}
 	name := reName.FindString(q)
 	ariaGone := !m.AriaDown.IsZero() && strings.HasPrefix(name, "sanset_vm_")
 	var ms [][]string
@@ -118,12 +154,15 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	cms := compile(ms)
 	// "offset 29d": what was there a month ago; objects made since have nothing.
 	old := strings.Contains(q, " offset ")
-	for _, g := range m.series(name, q) {
+	for n, g := range m.series(name, q) {
+		if n%256 == 255 {
+			jsyield.Maybe() // the browser demo's one thread
+		}
 		if !match(g.labels, cms) || old && m.E.young(g.labels) {
 			continue
 		}
 		cut, gone := m.downAt(name, g.labels)
-		res := result{Metric: g.labels}
+		res := metrics.Series{Labels: g.labels}
 		val := func(t float64) float64 {
 			v := g.f(t)
 			if g.counter {
@@ -150,14 +189,13 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if math.IsNaN(v) {
 				continue
 			}
-			res.Values = append(res.Values, [2]any{t, strconv.FormatFloat(v, 'f', 4, 64)})
+			res.Points = append(res.Points, [2]float64{t, v})
 		}
-		if len(res.Values) > 0 {
+		if len(res.Points) > 0 {
 			out = append(out, res)
 		}
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"resultType": "matrix", "result": out}})
+	return out
 }
 
 type matcher struct {
@@ -266,11 +304,36 @@ func pattern(p string, t float64) float64 {
 	return 0
 }
 
+// reVMNames finds a vm="a" or vm=~"a|b|c" matcher of plain names.
+var reVMNames = regexp.MustCompile(`\bvm(=|=~)"([A-Za-z0-9_.\-|]+)"`)
+
+// vmNames is the VM names a query is limited to, or nil when it is not.
+// Generating all 36,000 VMs' series to keep one cost seconds per VM page
+// in the browser demo; the matchers still filter as before.
+func vmNames(q string) map[string]bool {
+	m := reVMNames.FindStringSubmatch(q)
+	if m == nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, n := range strings.Split(m[2], "|") {
+		if n == "" {
+			return nil // matches the empty name too: not a plain list
+		}
+		out[n] = true
+	}
+	return out
+}
+
 func (m *Metrics) series(name, q string) []gen {
 	e := m.E
 	var out []gen
+	only := vmNames(q) // a query about named VMs: make only theirs (the VM page)
 	vm := func(f func(v VMInfo, t float64) float64) []gen {
 		for _, v := range e.VMs {
+			if only != nil && !only[v.Name] {
+				continue
+			}
 			v := v
 			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.AriaOf(v.VC)}, f: func(t float64) float64 { return f(v, t) }})
 		}

@@ -54,13 +54,13 @@ async function boot(meta) {
   for (const m of queue.splice(0)) answer(m);
 }
 
-async function answer(m) {
-  try {
-    const r = await globalThis.sansetFetch(m.method, m.url, m.body);
-    postMessage({ kind: "answer", id: m.id, status: r.status, body: r.body, type: r.type });
-  } catch (err) {
-    postMessage({ kind: "answer", id: m.id, error: String(err) });
-  }
+// The API calls back as soon as an answer is ready (not through a promise,
+// which would wait until Go has finished every other request).
+function answer(m) {
+  globalThis.sansetFetch(m.method, m.url, m.body, (r, err) => {
+    if (err != null) postMessage({ kind: "answer", id: m.id, error: String(err) });
+    else postMessage({ kind: "answer", id: m.id, status: r.status, body: r.body, type: r.type });
+  });
 }
 
 onmessage = async (ev) => {

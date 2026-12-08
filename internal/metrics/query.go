@@ -27,6 +27,11 @@ type VMClient struct {
 	// Auth, when set, adds credentials to every query (basic auth for an
 	// external VictoriaMetrics behind vmauth or a proxy).
 	Auth func(*http.Request)
+	// Direct, when set, answers every query in process instead of over HTTP
+	// (the browser demo's fake metrics: no JSON round trip on one thread).
+	Direct interface {
+		QueryRange(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error)
+	}
 	// Routes, when set, sends queries to the database chosen on the
 	// Settings screen (external VictoriaMetrics, Harvest's own database).
 	Routes *Routes
@@ -169,6 +174,9 @@ const DefaultQueryTimeout = 30 * time.Second
 // timeout parameter, set to what is left of ctx's deadline, so the server
 // stops work whose answer nobody would read.
 func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error) {
+	if c.Direct != nil {
+		return c.Direct.QueryRange(ctx, q, start, end, step)
+	}
 	if t := c.Routes.Pick(q); t != nil && t != c {
 		return t.QueryRange(ctx, q, start, end, step)
 	}

@@ -38,6 +38,22 @@ func main() {
 		if len(args) > 2 && args[2].Type() == js.TypeString {
 			body = args[2].String()
 		}
+		// done, when given, is called with the answer from Go itself. A promise
+		// only settles once Go yields to the JS event loop, which it does not
+		// while any other request is still being worked on: every answer then
+		// waited for the slowest one. The worker's done posts it to the page at once.
+		if len(args) > 3 && args[3].Type() == js.TypeFunction {
+			done := args[3]
+			go func() {
+				v, err := serve(method, url, body)
+				if err != nil {
+					done.Invoke(js.Null(), err.Error())
+					return
+				}
+				done.Invoke(js.ValueOf(v))
+			}()
+			return nil
+		}
 		return promise(func() (any, error) { return serve(method, url, body) })
 	}))
 	if cb := js.Global().Get("sansetLoaded"); cb.Type() == js.TypeFunction {
@@ -84,6 +100,9 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		log.Printf("topology built in %v: %+v", st.Duration.Round(time.Millisecond), st)
 	}
 	say("Opening the API…")
+	// One thread for the whole API: refresh estate-wide answers every 10
+	// minutes, not every minute (the made-up metrics barely move).
+	api.SetCacheTimes(10*time.Minute, time.Hour)
 	snaps := &api.Snapshots{}
 	if err := snaps.LoadFile(db); err != nil {
 		return nil, err
@@ -94,7 +113,7 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		Snaps:   snaps,
 		Sources: api.SourceList(cfg),
 		Owners:  demo.OwnerRules,
-		Metrics: &api.VMClient{URL: "http://metrics.demo", Client: &http.Client{Transport: local{metrics}}},
+		Metrics: &api.VMClient{URL: "http://metrics.demo", Direct: metrics},
 		// On-demand reads (flow LUNs, device latency) go to a fake collector.
 		CollectorURL:    "http://collector.demo",
 		CollectorClient: &http.Client{Transport: local{&demo.OnDemand{M: metrics}}},

@@ -30,11 +30,18 @@ type call[T any] struct {
 	err  error
 }
 
-const (
-	cacheMax   = 64 // default entry bound of a cache
+const cacheMax = 64 // default entry bound of a cache
+
+var (
 	cacheTTL   = time.Minute
 	cacheStale = 10 * time.Minute // served while a refresh runs; older answers are loaded again
 )
+
+// SetCacheTimes sets how long answers stay fresh and how long a stale one is
+// still served while it refreshes. Only the browser demo calls it, before
+// Handler: its API runs on the page's one worker thread, where a refresh of
+// every estate-wide answer each minute held up the page being opened.
+func SetCacheTimes(fresh, stale time.Duration) { cacheTTL, cacheStale = fresh, stale }
 
 // get returns the answer for key. load must not use a request's context:
 // callers waiting on it (and background refreshes) would get that request's
