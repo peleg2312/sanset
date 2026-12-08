@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import "./fabric.css";
 import { Purpose } from "../components/Purpose";
+import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { api, enc, postJSON, type AIStatus, type PlanCheck, type PlanResp } from "../api";
 
 const verdictText: Record<PlanCheck["Verdict"], string> = { safe: "Safe", check: "Check", stop: "Stop", unknown: "Not checked" };
@@ -23,6 +24,17 @@ function targetLabel(k: string, v: string) {
   if (k === "host") return v.split("/").slice(1).join("/");
   if (k === "lun") return v.length > 18 ? v.slice(0, 8) + "…" + v.slice(-6) : v;
   return v;
+}
+
+// Change words the team's runbooks use; only those in the plan go in the team notes search.
+const changeWords = ["maintenance", "reboot", "removal", "remove", "upgrade", "firmware", "replace", "sfp", "migrate", "move", "decommission", "unmask", "zoning", "rebuild"];
+
+/** The objects the check found in the plan, and the change words it uses: at most 300 characters. */
+function planQuery(text: string, r: PlanResp): string {
+  const steps = [...(r.Steps ?? []), ...(r.Together ? [r.Together] : [])];
+  const objs = steps.flatMap((c) => (c.Targets ?? []).map((t) => targetLabel(t.Kind, t.Value)));
+  const low = text.toLowerCase();
+  return notesQuery([...objs, ...changeWords.filter((w) => low.includes(w))], 300);
 }
 
 /** One line per step, for the change ticket. */
@@ -76,6 +88,8 @@ export function ChangePage() {
   const [text, setText] = useState("");
   const [copied, setCopied] = useState(false);
   const check = useMutation({ mutationFn: (t: string) => postJSON<PlanResp>("/api/plan/check", { Text: t }) });
+  // The plan as checked, not as typed since: the notes follow the result on screen.
+  const checked = check.variables ?? "";
   const r = check.data;
   const model = st.data?.Model;
   return (
@@ -135,6 +149,7 @@ export function ChangePage() {
           </div>
         </section>
       )}
+      {r && <TeamNotes q={planQuery(checked, r)} />}
     </>
   );
 }
