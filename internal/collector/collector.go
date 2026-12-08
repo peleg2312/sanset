@@ -576,7 +576,13 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		if key == lastKey || len(ex) == 0 {
 			return nil // diff only: nothing changed
 		}
-		st, err := topology.Build(ctx, c.cfg.Collector.TopologyPath, ex, in)
+		// The job ticks every 30 s, so its cycle deadline is 18 s; a full
+		// build of the site's estate takes longer than that (about 23 s in
+		// sansim on 4 cores). Build on its own budget, still stopped when
+		// the collector stops or loses the lease.
+		bctx, cancel := buildContext(ctx, topologyBuildTimeout)
+		st, err := topology.Build(bctx, c.cfg.Collector.TopologyPath, ex, in)
+		cancel()
 		if err != nil {
 			return fmt.Errorf("topology build: %w", err)
 		}
@@ -797,4 +803,19 @@ func (c *Collector) insightsJob(q *metrics.VMClient) sched.Job {
 		}
 		return errors.Join(errs...)
 	}
+}
+
+// topologyBuildTimeout bounds one topology build, apart from the 30 s tick.
+const topologyBuildTimeout = 10 * time.Minute
+
+// buildContext drops ctx's deadline but keeps its cancellation: it ends
+// when ctx is cancelled (shutdown, lost lease) or after d.
+func buildContext(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d)
+	stop := context.AfterFunc(ctx, func() {
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			cancel()
+		}
+	})
+	return bctx, func() { stop(); cancel() }
 }
