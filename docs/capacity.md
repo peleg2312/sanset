@@ -11,6 +11,12 @@ One row per pool, read from VictoriaMetrics through vmauth:
 
 - The API reads the daily high (`max_over_time(...[1d])`, one point a day) over the window, fits a least-squares line
   and divides free space by the slope. The band is the slope's 95% interval. Fewer than 7 days or no growth: no date.
+  Fewer than 7 days is marked `New` ("too new to tell", not "not growing"); a pool with no number since before
+  yesterday is `Stale` ("no data since <day>", last known size, no date). Home, the report, the brief and the
+  Grafana runway all use the 90-day trend, so a pool's days match everywhere.
+- A known array, PowerFlex system or ONTAP cluster (topology) with no pool numbers at all is named in `NoData`
+  ("no pool numbers ... for 5 of 24 arrays"), so totals that leave it out say so.
+- Sizes: TB and GB everywhere are binary (2^40, 2^30), as Unisphere and ONTAP show them; Grafana writes TiB.
 - Answers are cached 60 s and identical requests share one set of queries (6 range queries per request).
 - A platform whose query fails is listed in `Errors`; the others still answer.
 

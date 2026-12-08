@@ -413,13 +413,19 @@ func SanitizeReports(s *Sanitizer, reports []*Report) []*Report {
 		}
 		c.Checks = make([]Check, len(r.Checks))
 		for j, ch := range r.Checks {
-			ch.Name, ch.Detail = s.Text(ch.Name), s.Text(ch.Detail)
+			if !FixedCheckName(ch.Name) { // fixed words read as names ("search.maxQueryDuration")
+				ch.Name = s.Text(ch.Name)
+			}
+			ch.Detail = s.Text(ch.Detail)
 			c.Checks[j] = ch
 		}
 		c.Harvest = make([]MetricCoverage, len(r.Harvest))
 		for j, m := range r.Harvest {
 			m.Err = s.Text(m.Err)
 			c.Harvest[j] = m
+		}
+		if r.Status != "" {
+			Summarize(&c) // the why from the sanitized parts
 		}
 		out[i] = &c
 	}

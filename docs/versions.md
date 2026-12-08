@@ -33,7 +33,7 @@ What SANset is built and tested against, and the differences that matter.
   `mdmCluster.master.versionInfo` / `systemVersionName`), never from the REST API version:
   a 4.5 system behind a 5.x PowerFlex Manager reports API 5.x and stays Gen1. 3.6, 4.6 and 5.x can be mixed.
 - The site has no 5.x yet (2026-12-08): run the probe's `5.x ...` checks after the first system is upgraded.
-  A system upgraded while SANset runs is picked up on the next cycle (docs/powerflex.md, "Upgrading the site to 5.x").
+  A system upgraded while SANset runs is picked up on the next cycle (docs/powerflex.md, "PowerFlex 5.x").
 
 ## Aria Operations
 

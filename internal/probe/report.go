@@ -41,7 +41,12 @@ type Report struct {
 	// Harvest: Harvest metrics found in VictoriaMetrics (source "harvest").
 	Harvest []MetricCoverage `json:"harvest,omitempty"`
 	// Checks: what can only be confirmed on site (versions, clock, limits).
+	// A check that is a step of docs/site-day.md starts with its id ("K4 ").
 	Checks []Check `json:"checks,omitempty"`
+	// Status is the one-line verdict (Summarize): OK, CHECK or FAILED,
+	// and Why the reason for CHECK or FAILED.
+	Status string `json:"status,omitempty"`
+	Why    string `json:"why,omitempty"`
 }
 
 // Check levels.

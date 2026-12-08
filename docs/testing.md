@@ -20,7 +20,9 @@ build and tests, the no-internet check, the wasm demo smoke, helm lint when
 helm is installed), then `go test ./...` without `-short` (the demo-estate
 tests), then brings up the full-scale estate and runs
 `scripts/fullscale-smoke.sh` against it. It ends with a summary to paste into
-the PR comment. `FULLSCALE=0` leaves out the estate; `KEEP_UP=1` leaves it running.
+the PR comment. `FULLSCALE=0` leaves out the estate; `KEEP_UP=1` leaves it running. It runs
+the estate on slot 9 (`FULLSCALE_SLOT`), so a merge-queue run never stops or
+collides with an estate you started by hand on slot 0.
 
 ## Full-scale estate in about a minute
 

@@ -6,6 +6,10 @@ export const POOL_FULL = 0.95;
 export type Pool = {
   Platform: string; Array: string; Name: string; Used: number; Total: number; Subscribed: number;
   GrowthPerDay: number; DaysLeft: number | null; DaysLow: number | null; DaysHigh: number | null; History: [number, number][] | null;
+  /** Under 7 days of history: no trend yet (not "not growing"). */
+  New?: boolean;
+  /** No number since before yesterday: Used and Total are the last known. */
+  Stale?: boolean;
 };
 export type GroupCap = {
   Platform: string; Array: string; Group: string; Devices: number; Bytes: number; Used: number | null; Growth: number | null;
