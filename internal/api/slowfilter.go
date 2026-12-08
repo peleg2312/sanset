@@ -33,7 +33,7 @@ func slowQueryOf(r *http.Request) (slowQuery, bool) {
 func (s *Server) filterSlow(f slowQuery, t *topology.Snapshot, out *slowResp) error {
 	var causeOf map[string]string
 	if f.cause != "" {
-		e, err := s.estateFor(t)
+		e, err := s.estateFor(t, false)
 		if err != nil {
 			return err
 		}
