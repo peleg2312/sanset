@@ -27,7 +27,8 @@ var absentWalkCases = append(slices.Clone(absentCases),
 // absentNoSites: cases built with no sites: list.
 var absentNoSites = map[string]bool{"no-sites": true, "powermax-only-no-sites": true}
 
-var absentWalkShort = []string{"none", "no-aria", "no-mds", "powermax-only", "no-sites"}
+// -short (CI, under -race): no source, no switch, PowerMax only without sites.
+var absentWalkShort = []string{"none", "no-mds", "powermax-only-no-sites"}
 
 // firstField finds the first value of key (an object field at any depth) in a JSON body.
 func firstField(b []byte, key string) string {
