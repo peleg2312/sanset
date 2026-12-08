@@ -29,7 +29,7 @@ When only the 500 worst VMs could be checked against a normal (no stored VM norm
 "Problems" in the headline counts the kinds of problem that are open (a headline line that is critical or a
 warning and not zero), not the objects. Runway: under 30 days is critical, under 90 a warning.
 
-`date=YYYY-MM-DD` reads a past day (local time of the API pod), up to 90 days back. Slow storage uses the
+`date=YYYY-MM-DD` reads a past day (a calendar day in the browser's time zone, sent as `tz=Asia/Jerusalem`; without it the pod's zone, Helm `global.timeZone`), up to 90 days back. Slow storage uses the
 metrics as of the end of that day; findings fixed since and fabric, replication, capacity and idle numbers have
 no history, so those sections say "only today".
 

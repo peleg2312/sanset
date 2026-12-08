@@ -2,7 +2,7 @@ import "./report.css";
 import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, fmtDateTime, num, qs, type Report, type ReportCount, type ReportSection, type ReportTable } from "../api";
+import { api, arrayLabel, browserTimeZone, fmtDateTime, localDate, num, qs, type Report, type ReportCount, type ReportSection, type ReportTable } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
@@ -120,18 +120,20 @@ function Section({ s }: { s: ReportSection }) {
 // Daily health and capacity report: one printable page (A4). Print to PDF from the browser.
 export function ReportPage() {
   const [{ date }, set] = useUrlState({ date: "" });
-  const q = useQuery({ queryKey: ["report", date], queryFn: ({ signal }) => api<Report>(`/api/report${qs({ date })}`, signal), staleTime: 300_000 });
+  // A past day is a calendar day in the browser's time zone (the server runs in UTC).
+  const tz = date ? browserTimeZone() || undefined : undefined;
+  const q = useQuery({ queryKey: ["report", date], queryFn: ({ signal }) => api<Report>(`/api/report${qs({ date, tz })}`, signal), staleTime: 300_000 });
   useEffect(() => {
     document.body.classList.add("print-report");
     return () => document.body.classList.remove("print-report");
   }, []);
-  const today = new Date().toLocaleDateString("sv-SE"); // YYYY-MM-DD, local
+  const today = localDate();
   const head = (sub: string) => (
     <div className="st-head dr-head">
       <div><h1>Daily report{sub && <small>{sub}</small>}</h1><Purpose /></div>
       <div className="st-act dr-noprint">
         <input type="date" aria-label="Day" max={today} value={date || today} onChange={(e) => set({ date: e.target.value === today ? "" : e.target.value })} />
-        <a className="btn sm" href={`/api/report${qs({ date, format: "md" })}`} target="_blank" rel="noreferrer" title="The same report as Markdown text, to paste in a ticket or mail">Markdown</a>
+        <a className="btn sm" href={`/api/report${qs({ date, tz, format: "md" })}`} target="_blank" rel="noreferrer" title="The same report as Markdown text, to paste in a ticket or mail">Markdown</a>
         <button type="button" className="btn sm" onClick={() => window.print()} disabled={!q.data} title="Print, or save as PDF">Print</button>
       </div>
     </div>

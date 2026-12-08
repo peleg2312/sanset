@@ -1,4 +1,5 @@
 import { forgetAnswers } from "./persist";
+import { num } from "./format";
 // Types mirror the Go JSON (field names as in internal/topology).
 export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number };
 export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number };
@@ -145,24 +146,8 @@ export function refLink(kind: string, ref: string): string {
   return "/";
 }
 
-export function bytes(n: number): string {
-  if (!n) return "";
-  const u = ["B", "KB", "MB", "GB", "TB", "PB"];
-  let i = 0;
-  let v = n;
-  while (v >= 1024 && i < u.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v >= 10 || i === 0 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`;
-}
-
-// One formatter for the whole app: n.toLocaleString("en-US") builds a new Intl.NumberFormat on every call
-// (~0.2 ms each at 6x CPU throttling; a list page formats hundreds of numbers per render).
-const numFmt = new Intl.NumberFormat("en-US");
-export function num(n: number): string {
-  return numFmt.format(n);
-}
+// Number, size and time formatters live in format.ts (tested under Node: web/test/format.test.ts).
+export { bytes, num, ms, kilo, iopsShort, ratio, fmtTime, fmtDateTime, fmtDayMonth, fmtDate, fmtDayHeading, localDate, browserTimeZone, copyText } from "./format";
 
 // Short device id as storage people say it: last 5 hex digits of a PowerMax NAA.
 export function shortNAA(naa: string): string {
@@ -329,10 +314,6 @@ export function ioMixText(m: IOMix | null | undefined): string {
   return [kb, rd].filter(Boolean).join(", ");
 }
 
-export function ms(v: number | null | undefined): string {
-  if (v == null) return "–";
-  return `${v.toFixed(1)} ms`;
-}
 
 /** Health of a latency against its normal: crit = slow by the API's rule, warn = drifting. */
 export function latState(now: number | null | undefined, normal: number | null | undefined, slowMs = 5, ratio = 2): "crit" | "warn" | "ok" | "none" {
@@ -469,27 +450,6 @@ export type Resource = {
 };
 export type NeighboursResp = { Resources: Resource[]; Arrays: number; Pools: number; Groups: number; Aggrs: number; ISLs: number; Unmapped: number; SlowMs: number; SlowRatio: number; IOPSJump: number; Errors: string[] | null; At: string };
 
-// Shared formatters (UI review round). ratio: "×2.4" under 10, "×14" from 10.
-export function ratio(x: number): string {
-  if (!Number.isFinite(x)) return "–";
-  return `×${x < 9.95 ? x.toFixed(1) : numFmt.format(Math.round(x))}`;
-}
-
-const toDate = (d: Date | string | number) => (d instanceof Date ? d : new Date(d));
-const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const hhmm = (t: Date) => `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
-
-// 24-hour local time, "21:23".
-export function fmtTime(d: Date | string | number): string {
-  const t = toDate(d);
-  return Number.isNaN(t.getTime()) ? "–" : hhmm(t);
-}
-
-// Short local date and time, "Dec 7 21:23".
-export function fmtDateTime(d: Date | string | number): string {
-  const t = toDate(d);
-  return Number.isNaN(t.getTime()) ? "–" : `${months[t.getMonth()]} ${t.getDate()} ${hhmm(t)}`;
-}
 // Fabric congestion (/api/fabric/congestion): culprit, victim and spreading ports.
 export type CongestedPort = {
   Switch: string; Fabric: string; Port: string; Kind: "host" | "array" | "isl" | "fi" | "other"; Attached: string; Host: string;

@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "typecheck": "tsc -b --noEmit"
+    "typecheck": "tsc -b --noEmit",
+    "test": "TZ=Asia/Jerusalem node --test test/*.test.ts"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.1",

@@ -1,0 +1,153 @@
+// Shared number, size and time formatters. No imports, so web/test/format.test.ts runs them under plain Node.
+//
+// Every text the UI writes is English with one 24-hour clock, whatever language the browser is set to:
+// a Hebrew or Arabic browser must not turn "Dec 8" into "8 בדצמ׳" or the digits into ٠٨ in the middle of an English page.
+// Times are the browser's local time (the site's time zone); the server runs in UTC.
+
+const numFmt = new Intl.NumberFormat("en-US");
+/** 12,345 (en-US grouping in every browser). Not finite: "–". */
+export function num(n: number): string {
+  return Number.isFinite(n) ? numFmt.format(n) : "–";
+}
+
+/**
+ * Size in binary units, labelled as storage people write them (1 TB = 2^40 bytes, as Unisphere and ONTAP show it).
+ * 0 is "" (the column stays quiet); negative keeps its sign; not finite is "–".
+ */
+export function bytes(n: number): string {
+  if (n === 0) return "";
+  if (!Number.isFinite(n)) return "–";
+  const u = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
+  let i = 0;
+  let v = Math.abs(n);
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  // 1023.96 GB would read "1024 GB": move up a unit instead.
+  if (i > 0 && v >= 10 && Math.round(v) >= 1024 && i < u.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  const t = v >= 10 || i === 0 ? v.toFixed(0) : v.toFixed(1);
+  return `${n < 0 ? "−" : ""}${t} ${u[i]}`;
+}
+
+/** Latency in ms: "4.2 ms"; under 0.05 (NVMe, cache hits) "<0.1 ms" rather than a misleading "0.0 ms". */
+export function ms(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return "–";
+  if (v > 0 && v < 0.05) return "<0.1 ms";
+  if (v >= 1000) return `${numFmt.format(Math.round(v))} ms`;
+  return `${v.toFixed(1)} ms`;
+}
+
+/** Short count: 950, 12k, 1.5M. Never "1000k". */
+export function kilo(n: number): string {
+  if (!Number.isFinite(n)) return "–";
+  const a = Math.abs(n);
+  const s = n < 0 ? "−" : "";
+  if (a >= 999_500) return `${s}${(a / 1e6).toFixed(1)}M`;
+  if (a >= 999.5) return `${s}${Math.round(a / 1e3)}k`;
+  return `${s}${Math.round(a)}`;
+}
+
+/** Short IOPS with one decimal under 10k: 950, 4.5k, 12k, 1.5M. */
+export function iopsShort(v: number): string {
+  if (!Number.isFinite(v)) return "–";
+  if (v >= 9_950 || v < 999.5) return kilo(v);
+  return `${(v / 1000).toFixed(1)}k`;
+}
+
+/** ratio: "×2.4" under 10, "×14" from 10. */
+export function ratio(x: number): string {
+  if (!Number.isFinite(x)) return "–";
+  return `×${x < 9.95 ? x.toFixed(1) : numFmt.format(Math.round(x))}`;
+}
+
+const toDate = (d: Date | string | number) => (d instanceof Date ? d : new Date(d));
+const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const pad = (n: number) => String(n).padStart(2, "0");
+const hhmm = (t: Date) => `${pad(t.getHours())}:${pad(t.getMinutes())}`;
+const bad = (t: Date) => Number.isNaN(t.getTime());
+
+/** 24-hour local time, "21:23". */
+export function fmtTime(d: Date | string | number): string {
+  const t = toDate(d);
+  return bad(t) ? "–" : hhmm(t);
+}
+
+/** Short local date and time, "Dec 7 21:23". */
+export function fmtDateTime(d: Date | string | number): string {
+  const t = toDate(d);
+  return bad(t) ? "–" : `${months[t.getMonth()]} ${t.getDate()} ${hhmm(t)}`;
+}
+
+/** Local day and month, "Dec 7". */
+export function fmtDayMonth(d: Date | string | number): string {
+  const t = toDate(d);
+  return bad(t) ? "–" : `${months[t.getMonth()]} ${t.getDate()}`;
+}
+
+/** Local date with year, "Dec 7, 2026". */
+export function fmtDate(d: Date | string | number): string {
+  const t = toDate(d);
+  return bad(t) ? "–" : `${months[t.getMonth()]} ${t.getDate()}, ${t.getFullYear()}`;
+}
+
+/** Day heading, "Tuesday, December 8" (long month names). */
+const longMonths = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+export function fmtDayHeading(d: Date | string | number): string {
+  const t = toDate(d);
+  return bad(t) ? "–" : `${days[t.getDay()]}, ${longMonths[t.getMonth()]} ${t.getDate()}`;
+}
+
+/** The local calendar day, "2026-12-08" (not the UTC day toISOString gives: that is yesterday after midnight in Israel). */
+export function localDate(d: Date | string | number = new Date()): string {
+  const t = toDate(d);
+  return bad(t) ? "" : `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
+}
+
+/** The browser's IANA time zone ("Asia/Jerusalem"), "" when the browser does not say. */
+export function browserTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  } catch {
+    return "";
+  }
+}
+
+/** Copy text; works over plain HTTP too, where navigator.clipboard does not exist. Resolves false when it could not. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard && (globalThis as { isSecureContext?: boolean }).isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through to the old way
+  }
+  if (typeof document === "undefined") return false;
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.top = "-1000px";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  const sel = document.getSelection();
+  const prev = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  ta.remove();
+  if (prev && sel) {
+    sel.removeAllRanges();
+    sel.addRange(prev);
+  }
+  return ok;
+}

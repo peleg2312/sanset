@@ -91,9 +91,12 @@ type reportDay struct {
 	Date     string
 	From, To time.Time
 	Today    bool
+	Zone     string // the browser's time zone for a past day ("" = the server's)
 }
 
-// parseReportDay reads ?date=; empty or today is the last 24 hours.
+// parseReportDay reads ?date=; empty or today is the last 24 hours. date is a
+// calendar day in now's location; a past day is that day's midnight to the
+// next midnight there (23 or 25 hours on a DST change).
 func parseReportDay(v string, now time.Time) (reportDay, error) {
 	today := now.Format(time.DateOnly)
 	if v == "" || v == today {
@@ -109,12 +112,16 @@ func parseReportDay(v string, now time.Time) (reportDay, error) {
 	if now.Sub(d) > reportBackDays*24*time.Hour {
 		return reportDay{}, fmt.Errorf("date: only the last %d days", reportBackDays)
 	}
-	return reportDay{Date: v, From: d, To: d.AddDate(0, 0, 1)}, nil
+	day := reportDay{Date: v, From: d, To: d.AddDate(0, 0, 1)}
+	if now.Location() != time.Local {
+		day.Zone = now.Location().String()
+	}
+	return day, nil
 }
 
 // report answers /api/report?date=&format=md.
 func (s *Server) report(w http.ResponseWriter, r *http.Request) {
-	day, err := parseReportDay(r.URL.Query().Get("date"), time.Now())
+	day, err := parseReportDay(r.URL.Query().Get("date"), time.Now().In(reportZone(r.URL.Query().Get("tz"))))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -141,7 +148,7 @@ func (s *Server) loadReportCached(day reportDay) (*Report, error) {
 		return nil, err
 	}
 	sha, _ := s.Snaps.Info()
-	return s.reportCache.getTTL(day.Date+"|"+sha+"|"+s.freshSig(), reportTTL, func() (*Report, error) {
+	return s.reportCache.getTTL(day.Date+"|"+day.Zone+"|"+sha+"|"+s.freshSig(), reportTTL, func() (*Report, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		return s.loadReport(ctx, t, sha, day), nil
@@ -527,6 +534,8 @@ func msp(v *float64) string {
 
 func sizeText(b float64) string {
 	switch {
+	case b >= 1<<50:
+		return fmt.Sprintf("%.1f PB", b/(1<<50))
 	case b >= 1<<40:
 		return fmt.Sprintf("%.1f TB", b/(1<<40))
 	case b >= 1<<30:
