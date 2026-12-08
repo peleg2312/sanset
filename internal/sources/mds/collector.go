@@ -266,6 +266,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	// Counters are cumulative, so the next cycle covers a missed port.
 	r.Pull.Objects = len(ifaces)
 	r.Pull.Progress = 1
+	missing := 0
 	if col.inv != nil && len(col.inv.Ports) > 0 {
 		got := 0
 		for _, p := range col.inv.Ports {
@@ -274,10 +275,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 		}
 		r.Pull.Progress = float64(got) / float64(len(col.inv.Ports))
-		if got < len(col.inv.Ports) {
-			errs = append(errs, fmt.Errorf("%d of %d ports missing from counters", len(col.inv.Ports)-got, len(col.inv.Ports)))
+		missing = len(col.inv.Ports) - got
+		if missing > 0 {
+			errs = append(errs, fmt.Errorf("%d of %d ports missing from counters", missing, len(col.inv.Ports)))
 		}
 	}
+	// Always written (also 0), so a re-emitted old count never outlives the fix.
+	r.State = append(r.State, metrics.NewSample("sanset_pull_missing_objects", float64(missing), now,
+		metrics.L("source", config.TypeMDS), metrics.L("instance", src.Name)))
 	return col.finish(r, t0, c0, errors.Join(errs...))
 }
 
