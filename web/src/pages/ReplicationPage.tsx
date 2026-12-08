@@ -7,6 +7,7 @@ import { Failed, Loading } from "../components/Status";
 import { FilterInput } from "../components/FilterInput";
 import { Purpose } from "../components/Purpose";
 import { hasPlatform, usePresent } from "../components/present";
+import { setFilters } from "../components/urlState";
 
 const PAGE = 100;
 
@@ -109,7 +110,7 @@ export function ReplicationPage() {
       else n.delete(k);
     }
     if (!("offset" in kv)) n.delete("offset");
-    setSp(n, { replace: true });
+    setFilters(setSp, sp, n);
   };
   // Only what the site replicates with: no "SRDF 0 checked, OK" where there is no PowerMax.
   const present = usePresent();

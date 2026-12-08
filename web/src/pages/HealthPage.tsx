@@ -10,6 +10,7 @@ import { TriageBadges } from "../components/Triage";
 import { FilterInput } from "../components/FilterInput";
 import { Purpose } from "../components/Purpose";
 import { hasPlatform, usePresent } from "../components/present";
+import { setFilters } from "../components/urlState";
 
 const PAGE = 50;
 
@@ -106,7 +107,7 @@ export function HealthPage() {
       else n.delete(k);
     }
     if (!("offset" in kv)) n.delete("offset");
-    setSp(n, { replace: true });
+    setFilters(setSp, sp, n);
   };
   const present = usePresent();
   const url = `/api/health/scores${qs({ kind, color, q: text, sort, offset, limit: PAGE })}`;

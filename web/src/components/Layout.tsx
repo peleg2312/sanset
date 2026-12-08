@@ -9,6 +9,7 @@ import { Loading } from "./Status";
 import { staleLines, useFreshness } from "./Stale";
 import { pageFor, sections as allSections } from "./pages";
 import { has, NotConfigured, nothing, storage, usePresent } from "./present";
+import { docTitle } from "../doctitle";
 
 export function Logo() {
   return (
@@ -71,7 +72,7 @@ export function Icon({ name }: { name: string }) {
 }
 
 // Browser tab titles: the page's nav label (first path segment), so many open tabs stay tellable apart.
-const tabTitle = (first: string) => pageFor(`/${first}`)?.label ?? (first === "hosts" ? "Host" : "Not found");
+const tabLabel = (first: string) => (first === "hosts" ? "Host" : pageFor(`/${first}`)?.label);
 
 // Every section starts open (Gilad's choice); the menu scrolls if it does not fit.
 // On short laptop screens a section can be folded to its title by hand; the section
@@ -179,10 +180,8 @@ export function Layout() {
   const noSnap = sum.error instanceof ApiError && sum.error.status === 503;
   // Detail pages (/vms/vc/name, /luns/naa, /fabric/switch) lead with the object's name.
   useEffect(() => {
-    const [first = "", ...rest] = pathname.split("/").filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
-    const page = tabTitle(first);
-    const obj = rest.length ? rest[rest.length - 1] : "";
-    document.title = `${open ? `(${open}) ` : ""}${obj ? `${obj} · ` : ""}${page} · SANset`;
+    const segs = pathname.split("/").filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
+    document.title = docTitle(segs, tabLabel, open);
   }, [pathname, open]);
   return (
     <>

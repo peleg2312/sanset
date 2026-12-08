@@ -31,3 +31,24 @@ test("which link clicks leave the Settings page", () => {
   assert.equal(leavesInApp("https://grafana.corp.local/d/x", null, o, here, click), false, "another site: the browser asks (beforeunload)");
   assert.equal(leavesInApp(null, null, o, here, click), false);
 });
+
+test("Back with unsaved edits asks; no guard or nothing unsaved goes straight back", async () => {
+  const { backStep, markDirty, onDirtyChange, okToLeave } = await import("../src/pages/unsaved.ts");
+  const yes = () => true, no = () => false;
+  let calls = 0;
+  const off = onDirtyChange(() => calls++);
+  assert.equal(backStep(true, yes), "none"); // nothing unsaved
+  markDirty("sources", true);
+  assert.equal(calls, 1); // turned on: the page puts up its guard entry
+  markDirty("thresholds", true);
+  assert.equal(calls, 1); // still on: no second guard entry
+  assert.equal(backStep(false, no), "none"); // no guard entry up: the router already left
+  assert.equal(backStep(true, no), "stay");
+  assert.equal(backStep(true, yes), "leave");
+  assert.equal(calls, 2); // leaving cleared the edits
+  assert.equal(okToLeave(no), true);
+  off();
+  markDirty("sources", true);
+  assert.equal(calls, 2);
+  markDirty("sources", false);
+});
