@@ -299,6 +299,19 @@ vmagent:
 vmauth:
   replicas: 2
   # Grafana reads through this (Prometheus data source URL http://<node>:30427).
+  # Every read needs a sign-in: Grafana with basic auth (user grafanaUser, the
+  # password in the Secret's grafana-password key), SANset itself with the
+  # sanset-token key (docs/grafana.md). Reads only; no export, import or admin.
+  auth:
+    # false: no sign-in, anyone who reaches the port reads every series
+    # (VM names included). Only for a lab.
+    enabled: true
+    grafanaUser: grafana
+    # A Secret you make with the keys grafana-password and sanset-token
+    # (letters and digits). Empty: the chart makes <release>-vmauth-auth once
+    # and keeps it. With helm template (GitOps) set this, or new values come
+    # on every render. After changing it: kubectl rollout restart the vmauth.
+    existingSecret: ""
   service:
     type: NodePort
     port: 8427

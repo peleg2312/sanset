@@ -168,8 +168,8 @@ type OwnerRule struct {
 }
 
 // MetricsRead holds optional read credentials for a VictoriaMetrics the site
-// already runs (vmauth_url pointing outside the chart). The bundled vmauth
-// needs none.
+// already runs (vmauth_url pointing outside the chart), or the bundled
+// vmauth's token (the chart sets bearer_token_file, docs/grafana.md).
 type MetricsRead struct {
 	Username        string `yaml:"username"`          // basic auth
 	PasswordFile    string `yaml:"password_file"`     // e.g. /etc/sanset/secrets/vm-read

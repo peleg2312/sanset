@@ -64,6 +64,66 @@ http://{{ include "sanset.name" . }}-vmauth:8427
 {{- end -}}
 {{- end -}}
 
+{{/* "true" when the chart's vmauth asks every reader to sign in (vmauth.auth.enabled), else "" */}}
+{{- define "sanset.vmauthAuth" -}}
+{{- if and (not .Values.victoriametrics.external.enabled) ((.Values.vmauth.auth | default dict).enabled) }}true{{ end -}}
+{{- end -}}
+
+{{/* the Secret with grafana-password and sanset-token for vmauth */}}
+{{- define "sanset.vmauthSecret" -}}
+{{- (.Values.vmauth.auth | default dict).existingSecret | default (printf "%s-vmauth-auth" (include "sanset.name" .)) -}}
+{{- end -}}
+
+{{/* the generated Secret's data as it is in the cluster now ("" before the first install, or with helm template) */}}
+{{- define "sanset.vmauthSecretData" -}}
+{{- if not (.Values.vmauth.auth | default dict).existingSecret -}}
+{{- $old := lookup "v1" "Secret" .Release.Namespace (include "sanset.vmauthSecret" .) -}}
+{{- (($old | default dict).data | default dict) | toJson | sha256sum -}}
+{{- end -}}
+{{- end -}}
+
+{{/* vmauth's read-only routes, the same for Grafana and SANset: what Grafana's
+     Prometheus data source and SANset ask for, nothing else (no export,
+     import, write, admin, status pages but buildinfo). */}}
+{{- define "sanset.vmauthRoutes" -}}
+{{- $n := include "sanset.name" . -}}
+url_map:
+  - src_paths:
+      - /api/v1/query
+      - /api/v1/query_range
+      - /api/v1/query_exemplars
+      - /api/v1/series
+      - /api/v1/labels
+      - /api/v1/label/[^/]+/values
+      - /api/v1/metadata
+      - /api/v1/status/buildinfo
+    url_prefix:
+      {{- range $i := until (int .Values.victoriametrics.replicas) }}
+      - http://{{ $n }}-vm-{{ $i }}.{{ $n }}-vm:8428/
+      {{- end }}
+    load_balancing_policy: first_available
+    retry_status_codes: [500, 502, 503, 504]
+{{- end -}}
+
+{{/* where SANset's api and collector find their vmauth token */}}
+{{- define "sanset.vmauthTokenMount" -}}
+{{- if include "sanset.vmauthAuth" . }}
+- {name: vmauth-token, mountPath: /etc/sanset/vmauth, readOnly: true}
+{{- end }}
+{{- end -}}
+{{- define "sanset.vmauthTokenVolume" -}}
+{{- if include "sanset.vmauthAuth" . }}
+# SANset's own vmauth token; read on every query, so a new one applies at once.
+# Optional so a missing Secret never blocks the UI (metrics then answer 401).
+- name: vmauth-token
+  secret:
+    secretName: {{ include "sanset.vmauthSecret" . }}
+    defaultMode: 0440
+    optional: true
+    items: [{key: sanset-token, path: sanset-token}]
+{{- end }}
+{{- end -}}
+
 {{/* read credentials for an external VictoriaMetrics (config "metrics" block) */}}
 {{- define "sanset.metricsRead" -}}
 {{- $x := .Values.victoriametrics.external -}}
@@ -74,6 +134,8 @@ http://{{ include "sanset.name" . }}-vmauth:8427
 {{- with $x.bearerTokenKey }}{{ $_ := set $m "bearer_token_file" (printf "/etc/sanset/secrets/%s" .) }}{{ end -}}
 {{- if $x.insecureSkipVerify }}{{ $_ := set $m "insecure_skip_verify" true }}{{ end -}}
 {{- with $x.caFile }}{{ $_ := set $m "ca_file" (printf "/etc/sanset/ca/%s" .) }}{{ end -}}
+{{- else if include "sanset.vmauthAuth" . -}}
+{{- $_ := set $m "bearer_token_file" "/etc/sanset/vmauth/sanset-token" -}}
 {{- end -}}
 {{- toJson $m -}}
 {{- end -}}
