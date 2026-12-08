@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SANset guide</title>
+<meta name="claude:search" content="A user guide for SANset, an offline read-only SAN path and latency explorer. It explains why the tool exists, walks through everyday jobs like finding why a VM is slow, checking if a LUN can be removed and what breaks if a switch reboots, and covers install, settings and upgrades. A long documentation page with a contents sidebar and real screenshots.">
+<link rel="stylesheet" href="guide.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 20a12 12 0 0 1 24 0z' fill='%23e8902a'/%3E%3Crect x='2' y='22' width='28' height='3' rx='1.5' fill='%231e1b2e'/%3E%3C/svg%3E">
+</head>
+<body>
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <a class="brand" href="#top"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 20a12 12 0 0 1 24 0z" fill="#e8902a"/><rect x="2" y="22" width="28" height="3" rx="1.5" fill="#1e1b2e"/></svg>SANset guide</a>
+  <ol>
+    <li class="grp">Why</li>
+    <li><a href="#what">What SANset is</a></li>
+    <li><a href="#why">Why we built it</a></li>
+    <li><a href="#san101">The SAN in two minutes</a></li>
+    <li class="grp">Use it</li>
+    <li><a href="#first">First five minutes</a></li>
+    <li><a href="#jobs">Everyday jobs</a>
+      <ol>
+        <li><a href="#job-slow">A VM is slow</a></li>
+        <li><a href="#job-lun">Can I remove this LUN?</a></li>
+        <li><a href="#job-reboot">What breaks if I reboot this?</a></li>
+        <li><a href="#job-fabric">Is the fabric healthy?</a></li>
+        <li><a href="#job-fi">Fabric interconnect ports</a></li>
+        <li><a href="#job-capacity">Capacity and reclaim</a></li>
+        <li><a href="#job-change">Check a change ticket</a></li>
+        <li><a href="#job-ask">Ask and investigate</a></li>
+        <li><a href="#job-morning">The morning check</a></li>
+        <li><a href="#job-alert">Make a Grafana alert</a></li>
+      </ol>
+    </li>
+    <li><a href="#pages">Every page</a></li>
+    <li class="grp">Run it</li>
+    <li><a href="#how">How it works</a></li>
+    <li><a href="#install">Install</a></li>
+    <li><a href="#firstrun">First run on site</a></li>
+    <li><a href="#settings">Settings</a></li>
+    <li><a href="#upgrade">Upgrades</a></li>
+    <li><a href="#ops">Keeping it healthy</a></li>
+    <li class="grp">More</li>
+    <li><a href="#faq">FAQ</a></li>
+    <li><a href="#glossary">Words</a></li>
+  </ol>
+</nav>
+
+<main id="top">
+
+<section class="hero">
+  <h1>SANset</h1>
+  <p>One place to see every VM's full storage path, why it is slow, what a change will break, and how much space is left. Offline, read-only, built for our dark site.</p>
+  <div class="path" aria-label="The path SANset maps">
+    <span>VM</span><i>→</i><span>ESXi host</span><i>→</i><span>HBA</span><i>→</i><span>Fabric interconnect</span><i>→</i><span>MDS switch port</span><i>→</i><span>Array port</span><i>→</i><span>Storage group</span><i>→</i><span>Device / LUN</span>
+  </div>
+</section>
+
+<h2 id="what" style="margin-top:20px">What SANset is</h2>
+<p>SANset reads the systems we already have (vCenter exports, Aria, Unisphere, Harvest, PowerFlex, the MDS switches, UCS Central and OpenShift) and joins them into one picture. For every VM it knows every hop down to the array device, and for every hop it knows how busy and how fast it is.</p>
+<div class="cards">
+  <div class="card"><b>Why is it slow?</b><p>One verdict per VM, LUN or host: which hop is slow, who can fix it, what to check next. 40 known causes across PowerMax, PowerFlex, NetApp, fabric and host.</p></div>
+  <div class="card"><b>What breaks if…?</b><p>Take down a switch, port, FI, array port, director, host or PowerFlex node: see every VM that loses its last path, before you do it.</p></div>
+  <div class="card"><b>Can I remove it?</b><p>Every user of a LUN or volume (VMs, hosts, datastores, OpenShift volumes, replication) and a clear yes or no.</p></div>
+  <div class="card"><b>How much is left?</b><p>Each pool's fill date, who owns the space, and storage nobody uses that we can take back.</p></div>
+</div>
+<div class="cards">
+  <div class="card stat"><b>36,180</b><p>VMs on 2,540 ESXi hosts, 14 vCenters</p></div>
+  <div class="card stat"><b>~83,000</b><p>LUNs and devices on 24 PowerMax, 18 ONTAP, 20 PowerFlex</p></div>
+  <div class="card stat"><b>12</b><p>MDS switches, 2 fabrics, ~6,260 ports</p></div>
+  <div class="card stat"><b>&lt; 1 s</b><p>to open any VM page at that size</p></div>
+</div>
+<div class="note"><b>Read-only everywhere.</b> SANset uses read-only or monitor accounts and never changes a source system. It makes no outbound call to the internet, at install or at run time.</div>
+
+<h2 id="why">Why we built it</h2>
+<p>NetApp DII (Data Infrastructure Insights, once Cloud Insights) does this job elsewhere, but it is a cloud service: its collector must talk to NetApp over the internet. Our site is air-gapped, so DII is not an option. Vendor tools each see one box: Unisphere sees the array, the MDS sees the fabric, vCenter sees the host. None of them can say "this VM is slow because director FA-2D on that array is 97% busy".</p>
+<table>
+  <tr><th></th><th>Before</th><th>With SANset</th></tr>
+  <tr><td>A VM is slow</td><td>Open vCenter, Aria, Unisphere, the MDS CLI. Match WWNs by hand. About an hour.</td><td>Search the VM. One verdict with the slow hop. About a minute.</td></tr>
+  <tr><td>Remove a LUN</td><td>Check masking, every vCenter, RDMs, OpenShift. Hope nothing was missed.</td><td>Open the LUN. Every user listed, with a yes or no and why.</td></tr>
+  <tr><td>Reboot a switch or FI</td><td>Ask around, check zoning, guess.</td><td>Maintenance impact lists every VM that would lose its last path.</td></tr>
+  <tr><td>Capacity</td><td>Spreadsheets per array.</td><td>Every pool with its fill date and owners, plus what to reclaim.</td></tr>
+</table>
+<p>Grafana stays as it is. SANset stores its numbers in VictoriaMetrics and Grafana can read them and alert on them like any Prometheus source.</p>
+
+<h2 id="san101">The SAN in two minutes</h2>
+<p>For anyone new to storage networks. A VM's disk is not on the server. It lives on a storage array in another room, and every read and write travels this path:</p>
+<ol class="steps">
+  <li><b>VM and ESXi host.</b> The VM writes to its disk. The ESXi host it runs on sends the write out through an <b>HBA</b> (a fibre card). Each host has at least two.</li>
+  <li><b>Fabric interconnect (FI).</b> Our blades sit in UCS chassis. Their HBAs leave through a pair of fabric interconnects, FI A and FI B.</li>
+  <li><b>Fabrics A and B.</b> Two separate networks of Cisco MDS switches, <span class="tag a">Fabric A</span> and <span class="tag b">Fabric B</span>. Every host is on both, so one can fail and the VM keeps running. <b>Zoning</b> on the switches says which host may talk to which array port.</li>
+  <li><b>Array port and director.</b> The array's front-end ports take the I/O. On PowerMax a director is a group of ports with its own CPU; when it is too busy, everyone on it waits.</li>
+  <li><b>Storage group and device.</b> On the array, devices (LUNs) are grouped into storage groups. <b>Masking</b> says which hosts may see which group.</li>
+</ol>
+<p>A <b>path</b> is one route from host to device: one HBA, one fabric, one array port. A healthy LUN has 4 or more. Latency (how long one write takes, in milliseconds) can come from any hop, and that is the question SANset answers first.</p>
+<figure><a href="shots/vm.jpg"><img src="shots/vm.jpg" alt="VM page showing the path from VM to storage group, a verdict and a latency chart"></a><figcaption>The VM page shows the path as five boxes. A red box is where the time goes.</figcaption></figure>
+
+<h2 id="first">First five minutes</h2>
+<ol class="steps">
+  <li><b>Sign in</b> with your AD username and password. Only the SANset group gets in.</li>
+  <li><b>Home</b> lists what needs someone now, worst first, and a box per area (hosts, fabric, storage, capacity, OpenShift).</li>
+  <li><b>Search</b> (top bar, or press <kbd>/</kbd>): a VM, host, LUN (NAA), array, storage group, switch port, WWN or PVC. Partial names work.</li>
+  <li><b>Site picker</b> (top bar) narrows every page to one data center. "All sites" shows everything.</li>
+  <li><b>Top right</b>: the time of the data, any source that is late, and the count of open problems. Click them.</li>
+</ol>
+<figure><a href="shots/home.jpg"><img src="shots/home.jpg" alt="Home page"></a><figcaption>Home: what needs you now, problems grouped into incidents, pools running out of space, rollouts to stop.</figcaption></figure>
+<div class="note">Every page title has one line under it that says what the page is for. Underlined words have a short explanation on hover. Every list can be filtered, sorted and copied as CSV, and the URL keeps your filters, so you can paste a link to a colleague.</div>
+
+<h2 id="jobs">Everyday jobs</h2>
+
+<div class="job" id="job-slow">
+<h3>A VM is slow</h3>
+<ol class="steps">
+  <li>Search the VM and open it.</li>
+  <li>Read the <b>verdict</b> at the top: is it slow now, how much slower than its normal, which hop, who can fix it, what to do.</li>
+  <li>The five boxes show the path. Red is the slow hop. Click a box to open that switch, array or storage group.</li>
+  <li>Under <b>Details for specialists</b>, <b>Why it is slow</b> checks every hop over the last 15 minutes and its worst in 24 hours. <b>Full SAN path</b> shows each HBA, switch port and array port. <b>What changed</b> lists changes on its path.</li>
+  <li>Press <b>Copy report</b> to paste the finding into a ticket, or <b>Investigate</b> to test every cause against a time window.</li>
+</ol>
+<figure><a href="shots/vm.jpg"><img src="shots/vm.jpg" alt="Slow VM page"></a><figcaption>ora-prod-db71 is slow because PowerMax director FA-2D is 97% busy, shared with many hosts. Fabric and host are fine.</figcaption></figure>
+<p>Many slow VMs at once? <b>Hosts and VMs</b> groups them by cause at the top ("FE directors 97% busy, 227 VMs"), so you fix the cause, not 227 tickets. A whole outbreak shows as one row on <b>Incidents</b>.</p>
+<figure><a href="shots/vms.jpg"><img src="shots/vms.jpg" alt="Hosts and VMs list"></a><figcaption>Hosts and VMs: slow VMs grouped by cause, then the list, sorted by latency on the server.</figcaption></figure>
+</div>
+
+<div class="job" id="job-lun">
+<h3>Can I remove this LUN?</h3>
+<ol class="steps">
+  <li>Search the NAA (or the device id, or the storage group) and open the LUN.</li>
+  <li>The <b>Remove?</b> chip at the top answers it. <b>Can I remove it?</b> lower down says why: the datastore, the VMs, RDMs, hosts that still see it, OpenShift volumes, SRDF or SnapMirror, snapshots.</li>
+  <li>"No, in use" means something reads it. "Check first" means a copy or snapshot depends on it. Only "Yes" is safe, and SANset never says yes when any source it needs is missing.</li>
+</ol>
+<figure><a href="shots/lun.jpg"><img src="shots/lun.jpg" alt="LUN page"></a><figcaption>A LUN page: who uses it, how fast its storage group is, and the remove check.</figcaption></figure>
+<p>Looking for space to free in bulk? Use <a href="#job-capacity">Reclaim</a>.</p>
+</div>
+
+<div class="job" id="job-reboot">
+<h3>What breaks if I reboot this?</h3>
+<ol class="steps">
+  <li>Open <b>Plan a change → Maintenance impact</b>.</li>
+  <li>Pick what goes down: a switch, switch port, FI, fabric, ESXi host, array port, director, or a PowerFlex SDS, pool or gateway. Type its name and press <b>Check</b>.</li>
+  <li>Read the top line. <b>VMs lose all paths</b> must be 0 before you go. <b>VMs on fewer paths</b> keep working but have no spare while it is down.</li>
+  <li>Open the list by cluster or by VM. Copy it into the change ticket.</li>
+</ol>
+<figure><a href="shots/impact.jpg"><img src="shots/impact.jpg" alt="Maintenance impact for a switch"></a><figcaption>Taking down mds-a-01: no VM loses all its paths, 14,421 run on fewer paths until it is back.</figcaption></figure>
+<p>The same check is one click away on a switch page (<b>Impact if down</b>) and a host page (<b>Reboot impact</b>). For a full change plan with many steps use <a href="#job-change">Check a change</a>.</p>
+</div>
+
+<div class="job" id="job-fabric">
+<h3>Is the fabric healthy?</h3>
+<ol class="steps">
+  <li>Open <b>Fabric</b>. Both fabrics, their switches, and a count of ports to look at.</li>
+  <li>Click a switch. Its page has every port as a map, then tabs: ports, ISLs, optics, congestion, SAN flows, health, log, config and changes.</li>
+  <li><b>Congestion</b> sorts waiting ports into the slow device that causes it (often a "slow drain" host), the links that spread it, and the victims.</li>
+  <li><b>Optics</b> shows light levels on every SFP: a weak one is a dirty fibre or a failing optic, before it starts dropping frames.</li>
+  <li><b>Setup checks</b> finds hosts on one fabric only, single HBAs, zones with no login, and other mistakes.</li>
+</ol>
+<figure><a href="shots/switch.jpg"><img src="shots/switch.jpg" alt="Switch page"></a><figcaption>One MDS switch: port map coloured by problem, team notes from the brain, and every tab about it.</figcaption></figure>
+</div>
+
+<div class="job" id="job-fi">
+<h3>Fabric interconnect ports</h3>
+<p>Our blades reach the fabrics through UCS fabric interconnects. SANset reads UCS Central (read-only XML API) to know which vHBA leaves through which FI and which FI uplink port, and puts the FI on every host's path.</p>
+<ol class="steps">
+  <li>On a host page, <b>Storage paths by fabric</b> shows each HBA with its FI, the switch port it lands on and the LUNs it sees. On a VM page the same is under <b>Full SAN path</b>.</li>
+  <li>On <b>Fabric</b>, the FIs are listed with their FC uplinks and port-channels, how busy each is and their errors.</li>
+  <li>Before you reboot an FI: <b>Maintenance impact → FI</b>, for example <code>ucs-dc1/A</code>.</li>
+  <li><b>Setup checks</b> flags hosts whose vHBAs all leave through one FI.</li>
+</ol>
+<figure><a href="shots/host.jpg"><img src="shots/host.jpg" alt="ESXi host page"></a><figcaption>An ESXi host: its HBAs, the FI and switch port each one uses, and the VMs on it. This host has one fabric-B HBA logged out.</figcaption></figure>
+</div>
+
+<div class="job" id="job-capacity">
+<h3>Capacity and reclaim</h3>
+<ol class="steps">
+  <li><b>Capacity</b> lists every PowerMax SRP, PowerFlex pool and ONTAP aggregate: used, free, and the date it fills at its 90-day trend (with a range). Pools that grew suddenly are marked.</li>
+  <li>Tabs <b>Pools</b>, <b>Owners</b> and <b>Storage groups</b> show each pool, who uses the space (by storage group name or by who reads it), and what grows fastest.</li>
+  <li><b>Reclaim and risks</b> lists storage nobody uses: devices in no storage group, LUNs no host sees, released OpenShift volumes still holding space, unmapped PowerFlex volumes, LUNs with no I/O for 30 days, and NetApp volumes that are too big or too small.</li>
+  <li>Each row says if it is safe and why. Use the LUN page before you delete anything.</li>
+</ol>
+<figure><a href="shots/capacity.jpg"><img src="shots/capacity.jpg" alt="Capacity page"></a><figcaption>Capacity: every pool and when it fills.</figcaption></figure>
+<figure><a href="shots/reclaim.jpg"><img src="shots/reclaim.jpg" alt="Reclaim page"></a><figcaption>Reclaim and risks: space to take back, each with a reason.</figcaption></figure>
+</div>
+
+<div class="job" id="job-change">
+<h3>Check a change ticket</h3>
+<ol class="steps">
+  <li>Open <b>Plan a change → Check a change</b>. Paste the plan as written ("reboot mds-a-03, then move SG_ORA_RAC to …") and the ticket number.</li>
+  <li>SANset finds every object in it and says what each step touches, what the plan misses (a host that would lose its last path, a step in the wrong order) and the quietest window in the last weeks.</li>
+  <li>After the change, the same page shows what really changed on those objects.</li>
+  <li><b>What if</b> answers "what if I move, clone or grow this workload": what it does to pools, ports and ISLs, with the numbers behind each line.</li>
+</ol>
+<figure><a href="shots/change.jpg"><img src="shots/change.jpg" alt="Check a change"></a><figcaption>Check a change: paste a plan, get what it touches and what it misses.</figcaption></figure>
+</div>
+
+<div class="job" id="job-ask">
+<h3>Ask and investigate</h3>
+<p><b>Ask SANset</b> takes a question in plain words ("what is slow right now?", "which pools fill in 90 days?", "who uses SG_ORA_RAC?") and answers from SANset's data with tables and links. With the site's model gateway it understands free text; without it, it still answers the common questions.</p>
+<p><b>Investigations</b> takes a complaint ("payroll slow since Tuesday, worst at 02:00") or an incident, gathers the evidence, tests each cause (array, fabric, host, workload, change) and gives the likely one with its confidence and what SANset cannot see. It never changes anything.</p>
+<figure><a href="shots/ask.jpg"><img src="shots/ask.jpg" alt="Ask SANset"></a><figcaption>Ask SANset: "What is slow right now?"</figcaption></figure>
+<div class="note">The numbers always come from SANset's own rules and data. The model only reads your words and picks the right question; it cannot change a verdict. Every model call is logged on Settings → AI activity.</div>
+</div>
+
+<div class="job" id="job-morning">
+<h3>The morning check</h3>
+<ol class="steps">
+  <li><b>Home</b>: anything red? Open it.</li>
+  <li><b>Daily report</b>: one printable page with slow storage, new findings, changes and capacity. Print to PDF and send it.</li>
+  <li><b>Sources</b>: is every source fresh? A late source means pages using it show older data and say so.</li>
+  <li><b>Setup checks</b>: new findings since yesterday. Acknowledge, assign, snooze, or set a maintenance window.</li>
+</ol>
+<figure><a href="shots/report.jpg"><img src="shots/report.jpg" alt="Daily report"></a><figcaption>Daily report: the estate on one A4 page.</figcaption></figure>
+</div>
+
+<div class="job" id="job-alert">
+<h3>Make a Grafana alert</h3>
+<ol class="steps">
+  <li>Open <b>Alert drafts</b>. Write the alert in words ("storage group write latency over 5 ms for 15 minutes on 000197900123") or use the form.</li>
+  <li>SANset replays it over the last 30 days and tells you how often it would have fired: never, quiet, ok, or noisy.</li>
+  <li>Copy the Grafana rule it writes into Grafana. Alerting stays in Grafana.</li>
+</ol>
+</div>
+
+<h2 id="pages">Every page</h2>
+<p>The menu has five parts. Pages about the same thing share one menu entry and show each other as tabs.</p>
+
+<h3>Start here</h3>
+<div class="page"><a href="shots/home.jpg"><img src="shots/home.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Home</h4><p>What needs you now, across the whole SAN, worst first.</p><p class="when">you start the day or come back from a meeting.</p></div></div>
+<div class="page"><a href="shots/incidents.jpg"><img src="shots/incidents.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Incidents</h4><p>Problems that started together on one part of the SAN, as one incident each, with what fixed similar ones before.</p><p class="when">many alerts fire at once and you want the one cause.</p></div></div>
+<div class="page"><a href="shots/investigations.jpg"><img src="shots/investigations.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Investigations</h4><p>Paste a complaint or pick an incident; SANset tests each possible cause with evidence.</p><p class="when">someone says "it was slow last night" and you need to know why.</p></div></div>
+<div class="page"><a href="shots/ask.jpg"><img src="shots/ask.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Ask SANset</h4><p>A question in plain words, an answer from SANset's data.</p><p class="when">you don't know which page has it.</p></div></div>
+<div class="page"><a href="shots/report.jpg"><img src="shots/report.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Daily report</h4><p>One printable page for the morning.</p><p class="when">you report the state of storage to the team or management.</p></div></div>
+
+<h3>Find</h3>
+<div class="page"><a href="shots/vms.jpg"><img src="shots/vms.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Hosts and VMs</h4><p>Every VM and ESXi host with latency, IOPS, datastores, RDMs and fabrics. Slow VMs grouped by cause. Opens the VM page and the host page.</p><p class="when">a VM or host is named in a ticket.</p></div></div>
+<div class="page"><a href="shots/luns.jpg"><img src="shots/luns.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>LUNs</h4><p>Every LUN and device: who uses it, its storage group's speed, and the remove check.</p><p class="when">you have a NAA, a device id or a storage group.</p></div></div>
+<div class="page"><a href="shots/arrays.jpg"><img src="shots/arrays.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Arrays</h4><p>Every PowerMax, PowerFlex and NetApp system. Each array page has tabs: groups, capacity, front end, replication, hosts, changes.</p><p class="when">you want the state of one array.</p></div></div>
+<div class="page"><a href="shots/ocp.jpg"><img src="shots/ocp.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>OpenShift volumes</h4><p>Every PVC on the 4 clusters, the storage behind it (PowerMax, PowerFlex or NetApp), and claims nearly full or barely used.</p><p class="when">an OpenShift team asks about a slow or full volume.</p></div></div>
+
+<h3>Across the SAN</h3>
+<div class="page"><a href="shots/heatmap.jpg"><img src="shots/heatmap.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Performance</h4><p>Tabs: Latency heatmap (which arrays and groups were slow, hour by hour), Health scores, Noisy neighbours, Replication (SRDF and SnapMirror in sync?), Ransomware signals (data that suddenly stopped compressing).</p><p class="when">you look for patterns over time, not one object.</p></div></div>
+<div class="page"><a href="shots/fabric.jpg"><img src="shots/fabric.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Fabric</h4><p>Tabs: Fabrics and zones, Congestion, SAN flows (latency the switch measures per host-to-array flow), Optics, Switch health, Switch configs (daily backup, what changed, where switches differ that should match).</p><p class="when">you work on switches, zoning or FIs.</p></div></div>
+<div class="page"><a href="shots/checks.jpg"><img src="shots/checks.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Setup checks</h4><p>Setup mistakes across hosts, zoning, VMware multipathing and UCS. Acknowledge, assign, snooze, maintenance windows.</p><p class="when">you clean up, or after a change.</p></div></div>
+<div class="page"><a href="shots/capacity.jpg"><img src="shots/capacity.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Capacity</h4><p>Tabs: Capacity (each pool, fill date, owners) and Reclaim and risks.</p><p class="when">you plan purchases or need space now.</p></div></div>
+
+<h3>Change and maintenance</h3>
+<div class="page"><a href="shots/history.jpg"><img src="shots/history.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>What changed</h4><p>Tabs: What changed (zoning, masking, logins, firmware, ONTAP events, by time), Events (host and switch logs), Rollouts (is a new firmware bringing more faults? stop or continue), Advisories (vendor bugs and end-of-support dates for the versions we run).</p><p class="when">"it worked yesterday".</p></div></div>
+<div class="page"><a href="shots/impact.jpg"><img src="shots/impact.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Plan a change</h4><p>Tabs: Check a change (paste a plan), What if (move, clone or grow a workload), Maintenance impact (what loses its path).</p><p class="when">before any change window.</p></div></div>
+
+<h3>System</h3>
+<div class="page"><a href="shots/alerts.jpg"><img src="shots/alerts.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Alert drafts</h4><p>Write an alert in words, see how often it would have fired, copy it to Grafana.</p><p class="when">you want a new alert without the noise.</p></div></div>
+<div class="page"><a href="shots/sources.jpg"><img src="shots/sources.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Sources</h4><p>Is every vCenter export, array and switch fresh? Did an answer change shape? Which certificates or contracts end soon?</p><p class="when">a number looks old or wrong.</p></div></div>
+<div class="page"><a href="shots/settings.jpg"><img src="shots/settings.jpg" alt="" style="width:100%;border:1px solid var(--line);border-radius:8px"></a><div><h4>Settings</h4><p>Sources, sites, thresholds, owners, end dates, golden switch rules, metrics database, AI gateway, brain, sign-in, system and upgrades. Admins only can change them.</p><p class="when">you add a source or tune what counts as slow.</p></div></div>
+
+<h2 id="how">How it works</h2>
+<div class="diagram">
+<svg viewBox="0 0 900 360" role="img" aria-label="SANset architecture: sources feed the collector, which builds a topology file and writes metrics to VictoriaMetrics; the API serves the UI, MCP and Grafana reads metrics">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#736d85"/></marker></defs>
+  <g font-family="Inter, sans-serif" font-size="13" fill="#1e1b2e">
+    <text x="20" y="22" font-weight="600" fill="#736d85" font-size="12">SOURCES (read-only)</text>
+    <g fill="#fffdf9" stroke="#e3d8c9">
+      <rect x="20" y="34" width="170" height="30" rx="7"/><rect x="20" y="70" width="170" height="30" rx="7"/><rect x="20" y="106" width="170" height="30" rx="7"/><rect x="20" y="142" width="170" height="30" rx="7"/><rect x="20" y="178" width="170" height="30" rx="7"/><rect x="20" y="214" width="170" height="30" rx="7"/><rect x="20" y="250" width="170" height="30" rx="7"/><rect x="20" y="286" width="170" height="30" rx="7"/>
+    </g>
+    <text x="32" y="54">vCenter exports (kuparashit)</text><text x="32" y="90">Aria (VM latency)</text><text x="32" y="126">Unisphere (PowerMax)</text><text x="32" y="162">PowerFlex gateway</text><text x="32" y="198">Harvest (NetApp ONTAP)</text><text x="32" y="234">MDS switches (NX-API)</text><text x="32" y="270">UCS Central</text><text x="32" y="306">OpenShift API</text>
+    <text x="270" y="22" font-weight="600" fill="#736d85" font-size="12">3-NODE K3S CLUSTER</text>
+    <rect x="262" y="34" width="600" height="300" rx="14" fill="none" stroke="#4b3a9c" stroke-dasharray="5 5"/>
+    <rect x="285" y="120" width="160" height="70" rx="10" fill="#1e1b2e"/><text x="300" y="148" fill="#fff" font-weight="600">sanset collector</text><text x="300" y="168" fill="#d9d4e6" font-size="12">2 pods, 1 active</text>
+    <rect x="510" y="56" width="160" height="60" rx="10" fill="#efe6da"/><text x="524" y="82" font-weight="600">topology.db</text><text x="524" y="100" font-size="12" fill="#4a4560">SQLite, ~1.6M objects</text>
+    <rect x="510" y="196" width="160" height="70" rx="10" fill="#efe6da"/><text x="524" y="222" font-weight="600">VictoriaMetrics x2</text><text x="524" y="240" font-size="12" fill="#4a4560">~1M series, 1 year</text><text x="524" y="256" font-size="12" fill="#4a4560">via vmagent, vmauth</text>
+    <rect x="712" y="120" width="130" height="70" rx="10" fill="#e8902a"/><text x="726" y="148" fill="#1e1b2e" font-weight="600">sanset api + UI</text><text x="726" y="168" font-size="12">3 pods, one a node</text>
+    <path d="M190 160 L282 155" stroke="#736d85" stroke-width="1.5" marker-end="url(#ar)" fill="none"/>
+    <path d="M445 140 L507 92" stroke="#736d85" stroke-width="1.5" marker-end="url(#ar)" fill="none"/>
+    <path d="M445 170 L507 225" stroke="#736d85" stroke-width="1.5" marker-end="url(#ar)" fill="none"/>
+    <path d="M670 90 L710 140" stroke="#736d85" stroke-width="1.5" marker-end="url(#ar)" fill="none"/>
+    <path d="M670 228 L710 175" stroke="#736d85" stroke-width="1.5" marker-end="url(#ar)" fill="none"/>
+    <text x="700" y="316" font-size="12" fill="#4a4560">Browser · Grafana · brain (MCP)</text>
+    <path d="M777 192 L777 298" stroke="#736d85" stroke-width="1.5" marker-end="url(#ar)" fill="none"/>
+    <path d="M600 268 L700 305" stroke="#736d85" stroke-width="1.5" marker-end="url(#ar)" fill="none"/>
+  </g>
+</svg>
+</div>
+<ul>
+  <li><b>One program, three jobs.</b> <code>sanset collector</code> polls the sources, <code>sanset api</code> serves the web app and the API, <code>sanset probe</code> tests one read-only pull per source on site.</li>
+  <li><b>Topology</b> (who connects to what) is one SQLite file, rebuilt after each inventory pull (hourly or on change) and copied to every api pod. No database server.</li>
+  <li><b>Numbers</b> (latency, IOPS, busy %, capacity) go to two copies of VictoriaMetrics every 5 minutes, with the source's own timestamp. Grafana reads the same store.</li>
+  <li><b>No gaps.</b> After an outage SANset refills from Aria and Unisphere history; every 5 minutes a checker compares what should be stored with what is.</li>
+  <li><b>Gentle on the sources.</b> One poller per source, a fixed call budget, a deadline per cycle, and it slows down by itself when a source says it is busy.</li>
+  <li><b>Survives a node.</b> Any one of the 3 nodes can go down; the web app keeps working on the other two.</li>
+</ul>
+<table>
+  <tr><th>What</th><th>How often</th></tr>
+  <tr><td>VMs, hosts, datastores</td><td>Every new vCenter export</td></tr>
+  <tr><td>Storage groups, masking, zones, logins, capacity</td><td>Hourly, or Refresh now</td></tr>
+  <tr><td>Latency, IOPS, MB/s, port errors</td><td>Every 5 minutes</td></tr>
+  <tr><td>Versions, firmware, licences</td><td>Daily</td></tr>
+  <tr><td>One device, one path</td><td>When you open it</td></tr>
+</table>
+
+<h2 id="install">Install</h2>
+<h3>What you need</h3>
+<ul>
+  <li>3 RHEL or Rocky 8/9 VMs: 16 vCPU, 32 GB RAM fully reserved, 600 GB on flash, DRS anti-affinity, static IPs on one subnet, NTP, swap off.</li>
+  <li>One free IP on that subnet for the web app (the virtual IP).</li>
+  <li>Root SSH from node 1 to nodes 2 and 3, a sudo user, or none (<code>JOIN=manual</code> prints a line to paste).</li>
+  <li>The install file <code>sanset-bundle-&lt;version&gt;.tar.gz</code>. It holds everything: k3s, images, Helm chart, tools. Nothing is downloaded.</li>
+  <li>Read-only accounts for each source, and an AD group for SANset users.</li>
+</ul>
+<h3>Install the 3 nodes</h3>
+<pre><code>tar xzf sanset-bundle-&lt;version&gt;.tar.gz &amp;&amp; cd sanset-bundle-&lt;version&gt;
+cp cluster.env.example cluster.env               # 3 node IPs (node 1 first), virtual IP, network card
+cp site-values.example.yaml site-values.yaml     # kuparashit, AD sign-in, Harvest (can be filled later)
+sudo ./install.sh check                          # optional: read-only checks of this node
+sudo ./install.sh cluster</code></pre>
+<p><code>cluster</code> checks every node (CPU, RAM, disk, NTP, hostnames, ports, SELinux), installs k3s on node 1 then joins nodes 2 and 3, loads the images, installs SANset with Helm and prints <b>ALL GOOD</b> or what to look at. It is safe to run again. <code>sudo ./install.sh status</code> prints the health summary any time.</p>
+<div class="note"><b>Passwords.</b> One file per password in a folder (file name = key, for example <code>unisphere-1</code>), <code>CREDENTIALS_DIR</code> in <code>cluster.env</code>, run <code>cluster</code> again. Or add sources later on Settings → Sources. Source CA certificates go in <code>CA_DIR</code>; the web app's own certificate in <code>TLS_CERT</code> and <code>TLS_KEY</code>.</div>
+<p>Open <code>https://&lt;virtual IP&gt;</code> and sign in. Grafana reads SANset's numbers through vmauth on port 30427.</p>
+<figure><a href="shots/settings-system.jpg"><img src="shots/settings-system.jpg" alt="Settings, System tab"></a><figcaption>Settings → System: the installed version, upgrades, and what was set at install.</figcaption></figure>
+
+<h2 id="firstrun">First run on site</h2>
+<ol class="steps">
+  <li><b>Probe each source</b> before turning collectors on: <code>sanset probe -config config.yaml -format markdown</code>. One read-only pull per source; it prints time, objects, calls and any field SANset expects but did not find.</li>
+  <li><b>Add the sources</b> on Settings → Sources: vCenter exports, Aria, each Unisphere, Harvest, each PowerFlex, each MDS switch (fabric A or B), UCS Central, each OpenShift cluster.</li>
+  <li><b>Set the sites</b> on Settings → Sites (maof, fn, …): name patterns per site and each source's site. The preview shows where every vCenter, array and switch lands.</li>
+  <li><b>Wait for the first topology</b> (a few minutes) and the first numbers (about 10 minutes). Sources shows each one's age.</li>
+  <li><b>Check Setup checks and Reclaim</b> once: the first findings are the estate as found, not new problems.</li>
+</ol>
+<figure><a href="shots/settings-sites.jpg"><img src="shots/settings-sites.jpg" alt="Settings, Sites tab"></a><figcaption>Settings → Sites: each data center, its name patterns, and the preview of what lands where.</figcaption></figure>
+
+<h2 id="settings">Settings</h2>
+<p>Settings changes only what SANset reads and how it judges it. It never writes to a source. Only members of the admin AD group can save; changes apply within a minute, no restart.</p>
+<table>
+  <tr><th>Tab</th><th>What you set</th></tr>
+  <tr><td>Sources</td><td>Add, edit, pause or remove a source: URL, user, password file, interval, call budget.</td></tr>
+  <tr><td>Sites</td><td>Data centers and which objects are at each.</td></tr>
+  <tr><td>Thresholds</td><td>What counts as slow (ms and times normal), and port, director and queue limits.</td></tr>
+  <tr><td>Owners</td><td>Who owns each storage group or pool, by name pattern.</td></tr>
+  <tr><td>End dates</td><td>Licences and support contracts to warn about.</td></tr>
+  <tr><td>Golden rules</td><td>Switch config sections every MDS (or every switch of one fabric) must have alike.</td></tr>
+  <tr><td>Metrics</td><td>Built-in or our existing VictoriaMetrics, and where Harvest is read from.</td></tr>
+  <tr><td>AI gateway, AI activity, Brain</td><td>The on-site model, every model call, and the team brain in GitLab.</td></tr>
+  <tr><td>Sign-in</td><td>AD servers, domain, allowed group, admin group. Saving needs a test sign-in.</td></tr>
+  <tr><td>System</td><td>Version, upgrades, install-time config.</td></tr>
+</table>
+<figure><a href="shots/settings.jpg"><img src="shots/settings.jpg" alt="Settings"></a><figcaption>Settings → Sources.</figcaption></figure>
+
+<h2 id="upgrade">Upgrades</h2>
+<p>One signed file per release, the same file used to install. Upload it on <b>Settings → System</b>, or on any node:</p>
+<pre><code>sudo sanset-upgrade apply sanset-bundle-v1.5.0.tar.gz
+sudo sanset-upgrade status
+sudo sanset-upgrade rollback        # back to the version before</code></pre>
+<p>It checks the signature, checks the cluster and that the new version can read our settings, loads the images on all 3 nodes, backs up (etcd, Helm values, settings), rolls the pods one node at a time with no downtime, checks health, and goes back by itself if anything fails. Any newer version can be installed straight away.</p>
+
+<h2 id="ops">Keeping it healthy</h2>
+<ul>
+  <li><b>Sources page</b> shows each source's last success and lag. A source that fails slows down and retries by itself; nothing else is affected.</li>
+  <li>Grafana alert on <code>sanset_source_last_success_timestamp</code> older than 15 minutes.</li>
+  <li>k3s keeps an etcd snapshot every 6 hours for 7 days. VictoriaMetrics keeps 1 year, in two copies.</li>
+  <li>One node down: everything keeps working. Two down: the cluster stops until one is back (etcd needs 2 of 3).</li>
+  <li><code>sudo ./install.sh status</code> on any node prints nodes, pods, volumes and the web app check.</li>
+</ul>
+
+<h2 id="faq">FAQ</h2>
+<dl class="faq">
+  <dt>Can SANset change anything on an array, switch or vCenter?</dt>
+  <dd>No. Its accounts are read-only and its HTTP client refuses writes. The AI features are read-only too.</dd>
+  <dt>Does it need the internet?</dt>
+  <dd>No. Nothing at install, nothing at run time. Fonts and libraries are inside the install file. Vendor phone-home is off.</dd>
+  <dt>Does it replace Grafana?</dt>
+  <dd>No. Grafana keeps the dashboards and alerts. SANset adds the path, the "why" and the "what if", and its numbers are in Grafana too.</dd>
+  <dt>How fresh is the data?</dt>
+  <dd>Latency and busy numbers every 5 minutes. Topology hourly or on change. The top bar shows the data time, and any late source.</dd>
+  <dt>A source is down. What happens?</dt>
+  <dd>Pages that need it say so in one line and keep the rest. When it is back SANset refills the gap where the source keeps history (Aria, Unisphere).</dd>
+  <dt>Why does a VM show "fewer paths"?</dt>
+  <dd>One of its host's HBAs is not logged in, or a zone or masking entry is missing. Full SAN path on the host page shows which.</dd>
+  <dt>Why does the remove check say "No" for a LUN I know is free?</dt>
+  <dd>Something still sees it: a host in masking, a stale RDM, an OpenShift volume, a copy. The reason is on the LUN page. SANset only says yes when every source it needs answered.</dd>
+  <dt>Does it slow down Unisphere or the switches?</dt>
+  <dd>No. One poller per source, a fixed call budget, and it halves its rate when a source says it is busy. Live reads from the web app are capped at 30 a minute per source.</dd>
+  <dt>Who can sign in?</dt>
+  <dd>Members of one AD group. Members of the admin group can change settings.</dd>
+  <dt>Same VM name in two vCenters?</dt>
+  <dd>SANset always keys by vCenter plus name (and array plus name for volumes), so both show separately.</dd>
+</dl>
+
+<h2 id="glossary">Words</h2>
+<table>
+  <tr><td><b>HBA</b></td><td>Host bus adapter: the fibre card in a server. Has a WWPN.</td></tr>
+  <tr><td><b>WWPN</b></td><td>The world-wide port name: the address of an HBA or array port.</td></tr>
+  <tr><td><b>FI</b></td><td>UCS fabric interconnect. Blades' HBAs leave through FI A and FI B.</td></tr>
+  <tr><td><b>Fabric A / B</b></td><td>Two separate switch networks, so one can fail.</td></tr>
+  <tr><td><b>Zoning</b></td><td>Switch rule: which HBA may talk to which array port.</td></tr>
+  <tr><td><b>Masking</b></td><td>Array rule: which hosts may see which storage group.</td></tr>
+  <tr><td><b>LUN, device, NAA</b></td><td>One disk on the array, as the host sees it (LUN), as the array names it (device), and its global id (NAA).</td></tr>
+  <tr><td><b>Storage group</b></td><td>PowerMax set of devices that share masking and service level.</td></tr>
+  <tr><td><b>Director, FE port</b></td><td>PowerMax front end: ports and the CPU that serves them.</td></tr>
+  <tr><td><b>SRP, pool, aggregate</b></td><td>Where the space comes from, on PowerMax, PowerFlex and ONTAP.</td></tr>
+  <tr><td><b>RDM</b></td><td>Raw device mapping: an array LUN given straight to a VM.</td></tr>
+  <tr><td><b>Latency</b></td><td>Time for one read or write, in ms. Lower is better.</td></tr>
+  <tr><td><b>Slow drain</b></td><td>A device that takes frames too slowly and makes the switch wait, hurting others.</td></tr>
+  <tr><td><b>Optic / SFP</b></td><td>The light module in a switch port. Low light means a dirty or failing link.</td></tr>
+  <tr><td><b>PVC</b></td><td>An OpenShift volume claim: a container's disk.</td></tr>
+  <tr><td><b>Topology</b></td><td>Who is connected to what, at one moment.</td></tr>
+</table>
+
+<footer>SANset guide. Screenshots are from the full-scale demo estate (36,180 VMs), not from production. Works offline: open index.html from this folder.</footer>
+</main>
+</div>
+<script>
+// Highlight the section in view in the contents.
+(() => {
+  const links = new Map([...document.querySelectorAll("nav.toc a[href^='#']")].map((a) => [a.getAttribute("href").slice(1), a]));
+  const io = new IntersectionObserver((es) => {
+    for (const e of es) if (e.isIntersecting) {
+      links.forEach((a) => a.classList.remove("on"));
+      links.get(e.target.id)?.classList.add("on");
+    }
+  }, { rootMargin: "0px 0px -75% 0px" });
+  links.forEach((_, id) => { const el = document.getElementById(id); if (el) io.observe(el); });
+})();
+</script>
+</body>
+</html>
