@@ -211,6 +211,16 @@ export function Home() {
         sub = `${n} slow group${n === 1 ? "" : "s"} on ${(c.Items ?? []).slice(0, 3).join(", ")}`;
         to = "/neighbours";
         break;
+      case "writepend":
+        title = <b>{arrayLabel(c.Array)}: cache write pending {Math.round(c.Pending ?? 0)}%</b>;
+        sub = `${n} group${n === 1 ? "" : "s"}, ${num(c.Count)} VM${c.Count === 1 ? "" : "s"} slow on writes; reads normal`;
+        to = `/luns?slow=1&array=${enc(c.Array)}`;
+        break;
+      case "srdf":
+        title = <b>{arrayLabel(c.Array)}: SRDF/S group {c.Group}{c.Remote ? ` to ${arrayLabel(c.Remote)}` : ""}, {ms(c.RDFTime ?? null)} remote write</b>;
+        sub = `${n} group${n === 1 ? "" : "s"}, ${num(c.Count)} VM${c.Count === 1 ? "" : "s"} slow on writes; reads normal`;
+        to = "/replication";
+        break;
       case "array":
         title = <b>{arrayLabel(c.Array)}: {n} storage groups slow</b>;
         sub = worst ? `worst ${worst}, ${lat}` : lat;
@@ -236,7 +246,7 @@ export function Home() {
         sub = lat;
         to = `/luns?group=${enc(`${c.Array}/${c.Group}`)}`;
     }
-    const late = c.Kind === "director" || c.Kind === "array" || c.Kind === "group" ? arrAsOf(c.Array) : "";
+    const late = c.Kind === "director" || c.Kind === "writepend" || c.Kind === "srdf" || c.Kind === "array" || c.Kind === "group" ? arrAsOf(c.Array) : "";
     if (late) sub = <>{sub} · <span className="warn">{late}, Unisphere late</span></>;
     rows.push({
       key: c.Key, s: causeSev(c, e!), count: vms, right: `${num(vms)} VM${vms === 1 ? "" : "s"}`, title, sub,

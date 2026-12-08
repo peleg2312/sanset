@@ -189,6 +189,8 @@ func TestBriefBadDayCountsAndLinks(t *testing.T) {
 		{Cause{Kind: "array", Array: "0412"}, "/luns?slow=1&array=0412"},
 		{Cause{Kind: "group", Array: "0412", Group: "SG_A"}, "/luns?group=0412%2FSG_A"},
 		{Cause{Kind: "fabric"}, "/congestion"},
+		{Cause{Kind: "writepend", Array: "0702"}, "/luns?slow=1&array=0702"},
+		{Cause{Kind: "srdf", Array: "0412", Group: "11"}, "/replication"},
 	} {
 		if got := causeLink(tc.c); got != tc.want {
 			t.Errorf("causeLink(%+v) = %q, want %q", tc.c, got, tc.want)
@@ -205,5 +207,28 @@ func TestSrcLabel(t *testing.T) {
 		if got := srcLabel(tc.label, tc.name); got != tc.want {
 			t.Errorf("srcLabel(%q, %q) = %q, want %q", tc.label, tc.name, got, tc.want)
 		}
+	}
+}
+
+// Write pending and SRDF/S rows open now cover their groups: no lone group lines.
+func TestBriefWriteOnlyCauses(t *testing.T) {
+	now := time.Date(2026, 12, 8, 8, 0, 0, 0, time.UTC)
+	at := func(h float64) float64 { return float64(now.Add(time.Duration(h * float64(time.Hour))).Unix()) }
+	wp, rt := 82.0, 4.2
+	in := &briefIn{from: now.Add(-12 * time.Hour), to: now,
+		est: &Estate{Causes: []Cause{
+			{Kind: "writepend", Array: "0702", Pending: &wp, Members: []string{"SG_W1", "SG_W2"}, Count: 30},
+			{Kind: "srdf", Array: "0412", Group: "11", Remote: "0999", RDFTime: &rt, Members: []string{"SG_S"}, Count: 4},
+		}},
+		groups: map[string][]span{
+			"0702/SG_W1": {{Start: at(-2), End: at(-1.5), Worst: 9}, {Start: at(-1), End: at(0), Worst: 9, Open: true}},
+			"0702/SG_W2": {{Start: at(-3), End: at(-2.5), Worst: 9}},
+			"0412/SG_S":  {{Start: at(-5), End: at(-4), Worst: 7}},
+		},
+	}
+	b := buildBrief(in, 12, now)
+	if len(b.Broke) != 2 || b.Broke[0].Text != "PowerMax 0702 cache write pending 82%, writes slow, 30 VMs slow" ||
+		b.Broke[1].Text != "SRDF/S RDF group 11 on PowerMax 0412 to 0999, remote write time 4.2 ms, 4 VMs slow" {
+		t.Fatalf("broke: %+v", b.Broke)
 	}
 }

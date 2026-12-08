@@ -373,8 +373,10 @@ func causeLink(c Cause) string {
 	switch c.Kind {
 	case "director":
 		return "/neighbours"
-	case "array":
+	case "array", "writepend":
 		return "/luns?slow=1&array=" + url.QueryEscape(c.Array)
+	case "srdf":
+		return "/replication"
 	case "pool":
 		return "/heatmap?platform=powerflex&array=" + url.QueryEscape(c.Array)
 	case "aggr":
@@ -432,7 +434,7 @@ func briefBroke(in *briefIn, notes *[]string) []BriefItem {
 			switch c.Kind {
 			case "group":
 				groups = []string{c.Array + "/" + c.Group}
-			case "director", "array":
+			case "director", "array", "writepend", "srdf":
 				for _, g := range c.Members {
 					groups = append(groups, c.Array+"/"+g)
 				}

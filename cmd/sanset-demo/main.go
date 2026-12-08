@@ -63,6 +63,8 @@ func main() {
 	fmt.Fprintf(&cfg, "api:\n  listen: %q\n  topology_path: %q\n  vmauth_url: http://%s\n  collector_url: http://%s\n", *apiListen, db, *listen, *listen)
 	// Settings screen: anyone may change settings in this local demo; changes go next to the topology.
 	fmt.Fprintf(&cfg, "  settings: {editors: everyone, file: %q}\n", filepath.Join(filepath.Dir(db), "settings.yaml"))
+	// Settings > System: made-up upgrades (a history, and a ~20 s run for any upload).
+	cfg.WriteString("  upgrade: {demo: true}\n")
 	cfg.WriteString("  owners:\n")
 	for _, o := range demo.OwnerRules {
 		fmt.Fprintf(&cfg, "    - {match: %q, owner: %q}\n", o.Match, o.Owner)

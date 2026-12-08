@@ -32,8 +32,11 @@ for it in the Secret named by `password_file`.
 | anything else (NFS, ...) | kept, no device |
 
 The LUN page lists the claims and pods on a device, and the delete check says
-"in use" for any PV on it. When no OpenShift cluster was read, a device no host uses is
-"check first", never "safe to unmask". `pv_unbound` marks Released or Available PVs that
+"in use" for any PV on it. A device no host uses is "safe to unmask" only when every
+configured OpenShift cluster was read in the last 3 hours (`OCPMaxAge`). Otherwise it is
+"check first" and names the cluster ("ocp-edge-01 (not read)"). Reclaim says the same.
+The collector saves each cluster's inventory on every read, so its time is the last
+success. Paused (disabled) sources are not expected. The build stores the gaps in `ocp_unread` (schema 13). `pv_unbound` marks Released or Available PVs that
 still hold a device (reclaim candidates). The setup check `volume_two_owners`
 flags a volume bound by PVs in two clusters, or by a PV and an ESXi datastore
 or RDM (docs/checks.md).

@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
@@ -26,7 +27,7 @@ func TestOpenShiftJoinAndDeleteCheck(t *testing.T) {
 	pf := &powerflex.Inventory{Name: "pf", SystemID: "7b2f7c3a3fa1e00f", System: "pf",
 		Volumes: []powerflex.Volume{{ID: "4a1b3c2d00000006", Name: "v6", SDCs: []string{"s1"}}},
 		SDCs:    []powerflex.SDC{{ID: "s1", Name: "esx-a1", OS: "Esx"}}}
-	cl := &ocp.Inventory{Cluster: "ocp-prod", PVs: []ocp.PV{
+	cl := &ocp.Inventory{Cluster: "ocp-prod", Collected: time.Now(), PVs: []ocp.PV{
 		{Name: "pv-a", Claim: "billing/db-data", Phase: "Bound", NAA: orphan, Pods: []string{"billing/db-0"}},
 		{Name: "pv-b", Claim: "web/cache", Phase: "Bound", PFVolume: "4a1b3c2d00000006"}, // old handle: volume id only
 		{Name: "pv-c", Phase: "Released", NAA: "naa.60000970000120000001533030309999"},   // device no ESXi host sees

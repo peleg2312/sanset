@@ -1,4 +1,7 @@
-# Upgrade
+# Upgrade by hand
+
+The normal way is one signed file and one command or upload: docs/upgrades.md. This page is the manual way,
+for a site without the upgrade agent, and what to watch when rolling back by hand.
 
 One bundle per version. Nothing on the sources changes; SANset only reads them.
 
