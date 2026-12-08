@@ -38,8 +38,8 @@ var absentFamily = map[string]*regexp.Regexp{
 	"powerflex": regexp.MustCompile(`\bsanset_powerflex_`),
 	"mds":       regexp.MustCompile(`\bsanset_mds_`),
 	"ucs":       regexp.MustCompile(`\bsanset_ucs_`),
-	"openshift": regexp.MustCompile(`\bsanset_ocp_`),
-	"netapp":    regexp.MustCompile(`(^|[^a-z_])(lun|volume|aggr|fcp|snapmirror|namespace|nvme|lif|node|svm|qtree|disk|shelf|nic|iscsi|nvmf)_[a-z_]+`),
+	"openshift": regexp.MustCompile(`\bsanset_(ocp|pvc)_`),
+	"netapp":    regexp.MustCompile(`(^|[^a-z_])(lun|volume|aggr|fcp|snapmirror|namespace|nvme|lif|node|svm|qtree|disk|shelf|nic|iscsi|nvmf|ems)_[a-z_]+`),
 }
 
 // baseline kinds (sanset_baseline_*{kind=}) per source kind.
@@ -148,6 +148,7 @@ func newAbsent(t *testing.T, c absentCase) *absentEstate {
 	}
 	if !keep["mds"] {
 		in.Fabric = nil
+		in.Configs = nil
 	}
 	if !keep["ucs"] {
 		in.UCS = nil
@@ -163,6 +164,10 @@ func newAbsent(t *testing.T, c absentCase) *absentEstate {
 	}
 	if !keep["netapp"] {
 		in.ONTAP = nil
+		in.EMS = nil
+	}
+	if absentNoSites[c.name] {
+		in.Sites = nil
 	}
 	db := filepath.Join(t.TempDir(), "topology.db")
 	if _, err := topology.Build(context.Background(), db, ex, in); err != nil {

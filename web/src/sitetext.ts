@@ -22,3 +22,23 @@ export function neighboursQuiet(has: { powermax: boolean; powerflex: boolean; ne
   const kinds = [...(has.powermax ? ["port", "director"] : []), ...(has.powerflex ? ["pool"] : []), ...(has.netapp ? ["aggregate"] : []), ...(has.mds ? ["ISL"] : [])];
   return kinds.length ? `Nothing to do. No shared ${list(kinds, "or")} is busy and slowing others.` : "Nothing to do. Nothing shared is busy and slowing others.";
 }
+
+/** Kinds whose numbers say how fast storage answers (VMs, arrays, switch flows). */
+type Kinds = { Aria?: boolean; PowerMax?: boolean; PowerFlex?: boolean; NetApp?: boolean; MDS?: boolean; UCS?: boolean; VMware?: boolean };
+
+/** True when the site is known and no source measures latency (kuparashit, UCS or OpenShift only): no "All normal". */
+export function noLatency(p: Kinds | undefined): boolean {
+  return !!p && !(p.Aria || p.PowerMax || p.PowerFlex || p.NetApp || p.MDS);
+}
+
+/** Replication with no problem: "all healthy" only when something was checked. */
+export function replicationQuiet(pmax: boolean, netapp: boolean, checked: number): { head: string; body: string } {
+  if (!checked) return { head: "nothing read", body: `No ${list([pmax && "SRDF pair", netapp && "SnapMirror relationship", "snapshot"].filter(Boolean) as string[], "or")} read yet.` };
+  return { head: "all healthy", body: `All in sync. Every ${list([pmax && "SRDF pair", netapp && "SnapMirror"].filter(Boolean) as string[])} is healthy and on time.` };
+}
+
+/** Advisories "what SANset can match": a product row only where the site has its source. */
+export function coverageShown(product: string, p: Kinds | undefined): boolean {
+  const need: Record<string, keyof Kinds> = { powermax: "PowerMax", ontap: "NetApp", mds: "MDS", powerflex: "PowerFlex", ucs: "UCS", esxi: "VMware", hba: "VMware" };
+  return !p || !need[product] || !!p[need[product]];
+}
