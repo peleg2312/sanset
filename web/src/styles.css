@@ -125,6 +125,9 @@ th button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; bo
 td { padding: 8px 10px; border-bottom: 1px solid #f6f0e8; vertical-align: middle; }
 td a { text-decoration: none; font-weight: 500; }
 td a:hover { text-decoration: underline; text-underline-offset: 3px; }
+/* Array names in tables read as plain text otherwise: a faint underline says "this opens the array". */
+a.arl { text-decoration: underline; text-decoration-color: #cdbfae; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+a.arl:hover { text-decoration-color: currentColor; }
 td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .scroll { overflow: auto; }
 
@@ -719,6 +722,7 @@ button.grp .bdg { text-transform: none; letter-spacing: 0; }
   .ocp-bar, .stale-badge::before, .alerts::before, .wi-track, .wi-before, .wi-lim, .an-bars i { forced-color-adjust: none; }
   .hc.on, .hc:focus-visible { outline: 2px solid Highlight; }
   .nav a.active { outline: 2px solid Highlight; outline-offset: -2px; }
+  .fm-tbl tr.sel td { outline: 1px solid Highlight; outline-offset: -1px; }
   .tabs [aria-current="page"], .tabs [aria-selected="true"] { border-bottom-color: Highlight; }
   /* forced-color-adjust: none, or the browser's text backplate (Canvas) hides HighlightText. */
   .seg button[aria-pressed="true"], .tog[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
