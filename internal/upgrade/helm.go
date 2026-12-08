@@ -76,8 +76,13 @@ func (h *helm) upgrade(ctx context.Context, chart, tag string, timeout time.Dura
 }
 
 func (h *helm) rollback(ctx context.Context, rev int, timeout time.Duration) error {
+	// --force-conflicts: Helm 4 rolls back with server-side apply, and the
+	// ConfigMaps the api writes itself (incidents, memory, plans) are owned by
+	// it; without it every rollback after the first write fails "conflict with
+	// Go-http-client" (found in the offline rig). Their newest data is put back
+	// after the rollback (keepAppData).
 	_, err := h.run.Run(ctx, nil, h.bin, "rollback", h.release, strconv.Itoa(rev), "-n", h.ns,
-		"--wait", "--timeout", timeout.String())
+		"--force-conflicts", "--wait", "--timeout", timeout.String())
 	return err
 }
 

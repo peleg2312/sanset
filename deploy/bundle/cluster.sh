@@ -280,6 +280,20 @@ check() {
   if findmnt -no OPTIONS /tmp 2> /dev/null | tr ',' '\n' | grep -qx noexec; then
     line FAIL "/tmp is mounted noexec" "remount /tmp without noexec (k3s runs helpers from it)"
   else line ok "/tmp allows exec"; fi
+  # Inodes: containerd's image layers are many small files; a filesystem made
+  # with few inodes (ext4 -T largefile) fills up with GBs still free.
+  local inodes
+  inodes=$(df -i --output=iavail "$dir" 2> /dev/null | tail -1 | tr -dc 0-9)
+  if [ -n "$inodes" ] && [ "$inodes" -gt 0 ] && [ "$inodes" -lt 1000000 ]; then
+    line WARN "only $inodes free inodes for $dir" "images and VictoriaMetrics need many files: use XFS (RHEL default) or more inodes"
+  fi
+  # A proxy in the environment goes into k3s' service file (its installer copies
+  # it). Nothing is pulled from the internet, so it is never needed here.
+  local pv
+  pv=$(env | grep -iE '^(https?|all)_proxy=.' | cut -d= -f1 | tr '\n' ' ' || true)
+  if [ -n "$pv" ]; then
+    line WARN "proxy set in the environment ($pv)" "unset it for the install (sudo -i usually drops it): k3s would send node traffic through it unless NO_PROXY lists the node IPs and the virtual IP"
+  fi
 
   if ! valid_node_name "$host"; then
     line FAIL "hostname '$host' is not a valid Kubernetes node name" "lowercase letters, digits, '-' and '.': hostnamectl set-hostname sanset-01"

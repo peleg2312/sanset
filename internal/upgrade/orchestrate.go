@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -843,10 +844,11 @@ func (r *run) rollbackAuto(ctx context.Context) {
 	ok := r.step(ctx, StepRollback, func(ctx context.Context) (string, error) {
 		h := r.helm()
 		live := r.liveSettings(ctx)
+		restore := r.keepAppData(ctx)
 		if err := h.rollback(ctx, r.savedRev, r.a.Cfg.HelmTimeout); err != nil {
 			return "", fmt.Errorf("helm rollback to revision %d: %w", r.savedRev, err)
 		}
-		return fmt.Sprintf("back on Helm revision %d (%s)%s", r.savedRev, orNone(r.from), r.restoreSettings(ctx, r.from, live)), nil
+		return fmt.Sprintf("back on Helm revision %d (%s)%s%s", r.savedRev, orNone(r.from), r.restoreSettings(ctx, r.from, live), restore(ctx)), nil
 	})
 	if ctx.Err() != nil {
 		return
@@ -856,6 +858,46 @@ func (r *run) rollbackAuto(ctx context.Context) {
 		return
 	}
 	r.finish(StateRolledBack)
+}
+
+// appDataConfigMaps are the ConfigMaps the api writes as it runs (the chart
+// makes them once and copies their data into each revision with lookup).
+var appDataConfigMaps = []string{"incidents", "memory", "plans", "advisories"}
+
+// keepAppData reads those ConfigMaps just before a helm rollback and returns
+// what puts them back after it: the rollback re-applies the old revision's
+// copy, which would drop every incident, memory note and plan made since.
+func (r *run) keepAppData(ctx context.Context) func(context.Context) string {
+	saved := map[string]map[string]string{}
+	for _, n := range appDataConfigMaps {
+		name := r.a.Cfg.Release + "-" + n
+		if m, err := r.a.kube.configMap(ctx, name); err == nil && m != nil {
+			saved[name] = m
+		}
+	}
+	return func(ctx context.Context) string {
+		var failed []string
+		for _, n := range appDataConfigMaps {
+			name := r.a.Cfg.Release + "-" + n
+			m, ok := saved[name]
+			if !ok {
+				continue
+			}
+			if cur, err := r.a.kube.configMap(ctx, name); err == nil && maps.Equal(cur, m) {
+				continue
+			}
+			if err := r.a.kube.applyConfigMap(ctx, name, m); err != nil {
+				failed = append(failed, n+": "+err.Error())
+			}
+		}
+		if len(failed) > 0 {
+			return "; could not put back " + strings.Join(failed, ", ")
+		}
+		if len(saved) == 0 {
+			return ""
+		}
+		return "; incidents, memory and plans kept"
+	}
 }
 
 // liveSettings is the Settings overlay as it is now. Read just before a
@@ -926,10 +968,11 @@ func (r *run) helmRollbackTo(ctx context.Context) (string, error) {
 		return "", err
 	}
 	live := r.liveSettings(ctx)
+	restore := r.keepAppData(ctx)
 	if err := h.rollback(ctx, rev, r.a.Cfg.HelmTimeout); err != nil {
 		return "", fmt.Errorf("helm rollback to revision %d: %w", rev, err)
 	}
-	return fmt.Sprintf("Helm back on revision %d (%s)%s", rev, r.target, r.restoreSettings(ctx, r.target, live)), nil
+	return fmt.Sprintf("Helm back on revision %d (%s)%s%s", rev, r.target, r.restoreSettings(ctx, r.target, live), restore(ctx)), nil
 }
 
 // --- config check --------------------------------------------------------------

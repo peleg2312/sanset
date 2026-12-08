@@ -226,6 +226,9 @@ NM
       rpm -i "$rpmf"
       echo "preflight: installed $(basename "$rpmf")"
     fi
+    # Folders made before the policy came (a separate /var/lib/rancher mount,
+    # an earlier try) keep the wrong labels; the policy's own relabel misses them.
+    command -v restorecon > /dev/null && restorecon -R /var/lib/rancher /etc/rancher 2> /dev/null || true
     if ! grep -qs '^selinux:' /etc/rancher/k3s/config.yaml; then
       k3s_config_add "selinux: true"
     fi
