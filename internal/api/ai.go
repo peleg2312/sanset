@@ -88,6 +88,8 @@ var askExamples = []string{
 	"What breaks if I reboot fabric B?",
 	"Which pools fill up in the next 90 days?",
 	"Can I remove LUNs nobody uses?",
+	"List orphan LUNs over 1 TB",
+	"VMs slower than 20 ms",
 }
 
 var errBusy = errors.New("the assistant is busy with other questions; try again in a minute")

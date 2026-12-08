@@ -455,6 +455,17 @@ table.fixed td { overflow-wrap: anywhere; }
 .ask-log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
 .ask-q { align-self: flex-end; margin-left: auto; max-width: 70ch; width: fit-content; background: var(--ink); color: #fff; padding: 8px 12px; border-radius: 12px 12px 2px 12px; }
 .ask-a { margin-top: 8px; max-width: 80ch; }
+/* A table or chart answer takes the panel's width; its text stays at reading width. */
+.ask-a:has(.ask-tbl, .ask-chart) { max-width: none; }
+.ask-a:has(.ask-tbl, .ask-chart) > p { max-width: 80ch; }
+.ask-tbl { margin: 6px 0 8px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
+.ask-tbl-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line-2); }
+.ask-tbl-tools { display: flex; gap: 6px; flex: none; }
+.ask-tbl-tools .btn[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+.ask-chart { margin: 6px 0 8px; max-width: 900px; }
+.ask-q-code { display: block; white-space: pre-wrap; word-break: break-all; font: 12px var(--mono); background: var(--sand-2); padding: 6px 8px; border-radius: 6px; margin: 4px 0; }
+.ask-unpin { margin-left: 8px; font-size: 16px; line-height: 1; color: var(--muted); }
+
 .ask-a p { margin: 0 0 6px; }
 .ask-a ul { margin: 0 0 6px; padding-left: 20px; }
 .ask-steps summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }

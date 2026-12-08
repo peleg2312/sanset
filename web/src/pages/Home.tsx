@@ -9,6 +9,7 @@ import { ageText, useFreshness } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { causeSev } from "../components/Causes";
 import { MorningBrief } from "../components/MorningBrief";
+import { loadPins, PinnedRow, savePins } from "../components/AskResult";
 import "./home.css";
 
 const enc = encodeURIComponent;
@@ -138,6 +139,19 @@ function ProbRow({ p }: { p: Prob }) {
 }
 
 // While latency is still loading (or unreachable), "nothing is off normal" would be a false all-clear.
+/** Lists pinned from Ask SANset, on this browser: live counts, one click to the list. Hidden when none. */
+function MyLists() {
+  const [pins, setPins] = useState(loadPins);
+  if (!pins.length) return null;
+  const remove = (api: string) => { const n = pins.filter((p) => p.API !== api); savePins(n); setPins(n); };
+  return (
+    <section className="pn" aria-labelledby="h-mylists">
+      <div className="ph"><h2 id="h-mylists">My lists<span className="count">{pins.length}</span></h2><span className="note">Pinned from Ask SANset on this browser</span></div>
+      <ul className="hm-rows">{pins.map((p) => <PinnedRow key={p.API} p={p} onRemove={() => remove(p.API)} />)}</ul>
+    </section>
+  );
+}
+
 function Problems({ rows, pending, noMetrics }: { rows: Prob[]; pending: boolean; noMetrics: boolean }) {
   const [all, setAll] = useState(false);
   return (
@@ -404,6 +418,7 @@ export function Home() {
           )}
         </section>
       </div>
+      <MyLists />
       <section className="pn" aria-labelledby="h-chg">
         <div className="ph"><h2 id="h-chg">Changed in the last 24 hours<span className="count">{chg.data ? num(chg.data.Total) : ""}</span></h2></div>
         {!chg.data ? (chg.isPending ? <LoadingRows what="changes" rows={6} /> : <div className="empty">Change history not available.</div>) : !chg.data.Rows?.length ? <div className="empty">Nothing changed in the last 24 hours.</div> : (
