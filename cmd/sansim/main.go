@@ -129,7 +129,8 @@ func main() {
 		serve(fmt.Sprintf("pflex-%02d", i+1), "powerflex", e.PowerFlex(i), "")
 	}
 	for i := 0; i < s.OCPClusters; i++ {
-		serve(fmt.Sprintf("ocp-%d", i+1), "openshift", e.OpenShift(i), "")
+		// Its Thanos querier answers on the same address (PVC fullness).
+		serve(fmt.Sprintf("ocp-%d", i+1), "openshift", e.OpenShift(i), fmt.Sprintf(", openshift: {thanos_url: \"https://127.0.0.1:%d\"}", p))
 	}
 	// Harvest exporters (plain HTTP /metrics, one per ONTAP cluster). On site
 	// vmagent scrapes them; here a stand-in copies them into VictoriaMetrics.

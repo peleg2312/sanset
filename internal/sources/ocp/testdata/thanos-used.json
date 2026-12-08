@@ -1,0 +1,6 @@
+{"status":"success","data":{"resultType":"vector","result":[
+ {"metric":{"namespace":"billing","persistentvolumeclaim":"db-data"},"value":[1765200000.123,"104857600000"]},
+ {"metric":{"namespace":"web","persistentvolumeclaim":"cache"},"value":[1765200000.123,"1073741824"]},
+ {"metric":{"persistentvolumeclaim":"no-namespace"},"value":[1765200000.123,"5"]},
+ {"metric":{"namespace":"web","persistentvolumeclaim":"bad"},"value":[1765200000.123,"NaN?"]}
+]}}
