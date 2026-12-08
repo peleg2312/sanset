@@ -188,15 +188,11 @@ export function VmList() {
   const cause = show === "slow" ? sp.get("cause") ?? "" : "";
   // array and minlat come from Ask ("VMs on array X slower than 10 ms"): pills that only remove themselves.
   const f = { q, vc: sp.get("vc") ?? "", cluster: sp.get("cluster") ?? "", host: sp.get("host") ?? "", rdm: sp.get("rdm") === "1", problems: show === "problems",
-<<<<<<< HEAD
     array: sp.get("array") ?? "", minlat: sp.get("minlat") ?? "",
     // group (array/sg, comma-separated) and director (array/dir) come from an incident's "+N more" VMs.
     group: sp.get("group") ?? "", director: sp.get("director") ?? "" };
-=======
-    array: sp.get("array") ?? "", minlat: sp.get("minlat") ?? "" };
   // Hosts tab: only the hosts with no path, one fabric only, or an HBA down.
   const paths = view === "hosts" && sp.get("paths") === "problem" ? "problem" : "";
->>>>>>> ux4/r4-c
   const pr = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) }).data?.Present;
   const aria = has(pr, ["Aria"]), mds = has(pr, ["MDS"]);
   const sort = sp.get("sort") ?? (view === "vms" && aria ? "-lat" : "name");
@@ -248,11 +244,7 @@ export function VmList() {
     for (const k of ["view", "sort", ...(keepQ ? ["q"] : [])]) { const v = sp.get(k); if (v) n.set(k, v); }
     setFilters(setSp, sp, n);
   };
-<<<<<<< HEAD
-  const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show || f.array || f.minlat || f.group || f.director);
-=======
-  const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show || f.array || f.minlat || paths);
->>>>>>> ux4/r4-c
+  const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show || f.array || f.minlat || f.group || f.director || paths);
   // The causes panel is the estate at a glance: shown on the plain list and the slow list, not while a filter
   // narrows the list to a name, cluster or path problem (it would push the rows looked for below the fold).
   const narrowed = !!(q || f.vc || f.cluster || f.host || f.rdm || f.array || f.minlat || f.group || f.director || show === "problems");
@@ -274,11 +266,7 @@ export function VmList() {
   // A column header can sort the other way round than the select offers: name it, never a wrong label.
   const sortExact = sorts.some(([k]) => k === sort);
   // Nothing matched: say what was searched, and the next thing to try (the other tab, part of the name, Clear).
-<<<<<<< HEAD
-  const others = !!(f.vc || f.cluster || (view === "vms" && (f.host || f.rdm || show || f.array || f.minlat || f.group || f.director)));
-=======
-  const others = !!(f.vc || f.cluster || paths || (view === "vms" && (f.host || f.rdm || show || f.array || f.minlat)));
->>>>>>> ux4/r4-c
+  const others = !!(f.vc || f.cluster || paths || (view === "vms" && (f.host || f.rdm || show || f.array || f.minlat || f.group || f.director)));
   const emptyFor = (what: string, otherTab: string) => (
     <>
       No {what}{q ? <> with “<b>{q}</b>” in the name</> : " match"}{q && others ? " and the filters set" : ""}.{" "}
