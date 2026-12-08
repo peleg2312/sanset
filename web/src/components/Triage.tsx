@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, num, postTriage, type TriageReq, type TriageResp, type TriageState } from "../api";
+import { tomorrowDate } from "../format";
 
 // Findings lifecycle (docs/triage.md): who is on it, snoozed, in maintenance.
 // Shared by Setup checks, Home and Sources.
@@ -51,7 +52,7 @@ export function TriageActions({ k, st, canEdit, onError }: { k: string; st?: Tri
         else if (text) send({ action: "snooze", until: text });
       }}>
         {ask === "snooze"
-          ? <input className="inp" type="date" autoFocus aria-label="Snooze until" value={text} min={new Date(Date.now() + 864e5).toISOString().slice(0, 10)} onChange={(e) => setText(e.target.value)} />
+          ? <input className="inp" type="date" autoFocus aria-label="Snooze until" value={text} min={tomorrowDate()} onChange={(e) => setText(e.target.value)} />
           : <input className="inp" autoFocus aria-label={ask === "ack" ? "Note" : "Person or team"} placeholder={ask === "ack" ? "Note (optional)" : "Person or team"} value={text} onChange={(e) => setText(e.target.value)} />}
         <button type="submit" className="btn xs primary" disabled={busy || (ask === "snooze" && !text)}>{label}</button>
         <button type="button" className="btn xs" onClick={() => setAsk("")}>Cancel</button>

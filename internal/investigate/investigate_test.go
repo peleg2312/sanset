@@ -172,3 +172,44 @@ func TestBook(t *testing.T) {
 		t.Errorf("encoded %d bytes, err %v", len(out), err)
 	}
 }
+
+// TestParseWindowClock: the site's real zone (Asia/Jerusalem) around
+// midnight and on both DST change days, where an hour counted from midnight
+// is not the clock time (Friday 2027-03-26 02:00 -> 03:00, Sunday
+// 2027-10-31 02:00 -> 01:00).
+func TestParseWindowClock(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Jerusalem")
+	if err != nil {
+		t.Skip("no zone data")
+	}
+	at := func(y int, mo time.Month, d, h, m int) time.Time { return time.Date(y, mo, d, h, m, 0, 0, loc) }
+	cases := []struct {
+		text     string
+		now      time.Time
+		from, to time.Time
+	}{
+		{"slow since 14:00", at(2027, 3, 26, 16, 0), at(2027, 3, 26, 14, 0), at(2027, 3, 26, 16, 0)},
+		{"slow this morning", at(2027, 3, 26, 16, 0), at(2027, 3, 26, 6, 0), at(2027, 3, 26, 12, 0)},
+		{"slow last night", at(2027, 3, 27, 10, 0), at(2027, 3, 26, 20, 0), at(2027, 3, 27, 8, 0)},
+		{"slow since 09:00", at(2027, 10, 31, 10, 0), at(2027, 10, 31, 9, 0), at(2027, 10, 31, 10, 0)},
+		{"this afternoon", at(2027, 10, 31, 19, 0), at(2027, 10, 31, 12, 0), at(2027, 10, 31, 18, 0)},
+		{"slow last night", at(2027, 11, 1, 9, 0), at(2027, 10, 31, 20, 0), at(2027, 11, 1, 8, 0)},
+		// Said at 23:30: tonight is this evening, last night the one before.
+		{"slow tonight", at(2026, 12, 10, 23, 30), at(2026, 12, 10, 20, 0), at(2026, 12, 10, 23, 30)},
+		{"slow tonight", at(2026, 12, 11, 0, 30), at(2026, 12, 10, 20, 0), at(2026, 12, 11, 0, 30)},
+		{"slow last night", at(2026, 12, 10, 23, 30), at(2026, 12, 9, 20, 0), at(2026, 12, 10, 8, 0)},
+		// Just after midnight: yesterday is the day that just ended.
+		{"yesterday", at(2026, 12, 11, 0, 5), at(2026, 12, 10, 0, 0), at(2026, 12, 11, 0, 0)},
+		{"since 23:30", at(2026, 12, 11, 0, 5), at(2026, 12, 10, 23, 30), at(2026, 12, 11, 0, 5)},
+		{"between 01:00 and 03:00", at(2026, 12, 11, 2, 0), at(2026, 12, 11, 1, 0), at(2026, 12, 11, 2, 0)},
+		{"between 23:00 and 01:00", at(2027, 1, 1, 0, 5), at(2026, 12, 31, 23, 0), at(2027, 1, 1, 0, 5)},
+	}
+	for _, c := range cases {
+		w := ParseWindow(c.text, c.now, loc)
+		if !w.From.Equal(c.from) || !w.To.Equal(c.to) {
+			t.Errorf("%q at %s: %s .. %s, want %s .. %s", c.text, c.now.Format("Mon 01-02 15:04 MST"),
+				w.From.In(loc).Format("01-02 15:04 MST"), w.To.In(loc).Format("01-02 15:04 MST"),
+				c.from.Format("01-02 15:04 MST"), c.to.Format("01-02 15:04 MST"))
+		}
+	}
+}

@@ -123,6 +123,12 @@ export function localDate(d: Date | string | number = new Date()): string {
   return bad(t) ? "" : `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
 }
 
+/** Tomorrow's calendar date in the browser's zone, YYYY-MM-DD (a date input's min). Not
+ *  Date.now() + 24 h through toISOString: that is the UTC date, today between 00:00 and 02:00 in Israel. */
+export function tomorrowDate(now: Date = new Date()): string {
+  return localDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 12));
+}
+
 /** The browser's IANA time zone ("Asia/Jerusalem"), "" when the browser does not say. */
 export function browserTimeZone(): string {
   try {
