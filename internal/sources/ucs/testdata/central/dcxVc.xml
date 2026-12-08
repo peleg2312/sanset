@@ -1,0 +1,3 @@
+<configResolveClass cookie="c1" response="yes" classId="dcxVc"><outConfigs>
+<dcxVc dn="compute/sys-1009/rack-unit-4/fabric-A/path-1/vc-900" id="900" switchId="A" transport="fc" vnic="vhba-a" operState="active" operBorderSlotId="0" operBorderPortId="20" operBorderAggrPortId="0"/>
+</outConfigs></configResolveClass>

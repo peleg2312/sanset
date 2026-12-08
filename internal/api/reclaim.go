@@ -17,7 +17,11 @@ type reclaimResp struct {
 	Rows       []topology.ReclaimItem
 	Total      int // rows matching the filter
 	// Wheres: rows per Where (array, vCenter, system or cluster) that match every filter but where.
+	// A released PV also counts under the array that holds it.
 	Wheres map[string]int
+	// WhereNetApp: where names a NetApp cluster, so the page can say what it
+	// checks there (LUNs hosts see but do not use; not volume or snapshot space).
+	WhereNetApp bool `json:",omitempty"`
 }
 
 // reclaimPage filters (kind, safe=1|0, q, where; sort: filterReclaim) and pages the cached candidate list,
@@ -64,15 +68,21 @@ func (s *Server) reclaimPage(r *http.Request, t *topology.Snapshot) (*reclaimRes
 	}
 	rows, wheres := filterReclaim(items, q.Get("kind"), q.Get("safe"), q.Get("q"), q.Get("where"), q.Get("sort"))
 	out.Total, out.Wheres = len(rows), wheres
+	if w := q.Get("where"); w != "" {
+		if cs, err := t.ONTAPClusters(r.Context()); err == nil {
+			out.WhereNetApp = slices.Contains(cs, w)
+		}
+	}
 	out.Rows = rows[min(p.Offset, len(rows)):min(p.Offset+p.Limit, len(rows))]
 	return out, nil
 }
 
 // filterReclaim is the reclaim list's filters and order: kind, safe ("1" or
-// "0"), text (name, device, where, detail), where (exact) and sort (""
-// keeps the list's own order; name, where, size: allocated, else
-// provisioned; "-" for descending). It returns the matching rows and the
-// rows per Where that match every filter but where.
+// "0"), text (name, device, where, detail), where (exact; a PV also
+// matches the array that holds it) and sort ("" keeps the list's own order;
+// name, where, size: allocated, rows with no allocated after the rest by
+// provisioned, as the page shows them; "-" for descending). It returns the
+// matching rows and the rows per Where that match every filter but where.
 func filterReclaim(items []topology.ReclaimItem, kind, safe, text, where, sortBy string) ([]topology.ReclaimItem, map[string]int) {
 	text = strings.ToLower(strings.TrimSpace(text))
 	rows := []topology.ReclaimItem{}
@@ -84,19 +94,18 @@ func filterReclaim(items []topology.ReclaimItem, kind, safe, text, where, sortBy
 		if text != "" && !strings.Contains(strings.ToLower(it.Name+" "+it.Ref+" "+it.Where+" "+it.Array+" "+it.Detail), text) {
 			continue
 		}
+		// A released PV is listed under its cluster, but its space is on an array.
+		onArray := it.Kind == "pv" && it.Array != "" && it.Array != it.Where
 		if it.Where != "" {
 			wheres[it.Where]++
 		}
-		if where != "" && it.Where != where {
+		if onArray {
+			wheres[it.Array]++
+		}
+		if where != "" && it.Where != where && (!onArray || it.Array != where) {
 			continue
 		}
 		rows = append(rows, it)
-	}
-	size := func(x *topology.ReclaimItem) int64 {
-		if x.AllocBytes != nil {
-			return *x.AllocBytes
-		}
-		return x.SizeBytes
 	}
 	var cmp func(a, b *topology.ReclaimItem) int
 	switch strings.TrimPrefix(sortBy, "-") {
@@ -105,11 +114,24 @@ func filterReclaim(items []topology.ReclaimItem, kind, safe, text, where, sortBy
 	case "where":
 		cmp = func(a, b *topology.ReclaimItem) int { return strings.Compare(a.Where, b.Where) }
 	case "size":
-		cmp = func(a, b *topology.ReclaimItem) int { return cmpFloat(float64(size(a)), float64(size(b))) }
+		cmp = func(a, b *topology.ReclaimItem) int {
+			if a.AllocBytes != nil && b.AllocBytes != nil {
+				return cmpFloat(float64(*a.AllocBytes), float64(*b.AllocBytes))
+			}
+			return cmpFloat(float64(a.SizeBytes), float64(b.SizeBytes))
+		}
 	}
 	if cmp != nil {
 		desc := strings.HasPrefix(sortBy, "-")
+		bySize := strings.TrimPrefix(sortBy, "-") == "size"
 		slices.SortStableFunc(rows, func(a, b topology.ReclaimItem) int {
+			// The Back column shows allocated: rows with none ("–") come last either way.
+			if bySize && (a.AllocBytes == nil) != (b.AllocBytes == nil) {
+				if a.AllocBytes == nil {
+					return 1
+				}
+				return -1
+			}
 			if desc {
 				return -cmp(&a, &b)
 			}

@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { ErrLine } from "../components/Status";
 import "./storage.css";
 import { Purpose } from "../components/Purpose";
 import { useUrlState } from "../components/urlState";
@@ -254,7 +255,7 @@ export function WhatIfPage() {
           {(ex.data?.length ?? 0) > 0 && (
             <p className="wi-ex"><span className="muted">Examples:</span>{ex.data!.map((x) => <button key={x.Title} type="button" className="linkish" onClick={() => load(x.Req)}>{x.Title}</button>)}</p>
           )}
-          {res.isError && <p className="crit" role="alert">Could not simulate: {res.error.message}</p>}
+          {res.isError && <ErrLine onRetry={() => void res.refetch()}>Could not simulate: {res.error.message}</ErrLine>}
         </div>
       </section>
       {!sub && (

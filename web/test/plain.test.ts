@@ -22,6 +22,7 @@ test("plainCause has a team and words for every documented code, and falls back 
     assert.ok(p.what && p.todo && p.team, c);
   }
   assert.equal(plainCause("na-ems-disk").team, "storage");
+  for (const c of ["fi-uplink-down", "fi-uplink-busy", "fi-port-errors", "fi-fault"]) assert.equal(plainCause(c).team, "san", c);
   assert.equal(plainCause("fab-new-thing").team, "san");
   assert.equal(plainCause("", "vm").team, "vmware");
 });

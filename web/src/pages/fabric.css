@@ -8,7 +8,7 @@
 .fz th { padding: 7px 10px; }
 .fz tbody tr { transition: background-color .12s; }
 .fz tbody tr:hover td { background: #fbf6ef; }
-.fz tbody tr.hot:hover td { background: #fbe7e0; }
+.fz tbody tr.hot:hover td { background: var(--sand-2); }
 
 /* Head: title, short status line, actions on the right. */
 .fz-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
@@ -98,7 +98,7 @@
 .fz-verdict.ok .ic { background: var(--ok); }
 .fz-verdict.warn { border-color: #e2c690; background: #fdf6e8; }
 .fz-verdict.warn .ic { background: var(--warning); }
-.fz-verdict.crit { border-color: #ecb7a6; background: #fdf1ed; }
+.fz-verdict.crit { border-color: var(--line); border-left: 5px solid var(--critical); background: #fff; }
 .fz-verdict.crit .ic { background: var(--critical); }
 .fz-verdict.crit h2 { color: var(--critical); }
 .fz-verdict.unk { border-color: var(--line); background: #fff; }
@@ -197,7 +197,7 @@
 
 /* Fabric page: the FI list scrolls inside its card (header pinned), so the two cards end close together. */
 .fz > .cols { align-items: start; }
-.fz .fz-fis { max-height: 432px; overflow-y: auto; }
+.fz .fz-fis { overflow-y: visible; } /* every domain shows: a hidden scroll cut the list at 12 of 16 */
 .fz .ph > .warn { font-size: 13px; font-weight: 600; }
 .op-tbl th:nth-child(1) { width: 20%; }
 .op-tbl th:nth-child(2) { width: 20%; }
@@ -418,6 +418,15 @@
 .fz-cell.hm-cell .t a { color: inherit; }
 .fz-cell.hm-cell .t small a { color: inherit; }
 .linkish.hm-pat { font: inherit; min-height: 0; padding: 0; }
+/* ux-sweep p-change */
+.fz-pick .ss-sel.imp-pf.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.fz-verdict .imp-cav { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+.fz-verdict .imp-cav summary { cursor: pointer; list-style-position: outside; }
+.fz-verdict .imp-cav ul { margin: 4px 0 0; padding-left: 18px; line-height: 1.45; }
+.fz-verdict .imp-cav li + li { margin-top: 2px; }
+.plan-out .chg-cav { margin: 8px 0 4px; font-size: 12.5px; color: var(--muted); }
+.plan-out .chg-cav summary { cursor: pointer; }
+.plan-out .chg-cav ul { margin: 4px 0 0; padding-left: 18px; line-height: 1.45; }
 
 /* fabric2: switch picker, Connected tab, red as a signal not a fill */
 /* A problem row: a red bar on its left edge and its red numbers, not a pink row fill.
@@ -494,3 +503,30 @@
 .fz-symrows b.warn { color: var(--warning); }
 /* A port that looks fine now but syslog flagged (port-monitor trip, link failure, credit loss): red ring. */
 .fz .pc.log { background: #fff; box-shadow: inset 0 0 0 2px var(--critical); border-color: var(--critical); }
+/* Top ports (TopPortsPage) and the port card's traffic chart (components/PortTraffic) */
+.tp-tbl th.tp-n { width: 40px; }
+.tp-tbl th:nth-child(2) { width: 19%; }
+.tp-tbl th:nth-child(3) { width: 22%; }
+.tp-tbl th:nth-child(4) { width: 64px; }
+.tp-tbl .r { text-align: right; font-variant-numeric: tabular-nums; }
+.tp-tbl td .note { font-size: 12px; margin: 0; }
+.tp-tbl td.crit { color: var(--critical); font-weight: 600; }
+.tp-tbl td.warn { color: var(--warning); font-weight: 600; }
+.tp-tbl .tp-to { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tp .stale { opacity: .55; transition: opacity .18s; }
+.pt-card { border-top: 1px solid #efe5d9; }
+.pt-wrap { transition: opacity .18s; }
+.pt-wrap.stale { opacity: .5; }
+.pt-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.pt-head b { font: 600 14px Sora, sans-serif; }
+.pt-head .pt-rng { margin-left: auto; }
+.pt-empty { margin: 8px 0; }
+.lat-plot.pt-plot { height: auto; min-height: 150px; }
+
+/* Fabric card: what "N to look at" is made of, each a link (night acceptance pass). */
+.fz-why { font-size: 12.5px; line-height: 1.5; margin: 2px 0 6px; }
+.fz-why a.crit { color: var(--critical-ink); }
+.fz-why a.warn { color: var(--warning); }
+.fz-card .more.crit { color: var(--critical-ink); }
+.fz-head h1 small a.crit { color: var(--critical-ink); }
+.fz-head h1 small a.warn { color: var(--warning); }

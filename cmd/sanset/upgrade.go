@@ -183,7 +183,11 @@ func formatStatus(st *upgrade.Status) string {
 		}
 		b.WriteString(". No upgrade running.\n")
 	} else {
-		fmt.Fprintf(&b, "SANset %s to %s: %s", orDash(st.Installed), st.Target, strings.ReplaceAll(st.State, "_", " "))
+		from := st.Installed
+		if n := len(st.History); !st.Running() && n > 0 && st.History[n-1].To == st.Target && st.History[n-1].From != "" {
+			from = st.History[n-1].From // finished: installed is already the target
+		}
+		fmt.Fprintf(&b, "SANset %s to %s: %s", orDash(from), st.Target, strings.ReplaceAll(st.State, "_", " "))
 		var who []string
 		if st.By != "" {
 			who = append(who, "by "+st.By)

@@ -9,9 +9,9 @@ import { LogEvents } from "../components/LogEvents";
 import { Purpose } from "../components/Purpose";
 import { ListFilters, useListFilters } from "../components/ListFilters";
 import { Chips } from "../components/Chips";
-import { Select, optsFrom } from "../components/Select";
+import { Select } from "../components/Select";
 import { SortTh, sortRows } from "../components/SortTh";
-import { matchText } from "../components/listFilter";
+import { facetOpts, matchText, type RowFilters } from "../components/listFilter";
 import { setFilters } from "../components/urlState";
 import { ArrayLink } from "../components/ArrayLink";
 
@@ -97,8 +97,14 @@ export function CongestionPage() {
   if (q.isPending) return <Loading what="fabric congestion" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
-  const matched = sortRows(d.Ports.filter((p) => (!f.fabric || p.Fabric === f.fabric) && (!f.sw || p.Switch === f.sw) && (!f.kind || p.Kind === f.kind) &&
-    matchText(f.q, p.Switch, p.Port, p.Attached, p.Host, causeText[p.Cause], p.Text)), f.sort, congSort);
+  // Each filter's options count under the others: Fabric B leaves only B's switches, a switch only its kinds.
+  const filters: RowFilters<CongestionResp["Ports"][number]> = {
+    fabric: f.fabric && ((p) => p.Fabric === f.fabric),
+    sw: f.sw && ((p) => p.Switch === f.sw),
+    kind: f.kind && ((p) => p.Kind === f.kind),
+    q: f.q && ((p) => matchText(f.q, p.Switch, p.Port, p.Attached, p.Host, causeText[p.Cause], p.Text)),
+  };
+  const matched = sortRows(d.Ports.filter((p) => Object.values(filters).every((t) => !t || t(p))), f.sort, congSort);
   const th = (id: string, label: string, first: "" | "-" = "", title?: string) => <SortTh id={id} sort={f.sort} onSort={(v) => set({ sort: v })} first={first} title={title} className={["port", "to", "cause"].includes(id) ? undefined : "r"}>{label}</SortTh>;
   return (
     <div className="fz">
@@ -124,9 +130,9 @@ export function CongestionPage() {
       {d.Ports.length > 0 && (
         <ListFilters f={f} set={set} clear={["fabric", "sw", "kind"]} className="solo" placeholder="Switch, port or attached"
           count={matched.length !== d.Ports.length ? `${num(matched.length)} of ${num(d.Ports.length)} match` : undefined}>
-          <Chips label="Fabric" value={f.fabric} onChange={(v) => set({ fabric: v })} options={optsFrom(d.Ports, (p) => p.Fabric).sort((a, b) => a.value.localeCompare(b.value)).map((o) => ({ ...o, label: `Fabric ${o.value}` }))} />
-          <Select size="sm" label="Switch" prefix="Switch" value={f.sw} onChange={(v) => set({ sw: v })} options={optsFrom(d.Ports, (p) => p.Switch, undefined, "All")} />
-          <Select size="sm" label="Attached" prefix="Attached" value={f.kind} onChange={(v) => set({ kind: v })} options={optsFrom(d.Ports, (p) => p.Kind, (k) => kindText[k] ?? k, "All")} />
+          <Chips label="Fabric" value={f.fabric} onChange={(v) => set({ fabric: v })} options={facetOpts(d.Ports, filters, "fabric", (p) => p.Fabric, { label: (k) => `Fabric ${k}`, selected: f.fabric, byName: true })} />
+          <Select size="sm" label="Switch" prefix="Switch" value={f.sw} onChange={(v) => set({ sw: v })} options={facetOpts(d.Ports, filters, "sw", (p) => p.Switch, { all: "All", selected: f.sw })} />
+          <Select size="sm" label="Attached" prefix="Attached" value={f.kind} onChange={(v) => set({ kind: v })} options={facetOpts(d.Ports, filters, "kind", (p) => p.Kind, { label: (k) => kindText[k] ?? k, all: "All", selected: f.kind })} />
         </ListFilters>
       )}
       {d.Ports.length > 0 && !matched.length && <section className="pn cg-empty"><p>No port matches these filters.</p></section>}

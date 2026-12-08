@@ -58,6 +58,10 @@ type RansomEvent struct {
 type RansomGap struct {
 	What, Detail string
 	Count        int
+	// Link opens the list of what the gap counts, when SANset has one.
+	Link string `json:",omitempty"`
+	// Arrays the gap names (PowerMax serials), for links to each array.
+	Arrays []string `json:",omitempty"`
 }
 
 type ransomSet struct {
@@ -267,8 +271,8 @@ func (s *Server) loadRansom(ctx context.Context) (*ransomSet, error) {
 			}
 			sort.Strings(miss)
 			if len(miss) > 0 {
-				out.Gaps = append(out.Gaps, RansomGap{What: "PowerMax arrays with no data reduction numbers", Count: len(miss),
-					Detail: "Unisphere did not return reducible/unreducible data per storage group: " + listShort(miss, 6) + ". Check the field names with sanset probe."})
+				out.Gaps = append(out.Gaps, RansomGap{What: "PowerMax arrays with no data reduction numbers", Count: len(miss), Arrays: miss,
+					Detail: "Unisphere did not return reducible/unreducible data per storage group. Check the field names with sanset probe."})
 			}
 			if n := len(so.PowerFlex); n > 0 {
 				out.Gaps = append(out.Gaps, RansomGap{What: "PowerFlex systems", Count: n, Detail: "PowerFlex reports no reducible data per volume: no signal."})
@@ -279,7 +283,7 @@ func (s *Server) loadRansom(ctx context.Context) (*ransomSet, error) {
 		out.Gaps = append(out.Gaps, RansomGap{What: "ONTAP SAN volumes with no ARP state", Count: len(out.ONTAP),
 			Detail: "Harvest's volume_labels has no antiRansomwareState label: add anti_ransomware.state to Harvest's volume template."})
 	} else if n := out.ONTAPCounts["off"] + out.ONTAPCounts["unknown"]; n > 0 {
-		out.Gaps = append(out.Gaps, RansomGap{What: "ONTAP SAN volumes without ARP", Count: n,
+		out.Gaps = append(out.Gaps, RansomGap{What: "ONTAP SAN volumes without ARP", Count: n, Link: "/ransomware?arp=off#ontap",
 			Detail: "ARP is off on these SAN volumes. ARP/AI covers SAN volumes from ONTAP 9.17.1 (licence needed)."})
 	}
 	if res["ems"].err == nil && len(res["ems"].vals) == 0 && len(out.ONTAP) > 0 {
@@ -379,13 +383,6 @@ func arpState(raw string) string {
 		return "protected"
 	}
 	return "unknown"
-}
-
-func listShort(xs []string, n int) string {
-	if len(xs) <= n {
-		return strings.Join(xs, ", ")
-	}
-	return strings.Join(xs[:n], ", ") + fmt.Sprintf(" and %d more", len(xs)-n)
 }
 
 // ransomProblems: signals for Home (critical).

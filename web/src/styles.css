@@ -125,6 +125,9 @@ th button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; bo
 td { padding: 8px 10px; border-bottom: 1px solid #f6f0e8; vertical-align: middle; }
 td a { text-decoration: none; font-weight: 500; }
 td a:hover { text-decoration: underline; text-underline-offset: 3px; }
+/* Array names in tables read as plain text otherwise: a faint underline says "this opens the array". */
+a.arl { text-decoration: underline; text-decoration-color: #cdbfae; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+a.arl:hover { text-decoration-color: currentColor; }
 td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .scroll { overflow: auto; }
 
@@ -134,7 +137,9 @@ td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabul
 .tag.ok { color: var(--ok); }
 .tag.info { color: var(--ink-2); }
 .verdict { border-radius: 12px; padding: 18px 20px; border: 2px solid; display: flex; flex-direction: column; gap: 6px; }
-.verdict.crit { border-color: var(--critical); background: #fdf1ed; }
+/* Red is a signal, not a fill: a red edge and red words on white. */
+.verdict.crit { border-color: var(--line); border-left: 5px solid var(--critical); background: #fff; }
+.verdict.crit > b { color: var(--critical-ink); }
 .verdict.warn { border-color: #c98a1a; background: #fdf6e8; }
 .verdict.ok { border-color: var(--ok); background: #eef6ef; }
 .verdict b { font: 700 20px Sora, sans-serif; }
@@ -150,7 +155,8 @@ td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabul
 .path.fabric-b .nd:not(.later):not(.bad) { border-color: var(--fabric-b); }
 .lane-a { color: var(--fabric-a); }
 .lane-b { color: #a35a0c; }
-.empty { padding: 28px; text-align: center; color: var(--muted); }
+/* Left-aligned like the rest of the panel: centred inside its 78ch cap it sat off-centre in wide panels. */
+.empty { padding: 16px 18px; text-align: left; color: var(--muted); }
 /* Errors: a white card with a critical left rule, like a failing source; red is a line, not a fill. */
 .err { padding: 12px 16px; border-radius: 10px; background: #fff; border: 1px solid var(--line-2); box-shadow: inset 3px 0 0 var(--critical), 0 1px 2px #1e1b2e0a; color: var(--ink); }
 /* Capacity: days-until-full bar (0 to 365 days). */
@@ -263,7 +269,8 @@ td .sub { display: block; font-size: 12px; color: var(--muted); }
 /* Text-level signal colour. Filled marks (numbered dots, badges, pills, severity marks) set their own colours and are left out. */
 td.crit, b.crit, span.crit:not(.pnum, .bdg, .dot, .tag, .sv, .count, .status) { color: var(--critical-ink); font-weight: 700; }
 td.warn, b.warn, span.warn:not(.pnum, .bdg, .dot, .tag, .sv, .count, .status, .dfill) { color: var(--warning); font-weight: 700; }
-tr.hot td { background: #fdf1ed; }
+/* A row with a problem: a red left edge, white row (red is a signal, not a fill); its red words carry the rest. */
+tr.hot td:first-child { box-shadow: inset 3px 0 0 var(--critical); }
 tbody tr { transition: background-color .18s; }
 tbody tr:hover { background: var(--sand-2); }
 .facets { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; display: flex; flex-direction: column; gap: 4px; align-self: start; }
@@ -340,7 +347,7 @@ a.tm.crit:hover { box-shadow: inset 3px 0 0 var(--critical), inset 0 0 0 2px var
 
 /* VM diagnosis: short verdict, one line per step, numbers folded under each step */
 .diag .verdict { border-radius: 10px; padding: 12px 16px; gap: 4px; border: 1.5px solid var(--line); border-left-color: var(--ink-2); background: var(--sand-2); }
-.diag .verdict.crit { border-left-color: var(--critical); background: #fdf1ec; }
+.diag .verdict.crit { border-left-color: var(--critical); background: #fff; }
 .diag .verdict.ok { border-left-color: var(--ok); background: #f1f7f2; }
 .diag .verdict h3 { font-size: 17px; line-height: 1.3; margin: 0 0 4px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .diag .verdict p { margin: 0; color: var(--ink-2); max-width: 90ch; font-size: 14px; }
@@ -715,6 +722,7 @@ button.grp .bdg { text-transform: none; letter-spacing: 0; }
   .ocp-bar, .stale-badge::before, .alerts::before, .wi-track, .wi-before, .wi-lim, .an-bars i { forced-color-adjust: none; }
   .hc.on, .hc:focus-visible { outline: 2px solid Highlight; }
   .nav a.active { outline: 2px solid Highlight; outline-offset: -2px; }
+  .fm-tbl tr.sel td { outline: 1px solid Highlight; outline-offset: -1px; }
   .tabs [aria-current="page"], .tabs [aria-selected="true"] { border-bottom-color: Highlight; }
   /* forced-color-adjust: none, or the browser's text backplate (Canvas) hides HighlightText. */
   .seg button[aria-pressed="true"], .tog[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
@@ -887,6 +895,8 @@ select.sel { padding-right: 30px !important; }
 .pn > .ss-bar:last-child { border-bottom: 0; }
 /* Sortable headers: every sortable column shows a faint arrow, the sorted one a solid one. */
 th button .sortmark { opacity: .4; font-size: 11px; transition: opacity .12s; }
+/* Number columns: the arrow goes before the label, so the label ends where the numbers end. */
+th.n button { flex-direction: row-reverse; }
 th button.on .sortmark, th button:hover .sortmark, th button:focus-visible .sortmark { opacity: 1; }
 th button:hover { color: var(--ink); }
 th button.on { color: var(--ink); font-weight: 600; }

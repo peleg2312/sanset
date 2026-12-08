@@ -29,6 +29,7 @@ instead of write.
 | Step | Source | Checks (warn / bad) |
 |---|---|---|
 | VM and ESXi host | Aria | write latency now, normal (4-week median), 24 h peak; VM minus array (bad when the VM is slow, at least 2 ms and half its latency is added before the array); outstanding I/O 32 / 64; CPU ready 5 / 10 %; other VMs on the host that are slow (bad at 2 or more and 30 %); this host against the other hosts on the same storage (bad when a peer outlier, docs/outliers.md) |
+| UCS fabric interconnect | UCS (`sanset_ucs_*`) and the MDS port each FI uplink lands on | per FI on the VM's paths, the uplinks or SAN port-channel its vHBAs are pinned to: uplinks down (warn when some, bad when all or when the ones left are at 70 % or more); utilisation from UCS counters 70 / 90 %; errors in the last hour (CRC, discards, link failures) 1 / 10; at the MDS end utilisation 70 / 90 % (with its 24 h peak), TxWait 1 / 10 %, CRC errors in the last hour 1 / 10; open UCS faults on those ports (major or critical bad, minor warn) |
 | Switch ports, host side and array side | MDS | utilisation 70 / 90 %; TxWait 1 / 10 % of time at zero B2B credits; credits at zero (shown); credit loss in 24 h, any; timeout discards in 24 h, any; CRC errors in 24 h 1 / 100 |
 | SAN Analytics flows | MDS analytics | ECT against its 7-day normal; DAL (array share); ECT minus DAL (between host and array) |
 | PowerMax front end | Unisphere FEDirector, FEPort | director busy 60 / 80 %; queue depth used 50 / 80 %; port busy 50 / 70 % |
@@ -84,6 +85,10 @@ normal array puts it in the fabric or the host.
 | `na-lun` | LUN slow, node and aggregate fine | LUN slow and nothing else |
 | `na-lun-nodetail` | LUN slow, Harvest has no delay centers for its volume | LUN slow, no WorkloadDetail data |
 | `fab-credit-loss` | Buffer credits lost on a switch port | any credit-loss recovery in 24 h |
+| `fi-uplink-down` | The FI port-channel (or uplinks) the vHBAs are pinned to runs on fewer members, or all are down | every uplink of the lane down; or some down and the ones left at 70 % or more (UCS counters or the MDS end) |
+| `fi-uplink-busy` | FI uplinks near line rate: too many vHBAs pinned to them | utilisation bad (90 %), from UCS counters or the MDS port they land on |
+| `fi-port-errors` | Bit errors on an FI uplink: bad SFP or cable | UCS errors (CRC, discards, link failures) or MDS-end CRC errors, 10 or more in the last hour |
+| `fi-fault` | A major or critical UCS fault on an uplink of the lane, counters clean | an open major or critical fault on those ports |
 | `fab-overload` | Port near line rate, frames queue for credits | TxWait off and utilisation bad (or utilisation bad alone) |
 | `fab-slow-drain-host` | Slow drain toward the host (FI uplink, HBAs) | TxWait off on a host-side port |
 | `fab-slow-drain-array` | Slow drain toward the array port | TxWait off on an array-side port |
@@ -105,6 +110,10 @@ only needs the volume, LUN or group off normal: it is named even when it carries
 less. Before an object has a 4-week normal (the first weeks after install), a storage
 group, volume or LUN counts as off normal from 2 ms: arrays answer in about a millisecond,
 and without it a rebuild or a slow group at 3-4 ms went unnamed until the normals existed.
+The FI causes come right after credit loss and before the other fabric causes: an FI
+uplink is one cable into an MDS port, and the FI names where to act (pinning, the
+port-channel, the SFP). Like switch ports, they only explain a slow VM whose array
+answers normally (the array causes are ruled in first).
 `host-wide` never says "the SAN is not" while a step is bad; it names that step. Steps that are off but are not the cause show "Off normal"; flows that
 point the same way as the verdict show "Agrees". When the VM has HBA paths that
 are not logged in or not zoned, the verdict says it has no redundancy.
@@ -186,6 +195,10 @@ normal estate-wide). These rows take their groups, so they do not show again as 
   and add `WorkloadDetailVolume: sanset_workload_detail_volume.yaml` to the RestPerf objects.
   Harvest exports it as `qos_detail_resource_latency{resource=...}`.
 - SAN Analytics on switches without the feature: the flows step is left out.
+- Latency per vHBA inside the FI: UCS keeps no such counter; the FI step judges the
+  uplinks (state, load, errors, faults). On UCS Central 2.0 and later, which keeps no
+  port counters, load and errors come from the MDS port each uplink lands on (the panel
+  says so).
 
 ## Inputs
 
@@ -209,6 +222,10 @@ normal estate-wide). These rows take their groups, so they do not show again as 
 - ESXi syslog (only with events on, docs/events.md): vmkernel NMP lines with `H:0x.. D:0x.. P:0x..` and
   `naa.` / `vmhbaN:C:T:L`, vobd `pathstate.dead`, `redundancy`, `apd`, `permanentloss`, "Lost access to volume".
   The step "ESXi log (syslog)" shows per device QUEUE FULL, dead paths, APD/PDL and other failed commands.
+- UCS (docs/ucs.md): `sanset_ucs_fc_port_rx_bytes_total`, `_tx_bytes_total`, the error counters
+  (`crc_errors`, `rx_discards`, `tx_discards`, `link_failures`), `sanset_ucs_fc_uplink_speed_gbps`,
+  `sanset_ucs_fault`; uplink state, port-channel and pinning from the topology; the MDS end from
+  `sanset_mds_port_*` of the port the uplinks' pWWN logged in on.
 - Harvest, in the same VictoriaMetrics: `lun_labels`, `lun_avg_write_latency`,
   `lun_avg_read_latency`, `lun_total_ops`, `lun_remote_ops`, `lun_queue_full`,
   `lun_write_partial_blocks`, `fcp_util_percent`, `fcp_threshold_full`,
@@ -230,6 +247,10 @@ renamed `app-<code>` (for example `app-na-throttle`, `app-pf-rebuild`,
 | vdi-a-0014 | healthy, one HBA logged out (no redundancy) |
 | app-host-peer-outlier | `host-peer-outlier`: two VMs left on the host, both slow, the other hosts on the group fine |
 | app-na-fab-slow-drain | `fab-slow-drain-array` on a NetApp LIF port |
+| app-fi-uplink-down | `fi-uplink-down`: FI-B port-channel 20 on 6 of 8, two uplinks down, a major UCS fault, the 6 left at 82 % |
+| app-fi-uplink-busy | `fi-uplink-busy`: FI-A uplinks at 92-94 % |
+| app-fi-port-errors | `fi-port-errors`: 420 CRC errors an hour on one FI-B uplink |
+| app-fi-fault | `fi-fault`: a major UCS fault on one FI-A uplink, counters clean |
 | app-&lt;code&gt; | every other code in the table above |
 
 `internal/api/demo_test.go` (TestDemoDiagnosis) builds the demo at site scale

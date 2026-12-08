@@ -55,6 +55,9 @@ Read-only: the client only sends `cli_show`, and every command must pass
   plain show commands (resources, flash, cores, CFS and zone locks, FCNS vs
   FLOGI, modules, creditmon, version) give `sanset_mds_health_{value,check,detail}`.
   See docs/switch-health.md.
+- ISL peers (`show topology`, hourly in the inventory call) and switch
+  hardware, licences and VSANs (one call every `mds.health_every`): see
+  docs/fabric-map.md.
 - SAN Analytics, where the switch has it: per-flow ECT and DAL counters
   (`sanset_mds_flow_*`), one `show analytics query` per side per cycle, plus
   per-LUN detail on demand. See docs/flows.md.

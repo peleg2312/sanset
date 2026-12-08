@@ -142,10 +142,16 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 			return nil, err
 		}
 		for _, p := range paths {
-			if p.NAA != naa || p.WWPN == "" { // "": PowerFlex over IP, no FC path
+			if p.NAA != naa {
 				continue
 			}
-			hostOf[ref] = p.Host
+			// The VM's host, PowerFlex too: its paths are over IP (no WWPN) but still name the host.
+			if hostOf[ref] == "" {
+				hostOf[ref] = p.Host
+			}
+			if p.WWPN == "" { // PowerFlex over IP, no FC path
+				continue
+			}
 			if p.Switch != "" {
 				ports[[2]string{p.Switch, p.SwitchPort}] = true
 			}

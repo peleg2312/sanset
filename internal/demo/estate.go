@@ -64,6 +64,7 @@ type Estate struct {
 	NAVols     []NAVol                        // every ONTAP volume Harvest reports (sizes for right-sizing)
 	ISLCase    [3]string                      // the busy ISL's switch, its greedy host and a slowed host (noisy neighbours)
 	PCUneven   [3]string                      // the uneven port-channel: switch, port-channel, the member carrying the load (portchannel.go)
+	FIs        []FIInfo                       // UCS fabric interconnects: uplink loads, errors, faults (fi.go)
 	// Replication page: SRDF pairs, SnapMirror relationships, SnapVX counts.
 	SRDF      []SRDFInfo
 	Mirrors   []MirrorInfo
@@ -78,7 +79,9 @@ type Estate struct {
 	naLIFs   [2][]string          // ONTAP FC LIF WWPNs per fabric
 	naFabLIF [2]string            // one more LIF per fabric, for the NetApp fabric case alone
 	fab      map[string]*mds.Inventory
-	swOf     map[string]string // host WWPN -> switch it logs in to
+	swOf     map[string]string   // host WWPN -> switch it logs in to
+	fiSite   map[string]int      // UCS domain -> site index
+	fiHosts  map[string][]string // UCS domain -> its hosts (vc/host)
 }
 
 // FlowInfo is one initiator-to-target flow seen by SAN Analytics.
@@ -198,7 +201,7 @@ func frac(s string) float64 { return float64(h32(s)%10000) / 10000 }
 
 // Build makes the estate. It is deterministic for a given scale.
 func Build(sc Scale) *Estate {
-	e := &Estate{SRPHot: map[string]float64{}, WPHot: map[string]float64{}, RDFSHot: map[string]float64{}}
+	e := &Estate{SRPHot: map[string]float64{}, WPHot: map[string]float64{}, RDFSHot: map[string]float64{}, fiSite: map[string]int{}, fiHosts: map[string][]string{}}
 	const perCluster = 16
 	nClusters := (sc.Hosts + perCluster - 1) / perCluster
 	totalWeight := 0
@@ -427,6 +430,7 @@ func Build(sc Scale) *Estate {
 		dom := fmt.Sprintf("ucs-dc%d", c/8+1)
 		if ucsDom[dom] == nil {
 			ucsDom[dom] = &ucs.Inventory{Domain: dom, Source: "ucs-central", Version: "2.0(1q)", Collected: time.Now()}
+			e.fiSite[dom] = vcSite(vc)
 			for _, side := range []string{"A", "B"} {
 				for p := 1; p <= 8; p++ {
 					ucsDom[dom].Uplinks = append(ucsDom[dom].Uplinks, ucs.Uplink{FI: side, Port: fmt.Sprintf("1/%d", 24+p), State: "up", PortChannel: map[string]string{"A": "10", "B": "20"}[side]})
@@ -484,6 +488,7 @@ func Build(sc Scale) *Estate {
 				e.pfInv.SDCs = append(e.pfInv.SDCs, powerflex.SDC{ID: e.pfSDC[key], Name: name, IP: fmt.Sprintf("10.40.%d.%d", h32(key)%250, h32(key+"i")%250), OS: "ESXi"})
 			}
 			ex.ESX[name] = kuparashit.Host{PWWNs: wwpns, LUNs: append([]string(nil), clusterLUNs...), Cluster: cluster, FI: dom, VC: vc}
+			e.fiHosts[dom] = append(e.fiHosts[dom], vc+"/"+name)
 			hosts = append(hosts, name)
 		}
 		if len(hosts) == 0 {
@@ -576,6 +581,14 @@ func Build(sc Scale) *Estate {
 			e.addPCMembers(fab[n], pc, i)
 		}
 	}
+	// FI uplinks: an F port-channel per FI, after every other port (fi.go).
+	loginOn := func(sw, port, wwpn string, vsan int) {
+		loginN[sw]++
+		fcid := fmt.Sprintf("0x%02x%04x", swDomain[sw], loginN[sw])
+		fcids[wwpn] = fcid
+		fab[sw].Logins = append(fab[sw].Logins, mds.Login{Port: port, VSAN: vsan, FCID: fcid, WWPN: wwpn})
+	}
+	e.fiFabric(ucsDom, swNames, nextPort, loginOn)
 	for _, n := range e.MDS {
 		if !analyticsSwitch(n) {
 			fab[n].AnalyticsNote = "SAN Analytics is not enabled (the switch refused the analytics query)"
@@ -589,6 +602,7 @@ func Build(sc Scale) *Estate {
 		e.Groups = append(e.Groups, *groups[k])
 	}
 	e.hotspots(portOf)
+	e.fiCases(portOf)
 	e.pcMemberLoad()
 	e.versions(portOf)
 	e.netappVolumes()

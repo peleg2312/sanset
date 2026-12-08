@@ -5,7 +5,7 @@ import { Fragment } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { api, errorText, arrayHref, arrayLabel, healthCats, healthPath, num, qs, type HealthKind, type HealthResp, type HealthScore } from "../api";
-import { Failed, Loading } from "../components/Status";
+import { ErrLine, Failed, Loading } from "../components/Status";
 import { TriageBadges } from "../components/Triage";
 import { FilterInput } from "../components/FilterInput";
 import { Purpose } from "../components/Purpose";
@@ -62,7 +62,7 @@ function Tile({ k, low, on, click }: { k: HealthKind; low?: HealthScore; on: boo
 function Drill({ o }: { o: HealthScore }) {
   const q = useQuery({ queryKey: ["healthscore", o.Kind, o.Name], queryFn: ({ signal }) => api<HealthScore>(healthPath(o.Kind, o.Name), signal) });
   if (q.isPending) return <div className="hs-drill" aria-busy="true"><span className="skel" style={{ width: 420, maxWidth: "100%" }} /><span className="skel" style={{ width: 280, maxWidth: "100%" }} /></div>;
-  if (q.isError) return <p className="note warn">Could not load: {errorText(q.error)}.</p>;
+  if (q.isError) return <ErrLine onRetry={() => void q.refetch()}>Could not load: {errorText(q.error)}.</ErrLine>;
   const d = q.data;
   return (
     <div className="hs-drill">

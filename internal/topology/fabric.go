@@ -203,6 +203,10 @@ type FI struct {
 	VHBAs, Uplinks, UplinksUp int
 	ESXiHBAs                  int // vHBAs that are known ESXi HBAs
 	Site                      string
+	// PortChannels: SAN port-channel ids; SpeedGbps: the speed of the
+	// uplinks that are up (0 when UCS reports no speed).
+	PortChannels []string
+	SpeedGbps    int
 }
 
 // FIs lists every fabric interconnect UCS reported.
@@ -226,11 +230,32 @@ FROM (SELECT domain, fi FROM ucs_vhbas UNION SELECT domain, fi FROM ucs_uplinks)
 		}
 		out = append(out, f)
 	}
-	sites := s.SiteMap(ctx, SiteUCS)
-	for i := range out {
-		out[i].Site = sites[out[i].Domain]
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	rows.Close()
+	sites := s.SiteMap(ctx, SiteUCS)
+	info := s.hasTable(ctx, "ucs_uplink_info")
+	for i := range out {
+		f := &out[i]
+		f.Site = sites[f.Domain]
+		err := s.each(ctx, "SELECT DISTINCT pc FROM ucs_uplinks WHERE domain = ? AND fi = ? AND pc != '' ORDER BY pc", func(rs *sql.Rows) error {
+			var pc string
+			if err := rs.Scan(&pc); err != nil {
+				return err
+			}
+			f.PortChannels = append(f.PortChannels, pc)
+			return nil
+		}, f.Domain, f.Side)
+		if err != nil {
+			return nil, err
+		}
+		if info {
+			_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(sum(i.speed),0) FROM ucs_uplinks u JOIN ucs_uplink_info i ON i.domain = u.domain AND i.fi = u.fi AND i.port = u.port
+WHERE u.domain = ? AND u.fi = ? AND lower(u.state) IN ('up','link-up')`, f.Domain, f.Side).Scan(&f.SpeedGbps)
+		}
+	}
+	return out, nil
 }
 
 // FabricPort is one switch port with what logs in on it, for the fabric page.

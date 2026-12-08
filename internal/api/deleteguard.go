@@ -136,7 +136,7 @@ func (g *delGuard) holds(array string, sgs []string, serial string) []hold {
 			if it.Tracks != nil && *it.Tracks > 0 {
 				st = append(st, fmtCount(*it.Tracks)+" tracks owed")
 			}
-			t := fmt.Sprintf("In SRDF: storage group %s pairs with array %s", it.Object, it.Remote)
+			t := fmt.Sprintf("In SRDF: storage group %s pairs with %s", it.Object, arrayName(it.Remote))
 			if len(st) > 0 {
 				t += " (" + strings.Join(st, ", ") + ")"
 			}

@@ -50,6 +50,30 @@ func (h *helm) deployed(ctx context.Context) (helmRevision, error) {
 	return helmRevision{}, errors.New("helm has no deployed SANset release")
 }
 
+// current is the deployed revision, else the newest one of any state: after a
+// failed rollback or upgrade Helm has no deployed revision, and an upgrade
+// must still be able to go over it (found in the offline rig: it stopped every
+// later upgrade with "helm has no deployed SANset release").
+func (h *helm) current(ctx context.Context) (helmRevision, bool, error) {
+	if rev, err := h.deployed(ctx); err == nil {
+		return rev, true, nil
+	}
+	revs, err := h.history(ctx)
+	if err != nil {
+		return helmRevision{}, false, err
+	}
+	if len(revs) == 0 {
+		return helmRevision{}, false, errors.New("helm has no SANset release")
+	}
+	newest := revs[0]
+	for _, r := range revs {
+		if r.Revision > newest.Revision {
+			newest = r
+		}
+	}
+	return newest, false, nil
+}
+
 // revisionOf returns the newest revision that ran version v.
 func (h *helm) revisionOf(ctx context.Context, v string) (int, error) {
 	revs, err := h.history(ctx)
@@ -76,8 +100,13 @@ func (h *helm) upgrade(ctx context.Context, chart, tag string, timeout time.Dura
 }
 
 func (h *helm) rollback(ctx context.Context, rev int, timeout time.Duration) error {
+	// --force-conflicts: Helm 4 rolls back with server-side apply, and the
+	// ConfigMaps the api writes itself (incidents, memory, plans) are owned by
+	// it; without it every rollback after the first write fails "conflict with
+	// Go-http-client" (found in the offline rig). Their newest data is put back
+	// after the rollback (keepAppData).
 	_, err := h.run.Run(ctx, nil, h.bin, "rollback", h.release, strconv.Itoa(rev), "-n", h.ns,
-		"--wait", "--timeout", timeout.String())
+		"--force-conflicts", "--wait", "--timeout", timeout.String())
 	return err
 }
 

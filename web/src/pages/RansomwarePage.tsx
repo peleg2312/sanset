@@ -18,7 +18,7 @@ import { has, usePresent } from "../components/present";
 type SG = { Array: string; SG: string; Source: string; Unreducible: number; Share: number; BaseShare: number; DRR: number; BaseDRR: number; Days: number; Status: "signal" | "watch" | "learning" | "normal"; Why: string };
 type Vol = { Cluster: string; SVM: string; Volume: string; State: "protected" | "learning" | "paused" | "off" | "unknown"; Raw: string };
 type Ev = { Cluster: string; Node: string; Message: string; Volume: string; Severity: string; At: string; Signal: boolean };
-type Gap = { What: string; Detail: string; Count: number };
+type Gap = { What: string; Detail: string; Count: number; Link?: string; Arrays?: string[] };
 type Resp = {
   Groups: SG[]; Signals: number; Watch: number; Learning: number; Normal: number;
   ONTAP: Vol[]; ONTAPCounts: Record<string, number>; Events: Ev[]; Gaps: Gap[]; Thresholds: Record<string, number>; Errors: string[];
@@ -33,7 +33,7 @@ const STEP = 100;
 
 export function RansomwarePage() {
   const q = useQuery({ queryKey: ["ransomware"], queryFn: ({ signal }) => api<Resp>("/api/ransomware", signal), refetchInterval: 5 * 60_000 });
-  const [{ arp }, setUrl] = useUrlState({ arp: "" });
+  const [{ arp, learn }, setUrl] = useUrlState({ arp: "", learn: "" });
   // Only the kinds the site has: no "0 ONTAP ARP off" or empty ONTAP tables without NetApp (present.tsx).
   const pr = usePresent();
   const pm = has(pr, ["PowerMax"]), na = has(pr, ["NetApp"]);
@@ -53,6 +53,10 @@ export function RansomwarePage() {
   const t = d.Thresholds;
   // Nothing read (no topology yet, or no group with numbers): not "no signal" and "every group normal".
   const none = !(d.Signals + d.Watch + d.Learning + d.Normal) && !d.ONTAP.length;
+  // Groups still learning cannot signal yet: when there are several, fold them into one line under the real rows.
+  const learning = d.Groups.filter((g) => g.Status === "learning");
+  const foldLearn = learning.length >= 3 && learn !== "1";
+  const groups = foldLearn ? d.Groups.filter((g) => g.Status !== "learning") : d.Groups;
   return (
     <>
       <div className="st-head">
@@ -70,17 +74,17 @@ export function RansomwarePage() {
       <div className="st-kpis adv-kpis">
         {pm && <><a className={`kpi${d.Signals ? " crit" : ""}`} href="#groups"><b>{num(d.Signals)}</b><div><span>Signals</span><small>storage groups</small></div></a>
         <a className={`kpi${d.Watch ? " warn" : ""}`} href="#groups"><b>{num(d.Watch)}</b><div><span>Watch</span><small>rising, not yet a signal</small></div></a>
-        <a className="kpi" href="#groups"><b>{num(d.Learning)}</b><div><span>Learning</span><small>under {t.learn_days} days of history</small></div></a>
-        <a className="kpi" href="#groups"><b>{num(d.Normal)}</b><div><span>Normal</span><small>storage groups</small></div></a></>}
+        <a className="kpi" href="#groups" onClick={() => { if (learning.length >= 3) setUrl({ learn: "1" }); }}><b>{num(d.Learning)}</b><div><span>Learning</span><small>under {t.learn_days} days of history</small></div></a>
+        <div className="kpi" title="Groups that reduce as they normally do. They are not listed."><b>{num(d.Normal)}</b><div><span>Normal</span><small>storage groups, not listed</small></div></div></>}
         {na && <a className={`kpi${offN ? " warn" : ""}`} href="#ontap" onClick={() => setUrl({ arp: offN ? "off" : "" })}><b>{num(offN)}</b><div><span title="ONTAP SAN volumes with Autonomous Ransomware Protection off">ONTAP ARP off</span><small>{num(c.protected ?? 0)} protected, {num(c.learning ?? 0)} learning</small></div></a>}
       </div>
       {pm && <section className="pn rp-sec" aria-label="PowerMax storage groups" id="groups">
-        <div className="ph"><h2>PowerMax storage groups<span className="count">{num(d.Groups.length)}</span></h2><span className="note">Signals first; normal groups are not listed</span></div>
+        <div className="ph"><h2>PowerMax storage groups<span className="count">{num(d.Groups.length)}</span></h2><span className="note">Signals first; normal groups are not listed</span>{learning.length >= 3 && learn === "1" && <button type="button" className="more" onClick={() => setUrl({ learn: "" })}>Fold the {num(learning.length)} learning</button>}</div>
         {d.Groups.length ? (
           <table className="fixed adv-tbl rw-groups">
             <thead><tr><th>State</th><th>Array</th><th>Storage group</th><th className="r" title="Data that does not compress or dedupe. Encrypted data does not.">Unreducible</th><th className="r" title="Share of the group's data that does not reduce, now">Share now</th><th className="r" title={`The group's usual share, learned over ${t.learn_days} days`}>Normal</th><th className="r" title="Data reduction ratio now, and normally (below)">Reduction</th><th>Why</th></tr></thead>
             <tbody>
-              {d.Groups.slice(0, nGroups).map((g) => (
+              {groups.slice(0, nGroups).map((g) => (
                 <tr key={g.Array + g.SG}>
                   <td><span className={`tag ${stTag[g.Status]}`}>{g.Status}</span></td>
                   <td className="mono"><ArrayLink name={g.Array} /></td>
@@ -92,14 +96,29 @@ export function RansomwarePage() {
                   <td className="note">{g.Why}</td>
                 </tr>
               ))}
+              {foldLearn && (
+                <tr className="rw-learn"><td><span className="tag info">learning</span></td><td colSpan={7}>
+                  <b>{num(learning.length)} storage groups</b> have under {t.learn_days} days of history, so they cannot signal yet
+                  <span className="muted">: {learning.slice(0, 4).map((g) => g.SG).join(", ")}{learning.length > 4 ? ` and ${num(learning.length - 4)} more` : ""}. </span>
+                  <button type="button" className="more" onClick={() => setUrl({ learn: "1" })}>Show them</button>
+                </td></tr>)}
             </tbody>
           </table>
         ) : <p className="empty">{d.Learning + d.Normal ? "Every storage group reduces as it normally does." : "No storage group read yet."}</p>}
-        {d.Groups.length > nGroups && <p className="note rp-foot">First {num(nGroups)} of {num(d.Groups.length)}. <button type="button" className="more" onClick={() => setNGroups(nGroups + STEP * 5)}>Show {num(Math.min(STEP * 5, d.Groups.length - nGroups))} more</button></p>}
+        {groups.length > nGroups && <p className="note rp-foot">First {num(nGroups)} of {num(groups.length)}. <button type="button" className="more" onClick={() => setNGroups(nGroups + STEP * 5)}>Show {num(Math.min(STEP * 5, groups.length - nGroups))} more</button></p>}
       </section>}
       <section className="pn rp-sec" aria-label="Coverage gaps">
         <div className="ph"><h2>Coverage gaps<span className="count">{num(d.Gaps.length)}</span></h2><span className="note">Systems this page cannot watch</span></div>
-        {d.Gaps.length ? <ul className="rw-gaps">{d.Gaps.map((g) => <li key={g.What}><b>{g.What}{g.Count ? ` (${num(g.Count)})` : ""}</b>: {g.Detail}</li>)}</ul> : <p className="empty">{none ? "Nothing read yet." : "Every array and SAN volume has a signal."}</p>}
+        {d.Gaps.length ? <ul className="rw-gaps">{d.Gaps.map((g) => (
+          <li key={g.What}>
+            <b>{g.Link
+              // The list is on this page (#ontap): follow the link, then bring the list into view.
+              ? <Link to={g.Link} onClick={() => requestAnimationFrame(() => document.getElementById(g.Link!.split("#")[1] ?? "")?.scrollIntoView())}>{g.What}{g.Count ? ` (${num(g.Count)})` : ""}</Link>
+              : <>{g.What}{g.Count ? ` (${num(g.Count)})` : ""}</>}</b>:{" "}
+            {g.Arrays?.length ? <>{g.Arrays.slice(0, 6).map((a, i) => <span key={a}>{i > 0 && ", "}<ArrayLink name={a} /></span>)}{g.Arrays.length > 6 && <span className="muted"> and {num(g.Arrays.length - 6)} more</span>}. </> : null}
+            {g.Detail}
+          </li>
+        ))}</ul> : <p className="empty">{none ? "Nothing read yet." : "Every array and SAN volume has a signal."}</p>}
       </section>
       {na && <>
       <section className="pn rp-sec" aria-label="ONTAP SAN volumes" id="ontap">

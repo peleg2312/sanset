@@ -98,10 +98,13 @@ export type RowStat = VMStat | null | undefined;
 function Lat({ v, st, normal, what, days }: { v: number; st?: string; normal: number | null | undefined; what: string; days: number }) {
   const hot = st === "crit" || st === "warn";
   const normalText = `Normal ${what}: ${normal != null ? ms(normal) : "–"}, median of the last ${days === 1 ? "24 hours" : "4 weeks"}`;
+  const off = offNormal(v, normal);
+  // Every row with a normal says what it is on hover, not only the slow ones: "is 2 ms normal here?".
+  const title = normal ? (off ? `${normalText}: now ${ratio(v / normal)}` : `${normalText}, about the same`) : undefined;
   return (
     <>
-      <b className={hot ? st : undefined} style={{ fontWeight: hot ? 700 : 400 }} title={hot && normal && !offNormal(v, normal) ? `${normalText}, about the same` : undefined}>{ms(v)}</b>
-      {hot && offNormal(v, normal) && <small className="lat-x" title={normalText}>{ratio(v / normal!)}</small>}
+      <b className={hot ? st : undefined} style={{ fontWeight: hot ? 700 : 400 }} title={title}>{ms(v)}</b>
+      {hot && off && <small className="lat-x" title={normalText}>{ratio(v / normal!)}</small>}
     </>
   );
 }

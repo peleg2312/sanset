@@ -89,7 +89,7 @@ function normalLine(normal: number | null | undefined): uPlot.Plugin {
 function slowZone(at: number | null | undefined): uPlot.Plugin {
   return {
     hooks: {
-      drawClear: (u) => {
+      draw: (u) => {
         if (at == null || !(at > 0)) return;
         const max = u.scales.y.max ?? 0;
         if (at >= max) return;
@@ -105,8 +105,20 @@ function slowZone(at: number | null | undefined): uPlot.Plugin {
         ctx.stroke();
         ctx.fillStyle = "#b4350f";
         ctx.font = `600 ${11 * devicePixelRatio}px Inter, sans-serif`;
+        // The label on a white chip just above the line at the left, so a data line never runs through it.
+        const label = `slow above ${at < 10 ? at.toFixed(1) : Math.round(at)} ms`;
+        const pad = 4 * devicePixelRatio;
+        const w = ctx.measureText(label).width + 2 * pad;
+        const h = 16 * devicePixelRatio;
+        const lx = u.bbox.left + 6 * devicePixelRatio;
+        const ly = Math.max(u.bbox.top, y - h - 2 * devicePixelRatio);
+        ctx.setLineDash([]);
+        ctx.fillStyle = "rgba(255,255,255,.92)";
+        ctx.fillRect(lx, ly, w, h);
+        ctx.fillStyle = "#b4350f";
         ctx.textAlign = "left";
-        ctx.fillText(`slow above ${at < 10 ? at.toFixed(1) : Math.round(at)} ms`, u.bbox.left + 6 * devicePixelRatio, y - 5 * devicePixelRatio);
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, lx + pad, ly + h / 2);
         ctx.restore();
       },
     },
@@ -172,6 +184,8 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
         width: el.current.clientWidth,
         height: HEIGHT,
         legend: { show: false },
+        // Latency always from 0, so a line's height reads as its size; the slow limit stays in view when it is near.
+        scales: { y: { range: (_u: uPlot, _min: number, max: number) => [0, Math.max(max, slowAt != null && slowAt > 0 && slowAt < max * 3 ? slowAt * 1.15 : 0, 1) * 1.08] } },
         cursor: { points: { size: 6 } },
         series: [{}, ...lines.map(([, label, stroke, width, dash]) => ({ label, stroke, width, dash, spanGaps: false, points: { show: false } })),
           ...(band ? [{ label: "Normal", stroke: NORMAL_STROKE, width: 1, dash: [2, 3], spanGaps: true, points: { show: false } },
@@ -194,7 +208,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
       ro.disconnect();
       plot.destroy();
     };
-  }, [q.data, plugin, norm, zone, lines]);
+  }, [q.data, plugin, norm, zone, lines, slowAt]);
 
   if (q.isError) {
     const e = q.error;

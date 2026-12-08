@@ -61,6 +61,7 @@ var warmPhases = [][]string{
 		"/api/fabric/congestion",
 		"/api/fabric/optics",
 		"/api/fabric/switch-health",
+		"/api/fabric/zones?limit=0", // Zones and End devices: one index per snapshot (zones.go)
 		"/api/neighbours",
 		"/api/replication?offset=0&limit=100",
 		// OpenShift, heatmap, checks, history.

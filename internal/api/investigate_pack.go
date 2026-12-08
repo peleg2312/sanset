@@ -594,7 +594,7 @@ func (p *packer) changes(ctx context.Context, name string, a map[string]any) {
 		}
 	}
 	a["since"], a["limit"] = since, 100
-	v := p.get(ctx, "What changed on the path of "+name, "recent_changes", a, "/history", nil)
+	v := p.get(ctx, "What changed on the path of "+name, "recent_changes", a, historyLink(since, a), nil)
 	pg := into[topology.ChangePage](v)
 	if pg == nil {
 		return
@@ -619,6 +619,33 @@ func (p *packer) changes(ctx context.Context, name string, a map[string]any) {
 	} else {
 		e.Lines = append([]string{nOf(n, "change", "changes") + " on this path in the window"}, lines...)
 	}
+}
+
+// historyLink is What changed filtered as recent_changes was: the object's
+// path (related=, as the VM, host and LUN pages link it) or the text.
+// The page offers 24h at the shortest.
+func historyLink(since string, a map[string]any) string {
+	q := url.Values{}
+	if since == "1h" || since == "6h" {
+		since = "24h"
+	}
+	q.Set("since", since)
+	str := func(k string) string { s, _ := a[k].(string); return s }
+	switch {
+	case str("vm") != "" && str("vcenter") != "":
+		q.Set("related", "vm:"+str("vcenter")+"/"+str("vm"))
+	case str("host") != "" && str("vcenter") != "":
+		q.Set("related", "host:"+str("vcenter")+"/"+str("host"))
+	case str("vm") != "" || str("host") != "":
+		q.Set("q", str("vm")+str("host"))
+	case str("naa") != "":
+		q.Set("related", "lun:"+toolNAA(str("naa")))
+	case str("switch") != "":
+		q.Set("related", "switch:"+str("switch"))
+	case str("query") != "":
+		q.Set("q", str("query"))
+	}
+	return "/history?" + q.Encode()
 }
 
 // events adds ONTAP EMS events inside the window.
@@ -677,9 +704,10 @@ func (p *packer) estate(ctx context.Context) {
 	}
 	if p.isNow {
 		p.note("Odd ones out among peers")
-		v := p.get(ctx, "Odd ones out among peers (now)", "peer_outliers", map[string]any{}, "/", nil)
+		v := p.get(ctx, "Odd ones out among peers (now)", "peer_outliers", map[string]any{}, "/neighbours", nil)
 		if o := into[outliersResp](v); o != nil {
 			var lines []string
+			e := &p.in.Evidence[len(p.in.Evidence)-1]
 			for _, x := range o.Outliers {
 				if len(p.elems) > 0 && !outlierTouches(x, p.elems) {
 					continue
@@ -690,11 +718,16 @@ func (p *packer) estate(ctx context.Context) {
 				if len(lines) < 6 {
 					lines = append(lines, x.What)
 				}
+				// The first odd one's page (its host, its switch port); with
+				// none, the shared array resources under stress.
+				if e.Link == "/neighbours" && x.Link != "" {
+					e.Link = x.Link
+				}
 			}
 			if len(lines) == 0 {
 				lines = []string{"No odd one out on these objects' peers"}
 			}
-			p.in.Evidence[len(p.in.Evidence)-1].Lines = lines
+			e.Lines = lines
 		}
 	}
 	if len(p.in.Objects) == 0 {

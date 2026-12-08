@@ -203,13 +203,26 @@ func TestDemoEstate(t *testing.T) {
 	// esx-r07-15 has its fabric B HBA logged out: taking fabric A down must cut its VMs off,
 	// not count the dead B lane as the path that survives.
 	var hosts struct {
-		Rows []topology.HostRow
+		Rows  []topology.HostListRow
+		Total int
 	}
 	get(t, h, "/api/hosts?q=esx-r07-15", &hosts)
 	if len(hosts.Rows) != 1 {
 		t.Fatalf("fault host: %+v", hosts.Rows)
 	}
 	hr := hosts.Rows[0]
+	// The host list shows it on one fabric, first among the path problems.
+	if p := hr.Paths; p.State != topology.PathsOne || len(p.Fabrics) != 1 || p.Fabrics[0] != "A" || p.LoggedIn != hr.HBAs-1 {
+		t.Errorf("fault host paths %+v (HBAs %d)", p, hr.HBAs)
+	}
+	get(t, h, "/api/hosts?q=esx-r07-15&paths=problem", &hosts)
+	if hosts.Total != 1 {
+		t.Errorf("fault host not in the path problems filter: %d", hosts.Total)
+	}
+	get(t, h, "/api/hosts?paths=problem&sort=paths&limit=500", &hosts)
+	if hosts.Total == 0 || slices.ContainsFunc(hosts.Rows, func(r topology.HostListRow) bool { return r.Paths.State == topology.PathsOK }) {
+		t.Errorf("path problems: %d, rows %+v", hosts.Total, hosts.Rows)
+	}
 	var hd topology.HostDetail
 	if get(t, h, "/api/hosts/"+hr.VC+"/"+hr.Name, &hd); hd.UsedLUNs == 0 || hd.SeenLUNs != hd.UsedLUNs || len(hd.VMList) == 0 {
 		t.Errorf("host detail: used %d seen %d vms %d", hd.UsedLUNs, hd.SeenLUNs, len(hd.VMList))

@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { RolloutAlert } from "../components/RolloutAlert";
-import { api, apiDown, elemName, serialsShort, notReached, srcName, arrayLabel, fmtTime, fmtWhen, issueText, kilo, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type TriageResp, type TriageState, type IncidentsResp, type Insights, type OCPSummary, type OpticsResp, type Present, type Summary, POOL_FULL } from "../api";
+import { api, apiDown, arrayHref, elemName, serialsShort, notReached, srcName, arrayLabel, fmtTime, fmtWhen, issueText, kilo, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type TriageResp, type TriageState, type IncidentsResp, type Insights, type OCPSummary, type OpticsResp, type Present, type Summary, POOL_FULL } from "../api";
 import type { FabricHealth } from "./FabricPage";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
@@ -351,7 +351,7 @@ export function Home() {
       case "aggr":
         title = <b>NetApp {c.Array}{c.Group ? `, ${c.Group}` : ""}</b>;
         sub = `${n} volume${n === 1 ? "" : "s"} slow, ${lat}`;
-        to = `/heatmap?platform=ontap&array=${enc(c.Array)}`;
+        to = c.Group ? `${arrayHref(c.Array, "volumes")}&uq=${enc(c.Group)}` : arrayHref(c.Array, "volumes");
         break;
       case "fabric":
         title = <b>{c.Group === "slow-drain" ? "Slow drain" : "Host links near line rate"} on {n} switch port{n === 1 ? "" : "s"}</b>;
@@ -552,6 +552,7 @@ export function Home() {
               <span className="hm-pt" title={`${o.ID}, ${o.Kind === "sg" ? arrayLabel(o.System) : o.System}: write ${ms(o.NowMs)}, ${o.NoNormal ? "normal not known yet" : `normal ${ms(o.NormalMs)}`}`}>
                 {o.Kind === "sg" ? <Link to={`/luns?group=${enc(`${o.System}/${o.ID}`)}`}><b>{o.ID}</b></Link>
                   : o.Kind === "pflex" ? <Link to={`/luns?pfvolume=${enc(`${o.System}/${o.ID}`)}`}><b>{o.ID}</b></Link>
+                  : o.Kind === "ontap" ? <Link to={`${arrayHref(o.System, "volumes")}&uq=${enc(o.ID)}`}><b>{o.ID}</b></Link>
                   : heatPlatform[o.Kind] ? <Link to={`/heatmap?platform=${heatPlatform[o.Kind]}&array=${enc(o.System)}`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
                 <span className="note"> {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span>
               </span>

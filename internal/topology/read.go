@@ -32,7 +32,8 @@ type Snapshot struct {
 	swMu     sync.Mutex
 	switches []Switch // cached: the flows and switch pages read it on every request
 
-	pcs *PortChannels // cached: port-channel members (portchannel.go), under swMu
+	pcs  *PortChannels // cached: port-channel members (portchannel.go), under swMu
+	fmap *FabricMap    // cached: ISLs and hardware (fabricmap.go), under swMu
 
 	lunMu  sync.Mutex
 	lunIdx []lunIdxRow // cached: the LUN list's sort and filter keys (lunindex.go)
@@ -76,8 +77,15 @@ type PathRow struct {
 	// FIPortChannel and FIUplinks: the FI's SAN port-channel and FC uplink
 	// ports the vHBA leaves through (fiuplinks.go); SwitchPCMembers: the
 	// MDS ports of SwitchPort when it is a port-channel.
-	FIPortChannel   string   `json:",omitempty"`
-	FIUplinks       []string `json:",omitempty"`
+	FIPortChannel string   `json:",omitempty"`
+	FIUplinks     []string `json:",omitempty"`
+	// FIPinnedBy says how FIUplinks was found: "ucs" (the FI's own
+	// pinning, dcxVc), "logins" (the FI uplink logged in on the vHBA's MDS
+	// port) or "only" (the FI's only port-channel). "" when not known.
+	FIPinnedBy string `json:",omitempty"`
+	// FIUplinksDown: those of FIUplinks (or of the port-channel) that UCS
+	// reports not up: a port-channel running on fewer members.
+	FIUplinksDown   []string `json:",omitempty"`
 	SwitchPCMembers []string `json:",omitempty"`
 	// Array, Device and StorageGroups: the PowerMax device behind the LUN, if Unisphere knows it.
 	Array, Device string

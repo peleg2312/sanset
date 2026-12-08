@@ -381,6 +381,9 @@ func (m *Metrics) series(name, q string) []gen {
 	if g, ok := m.securitySeries(name, q); ok {
 		return g
 	}
+	if g, ok := m.ucsSeries(name, q); ok { // UCS fabric interconnects (fi.go)
+		return g
+	}
 	switch name {
 	case "sanset_baseline_write_latency_ms":
 		return m.baselines()

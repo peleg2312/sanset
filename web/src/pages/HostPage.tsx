@@ -1,8 +1,9 @@
-import { hostQ } from "../queries";
+import { fiQ, hostQ } from "../queries";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, arrayLink, enc, issueText, num, type CongestionResp, type HBAHop, type HostArray, type OpticsResp, portLink } from "../api";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { api, arrayLabel, arrayLink, enc, fiLink, issueText, num, type CongestionResp, type FIDetail, type HBAHop, type HostArray, type OpticsResp, portLink } from "../api";
+import { isUp, pinText } from "../fistate";
 import { Failed } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
 import "./vm.css";
@@ -50,6 +51,35 @@ function portHealth(h: HBAHop, optics?: OpticsResp, cong?: CongestionResp): Port
   return { text: parts.map((x) => x.text).join(" · "), tone: parts.some((x) => x.tone === "crit") ? "crit" : "warn", title: parts.map((x) => x.title).join("\n") };
 }
 
+/**
+ * How an HBA leaves its fabric interconnect, from the FI page's answer: the port-channel or uplink
+ * it is pinned to and how many of its links are up. null until the FI answer is in (or no pin known).
+ */
+function fiPin(h: HBAHop, fi?: FIDetail): { text: string; tone: "" | "warn" | "crit"; title: string } | null {
+  const v = fi?.VHBAs?.find((x) => x.WWPN.toLowerCase() === h.WWPN.toLowerCase());
+  if (!fi || !v) return null;
+  // No pin reported, but the FI has one port-channel and no lone uplink: every vHBA leaves through it.
+  const pcs = fi.PortChannels ?? [];
+  const only = pcs.length === 1 && (fi.Uplinks ?? []).every((u) => u.PortChannel === pcs[0].ID) ? `pc-${pcs[0].ID}` : "";
+  const pinned = v.Pinned || only;
+  if (!pinned) return null;
+  const how = v.Pinned ? (fi.PinningKnown ? "pinned by UCS" : "matched by fabric login") : "the FI's only port-channel";
+  if (pinned.startsWith("pc-")) {
+    const id = pinned.slice(3);
+    const pc = fi.PortChannels?.find((p) => p.ID === id);
+    const members = (fi.Uplinks ?? []).filter((u) => u.PortChannel === id);
+    const up = pc?.MembersUp ?? members.filter((u) => isUp(u.State)).length;
+    const all = pc?.Members ?? members.length;
+    const tone = all && up === 0 ? "crit" : up < all ? "warn" : "";
+    const to = pc?.Switch ? ` to ${pc.Switch} ${pc.SwitchPort}` : "";
+    return { text: `PC ${id} · ${all ? (up === all ? `${all} link${all > 1 ? "s" : ""} up` : `${up} of ${all} up`) : "links ?"}`, tone,
+      title: `SAN port-channel ${id}${pc?.Speed ? `, ${pc.Speed} Gbps` : ""} (${how}): uplinks ${members.map((u) => `${u.Port} ${isUp(u.State) ? "up" : u.State}`).join(", ") || "?"}${to}` };
+  }
+  const u = fi.Uplinks?.find((x) => x.Port === pinned);
+  const ok = u ? isUp(u.State) : true;
+  return { text: `${pinText(pinned)}${u ? (ok ? " up" : ` ${u.State}`) : ""}`, tone: ok ? "" : "crit", title: `${pinText(pinned)} (${how})${u?.Switch ? ` to ${u.Switch} ${u.SwitchPort}` : ""}` };
+}
+
 /** "PMAX …0412", "NetApp na-cl01", "PowerFlex pf-03". */
 function arrayName(a: HostArray): string {
   return a.Platform === "powermax" ? arrayLabel(a.Name) : a.Platform === "netapp" ? `NetApp ${a.Name}` : `PowerFlex ${a.Name}`;
@@ -69,6 +99,10 @@ export function HostPage() {
   const onSwitch = !!q.data?.Fabric?.some((f) => f.Switch);
   const oq = useQuery({ queryKey: ["optics"], queryFn: ({ signal }) => api<OpticsResp>("/api/fabric/optics", signal), enabled: onSwitch, staleTime: 60_000 });
   const cq = useQuery({ queryKey: ["congestion"], queryFn: ({ signal }) => api<CongestionResp>("/api/fabric/congestion", signal), enabled: onSwitch, staleTime: 60_000 });
+  // Each FI this host's HBAs go through (usually two): its port-channels and pinning, for the FI column.
+  const fiKeys = [...new Set((q.data?.Fabric ?? []).filter((f) => f.UCSDomain).map((f) => `${f.UCSDomain}\u0000${f.FISide}`))];
+  const fiqs = useQueries({ queries: fiKeys.map((k) => { const [dom, side] = k.split("\u0000"); return fiQ(dom, side); }) });
+  const fiOf = (h: HBAHop) => fiqs[fiKeys.indexOf(`${h.UCSDomain}\u0000${h.FISide}`)]?.data;
   if (q.isPending) return <HostSkeleton name={name} />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
@@ -125,7 +159,7 @@ export function HostPage() {
           <Purpose text={HOST_PURPOSE} />
         </div>
         <div className="hst-acts">
-          <Link className="btn xs" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`} title="What loses its path if this host goes down">Reboot impact</Link>
+          <Link className="btn xs primary" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`} title="What loses its path if this host goes down">Reboot impact</Link>
           {broken[0]?.hop.Switch && <Link className="btn xs" to={portLink(broken[0].hop.Switch, broken[0].hop.Port)}>Open {broken[0].hop.Switch}</Link>}
           {d.URL && <a className="btn xs" href={d.URL} rel="noreferrer">Open in vCenter</a>}
         </div>
@@ -136,12 +170,6 @@ export function HostPage() {
         blind={blind} used={d.UsedLUNs} luns={d.LUNs} vms={vms.length} fcVMs={fcVMs} broken={broken.map((x) => x.short)}
         ports={states.filter((x) => x.hop.Switch).map((x) => portHealth(x.hop, oq.data, cq.data))} portsRead={!!(oq.data && cq.data)} issues={issues.length} />
       <PathStrip label="This host's storage path, simply" stops={hostStops(d.Name, d.FI, hops.map((h) => ({ fabric: h.Fabric, ok: hbaState(h).ok, sw: h.Switch })), arrays.map((a) => ({ name: a.Name, label: arrayName(a), luns: a.LUNs })), blind)} />
-      <ObjectNotes object={`host:${d.VC}/${d.Name}`} label="this host" />
-      <TeamNotes q={notesQuery([d.Name, d.Cluster, headline, ...[...new Set(issues.map((i) => issueText[i.Kind] ?? i.Kind))], broken[0]?.hop.Switch])} />
-
-      <div className="cols hst-cols">
-        {/* Paths and the maintenance steps stacked on the left, so the long VM table on the right leaves no hole. */}
-        <div className="hst-left">
         <section className="pn" aria-labelledby="h-hba">
           <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">needs one working HBA per fabric</span></div>
           <div className="scroll">
@@ -152,6 +180,7 @@ export function HostPage() {
                   const ph = hop.Switch ? portHealth(hop, oq.data, cq.data) : null;
                   const upl = hop.FIUplinks ?? 0;
                   const uplUp = hop.FIUplinksUp ?? 0;
+                  const pin = hop.UCSDomain ? fiPin(hop, fiOf(hop)) : null;
                   return (
                   <tr key={hop.WWPN} className={ok && ph?.tone !== "crit" ? undefined : "hot"}>
                     <td><span className="mono">{hop.WWPN}</span>{hbaText(hop) && <span className="sub" title="Model, driver and firmware from the kuparashit esx export">{hbaText(hop)}</span>}</td>
@@ -159,8 +188,8 @@ export function HostPage() {
                     <td style={{ whiteSpace: "nowrap" }}>{ok ? "Yes" : <b className="crit" title={why}>{short}</b>}</td>
                     <td className="hst-hop">
                       {hop.UCSDomain ? <>
-                        <Link to={`/impact?kind=fi&value=${enc(`${hop.UCSDomain}/${hop.FISide}`)}`} title="What loses its path if this fabric interconnect goes down">{hop.UCSDomain} FI-{hop.FISide}</Link>
-                        {upl > 0 && <span className={`sub${uplUp < upl ? (uplUp ? " warn" : " crit") : ""}`} title="FC uplinks from this fabric interconnect to the MDS (UCS Central)">{uplUp === upl ? `${upl} uplink${upl > 1 ? "s" : ""} up` : `${uplUp} of ${upl} uplinks up`}</span>}
+                        <Link to={fiLink(hop.UCSDomain, hop.FISide)} title="Open this fabric interconnect: uplinks, port-channels, faults">{hop.UCSDomain} FI-{hop.FISide}</Link>
+                        {pin ? <span className={`sub${pin.tone ? ` ${pin.tone}` : ""}`} title={pin.title}>{pin.text}</span> : upl > 0 && <span className={`sub${uplUp < upl ? (uplUp ? " warn" : " crit") : ""}`} title="FC uplinks from this fabric interconnect to the MDS (UCS Central)">{uplUp === upl ? `${upl} uplink${upl > 1 ? "s" : ""} up` : `${uplUp} of ${upl} uplinks up`}</span>}
                       </> : <span className="muted">{d.FI ? d.FI : "not UCS"}</span>}
                     </td>
                     <td className="hst-hop">
@@ -184,6 +213,7 @@ export function HostPage() {
             </div>
           )}
         </section>
+      <div className="cols hst-cols">
         <section className="pn" aria-labelledby="h-before">
           <div className="ph"><h2 id="h-before">Before maintenance</h2></div>
           <ol className="pb" style={{ margin: 0, paddingLeft: 38, lineHeight: 1.6 }}>
@@ -193,7 +223,6 @@ export function HostPage() {
             <li><b>After the reboot,</b> open this page again: all HBAs up, both fabrics.</li>
           </ol>
         </section>
-        </div>
         <section className="pn" aria-labelledby="h-vms">
           <div className="ph"><h2 id="h-vms">VMs on this host</h2><span className="note">by datastore</span></div>
           <div className="scroll">
@@ -219,6 +248,9 @@ export function HostPage() {
           )}
         </section>
       </div>
+
+      <ObjectNotes object={`host:${d.VC}/${d.Name}`} label="this host" />
+      <TeamNotes q={notesQuery([d.Name, d.Cluster, headline, ...[...new Set(issues.map((i) => issueText[i.Kind] ?? i.Kind))], broken[0]?.hop.Switch])} />
 
       <LogEvents params={{ host: d.Name }} title="This host's storage log" what="this host" />
       <PathChanges related={`host:${d.VC}/${d.Name}`} what="this host's storage paths" />

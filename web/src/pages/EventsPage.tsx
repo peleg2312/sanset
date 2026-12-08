@@ -2,11 +2,10 @@ import "./fabric.css";
 import "./events.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, enc, fmtDateTime, num, qs, shortNAA } from "../api";
+import { api, enc, fmtDateTime, num, refLink, shortNAA } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { critKinds, eventsQuery, srcLabel, type EventsResp, type LogDeviceRow, type LogPattern, type PatternsResp } from "../events";
-import { hitLink, type Hit } from "../data/inventory";
 import { setFilters } from "../components/urlState";
 
 const SINCE = ["1h", "6h", "24h", "7d"];
@@ -32,7 +31,7 @@ function Cnt({ n, crit }: { n: number; crit?: boolean }) {
 }
 
 // Rows shown before "Show all": the page used to be 8,600 px tall with every list open.
-const FIRST = { dev: 10, port: 10, pat: 5, lines: 20 };
+const FIRST = { dev: 10, devShort: 5, port: 10, pat: 5, lines: 20 };
 
 function More({ id, n, shown, open, toggle }: { id: string; n: number; shown: number; open: boolean; toggle: (k: string) => void }) {
   if (n <= shown && !open) return null;
@@ -49,19 +48,13 @@ function Last({ t, code }: { t: string; code?: string }) {
   return <td className="evp-last">{fmtDateTime(t)}{code && <span className="note mono"> {code}</span>}</td>;
 }
 
-// The host page needs the vCenter, which syslog does not carry: one search for the filtered host finds it.
-function HostPageLink({ host }: { host: string }) {
-  const short = host.split(".")[0];
-  const s = useQuery({
-    queryKey: ["search", "evhost", short],
-    queryFn: ({ signal }) => api<{ Hits: Hit[] | null }>(`/api/search${qs({ q: short, limit: 20 })}`, signal),
-    enabled: short.length >= 2, retry: false, staleTime: 300_000,
-  });
-  const h = (s.data?.Hits ?? []).find((x) => x.Kind === "host" && x.Name.split(".")[0].toLowerCase() === short.toLowerCase());
-  return h ? <Link className="evp-open" to={hitLink(h)}>Open host page</Link> : null;
+// The host page needs the vCenter, which syslog does not carry: the API adds it (HostRef) when the topology knows the host.
+function HostPageLink({ host, rows }: { host: string; rows: LogDeviceRow[] }) {
+  const short = host.split(".")[0].toLowerCase();
+  const ref = rows.find((r) => r.HostRef && r.Host.split(".")[0].toLowerCase() === short)?.HostRef;
+  return ref ? <Link className="evp-open" to={refLink("host", ref)}>Open host page</Link> : null;
 }
 
-const critN = (r: { Counts: Record<string, number> }) => Object.entries(r.Counts).reduce((a, [k, n]) => a + (critKinds.has(k) ? n : 0), 0);
 
 function Patterns({ p, open, toggle }: { p: PatternsResp; open: boolean; toggle: (k: string) => void }) {
   const rows = open ? p.Patterns : p.Patterns.slice(0, FIRST.pat);
@@ -126,10 +119,12 @@ export function EventsPage() {
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
   const filters = (["host", "naa", "switch", "port", "q"] as const).filter((k) => f[k]);
-  // Stalls (dead paths, APD, credit loss, link failure) before the louder QUEUE FULL rows; the API orders by count.
-  const devs = [...d.Devices].sort((a: LogDeviceRow, b: LogDeviceRow) => critN(b) - critN(a) || b.Total - a.Total);
-  const ports = [...d.Ports].sort((a, b) => critN(b) - critN(a) || b.Total - a.Total);
-  const devRows = open.has("dev") ? devs : devs.slice(0, FIRST.dev);
+  // The API puts stalls (dead paths, APD, credit loss, link failure) before the louder QUEUE FULL rows.
+  const devs = d.Devices;
+  const ports = d.Ports;
+  // A port with a stall (link failure, credit loss) must show on the first screen: then fewer ESXi rows come first.
+  const portStall = ports.some((r) => PORT_COLS.some((c) => c.k.some((k) => critKinds.has(k)) && sum(r.Counts, c.k) > 0));
+  const devRows = open.has("dev") ? devs : devs.slice(0, portStall ? FIRST.devShort : FIRST.dev);
   const portRows = open.has("port") ? ports : ports.slice(0, FIRST.port);
   const lines = open.has("lines") ? d.Recent : d.Recent.slice(0, FIRST.lines);
   const capNote = (shown: number, total: number) => (total > shown ? ` · the ${num(shown)} busiest of ${num(total)}` : "");
@@ -172,7 +167,7 @@ export function EventsPage() {
             {filters.map((k) => (
               <span key={k} className="evp-filter">
                 <button type="button" className="ss-chip" aria-pressed onClick={() => set(k, "")} title="Remove filter">{filterLabel[k]} {k === "naa" ? shortNAA(f[k]) : f[k]}<span className="ss-x" aria-hidden="true">×</span></button>
-                {k === "host" && <HostPageLink host={f.host} />}
+                {k === "host" && <HostPageLink host={f.host} rows={d.Devices} />}
                 {k === "naa" && <Link className="evp-open" to={`/luns/${enc(f.naa)}`}>Open LUN page</Link>}
                 {k === "switch" && <Link className="evp-open" to={`/fabric/${enc(f.switch)}`}>Open switch page</Link>}
               </span>
@@ -188,7 +183,7 @@ export function EventsPage() {
                   <tbody>
                     {devRows.map((r, i) => (
                       <tr key={i} title={r.Sample}>
-                        <td><a href={`?${new URLSearchParams({ ...Object.fromEntries(sp), host: r.Host })}`} title="Show only this host's events" onClick={(e) => { e.preventDefault(); set("host", r.Host); }}>{r.Host}</a></td>
+                        <td><a href={`?${new URLSearchParams({ ...Object.fromEntries(sp), host: r.Host })}`} title="Show only this host's events" onClick={(e) => { e.preventDefault(); set("host", r.Host); }}>{r.Host}</a>{r.HostRef && <> <Link className="evp-open" to={refLink("host", r.HostRef)} title="Open host page">↗</Link></>}</td>
                         <td className="mono">{r.NAA ? <Link to={`/luns/${enc(r.NAA)}`} title={r.NAA}>{shortNAA(r.NAA)}</Link> : r.Datastore || "–"}</td>
                         <td className="mono">{r.Path || "–"}</td>
                         {DEV_COLS.map((c) => <Cnt key={c.t} n={sum(r.Counts, c.k)} crit={c.k.some((k) => critKinds.has(k))} />)}

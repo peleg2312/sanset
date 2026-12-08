@@ -15,6 +15,8 @@ import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { SortTh, sortRows } from "../components/SortTh";
 import { FilterInput } from "../components/FilterInput";
+import { Select } from "../components/Select";
+import { facetOpts, type RowFilters } from "../components/listFilter";
 
 // Front-end director % busy that is a warning and a problem (server: lim().DirBusyWarn / DirBusyBad defaults).
 const BUSY_WARN = 50, BUSY_BAD = 70;
@@ -77,17 +79,24 @@ function Days({ d }: { d: number | null | undefined }) {
 export function ArrayList() {
   const [{ platform, q, sort }, set] = useUrlState({ platform: "", q: "", sort: "" });
   const lq = useQuery({ queryKey: ["arrays"], queryFn: ({ signal }) => api<ArraysResp>("/api/arrays", signal), refetchInterval: 60_000 });
-  const rows = useMemo(() => {
+  // The platform options count under the search (and the search under the platform), so "east" shows its platforms only.
+  const filters = useMemo<RowFilters<ArrayRow>>(() => {
     const t = q.trim().toLowerCase();
-    const r = (lq.data?.Arrays ?? []).filter((a) => (!platform || a.Platform === platform) &&
-      (!t || `${a.Name} ${a.Label} ${arrayLabel(a.Name)} ${a.Site ?? ""} ${a.Model ?? ""} ${a.Source}`.toLowerCase().includes(t)));
+    return {
+      platform: platform && ((a) => a.Platform === platform),
+      q: t && ((a) => `${a.Name} ${a.Label} ${arrayLabel(a.Name)} ${a.Site ?? ""} ${a.Model ?? ""} ${a.Source}`.toLowerCase().includes(t)),
+    };
+  }, [platform, q]);
+  const platOpts = useMemo(() => facetOpts(lq.data?.Arrays ?? [], filters, "platform", (a) => a.Platform,
+    { label: (k) => arrayPlatformName[k as ArrayPlatform] ?? k, all: "All", selected: platform, byName: true }), [lq.data, filters, platform]);
+  const rows = useMemo(() => {
+    const r = (lq.data?.Arrays ?? []).filter((a) => Object.values(filters).every((t) => !t || t(a)));
     return sortRows(r, sort, {
       name: (a) => title(a).toLowerCase(), health: (a) => a.Score, used: (a) => usedShare(a) ?? undefined, days: (a) => a.DaysLeft ?? undefined,
       iops: (a) => a.IOPS ?? undefined, slow: (a) => (a.Measured ? a.Slow : undefined), lat: (a) => a.WorstNow ?? undefined,
       busy: (a) => a.Busy ?? undefined, hosts: (a) => a.Hosts || undefined, repl: (a) => (a.Repl ? (a.ReplCrit * 1000 + a.ReplWarn) * 1000 + a.Repl : undefined),
     });
-  }, [lq.data, platform, q, sort]);
-  const counts = lq.data?.Counts ?? {};
+  }, [lq.data, filters, sort]);
   const bad = (lq.data?.Arrays ?? []).filter((a) => a.Color === "poor" || a.Slow > 0).length;
   const th = (id: string, label: string, first: "" | "-" = "-", cls = "n", tip?: string) =>
     <SortTh id={id} sort={sort} onSort={(v) => set({ sort: v })} first={first} className={cls || undefined} title={tip}>{label}</SortTh>;
@@ -102,11 +111,8 @@ export function ArrayList() {
       <StaleNote types={["unisphere", "powerflex"]} />
       <section className="pn">
         <div className="st-bar">
-          <select className="sel ar-plat" aria-label="Platform" value={platform} onChange={(e) => set({ platform: e.target.value })}>
-            <option value="">All platforms</option>
-            {(["powermax", "powerflex", "ontap"] as ArrayPlatform[]).map((p) => <option key={p} value={p}>{arrayPlatformName[p]} ({num(counts[p] ?? 0)})</option>)}
-          </select>
           <FilterInput className="inp st-q" type="search" placeholder="Name, serial, site or model" aria-label="Find an array" value={q} onCommit={(v) => set({ q: v })} />
+          <Select size="sm" label="Platform" prefix="Platform" value={platform} onChange={(v) => set({ platform: v })} options={platOpts} />
           {sort && <button type="button" className="lnk" onClick={() => set({ sort: "" })}>Worst first</button>}
           {lq.data && <span className="note st-push">{num(rows.length)} shown · as of {fmtTime(lq.data.At)}</span>}
         </div>

@@ -136,7 +136,7 @@ WHERE NOT EXISTS (SELECT 1 FROM pmax_ig_wwpns i WHERE i.array = v.array AND i.ig
 	// LUNs that hosts see but no datastore, VM or OpenShift PV uses. The same
 	// checks as the LUN page's delete check, done in SQL so thousands of LUNs
 	// stay fast. Never safe: hosts still see them.
-	err = s.each(ctx, `SELECT l.naa, l.host_count, l.size_bytes, COALESCE(x.array, p.system, ''), COALESCE(x.dev_id, ''),
+	err = s.each(ctx, `SELECT l.naa, l.host_count, l.size_bytes, COALESCE(x.array, p.system, (SELECT min(n.cluster) FROM ontap_luns n WHERE n.lun_id = l.id), ''), COALESCE(x.dev_id, ''),
  COALESCE(x.alloc_bytes, p.alloc_bytes), COALESCE(p.snapshot, 0),
  COALESCE((SELECT group_concat(sg, char(9)) FROM (SELECT sg FROM pmax_vol_sgs WHERE volume = x.id ORDER BY sg)), ''),
  (SELECT count(*) FROM ocp_pvs o WHERE o.lun_id = l.id),
