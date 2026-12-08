@@ -27,6 +27,9 @@ type fakeCluster struct {
 	leases  map[string]*kubeLease
 	rv      int
 	revs    []helmRevision
+	// revSettings is the Settings overlay copied into each revision: the
+	// chart copies it with lookup, so a rollback puts the old copy back.
+	revSettings map[int]string
 
 	failUpgrade  bool
 	blockUpgrade chan struct{} // helm upgrade waits for it when set
@@ -174,6 +177,15 @@ func (f *fakeRunner) Run(ctx context.Context, stdin []byte, name string, args ..
 			return nil, fail("sanset config", 2, "sanset dev: ...\n\nUsage:\n  sanset probe ...")
 		case strings.HasPrefix(mode, "reject:") && strings.Contains(name, strings.TrimPrefix(mode, "reject:")):
 			return nil, fail("sanset config", 1, "settings.yaml: unknown key new_thing")
+		case strings.HasPrefix(mode, "rejectnew:") && strings.Contains(name, strings.TrimPrefix(mode, "rejectnew:")):
+			// That old binary does not know new_thing (only the overlay can hold it).
+			for i, a := range args {
+				if a == "-settings" && i+1 < len(args) {
+					if b, _ := os.ReadFile(args[i+1]); strings.Contains(string(b), "new_thing") {
+						return nil, fail("sanset config", 1, "settings.yaml: unknown key new_thing")
+					}
+				}
+			}
 		}
 		return []byte("ok\n"), nil
 	}
@@ -326,6 +338,10 @@ func (c *fakeCluster) helm(ctx context.Context, args []string) ([]byte, error) {
 		for _, r := range c.revs {
 			if r.Revision == rev {
 				c.deploy(r.AppVersion)
+				if v, ok := c.revSettings[rev]; ok {
+					c.cms["sanset-settings"] = map[string]string{"settings.yaml": v}
+					c.revSettings[len(c.revs)] = v
+				}
 				return nil, nil
 			}
 		}
@@ -341,6 +357,12 @@ func (c *fakeCluster) deploy(app string) {
 		}
 	}
 	c.revs = append(c.revs, helmRevision{Revision: len(c.revs) + 1, Status: "deployed", Chart: "sanset-" + app, AppVersion: app})
+	if c.revSettings == nil {
+		c.revSettings = map[int]string{1: "# settings\n"}
+	}
+	if m := c.cms["sanset-settings"]; m != nil {
+		c.revSettings[len(c.revs)] = m["settings.yaml"]
+	}
 }
 
 func quietLog() *slog.Logger { return slog.New(slog.DiscardHandler) }

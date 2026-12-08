@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -334,7 +335,7 @@ func (s *Server) postUpgrade(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err.code, err.err)
 			return
 		}
-		slog.Info("upgrade file uploaded (demo)", "user", user, "bytes", body.n, "sample", sample)
+		slog.Info("upgrade file uploaded (demo)", "user", user, "bytes", body.n.Load(), "sample", sample)
 		writeJSON(w, u.fake().status())
 		return
 	}
@@ -356,13 +357,14 @@ func (s *Server) postUpgrade(w http.ResponseWriter, r *http.Request) {
 	req.Header.Set("Content-Type", "application/octet-stream")
 	slog.Info("upgrade file upload started", "user", user, "bytes", r.ContentLength)
 	resp, err := u.client().Do(req)
+	sent := body.stop()
 	if err != nil {
-		slog.Error("upgrade upload failed", "user", user, "sent", body.n, "err", err)
+		slog.Error("upgrade upload failed", "user", user, "sent", sent, "err", err)
 		writeErr(w, http.StatusBadGateway, fmt.Errorf("the upgrade agent on this node did not take the file: %w", err))
 		return
 	}
 	defer resp.Body.Close()
-	slog.Info("upgrade file uploaded", "user", user, "bytes", body.n, "agent_status", resp.StatusCode)
+	slog.Info("upgrade file uploaded", "user", user, "bytes", sent, "agent_status", resp.StatusCode)
 	relayAgent(w, resp)
 }
 
@@ -442,16 +444,25 @@ func agentMessage(b []byte, status string) string {
 	return "upgrade agent: " + status
 }
 
+// countReader counts what the agent read. The client's transport may still
+// be reading it after Do returns (the agent answered early, e.g. 400), so
+// the count is atomic and stop ends further reads.
 type countReader struct {
-	r io.Reader
-	n int64
+	r       io.Reader
+	n       atomic.Int64
+	stopped atomic.Bool
 }
 
 func (c *countReader) Read(p []byte) (int, error) {
+	if c.stopped.Load() {
+		return 0, io.EOF
+	}
 	n, err := c.r.Read(p)
-	c.n += int64(n)
+	c.n.Add(int64(n))
 	return n, err
 }
+
+func (c *countReader) stop() int64 { c.stopped.Store(true); return c.n.Load() }
 
 func (s *Server) upgradeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.versionInfo()) })

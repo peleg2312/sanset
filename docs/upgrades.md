@@ -63,21 +63,26 @@ The agent on the node that got the file leads. The UI shows every step live.
    until the node is Ready and its pods are back, then the next. Pods keep running during a k3s restart.
    A node that does not come back in 10 minutes gets its old binary back and the upgrade stops.
 6. **Apply**: `helm upgrade --reset-then-reuse-values --rollback-on-failure --wait --timeout 30m` with the new chart.
-   Your values and the Settings screen's overlay are kept (the overlay ConfigMap is never touched by Helm).
+   The sanset image tag is set to the new version (a tag pinned in the values would otherwise hold it back).
+   Your values and the Settings screen's overlay are kept (the chart copies the live overlay into each revision).
    Pods roll one at a time (api `maxUnavailable 1`, StatefulSets one by one, PDBs), so 2 api pods always serve.
-7. **Health**: every SANset pod runs the new image and is ready, every api pod has a topology snapshot of the new
-   schema loaded, the collector holds its Lease, `/healthz` answers through the Service. Waits up to 20 minutes.
-   An api's `/healthz` answers `200 ok schema=<N> snapshot=<sha256 prefix> loaded=<time>` once it serves a
-   snapshot (`503` before): the agent compares `schema=` with `topology_schema` in `release.json`, per pod IP.
-   An api can only load a snapshot of its own schema, so a ready api of the new image always has one.
-8. **Done**, or **roll back**: `helm rollback` to the saved revision; if the old version cannot read the current
-   Settings overlay, the saved one is put back. Images of the previous version stay on the nodes, so a rollback
+7. **Health**: every SANset pod runs the new image and is ready, and the collector holds its Lease. Waits up to
+   20 minutes. An api pod is ready only once it serves a snapshot, and it can only load one of its own schema, so
+   a ready api of the new image always has a new-schema snapshot. Its `/healthz` says so too:
+   `200 ok version=<v> topology_schema=<N> snapshot_schema=<N> snapshot=<sha256 prefix> loaded=<time>`
+   (`503` before), or JSON with `Accept: application/json`.
+8. **Done**, or **roll back**: `helm rollback` to the saved revision. Helm's rollback puts back the Settings
+   overlay copied into that old revision, so the agent then puts back the newest overlay the old version reads:
+   the one live just before the rollback (changes saved during the upgrade are kept), else the one saved before
+   the upgrade. Images of the previous version stay on the nodes, so a rollback
    needs no file. The previous version is kept for manual rollback later (`sanset-upgrade rollback`).
 
 Only the last 2 versions' images and files are kept on the nodes.
 
 ## Keeping data and settings
-- **Settings screen changes** live in the `<release>-settings` ConfigMap, which Helm never overwrites.
+- **Settings screen changes** live in the `<release>-settings` ConfigMap. The chart copies the live data into
+  every revision (`lookup`), so an upgrade keeps it; a rollback by the agent puts the newest readable one back
+  (step 8). A rollback by hand with `helm rollback` does not: see docs/upgrade.md.
 - **Helm values** are reused (`--reset-then-reuse-values`: new chart defaults, your values on top).
 - **Metrics** in VictoriaMetrics: the PVCs stay. Metric names are never renamed in place (add the new one, keep
   writing the old one for a release).
@@ -239,3 +244,5 @@ is the one command or the upload (`./install.sh upgrade` in the unpacked bundle 
 ## Assumptions to confirm on site
 - RHEL with SELinux enforcing: the agent runs as an unconfined systemd service, like k3s itself.
 - Port 9440 open between the 3 nodes (host firewall).
+- Helm v4.3.3 is the pinned Helm in the bundle (`HELM_VERSION`); `--rollback-on-failure` and
+  `--reset-then-reuse-values` need Helm 4 (3.14+ has the second).

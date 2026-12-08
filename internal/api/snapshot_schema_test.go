@@ -92,6 +92,7 @@ func TestFollowWait(t *testing.T) {
 		}
 	}
 }
+
 // A snapshot of another schema is not downloaded; a file that cannot be
 // opened is downloaded once, then skipped until the checksum changes.
 func TestFetchSkipsSchemaMismatchAndRejected(t *testing.T) {

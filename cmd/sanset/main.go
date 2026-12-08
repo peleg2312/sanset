@@ -443,7 +443,7 @@ func runAPI(ctx context.Context, args []string) error {
 	default:
 		return errors.New("api: set collector_url (or topology_path for a local file)")
 	}
-	s := &api.Server{Snaps: snaps, UI: web.Dist(), CollectorURL: cfg.API.CollectorURL, WarmParallel: cfg.API.WarmParallel}
+	s := &api.Server{Snaps: snaps, UI: web.Dist(), CollectorURL: cfg.API.CollectorURL, WarmParallel: cfg.API.WarmParallel, Version: version}
 	// Built-in VictoriaMetrics through vmauth; the Settings screen may route
 	// reads to an external one or Harvest's database (live, see ApplyConfig).
 	if u := firstNonEmpty(cfg.API.VMAuthURL, cfg.Metrics.URL); u != "" {

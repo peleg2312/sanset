@@ -745,7 +745,9 @@ func (r *run) k3s(ctx context.Context) (string, error) {
 func (r *run) apply(ctx context.Context) (string, error) {
 	h := r.helm()
 	r.detail(StepApply, "helm upgrade: pods roll one at a time")
-	if err := h.upgrade(ctx, filepath.Join(r.dir, filepath.FromSlash(r.rel.Chart)), r.a.Cfg.HelmTimeout); err != nil {
+	// The image tag is set, so a tag pinned in the site's values cannot hold
+	// the pods on the old version (--reset-then-reuse-values keeps it).
+	if err := h.upgrade(ctx, filepath.Join(r.dir, filepath.FromSlash(r.rel.Chart)), imageTag(r.rel, r.target), r.a.Cfg.HelmTimeout); err != nil {
 		return "", err
 	}
 	rev, err := h.deployed(ctx)
@@ -832,10 +834,11 @@ func (r *run) rollbackAuto(ctx context.Context) {
 	}
 	ok := r.step(ctx, StepRollback, func(ctx context.Context) (string, error) {
 		h := r.helm()
+		live := r.liveSettings(ctx)
 		if err := h.rollback(ctx, r.savedRev, r.a.Cfg.HelmTimeout); err != nil {
 			return "", fmt.Errorf("helm rollback to revision %d: %w", r.savedRev, err)
 		}
-		return fmt.Sprintf("back on Helm revision %d (%s)%s", r.savedRev, orNone(r.from), r.restoreSettings(ctx)), nil
+		return fmt.Sprintf("back on Helm revision %d (%s)%s", r.savedRev, orNone(r.from), r.restoreSettings(ctx, r.from, live)), nil
 	})
 	if ctx.Err() != nil {
 		return
@@ -847,28 +850,65 @@ func (r *run) rollbackAuto(ctx context.Context) {
 	r.finish(StateRolledBack)
 }
 
-// restoreSettings puts the saved Settings overlay back only when the old
-// version cannot read the current one.
-func (r *run) restoreSettings(ctx context.Context) string {
-	if !r.hadSettings {
+// liveSettings is the Settings overlay as it is now. Read just before a
+// helm rollback: the chart copies the overlay into each revision (lookup), so
+// a rollback puts back the copy of the old revision and would drop what was
+// saved on the Settings screen since.
+func (r *run) liveSettings(ctx context.Context) *string {
+	m, err := r.a.kube.configMap(ctx, r.a.Cfg.Release+"-settings")
+	if err != nil || m == nil {
+		return nil
+	}
+	v := m["settings.yaml"]
+	return &v
+}
+
+// restoreSettings runs after a helm rollback to version: it puts back the
+// newest overlay that version can read, first the one live just before the
+// rollback (live), then the backup taken before the upgrade. If version
+// cannot be checked, the live one goes back (Helm's copy is older).
+func (r *run) restoreSettings(ctx context.Context, version string, live *string) string {
+	var cands []*string
+	if live != nil {
+		cands = append(cands, live)
+	}
+	if r.hadSettings {
+		b := r.settings
+		cands = append(cands, &b)
+	}
+	if len(cands) == 0 {
 		return ""
 	}
-	old, err := readManifest(r.a.releaseDir(r.from))
+	cur := r.liveSettings(ctx)
+	put := func(v *string, why string) string {
+		if cur != nil && *cur == *v {
+			return "; " + why // Helm's copy is already that one
+		}
+		if err := r.a.kube.applyConfigMap(ctx, r.a.Cfg.Release+"-settings", map[string]string{"settings.yaml": *v}); err != nil {
+			return "; settings could not be put back: " + err.Error()
+		}
+		r.a.Log.Info("settings put back after rollback", "why", why)
+		return "; " + why
+	}
+	old, err := readManifest(r.a.releaseDir(version))
 	if err != nil || old.Binary == "" {
-		return "; settings kept (old version's files not here to check them)"
+		return put(cands[0], "settings saved on the screen kept (old version's files not here to check them)")
 	}
-	res, msg, err := r.a.configCheck(ctx, filepath.Join(r.a.releaseDir(r.from), filepath.FromSlash(old.Binary)))
-	switch {
-	case err != nil:
-		return "; settings kept (check failed: " + err.Error() + ")"
-	case res != checkRejected:
-		return "; settings kept"
+	bin := filepath.Join(r.a.releaseDir(version), filepath.FromSlash(old.Binary))
+	for i, c := range cands {
+		res, msg, err := r.a.configCheckWith(ctx, bin, c)
+		if err != nil {
+			return put(cands[0], "settings saved on the screen kept (check failed: "+err.Error()+")")
+		}
+		if res != checkRejected {
+			if i == 0 && live != nil {
+				return put(c, "settings saved on the screen kept")
+			}
+			return put(c, "settings put back from the backup taken before the upgrade")
+		}
+		r.a.Log.Warn("old version cannot read these settings", "version", version, "reason", msg)
 	}
-	if err := r.a.kube.applyConfigMap(ctx, r.a.Cfg.Release+"-settings", map[string]string{"settings.yaml": r.settings}); err != nil {
-		return "; settings could not be put back: " + err.Error()
-	}
-	r.a.Log.Warn("settings restored from backup", "reason", msg)
-	return "; settings put back from the backup (" + r.from + " could not read them)"
+	return "; settings left as Helm restored them (" + version + " could not read the newer ones)"
 }
 
 func (r *run) helmRollbackTo(ctx context.Context) (string, error) {
@@ -877,10 +917,11 @@ func (r *run) helmRollbackTo(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	live := r.liveSettings(ctx)
 	if err := h.rollback(ctx, rev, r.a.Cfg.HelmTimeout); err != nil {
 		return "", fmt.Errorf("helm rollback to revision %d: %w", rev, err)
 	}
-	return fmt.Sprintf("Helm back on revision %d (%s)", rev, r.target), nil
+	return fmt.Sprintf("Helm back on revision %d (%s)%s", rev, r.target, r.restoreSettings(ctx, r.target, live)), nil
 }
 
 // --- config check --------------------------------------------------------------
@@ -895,6 +936,12 @@ const (
 // and Settings overlay. A binary that does not know the mode (exit 2 with
 // its usage text) counts as skipped.
 func (a *Agent) configCheck(ctx context.Context, binary string) (int, string, error) {
+	return a.configCheckWith(ctx, binary, nil)
+}
+
+// configCheckWith checks the live config.yaml with the given Settings
+// overlay instead of the live one (nil: the live one).
+func (a *Agent) configCheckWith(ctx context.Context, binary string, overlay *string) (int, string, error) {
 	cfg, err := a.kube.configMap(ctx, a.Cfg.Release+"-config")
 	if err != nil {
 		return 0, "", err
@@ -902,8 +949,10 @@ func (a *Agent) configCheck(ctx context.Context, binary string) (int, string, er
 	if cfg == nil || cfg["config.yaml"] == "" {
 		return 0, "", fmt.Errorf("ConfigMap %s-config has no config.yaml", a.Cfg.Release)
 	}
-	set, err := a.kube.configMap(ctx, a.Cfg.Release+"-settings")
-	if err != nil {
+	var set map[string]string
+	if overlay != nil {
+		set = map[string]string{"settings.yaml": *overlay}
+	} else if set, err = a.kube.configMap(ctx, a.Cfg.Release+"-settings"); err != nil {
 		return 0, "", err
 	}
 	dir, err := os.MkdirTemp(a.Cfg.StateDir, ".check-")

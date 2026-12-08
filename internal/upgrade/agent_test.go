@@ -179,7 +179,7 @@ func TestRollbackRestoresSettingsOnlyWhenOldRejects(t *testing.T) {
 	}
 	// v1.2.0 runs, writes a setting v1.1.0 cannot read, then fails health.
 	h.c.mu.Lock()
-	h.c.checkMode = "reject:v1.1.0"
+	h.c.checkMode = "rejectnew:v1.1.0"
 	h.c.unhealthy = "1.2.0"
 	h.c.blockUpgrade = make(chan struct{})
 	h.c.mu.Unlock()
@@ -197,6 +197,32 @@ func TestRollbackRestoresSettingsOnlyWhenOldRejects(t *testing.T) {
 		t.Fatalf("%s %+v", stepStates(st), st.Step(StepRollback))
 	}
 	if got := h.c.cms["sanset-settings"]["settings.yaml"]; got != "# settings\n" {
+		t.Errorf("settings %q", got)
+	}
+}
+
+// Helm's rollback puts back the overlay copy of the old revision; a change
+// saved on the Settings screen during the run, that the old version reads,
+// is kept.
+func TestRollbackKeepsReadableSettingsSavedMeanwhile(t *testing.T) {
+	h := newHarness(t)
+	h.c.mu.Lock()
+	h.c.unhealthy = "1.2.0"
+	h.c.blockUpgrade = make(chan struct{})
+	h.c.mu.Unlock()
+	if _, err := h.upload("node-1", h.bundle("v1.2.0", bundleOpts{}), UploadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	<-h.c.upgradeBegan
+	h.c.mu.Lock()
+	h.c.cms["sanset-settings"] = map[string]string{"settings.yaml": "# saved during the upgrade\n"}
+	close(h.c.blockUpgrade)
+	h.c.mu.Unlock()
+	st := h.wait("node-1")
+	if st.State != StateRolledBack || !strings.Contains(st.Step(StepRollback).Detail, "settings saved on the screen kept") {
+		t.Fatalf("%s %+v", stepStates(st), st.Step(StepRollback))
+	}
+	if got := h.c.cms["sanset-settings"]["settings.yaml"]; got != "# saved during the upgrade\n" {
 		t.Errorf("settings %q", got)
 	}
 }
