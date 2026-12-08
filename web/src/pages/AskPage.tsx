@@ -8,7 +8,8 @@ import { has } from "../components/present";
 import { Purpose } from "../components/Purpose";
 import { causeName } from "../components/Causes";
 import { AskTableView, QueryChart } from "../components/AskResult";
-import { api, arrayLabel, fmtTime, latState, ms, num, postJSON, ratio, slowCount, type AIBrain, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
+import { GuardNote, Marked } from "../components/Guard";
+import { api, arrayLabel, fmtTime, latState, ms, num, postJSON, ratio, slowCount, type AIBrain, type AIGuard, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
 
 type Entry = { q: string; a?: AskAnswer; err?: string };
 
@@ -21,12 +22,12 @@ const toolName: Record<string, string> = {
   query_metrics: "metrics query", list_pvs: "OpenShift volume list", list_reclaim: "reclaim list",
 };
 
-/** Lines starting with "- " or "* " become a list; the rest stay paragraphs. */
-function Answer({ text }: { text: string }) {
+/** Lines starting with "- " or "* " become a list; the rest stay paragraphs. Words the guard did not find in the data are marked. */
+function Answer({ text, guard }: { text: string; guard?: AIGuard }) {
   const blocks: React.ReactNode[] = [];
   let list: string[] = [];
   const flush = () => {
-    if (list.length) blocks.push(<ul key={blocks.length}>{list.map((l, i) => <li key={i}>{l}</li>)}</ul>);
+    if (list.length) blocks.push(<ul key={blocks.length}>{list.map((l, i) => <li key={i}><Marked text={l} guard={guard} /></li>)}</ul>);
     list = [];
   };
   for (const raw of text.split("\n")) {
@@ -34,7 +35,7 @@ function Answer({ text }: { text: string }) {
     if (/^[-*•] /.test(line)) list.push(line.slice(2));
     else {
       flush();
-      if (line) blocks.push(<p key={blocks.length}>{line.replace(/^#+ /, "")}</p>);
+      if (line) blocks.push(<p key={blocks.length}><Marked text={line.replace(/^#+ /, "")} guard={guard} /></p>);
     }
   }
   flush();
@@ -214,13 +215,14 @@ export function AskPage() {
                   <div className={e.a?.Table || e.a?.Chart ? "ask-a ask-wide" : "ask-a"}>
                     {e.err ? <div className="err">Could not answer: {e.err}</div> : !e.a ? <p className="note" role="status">Looking it up…</p> : (
                       <>
-                        <Answer text={e.a.Answer} />
+                        <Answer text={e.a.Answer} guard={e.a.Guard} />
+                        <GuardNote guard={e.a.Guard} />
                         {e.a.Table && <AskTableView t={e.a.Table} />}
                         {e.a.Chart && <QueryChart c={e.a.Chart} />}
                         {e.a.Note && <p className="note">{e.a.Note}</p>}
                         {e.a.Steps.length > 0 && (
                           <details className="ask-steps">
-                            <summary>Looked at {[...new Set(e.a.Steps.map((s) => toolName[s.Tool] ?? s.Tool))].join(", ")}</summary>
+                            <summary>{e.a.Recipe && <>Followed the {e.a.Recipe.replaceAll("_", " ")} plan · </>}Looked at {[...new Set(e.a.Steps.map((s) => toolName[s.Tool] ?? s.Tool))].join(", ")}</summary>
                             <ul>{e.a.Steps.map((s, j) => <li key={j}><code>{s.Tool}</code> {s.Args ? JSON.stringify(s.Args) : ""} <span className="note">{s.Ms} ms{s.Error ? ", no answer" : ""}</span></li>)}</ul>
                           </details>
                         )}

@@ -12,7 +12,7 @@ export const sections: Section[] = [
     title: "Start here",
     pages: [
       { path: "/", label: "Home", icon: "home", purpose: "What needs you now, across the whole SAN." },
-      { path: "/incidents", label: "Incidents", icon: "incidents", purpose: "Problems that started together on one part of the SAN, as one incident each.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
+      { path: "/incidents", label: "Incidents", icon: "incidents", purpose: "Problems that started together on one part of the SAN, as one incident each, with what fixed the ones like it before.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/ask", label: "Ask SANset", icon: "ask", purpose: "Ask a question in plain words and get an answer from SANset's data.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/report", label: "Daily report", icon: "report", purpose: "One printable page for the morning: slow storage, new findings, changes.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
     ],

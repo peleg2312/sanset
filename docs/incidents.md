@@ -83,7 +83,7 @@ incidents stay far under its 1 MiB.
   `Authorization: Bearer <token>` or basic auth with the token as password; token file
   `api.incidents.webhook_token_file` (one token per line; Helm `api.incidents.webhookTokenKey`).
   Not behind sign-in. Answers `{"accepted", "mapped", "skipped"}`.
-- MCP: `list_incidents`, `incident` (read-only).
+- MCP: `list_incidents`, `incident` (read-only); past incidents, close-outs and notes: `similar_incidents`, `object_notes` (docs/memory.md).
 - UI: Incidents page (`/incidents`), one incident (`/incidents/<id>`), a card on Home.
 - `/metrics` of every api replica (open, no sign-in, for vmagent). With sign-in on it names nothing:
   `sanset_incidents_open`, `sanset_incident_open{incident,kind,severity}` and the blast radius as counts,
