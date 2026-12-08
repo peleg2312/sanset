@@ -1,3 +1,4 @@
+import { WhoIsHurting } from "../components/Analysis";
 import { lunHealthQ, lunQ } from "../queries";
 import "./storage.css";
 import { useMemo, useState, type ReactNode } from "react";
@@ -457,6 +458,9 @@ export function LunPage() {
           <VmTable vms={vms} h={h} maxIOPS={maxIOPS} tone={tone} hostRefs={d.HostRefs ?? []} />
         </section>
       )}
+      {cause && (pm && g0 ? <WhoIsHurting q={{ kind: "sg", array: pm.Array, sg: g0 }} />
+        : pf ? <WhoIsHurting q={{ kind: "pf-volume", system: pf.System, volume: pf.Name }} />
+        : na ? <WhoIsHurting q={{ kind: "na-lun", cluster: na.Cluster, svm: na.SVM, volume: na.Volume, lun: na.LUN }} /> : null)}
       {h && !g && (
         <section className="pn" id="why" aria-labelledby="h-why">
           <div className="ph"><h2 id="h-why">VMs on it<span className="count">{num(h.VMsTotal)}</span></h2><span className="note">{ps.data?.Write != null ? "VM numbers from Aria" : platform === "netapp" ? "VM numbers from Aria; no LUN numbers from Harvest" : `VM numbers from Aria; ${platform === "powerflex" ? "PowerFlex" : plat ? platformName[plat] : "this array"} latency is not polled`}{fab ? `. Fabric ${verdictText[fab.st].toLowerCase()}, busiest port ${fab.util ?? fab.now}` : ""}</span></div>
