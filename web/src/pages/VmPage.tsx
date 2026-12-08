@@ -3,7 +3,7 @@ import { smooth } from "../base";
 import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { arrayLabel, bytes, copyText, enc, issueText, latState, ms, num, platformName, ratio, refLink, refName, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
+import { arrayLabel, arrayLink, bytes, copyText, enc, issueText, latState, ms, num, platformName, ratio, refLink, refName, type HopHealth, type Measure, type VMDetail, type VolumeHealth, portLink } from "../api";
 import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { LatencyChart } from "../components/LatencyChart";
@@ -398,6 +398,13 @@ function storageOf(x: Disk, vols: Map<string, VolumeHealth>): [string, string] {
   return ["not known", "not in Unisphere, PowerFlex or Harvest"];
 }
 
+/** The array behind a disk, for the link to its page: PowerMax serial, NetApp cluster or PowerFlex system; "" when not known. */
+function arrayOf(x: Disk, vols: Map<string, VolumeHealth>): string {
+  if (x.platform === "powerflex") return x.pfSystem;
+  if (x.platform === "netapp") return x.na?.Cluster || vols.get(x.naa)?.System || "";
+  return x.platform === "powermax" ? x.array : "";
+}
+
 function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilter, onFilter }: { vm: VMDetail; tabs: ReactNode; disks: Disk[]; selected: string; hops?: HopHealth; onSelect: (n: string) => void; filter: string; onFilter: (v: string) => void }) {
   const [more, setMore] = useState(false);
   // Typed here at once, written to the URL (?dq=) after a pause so the page does not redraw on every key.
@@ -462,7 +469,7 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
                 return (
                   <tr key={`g:${x.via}|${x.array}|${x.group}`} className={`dgrp${gBlind ? " hot" : ""}`}>
                     <td><b>{xs.length} {kind}</b><span className="sub mono">{names[0]} … {names[names.length - 1]}</span></td>
-                    <td><b className="sg">{where}</b><span className="sub">{sub}</span></td>
+                    <td><b className="sg">{where}</b><span className="sub">{arrayOf(x, vols) ? <Link to={arrayLink(arrayOf(x, vols))}>{sub}</Link> : sub}</span></td>
                     <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
                     <td className="n">{ms(h?.Read)}</td>
                     <td className={`n${gBlind ? " crit" : worst.up < worst.paths ? " warn" : ""}`}>{same ? "" : "worst "}{worst.up} of {worst.paths}</td>
@@ -473,7 +480,7 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
               return (
                 <tr key={x.naa} aria-selected={disks.length > 1 && selected === x.naa} className={blind ? "hot" : undefined}>
                   <td><Link className="mono" to={`/luns/${enc(x.naa)}`} title={x.naa}>{name}</Link><span className="sub">{x.via === "rdm" ? "RDM" : dsLabel(vm, x.naa)}</span></td>
-                  <td><b className="sg">{where}</b><span className="sub">{sub}</span></td>
+                  <td><b className="sg">{where}</b><span className="sub">{arrayOf(x, vols) ? <Link to={arrayLink(arrayOf(x, vols))}>{sub}</Link> : sub}</span></td>
                   <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
                   <td className="n">{ms(h?.Read)}</td>
                   <td className={`n${blind ? " crit" : x.up < x.paths ? " warn" : ""}`} title={x.up < x.seen ? `${x.seen - x.up} more path${x.seen - x.up > 1 ? "s" : ""} through an HBA that is not logged in` : undefined}>{x.ip ? (x.seen ? "SDC" : <>SDC<span className="sub">not seen</span></>) : `${x.up} of ${x.paths}`}{!x.ip && x.fabrics.length === 1 && <span className="sub warn">{x.fabrics[0]} only</span>}</td>
@@ -533,7 +540,7 @@ function More({ d, disks, tab, onTab }: { d: VMDetail; disks: Disk[]; tab: strin
                   <tr key={w} className={!p.Switch || seen < ps.length ? "hot" : undefined}>
                     <td className="mono">{w}</td>
                     <td>{p.Fabric || p.FISide ? <span className={`tag ${(p.Fabric || p.FISide) === "B" ? "lane-b" : "lane-a"}`}>{p.Fabric || p.FISide}</span> : "?"}</td>
-                    <td>{p.UCSDomain ? `${p.UCSDomain} FI-${p.FISide}` : p.FI || "?"}<span className="sub">{p.Switch ? `${p.Switch} ${p.SwitchPort}` : "not logged in"}</span></td>
+                    <td>{p.UCSDomain ? `${p.UCSDomain} FI-${p.FISide}` : p.FI || "?"}<span className="sub">{p.Switch ? <Link to={portLink(p.Switch, p.SwitchPort)}>{p.Switch} {p.SwitchPort}</Link> : "not logged in"}</span></td>
                     <td className="n">{t.size || (p.Switch ? "no zone" : "–")}</td>
                     <td className={`n${seen < ps.length ? " crit" : ""}`}>{seen} of {ps.length}</td>
                   </tr>
