@@ -80,12 +80,12 @@ type Record struct {
 	Summary string `json:",omitempty"`
 
 	// Human fields from the Close out form.
-	Confirmed string   `json:",omitempty"` // yes | no | other
-	Cause     string   `json:",omitempty"` // the confirmed cause in words (for no / other, or extra detail)
-	Fix       string   `json:",omitempty"` // what fixed it
-	Notes     string   `json:",omitempty"`
-	Links     []string `json:",omitempty"` // ticket, change
-	ClosedBy  string   `json:",omitempty"`
+	Confirmed string    `json:",omitempty"` // yes | no | other
+	Cause     string    `json:",omitempty"` // the confirmed cause in words (for no / other, or extra detail)
+	Fix       string    `json:",omitempty"` // what fixed it
+	Notes     string    `json:",omitempty"`
+	Links     []string  `json:",omitempty"` // ticket, change
+	ClosedBy  string    `json:",omitempty"`
 	ClosedAt  time.Time `json:",omitempty"`
 
 	Created   time.Time
@@ -347,9 +347,9 @@ func (e *Engine) Record(ctx context.Context, rec Record, by string) error {
 
 // CloseOut is what a person confirms on a closed incident.
 type CloseOut struct {
-	Confirmed string   // yes | no | other | "" (not said)
-	Cause     string   // the cause in words
-	Fix       string   // what fixed it
+	Confirmed string // yes | no | other | "" (not said)
+	Cause     string // the cause in words
+	Fix       string // what fixed it
 	Notes     string
 	Links     []string // ticket, change
 }

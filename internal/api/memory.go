@@ -234,9 +234,9 @@ type memOverviewResp struct {
 	Closed   int // records a person closed out
 	Notes    int
 	Runbooks []runbookRow
-	Recent   []RecordRow     // newest closed-out records
-	Audit    []memory.Audit  // newest writes
-	NotesNew []*memory.Note  // newest notes
+	Recent   []RecordRow    // newest closed-out records
+	Audit    []memory.Audit // newest writes
+	NotesNew []*memory.Note // newest notes
 }
 
 type runbookRow struct {
@@ -288,7 +288,7 @@ func (s *Server) memOverview(w http.ResponseWriter, r *http.Request) {
 
 type similarResp struct {
 	Query      memory.Signature
-	Record     *memory.Record     `json:",omitempty"` // the incident's own record (closed ones)
+	Record     *memory.Record `json:",omitempty"` // the incident's own record (closed ones)
 	Matches    []RecordRow
 	SeenBefore *memory.SeenBefore `json:",omitempty"`
 	Notes      []*memory.Note     // notes on the incident and its element

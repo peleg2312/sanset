@@ -141,7 +141,7 @@ func TestRunbooks(t *testing.T) {
 	recs := []*Record{
 		{ID: "A", Start: t0, Sig: s, Confirmed: "yes", Fix: "Rebalance ports across directors", Minutes: 30, Links: []string{"INC0042"}},
 		{ID: "B", Start: t0.Add(-48 * time.Hour), Sig: s, Confirmed: "yes", Fix: "rebalanced the ports across directors", Minutes: 50},
-		{ID: "C", Start: t0, Sig: s, Confirmed: "no", Fix: "Rebalance ports across directors"},  // not confirmed
+		{ID: "C", Start: t0, Sig: s, Confirmed: "no", Fix: "Rebalance ports across directors"},   // not confirmed
 		{ID: "D", Start: t0, Sig: s, Confirmed: "yes", Fix: "Replaced SFP on switch port fc1/4"}, // another fix, alone
 	}
 	rbs := Runbooks(recs)
