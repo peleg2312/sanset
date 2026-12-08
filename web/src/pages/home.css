@@ -74,6 +74,9 @@ b.hm-r { color: var(--ink); }
 .hm-strip a.warn b { color: var(--warning); }
 /* Too narrow for one line: an even grid of two full rows (--n = half the cells, set in Home.tsx);
    an odd last cell spans two columns so no hole is left. */
+.hm-strip.two { display: grid; grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)); }
+.hm-strip.two a:last-child:nth-child(odd) { grid-column: span 2; }
+.hm-strip.two a { overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 1399px) {
   .hm-strip { display: grid; grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)); }
   .hm-strip a:last-child:nth-child(odd) { grid-column: span 2; }
@@ -230,7 +233,8 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .br-r a, .br-r > span:first-child { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; color: var(--ink-2); font-size: 13.5px; }
 .br-r a:hover .br-t { color: var(--ink); text-decoration: underline; }
 /* Two lines at most: a change can name hundreds of objects (full text in the tooltip). */
-.br-t { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.br-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.br-part.two .br-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .br-w { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .br-st { font: 600 11px/18px Inter, sans-serif; padding: 0 6px; border-radius: 999px; text-transform: uppercase; letter-spacing: .03em; }
 .br-st.open { background: #fbe9e3; color: var(--critical-ink); }

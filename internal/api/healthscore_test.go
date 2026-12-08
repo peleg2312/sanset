@@ -1,6 +1,7 @@
 package api
 
 import (
+	"sort"
 	"strings"
 	"testing"
 
@@ -35,6 +36,33 @@ func TestScoreObject(t *testing.T) {
 			score, cats, color, worst := scoreObject(c.ds)
 			if score != c.score || color != c.color || worst != c.worst || len(cats) != len(healthCats) {
 				t.Errorf("got %d %s %s (%d categories), want %d %s %s", score, color, worst, len(cats), c.score, c.color, c.worst)
+			}
+		})
+	}
+}
+
+func TestTopIssueIsInWorstCategory(t *testing.T) {
+	d := func(cat, sev, title string) HealthDeduction {
+		x := ded(cat, sev)
+		x.Title = title
+		return x
+	}
+	for _, c := range []struct {
+		name string
+		ds   []HealthDeduction
+		want string
+	}{
+		{"nothing open", nil, ""},
+		{"one issue", []HealthDeduction{d(catPerf, "warn", "slow groups")}, "slow groups"},
+		// PMAX ...0001 on the bad day: worst "Data protection" (two criticals), top issue was the slow groups.
+		{"worst category wins over the single costliest", []HealthDeduction{d(catPerf, "crit", "14 storage groups slow"), d(catProt, "crit", "SRDF suspended"), d(catProt, "warn", "snapshots piling up")}, "SRDF suspended"},
+		{"costliest inside the worst category", []HealthDeduction{d(catPerf, "crit", "a"), d(catPerf, "warn", "b")}, "a"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sort.SliceStable(c.ds, func(i, j int) bool { return c.ds[i].Points > c.ds[j].Points })
+			_, _, _, worst := scoreObject(c.ds)
+			if got := topIssue(c.ds, worst); got != c.want {
+				t.Errorf("top = %q (worst %s), want %q", got, worst, c.want)
 			}
 		})
 	}

@@ -41,6 +41,9 @@ const riskText: Record<string, string> = { ...issueText, pv_unbound: "Released O
 // Off-normal volumes (ONTAP, PowerFlex) open the heatmap cut to their system.
 const heatPlatform: Record<string, string> = { ontap: "ontap", pflex: "powerflex" };
 const TOP = 6;
+// The estate strip holds 8 cells on one line at 1440 px and up; with more (conflict and stale RDM cells on a
+// bad day) the last one wrapped alone onto a full-width second line, so it becomes the even two-row grid.
+const STRIP_ONE_LINE = 8;
 
 
 // Arrays by IOPS: one even grid of tiles, busiest first, coloured by how far their worst storage group is from normal.
@@ -398,6 +401,8 @@ export function Home() {
   ];
   if (k.conflict) strip.push(["/luns?kind=conflict", num(k.conflict), "datastore and RDM", "warn"]);
   if (k.stale_rdm) strip.push(["/luns?kind=stale_rdm", num(k.stale_rdm), `stale RDM${k.stale_rdm > 1 ? "s" : ""}`, "warn"]);
+  // Counted without the cells a site does not have (no Aria, no VMware), so the grid has no empty column.
+  const cells = strip.filter((x) => x !== false);
 
   return (
     <>
@@ -410,8 +415,8 @@ export function Home() {
       <MorningBrief />
       {has(pr, ["VMware", ...storage, "MDS"]) && <IncidentsCard />}
       <RolloutAlert ready={!q.isPending && !est.isPending} />
-      <nav className="hm-strip" aria-label="Estate size" style={{ "--n": Math.ceil(strip.length / 2) } as CSSProperties}>
-        {strip.filter((x) => x !== false).map(([to, n, label, st, tip]) => (
+      <nav className={`hm-strip${cells.length > STRIP_ONE_LINE ? " two" : ""}`} aria-label="Estate size" style={{ "--n": Math.ceil(cells.length / 2) } as CSSProperties}>
+        {cells.map(([to, n, label, st, tip]) => (
           <Link key={to} to={to} className={st} title={tip}><b>{n}</b> {label}</Link>
         ))}
       </nav>
