@@ -218,7 +218,7 @@ var toolList = []Tool{
 			"vm": pStr("VM name: only changes on this VM's path"), "host": pStr("ESXi host name: only changes on this host's path"),
 			"vcenter": pStr("vCenter, when the VM or host name is in two"), "naa": pStr("device NAA: only changes to this device"),
 			"switch": pStr("MDS switch name: only changes on this switch"),
-			"kind":   pStr("comma-separated kinds: login, port, zone, masking, sg, device, rdm, datastore, vm, host, powerflex, openshift, ucs, problem, source"),
+			"kind":   pStr("comma-separated kinds: login, port, zone, masking, sg, device, rdm, datastore, vm, host, powerflex, openshift, ucs, version, problem, source"),
 			"since":  pEnum("how far back, default 7d", "1h", "6h", "24h", "7d", "30d", "90d"),
 			"query":  pStr("text in the change"), "limit": pInt("rows, default 30, at most 100"), "offset": pInt("rows to skip"),
 		}),
