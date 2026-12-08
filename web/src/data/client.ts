@@ -60,7 +60,7 @@ export function refLink(kind: string, ref: string): string {
 }
 
 // Number, size and time formatters live in format.ts (tested under Node: web/test/format.test.ts).
-export { bytes, num, ms, kilo, iopsShort, ratio, fmtTime, fmtDateTime, fmtDayMonth, fmtDate, fmtDayHeading, localDate, browserTimeZone, copyText } from "../format";
+export { bytes, num, ms, kilo, iopsShort, ratio, fmtTime, fmtWhen, fmtDateTime, fmtDayMonth, fmtDate, fmtDayHeading, localDate, browserTimeZone, copyText } from "../format";
 
 export type Me = { auth: boolean; user?: string; name?: string };
 

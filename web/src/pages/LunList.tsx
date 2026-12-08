@@ -11,6 +11,7 @@ import { href } from "../base";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { has, usePresent, type Need } from "../components/present";
+import { ObjectNotes } from "../components/Memory";
 
 export type ArrayGroup = { Array: string; Group: string; Devices: number; OwnDevices: number };
 /** An ONTAP volume with no LUN in the list (NAS), from /api/ontap/volumes. */
@@ -211,6 +212,8 @@ export function LunList() {
           stats={lunStatRef}
         />
       </section>
+      {group.includes("/") ? <ObjectNotes object={`sg:${group}`} label={`storage group ${groupName}`} />
+        : array && !group ? <ObjectNotes object={`array:${array}`} label={arrayLabel(array)} /> : null}
     </>
   );
 }

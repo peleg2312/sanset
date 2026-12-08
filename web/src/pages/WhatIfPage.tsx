@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import "./storage.css";
 import { Purpose } from "../components/Purpose";
@@ -23,6 +23,8 @@ const val = (v: number | null, unit: string) => (v == null ? "—" : unit === "%
 function objKey(o: WIOption) {
   if (o.Kind === "sg") return `sg:${o.System}/${o.Name}`;
   if (o.Kind === "namespace") return `namespace:${o.System}/${o.Name}`;
+  // Volume names repeat across PowerFlex systems and NetApp clusters/SVMs (System is "cluster/svm"): name the one picked.
+  if ((o.Kind === "pfvol" || o.Kind === "navol") && o.System) return `${o.Kind}:${o.System}/${o.Name}`;
   return `${o.Kind}:${o.Name}`;
 }
 
@@ -38,22 +40,40 @@ function useOptions(q: string) {
 /** Picker: type a group, volume, VM or namespace name and pick it. */
 function Picker({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
   const [q, setQ] = useState("");
+  // Escape or leaving the picker closes the suggestions, so they do not sit over the fields below.
+  const [shut, setShut] = useState(false);
+  const listId = useId();
   const opts = useOptions(q);
   const list = (opts.data ?? []).filter((o) => !["cluster", "array"].includes(o.Kind) && !value.includes(objKey(o)));
   const add = (k: string) => { if (k && !value.includes(k)) onChange([...value, k]); setQ(""); };
+  const open = !shut && q.trim().length >= 2 && list.length > 0;
+  const optBtn = (el: EventTarget) => (el as HTMLElement).closest(".wi-pick")?.querySelectorAll<HTMLButtonElement>(".wi-opts button") ?? [];
+  // Arrow keys walk the suggestions (and back to the field from the first one); Escape closes them.
+  const keys = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key === "Escape" && open) { e.preventDefault(); setShut(true); (e.currentTarget.closest(".wi-pick")?.querySelector(".wi-q") as HTMLElement | null)?.focus(); return; }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const bs = [...optBtn(e.target)];
+    if (!bs.length) return;
+    e.preventDefault();
+    const i = bs.indexOf(e.target as HTMLButtonElement);
+    if (e.key === "ArrowDown") bs[Math.min(i + 1, bs.length - 1)].focus();
+    else if (i > 0) bs[i - 1].focus();
+    else (e.currentTarget.closest(".wi-pick")?.querySelector(".wi-q") as HTMLElement | null)?.focus();
+  };
   return (
-    <div className="wi-pick">
+    <div className="wi-pick" onKeyDown={keys} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setShut(true); }}>
       <div className="wi-chips">
         {value.map((v) => (
           <span key={v} className="chip">{v.replace(/^(sg|pfvol|navol|vm|namespace):/, (m) => `${kindLabel[m.slice(0, -1)] ?? m} `)}
             <button type="button" className="wi-x" aria-label={`Remove ${v}`} onClick={() => onChange(value.filter((x) => x !== v))}>×</button></span>
         ))}
         <input className="inp sm wi-q" value={q} placeholder={value.length ? "Add another" : "Storage group, volume, VM (vm:name) or namespace"} aria-label="Find what to simulate"
-          onChange={(e) => setQ(e.target.value)}
+          aria-expanded={open} aria-controls={listId} onFocus={() => setShut(false)}
+          onChange={(e) => { setQ(e.target.value); setShut(false); }}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(list[0] ? objKey(list[0]) : q.trim()); } }} />
       </div>
-      {q.trim().length >= 2 && list.length > 0 && (
-        <ul className="wi-opts" role="listbox">
+      {open && (
+        <ul className="wi-opts" id={listId} aria-label="Matches">
           {list.map((o) => (
             <li key={o.Kind + o.System + o.Name}><button type="button" onClick={() => add(objKey(o))}>
               <span className="tag info">{kindLabel[o.Kind] ?? o.Kind}</span> <b>{o.Name}</b> <span className="muted">{shortArr(o.System)} {o.Extra}</span>
@@ -210,7 +230,7 @@ export function WhatIfPage() {
                 <label>MB/s<input className="inp sm wi-n" type="number" min={0} value={u.mbs || ""} onChange={(e) => set({ mbs: Number(e.target.value) })} /></label>
                 <label>Size GB<input className="inp sm wi-n" type="number" min={0} value={u.size || ""} onChange={(e) => set({ size: Number(e.target.value) })} /></label>
                 <label>Host cluster<input className="inp sm" list="wi-clusters" value={u.cluster} onChange={(e) => set({ cluster: e.target.value })} placeholder="for path fit" /></label>
-                <datalist id="wi-clusters">{clusters.map((c) => <option key={c.Name} value={c.Name}>{c.Extra}</option>)}</datalist>
+                <datalist id="wi-clusters">{clusters.map((c) => <option key={c.System + "/" + c.Name} value={c.System ? `${c.System}/${c.Name}` : c.Name}>{c.Extra}</option>)}</datalist>
               </>}
               {action !== "scale" && <>
                 <label>{action === "new" ? "Array (empty: rank all)" : "To array or pool"}

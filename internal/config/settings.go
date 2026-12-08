@@ -669,6 +669,12 @@ func lenientOverlay(b []byte) *Overlay {
 			o.Owners = x.Owners
 		case "checks":
 			o.Checks = x.Checks
+		case "triage":
+			o.Triage = x.Triage
+		case "expiries":
+			o.Expiries = x.Expiries
+		case "golden":
+			o.Golden = x.Golden
 		case "apps":
 			o.Apps = x.Apps
 		case "thresholds":
@@ -708,6 +714,9 @@ func salvage(base *Config, o *Overlay) *Config {
 	try("sources", func(x *Overlay) { x.Sources = o.Sources }, o.Sources != nil)
 	try("owners", func(x *Overlay) { x.Owners = o.Owners }, o.Owners != nil)
 	try("checks", func(x *Overlay) { x.Checks = o.Checks }, o.Checks != nil)
+	try("triage", func(x *Overlay) { x.Triage = o.Triage }, o.Triage != nil)
+	try("expiries", func(x *Overlay) { x.Expiries = o.Expiries }, o.Expiries != nil)
+	try("golden", func(x *Overlay) { x.Golden = o.Golden }, o.Golden != nil)
 	try("apps", func(x *Overlay) { x.Apps = o.Apps }, o.Apps != nil)
 	try("thresholds", func(x *Overlay) { x.Thresholds = o.Thresholds }, o.Thresholds != nil)
 	try("ai", func(x *Overlay) { x.AI = o.AI }, o.AI != nil)

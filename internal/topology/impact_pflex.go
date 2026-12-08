@@ -552,9 +552,9 @@ func jsonList(v []string) string {
 func gib(b int64) string {
 	switch {
 	case b >= 1<<40:
-		return fmt.Sprintf("%.1f TiB", float64(b)/(1<<40))
+		return fmt.Sprintf("%.1f TB", float64(b)/(1<<40))
 	case b >= 1<<30:
-		return fmt.Sprintf("%.1f GiB", float64(b)/(1<<30))
+		return fmt.Sprintf("%.1f GB", float64(b)/(1<<30))
 	default:
 		return fmt.Sprintf("%.0f MiB", float64(b)/(1<<20))
 	}

@@ -15,6 +15,7 @@ package api
 import (
 	"cmp"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -238,7 +239,7 @@ func (s *Server) loadIdle(ctx context.Context, t *topology.Snapshot) (*idleSet, 
 	var lblErr [2]error
 	fns = append(fns, func() {
 		now := time.Now()
-		naLabels, lblErr[0] = s.Metrics.QueryRange(ctx, "max by (cluster, svm, volume, lun, serial_hex) (last_over_time(lun_labels[2h]))", now, now, time.Minute)
+		naLabels, lblErr[0] = s.Metrics.QueryRange(ctx, "max by (cluster, svm, volume, lun, serial_hex, serial) (last_over_time(lun_labels[2h]))", now, now, time.Minute)
 	}, func() {
 		now := time.Now()
 		nvLabels, lblErr[1] = s.Metrics.QueryRange(ctx, "max by (cluster, svm, volume, type) (last_over_time(volume_labels[2h]))", now, now, time.Minute)
@@ -358,7 +359,11 @@ func (s *Server) loadIdle(ctx context.Context, t *topology.Snapshot) (*idleSet, 
 	}
 	serial := map[string]string{}
 	for _, x := range naLabels {
-		if sh := strings.ToLower(x.Labels["serial_hex"]); sh != "" {
+		sh := strings.ToLower(x.Labels["serial_hex"])
+		if sh == "" && len(x.Labels["serial"]) == 12 { // templates that give only the raw serial
+			sh = hex.EncodeToString([]byte(x.Labels["serial"]))
+		}
+		if sh != "" {
 			serial[keys["na"](x.Labels)] = sh
 		}
 	}

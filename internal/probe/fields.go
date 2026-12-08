@@ -276,6 +276,8 @@ var baseFields = []Field{
 	f(config.TypeUCS, "fcPIo", docUCS, "fcPIo.dn"),
 	f(config.TypeUCS, "fcPIo", docUCS, "fcPIo.wwn"),
 	f(config.TypeUCS, "fcPIo", docUCS, "fcPIo.operState"),
+	f(config.TypeUCS, "fcPIo", docUCS+" (disabled ports are no uplink)", "fcPIo.adminState"),
+	f(config.TypeUCS, "fcPIo", docUCS+" (storage ports are no uplink)", "fcPIo.ifRole"),
 
 	// OpenShift.
 	f(config.TypeOCP, "version", docOCP, "gitVersion"),

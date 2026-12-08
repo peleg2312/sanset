@@ -59,10 +59,24 @@ func impactPage(im *topology.Impact, cluster string, accessOff, redundancyOff, l
 		return vs[off:min(off+limit, len(vs))]
 	}
 	access, redundancy := filter(im.LoseAccess), filter(im.LoseRedundancy)
+	// Hosts of every VM that loses access (not only the page shown): a host
+	// is vCenter + name, names repeat across vCenters.
+	hostSet := map[[2]string]bool{}
+	for _, v := range im.LoseAccess {
+		hostSet[[2]string{v.VC, v.Host}] = true
+	}
+	var hostNames []string
+	if len(hostSet) <= 3 {
+		for h := range hostSet {
+			hostNames = append(hostNames, h[1])
+		}
+		sort.Strings(hostNames)
+	}
 	return map[string]any{
 		"Target": im.Target, "Lanes": im.Lanes, "Unknown": im.Unknown, "UnknownWhy": im.UnknownWhy, "Transit": im.Transit, "PowerFlex": im.PowerFlex,
 		"ByZoning": im.ByZoning, "ByZoningNote": im.ByZoningNote,
 		"LoseAccessCount": len(im.LoseAccess), "LoseRedundancyCount": len(im.LoseRedundancy),
+		"LoseAccessHosts": len(hostSet), "LoseAccessHostNames": hostNames,
 		"Clusters": clusters, "Cluster": cluster,
 		"LoseAccessTotal": len(access), "LoseRedundancyTotal": len(redundancy),
 		"LoseAccess": page(access, accessOff), "LoseRedundancy": page(redundancy, redundancyOff),

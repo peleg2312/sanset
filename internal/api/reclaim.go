@@ -32,14 +32,20 @@ func (s *Server) reclaimPage(r *http.Request, t *topology.Snapshot) (*reclaimRes
 	}
 	items := s.guard(fmt.Sprintf("reclaim|%d|%x", len(serials), h.Sum64()), serials).guardReclaim(rc.Items)
 	if slices.ContainsFunc(items, func(it topology.ReclaimItem) bool { return it.Safe && it.Kind == "powerflex" }) {
-		io, err := s.pflexIO()
-		ioReclaim(items, io, err) // guardReclaim returned a copy: safe to change
+		io, fresh, err := s.pflexIO()
+		ioReclaim(items, io, fresh, err) // guardReclaim returned a copy: safe to change
 		topology.SortReclaim(items)
 	}
+	note := ""
 	if u := t.UnreadVCenters(r.Context()); len(u) > 0 {
-		// guardReclaim returned a copy: safe to change. A vCenter whose
-		// export is unreadable may use any candidate.
-		note := " Export of " + strings.Join(u, ", ") + " could not be read: check first."
+		// A vCenter whose export is unreadable may use any candidate.
+		note = " Export of " + strings.Join(u, ", ") + " could not be read: check first."
+	} else if !s.present(t).VMware {
+		// As on the LUN page: with no vCenter read, "no host uses it" proves nothing.
+		note = " SANset reads no vCenter: check first."
+	}
+	if note != "" {
+		// guardReclaim returned a copy: safe to change.
 		for i := range items {
 			if items[i].Safe {
 				items[i].Safe = false
