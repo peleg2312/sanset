@@ -5,32 +5,11 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import uPlot from "uplot";
 import { api, arrayLabel, bytes, fmtDateTime, num, type AskChart, type AskTable, type LUNRow, type PVRow, type Reclaim, type VMRow } from "../api";
 import { PagedTable, useWide } from "./PagedTable";
+import { loadPins, savePins } from "./pins";
 import { vmColumns, vmNarrow, vmStatRef } from "../pages/VmList";
 import { lunColumns, lunNarrow, lunStatRef } from "../pages/LunList";
 import { pvColumns, pvStatRef } from "../pages/OcpPage";
 import { ReclaimObj, reclaimEvidence } from "../pages/ReclaimPage";
-
-// ---- "My lists": Ask tables pinned to Home, per browser ----
-
-export type Pinned = { Title: string; List: AskTable["List"]; API: string; Open: string };
-const PINS = "sanset.mylists";
-
-export function loadPins(): Pinned[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(PINS) ?? "[]");
-    // Only SANset's own list APIs: a pin is a URL the page will fetch.
-    return Array.isArray(v) ? v.filter((p): p is Pinned => p && typeof p.API === "string" && /^\/api\/(vms|luns|ocp\/pvs|reclaim)(\?|$)/.test(p.API) && typeof p.Open === "string" && p.Open.startsWith("/")).slice(0, 12) : [];
-  } catch {
-    return [];
-  }
-}
-export function savePins(p: Pinned[]) {
-  try {
-    localStorage.setItem(PINS, JSON.stringify(p.slice(0, 12)));
-  } catch {
-    /* storage off: no pins */
-  }
-}
 
 function PinButton({ t }: { t: AskTable }) {
   const [on, setOn] = useState(() => loadPins().some((p) => p.API === t.API));
@@ -170,18 +149,5 @@ export function QueryChart({ c, height = 170 }: { c: AskChart; height?: number }
       {c.Series.length ? <div ref={box} role="img" aria-label={`${c.Title}: chart of ${c.Series.length} series`} /> : <p className="note">No samples in this window.</p>}
       <details className="ask-steps"><summary>Query</summary><code className="ask-q-code">{c.Query}</code><span className="note"> step {c.Step}s{c.Total > c.Series.length ? `, ${c.Series.length} of ${c.Total} series` : ""}</span></details>
     </div>
-  );
-}
-
-/** One pinned list on Home: its live count and a link to the list. */
-export function PinnedRow({ p, onRemove }: { p: Pinned; onRemove: () => void }) {
-  const sep = p.API.includes("?") ? "&" : "?";
-  const q = useQuery({ queryKey: ["pin", p.API], queryFn: ({ signal }) => api<{ Total: number }>(`${p.API}${sep}limit=1`, signal), retry: false, staleTime: 60_000 });
-  return (
-    <li>
-      <span className="hm-pt"><Link to={p.Open}>{p.Title}</Link></span>
-      <b className="hm-r">{q.data ? num(q.data.Total) : q.isError ? "?" : "…"}</b>
-      <button type="button" className="linkish ask-unpin" onClick={onRemove} aria-label={`Unpin ${p.Title}`} title="Remove from My lists">×</button>
-    </li>
   );
 }

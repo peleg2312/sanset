@@ -683,3 +683,11 @@ button.grp .bdg { text-transform: none; letter-spacing: 0; }
   /* Inputs drew focus as a border plus a shadow; shadows are dropped here, so give them a real outline. */
   input:focus-visible, select:focus-visible, textarea:focus-visible, .search input:focus { outline: 2px solid Highlight !important; outline-offset: 1px; }
 }
+
+/* Alert drafts */
+.al-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.al-row label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.al-num { width: 90px; }
+.al-pad { padding: 0 14px 10px; margin: 0; }
+.al-yaml { margin: 0 14px 10px; max-height: 340px; overflow: auto; font: 12px/1.45 var(--mono); background: var(--sand-2); border: 1px solid var(--line-2); border-radius: 6px; padding: 8px 10px; }
+.al-draft .ask-q-code { margin-top: 0; }

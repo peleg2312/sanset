@@ -9,7 +9,7 @@ import { ageText, useFreshness } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { causeSev } from "../components/Causes";
 import { MorningBrief } from "../components/MorningBrief";
-import { loadPins, PinnedRow, savePins } from "../components/AskResult";
+import { loadPins, PinnedRow, savePins } from "../components/pins";
 import "./home.css";
 
 const enc = encodeURIComponent;
