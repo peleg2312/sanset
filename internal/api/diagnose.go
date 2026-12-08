@@ -620,6 +620,11 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		{Key: "pool", Layer: "PowerMax pool (back end)", Items: poolItems},
 	}
 	all = append(all, pd.platformHops(out)...)
+	if h := s.mpHop(ctx, t, d); h != nil {
+		all = append(all, *h)
+	} else {
+		out.NotCollected = append(out.NotCollected, "ESXi multipathing for the VM's LUNs (path policy, IOPS limit, SATP, path states, queue depth): not in the kuparashit export for this host.")
+	}
 	for _, h := range all {
 		if len(h.Items) > 0 {
 			out.Hops = append(out.Hops, h)
@@ -854,6 +859,14 @@ func diagVerdict(d *Diagnosis) Verdict {
 	}
 	// 5. Host or guest: the VM is slow and the SAN is not.
 	if slow {
+		// The host sends the VM's I/O down one path (MRU or FIXED) on an
+		// array that wants Round Robin (docs/multipath.md).
+		if it, c := find("host-mp", "Path policy", "bad"); it != nil {
+			set("host-mp", "host-psp-not-rr", fmt.Sprintf("The host uses one path for LUN %s: %s, not Round Robin", tail(it.Name, 10), strings.SplitN(c.Note, ":", 2)[0]),
+				fmt.Sprintf("ESXi sends all of this %s's I/O down a single path, so that path, its HBA and its array port queue while the others idle. The array and the fabric answer normally; the VM sees %s.", strings.ToLower(it.Sub), msText(vmNow)),
+				"Set the device to Round Robin: esxcli storage nmp device set -d "+it.Name+" --psp VMW_PSP_RR (PowerMax: also -O iops=1, Dell KB 000207080).",
+				"Fix the SATP claim rule so new LUNs get Round Robin, then check every host of the cluster (Health checks, ESXi multipathing).")
+		}
 		if _, c := find("vm", "Other VMs on this host", "bad"); c != nil {
 			title, detail := "Many VMs on this host are slow, and the SAN is not",
 				fmt.Sprintf("%s, while the switch ports and the array answer normally. The host itself adds the delay.", c.Note)

@@ -1,6 +1,7 @@
 package topology
 
 import (
+	"context"
 	"strconv"
 	"strings"
 )
@@ -58,8 +59,8 @@ var mpChecks = []Check{
 ` + mpHost(`count(*) || ' LUN' || CASE count(*) WHEN 1 THEN '' ELSE 's' END || ' on the wrong SATP: ' || group_concat(DISTINCT plat || ' ' || satp) || ' (e.g. ' || min(naa) || ')'`)},
 	{ID: "mp_paths_down", Area: "multipath", Severity: "crit", needs: "mp:state",
 		Title: "LUN with dead or standby paths",
-		Why: "A dead path is one fewer route to the LUN: one more failure can cut it off. PowerMax is active/active, so a standby path there is a path ESXi does not use.",
-		Fix: "Find the dead path's HBA, switch port and array port (the host page lists them); fix the link, zoning or masking, then rescan.",
+		Why:   "A dead path is one fewer route to the LUN: one more failure can cut it off. PowerMax is active/active, so a standby path there is a path ESXi does not use.",
+		Fix:   "Find the dead path's HBA, switch port and array port (the host page lists them); fix the link, zoning or masking, then rescan.",
 		sql: `WITH x AS (SELECT * FROM (` + mpRows + `) WHERE dead > 0 OR (plat = 'PowerMax' AND standby > 0))
 ` + mpHost(`count(*) || ' LUN' || CASE count(*) WHEN 1 THEN '' ELSE 's' END || ' with ' || COALESCE(sum(dead), 0) || ' dead and ' || COALESCE(sum(CASE WHEN plat = 'PowerMax' THEN standby ELSE 0 END), 0) || ' PowerMax standby paths (e.g. ' || min(naa) || ')'`)},
 	{ID: "mp_paths_uneven", Area: "multipath", Severity: "warn", needs: "mp:paths",
@@ -74,8 +75,8 @@ var mpChecks = []Check{
 ` + mpHost(`count(*) || ' LUN' || CASE count(*) WHEN 1 THEN '' ELSE 's' END || ' with fewer paths than other hosts of ' || min(h.cluster) || ': ' || min(npaths) || ' instead of ' || max(mx) || ' (e.g. ' || min(naa) || ')'`)},
 	{ID: "mp_queue_depth", Area: "multipath", Severity: "info", needs: "mp:qd",
 		Title: "LUN queue depth below the minimum",
-		Why: "A low device queue depth (DQLEN) holds I/O back in ESXi before it reaches the HBA: the VM sees latency the array never does.",
-		Fix: "Raise the HBA driver's queue depth (module parameter) and the device's outstanding I/O (esxcli storage core device set -O) to the array vendor's value.",
+		Why:   "A low device queue depth (DQLEN) holds I/O back in ESXi before it reaches the HBA: the VM sees latency the array never does.",
+		Fix:   "Raise the HBA driver's queue depth (module parameter) and the device's outstanding I/O (esxcli storage core device set -O) to the array vendor's value.",
 		sql: `WITH x AS (SELECT * FROM (` + mpRows + `) WHERE qdepth IS NOT NULL AND qdepth < $MINQD AND plat <> '')
 ` + mpHost(`count(*) || ' LUN' || CASE count(*) WHEN 1 THEN '' ELSE 's' END || ' with queue depth ' || min(qdepth) || CASE WHEN max(qdepth) <> min(qdepth) THEN '-' || max(qdepth) ELSE '' END || ', under $MINQD (e.g. ' || min(naa) || ')'`)},
 }
@@ -119,4 +120,41 @@ func (w *writer) checkSQL(c Check) string {
 		qd = DefaultMinQueueDepth
 	}
 	return strings.ReplaceAll(c.sql, "$MINQD", strconv.Itoa(qd))
+}
+
+// MPRow is one device's multipathing on one host, as the export gave it.
+// Numbers not given are -1, names "".
+type MPRow struct {
+	NAA, Platform, PSP, SATP                         string
+	RRIOPS, QueueDepth, Paths, Active, Standby, Dead int
+}
+
+// HostPaths returns the multipath records of host vc/name for the given
+// devices (every device of the host when naas is empty), by NAA.
+func (s *Snapshot) HostPaths(ctx context.Context, vc, host string, naas []string) (map[string]MPRow, error) {
+	q := `SELECT l.naa, ` + mpPlatform + `, COALESCE(p.psp, ''), COALESCE(p.satp, ''), COALESCE(p.rr_iops, -1), COALESCE(p.qdepth, -1),
+  COALESCE(p.paths, -1), COALESCE(p.active, -1), COALESCE(p.standby, -1), COALESCE(p.dead, -1)
+FROM hosts h JOIN vcenters c ON c.id = h.vc_id JOIN host_luns hl ON hl.host_id = h.id JOIN mp_profiles p ON p.id = hl.mp JOIN luns l ON l.id = hl.lun_id
+WHERE c.name = ? AND h.name = ?`
+	args := []any{vc, host}
+	if len(naas) > 0 {
+		q += " AND l.naa IN (?" + strings.Repeat(",?", len(naas)-1) + ")"
+		for _, n := range naas {
+			args = append(args, strings.ToLower(n))
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]MPRow{}
+	for rows.Next() {
+		var r MPRow
+		if err := rows.Scan(&r.NAA, &r.Platform, &r.PSP, &r.SATP, &r.RRIOPS, &r.QueueDepth, &r.Paths, &r.Active, &r.Standby, &r.Dead); err != nil {
+			return nil, err
+		}
+		out[r.NAA] = r
+	}
+	return out, rows.Err()
 }
