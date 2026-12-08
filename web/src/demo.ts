@@ -19,7 +19,7 @@ function overlay() {
   return {
     say: (s: string, frac?: number) => {
       msg.textContent = s;
-      if (frac != null) bar.style.width = `${Math.round(frac * 100)}%`;
+      if (frac != null) bar.style.transform = `scaleX(${Math.max(0.03, Math.min(1, frac)).toFixed(3)})`;
     },
     done: () => el.remove(),
     fail: (s: string) => {

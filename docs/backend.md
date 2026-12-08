@@ -117,6 +117,7 @@ Identifiers are normalised first: NAA as `naa.<lower hex>`, WWPN as lower-case c
 | OpenShift PV, Trident | `internalName` = ONTAP FlexVol name | `ocp_pvs.ontap_volume`; LUN/namespace found in Harvest at read time |
 | UCS vHBA -> FI side | WWPN | `ucs_vhbas` |
 | NetApp LUN -> device | `naa.600a0980` + hex of the LUN serial (Harvest `lun_labels{serial_hex}`) | `ontap_luns.lun_id` |
+| NetApp FC LIF -> switch port, cluster, SVM | LIF WWPN (Harvest `fc_lif_labels{wwpn}`) in FLOGI and zones | `ontap_lifs` (schema 12); read time: `zonedWithAll`, `targetsFor` |
 
 **Names repeat across systems.** Storage group names and device ids repeat across PowerMax arrays,
 PowerFlex volume and pool names across systems, ONTAP SVM, volume, LUN, node and aggregate names across
@@ -142,6 +143,8 @@ and `ontap_luns`, so a NetApp device names its cluster, SVM, volume and LUN on t
 like a PowerMax device names its array, group and device. `luns.sys` and `luns.vol` hold the NetApp cluster or
 PowerFlex system and the volume; `luns.q` is the text the LUN list's `q` matches (NAA, array, device ids and
 names, storage groups, datastores, volumes). `?array=` takes a PowerMax serial, NetApp cluster or PowerFlex system.
+Schema 12 adds `ontap_lifs` from `fc_lif_labels`: a zoned LIF names its cluster, SVM and home port, and a NetApp
+LUN's lanes (VM page and impact) keep only its own cluster's LIFs.
 
 **Devices no ESXi host sees (schema 11).** Every ONTAP LUN with a serial and every PowerFlex volume has a `luns`
 row, like a PowerMax device in no storage group: kind `no_host` when no ESXi host reports it. So
@@ -231,6 +234,7 @@ FE port 50/70 %; director 60/80 %; queue 50/80 %; host I/O limit 5/25 %; IOPS ju
 | Capacity (`capacity.go`) | daily max used/total per pool | straight-line fit, needs 7 days | 1 range query per platform and metric | 1 min / 10 min per window |
 | Checks (`topology/checks.go`) | topology.db | 16 SQL rules (one fabric, single HBA, not zoned, one target, fan-in, partial datastore, FI mismatch...), first-seen carried from the last build | run once per build | stored in `check_findings`; ignore rules applied per request |
 | Impact (`topology/impact.go` `ImpactMany`) | `vm_paths` + `wwpn_hop` + zones + `pmax_ports` (+ `ucs_vhbas`) | a lane is cut by its HBA side or by all its zoned array ports; per VM and device: every lane cut = loses access; some = loses redundancy | fabric tables whole, then `vm_paths` of touched hosts | per snapshot, max 32 answers, 1 min deadline |
+| PowerFlex impact (`topology/impact_pflex.go`) | `pflex_sds`, `pflex_pools`, `pflex_sds_pools`, `pflex_volumes`, `pflex_maps`, `ocp_pvs` | one SDS down per protection domain: survivable, check first (with reasons) or lose access; gateway: management only | small tables, then `vm_paths` by LUN | as above |
 | Flows (`flows.go`) | MDS flow totals | ECT = rate(time)/rate(I/Os) over 10 min; normal = 7 d ending 1 h ago | few estate-wide queries, max 100,000 flows | 1 min / 10 min, key = snapshot |
 
 `cache` in `internal/api/cache.go`: identical requests share one load; an answer is fresh for 1 min, then

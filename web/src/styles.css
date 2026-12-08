@@ -25,6 +25,7 @@ h2 { font-size: 16px; font-weight: 600; }
 a { color: var(--ink); }
 /* Two-tone ring: ink outline plus a white halo, so it shows on ink, red and sand alike. */
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; box-shadow: 0 0 0 4px #fff; }
+:root { --t1: 120ms; --t2: 160ms; --ease: cubic-bezier(.2,.7,.2,1); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px; padding: 12px 24px; background: var(--ink); color: #fff; }
@@ -285,16 +286,13 @@ a.tm.crit:hover { box-shadow: inset 3px 0 0 var(--critical), inset 0 0 0 2px var
 .sp a:hover .card, .sp .pick:hover .card { stroke: var(--ink); stroke-width: 2; }
 .sp a:focus-visible .card, .sp .pick:focus-visible .card { stroke: var(--ink); stroke-width: 3; }
 .sp .pick:focus { outline: none; }
-.sp .cd { animation: sp-in .55s cubic-bezier(.2,.7,.2,1) both; }
-@keyframes sp-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-.sp .ln { stroke-dasharray: 1; stroke-dashoffset: 1; animation: sp-draw 1s cubic-bezier(.4,0,.2,1) .25s forwards; }
-@keyframes sp-draw { to { stroke-dashoffset: 0; } }
-/* The flow dashes move by transform, not stroke-dashoffset: a dashoffset animation repaints the whole SVG on the
-   main thread every frame for as long as the page is open (~60 paints a second); a transform cuts that to about a sixth (measured: 600 paints / 866 ms in 5 s at 4x CPU, now 100 / 157 ms).
-   The paths start 16 units early (one dash period) under a card, so a 16-unit shift loops without a seam. */
-.sp .fl { stroke-dasharray: 2 14; animation: sp-flow 2.4s linear infinite; }
+/* The SAN path is drawn at once and stays still: the staggered card fade-in, the line draw-in and the
+   moving dashes on every lane together doubled the VM page's browser work (measured at 6x CPU: page task
+   1,341 -> 577 ms with no animation) and kept the main thread painting for as long as the page was open.
+   Only a lane with a problem (.hot) still moves, so the eye goes to it. */
+.sp .fl { stroke-dasharray: 2 14; }
 .sp .hot { stroke-dasharray: 6 10; animation: sp-flow .8s linear infinite; }
-.sp.off .fl, .sp.off .hot { animation-play-state: paused; }
+.sp.off .hot { animation-play-state: paused; }
 @keyframes sp-flow { from { transform: translateX(0); } to { transform: translateX(16px); } }
 .sp .lk-svg { cursor: pointer; text-decoration: underline; }
 /* Pages show at once: no slide-in on route change (it held every page back 0.45 s). */
@@ -329,7 +327,7 @@ a.tm.crit:hover { box-shadow: inset 3px 0 0 var(--critical), inset 0 0 0 2px var
 .demo-card p { margin: 0; }
 .demo-card b { font: 700 17px/1.2 Sora, Inter, sans-serif; display: block; margin-bottom: 6px; }
 .demo-bar { height: 6px; background: #e6ddd0; border-radius: 3px; margin: 12px 0 6px; overflow: hidden; }
-.demo-bar i { display: block; height: 100%; width: 3%; background: #4b3a9c; transition: width 0.2s; }
+.demo-bar i { display: block; height: 100%; background: #4b3a9c; transform: scaleX(.03); transform-origin: left; transition: transform .2s; }
 .demo-failed small { color: #cf3f1c; }
 .demo-tag { position: fixed; right: 12px; bottom: 12px; z-index: 50; background: var(--ink); color: var(--sand); font: 600 12px/1 Inter, sans-serif; padding: 7px 10px; border-radius: 6px; opacity: 0.85; pointer-events: none; }
 
@@ -465,15 +463,15 @@ table.fixed td { overflow-wrap: anywhere; }
 /* Motion and small shared bits (polish pass). Everything here is off with prefers-reduced-motion (see top). */
 .search .drop, .pop { animation: ss-pop .14s ease-out both; transform-origin: top; }
 @keyframes ss-pop { from { opacity: 0; transform: translateY(-4px) scale(.99); } to { opacity: 1; transform: none; } }
-details[open] > :not(summary) { animation: ss-fade .2s ease-out both; }
+details[open] > :not(summary) { animation: ss-fade var(--t2) var(--ease) both; }
 @keyframes ss-fade { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 .skel { display: block; border-radius: 6px; background: #f1e9df; animation: ss-pulse 1s ease-in-out infinite alternate; min-height: 14px; }
 /* Opacity only: Chrome runs it on the compositor, so placeholders cost no repaint per frame. */
 @keyframes ss-pulse { from { opacity: 1; } to { opacity: .55; } }
 .pt-more:not(.busy) .skel { animation: none; }
-.fadein { animation: ss-fade .25s ease-out both; }
+.fadein { animation: ss-fade var(--t2) var(--ease) both; }
 a.kpi:hover, button.kpi:hover { transform: translateY(-1px); }
-.toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 60; background: var(--ink); color: #fff; padding: 9px 14px; border-radius: 9px; font-size: 14px; box-shadow: 0 10px 30px rgba(30,27,46,.25); animation: ss-toast .22s cubic-bezier(.2,.7,.2,1) both; }
+.toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 60; background: var(--ink); color: #fff; padding: 9px 14px; border-radius: 9px; font-size: 14px; box-shadow: 0 10px 30px rgba(30,27,46,.25); animation: ss-toast var(--t2) var(--ease) both; }
 .toast.crit { background: var(--critical); }
 @keyframes ss-toast { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
 .more { display: inline-flex; align-items: center; gap: 4px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); background: none; border: 0; padding: 4px 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
@@ -567,6 +565,13 @@ tr.plan-stop { background: #fdf5f2; }
 .skip { position: absolute; left: 12px; top: 8px; z-index: 100; padding: 6px 12px; border-radius: 8px; background: #fff; color: var(--ink); font: 600 13px Inter, sans-serif; text-decoration: none; transform: translateY(-160%); transition: transform .15s; }
 .skip:focus, .skip:focus-visible { transform: none; }
 main:focus { outline: none; }
+/* Page change: the new page is drawn at once and fades up from 35% in 150 ms. Opacity only, so the compositor
+   runs it with no style, layout or paint work per frame, and nothing waits for it (pages remount per path, see
+   Layout's PageBoundary key). Measured at 6x CPU throttle against no fade and against the View Transitions API:
+   same click-to-title time as no fade; View Transitions showed each page ~60 ms later (it must paint a picture of
+   the old page first), so it is not used. No transform here: it would break position: fixed inside the page. */
+main > * { animation: page-in 150ms var(--ease) backwards; }
+@keyframes page-in { from { opacity: .35; } }
 /* Search with no name match: one quiet line that hands the words to Ask SANset. */
 .drop .drop-none { padding: 14px; font-size: 14px; color: var(--muted); border-bottom: 1px solid var(--line-2); }
 .drop .drop-none a { display: inline; padding: 0; border: 0; font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; background: none; }

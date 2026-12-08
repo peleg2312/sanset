@@ -654,6 +654,19 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "morning_brief", Title: "Morning brief: what happened overnight",
+		Description: "What happened overnight, as short Markdown: the top 3 things to do today, root causes in the last hours with start and end " +
+			"(still open or fixed), sources that were stale, pools full within 30 days, new check findings and what changed. hours=1..48, default 12.",
+		Schema: obj(map[string]any{"hours": pInt("hours back, default 12")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			b, err := s.loadBriefCached(max(1, a.num("hours", 12, 48)))
+			if err != nil {
+				return nil, err
+			}
+			return textAnswer(b.Markdown()), nil
+		},
+	},
+	{
 		Name: "sources", Title: "Data sources",
 		Description: "Each source SANset reads (vCenter exports, Aria, Unisphere, MDS, PowerFlex, UCS, OpenShift, Harvest): version, last success, " +
 			"lag and errors. Check this before trusting a number that looks stale.",

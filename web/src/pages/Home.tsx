@@ -8,6 +8,7 @@ import { ChangeList } from "../components/ChangeList";
 import { ageText, useFreshness } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { causeSev } from "../components/Causes";
+import { MorningBrief } from "../components/MorningBrief";
 import "./home.css";
 
 const enc = encodeURIComponent;
@@ -97,7 +98,7 @@ function TileSkeleton() {
   );
 }
 
-/** Animated open/close: the grid row grows from 0fr to 1fr; closed content is inert (not focusable). */
+/** Open/close: opens in one step and fades in (see .hm-reveal); closed content is inert (not focusable). */
 function Reveal({ open, id, children }: { open: boolean; id?: string; children: ReactNode }) {
   return (
     <div id={id} className={`hm-reveal${open ? " open" : ""}`} inert={!open}>
@@ -319,6 +320,7 @@ export function Home() {
           {tasks.map(([to, t, d]) => <Link key={to} className="btn sm" to={to} title={d}>{t}</Link>)}
         </nav>
       </section>
+      <MorningBrief />
       <nav className="hm-strip" aria-label="Estate size" style={{ "--n": Math.ceil(strip.length / 2) } as CSSProperties}>
         {strip.map(([to, n, label, st, tip]) => (
           <Link key={to} to={to} className={st} title={tip}><b>{n}</b> {label}</Link>

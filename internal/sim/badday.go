@@ -69,6 +69,9 @@ func (e *Estate) hotAggr(cluster, aggr string) bool {
 	return e.Bad.On && fnvIdx(cluster, 3) == 0 && strings.HasSuffix(aggr, "_01")
 }
 
+// busyISL is the ISL a bad day fills: port-channel2 of the second switch.
+func (e *Estate) busyISL(sw, pc int) bool { return e.Bad.On && sw == 1 && pc == 2 }
+
 // down reports whether a source is in its outage window now.
 func (e *Estate) down(source string) bool {
 	if !e.Bad.On {
@@ -108,6 +111,12 @@ func (e *Estate) harvestPerf(vols []SimVol, now int64, line func(string, map[str
 	cl := vols[0].Cluster
 	nodes := map[string]bool{}
 	aggrs := map[string]string{}
+	greedy := map[string]string{} // aggregate -> its first volume: grows 8x on a hot aggregate (noisy neighbours)
+	for _, v := range vols {
+		if g, ok := greedy[v.Aggr]; !ok || v.Name < g {
+			greedy[v.Aggr] = v.Name
+		}
+	}
 	for _, v := range vols {
 		nodes[v.Node] = true
 		aggrs[v.Aggr] = v.Node
@@ -134,6 +143,9 @@ func (e *Estate) harvestPerf(vols []SimVol, now int64, line func(string, map[str
 			line("lun_avg_write_latency", lb, w)
 			line("lun_avg_read_latency", lb, w*0.7)
 			ops := 50 + 900*noise(k+"ops", t)
+			if hot && greedy[v.Aggr] == v.Name {
+				ops *= 8
+			}
 			line("lun_total_ops", lb, ops)
 			// Read/write split and bytes (RestPerf lun): 8-32 KB I/O; the first LUN of
 			// vol_san_0002 moves 512 KB I/Os (a backup target), the large-I/O case.

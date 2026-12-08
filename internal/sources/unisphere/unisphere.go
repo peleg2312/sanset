@@ -280,6 +280,19 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 				return m.Instances(), err
 			})
 		}
+		// Write pending and SRDF/S write time: best effort, as in the collector.
+		if !slices.Contains(c.src.Unisphere.Categories, "Array") {
+			rec.Step(a+" perf Array (write pending)", func() (int, error) {
+				m, err := c.Category(ctx, a, "Array")
+				return m.Instances(), err
+			})
+		}
+		if rep.HasSync() && !slices.Contains(c.src.Unisphere.Categories, "RDFS") {
+			rec.Step(a+" perf RDFS (SRDF/S write time)", func() (int, error) {
+				m, err := c.Category(ctx, a, "RDFS")
+				return m.Instances(), err
+			})
+		}
 		for _, cat := range c.src.Unisphere.Categories {
 			keep(rec.Step(a+" perf "+cat, func() (int, error) {
 				m, err := c.Category(ctx, a, cat)

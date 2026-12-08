@@ -1,0 +1,4 @@
+{"id": "Array", "resource_type": "performance-categories", "system": "000120000001",
+ "metric_instances": [{"id": "000120000001", "metrics": [
+  {"Timestamp": 1765087200000, "PercentCacheWP": 12.5, "WPCount": 410000, "HostIOs": 52000},
+  {"Timestamp": 1765087500000, "PercentCacheWP": 81.0, "WPCount": 2650000, "HostIOs": 61000}]}]}

@@ -7,7 +7,7 @@ All timings are estimates for this estate; replace them with `sanset probe` resu
 |---|---|---|---|---|
 | Aria / VCF Operations (2 instances, ~41k objects) | `POST /suite-api/api/resources/stats/query`, ~1,000 resource IDs per call, explicit statKeys (~8: disk latency avg + peak, IOPS, throughput), `metrics: true`, `begin` = last successful end | Resource ID list (with each VM's `VMEntityVCID`) and the vCenter adapter instances (`VCURL`, `VMEntityVCID`), one short list | 2 calls per Aria | 45–90 s |
 | Unisphere (5 servers, 24 arrays) | Enhanced API (10.1+): `GET /univmax/rest/v1/systems/{id}/performance-categories/{StorageGroup,FEPort,SRP,FEDirector}` with select/filter; read just after the 5-min interval closes | `GET /univmax/rest/v1/systems/{id}/volumes` and `/storage-groups` with select, paged; staggered across the hour; SRDF groups, replicated storage groups and snapshot counts via the classic replication API (GETs, at most 200 SGs per array per hour, docs/replication.md); RDFA category every 5 min only on arrays with SRDF/A | 1 session per Unisphere (Dell limit: 5 clients, 50 GET/s) | 30–60 s |
-| ONTAP via Harvest (18 clusters) | RestPerf, objects trimmed to what SANset shows (volume, lun, node, aggr, fcp, lif) | Rest collector (adds SnapMirror for the replication page; Aggregate for capacity). SANset reads the LUN and volume labels from VictoriaMetrics hourly for the topology, never ONTAP itself | 1 poller per cluster group, jitter | 10–40 s per cluster |
+| ONTAP via Harvest (18 clusters) | RestPerf, objects trimmed to what SANset shows (volume, lun, node, aggr, fcp, lif) | Rest collector (adds SnapMirror for the replication page; Aggregate for capacity). SANset reads the LUN, volume and FC LIF labels from VictoriaMetrics hourly for the topology, never ONTAP itself | 1 poller per cluster group, jitter | 10–40 s per cluster |
 | PowerFlex (20 systems) | One bulk statistics call per system (verify `querySelectedStatistics` on the gateway version) | Inventory via the delta mechanism | 5 at a time | 10–20 s total |
 | MDS (12 switches) | One NX-API call per switch with the smallest command set that returns CRC, credit loss, TxWait, utilisation | Zones, FLOGI, FCNS | 1 per switch, spread 25 s apart | 3–10 s each |
 | kuparashit (14 vCenters) | — | Diff of each new snapshot only | 1 | 10–30 s per change |
@@ -15,6 +15,18 @@ All timings are estimates for this estate; replace them with `sanset probe` resu
 | UCS Central | — | Daily, plus on demand for one host | 1 | — |
 
 Per-device PowerMax metrics and per-path detail: on demand only, through the per-source queue.
+
+## ONTAP FC LIFs
+SANset's Harvest template `sanset_fc_lif.yaml` (in the chart) reads `GET /api/network/fc/interfaces` hourly.
+It exports `fc_lif_labels{cluster,svm,lif,wwpn,home_node,home_port,state}`. The collector reads it with the LUNs.
+A LIF WWPN that logs in to an MDS port (FLOGI/FCNS) gives the NetApp array port on the path:
+HBA -> MDS port -> LIF -> SVM -> LUN. A NetApp LUN's lanes keep only its own cluster's LIFs.
+No `fc_lif_labels`: the old way stays (OUI `00:a0:98`, cluster named from the LUNs on the same HBA).
+
+Assumptions to confirm on site (`sanset probe` Harvest field check lists `fc_lif_labels`):
+- ONTAP REST fields `name`, `wwpn`, `svm.name`, `location.home_node.name`, `location.home_port.name`, `state`.
+- Harvest picks the template from `conf/rest/9.10.0/`. With Harvest of your own, add the template there.
+- Harvest writes the WWPN in colon form. SANset also accepts bare hex.
 
 ## Accuracy
 - Source timestamps on every sample. Rates from counter deltas between source timestamps.

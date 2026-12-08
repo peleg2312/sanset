@@ -1,5 +1,6 @@
+import { memo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, latState, ms, ratio, type VMStat } from "../api";
+import { api, ms, num, ratio, type VMStat } from "../api";
 
 // Row cells ask for one VM's (or storage group's, or PowerFlex volume's) numbers; the batcher collects every key asked
 // for within 25 ms and makes one call, so a page of 100 virtual rows costs one request, not 100.
@@ -25,6 +26,33 @@ function flush() {
         .catch((e) => batch.filter((w) => part.includes(w.name)).forEach((w) => w.reject(e)));
     }
   }
+}
+
+/** One row's numbers in a list: kind and name, as useStat takes them. */
+export type StatRef = readonly [StatKind, string];
+export const statRefKey = (r: StatRef) => `${r[0]}|${r[1]}`;
+
+/**
+ * The numbers of many rows at once (one page of a list): one call per kind and 150 names, answered as
+ * one object keyed by statRefKey. The lists ask once per page, not once per cell.
+ */
+export async function loadStats(refs: (StatRef | null)[], signal?: AbortSignal): Promise<Record<string, VMStat>> {
+  const byKind = new Map<StatKind, Set<string>>();
+  for (const r of refs) if (r && r[1]) (byKind.get(r[0]) ?? byKind.set(r[0], new Set()).get(r[0])!).add(r[1]);
+  const out: Record<string, VMStat> = {};
+  const calls: Promise<void>[] = [];
+  for (const [kind, set] of byKind) {
+    const names = [...set];
+    const [path, param] = endpoint[kind];
+    for (let i = 0; i < names.length; i += 150) {
+      const part = names.slice(i, i + 150);
+      calls.push(api<Record<string, VMStat>>(`${path}?slim=1&${part.map((n) => `${param}=${encodeURIComponent(n)}`).join("&")}`, signal).then((m) => {
+        for (const n of part) if (m[n]) out[`${kind}|${n}`] = m[n];
+      }));
+    }
+  }
+  await Promise.all(calls);
+  return out;
 }
 
 export function loadStat(kind: StatKind, name: string): Promise<VMStat | null> {
@@ -56,74 +84,57 @@ export function Spark({ points, state, w = 60, h = 22, fluid }: { points: number
 /** A small shimmer while a cell's numbers load; "–" is kept for loaded-but-empty. */
 const CellSkel = () => <span className="skel cell-sk" aria-hidden="true" />;
 
-/** Never green-lit past this, whatever its normal: a chronically slow LUN or VM is still worth an eye. */
-export const SLOW_FLOOR_MS = 20;
-
-/**
- * One colour rule for every latency cell (write and read): red = slow by the API's rule (>= 5 ms and >= 2x normal),
- * amber = drifting from normal, or at/over SLOW_FLOOR_MS even when that is normal for it. Without a normal
- * (read in lists, until the API sends ReadNormal) only the floor applies: no fixed 5 ms red that write would not get.
- */
-export function cellState(now: number | null | undefined, normal: number | null | undefined): "crit" | "warn" | "ok" | "none" {
-  if (now == null) return "none";
-  const st = normal != null && normal > 0 ? latState(now, normal) : "ok";
-  return st === "ok" && now >= SLOW_FLOOR_MS ? "warn" : st;
-}
-
-/**
- * The write normal for "×normal": the API's 4-week median once the stats carry WriteNormal (the slow list, causes
- * and VM page use that one), else the median of the 24 h line. `week` says which, for the tooltip.
- */
-// The 4-week normals the API adds to the stats (WriteNormal now, ReadNormal later); absent on older APIs.
+// The 4-week normals the API adds to the stats (WriteNormal, ReadNormal).
 type Normals = VMStat & { WriteNormal?: number | null; ReadNormal?: number | null };
 
-function writeNormal(d: VMStat): { normal: number | null; week: boolean } {
-  const w = (d as Normals).WriteNormal;
-  return w != null && w > 0 ? { normal: w, week: true } : { normal: median(d.Spark ?? []), week: false };
-}
+/*
+ * List cells. PagedTable fetches a page's numbers in one call and hands each row its own: these only draw
+ * what the API sent ready (WState, Normal, Line), no hook and no arithmetic per cell.
+ * `st` undefined: still loading; null: loaded, nothing known.
+ */
+type Dressed = Normals & { WState?: string; RState?: string; Normal?: number | null; NormalDays?: number; Line?: string };
+export type RowStat = VMStat | null | undefined;
 
-/** A latency, coloured by cellState, with "×normal" when it is off (or when it is past the floor). */
-function LatValue({ v, normal, what, week = false }: { v: number; normal: number | null | undefined; what: string; week?: boolean }) {
-  const st = cellState(v, normal);
+function Lat({ v, st, normal, what, days }: { v: number; st?: string; normal: number | null | undefined; what: string; days: number }) {
   const hot = st === "crit" || st === "warn";
   return (
     <>
       <b className={hot ? st : undefined} style={{ fontWeight: hot ? 700 : 400 }}>{ms(v)}</b>
-      {hot && normal != null && normal > 0 && <small className="lat-x" title={`Normal ${what}: ${ms(normal)}, median of the last ${week ? "4 weeks" : "24 hours"}`}>{ratio(v / normal)}</small>}
+      {hot && normal != null && normal > 0 && <small className="lat-x" title={`Normal ${what}: ${ms(normal)}, median of the last ${days === 1 ? "24 hours" : "4 weeks"}`}>{ratio(v / normal)}</small>}
     </>
   );
 }
 
-/** Write latency now against its normal: the 4-week WriteNormal when the API sends it, else the 24 h median. */
-export function LatencyCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
-  const q = useStat(name, kind);
-  if (q.isPending) return <CellSkel />;
-  if (q.isError || !q.data || q.data.Write == null) return <span className="muted">–</span>;
-  const n = writeNormal(q.data);
-  return <LatValue v={q.data.Write} normal={n.normal} week={n.week} what="write" />;
-}
+export const StatWrite = memo(function StatWrite({ s }: { s: RowStat }) {
+  if (s === undefined) return <CellSkel />;
+  const d = s as Dressed | null;
+  if (!d || d.Write == null) return <span className="muted">–</span>;
+  return <Lat v={d.Write} st={d.WState} normal={d.Normal} days={d.NormalDays ?? 28} what="write" />;
+});
 
-/** Read latency now, by the same rule as write; "×normal" once the stats carry ReadNormal. */
-export function ReadCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
-  const q = useStat(name, kind);
-  if (q.isPending) return <CellSkel />;
-  const v = q.data?.Read;
-  if (q.isError || v == null) return <span className="muted">–</span>;
-  return <LatValue v={v} normal={(q.data as Normals).ReadNormal} what="read" week />;
-}
+export const StatRead = memo(function StatRead({ s }: { s: RowStat }) {
+  if (s === undefined) return <CellSkel />;
+  const d = s as Dressed | null;
+  if (d?.Read == null) return <span className="muted">–</span>;
+  return <Lat v={d.Read} st={d.RState} normal={d.ReadNormal} days={28} what="read" />;
+});
 
-export function SparkCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
-  const q = useStat(name, kind);
-  if (q.isPending) return <CellSkel />;
-  const pts = q.data?.Spark ?? [];
-  return <Spark points={pts} state={cellState(q.data?.Write, q.data ? writeNormal(q.data).normal : null)} w={96} fluid />;
-}
+export const StatLine = memo(function StatLine({ s }: { s: RowStat }) {
+  if (s === undefined) return <CellSkel />;
+  const d = s as Dressed | null;
+  if (!d?.Line) return <span className="muted">–</span>;
+  const stroke = d.WState === "crit" ? "#cf3f1c" : d.WState === "warn" ? "#8a5a00" : "#463c55";
+  return (
+    <svg className="spark fluid" width="100%" height={22} viewBox="0 0 96 22" preserveAspectRatio="none" aria-hidden="true">
+      <path d={d.Line} fill="none" stroke={stroke} strokeWidth={1.5} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+});
 
-export function IOPSCell({ name, kind = "vm" }: { name: string; kind?: StatKind }) {
-  const q = useStat(name, kind);
-  if (q.isPending) return <CellSkel />;
-  return <>{q.data?.IOPS != null ? Math.round(q.data.IOPS).toLocaleString("en-US") : <span className="muted">–</span>}</>;
-}
+export const StatIOPS = memo(function StatIOPS({ s }: { s: RowStat }) {
+  if (s === undefined) return <CellSkel />;
+  return <>{s?.IOPS != null ? num(Math.round(s.IOPS)) : <span className="muted">–</span>}</>;
+});
 
 // The latency and sparkline cells of a row ask for the median of the same array: sort it once.
 const medians = new WeakMap<number[], number | null>();

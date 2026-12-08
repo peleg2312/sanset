@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -202,5 +203,30 @@ func TestStaleRDMsAndConflicts(t *testing.T) {
 		if again := New(s, 1); again.StaleRDMs[0] != e.StaleRDMs[0] || again.Conflicts[1] != e.Conflicts[1] {
 			t.Error("not deterministic")
 		}
+	}
+}
+
+// Every ONTAP cluster's fake Harvest lists its FC LIFs (fc_lif_labels), and
+// each LIF logs in to an MDS port, so the topology links LIF to switch port.
+func TestONTAPFCLIFs(t *testing.T) {
+	e := New(Small, 1)
+	if e.Scale.ONTAPClusters == 0 {
+		t.Skip("no ONTAP in this scale")
+	}
+	rec := httptest.NewRecorder()
+	e.Harvest(0).ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	body := rec.Body.String()
+	for f := 0; f < 2; f++ {
+		for k := 0; k < 2; k++ {
+			if w := NetAppLIF(0, f, k); !strings.Contains(body, `wwpn="`+w+`"`) {
+				t.Errorf("fc_lif_labels misses %s", w)
+			}
+		}
+	}
+	if !strings.Contains(body, `fc_lif_labels{`) || !strings.Contains(body, `home_node="ntap-01-01"`) {
+		t.Error("no fc_lif_labels with a home node")
+	}
+	if NetAppLIF(1, 0, 0) == NetAppLIF(0, 0, 0) || len(e.NetAppLIFs[0]) != 2*e.Scale.ONTAPClusters {
+		t.Errorf("LIFs per fabric %d, want 2 per cluster", len(e.NetAppLIFs[0]))
 	}
 }

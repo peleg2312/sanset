@@ -1,17 +1,40 @@
 import "./storage.css";
 import "./fabric.css";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, bytes, enc, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 
-const kindText: Record<Resource["Kind"], string> = { array: "Array pool", director: "FE director", port: "FE port", pool: "PowerFlex pool" };
+const kindText: Record<Resource["Kind"], string> = { array: "Array pool", director: "FE director", port: "FE port", pool: "PowerFlex pool", aggr: "NetApp aggregate", isl: "ISL" };
 
-/** PowerMax serials read best as their last digits. */
-function sys(r: { System: string }, platform: string): string {
+/** The resource-type filter (?type=): FE directors and ports go together. */
+const types: { key: string; label: string; kinds: Resource["Kind"][] }[] = [
+  { key: "pmax-pool", label: "PowerMax pool", kinds: ["array"] },
+  { key: "fe", label: "FE port", kinds: ["director", "port"] },
+  { key: "pflex", label: "PowerFlex pool", kinds: ["pool"] },
+  { key: "aggr", label: "NetApp aggregate", kinds: ["aggr"] },
+  { key: "isl", label: "ISL", kinds: ["isl"] },
+];
+
+/** PowerMax serials read best as their last digits; a switch names its fabric. */
+function sys(r: { System: string; Fabric?: string }, platform: string): string {
+  if (platform === "mds") return r.Fabric ? `${r.System} (fabric ${r.Fabric})` : r.System;
   return platform === "powermax" ? `PMAX …${r.System.slice(-4)}` : r.System;
+}
+
+/** What the members are called, by platform. */
+const memberText: Record<Resource["Platform"], [string, string]> = {
+  powermax: ["Storage group", "group"], powerflex: ["Volume", "volume"], ontap: ["Volume", "volume"], mds: ["Host", "host"],
+};
+
+/** IOPS, or a host's switch port use in %. */
+function load(c: Consumer): string {
+  return c.Unit === "%" ? `${c.IOPS.toFixed(0)}%` : iops(c.IOPS);
+}
+function loadNormal(c: Consumer): string {
+  return c.Unit === "%" ? `${c.IOPSNormal.toFixed(0)}%` : iops(c.IOPSNormal);
 }
 
 function iops(v: number): string {
@@ -43,6 +66,9 @@ function verdictText(v: string): string {
 
 function name(c: Consumer) {
   const label = c.ID;
+  if (c.Kind === "host") return <Link to={`/hosts/${enc(c.System)}/${enc(c.ID)}`} title={`${c.ID} (${c.System})`}>{label}</Link>;
+  // ONTAP volume names repeat across clusters: the heatmap of its own cluster.
+  if (c.Kind === "navol") return <Link to={`/heatmap?platform=ontap&array=${enc(c.System)}`} title={`${c.ID} on ${c.System}`}>{label}</Link>;
   if (c.Kind === "sg") return <Link to={`/luns?group=${enc(`${c.System}/${c.ID}`)}`}>{label}</Link>;
   // PowerFlex volume names repeat across systems: the link names both.
   return <Link to={`/luns?pfvolume=${enc(`${c.System}/${c.ID}`)}`}>{label}</Link>;
@@ -51,11 +77,21 @@ function name(c: Consumer) {
 // Noisy neighbours: shared array resources under stress, the storage groups
 // or volumes that grew into them, and the ones slowed down.
 export function NeighboursPage() {
+  const [sp, setSp] = useSearchParams();
+  const type = sp.get("type") ?? "";
+  const setType = (t: string) => {
+    const n = new URLSearchParams(sp);
+    if (t) n.set("type", t); else n.delete("type");
+    setSp(n, { replace: true });
+  };
   const q = useQuery({ queryKey: ["neighbours"], queryFn: ({ signal }) => api<NeighboursResp>("/api/neighbours", signal), refetchInterval: 60_000 });
   if (q.isPending) return <Loading what="shared resources" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
-  const rs = d.Resources ?? [];
+  const all = d.Resources ?? [];
+  const pick = types.find((t) => t.key === type);
+  const rs = pick ? all.filter((r) => pick.kinds.includes(r.Kind)) : all;
+  const count = (kinds: Resource["Kind"][]) => all.filter((r) => kinds.includes(r.Kind)).length;
   const hurt = rs.reduce((a, r) => a + r.VictimsTotal, 0);
   return (
     <>
@@ -65,16 +101,23 @@ export function NeighboursPage() {
           <summary>How it's measured</summary>
           <p>Last 15 minutes. Grew: IOPS {d.IOPSJump}× its 7-day normal and 1,000 above it. Slowed: writes over {d.SlowMs} ms and {d.SlowRatio}× normal.</p>
           <p>
-            Looked at {num(d.Groups)} storage groups on {num(d.Arrays)} arrays and {num(d.Pools)} PowerFlex pools. Directors and ports come from zoning: the array ports each group's hosts are zoned to
+            Looked at {num(d.Groups)} storage groups on {num(d.Arrays)} arrays, {num(d.Pools)} PowerFlex pools, {num(d.Aggrs ?? 0)} NetApp aggregates and {num(d.ISLs ?? 0)} ISL ports. Directors and ports come from zoning: the array ports each group's hosts are zoned to
             {d.Unmapped ? ` (${num(d.Unmapped)} groups not zoned to ESXi hosts count on their array only)` : ""}.
           </p>
+          <p>Aggregate: its volumes, busy at 85% of its optimal point (Harvest headroom). ISL: the hosts on its switch zoned to a target on another switch; grew is their switch port use. SANset reads no FSPF routes, so every ISL of the switch counts.</p>
         </details>
       </div>
-      <StaleNote types={["aria", "unisphere", "powerflex"]} />
+      <StaleNote types={["aria", "unisphere", "powerflex", "mds"]} />
       {d.Errors?.length ? <p className="note warn">Some numbers are missing: {d.Errors.join("; ")}</p> : null}
+      <section className="pn st-bar" aria-label="Filters">
+        <div className="seg sm" role="group" aria-label="Resource type">
+          <button type="button" aria-pressed={!pick} onClick={() => setType("")}>All</button>
+          {types.map((t) => <button key={t.key} type="button" aria-pressed={pick?.key === t.key} onClick={() => setType(t.key)}>{t.label} <span className="muted">{count(t.kinds)}</span></button>)}
+        </div>
+      </section>
       {!rs.length && (
         <section className="pn nb-empty">
-          <p>Nothing to do. No shared port, director or pool is busy and slowing others.</p>
+          <p>{pick ? `Nothing to do on ${pick.label} resources.` : "Nothing to do. No shared port, director, pool, aggregate or ISL is busy and slowing others."}</p>
           <p className="note">Looked at {num(d.Groups)} storage groups on {num(d.Arrays)} arrays and {num(d.Pools)} PowerFlex pools.</p>
         </section>
       )}
@@ -87,6 +130,11 @@ function ResourceCard({ r }: { r: Resource }) {
   const bad = r.Stress?.Bad;
   const grew = r.Greedy.length > 0;
   const users = grew ? r.Greedy : r.Top;
+  const [who, one] = memberText[r.Platform] ?? ["Member", "member"];
+  const pct = r.Platform === "mds";
+  // Next step: when it started (heatmap), or the switch for an ISL.
+  const next = r.Platform === "mds" ? <Link className="btn xs" to={`/fabric/${enc(r.System)}`} title={`Switch ${r.System}`}>Switch</Link>
+    : <Link className="btn xs" to={r.Platform === "powermax" ? `/heatmap?array=${enc(r.System)}` : `/heatmap?platform=${r.Platform}&array=${enc(r.System)}`} title={`Latency heatmap of ${sys(r, r.Platform)}`}>Heatmap</Link>;
   return (
     <section className="pn nb-card fadein" aria-label={`${kindText[r.Kind]} ${r.ID}`}>
       <div className="ph">
@@ -95,24 +143,23 @@ function ResourceCard({ r }: { r: Resource }) {
         </h2>
         <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
           {r.Stress && <span className={`tag ${bad ? "crit" : "warn"}`} title={r.Stress.Unit === "ms" ? `Normal ${ms(r.Stress.Normal)}` : undefined}>{stressText(r)}</span>}
-          {/* Next step: when it started, and who else on the array is off normal. */}
-          <Link className="btn xs" to={`/heatmap?array=${enc(r.System)}`} title={`Latency heatmap of ${sys(r, r.Platform)}`}>Heatmap</Link>
+          {next}
         </span>
       </div>
       {/* The "(92% busy)" aside repeats the pill beside the title. */}
       <p className="nb-verdict">{r.Stress?.Unit === "%" ? verdictText(r.Verdict).replace(/\s*\(\d+% busy\)/, "") : verdictText(r.Verdict)}</p>
       <div className="nb-cols">
         <div>
-          <h3>{grew ? "Grew: the likely cause" : "Biggest users now"}<small>{num(r.Members)} {r.Platform === "powermax" ? "group" : "volume"}{r.Members === 1 ? " uses" : "s share"} it · {iops(r.IOPS)} IOPS</small></h3>
+          <h3>{grew ? "Grew: the likely cause" : "Biggest users now"}<small>{num(r.Members)} {one}{r.Members === 1 ? " uses" : "s share"} it{pct ? "" : ` · ${iops(r.IOPS)} IOPS`}</small></h3>
           <table className="fixed nb-tbl">
             <colgroup><col style={{ width: "38%" }} /><col style={{ width: "22%" }} /><col style={{ width: "14%" }} /><col style={{ width: "13%" }} /><col style={{ width: "13%" }} /></colgroup>
-            <thead><tr><th>{r.Platform === "powermax" ? "Storage group" : "Volume"}</th><th className="r">IOPS</th><th className="r">Normal</th><th className="r">Share</th><th className="r">VMs</th></tr></thead>
+            <thead><tr><th>{who}</th><th className="r" title={pct ? "The host's switch port use, last 15 minutes" : undefined}>{pct ? "Port use" : "IOPS"}</th><th className="r">Normal</th><th className="r">Share</th><th className="r">VMs</th></tr></thead>
             <tbody>
               {users.map((c) => (
                 <tr key={c.ID}>
                   <td>{name(c)}</td>
-                  <td className="r"><b>{iops(c.IOPS)}</b>{grew && <span className="nb-x warn"> {times(c.IOPS, c.IOPSNormal)}</span>}</td>
-                  <td className="r muted">{iops(c.IOPSNormal)}</td>
+                  <td className="r"><b>{load(c)}</b>{grew && <span className="nb-x warn"> {times(c.IOPS, c.IOPSNormal)}</span>}</td>
+                  <td className="r muted">{loadNormal(c)}</td>
                   <td className="r">{(c.Share * 100).toFixed(0)}%</td>
                   <td className="r">{c.VMs ? num(c.VMs) : "–"}</td>
                 </tr>
@@ -125,7 +172,7 @@ function ResourceCard({ r }: { r: Resource }) {
           <h3>Slowed: who suffers<small>{r.VictimsTotal > r.Victims.length ? `worst ${r.Victims.length} of ${num(r.VictimsTotal)}` : r.VictimsTotal ? `${num(r.VictimsTotal)}` : "none"}</small></h3>
           <table className="fixed nb-tbl">
             <colgroup><col style={{ width: "40%" }} /><col style={{ width: "28%" }} /><col style={{ width: "18%" }} /><col style={{ width: "14%" }} /></colgroup>
-            <thead><tr><th>{r.Platform === "powermax" ? "Storage group" : "Volume"}</th><th className="r" title="Write latency, last 15 minutes">Write</th><th className="r">Normal</th><th className="r">VMs</th></tr></thead>
+            <thead><tr><th>{who}</th><th className="r" title={pct ? "Mean write latency of the host's VMs, last 15 minutes" : "Write latency, last 15 minutes"}>Write</th><th className="r">Normal</th><th className="r">VMs</th></tr></thead>
             <tbody>
               {r.Victims.map((c) => (
                 <tr key={c.ID}>

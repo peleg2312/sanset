@@ -22,6 +22,9 @@ type Impact struct {
 	// Transit is set when a switch or port taken down carries ISLs: lanes
 	// that only pass through it are not counted (see transit).
 	Transit *Transit `json:",omitempty"`
+	// PowerFlex is set when the window takes down an SDS, a protection
+	// domain's SDS or a PowerFlex gateway (impact_pflex.go).
+	PowerFlex *PFImpact `json:",omitempty"`
 }
 
 // Transit says what an impact answer leaves out for ISLs. SANset reads no
@@ -51,10 +54,11 @@ type ImpactVM struct {
 //   - host: "vc/name"
 //   - arrayport: "array/FA-2D:4" (PowerMax), or a target WWPN (any array, e.g. a NetApp LIF)
 //   - director: "array/1D" or "array/FA-1D" (PowerMax front-end director)
+//   - sds, pfpd, pfpool, pfgateway: PowerFlex (see pflexKinds)
 type Element struct{ Kind, Value string }
 
 // ImpactKinds are the element kinds Impact knows.
-var ImpactKinds = []string{"switch", "port", "fabric", "fi", "host", "arrayport", "director"}
+var ImpactKinds = []string{"switch", "port", "fabric", "fi", "host", "arrayport", "director", "sds", "pfpd", "pfpool", "pfgateway"}
 
 // UnknownError says an element names nothing in the snapshot.
 type UnknownError struct{ Kind, Value string }
@@ -136,19 +140,18 @@ func (s *Snapshot) loadImpactBase(ctx context.Context) (*impactBase, error) {
 	}
 	// The same pairs as the VM page's targets (zonedWithAll), for every HBA.
 	err = s.each(ctx, `
-SELECT DISTINCT m1.wwpn, m2.wwpn, COALESCE((SELECT pp.array FROM pmax_ports pp WHERE pp.wwpn = m2.wwpn LIMIT 1),'')
+SELECT DISTINCT m1.wwpn, m2.wwpn, COALESCE((SELECT pp.array FROM pmax_ports pp WHERE pp.wwpn = m2.wwpn LIMIT 1),''),
+  COALESCE((SELECT na.cluster FROM ontap_lifs na WHERE na.wwpn = m2.wwpn),'')
 FROM hbas h JOIN zone_members m1 ON m1.wwpn = h.wwpn
 JOIN zone_members m2 ON m2.zone_id = m1.zone_id AND m2.wwpn != m1.wwpn
 WHERE NOT EXISTS (SELECT 1 FROM hbas x WHERE x.wwpn = m2.wwpn)
 ORDER BY m1.wwpn, m2.wwpn`, func(rs *sql.Rows) error {
 		var hba string
 		var t Target
-		if err := rs.Scan(&hba, &t.WWPN, &t.Array); err != nil {
+		if err := rs.Scan(&hba, &t.WWPN, &t.Array, &t.Cluster); err != nil {
 			return err
 		}
-		if t.Vendor = wwpnVendor(t.WWPN); t.Array != "" {
-			t.Vendor = "powermax"
-		}
+		t.setVendor()
 		b.zoned[hba] = append(b.zoned[hba], t)
 		return nil
 	})
@@ -303,13 +306,36 @@ func (s *Snapshot) ImpactMany(ctx context.Context, elems []Element) (*Impact, er
 		initiators: map[string]bool{}, targets: map[string]bool{}, hosts: map[int64]bool{}}
 	var names []string
 	kinds := map[string]bool{}
+	fc := 0
 	for _, e := range elems {
+		names = append(names, e.Kind+" "+e.Value)
+		if pflexKinds[e.Kind] {
+			continue
+		}
+		fc++
 		if err := s.resolve(ctx, e, d); err != nil {
 			return nil, err
 		}
-		names = append(names, e.Kind+" "+e.Value)
 		kinds[e.Kind] = true
 	}
+	pf, pfLost, pfWeak, err := s.pfImpact(ctx, elems)
+	if err != nil {
+		return nil, err
+	}
+	if fc == 0 {
+		im := &Impact{Target: strings.Join(names, ", "), PowerFlex: pf}
+		return im, s.addPFVMs(ctx, im, pfLost, pfWeak)
+	}
+	im, err := s.impactFC(ctx, d, kinds, names)
+	if err != nil {
+		return nil, err
+	}
+	im.PowerFlex = pf
+	return im, s.addPFVMs(ctx, im, pfLost, pfWeak)
+}
+
+// impactFC is the FC part of ImpactMany.
+func (s *Snapshot) impactFC(ctx context.Context, d *down, kinds map[string]bool, names []string) (*Impact, error) {
 	b, err := s.loadImpactBase(ctx)
 	if err != nil {
 		return nil, err
@@ -376,7 +402,14 @@ func (s *Snapshot) ImpactMany(ctx context.Context, elems []Element) (*Impact, er
 		if initHit(hba) {
 			st = cut
 		} else {
-			ts := targetsFor(&PathRow{Platform: platform, Array: array}, b.zoned[hba])
+			r := &PathRow{Platform: platform, Array: array}
+			if platform == "netapp" {
+				r.Array = ""
+				if array != "" {
+					r.NetApp = &NALUN{Cluster: array}
+				}
+			}
+			ts := targetsFor(r, b.zoned[hba])
 			hit := 0
 			for _, t := range ts {
 				if tgtHit(t.WWPN) {
@@ -407,12 +440,12 @@ func (s *Snapshot) ImpactMany(ctx context.Context, elems []Element) (*Impact, er
 	hj, _ := json.Marshal(ids)
 	platformOf := map[int64][2]string{}
 	err = s.each(ctx, `
-SELECT p.vm_id, p.lun_id, p.wwpn, p.host_id, l.pm_array, l.naa
+SELECT p.vm_id, p.lun_id, p.wwpn, p.host_id, l.pm_array, l.naa, l.sys
 FROM vm_paths p JOIN luns l ON l.id = p.lun_id
 WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, func(rs *sql.Rows) error {
 		var vm, lun, host int64
-		var wwpn, arr, naa string
-		if err := rs.Scan(&vm, &lun, &wwpn, &host, &arr, &naa); err != nil {
+		var wwpn, arr, naa, sys string
+		if err := rs.Scan(&vm, &lun, &wwpn, &host, &arr, &naa, &sys); err != nil {
 			return err
 		}
 		// A lane on an HBA logged in to no switch carries no I/O. When both
@@ -429,7 +462,7 @@ WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, fu
 			case arr != "":
 				pa = [2]string{"powermax", arr}
 			case NetAppSerial(naa) != "":
-				pa = [2]string{"netapp", ""}
+				pa = [2]string{"netapp", sys} // sys: the ONTAP cluster, when Harvest lists the LUN
 			}
 			platformOf[lun] = pa
 		}

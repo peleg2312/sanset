@@ -93,3 +93,20 @@ func TestDemoNetAppSizing(t *testing.T) {
 		t.Errorf("filter: %+v", g.Rows)
 	}
 }
+
+func TestShrinkGaps(t *testing.T) {
+	for _, c := range []struct {
+		snap, reserve, labels bool
+		want                  int
+	}{
+		{true, true, true, 0},
+		{false, true, true, 1},
+		{true, false, true, 1},
+		{true, true, false, 1},
+		{false, false, false, 3},
+	} {
+		if got := shrinkGaps(c.snap, c.reserve, c.labels); len(got) != c.want {
+			t.Errorf("shrinkGaps(%v,%v,%v) = %v, want %d gaps", c.snap, c.reserve, c.labels, got, c.want)
+		}
+	}
+}

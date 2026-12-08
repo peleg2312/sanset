@@ -163,3 +163,24 @@ func TestDeleteCheckHoldOnlyTightens(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 }
+
+// "Safe to unmask" needs OpenShift read: a worker node may use the device.
+func TestDeleteCheckSafeNeedsOpenShift(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		ocp   bool
+		want  string
+		holds int
+	}{
+		{"OpenShift read", true, "safe_to_unmask", 0},
+		{"OpenShift not read", false, "check_first", 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := &LUNDetail{LUNRow: LUNRow{Kind: KindNoHost}, PowerFlex: &PFVolume{System: "pflex-01"}, OpenShift: c.ocp}
+			got := deleteCheck(d)
+			if got.Verdict != c.want || len(got.Hold) != c.holds {
+				t.Errorf("%+v, want %s with %d holds", got, c.want, c.holds)
+			}
+		})
+	}
+}

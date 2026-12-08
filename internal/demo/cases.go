@@ -31,6 +31,7 @@ type PFPool struct {
 	IOPS, IOPSx                   float64
 	SlowSDS                       string  // SDS with a slow disk ("" = none)
 	SlowMs                        float64 // that disk's extra latency
+	SDSBase                       int     // its SDSs are sds-(SDSBase+1) to sds-(SDSBase+6) (pfnodes.go)
 }
 
 // NALun is an ONTAP LUN a demo VM uses as an RDM, as Harvest reports it.
@@ -158,7 +159,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		g.Hot, g.IOPSx = 4.8, 2.6
 		v.Hot = 5.6
 	}
-	if v := p.pick("pmax-group", "Storage group slow alone (SRDF/S, snapshots, write pending)", "group", false); v != nil {
+	if v := p.pick("pmax-group", "Storage group slow alone (snapshots, one hot LUN)", "group", false); v != nil {
 		group(v).Hot = 5.3
 		v.Hot = 5.8
 	}
@@ -319,6 +320,17 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	}
 	naCase("node", "ONTAP node past its optimal point (headroom)", NALun{Hot: 6, Node: "ntap-01-03"})
 	naCase("aggr", "ONTAP aggregate past its optimal point (headroom)", NALun{Hot: 5.5, Node: "ntap-01-04"})
+	// Noisy neighbours on that aggregate: a batch volume grew 4x into it and
+	// a database and a web volume slowed beside it (no VM on either: the page reads
+	// Harvest only).
+	for _, x := range []struct {
+		code      string
+		hot, iops float64
+		x         float64
+	}{{"aggr_batch", 0, 3500, 4}, {"aggr_db", 6, 1800, 0}, {"aggr_web", 7, 900, 0}} {
+		e.NALuns = append(e.NALuns, NALun{Cluster: naCluster, SVM: naSVM, Volume: "vol_" + x.code, LUN: x.code + "_01", Node: "ntap-01-04", Aggr: "aggr2_04",
+			Serial: fmt.Sprintf("%x", fmt.Sprintf("80Kq%08X", h32(x.code))), Base: 0.4, Hot: x.hot, IOPS: x.iops, IOPSx: x.x, Delay: naNormalDelay})
+	}
 	naCase("indirect", "I/O to the ONTAP node that does not own the LUN (ALUA)", NALun{Hot: 5, RemotePct: 45})
 	naCase("lun-load", "ONTAP LUN slow because its own IOPS grew", NALun{Hot: 5, IOPSx: 2.6})
 	naCase("lun", "ONTAP LUN slow, node and aggregate fine", NALun{Hot: 5.5})
@@ -341,6 +353,22 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		g := group(v)
 		g.Hot, g.IOKB = 4.6, 256
 		v.Hot = 5.2
+	}
+	// Picked after the rest: write pending takes a whole array, which the
+	// small browser demo has few of. Only writes wait: reads stay normal in the group and the VM.
+	if v := p.pick("pmax-write-pending", "Array cache near its write-pending limit: writes delayed, reads normal", "array", false); v != nil {
+		e.WPHot[v.Array] = 82
+		g := group(v)
+		g.Hot, g.ReadFlat = 4.8, true
+		v.Hot, v.ReadFlat = 5.6, true
+	}
+	if v := p.pick("pmax-srdf-sync", "SRDF/S: every write waits for the remote array", "group", false); v != nil {
+		g := group(v)
+		g.Hot, g.ReadFlat = 4.6, true
+		v.Hot, v.ReadFlat = 5.4, true
+		remote := e.Arrays[len(e.Arrays)-1]
+		e.SRDF = append(e.SRDF, SRDFInfo{Array: v.Array, SG: v.Group, Remote: remote, Group: 11, Label: "APP_SYNC", Mode: "Synchronous", State: "Synchronized"})
+		e.RDFSHot[v.Array+"/11"] = 4.2
 	}
 	return p.flowHot
 }
