@@ -7,6 +7,7 @@ const kinds: [kind: string[], label: string, need: keyof Present][] = [
   [["fe-port"], "front-end port", "PowerMax"],
   [["sds"], "SDS", "PowerFlex"],
   [["hba-crc", "hba-util"], "HBA", "VMware"],
+  [["pc-member"], "port-channel member", "MDS"],
 ];
 
 /** "Every host, front-end port and HBA is in line with its peers.", or a plain line when nothing was compared. */
