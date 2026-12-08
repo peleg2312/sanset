@@ -5,7 +5,8 @@ MCP tool `slow_vms_share`. Code: `internal/analysis/bubbleup.go`, `internal/topo
 `internal/api/bubbleup.go`.
 
 The slow VMs now (the same set as Home and the slow list) against all VMs, over every attribute of their path:
-vCenter, cluster, ESXi host, datastore, FI (UCS domain and side, else the export's FI), MDS switch, ISLs of
+vCenter, cluster, ESXi host, HBA driver and HBA firmware (with the model; from the kuparashit esx export when it has
+them, docs/multipath.md), datastore, FI (UCS domain and side, else the export's FI), MDS switch, ISLs of
 the host's switch (when its targets log in on another switch), PowerMax array, director and front-end port
 (only those the host is zoned to on the VM's own arrays), storage group, PowerFlex system and pool, ONTAP
 cluster, node and aggregate.
@@ -27,5 +28,5 @@ small integer lists; each answer is a count over them (a few ms for 3,000 slow V
 
 ## Not covered
 
-ESXi build, HBA model, driver and firmware: not in the vCenter exports. OpenShift nodes: PVs are not tied to
+ESXi build: not in the vCenter exports. OpenShift nodes: PVs are not tied to
 VMs in the topology.
