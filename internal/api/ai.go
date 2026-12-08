@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -85,7 +86,8 @@ func (s *Server) applyAI(a config.AI) {
 	}
 	s.aiMu.Lock()
 	defer s.aiMu.Unlock()
-	if s.aiConf != nil && *s.aiConf == a {
+	if s.aiConf != nil && sameGateway(*s.aiConf, a) {
+		s.aiConf = &a // only the switches changed: the client stays
 		return
 	}
 	first := s.aiConf == nil
@@ -132,6 +134,12 @@ func (s *Server) aiRoutes(mux *http.ServeMux) {
 		}
 		pr := s.presentOrAll()
 		ex := askExamplesFor(pr)
+		if s.demoMode() {
+			ex = append([]string{demoAIQuestion}, ex...)
+		}
+		if !s.aiOn(FeatAsk) {
+			model = "" // AI switched off for Ask: built-in answers
+		}
 		out := map[string]any{"Model": model, "Examples": ex}
 		if s.brainReady() {
 			b := s.brainBundle()
@@ -144,6 +152,7 @@ func (s *Server) aiRoutes(mux *http.ServeMux) {
 		writeJSON(w, out)
 	})
 	mux.HandleFunc("POST /api/ai/ask", s.aiAsk)
+	mux.HandleFunc("GET /api/ai/activity", s.aiActivity)
 }
 
 var askExamples = []string{
@@ -269,6 +278,9 @@ type askResp struct {
 	Note   string    `json:",omitempty"`
 	Table  *AskTable `json:",omitempty"` // a list answer: the UI draws the live table
 	Chart  *AskChart `json:",omitempty"` // a time-series answer: the query and what it returned
+	// Guard: numbers and names in the model's answer that no tool result
+	// holds (internal/aiguard); the UI marks them "not found in the data".
+	Guard *GuardView `json:",omitempty"`
 }
 
 func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
@@ -281,17 +293,29 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	if len(in.History) > 10 {
 		in.History = in.History[len(in.History)-10:]
 	}
+	// What the model was given: the question, the conversation and every
+	// tool result. The guard checks the answer against it.
+	var evMu sync.Mutex
+	evidence := []string{in.Question}
+	for _, t := range in.History {
+		evidence = append(evidence, t.Text)
+	}
 	run := func(ctx context.Context, name string, a map[string]any) (string, bool) {
 		text, isErr, err := s.runAITool(ctx, name, a)
 		countCall("assistant", name, isErr || err != nil)
 		if err != nil {
 			return "SANset could not answer: " + err.Error(), true
 		}
+		evMu.Lock()
+		evidence = append(evidence, text)
+		evMu.Unlock()
 		return text, isErr
 	}
+	rctx := withAIUser(r.Context(), s.requestUser(r))
 	asst := s.assistant()
-	if asst == nil || asst.Model == nil {
-		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	askOn, tabOn := s.aiOn(FeatAsk), s.aiOn(FeatAskTables)
+	if asst == nil || asst.Model == nil || !askOn && !tabOn {
+		ctx, cancel := context.WithTimeout(rctx, 60*time.Second)
 		defer cancel()
 		if out, ok := s.askTabular(ctx, in.Question); ok {
 			writeJSON(w, out)
@@ -305,14 +329,22 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer asst.release()
-	ctx, cancel := context.WithTimeout(r.Context(), askTimeout)
+	ctx, cancel := context.WithTimeout(rctx, askTimeout)
 	defer cancel()
 	// A list or time-series question: the model compiles it, SANset runs it.
-	if looksTabular(in.Question) {
+	if tabOn && looksTabular(in.Question) {
 		if out, ok := s.askCompiled(ctx, in.Question); ok {
 			writeJSON(w, out)
 			return
 		}
+	}
+	if !askOn { // Ask answers switched off in Settings: SANset's own
+		out, ok := s.askTabular(ctx, in.Question)
+		if !ok {
+			out = s.askPlain(ctx, in.Question, run)
+		}
+		writeJSON(w, out)
+		return
 	}
 	turns := make([]ChatTurn, 0, len(in.History)+1)
 	for _, t := range in.History {
@@ -322,9 +354,15 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	turns = append(turns, ChatTurn{"user", in.Question})
 	t0 := time.Now()
+	if bp := s.brainPrompt(); bp != "" {
+		evidence = append(evidence, bp)
+	}
+	ctx, rec := s.startAIRun(ctx, FeatAsk, asst.Model.Name(), in.Question)
 	ans, steps, err := asst.Model.Agent(ctx, askSystem+s.brainPrompt(), turns, s.aiTools(), run)
 	slog.Info("ai ask", "steps", len(steps), "ms", time.Since(t0).Milliseconds(), "err", err)
 	if err != nil {
+		rec.run.Fallback = true
+		rec.finish("", steps, err, nil)
 		// The model may have used up the whole 3 minutes: the basic answer
 		// gets its own minute (it is not given an expired context).
 		pctx, pcancel := context.WithTimeout(context.WithoutCancel(r.Context()), 60*time.Second)
@@ -342,7 +380,11 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	if steps == nil {
 		steps = []Step{}
 	}
-	writeJSON(w, askResp{Answer: ans, Steps: steps, By: asst.Model.Name()})
+	evMu.Lock()
+	guard := s.guardText(ctx, FeatAsk, ans, evidence)
+	evMu.Unlock()
+	rec.finish(ans, steps, nil, guard)
+	writeJSON(w, askResp{Answer: ans, Steps: steps, By: asst.Model.Name(), Guard: guard})
 }
 
 var reToken = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9_.:\-/]*[A-Za-z0-9]`)
@@ -350,6 +392,9 @@ var reToken = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9_.:\-/]*[A-Za-z0-9]`)
 // askPlain answers without a model: pick the intent from keywords, find the
 // object the question names with search, and run the matching tool.
 func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp {
+	if out, ok := s.askDemoAI(ctx, q, run); ok {
+		return out
+	}
 	out := askResp{By: "sanset", Steps: []Step{}}
 	lq := strings.ToLower(q)
 	has := func(words ...string) bool {

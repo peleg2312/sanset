@@ -227,7 +227,7 @@ func (s *Server) mcpCall(r *http.Request, client string, req rpcReq) (any, *rpcE
 			return toolResult("too many calls at once from this client; wait for one to finish", true), nil
 		}
 		t0 := time.Now()
-		text, isErr, err := s.RunTool(r.Context(), p.Name, p.Arguments)
+		text, isErr, err := s.RunTool(withAIUser(r.Context(), "mcp:"+client), p.Name, p.Arguments)
 		ms := time.Since(t0).Milliseconds()
 		argJSON, _ := json.Marshal(p.Arguments)
 		slog.Info("mcp call", "client", client, "tool", p.Name, "args", string(argJSON), "ms", ms, "bytes", len(text), "error", isErr)

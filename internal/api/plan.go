@@ -104,7 +104,7 @@ func (s *Server) planRoutes(mux *http.ServeMux) {
 			writeErr(w, http.StatusBadRequest, errors.New("send {Text}: the change plan"))
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(withAIUser(r.Context(), s.requestUser(r)), 2*time.Minute)
 		defer cancel()
 		out, err := s.CheckPlan(ctx, in.Text)
 		if err != nil {
@@ -139,9 +139,13 @@ func (s *Server) CheckPlan(ctx context.Context, text string) (*PlanResp, error) 
 	}
 	out := &PlanResp{ParsedBy: "sanset"}
 	var steps []PlanStep
-	if asst := s.assistant(); asst != nil && asst.Model != nil {
+	if asst := s.assistant(); asst != nil && asst.Model != nil && s.aiOn(FeatChangePlan) {
 		if asst.acquire() {
-			steps, err = s.modelSteps(ctx, asst, text, names)
+			// The model only splits the text; SANset resolves every name
+			// and gives every verdict, so there is no model text to guard.
+			rctx, rec := s.startAIRun(ctx, FeatChangePlan, asst.Model.Name(), text)
+			steps, err = s.modelSteps(rctx, asst, text, names)
+			rec.finish(fmt.Sprintf("%d steps", len(steps)), nil, err, nil)
 			asst.release()
 		} else {
 			err = errBusy

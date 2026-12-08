@@ -131,12 +131,12 @@ func CheckWith(answer string, evidence []string, o Options) Result {
 			if !ok {
 				continue
 			}
-			if m[4] >= 0 && s[m[4]:m[5]] != "" { // 36k
-				switch strings.ToLower(s[m[4]:m[5]]) {
+			if m[4] >= 0 && s[m[4]:m[5]] != "" { // 36k: rounded to thousands
+				switch s[m[4]:m[5]] {
 				case "k":
-					v *= 1e3
-				case "m":
-					v *= 1e6
+					v, dec = v*1e3, dec-3
+				case "M":
+					v, dec = v*1e6, dec-6
 				}
 			}
 			after := strings.ToLower(strings.TrimSpace(s[m[1]:min(len(s), m[1]+6)]))
@@ -367,12 +367,9 @@ func unitOf(u string) unit {
 // hasNumber: v as written (dec decimals) in unit u, against the evidence.
 // same holds the numbers seen so far in this sentence (for ratios).
 func (e *evidence) hasNumber(v float64, dec int, u unit, same []float64) bool {
-	// Half a step of the last digit written, and 1% for prose rounding ("about 1.6 TiB").
-	tol := 0.5*math.Pow(10, -float64(dec)) + 1e-9
-	tol = math.Max(tol, math.Abs(v)*0.01)
-	if u.dim == "" && dec == 0 && v >= 1000 {
-		tol = math.Max(tol, math.Abs(v)*0.005) // "36,180" or "36k"
-	}
+	// Half a step of the last digit written: 12.3 holds 12.25 to 12.35,
+	// 36k holds 35,500 to 36,500.
+	tol := 0.5*math.Pow(10, -float64(dec)) + 1e-9*math.Max(1, math.Abs(v))
 	for _, a := range u.alts {
 		if e.near(v*a, tol*a) {
 			return true
