@@ -1,3 +1,4 @@
+import { smooth } from "../base";
 import { Fragment, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -83,7 +84,7 @@ export function SourcesPage() {
   useEffect(() => {
     if (!loaded || !open) return;
     const bad = q.data.Sources.find((x) => x.Type === open && (x.Status === "failing" || x.Status === "late"));
-    if (bad) requestAnimationFrame(() => document.getElementById(`src-${bad.Name}`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    if (bad) requestAnimationFrame(() => document.getElementById(`src-${bad.Name}`)?.scrollIntoView({ block: "center", behavior: smooth() }));
   }, [loaded, open]);
   if (q.isPending) return <Loading what="sources" />;
   if (q.isError) return <Failed error={q.error} />;
@@ -109,7 +110,7 @@ export function SourcesPage() {
   const toggle = (t: string) => set({ open: isOpen(t) ? (status ? "-" : "") : t });
   const show = (x: SourceStatus) => {
     set({ open: x.Type });
-    requestAnimationFrame(() => document.getElementById(`src-${x.Name}`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    requestAnimationFrame(() => document.getElementById(`src-${x.Name}`)?.scrollIntoView({ block: "center", behavior: smooth() }));
   };
   const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["stale", "Stale numbers", count("stale")], ["healthy", "Healthy", count("healthy")]];
   return (
