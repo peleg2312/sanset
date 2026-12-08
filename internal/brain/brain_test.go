@@ -52,15 +52,15 @@ func TestSampleBundle(t *testing.T) {
 // under another folder, .mcp.json at the root.
 func TestOtherLayouts(t *testing.T) {
 	files := map[string][]byte{
-		".mcp.json":                      []byte(`{"mcpServers":{"powermax":{"type":"http","url":"https://pmax.corp/mcp","headers":{"Authorization":"Bearer x"}},"mds":{"url":"http://mds/mcp","headers":{"Authorization":"Bearer ${MDS_TOKEN}"}}}}`),
-		"claude/skills/zoning/SKILL.md":  []byte("---\nname: zoning-audit\ndescription: Audit zoning\n---\nsteps"),
-		"claude/skills/zoning/ref/a.md":  []byte("# ref"),
-		"claude/agents/pm.md":            []byte("---\nname: pm\ndescription: PowerMax\n---\nbody"),
-		"claude/agents/README.md":        []byte("# agents"),
-		"memory/learned/2026-12-01.md":   []byte("# learned\nFA 1D:4 busy"),
-		"memory/CLAUDE.md":               []byte("# rules"),
-		"hooks/hooks.json":               []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"learn.py"}]}]}}`),
-		"tools/huge.whl":                 []byte("binary"),
+		".mcp.json":                     []byte(`{"mcpServers":{"powermax":{"type":"http","url":"https://pmax.corp/mcp","headers":{"Authorization":"Bearer x"}},"mds":{"url":"http://mds/mcp","headers":{"Authorization":"Bearer ${MDS_TOKEN}"}}}}`),
+		"claude/skills/zoning/SKILL.md": []byte("---\nname: zoning-audit\ndescription: Audit zoning\n---\nsteps"),
+		"claude/skills/zoning/ref/a.md": []byte("# ref"),
+		"claude/agents/pm.md":           []byte("---\nname: pm\ndescription: PowerMax\n---\nbody"),
+		"claude/agents/README.md":       []byte("# agents"),
+		"memory/learned/2026-12-01.md":  []byte("# learned\nFA 1D:4 busy"),
+		"memory/CLAUDE.md":              []byte("# rules"),
+		"hooks/hooks.json":              []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"learn.py"}]}]}}`),
+		"tools/huge.whl":                []byte("binary"),
 	}
 	b, err := FromFiles(files, "", 0)
 	if err != nil {

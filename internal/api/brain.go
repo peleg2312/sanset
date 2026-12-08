@@ -138,11 +138,11 @@ type brainView struct {
 	TokenWhere string    // where Settings writes it ("" = not from the screen)
 	Bundle     *struct {
 		Project, Ref, Commit, Message, Author, Plugin, Name, Version, Description, TeamTitle string
-		CommittedAt                                                                         time.Time
-		Layout                                                                              brain.Layout
-		Skipped                                                                             int
-		Bytes                                                                               int64
-		Counts                                                                              map[string]int
+		CommittedAt                                                                          time.Time
+		Layout                                                                               brain.Layout
+		Skipped                                                                              int
+		Bytes                                                                                int64
+		Counts                                                                               map[string]int
 	} `json:",omitempty"`
 	Skills  []brainFileView
 	Agents  []brainFileView
@@ -181,11 +181,11 @@ func (s *Server) getBrain(w http.ResponseWriter, r *http.Request) {
 	if b := rt.Bundle(); b != nil {
 		v := &struct {
 			Project, Ref, Commit, Message, Author, Plugin, Name, Version, Description, TeamTitle string
-			CommittedAt                                                                         time.Time
-			Layout                                                                              brain.Layout
-			Skipped                                                                             int
-			Bytes                                                                               int64
-			Counts                                                                              map[string]int
+			CommittedAt                                                                          time.Time
+			Layout                                                                               brain.Layout
+			Skipped                                                                              int
+			Bytes                                                                                int64
+			Counts                                                                               map[string]int
 		}{Project: b.Project, Ref: b.Ref, Commit: b.Commit, Message: b.Message, Author: b.Author, Plugin: b.Plugin, Name: b.Name, Version: b.Version,
 			Description: b.Description, TeamTitle: b.TeamTitle, CommittedAt: b.CommittedAt, Layout: b.Layout, Skipped: b.Skipped, Bytes: b.Bytes, Counts: map[string]int{}}
 		for _, f := range b.Files {
