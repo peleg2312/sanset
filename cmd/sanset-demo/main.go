@@ -67,6 +67,7 @@ func main() {
 	fmt.Fprintf(&cfg, "  settings: {editors: everyone, file: %q}\n", filepath.Join(filepath.Dir(db), "settings.yaml"))
 	// Settings > System: made-up upgrades (a history, and a ~20 s run for any upload).
 	cfg.WriteString("  upgrade: {demo: true}\n")
+	cfg.WriteString("  advisories: {demo: true}\n") // a sample advisory pack (docs/advisories.md)
 	cfg.WriteString("  owners:\n")
 	for _, o := range demo.OwnerRules {
 		fmt.Fprintf(&cfg, "    - {match: %q, owner: %q}\n", o.Match, o.Owner)
