@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
 )
 
@@ -329,8 +330,18 @@ func (col *Collector) fetch(ctx context.Context, ids []string, begin, end time.T
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, col.c.src.Budget.MaxSessions)
 	for _, b := range batches {
-		wg.Add(1)
 		sem <- struct{}{}
+		mu.Lock()
+		stop := httpx.IsUnavailable(err)
+		mu.Unlock()
+		if stop {
+			// Aria answered 503, also after retries: the other batches
+			// would meet the same answer. They count as not done; the
+			// window stays and the next cycle asks again.
+			<-sem
+			break
+		}
+		wg.Add(1)
 		go func(b []string) {
 			defer wg.Done()
 			defer func() { <-sem }()
