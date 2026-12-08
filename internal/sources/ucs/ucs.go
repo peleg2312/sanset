@@ -33,6 +33,7 @@ import (
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/probe"
 	"github.com/peleg2312/sanset/internal/sched"
+	"github.com/peleg2312/sanset/internal/sources"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 )
 
@@ -411,6 +412,60 @@ type Collector struct {
 	invs   []*Inventory
 	invAt  time.Time
 	hashes map[string]string // file -> hash of what was saved
+	// last good inventory per file, and how many reads in a row a domain
+	// was missing from Central's answer.
+	good    map[string]*Inventory
+	missing map[string]int
+	guard   sources.Guard
+}
+
+// guardRead keeps the last good inventory of a domain that came back with
+// no vHBAs or less than half of them, and of a domain missing from this
+// read, until that repeats sources.ConfirmReads reads in a row. Only then is
+// the domain's file replaced or removed.
+func (col *Collector) guardRead(invs []*Inventory) []*Inventory {
+	src := col.c.src.Name
+	if col.good == nil {
+		col.good, col.missing = map[string]*Inventory{}, map[string]int{}
+		if col.Dir != "" { // after a restart, what an earlier run saved
+			saved, _ := LoadDir(col.Dir)
+			for _, inv := range saved {
+				if inv.Source == src || (inv.Source == "" && inv.Domain == src) {
+					col.good[inv.File()] = inv
+				}
+			}
+		}
+	}
+	seen := map[string]bool{}
+	out := make([]*Inventory, 0, len(invs))
+	for _, inv := range invs {
+		f := inv.File()
+		seen[f] = true
+		delete(col.missing, f)
+		if p := col.good[f]; p != nil && !col.guard.Allow(config.TypeUCS, inv.Domain, "vhbas", len(p.VHBAs), len(inv.VHBAs)) {
+			inv = p
+		}
+		col.good[f] = inv
+		out = append(out, inv)
+	}
+	if col.c.src.UCS.Mode != config.UCSManager {
+		for f, p := range col.good {
+			if seen[f] {
+				continue
+			}
+			col.missing[f]++
+			if n := col.missing[f]; n < sources.ConfirmReads {
+				sources.Problem(config.TypeUCS, p.Domain, "domain_missing_kept", fmt.Sprintf("domain %s missing from computeSystem (read %d of %d); last good kept", p.Domain, n, sources.ConfirmReads))
+				out = append(out, p)
+				continue
+			}
+			sources.Problem(config.TypeUCS, p.Domain, "domain_removed", fmt.Sprintf("domain %s missing %d reads in a row; removed", p.Domain, col.missing[f]))
+			delete(col.good, f)
+			delete(col.missing, f)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Domain < out[j].Domain })
+	return out
 }
 
 // NewCollector wraps a client.
@@ -434,6 +489,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	if col.invs == nil || now.Sub(col.invAt) >= time.Hour {
 		var invs []*Inventory
 		if invs, err = col.c.ReadInventory(ctx, now); err == nil {
+			invs = col.guardRead(invs)
 			col.invs, col.invAt = invs, now
 			if len(invs) > 0 {
 				metrics.SourceInfo(config.TypeUCS, col.c.src.Name, invs[0].Version)
