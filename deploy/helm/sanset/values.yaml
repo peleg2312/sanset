@@ -136,6 +136,8 @@ api:
     editors: admins   # admins | everyone (labs without sign-in) | nobody
 
 victoriametrics:
+  # Simpler: enter the URL on Settings > Metrics database (live, no helm; the
+  # built-in keeps a copy). Nothing set = built-in, as below.
   # Use a VictoriaMetrics you already run instead of the two bundled ones.
   # SANset then deploys no VictoriaMetrics and no vmauth. vmagent stays: it
   # keeps the on-disk queue (nothing is lost while your VictoriaMetrics is
@@ -243,6 +245,7 @@ harvest:
   #   extra: {use_insecure_tls: false}   # any other Harvest poller key
   pollers: []
   # Harvest you already run. Leave pollers empty so the chart starts none.
+  # Or set its exporters or its database URL on Settings > Metrics database (live).
   # If its metrics already reach the VictoriaMetrics SANset reads, set
   # nothing more. Otherwise list its Prometheus exporter addresses here and
   # SANset's vmagent scrapes them (GET /metrics only, never ONTAP).
