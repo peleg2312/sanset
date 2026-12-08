@@ -8,6 +8,7 @@ import { useUrlState } from "../components/urlState";
 import { MetricsTab, type MetricsView } from "./SettingsMetrics";
 import { UpgradeSection } from "./SettingsUpgrade";
 import { BrainTab, type BrainSetting } from "./SettingsBrain";
+import { AIActivityTab, AI_FEATURES } from "./SettingsAI";
 import "./settings.css";
 import { Purpose } from "../components/Purpose";
 import { anyDirty, leavesInApp, LEAVE_TEXT, okToLeave } from "./unsaved";
@@ -24,7 +25,7 @@ type SourceSetting = {
 type OwnerRule = { Match: string; On: string; Owner: string };
 type GoldenRule = { name: string; match: string; fabric?: string };
 type Thresholds = Record<ThKey, number>;
-type AISetting = { base_url: string; model: string; key_header: string; insecure_skip_verify?: boolean };
+type AISetting = { base_url: string; model: string; key_header: string; insecure_skip_verify?: boolean; off?: boolean; disabled_features?: string[] | null };
 type Change = { at: string; user: string; what: string };
 type AuthSetting = { ldap_urls: string[]; domain: string; group: string; admin_group: string; base_dn: string; start_tls: boolean; ca_file: string; insecure_skip_verify: boolean; allow_plain_ldap: boolean };
 type AuthView = AuthSetting & { on: boolean; can_edit: boolean; why?: string };
@@ -54,7 +55,8 @@ const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "dates", label: "End dates", purpose: "Licences and support contracts to warn about before they end (with the certificates SANset sees itself)." },
   { id: "golden", label: "Golden rules", purpose: "Switch config sections that every MDS switch (or every switch of one fabric) must have alike." },
   { id: "metrics", label: "Metrics database", purpose: "Built-in or external VictoriaMetrics, and where Harvest comes from. Applies live." },
-  { id: "ai", label: "AI gateway", purpose: "The on-site model behind Ask SANset and Check a change." },
+  { id: "ai", label: "AI gateway", purpose: "The on-site model behind Ask SANset and Check a change, and which features may use it." },
+  { id: "aiactivity", label: "AI activity", purpose: "Every model call: who asked, tokens, tools, and values not found in the data." },
   { id: "brain", label: "Brain", purpose: "The storage team's Claude Code brain in GitLab: skills, notes and MCP servers for Ask SANset." },
   { id: "signin", label: "Sign-in", purpose: "Who may sign in with Active Directory, and who may change settings." },
   { id: "system", label: "System", purpose: "The installed version and its upgrades, and what is set at install in config.yaml." },
@@ -149,6 +151,7 @@ export function SettingsPage() {
         {tab === "golden" && <GoldenTab s={s} ro={ro} save={(v) => save("golden", v)} reset={resetLink("golden")} />}
         {tab === "metrics" && <MetricsTab v={s.metrics} ro={ro} demo={s.demo} save={(v) => save("metrics", v)} reset={resetLink("metrics")} />}
         {tab === "ai" && <AITab s={s} ro={ro} save={(v) => save("ai", v)} reset={resetLink("ai")} />}
+        {tab === "aiactivity" && <AIActivityTab />}
         {tab === "brain" && <BrainTab v={s.brain} ro={ro} demo={s.demo} save={(v) => save("brain", v)} reset={resetLink("brain")} />}
         {tab === "signin" && <SignInTab s={s} save={(v) => save("auth", v)} />}
         {tab === "system" && <SystemTab s={s} />}
@@ -665,6 +668,16 @@ function AITab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: AIS
           <div><span className={`tag ${s.ai_key ? "ok" : "info"}`} title={s.ai_key ? "api.ai.key_file in config.yaml" : "Fine for a gateway that takes no key"}>{s.ai_key ? "set in config.yaml" : "none"}</span></div>
         </Field>
         {s.ai_key && <Field label="Key header" group><div className="seg sm">{["x-api-key", "bearer"].map((h) => <button key={h} type="button" disabled={ro} aria-pressed={(d.draft.key_header || "x-api-key") === h} onClick={() => d.setDraft({ ...d.draft, key_header: h })}>{h}</button>)}</div>
+        </Field>}
+        <Field label="AI" group hint="off: SANset's own answers everywhere, no model call">
+          <div className="seg sm">{[false, true].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={!!d.draft.off === v} onClick={() => d.setDraft({ ...d.draft, off: v })}>{v ? "off" : "on"}</button>)}</div>
+        </Field>
+        {!d.draft.off && <Field label="Features" group wide hint="unticked: SANset's own answer for that feature">
+          <div className="set-ai-feat">{AI_FEATURES.map((f) => {
+            const offs = d.draft.disabled_features ?? [];
+            const on = !offs.includes(f.key);
+            return <label key={f.key} className="chk"><input type="checkbox" disabled={ro} checked={on} onChange={() => d.setDraft({ ...d.draft, disabled_features: on ? [...offs, f.key].sort() : offs.filter((x) => x !== f.key) })} /> {f.label}</label>;
+          })}</div>
         </Field>}
         {d.draft.base_url.startsWith("https://") && <Field label="Certificate" group><div className="seg sm">{[false, true].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={!!d.draft.insecure_skip_verify === v} onClick={() => d.setDraft({ ...d.draft, insecure_skip_verify: v })}>{v ? "don't check" : "check"}</button>)}</div>
         </Field>}

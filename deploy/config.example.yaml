@@ -18,6 +18,8 @@ api:
     domain: example.local
     group: SANset Users
     ca_file: /etc/sanset/ca/internal-ca.pem
+    # off: true                                 # AI off: no model call anywhere (also on Settings)
+    # disabled_features: [incident_titles]      # ask, ask_tables, change_plan, alert_drafts, incident_titles
     session_key_file: /etc/sanset/session/session-key
   # Owner of each storage group on the Capacity page, from its name; first match wins.
   # Without rules: the name minus SG_ and _RDM. No match: the cluster or namespace that uses it.
