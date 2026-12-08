@@ -87,7 +87,7 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
     k: "disks", label: "Disks visible", tone: lost.length ? "crit" : blind.length ? "warn" : disks.length ? "ok" : "none",
     text: lost.length ? `The host does not see ${lost.length} of its ${disks.length} disks`
       : blind.length ? `${blind.length} of ${disks.length} disks missing on some routes`
-        : disks.length ? `The host sees all ${disks.length} disk${disks.length > 1 ? "s" : ""}` : "No SAN disks",
+        : disks.length === 1 ? "The host sees its disk" : disks.length ? `The host sees all ${disks.length} disks` : "No SAN disks",
     onOpen: () => open("disks"), open: "Disks",
   });
   checks.push({

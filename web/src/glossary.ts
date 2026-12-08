@@ -51,6 +51,10 @@ const g: Record<string, Entry> = {
   peak: { term: "Peak", text: "The worst moment: short spikes that an average hides." },
   outstanding: { term: "Queued I/O", text: "Reads and writes waiting their turn. A long queue means the disks cannot keep up." },
   cpuready: { term: "CPU ready", text: "Time the VM waited for a CPU. High CPU ready feels like slowness but is not storage." },
+  ect: { term: "ECT", text: "Exchange completion time: how long one I/O takes end to end, as the SAN switch measures it." },
+  dal: { term: "DAL", text: "Data access latency: the array's share of that time, from the switch's view." },
+  vmminus: { term: "VM minus array", text: "Time added before the storage array: in the guest OS, the ESXi host and the SAN network. High means the array is not the cause." },
+  utilisation: { term: "Utilisation", text: "How full a link or port is, as a share of its speed. Near 100% it queues traffic." },
   snapshot: { term: "Snapshot", text: "A point-in-time copy kept by the array. Many snapshots can make writes slower." },
 };
 
@@ -91,6 +95,11 @@ const auto: [RegExp, string][] = [
   [/\bPVCs?\b/, "pvc"],
   [/\bsnapshots?\b|\bSnapVX\b/i, "snapshot"],
   [/\bCPU ready\b/i, "cpuready"],
+  [/\boutstanding I\/O\b|\bqueued I\/O\b/i, "outstanding"],
+  [/\bECT\b/, "ect"],
+  [/\bDAL\b/, "dal"],
+  [/\bVM minus array\b/i, "vmminus"],
+  [/\butili[sz]ation\b/i, "utilisation"],
 ];
 
 export type Piece = string | { text: string; k: string };

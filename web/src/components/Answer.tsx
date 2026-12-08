@@ -40,7 +40,7 @@ export function Answer({ tone, headline, lines, checks, label = "In plain words"
         <ul className="ans-checks" aria-label="What SANset checked">
           {checks.map((c) => (
             <li key={c.k} className={c.tone}>
-              <span className={`ck ${c.tone}`} aria-label={toneWord[c.tone]}>{mark[c.tone]}</span>
+              <span className={`amk ${c.tone}`} aria-label={toneWord[c.tone]}>{mark[c.tone]}</span>
               <span className="ck-l">{c.label}</span>
               <span className="ck-t">{c.text}</span>
               {c.to?.startsWith("#") ? <a className="ck-go" href={c.to}>{c.open ?? "Open"}</a>
@@ -67,7 +67,7 @@ export function PathStrip({ stops, label = "The path to its storage, simply" }: 
       {stops.map((s) => {
         const body = (
           <>
-            <span className="ps-t">{s.term ? <Term k={s.term}>{s.title}</Term> : s.title}<span className={`ck ${s.tone}`} aria-label={toneWord[s.tone]}>{mark[s.tone]}</span></span>
+            <span className="ps-t">{s.term ? <Term k={s.term}>{s.title}</Term> : s.title}<span className={`amk ${s.tone}`} aria-label={toneWord[s.tone]}>{mark[s.tone]}</span></span>
             <span className="ps-n" title={s.name}>{s.name}</span>
             {s.lanes ? (
               <span className="ps-lanes">

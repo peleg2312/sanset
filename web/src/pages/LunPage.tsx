@@ -19,6 +19,7 @@ import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveCheck } from "../components/LiveCheck";
 import { Select } from "../components/Select";
 import { PathStrip } from "../components/Answer";
+import { Plain } from "../components/Term";
 import { LunAnswer, lunStops, type LunFacts } from "./LunAnswer";
 
 const verdicts: Record<string, [string, string]> = {
@@ -150,8 +151,8 @@ function LayerTable({ ls, children }: { ls: Layer[]; children?: ReactNode }) {
       <tbody>
         {ls.map((l, i) => (
           <tr key={i} className={l.primary ? "hot" : undefined}>
-            <td><b>{l.name}</b><span className="sub">{l.where}</span></td>
-            <td>{l.measure}{l.note && <span className="sub">{l.note}</span>}</td>
+            <td><b><Plain text={l.name} /></b><span className="sub">{l.where}</span></td>
+            <td><Plain text={l.measure} />{l.note && <span className="sub">{l.note}</span>}</td>
             <td className={`n ${l.primary ? "crit" : l.st === "crit" ? "warn" : ""}`}>{l.now}</td>
             <td className="n">{l.normal}</td>
             <td><Mark st={l.st} primary={l.primary} /></td>

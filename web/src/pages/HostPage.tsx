@@ -13,6 +13,7 @@ import { Purpose } from "../components/Purpose";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { ObjectNotes } from "../components/Memory";
 import { PathStrip } from "../components/Answer";
+import { Term } from "../components/Term";
 import { HostAnswer, hostStops } from "./HostAnswer";
 
 const HOST_PURPOSE = "One ESXi host: its HBAs, both fabrics, its VMs, and if it is safe to reboot.";
@@ -145,7 +146,7 @@ export function HostPage() {
           <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">needs one working HBA per fabric</span></div>
           <div className="scroll">
             <table>
-              <thead><tr><th>HBA</th><th>Fabric</th><th>Logged in</th><th title="UCS fabric interconnect">FI</th><th>Switch port</th><th className="n" title={`Of the ${num(d.UsedLUNs)} LUNs this host's VMs use`}>LUNs seen</th></tr></thead>
+              <thead><tr><th><Term k="hba">HBA</Term></th><th><Term k="fabric">Fabric</Term></th><th>Logged in</th><th><Term k="fi">FI</Term></th><th>Switch port</th><th className="n" title={`Of the ${num(d.UsedLUNs)} LUNs this host's VMs use`}>LUNs seen</th></tr></thead>
               <tbody>
                 {states.map(({ hop, ok, why, short }) => {
                   const ph = hop.Switch ? portHealth(hop, oq.data, cq.data) : null;
