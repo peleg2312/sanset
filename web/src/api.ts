@@ -565,6 +565,7 @@ export type HealthKindName = "powermax" | "powerflex" | "netapp" | "switch" | "h
 export type HealthColor = "good" | "fair" | "poor";
 export type HealthDeduction = {
   Category: string; Severity: "crit" | "warn" | "info"; Points: number; Rule: string; Title: string; Detail: string; Link: string;
+  Triage?: TriageState;
 };
 export type HealthScore = {
   Kind: HealthKindName; Name: string; Label: string; Link: string; Score: number; Color: HealthColor; Worst: string;

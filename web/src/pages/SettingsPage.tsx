@@ -27,9 +27,10 @@ type Settings = {
   can_edit: boolean; why?: string; demo: boolean; where: string; version: string; changed: string[];
   sources: SourceSetting[]; owners: OwnerRule[]; thresholds: Thresholds; defaults: Thresholds; ai: AISetting; ai_key: boolean;
   fixed: { group: string; name: string; value: string }[]; history: Change[]; error?: string; metrics: MetricsView;
-  auth: AuthView; brain: BrainSetting;
+  auth: AuthView; brain: BrainSetting; expiries: Expiry[];
 };
-type Section = "sources" | "thresholds" | "owners" | "ai" | "metrics" | "auth" | "brain";
+type Expiry = { name: string; kind?: string; ends: string; note?: string };
+type Section = "sources" | "thresholds" | "owners" | "ai" | "metrics" | "auth" | "brain" | "expiries";
 type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
   | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump";
 
@@ -44,6 +45,7 @@ const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "sources", label: "Sources", purpose: "Which vCenters, arrays and switches SANset reads, and how often." },
   { id: "thresholds", label: "Thresholds", purpose: "When SANset calls a VM, port or director slow or busy." },
   { id: "owners", label: "Capacity owners", purpose: "Who owns each storage group or pool on the Capacity page." },
+  { id: "dates", label: "End dates", purpose: "Licences and support contracts to warn about before they end (with the certificates SANset sees itself)." },
   { id: "metrics", label: "Metrics database", purpose: "Built-in or external VictoriaMetrics, and where Harvest comes from. Applies live." },
   { id: "ai", label: "AI gateway", purpose: "The on-site model behind Ask SANset and Check a change." },
   { id: "brain", label: "Brain", purpose: "The storage team's Claude Code brain in GitLab: skills, notes and MCP servers for Ask SANset." },
@@ -125,6 +127,7 @@ export function SettingsPage() {
         {tab === "sources" && <SourcesTab s={s} ro={ro} save={(v) => save("sources", v)} reset={resetLink("sources")} />}
         {tab === "thresholds" && <ThresholdsTab s={s} ro={ro} save={(v) => save("thresholds", v)} reset={resetLink("thresholds")} />}
         {tab === "owners" && <OwnersTab s={s} ro={ro} save={(v) => save("owners", v)} reset={resetLink("owners")} />}
+        {tab === "dates" && <DatesTab s={s} ro={ro} save={(v) => save("expiries", v)} reset={resetLink("expiries")} />}
         {tab === "metrics" && <MetricsTab v={s.metrics} ro={ro} demo={s.demo} save={(v) => save("metrics", v)} reset={resetLink("metrics")} />}
         {tab === "ai" && <AITab s={s} ro={ro} save={(v) => save("ai", v)} reset={resetLink("ai")} />}
         {tab === "brain" && <BrainTab v={s.brain} ro={ro} demo={s.demo} save={(v) => save("brain", v)} reset={resetLink("brain")} />}
@@ -438,6 +441,45 @@ function tryOwner(rules: OwnerRule[], name: string, on: string): string {
     return tpl.replace(/\$\{?(\d+)\}?/g, (_, i) => m[Number(i)] ?? "").replace(/\$\{name\}/g, name) || "(empty)";
   }
   return "";
+}
+
+// End dates (docs/expiry.md): licences and contracts; Home and the brief warn at 60, 30 and 7 days.
+function DatesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: Expiry[]) => Promise<boolean>; reset: ReactNode }) {
+  const d = useDraft(s.expiries ?? []);
+  const upd = (i: number, p: Partial<Expiry>) => d.setDraft(d.draft.map((r, j) => (j === i ? { ...r, ...p } : r)));
+  return (
+    <section className="pn">
+      <div className="ph">
+        <h2>End dates <span className="count">{d.draft.length}</span></h2>
+        <div className="tools">
+          {reset}
+          {!ro && <button className="btn xs" onClick={() => d.setDraft([...d.draft, { name: "", kind: "licence", ends: "" }])}>+ Add</button>}
+        </div>
+      </div>
+      <p className="note pad">Source certificates are read by SANset itself and listed on the <Link to="/sources#expiries">Sources</Link> page.</p>
+      {d.draft.length === 0 ? <p className="empty">No licences or contracts listed.</p> : (
+        <table className="set-own">
+          <thead><tr><th>Name</th><th style={{ width: 140 }}>Kind</th><th style={{ width: 160 }}>Ends</th><th>Note</th><th style={{ width: 50 }} /></tr></thead>
+          <tbody>
+            {d.draft.map((r, i) => (
+              <tr key={i} className="fadein">
+                <td><input className={`inp sm${r.name.trim() ? "" : " bad"}`} value={r.name} disabled={ro} placeholder="PowerMax ProSupport" aria-label={`End date ${i + 1} name`} onChange={(e) => upd(i, { name: e.target.value })} /></td>
+                <td>
+                  <select className="sel sm" value={r.kind || "other"} disabled={ro} aria-label={`End date ${i + 1} kind`} onChange={(e) => upd(i, { kind: e.target.value })}>
+                    <option value="licence">Licence</option><option value="support">Support contract</option><option value="certificate">Certificate</option><option value="other">Other</option>
+                  </select>
+                </td>
+                <td><input className={`inp sm${r.ends ? "" : " bad"}`} type="date" value={r.ends} disabled={ro} aria-label={`End date ${i + 1} ends`} onChange={(e) => upd(i, { ends: e.target.value })} /></td>
+                <td><input className="inp sm" value={r.note ?? ""} disabled={ro} aria-label={`End date ${i + 1} note`} onChange={(e) => upd(i, { note: e.target.value })} /></td>
+                <td className="n">{!ro && <button className="btn xs danger" aria-label="Remove" onClick={() => d.setDraft(d.draft.filter((_, j) => j !== i))}>✕</button>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <SaveBar dirty={d.dirty} busy={d.busy} what="End dates changed" onDiscard={d.discard} onSave={() => d.run(save)} />
+    </section>
+  );
 }
 
 function OwnersTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: OwnerRule[]) => Promise<boolean>; reset: ReactNode }) {
