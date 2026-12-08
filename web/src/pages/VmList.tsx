@@ -375,12 +375,12 @@ function SlowTable({ wide, est, q, vc, cluster, cause, onClear }: { wide: boolea
               return (
                 <tr key={`${v.VC}/${v.Name}`} className={i === 0 && sk === "now" && desc ? "hot" : undefined}>
                   <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}><b>{v.Name}</b></Link></td>
-                  <td>{v.Cluster}<Link className="sub" to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link></td>
+                  <td>{v.Cluster ? <Link className="vml-cl" to={`/vms${qs({ slow: "1", vc: v.VC, cluster: v.Cluster })}`} title="Only this cluster's slow VMs">{v.Cluster}</Link> : <span className="muted">no host</span>}<Link className="sub" to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link></td>
                   <td className="n crit">{ms(v.Now)}</td>
                   {wide && <td className="n">{ms(v.Normal)}</td>}
                   <td className="n" title={v.Normal ? `Normal ${ms(v.Normal)}, 4-week median` : undefined}>{v.Normal && v.Now ? <b>{ratio(v.Now / v.Normal)}</b> : <span className="muted">–</span>}</td>
                   <td><StatLine s={lines.isPending ? undefined : lines.data?.[`vm|${vmStatKey(v)}`] ?? null} /></td>
-                  <td>{c ? <>{causeName(c)[0]}<span className="sub">{causeName(c)[1]}</span></> : !est ? <span className="skel" style={{ width: "60%" }} /> : ""}</td>
+                  <td>{c ? <><Link className="vml-cl" to={`/vms${qs({ slow: "1", cause: c.Key })}`} title="Only the slow VMs with this cause">{causeName(c)[0]}</Link><span className="sub">{causeName(c)[1]}</span></> : !est ? <span className="skel" style={{ width: "60%" }} /> : ""}</td>
                   <td>{v.Fabrics === 1 ? <span className="warn" title="no redundancy">one fabric</span> : v.Fabrics === 2 ? "A + B" : <span className="muted">not known</span>}</td>
                 </tr>
               );

@@ -82,7 +82,7 @@ export function IdleStorage() {
       ) : (
         <div className="scroll">
           <table className="st-tbl fixed st-1l" style={{ opacity: q.isPlaceholderData ? 0.5 : 1, transition: "opacity .18s" }}>
-            <colgroup><col style={{ width: "20%" }} /><col style={{ width: "15%" }} /><col style={{ width: "8%" }} /><col style={{ width: "9%" }} /><col style={{ width: "14%" }} /><col style={{ width: "8%" }} /><col /></colgroup>
+            <colgroup><col style={{ width: "15%" }} /><col style={{ width: "19%" }} /><col style={{ width: "7%" }} /><col style={{ width: "7%" }} /><col style={{ width: "14%" }} /><col style={{ width: "8%" }} /><col /></colgroup>
             <thead>
               <tr>
                 <SortTh id="name" sort={ids} onSort={sortBy}>Object</SortTh>
@@ -108,7 +108,7 @@ export function IdleStorage() {
                   <td className="n">{it.UsedBytes != null ? bytes(it.UsedBytes) : <span className="muted" title="The source gives no written figure">n/a</span>}</td>
                   <td><Users it={it} /></td>
                   <td title={it.OwnerBy === "name" ? "From the name (owner rules)" : it.OwnerBy === "use" ? "From who uses it" : "No user found"}>{it.OwnerBy === "none" ? <span className="muted">{it.Owner}</span> : it.Owner}</td>
-                  <td className="note" title={it.Note}>{it.Note}</td>
+                  <td className="note rc-step" title={it.Note}>{it.Note}</td>
                 </tr>
               ))}
             </tbody>

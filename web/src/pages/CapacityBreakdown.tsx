@@ -7,6 +7,7 @@ import { api, arrayLabel, bytes, enc, ms, num, qs, ratio, type CapSummary, type 
 import { PagedTable } from "../components/PagedTable";
 import { ArrayLink } from "../components/ArrayLink";
 import { FilterInput } from "../components/FilterInput";
+import { Select } from "../components/Select";
 import { Failed, Loading } from "../components/Status";
 import { setFilters } from "../components/urlState";
 
@@ -221,10 +222,8 @@ export function GroupsView() {
       <section className="pn pb st-1l">
         <div className="st-bar" style={{ padding: "0 0 8px" }}>
           <FilterInput className="inp st-q" aria-label="Storage group" value={q} placeholder="Find storage group" onCommit={(v) => update({ q: v })} />
-          <select className="sel" aria-label="Array" value={array} onChange={(e) => update({ array: e.target.value })}>
-            <option value="">All arrays</option>
-            {arrays.map(([a, n]) => <option key={a} value={a}>{arrayLabel(a)} ({num(n)})</option>)}
-          </select>
+          <Select size="sm" label="Array" prefix="Array" value={array} onChange={(v) => update({ array: v })}
+            options={[{ value: "", label: "All" }, ...arrays.map(([a, n]) => ({ value: a, label: arrayLabel(a), count: n })), ...(array && !arrays.some(([a]) => a === array) ? [{ value: array, label: arrayLabel(array) }] : [])]} />
           {owner && <button type="button" className="tog st-x" aria-pressed onClick={() => update({ owner: "" })} title="Remove this filter" aria-label={`Remove filter: owner ${owner}`}>Owner {owner}<span aria-hidden="true">×</span></button>}
           <span className="note st-push" style={{ fontSize: 12.5 }} title="Given: sum of LUN sizes. Written: allocated, from Unisphere.">Given: LUN sizes. Written: space the array allocated (PowerMax only).</span>
         </div>
