@@ -110,3 +110,31 @@ func TestHostChecksOthersNote(t *testing.T) {
 		t.Errorf("note %q state %s", got, cs[2].State)
 	}
 }
+
+// TestStorageLatCheckNoNormal: in the first weeks (no 4-week normal yet) an
+// array-side object from 2 ms is off normal, so a rebuild with its volume at
+// 3-4 ms is named instead of blaming the host (diagnosis accuracy test,
+// sansim bad day: 13 of 63 VMs on rebuilding PowerFlex went to host-wide).
+func TestStorageLatCheckNoNormal(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	for _, c := range []struct {
+		now   float64
+		norm  *float64
+		want  string
+		vmWnt string // latCheck, which the VM itself keeps
+	}{
+		{1.2, nil, "ok", "ok"},
+		{2, nil, "warn", "ok"},
+		{3.8, nil, "warn", "ok"},
+		{6, nil, "bad", "bad"},
+		{3.8, f(2.5), "ok", "ok"}, // with a normal, the normal decides
+		{3.8, f(0.4), "warn", "warn"},
+	} {
+		if got := storageLatCheck(&c.now, c.norm); got != c.want {
+			t.Errorf("storage %.1f ms, normal %v: %s, want %s", c.now, c.norm, got, c.want)
+		}
+		if got := latCheck(&c.now, c.norm); got != c.vmWnt {
+			t.Errorf("latCheck %.1f ms, normal %v: %s, want %s", c.now, c.norm, got, c.vmWnt)
+		}
+	}
+}

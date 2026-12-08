@@ -102,7 +102,10 @@ normal array puts it in the fabric or the host.
 "A group slow" means bad, or off normal and carrying at least half the VM's
 latency. A bad array-side fault (rebuild, slow disk, busy director, queue full)
 only needs the volume, LUN or group off normal: it is named even when it carries
-less. `host-wide` never says "the SAN is not" while a step is bad; it names that step. Steps that are off but are not the cause show "Off normal"; flows that
+less. Before an object has a 4-week normal (the first weeks after install), a storage
+group, volume or LUN counts as off normal from 2 ms: arrays answer in about a millisecond,
+and without it a rebuild or a slow group at 3-4 ms went unnamed until the normals existed.
+`host-wide` never says "the SAN is not" while a step is bad; it names that step. Steps that are off but are not the cause show "Off normal"; flows that
 point the same way as the verdict show "Agrees". When the VM has HBA paths that
 are not logged in or not zoned, the verdict says it has no redundancy.
 
@@ -131,6 +134,9 @@ a PowerMax array whose FE directors are past their "bad" % busy, a PowerFlex poo
 ONTAP aggregate, slow-drain or busy host ports, then lone slow storage groups (one row per array when it has
 three or more). One row each. A slow VM goes under the first cause on its path in that order, else the host
 side. VM counts per row come from the topology, so rows stay while Aria is down.
+A slow VM with a device on no array SANset knows (an array it does not read, or one whose
+inventory has not come in yet, such as a Unisphere down since the collector started) gets no
+cause rather than "host side": the storage SANset cannot see is not ruled out.
 Slow groups whose reads stay under the slow line also go to one row per array with write pending at 70 % or
 more, or per SRDF/S RDF group whose write time is 1 ms or more and half the group's write time (no 28-day
 normal estate-wide). These rows take their groups, so they do not show again as lone groups.

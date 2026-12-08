@@ -331,8 +331,10 @@ func rootCauses(in rcIn) *rcOut {
 				continue
 			}
 			ck := cmp.Or(pm, pf, na, hostFab[hk])
-			if ck == "" && !read && len(v.LUNs) > 0 {
-				// No array reports for its LUNs (not configured, or not polled): "host side,
+			if ck == "" && (!read && len(v.LUNs) > 0 || v.Unplaced > 0) {
+				// No array reports for its LUNs (not configured, or not polled), or some
+				// of its devices are on no array SANset knows (its inventory not read
+				// yet, e.g. a Unisphere down since the collector started): "host side,
 				// storage normal" would be a guess. Slow, with no cause named.
 				continue
 			}
