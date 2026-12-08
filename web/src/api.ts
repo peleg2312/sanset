@@ -52,10 +52,52 @@ export type Page<T> = { Rows: T[]; Total: number };
 export type CheckRow = {
   ID: string; Area: string; Title: string; Severity: "crit" | "warn" | "info"; Why: string; Fix: string;
   Ran: boolean; Note: string; Findings: number; Newest: string; Open: number; Ignored: number;
+  /** Snoozed or in a maintenance window now (not in Open); Acked: open and acknowledged. */
+  Muted?: number; Acked?: number;
 };
-export type ChecksResp = { Checks: CheckRow[] | null; Open: number; Ignored: number; Failing: number; Passing: number; NotRun: number; BuiltAt: string };
+export type ChecksResp = { Checks: CheckRow[] | null; Open: number; Ignored: number; Muted?: number; Acked?: number; Failing: number; Passing: number; NotRun: number; BuiltAt: string };
+/** What people said about a finding or root cause (docs/triage.md). */
+export type MaintWindow = { id: string; object: string; from: string; to: string; reason?: string; by?: string; at?: string };
+export type TriageState = {
+  Ack?: boolean; AckBy?: string; AckAt?: string; Note?: string; Assignee?: string; SnoozeUntil?: string; Snoozed?: boolean; Maint?: MaintWindow;
+};
+export type TriageMark = { key: string; ack: boolean; ack_by?: string; ack_at?: string; note?: string; assignee?: string; snooze_until?: string; by?: string; at?: string };
+export type TriageResp = {
+  can_edit: boolean; why?: string; marks: TriageMark[];
+  windows: (MaintWindow & { state: "active" | "planned" | "ended" })[];
+  audit: { at: string; user: string; key: string; what: string }[];
+};
+/** One change to the triage state (POST /api/triage). */
+export type TriageReq = {
+  action: "ack" | "unack" | "assign" | "snooze" | "unsnooze" | "note" | "window" | "unwindow";
+  key?: string; note?: string; assignee?: string; until?: string; id?: string; object?: string; from?: string; to?: string; reason?: string;
+};
+export async function postTriage(req: TriageReq): Promise<TriageResp> {
+  const r = await fetch("/api/triage", { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(req) });
+  if (!r.ok) {
+    let msg = `HTTP ${r.status}`;
+    try { msg = (await r.json()).Error ?? msg; } catch { /* not JSON */ }
+    throw new ApiError(r.status, msg);
+  }
+  return r.json() as Promise<TriageResp>;
+}
+/** Certificates, licences and contracts ending (/api/expiries, docs/expiry.md). */
+export type ExpiryItem = { Kind: string; Name: string; Source?: string; Note?: string; Ends: string; DaysLeft: number; Level: "crit" | "warn" | "note" | "ok"; Manual?: boolean };
+export type Expiries = { Items: ExpiryItem[]; Crit: number; Warn: number; Note: number; NoteDays: number; WarnDays: number; CritDays: number; Error?: string };
+export type Expiry = { name: string; kind?: string; ends: string; note?: string };
+/** A change in a source's answers (docs/drift.md). */
+export type DriftItem = {
+  Source: string; Instance: string; Version: string; Call: string; Field: string; Change: "missing" | "type" | "new"; Used: boolean;
+  Detail?: string; Since: string; Severity: "crit" | "warn" | "info"; Text: string;
+};
+/** Storage with no copy (/api/protection, docs/protection.md). */
+export type ProtGap = { Platform: string; System: string; Object: string; Bytes: number; Devices?: number; Backing?: string; Owner: string; OwnerBy: string; Why: string };
+export type ProtResp = {
+  Items: ProtGap[]; Total: number; Owners: { Owner: string; Gaps: number; Bytes: number }[];
+  Counts: Record<string, { Checked: number; Gaps: number; Bytes: number }>; NotChecked: string[] | null; Errors?: string[]; At: string;
+};
 export type CheckIgnore = { check: string; object: string; reason: string; by?: string; at?: string };
-export type Finding = { Check: string; Object: string; Detail: string; FirstSeen: string; Refs: string[] | null; Ignored?: CheckIgnore };
+export type Finding = { Check: string; Object: string; Detail: string; FirstSeen: string; Refs: string[] | null; Ignored?: CheckIgnore; Key?: string; Triage?: TriageState };
 /** One recorded change: it happened between Since and At (two topology builds). */
 export type Change = { ID: number; At: string; Since: string; Kind: string; Action: string; Object: string; Detail: string; Refs: string[] | null };
 export type ChangePage = { Rows: Change[] | null; Total: number; Kinds: Record<string, number>; From: string };
@@ -228,6 +270,7 @@ export type SourceStatus = {
   Name: string; Type: string; URL: string; Interval: string; Status: string; Why: string; LastSuccess: number | null;
   Duration: number | null; Objects: number | null; Calls: number | null; LagSeconds: number | null; Progress: number | null; FailuresHour: number | null; Version: string;
   MaxSessions: number; MaxCallsPerSecond: number; CallsPerMinute: number | null; BusyHour: number | null;
+  CertExpiry?: number; Drift?: DriftItem[];
 };
 export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string };
 /** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */
@@ -286,7 +329,7 @@ export type CauseKind = "director" | "writepend" | "srdf" | "array" | "group" | 
 export type Cause = Measure & {
   Key: string; Kind: CauseKind; Platform?: string; Array: string; Group: string; Host: string;
   Busy?: number; Items?: string[]; Rebuilding?: boolean; Pending?: number; RDFTime?: number; Remote?: string; Members?: string[]; Objects?: number; Hosts?: number; VMsOn?: number;
-  VMs: string[] | null; Count: number;
+  VMs: string[] | null; Count: number; Triage?: TriageState;
 };
 export type ArrayHealth = { Array: string; IOPS: number; Groups: number; SlowGroups: number; Worst: string; WorstNow: number | null; Ratio: number; Busy?: number; Cause?: "director" | "writepend" | "srdf" | "array" | "group" };
 export type Estate = {
@@ -550,5 +593,5 @@ export type BriefItem = { Text: string; Level: "crit" | "warn" | "ok" | "info"; 
 export type Brief = {
   Hours: number; From: string; To: string; At: string; Headline: string;
   Broke: BriefItem[]; BrokeN?: number; Changes: BriefItem[]; ChangesN: number; Runway: BriefItem[]; Checks: BriefItem[]; ChecksN: number;
-  Stale: BriefItem[]; Todo: BriefItem[]; Notes?: string[];
+  Stale: BriefItem[]; Todo: BriefItem[]; Notes?: string[]; Expiring?: BriefItem[]; Muted?: number;
 };

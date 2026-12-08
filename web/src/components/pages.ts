@@ -26,14 +26,14 @@ export const sections: Section[] = [
       { path: "/heatmap", label: "Latency heatmap", icon: "heat", purpose: "See which arrays and groups were slow, hour by hour." },
       { path: "/health", label: "Health scores", icon: "health", purpose: "One score per array, switch and host, worst first." },
       { path: "/neighbours", label: "Noisy neighbours", icon: "neighbours", purpose: "Who is using too much of a shared port or pool, and who suffers." },
-      { path: "/replication", label: "Replication", icon: "replication", purpose: "Is SRDF and SnapMirror in sync, and are snapshots piling up?" },
+      { path: "/replication", label: "Replication", icon: "replication", purpose: "Is SRDF and SnapMirror in sync, are snapshots piling up, and what has no copy at all?" },
     ],
   },
   {
     title: "Fabric",
     pages: [
       { path: "/fabric", label: "Fabrics and zones", icon: "fabric", purpose: "Switches, ports and zones in fabric A and B, and what is wrong with them." },
-      { path: "/checks", label: "Setup checks", icon: "checks", purpose: "Setup mistakes across hosts, zoning, VMware and UCS: one-fabric hosts, unzoned HBAs, LUNs a host cannot see." },
+      { path: "/checks", label: "Setup checks", icon: "checks", purpose: "Setup mistakes across hosts, zoning, VMware and UCS, and source answers that changed. Acknowledge, assign, snooze, or set maintenance windows." },
       { path: "/congestion", label: "Congestion", icon: "congestion", purpose: "Ports that wait for credits: which device is slow and who it hurts." },
       { path: "/flows", label: "SAN flows", icon: "flows", purpose: "Latency measured by the switch for each host-to-array flow." },
       { path: "/optics", label: "Optics", icon: "optics", purpose: "Light levels on every switch optic: find a dirty fibre or failing SFP." },
@@ -58,7 +58,7 @@ export const sections: Section[] = [
   {
     title: "System",
     pages: [
-      { path: "/sources", label: "Sources", icon: "sources", purpose: "Is SANset getting fresh data from every vCenter, array and switch?" },
+      { path: "/sources", label: "Sources", icon: "sources", purpose: "Is SANset getting fresh data from every vCenter, array and switch, did an answer change shape, and which certificates or contracts end soon?" },
       { path: "/settings", label: "Settings", icon: "settings", purpose: "Sources, owners, thresholds and the metrics database." },
     ],
   },

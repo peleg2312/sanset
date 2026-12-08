@@ -2,13 +2,14 @@ import "./storage.css";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
-import { api, ApiError, changeRefLink, num, qs, type CheckIgnore, type CheckRow, type ChecksResp, type Finding, type Page } from "../api";
+import { api, ApiError, changeRefLink, num, qs, type CheckIgnore, type CheckRow, type ChecksResp, type Finding, type Page, type TriageResp } from "../api";
+import { MaintPanel, TriageActions, TriageBadges } from "../components/Triage";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { when } from "../components/ChangeList";
 import { Purpose } from "../components/Purpose";
 
-const areas: [string, string][] = [["hosts", "Hosts and HBAs"], ["zoning", "Zoning"], ["vmware", "VMware"], ["ucs", "UCS"], ["storage", "Storage and OpenShift"]];
+const areas: [string, string][] = [["hosts", "Hosts and HBAs"], ["zoning", "Zoning"], ["vmware", "VMware"], ["ucs", "UCS"], ["storage", "Storage and OpenShift"], ["sources", "Source answers"]];
 const PAGE = 25;
 const sevRank: Record<string, number> = { crit: 0, warn: 1, info: 2 };
 
@@ -44,8 +45,9 @@ export function ChecksPage() {
   return (
     <>
       <div className="st-head">
-        <div><h1 title="Checked on every topology build from vCenter exports, MDS logins and zones, Unisphere, UCS Central, PowerFlex and OpenShift">Setup checks<small>{num(d.Passing)} of {num(ran)} pass · {num(d.Open)} open finding{d.Open === 1 ? "" : "s"}{d.Ignored ? ` · ${num(d.Ignored)} ignored` : ""}</small></h1><Purpose /></div>
+        <div><h1 title="Checked on every topology build from vCenter exports, MDS logins and zones, Unisphere, UCS Central, PowerFlex and OpenShift">Setup checks<small>{num(d.Passing)} of {num(ran)} pass · {num(d.Open)} open finding{d.Open === 1 ? "" : "s"}{d.Acked ? ` (${num(d.Acked)} acknowledged)` : ""}{d.Muted ? ` · ${num(d.Muted)} snoozed or in maintenance` : ""}{d.Ignored ? ` · ${num(d.Ignored)} ignored` : ""}</small></h1><Purpose /></div>
       </div>
+      <MaintPanel />
       <div className="st-kpis">
         {(["crit", "warn", "info"] as const).map((sev) => {
           const n = checks.filter((c) => c.Severity === sev).reduce((a, c) => a + c.Open, 0);
@@ -103,6 +105,8 @@ function CheckItem({ c, open, toggle }: { c: CheckRow; open: boolean; toggle: ()
           {!c.Ran ? <span className="muted">not checked: {c.Note}</span>
             : c.Open ? <>{c.Newest && age(c.Newest) === "today" && <span className="note">new today</span>}<b className={c.Severity === "crit" ? "crit" : c.Severity === "warn" ? "warn" : ""} title={c.Newest ? `Newest finding first seen ${when(c.Newest)}` : undefined}>{num(c.Open)}</b></>
               : <span className="tag ok">Pass</span>}
+          {(c.Acked ?? 0) > 0 && <span className="note">{num(c.Acked!)} acked</span>}
+          {(c.Muted ?? 0) > 0 && <span className="note">{num(c.Muted!)} snoozed or in maintenance</span>}
           {c.Ignored > 0 && <span className="note">{num(c.Ignored)} ignored</span>}
           <span className="ck-chev" aria-hidden="true">›</span>
         </span>
@@ -114,14 +118,18 @@ function CheckItem({ c, open, toggle }: { c: CheckRow; open: boolean; toggle: ()
 
 function CheckDetail({ c }: { c: CheckRow }) {
   const [offset, setOffset] = useState(0);
-  const [ignored, setIgnored] = useState(false);
+  const [view, setView] = useState<"open" | "muted" | "ignored">("open");
+  const ignored = view === "ignored";
+  const [unacked, setUnacked] = useState(false);
   const [text, setText] = useState("");
   const qc = useQueryClient();
   const f = useQuery({
-    queryKey: ["findings", c.ID, ignored, text, offset],
-    queryFn: ({ signal }) => api<Page<Finding>>(`/api/checks/${c.ID}${qs({ ignored, q: text, offset, limit: PAGE })}`, signal),
+    queryKey: ["findings", c.ID, view, unacked, text, offset],
+    queryFn: ({ signal }) => api<Page<Finding>>(`/api/checks/${c.ID}${qs({ ignored, muted: view === "muted", unacked: unacked && view === "open", q: text, offset, limit: PAGE })}`, signal),
     placeholderData: keepPreviousData,
   });
+  const tri = useQuery({ queryKey: ["triage"], queryFn: ({ signal }) => api<TriageResp>("/api/triage", signal), retry: false });
+  const canTriage = tri.data?.can_edit ?? false;
   const st = useQuery({ queryKey: ["settings-lite"], queryFn: ({ signal }) => api<SettingsLite>("/api/settings", signal), retry: false, staleTime: 0 });
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
@@ -165,23 +173,29 @@ function CheckDetail({ c }: { c: CheckRow }) {
     <div className="ck-detail">
       <p><b>Why it matters.</b> {c.Why}</p>
       <p><b>Fix.</b> {c.Fix}</p>
-      {c.Ran && (c.Open > 0 || c.Ignored > 0) && (
+      {c.Ran && (c.Open > 0 || c.Ignored > 0 || (c.Muted ?? 0) > 0) && (
         <>
           <div className="ck-tools">
             <div className="seg sm" role="group" aria-label="Which findings">
-              <button type="button" aria-pressed={!ignored} onClick={() => { setIgnored(false); setOffset(0); }}>Open<small>{num(c.Open)}</small></button>
-              <button type="button" aria-pressed={ignored} onClick={() => { setIgnored(true); setOffset(0); }}>Ignored<small>{num(c.Ignored)}</small></button>
+              <button type="button" aria-pressed={view === "open"} onClick={() => { setView("open"); setOffset(0); }}>Open<small>{num(c.Open)}</small></button>
+              {(c.Muted ?? 0) > 0 && <button type="button" aria-pressed={view === "muted"} onClick={() => { setView("muted"); setOffset(0); }} title="Snoozed, or on an object in a maintenance window now: not counted">Snoozed or in maintenance<small>{num(c.Muted!)}</small></button>}
+              <button type="button" aria-pressed={ignored} onClick={() => { setView("ignored"); setOffset(0); }}>Ignored<small>{num(c.Ignored)}</small></button>
             </div>
+            {view === "open" && (c.Acked ?? 0) > 0 && (
+              <label className="note" style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                <input type="checkbox" checked={unacked} onChange={(e) => { setUnacked(e.target.checked); setOffset(0); }} />Unacknowledged only
+              </label>
+            )}
             {(c.Open + c.Ignored) > PAGE && <input className="inp" type="search" placeholder="Filter" aria-label="Filter findings" value={text} onChange={(e) => { setText(e.target.value); setOffset(0); }} style={{ width: 200 }} />}
             {!canEdit && st.data?.why && <span className="note">{st.data.why}</span>}
           </div>
           {err && <div className="note crit" role="alert">{err}</div>}
-          {f.isPending ? <div className="empty" role="status">Loading…</div> : rows.length === 0 ? <div className="empty">{ignored ? "Nothing ignored." : "No open findings."}</div> : (
+          {f.isPending ? <div className="empty" role="status">Loading…</div> : rows.length === 0 ? <div className="empty">{ignored ? "Nothing ignored." : view === "muted" ? "Nothing snoozed or in maintenance." : "No open findings."}</div> : (
             <table className="st-tbl fixed ck-tbl" style={{ opacity: f.isPlaceholderData ? 0.5 : 1 }}>
-              <colgroup><col style={{ width: "28%" }} /><col /><col style={{ width: 110 }} /><col style={{ width: ignored ? 260 : 200 }} /></colgroup>
-              <thead><tr><th>Object</th><th>Detail</th><th>First seen</th><th>{ignored ? "Ignored because" : ""}</th></tr></thead>
+              <colgroup><col style={{ width: "24%" }} /><col /><col style={{ width: 100 }} />{!ignored && <col style={{ width: 230 }} />}<col style={{ width: ignored ? 260 : 120 }} /></colgroup>
+              <thead><tr><th>Object</th><th>Detail</th><th>First seen</th>{!ignored && <th>State</th>}<th>{ignored ? "Ignored because" : ""}</th></tr></thead>
               <tbody>
-                {rows.map((fd) => <FindingRow key={fd.Object} fd={fd} canEdit={canEdit} busy={busy === fd.Object} onIgnore={(r) => ignore(fd, r)} onUnignore={() => unignore(fd)} />)}
+                {rows.map((fd) => <FindingRow key={fd.Object} fd={fd} canEdit={canEdit} canTriage={canTriage} onError={setErr} busy={busy === fd.Object} onIgnore={(r) => ignore(fd, r)} onUnignore={() => unignore(fd)} />)}
               </tbody>
             </table>
           )}
@@ -208,7 +222,9 @@ function objectLink(fd: Finding): string {
   return "";
 }
 
-function FindingRow({ fd, canEdit, busy, onIgnore, onUnignore }: { fd: Finding; canEdit: boolean; busy: boolean; onIgnore: (reason: string) => void; onUnignore: () => void }) {
+function FindingRow({ fd, canEdit, canTriage, onError, busy, onIgnore, onUnignore }: {
+  fd: Finding; canEdit: boolean; canTriage: boolean; onError: (m: string) => void; busy: boolean; onIgnore: (reason: string) => void; onUnignore: () => void;
+}) {
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState("");
   const link = objectLink(fd);
@@ -217,6 +233,12 @@ function FindingRow({ fd, canEdit, busy, onIgnore, onUnignore }: { fd: Finding; 
       <td title={fd.Object}>{link ? <Link to={link}><b>{fd.Object}</b></Link> : <b>{fd.Object}</b>}</td>
       <td className="ck-det" title={fd.Detail}>{fd.Detail}</td>
       <td title={when(fd.FirstSeen)}>{age(fd.FirstSeen)}</td>
+      {!fd.Ignored && (
+        <td className="ck-state">
+          <TriageBadges st={fd.Triage} />
+          {fd.Key && <TriageActions k={fd.Key} st={fd.Triage} canEdit={canTriage} onError={onError} />}
+        </td>
+      )}
       <td>
         {fd.Ignored ? (
           <span className="ck-why">

@@ -674,3 +674,17 @@ button.grp .bdg { text-transform: none; letter-spacing: 0; }
   /* Inputs drew focus as a border plus a shadow; shadows are dropped here, so give them a real outline. */
   input:focus-visible, select:focus-visible, textarea:focus-visible, .search input:focus { outline: 2px solid Highlight !important; outline-offset: 1px; }
 }
+
+/* Findings lifecycle (components/Triage.tsx). */
+.tri-badges { display: inline-flex; flex-wrap: wrap; gap: 0 2px; vertical-align: middle; }
+.tri-badges .chip { margin: 1px 4px 1px 0; font-size: 12px; }
+.tri-ack { background: #e6efe6; }
+.tri-maint { background: #ece8f6; color: var(--fabric-a, #4b3a9c); }
+.tri-acts { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.tri-maint-pn > summary { cursor: pointer; list-style: none; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.tri-add { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.tri-add .inp { min-height: 28px; height: 28px; font-size: 13px; }
+.tri-add .inp:first-child, .tri-add .inp:nth-child(4) { flex: 1; min-width: 160px; }
+.tri-audit ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+.ck-state { font-size: 12.5px; }
+.ck-state .tri-acts { margin-top: 2px; }
