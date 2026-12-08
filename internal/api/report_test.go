@@ -80,7 +80,7 @@ func reportFixture() *reportIn {
 			Slow:   []SlowVM{{VC: "vc1", Name: "ora01", Host: "esx01", Measure: Measure{f64(15), f64(2)}, Cause: "group:000197900412/SG_ORA_PROD"}},
 			Causes: []Cause{{Key: "group:000197900412/SG_ORA_PROD", Kind: "group", Group: "SG_ORA_PROD"}}},
 		peaks: &slowPeaks{Groups: []slowPeak{{Key: "000197900412/SG_ORA_PROD", Peak: 16, Normal: 2, HasNormal: true}},
-			VMs: []slowPeak{{Key: "ora01", Peak: 18}}, VMInfo: map[string]topology.VMStorage{"ora01": {VC: "vc1", Name: "ora01", Host: "esx01"}}},
+			VMs: []slowPeak{{Key: "vc1/ora01", Peak: 18}}, VMInfo: map[string]topology.VMStorage{"vc1/ora01": {VC: "vc1", Name: "ora01", Host: "esx01"}}},
 		cong: &congestionResp{Culprits: 1, Victims: 2, Ports: []CongestedPort{
 			{Switch: "mds-a1", Port: "fc1/5", Role: "culprit", Cause: "slow-drain", Attached: "esx07", Host: "vc1/esx07", TxWaitPct: 4},
 			{Switch: "mds-a1", Port: "fc1/9", Role: "victim", Cause: "victim"}}},
@@ -195,7 +195,9 @@ func TestBuildReport(t *testing.T) {
 	}
 	md := r.Markdown()
 	for _, want := range []string{"# SANset daily report, 2026-12-07", "Sources: 1 fresh, 1 stale (Unisphere unis04)", "## Fabric",
-		"| mds-a2 | Core files | 2 core files |", "SG_EXCH_02", "Congestion culprits: 1 **crit**"} {
+		"| mds-a2 | Core files | 2 core files |", "SG_EXCH_02", "Congestion culprits: 1 **crit**",
+		"| ora01 | vc1 · esx01 | 15.0 ms", // VM names repeat across vCenters: the printed report names it
+		"| ora01 | vc1 · esx01 | 18.0 ms"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("markdown lacks %q:\n%s", want, md)
 		}

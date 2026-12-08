@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, platformName, platformOf, qs, refLink, type Hit } from "../api";
+import { api, arrayLabel, hitLink, platformName, platformOf, qs, serialsShort, type Hit } from "../api";
 
 const kindLabel: Record<string, string> = {
   vm: "VM", host: "Host", datastore: "Datastore", lun: "LUN", vcenter: "vCenter", pvc: "OpenShift PVC",
@@ -28,12 +28,17 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
   const dq = useDebounced(q.trim());
   const res = useQuery({
     queryKey: ["search", dq],
-    queryFn: ({ signal }) => api<{ Hits: Hit[] | null; TookMs: number }>(`/api/search${qs({ q: dq, limit: 12 })}`, signal),
+    queryFn: ({ signal }) => api<{ Hits: Hit[] | null; More?: boolean; TookMs: number }>(`/api/search${qs({ q: dq, limit: 12 })}`, signal),
     enabled: dq.length >= 2,
     // Keep the last hits while the next keystroke's answer is on its way: no empty flash, no list jump.
     placeholderData: (prev) => prev,
   });
   const hits = res.data?.Hits ?? [];
+  // The hits on screen are for what was typed: not the last answer while the next one loads.
+  const fresh = res.isSuccess && !res.isPlaceholderData && dq === q.trim();
+  // Enter pressed before the answer for the last keystrokes came: act on that answer when it comes,
+  // never open the first hit of a shorter, earlier query.
+  const [enterWait, setEnterWait] = useState(false);
 
   // "/" focuses search from anywhere, like the mockup.
   useEffect(() => {
@@ -52,7 +57,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
   const go = (h: Hit) => {
     setOpen(false);
     setQ("");
-    nav(refLink(h.Kind, h.Ref));
+    nav(hitLink(h));
   };
 
   // Nothing matched by name: offer the question to Ask SANset instead of a dead end.
@@ -61,6 +66,15 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
     setQ("");
     nav(`/ask${qs({ q: dq })}`);
   };
+
+  useEffect(() => {
+    if (!enterWait) return;
+    if (q.trim().length < 2 || res.isError) return setEnterWait(false);
+    if (!fresh) return;
+    setEnterWait(false);
+    if (hits[0]) go(hits[0]);
+    else askIt();
+  }, [enterWait, fresh, hits, q, res.isError]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className={hero ? "search hero" : "search"}>
@@ -78,6 +92,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
         value={q}
         onChange={(e) => {
           setQ(e.target.value);
+          setEnterWait(false);
           setOpen(true);
           setSel(0);
         }}
@@ -86,8 +101,9 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") setSel((s) => Math.min(s + 1, hits.length - 1));
           else if (e.key === "ArrowUp") setSel((s) => Math.max(s - 1, 0));
-          else if (e.key === "Enter" && hits[sel]) go(hits[sel]);
-          else if (e.key === "Enter" && res.isSuccess && !res.isPlaceholderData && hits.length === 0 && dq) askIt();
+          else if (e.key === "Enter" && fresh && hits[sel]) go(hits[sel]);
+          else if (e.key === "Enter" && fresh && hits.length === 0 && dq) askIt();
+          else if (e.key === "Enter" && q.trim().length >= 2) setEnterWait(true);
           // Escape closes the list; a second Escape clears the box and hands the keys back to the page.
           else if (e.key === "Escape" && open && dq.length >= 2) setOpen(false);
           else if (e.key === "Escape") { setQ(""); input.current?.blur(); }
@@ -106,7 +122,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
               id={`${id}-hit-${i}`}
               role="option"
               aria-selected={i === sel}
-              href={refLink(h.Kind, h.Ref)}
+              href={hitLink(h)}
               onMouseDown={(e) => {
                 e.preventDefault();
                 go(h);
@@ -114,9 +130,10 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
             >
               <span className="tag info">{kindLabel[h.Kind] ?? h.Kind}</span>
               <b className="mono">{h.Name}</b>
-              <span className="muted">{h.Where || (h.Kind === "lun" ? (h.System ? arrayLabel(h.System) : platformOf(h.Ref) ? platformName[platformOf(h.Ref)] : "") : h.Kind === "pvc" ? "" : h.Ref.split("/")[0])}</span>
+              <span className="muted">{h.Where ? serialsShort(h.Where) : (h.Kind === "lun" ? (h.System ? arrayLabel(h.System) : platformOf(h.Ref) ? platformName[platformOf(h.Ref)] : "") : h.Kind === "pvc" ? "" : h.Ref.split("/")[0])}</span>
             </a>
           ))}
+          {res.data?.More && hits.length > 0 && <div className="drop-none" role="status">First {hits.length} matches shown. Type more of the name to narrow.</div>}
           {res.isPending && <div className="note" style={{ padding: "10px 14px" }} role="status">Searching…</div>}
           {res.isSuccess && !res.isPlaceholderData && hits.length === 0 && (
             <div className="drop-none">

@@ -43,7 +43,12 @@ export type OCPCluster = {
 };
 export type OCPSummary = { Clusters: OCPCluster[] | null; Namespaces: { Cluster: string; Namespace: string; PVs: number; SizeBytes: number }[] | null; StorageClasses: { Name: string; N: number }[] | null };
 /** A search hit. Ref is the object's key (vm, host, datastore, lun, pvc, vcenter) or the page to open ("/..."). System: a LUN hit's array or PowerFlex system. */
-export type Hit = { Kind: string; Ref: string; Name: string; Where?: string; System?: string };
+/** A search hit. Page, when set, is the page it opens (a datastore: its LUN page, with the VMs on it). */
+export type Hit = { Kind: string; Ref: string; Name: string; Where?: string; System?: string; Page?: string };
+/** Where a search hit opens. */
+export function hitLink(h: Hit): string {
+  return h.Page || refLink(h.Kind, h.Ref);
+}
 export type Summary = {
   Summary: { VCenters: number; Clusters: number; Hosts: number; VMs: number; Datastores: number; LUNs: number; LUNsByKind: Record<string, number>; Issues: Record<string, number>; BuiltAt: string };
   Snapshot: { SHA256: string; Loaded: string };
@@ -142,7 +147,8 @@ export function refLink(kind: string, ref: string): string {
   const name = rest.join("/");
   if (kind === "vm") return `/vms/${enc(vc)}/${enc(name)}`;
   if (kind === "host") return `/hosts/${enc(vc)}/${enc(name)}`;
-  if (kind === "datastore") return `/vms?vc=${enc(vc)}&q=`;
+  // A datastore by name only (a change record): the LUN list finds LUNs by datastore name.
+  if (kind === "datastore") return `/luns${qs({ q: name })}`;
   return "/";
 }
 

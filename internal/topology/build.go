@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
@@ -655,7 +657,30 @@ func (w *writer) search(kind, ref, name, extra string) {
 
 // searchAt adds a search row with where the object lives (place).
 func (w *writer) searchAt(kind, ref, name, extra, place string) {
+	if kind != "lun" {
+		if p := nameParts(name); p != "" {
+			extra += " " + p
+		}
+	}
 	w.exec("INSERT INTO search(kind,ref,name,extra,place) VALUES(?,?,?,?,?)", kind, ref, name, extra, place)
+}
+
+// nameParts are the words inside a name joined by "-", "_" or "."
+// ("prd-sql-001" -> "sql 001"), so a search for "sql" finds it: the index
+// keeps such a name as one word, and search matches the start of a word. The
+// first part is left out (the name itself starts with it), and so are short
+// numbers ("01" would match half the estate).
+func nameParts(name string) string {
+	var out []string
+	for _, f := range strings.Fields(name) {
+		ps := strings.FieldsFunc(f, func(r rune) bool { return r == '-' || r == '_' || r == '.' })
+		for i, p := range ps {
+			if i > 0 && utf8.RuneCountInString(p) >= 2 && (len(p) >= 3 || strings.IndexFunc(p, unicode.IsLetter) >= 0) {
+				out = append(out, p)
+			}
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 func (w *writer) issue(kind, vc, object, detail string) {
