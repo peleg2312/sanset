@@ -10,7 +10,7 @@ export type AskStep = { Tool: string; Args: Record<string, unknown> | null; Ms: 
 export type AskTable = { List: "vms" | "luns" | "pvs" | "reclaim"; Title: string; Params: Record<string, string>; API: string; Open: string; Total: number };
 export type ChartSeries = { Labels: Record<string, string>; Points: [number, number][]; Max: number; Last: number };
 export type AskChart = { Title: string; Query: string; Unit: string; Start: number; End: number; Step: number; Series: ChartSeries[]; Total: number };
-export type AskAnswer = { Answer: string; Steps: AskStep[]; By: string; Note?: string; Table?: AskTable; Chart?: AskChart; Guard?: AIGuard };
+export type AskAnswer = { Answer: string; Steps: AskStep[]; By: string; Recipe?: string; Note?: string; Table?: AskTable; Chart?: AskChart; Guard?: AIGuard };
 
 export type AlertDraft = { Name: string; Query: string; Op: ">" | "<"; Value: number; For: string; Severity: string; Summary: string; Unit?: string; From?: string };
 export type Firing = { Labels: Record<string, string>; Start: number; End: number; Peak: number; Link?: string };
@@ -29,3 +29,4 @@ export type AIRun = { ID: number; At: string; Feature: string; User: string; Mod
 export type AITotals = { Runs: number; Errors: number; Unsupported: number; TokensIn: number; TokensOut: number; AvgMs: number };
 export type AIActivity = { On: boolean; Model: string; Off: boolean; Disabled: string[]; Features: { Key: string; Label: string }[];
   Runs: AIRun[]; Totals: Record<string, AITotals>; Replica: string };
+

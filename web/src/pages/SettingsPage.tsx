@@ -418,11 +418,11 @@ const TH: { title: string; note: string; rows: { label: string; warn: ThKey; bad
     { label: "History before an object has a normal", warn: "learn_days", unit: "days (under 7: per hour of day)" },
   ] },
   { title: "Capacity", note: "Sudden growth in 3 hours (and 4× the usual), and PVC fullness from OpenShift.", rows: [
-    { label: "Pool grew at least", warn: "surge_tb", unit: "TiB" },
+    { label: "Pool grew at least", warn: "surge_tb", unit: "TB" },
     { label: "Or at least", warn: "surge_pct", unit: "% of the pool" },
     { label: "PVC full at", warn: "pvc_full_pct", unit: "%" },
     { label: "PVC barely used under", warn: "pvc_empty_pct", unit: "%" },
-    { label: "When at least", warn: "pvc_empty_gib", unit: "GiB" },
+    { label: "When at least", warn: "pvc_empty_gib", unit: "GB" },
   ] },
   { title: "Switch ports", note: "Cisco congestion guidance.", rows: [
     { label: "Port use", warn: "port_warn", bad: "port_bad", unit: "% of line rate" },
