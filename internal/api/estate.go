@@ -260,7 +260,7 @@ func (s *Server) loadHops(ctx context.Context, vi vmIndex, d *topology.VMDetail)
 				gNow = try("max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time"+sel+"[15m]))", arrayKey)
 			},
 			func() {
-				gIOPS = try("sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", arrayKey)
+				gIOPS = try("max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", arrayKey)
 			},
 			func() {
 				gRead = try("max by (array, id) (avg_over_time(sanset_powermax_storage_group_read_response_time"+sel+"[15m]))", arrayKey)
@@ -735,7 +735,7 @@ func (s *Server) keepLate(ctx context.Context, late map[string]time.Time, gNow, 
 			last[0], _ = s.instant(ctx, "max by (array, id) (last_over_time(sanset_powermax_storage_group_write_response_time"+sel+"["+lateWindow+"]))", key)
 		},
 		func() {
-			last[1], _ = s.instant(ctx, "sum by (array, id) (last_over_time(sanset_powermax_storage_group_host_ios"+sel+"["+lateWindow+"]))", key)
+			last[1], _ = s.instant(ctx, "max by (array, id) (last_over_time(sanset_powermax_storage_group_host_ios"+sel+"["+lateWindow+"]))", key)
 		},
 		func() {
 			last[2], _ = s.instant(ctx, "max by (array, id) (last_over_time(sanset_powermax_fe_director_percent_busy"+sel+"["+lateWindow+"]))", key)
@@ -792,7 +792,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		func() { stored, storedErr = s.storedNormals(ctx) },
 		func() { ss, ssErr = s.slowFor(t, true) },
 		func() {
-			gIOPS, iopsErr = s.instant(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))", gkey)
+			gIOPS, iopsErr = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))", gkey)
 		},
 		func() {
 			dirBusy, soft[0] = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_fe_director_percent_busy[15m]))", gkey)
@@ -1010,22 +1010,63 @@ func (s *Server) vmStats(w http.ResponseWriter, r *http.Request) {
 	if len(asked) > 200 {
 		asked = asked[:200]
 	}
-	out := map[string]*VMStat{}
 	if len(asked) == 0 {
-		writeJSON(w, out)
+		writeJSON(w, map[string]*VMStat{})
 		return
 	}
+	// Every list page asks this for its 100 rows: seven VictoriaMetrics reads,
+	// two of them 28-day medians. Everyone opening the VM list asks for the
+	// same rows, so identical asks share one load and the answer is kept a
+	// minute (served stale while it reloads, as every cached answer), the
+	// load rule for on-demand reads. Colours are worked out per request
+	// (dress), so a settings change shows at once.
+	key := slices.Clone(asked)
+	slices.Sort(key)
+	sha, _ := s.Snaps.Info()
+	raw, err := s.vmStatsCache.get(sha+"|"+strings.Join(key, "\x00"), func() (map[string]VMStat, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return s.loadVMStats(ctx, asked)
+	})
+	if err != nil && !errors.Is(err, errPartialStats) {
+		code := http.StatusBadGateway
+		if errors.Is(err, errNoSnapshot) {
+			code = http.StatusServiceUnavailable
+		}
+		writeErr(w, code, err)
+		return
+	}
+	out := make(map[string]*VMStat, len(asked))
+	for _, a := range asked {
+		st := VMStat{}
+		if v, ok := raw[a]; ok {
+			st = v
+		}
+		out[a] = &st
+	}
+	dressAll(out, r)
+	writeJSON(w, out)
+}
+
+// errPartialStats: some of vmStats' reads failed. The answer is still shown
+// (those numbers left out) but not cached, so the next ask tries again.
+var errPartialStats = errors.New("some VM numbers could not be read")
+
+// errNoSnapshot: no topology snapshot loaded yet.
+var errNoSnapshot = errors.New("no topology snapshot loaded")
+
+// loadVMStats reads the numbers vmStats shows for the asked VMs, undressed.
+func (s *Server) loadVMStats(ctx context.Context, asked []string) (map[string]VMStat, error) {
+	out := map[string]VMStat{}
 	ref, err := s.Snaps.Acquire()
 	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, err)
-		return
+		return nil, fmt.Errorf("%w: %v", errNoSnapshot, err)
 	}
 	vi := s.vmNameIndex(ref.Snap)
 	ref.Release()
 	keyOf := map[string]string{} // VM key -> asked
 	var keys []string
 	for _, a := range asked {
-		out[a] = &VMStat{}
 		k := a
 		if !strings.Contains(a, "/") {
 			k = vi.resolve(vmKey("", a))
@@ -1036,11 +1077,8 @@ func (s *Server) vmStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(keys) == 0 {
-		writeJSON(w, out)
-		return
+		return out, nil
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	defer cancel()
 	sel := vi.sel(keys)
 	end := time.Now().Truncate(time.Minute)
 	// Seven independent reads: run them side by side.
@@ -1076,8 +1114,7 @@ func (s *Server) vmStats(w http.ResponseWriter, r *http.Request) {
 		},
 	)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err)
-		return
+		return nil, err
 	}
 	// Sparklines: a series with its vCenter wins over one matched by name.
 	exact := map[string]bool{}
@@ -1091,13 +1128,15 @@ func (s *Server) vmStats(w http.ResponseWriter, r *http.Request) {
 		if k == "" || (x.Labels["vc"] == "" && exact[k]) {
 			continue
 		}
-		st := out[keyOf[k]]
-		if _, ok := keyOf[k]; !ok || st == nil {
+		a, ok := keyOf[k]
+		if !ok {
 			continue
 		}
+		st := out[a]
 		for _, p := range x.Points {
 			st.Spark = append(st.Spark, p[1])
 		}
+		out[a] = st
 	}
 	now, rd, wi, ri, wn, rn = vi.canon(now), vi.canon(rd), vi.canon(wi), vi.canon(ri), vi.canon(wn), vi.canon(rn)
 	for k, a := range keyOf {
@@ -1115,9 +1154,12 @@ func (s *Server) vmStats(w http.ResponseWriter, r *http.Request) {
 				st.IOPS = &v
 			}
 		}
+		out[a] = st
 	}
-	dressAll(out, r)
-	writeJSON(w, out)
+	if eNow != nil || eRd != nil || err1 != nil || err2 != nil {
+		return out, errPartialStats
+	}
+	return out, nil
 }
 
 // groupStats is vmStats for PowerMax storage groups: ?g=array/sg (up to 200). Device rows in the LUN
@@ -1165,7 +1207,7 @@ func (s *Server) groupStats(w http.ResponseWriter, r *http.Request) {
 			rd, e2 = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_read_response_time"+sel+"[15m]))", gk)
 		},
 		func() {
-			io, e3 = s.instant(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", gk)
+			io, e3 = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", gk)
 		},
 		// Normals (the same 4-week median as the slow-VM causes): a failed read only leaves them out.
 		func() {

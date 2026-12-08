@@ -1,3 +1,4 @@
+{{- include "sanset.defaults" . }}
 {{- $n := include "sanset.name" . -}}
 {{- $sel := dict "ctx" $ "component" "api" -}}
 {{- $secretKeys := include "sanset.apiSecretKeys" . | fromJsonArray -}}

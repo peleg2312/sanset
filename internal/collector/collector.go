@@ -194,6 +194,8 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 		live: liveMetrics{tee: tee, routes: &metrics.Routes{}}}
 	c.applyMetrics(cfg)
 	c.brain = brain.NewSyncer(filepath.Join(filepath.Dir(cfg.Collector.TopologyPath), "brain.json"), cfg.Brain)
+	// No GitLab token: the access key comes from the session key (brain.Key).
+	c.brain.SharedKeyFile = cfg.API.Auth.SessionKeyFile
 	return c, nil
 }
 
@@ -1071,6 +1073,7 @@ func (c *Collector) insightsJob(q *metrics.VMClient) sched.Job {
 func (c *Collector) anomalyJob(q *metrics.VMClient) sched.Job {
 	var hour time.Time
 	var idx map[string]api.Normal
+	var unsent []metrics.Sample // this hour's normals not stored yet
 	return func(ctx context.Context, now time.Time) error {
 		th := c.cfg.API.Thresholds
 		var errs []error
@@ -1080,15 +1083,21 @@ func (c *Collector) anomalyJob(q *metrics.VMClient) sched.Job {
 			cancel()
 			errs = append(errs, err)
 			if err == nil || len(ns) > 0 {
-				hour, idx = h, api.NormalIndex(ns)
-				ss := api.NormalSamples(ns, h)
-				if werr := c.sink.Write(ctx, ss); werr != nil {
-					return werr
-				}
-				c.lv.ObserveStateFor(ss, 75*time.Minute)
+				hour, idx, unsent = h, api.NormalIndex(ns), api.NormalSamples(ns, h)
 			}
 			metrics.Gauge("sanset_anomaly_normals", float64(len(ns)))
 			metrics.Gauge("sanset_anomaly_learning", float64(learning))
+		}
+		// A failed store is retried on every run (5 minutes) until it
+		// works or the hour turns, without reading the normals again: the
+		// hour's chart band and Grafana's anomaly rule are not blank for an hour.
+		if len(unsent) > 0 {
+			if werr := c.sink.Write(ctx, unsent); werr != nil {
+				errs = append(errs, fmt.Errorf("store normals (retried next run): %w", werr))
+			} else {
+				c.lv.ObserveStateFor(unsent, 75*time.Minute)
+				unsent = nil
+			}
 		}
 		if len(idx) == 0 {
 			return errors.Join(errs...)

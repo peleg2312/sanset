@@ -22,7 +22,12 @@ upgraded to 4.x, which has no `/api/login`) the 4.x login is tried again, no res
   The gateway gives rates over a short window and keeps no history, so samples
   carry the collection time and a missed cycle cannot be refilled.
 - Topology: `pflex_volumes`, `pflex_maps`. A volume is linked to the device
-  ESXi reports as `eui.` + system id + volume id (both orders tried). The LUN
+  ESXi reports as `eui.` + system id + volume id, 16 hex digits each, lower case
+  (e.g. `eui.8c40194f563e090f2902b2d600000011` for volume `2902b2d600000011`; Dell KB
+  000264404 matches the last 16 digits to the volume id). The reverse order is tried too, and when
+  neither matches, the last 16 digits alone (only when one volume over all systems has that id and one
+  host device ends in it). The SDC's own size-0 device on each ESXi host (`eui.` + system id + SDC id)
+  is dropped from the host LUN lists: it is no volume. The LUN
   page shows the volume and its SDCs; the delete check says "in use" when a
   non-ESXi SDC maps it (SDC `osType` not starting with "esx": PowerFlex says `Esx`). Issue `powerflex_volume_unmapped` marks reclaim candidates.
   A volume mapped to no SDC that ESXi still uses (datastore, RDM, or hosts see it) is
@@ -118,7 +123,8 @@ The probe also asks pool `netCapacityInUseInKb` / `netUnusedCapacityInKb` and VT
 
 | Assumption | Check |
 | --- | --- |
-| ESXi device id is `eui.<system id><volume id>` or the reverse | `sanset topology ... -inventory DIR` prints how many volumes matched a host device |
+| ESXi device id is `eui.<system id><volume id>` (or the reverse, or at least ends in the volume id) | `sanset topology ... -inventory DIR` prints how many volumes matched a host device; on one host `esxcli storage core device list` and compare with the volume id in PowerFlex Manager |
+| The SDC control device is `eui.<system id><SDC id>` (size 0) | LUN list filtered on a PowerFlex system shows no "seen by 1 host" device per ESXi host |
 | `userDataSdc*Latency` weight is summed latency in microseconds | compare `sanset_powerflex_volume_read_latency_ms` with the PowerFlex GUI |
 | One system per gateway | probe fails with a clear message otherwise |
 | `Sds` has `protectionDomainId`, `faultSetId`, `sdsState`; `Device` has `maxCapacityInKb`; pool has `sparePercentage` | the SDS-down impact says "check first: not reported" otherwise |

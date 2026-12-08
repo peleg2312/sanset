@@ -284,7 +284,7 @@ groups:
           team: san
         annotations:
           description: SANset grouped problems that started together on this part of the SAN (Incidents page). Open the incident for its signals and blast radius.
-          summary: Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}
+          summary: Incident {{ $labels.incident }} on {{ $labels.kind }}{{ if $labels.element }} {{ $labels.element }}{{ end }}
       - alert: SansetIncident
         expr: max by (incident, kind, element) (last_over_time(sanset_incident_open{severity!="crit"}[10m])) > 0
         for: 10m
@@ -293,4 +293,4 @@ groups:
           team: san
         annotations:
           description: SANset grouped problems that started together on this part of the SAN (Incidents page).
-          summary: Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}
+          summary: Incident {{ $labels.incident }} on {{ $labels.kind }}{{ if $labels.element }} {{ $labels.element }}{{ end }}

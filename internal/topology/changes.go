@@ -113,7 +113,17 @@ func (l *changeLog) finish() {
 func recordChanges(ctx context.Context, db *sql.DB, prev string, at time.Time, ems []ontap.Event) (int, error) {
 	nowS := at.UTC().Format(time.RFC3339)
 	if prev == "" {
-		return 0, setMeta(ctx, db, "changes_from", nowS)
+		// No history to compare with (first build, or the previous snapshot
+		// could not be read): still keep the ONTAP EMS events, which carry
+		// their own time, so a retried build does not drop them.
+		if err := setMeta(ctx, db, "changes_from", nowS); err != nil {
+			return 0, err
+		}
+		rows, err := emsChanges(ctx, db, ems, at.Add(-ChangeKeepDays*24*time.Hour).UTC().Format(time.RFC3339), nowS)
+		if err != nil {
+			return 0, fmt.Errorf("ems events: %w", err)
+		}
+		return len(rows), writeChanges(ctx, db, rows, "", nowS)
 	}
 	if _, err := db.ExecContext(ctx, "ATTACH DATABASE ? AS p", "file:"+prev+"?mode=ro"); err != nil {
 		return 0, fmt.Errorf("attach previous snapshot: %w", err)

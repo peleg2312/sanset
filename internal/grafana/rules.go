@@ -191,14 +191,15 @@ func Rules() []Rule {
 
 		// Incidents (docs/incidents.md): one alert per open incident, from the api's /metrics.
 		// Per-object rules can add "unless on (array) max by (array) (sanset_incident_open)"
-		// (or switch, vc and host, ...) so only the incident notifies.
+		// (or switch, vc and host, ...) so only the incident notifies. With sign-in
+		// on, /metrics names no element (it is open): element is empty then.
 		{"sanset-incidents", "SansetIncidentCritical",
 			`max by (incident, kind, element) (last_over_time(sanset_incident_open{severity="crit"}[10m]))`, ">", 0, "0m", "critical",
-			`Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}`,
+			`Incident {{ $labels.incident }} on {{ $labels.kind }}{{ if $labels.element }} {{ $labels.element }}{{ end }}`,
 			"SANset grouped problems that started together on this part of the SAN (Incidents page). Open the incident for its signals and blast radius."},
 		{"sanset-incidents", "SansetIncident",
 			`max by (incident, kind, element) (last_over_time(sanset_incident_open{severity!="crit"}[10m]))`, ">", 0, "10m", "warning",
-			`Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}`,
+			`Incident {{ $labels.incident }} on {{ $labels.kind }}{{ if $labels.element }} {{ $labels.element }}{{ end }}`,
 			"SANset grouped problems that started together on this part of the SAN (Incidents page)."},
 	}
 }

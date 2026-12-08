@@ -553,7 +553,7 @@ func runAPI(ctx context.Context, args []string) error {
 			}
 			return strings.TrimSpace(string(b))
 		}
-		s.Brain = &api.BrainConf{Runtime: rt, Token: token}
+		s.Brain = &api.BrainConf{Runtime: rt, Token: token, SharedKeyFile: cfg.API.Auth.SessionKeyFile}
 		if name := os.Getenv("SANSET_BRAIN_SECRET"); name != "" {
 			if st, err := api.InClusterSecret(cfg.API.Settings.Namespace, name); err == nil {
 				s.Brain.TokenStore = st
@@ -565,7 +565,7 @@ func runAPI(ctx context.Context, args []string) error {
 		}
 		switch {
 		case cfg.API.CollectorURL != "":
-			go rt.Follow(ctx, cfg.API.CollectorURL, token)
+			go rt.Follow(ctx, cfg.API.CollectorURL, func() string { return brain.Key(token(), cfg.API.Auth.SessionKeyFile) })
 		case cfg.Brain.On() && !cfg.Brain.Demo:
 			// One process, no collector (dev): sync here.
 			sy := brain.NewSyncer(filepath.Join(cfg.API.SnapshotDir, "brain.json"), cfg.Brain)

@@ -261,7 +261,7 @@ func TestEngineLeaseAndUpdate(t *testing.T) {
 		t.Fatalf("%+v", st.Incidents)
 	}
 	var w bytes.Buffer
-	WritePrometheus(&w, st)
+	WritePrometheus(&w, st, true, 0)
 	if !strings.Contains(w.String(), `sanset_incident_open{incident="INC-20261208-0700-`) || !strings.Contains(w.String(), "sanset_incidents_open 1") {
 		t.Fatal(w.String())
 	}

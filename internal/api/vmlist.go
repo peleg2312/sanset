@@ -74,13 +74,15 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot) (any, error) 
 	}
 	p := page(r)
 	key := strings.TrimPrefix(p.Sort, "-")
+	byMetric := true
 	if _, ok := vmMetricSorts[key]; !ok {
 		if minLat == 0 {
 			rows, total, err := t.ListVMs(r.Context(), f, p)
 			return list(rows, total), err
 		}
-		// A latency floor needs the metric: list slowest first.
-		key, p.Sort = "lat", "-lat"
+		// A latency floor needs the metric but keeps the asked order
+		// (name, cluster, ...): the list is filtered, not re-sorted.
+		key, byMetric = "lat", false
 	}
 	if s.Metrics == nil {
 		return nil, httpErr{http.StatusServiceUnavailable, errors.New("metrics store not configured: cannot sort or filter by " + key)}
@@ -105,7 +107,12 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot) (any, error) 
 		// refreshes) wait on this load
 		lctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		keys, err := t.VMKeys(lctx, kf)
+		var keys []topology.VMKey
+		if byMetric {
+			keys, err = t.VMKeys(lctx, kf)
+		} else {
+			keys, err = t.VMKeysSorted(lctx, kf, p.Sort)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -122,7 +129,9 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot) (any, error) 
 				return !ok || v < minLat
 			})
 		}
-		sortVMKeys(keys, vals, vi, strings.HasPrefix(p.Sort, "-"))
+		if byMetric {
+			sortVMKeys(keys, vals, vi, strings.HasPrefix(p.Sort, "-"))
+		}
 		return keys, nil
 	}))
 	if err != nil {

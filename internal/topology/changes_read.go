@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"database/sql"
+	"strconv"
 	"strings"
 )
 
@@ -118,28 +119,49 @@ func (s *Snapshot) Changes(ctx context.Context, q ChangeQuery, p Page) (*ChangeP
 	if len(out.Rows) == 0 {
 		return out, nil
 	}
-	ids := make([]any, 0, len(out.Rows))
-	for _, c := range out.Rows {
-		ids = append(ids, c.ID)
-	}
-	// Refs: at most 50 per change on a page; grouped changes can touch thousands.
-	rr, err := s.db.QueryContext(ctx, `SELECT change_id, ref FROM (SELECT change_id, ref, row_number() OVER (PARTITION BY change_id ORDER BY ref) n
-FROM change_refs WHERE change_id IN (`+marks(len(ids))+`)) WHERE n <= 50`, ids...)
-	if err != nil {
-		return nil, err
-	}
-	defer rr.Close()
-	for rr.Next() {
-		var id int64
-		var ref string
-		if err := rr.Scan(&id, &ref); err != nil {
+	// Refs: at most maxChangeRefs per change on a page; grouped changes can
+	// touch thousands (one for every ESXi host). Each change reads its first
+	// refs straight from change_refs_change (change_id, ref) with a LIMIT, so
+	// a page costs the refs it shows, not every ref of its changes (a window
+	// over all of them was ~2.5 ms per page with one 2,540-host change, and
+	// grows with every big change in the 30 days kept).
+	for start := 0; start < len(out.Rows); start += refChunk {
+		chunk := out.Rows[start:min(start+refChunk, len(out.Rows))]
+		parts := make([]string, len(chunk))
+		args := make([]any, 0, len(chunk))
+		for i, c := range chunk {
+			parts[i] = "SELECT * FROM (SELECT change_id, ref FROM change_refs WHERE change_id = ? ORDER BY ref LIMIT " + strconv.Itoa(maxChangeRefs) + ")"
+			args = append(args, c.ID)
+		}
+		rr, err := s.db.QueryContext(ctx, strings.Join(parts, " UNION ALL "), args...)
+		if err != nil {
 			return nil, err
 		}
-		i := idx[id]
-		out.Rows[i].Refs = append(out.Rows[i].Refs, ref)
+		for rr.Next() {
+			var id int64
+			var ref string
+			if err := rr.Scan(&id, &ref); err != nil {
+				rr.Close()
+				return nil, err
+			}
+			i := idx[id]
+			out.Rows[i].Refs = append(out.Rows[i].Refs, ref)
+		}
+		err = rr.Err()
+		rr.Close()
+		if err != nil {
+			return nil, err
+		}
 	}
-	return out, rr.Err()
+	return out, nil
 }
+
+// maxChangeRefs is how many refs a change carries on a page; refChunk is how
+// many changes one refs query reads (under SQLite's 500-term compound limit).
+const (
+	maxChangeRefs = 50
+	refChunk      = 100
+)
 
 // RelatedRefs returns the objects on the storage path of one object, so its
 // page can show every change that could have touched it. kind is vm, host,

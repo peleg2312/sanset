@@ -31,6 +31,9 @@ type Snapshot struct {
 
 	swMu     sync.Mutex
 	switches []Switch // cached: the flows and switch pages read it on every request
+
+	lunMu  sync.Mutex
+	lunIdx []lunIdxRow // cached: the LUN list's sort and filter keys (lunindex.go)
 }
 
 // Open opens a snapshot read-only and checks its schema version.

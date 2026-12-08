@@ -214,3 +214,26 @@ func TestParsePorts(t *testing.T) {
 		t.Errorf("director %q", ps[0].Director())
 	}
 }
+
+// A device whose effective WWN is not its own (SRDF/Metro R2, migration
+// target) is marked: hosts see the other device's NAA.
+func TestParseVolumesBorrowedIdentity(t *testing.T) {
+	raw := []byte(`[
+ {"id":"00032","wwn":"60000970000120000001533030303032","effective_wwn":"60000970000120000001533030303032","cap_gb":512},
+ {"id":"00A00","wwn":"60000970000120000009533030413030","effective_wwn":"60000970000120000001533030303032","cap_gb":512},
+ {"id":"00A01","wwn":"60000970000120000009533030413031","cap_gb":1},
+ {"id":"00A02","effective_wwn":"60000970000120000009533030413032","cap_gb":1}]`)
+	vs, err := parseVolumes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"00032": false, "00A00": true, "00A01": false, "00A02": false}
+	for _, v := range vs {
+		if v.Borrowed != want[v.ID] {
+			t.Errorf("%s borrowed %v", v.ID, v.Borrowed)
+		}
+	}
+	if vs[1].NAA != "naa.60000970000120000001533030303032" {
+		t.Errorf("R2 NAA %q, want the effective WWN", vs[1].NAA)
+	}
+}

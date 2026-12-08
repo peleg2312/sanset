@@ -1408,7 +1408,7 @@ groups:
     rules:
       - annotations:
           description: SANset grouped problems that started together on this part of the SAN (Incidents page). Open the incident for its signals and blast radius.
-          summary: Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}
+          summary: Incident {{ $labels.incident }} on {{ $labels.kind }}{{ if $labels.element }} {{ $labels.element }}{{ end }}
         condition: C
         data:
           - datasourceUid: sanset-vm
@@ -1454,7 +1454,7 @@ groups:
         uid: sanset-incidentcritical
       - annotations:
           description: SANset grouped problems that started together on this part of the SAN (Incidents page).
-          summary: Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}
+          summary: Incident {{ $labels.incident }} on {{ $labels.kind }}{{ if $labels.element }} {{ $labels.element }}{{ end }}
         condition: C
         data:
           - datasourceUid: sanset-vm

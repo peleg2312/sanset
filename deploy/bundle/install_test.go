@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -92,7 +93,7 @@ func TestK3sClusterCIDR(t *testing.T) {
 			if !tc.missing {
 				os.WriteFile(f, []byte(tc.config), 0o644)
 			}
-			if got := bashOut(t, nil, loadFuncs("k3s_cluster_cidr")+`k3s_cluster_cidr "$1"`, f); got != tc.want {
+			if got := bashOut(t, []string{"K3S_CONFIG=" + f}, loadFuncs("k3s_cidr", "k3s_cluster_cidr")+`k3s_cluster_cidr`); got != tc.want {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 		})
@@ -148,7 +149,7 @@ esac
 	k3sConf := filepath.Join(dir, "config.yaml")
 	os.WriteFile(k3sConf, []byte("cluster-cidr: 10.60.0.0/16\n"), 0o644)
 	env := []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "AGENT_NODE_IPS=10.0.0.11 10.0.0.12,10.0.0.13", "K3S_CONFIG=" + k3sConf}
-	script := loadFuncs("k3s_cluster_cidr", "agent_node_ips", "agent_rich_rules", "agent_firewall") + `agent_firewall 9440`
+	script := loadFuncs("k3s_cidr", "k3s_cluster_cidr", "agent_node_ips", "agent_rich_rules", "agent_firewall") + `agent_firewall 9440`
 	for run := 0; run < 2; run++ {
 		bashOut(t, env, script)
 		ports, _ := os.ReadFile(filepath.Join(state, "ports"))
@@ -165,5 +166,73 @@ rule family="ipv4" source address="10.60.0.0/16" port port="9440" protocol="tcp"
 		if string(rules) != want {
 			t.Errorf("run %d: rules\n%s\nwant\n%s", run, rules, want)
 		}
+	}
+}
+
+// The node tuning: Red Hat's profile per machine kind, and the kernel settings file.
+func TestNodeTuning(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	out := bashOut(t, nil, loadFuncs("tuned_profile")+`systemd-detect-virt() { echo vmware; }; tuned_profile; systemd-detect-virt() { echo none; return 1; }; tuned_profile`)
+	if out != "virtual-guest\nthroughput-performance\n" {
+		t.Errorf("tuned_profile = %q", out)
+	}
+	out = bashOut(t, nil, loadFuncs("sanset_sysctls")+`sanset_sysctls`)
+	for _, want := range []string{"fs.inotify.max_user_instances = 8192", "vm.overcommit_memory = 1", "kernel.panic = 10"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("sysctls lack %q:\n%s", want, out)
+		}
+	}
+}
+
+// node_firewall trusts the pod and service networks k3s is set to and every
+// node: with flannel host-gw a NodePort or virtual-IP request served by a pod
+// on another node arrives from the first node's own address. Runs twice
+// (cluster re-runs it) without adding anything twice.
+func TestNodeFirewall(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	os.MkdirAll(bin, 0o755)
+	log := filepath.Join(dir, "log")
+	sources := filepath.Join(dir, "sources")
+	os.WriteFile(sources, nil, 0o644)
+	os.WriteFile(filepath.Join(bin, "firewall-cmd"), []byte(`#!/usr/bin/env bash
+echo "$*" >> `+log+`
+args=()
+for a in "$@"; do case $a in -q|--permanent|--zone=trusted) ;; *) args+=("$a") ;; esac; done
+case ${args[0]} in
+  --state|--reload|--add-port=*) ;;
+  --query-source=*) grep -qxF "${args[0]#*=}" `+sources+` ;;
+  --add-source=*) echo "${args[0]#*=}" >> `+sources+` ;;
+  *) echo "unexpected $*" >&2; exit 2 ;;
+esac
+`), 0o755)
+	k3sConf := filepath.Join(dir, "config.yaml")
+	os.WriteFile(k3sConf, []byte("selinux: true\ncluster-cidr: 172.30.0.0/16\nservice-cidr: \"172.31.0.0/16\"\n"), 0o644)
+	env := []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "NODES=10.0.0.11 10.0.0.12,10.0.0.13", "K3S_CONFIG=" + k3sConf, "NODEPORTS=30081"}
+	script := loadFuncs("k3s_cidr", "k3s_cluster_cidr", "k3s_service_cidr", "trusted_sources", "node_firewall") + `node_firewall`
+	for run := 0; run < 2; run++ {
+		out := bashOut(t, env, script)
+		if !strings.Contains(out, "trusted 172.30.0.0/16 172.31.0.0/16 10.0.0.11 10.0.0.12 10.0.0.13") {
+			t.Errorf("run %d: %q", run, out)
+		}
+	}
+	got, _ := os.ReadFile(sources)
+	if want := "172.30.0.0/16\n172.31.0.0/16\n10.0.0.11\n10.0.0.12\n10.0.0.13\n"; string(got) != want {
+		t.Errorf("trusted sources %q, want %q", got, want)
+	}
+	calls, _ := os.ReadFile(log)
+	for _, want := range []string{"--permanent --add-port=30081/tcp", "--permanent --add-port=8472/udp", "--reload"} {
+		if !strings.Contains(string(calls), want) {
+			t.Errorf("no %q in %s", want, calls)
+		}
+	}
+	// Without NODES (preflight run by hand): the networks only.
+	if out := bashOut(t, []string{"K3S_CONFIG=/nonexistent", "NODES="}, loadFuncs("k3s_cidr", "k3s_cluster_cidr", "k3s_service_cidr", "trusted_sources")+`trusted_sources`); out != "10.42.0.0/16\n10.43.0.0/16\n" {
+		t.Errorf("defaults: %q", out)
 	}
 }

@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"math"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
@@ -217,3 +219,57 @@ func fv(p *float64) any {
 // near: the demo's numbers move with the clock, and a slow run (-race) can
 // read the same VM a moment apart; a namesake's numbers differ by far more.
 func near(a, b float64) bool { return math.Abs(a-b) <= 0.01*math.Max(math.Abs(a), math.Abs(b))+1e-6 }
+
+// A latency floor (minlat) with a name or cluster sort keeps that sort: it
+// used to switch the list to slowest first while the header still showed
+// the chosen sort.
+func TestVMListMinLatKeepsSort(t *testing.T) {
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
+		t.Fatal(err)
+	}
+	type row struct{ VC, Name, Cluster, Host string }
+	var all struct {
+		Rows  []row
+		Total int
+	}
+	h0 := (&Server{Snaps: snaps}).Handler()
+	if code := get(t, h0, "/api/vms?sort=name&limit=500", &all); code != 200 || len(all.Rows) < 3 {
+		t.Fatalf("vms %d, %d rows", code, len(all.Rows))
+	}
+	// Latency grows down the name order, so slowest first is the reverse;
+	// the first VM by name is under the floor.
+	var res []string
+	for i, r := range all.Rows {
+		res = append(res, fmt.Sprintf(`{"metric":{"vc":%q,"vm":%q},"values":[[0,"%d"]]}`, r.VC, r.Name, 10+i))
+	}
+	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[%s]}}`, strings.Join(res, ","))
+	}))
+	defer vm.Close()
+	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
+	for _, sort := range []string{"name", "-name", "cluster", "-host"} {
+		var want struct{ Rows []row }
+		get(t, h, "/api/vms?limit=500&sort="+sort, &want)
+		var exp []string
+		for _, r := range want.Rows {
+			if r != all.Rows[0] {
+				exp = append(exp, r.VC+"/"+r.Name)
+			}
+		}
+		var got struct {
+			Rows  []row
+			Total int
+		}
+		if code := get(t, h, "/api/vms?limit=500&minlat=10.5&sort="+sort, &got); code != 200 {
+			t.Fatalf("%s: %d", sort, code)
+		}
+		var gk []string
+		for _, r := range got.Rows {
+			gk = append(gk, r.VC+"/"+r.Name)
+		}
+		if strings.Join(gk, ",") != strings.Join(exp, ",") || got.Total != len(exp) {
+			t.Errorf("sort=%s minlat: got %v (total %d), want %v", sort, gk, got.Total, exp)
+		}
+	}
+}

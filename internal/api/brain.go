@@ -34,6 +34,9 @@ type BrainConf struct {
 	TokenStore TokenStore
 	// Token reads the token now (for the collector access key).
 	Token func() string
+	// SharedKeyFile is the secret the collector also has (the session
+	// key), for the access key when there is no GitLab token (brain.Key).
+	SharedKeyFile string
 }
 
 // TokenStore writes the brain's GitLab token where both SANset pods read it.
@@ -264,7 +267,7 @@ func (s *Server) brainSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, strings.TrimRight(s.CollectorURL, "/")+"/brain/sync", nil)
-	if k := brain.AccessKey(s.Brain.Token()); k != "" {
+	if k := brain.Key(s.Brain.Token(), s.Brain.SharedKeyFile); k != "" {
 		req.Header.Set("Authorization", "Bearer "+k)
 	}
 	hc := s.CollectorClient
