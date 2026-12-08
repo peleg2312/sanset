@@ -1,9 +1,10 @@
 /* Incidents list and page (IncidentsPage.tsx). */
-.inc .inc-tbl th:nth-child(1) { width: 34px; }
-.inc .inc-tbl th:nth-child(3) { width: 22%; }
-.inc .inc-tbl th:nth-child(4) { width: 14%; }
-.inc .inc-tbl th:nth-child(5) { width: 16%; }
-.inc .inc-tbl th:nth-child(6) { width: 70px; }
+.inc table.inc-tbl th:nth-child(1) { width: 40px; }
+.inc table.inc-tbl th:nth-child(2) { width: auto; }
+.inc table.inc-tbl th:nth-child(3) { width: 22%; }
+.inc table.inc-tbl th:nth-child(4) { width: 17%; }
+.inc table.inc-tbl th:nth-child(5) { width: 16%; }
+.inc table.inc-tbl th:nth-child(6) { width: 72px; }
 .inc .inc-tbl.dim { opacity: .55; }
 .inc .inc-t a { color: var(--ink); }
 .inc .inc-when { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink-2); }
