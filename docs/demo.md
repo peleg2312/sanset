@@ -25,6 +25,9 @@ What runs where:
 - The API and the snapshot travel gzipped inside the custom section of a
   `.wasm` file (`web/demo/wrap.mjs`), because some static hosts refuse `.gz`.
   About 18 MB to download in all.
+- At start the worker moves every time in the prebuilt snapshot (built_at, changes, findings, config
+  copies) to now (`demo.Rebase`), so a demo published days ago does not say "Data 57 h old" and its
+  zoning and masking changes stay next to the made-up incidents.
 
 What differs from a real install: no sign-in, no collectors (the Sources page
 shows the fake metrics' view), and estate-wide answers are slower than the
@@ -56,7 +59,7 @@ draws them at once and refreshes them in the background. Cleared on sign-out
 and on a new build.
 
 CI runs `web/demo/smoke.sh`: it builds a 6,000-VM topology through the
-WebAssembly driver in Node and checks the main endpoints.
+WebAssembly driver in Node and checks the main endpoints and every page's reads.
 
 VMs on other platforms: cluster `NA-SQL` (VMs `na-sql-NN`) has its datastores
 and RDMs on NetApp, reached over FC through the ONTAP LIFs; cluster `PF-APP`
