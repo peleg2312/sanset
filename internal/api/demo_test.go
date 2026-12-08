@@ -26,7 +26,8 @@ func TestDemoEstate(t *testing.T) {
 	if _, err := topology.Build(context.Background(), db, e.Exports, e.Inputs); err != nil {
 		t.Fatal(err)
 	}
-	dm := &demo.Metrics{E: e}
+	// No stored baselines: the live 28-day normals (before the collector's first run).
+	dm := &demo.Metrics{E: e, NoBaselines: true}
 	vm := httptest.NewServer(dm)
 	defer vm.Close()
 	col := httptest.NewServer(&demo.OnDemand{M: dm})

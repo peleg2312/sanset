@@ -679,15 +679,21 @@ func buildHealth(in healthInputs) *healthSet {
 
 	// Stale data and unread inputs: uncertain, never lower.
 	stale := map[string]string{} // type/name -> note
-	var aria []string
+	var aria []string            // notes for every host
+	var as ariaStale             // an Aria marks only the hosts of the vCenters it reports
+	ariaNote := map[string]string{}
 	if in.fresh != nil {
+		as = in.fresh.ariaStale()
 		for _, a := range in.fresh.Sources {
 			if !a.Stale {
 				continue
 			}
 			stale[a.Type+"/"+a.Name] = a.Note
-			if a.Type == config.TypeAria || a.Type == "kuparashit" {
+			switch {
+			case a.Type == "kuparashit" || a.Type == config.TypeAria && as.all:
 				aria = append(aria, a.Note)
+			case a.Type == config.TypeAria:
+				ariaNote[a.Name] = a.Note
 			}
 		}
 	}
@@ -708,6 +714,15 @@ func buildHealth(in healthInputs) *healthSet {
 			}
 		case hkHost:
 			notes = append(notes, aria...)
+			if vc, _, _ := strings.Cut(o.Name, "/"); len(ariaNote) > 0 && as.covers(vc) {
+				if n := ariaNote[in.fresh.Aria[vc]]; n != "" {
+					notes = append(notes, n)
+				} else {
+					for _, n := range ariaNote { // an Aria of unknown reach
+						notes = append(notes, n)
+					}
+				}
+			}
 		}
 		notes = append(notes, in.notes[o.Kind]...)
 		if len(notes) > 0 {

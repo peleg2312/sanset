@@ -227,7 +227,7 @@ export type SourceAge = {
   Type: string; Name: string; Label: string; LastSuccess: number | null; AgeSeconds: number | null; LimitSeconds: number;
   Stale: boolean; Covers: string[] | null; Note: string;
 };
-export type Freshness = { Now: number; StaleCount: number; Sources: SourceAge[]; Arrays: Record<string, string>; PowerFlex: Record<string, string>; Error: string };
+export type Freshness = { Now: number; StaleCount: number; Sources: SourceAge[]; Arrays: Record<string, string>; PowerFlex: Record<string, string>; Aria?: Record<string, string>; Error: string };
 
 export type Me = { auth: boolean; user?: string; name?: string };
 
@@ -285,8 +285,13 @@ export type Estate = {
   // Causes and Groups are cut on a bad day (300 causes, 2000 groups); these count them all.
   CausesTotal?: number; GroupsTotal?: number; HostSideHosts?: number; HostSideVMs?: number; StorageCauses?: number;
   // Aria down: slow VM numbers are the last known (VMsAsOf) or not known at all.
-  VMsAsOf?: string; VMsUnknown?: boolean;
+  // StaleVCs: only these vCenters' VMs (one Aria down); absent means every VM.
+  VMsAsOf?: string; VMsUnknown?: boolean; StaleVCs?: string[];
+  // PowerMax arrays whose Unisphere is late: their rows are its last numbers, as of that time.
+  ArraysAsOf?: Record<string, string>;
 };
+/** /api/estate/slow: the slow VMs without root causes (Cause is empty), fast. */
+export type SlowList = Pick<Estate, "SlowMs" | "SlowRatio" | "Slow" | "SlowTotal" | "VMsAsOf" | "VMsUnknown" | "StaleVCs" | "At">;
 export type VMStat = {
   Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null;
   WriteNormal?: number | null; ReadNormal?: number | null;

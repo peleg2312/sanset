@@ -132,8 +132,9 @@ stays fast when most of what it shows is a problem (`internal/sim/badday.go`):
 - One ONTAP cluster in three with a hot aggregate: slow LUNs, busy disk delay
   center, FC target ports near full (the fake Harvest exporters now also serve
   RestPerf numbers: LUN latency and ops, delay centers, fcp, headroom).
-- Outages that leave gaps to refill: every Aria answers 503 in minutes 20-34 of
-  each hour, Unisphere 2 in minutes 40-49.
+- Outages that leave gaps to refill: aria-1 answers 503 in minutes 20-34 of each
+  hour (it goes stale: only its vCenters' VMs show "as of"), the other Arias in
+  minutes 50-54, Unisphere 2 in minutes 40-59 (its arrays stay on Home, "as of").
 
 Two helpers make the run realistic and measurable:
 

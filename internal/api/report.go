@@ -629,8 +629,12 @@ func vmsSlowNow(e *Estate) ReportCount {
 	n := float64(e.SlowTotal)
 	c := ReportCount{Label: "VMs slow now", N: n, Level: level(n, "crit"), head: true}
 	switch {
+	case e.VMsUnknown && len(e.StaleVCs) > 0:
+		c.Label = "VMs slow now (" + staleVCText(e.StaleVCs) + " unknown, Aria down)"
 	case e.VMsUnknown:
 		c.Label, c.Text, c.Level = "VMs slow now (Aria down)", "unknown", "unknown"
+	case e.VMsAsOf != nil && len(e.StaleVCs) > 0:
+		c.Label = "VMs slow now (" + staleVCText(e.StaleVCs) + " as of " + e.VMsAsOf.Local().Format("15:04") + ", Aria down)"
 	case e.VMsAsOf != nil:
 		c.Label = "VMs slow, as of " + e.VMsAsOf.Local().Format("15:04") + " (Aria down)"
 		if n == 0 {

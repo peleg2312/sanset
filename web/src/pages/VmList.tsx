@@ -2,7 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, enc, ms, num, platformName, platformOf, qs, ratio, shortNAA, type Estate, type HostRow, type SlowVM, type Summary, type VMRow } from "../api";
+import { slowListQ } from "../queries";
+import { api, enc, fmtTime, ms, num, platformName, platformOf, qs, ratio, shortNAA, type Estate, type HostRow, type SlowList, type SlowVM, type Summary, type VMRow } from "../api";
 import { PagedTable, useFillTop, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
@@ -118,6 +119,8 @@ export function VmList() {
   const hostUrl = useMemo(() => (offset: number, limit: number) => `/api/hosts${qs({ q: f.q, vc: f.vc, cluster: f.cluster, sort, offset, limit })}`, [JSON.stringify(f), sort]);
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
+  // The slow VMs without root causes: fast, so the list does not wait on the whole estate.
+  const slowQ = useQuery({ ...slowListQ(), enabled: view === "vms" });
   const clusters = useQuery({ queryKey: ["clusters"], queryFn: ({ signal }) => api<Cluster[]>("/api/clusters", signal), staleTime: 5 * 60_000 });
   const vcs = useMemo(() => {
     const m = new Map<string, number>();
@@ -168,7 +171,7 @@ export function VmList() {
 
       {view === "vms" && (
         <nav className="vml-kpis" aria-label="At a glance">
-          {kpi(est.data?.SlowTotal, "VMs slow now", kpiTo("slow"), "crit", "List the slow VMs", show === "slow")}
+          {kpi(slowQ.data?.SlowTotal ?? est.data?.SlowTotal, "VMs slow now", kpiTo("slow"), "crit", "List the slow VMs", show === "slow")}
           {kpi(iss.single_fabric, "VMs on one fabric", kpiTo("problems", "fabric"), "warn", "List VMs with path problems: one fabric only, or blind paths", tileOn("problems", "fabric"))}
           {kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs down or not zoned", "/fabric", "warn", "HBAs not logged in to a switch, or in no zone. Opens Fabrics and zones")}
           {kpi(iss.path_host_blind, "Paths the host can't see", kpiTo("problems", "blind"), "crit", "List VMs with path problems: the LUN is zoned and masked, but the host does not see it", tileOn("problems", "blind"))}
@@ -222,7 +225,7 @@ export function VmList() {
       </section>
 
       <section className="pn pb vml-table st-1l">
-        {view === "vms" && show === "slow" ? <SlowTable wide={isWide} e={est.data} failed={est.isError ? est.error : undefined} onRetry={() => est.refetch()} q={q} vc={f.vc} cluster={f.cluster} cause={cause} app={f.app} onClear={active ? clear : undefined} /> : view === "vms" ? (
+        {view === "vms" && show === "slow" ? <SlowTable wide={isWide} e={slowQ.data} est={est.data} failed={slowQ.isError ? slowQ.error : undefined} onRetry={() => slowQ.refetch()} q={q} vc={f.vc} cluster={f.cluster} cause={cause} app={f.app} onClear={active ? clear : undefined} /> : view === "vms" ? (
           <PagedTable<VMRow>
             key="vms"
             queryKey={["vms", f, sort]}
@@ -259,14 +262,15 @@ export function VmList() {
 
 type SlowKey = "now" | "normal" | "ratio" | "name";
 
-function SlowTable({ wide, e, failed, onRetry, q, vc, cluster, cause, app, onClear }: { wide: boolean; e?: Estate; failed?: unknown; onRetry: () => void; q: string; vc: string; cluster: string; cause: string; app: string; onClear?: () => void }) {
+function SlowTable({ wide, e, est, failed, onRetry, q, vc, cluster, cause, app, onClear }: { wide: boolean; e?: SlowList; est?: Estate; failed?: unknown; onRetry: () => void; q: string; vc: string; cluster: string; cause: string; app: string; onClear?: () => void }) {
   const [sk, setSk] = useState<SlowKey>("now");
   const [desc, setDesc] = useState(true);
   const box = useRef<HTMLDivElement>(null);
   const top = useFillTop(box);
   // The estate summary failed: say so, never a skeleton that loads for ever.
   if (!e && failed) return <Failed error={failed} onRetry={onRetry} />;
-  if (!e) return (
+  // Causes come with the estate, later: a list cut to one cause waits for it.
+  if (!e || (cause && !est)) return (
     <div className="pt" aria-busy="true">
       <p className="note pt-count" aria-live="polite">Loading slow VMs…</p>
       <table><tbody>{Array.from({ length: 8 }, (_, i) => <tr key={i} className="pt-sk" style={{ height: 46 }}>{[0, 1, 2, 3, 4, 5, 6, 7].map((j) => <td key={j}><span className="skel" style={{ width: `${[70, 45, 60, 35, 55][(i + j) % 5]}%` }} /></td>)}</tr>)}</tbody></table>
@@ -274,10 +278,12 @@ function SlowTable({ wide, e, failed, onRetry, q, vc, cluster, cause, app, onCle
   );
   const ql = q.toLowerCase();
   const val = (v: SlowVM): number | string => sk === "name" ? v.Name : sk === "normal" ? v.Normal ?? -1 : sk === "ratio" ? (v.Normal ? (v.Now ?? 0) / v.Normal : Infinity) : v.Now ?? -1;
+  const causeOf = new Map((est?.Slow ?? []).map((v) => [`${v.VC}/${v.Name}`, v.Cause]));
   const rows = (e.Slow ?? [])
+    .map((v) => ({ ...v, Cause: causeOf.get(`${v.VC}/${v.Name}`) ?? "" }))
     .filter((v) => (!ql || v.Name.toLowerCase().includes(ql)) && (!vc || v.VC === vc) && (!cluster || v.Cluster === cluster) && (!cause || v.Cause === cause) && (!app || (app === "-" ? !v.App : (v.App ?? "").toLowerCase() === app.toLowerCase())))
     .sort((a, b) => { const x = val(a), y = val(b); const c = x < y ? -1 : x > y ? 1 : 0; return desc ? -c : c; });
-  const causes = new Map((e.Causes ?? []).map((c) => [c.Key, c]));
+  const causes = new Map((est?.Causes ?? []).map((c) => [c.Key, c]));
   const th = (k: SlowKey, label: string, n = true) => {
     const on = sk === k;
     return (
@@ -290,7 +296,8 @@ function SlowTable({ wide, e, failed, onRetry, q, vc, cluster, cause, app, onCle
   };
   return (
     <div>
-      <p className="note pt-count">{num(e.SlowTotal)} slow VMs: write ≥ {e.SlowMs} ms and ≥ ×{e.SlowRatio} their 4-week normal{e.SlowTotal > (e.Slow ?? []).length ? ` · slowest ${num((e.Slow ?? []).length)} shown` : ""}{rows.length !== (e.Slow ?? []).length ? ` · ${num(rows.length)} match` : ""}</p>
+      <p className="note pt-count">{num(e.SlowTotal)} slow VMs: write ≥ {e.SlowMs} ms and ≥ ×{e.SlowRatio} their 4-week normal{e.SlowTotal > (e.Slow ?? []).length ? ` · slowest ${num((e.Slow ?? []).length)} shown` : ""}{rows.length !== (e.Slow ?? []).length ? ` · ${num(rows.length)} match` : ""}
+        {(e.VMsAsOf || e.VMsUnknown) && <span className="warn"> · {e.StaleVCs?.length ? `${e.StaleVCs.join(", ")}: ` : ""}{e.VMsUnknown ? "not known" : `as of ${fmtTime(e.VMsAsOf!)}`}, Aria down</span>}</p>
       <div ref={box} className="scroll pt-box" tabIndex={0} aria-label="Slow VMs table" style={{ maxHeight: `max(360px, calc(100dvh - ${top}px - 16px))` }}>
         {/* Fixed columns, like the paged lists: long names end in an ellipsis, never a sideways scroll at 1180 px
             (there the Normal column gives way; ×normal still says how far off it is). */}
@@ -308,7 +315,7 @@ function SlowTable({ wide, e, failed, onRetry, q, vc, cluster, cause, app, onCle
                   {wide && <td className="n">{ms(v.Normal)}</td>}
                   <td className="n" title={v.Normal ? `Normal ${ms(v.Normal)}, 4-week median` : undefined}>{v.Normal && v.Now ? <b>{ratio(v.Now / v.Normal)}</b> : <span className="muted">–</span>}</td>
                   <td><SparkCell name={vmStatKey(v)} /></td>
-                  <td>{c ? <>{causeName(c)[0]}<span className="sub">{causeName(c)[1]}</span></> : ""}</td>
+                  <td>{c ? <>{causeName(c)[0]}<span className="sub">{causeName(c)[1]}</span></> : !est ? <span className="skel" style={{ width: "60%" }} /> : ""}</td>
                   <td>{v.Fabrics === 1 ? <span className="warn">one fabric only</span> : v.Fabrics === 2 ? "A + B" : <span className="muted">not known</span>}</td>
                 </tr>
               );

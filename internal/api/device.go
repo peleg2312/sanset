@@ -105,7 +105,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 	}
 	// NetApp LUN (Harvest) or PowerFlex volume: the array layer's numbers.
 	if dev := deviceRow(d); dev.Platform != "" {
-		h.Volumes = s.volumeHealth(ctx, []topology.PathRow{dev}, try)
+		h.Volumes = s.volumeHealth(ctx, []topology.PathRow{dev}, s.storedNow(), try)
 		for i := range h.Volumes {
 			v := &h.Volumes[i]
 			switch {

@@ -44,7 +44,8 @@ var baseFamilies = []baseFamily{
 	{"ontap", "NetApp volume", "lun_avg_write_latency", []string{"cluster", "svm", "volume"}, 0.001}, // Harvest: microseconds
 }
 
-// BaselineMetric holds the precomputed 4-week median write latency.
+// BaselineMetric holds the precomputed 4-week median write latency (kind
+// vm_read: a VM's read latency; the name stays for Grafana).
 const BaselineMetric = "sanset_baseline_write_latency_ms"
 
 func (f baseFamily) by() string { return strings.Join(f.By, ", ") }
@@ -130,29 +131,38 @@ func BaselineSamples(ctx context.Context, vc *VMClient, now time.Time) (out []me
 	// VMs too (kind "vm", system = vCenter, id = vCenter/name, vmKey): on a bad day thousands of VMs are
 	// over the slow limit and /api/estate needs each one's normal to tell
 	// slow from always-high; live, that is one 28-day query per minute.
-	ser, verr := vc.QueryRange(ctx, vmNormalQuery, now, now, time.Minute)
-	if verr != nil {
-		errs = append(errs, fmt.Errorf("vm: %w", verr))
-	} else {
-		n := recent("count(max by (vc, vm) (last_over_time(sanset_vm_write_latency_ms[1h])))")
-		total += n
-		young += max(0, n-len(ser))
-	}
-	for _, x := range ser {
-		n := len(x.Points)
-		if n == 0 || math.IsNaN(x.Points[n-1][1]) || x.Labels["vm"] == "" {
+	// Reads too (kind "vm_read"): the VM page shows both normals.
+	for _, k := range []struct{ kind, q string }{{"vm", vmNormalQuery}, {"vm_read", vmReadNormalQuery}} {
+		ser, verr := vc.QueryRange(ctx, k.q, now, now, time.Minute)
+		if verr != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", k.kind, verr))
 			continue
 		}
-		// A series without vc (older data, unmapped vCenter) is stored as
-		// "/name"; readers match it by name only where the name is unique.
-		out = append(out, metrics.NewSample(BaselineMetric, x.Points[n-1][1], now,
-			metrics.L("kind", "vm"), metrics.L("system", x.Labels["vc"]), metrics.L("id", vmKeyOf(x.Labels))))
+		if k.kind == "vm" {
+			n := recent("count(max by (vc, vm) (last_over_time(sanset_vm_write_latency_ms[1h])))")
+			total += n
+			young += max(0, n-len(ser))
+		}
+		for _, x := range ser {
+			n := len(x.Points)
+			if n == 0 || math.IsNaN(x.Points[n-1][1]) || x.Labels["vm"] == "" {
+				continue
+			}
+			// A series without vc (older data, unmapped vCenter) is stored as
+			// "/name"; readers match it by name only where the name is unique.
+			out = append(out, metrics.NewSample(BaselineMetric, x.Points[n-1][1], now,
+				metrics.L("kind", k.kind), metrics.L("system", x.Labels["vc"]), metrics.L("id", vmKeyOf(x.Labels))))
+		}
 	}
 	return out, young, total, errors.Join(errs...)
 }
 
-// vmNormalQuery is every VM's 4-week median write latency (old enough VMs only).
-var vmNormalQuery = norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms[28d]))")
+// vmNormalQuery and vmReadNormalQuery are every VM's 4-week median write
+// and read latency (old enough VMs only).
+var (
+	vmNormalQuery     = norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms[28d]))")
+	vmReadNormalQuery = norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_read_latency_ms[28d]))")
+)
 
 // baselineVMKey is the VM key of a stored VM baseline. Baselines stored
 // before VMs were keyed by vCenter have id = name: read as "/name".
@@ -178,12 +188,76 @@ const ratioFloorMs = 0.5
 // normRatio is now over its normal, the normal floored at ratioFloorMs.
 func normRatio(now, norm float64) float64 { return now / math.Max(norm, ratioFloorMs) }
 
-// storedNormals reads the collector's stored baselines of the storage
-// families (not VMs), keyed kind\x00system\x00id.
-func (s *Server) storedNormals(ctx context.Context) (map[string]float64, error) {
-	return s.instant(ctx, `last_over_time(`+BaselineMetric+`{kind!="vm"}[12h])`, func(l map[string]string) string {
-		return l["kind"] + "\x00" + l["system"] + "\x00" + l["id"]
+// storedSet is every baseline the collector stored (BaselineSamples), read
+// in one query and cached normCacheTTL: they change every six hours.
+type storedSet struct {
+	obj      map[string]float64 // storage families: kind\x00system\x00id
+	vmW, vmR map[string]float64 // VM write and read normals, keyed like vmKeyOf (not canon'd)
+	kinds    map[string]bool    // kinds with at least one baseline: absent from a kind that has some = too young
+}
+
+// normCacheTTL is how long the stored baselines are kept (they change every 6 h).
+const normCacheTTL = 10 * time.Minute
+
+// stored is the cached set of stored baselines.
+func (s *Server) stored() (*storedSet, error) {
+	return s.normCache.getTTL("all", normCacheTTL, func() (*storedSet, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		m, err := s.instant(ctx, `last_over_time(`+BaselineMetric+`[12h])`, func(l map[string]string) string {
+			return l["kind"] + "\x00" + l["system"] + "\x00" + l["id"]
+		})
+		if err != nil {
+			return nil, err
+		}
+		st := &storedSet{obj: map[string]float64{}, vmW: map[string]float64{}, vmR: map[string]float64{}, kinds: map[string]bool{}}
+		for k, v := range m {
+			kind, rest, _ := strings.Cut(k, "\x00")
+			_, id, _ := strings.Cut(rest, "\x00")
+			st.kinds[kind] = true
+			switch kind {
+			case "vm":
+				st.vmW[baselineVMKey(map[string]string{"id": id})] = v
+			case "vm_read":
+				st.vmR[baselineVMKey(map[string]string{"id": id})] = v
+			default:
+				st.obj[k] = v
+			}
+		}
+		return st, nil
 	})
+}
+
+// storedNow is the stored baselines when already loaded (refreshed in the
+// background when old), else nil after starting a load: a page that must
+// answer fast (the VM page) computes its few normals live meanwhile.
+func (s *Server) storedNow() *storedSet {
+	if !s.normCache.peek("all") {
+		go s.stored()
+		return nil
+	}
+	st, _ := s.stored()
+	return st
+}
+
+// norm is a stored storage-family normal; known reports whether the kind
+// has stored baselines at all (if not, callers compute it live).
+func (st *storedSet) norm(kind, system, id string) (v float64, ok, known bool) {
+	if st == nil || !st.kinds[kind] {
+		return 0, false, false
+	}
+	v, ok = st.obj[kind+"\x00"+system+"\x00"+id]
+	return v, ok, true
+}
+
+// storedNormals is the stored baselines of the storage families (not VMs),
+// keyed kind\x00system\x00id.
+func (s *Server) storedNormals(context.Context) (map[string]float64, error) {
+	st, err := s.stored()
+	if err != nil {
+		return nil, err
+	}
+	return st.obj, nil
 }
 
 // groupNormals are the PowerMax storage groups' normals keyed array/id:

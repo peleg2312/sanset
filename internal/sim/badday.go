@@ -24,8 +24,10 @@ import (
 //     volumes and SDS disks.
 //   - One ONTAP cluster in three has a hot aggregate: slow LUNs, a busy disk
 //     delay center, FC target ports near full.
-//   - Source outages that leave gaps to refill: every Aria is down minutes
-//     20-34 of each hour, Unisphere 2 minutes 40-49.
+//   - Source outages that leave gaps to refill: aria-1 is down minutes 20-34
+//     of each hour (long enough to go stale: only its vCenters' VMs are "as
+//     of"), the other Arias minutes 50-54, Unisphere 2 minutes 40-59 (its
+//     arrays' rows stay on Home, "as of").
 type BadDay struct {
 	On bool
 }
@@ -74,10 +76,12 @@ func (e *Estate) down(source string) bool {
 	}
 	m := time.Now().Minute()
 	switch {
-	case strings.HasPrefix(source, "aria"):
+	case source == "aria-1":
 		return m >= 20 && m < 35
+	case strings.HasPrefix(source, "aria"):
+		return m >= 50 && m < 55
 	case source == "unisphere-2":
-		return m >= 40 && m < 50
+		return m >= 40 && m < 60
 	}
 	return false
 }

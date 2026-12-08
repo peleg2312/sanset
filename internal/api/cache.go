@@ -82,6 +82,14 @@ func (c *cache[T]) getTTL(key string, ttl time.Duration, load func() (T, error))
 	return cl.val, cl.err
 }
 
+// peek reports whether key has an answer (of any age still kept), without loading.
+func (c *cache[T]) peek(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.val[key]
+	return ok
+}
+
 // run loads key and stores the answer for the callers waiting on cl.
 func (c *cache[T]) run(key string, cl *call[T], load func() (T, error)) {
 	cl.val, cl.err = load()

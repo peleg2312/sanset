@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { diagnosisQ, fabricQ, hopsQ, hostQ, latencyQ, lunHealthQ, lunQ, vmQ } from "./queries";
+import { diagnosisQ, fabricQ, hopsQ, hostQ, latencyQ, lunHealthQ, lunQ, slowListQ, vmQ } from "./queries";
 
 // Page chunks, one loader each; main.tsx makes its lazy routes from these, and the
 // prefetcher below calls the same loaders, so a prefetched chunk is the one the route uses.
@@ -59,7 +59,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case undefined: return [];
     case "vms":
       if (seg.length === 3) return [pages.VmPage, fetch(vmQ(b, c)), fetch(hopsQ(b, c)), fetch(diagnosisQ(b, c)), fetch(latencyQ(b, c, search.get("range") ?? "6h"))];
-      return [pages.VmList];
+      return search.get("slow") === "1" ? [pages.VmList, fetch(slowListQ())] : [pages.VmList];
     case "hosts": return seg.length === 3 ? [pages.HostPage, fetch(hostQ(b, c))] : [];
     case "luns":
       if (seg.length === 2) return [pages.LunPage, fetch(lunQ(b)), fetch(lunHealthQ(b))];

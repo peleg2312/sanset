@@ -59,6 +59,16 @@ Storage rows on Home come from the arrays and stay. Slow VM numbers keep their l
 verdict says "Aria has sent nothing for 20 min" when the VM had latency before. Home and the daily report
 are rebuilt as soon as a source turns stale or fresh. Demo: `demo.Metrics.AriaDown`.
 
+Per Aria: each Aria writes `sanset_aria_vcenter_vms{instance, vc}` every cycle. When one Aria is down, only
+its vCenters' VMs are "as of" or unknown (`StaleVCs`); the others stay live. The VM page's stale line and the
+VM verdict follow the VM's own vCenter. Without that series (older collector) a stale Aria marks every VM.
+Demo: `demo.Metrics.Down`.
+
+## Unisphere late
+
+Its arrays keep their storage groups, directors and causes on Home: the last value in 24 h, marked
+"as of 21:10, Unisphere late" (`Estate.ArraysAsOf`). Before, they dropped once the 15-minute window was empty.
+
 ## Demo
 
 `unis04` last answered 21 min ago with a 4 min lag: its arrays' numbers are 25 min old. Every other

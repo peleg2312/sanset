@@ -68,7 +68,7 @@ function Treemap({ e }: { e: Estate }) {
             <Link key={a.Array} className={`hm-arr ${st}${o ? " old" : ""}`} to={st === "crit" ? "/neighbours" : st && a.Worst ? `/luns?group=${enc(`${a.Array}/${a.Worst}`)}` : "/heatmap"}
               title={`${o ? `Stale: numbers ${ageText(o.AgeSeconds ?? 0)} old (${o.Name}). ` : ""}${st === "crit" ? `Front end ${Math.round(a.Busy ?? 0)}% busy, ${a.SlowGroups} slow groups. ` : ""}${a.Groups} storage groups, worst ${a.Worst} at ${ms(a.WorstNow)}${st ? `, ${ratio(a.Ratio)} normal` : ""}`}>
               <span className="hm-arr-t"><b>{arrayLabel(a.Array)}</b>{st === "crit" ? <em>FE {Math.round(a.Busy ?? 0)}%</em> : st && <em>{ratio(a.Ratio)}</em>}</span>
-              <span className="hm-arr-s">{kilo(a.IOPS)} IOPS{st && <span className="note"> · {a.Worst}</span>}</span>
+              <span className="hm-arr-s">{kilo(a.IOPS)} IOPS{e.ArraysAsOf?.[a.Array] ? <span className="note"> · as of {fmtTime(e.ArraysAsOf[a.Array])}</span> : st && <span className="note"> · {a.Worst}</span>}</span>
               <i className="hm-arr-bar" aria-hidden="true"><i style={{ width: `${Math.max(2, (a.IOPS / max) * 100)}%` }} /></i>
             </Link>
           );
@@ -186,7 +186,12 @@ export function Home() {
   const causes = e?.Causes ?? [];
   // Aria down: slow VM counts are the last known ones (or not known); storage rows stand on their own.
   const asOf = e?.VMsAsOf ? fmtTime(e.VMsAsOf) : "";
-  const vmsNote = e?.VMsUnknown ? "Aria down" : asOf ? `as of ${asOf}, Aria down` : "";
+  // One Aria down: only its vCenters' VMs are "as of" or unknown.
+  const vcs = e?.StaleVCs?.length ? `${e.StaleVCs.slice(0, 2).join(", ")}${e.StaleVCs.length > 2 ? ` +${e.StaleVCs.length - 2}` : ""} ` : "";
+  const vmsNote = e?.VMsUnknown ? `${vcs ? `${vcs}unknown, ` : ""}Aria down` : asOf ? `${vcs}as of ${asOf}, Aria down` : "";
+  const allUnknown = !!e?.VMsUnknown && !vcs;
+  // A late Unisphere: its arrays' rows are its last numbers.
+  const arrAsOf = (a: string) => (e?.ArraysAsOf?.[a] ? `as of ${fmtTime(e.ArraysAsOf[a])}` : "");
   for (const c of causes.filter((c) => c.Kind !== "host")) {
     const vms = Math.max(c.VMsOn ?? 0, c.Count);
     const n = c.Objects ?? 1;
@@ -224,11 +229,13 @@ export function Home() {
         sub = lat;
         to = `/luns?group=${enc(`${c.Array}/${c.Group}`)}`;
     }
+    const late = c.Kind === "director" || c.Kind === "array" || c.Kind === "group" ? arrAsOf(c.Array) : "";
+    if (late) sub = <>{sub} · <span className="warn">{late}, Unisphere late</span></>;
     rows.push({
       key: c.Key, s: causeSev(c, e!), count: vms, right: `${num(vms)} VM${vms === 1 ? "" : "s"}`, title, sub,
-      tip: `${num(c.VMsOn ?? 0)} VMs on it${vmsNote ? "" : `, ${num(c.Count)} slow now`}`,
+      tip: `${num(c.VMsOn ?? 0)} VMs on it${allUnknown ? "" : `, ${num(c.Count)} slow now`}`,
       // With slow VMs, the row opens the slow-VM list cut to this cause; else the page that shows it.
-      to: c.Count > 0 && !vmsNote ? `/vms?slow=1&cause=${enc(c.Key)}` : to,
+      to: c.Count > 0 && !allUnknown ? `/vms?slow=1&cause=${enc(c.Key)}` : to,
       detail: c.Kind !== "group" && (c.Members?.length ?? 0) > 1 ? c.Members!.map((m) => <span key={m} className="chip">{m}</span>) : undefined,
     });
   }
@@ -291,8 +298,9 @@ export function Home() {
     busyArrays ? ["/neighbours", num(busyArrays), `of ${num(arrays.length)} arrays with a busy front end`, "crit"]
       : slowArrays ? ["/heatmap", num(slowArrays), `of ${num(arrays.length)} arrays with slow groups`, "warn"]
       : ["/heatmap", arrays.length ? num(arrays.length) : "–", arrays.length ? "arrays, all normal" : "arrays", "em"],
-    e?.VMsUnknown ? ["/sources", "?", "VMs slow: Aria down", "warn", "No slow VM numbers since Aria stopped"]
-      : ["/vms?slow=1", num(e?.SlowTotal ?? 0), asOf ? `VMs slow as of ${asOf}` : "VMs slow", e?.SlowTotal ? "crit" : asOf ? "warn" : "em", asOf ? "Last known: Aria is down" : undefined],
+    allUnknown ? ["/sources", "?", "VMs slow: Aria down", "warn", "No slow VM numbers since Aria stopped"]
+      : ["/vms?slow=1", num(e?.SlowTotal ?? 0), vmsNote ? (vcs ? "VMs slow" : `VMs slow as of ${asOf}`) : "VMs slow", e?.SlowTotal ? "crit" : vmsNote ? "warn" : "em",
+        vmsNote ? (vcs ? `${e!.StaleVCs!.join(", ")}: ${e!.VMsUnknown ? "not known" : `last known, as of ${asOf}`}, Aria down` : "Last known: Aria is down") : undefined],
     ["/vms", num(s.VMs), "VMs", undefined, `${num(s.VCenters)} vCenters`],
     ["/vms?view=hosts", num(s.Hosts), "hosts", undefined, `${num(s.Clusters)} clusters`],
     ["/luns", num(s.LUNs), "LUNs"],

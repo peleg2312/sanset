@@ -1,10 +1,13 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
-import { api, enc, qs, type DeviceHealth, type Diagnosis, type FabricOverview, type HopHealth, type HostDetail, type Latency, type LUNDetail, type VMDetail } from "./api";
+import { api, enc, qs, type DeviceHealth, type Diagnosis, type FabricOverview, type HopHealth, type HostDetail, type Latency, type LUNDetail, type SlowList, type VMDetail } from "./api";
 
 // Queries that a page and the link prefetcher (prefetch.ts) both ask for: one key and one URL each,
 // so a prefetched answer is the one the page reads.
 export const vmQ = (vc: string, name: string) =>
   queryOptions({ queryKey: ["vm", vc, name], queryFn: ({ signal }) => api<VMDetail>(`/api/vms/${enc(vc)}/${enc(name)}`, signal) });
+/** The slow VMs without root causes (fast; the causes come with /api/estate). */
+export const slowListQ = () =>
+  queryOptions({ queryKey: ["estate-slow"], queryFn: ({ signal }) => api<SlowList>("/api/estate/slow", signal), retry: false });
 export const hopsQ = (vc: string, name: string) =>
   queryOptions({ queryKey: ["hops", vc, name], queryFn: ({ signal }) => api<HopHealth>(`/api/vms/${enc(vc)}/${enc(name)}/hops`, signal), retry: false });
 export const diagnosisQ = (vc: string, name: string) =>
