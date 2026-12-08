@@ -73,6 +73,7 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Fprintf(&cfg, "  incidents: {file: %q, webhook_token_file: %q}\n", filepath.Join(*out, "incidents.state"), tok)
+	fmt.Fprintf(&cfg, "  investigations: {file: %q}\n", filepath.Join(*out, "investigations.state"))
 	cfg.WriteString("  owners:\n")
 	for _, o := range demo.OwnerRules {
 		fmt.Fprintf(&cfg, "    - {match: %q, owner: %q}\n", o.Match, o.Owner)

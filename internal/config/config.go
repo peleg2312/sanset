@@ -84,6 +84,19 @@ type API struct {
 	Upgrade Upgrade `yaml:"upgrade"`
 	// Incidents groups problems into incidents (docs/incidents.md).
 	Incidents Incidents `yaml:"incidents"`
+	// Investigations is the investigation agent (docs/investigations.md).
+	Investigations Investigations `yaml:"investigations"`
+}
+
+// Investigations is the investigation agent: saved next to the incident
+// history (the same ConfigMap, key "investigations", or a file).
+type Investigations struct {
+	Disabled bool   `yaml:"disabled"`
+	File     string `yaml:"file"` // without the incidents ConfigMap; default <snapshot_dir>/investigations.state
+	// DailyAt "07:00" (site time) investigates the top open incidents each
+	// day; empty: off. DailyTop is how many (default 3).
+	DailyAt  string `yaml:"daily_at"`
+	DailyTop int    `yaml:"daily_top"`
 }
 
 // Incidents is where incident history is kept and the Grafana webhook token.

@@ -269,6 +269,8 @@ type askResp struct {
 	Note   string    `json:",omitempty"`
 	Table  *AskTable `json:",omitempty"` // a list answer: the UI draws the live table
 	Chart  *AskChart `json:",omitempty"` // a time-series answer: the query and what it returned
+	// Investigation: "investigate ..." started this investigation (its page shows the progress).
+	Investigation string `json:",omitempty"`
 }
 
 func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
@@ -280,6 +282,10 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	in.Question = cutUTF8(in.Question, 2000)
 	if len(in.History) > 10 {
 		in.History = in.History[len(in.History)-10:]
+	}
+	if rest, ok := investigateAsk(in.Question); ok && s.Investigations != nil {
+		s.askInvestigate(w, r, rest)
+		return
 	}
 	run := func(ctx context.Context, name string, a map[string]any) (string, bool) {
 		text, isErr, err := s.runAITool(ctx, name, a)

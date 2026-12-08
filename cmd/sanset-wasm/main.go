@@ -26,6 +26,7 @@ import (
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/demo"
 	"github.com/peleg2312/sanset/internal/incidents"
+	"github.com/peleg2312/sanset/internal/investigate"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -141,6 +142,8 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 	// cycle then groups the demo's root causes on the first visit.
 	s.Incidents = &api.IncidentConf{Engine: &incidents.Engine{Store: &api.MemStore{}, Self: "demo"}, Tokens: []string{"demo"},
 		Seed: e.IncidentHistory(time.Now())}
+	// Investigations: in this tab's memory; without a model, SANset's rules only.
+	s.Investigations = &api.InvestigateConf{Book: &investigate.Book{Store: &api.MemStore{}}}
 	handler = s.Handler()
 	return fmt.Sprintf("ready in %.1fs", time.Since(t0).Seconds()), nil
 }

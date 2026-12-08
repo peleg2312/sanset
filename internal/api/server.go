@@ -71,6 +71,8 @@ type Server struct {
 	Settings *SettingsConf
 	// Incidents groups problems into incidents (api.incidents); nil: off.
 	Incidents *IncidentConf
+	// Investigations is the investigation agent (api.investigations); nil: off.
+	Investigations *InvestigateConf
 	// Version is this binary's version (`sanset version`); "" shows as dev.
 	Version string
 	// Upgrade is the upload and status on Settings > System. nil: built from
@@ -341,6 +343,7 @@ func (s *Server) Handler() http.Handler {
 	// Grafana's webhook contact point: its own token, not a sign-in (auth.Guard lets it through).
 	mux.HandleFunc("POST /api/alerts/grafana", s.alertsGrafana)
 	s.aiRoutes(mux)
+	s.investigationRoutes(mux)
 	s.brainRoutes(mux)
 	s.alertRoutes(mux)
 	s.planRoutes(mux)

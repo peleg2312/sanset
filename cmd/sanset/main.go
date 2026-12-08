@@ -31,6 +31,7 @@ import (
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/incidents"
+	"github.com/peleg2312/sanset/internal/investigate"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/probe"
 	"github.com/peleg2312/sanset/internal/sources/aria"
@@ -520,6 +521,21 @@ func runAPI(ctx context.Context, args []string) error {
 		s.Incidents = &api.IncidentConf{Engine: &incidents.Engine{Store: store, Self: self}, TokenFile: ic.WebhookTokenFile}
 		go s.RunIncidents(ctx)
 		slog.Info("incidents", "kept_in", store.Where(), "webhook", ic.WebhookTokenFile != "")
+	}
+	if ic := cfg.API.Investigations; !ic.Disabled {
+		// Saved where incidents are: the same ConfigMap (key
+		// "investigations", the Role already allows it) or a file.
+		var store incidents.Store = &api.FileStore{Path: cmp.Or(ic.File, filepath.Join(cfg.API.SnapshotDir, "investigations.state"))}
+		if inc := cfg.API.Incidents; !inc.Disabled && inc.ConfigMap != "" {
+			cm, err := api.InClusterConfigMap(inc.Namespace, inc.ConfigMap, "investigations")
+			if err != nil {
+				return err
+			}
+			store = cm
+		}
+		s.Investigations = &api.InvestigateConf{Book: &investigate.Book{Store: store}, DailyAt: ic.DailyAt, DailyTop: ic.DailyTop}
+		go s.RunInvestigationsDaily(ctx)
+		slog.Info("investigations", "kept_in", store.Where(), "daily_at", ic.DailyAt)
 	}
 	if m := cfg.API.MCP; m.TokensFile != "" {
 		s.MCP = &api.MCPConfig{TokensFile: m.TokensFile, PerClient: m.PerClient, Version: version}
