@@ -400,6 +400,12 @@ func (s *Server) backtest(ctx context.Context, q, op string, value float64, forD
 	if err != nil {
 		return nil, toolErr{"query refused: " + err.Error()}
 	}
+	return s.backtestExpr(ctx, q, used[0].Name, op, value, forDur, days, step)
+}
+
+// backtestExpr is backtest for a query already trusted (SANset's own pack);
+// metric names the series for links ("" for none).
+func (s *Server) backtestExpr(ctx context.Context, q, metric, op string, value float64, forDur time.Duration, days int, step time.Duration) (*Backtest, error) {
 	if op != ">" && op != "<" {
 		return nil, toolErr{"op must be > or <"}
 	}
@@ -442,7 +448,7 @@ func (s *Server) backtest(ctx context.Context, q, op string, value float64, forD
 				if len(out.Firings) < 100 {
 					delete(x.Labels, "__name__")
 					out.Firings = append(out.Firings, Firing{Labels: x.Labels, Start: int64(first + forDur.Seconds()), End: int64(last), Peak: peak,
-						Link: objectLink(used[0].Name, x.Labels)})
+						Link: objectLink(metric, x.Labels)})
 				} else {
 					out.Truncate = true
 				}
