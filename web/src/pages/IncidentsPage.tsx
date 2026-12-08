@@ -133,10 +133,15 @@ export function IncidentsPage() {
 }
 
 /** The full VM list when the list page can filter to exactly this element (an array, a cluster, a vCenter). */
-function allVMs(el: string): string | undefined {
+function allVMs(d: IncidentDetail): string | undefined {
+  const el = d.Element;
   // The VM list's array filter takes a PowerMax serial, a PowerFlex system or an ONTAP cluster.
   const m = /^(array|ontap|pfsystem):(.+)$/.exec(el);
   if (m) return `/vms?array=${encodeURIComponent(m[2])}`;
+  // Storage groups: the group itself, or an RDF group's slow groups (its blast radius, as the API counts it).
+  const sgs = el.startsWith("sg:") ? [el] : el.startsWith("srdf:") ? [...new Set(d.Members.flatMap((x) => x.Subjects ?? []).filter((x) => x.startsWith("sg:")))] : [];
+  if (sgs.length) return `/vms${qs({ group: sgs.map((x) => x.slice(3)).sort().join(",") })}`;
+  if (el.startsWith("director:")) return `/vms${qs({ director: el.slice(9) })}`;
   if (el.startsWith("cluster:") || el.startsWith("vcenter:")) return elemLink(el);
   return undefined;
 }
@@ -239,7 +244,7 @@ export function IncidentPage() {
           <div className="pb">
             {d.Blast.VMs + d.Blast.Hosts + d.Blast.PVs === 0 ? <p className="sub">No VM, host or OpenShift volume maps to this element.</p> : (
               <>
-                <Chips title="VMs" refs={d.Blast.SampleVMs} kind="vm" total={d.Blast.VMs} more={allVMs(d.Element)} />
+                <Chips title="VMs" refs={d.Blast.SampleVMs} kind="vm" total={d.Blast.VMs} more={allVMs(d)} />
                 <Chips title="Hosts" refs={d.Blast.SampleHosts} kind="host" total={d.Blast.Hosts} />
                 <Chips title="OpenShift volumes" refs={d.Blast.SamplePVs} kind="pv" total={d.Blast.PVs} />
               </>
