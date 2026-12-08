@@ -8,9 +8,19 @@ The estimates in docs/sources.md get replaced by these numbers.
 
 ## Versions found
 
-| Source | Instance | Version |
-|---|---|---|
-| | | |
+From the summary table and the version rows of "Site checks". Supported: [versions.md](versions.md).
+
+| Source | Instance | Version | Detail (model, generation, ucode) |
+|---|---|---|---|
+| | | | |
+
+## Site checks
+
+Paste the "Site checks" table of `probe.md`. For each WARN, write what was done.
+
+| Source | Instance | Check | Level | Detail | Done |
+|---|---|---|---|---|---|
+| | | | | | |
 
 ## Cycle timings
 

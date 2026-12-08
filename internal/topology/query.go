@@ -757,6 +757,17 @@ func (c *DeleteCheck) AddHold(verdict, line string) {
 	}
 }
 
+// UnreadVCenters lists vCenters whose export did not parse at build time.
+// Their hosts and VMs are unknown, so removal answers must not say safe.
+func (s *Snapshot) UnreadVCenters(ctx context.Context) []string {
+	var v string
+	_ = s.db.QueryRowContext(ctx, "SELECT value FROM meta WHERE key=?", MetaUnreadVCenters).Scan(&v)
+	if v == "" {
+		return nil
+	}
+	return strings.Split(v, ",")
+}
+
 // LUN returns one LUN by NAA, or sql.ErrNoRows.
 func (s *Snapshot) LUN(ctx context.Context, naa string) (*LUNDetail, error) {
 	rows, _, err := s.ListLUNs(ctx, LUNFilter{NAA: naa}, Page{Limit: 1})

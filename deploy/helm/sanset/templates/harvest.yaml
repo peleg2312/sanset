@@ -1,6 +1,10 @@
 {{- if and .Values.harvest.enabled .Values.harvest.pollers }}
 {{- $n := include "sanset.name" . -}}
 {{- $h := .Values.harvest -}}
+{{- $ca := or .Values.credentials.caSecret .Values.credentials.caConfigMap -}}
+{{- $needCA := $h.caFile -}}
+{{- range $h.pollers }}{{ if .caFile }}{{ $needCA = true }}{{ end }}{{ end -}}
+{{- if and $needCA (not $ca) }}{{ fail "harvest.caFile or a poller caFile needs credentials.caSecret or credentials.caConfigMap" }}{{ end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -19,15 +23,28 @@ data:
       auth_style: basic_auth
       credentials_file: /etc/harvest/secrets/{{ $h.credentialsKey }}
       exporters: [prom]
+      # Harvest uses the first collector of each pair that the cluster
+      # supports: REST on ONTAP 9.12+, ZAPI on older clusters.
       collectors:
         - Rest:
             - sanset.yaml
+        {{- if $h.zapiFallback }}
+        - Zapi:
+            - sanset.yaml
+        {{- end }}
         - RestPerf:
             - sanset.yaml
+        {{- if $h.zapiFallback }}
+        - ZapiPerf:
+            - sanset.yaml
+        {{- end }}
     Pollers:
     {{- range $h.pollers }}
       {{ .name }}:
         addr: {{ .addr }}
+        {{- with (.caFile | default $h.caFile) }}
+        ca_cert: /etc/harvest/ca/{{ . }}
+        {{- end }}
         {{- with .extra }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -73,6 +90,26 @@ data:
     jitter: {{ $h.jitter }}
     objects:
       {{- toYaml $h.perfObjects | nindent 6 }}
+  {{- if $h.zapiFallback }}
+  # The same objects through ZAPI, for clusters without the REST counters.
+  zapi-sanset.yaml: |
+    collector: Zapi
+    schedule:
+      - counter: 24h
+      - data: {{ $h.restSchedule }}
+    jitter: {{ $h.jitter }}
+    objects:
+      {{- toYaml $h.restObjects | nindent 6 }}
+  zapiperf-sanset.yaml: |
+    collector: ZapiPerf
+    schedule:
+      - counter: 24h
+      - instance: {{ $h.restSchedule }}
+      - data: {{ $h.perfSchedule }}
+    jitter: {{ $h.jitter }}
+    objects:
+      {{- toYaml $h.perfObjects | nindent 6 }}
+  {{- end }}
 {{- range $h.pollers }}
 {{- $sel := dict "ctx" $ "component" (printf "harvest-%s" .name) }}
 ---
@@ -124,7 +161,14 @@ spec:
             - {name: config, mountPath: /opt/harvest/conf/rest/sanset.yaml, subPath: rest-sanset.yaml, readOnly: true}
             - {name: config, mountPath: /opt/harvest/conf/restperf/sanset.yaml, subPath: restperf-sanset.yaml, readOnly: true}
             - {name: config, mountPath: /opt/harvest/conf/rest/9.10.0/sanset_fc_lif.yaml, subPath: rest-fc-lif.yaml, readOnly: true}
+            {{- if $h.zapiFallback }}
+            - {name: config, mountPath: /opt/harvest/conf/zapi/sanset.yaml, subPath: zapi-sanset.yaml, readOnly: true}
+            - {name: config, mountPath: /opt/harvest/conf/zapiperf/sanset.yaml, subPath: zapiperf-sanset.yaml, readOnly: true}
+            {{- end }}
             - {name: secrets, mountPath: /etc/harvest/secrets, readOnly: true}
+            {{- if $needCA }}
+            - {name: ca, mountPath: /etc/harvest/ca, readOnly: true}
+            {{- end }}
       volumes:
         - name: config
           configMap: {name: {{ $n }}-harvest}
@@ -133,5 +177,14 @@ spec:
             secretName: {{ $.Values.credentials.existingSecret }}
             items:
               - {key: {{ $h.credentialsKey }}, path: {{ $h.credentialsKey }}}
+        {{- if $needCA }}
+        {{- if $.Values.credentials.caSecret }}
+        - name: ca
+          secret: {secretName: {{ $.Values.credentials.caSecret }}}
+        {{- else }}
+        - name: ca
+          configMap: {name: {{ $.Values.credentials.caConfigMap }}}
+        {{- end }}
+        {{- end }}
 {{- end }}
 {{- end }}

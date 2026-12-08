@@ -211,6 +211,13 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 	for _, a := range arrays {
 		byID[e.ArrayIDs[a]] = a
 	}
+	remote := ""
+	for _, id := range e.ArrayIDs {
+		if _, ok := byID[id]; !ok {
+			remote = id
+			break
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /univmax/restapi/version", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"version": "T10.1.0.468", "api_version": "101", "supported_api_versions": []string{"101", "100"}})
@@ -220,7 +227,20 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		for _, a := range arrays {
 			ids = append(ids, e.ArrayIDs[a])
 		}
+		// Like a real Unisphere, the list also holds an SRDF partner array
+		// that another Unisphere manages (local: false below).
+		if remote != "" {
+			ids = append(ids, remote)
+		}
 		writeJSON(w, map[string]any{"symmetrixId": ids})
+	})
+	mux.HandleFunc("GET /univmax/restapi/101/sloprovisioning/symmetrix/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if _, ok := byID[id]; !ok && id != remote {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, map[string]any{"symmetrixId": id, "model": "PowerMax_8000", "ucode": "5978.711.711", "local": id != remote})
 	})
 	mux.HandleFunc("GET /univmax/restapi/101/sloprovisioning/symmetrix/{id}/srp", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"srpId": []string{"SRP_1"}})
@@ -280,10 +300,19 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		writeJSON(w, map[string]any{"expirationTime": q.EndDate, "count": len(res), "maxPageSize": 1000, "id": "sim",
 			"resultList": map[string]any{"result": res, "from": 1, "to": len(res)}})
 	})
+	emptyArray, brokenArray := e.faultArray(idx, arrays, FaultEmptyList), e.faultArray(idx, arrays, FaultArrayBroken)
 	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/volumes", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := byID[r.PathValue("id")]
 		if !ok {
 			http.NotFound(w, r)
+			return
+		}
+		switch r.PathValue("id") {
+		case emptyArray:
+			writeJSON(w, []any{})
+			return
+		case brokenArray:
+			http.Error(w, `{"message":"internal error (sansim array-broken)"}`, http.StatusInternalServerError)
 			return
 		}
 		sel := r.URL.Query().Get("select")
@@ -567,6 +596,13 @@ func (e *Estate) MDS(i int) http.Handler {
 		now := time.Now().Unix()
 		var outs []any
 		for _, cmd := range cmds {
+			if i == 0 && e.Fault(FaultNXAPIReject) && strings.TrimSpace(cmd) == "show zoneset active" {
+				if len(cmds) > 1 {
+					break // like releases that stop a joined call at a command they refuse
+				}
+				outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": "", "clierror": "% Permission denied"})
+				continue
+			}
 			var body any
 			if ascii {
 				text, ok := an.answer(strings.TrimSpace(cmd), now)
@@ -792,6 +828,9 @@ func (e *Estate) UCSCentral() http.Handler {
 				}
 			case "adaptorHostFcIf":
 				for _, h := range e.Hosts {
+					if h.UCSDomain == 0 && e.Fault(FaultUCSEmpty) {
+						continue // ucs-01 answers no vHBAs
+					}
 					short := strings.SplitN(h.Name, ".", 2)[0]
 					for f, side := range []string{"A", "B"} {
 						fmt.Fprintf(&b, `<adaptorHostFcIf dn="compute/sys-%d/%s/adaptor-1/host-fc-%d" id="%d" name="" wwn="%s" switchId="%s" vnicDn="org-root/org-ESX/ls-%s/fc-fc%d" operState="operable"/>`,
@@ -853,6 +892,10 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		writeJSON(w, []any{map[string]any{"id": "pd01", "name": "PD1", "protectionDomainState": "Active"}})
 	})
 	mux.HandleFunc("GET /api/types/Volume/instances", func(w http.ResponseWriter, r *http.Request) {
+		if idx == 0 && e.Fault(FaultEmptyList) {
+			writeJSON(w, []any{}) // as during an MDM switchover
+			return
+		}
 		var list []any
 		for n, v := range vols {
 			var maps []any
@@ -894,15 +937,32 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		}
 		writeJSON(w, list)
 	})
+	type pfSel struct {
+		Type       string   `json:"type"`
+		IDs        []string `json:"ids"`
+		Properties []string `json:"properties"`
+	}
+	var pfStats func(list []pfSel) map[string]map[string]map[string]any
 	mux.HandleFunc("POST /api/instances/querySelectedStatistics", func(w http.ResponseWriter, r *http.Request) {
+		if e.PFNoBulk {
+			http.NotFound(w, r)
+			return
+		}
 		var q struct {
-			SelectedStatisticsList []struct {
-				Type       string   `json:"type"`
-				IDs        []string `json:"ids"`
-				Properties []string `json:"properties"`
-			} `json:"selectedStatisticsList"`
+			SelectedStatisticsList []pfSel `json:"selectedStatisticsList"`
 		}
 		json.NewDecoder(r.Body).Decode(&q)
+		writeJSON(w, pfStats(q.SelectedStatisticsList))
+	})
+	// The per-type form: {ids, properties} in, id -> property -> value out.
+	mux.HandleFunc("POST /api/types/{type}/instances/action/querySelectedStatistics", func(w http.ResponseWriter, r *http.Request) {
+		var q pfSel
+		json.NewDecoder(r.Body).Decode(&q)
+		q.Type = r.PathValue("type")
+		writeJSON(w, pfStats([]pfSel{q})[q.Type])
+	})
+	pfStats = func(list []pfSel) map[string]map[string]map[string]any {
+		q := struct{ SelectedStatisticsList []pfSel }{list}
 		now := time.Now().Unix()
 		out := map[string]map[string]map[string]any{}
 		for _, s := range q.SelectedStatisticsList {
@@ -954,8 +1014,8 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 				out[s.Type][id] = props
 			}
 		}
-		writeJSON(w, out)
-	})
+		return out
+	}
 	return mux
 }
 

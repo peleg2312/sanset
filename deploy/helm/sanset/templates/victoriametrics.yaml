@@ -53,6 +53,24 @@ spec:
             # Both vmagents scrape the same targets and re-emitted samples repeat:
             # keep one sample per series per interval.
             - -dedup.minScrapeInterval={{ $v.dedupInterval }}
+            # SANset's estate-wide queries (docs/deploy.md "Query limits").
+            {{- with $v.search }}
+            {{- with .maxQueryLen }}
+            - -search.maxQueryLen={{ . | int64 }}
+            {{- end }}
+            {{- with .maxQueryDuration }}
+            - -search.maxQueryDuration={{ . }}
+            {{- end }}
+            {{- with .maxSamplesPerQuery }}
+            - -search.maxSamplesPerQuery={{ . | int64 }}
+            {{- end }}
+            {{- with .maxUniqueTimeseries }}
+            - -search.maxUniqueTimeseries={{ . | int64 }}
+            {{- end }}
+            {{- with .maxSeries }}
+            - -search.maxSeries={{ . | int64 }}
+            {{- end }}
+            {{- end }}
             {{- with $v.minFreeDiskSpace }}
             - -storage.minFreeDiskSpaceBytes={{ . }}
             {{- end }}

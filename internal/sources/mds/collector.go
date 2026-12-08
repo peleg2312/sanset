@@ -19,6 +19,7 @@ import (
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/probe"
+	"github.com/peleg2312/sanset/internal/sources"
 )
 
 // Inventory is what the topology needs from one switch. It changes rarely, so
@@ -138,12 +139,17 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		// Last, so a release that rejects it cannot shift the other outputs.
 		cmds = append(cmds, "show version")
 	}
+	nc := len(src.MDS.CounterCommands)
 	outs, err := col.c.Show(ctx, cmds...)
+	if errors.Is(err, errOutputCount) && wantInv {
+		// The switch stopped at a command it rejects: counters alone, then
+		// each inventory command alone, so one bad command costs only itself.
+		outs, err = col.showSplit(ctx, cmds, nc)
+	}
 	if err != nil {
 		return col.finish(r, t0, c0, err)
 	}
 	var errs []error
-	nc := len(src.MDS.CounterCommands)
 	var bodies []any
 	for _, o := range outs[:nc] {
 		if o.Err != nil {
@@ -260,6 +266,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	// Counters are cumulative, so the next cycle covers a missed port.
 	r.Pull.Objects = len(ifaces)
 	r.Pull.Progress = 1
+	missing := 0
 	if col.inv != nil && len(col.inv.Ports) > 0 {
 		got := 0
 		for _, p := range col.inv.Ports {
@@ -268,11 +275,46 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 		}
 		r.Pull.Progress = float64(got) / float64(len(col.inv.Ports))
-		if got < len(col.inv.Ports) {
-			errs = append(errs, fmt.Errorf("%d of %d ports missing from counters", len(col.inv.Ports)-got, len(col.inv.Ports)))
+		missing = len(col.inv.Ports) - got
+		if missing > 0 {
+			errs = append(errs, fmt.Errorf("%d of %d ports missing from counters", missing, len(col.inv.Ports)))
 		}
 	}
+	// Always written (also 0), so a re-emitted old count never outlives the fix.
+	r.State = append(r.State, metrics.NewSample("sanset_pull_missing_objects", float64(missing), now,
+		metrics.L("source", config.TypeMDS), metrics.L("instance", src.Name)))
 	return col.finish(r, t0, c0, errors.Join(errs...))
+}
+
+// showSplit runs cmds[:nc] (the counters) in one call and each later
+// command in a call of its own. A counter failure fails the cycle; a failed
+// inventory command is returned as that output's Err.
+func (col *Collector) showSplit(ctx context.Context, cmds []string, nc int) ([]Output, error) {
+	var outs []Output
+	if nc > 0 {
+		o, err := col.c.Show(ctx, cmds[:nc]...)
+		if err != nil {
+			return nil, err
+		}
+		outs = append(outs, o...)
+	}
+	for _, cmd := range cmds[nc:] {
+		o, err := col.c.Show(ctx, cmd)
+		if err == nil && len(o) == 1 {
+			outs = append(outs, o[0])
+			continue
+		}
+		if err == nil {
+			err = fmt.Errorf("mds: %q: %d outputs", cmd, len(o))
+		}
+		outs = append(outs, Output{Cmd: cmd, Err: err})
+	}
+	for _, o := range outs[nc:] {
+		if o.Err != nil {
+			sources.Problem(config.TypeMDS, col.c.src.Name, "command_rejected", o.Err.Error())
+		}
+	}
+	return outs, nil
 }
 
 func (col *Collector) finish(r Result, t0 time.Time, c0 httpx.Stats, err error) (Result, error) {

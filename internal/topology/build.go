@@ -11,10 +11,12 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
@@ -188,23 +190,41 @@ func Build(ctx context.Context, path string, exports []*kuparashit.Export, in In
 	t0 := time.Now()
 	tmp := path + ".tmp"
 	_ = os.Remove(tmp)
+	// The change history continues from the previous snapshot only when it
+	// can be read and has a schema this build knows. A corrupt file or one
+	// from a newer version (after a rollback) starts the history afresh.
 	prev := ""
 	if _, err := os.Stat(path); err == nil {
-		prev = path
+		if v, err := FileSchema(path); err != nil || v > SchemaVersion || v <= 0 {
+			slog.Warn("topology: previous snapshot unreadable, building without history", "schema", v, "err", err)
+		} else {
+			prev = path
+		}
 	}
 	st, err := build(ctx, tmp, exports, in, prev)
 	if err != nil {
 		_ = os.Remove(tmp)
 		return st, err
 	}
+	if err := syncFile(tmp); err != nil {
+		return st, err
+	}
 	sum, err := fileSHA256(tmp)
 	if err != nil {
 		return st, err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	// The checksum file and the db change together under swapMu, so a
+	// download (OpenSnapshot) never pairs one build's file with another's sum.
+	swapMu.Lock()
+	err = writeAtomic(path+".sha256", []byte(sum+"  "+filepath.Base(path)+"\n"))
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	swapMu.Unlock()
+	if err != nil {
 		return st, err
 	}
-	if err := writeAtomic(path+".sha256", []byte(sum+"  "+filepath.Base(path)+"\n")); err != nil {
+	if err := syncDir(filepath.Dir(path)); err != nil {
 		return st, err
 	}
 	st.SHA256 = sum
@@ -238,6 +258,10 @@ type Inputs struct {
 	At time.Time
 }
 
+// MetaUnreadVCenters is the meta key listing vCenters whose export could
+// not be read (comma separated, empty when all were read).
+const MetaUnreadVCenters = "vcenters_unread"
+
 // LoadInputs reads the inventories the collectors saved in dir. A missing dir gives empty inputs.
 func LoadInputs(dir string) (Inputs, error) {
 	var in Inputs
@@ -259,6 +283,34 @@ func LoadInputs(dir string) (Inputs, error) {
 	}
 	in.ONTAP, err = ontap.Load(dir)
 	return in, err
+}
+
+// Only keeps the inventories of the named sources (the configured ones), so
+// the files a removed source left behind no longer show in the topology.
+// ONTAP comes from Harvest, not from a SANset source, and is kept.
+func (in Inputs) Only(sources map[string]bool) Inputs {
+	out := in
+	out.Fabric = keep(in.Fabric, func(x *mds.Inventory) string { return x.Switch }, sources)
+	out.PowerFlex = keep(in.PowerFlex, func(x *powerflex.Inventory) string { return x.Name }, sources)
+	out.OpenShift = keep(in.OpenShift, func(x *ocp.Inventory) string { return x.Cluster }, sources)
+	out.PowerMax = keep(in.PowerMax, func(x *unisphere.Inventory) string { return x.Source }, sources)
+	out.UCS = keep(in.UCS, func(x *ucs.Inventory) string {
+		if x.Source != "" {
+			return x.Source
+		}
+		return x.Domain
+	}, sources)
+	return out
+}
+
+func keep[T any](in []T, name func(T) string, sources map[string]bool) []T {
+	var out []T
+	for _, x := range in {
+		if sources[name(x)] {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // Key identifies the inputs' content, to skip rebuilds when nothing changed.
@@ -346,6 +398,26 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	}()
 	w := &writer{tx: tx, ctx: ctx, stmts: map[string]*sql.Stmt{}}
 	defer w.close()
+
+	// An export that did not parse and has no good copy is left out, but
+	// recorded: while any vCenter is unread, no LUN is called safe to remove.
+	var unread []string
+	read := make([]*kuparashit.Export, 0, len(exports))
+	for _, e := range exports {
+		if e.Unread {
+			unread = append(unread, e.VC)
+			msg := "export did not parse"
+			if len(e.Problems) > 0 {
+				msg = e.Problems[0]
+			}
+			w.issue("vcenter_unread", e.VC, filepath.Base(e.File), msg)
+			continue
+		}
+		read = append(read, e)
+	}
+	exports = read
+	sort.Strings(unread)
+	w.exec("INSERT INTO meta(key,value) VALUES(?,?)", MetaUnreadVCenters, strings.Join(unread, ","))
 
 	// Stable order so two builds from the same input give the same ids.
 	sort.Slice(exports, func(i, j int) bool { return exports[i].VC < exports[j].VC })
@@ -501,7 +573,18 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		return st, err
 	}
 	tc := time.Now()
-	if st.Changes, err = recordChanges(ctx, db, prev, at); err != nil {
+	if st.Changes, err = recordChanges(ctx, db, prev, at); err != nil && prev != "" {
+		// The previous snapshot could not be compared (corrupt, odd schema):
+		// keep the new build and start the history from here.
+		slog.Warn("topology: change history not carried over", "err", err)
+		for _, q := range []string{"DELETE FROM change_refs", "DELETE FROM changes"} {
+			if _, err = db.ExecContext(ctx, q); err != nil {
+				return st, err
+			}
+		}
+		st.Changes, err = recordChanges(ctx, db, "", at)
+	}
+	if err != nil {
 		return st, err
 	}
 	st.ChangesTook = time.Since(tc)
@@ -624,7 +707,67 @@ func writeAtomic(path string, b []byte) error {
 	if err := os.WriteFile(tmp, b, 0o644); err != nil {
 		return err
 	}
+	if err := syncFile(tmp); err != nil {
+		return err
+	}
 	return os.Rename(tmp, path)
+}
+
+// syncFile flushes a file to disk, so a crash after the rename cannot leave
+// a renamed but empty or torn file.
+func syncFile(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	err = f.Sync()
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// syncDir flushes a directory entry (the rename itself).
+func syncDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+// swapMu orders the snapshot swap in Build against OpenSnapshot.
+var swapMu sync.RWMutex
+
+// OpenSnapshot opens the snapshot file at path for serving, with its
+// checksum, both from the same build.
+func OpenSnapshot(path string) (*os.File, string, error) {
+	swapMu.RLock()
+	defer swapMu.RUnlock()
+	sum, err := os.ReadFile(path + ".sha256")
+	if err != nil {
+		return nil, "", err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, "", err
+	}
+	return f, string(sum[:min(64, len(sum))]), nil
+}
+
+// FileSchema reads the schema version recorded in a snapshot file.
+func FileSchema(path string) (int, error) {
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=query_only(1)")
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	var v string
+	if err := db.QueryRow("SELECT value FROM meta WHERE key='schema_version'").Scan(&v); err != nil {
+		return 0, err
+	}
+	return atoi(v), nil
 }
 
 // Ref names an object inside one vCenter.
@@ -888,10 +1031,18 @@ func addOpenShiftDevices(w *writer, st *Stats, clusters []*ocp.Inventory, lunID 
 func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[string]int64, arrayOnly map[string]bool) {
 	sort.Slice(invs, func(i, j int) bool { return invs[i].Source < invs[j].Source })
 	id := int64(0)
+	seen := map[string]int64{} // array/device -> row id: an array two Unisphere servers report is stored once
 	for _, inv := range invs {
 		for _, a := range inv.Arrays {
 			for _, v := range a.Volumes {
+				if first, ok := seen[a.Array+"\x00"+v.ID]; ok {
+					for _, sg := range v.SGs {
+						w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", first, sg)
+					}
+					continue
+				}
 				id++
+				seen[a.Array+"\x00"+v.ID] = id
 				var lun any
 				if l, ok := lunID[v.NAA]; ok && v.NAA != "" {
 					lun = l

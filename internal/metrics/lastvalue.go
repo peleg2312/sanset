@@ -29,6 +29,11 @@ type LastValues struct {
 	index   map[uint64]int32 // series hash -> position in entries: one map lookup per sample
 	entries []entry
 	maxAge  time.Duration
+	// StateTTL is how long a state value is re-emitted after its last real
+	// observation (default 15 min, 3 intervals). Past it the series stops,
+	// so a dead source's inventory and capacity do not look current.
+	// ObserveStateFor overrides it for values observed rarely on purpose.
+	StateTTL time.Duration
 }
 
 type entry struct {
@@ -37,11 +42,12 @@ type entry struct {
 	value float64
 	ms    int64 // source time, Unix milliseconds
 	state bool
+	ttl   uint32 // state only: seconds to re-emit after ms; 0 = StateTTL
 }
 
 // NewLastValues drops series not updated for maxAge (deleted objects).
 func NewLastValues(maxAge time.Duration) *LastValues {
-	return &LastValues{seed: maphash.MakeSeed(), index: map[uint64]int32{}, maxAge: maxAge}
+	return &LastValues{seed: maphash.MakeSeed(), index: map[uint64]int32{}, maxAge: maxAge, StateTTL: 15 * time.Minute}
 }
 
 // appendSeries appends the series text (what Key returns) to buf.
@@ -67,7 +73,16 @@ func appendSeries(buf []byte, s *Sample) []byte {
 }
 
 // Observe records samples. state marks inventory/capacity series.
-func (lv *LastValues) Observe(samples []Sample, state bool) {
+func (lv *LastValues) Observe(samples []Sample, state bool) { lv.observe(samples, state, 0) }
+
+// ObserveStateFor records state samples re-emitted for ttl after this
+// observation, for values written rarely on purpose (a 6-hourly baseline, a
+// topology count that changes only on rebuild). ttl is capped by maxAge.
+func (lv *LastValues) ObserveStateFor(samples []Sample, ttl time.Duration) {
+	lv.observe(samples, true, uint32(max(ttl/time.Second, 1)))
+}
+
+func (lv *LastValues) observe(samples []Sample, state bool, ttl uint32) {
 	lv.mu.Lock()
 	defer lv.mu.Unlock()
 	var buf []byte
@@ -81,11 +96,11 @@ func (lv *LastValues) Observe(samples []Sample, state bool) {
 			if e.ms > ms {
 				continue // keep the newest (refills arrive out of order)
 			}
-			e.value, e.ms, e.state = s.Value, ms, state
+			e.value, e.ms, e.state, e.ttl = s.Value, ms, state, ttl
 			continue
 		}
 		lv.index[k] = int32(len(lv.entries))
-		lv.entries = append(lv.entries, entry{key: k, text: string(buf), value: s.Value, ms: ms, state: state})
+		lv.entries = append(lv.entries, entry{key: k, text: string(buf), value: s.Value, ms: ms, state: state, ttl: ttl})
 	}
 }
 
@@ -96,20 +111,22 @@ func (lv *LastValues) Reemit(now time.Time, interval time.Duration) []Sample {
 	oldest := now.Add(-lv.maxAge).UnixMilli()
 	lv.mu.Lock()
 	defer lv.mu.Unlock()
-	// Drop stale series first: swap the last entry into the hole.
-	for i := len(lv.entries) - 1; i >= 0; i-- {
-		if lv.entries[i].ms >= oldest {
-			continue
+	nowMs := now.UnixMilli()
+	defTTL := lv.StateTTL.Milliseconds()
+	// Drop stale series first: performance past maxAge, state past its TTL.
+	lv.dropLocked(func(e *entry) bool {
+		if e.ms < oldest {
+			return true
 		}
-		delete(lv.index, lv.entries[i].key)
-		last := len(lv.entries) - 1
-		if i != last {
-			lv.entries[i] = lv.entries[last]
-			lv.index[lv.entries[i].key] = int32(i)
+		if !e.state {
+			return false
 		}
-		lv.entries[last] = entry{}
-		lv.entries = lv.entries[:last]
-	}
+		ttl := defTTL
+		if e.ttl > 0 {
+			ttl = int64(e.ttl) * 1000
+		}
+		return ttl > 0 && nowMs-e.ms > ttl
+	})
 	out := make([]Sample, len(lv.entries))
 	for i := range lv.entries {
 		e := &lv.entries[i]
@@ -124,6 +141,47 @@ func (lv *LastValues) Reemit(now time.Time, interval time.Duration) []Sample {
 		out[i] = Sample{Name: name, Value: e.value, Time: t, series: e.text}
 	}
 	return out
+}
+
+// dropLocked removes the entries drop matches: swap the last entry into the hole.
+func (lv *LastValues) dropLocked(drop func(*entry) bool) int {
+	n := 0
+	for i := len(lv.entries) - 1; i >= 0; i-- {
+		if !drop(&lv.entries[i]) {
+			continue
+		}
+		n++
+		delete(lv.index, lv.entries[i].key)
+		last := len(lv.entries) - 1
+		if i != last {
+			lv.entries[i] = lv.entries[last]
+			lv.index[lv.entries[i].key] = int32(i)
+		}
+		lv.entries[last] = entry{}
+		lv.entries = lv.entries[:last]
+	}
+	return n
+}
+
+// DropInstance forgets every series of one source (label instance="name"),
+// when the source is removed or changed.
+func (lv *LastValues) DropInstance(name string) int {
+	needle := `instance="` + escape(name) + `"`
+	lv.mu.Lock()
+	defer lv.mu.Unlock()
+	return lv.dropLocked(func(e *entry) bool {
+		i := strings.Index(e.text, needle)
+		return i > 0 && (e.text[i-1] == '{' || e.text[i-1] == ',')
+	})
+}
+
+// Reset forgets everything (a new leadership term: values from an older
+// term are not this term's observations).
+func (lv *LastValues) Reset() {
+	lv.mu.Lock()
+	defer lv.mu.Unlock()
+	clear(lv.index)
+	lv.entries = lv.entries[:0]
 }
 
 // Len is the number of live series.

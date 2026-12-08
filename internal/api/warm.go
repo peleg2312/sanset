@@ -1,37 +1,100 @@
 package api
 
-// Warm keeps the heavy estate-wide answers loaded, so the first person to
-// open Home, Health, Insights, the report or a metric-sorted VM list after a
-// topology swap or a quiet spell does not wait a second or more for them.
-// It asks the same routes the UI asks, through the unguarded mux (same code,
-// same cache keys), one at a time so it never adds a burst to
-// VictoriaMetrics. Answers already cached are served stale and refreshed in
-// the background (cache[T]), so a warm pass costs one load per answer.
+// Warm keeps every page's first answer loaded, so the first person to open
+// any page after a topology swap or a quiet spell gets it from memory instead
+// of waiting on SQLite or VictoriaMetrics. It asks the same URLs the UI asks
+// on a page's first view (web/src/pages, default filters, first page),
+// through the unguarded mux (same code, same cache keys).
+//
+// Each pass refreshes: an answer older than its fresh time is served stale
+// and reloaded in the background (cache[T]), and the pass waits for those
+// reloads (refreshes.wait) before it counts a path as done. So every pass,
+// 5 minutes apart, leaves answers at most one pass old, and the reloads it
+// starts are bounded by WarmParallel instead of all firing at once.
+//
+// The paths run in phases: answers built from other cached answers (estate,
+// health scores, problems, apps, report) come after the ones they read, so
+// they are rebuilt from this pass's numbers rather than the last pass's.
 
 import (
 	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"time"
 )
 
-// warmPaths are the answers that are slow cold (over 300 ms at full scale).
-var warmPaths = []string{
-	"/api/summary",
-	"/api/estate",
-	"/api/insights",
-	"/api/capacity?window=30d",
-	"/api/problems", // the health scores: also replication, congestion, optics, switch health, neighbours
-	"/api/health/scores",
-	"/api/report",
-	"/api/brief",
-	"/api/vms?sort=-iops&limit=50",
-	"/api/vms?sort=-lat&limit=50",
-	"/api/heatmap", // one answer per range serves every platform and array filter
-	"/api/heatmap?range=7d",
-	"/api/heatmap?range=30d",
+// warmPhases are the URLs each page asks first, exactly as the UI writes
+// them (qs() in web/src/api.ts drops empty values and keeps offset=0).
+var warmPhases = [][]string{
+	{ // answers that read SQLite or VictoriaMetrics directly
+		// Every page (Layout) and Home.
+		"/api/summary",
+		"/api/sources",
+		"/api/freshness",
+		"/api/insights",
+		"/api/changes?since=24h&limit=6",
+		"/api/capacity?window=30d",
+		// Hosts and VMs.
+		"/api/vms?sort=-lat&offset=0&limit=100",
+		"/api/vms?sort=-iops&limit=50", // the busiest VMs (Ask, MCP)
+		"/api/clusters",
+		"/api/hosts?sort=name&offset=0&limit=100",
+		"/api/estate/slow",
+		// LUNs, capacity and reclaim.
+		"/api/luns?sort=-lat&offset=0&limit=100",
+		"/api/groups",
+		"/api/capacity?window=90d",
+		"/api/capacity/summary",
+		"/api/reclaim?offset=0&limit=15",
+		"/api/reclaim/idle?sort=-size&offset=0&limit=10",
+		"/api/reclaim/netapp?dir=grow&offset=0&limit=10",
+		// Fabric and flows.
+		"/api/fabric",
+		"/api/fabric/health",
+		"/api/flows?range=6h&offset=0&limit=25",
+		"/api/fabric/congestion",
+		"/api/fabric/optics",
+		"/api/fabric/switch-health",
+		"/api/neighbours",
+		"/api/replication?offset=0&limit=100",
+		// OpenShift, heatmap, checks, history.
+		"/api/ocp",
+		"/api/ocp/pvs?sort=-lat&offset=0&limit=100",
+		"/api/heatmap?range=24h&sort=baseline&limit=15", // one answer per range serves every platform and array filter
+		"/api/heatmap?range=7d&sort=baseline&limit=15",
+		"/api/heatmap?range=30d&sort=baseline&limit=15",
+		"/api/checks",
+		"/api/changes?since=7d&offset=0&limit=50",
+	},
+	{"/api/estate"}, // reads the slow VMs, congestion, optics, replication
+	{ // read the estate and the phase-one answers
+		"/api/problems", // the health scores
+		"/api/health/scores?offset=0&limit=50",
+		"/api/apps",
+		"/api/report",
+		"/api/brief", // the morning brief: estate, capacity, freshness, findings
+	},
 }
+
+// warmPaths is every warm URL in order.
+var warmPaths = func() []string {
+	var all []string
+	for _, ph := range warmPhases {
+		all = append(all, ph...)
+	}
+	return all
+}()
+
+// warmParallel is how many warm URLs load at once when Server.WarmParallel
+// is 0: enough that a full pass ends well inside 5 minutes, few enough that
+// VictoriaMetrics sees no more than a handful of extra queries at a time.
+const warmParallel = 3
+
+// warmPathWait bounds how long one path (and the reloads it started) may
+// hold its worker.
+const warmPathWait = 2 * time.Minute
 
 // Warm timing: after every topology swap, and every 5 minutes at 90 s past
 // the boundary (after Aria at +30 s and Unisphere at +60 s have landed).
@@ -69,23 +132,72 @@ func nextWarm(now time.Time) time.Time {
 	return n
 }
 
-// warmOnce asks every warm path once, in order.
+// warmOnce asks every warm path once, phase by phase, WarmParallel at a
+// time, and waits for the background reloads each one starts.
 func (s *Server) warmOnce(ctx context.Context) {
 	h := s.inner
 	if h == nil {
 		return
 	}
+	n := s.WarmParallel
+	if n <= 0 {
+		n = warmParallel
+	}
 	t0 := time.Now()
-	for _, p := range warmPaths {
+	var (
+		mu      sync.Mutex
+		slowest string
+		slowDur time.Duration
+	)
+	for _, phase := range warmPhases {
+		work := make(chan string)
+		var wg sync.WaitGroup
+		for range min(n, len(phase)) {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for p := range work {
+					d := s.warmPath(ctx, h, p)
+					mu.Lock()
+					if d > slowDur {
+						slowest, slowDur = p, d
+					}
+					mu.Unlock()
+				}
+			}()
+		}
+	feed:
+		for _, p := range phase {
+			select {
+			case work <- p:
+			case <-ctx.Done():
+				break feed
+			}
+		}
+		close(work)
+		wg.Wait()
 		if ctx.Err() != nil {
 			return
 		}
-		r := httptest.NewRequestWithContext(ctx, http.MethodGet, p, nil)
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		if w.Code >= 500 && w.Code != http.StatusServiceUnavailable {
-			slog.Debug("warm", "path", p, "code", w.Code)
-		}
 	}
-	slog.Debug("warm pass", "took", time.Since(t0))
+	slog.Info("warm pass", "paths", len(warmPaths), "parallel", n, "took", time.Since(t0).Round(time.Millisecond).String(),
+		"slowest", slowest, "slowest_took", slowDur.Round(time.Millisecond).String())
+}
+
+// warmPath asks p and waits for the reloads it started; it returns how long that took.
+func (s *Server) warmPath(ctx context.Context, h http.Handler, p string) time.Duration {
+	t0 := time.Now()
+	mark := refreshes.mark()
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, p, nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code >= 500 && w.Code != http.StatusServiceUnavailable {
+		slog.Debug("warm", "path", p, "code", w.Code)
+	}
+	wctx, cancel := context.WithTimeout(ctx, warmPathWait)
+	defer cancel()
+	if err := refreshes.wait(wctx, mark); err != nil && ctx.Err() == nil {
+		slog.Warn("warm: reload still running", "path", p, "after", warmPathWait)
+	}
+	return time.Since(t0)
 }

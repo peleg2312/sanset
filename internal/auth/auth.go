@@ -102,6 +102,33 @@ func Username(in string) string {
 	return u
 }
 
+// login is how a typed name is sent to AD: the bind name and the search
+// filter that finds the same account after the bind.
+type login struct {
+	bind   string // UPN to bind with
+	filter string // (sAMAccountName=x) or (userPrincipalName=x@y), escaped
+}
+
+// parseLogin accepts "user", "DOMAIN\user" and "user@upn.suffix". A UPN is
+// kept as typed (its suffix may differ from api.auth.domain) and the account
+// is found by userPrincipalName; the others by sAMAccountName.
+func parseLogin(in, domain string) (login, bool) {
+	u := strings.TrimSpace(in)
+	if i := strings.LastIndex(u, `\`); i >= 0 {
+		u = u[i+1:]
+	}
+	if u == "" || strings.ContainsAny(u, "()*\\/,=+<>;\"\x00 ") {
+		return login{}, false
+	}
+	if name, suffix, ok := strings.Cut(u, "@"); ok {
+		if name == "" || suffix == "" || strings.Contains(suffix, "@") {
+			return login{}, false
+		}
+		return login{bind: u, filter: "(userPrincipalName=" + ldap.EscapeFilter(u) + ")"}, true
+	}
+	return login{bind: u + "@" + domain, filter: "(sAMAccountName=" + ldap.EscapeFilter(u) + ")"}, true
+}
+
 // nestedMember is AD's LDAP_MATCHING_RULE_IN_CHAIN: membership through nested groups.
 const nestedMember = "1.2.840.113556.1.4.1941"
 
@@ -112,38 +139,68 @@ func (l *LDAP) Check(ctx context.Context, username, password string) (string, er
 	return name, err
 }
 
+// tryNext reports whether a bind error means "this DC cannot answer now"
+// (network, timeout, busy, unavailable), so the next DC is tried.
+func tryNext(err error) bool {
+	var ne net.Error
+	if errors.As(err, &ne) {
+		return true
+	}
+	// The client's own timeouts and dropped connections are ErrorNetwork.
+	return ldap.IsErrorAnyOf(err, ldap.ErrorNetwork, ldap.LDAPResultBusy, ldap.LDAPResultUnavailable,
+		ldap.LDAPResultTimeLimitExceeded)
+}
+
+// bind dials the domain controllers in order and binds on the first that
+// answers. A wrong password ends it at once (the next DC would say the same).
+func (l *LDAP) bind(ctx context.Context, user, password string) (conn, error) {
+	var last error
+	for _, u := range l.cfg.LDAPURLs {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		c, err := l.dial(ctx, u)
+		if err != nil {
+			slog.Warn("auth: domain controller unreachable", "url", u, "err", err)
+			last = err
+			continue
+		}
+		err = c.Bind(user, password)
+		if err == nil {
+			return c, nil
+		}
+		c.Close()
+		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
+			return nil, ErrBadCredentials
+		}
+		if !tryNext(err) {
+			return nil, fmt.Errorf("auth: bind: %w", err)
+		}
+		slog.Warn("auth: domain controller did not answer the bind; trying the next", "url", u, "err", err)
+		last = err
+	}
+	return nil, fmt.Errorf("auth: no domain controller reachable: %w", last)
+}
+
 // CheckRoles is Check that also reports membership of api.auth.admin_group
 // (who may change settings in the UI).
 func (l *LDAP) CheckRoles(ctx context.Context, username, password string) (string, bool, error) {
-	user := Username(username)
+	lg, ok := parseLogin(username, l.cfg.Domain)
 	// An empty password is an "unauthenticated bind", which AD accepts for any name.
-	if user == "" || password == "" || strings.ContainsAny(user, "()*\\/,=+<>;\"\x00") {
+	if !ok || password == "" {
 		return "", false, ErrBadCredentials
 	}
-	var c conn
-	var err error
-	for _, u := range l.cfg.LDAPURLs {
-		if c, err = l.dial(ctx, u); err == nil {
-			break
-		}
-		slog.Warn("auth: domain controller unreachable", "url", u, "err", err)
-	}
-	if c == nil {
-		return "", false, fmt.Errorf("auth: no domain controller reachable: %w", err)
+	c, err := l.bind(ctx, lg.bind, password)
+	if err != nil {
+		return "", false, err
 	}
 	defer c.Close()
-	if err := c.Bind(user+"@"+l.cfg.Domain, password); err != nil {
-		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
-			return "", false, ErrBadCredentials
-		}
-		return "", false, fmt.Errorf("auth: bind: %w", err)
-	}
 	group, err := l.groupDN(c, l.cfg.Group)
 	if err != nil {
 		return "", false, err
 	}
 	res, err := c.Search(ldap.NewSearchRequest(l.cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 10, false,
-		fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s)(memberOf:%s:=%s))", ldap.EscapeFilter(user), nestedMember, ldap.EscapeFilter(group)),
+		fmt.Sprintf("(&(objectClass=user)%s(memberOf:%s:=%s))", lg.filter, nestedMember, ldap.EscapeFilter(group)),
 		[]string{"displayName", "sAMAccountName"}, nil))
 	if err != nil {
 		return "", false, fmt.Errorf("auth: membership search: %w", err)
@@ -156,7 +213,7 @@ func (l *LDAP) CheckRoles(ctx context.Context, username, password string) (strin
 		if adm, err := l.groupDN(c, l.cfg.AdminGroup); err != nil {
 			slog.Warn("auth: admin group lookup failed; signing in without settings rights", "err", err)
 		} else if ar, err := c.Search(ldap.NewSearchRequest(l.cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 10, false,
-			fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s)(memberOf:%s:=%s))", ldap.EscapeFilter(user), nestedMember, ldap.EscapeFilter(adm)),
+			fmt.Sprintf("(&(objectClass=user)%s(memberOf:%s:=%s))", lg.filter, nestedMember, ldap.EscapeFilter(adm)),
 			[]string{"sAMAccountName"}, nil)); err == nil {
 			admin = len(ar.Entries) == 1
 		}
@@ -164,8 +221,18 @@ func (l *LDAP) CheckRoles(ctx context.Context, username, password string) (strin
 	if n := res.Entries[0].GetAttributeValue("displayName"); n != "" {
 		return n, admin, nil
 	}
-	return user, admin, nil
+	if n := res.Entries[0].GetAttributeValue("sAMAccountName"); n != "" {
+		return n, admin, nil
+	}
+	return Username(username), admin, nil
 }
+
+// Group lookup errors: the configured group name is a config problem, not
+// the user's, and the UI says so.
+var (
+	ErrGroupNotFound  = errors.New("auth: the group in api.auth matches no AD group")
+	ErrGroupAmbiguous = errors.New("auth: the group in api.auth matches more than one AD group")
+)
 
 // groupDN takes the configured group as a DN, or looks a name up.
 func (l *LDAP) groupDN(c conn, g string) (string, error) {
@@ -178,10 +245,14 @@ func (l *LDAP) groupDN(c conn, g string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("auth: group search: %w", err)
 	}
-	if len(res.Entries) != 1 {
-		return "", fmt.Errorf("auth: group %q matched %d groups under %s; set it to its full DN in api.auth", g, len(res.Entries), l.cfg.BaseDN)
+	switch len(res.Entries) {
+	case 1:
+		return res.Entries[0].DN, nil
+	case 0:
+		return "", fmt.Errorf("%w: %q under %s; check the name or set its full DN", ErrGroupNotFound, g, l.cfg.BaseDN)
+	default:
+		return "", fmt.Errorf("%w: %q under %s; set it to its full DN", ErrGroupAmbiguous, g, l.cfg.BaseDN)
 	}
-	return res.Entries[0].DN, nil
 }
 
 // Checker is what the HTTP layer needs (LDAP, or a stub in tests).
@@ -205,28 +276,75 @@ type Session struct {
 	Admin   bool   `json:"a,omitempty"` // may change settings
 }
 
-// Sessions signs and checks session cookies.
+// Sessions signs and checks session cookies. The key file is read again
+// when it changes (a mounted Secret updates in place), at most every
+// keyCheck, so a rotated key takes effect without a restart. Sessions
+// signed with the old key end then.
 type Sessions struct {
-	key []byte
-	ttl time.Duration
-	now func() time.Time
+	file string
+	ttl  time.Duration
+	now  func() time.Time
+
+	mu      sync.Mutex
+	key     []byte
+	mod     time.Time // key file modification time when read
+	checked time.Time
+}
+
+const keyCheck = 30 * time.Second
+
+func readKey(keyFile string) ([]byte, time.Time, error) {
+	st, err := os.Stat(keyFile)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	b, err := os.ReadFile(keyFile)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	key := []byte(strings.TrimSpace(string(b)))
+	if len(key) < 32 {
+		return nil, time.Time{}, fmt.Errorf("auth: %s holds %d bytes; use at least 32 random bytes", keyFile, len(key))
+	}
+	return key, st.ModTime(), nil
 }
 
 // NewSessions reads the shared signing key.
 func NewSessions(keyFile string, ttl time.Duration) (*Sessions, error) {
-	b, err := os.ReadFile(keyFile)
+	key, mod, err := readKey(keyFile)
 	if err != nil {
 		return nil, err
 	}
-	key := []byte(strings.TrimSpace(string(b)))
-	if len(key) < 32 {
-		return nil, fmt.Errorf("auth: %s holds %d bytes; use at least 32 random bytes", keyFile, len(key))
+	return &Sessions{file: keyFile, key: key, mod: mod, ttl: ttl, now: time.Now, checked: time.Now()}, nil
+}
+
+// signingKey returns the current key, re-reading the file when it changed.
+// A bad new file keeps the old key (and logs).
+func (s *Sessions) signingKey() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	if s.file == "" || now.Sub(s.checked) < keyCheck {
+		return s.key
 	}
-	return &Sessions{key: key, ttl: ttl, now: time.Now}, nil
+	s.checked = now
+	if st, err := os.Stat(s.file); err != nil || st.ModTime().Equal(s.mod) {
+		return s.key
+	}
+	key, mod, err := readKey(s.file)
+	if err != nil {
+		slog.Warn("auth: session key file changed but cannot be used; keeping the old key", "err", err)
+		return s.key
+	}
+	if !hmac.Equal(key, s.key) {
+		slog.Info("auth: session key changed; earlier sessions end")
+	}
+	s.key, s.mod = key, mod
+	return s.key
 }
 
 func (s *Sessions) sign(b []byte) string {
-	m := hmac.New(sha256.New, s.key)
+	m := hmac.New(sha256.New, s.signingKey())
 	m.Write(b)
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
@@ -268,10 +386,16 @@ func (s *Sessions) Parse(v string) (*Session, bool) {
 type Handler struct {
 	Check    Checker
 	Sessions *Sessions
+	// Lockout per api replica over 15 minutes; 0 = 3 per username, 20 per
+	// client address. Configure sets them from api.auth.
+	MaxFailures      int
+	MaxFailuresPerIP int
+	// AllowInsecureLogin takes passwords over plain HTTP (lab only).
+	AllowInsecureLogin bool
 
-	cmu      sync.RWMutex // guards Check and Sessions after Configure
+	cmu      sync.RWMutex // guards the fields above after Configure
 	mu       sync.Mutex
-	failures map[string][]time.Time // per username, last 15 minutes
+	failures map[string][]time.Time // "u:<user>" and "ip:<addr>", last 15 minutes
 }
 
 // Configure applies api.auth while running: on, changed or off. Sessions stay
@@ -292,6 +416,7 @@ func (h *Handler) Configure(a config.Auth) error {
 	}
 	h.cmu.Lock()
 	h.Check, h.Sessions = chk, sess
+	h.MaxFailures, h.MaxFailuresPerIP, h.AllowInsecureLogin = a.MaxFailures, a.MaxFailuresPerIP, a.AllowInsecureLogin
 	h.cmu.Unlock()
 	return nil
 }
@@ -312,33 +437,83 @@ func (h *Handler) On() bool {
 }
 
 const (
-	maxFailures   = 5
-	failureWindow = 15 * time.Minute
+	defaultMaxFailures      = 1 // per replica: 3 replicas stay under the site's AD lockout of 5
+	defaultMaxFailuresPerIP = 20
+	failureWindow           = 30 * time.Minute
 )
 
-// locked reports whether user had too many recent failures (it adds one when fail).
-func (h *Handler) locked(user string, fail bool) bool {
+func (h *Handler) limits() (user, ip int, insecure bool) {
+	h.cmu.RLock()
+	defer h.cmu.RUnlock()
+	user, ip = h.MaxFailures, h.MaxFailuresPerIP
+	if user <= 0 {
+		user = defaultMaxFailures
+	}
+	if ip <= 0 {
+		ip = defaultMaxFailuresPerIP
+	}
+	return user, ip, h.AllowInsecureLogin
+}
+
+// recent returns key's failures inside the window (h.mu held).
+func (h *Handler) recent(key string, now time.Time) []time.Time {
+	var keep []time.Time
+	for _, t := range h.failures[key] {
+		if now.Sub(t) < failureWindow {
+			keep = append(keep, t)
+		}
+	}
+	if len(keep) == 0 {
+		delete(h.failures, key)
+	} else {
+		h.failures[key] = keep
+	}
+	return keep
+}
+
+// attempt counts a sign-in as failed before AD is asked, so parallel
+// attempts cannot pass the limit. It reports false (nothing counted) when the
+// username or client address is already locked. Call undo when the attempt
+// turns out not to be a wrong password.
+func (h *Handler) attempt(user, ip string) (ok bool, undo func()) {
+	maxU, maxIP, _ := h.limits()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.failures == nil {
 		h.failures = map[string][]time.Time{}
 	}
 	now := time.Now()
-	var keep []time.Time
-	for _, t := range h.failures[user] {
-		if now.Sub(t) < failureWindow {
-			keep = append(keep, t)
+	ku, ki := "u:"+user, "ip:"+ip
+	if len(h.recent(ku, now)) >= maxU || len(h.recent(ki, now)) >= maxIP {
+		return false, func() {}
+	}
+	h.failures[ku] = append(h.failures[ku], now)
+	h.failures[ki] = append(h.failures[ki], now)
+	return true, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, k := range []string{ku, ki} {
+			ts := h.failures[k]
+			for i := len(ts) - 1; i >= 0; i-- {
+				if ts[i].Equal(now) {
+					h.failures[k] = append(ts[:i:i], ts[i+1:]...)
+					break
+				}
+			}
+			if len(h.failures[k]) == 0 {
+				delete(h.failures, k)
+			}
 		}
 	}
-	if fail {
-		keep = append(keep, now)
+}
+
+// clientIP is the address the request came from (the pod sees the node or
+// load balancer address when traffic is NATed; docs/signin.md).
+func clientIP(r *http.Request) string {
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
 	}
-	if len(keep) == 0 {
-		delete(h.failures, user)
-	} else {
-		h.failures[user] = keep
-	}
-	return len(keep) >= maxFailures
+	return r.RemoteAddr
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -363,13 +538,18 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "sign-in is off"})
 		return
 	}
+	if _, _, insecure := h.limits(); !secure(r) && !insecure {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Sign-in needs HTTPS. Open SANset with https://, or set api.tls (docs/signin.md)."})
+		return
+	}
 	var in struct{ Username, Password string }
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
 	user := strings.ToLower(Username(in.Username))
-	if h.locked(user, false) {
+	ok, undo := h.attempt(user, clientIP(r))
+	if !ok {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "Too many failed sign-ins. Try again in 15 minutes."})
 		return
 	}
@@ -382,17 +562,31 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		name, err = chk.Check(r.Context(), in.Username, in.Password)
 	}
 	switch {
-	case errors.Is(err, ErrBadCredentials), errors.Is(err, ErrNotInGroup):
-		h.locked(user, true)
+	case errors.Is(err, ErrBadCredentials):
+		// The attempt stays counted.
 		slog.Info("sign-in refused", "user", user, "reason", err.Error())
 		time.Sleep(time.Second)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Wrong username or password, or you are not in the SANset group."})
 		return
+	case errors.Is(err, ErrNotInGroup):
+		// The password was right: not a guess, so it does not count.
+		undo()
+		slog.Info("sign-in refused", "user", user, "reason", err.Error())
+		time.Sleep(time.Second)
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Wrong username or password, or you are not in the SANset group."})
+		return
+	case errors.Is(err, ErrGroupNotFound), errors.Is(err, ErrGroupAmbiguous):
+		undo()
+		slog.Error("sign-in failed: api.auth group", "user", user, "err", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "The SANset group in api.auth matches no AD group, or more than one. Set it to the group's full DN."})
+		return
 	case err != nil:
+		undo()
 		slog.Error("sign-in failed", "user", user, "err", err)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Cannot reach Active Directory. Try again, or check api.auth in the config."})
 		return
 	}
+	undo()
 	slog.Info("signed in", "user", user, "admin", admin)
 	v, exp := sessions.IssueRole(user, name, admin)
 	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: v, Path: "/", Expires: exp, HttpOnly: true, Secure: secure(r), SameSite: http.SameSiteStrictMode})
