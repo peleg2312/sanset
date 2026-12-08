@@ -45,6 +45,9 @@ func fakeAPI(t *testing.T, empty ...*atomic.Bool) *httptest.Server {
 		if r.URL.Path != "/version" && r.URL.Query().Get("limit") != "500" {
 			t.Errorf("unpaged list %s", r.URL)
 		}
+		if r.URL.Path == "/api/v1/pods" && r.URL.Query().Get("fieldSelector") != PodFieldSelector {
+			t.Errorf("pods listed with finished ones %s", r.URL)
+		}
 		f := map[string]string{"/api/v1/persistentvolumes": "pvs-1.json", "/api/v1/pods": "pods.json", "/version": ""}[r.URL.Path]
 		if r.URL.Path == "/api/v1/persistentvolumes" && r.URL.Query().Get("continue") == "page2" {
 			f = "pvs-2.json"
@@ -194,6 +197,37 @@ func TestZeroPVsKeepLastGood(t *testing.T) {
 		}
 		if r.Pull.Objects != want || len(saved[0].PVs) != want {
 			t.Fatalf("read %d: objects %d saved %d, want %d", i, r.Pull.Objects, len(saved[0].PVs), want)
+		}
+	}
+}
+
+// Handles as csi-powermax and csi-powerflex write them (their parseCsiID /
+// getSystemIDFromCsiVolumeID): SRDF Metro and replicated PowerMax volumes
+// carry "array:remote-dev:remote"; a PowerFlex system may be named.
+func TestResolveHandles(t *testing.T) {
+	for _, tc := range []struct {
+		driver, handle            string
+		naa, remote, pfSys, pfVol string
+	}{
+		{"csi-powermax.dellemc.com", "csi-ocp1-pmax-9e954fcdfa-000120000001-00001", "naa.60000970000120000001533030303031", "", "", ""},
+		{"csi-powermax.dellemc.com", "csi-CSM-csivol-ec3aee840e-000120001688-007B1", "naa.60000970000120001688533030374231", "", "", ""},
+		// Metro / SRDF: local array and device first.
+		{"csi-powermax.dellemc.com", "csi-ocp1-pmax-9e954fcdfa-000120000001:000120000002-0012A:0034B", "naa.60000970000120000001533030313241", "naa.60000970000120000002533030333442", "", ""},
+		// Local handle with no remote device yet.
+		{"csi-powermax.dellemc.com", "csi-ocp1-pmax-9e954fcdfa-000120000001:000120000002-0012A:", "naa.60000970000120000001533030313241", "", "", ""},
+		// File system (NFS) handles have no device.
+		{"csi-powermax.dellemc.com", "csi-ABC-pmax-448c258b72-ns1-nsx-000120000549-649112ce-742b-b93a-abcd-026048200208", "", "", "", ""},
+		{"csi-vxflexos.dellemc.com", "7b2f7c3a3fa1e00f-4a1b3c2d00000006", "", "", "7b2f7c3a3fa1e00f", "4a1b3c2d00000006"},
+		{"csi-vxflexos.dellemc.com", "ECDBD5BD0000000A", "", "", "", "ecdbd5bd0000000a"},
+		// System named in the driver secret: matched by volume id alone.
+		{"csi-vxflexos.dellemc.com", "pflex-prod-01-4a1b3c2d00000006", "", "", "", "4a1b3c2d00000006"},
+		// NFS on PowerFlex: "system/fs id", no block volume.
+		{"csi-vxflexos.dellemc.com", "7b2f7c3a3fa1e00f/64a3f9e0-1c2b-4d5e-8f90-123456789abc", "", "", "", ""},
+	} {
+		pv := PV{Driver: tc.driver, Handle: tc.handle}
+		Resolve(&pv, nil)
+		if pv.NAA != tc.naa || pv.RemoteNAA != tc.remote || pv.PFSystem != tc.pfSys || pv.PFVolume != tc.pfVol {
+			t.Errorf("%s: got naa %q remote %q pf %q/%q, want %q %q %q/%q", tc.handle, pv.NAA, pv.RemoteNAA, pv.PFSystem, pv.PFVolume, tc.naa, tc.remote, tc.pfSys, tc.pfVol)
 		}
 	}
 }

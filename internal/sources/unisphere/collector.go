@@ -497,8 +497,36 @@ func missingIDs(expected []string, m CategoryMetrics) []string {
 	return miss
 }
 
-// toSamples turns every numeric field of every row newer than after into a
-// sample at the row's own Timestamp. Returns the newest timestamp seen.
+// CategoryKeep lists, per performance category SANset reads itself, the
+// fields it stores. The category is asked with metric_type=All (for
+// AllocatedCapacity), which answers every diagnostic metric of the category:
+// on a real Unisphere well over a hundred per storage group, so storing all of
+// them would be millions of series across 24 arrays where SANset uses a
+// handful. A category not listed here (added in config) keeps every numeric field.
+var CategoryKeep = map[string][]string{
+	"StorageGroup": {"HostIOs", "HostReads", "HostWrites", "HostMBs", "ResponseTime", "ReadResponseTime",
+		"WriteResponseTime", "AllocatedCapacity", "HostIOLimitPercentTimeExceeded"},
+	"FEPort":     {"PercentBusy", "HostIOs", "HostMBs"},
+	"FEDirector": {"PercentBusy", "QueueDepthUtilization", "HostIOs", "HostMBs"},
+	"SRP":        {"ResponseTime", "HostIOs", "HostMBs"},
+}
+
+// keepField says whether a category field is stored.
+func keepField(category, field string) bool {
+	keep, ok := CategoryKeep[category]
+	if !ok {
+		return true
+	}
+	for _, k := range keep {
+		if strings.EqualFold(k, field) {
+			return true
+		}
+	}
+	return false
+}
+
+// toSamples turns the stored fields (CategoryKeep) of every row newer than
+// after into samples at the row's own Timestamp. Returns the newest timestamp seen.
 func toSamples(instance, array, category string, m CategoryMetrics, after time.Time) ([]metrics.Sample, time.Time) {
 	var out []metrics.Sample
 	var newest time.Time
@@ -521,7 +549,7 @@ func toSamples(instance, array, category string, m CategoryMetrics, after time.T
 				newest = ts
 			}
 			for k, v := range row {
-				if strings.EqualFold(k, "timestamp") {
+				if strings.EqualFold(k, "timestamp") || !keepField(category, k) {
 					continue
 				}
 				var f float64
