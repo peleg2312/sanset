@@ -163,6 +163,9 @@ func (s *Server) canEditSettings(r *http.Request) (bool, string, string) {
 			if ses.Admin {
 				return true, "", user
 			}
+			if ses.AdminEnded != "" {
+				return false, ses.AdminEnded, user
+			}
 			return false, "Only members of the SANset admin group (api.auth.admin_group) can change settings.", user
 		}
 	}

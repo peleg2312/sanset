@@ -86,7 +86,7 @@ A test with an empty username or password sends nothing to AD.
    matches no group or more than one, sign-in shows "The SANset group in
    api.auth matches no AD group, or more than one": set its full DN.
 4. SANset sets a signed cookie (HttpOnly, SameSite=Strict, Secure on HTTPS)
-   valid for `session_ttl`. Every api replica accepts it: they share the key in
+   valid for `session_ttl`, with a random session id (see "Sign-out"). Every api replica accepts it: they share the key in
    the `<release>-session` Secret, which the chart generates once and keeps.
 
 ## Session key
@@ -107,8 +107,49 @@ live cluster (`helm install/upgrade`). With `helm template`, Argo CD or Flux,
 everyone is signed out at every sync. There, create the Secret yourself (key
 `session-key`, 48+ random characters) and set `api.session.existingSecret`.
 
-Group membership is checked at sign-in. Someone removed from the group keeps
-access until their session ends (12 hours by default).
+## Sign-out
+
+Each session cookie carries a random session id. Sign out puts that id on a
+sign-out list, so the cookie stops working everywhere, also a copy of it:
+
+- The api pod that answered the sign-out refuses the cookie at once.
+- The list is shared in the `<release>-signouts` ConfigMap (the chart makes
+  it, empty; the api's Role may get and patch only it). Every api pod reads it
+  every 5 seconds, so the other pods refuse the cookie within 5 seconds.
+- Each entry is one key (session id -> session expiry), added and removed with
+  merge patches, so pods never overwrite each other. An entry is dropped when
+  its session would have ended anyway, so the list stays small (about 40 bytes
+  per sign-out in the last `session_ttl`; a ConfigMap holds 1 MiB).
+
+When the list cannot be read (Kubernetes API down):
+
+- Nobody is signed out because of it: SANset is read-only and people need it
+  most when something is broken. A pod keeps the entries it already read, and
+  its own sign-outs hold at once and are written when the API is back.
+- After 2 minutes without a good read, settings rights stop on that pod
+  ("cannot read the sign-out list"), so a copied cookie whose sign-out this
+  pod has not seen cannot change anything. They come back with the next good
+  read. Saving settings needs the Kubernetes API anyway.
+
+Without the chart (`SANSET_SIGNOUT_CONFIGMAP` not set, or
+`api.settings.enabled: false`) the list is kept per pod only: with one pod
+that is the same; with several, a sign-out holds on the pod that answered it.
+
+Sessions signed before this change have no id and end at their expiry.
+
+## Group changes
+
+Group membership is checked at sign-in only: there is no service account,
+and SANset sends no extra password binds (the site's AD locks an account after
+5 wrong ones). So:
+
+- Admin rights count for 15 minutes after sign-in. After that the Settings
+  screen says "Settings rights last 15 minutes after sign-in. Sign out and
+  sign in again to change settings." Someone removed from the admin group
+  loses settings rights within 15 minutes.
+- Someone removed from the SANset group keeps read access until their
+  session ends (12 hours by default). Sign them out sooner by rotating the
+  session key (signs everyone out).
 
 ## Lockout
 
