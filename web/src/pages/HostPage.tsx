@@ -125,7 +125,7 @@ export function HostPage() {
           <Purpose text={HOST_PURPOSE} />
         </div>
         <div className="hst-acts">
-          <Link className="btn xs" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`} title="What loses its path if this host goes down">Reboot impact</Link>
+          <Link className="btn xs primary" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`} title="What loses its path if this host goes down">Reboot impact</Link>
           {broken[0]?.hop.Switch && <Link className="btn xs" to={portLink(broken[0].hop.Switch, broken[0].hop.Port)}>Open {broken[0].hop.Switch}</Link>}
           {d.URL && <a className="btn xs" href={d.URL} rel="noreferrer">Open in vCenter</a>}
         </div>
@@ -136,12 +136,6 @@ export function HostPage() {
         blind={blind} used={d.UsedLUNs} luns={d.LUNs} vms={vms.length} fcVMs={fcVMs} broken={broken.map((x) => x.short)}
         ports={states.filter((x) => x.hop.Switch).map((x) => portHealth(x.hop, oq.data, cq.data))} portsRead={!!(oq.data && cq.data)} issues={issues.length} />
       <PathStrip label="This host's storage path, simply" stops={hostStops(d.Name, d.FI, hops.map((h) => ({ fabric: h.Fabric, ok: hbaState(h).ok, sw: h.Switch })), arrays.map((a) => ({ name: a.Name, label: arrayName(a), luns: a.LUNs })), blind)} />
-      <ObjectNotes object={`host:${d.VC}/${d.Name}`} label="this host" />
-      <TeamNotes q={notesQuery([d.Name, d.Cluster, headline, ...[...new Set(issues.map((i) => issueText[i.Kind] ?? i.Kind))], broken[0]?.hop.Switch])} />
-
-      <div className="cols hst-cols">
-        {/* Paths and the maintenance steps stacked on the left, so the long VM table on the right leaves no hole. */}
-        <div className="hst-left">
         <section className="pn" aria-labelledby="h-hba">
           <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">needs one working HBA per fabric</span></div>
           <div className="scroll">
@@ -184,6 +178,7 @@ export function HostPage() {
             </div>
           )}
         </section>
+      <div className="cols hst-cols">
         <section className="pn" aria-labelledby="h-before">
           <div className="ph"><h2 id="h-before">Before maintenance</h2></div>
           <ol className="pb" style={{ margin: 0, paddingLeft: 38, lineHeight: 1.6 }}>
@@ -193,7 +188,6 @@ export function HostPage() {
             <li><b>After the reboot,</b> open this page again: all HBAs up, both fabrics.</li>
           </ol>
         </section>
-        </div>
         <section className="pn" aria-labelledby="h-vms">
           <div className="ph"><h2 id="h-vms">VMs on this host</h2><span className="note">by datastore</span></div>
           <div className="scroll">
@@ -219,6 +213,9 @@ export function HostPage() {
           )}
         </section>
       </div>
+
+      <ObjectNotes object={`host:${d.VC}/${d.Name}`} label="this host" />
+      <TeamNotes q={notesQuery([d.Name, d.Cluster, headline, ...[...new Set(issues.map((i) => issueText[i.Kind] ?? i.Kind))], broken[0]?.hop.Switch])} />
 
       <LogEvents params={{ host: d.Name }} title="This host's storage log" what="this host" />
       <PathChanges related={`host:${d.VC}/${d.Name}`} what="this host's storage paths" />

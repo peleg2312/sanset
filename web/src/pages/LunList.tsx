@@ -3,11 +3,11 @@ import { useMemo, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, bytes, enc, ioMixText, num, platformName, platformOf, qs, type Estate, type LUNRow, type Summary } from "../api";
+import { api, arrayHref, arrayLabel, bytes, enc, ioMixText, num, platformName, platformOf, qs, type Estate, type LUNRow, type Summary } from "../api";
 import { PagedTable, rowStat, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { Select } from "../components/Select";
-import { useVcOpts } from "../components/ListFilters";
+import { useArrayOpts, useVcOpts } from "../components/ListFilters";
 import { StatIOPS, StatLine, StatRead, StatWrite, useStat } from "../components/Stats";
 import { href } from "../base";
 import { StaleNote } from "../components/Stale";
@@ -62,16 +62,18 @@ export const lunColumns = [
       // NetApp: the LUN name and its cluster (Volume is "svm/volume/lun"); PowerFlex: the volume and its system.
       const name = r.Device || (r.Volume ? r.Volume.split("/").pop() : "") || `…${r.NAA.slice(-8)}`;
       const where = r.Array ? arrayLabel(r.Array) : r.System ? `${pf ? platformName[pf] : ""} ${r.System}`.trim() : pf ? platformName[pf] : "array not polled";
-      return <><a className="mono" href={href(`/luns/${enc(r.NAA)}`)} title={r.Volume || undefined}><b>{name}</b></a><span className="sub">{where}{r.Site ? ` · ${r.Site}` : ""}</span></>;
+      const sys = r.Array || r.System;
+      // The array is one click away, like the host under a VM in Hosts and VMs.
+      return <><a className="mono" href={href(`/luns/${enc(r.NAA)}`)} title={r.Volume || undefined}><b>{name}</b></a><span className="sub">{sys ? <a className="lul-arr" href={href(arrayHref(sys))} title={`Open ${where}`}>{where}</a> : where}{r.Site ? ` · ${r.Site}` : ""}</span></>;
     },
   }),
   col.accessor("Kind", { id: "kind", header: "Used by", size: 175, cell: (c) => usedBy(c.row.original) }),
   col.accessor("Group", { id: "group", header: "Storage group", size: 145, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <a className="st-glink" href={href(`/luns?group=${enc(gkey(c.row.original))}`)} title={`${c.getValue()}: only this group's LUNs`}>{c.getValue()}</a> : <>{c.getValue()}</>)}</> }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 90, meta: { num: true }, cell: (c) => bytes(c.getValue()) || <span className="muted">–</span> }),
-  col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatWrite s={rowStat(c)} />) : <span className="muted">–</span> }),
-  col.display({ id: "rlat", header: "Group read", size: 112, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatRead s={rowStat(c)} />) : <span className="muted">–</span> }),
-  col.display({ id: "spark", header: "Last 24 h", size: 82, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatLine s={rowStat(c)} />) : null }),
-  col.display({ id: "iops", header: "Group IOPS", size: 120, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatIOPS s={rowStat(c)} />) : <span className="muted">–</span> }),
+  col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true, title: "Write latency of the storage group this LUN is in: its LUNs share one number" }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatWrite s={rowStat(c)} />) : <span className="muted">–</span> }),
+  col.display({ id: "rlat", header: "Group read", size: 112, meta: { num: true, title: "Read latency of the storage group this LUN is in" }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatRead s={rowStat(c)} />) : <span className="muted">–</span> }),
+  col.display({ id: "spark", header: "Last 24 h", size: 82, meta: { title: "The storage group's write latency over the last 24 hours" }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatLine s={rowStat(c)} />) : null }),
+  col.display({ id: "iops", header: "Group IOPS", size: 120, meta: { num: true, title: "I/O per second of the whole storage group, not this LUN alone" }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatIOPS s={rowStat(c)} />) : <span className="muted">–</span> }),
 ] as never[];
 
 // Under 1280 px wide the Read and Last 24 h columns are left out, so the table needs no sideways scroll.
@@ -107,11 +109,6 @@ export function LunList() {
   // One storage group: its I/O size and read share, one line.
   const gstat = useStat(group.includes("/") ? group : "", "group");
   const groups = useQuery({ queryKey: ["groups"], queryFn: ({ signal }) => api<ArrayGroup[]>("/api/groups", signal), retry: false });
-  const arrays = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const g of groups.data ?? []) m.set(g.Array, (m.get(g.Array) ?? 0) + g.OwnDevices); // each device once, also in cascaded groups
-    return [...m].sort((a, b) => b[1] - a[1]);
-  }, [groups.data]);
   const update = (kv: Record<string, string>) => {
     const n = new URLSearchParams(sp);
     for (const [k, v] of Object.entries(kv)) {
@@ -145,11 +142,23 @@ export function LunList() {
     ["group", "Storage group"],
   ] as [string, string][]).filter(([k]) => vmw || (k !== "-vms" && k !== "-hosts")); // no vCenter: VM and host counts are not known
   const active = !!(q || kind || array || vc || slow || group || pfvolume || mingb);
-  const vcOpts = useVcOpts();
+  // Options cascade (/api/facets): the arrays a vCenter's hosts use, the vCenters whose hosts see an array.
+  const arrayOpts = useArrayOpts({ vc });
+  const vcOpts = useVcOpts({ array }, "LUNs");
   // A column header can sort the other way round than the select offers: name it, never show the default instead.
   const sortExact = sorts.some(([k]) => k === sort);
   const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1];
-  const clear = () => setFilters(setSp, sp, new URLSearchParams(sort !== DEF_SORT ? { sort } : {}));
+  const clear = (keepQ = false) => setFilters(setSp, sp, new URLSearchParams({ ...(sort !== DEF_SORT ? { sort } : {}), ...(keepQ && q ? { q } : {}) }));
+  // Nothing matched: what was searched, where it looks, and the next thing to try.
+  const others = !!(kind || array || vc || slow || group || pfvolume || mingb);
+  const empty = (
+    <>
+      {q ? <>No LUN has “<b>{q}</b>” in its NAA, LUN number, storage group or volume{others ? ", with the filters set" : ""}. Try fewer characters; a VM, host or datastore name goes in the search at the top. </>
+        : <>No LUNs match the filters set. </>}
+      {others && <button type="button" className="linkish" onClick={() => clear(true)}>{q ? "Clear the other filters" : "Clear filters"}</button>}
+      {q && !others && <button type="button" className="linkish" onClick={() => clear()}>Clear the search</button>}
+    </>
+  );
   return (
     <>
       <div className="st-head"><div><h1>LUNs{s && <small>{num(s.LUNs)}</small>}</h1><Purpose /></div></div>
@@ -160,10 +169,10 @@ export function LunList() {
         <Select size="sm" label="Used by" prefix="Used by" value={kind} onChange={(v) => set("kind", v)}
           options={[{ value: "", label: "All" }, ...kinds.filter(([k]) => k === kind || has(sum.data?.Present, kindNeeds[k])).map(([k, label]) => ({ value: k, label: k === "no_host" && !vmw ? "Host not known" : label, count: counts[k] ?? 0 }))]} />
         <Select size="sm" label="Array" prefix="Array" value={array} onChange={(v) => set("array", v)}
-          options={[{ value: "", label: "All" }, ...arrays.map(([a, n]) => ({ value: a, label: arrayLabel(a), count: n })), ...(array && !arrays.some(([a]) => a === array) ? [{ value: array, label: arrayLabel(array) }] : [])]} />
-        {vmw && vcOpts.length > 0 && (
+          options={[{ value: "", label: "All" }, ...arrayOpts, ...(array && !arrayOpts.some((o) => o.value === array) ? [{ value: array, label: arrayLabel(array), count: 0 }] : [])]} />
+        {vmw && (vcOpts.length > 0 || vc) && (
           <Select size="sm" label="vCenter" prefix="vCenter" value={vc} onChange={(v) => set("vc", v)}
-            options={[{ value: "", label: "All" }, ...vcOpts.map((o) => ({ value: o.value, label: o.label })), ...(vc && !vcOpts.some((o) => o.value === vc) ? [{ value: vc, label: vc }] : [])]} />
+            options={[{ value: "", label: "All" }, ...vcOpts, ...(vc && !vcOpts.some((o) => o.value === vc) ? [{ value: vc, label: vc, count: 0 }] : [])]} />
         )}
         <div className="seg" role="group" aria-label="Health">
           <button type="button" aria-pressed={!slow} onClick={() => set("slow", "")}>All</button>
@@ -174,7 +183,7 @@ export function LunList() {
         {group && <button type="button" className="tog st-x" aria-pressed onClick={() => set("group", "")} title="Remove this filter" aria-label={`Remove filter: ${groupName}${groupArray ? ` on ${arrayLabel(groupArray)}` : ""}`}>{groupName}{groupArray ? <> on {arrayLabel(groupArray)}</> : null}<span aria-hidden="true">×</span></button>}
         {pfvolume && <button type="button" className="tog" aria-pressed onClick={() => set("pfvolume", "")} title="Remove this filter">{pfvolume.slice(pfvolume.indexOf("/") + 1)} on PowerFlex {pfvolume.slice(0, pfvolume.indexOf("/"))}</button>}
         {mingb && <button type="button" className="tog st-x" aria-pressed onClick={() => set("mingb", "")} title="Remove this filter" aria-label={`Remove filter: at least ${bytes(Number(mingb) * 2 ** 30)}`}>At least {bytes(Number(mingb) * 2 ** 30)}<span aria-hidden="true">×</span></button>}
-        {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
+        {active && <button type="button" className="linkish" onClick={() => clear()}>Clear</button>}
         <Select size="sm" className="st-push" label="Sort by" prefix="Sort" value={sort} onChange={setSort}
           options={[...sorts.map(([k, label]) => ({ value: k, label })), ...(!sortExact ? [{ value: sort, label: sortFlip ? `${sortFlip}, reversed` : "column" }] : [])]} />
       </section>
@@ -207,7 +216,8 @@ export function LunList() {
           sortable={{ naa: "naa", lat: "-lat", iops: "-iops", kind: "kind", group: "group", size: "-size" }}
           label="LUNs"
           note="Latency and IOPS: per storage group"
-          onClear={active ? clear : undefined}
+          onClear={active ? () => clear() : undefined}
+          empty={empty}
           rowHeight={46}
           fit
           uniform

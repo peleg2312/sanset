@@ -137,13 +137,15 @@ func elemLink(el string) string {
 	case "fabric":
 		return "/fabric"
 	// ?kind=powerflex and ?kind=netapp are no LUN list filter: they listed nothing. The system's
-	// heatmap, as the incident pages link these (web/src/data/health.ts elemLink).
+	// page or heatmap, as the incident pages link these (web/src/data/health.ts elemLink).
 	case "pfvol":
 		return "/luns?pfvolume=" + url.QueryEscape(v)
-	case "pfpool", "pfsystem":
+	case "pfsystem", "ontap":
+		return "/arrays/" + esc(v)
+	case "pfpool":
 		sys, _, _ := strings.Cut(v, "/")
 		return "/heatmap?platform=powerflex&array=" + url.QueryEscape(sys)
-	case "aggr", "ontap", "navol":
+	case "aggr", "navol":
 		cl, _, _ := strings.Cut(v, "/")
 		return "/heatmap?platform=ontap&array=" + url.QueryEscape(cl)
 	}

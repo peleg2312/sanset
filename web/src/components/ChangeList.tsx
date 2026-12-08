@@ -1,6 +1,8 @@
+import { type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, changeKinds, changeRefLink, fmtDateTime, fmtDayHeading, fmtTime, num, qs, type Change, type ChangePage } from "../api";
+import { ErrLine } from "./Status";
+import { api, arrayHref, arrayLabel, changeKinds, changeRefLink, enc, fmtDateTime, fmtDayHeading, fmtTime, num, qs, refLink, type Change, type ChangePage } from "../api";
 
 import "../pages/vm.css"; // .chg-det link and clamp rules
 
@@ -33,14 +35,70 @@ const lunWords = (s: string) => s.replace(/(?<!raw )\bdevices\b/g, "LUNs").repla
 
 /** A trailing list of names ("…: vm1, vm2, vm3, vm4, …") keeps its first three and a "+N"; the full list stays in the title. */
 function capList(s: string): string {
-  const m = /^(.*: )([^\s,:]+(?:, [^\s,:]+){3,})$/s.exec(s);
+  const m = /^(.*: )([^\s,:]+(?:, [^\s,:]+){3,})(?: and (\d+) more)?$/s.exec(s);
   if (!m) return s;
   const items = m[2].split(", ");
-  return `${m[1]}${items.slice(0, 3).join(", ")} +${items.length - 3}`;
+  return `${m[1]}${items.slice(0, 3).join(", ")} +${items.length - 3 + Number(m[3] ?? 0)}`;
 }
 
-/** Long NAAs as "…" + their last 10 characters, and LUN for device; the full text stays in the cell's title. */
-const shortDetail = (s: string) => capList(lunWords(s.replace(/\b(naa\.)?[0-9a-f]{24,32}\b/gi, (m) => `…${m.slice(-10)}`)));
+/** Long NAAs as "…" + their last 10 characters, LUN for device, arrays by full name; the full text stays in the cell's title. */
+const shortDetail = (s: string) => arrays(capList(lunWords(s.replace(/\b(naa\.)?[0-9a-f]{24,32}\b/gi, (m) => `…${m.slice(-10)}`))));
+
+/** Array serials by full name ("PowerMax 000197900412"), as serialsShort does, but never the tail of a shortened NAA ("…0123456789"). */
+const arrays = (s: string) => s.replace(/(?<![…\w])(?:PowerMax )?(\d{9,})\b/g, (_, a: string) => arrayLabel(a));
+
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Where each name in a change's text opens, from its refs: hosts, VMs, LUNs (by short NAA or PowerMax device ID),
+ * switches and ports, storage groups, datastores and arrays ("PowerMax 000197900412", NetApp clusters). */
+function refTargets(c: Change): Map<string, string> {
+  const m = new Map<string, string>();
+  const put = (k: string, v: string) => { if (k && !m.has(k)) m.set(k, v); };
+  for (const r of c.Refs ?? []) {
+    const i = r.indexOf(":");
+    const kind = r.slice(0, i);
+    const key = r.slice(i + 1);
+    const tail = key.split("/").slice(1).join("/");
+    switch (kind) {
+      case "vm": case "host": put(tail, refLink(kind, key)); break;
+      case "lun": {
+        const to = refLink("lun", key);
+        put(`…${key.slice(-10)}`, to);
+        // PowerMax NAAs end in the device ID ("…5346000001fa34" is device 1FA34), which details list.
+        if (/^naa\.60000970/i.test(key)) put(key.slice(-5).toUpperCase(), to);
+        break;
+      }
+      case "switch": put(key, `/fabric/${enc(key)}`); break;
+      case "port": { const [sw, ...p] = key.split("/"); put(`${sw} ${p.join("/")}`, `/fabric/${enc(sw)}${qs({ port: p.join("/") })}`); put(sw, `/fabric/${enc(sw)}`); break; }
+      case "sg": put(tail, `/luns${qs({ group: key })}`); break;
+      case "ds": put(tail, refLink("datastore", key)); break;
+      case "ontap": case "pfsystem": put(key, arrayHref(key)); break;
+    }
+  }
+  return m;
+}
+
+/** The change text with every name it knows as a link; null when it names none. */
+function linked(text: string, c: Change): ReactNode[] | null {
+  const m = refTargets(c);
+  const keys = [...m.keys()].sort((a, b) => b.length - a.length).map(esc);
+  const re = new RegExp(`PowerMax \\d{9,}${keys.length ? `|(?<![\\w.:-])(?:${keys.join("|")})(?![\\w-])` : ""}`, "g");
+  const out: ReactNode[] = [];
+  let last = 0;
+  let hit = false;
+  for (let x; (x = re.exec(text));) {
+    const t = x[0];
+    const to = t.startsWith("PowerMax ") ? arrayHref(t.slice(9)) : m.get(t);
+    if (!to) continue;
+    if (x.index > last) out.push(text.slice(last, x.index));
+    out.push(<Link key={x.index} className="cl-ref" to={to}>{t}</Link>);
+    last = x.index + t.length;
+    hit = true;
+  }
+  if (!hit) return null;
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
 
 /**
  * A problem's detail starts with its name ("Single fabric (vm1): ..." or "Single fabric: 9 appeared: ...").
@@ -81,6 +139,8 @@ export function ChangeList({ rows, compact = false, dim = false }: { rows: Chang
           const link = mainLink(c);
           const { what, detail } = split(c, compact);
           const text = shortDetail(detail);
+          // A config change opens its diff as a whole; other details link each name they mention.
+          const parts = c.Kind === "config" ? null : linked(text, c);
           return [
             head ? (
               <tr key={`d${c.ID}`} className="chg-day"><td colSpan={compact ? 3 : 4}>{fmtDayHeading(c.At)}</td></tr>
@@ -90,7 +150,7 @@ export function ChangeList({ rows, compact = false, dim = false }: { rows: Chang
               {!compact && <td title={what !== kindName[c.Kind] ? kindName[c.Kind] : undefined}>{what}</td>}
               <td><span className={`tag ${tone(c)}`}>{lunWords(c.Action)}</span></td>
               <td className="chg-det" title={c.Detail}>
-                {link ? <Link to={link}><span className="chg-txt">{text}</span></Link> : <span className="chg-txt">{text}</span>}
+                {parts ? <span className="chg-txt">{parts}</span> : link ? <Link to={link}><span className="chg-txt">{text}</span></Link> : <span className="chg-txt">{text}</span>}
               </td>
             </tr>,
           ];
@@ -128,7 +188,7 @@ export function PathChanges({ related, what }: { related: string; what: string }
         <div className="pb vmp-sk" role="status" aria-label="Loading changes">
           {[72, 58, 64].map((w) => <div key={w} className="skel" style={{ height: 18, width: `${w}%` }} />)}
         </div>
-      ) : q.isError ? <div className="empty">Change history not available.</div> : none ? null : (
+      ) : q.isError ? <ErrLine onRetry={() => void q.refetch()}>Change history not available.</ErrLine> : none ? null : (
         <>
           <div className="scroll"><ChangeList rows={rows.slice(0, SHOW)} compact /></div>
           {q.data.Total > SHOW && <div className="chg-foot"><Link className="more" to={`/history${qs({ related, since: "30d" })}`}>All {num(q.data.Total)} changes</Link></div>}

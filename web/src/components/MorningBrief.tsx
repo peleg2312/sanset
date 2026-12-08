@@ -80,10 +80,9 @@ function BriefGrid({ b }: { b: Brief }) {
  */
 export function headline(text: string, open?: number): string {
   if (open == null) return text;
-  const n = `${num(open)} problem${open === 1 ? "" : "s"} open now`;
-  if (/^[\d,]+ problems? open now/.test(text)) return open ? text.replace(/^[\d,]+ problems? open now/, n) : text.replace(/^[\d,]+ problems? open now[.,]\s*/, "");
-  if (!open) return text;
-  return `${n}. ${text.replace(/^Quiet night: nothing broke\.\s*/, "Nothing broke overnight. ")}`.trim();
+  // Home's verdict right above already says how many problems are open: the brief line says only what is new.
+  const rest = text.replace(/^[\d,]+ problems? open now[.,]?\s*/, "").replace(/^Quiet night: nothing broke\.\s*/, open ? "" : "Nothing broke overnight. ").trim();
+  return rest || (open ? "Nothing new since yesterday." : "Nothing broke overnight.");
 }
 
 /** "Since yesterday": the morning brief, one line in Home's status band; opens to the full brief (remembered).
@@ -103,7 +102,7 @@ export function MorningBrief({ open: openN }: { open?: number }) {
         <h2>Since yesterday</h2>
         <span className={`br-head${bad ? " crit" : ""}`}>{b ? serialsShort(headline(b.Headline, openN)) || "Nothing new." : q.isError ? "Not available." : "Reading the last 12 hours…"}</span>
       </summary>
-      {q.isPending ? <LoadingRows what="the morning brief" rows={3} /> : q.isError || !b ? <p className="br-calm br-pad">The brief could not be read: {errorText(q.error)}.</p> : (
+      {q.isPending ? <LoadingRows what="the morning brief" rows={3} /> : q.isError || !b ? <p className="br-calm br-pad">The brief could not be read: {errorText(q.error)}.{q.isError && <> <button type="button" className="btn xs" onClick={() => void q.refetch()}>Retry</button></>}</p> : (
         <div className="br-body">
           <div className="br-todo">
             <h3>To do today</h3>

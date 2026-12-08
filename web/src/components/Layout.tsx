@@ -212,7 +212,7 @@ export function Layout() {
         <SitePicker />
         <div className="meta">
           <span className={`asof${ageH > 2 ? " old" : ""}`} title={built ? `Read-only. Topology built ${fmtDateTime(built)}` : "Read-only"}>
-            {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : <><span className="ro">Read-only{built ? " · " : ""}</span>{built ? `as of ${fmtTime(built)}` : ""}</>}
+            {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : <><span className="ro">Read-only{built ? " · " : ""}</span>{built ? `inventory ${fmtTime(built)}` : ""}</>}
             {built && ageH > 2 && <span className="sr-only"> (built {fmtDateTime(built)})</span>}
             {!online ? <span className="down" role="status" title="This computer has no network. Pages update when it is back.">Offline</span>
               : sum.isError && <span className="down" role="status" title={String(sum.error)}>{noSnap ? "No topology yet" : "API not answering"}</span>}

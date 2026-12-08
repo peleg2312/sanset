@@ -3,7 +3,7 @@ export type LogEvent = {
   Time: string; Src: string; Host: string; Kind: string; NAA?: string; Path?: string; HBA?: string; Port?: string; Datastore?: string; Code?: string; Line: string;
 };
 export type LogDeviceRow = {
-  Host: string; NAA: string; HBA: string; Path: string; Datastore: string; Counts: Record<string, number>; Total: number; First: string; Last: string; Code: string; Sample: string;
+  Host: string; /** "vc/name" of the host page, when the topology knows the host. */ HostRef?: string; NAA: string; HBA: string; Path: string; Datastore: string; Counts: Record<string, number>; Total: number; First: string; Last: string; Code: string; Sample: string;
 };
 export type LogPortRow = { Src: string; Switch: string; Port: string; Counts: Record<string, number>; Total: number; First: string; Last: string; Code: string; Sample: string };
 export type LogKind = { Kind: string; Label: string; Src: string };

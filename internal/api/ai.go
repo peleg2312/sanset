@@ -413,6 +413,9 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	turns = append(turns, ChatTurn{"user", in.Question})
+	if site := pickedSite(r); site != "" { // the site picker (docs/sites.md)
+		turns[len(turns)-1].Text = "[Site picked in SANset: " + site + ". Answer for that site unless the question names another.]\n" + in.Question
+	}
 	// A question a recipe covers (upgrade readiness, LUN removal, fabric
 	// window...) gets that recipe as the model's plan.
 	plan, recipeName := askRecipePrompt(in.Question)
@@ -782,7 +785,7 @@ func impactPlain(kind, value string, m map[string]any) string {
 		return 0
 	}
 	lose, red := n("LoseAccessCount"), n("LoseRedundancyCount")
-	word := map[string]string{"switch": "switch", "port": "switch port", "fabric": "fabric", "fi": "FI", "host": "host", "arrayport": "array port",
+	word := map[string]string{"switch": "switch", "port": "switch port", "fabric": "fabric", "fi": "FI", "host": "host", "array": "PowerMax", "arrayport": "array port",
 		"director": "director", "sds": "SDS", "pfpd": "an SDS of", "pfpool": "an SDS of pool", "pfgateway": "PowerFlex gateway"}[kind]
 	what := cmp.Or(word, kind) + " " + value
 	if kind == "host" {

@@ -16,6 +16,7 @@ import { PathChanges, usePathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { PathStrip } from "../components/Answer";
 import { VmAnswer, slowLimit, vmStops } from "./VmAnswer";
+import { shortCause } from "../plain";
 import { has, usePresent } from "../components/present";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveChecks, type LiveItem } from "../components/LiveCheck";
@@ -76,7 +77,7 @@ export function VmPage() {
   const pathBad = all.problems.find((p) => p.state === "crit" && (p.at.startsWith("hba:") || p.at.startsWith("zone:") || p.at.startsWith("pg:") || (p.at.startsWith("dev:") && p.text.includes("does not see"))));
   const checking = hq.isPending || dg.isPending;
   const status = checking ? { cls: "pending", text: "Checking…" }
-    : slowCause ? { cls: "", text: `Slow: ${causeLabel(verdict!.Layer)}` }
+    : slowCause ? { cls: "", text: `Slow: ${shortCause(verdict!.Case) ?? causeLabel(verdict!.Layer)}` }
     : vmSt === "crit" ? { cls: "", text: "Slow" }
       : pathBad ? { cls: dg.data && !dg.data.VM.Slow ? "warn" : "", text: (d.Issues ?? []).some((i) => i.Kind === "single_fabric") || fabrics.length === 1 ? "One fabric only" : "Path problem" }
         : all.problems.length ? { cls: "warn", text: `${all.problems.length} to look at` }
@@ -170,7 +171,7 @@ export function VmPage() {
           {tab === "why" && (
             <>
               <Diagnosis vc={vc} name={name} risk={risk} />
-              {dg.data?.VM.Slow && <WhoIsHurting q={{ kind: "vm", vc, name }} />}
+              {dg.data?.VM.Slow && <WhoIsHurting q={{ kind: "vm", vc, name }} cause={verdict?.State === "cause" ? verdict.Case : undefined} />}
               {dg.data && <DiagBrain d={dg.data} host={d.Host} />}
             </>
           )}

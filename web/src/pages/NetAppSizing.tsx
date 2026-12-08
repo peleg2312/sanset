@@ -1,4 +1,5 @@
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import { ErrLine } from "../components/Status";
 import { api, bytes, num, qs, type NetAppSizing as Sizing, type NetAppVol } from "../api";
 import { useUrlState } from "../components/urlState";
 import { FilterInput } from "../components/FilterInput";
@@ -40,7 +41,7 @@ export function NetAppSizing() {
       {q.isPending ? (
         <div className="pb" aria-busy="true"><span className="skel" style={{ display: "block", height: 150 }} /></div>
       ) : q.isError ? (
-        <div className="empty">No NetApp numbers: {(q.error as Error).message}</div>
+        <ErrLine onRetry={() => void q.refetch()}>No NetApp numbers: {(q.error as Error).message}</ErrLine>
       ) : !d || d.Checked === 0 ? (
         <div className="empty">No NetApp volumes with LUNs from Harvest yet.</div>
       ) : d.Rows.length === 0 ? (

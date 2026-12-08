@@ -13,10 +13,10 @@ func TestElemLinkOpensAPage(t *testing.T) {
 		{"host:vc01/esx01.corp", "/hosts/vc01/esx01.corp"},
 		{"pfvol:pflex-07/vol 1", "/luns?pfvolume=pflex-07%2Fvol+1"},
 		{"pfpool:pflex-07/SP-SSD-1", "/heatmap?platform=powerflex&array=pflex-07"},
-		{"pfsystem:pflex-07", "/heatmap?platform=powerflex&array=pflex-07"},
+		{"pfsystem:pflex-07", "/arrays/pflex-07"},
 		{"aggr:ntap-03/aggr1_01", "/heatmap?platform=ontap&array=ntap-03"},
 		{"navol:ntap-03/svm1/vol1", "/heatmap?platform=ontap&array=ntap-03"},
-		{"ontap:ntap-03", "/heatmap?platform=ontap&array=ntap-03"},
+		{"ontap:ntap-03", "/arrays/ntap-03"},
 	} {
 		if got := elemLink(c.el); got != c.want {
 			t.Errorf("elemLink(%q) = %q, want %q", c.el, got, c.want)

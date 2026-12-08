@@ -32,7 +32,7 @@ const STEP = 100;
 
 export function RansomwarePage() {
   const q = useQuery({ queryKey: ["ransomware"], queryFn: ({ signal }) => api<Resp>("/api/ransomware", signal), refetchInterval: 5 * 60_000 });
-  const [{ arp }, setUrl] = useUrlState({ arp: "" });
+  const [{ arp, learn }, setUrl] = useUrlState({ arp: "", learn: "" });
   const [nGroups, setNGroups] = useState(STEP);
   // Volumes shown, per ARP filter: a new filter starts again at STEP.
   const [nv, setNv] = useState({ arp, n: STEP });
@@ -47,6 +47,10 @@ export function RansomwarePage() {
   const events = [...d.Events].sort((a, b) => Number(b.Signal) - Number(a.Signal) || (b.At ?? "").localeCompare(a.At ?? ""));
   const evSignals = d.Events.filter((e) => e.Signal).length;
   const t = d.Thresholds;
+  // Groups still learning cannot signal yet: when there are several, fold them into one line under the real rows.
+  const learning = d.Groups.filter((g) => g.Status === "learning");
+  const foldLearn = learning.length >= 3 && learn !== "1";
+  const groups = foldLearn ? d.Groups.filter((g) => g.Status !== "learning") : d.Groups;
   return (
     <>
       <div className="st-head">
@@ -64,17 +68,17 @@ export function RansomwarePage() {
       <div className="st-kpis adv-kpis">
         <a className={`kpi${d.Signals ? " crit" : ""}`} href="#groups"><b>{num(d.Signals)}</b><div><span>Signals</span><small>storage groups</small></div></a>
         <a className={`kpi${d.Watch ? " warn" : ""}`} href="#groups"><b>{num(d.Watch)}</b><div><span>Watch</span><small>rising, not yet a signal</small></div></a>
-        <a className="kpi" href="#groups"><b>{num(d.Learning)}</b><div><span>Learning</span><small>under {t.learn_days} days of history</small></div></a>
-        <a className="kpi" href="#groups"><b>{num(d.Normal)}</b><div><span>Normal</span><small>storage groups</small></div></a>
+        <a className="kpi" href="#groups" onClick={() => { if (learning.length >= 3) setUrl({ learn: "1" }); }}><b>{num(d.Learning)}</b><div><span>Learning</span><small>under {t.learn_days} days of history</small></div></a>
+        <div className="kpi" title="Groups that reduce as they normally do. They are not listed."><b>{num(d.Normal)}</b><div><span>Normal</span><small>storage groups, not listed</small></div></div>
         <a className={`kpi${offN ? " warn" : ""}`} href="#ontap" onClick={() => setUrl({ arp: offN ? "off" : "" })}><b>{num(offN)}</b><div><span title="ONTAP SAN volumes with Autonomous Ransomware Protection off">ONTAP ARP off</span><small>{num(c.protected ?? 0)} protected, {num(c.learning ?? 0)} learning</small></div></a>
       </div>
       <section className="pn rp-sec" aria-label="PowerMax storage groups" id="groups">
-        <div className="ph"><h2>PowerMax storage groups<span className="count">{num(d.Groups.length)}</span></h2><span className="note">Signals first; normal groups are not listed</span></div>
+        <div className="ph"><h2>PowerMax storage groups<span className="count">{num(d.Groups.length)}</span></h2><span className="note">Signals first; normal groups are not listed</span>{learning.length >= 3 && learn === "1" && <button type="button" className="more" onClick={() => setUrl({ learn: "" })}>Fold the {num(learning.length)} learning</button>}</div>
         {d.Groups.length ? (
           <table className="fixed adv-tbl rw-groups">
             <thead><tr><th>State</th><th>Array</th><th>Storage group</th><th className="r" title="Data that does not compress or dedupe. Encrypted data does not.">Unreducible</th><th className="r" title="Share of the group's data that does not reduce, now">Share now</th><th className="r" title={`The group's usual share, learned over ${t.learn_days} days`}>Normal</th><th className="r" title="Data reduction ratio now, and normally (below)">Reduction</th><th>Why</th></tr></thead>
             <tbody>
-              {d.Groups.slice(0, nGroups).map((g) => (
+              {groups.slice(0, nGroups).map((g) => (
                 <tr key={g.Array + g.SG}>
                   <td><span className={`tag ${stTag[g.Status]}`}>{g.Status}</span></td>
                   <td className="mono"><ArrayLink name={g.Array} /></td>
@@ -86,10 +90,16 @@ export function RansomwarePage() {
                   <td className="note">{g.Why}</td>
                 </tr>
               ))}
+              {foldLearn && (
+                <tr className="rw-learn"><td><span className="tag info">learning</span></td><td colSpan={7}>
+                  <b>{num(learning.length)} storage groups</b> have under {t.learn_days} days of history, so they cannot signal yet
+                  <span className="muted">: {learning.slice(0, 4).map((g) => g.SG).join(", ")}{learning.length > 4 ? ` and ${num(learning.length - 4)} more` : ""}. </span>
+                  <button type="button" className="more" onClick={() => setUrl({ learn: "1" })}>Show them</button>
+                </td></tr>)}
             </tbody>
           </table>
         ) : <p className="empty">Every storage group reduces as it normally does.</p>}
-        {d.Groups.length > nGroups && <p className="note rp-foot">First {num(nGroups)} of {num(d.Groups.length)}. <button type="button" className="more" onClick={() => setNGroups(nGroups + STEP * 5)}>Show {num(Math.min(STEP * 5, d.Groups.length - nGroups))} more</button></p>}
+        {groups.length > nGroups && <p className="note rp-foot">First {num(nGroups)} of {num(groups.length)}. <button type="button" className="more" onClick={() => setNGroups(nGroups + STEP * 5)}>Show {num(Math.min(STEP * 5, groups.length - nGroups))} more</button></p>}
       </section>
       <section className="pn rp-sec" aria-label="Coverage gaps">
         <div className="ph"><h2>Coverage gaps<span className="count">{num(d.Gaps.length)}</span></h2><span className="note">Systems this page cannot watch</span></div>
