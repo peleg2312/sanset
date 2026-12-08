@@ -28,7 +28,7 @@ What runs where:
 
 What differs from a real install: no sign-in, no collectors (the Sources page
 shows the fake metrics' view), and estate-wide answers are slower than the
-server (Home about 4 s after the download at site scale, the daily report about 3 s).
+server (Home about 2.5 s after the download at site scale, the daily report about 1 s).
 
 Keeping it quick on one thread (the worker runs Go and SQLite on the page's
 single worker thread, and Go on WebAssembly never preempts a goroutine):
@@ -42,6 +42,15 @@ single worker thread, and Go on WebAssembly never preempts a goroutine):
   round trip, and a query about named VMs only makes those VMs' series.
 - Cached answers stay fresh 10 minutes instead of 1 (`api.SetCacheTimes`), so
   the page's refresh every minute does not recompute them.
+- The page draws at once (loading card in a corner, `/api/me` answered in the
+  page); calls made while the API loads wait in the worker.
+- A seconds clock ticked by one goroutine stands in for `time.Now` (a call into
+  JavaScript) in the made-up metrics; the Go collector runs at GOGC 400.
+
+Both the demo and the shipped UI keep the last estate-wide answers (Home, menu
+badges, report) in localStorage for 12 hours (`web/src/persist.ts`): a reload
+draws them at once and refreshes them in the background. Cleared on sign-out
+and on a new build.
 
 CI runs `web/demo/smoke.sh`: it builds a 6,000-VM topology through the
 WebAssembly driver in Node and checks the main endpoints.

@@ -29,7 +29,13 @@ function overlay() {
   };
 }
 
-/** Starts the in-browser API and routes /api calls to it. Resolves when it answers. */
+/**
+ * Starts the in-browser API and routes /api calls to it. Resolves as soon as
+ * the calls are routed, so the app draws its pages (with loading placeholders)
+ * while the API and the snapshot download; calls made meanwhile wait in the
+ * worker and are answered once it is ready. The progress card stays in a
+ * corner until then.
+ */
 export async function startDemo(): Promise<void> {
   const ui = overlay();
   const worker = new Worker(new URL("demo/worker.js", base), { type: "module" });
@@ -56,6 +62,8 @@ export async function startDemo(): Promise<void> {
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (!url.startsWith("/api/")) return realFetch(input, init);
+    // The demo has no sign-in: answer at once, so the app draws while the API loads.
+    if (url === "/api/me") return Promise.resolve(new Response('{"auth":false}', { headers: { "Content-Type": "application/json" } }));
     return new Promise<Response>((resolve, reject) => {
       const id = next++;
       pending.set(id, { resolve, reject });
@@ -79,15 +87,14 @@ export async function startDemo(): Promise<void> {
   });
 
   worker.postMessage({ boot: true, base: base.href });
-  try {
-    await ready;
-  } catch (err) {
-    ui.fail(`The demo could not start: ${(err as Error).message}`);
-    throw err;
-  }
-  ui.done();
-  const tag = document.createElement("div");
-  tag.className = "demo-tag";
-  tag.textContent = "Demo: made-up estate, running in your browser";
-  document.body.appendChild(tag);
+  ready.then(
+    () => {
+      ui.done();
+      const tag = document.createElement("div");
+      tag.className = "demo-tag";
+      tag.textContent = "Demo: made-up estate, running in your browser";
+      document.body.appendChild(tag);
+    },
+    (err) => ui.fail(`The demo could not start: ${(err as Error).message}`),
+  );
 }

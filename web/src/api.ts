@@ -1,3 +1,4 @@
+import { forgetAnswers } from "./persist";
 // Types mirror the Go JSON (field names as in internal/topology).
 export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number; App?: string };
 export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number };
@@ -253,6 +254,7 @@ export async function signIn(username: string, password: string): Promise<void> 
 }
 
 export async function signOut(): Promise<void> {
+  forgetAnswers(); // no estate data left in this browser after signing out
   await fetch("/api/logout", { method: "POST" });
 }
 
