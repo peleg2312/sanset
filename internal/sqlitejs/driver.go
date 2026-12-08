@@ -11,6 +11,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,8 @@ import (
 	"strings"
 	"syscall/js"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/jsyield"
 )
 
 func init() { sql.Register("sqlite", Driver{}) }
@@ -182,7 +185,19 @@ type rows struct {
 	s    *stmt
 	cols []string
 	done bool
+	// The batch of rows read ahead (shim "steps"): per cell a type and a
+	// value in nums; text and blob bytes one after another in buf.
+	nums []float64
+	buf  []byte
+	cell int  // next cell in nums
+	off  int  // next byte in buf
+	left int  // rows left in the batch
+	last bool // the batch was the statement's last
+	raw  []byte
 }
+
+// batchRows is how many rows one crossing into JavaScript reads.
+const batchRows = 256
 
 func (r *rows) Columns() []string { return r.cols }
 
@@ -195,40 +210,80 @@ func (r *rows) Close() error {
 	return err
 }
 
-// Next reads one row: the shim returns [type, value, type, value, ...] or null.
+// fill reads the next batch of rows.
+func (r *rows) fill() error {
+	// A long scan would hold the page's only thread (jsyield).
+	jsyield.Maybe()
+	v, err := call("steps", r.s.id, batchRows)
+	if err != nil {
+		return err
+	}
+	n := v.Index(0).Int()
+	nb, bb := v.Index(1), v.Index(2)
+	if cap(r.raw) < nb.Length() {
+		r.raw = make([]byte, nb.Length())
+	}
+	r.raw = r.raw[:nb.Length()]
+	js.CopyBytesToGo(r.raw, nb)
+	r.nums = r.nums[:0]
+	for i := 0; i+8 <= len(r.raw); i += 8 {
+		r.nums = append(r.nums, math.Float64frombits(binary.LittleEndian.Uint64(r.raw[i:])))
+	}
+	if cap(r.buf) < bb.Length() {
+		r.buf = make([]byte, bb.Length())
+	}
+	r.buf = r.buf[:bb.Length()]
+	js.CopyBytesToGo(r.buf, bb)
+	r.cell, r.off, r.left, r.last = 0, 0, n, n < batchRows
+	return nil
+}
+
+// Next reads one row from the batch, reading the next batch when it is used up.
 func (r *rows) Next(dest []driver.Value) error {
 	if r.done {
 		return io.EOF
 	}
-	row, err := call("step", r.s.id)
-	if err != nil {
-		return err
+	if r.left == 0 {
+		if r.last {
+			r.Close()
+			return io.EOF
+		}
+		if err := r.fill(); err != nil {
+			return err
+		}
+		if r.left == 0 {
+			r.Close()
+			return io.EOF
+		}
 	}
-	if row.IsNull() {
-		r.Close()
-		return io.EOF
-	}
-	for i := range dest {
-		t, v := row.Index(2*i).Int(), row.Index(2*i+1)
+	r.left--
+	for i := range r.cols {
+		t, v := int(r.nums[r.cell]), r.nums[r.cell+1]
+		r.cell += 2
+		var val driver.Value
 		switch t {
-		case 1: // integer that fits a JS number
-			dest[i] = int64(v.Float())
-		case 6: // integer as decimal text (did not fit)
-			n, err := strconv.ParseInt(v.String(), 10, 64)
-			if err != nil {
-				return err
-			}
-			dest[i] = n
+		case 1:
+			val = int64(v)
 		case 2:
-			dest[i] = v.Float()
-		case 3:
-			dest[i] = v.String()
-		case 4:
-			b := make([]byte, v.Get("length").Int())
-			js.CopyBytesToGo(b, v)
-			dest[i] = b
-		default:
-			dest[i] = nil
+			val = v
+		case 3, 4, 6:
+			b := r.buf[r.off : r.off+int(v)]
+			r.off += int(v)
+			switch t {
+			case 3:
+				val = string(b)
+			case 4:
+				val = append([]byte{}, b...)
+			default: // an integer beyond 2^53, as decimal text
+				n, err := strconv.ParseInt(string(b), 10, 64)
+				if err != nil {
+					return err
+				}
+				val = n
+			}
+		}
+		if i < len(dest) {
+			dest[i] = val
 		}
 	}
 	return nil

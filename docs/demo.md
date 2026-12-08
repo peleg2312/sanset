@@ -27,8 +27,21 @@ What runs where:
   About 18 MB to download in all.
 
 What differs from a real install: no sign-in, no collectors (the Sources page
-shows the fake metrics' view), and latency answers are slower than the server
-(estate about 1 s, fabric impact about 1.5 s at site scale).
+shows the fake metrics' view), and estate-wide answers are slower than the
+server (Home about 4 s after the download at site scale, the daily report about 3 s).
+
+Keeping it quick on one thread (the worker runs Go and SQLite on the page's
+single worker thread, and Go on WebAssembly never preempts a goroutine):
+
+- `internal/sqlitejs` reads 256 rows per crossing into JavaScript (`steps` in
+  `sqlshim.js`), not one call per cell.
+- Long loops call `jsyield.Maybe`, which hands the thread back to JavaScript
+  every 40 ms, so a quick answer is not stuck behind an estate-wide one.
+- Answers go back to the page through a callback the moment they are ready.
+- The fake metrics answer in process (`metrics.VMClient.Direct`), with no JSON
+  round trip, and a query about named VMs only makes those VMs' series.
+- Cached answers stay fresh 10 minutes instead of 1 (`api.SetCacheTimes`), so
+  the page's refresh every minute does not recompute them.
 
 CI runs `web/demo/smoke.sh`: it builds a 6,000-VM topology through the
 WebAssembly driver in Node and checks the main endpoints.

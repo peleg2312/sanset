@@ -26,6 +26,11 @@ type VMClient struct {
 	// Auth, when set, adds credentials to every query (basic auth for an
 	// external VictoriaMetrics behind vmauth or a proxy).
 	Auth func(*http.Request)
+	// Direct, when set, answers every query in process instead of over HTTP
+	// (the browser demo's fake metrics: no JSON round trip on one thread).
+	Direct interface {
+		QueryRange(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error)
+	}
 }
 
 // NewVMClient builds a client for url with the optional read credentials
@@ -94,6 +99,9 @@ const DefaultQueryTimeout = 30 * time.Second
 // timeout parameter, set to what is left of ctx's deadline, so the server
 // stops work whose answer nobody would read.
 func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error) {
+	if c.Direct != nil {
+		return c.Direct.QueryRange(ctx, q, start, end, step)
+	}
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, DefaultQueryTimeout)

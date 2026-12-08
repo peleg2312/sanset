@@ -142,9 +142,9 @@ func (s *Server) loadNeighbours(ctx context.Context, t *topology.Snapshot) (*nei
 			d.sgIONorm, e[3] = s.instant(ctx, `max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_ios[7d]))`, two("array", "id"))
 		},
 		func() {
-			base, e[4] = s.instant(ctx, `last_over_time(`+BaselineMetric+`[12h])`, func(l map[string]string) string {
-				return l["kind"] + "\x00" + l["system"] + "\x00" + l["id"]
-			})
+			// The cached stored set (shared with Home and Insights): reading the
+			// whole baseline metric again here cost a second multi-megabyte query.
+			base, e[4] = s.storedNormals(ctx)
 		},
 		func() {
 			d.feBusy, e[5] = s.instant(ctx, `max by (array, id) (avg_over_time(sanset_powermax_fe_port_percent_busy[15m]))`, two("array", "id"))
