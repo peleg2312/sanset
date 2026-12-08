@@ -116,29 +116,26 @@ func (s *Snapshot) LUNHostCounts(ctx context.Context, naas []string) (map[string
 }
 
 // HostFabricRefs gives the change-history refs of hosts ("vc/name"): the
-// host and its HBA WWPNs, plus the fabrics and switches its HBAs log in to.
+// host and its HBA WWPNs, plus the fabrics its HBAs log in to.
 func (s *Snapshot) HostFabricRefs(ctx context.Context, hosts []string) (refs []string, fabrics []string, err error) {
 	seen := map[string]bool{}
 	fab := map[string]bool{}
 	for _, h := range hosts {
 		vc, name, _ := strings.Cut(h, "/")
 		seen["host:"+h] = true
-		rows, err := s.db.QueryContext(ctx, `SELECT b.wwpn, COALESCE(l.switch,''), COALESCE(sw.fabric,'') FROM hbas b JOIN hosts h ON h.id = b.host_id
-JOIN vcenters c ON c.id = h.vc_id LEFT JOIN fabric_logins l ON l.wwpn = b.wwpn LEFT JOIN switches sw ON sw.name = l.switch
+		rows, err := s.db.QueryContext(ctx, `SELECT b.wwpn, COALESCE(l.fabric,'') FROM hbas b JOIN hosts h ON h.id = b.host_id
+JOIN vcenters c ON c.id = h.vc_id LEFT JOIN fabric_logins l ON l.wwpn = b.wwpn
 WHERE c.name = ? AND h.name = ?`, vc, name)
 		if err != nil {
 			return nil, nil, err
 		}
 		for rows.Next() {
-			var w, sw, f string
-			if err := rows.Scan(&w, &sw, &f); err != nil {
+			var w, f string
+			if err := rows.Scan(&w, &f); err != nil {
 				rows.Close()
 				return nil, nil, err
 			}
 			seen["wwpn:"+w] = true
-			if sw != "" {
-				seen["switch:"+sw] = true
-			}
 			if f != "" {
 				fab[f] = true
 			}
