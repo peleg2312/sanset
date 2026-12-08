@@ -37,6 +37,8 @@ type Collector struct {
 	maxHours int                       // refill reach, default 24 (the largest time_range Unisphere accepts)
 	good     map[string]ArrayInventory // array -> last good inventory
 	local    map[string]bool           // array -> local to this Unisphere (asked once)
+	info     map[string]ArrayInfo      // array -> model and ucode (every ucodeEvery; versions, advisories)
+	dr       map[string][]SGReduction  // array -> data reduction per storage group (hourly, ransomware signal)
 	guard    sources.Guard
 	refill   atomic.Pointer[time.Time]
 	delays   []delaySample // now minus newest source timestamp, last 24h (noteSkew)
@@ -50,7 +52,7 @@ func (col *Collector) RefillFrom(t time.Time) { col.refill.Store(&t) }
 
 // NewCollector wraps a client.
 func NewCollector(c *Client) *Collector {
-	return &Collector{c: c, sgIDs: map[string][]string{}, counts: map[string][2]int{}, srps: map[string][]SRPCapacity{}, rep: map[string]Replication{}, lastEnd: map[string]time.Time{}, maxHours: 24}
+	return &Collector{c: c, sgIDs: map[string][]string{}, counts: map[string][2]int{}, srps: map[string][]SRPCapacity{}, rep: map[string]Replication{}, info: map[string]ArrayInfo{}, dr: map[string][]SGReduction{}, lastEnd: map[string]time.Time{}, maxHours: 24}
 }
 
 // Result of one cycle.
@@ -130,6 +132,8 @@ arrays:
 			metrics.NewSample("sanset_powermax_storage_groups", float64(cnt[1]), now, labels...))
 		r.State = append(r.State, srpSamples(src.Name, a, col.srps[a], now)...)
 		r.State = append(r.State, repSamples(src.Name, a, col.rep[a], now)...)
+		r.State = append(r.State, arrayInfoSample(src.Name, a, col.info[a], now)...)
+		r.State = append(r.State, reductionSamples(src.Name, a, col.dr[a], now)...)
 		// SRDF/A lag: one RDFA call on arrays with an asynchronous group.
 		// Best effort: a failure never fails the cycle.
 		if col.rep[a].HasAsync() && !slices.Contains(src.Unisphere.Categories, "RDFA") {
@@ -378,11 +382,15 @@ func (col *Collector) readArray(ctx context.Context, apiVersion, a string) (Arra
 	if err != nil {
 		return ArrayInventory{}, nil, err
 	}
-	sgs, err := col.c.ListIDs(ctx, a, "storage-groups")
+	// Storage group ids, with each group's data reduction in the same call.
+	sgs, dr, err := col.c.StorageGroups(ctx, a)
 	if err != nil {
 		return ArrayInventory{}, nil, err
 	}
-	ai := ArrayInventory{Array: a, Volumes: vols}
+	if dr != nil {
+		col.dr[a] = dr
+	}
+	ai := ArrayInventory{Array: a, Volumes: vols, Ucode: col.arrayCode(ctx, apiVersion, a)}
 	// Ports are best effort: without them the VM diagnosis has no FE port row.
 	if ports, err := col.c.Ports(ctx, a); err != nil {
 		slog.Warn("unisphere ports", "source", name, "array", a, "err", err)
@@ -445,6 +453,40 @@ func (col *Collector) loadGood() {
 	}
 }
 
+// ucodeEvery: the array's model and code level are re-read this often (one
+// small call per array), so an upgrade shows in the version history within
+// hours. The same answer feeds the advisories (col.info).
+const ucodeEvery = 6 * time.Hour
+
+// arrayCode returns the array's PowerMaxOS code from
+// /sloprovisioning/symmetrix/{id} ("ucode"), and keeps its model next to it,
+// best effort: a failed read keeps the last one.
+func (col *Collector) arrayCode(ctx context.Context, apiVersion, a string) string {
+	if col.info == nil {
+		col.info = map[string]ArrayInfo{}
+	}
+	if at := col.info[a].At; !at.IsZero() && time.Since(at) < ucodeEvery {
+		return col.info[a].Ucode
+	}
+	var d struct {
+		Model string `json:"model"`
+		Ucode string `json:"ucode"`
+	}
+	if err := col.c.http.GetJSON(ctx, "/univmax/restapi/"+apiVersion+"/sloprovisioning/symmetrix/"+url.PathEscape(a), &d); err != nil {
+		slog.Warn("unisphere array code", "source", col.c.src.Name, "array", a, "err", err)
+		return col.info[a].Ucode
+	}
+	prev := col.info[a]
+	if d.Model == "" {
+		d.Model = prev.Model
+	}
+	if d.Ucode == "" {
+		d.Ucode = prev.Ucode
+	}
+	col.info[a] = ArrayInfo{Model: d.Model, Ucode: d.Ucode, At: time.Now()}
+	return d.Ucode
+}
+
 // localOnly drops arrays this Unisphere sees only remotely (SRDF partners
 // that another Unisphere owns): /sloprovisioning/symmetrix/{id} says
 // "local": false. One call per array, once; an array whose answer has no
@@ -458,12 +500,17 @@ func (col *Collector) localOnly(ctx context.Context, apiVersion string, arrays [
 		local, ok := col.local[a]
 		if !ok {
 			var d struct {
-				Local *bool `json:"local"`
+				Local *bool  `json:"local"`
+				Model string `json:"model"`
+				Ucode string `json:"ucode"`
 			}
 			err := col.c.http.GetJSON(ctx, "/univmax/restapi/"+apiVersion+"/sloprovisioning/symmetrix/"+url.PathEscape(a), &d)
 			local = err != nil || d.Local == nil || *d.Local
 			if err == nil {
 				col.local[a] = local
+				if col.info != nil && (d.Model != "" || d.Ucode != "") {
+					col.info[a] = ArrayInfo{Model: d.Model, Ucode: d.Ucode, At: time.Now()}
+				}
 			}
 		}
 		if local {

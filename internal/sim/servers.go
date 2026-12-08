@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"github.com/peleg2312/sanset/internal/sources/mds"
 	"hash/fnv"
 	"io"
 	"math"
@@ -258,7 +259,14 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		writeJSON(w, map[string]any{"symmetrixId": id, "model": "PowerMax_8000", "ucode": "5978.711.711", "local": id != remote})
+		// Mixed microcode, for the advisories page: PowerMaxOS 10 on most, 5978 on one in four.
+		model, ucode := "PowerMax_8500", "6079.225.0"
+		if a, ok := byID[id]; ok && a%4 == 3 {
+			model, ucode = "PowerMax_8000", "5978.711.711"
+		} else if ok && a%6 == 0 {
+			ucode = "6079.175.0"
+		}
+		writeJSON(w, map[string]any{"symmetrixId": id, "model": model, "ucode": ucode, "local": id != remote})
 	})
 	mux.HandleFunc("GET /univmax/restapi/101/sloprovisioning/symmetrix/{id}/srp", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"srpId": []string{"SRP_1"}})
@@ -361,20 +369,6 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		}
 		writeJSON(w, list)
 	})
-	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/storage-groups", func(w http.ResponseWriter, r *http.Request) {
-		a, ok := byID[r.PathValue("id")]
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		var list []any
-		for _, sg := range sortedKeys(e.SGs[a]) {
-			list = append(list, map[string]string{"id": sg})
-		}
-		writeJSON(w, list)
-	})
-	e.replicationRoutes(mux, byID)
-	e.maskingRoutes(mux, byID)
 	sgGB := make([]map[string]float64, len(e.ByArray))
 	for a, devs := range e.ByArray {
 		sgGB[a] = map[string]float64{}
@@ -384,6 +378,31 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			}
 		}
 	}
+	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/storage-groups", func(w http.ResponseWriter, r *http.Request) {
+		a, ok := byID[r.PathValue("id")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		// The hourly id list also asks for each group's data reduction
+		// (ransomware signal, docs/ransomware.md); one planted group per
+		// estate turns unreducible an hour after start.
+		dr := strings.Contains(r.URL.Query().Get("select"), "unreducible_data_gb")
+		var list []any
+		for _, sg := range sortedKeys(e.SGs[a]) {
+			if !dr {
+				list = append(list, map[string]string{"id": sg})
+				continue
+			}
+			gb := sgGB[a][sg]
+			share, drr := e.SGUnreducible(a, sg, time.Now())
+			list = append(list, map[string]any{"id": sg, "data_reduction_ratio": drr,
+				"reducible_data_gb": gb * 0.6 * (1 - share), "unreducible_data_gb": gb * 0.6 * share})
+		}
+		writeJSON(w, list)
+	})
+	e.replicationRoutes(mux, byID)
+	e.maskingRoutes(mux, byID)
 	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/performance-categories/{cat}", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := byID[r.PathValue("id")]
 		if !ok {
@@ -464,6 +483,10 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 					if e.busyArray(a) && fnvIdx(id[:min(len(id), 5)], 2) == 0 {
 						row["PercentBusy"] = 85 + 14*noise(id+"busy", t.Unix())
 					}
+				}
+				if cat == "FEPort" && e.fieldDrifted(idx) {
+					row["PercentBusyPct"] = row["PercentBusy"]
+					delete(row, "PercentBusy")
 				}
 				if cat == "FEDirector" {
 					row["QueueDepthUtilization"] = 5 + 20*noise(id+"qd", t.Unix())
@@ -645,6 +668,11 @@ func (e *Estate) MDS(i int) http.Handler {
 				continue
 			}
 			var body any
+			if ascii && strings.TrimSpace(cmd) == mds.RunningConfigCommand {
+				// Daily config backup: a running config that changes a little each day.
+				outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": e.runningConfig(i, name, fabric, vsan, zoneset, now)})
+				continue
+			}
 			if ascii && strings.TrimSpace(cmd) == "show wwn switch" {
 				outs = append(outs, map[string]any{"code": "200", "msg": "Success", "input": cmd, "body": "Switch WWN is " + e.SwitchWWN(i) + "\n"})
 				continue
@@ -660,7 +688,7 @@ func (e *Estate) MDS(i int) http.Handler {
 			}
 			switch strings.TrimSpace(cmd) {
 			case "show version":
-				body = map[string]any{"nxos_ver_str": "9.4(1)", "chassis_id": "MDS 9706",
+				body = map[string]any{"nxos_ver_str": e.switchVersion(i), "chassis_id": "MDS 9706",
 					"kern_uptm_days": 180 + 37*i, "kern_uptm_hrs": 5, "kern_uptm_mins": 12, "kern_uptm_secs": 40,
 					"rr_reason": "Reset due to upgrade", "rr_sys_ver": "9.3(2)"}
 			case "show interface":

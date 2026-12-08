@@ -3,6 +3,7 @@
 import { num } from "../format";
 import { type Platform } from "./inventory";
 import { type Pool } from "./capacity";
+import { type TriageState } from "./changes";
 
 export type Series = { Labels: Record<string, string>; Points: [number, number][] };
 export type Latency = { Range: string; Step: string; Series: Record<string, Series[]>;
@@ -32,7 +33,7 @@ export type CauseKind = "director" | "writepend" | "srdf" | "array" | "group" | 
 export type Cause = Measure & {
   Key: string; Kind: CauseKind; Platform?: string; Array: string; Group: string; Host: string;
   Busy?: number; Items?: string[]; Rebuilding?: boolean; Pending?: number; RDFTime?: number; Remote?: string; Members?: string[]; Objects?: number; Hosts?: number; VMsOn?: number;
-  VMs: string[] | null; Count: number;
+  VMs: string[] | null; Count: number; Triage?: TriageState;
 };
 export type ArrayHealth = { Array: string; IOPS: number; Groups: number; SlowGroups: number; Worst: string; WorstNow: number | null; Ratio: number; Busy?: number; Cause?: "director" | "writepend" | "srdf" | "array" | "group" };
 export type Estate = {

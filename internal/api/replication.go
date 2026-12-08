@@ -76,6 +76,7 @@ type replSet struct {
 	// storage group (array/sg), and which reads worked.
 	pmSnaps                    map[string]float64
 	naSnaps                    map[string]float64 // ONTAP snapshots per volume (cluster/svm/volume)
+	naSize                     map[string]float64 // ONTAP volume size, bytes (cluster/svm/volume), for protection.go
 	srdfRead, smRead, snapRead bool
 }
 
@@ -219,7 +220,7 @@ func fp(v float64) *float64 { return &v }
 
 // classifyReplication applies the rules. Pure, for tests.
 func classifyReplication(d replData, now time.Time) *replSet {
-	out := &replSet{Items: []ReplItem{}, pmSnaps: d.snaps, naSnaps: d.volCount}
+	out := &replSet{Items: []ReplItem{}, pmSnaps: d.snaps, naSnaps: d.volCount, naSize: d.volSize}
 	add := func(c *ReplCount, it ReplItem) {
 		c.Total++
 		switch it.Severity {

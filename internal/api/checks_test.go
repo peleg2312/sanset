@@ -57,9 +57,9 @@ func TestChecksCached(t *testing.T) {
 		}
 	}
 	srv.checksCache.mu.Lock()
-	cached := srv.checksCache.val["0"]
+	cached := len(srv.checksCache.val)
 	srv.checksCache.mu.Unlock()
-	if cached == nil {
+	if cached == 0 {
 		t.Fatal("summary not cached")
 	}
 	var again checksResp

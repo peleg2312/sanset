@@ -34,6 +34,10 @@ type SourceStatus struct {
 	MaxCallsPerSecond float64
 	CallsPerMinute    *float64 // last hour's average
 	BusyHour          *float64
+	// CertExpiry: when the source's TLS certificate ends (unix seconds;
+	// docs/expiry.md). Drift: changes seen in its answers (docs/drift.md).
+	CertExpiry *int64      `json:",omitempty"`
+	Drift      []DriftItem `json:",omitempty"`
 }
 
 type sourcesResp struct {
@@ -53,6 +57,7 @@ var pullSeries = map[string]string{
 	"failures": "increase(sanset_pull_failures_total[1h])",
 	"requests": "increase(sanset_source_requests_total[1h])",
 	"busy":     "increase(sanset_source_busy_total[1h])",
+	"cert":     "sanset_source_cert_expiry_timestamp",
 }
 
 func (s *Server) sources(w http.ResponseWriter, r *http.Request) {
@@ -104,6 +109,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			versions[x.Labels["source"]+"/"+x.Labels["instance"]] = x.Labels["version"]
 		}
 	}
+	drift := s.driftCached(ctx)
 	if len(errs) == len(pullSeries) {
 		resp.Error = errors.Join(errs...).Error()
 		return resp
@@ -145,6 +151,11 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			st.CallsPerMinute = &perMin
 		}
 		st.BusyHour = get("busy")
+		if v := get("cert"); v != nil && *v > 0 {
+			t := int64(*v)
+			st.CertExpiry = &t
+		}
+		st.Drift = driftOf(drift, st.Type, st.Name)
 		interval := s.sourceInterval(st.Name)
 		if st.Interval == "on change" {
 			interval = 8 * time.Hour // rebuilds only when exports change: failing after a day of silence
@@ -201,6 +212,12 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.SetSources(config.Enabled(c.Sources))
 	s.SetOwners(c.API.Owners)
 	s.SetCheckIgnores(c.API.CheckIgnores)
+	s.SetTriage(c.API.Triage)
+	s.srcMu.Lock()
+	s.OwnCertFile = c.API.TLS.CertFile
+	s.srcMu.Unlock()
+	s.SetExpiries(c.API.Expiries)
+	s.SetGoldenRules(c.API.GoldenRules)
 	SetThresholds(c.API.Thresholds)
 	SetStaleAfter(c.API.StaleAfter)
 	s.applyMetricsLive(c)

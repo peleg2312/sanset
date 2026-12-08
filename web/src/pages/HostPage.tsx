@@ -6,10 +6,12 @@ import { enc, issueText, num, type HBAHop } from "../api";
 import { Failed } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
 import "./vm.css";
+import { LogEvents } from "../components/LogEvents";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
+import { ObjectNotes } from "../components/Memory";
 
 const HOST_PURPOSE = "One ESXi host: its HBAs, both fabrics, its VMs, and if it is safe to reboot.";
 
@@ -125,6 +127,7 @@ export function HostPage() {
           <div><h2>{headline}</h2><p>{text}</p></div>
         </section>
       )}
+      <ObjectNotes object={`host:${d.VC}/${d.Name}`} label="this host" />
       <TeamNotes q={notesQuery([d.Name, d.Cluster, headline, ...[...new Set(issues.map((i) => issueText[i.Kind] ?? i.Kind))], broken[0]?.hop.Switch])} />
 
       <div className="cols hst-cols">
@@ -189,6 +192,7 @@ export function HostPage() {
         </section>
       </div>
 
+      <LogEvents params={{ host: d.Name }} title="This host's storage log" what="this host" />
       <PathChanges related={`host:${d.VC}/${d.Name}`} what="this host's storage paths" />
 
       {issues.length > 0 && (

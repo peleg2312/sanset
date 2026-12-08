@@ -49,19 +49,42 @@ fast)
 	base=$(git merge-base HEAD origin/main 2>/dev/null || echo HEAD)
 	mapfile -t changed < <({ git diff --name-only "$base"; git ls-files -o --exclude-standard; } | sort -u)
 	gofiles=() pkgs=() web=0
+	# the Go package a changed path belongs to: its folder or the nearest one
+	# above with .go files (testdata fixtures, go:embed files such as
+	# internal/brain/sample, a deleted .go file); nothing for top-level files
+	gopkg() {
+		local d
+		d=$(dirname "$1")
+		while [ "$d" != . ] && [ "$d" != / ]; do
+			if compgen -G "$d/*.go" >/dev/null; then
+				echo "./$d"
+				return
+			fi
+			d=$(dirname "$d")
+		done
+	}
 	for f in "${changed[@]}"; do
-		[ -f "$f" ] || continue
 		case $f in
-		*.go) gofiles+=("$f"); pkgs+=("./$(dirname "$f")") ;;
+		web/node_modules) continue ;; # the symlink to shared UI dependencies
 		web/*) web=1 ;;
+		go.mod | go.sum) pkgs+=(./...) ;;
 		esac
+		case $f in
+		*.go) [ -f "$f" ] && gofiles+=("$f") ;;
+		docs/* | web/src/* | web/public/* | *.tsbuildinfo) continue ;;
+		deploy/helm/*) pkgs+=(./deploy/helm/ci); continue ;; # chart_test.go renders the chart
+		esac
+		p=$(gopkg "$f")
+		[ -z "$p" ] || pkgs+=("$p")
 	done
 	mapfile -t pkgs < <(printf '%s\n' "${pkgs[@]}" | sort -u | grep -v '^$')
+	# a package removed by the change has nothing left to vet or test
+	mapfile -t pkgs < <(for p in "${pkgs[@]}"; do [ "$p" = ./... ] || compgen -G "$p/*.go" >/dev/null && echo "$p"; done)
 	# js/wasm-only packages have no files for the host build: vet them for js/wasm
 	mapfile -t wasmpkgs < <(printf '%s\n' "${pkgs[@]}" | grep -E '^\./(cmd/sanset-wasm|internal/sqlitejs)$')
-	mapfile -t pkgs < <(printf '%s\n' "${pkgs[@]}" | grep -v -E '^\./(cmd/sanset-wasm|internal/sqlitejs)$')
-	if [ ${#gofiles[@]} -gt 0 ]; then
-		step "gofmt (changed files)" gofmt_clean "${gofiles[@]}"
+	mapfile -t pkgs < <(printf '%s\n' "${pkgs[@]}" | grep -v -E '^$|^\./(cmd/sanset-wasm|internal/sqlitejs)$')
+	if [ ${#gofiles[@]} -gt 0 ] || [ ${#pkgs[@]} -gt 0 ] || [ ${#wasmpkgs[@]} -gt 0 ]; then
+		[ ${#gofiles[@]} -eq 0 ] || step "gofmt (changed files)" gofmt_clean "${gofiles[@]}"
 		step "go build ./..." go build ./...
 		if [ ${#pkgs[@]} -gt 0 ]; then
 			step "go vet (${#pkgs[@]} changed packages)" go vet "${pkgs[@]}"

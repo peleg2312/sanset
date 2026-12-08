@@ -4,10 +4,12 @@ import "./fabric.css";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { SwitchConfig } from "./SwitchConfig";
 import { api, enc, fmtDateTime, num, qs, refLink, type Issue, type SwitchDetail, type SwitchPort } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
+import { LogEvents } from "../components/LogEvents";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
@@ -15,6 +17,7 @@ import { has, usePresent } from "../components/present";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveCheck } from "../components/LiveCheck";
 import { PortChannels } from "../components/PortChannels";
+import { ObjectNotes } from "../components/Memory";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -430,7 +433,7 @@ export function SwitchPage() {
     queryFn: ({ signal }) => api<{ Switches: FlowSwitch[] | null }>(`/api/flows${qs({ switch: name, limit: 1 })}`, signal),
     staleTime: 300_000,
   });
-  const [{ ports: which, port }, set] = useUrlState({ ports: "", port: "" });
+  const [{ ports: which, port, cfg }, set] = useUrlState({ ports: "", port: "", cfg: "" });
   const cells = hq.data?.Maps[name] ?? [];
   const health = useMemo(() => new Map(cells.map((c) => [c.Port, c.State])), [cells]);
   if (q.isPending) return <Loading what={name} />;
@@ -475,6 +478,7 @@ export function SwitchPage() {
         </div>
       </div>
 
+      <ObjectNotes object={`switch:${d.Name}`} label="this switch" />
       {toLook > 0 && <TeamNotes q={notesQuery([d.Name, ...Object.entries(mapN).filter(([st, k]) => k > 0 && problemWords[st]).map(([st]) => problemWords[st])])} />}
 
       {cells.length > 0 && (
@@ -514,6 +518,8 @@ export function SwitchPage() {
         {port && <div className="lc-bar"><LiveCheck kind="switch_port" params={{ Switch: d.Name, Interface: port }} what={`${d.Name} ${port}`} /></div>}
         <PortTable sw={d.Name} ports={sorted} health={health} />
       </section>
+      <LogEvents params={{ switch: d.Name }} title="This switch's log" what="this switch" />
+      <SwitchConfig name={d.Name} day={cfg} pick={(day) => set({ cfg: day })} />
       <PathChanges related={`switch:${d.Name}`} what="this switch" />
     </div>
   );

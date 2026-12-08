@@ -26,6 +26,7 @@ import (
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/demo"
 	"github.com/peleg2312/sanset/internal/incidents"
+	"github.com/peleg2312/sanset/internal/memory"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -121,6 +122,12 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		// On-demand reads (flow LUNs, device latency) go to a fake collector.
 		CollectorURL:    "http://collector.demo",
 		CollectorClient: &http.Client{Transport: local{&demo.OnDemand{M: metrics}}},
+		// Syslog events: made-up lines about this estate (no VictoriaLogs).
+		Events: demo.Events(e),
+	}
+	for _, x := range e.WhatIfExamples() {
+		s.WhatIfExamples = append(s.WhatIfExamples, api.WhatIfExample{Title: x.Title, Req: api.WhatIfReq{Objects: x.Objects, Action: x.Action,
+			Target: x.Target, Cluster: x.Cluster, Factor: x.Factor, IOPS: x.IOPS, MBs: x.MBs, SizeGB: x.SizeGB}})
 	}
 	// Settings: anyone may change them in the demo; changes stay in this tab.
 	base := &config.Config{Sources: cfg}
@@ -131,6 +138,14 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 	for i := range base.Sources {
 		base.Sources[i].Username, base.Sources[i].PasswordEnv = "ro", "DEMO_PW"
 	}
+	// Findings lifecycle and end dates (docs/triage.md, docs/expiry.md).
+	if t, err := snaps.Get(); err == nil {
+		fs, _ := t.Findings(context.Background(), "")
+		base.API.Triage = demo.Triage(e, fs, time.Now())
+	}
+	base.API.Expiries = demo.Expiries(time.Now())
+	s.SetTriage(base.API.Triage)
+	s.SetExpiries(base.API.Expiries)
 	// The team brain: a built-in sample repository and in-process fake MCP servers.
 	base.Brain = config.Brain{Demo: true}
 	rt := brain.NewRuntime(base.Brain, "demo")
@@ -141,6 +156,26 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 	// cycle then groups the demo's root causes on the first visit.
 	s.Incidents = &api.IncidentConf{Engine: &incidents.Engine{Store: &api.MemStore{}, Self: "demo"}, Tokens: []string{"demo"},
 		Seed: e.IncidentHistory(time.Now())}
+	// Saved change plans: the demo's samples, kept in this tab.
+	s.Plans = &api.PlanBook{Store: &api.MemStore{}, Seed: func() []api.SavedPlan {
+		var out []api.SavedPlan
+		built := time.Now()
+		if ref, err := snaps.Acquire(); err == nil {
+			if sum, err := ref.Snap.Summary(context.Background()); err == nil {
+				if t, err := time.Parse(time.RFC3339, sum.BuiltAt); err == nil {
+					built = t
+				}
+			}
+			ref.Release()
+		}
+		for _, p := range e.SamplePlans(built, time.Now()) {
+			out = append(out, api.SavedPlan{ID: p.ID, Ticket: p.Ticket, Text: p.Text, From: p.From, To: p.To, By: p.By, Saved: time.Now()})
+		}
+		return out
+	}}
+	// Incident memory: past incidents built like today's, closed out with
+	// fixes, and a few notes, so "Seen before" and a runbook draft show.
+	s.Memory = &api.MemoryConf{Engine: &memory.Engine{Store: &api.MemStore{}}, Seed: demo.MemoryHistory}
 	handler = s.Handler()
 	return fmt.Sprintf("ready in %.1fs", time.Since(t0).Seconds()), nil
 }
@@ -193,7 +228,14 @@ func serve(method, url, body string) (any, error) {
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	b, _ := io.ReadAll(rec.Body)
-	return map[string]any{"status": rec.Code, "body": string(b), "type": rec.Header().Get("Content-Type")}, nil
+	ct := rec.Header().Get("Content-Type")
+	if strings.Contains(ct, "spreadsheetml") || strings.HasPrefix(ct, "application/octet-stream") {
+		// Binary (the estate export): bytes, not a string, or the page gets mangled UTF-8.
+		u := js.Global().Get("Uint8Array").New(len(b))
+		js.CopyBytesToJS(u, b)
+		return map[string]any{"status": rec.Code, "body": u, "type": ct}, nil
+	}
+	return map[string]any{"status": rec.Code, "body": string(b), "type": ct}, nil
 }
 
 // gcTune: the collector runs on the page's one thread, so every cycle

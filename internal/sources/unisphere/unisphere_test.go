@@ -101,7 +101,7 @@ func fakeUnisphere(t *testing.T, versionFile string) *httptest.Server {
 		case strings.HasSuffix(p, "/volumes") || strings.HasSuffix(p, "/storage-groups"):
 			sel := r.URL.Query().Get("select")
 			switch {
-			case sel == "id", sel == "id,allocated_percent":
+			case sel == "id", sel == "id,allocated_percent", strings.HasSuffix(p, "/storage-groups") && sel == strings.Join(sgReductionFields, ","):
 			case strings.HasSuffix(p, "/volumes") && sel == strings.Join(volumeFields, ","):
 				if rejectSelect.Load() {
 					http.Error(w, `{"message":"invalid select attribute"}`, http.StatusBadRequest)

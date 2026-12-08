@@ -12,7 +12,11 @@ SANset or on any source.
 | Ask SANset page | SANset UI | The site's model gateway (optional) |
 | Check a change page | SANset UI, MCP tool `check_change` | Optional: the model reads free text; without it SANset matches names |
 | Alert drafts page, MCP `draft_alert` | SANset UI | Optional: the model drafts from a sentence; without it keywords or a form |
+| What if page | SANset UI, MCP tool `what_if` | No: the numbers and verdict are SANset's linear model |
 | Insights: off normal now, filling up | Home page, `/api/insights`, Grafana series | No |
+| Rollouts: stop/continue note | Rollouts page, `/api/rollouts/note` | Optional: the model words the 3-line note from SANset's numbers; checked, else SANset's own (docs/rollouts.md) |
+| Advisory drafts | Advisories page: a text-only advisory becomes a draft rule (forced `advisory_rule` tool, strict schema, evidence quote); an admin confirms it | Optional: without it the rule is written by hand. Matching is SANset's code (docs/advisories.md) |
+| Ransomware signals | Ransomware signals page, MCP tool `ransomware_signals` | No (docs/ransomware.md) |
 
 ## 1. SANset as an MCP server (for the brain)
 
@@ -40,6 +44,8 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `insights` | groups and volumes far off their 4-week normal; pools full soon |
 | `list_incidents` | incidents (problems that started together on one part of the SAN): id, element, start, end, blast radius; `state`, `since`, `query` (docs/incidents.md) |
 | `incident` | one incident by id: element and its path, blast radius with sample VMs, hosts and PVs, every member signal |
+| `similar_incidents` | past incidents built like this one (weighted Jaccard over cause codes, element kinds, objects, metric shape, time of day; not text), with what people confirmed and fixed, and a "Seen before" line; by `incident`, `vm` + `case`, or `element` + `causes` (docs/memory.md) |
+| `object_notes` | engineers' notes on objects (array, director, switch, storage group, host, incident); `element`, `query`. Read-only: notes are added on the object's page |
 | `vm` | one VM's full SAN path and disks |
 | `diagnose_vm` | why one VM is slow: verdict, cause code, every hop |
 | `peer_outliers` | the odd one out among peers: a host slower than the others on its storage, a busy FE port, a slow SDS, one HBA with errors or all the traffic, one port-channel member carrying the channel's load (docs/outliers.md, docs/portchannel.md) |
@@ -51,11 +57,14 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `lun` | one LUN by NAA: users, and the "can I remove it" check |
 | `list_luns` | paged LUN list by kind, array, slow groups |
 | `impact` | what breaks if a switch, port, fabric, FI, host, array port or director goes down |
-| `check_change` | a whole change plan, step by step (see section 3) |
+| `check_change` | a whole change plan, step by step (see section 3), with the plan's gaps and the quietest windows; optional `from`/`to` find other saved plans in the window |
+| `verify_change` | did a saved change do what the ticket said: per step done / partly / not done, unplanned changes, regressions (docs/change-followup.md) |
+| `what_if` | simulate scale, move, clone or a new workload: pool runway, FE busy, write pending, ISLs, SRDF before and after, or rank arrays for placement (docs/whatif.md) |
 | `fabric_health` | both fabrics: ports with errors, slow drain, logged-out HBAs |
 | `fabric_congestion` | congested switch ports and slow drain over time (docs/congestion.md) |
 | `fabric_optics` | SFP optics near their limits (docs/optics.md) |
 | `fabric_switch_health` | switch CPU, memory, fans, power, temperature (docs/switch-health.md) |
+| `switch_config_diff` | MDS daily config backups: one switch's changes per day with the diff, hosts on changed ports and zones, twin and golden compare; without `switch`, golden and twin over every switch (docs/config-backup.md) |
 | `capacity` | every pool with growth and days until full |
 | `replication_health` | SRDF and SnapMirror lag and state (docs/replication.md) |
 | `capacity_surges` | pools that grew far more than usual in the last 3 hours, and who grew them |
@@ -74,7 +83,45 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `health_scores` | health score per array, fabric and cluster (docs/health-score.md) |
 | `noisy_neighbours` | who shares storage with a slow VM and is busy (docs/neighbours.md) |
 | `recent_changes` | what changed in the topology and ONTAP events, newest first (docs/changes.md) |
+| `events` | syslog storage events (docs/events.md): QUEUE FULL and SCSI errors per device, host and path, dead paths, APD/PDL, port-monitor trips, link failures, credit loss, FPIN, zone changes |
+| `new_log_patterns` | log templates new in the last 24 h or 5x their usual rate (Drain, counted by SANset; the model only labels them) |
 | `sources` | each source's version, last success and lag |
+| `rollouts` | version rollouts (ESXi, HBA driver, NX-OS, PowerMaxOS, PowerFlex, UCS) with progress and fault rates after the change vs the old version; verdict fine / watch / stop (docs/rollouts.md) |
+| `advisories` | vendor advisories and end-of-support dates from the signed pack that hit polled versions: "6 of 24 PowerMax match DSA-2026-123 (fixed in ...)", the systems, the ones to check by hand (docs/advisories.md) |
+| `ransomware_signals` | PowerMax groups whose unreducible share jumped against their 2-week normal, ONTAP ARP state of SAN volumes, ARP events, coverage gaps (docs/ransomware.md) |
+| `protection_gaps` | storage with no copy at all (no SRDF, SnapVX, SnapMirror, snapshots or snapshot policy), by owner (docs/protection.md) |
+| `triage_state` | read only: acknowledged, assigned and snoozed findings and root causes, maintenance windows, audit trail (docs/triage.md); changes only in the pages |
+| `expiries` | source certificates, SANset's own and listed licences and contracts with days left (docs/expiry.md) |
+
+Prompts (investigation recipes, `internal/api/recipes.go`), like NetApp DII's
+MCP recipes: each returns one message telling the client model which tools to
+call in which order, what to compare, and what a good answer holds (numbers
+from tools, causes ruled out). In Claude Code they are `/mcp__sanset__<name>`.
+
+| Prompt | Arguments | Plan in short |
+| --- | --- | --- |
+| `slow_application` | vm (required), window | search, diagnose_vm, vm_latency, then who_is_hurting / peer_outliers / fabric_congestion by cause, recent_changes, list_incidents |
+| `before_fabric_window` | target (required), date | impact, health_checks (one-path hosts), fabric_health, fabric_congestion, fabric_switch_health of the other fabric, recent_changes |
+| `array_upgrade_readiness` | array (required) | health_scores, check_change (director by director), health_checks, noisy_neighbours, replication_health, list_vms, ontap_events, capacity, sources |
+| `month_end_capacity` | month | capacity, capacity_surges, capacity_by_owner, reclaim, idle_storage, pvc_fullness, netapp_volume_sizes |
+| `lun_removal_check` | naa (required) | lun per NAA, check_change, recent_changes, idle_storage, ontap_events |
+| `morning_check` | none | sources, morning_brief, problems, list_incidents, slow_now, fabric_congestion, replication_health, capacity_surges, health_checks |
+| `after_change_verify` | change (required), since | check_change (objects), recent_changes, fabric_health, health_checks, slow_now, list_incidents, sources |
+| `openshift_volume_slow` | namespace (required), pvc, cluster | openshift_volumes, pvc_fullness, who_is_hurting by backend, lun, query_metrics, list_incidents |
+
+Resources: `sanset://docs/diagnosis` (every cause code and its rule, the
+Causes section of docs/diagnosis.md), `sanset://thresholds` (the limits in
+force now), `sanset://recipes` (the list above). A test checks that every
+tool and check id a recipe names exists.
+
+Ask SANset uses the same recipes: a question that matches one ("is it safe to
+upgrade array X", "can I remove these LUNs", "we reboot switch Y on Sunday")
+gives the model that recipe as its plan, and the answer says "Followed the …
+plan". Without a model Ask answers as before.
+
+Read-only companion servers for the brain (VictoriaMetrics, Grafana,
+Kubernetes, ONTAP, Harvest MCP), with their read-only and no-telemetry
+settings: docs/mcp-companions.md.
 
 Every tool is a GET on SANset's own API run in-process, so answers come from
 the topology snapshot and the caches the UI uses: an AI client adds no call to
@@ -149,8 +196,12 @@ keyword router does the same for the common patterns.
 
 Guardrails: the model gets only read-only tools; tool output is marked as data
 in the system prompt (VM names and notes cannot steer it); answers must cite
-tool results; at most 4 questions run at once; nothing is stored except the
-log line per tool call.
+tool results; at most 4 questions run at once. Every number, date and name in
+a model's answer is checked against the tool results it got, and what they do
+not hold is marked "not found in the data". Every model call is audited
+(Settings > AI activity: user, tokens, tools, guard), AI can be switched off
+whole or per feature, and `sanset ai-eval` scores a model on known questions
+before the gateway's model is changed: docs/ai-guardrails.md.
 
 ## 3. Check a change (in the UI and as `check_change`)
 
@@ -184,6 +235,14 @@ demo) SANset reads one step per line and matches the host, cluster, switch,
 port, fabric, FI and NAA names it knows. Verdicts never come from the model.
 At full scale (sansim, 36k VMs) a 9-step plan takes about 1 s, then 10 ms
 when re-checked (impact answers are cached per snapshot).
+
+After the verdicts SANset also lists what the plan is **missing** (no wait
+between a fabric A and a fabric B step, no rollback, a PowerFlex SDS step while
+its domain rebuilds or two SDSs of one domain, another saved ticket on the same
+switch or array in an overlapping window, firmware on a switch that carries a
+host's only path) and the **quietest** 2-4 h windows of the next 7 days. A
+checked plan can be saved with its ticket and window and followed up after it
+(`verify_change`). Both are SANset code; see docs/change-followup.md.
 
 ## 4. Insights: off normal and filling up
 

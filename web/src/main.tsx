@@ -50,13 +50,19 @@ const OcpPage = page(pages.OcpPage, "OcpPage");
 const AskPage = page(pages.AskPage, "AskPage");
 const SettingsPage = page(pages.SettingsPage, "SettingsPage");
 const ChangePage = page(pages.ChangePage, "ChangePage");
+const WhatIfPage = page(pages.WhatIfPage, "WhatIfPage");
 const HistoryPage = page(pages.HistoryPage, "HistoryPage");
+const RolloutsPage = page(pages.RolloutsPage, "RolloutsPage");
 const ChecksPage = page(pages.ChecksPage, "ChecksPage");
 const NeighboursPage = page(pages.NeighboursPage, "NeighboursPage");
 const CongestionPage = page(pages.CongestionPage, "CongestionPage");
 const OpticsPage = page(pages.OpticsPage, "OpticsPage");
 const ReplicationPage = page(pages.ReplicationPage, "ReplicationPage");
+const AdvisoriesPage = page(pages.AdvisoriesPage, "AdvisoriesPage");
+const RansomwarePage = page(pages.RansomwarePage, "RansomwarePage");
 const SwitchHealthPage = page(pages.SwitchHealthPage, "SwitchHealthPage");
+const EventsPage = page(pages.EventsPage, "EventsPage");
+const SwitchConfigsPage = page(pages.SwitchConfigsPage, "SwitchConfigsPage");
 const HealthPage = page(pages.HealthPage, "HealthPage");
 const ReportPage = page(pages.ReportPage, "ReportPage");
 const IncidentsPage = page(pages.IncidentsPage, "IncidentsPage");
@@ -97,10 +103,16 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="congestion" element={<CongestionPage />} />
               <Route path="optics" element={<OpticsPage />} />
               <Route path="replication" element={<ReplicationPage />} />
+              <Route path="advisories" element={<AdvisoriesPage />} />
+              <Route path="ransomware" element={<RansomwarePage />} />
               <Route path="switch-health" element={<SwitchHealthPage />} />
+              <Route path="events" element={<EventsPage />} />
+              <Route path="switch-config" element={<SwitchConfigsPage />} />
               <Route path="impact" element={<ImpactPage />} />
               <Route path="change" element={<ChangePage />} />
+              <Route path="whatif" element={<WhatIfPage />} />
               <Route path="history" element={<HistoryPage />} />
+              <Route path="rollouts" element={<RolloutsPage />} />
               <Route path="checks" element={<ChecksPage />} />
               <Route path="health" element={<HealthPage />} />
               <Route path="heatmap" element={<HeatmapPage />} />

@@ -45,7 +45,20 @@ const want = {
   "/api/ontap/events": (b) => b.items.length > 0,
   "/api/checks": (b) => b.Checks.some((c) => c.ID === "mp_not_rr" && c.Findings > 0),
   "/api/alerts": (b) => b.Catalogue.length > 0,
-  "/api/report": (b) => b.Today && b.Sections.length === 7 && b.Problems > 0 &&
+  // Batch 2: follow-up, rollouts, advisories, ransomware, what-if, events, triage, end dates, protection, drift, switch config.
+  "/api/plans": (b) => b.Plans.length > 0,
+  "/api/rollouts": (b) => Array.isArray(b.Rollouts) && b.Versions > 0,
+  "/api/advisories": (b) => b.Matches.length > 0 && b.EOS.length > 0,
+  "/api/ransomware": (b) => b.Signals >= 1 && b.ONTAP.length > 0,
+  "/api/whatif/examples": (b) => b.length >= 3,
+  "/api/events": (b) => b.Configured && b.Lines > 0 && b.Devices.length > 0,
+  "/api/events/patterns": (b) => b.Patterns.length > 0,
+  "/api/triage": (b) => b.marks.length > 0 && b.windows.length > 0,
+  "/api/expiries": (b) => b.Crit >= 1,
+  "/api/protection": (b) => b.Total > 0 && b.Owners.length > 0,
+  "/api/checks/source_field_drift": (b) => b.Total >= 1,
+  "/api/fabric/mds-a-01/config": (b) => b.Available && b.Changes.length > 0 && b.Golden.length > 0,
+  "/api/report": (b) => b.Today && b.Sections.length === 8 && b.Sections.some((s) => s.ID === "protection") && b.Problems > 0 &&
     b.Sections.find((s) => s.ID === "fabric").Counts.some((c) => c.Label === "Congestion culprits" && c.N > 0) &&
     b.Sections.find((s) => s.ID === "replication").Tables[0].Rows.some((r) => r.includes("SG_EXCH_02")),
 };
@@ -77,6 +90,25 @@ for (const [u, ok] of Object.entries(extra)) {
     pass = false;
   }
   console.log(pass ? "ok  " : "FAIL", r.status, u.split("?")[0]);
+  if (!pass) failed++;
+}
+// A saved plan's follow-up, a what-if run and the Excel export.
+const plan = (await get("/api/plans")).Plans[0];
+const ex = (await get("/api/whatif/examples"))[0];
+const more = [
+  ["GET", `/api/plans/${plan.ID}`, null, (r) => JSON.parse(r.body).Plan?.ID === plan.ID],
+  ["POST", "/api/whatif", JSON.stringify(ex.Req), (r) => JSON.parse(r.body).Verdict === "over"],
+  ["GET", "/api/export/estate.xlsx", null, (r) => r.body[0] === 0x50 && r.body[1] === 0x4b && r.body.length > 10000],
+];
+for (const [m, u, body, ok] of more) {
+  const r = await globalThis.sansetFetch(m, u, body ?? undefined);
+  let pass = r.status === 200;
+  try {
+    pass = pass && ok(r);
+  } catch {
+    pass = false;
+  }
+  console.log(pass ? "ok  " : "FAIL", r.status, m, u);
   if (!pass) failed++;
 }
 process.exit(failed ? 1 : 0);

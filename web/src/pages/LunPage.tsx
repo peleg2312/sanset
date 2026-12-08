@@ -9,6 +9,7 @@ import { api, ApiError, arrayLabel, bytes, copyText, enc, ioMixText, latState, m
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
+import { LogEvents } from "../components/LogEvents";
 import { PathChanges } from "../components/ChangeList";
 import { OntapEvents } from "../components/OntapEvents";
 import { StaleNote } from "../components/Stale";
@@ -516,6 +517,7 @@ export function LunPage() {
       {legs.length > 0 && h && <Paths paths={legs} from={h.PathsFrom} total={h.VMsTotal} hostRefs={d.HostRefs ?? []} />}
 
       {platform === "netapp" && <OntapEvents naa={naa} />}
+      <LogEvents params={{ naa }} title="Host logs for this LUN" what="this LUN" />
       <PathChanges related={`lun:${naa}`} what="this LUN" />
     </>
   );

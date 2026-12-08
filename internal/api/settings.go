@@ -14,6 +14,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/sources/mds"
 )
 
 // SettingsConf turns on the Settings screen. SANset changes only its own
@@ -144,7 +145,10 @@ type settingsResp struct {
 	Sources    []SourceSetting      `json:"sources"`
 	Owners     []config.OwnerRule   `json:"owners"`
 	Checks     []config.CheckIgnore `json:"checks"`
-	Thresholds config.Thresholds    `json:"thresholds"` // in effect
+	Expiries   []config.Expiry      `json:"expiries"`        // licences, contracts (docs/expiry.md)
+	Golden     []config.GoldenRule  `json:"golden"`          // golden config rules in effect (config backup)
+	GoldenDef  []config.GoldenRule  `json:"golden_defaults"` // the built-in rules, used when none are set
+	Thresholds config.Thresholds    `json:"thresholds"`      // in effect
 	Defaults   config.Thresholds    `json:"defaults"`
 	AI         config.AIOverlay     `json:"ai"`
 	AIKey      bool                 `json:"ai_key"` // a key file is set in config.yaml
@@ -243,8 +247,18 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 	if out.Checks == nil {
 		out.Checks = []config.CheckIgnore{}
 	}
+	out.Expiries = raw.API.Expiries
+	if out.Expiries == nil {
+		out.Expiries = []config.Expiry{}
+	}
+	out.Golden = raw.API.GoldenRules
+	if out.Golden == nil {
+		out.Golden = []config.GoldenRule{}
+	}
+	out.GoldenDef = mds.DefaultGoldenRules
 	out.Thresholds = eff.API.Thresholds
-	out.AI = config.AIOverlay{BaseURL: raw.API.AI.BaseURL, Model: raw.API.AI.Model, KeyHeader: raw.API.AI.KeyHeader, Insecure: raw.API.AI.InsecureSkipVerify}
+	out.AI = config.AIOverlay{BaseURL: raw.API.AI.BaseURL, Model: raw.API.AI.Model, KeyHeader: raw.API.AI.KeyHeader, Insecure: raw.API.AI.InsecureSkipVerify,
+		Off: raw.API.AI.Off, Disabled: append([]string{}, raw.API.AI.DisabledFeatures...)}
 	out.AIKey = raw.API.AI.KeyFile != ""
 	out.Brain = raw.Brain
 	out.Brain.Ref = firstNonEmpty(out.Brain.Ref, "main")
@@ -506,6 +520,64 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 		}
 		ov.Checks = &in
 		return fmt.Sprintf("Health check ignores: %d", len(in)), nil
+	case "expiries":
+		if reset {
+			if ov.Expiries == nil {
+				return "", nil
+			}
+			ov.Expiries = nil
+			return "End dates back to config.yaml", nil
+		}
+		var in []config.Expiry
+		if err := dec(&in); err != nil {
+			return "", err
+		}
+		if in == nil {
+			in = []config.Expiry{}
+		}
+		for i := range in {
+			in[i].Name, in[i].Ends = strings.TrimSpace(in[i].Name), strings.TrimSpace(in[i].Ends)
+			if in[i].Name == "" {
+				return "", fmt.Errorf("expiries[%d]: name is required", i)
+			}
+			if _, err := in[i].EndTime(); err != nil {
+				return "", fmt.Errorf("expiries[%d] %s: ends must be a date like 2027-03-31", i, in[i].Name)
+			}
+		}
+		if slices.Equal(in, before.API.Expiries) {
+			return "", nil
+		}
+		ov.Expiries = &in
+		return fmt.Sprintf("End dates: %d", len(in)), nil
+	case "golden":
+		if reset {
+			if ov.Golden == nil {
+				return "", nil
+			}
+			ov.Golden = nil
+			return "Golden config rules back to config.yaml", nil
+		}
+		var in []config.GoldenRule
+		if err := dec(&in); err != nil {
+			return "", err
+		}
+		if in == nil {
+			in = []config.GoldenRule{}
+		}
+		for i := range in {
+			in[i].Name, in[i].Fabric = strings.TrimSpace(in[i].Name), strings.ToUpper(strings.TrimSpace(in[i].Fabric))
+			if in[i].Name == "" || strings.TrimSpace(in[i].Match) == "" {
+				return "", fmt.Errorf("golden[%d]: name and match are required", i)
+			}
+			if f := in[i].Fabric; f != "" && f != "A" && f != "B" {
+				return "", fmt.Errorf("golden[%d]: fabric must be A, B or empty", i)
+			}
+		}
+		if slices.Equal(in, before.API.GoldenRules) {
+			return "", nil
+		}
+		ov.Golden = &in
+		return fmt.Sprintf("Golden config rules: %d", len(in)), nil
 	case "thresholds":
 		if reset {
 			if ov.Thresholds == nil {
@@ -551,12 +623,32 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 		if h := in.KeyHeader; h != "" && h != "x-api-key" && h != "bearer" {
 			return "", errors.New("ai: key header must be x-api-key or bearer")
 		}
+		var dis []string
+		for _, f := range in.Disabled {
+			if !slices.ContainsFunc(AIFeatures, func(x struct{ Key, Label string }) bool { return x.Key == f }) {
+				return "", fmt.Errorf("ai: unknown feature %q", f)
+			}
+			if !slices.Contains(dis, f) {
+				dis = append(dis, f)
+			}
+		}
+		slices.Sort(dis)
+		in.Disabled = dis
 		cur := before.API.AI
-		if in.BaseURL == cur.BaseURL && in.Model == cur.Model && in.KeyHeader == cur.KeyHeader && in.Insecure == cur.InsecureSkipVerify {
+		curDis := slices.Sorted(slices.Values(cur.DisabledFeatures))
+		if in.BaseURL == cur.BaseURL && in.Model == cur.Model && in.KeyHeader == cur.KeyHeader && in.Insecure == cur.InsecureSkipVerify &&
+			in.Off == cur.Off && slices.Equal(in.Disabled, curDis) {
 			return "", nil
 		}
 		ov.AI = &in
-		return "AI gateway: " + firstNonEmpty(in.BaseURL, "off") + ", model " + firstNonEmpty(in.Model, "default"), nil
+		what := "AI gateway: " + firstNonEmpty(in.BaseURL, "off") + ", model " + firstNonEmpty(in.Model, "default")
+		switch {
+		case in.Off:
+			what += ", AI off"
+		case len(in.Disabled) > 0:
+			what += ", off for " + strings.Join(in.Disabled, ", ")
+		}
+		return what, nil
 	}
 	return "", fmt.Errorf("unknown section %q", section)
 }

@@ -32,6 +32,7 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks`,
 | mp_not_rr, mp_rr_iops, mp_satp, mp_paths_down, mp_paths_uneven, mp_queue_depth | crit to note | ESXi multipathing per host and LUN: not Round Robin, PowerMax IOPS limit not 1, wrong SATP, dead or standby paths, fewer paths than cluster peers, low queue depth ([multipath.md](multipath.md); "no data" when the kuparashit export lacks the field) |
 | hba_mixed_cluster | warning | compute cluster whose hosts run more than one HBA driver or firmware for the same HBA model ([multipath.md](multipath.md); "no data" when the kuparashit export has no HBA details) |
 | pflex_unmapped_in_use | warning | PowerFlex volume ESXi uses (datastore, RDM, or hosts see it) that PowerFlex maps to no SDC (needs PowerFlex) |
+| source_field_drift | critical | a source's answers dropped or retyped a field SANset reads (read from the collector's sampled answers, not the topology; docs/drift.md) |
 
 Two owners is data corruption: neither side knows the other. A Released PV
 counts too (a Delete policy would remove the volume under the other owner).
@@ -65,6 +66,12 @@ api:
 
 `object` is the finding's object exactly as listed; `*` matches any run of
 characters. `check: "*"` matches every check.
+
+## Acknowledge, assign, snooze, maintenance
+
+Open findings can be acknowledged, assigned and snoozed, and maintenance windows mute every finding on an
+object for a time (docs/triage.md). Findings tabs: **Open** (with "Unacknowledged only"), **Snoozed or in
+maintenance**, **Ignored**.
 
 Not covered yet: "masked but not zoned" needs Unisphere masking views
 (initiator groups), which SANset does not read today.
