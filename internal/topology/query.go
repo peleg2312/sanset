@@ -662,6 +662,13 @@ type LUNDetail struct {
 	RDMVMRefs     []string
 	HostRefs      []string
 	VMRefs        []string // every VM whose path reaches it
+	HomeVMs       int      // VMs whose home datastore is on it
+	ListedVMs     int      // VMs the export lists on a datastore on it (home or not, with a host or not)
+	// OneDSPerVM are the vCenters with a datastore on it whose export names
+	// one datastore per VM: a VM with only a second disk here is missing.
+	OneDSPerVM []string
+	// VMCountNote replaces an exact VM count when OneDSPerVM is set.
+	VMCountNote string `json:",omitempty"`
 	PowerFlex     *PFVolume
 	PowerMax      *PMVolume
 	NetApp        *NALUN   // the ONTAP LUN, when Harvest reports its serial
@@ -801,6 +808,12 @@ JOIN hosts h ON h.id = hl.host_id JOIN vcenters c ON c.id = h.vc_id WHERE l.naa 
 UNION ALL
 SELECT DISTINCT 3, c.name || '/' || v.name FROM vm_paths p JOIN luns l ON l.id = p.lun_id
 JOIN vms v ON v.id = p.vm_id JOIN vcenters c ON c.id = v.vc_id WHERE l.naa = ?1
+UNION ALL
+SELECT DISTINCT 4, c.name FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = ?1 AND c.multi_ds = 0
+UNION ALL
+SELECT 5, '' FROM vms v JOIN datastores d ON d.id = v.datastore_id WHERE d.naa = ?1
+UNION ALL
+SELECT DISTINCT 6, CAST(vd.vm_id AS TEXT) FROM vm_datastores vd JOIN datastores d ON d.id = vd.ds_id WHERE d.naa = ?1
 ORDER BY 1, 2`, func(rs *sql.Rows) error {
 		var k int
 		var ref string
@@ -816,6 +829,12 @@ ORDER BY 1, 2`, func(rs *sql.Rows) error {
 			d.HostRefs = append(d.HostRefs, ref)
 		case 3:
 			d.VMRefs = append(d.VMRefs, ref)
+		case 4:
+			d.OneDSPerVM = append(d.OneDSPerVM, ref)
+		case 5:
+			d.HomeVMs++
+		case 6:
+			d.ListedVMs++
 		}
 		return nil
 	}, naa)
@@ -841,6 +860,9 @@ ORDER BY 1, 2`, func(rs *sql.Rows) error {
 		return nil, err
 	}
 	d.OpenShift, d.OpenShiftUnread = cov.Read, cov.Unread
+	if len(d.DatastoreRefs) > 0 && len(d.OneDSPerVM) > 0 {
+		d.VMCountNote = fmt.Sprintf("VMs homed here: %d. VMs with only a second disk here are not in the export: check first.", d.HomeVMs)
+	}
 	d.Delete = deleteCheck(&d)
 	return &d, nil
 }
@@ -1010,9 +1032,14 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 	case d.Kind == "conflict":
 		c.Verdict, c.Reason = "do_not_delete", fmt.Sprintf("It backs datastore %s and is also mapped as an RDM to %d VMs.", strings.Join(d.DatastoreRefs, ", "), len(d.RDMVMRefs))
 	case d.Kind == "datastore":
-		c.Verdict, c.Reason = "in_use", fmt.Sprintf("It backs datastore %s, used by %d VMs.", strings.Join(d.DatastoreRefs, ", "), len(d.VMRefs))
-		if len(d.VMRefs) == 0 {
-			c.Reason = fmt.Sprintf("It backs datastore %s. No VM is homed there, but the export names one datastore per VM: other disks or files may be there.", strings.Join(d.DatastoreRefs, ", "))
+		refs := strings.Join(d.DatastoreRefs, ", ")
+		c.Verdict, c.Reason = "in_use", fmt.Sprintf("It backs datastore %s, used by %d VMs.", refs, max(len(d.VMRefs), d.ListedVMs))
+		switch {
+		case d.VMCountNote != "":
+			// The export names one datastore per VM: the count is a floor.
+			c.Reason = fmt.Sprintf("It backs datastore %s. %s", refs, d.VMCountNote)
+		case d.ListedVMs == 0:
+			c.Reason = fmt.Sprintf("It backs datastore %s. No VM disk is listed there, but files (ISOs, templates, backups) may be. Check first.", refs)
 		}
 	case d.RDMNoHosts:
 		verb := "maps"
