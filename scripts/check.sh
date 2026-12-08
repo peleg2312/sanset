@@ -12,7 +12,8 @@
 # lint when helm is installed), go test without -short (the demo-estate
 # tests), then scripts/fullscale.sh up and scripts/fullscale-smoke.sh.
 # It ends with a summary to paste into the PR comment.
-# FULLSCALE=0 skips the full-scale estate; KEEP_UP=1 leaves it running.
+# FULLSCALE=0 skips the full-scale estate; KEEP_UP=1 leaves it running;
+# FULLSCALE_SLOT picks its slot (default 9, see scripts/fullscale.sh).
 set -uo pipefail
 tier=${1:-fast}
 cd "$(dirname "$0")/.."
@@ -97,9 +98,12 @@ full)
 		results+=("skip helm lint (helm not installed; CI renders the chart)")
 	fi
 	if [ "${FULLSCALE:-1}" = 1 ]; then
-		step "full-scale estate up (scripts/fullscale.sh)" scripts/fullscale.sh up
-		step "full-scale smoke" scripts/fullscale-smoke.sh
-		[ "${KEEP_UP:-0}" = 1 ] || scripts/fullscale.sh down
+		# Its own slot (ports), so an estate someone started by hand on slot 0
+		# neither blocks this run nor gets stopped by it.
+		slot=${FULLSCALE_SLOT:-9}
+		step "full-scale estate up (scripts/fullscale.sh, slot $slot)" scripts/fullscale.sh up --slot "$slot"
+		step "full-scale smoke" scripts/fullscale-smoke.sh --slot "$slot"
+		[ "${KEEP_UP:-0}" = 1 ] || scripts/fullscale.sh down --slot "$slot"
 	fi
 	summary
 	;;

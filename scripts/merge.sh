@@ -367,7 +367,7 @@ after() {
 		rm -f "$out"
 		return 0
 	fi
-	log "full tier FAILED on main ${new:0:9}; looking for the culprit"
+	log "full tier FAILED on main ${new:0:9} ($(grep -E '^FAIL ' "$out" | head -3 | sed 's/  */ /g' | paste -sd ';' -)); looking for the culprit"
 	# reproduce with the narrowest command the failure allows
 	local pkgs repro
 	pkgs=$(grep -E '^(FAIL|--- FAIL)' "$out" | awk '$1=="FAIL" && $2 ~ /\// {print $2}' | sort -u | tr '\n' ' ')

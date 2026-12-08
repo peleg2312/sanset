@@ -173,6 +173,7 @@ stop
 for p in $api $col $vm 127.0.0.1:$simport $meter; do
 	if up_port "$p"; then
 		log "$p is in use (another slot or a leftover run): stop it, or pick --slot N"
+		ss -ltnp 2>/dev/null | grep -F ":${p##*:} " >&2 || true
 		exit 1
 	fi
 done
