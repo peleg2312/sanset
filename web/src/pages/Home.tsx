@@ -252,11 +252,11 @@ function LayerCard({ title, to, figs, sub, pending }: { title: string; to: strin
     <Link to={to} className={`hm-layer ${st}`} title={[sub, ...fs.filter((f) => f[3]).map((f) => `${f[1]}: ${f[3]}`)].filter(Boolean).join("\n") || undefined}>
       <span className="hm-layer-h"><i className={`hm-dot ${st}`} aria-hidden="true" /><b>{title}</b><span className="hm-go" aria-hidden="true">›</span></span>
       <span className="hm-figs">
-        {pending ? <><span className="skel" style={{ width: "70%" }} /><span className="skel" style={{ width: "50%" }} /></> : fs.map(([n, l, t, tip], i) => (
+        {pending ? <><span className="skel" style={{ width: "70%" }} /><span className="skel" style={{ width: "50%" }} /></> : !fs.length ? <span className="hm-fig">{sub}</span> : fs.map(([n, l, t, tip], i) => (
           <span key={i} className={`hm-fig${t === "crit" || t === "warn" ? ` is-${t}` : ""}`}><b>{n}</b> {tip ? <span className="hm-term">{l}</span> : l}</span>
         ))}
       </span>
-      {sub && <span className="hm-layer-s">{sub}</span>}
+      {sub && (fs.length > 0 || pending) && <span className="hm-layer-s">{sub}</span>}
       <span className="sr-only">{st === "crit" ? "Needs attention" : st === "warn" ? "Worth a look" : st === "ok" ? "Normal" : pending ? "Loading" : ""}</span>
     </Link>
   );
