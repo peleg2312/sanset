@@ -53,7 +53,25 @@ func nowPlain(call askCall) string {
 		causes, _ := e["Causes"].([]any)
 		for _, c := range causes {
 			cm, _ := c.(map[string]any)
-			if str0(cm, "Kind") != "group" {
+			switch str0(cm, "Kind") {
+			case "writepend", "srdf":
+				// Only writes wait, on a whole array or RDF group: always critical.
+				n, v := int(num0(cm, "Objects")), int(num0(cm, "Count"))
+				r := nowRow{crit: true, count: v}
+				if str0(cm, "Kind") == "writepend" {
+					r.text = fmt.Sprintf("PMAX …%s cache write pending %.0f%%", tail(str0(cm, "Array"), 4), num0(cm, "Pending"))
+				} else {
+					r.text = fmt.Sprintf("SRDF/S RDF group %s on PMAX …%s", str0(cm, "Group"), tail(str0(cm, "Array"), 4))
+					if rm := str0(cm, "Remote"); rm != "" {
+						r.text += " to …" + tail(rm, 4)
+					}
+					r.text += fmt.Sprintf(", remote write time %.1f ms", num0(cm, "RDFTime"))
+				}
+				r.text += fmt.Sprintf(": %d group%s, %d VMs slow on writes", n, plural(n), v)
+				rows = append(rows, r)
+				continue
+			case "group":
+			default:
 				continue
 			}
 			now, norm := num0(cm, "Now"), num0(cm, "Normal")

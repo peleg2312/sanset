@@ -2,6 +2,6 @@ apiVersion: v2
 name: sanset
 description: SANset, offline SAN path and latency view (collector, API/UI, VictoriaMetrics x2, vmagent x2, vmauth, Harvest)
 type: application
-version: 0.1.0
+version: 0.2.0
 appVersion: "0.1.0"
 kubeVersion: ">=1.27.0-0"

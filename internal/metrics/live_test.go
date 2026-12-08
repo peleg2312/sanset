@@ -28,6 +28,29 @@ func TestIsHarvestQuery(t *testing.T) {
 		{`max by (lun, volume) (sanset_aria_vm_latency_ms)`, false},              // label names
 		{`max(avg_over_time(sanset_mds_port_tx_bytes[5m]))`, false},
 		{`x{a='lun_x'} or headroom_cpu_current_utilization`, true},
+		// Label names are not metric names.
+		{`sum by (volume_name) (sanset_x)`, false},
+		{`sum(sanset_x) by (volume_name, node_name)`, false},
+		{`sum without (node_name) (sanset_x)`, false},
+		{`sanset_x{node_name="a"}`, false},
+		{`sanset_x{node_name=~"a|b", volume_uuid!="c"}`, false},
+		{`x{node_name="a"}`, false},
+		{`a / on(node_name) group_left(volume_name) b`, false},
+		{`a / ignoring(lun_id) group_right(svm_name) b`, false},
+		{`rate(volume_read_ops[5m])`, true},
+		{`rate(volume_read_ops{svm="s"}[5m] offset 1h)`, true},
+		{`max_over_time(node_cpu_busy[1h:5m])`, true},
+		{`lun_avg_latency{cluster="c"} / on(node) group_left node_labels`, true},
+		{`lun_avg_latency{cluster="c"} * on(node) group_left(node_name) node_labels`, true},
+		{`{__name__="volume_size", svm="s"}`, true},
+		{`{__name__="sanset_x", volume="v"}`, false},
+		{`label_replace(volume_size, "node_x", "$1", "volume", "(.*)")`, true},
+		{`count_values("volume_x", sanset_y)`, false},
+		{`sum by (lun) (sanset_aria_vm_latency_ms) > bool 5`, false},
+		// sanset_ metrics are never read from Harvest's database.
+		{`sanset_x / on(volume) lun_labels`, false},
+		{`sanset_powerflex_volume_write_latency_ms`, false},
+		{`max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms[15m]))`, false},
 	} {
 		if got := IsHarvestQuery(c.q); got != c.want {
 			t.Errorf("%s: got %v", c.q, got)

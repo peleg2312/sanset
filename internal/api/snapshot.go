@@ -260,9 +260,21 @@ func (s *Snapshots) Follow(ctx context.Context, collectorURL string, interval ti
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(interval):
+		case <-time.After(followWait(interval, s.cur.Load() == nil)):
 		}
 	}
+}
+
+// noSnapshotPoll is how often an api with no snapshot asks again: it gets no
+// traffic until it has one (a new pod in a rolling update holds the rollout
+// back), and an answer without a file (304, 409, 503) costs the collector nothing.
+const noSnapshotPoll = 5 * time.Second
+
+func followWait(interval time.Duration, empty bool) time.Duration {
+	if empty && interval > noSnapshotPoll {
+		return noSnapshotPoll
+	}
+	return interval
 }
 
 // resume serves the newest snapshot a previous run left in Dir until the
@@ -301,6 +313,9 @@ func (s *Snapshots) fetch(ctx context.Context, base string, client *http.Client)
 	if sha, _ := s.Info(); sha != "" {
 		req.Header.Set("If-None-Match", `"`+sha+`"`)
 	}
+	// Only a snapshot this build can open: mid-upgrade or rollback the
+	// collector may hold one of another schema, and answers 409 instead.
+	req.Header.Set("X-Sanset-Schema", strconv.Itoa(topology.SchemaVersion))
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -310,6 +325,9 @@ func (s *Snapshots) fetch(ctx context.Context, base string, client *http.Client)
 	case http.StatusNotModified:
 		return nil
 	case http.StatusOK:
+	case http.StatusConflict:
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
+		return fmt.Errorf("collector has no snapshot of schema %d yet (%s); the loaded one, if any, stays", topology.SchemaVersion, strings.TrimSpace(string(b)))
 	default:
 		return fmt.Errorf("collector: HTTP %d", resp.StatusCode)
 	}
