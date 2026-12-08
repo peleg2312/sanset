@@ -49,6 +49,23 @@ func Open(path string) (*Snapshot, error) {
 	return &Snapshot{db: newStmtDB(db)}, nil
 }
 
+// FileSchema returns the schema version a topology.db records, without
+// checking it against this build. The collector uses it to tell whether the
+// file on its volume (from an earlier term, maybe of another release) is one
+// the API replicas of its own release can open.
+func FileSchema(path string) (int, error) {
+	db, err := sql.Open("sqlite", "file:"+path+readDSN)
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	var v int
+	if err := db.QueryRow("SELECT value FROM meta WHERE key='schema_version'").Scan(&v); err != nil {
+		return 0, fmt.Errorf("schema of %s: %w", path, err)
+	}
+	return v, nil
+}
+
 // Close releases the file.
 func (s *Snapshot) Close() error { return s.db.Close() }
 

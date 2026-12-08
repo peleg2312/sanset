@@ -66,8 +66,10 @@ The agent on the node that got the file leads. The UI shows every step live.
    Your values and the Settings screen's overlay are kept (the overlay ConfigMap is never touched by Helm).
    Pods roll one at a time (api `maxUnavailable 1`, StatefulSets one by one, PDBs), so 2 api pods always serve.
 7. **Health**: every SANset pod runs the new image and is ready, every api pod has a topology snapshot of the new
-   schema loaded, the collector holds its Lease, `/healthz` answers through the Service. Waits up to 20 minutes
-   (a new collector waits one source cycle before its first build).
+   schema loaded, the collector holds its Lease, `/healthz` answers through the Service. Waits up to 20 minutes.
+   An api's `/healthz` answers `200 ok schema=<N> snapshot=<sha256 prefix> loaded=<time>` once it serves a
+   snapshot (`503` before): the agent compares `schema=` with `topology_schema` in `release.json`, per pod IP.
+   An api can only load a snapshot of its own schema, so a ready api of the new image always has one.
 8. **Done**, or **roll back**: `helm rollback` to the saved revision; if the old version cannot read the current
    Settings overlay, the saved one is put back. Images of the previous version stay on the nodes, so a rollback
    needs no file. The previous version is kept for manual rollback later (`sanset-upgrade rollback`).
@@ -80,15 +82,75 @@ Only the last 2 versions' images and files are kept on the nodes.
 - **Metrics** in VictoriaMetrics: the PVCs stay. Metric names are never renamed in place (add the new one, keep
   writing the old one for a release).
 - **Topology** (`topology.db`) is rebuilt from the sources, never migrated: a new schema just means the new
-  collector builds a new file. Old api pods keep serving their loaded snapshot until they are replaced.
-- **Config and overlay format**: a key is never removed or renamed in one step. The new version still reads the
-  old key for at least one release (expand, then contract), and `sanset config check` proves it before the upgrade.
+  collector builds a new file. Old api pods keep serving their loaded snapshot until they are replaced: an api
+  refuses a file whose schema it does not read and keeps the one it has. Each api sends its schema
+  (`X-Sanset-Schema`) when it asks for a snapshot, and the collector answers `409` when it only has one of another
+  schema, so nothing is downloaded in vain. A collector that takes the Lease with a file of another schema on its
+  volume builds at once instead of waiting `collector.topology_warmup`: its own release's api pods could not open
+  that file, so waiting would only keep them unready.
+- **Config and overlay format: expand, then contract.** The overlay is parsed with unknown keys refused, and it
+  lives in a ConfigMap no upgrade rewrites, so every release must read what every release it can be upgraded from
+  (`min_upgrade_from`) wrote:
+  - a key is never removed or renamed in one step: the new release reads the old key (and translates it, like the
+    old `metrics_db` plan, still parsed and ignored); the old key goes only once no supported release writes it;
+  - validation never refuses a value an older release accepted without first accepting and translating it;
+  - an overlay written by each release with every section filled is committed under
+    `internal/config/testdata/overlays/` and never edited; `TestOverlayFromOlderReleaseStillLoads` loads each one
+    (with `deploy/config.example.yaml`) strictly, so a change that breaks an old overlay fails CI. Add a fixture
+    whenever the overlay format changes.
+  - `sanset config check -config FILE [-settings FILE]` (exit 0 ok, 1 invalid, 2 usage) reads config.yaml and the
+    overlay strictly: where a pod falls back to config.yaml alone and logs, the check fails. The preflight runs
+    the new binary's check on the live files, so settings the new release cannot read stop the upgrade first.
+  - Rollback: the old release reads its own overlay format; a section saved with a new key while the new release
+    ran would make the old pods fall back to config.yaml alone, so the agent puts the saved overlay back (step 8).
 
 ## Zero downtime
 - 3 api pods, one per node; the rolling update replaces one at a time and waits for it to be ready
   (a topology snapshot loaded). Users on the virtual IP keep working; at worst a page reloads.
 - Collector: the standby takes the Lease within 15 s; missed samples are refilled (docs/gaps.md).
 - VictoriaMetrics: two copies, rolled one at a time; vmauth reads from whichever is up; vmagent queues.
+
+## Tested
+A process-level test rolls a real collector pair and 3 api processes across a topology schema bump, behind a
+proxy that sends only to ready apis (like the Service), with a steady load of search, VM page and LUN list.
+
+```
+go test -tags rollout -run TestRollout -v -timeout 60m ./internal/rollout
+# knobs: ROLLOUT_SCALE=full|small  ROLLOUT_WARMUP=6m  ROLLOUT_POLL=30s  ROLLOUT_RPS=20  ROLLOUT_DIR=/tmp/ro
+#        ROLLOUT_OLD_BIN / ROLLOUT_NEW_BIN: prebuilt binaries (default: this tree, and this tree with
+#        topology.SchemaVersion+1 through `go build -overlay`, so the bump is never written to the tree)
+```
+
+It runs `sansim`, the old collector-0 as leader (collector-1's volume holds an old-schema `topology.db` from an
+earlier term: the worst case), 3 old apis, then: collector-1 (standby) to new, collector-0 to new (stopped; the
+standby takes the Lease after 15 s), then each api in turn (out of the Service, 5 s preStop, SIGTERM, a new pod with
+an empty snapshot folder, wait until ready, readiness probe every 5 s: `maxSurge 0, maxUnavailable 1`), then the
+same back to old (rollback). Leader election is off in the sandbox: a standby is modelled as not polling, and the
+collector Service routes to the leader. `result.json` and every process log stay in `ROLLOUT_DIR`.
+
+Measured Dec 8 2026, full scale (36,180 VMs, 101-153 MB snapshot), cloud sandbox with 4 vCPU, default
+`topology_warmup` 6 min and api `poll` 30 s, 20 requests/s:
+
+| Run | Requests | Failed | Slowest | First new api ready after (upgrade / rollback) | Snapshots downloaded and thrown away |
+|---|---|---|---|---|---|
+| Before the fix (old and new = the code before this change) | 19,500 | 0 | 221 ms | 392 s / 393 s | ~3.6 GB (one api fetched the other schema's file every poll for 6.5 min) |
+| First upgrade that ships the fix (old = before, new = fixed) | 12,304 | 0 | 43 ms | 30 s / 392 s (the old release still waits) | ~1.6 GB, all by apis of the release before the fix |
+| Both releases fixed | 4,704 | 0 | 29 ms | 10 s / 30 s | 0 (`409` instead) |
+
+Also small scale with `ROLLOUT_WARMUP=60s ROLLOUT_POLL=10s`, before the fix: 6,499 requests, 0 failed, first new
+api ready after 70 s (upgrade) and 60 s (rollback).
+
+What it shows:
+- No request failed in any run: apis leave the Service before they stop, and the others keep serving.
+- Old apis kept the snapshot they had when the new collector built a new-schema file (they refused it) and stayed
+  ready until replaced. The same for new apis during the rollback.
+- Before the fix, the first api of the new release waited the whole `collector.topology_warmup` (the new leader had
+  only a file of the old schema, which it would not rebuild until the warm-up was over), so for 6.5 minutes only 2
+  apis served, and that api downloaded the 153 MB file it could not open every 30 s. A rollback had the same wait.
+- With the fix the collector rebuilds at once when its file has another schema (~10 s build plus up to 30 s for its
+  30-second topology job tick), apis name their schema and get `409` instead of a file they cannot open, and an api
+  without a snapshot asks every 5 s instead of every `poll`. The rollback's 30 s is the old collector's first tick
+  and build after it took the Lease.
 
 ## Pieces
 | Piece | Where | Rights |

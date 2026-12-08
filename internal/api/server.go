@@ -287,7 +287,10 @@ func (s *Server) Handler() http.Handler {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}
-		fmt.Fprintf(w, "ok version=%s topology_schema=%d snapshot_schema=%d\n", vi["version"], vi["topology_schema"], vi["snapshot_schema"])
+		// The upgrade agent reads the schema: every api of the new release
+		// must serve a snapshot it built for (docs/upgrades.md, Health).
+		sha, loaded := s.Snaps.Info()
+		fmt.Fprintf(w, "ok version=%s topology_schema=%d snapshot_schema=%d snapshot=%s loaded=%s\n", vi["version"], vi["topology_schema"], vi["snapshot_schema"], short(sha), loaded.UTC().Format(time.RFC3339))
 	})
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) { metrics.WritePrometheus(w) })
 	s.aiRoutes(mux)
