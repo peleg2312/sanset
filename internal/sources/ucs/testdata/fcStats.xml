@@ -1,0 +1,4 @@
+<configResolveClass cookie="c1" response="yes" classId="fcStats"><outConfigs>
+<fcStats dn="sys/switch-A/slot-1/switch-fc/port-1/stats" bytesRx="1000000" bytesTx="2000000" packetsRx="500" packetsTx="900" timeCollected="2001-01-01T00:00:00.000"/>
+<fcStats dn="fabric/san/A/pc-10/stats" bytesRx="1000000" bytesTx="2000000" packetsRx="500" packetsTx="900"/>
+</outConfigs></configResolveClass>

@@ -1,0 +1,4 @@
+<configResolveClass cookie="c1" response="yes" classId="faultInst"><outConfigs>
+<faultInst dn="sys/switch-B/slot-1/switch-fc/port-1/fault-F0277" code="F0277" severity="major" descr="FC uplink 1/1 on fabric interconnect B: link down" created="2026-12-08T20:00:00.000"/>
+<faultInst dn="sys/switch-A/slot-1/switch-fc/port-1/fault-F9999" code="F9999" severity="cleared" descr="old"/>
+</outConfigs></configResolveClass>

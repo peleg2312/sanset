@@ -1,0 +1,3 @@
+<configResolveClass cookie="c1" response="yes" classId="faultInst"><outConfigs>
+<faultInst dn="compute/sys-1008/switch-B/slot-1/switch-fc/port-1/fault-F0277" code="F0277" severity="major" descr="link down"/>
+</outConfigs></configResolveClass>

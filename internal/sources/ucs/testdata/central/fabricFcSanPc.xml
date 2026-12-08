@@ -1,0 +1,3 @@
+<configResolveClass cookie="c1" response="yes" classId="fabricFcSanPc"><outConfigs>
+<fabricFcSanPc dn="compute/sys-1009/fabric/san/A/pc-20" portId="20" switchId="A" operState="up" operSpeed="16gbps"/>
+</outConfigs></configResolveClass>

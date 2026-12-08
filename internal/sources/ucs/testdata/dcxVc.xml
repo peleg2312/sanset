@@ -1,0 +1,4 @@
+<configResolveClass cookie="c1" response="yes" classId="dcxVc"><outConfigs>
+<dcxVc dn="sys/chassis-1/blade-1/fabric-A/path-1/vc-713" id="713" switchId="A" transport="fc" vnic="fc0" operState="active" operBorderSlotId="0" operBorderPortId="10" operBorderAggrPortId="0"/>
+<dcxVc dn="sys/chassis-1/blade-1/fabric-B/path-1/vc-714" id="714" switchId="B" transport="fc" vnic="fc1" operState="active" operBorderSlotId="1" operBorderPortId="1" operBorderAggrPortId="0"/>
+</outConfigs></configResolveClass>

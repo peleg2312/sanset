@@ -92,6 +92,14 @@ func (m mo) get(name string) string {
 }
 
 func (c *Client) call(ctx context.Context, method string, attrs [][2]string) (*answer, error) {
+	return c.callFilter(ctx, method, attrs, nil)
+}
+
+// filter is one inFilter condition of configResolveClass: op is "eq"
+// (exact) or "wcard" (regular expression), on one property of class.
+type filter struct{ op, class, prop, value string }
+
+func (c *Client) callFilter(ctx context.Context, method string, attrs [][2]string, f *filter) (*answer, error) {
 	if !readMethods[method] {
 		return nil, fmt.Errorf("ucs %s: %w", method, httpx.ErrNotReadOnly)
 	}
@@ -102,7 +110,20 @@ func (c *Client) call(ctx context.Context, method string, attrs [][2]string) (*a
 		xml.EscapeText(&b, []byte(a[1]))
 		b.WriteString(`"`)
 	}
-	b.WriteString("/>")
+	if f == nil {
+		b.WriteString("/>")
+	} else {
+		if f.op != "eq" && f.op != "wcard" {
+			return nil, fmt.Errorf("ucs filter %s: %w", f.op, httpx.ErrNotReadOnly)
+		}
+		b.WriteString("><inFilter><" + f.op)
+		for _, a := range [][2]string{{"class", f.class}, {"property", f.prop}, {"value", f.value}} {
+			b.WriteString(" " + a[0] + `="`)
+			xml.EscapeText(&b, []byte(a[1]))
+			b.WriteString(`"`)
+		}
+		b.WriteString("/></inFilter></" + method + ">")
+	}
 	var out answer
 	if err := c.http.PostXML(ctx, c.path, b.Bytes(), &out); err != nil {
 		return nil, err
@@ -146,7 +167,12 @@ func (s *Session) Close(ctx context.Context) {
 
 // Resolve reads every object of a class (not hierarchical).
 func (s *Session) Resolve(ctx context.Context, class string) ([]mo, error) {
-	a, err := s.c.call(ctx, "configResolveClass", [][2]string{{"cookie", s.cookie}, {"classId", class}, {"inHierarchical", "false"}})
+	return s.ResolveFilter(ctx, class, nil)
+}
+
+// ResolveFilter reads the objects of a class that match f (nil: all).
+func (s *Session) ResolveFilter(ctx context.Context, class string, f *filter) ([]mo, error) {
+	a, err := s.c.callFilter(ctx, "configResolveClass", [][2]string{{"cookie", s.cookie}, {"classId", class}, {"inHierarchical", "false"}}, f)
 	if err != nil {
 		return nil, err
 	}
@@ -160,6 +186,10 @@ type VHBA struct {
 	Name    string `json:"name"`
 	Profile string `json:"profile"` // service profile name
 	Server  string `json:"server"`  // physical server dn, e.g. sys/chassis-1/blade-3
+	// Pinned: the FC uplink ("1/25") or SAN port-channel ("pc-10") the FI
+	// pinned this vHBA to, from its virtual circuit (dcxVc). "" when the
+	// source does not report circuits (Central often does not).
+	Pinned string `json:"pinned,omitempty"`
 }
 
 // Uplink is one FC uplink port of an FI.
@@ -171,16 +201,34 @@ type Uplink struct {
 	// PortChannel: the FI's SAN port-channel id this uplink is a member of
 	// ("10"), from fabricFcSanPcEp; "" when it is a single uplink or unread.
 	PortChannel string `json:"port_channel,omitempty"`
+	Speed       int    `json:"speed_gbps,omitempty"` // operating speed, Gbps (0: not reported)
+	MaxSpeed    int    `json:"max_speed_gbps,omitempty"`
+	Xcvr        string `json:"xcvr,omitempty"` // SFP type as UCS reports it
+}
+
+// PortChannel is one FC uplink (SAN) port-channel of an FI.
+type PortChannel struct {
+	FI    string `json:"fi"`
+	ID    string `json:"id"` // "10"
+	Name  string `json:"name,omitempty"`
+	State string `json:"state"`
+	Speed int    `json:"speed_gbps,omitempty"` // operating speed of the whole channel, Gbps
 }
 
 // Inventory is one UCS domain; saved hourly as JSON.
 type Inventory struct {
 	Domain    string    `json:"domain"`           // UCS Manager: source name; Central: the domain's name
 	Source    string    `json:"source,omitempty"` // the SANset source it came from
+	SysID     string    `json:"sys_id,omitempty"` // Central: the domain's compute/sys-<id>
 	Version   string    `json:"version"`
 	Collected time.Time `json:"collected"`
 	VHBAs     []VHBA    `json:"vhbas"`
 	Uplinks   []Uplink  `json:"uplinks"`
+	// PortChannels: SAN port-channels (fabricFcSanPc), best effort.
+	PortChannels []PortChannel `json:"port_channels,omitempty"`
+	// Circuits: true when the source reported vHBA virtual circuits
+	// (dcxVc), so Pinned is read, not missing.
+	Circuits bool `json:"circuits,omitempty"`
 }
 
 // Hash is stable for the same content.
@@ -258,18 +306,36 @@ func uplink(m mo) (Uplink, bool) {
 	if pm[3] != "" {
 		port = pm[2] + "/" + pm[3] + "/" + pm[4]
 	}
-	return Uplink{FI: pm[1], Port: port, State: m.get("operState"), WWPN: kuparashit.NormWWPN(m.get("wwn"))}, true
+	return Uplink{FI: pm[1], Port: port, State: m.get("operState"), WWPN: kuparashit.NormWWPN(m.get("wwn")),
+		Speed: gbps(m.get("operSpeed")), MaxSpeed: gbps(m.get("maxSpeed")), Xcvr: m.get("xcvrType")}, true
+}
+
+// gbps reads a UCS speed ("16gbps", "32gbps") or a bare number of Gbps;
+// 0 for "auto", "indeterminate" or empty.
+func gbps(v string) int {
+	v = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(v)), "gbps")
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 || n > 400 {
+		return 0
+	}
+	return n
 }
 
 // ReadInventory logs in, reads the domains and logs out. UCS Manager gives
-// one domain (5 calls), UCS Central every registered domain (5 calls).
+// one domain, UCS Central every registered domain, in the same few calls.
 func (c *Client) ReadInventory(ctx context.Context, now time.Time) ([]*Inventory, error) {
 	s, err := c.Login(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer s.Close(context.WithoutCancel(ctx))
+	return c.readDomains(ctx, s, now)
+}
+
+// readDomains reads the inventory over an open session.
+func (c *Client) readDomains(ctx context.Context, s *Session, now time.Time) ([]*Inventory, error) {
 	var out []*Inventory
+	var err error
 	if c.src.UCS.Mode == config.UCSManager {
 		inv, err := c.readManager(ctx, s, now)
 		if err != nil {
@@ -285,6 +351,26 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) ([]*Inventory
 	return out, nil
 }
 
+// domainOf gives the domain name of a dn: the only domain for UCS
+// Manager, the compute/sys-<id> domain for Central.
+func (c *Client) domainOf(invs []*Inventory) func(dn string) string {
+	if c.src.UCS.Mode == config.UCSManager {
+		return func(string) string { return c.src.Name }
+	}
+	bySys := map[string]string{}
+	for _, inv := range invs {
+		if inv.SysID != "" {
+			bySys[inv.SysID] = inv.Domain
+		}
+	}
+	return func(dn string) string {
+		if mm := centralSys.FindStringSubmatch(dn); mm != nil {
+			return bySys[mm[1]]
+		}
+		return ""
+	}
+}
+
 func sortInventory(inv *Inventory) {
 	sort.Slice(inv.VHBAs, func(i, j int) bool { return inv.VHBAs[i].WWPN < inv.VHBAs[j].WWPN })
 	sort.Slice(inv.Uplinks, func(i, j int) bool {
@@ -292,6 +378,12 @@ func sortInventory(inv *Inventory) {
 			return inv.Uplinks[i].FI < inv.Uplinks[j].FI
 		}
 		return inv.Uplinks[i].Port < inv.Uplinks[j].Port
+	})
+	sort.Slice(inv.PortChannels, func(i, j int) bool {
+		if inv.PortChannels[i].FI != inv.PortChannels[j].FI {
+			return inv.PortChannels[i].FI < inv.PortChannels[j].FI
+		}
+		return inv.PortChannels[i].ID < inv.PortChannels[j].ID
 	})
 }
 
@@ -341,7 +433,11 @@ func (c *Client) readManager(ctx context.Context, s *Session, now time.Time) (*I
 			inv.Uplinks = append(inv.Uplinks, u)
 		}
 	}
-	setPortChannels(ctx, s, map[string]*Inventory{"": inv}, func(string) string { return "" })
+	doms := map[string]*Inventory{"": inv}
+	none := func(string) string { return "" }
+	setPortChannels(ctx, s, doms, none)
+	readSanPCs(ctx, s, doms, none)
+	readCircuits(ctx, s, doms, none)
 	return inv, nil
 }
 
@@ -412,7 +508,7 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 			name = strings.TrimSpace(name + " sys-" + id)
 		}
 		used[name] = true
-		doms[id] = &Inventory{Domain: name, Source: c.src.Name, Version: s.Version, Collected: now}
+		doms[id] = &Inventory{Domain: name, Source: c.src.Name, SysID: id, Version: s.Version, Collected: now}
 	}
 	domain := func(dn string) *Inventory {
 		mm := centralSys.FindStringSubmatch(dn)
@@ -455,12 +551,15 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 			inv.Uplinks = append(inv.Uplinks, u)
 		}
 	}
-	setPortChannels(ctx, s, doms, func(dn string) string {
+	sysKey := func(dn string) string {
 		if mm := centralSys.FindStringSubmatch(dn); mm != nil {
 			return mm[1]
 		}
 		return ""
-	})
+	}
+	setPortChannels(ctx, s, doms, sysKey)
+	readSanPCs(ctx, s, doms, sysKey)
+	readCircuits(ctx, s, doms, sysKey)
 	out := make([]*Inventory, 0, len(doms))
 	for _, inv := range doms {
 		out = append(out, inv)
@@ -481,6 +580,11 @@ type Collector struct {
 	good    map[string]*Inventory
 	missing map[string]int
 	guard   sources.Guard
+	// live: the last 5-minute read (counters, faults), re-emitted when a
+	// read fails. statsOK: the source answered fcStats; asked again hourly
+	// when it did not.
+	live    Live
+	statsOK bool
 }
 
 // guardRead keeps the last good inventory of a domain that came back with
@@ -549,17 +653,39 @@ type Result struct {
 func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) {
 	c0, t0 := col.c.http.Stats(), time.Now()
 	r := Result{Pull: metrics.PullResult{Source: config.TypeUCS, Instance: col.c.src.Name, Progress: 1}}
-	var err error
-	if col.invs == nil || now.Sub(col.invAt) >= time.Hour {
-		var invs []*Inventory
-		if invs, err = col.c.ReadInventory(ctx, now); err == nil {
-			invs = col.guardRead(invs)
-			col.invs, col.invAt = invs, now
-			if len(invs) > 0 {
-				metrics.SourceInfo(config.TypeUCS, col.c.src.Name, invs[0].Version)
+	needInv := col.invs == nil || now.Sub(col.invAt) >= time.Hour
+	// One session per cycle, always logged out (UCS caps sessions per user).
+	s, err := col.c.Login(ctx)
+	if err == nil {
+		if needInv {
+			var invs []*Inventory
+			if invs, err = col.c.readDomains(ctx, s, now); err == nil {
+				invs = col.guardRead(invs)
+				col.invs, col.invAt = invs, now
+				if len(invs) > 0 {
+					metrics.SourceInfo(config.TypeUCS, col.c.src.Name, invs[0].Version)
+				}
+				err = col.save(invs, &r)
 			}
-			err = col.save(invs, &r)
 		}
+		if col.invs != nil && ctx.Err() == nil {
+			lv := readLive(ctx, s, col.c.domainOf(col.invs), col.statsOK || needInv, now)
+			if needInv {
+				col.statsOK = lv.StatsAvailable
+			}
+			if !lv.FaultsRead { // keep the last faults rather than show none
+				lv.Faults, lv.FaultsRead = col.live.Faults, col.live.FaultsRead
+			}
+			if len(lv.Stats) == 0 && col.statsOK {
+				lv.Stats = col.live.Stats
+			}
+			col.live = lv
+		}
+		s.Close(context.WithoutCancel(ctx))
+	}
+	if col.invs != nil {
+		r.State = append(r.State, liveSamples(col.c.src.Name, col.live, now)...)
+		r.State = append(r.State, inventorySamples(col.invs, now)...)
 	}
 	for _, inv := range col.invs {
 		for _, fi := range []string{"A", "B"} {
@@ -631,17 +757,26 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	})
 	ctx, cancel := context.WithTimeout(ctx, c.src.Deadline())
 	defer cancel()
-	steps := "login, computeSystem, adaptorHostFcIf, fcPIo, logout"
+	steps := "login, computeSystem, adaptorHostFcIf, fcPIo, fabricFcSanPcEp, fabricFcSanPc, dcxVc, fcStats, fcErrStats, faultInst, logout"
 	if c.src.UCS.Mode == config.UCSManager {
-		steps = "login, lsServer, vnicFc, fcPIo, logout"
+		steps = "login, lsServer, vnicFc, fcPIo, fabricFcSanPcEp, fabricFcSanPc, dcxVc, fcStats, fcErrStats, faultInst, logout"
 	}
 	var invs []*Inventory
+	var lv Live
 	err := rec.Step(steps, func() (n int, err error) {
-		invs, err = c.ReadInventory(ctx, now)
+		s, err := c.Login(ctx)
+		if err != nil {
+			return 0, err
+		}
+		defer s.Close(context.WithoutCancel(ctx))
+		if invs, err = c.readDomains(ctx, s, now); err != nil {
+			return 0, err
+		}
+		lv = readLive(ctx, s, c.domainOf(invs), true, now)
 		for _, inv := range invs {
 			n += len(inv.VHBAs)
 		}
-		return n, err
+		return n, nil
 	})
 	if len(invs) > 0 {
 		rec.R.Version = invs[0].Version
@@ -664,6 +799,36 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		rec.R.Note("domains", strconv.Itoa(len(invs)))
 		rec.R.Note("vhbas", fmt.Sprintf("FI-A %d, FI-B %d", perFI["A"], perFI["B"]))
 		rec.R.Note("fc uplinks", fmt.Sprintf("%d, %d on breakout ports (6536 FI)", uplinks, breakout))
+		pcs, circuits, pinned, speed := 0, 0, 0, 0
+		for _, inv := range invs {
+			pcs += len(inv.PortChannels)
+			if inv.Circuits {
+				circuits++
+			}
+			for _, v := range inv.VHBAs {
+				if v.Pinned != "" {
+					pinned++
+				}
+			}
+			for _, u := range inv.Uplinks {
+				if u.Speed > 0 {
+					speed++
+				}
+			}
+		}
+		rec.R.Note("san port-channels (fabricFcSanPc)", strconv.Itoa(pcs))
+		rec.R.Note("uplinks with a speed (fcPIo operSpeed)", fmt.Sprintf("%d of %d", speed, uplinks))
+		rec.R.Note("vhba pinning (dcxVc)", fmt.Sprintf("%d of %d domains report circuits, %d vHBAs pinned", circuits, len(invs), pinned))
+		if lv.StatsAvailable {
+			rec.R.Note("port counters (fcStats, fcErrStats)", fmt.Sprintf("available: %d FI ports", len(lv.Stats)))
+		} else {
+			rec.R.Note("port counters (fcStats, fcErrStats)", "NOT available from this source (UCS Central 2.0+ keeps no statistics); FI uplink load and errors come from the MDS port at the other end")
+		}
+		if lv.FaultsRead {
+			rec.R.Note("open faults on FI FC ports (faultInst)", strconv.Itoa(len(lv.Faults)))
+		} else {
+			rec.R.Note("open faults on FI FC ports (faultInst)", "class refused or filter not supported")
+		}
 	}
 	return rec.Finish(err)
 }

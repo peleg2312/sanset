@@ -22,6 +22,8 @@ type fakeUCSM struct {
 	dir     string // testdata subdir: "" for UCS Manager, "central"
 	logouts atomic.Int32
 	methods []string
+	classes []string
+	bodies  []string
 }
 
 func (f *fakeUCSM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -37,6 +39,10 @@ func (f *fakeUCSM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.t.Fatalf("bad xml %q: %v", b, err)
 	}
 	f.methods = append(f.methods, req.XMLName.Local)
+	f.bodies = append(f.bodies, string(b))
+	if req.ClassID != "" {
+		f.classes = append(f.classes, req.ClassID)
+	}
 	switch req.XMLName.Local {
 	case "aaaLogin":
 		if req.InName != "sanset-ro" || req.Password != `p&w"<x` {
@@ -53,8 +59,9 @@ func (f *fakeUCSM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		raw, err := os.ReadFile(filepath.Join("testdata", f.dir, req.ClassID+".xml"))
-		if err != nil {
-			f.t.Fatalf("class %s", req.ClassID)
+		if err != nil { // a class this server does not serve
+			w.Write([]byte(`<configResolveClass response="yes" errorCode="103" errorDescr="unknown class"/>`))
+			return
 		}
 		w.Write(raw)
 	default:
@@ -109,16 +116,77 @@ func TestCycle(t *testing.T) {
 	if f.logouts.Load() != 1 {
 		t.Error("session not closed")
 	}
-	if strings.Join(f.methods, ",") != "aaaLogin,configResolveClass,configResolveClass,configResolveClass,configResolveClass,aaaLogout" {
-		t.Errorf("methods %v", f.methods)
+	if strings.Join(f.classes, ",") != "lsServer,vnicFc,fcPIo,fabricFcSanPcEp,fabricFcSanPc,dcxVc,fcStats,fcErrStats,faultInst" {
+		t.Errorf("classes %v", f.classes)
+	}
+	if u := inv.Uplinks[0]; u.Speed != 32 || u.MaxSpeed != 32 || u.Xcvr != "sfp" {
+		t.Errorf("uplink speed %+v", u)
+	}
+	if len(inv.PortChannels) != 1 || inv.PortChannels[0] != (PortChannel{FI: "A", ID: "10", Name: "san-pc-a", State: "up", Speed: 32}) {
+		t.Errorf("port-channels %+v", inv.PortChannels)
+	}
+	if !inv.Circuits || inv.VHBAs[0].Pinned != "pc-10" || inv.VHBAs[1].Pinned != "1/1" {
+		t.Errorf("pinning %+v", inv.VHBAs)
 	}
 	if saved, _ := LoadDir(dir); len(saved) != 1 {
 		t.Error("not saved")
 	}
-	// Five minutes later: no calls.
-	f.methods = nil
-	if _, err := col.Cycle(context.Background(), time.Now().Add(5*time.Minute)); err != nil || len(f.methods) != 0 {
-		t.Errorf("second cycle: %v %v", err, f.methods)
+	got := map[string]int{}
+	for _, s := range r.State {
+		got[s.Name]++
+		if s.Name == "sanset_ucs_fc_port_rx_bytes_total" && s.Value != 1e6 {
+			t.Errorf("rx bytes %v", s.Value)
+		}
+	}
+	for name, n := range map[string]int{"sanset_ucs_fc_port_rx_bytes_total": 2, "sanset_ucs_fc_port_crc_errors_total": 1, "sanset_ucs_fault": 1,
+		"sanset_ucs_stats_available": 1, "sanset_ucs_fc_uplink_up": 2, "sanset_ucs_fc_uplink_speed_gbps": 1, "sanset_ucs_san_pc_up": 1, "sanset_ucs_vhbas_pinned": 2} {
+		if got[name] != n {
+			t.Errorf("%s: %d samples, want %d", name, got[name], n)
+		}
+	}
+	// Five minutes later: only the live read (counters and faults), one session.
+	f.classes, f.methods = nil, nil
+	if _, err := col.Cycle(context.Background(), time.Now().Add(5*time.Minute)); err != nil || strings.Join(f.classes, ",") != "fcStats,fcErrStats,faultInst" {
+		t.Errorf("second cycle: %v %v", err, f.classes)
+	}
+	if f.logouts.Load() != 2 {
+		t.Error("second session not closed")
+	}
+	if !strings.Contains(f.bodies[len(f.bodies)-2], `<inFilter><wcard class="faultInst" property="dn" value="(switch-fc|fabric/san)/"/></inFilter>`) {
+		t.Errorf("fault filter %s", f.bodies[len(f.bodies)-2])
+	}
+}
+
+func TestLiveHelpers(t *testing.T) {
+	now := time.Date(2026, 12, 8, 22, 0, 0, 0, time.UTC)
+	if got := ucsTime("2026-12-08T21:55:00.000", now); !got.Equal(now.Add(-5 * time.Minute)) {
+		t.Errorf("time %v", got)
+	}
+	if got := ucsTime("2026-12-08T19:55:00.000", now); !got.Equal(now) { // FI clock in another zone
+		t.Errorf("skewed time %v", got)
+	}
+	for dn, want := range map[string]string{
+		"sys/switch-A/slot-1/switch-fc/port-3/stats":                               "A 1/3",
+		"compute/sys-1008/switch-B/slot-1/switch-fc/aggr-port-33/port-2/err-stats": "B 1/33/2",
+		"compute/sys-1008/fabric/san/B/pc-20/stats":                                "B pc-20",
+		"sys/switch-A/slot-1/switch-ether/port-3/stats":                            "",
+	} {
+		fi, port, ok := portOf(dn)
+		got := ""
+		if ok {
+			got = fi + " " + port
+		}
+		if got != want {
+			t.Errorf("%s: %q want %q", dn, got, want)
+		}
+	}
+	for _, tc := range [][4]string{{"0", "0", "10", "pc-10"}, {"1", "0", "25", "1/25"}, {"1", "33", "2", "1/33/2"}, {"1", "0", "0", ""}} {
+		if got := borderPort(tc[0], tc[1], tc[2]); got != tc[3] {
+			t.Errorf("border %v: %q", tc, got)
+		}
+	}
+	if gbps("32gbps") != 32 || gbps("auto") != 0 || gbps("16") != 16 {
+		t.Error("gbps")
 	}
 }
 
@@ -156,8 +224,8 @@ func TestCentral(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(f.methods, ",") != "aaaLogin,configResolveClass,configResolveClass,configResolveClass,configResolveClass,aaaLogout" {
-		t.Errorf("methods %v", f.methods)
+	if strings.Join(f.classes, ",") != "computeSystem,adaptorHostFcIf,fcPIo,fabricFcSanPcEp,fabricFcSanPc,dcxVc,fcStats,fcErrStats,faultInst" || f.logouts.Load() != 1 {
+		t.Errorf("classes %v", f.classes)
 	}
 	if len(r.Changed) != 3 {
 		t.Fatalf("domains %d", len(r.Changed))
@@ -180,6 +248,9 @@ func TestCentral(t *testing.T) {
 	if d2 == nil || len(d2.VHBAs) != 1 || d2.VHBAs[0].Profile != "db-01" || d2.VHBAs[0].Server != "rack-unit-4" || d2.Uplinks[0].Port != "2/3" || d2.Uplinks[0].PortChannel != "20" {
 		t.Errorf("dc2 %+v", d2)
 	}
+	if d2.VHBAs[0].Pinned != "pc-20" || !d2.Circuits || d1.Circuits || len(d2.PortChannels) != 1 || d2.PortChannels[0].Speed != 16 {
+		t.Errorf("dc2 pinning %+v", d2)
+	}
 	if d3 := byName["sys-1010"]; d3 == nil || len(d3.VHBAs) != 1 {
 		t.Errorf("unnamed domain %+v", byName)
 	}
@@ -187,8 +258,20 @@ func TestCentral(t *testing.T) {
 	if len(saved) != 3 {
 		t.Errorf("saved %d files", len(saved))
 	}
-	if r.Pull.Objects != 4 || len(r.State) != 12 {
-		t.Errorf("objects %d state %d", r.Pull.Objects, len(r.State))
+	got := map[string]int{}
+	for _, s := range r.State {
+		got[s.Name]++
+		if s.Name == "sanset_ucs_stats_available" && s.Value != 0 {
+			t.Error("Central has no stats")
+		}
+	}
+	if r.Pull.Objects != 4 || got["sanset_ucs_vhbas"] != 6 || got["sanset_ucs_fault"] != 1 || got["sanset_ucs_fc_port_rx_bytes_total"] != 0 {
+		t.Errorf("objects %d state %v", r.Pull.Objects, got)
+	}
+	// Five minutes later: faults only, fcStats is not asked again until the hourly read.
+	f.classes = nil
+	if _, err := col.Cycle(context.Background(), time.Now().Add(5*time.Minute)); err != nil || strings.Join(f.classes, ",") != "faultInst" {
+		t.Errorf("5 min: %v %v", err, f.classes)
 	}
 	// Next hour, same content: nothing changes.
 	r, err = col.Cycle(context.Background(), time.Now().Add(time.Hour))

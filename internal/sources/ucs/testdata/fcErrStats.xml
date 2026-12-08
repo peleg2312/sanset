@@ -1,0 +1,3 @@
+<configResolveClass cookie="c1" response="yes" classId="fcErrStats"><outConfigs>
+<fcErrStats dn="sys/switch-A/slot-1/switch-fc/port-1/err-stats" crcRx="3" discardRx="1" discardTx="7" linkFailures="0" signalLosses="0" syncLosses="0" rx="3" tx="0"/>
+</outConfigs></configResolveClass>
