@@ -136,7 +136,7 @@ func (s *Server) switchConfig(w http.ResponseWriter, r *http.Request, t *topolog
 	for n, l := range latest {
 		fabrics[n], texts[n] = l.Fabric, l.Text
 	}
-	if tw := mds.TwinOf(name, fabrics); tw != "" {
+	if tw := mds.TwinOf(name, sameSite(ctx, t, name, fabrics)); tw != "" {
 		td := mds.CompareTwins(texts[name], name, texts[tw], tw)
 		out.Twin = &twinResp{Switch: tw, Day: latest[tw].Day, OnlyHere: strs(td.OnlyHere), OnlyTwin: strs(td.OnlyTwin)}
 	}
@@ -218,7 +218,7 @@ func configImpact(ctx context.Context, t *topology.Snapshot, sw, fabric string, 
 	if len(zones) > 50 {
 		zones = zones[:50]
 	}
-	zh, err := t.ZoneHosts(ctx, fabric, zones)
+	zh, err := t.ZoneHostsAt(ctx, t.SiteOf(ctx, topology.SiteSwitch, sw), fabric, zones)
 	if err != nil {
 		return nil, err
 	}
@@ -296,7 +296,7 @@ func (s *Server) configCompare(w http.ResponseWriter, r *http.Request, t *topolo
 	}
 	sort.Strings(names)
 	for _, a := range names {
-		if b := mds.TwinOf(a, fabrics); b != "" {
+		if b := mds.TwinOf(a, sameSite(ctx, t, a, fabrics)); b != "" {
 			td := mds.CompareTwins(texts[a], a, texts[b], b)
 			out.Twins = append(out.Twins, twinPair{A: a, B: b, Differences: len(td.OnlyHere) + len(td.OnlyTwin), OnlyA: strs(td.OnlyHere), OnlyB: strs(td.OnlyTwin)})
 		}

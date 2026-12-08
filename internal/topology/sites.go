@@ -186,7 +186,13 @@ UNION SELECT o.lun_id, 'ontap', o.cluster FROM ontap_luns o WHERE o.lun_id IS NO
 	// pass over host_links (1.3M rows at full scale) serves both.
 	inferStorage(w, order, lunSys, set)
 	syncVC()
-	// 4. A switch: where the hosts that log in on it are.
+	// 4. A switch: the site its fabric was built with (switchSites), else
+	// where the hosts that log in on it are.
+	for _, r := range w.strs("SELECT name || char(0) || site FROM switches WHERE site <> ''") {
+		name, site, _ := strings.Cut(r, "\x00")
+		set(SiteSwitch, name, site, SiteHowUsed)
+	}
+	// A switch no site was given: where the hosts that log in on it are.
 	for sw, site := range w.pairs(order, `SELECT l.switch, c.site, count(DISTINCT h.id) FROM fabric_logins l
 JOIN hbas b ON b.wwpn = l.wwpn JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id
 WHERE c.site <> '' AND l.switch NOT IN (SELECT name FROM object_sites WHERE kind = 'switch') GROUP BY l.switch, c.site`) {
@@ -546,4 +552,67 @@ func (s *Snapshot) SummaryAt(ctx context.Context, site string) (*Summary, error)
 	s.db.QueryRowContext(ctx, "SELECT count(*) FROM luns WHERE rdm_no_hosts = 1 AND site = ?", site).Scan(&stale)
 	out.LUNsByKind["stale_rdm"] = stale
 	return &out, err
+}
+
+// fabricDom names one fabric: its letter, after its site when sites are set
+// ("maof/A"). Each site has its own fabrics A and B (Gilad, 2026-12-08).
+func fabricDom(site, fabric string) string {
+	if site == "" {
+		return fabric
+	}
+	return site + "/" + fabric
+}
+
+// switchSites gives each switch its site before the fabric is built, so
+// zones, FCIDs and aliases resolve inside one site's fabric: the config rule
+// (a name pattern or the MDS source's site), else the site most of the hosts
+// logged in on it are at by their vCenter's rule. A switch neither gives
+// stays "" (one fabric per letter, as without sites).
+func switchSites(in Inputs, hostWWPNs map[int64][]string, hostName map[int64]Ref) map[string]string {
+	out := map[string]string{}
+	if in.Sites == nil || len(in.Sites.Names()) == 0 {
+		return out
+	}
+	order := map[string]int{}
+	for i, n := range in.Sites.Names() {
+		order[n] = i
+	}
+	wwpnSite := map[string]string{}
+	vcSite := map[string]string{}
+	for id, ws := range hostWWPNs {
+		vc := hostName[id].VC
+		site, ok := vcSite[vc]
+		if !ok {
+			site = in.Sites.Of(vc, in.VCSource)
+			vcSite[vc] = site
+		}
+		if site == "" {
+			continue
+		}
+		for _, w := range ws {
+			wwpnSite[w] = site
+		}
+	}
+	for _, inv := range in.Fabric {
+		if s := in.Sites.Of(inv.Switch, inv.Switch); s != "" {
+			out[inv.Switch] = s
+			continue
+		}
+		n := map[string]int{}
+		for _, l := range inv.Logins {
+			if s := wwpnSite[l.WWPN]; s != "" {
+				n[s]++
+			}
+		}
+		best := ""
+		for s, c := range n {
+			if best == "" || c > n[best] || (c == n[best] && order[s] < order[best]) {
+				best = s
+			}
+		}
+		if best != "" {
+			out[inv.Switch] = best
+		}
+	}
+	return out
 }

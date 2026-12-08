@@ -1,3 +1,4 @@
+import { fabricValue } from "../site";
 import { fabricQ } from "../queries";
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import "./fabric.css";
@@ -329,7 +330,7 @@ export function FabricList() {
         <section className="pn">
           <div className="ph">
             <h2>Switches<span className="count">{num(sw.length)}</span></h2>
-            {sw.length > 0 && <span className="fz-acts"><span className="note">Impact:</span><Link className="btn xs" to="/impact?kind=fabric&value=A">Fabric A</Link><Link className="btn xs" to="/impact?kind=fabric&value=B">Fabric B</Link></span>}
+            {sw.length > 0 && <span className="fz-acts"><span className="note">Impact:</span><Link className="btn xs" to={`/impact?kind=fabric&value=${enc(fabricValue("A"))}`}>Fabric A</Link><Link className="btn xs" to={`/impact?kind=fabric&value=${enc(fabricValue("B"))}`}>Fabric B</Link></span>}
           </div>
           {sw.length === 0 ? <div className="pb muted">{mdsNote}</div> : (
             <table className="fz-swt">
