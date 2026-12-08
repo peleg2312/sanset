@@ -62,7 +62,7 @@ export type ChangePage = { Rows: Change[] | null; Total: number; Kinds: Record<s
 export const changeKinds: [string, string][] = [
   ["login", "Logins"], ["port", "Ports"], ["zone", "Zoning"], ["masking", "Masking"], ["sg", "Storage groups"], ["device", "Devices"],
   ["rdm", "RDMs"], ["datastore", "Datastores"], ["vm", "VMs"], ["host", "Hosts"], ["powerflex", "PowerFlex"], ["openshift", "OpenShift"],
-  ["ucs", "UCS"], ["problem", "Problems"], ["source", "Sources"],
+  ["ucs", "UCS"], ["ems", "ONTAP events"], ["problem", "Problems"], ["source", "Sources"],
 ];
 /** Where a change ref ("vm:vc/name", "lun:naa", "switch:x", ...) opens in the app, or "". */
 export function changeRefLink(ref: string): string {
@@ -383,7 +383,7 @@ export type DeviceHealth = {
 
 // VM diagnosis (GET /api/vms/{vc}/{name}/diagnosis): every hop with its numbers and a verdict.
 export type DiagState = "bad" | "warn" | "ok" | "nodata";
-export type DiagCheck = { Label: string; Unit: "ms" | "%" | "x" | "count" | "iops" | "MB/s" | "GB" | "per s" | "KB"; Now: number | null; Peak: number | null; Normal: number | null; Warn: number; Bad: number; State: DiagState; Note: string };
+export type DiagCheck = { Label: string; Unit: "ms" | "%" | "x" | "count" | "iops" | "MB/s" | "GB" | "per s" | "KB" | "text"; Now: number | null; Peak: number | null; Normal: number | null; Warn: number; Bad: number; State: DiagState; Note: string };
 export type DiagItem = { Name: string; Sub: string; Fabric: string; Link: string; Status: DiagState; Checks: DiagCheck[] };
 export type DiagHop = { Key: string; Layer: string; Status: "cause" | "suspect" | "confirms" | "ok" | "nodata"; Why: string; Items: DiagItem[] | null };
 export type Diagnosis = {
@@ -548,5 +548,11 @@ export type BriefItem = { Text: string; Level: "crit" | "warn" | "ok" | "info"; 
 export type Brief = {
   Hours: number; From: string; To: string; At: string; Headline: string;
   Broke: BriefItem[]; BrokeN?: number; Changes: BriefItem[]; ChangesN: number; Runway: BriefItem[]; Checks: BriefItem[]; ChecksN: number;
-  Stale: BriefItem[]; Todo: BriefItem[]; Notes?: string[];
+  Stale: BriefItem[]; Events?: BriefItem[] | null; EventsN?: number; Todo: BriefItem[]; Notes?: string[];
 };
+/** One ONTAP EMS event (Harvest), GET /api/ontap/events. */
+export type OntapEvent = {
+  name: string; category: string; severity?: string; cluster: string; node?: string; svm?: string; volume?: string; lun?: string;
+  aggr?: string; port?: string; at: string; cleared?: string; active?: boolean; before?: boolean; naas?: string[]; text: string; why?: string;
+};
+export type OntapEventsResp = { items: OntapEvent[]; total: number; active: number; by_category: Record<string, number>; since: string; note?: string; at: string };

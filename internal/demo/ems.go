@@ -102,4 +102,3 @@ func (m *Metrics) emsSeries(q string) []gen {
 	}
 	return out
 }
-

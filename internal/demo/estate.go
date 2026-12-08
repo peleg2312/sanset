@@ -58,8 +58,8 @@ type Estate struct {
 	PFPools    []PFPool
 	NALuns     []NALun
 	EMS        []EMSEvent // ONTAP EMS events Harvest exports (ems.go)
-	NAVols     []NAVol   // every ONTAP volume Harvest reports (sizes for right-sizing)
-	ISLCase    [3]string // the busy ISL's switch, its greedy host and a slowed host (noisy neighbours)
+	NAVols     []NAVol    // every ONTAP volume Harvest reports (sizes for right-sizing)
+	ISLCase    [3]string  // the busy ISL's switch, its greedy host and a slowed host (noisy neighbours)
 	// Replication page: SRDF pairs, SnapMirror relationships, SnapVX counts.
 	SRDF      []SRDFInfo
 	Mirrors   []MirrorInfo
