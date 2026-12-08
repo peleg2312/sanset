@@ -129,6 +129,13 @@ function OffByOwner() {
   );
 }
 
+// A shared OpenShift group is owned by use: each namespace with a PVC on it is an owner. Say so ("ocp-prod-02, 181 namespaces").
+function ownersText(g: { Owner: string; OwnerBy: string; Owners: number }): string {
+  if (g.Owners <= 1) return g.Owner;
+  if (g.OwnerBy === "use" && g.Owner.includes(" / ")) return `${g.Owner.split(" / ")[0]}, ${g.Owners} namespaces`;
+  return `${g.Owners} owners`;
+}
+
 export function OwnersView() {
   const [sp, update] = useParams();
   const sort = sp.get("sort") ?? "";
@@ -173,7 +180,7 @@ export function OwnersView() {
           <ul className="st-grow">
             {(d.Growers ?? []).map((g) => (
               <li key={g.Array + g.Group}>
-                <span><Link to={`/luns${qs({ group: `${g.Array}/${g.Group}` })}`}><b>{g.Group}</b></Link> <span className="muted"><ArrayLink className="cap-arr" name={g.Array} tab="capacity" />, {g.Owners > 1 ? `${g.Owners} owners` : g.Owner}</span></span>
+                <span><Link to={`/luns${qs({ group: `${g.Array}/${g.Group}` })}`}><b>{g.Group}</b></Link> <span className="muted"><ArrayLink className="cap-arr" name={g.Array} tab="capacity" />, {ownersText(g)}</span></span>
                 <span className="dbar"><span className="dfill" style={{ width: `${Math.min(100, ((g.Growth ?? 0) / (d.Growers?.[0].Growth || 1)) * 100)}%`, background: "#463c55" }} /></span>
                 <span>+{bytes(g.Growth ?? 0)} <span className="muted">{g.Used !== null ? `${Math.round((g.Used / g.Bytes) * 100)}% written` : ""}</span></span>
               </li>
