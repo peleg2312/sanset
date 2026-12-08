@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -164,6 +165,23 @@ rule family="ipv4" source address="10.60.0.0/16" port port="9440" protocol="tcp"
 `
 		if string(rules) != want {
 			t.Errorf("run %d: rules\n%s\nwant\n%s", run, rules, want)
+		}
+	}
+}
+
+// The node tuning: Red Hat's profile per machine kind, and the kernel settings file.
+func TestNodeTuning(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	out := bashOut(t, nil, loadFuncs("tuned_profile")+`systemd-detect-virt() { echo vmware; }; tuned_profile; systemd-detect-virt() { echo none; return 1; }; tuned_profile`)
+	if out != "virtual-guest\nthroughput-performance\n" {
+		t.Errorf("tuned_profile = %q", out)
+	}
+	out = bashOut(t, nil, loadFuncs("sanset_sysctls")+`sanset_sysctls`)
+	for _, want := range []string{"fs.inotify.max_user_instances = 8192", "vm.overcommit_memory = 1", "kernel.panic = 10"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("sysctls lack %q:\n%s", want, out)
 		}
 	}
 }

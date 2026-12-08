@@ -137,3 +137,37 @@ sanset-api-7d9f-fghij         0/1   Pending            0  1m`
 		t.Errorf("got %q, want %q", out, want)
 	}
 }
+
+// pick_flannel: host-gw only when every node is on node 1's own subnet; a set
+// value or the backend already in use always wins.
+func TestPickFlannel(t *testing.T) {
+	dir := t.TempDir()
+	dropin := filepath.Join(dir, "50-sanset.yaml")
+	fakeIP := `ip() { case $3 in 10.0.0.*) echo "$3 dev ens192 src 10.0.0.1";; *) echo "$3 via 10.0.0.254 dev ens192";; esac; }; `
+	tests := []struct {
+		name, nodes, set, dropin, want string
+	}{
+		{"one subnet", "10.0.0.1 10.0.0.2 10.0.0.3", "", "", "host-gw"},
+		{"routed node", "10.0.0.1 10.0.0.2 10.0.1.3", "", "", "vxlan"},
+		{"set", "10.0.0.1 10.0.0.2 10.0.0.3", "vxlan", "", "vxlan"},
+		{"existing cluster without the line", "10.0.0.1 10.0.0.2 10.0.0.3", "", "token: x\n", "vxlan"},
+		{"existing host-gw", "10.0.0.1 10.0.0.2 10.0.1.3", "", "flannel-backend: host-gw\n", "host-gw"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			os.Remove(dropin)
+			if tc.dropin != "" {
+				os.WriteFile(dropin, []byte(tc.dropin), 0o600)
+			}
+			out, ok := clusterRun(t, []string{"NODES=" + tc.nodes, "FLANNEL_BACKEND=" + tc.set, "DROPIN=" + dropin},
+				fakeIP+`load_env; [ -n "$FLANNEL_BACKEND" ] || unset FLANNEL_BACKEND; pick_flannel`)
+			if !ok || strings.TrimSpace(out) != tc.want {
+				t.Errorf("got %q ok=%v, want %q", out, ok, tc.want)
+			}
+		})
+	}
+	out, _ := clusterRun(t, []string{"FLANNEL_BACKEND=host-gw"}, `render_dropin init 10.0.0.1 t "" n 10.0.0.1`)
+	if !strings.Contains(out, "flannel-backend: host-gw") {
+		t.Errorf("drop-in lacks the backend:\n%s", out)
+	}
+}

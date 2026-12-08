@@ -204,7 +204,61 @@ NM
       k3s_config_add "selinux: true"
     fi
   fi
+  tune_node
   echo "preflight ok"
+}
+
+# SYSCTL_FILE: kernel settings for a k3s node (docs/deploy.md "Node tuning").
+SYSCTL_FILE=${SYSCTL_FILE:-/etc/sysctl.d/90-sanset.conf}
+
+# sanset_sysctls: the settings, one "key = value" per line.
+#  - inotify: RHEL's 128 instances per user run out with kubelet, containerd and
+#    pods watching files ("too many open files" from kubectl logs -f, failed starts).
+#  - overcommit/panic: what the kubelet expects (k3s CIS hardening guide); with
+#    overcommit 1 a Go or VictoriaMetrics mmap never fails while RAM is free.
+#  - min_free_kbytes is left to the kernel; swappiness comes from tuned.
+sanset_sysctls() {
+  cat << 'SYSCTL'
+fs.inotify.max_user_instances = 8192
+fs.inotify.max_user_watches = 1048576
+vm.overcommit_memory = 1
+vm.panic_on_oom = 0
+kernel.panic = 10
+kernel.panic_on_oops = 1
+SYSCTL
+}
+
+# tuned_profile: Red Hat's profile for this machine: virtual-guest in a VM
+# (throughput-performance plus lower swappiness), throughput-performance on metal.
+tuned_profile() {
+  local v
+  v=$(systemd-detect-virt 2> /dev/null) || true # prints "none" and fails on metal
+  case ${v:-none} in
+    none) echo throughput-performance ;;
+    *) echo virtual-guest ;;
+  esac
+}
+
+# tune_node: tuned profile and kernel settings. SKIP_TUNING=1 leaves both alone.
+tune_node() {
+  [ "${SKIP_TUNING:-0}" = 1 ] && { echo "preflight: SKIP_TUNING set, node tuning left alone"; return 0; }
+  local want cur
+  if command -v tuned-adm > /dev/null; then
+    want=$(tuned_profile)
+    systemctl enable --now tuned > /dev/null 2>&1 || true
+    cur=$(tuned-adm active 2> /dev/null | sed -n 's/^Current active profile: //p')
+    if [ "$cur" != "$want" ]; then
+      tuned-adm profile "$want" && echo "preflight: tuned profile $want (was ${cur:-none})"
+    fi
+  else
+    echo "preflight: no tuned (dnf install tuned, then run again) - swappiness and I/O left at defaults"
+  fi
+  install -d "$(dirname "$SYSCTL_FILE")"
+  if ! sanset_sysctls | cmp -s - "$SYSCTL_FILE" 2> /dev/null; then
+    sanset_sysctls > "$SYSCTL_FILE"
+    sysctl -q -p "$SYSCTL_FILE" > /dev/null || echo "preflight: some kernel settings could not be applied (see sysctl -p $SYSCTL_FILE)"
+    echo "preflight: kernel settings in $SYSCTL_FILE"
+  fi
 }
 
 case ${1:-} in
