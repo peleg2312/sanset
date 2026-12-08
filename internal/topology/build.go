@@ -669,7 +669,7 @@ WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs
 				return st, err
 			}
 		}
-		st.Changes, err = recordChanges(ctx, db, "", at, nil)
+		st.Changes, err = recordChanges(ctx, db, "", at, in.EMS)
 	}
 	if err != nil {
 		return st, err

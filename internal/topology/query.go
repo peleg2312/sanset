@@ -119,8 +119,15 @@ type VMKey struct{ VC, Name string }
 // VMKeys returns every VM that matches the filter, by name. The API sorts
 // these by a metric (latency, IOPS) and then asks ListVMs for one page.
 func (s *Snapshot) VMKeys(ctx context.Context, f VMFilter) ([]VMKey, error) {
+	return s.VMKeysSorted(ctx, f, "")
+}
+
+// VMKeysSorted is VMKeys in a VM list order (ListVMs' sort keys: name, vc,
+// cluster, ...; "" is by name), ties by vCenter.
+func (s *Snapshot) VMKeysSorted(ctx context.Context, f VMFilter, sort string) ([]VMKey, error) {
 	w, args := vmWhere(f)
-	rows, err := s.db.QueryContext(ctx, "SELECT c.name, v.name FROM vms v JOIN vcenters c ON c.id = v.vc_id"+w+" ORDER BY v.name, c.name", args...)
+	ob := orderBy(sort, vmOrder, "v.name") + ", c.name"
+	rows, err := s.db.QueryContext(ctx, "SELECT c.name, v.name FROM vms v JOIN vcenters c ON c.id = v.vc_id"+w+" ORDER BY "+ob, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +141,12 @@ func (s *Snapshot) VMKeys(ctx context.Context, f VMFilter) ([]VMKey, error) {
 		out = append(out, k)
 	}
 	return out, rows.Err()
+}
+
+// vmOrder is the VM list's sort keys (columns of vms v and vcenters c).
+var vmOrder = map[string]string{
+	"name": "v.name", "vc": "c.name, v.name", "cluster": "v.cluster, v.host_name, v.name", "host": "v.host_name, v.name", "datastore": "v.ds_name, v.name",
+	"rdms": "v.rdm_count, v.name", "fabrics": "COALESCE(v.fabrics,0), v.name",
 }
 
 // ListVMs returns one page of VMs and the total that match.
@@ -150,10 +163,7 @@ func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, in
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) "+cfrom+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	ob := orderBy(p.Sort, map[string]string{
-		"name": "v.name", "vc": "c.name, v.name", "cluster": "v.cluster, v.host_name, v.name", "host": "v.host_name, v.name", "datastore": "v.ds_name, v.name",
-		"rdms": "v.rdm_count, v.name", "fabrics": "COALESCE(v.fabrics,0), v.name",
-	}, "v.name")
+	ob := orderBy(p.Sort, vmOrder, "v.name")
 	q := `SELECT c.name, v.name, COALESCE(h.cluster,''), COALESCE(h.name,''), COALESCE(d.name,''), COALESCE(d.naa,''),
   v.rdm_count, v.path_count,
   (SELECT count(*) FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0), COALESCE(v.fabrics, 0) ` +

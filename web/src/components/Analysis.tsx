@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, fmtTime, num, qs, ratio } from "../api";
+import { inLineText } from "../outliers";
+import { usePresent } from "./present";
 import { Sev } from "./Sev";
 import { LoadingRows } from "./Status";
 import "./analysis.css";
@@ -32,6 +34,7 @@ const kindName: Record<string, string> = {
 /** The odd one out among peers (GET /api/outliers), for Home. */
 export function PeerOutliers({ top = 6 }: { top?: number }) {
   const q = useQuery({ queryKey: ["outliers"], queryFn: ({ signal }) => api<Outliers>("/api/outliers", signal), retry: false, refetchInterval: 60_000 });
+  const present = usePresent();
   const [all, setAll] = useState(false);
   const rows = q.data?.Outliers ?? [];
   const shown = all ? rows : rows.slice(0, top);
@@ -39,7 +42,7 @@ export function PeerOutliers({ top = 6 }: { top?: number }) {
     <section className="pn" aria-labelledby="h-peer">
       <div className="ph"><h2 id="h-peer">Odd one out<span className="count">{q.data ? num(rows.length) : ""}</span></h2><span className="note">Against peers that should behave alike: median and spread, itself left out</span></div>
       {!q.data ? (q.isPending ? <LoadingRows what="peer outliers" rows={3} /> : <div className="empty">Metrics are not reachable.</div>) : rows.length === 0 ? (
-        <div className="empty">Every host, front-end port, SDS and HBA is in line with its peers.</div>
+        <div className="empty">{inLineText(q.data.Checked, present)}</div>
       ) : (
         <>
           <ul className="an-rows">
