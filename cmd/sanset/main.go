@@ -212,7 +212,21 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 	if *only == "" {
 		reports = append(reports, probe.LocalClock(ctx))
 	}
-	if dir := cmp.Or(*kupDir, cfg.Collector.KuparashitDir); dir != "" && (*only == "" || *only == "kuparashit") {
+	// The folder probe: skipped when a kuparashit API source fills the
+	// folder and it is still empty (no collector run yet), or when -source
+	// named that API source.
+	kupAPI, kupAPINamed := false, false
+	for _, src := range cfg.Sources {
+		if src.Type == config.TypeKuparashit {
+			kupAPI = true
+			kupAPINamed = kupAPINamed || src.Name == *only
+		}
+	}
+	kupFolder := cmp.Or(*kupDir, cfg.Collector.KuparashitDir)
+	if m, _ := filepath.Glob(filepath.Join(kupFolder, "*.json")); *kupDir == "" && kupAPI && len(m) == 0 {
+		kupFolder = ""
+	}
+	if dir := kupFolder; dir != "" && !kupAPINamed && (*only == "" || *only == "kuparashit") {
 		reports = append(reports, probe.ProbeKuparashit(dir, capt)...)
 	}
 	if len(reports) == 0 {

@@ -240,7 +240,8 @@ func cmdWords(cmd string) string {
 
 var callWords = set("StorageGroup", "FEPort", "FEDirector", "SRP", "RDFA", "BEPort", "BEDirector", "Array", "System",
 	"StoragePool", "Volume", "Sdc", "Sds", "Device", "VTree", "ProtectionDomain", "querySelectedStatistics", "rdf_group",
-	"storagegroup", "srp", "snapshot", "storage-groups", "masking-views", "hosts", "export", "select")
+	"storagegroup", "srp", "snapshot", "storage-groups", "masking-views", "hosts", "export", "select",
+	"esx", "vm", "vms", "ds", "datastores") // kuparashit API downloads
 
 // CallKey names a call without its variable parts: path words SANset knows
 // are kept, anything else (array ids, group names, UUIDs) becomes "*".

@@ -128,6 +128,17 @@ func (c *Collector) kupDir() string {
 	return ""
 }
 
+// kupStale says whether the export folder has no file newer than interval.
+func kupStale(dir string, interval time.Duration, now time.Time) bool {
+	m, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	for _, f := range m {
+		if st, err := os.Stat(f); err == nil && now.Sub(st.ModTime()) < interval {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *Collector) setVCNames(ex []*kuparashit.Export) {
 	n := exportVCs(ex)
 	c.vcMu.Lock()
@@ -300,6 +311,19 @@ func (c *Collector) lead(ctx context.Context) {
 			jctx, cancel := context.WithCancel(ctx)
 			jobs[src.Name] = &running{src: src, gc: gc, cancel: cancel}
 			start(jctx, src.Name, src.Interval.Duration, off, job)
+			if src.Type == config.TypeKuparashit && kupStale(c.kupDir(), src.Interval.Duration, time.Now()) {
+				// The topology needs the files: on an hourly grid a fresh
+				// install or a long-down collector would wait up to an hour.
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					cctx, cancel := context.WithTimeout(jctx, src.Deadline())
+					defer cancel()
+					if err := job(cctx, time.Now()); err != nil && jctx.Err() == nil {
+						slog.Error("kuparashit: first fetch failed", "source", src.Name, "err", err)
+					}
+				}()
+			}
 		}
 		names := make([]string, 0, len(jobs))
 		for n := range jobs {

@@ -30,7 +30,7 @@ Also on Settings > Sources ("kuparashit API").
 
 ## What it does
 
-Every interval, on the leader collector only: three GETs, one at a time
+Every interval, on the leader collector only (and once at start when the folder has no file newer than the interval): three GETs, one at a time
 (1 session, 1 call/s), gzip, stream-decoded. Read-only: GET only.
 
 Then one file per vCenter (`{vc, esx, vms, ds}`, the export file format) into
