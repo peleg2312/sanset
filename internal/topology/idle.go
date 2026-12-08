@@ -122,7 +122,7 @@ func (s *Snapshot) UseOf(ctx context.Context, r UseRefs) (Use, error) {
 	}
 	if err := q(`SELECT (SELECT count(DISTINCT host_id) FROM host_luns WHERE lun_id IN `+luns+`),
  (SELECT count(DISTINCT vm_id) FROM vm_paths WHERE lun_id IN `+luns+`),
- (SELECT count(*) FROM pflex_maps WHERE volume IN (SELECT value FROM json_each(?2)) AND lower(COALESCE(os,'')) != 'esx'),
+ (SELECT count(*) FROM pflex_maps WHERE volume IN (SELECT value FROM json_each(?2)) AND COALESCE(os,'') NOT LIKE 'esx%'),
  (SELECT count(*) FROM ocp_pvs WHERE lun_id IN `+luns+` OR pflex_volume IN (SELECT value FROM json_each(?2))
    OR ontap_volume IN (SELECT value FROM json_each(?4)))`, &u.Hosts, &u.VMs, &u.OtherSDCs, &u.PVCount); err != nil {
 		return u, err

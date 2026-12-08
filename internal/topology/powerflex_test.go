@@ -10,6 +10,12 @@ import (
 )
 
 func TestPowerFlexJoinAndDeleteCheck(t *testing.T) {
+	for _, esx := range []string{"Esx", "ESXi"} {
+		t.Run(esx, func(t *testing.T) { powerFlexJoinAndDeleteCheck(t, esx) })
+	}
+}
+
+func powerFlexJoinAndDeleteCheck(t *testing.T, esx string) {
 	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
 	if err != nil {
 		t.Fatal(err)
@@ -24,7 +30,7 @@ func TestPowerFlexJoinAndDeleteCheck(t *testing.T) {
 	}
 	pf := &powerflex.Inventory{Name: "pflex-dc1", SystemID: "7b2f7c3a3fa1e00f", System: "pflex-dc1",
 		Pools: []powerflex.Pool{{ID: "p1", Name: "SP-SSD-1"}},
-		SDCs:  []powerflex.SDC{{ID: "s1", Name: "esx-a1", OS: "Esx"}, {ID: "s9", Name: "oradb01", OS: "Linux"}},
+		SDCs:  []powerflex.SDC{{ID: "s1", Name: "esx-a1", OS: esx}, {ID: "s9", Name: "oradb01", OS: "Linux"}},
 		Volumes: []powerflex.Volume{
 			{ID: "4a1b3c2d00000005", Name: "vmfs-pflex-01", PoolID: "p1", SizeInKb: 1024, SDCs: []string{"s1"}},
 			{ID: "4a1b3c2d00000006", Name: "oracle-data", PoolID: "p1", SDCs: []string{"s1", "s9"}},

@@ -29,6 +29,7 @@ type fakeGateway struct {
 	bulkCode int    // if set, the bulk statistics query answers this status
 	version  string // if set, replaces systemVersionName
 	perType  atomic.Int32
+	no3      bool // no /api/login (4.x after an upgrade from 3.x)
 }
 
 func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +47,10 @@ func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"access_token": "tok4"})
 		return
 	case r.URL.Path == "/api/login":
+		if g.no3 {
+			http.NotFound(w, r)
+			return
+		}
 		if u, p, _ := r.BasicAuth(); u != "sanset-ro" || p != "secret" {
 			w.WriteHeader(401)
 			return
@@ -335,6 +340,35 @@ func TestLoginFallback(t *testing.T) {
 	}
 }
 
+// A 3.6 system upgraded to 4.x: the remembered 3.x login is now refused, so
+// the 4.x one is tried again (it used to fail until the collector restarted).
+func TestLoginAfterUpgradeTo4(t *testing.T) {
+	g := &fakeGateway{t: t, v3: true}
+	srv := httptest.NewServer(g)
+	defer srv.Close()
+	src := source(t, srv.URL)
+	src.Budget.Retries = new(int)
+	c, _ := New(src, nil)
+	if err := c.Login(context.Background()); err != nil || !c.v3 || c.mode != "basic" {
+		t.Fatalf("3.x login: err %v v3 %v mode %q", err, c.v3, c.mode)
+	}
+	g.v3, g.no3 = false, true // upgraded
+	g.expired.Store(true)     // the 3.x token is gone too
+	var sys []map[string]any
+	if err := c.get(context.Background(), "/api/types/System/instances", &sys); err != nil {
+		t.Fatalf("after upgrade: %v", err)
+	}
+	if c.v3 || c.mode != "bearer" || len(sys) != 1 {
+		t.Fatalf("v3 %v mode %q systems %d", c.v3, c.mode, len(sys))
+	}
+	// Both logins refused: an error, not a loop.
+	g.login4 = 401
+	c.v3 = true
+	if err := c.Login(context.Background()); err == nil {
+		t.Fatal("want error")
+	}
+}
+
 func TestPerTypeStatisticsFallback(t *testing.T) {
 	for _, code := range []int{404, 400} {
 		g := &fakeGateway{t: t, bulkCode: code}
@@ -391,5 +425,44 @@ func TestEmptyVolumesKeepLastGood(t *testing.T) {
 			}
 		}
 		srv.Close()
+	}
+}
+
+// Pool names are unique per protection domain only: two pools named SP1
+// must not write one series (each overwrote the other's capacity).
+func TestPoolLabelsSameNameTwoDomains(t *testing.T) {
+	inv := &Inventory{Name: "pf", System: "sys",
+		PDs:     []ProtectionDomain{{ID: "pd1", Name: "PD1"}, {ID: "pd2", Name: "PD2"}},
+		Pools:   []Pool{{ID: "p1", Name: "SP1", PDID: "pd1"}, {ID: "p2", Name: "SP1", PDID: "pd2"}, {ID: "p3", Name: "SSD", PDID: "pd1"}, {ID: "p4", Name: "SP1", PDID: "pdX"}},
+		Volumes: []Volume{{ID: "v1", Name: "vol1", PoolID: "p2"}},
+		SDSs:    []SDS{{ID: "s1", Name: "sds1"}},
+		Devices: []Device{{ID: "d1", SDSID: "s1", PoolID: "p1"}, {ID: "d2", SDSID: "s1", PoolID: "p2"}},
+	}
+	want := map[string]string{"p1": "PD1/SP1", "p2": "PD2/SP1", "p3": "SSD", "p4": "pdX/SP1"}
+	got := inv.PoolLabels()
+	for id, w := range want {
+		if got[id] != w {
+			t.Errorf("%s: %q, want %q", id, got[id], w)
+		}
+	}
+	kb := func(v float64) json.RawMessage { b, _ := json.Marshal(v); return b }
+	st := Stats{"StoragePool": {
+		"p1": {"netCapacityInUseInKb": kb(1), "netUnusedCapacityInKb": kb(1)},
+		"p2": {"netCapacityInUseInKb": kb(2), "netUnusedCapacityInKb": kb(2)},
+	}, "Volume": {"v1": {"userDataReadBwc": json.RawMessage(`{"numOccured":10,"numSeconds":5,"totalWeightInKb":40}`)}},
+		"Device": {"d1": {"avgWriteLatencyInMicrosec": kb(1000)}, "d2": {"avgWriteLatencyInMicrosec": kb(9000)}}}
+	seen := map[string]bool{}
+	for _, s := range Samples(inv, st, time.Unix(0, 0)) {
+		k := s.Name + "/" + label(s, "pool") + "/" + label(s, "volume")
+		if seen[k] {
+			t.Errorf("two samples for %s", k)
+		}
+		seen[k] = true
+	}
+	for _, k := range []string{"sanset_powerflex_pool_used_bytes/PD1/SP1/", "sanset_powerflex_pool_used_bytes/PD2/SP1/",
+		"sanset_powerflex_volume_read_iops/PD2/SP1/vol1", "sanset_powerflex_sds_disk_write_latency_ms/PD1/SP1/", "sanset_powerflex_sds_disk_write_latency_ms/PD2/SP1/"} {
+		if !seen[k] {
+			t.Errorf("missing %s (have %v)", k, seen)
+		}
 	}
 }

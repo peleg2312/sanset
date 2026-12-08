@@ -1168,10 +1168,9 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 		for _, s := range inv.SDCs {
 			sdc[s.ID] = s
 		}
-		pool := map[string]string{}
-		for _, p := range inv.Pools {
-			pool[p.ID] = p.Name
-		}
+		// The same name the collector labels the pool's metrics with
+		// ("PD/pool" where a name repeats across protection domains).
+		pool := inv.PoolLabels()
 		buildPowerFlexNodes(w, inv)
 		for _, v := range inv.Volumes {
 			next++

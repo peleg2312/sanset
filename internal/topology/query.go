@@ -714,6 +714,10 @@ type PFVolume struct {
 	SDCs                     []PFMap
 }
 
+// esxOS says whether an SDC's osType is an ESXi host. PowerFlex says "Esx";
+// "ESXi" is accepted too (the SQL checks use NOT LIKE 'esx%' the same way).
+func esxOS(os string) bool { return strings.HasPrefix(strings.ToLower(os), "esx") }
+
 // PFMap is one SDC a volume is mapped to.
 type PFMap struct{ SDC, IP, OS string }
 
@@ -721,7 +725,7 @@ type PFMap struct{ SDC, IP, OS string }
 func (v *PFVolume) NonVMware() []string {
 	var out []string
 	for _, m := range v.SDCs {
-		if !strings.EqualFold(m.OS, "esx") {
+		if !esxOS(m.OS) {
 			out = append(out, m.SDC)
 		}
 	}
