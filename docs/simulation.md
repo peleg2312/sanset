@@ -51,7 +51,11 @@ destinations with their SnapMirror relationships (one lagging on the first clust
 (one volume with 320). The ESXi NetApp LUNs are among them (`lun_labels{serial_hex}`). LUNs report
 read/write ops and bytes (8-32 KB I/O; the first LUN of each `vol_san_0002` moves 512 KB), and storage
 groups report `HostReads`/`HostWrites` (one in three hot groups moves 256 KB I/Os: slow, large I/O). Each aggregate
-has `aggr_space_used` and `aggr_space_total` for the Capacity page. A vmagent stand-in copies
+has `aggr_space_used` and `aggr_space_total` for the Capacity page. The exporters also serve Harvest EMS
+`ems_events` (docs/ems.md): on the first cluster `lun_0003_0` goes offline for the first 10 minutes of every hour
+(`LUN.offline`, 0 when it is back), `vol_san_0005` is full (`wafl.vol.full`), an FC port went down and came back,
+ARP is learning on a NAS volume, plus `callhome.battery.low`, which SANset must drop; the second cluster has a
+SnapMirror out of sync. A vmagent stand-in copies
 the exporters into VictoriaMetrics every minute (`-harvest-push`, 0 turns it off).
 Reclaim cases: every tenth PowerFlex volume is mapped to no SDC (the ones ESXi uses as datastores show as
 `powerflex_unmapped_in_use` risks), plus two

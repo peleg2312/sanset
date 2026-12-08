@@ -230,3 +230,19 @@ func TestONTAPFCLIFs(t *testing.T) {
 		t.Errorf("LIFs per fabric %d, want 2 per cluster", len(e.NetAppLIFs[0]))
 	}
 }
+
+// The first cluster's fake Harvest serves storage EMS events (and one SANset drops).
+func TestHarvestEMS(t *testing.T) {
+	e := New(Small, 1)
+	if e.Scale.ONTAPClusters == 0 {
+		t.Skip("no ONTAP in this scale")
+	}
+	rec := httptest.NewRecorder()
+	e.Harvest(0).ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	body := rec.Body.String()
+	for _, want := range []string{`message="LUN.offline"`, `lun_path="/vol/vol_san_0003/lun_0003_0"`, `message="wafl.vol.full"`, `message="callhome.battery.low"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("ems_events misses %s", want)
+		}
+	}
+}
