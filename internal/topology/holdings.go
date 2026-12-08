@@ -116,7 +116,7 @@ FROM pmax_volumes v LEFT JOIN pmax_vol_sgs g ON g.volume = v.id GROUP BY v.id`, 
 		return nil, err
 	}
 	err = s.each(ctx, `SELECT p.id, p.system, COALESCE(p.pool,''), COALESCE(p.size_bytes,0), p.lun_id,
- EXISTS (SELECT 1 FROM pflex_maps m WHERE m.volume = p.id AND lower(COALESCE(m.os,'')) != 'esx')
+ EXISTS (SELECT 1 FROM pflex_maps m WHERE m.volume = p.id AND COALESCE(m.os,'') NOT LIKE 'esx%')
 FROM pflex_volumes p WHERE p.snapshot = 0`, func(rs *sql.Rows) error {
 		h := Holding{Platform: "powerflex"}
 		var id int64

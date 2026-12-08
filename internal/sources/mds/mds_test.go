@@ -531,3 +531,21 @@ func TestRejectedCommandSplit(t *testing.T) {
 		}
 	}
 }
+
+// TestParseZonesFCID: members zoned by fcid, and a logged-in device-alias
+// shown with its fcid, keep the fcid for the topology build to resolve.
+func TestParseZonesFCID(t *testing.T) {
+	z := ParseZones(map[string]any{"TABLE_zoneset": map[string]any{"ROW_zoneset": map[string]any{"zoneset_name": "ZS", "zoneset_vsan_id": 10,
+		"TABLE_zone": map[string]any{"ROW_zone": map[string]any{"zone_name": "z1", "TABLE_zone_member": map[string]any{"ROW_zone_member": []any{
+			map[string]any{"type": "fcid", "fcid": "0x10020"},
+			map[string]any{"type": "device-alias", "dev_alias": "esx01_hba0", "fcid": "0x010001"},
+			map[string]any{"type": "device-alias", "dev_alias": "gone"},
+			map[string]any{"type": "pwwn", "wwn": "50:00:09:73:00:00:00:01", "fcid": "0x020000"},
+		}}}}}}})
+	if len(z) != 1 {
+		t.Fatalf("zones %+v", z)
+	}
+	if z[0].Unresolved != 3 || strings.Join(z[0].FCIDs, ",") != "0x010001,0x010020" || len(z[0].Members) != 1 {
+		t.Errorf("zone %+v", z[0])
+	}
+}

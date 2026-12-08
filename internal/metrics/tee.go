@@ -152,3 +152,10 @@ func httpFor(u string, r config.MetricsRead) (*http.Client, func(*http.Request),
 	}
 	return hc, auth, nil
 }
+
+// WriteExtra queues samples for the extra target only (nothing when none is set).
+func (t *Tee) WriteExtra(s []Sample) {
+	if a := t.extra.Load(); a != nil && len(s) > 0 {
+		a.push(s)
+	}
+}

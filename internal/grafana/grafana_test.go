@@ -159,3 +159,29 @@ func TestQueriesUseRealMetrics(t *testing.T) {
 		}
 	}
 }
+
+// TestHarvestPanelsUseHarvestSource: a site Harvest writes to its own
+// database, so panels on Harvest's series read the "harvest" data source
+// variable and every other panel reads SANset's.
+func TestHarvestPanelsUseHarvestSource(t *testing.T) {
+	for _, d := range Dashboards() {
+		for _, p := range d.Panels {
+			harvest := false
+			for _, tg := range p.Targets {
+				if strings.Contains(tg.Expr, "lun_") {
+					harvest = true
+				}
+			}
+			if p.Type == "row" {
+				continue
+			}
+			if got := p.Datasource["uid"] == "${harvest}"; got != harvest {
+				t.Errorf("%s/%s: harvest data source %v, want %v", d.UID, p.Title, got, harvest)
+			}
+		}
+		b, _ := json.Marshal(d.json())
+		if hasVar := strings.Contains(string(b), `"name":"harvest"`); hasVar != d.usesHarvest() {
+			t.Errorf("%s: harvest variable %v, panels use it %v", d.UID, hasVar, d.usesHarvest())
+		}
+	}
+}

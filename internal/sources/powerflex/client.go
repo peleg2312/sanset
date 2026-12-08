@@ -118,6 +118,15 @@ func (c *Client) Login(ctx context.Context) error {
 	c.set("", "")
 	var tok string
 	if err := c.http.GetJSON(ctx, pathLogin3, &tok); err != nil {
+		if v3 {
+			// The 3.x login worked before and is refused now: the system may
+			// have been upgraded to 4.x (which has no /api/login). Try the
+			// 4.x login again instead of failing until a restart.
+			c.mu.Lock()
+			c.v3 = false
+			c.mu.Unlock()
+			return c.Login(ctx)
+		}
 		if err4 != nil {
 			return fmt.Errorf("powerflex login: 4.x: %v; 3.x: %w", err4, err)
 		}

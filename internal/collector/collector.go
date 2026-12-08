@@ -275,6 +275,17 @@ func (c *Collector) lead(ctx context.Context) {
 	c.lv.Reset()
 	c.setLeading(true)
 	defer c.setLeading(false)
+	// Runs after every job has stopped (defers run last-in first-out): a
+	// standby must not keep exporting its last term's per-source values.
+	defer func() {
+		c.srcMu.Lock()
+		names := c.active
+		c.active = nil
+		c.srcMu.Unlock()
+		for _, n := range names {
+			metrics.ForgetInstance(n)
+		}
+	}()
 	var wg sync.WaitGroup
 	start := func(ctx context.Context, name string, interval, offset time.Duration, job sched.Job) {
 		wg.Add(1)
@@ -307,7 +318,8 @@ func (c *Collector) lead(ctx context.Context) {
 				r.cancel()
 				delete(jobs, name)
 				if !ok {
-					c.lv.DropInstance(name) // a removed source's values stop now
+					c.lv.DropInstance(name)      // a removed source's values stop now
+					metrics.ForgetInstance(name) // and its pull metrics leave /metrics
 				}
 				slog.Info("source stopped", "source", name, "reason", map[bool]string{true: "changed", false: "removed"}[ok])
 			}
@@ -414,6 +426,15 @@ func (c *Collector) lead(ctx context.Context) {
 		defer wg.Done()
 		c.brain.Run(ctx)
 	}()
+	// Self metrics (pull, last success, gaps, leader) reach the built-in
+	// VictoriaMetrics through vmagent's scrape; an external one set on the
+	// Settings screen gets them from here, once a minute, from the leader only.
+	start(ctx, "self-metrics-extra", time.Minute, 20*time.Second, func(ctx context.Context, now time.Time) error {
+		if c.live.tee.Extra() != "" {
+			c.live.tee.WriteExtra(metrics.SelfSamples(now))
+		}
+		return nil
+	})
 	reemit := c.cfg.Collector.Reemit.Duration
 	start(ctx, "reemit", reemit, reemit/2, func(ctx context.Context, now time.Time) error {
 		s := c.lv.Reemit(now, reemit)
@@ -571,20 +592,32 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 		metrics.Self.GetOrCreateCounter(fmt.Sprintf(`sanset_sink_errors_total{source=%q,instance=%q}`, pull.Source, pull.Instance)).Inc()
 		slog.Error("sink write failed; the window is asked again next cycle", "source", pull.Source, "instance", pull.Instance, "samples", len(all), "err", werr)
 	}
-	metrics.RecordPull(pull)
+	// A job stopped mid-cycle (source removed or changed, leadership lost)
+	// records nothing: its metrics were just dropped (ForgetInstance) and must
+	// not come back frozen. A cycle that only ran out of time still records.
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		if pull.Interval == 0 {
+			pull.Interval = c.sourceInterval(pull.Instance)
+		}
+		metrics.RecordPull(pull)
+	}
 	return breakerErr(cycleErr, pull.Progress)
 }
 
 // stateTTL is how long a source's state values are re-emitted after their
 // last observation: 3 of its intervals, at least the LastValues default.
 func (c *Collector) stateTTL(instance string) time.Duration {
-	ttl := c.lv.StateTTL
+	return max(c.lv.StateTTL, 3*c.sourceInterval(instance))
+}
+
+// sourceInterval is the configured interval of the named source, or 0.
+func (c *Collector) sourceInterval(instance string) time.Duration {
 	for _, src := range c.sources() {
 		if src.Name == instance {
-			ttl = max(ttl, 3*src.Interval.Duration)
+			return src.Interval.Duration
 		}
 	}
-	return ttl
+	return 0
 }
 
 // breakerErr decides how a cycle error counts for the source breaker. A
@@ -697,12 +730,18 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		for name, v := range map[string]int{"vcenters": st.VCenters, "hosts": st.Hosts, "vms": st.VMs, "datastores": st.Datastores, "luns": st.LUNs, "issues": st.Issues, "switches": st.Switches, "fabric_logins": st.Logins, "zones": st.Zones, "powerflex_volumes": st.PFVolumes, "ocp_pvs": st.PVs} {
 			state = append(state, metrics.NewSample("sanset_topology_objects", float64(v), now, metrics.L("kind", name)))
 		}
-		err = c.store(ctx, nil, state, metrics.PullResult{Source: "kuparashit", Instance: dir, Duration: st.Duration, Objects: st.VMs + st.Hosts + st.LUNs, Progress: 1, OK: true}, nil, nil)
+		err = c.store(ctx, nil, state, metrics.PullResult{Source: "kuparashit", Instance: dir, Duration: st.Duration, Objects: st.VMs + st.Hosts + st.LUNs, Progress: 1, OK: true,
+			Interval: exportsInterval}, nil, nil)
 		// The counts change only with a rebuild: keep them for the whole re-emit reach.
 		c.lv.ObserveStateFor(state, c.cfg.Collector.RefillMax.Duration)
 		return err
 	}
 }
+
+// exportsInterval stands for the interval of the kuparashit export files,
+// which rebuild only when they change: 3 of them (8 hours) without a
+// rebuild is stale, as on the Sources page ("on change").
+const exportsInterval = 8 * time.Hour / 3
 
 // inventoryWait bounds how long a topology without kuparashit waits for the
 // first source inventory: sources that never answer still get an (empty) topology.

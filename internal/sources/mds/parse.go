@@ -119,6 +119,11 @@ type Zone struct {
 	// Unresolved counts members SANset could not turn into a pWWN
 	// (fcid, interface or device-alias without a WWN in the output).
 	Unresolved int `json:"unresolved,omitempty"`
+	// FCIDs are the FCIDs of those members, when the output gives one (a
+	// member zoned by fcid, or a logged-in device-alias shown as
+	// "fcid 0x... [device-alias x]"). The topology build turns them into
+	// pWWNs from the fabric's FLOGI database.
+	FCIDs []string `json:"fcids,omitempty"`
 }
 
 // ParseZones reads "show zoneset active". It takes every object carrying a
@@ -159,9 +164,13 @@ func ParseZones(body any) []Zone {
 			}
 			if !found && (m["type"] != nil || m["dev_alias"] != nil || m["fcid"] != nil) {
 				z.Unresolved++
+				if f := fcid(str(m["fcid"])); f != "" {
+					z.FCIDs = append(z.FCIDs, f)
+				}
 			}
 		})
 		sort.Strings(z.Members)
+		sort.Strings(z.FCIDs)
 		out = append(out, z)
 	})
 	sort.Slice(out, func(i, j int) bool {

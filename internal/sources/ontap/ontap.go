@@ -164,6 +164,19 @@ type LUN struct {
 // NAAPrefix starts every ONTAP LUN's device id; the hex of the serial follows.
 const NAAPrefix = "naa.600a0980"
 
+// serialHex is the LUN serial as 24 lower-case hex digits: Harvest's
+// serial_hex label, else the hex of the 12-character serial label (the
+// templates and ONTAP releases that give only "serial", e.g. "wtP9x?PWlb5E").
+func serialHex(hx, serial string) string {
+	if hx = strings.ToLower(strings.TrimSpace(hx)); hx != "" {
+		return hx
+	}
+	if len(serial) == 12 {
+		return hex.EncodeToString([]byte(serial))
+	}
+	return ""
+}
+
 // NAA is the device id ESXi shows for the LUN, or "" without a serial.
 func (l LUN) NAA() string {
 	if len(l.SerialHex) != 24 {
@@ -258,7 +271,7 @@ type Querier interface {
 // a few missed polls without losing the cluster).
 const (
 	qLIFLabels = `max by (cluster, svm, lif, wwpn, home_node, home_port, state) (last_over_time(fc_lif_labels[6h]))`
-	qLUNLabels = `max by (cluster, svm, volume, lun, node, serial_hex) (last_over_time(lun_labels[6h]))`
+	qLUNLabels = `max by (cluster, svm, volume, lun, node, serial_hex, serial) (last_over_time(lun_labels[6h]))`
 	qLUNSize   = `max by (cluster, svm, volume, lun) (last_over_time(lun_size[6h]))`
 	qVolLabels = `max by (cluster, svm, volume, aggr, node, type) (last_over_time(volume_labels[6h]))`
 	qVolSize   = `max by (cluster, svm, volume) (last_over_time(volume_size[6h]))`
@@ -365,7 +378,7 @@ func fromSeries(lunLabels, lunSize, volLabels, volSize []metrics.Series, now tim
 		}
 		seen[k] = true
 		inv.LUNs = append(inv.LUNs, LUN{Cluster: l["cluster"], SVM: l["svm"], Volume: l["volume"], Name: l["lun"], Node: l["node"],
-			SerialHex: strings.ToLower(l["serial_hex"]), SizeBytes: sizes["l"+k]})
+			SerialHex: serialHex(l["serial_hex"], l["serial"]), SizeBytes: sizes["l"+k]})
 	}
 	sortInventory(inv)
 	return inv

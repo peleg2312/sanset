@@ -8,12 +8,12 @@ groups:
     rules:
       - annotations:
           description: The collector cannot read this source. Pages show older numbers for everything behind it. Check the Sources page for the error.
-          summary: '{{ $labels.source }} {{ $labels.instance }}: no successful pull for over 15 minutes'
+          summary: '{{ $labels.source }} {{ $labels.instance }}: no successful pull for 3 intervals'
         condition: C
         data:
           - datasourceUid: sanset-vm
             model:
-              expr: time() - max by (source, instance) (sanset_source_last_success_timestamp)
+              expr: (time() - max by (source, instance) (sanset_source_last_success_timestamp)) / (max by (source, instance) (clamp_min(3 * sanset_pull_interval_seconds, 900)) or max by (source, instance) (sanset_source_last_success_timestamp) * 0 + 900)
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -37,7 +37,7 @@ groups:
               conditions:
                 - evaluator:
                     params:
-                      - 900
+                      - 1
                     type: gt
               expression: B
               refId: C

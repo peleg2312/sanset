@@ -274,7 +274,8 @@ func (s *Syncer) finish(c config.Brain, b *Bundle, head *Commit, calls, n int64,
 		objects = len(s.st.Bundle.Files)
 	}
 	if !c.Demo {
-		metrics.RecordPull(metrics.PullResult{Source: "brain", Instance: c.Project, Duration: d, Objects: objects, Bytes: n, Calls: calls, Progress: 1, OK: err == nil})
+		metrics.RecordPull(metrics.PullResult{Source: "brain", Instance: c.Project, Duration: d, Objects: objects, Bytes: n, Calls: calls, Progress: 1, OK: err == nil,
+			Interval: c.Every.Duration + c.Every.Duration/10}) // with its jitter
 		if head != nil {
 			metrics.Gauge(fmt.Sprintf(`sanset_brain_commit_timestamp{instance=%q}`, c.Project), float64(head.CommittedAt.Unix()))
 		}

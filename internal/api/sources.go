@@ -183,6 +183,7 @@ func (s *Server) owners() []config.OwnerRule {
 // sign-in can be turned on or changed from Settings without a restart.
 func (s *Server) ApplyLive(c *config.Config) {
 	s.ApplyConfig(c)
+	s.applyAI(c.API.AI)
 	if rt := s.brainRuntime(); rt != nil {
 		rt.Apply(c.Brain)
 	}

@@ -21,7 +21,10 @@ import (
 )
 
 // ErrSettingsConflict: someone saved in between; read again and retry.
-var ErrSettingsConflict = errors.New("settings changed since you opened them; reload and try again")
+// The screen fetches the settings again on a conflict: a tab whose section
+// did not change keeps its unsaved edits, so reloading the page (which drops
+// them) is not the advice.
+var ErrSettingsConflict = errors.New("Someone else saved settings meanwhile. Check what this tab shows now and save again.")
 
 // SettingsStore keeps the Settings overlay (SANset's own config, never a
 // source's). Version is opaque: a hash or a Kubernetes resourceVersion.

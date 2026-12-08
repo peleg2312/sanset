@@ -119,7 +119,7 @@ func probeExport(file string, c *Capture) *Report {
 		r.Err = "parse: " + err.Error()
 		return r
 	}
-	var hostsWWN, wwns, hostsLUN, vmsHost, vmsDS, vmsRDM, dsNAA, dsSize int
+	var hostsWWN, wwns, hostsLUN, vmsHost, vmsDS, vmsRDM, dsNAA, dsSize, dsSpan, dsNotSAN int
 	for _, h := range e.ESX {
 		if len(h.PWWNs) > 0 {
 			hostsWWN++
@@ -144,6 +144,12 @@ func probeExport(file string, c *Capture) *Report {
 		if d.NAA != "" {
 			dsNAA++
 		}
+		if len(d.Extents) > 1 {
+			dsSpan++
+		}
+		if d.NotSAN != "" {
+			dsNotSAN++
+		}
 		if d.Size > 0 {
 			dsSize++
 		}
@@ -151,7 +157,7 @@ func probeExport(file string, c *Capture) *Report {
 	r.Objects = len(e.ESX) + len(e.VMs) + len(e.DS)
 	r.Note("hosts", fmt.Sprintf("%d, %d with HBA WWNs (%d WWNs), %d with LUNs", len(e.ESX), hostsWWN, wwns, hostsLUN))
 	r.Note("vms", fmt.Sprintf("%d, %d with a host, %d with a datastore, %d with RDMs", len(e.VMs), vmsHost, vmsDS, vmsRDM))
-	r.Note("datastores", fmt.Sprintf("%d, %d with an NAA, %d with a size", len(e.DS), dsNAA, dsSize))
+	r.Note("datastores", fmt.Sprintf("%d, %d with an NAA, %d with a size, %d on several devices (extents), %d not on a SAN device (NFS, vSAN)", len(e.DS), dsNAA, dsSize, dsSpan, dsNotSAN))
 	r.Note("vm datastore keys", kuparashit.FormsText(kuparashit.DatastoreForms(e.VMs))+" (VMs per key form; \"more than one\" = VMs listing several datastores)")
 	if len(e.ESX) > 0 && hostsWWN == 0 {
 		r.Note("HBA WWNs", "none: path mapping needs another source (UCS or MDS FLOGI)")

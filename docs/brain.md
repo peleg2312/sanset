@@ -183,7 +183,13 @@ No model involved: the team's own words and raw readings.
   `get_storage_group` / `get_port`, mds `show_interface_for`, powermax
   `find_wwpn`) and shows the raw answer with server, tool and time. Only on
   click, never on load, inside the server's budget. The buttons show only
-  when the server is used and offers the tool. Other tool names on site:
+  when the server is used and offers the tool. A read always names its
+  array or switch (`{array}`, `{switch}`, `{system}` in the mapping must be
+  filled, else it is refused): storage group names repeat across arrays.
+  The page waits at most 4 s for a server's tool list; a server that hangs
+  never holds the page, and its list keeps loading in the background (one
+  `tools/list` at a time per server, however many pages ask). Server
+  addresses show without their query string or user info. Other tool names on site:
 
 ```yaml
 brain:

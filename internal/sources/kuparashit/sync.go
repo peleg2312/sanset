@@ -1,9 +1,10 @@
 package kuparashit
 
 import (
-	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -29,13 +30,20 @@ type Syncer struct {
 
 	mu     sync.Mutex
 	guard  sources.Guard
-	prev   map[string]int // kind -> vCenters in the last good download
-	absent map[string]int // file name -> good fetches in a row without it
+	prev   map[string]int            // kind -> vCenters in the last good download
+	absent map[string]int            // file name -> good fetches in a row without it
+	counts map[string]map[string]int // kind -> vCenter -> items, last good sync
+	onDisk map[string]bool           // files on disk after the last good sync
 }
 
 // SyncResult says what one fetch did.
 type SyncResult struct {
+	// Downloads of this sync (nil items for a kind that was unchanged when
+	// all were). Not kept after the cycle: at site size they are hundreds of MB.
 	Downloads map[string]*Download
+	// Counts: kind -> vCenter -> items, of the files on disk now.
+	Counts    map[string]map[string]int
+	Unchanged bool     // the server said nothing changed; no file was read or written
 	Written   []string // vCenters whose file changed
 	Same      int      // files left as they were
 	Kept      []string // absent vCenters whose file is kept for now
@@ -48,10 +56,24 @@ func (r SyncResult) Changed() bool { return len(r.Written)+len(r.Removed) > 0 }
 // Objects is the number of items in all downloads.
 func (r SyncResult) Objects() int {
 	n := 0
-	for _, d := range r.Downloads {
-		n += d.Count()
+	for _, m := range r.Counts {
+		for _, c := range m {
+			n += c
+		}
 	}
 	return n
+}
+
+func countsOf(dl map[string]*Download) map[string]map[string]int {
+	out := map[string]map[string]int{}
+	for kind, d := range dl {
+		m := map[string]int{}
+		for vc, items := range d.Items {
+			m[vc] = len(items)
+		}
+		out[kind] = m
+	}
+	return out
 }
 
 func (s *Syncer) problem(kind, detail string) {
@@ -77,6 +99,7 @@ func (s *Syncer) Sync(ctx context.Context, fetch Fetch, progress func(done, tota
 		return res, err
 	}
 	have := s.files()
+	var unchanged []string
 	for i, kind := range Kinds {
 		d, err := fetch(ctx, kind)
 		if err != nil {
@@ -84,11 +107,38 @@ func (s *Syncer) Sync(ctx context.Context, fetch Fetch, progress func(done, tota
 			return res, fmt.Errorf("%s download: %w (nothing written)", kind, err)
 		}
 		res.Downloads[kind] = d
+		if d.Unchanged {
+			unchanged = append(unchanged, kind)
+		}
 		for _, p := range d.Problems {
 			s.problem("download_data", p)
 		}
 		if progress != nil {
 			progress(i+1, len(Kinds)+1)
+		}
+	}
+	// 304 to all three and the folder as the last sync left it: nothing to do.
+	if len(unchanged) == len(Kinds) && s.counts != nil && maps.Equal(have, s.onDisk) {
+		res.Unchanged, res.Same, res.Counts = true, len(have), s.counts
+		if progress != nil {
+			progress(len(Kinds)+1, len(Kinds)+1)
+		}
+		return res, nil
+	}
+	// Some changed: the files are rebuilt from all three, so the unchanged
+	// ones are asked for again in full (no items are kept between syncs).
+	for _, kind := range unchanged {
+		d, err := fetch(FullFetch(ctx), kind)
+		if err == nil && d.Unchanged {
+			err = fmt.Errorf("304 Not Modified to a request without validators")
+		}
+		if err != nil {
+			s.problem("download_failed", fmt.Sprintf("%s: %v; nothing written, last files kept", kind, err))
+			return res, fmt.Errorf("%s download: %w (nothing written)", kind, err)
+		}
+		res.Downloads[kind] = d
+		for _, p := range d.Problems {
+			s.problem("download_data", p)
 		}
 	}
 	// A sharp drop in vCenters (half or more gone) in any download is
@@ -116,9 +166,9 @@ func (s *Syncer) Sync(ctx context.Context, fetch Fetch, progress func(done, tota
 		s.prev[kind] = len(res.Downloads[kind].Items)
 	}
 
-	docs := Split(res.Downloads)
-	vcs := make([]string, 0, len(docs))
-	for vc := range docs {
+	groups := vcGroups(res.Downloads)
+	vcs := make([]string, 0, len(groups))
+	for vc := range groups {
 		vcs = append(vcs, vc)
 	}
 	sort.Strings(vcs)
@@ -130,12 +180,14 @@ func (s *Syncer) Sync(ctx context.Context, fetch Fetch, progress func(done, tota
 		}
 		written[name] = true
 		p := filepath.Join(s.Dir, name)
-		if old, err := os.ReadFile(p); err == nil && bytes.Equal(old, docs[vc]) {
+		// Streamed to a temporary file and renamed only when it differs.
+		changed, err := writeIfChanged(p, func(w io.Writer) error { return writeDoc(w, vc, groups[vc], res.Downloads) }, true)
+		if err != nil {
+			return res, fmt.Errorf("write %s: %w", p, err)
+		}
+		if !changed {
 			res.Same++
 			continue
-		}
-		if err := WriteFileAtomic(p, docs[vc]); err != nil {
-			return res, fmt.Errorf("write %s: %w", p, err)
 		}
 		res.Written = append(res.Written, vc)
 	}
@@ -167,6 +219,9 @@ func (s *Syncer) Sync(ctx context.Context, fetch Fetch, progress func(done, tota
 	}
 	sort.Strings(res.Kept)
 	sort.Strings(res.Removed)
+	s.counts = countsOf(res.Downloads)
+	s.onDisk = s.files()
+	res.Counts = s.counts
 	if progress != nil {
 		progress(len(Kinds)+1, len(Kinds)+1)
 	}

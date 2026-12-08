@@ -10,7 +10,7 @@ how it judges what it reads.
 | Thresholds | What is slow (ms and times normal) and the switch port and PowerMax front-end limits used by "Why is it slow" | Within a minute (cached answers age out) |
 | Capacity owners | The owner rules of the Capacity page, with a box to try a name | Within a minute |
 | Sign-in | AD URLs, domain, allowed group, admin group, base DN, CA file or no certificate check, StartTLS or plain LDAP. Save needs a test sign-in by a new admin (docs/signin.md) | Within a minute, no restart |
-| AI gateway | Gateway URL, model, key header, certificate check. No key is fine (the key file, if any, stays in config.yaml) | After the api pods restart |
+| AI gateway | Gateway URL, model, key header, certificate check. No key is fine (the key file, if any, stays in config.yaml) | Within a minute, no restart (answers already running finish on the old gateway) |
 | Brain | The team brain's GitLab repository (URL, project, branch, plugin and notes folders, CA), the read-only GitLab token (kept in the `<release>-brain` Secret, never here), Test, Sync now, what was found, and each brain MCP server on or off with its call budget (docs/brain.md) | Live, within a minute |
 | Metrics database | External VictoriaMetrics URL (empty = built-in). Harvest: its own database (default), its exporters, or SANset's database | Live, within a minute |
 | System | Version and upgrades: installed and previous version, upload an upgrade file and watch its steps, roll back, the last 30 upgrades (admins). Read only below it: session length, metrics URLs, topology source, MCP, where settings are saved | Upgrades: at once, no downtime. The rest: in Helm values |
@@ -23,7 +23,8 @@ Live, no helm. "Test connection" must pass before save (the api tests again on s
 - **No URL** (default): the built-in VictoriaMetrics on the 3 nodes. Nothing to set.
 - **External URL** (base, e.g. `http://vm01:8428`): the api reads from it. The collector also writes to it
   (`/api/v1/import/prometheus`), best effort with retry; the 5-minute re-emit fills gaps. The built-in keeps
-  getting every write, so going back is safe. The test reads the oldest `sanset_` sample of the last 28 days.
+  getting every write, so going back is safe. The leader also copies its own metrics there once a minute
+  (`sanset_pull_*`, last success, gap coverage, leader), so the Sources page and the Grafana pack work on it. The test reads the oldest `sanset_` sample of the last 28 days.
   Under 3 days of history it warns ("normal" needs 3 days; slow-VM checks use the plain ms limit until then).
   A warning does not block; the screen asks to confirm it before Save.
 - **Harvest, its database** is the default choice: SANset reads Harvest where Harvest already writes, never

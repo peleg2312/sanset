@@ -675,13 +675,38 @@ func (col *Collector) finish(r Result, t0 time.Time, c0 httpx.Stats, err error) 
 	return r, err
 }
 
+// PoolLabels gives each pool id the name SANset shows and puts in the
+// "pool" metric label: the pool name, or "PD/pool" where that name is used in
+// more than one protection domain of the system (PowerFlex keeps pool names
+// unique per protection domain only). Without it two pools named SP1 wrote
+// one series, each overwriting the other's capacity and rebuild numbers.
+func (inv *Inventory) PoolLabels() map[string]string {
+	pds := map[string]map[string]bool{} // pool name -> protection domains using it
+	for _, p := range inv.Pools {
+		if pds[p.Name] == nil {
+			pds[p.Name] = map[string]bool{}
+		}
+		pds[p.Name][p.PDID] = true
+	}
+	pdName := map[string]string{}
+	for _, d := range inv.PDs {
+		pdName[d.ID] = cmpOr(d.Name, d.ID)
+	}
+	out := make(map[string]string, len(inv.Pools))
+	for _, p := range inv.Pools {
+		name := cmpOr(p.Name, p.ID)
+		if len(pds[p.Name]) > 1 {
+			name = cmpOr(pdName[p.PDID], cmpOr(p.PDID, "?")) + "/" + name
+		}
+		out[p.ID] = name
+	}
+	return out
+}
+
 // Samples turns a statistics answer into samples.
 func Samples(inv *Inventory, st Stats, now time.Time) []metrics.Sample {
 	var out []metrics.Sample
-	poolName := map[string]string{}
-	for _, p := range inv.Pools {
-		poolName[p.ID] = p.Name
-	}
+	poolName := inv.PoolLabels()
 	for _, v := range inv.Volumes {
 		props := st["Volume"][v.ID]
 		if props == nil {
@@ -710,7 +735,7 @@ func Samples(inv *Inventory, st Stats, now time.Time) []metrics.Sample {
 		if props == nil {
 			continue
 		}
-		labels := []metrics.Label{metrics.L("instance", inv.Name), metrics.L("system", inv.System), metrics.L("pool", p.Name)}
+		labels := []metrics.Label{metrics.L("instance", inv.Name), metrics.L("system", inv.System), metrics.L("pool", poolName[p.ID])}
 		for _, c := range poolCapacity(props) {
 			out = append(out, metrics.NewSample(c.name, c.bytes, now, labels...))
 		}
@@ -767,12 +792,13 @@ func poolCapacity(props map[string]json.RawMessage) []capSample {
 // healing itself" check.
 func poolActivity(inv *Inventory, st Stats, now time.Time) []metrics.Sample {
 	var out []metrics.Sample
+	poolName := inv.PoolLabels()
 	for _, p := range inv.Pools {
 		props := st["StoragePool"][p.ID]
 		if props == nil {
 			continue
 		}
-		labels := []metrics.Label{metrics.L("instance", inv.Name), metrics.L("system", inv.System), metrics.L("pool", p.Name)}
+		labels := []metrics.Label{metrics.L("instance", inv.Name), metrics.L("system", inv.System), metrics.L("pool", poolName[p.ID])}
 		rate := func(keys ...string) (iops, bps float64, ok bool) {
 			for _, k := range keys {
 				var b BWC
@@ -818,12 +844,9 @@ func diskLatency(inv *Inventory, st Stats, now time.Time) []metrics.Sample {
 	if len(st["Device"]) == 0 {
 		return nil
 	}
-	sdsName, poolName := map[string]string{}, map[string]string{}
+	sdsName, poolName := map[string]string{}, inv.PoolLabels()
 	for _, s := range inv.SDSs {
 		sdsName[s.ID] = s.Name
-	}
-	for _, p := range inv.Pools {
-		poolName[p.ID] = p.Name
 	}
 	type key struct{ sds, pool, dir string }
 	worst := map[key]float64{}

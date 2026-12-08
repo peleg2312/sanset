@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -202,17 +203,32 @@ func TestReloadRestartsOnlyChangedSources(t *testing.T) {
 		}
 	}
 	waitFor("ocp-1,ocp-2")
+	metrics.RecordPull(metrics.PullResult{Source: "openshift", Instance: "ocp-1", OK: true})
+	metrics.RecordPull(metrics.PullResult{Source: "openshift", Instance: "ocp-2", OK: true})
+	onMetrics := func(inst string) bool {
+		var b bytes.Buffer
+		metrics.WritePrometheus(&b)
+		return strings.Contains(b.String(), `sanset_source_last_success_timestamp{source="openshift",instance="`+inst+`"}`)
+	}
 
 	n := *cfg
 	n.Sources = []config.Source{mk("ocp-2", "https://b"), mk("ocp-3", "https://c")}
 	c.Reload(&n)
 	waitFor("ocp-2,ocp-3")
+	// A removed source would otherwise fire SansetSourceStale for as long as the pod lives.
+	if onMetrics("ocp-1") || !onMetrics("ocp-2") {
+		t.Errorf("after removing ocp-1: ocp-1 on /metrics %v (want false), ocp-2 %v (want true)", onMetrics("ocp-1"), onMetrics("ocp-2"))
+	}
 
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("lead did not return after cancel")
+	}
+	// A replica that stops leading keeps no per-source values of its term.
+	if onMetrics("ocp-2") {
+		t.Error("ocp-2 still on /metrics after leadership ended")
 	}
 }
 

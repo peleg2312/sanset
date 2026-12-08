@@ -142,7 +142,7 @@ func TestPowerFlexImpactWithFC(t *testing.T) {
 
 // Pool names repeat across protection domains (SP1 in PD1 and in PD2): a
 // window in PD1 must not count PD2's volumes, and "system/SP1" must not
-// silently pick one domain.
+// silently pick one domain. Volumes show their pool as PD/pool then.
 func TestPowerFlexImpactSamePoolName(t *testing.T) {
 	ctx := context.Background()
 	s := pfImpactEstate(t, func(p *powerflex.Inventory) {
@@ -162,14 +162,15 @@ func TestPowerFlexImpactSamePoolName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pf := im.PowerFlex; pf.Verdict != PFCheckFirst || len(pf.Domains) != 1 || pf.Domains[0].PD != "PD2" || pf.Volumes != 1 || pf.VolumeList[0] != "pflex-01/SP1/v7" {
+	if pf := im.PowerFlex; pf.Verdict != PFCheckFirst || len(pf.Domains) != 1 || pf.Domains[0].PD != "PD2" || pf.Volumes != 1 || pf.VolumeList[0] != "pflex-01/PD2/SP1/v7" ||
+		len(pf.Reasons) == 0 || !strings.HasPrefix(pf.Reasons[0], "pflex-01/PD2/SP1: already degraded") {
 		t.Errorf("PD2/SP1: %+v", pf)
 	}
 	im, err = s.ImpactMany(ctx, []Element{{"sds", "pflex-01/sds-1"}, {"sds", "pflex-01/sds-2"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pf := im.PowerFlex; pf.Verdict != PFLoseAccess || pf.Volumes != 1 || pf.VolumeList[0] != "pflex-01/SP1/v6" {
+	if pf := im.PowerFlex; pf.Verdict != PFLoseAccess || pf.Volumes != 1 || pf.VolumeList[0] != "pflex-01/PD1/SP1/v6" {
 		t.Errorf("two SDSs of PD1 counted PD2's volumes: %+v", pf)
 	}
 }
