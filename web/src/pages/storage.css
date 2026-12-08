@@ -417,3 +417,8 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 .wi-caveats { border-left: 3px solid var(--warning); }
 .wi-caveats .pb { padding-top: 8px; padding-bottom: 8px; }
 .wi-nomatch { margin: 4px 0 0; }
+/* ux-sweep i-ops */
+.ck-maint-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0 0 10px; font-size: 13px; color: var(--ink-2); }
+.ck-maint-line > a { margin-left: auto; font-size: 12.5px; color: var(--muted); text-decoration: none; }
+.ck-maint-line > a:hover { color: var(--ink); text-decoration: underline; }
+.ck-maint-at { scroll-margin-top: 76px; margin-top: 12px; }
