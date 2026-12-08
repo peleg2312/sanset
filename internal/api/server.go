@@ -28,6 +28,7 @@ import (
 	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -35,6 +36,7 @@ import (
 type Server struct {
 	Snaps   *Snapshots
 	Metrics *VMClient // nil: latency endpoints answer 503; Routes = MetricsRoutes()
+	noise   noiseJob  // the alert noise review (alerts.go)
 
 	metricsRoutes metrics.Routes      // external VictoriaMetrics, Harvest's database (Settings)
 	metricsMu     sync.Mutex          // guards metricsLive
@@ -67,6 +69,8 @@ type Server struct {
 	Brain *BrainConf
 	// Settings is the Settings screen (view and change SANset's own config); nil: off.
 	Settings *SettingsConf
+	// Incidents groups problems into incidents (api.incidents); nil: off.
+	Incidents *IncidentConf
 	// Version is this binary's version (`sanset version`); "" shows as dev.
 	Version string
 	// Upgrade is the upload and status on Settings > System. nil: built from
@@ -106,7 +110,13 @@ type Server struct {
 	flowCache     cache[*flowSet]
 	trendCache    cache[map[string][][2]float64] // flow ECT trends per page of initiators and range
 	insCache      cache[*insightsResp]
+	seasCache     cache[map[string]Normal] // hour-of-week normals of groups and volumes (anomaly.go)
+	surgeCache    cache[*surgesResp]       // capacity surges (surge.go)
+	pvcCache      cache[*pvcFullResp]      // PVC fullness (pvcfull.go)
 	neighCache    cache[*neighboursResp]
+	outCache      cache[*outliersResp]   // peer outliers (outliers.go)
+	shareCache    cache[*sharedResp]     // what the slow VMs share (bubbleup.go)
+	contCache     cache[*contentionResp] // who is hurting it (contention.go)
 	congCache     cache[*congestionResp]
 	opticsCache   cache[*opticsResp]
 	replCache     cache[*replSet]
@@ -125,8 +135,9 @@ type Server struct {
 	findCache   snapCache[[]topology.Finding]
 	checkGen    uint64 // bumped when CheckIgnores change; under srcMu
 	srcMu       sync.Mutex
-	reportCache cache[*Report] // the daily report, per day and snapshot (10 minutes)
-	briefCache  cache[*Brief]  // the morning brief, per window and snapshot (5 minutes)
+	reportCache cache[*Report]       // the daily report, per day and snapshot (10 minutes)
+	briefCache  cache[*Brief]        // the morning brief, per window and snapshot (5 minutes)
+	emsCache    cache[[]ontap.Event] // ONTAP EMS events, per window (ontapevents.go)
 
 	warmMu  sync.Mutex
 	warmReq chan struct{} // a warm pass now (settings changed); see warmSoon
@@ -189,6 +200,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/diagnosis", s.diagnose)
 	mux.HandleFunc("GET /api/estate", s.estate)
 	mux.HandleFunc("GET /api/estate/slow", s.slowList)
+	mux.HandleFunc("GET /api/estate/slow/shared", s.slowShared)
+	mux.HandleFunc("GET /api/outliers", s.outliers)
+	mux.HandleFunc("GET /api/contention", s.contention)
 	mux.HandleFunc("GET /api/groupstats", s.groupStats)
 	mux.HandleFunc("GET /api/fabric/health", s.fabricHealth)
 	mux.HandleFunc("GET /api/fabric/congestion", s.congestion)
@@ -266,11 +280,14 @@ func (s *Server) Handler() http.Handler {
 	})
 	s.ocpRoutes(mux)
 	mux.HandleFunc("GET /api/changes", s.snap(s.changes))
+	mux.HandleFunc("GET /api/ontap/events", s.ontapEvents)
 	mux.HandleFunc("GET /api/checks", s.snap(s.checks))
 	mux.HandleFunc("GET /api/checks/{id}", s.snap(s.checkFindings))
 	mux.HandleFunc("GET /api/insights", s.insights)
 	mux.HandleFunc("GET /api/neighbours", s.neighbours)
 	mux.HandleFunc("GET /api/capacity", s.capacity)
+	mux.HandleFunc("GET /api/capacity/surges", s.surges)
+	mux.HandleFunc("GET /api/ocp/pvcfull", s.pvcFull)
 	s.capRoutes(mux)
 	mux.HandleFunc("GET /api/heatmap", s.heatmap)
 	mux.HandleFunc("GET /api/sources", s.sources)
@@ -315,9 +332,17 @@ func (s *Server) Handler() http.Handler {
 		sha, loaded := s.Snaps.Info()
 		fmt.Fprintf(w, "ok version=%s topology_schema=%d snapshot_schema=%d snapshot=%s loaded=%s\n", vi["version"], vi["topology_schema"], vi["snapshot_schema"], short(sha), loaded.UTC().Format(time.RFC3339))
 	})
-	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) { metrics.WritePrometheus(w) })
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		metrics.WritePrometheus(w)
+		s.writeIncidentMetrics(w)
+	})
+	mux.HandleFunc("GET /api/incidents", s.incidentsList)
+	mux.HandleFunc("GET /api/incidents/{id}", s.incidentGet)
+	// Grafana's webhook contact point: its own token, not a sign-in (auth.Guard lets it through).
+	mux.HandleFunc("POST /api/alerts/grafana", s.alertsGrafana)
 	s.aiRoutes(mux)
 	s.brainRoutes(mux)
+	s.alertRoutes(mux)
 	s.planRoutes(mux)
 	s.routes = mux
 	if s.MCP != nil {
@@ -415,6 +440,14 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 		q := fmt.Sprintf(`max(%s%s)`, m, sel)
 		loads[i] = func() { res[i], errs[i] = s.Metrics.QueryRange(ctx, q, end.Add(-rng), end, step) }
 	}
+	// The VM's hour-of-week normal over the range (anomaly.go): stored
+	// hourly by the collector, so the band is two small reads.
+	var normSer [2][]Series
+	id := strconv.Quote(vmKey(r.PathValue("vc"), r.PathValue("name")))
+	for i, m := range []string{NormalMetric, NormalStdMetric} {
+		q := fmt.Sprintf(`max(%s{kind="vm",id=%s})`, m, id)
+		loads = append(loads, func() { normSer[i], _ = s.Metrics.QueryRange(ctx, q, end.Add(-rng), end, step) })
+	}
 	parallel(loads...)
 	out := map[string][]Series{}
 	for i, m := range names {
@@ -423,6 +456,9 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out[m] = res[i]
+	}
+	if band := normalBand(normSer[0], normSer[1], lim()); band != nil {
+		out["normal"], out["band_high"] = band[:1], band[1:]
 	}
 	writeJSON(w, map[string]any{"Range": rng.String(), "Step": step.String(), "Series": out})
 }

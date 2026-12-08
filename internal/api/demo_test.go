@@ -594,6 +594,54 @@ func TestDemoDiagnosis(t *testing.T) {
 	}
 }
 
+// The demo's ESXi multipath records break each multipath check on its
+// planted host, and its ONTAP EMS events reach the events API.
+func TestDemoMultipathAndEMS(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a demo estate")
+	}
+	e := demo.Build(demo.Scale{VCenters: 3, Hosts: 160, VMs: 2400})
+	db := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := topology.Build(context.Background(), db, e.Exports, e.Inputs); err != nil {
+		t.Fatal(err)
+	}
+	vm := httptest.NewServer(&demo.Metrics{E: e})
+	defer vm.Close()
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(db); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
+	planted := e.MPPlanted()
+	if len(planted) != 6 {
+		t.Fatalf("planted %v", planted)
+	}
+	for check, host := range planted {
+		var res struct {
+			Rows []struct{ Object, Detail string }
+		}
+		if code := get(t, h, "/api/checks/"+check, &res); code != 200 {
+			t.Fatalf("%s: %d", check, code)
+		}
+		found := false
+		for _, r := range res.Rows {
+			found = found || r.Object == host
+		}
+		if !found {
+			t.Errorf("%s: planted host %s not among %+v", check, host, res.Rows)
+		}
+	}
+	var ev ontapEventsResp
+	if code := get(t, h, "/api/ontap/events?since=7d", &ev); code != 200 || ev.Total < 4 || ev.Active < 1 {
+		t.Fatalf("events %d: %+v", code, ev)
+	}
+	for _, x := range ev.Items {
+		if x.Name == "fcp.link.down" && (x.Cleared.IsZero() || x.Active) {
+			t.Errorf("fcp.link.down should be cleared: %+v", x)
+		}
+	}
+}
+
 // TestDemoCapacityBreakdown runs the storage group and owner breakdown at
 // site scale (36k VMs, every PowerMax device and PowerFlex volume) and checks
 // owners come from the group name, the rest from who uses it.

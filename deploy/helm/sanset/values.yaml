@@ -156,6 +156,14 @@ api:
   settings:
     enabled: true
     editors: admins   # admins | everyone (labs without sign-in) | nobody
+  # Incidents (docs/incidents.md): history in the ConfigMap <release>-incidents
+  # (made once, kept), shared by the api replicas; the api may get and update
+  # that one ConfigMap. Grafana's webhook contact point posts to
+  # /api/alerts/grafana with the token in this key of credentials.existingSecret
+  # ("" = the webhook is off; incidents still come from SANset's own signals).
+  incidents:
+    enabled: true
+    webhookTokenKey: ""   # e.g. grafana-webhook-token
   # More keys of credentials.existingSecret the api mounts at
   # /etc/sanset/secrets (for files set on the Settings screen). The keys
   # named by config.api.ai.key_file and config.api.mcp.tokens_file, and the
@@ -305,6 +313,10 @@ harvest:
   zapiFallback: true
   restSchedule: 1h
   perfSchedule: 5m
+  # ONTAP EMS events (LUN/volume offline, volume full, port down, ARP...)
+  # for What changed and "why is it slow" (docs/ems.md). Harvest's default
+  # template and interval; do not shorten it, every poll reads ONTAP's log.
+  ems: false
   jitter: 1m
   restObjects:
     Aggregate: aggr.yaml

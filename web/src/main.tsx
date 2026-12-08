@@ -59,6 +59,9 @@ const ReplicationPage = page(pages.ReplicationPage, "ReplicationPage");
 const SwitchHealthPage = page(pages.SwitchHealthPage, "SwitchHealthPage");
 const HealthPage = page(pages.HealthPage, "HealthPage");
 const ReportPage = page(pages.ReportPage, "ReportPage");
+const IncidentsPage = page(pages.IncidentsPage, "IncidentsPage");
+const IncidentPage = page(pages.IncidentsPage, "IncidentPage");
+const AlertsPage = page(pages.AlertsPage, "AlertsPage");
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -80,6 +83,8 @@ const render = () => createRoot(document.getElementById("root")!).render(
             <Route element={<Layout />}>
               <Route index element={<Home />} />
               <Route path="ask" element={<AskPage />} />
+              <Route path="incidents" element={<IncidentsPage />} />
+              <Route path="incidents/:id" element={<IncidentPage />} />
               <Route path="vms" element={<VmList />} />
               <Route path="vms/:vc/:name" element={<VmPage />} />
               <Route path="hosts/:vc/:name" element={<HostPage />} />
@@ -104,6 +109,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="report" element={<ReportPage />} />
               <Route path="sources" element={<SourcesPage />} />
               <Route path="reclaim" element={<ReclaimPage />} />
+              <Route path="alerts" element={<AlertsPage />} />
               <Route path="settings" element={<SettingsPage />} />
               <Route path="*" element={<NotFound />} />
             </Route>

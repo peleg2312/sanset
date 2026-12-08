@@ -116,7 +116,8 @@ Per download (kind esx, vm or ds):
 vCenter keys tried: `vc, vcenter, vCenter, vc_name, vcenter_name, vcName`.
 Name keys: esx `name, hostname, esx, host, esx_name`; vm `name, vm, vm_name, vmname`
 (never `hostname`: on a VM that is its host); ds `name, ds, datastore, ds_name`.
-Item fields as in the export files: esx `pwwns, luns, cluster, fi`; vm
+Item fields as in the export files: esx `pwwns, luns, cluster, fi` (plus optional multipath and HBA
+records, [multipath.md](multipath.md)); vm
 `hostname, datastore, naas`; ds `naa, size, cluster`.
 An unknown shape fails with the top-level keys it saw.
 
@@ -161,7 +162,10 @@ Assumptions to confirm:
 6. VM names are unique per vCenter (shape c needs names unique across all vCenters).
 7. Each download is complete in one answer, or pages with a next link (see Paging).
 8. A download of all vCenters answers in under 2 minutes to the first byte.
-9. Does a VM row list every datastore of the VM, and under which key? The probe note
+9. Per-LUN multipathing (path policy, IOPS limit, SATP, queue depth, path states) and HBA model, driver and
+   firmware per host: present at all, and under which keys? See [multipath.md](multipath.md) for the forms
+   accepted; the probe's `multipath` note says what came.
+10. Does a VM row list every datastore of the VM, and under which key? The probe note
    `vm datastore keys` counts VMs per key form and VMs with more than one.
 10. What `naa` holds for a VMFS on several extents (a list? the head only?) and for
     NFS / vSAN datastores. The probe note `datastores` counts both.

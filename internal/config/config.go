@@ -82,6 +82,22 @@ type API struct {
 	Settings Settings `yaml:"settings"`
 	// Upgrade is the upload and status of upgrades on Settings > System.
 	Upgrade Upgrade `yaml:"upgrade"`
+	// Incidents groups problems into incidents (docs/incidents.md).
+	Incidents Incidents `yaml:"incidents"`
+}
+
+// Incidents is where incident history is kept and the Grafana webhook token.
+type Incidents struct {
+	Disabled bool `yaml:"disabled"` // true: no incidents page, series or webhook
+	// ConfigMap keeps the history, shared by the api replicas (the chart
+	// sets it, with a Role that may update only this ConfigMap). Empty:
+	// File is written directly (one api replica or dev).
+	ConfigMap string `yaml:"configmap"`
+	Namespace string `yaml:"namespace"` // default: the pod's own namespace
+	File      string `yaml:"file"`      // default <snapshot_dir>/incidents.state
+	// WebhookTokenFile holds the token(s) Grafana's webhook contact point
+	// sends (one per line, a mounted Secret). Empty: the webhook is off.
+	WebhookTokenFile string `yaml:"webhook_token_file"`
 }
 
 // MCP serves SANset's read-only tools to AI clients (the Claude Code brain)
@@ -203,6 +219,9 @@ type Collector struct {
 	RefillMax     Duration    `yaml:"refill_max"`     // default 24h
 	Reemit        Duration    `yaml:"reemit"`         // default 5m
 	TopologyGap   Duration    `yaml:"topology_gap"`   // least time between two rebuilds once the first is built; default 5m
+	// MinQueueDepth: the ESXi device queue depth below which the
+	// mp_queue_depth check flags a LUN (docs/multipath.md). Default 32.
+	MinQueueDepth int `yaml:"min_queue_depth"`
 	// TopologyWarmup: a collector that just took the lease and already has a
 	// topology.db on disk waits this long before its first build, so the
 	// sources refresh its inventory first (the standby's is stale). Default 6m.
@@ -239,6 +258,39 @@ type Source struct {
 	MDS       MDSOptions       `yaml:"mds,omitempty"`
 	UCS       UCSOptions       `yaml:"ucs,omitempty"`
 	Kup       KupOptions       `yaml:"kuparashit,omitempty"`
+	OCP       OCPOptions       `yaml:"openshift,omitempty"`
+}
+
+// OCPOptions: the cluster's Prometheus or Thanos querier, read for PVC
+// fullness (kubelet_volume_stats_used_bytes / capacity_bytes, two read-only
+// queries every 15 minutes). Empty ThanosURL: no PVC fullness.
+type OCPOptions struct {
+	// ThanosURL, e.g. https://thanos-querier-openshift-monitoring.apps.ocp1.local
+	ThanosURL string `yaml:"thanos_url,omitempty"`
+	// ThanosTokenFile / ThanosTokenEnv: a token allowed to read metrics
+	// (cluster-monitoring-view). Unset: the source's own token.
+	ThanosTokenFile string `yaml:"thanos_token_file,omitempty"`
+	ThanosTokenEnv  string `yaml:"thanos_token_env,omitempty"`
+}
+
+// ThanosToken is the token for the Thanos querier.
+func (s Source) ThanosToken() (string, error) {
+	o := s.OCP
+	switch {
+	case o.ThanosTokenFile != "":
+		b, err := os.ReadFile(o.ThanosTokenFile)
+		if err != nil {
+			return "", fmt.Errorf("source %s: %w", s.Name, err)
+		}
+		return strings.TrimRight(string(b), "\r\n"), nil
+	case o.ThanosTokenEnv != "":
+		v, ok := os.LookupEnv(o.ThanosTokenEnv)
+		if !ok {
+			return "", fmt.Errorf("source %s: env %s is not set", s.Name, o.ThanosTokenEnv)
+		}
+		return v, nil
+	}
+	return s.Password()
 }
 
 // KupOptions tune the kuparashit API pull. Its shape and sign-in are not

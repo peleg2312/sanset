@@ -8,5 +8,6 @@ secrets/
 /web/dist/*
 !/web/dist/.keep
 /web/dist-demo/
+/sanset
 /sanset-wasm
 /sanset

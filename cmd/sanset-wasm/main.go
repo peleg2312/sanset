@@ -25,6 +25,7 @@ import (
 	"github.com/peleg2312/sanset/internal/brain"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/demo"
+	"github.com/peleg2312/sanset/internal/incidents"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -136,6 +137,10 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 	s.Brain = &api.BrainConf{Runtime: rt, Token: func() string { return "" }}
 	s.Settings = &api.SettingsConf{Demo: true, Store: &api.MemStore{}, Apply: func(c *config.Config) { s.ApplyConfig(c); rt.Apply(c.Brain) },
 		Base: func() (*config.Config, error) { return base, nil }}
+	// Incidents: a week of made-up history in this tab's memory; the live
+	// cycle then groups the demo's root causes on the first visit.
+	s.Incidents = &api.IncidentConf{Engine: &incidents.Engine{Store: &api.MemStore{}, Self: "demo"}, Tokens: []string{"demo"},
+		Seed: e.IncidentHistory(time.Now())}
 	handler = s.Handler()
 	return fmt.Sprintf("ready in %.1fs", time.Since(t0).Seconds()), nil
 }

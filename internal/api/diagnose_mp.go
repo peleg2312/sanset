@@ -1,0 +1,108 @@
+package api
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// The ESXi host's multipathing for the VM's devices (docs/multipath.md):
+// path policy, round robin IOPS limit, SATP, path states and queue depth,
+// as the kuparashit esx export gives them. Nothing is read when the export
+// has no records: the step is left out and "cannot see" says so.
+
+// mpExpectSATP is the SATP each array wants.
+var mpExpectSATP = map[string]string{"PowerMax": "VMW_SATP_SYMM", "NetApp": "VMW_SATP_ALUA"}
+
+// mpNeedsRR: arrays whose LUNs should be on Round Robin (PowerFlex only
+// when ESXi multipaths it, i.e. over FC or iSCSI rather than the SDC).
+func mpNeedsRR(r topology.MPRow) bool {
+	return r.Platform == "PowerMax" || r.Platform == "NetApp" || r.Platform == "PowerFlex" && r.Paths > 1
+}
+
+// mpItem builds one device's checks.
+func mpItem(r topology.MPRow) DiagItem {
+	short := strings.TrimPrefix(r.PSP, "VMW_PSP_")
+	pol := Check{Label: "Path policy", Unit: "text", State: "nodata", Note: "not in the export"}
+	if r.PSP != "" {
+		pol.State, pol.Note = "ok", short
+		if r.PSP == "VMW_PSP_RR" && r.RRIOPS >= 0 {
+			pol.Note = fmt.Sprintf("RR, IOPS %d", r.RRIOPS)
+		}
+		switch {
+		case mpNeedsRR(r) && r.PSP != "VMW_PSP_RR":
+			pol.State, pol.Note = "bad", short+": one path carries all I/O"
+		case r.Platform == "PowerMax" && r.PSP == "VMW_PSP_RR" && r.RRIOPS >= 0 && r.RRIOPS != 1:
+			pol.State, pol.Note = "warn", fmt.Sprintf("RR, IOPS %d (Dell: 1)", r.RRIOPS)
+		}
+	}
+	paths := Check{Label: "Paths", Unit: "text", State: "nodata", Note: "not in the export"}
+	if r.Paths >= 0 || r.Active >= 0 {
+		var parts []string
+		for _, x := range []struct {
+			n    int
+			what string
+		}{{r.Active, "active"}, {r.Standby, "standby"}, {r.Dead, "dead"}} {
+			if x.n > 0 {
+				parts = append(parts, fmt.Sprintf("%d %s", x.n, x.what))
+			}
+		}
+		if len(parts) == 0 {
+			parts = []string{fmt.Sprintf("%d", r.Paths)}
+		}
+		paths.State, paths.Note = "ok", strings.Join(parts, ", ")
+		if r.Dead > 0 {
+			paths.State = "bad"
+		} else if r.Platform == "PowerMax" && r.Standby > 0 {
+			paths.State = "warn"
+		}
+	}
+	satp := Check{Label: "SATP", Unit: "text", State: "nodata", Note: "not in the export"}
+	if r.SATP != "" {
+		satp.State, satp.Note = "ok", strings.TrimPrefix(r.SATP, "VMW_SATP_")
+		if want := mpExpectSATP[r.Platform]; want != "" && r.SATP != want {
+			satp.State, satp.Note = "warn", satp.Note+" (want "+strings.TrimPrefix(want, "VMW_SATP_")+")"
+		}
+	}
+	qd := Check{Label: "Queue depth", Unit: "text", State: "nodata", Note: "not in the export"}
+	if r.QueueDepth >= 0 {
+		qd.State, qd.Note = "ok", fmt.Sprint(r.QueueDepth)
+		if r.QueueDepth < topology.DefaultMinQueueDepth {
+			qd.State, qd.Note = "warn", fmt.Sprintf("%d (under %d)", r.QueueDepth, topology.DefaultMinQueueDepth)
+		}
+	}
+	it := DiagItem{Name: r.NAA, Sub: strings.TrimSpace(r.Platform + " LUN"), Link: "/luns/" + r.NAA, Checks: []Check{pol, paths, satp, qd}}
+	it.Status = worst(it.Checks)
+	return it
+}
+
+// mpHop is the step for the VM's devices on its host; nil without records.
+func (s *Server) mpHop(ctx context.Context, t *topology.Snapshot, d *topology.VMDetail) *DiagHop {
+	if t == nil || d.Host == "" {
+		return nil
+	}
+	naas := append([]string{}, d.RDMs...)
+	if d.DatastoreNAA != "" {
+		naas = append(naas, d.DatastoreNAA)
+	}
+	if len(naas) == 0 {
+		return nil
+	}
+	rows, err := t.HostPaths(ctx, d.VC, d.Host, naas)
+	if err != nil || len(rows) == 0 {
+		return nil
+	}
+	h := &DiagHop{Key: "host-mp", Layer: "ESXi multipathing on " + d.Host}
+	keys := make([]string, 0, len(rows))
+	for k := range rows {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		h.Items = append(h.Items, mpItem(rows[k]))
+	}
+	return h
+}

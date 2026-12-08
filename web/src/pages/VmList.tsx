@@ -1,9 +1,10 @@
+import { SlowShared } from "../components/Analysis";
 import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { slowListFilteredQ, slowListQ } from "../queries";
-import { api, enc, fmtTime, ms, num, platformName, platformOf, qs, ratio, shortNAA, type Estate, type HostRow, type Summary, type VMRow } from "../api";
+import { api, arrayLabel, enc, fmtTime, ms, num, platformName, platformOf, qs, ratio, shortNAA, type Estate, type HostRow, type Summary, type VMRow } from "../api";
 import { PagedTable, rowStat, useFillTop, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { loadStats, StatIOPS, StatLine, StatRead, StatWrite } from "../components/Stats";
@@ -23,9 +24,9 @@ const fabricCell = (r: VMRow) =>
 const vmCol = createColumnHelper<VMRow>();
 /** VM numbers are keyed by vCenter and name: names repeat across vCenters. */
 const vmStatKey = (v: { VC: string; Name: string }) => `${v.VC}/${v.Name}`;
-const vmStatRef = (v: VMRow) => ["vm", vmStatKey(v)] as const;
+export const vmStatRef = (v: VMRow) => ["vm", vmStatKey(v)] as const;
 
-const vmColumns = [
+export const vmColumns = [
   vmCol.accessor("Name", { id: "name", header: "VM", size: 150, cell: (c) => (
     <span><a href={href(`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a></span>
   ) }),
@@ -45,7 +46,7 @@ const vmColumns = [
   vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 110 }),
 ] as never[];
 // Under 1280 px: no Read latency or vCenter column (the cluster filter names the vCenter).
-const vmNarrow = vmColumns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "vc");
+export const vmNarrow = vmColumns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "vc");
 // No Aria: no latency or IOPS columns (they would all read "not known").
 // No switch or UCS: no Fabrics column (every row would read "not known").
 const ariaCols = ["lat", "rlat", "spark", "iops"];
@@ -125,7 +126,9 @@ export function VmList() {
   const show = sp.get("slow") === "1" ? "slow" : sp.get("problems") === "1" ? "problems" : "";
   // One cause from "Slow VMs by cause": the slow list keeps only its VMs.
   const cause = show === "slow" ? sp.get("cause") ?? "" : "";
-  const f = { q, vc: sp.get("vc") ?? "", cluster: sp.get("cluster") ?? "", host: sp.get("host") ?? "", rdm: sp.get("rdm") === "1", problems: show === "problems" };
+  // array and minlat come from Ask ("VMs on array X slower than 10 ms"): pills that only remove themselves.
+  const f = { q, vc: sp.get("vc") ?? "", cluster: sp.get("cluster") ?? "", host: sp.get("host") ?? "", rdm: sp.get("rdm") === "1", problems: show === "problems",
+    array: sp.get("array") ?? "", minlat: sp.get("minlat") ?? "" };
   const pr = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) }).data?.Present;
   const aria = has(pr, ["Aria"]), mds = has(pr, ["MDS"]);
   const sort = sp.get("sort") ?? (view === "vms" && aria ? "-lat" : "name");
@@ -169,7 +172,7 @@ export function VmList() {
     setSp(n);
   };
   const clear = () => setSp(new URLSearchParams(sp.get("sort") ? { sort: sp.get("sort")! } : {}), { replace: true });
-  const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show);
+  const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show || f.array || f.minlat);
   const causeRow = cause ? (est.data?.Causes ?? []).find((c) => c.Key === cause) : undefined;
   const causeLabel = causeRow ? causeName(causeRow).join(", ") : cause;
   const sorts = view === "vms" ? vmSorts.filter(([k]) => (aria || !["-lat", "-rlat", "-iops"].includes(k)) && (k !== "fabrics" || mds || has(pr, ["UCS"]))) : hostSorts;
@@ -235,6 +238,8 @@ export function VmList() {
         )}
         {view === "vms" && show !== "slow" && <Toggle on={f.rdm} onChange={(v) => set("rdm", v ? "1" : "")} label="Has RDMs" />}
         {f.host && <Remove label={`Host ${f.host}`} onRemove={() => set("host", "")} />}
+        {f.array && <Remove label={`On ${arrayLabel(f.array)}`} onRemove={() => set("array", "")} />}
+        {f.minlat && <Remove label={`Writes ≥ ${f.minlat} ms`} onRemove={() => set("minlat", "")} />}
         {cause && <Remove label={causeLabel} onRemove={() => set("cause", "")} />}
         {active && <button type="button" className="linkish" onClick={clear}>Clear</button>}
       </section>
@@ -316,6 +321,7 @@ function SlowTable({ wide, est, q, vc, cluster, cause, onClear }: { wide: boolea
   };
   return (
     <div>
+      {!onClear && <SlowShared />}
       <p className="note pt-count">{num(e.SlowTotal)} slow VMs: write ≥ {e.SlowMs} ms and ≥ ×{e.SlowRatio} their 4-week normal{e.SlowTotal > listed ? ` · slowest ${num(listed)} shown` : ""}{rows.length !== listed ? ` · ${num(rows.length)} match` : ""}
         {!!e.SlowOutside && <span className="warn" title="Aria reports them, but no vCenter export has a VM of that vCenter and name (an export not read, or a name written otherwise)"> · {num(e.SlowOutside)} more in Aria only</span>}
         {(e.VMsAsOf || e.VMsUnknown) && <span className="warn"> · {e.StaleVCs?.length ? `${e.StaleVCs.join(", ")}: ` : ""}{e.VMsUnknown ? "not known" : `as of ${fmtTime(e.VMsAsOf!)}`}, Aria down</span>}

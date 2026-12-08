@@ -64,3 +64,11 @@ Reclaim cases (`internal/demo/reclaim.go`): two devices in no storage group, an 
 suspended), an orphan with an OpenShift PV, an unmapped PowerFlex volume and its snapshot, a PowerFlex volume ESXi sees with no SDC mapping
 (`vol_lost_mapping`), a PowerFlex volume bound in two OpenShift clusters (a restore PV), and two datastores
 shared by two vCenters. None shows as safe.
+
+ONTAP EMS events (`internal/demo/ems.go`, docs/ems.md): `wafl.vol.full` on the `na-ems-space` case's volume since
+the incident (its VM's diagnosis names it), a `LUN.offline` of 4 minutes, a SnapMirror resync, an FC port down
+yesterday and ARP learning; Harvest's `ems_events` in the fake metrics and in the change history.
+
+ESXi multipathing (`internal/demo/multipath.go`, docs/multipath.md): every host's PowerMax and NetApp LUNs carry
+records (Round Robin, the vendor SATP, 4 paths, queue depth 64) and every HBA its driver and firmware; six hosts
+without slow VMs each break one multipath check, and the `host-psp-not-rr` case's host is on MRU.

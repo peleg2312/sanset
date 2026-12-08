@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -64,21 +66,30 @@ func (s *Server) listVMs(w http.ResponseWriter, r *http.Request, t *topology.Sna
 func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot) (any, error) {
 	q := r.URL.Query()
 	f := topology.VMFilter{Q: q.Get("q"), VC: q.Get("vc"), Cluster: q.Get("cluster"), Host: q.Get("host"),
-		HasRDM: q.Get("rdm") == "1", Problems: q.Get("problems") == "1"}
+		HasRDM: q.Get("rdm") == "1", Problems: q.Get("problems") == "1", Array: q.Get("array")}
+	// minlat: only VMs whose write latency (15-minute average) is at least this many ms.
+	minLat, _ := strconv.ParseFloat(q.Get("minlat"), 64)
+	if minLat < 0 || math.IsNaN(minLat) || math.IsInf(minLat, 0) {
+		minLat = 0
+	}
 	p := page(r)
 	key := strings.TrimPrefix(p.Sort, "-")
 	if _, ok := vmMetricSorts[key]; !ok {
-		rows, total, err := t.ListVMs(r.Context(), f, p)
-		return list(rows, total), err
+		if minLat == 0 {
+			rows, total, err := t.ListVMs(r.Context(), f, p)
+			return list(rows, total), err
+		}
+		// A latency floor needs the metric: list slowest first.
+		key, p.Sort = "lat", "-lat"
 	}
 	if s.Metrics == nil {
-		return nil, httpErr{http.StatusServiceUnavailable, errors.New("metrics store not configured: cannot sort by " + key)}
+		return nil, httpErr{http.StatusServiceUnavailable, errors.New("metrics store not configured: cannot sort or filter by " + key)}
 	}
 	ctx := r.Context()
 	// The sorted list is kept as long as the metric map, so scrolling down a
 	// 36k-VM list costs one slice and one page read per 100 rows.
 	sha, _ := s.Snaps.Info()
-	ck := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%t|%t", sha, p.Sort, f.Q, f.VC, f.Cluster, f.Host, f.HasRDM, f.Problems)
+	ck := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%t|%t|%q|%g", sha, p.Sort, f.Q, f.VC, f.Cluster, f.Host, f.HasRDM, f.Problems, f.Array, minLat)
 	// The load gets its own copy of the filter: it may run later, in a
 	// background refresh, after this request has narrowed f to one page's
 	// names below. Sharing f made a refresh cache only that page's VMs, so
@@ -98,7 +109,20 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot) (any, error) 
 		if err != nil {
 			return nil, err
 		}
-		sortVMKeys(keys, vals, s.vmNameIndex(t), strings.HasPrefix(p.Sort, "-"))
+		vi := s.vmNameIndex(t)
+		if minLat > 0 {
+			lat := vals
+			if key != "lat" {
+				if lat, err = s.vmMetric("lat"); err != nil {
+					return nil, httpErr{http.StatusBadGateway, err}
+				}
+			}
+			keys = slices.DeleteFunc(keys, func(k topology.VMKey) bool {
+				v, ok := vi.get(lat, k.VC, k.Name)
+				return !ok || v < minLat
+			})
+		}
+		sortVMKeys(keys, vals, vi, strings.HasPrefix(p.Sort, "-"))
 		return keys, nil
 	}))
 	if err != nil {

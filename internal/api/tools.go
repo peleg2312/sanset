@@ -171,6 +171,43 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "list_incidents", Title: "Incidents",
+		Description: "Incidents: problems that started close together on one part of the SAN, grouped by SANset (root causes, objects off normal, " +
+			"new check findings, stale sources, Grafana alerts). Each has a stable id, the lowest element its signals share (sg:array/group, " +
+			"director:array/FA-1D, port:switch/port, host:vc/name, ...), start, end (none while open), blast radius (VMs, hosts, OpenShift PVs) " +
+			"and signal count. Open first, then newest. Use for 'what is going on', 'what happened last night'.",
+		Schema: obj(map[string]any{"state": pEnum("open, closed or all (default all)", "open", "closed", "all"),
+			"since": pStr("only incidents that started within this, e.g. 24h or 7d (open ones always)"),
+			"query": pStr("text in the id, title, element or a signal"), "limit": pInt("rows, default 20, at most 100"), "offset": pInt("rows to skip")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{"limit": {strconv.Itoa(a.num("limit", 20, 100))}, "offset": {strconv.Itoa(a.num("offset", 0, 1<<30))}}
+			for k, arg := range map[string]string{"state": "state", "since": "since", "q": "query"} {
+				if v := a.str(arg); v != "" {
+					q.Set(k, v)
+				}
+			}
+			return s.get(ctx, "/api/incidents", q)
+		},
+	},
+	{
+		Name: "incident", Title: "One incident",
+		Description: "One incident by id (from list_incidents): its element and the path above it, start and end, blast radius with sample " +
+			"VMs, hosts and PVs, and every member signal with source, element, start, end and the page that shows it. " +
+			"Follow up with diagnose_vm, impact or the element's own tool.",
+		Schema: obj(map[string]any{"id": pStr("incident id, e.g. INC-20261208-0712-3fa2")}, "id"),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			id := a.str("id")
+			d, err := s.Incident(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if d == nil {
+				return nil, toolErr{"no incident " + strconv.Quote(id) + "; list_incidents gives the ids"}
+			}
+			return d, nil
+		},
+	},
+	{
 		Name: "insights", Title: "Off normal and filling up",
 		Uses: []string{config.TypeUnisphere, config.TypePowerFlex},
 		Description: "What stands out now: storage groups, PowerFlex volumes and NetApp volumes whose write latency is several times their " +
@@ -218,7 +255,7 @@ var toolList = []Tool{
 			"vm": pStr("VM name: only changes on this VM's path"), "host": pStr("ESXi host name: only changes on this host's path"),
 			"vcenter": pStr("vCenter, when the VM or host name is in two"), "naa": pStr("device NAA: only changes to this device"),
 			"switch": pStr("MDS switch name: only changes on this switch"),
-			"kind":   pStr("comma-separated kinds: login, port, zone, masking, sg, device, rdm, datastore, vm, host, powerflex, openshift, ucs, problem, source"),
+			"kind":   pStr("comma-separated kinds: login, port, zone, masking, sg, device, rdm, datastore, vm, host, powerflex, openshift, ucs, ems, problem, source"),
 			"since":  pEnum("how far back, default 7d", "1h", "6h", "24h", "7d", "30d", "90d"),
 			"query":  pStr("text in the change"), "limit": pInt("rows, default 30, at most 100"), "offset": pInt("rows to skip"),
 		}),
@@ -291,6 +328,68 @@ var toolList = []Tool{
 		Schema: obj(map[string]any{}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			return s.get(ctx, "/api/neighbours", nil)
+		},
+	},
+	{
+		Name: "peer_outliers", Title: "Odd one out among peers",
+		Uses: []string{config.TypeAria, config.TypeUnisphere, config.TypeMDS, config.TypePowerFlex},
+		Description: "Objects that behave unlike their peers now (robust median and MAD): an ESXi host whose VMs see several times the latency " +
+			"of the other hosts on the same storage group, PowerFlex pool or ONTAP aggregate (host, HBA or path problem, not the array), a " +
+			"PowerMax front-end port far busier than the array's other ports, a PowerFlex SDS slower than its pool's others, and an HBA with " +
+			"CRC errors or all the traffic while its host's other HBAs have none. Each with value, peers' median, ratio and what to check.",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/outliers", nil)
+		},
+	},
+	{
+		Name: "slow_vms_share", Title: "What the slow VMs share",
+		Uses: []string{config.TypeAria},
+		Description: "Compares the VMs slow now with all VMs over every part of their SAN path (vCenter, cluster, ESXi host, datastore, FI, " +
+			"MDS switch, ISLs, array, front-end director and port, storage group, PowerFlex pool, ONTAP node and aggregate) and ranks the parts " +
+			"most slow VMs share and few VMs overall do, e.g. '82% of slow VMs use director FA-1D on 000197900123; 3% of all VMs do'. " +
+			"Use it first when many VMs are slow at once: it points at the common component.",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/estate/slow/shared", nil)
+		},
+	},
+	{
+		Name: "who_is_hurting", Title: "Who is hurting it (contention)",
+		Uses: []string{config.TypeAria, config.TypeUnisphere, config.TypePowerFlex},
+		Description: "For one slow object over a window (default 3h): self-inflicted (its own IOPS, MB/s or I/O size rose with its latency) or " +
+			"contention (its load flat, latency up). For contention, up to 5 objects sharing a front-end director, array pool, PowerFlex pool, " +
+			"ONTAP aggregate or the VM's host, whose load rose in the same window, ranked by which changed first and by correlation. " +
+			"kind=vm needs name (vcenter optional); kind=sg needs array and sg; kind=pf-volume needs system and volume; kind=na-lun needs cluster, svm, volume, lun.",
+		Schema: obj(map[string]any{
+			"kind":    pEnum("what to attribute", "vm", "sg", "pf-volume", "na-lun"),
+			"name":    pStr("VM name (kind vm)"),
+			"vcenter": pStr("vCenter of the VM, when its name is in two"),
+			"array":   pStr("PowerMax array id (kind sg)"),
+			"sg":      pStr("storage group name (kind sg)"),
+			"system":  pStr("PowerFlex system (kind pf-volume)"),
+			"cluster": pStr("ONTAP cluster (kind na-lun)"),
+			"svm":     pStr("ONTAP SVM (kind na-lun)"),
+			"volume":  pStr("PowerFlex or ONTAP volume"),
+			"lun":     pStr("ONTAP LUN name (kind na-lun)"),
+			"window":  pEnum("how far back to look, default 3h", "1h", "3h", "6h", "12h"),
+		}, "kind"),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			v := url.Values{"kind": {a.str("kind")}}
+			if a.str("kind") == "vm" {
+				vc, name, err := s.resolve(ctx, "vm", a.str("vcenter"), a.str("name"))
+				if err != nil {
+					return nil, err
+				}
+				v.Set("vc", vc)
+				v.Set("name", name)
+			}
+			for _, k := range []string{"array", "sg", "system", "cluster", "svm", "volume", "lun", "window"} {
+				if x := a.str(k); x != "" {
+					v.Set(k, x)
+				}
+			}
+			return s.get(ctx, "/api/contention", v)
 		},
 	},
 	{
@@ -417,11 +516,14 @@ var toolList = []Tool{
 		Schema: obj(map[string]any{
 			"query": pStr("name filter"), "vcenter": pStr("vCenter"), "cluster": pStr("compute cluster"), "host": pStr("ESXi host"),
 			"has_rdm": pBool("only VMs with RDMs"), "problems": pBool("only VMs with problems"),
-			"sort": pEnum("order", "name", "-lat", "-rlat", "-iops"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
+			"array":       pStr("only VMs with a path to a LUN on this PowerMax array serial, NetApp cluster or PowerFlex system"),
+			"min_latency": map[string]any{"type": "number", "description": "only VMs whose write latency now (15-minute average) is at least this many ms"},
+			"sort":        pEnum("order", "name", "-lat", "-rlat", "-iops"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
 		}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			q := pageArgs(a, 25)
-			for k, p := range map[string]string{"query": "q", "vcenter": "vc", "cluster": "cluster", "host": "host"} {
+			q.Set("minlat", a.str("min_latency"))
+			for k, p := range map[string]string{"query": "q", "vcenter": "vc", "cluster": "cluster", "host": "host", "array": "array"} {
 				q.Set(p, a.str(k))
 			}
 			setFlag(q, "rdm", a.flag("has_rdm"))
@@ -457,14 +559,15 @@ var toolList = []Tool{
 	{
 		Name: "list_luns", Title: "List LUNs",
 		Uses: []string{config.TypeUnisphere},
-		Description: "Page through LUNs and devices. kind: datastore, rdm, orphan, stale_rdm, conflict, openshift. slow=true lists devices in " +
-			"storage groups slow now, slowest first.",
+		Description: "Page through LUNs and devices. kind: datastore, rdm, unused, no_host, orphan (unused or no_host: no VM, datastore or PV uses it), " +
+			"stale_rdm, conflict, openshift. slow=true lists devices in storage groups slow now, slowest first. min_gb keeps LUNs of at least that size.",
 		Schema: obj(map[string]any{
 			"query": pStr("NAA, device id, storage group, array, datastore or NetApp/PowerFlex volume filter"), "kind": pStr("LUN kind"), "array": pStr("PowerMax array serial, NetApp cluster or PowerFlex system"),
 			"group":    pStr("one PowerMax storage group as array/group (names repeat across arrays)"),
 			"pfvolume": pStr("one PowerFlex volume as system/volume (names repeat across systems)"),
 			"slow":     pBool("only devices in slow storage groups"), "sort": pStr("order, e.g. -size"),
-			"limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
+			"min_gb": map[string]any{"type": "number", "description": "only LUNs of at least this many GiB (1 TB = 1024)"},
+			"limit":  pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
 		}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			q := pageArgs(a, 25)
@@ -473,6 +576,7 @@ var toolList = []Tool{
 			q.Set("array", a.str("array"))
 			q.Set("group", a.str("group"))
 			q.Set("pfvolume", a.str("pfvolume"))
+			q.Set("mingb", a.str("min_gb"))
 			setFlag(q, "slow", a.flag("slow"))
 			return s.get(ctx, "/api/luns", q)
 		},
@@ -540,6 +644,37 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "capacity_surges", Title: "Capacity surges in the last 3 hours",
+		Uses: []string{config.TypeUnisphere, config.TypePowerFlex},
+		Description: "Pools (PowerMax SRP, PowerFlex pool, ONTAP aggregate) that grew far more in the last 3 hours than usual (at least surge_tb TiB or surge_pct % of the pool, " +
+			"and 4x the usual 3-hour growth), with the storage groups or FlexVols that grew and the OpenShift claims on them. Text is one line per surge. Empty Surges = none.",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/capacity/surges", nil)
+		},
+	},
+	{
+		Name: "pvc_fullness", Title: "OpenShift PVCs full or barely used",
+		Uses:        []string{config.TypeOCP},
+		Description: "OpenShift claims whose filesystem is nearly full (pvc_full_pct, an application problem the array cannot see) or big and barely used (reclaim hint), from each cluster's Prometheus. Clusters lists the clusters that report it.",
+		Schema:      obj(map[string]any{"limit": pInt("rows of each list, default 25, at most 100")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			v, err := s.get(ctx, "/api/ocp/pvcfull", nil)
+			if err != nil {
+				return nil, err
+			}
+			if m, ok := v.(map[string]any); ok {
+				n := a.num("limit", 25, 100)
+				for _, k := range []string{"Full", "Empty"} {
+					if l, ok := m[k].([]any); ok {
+						m[k] = l[:min(len(l), n)]
+					}
+				}
+			}
+			return v, nil
+		},
+	},
+	{
 		Name: "capacity_by_owner", Title: "Capacity by owner",
 		Uses:        []string{config.TypeUnisphere, config.TypePowerFlex},
 		Description: "Allocated capacity per owner (from the storage group name, else who uses it) or, with view=groups, per storage group / volume.",
@@ -585,6 +720,42 @@ var toolList = []Tool{
 			q.Set("platform", a.str("platform"))
 			q.Set("q", a.str("query"))
 			return s.get(ctx, "/api/reclaim/idle", q)
+		},
+	},
+	{
+		Name: "ontap_events", Title: "ONTAP events (EMS)",
+		Description: "Storage events ONTAP logged (EMS, through Harvest), newest first, active ones on top: LUN or volume offline, volume full, " +
+			"aggregate and disk faults, FC port or LIF down, ransomware protection (arw), SnapMirror, NVMe namespace. Bookend events show when they cleared. " +
+			"Give naa to get the events on that NetApp LUN, its volume, aggregate and node. Use for 'did ONTAP log anything' before or during a slowdown.",
+		Schema: obj(map[string]any{
+			"naa": pStr("NetApp device NAA: events on this LUN, its volume, aggregate or node"), "cluster": pStr("ONTAP cluster"),
+			"svm": pStr("SVM"), "volume": pStr("volume name"), "node": pStr("node name"),
+			"category": pEnum("event kind", "lun", "volume", "space", "aggregate", "disk", "port", "ransomware", "replication", "nvme"),
+			"severity": pEnum("at least this severity", "emergency", "alert", "error", "notice"),
+			"active":   map[string]any{"type": "boolean", "description": "only events still active"},
+			"since":    pEnum("how far back, default 24h", "1h", "6h", "24h", "7d"),
+			"query":    pStr("text in the event"), "limit": pInt("rows, default 30, at most 100"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := pageArgs(a, 30)
+			for _, k := range []string{"since", "cluster", "svm", "volume", "node", "category", "severity"} {
+				if v := a.str(k); v != "" {
+					q.Set(k, v)
+				}
+			}
+			if t := a.str("query"); t != "" {
+				q.Set("q", t)
+			}
+			if a.flag("active") {
+				q.Set("active", "1")
+			}
+			if n := strings.ToLower(a.str("naa")); n != "" {
+				if !strings.HasPrefix(n, "naa.") {
+					n = "naa." + n
+				}
+				q.Set("naa", n)
+			}
+			return s.get(ctx, "/api/ontap/events", q)
 		},
 	},
 	{
@@ -649,6 +820,68 @@ var toolList = []Tool{
 				return nil, err
 			}
 			return textAnswer(b.Markdown()), nil
+		},
+	},
+	{
+		Name: "query_metrics", Title: "Query metrics (whitelisted)",
+		Description: "Run one MetricsQL query over SANset's metric catalogue (VM, PowerMax, PowerFlex, NetApp/Harvest, MDS, capacity and collector series) " +
+			"for the last range (1h to 30d). Only catalogue metrics, labels and read functions are accepted; at most 200 series match, the 8 highest are returned " +
+			"with max, last and up to 60 points each. Call with no query to get the catalogue.",
+		Schema: obj(map[string]any{"query": pStr("MetricsQL, e.g. max by (array, id) (sanset_powermax_storage_group_write_response_time{id=\"SG_X\"})"),
+			"range": pStr("how far back: 1h to 30d, default 24h")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			if a.str("query") == "" {
+				return map[string]any{"Catalogue": metricCatalogue}, nil
+			}
+			rng, err := parseDur(a.str("range"))
+			if err != nil || rng <= 0 {
+				rng = 24 * time.Hour
+			}
+			c, err := s.runChart(ctx, "query", a.str("query"), rng)
+			if err != nil {
+				return nil, err
+			}
+			return thinChart(c, 60), nil
+		},
+	},
+	{
+		Name: "draft_alert", Title: "Draft an alert rule and backtest it",
+		Description: "Draft a Grafana/vmalert alert rule and replay it over the last 30 days: how often it would have fired, each firing with start, end and peak. " +
+			"Give a sentence (\"storage group write latency over 5 ms for 15 minutes\"), or a query over the metric catalogue with op, value and for. " +
+			"Returns the rule as Prometheus/vmalert YAML and Grafana provisioning YAML to copy; SANset writes nothing to Grafana.",
+		Schema: obj(map[string]any{
+			"sentence": pStr("the alert in plain words"),
+			"query":    pStr("or: MetricsQL over the catalogue, without the comparison"),
+			"op":       pEnum("fires when the query is", ">", "<"),
+			"value":    map[string]any{"type": "number", "description": "threshold"},
+			"for":      pStr("how long it must hold, default 15m"),
+			"name":     pStr("rule name"),
+			"days":     pInt("days to replay, default 30, at most 30"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			in := draftReq{Sentence: a.str("sentence"), Days: a.num("days", 30, 30)}
+			if a.str("query") != "" {
+				v, _ := a["value"].(float64)
+				in.Draft = &AlertDraft{Name: a.str("name"), Query: a.str("query"), Op: a.str("op"), Value: v, For: a.str("for"), Summary: a.str("name")}
+				if in.Draft.For == "" {
+					in.Draft.For = "15m"
+				}
+				if in.Draft.Name == "" {
+					in.Draft.Name = "SansetDraft"
+				}
+			}
+			out, err := s.draftAlert(ctx, in)
+			if err != nil {
+				var de draftErr
+				if errors.As(err, &de) {
+					return nil, toolErr{de.msg}
+				}
+				return nil, err
+			}
+			if out.Backtest != nil && len(out.Backtest.Firings) > 20 {
+				out.Backtest.Firings, out.Backtest.Truncate = out.Backtest.Firings[:20], true
+			}
+			return out, nil
 		},
 	},
 	{

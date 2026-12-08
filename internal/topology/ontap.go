@@ -333,3 +333,8 @@ func (s *Snapshot) ONTAPVolumesNoLUN(ctx context.Context, cluster, q string, lim
 	}, cluster, like, limit)
 	return out, total, err
 }
+
+// NetAppLUNs returns the ONTAP LUN behind each NAA that Harvest reports.
+func (s *Snapshot) NetAppLUNs(ctx context.Context, naas []string) (map[string]*NALUN, error) {
+	return s.netappLUNs(ctx, naas)
+}

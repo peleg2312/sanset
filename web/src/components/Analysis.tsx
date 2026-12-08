@@ -1,0 +1,114 @@
+// Three analyses that need no model (internal/analysis): the odd one out among peers,
+// what the slow VMs share, and who is hurting one slow object. Numbers and verdicts come from the API.
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { api, fmtTime, num, qs, ratio } from "../api";
+import { Sev } from "./Sev";
+import { LoadingRows } from "./Status";
+import "./analysis.css";
+
+export type PeerOutlier = {
+  Kind: string; What: string; Group: string; Member: string; Value: number; PeerMedian: number; Unit: string;
+  Peers: number; Ratio: number; Z?: number; N?: number; Also?: number; Link?: string; Next: string;
+};
+export type Outliers = { Outliers: PeerOutlier[]; Checked: Record<string, number>; Errors?: string[]; NotCovered: string[]; At: string };
+export type SharedAttr = {
+  Kind: string; Value: string; Slow: number; All: number; SlowPct: number; AllPct: number; Lift: number; SlowOfIt: number; Same?: string[];
+  Label: string; Name: string; Text: string; Link?: string;
+};
+export type Shared = { SlowVMs: number; AllVMs: number; Unknown: number; Shared: SharedAttr[]; Verdict: string; TookMs: number };
+export type ContSuspect = { Name: string; Kind: string; Shared: string; Link?: string; Corr: number; Rise: number; Before: number; After: number; ChangedAt?: string; First: boolean; LeadMin: number };
+export type Contention = {
+  Kind: string; Object: string; Window: string; Verdict: "self" | "contention" | "unclear" | "steady" | "nodata"; Title: string; Detail: string;
+  ChangedAt?: string; Suspects: ContSuspect[]; Candidates: number; Errors?: string[]; NotCovered: string[];
+};
+
+const kindName: Record<string, string> = {
+  "host-storage": "Host vs other hosts on its storage", "fe-port": "Front-end port vs the array's others",
+  sds: "SDS vs its pool's others", "hba-crc": "HBA errors vs the host's other HBAs", "hba-util": "HBA traffic vs the host's other HBAs",
+};
+
+/** The odd one out among peers (GET /api/outliers), for Home. */
+export function PeerOutliers({ top = 6 }: { top?: number }) {
+  const q = useQuery({ queryKey: ["outliers"], queryFn: ({ signal }) => api<Outliers>("/api/outliers", signal), retry: false, refetchInterval: 60_000 });
+  const [all, setAll] = useState(false);
+  const rows = q.data?.Outliers ?? [];
+  const shown = all ? rows : rows.slice(0, top);
+  return (
+    <section className="pn" aria-labelledby="h-peer">
+      <div className="ph"><h2 id="h-peer">Odd one out<span className="count">{q.data ? num(rows.length) : ""}</span></h2><span className="note">Against peers that should behave alike: median and spread, itself left out</span></div>
+      {!q.data ? (q.isPending ? <LoadingRows what="peer outliers" rows={3} /> : <div className="empty">Metrics are not reachable.</div>) : rows.length === 0 ? (
+        <div className="empty">Every host, front-end port, SDS and HBA is in line with its peers.</div>
+      ) : (
+        <>
+          <ul className="an-rows">
+            {shown.map((o) => (
+              <li key={o.Kind + o.Group + o.Member} title={o.Next}>
+                <Sev s={o.Kind === "host-storage" || o.Kind === "hba-crc" ? "crit" : "warn"} compact />
+                <span>{o.Link ? <Link to={o.Link}>{o.What}</Link> : o.What}{o.Also ? <span className="note"> · and {num(o.Also)} more group{o.Also > 1 ? "s" : ""}</span> : null}<br /><span className="note">{kindName[o.Kind] ?? o.Kind}. {o.Next}</span></span>
+                <span className="an-r"><b>{o.Ratio ? ratio(o.Ratio) : "only one"}</b></span>
+              </li>
+            ))}
+          </ul>
+          {rows.length > top && <div className="an-foot"><button type="button" className="btn sm" onClick={() => setAll(!all)}>{all ? "Fewer" : `All ${num(rows.length)}`}</button></div>}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** What the slow VMs share (GET /api/estate/slow/shared), on the slow VM list. */
+export function SlowShared() {
+  const q = useQuery({ queryKey: ["slow-shared"], queryFn: ({ signal }) => api<Shared>("/api/estate/slow/shared", signal), retry: false, refetchInterval: 60_000 });
+  const d = q.data;
+  if (!d) return q.isPending ? <section className="pn" aria-label="What the slow VMs share"><LoadingRows what="what the slow VMs share" rows={2} /></section> : null;
+  if (d.SlowVMs < 3) return null;
+  return (
+    <section className="pn" aria-labelledby="h-shared">
+      <div className="ph"><h2 id="h-shared">What the slow VMs share</h2><span className="note">{num(d.SlowVMs)} slow VMs against all {num(d.AllVMs)}, over every part of their path</span></div>
+      <p className="an-verdict">{d.Verdict}</p>
+      {d.Shared.length > 0 && (
+        <ul className="an-rows">
+          {d.Shared.slice(0, 6).map((a) => (
+            <li key={a.Kind + a.Value}>
+              <span className="an-bars" aria-hidden="true"><i style={{ width: `${a.SlowPct}%` }} /><i className="all" style={{ width: `${Math.max(1, a.AllPct)}%` }} /></span>
+              <span>{a.Link ? <Link to={a.Link}>{a.Text}</Link> : a.Text}{a.Same?.length ? <span className="note"> · same VMs: {a.Same.join(", ")}</span> : null}</span>
+              <span className="an-r" title="Share of slow VMs over share of all VMs"><b>{ratio(a.Lift)}</b></span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="an-foot note">Red: share of slow VMs. Grey: share of all VMs. Shared is where to look, not proof of the cause.</div>
+    </section>
+  );
+}
+
+export type ContQuery = { kind: "vm" | "sg" | "pf-volume" | "na-lun"; vc?: string; name?: string; array?: string; sg?: string; system?: string; volume?: string; cluster?: string; svm?: string; lun?: string };
+
+/** Who is hurting one slow object (GET /api/contention): self-inflicted or the neighbours that rose first. */
+export function WhoIsHurting({ q: p }: { q: ContQuery }) {
+  const q = useQuery({ queryKey: ["contention", p], queryFn: ({ signal }) => api<Contention>(`/api/contention${qs(p)}`, signal), retry: false, refetchInterval: 120_000 });
+  const d = q.data;
+  if (!d) return q.isPending ? <section className="pn" aria-label="Who is hurting it"><LoadingRows what="who is hurting it" rows={2} /></section> : null;
+  if (d.Verdict === "nodata") return null;
+  const tone = d.Verdict === "contention" ? "crit" : d.Verdict === "steady" ? "ok" : "warn";
+  return (
+    <section className="pn" aria-labelledby="h-hurt">
+      <div className="ph"><h2 id="h-hurt">Who is hurting it</h2><span className="note">Last {d.Window}: its own load against {num(d.Candidates)} neighbours on the same front end, pool or host</span></div>
+      <div className={`callout slim ${tone === "ok" ? "ok" : "crit"}`} style={{ margin: "12px 16px" }}><p><b>{d.Title}.</b> {d.Detail}</p></div>
+      {d.Suspects.length > 0 && (
+        <ul className="an-rows">
+          {d.Suspects.map((s) => (
+            <li key={s.Kind + s.Name}>
+              <Sev s={s.First ? "crit" : "warn"} compact />
+              <span>{s.Link ? <Link to={s.Link}><b>{s.Name}</b></Link> : <b>{s.Name}</b>} <span className="note">shares {s.Shared}</span><br />
+                <span className="note">IOPS {num(Math.round(s.Before))} → {num(Math.round(s.After))}{s.ChangedAt ? `, from ${fmtTime(s.ChangedAt)}` : ""}{s.LeadMin > 0 ? `, ${Math.round(s.LeadMin)} min before it slowed` : s.LeadMin < 0 ? `, ${Math.round(-s.LeadMin)} min after` : s.ChangedAt ? ", as it slowed" : ""}</span></span>
+              <span className="an-r" title="Correlation of its IOPS with the victim's latency"><b>{ratio(s.Rise)}</b> <span className="note">r {s.Corr.toFixed(2)}</span></span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

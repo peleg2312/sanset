@@ -217,6 +217,39 @@ func (e *Estate) Harvest(idx int) http.Handler {
 		defer mu.Unlock()
 		b = bytes.Buffer{}
 		e.harvestPerf(vols, time.Now().Unix(), line)
+		harvestEMS(idx, time.Now().Unix(), line)
 		w.Write(b.Bytes())
 	})
+}
+
+// harvestEMS writes the ems_events Harvest's EMS collector exports (1 while
+// raised, 0 once its bookend cleared it), with the labels Harvest's default
+// ems.yaml gives them. Cluster 1: LUN lun_0003_0 goes offline for the first
+// 10 minutes of every hour (LUN.offline / LUN.online), volume vol_san_0005
+// is full, an FC port went down and came back, ransomware protection is
+// learning, and one non-storage event SANset must drop. Cluster 2: a
+// SnapMirror relationship is out of sync.
+func harvestEMS(idx int, now int64, line func(string, map[string]string, float64)) {
+	cl := ONTAPName(idx)
+	ev := func(name, sev string, v float64, kv ...string) {
+		l := map[string]string{"datacenter": "sim", "cluster": cl, "message": name, "severity": sev, "node": cl + "-01"}
+		for i := 0; i+1 < len(kv); i += 2 {
+			l[kv[i]] = kv[i+1]
+		}
+		line("ems_events", l, v)
+	}
+	switch idx {
+	case 0:
+		off := 0.0
+		if (now/60)%60 < 10 {
+			off = 1
+		}
+		ev("LUN.offline", "error", off, "svm", "svm_san1", "volume", "vol_san_0003", "lun_path", "/vol/vol_san_0003/lun_0003_0", "object_type", "LUN")
+		ev("wafl.vol.full", "alert", 1, "svm", "svm_san3", "volume", "vol_san_0005")
+		ev("fcp.link.down", "error", 0, "node", cl+"-02", "port", "0e")
+		ev("arw.volume.state", "notice", 1, "svm", "svm_nas", "volume", "vol_nas_01", "op", "learning")
+		ev("callhome.battery.low", "alert", 1, "node", cl+"-02")
+	case 1:
+		ev("sms.status.out.of.sync", "error", 1, "svm", "svm_dr", "volume", "vol_dst_04")
+	}
 }

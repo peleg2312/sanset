@@ -10,6 +10,8 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/peleg2312/sanset/internal/analysis"
 )
 
 // Snapshot is a read-only handle on a topology.db.
@@ -22,6 +24,8 @@ type Snapshot struct {
 	sgPorts  map[GroupKey][]string // cached, as reclaim
 	islHosts *ISLHosts             // cached, as reclaim
 	devMap   *DeviceMap            // cached, as reclaim
+	attrMu   sync.Mutex
+	attrs    *analysis.AttrIndex // every VM's path attributes, cached as reclaim (pathattrs.go)
 	ocpMu    sync.Mutex
 	ocpCov   *OCPCoverage // cached, as reclaim
 

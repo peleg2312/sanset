@@ -221,6 +221,9 @@ func (a *absentEstate) do(t *testing.T, method, path string, body any) (int, []b
 		rd = bytes.NewReader(nil)
 	}
 	r := httptest.NewRequest(method, path, rd)
+	if body != nil {
+		r.Header.Set("Content-Type", "application/json")
+	}
 	w := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() { a.h.ServeHTTP(w, r); close(done) }()

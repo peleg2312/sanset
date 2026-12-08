@@ -355,3 +355,41 @@ FROM ocp_clusters c LEFT JOIN ocp_pvs p ON p.cluster = c.name GROUP BY c.name OR
 	}
 	return out, rows.Err()
 }
+
+// PVLink is one PV with what holds it on the arrays: its PowerMax storage
+// groups (array/sg), PowerFlex volume (system/name) or Trident FlexVol.
+type PVLink struct {
+	Cluster, Claim, Namespace string
+	SizeBytes                 int64
+	Groups                    []string
+	PFVolume, PFPool          string
+	ONTAPVolume               string
+}
+
+// PVLinks lists every PV with a claim and its array objects (capacity
+// surge attribution and PVC fullness): one pass over ocp_pvs.
+func (s *Snapshot) PVLinks(ctx context.Context) ([]PVLink, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT p.cluster, COALESCE(p.claim,''), `+pvNamespace+`, COALESCE(p.size_bytes,0),
+  COALESCE((SELECT group_concat(m.array || '/' || g.sg, char(10)) FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = p.lun_id),''),
+  COALESCE((SELECT fv.system || '/' || fv.name FROM pflex_volumes fv WHERE fv.id = p.pflex_volume),''),
+  COALESCE((SELECT fv.pool FROM pflex_volumes fv WHERE fv.id = p.pflex_volume),''),
+  COALESCE(p.ontap_volume,'')
+FROM ocp_pvs p WHERE COALESCE(p.claim,'') != ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PVLink
+	for rows.Next() {
+		var l PVLink
+		var groups string
+		if err := rows.Scan(&l.Cluster, &l.Claim, &l.Namespace, &l.SizeBytes, &groups, &l.PFVolume, &l.PFPool, &l.ONTAPVolume); err != nil {
+			return nil, err
+		}
+		if groups != "" {
+			l.Groups = strings.Split(groups, "\n")
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}

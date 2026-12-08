@@ -51,6 +51,7 @@ func main() {
 	kupShape := flag.String("kup-shape", "a", "shape of the fake kuparashit API's downloads: a (by vCenter), b (rows), c (by name); docs/kuparashit.md")
 	kupFolder := flag.Bool("kup-folder", false, "point the config at the kuparashit export folder instead of the fake kuparashit API")
 	meterAddr := flag.String("meter", "127.0.0.1:19099", "serve per-source request counts at this address (/load, /load?paths=1, POST /load/reset); empty: off")
+	alerts := flag.String("alerts", "", "post Grafana webhook alerts here every 5 minutes on a bad day, e.g. http://127.0.0.1:18100/api/alerts/grafana (token in <dir>/grafana-webhook-token)")
 	faults := flag.String("fault", "", "partial outages, comma list: "+strings.Join(sim.FaultModes, ", ")+" (docs/simulation.md)")
 	flag.Parse()
 	s := sim.Full
@@ -131,7 +132,8 @@ func main() {
 		serve(fmt.Sprintf("pflex-%02d", i+1), "powerflex", e.PowerFlex(i), "")
 	}
 	for i := 0; i < s.OCPClusters; i++ {
-		serve(fmt.Sprintf("ocp-%d", i+1), "openshift", e.OpenShift(i), "")
+		// Its Thanos querier answers on the same address (PVC fullness).
+		serve(fmt.Sprintf("ocp-%d", i+1), "openshift", e.OpenShift(i), fmt.Sprintf(", openshift: {thanos_url: \"https://127.0.0.1:%d\"}", p))
 	}
 	// Harvest exporters (plain HTTP /metrics, one per ONTAP cluster). On site
 	// vmagent scrapes them; here a stand-in copies them into VictoriaMetrics.
@@ -156,7 +158,8 @@ func main() {
 	brainCfg, next := serveBrain(p, cert, meter, *dir, ca)
 	p = next
 	cfg := fmt.Sprintf(`# Written by sansim. Points SANset at the simulated estate.
-api: {listen: "127.0.0.1:18100", collector_url: "http://127.0.0.1:18080", snapshot_dir: %[1]s/api, vmauth_url: "%[2]s"}
+api: {listen: "127.0.0.1:18100", collector_url: "http://127.0.0.1:18080", snapshot_dir: %[1]s/api, vmauth_url: "%[2]s",
+  incidents: {webhook_token_file: %[1]s/grafana-webhook-token}}
 collector:
   listen: "127.0.0.1:18080"
   vmagent_url: "%[2]s/api/v1/import/prometheus"
@@ -172,8 +175,35 @@ sources:
 %[3]s
 `, *dir, *vm, strings.Join(srcs, "\n"), kupDir, brainCfg)
 	must(os.WriteFile(filepath.Join(*dir, "config.yaml"), []byte(cfg), 0o644))
+	tok := filepath.Join(*dir, "grafana-webhook-token")
+	must(os.WriteFile(tok, []byte("sansim\n"), 0o600))
+	if *alerts != "" {
+		go postAlerts(e, *alerts, "sansim")
+	}
 	log.Printf("%d fake sources, %d Harvest exporters and the brain (GitLab + 3 MCP servers) on ports %d-%d; config %s", len(srcs), len(harvest), *port, p-1, filepath.Join(*dir, "config.yaml"))
 	select {}
+}
+
+// postAlerts is the site's Grafana stand-in: its webhook contact point
+// posting the bad day's alerts to SANset every 5 minutes (local only).
+func postAlerts(e *sim.Estate, url, token string) {
+	c := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	for {
+		req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(e.GrafanaAlerts(time.Now())))
+		if err == nil {
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			if resp, err := c.Do(req); err != nil {
+				log.Printf("alerts: %v", err)
+			} else {
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					log.Printf("alerts: %s", resp.Status)
+				}
+			}
+		}
+		time.Sleep(5 * time.Minute)
+	}
 }
 
 // scrape is a vmagent stand-in: it reads each exporter and posts the text
