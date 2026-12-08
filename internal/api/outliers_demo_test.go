@@ -129,6 +129,9 @@ func TestDemoOutliersShareContention(t *testing.T) {
 	if vc.Verdict != "contention" || len(vc.Suspects) == 0 || !strings.HasPrefix(vc.Suspects[0].Name, "SG_ORA_RAC") {
 		t.Errorf("VM contention: %s %s %+v (%d candidates, %v)", vc.Verdict, vc.Detail, vc.Suspects, vc.Candidates, vc.Errors)
 	}
+	if vc.Queries > 8 {
+		t.Errorf("VM contention: %d queries", vc.Queries)
+	}
 	var od Diagnosis
 	for _, sc := range e.Scenarios {
 		if sc.VM == "ora-prod-db71" {

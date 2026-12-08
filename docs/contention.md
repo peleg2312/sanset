@@ -28,7 +28,7 @@ Over the window (default 3 h, 5-minute steps):
 | PowerFlex volume | the other volumes of its pool |
 | NetApp LUN | the other volumes on its aggregate (Harvest `volume_labels`) |
 
-Queries: 3 to 8 `query_range` calls at the window's step, cached one minute per object.
+Queries: 4 to 8 `query_range` calls at the window's step, cached one minute per object.
 
 ## Demo
 

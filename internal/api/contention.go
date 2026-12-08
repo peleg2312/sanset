@@ -8,7 +8,7 @@ package api
 // same window, ranked by which changed first and by correlation with its
 // latency.
 //
-// Bounded: 3 to 6 query_range calls at a 5-minute step, candidates picked
+// Bounded: 4 to 8 query_range calls at a 5-minute step, candidates picked
 // from the topology before any query (the groups on the same array, the
 // volumes of the same pool or aggregate, the VMs on the same host), cached
 // one minute per object and window.
@@ -287,14 +287,19 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 // Every other group on the array is a candidate: it shares the pool (SRP),
 // and those whose hosts reach the same director share the front end too.
 func (s *Server) sgContention(ctx context.Context, t *topology.Snapshot, g *grid, avg func(string, string) string, array string, own []string) (lat analysis.Series, self analysis.Load, cands []analysis.Candidate) {
-	ownSet := map[string]bool{}
-	for _, x := range own {
-		ownSet[x] = true
-	}
 	gsel := fmt.Sprintf("{array=%q,id=~%s}", array, metricRE(own))
 	lat = g.run("max("+avg("sanset_powermax_storage_group_write_response_time", gsel)+")", one)[""]
 	self.IOPS = g.run("sum("+avg("sanset_powermax_storage_group_host_ios", gsel)+")", one)[""]
 	self.MBs = g.run("sum("+avg("sanset_powermax_storage_group_host_mbs", gsel)+")", one)[""]
+	return lat, self, s.sgCandidates(ctx, t, g, avg, array, own)
+}
+
+// sgCandidates: one query for the IOPS of every group on the array.
+func (s *Server) sgCandidates(ctx context.Context, t *topology.Snapshot, g *grid, avg func(string, string) string, array string, own []string) (cands []analysis.Candidate) {
+	ownSet := map[string]bool{}
+	for _, x := range own {
+		ownSet[x] = true
+	}
 	byID := func(l map[string]string) string { return l["id"] }
 	ios := g.run("max by (id) ("+avg("sanset_powermax_storage_group_host_ios", fmt.Sprintf("{array=%q}", array))+")", byID)
 	dirs := map[string]map[string]bool{}
@@ -334,7 +339,7 @@ func (s *Server) sgContention(ctx context.Context, t *topology.Snapshot, g *grid
 		}
 		cands = append(cands, analysis.Candidate{Name: id, Kind: "sg", Shared: shared, Load: analysis.Load{IOPS: io}})
 	}
-	return lat, self, cands
+	return cands
 }
 
 // vmCandidates: the groups on the VM's arrays (pool, director) and the
@@ -369,7 +374,7 @@ func (s *Server) vmCandidates(ctx context.Context, t *topology.Snapshot, g *grid
 	}
 	sort.Strings(arrays)
 	for _, arr := range arrays[:min(2, len(arrays))] { // at most two arrays: bounded queries
-		_, _, cs := s.sgContention(ctx, t, g, avg, arr, groups[arr])
+		cs := s.sgCandidates(ctx, t, g, avg, arr, groups[arr])
 		for i := range cs {
 			cs[i].Name = cs[i].Name + " on " + arr
 		}
