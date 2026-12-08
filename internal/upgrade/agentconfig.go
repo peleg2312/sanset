@@ -35,11 +35,13 @@ type AgentConfig struct {
 	K3sService string `yaml:"k3s_service"` // default k3s
 	ImagesDir  string `yaml:"images_dir"`  // default /var/lib/rancher/k3s/agent/images
 	// Helm is used when the release carries no bin/helm.
-	Helm      string `yaml:"helm"`       // default helm
-	Systemctl string `yaml:"systemctl"`  // default systemctl
-	SelfPath  string `yaml:"self_path"`  // default /usr/local/bin/sanset-upgrade
-	KeepCount int    `yaml:"keep"`       // versions kept on disk, default 2
-	MaxUpload int64  `yaml:"max_upload"` // bytes, default MaxFileBytes
+	Helm      string `yaml:"helm"`      // default helm
+	Systemctl string `yaml:"systemctl"` // default systemctl
+	SelfPath  string `yaml:"self_path"` // default /usr/local/bin/sanset-upgrade
+	// Restorecon relabels the k3s binary after it is swapped (SELinux); default restorecon.
+	Restorecon string `yaml:"restorecon"`
+	KeepCount  int    `yaml:"keep"`       // versions kept on disk, default 2
+	MaxUpload  int64  `yaml:"max_upload"` // bytes, default MaxFileBytes
 	// CollectorLease is the collector's Lease (default <release>-collector).
 	CollectorLease string `yaml:"collector_lease"`
 	// Peers maps a node name to its agent's host:port when the node's
@@ -100,6 +102,7 @@ func (c *AgentConfig) Defaults() {
 	set(&c.Helm, "helm")
 	set(&c.Systemctl, "systemctl")
 	set(&c.SelfPath, "/usr/local/bin/sanset-upgrade")
+	set(&c.Restorecon, "restorecon")
 	if c.KeepCount < 1 {
 		c.KeepCount = 2
 	}
