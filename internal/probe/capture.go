@@ -80,11 +80,13 @@ type Observer struct {
 	n        int
 	perKind  map[string]int
 	captured int
+	// Site collects versions and limits from the answers (site.go).
+	Site *SiteObserver
 }
 
 // For makes the observer of one source instance. check may be nil.
 func (c *Capture) For(source, instance string, check *Checker) *Observer {
-	return &Observer{c: c, source: source, dir: filepath.Join(source, c.San.Name(instance)), check: check, perKind: map[string]int{}}
+	return &Observer{c: c, source: source, dir: filepath.Join(source, c.San.Name(instance)), check: check, perKind: map[string]int{}, Site: newSiteObserver(source)}
 }
 
 // Observe implements httpx.Observer: it queues the answer and returns.
@@ -120,6 +122,7 @@ func (o *Observer) process(r httpx.Response) {
 			o.check.Observe(key, tree)
 		}
 	}
+	o.Site.observe(r.Path, r.Status, len(r.Body), tree)
 	if o.source == "harvest" {
 		key += ":" + metricOf(r.Path)
 	}
