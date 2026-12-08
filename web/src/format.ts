@@ -166,3 +166,13 @@ export async function copyText(text: string): Promise<boolean> {
   }
   return ok;
 }
+
+/** Days until full, the same words everywhere: "93 days", "<1 day", "over 10 years" past 3650 days (a nearly flat
+ * trend would say "27 trillion days"), "not growing" for no date. Sentences: "full in " + fmtDays(d). */
+export function fmtDays(d: number | null | undefined): string {
+  if (d == null || !Number.isFinite(d)) return "not growing";
+  if (d > 3650) return "over 10 years";
+  if (d < 1) return "<1 day";
+  const n = Math.round(d);
+  return `${num(n)} day${n === 1 ? "" : "s"}`;
+}

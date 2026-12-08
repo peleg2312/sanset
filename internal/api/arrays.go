@@ -26,6 +26,9 @@ import (
 type ArrayRow struct {
 	topology.ArrayInv
 	Label string // "PowerMax 000197900412", "PowerFlex pf-01", "NetApp na-01"
+	Site  string `json:",omitempty"` // its data center (docs/sites.md)
+	Model string `json:",omitempty"` // PowerMax model ("PowerMax 8000"), from sanset_powermax_array_info
+	Code  string `json:",omitempty"` // PowerMax code level (ucode)
 	// Capacity: the sum of its pools (SRPs, storage pools, aggregates); Total 0 = not known.
 	Used, Total float64
 	Pools       int
@@ -96,8 +99,12 @@ type ArrayPage struct {
 	Hosts      []topology.ArrayHost
 	HostsTotal int
 	Health     *HealthScore `json:",omitempty"`
-	Errors     []string
-	At         time.Time
+	// ReplSince: for each replicated group in trouble (SRDF suspended, failed
+	// or partitioned), the first sample in that state in the last 7 days
+	// (unix seconds), keyed by storage group.
+	ReplSince map[string]float64 `json:",omitempty"`
+	Errors    []string
+	At        time.Time
 }
 
 type arraysResp struct {
@@ -132,6 +139,7 @@ type arraySet struct {
 	pools  map[string][]Pool
 	repl   map[string][]ReplItem
 	health map[string]*HealthScore // platform\x00array (with deductions)
+	since  map[string]float64      // array\x00sg -> SRDF trouble since (unix seconds)
 	errors []string
 	at     time.Time
 }
@@ -175,6 +183,9 @@ type arrayData struct {
 	repl                *replSet
 	est                 *Estate
 	health              *healthSet
+	site                map[string]string // platform\x00name -> site
+	model               map[string]string // PowerMax array -> model\x00ucode
+	since               map[string]float64
 }
 
 func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySet, error) {
@@ -182,7 +193,12 @@ func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySe
 	if err != nil {
 		return nil, err
 	}
-	d := arrayData{inv: inv, normal: func(string, string, string) (float64, bool) { return 0, false }}
+	d := arrayData{inv: inv, normal: func(string, string, string) (float64, bool) { return 0, false }, site: map[string]string{}}
+	for plat, kind := range map[string]string{topology.PlatPowerMax: topology.SiteArray, topology.PlatPowerFlex: topology.SitePFlex, topology.PlatONTAP: topology.SiteONTAP} {
+		for n, st := range t.SiteMap(ctx, kind) {
+			d.site[plat+"\x00"+n] = st
+		}
+	}
 	var errs []string
 	var mu sync.Mutex
 	note := func(what string, err error) {
@@ -215,6 +231,19 @@ func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySe
 				var err error
 				d.dirBusy, err = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_fe_director_percent_busy[15m]))", two("array", "id"))
 				note("FE directors", err)
+			},
+			func() {
+				m, _ := s.instant(ctx, "max by (array, model, ucode) (last_over_time(sanset_powermax_array_info[3h]))",
+					func(l map[string]string) string { return l["array"] + "\x00" + l["model"] + "\x00" + l["ucode"] })
+				d.model = map[string]string{}
+				for k := range m {
+					arr, rest, _ := strings.Cut(k, "\x00")
+					d.model[arr] = rest
+				}
+			},
+			func() {
+				// When each SRDF group in trouble got there: its first sample in a bad state.
+				d.since, _ = s.instant(ctx, `min by (array, sg) (tfirst_over_time(sanset_powermax_srdf_state{state=~"(?i)(suspended|failed|partitioned|split|invalid).*"}[7d]))`, two("array", "sg"))
 			},
 			func() {
 				d.dirQ, _ = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_fe_director_queue_depth_utilization[15m]))", two("array", "id"))
@@ -290,7 +319,7 @@ func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySe
 // buildArrays joins the inventory with the numbers. Pure, for tests.
 func buildArrays(d arrayData) *arraySet {
 	set := &arraySet{units: map[string]map[string]unitStat{}, dirs: map[string]map[string]*ArrayDirector{}, ports: d.port,
-		pools: map[string][]Pool{}, repl: map[string][]ReplItem{}, health: map[string]*HealthScore{}, at: time.Now().UTC()}
+		pools: map[string][]Pool{}, repl: map[string][]ReplItem{}, health: map[string]*HealthScore{}, since: d.since, at: time.Now().UTC()}
 	if set.ports == nil {
 		set.ports = map[string]float64{}
 	}
@@ -321,7 +350,11 @@ func buildArrays(d arrayData) *arraySet {
 		}
 	}
 	for _, a := range inv {
-		r := ArrayRow{ArrayInv: a, Label: arrayPlatLabel[a.Platform] + " " + a.Name}
+		r := ArrayRow{ArrayInv: a, Label: arrayPlatLabel[a.Platform] + " " + a.Name, Site: d.site[a.Platform+"\x00"+a.Name]}
+		if m, ok := d.model[a.Name]; ok && a.Platform == topology.PlatPowerMax {
+			model, code, _ := strings.Cut(m, "\x00")
+			r.Model, r.Code = strings.ReplaceAll(model, "_", " "), code
+		}
 		set.rows = append(set.rows, r)
 	}
 	for i := range set.rows {
@@ -527,19 +560,29 @@ func (s *Server) arrays(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, filterArrays(set, r.URL.Query().Get("platform"), r.URL.Query().Get("q")))
+	site, err := siteParam(w, r, ref.Snap)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, filterArrays(set, r.URL.Query().Get("platform"), r.URL.Query().Get("q"), site))
 }
 
-func filterArrays(set *arraySet, plat, q string) *arraysResp {
+// filterArrays keeps the rows on platform plat matching q; with a site, only
+// that site's arrays (Total and Counts too).
+func filterArrays(set *arraySet, plat, q, site string) *arraysResp {
 	q = strings.ToLower(strings.TrimSpace(q))
 	out := &arraysResp{Arrays: []ArrayRow{}, Counts: map[string]int{}, Errors: set.errors, At: set.at}
 	if out.Errors == nil {
 		out.Errors = []string{}
 	}
 	for _, r := range set.rows {
+		if site != "" && r.Site != site {
+			continue
+		}
 		out.Total++
 		out.Counts[r.Platform]++
-		if plat != "" && r.Platform != plat || q != "" && !strings.Contains(strings.ToLower(r.Name+" "+r.Label), q) {
+		if plat != "" && r.Platform != plat || q != "" && !strings.Contains(strings.ToLower(r.Name+" "+r.Label+" "+r.Site+" "+r.Model), q) {
 			continue
 		}
 		out.Arrays = append(out.Arrays, r)
@@ -596,6 +639,14 @@ func arrayPage(set *arraySet, row ArrayRow, det *topology.ArrayDetail) *ArrayPag
 	}
 	if p.Errors == nil {
 		p.Errors = []string{}
+	}
+	for _, it := range p.Repl {
+		if v, ok := set.since[it.System+"\x00"+it.Object]; ok && it.Kind == "srdf" && it.Severity != "ok" {
+			if p.ReplSince == nil {
+				p.ReplSince = map[string]float64{}
+			}
+			p.ReplSince[it.Object] = v
+		}
 	}
 	stats := set.units[key]
 	for _, u := range det.Units {

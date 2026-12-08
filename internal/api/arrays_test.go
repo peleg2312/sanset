@@ -52,8 +52,9 @@ func TestArrays(t *testing.T) {
 			{"kind": "sg", "system": arr, "id": "SG_DB01", "value": "1"},
 			{"kind": "sg", "system": arr, "id": "SG_BUSY", "value": "2"},
 		},
-		"lun_avg_write_latency": {na("vol_a", "0.8")}, // the fake does not apply the query's µs-to-ms scale
-		"lun_total_ops":         {na("vol_a", "50")},
+		"lun_avg_write_latency":      {na("vol_a", "0.8")}, // the fake does not apply the query's µs-to-ms scale
+		"lun_total_ops":              {na("vol_a", "50")},
+		"sanset_powermax_array_info": {{"array": arr, "model": "PowerMax_8000", "ucode": "5978.711.711", "value": "1"}},
 	})
 	defer vm.Close()
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
@@ -84,6 +85,8 @@ func TestArrays(t *testing.T) {
 		{"busy", deref(a.Busy), 71.0},
 		{"queue", deref(a.Queue), 35.0},
 		{"hosts", a.Hosts > 0, true},
+		{"model", a.Model, "PowerMax 8000"},
+		{"code", a.Code, "5978.711.711"},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s: %v, want %v", c.what, c.got, c.want)
