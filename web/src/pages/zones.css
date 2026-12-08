@@ -1,0 +1,37 @@
+/* Zones browser and end devices (ZonesPage, DevicesPage). */
+.zn-sets { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 0; }
+.zn-sets { gap: 6px 14px; }
+.zn-sets .tag { font-size: 11.5px; padding: 0 6px; }
+.zn-set { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.zn-ro { flex-basis: 100%; }
+.zn-flagbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 16px 10px; }
+.zn-flagbar > .note { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.zn-flags { display: flex; flex-wrap: wrap; gap: 4px; overflow: hidden; max-height: 22px; }
+.zn-flags .tag { font-size: 11.5px; }
+.zn-name { text-decoration: none; }
+.zn-name:hover b { text-decoration: underline; }
+
+/* The zone panel: a sheet on the right, over the list. */
+.zn-scrim { position: fixed; inset: 0; background: #1e1b2e33; z-index: 40; animation: zn-fade .15s ease-out; }
+.zn-panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(760px, 94vw); background: var(--sand, #f8f3ec); border-left: 1px solid var(--line); box-shadow: -8px 0 28px #1e1b2e26; z-index: 41; display: flex; flex-direction: column; animation: zn-in .18s ease-out; }
+.zn-ph { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 16px 20px 12px; border-bottom: 1px solid var(--line-2); background: #fff; }
+.zn-ph h2 { font-size: 17px; word-break: break-all; margin: 0 0 4px; }
+.zn-ph .note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.zn-body { overflow-y: auto; padding: 14px 20px 24px; display: flex; flex-direction: column; gap: 14px; }
+.zn-body .fz-facts { background: #fff; border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 14px; }
+.zn-why { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }
+.zn-why .tag { margin-right: 6px; }
+.zn-mt { background: #fff; border: 1px solid var(--line-2); border-radius: 10px; border-collapse: separate; border-spacing: 0; width: 100%; }
+.zn-mt td, .zn-mt th { padding: 8px 10px; vertical-align: top; font-size: 13.5px; overflow-wrap: anywhere; }
+.zn-mt tbody tr + tr td { border-top: 1px solid var(--line-2); }
+.zn-mt .mono { font-size: 12.5px; }
+.zn-at { white-space: nowrap; }
+.zn-shared h2 { font-size: 14.5px; margin: 0 0 6px; }
+.zn-shared .fz-rows .note { display: inline-flex; align-items: center; gap: 5px; }
+.zn-shared .fz-rows .tag { font-size: 11px; padding: 0 6px; }
+.zn-mwrap { overflow-x: auto; flex: none; }
+.zn-shared .fz-rows { background: #fff; border: 1px solid var(--line-2); border-radius: 10px; }
+@keyframes zn-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes zn-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .zn-panel, .zn-scrim { animation: none; } }
+.zn-body > * { flex: none; }
