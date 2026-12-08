@@ -1,13 +1,11 @@
 // Calling the API: fetch, errors, query strings, links, sign-in.
 // Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
 import { forgetAnswers } from "../persist";
+import { ApiError } from "../errors";
 
-export type Page<T> = { Rows: T[]; Total: number };
-export class ApiError extends Error {
-  constructor(public status: number, message: string) {
-    super(message);
-  }
-}
+/** Note: the list came in another order than asked, and why (latency order with metrics down). */
+export type Page<T> = { Rows: T[]; Total: number; Note?: string };
+export { ApiError, apiDown, errorText, notReached } from "../errors";
 
 export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
   const r = await fetch(path, { signal, headers: { Accept: "application/json" } });
@@ -88,7 +86,8 @@ export async function signIn(username: string, password: string): Promise<void> 
 
 export async function signOut(): Promise<void> {
   forgetAnswers(); // no estate data left in this browser after signing out
-  await fetch("/api/logout", { method: "POST" });
+  // The API not answering does not keep the person signed in on this screen.
+  await fetch("/api/logout", { method: "POST" }).catch(() => undefined);
 }
 
 /** POST JSON to the API and read JSON back. */

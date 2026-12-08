@@ -3,7 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { keepPreviousData, useInfiniteQuery, useQueries } from "@tanstack/react-query";
 import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef, type Row } from "@tanstack/react-table";
-import { api, num, type Page, type VMStat } from "../api";
+import { wantNextPage } from "../paging";
+import { api, errorText, num, type Page, type VMStat } from "../api";
 import { Failed } from "./Status";
 import { appPath } from "../base";
 import { loadStats, statRefKey, type RowStat, type StatRef } from "./Stats";
@@ -257,10 +258,11 @@ export function PagedTable<T>(props: {
   };
   const nearEnd = !!last && last.index >= rows.length - 20;
   useEffect(() => {
-    if (nearEnd && q.hasNextPage && !q.isFetchingNextPage) q.fetchNextPage();
+    if (wantNextPage(nearEnd, q)) q.fetchNextPage();
   }, [nearEnd, q]);
 
-  if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
+  // Only when there is nothing to show: a later page or a refresh that fails keeps the rows already loaded.
+  if (q.isError && !q.data) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const padTop = items[0]?.start ?? 0;
   const padBottom = last ? v.getTotalSize() - last.end : 0;
   const desc = sort.startsWith("-");
@@ -277,6 +279,8 @@ export function PagedTable<T>(props: {
       <p className="note pt-count" aria-live="polite">
         {q.isPending ? `Loading ${label}…` : filtered || !props.note ? <>{num(total)} {label}{filtered ? " match" : ""}{filtered && props.note && <span className="muted"> · {props.note}</span>}</> : props.note}
         {q.isPlaceholderData && <span className="pt-upd">updating…</span>}
+        {q.isRefetchError && <span className="warn"> · not refreshed: {errorText(q.error)}</span>}
+        {q.data?.pages[0]?.Note && <span className="warn" title={q.data.pages[0].Note}> · {q.data.pages[0].Note}</span>}
       </p>
       <div ref={box} className={`scroll pt-box${q.isPlaceholderData ? " pt-busy" : ""}`} style={empty ? { height: "auto" } : props.height != null ? { height: props.height } : { height: `calc(100dvh - ${top}px - 16px)`, minHeight: 360 }} tabIndex={0} aria-label={`${label} table`} aria-busy={busy} onScroll={onScroll}>
         <table className="fixed" style={{ minWidth: props.fit ? Math.round(sum * 0.75) : sum }}>
@@ -318,7 +322,12 @@ export function PagedTable<T>(props: {
               return <BodyRow<T> key={row.id} row={row} index={vi.index} stat={statFor(vi.index)} height={props.uniform && rowH ? rowH : undefined} measure={props.uniform ? (vi.index === items[0].index ? setFirst : undefined) : v.measureElement} />;
             })}
             {padBottom > 0 && <tr style={{ height: padBottom }} aria-hidden="true" />}
-            {q.hasNextPage && rows.length > 0 && (
+            {q.isFetchNextPageError && rows.length > 0 && (
+              <tr className="pt-more-err">
+                <td colSpan={sizes.length}><Failed error={q.error} onRetry={() => void q.fetchNextPage()} /></td>
+              </tr>
+            )}
+            {q.hasNextPage && rows.length > 0 && !q.isFetchNextPageError && (
               <tr className={`pt-sk pt-more${q.isFetchingNextPage ? " busy" : ""}`} aria-hidden="true" style={{ height: rowHeight }}>
                 {sizes.map((_, j) => <td key={j}><span className="skel" style={{ width: `${[60, 40, 50][j % 3]}%` }} /></td>)}
               </tr>

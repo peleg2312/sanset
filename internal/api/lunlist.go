@@ -133,6 +133,15 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot) (any, error)
 		sortLUNKeys(keys, vals, strings.HasPrefix(p.Sort, "-"))
 		return keys, nil
 	}))
+	if note, ok := metricsDown(err); ok {
+		// Slowest group first is the default order: with the metrics database down the list still opens.
+		p.Sort = "naa"
+		rows, total, lerr := t.ListLUNs(ctx, f, p)
+		if lerr != nil {
+			return nil, lerr
+		}
+		return noted(rows, total, strings.Replace(note, "name order", "NAA order", 1)), nil
+	}
 	if err != nil {
 		return nil, err
 	}
