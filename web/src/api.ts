@@ -426,13 +426,13 @@ export type IdleResp = {
 };
 
 // Noisy neighbours (/api/neighbours): shared resources under stress, who grew and who is hurt.
-export type Consumer = { Kind: "sg" | "pflex"; System: string; ID: string; IOPS: number; IOPSNormal: number; Share: number; LatMs: number; LatNormal: number; VMs: number };
+export type Consumer = { Kind: "sg" | "pflex" | "navol" | "host"; System: string; ID: string; Unit: "" | "%"; IOPS: number; IOPSNormal: number; Share: number; LatMs: number; LatNormal: number; VMs: number };
 export type Resource = {
-  Kind: "array" | "director" | "port" | "pool"; Platform: "powermax" | "powerflex"; System: string; ID: string;
+  Kind: "array" | "director" | "port" | "pool" | "aggr" | "isl"; Platform: "powermax" | "powerflex" | "ontap" | "mds"; System: string; Fabric?: string; ID: string;
   Stress: { Label: string; Unit: string; Now: number; Normal: number; Warn: boolean; Bad: boolean; Note?: string } | null;
   Members: number; IOPS: number; Greedy: Consumer[]; Top: Consumer[]; Victims: Consumer[]; VictimsTotal: number; Verdict: string;
 };
-export type NeighboursResp = { Resources: Resource[]; Arrays: number; Pools: number; Groups: number; Unmapped: number; SlowMs: number; SlowRatio: number; IOPSJump: number; Errors: string[] | null; At: string };
+export type NeighboursResp = { Resources: Resource[]; Arrays: number; Pools: number; Groups: number; Aggrs: number; ISLs: number; Unmapped: number; SlowMs: number; SlowRatio: number; IOPSJump: number; Errors: string[] | null; At: string };
 
 // Shared formatters (UI review round). ratio: "×2.4" under 10, "×14" from 10.
 export function ratio(x: number): string {
