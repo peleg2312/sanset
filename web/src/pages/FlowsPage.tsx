@@ -1,7 +1,7 @@
 import { Fragment, memo, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, enc, num, qs, ratio } from "../api";
+import { api, enc, num, qs, ratio } from "../api";
 import { FilterInput } from "../components/FilterInput";
 import { Select } from "../components/Select";
 import { Chips } from "../components/Chips";
@@ -10,6 +10,7 @@ import { Failed, Loading } from "../components/Status";
 import "./fabric.css";
 import { Purpose } from "../components/Purpose";
 import { setFilters } from "../components/urlState";
+import { ArrayLink } from "../components/ArrayLink";
 
 // Array and FEPort (as on the LUN page's Target) name an array front-end port when the API knows it.
 type FlowEnd = { FCID: string; WWPN: string; Switch: string; Port: string; VC: string; Host: string; Cluster: string; VMs: number; Array?: string; FEPort?: string };
@@ -54,11 +55,11 @@ function vendorOf(w: string): string {
 }
 export function Target({ e }: { e: FlowEnd }) {
   const v = vendorOf(e.WWPN ?? "");
-  const main = e.Array ? `${arrayLabel(e.Array)}${e.FEPort ? ` ${e.FEPort}` : ""}`
-    : v ? `${v} …${e.WWPN.split(":").slice(-2).join(":")}` : "";
+  const main = v ? `${v} …${e.WWPN.split(":").slice(-2).join(":")}` : "";
   return (
     <>
-      {main ? <span title={e.WWPN}>{main}</span> : <span className="mono">{e.WWPN || e.FCID}</span>}
+      {e.Array ? <span title={e.WWPN}><ArrayLink name={e.Array} />{e.FEPort ? ` ${e.FEPort}` : ""}</span>
+        : main ? <span title={e.WWPN}>{main}</span> : <span className="mono">{e.WWPN || e.FCID}</span>}
       {e.Switch && <div className="note"><Link className="fz-quiet" to={`/fabric/${enc(e.Switch)}?port=${enc(e.Port)}`}>{e.Switch} {e.Port}</Link></div>}
     </>
   );
@@ -224,11 +225,6 @@ export function FlowsPage() {
           </div>
         </div>
       )}
-      {without.length > 0 && (
-        <div className="fz-info">
-          <span>No flows from {without.map((x, i) => <Fragment key={x.Name}>{i ? ", " : ""}<Link to={`/fabric/${enc(x.Name)}`} title={x.Note}>{x.Name}</Link></Fragment>)} (no SAN Analytics); their port errors are on <Link to="/fabric">Fabrics</Link>.</span>
-        </div>
-      )}
 
       {r.data && scatter.length > 0 && (
         <details className="fz-fold fz-scfold">
@@ -297,7 +293,11 @@ export function FlowsPage() {
           )}
         </section>
       )}
-
+      {without.length > 0 && (
+        <div className="fz-info fl-without">
+          <span>No flows from {without.map((x, i) => <Fragment key={x.Name}>{i ? ", " : ""}<Link to={`/fabric/${enc(x.Name)}`} title={x.Note}>{x.Name}</Link></Fragment>)} (no SAN Analytics); their port errors are on <Link to="/fabric">Fabrics</Link>.</span>
+        </div>
+      )}
     </div>
   );
 }
