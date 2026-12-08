@@ -172,6 +172,45 @@ func TestPickFlannel(t *testing.T) {
 	}
 }
 
+// The pod and service ranges must not be in use on the site network.
+func TestInCIDR(t *testing.T) {
+	tests := []struct {
+		ip, net string
+		in      bool
+	}{
+		{"10.42.3.4", "10.42.0.0/16", true},
+		{"10.43.0.1", "10.42.0.0/16", false},
+		{"10.10.21.1", "10.10.20.0/23", true},
+		{"10.10.22.1", "10.10.20.0/23", false},
+		{"1.2.3.4", "0.0.0.0/0", true},
+		{"192.168.1.2", "192.168.1.1/32", false},
+		{"fd00::1", "10.42.0.0/16", false},
+	}
+	for _, tc := range tests {
+		_, ok := clusterRun(t, nil, "in_cidr "+tc.ip+" "+tc.net)
+		if ok != tc.in {
+			t.Errorf("in_cidr %s %s = %v, want %v", tc.ip, tc.net, ok, tc.in)
+		}
+	}
+	f := filepath.Join(t.TempDir(), "config.yaml")
+	os.WriteFile(f, []byte("cluster-cidr: \"172.30.0.0/16,fd00::/56\"\nservice-cidr: 172.31.0.0/16\n"), 0o644)
+	for conf, want := range map[string]string{"/nonexistent": "10.42.0.0/16\n10.43.0.0/16\n", f: "172.30.0.0/16\n172.31.0.0/16\n"} {
+		if out, ok := clusterRun(t, []string{"K3S_CONFIG=" + conf}, "k3s_cidrs"); !ok || out != want {
+			t.Errorf("k3s_cidrs with %s: %q, want %q", conf, out, want)
+		}
+	}
+}
+
+// Helm's NOTES are left out of the summary, but not their warnings.
+func TestHelmSummary(t *testing.T) {
+	in := "Release \"sanset\" has been upgraded.\nSTATUS: deployed\nNOTES:\nSANset v1 installed.\n\nCheck:\n  kubectl get pods\n\nWARNING: sign-in is on but the UI is plain HTTP.\nSet api.tls.secret.\n\nNOTE: no kuparashit API source.\n"
+	out, ok := clusterRun(t, nil, "printf '%s' \""+strings.ReplaceAll(in, "\"", "\\\"")+"\" | helm_summary")
+	want := "Release \"sanset\" has been upgraded.\nSTATUS: deployed\n  WARNING: sign-in is on but the UI is plain HTTP.\n  Set api.tls.secret.\n  NOTE: no kuparashit API source.\n"
+	if !ok || out != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+}
+
 func TestYAMLGet(t *testing.T) {
 	v := filepath.Join(t.TempDir(), "v.yaml")
 	os.WriteFile(v, []byte(`credentials:
