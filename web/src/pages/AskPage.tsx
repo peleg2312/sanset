@@ -6,7 +6,7 @@ import { LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
 import { Purpose } from "../components/Purpose";
 import { causeName } from "../components/Causes";
-import { api, arrayLabel, fmtTime, latState, ms, num, postJSON, ratio, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
+import { api, arrayLabel, fmtTime, latState, ms, num, postJSON, ratio, slowCount, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
 
 type Entry = { q: string; a?: AskAnswer; err?: string };
 
@@ -75,10 +75,10 @@ function RightNow({ onAsk }: { onAsk: (q: string) => void }) {
     rows.push(e.VMsUnknown && !part
       ? { key: "slow", s: "warn", to: "/sources", text: <><b>Slow VMs not known</b><span className="note"> Aria is down</span></>, right: "?" }
       : part
-      ? { key: "slow", s: e.SlowTotal ? "crit" : "warn", ask: "What is slow right now?", right: `${num(e.SlowTotal)} VMs`,
+      ? { key: "slow", s: e.SlowTotal ? "crit" : "warn", ask: "What is slow right now?", right: `${slowCount(e)} VMs`,
           text: <><b>VMs slow</b><span className="note">{part}</span></> }
       : e.SlowTotal
-      ? { key: "slow", s: "crit", ask: "What is slow right now?", right: `${num(e.SlowTotal)} VMs`,
+      ? { key: "slow", s: "crit", ask: "What is slow right now?", right: `${slowCount(e)} VMs`,
           text: <><b>VMs slow{e.VMsAsOf ? ` as of ${fmtTime(e.VMsAsOf)}` : ""}</b>{top && <span className="note"> most on {causeName(top).join(", ")}</span>}</> }
       : { key: "slow", s: e.VMsAsOf ? "warn" : "ok", text: <b>{e.VMsAsOf ? `No VM was slow at ${fmtTime(e.VMsAsOf)}, Aria down` : "No VM is slow"}</b>, right: "0 VMs" });
   }

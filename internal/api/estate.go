@@ -520,6 +520,25 @@ type ArrayHealth struct {
 	// write-pending limit), srdf (SRDF/S write time), array or group (slow
 	// groups of their own), "" (nothing slow).
 	Cause string `json:",omitempty"`
+
+	worstSlow bool // Worst is a slow group
+}
+
+// worseGroup says whether a storage group (slow or not, its ratio to normal
+// and latency now) is worse than the array's worst so far: a slow group
+// first, then the higher ratio, then, at the same ratio (no normal known yet,
+// as in the first weeks), the higher latency. Map order must not pick it.
+func worseGroup(slow bool, ratio, now float64, a *ArrayHealth) bool {
+	if a.WorstNow == nil {
+		return true
+	}
+	if slow != a.worstSlow {
+		return slow
+	}
+	if ratio != a.Ratio {
+		return ratio > a.Ratio
+	}
+	return now > *a.WorstNow
 }
 
 // Estate is the estate-wide health the home page and lists show.
@@ -553,8 +572,11 @@ type Estate struct {
 	// StorageCauses counts the causes that are not the host side (before the cut).
 	StorageCauses int
 
-	slowKeys   []string // vc/name of every slow VM (Slow keeps the first 200), for the Apps page
-	slowCapped bool     // more VMs were over the latency floor than were checked against normal
+	// SlowCapped: more VMs were over the latency floor than were checked
+	// against a live normal (no stored VM baselines yet): SlowTotal is a floor.
+	SlowCapped bool `json:",omitempty"`
+
+	slowKeys []string // vc/name of every slow VM (Slow keeps the first 200), for the Apps page
 }
 
 // What /api/estate sends at most (every page polls it each minute). The
@@ -884,11 +906,12 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		if b := gNorm[k]; b > 0 && now >= 1 {
 			ratio = now / b
 		}
-		if ratio > a.Ratio {
+		slow := slowGroup(k)
+		if worseGroup(slow, ratio, now, a) {
 			v := now
-			a.Ratio, a.Worst, a.WorstNow = ratio, g, &v
+			a.Ratio, a.Worst, a.WorstNow, a.worstSlow = ratio, g, &v, slow
 		}
-		if slowGroup(k) {
+		if slow {
 			a.SlowGroups++
 			e.Groups = append(e.Groups, GroupHealth{Array: arr, Name: g, Measure: Measure{ptr(gNow, k), ptr(gNorm, k)}, IOPS: ptr(gIOPS, k)})
 		}
@@ -907,7 +930,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		return nil, ssErr
 	}
 	slow, vNow, vNorm := ss.slow, ss.vNow, ss.vNorm
-	e.SlowTotal, e.slowCapped, e.SlowOutside = len(slow), ss.capped, ss.outside
+	e.SlowTotal, e.SlowCapped, e.SlowOutside = len(slow), ss.capped, ss.outside
 	e.VMsAsOf, e.VMsUnknown, e.StaleVCs = ss.asOf, ss.unknown, ss.staleVCs
 
 	in := rcIn{dm: dm, gNow: gNow, gNorm: gNorm, ports: ports, dirBusy: dirBusy, pfNow: pfNow, pfNorm: pfNorm, pfPool: pfPool,

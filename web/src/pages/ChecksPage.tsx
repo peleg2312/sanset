@@ -1,5 +1,5 @@
 import "./storage.css";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { api, ApiError, changeRefLink, num, qs, type CheckIgnore, type CheckRow, type ChecksResp, type Finding, type Page } from "../api";
@@ -30,6 +30,12 @@ function age(iso: string): string {
 export function ChecksPage() {
   const [{ open: openId, sev: sevF }, set] = useUrlState({ open: "", sev: "" });
   const q = useQuery({ queryKey: ["checks"], queryFn: ({ signal }) => api<ChecksResp>("/api/checks", signal), refetchInterval: 120_000 });
+  // A link like /checks?open=vm_path_blind (Home, the morning brief, health scores) scrolls to that check once drawn.
+  const drawn = q.isSuccess;
+  const [landed] = useState(openId);
+  useEffect(() => {
+    if (drawn && landed) requestAnimationFrame(() => document.getElementById(`ck-${landed}`)?.scrollIntoView({ block: "start" }));
+  }, [drawn, landed]);
   if (q.isPending) return <Loading what="setup checks" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
@@ -87,7 +93,7 @@ export function ChecksPage() {
 function CheckItem({ c, open, toggle }: { c: CheckRow; open: boolean; toggle: () => void }) {
   const state = !c.Ran ? "skip" : c.Open ? c.Severity : "ok";
   return (
-    <li className={`ck-item${open ? " open" : ""}`}>
+    <li id={`ck-${c.ID}`} className={`ck-item${open ? " open" : ""}`}>
       <button type="button" className="ck-row" aria-expanded={open} onClick={toggle}>
         <span className={`ck-dot ${state}`} aria-hidden="true" />
         {/* The dot is colour only: say the state for screen readers. */}

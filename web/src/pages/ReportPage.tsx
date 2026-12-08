@@ -20,7 +20,8 @@ function countText(c: ReportCount) {
 const one: Record<string, string> = { links: "link", ports: "port", pools: "pool", changes: "change", findings: "finding", checks: "check", VMs: "VM", groups: "group", culprits: "culprit", warnings: "warning", pairs: "pair", relationships: "relationship", objects: "object", volumes: "volume" };
 function label(s: string, n = 2) {
   if (words[s]) return words[s];
-  const t = /^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
+  // "Storage groups" reads "storage groups"; brand names (PowerFlex, NetApp) keep their capitals.
+  const t = /^[A-Z][a-z]+\b/.test(s) && !/^[A-Z][a-z]+[A-Z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
   return n === 1 ? t.replace(/\b(links|ports|pools|changes|findings|checks|VMs|groups|culprits|warnings|pairs|relationships|objects|volumes)\b/, (w) => one[w]) : t;
 }
 
@@ -153,7 +154,7 @@ export function ReportPage() {
           <p className="dr-verdict">
             {/* No total here: the header counts problems one way, this list another. The counts below are the answer. */}
             <b className={r.Problems ? "crit" : "ok"}>{r.Problems ? "Open problems" : "Nothing open"}</b>
-            <span className={r.Stale.length ? "dr-stale" : "note"}>{fresh}</span>
+            <span className={r.Stale.length || r.Unreported?.length ? "dr-stale" : "note"}>{fresh}</span>
           </p>
           <Counts cs={r.Headline} />
           {!r.Today && <p className="note">A past day shows slow storage, new check findings and changes. The rest is today only.</p>}

@@ -463,9 +463,9 @@ func buildReport(in *reportIn, now time.Time) *Report {
 		for _, src := range in.fresh.Sources {
 			switch {
 			case src.Stale:
-				rep.Stale = append(rep.Stale, strings.TrimSpace(src.Label+" "+src.Name))
+				rep.Stale = append(rep.Stale, srcLabel(src.Label, src.Name))
 			case src.LastSuccess == nil: // no pull recorded: not fresh, not known stale
-				rep.Unreported = append(rep.Unreported, strings.TrimSpace(src.Label+" "+src.Name))
+				rep.Unreported = append(rep.Unreported, srcLabel(src.Label, src.Name))
 			default:
 				rep.Fresh++
 			}
@@ -633,6 +633,9 @@ func slowSection(in *reportIn) ReportSection {
 func vmsSlowNow(e *Estate) ReportCount {
 	n := float64(e.SlowTotal)
 	c := ReportCount{Label: "VMs slow now", N: n, Level: level(n, "crit"), head: true}
+	if e.SlowCapped { // only the 500 worst were checked against a normal: a floor
+		c.Text = commas(n) + "+"
+	}
 	switch {
 	case e.VMsUnknown && len(e.StaleVCs) > 0:
 		c.Label = "VMs slow now (" + staleVCText(e.StaleVCs) + " unknown, Aria down)"

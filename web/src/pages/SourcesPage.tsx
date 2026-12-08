@@ -2,7 +2,7 @@ import { smooth } from "../base";
 import { Fragment, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, num, type Sources, type SourceStatus } from "../api";
+import { api, num, srcName, type Sources, type SourceStatus } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { ageText, StaleNote, useFreshness } from "../components/Stale";
@@ -53,7 +53,7 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
   const bad = s.Status === "failing" || s.Status === "late" || age?.Stale;
   return (
     <tr id={`src-${s.Name}`} className={bad ? "hot" : undefined}>
-      <td><b>{s.Name}</b></td>
+      <td title={s.Name !== srcName(s.Name) ? s.Name : undefined}><b>{srcName(s.Name)}</b></td>
       <td>{s.Version || <span className="muted">not reported</span>}</td>
       <td>{why(s.Interval)}</td>
       <td>
@@ -114,12 +114,12 @@ export function SourcesPage() {
   };
   // "Unknown" (no pull recorded: the collector's own metrics are not in VictoriaMetrics) is never "healthy".
   const unknown = count("unknown");
-  const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["stale", "Stale numbers", count("stale")], ["healthy", "Healthy", count("healthy")]];
+  const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["stale", "Stale numbers", count("stale")], ["unknown", "Not reported", unknown], ["healthy", "Healthy", count("healthy")]];
   return (
     <>
       <div className="pagehead">
         <div>
-          <h1>Sources<small>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : unknown ? `${num(unknown)} not reported yet` : "all healthy"}{failing && late ? `, ${late} late` : ""}</small></h1>
+          <h1>Sources<small>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : unknown ? `${num(unknown)} not reported yet` : "all healthy"}{failing && late ? `, ${late} late` : ""}{(failing || late) && unknown ? `, ${num(unknown)} not reported yet` : ""}</small></h1>
           <Purpose />
         </div>
         <Link className="more" to="/settings?tab=sources">Add or edit in Settings</Link>
@@ -130,7 +130,7 @@ export function SourcesPage() {
       {bad.map((x) => (
         <div key={x.Name} className="src-alert" role="alert">
           <span>
-            <b>{x.Name}</b> ({typeName[x.Type] ?? x.Type}) is {x.Status}{x.Why ? `: ${why(x.Why)}` : ""}
+            <b>{srcName(x.Name)}</b> ({typeName[x.Type] ?? x.Type}) is {x.Status}{x.Why ? `: ${why(x.Why)}` : ""}
             {isStale(x) && <>. Its numbers are {ageText(ages.get(`${x.Type}/${x.Name}`)?.AgeSeconds ?? 0)} old.</>}
           </span>
           <button type="button" className="btn xs" onClick={() => show(x)}>Details</button>
@@ -161,12 +161,12 @@ export function SourcesPage() {
                     <td>
                       {g.bad.length ? (
                         <span style={{ whiteSpace: "nowrap" }}>
-                          {g.bad.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => show(x)} title={x.Why ? why(x.Why) : "Show this source"}>{x.Name} {x.Status}</button></Fragment>)}
+                          {g.bad.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => show(x)} title={x.Why ? why(x.Why) : "Show this source"}>{srcName(x.Name)} {x.Status}</button></Fragment>)}
                           {g.list.length > g.bad.length && g.last > 0 && <span className="muted"> · others {ago(g.last)}</span>}
                         </span>
                       ) : ago(g.last || null)}
                       {/* A failing source's numbers are stale by definition; name only the stale ones that look healthy. */}
-                      {g.stale.some((x) => !g.bad.includes(x)) && <small className="src-stale" style={{ display: "block" }}>stale numbers: {g.stale.filter((x) => !g.bad.includes(x)).map((x) => x.Name).join(", ")}</small>}
+                      {g.stale.some((x) => !g.bad.includes(x)) && <small className="src-stale" style={{ display: "block" }}>stale numbers: {g.stale.filter((x) => !g.bad.includes(x)).map((x) => srcName(x.Name)).join(", ")}</small>}
                     </td>
                     <td className="n">{num(Math.round(g.objects))}</td>
                     <td><button type="button" className="more" aria-expanded={isOpen(g.t)} onClick={() => toggle(g.t)}>{isOpen(g.t) ? "Hide" : g.list.length > 1 ? `All ${g.list.length}` : "Details"}</button></td>
