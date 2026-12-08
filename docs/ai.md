@@ -11,6 +11,7 @@ SANset or on any source.
 | MCP server `/mcp` | `sanset api`, for the storage team's Claude Code brain | The brain's own |
 | Ask SANset page | SANset UI | The site's model gateway (optional) |
 | Check a change page | SANset UI, MCP tool `check_change` | Optional: the model reads free text; without it SANset matches names |
+| What if page | SANset UI, MCP tool `what_if` | No: the numbers and verdict are SANset's linear model |
 | Insights: off normal now, filling up | Home page, `/api/insights`, Grafana series | No |
 
 ## 1. SANset as an MCP server (for the brain)
@@ -46,6 +47,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `list_luns` | paged LUN list by kind, array, slow groups |
 | `impact` | what breaks if a switch, port, fabric, FI, host, array port or director goes down |
 | `check_change` | a whole change plan, step by step (see section 3) |
+| `what_if` | simulate scale, move, clone or a new workload: pool runway, FE busy, write pending, ISLs, SRDF before and after, or rank arrays for placement (docs/whatif.md) |
 | `fabric_health` | both fabrics: ports with errors, slow drain, logged-out HBAs |
 | `capacity` | every pool with growth and days until full |
 | `capacity_by_owner` | allocated capacity per owner or per storage group |
