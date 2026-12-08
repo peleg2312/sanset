@@ -102,7 +102,8 @@ func TestReclaimNeverSafeWhenUsed(t *testing.T) {
 	}
 	got := map[string]ReclaimItem{}
 	for _, it := range rc.Items {
-		if it.Safe {
+		// Only a plain unmapped PowerFlex volume may be safe: the site does not use PowerFlex replication.
+		if it.Safe && (it.Kind != "powerflex" || strings.Contains(it.Name, "snap")) {
 			t.Errorf("%s %s marked safe: %s", it.Kind, it.Name, it.Reason)
 		}
 		got[it.Kind+":"+it.Name] = it
@@ -110,10 +111,10 @@ func TestReclaimNeverSafeWhenUsed(t *testing.T) {
 	if _, ok := got["powerflex:pf02-vol0001"]; ok {
 		t.Error("PowerFlex volume that backs a datastore with VMs is listed")
 	}
-	if it, ok := got["powerflex:pf02-vol0002-snap"]; !ok || !strings.Contains(it.Reason, "snapshot") || !strings.Contains(it.Reason, "replication") {
+	if it, ok := got["powerflex:pf02-vol0002-snap"]; !ok || !strings.Contains(it.Reason, "snapshot") || it.Safe {
 		t.Errorf("snapshot item %+v", it)
 	}
-	if it, ok := got["powerflex:pf02-vol0002"]; !ok || !strings.Contains(it.Reason, "replication") || it.AllocBytes == nil || *it.AllocBytes != 64<<20 {
+	if it, ok := got["powerflex:pf02-vol0002"]; !ok || !it.Safe || it.AllocBytes == nil || *it.AllocBytes != 64<<20 {
 		t.Errorf("unmapped volume %+v", it)
 	}
 	if _, ok := got["lun:00033"]; ok {

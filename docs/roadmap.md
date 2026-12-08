@@ -72,8 +72,6 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 
 Kept short. Answered ones move into the docs.
 
-1. Unmapped PowerFlex volumes: SANset does not read PowerFlex replication, so it now says "check first" for all of them.
-   Keep that, or call them safe with a note?
-2. Real storage group naming pattern (for capacity owners, docs/capacity.md).
-3. AD admin group name (`api.auth.admin_group`).
-4. His VictoriaMetrics URL and auth, and Harvest host:ports (victoriametrics.external, harvest.external).
+1. Real storage group naming pattern (for capacity owners, docs/capacity.md).
+
+Answered 2026-12-08: no PowerFlex replication on site (unmapped volumes are safe again). AD admin group, VictoriaMetrics URL and Harvest are entered in Settings on site.

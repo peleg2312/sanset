@@ -86,9 +86,9 @@ func (s *Snapshot) Reclaim(ctx context.Context) (*Reclaim, error) {
 	return r, nil
 }
 
-// pflexNotRead is said on every PowerFlex candidate: an unmapped volume may
-// be a replication target, and SANset does not read PowerFlex replication.
-const pflexNotRead = "PowerFlex replication is not read."
+// The site does not use PowerFlex replication (Gilad, 2026-12-08), so an
+// unmapped volume that no host, datastore, RDM or PV uses is safe; a
+// snapshot is a restore point and stays "check first".
 
 func (s *Snapshot) buildReclaim(ctx context.Context) (*Reclaim, error) {
 	r := &Reclaim{}
@@ -262,10 +262,10 @@ WHERE p.sdc_count = 0 AND NOT EXISTS (SELECT 1 FROM ocp_pvs o WHERE o.pflex_volu
 		}
 		it.Kind, it.Ref, it.AllocBytes = "powerflex", naa, nullInt(alloc)
 		it.Detail = "mapped to no SDC, volume id " + volID
-		it.Reason = "Mapped nowhere; no host or PV uses it. Check first: " + pflexNotRead
+		it.Safe, it.Reason = nOCP > 0, "Mapped nowhere; no host or PV uses it."
 		if snap {
 			it.Detail = "snapshot, mapped to no SDC, volume id " + volID
-			it.Reason = "Check first: snapshot (a restore point). " + pflexNotRead
+			it.Safe, it.Reason = false, "Check first: snapshot (a restore point)."
 		}
 		it.Reason += ocpNote
 		add(it)

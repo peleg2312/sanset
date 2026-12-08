@@ -23,8 +23,8 @@ re-login. GET only, plus POST to login and `/api/instances/querySelectedStatisti
   page shows the volume and its SDCs; the delete check says "in use" when a
   non-ESXi SDC maps it. Issue `powerflex_volume_unmapped` marks reclaim candidates.
   A volume mapped to no SDC that ESXi still uses (datastore, RDM, or hosts see it) is
-  `powerflex_unmapped_in_use` instead: a risk on Reclaim and a setup check, never free space. Reclaim never calls a
-  PowerFlex volume safe: SANset does not read PowerFlex replication, and snapshots are restore points.
+  `powerflex_unmapped_in_use` instead: a risk on Reclaim and a setup check, never free space. An unmapped volume
+  nothing uses is safe: the site does not use PowerFlex replication. Snapshots are restore points: check first.
 - Hourly, best effort: one statistics call for `VTree` `netCapacityInUseInKb` gives the space a volume holds
   (only for a volume alone in its VTree). A refused call leaves it unknown.
 - Paths: the ESXi SDC reaches PowerFlex over IP. The builder stores one

@@ -924,7 +924,6 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 	var nonVMware []string
 	if d.PowerFlex != nil {
 		c.Checked = append(c.Checked, "PowerFlex SDC mappings")
-		c.Missing = append(c.Missing, "PowerFlex replication")
 		nonVMware = d.PowerFlex.NonVMware()
 	}
 	// Holds that need no metrics: a snapshot, a device no host can reach.
@@ -943,9 +942,6 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 	}
 	if d.NetApp != nil && d.Kind == KindNoHost {
 		hold = append(hold, "No ESXi host sees it. SANset does not read ONTAP igroups, so another host may use it. Check on the cluster first.")
-	}
-	if d.PowerFlex != nil && len(d.PowerFlex.SDCs) == 0 && d.Hosts == 0 && d.Kind != "datastore" && d.Kind != "rdm" && d.Kind != "conflict" {
-		hold = append(hold, "Mapped to no SDC. "+pflexNotRead+" Check first.")
 	}
 	switch {
 	case d.Kind == "conflict":
