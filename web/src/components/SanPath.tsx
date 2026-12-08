@@ -91,7 +91,8 @@ export function boxKey(d: Disk, vols: Map<string, VolumeHealth>): string {
 }
 
 type Card = { at?: string; label: string; value: string; sub: string; state: State; to?: string; title?: string; score?: number };
-type Row = { key: string; fabric: string; wwpn: string; hba: Card; fi: Card; port: Card; target: Card; state: State; collapsed?: number };
+// off: an array port the HBA is zoned to but outside the device's port group ("all" mode only): drawn greyed, carries no I/O.
+type Row = { key: string; fabric: string; wwpn: string; hba: Card; fi: Card; port: Card; target: Card; state: State; collapsed?: number; off?: boolean };
 
 function portState(ports: Map<string, PortHealth>, sw: string, port: string): { state: State; sub: string } {
   const h = ports.get(`${sw}/${port}`);
@@ -136,8 +137,15 @@ export function groupState(h: GroupHealth | undefined, hops?: HopHealth): { stat
   return { state: st === "none" ? "ok" : st, sub: `${ms(h.Now)}${x >= 1.5 ? `, ${ratio(x)} normal` : h.Normal != null ? ", normal" : ""}` };
 }
 
+/** "3 more paths" for a folded lane; zoned ports outside the port group are not paths and are counted apart. */
+function moreText(rest: Row[]): string {
+  const real = rest.filter((r) => !r.off).length, off = rest.length - real;
+  const outside = off ? `${off} zoned port${off > 1 ? "s" : ""} outside the port group` : "";
+  return real ? `${real} more path${real > 1 ? "s" : ""}${outside ? `, ${outside}` : ""}` : outside;
+}
+
 /** Rows for the lanes: one per HBA (grouped) or one per HBA and zoned array port (all). */
-function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: boolean, fe?: Map<string, FEPortHealth>): Row[] {
+function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: boolean, fe?: Map<string, FEPortHealth>, outsidePG = false): Row[] {
   const byHBA = new Map<string, PathRow[]>();
   for (const p of paths) if (p.WWPN) byHBA.set(p.WWPN, [...(byHBA.get(p.WWPN) ?? []), p]);
   const rows: Row[] = [];
@@ -216,6 +224,16 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
     // Grouped: one card for the zoned ports, showing the worst of them.
     const cards = every ? targets.map((t) => tcard(t, 0)) : [targets.map((t) => tcard(t, targets.length - 1)).sort((a, b) => RANK.indexOf(a.state) - RANK.indexOf(b.state) || (b.score ?? 0) - (a.score ?? 0))[0]];
     cards.forEach((c, k) => rows.push({ key: `${wwpn}-${k}`, fabric, wwpn, hba, fi, port, target: c, state: worst(hba.state, port.state, c.state) }));
+    // "All paths": the zoned ports outside the port group are named too, greyed, so the count of zoned ports adds up.
+    if (every && outsidePG) {
+      unmasked.forEach((t, k) => rows.push({
+        key: `${wwpn}-off-${k}`, fabric, wwpn, hba, fi, port, off: true, state: worst(hba.state, port.state),
+        target: {
+          label: t.Switch ? `${t.Switch} ${t.SwitchPort}` : "Array port", value: t.FEPort || shortW(t.WWPN), sub: "not in port group", state: "unknown",
+          title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : "Array port"} ${t.WWPN}, zone ${t.Zone}: zoned, but not in port group ${pgs.join(", ") || "?"}, so no I/O for these disks goes here`,
+        },
+      }));
+    }
   }
   return rows.sort((a, b) => a.fabric.localeCompare(b.fabric) || a.wwpn.localeCompare(b.wwpn));
 }
@@ -383,7 +401,7 @@ export function SanPath(props: {
   const badge = new Map<string, Problem>();
   for (const p of problems) for (const a of [p.at, ...(p.also ?? [])]) if (!badge.has(a)) badge.set(a, p);
 
-  const rowsAll = buildRows(sel, ports, mode === "all", fe);
+  const rowsAll = buildRows(sel, ports, mode === "all", fe, true);
   const ipDisks = selDisks.filter((d) => d.ip);
   const rows = mode === "problems" ? rowsAll.filter((r) => r.state === "crit" || r.state === "warn") : rowsAll;
   const fabrics = [...new Set(rowsAll.map((r) => r.fabric))].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
@@ -397,11 +415,11 @@ export function SanPath(props: {
       const blank: Card = { label: "", value: "", sub: "", state: "none" };
       shown.push({
         key: `${f}-more`, fabric: f, wwpn: "", state: st, collapsed: rest.length, fi: blank, port: blank, target: blank,
-        hba: { label: "", value: `${rest.length} more path${rest.length > 1 ? "s" : ""} on fabric ${f || "unknown"}`, sub: st === "crit" ? "some are down" : st === "warn" ? "one needs a look" : "all healthy", state: st },
+        hba: { label: "", value: `${moreText(rest)} on fabric ${f || "unknown"}`, sub: st === "crit" ? "some are down" : st === "warn" ? "one needs a look" : "all healthy", state: st },
       });
     }
     const lr = rowsAll.filter((r) => r.fabric === f);
-    return { f, rows: shown, total: all.length, hbas: new Set(lr.map((r) => r.wwpn)).size, up: new Set(lr.filter((r) => r.hba.state !== "crit").map((r) => r.wwpn)).size };
+    return { f, rows: shown, total: all.filter((r) => !r.off).length, hbas: new Set(lr.map((r) => r.wwpn)).size, up: new Set(lr.filter((r) => r.hba.state !== "crit").map((r) => r.wwpn)).size };
   });
   // PowerFlex: the ESXi SDC talks to the SDSs over IP, so there is no HBA,
   // FI or switch port to draw; one lane says so.
@@ -589,6 +607,14 @@ export function SanPath(props: {
             <text x={x + 14} y={yy + 50} fontSize={12.5} fill={r.state === "ok" ? "#463c55" : STATE[r.state].text}>{`${r.hba.sub}. Select to show them.`}</text>
           </g>,
         );
+        return;
+      }
+      if (r.off) { // zoned, outside the port group: a grey dotted line that stops at the port
+        lines.push(<path key={`ln-${r.key}`} d={route(sx, midY, sx + 10.5, cy, ex)} stroke="#b9afc4" strokeWidth={2} strokeDasharray="2 6" fill="none" strokeLinecap="round" />);
+        card(compact && r.fi.value !== "unknown" ? { ...r.hba, label: `${r.fi.label} ${r.fi.value}` } : r.hba, cx(2), cy, `h-${r.key}`);
+        if (!compact) card(r.fi, cx(3), cy, `f-${r.key}`);
+        card(r.port, cx(4), cy, `p-${r.key}`);
+        card(r.target, cx(5), cy, `t-${r.key}`);
         return;
       }
       const broken = r.hba.state === "crit" || r.target.at?.startsWith("zone:") || r.target.at?.startsWith("pg:");

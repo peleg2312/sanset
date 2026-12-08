@@ -2,7 +2,7 @@
 // DST checks below see Israel's clock changes; the site's browsers are there and the server pods are in UTC.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bytes, fmtDate, fmtDateTime, fmtDayHeading, fmtDayMonth, fmtTime, fmtWhen, iopsShort, kilo, localDate, ms, num, ratio } from "../src/format.ts";
+import { bytes, fmtDate, fmtDateTime, fmtDayHeading, fmtDayMonth, fmtTime, fmtWhen, iopsShort, kilo, localDate, ms, num, offNormal, ratio } from "../src/format.ts";
 
 const TiB = 2 ** 40;
 
@@ -77,6 +77,14 @@ test("a source's numbers age: none when it never answered", async () => {
   assert.equal(numbersAge(0), " Its numbers are 0 min old.");
   assert.equal(numbersAge(21 * 60), " Its numbers are 21 min old.");
   assert.equal(ageText(3 * 3600), "3 h");
+});
+
+test("offNormal: a ratio shows only from 1.5 times normal (no \"×1.0\" next to a red value)", () => {
+  const cases: [number | null, number | null | undefined, boolean][] = [
+    [12, 11.8, false], // slow all day against a 24 h median
+    [12, 8, true], [12, 8.1, false], [6, 2, true], [6, 0, false], [6, null, false], [null, 2, false], [6, undefined, false],
+  ];
+  for (const [v, n, want] of cases) assert.equal(offNormal(v, n), want, `${v} vs ${n}`);
 });
 
 test("fmtWhen: time today, date and time on another local day (Israel)", () => {

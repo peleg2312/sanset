@@ -49,8 +49,9 @@
 .vstats .vstat { padding: 8px 12px; }
 .vstats .vstat b { font-size: 19px; }
 .vstats .vstat b.two { font-size: 15px; line-height: 24px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* Two platforms keep the tile one line tall at laptop width */
-@media (max-width: 1280px) { .vstats .vstat b.two { font-size: 13.5px; } }
+/* Two platforms: "PowerFlex + PowerMax" is ~160 px at 13.5 px, wider than the tile at 1180-1280 px (it was cut to
+   "PowerFlex + PowerM…"). There the second name goes on a second line; the "+" stays with the first. */
+@media (max-width: 1280px) { .vstats .vstat b.two { font-size: 13.5px; line-height: 17px; white-space: normal; min-height: 24px; } }
 .vstats .vstat span { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vmp .ph .seg.sm button, .vmp .ph .sel.sm { min-height: 30px; height: 30px; font-size: 13px; }
 .vmp .ph .seg.sm button { padding: 0 10px; }
