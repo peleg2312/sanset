@@ -74,7 +74,28 @@ func (s *Server) present(t *topology.Snapshot) Present {
 			has, _ = v.(map[string]bool)
 		}
 	}
-	return presentFrom(s.sourceList(), has)
+	p := presentFrom(s.sourceList(), has)
+	if !p.NetApp {
+		// Harvest is no source, and its LUN and volume labels reach the topology
+		// only on the hourly ONTAP inventory: its numbers in the store count too.
+		p.NetApp = s.harvestSeen()
+	}
+	return p
+}
+
+// harvestSeen says whether the metrics store holds Harvest's aggregates
+// (checked at most every 5 minutes; an unreachable store counts as no).
+func (s *Server) harvestSeen() bool {
+	if s.Metrics == nil {
+		return false
+	}
+	v, _ := s.naSeenCache.getTTL("", 5*time.Minute, func() (bool, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		m, err := s.instant(ctx, "count(last_over_time(aggr_space_total[2h]))", func(map[string]string) string { return "n" })
+		return err == nil && m["n"] > 0, nil
+	})
+	return v
 }
 
 // presentNow is present for the snapshot being served. With no snapshot yet

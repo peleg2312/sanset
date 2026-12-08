@@ -104,6 +104,7 @@ type Server struct {
 	replCache     cache[*replSet]
 	naLunCache    cache[map[string]naLUN] // ONTAP LUNs by serial, for delete checks (deleteguard.go)
 	shCache       cache[*switchHealthResp]
+	naSeenCache   cache[bool]                // Harvest numbers in the store (present.go)
 	vmNameCache   snapCache[vmIndex]         // VM name -> its only vCenter, per snapshot (vmkey.go)
 	vmSetCache    snapCache[map[string]bool] // every VM key of a snapshot (vmkey.go)
 	naCache       cache[*naSizing]
