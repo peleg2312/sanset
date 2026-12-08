@@ -161,7 +161,7 @@ func (r *Routes) Pick(q string) *VMClient {
 // with (lun_labels, volume_size, snapmirror_lag_time...). SANset's own
 // metrics all start with sanset_.
 var harvestPrefixes = []string{"lun_", "volume_", "aggr_", "namespace_", "qos_", "fcp_", "headroom_",
-	"snapmirror_", "node_", "lif_", "svm_", "cluster_", "nvme_lif_", "disk_", "environment_sensor_", "poller_", "metadata_"}
+	"snapmirror_", "ems_", "node_", "lif_", "svm_", "cluster_", "nvme_lif_", "disk_", "environment_sensor_", "poller_", "metadata_"}
 
 // IsHarvestQuery reports whether a PromQL query reads a Harvest metric: a
 // metric name in selector position with a Harvest prefix. Label names are
