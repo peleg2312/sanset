@@ -2,7 +2,7 @@ import { hostQ } from "../queries";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { enc, issueText, num, type HBAHop } from "../api";
+import { api, arrayLabel, arrayLink, enc, issueText, num, type CongestionResp, type HBAHop, type HostArray, type OpticsResp, portLink } from "../api";
 import { Failed } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
 import "./vm.css";
@@ -23,6 +23,35 @@ function hbaState(hop: HBAHop): HBAState {
   return { hop, ok: true, why: "Yes", short: "Yes" };
 }
 
+type PortHealth = { text: string; tone: "crit" | "warn" | ""; title: string };
+
+/**
+ * One line for the MDS port an HBA logs in on: the switch's port state, then the optic's Rx
+ * and congestion when either is off. Optics and congestion lists hold only ports with a finding,
+ * so no match means fine (once the lists are in).
+ */
+function portHealth(h: HBAHop, optics?: OpticsResp, cong?: CongestionResp): PortHealth {
+  const st = (h.PortState ?? "").toLowerCase();
+  const parts: PortHealth[] = [];
+  if (st && st !== "up" && st !== "trunking") parts.push({ text: `port ${st}`, tone: "crit", title: `The switch reports the port ${st}` });
+  const o = optics?.Ports.find((p) => p.Switch === h.Switch && p.Port === h.Port);
+  if (o && o.State !== "ok") parts.push({ text: `Rx ${o.State}${o.RxDBm ? ` ${o.RxDBm.toFixed(1)} dBm` : ""}`, tone: o.State === "bad" ? "crit" : "warn", title: o.Text });
+  const c = cong?.Ports.find((p) => p.Switch === h.Switch && p.Port === h.Port);
+  if (c) parts.push({ text: c.Role === "culprit" ? "slow drain" : c.Role === "victim" ? "congested" : "congestion spreading", tone: c.Role === "culprit" ? "crit" : "warn", title: c.Text });
+  if (!parts.length) {
+    // "32 Gbps" -> "32G": the cell stays one short line; the title says what was checked.
+    const ok = [st, (h.PortSpeed ?? "").replace(/\s*Gbps$/i, "G")].filter(Boolean).join(" · ");
+    const checked = [optics ? "optic Rx within range" : "", cong ? "no congestion" : ""].filter(Boolean).join(", ");
+    return { text: ok, tone: "", title: `Port ${st || "state not known"}${checked ? `; ${checked}` : ""} (last fabric poll)` };
+  }
+  return { text: parts.map((x) => x.text).join(" · "), tone: parts.some((x) => x.tone === "crit") ? "crit" : "warn", title: parts.map((x) => x.title).join("\n") };
+}
+
+/** "PMAX …0412", "NetApp na-cl01", "PowerFlex pf-03". */
+function arrayName(a: HostArray): string {
+  return a.Platform === "powermax" ? arrayLabel(a.Name) : a.Platform === "netapp" ? `NetApp ${a.Name}` : `PowerFlex ${a.Name}`;
+}
+
 /** "Cisco VIC 1440 · nfnic 5.0.0.43 · fw 5.2(3c)", or "" when the export gives none. */
 function hbaText(h: HBAHop): string {
   return [h.Model, h.Driver, h.Firmware ? `fw ${h.Firmware}` : ""].filter(Boolean).join(" · ");
@@ -32,12 +61,17 @@ export function HostPage() {
   const { vc = "", name = "" } = useParams();
   const [allVMs, setAllVMs] = useState(false);
   const q = useQuery(hostQ(vc, name));
+  // The fabric's optic and congestion findings, once per page (the same cache as the Optics and Congestion pages);
+  // each HBA's switch port is matched to them here.
+  const onSwitch = !!q.data?.Fabric?.some((f) => f.Switch);
+  const oq = useQuery({ queryKey: ["optics"], queryFn: ({ signal }) => api<OpticsResp>("/api/fabric/optics", signal), enabled: onSwitch, staleTime: 60_000 });
+  const cq = useQuery({ queryKey: ["congestion"], queryFn: ({ signal }) => api<CongestionResp>("/api/fabric/congestion", signal), enabled: onSwitch, staleTime: 60_000 });
   if (q.isPending) return <HostSkeleton name={name} />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
   // A logged-out HBA has no switch to tell its fabric; its UCS fabric interconnect side does.
   const hops = (d.WWPNs ?? [])
-    .map((w) => (d.Fabric ?? []).find((f) => f.WWPN === w) ?? { WWPN: w, Fabric: "", Switch: "", Port: "", Zones: 0, UCSDomain: "", FISide: "", Profile: "" })
+    .map((w) => (d.Fabric ?? []).find((f) => f.WWPN === w) ?? ({ WWPN: w, Fabric: "", Switch: "", Port: "", Zones: 0, UCSDomain: "", FISide: "", Profile: "" } as HBAHop))
     .map((h) => (h.Fabric ? h : { ...h, Fabric: h.FISide }));
   const states = hops.map(hbaState);
   const working = states.filter((s) => s.ok);
@@ -48,6 +82,7 @@ export function HostPage() {
   const ready = knownFabric && fabrics.size >= 2 && blind === 0 && working.length >= 2;
   const lost = ["A", "B"].filter((f) => !fabrics.has(f));
   const vms = d.VMList ?? [];
+  const arrays = d.Arrays ?? [];
   const byDs = new Map<string, string[]>();
   for (const v of vms) byDs.set(v.Datastore || "no datastore", [...(byDs.get(v.Datastore || "no datastore") ?? []), v.Name]);
   const rdmVMs = vms.filter((v) => v.RDMs > 0);
@@ -93,7 +128,7 @@ export function HostPage() {
         </div>
         <div className="hst-acts">
           <Link className="btn xs" to={`/impact?kind=host&value=${enc(`${d.VC}/${d.Name}`)}`} title="What loses its path if this host goes down">Reboot impact</Link>
-          {broken[0]?.hop.Switch && <Link className="btn xs" to={`/fabric/${enc(broken[0].hop.Switch)}`}>Open {broken[0].hop.Switch}</Link>}
+          {broken[0]?.hop.Switch && <Link className="btn xs" to={portLink(broken[0].hop.Switch, broken[0].hop.Port)}>Open {broken[0].hop.Switch}</Link>}
           {d.URL && <a className="btn xs" href={d.URL} rel="noreferrer">Open in vCenter</a>}
         </div>
       </div>
@@ -137,24 +172,43 @@ export function HostPage() {
           <div className="ph"><h2 id="h-hba">Storage paths by fabric</h2><span className="note">needs one working HBA per fabric</span></div>
           <div className="scroll">
             <table>
-              <thead><tr><th>HBA</th><th>Fabric</th><th>Logged in</th><th>FI and switch port</th><th className="n" title={`Of the ${num(d.UsedLUNs)} LUNs this host's VMs use`}>LUNs seen</th></tr></thead>
+              <thead><tr><th>HBA</th><th>Fabric</th><th>Logged in</th><th title="UCS fabric interconnect">FI</th><th>Switch port</th><th className="n" title={`Of the ${num(d.UsedLUNs)} LUNs this host's VMs use`}>LUNs seen</th></tr></thead>
               <tbody>
-                {states.map(({ hop, ok, why, short }) => (
-                  <tr key={hop.WWPN} className={ok ? undefined : "hot"}>
+                {states.map(({ hop, ok, why, short }) => {
+                  const ph = hop.Switch ? portHealth(hop, oq.data, cq.data) : null;
+                  const upl = hop.FIUplinks ?? 0;
+                  const uplUp = hop.FIUplinksUp ?? 0;
+                  return (
+                  <tr key={hop.WWPN} className={ok && ph?.tone !== "crit" ? undefined : "hot"}>
                     <td><span className="mono">{hop.WWPN}</span>{hbaText(hop) && <span className="sub" title="Model, driver and firmware from the kuparashit esx export">{hbaText(hop)}</span>}</td>
                     <td>{hop.Fabric ? <span className={`tag ${hop.Fabric === "B" ? "lane-b" : "lane-a"}`}>{hop.Fabric}</span> : "?"}</td>
-                    <td>{ok ? "Yes" : <b className="crit" title={why}>{short}</b>}</td>
-                    <td style={{ whiteSpace: "nowrap" }}>
-                      {hop.UCSDomain ? <Link to={`/impact?kind=fi&value=${enc(`${hop.UCSDomain}/${hop.FISide}`)}`}>{hop.UCSDomain} FI-{hop.FISide}</Link> : null}
-                      {hop.Switch ? <span className={hop.UCSDomain ? "sub" : undefined}><Link to={`/fabric/${enc(hop.Switch)}`}>{hop.Switch}</Link> {hop.Port}</span> : null}
-                      {!hop.UCSDomain && !hop.Switch && <span className="muted">unknown</span>}
+                    <td style={{ whiteSpace: "nowrap" }}>{ok ? "Yes" : <b className="crit" title={why}>{short}</b>}</td>
+                    <td className="hst-hop">
+                      {hop.UCSDomain ? <>
+                        <Link to={`/impact?kind=fi&value=${enc(`${hop.UCSDomain}/${hop.FISide}`)}`} title="What loses its path if this fabric interconnect goes down">{hop.UCSDomain} FI-{hop.FISide}</Link>
+                        {upl > 0 && <span className={`sub${uplUp < upl ? (uplUp ? " warn" : " crit") : ""}`} title="FC uplinks from this fabric interconnect to the MDS (UCS Central)">{uplUp === upl ? `${upl} uplink${upl > 1 ? "s" : ""} up` : `${uplUp} of ${upl} uplinks up`}</span>}
+                      </> : <span className="muted">{d.FI ? d.FI : "not UCS"}</span>}
+                    </td>
+                    <td className="hst-hop">
+                      {hop.Switch ? <>
+                        <Link to={portLink(hop.Switch, hop.Port)} title={`Open ${hop.Switch} at port ${hop.Port}`}>{hop.Switch} {hop.Port}</Link>
+                        {ph?.text && <span className={`sub${ph.tone ? ` ${ph.tone}` : ""}`} title={ph.title}>{ph.text}</span>}
+                      </> : <span className="muted">{hop.UCSDomain ? "no login" : "unknown"}</span>}
                     </td>
                     <td className={`n ${ok ? "" : "crit"}`}><b>{num(ok ? d.SeenLUNs : 0)} of {num(d.UsedLUNs)}</b></td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
+          {arrays.length > 0 && (
+            <div className="st-foot hst-arr">
+              <span><b>Reaches</b>{" "}
+                {arrays.map((a) => <Link key={`${a.Platform}/${a.Name}`} className="chip" to={arrayLink(a.Name)} title={`${num(a.LUNs)} of this host's LUNs are on ${a.Name}`}>{arrayName(a)} <small>{num(a.LUNs)}</small></Link>)}
+              </span>
+            </div>
+          )}
         </section>
         <section className="pn" aria-labelledby="h-before">
           <div className="ph"><h2 id="h-before">Before maintenance</h2></div>
