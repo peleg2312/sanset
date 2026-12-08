@@ -127,6 +127,8 @@ function why(ls: Layer[], h: DeviceHealth, dev: string): string {
   if (!cause) {
     // Without 3 days of history there is no normal to be within.
     if ((h.Groups ?? []).some((g) => g.Now != null && g.Normal == null)) return `Nothing is slow. The storage group's normal is not known yet: under 3 days of history.`;
+    const watch = ls.filter((l) => l.st === "warn");
+    if (watch.length) return `Nothing is slow yet (slow is ${h.SlowMs} ms or more and ×${h.SlowRatio} normal), but ${watch.map((l) => l.name.toLowerCase()).join(" and ")} ${watch.length > 1 ? "are" : "is"} above ${watch.length > 1 ? "their" : "its"} 4-week normal: watch it.`;
     return `Every layer is within its 4-week normal (slow is ${h.SlowMs} ms or more and ×${h.SlowRatio} normal).`;
   }
   const rest = ls.filter((l) => l !== cause && l.st === "ok").map((l) => l.name.toLowerCase());
@@ -466,7 +468,7 @@ export function LunPage() {
       {h && g && (
         <section className="pn" id="why" aria-labelledby="h-why">
           <div className="ph"><h2 id="h-why">{cause ? `Why ${ms(g.Now)}` : "Latency by layer"}</h2><span className="note">vs 4-week normal</span></div>
-          <div className={`callout slim st-why ${cause ? "crit" : "ok"}`}><p>{why(ls, h, dev)}</p></div>
+          <div className={`callout slim st-why ${cause ? "crit" : ls.some((l) => l.st === "warn") ? "warn" : "ok"}`}><p>{why(ls, h, dev)}</p></div>
           <div className="scroll">
             <LayerTable ls={ls}>{pm && <DeviceNow naa={d.NAA} dev={dev} />}</LayerTable>
           </div>

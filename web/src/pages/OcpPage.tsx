@@ -68,7 +68,7 @@ function device(r: PVRow, s: RowStat) {
   if (r.Backend === "other") return <><span className="muted">No LUN</span><span className="sub">{r.Driver || "no CSI driver"}</span></>;
   if (!r.Linked)
     return <><span className="tag warn">not on the array</span><span className="sub mono" title={r.Handle || r.NAA}>{r.NAA ? `…${r.NAA.slice(-12)}` : r.Handle}</span></>;
-  return <><a className="mono" href={href(`/luns/${enc(r.NAA)}`)}><b>{r.Device || `…${r.NAA.slice(-8)}`}</b></a><span className="sub">{r.Array ? `${arrayLabel(r.Array)}, ${r.Group || "no storage group"}` : "FC LUN"}</span></>;
+  return <><a className="mono" href={href(`/luns/${enc(r.NAA)}`)}><b>{r.Device || `…${r.NAA.slice(-8)}`}</b></a><span className="sub" title={r.Array ? `${arrayLabel(r.Array)}, storage group ${r.Group || "none"}` : undefined}>{r.Array ? arrayLabel(r.Array) : "FC LUN"}</span></>;
 }
 
 function phase(r: PVRow) {
@@ -100,13 +100,13 @@ export const pvColumns = [
   }),
   col.display({ id: "lat", header: "Write latency", size: 118, meta: { num: true }, cell: (c) => (pvStatRef(c.row.original) ? <StatWrite s={rowStat(c)} /> : <span className="muted">–</span>) }),
   col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => (pvStatRef(c.row.original) ? <StatLine s={rowStat(c)} /> : null) }),
-  col.display({ id: "dev", header: "LUN", size: 170, cell: (c) => device(c.row.original, rowStat(c)) }),
+  col.display({ id: "dev", header: "LUN", size: 200, cell: (c) => device(c.row.original, rowStat(c)) }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => <span title={c.row.original.StorageClass ? `Storage class ${c.row.original.StorageClass}` : undefined}>{bytes(c.getValue()) || <span className="muted">–</span>}</span> }),
   col.accessor("Pods", { id: "pods", header: "Used by", size: 150, cell: (c) => phase(c.row.original) }),
 ] as never[];
 // Under 1280 px the namespace list takes room beside the table: no 24 h line, and the long text columns
 // give way so Size and the latency header stay whole.
-const narrowSize: Record<string, number> = { claim: 200, lat: 118, dev: 140, size: 84, pods: 118 };
+const narrowSize: Record<string, number> = { claim: 170, lat: 118, dev: 190, size: 84, pods: 118 };
 const narrowColumns = pvColumns.filter((c: { id?: string }) => c.id !== "spark").map((c: { id?: string }) => ({ ...c, size: narrowSize[c.id ?? ""] })) as never[];
 
 function Bar({ c }: { c: OCPCluster }) {
@@ -189,7 +189,8 @@ export function OcpPage() {
           {cs.map((c) => <ClusterCard key={c.Name} c={c} on={cluster === c.Name} pick={() => set("cluster", cluster === c.Name ? "" : c.Name)} />)}
         </div>
       )}
-      {sum.data && <OcpAnswer t={t} clusters={cs.length} pick={(k) => set("health", hl === k ? "" : k)} />}
+      {sum.data && <OcpAnswer t={cluster ? (() => { const c = cs.find((x) => x.Name === cluster); return c ? { pvs: c.PVs, unbound: c.Unbound, nopods: c.NoPods, unlinked: c.Unlinked } : t; })() : t}
+        clusters={cs.length} cluster={cs.some((x) => x.Name === cluster) ? cluster : ""} pick={(k) => set("health", hl === k ? "" : k)} slowFirst={() => set("sort", "")} />}
       {/* One line under the cards: what the bar colours are, then the estate's stale volumes as filters (each card breaks them down). */}
       <div className="st-legline">
         <div className="legend st-legend" aria-label="Bar colours">
@@ -260,9 +261,10 @@ export function OcpPage() {
 }
 
 /** In plain words, for an app owner: how to find a volume, and what in the estate needs tidying. */
-function OcpAnswer({ t, clusters, pick }: { t: { pvs: number; unbound: number; nopods: number; unlinked: number }; clusters: number; pick: (k: string) => void }) {
+function OcpAnswer({ t, clusters, cluster, pick, slowFirst }: { t: { pvs: number; unbound: number; nopods: number; unlinked: number }; clusters: number; cluster: string; pick: (k: string) => void; slowFirst: () => void }) {
   const fq = useQuery({ queryKey: ["pvcfull"], queryFn: ({ signal }) => api<PVCFullResp>("/api/ocp/pvcfull", signal), retry: false, staleTime: 5 * 60_000 });
-  const full = fq.data?.FullN ?? 0;
+  // Nearly full: the picked cluster's own count when one is picked (the API's list holds the fullest, with their cluster).
+  const full = cluster ? (fq.data?.Full ?? []).filter((r) => r.Cluster === cluster).length : fq.data?.FullN ?? 0;
   const checks: Check[] = [
     { k: "released", label: "Released", tone: t.unbound ? "warn" : "ok", text: t.unbound ? `${num(t.unbound)} released volumes still hold storage on the arrays` : "No released volume holds storage", onOpen: t.unbound ? () => pick("unbound") : undefined, open: "Show" },
     { k: "unlinked", label: "Not on an array", tone: t.unlinked ? "warn" : "ok", text: t.unlinked ? `${num(t.unlinked)} volumes not found on any array SANset reads: no speed for them` : "Every volume is found on its array", onOpen: t.unlinked ? () => pick("unlinked") : undefined, open: "Show" },
@@ -272,8 +274,11 @@ function OcpAnswer({ t, clusters, pick }: { t: { pvs: number; unbound: number; n
   const todo = t.unbound + t.unlinked + t.nopods + full;
   return (
     <Answer tone={todo ? "warn" : "ok"} label="OpenShift volumes in plain words"
-      headline={`${num(t.pvs)} volumes on ${clusters} cluster${clusters > 1 ? "s" : ""}. ${todo ? "Nothing is down; a few things to tidy up." : "Nothing needs you now."}`}
-      lines={[{ label: "Find yours", body: <>Type your claim, pod or namespace in the box below, then click the claim: it shows its speed, the storage behind it and who to call. Slowest volumes are listed first.</> }]}
+      headline={`${num(t.pvs)} volumes ${cluster ? `on ${cluster}` : `on ${clusters} cluster${clusters > 1 ? "s" : ""}`}. ${todo ? "A few things to tidy up." : "Nothing to tidy up."}`}
+      lines={[
+        { label: "Find yours", body: <>Type your claim, pod or namespace in the box below, then click the claim: it shows its speed, the storage behind it and who to call.</> },
+        { label: "Slow now", body: <>The list shows the slowest first; a red latency is slow. <button type="button" className="linkish" onClick={slowFirst}>Sort slowest first</button></> },
+      ]}
       checks={checks} />
   );
 }
