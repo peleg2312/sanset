@@ -1,10 +1,31 @@
 // Fabric: switches, FIs, impact, congestion, optics, replication, switch health.
 // Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
+import { enc } from "./client";
 
 export type Switch = { Name: string; Fabric: string; Collected: string; ZonesRead: boolean; Ports: number; PortsUp: number; Logins: number; HostHBAs: number };
 export type PortLogin = { WWPN: string; VC: string; Host: string; Zones: number; Array?: string; ArrayPort?: string };
 export type SwitchPort = { Port: string; State: string; Mode: string; Speed: string; VSAN: number; Logins: PortLogin[] | null };
-export type FI = { Domain: string; Side: string; VHBAs: number; Uplinks: number; UplinksUp: number; ESXiHBAs: number };
+export type FI = { Domain: string; Side: string; VHBAs: number; Uplinks: number; UplinksUp: number; ESXiHBAs: number;
+  /** Site of the UCS domain; SAN port-channel ids; speed of the uplinks that are up (Gbps, 0 when UCS reports none). */
+  Site?: string; PortChannels?: string[] | null; SpeedGbps?: number };
+/** One FC uplink of a fabric interconnect and the MDS port its own pWWN logged in on (internal/topology/fi.go). */
+export type FIUplink = { Port: string; PortChannel: string; State: string; Speed: number; MaxSpeed: number; Xcvr: string; WWPN: string;
+  Switch: string; SwitchPort: string; Fabric: string; /** vHBAs pinned here; -1 when UCS does not report pinning. */ Pinned: number };
+export type FIPortChannel = { ID: string; Name: string; State: string; Speed: number; Members: number; MembersUp: number; Switch: string; SwitchPort: string; Pinned: number };
+/** One server vHBA on the FI. Pinned: "1/25", "pc-10", "" when not reported. Host: the ESXi host with this HBA. */
+export type FIVHBA = { WWPN: string; VHBA: string; Profile: string; Server: string; VC: string; Host: string; Pinned: string; Switch: string; SwitchPort: string };
+/** Live numbers of one uplink or port-channel; null when not measured. MDSTxWait is % of 15 minutes. */
+export type FIPortNumbers = { RxBps: number | null; TxBps: number | null; Util: number | null; Errors: number | null;
+  MDSUtil: number | null; MDSCRC: number | null; MDSTxWait: number | null; MDSCredit: number | null };
+export type FIFault = { Port: string; Code: string; Severity: string; Descr: string };
+/** GET /api/fabric/fi/{domain}/{side}: one fabric interconnect. Numbers keyed by uplink port ("1/25") or "pc-<id>". */
+export type FIDetail = { Domain: string; Side: string; Site: string; Peer: string; PinningKnown: boolean;
+  Uplinks: FIUplink[] | null; PortChannels: FIPortChannel[] | null; VHBAs: FIVHBA[] | null;
+  Numbers: Record<string, FIPortNumbers> | null; Faults: FIFault[] | null; StatsAvailable: boolean; Notes: string[] | null };
+/** The FI step of a VM's or host's SAN path (HopHealth.FIs). Util 0..1 and Errors (last hour) from UCS counters. */
+export type FIHealth = { Domain: string; Side: string; PortChannel?: string; Uplinks: string[] | null; Down: string[] | null;
+  Faults: FIFault[] | null; Util: number | null; Errors: number | null };
+export const fiLink = (domain: string, side: string) => `/fabric/fi/${enc(domain)}/${enc(side)}`;
 export type FabricOverview = { Switches: Switch[] | null; FIs: FI[] | null };
 export type SwitchDetail = Switch & { PortList: SwitchPort[] | null; PortChannels?: PortChannel[] | null; PortChannelsKnown?: boolean };
 /** One port-channel and its member ports ("show port-channel database", docs/portchannel.md). */

@@ -26,6 +26,8 @@ const g: Record<string, Entry> = {
   slowdrain: { term: "Slow drain", text: "A device that takes data too slowly and holds up the switch, slowing other servers on the same network." },
   crc: { term: "CRC errors", text: "Corrupted data on a link, usually a bad cable or optic (SFP). Needs a hardware check." },
   b2b: { term: "Buffer credits", text: "How a SAN link paces traffic. Lost or zero credits stop traffic on that link." },
+  portchannel: { term: "Port-channel", text: "Several cables bundled into one link. If one cable fails, traffic keeps flowing on the others, just with less bandwidth." },
+  uplink: { term: "Uplink", text: "A cable from the UCS fabric interconnect to an MDS switch. The blade servers' storage traffic leaves through these." },
   isl: { term: "ISL", text: "Inter-switch link: a cable between two SAN switches." },
   zone: { term: "Zone", text: "A SAN switch rule that says which server can talk to which array port. A port in no zone reaches nothing." },
   masking: { term: "Masking", text: "The array's rule for which servers may see which LUNs." },

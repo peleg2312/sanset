@@ -5,7 +5,7 @@ import "./fabric.css";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, enc, fmtDateTime, num, qs, ratio, refLink, type CongestedPort, type CongestionResp, type Issue, type OpticPort, type OpticsResp, type PortLogin, type SwitchDetail, type SwitchHealthResp, type SwitchPort } from "../api";
+import { api, arrayLabel, enc, fiLink, fmtDateTime, num, qs, ratio, refLink, type CongestedPort, type CongestionResp, type Issue, type OpticPort, type OpticsResp, type PortLogin, type SwitchDetail, type SwitchHealthResp, type SwitchPort } from "../api";
 import { SwitchConfig } from "./SwitchConfig";
 import { LogEvents } from "../components/LogEvents";
 import { PortChannels } from "../components/PortChannels";
@@ -375,7 +375,9 @@ export function FabricList() {
                       <td className="n">{num(list.reduce((s2, f) => s2 + f.VHBAs, 0))}</td>
                       {["A", "B"].map((side) => {
                         const f = list.find((x) => x.Side === side);
-                        return <td key={side}>{f ? <><span className={f.UplinksUp < f.Uplinks ? "warn" : undefined}>{num(f.UplinksUp)} / {num(f.Uplinks)}</span> <Link className="note fz-act" to={`/impact?kind=fi&value=${enc(`${f.Domain}/${f.Side}`)}`}>Impact</Link></> : "–"}</td>;
+                        const pcs = f?.PortChannels ?? [];
+                        const extra = [pcs.length ? `PC ${pcs.join(", ")}` : "", f?.SpeedGbps ? `${num(f.SpeedGbps)}G` : ""].filter(Boolean).join(" · ");
+                        return <td key={side}>{f ? <><Link className={f.UplinksUp < f.Uplinks ? "warn" : undefined} to={fiLink(f.Domain, f.Side)} title={`Open FI-${f.Side}: uplinks, port-channels, faults, servers`}>{num(f.UplinksUp)} / {num(f.Uplinks)}</Link>{extra && <span className="note" title="SAN port-channels; speed of the uplinks that are up"> {extra}</span>} <Link className="note fz-act" to={`/impact?kind=fi&value=${enc(`${f.Domain}/${f.Side}`)}`}>Impact</Link></> : "–"}</td>;
                       })}
                     </tr>
                   ))}

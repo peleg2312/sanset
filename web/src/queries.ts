@@ -1,5 +1,6 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api, enc, qs, type DeviceHealth, type Diagnosis, type FabricOverview, type HopHealth, type HostDetail, type Latency, type LUNDetail, type SlowList, type VMDetail } from "./api";
+import { type FIDetail } from "./api";
 
 // Queries that a page and the link prefetcher (prefetch.ts) both ask for: one key and one URL each,
 // so a prefetched answer is the one the page reads.
@@ -42,3 +43,6 @@ export const lunHealthQ = (naa: string) =>
   queryOptions({ queryKey: ["lunhealth", naa], queryFn: ({ signal }) => api<DeviceHealth>(`/api/luns/${enc(naa)}/health`, signal), retry: false });
 export const fabricQ = () =>
   queryOptions({ queryKey: ["fabric"], queryFn: ({ signal }) => api<FabricOverview>("/api/fabric", signal) });
+/** One UCS fabric interconnect (FI page; the host page reads it for each HBA's port-channel). */
+export const fiQ = (domain: string, side: string) =>
+  queryOptions({ queryKey: ["fi", domain, side], queryFn: ({ signal }) => api<FIDetail>(`/api/fabric/fi/${enc(domain)}/${enc(side)}`, signal), staleTime: 60_000, retry: false });

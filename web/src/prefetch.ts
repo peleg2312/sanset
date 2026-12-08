@@ -49,6 +49,7 @@ export const pages = {
   InvestigationsPage: once(() => import("./pages/InvestigationsPage")),
   AlertsPage: once(() => import("./pages/AlertsPage")),
   ArrayPage: once(() => import("./pages/ArrayPage")),
+  FIPage: once(() => import("./pages/FIPage")),
 };
 
 const dec = (s: string) => {

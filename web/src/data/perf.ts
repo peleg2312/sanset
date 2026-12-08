@@ -4,6 +4,7 @@ import { num } from "../format";
 import { type Platform } from "./inventory";
 import { type Pool } from "./capacity";
 import { type TriageState } from "./changes";
+import { type FIHealth } from "./fabric";
 
 export type Series = { Labels: Record<string, string>; Points: [number, number][] };
 export type Latency = { Range: string; Step: string; Series: Record<string, Series[]>;
@@ -24,6 +25,8 @@ export type HopHealth = {
   FEPorts?: FEPortHealth[] | null;
   Write: Measure; Read?: Measure; ReadNow: number | null; PeakNow: number | null; IOPSNow: number | null;
   Groups: GroupHealth[] | null; Volumes?: VolumeHealth[] | null; Ports: PortHealth[] | null; Errors: string[] | null; SlowMs: number; SlowRatio: number;
+  /** UCS fabric interconnects on the path (internal/api/fi.go). */
+  FIs?: FIHealth[] | null;
 };
 export type SlowVM = Measure & { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; Fabrics: number; Cause: string };
 // A root cause on Home: director (busy PowerMax front end), array (several slow groups), group, pool (PowerFlex),
