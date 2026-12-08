@@ -323,6 +323,7 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 .wi-opts { position: absolute; z-index: 5; left: 0; right: 0; top: 100%; margin: 4px 0 0; padding: 4px; list-style: none; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(30,27,46,.12); max-height: 280px; overflow: auto; }
 .wi-opts button { all: unset; box-sizing: border-box; cursor: pointer; display: block; width: 100%; padding: 5px 8px; border-radius: 6px; font-size: 13.5px; }
 .wi-opts button:hover, .wi-opts button:focus-visible { background: #f3ebe2; }
+.wi-opts button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .wi-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; }
 .wi-fields label { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--ink-2); }
 .wi-n { width: 110px; }
