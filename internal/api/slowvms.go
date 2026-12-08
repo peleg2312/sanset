@@ -285,11 +285,14 @@ type slowResp struct {
 	// Listed is how many of the slowest are listed before the filters (at most
 	// 200); Slow holds those that match. Same as len(Slow) without filters.
 	Listed      int
-	SlowOutside int        `json:",omitempty"` // slow in Aria, not in the vCenter exports (not listed)
-	VMsAsOf     *time.Time `json:",omitempty"`
-	VMsUnknown  bool       `json:",omitempty"`
-	StaleVCs    []string   `json:",omitempty"`
-	At          time.Time
+	SlowOutside int `json:",omitempty"` // slow in Aria, not in the vCenter exports (not listed)
+	// SlowCapped: as /api/estate's: only the worst 500 were checked against a
+	// normal (no stored VM baselines yet), so SlowTotal is a floor.
+	SlowCapped bool       `json:",omitempty"`
+	VMsAsOf    *time.Time `json:",omitempty"`
+	VMsUnknown bool       `json:",omitempty"`
+	StaleVCs   []string   `json:",omitempty"`
+	At         time.Time
 }
 
 // slowList is GET /api/estate/slow.
@@ -310,7 +313,7 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	out := slowResp{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, SlowTotal: len(ss.slow), SlowOutside: ss.outside, VMsAsOf: ss.asOf, VMsUnknown: ss.unknown, StaleVCs: ss.staleVCs, At: ss.at, Slow: []SlowVM{}}
+	out := slowResp{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, SlowTotal: len(ss.slow), SlowCapped: ss.capped, SlowOutside: ss.outside, VMsAsOf: ss.asOf, VMsUnknown: ss.unknown, StaleVCs: ss.staleVCs, At: ss.at, Slow: []SlowVM{}}
 	top := ss.slow[:min(200, len(ss.slow))]
 	var names []string
 	want := map[string]bool{}

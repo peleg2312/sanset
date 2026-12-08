@@ -78,7 +78,9 @@ export const lunColumns = [
   col.display({ id: "iops", header: "Group IOPS", size: 120, meta: { num: true, title: "I/O per second of the whole storage group, not this LUN alone" }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatIOPS s={rowStat(c)} />) : <span className="muted">–</span> }),
 ] as never[];
 
-// Under 1280 px wide the Read and Last 24 h columns are left out, so the table needs no sideways scroll.
+// Under 1440 px wide the Read and Last 24 h columns are left out, so the table needs no sideways scroll and
+// the storage group name is not cut (the full set needs ~1,045 px; at 1280, Windows 150%, the table has ~935).
+export const LUN_WIDE_PX = 1440;
 export const lunNarrow = lunColumns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "spark");
 
 // Default sort: slowest storage group first, so the first screen shows the latency that matters.
@@ -106,7 +108,7 @@ export function LunList() {
   const mingb = sp.get("mingb") ?? "";
   const def = defSort(kind);
   const sort = sp.get("sort") ?? def;
-  const isWide = useWide();
+  const isWide = useWide(LUN_WIDE_PX);
   const q = sp.get("q") ?? "";
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });

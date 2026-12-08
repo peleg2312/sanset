@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -533,7 +534,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 			crc.Note = "bad optic or cable: frames are resent"
 		}
 		return DiagItem{Name: k.sw + " " + k.port, Sub: map[string]string{"host": "to the host (FI uplink)", "array": "to the array port"}[side], Fabric: k.fabric,
-			Link: "/fabric/" + k.sw, Checks: []Check{util, txw, zero, loss, disc, crc}}
+			Link: "/fabric/" + url.PathEscape(k.sw) + "?port=" + url.QueryEscape(k.port), Checks: []Check{util, txw, zero, loss, disc, crc}}
 	}
 	var hostItems, arrItems []DiagItem
 	for _, k := range sortedPorts(hostPorts) {
@@ -610,7 +611,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 			tgt = f.Target.FCID
 		}
 		flowItems = append(flowItems, DiagItem{Name: "HBA …" + tail(f.Initiator.WWPN, 5) + " to " + tgt, Sub: "seen on " + f.Switch + " " + f.Port,
-			Fabric: f.Fabric, Link: "/flows", Checks: []Check{ect, dal, gap, io}})
+			Fabric: f.Fabric, Link: flowLink(f.Switch, f.Initiator.WWPN), Checks: []Check{ect, dal, gap, io}})
 	}
 	sort.Slice(flowItems, func(i, j int) bool {
 		return flowItems[i].Fabric+flowItems[i].Name < flowItems[j].Fabric+flowItems[j].Name
@@ -1446,4 +1447,17 @@ func sortedFE(m map[feKey]bool) []feKey {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].array+out[i].port < out[j].array+out[j].port })
 	return out
+}
+
+// flowLink opens the SAN flows page on this HBA's flows on that switch (every
+// verdict), not the whole estate's off-normal flows.
+func flowLink(sw, wwpn string) string {
+	v := url.Values{"show": {"all"}}
+	if sw != "" {
+		v.Set("switch", sw)
+	}
+	if wwpn != "" {
+		v.Set("q", wwpn)
+	}
+	return "/flows?" + v.Encode()
 }
