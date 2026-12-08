@@ -288,3 +288,25 @@ JOIN vcenters c ON c.id = d.vc_id`, func(rs *sql.Rows) error {
 	}
 	return b.Build(), nil
 }
+
+// HostLogin is one ESXi HBA logged in to a switch port.
+type HostLogin struct {
+	VC, Host, WWPN, Fabric, Switch, Port string
+}
+
+// HostLogins lists every ESXi HBA login, by host: the peer group "HBAs of
+// one host" for the outlier check.
+func (s *Snapshot) HostLogins(ctx context.Context) ([]HostLogin, error) {
+	var out []HostLogin
+	err := s.each(ctx, `SELECT c.name, h.name, hb.wwpn, l.fabric, l.switch, l.port FROM hbas hb
+JOIN hosts h ON h.id = hb.host_id JOIN vcenters c ON c.id = h.vc_id
+JOIN fabric_logins l ON l.wwpn = hb.wwpn ORDER BY c.name, h.name, l.fabric, hb.wwpn`, func(rs *sql.Rows) error {
+		var x HostLogin
+		if err := rs.Scan(&x.VC, &x.Host, &x.WWPN, &x.Fabric, &x.Switch, &x.Port); err != nil {
+			return err
+		}
+		out = append(out, x)
+		return nil
+	})
+	return out, err
+}
