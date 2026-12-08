@@ -24,10 +24,12 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 - Morning brief (the daily report covers most of it).
 - MDS OBFL history, FPIN and port-monitor trips (need probe output first, docs/congestion.md).
 - Transit lanes in impact: read `show fspf internal route` or `show topology` per switch (probe first).
-- PowerMax write pending and SRDF/S cost in the slow-VM diagnosis; ESXi DAVG/KAVG.
+- ESXi DAVG/KAVG in the slow-VM diagnosis.
 
 ## Done
 
+- 2026-12-08, PowerMax write pending and SRDF/S write time in the slow-VM diagnosis (`pmax-write-pending`,
+  `pmax-srdf-sync`). One Array call per array, one RDFS call per array with a sync group. Key names: probe first.
 - 2026-12-08, metrics database live from Settings: external VictoriaMetrics URL (api reads it, collector also
   writes it, built-in keeps a copy), Harvest exporters scraped by the collector or Harvest's database read only.
   Test must pass before save. No helm.

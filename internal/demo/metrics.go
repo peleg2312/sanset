@@ -398,7 +398,11 @@ func (m *Metrics) series(name, q string) []gen {
 				case "sanset_powermax_storage_group_host_io_limit_percent_time_exceeded":
 					return g.IOLimit * m.ramp(t) * wobble(g.Name+"lim", t)
 				case "sanset_powermax_storage_group_read_response_time":
-					// Reads mostly hit cache, so they run below writes; a slow group slows them too.
+					// Reads mostly hit cache, so they run below writes; a slow group slows them too
+					// (not when only writes wait: write pending, SRDF/S).
+					if g.ReadFlat {
+						return 0.6 * g.Base * wobble(g.Name+"r", t)
+					}
 					return 0.6*g.Base*wobble(g.Name+"r", t) + 0.6*g.Hot*m.ramp(t)
 				}
 				return g.Base*wobble(g.Name, t) + g.Hot*m.ramp(t) + pattern(g.Pattern, t)
@@ -446,6 +450,29 @@ func (m *Metrics) series(name, q string) []gen {
 			a := a
 			out = append(out, gen{labels: map[string]string{"array": a, "id": "SRP_1", "instance": "unis01"}, f: func(t float64) float64 {
 				return (0.5+0.4*frac(a+"srp"))*wobble(a+"srp", t) + e.SRPHot[a]*m.ramp(t)
+			}})
+		}
+	case "sanset_powermax_array_percent_cache_wp":
+		for _, a := range e.Arrays {
+			a := a
+			out = append(out, gen{labels: map[string]string{"array": a, "id": a, "instance": "unis01"}, f: func(t float64) float64 {
+				wp := (6 + 14*frac(a+"wp")) * wobble(a+"wp", t)
+				if h := e.WPHot[a]; h > 0 {
+					wp += (h - wp) * m.ramp(t)
+				}
+				return wp
+			}})
+		}
+	case "sanset_powermax_rdfs_response_time":
+		seen := map[string]bool{}
+		for _, s := range e.SRDF {
+			k := s.Array + "/" + fmt.Sprint(s.Group)
+			if s.Mode != "Synchronous" || seen[k] {
+				continue
+			}
+			seen[k] = true
+			out = append(out, gen{labels: map[string]string{"array": s.Array, "rdf_group": fmt.Sprint(s.Group), "instance": "unis01"}, f: func(t float64) float64 {
+				return (0.4+0.3*frac(k))*wobble(k+"rdfs", t) + e.RDFSHot[k]*m.ramp(t)
 			}})
 		}
 	case "sanset_vm_outstanding_io":

@@ -352,6 +352,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	var gRead, gReadNorm map[string]float64
 	var gMix [4]map[string]float64 // I/O size and read share (iomix.go)
 	var gNow, gNorm, gPeak, gIO, gIONorm, gLim, srpNow, srpNorm, srpPeak, arrIO, arrIONorm map[string]float64
+	var wpNow, wpPeak, gSync, rdfsNow, rdfsNorm, rdfsPeak map[string]float64 // write pending, SRDF/S (writepend.go)
 	if len(groups) > 0 {
 		var arr, ids []string
 		for k := range groups {
@@ -368,6 +369,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		q.run(by+"(avg_over_time(sanset_powermax_storage_group_host_io_limit_percent_time_exceeded"+sel+"[15m]))", key, &gLim)
 		q.run(by+"(avg_over_time(sanset_powermax_storage_group_read_response_time"+sel+"[15m]))", key, &gRead)
 		q.run(norm28(by+"(quantile_over_time(0.5, sanset_powermax_storage_group_read_response_time"+sel+"[28d]))"), key, &gReadNorm)
+		pmaxWriteQueries(q, groups, &wpNow, &wpPeak, &gSync, &rdfsNow, &rdfsNorm, &rdfsPeak)
 		for i, mq := range pmaxMix.queries("array, id", sel) {
 			q.run(mq, key, &gMix[i])
 		}
@@ -447,7 +449,11 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		rd := Check{Label: "Read response time", Unit: "ms", Now: ptr(gRead, id), Normal: ptr(gReadNorm, id)}
 		rd.State = latCheck(rd.Now, rd.Normal)
 		size := ioSizeCheck(pmaxMix.mix(gMix, id), rt.State)
-		groupItems = append(groupItems, DiagItem{Name: k[1], Sub: "PMAX …" + tail(k[0], 4), Link: "/luns?group=" + k[0] + "/" + k[1], Checks: []Check{rt, io, ioLim, rd, size}})
+		checks := []Check{rt, io, ioLim, rd, size}
+		if c, ok := srdfSyncCheck(k[0], k[1], gSync, rdfsNow, rdfsNorm, rdfsPeak, now); ok {
+			checks = append(checks, c)
+		}
+		groupItems = append(groupItems, DiagItem{Name: k[1], Sub: "PMAX …" + tail(k[0], 4), Link: "/luns?group=" + k[0] + "/" + k[1], Checks: checks})
 	}
 	if w := pd.arrayWorst(); w != nil && (arrayWorst == nil || *w > *arrayWorst) {
 		arrayWorst = w
@@ -537,7 +543,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	for _, a := range sortedSet(arrays) {
 		c := Check{Label: "Pool response time", Unit: "ms", Now: ptr(srpNow, a), Peak: ptr(srpPeak, a), Normal: ptr(srpNorm, a)}
 		c.State = ratioCheck(c.Now, c.Normal, 3)
-		poolItems = append(poolItems, DiagItem{Name: "SRP", Sub: "PMAX …" + tail(a, 4), Checks: []Check{c}})
+		poolItems = append(poolItems, DiagItem{Name: "SRP", Sub: "PMAX …" + tail(a, 4), Checks: []Check{c, writePendingCheck(ptr(wpNow, a), ptr(wpPeak, a))}})
 	}
 
 	// Noisy neighbours: other groups on the same arrays whose IOPS jumped.
@@ -631,7 +637,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		"ESXi device and kernel latency (DAVG, KAVG) and HBA counters: no ESXi source, so the host is judged by the gap between the VM and the array, its queued I/O and the other VMs on the host.")
 	if len(groupItems) > 0 {
 		out.NotCollected = append(out.NotCollected,
-			"PowerMax per-LUN latency, write-pending and SRDF/S numbers: the storage group stands in for its LUNs (the LUN page reads one LUN on demand).")
+			"PowerMax per-LUN latency: the storage group stands in for its LUNs (the LUN page reads one LUN on demand). Write pending is per array, SRDF/S write time per RDF group.")
 	}
 	if len(fes) == 0 && len(arrayPorts) > 0 {
 		out.NotCollected = append(out.NotCollected, "Which PowerMax front-end port each target WWPN is: Unisphere did not list the ports, so the front-end rows are missing.")
@@ -764,6 +770,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 				fmt.Sprintf("The whole pool on %s is slower than its normal (%s), so every group on it suffers.", it.Sub, msText(c.Normal)),
 				"Check the array in Unisphere: drive or engine faults, rebuilds, write pending near its limit, compression or replication load.")
 		}
+		pmaxWriteVerdict(d, resp, arraySlow, find, set)
 		if it, c := find("group", resp, "bad", "warn"); it != nil && c == arraySlow {
 			if io := it.Checks[1]; io.State == "warn" {
 				set("group", "pmax-group-load", fmt.Sprintf("Storage group %s is slow because its own workload grew", it.Name),
@@ -773,7 +780,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 			} else {
 				set("group", "pmax-group", fmt.Sprintf("Storage group %s is slow, and nothing else on the path is", it.Name),
 					fmt.Sprintf("%s %s against %s normally, with normal IOPS. Front end, pool and fabric are within limits.", resp, msText(c.Now), msText(c.Normal))+largeIOText(findCheck(it, "I/O size")),
-					"Check the group in Unisphere: SRDF/S write time to the remote array, snapshots, write pending near its limit.",
+					"Check the group in Unisphere: snapshots (SnapVX), compression, devices added lately.",
 					"Open the LUN page for the busiest LUNs: one hot LUN can slow a group.")
 			}
 		}
