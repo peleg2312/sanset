@@ -661,8 +661,10 @@ type LUNDetail struct {
 	PowerMax      *PMVolume
 	NetApp        *NALUN   // the ONTAP LUN, when Harvest reports its serial
 	PVCs          []PVCRef // OpenShift claims on this device
-	OpenShift     bool     // OpenShift inventories were part of the build
-	Delete        DeleteCheck
+	OpenShift     bool     // every configured OpenShift cluster was read (and recently)
+	// OpenShiftUnread are configured clusters not read, as "name (why)".
+	OpenShiftUnread []string
+	Delete          DeleteCheck
 }
 
 // PVCRef is one OpenShift persistent volume on a device.
@@ -818,9 +820,11 @@ ORDER BY 1, 2`, func(rs *sql.Rows) error {
 	if d.PVCs, err = s.pvcs(ctx, naa); err != nil {
 		return nil, err
 	}
-	if d.OpenShift, err = s.hasOpenShift(ctx); err != nil {
+	cov, err := s.openShift(ctx)
+	if err != nil {
 		return nil, err
 	}
+	d.OpenShift, d.OpenShiftUnread = cov.Read, cov.Unread
 	d.Delete = deleteCheck(&d)
 	return &d, nil
 }
@@ -887,17 +891,51 @@ FROM ocp_pvs p JOIN luns l ON l.id = p.lun_id WHERE l.naa = ? ORDER BY p.cluster
 	return out, err
 }
 
-// hasOpenShift tells whether OpenShift inventories were part of the build (read once: a snapshot never changes).
-func (s *Snapshot) hasOpenShift(ctx context.Context) (bool, error) {
-	if v := s.ocp.Load(); v != 0 {
-		return v == 2, nil
+// OCPCoverage tells how much of OpenShift the build read.
+type OCPCoverage struct {
+	Read   bool     // at least one cluster read and none missing
+	Unread []string // "name (why)": configured clusters not read, or read too long ago
+}
+
+// Note is the reason OpenShift does not prove a device unused ("" when it does).
+func (c OCPCoverage) Note() string {
+	switch {
+	case len(c.Unread) == 1:
+		return "OpenShift cluster " + c.Unread[0] + " was not read"
+	case len(c.Unread) > 1:
+		return "OpenShift clusters " + strings.Join(c.Unread, ", ") + " were not read"
+	case !c.Read:
+		return "OpenShift was not read"
 	}
+	return ""
+}
+
+// openShift reads the build's OpenShift coverage (once: a snapshot never changes).
+func (s *Snapshot) openShift(ctx context.Context) (OCPCoverage, error) {
+	s.ocpMu.Lock()
+	defer s.ocpMu.Unlock()
+	if s.ocpCov != nil {
+		return *s.ocpCov, nil
+	}
+	var cov OCPCoverage
 	var n int
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM ocp_clusters").Scan(&n); err != nil {
-		return false, err
+		return cov, err
 	}
-	s.ocp.Store(map[bool]int32{false: 1, true: 2}[n > 0])
-	return n > 0, nil
+	err := s.each(ctx, "SELECT name, why FROM ocp_unread ORDER BY name", func(rs *sql.Rows) error {
+		var name, why string
+		if err := rs.Scan(&name, &why); err != nil {
+			return err
+		}
+		cov.Unread = append(cov.Unread, name+" ("+why+")")
+		return nil
+	})
+	if err != nil {
+		return OCPCoverage{}, err
+	}
+	cov.Read = n > 0 && len(cov.Unread) == 0
+	s.ocpCov = &cov
+	return cov, nil
 }
 
 func deleteCheck(d *LUNDetail) DeleteCheck {
@@ -908,7 +946,11 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 	if d.OpenShift {
 		c.Checked = append(c.Checked, "OpenShift persistent volumes")
 	} else {
-		c.Missing = append([]string{"OpenShift PVCs"}, c.Missing...)
+		m := "OpenShift PVCs"
+		if len(d.OpenShiftUnread) > 0 {
+			m += " on " + strings.Join(d.OpenShiftUnread, ", ")
+		}
+		c.Missing = append([]string{m}, c.Missing...)
 	}
 	var claims []string
 	for _, p := range d.PVCs {
@@ -972,7 +1014,8 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 		// Not proven without OpenShift: a worker node may use it over FC
 		// (the Reclaim page says the same: not safe when OpenShift is not read).
 		if !d.OpenShift && len(hold) == 0 {
-			hold = append(hold, "OpenShift was not read, so a persistent volume may still use it. Check first.")
+			cov := OCPCoverage{Unread: d.OpenShiftUnread}
+			hold = append(hold, cov.Note()+", so a persistent volume may still use it. Check first.")
 		}
 	}
 	for _, h := range hold {
