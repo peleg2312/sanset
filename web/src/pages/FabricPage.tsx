@@ -4,6 +4,7 @@ import "./fabric.css";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { SwitchConfig } from "./SwitchConfig";
 import { api, enc, fmtDateTime, num, qs, refLink, type Issue, type SwitchDetail, type SwitchPort } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
@@ -415,7 +416,7 @@ export function SwitchPage() {
     queryFn: ({ signal }) => api<{ Switches: FlowSwitch[] | null }>(`/api/flows${qs({ switch: name, limit: 1 })}`, signal),
     staleTime: 300_000,
   });
-  const [{ ports: which, port }, set] = useUrlState({ ports: "", port: "" });
+  const [{ ports: which, port, cfg }, set] = useUrlState({ ports: "", port: "", cfg: "" });
   const cells = hq.data?.Maps[name] ?? [];
   const health = useMemo(() => new Map(cells.map((c) => [c.Port, c.State])), [cells]);
   if (q.isPending) return <Loading what={name} />;
@@ -487,6 +488,7 @@ export function SwitchPage() {
         </div>
         <PortTable sw={d.Name} ports={sorted} health={health} />
       </section>
+      <SwitchConfig name={d.Name} day={cfg} pick={(day) => set({ cfg: day })} />
       <PathChanges related={`switch:${d.Name}`} what="this switch" />
     </div>
   );

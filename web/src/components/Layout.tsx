@@ -44,6 +44,7 @@ const icons: Record<string, string> = {
   neighbours: "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M2 20c0-3 2.7-5 6-5s6 2 6 5 M14.5 15.2c.5-.1 1-.2 1.5-.2 3.3 0 6 2 6 5",
   congestion: "M3 12h4l2-5 3 10 2-5h7 M17 8l4 4-4 4",
   switchhealth: "M4 5h16v6H4z M4 13h16v6H4z M7 8h.01 M7 16h.01 M11 8h6 M11 16h6",
+  switchconfig: "M6 4h9l3 3v13H6z M9 10h6 M9 13h6 M9 16h3",
   optics: "M3 12h7 M14 12h7 M10 8h4v8h-4z M5 9l-2 3 2 3 M19 9l2 3-2 3",
   replication: "M4 7h11 M12 4l3 3-3 3 M20 17H9 M12 14l-3 3 3 3",
   history: "M12 7v5l3 2 M3.5 12a8.5 8.5 0 1 0 2.5-6 M3 3v4h4",

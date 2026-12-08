@@ -37,6 +37,7 @@ export const pages = {
   OpticsPage: once(() => import("./pages/OpticsPage")),
   ReplicationPage: once(() => import("./pages/ReplicationPage")),
   SwitchHealthPage: once(() => import("./pages/SwitchHealthPage")),
+  SwitchConfigsPage: once(() => import("./pages/SwitchConfigsPage")),
   HealthPage: once(() => import("./pages/HealthPage")),
   ReportPage: once(() => import("./pages/ReportPage")),
 };
@@ -74,6 +75,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "optics": return [pages.OpticsPage];
     case "replication": return [pages.ReplicationPage];
     case "switch-health": return [pages.SwitchHealthPage];
+    case "switch-config": return [pages.SwitchConfigsPage];
     case "capacity": return [pages.CapacityPage];
     case "health": return [pages.HealthPage];
     case "reclaim": return [pages.ReclaimPage];

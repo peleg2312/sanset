@@ -308,3 +308,28 @@
 .sw-kpis .kpi { flex-basis: 150px; }
 /* Purpose line on the switch page: its own row under the name, tags and buttons. */
 .fz-head > .purpose { flex-basis: 100%; margin-top: -4px; }
+
+/* Switch config backup (SwitchConfig.tsx, SwitchConfigsPage.tsx) */
+.cfg { display: flex; flex-direction: column; gap: 12px; }
+.cfg-days tr.sel td { background: #f3ede4; }
+.cfg-days .lnk { background: none; border: 0; padding: 0; font: inherit; color: var(--ink); text-decoration: underline; cursor: pointer; }
+.cfg-add { color: var(--ok); font-variant-numeric: tabular-nums; }
+.cfg-del { color: var(--critical-ink); font-variant-numeric: tabular-nums; }
+.cfg-sel h3 { font-size: 14px; margin: 0 0 6px; }
+.cfg-sel h3 small { font: 500 12px Inter, sans-serif; color: var(--muted); margin-left: 6px; }
+.cfg-items { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-bottom: 8px; }
+.cfg-facts small, .cfg-lines small, .cfg-ai small { display: block; font-size: 12px; color: var(--muted); }
+.cfg-facts ul { margin: 2px 0 8px; padding-left: 18px; font-size: 13px; }
+.cfg-ai { margin: 0 0 8px; display: flex; gap: 10px; align-items: center; }
+.cfg-ai-text p { margin: 2px 0 0; white-space: pre-wrap; font-size: 13px; }
+.cfg-diff { margin: 0; max-height: 420px; overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: 12px/1.45 var(--mono); }
+.cfg-diff .add { color: var(--ok); background: #eef6ef; display: block; }
+.cfg-diff .del { color: var(--critical-ink); background: #fdf1ed; display: block; }
+.cfg-diff .at { color: var(--muted); display: block; }
+.cfg-diff .h { font-weight: 600; display: block; }
+.cfg-diff span:not(.add):not(.del):not(.at):not(.h) { display: block; }
+.cfg-cmp summary { cursor: pointer; font-size: 13.5px; }
+.cfg-cmp ul { margin: 6px 0 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.cfg-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px; margin-top: 4px; }
+.cfg-lines pre { margin: 2px 0 0; max-height: 220px; overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: 12px/1.4 var(--mono); white-space: pre-wrap; }
+.cfg-first { max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

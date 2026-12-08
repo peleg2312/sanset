@@ -62,7 +62,7 @@ export type ChangePage = { Rows: Change[] | null; Total: number; Kinds: Record<s
 export const changeKinds: [string, string][] = [
   ["login", "Logins"], ["port", "Ports"], ["zone", "Zoning"], ["masking", "Masking"], ["sg", "Storage groups"], ["device", "Devices"],
   ["rdm", "RDMs"], ["datastore", "Datastores"], ["vm", "VMs"], ["host", "Hosts"], ["powerflex", "PowerFlex"], ["openshift", "OpenShift"],
-  ["ucs", "UCS"], ["problem", "Problems"], ["source", "Sources"],
+  ["ucs", "UCS"], ["config", "Switch config"], ["problem", "Problems"], ["source", "Sources"],
 ];
 /** Where a change ref ("vm:vc/name", "lun:naa", "switch:x", ...) opens in the app, or "". */
 export function changeRefLink(ref: string): string {
