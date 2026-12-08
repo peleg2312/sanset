@@ -66,8 +66,9 @@ type SwitchPort struct {
 
 // PortLogin is one WWPN on a port: a known ESXi HBA (Host set) or another device.
 type PortLogin struct {
-	WWPN, VC, Host string
-	Zones          int
+	WWPN, VC, Host   string
+	Zones            int
+	Array, ArrayPort string `json:",omitempty"` // PowerMax serial and port ("FA-1D:4") when the login is an array front-end port
 }
 
 // SwitchDetail is the switch page.
@@ -108,8 +109,10 @@ func (s *Snapshot) SwitchPage(ctx context.Context, name string) (*SwitchDetail, 
 	}
 	rows.Close()
 	rows, err = s.db.QueryContext(ctx, `
-SELECT l.port, l.wwpn, COALESCE(c.name,''), COALESCE(h.name,''), (SELECT count(*) FROM zone_members m WHERE m.wwpn = l.wwpn)
+SELECT l.port, l.wwpn, COALESCE(c.name,''), COALESCE(h.name,''), (SELECT count(*) FROM zone_members m WHERE m.wwpn = l.wwpn),
+  COALESCE(pp.array,''), COALESCE(pp.port,'')
 FROM fabric_logins l
+LEFT JOIN pmax_ports pp ON pp.wwpn = l.wwpn AND pp.array = (SELECT min(x.array) FROM pmax_ports x WHERE x.wwpn = l.wwpn)
 LEFT JOIN hbas b ON b.wwpn = l.wwpn LEFT JOIN hosts h ON h.id = b.host_id LEFT JOIN vcenters c ON c.id = h.vc_id
 WHERE l.switch = ? ORDER BY l.port, l.wwpn`, name)
 	if err != nil {
@@ -119,7 +122,7 @@ WHERE l.switch = ? ORDER BY l.port, l.wwpn`, name)
 	for rows.Next() {
 		var port string
 		var l PortLogin
-		if err := rows.Scan(&port, &l.WWPN, &l.VC, &l.Host, &l.Zones); err != nil {
+		if err := rows.Scan(&port, &l.WWPN, &l.VC, &l.Host, &l.Zones, &l.Array, &l.ArrayPort); err != nil {
 			return nil, err
 		}
 		i, ok := idx[port]

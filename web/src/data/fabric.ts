@@ -2,7 +2,7 @@
 // Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
 
 export type Switch = { Name: string; Fabric: string; Collected: string; ZonesRead: boolean; Ports: number; PortsUp: number; Logins: number; HostHBAs: number };
-export type PortLogin = { WWPN: string; VC: string; Host: string; Zones: number };
+export type PortLogin = { WWPN: string; VC: string; Host: string; Zones: number; Array?: string; ArrayPort?: string };
 export type SwitchPort = { Port: string; State: string; Mode: string; Speed: string; VSAN: number; Logins: PortLogin[] | null };
 export type FI = { Domain: string; Side: string; VHBAs: number; Uplinks: number; UplinksUp: number; ESXiHBAs: number };
 export type FabricOverview = { Switches: Switch[] | null; FIs: FI[] | null };

@@ -13,7 +13,7 @@ const states: { state: OpticPort["State"]; title: string; note: string }[] = [
 ];
 
 // A true minus, as in the "vs 7 days" and "Margin" columns beside it.
-function dbm(v: number) {
+export function dbm(v: number) {
   const t = v.toFixed(1);
   return t.startsWith("-") && t !== "-0.0" ? `−${t.slice(1)}` : t.replace("-", "");
 }
@@ -24,6 +24,45 @@ function attached(p: OpticPort) {
   }
   return <>{p.Attached}</>;
 }
+
+/** One switch port's link on the optics and congestion tables; the switch page passes its own (keeps its tab). */
+export type PortHref = (sw: string, port: string) => string;
+const portHref: PortHref = (sw, port) => `/fabric/${enc(sw)}?port=${enc(port)}`;
+
+/** The optics table, shared by this page and the switch page's Optics tab (rows of any state, problems first).
+ *  noSwitch leaves the switch name out of the Port cell (one switch's table). */
+export function OpticsTable({ rows, href = portHref, noSwitch }: { rows: OpticPort[]; href?: PortHref; noSwitch?: boolean }) {
+  return (
+    <div className="scroll">
+      <table className="fixed cg-tbl op-tbl">
+        <thead>
+          <tr>
+            <th>Port</th><th>Connected to</th><th className="r" title="Received light now">Rx dBm</th>
+            <th className="r" title="Against its median of the last 7 days">vs 7 days</th>
+            <th className="r" title="Distance to the optic's own low warning level; negative is below it">Margin</th>
+            <th className="r" title="Transmitted light now">Tx dBm</th><th className="r">Temp</th><th className="r" title="CRC errors, last 24 hours">CRC 24h</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((p) => (
+            <tr key={`${p.Switch}/${p.Port}`} title={p.Text || undefined}>
+              <td className="mono"><Link to={href(p.Switch, p.Port)}>{noSwitch ? p.Port : `${p.Switch} ${p.Port}`}</Link>{!noSwitch && <> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></>}{noSwitch && p.State !== "ok" && <> <span className={`tag ${p.State === "dropping" ? "warn" : "crit"}`}>{stateWord[p.State]}</span></>}</td>
+              <td title={p.Attached}>{attached(p)}</td>
+              <td className={`r ${p.State === "ok" ? "" : p.State === "dropping" ? "op-warn" : "op-bad"}`}>{dbm(p.RxDBm)}</td>
+              <td className="r">{p.RxNormal ? (p.RxDrop >= 0.5 ? `−${p.RxDrop.toFixed(1)} dB` : <span className="muted" title={`Within 0.5 dB of its 7-day median (${p.RxDrop > 0 ? "−" : ""}${Math.abs(p.RxDrop).toFixed(1)} dB)`}>steady</span>) : "–"}</td>
+              <td className={`r${p.RxWarnLo && p.RxMargin <= 0 ? " op-bad" : ""}`}>{p.RxWarnLo ? `${p.RxMargin > 0 ? "+" : "−"}${Math.abs(p.RxMargin).toFixed(1)} dB` : "–"}</td>
+              <td className="r">{dbm(p.TxDBm)}</td>
+              <td className="r">{p.TempC ? `${p.TempC.toFixed(0)} °C` : "–"}</td>
+              <td className={`r ${p.CRC24h ? "op-bad" : ""}`}>{p.CRC24h ? num(p.CRC24h) : "–"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const stateWord: Record<string, string> = { bad: "Failing", weak: "Weak", dropping: "Dropping" };
 
 // SFP optics: Rx/Tx light levels against each optic's own limits and its own normal.
 export function OpticsPage() {
@@ -75,32 +114,7 @@ export function OpticsPage() {
         return (
           <section key={state} className="pn fadein" aria-label={title}>
             <div className="ph"><h2>{title}<span className="count">{num(rows.length)}</span></h2><span className="note">{note}</span></div>
-            <div className="scroll">
-              <table className="fixed cg-tbl op-tbl">
-                <thead>
-                  <tr>
-                    <th>Port</th><th>Connected to</th><th className="r" title="Received light now">Rx dBm</th>
-                    <th className="r" title="Against its median of the last 7 days">vs 7 days</th>
-                    <th className="r" title="Distance to the optic's own low warning level; negative is below it">Margin</th>
-                    <th className="r" title="Transmitted light now">Tx dBm</th><th className="r">Temp</th><th className="r" title="CRC errors, last 24 hours">CRC 24h</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.slice(0, shown).map((p) => (
-                    <tr key={`${p.Switch}/${p.Port}`} title={p.Text}>
-                      <td className="mono"><Link to={`/fabric/${enc(p.Switch)}?port=${enc(p.Port)}`}>{p.Switch} {p.Port}</Link> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></td>
-                      <td title={p.Attached}>{attached(p)}</td>
-                      <td className={`r ${state === "dropping" ? "op-warn" : "op-bad"}`}>{dbm(p.RxDBm)}</td>
-                      <td className="r">{p.RxNormal ? (p.RxDrop >= 0.5 ? `−${p.RxDrop.toFixed(1)} dB` : <span className="muted" title={`Within 0.5 dB of its 7-day median (${p.RxDrop > 0 ? "−" : ""}${Math.abs(p.RxDrop).toFixed(1)} dB)`}>steady</span>) : "–"}</td>
-                      <td className={`r${p.RxWarnLo && p.RxMargin <= 0 ? " op-bad" : ""}`}>{p.RxWarnLo ? `${p.RxMargin > 0 ? "+" : "−"}${Math.abs(p.RxMargin).toFixed(1)} dB` : "–"}</td>
-                      <td className="r">{dbm(p.TxDBm)}</td>
-                      <td className="r">{p.TempC ? `${p.TempC.toFixed(0)} °C` : "–"}</td>
-                      <td className={`r ${p.CRC24h ? "op-bad" : ""}`}>{p.CRC24h ? num(p.CRC24h) : "–"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <OpticsTable rows={rows.slice(0, shown)} />
             {rows.length > 12 && (
               <div className="fz-pager">
                 <span>{num(shown)} of {num(rows.length)}</span>
