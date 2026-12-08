@@ -9,6 +9,7 @@ import { LatencyChart } from "../components/LatencyChart";
 import { Diagnosis, causeLabel, useDiagnosis, type PathRisk } from "../components/Diagnosis";
 import { hopsQ, vmQ } from "../queries";
 import "./vm.css";
+import { dsLabel, dsSummary, homeDisk, noSANDevice } from "../vmds";
 import { PathChanges, usePathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
@@ -90,7 +91,8 @@ export function VmPage() {
           : hops?.Write.Now == null && hops?.Read?.Now == null ? { cls: "pending", text: noAria ? "No latency: no Aria" : "No latency yet" }
           : { cls: "ok", text: "Healthy" };
   const rdms = disks.filter((x) => x.via === "rdm");
-  const ds = disks.find((x) => x.via === "datastore");
+  // The home datastore's own device (a VM on several datastores has several datastore disks).
+  const ds = homeDisk(d, disks);
   const plats = [...new Set(disks.map((x) => x.platform))].map((p) => platformName[p]);
   // A path problem the diagnosis does not already lead with: on a slow VM one line on top,
   // on a VM that is not slow inside the diagnosis box (one message, one tone). Nothing while the diagnosis loads.
@@ -129,12 +131,12 @@ export function VmPage() {
         <div className="vstat"><small>IOPS</small>{hq.isPending ? <Skel /> : <b>{hops?.IOPSNow != null ? num(Math.round(hops.IOPSNow)) : "–"}</b>}<span>{hq.isPending ? "\u00a0" : hops?.IOPSNow != null ? "reads and writes" : noAria ? "no Aria configured" : hops ? "no Aria samples" : "needs metrics"}</span></div>
         <a className="vstat" href="#path-h" onClick={(e) => { e.preventDefault(); set("view", "disks"); document.getElementById("path-h")?.scrollIntoView({ behavior: smooth(), block: "start" }); }}>
           <small>Storage</small><b className={plats.length > 1 ? "two" : undefined} title={plats.length > 1 ? plats.join(" + ") : undefined}>{plats.length > 2 ? `${plats.length} platforms` : plats.join(" + ") || "–"}</b>
-          <span>{ds ? "datastore" : "no datastore"}{rdms.length ? ` + ${rdms.length} RDM${rdms.length > 1 ? "s" : ""}` : ""}</span>
+          <span>{dsSummary(d)}{rdms.length ? ` + ${rdms.length} RDM${rdms.length > 1 ? "s" : ""}` : ""}</span>
         </a>
         <div className={`vstat${pathBad && hbas.size ? " crit" : ""}`}>
           <small>Paths</small>
           {hbas.size ? <><b>{upHBAs.size} of {hbas.size} HBAs</b><span>{noSwitches ? "switches not polled" : fabrics.length === 2 ? "fabric A + B" : fabrics.length === 1 ? `fabric ${fabrics[0]} only` : "no fabric"}{disks.some((x) => x.ip) ? " + SDC" : ""}</span></>
-            : <><b>{disks.some((x) => x.ip) ? "SDC over IP" : "none"}</b><span>{disks.some((x) => x.ip) ? "PowerFlex, no FC HBA" : "no path in inventory"}</span></>}
+            : <><b>{disks.some((x) => x.ip) ? "SDC over IP" : "none"}</b><span>{disks.some((x) => x.ip) ? "PowerFlex, no FC HBA" : noSANDevice(d) ? "datastore not on SAN" : "no path in inventory"}</span></>}
         </div>
       </div>
 
@@ -189,7 +191,7 @@ export function VmPage() {
         )}
         </div>
       </section>
-        : <DiskTable tabs={paneTabs} disks={disks} selected={selected} hops={hops} onSelect={(n) => setMany({ disk: n, view: "" })} filter={sp.get("dq") ?? ""} onFilter={(v) => set("dq", v)} />}
+        : <DiskTable vm={d} tabs={paneTabs} disks={disks} selected={selected} hops={hops} onSelect={(n) => setMany({ disk: n, view: "" })} filter={sp.get("dq") ?? ""} onFilter={(v) => set("dq", v)} />}
 
       <PathChanges related={`vm:${vc}/${name}`} what="this VM's storage path" />
 
@@ -390,7 +392,7 @@ function storageOf(x: Disk, vols: Map<string, VolumeHealth>): [string, string] {
   return ["not known", "not in Unisphere, PowerFlex or Harvest"];
 }
 
-function DiskTable({ tabs, disks, selected, hops, onSelect, filter: urlFilter, onFilter }: { tabs: ReactNode; disks: Disk[]; selected: string; hops?: HopHealth; onSelect: (n: string) => void; filter: string; onFilter: (v: string) => void }) {
+function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilter, onFilter }: { vm: VMDetail; tabs: ReactNode; disks: Disk[]; selected: string; hops?: HopHealth; onSelect: (n: string) => void; filter: string; onFilter: (v: string) => void }) {
   const [more, setMore] = useState(false);
   // Typed here at once, written to the URL (?dq=) after a pause so the page does not redraw on every key.
   const [filter, setFilterNow] = useState(urlFilter);
@@ -464,7 +466,7 @@ function DiskTable({ tabs, disks, selected, hops, onSelect, filter: urlFilter, o
               }
               return (
                 <tr key={x.naa} aria-selected={disks.length > 1 && selected === x.naa} className={blind ? "hot" : undefined}>
-                  <td><Link className="mono" to={`/luns/${enc(x.naa)}`} title={x.naa}>{name}</Link><span className="sub">{x.via === "rdm" ? "RDM" : "Datastore"}</span></td>
+                  <td><Link className="mono" to={`/luns/${enc(x.naa)}`} title={x.naa}>{name}</Link><span className="sub">{x.via === "rdm" ? "RDM" : dsLabel(vm, x.naa)}</span></td>
                   <td><b className="sg">{where}</b><span className="sub">{sub}</span></td>
                   <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
                   <td className="n">{ms(h?.Read)}</td>

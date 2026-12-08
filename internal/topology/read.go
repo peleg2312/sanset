@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -18,7 +19,6 @@ type Snapshot struct {
 	mu       sync.Mutex
 	reclaim  *Reclaim              // cached: a snapshot never changes
 	holdings []Holding             // cached, as reclaim
-	appGraph *AppGraph             // cached, as reclaim
 	sgPorts  map[GroupKey][]string // cached, as reclaim
 	islHosts *ISLHosts             // cached, as reclaim
 	devMap   *DeviceMap            // cached, as reclaim
@@ -453,7 +453,7 @@ JOIN zones z ON z.id = m1.zone_id
 LEFT JOIN fabric_logins fl ON fl.wwpn = m2.wwpn
 LEFT JOIN pmax_ports pp ON pp.wwpn = m2.wwpn
 LEFT JOIN ontap_lifs na ON na.wwpn = m2.wwpn
-WHERE m1.wwpn IN (%s) AND NOT EXISTS (SELECT 1 FROM hbas h WHERE h.wwpn = m2.wwpn)
+WHERE m1.wwpn IN (%s) AND NOT EXISTS (SELECT 1 FROM initiators h WHERE h.wwpn = m2.wwpn)
 GROUP BY m1.wwpn, m2.wwpn ORDER BY m1.wwpn, m2.wwpn`, wwpns, func(rs *sql.Rows) error {
 		var w string
 		var t Target
@@ -498,27 +498,163 @@ WHERE p.lun_id = ? ORDER BY 1`, id)
 // Where says where it lives: its vCenter, array, cluster or fabric.
 // System is the storage system of a LUN hit: its PowerMax array or
 // PowerFlex system, so same-looking devices on two systems tell apart.
+// Page is the UI page a datastore hit opens: its LUN's page (the VMs on it).
 type Hit struct {
 	Kind, Ref, Name, Where string
 	System                 string `json:",omitempty"`
+	Page                   string `json:",omitempty"`
 }
 
 const searchMatches = 300
 
-// Search does a prefix match on names, WWPNs and NAAs.
-func (s *Snapshot) Search(ctx context.Context, q string, limit int) ([]Hit, error) {
-	var terms []string
+// Search limits: a pasted paragraph is cut, so a query of hundreds of short
+// terms cannot hold a replica for seconds (500 one-letter terms took 1.8 s).
+const (
+	searchMaxBytes = 256
+	searchMaxTerms = 8
+)
+
+// searchTerms splits what was typed into the terms to match. Repeated terms
+// count once; quotes and brackets around a term are dropped.
+func searchTerms(q string) []string {
+	if len(q) > searchMaxBytes {
+		q = q[:searchMaxBytes]
+		for !utf8.ValidString(q) { // do not cut a character in two
+			q = q[:len(q)-1]
+		}
+	}
+	var out []string
+	seen := map[string]bool{}
 	for _, t := range strings.Fields(q) {
-		terms = append(terms, `"`+strings.ReplaceAll(t, `"`, `""`)+`"*`)
+		t = strings.Trim(strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return -1
+			}
+			return r
+		}, t), `"'“”‘’,;()[]{}<>`)
+		if t == "" || seen[strings.ToLower(t)] {
+			continue
+		}
+		seen[strings.ToLower(t)] = true
+		if out = append(out, t); len(out) == searchMaxTerms {
+			break
+		}
+	}
+	return out
+}
+
+// termForms is the term and, when it looks like an ID another tool prints
+// differently, the form the index holds:
+//   - a WWN with dashes or dots ("20-00-00-25-B5-0A-00-00", Windows and
+//     Brocade style) or with 0x ("0x20000025b50a0000");
+//   - a Linux multipath WWID ("360000970000120000001533030303031": "3" and
+//     the 32 hex digits of the NAA) as the NAA.
+//
+// The term itself is always kept: "db-01" stays a name.
+func termForms(t string) []string {
+	l := strings.ToLower(t)
+	if strings.HasPrefix(l, "0x") && isHex(l[2:]) {
+		return []string{t, l[2:]}
+	}
+	if len(l) == 33 && l[0] == '3' && isHex(l) {
+		return []string{t, "naa." + l[1:]}
+	}
+	if parts := strings.FieldsFunc(l, func(r rune) bool { return r == '-' || r == '.' }); len(parts) >= 3 &&
+		strings.Count(l, "-")+strings.Count(l, ".") == len(parts)-1 {
+		for i, p := range parts {
+			// Pairs of hex digits; the last may be half typed ("20-00-0").
+			if !isHex(p) || len(p) > 2 || len(p) < 2 && i < len(parts)-1 {
+				return []string{t}
+			}
+		}
+		return []string{t, strings.Join(parts, ":")}
+	}
+	return []string{t}
+}
+
+func isHex(s string) bool {
+	for _, r := range s {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F') {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// Search does a prefix match on names, WWPNs and NAAs. A name typed in full
+// comes first, even among thousands of longer names that start with it.
+func (s *Snapshot) Search(ctx context.Context, q string, limit int) ([]Hit, error) {
+	typed := searchTerms(q)
+	var terms, exact []string
+	quote := func(t string) string { return `"` + strings.ReplaceAll(t, `"`, `""`) + `"` }
+	for _, t := range typed {
+		var alt []string
+		for _, f := range termForms(t) {
+			alt = append(alt, quote(f)+"*")
+		}
+		if len(alt) == 1 {
+			terms = append(terms, alt[0])
+		} else {
+			terms = append(terms, "("+strings.Join(alt, " OR ")+")")
+		}
+		exact = append(exact, quote(t))
 	}
 	if len(terms) == 0 {
 		return nil, nil
 	}
+	// The name as typed, whole: only the first searchMatches prefix hits are
+	// ranked, so "web1" would be lost among 400 "web1xx" names without this.
+	first, err := s.nameHits(ctx, "name : ("+strings.Join(exact, " ")+")")
+	if err != nil {
+		return nil, err
+	}
+	whole := first[:0]
+	for _, h := range first {
+		if strings.EqualFold(h.Name, strings.Join(typed, " ")) {
+			whole = append(whole, h)
+		}
+	}
+	// An array by the short serial the UI shows ("0020" for PMAX …0020): it
+	// would rank after hundreds of devices whose id starts the same way.
+	if len(typed) == 1 {
+		arr, err := s.nameHits(ctx, "extra : "+exact[0])
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range arr {
+			if h.Kind == "array" {
+				whole = append(whole, h)
+			}
+		}
+	}
+	hits, err := s.search(ctx, terms, limit)
+	if err != nil {
+		return nil, err
+	}
+	if len(whole) > 0 {
+		seen := map[string]bool{}
+		for _, h := range whole {
+			seen[h.Kind+"\x00"+h.Ref] = true
+		}
+		for _, h := range hits {
+			if !seen[h.Kind+"\x00"+h.Ref] {
+				whole = append(whole, h)
+			}
+		}
+		hits = whole
+		if limit > 0 && len(hits) > limit {
+			hits = hits[:limit]
+		}
+	}
+	return s.hitSystems(ctx, hits)
+}
+
+func (s *Snapshot) search(ctx context.Context, terms []string, limit int) ([]Hit, error) {
 	// Rank only the first searchMatches hits on the name and the first on
 	// any column (host, datastore, WWPNs, NAAs): name hits first, then the
 	// shortest name (the closest to what was typed). Ranking every match of
 	// a short prefix such as "naa.6000" (26k devices) took over 100 ms.
-	m := strings.Join(terms, " ")
+	m := strings.Join(terms, " AND ") // FTS5 joins a group in brackets only with an explicit AND
 	// Name hits rank before every other hit, so when the name match alone
 	// gives a full page the all-column match cannot change it: skip it. A
 	// short ID prefix ("naa.6000") then costs one prefix scan, not three.
@@ -528,7 +664,7 @@ func (s *Snapshot) Search(ctx context.Context, q string, limit int) ([]Hit, erro
 			return nil, err
 		}
 		if len(hits) >= limit {
-			return s.hitSystems(ctx, hits[:limit])
+			return hits[:limit], nil
 		}
 	}
 	rows, err := s.db.QueryContext(ctx, `
@@ -548,16 +684,25 @@ ORDER BY rowid NOT IN (SELECT r FROM n), length(name), name LIMIT ?`, "name : ("
 		}
 		out = append(out, h)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return s.hitSystems(ctx, out)
+	return out, rows.Err()
 }
 
-// hitSystems names the storage system of each LUN hit (one indexed read
-// each; a page of hits is at most 100).
+// hitSystems names the storage system of each LUN hit and the LUN page of
+// each datastore hit (one indexed read each; a page of hits is at most 100).
 func (s *Snapshot) hitSystems(ctx context.Context, hits []Hit) ([]Hit, error) {
 	for i := range hits {
+		if hits[i].Kind == "datastore" {
+			vc, name, _ := strings.Cut(hits[i].Ref, "/")
+			var naa string
+			err := s.db.QueryRowContext(ctx, `SELECT COALESCE(d.naa,'') FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE c.name = ? AND d.name = ?`, vc, name).Scan(&naa)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+			if naa != "" {
+				hits[i].Page = lunPage(naa)
+			}
+			continue
+		}
 		if hits[i].Kind != "lun" {
 			continue
 		}

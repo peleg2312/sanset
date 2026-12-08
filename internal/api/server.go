@@ -57,6 +57,12 @@ type Server struct {
 	// AI is the in-app assistant (api.ai); nil: Ask SANset falls back
 	// to SANset's own wording and the Ask box is hidden.
 	AI *Assistant
+	// NewAI builds the assistant from api.ai (nil: AI stays as set). With
+	// it, ApplyLive swaps the assistant when the AI gateway changes on the
+	// Settings screen, without a restart.
+	NewAI  func(config.AI) (*Assistant, error)
+	aiMu   sync.RWMutex
+	aiConf *config.AI // what the running assistant was built from
 	// Brain is the storage team's Claude Code brain from GitLab (brain.go); nil: off.
 	Brain *BrainConf
 	// Settings is the Settings screen (view and change SANset's own config); nil: off.
@@ -163,8 +169,14 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/search", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		t0 := time.Now()
-		hits, err := t.Search(r.Context(), r.URL.Query().Get("q"), intParam(r, "limit", 20, 100))
-		return map[string]any{"Hits": hits, "TookMs": time.Since(t0).Milliseconds()}, err
+		// One hit more than asked says whether there are more (14 vCenters may share a VM name).
+		limit := intParam(r, "limit", 20, 100)
+		hits, err := t.Search(r.Context(), r.URL.Query().Get("q"), limit+1)
+		more := len(hits) > limit
+		if more {
+			hits = hits[:limit]
+		}
+		return map[string]any{"Hits": hits, "More": more, "TookMs": time.Since(t0).Milliseconds()}, err
 	}))
 	mux.HandleFunc("GET /api/vms", s.snap(s.listVMs))
 	mux.HandleFunc("GET /api/clusters", s.snapCached("clusters", func(ctx context.Context, t *topology.Snapshot) (any, error) {

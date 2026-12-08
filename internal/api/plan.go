@@ -139,15 +139,15 @@ func (s *Server) CheckPlan(ctx context.Context, text string) (*PlanResp, error) 
 	}
 	out := &PlanResp{ParsedBy: "sanset"}
 	var steps []PlanStep
-	if s.AI != nil && s.AI.Model != nil {
-		if s.AI.acquire() {
-			steps, err = s.modelSteps(ctx, text, names)
-			s.AI.release()
+	if asst := s.assistant(); asst != nil && asst.Model != nil {
+		if asst.acquire() {
+			steps, err = s.modelSteps(ctx, asst, text, names)
+			asst.release()
 		} else {
 			err = errBusy
 		}
 		if err == nil {
-			out.ParsedBy = s.AI.Model.Name()
+			out.ParsedBy = asst.Model.Name()
 		} else {
 			slog.Warn("plan: model parse", "err", err)
 			out.Note = "The AI model did not read the plan (" + shortErr(err) + "), so SANset matched names itself."
@@ -431,10 +431,10 @@ var planTool = Tool{
 }
 
 // modelSteps asks the model to split the plan, then resolves its names.
-func (s *Server) modelSteps(ctx context.Context, text string, n *topology.PlanNames) ([]PlanStep, error) {
+func (s *Server) modelSteps(ctx context.Context, asst *Assistant, text string, n *topology.PlanNames) ([]PlanStep, error) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	raw, err := s.AI.Model.Extract(ctx, planSystem, "Change plan:\n"+text, planTool)
+	raw, err := asst.Model.Extract(ctx, planSystem, "Change plan:\n"+text, planTool)
 	if err != nil {
 		return nil, err
 	}

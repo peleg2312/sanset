@@ -330,11 +330,17 @@ WHERE source = ?1 AND (pd_id = ?2 OR (COALESCE(pd_id,'') = '' AND EXISTS (SELECT
 			read             bool
 		}
 		var pools []pool
-		err = s.each(ctx, `SELECT pool_id, name, spare_pct, raw_bytes, degraded_bytes, rebuild_bps, health_read, read_at, scheme FROM pflex_pools
+		// A pool name used in other protection domains too reads "PD/pool".
+		err = s.each(ctx, `SELECT pool_id, name, spare_pct, raw_bytes, degraded_bytes, rebuild_bps, health_read, read_at, scheme,
+ (SELECT count(DISTINCT q.pd_id) FROM pflex_pools q WHERE q.source = p.source AND q.name = p.name) FROM pflex_pools p
 WHERE source = ? AND pd_id = ? ORDER BY name`, func(rs *sql.Rows) error {
 			var p pool
-			if err := rs.Scan(&p.id, &p.name, &p.spare, &p.raw, &p.deg, &p.reb, &p.read, &p.readAt, &p.scheme); err != nil {
+			var pds int
+			if err := rs.Scan(&p.id, &p.name, &p.spare, &p.raw, &p.deg, &p.reb, &p.read, &p.readAt, &p.scheme, &pds); err != nil {
 				return err
+			}
+			if pds > 1 {
+				p.name = d.d.PD + "/" + p.name
 			}
 			pools = append(pools, p)
 			return nil

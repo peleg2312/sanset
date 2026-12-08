@@ -111,6 +111,19 @@ function useNavOffset() {
   }, []);
 }
 
+// On a short window the menu scrolls inside itself; opening a page low in it (Settings, a deep link) would leave
+// its own entry out of sight. Bring the active entry into the menu's view, without moving the page.
+function useActiveInView(pathname: string, items: number) {
+  useEffect(() => {
+    const nav = document.querySelector<HTMLElement>("nav.nav");
+    const a = nav?.querySelector<HTMLElement>("a.active");
+    if (!nav || !a || nav.scrollHeight <= nav.clientHeight) return;
+    const r = a.getBoundingClientRect(), n = nav.getBoundingClientRect();
+    if (r.bottom > n.bottom) nav.scrollTop += r.bottom - n.bottom + 12;
+    else if (r.top < n.top) nav.scrollTop -= n.top - r.top + 12;
+  }, [pathname, items]);
+}
+
 export function Layout() {
   useNavOffset();
   const { pathname } = useLocation();
@@ -118,6 +131,7 @@ export function Layout() {
   // Pages for source kinds the site does not have leave the menu (present.tsx).
   const present = usePresent();
   const sections = allSections.map((sec) => ({ ...sec, pages: sec.pages.filter((p) => has(present, p.needs)) })).filter((sec) => sec.pages.length > 0);
+  useActiveInView(pathname, sections.reduce((n, sec) => n + sec.pages.length, 0));
   const cur = pageFor(pathname);
   const absent = cur && !has(present, cur.needs) ? cur : undefined;
   const here = sections.find((sec) => sec.pages.some((p) => p === pageFor(pathname)))?.title;

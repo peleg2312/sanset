@@ -1,4 +1,6 @@
-import { ApiError } from "../api";
+import { Link, useLocation } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { ApiError, api, hitLink, qs, type Hit } from "../api";
 
 // Skeleton in the shape of a typical page: title, a row of number cards, two panels.
 export function Loading({ what }: { what: string }) {
@@ -32,7 +34,41 @@ export function LoadingRows({ what, rows = 4 }: { what: string; rows?: number })
 
 export function Failed({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const retry = onRetry ? <> <button type="button" className="btn xs" onClick={onRetry}>Retry</button></> : null;
-  if (error instanceof ApiError && error.status === 404) return <div className="err">Not found in the current topology snapshot.{retry}</div>;
+  if (error instanceof ApiError && error.status === 404) return <Gone retry={retry} />;
   if (error instanceof ApiError && error.status === 503) return <div className="err">{error.message}. The API is waiting for the collector's first topology snapshot.{retry}</div>;
   return <div className="err">Could not load: {error instanceof Error ? error.message : String(error)}{retry}</div>;
+}
+
+// The object pages, by their first path part, and the search kind each one shows.
+const objKind: Record<string, string> = { vms: "vm", hosts: "host", luns: "lun", fabric: "switch" };
+
+/** An object page whose object is not in the topology (a bookmark or a shared link from before it was removed,
+ * renamed or moved to another vCenter): say so, and list objects of that name elsewhere. */
+function Gone({ retry }: { retry: React.ReactNode }) {
+  const { pathname } = useLocation();
+  const parts = pathname.split("/").filter(Boolean);
+  const kind = objKind[parts[0]] ?? "";
+  let name = "";
+  try {
+    name = kind ? decodeURIComponent(parts[parts.length - 1] ?? "") : "";
+  } catch {
+    name = "";
+  }
+  const where = parts.length > 2 ? decodeURIComponent(parts[1]) : "";
+  const s = useQuery({
+    queryKey: ["search", "gone", name],
+    queryFn: ({ signal }) => api<{ Hits: Hit[] | null }>(`/api/search${qs({ q: name, limit: 20 })}`, signal),
+    enabled: name.length >= 2,
+    retry: false,
+  });
+  const same = (s.data?.Hits ?? []).filter((h) => h.Kind === kind && h.Name.toLowerCase() === name.toLowerCase() && hitLink(h) !== pathname);
+  if (!kind || !name) return <div className="err">Not found in the current topology snapshot.{retry}</div>;
+  return (
+    <div className="err">
+      <b>{name}</b>{where ? <> in {where}</> : null} is not in the current topology snapshot: removed, renamed or moved since this link was made.{retry}
+      {same.length > 0 && (
+        <p>Found with this name: {same.map((h, i) => <span key={h.Kind + h.Ref}>{i > 0 && ", "}<Link to={hitLink(h)}>{h.Name}{h.Where ? ` in ${h.Where}` : ""}</Link></span>)}</p>
+      )}
+    </div>
+  );
 }

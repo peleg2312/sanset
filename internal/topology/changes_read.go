@@ -221,7 +221,7 @@ WHERE c.name = ? AND h.name = ? AND l.id IN (SELECT lun_id FROM vm_paths WHERE h
 		step("wwpn:", `SELECT b.wwpn FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`, vc, name)
 	case "lun":
 		step("host:", `SELECT c.name || '/' || h.name FROM host_luns x JOIN luns l ON l.id = x.lun_id JOIN hosts h ON h.id = x.host_id JOIN vcenters c ON c.id = h.vc_id WHERE l.naa = ?`, key)
-		step("ds:", `SELECT c.name || '/' || d.name FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = ?`, key)
+		step("ds:", `SELECT c.name || '/' || d.name FROM ds_devices dd JOIN datastores d ON d.id = dd.ds_id JOIN vcenters c ON c.id = d.vc_id WHERE dd.naa = ?`, key)
 	case "switch":
 		step("port:", `SELECT switch || '/' || port FROM switch_ports WHERE switch = ?`, key)
 	default:
@@ -265,7 +265,7 @@ WHERE c.name = ? AND h.name = ? AND l.id IN (SELECT lun_id FROM vm_paths WHERE h
 				// zoned to them (their link state and logins), not the array
 				// ports' WWPNs: other hosts' zones and logins name those too.
 				step("port:", `SELECT DISTINCT switch || '/' || port FROM fabric_logins WHERE wwpn IN (`+in+`)`, wwpns...)
-				zoned := `SELECT DISTINCT m2.wwpn FROM zone_members m JOIN zone_members m2 ON m2.zone_id = m.zone_id WHERE m.wwpn IN (` + in + `) AND m2.wwpn NOT IN (SELECT wwpn FROM hbas)`
+				zoned := `SELECT DISTINCT m2.wwpn FROM zone_members m JOIN zone_members m2 ON m2.zone_id = m.zone_id WHERE m.wwpn IN (` + in + `) AND m2.wwpn NOT IN (SELECT wwpn FROM initiators)`
 				step("port:", `SELECT DISTINCT switch || '/' || port FROM fabric_logins WHERE wwpn IN (`+zoned+`)`, wwpns...)
 			}
 		}

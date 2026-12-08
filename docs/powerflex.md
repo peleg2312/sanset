@@ -3,7 +3,8 @@
 One source per system (`type: powerflex`, the gateway URL). Login tries the
 4.x endpoint (`POST /rest/auth/login`, bearer token) and falls back to the 3.x
 gateway (`GET /api/login`, token as basic-auth password). A 401 triggers one
-re-login. GET only, plus POST to login and `/api/instances/querySelectedStatistics`.
+re-login. Once 3.x worked it is tried first; when it is then refused (the system was
+upgraded to 4.x, which has no `/api/login`) the 4.x login is tried again, no restart needed. GET only, plus POST to login and `/api/instances/querySelectedStatistics`.
 
 - Hourly: `System`, `StoragePool`, `Volume` (with `mappedSdcInfo`) and `Sdc`
   instances (4 calls), saved to `collector.inventory_dir/powerflex-<name>.json`.
@@ -12,6 +13,8 @@ re-login. GET only, plus POST to login and `/api/instances/querySelectedStatisti
 - Metrics: `sanset_powerflex_volume_{read,write}_{iops,bytes_per_second,latency_ms}`
   (labels instance, system, pool, volume, volume_id) and
   `sanset_powerflex_pool_{capacity,used,allocatable}_bytes`.
+  Pool names are unique per protection domain only: a name used in two domains of one
+  system is labelled (and shown everywhere) as `PD/pool`, e.g. `PD2/SP1`; other pools keep their name.
 - Pool capacity is usable, not raw. `maxCapacityInKb` and `capacityInUseInKb`
   count both mirror copies; they are kept as `sanset_powerflex_pool_raw_{capacity,used}_bytes`.
   Usable used = `netCapacityInUseInKb`, usable total = that + `netUnusedCapacityInKb`.
@@ -21,7 +24,7 @@ re-login. GET only, plus POST to login and `/api/instances/querySelectedStatisti
 - Topology: `pflex_volumes`, `pflex_maps`. A volume is linked to the device
   ESXi reports as `eui.` + system id + volume id (both orders tried). The LUN
   page shows the volume and its SDCs; the delete check says "in use" when a
-  non-ESXi SDC maps it. Issue `powerflex_volume_unmapped` marks reclaim candidates.
+  non-ESXi SDC maps it (SDC `osType` not starting with "esx": PowerFlex says `Esx`). Issue `powerflex_volume_unmapped` marks reclaim candidates.
   A volume mapped to no SDC that ESXi still uses (datastore, RDM, or hosts see it) is
   `powerflex_unmapped_in_use` instead: a risk on Reclaim and a setup check, never free space. An unmapped volume
   nothing uses is safe: the site does not use PowerFlex replication. Snapshots are restore points: check first.
@@ -72,7 +75,7 @@ nothing to configure. Sources: Dell's own clients (PyPowerFlex 2.x `objects/gen2
   and batch: `{"resource_type": "volume", "ids": [...], "metrics": [...]}`. The answer is
   `{"timestamps": ["2025-08-25T05:24:06Z"], "resources": [{"id", "metrics": [{"name", "values"}]}]}`;
   values are numbers or numeric strings. Per cycle on a 300-volume system: volume, pool,
-  pool activity and storage node = 4 calls (Gen1: 2).
+  pool activity and storage node = 4 calls, plus one GET of the pool list for `spHealthState` (Gen1: 2).
   - volume: `host_{read,write}_{iops,bandwidth}`, `avg_host_{read,write}_latency`
   - storage_pool: `physical_{total,used,free}`, `raw_used`, `logical_used`
   - storage_pool, own call: `host_{read,write}_iops`, `rebuild_bandwidth`, `rebalance_bandwidth`.
@@ -86,7 +89,8 @@ nothing to configure. Sources: Dell's own clients (PyPowerFlex 2.x `objects/gen2
   old or in the future. Like Gen1, a missed cycle cannot be refilled.
 - **Pool health**: `spHealthState`. Anything but "Protected" counts the pool's `logical_used`
   as not fully protected (so the impact page says "check first"); a state with "rebuild" in it
-  counts as a rebuild running.
+  counts as a rebuild running. Read every 5 minutes too (one GET of the pool list), so
+  `sanset_powerflex_pool_degraded_bytes` (VM diagnosis, degraded alert) exists on 5.x as on 4.x.
 - **Node down impact**: counted like the 2-copy mirror (one node down survivable, two of one
   domain lose access). For erasure coding this is on the safe side.
 - **Units** SANset assumes: bandwidth KB/s (Dell's CSI exports `host_*_bandwidth` as kbps),

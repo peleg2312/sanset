@@ -41,8 +41,8 @@ func Classify(exports []*Export) map[string]*LUN {
 			}
 		}
 		for name, d := range e.DS {
-			if d.NAA != "" {
-				get(d.NAA).Datastores = append(get(d.NAA).Datastores, Ref{e.VC, name})
+			for _, n := range d.Devices() { // every extent backs it
+				get(n).Datastores = append(get(n).Datastores, Ref{e.VC, name})
 			}
 		}
 		for name, v := range e.VMs {

@@ -497,7 +497,7 @@ func TestDemoEstate(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/report?format=md", nil))
-	if md := rec.Body.String(); rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/markdown") ||
+	if md := rec.Body.String(); rec.Code != 200 || rec.Header().Get("Content-Type") != "text/plain; charset=utf-8" ||
 		!strings.Contains(md, "## Capacity") || !strings.Contains(md, "SG_EXCH_02") {
 		t.Errorf("report md: %d %s", rec.Code, md)
 	}
