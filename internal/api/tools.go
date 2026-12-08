@@ -344,6 +344,55 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "advisories", Title: "Vendor advisories and end of support",
+		Uses: []string{config.TypeUnisphere, config.TypeMDS, config.TypePowerFlex},
+		Description: "Vendor security advisories, release-note bugs and field notices from the site's signed advisory pack (Dell DSA, Cisco PSIRT " +
+			"and field notices, NetApp NTAP), matched by SANset against the versions it polls: PowerMax ucode, ONTAP, NX-OS, PowerFlex. " +
+			"Each match: 'N of M <product> match <id> (fixed in X)', the systems, and the ones to check by hand (a condition SANset cannot see). " +
+			"Also end-of-support dates hit, and which products have no version polled. Empty when no pack is loaded.",
+		Schema: obj(map[string]any{
+			"product":  pEnum("only this product", "powermax", "powerflex", "ontap", "mds", "ucs", "esxi", "hba"),
+			"severity": pEnum("this severity or worse", "critical", "high", "medium", "low"),
+			"id":       pStr("one advisory id, e.g. DSA-2026-123: all its systems"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.advisoriesTool(ctx, a.str("product"), a.str("severity"), a.str("id"))
+		},
+	},
+	{
+		Name: "ransomware_signals", Title: "Ransomware signals",
+		Uses: []string{config.TypeUnisphere},
+		Description: "Ransomware and encryption signals from block storage: PowerMax storage groups whose unreducible share of data rose " +
+			"sharply against their 2-week normal (encrypted data does not reduce), ONTAP SAN volumes and their Autonomous Ransomware " +
+			"Protection state (protected, learning, off), ARP events, and coverage gaps. Statuses: signal, watch, learning, normal.",
+		Schema: obj(map[string]any{"all": pBool("include normal storage groups and every ONTAP volume")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			set, err := s.ransomSignals(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := *set
+			if !a.flag("all") {
+				out.Groups = nil
+				for _, g := range set.Groups {
+					if g.Status != "normal" {
+						out.Groups = append(out.Groups, g)
+					}
+				}
+				out.ONTAP = nil
+				for _, v := range set.ONTAP {
+					if v.State != "protected" {
+						out.ONTAP = append(out.ONTAP, v)
+					}
+				}
+				if len(out.ONTAP) > 50 {
+					out.ONTAP = out.ONTAP[:50]
+				}
+			}
+			return out, nil
+		},
+	},
+	{
 		Name: "fabric_switch_health", Title: "MDS switch health",
 		Description: "Cisco MDS switch health checks, read every few hours with plain show commands: CPU, memory, bootflash free space, " +
 			"core files, CFS and zone locks held, FCNS vs FLOGI count, module software mismatch or failed module, credit-loss events in 7 days, " +

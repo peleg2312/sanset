@@ -55,7 +55,7 @@ type gen struct {
 }
 
 var (
-	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|namespace_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+|snapmirror_[a-z_]+|aggr_[a-z_]+)`)
+	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|namespace_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+|snapmirror_[a-z_]+|aggr_[a-z_]+|node_labels|ems_events)`)
 	reUnescape = regexp.MustCompile(`\\(.)`)
 	reMatcher  = regexp.MustCompile(`(\w+)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"`)
 	reWindow   = regexp.MustCompile(`\[(\d+)([smhd])`)
@@ -340,6 +340,9 @@ func (m *Metrics) series(name, q string) []gen {
 			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.AriaOf(v.VC)}, f: func(t float64) float64 { return f(v, t) }})
 		}
 		return out
+	}
+	if g, ok := m.securitySeries(name, q); ok {
+		return g
 	}
 	switch name {
 	case "sanset_baseline_write_latency_ms":
@@ -678,7 +681,7 @@ func (m *Metrics) series(name, q string) []gen {
 			s := s
 			l := map[string]string{"source": s.Type, "instance": s.Name}
 			if name == "sanset_source_info" {
-				l["version"] = map[string]string{"aria": "8.18.2", "unisphere": "10.1.0.6", "mds": "9.3(2)", "ucs": "2.0(1q)", "kuparashit": "1.4", "powerflex": "4.6", "openshift": "4.16"}[s.Type]
+				l["version"] = SourceVersion(s.Type, s.Name)
 			}
 			out = append(out, gen{labels: l, f: func(t float64) float64 { return m.pull(s, name, t) }})
 		}
@@ -983,7 +986,7 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 	case name == "volume_labels":
 		for _, v := range e.NAVols {
 			add(map[string]string{"cluster": v.Cluster, "svm": v.SVM, "volume": v.Volume, "aggr": v.Aggr, "node": v.Node, "type": v.Type,
-				"autosize_mode": v.AutosizeMode, "snapshot_policy": v.Policy}, func(float64) float64 { return 1 })
+				"autosize_mode": v.AutosizeMode, "snapshot_policy": v.Policy, "antiRansomwareState": arpRaw(v)}, func(float64) float64 { return 1 })
 		}
 	case name == "volume_total_ops" || name == "volume_size_used":
 		for _, v := range e.NAVols {

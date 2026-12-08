@@ -597,3 +597,61 @@ func (s *Server) advisoryProblems(ctx context.Context) []Problem {
 	}
 	return ps
 }
+
+type advToolHit struct {
+	Line       string
+	Severity   string
+	Title      string
+	Link       string `json:",omitempty"`
+	Workaround string `json:",omitempty"`
+	Affected   []string
+	Check      []string `json:",omitempty"` // systems to check by hand, with why
+	Source     string   // pack, or the confirmed draft
+}
+
+// advisoriesTool is the MCP answer: lines first, systems listed, no text docs.
+func (s *Server) advisoriesTool(ctx context.Context, product, severity, id string) (any, error) {
+	v, _, err := s.advisoryView(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if v.Pack == nil {
+		return map[string]any{"Pack": nil, "Note": "No advisory pack is loaded (Advisories page, admins).", "Coverage": v.Coverage}, nil
+	}
+	maxRank := len(advisory.Severities)
+	if severity != "" {
+		maxRank = advisory.SevRank(severity)
+	}
+	var hits []advToolHit
+	for _, m := range v.Matches {
+		if product != "" && m.Rule.Product != product || advisory.SevRank(m.Rule.Severity) > maxRank || id != "" && !strings.EqualFold(m.Rule.ID, id) {
+			continue
+		}
+		h := advToolHit{Line: m.Line(), Severity: m.Rule.Severity, Title: m.Rule.Title, Link: m.Rule.Link, Workaround: m.Rule.Workaround, Source: m.Rule.Source, Affected: []string{}}
+		for _, x := range m.Hits {
+			if x.Status == "affected" {
+				h.Affected = append(h.Affected, x.Name+" "+x.Version)
+			} else {
+				h.Check = append(h.Check, x.Name+" "+x.Version+": "+x.Why)
+			}
+		}
+		if id == "" && len(h.Affected) > 30 {
+			h.Affected = append(h.Affected[:30], fmt.Sprintf("and %d more", len(h.Affected)-30))
+		}
+		hits = append(hits, h)
+	}
+	var eos []string
+	for _, e := range v.EOS {
+		if product == "" || e.EOS.Product == product {
+			eos = append(eos, e.Line())
+		}
+	}
+	pending := 0
+	for _, d := range v.Docs {
+		if d.Status == "none" || d.Status == "draft" {
+			pending++
+		}
+	}
+	return map[string]any{"Pack": v.Pack.Name + " " + v.Pack.Version, "Matches": hits, "EndOfSupport": eos, "Coverage": v.Coverage,
+		"DocsNotReviewed": pending, "Errors": v.Errors}, nil
+}
