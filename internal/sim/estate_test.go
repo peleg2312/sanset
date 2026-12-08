@@ -76,3 +76,40 @@ func TestNameClashes(t *testing.T) {
 		})
 	}
 }
+
+// Two devices are datastores in two vCenters: one used in the first and
+// mounted empty in the second, one empty in both (Reclaim judges per device).
+func TestSharedDatastores(t *testing.T) {
+	e := New(Small, 1)
+	vcs := map[string]map[string]bool{}
+	for vc, dss := range e.DS {
+		for _, d := range dss {
+			if vcs[d.NAA] == nil {
+				vcs[d.NAA] = map[string]bool{}
+			}
+			vcs[d.NAA][vc] = true
+		}
+	}
+	used := map[string]bool{}
+	for _, v := range e.VMs {
+		for _, d := range e.DS[v.VC] {
+			if d.Name == v.Datastore {
+				used[d.NAA] = true
+			}
+		}
+	}
+	var withVMs, empty int
+	for naa, m := range vcs {
+		if len(m) < 2 {
+			continue
+		}
+		if used[naa] {
+			withVMs++
+		} else {
+			empty++
+		}
+	}
+	if withVMs != 1 || empty != 1 {
+		t.Errorf("shared datastores: %d with VMs, %d empty; want 1 and 1", withVMs, empty)
+	}
+}

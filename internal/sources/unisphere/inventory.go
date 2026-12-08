@@ -28,6 +28,9 @@ type Volume struct {
 	NAA       string   `json:"naa"`            // naa.<effective wwn>
 	SizeBytes int64    `json:"size_bytes"`
 	SGs       []string `json:"sgs,omitempty"`
+	// AllocBytes is the space the device holds in its SRP (allocated_percent
+	// of its size): what deleting it gives back. Nil when not reported.
+	AllocBytes *int64 `json:"alloc_bytes,omitempty"`
 }
 
 // ArrayInventory is the devices and front-end ports of one array.
@@ -109,7 +112,7 @@ func LoadDir(dir string) ([]*Inventory, error) {
 // volumeFields are the enhanced-API attributes SANset reads. The attribute
 // names are not published per release; if Unisphere rejects the select
 // (400), Volumes asks once more without it and picks the fields by name.
-var volumeFields = []string{"id", "identifier", "wwn", "effective_wwn", "cap_gb", "storage_groups.id"}
+var volumeFields = []string{"id", "identifier", "wwn", "effective_wwn", "cap_gb", "allocated_percent", "storage_groups.id"}
 
 // Volumes reads every device of an array with its WWN, size and storage groups.
 func (c *Client) Volumes(ctx context.Context, array string) ([]Volume, error) {
@@ -159,6 +162,10 @@ func parseVolumes(raw json.RawMessage) ([]Volume, error) {
 			v.SizeBytes = int64(gb * (1 << 30))
 		} else if mb, ok := numOf(it["cap_mb"]); ok {
 			v.SizeBytes = int64(mb * (1 << 20))
+		}
+		if pct, ok := numOf(it["allocated_percent"]); ok && v.SizeBytes > 0 {
+			b := int64(float64(v.SizeBytes) * min(max(pct, 0), 100) / 100)
+			v.AllocBytes = &b
 		}
 		v.SGs = sgNames(it["storage_groups"])
 		if v.SGs == nil {

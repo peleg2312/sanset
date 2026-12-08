@@ -82,7 +82,7 @@ const stepOf = (it: ReclaimItem) => it.Reason.replace(/from \d+ hosts?/, "from t
 
 function toCSV(rows: ReclaimItem[]): string {
   const esc = (s: string | number) => `"${String(s).replace(/"/g, '""')}"`;
-  return ["type,object,device,where,size_bytes,detail,verdict,reason", ...rows.map((r) => [r.Kind, r.Name, r.Ref, r.Where, r.SizeBytes, r.Detail, r.Safe ? "safe" : "check", r.Reason].map(esc).join(","))].join("\n");
+  return ["type,object,device,where,size_bytes,allocated_bytes,detail,verdict,reason", ...rows.map((r) => [r.Kind, r.Name, r.Ref, r.Where, r.SizeBytes, r.AllocBytes ?? "", r.Detail, r.Safe ? "safe" : "check", r.Reason].map(esc).join(","))].join("\n");
 }
 
 export function ReclaimPage() {
@@ -95,7 +95,7 @@ export function ReclaimPage() {
   if (q.isPending) return <Loading what="reclaim candidates" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
-  const all = Object.values(d.Totals ?? {}).reduce((a, t) => ({ n: a.n + t.Count, b: a.b + t.Bytes, safe: a.safe + t.Safe }), { n: 0, b: 0, safe: 0 });
+  const all = Object.values(d.Totals ?? {}).reduce((a, t) => ({ n: a.n + t.Count, b: a.b + t.Bytes, safe: a.safe + t.Safe, alloc: a.alloc + (t.AllocBytes ?? 0), known: a.known + (t.AllocKnown ?? 0) }), { n: 0, b: 0, safe: 0, alloc: 0, known: 0 });
   // Verdict counts for the chosen type (or all types), for the filter buttons.
   const vc = Object.entries(d.Totals ?? {}).filter(([k]) => !kind || k === kind).reduce((a, [, t]) => ({ n: a.n + t.Count, safe: a.safe + t.Safe }), { n: 0, safe: 0 });
   const exportCSV = async () => {
@@ -114,8 +114,10 @@ export function ReclaimPage() {
   return (
     <>
       <div className="st-head">
-        {/* Most candidates need a check first, so the headline does not call it all reclaimable. */}
-        <div><h1>Reclaim and risks<small>{all.b ? `${bytes(all.b)} in ${num(all.n)} candidates` : `${num(all.n)} candidates`}{`, ${num(all.safe)} safe now`}</small></h1><Purpose /></div>
+        {/* Lead with the space that would come back (allocated, where the array reports it), not the thin provisioned sizes. */}
+        <div><h1>Reclaim and risks<small title={all.known < all.n ? `Arrays report allocated space for ${num(all.known)} of ${num(all.n)} candidates` : undefined}>
+          {all.known ? `${bytes(all.alloc)} back` : "Space back not reported"}{all.known && all.known < all.n ? ` (${num(all.known)} of ${num(all.n)} known)` : ""}
+          {` · ${num(all.n)} candidates${all.b ? `, ${bytes(all.b)} provisioned` : ""} · ${num(all.safe)} safe now`}</small></h1><Purpose /></div>
       </div>
       <div className="st-kpis">
         {kinds.map(([k, label]) => {
@@ -123,8 +125,8 @@ export function ReclaimPage() {
           if (!t?.Count && kind !== k) return null;
           return (
             <button key={k} type="button" className="kpi" aria-pressed={kind === k} onClick={() => pick(kind === k ? "" : k)} title={kind === k ? "Show all types" : `Show only ${label.toLowerCase()}`}>
-              <b>{t?.Bytes ? bytes(t.Bytes) : num(t?.Count ?? 0)}</b>
-              <div><span>{label}</span>{(t?.Bytes || t?.Safe) ? <small>{t?.Bytes ? `${num(t.Count)} ${countWord[k] ?? "items"}` : ""}{t?.Bytes && t?.Safe ? ", " : ""}{t?.Safe ? `${num(t.Safe)} safe` : ""}</small> : null}</div>
+              <b title={t?.AllocKnown ? "Allocated space the arrays report: what removing them gives back" : "Provisioned: the arrays report no allocated space"}>{t?.AllocKnown ? bytes(t.AllocBytes) : t?.Bytes ? bytes(t.Bytes) : num(t?.Count ?? 0)}</b>
+              <div><span>{label}</span><small>{[`${num(t?.Count ?? 0)} ${countWord[k] ?? "items"}`, t?.Bytes ? `${bytes(t.Bytes)} prov.` : "", t?.Safe ? `${num(t.Safe)} safe` : ""].filter(Boolean).join(", ")}</small></div>
             </button>
           );
         })}
@@ -148,16 +150,19 @@ export function ReclaimPage() {
           <div className="scroll">
             <table className="st-tbl fixed st-1l" style={{ opacity: q.isPlaceholderData ? 0.5 : 1, transition: "opacity .18s" }}>
               <colgroup><col style={{ width: "30%" }} /><col style={{ width: "14%" }} /><col style={{ width: "9%" }} /><col /><col style={{ width: 90 }} /></colgroup>
-              <thead><tr><th>Object</th><th>Where</th><th className="n">Size</th><th>Evidence</th><th>Verdict</th></tr></thead>
+              <thead><tr><th>Object</th><th>Where</th><th className="n" title="Allocated (space back), and provisioned below">Back</th><th>Evidence</th><th>Verdict</th></tr></thead>
               <tbody>
                 {d.Rows.map((it, i) => (
                   <tr key={it.Kind + it.Where + it.Name + i}>
                     <td><Obj it={it} /></td>
                     <td>{it.Where ? arrayLabel(it.Where) : <span className="muted">not polled</span>}</td>
-                    <td className="n">{it.SizeBytes ? bytes(it.SizeBytes) : <span className="muted" title="The source gives no size">n/a</span>}</td>
+                    <td className="n" title={`${it.AllocBytes != null ? `${bytes(it.AllocBytes)} allocated` : "allocated not reported"}, ${it.SizeBytes ? `${bytes(it.SizeBytes)} provisioned` : "size unknown"}`}>
+                      {it.AllocBytes != null ? bytes(it.AllocBytes) : <span className="muted">–</span>}
+                      <span className="sub">{it.SizeBytes ? `of ${bytes(it.SizeBytes)}` : "size n/a"}</span>
+                    </td>
                     <td title={it.Detail}>{evidence(it)}</td>
                     <td title={it.Reason}>{/* Most rows need a check, so Check stays neutral and Safe is the one that stands out. */}
-                      {it.Safe ? <span className="tag ok">Safe</span> : <span className="tag info">Check</span>}</td>
+                      {it.Safe ? <span className="tag ok">Safe</span> : it.Detail.startsWith("replicated") ? <span className="tag crit">Replicated</span> : <span className="tag info">Check</span>}</td>
                   </tr>
                 ))}
               </tbody>

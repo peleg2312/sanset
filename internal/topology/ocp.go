@@ -55,7 +55,7 @@ const pvNamespace = `CASE WHEN instr(COALESCE(p.claim,''), '/') > 0 THEN substr(
 // PowerFlex PV when the volume is in a PowerFlex inventory; a Trident SAN PV
 // always (its namespace or LUN is looked up in Harvest's metrics).
 const pvLinked = `(p.pflex_volume IS NOT NULL OR (p.ontap_volume IS NOT NULL AND p.protocol = 'block') OR EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = p.lun_id)
-  OR (p.lun_id IS NOT NULL AND EXISTS (SELECT 1 FROM luns l WHERE l.id = p.lun_id AND l.kind != 'openshift')))`
+  OR (p.lun_id IS NOT NULL AND EXISTS (SELECT 1 FROM luns l WHERE l.id = p.lun_id AND l.host_count > 0)))`
 
 func (f PVFilter) where() (string, []any) {
 	var where []string

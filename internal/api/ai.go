@@ -358,10 +358,10 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 			return out
 		}
 		tot, _ := m["Totals"].(map[string]any)
-		name := map[string]string{"lun": "LUNs", "pv": "OpenShift volumes", "datastore": "datastores"}
+		name := map[string]string{"lun": "LUNs", "pv": "OpenShift volumes", "datastore": "datastores", "powerflex": "PowerFlex volumes"}
 		var parts []string
-		safe := 0.0
-		for _, k := range []string{"lun", "datastore", "pv"} {
+		safe, alloc := 0.0, 0.0
+		for _, k := range []string{"lun", "datastore", "powerflex", "pv"} {
 			t, _ := tot[k].(map[string]any)
 			n, _ := t["Count"].(float64)
 			if n == 0 {
@@ -369,14 +369,15 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 			}
 			b, _ := t["Bytes"].(float64)
 			sf, _ := t["Safe"].(float64)
-			safe += sf
-			parts = append(parts, fmt.Sprintf("%.0f %s (%s)", n, name[k], tib(b)))
+			a, _ := t["AllocBytes"].(float64)
+			safe, alloc = safe+sf, alloc+a
+			parts = append(parts, fmt.Sprintf("%.0f %s (%s provisioned)", n, name[k], tib(b)))
 		}
 		if len(parts) == 0 {
 			out.Answer = "SANset finds nothing unused to reclaim."
 			return out
 		}
-		out.Answer = fmt.Sprintf("SANset finds no user for %s. %.0f of them are confirmed safe by every source; check the rest with their owners. The Reclaim page lists each one with the evidence.", strings.Join(parts, " and "), safe)
+		out.Answer = fmt.Sprintf("SANset finds no user for %s. About %s would come back where the arrays report allocated space. %.0f of them are confirmed safe by every source; check the rest with their owners. The Reclaim page lists each one with the evidence.", strings.Join(parts, ", "), tib(alloc), safe)
 	default: // "what is slow", or anything else: what stands out now
 		m, ok := call("insights", map[string]any{"days": 30})
 		if !ok {
@@ -459,7 +460,9 @@ func lunPlain(naa string, m map[string]any) string {
 	verdict, _ := del["Verdict"].(string)
 	reason, _ := del["Reason"].(string)
 	say := map[string]string{
-		"safe_to_unmask":       "nothing uses it, so it can be unmasked",
+		"safe_to_unmask":       "no VMware user found, so it can be unmasked",
+		"replicated":           "it is replicated, do not remove it",
+		"check_first":          "check first",
 		"in_use":               "it is in use, do not remove it",
 		"do_not_delete":        "do not delete it",
 		"remove_mapping_first": "remove its mapping first",

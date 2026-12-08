@@ -88,6 +88,7 @@ type Server struct {
 	congCache     cache[*congestionResp]
 	opticsCache   cache[*opticsResp]
 	replCache     cache[*replSet]
+	naLunCache    cache[map[string]naLUN] // ONTAP LUNs by serial, for delete checks (deleteguard.go)
 	shCache       cache[*switchHealthResp]
 	appCache      snapCache[*appIndex] // every object's app, per settings generation
 	vmNameCache   snapCache[vmIndex]   // VM name -> its only vCenter, per snapshot (vmkey.go)
@@ -173,7 +174,7 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/luns", s.snap(s.listLUNs))
 	mux.HandleFunc("GET /api/luns/{naa}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		return t.LUN(r.Context(), r.PathValue("naa"))
+		return s.lunDetail(r.Context(), t, r.PathValue("naa"))
 	}))
 	mux.HandleFunc("GET /api/fabric", s.snapCached("fabric", func(ctx context.Context, t *topology.Snapshot) (any, error) {
 		sw, err := t.Switches(ctx)
@@ -229,7 +230,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/settings/{section}", s.putSettings)
 	mux.HandleFunc("DELETE /api/settings/{section}", s.putSettings)
 	mux.HandleFunc("GET /api/reclaim", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		return reclaimPage(r, t)
+		return s.reclaimPage(r, t)
 	}))
 	mux.HandleFunc("GET /api/reclaim/netapp", s.netappSizing)
 	mux.HandleFunc("GET /api/reclaim/idle", s.idleInactive)

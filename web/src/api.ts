@@ -19,7 +19,7 @@ export type VMDetail = {
 };
 export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number; UCSDomain: string; FISide: string; Profile: string };
 export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; Fabric: HBAHop[] | null; VMNames: string[] | null; Issues: Issue[] | null; UsedLUNs: number; SeenLUNs: number; VMList: { Name: string; Datastore: string; RDMs: number }[] | null };
-export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[] };
+export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[]; Hold?: string[] };
 export type PFVolume = { System: string; Name: string; Pool: string; Type: string; Snapshot: boolean; SDCs: { SDC: string; IP: string; OS: string }[] | null };
 export type PVCRef = { Cluster: string; PV: string; Claim: string; Phase: string; Pods: string[] | null };
 export type PMVolume = { Unisphere: string; Array: string; Device: string; Name: string; SizeBytes: number; StorageGroups: string[] | null };
@@ -199,8 +199,9 @@ export type CapSummary = {
   Top: OwnerCap[] | null; Growers: GroupCap[] | null; NotInUse: OwnerCap; Rules: number; MetricsErr?: string;
 };
 export type Capacity = { Window: string; Pools: Pool[]; Errors: string[] | null };
-export type ReclaimItem = { Kind: string; Ref: string; Name: string; Where: string; SizeBytes: number; Detail: string; Safe: boolean; Reason: string };
-export type ReclaimTotal = { Count: number; Safe: number; Bytes: number };
+// SizeBytes is provisioned; AllocBytes what the array says it holds (null: not reported).
+export type ReclaimItem = { Kind: string; Ref: string; Name: string; Where: string; SizeBytes: number; AllocBytes: number | null; Detail: string; Safe: boolean; Reason: string; Array?: string; Groups?: string[] };
+export type ReclaimTotal = { Count: number; Safe: number; Bytes: number; AllocBytes: number; AllocKnown: number };
 export type Risk = { Kind: string; Count: number; Examples: string[] | null };
 export type Reclaim = { Totals: Record<string, ReclaimTotal>; Risks: Risk[]; FabricRead: boolean; Rows: ReclaimItem[]; Total: number };
 export type HeatRow = { Platform: string; Array: string; Name: string; Latency: (number | null)[]; IOPS: (number | null)[]; Baseline: number | null; Worst: number };

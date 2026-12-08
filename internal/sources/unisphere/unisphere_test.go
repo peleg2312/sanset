@@ -168,6 +168,26 @@ func TestProbeRefusesOldUnisphere(t *testing.T) {
 	}
 }
 
+func TestParseVolumesAllocated(t *testing.T) {
+	raw, err := os.ReadFile("testdata/volumes.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs, err := parseVolumes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vs) != 3 {
+		t.Fatalf("got %d volumes", len(vs))
+	}
+	if vs[0].AllocBytes == nil || *vs[0].AllocBytes != 128<<30 {
+		t.Errorf("00001 allocated %v, want 128 GiB (25%% of 512)", vs[0].AllocBytes)
+	}
+	if vs[1].AllocBytes != nil {
+		t.Errorf("00002 has no allocated_percent: want nil, got %d", *vs[1].AllocBytes)
+	}
+}
+
 func TestParsePorts(t *testing.T) {
 	raw, err := os.ReadFile("testdata/ports.json")
 	if err != nil {

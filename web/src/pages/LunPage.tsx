@@ -16,6 +16,8 @@ const verdicts: Record<string, [string, string]> = {
   do_not_delete: ["No, used two ways", "crit"],
   remove_mapping_first: ["Not yet: remove the stale RDM mappings first", "warn"],
   unmask_first: ["Not yet: unmask it from its hosts first", "warn"],
+  replicated: ["No, replicated", "crit"],
+  check_first: ["Check first", "warn"],
   safe_to_unmask: ["No VMware user found", "ok"],
 };
 
@@ -327,6 +329,8 @@ export function LunPage() {
     ...(rdms.length ? [{ k: "rdm", body: <>RDM of <Refs kind="vm" refs={d.RDMVMRefs} max={3} />{!ds.length && users}</> }] : []),
     ...(pvcs.length ? [{ k: "pvc", body: <>OpenShift volume {pvcs.map((p) => `${p.Cluster}/${p.Claim || p.PV}`).join(", ")}{pvcs.some((p) => (p.Pods ?? []).length) && <span className="sub">pods {pvcs.map((p) => (p.Pods ?? []).join(", ")).filter(Boolean).join("; ")}</span>}</> }] : []),
     ...(busy ? [{ k: "io", body: <>Active I/O: {kilo(vmIOPS)} write IOPS from its VMs now</> }] : []),
+    // Replication, snapshots, no storage group: what the arrays say, one sentence each.
+    ...(d.Delete.Hold ?? []).map((h, i) => ({ k: `hold${i}`, body: <>{h}</> })),
   ];
   // Still masked or mapped although nothing in VMware uses it: say to whom, without a cross.
   const facts: { k: string; body: ReactNode }[] = [

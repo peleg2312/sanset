@@ -31,7 +31,8 @@ function usedBy(r: LUNRow) {
   if (r.Kind === "rdm") return <>{r.RDMNames}{r.RDMVMs > 3 ? ` +${r.RDMVMs - 3}` : ""}<span className="sub">RDM, {num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it</span></>;
   if (r.Kind === "conflict") return <><span className="tag crit">datastore and RDM</span><span className="sub">{r.DatastoreNames}; {r.RDMNames}</span></>;
   if (r.Kind === "unused") return <><span className="warn">Unused</span><span className="sub">{num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it, no datastore or VM</span></>;
-  if (r.Kind === "openshift") return <>OpenShift only<span className="sub">PV, no datastore or RDM</span></>;
+  if (r.Kind === "openshift") return <>OpenShift<span className="sub">PV, no datastore or RDM{r.Hosts ? `; ${num(r.Hosts)} ESXi host${r.Hosts === 1 ? " sees" : "s see"} it` : ""}</span></>;
+  if (r.Kind === "no_host") return <><span className="warn">No host</span><span className="sub">{r.Group ? `in ${r.Group}, no ESXi host or PV` : "in no storage group, no host"}</span></>;
   return r.Kind;
 }
 
@@ -59,7 +60,7 @@ const narrowColumns = columns.filter((c: { id?: string }) => c.id !== "rlat" && 
 // Default sort: slowest storage group first, so the first screen shows the latency that matters.
 const DEF_SORT = "-lat";
 
-const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Unused"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift only"]];
+const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Unused"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift"], ["no_host", "No host"]];
 
 export function LunList() {
   const [sp, setSp] = useSearchParams();

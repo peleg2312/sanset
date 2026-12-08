@@ -53,6 +53,8 @@ first answer takes about 0.5 s, pages after that a few ms.
 - A device in a cascaded parent and child group counts in both group rows but once for its owner. Its share of
   written space comes from the smallest group it is in that has a number (the child).
 - Written space is PowerMax only; PowerFlex volumes count in given space. ONTAP LUNs are not in the topology.
+- **To confirm on site:** that the volume list accepts `allocated_percent` in its select. If Unisphere refuses the
+  select (400), the collector reads every attribute instead (heavier); then drop it from `volumeFields`.
 - **To confirm on site:** that the enhanced `performance-categories/StorageGroup` answer carries `AllocatedCapacity`
   (it is a StorageGroup metric in Unisphere 10; run `sanset probe`). Without it the page shows given space only.
 
@@ -60,16 +62,27 @@ first answer takes about 0.5 s, pages after that a few ms.
 Computed once per topology snapshot (cached), then filtered and paged on the server. At full estate scale the whole
 list takes about 0.4 s to build.
 
+Nothing a host sees, a datastore, RDM or PV uses, or that is replicated or a snapshot is ever Safe. When a check
+cannot be made, the row says "check first" and why.
+
 | Candidate | Rule | Verdict |
 |---|---|---|
 | Unused LUN | hosts see it, no datastore, no RDM, no OpenShift PV, no non-ESXi PowerFlex SDC | Check: unmask from the hosts first |
-| Empty datastore | no VM lists it as its datastore | Check: kuparashit does not list files (ISOs, templates) |
-| Unmapped PowerFlex volume | mapped to no SDC, no OpenShift PV | Safe when OpenShift data is present, else Check |
+| PowerMax device, no storage group | no host, no PV, in no storage group | Check: SRDF and SnapVX are read per storage group, so a target is not ruled out |
+| Empty datastore | judged per device across all vCenters: no VM on it in any vCenter, no RDM, no PV | Check: kuparashit lists no files; unmount in every vCenter |
+| Unmapped PowerFlex volume | mapped to no SDC, no host sees it, no datastore, RDM or PV | Check: PowerFlex replication is not read; snapshots are restore points |
 | Unbound OpenShift PV | phase is not Bound, no pods | Check: a Retain PV may hold data on purpose |
 
-Sizes: datastores from kuparashit, PowerFlex volumes and PVs from their sources. LUN sizes are unknown unless the
-device is a PowerFlex volume (kuparashit has no LUN size, and PowerMax devices are not inventoried per device).
-"Last I/O" from the mockup is not shown: there is no per-device I/O source for PowerMax today.
+Replication (API side, from the metrics store, docs/replication.md): a device whose storage group is in SRDF, or
+an ONTAP LUN (found by serial in `lun_labels`) whose volume is a SnapMirror source or destination, says
+"In SRDF ..." / "In SnapMirror ..." and is never safe. SnapVX snapshots on its group mean check first. The LUN
+page's delete check does the same (verdicts `replicated` and `check_first`) and lists what it could not read.
+A device that is a datastore in two vCenters is one row, sized once.
+
+Sizes: the headline leads with space back, the allocated size where the array reports it: PowerMax
+`allocated_percent` of the device (volume list, hourly), PowerFlex VTree `netCapacityInUseInKb` (one statistics
+call per hour; only for a volume alone in its VTree), ONTAP `lun_size_used` (Harvest). Provisioned size is shown
+next to it. Thin devices make provisioned many times larger.
 
 Risks: VMs whose every working path is on one fabric (needs switch data), active zones with a member logged in
 nowhere, and the build issues `hba_not_logged_in`, `zone_member_unresolved`, `hba_not_zoned`, `rdm_no_hosts`,

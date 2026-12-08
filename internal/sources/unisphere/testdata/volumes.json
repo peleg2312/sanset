@@ -1,5 +1,5 @@
 {"count":3,"volumes":[
- {"id":"00001","identifier":"app01_data","wwn":"60000970000120000001533030303031","cap_gb":512.0,"storage_groups":[{"id":"SG_APP01"}]},
+ {"id":"00001","identifier":"app01_data","wwn":"60000970000120000001533030303031","cap_gb":512.0,"allocated_percent":25,"storage_groups":[{"id":"SG_APP01"}]},
  {"id":"00002","identifier":"db01","wwn":"60000970000120000001533030303032","effective_wwn":"60000970000120000009533030303032","cap_gb":1024.0,"storage_groups":[{"id":"SG_DB01"},{"id":"SG_PARENT"}]},
  {"id":"00003","wwn":"60000970000120000001533030303033","cap_gb":8.0}
 ]}

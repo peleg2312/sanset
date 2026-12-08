@@ -34,6 +34,10 @@ some too small, some thick with fractional reserve, some covered by autosize), N
 destinations with their SnapMirror relationships (one lagging on the first cluster) and `volume_snapshot_count`
 (one volume with 320). The ESXi NetApp LUNs are among them (`lun_labels{serial_hex}`). A vmagent stand-in copies
 the exporters into VictoriaMetrics every minute (`-harvest-push`, 0 turns it off).
+Reclaim cases: every tenth PowerFlex volume is mapped to no SDC (including ones ESXi uses as datastores), plus two
+unmapped snapshots per system; 40 PowerMax devices per array in no storage group; two devices are datastores in
+two vCenters (one used in one and empty in the other, one empty in both). Unisphere reports `allocated_percent`
+and PowerFlex VTree space in use.
 
 ### Names that repeat across systems
 

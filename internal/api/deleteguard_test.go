@@ -1,0 +1,132 @@
+package api
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// The audit case: a device in SG_CL-073 (SRDF suspended, tracks owed) was
+// called "Unmask, rescan, delete". Replication must stop it.
+func testGuard() *delGuard {
+	tracks := 847540.0
+	return &delGuard{
+		repl: &replSet{
+			Items: []ReplItem{
+				{Kind: "srdf", System: "000120000001", Object: "SG_CL-073", Remote: "000120000002", Group: "30 APP_DR", State: "Suspended", Tracks: &tracks},
+				{Kind: "snapmirror", System: "ntap-01", Object: "svm_dr:vol_dst_05", Source: "svm_san1:vol_san_0005", State: "snapmirrored"},
+			},
+			pmSnaps:  map[string]float64{"000120000001/SG_SNAP": 12},
+			srdfRead: true, smRead: true, snapRead: true,
+		},
+		ontap: map[string]naLUN{
+			"38304b733030303530303030": {Cluster: "ntap-01", SVM: "svm_san1", Volume: "vol_san_0005", LUN: "lun_0005_0", Used: ptrInt(40 << 30)},
+			"38304b773031303030303035": {Cluster: "ntap-01", SVM: "svm_dr", Volume: "vol_dst_05", LUN: "lun_dst"},
+			"38304b733030303630303030": {Cluster: "ntap-01", SVM: "svm_san1", Volume: "vol_san_0006", LUN: "lun_0006_0", Used: ptrInt(1 << 30)},
+		},
+	}
+}
+
+func ptrInt(v int64) *int64 { return &v }
+
+func TestDeleteGuardLUN(t *testing.T) {
+	g := testGuard()
+	cases := []struct {
+		name, naa, kind string
+		pm              *topology.PMVolume
+		verdict         string
+		hold            string
+		missing         string
+	}{
+		{"SRDF suspended", "naa.60000970000120000001533030384431", "unused",
+			&topology.PMVolume{Array: "000120000001", Device: "084A1", StorageGroups: []string{"SG_CL-073"}}, "replicated", "847,540 tracks owed", ""},
+		{"SnapVX snapshots", "naa.60000970000120000001533030384432", "unused",
+			&topology.PMVolume{Array: "000120000001", StorageGroups: []string{"SG_SNAP"}}, "check_first", "12 SnapVX snapshots", ""},
+		{"same SG name, other array", "naa.60000970000120000003533030384431", "unused",
+			&topology.PMVolume{Array: "000120000003", StorageGroups: []string{"SG_CL-073"}}, "safe_to_unmask", "", ""},
+		{"SnapMirror source", "naa.600a098038304b733030303530303030", "unused", nil, "replicated", "is the source", ""},
+		{"SnapMirror destination", "naa.600a098038304b773031303030303035", "unused", nil, "replicated", "is the destination", ""},
+		{"NetApp, no mirror", "naa.600a098038304b733030303630303030", "unused", nil, "safe_to_unmask", "", "ONTAP snapshots"},
+		{"NetApp, not in Harvest", "naa.600a098038304b733939393930303030", "unused", nil, "safe_to_unmask", "", "Harvest has no LUN"},
+		{"in use stays in use", "naa.60000970000120000001533030384433", "datastore",
+			&topology.PMVolume{Array: "000120000001", StorageGroups: []string{"SG_CL-073"}}, "in_use", "In SRDF", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := &topology.LUNDetail{PowerMax: c.pm}
+			d.NAA, d.Kind = c.naa, c.kind
+			d.Delete = topology.DeleteCheck{Verdict: "safe_to_unmask", Missing: []string{topology.MissingReplication}}
+			if c.kind == "datastore" {
+				d.Delete.Verdict = "in_use"
+			}
+			g.checkDelete(d)
+			if d.Delete.Verdict != c.verdict {
+				t.Errorf("verdict %s, want %s (%+v)", d.Delete.Verdict, c.verdict, d.Delete)
+			}
+			if c.hold != "" && !strings.Contains(strings.Join(d.Delete.Hold, " "), c.hold) {
+				t.Errorf("holds %q, want %q", d.Delete.Hold, c.hold)
+			}
+			if c.hold == "" && len(d.Delete.Hold) > 0 {
+				t.Errorf("unexpected holds %q", d.Delete.Hold)
+			}
+			if slices.Contains(d.Delete.Missing, topology.MissingReplication) {
+				t.Error("replication still listed as not checked")
+			}
+			if c.missing != "" && !strings.Contains(strings.Join(d.Delete.Missing, "; "), c.missing) {
+				t.Errorf("missing %q, want %q", d.Delete.Missing, c.missing)
+			}
+		})
+	}
+}
+
+func TestDeleteGuardNotRead(t *testing.T) {
+	g := &delGuard{replErr: "metrics store not configured", naErr: "metrics store not configured"}
+	d := &topology.LUNDetail{PowerMax: &topology.PMVolume{Array: "000120000001", StorageGroups: []string{"SG_CL-073"}}}
+	d.NAA = "naa.60000970000120000001533030384431"
+	d.Delete = topology.DeleteCheck{Verdict: "safe_to_unmask", Missing: []string{topology.MissingReplication}}
+	g.checkDelete(d)
+	if !strings.Contains(strings.Join(d.Delete.Missing, "; "), "replication not read") {
+		t.Errorf("missing %q", d.Delete.Missing)
+	}
+	items := g.guardReclaim([]topology.ReclaimItem{
+		{Kind: "lun", Ref: d.NAA, Array: "000120000001", Groups: []string{"SG_CL-073"}, Safe: true, Reason: "x."},
+		{Kind: "powerflex", Name: "v", Reason: "y."},
+	})
+	if items[0].Safe || !strings.HasSuffix(items[0].Reason, "Replication not checked.") {
+		t.Errorf("unread replication: %+v", items[0])
+	}
+	if items[1].Reason != "y." {
+		t.Errorf("PowerFlex item changed: %+v", items[1])
+	}
+}
+
+func TestGuardReclaim(t *testing.T) {
+	g := testGuard()
+	in := []topology.ReclaimItem{
+		{Kind: "lun", Ref: "naa.60000970000120000001533030384431", Name: "084A1", Array: "000120000001", Groups: []string{"SG_CL-073"},
+			SizeBytes: 100 << 30, Detail: "seen by 16 hosts, no datastore or RDM", Reason: "Unmask from 16 hosts and rescan first."},
+		{Kind: "datastore", Ref: "naa.600a098038304b733030303630303030", SizeBytes: 4 << 40, Reason: "Check for files."},
+	}
+	out := g.guardReclaim(in)
+	if in[0].Reason != "Unmask from 16 hosts and rescan first." {
+		t.Error("the cached candidates were changed")
+	}
+	byKind := map[string]topology.ReclaimItem{}
+	for _, it := range out {
+		byKind[it.Kind] = it
+	}
+	l := byKind["lun"]
+	if l.Safe || !strings.HasPrefix(l.Reason, "In SRDF") || !strings.HasPrefix(l.Detail, "replicated") {
+		t.Errorf("SRDF lun %+v", l)
+	}
+	ds := byKind["datastore"]
+	if ds.AllocBytes == nil || *ds.AllocBytes != 1<<30 {
+		t.Errorf("ONTAP used space not filled: %+v", ds)
+	}
+	tot := topology.ReclaimTotals(out)
+	if tot["datastore"].AllocBytes != 1<<30 || tot["datastore"].AllocKnown != 1 || tot["lun"].AllocKnown != 0 {
+		t.Errorf("totals %+v", tot)
+	}
+}

@@ -708,10 +708,43 @@ func (v *PFVolume) NonVMware() []string {
 
 // DeleteCheck answers "can I remove this LUN" from what SANset can see.
 type DeleteCheck struct {
-	Verdict string // safe_to_unmask | in_use | do_not_delete | remove_mapping_first | unmask_first
+	Verdict string // safe_to_unmask | in_use | do_not_delete | replicated | remove_mapping_first | unmask_first | check_first
 	Reason  string
 	Checked []string // which sources the answer covers
 	Missing []string // sources not covered yet, so the answer may be incomplete
+	// Hold lists what else stops a removal or needs a check first, beyond
+	// VMware and OpenShift use: replication, snapshots, no storage group.
+	Hold []string `json:",omitempty"`
+}
+
+// MissingReplication is the Missing entry until the API reads replication
+// state from the metrics store (the topology snapshot does not hold it).
+const MissingReplication = "replication (SRDF, SnapMirror) and snapshots"
+
+// verdictRank orders verdicts from most to least blocking.
+func verdictRank(v string) int {
+	switch v {
+	case "do_not_delete":
+		return 6
+	case "in_use":
+		return 5
+	case "replicated":
+		return 4
+	case "remove_mapping_first", "unmask_first":
+		return 3
+	case "check_first":
+		return 2
+	}
+	return 1
+}
+
+// AddHold adds a reason not to remove the device yet. The verdict only ever
+// gets stricter: verdict is replicated (a pair or mirror) or check_first.
+func (c *DeleteCheck) AddHold(verdict, line string) {
+	c.Hold = append(c.Hold, line)
+	if verdictRank(verdict) > verdictRank(c.Verdict) {
+		c.Verdict, c.Reason = verdict, line
+	}
 }
 
 // LUN returns one LUN by NAA, or sql.ErrNoRows.
@@ -857,7 +890,7 @@ func (s *Snapshot) hasOpenShift(ctx context.Context) (bool, error) {
 func deleteCheck(d *LUNDetail) DeleteCheck {
 	c := DeleteCheck{
 		Checked: []string{"VMware datastores, RDMs and host visibility (kuparashit)"},
-		Missing: []string{"non-VMware hosts in masking views", "replication and snapshots"},
+		Missing: []string{"non-VMware hosts in masking views", MissingReplication},
 	}
 	if d.OpenShift {
 		c.Checked = append(c.Checked, "OpenShift persistent volumes")
@@ -878,7 +911,22 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 	var nonVMware []string
 	if d.PowerFlex != nil {
 		c.Checked = append(c.Checked, "PowerFlex SDC mappings")
+		c.Missing = append(c.Missing, "PowerFlex replication")
 		nonVMware = d.PowerFlex.NonVMware()
+	}
+	// Holds that need no metrics: a snapshot, a device no host can reach.
+	var hold []string
+	if d.PowerFlex != nil && d.PowerFlex.Snapshot {
+		hold = append(hold, "It is a PowerFlex snapshot: a restore point. Check with its owner first.")
+	}
+	if d.PowerMax != nil && d.Kind == KindNoHost {
+		if len(d.PowerMax.StorageGroups) == 0 {
+			hold = append(hold, "In no storage group, so no host can reach it. SANset reads SRDF and SnapVX per storage group, "+
+				"so it cannot tell whether this device is a replication or snapshot target. Check on the array first.")
+		} else {
+			hold = append(hold, fmt.Sprintf("No ESXi host or OpenShift PV uses it, but it is in storage group %s: a masking view may give it to hosts SANset does not read.",
+				strings.Join(d.PowerMax.StorageGroups, ", ")))
+		}
 	}
 	switch {
 	case d.Kind == "conflict":
@@ -903,6 +951,9 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 		c.Verdict, c.Reason = "unmask_first", fmt.Sprintf("No host reports it, but PowerFlex still maps it to %d SDCs. Unmap it first.", len(d.PowerFlex.SDCs))
 	default:
 		c.Verdict, c.Reason = "safe_to_unmask", "No VMware host, datastore or VM uses or sees it."
+	}
+	for _, h := range hold {
+		c.AddHold("check_first", h)
 	}
 	return c
 }

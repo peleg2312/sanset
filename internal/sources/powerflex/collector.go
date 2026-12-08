@@ -29,6 +29,11 @@ type Volume struct {
 	VolumeType string   `json:"volumeType"`
 	Ancestor   string   `json:"ancestorVolumeId,omitempty"` // set on snapshots
 	SDCs       []string `json:"sdcs"`                       // SDC ids
+	VTree      string   `json:"vtreeId,omitempty"`          // the volume and its snapshots
+	// AllocBytes is the space the volume holds in its pool (its VTree's
+	// netCapacityInUseInKb) when the VTree holds this volume only. Nil when
+	// not known: the gateway refused the read, or snapshots share the VTree.
+	AllocBytes *int64 `json:"alloc_bytes,omitempty"`
 }
 
 // SDC is one host running the PowerFlex client (an ESXi host or not).
@@ -133,7 +138,8 @@ func (inv *Inventory) DeviceIDs(volID string) []string {
 	return []string{"eui." + s + v, "eui." + v + s}
 }
 
-// ReadInventory reads system, pools, volumes and SDCs (4 GET calls), then SDSs and devices (2 more, best effort).
+// ReadInventory reads system, pools, volumes and SDCs (4 GET calls), then the
+// space each VTree holds (1 statistics call), SDSs and devices (3 more, best effort).
 func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, error) {
 	inv := &Inventory{Name: c.src.Name, Collected: now}
 	var systems []struct {
@@ -176,6 +182,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		inv.Volumes = append(inv.Volumes, vol)
 	}
 	sort.Slice(inv.Volumes, func(i, j int) bool { return inv.Volumes[i].ID < inv.Volumes[j].ID })
+	c.readAllocated(ctx, inv.Volumes) // best effort: without it Reclaim shows provisioned size only
 	if err := c.get(ctx, "/api/types/Sdc/instances", &inv.SDCs); err != nil {
 		return nil, err
 	}
@@ -190,6 +197,43 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		inv.Devices, inv.SDSs = devs, sdss
 	}
 	return inv, nil
+}
+
+// vtreeProps is the space a VTree (a volume and its snapshots) holds in its
+// pool. Assumed name; the probe shows whether the gateway returns it.
+var vtreeProps = []string{"netCapacityInUseInKb"}
+
+// readAllocated sets AllocBytes on each volume that is alone in its VTree,
+// from one statistics call. A refused call or a missing value leaves it nil.
+func (c *Client) readAllocated(ctx context.Context, vols []Volume) {
+	per := map[string]int{}
+	var ids []string
+	for _, v := range vols {
+		if v.VTree == "" {
+			continue
+		}
+		if per[v.VTree] == 0 {
+			ids = append(ids, v.VTree)
+		}
+		per[v.VTree]++
+	}
+	if len(ids) == 0 {
+		return
+	}
+	out := Stats{}
+	if c.query(ctx, map[string]any{"selectedStatisticsList": []selected{{"VTree", ids, vtreeProps}}}, &out) != nil {
+		return
+	}
+	for i, v := range vols {
+		if per[v.VTree] != 1 {
+			continue
+		}
+		var kb float64
+		if raw, ok := out["VTree"][v.VTree]["netCapacityInUseInKb"]; ok && json.Unmarshal(raw, &kb) == nil && kb >= 0 {
+			b := int64(kb * 1024)
+			vols[i].AllocBytes = &b
+		}
+	}
 }
 
 // BWC is PowerFlex's windowed counter: numOccured operations carrying

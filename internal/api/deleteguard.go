@@ -1,0 +1,282 @@
+package api
+
+// Delete checks against replication (docs/replication.md, docs/capacity.md).
+// The topology snapshot answers "does anything use this device"; replication
+// and snapshot state live in the metrics store. A device in an SRDF pair or
+// a SnapMirror relationship is never safe to remove, and SANset says which
+// replication it did not read.
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// naLUN is one ONTAP LUN found by serial in Harvest's lun_labels.
+type naLUN struct {
+	Cluster, SVM, Volume, LUN string
+	Used                      *int64 // lun_size_used
+}
+
+// delGuard is what the delete checks read from the metrics store.
+type delGuard struct {
+	repl    *replSet // nil: not read
+	replErr string
+	ontap   map[string]naLUN // serial (lower hex) -> LUN; nil: not read
+	naErr   string
+}
+
+// hold is one reason not to remove an object yet.
+type hold struct{ verdict, text string }
+
+// guard reads replication state (cached a minute) and the ONTAP LUNs of the
+// given serials. It never fails: what it could not read it says.
+func (s *Server) guard(key string, serials []string) *delGuard {
+	g := &delGuard{}
+	if s.Metrics == nil {
+		g.replErr, g.naErr = "metrics store not configured", "metrics store not configured"
+		return g
+	}
+	r, err := s.replCache.get("", func() (*replSet, error) {
+		c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return s.loadReplication(c)
+	})
+	if err != nil {
+		g.replErr = err.Error()
+	} else {
+		g.repl = r
+	}
+	if len(serials) > 0 {
+		m, err := s.naLunCache.get(key, func() (map[string]naLUN, error) {
+			c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			return s.ontapLUNs(c, serials)
+		})
+		if err != nil {
+			g.naErr = err.Error()
+		} else {
+			g.ontap = m
+		}
+	}
+	return g
+}
+
+// ontapLUNs finds LUNs by serial (lun_labels) and reads their used space.
+func (s *Server) ontapLUNs(ctx context.Context, serials []string) (map[string]naLUN, error) {
+	out := map[string]naLUN{}
+	const chunk = 200
+	for i := 0; i < len(serials); i += chunk {
+		part := serials[i:min(i+chunk, len(serials))]
+		lab, err := s.instant(ctx, "max by (cluster, svm, volume, lun, serial_hex) (last_over_time(lun_labels{serial_hex=~\"(?i)"+strings.Join(part, "|")+"\"}[2h]))",
+			func(l map[string]string) string {
+				return strings.ToLower(l["serial_hex"]) + "\x00" + naKeyStr(l["cluster"], l["svm"], l["volume"], l["lun"])
+			})
+		if err != nil {
+			return nil, err
+		}
+		var vols []string
+		for k := range lab {
+			sr, key, _ := strings.Cut(k, "\x00")
+			p := strings.SplitN(key, "/", 4)
+			if len(p) != 4 {
+				continue
+			}
+			out[sr] = naLUN{Cluster: p[0], SVM: p[1], Volume: p[2], LUN: p[3]}
+			vols = append(vols, p[2])
+		}
+		if len(vols) == 0 {
+			continue
+		}
+		used, err := s.instant(ctx, "max by (cluster, svm, volume, lun) (last_over_time(lun_size_used{volume=~"+metricRE(uniq(vols))+"}[2h]))",
+			func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], l["volume"], l["lun"]) })
+		if err != nil {
+			continue // the LUNs are found; only their used space is missing
+		}
+		for sr, l := range out {
+			if v, ok := used[naKeyStr(l.Cluster, l.SVM, l.Volume, l.LUN)]; ok && v >= 0 {
+				b := int64(v)
+				l.Used = &b
+				out[sr] = l
+			}
+		}
+	}
+	return out, nil
+}
+
+// holds lists what stops removing an object on array (PowerMax storage
+// groups) or the ONTAP LUN with serial. Pure, for tests.
+func (g *delGuard) holds(array string, sgs []string, serial string) []hold {
+	var out []hold
+	if g.repl != nil && array != "" {
+		for _, it := range g.repl.Items {
+			if it.Kind != "srdf" || it.System != array || !slices.Contains(sgs, it.Object) {
+				continue
+			}
+			var st []string
+			if it.Group != "" {
+				st = append(st, "RDF group "+it.Group)
+			}
+			if it.State != "" {
+				st = append(st, it.State)
+			}
+			if it.Tracks != nil && *it.Tracks > 0 {
+				st = append(st, fmtCount(*it.Tracks)+" tracks owed")
+			}
+			t := fmt.Sprintf("In SRDF: storage group %s pairs with array %s", it.Object, it.Remote)
+			if len(st) > 0 {
+				t += " (" + strings.Join(st, ", ") + ")"
+			}
+			out = append(out, hold{"replicated", t + ". Remove the SRDF pair first; the remote copy goes with it."})
+		}
+		for _, sg := range sgs {
+			if n := g.repl.pmSnaps[array+"/"+sg]; n > 0 {
+				out = append(out, hold{"check_first", fmt.Sprintf("Storage group %s has %s SnapVX snapshots (restore points). Check them first.", sg, fmtCount(n))})
+			}
+		}
+	}
+	if l, ok := g.ontap[serial]; ok && serial != "" && g.repl != nil {
+		vol := l.SVM + ":" + l.Volume
+		for _, it := range g.repl.Items {
+			if it.Kind != "snapmirror" {
+				continue
+			}
+			role := ""
+			switch {
+			case it.System == l.Cluster && it.Object == vol:
+				role = "the destination"
+			case it.Source == vol:
+				role = "the source"
+			default:
+				continue
+			}
+			t := fmt.Sprintf("In SnapMirror: volume %s is %s of %s → %s", vol, role, it.Source, it.Object)
+			if it.State != "" {
+				t += " (" + it.State + ")"
+			}
+			out = append(out, hold{"replicated", t + ". Break and delete the relationship first."})
+		}
+	}
+	return out
+}
+
+// checkDelete adds the replication holds to a LUN page's delete check and
+// says what was and was not read.
+func (g *delGuard) checkDelete(d *topology.LUNDetail) {
+	c := &d.Delete
+	c.Missing = slices.DeleteFunc(c.Missing, func(m string) bool { return m == topology.MissingReplication })
+	var array string
+	var sgs []string
+	if d.PowerMax != nil {
+		array, sgs = d.PowerMax.Array, d.PowerMax.StorageGroups
+	}
+	serial := netappSerial(d.NAA)
+	switch {
+	case d.PowerMax != nil && g.repl == nil:
+		c.Missing = append(c.Missing, "SRDF and SnapVX (replication not read: "+g.replErr+")")
+	case d.PowerMax != nil:
+		if g.repl.srdfRead {
+			c.Checked = append(c.Checked, "SRDF per storage group (Unisphere)")
+		} else {
+			c.Missing = append(c.Missing, "SRDF (the read failed)")
+		}
+		if g.repl.snapRead {
+			c.Checked = append(c.Checked, "SnapVX snapshots per storage group")
+		} else {
+			c.Missing = append(c.Missing, "SnapVX snapshots (the read failed)")
+		}
+		if len(sgs) == 0 {
+			c.Missing = append(c.Missing, "SRDF and SnapVX of a device in no storage group")
+		}
+	case serial != "" && (g.repl == nil || g.ontap == nil):
+		why := g.replErr
+		if why == "" {
+			why = g.naErr
+		}
+		c.Missing = append(c.Missing, "SnapMirror (not read: "+why+")")
+	case serial != "":
+		if _, ok := g.ontap[serial]; !ok {
+			c.Missing = append(c.Missing, "SnapMirror (Harvest has no LUN with this serial)")
+		} else if !g.repl.smRead {
+			c.Missing = append(c.Missing, "SnapMirror (the read failed)")
+		} else {
+			c.Checked = append(c.Checked, "SnapMirror (Harvest)")
+			c.Missing = append(c.Missing, "ONTAP snapshots")
+		}
+	case d.PowerFlex == nil:
+		c.Missing = append(c.Missing, "replication (array not polled)")
+	}
+	for _, h := range g.holds(array, sgs, serial) {
+		c.AddHold(h.verdict, h.text)
+	}
+}
+
+// lunDetail is the device page: the topology's answer plus replication.
+func (s *Server) lunDetail(ctx context.Context, t *topology.Snapshot, naa string) (*topology.LUNDetail, error) {
+	d, err := t.LUN(ctx, naa)
+	if err != nil {
+		return nil, err
+	}
+	var serials []string
+	if sr := netappSerial(d.NAA); sr != "" {
+		serials = []string{sr}
+	}
+	s.guard("lun|"+strings.Join(serials, ""), serials).checkDelete(d)
+	return d, nil
+}
+
+// guardReclaim copies the cached candidates and adds what the metrics say:
+// replication holds (never safe), and ONTAP used space. Totals and order are
+// worked out again.
+func (g *delGuard) guardReclaim(items []topology.ReclaimItem) []topology.ReclaimItem {
+	out := slices.Clone(items)
+	for i := range out {
+		it := &out[i]
+		serial := netappSerial(it.Ref)
+		if serial != "" {
+			if l, ok := g.ontap[serial]; ok && l.Used != nil && it.AllocBytes == nil {
+				it.AllocBytes = l.Used
+			}
+		}
+		if it.Array == "" && serial == "" {
+			continue
+		}
+		if g.repl == nil || (serial != "" && g.ontap == nil) {
+			it.Safe = false
+			it.Reason += " Replication not checked."
+			continue
+		}
+		hs := g.holds(it.Array, it.Groups, serial)
+		if len(hs) == 0 {
+			continue
+		}
+		it.Safe = false
+		var lead []string
+		for _, h := range hs {
+			lead = append(lead, h.text)
+		}
+		it.Reason = strings.Join(lead, " ") + " " + it.Reason
+		if hs[0].verdict == "replicated" {
+			it.Detail = "replicated, " + it.Detail
+		}
+	}
+	topology.SortReclaim(out)
+	return out
+}
+
+// reclaimSerials are the ONTAP serials of the candidates, sorted.
+func reclaimSerials(items []topology.ReclaimItem) []string {
+	var out []string
+	for _, it := range items {
+		if sr := netappSerial(it.Ref); sr != "" {
+			out = append(out, sr)
+		}
+	}
+	sort.Strings(out)
+	return slices.Compact(out)
+}

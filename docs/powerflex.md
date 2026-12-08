@@ -17,7 +17,10 @@ re-login. GET only, plus POST to login and `/api/instances/querySelectedStatisti
 - Topology: `pflex_volumes`, `pflex_maps`. A volume is linked to the device
   ESXi reports as `eui.` + system id + volume id (both orders tried). The LUN
   page shows the volume and its SDCs; the delete check says "in use" when a
-  non-ESXi SDC maps it. Issue `powerflex_volume_unmapped` marks reclaim candidates.
+  non-ESXi SDC maps it. Issue `powerflex_volume_unmapped` marks reclaim candidates. Reclaim never calls a
+  PowerFlex volume safe: SANset does not read PowerFlex replication, and snapshots are restore points.
+- Hourly, best effort: one statistics call for `VTree` `netCapacityInUseInKb` gives the space a volume holds
+  (only for a volume alone in its VTree). A refused call leaves it unknown.
 
 ## Assumptions to check on site (`sanset probe -source pflex-dc1`)
 
@@ -26,3 +29,4 @@ re-login. GET only, plus POST to login and `/api/instances/querySelectedStatisti
 | ESXi device id is `eui.<system id><volume id>` or the reverse | `sanset topology ... -inventory DIR` prints how many volumes matched a host device |
 | `userDataSdc*Latency` weight is summed latency in microseconds | compare `sanset_powerflex_volume_read_latency_ms` with the PowerFlex GUI |
 | One system per gateway | probe fails with a clear message otherwise |
+| `VTree` statistic `netCapacityInUseInKb` exists | Reclaim shows allocated space for PowerFlex volumes; else "–" |

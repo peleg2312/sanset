@@ -298,7 +298,7 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 				sgs = append(sgs, map[string]string{"id": sg})
 			}
 			list = append(list, map[string]any{"id": d.ID, "wwn": strings.TrimPrefix(d.NAA, "naa."), "effective_wwn": strings.TrimPrefix(d.NAA, "naa."),
-				"cap_gb": float64(d.SizeBytes) / (1 << 30), "storage_groups": sgs})
+				"cap_gb": float64(d.SizeBytes) / (1 << 30), "allocated_percent": float64(5 + fnvIdx(d.NAA, 76)), "storage_groups": sgs})
 		}
 		writeJSON(w, map[string]any{"count": len(list), "volumes": list})
 	})
@@ -780,10 +780,18 @@ func (e *Estate) UCSCentral() http.Handler {
 func (e *Estate) PowerFlex(idx int) http.Handler {
 	sysID := PFSystemID(idx)
 	pool := fmt.Sprintf("a1b2c3d4%08x", idx+1)
-	type vol struct{ id, name string }
+	type vol struct{ id, name, ancestor string }
 	var vols []vol
 	for v := 0; v < e.Scale.PFVolumes; v++ {
-		vols = append(vols, vol{PFVolumeID(idx, v), e.PFVolumeName(idx, v)})
+		vols = append(vols, vol{PFVolumeID(idx, v), e.PFVolumeName(idx, v), ""})
+	}
+	// Two snapshots per system, mapped to nothing: restore points, which
+	// Reclaim must never call safe. The first is of volume 0, which every
+	// tenth-volume rule also leaves unmapped while ESXi uses it as a datastore.
+	for k, of := range []int{0, 2} {
+		if of < len(vols) {
+			vols = append(vols, vol{PFVolumeID(idx, e.Scale.PFVolumes+k), fmt.Sprintf("%s-snap%d", vols[of].name, k+1), vols[of].id})
+		}
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /rest/auth/login", func(w http.ResponseWriter, r *http.Request) {
@@ -803,10 +811,15 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		var list []any
 		for n, v := range vols {
 			var maps []any
-			if n%10 != 0 { // every tenth volume is mapped to nothing
+			if n%10 != 0 && v.ancestor == "" { // every tenth volume is mapped to nothing
 				maps = []any{map[string]any{"sdcId": fmt.Sprintf("sdc%04x%08x", idx, n%40), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, n%40+1)}}
 			}
-			list = append(list, map[string]any{"id": v.id, "name": v.name, "sizeInKb": 104857600, "storagePoolId": pool, "volumeType": "ThinProvisioned", "mappedSdcInfo": maps})
+			m := map[string]any{"id": v.id, "name": v.name, "sizeInKb": 104857600, "storagePoolId": pool, "volumeType": "ThinProvisioned",
+				"vtreeId": "77" + v.id[2:], "mappedSdcInfo": maps}
+			if v.ancestor != "" {
+				m["volumeType"], m["ancestorVolumeId"], m["vtreeId"] = "Snapshot", v.ancestor, "77"+v.ancestor[2:]
+			}
+			list = append(list, m)
 		}
 		writeJSON(w, list)
 	})
@@ -851,6 +864,10 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 			for _, id := range s.IDs {
 				props := map[string]any{}
 				for _, p := range s.Properties {
+					if s.Type == "VTree" { // space in use: 10% to 70% of the 100 GiB volume
+						props[p] = 104857600 * (10 + fnvIdx(id, 61)) / 100
+						continue
+					}
 					if strings.Contains(p, "Kb") && !strings.Contains(p, "Bwc") {
 						props[p] = 1 << 33
 						if strings.HasPrefix(p, "degraded") || strings.HasPrefix(p, "failed") {

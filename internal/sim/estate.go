@@ -350,6 +350,34 @@ func New(s Scale, seed uint64) *Estate {
 			newDev(a, 10<<30)
 		}
 	}
+	// Datastores on one device in two vCenters (clusters c and c+Arrays share
+	// an array, not a vCenter). The first is a used datastore of c, mounted
+	// empty in the other vCenter: removing the empty copy would cut c off.
+	// The second is a new device, a datastore in both with no VMs: one
+	// reclaim candidate, sized once.
+	for k := 0; k < 2 && k+s.Arrays < len(clusters); k++ {
+		a, b := clusters[k], clusters[k+s.Arrays]
+		ha, hb := clusterHosts[a][0], clusterHosts[b][0]
+		if ha.VC == hb.VC {
+			continue
+		}
+		var d dsInfo
+		if k == 0 {
+			for _, x := range e.DS[ha.VC] {
+				if x.Cluster == "DSC-"+a {
+					d = x
+					break
+				}
+			}
+		} else {
+			dev := newDev(ha.Array, 2<<40, "SG_"+a)
+			d = dsInfo{Name: a + "-SHARED", NAA: dev.NAA, Cluster: "DSC-" + a + "-SH", Size: 2 << 40}
+			e.DS[ha.VC] = append(e.DS[ha.VC], d)
+			clusterLUNs[a] = append(clusterLUNs[a], d.NAA)
+		}
+		e.DS[hb.VC] = append(e.DS[hb.VC], dsInfo{Name: d.Name + "-" + ha.VC, NAA: d.NAA, Cluster: "DSC-" + b + "-SH", Size: d.Size})
+		clusterLUNs[b] = append(clusterLUNs[b], d.NAA)
+	}
 	for _, h := range e.Hosts {
 		h.LUNs = clusterLUNs[h.Cluster]
 	}

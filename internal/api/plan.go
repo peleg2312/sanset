@@ -507,7 +507,7 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 			findings = append(findings, f...)
 		}
 		if len(luns) > 0 {
-			v, f, ls, err := lunStep(ctx, t, luns)
+			v, f, ls, err := s.lunStep(ctx, t, luns)
 			if err != nil {
 				return err
 			}
@@ -638,16 +638,16 @@ func hostStep(hosts []string, n *topology.PlanNames) (string, []string) {
 	return verdict, f
 }
 
-func lunStep(ctx context.Context, t *topology.Snapshot, naas []string) (string, []string, []PlanLUN, error) {
+func (s *Server) lunStep(ctx context.Context, t *topology.Snapshot, naas []string) (string, []string, []PlanLUN, error) {
 	if len(naas) > maxPlanLUNs {
 		naas = naas[:maxPlanLUNs]
 	}
 	var ls []PlanLUN
 	count := map[string]int{}
 	for _, naa := range naas {
-		d, err := t.LUN(ctx, "naa."+naa) // VMware form
+		d, err := s.lunDetail(ctx, t, "naa."+naa) // VMware form
 		if errors.Is(err, sql.ErrNoRows) {
-			d, err = t.LUN(ctx, naa)
+			d, err = s.lunDetail(ctx, t, naa)
 		}
 		switch {
 		case err == nil:
@@ -661,8 +661,8 @@ func lunStep(ctx context.Context, t *topology.Snapshot, naas []string) (string, 
 		}
 	}
 	sort.SliceStable(ls, func(i, j int) bool { return lunRank(ls[i].Verdict) > lunRank(ls[j].Verdict) })
-	inUse := count["in_use"] + count["do_not_delete"]
-	first := count["unmask_first"] + count["remove_mapping_first"]
+	inUse := count["in_use"] + count["do_not_delete"] + count["replicated"]
+	first := count["unmask_first"] + count["remove_mapping_first"] + count["check_first"]
 	var f []string
 	verdict := "safe"
 	if inUse > 0 {
@@ -673,7 +673,7 @@ func lunStep(ctx context.Context, t *topology.Snapshot, naas []string) (string, 
 		if verdict == "safe" {
 			verdict = "check"
 		}
-		f = append(f, fmt.Sprintf("%s a step first (unmask from hosts or remove a stale RDM mapping).", pl(first, "needs", "need")))
+		f = append(f, fmt.Sprintf("%s a step or a check first (unmask from hosts, remove a stale RDM mapping, or check a snapshot or a device in no storage group).", pl(first, "needs", "need")))
 	}
 	if count["not_found"] > 0 {
 		if verdict == "safe" {
@@ -691,9 +691,9 @@ func lunRank(v string) int {
 	switch v {
 	case "do_not_delete":
 		return 5
-	case "in_use":
+	case "in_use", "replicated":
 		return 4
-	case "remove_mapping_first", "unmask_first":
+	case "remove_mapping_first", "unmask_first", "check_first":
 		return 3
 	case "not_found":
 		return 2

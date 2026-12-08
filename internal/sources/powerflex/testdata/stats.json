@@ -35,6 +35,13 @@
     "numSeconds": 5,
     "totalWeightInKb": 0
    }
+  },
+  "4a1b3c2d00000008": {
+   "userDataReadBwc": {
+    "numOccured": 0,
+    "numSeconds": 5,
+    "totalWeightInKb": 0
+   }
   }
  },
  "StoragePool": {
@@ -84,6 +91,14 @@
   "de00000000000003": {
    "avgReadLatencyInMicrosec": 250,
    "avgWriteLatencyInMicrosec": 400
+  }
+ },
+ "VTree": {
+  "77a1000000000005": {
+   "netCapacityInUseInKb": 268435456
+  },
+  "77a1000000000007": {
+   "netCapacityInUseInKb": 524288
   }
  }
 }

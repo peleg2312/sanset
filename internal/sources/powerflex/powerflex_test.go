@@ -114,8 +114,19 @@ func TestCycle(t *testing.T) {
 			t.Fatalf("v3=%v: %v", v3, err)
 		}
 		inv := r.Inventory
-		if inv == nil || inv.SystemID != "7b2f7c3a3fa1e00f" || len(inv.Volumes) != 3 || len(inv.SDCs) != 3 || strings.Join(inv.Volumes[0].SDCs, ",") != "sdc0000000000001,sdc0000000000002" {
+		if inv == nil || inv.SystemID != "7b2f7c3a3fa1e00f" || len(inv.Volumes) != 4 || len(inv.SDCs) != 3 || strings.Join(inv.Volumes[0].SDCs, ",") != "sdc0000000000001,sdc0000000000002" {
 			t.Fatalf("inventory %+v", inv)
+		}
+		// Space held: alone in its VTree gives the VTree's; a VTree shared with
+		// a snapshot gives nothing (the two cannot be told apart).
+		if a := inv.Volumes[0].AllocBytes; a == nil || *a != 268435456*1024 {
+			t.Errorf("v3=%v vmfs-pflex-01 allocated %v, want 256 GiB", v3, a)
+		}
+		if inv.Volumes[1].AllocBytes != nil || inv.Volumes[2].AllocBytes != nil || inv.Volumes[3].AllocBytes != nil {
+			t.Errorf("v3=%v allocated set without a VTree of its own", v3)
+		}
+		if inv.Volumes[3].Ancestor != "4a1b3c2d00000007" {
+			t.Errorf("v3=%v snapshot ancestor %q", v3, inv.Volumes[3].Ancestor)
 		}
 		if saved, _ := LoadDir(dir); len(saved) != 1 {
 			t.Error("inventory not saved")
@@ -193,7 +204,7 @@ func TestProbe(t *testing.T) {
 	defer srv.Close()
 	c, _ := New(source(t, srv.URL), nil)
 	r := c.Probe(context.Background(), time.Now())
-	if r.Err != "" || r.Notes["auth"] != "4.x /rest/auth/login" || r.Notes["volumes"] != "3" || r.Version == "" {
+	if r.Err != "" || r.Notes["auth"] != "4.x /rest/auth/login" || r.Notes["volumes"] != "4" || r.Version == "" {
 		t.Errorf("%+v", r)
 	}
 }
