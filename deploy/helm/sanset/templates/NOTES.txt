@@ -6,10 +6,13 @@ Grafana data source (Prometheus type): {{ if .Values.victoriametrics.external.en
 Check:
   kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
   kubectl -n {{ .Release.Namespace }} get lease {{ include "sanset.name" . }}-collector -o jsonpath='{.spec.holderIdentity}'
-{{- if hasKey .Values.kuparashit.volume "emptyDir" }}
+{{- $kupAPI := false }}
+{{- range ((.Values.config.sources) | default list) }}{{ if and (eq (.type | default "") "kuparashit") .url }}{{ $kupAPI = true }}{{ end }}{{ end }}
+{{- if and (hasKey .Values.kuparashit.volume "emptyDir") (not $kupAPI) }}
 
-WARNING: kuparashit.volume is an emptyDir. Point it at the volume where the
-kuparashit exports arrive, or the topology stays empty.
+NOTE: no kuparashit API source in config.sources (and kuparashit.volume is an
+emptyDir). Add the kuparashit API on Settings > Sources (docs/kuparashit.md),
+or the topology stays empty.
 {{- end }}
 {{- $auth := (.Values.config.api | default dict).auth | default dict }}
 {{- if and $auth.ldap_urls (not .Values.api.tls.secret) (not .Values.api.ingress.tlsSecret) (not $auth.allow_insecure_login) }}

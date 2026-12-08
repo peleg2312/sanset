@@ -1,5 +1,6 @@
 // Inventory: VMs, hosts, LUNs, paths, OpenShift (internal/topology).
 // Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
+import { refLink } from "./client";
 
 // Types mirror the Go JSON (field names as in internal/topology).
 export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number };
@@ -26,7 +27,10 @@ export type VMDetail = {
   VC: string; Name: string; URL: string; Host: string; Cluster: string; FI: string; HostURL: string;
   Datastore: string; DatastoreCluster: string; DatastoreNAA: string; DatastoreSize: number;
   RDMs: string[] | null; Paths: PathRow[] | null; SharedDatastoreVMs: string[] | null; Issues: Issue[] | null;
+  /** Every datastore the export names for the VM, home first; NAAs empty for NFS and vSAN. */
+  Datastores?: VMDatastore[] | null;
 };
+export type VMDatastore = { Name: string; Cluster: string; Home: boolean; SizeBytes: number; NAAs: string[] | null; NotSAN?: string };
 export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number; UCSDomain: string; FISide: string; Profile: string };
 export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; Fabric: HBAHop[] | null; VMNames: string[] | null; Issues: Issue[] | null; UsedLUNs: number; SeenLUNs: number; VMList: { Name: string; Datastore: string; RDMs: number; FC?: boolean }[] | null };
 export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[]; Hold?: string[] };
@@ -44,7 +48,12 @@ export type OCPCluster = {
 };
 export type OCPSummary = { Clusters: OCPCluster[] | null; Namespaces: { Cluster: string; Namespace: string; PVs: number; SizeBytes: number }[] | null; StorageClasses: { Name: string; N: number }[] | null };
 /** A search hit. Ref is the object's key (vm, host, datastore, lun, pvc, vcenter) or the page to open ("/..."). System: a LUN hit's array or PowerFlex system. */
-export type Hit = { Kind: string; Ref: string; Name: string; Where?: string; System?: string };
+/** A search hit. Page, when set, is the page it opens (a datastore: its LUN page, with the VMs on it). */
+export type Hit = { Kind: string; Ref: string; Name: string; Where?: string; System?: string; Page?: string };
+/** Where a search hit opens. */
+export function hitLink(h: Hit): string {
+  return h.Page || refLink(h.Kind, h.Ref);
+}
 export type Summary = {
   Summary: { VCenters: number; Clusters: number; Hosts: number; VMs: number; Datastores: number; LUNs: number; LUNsByKind: Record<string, number>; Issues: Record<string, number>; BuiltAt: string };
   Snapshot: { SHA256: string; Loaded: string };

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ import (
 
 const pfx = "naa.600009700001200000015330303030"
 
-func buildFixture(t *testing.T) (*Snapshot, Stats) {
+func buildFixture(t testing.TB) (*Snapshot, Stats) {
 	t.Helper()
 	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
 	if err != nil {
@@ -170,7 +171,26 @@ func TestBuildAtScale(t *testing.T) {
 	}
 	defer s.Close()
 	ctx := context.Background()
+	// The incident element index (elements.go), once per snapshot on every api replica.
+	var m0, m1 runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&m0)
 	t0 := time.Now()
+	idx, err := s.ElementIndex(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&m1)
+	t.Logf("element index: %v, %d elements, %.0f MiB live", time.Since(t0).Round(time.Millisecond), len(idx.names), float64(m1.HeapAlloc-m0.HeapAlloc)/(1<<20))
+	if d := time.Since(t0); d > 30*time.Second {
+		t.Errorf("element index took %v, budget 30s", d)
+	}
+	t1 := time.Now()
+	vms, _, _ := idx.Blast([]string{"fabric:A"})
+	t.Logf("blast of fabric A: %d VMs in %v; path of a VM's host: %v", len(vms), time.Since(t1).Round(time.Millisecond), idx.Path("host:"+vms[0].VC+"/"+vms[0].Host))
+	runtime.KeepAlive(idx)
+	t0 = time.Now()
 	// A name, a prefix of every device, the bare hex of every device, a
 	// storage group, a device id on every array, an array, a switch port,
 	// a WWPN without colons, and NetApp names (24k LUNs).

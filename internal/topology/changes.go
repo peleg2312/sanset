@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 )
 
 // Change history ("what changed, and when").
@@ -65,15 +67,17 @@ const (
 	ChangeUCS       = "ucs"       // vHBA moved to another FI or profile; FC uplink state
 	ChangeProblem   = "problem"   // a problem SANset flags appeared or cleared
 	ChangeSource    = "source"    // a source started or stopped reporting
+	ChangeEMS       = "ems"       // an ONTAP EMS event (Harvest), at the event's own time
 )
 
 // ChangeKinds lists every kind in display order.
 var ChangeKinds = []string{ChangeLogin, ChangePort, ChangeZone, ChangeMasking, ChangeSG, ChangeDevice, ChangeRDM,
-	ChangeDatastore, ChangeVM, ChangeHost, ChangePowerFlex, ChangeOpenShift, ChangeUCS, ChangeProblem, ChangeSource}
+	ChangeDatastore, ChangeVM, ChangeHost, ChangePowerFlex, ChangeOpenShift, ChangeUCS, ChangeEMS, ChangeProblem, ChangeSource}
 
 type changeRow struct {
 	kind, action, object, detail string
 	refs                         []string
+	at                           string // "" : the build's time (EMS events carry their own)
 }
 
 // changeLog collects the rows of one build and enforces the per-kind cap.
@@ -92,23 +96,33 @@ func (l *changeLog) add(kind, action, object, detail string, refs ...string) {
 		return
 	}
 	l.count[kind]++
-	l.rows = append(l.rows, changeRow{kind, action, object, detail, refs})
+	l.rows = append(l.rows, changeRow{kind: kind, action: action, object: object, detail: detail, refs: refs})
 }
 
 func (l *changeLog) finish() {
 	for _, k := range sortedKeys(l.extra) {
-		l.rows = append(l.rows, changeRow{k, "more", fmt.Sprintf("%d more", l.extra[k]),
-			fmt.Sprintf("%d more %s changes in this build than are listed one by one", l.extra[k], k), nil})
+		l.rows = append(l.rows, changeRow{kind: k, action: "more", object: fmt.Sprintf("%d more", l.extra[k]),
+			detail: fmt.Sprintf("%d more %s changes in this build than are listed one by one", l.extra[k], k)})
 	}
 }
 
 // recordChanges compares the freshly built db (main) with prev and writes the
 // change history into main. db must hold a single connection. A missing prev
 // (first build) records nothing but the start of history.
-func recordChanges(ctx context.Context, db *sql.DB, prev string, at time.Time) (int, error) {
+func recordChanges(ctx context.Context, db *sql.DB, prev string, at time.Time, ems []ontap.Event) (int, error) {
 	nowS := at.UTC().Format(time.RFC3339)
 	if prev == "" {
-		return 0, setMeta(ctx, db, "changes_from", nowS)
+		// No history to compare with (first build, or the previous snapshot
+		// could not be read): still keep the ONTAP EMS events, which carry
+		// their own time, so a retried build does not drop them.
+		if err := setMeta(ctx, db, "changes_from", nowS); err != nil {
+			return 0, err
+		}
+		rows, err := emsChanges(ctx, db, ems, at.Add(-ChangeKeepDays*24*time.Hour).UTC().Format(time.RFC3339), nowS)
+		if err != nil {
+			return 0, fmt.Errorf("ems events: %w", err)
+		}
+		return len(rows), writeChanges(ctx, db, rows, "", nowS)
 	}
 	if _, err := db.ExecContext(ctx, "ATTACH DATABASE ? AS p", "file:"+prev+"?mode=ro"); err != nil {
 		return 0, fmt.Errorf("attach previous snapshot: %w", err)
@@ -154,9 +168,18 @@ func recordChanges(ctx context.Context, db *sql.DB, prev string, at time.Time) (
 		return 0, fmt.Errorf("check findings: %w", err)
 	}
 
+	// ONTAP EMS events new since the copied history (they carry their own time).
+	emsRows, err := emsChanges(ctx, db, ems, cutoff, nowS)
+	if err != nil {
+		return 0, fmt.Errorf("ems events: %w", err)
+	}
+	if err := writeChanges(ctx, db, emsRows, prevAt, nowS); err != nil {
+		return 0, err
+	}
+
 	// Snapshots from before schema 7 lack tables the comparison reads.
 	if v := atoi(prevVer); v < 7 || prevAt == "" {
-		return 0, nil
+		return len(emsRows), nil
 	}
 	d := &differ{ctx: ctx, db: db}
 	d.scope()
@@ -190,7 +213,7 @@ func recordChanges(ctx context.Context, db *sql.DB, prev string, at time.Time) (
 	if _, err := db.ExecContext(ctx, `DELETE FROM change_refs WHERE change_id NOT IN (SELECT id FROM changes)`); err != nil {
 		return 0, err
 	}
-	return len(log.rows), nil
+	return len(log.rows) + len(emsRows), nil
 }
 
 func writeChanges(ctx context.Context, db *sql.DB, rows []changeRow, since, at string) error {
@@ -216,7 +239,11 @@ func writeChanges(ctx context.Context, db *sql.DB, rows []changeRow, since, at s
 	}
 	for _, r := range rows {
 		next++
-		if _, err := ins.ExecContext(ctx, next, at, since, r.kind, r.action, r.object, r.detail); err != nil {
+		rAt, rSince := at, since
+		if r.at != "" {
+			rAt, rSince = r.at, r.at
+		}
+		if _, err := ins.ExecContext(ctx, next, rAt, rSince, r.kind, r.action, r.object, r.detail); err != nil {
 			return err
 		}
 		for _, ref := range r.refs {

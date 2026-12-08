@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -32,8 +33,9 @@ import (
 
 // Client talks to one cluster's API server.
 type Client struct {
-	src  config.Source
-	http *httpx.Client
+	src    config.Source
+	http   *httpx.Client
+	thanos *httpx.Client // nil: no PVC fullness (pvcstats.go)
 }
 
 // New builds a client. The token is the source's password (file or env).
@@ -54,6 +56,10 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		},
 		Transport: transport,
 	})
+	if err != nil {
+		return c, err
+	}
+	c.thanos, err = newThanos(src, transport)
 	return c, err
 }
 
@@ -66,9 +72,12 @@ type PV struct {
 	Handle       string `json:"handle,omitempty"`
 	SizeBytes    int64  `json:"size_bytes,omitempty"`
 	Phase        string `json:"phase,omitempty"`
-	NAA          string `json:"naa,omitempty"`       // PowerMax or static FC device
-	PFSystem     string `json:"pf_system,omitempty"` // PowerFlex system id
-	PFVolume     string `json:"pf_volume,omitempty"` // PowerFlex volume id
+	NAA          string `json:"naa,omitempty"` // PowerMax or static FC device
+	// RemoteNAA: the other side of an SRDF Metro / replicated PowerMax PV
+	// (from its CSI handle), kept for reference.
+	RemoteNAA string `json:"remote_naa,omitempty"`
+	PFSystem  string `json:"pf_system,omitempty"` // PowerFlex system id
+	PFVolume  string `json:"pf_volume,omitempty"` // PowerFlex volume id
 	// Trident (NetApp ONTAP): the FlexVol Trident made for the PV (volumeAttributes
 	// internalName, "trident_pvc_..."), and "block" (ontap-san: NVMe namespace or
 	// LUN inside that FlexVol) or "file" (ontap-nas).
@@ -178,17 +187,23 @@ type podItem struct {
 	} `json:"status"`
 }
 
+// PodFieldSelector leaves finished pods out of the pod list.
+const PodFieldSelector = "status.phase!=Succeeded,status.phase!=Failed"
+
 // PageSize is the list chunk (the API server's limit/continue paging).
 const PageSize = 500
 
 // list reads every page, then hands the items to each. A continue token
 // expires after about five minutes (etcd compaction) and the API server
 // answers 410 Gone; the list then starts over once, as client-go does.
-func list[T any](ctx context.Context, c *Client, path string, each func(T)) error {
+func list[T any](ctx context.Context, c *Client, path string, fieldSelector string, each func(T)) error {
 	var items []T
 	cont, restarted := "", false
 	for {
 		q := url.Values{"limit": {strconv.Itoa(PageSize)}}
+		if fieldSelector != "" {
+			q.Set("fieldSelector", fieldSelector)
+		}
 		if cont != "" {
 			q.Set("continue", cont)
 		}
@@ -220,7 +235,7 @@ func list[T any](ctx context.Context, c *Client, path string, each func(T)) erro
 func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, error) {
 	inv := &Inventory{Cluster: c.src.Name, Collected: now}
 	byClaim := map[string]int{}
-	err := list(ctx, c, "/api/v1/persistentvolumes", func(it pvItem) {
+	err := list(ctx, c, "/api/v1/persistentvolumes", "", func(it pvItem) {
 		pv := PV{Name: it.Metadata.Name, StorageClass: it.Spec.StorageClassName, Phase: it.Status.Phase}
 		if r := it.Spec.ClaimRef; r != nil {
 			pv.Claim = r.Namespace + "/" + r.Name
@@ -241,7 +256,10 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 	if err != nil {
 		return nil, fmt.Errorf("list persistentvolumes: %w", err)
 	}
-	err = list(ctx, c, "/api/v1/pods", func(it podItem) {
+	// Finished pods hold no mount. The API server leaves them out
+	// (OpenShift keeps many completed build and job pods; a pod object is
+	// several KB), and the phase check below stays for safety.
+	err = list(ctx, c, "/api/v1/pods", PodFieldSelector, func(it podItem) {
 		inv.Pods++
 		if it.Status.Phase == "Succeeded" || it.Status.Phase == "Failed" {
 			return // finished pods hold no mount
@@ -266,11 +284,19 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 }
 
 // PowerMax CSI volume handles are "csi-<cluster>-<prefix>-<name>-<12-digit array id>-<5 hex device id>".
-var pmaxHandle = regexp.MustCompile(`-(\d{12})-([0-9A-Fa-f]{5})$`)
+// SRDF Metro and replicated volumes carry the remote side after a colon:
+// "...-<array id>:<remote array id>-<device id>:<remote device id>" (the
+// remote device id may be empty). The first array and device are the PV's own
+// (csi-powermax parseCsiID).
+var pmaxHandle = regexp.MustCompile(`-(\d{12})(?::(\d{12}))?-([0-9A-Fa-f]{5})(?::([0-9A-Fa-f]{5})?)?$`)
 
-// PowerFlex CSI volume handles are "<16 hex system id>-<16 hex volume id>"
-// (multi-array drivers) or the bare volume id (older drivers).
-var pflexHandle = regexp.MustCompile(`^(?:([0-9a-fA-F]{16})-)?([0-9a-fA-F]{16})$`)
+// PowerFlex CSI volume handles are "<system>-<16 hex volume id>" (multi-array
+// drivers) or the bare volume id (older drivers). <system> is the 16 hex
+// system id, or the system's name when the driver's secret names it so
+// (csi-powerflex getSystemIDFromCsiVolumeID maps a name to its id); a name is
+// left out and the volume is matched by its id alone.
+var pflexHandle = regexp.MustCompile(`^(?:(.+)-)?([0-9a-fA-F]{16})$`)
+var pflexSystemID = regexp.MustCompile(`^[0-9a-fA-F]{16}$`)
 
 // Resolve fills the device fields of a CSI PV from its driver's handle format.
 // Trident PVs keep the ONTAP FlexVol name; the namespace or LUN inside it is
@@ -281,11 +307,17 @@ func Resolve(pv *PV, attrs map[string]string) {
 		pv.ONTAPVolume, pv.Protocol = attrs["internalName"], attrs["protocol"]
 	case strings.Contains(pv.Driver, "powermax"):
 		if m := pmaxHandle.FindStringSubmatch(pv.Handle); m != nil {
-			pv.NAA = PowerMaxNAA(m[1], m[2])
+			pv.NAA = PowerMaxNAA(m[1], m[3])
+			if m[2] != "" && m[4] != "" {
+				pv.RemoteNAA = PowerMaxNAA(m[2], m[4])
+			}
 		}
 	case strings.Contains(pv.Driver, "vxflexos") || strings.Contains(pv.Driver, "powerflex"):
 		if m := pflexHandle.FindStringSubmatch(pv.Handle); m != nil {
-			pv.PFSystem, pv.PFVolume = strings.ToLower(m[1]), strings.ToLower(m[2])
+			pv.PFVolume = strings.ToLower(m[2])
+			if pflexSystemID.MatchString(m[1]) {
+				pv.PFSystem = strings.ToLower(m[1])
+			}
 		}
 	}
 }
@@ -329,6 +361,7 @@ type Collector struct {
 	invAt    time.Time
 	lastHash string
 	guard    sources.Guard
+	pvcAt    time.Time
 }
 
 // NewCollector wraps a client.
@@ -360,6 +393,7 @@ func (col *Collector) allow(inv *Inventory) bool {
 // Result of one cycle.
 type Result struct {
 	State     []metrics.Sample
+	Perf      []metrics.Sample // PVC fullness, every 15 minutes when a Thanos URL is set
 	Pull      metrics.PullResult
 	Inventory *Inventory
 }
@@ -403,7 +437,21 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		r.Pull.Objects = len(col.inv.PVs)
 	}
+	var t0c, t1c httpx.Stats
+	if th := col.c.thanos; th != nil && now.Sub(col.pvcAt) >= PVCStatsEvery {
+		// Its own failure does not fail the inventory cycle: logged, retried next cycle.
+		t0c = th.Stats()
+		if ss, perr := ReadPVCStats(ctx, th, col.c.src.Name); perr != nil {
+			slog.Warn("pvc fullness", "cluster", col.c.src.Name, "err", perr)
+		} else {
+			col.pvcAt = now
+			r.Perf = ss
+		}
+		t1c = th.Stats()
+	}
 	c1 := col.c.http.Stats()
+	c1.Calls += t1c.Calls - t0c.Calls
+	c1.Bytes += t1c.Bytes - t0c.Bytes
 	r.Pull.Duration, r.Pull.Calls, r.Pull.Bytes, r.Pull.OK = time.Since(t0), c1.Calls-c0.Calls, c1.Bytes-c0.Bytes, err == nil
 	return r, err
 }

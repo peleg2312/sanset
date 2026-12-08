@@ -141,4 +141,90 @@ func TestSimTopologyCases(t *testing.T) {
 			t.Errorf("case %s (%s) not found in:\n%s", c.What, c.Object, all)
 		}
 	}
+	// Multipath: vc01's export carries records (luns_detail form); each planted host breaks its check.
+	if len(e.MPBadHosts()) != 6 {
+		t.Errorf("multipath plants: %v", e.MPBadHosts())
+	}
+	for check, host := range e.MPBadHosts() {
+		fs, err := snap.Findings(ctx, check)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hit := false
+		for _, f := range fs {
+			hit = hit || f.Object == host
+		}
+		if !hit {
+			t.Errorf("%s: planted host %s not found in %+v", check, host, fs)
+		}
+	}
+}
+
+// The small estate's vc01 has datastores that are not one SAN device: a
+// VMFS on two extents with VMs' data disks, NFS (one "not found", one an
+// export path) and vSAN. Through the real reader and builder: the second
+// extent is a datastore LUN in use, NFS/vSAN are no LUN, and VMs on NFS
+// have no blind path.
+func TestSimSpannedAndNFSDatastores(t *testing.T) {
+	e := New(Small, 1)
+	dir := t.TempDir()
+	if err := e.WriteExports(dir); err != nil {
+		t.Fatal(err)
+	}
+	ex, err := kuparashit.LoadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var span kuparashit.Datastore
+	var notSAN, onNFS int
+	var nfsName string
+	for _, x := range ex {
+		for n, d := range x.DS {
+			if strings.HasSuffix(n, "-SPAN01") {
+				span = d
+			}
+			if d.NotSAN != "" || strings.HasSuffix(n, "-NFS01") {
+				notSAN++
+				if strings.HasSuffix(n, "-NFS01") {
+					nfsName = x.VC + "/" + n
+				}
+			}
+		}
+		for _, v := range x.VMs {
+			if strings.HasSuffix(v.Datastore, "-NFS01") {
+				onNFS++
+			}
+		}
+	}
+	if len(span.Extents) != 2 || notSAN != 3 || onNFS == 0 {
+		t.Fatalf("span %+v, %d not-SAN datastores, %d VMs on NFS", span, notSAN, onNFS)
+	}
+	path := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := topology.Build(context.Background(), path, ex, topology.Inputs{}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := topology.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	d, err := s.LUN(context.Background(), span.Extents[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Kind != "datastore" || len(d.VMRefs) < 2 || d.Delete.Verdict != "in_use" {
+		t.Errorf("second extent: %s, %d VMs, %s", d.Kind, len(d.VMRefs), d.Delete.Verdict)
+	}
+	if _, err := s.LUN(context.Background(), "naa.not found"); err == nil {
+		t.Error(`a fake LUN "naa.not found" for ` + nfsName)
+	}
+	issues, _, err := s.IssuesOf(context.Background(), 10000, "path_host_blind")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, is := range issues {
+		if strings.Contains(is.Detail, "not found") || strings.Contains(is.Detail, "vsan") {
+			t.Errorf("blind path to a non-SAN datastore: %+v", is)
+		}
+	}
 }

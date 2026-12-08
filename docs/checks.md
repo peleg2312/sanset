@@ -12,14 +12,16 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks`,
 | --- | --- | --- |
 | host_one_fabric | critical | host whose logged-in HBAs are all on one fabric (needs both fabrics polled) |
 | host_single_hba | critical | host with storage and fewer than two HBAs |
+| hba_two_hosts | warning | one WWPN listed by two ESXi hosts (host left in an old vCenter, reused WWPN) |
 | hba_not_logged_in | critical | HBA no polled switch sees |
 | hba_not_zoned | warning | HBA logged in but in no active zone |
 | hba_one_target | warning | HBA zoned to a single array port |
 | zoned_no_devices | note | host zoned to a PowerMax array it sees no device from (stale zones) |
 | zone_multi_initiator | note | zone with more than one host HBA (not single-initiator) |
-| zone_no_target | warning | zone with one member, or only host HBAs |
+| zone_no_target | warning | zone with one member, or only initiators (ESXi HBAs, UCS vHBAs, PowerMax initiator group members) |
 | zone_member_offline | warning | zone member logged in nowhere |
 | array_port_fan_in | note | array port zoned with more than 64 host HBAs |
+| wwpn_two_fabrics | warning | one WWPN logged in on both fabrics (shared UCS WWPN pool, array port cabled into both) |
 | hba_speed_mismatch | warning | a host's HBAs on switch ports of different speeds |
 | vm_one_fabric | critical | VM whose working paths are all on one fabric |
 | vm_path_blind | critical | VM using a device its host does not see |
@@ -27,6 +29,7 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks`,
 | cluster_rdm_partial | warning | RDM not seen by every host of the VM's cluster |
 | ucs_fi_fabric_mismatch | warning | vHBA on FI A logging in to fabric B (or the reverse) |
 | volume_two_owners | critical | one PowerFlex volume, PowerMax device or NetApp LUN bound by PVs in two OpenShift clusters, or by a PV and an ESXi datastore or RDM (needs OpenShift) |
+| mp_not_rr, mp_rr_iops, mp_satp, mp_paths_down, mp_paths_uneven, mp_queue_depth | crit to note | ESXi multipathing per host and LUN: not Round Robin, PowerMax IOPS limit not 1, wrong SATP, dead or standby paths, fewer paths than cluster peers, low queue depth ([multipath.md](multipath.md); "no data" when the kuparashit export lacks the field) |
 | pflex_unmapped_in_use | warning | PowerFlex volume ESXi uses (datastore, RDM, or hosts see it) that PowerFlex maps to no SDC (needs PowerFlex) |
 
 Two owners is data corruption: neither side knows the other. A Released PV

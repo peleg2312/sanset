@@ -45,6 +45,12 @@ healthy, whatever their storage groups do (`makeClashes` in `estate.go`, `Estate
 Every OpenShift PV has its own volume: PowerMax PVs get new devices in `SG_OCP1..4`, PowerFlex PVs a
 volume past the ESXi and unmapped ones. Two cases on purpose (`Estate.TwoOwners`): one PowerFlex volume
 bound by PVs in clusters 1 and 2, and the first datastore's device also under a PV (check `volume_two_owners`).
+vc01's export also carries ESXi multipath records under `luns_detail` (path_policy, iops_limit, satp, dqlen,
+path_states) and `hba_driver`/`hba_firmware`/`hba_model`; six of its hosts break one multipath check each
+(`Estate.MPBadHosts`, docs/multipath.md).
+Each cluster also answers a Thanos `/api/v1/query` for `kubelet_volume_stats_*` on its own address (sansim sets
+`openshift.thanos_url`): PVC fullness with some claims nearly full and some 1 TiB claims barely used (`TestSimThanos`).
+To see hour-of-week normals within days, set `api.thresholds.learn_days` under 7 (the season becomes one day).
 Data problems: three VMs keep an RDM no host sees (`rdm_no_hosts`), and two datastores in use are also
 an RDM of another VM of their cluster (`lun_conflict`). Every switch has two TE port channels (ISLs).
 `TestSimTopologyCases` (internal/sim) builds the topology and finds each case.
@@ -55,7 +61,11 @@ destinations with their SnapMirror relationships (one lagging on the first clust
 (one volume with 320). The ESXi NetApp LUNs are among them (`lun_labels{serial_hex}`). LUNs report
 read/write ops and bytes (8-32 KB I/O; the first LUN of each `vol_san_0002` moves 512 KB), and storage
 groups report `HostReads`/`HostWrites` (one in three hot groups moves 256 KB I/Os: slow, large I/O). Each aggregate
-has `aggr_space_used` and `aggr_space_total` for the Capacity page. A vmagent stand-in copies
+has `aggr_space_used` and `aggr_space_total` for the Capacity page. The exporters also serve Harvest EMS
+`ems_events` (docs/ems.md): on the first cluster `lun_0003_0` goes offline for the first 10 minutes of every hour
+(`LUN.offline`, 0 when it is back), `vol_san_0005` is full (`wafl.vol.full`), an FC port went down and came back,
+ARP is learning on a NAS volume, plus `callhome.battery.low`, which SANset must drop; the second cluster has a
+SnapMirror out of sync. A vmagent stand-in copies
 the exporters into VictoriaMetrics every minute (`-harvest-push`, 0 turns it off).
 Reclaim cases: every tenth PowerFlex volume is mapped to no SDC (the ones ESXi uses as datastores show as
 `powerflex_unmapped_in_use` risks), plus two
@@ -137,6 +147,11 @@ ports. About 8% of hosts on a hot storage group get slow flows (array verdict) a
 about 0.7% of flows lose time in the fabric (fabric verdict). ITL answers up to 64
 LUNs per initiator. Unisphere answers the per-device Volume/metrics POST (60 min max).
 
+## Planted peer outlier
+Every estate (normal day and bad day) has one host whose VMs are all slow in Aria while its storage group is
+cool and the other hosts of its cluster are fine: the second host of the first cluster whose group is not hot
+(`Estate.PeerOutlierHost`). `/api/outliers` lists it as a host-on-storage outlier (docs/outliers.md).
+
 ## A bad day (`-day bad`)
 
 `sansim -day bad` serves the worst plausible morning, to prove the backend
@@ -159,6 +174,12 @@ stays fast when most of what it shows is a problem (`internal/sim/badday.go`):
 - Outages that leave gaps to refill: aria-1 answers 503 in minutes 20-34 of each
   hour (it goes stale: only its vCenters' VMs show "as of"), the other Arias in
   minutes 50-54, Unisphere 2 in minutes 40-59 (its arrays stay on Home, "as of").
+
+Incidents (docs/incidents.md): the api groups the bad day's root causes, stale sources and off-normal
+objects by itself. `-alerts http://127.0.0.1:18100/api/alerts/grafana` also plays the site's Grafana:
+every 5 minutes it posts storage group, FE director, VM disk latency and HBA alerts for the hot groups
+and busy arrays (`internal/sim/alerts.go`) with the token in `<dir>/grafana-webhook-token`, which the
+written config names.
 
 Two helpers make the run realistic and measurable:
 

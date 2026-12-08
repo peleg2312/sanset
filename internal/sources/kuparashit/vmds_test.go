@@ -3,6 +3,7 @@ package kuparashit
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -48,5 +49,54 @@ func TestMultiDatastorePerVCenter(t *testing.T) {
 	}
 	if got := FormsText(DatastoreForms(many.VMs)); got != "datastore 1, datastore[] 1, more than one 1" {
 		t.Errorf("forms %q", got)
+	}
+}
+
+// A datastore's naa: one device, a list (VMFS on extents), or no device
+// (NFS, vSAN). Before, a list failed the whole vCenter's export and every
+// NFS/vSAN datastore became one fake shared LUN "naa.not found".
+func TestDatastoreDevices(t *testing.T) {
+	e, err := Parse([]byte(`{"vc":"v","esx":{},"vms":{},"ds":{
+	 "vmfs":   {"naa":"60000970000120000001533030304101"},
+	 "span":   {"naa":["naa.60000970000120000001533030304102","NAA.60000970000120000001533030304103","naa.60000970000120000001533030304102"]},
+	 "nf":     {"naa":"not found"},
+	 "nfs":    {"naa":"10.1.2.3:/vol/vm_nfs"},
+	 "vsan":   {"naa":"vsan:52a1b2c3d4e5f607-8899aabbccddeeff"},
+	 "none":   {"size":5},
+	 "nvme":   {"naa":"eui.0025384c41a00001"},
+	 "t10":    {"naa":"t10.ATA_____Samsung_SSD"}}}`), "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const p = "naa.600009700001200000015330303041"
+	for name, want := range map[string]struct {
+		devs   []string
+		notSAN string
+	}{
+		"vmfs": {[]string{p + "01"}, ""},
+		"span": {[]string{p + "02", p + "03"}, ""},
+		"nf":   {nil, ""},
+		"nfs":  {nil, "10.1.2.3:/vol/vm_nfs"},
+		"vsan": {nil, "vsan:52a1b2c3d4e5f607-8899aabbccddeeff"},
+		"none": {nil, ""},
+		"nvme": {[]string{"eui.0025384c41a00001"}, ""},
+		"t10":  {[]string{"t10.ata_____samsung_ssd"}, ""},
+	} {
+		d := e.DS[name]
+		if !slices.Equal(d.Devices(), want.devs) || d.NotSAN != want.notSAN {
+			t.Errorf("%s: devices %v notSAN %q, want %v %q", name, d.Devices(), d.NotSAN, want.devs, want.notSAN)
+		}
+		if len(want.devs) > 0 && d.NAA != want.devs[0] {
+			t.Errorf("%s: head %q", name, d.NAA)
+		}
+	}
+	luns := Classify([]*Export{e})
+	if l := luns[p+"03"]; l == nil || l.Kind != KindDatastore {
+		t.Errorf("second extent: %+v, want a datastore LUN", l)
+	}
+	for naa := range luns {
+		if !strings.HasPrefix(naa, "naa.6") && !strings.HasPrefix(naa, "eui.") && !strings.HasPrefix(naa, "t10.") {
+			t.Errorf("fake LUN %q", naa)
+		}
 	}
 }

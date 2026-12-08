@@ -10,7 +10,7 @@ the pack calls out: it only queries SANset's VictoriaMetrics.
 | `dashboards/sanset-storage.json` | Latency: PowerMax storage groups (top 10, slower-than-normal ratio, host I/O limit), front-end ports and directors, PowerFlex volumes, pools and rebuilds, NetApp LUNs (Harvest), top VMs (Aria). |
 | `dashboards/sanset-fabric.json` | Cisco MDS: utilization, TxWait, credit loss, timeout discards, zero Tx credits, CRC and link errors, weakest optics (Rx dBm), ports down, UCS FC uplinks, logins. Filter by fabric and switch. |
 | `dashboards/sanset-capacity.json` | Pools by runway (days left, used, growth per day), SRP and PowerFlex fill, OpenShift volumes. |
-| `alerts/grafana-alert-rules.yaml` | 24 alert rules in Grafana's provisioning format (folder "SANset"). |
+| `alerts/grafana-alert-rules.yaml` | 26 alert rules in Grafana's provisioning format (folder "SANset"). |
 | `alerts/sanset-rules.yaml` | The same rules as a Prometheus rule file, for vmalert or Grafana's data-source-managed rules. |
 | `provisioning/datasource.yaml`, `provisioning/dashboards.yaml` | Examples to drop into `/etc/grafana/provisioning/`. |
 
@@ -22,6 +22,11 @@ the pack calls out: it only queries SANset's VictoriaMetrics.
    Set its scrape interval (`timeInterval`) to `5m`: SANset writes one sample per 5 minutes, and the
    counter panels use `$__rate_interval`, which is at least 4 scrape intervals. With the default 15 s or
    1 m, TxWait, CRC and traffic panels come out empty or broken.
+   The NetApp panels (Storage dashboard) read Harvest's `lun_*` series through a second picker,
+   "Harvest data source". If your Harvest writes to its own database (the usual case,
+   `harvest.external.url`), add that database as a Prometheus data source and pick it there; if Harvest
+   writes into SANset's VictoriaMetrics (pollers in the chart, or `harvest.external.scrapeTargets`), pick
+   the SANset data source. SANset never reads Harvest's database for its own series.
 2. Dashboards: copy `dashboards/*.json` to `/var/lib/grafana/dashboards/sanset/` and
    `provisioning/dashboards.yaml` to `/etc/grafana/provisioning/dashboards/`. Or import each JSON in the UI
    (Dashboards > New > Import) and pick the data source; every dashboard has a "Data source" picker.
@@ -41,7 +46,7 @@ edit the rule in Grafana.
 
 | Rule | Fires when | For | Severity |
 | --- | --- | --- | --- |
-| SansetSourceStale | no successful pull for 15 min | 5m | warning |
+| SansetSourceStale | no successful pull for 3 of its intervals (at least 15 min; kuparashit is hourly) | 5m | warning |
 | SansetSourceFailing | 3+ failed pulls in 30 min | - | warning |
 | SansetMetricGaps | gap coverage under 95% | 15m | warning |
 | SansetNoCollectorLeader | no collector holds the Lease | 5m | critical |
@@ -61,16 +66,57 @@ edit the rule in Grafana.
 | SansetFEDirectorBusy | FE director over 80% busy | 15m | warning |
 | SansetFEDirectorQueue | FE director queue over 80% used | 15m | warning |
 | SansetPowerFlexVolumeSlow | volume writes over 5 ms and 2x normal | 15m | warning |
+| SansetOffHourOfWeekNormal | latency score over 3 against the same hour of the week (docs/anomaly.md) | 15m | warning |
 | SansetPowerFlexDegraded | pool has data with one copy only | 10m | critical |
 | SansetPoolFullSoon | pool full within 30 days | 1h | critical |
 | SansetPoolFilling | pool full within 90 days | 1h | warning |
 | SansetPoolAlmostFull | pool over 90% used | 1h | warning |
+| SansetPoolSurge | pool grew suddenly in 3 hours (docs/capacity-surge.md) | 0m | warning |
+| SansetPVCAlmostFull | OpenShift claim's filesystem over 90% full | 30m | warning |
+| SansetIncidentCritical | a critical SANset incident is open (docs/incidents.md) | - | critical |
+| SansetIncident | any other SANset incident is open | 10m | warning |
 
 The MDS rules follow Cisco port-monitor counters (credit-loss-reco, tx-wait, invalid-crc, timeout-discards,
 tx-datarate), measured over SANset's 5-minute samples instead of the switch's 1-second polls, so short
 bursts are smoothed out. The "slower than normal" rules need the collector's baselines
 (`sanset_baseline_write_latency_ms`, every 6 hours) and stay quiet until the first run.
 "No data" is treated as OK; SansetSourceStale covers a source that stops sending.
+
+## Incidents: send alerts to SANset, mute what an incident covers
+
+SANset groups problems into incidents (docs/incidents.md) and can take your Grafana alerts as signals.
+
+1. Contact point: Alerting > Contact points > New, type **Webhook**, URL
+   `https://<sanset>/api/alerts/grafana`, HTTP method POST, and under Optional settings
+   **Authorization header**: scheme `Bearer`, credentials = the token (Helm: `api.incidents.webhookTokenKey`
+   in `credentials.existingSecret`; outside Helm: `api.incidents.webhook_token_file`). Basic auth with the
+   token as password works too.
+2. Notification policy: route the alerts you want grouped (VM, host, array, switch rules; matcher e.g.
+   `team=san`) to that contact point as well, with "Continue matching" on so your normal receivers still
+   get them. Keep the repeat interval at 4 h or less: a firing alert not sent again for 6 h counts as ended.
+   SANset ignores its own `SansetIncident*` alerts if they come back.
+3. Labels SANset maps to its objects: `vm` (+ `vc`), `host`/`esxi_host` (+ `vc`), `naa`/`device`,
+   `array` (+ `sg` or `director`), `switch` or `instance` (+ `port`), `system` (+ `pool`/`volume`),
+   `cluster` + `svm` + `volume` or `aggr` (NetApp), `pv` + `ocp_cluster`, `datastore` + `vc`, `fabric`, `vc`.
+
+Muting: Grafana-managed alerting has no inhibition rules, so mute in the query. The api serves
+`sanset_incident_open{incident,kind,element,severity,...}` with the element split into the labels SANset's
+series use (`array`, `sg`, `switch`, `port`, `vc`, `host`, `system`, `pool`, `cluster`, `aggr`), and the
+blast radius as `sanset_incident_vm{incident,vc,vm}` and `sanset_incident_host{incident,vc,host}` (up to
+5,000 VMs per incident). Append to a per-object rule's query, for example:
+
+    # per-VM rule: quiet while the VM is inside an open incident
+    <your VM query> unless on (vc, vm) group by (vc, vm) (last_over_time(sanset_incident_vm[10m]))
+    # per-group rule: quiet while its array has an open incident
+    <storage group query> unless on (array) group by (array) (last_over_time(sanset_incident_open[10m]))
+
+These names are served only when sign-in is off: `/metrics` is open (vmagent scrapes it without signing in),
+so with sign-in on it carries `sanset_incident_open{incident,kind,severity}` and the counts
+`sanset_incident_vms{incident}` / `sanset_incident_hosts{incident}` only, and per-object rules cannot be muted
+by element; the alert links to the incident, whose page names them.
+
+Then only `SansetIncidentCritical` / `SansetIncident` notify, once per incident. Every api replica serves
+the same series (add `max by` or `group by` as above).
 
 ## Changing the pack
 

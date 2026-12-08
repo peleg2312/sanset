@@ -20,6 +20,17 @@ rules:
 Bind it to a service account in its own namespace and put a long-lived token
 for it in the Secret named by `password_file`.
 
+## PVC fullness (optional)
+
+With `openshift.thanos_url` set, every 15 minutes the collector asks the
+cluster's Thanos querier (or Prometheus) two instant queries,
+`max by (namespace, persistentvolumeclaim)` of `kubelet_volume_stats_used_bytes`
+and `kubelet_volume_stats_capacity_bytes`, and stores them as
+`sanset_pvc_used_bytes` / `sanset_pvc_capacity_bytes{instance,namespace,pvc}`.
+The token (`thanos_token_file` / `thanos_token_env`, default the source's own)
+needs the `cluster-monitoring-view` ClusterRole. A Thanos failure is logged
+and does not fail the inventory. See docs/capacity-surge.md.
+
 ## PV to device
 
 | PV | Device |

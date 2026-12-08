@@ -44,6 +44,15 @@ func TestIsHarvestQuery(t *testing.T) {
 		{`lun_avg_latency{cluster="c"} * on(node) group_left(node_name) node_labels`, true},
 		{`{__name__="volume_size", svm="s"}`, true},
 		{`{__name__="sanset_x", volume="v"}`, false},
+		// Regex name matchers (iomix, the NetApp delay centers) route too.
+		{`sum by (cluster, svm, volume, lun) (avg_over_time({__name__=~"lun_read_ops|lun_write_ops",cluster=~"c1"}[15m]))`, true},
+		{`sum by (x) (avg_over_time({__name__=~"lun_read_ops",cluster=~"c1"}[15m]))`, true},
+		{`max by (cluster) (avg_over_time({__name__=~"qos_detail_resource_latency|qos_detail_volume_resource_latency",svm=~"a|b"}[15m])) / 1000`, true},
+		{`count by (version) (last_over_time({__name__=~"poller_status|metadata_component_status",version!=""}[2h]))`, true},
+		{`{__name__=~"^(lun_.*)$"}`, true},
+		{`sum(avg_over_time({__name__=~"sanset_powerflex_volume_(read|write)_iops",system=~"p"}[15m]))`, false},
+		{`{__name__=~"lun_read_ops|sanset_x"}`, false}, // mixed: stays on SANset's
+		{`{__name__!~"lun_.*", a="b"}`, false},
 		{`label_replace(volume_size, "node_x", "$1", "volume", "(.*)")`, true},
 		{`count_values("volume_x", sanset_y)`, false},
 		{`sum by (lun) (sanset_aria_vm_latency_ms) > bool 5`, false},

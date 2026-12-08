@@ -132,8 +132,22 @@ func WhyRefuseCall(args map[string]any) string {
 				}
 			}
 		}
-		if m, ok := v.(map[string]any); ok {
-			if why := WhyRefuseCall(m); why != "" {
+		if why := refuseNested(v); why != "" {
+			return why
+		}
+	}
+	return ""
+}
+
+// refuseNested checks objects inside a call's arguments, also inside
+// lists ({"requests": [{"method": "DELETE"}]}).
+func refuseNested(v any) string {
+	switch x := v.(type) {
+	case map[string]any:
+		return WhyRefuseCall(x)
+	case []any:
+		for _, e := range x {
+			if why := refuseNested(e); why != "" {
 				return why
 			}
 		}

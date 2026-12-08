@@ -183,6 +183,7 @@ func (s *Server) owners() []config.OwnerRule {
 // sign-in can be turned on or changed from Settings without a restart.
 func (s *Server) ApplyLive(c *config.Config) {
 	s.ApplyConfig(c)
+	s.applyAI(c.API.AI)
 	if rt := s.brainRuntime(); rt != nil {
 		rt.Apply(c.Brain)
 	}
@@ -222,7 +223,8 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.neighCache.reset()
 	s.flowCache.reset()
 	s.briefCache.reset()
-	s.warmSoon() // load them again now, not when the first person opens a page
+	s.vmStatsCache.reset() // a new metrics database (Settings) answers for the same VMs
+	s.warmSoon()           // load them again now, not when the first person opens a page
 }
 
 func (s *Server) sourceList() []config.Source {

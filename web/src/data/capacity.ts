@@ -42,3 +42,11 @@ export type IdleResp = {
   Totals: Record<string, { Count: number; Bytes: number }>; Young: Record<string, number>; NoData: Record<string, number>;
   Days: number; FloorIOPS: number; Rows: IdleItem[]; Total: number; Errors: string[] | null; At: string;
 };
+
+/** Capacity surge (internal/api/surge.go): GET /api/capacity/surges. */
+export type SurgeBy = { Kind: "sg" | "volume"; Name: string; Grew: number; Claims?: string[]; Namespaces?: string[] };
+export type Surge = { Platform: string; Array: string; Pool: string; Grew: number; Usual: number; Used: number; Total: number; Top: SurgeBy[]; Share: number; Text: string };
+export type Surges = { Surges: Surge[]; Pools: number; SurgeTB: number; SurgePct: number; Errors: string[] | null; At: string };
+/** PVC fullness (internal/api/pvcfull.go): GET /api/ocp/pvcfull. */
+export type PVCFull = { Cluster: string; Namespace: string; Claim: string; Used: number; Capacity: number; Pct: number; Array?: string };
+export type PVCFullResp = { Full: PVCFull[]; Empty: PVCFull[]; FullN: number; EmptyN: number; Claims: number; Clusters: string[]; FullPct: number; EmptyPct: number; EmptyGiB: number; At: string };

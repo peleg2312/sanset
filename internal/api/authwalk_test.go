@@ -81,6 +81,13 @@ func TestEveryAPIRouteNeedsSignIn(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
+		if path == auth.WebhookPath {
+			// Grafana's webhook carries its own token, not a session: refused without it.
+			if rec.Code == http.StatusOK {
+				t.Errorf("%s %s without its token: 200", method, url)
+			}
+			continue
+		}
 		if rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s %s without a session: %d, want 401", method, url, rec.Code)
 		}

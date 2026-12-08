@@ -42,6 +42,7 @@ type Collector struct {
 	refill   atomic.Pointer[time.Time]
 	delays   []delaySample // now minus newest source timestamp, last 24h (noteSkew)
 	masks    maskCache     // classic-API masking details between hours (masking.go)
+	resume   string        // array the last cycle stopped at (Unisphere busy); the next starts there
 }
 
 // RefillFrom asks the next cycle to pull every array and category again
@@ -80,8 +81,26 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 	}
 
+	// busy: Unisphere answered 503 even after the client's retries. The
+	// rest of this cycle's calls are skipped (their windows stay where they
+	// are, so the next cycle asks for them again): on a busy Unisphere a
+	// full cycle was ~90 calls, all refused, against ~35 on a normal one.
+	// The next cycle starts at the array where this one stopped, so a
+	// Unisphere that is busy at the same point every cycle cannot starve
+	// the arrays at the end of the list.
+	busy := false
+	note := func(err error) {
+		if httpx.IsUnavailable(err) && !busy {
+			busy = true
+			keep(fmt.Errorf("busy, rest of this cycle skipped: %w", err))
+			slog.Warn("unisphere busy: rest of this cycle skipped", "source", src.Name, "err", err)
+		}
+	}
+
 	if col.arrays == nil || now.Sub(col.invAt) >= time.Hour {
-		keep(col.inventory(ctx, now))
+		err := col.inventory(ctx, now)
+		keep(err)
+		note(err)
 		if col.arrays == nil {
 			return col.finish(r, t0, c0, firstErr)
 		}
@@ -98,7 +117,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	}
 	steps, done := len(col.arrays)*len(src.Unisphere.Categories), 0
 	var newest time.Time
-	for _, a := range col.arrays {
+	order := col.arrays
+	if i := slices.Index(order, col.resume); i > 0 {
+		order = append(append([]string{}, order[i:]...), order[:i]...)
+	}
+	col.resume = ""
+arrays:
+	for _, a := range order {
 		cnt := col.counts[a]
 		labels := []metrics.Label{metrics.L("array", a), metrics.L("instance", src.Name)}
 		r.State = append(r.State,
@@ -110,7 +135,12 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		// Best effort: a failure never fails the cycle.
 		if col.rep[a].HasAsync() && !slices.Contains(src.Unisphere.Categories, "RDFA") {
 			key := a + "/RDFA"
+			if busy {
+				col.resume = a
+				break arrays
+			}
 			if m, err := col.c.CategoryFiltered(ctx, a, "RDFA", col.window(key, now)); err != nil {
+				note(err)
 				slog.Warn("unisphere rdfa", "source", src.Name, "array", a, "err", err)
 			} else {
 				samples, ts := rdfaSamples(src.Name, a, m, col.lastEnd[key])
@@ -132,8 +162,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			if !x.on || slices.Contains(src.Unisphere.Categories, x.cat) {
 				continue
 			}
+			if busy {
+				col.resume = a
+				break arrays
+			}
 			key := a + "/" + x.cat
 			if m, err := col.c.CategoryFiltered(ctx, a, x.cat, col.window(key, now)); err != nil {
+				note(err)
 				slog.Warn("unisphere "+x.cat, "source", src.Name, "array", a, "err", err)
 			} else {
 				samples, ts := pickSamples(src.Name, a, x.idLabel, x.keys, m, col.lastEnd[key])
@@ -145,11 +180,16 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 
 		for _, cat := range src.Unisphere.Categories {
+			if busy {
+				col.resume = a
+				break arrays
+			}
 			key := a + "/" + cat
 			filters := col.window(key, now)
 			m, err := col.c.CategoryFiltered(ctx, a, cat, filters)
 			if err != nil {
 				keep(fmt.Errorf("%s %s: %w", a, cat, err))
+				note(err)
 				continue
 			}
 			// No-gap rule 4: storage groups that did not report get one re-fetch by id.
@@ -159,6 +199,8 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 						more, err := col.c.CategoryFiltered(ctx, a, cat, append(filters, "id in ("+strings.Join(ids, ";")+")"))
 						if err == nil {
 							m.MetricInstances = append(m.MetricInstances, more.MetricInstances...)
+						} else if note(err); busy {
+							break // what came back is kept; the rest of the cycle is skipped
 						}
 					}
 				}
@@ -168,6 +210,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 			samples, ts := toSamples(src.Name, a, cat, m, col.lastEnd[key])
 			r.Samples = append(r.Samples, samples...)
+			if cat == "Array" { // listed by hand: the same write-pending names as the default call
+				wp, _ := pickSamples(src.Name, a, "id", ArrayWPKeys, m, col.lastEnd[key])
+				r.Samples = append(r.Samples, wp...)
+			}
 			if cat == "RDFA" {
 				lag, _ := rdfaSamples(src.Name, a, m, col.lastEnd[key])
 				r.Samples = append(r.Samples, lag...)
@@ -273,9 +319,18 @@ func (col *Collector) inventory(ctx context.Context, now time.Time) error {
 	var errs []error
 	var have []string
 	present := map[string]bool{}
+	var busyErr error // Unisphere said it is busy: the other arrays keep their last good inventory
 	for _, a := range arrays {
 		present[a] = true
-		ai, sgs, err := col.readArray(ctx, ver.APIVersion, a)
+		var ai ArrayInventory
+		var sgs []string
+		err := busyErr
+		if err == nil {
+			ai, sgs, err = col.readArray(ctx, ver.APIVersion, a)
+			if httpx.IsUnavailable(err) {
+				busyErr = err
+			}
+		}
 		prev, hasPrev := col.good[a]
 		switch {
 		case err == nil && hasPrev && !col.guard.Allow(config.TypeUnisphere, name, a+"/volumes", len(prev.Volumes), len(ai.Volumes)):
@@ -428,8 +483,13 @@ func (col *Collector) window(key string, now time.Time) []string {
 	last, ok := col.lastEnd[key]
 	// Measure on the source's clock: a Unisphere 10 minutes behind ours is
 	// not a gap and must not ask for an hour every cycle.
+	// No filter returns only the newest interval, so it is enough only when
+	// at most one interval closed since the last stored one. Two (one cycle
+	// skipped by the breaker, or Unisphere closed an interval late and the
+	// last cycle got nothing new) need a time_range, or the older one is
+	// lost until the gap checker asks for a whole hour again.
 	srcNow := now.Add(-col.sourceDelay())
-	if !ok || srcNow.Sub(last) <= 2*col.c.src.Interval.Duration {
+	if iv := col.c.src.Interval.Duration; !ok || srcNow.Sub(last) <= iv+iv/2 {
 		return nil
 	}
 	gap := srcNow.Sub(last)
@@ -497,8 +557,40 @@ func missingIDs(expected []string, m CategoryMetrics) []string {
 	return miss
 }
 
-// toSamples turns every numeric field of every row newer than after into a
-// sample at the row's own Timestamp. Returns the newest timestamp seen.
+// CategoryKeep lists, per performance category SANset reads itself, the
+// fields it stores. The category is asked with metric_type=All (for
+// AllocatedCapacity), which answers every diagnostic metric of the category:
+// on a real Unisphere well over a hundred per storage group, so storing all of
+// them would be millions of series across 24 arrays where SANset uses a
+// handful. A category not listed here (added in config) keeps every numeric field.
+var CategoryKeep = map[string][]string{
+	"StorageGroup": {"HostIOs", "HostReads", "HostWrites", "HostMBs", "ResponseTime", "ReadResponseTime",
+		"WriteResponseTime", "AllocatedCapacity", "HostIOLimitPercentTimeExceeded"},
+	"FEPort":     {"PercentBusy", "HostIOs", "HostMBs"},
+	"FEDirector": {"PercentBusy", "QueueDepthUtilization", "HostIOs", "HostMBs"},
+	"SRP":        {"ResponseTime", "HostIOs", "HostMBs"},
+	// Array and RDFS: pickSamples writes their few fields under fixed names
+	// (ArrayWPKeys, RDFSKeys), also when they are listed in config.
+	"Array": {},
+	"RDFS":  {},
+}
+
+// keepField says whether a category field is stored.
+func keepField(category, field string) bool {
+	keep, ok := CategoryKeep[category]
+	if !ok {
+		return true
+	}
+	for _, k := range keep {
+		if strings.EqualFold(k, field) {
+			return true
+		}
+	}
+	return false
+}
+
+// toSamples turns the stored fields (CategoryKeep) of every row newer than
+// after into samples at the row's own Timestamp. Returns the newest timestamp seen.
 func toSamples(instance, array, category string, m CategoryMetrics, after time.Time) ([]metrics.Sample, time.Time) {
 	var out []metrics.Sample
 	var newest time.Time
@@ -521,7 +613,7 @@ func toSamples(instance, array, category string, m CategoryMetrics, after time.T
 				newest = ts
 			}
 			for k, v := range row {
-				if strings.EqualFold(k, "timestamp") {
+				if strings.EqualFold(k, "timestamp") || !keepField(category, k) {
 					continue
 				}
 				var f float64

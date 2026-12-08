@@ -38,6 +38,11 @@ data:
         - ZapiPerf:
             - sanset.yaml
         {{- end }}
+        {{- if $h.ems }}
+        # ONTAP EMS events (docs/ems.md): Harvest's default ems.yaml and
+        # schedule, read-only GET /api/support/ems/events.
+        - Ems
+        {{- end }}
     Pollers:
     {{- range $h.pollers }}
       {{ .name }}:

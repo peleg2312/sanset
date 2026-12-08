@@ -1,0 +1,123 @@
+# Incidents
+
+Problems that start close together on one part of the SAN become **one incident**: one row on the
+Incidents page, one card line on Home, one Grafana alert, one run of the investigation agent.
+Code: `internal/incidents` (grouping, store, webhook parsing, series), `internal/api/incidents.go`
+(signals, element mapping, endpoints), `internal/topology/elements.go` (path index).
+
+## Signals
+
+| Source | What | Key |
+| --- | --- | --- |
+| `rootcause` | each root cause on Home (busy FE directors, write pending, SRDF/S, slow groups, PowerFlex pool, ONTAP aggregate, slow-drain or busy host ports, host side) | `rc:<cause key>` |
+| `offnormal` | a storage group, PowerFlex or NetApp volume far off its normal that no root cause covers (worst 100) | `off:<element>` |
+| `check` | a setup-check finding (crit or warn) first seen in the last 2 hours; findings from SANset's first build are the estate as found and never count | `check:<id>:<object>` |
+| `stale` | a source past its staleness limit (docs/freshness.md); about the arrays, systems, switch or vCenters it covers | `stale:<type>/<name>` |
+| `grafana` | an alert from Grafana's webhook contact point, mapped to an object by its labels | `grafana:<fingerprint>` |
+
+SANset's own sources are read in full each cycle: a signal missing from a source that was read has ended.
+A source that could not be read (metrics down) keeps its signals as they were. Grafana alerts end when
+Grafana sends them resolved, or 6 hours after they were last sent.
+
+## Elements and grouping
+
+Every signal names one **element** and carries every element on its path, from the topology snapshot:
+`vm:vc/name`, `host:vc/name`, `cluster:vc/cluster`, `lun:naa`, `ds:vc/name`, `sg:array/sg`,
+`director:array/FA-1D`, `array:id`, `port:switch/port`, `switch:name`, `fabric:A`, `fi:domain/A`,
+`pfvol`, `pfpool`, `pfsystem`, `navol`, `aggr`, `ontap`, `pv:cluster/name`, `ocp:cluster`, `vcenter:name`,
+`source:type/name`. Specific to broad: VM, PV (0); device, datastore (1); host, port, storage group,
+volume (2); director, RDF group, ESXi cluster, pool, aggregate (3); array, switch, FI, PowerFlex system,
+ONTAP cluster, OpenShift cluster (4); fabric, vCenter, source (5).
+
+A new signal joins an open incident when (deterministic, no model):
+
+- it starts within **15 minutes** of the incident's newest member (start gap),
+- the incident started at most **90 minutes** before it (merge cutoff, as Dynatrace does), and
+- they share a path element that relates them: one of level 3 or below (same host, port, storage
+  group, director, pool, ESXi cluster), or one that the signal or a member is directly about (a VM
+  alert joins "busy FE directors on array X" through the array; a stale Unisphere joins it through
+  the arrays it covers). Sharing only a switch or a fabric with 400 hosts is not enough.
+
+Of several candidates the one whose shared element stays most specific wins, then the oldest.
+The incident is named after the **lowest element all members share**: the lowest element above every
+member's own element (two host-side causes in one cluster: the cluster), else the lowest shared
+element no more specific than any member's own (a VM alert and a director cause: the array).
+It closes 10 minutes after its last member ended; a signal that comes back within 15 minutes is the
+same signal and reopens it. Closed incidents are kept 30 days (500 at most); an incident keeps its
+newest 60 member signals (older ended ones are counted, not kept).
+
+**Blast radius**: the VMs, ESXi hosts and OpenShift PVs whose storage path runs through the element
+(for ports on both fabrics or an unmapped alert: through any member's subjects), from the snapshot.
+
+**IDs** are stable and readable: `INC-<start UTC yyyymmdd-hhmm>-<4 hex of the first signal's key>`.
+
+**Titles**: SANset's own title is the leading member's (an active root cause first). With a model
+gateway (api.ai) the replica that computes asks for a title of at most 8 words once per open incident;
+the page shows it with SANset's own title next to it. Everything else (grouping, element, numbers) is
+SANset's. Without a model nothing changes but the title.
+
+## Where the state lives (and why)
+
+One document (gzipped JSON, base64) in a **Store**: in Kubernetes the ConfigMap `<release>-incidents`
+(the api's Role may get and update that one name), else a file (`api.incidents.file`, default
+`<snapshot_dir>/incidents.state`), and memory in the browser demo.
+
+- Every write is versioned (resourceVersion): read, change, write; a conflict rereads and retries.
+- One api replica computes SANset's signals at a time: a 5-minute lease kept in the document itself
+  (`Owner`, `OwnerUntil`), renewed each 2-minute cycle; when that pod goes away another takes over.
+- Grafana's webhook lands on any replica; that replica adds the alerts with the same versioned write,
+  so alerts need no hop to the computing replica or the collector.
+- Every replica reads the document (30 s cache) for the page, the MCP tools and `/metrics`.
+
+Why not the alternatives: the topology snapshot is built hourly (too slow for alerts) and by the
+collector, which has neither Home's root causes nor the webhook; VictoriaMetrics series alone cannot
+hold member signals, titles and history in a way that reads back cheaply. A ConfigMap needs nothing new
+to run, survives restarts and upgrades (`helm.sh/resource-policy: keep`), and a bad day's few hundred
+incidents stay far under its 1 MiB.
+
+## API, MCP, UI, series
+
+- `GET /api/incidents?state=open|closed|all&since=24h&q=&limit=&offset=` open first, then newest.
+- `GET /api/incidents/{id}` one incident with members, blast radius samples and the element's path.
+- `POST /api/alerts/grafana` Grafana's webhook contact point (JSON as Grafana sends it). Token:
+  `Authorization: Bearer <token>` or basic auth with the token as password; token file
+  `api.incidents.webhook_token_file` (one token per line; Helm `api.incidents.webhookTokenKey`).
+  Not behind sign-in. Answers `{"accepted", "mapped", "skipped"}`.
+- MCP: `list_incidents`, `incident` (read-only).
+- UI: Incidents page (`/incidents`), one incident (`/incidents/<id>`), a card on Home.
+- `/metrics` of every api replica (open, no sign-in, for vmagent). With sign-in on it names nothing:
+  `sanset_incidents_open`, `sanset_incident_open{incident,kind,severity}` and the blast radius as counts,
+  `sanset_incident_vms{incident}`, `sanset_incident_hosts{incident}` (names: `/api/incidents/{id}`, signed in).
+  With sign-in off it also names the element (`sanset_incident_open{...,element,...}`) and lists the blast radius,
+  `sanset_incident_vm{incident,vc,vm}`, `sanset_incident_host{incident,vc,host}` (20,000 lines in all, built once
+  per snapshot and set of open incidents). At most 500 open incidents get series. Grafana pack rules
+  `SansetIncidentCritical` and `SansetIncident`; contact point and muting: docs/grafana.md.
+
+Go API for the investigation agent (runs once per incident): `(*api.Server).IncidentList(ctx)` and
+`(*api.Server).Incident(ctx, id)`; or `incidents.Engine.Get(ctx)` on the same Store. Pick incidents by
+`ID` (stable) and `Updated`.
+
+## Config
+
+```yaml
+api:
+  incidents:
+    disabled: false
+    configmap: sanset-incidents        # the chart sets it; empty: file
+    namespace: ""                      # default: the pod's
+    file: /data/api/incidents.state    # without configmap
+    webhook_token_file: /etc/sanset/secrets/grafana-webhook-token
+```
+
+Demo: the browser demo replays a made-up week (unis02 quiet with a director alert, a VM and its host,
+a PowerFlex rebuild) and a firing alert on ora-prod-db71, then groups the demo's live root causes.
+`sansim -day bad -alerts http://127.0.0.1:18100/api/alerts/grafana` posts a bad day's alerts every 5 minutes.
+
+## Assumptions to check on site
+
+- Label names on the site's Grafana alerts: SANset maps `vm`, `vc`, `host`, `esxi_host`, `naa`, `device`,
+  `array`, `sg`, `storage_group`, `director`, `switch`, `instance`, `port`, `system`, `pool`, `volume`,
+  `cluster`, `svm`, `aggr`, `pv`, `ocp_cluster`, `datastore`, `fabric`. Others land on `alert:<alertname>`.
+- Grafana's repeat interval for those alerts is 4 h or less (6 h without a resend ends the alert).
+- `first_seen` of check findings is RFC 3339 (it is today); a first build marks every finding as the baseline.
+- The apiserver allows a ~100 KB ConfigMap update every 2 minutes (k3s embedded etcd: yes).

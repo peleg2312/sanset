@@ -3,9 +3,12 @@ package topology
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 )
 
 // Page asks for one page of a list. Sort is a column key from the list's
@@ -58,6 +61,7 @@ type VMFilter struct {
 	Host     string
 	HasRDM   bool
 	Problems bool     // a path whose host does not see the LUN, no host, or storage on one fabric only
+	Array    string   // a path reaches a LUN on this PowerMax array, NetApp cluster or PowerFlex system
 	Names    []string // when not nil, only VMs with these names
 	IDs      []int64  // when not nil, only VMs with these row ids (an app filter)
 }
@@ -80,6 +84,11 @@ func vmWhere(f VMFilter) (string, []any) {
 	}
 	if f.HasRDM {
 		where = append(where, "v.rdm_count > 0")
+	}
+	if f.Array != "" {
+		// Driven from the LUNs of the array (luns_sys, then vm_paths_lun).
+		where = append(where, "v.id IN (SELECT p.vm_id FROM vm_paths p WHERE p.lun_id IN (SELECT l.id FROM luns l WHERE l.sys = ? OR l.pm_array = ?))")
+		args = append(args, f.Array, f.Array)
 	}
 	if f.Problems {
 		where = append(where, "v.problem = 1") // no host, one fabric, or a path whose host does not see the LUN
@@ -110,8 +119,15 @@ type VMKey struct{ VC, Name string }
 // VMKeys returns every VM that matches the filter, by name. The API sorts
 // these by a metric (latency, IOPS) and then asks ListVMs for one page.
 func (s *Snapshot) VMKeys(ctx context.Context, f VMFilter) ([]VMKey, error) {
+	return s.VMKeysSorted(ctx, f, "")
+}
+
+// VMKeysSorted is VMKeys in a VM list order (ListVMs' sort keys: name, vc,
+// cluster, ...; "" is by name), ties by vCenter.
+func (s *Snapshot) VMKeysSorted(ctx context.Context, f VMFilter, sort string) ([]VMKey, error) {
 	w, args := vmWhere(f)
-	rows, err := s.db.QueryContext(ctx, "SELECT c.name, v.name FROM vms v JOIN vcenters c ON c.id = v.vc_id"+w+" ORDER BY v.name, c.name", args...)
+	ob := orderBy(sort, vmOrder, "v.name") + ", c.name"
+	rows, err := s.db.QueryContext(ctx, "SELECT c.name, v.name FROM vms v JOIN vcenters c ON c.id = v.vc_id"+w+" ORDER BY "+ob, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -125,6 +141,12 @@ func (s *Snapshot) VMKeys(ctx context.Context, f VMFilter) ([]VMKey, error) {
 		out = append(out, k)
 	}
 	return out, rows.Err()
+}
+
+// vmOrder is the VM list's sort keys (columns of vms v and vcenters c).
+var vmOrder = map[string]string{
+	"name": "v.name", "vc": "c.name, v.name", "cluster": "v.cluster, v.host_name, v.name", "host": "v.host_name, v.name", "datastore": "v.ds_name, v.name",
+	"rdms": "v.rdm_count, v.name", "fabrics": "COALESCE(v.fabrics,0), v.name",
 }
 
 // ListVMs returns one page of VMs and the total that match.
@@ -141,10 +163,7 @@ func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, in
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) "+cfrom+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	ob := orderBy(p.Sort, map[string]string{
-		"name": "v.name", "vc": "c.name, v.name", "cluster": "v.cluster, v.host_name, v.name", "host": "v.host_name, v.name", "datastore": "v.ds_name, v.name",
-		"rdms": "v.rdm_count, v.name", "fabrics": "COALESCE(v.fabrics,0), v.name",
-	}, "v.name")
+	ob := orderBy(p.Sort, vmOrder, "v.name")
 	q := `SELECT c.name, v.name, COALESCE(h.cluster,''), COALESCE(h.name,''), COALESCE(d.name,''), COALESCE(d.naa,''),
   v.rdm_count, v.path_count,
   (SELECT count(*) FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0), COALESCE(v.fabrics, 0) ` +
@@ -201,7 +220,19 @@ type VMDetail struct {
 	RDMs                        []string
 	Paths                       []PathRow
 	SharedDatastoreVMs          []string // other VMs on the same datastore LUN
-	Issues                      []Issue
+	// Datastores is every datastore the export names for the VM, home
+	// first, each with its devices (none for NFS and vSAN).
+	Datastores []VMDatastore
+	Issues     []Issue
+}
+
+// VMDatastore is one datastore a VM has disks on.
+type VMDatastore struct {
+	Name, Cluster string
+	Home          bool
+	SizeBytes     int64
+	NAAs          []string // its devices, head first; several for a VMFS on extents
+	NotSAN        string   `json:",omitempty"` // NFS export or vSAN id: no SAN device
 }
 
 // Issue is one data problem from the build.
@@ -225,6 +256,23 @@ WHERE c.name = ? AND v.name = ?`, vc, name).Scan(&vmID, &d.URL, &d.Host, &d.Clus
 		return nil, err
 	}
 	if d.Paths, err = s.VMPath(ctx, vc, name); err != nil {
+		return nil, err
+	}
+	err = s.each(ctx, `SELECT d.name, COALESCE(d.ds_cluster,''), vd.home, COALESCE(d.size_bytes,0), d.not_san,
+  COALESCE((SELECT group_concat(n, char(9)) FROM (SELECT dd.naa n FROM ds_devices dd WHERE dd.ds_id = d.id ORDER BY dd.naa != COALESCE(d.naa,''), dd.naa)), '')
+FROM vm_datastores vd JOIN datastores d ON d.id = vd.ds_id WHERE vd.vm_id = ? ORDER BY vd.home DESC, d.name`, func(rs *sql.Rows) error {
+		var x VMDatastore
+		var naas string
+		if err := rs.Scan(&x.Name, &x.Cluster, &x.Home, &x.SizeBytes, &x.NotSAN, &naas); err != nil {
+			return err
+		}
+		if naas != "" {
+			x.NAAs = strings.Split(naas, "\t")
+		}
+		d.Datastores = append(d.Datastores, x)
+		return nil
+	}, vmID)
+	if err != nil {
 		return nil, err
 	}
 	if d.DatastoreNAA != "" {
@@ -404,7 +452,12 @@ type LUNFilter struct {
 	NAAs           []string // when not nil, only these LUNs
 	IDs            []int64  // when not nil, only LUNs with these row ids (an app filter)
 	PFVolume       string   // "system/volume": the device of this PowerFlex volume (names repeat across systems)
+	MinBytes       int64    // at least this size (luns.size_bytes); 0: any
 }
+
+// KindOrphan is a LUN list filter, not a stored kind: devices no VM, datastore
+// or PV uses (unused or no_host), the "orphan LUNs" people ask for.
+const KindOrphan = "orphan"
 
 // lunWhere turns a filter into a WHERE clause over luns l, and a join that
 // gives each LUN its rank rk.r: the position of its first storage group in
@@ -467,8 +520,13 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 	if f.NAA != "" {
 		where, args = append(where, "l.naa = ?"), append(args, f.NAA)
 	}
+	if f.MinBytes > 0 {
+		where, args = append(where, "l.size_bytes >= ?"), append(args, f.MinBytes)
+	}
 	if f.Kind == "stale_rdm" {
 		where = append(where, "l.rdm_no_hosts = 1")
+	} else if f.Kind == KindOrphan {
+		where = append(where, "l.kind IN ('"+kuparashit.KindUnused+"', '"+KindNoHost+"')")
 	} else if f.Kind != "" {
 		where, args = append(where, "l.kind = ?"), append(args, f.Kind)
 	}
@@ -509,6 +567,14 @@ type LUNKey struct{ NAA, Array, Group string }
 // LUNKeys returns every LUN that matches the filter, in NAA order, with the
 // storage group its row shows. The API sorts these by that group's latency or IOPS.
 func (s *Snapshot) LUNKeys(ctx context.Context, f LUNFilter) ([]LUNKey, error) {
+	if lunIndexed(f) {
+		return s.lunKeysIndexed(ctx, f)
+	}
+	return s.lunKeysSQL(ctx, f)
+}
+
+// lunKeysSQL is LUNKeys through SQLite, for any filter.
+func (s *Snapshot) lunKeysSQL(ctx context.Context, f LUNFilter) ([]LUNKey, error) {
 	w, args, _, none := lunWhere(f)
 	if none {
 		return nil, nil
@@ -538,6 +604,14 @@ func (s *Snapshot) LUNOrder(ctx context.Context, f LUNFilter, sort string) ([]st
 	if col == "" {
 		return nil, fmt.Errorf("cannot order LUNs by %q", sort)
 	}
+	if lunIndexed(f) {
+		return s.lunOrderIndexed(ctx, f, sort)
+	}
+	return s.lunOrderSQL(ctx, f, sort, col)
+}
+
+// lunOrderSQL is LUNOrder through SQLite, for any filter.
+func (s *Snapshot) lunOrderSQL(ctx context.Context, f LUNFilter, sort, col string) ([]string, error) {
 	w, args, _, none := lunWhere(f)
 	if none {
 		return nil, nil
@@ -606,7 +680,7 @@ func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow,
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT l.id, l.naa, l.kind, l.rdm_no_hosts, l.host_count, l.datastore_count, l.rdm_vm_count,
   l.vm_count,
-  COALESCE((SELECT group_concat(name, ', ') FROM (SELECT DISTINCT d.name FROM datastores d WHERE d.naa = l.naa LIMIT 5)),''),
+  COALESCE((SELECT group_concat(name, ', ') FROM (SELECT DISTINCT d.name FROM ds_devices dd JOIN datastores d ON d.id = dd.ds_id WHERE dd.naa = l.naa LIMIT 5)),''),
   l.size_bytes,
   COALESCE((SELECT m.array || char(9) || m.dev_id FROM pmax_volumes m WHERE m.lun_id = l.id LIMIT 1), ''),
   l.pm_group,
@@ -714,6 +788,10 @@ type PFVolume struct {
 	SDCs                     []PFMap
 }
 
+// esxOS says whether an SDC's osType is an ESXi host. PowerFlex says "Esx";
+// "ESXi" is accepted too (the SQL checks use NOT LIKE 'esx%' the same way).
+func esxOS(os string) bool { return strings.HasPrefix(strings.ToLower(os), "esx") }
+
 // PFMap is one SDC a volume is mapped to.
 type PFMap struct{ SDC, IP, OS string }
 
@@ -721,7 +799,7 @@ type PFMap struct{ SDC, IP, OS string }
 func (v *PFVolume) NonVMware() []string {
 	var out []string
 	for _, m := range v.SDCs {
-		if !strings.EqualFold(m.OS, "esx") {
+		if !esxOS(m.OS) {
 			out = append(out, m.SDC)
 		}
 	}
@@ -798,7 +876,7 @@ func (s *Snapshot) LUN(ctx context.Context, naa string) (*LUNDetail, error) {
 	}
 	// The datastores, RDM VMs, hosts and VMs on it in one query, each list in name order.
 	err = s.each(ctx, `
-SELECT 0, c.name || '/' || d.name FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = ?1
+SELECT 0, c.name || '/' || d.name FROM ds_devices dd JOIN datastores d ON d.id = dd.ds_id JOIN vcenters c ON c.id = d.vc_id WHERE dd.naa = ?1
 UNION ALL
 SELECT 1, c.name || '/' || v.name FROM vm_rdms r JOIN luns l ON l.id = r.lun_id
 JOIN vms v ON v.id = r.vm_id JOIN vcenters c ON c.id = v.vc_id WHERE l.naa = ?1
@@ -809,11 +887,11 @@ UNION ALL
 SELECT DISTINCT 3, c.name || '/' || v.name FROM vm_paths p JOIN luns l ON l.id = p.lun_id
 JOIN vms v ON v.id = p.vm_id JOIN vcenters c ON c.id = v.vc_id WHERE l.naa = ?1
 UNION ALL
-SELECT DISTINCT 4, c.name FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = ?1 AND c.multi_ds = 0
+SELECT DISTINCT 4, c.name FROM ds_devices dd JOIN datastores d ON d.id = dd.ds_id JOIN vcenters c ON c.id = d.vc_id WHERE dd.naa = ?1 AND c.multi_ds = 0
 UNION ALL
-SELECT 5, '' FROM vms v JOIN datastores d ON d.id = v.datastore_id WHERE d.naa = ?1
+SELECT 5, '' FROM vms v JOIN ds_devices dd ON dd.ds_id = v.datastore_id WHERE dd.naa = ?1
 UNION ALL
-SELECT DISTINCT 6, CAST(vd.vm_id AS TEXT) FROM vm_datastores vd JOIN datastores d ON d.id = vd.ds_id WHERE d.naa = ?1
+SELECT DISTINCT 6, CAST(vd.vm_id AS TEXT) FROM vm_datastores vd JOIN ds_devices dd ON dd.ds_id = vd.ds_id WHERE dd.naa = ?1
 ORDER BY 1, 2`, func(rs *sql.Rows) error {
 		var k int
 		var ref string
@@ -1178,4 +1256,11 @@ func (s *Snapshot) Has(ctx context.Context) (map[string]bool, error) {
 		out[k] = v
 	}
 	return out, nil
+}
+
+// idSet is a filter on row ids passed to SQLite as one JSON array, so a
+// filter of 30k VMs is one bound value, not 30k.
+func idSet(col string, ids []int64) (string, any) {
+	b, _ := json.Marshal(ids)
+	return col + " IN (SELECT value FROM json_each(?))", string(b)
 }

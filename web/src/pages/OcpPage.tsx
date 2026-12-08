@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, bytes, enc, num, qs, type OCPCluster, type OCPSummary, type PVRow } from "../api";
+import { api, arrayLabel, bytes, enc, num, qs, type OCPCluster, type OCPSummary, type PVCFull, type PVCFullResp, type PVRow } from "../api";
 import { PagedTable, rowStat, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { Failed } from "../components/Status";
@@ -34,7 +34,7 @@ const orders: [string, string][] = [
   ["-pods", "Most pods first"],
 ];
 
-const statKey = (r: PVRow): readonly ["group" | "pflex" | "ontap", string] | null =>
+export const pvStatRef = (r: PVRow): readonly ["group" | "pflex" | "ontap", string] | null =>
   r.PFVolume ? ["pflex", `${r.PFSystem}/${r.PFVolume}`] : r.Array && r.Group ? ["group", `${r.Array}/${r.Group}`] : r.ONTAPVolume ? ["ontap", r.ONTAPVolume] : null;
 
 // A Trident ontap-san PV: the NVMe namespace (or LUN) Harvest reports in its FlexVol.
@@ -58,7 +58,7 @@ function OntapDevice({ r, s }: { r: PVRow; s: RowStat }) {
 }
 
 function device(r: PVRow, s: RowStat) {
-  if (r.ONTAPVolume) return statKey(r)?.[0] === "ontap" ? <OntapDevice r={r} s={s} /> : <OntapAsk r={r} />;
+  if (r.ONTAPVolume) return pvStatRef(r)?.[0] === "ontap" ? <OntapDevice r={r} s={s} /> : <OntapAsk r={r} />;
   if (r.NASVolume) return <><span className="mono" title={r.NASVolume}>{r.NASVolume}</span><span className="sub">ONTAP FlexVol, NFS (no LUN)</span></>;
   if (r.PFVolume)
     return <>{r.NAA ? <a className="mono" href={href(`/luns/${enc(r.NAA)}`)}>{r.PFVolume}</a> : <span className="mono">{r.PFVolume}</span>}<span className="sub" title={`PowerFlex ${r.PFSystem}, pool ${r.PFPool}`}>PowerFlex {r.PFSystem}</span></>;
@@ -83,7 +83,7 @@ function tailAt(name: string) {
 }
 
 const col = createColumnHelper<PVRow>();
-const columns = [
+export const pvColumns = [
   col.accessor("Claim", {
     id: "claim", header: "Claim", size: 280, cell: (c) => {
       const r = c.row.original;
@@ -93,8 +93,8 @@ const columns = [
       return <><b className="st-mid" title={r.Claim || r.PV}>{!name ? <span className="muted">no claim</span> : cut > 0 ? <><span>{name.slice(0, cut)}</span><span>{name.slice(cut)}</span></> : <span>{name}</span>}</b><span className="sub">{r.Namespace ? `${r.Namespace}, ` : ""}{r.Cluster}</span></>;
     },
   }),
-  col.display({ id: "lat", header: "Write latency", size: 118, meta: { num: true }, cell: (c) => (statKey(c.row.original) ? <StatWrite s={rowStat(c)} /> : <span className="muted">–</span>) }),
-  col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => (statKey(c.row.original) ? <StatLine s={rowStat(c)} /> : null) }),
+  col.display({ id: "lat", header: "Write latency", size: 118, meta: { num: true }, cell: (c) => (pvStatRef(c.row.original) ? <StatWrite s={rowStat(c)} /> : <span className="muted">–</span>) }),
+  col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => (pvStatRef(c.row.original) ? <StatLine s={rowStat(c)} /> : null) }),
   col.display({ id: "dev", header: "LUN", size: 170, cell: (c) => device(c.row.original, rowStat(c)) }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => <span title={c.row.original.StorageClass ? `Storage class ${c.row.original.StorageClass}` : undefined}>{bytes(c.getValue()) || <span className="muted">–</span>}</span> }),
   col.accessor("Pods", { id: "pods", header: "Used by", size: 150, cell: (c) => phase(c.row.original) }),
@@ -102,7 +102,7 @@ const columns = [
 // Under 1280 px the namespace list takes room beside the table: no 24 h line, and the long text columns
 // give way so Size and the latency header stay whole.
 const narrowSize: Record<string, number> = { claim: 200, lat: 118, dev: 140, size: 84, pods: 118 };
-const narrowColumns = columns.filter((c: { id?: string }) => c.id !== "spark").map((c: { id?: string }) => ({ ...c, size: narrowSize[c.id ?? ""] })) as never[];
+const narrowColumns = pvColumns.filter((c: { id?: string }) => c.id !== "spark").map((c: { id?: string }) => ({ ...c, size: narrowSize[c.id ?? ""] })) as never[];
 
 function Bar({ c }: { c: OCPCluster }) {
   const total = c.SizeBytes || 1;
@@ -245,7 +245,7 @@ export function OcpPage() {
           <PagedTable<PVRow>
             queryKey={["ocp-pvs", q, cluster, ns, backend, cls, hl, sort]}
             url={url}
-            columns={isWide ? columns : narrowColumns}
+            columns={isWide ? pvColumns : narrowColumns}
             sort={sort}
             onSort={(v) => set("sort", v === "-lat" ? "" : v)}
             sortable={{ claim: "claim", lat: "-lat", size: "-size", pods: "-pods" }}
@@ -255,10 +255,49 @@ export function OcpPage() {
             rowHeight={46}
             fit
             uniform
-            stats={statKey}
+            stats={pvStatRef}
           />
         </section>
       </div>
+      <PVCFullness cluster={cluster} pickNs={(c, n) => { const p = new URLSearchParams(sp); p.set("cluster", c); p.set("ns", n); setSp(p, { replace: true }); }} />
     </>
+  );
+}
+
+/** PVC fullness from each cluster's Prometheus (internal/api/pvcfull.go): what the array cannot see. */
+function PVCFullness({ cluster, pickNs }: { cluster: string; pickNs: (cluster: string, ns: string) => void }) {
+  const q = useQuery({ queryKey: ["pvcfull"], queryFn: ({ signal }) => api<PVCFullResp>("/api/ocp/pvcfull", signal), retry: false, staleTime: 5 * 60_000 });
+  if (q.isPending) return null;
+  if (q.isError || !q.data || q.data.Claims === 0)
+    return <p className="note">PVC fullness: no cluster reports it. Set thanos_url on an OpenShift source (docs/capacity-surge.md).</p>;
+  const d = q.data;
+  const pick = (l: PVCFull[]) => l.filter((r) => !cluster || r.Cluster === cluster).slice(0, 8);
+  const table = (rows: PVCFull[], free: boolean) => rows.length === 0 ? <div className="empty">None{cluster ? ` on ${cluster}` : ""}.</div> : (
+    <table className="st-tbl">
+      <thead><tr><th>Claim</th><th>Namespace</th><th className="n">{free ? "Size" : "Used"}</th><th className="n">%</th><th>On the array</th></tr></thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.Cluster + r.Namespace + r.Claim}>
+            <td title={r.Cluster}>{r.Claim}</td>
+            <td><button type="button" className="linkish" onClick={() => pickNs(r.Cluster, r.Namespace)}>{r.Namespace}</button>{cluster ? "" : <span className="note"> {r.Cluster}</span>}</td>
+            <td className="n">{free ? bytes(r.Capacity) : `${bytes(r.Used)} of ${bytes(r.Capacity)}`}</td>
+            <td className={`n${free ? "" : " crit"}`}>{r.Pct < 1 ? r.Pct.toFixed(1) : Math.round(r.Pct)}%</td>
+            <td className="note">{r.Array ? (r.Array.includes("/") && /^\d{12}\//.test(r.Array) ? `${arrayLabel(r.Array.split("/")[0])} ${r.Array.split("/")[1]}` : r.Array) : "–"}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", gap: 12 }}>
+      <section className="pn" aria-labelledby="h-pvcfull">
+        <div className="ph"><h2 id="h-pvcfull">Nearly full inside</h2><span className="note">{num(d.FullN)} at {d.FullPct}% or more. The array may still show room: grow the claim or clean up.</span></div>
+        <div className="scroll">{table(pick(d.Full), false)}</div>
+      </section>
+      <section className="pn" aria-labelledby="h-pvcempty">
+        <div className="ph"><h2 id="h-pvcempty">Big and barely used</h2><span className="note">{num(d.EmptyN)} under {d.EmptyPct}% and {d.EmptyGiB} GiB or more. Space to give back.</span></div>
+        <div className="scroll">{table(pick(d.Empty), true)}</div>
+      </section>
+    </div>
   );
 }

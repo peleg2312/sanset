@@ -1,4 +1,6 @@
 import "./storage.css";
+import { useState } from "react";
+import { csvName, download, toCSV } from "../csv";
 import { Link } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { api, arrayLabel, bytes, enc, issueText, num, qs, refLink, shortNAA, type Reclaim, type ReclaimItem } from "../api";
@@ -51,9 +53,9 @@ function Example({ text, kind }: { text: string; kind: string }) {
 // A PV row: "Released PV, no pods, last claim ns/name". The claim is what people know it by.
 const pvClaim = (it: ReclaimItem) => (it.Kind === "pv" ? /, last claim (.+)$/.exec(it.Detail)?.[1] ?? "" : "");
 // PowerFlex evidence ends with the volume id: kept in the tooltip, not in the cell.
-const evidence = (it: ReclaimItem) => (it.Kind === "pv" ? it.Detail.replace(/ PV, no pods.*$/, ", no pods") : it.Detail.replace(/, volume id [0-9a-f]+$/i, ""));
+export const reclaimEvidence = (it: ReclaimItem) => (it.Kind === "pv" ? it.Detail.replace(/ PV, no pods.*$/, ", no pods") : it.Detail.replace(/, volume id [0-9a-f]+$/i, ""));
 
-function Obj({ it }: { it: ReclaimItem }) {
+export function ReclaimObj({ it }: { it: ReclaimItem }) {
   if (it.Kind === "pv") {
     const claim = pvClaim(it);
     return (
@@ -81,14 +83,15 @@ function Obj({ it }: { it: ReclaimItem }) {
 // One next step per type for the "Check" rows: the server's reason with counts made general.
 const stepOf = (it: ReclaimItem) => it.Reason.replace(/from \d+ hosts?/, "from the hosts that see it").replace(/\.$/, "");
 
-function toCSV(rows: ReclaimItem[]): string {
-  const esc = (s: string | number) => `"${String(s).replace(/"/g, '""')}"`;
-  return ["type,object,device,where,size_bytes,allocated_bytes,detail,verdict,reason", ...rows.map((r) => [r.Kind, r.Name, r.Ref, r.Where, r.SizeBytes, r.AllocBytes ?? "", r.Detail, r.Safe ? "safe" : "check", r.Reason].map(esc).join(","))].join("\n");
+function reclaimCSV(rows: ReclaimItem[]): string {
+  return toCSV(["type", "object", "device", "where", "size_bytes", "allocated_bytes", "detail", "verdict", "reason"],
+    rows.map((r) => [r.Kind, r.Name, r.Ref, r.Where, r.SizeBytes, r.AllocBytes ?? "", r.Detail, r.Safe ? "safe" : "check", r.Reason]));
 }
 
 export function ReclaimPage() {
   const present = usePresent();
   const [{ kind, safe, offset }, set] = useUrlState({ kind: "", safe: "", offset: 0 });
+  const [exp, setExp] = useState("");
   const q = useQuery({
     queryKey: ["reclaim", kind, safe, offset],
     queryFn: ({ signal }) => api<Reclaim>(`/api/reclaim${qs({ kind, safe, offset, limit: PAGE })}`, signal),
@@ -101,14 +104,16 @@ export function ReclaimPage() {
   // Verdict counts for the chosen type (or all types), for the filter buttons.
   const vc = Object.entries(d.Totals ?? {}).filter(([k]) => !kind || k === kind).reduce((a, [, t]) => ({ n: a.n + t.Count, safe: a.safe + t.Safe }), { n: 0, safe: 0 });
   const exportCSV = async () => {
-    const full = await api<Reclaim>(`/api/reclaim${qs({ kind, safe, limit: 500, offset: 0 })}`);
-    let rows = full.Rows;
-    for (let o = 500; o < full.Total; o += 500) rows = rows.concat((await api<Reclaim>(`/api/reclaim${qs({ kind, safe, limit: 500, offset: o })}`)).Rows);
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([toCSV(rows)], { type: "text/csv" }));
-    a.download = "sanset-reclaim.csv";
-    a.click();
-    URL.revokeObjectURL(a.href);
+    setExp("Exporting…");
+    try {
+      const full = await api<Reclaim>(`/api/reclaim${qs({ kind, safe, limit: 500, offset: 0 })}`);
+      let rows = full.Rows;
+      for (let o = 500; o < full.Total; o += 500) rows = rows.concat((await api<Reclaim>(`/api/reclaim${qs({ kind, safe, limit: 500, offset: o })}`)).Rows);
+      download(csvName("sanset-reclaim"), reclaimCSV(rows));
+      setExp("");
+    } catch (e) {
+      setExp(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
   };
   const pick = (k: string) => set({ kind: k, offset: 0 });
   // Before you reclaim: the first step for each type on this page that needs a check.
@@ -143,7 +148,8 @@ export function ReclaimPage() {
               ))}
             </div>
             {kind && <button type="button" className="linkish" style={{ fontSize: 13 }} onClick={() => pick("")}>All types</button>}
-            <button type="button" className="btn xs" disabled={!d.Total} onClick={exportCSV} title="CSV of the filtered list, for your change process. SANset changes nothing.">Export</button>
+            <button type="button" className="btn xs" disabled={!d.Total || exp === "Exporting…"} onClick={exportCSV} title="CSV of the filtered list, for your change process. SANset changes nothing.">Export</button>
+            {exp && <span className="note" role="status">{exp}</span>}
           </div>
         </div>
         {d.Rows.length === 0 ? (
@@ -156,13 +162,13 @@ export function ReclaimPage() {
               <tbody>
                 {d.Rows.map((it, i) => (
                   <tr key={it.Kind + it.Where + it.Name + i}>
-                    <td><Obj it={it} /></td>
+                    <td><ReclaimObj it={it} /></td>
                     <td>{it.Where ? arrayLabel(it.Where) : <span className="muted">not polled</span>}</td>
                     <td className="n" title={`${it.AllocBytes != null ? `${bytes(it.AllocBytes)} allocated` : "allocated not reported"}, ${it.SizeBytes ? `${bytes(it.SizeBytes)} provisioned` : "size unknown"}`}>
                       {it.AllocBytes != null ? bytes(it.AllocBytes) : <span className="muted">–</span>}
                       <span className="sub">{it.SizeBytes ? `of ${bytes(it.SizeBytes)}` : "size n/a"}</span>
                     </td>
-                    <td title={it.Detail}>{evidence(it)}</td>
+                    <td title={it.Detail}>{reclaimEvidence(it)}</td>
                     <td title={it.Reason}>{/* Most rows need a check, so Check stays neutral and Safe is the one that stands out. */}
                       {it.Safe ? <span className="tag ok">Safe</span> : it.Detail.startsWith("replicated") ? <span className="tag crit">Replicated</span> : <span className="tag info">Check</span>}</td>
                   </tr>

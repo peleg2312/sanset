@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,7 +50,8 @@ type MCPClient struct {
 	tools     []RemoteTool
 	toolsAt   time.Time
 	toolsErr  error
-	window    []time.Time // call starts in the last minute
+	listing   *toolsFlight // the tools/list in flight, shared by every caller
+	window    []time.Time  // call starts in the last minute
 	pause     time.Time
 	slow      float64 // share of the rate allowed, 1 = full
 	lastBusy  time.Time
@@ -204,6 +206,10 @@ func (c *MCPClient) post(ctx context.Context, method string, params any, notify 
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			ue.URL = SafeURL(ue.URL) // a token in the query or user info never reaches a log, screen or the model
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
@@ -374,8 +380,18 @@ func (c *MCPClient) try(ctx context.Context, method string, params any) (json.Ra
 	return c.post(ctx, method, params, false)
 }
 
+// toolsFlight is one tools/list run that every concurrent caller waits on.
+type toolsFlight struct {
+	done  chan struct{}
+	tools []RemoteTool
+	err   error
+}
+
 // Tools lists the server's tools, each judged by the read-only guard and
-// the deny list. The list is kept an hour (failures 5 minutes).
+// the deny list. The list is kept an hour (failures 5 minutes). One list
+// runs at a time, detached from the caller: a page that closes or a short
+// wait does not cancel it (and its cancel is never kept as the server's
+// answer for 5 minutes), and ten pages opening at once cost one call.
 func (c *MCPClient) Tools(ctx context.Context) ([]RemoteTool, error) {
 	c.mu.Lock()
 	if !c.toolsAt.IsZero() && (time.Since(c.toolsAt) < time.Hour && c.toolsErr == nil || time.Since(c.toolsAt) < 5*time.Minute) {
@@ -383,7 +399,35 @@ func (c *MCPClient) Tools(ctx context.Context) ([]RemoteTool, error) {
 		c.mu.Unlock()
 		return t, err
 	}
+	f := c.listing
+	if f == nil {
+		f = &toolsFlight{done: make(chan struct{})}
+		c.listing = f
+		go c.listTools(f)
+	}
 	c.mu.Unlock()
+	select {
+	case <-f.done:
+		return f.tools, f.err
+	case <-ctx.Done():
+		return nil, fmt.Errorf("brain server %s: its tool list is still being read: %w", c.Name, ctx.Err())
+	}
+}
+
+func (c *MCPClient) listTools(f *toolsFlight) {
+	all, err := c.fetchTools(context.Background()) // rpc bounds it to 45 s
+	var busy *BusyError
+	c.mu.Lock()
+	if !errors.As(err, &busy) && !strings.Contains(fmt.Sprint(err), "budget") { // busy or over budget: not kept, a later try may pass
+		c.tools, c.toolsErr, c.toolsAt = all, err, time.Now()
+	}
+	c.listing = nil
+	c.mu.Unlock()
+	f.tools, f.err = all, err
+	close(f.done)
+}
+
+func (c *MCPClient) fetchTools(ctx context.Context) ([]RemoteTool, error) {
 	var all []RemoteTool
 	var cursor string
 	var err error
@@ -416,14 +460,26 @@ func (c *MCPClient) Tools(ctx context.Context) ([]RemoteTool, error) {
 			t.Hidden = "switched off in Settings"
 		}
 	}
-	var busy *BusyError
-	if errors.As(err, &busy) || strings.Contains(fmt.Sprint(err), "budget") {
-		return nil, err // not cached: a later try may pass
+	if err != nil {
+		return nil, err
 	}
-	c.mu.Lock()
-	c.tools, c.toolsErr, c.toolsAt = all, err, time.Now()
-	c.mu.Unlock()
-	return all, err
+	return all, nil
+}
+
+// SafeURL drops the query and any user info (a token could hide there).
+func SafeURL(s string) string {
+	if s == "" {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return "(no usable url)"
+	}
+	q := ""
+	if u.RawQuery != "" {
+		q = "?…"
+	}
+	return u.Scheme + "://" + u.Host + u.Path + q
 }
 
 // Call runs one tool when the guard lets it; the answer is the tool's text.

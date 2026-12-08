@@ -8,12 +8,12 @@ groups:
     rules:
       - annotations:
           description: The collector cannot read this source. Pages show older numbers for everything behind it. Check the Sources page for the error.
-          summary: '{{ $labels.source }} {{ $labels.instance }}: no successful pull for over 15 minutes'
+          summary: '{{ $labels.source }} {{ $labels.instance }}: no successful pull for 3 intervals'
         condition: C
         data:
           - datasourceUid: sanset-vm
             model:
-              expr: time() - max by (source, instance) (sanset_source_last_success_timestamp)
+              expr: (time() - max by (source, instance) (sanset_source_last_success_timestamp)) / (max by (source, instance) (clamp_min(3 * sanset_pull_interval_seconds, 900)) or max by (source, instance) (sanset_source_last_success_timestamp) * 0 + 900)
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -37,7 +37,7 @@ groups:
               conditions:
                 - evaluator:
                     params:
-                      - 900
+                      - 1
                     type: gt
               expression: B
               refId: C
@@ -937,6 +937,52 @@ groups:
         title: SansetPowerFlexVolumeSlow
         uid: sanset-powerflexvolumeslow
       - annotations:
+          description: 'Write latency is more than 3 spreads above the same hour over the last 5 weeks (and over 5 ms). Backup windows and month-end runs are part of the normal. kind: sg, pflex, ontap or vm.'
+          summary: '{{ $labels.kind }} {{ $labels.system }} {{ $labels.id }}: latency off its normal for this hour of the week'
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: max by (kind, system, id) (last_over_time(sanset_anomaly_score[10m]))
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 3
+                    type: gt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 15m
+        isPaused: false
+        labels:
+          severity: warning
+          team: san
+        noDataState: OK
+        title: SansetOffHourOfWeekNormal
+        uid: sanset-offhourofweeknormal
+      - annotations:
           description: Part of the pool has one copy only (an SDS or disk is gone). A rebuild is running or waiting; a second failure now loses data.
           summary: 'PowerFlex {{ $labels.system }} pool {{ $labels.pool }}: data without a second copy'
         condition: C
@@ -1080,6 +1126,98 @@ groups:
         title: SansetPoolFilling
         uid: sanset-poolfilling
       - annotations:
+          description: The pool grew at least 5 TiB or 3% of its size in 3 hours, 4x its usual growth. SANset's Capacity page shows who grew it.
+          summary: '{{ $labels.array }} {{ $labels.pool }}: grew suddenly in the last 3 hours'
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: max by (platform, array, pool) (last_over_time(sanset_capacity_surge[2h]))
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 0m
+        isPaused: false
+        labels:
+          severity: warning
+          team: san
+        noDataState: OK
+        title: SansetPoolSurge
+        uid: sanset-poolsurge
+      - annotations:
+          description: 'The filesystem inside the claim is nearly full. The array may show plenty of room: grow the claim or clean up in the application.'
+          summary: 'OpenShift {{ $labels.instance }} {{ $labels.namespace }}/{{ $labels.pvc }}: filesystem over 90% full'
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: max by (instance, namespace, pvc) (last_over_time(sanset_pvc_used_bytes[1h]) / last_over_time(sanset_pvc_capacity_bytes[1h])) * 100
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 90
+                    type: gt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 30m
+        isPaused: false
+        labels:
+          severity: warning
+          team: san
+        noDataState: OK
+        title: SansetPVCAlmostFull
+        uid: sanset-pvcalmostfull
+      - annotations:
           description: Little headroom left, whatever the growth rate.
           summary: '{{ $labels.array }} {{ $labels.pool }}: over 90% used'
         condition: C
@@ -1125,3 +1263,100 @@ groups:
         noDataState: OK
         title: SansetPoolAlmostFull
         uid: sanset-poolalmostfull
+  - folder: SANset
+    interval: 1m
+    name: sanset-incidents
+    orgId: 1
+    rules:
+      - annotations:
+          description: SANset grouped problems that started together on this part of the SAN (Incidents page). Open the incident for its signals and blast radius.
+          summary: Incident {{ $labels.incident }} on {{ $labels.kind }}{{ if $labels.element }} {{ $labels.element }}{{ end }}
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: max by (incident, kind, element) (last_over_time(sanset_incident_open{severity="crit"}[10m]))
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 0m
+        isPaused: false
+        labels:
+          severity: critical
+          team: san
+        noDataState: OK
+        title: SansetIncidentCritical
+        uid: sanset-incidentcritical
+      - annotations:
+          description: SANset grouped problems that started together on this part of the SAN (Incidents page).
+          summary: Incident {{ $labels.incident }} on {{ $labels.kind }}{{ if $labels.element }} {{ $labels.element }}{{ end }}
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: max by (incident, kind, element) (last_over_time(sanset_incident_open{severity!="crit"}[10m]))
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 10m
+        isPaused: false
+        labels:
+          severity: warning
+          team: san
+        noDataState: OK
+        title: SansetIncident
+        uid: sanset-incident

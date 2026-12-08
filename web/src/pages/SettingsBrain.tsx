@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { useUnsaved } from "./useUnsaved";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, bytes, fmtDateTime, num, postJSON } from "../api";
 
@@ -82,6 +83,7 @@ export function BrainTab({ v, ro, demo, save, reset }: { v: BrainSetting; ro: bo
 
   const set = (p: Partial<BrainSetting>) => setD({ ...d, ...p });
   const dirty = !same(d, v);
+  useUnsaved("brain", dirty && !ro);
   const key = JSON.stringify([d, token]);
   const discard = () => { setD(v); setDocsText((v.docs ?? []).join(", ")); };
   const txt = (k: "gitlab_url" | "project" | "ref" | "plugin" | "ca_file", ph: string) => (
@@ -332,12 +334,12 @@ function Servers({ b, ro, d, setServers }: { b: BrainView; ro: boolean; d: Brain
                 <tr key={s.name} className={p.disabled ? "off" : ""}>
                   <td><button className="set-sw" role="switch" aria-checked={!p.disabled} aria-label={`${p.disabled ? "Turn on" : "Turn off"} ${s.name}`} disabled={ro} onClick={() => upd(s.name, { disabled: !p.disabled })}><i /></button></td>
                   <td><b>{s.name}</b>{s.description && <div className="muted br-sub">{s.description}</div>}</td>
-                  <td className="mono br-url">{s.url || <span className="muted">{s.type}</span>}</td>
+                  <td className="mono br-url" title={s.url}>{s.url || <span className="muted">{s.type}</span>}</td>
                   <td>{s.use ? <span className="tag ok">yes</span> : <span className="tag info" title={s.why}>no</span>}{!s.use && s.why && <div className="muted br-sub">{s.why}</div>}</td>
                   <td className="n">{numIn(s.name, "calls_per_minute", 120, s.policy.calls_per_minute || 30, "Calls per minute")}</td>
                   <td className="n">{numIn(s.name, "max_concurrent", 4, s.policy.max_concurrent || 2, "Most at once")}</td>
                   <td className="n">{s.per_minute}/min</td>
-                  <td className="br-stats">
+                  <td className="br-stats"><div>
                     {x ? (<>
                       <span>{num(x.Calls)} calls</span>
                       {x.Errors > 0 && <span className="tag crit">{num(x.Errors)} errors</span>}
@@ -345,7 +347,7 @@ function Servers({ b, ro, d, setServers }: { b: BrainView; ro: boolean; d: Brain
                       {x.BreakerOpen && <span className="tag crit">paused after errors</span>}
                       {x.LastError && <div className="muted br-sub" title={x.LastError}>last error: {x.LastError}</div>}
                     </>) : <span className="muted">not called</span>}
-                  </td>
+                  </div></td>
                 </tr>);
             })}
           </tbody>

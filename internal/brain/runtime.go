@@ -171,12 +171,12 @@ func (r *Runtime) Fetched() (time.Time, string) {
 }
 
 // Follow reads the collector's /brain.json every 30 seconds (ETag: an
-// unchanged brain is a 304). token reads the GitLab token for the access key.
-func (r *Runtime) Follow(ctx context.Context, collectorURL string, token func() string) {
+// unchanged brain is a 304). key gives the access key now (Key).
+func (r *Runtime) Follow(ctx context.Context, collectorURL string, key func() string) {
 	hc := &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: nil}}
 	for {
 		if r.Config().On() && !r.Config().Demo {
-			r.fetch(ctx, hc, strings.TrimRight(collectorURL, "/")+"/brain.json", token())
+			r.fetch(ctx, hc, strings.TrimRight(collectorURL, "/")+"/brain.json", key())
 		}
 		select {
 		case <-ctx.Done():
@@ -186,9 +186,9 @@ func (r *Runtime) Follow(ctx context.Context, collectorURL string, token func() 
 	}
 }
 
-func (r *Runtime) fetch(ctx context.Context, hc *http.Client, u, tok string) {
+func (r *Runtime) fetch(ctx context.Context, hc *http.Client, u, key string) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if k := AccessKey(tok); k != "" {
+	if k := key; k != "" {
 		req.Header.Set("Authorization", "Bearer "+k)
 	}
 	r.mu.RLock()
@@ -263,7 +263,8 @@ func (r *Runtime) Servers() []ServerView {
 	for _, s := range r.st.Bundle.Servers {
 		p := r.cfg.Server(s.Name)
 		v := ServerView{Server: s, Policy: p}
-		v.Server.Headers = nil // tokens never leave the api
+		v.Server.Headers = nil        // tokens never leave the api
+		v.Server.URL = SafeURL(s.URL) // nor one in the address (?token=, user:pass@)
 		switch {
 		case isSelf(s):
 			v.Why = "this is SANset itself; its tools are already there"

@@ -6,6 +6,10 @@
 .set-mode.ro { background: #f3ebe2; color: var(--ink-2); border-color: var(--line); }
 .set-why { margin: 0; font-size: 13.5px; color: var(--ink-2); padding: 8px 12px; border-left: 3px solid var(--warning); background: #fdf6e8; border-radius: 0 6px 6px 0; }
 .set .tabs button { display: inline-flex; align-items: center; gap: 2px; }
+/* Nine tabs fit one line from 1180 px wide (Windows at 125-150%): less padding than other pages' tabs. */
+.set .tabs { gap: 0; }
+.set .tabs button { padding: 8px 11px; }
+.set-mode.soon { background: #fdf6e8; color: var(--warning); border-color: #ecd9b0; }
 .set-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--fabric-b); margin-left: 6px; }
 .set-body { display: flex; flex-direction: column; gap: 14px; }
 .set .pn { position: relative; }
@@ -86,7 +90,7 @@
 .set-bar .btn.primary:hover { color: var(--ink); }
 @keyframes set-bar { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 .set .filters { padding: 10px 16px; border-bottom: 1px solid var(--line-2); }
-.set .filters { flex-wrap: nowrap; align-items: center; }
+.set .filters { flex-wrap: wrap; align-items: center; }
 .set .filters .inp { flex: 0 1 200px; min-width: 120px; }
 .set .filters .seg { flex: 0 0 auto; }
 .set-src td:last-child { text-align: right; }
@@ -210,13 +214,14 @@
 .br-facts dd { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
 .br-commit { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin: 0; padding: 8px 16px 14px; font-size: 13.5px; }
 .br-lay { margin: 0 0 6px; }
-.br-tbl td { padding: 6px 10px; font-size: 13.5px; vertical-align: top; }
+.br-tbl td, .br-tbl th { padding: 6px 8px; } .br-tbl td { font-size: 13.5px; vertical-align: top; }
 .br-tbl th { position: static; }
 .br-tbl tr.off td:not(:first-child) { color: var(--muted); }
-.br-sub { font-size: 12px; margin-top: 2px; max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.br-url { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.br-sub { font-size: 12px; margin-top: 2px; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.br-url { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .br-num { width: 72px; text-align: right; }
-.br-stats { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; }
+/* A flex box inside the cell, not on the td: a flex td leaves the table grid and spilled past the panel. */
+.br-stats > div { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; }
 .br-stats .br-sub { flex-basis: 100%; }
 .br-cmd { white-space: pre-wrap; word-break: break-all; }
 .br-files { list-style: none; margin: 0; padding: 4px 16px 10px; }

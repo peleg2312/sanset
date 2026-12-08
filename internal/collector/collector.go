@@ -194,6 +194,8 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 		live: liveMetrics{tee: tee, routes: &metrics.Routes{}}}
 	c.applyMetrics(cfg)
 	c.brain = brain.NewSyncer(filepath.Join(filepath.Dir(cfg.Collector.TopologyPath), "brain.json"), cfg.Brain)
+	// No GitLab token: the access key comes from the session key (brain.Key).
+	c.brain.SharedKeyFile = cfg.API.Auth.SessionKeyFile
 	return c, nil
 }
 
@@ -275,6 +277,17 @@ func (c *Collector) lead(ctx context.Context) {
 	c.lv.Reset()
 	c.setLeading(true)
 	defer c.setLeading(false)
+	// Runs after every job has stopped (defers run last-in first-out): a
+	// standby must not keep exporting its last term's per-source values.
+	defer func() {
+		c.srcMu.Lock()
+		names := c.active
+		c.active = nil
+		c.srcMu.Unlock()
+		for _, n := range names {
+			metrics.ForgetInstance(n)
+		}
+	}()
 	var wg sync.WaitGroup
 	start := func(ctx context.Context, name string, interval, offset time.Duration, job sched.Job) {
 		wg.Add(1)
@@ -307,7 +320,8 @@ func (c *Collector) lead(ctx context.Context) {
 				r.cancel()
 				delete(jobs, name)
 				if !ok {
-					c.lv.DropInstance(name) // a removed source's values stop now
+					c.lv.DropInstance(name)      // a removed source's values stop now
+					metrics.ForgetInstance(name) // and its pull metrics leave /metrics
 				}
 				slog.Info("source stopped", "source", name, "reason", map[bool]string{true: "changed", false: "removed"}[ok])
 			}
@@ -394,6 +408,8 @@ func (c *Collector) lead(ctx context.Context) {
 		}
 		q.Routes = c.live.routes // Harvest reads go to Harvest's own database when one is set
 		start(ctx, "insights", 15*time.Minute, 7*time.Minute, c.insightsJob(q))
+		start(ctx, "anomaly", 5*time.Minute, 4*time.Minute, c.anomalyJob(q))
+		start(ctx, "capacity-surge", time.Hour, 9*time.Minute, c.surgeJob(q))
 		// NetApp inventory: Harvest's LUN and volume labels, hourly, for the topology.
 		// It also runs once at start: on the hourly grid alone, a fresh install
 		// would show no NetApp for up to an hour.
@@ -406,6 +422,9 @@ func (c *Collector) lead(ctx context.Context) {
 			}
 		}()
 		start(ctx, "ontap-inventory", time.Hour, 0, oj)
+		// ONTAP EMS events (Harvest's EMS collector, docs/ems.md): one bounded
+		// read of the database every 15 minutes, saved for the change history.
+		start(ctx, "ontap-ems", 15*time.Minute, 2*time.Minute, emsJob(q, c.cfg.Collector.InventoryDir))
 	}
 	start(ctx, "harvest-exporters", time.Minute, 15*time.Second, c.harvestScrapeJob(exporterClient))
 	// The team brain from GitLab: its own timer (brain.every) and Sync now.
@@ -414,6 +433,15 @@ func (c *Collector) lead(ctx context.Context) {
 		defer wg.Done()
 		c.brain.Run(ctx)
 	}()
+	// Self metrics (pull, last success, gaps, leader) reach the built-in
+	// VictoriaMetrics through vmagent's scrape; an external one set on the
+	// Settings screen gets them from here, once a minute, from the leader only.
+	start(ctx, "self-metrics-extra", time.Minute, 20*time.Second, func(ctx context.Context, now time.Time) error {
+		if c.live.tee.Extra() != "" {
+			c.live.tee.WriteExtra(metrics.SelfSamples(now))
+		}
+		return nil
+	})
 	reemit := c.cfg.Collector.Reemit.Duration
 	start(ctx, "reemit", reemit, reemit/2, func(ctx context.Context, now time.Time) error {
 		s := c.lv.Reemit(now, reemit)
@@ -511,7 +539,10 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col := ocp.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
-			return c.store(ctx, nil, r.State, r.Pull, err, nil)
+			// PVC fullness is read every 15 minutes: re-emitted until the next read.
+			return c.store(ctx, nil, append(r.State, r.Perf...), r.Pull, err, func() {
+				c.lv.ObserveStateFor(r.Perf, 3*ocp.PVCStatsEvery)
+			})
 		}, nil, nil
 	case config.TypeKuparashit:
 		cl, err := kupapi.New(src, nil)
@@ -571,20 +602,32 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 		metrics.Self.GetOrCreateCounter(fmt.Sprintf(`sanset_sink_errors_total{source=%q,instance=%q}`, pull.Source, pull.Instance)).Inc()
 		slog.Error("sink write failed; the window is asked again next cycle", "source", pull.Source, "instance", pull.Instance, "samples", len(all), "err", werr)
 	}
-	metrics.RecordPull(pull)
+	// A job stopped mid-cycle (source removed or changed, leadership lost)
+	// records nothing: its metrics were just dropped (ForgetInstance) and must
+	// not come back frozen. A cycle that only ran out of time still records.
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		if pull.Interval == 0 {
+			pull.Interval = c.sourceInterval(pull.Instance)
+		}
+		metrics.RecordPull(pull)
+	}
 	return breakerErr(cycleErr, pull.Progress)
 }
 
 // stateTTL is how long a source's state values are re-emitted after their
 // last observation: 3 of its intervals, at least the LastValues default.
 func (c *Collector) stateTTL(instance string) time.Duration {
-	ttl := c.lv.StateTTL
+	return max(c.lv.StateTTL, 3*c.sourceInterval(instance))
+}
+
+// sourceInterval is the configured interval of the named source, or 0.
+func (c *Collector) sourceInterval(instance string) time.Duration {
 	for _, src := range c.sources() {
 		if src.Name == instance {
-			ttl = max(ttl, 3*src.Interval.Duration)
+			return src.Interval.Duration
 		}
 	}
-	return ttl
+	return 0
 }
 
 // breakerErr decides how a cycle error counts for the source breaker. A
@@ -660,6 +703,7 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		configured := c.names
 		c.srcMu.Unlock()
 		in = in.Only(configured)
+		in.MinQueueDepth = c.cfg.Collector.MinQueueDepth
 		for _, s := range c.sources() { // each configured OpenShift cluster must be read for "safe"
 			if s.Type == config.TypeOCP {
 				in.OCPExpected = append(in.OCPExpected, s.Name)
@@ -697,12 +741,18 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		for name, v := range map[string]int{"vcenters": st.VCenters, "hosts": st.Hosts, "vms": st.VMs, "datastores": st.Datastores, "luns": st.LUNs, "issues": st.Issues, "switches": st.Switches, "fabric_logins": st.Logins, "zones": st.Zones, "powerflex_volumes": st.PFVolumes, "ocp_pvs": st.PVs} {
 			state = append(state, metrics.NewSample("sanset_topology_objects", float64(v), now, metrics.L("kind", name)))
 		}
-		err = c.store(ctx, nil, state, metrics.PullResult{Source: "kuparashit", Instance: dir, Duration: st.Duration, Objects: st.VMs + st.Hosts + st.LUNs, Progress: 1, OK: true}, nil, nil)
+		err = c.store(ctx, nil, state, metrics.PullResult{Source: "kuparashit", Instance: dir, Duration: st.Duration, Objects: st.VMs + st.Hosts + st.LUNs, Progress: 1, OK: true,
+			Interval: exportsInterval}, nil, nil)
 		// The counts change only with a rebuild: keep them for the whole re-emit reach.
 		c.lv.ObserveStateFor(state, c.cfg.Collector.RefillMax.Duration)
 		return err
 	}
 }
+
+// exportsInterval stands for the interval of the kuparashit export files,
+// which rebuild only when they change: 3 of them (8 hours) without a
+// rebuild is stale, as on the Sources page ("on change").
+const exportsInterval = 8 * time.Hour / 3
 
 // inventoryWait bounds how long a topology without kuparashit waits for the
 // first source inventory: sources that never answer still get an (empty) topology.
@@ -929,6 +979,40 @@ func ontapJob(q ontap.Querier, dir string) sched.Job {
 	}
 }
 
+// emsJob saves the storage EMS events Harvest exported (docs/ems.md) to the
+// inventory dir, merged with the saved ones and resolved to LUN devices; the
+// next topology build adds the new ones to the change history. The first
+// read covers ontap.EMSKeep, later ones the last 24 hours (bookends that
+// clear later update the saved event). Saving does not trigger a build.
+func emsJob(q ontap.Querier, dir string) sched.Job {
+	return func(ctx context.Context, now time.Time) error {
+		old, err := ontap.LoadEvents(dir)
+		if err != nil {
+			old = nil // a broken file is replaced
+		}
+		from := now.Add(-ontap.EMSKeep)
+		var prev []ontap.Event
+		if old != nil {
+			prev = old.Events
+			if now.Sub(old.Collected) < 23*time.Hour {
+				from = now.Add(-24 * time.Hour)
+			}
+		}
+		cur, err := ontap.ReadEvents(ctx, q, from, now)
+		if err != nil {
+			return err
+		}
+		inv, _ := ontap.Load(dir)
+		ontap.Resolve(cur, inv)
+		all := ontap.MergeEvents(prev, cur, now)
+		metrics.Gauge("sanset_ontap_ems_events", float64(len(all)))
+		if len(all) == 0 && old == nil {
+			return nil
+		}
+		return ontap.SaveEvents(dir, &ontap.EventsFile{Collected: now.UTC(), Events: all})
+	}
+}
+
 // Baseline intervals: normal, and while history is young.
 const (
 	baselineEvery      = 6 * time.Hour
@@ -977,6 +1061,70 @@ func (c *Collector) insightsJob(q *metrics.VMClient) sched.Job {
 			c.lv.ObserveStateFor(all[nb:], 45*time.Minute)
 		}
 		return errors.Join(errs...)
+	}
+}
+
+// anomalyJob keeps the hour-of-week normals (recomputed when the hour
+// changes: about 40 one-hour reads) and scores the latency now against them
+// every 5 minutes (one read per family), for Grafana and Insights.
+func (c *Collector) anomalyJob(q *metrics.VMClient) sched.Job {
+	var hour time.Time
+	var idx map[string]api.Normal
+	var unsent []metrics.Sample // this hour's normals not stored yet
+	return func(ctx context.Context, now time.Time) error {
+		th := c.cfg.API.Thresholds
+		var errs []error
+		if h := now.Truncate(time.Hour); !h.Equal(hour) {
+			nctx, cancel := context.WithTimeout(ctx, BaselineTimeout)
+			ns, learning, err := api.SeasonalNormals(nctx, q, h, &th)
+			cancel()
+			errs = append(errs, err)
+			if err == nil || len(ns) > 0 {
+				hour, idx, unsent = h, api.NormalIndex(ns), api.NormalSamples(ns, h)
+			}
+			metrics.Gauge("sanset_anomaly_normals", float64(len(ns)))
+			metrics.Gauge("sanset_anomaly_learning", float64(learning))
+		}
+		// A failed store is retried on every run (5 minutes) until it
+		// works or the hour turns, without reading the normals again: the
+		// hour's chart band and Grafana's anomaly rule are not blank for an hour.
+		if len(unsent) > 0 {
+			if werr := c.sink.Write(ctx, unsent); werr != nil {
+				errs = append(errs, fmt.Errorf("store normals (retried next run): %w", werr))
+			} else {
+				c.lv.ObserveStateFor(unsent, 75*time.Minute)
+				unsent = nil
+			}
+		}
+		if len(idx) == 0 {
+			return errors.Join(errs...)
+		}
+		sc, off, err := api.AnomalyScores(ctx, q, idx, now, &th)
+		errs = append(errs, err)
+		metrics.Gauge("sanset_anomaly_off_normal", float64(off))
+		if len(sc) > 0 {
+			if werr := c.sink.Write(ctx, sc); werr != nil {
+				return werr
+			}
+			c.lv.ObserveStateFor(sc, 15*time.Minute)
+		}
+		return errors.Join(errs...)
+	}
+}
+
+// surgeJob checks every pool for a capacity surge once an hour and writes
+// the 3-hour growth and the surge flag (api.SurgeSamples) for Grafana.
+func (c *Collector) surgeJob(q *metrics.VMClient) sched.Job {
+	return func(ctx context.Context, now time.Time) error {
+		th := c.cfg.API.Thresholds
+		ss, err := api.SurgeSamples(ctx, q, now, &th)
+		if len(ss) > 0 {
+			if werr := c.sink.Write(ctx, ss); werr != nil {
+				return werr
+			}
+			c.lv.ObserveStateFor(ss, 75*time.Minute)
+		}
+		return err
 	}
 }
 

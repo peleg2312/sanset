@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/pem"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -234,5 +235,62 @@ func TestBusyAnswerSlowsWholeSource(t *testing.T) {
 				t.Fatal("no slow window")
 			}
 		})
+	}
+}
+
+// TestBodyIdleTimeout: a slow answer that keeps sending finishes however long
+// it takes; one that stops sending fails after BodyIdleTimeout and is tried
+// again (a GET), not held until the cycle's deadline.
+func TestBodyIdleTimeout(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		fl := w.(http.Flusher)
+		w.Write([]byte(`{"items":[`))
+		fl.Flush()
+		for i := 0; i < 8; i++ { // 8 x 60 ms: far longer than the idle limit in total
+			time.Sleep(60 * time.Millisecond)
+			if i > 0 {
+				w.Write([]byte(","))
+			}
+			w.Write([]byte(strconv.Itoa(i)))
+			fl.Flush()
+		}
+		if r.URL.Path == "/stall" && n == 1 {
+			select { // stops sending, keeps the connection open
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+			}
+			return
+		}
+		w.Write([]byte(`]}`))
+	}))
+	defer srv.Close()
+	c, err := New(Options{BaseURL: srv.URL, Retries: 1, BodyIdleTimeout: 200 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct{ Items []int }
+	t0 := time.Now()
+	if err := c.GetJSON(context.Background(), "/slow", &v); err != nil || len(v.Items) != 8 {
+		t.Fatalf("slow but steady: %v %v", err, v.Items)
+	}
+	if d := time.Since(t0); d < 400*time.Millisecond {
+		t.Fatalf("answer took %s, want the slow server's pace", d)
+	}
+	calls.Store(0)
+	v.Items = nil
+	t0 = time.Now()
+	if err := c.GetJSON(context.Background(), "/stall", &v); err != nil || len(v.Items) != 8 {
+		t.Fatalf("stalled then retried: %v %v", err, v.Items)
+	}
+	if calls.Load() != 2 || time.Since(t0) > 4*time.Second {
+		t.Fatalf("calls %d in %s", calls.Load(), time.Since(t0))
+	}
+	c.opt.Retries = 0
+	calls.Store(0)
+	err = c.GetJSON(context.Background(), "/stall", &v)
+	if !errors.Is(err, ErrStalled) {
+		t.Fatalf("stalled: %v", err)
 	}
 }

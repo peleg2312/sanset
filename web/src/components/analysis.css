@@ -1,0 +1,11 @@
+/* Peer outliers, what the slow VMs share, who is hurting it (components/Analysis.tsx). */
+.an-rows { list-style: none; margin: 0; padding: 2px 16px; }
+.an-rows li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--line-2); font-size: 14px; }
+.an-rows li:last-child { border-bottom: 0; }
+.an-rows .sv { align-self: start; margin-top: 2px; }
+.an-r { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.an-bars { display: grid; gap: 2px; width: 120px; }
+.an-bars i { display: block; height: 6px; border-radius: 3px; background: var(--critical); }
+.an-bars i.all { background: var(--line); }
+.an-verdict { padding: 10px 16px 0; margin: 0; font-size: 14px; color: var(--ink-2); line-height: 1.5; }
+.an-foot { padding: 8px 16px 12px; }

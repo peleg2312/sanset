@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/config"
 )
 
@@ -61,6 +62,10 @@ type SourceSetting struct {
 	ESXPath     string `json:"esx_path"`
 	VMsPath     string `json:"vms_path"`
 	DSPath      string `json:"ds_path"`
+	// Was is the name the source had when the screen loaded it, so a
+	// rename keeps the fields the screen does not show (Aria stat keys,
+	// MDS commands, budget retries, TLS server name...). Empty: new.
+	Was string `json:"was,omitempty"`
 }
 
 func toSetting(s config.Source) SourceSetting {
@@ -68,7 +73,7 @@ func toSetting(s config.Source) SourceSetting {
 		PasswordEnv: s.PasswordEnv, AuthSource: s.AuthSource, CAFile: s.CAFile, Insecure: s.InsecureSkipVerify,
 		Disabled: s.Disabled, MaxSessions: s.Budget.MaxSessions, MaxCallsPerSecond: s.Budget.MaxCallsPerSecond,
 		Fabric: s.MDS.Fabric, Zones: s.MDS.Zones, Arrays: s.Unisphere.Arrays, UCSMode: s.UCS.Mode,
-		TokenFile: s.TokenFile, TokenEnv: s.TokenEnv, TokenHeader: s.Kup.TokenHeader, ESXPath: s.Kup.ESXPath, VMsPath: s.Kup.VMsPath, DSPath: s.Kup.DSPath}
+		TokenFile: s.TokenFile, TokenEnv: s.TokenEnv, TokenHeader: s.Kup.TokenHeader, ESXPath: s.Kup.ESXPath, VMsPath: s.Kup.VMsPath, DSPath: s.Kup.DSPath, Was: s.Name}
 	if s.Interval.Duration > 0 {
 		out.Interval = shortDur(s.Interval.Duration)
 	}
@@ -127,8 +132,11 @@ type fixedSetting struct {
 }
 
 type settingsResp struct {
-	CanEdit    bool                 `json:"can_edit"`
-	Why        string               `json:"why,omitempty"` // why not
+	CanEdit bool   `json:"can_edit"`
+	Why     string `json:"why,omitempty"` // why not
+	// EditUntil: when this person's settings rights end (unix ms; admins
+	// keep them auth.AdminFor after sign-in). 0: no such end.
+	EditUntil  int64                `json:"edit_until,omitempty"`
 	Demo       bool                 `json:"demo"`
 	Where      string               `json:"where"`
 	Version    string               `json:"version"`
@@ -180,6 +188,19 @@ func (s *Server) canEditSettings(r *http.Request) (bool, string, string) {
 	return false, "Set sign-in first (Sign-in tab). Then admins can change settings.", user
 }
 
+// editUntil is when the caller's settings rights end: an admin's last
+// auth.AdminFor after sign-in (0 when they do not end, or cannot edit).
+func (s *Server) editUntil(r *http.Request, can bool) int64 {
+	if !can || s.Auth == nil || s.Settings.Demo || s.Settings.Editors == config.EditorsEveryone {
+		return 0
+	}
+	ses, ok := s.Auth.Session(r)
+	if !ok || !ses.Admin || ses.Issued == 0 {
+		return 0
+	}
+	return time.UnixMilli(ses.Issued).Add(auth.AdminFor).UnixMilli()
+}
+
 func (s *Server) readSettings(ctx context.Context) (*config.Config, *config.Overlay, string, error) {
 	base, err := s.Settings.Base()
 	if err != nil {
@@ -199,7 +220,7 @@ func (s *Server) readSettings(ctx context.Context) (*config.Config, *config.Over
 func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.Overlay, ver string) *settingsResp {
 	sc := s.Settings
 	can, why, _ := s.canEditSettings(r)
-	out := &settingsResp{CanEdit: can, Why: why, Demo: sc.Demo, Where: sc.Store.Where(), Version: ver,
+	out := &settingsResp{CanEdit: can, Why: why, EditUntil: s.editUntil(r, can), Demo: sc.Demo, Where: sc.Store.Where(), Version: ver,
 		Changed: ov.Sections(), Defaults: config.DefaultThresholds, History: []config.Change{}, Metrics: buildMetricsView(base, ov)}
 	raw := ov.Apply(base)
 	eff, err := config.Effective(raw)
@@ -418,16 +439,28 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 		for i := range before.Sources {
 			prev[before.Sources[i].Name] = &before.Sources[i]
 		}
-		out := make([]config.Source, 0, len(in))
+		names := map[string]bool{}
 		for _, si := range in {
-			src, err := fromSetting(si, prev[si.Name])
+			names[strings.TrimSpace(si.Name)] = true
+		}
+		out := make([]config.Source, 0, len(in))
+		renamed := map[string]string{} // new name -> old name
+		for _, si := range in {
+			p := prev[si.Name]
+			// A renamed source keeps what the screen does not show. Not
+			// when another source now has the old name: that one keeps it.
+			if w := si.Was; w != "" && w != strings.TrimSpace(si.Name) && prev[w] != nil && !names[w] {
+				p = prev[w]
+				renamed[strings.TrimSpace(si.Name)] = w
+			}
+			src, err := fromSetting(si, p)
 			if err != nil {
 				return "", err
 			}
 			out = append(out, src)
 		}
 		ov.Sources = &out
-		return diffSources(before.Sources, out), nil
+		return diffSources(before.Sources, out, renamed), nil
 	case "owners":
 		if reset {
 			if ov.Owners == nil {
@@ -535,16 +568,22 @@ func plural(n int) string {
 	return "s"
 }
 
-func diffSources(old, cur []config.Source) string {
+func diffSources(old, cur []config.Source, renamed map[string]string) string {
 	om := map[string]config.Source{}
 	for _, s := range old {
 		om[s.Name] = s
 	}
-	var added, changed, paused, resumed []string
+	var added, changed, paused, resumed, moved []string
 	seen := map[string]bool{}
 	for _, s := range cur {
 		seen[s.Name] = true
 		o, ok := om[s.Name]
+		if w, re := renamed[s.Name]; re {
+			seen[w] = true
+			moved = append(moved, w+" to "+s.Name)
+			o, ok = om[w], true
+			o.Name = s.Name
+		}
 		switch {
 		case !ok:
 			added = append(added, s.Name)
@@ -570,7 +609,7 @@ func diffSources(old, cur []config.Source) string {
 	for _, p := range []struct {
 		verb  string
 		names []string
-	}{{"added", added}, {"changed", changed}, {"paused", paused}, {"resumed", resumed}, {"removed", removed}} {
+	}{{"added", added}, {"renamed", moved}, {"changed", changed}, {"paused", paused}, {"resumed", resumed}, {"removed", removed}} {
 		if len(p.names) > 0 {
 			parts = append(parts, p.verb+" "+strings.Join(p.names, ", "))
 		}

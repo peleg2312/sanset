@@ -2,6 +2,7 @@ package unisphere
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -212,6 +213,11 @@ func TestWindowSourceClock(t *testing.T) {
 		{"no delay known, 12m old", -1, 12 * time.Minute, "time_range eq 1"},
 		{"source 10m behind, one interval since", 10 * time.Minute, 15 * time.Minute, ""},
 		{"source 10m behind, real 3h gap", 10 * time.Minute, 3*time.Hour + 10*time.Minute, "time_range eq 4"},
+		// One interval skipped (breaker, or a late interval the last cycle
+		// did not get yet): no filter would return only the newest and lose the other.
+		{"in step, one interval skipped", 0, 10 * time.Minute, "time_range eq 1"},
+		{"source 10m behind, one interval skipped", 10 * time.Minute, 20 * time.Minute, "time_range eq 1"},
+		{"in step, cycle a little late", 0, 5*time.Minute + 40*time.Second, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -225,5 +231,139 @@ func TestWindowSourceClock(t *testing.T) {
 				t.Errorf("window %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A Unisphere that says it is busy (503 after retries) gets no more calls
+// for the rest of the cycle: before, every array and category was still
+// asked (and retried), ~90 refused calls per cycle on the full-scale stack.
+// The windows stay, so the next good cycle asks for the same data.
+func TestCycleStopsWhenBusy(t *testing.T) {
+	t.Setenv("SANSET_TEST_U4P_PW", "pw")
+	inner := fakeUnisphere(t, "version.json")
+	defer inner.Close()
+	var mu sync.Mutex
+	busy, perfCalls := false, 0
+	busyArray := ""      // only this array answers 503, when set
+	var firstPerf string // array of the first performance call since reset
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/performance-categories/") {
+			mu.Lock()
+			if firstPerf == "" {
+				firstPerf = r.URL.Path
+			}
+			b := busy || (busyArray != "" && strings.Contains(r.URL.Path, busyArray))
+			if b {
+				perfCalls++
+			}
+			mu.Unlock()
+			if b {
+				w.Header().Set("Retry-After", "0")
+				http.Error(w, "busy", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		req, _ := http.NewRequest(r.Method, inner.URL+r.URL.RequestURI(), nil)
+		req.Header = r.Header.Clone()
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			http.Error(w, err.Error(), 502)
+			return
+		}
+		defer resp.Body.Close()
+		w.WriteHeader(resp.StatusCode)
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := resp.Body.Read(buf)
+			w.Write(buf[:n])
+			if err != nil {
+				break
+			}
+		}
+	}))
+	defer srv.Close()
+	src := testSource(srv.URL)
+	src.Budget.Retries = new(int) // no retries: one refused call is one call
+	c, err := New(src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := NewCollector(c)
+	now := time.UnixMilli(1765087560000)
+	r1, err := col.Cycle(context.Background(), now)
+	if err != nil || len(r1.Samples) == 0 {
+		t.Fatalf("first cycle: %v, %d samples", err, len(r1.Samples))
+	}
+	if len(col.arrays)*len(src.Unisphere.Categories) < 2 {
+		t.Fatalf("test needs at least two performance calls per cycle, has %d arrays", len(col.arrays))
+	}
+
+	mu.Lock()
+	busy = true
+	mu.Unlock()
+	r2, err := col.Cycle(context.Background(), now.Add(5*time.Minute))
+	if err == nil {
+		t.Fatal("busy cycle: want an error")
+	}
+	r2.Commit()
+	mu.Lock()
+	got := perfCalls
+	busy = false
+	mu.Unlock()
+	if got != 1 {
+		t.Errorf("busy cycle made %d performance calls, want 1", got)
+	}
+	r3, err := col.Cycle(context.Background(), now.Add(10*time.Minute))
+	if err != nil || len(r3.Samples) != len(r1.Samples) {
+		t.Errorf("after busy: %v, %d samples, want the %d not stored yet", err, len(r3.Samples), len(r1.Samples))
+	}
+	r3.Commit()
+
+	// Busy at the second array: the next cycle starts there, so the end of
+	// the list is not starved by a Unisphere that is busy at the same point.
+	second := col.arrays[1]
+	mu.Lock()
+	busyArray = second
+	mu.Unlock()
+	r4, _ := col.Cycle(context.Background(), now.Add(15*time.Minute))
+	r4.Commit()
+	mu.Lock()
+	busyArray, firstPerf = "", ""
+	mu.Unlock()
+	if _, err := col.Cycle(context.Background(), now.Add(20*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(firstPerf, "/"+second+"/") {
+		t.Errorf("cycle after a stop began with %s, want array %s first", firstPerf, second)
+	}
+}
+
+// metric_type=All answers every diagnostic metric of a category; only the
+// fields SANset uses become series (a category not in CategoryKeep keeps all).
+func TestToSamplesKeepsUsedFields(t *testing.T) {
+	raw := `{"id":"StorageGroup","metric_instances":[{"id":"SG1","metrics":[{"timestamp":1765087500000,
+	  "HostIOs":10,"WriteResponseTime":0.5,"AllocatedCapacity":100,"BEReqs":7,"PercentHit":90,"AvgIOSize":8,"BlockSize":128,"name":"x"}]}]}`
+	var m CategoryMetrics
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	samples, _ := toSamples("u1", "000120000001", "StorageGroup", m, time.Time{})
+	for _, s := range samples {
+		got[s.Name] = true
+	}
+	want := []string{"sanset_powermax_storage_group_host_ios", "sanset_powermax_storage_group_write_response_time", "sanset_powermax_storage_group_allocated_capacity"}
+	if len(got) != len(want) {
+		t.Errorf("stored %v, want only %v", got, want)
+	}
+	for _, w := range want {
+		if !got[w] {
+			t.Errorf("missing %s", w)
+		}
+	}
+	// A category added in config keeps every numeric field.
+	m.ID = "Board"
+	if s, _ := toSamples("u1", "000120000001", "Board", m, time.Time{}); len(s) != 7 {
+		t.Errorf("Board kept %d fields, want 7", len(s))
 	}
 }

@@ -14,8 +14,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,6 +35,13 @@ type Host struct {
 	FI      string  `json:"fi"`      // fabric interconnect
 	URL     string  `json:"url"`
 	VC      string  `json:"vc"`
+	// MP is each LUN's multipathing on this host, aligned with LUNs; nil
+	// when the export has none (multipath.go). HBAs are HBA details when the
+	// export gives them. MPForms are the key forms seen, for the probe.
+	MP      []PathInfo `json:"-"`
+	HBAs    []HBAInfo  `json:"-"`
+	MPForms []string   `json:"-"`
+	mpRaw   map[string]PathInfo
 }
 
 // VM is one virtual machine. Its datastore keys are read in vmds.go.
@@ -48,12 +57,20 @@ type VM struct {
 	DSForms []string `json:"-"`
 }
 
-// Datastore is one VMFS datastore.
+// Datastore is one datastore. Its naa may be one device, a list (a VMFS
+// spanning several extents, head first) or no device at all (NFS, vSAN,
+// vVols): see vmds.go.
 type Datastore struct {
-	NAA     string `json:"naa"`
+	NAA     string `json:"naa"`     // its (head) device; "" when none
 	Cluster string `json:"cluster"` // DATASTORE cluster, not compute
 	Size    num    `json:"size"`    // assumed bytes
 	URL     string `json:"url"`
+	// Extents is every device of a datastore on several, head first; nil
+	// for one. See Devices.
+	Extents []string `json:"-"`
+	// NotSAN is what the export gave instead of a device (an NFS export,
+	// a vSAN id), when it gave something; such a datastore has no LUN.
+	NotSAN string `json:"-"`
 }
 
 // Export is one vCenter's snapshot.
@@ -85,19 +102,48 @@ func (s *strList) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	if b[0] == '[' {
-		var l []string
-		if err := json.Unmarshal(b, &l); err != nil {
+		var raw []json.RawMessage
+		if err := json.Unmarshal(b, &raw); err != nil {
 			return err
+		}
+		l := make([]string, 0, len(raw))
+		for _, r := range raw {
+			v, err := strItem(r)
+			if err != nil {
+				return err
+			}
+			if v != "" {
+				l = append(l, v)
+			}
 		}
 		*s = l
 		return nil
 	}
-	var one string
-	if err := json.Unmarshal(b, &one); err != nil {
+	one, err := strItem(b)
+	if err != nil {
 		return err
 	}
 	*s = []string{one}
 	return nil
+}
+
+// strItem reads one list item: a string, or a number kept digit for digit
+// (a WWPN written as a 64-bit integer does not fit a float). null is "".
+func strItem(b json.RawMessage) (string, error) {
+	b = bytes.TrimSpace(b)
+	switch {
+	case len(b) == 0 || string(b) == "null":
+		return "", nil
+	case b[0] == '"':
+		var v string
+		err := json.Unmarshal(b, &v)
+		return v, err
+	case b[0] == '-' || b[0] >= '0' && b[0] <= '9':
+		var n json.Number
+		err := json.Unmarshal(b, &n)
+		return n.String(), err
+	}
+	return "", fmt.Errorf("list item %.20s is not a string", b)
 }
 
 // num accepts a JSON number or a numeric string.
@@ -137,9 +183,21 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 	if e.VC == "" {
 		e.VC = fallbackVC
 	}
+	// Hosts of one cluster list the same NAAs: one string per NAA, not one
+	// per host and NAA (at site size millions of copies, hundreds of MB).
+	in := map[string]string{}
+	intern := func(s string) string {
+		if x, ok := in[s]; ok {
+			return x
+		}
+		in[s] = s
+		return s
+	}
+	naa := func(s string) string { return intern(NormNAA(s)) }
 	for name, h := range e.ESX {
 		h.PWWNs = normAll(h.PWWNs, NormWWPN)
-		h.LUNs = normAll(h.LUNs, NormNAA)
+		h.LUNs = normAll(h.LUNs, naa)
+		h.alignMP()
 		if len(h.PWWNs) == 0 {
 			h.PWWNs = nil
 		}
@@ -157,14 +215,13 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 			if isNone(n) {
 				continue
 			}
-			naas = append(naas, NormNAA(n))
+			naas = append(naas, naa(n))
 		}
 		v.NAAs = dedupe(naas)
 		e.VMs[name] = v
 	}
 	for name, d := range e.DS {
-		d.NAA = NormNAA(d.NAA)
-		e.DS[name] = d
+		e.DS[name] = d.normDevices()
 	}
 	for sec, names := range duplicateKeys(b) {
 		e.Problems = append(e.Problems, fmt.Sprintf("%d duplicate %s names in one export (last one kept): %s", len(names), sec, preview(names)))
@@ -229,16 +286,11 @@ func duplicateKeys(b []byte) map[string][]string {
 	return out
 }
 
-// skipValue reads one whole value without keeping it.
+// skipValue reads one whole value without keeping it. Decode, not Token by
+// Token: a host lists thousands of NAAs and Token allocates per element.
 func skipValue(d *json.Decoder) error {
-	t, err := d.Token()
-	if err != nil {
-		return err
-	}
-	if dl, ok := t.(json.Delim); ok && (dl == '{' || dl == '[') {
-		return skipRest(d)
-	}
-	return nil
+	var raw json.RawMessage
+	return d.Decode(&raw)
 }
 
 // skipRest reads to the end of the object or array just opened.
@@ -277,6 +329,7 @@ const ShrinkHold = time.Hour
 type Loader struct {
 	mu          sync.Mutex
 	good        map[string]*Export   // file path -> last good parse
+	parsed      map[string]parsed    // file path -> last parse and the file it came from
 	shrinkSince map[string]time.Time // file path -> first shrunk read
 	now         func() time.Time
 	// KeepDir, when set, holds a copy of each file's last good version
@@ -316,6 +369,15 @@ func (l *Loader) keep(f string) {
 	}
 }
 
+// parsed is a file's last parse with the file's identity, so a file that did
+// not change (same inode, size and modification time) is not read again.
+// The topology job loads the folder every 30 s; at site size a full read is
+// hundreds of MB of JSON and over ten seconds of CPU.
+type parsed struct {
+	fi os.FileInfo
+	e  *Export
+}
+
 var defaultLoader Loader
 
 // LoadDir reads every *.json in dir with the process-wide Loader. The file
@@ -346,7 +408,7 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 		present[f] = true
 		vc := strings.TrimSuffix(filepath.Base(f), ".json")
 		prev := l.good[f]
-		e, err := readExport(f, vc)
+		e, err := l.read(f, vc)
 		if err != nil {
 			sources.Problem("kuparashit", vc, "bad_file", fmt.Sprintf("%s: %v", filepath.Base(f), err))
 			if prev == nil {
@@ -397,7 +459,42 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 			delete(l.shrinkSince, f)
 		}
 	}
+	for f := range l.parsed {
+		if !present[f] {
+			delete(l.parsed, f)
+		}
+	}
 	return out, nil
+}
+
+// read parses f, or returns its last parse when the file is the same one.
+func (l *Loader) read(f, vc string) (*Export, error) {
+	fi, err := os.Stat(f)
+	if err != nil {
+		return nil, err
+	}
+	if p, ok := l.parsed[f]; ok && os.SameFile(p.fi, fi) && p.fi.Size() == fi.Size() && p.fi.ModTime().Equal(fi.ModTime()) {
+		return p.e.clone(), nil
+	}
+	e, err := readExport(f, vc)
+	if err != nil {
+		delete(l.parsed, f)
+		return nil, err
+	}
+	if l.parsed == nil {
+		l.parsed = map[string]parsed{}
+	}
+	l.parsed[f] = parsed{fi: fi, e: e}
+	return e.clone(), nil
+}
+
+// clone copies e's maps (not the items' lists), so a caller that changes the
+// maps it got does not change the Loader's cached parse.
+func (e *Export) clone() *Export {
+	c := *e
+	c.ESX, c.VMs, c.DS = maps.Clone(e.ESX), maps.Clone(e.VMs), maps.Clone(e.DS)
+	c.Problems = slices.Clone(e.Problems)
+	return &c
 }
 
 func readExport(f, vc string) (*Export, error) {
@@ -459,9 +556,26 @@ func isHex(s string) bool {
 }
 
 // NormWWPN gives lower-case colon form: "500143802426BAF4" or "50-01-..." -> "50:01:43:80:24:26:ba:f4".
+// It also reads the forms vSphere tools print: the ESXi adapter id
+// "fc.<node wwn>:<port wwn>" (esxcli, PowerCLI's Get-VMHostHba Key) gives its
+// port WWN, and a decimal number (pyVmomi and PowerCLI give PortWorldWideName
+// as a 64-bit integer) is turned into hex.
 func NormWWPN(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
+	if rest, ok := strings.CutPrefix(s, "fc."); ok {
+		if _, port, ok := strings.Cut(rest, ":"); ok && len(port) == 16 && isHex(port) {
+			s = port
+		}
+	}
 	s = strings.TrimPrefix(s, "0x")
+	if len(s) >= 19 && len(s) <= 20 && isDigits(s) {
+		// 19-20 decimal digits: a WWPN as an integer (every NAA 1, 2, 5
+		// and 6 WWPN is at least 0x1000000000000000, 19 digits). A
+		// 16-digit string stays hex.
+		if n, err := strconv.ParseUint(s, 10, 64); err == nil {
+			s = fmt.Sprintf("%016x", n)
+		}
+	}
 	hexOnly := strings.NewReplacer(":", "", "-", "", " ", "").Replace(s)
 	if len(hexOnly) != 16 {
 		return s // leave anything unexpected as-is rather than mangle it
@@ -476,9 +590,23 @@ func NormWWPN(s string) string {
 	return b.String()
 }
 
+func isDigits(s string) bool {
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
+
 func normAll(in []string, f func(string) string) []string {
 	out := make([]string, 0, len(in))
+	// One string may hold several ids ("a, b" from a joined list).
+	var parts []string
 	for _, s := range in {
+		parts = append(parts, strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' })...)
+	}
+	for _, s := range parts {
 		if isNone(s) {
 			continue
 		}

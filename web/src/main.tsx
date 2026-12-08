@@ -14,6 +14,7 @@ import { StrictMode, lazy, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { persistAnswers } from "./persist";
+import { ApiError } from "./api";
 import { basename, demo } from "./base";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
@@ -58,10 +59,14 @@ const ReplicationPage = page(pages.ReplicationPage, "ReplicationPage");
 const SwitchHealthPage = page(pages.SwitchHealthPage, "SwitchHealthPage");
 const HealthPage = page(pages.HealthPage, "HealthPage");
 const ReportPage = page(pages.ReportPage, "ReportPage");
+const IncidentsPage = page(pages.IncidentsPage, "IncidentsPage");
+const IncidentPage = page(pages.IncidentsPage, "IncidentPage");
+const AlertsPage = page(pages.AlertsPage, "AlertsPage");
 
 const qc = new QueryClient({
   defaultOptions: {
-    queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false },
+    // A 404 (an object not in the topology: an old bookmark) is not asked again: the page says so at once.
+    queries: { staleTime: 30_000, retry: (n, e) => n < 1 && !(e instanceof ApiError && e.status === 404), refetchOnWindowFocus: false },
   },
 });
 
@@ -78,6 +83,8 @@ const render = () => createRoot(document.getElementById("root")!).render(
             <Route element={<Layout />}>
               <Route index element={<Home />} />
               <Route path="ask" element={<AskPage />} />
+              <Route path="incidents" element={<IncidentsPage />} />
+              <Route path="incidents/:id" element={<IncidentPage />} />
               <Route path="vms" element={<VmList />} />
               <Route path="vms/:vc/:name" element={<VmPage />} />
               <Route path="hosts/:vc/:name" element={<HostPage />} />
@@ -102,6 +109,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="report" element={<ReportPage />} />
               <Route path="sources" element={<SourcesPage />} />
               <Route path="reclaim" element={<ReclaimPage />} />
+              <Route path="alerts" element={<AlertsPage />} />
               <Route path="settings" element={<SettingsPage />} />
               <Route path="*" element={<NotFound />} />
             </Route>

@@ -73,7 +73,9 @@ var warmPhases = [][]string{
 		"/api/problems", // the health scores
 		"/api/health/scores?offset=0&limit=50",
 		"/api/report",
-		"/api/brief", // the morning brief: estate, capacity, freshness, findings
+		"/api/brief",              // the morning brief: estate, capacity, freshness, findings
+		"/api/outliers",           // Home: odd one out (the VM latency map, path attributes)
+		"/api/estate/slow/shared", // the slow list: what the slow VMs share
 	},
 }
 

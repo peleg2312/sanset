@@ -40,6 +40,7 @@ const icons: Record<string, string> = {
   capacity: "M4 20V10 M10 20V4 M16 20v-7 M22 20H2",
   reclaim: "M3 12a9 9 0 0 1 15.5-6.2L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-15.5 6.2L3 16 M3 21v-5h5",
   ask: "M4 5h16v11H9l-5 4z M8 9h8 M8 12h5",
+  incidents: "M12 3l9 16H3z M12 10v4 M12 17v.01 M3 21h18",
   health: "M3 12h4l2-4 3 8 2-4h7 M12 21s-8-4.5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 6.5-8 11-8 11z",
   checks: "M4 6l2 2 4-4 M4 13l2 2 4-4 M4 20l2 2 4-4 M13 6h8 M13 13h8 M13 20h8",
   neighbours: "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M2 20c0-3 2.7-5 6-5s6 2 6 5 M14.5 15.2c.5-.1 1-.2 1.5-.2 3.3 0 6 2 6 5",
@@ -49,6 +50,7 @@ const icons: Record<string, string> = {
   replication: "M4 7h11 M12 4l3 3-3 3 M20 17H9 M12 14l-3 3 3 3",
   history: "M12 7v5l3 2 M3.5 12a8.5 8.5 0 1 0 2.5-6 M3 3v4h4",
   change: "M9 4h6v3H9z M7 5H5v16h14V5h-2 M8 12l3 3 5-6",
+  alerts: "M6 16V11a6 6 0 0 1 12 0v5l2 2H4z M10 21h4",
   sources: "M9 2v6 M15 2v6 M6 8h12v4a6 6 0 0 1-12 0z M12 18v4",
   report: "M6 3h9l4 4v14H6z M14 3v5h5 M9 12h7 M9 16h7",
   settings: "M4 6h10 M18 6h2 M16 4v4 M4 12h4 M12 12h8 M10 10v4 M4 18h12 M18 18h2 M18 16v4",
@@ -111,6 +113,19 @@ function useNavOffset() {
   }, []);
 }
 
+// On a short window the menu scrolls inside itself; opening a page low in it (Settings, a deep link) would leave
+// its own entry out of sight. Bring the active entry into the menu's view, without moving the page.
+function useActiveInView(pathname: string, items: number) {
+  useEffect(() => {
+    const nav = document.querySelector<HTMLElement>("nav.nav");
+    const a = nav?.querySelector<HTMLElement>("a.active");
+    if (!nav || !a || nav.scrollHeight <= nav.clientHeight) return;
+    const r = a.getBoundingClientRect(), n = nav.getBoundingClientRect();
+    if (r.bottom > n.bottom) nav.scrollTop += r.bottom - n.bottom + 12;
+    else if (r.top < n.top) nav.scrollTop -= n.top - r.top + 12;
+  }, [pathname, items]);
+}
+
 export function Layout() {
   useNavOffset();
   const { pathname } = useLocation();
@@ -118,6 +133,7 @@ export function Layout() {
   // Pages for source kinds the site does not have leave the menu (present.tsx).
   const present = usePresent();
   const sections = allSections.map((sec) => ({ ...sec, pages: sec.pages.filter((p) => has(present, p.needs)) })).filter((sec) => sec.pages.length > 0);
+  useActiveInView(pathname, sections.reduce((n, sec) => n + sec.pages.length, 0));
   const cur = pageFor(pathname);
   const absent = cur && !has(present, cur.needs) ? cur : undefined;
   const here = sections.find((sec) => sec.pages.some((p) => p === pageFor(pathname)))?.title;

@@ -497,7 +497,7 @@ func TestDemoEstate(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/report?format=md", nil))
-	if md := rec.Body.String(); rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/markdown") ||
+	if md := rec.Body.String(); rec.Code != 200 || rec.Header().Get("Content-Type") != "text/plain; charset=utf-8" ||
 		!strings.Contains(md, "## Capacity") || !strings.Contains(md, "SG_EXCH_02") {
 		t.Errorf("report md: %d %s", rec.Code, md)
 	}
@@ -590,6 +590,54 @@ func TestDemoDiagnosis(t *testing.T) {
 					t.Errorf("%s: headline director %s, front-end step %q", sc.VM, dir, hp.Why)
 				}
 			}
+		}
+	}
+}
+
+// The demo's ESXi multipath records break each multipath check on its
+// planted host, and its ONTAP EMS events reach the events API.
+func TestDemoMultipathAndEMS(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a demo estate")
+	}
+	e := demo.Build(demo.Scale{VCenters: 3, Hosts: 160, VMs: 2400})
+	db := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := topology.Build(context.Background(), db, e.Exports, e.Inputs); err != nil {
+		t.Fatal(err)
+	}
+	vm := httptest.NewServer(&demo.Metrics{E: e})
+	defer vm.Close()
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(db); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
+	planted := e.MPPlanted()
+	if len(planted) != 6 {
+		t.Fatalf("planted %v", planted)
+	}
+	for check, host := range planted {
+		var res struct {
+			Rows []struct{ Object, Detail string }
+		}
+		if code := get(t, h, "/api/checks/"+check, &res); code != 200 {
+			t.Fatalf("%s: %d", check, code)
+		}
+		found := false
+		for _, r := range res.Rows {
+			found = found || r.Object == host
+		}
+		if !found {
+			t.Errorf("%s: planted host %s not among %+v", check, host, res.Rows)
+		}
+	}
+	var ev ontapEventsResp
+	if code := get(t, h, "/api/ontap/events?since=7d", &ev); code != 200 || ev.Total < 4 || ev.Active < 1 {
+		t.Fatalf("events %d: %+v", code, ev)
+	}
+	for _, x := range ev.Items {
+		if x.Name == "fcp.link.down" && (x.Cleared.IsZero() || x.Active) {
+			t.Errorf("fcp.link.down should be cleared: %+v", x)
 		}
 	}
 }

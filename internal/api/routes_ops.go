@@ -11,6 +11,7 @@ func (s *Server) opsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/problems", s.problems)
 	mux.HandleFunc("GET /api/health/scores/{kind}/{name...}", s.healthScore)
 	mux.HandleFunc("GET /api/changes", s.snap(s.changes))
+	mux.HandleFunc("GET /api/ontap/events", s.ontapEvents)
 	mux.HandleFunc("GET /api/checks", s.snap(s.checks))
 	mux.HandleFunc("GET /api/checks/{id}", s.snap(s.checkFindings))
 	mux.HandleFunc("GET /api/sources", s.sources)

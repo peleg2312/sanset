@@ -40,8 +40,12 @@ type Options struct {
 	// request is sent, so a source that accepts the connection and never
 	// answers cannot hold a job. Zero means DefaultResponseHeaderTimeout.
 	ResponseHeaderTimeout time.Duration
-	Budget                *sched.Budget
-	Retries               int
+	// BodyIdleTimeout, when set, fails a call whose answer sends no byte for
+	// this long (a stalled server), however long the whole download takes.
+	// The error counts as a cut answer: a GET is tried again.
+	BodyIdleTimeout time.Duration
+	Budget          *sched.Budget
+	Retries         int
 	// Source and Instance label the per-source request counters
 	// (sanset_source_requests_total, sanset_source_busy_total).
 	Source, Instance string
@@ -187,6 +191,22 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 		return false, err
 	}
 	defer release()
+	parent := ctx
+	var stall *time.Timer
+	if idle := c.opt.BodyIdleTimeout; idle > 0 {
+		var cancel context.CancelCauseFunc
+		ctx, cancel = context.WithCancelCause(ctx)
+		defer cancel(nil)
+		stall = time.AfterFunc(time.Hour, func() { cancel(ErrStalled) })
+		stall.Stop() // armed once the headers are in (ResponseHeaderTimeout covers the wait for them)
+		defer stall.Stop()
+		defer func() {
+			if err != nil && parent.Err() == nil && errors.Is(context.Cause(ctx), ErrStalled) {
+				retry = method == http.MethodGet
+				err = fmt.Errorf("%s %s: %w after %s without data (%w)", method, stripQuery(path), ErrStalled, idle, io.ErrUnexpectedEOF)
+			}
+		}()
+	}
 
 	var rb io.Reader
 	if body != nil {
@@ -221,11 +241,15 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	c.count("sanset_source_requests_total")
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return ctx.Err() == nil, err // network errors retry unless we were cancelled
+		return parent.Err() == nil, err // network errors retry unless we were cancelled
 	}
 	defer resp.Body.Close()
 
 	var r io.Reader = &countingReader{r: resp.Body, n: &c.bytes}
+	if stall != nil {
+		stall.Reset(c.opt.BodyIdleTimeout)
+		r = &idleReader{r: r, t: stall, d: c.opt.BodyIdleTimeout}
+	}
 	if ce := strings.TrimSpace(resp.Header.Get("Content-Encoding")); strings.EqualFold(ce, "gzip") || strings.EqualFold(ce, "x-gzip") {
 		gz, err := gzip.NewReader(r)
 		if err != nil {
@@ -298,6 +322,17 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	}
 	_, _ = io.Copy(io.Discard, r) // drain so the connection is reused
 	return false, nil
+}
+
+// IsUnavailable reports whether err is (or wraps) a 503 answer: the source
+// said it is unavailable or overloaded, also after the client's retries
+// (which the source-wide slow-down already spaced out). A cycle that gets
+// one should stop asking that source for the rest of the cycle: its other
+// calls would meet the same answer, each one retried. A 429 is different:
+// it is about our rate, which the slow-down lowers, so the cycle goes on.
+func IsUnavailable(err error) bool {
+	var se *StatusError
+	return errors.As(err, &se) && se.Code == http.StatusServiceUnavailable
 }
 
 // busy: answers that mean "too much load", as opposed to a broken request.
@@ -412,6 +447,24 @@ type countingReader struct {
 func (c *countingReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.n.Add(int64(n))
+	return n, err
+}
+
+// ErrStalled: the answer sent no byte for Options.BodyIdleTimeout.
+var ErrStalled = errors.New("answer stalled")
+
+// idleReader re-arms the stall timer whenever bytes arrive.
+type idleReader struct {
+	r io.Reader
+	t *time.Timer
+	d time.Duration
+}
+
+func (i *idleReader) Read(p []byte) (int, error) {
+	n, err := i.r.Read(p)
+	if n > 0 {
+		i.t.Reset(i.d)
+	}
 	return n, err
 }
 

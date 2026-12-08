@@ -5,7 +5,9 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -59,6 +61,8 @@ type platformData struct {
 	oio, ready, hostNow, hostNorm map[string]float64
 
 	pfMixV, naMixV [4]map[string]float64 // I/O size and read share (iomix.go)
+
+	ems []OntapEvent // ONTAP EMS events of the last day on the LUNs, their volumes, aggregates or nodes
 }
 
 // netappSerial is the ONTAP serial (hex) inside a NetApp device id, or "".
@@ -80,12 +84,21 @@ func naKeyStr(parts ...string) string { return strings.Join(parts, "/") }
 // queries for them and for the VM's host.
 func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.VMDetail) *platformData {
 	p := &platformData{host: d.Host}
+	// Every disk: the home datastore, the VM's other datastores (a data disk
+	// on PowerFlex or NetApp while home is on PowerMax), every extent, RDMs.
 	naas := append([]string{d.DatastoreNAA}, d.RDMs...)
-	seenPF, seenNA := map[pfRef]bool{}, map[string]bool{}
+	for _, x := range d.Datastores {
+		naas = append(naas, x.NAAs...)
+	}
+	for _, p := range d.Paths {
+		naas = append(naas, p.NAA)
+	}
+	seenPF, seenNA, seen := map[pfRef]bool{}, map[string]bool{}, map[string]bool{}
 	for _, n := range naas {
-		if n == "" {
+		if n == "" || seen[n] {
 			continue
 		}
+		seen[n] = true
 		if sr := netappSerial(n); sr != "" && !seenNA[sr] {
 			seenNA[sr] = true
 			p.serials = append(p.serials, sr)
@@ -254,6 +267,93 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 		q.errs = append(q.errs, sub.errs...)
 		q.mu.Unlock()
 	}
+	// ONTAP EMS events of the last day (one cached read shared by every page).
+	if es, err := s.loadEMS(24*time.Hour, "24h"); err != nil {
+		fail(fmt.Errorf("events: %w", err))
+	} else {
+		p.ems = p.emsOnLUNs(es)
+	}
+}
+
+// emsOnLUNs keeps the events that touch one of the VM's NetApp LUNs.
+func (p *platformData) emsOnLUNs(es []ontap.Event) []OntapEvent {
+	var out []OntapEvent
+	for _, e := range es {
+		for _, l := range p.na {
+			nl := &topology.NALUN{Cluster: l.cluster, SVM: l.svm, Volume: l.volume, LUN: l.lun, Node: l.node}
+			vk := naKeyStr(l.cluster, l.svm, l.volume)
+			for k := range p.aggrOf {
+				if strings.HasPrefix(k, vk+"/") {
+					nl.Aggr = strings.TrimPrefix(k, vk+"/")
+				}
+			}
+			if why := emsWhy(e, nl); why != "" {
+				out = append(out, OntapEvent{Event: e, Text: e.Text(), Why: why + " (" + l.lun + ")"})
+				break
+			}
+		}
+		if len(out) >= 20 {
+			break
+		}
+	}
+	return out
+}
+
+// emsStrong: an event that explains a slow LUN by itself: the LUN, its
+// volume's space, a port, the aggregate or a disk, still active or cleared
+// within the hour, error or worse.
+func emsStrong(e ontap.Event, now time.Time) bool {
+	switch e.Category {
+	case "lun", "space", "port", "aggregate", "disk":
+	default:
+		return false
+	}
+	recent := e.Active || (!e.Cleared.IsZero() && now.Sub(e.Cleared) < time.Hour)
+	return recent && ontap.SevAtLeast(e.Severity, "error")
+}
+
+// emsHop lists the events as one step; nil when there are none.
+func (p *platformData) emsHop(now time.Time) *DiagHop {
+	if len(p.ems) == 0 {
+		return nil
+	}
+	h := &DiagHop{Key: "na-events", Layer: "ONTAP events (EMS)"}
+	for _, e := range p.ems {
+		st := "ok"
+		switch {
+		case emsStrong(e.Event, now):
+			st = "bad"
+		case ontap.SevAtLeast(e.Severity, "error"):
+			st = "warn"
+		}
+		when := "raised " + e.At.Local().Format("Jan 2 15:04")
+		switch {
+		case e.Active:
+			when += ", still active"
+		case !e.Cleared.IsZero():
+			when += ", cleared " + e.Cleared.Local().Format("15:04")
+		}
+		h.Items = append(h.Items, DiagItem{Name: e.Name, Sub: e.Object() + ", " + e.Why, Link: "#ems-" + e.Category,
+			Checks: []Check{{Label: "Event", Unit: "text", State: st, Note: when}}})
+	}
+	return h
+}
+
+// emsVerdictText explains an ONTAP EMS event as a cause, per category.
+var emsVerdictText = map[string]struct {
+	detail string
+	next   []string
+}{
+	"space": {"The volume ran out of space, so ONTAP holds or fails writes until space is freed.",
+		[]string{"Grow the volume or free space (snapshots, autosize limit).", "Check the LUN's space reservation and the volume's fractional reserve."}},
+	"port": {"An FC port or LIF on the LUN's node went down: the hosts lost those paths and the others carry all the I/O.",
+		[]string{"Check the ONTAP port and the switch port it plugs into.", "Check every host still has paths on both fabrics (Health checks)."}},
+	"lun": {"ONTAP changed the LUN's state (offline or online): I/O stopped or was retried while it happened.",
+		[]string{"Find what took it offline: an admin, a full volume, or a volume move.", "Check the hosts rescanned and every path is back."}},
+	"aggregate": {"The aggregate under the LUN's volume reported a fault: every volume on it slows down.",
+		[]string{"Check the aggregate's RAID state on the cluster (storage aggregate show-status).", "Look for a reconstruction or a full aggregate."}},
+	"disk": {"A disk in the aggregate under the LUN failed or is out of service: reconstruction slows every volume on it.",
+		[]string{"Check the reconstruction progress (storage aggregate show-status) and replace the disk."}},
 }
 
 // arrayWorst is the slowest device latency now on the VM's PowerFlex and ONTAP devices.
@@ -470,6 +570,9 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 			out.NotCollected = append(out.NotCollected, "Where ONTAP spends the time (delay centers): Harvest's WorkloadDetail templates are not enabled, so node and aggregate headroom stand in.")
 		}
 		hops = append(hops, DiagHop{Key: "na-node", Layer: "NetApp node and aggregate", Items: nodes})
+		if h := p.emsHop(time.Now()); h != nil {
+			hops = append(hops, *h)
+		}
 	}
 	for i := range hops {
 		for j := range hops[i].Items {
@@ -641,6 +744,15 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 ontap:
 	// ONTAP.
 	if it, c := find("na-lun", "Write latency", "bad", "warn"); it != nil {
+		// An EMS event on the LUN, its volume, aggregate or node that is
+		// active (or cleared within the hour) names the cause outright.
+		if ev, ec := find("na-events", "Event", "bad"); ev != nil {
+			cat := strings.TrimPrefix(ev.Link, "#ems-")
+			t := emsVerdictText[cat]
+			set("na-events", "na-ems-"+cat, fmt.Sprintf("ONTAP logged %s on %s", ev.Name, strings.SplitN(ev.Sub, ", ", 2)[0]),
+				fmt.Sprintf("%s The LUN answers in %s%s; the event was %s.", t.detail, msText(c.Now), againstNorm(c.Normal), ec.Note), t.next...)
+			return
+		}
 		if n, fc := find("na-node", "FC target port queue full", "bad"); n != nil {
 			set("na-node", "na-fcp-port", fmt.Sprintf("NetApp node %s's FC target port is out of command slots", n.Name),
 				fmt.Sprintf("Its FC port %s ran out of command slots %s times a second, so ONTAP answered queue full and the hosts held their I/O back. The LUN, node and disks are not the limit.", strings.SplitN(strings.TrimPrefix(fc.Note, "port "), ":", 2)[0], num(fc.Now)),

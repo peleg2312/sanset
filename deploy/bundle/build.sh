@@ -6,7 +6,8 @@
 #     sanset-<v>.tgz  the Helm chart, appVersion = image tag
 #     bin/sanset      the static binary: upgrade agent, sanset-upgrade, config check
 #     bin/helm        Helm (HELM_VERSION), so the site needs none
-#     install.sh, config.example.yaml, deploy.md, upgrades.md, VERSION, SHA256SUMS
+#     install.sh, cluster.sh (one-command 3-node install), cluster.env.example,
+#     site-values.example.yaml, config.example.yaml, deploy.md, upgrades.md, VERSION, SHA256SUMS
 #     sanset-upgrade-agent.service, upgrade-agent.yaml   the node agent (./install.sh agent)
 #     release.pub, release.json, release.sig   signature (docs/upgrades.md); only when signed
 #     grafana/       dashboards, alert rules and provisioning examples (docs/grafana.md)
@@ -14,8 +15,10 @@
 #                     virtual IP, k3s-selinux rpms for el8/el9 (K3S=0 to leave out)
 # Needs: go, node/npm, curl, docker or podman (ENGINE=podman). helm on the build
 # machine is optional (the downloaded linux one is used if there is none).
-# EXTERNAL="harvest victoriametrics" leaves out the images of what the site
-# already runs (docs/deploy.md, "Use the Harvest and VictoriaMetrics you have").
+# EXTERNAL lists what the site already runs, whose images stay out. Default
+# "harvest": the site runs its own Harvest VM and SANset only reads it.
+# EXTERNAL="harvest victoriametrics" also drops VictoriaMetrics; EXTERNAL= keeps
+# every image (docs/deploy.md, "Use the Harvest and VictoriaMetrics you have").
 # Signing (needed for upgrades): SANSET_SIGNING_KEY=release.key SANSET_PUBLIC_KEY=release.pub,
 # made once with `sanset release keygen` (SANSET="go run ./cmd/sanset" when the build
 # machine is not linux/amd64). MIN_UPGRADE_FROM=v1.2.0: oldest version
@@ -27,6 +30,7 @@ VERSION=${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo de
 CHART_VERSION=${CHART_VERSION:-$(sed -n 's/^version: *//p' deploy/helm/sanset/Chart.yaml)}
 PLATFORM=${PLATFORM:-linux/amd64}
 K3S=${K3S:-1}
+EXTERNAL=${EXTERNAL-harvest}
 K3S_VERSION=${K3S_VERSION:-v1.36.7+k3s1}
 KUBE_VIP_VERSION=${KUBE_VIP_VERSION:-v1.3.2}
 HELM_VERSION=${HELM_VERSION:-v4.3.3}
@@ -77,7 +81,7 @@ while read -r local remote; do
   "$ENGINE" pull --platform "$PLATFORM" "$remote"
   "$ENGINE" tag "$remote" "$local"
   images+=("$local")
-done < <(deploy/bundle/images.sh)
+done < <(EXTERNAL="$EXTERNAL" deploy/bundle/images.sh)
 
 printf '%s\n' "${images[@]}" > "$out/images.txt"
 "$ENGINE" save -o "$out/images.tar" "${images[@]}"
@@ -85,6 +89,7 @@ printf '%s\n' "${images[@]}" > "$out/images.txt"
 "$HELM" package deploy/helm/sanset --version "$CHART_VERSION" --app-version "$VERSION" -d "$out"
 cp deploy/bundle/install.sh deploy/config.example.yaml docs/deploy.md docs/upgrade.md docs/upgrades.md docs/signin.md docs/grafana.md "$out/"
 cp deploy/bundle/sanset-upgrade-agent.service deploy/bundle/upgrade-agent.yaml "$out/"
+cp deploy/bundle/cluster.sh deploy/bundle/cluster.env.example deploy/bundle/site-values.example.yaml "$out/"
 cp -r deploy/grafana "$out/grafana"
 echo "$VERSION" > "$out/VERSION"
 [ -n "${SANSET_SIGNING_KEY:-}" ] && install -m 0644 "$SANSET_PUBLIC_KEY" "$out/release.pub"

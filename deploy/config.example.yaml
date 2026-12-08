@@ -121,6 +121,12 @@ sources:
     url: https://api.ocp-prod.example.local:6443
     password_file: /etc/sanset/secrets/ocp-prod-token
     ca_file: /etc/sanset/ca/ocp-prod-ca.pem
+    # Optional: PVC fullness from the cluster's Thanos querier (two read-only
+    # queries every 15 minutes; docs/capacity-surge.md). The token needs
+    # cluster-monitoring-view; unset = the token above.
+    # openshift:
+    #   thanos_url: https://thanos-querier-openshift-monitoring.apps.ocp-prod.example.local
+    #   thanos_token_file: /etc/sanset/secrets/ocp-prod-thanos-token
 
   # kuparashit HTTP API: three GETs (esx, vm, ds), each covering every
   # vCenter, hourly. SANset writes one export per vCenter into

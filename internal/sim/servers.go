@@ -185,8 +185,9 @@ func (e *Estate) hotVMs() map[string]bool {
 	for _, h := range e.Hosts {
 		hostCl[h.Name] = h.Cluster
 	}
+	po := e.PeerOutlierHost()
 	for _, v := range e.VMs {
-		hot := hotDS[hostCl[v.Host]] || e.HotSGs[v.Array]["SG_"+v.Name+"_RDM"]
+		hot := hotDS[hostCl[v.Host]] || e.HotSGs[v.Array]["SG_"+v.Name+"_RDM"] || v.Host == po
 		if slow, ok := e.Clash[v.VC+"/"+v.Name]; ok {
 			hot = slow
 		}
@@ -195,6 +196,23 @@ func (e *Estate) hotVMs() map[string]bool {
 		}
 	}
 	return out
+}
+
+// PeerOutlierHost is the planted peer outlier (docs/outliers.md): every VM
+// on it is slow in Aria while its storage group is not hot and the other
+// hosts of its cluster are fine, so the latency is the host's, not the
+// array's. The second host of the first cluster whose group is cool; "" when
+// clusters have fewer than 4 hosts.
+func (e *Estate) PeerOutlierHost() string {
+	if e.Scale.HostsPerCluster < 4 {
+		return ""
+	}
+	for i, h := range e.Hosts {
+		if i%e.Scale.HostsPerCluster == 1 && !e.HotSGs[h.Array]["SG_"+h.Cluster] {
+			return h.Name
+		}
+	}
+	return ""
 }
 
 // ---------------------------------------------------------------- Unisphere
@@ -889,8 +907,21 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		return e.powerFlex5(idx, sysID, pool, vols, unmapped)
 	}
 	mux := http.NewServeMux()
+	// A 3.6 gateway (one system in three) has no PowerFlex Manager login:
+	// GET /api/login with basic auth gives a token, used as the password.
 	mux.HandleFunc("POST /rest/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		if idx%3 == 0 {
+			http.NotFound(w, r)
+			return
+		}
 		writeJSON(w, map[string]string{"access_token": "sim-token"})
+	})
+	mux.HandleFunc("GET /api/login", func(w http.ResponseWriter, r *http.Request) {
+		if _, _, ok := r.BasicAuth(); idx%3 != 0 || !ok {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		writeJSON(w, "sim-token3")
 	})
 	mux.HandleFunc("GET /api/types/System/instances", func(w http.ResponseWriter, r *http.Request) {
 		v := "DellEMC PowerFlex Version: R4_6.0.0"
@@ -1119,13 +1150,38 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 	mux.HandleFunc("GET /api/v1/persistentvolumes", func(w http.ResponseWriter, r *http.Request) {
 		from, to, next := page(r, len(pvs))
 		var items []any
-		for _, p := range pvs[from:to] {
+		for i, p := range pvs[from:to] {
 			items = append(items, map[string]any{"metadata": map[string]any{"name": p.name},
-				"spec": map[string]any{"capacity": map[string]any{"storage": "100Gi"}, "storageClassName": cmp.Or(p.class, "sc-"+p.driver[:9]),
+				"spec": map[string]any{"capacity": map[string]any{"storage": pvcSize(from + i).q}, "storageClassName": cmp.Or(p.class, "sc-"+p.driver[:9]),
 					"claimRef": map[string]any{"namespace": p.ns, "name": p.claim}, "csi": map[string]any{"driver": p.driver, "volumeHandle": p.handle, "volumeAttributes": p.attrs}},
 				"status": map[string]any{"phase": p.phase}})
 		}
 		writeJSON(w, map[string]any{"kind": "PersistentVolumeList", "metadata": map[string]any{"continue": next}, "items": items})
+	})
+	// The cluster's Thanos querier on the same address (docs/capacity-surge.md):
+	// kubelet_volume_stats_used_bytes and _capacity_bytes of the bound claims.
+	mux.HandleFunc("GET /api/v1/query", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("query")
+		used := strings.Contains(q, "kubelet_volume_stats_used_bytes")
+		if !used && !strings.Contains(q, "kubelet_volume_stats_capacity_bytes") {
+			writeJSON(w, map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": []any{}}})
+			return
+		}
+		now := float64(time.Now().Unix())
+		var res []any
+		for i, p := range pvs {
+			if p.phase != "Bound" {
+				continue
+			}
+			z := pvcSize(i)
+			v := z.bytes
+			if used {
+				v = z.bytes * pvcFill(i)
+			}
+			res = append(res, map[string]any{"metric": map[string]string{"namespace": p.ns, "persistentvolumeclaim": p.claim},
+				"value": []any{now, strconv.FormatFloat(math.Round(v), 'f', 0, 64)}})
+		}
+		writeJSON(w, map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": res}})
 	})
 	mux.HandleFunc("GET /api/v1/pods", func(w http.ResponseWriter, r *http.Request) {
 		from, to, next := page(r, len(pvs))
@@ -1141,4 +1197,30 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 		writeJSON(w, map[string]any{"kind": "PodList", "metadata": map[string]any{"continue": next}, "items": items})
 	})
 	return mux
+}
+
+type pvcSz struct {
+	q     string
+	bytes float64
+}
+
+// pvcSize of PV p: most claims are 100 GiB, one in 15 is 1 TiB.
+func pvcSize(p int) pvcSz {
+	if p%15 == 11 {
+		return pvcSz{"1Ti", 1 << 40}
+	}
+	return pvcSz{"100Gi", 100 << 30}
+}
+
+// pvcFill is how full PV p's filesystem is: 20-80%, one in 20 over 92%,
+// and every other 1 TiB claim under 3% (a reclaim hint).
+func pvcFill(p int) float64 {
+	k := strconv.Itoa(p)
+	switch {
+	case p%20 == 9:
+		return 0.92 + 0.07*noise(k+"/f2", 0)
+	case p%30 == 11:
+		return 0.01 + 0.02*noise(k+"/f3", 0)
+	}
+	return 0.2 + 0.6*noise(k+"/f4", 0)
 }

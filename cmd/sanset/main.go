@@ -30,6 +30,7 @@ import (
 	"github.com/peleg2312/sanset/internal/collector"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
+	"github.com/peleg2312/sanset/internal/incidents"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/probe"
 	"github.com/peleg2312/sanset/internal/sources/aria"
@@ -470,6 +471,16 @@ func runAPI(ctx context.Context, args []string) error {
 		}
 	}
 	go s.Auth.Revoked.Run(ctx)
+	// The AI gateway (api.ai) is built here and again by ApplyLive whenever
+	// Settings changes it. A bad key or CA file must not stop the api: Ask
+	// falls back to SANset's own answers.
+	s.NewAI = func(a config.AI) (*api.Assistant, error) {
+		m, err := ai.New(a)
+		if err != nil {
+			return nil, err
+		}
+		return api.NewAssistant(m), nil
+	}
 	s.ApplyLive(cfg)
 	if !cfg.API.Auth.Enabled() {
 		slog.Warn("api.auth is not set: anyone who reaches the UI can use it until sign-in is set in Settings")
@@ -496,6 +507,20 @@ func runAPI(ctx context.Context, args []string) error {
 			}}
 		slog.Info("settings screen", "editors", st.Editors, "saved_in", store.Where())
 	}
+	if ic := cfg.API.Incidents; !ic.Disabled {
+		var store incidents.Store = &api.FileStore{Path: cmp.Or(ic.File, filepath.Join(cfg.API.SnapshotDir, "incidents.state"))}
+		if ic.ConfigMap != "" {
+			cm, err := api.InClusterConfigMap(ic.Namespace, ic.ConfigMap, "state")
+			if err != nil {
+				return err
+			}
+			store = cm
+		}
+		self, _ := os.Hostname()
+		s.Incidents = &api.IncidentConf{Engine: &incidents.Engine{Store: store, Self: self}, TokenFile: ic.WebhookTokenFile}
+		go s.RunIncidents(ctx)
+		slog.Info("incidents", "kept_in", store.Where(), "webhook", ic.WebhookTokenFile != "")
+	}
 	if m := cfg.API.MCP; m.TokensFile != "" {
 		s.MCP = &api.MCPConfig{TokensFile: m.TokensFile, PerClient: m.PerClient, Version: version}
 		slog.Info("MCP server on /mcp", "tokens", m.TokensFile)
@@ -513,7 +538,7 @@ func runAPI(ctx context.Context, args []string) error {
 			}
 			return strings.TrimSpace(string(b))
 		}
-		s.Brain = &api.BrainConf{Runtime: rt, Token: token}
+		s.Brain = &api.BrainConf{Runtime: rt, Token: token, SharedKeyFile: cfg.API.Auth.SessionKeyFile}
 		if name := os.Getenv("SANSET_BRAIN_SECRET"); name != "" {
 			if st, err := api.InClusterSecret(cfg.API.Settings.Namespace, name); err == nil {
 				s.Brain.TokenStore = st
@@ -525,7 +550,7 @@ func runAPI(ctx context.Context, args []string) error {
 		}
 		switch {
 		case cfg.API.CollectorURL != "":
-			go rt.Follow(ctx, cfg.API.CollectorURL, token)
+			go rt.Follow(ctx, cfg.API.CollectorURL, func() string { return brain.Key(token(), cfg.API.Auth.SessionKeyFile) })
 		case cfg.Brain.On() && !cfg.Brain.Demo:
 			// One process, no collector (dev): sync here.
 			sy := brain.NewSyncer(filepath.Join(cfg.API.SnapshotDir, "brain.json"), cfg.Brain)
@@ -540,15 +565,6 @@ func runAPI(ctx context.Context, args []string) error {
 					}
 				}
 			}()
-		}
-	}
-	if a := cfg.API.AI; a.BaseURL != "" {
-		// A bad key or CA file must not stop the api: Ask falls back to SANset's own answers.
-		if m, err := ai.New(a); err != nil {
-			slog.Error("AI gateway not used; Ask SANset gives SANset's own answers", "err", err)
-		} else {
-			s.AI = api.NewAssistant(m)
-			slog.Info("assistant uses the model gateway", "url", a.BaseURL, "model", m.Name(), "key", a.KeyFile != "")
 		}
 	}
 	if a := cfg.API.Auth; a.Enabled() && !s.Auth.On() {

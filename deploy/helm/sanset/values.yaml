@@ -120,7 +120,7 @@ api:
   # the answer caches. Memory request = limit. GOMAXPROCS follows limits.cpu
   # (8) and GOMEMLIMIT is 85% of limits.memory. Sized for 3 nodes of
   # 16 vCPU / 32 GiB (docs/deploy.md "Layout on 3 nodes"): the busiest node
-  # asks 7.2 of 14 vCPU and 22 of 27.5 GiB.
+  # asks 8.6 of 14 vCPU and 20 of 27.5 GiB (Harvest runs on the site's own VM).
   resources:
     requests: {cpu: "3", memory: 6Gi}
     limits: {cpu: "8", memory: 6Gi}
@@ -156,6 +156,14 @@ api:
   settings:
     enabled: true
     editors: admins   # admins | everyone (labs without sign-in) | nobody
+  # Incidents (docs/incidents.md): history in the ConfigMap <release>-incidents
+  # (made once, kept), shared by the api replicas; the api may get and update
+  # that one ConfigMap. Grafana's webhook contact point posts to
+  # /api/alerts/grafana with the token in this key of credentials.existingSecret
+  # ("" = the webhook is off; incidents still come from SANset's own signals).
+  incidents:
+    enabled: true
+    webhookTokenKey: ""   # e.g. grafana-webhook-token
   # More keys of credentials.existingSecret the api mounts at
   # /etc/sanset/secrets (for files set on the Settings screen). The keys
   # named by config.api.ai.key_file and config.api.mcp.tokens_file, and the
@@ -245,9 +253,11 @@ victoriametrics:
     storageClass: ""
   # VictoriaMetrics docs: keep 50% of RAM and CPU free. Its caches take 60%
   # of the memory limit (-memory.allowedPercent); it reads the cgroup limits
-  # itself, so no GOMAXPROCS/GOMEMLIMIT here.
+  # itself, so no GOMAXPROCS/GOMEMLIMIT here. Requests = limits, whole CPUs
+  # (VictoriaMetrics best practices for stateful parts): Guaranteed QoS, 4
+  # cores always its own, never squeezed by a busy api on the same node.
   resources:
-    requests: {cpu: "2", memory: 8Gi}
+    requests: {cpu: "4", memory: 8Gi}
     limits: {cpu: "4", memory: 8Gi}
   terminationGracePeriodSeconds: 60
   # Query limits for SANset's estate-wide queries (~1M series). The defaults
@@ -305,6 +315,10 @@ harvest:
   zapiFallback: true
   restSchedule: 1h
   perfSchedule: 5m
+  # ONTAP EMS events (LUN/volume offline, volume full, port down, ARP...)
+  # for What changed and "why is it slow" (docs/ems.md). Harvest's default
+  # template and interval; do not shorten it, every poll reads ONTAP's log.
+  ems: false
   jitter: 1m
   restObjects:
     Aggregate: aggr.yaml

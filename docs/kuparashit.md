@@ -53,6 +53,20 @@ leader collector GETs the three downloads.
 Every interval, on the leader collector only (and once at start when the folder has no file newer than the interval): three GETs, one at a time
 (1 session, 1 call/s), gzip, stream-decoded. Read-only: GET only.
 
+Size. Each answer is one JSON for all 14 vCenters, no paging. At the site's
+worst case (2,540 hosts x 2,048 NAAs, 36,180 VMs x 60 RDMs) that is about
+280 MB (20 MB gzipped). Measured (`SANSET_BIG=1 go test ./internal/sources/kupapi -run SiteScale -v`):
+fetch and write about 500 MB of heap at the peak, nothing kept after the
+cycle; reading the files back about 235 MB held (NAAs shared between hosts).
+The collector's limit is 4 GiB. Timeouts: 5 min for the first byte, then any
+length of download as long as bytes keep coming; 2 min without a byte fails
+the GET and it is tried again. A cut answer never parses, so the old files stay.
+The topology job checks the folder every 30 s but parses a file again only
+when it changed. With `ETag`, a 304 counts only after the files were written
+from that answer; when one download changed and another answered 304, the
+unchanged one is fetched again in full (no download is kept in memory
+between cycles).
+
 Then one file per vCenter (`{vc, esx, vms, ds}`, the export file format) into
 `collector.kuparashit_dir` (default `<inventory_dir>/kuparashit` when unset).
 Writes are atomic (temp file, fsync, rename). The topology job sees the new
@@ -102,7 +116,8 @@ Per download (kind esx, vm or ds):
 vCenter keys tried: `vc, vcenter, vCenter, vc_name, vcenter_name, vcName`.
 Name keys: esx `name, hostname, esx, host, esx_name`; vm `name, vm, vm_name, vmname`
 (never `hostname`: on a VM that is its host); ds `name, ds, datastore, ds_name`.
-Item fields as in the export files: esx `pwwns, luns, cluster, fi`; vm
+Item fields as in the export files: esx `pwwns, luns, cluster, fi` (plus optional multipath and HBA
+records, [multipath.md](multipath.md)); vm
 `hostname, datastore, naas`; ds `naa, size, cluster`.
 An unknown shape fails with the top-level keys it saw.
 
@@ -119,6 +134,19 @@ Then a VM with only a second disk on a datastore is missing. The device page and
 delete check say "VMs homed here: N. VMs with only a second disk here are not in the
 export: check first." Never safe.
 
+### A datastore's device
+
+`naa` may be one device or a list (a VMFS spanning several extents, head
+first; also read from `extents`). Every extent is a datastore LUN: it gets
+VM paths, "in use" on its device page, and it is never an unused LUN. An
+empty spanned datastore is one Reclaim item that says how many devices to unmask.
+
+NFS and vSAN datastores have no device: `naa` "not found", empty, an NFS
+export (`10.1.2.3:/vol/x`) or a vSAN id. They get no LUN (before, every one
+became one shared fake LUN `naa.not found`, and every VM on NFS showed "host
+does not see" it). On Reclaim an empty one says "not on a SAN device". The
+probe note `datastores` counts both kinds.
+
 ## Check on site
 
 `sanset probe -config site.yaml -source kuparashit-api -capture /tmp/sanset-kup`:
@@ -134,5 +162,10 @@ Assumptions to confirm:
 6. VM names are unique per vCenter (shape c needs names unique across all vCenters).
 7. Each download is complete in one answer, or pages with a next link (see Paging).
 8. A download of all vCenters answers in under 2 minutes to the first byte.
-9. Does a VM row list every datastore of the VM, and under which key? The probe note
+9. Per-LUN multipathing (path policy, IOPS limit, SATP, queue depth, path states) and HBA model, driver and
+   firmware per host: present at all, and under which keys? See [multipath.md](multipath.md) for the forms
+   accepted; the probe's `multipath` note says what came.
+10. Does a VM row list every datastore of the VM, and under which key? The probe note
    `vm datastore keys` counts VMs per key form and VMs with more than one.
+10. What `naa` holds for a VMFS on several extents (a list? the head only?) and for
+    NFS / vSAN datastores. The probe note `datastores` counts both.

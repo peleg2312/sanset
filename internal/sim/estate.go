@@ -155,6 +155,8 @@ const netappEvery = 10
 type dsInfo struct {
 	Name, NAA, Cluster string
 	Size               int64
+	Extents            []string // a VMFS on several devices: every one, head (NAA) first
+	NotSAN             string   // NFS or vSAN: what kuparashit gives instead of a device
 }
 
 // naa is a PowerMax device's NAA as ESXi shows it: 60000970, the 12-digit
@@ -424,11 +426,67 @@ func New(s Scale, seed uint64) *Estate {
 		clusterLUNs[b] = append(clusterLUNs[b], d.NAA)
 	}
 	e.staleAndConflicts()
+	e.oddDatastores(clusters, clusterHosts, clusterLUNs)
 	for _, h := range e.Hosts {
 		h.LUNs = clusterLUNs[h.Cluster]
 	}
 	e.placeOCP()
 	return e
+}
+
+// oddDatastores adds, in the first cluster of vc01, the datastores that are
+// not one SAN device: a VMFS on two extents that a few VMs have a data
+// disk on, an NFS datastore (kuparashit "not found") some VMs live on, an
+// idle NFS export and a vSAN datastore with one VM's data disk. Draws no
+// random numbers; runs after the rest so other devices keep their ids.
+func (e *Estate) oddDatastores(clusters []string, clusterHosts map[string][]*Host, clusterLUNs map[string][]string) {
+	cl := ""
+	for _, c := range clusters {
+		if clusterHosts[c][0].VC == "vc01" {
+			cl = c
+			break
+		}
+	}
+	if cl == "" {
+		return
+	}
+	h := clusterHosts[cl][0]
+	head, ext := e.newDev(h.Array, 1<<40, "SG_"+cl), e.newDev(h.Array, 1<<40, "SG_"+cl)
+	clusterLUNs[cl] = append(clusterLUNs[cl], head.NAA, ext.NAA)
+	span := dsInfo{Name: cl + "-SPAN01", NAA: head.NAA, Extents: []string{head.NAA, ext.NAA}, Cluster: "DSC-" + cl, Size: 2 << 40}
+	nfs := dsInfo{Name: cl + "-NFS01", Cluster: "DSC-" + cl + "-NFS", NotSAN: "not found", Size: 8 << 40}
+	idle := dsInfo{Name: cl + "-NFS-ISO", Cluster: "DSC-" + cl + "-NFS", NotSAN: "10.20.0.11:/vol/" + strings.ToLower(cl) + "_iso", Size: 1 << 40}
+	vsan := dsInfo{Name: cl + "-VSAN", Cluster: "", NotSAN: "vsan:52" + PFSystemID(0), Size: 20 << 40}
+	e.DS[h.VC] = append(e.DS[h.VC], span, nfs, idle, vsan)
+	k := 0
+	for _, v := range e.VMs {
+		if v.VC != h.VC || !strings.HasPrefix(v.Name, "vm") || e.Clash[v.VC+"/"+v.Name] || !onCluster(clusterHosts[cl], v.Host) {
+			continue
+		}
+		switch k {
+		case 0, 1: // a data disk on the spanned VMFS
+			v.DataDS = append(v.DataDS, span.Name)
+		case 2, 3: // lives on NFS
+			if len(v.RDMs) == 0 && len(v.DataDS) == 0 {
+				v.Datastore = nfs.Name
+			}
+		case 4: // a data disk on vSAN
+			v.DataDS = append(v.DataDS, vsan.Name)
+		}
+		k++
+		if k > 4 {
+			return
+		}
+	}
+}
+
+func onCluster(hs []*Host, name string) bool {
+	for _, h := range hs {
+		if h.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // staleAndConflicts adds the kuparashit data problems a site has: three
@@ -528,6 +586,71 @@ type kupHost struct {
 	FI      string   `json:"fi"`
 	URL     string   `json:"url"`
 	VC      string   `json:"vc"`
+	// Multipath records and HBA details (docs/multipath.md), only in vc01's
+	// export, under other key names than the canonical ones, so the parser's
+	// tolerance is exercised.
+	LUNsDetail  map[string]kupMP `json:"luns_detail,omitempty"`
+	HBADriver   string           `json:"hba_driver,omitempty"`
+	HBAFirmware string           `json:"hba_firmware,omitempty"`
+	HBAModel    string           `json:"hba_model,omitempty"`
+}
+
+type kupMP struct {
+	PathPolicy string   `json:"path_policy"`
+	IOPSLimit  int      `json:"iops_limit,omitempty"`
+	SATP       string   `json:"satp"`
+	DQLen      int      `json:"dqlen"`
+	PathStates []string `json:"path_states"`
+}
+
+// MPBadHosts are the hosts whose multipath records break one check each
+// (check -> "vc/host"): vc01's hosts 2 to 7.
+func (e *Estate) MPBadHosts() map[string]string {
+	out := map[string]string{}
+	checks := []string{"mp_not_rr", "mp_rr_iops", "mp_satp", "mp_paths_down", "mp_paths_uneven", "mp_queue_depth"}
+	i := 0
+	for _, h := range e.Hosts {
+		if h.VC != "vc01" {
+			continue
+		}
+		i++
+		if i >= 2 && i-2 < len(checks) {
+			out[checks[i-2]] = h.VC + "/" + h.Name
+		}
+	}
+	return out
+}
+
+// kupMultipath is one host's records: Round Robin, IOPS 1, SYMM, DQLEN 64
+// and four active paths, except on the planted bad hosts.
+func kupMultipath(luns []string, bad string) map[string]kupMP {
+	out := make(map[string]kupMP, len(luns))
+	for i, n := range luns {
+		m := kupMP{PathPolicy: "VMW_PSP_RR", IOPSLimit: 1, SATP: "VMW_SATP_SYMM", DQLen: 64, PathStates: []string{"active", "active", "active", "active"}}
+		if strings.HasPrefix(n, "naa.600a0980") {
+			m.SATP, m.IOPSLimit = "VMW_SATP_ALUA", 1000
+		} else if !strings.HasPrefix(n, "naa.6000097") {
+			continue // PowerFlex through the SDC
+		}
+		if i < 8 {
+			switch bad {
+			case "mp_not_rr":
+				m.PathPolicy, m.IOPSLimit = "MRU", 0
+			case "mp_rr_iops":
+				m.IOPSLimit = 1000
+			case "mp_satp":
+				m.SATP = "VMW_SATP_DEFAULT_AA"
+			case "mp_paths_down":
+				m.PathStates = []string{"active", "active", "dead", "dead"}
+			case "mp_paths_uneven":
+				m.PathStates = []string{"active", "active"}
+			case "mp_queue_depth":
+				m.DQLen = 16
+			}
+		}
+		out[n] = m
+	}
+	return out
 }
 
 type kupVM struct {
@@ -538,7 +661,7 @@ type kupVM struct {
 }
 
 type kupDS struct {
-	NAA     string `json:"naa"`
+	NAA     any    `json:"naa"` // a device, a list (a VMFS on extents) or "not found" / an NFS export (no device)
 	Cluster string `json:"cluster"`
 	Size    int64  `json:"size"`
 	URL     string `json:"url"`
@@ -564,13 +687,29 @@ func (e *Estate) kupExports() map[string]*kupExport {
 		}
 		return out[vc]
 	}
+	bad := map[string]string{}
+	for check, hk := range e.MPBadHosts() {
+		bad[hk] = check
+	}
 	for _, h := range e.Hosts {
-		get(h.VC).ESX[h.Name] = host{PWWNs: []string{h.HBA[0], h.HBA[1]}, LUNs: h.LUNs, Cluster: h.Cluster,
+		x := host{PWWNs: []string{h.HBA[0], h.HBA[1]}, LUNs: h.LUNs, Cluster: h.Cluster,
 			FI: fmt.Sprintf("ucs-%02d", h.UCSDomain+1), URL: "https://" + h.VC + "/host/" + h.Name, VC: h.VC}
+		if h.VC == "vc01" {
+			x.LUNsDetail = kupMultipath(h.LUNs, bad[h.VC+"/"+h.Name])
+			x.HBADriver, x.HBAFirmware, x.HBAModel = "nfnic 5.0.0.43", "5.2(3c)", "Cisco VIC 1440"
+		}
+		get(h.VC).ESX[h.Name] = x
 	}
 	for vc, dss := range e.DS {
 		for _, d := range dss {
-			get(vc).DS[d.Name] = ds{NAA: d.NAA, Cluster: d.Cluster, Size: d.Size, URL: "https://" + vc + "/ds/" + d.Name}
+			var naa any = d.NAA
+			switch {
+			case len(d.Extents) > 1:
+				naa = d.Extents
+			case d.NotSAN != "":
+				naa = d.NotSAN
+			}
+			get(vc).DS[d.Name] = ds{NAA: naa, Cluster: d.Cluster, Size: d.Size, URL: "https://" + vc + "/ds/" + d.Name}
 		}
 	}
 	for _, v := range e.VMs {

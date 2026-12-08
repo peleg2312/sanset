@@ -55,7 +55,8 @@ export function refLink(kind: string, ref: string): string {
   const name = rest.join("/");
   if (kind === "vm") return `/vms/${enc(vc)}/${enc(name)}`;
   if (kind === "host") return `/hosts/${enc(vc)}/${enc(name)}`;
-  if (kind === "datastore") return `/vms?vc=${enc(vc)}&q=`;
+  // A datastore by name only (a change record): the LUN list finds LUNs by datastore name.
+  if (kind === "datastore") return `/luns${qs({ q: name })}`;
   return "/";
 }
 

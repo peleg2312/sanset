@@ -18,11 +18,14 @@ Ask "what happened overnight" gets the same text.
 - **New findings**: setup check findings first seen in the window, one line per check, worst first
   (each opens `/checks?open=<check>`).
 - **What changed**: the newest changes from What changed, with the count. Details are cut to about 90 characters.
+- **ONTAP events** (only when there are some): EMS events raised in the window or still active, error or worse, or
+  about a LUN, volume space, a port or ransomware ([ems.md](ems.md)). An active severe one on a LUN, volume, port,
+  aggregate or disk goes to the to-do list ("Check ONTAP: ...").
 
 ## How it is built
 
 Reuses the caches the pages fill: estate root causes, capacity (90-day trend), freshness, findings, change history.
-Adds two light range reads, 10-minute and 5-minute steps: storage group write latency over the floor,
+Adds two light range reads (plus the shared cached ONTAP EMS read), 10-minute and 5-minute steps: storage group write latency over the floor,
 and each source's last success. Cached 5 minutes, warmed with Home.
 
 ## Limits
