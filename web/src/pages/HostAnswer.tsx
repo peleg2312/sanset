@@ -78,7 +78,7 @@ export function hostStops(name: string, fi: string, hbas: { fabric: string; ok: 
   });
   const stops: Stop[] = [
     { key: "host", title: "ESXi host", term: "esxi", name: short(name), sub: fi ? `UCS ${fi}` : undefined, tone: blind > 0 ? "crit" : "ok" },
-    { key: "hba", title: "Network cards", term: "hba", name: `${up} of ${hbas.length} HBAs up`, tone: hbas.length === 0 ? "none" : up === hbas.length ? "ok" : up ? "warn" : "crit", to: "#h-hba" },
+    { key: "hba", title: "Network cards", term: "hba", name: `${up} of ${hbas.length} HBAs up`, tone: hbas.length === 0 ? "none" : up === hbas.length ? "ok" : "crit", to: "#h-hba" },
     { key: "net", title: "SAN network", term: "san", name: fabs.length >= 2 ? `Fabric ${fabs.join(" + ")}` : fabs.length ? `Fabric ${fabs[0]} only` : "not known", lanes, tone: lanes.length ? worst(...lanes.map((l) => l.tone), fabs.length < 2 ? "crit" : "ok") : "none" },
   ];
   if (arrays.length) {

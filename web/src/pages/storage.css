@@ -510,3 +510,6 @@ td.rc-step { white-space: normal; }
 .lul-vols { display: flex; gap: 6px; align-items: baseline; }
 .lul-vols > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lul-vols .lul-more { flex: none; color: var(--muted, #6b6577); }
+/* LUN page "Latency by layer": nothing slow but a layer above its normal (amber, not green, not red). */
+.callout.warn { background: #fbf1dc; color: var(--ink); border: 1px solid #eed9ad; box-shadow: inset 3px 0 0 #b07a12; }
+.callout.warn.slim p { color: var(--ink-2); }
