@@ -55,6 +55,7 @@ type PlanBook struct {
 
 const (
 	maxSavedPlans   = 300
+	maxPlanDocBytes = 900 << 10
 	maxSavedText    = 16 << 10
 	planKeepDays    = 120
 	planBuildSlack  = 90 * time.Minute // a change shows at the next topology build
@@ -110,6 +111,11 @@ func (b *PlanBook) update(ctx context.Context, fn func([]SavedPlan) ([]SavedPlan
 			plans = plans[:maxSavedPlans]
 		}
 		doc, _ := json.Marshal(planDoc{Plans: plans})
+		// A ConfigMap holds 1 MB: drop the oldest plans until it fits.
+		for len(doc) > maxPlanDocBytes && len(plans) > 1 {
+			plans = plans[:len(plans)-1]
+			doc, _ = json.Marshal(planDoc{Plans: plans})
+		}
 		if _, err = b.Store.Write(ctx, doc, ver); err == nil || !errors.Is(err, ErrSettingsConflict) || try == 3 {
 			return err
 		}

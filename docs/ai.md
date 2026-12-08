@@ -45,7 +45,8 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `lun` | one LUN by NAA: users, and the "can I remove it" check |
 | `list_luns` | paged LUN list by kind, array, slow groups |
 | `impact` | what breaks if a switch, port, fabric, FI, host, array port or director goes down |
-| `check_change` | a whole change plan, step by step (see section 3) |
+| `check_change` | a whole change plan, step by step (see section 3), with the plan's gaps and the quietest windows; optional `from`/`to` find other saved plans in the window |
+| `verify_change` | did a saved change do what the ticket said: per step done / partly / not done, unplanned changes, regressions (docs/change-followup.md) |
 | `fabric_health` | both fabrics: ports with errors, slow drain, logged-out HBAs |
 | `capacity` | every pool with growth and days until full |
 | `capacity_by_owner` | allocated capacity per owner or per storage group |
@@ -160,6 +161,14 @@ demo) SANset reads one step per line and matches the host, cluster, switch,
 port, fabric, FI and NAA names it knows. Verdicts never come from the model.
 At full scale (sansim, 36k VMs) a 9-step plan takes about 1 s, then 10 ms
 when re-checked (impact answers are cached per snapshot).
+
+After the verdicts SANset also lists what the plan is **missing** (no wait
+between a fabric A and a fabric B step, no rollback, a PowerFlex SDS step while
+its domain rebuilds or two SDSs of one domain, another saved ticket on the same
+switch or array in an overlapping window, firmware on a switch that carries a
+host's only path) and the **quietest** 2-4 h windows of the next 7 days. A
+checked plan can be saved with its ticket and window and followed up after it
+(`verify_change`). Both are SANset code; see docs/change-followup.md.
 
 ## 4. Insights: off normal and filling up
 
