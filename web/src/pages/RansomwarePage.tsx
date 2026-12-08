@@ -5,6 +5,7 @@
 import "./storage.css";
 import "./fabric.css";
 import "./security.css";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, bytes, enc, fmtDateTime, num } from "../api";
@@ -25,10 +26,17 @@ type Resp = {
 const stTag: Record<string, string> = { signal: "crit", watch: "warn", learning: "info", normal: "ok", off: "crit", unknown: "warn", paused: "warn", protected: "ok" };
 const pct = (x: number) => (x < 0 ? "–" : `${Math.round(100 * x)}%`);
 const drr = (x: number) => (x > 0 ? `${x.toFixed(1)}:1` : "–");
+// Rows drawn at first, then this many more per click: all 1,000+ groups and 300 volumes at once
+// was a ~0.9 s freeze at 4x CPU (one long layout of ~1,400 table rows).
+const STEP = 100;
 
 export function RansomwarePage() {
   const q = useQuery({ queryKey: ["ransomware"], queryFn: ({ signal }) => api<Resp>("/api/ransomware", signal), refetchInterval: 5 * 60_000 });
   const [{ arp }, setUrl] = useUrlState({ arp: "" });
+  const [nGroups, setNGroups] = useState(STEP);
+  // Volumes shown, per ARP filter: a new filter starts again at STEP.
+  const [nv, setNv] = useState({ arp, n: STEP });
+  const nVols = nv.arp === arp ? nv.n : STEP;
   if (q.isPending) return <Loading what="ransomware signals" />;
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
@@ -66,7 +74,7 @@ export function RansomwarePage() {
           <table className="fixed adv-tbl rw-groups">
             <thead><tr><th>State</th><th>Array</th><th>Storage group</th><th className="r" title="Data that does not compress or dedupe. Encrypted data does not.">Unreducible</th><th className="r" title="Share of the group's data that does not reduce, now">Share now</th><th className="r" title={`The group's usual share, learned over ${t.learn_days} days`}>Normal</th><th className="r" title="Data reduction ratio now, and normally (below)">Reduction</th><th>Why</th></tr></thead>
             <tbody>
-              {d.Groups.map((g) => (
+              {d.Groups.slice(0, nGroups).map((g) => (
                 <tr key={g.Array + g.SG}>
                   <td><span className={`tag ${stTag[g.Status]}`}>{g.Status}</span></td>
                   <td className="mono"><ArrayLink name={g.Array} /></td>
@@ -81,6 +89,7 @@ export function RansomwarePage() {
             </tbody>
           </table>
         ) : <p className="empty">Every storage group reduces as it normally does.</p>}
+        {d.Groups.length > nGroups && <p className="note rp-foot">First {num(nGroups)} of {num(d.Groups.length)}. <button type="button" className="more" onClick={() => setNGroups(nGroups + STEP * 5)}>Show {num(Math.min(STEP * 5, d.Groups.length - nGroups))} more</button></p>}
       </section>
       <section className="pn rp-sec" aria-label="Coverage gaps">
         <div className="ph"><h2>Coverage gaps<span className="count">{num(d.Gaps.length)}</span></h2><span className="note">Systems this page cannot watch</span></div>
@@ -100,10 +109,10 @@ export function RansomwarePage() {
         {vols.length ? (
           <div className="rw-scroll"><table className="fixed adv-tbl rw-vols">
             <thead><tr><th>ARP</th><th>Cluster</th><th>SVM</th><th>Volume</th><th>As ONTAP says</th></tr></thead>
-            <tbody>{vols.slice(0, 300).map((v) => <tr key={v.Cluster + v.SVM + v.Volume}><td><span className={`tag ${stTag[v.State]}`}>{v.State}</span></td><td><ArrayLink name={v.Cluster} /></td><td>{v.SVM}</td><td className="mono"><Link to={`/luns?array=${enc(v.Cluster)}&q=${enc(v.Volume)}`} title="LUNs in this volume">{v.Volume}</Link></td><td className="mono">{v.Raw || "–"}</td></tr>)}</tbody>
+            <tbody>{vols.slice(0, nVols).map((v) => <tr key={v.Cluster + v.SVM + v.Volume}><td><span className={`tag ${stTag[v.State]}`}>{v.State}</span></td><td><ArrayLink name={v.Cluster} /></td><td>{v.SVM}</td><td className="mono"><Link to={`/luns?array=${enc(v.Cluster)}&q=${enc(v.Volume)}`} title="LUNs in this volume">{v.Volume}</Link></td><td className="mono">{v.Raw || "–"}</td></tr>)}</tbody>
           </table></div>
         ) : <p className="empty">{!d.ONTAP.length ? "No ONTAP SAN volumes in Harvest." : arp === "all" ? "No volumes." : arp ? `No volume with ARP ${arp}.` : "Every SAN volume has ARP on."}</p>}
-        {vols.length > 300 && <p className="note rp-foot">First 300 of {num(vols.length)}.</p>}
+        {vols.length > nVols && <p className="note rp-foot">First {num(nVols)} of {num(vols.length)}. <button type="button" className="more" onClick={() => setNv({ arp, n: nVols + STEP * 5 })}>Show {num(Math.min(STEP * 5, vols.length - nVols))} more</button></p>}
       </section>
       <section className="pn rp-sec" aria-label="ARP events">
         <div className="ph"><h2>ARP events<span className="count">{num(d.Events.length)}</span>{evSignals ? <small className="crit">{num(evSignals)} possible attack{evSignals === 1 ? "" : "s"}</small> : null}</h2><span className="note">Last 7 days from ONTAP (via Harvest). Attack warnings first.</span></div>

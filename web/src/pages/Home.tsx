@@ -238,7 +238,8 @@ export function Home() {
   const inc = useQuery({ queryKey: ["incidents", "home"], queryFn: ({ signal }) => api<IncidentsResp>("/api/incidents?since=24h&limit=20", signal), retry: false, refetchInterval: 60_000 });
   // Layer cards: the same cached answers the Fabric, Optics and OpenShift pages use, only for kinds the site has.
   const P = q.data?.Present;
-  const fh = useQuery({ queryKey: ["fabrichealth"], queryFn: ({ signal }) => api<FabricHealth>("/api/fabric/health", signal), refetchInterval: 60_000, retry: false, enabled: !!P?.MDS });
+  // Counts only (maps=0): the port maps are most of the answer and Home draws none of them.
+  const fh = useQuery({ queryKey: ["fabrichealth", "counts"], queryFn: ({ signal }) => api<FabricHealth>("/api/fabric/health?maps=0", signal), refetchInterval: 60_000, retry: false, enabled: !!P?.MDS });
   const opt = useQuery({ queryKey: ["optics"], queryFn: ({ signal }) => api<OpticsResp>("/api/fabric/optics", signal), refetchInterval: 300_000, retry: false, enabled: !!P?.MDS });
   const ocp = useQuery({ queryKey: ["ocp"], queryFn: ({ signal }) => api<OCPSummary>("/api/ocp", signal), retry: false, enabled: !!P?.OpenShift });
   // The header's "open problems" link is /#problems: scroll there once the panel is drawn.

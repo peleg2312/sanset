@@ -172,6 +172,12 @@ func TestDemoEstate(t *testing.T) {
 	if code := get(t, h, "/api/fabric/health", &fab); code != 200 || len(fab.Sides) != 2 || len(fab.Maps) == 0 {
 		t.Fatalf("fabric health: %d %+v", code, fab.Sides)
 	}
+	// Home asks for the counts only: no port maps, the same counts.
+	var slim FabricHealth
+	if code := get(t, h, "/api/fabric/health?maps=0", &slim); code != 200 || len(slim.Maps) != 0 || slim.PortsSeen != fab.PortsSeen ||
+		len(slim.MapCounts) != len(fab.MapCounts) || fmt.Sprint(slim.ProblemCounts) != fmt.Sprint(fab.ProblemCounts) {
+		t.Errorf("fabric health maps=0: %d maps %d, ports %d/%d, counts %v/%v", code, len(slim.Maps), slim.PortsSeen, fab.PortsSeen, slim.ProblemCounts, fab.ProblemCounts)
+	}
 	errs := 0
 	for _, p := range fab.Problems {
 		if p.State == portErrors {

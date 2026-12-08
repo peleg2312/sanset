@@ -155,9 +155,10 @@ type Server struct {
 	replCache     cache[*replSet]
 	naLunCache    cache[map[string]naLUN] // ONTAP LUNs by serial, for delete checks (deleteguard.go)
 	shCache       cache[*switchHealthResp]
-	naSeenCache   cache[bool]                // Harvest numbers in the store (present.go)
-	vmNameCache   snapCache[vmIndex]         // VM name -> its only vCenter, per snapshot (vmkey.go)
-	vmSetCache    snapCache[map[string]bool] // every VM key of a snapshot (vmkey.go)
+	naSeenCache   cache[bool]                   // Harvest numbers in the store (present.go)
+	vmNameCache   snapCache[vmIndex]            // VM name -> its only vCenter, per snapshot (vmkey.go)
+	vmSetCache    snapCache[map[string]bool]    // every VM key of a snapshot (vmkey.go)
+	vmDetails     snapCache[*topology.VMDetail] // one VM's topology, per snapshot (vmDetail)
 	naCache       cache[*naSizing]
 	idleCache     cache[*idleSet]           // per snapshot, an hour (30-day windows)
 	healthCache   cache[*healthSet]         // health scores, per snapshot
@@ -183,7 +184,10 @@ type Server struct {
 	// WhatIfExamples are ready scenarios on the What if page (the demo's presets).
 	WhatIfExamples []WhatIfExample
 
-	warmMu  sync.Mutex
+	warmMu sync.Mutex
+	// peers is the host-against-peers grouping of every VM, built once per
+	// snapshot and VM latency answer (outliers.go peerGroupsFor).
+	peers   peerMemo
 	warmReq chan struct{} // a warm pass now (settings changed); see warmSoon
 	inner   http.Handler  // the routes without sign-in, for Warm
 	// WarmParallel is how many warm URLs load at once (0: 3). See warm.go.
@@ -202,7 +206,7 @@ func (s *Server) Handler() http.Handler {
 	s.impCache.setMax(impactCacheMax)
 	// Per-VM and per-device answers: people open hundreds of slow VMs on a
 	// bad day, and 64 entries made most VM pages a miss (a few KB each).
-	for _, c := range []interface{ setMax(int) }{&s.hopsCache, &s.diagCache, &s.devCache, &s.pageCache, &s.lunListCache} {
+	for _, c := range []interface{ setMax(int) }{&s.hopsCache, &s.diagCache, &s.devCache, &s.pageCache, &s.lunListCache, &s.vmDetails} {
 		c.setMax(itemCacheMax)
 	}
 	s.checksCache.setMax(4)                      // a few ignore-rule generations
@@ -554,5 +558,17 @@ func timing(next http.Handler) http.Handler {
 			route := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/api/"), "/", 2)[0]
 			metrics.Self.GetOrCreateHistogram(fmt.Sprintf(`sanset_api_request_duration_seconds{route=%q}`, route)).UpdateDuration(t0)
 		}
+	})
+}
+
+// vmDetail is t.VM, kept for the snapshot: a VM page asks for it three
+// times (the page, its hops, its diagnosis), and hops read it before even
+// looking in its own cache. Under load that was ~15% of the API's CPU.
+// The answer is shared: callers must not change it.
+func (s *Server) vmDetail(t *topology.Snapshot, vc, name string) (*topology.VMDetail, error) {
+	return s.vmDetails.get(t, vc+"/"+name, func() (*topology.VMDetail, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return t.VM(ctx, vc, name)
 	})
 }
