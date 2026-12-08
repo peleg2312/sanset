@@ -461,7 +461,16 @@ func runAPI(ctx context.Context, args []string) error {
 		s.Metrics = vc
 	}
 	// Sign-in is always wired: Settings can turn it on or change it live.
-	s.Auth = &auth.Handler{}
+	s.Auth = &auth.Handler{Revoked: &auth.Revocations{}}
+	// Sign-out holds on every replica through a shared list (docs/signin.md).
+	if name := os.Getenv("SANSET_SIGNOUT_CONFIGMAP"); name != "" {
+		if cm, err := api.InClusterConfigMap(cfg.API.Settings.Namespace, name, ""); err == nil {
+			s.Auth.Revoked.Store = api.SignoutConfigMap{CM: cm}
+		} else {
+			slog.Warn("sign-out holds on this pod only", "err", err)
+		}
+	}
+	go s.Auth.Revoked.Run(ctx)
 	s.ApplyLive(cfg)
 	if !cfg.API.Auth.Enabled() {
 		slog.Warn("api.auth is not set: anyone who reaches the UI can use it until sign-in is set in Settings")

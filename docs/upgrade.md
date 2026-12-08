@@ -32,6 +32,13 @@ k3s itself: upgrade one node at a time with the new bundle's `./install.sh k3s-n
 install), waiting for the node to be Ready before the next. Restarting k3s also renews certificates due within 90
 days (docs/deploy.md "k3s certificates and etcd").
 
+## Upgrade agent after a manual upgrade
+A manual upgrade does not restart the node agents. If the new bundle brings agent TLS (an older install had
+the agent on plain HTTP and 9440 open to everyone), run `sudo ./install.sh agent` from the new bundle on each node
+afterwards: it restarts the agent on HTTPS and narrows firewalld to the nodes and the pod network. Until then the
+upload on Settings > System says the agent is an older one; `sudo sanset-upgrade` on a node still works.
+docs/upgrades.md "Agent security".
+
 ## Rollback
 ```
 helm -n sanset history sanset

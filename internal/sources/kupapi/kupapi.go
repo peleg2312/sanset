@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -27,6 +29,20 @@ import (
 type Client struct {
 	src  config.Source
 	http *httpx.Client
+
+	mu   sync.Mutex
+	seen map[string]*validated // kind -> last whole one-page answer and its validators
+	// NotModified counts downloads the server answered 304 (unchanged).
+	NotModified atomic.Int64
+	// Validators: whether the server sent ETag or Last-Modified (probe note).
+	Validators atomic.Bool
+}
+
+// validated is a one-page download with the validators it came with, so the
+// next fetch can ask "changed since?" and keep it on 304 Not Modified.
+type validated struct {
+	path, etag, lastMod string
+	d                   *kuparashit.Download
 }
 
 // New builds a client. GET only: no path is allowed a POST.
@@ -60,6 +76,27 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 type download struct {
 	kind string
 	d    *kuparashit.Download
+
+	prev          *validated // sent as If-None-Match / If-Modified-Since
+	status        int
+	etag, lastMod string
+}
+
+func (x *download) RequestHeaders() http.Header {
+	h := http.Header{}
+	if x.prev != nil {
+		if x.prev.etag != "" {
+			h.Set("If-None-Match", x.prev.etag)
+		}
+		if x.prev.lastMod != "" {
+			h.Set("If-Modified-Since", x.prev.lastMod)
+		}
+	}
+	return h
+}
+
+func (x *download) ResponseHeaders(status int, h http.Header) {
+	x.status, x.etag, x.lastMod = status, h.Get("ETag"), h.Get("Last-Modified")
 }
 
 func (x *download) DecodeStream(r io.Reader) (err error) {
@@ -79,7 +116,39 @@ func (c *Client) Fetch(ctx context.Context, kind string) (*kuparashit.Download, 
 	var all *kuparashit.Download
 	seen := map[string]bool{}
 	for page := 1; ; page++ {
-		d, err := c.get(ctx, kind, path)
+		var prev *validated
+		if page == 1 {
+			c.mu.Lock()
+			if v := c.seen[kind]; v != nil && v.path == path {
+				prev = v
+			}
+			c.mu.Unlock()
+		}
+		d, x, err := c.get(ctx, kind, path, prev)
+		if err == nil && page == 1 {
+			if x.etag != "" || x.lastMod != "" {
+				c.Validators.Store(true)
+			}
+			switch {
+			case x.status == http.StatusNotModified && prev != nil:
+				// Unchanged since the last fetch: no download, no parse.
+				c.NotModified.Add(1)
+				return prev.d, nil
+			case x.status == http.StatusNotModified:
+				err = fmt.Errorf("%s download: 304 Not Modified to a request without validators", kind)
+			case d != nil && d.Next == "" && (x.etag != "" || x.lastMod != ""):
+				c.mu.Lock()
+				if c.seen == nil {
+					c.seen = map[string]*validated{}
+				}
+				c.seen[kind] = &validated{path: path, etag: x.etag, lastMod: x.lastMod, d: d}
+				c.mu.Unlock()
+			default:
+				c.mu.Lock()
+				delete(c.seen, kind)
+				c.mu.Unlock()
+			}
+		}
 		if err != nil {
 			if page > 1 {
 				return nil, fmt.Errorf("%s download, page %d: %w", kind, page, err)
@@ -111,23 +180,23 @@ func (c *Client) Fetch(ctx context.Context, kind string) (*kuparashit.Download, 
 
 // get reads one page. A token refused (401/403) is read again once after a
 // short wait: the token file may have been rotated between two pages.
-func (c *Client) get(ctx context.Context, kind, path string) (*kuparashit.Download, error) {
+func (c *Client) get(ctx context.Context, kind, path string, prev *validated) (*kuparashit.Download, *download, error) {
 	for try := 0; ; try++ {
-		x := &download{kind: kind}
+		x := &download{kind: kind, prev: prev}
 		err := c.http.GetJSON(ctx, path, x)
 		var se *httpx.StatusError
 		if err != nil && try == 0 && errors.As(err, &se) && (se.Code == http.StatusUnauthorized || se.Code == http.StatusForbidden) {
 			select {
 			case <-ctx.Done():
-				return nil, err
+				return nil, nil, err
 			case <-time.After(TokenRetryWait):
 			}
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return x.d, nil
+		return x.d, x, nil
 	}
 }
 
@@ -277,6 +346,13 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			}
 			rec.R.Fields = append(rec.R.Fields, probe.FieldResult{Source: config.TypeKuparashit, Field: kind + ": " + f, Doc: "docs/kuparashit.md", Status: st, Detail: det})
 		}
+	}
+	// Change check: with ETag or Last-Modified, each fetch asks "changed
+	// since?" and an unchanged download costs one small 304.
+	if c.Validators.Load() {
+		rec.R.Check(probe.OK, "change check", "the API sends ETag or Last-Modified: unchanged downloads answer 304 (cheap to poll often)")
+	} else {
+		rec.R.Check(probe.Info, "change check", "no ETag or Last-Modified: every fetch downloads all three in full; unchanged data is still not rewritten and does not rebuild the topology")
 	}
 	vcs := make([]string, 0, len(perVC))
 	for vc := range perVC {

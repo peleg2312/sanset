@@ -133,6 +133,7 @@ http://{{ include "sanset.name" . }}-vmauth:8427
       "enabled" (.Values.upgrade.enabled | default false)
       "agent_port" (int .Values.upgrade.agentPort)
       "token_file" "/etc/sanset/upgrade/token"
+      "ca_file" "/etc/sanset/upgrade/ca.crt"
       "status_configmap" (printf "%s-upgrade-status" $n))
     "incidents" (dict
       "disabled" (not .Values.api.incidents.enabled)

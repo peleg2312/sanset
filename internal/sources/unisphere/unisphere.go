@@ -31,6 +31,9 @@ type Client struct {
 	// kpiOnly: this server refused metric_type=All with 400 (older
 	// Unisphere); ask without it.
 	kpiOnly atomic.Bool
+	// classicMasking: this server has no enhanced masking-views object (404);
+	// masking is read through /sloprovisioning (masking.go).
+	classicMasking atomic.Bool
 }
 
 // New builds a client. transport is nil outside tests.
@@ -321,6 +324,15 @@ func (c *Client) probeFields(ctx context.Context, rec *probe.Recorder, apiVersio
 	})
 	rec.Step(a+" volumes (allocated_percent, field check)", func() (int, error) {
 		return c.CountObjects(ctx, a, "volumes", []string{"id", "allocated_percent"})
+	})
+	rec.Step(a+" masking views, port groups, hosts", func() (int, error) {
+		m, err := c.Masking(ctx, apiVersion, a, maskCache{})
+		rec.R.Note(a+" masking", fmt.Sprintf("%d views, %d port groups, %d initiator groups, classic %v", len(m.Views), len(m.PortGroups), len(m.Initiators), c.classicMasking.Load()))
+		if len(m.Views) > 0 {
+			v := m.Views[0]
+			rec.R.Note(a+" masking sample", fmt.Sprintf("view %s sg %s pg %s ig %s", v.ID, v.SG, v.PG, v.IG))
+		}
+		return len(m.Views), err
 	})
 	rec.Step(a+" srp capacity", func() (int, error) {
 		s, err := c.SRPs(ctx, apiVersion, a)

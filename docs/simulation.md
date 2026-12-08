@@ -68,6 +68,13 @@ Reclaim cases: every tenth PowerFlex volume is mapped to no SDC (the ones ESXi u
 unmapped snapshots per system; 40 PowerMax devices per array in no storage group; two devices are datastores in
 two vCenters (one used in one and empty in the other, one empty in both). Unisphere reports `allocated_percent`
 and PowerFlex VTree space in use.
+Masking (enhanced `masking-views`, `port-groups`, `hosts`, `host-groups`): per array one host group per
+cluster (`HG_<cluster>`, hosts `IH_<host>` with both HBAs), one masking view per storage group and cluster
+with the array-wide port group `PG_ALL`. The planted narrow case (`NarrowPortGroup()`): the first host logged in
+on both fabrics (`esx0002` at small scale, `esx0007` at full) is out of its cluster's host group and has its own
+views; for its cluster storage group the port group `PG_<host>_NARROW` holds one of the two array ports it is
+zoned to on each fabric. Taking those two ports down makes its VMs on that group lose access; zoning alone
+says fewer paths (`TestSimPortGroupImpact`).
 
 ### Names that repeat across systems
 

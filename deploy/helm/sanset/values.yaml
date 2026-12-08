@@ -199,9 +199,15 @@ brain:
 # forwards the upgrade file to the agent on its own node (host IP, agentPort)
 # with the token in the Secret <release>-upgrade (made once, kept), and reads
 # the ConfigMap <release>-upgrade-status (get, that one name only).
+# The agents answer HTTPS only, with a certificate from k3s' server CA; the
+# api checks it against caConfigMap/caKey (k3s fills kube-root-ca.crt with
+# that CA in every namespace). An agent with its own tls_cert: put its CA in
+# a ConfigMap here. Who may call an agent: docs/upgrades.md "Agent security".
 upgrade:
   enabled: true
   agentPort: 9440
+  caConfigMap: kube-root-ca.crt
+  caKey: ca.crt
 
 victoriametrics:
   # Simpler: enter the URL on Settings > Metrics database (live, no helm; the

@@ -317,8 +317,13 @@ K3S_TOKEN=<from /var/lib/rancher/k3s/server/token on node 1> \
 ./install.sh agent                                                     # every node: the upgrade agent
 ```
 `agent` installs `sanset-upgrade`, the release key (`/etc/sanset/release.pub`, first install only; it prints the
-key id, check it), Helm, and the systemd service `sanset-upgrade-agent` on port 9440 (opened in firewalld when
-it runs), and records this bundle as installed. `NAMESPACE` and `RELEASE` if not `sanset`.
+key id, check it), Helm, and the systemd service `sanset-upgrade-agent` on port 9440, and records this bundle as
+installed. `NAMESPACE` and `RELEASE` if not `sanset`. The agent speaks HTTPS only (certificate from k3s' server CA)
+and listens on the node IP and 127.0.0.1; with firewalld on, `agent` lets only the nodes' IPs and k3s' pod network
+(`cluster-cidr` in `/etc/rancher/k3s/config.yaml`, default 10.42.0.0/16) reach 9440, with rich rules. Run `agent`
+on every node **after all three have joined k3s** (it reads the node list); after adding or replacing a node run
+`sudo ./install.sh agent-firewall` on each node (`AGENT_NODE_IPS="ip ip ip"` if k3s cannot be asked).
+Details: docs/upgrades.md "Agent security".
 
 The bundle carries Helm (`bin/helm`, pinned by `HELM_VERSION`, checked against Helm's sha256 at build time);
 `./install.sh agent` puts it at `/usr/local/lib/sanset/helm` and links `/usr/local/bin/helm` if the node has none,
@@ -406,10 +411,12 @@ ready only once it has a topology snapshot), StatefulSets roll one pod at a time
 pods and one of each other component, and `preStop` lets the Service drop a pod before it stops. Sources reload
 without a restart (config re-read every 30 s); only `collector` or `api` settings restart those pods.
 
-The api reaches the agent on its own node at `status.hostIP:9440` (`upgrade.agentPort`) with the token in the
-Secret `<release>-upgrade` (made once, kept). NetworkPolicies here only limit ingress, so nothing more is needed in
-the cluster; with firewalld on, the port must also accept the pod network (`firewall-cmd --permanent
---zone=trusted --add-source=10.42.0.0/16` is k3s' own advice). `upgrade.enabled: false` turns the upload off.
+The api reaches the agent on its own node at `https://<status.hostIP>:9440` (`upgrade.agentPort`) with the token in
+the Secret `<release>-upgrade` (made once, kept), and checks the agent's certificate against the ConfigMap
+`kube-root-ca.crt` (`upgrade.caConfigMap`/`caKey`; k3s fills it with its server CA, which issues the agent
+certificates). NetworkPolicies here only limit ingress, so nothing more is needed in the cluster; with firewalld on,
+`./install.sh agent` lets the pod network and the nodes reach the port and nobody else (k3s' own advice, the
+pod network in the trusted zone, is done by `preflight`). `upgrade.enabled: false` turns the upload off.
 
 An install made before the 3-node layout (VictoriaMetrics 140 Gi, vmagent 20 Gi) cannot change a StatefulSet's
 volume size in place; keep `victoriametrics.persistence.size: 140Gi` and `vmagent.persistence.size: 20Gi` in its

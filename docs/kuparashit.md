@@ -6,7 +6,12 @@ On site SANset reads kuparashit through its HTTP API, not files.
 
 - Three downloads: esx, vm, ds. Each covers **all** vCenters (not one call per vCenter).
 - Base URL: given on site. Sign-in: a token.
-- No sample answer yet. The parser accepts several shapes and the probe says which one came.
+- Real layout (Gilad, 2026-12-08), shape a below; `url` is ignored:
+  - esx: `{<vc>: {<esx>: {pwwns: [...], url, vc, luns: [naa...], cluster, fi}}}`
+  - vm: `{<vc>: {<vm>: {naas: [naa...] or "not found", url, datastore: <one name>, hostname: <esx>}}}`
+  - ds: `{<vc>: {<ds>: {naa, url, cluster: <ds cluster>, size}}}`
+  - A VM lists one datastore, so a VM with only a second disk on a datastore is not seen: the device page and the delete check say "check first" (below).
+- Other shapes are still accepted; the probe says which one came.
 
 ## Config
 
@@ -27,6 +32,21 @@ sources:
 ```
 
 Also on Settings > Sources ("kuparashit API").
+
+## How SANset knows there is a new snapshot
+
+It asks. Every `interval` (default 1h, set per source in Settings > Sources) the
+leader collector GETs the three downloads.
+
+- If the API sends `ETag` or `Last-Modified`, the next GET carries
+  `If-None-Match` / `If-Modified-Since`. An unchanged download answers
+  `304 Not Modified`: a few hundred bytes, nothing parsed. Then a short interval
+  (10-15 min) costs almost nothing. The probe row "change check" says whether
+  the API does this.
+- Without them, each GET downloads everything. The result is compared with the
+  files on disk: identical data is not rewritten, and the topology is rebuilt
+  only when a file really changed (by hash). Keep 1h then, or match kuparashit's
+  own snapshot schedule.
 
 ## What it does
 

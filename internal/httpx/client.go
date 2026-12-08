@@ -208,6 +208,14 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	if c.opt.Auth != nil {
 		c.opt.Auth(req)
 	}
+	cond, _ := v.(Conditional)
+	if cond != nil {
+		for k, vals := range cond.RequestHeaders() {
+			for _, x := range vals {
+				req.Header.Add(k, x)
+			}
+		}
+	}
 
 	c.calls.Add(1)
 	c.count("sanset_source_requests_total")
@@ -234,6 +242,11 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 		}()
 	}
 
+	if cond != nil && method == http.MethodGet && resp.StatusCode == http.StatusNotModified {
+		cond.ResponseHeaders(resp.StatusCode, resp.Header)
+		_, _ = io.Copy(io.Discard, r)
+		return false, nil
+	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		msg, _ := io.ReadAll(io.LimitReader(r, 512))
 		se := &StatusError{Method: method, Path: stripQuery(path), Code: resp.StatusCode, Body: string(bytes.TrimSpace(msg))}
@@ -255,6 +268,9 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 			return true, &retryAfter{StatusError: se, d: d}
 		}
 		return true, se
+	}
+	if cond != nil {
+		cond.ResponseHeaders(resp.StatusCode, resp.Header)
 	}
 	// A body cut mid-stream is worth another try for a GET: it is idempotent.
 	cut := func(err error) bool { return method == http.MethodGet && errors.Is(err, io.ErrUnexpectedEOF) }
@@ -300,6 +316,14 @@ func (c *Client) count(name string) {
 // Budget is the client's per-source budget (shared by its scheduled cycle
 // and on-demand reads).
 func (c *Client) Budget() *sched.Budget { return c.opt.Budget }
+
+// Conditional is a GET target that sends validators (If-None-Match,
+// If-Modified-Since) and learns the answer's. On 304 Not Modified nothing is
+// decoded: ResponseHeaders gets status 304 and the caller keeps what it had.
+type Conditional interface {
+	RequestHeaders() http.Header
+	ResponseHeaders(status int, h http.Header)
+}
 
 // StreamDecoder reads an answer itself, as it arrives (a large download
 // stream-decoded). It is called again from the start on a retry.
