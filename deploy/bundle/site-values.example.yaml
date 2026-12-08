@@ -2,11 +2,6 @@
 # Every key and its meaning: values.yaml in the chart (helm show values sanset-*.tgz),
 # docs/deploy.md. Sources can also be added later on Settings > Sources in the UI.
 
-# Where the kuparashit exports arrive (one JSON per vCenter).
-kuparashit:
-  volume:
-    nfs: {server: nas01.corp.local, path: /exports/kuparashit}
-
 # CA bundles for the sources and AD (the image has no CA roots):
 # kubectl -n sanset create configmap sanset-ca --from-file=internal-ca.pem
 credentials:
@@ -19,7 +14,15 @@ config:
       domain: corp.local
       group: SANset Users
       ca_file: /etc/sanset/ca/internal-ca.pem
-  # sources: see deploy/config.example.yaml, or add them on Settings > Sources.
+  # Sources: here, or on Settings > Sources after the install (docs/sources.md).
+  # kuparashit is read through its HTTP API (docs/kuparashit.md); the token is the
+  # file kuparashit-token in CREDENTIALS_DIR (Secret sanset-credentials).
+  sources:
+    - name: kuparashit-api
+      type: kuparashit
+      url: https://kuparashit.corp.local
+      token_file: /etc/sanset/secrets/kuparashit-token
+      ca_file: /etc/sanset/ca/internal-ca.pem
 
 # HTTPS for the UI (sign-in refuses passwords over plain HTTP):
 # kubectl -n sanset create secret tls sanset-tls --cert=sanset.crt --key=sanset.key
