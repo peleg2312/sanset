@@ -21,6 +21,9 @@ re-login. GET only, plus POST to login and `/api/instances/querySelectedStatisti
   PowerFlex volume safe: SANset does not read PowerFlex replication, and snapshots are restore points.
 - Hourly, best effort: one statistics call for `VTree` `netCapacityInUseInKb` gives the space a volume holds
   (only for a volume alone in its VTree). A refused call leaves it unknown.
+- Paths: the ESXi SDC reaches PowerFlex over IP. The builder stores one
+  `vm_paths` row per VM and device with WWPN "", never one per FC HBA, so
+  switch, FI and fabric impact and the single-fabric check leave it out.
 
 ## Assumptions to check on site (`sanset probe -source pflex-dc1`)
 

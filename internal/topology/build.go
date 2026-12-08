@@ -394,12 +394,13 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	}
 
 	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName)
-	markFabrics(w, in.Fabric)
 	buildUCS(w, &st, in.UCS)
 	addOpenShiftDevices(w, &st, in.OpenShift, lunID)
 	arrayOnly := addArrayOnlyDevices(w, &st, in.PowerMax, lunID)
 	buildPowerMax(w, &st, in.PowerMax, lunID, arrayOnly)
 	pfRows := buildPowerFlex(w, &st, in.PowerFlex, lunID)
+	ipLanes(w, &st)
+	markFabrics(w, in.Fabric) // after ipLanes: PowerFlex lanes use no fabric
 	buildOpenShift(w, &st, in.OpenShift, lunID, pfRows)
 	markOpenShiftUse(w)
 	addCounts(w)
@@ -612,6 +613,35 @@ SELECT wwpn, fabric, switch, port FROM (SELECT wwpn, fabric, switch, port, row_n
 	}
 }
 
+// ipLanes turns the per-HBA path rows of PowerFlex devices into one row per
+// VM and device with WWPN "": the ESXi SDC reaches PowerFlex over IP, not
+// through an HBA, so switch, FI and fabric impact and the single-fabric check
+// must not count them. A device is PowerFlex as on the VM page (ipPaths): an
+// eui. name, a PowerFlex volume, no PowerMax device. Hosts with no HBA get
+// the row too. Runs after buildPowerFlex linked the volumes.
+func ipLanes(w *writer, st *Stats) {
+	for _, q := range []string{
+		`CREATE TEMP TABLE pf_luns (id INTEGER PRIMARY KEY)`,
+		`INSERT INTO pf_luns SELECT DISTINCT l.id FROM luns l JOIN pflex_volumes f ON f.lun_id = l.id
+WHERE l.naa LIKE 'eui.%' AND NOT EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = l.id)`,
+		`DELETE FROM vm_paths WHERE lun_id IN (SELECT id FROM pf_luns)`,
+		`INSERT OR IGNORE INTO vm_paths(vm_id,lun_id,via,host_id,wwpn,host_sees_lun)
+SELECT v.id, l.id, 'datastore', v.host_id, '', EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = l.id AND hl.host_id = v.host_id)
+FROM vms v JOIN datastores d ON d.id = v.datastore_id JOIN luns l ON l.naa = d.naa
+WHERE v.host_id IS NOT NULL AND l.id IN (SELECT id FROM pf_luns)`,
+		`INSERT OR IGNORE INTO vm_paths(vm_id,lun_id,via,host_id,wwpn,host_sees_lun)
+SELECT v.id, r.lun_id, 'rdm', v.host_id, '', EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = r.lun_id AND hl.host_id = v.host_id)
+FROM vm_rdms r JOIN vms v ON v.id = r.vm_id
+WHERE v.host_id IS NOT NULL AND r.lun_id IN (SELECT id FROM pf_luns)`,
+		`DROP TABLE pf_luns`,
+	} {
+		w.exec(q)
+	}
+	if w.err == nil {
+		w.err = w.tx.QueryRowContext(w.ctx, "SELECT count(*) FROM vm_paths").Scan(&st.Paths)
+	}
+}
+
 // markFabrics counts, per VM, the fabrics its working lanes go through, and
 // flags a VM whose storage reaches one fabric only: losing that fabric takes
 // its disks away. Only when both fabrics were polled; otherwise every VM
@@ -624,8 +654,9 @@ func markFabrics(w *writer, fabric []*mds.Inventory) {
 	if len(seen) < 2 {
 		return
 	}
+	// Only VMs with an FC lane: a VM on PowerFlex alone uses no fabric (NULL, not 0 or 1).
 	w.exec(`UPDATE vms SET fabrics = (SELECT count(DISTINCT h.fabric) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
-WHERE p.vm_id = vms.id AND p.host_sees_lun = 1) WHERE EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = vms.id)`)
+WHERE p.vm_id = vms.id AND p.host_sees_lun = 1) WHERE EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = vms.id AND p.wwpn != '')`)
 	w.exec(`INSERT INTO issues(kind,vc,object,detail)
 SELECT 'single_fabric', c.name, v.name, 'every working path goes through fabric ' ||
   (SELECT min(h.fabric) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn WHERE p.vm_id = v.id AND p.host_sees_lun = 1) ||
