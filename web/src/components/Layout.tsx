@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, fmtDateTime, fmtTime, num, type Estate, type Problems, type Sources, type Summary } from "../api";
+import { api, fmtDateTime, fmtTime, num, srcName, type Estate, type Problems, type Sources, type Summary } from "../api";
 import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
 import { PageBoundary } from "./PageBoundary";
@@ -77,12 +77,12 @@ function useShortScreen(): boolean {
 }
 
 // Badges are neutral counts; tone "crit" is kept for things that are broken (failing sources).
-function Item({ to, icon, label, purpose, badge, hint = "to look at", end, tone }: { to: string; icon: string; label: string; purpose: string; badge?: number; hint?: string; end?: boolean; tone?: "crit" | "warn" }) {
+function Item({ to, icon, label, purpose, badge, hint = "to look at", end, tone, plus }: { to: string; icon: string; label: string; purpose: string; badge?: number; hint?: string; end?: boolean; tone?: "crit" | "warn"; plus?: boolean }) {
   return (
     <NavLink to={to} end={end} title={purpose}>
       <Icon name={icon} />
       <span className="l">{label}</span>
-      {badge ? <span className={`bdg${tone ? ` ${tone}` : ""}`} aria-label={`${badge} ${hint}`} title={`${num(badge)} ${hint}`}>{num(badge)}</span> : null}
+      {badge ? <span className={`bdg${tone ? ` ${tone}` : ""}`} aria-label={`${plus ? "at least " : ""}${badge} ${hint}`} title={`${plus ? "At least " : ""}${num(badge)} ${hint}`}>{num(badge)}{plus ? "+" : ""}</span> : null}
     </NavLink>
   );
 }
@@ -141,7 +141,7 @@ export function Layout() {
           </span>
           {stale.length > 0 && (
             <Link className="stale-badge" to="/sources?status=stale" title={staleLines(fresh.data, { types: stale.map((s) => s.Type) }).map((l) => `${l.text}. ${l.detail}`).join("\n")}>
-              {stale.length === 1 ? `${stale[0].Name} stale` : `${stale.length} sources stale`}
+              {stale.length === 1 ? `${srcName(stale[0].Name)} stale` : `${stale.length} sources stale`}
             </Link>
           )}
           <Link className={`alerts${open ? "" : " calm"}`} to="/#problems">{open ? `${open} open problem${open > 1 ? "s" : ""}` : "No open problems"}</Link>
@@ -167,7 +167,7 @@ export function Layout() {
                 )}
                 {isOpen && sec.pages.map((p) => {
                   const b = badges[p.path];
-                  return <Item key={p.path} to={p.path} end={p.path === "/"} icon={p.icon} label={p.label} purpose={p.purpose} badge={b?.[0]} tone={b?.[1]} hint={b?.[2]} />;
+                  return <Item key={p.path} to={p.path} end={p.path === "/"} icon={p.icon} label={p.label} purpose={p.purpose} badge={b?.[0]} tone={b?.[1]} hint={b?.[2]} plus={p.path === "/vms" && !!est.data?.SlowCapped} />;
                 })}
               </div>
             );

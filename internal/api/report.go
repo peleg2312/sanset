@@ -75,6 +75,7 @@ type Report struct {
 	At         time.Time // when it was built
 	BuiltAt    string    // topology snapshot build time
 	Fresh      int       // sources with fresh numbers
+	Silent     int       `json:",omitempty"` // sources that never answered (not fresh, not stale either)
 	Stale      []string  // sources whose numbers are old ("Unisphere unis04")
 	FreshNote  string    `json:",omitempty"`
 	Problems   int       // headline lines that are crit or warn (kinds of problem, not objects)
@@ -460,9 +461,12 @@ func buildReport(in *reportIn, now time.Time) *Report {
 		rep.FreshNote = "Source freshness unknown: " + errText(in.freshErr)
 	default:
 		for _, src := range in.fresh.Sources {
-			if src.Stale {
-				rep.Stale = append(rep.Stale, strings.TrimSpace(src.Label+" "+src.Name))
-			} else {
+			switch {
+			case src.Stale:
+				rep.Stale = append(rep.Stale, srcLabel(src.Label, src.Name))
+			case src.LastSuccess == nil: // never answered: not "fresh"
+				rep.Silent++
+			default:
 				rep.Fresh++
 			}
 		}
@@ -629,6 +633,9 @@ func slowSection(in *reportIn) ReportSection {
 func vmsSlowNow(e *Estate) ReportCount {
 	n := float64(e.SlowTotal)
 	c := ReportCount{Label: "VMs slow now", N: n, Level: level(n, "crit"), head: true}
+	if e.SlowCapped { // only the 500 worst were checked against a normal: a floor
+		c.Text = commas(n) + "+"
+	}
 	switch {
 	case e.VMsUnknown && len(e.StaleVCs) > 0:
 		c.Label = "VMs slow now (" + staleVCText(e.StaleVCs) + " unknown, Aria down)"
@@ -1163,8 +1170,10 @@ func (r *Report) Markdown() string {
 		fmt.Fprintf(&b, "- %s\n", r.FreshNote)
 	case r.Fresh == 0 && len(r.Stale) == 0:
 		b.WriteString("- Sources: none reporting yet\n")
-	case len(r.Stale) == 0:
+	case len(r.Stale) == 0 && r.Silent == 0:
 		fmt.Fprintf(&b, "- Sources: all %d fresh\n", r.Fresh)
+	case len(r.Stale) == 0:
+		fmt.Fprintf(&b, "- Sources: %d fresh, %d not reported yet\n", r.Fresh, r.Silent)
 	default:
 		fmt.Fprintf(&b, "- Sources: %d fresh, %d stale (%s)\n", r.Fresh, len(r.Stale), strings.Join(r.Stale, ", "))
 	}

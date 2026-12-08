@@ -130,3 +130,80 @@ func TestAskOvernight(t *testing.T) {
 		}
 	}
 }
+
+// A bad day: the brief lists a few causes but counts them all, each line opens the
+// cause's own page (not Home), check findings open /checks?open=, long change details are cut.
+func TestBriefBadDayCountsAndLinks(t *testing.T) {
+	now := time.Date(2026, 12, 8, 8, 0, 0, 0, time.UTC)
+	var causes []Cause
+	for i := range 30 {
+		causes = append(causes, Cause{Kind: "array", Key: "array:" + string(rune('a'+i%26)) + "x", Array: "000120000001", Count: 30 - i})
+	}
+	causes = append(causes, Cause{Kind: "aggr", Key: "aggr:ntap-1/a1", Array: "ntap-1", Group: "a1"}, Cause{Kind: "host", Host: "esx1", Count: 4})
+	long := "496 appeared: " + strings.Repeat("db00001, ", 60)
+	in := &briefIn{from: now.Add(-12 * time.Hour), to: now,
+		est:      &Estate{Causes: causes, StorageCauses: 43},
+		checks:   []topology.CheckResult{{Check: topology.Check{ID: "vm_one_fabric", Title: "VM with storage on one fabric only", Severity: "crit"}}},
+		changes:  &topology.ChangePage{Rows: []topology.Change{{Kind: "problem", Action: "appeared", Object: "VM on one fabric only", Detail: "VM on one fabric only: " + long, At: now.Add(-time.Hour).Format(time.RFC3339)}}, Total: 1},
+		capa:     &capacityResp{},
+		fresh:    &freshnessResp{},
+		groups:   map[string][]span{},
+		ignored:  func(topology.Finding) bool { return false },
+		findings: []topology.Finding{{Check: "vm_one_fabric", Object: "vc01/db1", FirstSeen: now.Add(-time.Hour).Format(time.RFC3339)}},
+	}
+	for i := range 1200 {
+		in.findings = append(in.findings, topology.Finding{Check: "vm_one_fabric", Object: "vc01/x" + strings.Repeat("y", i%7) + string(rune('a'+i%26)), FirstSeen: now.Add(-time.Hour).Format(time.RFC3339)})
+	}
+	b := buildBrief(in, 12, now)
+	if b.BrokeN != 43 || !strings.HasPrefix(b.Headline, "43 problems open now.") {
+		t.Errorf("open count: BrokeN %d, headline %q", b.BrokeN, b.Headline)
+	}
+	if !strings.Contains(b.Headline, "1,201 new findings") {
+		t.Errorf("thousands not separated: %q", b.Headline)
+	}
+	if len(b.Broke) > briefMaxRows*2 {
+		t.Errorf("broke not cut: %d", len(b.Broke))
+	}
+	if got := b.Broke[0].Link; got != "/vms?slow=1&cause=array%3Aax" {
+		t.Errorf("open cause link %q", got)
+	}
+	for _, it := range b.Broke {
+		if it.Link == "/" || it.Link == "" {
+			t.Errorf("%q links to Home", it.Text)
+		}
+	}
+	if got := b.Checks[0].Link; got != "/checks?open=vm_one_fabric" {
+		t.Errorf("check link %q (the UI has no /checks/<id> route)", got)
+	}
+	c := b.Changes[0]
+	if c.Link != "/history?since=12h" || len([]rune(c.Text)) > 160 || !strings.HasSuffix(c.Text, "…)") || strings.Count(c.Text, "VM on one fabric only") != 1 {
+		t.Errorf("change line %q -> %s", c.Text, c.Link)
+	}
+	for _, tc := range []struct {
+		c    Cause
+		want string
+	}{
+		{Cause{Kind: "aggr", Array: "ntap-1", Group: "a1"}, "/heatmap?platform=ontap&array=ntap-1"},
+		{Cause{Kind: "pool", Array: "pf 1"}, "/heatmap?platform=powerflex&array=pf+1"},
+		{Cause{Kind: "director", Array: "0412"}, "/neighbours"},
+		{Cause{Kind: "array", Array: "0412"}, "/luns?slow=1&array=0412"},
+		{Cause{Kind: "group", Array: "0412", Group: "SG_A"}, "/luns?group=0412%2FSG_A"},
+		{Cause{Kind: "fabric"}, "/congestion"},
+	} {
+		if got := causeLink(tc.c); got != tc.want {
+			t.Errorf("causeLink(%+v) = %q, want %q", tc.c, got, tc.want)
+		}
+	}
+}
+
+func TestSrcLabel(t *testing.T) {
+	for _, tc := range []struct{ label, name, want string }{
+		{"Unisphere", "unis02", "Unisphere unis02"},
+		{"vCenter exports", "/var/lib/sanset/inventory/kuparashit", "vCenter exports topology build"},
+		{"", "aria-1", "aria-1"},
+	} {
+		if got := srcLabel(tc.label, tc.name); got != tc.want {
+			t.Errorf("srcLabel(%q, %q) = %q, want %q", tc.label, tc.name, got, tc.want)
+		}
+	}
+}

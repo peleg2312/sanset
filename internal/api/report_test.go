@@ -74,7 +74,7 @@ func reportFixture() *reportIn {
 	return &reportIn{
 		day: day,
 		fresh: &freshnessResp{Sources: []SourceAge{
-			{Type: "unisphere", Label: "Unisphere", Name: "unis04", Stale: true}, {Type: "aria", Label: "Aria", Name: "aria1"}}},
+			{Type: "unisphere", Label: "Unisphere", Name: "unis04", Stale: true}, {Type: "aria", Label: "Aria", Name: "aria1", LastSuccess: new(int64(now.Unix()))}}},
 		est: &Estate{SlowTotal: 7,
 			Groups: []GroupHealth{{Array: "000197900412", Name: "SG_ORA_PROD", Measure: Measure{f64(14), f64(2)}, IOPS: f64(9000)}},
 			Slow:   []SlowVM{{VC: "vc1", Name: "ora01", Host: "esx01", Measure: Measure{f64(15), f64(2)}, Cause: "group:000197900412/SG_ORA_PROD"}},
@@ -218,5 +218,28 @@ func TestBuildReportPastDayAndErrors(t *testing.T) {
 	}
 	if strings.Contains(r.Markdown(), "| mds-a2") {
 		t.Error("past-day markdown lists fabric rows")
+	}
+}
+
+// A source that never answered is not "fresh" (the headline said "All 45 sources fresh" with no
+// pull recorded at all), and a capped slow-VM count reads "500+", not a plain 500.
+func TestReportSilentSourcesAndCappedSlow(t *testing.T) {
+	in := reportFixture()
+	last := int64(1)
+	in.fresh = &freshnessResp{Sources: []SourceAge{
+		{Type: "aria", Name: "aria-1", Label: "Aria", LastSuccess: &last},
+		{Type: "mds", Name: "mds-a01", Label: "MDS"},
+		{Type: "kuparashit", Name: "/var/lib/sanset/inventory/kuparashit", Label: "vCenter exports", LastSuccess: &last, Stale: true},
+	}}
+	in.est.SlowTotal, in.est.SlowCapped = 500, true
+	r := buildReport(in, in.day.To)
+	if r.Fresh != 1 || r.Silent != 1 || len(r.Stale) != 1 || r.Stale[0] != "vCenter exports topology build" {
+		t.Errorf("fresh %d silent %d stale %v", r.Fresh, r.Silent, r.Stale)
+	}
+	if md := r.Markdown(); strings.Contains(md, "all 1 fresh") {
+		t.Errorf("markdown says all fresh:\n%s", md)
+	}
+	if c := vmsSlowNow(in.est); c.Text != "500+" {
+		t.Errorf("capped slow count text %q", c.Text)
 	}
 }

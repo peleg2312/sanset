@@ -9,12 +9,15 @@ Ask "what happened overnight" gets the same text.
 - **Headline**: one line. "2 problems open now, 1 fixed overnight. 1 pool full within 30 days."
 - **To do today**: the top 3. Open root causes first, then stale sources, pools full within 30 days,
   new critical findings, then things that broke and recovered.
-- **What broke**: root causes open now (as on Home), with their start. Then PowerMax storage groups
+- **What broke**: root causes open now (as on Home), with their start. The headline counts every open root cause
+  (`BrokeN`, before the cut); the card shows 6 lines and links to Home's open problems. Each line opens its cause
+  (the slow VMs it explains, or the heatmap, congestion, LUN list). Then PowerMax storage groups
   slow in the window and fine now, with start and end. Three or more on one array are one line.
 - **Stale sources**: stale now (since the last success), and gaps in the window that closed.
 - **Full within 30 days**: pools from the Capacity forecast.
-- **New findings**: setup check findings first seen in the window, one line per check, worst first.
-- **What changed**: the newest changes from What changed, with the count.
+- **New findings**: setup check findings first seen in the window, one line per check, worst first
+  (each opens `/checks?open=<check>`).
+- **What changed**: the newest changes from What changed, with the count. Details are cut to about 90 characters.
 
 ## How it is built
 

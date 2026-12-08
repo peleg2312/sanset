@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, fmtTime, issueText, latState, ms, num, ratio, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Problems as ProblemsResp, type Sources, type Summary, POOL_FULL } from "../api";
+import { api, srcName, arrayLabel, fmtTime, issueText, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Problems as ProblemsResp, type Sources, type Summary, POOL_FULL } from "../api";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
 import { ChangeList } from "../components/ChangeList";
@@ -25,7 +25,7 @@ const asProblem = ["hba_not_logged_in", "single_fabric", "hba_not_zoned"];
 // Each risk row opens the list that holds those objects; the rest open Reclaim and risks.
 const riskLink: Record<string, string> = {
   pv_unbound: "/reclaim?kind=pv", powerflex_volume_unmapped: "/reclaim?kind=powerflex", rdm_no_hosts: "/luns?kind=stale_rdm",
-  lun_conflict: "/luns?kind=conflict", powerflex_unmapped_in_use: "/checks?open=pflex_unmapped_in_use", datastore_without_naa: "/reclaim?kind=datastore",
+  lun_conflict: "/luns?kind=conflict", path_host_blind: "/checks?open=vm_path_blind", powerflex_unmapped_in_use: "/checks?open=pflex_unmapped_in_use", datastore_without_naa: "/reclaim?kind=datastore",
 };
 // Short labels on Home; "LUN", not "device".
 const riskText: Record<string, string> = { ...issueText, pv_unbound: "Released OpenShift PV still holding storage" };
@@ -67,8 +67,8 @@ function Treemap({ e }: { e: Estate }) {
           return (
             // An off-normal tile opens its worst storage group's LUNs (as Also off normal does); a calm one the heatmap.
             <Link key={a.Array} className={`hm-arr ${st}${o ? " old" : ""}`} to={st === "crit" ? "/neighbours" : st && a.Worst ? `/luns?group=${enc(`${a.Array}/${a.Worst}`)}` : "/heatmap"}
-              title={`${o ? `Stale: numbers ${ageText(o.AgeSeconds ?? 0)} old (${o.Name}). ` : ""}${st === "crit" ? `Front end ${Math.round(a.Busy ?? 0)}% busy, ${a.SlowGroups} slow groups. ` : ""}${a.Groups} storage groups, worst ${a.Worst} at ${ms(a.WorstNow)}${st ? `, ${ratio(a.Ratio)} normal` : ""}`}>
-              <span className="hm-arr-t"><b>{arrayLabel(a.Array)}</b>{st === "crit" ? <em>FE {Math.round(a.Busy ?? 0)}%</em> : st && <em>{ratio(a.Ratio)}</em>}</span>
+              title={`PowerMax ${a.Array}. ${o ? `Stale: numbers ${ageText(o.AgeSeconds ?? 0)} old (${o.Name}). ` : ""}${st === "crit" ? `Front end ${Math.round(a.Busy ?? 0)}% busy. ` : ""}${a.Groups} storage groups${a.SlowGroups ? `, ${a.SlowGroups} slow` : ""}, worst ${a.Worst} at ${ms(a.WorstNow)}${st && knownRatio(a) ? `, ${ratio(a.Ratio)} normal` : ""}`}>
+              <span className="hm-arr-t"><b>{/^PMAX /.test(arrayLabel(a.Array)) ? <><span className="hm-pfx">PMAX </span>{arrayLabel(a.Array).slice(5)}</> : arrayLabel(a.Array)}</b>{st === "crit" ? <em>FE {Math.round(a.Busy ?? 0)}%</em> : st && <em>{tileSignal(a)}</em>}</span>
               <span className="hm-arr-s">{kilo(a.IOPS)} IOPS{e.ArraysAsOf?.[a.Array] ? <span className="note"> · as of {fmtTime(e.ArraysAsOf[a.Array])}</span> : st && <span className="note"> · {a.Worst}</span>}</span>
               <i className="hm-arr-bar" aria-hidden="true"><i style={{ width: `${Math.max(2, (a.IOPS / max) * 100)}%` }} /></i>
             </Link>
@@ -80,6 +80,12 @@ function Treemap({ e }: { e: Estate }) {
       )}
     </>
   );
+}
+
+// A ratio of 1 is "no normal known yet" (first weeks, or a new group): say how many groups are slow instead of "×1.0".
+const knownRatio = (a: ArrayHealth) => a.Ratio > 1.05;
+function tileSignal(a: ArrayHealth): string {
+  return knownRatio(a) ? ratio(a.Ratio) : a.SlowGroups ? `${a.SlowGroups} slow` : ms(a.WorstNow);
 }
 
 /** Ten tile-shaped placeholders, the grid Treemap draws, so the panel keeps its height when metrics land. */
@@ -261,7 +267,7 @@ export function Home() {
   if (iss.single_fabric) add({ key: "single", s: "warn", count: iss.single_fabric, right: `${num(iss.single_fabric)} VMs`, title: <>Storage on one fabric only</>, to: "/vms?problems=1" });
   if (iss.hba_not_zoned) add({ key: "hba-zone", s: "warn", title: <>{num(iss.hba_not_zoned)} HBA{iss.hba_not_zoned > 1 ? "s" : ""} logged in but in no active zone</>, to: "/fabric" });
   for (const x of (src.data?.Sources ?? []).filter((x) => x.Status === "late" || x.Status === "failing")) {
-    add({ key: `src-${x.Name}`, pin: true, s: x.Status === "failing" ? "crit" : "warn", title: <>Source {x.Name} is {x.Status}</>,
+    add({ key: `src-${x.Name}`, pin: true, s: x.Status === "failing" ? "crit" : "warn", title: <>Source {srcName(x.Name)} is {x.Status}</>,
       // Age in the app's own words ("21 min"), not the collector's "21m"; the raw reason stays in the tooltip.
       tip: x.Why || undefined, sub: x.LastSuccess ? `last data ${ageText(Math.max(0, Date.now() / 1000 - x.LastSuccess))} ago` : "no data yet", to: `/sources?open=${enc(x.Type)}` });
   }
@@ -296,12 +302,13 @@ export function Home() {
   // [link, number, label, tone, tooltip]. One line at 1440; below that a clean two-row grid (see home.css).
   const strip: [string, ReactNode, string, string?, string?][] = [
     // Red goes on the slow count, not the array total.
-    busyArrays ? ["/neighbours", num(busyArrays), `of ${num(arrays.length)} arrays with a busy front end`, "crit"]
-      : slowArrays ? ["/heatmap", num(slowArrays), `of ${num(arrays.length)} arrays with slow groups`, "warn"]
+    busyArrays ? ["/neighbours", num(busyArrays), `of ${num(arrays.length)} arrays FE busy`, "crit", "Arrays whose front-end directors are saturated"]
+      : slowArrays ? ["/heatmap", num(slowArrays), `of ${num(arrays.length)} arrays slow`, "warn", "Arrays with slow storage groups"]
       : ["/heatmap", arrays.length ? num(arrays.length) : "–", arrays.length ? "arrays, all normal" : "arrays", "em"],
     allUnknown ? ["/sources", "?", "VMs slow: Aria down", "warn", "No slow VM numbers since Aria stopped"]
-      : ["/vms?slow=1", num(e?.SlowTotal ?? 0), vmsNote ? (vcs ? "VMs slow" : `VMs slow as of ${asOf}`) : "VMs slow", e?.SlowTotal ? "crit" : vmsNote ? "warn" : "em",
-        vmsNote ? (vcs ? `${e!.StaleVCs!.join(", ")}: ${e!.VMsUnknown ? "not known" : `last known, as of ${asOf}`}, Aria down` : "Last known: Aria is down") : undefined],
+      : ["/vms?slow=1", slowCount(e), vmsNote ? (vcs ? "VMs slow" : `VMs slow as of ${asOf}`) : "VMs slow", e?.SlowTotal ? "crit" : vmsNote ? "warn" : "em",
+        vmsNote ? (vcs ? `${e!.StaleVCs!.join(", ")}: ${e!.VMsUnknown ? "not known" : `last known, as of ${asOf}`}, Aria down` : "Last known: Aria is down")
+          : e?.SlowCapped ? `At least ${num(e.SlowTotal)}: only the ${num(500)} worst were checked against their normal (no stored VM normals yet)` : undefined],
     ["/vms", num(s.VMs), "VMs", undefined, `${num(s.VCenters)} vCenters`],
     ["/vms?view=hosts", num(s.Hosts), "hosts", undefined, `${num(s.Clusters)} clusters`],
     ["/luns", num(s.LUNs), "LUNs"],
