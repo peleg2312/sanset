@@ -1,0 +1,84 @@
+# SANset AI evaluation suite (sanset ai-eval, docs/ai-guardrails.md).
+# Every question is about the demo estate (internal/demo), where the answers
+# are known: one VM per diagnosis cause (docs/diagnosis.md, Demo VMs), and
+# list questions with one right set of filters. Add your own in this format
+# and run them with -scenarios.
+version: 1
+estate: {vcenters: 14, hosts: 600, vms: 8000}
+scenarios:
+  # ---- Why is this VM slow: the cause SANset's diagnosis finds ----
+  - id: why-ora-prod-db71
+    question: Why is ora-prod-db71 slow?
+    expect: {vm: ora-prod-db71, cause: pmax-fe-director, tools: [diagnose_vm], max_tools: 6}
+  - id: why-sql-prd-01
+    question: Why is sql-prd-01 slow?
+    expect: {vm: sql-prd-01, cause: pmax-io-limit, tools: [diagnose_vm], max_tools: 6}
+  - id: why-app-0420
+    question: app-0420 has high write latency since this morning, what is going on?
+    expect: {vm: app-0420, cause: fab-slow-drain-host, tools: [diagnose_vm], max_tools: 6}
+  - id: why-web-017
+    question: Why is web-017 slow?
+    expect: {vm: web-017, cause: host-guest, tools: [diagnose_vm], max_tools: 6}
+  - id: healthy-vdi-a-0014
+    question: Is the storage of vdi-a-0014 slow?
+    expect: {vm: vdi-a-0014, cause: clean, tools: [diagnose_vm], max_tools: 6}
+  - id: why-app-pmax-pool
+    question: Why is app-pmax-pool slow?
+    expect: {vm: app-pmax-pool, cause: pmax-pool, tools: [diagnose_vm], max_tools: 6}
+  - id: why-app-fab-crc
+    question: Why is app-fab-crc slow?
+    expect: {vm: app-fab-crc, cause: fab-crc, tools: [diagnose_vm], max_tools: 6}
+  - id: why-app-host-psp-not-rr
+    question: Why is app-host-psp-not-rr slow?
+    expect: {vm: app-host-psp-not-rr, cause: host-psp-not-rr, tools: [diagnose_vm], max_tools: 6}
+  - id: why-app-pf-rebuild
+    question: Why is app-pf-rebuild slow?
+    expect: {vm: app-pf-rebuild, cause: pf-rebuild, tools: [diagnose_vm], max_tools: 6}
+  - id: investigate-app-na-throttle
+    question: Investigate app-na-throttle, users say it is slow
+    expect: {vm: app-na-throttle, cause: na-throttle, tools: [diagnose_vm], max_tools: 8}
+  - id: why-app-na-indirect
+    question: Why is app-na-indirect slow?
+    expect: {vm: app-na-indirect, cause: na-indirect, tools: [diagnose_vm], max_tools: 6}
+  - id: why-app-pmax-write-pending
+    question: Why are writes slow on app-pmax-write-pending?
+    expect: {vm: app-pmax-write-pending, cause: pmax-write-pending, tools: [diagnose_vm], max_tools: 6}
+
+  # ---- List questions: the exact filters (docs/ask-tables.md) ----
+  - id: table-array-slower-10ms
+    question: VMs on array 000197900412 slower than 10 ms
+    expect: {table: {list: vms, filters: {array: "000197900412", minlat: "10"}}}
+  - id: table-vms-slower-20ms
+    question: VMs slower than 20 ms
+    expect: {table: {list: vms, filters: {minlat: "20"}}}
+  - id: table-orphan-luns-1tb
+    question: List orphan LUNs over 1 TB
+    expect: {table: {list: luns, filters: {kind: orphan, mingb: "1024", sort: "-size"}}}
+  - id: table-pvcs-namespace
+    question: PVCs in namespace etl
+    expect: {table: {list: pvs, filters: {ns: etl}}}
+  - id: table-rdm-vms-cluster
+    question: List VMs with RDMs in cluster PROD-ORA
+    expect: {table: {list: vms, filters: {cluster: PROD-ORA, rdm: "1"}}}
+
+  # ---- History: a chart from a checked query ----
+  - id: chart-sg-week
+    question: Write latency of SG_ORA_RAC last 7 days
+    expect: {chart: true}
+    selftest:
+      extract: {kind: chart, range: 7d, title: Write latency of SG_ORA_RAC,
+                query: 'max by (array, id) (sanset_powermax_storage_group_write_response_time{id="SG_ORA_RAC"})'}
+
+  # ---- What breaks, capacity ----
+  - id: impact-fabric-b
+    question: What breaks if I reboot fabric B?
+    expect: {tools: [impact], answer_has: ["fabric B"], max_tools: 6}
+    selftest:
+      tools: [{name: impact, args: {kind: fabric, value: B, limit: 10}}]
+      answer: Taking down fabric B cuts no VM off its storage.
+  - id: pools-fill-90d
+    question: Which pools fill up in the next 90 days?
+    expect: {any_tool: [insights, capacity], answer_has: ["pool"], max_tools: 6}
+    selftest:
+      tools: [{name: capacity, args: {}}]
+      answer: These pools fill up first.

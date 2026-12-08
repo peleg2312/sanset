@@ -93,6 +93,7 @@ func main() {
 	}
 	fmt.Fprintf(&cfg, "  incidents: {file: %q, webhook_token_file: %q}\n", filepath.Join(*out, "incidents.state"), tok)
 	cfg.WriteString("  advisories: {demo: true}\n") // a sample advisory pack (docs/advisories.md)
+	fmt.Fprintf(&cfg, "  memory: {file: %q}\n", filepath.Join(*out, "memory.state"))
 	fmt.Fprintf(&cfg, "  investigations: {file: %q}\n", filepath.Join(*out, "investigations.state"))
 	cfg.WriteString("  owners:\n")
 	for _, o := range demo.OwnerRules {

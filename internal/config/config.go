@@ -97,8 +97,19 @@ type API struct {
 	Advisories Advisories `yaml:"advisories"`
 	// Incidents groups problems into incidents (docs/incidents.md).
 	Incidents Incidents `yaml:"incidents"`
+	// Memory keeps past incidents, notes on objects and runbook drafts (docs/memory.md).
+	Memory Memory `yaml:"memory"`
 	// Investigations is the investigation agent (docs/investigations.md).
 	Investigations Investigations `yaml:"investigations"`
+}
+
+// Memory is where the incident memory is kept (records, notes, audit).
+type Memory struct {
+	Disabled bool `yaml:"disabled"` // true: no records, notes or Seen before
+	// ConfigMap shared by the api replicas (the chart sets it); empty: File.
+	ConfigMap string `yaml:"configmap"`
+	Namespace string `yaml:"namespace"` // default: the pod's own namespace
+	File      string `yaml:"file"`      // default <snapshot_dir>/memory.state
 }
 
 // Investigations is the investigation agent: saved next to the incident
@@ -154,6 +165,12 @@ type AI struct {
 	CAFile    string `yaml:"ca_file"`    // CA of the gateway's certificate
 	// InsecureSkipVerify: an https:// gateway with no CA file (lab only).
 	InsecureSkipVerify bool `yaml:"insecure_skip_verify"`
+	// Off switches every model call off: SANset gives its own answers
+	// everywhere, as with no gateway (Settings, AI gateway: AI off).
+	Off bool `yaml:"off"`
+	// DisabledFeatures turns single features off: ask, ask_tables,
+	// change_plan, alert_drafts, incident_titles (docs/ai-guardrails.md).
+	DisabledFeatures []string `yaml:"disabled_features"`
 }
 
 // OwnerRule turns a name into an owner, e.g. match '^SG_([A-Z0-9]+)_' owner '$1'.

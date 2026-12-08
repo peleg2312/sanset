@@ -27,6 +27,7 @@ import (
 	"github.com/peleg2312/sanset/internal/demo"
 	"github.com/peleg2312/sanset/internal/incidents"
 	"github.com/peleg2312/sanset/internal/investigate"
+	"github.com/peleg2312/sanset/internal/memory"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -173,6 +174,9 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		}
 		return out
 	}}
+	// Incident memory: past incidents built like today's, closed out with
+	// fixes, and a few notes, so "Seen before" and a runbook draft show.
+	s.Memory = &api.MemoryConf{Engine: &memory.Engine{Store: &api.MemStore{}}, Seed: demo.MemoryHistory}
 	// Investigations: in this tab's memory; without a model, SANset's rules only.
 	s.Investigations = &api.InvestigateConf{Book: &investigate.Book{Store: &api.MemStore{}}}
 	handler = s.Handler()
