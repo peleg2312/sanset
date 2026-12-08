@@ -1,3 +1,4 @@
+import { smooth } from "../base";
 import "./storage.css";
 import "./fabric.css";
 import { useState } from "react";
@@ -254,7 +255,7 @@ function ResourceCard({ r }: { r: Resource }) {
 
 /** One line per busy resource, so the whole list fits on the first screen; a click jumps to its card. */
 function Summary({ rs }: { rs: Resource[] }) {
-  const jump = (r: Resource) => document.getElementById(cardId(r))?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const jump = (r: Resource) => document.getElementById(cardId(r))?.scrollIntoView({ behavior: smooth(), block: "start" });
   return (
     <section className="pn nb-sum" aria-label="Busy resources">
       <table className="fixed">

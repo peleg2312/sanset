@@ -97,9 +97,9 @@ const plan = (await get("/api/plans")).Plans[0];
 const ex = (await get("/api/whatif/examples"))[0];
 const more = [
   ["GET", `/api/plans/${plan.ID}`, null, (r) => JSON.parse(r.body).Plan?.ID === plan.ID],
-  // "over" while the demo's RMAN backup overlaps the target's working-day peak, "tight" in the evening:
+  // "over" while the demo's RMAN backup overlaps the target's working-day peak, "tight" in the evening, "fits" at night:
   // the smoke checks the run, not the hour (internal/api TestWhatIfDemo pins the hour and checks "over").
-  ["POST", "/api/whatif", JSON.stringify(ex.Req), (r) => ["over", "tight"].includes(JSON.parse(r.body).Verdict) && JSON.parse(r.body).Rows.length > 0],
+  ["POST", "/api/whatif", JSON.stringify(ex.Req), (r) => ["over", "tight", "fits"].includes(JSON.parse(r.body).Verdict) && JSON.parse(r.body).Rows.length > 0],
   ["GET", "/api/export/estate.xlsx", null, (r) => r.body[0] === 0x50 && r.body[1] === 0x4b && r.body.length > 10000],
 ];
 for (const [m, u, body, ok] of more) {
