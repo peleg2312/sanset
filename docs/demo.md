@@ -75,3 +75,6 @@ yesterday and ARP learning; Harvest's `ems_events` in the fake metrics and in th
 ESXi multipathing (`internal/demo/multipath.go`, docs/multipath.md): every host's PowerMax and NetApp LUNs carry
 records (Round Robin, the vendor SATP, 4 paths, queue depth 64) and every HBA its driver and firmware; six hosts
 without slow VMs each break one multipath check, and the `host-psp-not-rr` case's host is on MRU.
+
+What if (`internal/demo/whatif.go`): presets on the What if page: move SG_ORA_RAC to the emptiest array
+(front-end overload on the target), place a new SQL workload, the VDI boot storm doubled (docs/whatif.md).

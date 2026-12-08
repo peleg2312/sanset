@@ -12,6 +12,7 @@ SANset or on any source.
 | Ask SANset page | SANset UI | The site's model gateway (optional) |
 | Check a change page | SANset UI, MCP tool `check_change` | Optional: the model reads free text; without it SANset matches names |
 | Alert drafts page, MCP `draft_alert` | SANset UI | Optional: the model drafts from a sentence; without it keywords or a form |
+| What if page | SANset UI, MCP tool `what_if` | No: the numbers and verdict are SANset's linear model |
 | Insights: off normal now, filling up | Home page, `/api/insights`, Grafana series | No |
 | Rollouts: stop/continue note | Rollouts page, `/api/rollouts/note` | Optional: the model words the 3-line note from SANset's numbers; checked, else SANset's own (docs/rollouts.md) |
 | Advisory drafts | Advisories page: a text-only advisory becomes a draft rule (forced `advisory_rule` tool, strict schema, evidence quote); an admin confirms it | Optional: without it the rule is written by hand. Matching is SANset's code (docs/advisories.md) |
@@ -56,6 +57,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `impact` | what breaks if a switch, port, fabric, FI, host, array port or director goes down |
 | `check_change` | a whole change plan, step by step (see section 3), with the plan's gaps and the quietest windows; optional `from`/`to` find other saved plans in the window |
 | `verify_change` | did a saved change do what the ticket said: per step done / partly / not done, unplanned changes, regressions (docs/change-followup.md) |
+| `what_if` | simulate scale, move, clone or a new workload: pool runway, FE busy, write pending, ISLs, SRDF before and after, or rank arrays for placement (docs/whatif.md) |
 | `fabric_health` | both fabrics: ports with errors, slow drain, logged-out HBAs |
 | `fabric_congestion` | congested switch ports and slow drain over time (docs/congestion.md) |
 | `fabric_optics` | SFP optics near their limits (docs/optics.md) |

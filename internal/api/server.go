@@ -149,6 +149,10 @@ type Server struct {
 	reportCache cache[*Report]       // the daily report, per day and snapshot (10 minutes)
 	briefCache  cache[*Brief]        // the morning brief, per window and snapshot (5 minutes)
 	emsCache    cache[[]ontap.Event] // ONTAP EMS events, per window (ontapevents.go)
+	wiCache     cache[*WhatIfResp]   // what-if scenarios, per scenario and snapshot (whatif.go)
+
+	// WhatIfExamples are ready scenarios on the What if page (the demo's presets).
+	WhatIfExamples []WhatIfExample
 
 	warmMu  sync.Mutex
 	warmReq chan struct{} // a warm pass now (settings changed); see warmSoon
@@ -360,6 +364,7 @@ func (s *Server) Handler() http.Handler {
 	s.alertRoutes(mux)
 	s.planRoutes(mux)
 	s.followRoutes(mux)
+	s.whatIfRoutes(mux)
 	s.routes = mux
 	if s.MCP != nil {
 		// Its own bearer tokens: the sign-in guard covers /api/ only.

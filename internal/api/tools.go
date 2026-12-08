@@ -76,6 +76,17 @@ func (a args) num(k string, def, maxV int) int {
 	return min(n, maxV)
 }
 
+func (a args) float(k string) float64 {
+	switch v := a[k].(type) {
+	case float64:
+		return v
+	case string:
+		f, _ := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		return f
+	}
+	return 0
+}
+
 func (a args) flag(k string) bool {
 	switch v := a[k].(type) {
 	case bool:
@@ -101,6 +112,7 @@ func obj(props map[string]any, required ...string) map[string]any {
 
 func pStr(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 func pInt(desc string) map[string]any { return map[string]any{"type": "integer", "description": desc} }
+func pNum(desc string) map[string]any { return map[string]any{"type": "number", "description": desc} }
 func pBool(desc string) map[string]any {
 	return map[string]any{"type": "boolean", "description": desc}
 }
@@ -672,6 +684,44 @@ var toolList = []Tool{
 				return s.get(ctx, "/api/plans", nil)
 			}
 			return s.VerifyChange(ctx, a.str("ticket"))
+		},
+	},
+	{
+		Name: "what_if", Title: "What if: simulate a workload change",
+		Uses: []string{config.TypeUnisphere, config.TypeMDS},
+		Description: "Projects a change before it is made, from 4 weeks of history (hour-of-week p95) with a linear model: scale storage groups' load (x0.5-3), " +
+			"move or clone them to another array or pool, or add a new workload (IOPS, MB/s, size). Answers pool used % and runway, PowerMax front-end director and port busy, " +
+			"cache write pending, ISL load on both fabrics and SRDF write load, before and after, with a verdict (fits, tight, over). " +
+			"A new workload with no target ranks the arrays by headroom and whether the cluster's hosts are zoned to them on both fabrics. Numbers come from SANset, not the model.",
+		Schema: obj(map[string]any{
+			"objects": pStr("comma-separated: storage group names (or array/SG), or kind:name with kind sg, pfvol, navol, vm, namespace (namespace:cluster/ns)"),
+			"action":  pEnum("what to simulate", "scale", "move", "clone", "new"),
+			"factor":  pNum("scale: load multiplier 0.5-3 (default 1.5); clone: load of the copy (default 1)"),
+			"target":  pStr("move/clone/new: PowerMax array serial or its last digits, PowerFlex system/pool, ONTAP cluster/aggregate; empty with new = rank the candidates"),
+			"iops":    pNum("new workload: IOPS"),
+			"mbs":     pNum("new workload: MB/s"),
+			"size_gb": pNum("new workload: size, GB"),
+			"cluster": pStr("new workload: compute cluster whose hosts will use it (for path fit)"),
+		}, "action"),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			r, err := s.WhatIf(ctx, WhatIfReq{Objects: []string{a.str("objects")}, Action: a.str("action"), Factor: a.float("factor"), Target: a.str("target"),
+				IOPS: a.float("iops"), MBs: a.float("mbs"), SizeGB: a.float("size_gb"), Cluster: a.str("cluster")})
+			if err != nil {
+				return nil, err
+			}
+			// Front-end ports are many: keep the 12 worst (rows come worst first per kind).
+			c := *r
+			c.Rows = nil
+			ports := 0
+			for _, x := range r.Rows {
+				if x.Kind == "feport" {
+					if ports++; ports > 12 {
+						continue
+					}
+				}
+				c.Rows = append(c.Rows, x)
+			}
+			return &c, nil
 		},
 	},
 	{

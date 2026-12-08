@@ -31,6 +31,7 @@ export const pages = {
   AskPage: once(() => import("./pages/AskPage")),
   SettingsPage: once(() => import("./pages/SettingsPage")),
   ChangePage: once(() => import("./pages/ChangePage")),
+  WhatIfPage: once(() => import("./pages/WhatIfPage")),
   HistoryPage: once(() => import("./pages/HistoryPage")),
   ChecksPage: once(() => import("./pages/ChecksPage")),
   NeighboursPage: once(() => import("./pages/NeighboursPage")),
@@ -72,6 +73,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "flows": return [pages.FlowsPage];
     case "impact": return [pages.ImpactPage];
     case "change": return [pages.ChangePage];
+    case "whatif": return [pages.WhatIfPage];
     case "history": return [pages.HistoryPage];
     case "rollouts": return [pages.RolloutsPage];
     case "checks": return [pages.ChecksPage];
