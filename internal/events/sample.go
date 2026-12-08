@@ -211,7 +211,7 @@ func SampleLines(e SampleEstate, now, from, to time.Time) []Line {
 	}
 	if len(hosts) > 1 {
 		h := hosts[1]
-		t := now.Add(-3*time.Hour - 12*time.Minute)
+		t := now.Add(-25 * time.Minute)
 		p := hba(h, 1) + ":C0:T0:L12"
 		add(t, h.Name, "vobd", fmt.Sprintf("[vob.scsi.scsipath.pathstate.dead] scsiPath %s changed state from on to dead", p))
 		add(t.Add(time.Second), h.Name, "vobd", fmt.Sprintf("[esx.problem.storage.redundancy.degraded] Path redundancy to storage device %s degraded. Path %s is down. Affected datastores: Unknown.", dev(h, 1), p))

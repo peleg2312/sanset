@@ -63,6 +63,8 @@ type Estate struct {
 	SRDF      []SRDFInfo
 	Mirrors   []MirrorInfo
 	PMaxSnaps []PMaxSnap
+	// LogCases are the VMs whose cause only the host's syslog shows (events.go).
+	LogCases []LogCase
 	// Young names objects created recently: no samples 30 days ago (idle.go).
 	Young map[string]bool
 

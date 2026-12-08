@@ -619,6 +619,9 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		{Key: "group", Layer: "PowerMax storage group", Items: groupItems},
 		{Key: "pool", Layer: "PowerMax pool (back end)", Items: poolItems},
 	}
+	if lh, ok := s.logHop(d, time.Now()); ok {
+		all = append(all[:1], append([]DiagHop{lh}, all[1:]...)...)
+	}
 	all = append(all, pd.platformHops(out)...)
 	for _, h := range all {
 		if len(h.Items) > 0 {
@@ -852,6 +855,9 @@ func diagVerdict(d *Diagnosis) Verdict {
 				"Spread the load or add a link.")
 		}
 	}
+	// 4b. ESXi log (syslog): paths dying, the array answering QUEUE FULL.
+	logVerdict(find, slow, set)
+
 	// 5. Host or guest: the VM is slow and the SAN is not.
 	if slow {
 		if _, c := find("vm", "Other VMs on this host", "bad"); c != nil {

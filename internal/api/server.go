@@ -27,6 +27,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/topology"
 )
@@ -61,6 +62,15 @@ type Server struct {
 	Brain *BrainConf
 	// Settings is the Settings screen (view and change SANset's own config); nil: off.
 	Settings *SettingsConf
+	// Events is the syslog event stream in VictoriaLogs (events.go,
+	// docs/events.md); nil: off, the Events page says how to turn it on.
+	Events events.Store
+	// EventsMaxLines caps the lines one events read brings back (0: 20,000).
+	EventsMaxLines int
+	evCache        cache[*events.Set]
+	evFail         atomic.Int64 // unix nanoseconds of the last failed events read
+	patCache       cache[*patternsResp]
+
 	// Version is this binary's version (`sanset version`); "" shows as dev.
 	Version string
 	// Upgrade is the upload and status on Settings > System. nil: built from
@@ -301,6 +311,7 @@ func (s *Server) Handler() http.Handler {
 	s.aiRoutes(mux)
 	s.brainRoutes(mux)
 	s.planRoutes(mux)
+	s.eventsRoutes(mux)
 	s.routes = mux
 	if s.MCP != nil {
 		// Its own bearer tokens: the sign-in guard covers /api/ only.
