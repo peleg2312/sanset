@@ -48,7 +48,7 @@ HBA details: `hbas`, `hba`, `adapters` or `hba_info` (list or map by WWPN, field
 peer comparisons; not shown yet.
 
 Storage: distinct records go to `mp_profiles`; `host_luns.mp` points at one (most LUNs of a host share it), so 1.3M
-host-LUN links add a few MB. Topology schema 19.
+host-LUN links add a few MB. Topology schema 20.
 
 ## Assumptions to check on site
 
