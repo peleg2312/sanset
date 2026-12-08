@@ -163,10 +163,10 @@ jobs:
       - name: pinned Helm and k3s-selinux downloads exist (the bundle build fetches them)
         run: |
           pin() { sed -n "s/^$1=\${$1:-\(.*\)}$/\1/p" deploy/bundle/build.sh; }
-          hv=$(pin HELM_VERSION); sv=$(pin K3S_SELINUX_VERSION); rhel=$(pin RHEL_MAJOR)
-          test -n "$hv" && test -n "$sv" && test -n "$rhel"
-          v=${sv#v}
+          hv=$(pin HELM_VERSION); tag=$(pin K3S_SELINUX_TAG); rpm=$(pin K3S_SELINUX_RPM)
+          test -n "$hv" && test -n "$tag" && test -n "$rpm"
           for url in "https://get.helm.sh/helm-$hv-linux-amd64.tar.gz.sha256sum" \
-            "https://github.com/k3s-io/k3s-selinux/releases/download/$sv/k3s-selinux-${v%%.stable.*}-${v##*.stable.}.el$rhel.noarch.rpm"; do
+            "https://github.com/k3s-io/k3s-selinux/releases/download/$tag/k3s-selinux-$rpm.el8.noarch.rpm" \
+            "https://github.com/k3s-io/k3s-selinux/releases/download/$tag/k3s-selinux-$rpm.el9.noarch.rpm"; do
             curl -fsSIL --retry 3 -o /dev/null "$url" && echo "ok $url" || { echo "::error::not found: $url"; exit 1; }
           done
