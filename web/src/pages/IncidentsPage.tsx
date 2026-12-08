@@ -24,7 +24,8 @@ export const sev = (s: string): "crit" | "warn" => (s === "crit" ? "crit" : "war
 export function Elem({ el, quiet }: { el: string; quiet?: boolean }) {
   const [kind, name] = elemName(el);
   const to = elemLink(el);
-  const body = <><span className="note">{kind}</span> {quiet ? name : <b>{name}</b>}</>;
+  // "PowerMax PowerMax 000197900412": the array name already says its kind.
+  const body = <>{!name.startsWith(kind + " ") && <><span className="note">{kind}</span> </>}{quiet ? name : <b>{name}</b>}</>;
   return to ? <Link className="inc-el" to={to}>{body}</Link> : <span className="inc-el">{body}</span>;
 }
 
@@ -46,7 +47,7 @@ function Row({ r }: { r: IncidentRow }) {
   return (
     <tr className={r.Open && r.Severity === "crit" ? "hot" : undefined}>
       <td className="inc-sev">{r.Open ? <Sev s={sev(r.Severity)} compact /> : <span className="tag ok">closed</span>}</td>
-      <td className="inc-t"><Link to={`/incidents/${r.ID}`}><b>{serialsShort(r.Title)}</b></Link><span className="sub">{r.ID}</span></td>
+      <td className="inc-t"><Link to={`/incidents/${r.ID}`} title={serialsShort(r.Title)}><b>{serialsShort(r.Title)}</b></Link><span className="sub">{r.ID}</span></td>
       <td><Elem el={r.Element} /></td>
       <td className="inc-when">{span(r)}</td>
       <td className="n inc-blast">{blast(r)}</td>
@@ -88,7 +89,7 @@ export function IncidentsPage() {
       {!d.Configured && <p className="note warn">Incidents are off (api.incidents.disabled).</p>}
       <section className="pn">
         {d.Incidents.length === 0 ? (
-          <div className="empty">{p.q || p.state !== "all" ? "No incidents match." : "No incidents in this time. SANset groups problems as soon as it sees them."}</div>
+          <div className="empty">{p.q || p.state !== "all" ? <>No incidents match these filters. <button type="button" className="btn xs" onClick={() => set({ q: "", state: "all", offset: 0 })}>Show all</button></> : `No incidents in the last ${p.since === "24h" ? "24 hours" : p.since === "30d" ? "30 days" : "7 days"}: nothing on the SAN has gone wrong together. SANset groups problems as soon as it sees them.`}</div>
         ) : (
           <div className="scroll">
             <table className={`fixed cg-tbl inc-tbl${q.isPlaceholderData ? " dim" : ""}`}>
@@ -100,7 +101,7 @@ export function IncidentsPage() {
         <div className="st-foot">
           <span>
             {d.Total > PAGE ? `${num(p.offset + 1)} to ${num(p.offset + d.Incidents.length)} of ${num(d.Total)} · ` : ""}
-            {d.Computed ? `checked ${fmtWhen(d.Computed)}` : "not checked yet"} · kept in {d.Where}
+            <span title={`Kept in ${d.Where}`}>{d.Computed ? `checked ${fmtWhen(d.Computed)}` : "not checked yet"}</span>
             {!d.Webhook && <> · Grafana alerts off (no webhook token)</>}
           </span>
           {d.Total > PAGE && (
@@ -126,6 +127,30 @@ export function IncidentsPage() {
   );
 }
 
+/** The full VM list when the list page can filter to exactly this element (an array, a cluster, a vCenter). */
+function allVMs(el: string): string | undefined {
+  if (el.startsWith("array:")) return `/vms?array=${encodeURIComponent(el.slice(6))}`;
+  if (el.startsWith("cluster:") || el.startsWith("vcenter:")) return elemLink(el);
+  return undefined;
+}
+
+/** The button for the element's page, named by where it goes ("LUNs on this array", not "Open RDF group"). */
+function destName(to: string): string {
+  const p = to.split(/[/?]/)[1];
+  return ({ luns: to.startsWith("/luns/") ? "Open LUN" : "Its LUNs", vms: to.startsWith("/vms/") ? "Open VM" : "Its VMs", hosts: "Open host", fabric: to === "/fabric" ? "Fabrics" : "Open switch",
+    heatmap: "Heatmap", ocp: "OpenShift volumes", sources: "Sources", checks: "Open check" } as Record<string, string>)[p] ?? "Open";
+}
+
+/** One plain sentence for someone who is not a SAN expert: how big, still going or not. */
+function plain(d: IncidentDetail, active: number): string {
+  const [kind] = elemName(d.Element);
+  const what = d.Blast.VMs + d.Blast.Hosts + d.Blast.PVs === 0 ? "No VM or volume is known to use this part" : `${blast(d.Blast)} use storage through this ${kind === "PowerMax" || kind === "NetApp" || kind === "PowerFlex" ? "array" : /^.[a-z]/.test(kind) ? kind[0].toLowerCase() + kind.slice(1) : kind}`;
+  const n = d.Members.length + (d.Dropped ?? 0);
+  const state = !d.Open ? "It is over." : !active ? "No signal is active now; it closes 10 minutes after the last one ends."
+    : n === 1 ? "It is still going on." : `${num(active)} of ${num(n)} signals are still active.`;
+  return `${what}. ${state}`;
+}
+
 function SignalRow({ m }: { m: IncidentSignal }) {
   const open = !m.End;
   return (
@@ -141,14 +166,14 @@ function SignalRow({ m }: { m: IncidentSignal }) {
   );
 }
 
-function Chips({ title, refs, kind, total }: { title: string; refs?: string[]; kind: string; total: number }) {
+function Chips({ title, refs, kind, total, more }: { title: string; refs?: string[]; kind: string; total: number; more?: string }) {
   if (!total) return null;
   return (
     <div className="inc-chips">
       <h3>{title}<span className="note"> {num(total)}</span></h3>
       <span className="chips">
         {(refs ?? []).map((r) => <Link key={r} className="chip" to={kind === "pv" ? `/ocp?cluster=${encodeURIComponent(r.split("/")[0])}&q=${encodeURIComponent(refName(r))}` : refLink(kind, r)}>{refName(r)}</Link>)}
-        {total > (refs?.length ?? 0) && <span className="note">+{num(total - (refs?.length ?? 0))} more</span>}
+        {total > (refs?.length ?? 0) && (more ? <Link className="note" to={more}>+{num(total - (refs?.length ?? 0))} more</Link> : <span className="note">+{num(total - (refs?.length ?? 0))} more</span>)}
       </span>
     </div>
   );
@@ -162,6 +187,8 @@ export function IncidentPage() {
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
   const members = [...d.Members].sort((a, b) => Date.parse(a.Start) - Date.parse(b.Start));
+  const active = d.Members.filter((m) => !m.End).length;
+  const to = elemLink(d.Element);
   const up = d.Path.filter((e) => e !== d.Element && !e.startsWith("vm:") && !e.startsWith("lun:") && !e.startsWith("pv:"));
   return (
     <div className="fz inc">
@@ -170,7 +197,6 @@ export function IncidentPage() {
           <h1>{serialsShort(d.Name)}<small>{d.ID}</small></h1>
           <p className="purpose"><Link to="/incidents">Incidents</Link> · {d.Open ? <Sev s={sev(d.Severity)} /> : <span className="tag ok">closed</span>} {span(d)}{d.End ? `, ended ${fmtDateTime(d.End)}` : ""}</p>
         </div>
-        <div className="st-act"><InvestigateButton req={{ Incident: d.ID }} /></div>
       </div>
       {d.ModelTitle && <p className="note">Title by the model; everything else is SANset's own. SANset's title: {serialsShort(d.Title)}</p>}
       <SeenBefore incident={d.ID} />
@@ -180,6 +206,11 @@ export function IncidentPage() {
           <div className="pb">
             <p className="inc-where"><Elem el={d.Element} /></p>
             {up.length > 0 && <p className="sub">On the path: {up.map((e, i) => <span key={e}>{i ? ", " : ""}<Elem el={e} quiet /></span>)}</p>}
+            <p className="inc-say">{plain(d, active)}</p>
+            <div className="inc-next">
+              <InvestigateButton req={{ Incident: d.ID }} label="Investigate" />
+              {to && <Link className="btn xs" to={to}>{destName(to)}</Link>}
+            </div>
           </div>
         </section>
         <section className="pn">
@@ -187,7 +218,7 @@ export function IncidentPage() {
           <div className="pb">
             {d.Blast.VMs + d.Blast.Hosts + d.Blast.PVs === 0 ? <p className="sub">No VM, host or OpenShift volume maps to this element.</p> : (
               <>
-                <Chips title="VMs" refs={d.Blast.SampleVMs} kind="vm" total={d.Blast.VMs} />
+                <Chips title="VMs" refs={d.Blast.SampleVMs} kind="vm" total={d.Blast.VMs} more={allVMs(d.Element)} />
                 <Chips title="Hosts" refs={d.Blast.SampleHosts} kind="host" total={d.Blast.Hosts} />
                 <Chips title="OpenShift volumes" refs={d.Blast.SamplePVs} kind="pv" total={d.Blast.PVs} />
               </>
