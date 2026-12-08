@@ -1,0 +1,3 @@
+[{"id":"SG_APP01","data_reduction_ratio":3.1,"reducible_data_gb":800.5,"unreducible_data_gb":120.0},
+ {"id":"SG_DB01","data_reduction_ratio":"1.2:1","unreducible_capacity_gb":950},
+ {"id":"SG_NODR"}]

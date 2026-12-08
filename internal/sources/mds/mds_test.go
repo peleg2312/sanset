@@ -209,7 +209,9 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"show cores": "cores.json", "show cfs lock": "cfs_lock.json", "show zone status": "zone_status.json",
 		"show fcns database local": "fcns_local.json", "show module": "module.json",
 		"show process creditmon credit-loss-events": "creditmon.json",
+		RunningConfigCommand:                        "running_config.txt",
 		"show device-alias database":                "device_alias.json", "show wwn switch": "wwn_switch.txt",
+		cmdPortChannel: "port_channel_database.json",
 	}
 	var outs []map[string]any
 	cmds := strings.Split(req.API.Input, " ;")
@@ -280,12 +282,28 @@ func TestCycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Counters and inventory, the switch WWN (once), the hourly analytics check, the flows, the optics, the health checks.
-	if fs.calls.Load() != 6 {
-		t.Errorf("first cycle made %d calls, want 6", fs.calls.Load())
+	// Counters and inventory, the switch WWN (once), the hourly analytics check, the flows, the optics, the health checks, the config copy.
+	if fs.calls.Load() != 7 {
+		t.Errorf("first cycle made %d calls, want 7", fs.calls.Load())
 	}
 	if r.Inventory.SwitchWWN != "20:00:00:2a:6a:fd:04:a0" || r.Inventory.Aliases["unknown_host"] != "20:00:00:25:b5:a0:00:09" {
 		t.Errorf("switch wwn %q aliases %v", r.Inventory.SwitchWWN, r.Inventory.Aliases)
+	}
+	hs, err := LoadConfigs(dir)
+	if err != nil || len(hs) != 1 || len(hs[0].Copies) != 1 || hs[0].Fabric != "A" {
+		t.Fatalf("config copy: %v %v", hs, err)
+	}
+	if txt := hs[0].Copies[0].Text; strings.Contains(txt, "nmsRO") || strings.Contains(txt, "$5$") || strings.Contains(txt, "!Time") || !strings.Contains(txt, "zone name z_esx01_hba0") {
+		t.Errorf("config copy not cleaned:\n%s", txt)
+	}
+	// Once a day: due again only tomorrow, in this switch's slot.
+	col.cfgTried = time.Time{}
+	if col.configDue(now.Add(5 * time.Minute)) {
+		t.Error("config copy due twice the same day")
+	}
+	tomorrow := now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	if col.configDue(tomorrow.Add(30*time.Minute)) || !col.configDue(tomorrow.Add(3*time.Hour)) {
+		t.Error("config copy slot")
 	}
 	rx := map[string]float64{}
 	for _, s := range r.State {
@@ -337,7 +355,7 @@ func TestCycle(t *testing.T) {
 
 	// Five minutes later: counters and flows, inventory unchanged.
 	r, err = col.Cycle(context.Background(), now.Add(5*time.Minute))
-	if err != nil || r.Inventory != nil || fs.calls.Load() != 8 || r.Pull.Progress != 1 {
+	if err != nil || r.Inventory != nil || fs.calls.Load() != 9 || r.Pull.Progress != 1 {
 		t.Fatalf("second cycle: inv %v err %v calls %d progress %v", r.Inventory, err, fs.calls.Load(), r.Pull.Progress)
 	}
 

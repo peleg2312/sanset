@@ -1,6 +1,7 @@
 # SANset config. Passwords never go here: point password_file at a mounted
 # Kubernetes Secret (or password_env at an env var for a quick probe run).
 # Use read-only / monitor accounts only.
+# Every key, its default and what it does: docs/config.md. Unknown keys are errors.
 api:
   listen: ":8081"
   collector_url: http://sanset-collector:8080   # topology.db comes from the active collector
@@ -9,7 +10,7 @@ api:
   # metrics: {username: sanset, password_file: /etc/sanset/secrets/vm-password, ca_file: /etc/sanset/ca/ca.crt}
   poll: 30s
   # Every page's first answer is precomputed after each topology swap and every 5 minutes
-  # (+90 s); this many load at once (docs/backend.md "Warm pass").
+  # (+90 s); this many load at once (docs/backend.md "Request time vs precomputed").
   warm_parallel: 3
   # Sign-in with AD usernames; only members of `group` get in (docs/signin.md).
   auth:
@@ -17,6 +18,8 @@ api:
     domain: example.local
     group: SANset Users
     ca_file: /etc/sanset/ca/internal-ca.pem
+    # off: true                                 # AI off: no model call anywhere (also on Settings)
+    # disabled_features: [incident_titles]      # ask, ask_tables, change_plan, alert_drafts, incident_titles
     session_key_file: /etc/sanset/session/session-key
   # Owner of each storage group on the Capacity page, from its name; first match wins.
   # Without rules: the name minus SG_ and _RDM. No match: the cluster or namespace that uses it.
@@ -34,6 +37,11 @@ api:
     key_header: x-api-key                       # or bearer
     model: claude-opus-5-5                      # the model name your gateway knows
     ca_file: /etc/sanset/ca/internal-ca.pem
+  # Syslog events from a VictoriaLogs (docs/events.md); the chart sets this
+  # when victorialogs.enabled. Leave out for no events.
+  # events:
+  #   url: http://sanset-vlogs:9428
+  #   max_lines: 20000
 
 collector:
   listen: ":8080"                     # /metrics (self), /healthz, /topology.db for API replicas

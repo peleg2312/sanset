@@ -47,6 +47,32 @@ groups:
         annotations:
           description: Neither collector pod holds the Lease, so nothing is polled. Check the collector pods.
           summary: No active SANset collector
+      - alert: SansetSourceCertExpiring
+        expr: min by (source, instance) ((last_over_time(sanset_source_cert_expiry_timestamp[1d]) - time()) / 86400) < 30
+        for: 1h
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: The source's certificate ends soon; after that SANset (and every other client) cannot connect. Renew it (docs/expiry.md).
+          summary: '{{ $labels.source }} {{ $labels.instance }}: TLS certificate ends in {{ $value | printf "%.0f" }} days'
+      - alert: SansetSourceCertExpiryCritical
+        expr: min by (source, instance) ((last_over_time(sanset_source_cert_expiry_timestamp[1d]) - time()) / 86400) < 7
+        for: 1h
+        labels:
+          severity: critical
+          team: san
+        annotations:
+          description: Under a week left on the source's certificate. Renew it now (docs/expiry.md).
+          summary: '{{ $labels.source }} {{ $labels.instance }}: TLS certificate ends in {{ $value | printf "%.0f" }} days'
+      - alert: SansetSourceFieldDrift
+        expr: count by (source, instance) (last_over_time(sanset_source_field_drift{used="true", change=~"missing|type"}[2h])) > 0
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: The source's answers changed (often after an upgrade); SANset may show zero or nothing for what that field fed. See Setup checks > Source answer changed (docs/drift.md).
+          summary: '{{ $labels.source }} {{ $labels.instance }}: a field SANset reads is gone or changed type'
   - name: sanset-fabric
     interval: 1m
     rules:
@@ -237,7 +263,7 @@ groups:
           severity: warning
           team: san
         annotations:
-          description: The pool grew at least 5 TiB or 3% of its size in 3 hours, 4x its usual growth. SANset's Capacity page shows who grew it.
+          description: The pool grew at least 5 TB (2^40 bytes) or 3% of its size in 3 hours, 4x its usual growth. SANset's Capacity page shows who grew it.
           summary: '{{ $labels.array }} {{ $labels.pool }}: grew suddenly in the last 3 hours'
       - alert: SansetPVCAlmostFull
         expr: max by (instance, namespace, pvc) (last_over_time(sanset_pvc_used_bytes[1h]) / last_over_time(sanset_pvc_capacity_bytes[1h])) * 100 > 90

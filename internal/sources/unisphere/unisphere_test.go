@@ -101,7 +101,7 @@ func fakeUnisphere(t *testing.T, versionFile string) *httptest.Server {
 		case strings.HasSuffix(p, "/volumes") || strings.HasSuffix(p, "/storage-groups"):
 			sel := r.URL.Query().Get("select")
 			switch {
-			case sel == "id", sel == "id,allocated_percent":
+			case sel == "id", sel == "id,allocated_percent", strings.HasSuffix(p, "/storage-groups") && sel == strings.Join(sgReductionFields, ","):
 			case strings.HasSuffix(p, "/volumes") && sel == strings.Join(volumeFields, ","):
 				if rejectSelect.Load() {
 					http.Error(w, `{"message":"invalid select attribute"}`, http.StatusBadRequest)
@@ -153,8 +153,9 @@ func TestProbe(t *testing.T) {
 	// version + arrays + 2 x (2 lists + ports + replication (404 here) + Array (write pending) + 2 categories)
 	// + on the first array only, for the field check: volumes with fields, allocated_percent, srp list, one srp,
 	// masking views (enhanced 404 here, then the classic list, also 404)
-	if r.Calls != 22 {
-		t.Errorf("calls %d, want 22", r.Calls)
+	// + one local/remote ask per array, as the collector (404 here: kept)
+	if r.Calls != 24 {
+		t.Errorf("calls %d, want 24", r.Calls)
 	}
 	if r.Version != "T10.1.0.468" || r.Notes["lag"] != "1m0s" {
 		t.Errorf("version %q lag %q", r.Version, r.Notes["lag"])

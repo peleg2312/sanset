@@ -29,8 +29,10 @@ import (
 	"github.com/peleg2312/sanset/internal/brain"
 	"github.com/peleg2312/sanset/internal/collector"
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/incidents"
+	"github.com/peleg2312/sanset/internal/memory"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/probe"
 	"github.com/peleg2312/sanset/internal/sources/aria"
@@ -51,7 +53,7 @@ var version = "dev"
 const usage = `sanset %s: offline SAN path and latency explorer
 
 Usage:
-  sanset probe     -config FILE [-source NAME] [-format text|markdown|json]
+  sanset probe     -config FILE [-source NAME] [-format text|markdown|json] [-summary]
                    [-capture DIR] [-kuparashit DIR] [-vm URL]   (site day: docs/site-day.md)
   sanset probe brain -config FILE [-no-mcp]   (the team brain in GitLab and its MCP servers)
   sanset topology  -kuparashit DIR [-inventory DIR] [-out topology.db]
@@ -61,7 +63,11 @@ Usage:
   sanset upgrade   apply FILE [-allow-downgrade] [-force] | status [-follow] | rollback
                    (also as sanset-upgrade apply|status|rollback; docs/upgrades.md)
   sanset release   keygen -out NAME | sign -key FILE -dir DIR -version V [...] | verify -keys FILE DIR|FILE
+  sanset advisory-pack sample -dir DIR | build -key FILE -dir DIR -version V -out FILE | verify -keys FILE FILE
+                   (signed advisory and end-of-support pack; docs/advisories.md)
   sanset config check -config FILE [-settings FILE]   (exit 0 ok, 1 invalid, 2 usage; docs/upgrades.md)
+  sanset ai-eval  [-config FILE] [-model a,b|none|selftest] [-scenarios FILE] [-only ids] [-out FILE]
+                   (scores the AI model on known questions; docs/ai-guardrails.md)
   sanset version
 `
 
@@ -95,8 +101,12 @@ func main() {
 		err = runUpgrade(ctx, os.Args[2:], os.Stdout)
 	case "release":
 		err = runRelease(os.Args[2:], os.Stdout)
+	case "advisory-pack":
+		err = runAdvisoryPack(os.Args[2:], os.Stdout)
 	case "config":
 		os.Exit(runConfig(os.Args[2:], os.Stdout, os.Stderr))
+	case "ai-eval":
+		err = runAIEval(ctx, os.Args[2:], os.Stdout)
 	case "version":
 		fmt.Println(version)
 	default:
@@ -104,7 +114,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		if m := os.Args[1]; m == "upgrade" || m == "release" {
+		if m := os.Args[1]; m == "upgrade" || m == "release" || m == "ai-eval" {
 			fmt.Fprintln(os.Stderr, "error:", err) // commands people type: plain text
 			os.Exit(1)
 		}
@@ -125,6 +135,7 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 	cfgPath := fs.String("config", "/etc/sanset/config.yaml", "config file")
 	only := fs.String("source", "", "probe only this source name (or kuparashit, harvest)")
 	format := fs.String("format", "text", "text | markdown | json")
+	summaryOnly := fs.Bool("summary", false, "print only the one line per source (OK, CHECK or FAILED and why)")
 	captureDir := fs.String("capture", "", "save sanitized answers and a sanitized probe.md here (new or empty folder)")
 	captureKB := fs.Int("capture-kb", 256, "largest captured file, KB")
 	perCall := fs.Int("capture-per-call", 3, "files per kind of call per source instance")
@@ -265,24 +276,42 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 		return reports[i].Instance < reports[j].Instance
 	})
 
+	// Site day (docs/site-day.md): each assumption as a check with its id,
+	// the checks across sources, and one verdict per source.
+	probe.Finalize(reports)
+
 	switch *format {
 	case "json":
 		if err := probe.WriteJSON(out, reports); err != nil {
 			return err
 		}
 	case "markdown":
-		probe.WriteMarkdown(out, reports)
+		probe.WriteSummaryMarkdown(out, reports)
+		if !*summaryOnly {
+			probe.WriteMarkdown(out, reports)
+		}
 	default:
-		probe.WriteText(out, reports)
+		probe.WriteSummary(out, reports)
+		if !*summaryOnly {
+			fmt.Fprintln(out, "\nDetails, per source:")
+			probe.WriteText(out, reports)
+		}
 	}
 	if *captureDir != "" {
 		var md bytes.Buffer
 		fmt.Fprintf(&md, "# SANset probe, %s (sanitized)\n\n", time.Now().UTC().Format("2006-01-02 15:04 UTC"))
-		probe.WriteMarkdown(&md, probe.SanitizeReports(capt.San, reports))
+		san := probe.SanitizeReports(capt.San, reports)
+		probe.WriteSummaryMarkdown(&md, san)
+		probe.WriteMarkdown(&md, san)
 		if err := capt.Close(md.Bytes()); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "\ncapture: %d files and probe.md in %s. Review before it leaves the site (README.txt).\n", capt.Files(), *captureDir)
+		// With -format json stdout stays one JSON document.
+		w := out
+		if *format == "json" {
+			w = os.Stderr
+		}
+		fmt.Fprintf(w, "\ncapture: %d files and probe.md in %s. Review before it leaves the site (README.txt).\n", capt.Files(), *captureDir)
 	}
 	for _, r := range reports {
 		if r.Err != "" {
@@ -506,6 +535,20 @@ func runAPI(ctx context.Context, args []string) error {
 				return st.Base, nil
 			}}
 		slog.Info("settings screen", "editors", st.Editors, "saved_in", store.Where())
+		// Saved change plans (docs/change-followup.md): <release>-plans, or plans.json next to the overlay.
+		var plans api.SettingsStore = &api.FileStore{Path: filepath.Join(filepath.Dir(st.File), "plans.json")}
+		if st.ConfigMap != "" {
+			cm, err := api.InClusterConfigMap(st.Namespace, strings.TrimSuffix(st.ConfigMap, "-settings")+"-plans", "plans.json")
+			if err != nil {
+				return err
+			}
+			plans = cm
+		}
+		s.Plans = &api.PlanBook{Store: plans}
+	}
+	incDone := make(chan struct{})
+	if cfg.API.Incidents.Disabled {
+		close(incDone)
 	}
 	if ic := cfg.API.Incidents; !ic.Disabled {
 		var store incidents.Store = &api.FileStore{Path: cmp.Or(ic.File, filepath.Join(cfg.API.SnapshotDir, "incidents.state"))}
@@ -518,8 +561,24 @@ func runAPI(ctx context.Context, args []string) error {
 		}
 		self, _ := os.Hostname()
 		s.Incidents = &api.IncidentConf{Engine: &incidents.Engine{Store: store, Self: self}, TokenFile: ic.WebhookTokenFile}
-		go s.RunIncidents(ctx)
+		go func() {
+			s.RunIncidents(ctx) // gives up the incident lease when ctx ends
+			close(incDone)
+		}()
 		slog.Info("incidents", "kept_in", store.Where(), "webhook", ic.WebhookTokenFile != "")
+	}
+	if mc := cfg.API.Memory; !mc.Disabled {
+		// Incident memory (docs/memory.md): SANset's own store, never GitLab or a source.
+		var store memory.Store = &api.FileStore{Path: cmp.Or(mc.File, filepath.Join(cfg.API.SnapshotDir, "memory.state"))}
+		if mc.ConfigMap != "" {
+			cm, err := api.InClusterConfigMap(mc.Namespace, mc.ConfigMap, "state")
+			if err != nil {
+				return err
+			}
+			store = cm
+		}
+		s.Memory = &api.MemoryConf{Engine: &memory.Engine{Store: store}}
+		slog.Info("incident memory", "kept_in", store.Where())
 	}
 	if m := cfg.API.MCP; m.TokensFile != "" {
 		s.MCP = &api.MCPConfig{TokensFile: m.TokensFile, PerClient: m.PerClient, Version: version}
@@ -567,6 +626,16 @@ func runAPI(ctx context.Context, args []string) error {
 			}()
 		}
 	}
+	if ev := cfg.API.Events; ev.URL != "" {
+		c, err := events.NewLogsQL(events.Read{URL: ev.URL, Username: ev.Username, PasswordFile: ev.PasswordFile,
+			BearerTokenFile: ev.BearerTokenFile, CAFile: ev.CAFile, InsecureSkipVerify: ev.InsecureSkipVerify})
+		if err != nil {
+			slog.Error("events off: VictoriaLogs client", "err", err)
+		} else {
+			s.Events, s.EventsMaxLines = c, ev.MaxLines
+			slog.Info("events from VictoriaLogs", "url", ev.URL)
+		}
+	}
 	if a := cfg.API.Auth; a.Enabled() && !s.Auth.On() {
 		// A bad CA or key file at start is fatal, as before; later edits only log.
 		if err := s.Auth.Configure(a); err != nil {
@@ -589,6 +658,10 @@ func runAPI(ctx context.Context, args []string) error {
 	}
 	if err := serve(); !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	select { // let another replica take the incidents over at once
+	case <-incDone:
+	case <-time.After(6 * time.Second):
 	}
 	return nil
 }

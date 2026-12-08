@@ -218,3 +218,29 @@ func TestAttribute(t *testing.T) {
 		t.Errorf("MB/s floor: %+v", a.Suspects)
 	}
 }
+
+func TestPCMemberRule(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		vals []float64
+		want []string
+	}{
+		{"four members, one carries the load", []float64{0.08, 0.07, 0.64, 0.09}, []string{"m2"}},
+		{"four members, even", []float64{0.55, 0.6, 0.58, 0.62}, nil},
+		{"four members, all quiet but one at 15%", []float64{0.01, 0.02, 0.15, 0.01}, nil},
+		{"eight members, one at 2.5x", []float64{0.3, 0.32, 0.31, 0.29, 0.3, 0.33, 0.3, 0.78}, []string{"m7"}},
+		{"two members, one idle", []float64{0.05, 0.45}, []string{"m1"}},
+		{"two members, both busy", []float64{0.35, 0.6}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := Outliers(Group{Kind: "pc-member", Key: "mds-a1 port-channel1", Members: members(c.vals...)}, PCMemberRule)
+			var names []string
+			for _, o := range got {
+				names = append(names, o.Member)
+			}
+			if fmt.Sprint(names) != fmt.Sprint(c.want) {
+				t.Errorf("got %v, want %v (%+v)", names, c.want, got)
+			}
+		})
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,7 +56,7 @@ type gen struct {
 }
 
 var (
-	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|namespace_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+|snapmirror_[a-z_]+|aggr_[a-z_]+|ems_events)`)
+	reName     = regexp.MustCompile(`\b(sanset_[a-z0-9_]+|volume_[a-z_]+|lun_[a-z_]+|namespace_[a-z_]+|qos_detail_[a-z_]+|headroom_[a-z_]+|fcp_[a-z_]+|snapmirror_[a-z_]+|aggr_[a-z_]+|node_labels|ems_events)`)
 	reUnescape = regexp.MustCompile(`\\(.)`)
 	reMatcher  = regexp.MustCompile(`(\w+)\s*(=~|!~|!=|=)\s*"((?:[^"\\]|\\.)*)"`)
 	reWindow   = regexp.MustCompile(`\[(\d+)([smhd])`)
@@ -132,6 +133,9 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 		steps = n * map[string]float64{"h": 3600, "d": 86400}[m[2]] / 900
 	}
 	out := []metrics.Series{}
+	if rolloutQuery(q) {
+		return out
+	}
 	name := reName.FindString(q)
 	ariaGone := !m.AriaDown.IsZero() && strings.HasPrefix(name, "sanset_vm_")
 	var ms [][]string
@@ -282,6 +286,28 @@ func wobble(key string, t float64) float64 {
 	return 1 + 0.12*math.Sin(t/5400+ph) + 0.1*(n-0.5)
 }
 
+// weekShape is the routine week of a storage estate: busy on working days,
+// quietest at night and on Sunday (local time), between 0.7 and 1.15, so
+// the change page has quiet windows to suggest. 1 for the normal (t < 0).
+func weekShape(t float64) float64 {
+	if t < 0 {
+		return 1
+	}
+	tt := time.Unix(int64(t), 0)
+	h := float64(tt.Hour()) + float64(tt.Minute())/60
+	v := 0.78
+	if h >= 7 && h < 20 {
+		v = 0.9 + 0.25*math.Sin((h-7)/13*math.Pi)
+	}
+	if h >= 2 && h < 5 {
+		v = 0.7
+	}
+	if wd := tt.Weekday(); wd == time.Saturday || wd == time.Sunday {
+		v = 0.7 + (v-0.7)*0.4
+	}
+	return v
+}
+
 // pattern adds the routine daily shapes (local hour of day).
 func pattern(p string, t float64) float64 {
 	if t < 0 {
@@ -341,6 +367,9 @@ func (m *Metrics) series(name, q string) []gen {
 		}
 		return out
 	}
+	if g, ok := m.securitySeries(name, q); ok {
+		return g
+	}
 	switch name {
 	case "sanset_baseline_write_latency_ms":
 		return m.baselines()
@@ -386,6 +415,7 @@ func (m *Metrics) series(name, q string) []gen {
 				if g.IOPSx > 0 {
 					ios *= 1 + (g.IOPSx-1)*m.ramp(t+g.Lead)
 				}
+				ios *= weekShape(t)
 				switch name {
 				case "sanset_powermax_storage_group_host_ios":
 					return ios
@@ -501,7 +531,7 @@ func (m *Metrics) series(name, q string) []gen {
 				}
 				switch name {
 				case "sanset_mds_port_utilization_ratio":
-					u := p.Util * wobble(p.Switch+p.Port, t)
+					u := p.Util * wobble(p.Switch+p.Port, t) * weekShape(t)
 					if p.Grow > 0 {
 						u *= 1 + (p.Grow-1)*m.ramp(t)
 					}
@@ -519,7 +549,7 @@ func (m *Metrics) series(name, q string) []gen {
 				case "sanset_mds_port_up":
 					switch {
 					case strings.Contains(q, "changes(sanset_mds_port_up"):
-						return p.Flaps
+						return p.Flaps + m.rolloutFlaps(p, t)
 					case strings.Contains(q, "sum_over_time(sanset_mds_port_up"):
 						return p.DownPolls // count_over_time - sum_over_time: polls seen down
 					}
@@ -640,6 +670,15 @@ func (m *Metrics) series(name, q string) []gen {
 			}
 			used[k] += float64(v.Size)
 		}
+		// The OpenShift clusters' Trident FlexVols (100 GiB each): their aggregates
+		// too, or Capacity says Harvest gave no numbers for those clusters.
+		for _, n := range e.NANamespaces {
+			k := ag{n.Cluster, n.Cluster + "-01", "aggr1_01"}
+			if _, ok := used[k]; !ok {
+				keys = append(keys, k)
+			}
+			used[k] += 100 << 30
+		}
 		for i, k := range keys {
 			u, total := used[k], used[k]*(1.4+0.4*frac(k.aggr+k.cluster))
 			perDay := 0.001 * total
@@ -693,12 +732,35 @@ func (m *Metrics) series(name, q string) []gen {
 			s := s
 			l := map[string]string{"source": s.Type, "instance": s.Name}
 			if name == "sanset_source_info" {
-				l["version"] = map[string]string{"aria": "8.18.2", "unisphere": "10.1.0.6", "mds": "9.3(2)", "ucs": "2.0(1q)", "kuparashit": "1.4", "powerflex": "4.6", "openshift": "4.16"}[s.Type]
+				l["version"] = SourceVersion(s.Type, s.Name)
 			}
 			out = append(out, gen{labels: l, f: func(t float64) float64 { return m.pull(s, name, t) }})
 		}
+	case "sanset_source_cert_expiry_timestamp":
+		// Every source on HTTPS; ucs-central's certificate ends in 20 days (docs/expiry.md).
+		for _, s := range m.Sources {
+			s := s
+			end := m.now() + (200+300*frac(s.Name+"cert"))*86400
+			if s.Name == "ucs-central" {
+				end = m.now() + 20*86400 + 3600
+			}
+			out = append(out, gen{labels: map[string]string{"source": s.Type, "instance": s.Name}, f: func(float64) float64 { return end }})
+		}
+	case "sanset_source_field_drift":
+		// unis03 was upgraded overnight: FEPort answers dropped PercentBusy (docs/drift.md), and gained a new key.
+		since := m.now() - 7*3600
+		for _, d := range DriftDemo {
+			l := map[string]string{"source": "unisphere", "instance": "unis03", "call": d[0], "field": d[1], "change": d[2], "used": d[3], "detail": ""}
+			out = append(out, gen{labels: l, f: func(float64) float64 { return since }})
+		}
 	}
 	return out
+}
+
+// DriftDemo is the demo's source answer changes: call, field, change, used.
+var DriftDemo = [][4]string{
+	{"univmax/rest/v1/systems/*/performance-categories/FEPort", "metric_instances.metrics.PercentBusy", "missing", "true"},
+	{"univmax/rest/v1/systems/*/performance-categories/FEPort", "metric_instances.metrics.PercentBusyPct", "new", "false"},
 }
 
 // groupBytes is the provisioned size of every PowerMax storage group, by "array/group".
@@ -831,7 +893,21 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 			})
 		}
 	case strings.HasPrefix(name, "sanset_powerflex_pool_"):
-		for _, p := range e.PFPools {
+		pools := e.PFPools
+		if strings.HasSuffix(name, "_capacity_bytes") || strings.HasSuffix(name, "_used_bytes") {
+			// The OpenShift PowerFlex systems' pools have capacity too (no other pool metrics).
+			seen := map[string]bool{}
+			for _, p := range pools {
+				seen[p.System+"/"+p.Name] = true
+			}
+			for _, v := range e.PFVols {
+				if k := v.System + "/" + v.Pool; !seen[k] {
+					seen[k] = true
+					pools = append(slices.Clip(pools), PFPool{System: v.System, Name: v.Pool})
+				}
+			}
+		}
+		for _, p := range pools {
 			p := p
 			add(map[string]string{"system": p.System, "pool": p.Name}, func(t float64) float64 {
 				r := m.ramp(t)
@@ -998,7 +1074,7 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 	case name == "volume_labels":
 		for _, v := range e.NAVols {
 			add(map[string]string{"cluster": v.Cluster, "svm": v.SVM, "volume": v.Volume, "aggr": v.Aggr, "node": v.Node, "type": v.Type,
-				"autosize_mode": v.AutosizeMode, "snapshot_policy": v.Policy}, func(float64) float64 { return 1 })
+				"autosize_mode": v.AutosizeMode, "snapshot_policy": v.Policy, "antiRansomwareState": arpRaw(v)}, func(float64) float64 { return 1 })
 		}
 	case name == "volume_total_ops" || name == "volume_size_used":
 		for _, v := range e.NAVols {

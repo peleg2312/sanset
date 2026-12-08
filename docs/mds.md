@@ -3,7 +3,8 @@
 One source per switch (`type: mds`). Each 5-minute cycle is **one** NX-API call
 (`POST /ins`, `cli_show`, JSON) with the counter commands joined by ` ;`.
 Once an hour the same call also carries `show flogi database` and, when
-`mds.zones` is on, `show zoneset active` and `show device-alias database`.
+`mds.zones` is on, `show zoneset active` and `show device-alias database`, and
+`show port-channel database` (members of each port-channel, docs/portchannel.md).
 The n-th switch in the config runs n × 25 s after the boundary; adding or
 removing a switch moves the switches after it to their new slot.
 

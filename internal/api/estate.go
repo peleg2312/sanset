@@ -407,10 +407,11 @@ func (s *Server) volumeHealth(ctx context.Context, paths []topology.PathRow, st 
 		}
 	}
 	if len(serials) > 0 {
-		lk := func(l map[string]string) string {
-			return strings.ToLower(l["serial_hex"]) + "\x00" + strings.Join([]string{l["cluster"], l["svm"], l["volume"], l["lun"], l["node"]}, "\x00")
+		lsets := lunLabelsBySerial(try, serials, "cluster", "svm", "volume", "lun", "node")
+		labels := map[string]bool{}
+		for _, l := range lsets {
+			labels[l["serial_hex"]+"\x00"+strings.Join([]string{l["cluster"], l["svm"], l["volume"], l["lun"], l["node"]}, "\x00")] = true
 		}
-		labels := try("max by (serial_hex, cluster, svm, volume, lun, node) (last_over_time(lun_labels{serial_hex=~\"(?i)"+strings.Join(uniq(serials), "|")+"\"}[2h]))", lk)
 		bySerial := map[string][]string{}
 		var clusters, svms, vols, luns []string
 		for k := range labels {
@@ -504,6 +505,9 @@ type Cause struct {
 	VMsOn      int      `json:",omitempty"` // VMs on it (topology): counted without Aria
 	VMs        []string // slow VMs (vc/name), slowest first, at most 12
 	Count      int      // slow VMs under this cause
+	// Triage: acknowledged, assigned, snoozed or in maintenance (triage.go);
+	// set per answer, never in the cached estate.
+	Triage *TriageState `json:",omitempty"`
 }
 
 // ArrayHealth is one array's load and how far its worst storage group is from normal.
@@ -638,7 +642,9 @@ func (s *Server) estate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, e.cut())
+	out := e.cut()
+	out.Causes = s.markCauses(out.Causes, time.Now())
+	writeJSON(w, out)
 }
 
 // estateFor is the cached estate. The key holds which sources are stale, so

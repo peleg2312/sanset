@@ -68,11 +68,12 @@ const (
 	ChangeProblem   = "problem"   // a problem SANset flags appeared or cleared
 	ChangeSource    = "source"    // a source started or stopped reporting
 	ChangeEMS       = "ems"       // an ONTAP EMS event (Harvest), at the event's own time
+	// ChangeVersion ("version", versions.go): software or firmware version of an array, switch, system, domain or host
 )
 
 // ChangeKinds lists every kind in display order.
 var ChangeKinds = []string{ChangeLogin, ChangePort, ChangeZone, ChangeMasking, ChangeSG, ChangeDevice, ChangeRDM,
-	ChangeDatastore, ChangeVM, ChangeHost, ChangePowerFlex, ChangeOpenShift, ChangeUCS, ChangeEMS, ChangeProblem, ChangeSource}
+	ChangeDatastore, ChangeVM, ChangeHost, ChangePowerFlex, ChangeOpenShift, ChangeUCS, ChangeEMS, ChangeVersion, ChangeConfig, ChangeProblem, ChangeSource}
 
 type changeRow struct {
 	kind, action, object, detail string
@@ -199,6 +200,7 @@ func recordChanges(ctx context.Context, db *sql.DB, prev string, at time.Time, e
 	d.openshift(&log)
 	d.ucs(&log)
 	d.problems(&log)
+	d.versions(&log)
 	if d.err != nil {
 		return 0, d.err
 	}
@@ -994,9 +996,9 @@ func bytesText(s string) string {
 	case b <= 0:
 		return "size not known"
 	case b >= 1<<40:
-		return fmt.Sprintf("%.1f TiB", b/(1<<40))
+		return fmt.Sprintf("%.1f TB", b/(1<<40))
 	case b >= 1<<30:
-		return fmt.Sprintf("%.0f GiB", b/(1<<30))
+		return fmt.Sprintf("%.0f GB", b/(1<<30))
 	default:
 		return fmt.Sprintf("%.0f MiB", b/(1<<20))
 	}

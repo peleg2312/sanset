@@ -236,6 +236,144 @@ groups:
         noDataState: OK
         title: SansetNoCollectorLeader
         uid: sanset-nocollectorleader
+      - annotations:
+          description: The source's certificate ends soon; after that SANset (and every other client) cannot connect. Renew it (docs/expiry.md).
+          summary: '{{ $labels.source }} {{ $labels.instance }}: TLS certificate ends in {{ $value | printf "%.0f" }} days'
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: min by (source, instance) ((last_over_time(sanset_source_cert_expiry_timestamp[1d]) - time()) / 86400)
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 30
+                    type: lt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 1h
+        isPaused: false
+        labels:
+          severity: warning
+          team: san
+        noDataState: OK
+        title: SansetSourceCertExpiring
+        uid: sanset-sourcecertexpiring
+      - annotations:
+          description: Under a week left on the source's certificate. Renew it now (docs/expiry.md).
+          summary: '{{ $labels.source }} {{ $labels.instance }}: TLS certificate ends in {{ $value | printf "%.0f" }} days'
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: min by (source, instance) ((last_over_time(sanset_source_cert_expiry_timestamp[1d]) - time()) / 86400)
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 7
+                    type: lt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 1h
+        isPaused: false
+        labels:
+          severity: critical
+          team: san
+        noDataState: OK
+        title: SansetSourceCertExpiryCritical
+        uid: sanset-sourcecertexpirycritical
+      - annotations:
+          description: The source's answers changed (often after an upgrade); SANset may show zero or nothing for what that field fed. See Setup checks > Source answer changed (docs/drift.md).
+          summary: '{{ $labels.source }} {{ $labels.instance }}: a field SANset reads is gone or changed type'
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: count by (source, instance) (last_over_time(sanset_source_field_drift{used="true", change=~"missing|type"}[2h]))
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 0m
+        isPaused: false
+        labels:
+          severity: warning
+          team: san
+        noDataState: OK
+        title: SansetSourceFieldDrift
+        uid: sanset-sourcefielddrift
   - folder: SANset
     interval: 1m
     name: sanset-fabric
@@ -1172,7 +1310,7 @@ groups:
         title: SansetPoolFilling
         uid: sanset-poolfilling
       - annotations:
-          description: The pool grew at least 5 TiB or 3% of its size in 3 hours, 4x its usual growth. SANset's Capacity page shows who grew it.
+          description: The pool grew at least 5 TB (2^40 bytes) or 3% of its size in 3 hours, 4x its usual growth. SANset's Capacity page shows who grew it.
           summary: '{{ $labels.array }} {{ $labels.pool }}: grew suddenly in the last 3 hours'
         condition: C
         data:
