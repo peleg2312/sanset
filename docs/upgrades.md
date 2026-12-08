@@ -32,7 +32,8 @@ Extra files for upgrades:
 | `bin/helm` | Helm, so the site needs none of its own. |
 | `release.pub` | The public key, installed on the nodes at first install only. |
 
-Signing happens on the build machine (`SANSET_SIGNING_KEY=release.key deploy/bundle/build.sh`).
+Signing happens on the build machine
+(`SANSET_SIGNING_KEY=release.key SANSET_PUBLIC_KEY=release.pub deploy/bundle/build.sh`).
 Make the key once with `sanset release keygen` and keep the private half off the site.
 A file whose signature does not match a key in `/etc/sanset/release.pub`, or whose files do not match
 `release.json`, is refused before anything is unpacked into place. Several keys may be listed (key change:
@@ -126,9 +127,12 @@ file, and the agent only applies files signed by the release key.
 ```
 
 ## First install
-`./install.sh agent` on each node after k3s (docs/deploy.md): installs `sanset-upgrade`, Helm, the public key and
-the systemd unit, and records this bundle as the installed version. From then on every upgrade is the one command
-or the upload.
+`./install.sh agent` on each node after k3s (docs/deploy.md): installs `sanset-upgrade` (`/usr/local/bin`, linked
+from `/usr/bin` for sudo on RHEL), Helm (`/usr/local/lib/sanset/helm`), the public key (`/etc/sanset/release.pub`,
+only if there is none), `/etc/sanset/upgrade-agent.yaml` (namespace, release, port) and the systemd unit
+`sanset-upgrade-agent`, opens 9440/tcp in firewalld, and records this bundle as the installed version
+(`/var/lib/sanset/upgrade/releases/<version>/`, `/var/lib/sanset/upgrade/installed`). From then on every upgrade
+is the one command or the upload (`./install.sh upgrade` in the unpacked bundle does the same).
 
 ## Assumptions to confirm on site
 - RHEL with SELinux enforcing: the agent runs as an unconfined systemd service, like k3s itself.

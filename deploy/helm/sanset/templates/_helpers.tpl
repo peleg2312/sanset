@@ -104,7 +104,12 @@ http://{{ include "sanset.name" . }}-vmauth:8427
     "settings" (dict
       "file" "/etc/sanset/settings/settings.yaml"
       "configmap" (ternary (printf "%s-settings" $n) "" .Values.api.settings.enabled)
-      "editors" (ternary .Values.api.settings.editors "nobody" .Values.api.settings.enabled)))
+      "editors" (ternary .Values.api.settings.editors "nobody" .Values.api.settings.enabled))
+    "upgrade" (dict
+      "enabled" (.Values.upgrade.enabled | default false)
+      "agent_port" (int .Values.upgrade.agentPort)
+      "token_file" "/etc/sanset/upgrade/token"
+      "status_configmap" (printf "%s-upgrade-status" $n)))
   "sources" (list) -}}
 {{- toYaml (mustMergeOverwrite $defaults (deepCopy .Values.config)) -}}
 {{- end -}}
@@ -145,6 +150,11 @@ http://{{ include "sanset.name" . }}-vmauth:8427
 - name: settings
   configMap: {name: {{ include "sanset.name" . }}-settings, optional: true}
 {{- end }}
+{{- end -}}
+
+{{/* "true" when the api needs its own service account: the Settings screen or the upgrade status */}}
+{{- define "sanset.apiAccount" -}}
+{{- if or .Values.api.settings.enabled .Values.upgrade.enabled }}true{{ end -}}
 {{- end -}}
 
 {{/* priorityClassName for a tier: include with (dict "ctx" $ "tier" "critical") */}}
