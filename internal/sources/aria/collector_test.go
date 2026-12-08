@@ -93,6 +93,19 @@ func TestCollectorCycle(t *testing.T) {
 	if vcOf["vm-1"] != "vc01" || vcOf["vm-2"] != "vc02" {
 		t.Errorf("vc per resource %v, want vm-1 vc01 (VCURL host), vm-2 vc02 (bare VCURL)", vcOf)
 	}
+	perVC := map[string]float64{}
+	for _, s := range res.State {
+		if s.Name == "sanset_aria_vcenter_vms" {
+			for _, x := range s.Labels {
+				if x.Name == "vc" {
+					perVC[x.Value] = s.Value
+				}
+			}
+		}
+	}
+	if len(perVC) != 2 || perVC["vc01"] != 1 || perVC["vc02"] != 1 {
+		t.Errorf("vCenters this Aria reports: %v, want vc01 and vc02 one VM each", perVC)
+	}
 	if got := col.VC(col.byID["vm-3"]); got != "" {
 		t.Errorf("vm-3 (no adapter) vc %q, want empty", got)
 	}

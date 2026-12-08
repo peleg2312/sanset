@@ -113,7 +113,7 @@ export function VmPage() {
         <Purpose text={VM_PURPOSE} />
       </header>
       <StaleNote types={["aria", "unisphere", "powerflex", "mds"]} arrays={paths.map((p) => p.Array).filter(Boolean)}
-        systems={paths.flatMap((p) => (p.PFSystem ? [p.PFSystem] : []))} switches={paths.map((p) => p.Switch).filter(Boolean)} />
+        systems={paths.flatMap((p) => (p.PFSystem ? [p.PFSystem] : []))} switches={paths.map((p) => p.Switch).filter(Boolean)} vcs={[vc]} />
 
       <div className="vstats" aria-label="At a glance">
         <Stat label="Write latency" m={hops?.Write} hops={hops} pending={hq.isPending} />

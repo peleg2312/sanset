@@ -174,7 +174,10 @@ Series names (labels in brackets), from the collectors:
 - Own: `sanset_pull_*`, `sanset_topology_objects`, `sanset_gap_coverage_ratio`, and two precomputed series written
   by the collector's insights job: `sanset_baseline_write_latency_ms` (4-week median, every 6 h) and the capacity
   runway (every 15 min) (`insightsJob` in `collector.go`, `BaselineSamples` in `internal/api/insights.go`). VM
-  baselines have `kind="vm"`, `system` = vCenter and `id` = `vc/name`.
+  baselines have `kind="vm"` (write) or `kind="vm_read"` (read), `system` = vCenter and `id` = `vc/name`.
+  The API reads them all in one query, cached 10 minutes (`stored` in `insights.go`): Home, the slow-VM list
+  (`/api/estate/slow`), VM hops and Insights read no 28-day window while they are there. ONTAP LUNs get
+  their volume's normal. Until the first run, normals are computed live.
 
 How the API reads them (`internal/metrics/query.go`, `internal/api/estate.go`):
 

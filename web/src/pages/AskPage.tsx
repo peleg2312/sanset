@@ -69,8 +69,13 @@ function RightNow({ onAsk }: { onAsk: (q: string) => void }) {
   const e = est.data;
   if (e) {
     const top = [...(e.Causes ?? [])].filter((c) => c.Kind !== "host").sort((a, b) => b.Count - a.Count)[0];
-    rows.push(e.VMsUnknown
+    // One Aria down: only its vCenters are not known or "as of".
+    const part = e.StaleVCs?.length ? ` (${e.StaleVCs.length} vCenter${e.StaleVCs.length > 1 ? "s" : ""} ${e.VMsUnknown ? "not known" : "as of"}, Aria down)` : "";
+    rows.push(e.VMsUnknown && !part
       ? { key: "slow", s: "warn", to: "/sources", text: <><b>Slow VMs not known</b><span className="note"> Aria is down</span></>, right: "?" }
+      : part
+      ? { key: "slow", s: e.SlowTotal ? "crit" : "warn", ask: "What is slow right now?", right: `${num(e.SlowTotal)} VMs`,
+          text: <><b>VMs slow</b><span className="note">{part}</span></> }
       : e.SlowTotal
       ? { key: "slow", s: "crit", ask: "What is slow right now?", right: `${num(e.SlowTotal)} VMs`,
           text: <><b>VMs slow{e.VMsAsOf ? ` as of ${fmtTime(e.VMsAsOf)}` : ""}</b>{top && <span className="note"> most on {causeName(top).join(", ")}</span>}</> }

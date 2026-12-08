@@ -25,6 +25,8 @@ export type StaleScope = {
   systems?: string[];
   /** MDS switches on the page; left out: every switch. */
   switches?: string[];
+  /** vCenters of the VMs on the page; left out: every vCenter. A stale Aria counts only for the vCenters it reports. */
+  vcs?: string[];
 };
 
 // One short line: what, how old, which source. The full object list and last answer time go to the tooltip.
@@ -33,7 +35,7 @@ function line(s: SourceAge, objs: string[]): { text: string; detail: string } {
   const subj = s.Type === "unisphere" ? (many(objs.length, `PowerMax ${arrayLabel(objs[0] ?? "")}`, "PowerMax arrays") || "PowerMax")
     : s.Type === "powerflex" ? (many(objs.length, `PowerFlex ${objs[0]}`, "PowerFlex systems") || "PowerFlex")
       : s.Type === "mds" ? `Switch ${s.Name}`
-        : s.Type === "aria" ? "VM latency and IOPS"
+        : s.Type === "aria" ? `VM latency and IOPS${objs.length === 1 ? ` in ${objs[0]}` : objs.length > 1 ? ` in ${objs.length} vCenters` : ""}`
           : s.Type === "openshift" ? `OpenShift ${s.Name}` : `${s.Label} ${s.Name}`;
   const own = s.Type === "mds" || s.Type === "openshift" ? "" : ` (${s.Name})`;
   const list = objs.length > 1 ? `${objs.map(arrayLabel).join(", ")}. ` : "";
@@ -54,6 +56,11 @@ export function staleLines(f: Freshness | undefined, sc: StaleScope): { key: str
       if (!objs.length) continue;
     }
     if (s.Type === "mds" && sc.switches && !sc.switches.includes(s.Name)) continue;
+    // An Aria whose vCenters are known: only pages with VMs of those vCenters.
+    if (s.Type === "aria" && sc.vcs && objs.length) {
+      objs = [...new Set(sc.vcs)].filter((v) => f.Aria?.[v] === s.Name).sort();
+      if (!objs.length) continue;
+    }
     out.push({ key: `${s.Type}/${s.Name}`, type: s.Type, ...line(s, objs) });
   }
   return out;

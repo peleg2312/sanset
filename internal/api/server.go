@@ -73,6 +73,8 @@ type Server struct {
 	pageCache   snapCache[any]
 	hopsCache   cache[*HopHealth]
 	estateCache cache[*Estate]
+	normCache   cache[*storedSet]           // the collector's stored baselines (insights.go)
+	slowCache   cache[*slowSet]             // slow VMs now, for Home and the slow list (slowvms.go)
 	lastSlow    atomic.Pointer[lastSlowVMs] // slow VMs last read with Aria fresh (estate.go)
 	// estate-wide VM metric maps for sorting the VM list by latency or IOPS
 	vmMetricCache cache[map[string]float64]
@@ -152,6 +154,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/hops", s.hops)
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/diagnosis", s.diagnose)
 	mux.HandleFunc("GET /api/estate", s.estate)
+	mux.HandleFunc("GET /api/estate/slow", s.slowList)
 	mux.HandleFunc("GET /api/groupstats", s.groupStats)
 	mux.HandleFunc("GET /api/fabric/health", s.fabricHealth)
 	mux.HandleFunc("GET /api/fabric/congestion", s.congestion)

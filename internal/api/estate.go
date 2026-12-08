@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -185,19 +186,35 @@ func (s *Server) loadHops(ctx context.Context, vi vmIndex, d *topology.VMDetail)
 		}
 		return v
 	}
+	// Normals: the collector's stored 4-week medians (cached, no query here),
+	// else live 28-day reads until they are loaded or for a kind not stored yet.
+	st := s.storedNow()
 	var wNow, wNorm, rNow, rNorm, peak, wIOPS, rIOPS map[string]float64
 	loads := []func(){
 		func() { wNow = try("max(avg_over_time(sanset_vm_write_latency_ms"+vm+"[15m]))", one) },
-		func() {
-			wNorm = try(norm28("max(quantile_over_time(0.5, sanset_vm_write_latency_ms"+vm+"[28d]))"), one)
-		},
 		func() { rNow = try("max(avg_over_time(sanset_vm_read_latency_ms"+vm+"[15m]))", one) },
-		func() { rNorm = try(norm28("max(quantile_over_time(0.5, sanset_vm_read_latency_ms"+vm+"[28d]))"), one) },
 		func() { peak = try("max(max_over_time(sanset_vm_write_latency_peak_ms"+vm+"[15m]))", one) },
 		func() { wIOPS = try("sum(avg_over_time(sanset_vm_write_iops"+vm+"[15m]))", one) },
 		func() { rIOPS = try("sum(avg_over_time(sanset_vm_read_iops"+vm+"[15m]))", one) },
-		func() { h.Volumes = s.volumeHealth(ctx, d.Paths, try) },
+		func() { h.Volumes = s.volumeHealth(ctx, d.Paths, st, try) },
 	}
+	vmNorm := func(kind string, m map[string]float64, metric string, dst *map[string]float64) {
+		if st != nil && st.kinds[kind] {
+			if v, ok := vi.get(m, d.VC, d.Name); ok {
+				*dst = map[string]float64{"": v}
+			}
+			return
+		}
+		loads = append(loads, func() {
+			*dst = try(norm28("max(quantile_over_time(0.5, "+metric+vm+"[28d]))"), one)
+		})
+	}
+	var mW, mR map[string]float64
+	if st != nil {
+		mW, mR = st.vmW, st.vmR
+	}
+	vmNorm("vm", mW, "sanset_vm_write_latency_ms", &wNorm)
+	vmNorm("vm_read", mR, "sanset_vm_read_latency_ms", &rNorm)
 
 	// Storage groups and switch ports on the path.
 	groups := map[[2]string]bool{}
@@ -243,14 +260,23 @@ func (s *Server) loadHops(ctx context.Context, vi vmIndex, d *topology.VMDetail)
 				gNow = try("max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time"+sel+"[15m]))", arrayKey)
 			},
 			func() {
-				gNorm = try(norm28("max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))"), arrayKey)
-			},
-			func() {
 				gIOPS = try("sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", arrayKey)
 			},
 			func() {
 				gRead = try("max by (array, id) (avg_over_time(sanset_powermax_storage_group_read_response_time"+sel+"[15m]))", arrayKey)
 			})
+		if st != nil && st.kinds["sg"] {
+			gNorm = map[string]float64{}
+			for k := range groups {
+				if v, ok, _ := st.norm("sg", k[0], k[1]); ok {
+					gNorm[k[0]+"/"+k[1]] = v
+				}
+			}
+		} else {
+			loads = append(loads, func() {
+				gNorm = try(norm28("max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))"), arrayKey)
+			})
+		}
 	}
 	if len(ports) > 0 {
 		var sws, pts []string
@@ -320,7 +346,10 @@ func all(fns ...func()) {
 // ONTAP LUNs are found by serial in Harvest's lun_labels (Harvest reports µs).
 // It calls try from several goroutines at once.
 // The VM page passes its path rows; the device page one row for its device.
-func (s *Server) volumeHealth(ctx context.Context, paths []topology.PathRow, try func(string, func(map[string]string) string) map[string]float64) []VolumeHealth {
+//
+// Normals come from st (the stored baselines) when it holds the kind; an
+// ONTAP LUN then gets its volume's normal (its slowest LUN's 4-week median).
+func (s *Server) volumeHealth(ctx context.Context, paths []topology.PathRow, st *storedSet, try func(string, func(map[string]string) string) map[string]float64) []VolumeHealth {
 	var out []VolumeHealth
 	seen := map[string]bool{}
 	var pfSys, pfVol, serials []string
@@ -347,23 +376,32 @@ func (s *Server) volumeHealth(ctx context.Context, paths []topology.PathRow, try
 		vs := fmt.Sprintf("{system=~%s,volume=~%s}", metricRE(uniq(pfSys)), metricRE(uniq(pfVol)))
 		vk := func(l map[string]string) string { return l["system"] + "/" + l["volume"] }
 		var w, wn, r, io map[string]float64
-		all(
+		loads := []func(){
 			func() {
 				w = try("max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_latency_ms"+vs+"[15m]))", vk)
-			},
-			func() {
-				wn = try(norm28("max by (system, volume) (quantile_over_time(0.5, sanset_powerflex_volume_write_latency_ms"+vs+"[28d]))"), vk)
 			},
 			func() {
 				r = try("max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_latency_ms"+vs+"[15m]))", vk)
 			},
 			func() {
 				io = try("sum by (system, volume) (avg_over_time({__name__=~\"sanset_powerflex_volume_(read|write)_iops\","+strings.TrimPrefix(vs, "{")+"[15m]))", vk)
+			}}
+		storedPF := st != nil && st.kinds["pflex"]
+		if !storedPF {
+			loads = append(loads, func() {
+				wn = try(norm28("max by (system, volume) (quantile_over_time(0.5, sanset_powerflex_volume_write_latency_ms"+vs+"[28d]))"), vk)
 			})
+		}
+		all(loads...)
 		for i := range out {
 			if v := &out[i]; v.Platform == "powerflex" {
 				id := v.System + "/" + v.Name
 				v.Measure, v.Read, v.IOPS = Measure{ptr(w, id), ptr(wn, id)}, ptr(r, id), ptr(io, id)
+				if storedPF {
+					if n, ok, _ := st.norm("pflex", v.System, v.Name); ok {
+						v.Normal = &n
+					}
+				}
 			}
 		}
 	}
@@ -385,13 +423,26 @@ func (s *Server) volumeHealth(ctx context.Context, paths []topology.PathRow, try
 			lkey := func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], l["volume"], l["lun"]) }
 			by := "max by (cluster, svm, volume, lun) "
 			var w, wn, r, io map[string]float64
-			all(
+			loads := []func(){
 				func() { w = try(by+"(avg_over_time(lun_avg_write_latency"+ls+"[15m])) / 1000", lkey) },
-				func() {
-					wn = try(norm28(by+"(quantile_over_time(0.5, lun_avg_write_latency"+ls+"[28d])) / 1000"), lkey)
-				},
 				func() { r = try(by+"(avg_over_time(lun_avg_read_latency"+ls+"[15m])) / 1000", lkey) },
-				func() { io = try(by+"(avg_over_time(lun_total_ops"+ls+"[15m]))", lkey) })
+				func() { io = try(by+"(avg_over_time(lun_total_ops"+ls+"[15m]))", lkey) }}
+			storedNA := st != nil && st.kinds["ontap"]
+			if !storedNA {
+				loads = append(loads, func() {
+					wn = try(norm28(by+"(quantile_over_time(0.5, lun_avg_write_latency"+ls+"[28d])) / 1000"), lkey)
+				})
+			}
+			all(loads...)
+			if storedNA {
+				wn = map[string]float64{}
+				for k := range labels {
+					f := strings.Split(k, "\x00")
+					if n, ok, _ := st.norm("ontap", f[1], f[2]+"/"+f[3]); ok {
+						wn[naKeyStr(f[1], f[2], f[3], f[4])] = n
+					}
+				}
+			}
 			for i := range out {
 				v := &out[i]
 				f, ok := bySerial[topology.NetAppSerial(v.NAA)]
@@ -488,6 +539,12 @@ type Estate struct {
 	// known ones (from that time), VMsUnknown when there are none to keep.
 	VMsAsOf    *time.Time `json:",omitempty"`
 	VMsUnknown bool       `json:",omitempty"`
+	// ArraysAsOf: PowerMax arrays whose Unisphere is late, and its last
+	// answer. Their groups, directors and causes are its last numbers.
+	ArraysAsOf map[string]time.Time `json:",omitempty"`
+	// StaleVCs: only these vCenters' VMs are "as of" or unknown (their Aria
+	// is down); empty while VMsAsOf or VMsUnknown is set means every VM.
+	StaleVCs []string `json:",omitempty"`
 	// StorageCauses counts the causes that are not the host side (before the cut).
 	StorageCauses int
 
@@ -582,27 +639,86 @@ func (s *Server) freshSig() string {
 	return strings.Join(names, ",")
 }
 
-// ariaDown reports whether an Aria source is stale and, if so, the oldest
-// last success among them (zero when never).
-func (s *Server) ariaDown() (bool, time.Time) {
+// ariaDown reports whether the Aria that covers vCenter vc is stale ("":
+// any Aria) and, if so, the oldest last success among the stale ones
+// (zero when never).
+func (s *Server) ariaDown(vc string) (bool, time.Time) {
+	as := s.ariaStaleNow()
+	if vc == "" {
+		return as.down(), as.since
+	}
+	if at, ok := as.vcs[vc]; ok {
+		return true, at
+	}
+	return as.covers(vc), as.since
+}
+
+// lateWindow is how far back a late Unisphere's last numbers are kept.
+const lateWindow = "24h"
+
+// lateArrays is the PowerMax arrays whose Unisphere is stale, with its last
+// answer (zero when never).
+func (s *Server) lateArrays() map[string]time.Time {
 	f, err := s.loadFreshness()
 	if err != nil {
-		return false, time.Time{}
+		return nil
 	}
-	down := false
-	var since time.Time
+	late := map[string]*int64{}
 	for _, a := range f.Sources {
-		if a.Type != "aria" || !a.Stale {
-			continue
+		if a.Type == config.TypeUnisphere && a.Stale {
+			late[a.Name] = a.LastSuccess
 		}
-		down = true
-		if a.LastSuccess != nil {
-			if t := time.Unix(*a.LastSuccess, 0); since.IsZero() || t.Before(since) {
-				since = t
+	}
+	out := map[string]time.Time{}
+	for arr, src := range f.Arrays {
+		if at, ok := late[src]; ok {
+			out[arr] = time.Time{}
+			if at != nil {
+				out[arr] = time.Unix(*at, 0)
 			}
 		}
 	}
-	return down, since
+	return out
+}
+
+// keepLate fills the late arrays' storage groups and directors missing
+// from the 15-minute reads with their last value in lateWindow. It returns
+// the arrays marked "as of" (those with a last answer).
+func (s *Server) keepLate(ctx context.Context, late map[string]time.Time, gNow, gIOPS, dirBusy map[string]float64) map[string]time.Time {
+	arrs := make([]string, 0, len(late))
+	for a := range late {
+		arrs = append(arrs, a)
+	}
+	sel := "{array=~" + metricRE(uniq(arrs)) + "}"
+	key := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
+	var last [3]map[string]float64
+	parallel(
+		func() {
+			last[0], _ = s.instant(ctx, "max by (array, id) (last_over_time(sanset_powermax_storage_group_write_response_time"+sel+"["+lateWindow+"]))", key)
+		},
+		func() {
+			last[1], _ = s.instant(ctx, "sum by (array, id) (last_over_time(sanset_powermax_storage_group_host_ios"+sel+"["+lateWindow+"]))", key)
+		},
+		func() {
+			last[2], _ = s.instant(ctx, "max by (array, id) (last_over_time(sanset_powermax_fe_director_percent_busy"+sel+"["+lateWindow+"]))", key)
+		})
+	for i, dst := range []map[string]float64{gNow, gIOPS, dirBusy} {
+		if dst == nil {
+			continue
+		}
+		for k, v := range last[i] {
+			if _, ok := dst[k]; !ok {
+				dst[k] = v
+			}
+		}
+	}
+	out := map[string]time.Time{}
+	for a, at := range late {
+		if !at.IsZero() {
+			out[a] = at
+		}
+	}
+	return out
 }
 
 // lastSlowVMs is the last slow VM set read while Aria was fresh: while it is
@@ -618,13 +734,14 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	two := func(a, b string) func(map[string]string) string {
 		return func(l map[string]string) string { return l[a] + "/" + l[b] }
 	}
-	var gNow, gIOPS, vNow, dirBusy, rebuild, naNow map[string]float64
+	var gNow, gIOPS, dirBusy, rebuild, naNow map[string]float64
 	var stored map[string]float64
 	pfNow, pfPool := map[string]float64{}, map[string]string{}
 	var ports map[topology.GroupKey][]string
 	var dm *topology.DeviceMap
 	var cong *congestionResp
-	var gErr, storedErr, iopsErr, vErr, dmErr error
+	var gErr, storedErr, iopsErr, dmErr, ssErr error
+	var ss *slowSet
 	var soft [5]error
 	parallel(
 		func() {
@@ -633,11 +750,10 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		// Normals: the collector's stored baselines (the ones Insights and
 		// Health read), else live; both only for objects old enough to have one.
 		func() { stored, storedErr = s.storedNormals(ctx) },
+		func() { ss, ssErr = s.slowFor(t) },
 		func() {
 			gIOPS, iopsErr = s.instant(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))", gkey)
 		},
-		// Every VM's write latency now: the same cached query the VM list sorts by.
-		func() { vNow, vErr = s.vmMetric("lat") },
 		func() {
 			dirBusy, soft[0] = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_fe_director_percent_busy[15m]))", gkey)
 		},
@@ -682,6 +798,10 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		if err != nil {
 			e.Errors = append(e.Errors, []string{"normals", "storage group IOPS", "FE directors", "PowerFlex latency", "PowerFlex rebuild", "NetApp latency", "congestion"}[i]+": "+err.Error())
 		}
+	}
+	// A late Unisphere: its arrays keep their last numbers, marked "as of".
+	if late := s.lateArrays(); len(late) > 0 {
+		e.ArraysAsOf = s.keepLate(ctx, late, gNow, gIOPS, dirBusy)
 	}
 	// Stored normals by family; without them, live for PowerMax groups.
 	gNorm, pfNorm, naNorm := map[string]float64{}, map[string]float64{}, map[string]float64{}
@@ -738,82 +858,13 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	}
 	sort.Slice(e.Groups, func(i, j int) bool { return *e.Groups[i].Now > *e.Groups[j].Now })
 
-	// Slow VMs: everything at or above lim().SlowMs now, then their normal.
-	if vErr != nil {
-		return nil, vErr
+	// Slow VMs: the set the slow-VM list shows too (slowvms.go).
+	if ssErr != nil {
+		return nil, ssErr
 	}
-	vi := s.vmNameIndex(t)
-	vNow = vi.canon(vNow) // keys vc/name from here on
-	// Aria down: keep the last slow VMs we know, marked "as of" (never 0 slow).
-	down, since := s.ariaDown()
-	if len(vNow) == 0 && len(dm.VMs) > 0 {
-		down = true
-	}
-	last := s.lastSlow.Load()
-	if down {
-		if last != nil {
-			for k, v := range last.now {
-				if _, ok := vNow[k]; !ok {
-					vNow[k] = v
-				}
-			}
-			at := last.at
-			if !since.IsZero() {
-				at = since
-			}
-			e.VMsAsOf = &at
-		} else if len(vNow) == 0 {
-			e.VMsUnknown = true
-		} else if !since.IsZero() {
-			e.VMsAsOf = &since
-		}
-	}
-	var cand []string
-	for vm, v := range vNow {
-		if v >= lim().SlowMs {
-			cand = append(cand, vm)
-		}
-	}
-	sort.Slice(cand, func(i, j int) bool {
-		return vNow[cand[i]] > vNow[cand[j]] || vNow[cand[i]] == vNow[cand[j]] && cand[i] < cand[j]
-	})
-	// Each VM's normal: the collector's stored 4-week medians (one cheap read
-	// for every VM), else live for the 500 worst only.
-	vNorm, err := s.instant(ctx, `last_over_time(`+BaselineMetric+`{kind="vm"}[12h])`, baselineVMKey)
-	vNorm = vi.canon(vNorm)
-	if err != nil || len(vNorm) == 0 {
-		vNorm = map[string]float64{}
-		if len(cand) > 500 {
-			cand = cand[:500]
-			e.slowCapped = true
-		}
-	} else {
-		cand = slices.DeleteFunc(cand, func(vm string) bool { // a VM without a stored normal is new: judged by the limit alone
-			b, ok := vNorm[vm]
-			return ok && vNow[vm] < lim().SlowRatio*b
-		})
-	}
-	if len(cand) > 0 && len(vNorm) == 0 {
-		vNorm, err = s.instant(ctx, norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+vi.sel(cand)+"[28d]))"), vmKeyOf)
-		if err != nil {
-			e.Errors = append(e.Errors, err.Error())
-		}
-		vNorm = vi.canon(vNorm)
-	}
-	var slow []string
-	for _, vm := range cand {
-		if b, ok := vNorm[vm]; !ok || vNow[vm] >= lim().SlowRatio*b {
-			slow = append(slow, vm)
-		}
-	}
-	e.SlowTotal = len(slow)
-	if !down {
-		keep := &lastSlowVMs{at: e.At, now: make(map[string]float64, len(slow))}
-		for _, k := range slow {
-			keep.now[k] = vNow[k]
-		}
-		s.lastSlow.Store(keep)
-	}
+	slow, vNow, vNorm := ss.slow, ss.vNow, ss.vNorm
+	e.SlowTotal, e.slowCapped = len(slow), ss.capped
+	e.VMsAsOf, e.VMsUnknown, e.StaleVCs = ss.asOf, ss.unknown, ss.staleVCs
 
 	in := rcIn{dm: dm, gNow: gNow, gNorm: gNorm, ports: ports, dirBusy: dirBusy, pfNow: pfNow, pfNorm: pfNorm, pfPool: pfPool,
 		rebuild: rebuild, naNow: naNow, naNorm: naNorm, slow: slow, dirBad: lim().DirBusyBad}

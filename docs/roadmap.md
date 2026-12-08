@@ -19,10 +19,6 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 | 6 | Impact: PowerFlex SDS or gateway down | PowerFlex VMs have no maintenance answer |
 | 8 | NetApp FC LIF WWPNs from Harvest | LIF to cluster link now comes from LUNs on the same HBA |
 
-| 13 | `/api/vms/{vc}/{name}/hops` and the slow-VM list: read stored normals, not 28-day queries | 1-2.4 s cold on a bad day |
-| 14 | A late Unisphere keeps its groups' rows as "as of", like Aria | Rows still drop after 15 min |
-| 15 | Staleness per Aria instance, not all Aria at once | One Aria down marks every VM count stale |
-
 ## Later
 
 - Morning brief (the daily report covers most of it).
@@ -32,6 +28,12 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 
 ## Done
 
+- 2026-12-08, stored normals and partial outages:
+  - #13 VM hops, the slow-VM list and Home read the collector's stored normals (one cached read; VM read normals
+    stored too, `kind="vm_read"`), no 28-day query. The slow list has its own fast answer (`/api/estate/slow`);
+    causes fill in when the estate lands. Full-scale demo: hops ~0.1 s, slow list ~15 ms warm.
+  - #14 A late Unisphere's arrays keep their groups, directors and causes on Home, "as of 21:10, Unisphere late".
+  - #15 Staleness per Aria: only the down Aria's vCenters are "as of" or unknown (Home, list, report, VM page, verdict).
 - 2026-12-08, PR 72 (bad-day audit): Home has one row per root cause (busy array, PowerFlex pool, ONTAP aggregate,
   slow-drain ports). No false green while Aria is down. Report covers every platform. MDS counter resets clamped.
   Verdicts: a bad array-side fault wins once its volume is off normal. Ask answers same-named VMs per vCenter,

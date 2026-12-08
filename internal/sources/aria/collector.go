@@ -104,6 +104,18 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	col.mapVCenters() // the vCenter names may have arrived since (first topology build)
 	r.State = append(r.State, metrics.NewSample("sanset_aria_resources", float64(len(col.res)), now,
 		metrics.L("instance", src.Name), metrics.L("kind", src.Aria.ResourceKind)))
+	// Which vCenters this Aria reports: the API marks only their VMs stale
+	// when this Aria stops.
+	perVC := map[string]int{}
+	for _, x := range col.res {
+		if vc := col.VC(x); vc != "" {
+			perVC[vc]++
+		}
+	}
+	for vc, n := range perVC {
+		r.State = append(r.State, metrics.NewSample("sanset_aria_vcenter_vms", float64(n), now,
+			metrics.L("instance", src.Name), metrics.L("vc", vc)))
+	}
 
 	iv := src.Interval.Duration
 	ids := make([]string, len(col.res))

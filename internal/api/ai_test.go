@@ -143,7 +143,7 @@ func TestInsights(t *testing.T) {
 	if code := get(t, h, "/api/insights?days=3650", &in); code != 200 {
 		t.Fatalf("insights: %d", code)
 	}
-	if in.BaselineFrom != "computed" || in.OffNormalTotal == 0 {
+	if in.BaselineFrom != "stored" || in.OffNormalTotal == 0 { // the demo serves stored baselines
 		t.Fatalf("insights: %+v", in)
 	}
 	kinds := map[string]bool{}

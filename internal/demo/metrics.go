@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +29,16 @@ type Metrics struct {
 	// AriaDown, when set, is when Aria stopped answering: VM series have no
 	// samples after it and Aria's last success stays there.
 	AriaDown time.Time
+	// Down: sources (by name) that stopped answering at that time: their
+	// series (Aria VMs by vCenter, Unisphere arrays) have no samples after
+	// it and their last success stays there.
+	Down map[string]time.Time
+	// NoBaselines: no stored baselines (sanset_baseline_write_latency_ms),
+	// as before the collector's first insights run.
+	NoBaselines bool
+
+	ariaOnce sync.Once
+	ariaVC   map[string]string // vCenter -> Aria source
 
 	gbOnce sync.Once
 	gb     map[string]float64
@@ -111,6 +122,7 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !match(g.labels, cms) || old && m.E.young(g.labels) {
 			continue
 		}
+		cut, gone := m.downAt(name, g.labels)
 		res := result{Metric: g.labels}
 		val := func(t float64) float64 {
 			v := g.f(t)
@@ -122,6 +134,9 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for t := start; t <= end+0.5; t += step.Seconds() {
 			if ariaGone && !normal && t-math.Max(win, 300) >= float64(m.AriaDown.Unix()) {
 				continue // nothing in the window since Aria went down
+			}
+			if gone && !normal && t-math.Max(win, 300) >= float64(cut.Unix()) {
+				continue // nothing in the window since its source went down
 			}
 			v := val(t)
 			switch {
@@ -257,11 +272,24 @@ func (m *Metrics) series(name, q string) []gen {
 	vm := func(f func(v VMInfo, t float64) float64) []gen {
 		for _, v := range e.VMs {
 			v := v
-			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": "aria-01"}, f: func(t float64) float64 { return f(v, t) }})
+			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.AriaOf(v.VC)}, f: func(t float64) float64 { return f(v, t) }})
 		}
 		return out
 	}
 	switch name {
+	case "sanset_baseline_write_latency_ms":
+		return m.baselines()
+	case "sanset_aria_vcenter_vms":
+		m.ariaOnce.Do(m.mapAria)
+		n := map[string]float64{}
+		for _, v := range e.VMs {
+			n[v.VC]++
+		}
+		for vc, src := range m.ariaVC {
+			c := n[vc]
+			out = append(out, gen{labels: map[string]string{"instance": src, "vc": vc}, f: func(float64) float64 { return c }})
+		}
+		return out
 	case "sanset_vm_write_latency_ms":
 		return vm(func(v VMInfo, t float64) float64 { return v.Base*wobble(v.Name, t) + v.Hot*m.ramp(t) })
 	case "sanset_vm_read_latency_ms":
@@ -597,6 +625,9 @@ func (m *Metrics) pull(s Source, name string, t float64) float64 {
 	case "sanset_source_last_success_timestamp":
 		if s.Type == "aria" && !m.AriaDown.IsZero() {
 			return float64(m.AriaDown.Unix())
+		}
+		if at, ok := m.Down[s.Name]; ok {
+			return float64(at.Unix())
 		}
 		if s.Name == "unis04" { // the demo's stale source: its numbers are 25 min old (docs/freshness.md)
 			return m.now() - 21*60
@@ -966,4 +997,113 @@ func (e *Estate) young(l map[string]string) bool {
 		}
 	}
 	return false
+}
+
+// mapAria gives each vCenter an Aria source: the configured Aria sources in
+// turn (sorted vCenters), or "aria-01" when none is configured.
+func (m *Metrics) mapAria() {
+	var arias []string
+	for _, s := range m.Sources {
+		if s.Type == "aria" {
+			arias = append(arias, s.Name)
+		}
+	}
+	sort.Strings(arias)
+	if len(arias) == 0 {
+		arias = []string{"aria-01"}
+	}
+	var vcs []string
+	seen := map[string]bool{}
+	for _, v := range m.E.VMs {
+		if !seen[v.VC] {
+			seen[v.VC] = true
+			vcs = append(vcs, v.VC)
+		}
+	}
+	sort.Strings(vcs)
+	m.ariaVC = map[string]string{}
+	for i, vc := range vcs {
+		m.ariaVC[vc] = arias[i%len(arias)]
+	}
+}
+
+// AriaOf is the Aria source that reports vCenter vc's VMs.
+func (m *Metrics) AriaOf(vc string) string {
+	m.ariaOnce.Do(m.mapAria)
+	if a := m.ariaVC[vc]; a != "" {
+		return a
+	}
+	return "aria-01"
+}
+
+// unisphereOf is the Unisphere source of a PowerMax array (estate.go: array a on unis(a%5+1)).
+func (e *Estate) unisphereOf(array string) string {
+	for i, a := range e.Arrays {
+		if a == array {
+			return fmt.Sprintf("unis%02d", i%5+1)
+		}
+	}
+	return ""
+}
+
+// downAt is when the source of a series went down (Down), if it did.
+func (m *Metrics) downAt(name string, l map[string]string) (time.Time, bool) {
+	if len(m.Down) == 0 {
+		return time.Time{}, false
+	}
+	var src string
+	switch {
+	case strings.HasPrefix(name, "sanset_vm_"):
+		src = l["instance"]
+	case strings.HasPrefix(name, "sanset_powermax_") && l["array"] != "":
+		src = m.E.unisphereOf(l["array"])
+	}
+	at, ok := m.Down[src]
+	return at, ok
+}
+
+// baselines are the collector's stored 4-week medians (BaselineSamples):
+// every family's normal, without objects too young to have one.
+func (m *Metrics) baselines() []gen {
+	if m.NoBaselines {
+		return nil
+	}
+	var out []gen
+	add := func(kind, sys, id string, v float64) {
+		out = append(out, gen{labels: map[string]string{"kind": kind, "system": sys, "id": id}, f: func(float64) float64 { return v }})
+	}
+	for _, k := range []struct{ kind, metric string }{{"vm", "sanset_vm_write_latency_ms"}, {"vm_read", "sanset_vm_read_latency_ms"}} {
+		for _, g := range m.series(k.metric, "") {
+			if !m.E.young(g.labels) {
+				add(k.kind, g.labels["vc"], g.labels["vc"]+"/"+g.labels["vm"], g.f(-1))
+			}
+		}
+	}
+	for _, g := range m.series("sanset_powermax_storage_group_write_response_time", "") {
+		if !m.E.young(g.labels) {
+			add("sg", g.labels["array"], g.labels["id"], g.f(-1))
+		}
+	}
+	seen := map[string]bool{}
+	for _, g := range m.series("sanset_powerflex_volume_write_latency_ms", "") {
+		k := g.labels["system"] + "/" + g.labels["volume"]
+		if !m.E.young(g.labels) && !seen[k] {
+			seen[k] = true
+			add("pflex", g.labels["system"], g.labels["volume"], g.f(-1))
+		}
+	}
+	na := map[[2]string]float64{}
+	for _, g := range m.series("lun_avg_write_latency", "") {
+		if m.E.young(g.labels) {
+			continue
+		}
+		if v := g.f(-1); !math.IsNaN(v) {
+			k := [2]string{g.labels["cluster"], g.labels["svm"] + "/" + g.labels["volume"]}
+			na[k] = math.Max(na[k], v/1000)
+		}
+	}
+	for k, v := range na {
+		add("ontap", k[0], k[1], v)
+	}
+	return out
 }

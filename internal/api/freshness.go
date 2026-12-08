@@ -85,7 +85,10 @@ type freshnessResp struct {
 	// Arrays: PowerMax array -> Unisphere source; PowerFlex: system -> source.
 	Arrays    map[string]string
 	PowerFlex map[string]string
-	Error     string // metrics store unreachable: ages unknown
+	// Aria: vCenter -> the Aria source that reports its VMs (from
+	// sanset_aria_vcenter_vms); empty when not known (older collector).
+	Aria  map[string]string
+	Error string // metrics store unreachable: ages unknown
 }
 
 var sourceLabel = map[string]string{
@@ -124,8 +127,78 @@ func (s *Server) loadFreshness() (*freshnessResp, error) {
 				objs = v.(*topology.SourceObjects)
 			}
 		}
-		return buildFreshness(src, objs, s.sourceInterval, time.Now()), nil
+		f := buildFreshness(src, objs, s.sourceInterval, time.Now())
+		f.setAria(s.ariaVCenters())
+		return f, nil
 	})
+}
+
+// ariaVCenters is which vCenters each Aria source reports (Aria source ->
+// vCenters), from the state series the Aria collector writes each cycle.
+// nil when unknown.
+func (s *Server) ariaVCenters() map[string][]string {
+	if s.Metrics == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	m, err := s.instant(ctx, "max by (instance, vc) (last_over_time(sanset_aria_vcenter_vms[2d]))", func(l map[string]string) string {
+		return l["instance"] + "\x00" + l["vc"]
+	})
+	if err != nil || len(m) == 0 {
+		return nil
+	}
+	out := map[string][]string{}
+	for k := range m {
+		src, vc, _ := strings.Cut(k, "\x00")
+		if vc != "" {
+			out[src] = append(out[src], vc)
+		}
+	}
+	return out
+}
+
+// setAria sets each Aria source's vCenters (Covers) and the vCenter -> Aria
+// map. A vCenter two Arias report belongs to a fresh one when there is one.
+func (f *freshnessResp) setAria(by map[string][]string) {
+	f.Aria = map[string]string{}
+	stale := map[string]bool{}
+	for _, a := range f.Sources {
+		if a.Type == config.TypeAria {
+			stale[a.Name] = a.Stale
+		}
+	}
+	srcs := make([]string, 0, len(by))
+	for src := range by {
+		srcs = append(srcs, src)
+	}
+	sort.Strings(srcs)
+	for _, src := range srcs {
+		if _, ok := stale[src]; !ok {
+			continue // not a configured source (any more)
+		}
+		for _, vc := range by[src] {
+			if have, ok := f.Aria[vc]; !ok || stale[have] && !stale[src] {
+				f.Aria[vc] = src
+			}
+		}
+	}
+	for i := range f.Sources {
+		a := &f.Sources[i]
+		if a.Type != config.TypeAria {
+			continue
+		}
+		a.Covers = nil
+		for vc, src := range f.Aria {
+			if src == a.Name {
+				a.Covers = append(a.Covers, vc)
+			}
+		}
+		sort.Strings(a.Covers)
+		if a.Stale && a.AgeSeconds != nil {
+			a.Note = staleLine(*a, a.Covers)
+		}
+	}
 }
 
 // buildFreshness turns the Sources answer into data ages.
@@ -203,6 +276,9 @@ func staleLine(a SourceAge, objs []string) string {
 		subj = "Switch " + a.Name
 	case config.TypeAria:
 		subj = "VM latency and IOPS"
+		if list != "" {
+			subj += " in " + list
+		}
 	case config.TypeOCP:
 		subj = "OpenShift " + a.Name
 	default:

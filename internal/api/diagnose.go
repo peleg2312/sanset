@@ -404,7 +404,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 
 	// VM.
 	out.vmSeen = len(vSeen) > 0
-	if down, since := s.ariaDown(); down && !since.IsZero() {
+	if down, since := s.ariaDown(out.VC); down && !since.IsZero() {
 		out.ariaQuiet = time.Since(since)
 	}
 	out.VM = DiagVM{WriteNow: ptr(vNow, ""), WriteNormal: ptr(vNorm, ""), WritePeak: ptr(vPeak, ""), ReadNow: ptr(vRead, ""), ReadNormal: ptr(vReadNorm, "")}
