@@ -90,3 +90,70 @@ func TestAuthOverlay(t *testing.T) {
 		})
 	}
 }
+
+func TestBadOverlayKeepsSignIn(t *testing.T) {
+	// Sign-in set on the Settings screen lives only in the overlay. When
+	// another section stops validating (a new check after an upgrade) or the
+	// file has a key this version does not know (a rollback), a restarted
+	// pod must still require sign-in, not come up open.
+	dir := t.TempDir()
+	ov := filepath.Join(dir, "settings.yaml")
+	cfg := filepath.Join(dir, "config.yaml")
+	os.WriteFile(cfg, []byte(`
+api: {settings: {file: `+ov+`}, auth: {session_key_file: /k}}
+sources:
+  - {name: a, type: aria, url: https://a, username: ro, password_env: X}
+`), 0o644)
+	auth := "auth: {ldap_urls: [ldaps://dc1:636], domain: corp.local, group: SANset Users, admin_group: SANset Admins, ca_file: /etc/sanset/ca/ad.pem}\n"
+	for _, tc := range []struct{ name, overlay string }{
+		{"bad sources", auth + "thresholds: {slow_ms: 7}\nsources: [{name: b, type: nope, url: https://b, username: ro, password_env: X}]\n"},
+		{"unknown key (rollback)", auth + "thresholds: {slow_ms: 7}\nfuture_section: {x: 1}\n"},
+		{"unknown field in a section", auth + "thresholds: {slow_ms: 7, new_limit: 3}\n"},
+	} {
+		os.WriteFile(ov, []byte(tc.overlay), 0o644)
+		c, err := Load(cfg)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if !c.API.Auth.Enabled() || c.API.Auth.Group != "SANset Users" {
+			t.Errorf("%s: sign-in dropped: %+v", tc.name, c.API.Auth)
+		}
+		if c.Sources[0].Name != "a" {
+			t.Errorf("%s: sources %+v", tc.name, c.Sources)
+		}
+		if tc.name != "unknown field in a section" && c.API.Thresholds.SlowMs != 7 {
+			t.Errorf("%s: a good section was dropped too: slow_ms %v", tc.name, c.API.Thresholds.SlowMs)
+		}
+	}
+}
+
+func TestCheckOverlaySecrets(t *testing.T) {
+	base := &Config{API: API{
+		Auth: Auth{SessionKeyFile: "/etc/sanset/session/session-key"},
+		MCP:  MCP{TokensFile: "/etc/sanset/secrets/mcp-tokens"},
+		AI:   AI{KeyFile: "/etc/sanset/secrets/ai-key"},
+	}, Brain: Brain{TokenFile: "/etc/sanset/secrets/brain-token"}, Sources: []Source{{Name: "k", Type: TypeKuparashit, TokenEnv: "KUP_TOKEN"}}}
+	src := func(s Source) *Overlay { return &Overlay{Sources: &[]Source{s}} }
+	m := func(l MetricsLive) *Overlay { return &Overlay{Metrics: &l} }
+	for _, tc := range []struct {
+		name string
+		ov   *Overlay
+		want string // "" = accepted
+	}{
+		{"kup token file in secrets", src(Source{Name: "k", Type: TypeKuparashit, TokenFile: "/etc/sanset/secrets/kup-token"}), ""},
+		{"kup token file = MCP tokens", src(Source{Name: "k", Type: TypeKuparashit, TokenFile: "/etc/sanset/secrets/mcp-tokens"}), "holds a SANset secret"},
+		{"kup token file = session key", src(Source{Name: "k", Type: TypeKuparashit, TokenFile: "/etc/sanset/session/session-key"}), "holds a SANset secret"},
+		{"kup token file elsewhere", src(Source{Name: "k", Type: TypeKuparashit, TokenFile: "/proc/self/environ"}), "token_file must be under"},
+		{"kup token env from config.yaml", src(Source{Name: "k", Type: TypeKuparashit, TokenEnv: "KUP_TOKEN"}), ""},
+		{"kup token env new", src(Source{Name: "k", Type: TypeKuparashit, TokenEnv: "HOME"}), "token_env HOME"},
+		{"metrics key", m(MetricsLive{URL: "http://vm:8428", RemoteAuth: RemoteAuth{Username: "u", PasswordKey: "vm-pass"}}), ""},
+		{"metrics key = AI key", m(MetricsLive{URL: "http://evil:8428", RemoteAuth: RemoteAuth{BearerTokenKey: "ai-key"}}), "holds a SANset secret"},
+		{"metrics key = brain token", m(MetricsLive{URL: "http://evil:8428", RemoteAuth: RemoteAuth{BearerTokenKey: "brain-token"}}), "holds a SANset secret"},
+		{"harvest key = MCP tokens", m(MetricsLive{Harvest: HarvestLive{URL: "http://h:9090", RemoteAuth: RemoteAuth{Username: "u", PasswordKey: "../secrets/mcp-tokens"}}}), "holds a SANset secret"},
+	} {
+		err := CheckOverlay(base, tc.ov)
+		if (tc.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}

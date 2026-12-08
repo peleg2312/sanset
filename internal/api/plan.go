@@ -600,7 +600,7 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 				findings = append(findings, fmt.Sprintf("%s every path: they already run on one path through it. %s", vmVerb(len(im.LoseAccess), "loses", "lose"), vmNames(im.LoseAccess, 4)))
 			}
 			if len(im.LoseRedundancy) > 0 {
-				findings = append(findings, fmt.Sprintf("%s to one path during the change.", vmVerb(len(im.LoseRedundancy), "drops", "drop")))
+				findings = append(findings, fmt.Sprintf("%s to fewer paths during the change.", vmVerb(len(im.LoseRedundancy), "drops", "drop")))
 			}
 			if len(im.LoseAccess)+len(im.LoseRedundancy) == 0 && im.Transit == nil {
 				findings = append(findings, "No VM path runs through it.")
@@ -611,7 +611,11 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 			}
 			if im.Unknown > 0 {
 				worse("check")
-				findings = append(findings, fmt.Sprintf("%s lanes cannot be judged (HBAs SANset cannot place).", commas(float64(im.Unknown))))
+				why := map[string]string{"zoning": "on a fabric whose zoning SANset did not read", "ucs": "HBAs no polled UCS domain reports"}[im.UnknownWhy]
+				if why == "" {
+					why = "HBAs SANset cannot place"
+				}
+				findings = append(findings, fmt.Sprintf("%s lanes cannot be judged (%s).", commas(float64(im.Unknown)), why))
 			}
 			for _, v := range im.LoseAccess {
 				lostAlone[v.VC+"/"+v.Name] = true

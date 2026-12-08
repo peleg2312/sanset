@@ -96,7 +96,8 @@ func (t *signInTests) blocked(fail bool) bool {
 
 // testSignIn binds as user with the new settings and checks both groups.
 // It returns the user's name, or an error the screen can show.
-func (s *Server) testSignIn(ctx context.Context, a config.Auth, user, password string) (string, error) {
+func (s *Server) testSignIn(r *http.Request, a config.Auth, user, password string) (string, error) {
+	ctx := r.Context()
 	sc := s.Settings
 	if sc.Demo {
 		if strings.TrimSpace(user) == "" || password == "" {
@@ -104,8 +105,21 @@ func (s *Server) testSignIn(ctx context.Context, a config.Auth, user, password s
 		}
 		return auth.Username(user), nil
 	}
+	if !auth.Sendable(user, password) {
+		return "", errors.New("Test sign-in failed: wrong username or password (type both).")
+	}
 	if sc.tests.blocked(false) {
 		return "", errors.New("A test sign-in failed in the last 30 minutes. Wait before trying again, so AD does not lock the account.")
+	}
+	// The same per-user count as sign-in on this pod: a wrong password at
+	// sign-in and another in the test would otherwise reach AD twice per pod.
+	undo := func() {}
+	if s.Auth != nil {
+		ok, u := s.Auth.Attempt(user, auth.ClientIP(r))
+		if !ok {
+			return "", errors.New("Too many wrong passwords for this user in the last 30 minutes. Wait, so AD does not lock the account.")
+		}
+		undo = u
 	}
 	fail := func(err error) (string, error) {
 		sc.tests.blocked(true)
@@ -114,16 +128,17 @@ func (s *Server) testSignIn(ctx context.Context, a config.Auth, user, password s
 	}
 	l, err := auth.NewLDAP(a)
 	if err != nil {
+		undo()
 		return "", fmt.Errorf("Test sign-in: %w", err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	name, admin, err := l.CheckRoles(ctx, user, password)
+	if !errors.Is(err, auth.ErrBadCredentials) {
+		undo() // not a wrong password: AD counted nothing
+	}
 	u := auth.Username(user)
 	switch {
-	case errors.Is(err, auth.ErrBadCredentials) && (strings.TrimSpace(user) == "" || password == ""):
-		// Nothing was sent to AD (no bind with an empty password).
-		return "", errors.New("Test sign-in failed: wrong username or password (type both).")
 	case errors.Is(err, auth.ErrBadCredentials):
 		slog.Info("settings: test sign-in refused", "user", u)
 		return fail(fmt.Errorf("Test sign-in failed: wrong username or password. Wait 30 minutes before the next try, so AD does not lock the account."))
@@ -146,6 +161,9 @@ func (s *Server) testSignIn(ctx context.Context, a config.Auth, user, password s
 // open Settings may set it (the test proves they are an AD admin).
 func (s *Server) canEditAuth(r *http.Request, on bool) (bool, string, string) {
 	can, why, user := s.canEditSettings(r)
+	// Sign-in running on this pod counts as on, even if the config read
+	// here says otherwise (a rejected change keeps the running sign-in).
+	on = on || (s.Auth != nil && s.Auth.On())
 	if can || on || s.Settings.Editors == config.EditorsNobody {
 		return can, why, user
 	}
@@ -194,7 +212,7 @@ func (s *Server) testAuth(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	name, err := s.testSignIn(r.Context(), eff.API.Auth, in.TestUser, in.TestPassword)
+	name, err := s.testSignIn(r, eff.API.Auth, in.TestUser, in.TestPassword)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -240,7 +258,7 @@ func (s *Server) putAuth(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.settingsView(r, base, ov, ver))
 		return
 	}
-	if _, err := s.testSignIn(r.Context(), eff.API.Auth, in.TestUser, in.TestPassword); err != nil {
+	if _, err := s.testSignIn(r, eff.API.Auth, in.TestUser, in.TestPassword); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}

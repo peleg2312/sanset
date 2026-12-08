@@ -116,6 +116,7 @@ type Server struct {
 	replCache     cache[*replSet]
 	naLunCache    cache[map[string]naLUN] // ONTAP LUNs by serial, for delete checks (deleteguard.go)
 	shCache       cache[*switchHealthResp]
+	naSeenCache   cache[bool]                // Harvest numbers in the store (present.go)
 	vmNameCache   snapCache[vmIndex]         // VM name -> its only vCenter, per snapshot (vmkey.go)
 	vmSetCache    snapCache[map[string]bool] // every VM key of a snapshot (vmkey.go)
 	naCache       cache[*naSizing]
@@ -157,13 +158,18 @@ func (s *Server) Handler() http.Handler {
 	s.checksCache.setMax(4)                      // a few ignore-rule generations
 	s.findCache.setMax(len(topology.Checks) + 1) // one per check
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/summary", s.snapCached("summary", func(ctx context.Context, t *topology.Snapshot) (any, error) {
-		sm, err := t.Summary(ctx)
+	mux.HandleFunc("GET /api/summary", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		sm, err := s.pageCache.get(t, "summary", func() (any, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			return t.Summary(ctx)
+		})
 		if err != nil {
 			return nil, err
 		}
 		sha, loaded := s.Snaps.Info()
-		return map[string]any{"Summary": sm, "Snapshot": map[string]any{"SHA256": sha, "Loaded": loaded}}, nil
+		// Present is read per request: a config reload adds or removes source kinds without a new snapshot.
+		return map[string]any{"Summary": sm, "Snapshot": map[string]any{"SHA256": sha, "Loaded": loaded}, "Present": s.present(t)}, nil
 	}))
 	mux.HandleFunc("GET /api/search", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		t0 := time.Now()
@@ -342,12 +348,12 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, map[string]any{"auth": false})
 		})
-		return timing(gzipped(mux))
+		return timing(gzipped(sameOrigin(mux)))
 	}
 	mux.HandleFunc("POST /api/login", s.Auth.Login)
 	mux.HandleFunc("POST /api/logout", s.Auth.Logout)
 	mux.HandleFunc("GET /api/me", s.Auth.Me)
-	return timing(gzipped(s.Auth.Guard(mux)))
+	return timing(gzipped(sameOrigin(s.Auth.Guard(mux))))
 }
 
 type handlerFunc func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error)

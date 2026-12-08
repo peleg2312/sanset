@@ -159,7 +159,9 @@ func TestSettingsMetricsTest(t *testing.T) {
 	run := func(body map[string]any) []connCheck {
 		b, _ := json.Marshal(body)
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings/metrics/test", strings.NewReader(string(b))))
+		req := httptest.NewRequest("POST", "/api/settings/metrics/test", strings.NewReader(string(b)))
+		req.Header.Set("Content-Type", "application/json")
+		h.ServeHTTP(rec, req)
 		var out struct{ Checks []connCheck }
 		json.Unmarshal(rec.Body.Bytes(), &out)
 		if rec.Code != 200 {
@@ -211,7 +213,9 @@ func TestSettingsMetricsTest(t *testing.T) {
 	}
 	s2, _ := settingsServer(t, "nobody")
 	rec := httptest.NewRecorder()
-	s2.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings/metrics/test", strings.NewReader(`{}`)))
+	req := httptest.NewRequest("POST", "/api/settings/metrics/test", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	s2.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("nobody: %d", rec.Code)
 	}

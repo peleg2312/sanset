@@ -5,15 +5,27 @@ import { api, ApiError, enc, num, qs, type FabricOverview, type Impact, type Imp
 import { Failed, Loading } from "../components/Status";
 import "./fabric.css";
 import { Purpose } from "../components/Purpose";
+import { has, usePresent, type Need } from "../components/present";
 
 const kinds: [string, string][] = [["switch", "Switch"], ["port", "Switch port"], ["fi", "FI"], ["fabric", "Fabric"], ["host", "ESXi host"], ["arrayport", "Array port"], ["director", "Director"],
   ["sds", "PowerFlex SDS"], ["pfpd", "Protection domain"], ["pfpool", "PowerFlex pool"], ["pfgateway", "PowerFlex gateway"]];
 const pfKinds = new Set(["sds", "pfpd", "pfpool", "pfgateway"]);
+// The source kinds each component type needs: a site without them gets no button for it.
+const kindNeeds: Record<string, Need[]> = { switch: ["MDS"], port: ["MDS"], fi: ["UCS"], fabric: ["MDS", "UCS"], host: ["VMware"], arrayport: ["PowerMax"], director: ["PowerMax"],
+  sds: ["PowerFlex"], pfpd: ["PowerFlex"], pfpool: ["PowerFlex"], pfgateway: ["PowerFlex"] };
 const placeholder: Record<string, string> = { switch: "e.g. mds-a-01", port: "e.g. mds-a-01/fc1/5", fi: "e.g. ucs-dc1/A", fabric: "A or B", host: "e.g. vcsa-prod-01/esx-r07-15",
   arrayport: "e.g. 000120000001/FA-2D:4 or a target WWPN", director: "e.g. 000120000001/1D",
-  sds: "e.g. pflex-01/sds-03", pfpd: "e.g. pflex-01/PD1", pfpool: "e.g. pflex-01/SP-SSD-1", pfgateway: "e.g. pflex-01" };
+  sds: "e.g. pflex-01/sds-03", pfpd: "e.g. pflex-01/PD1", pfpool: "e.g. pflex-01/SP-SSD-1 or pflex-01/PD1/SP-SSD-1", pfgateway: "e.g. pflex-01" };
 
 // The API wants switch/port; people paste "mds-a-01 fc1/5" as the switch prints it.
+/** Why some lanes are not judged, from the server's reason (older answers: from the kind). */
+function unknownWhy(why: string | undefined, kind: string): string {
+  const w = why ?? (kind === "fi" ? "ucs" : kind === "arrayport" || kind === "director" ? "zoning" : "hba");
+  return w === "ucs" ? "are on HBAs no polled UCS domain reports"
+    : w === "zoning" ? "are on a fabric whose zoning SANset did not read"
+    : "are on HBAs not seen on a polled switch";
+}
+
 function normalise(kind: string, v: string): string {
   v = v.trim();
   if (kind === "port" || kind === "host" || kind === "fi" || kind === "arrayport" || kind === "director" || kind === "sds" || kind === "pfpd" || kind === "pfpool") v = v.replace(/\s+/, "/");
@@ -85,7 +97,11 @@ export function ImpactPage() {
   const [aOff, setAOff] = useState(0);
   const [rOff, setROff] = useState(0);
   const [allCl, setAllCl] = useState(false);
-  const [draftKind, setDraftKind] = useState(kind || "switch");
+  const present = usePresent();
+  const shown = kinds.filter(([k]) => has(present, kindNeeds[k]));
+  const [draftPick, setDraftKind] = useState(kind || "switch");
+  // The picked type, or the first one the site has (no switches: no "Switch" button to start on).
+  const draftKind = shown.some(([k]) => k === draftPick) ? draftPick : (shown[0]?.[0] ?? draftPick);
   const [draft, setDraft] = useState(value);
   const fab = useQuery({ queryKey: ["fabric"], queryFn: ({ signal }) => api<FabricOverview>("/api/fabric", signal), staleTime: 300_000 });
   const go = () => {
@@ -115,7 +131,7 @@ export function ImpactPage() {
   const picker = (
     <form className="pn fz-pick" aria-label="Pick a component" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) go(); }}>
       <div className="seg" role="group" aria-label="Component type">
-        {kinds.map(([k, l]) => (
+        {shown.map(([k, l]) => (
           <button key={k} type="button" aria-pressed={draftKind === k} onClick={() => { setDraftKind(k); if (k !== kind) setDraft(""); }}>{l}</button>
         ))}
       </div>
@@ -236,7 +252,7 @@ export function ImpactPage() {
           <p>
             {why}
             {transit && ` ${transit.Note}`}
-            {d.Unknown > 0 && ` ${num(d.Unknown)} lanes ${kind === "fi" ? "are on HBAs no polled UCS domain reports" : kind === "arrayport" || kind === "director" ? "are on a fabric whose zoning SANset did not read" : "are on HBAs not seen on a polled switch"} and are not judged.`}
+            {d.Unknown > 0 && ` ${num(d.Unknown)} lanes ${unknownWhy(d.UnknownWhy, kind)} and are not judged.`}
           </p>
         </div>
       </section>

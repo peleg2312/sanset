@@ -102,9 +102,15 @@ Outside Kubernetes the api writes `api.settings.file` directly.
   which must be under `api.settings.secrets_dir` (default
   `/etc/sanset/secrets`) or already be used in config.yaml; SANset's own
   secrets (session key, MCP tokens, AI key, metrics password) are refused.
-  `password_env` may only name a variable config.yaml already uses.
+  The same holds for a kuparashit `token_file`, and for the Metrics tab's
+  password and token keys (test and save).
+  `password_env` and `token_env` may only name a variable config.yaml already uses.
 - CA files must be under the secrets folder or `/etc/sanset/ca`.
 - The whole result is validated like config.yaml before it is saved (https
   URLs, budgets, plain `show` commands for MDS...). A bad overlay never stops
-  a pod: it starts from config.yaml alone and logs why.
+  a pod: it starts from config.yaml plus each overlay section that still
+  validates on its own, and logs the ones left out. Sign-in is tried first,
+  so a section that a newer SANset rejects (after an upgrade) or a key an
+  older one does not know (after a rollback) never brings a pod up without
+  sign-in.
 - Every save is logged (`settings changed`, user, section, what).

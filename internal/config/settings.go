@@ -395,31 +395,59 @@ func CheckOverlay(base *Config, o *Overlay) error {
 	if b := o.Brain; b != nil && b.CAFile != "" && b.CAFile != base.Brain.CAFile && !underDir(b.CAFile, dir, CADir) {
 		return fmt.Errorf("brain: ca_file must be under %s or %s", dir, CADir)
 	}
+	// Files that hold SANset's own secrets: never sent to a URL set on the screen.
+	own := map[string]bool{}
+	for _, f := range []string{base.API.Auth.SessionKeyFile, base.API.MCP.TokensFile, base.API.AI.KeyFile, base.Brain.TokenFile} {
+		if f != "" {
+			own[filepath.Clean(f)] = true
+		}
+	}
+	var errs []error
+	if m := o.Metrics; m != nil {
+		for _, k := range []struct{ what, key string }{
+			{"password_key", m.PasswordKey}, {"bearer_token_key", m.BearerTokenKey},
+			{"harvest password_key", m.Harvest.PasswordKey}, {"harvest bearer_token_key", m.Harvest.BearerTokenKey},
+		} {
+			if k.key != "" && own[filepath.Join(dir, filepath.Base(k.key))] {
+				errs = append(errs, fmt.Errorf("metrics: %s %s holds a SANset secret (session key, MCP tokens, AI key or brain token)", k.what, k.key))
+			}
+		}
+	}
 	if o.Sources == nil {
-		return nil
+		return errors.Join(errs...)
 	}
 	files, envs := map[string]bool{}, map[string]bool{}
 	for _, s := range base.Sources {
-		files[s.PasswordFile], files[s.CAFile], envs[s.PasswordEnv] = true, true, true
+		files[s.PasswordFile], files[s.CAFile], files[s.TokenFile] = true, true, true
+		envs[s.PasswordEnv], envs[s.TokenEnv] = true, true
 	}
-	// Files that hold SANset's own secrets are never a source password.
-	own := map[string]bool{base.API.Auth.SessionKeyFile: true, base.API.MCP.TokensFile: true, base.API.AI.KeyFile: true, base.API.Metrics.PasswordFile: true, base.Collector.Metrics.PasswordFile: true}
-	delete(own, "")
+	for _, f := range []string{base.API.Metrics.PasswordFile, base.Collector.Metrics.PasswordFile} {
+		if f != "" {
+			own[filepath.Clean(f)] = true
+		}
+	}
 	under := func(p string, dirs ...string) bool {
 		return p == "" || files[p] || underDir(p, dirs...)
 	}
-	var errs []error
 	for _, s := range *o.Sources {
-		if own[filepath.Clean(s.PasswordFile)] && s.PasswordFile != "" {
-			errs = append(errs, fmt.Errorf("source %q: password_file %s holds a SANset secret, not a source password", s.Name, s.PasswordFile))
-		} else if !under(s.PasswordFile, dir) {
-			errs = append(errs, fmt.Errorf("source %q: password_file must be under %s", s.Name, dir))
+		// A kuparashit token is a secret sent to the source like a password.
+		for _, f := range []struct{ what, path string }{{"password_file", s.PasswordFile}, {"token_file", s.TokenFile}} {
+			if f.path == "" {
+				continue
+			}
+			if own[filepath.Clean(f.path)] {
+				errs = append(errs, fmt.Errorf("source %q: %s %s holds a SANset secret, not a source password", s.Name, f.what, f.path))
+			} else if !under(f.path, dir) {
+				errs = append(errs, fmt.Errorf("source %q: %s must be under %s", s.Name, f.what, dir))
+			}
 		}
 		if !under(s.CAFile, dir, CADir) {
 			errs = append(errs, fmt.Errorf("source %q: ca_file must be under %s or %s", s.Name, dir, CADir))
 		}
-		if s.PasswordEnv != "" && !envs[s.PasswordEnv] {
-			errs = append(errs, fmt.Errorf("source %q: password_env %s is not one config.yaml already uses; use a password_file under %s", s.Name, s.PasswordEnv, dir))
+		for _, e := range []struct{ what, name string }{{"password_env", s.PasswordEnv}, {"token_env", s.TokenEnv}} {
+			if e.name != "" && !envs[e.name] {
+				errs = append(errs, fmt.Errorf("source %q: %s %s is not one config.yaml already uses; use a file under %s", s.Name, e.what, e.name, dir))
+			}
 		}
 	}
 	return errors.Join(errs...)
@@ -451,7 +479,7 @@ func LoadState(path string) (*State, error) {
 	case err == nil:
 		o, perr := ParseOverlay(ob)
 		if perr != nil {
-			return nil, perr
+			return nil, &overlayError{err: perr, data: ob}
 		}
 		st.Overlay = o
 		st.Bytes = append(append(append([]byte(nil), b...), 0), ob...)
@@ -461,6 +489,17 @@ func LoadState(path string) (*State, error) {
 	st.Raw = st.Overlay.Apply(base)
 	return st, nil
 }
+
+// overlayError is an overlay file that does not parse strictly (a key from
+// a newer SANset after a rollback, or a hand edit). data is kept so the
+// sections that still parse can be used.
+type overlayError struct {
+	err  error
+	data []byte
+}
+
+func (e *overlayError) Error() string { return e.err.Error() }
+func (e *overlayError) Unwrap() error { return e.err }
 
 // LoadStrict reads config.yaml and the Settings overlay like Load, but
 // never falls back: an overlay that does not parse (unknown keys included) or
@@ -509,25 +548,114 @@ func LoadStrict(path, overlayPath string) (*State, *Config, error) {
 }
 
 // Load reads config.yaml with the Settings overlay applied, with defaults,
-// validated. A bad overlay is an error, so a pod never starts half-configured.
+// validated. A bad overlay never stops a pod: it starts from config.yaml with
+// every overlay section that still validates on its own. Sign-in set on the
+// Settings screen is kept whenever it validates, so a pod never comes up
+// open because another section went bad (a new check after an upgrade, or
+// an unknown key after a rollback).
 func Load(path string) (*Config, error) {
 	st, err := LoadState(path)
-	if err != nil {
+	var oe *overlayError
+	if errors.As(err, &oe) {
 		b, rerr := os.ReadFile(path)
-		if rerr != nil || !strings.Contains(err.Error(), "settings overlay") {
+		if rerr != nil {
 			return nil, err
 		}
-		slog.Error("settings overlay unreadable, starting from config.yaml alone", "err", err)
-		return Parse(b)
+		base, perr := parseRaw(b)
+		if perr != nil {
+			return nil, perr
+		}
+		if _, berr := Effective(base); berr != nil {
+			return nil, berr
+		}
+		slog.Error("settings overlay unreadable, starting from config.yaml and the sections that still read", "err", err)
+		return salvage(base, lenientOverlay(oe.data)), nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	c, err := Effective(st.Raw)
 	if err != nil && len(st.Overlay.Sections()) > 0 {
-		if base, berr := Effective(st.Base); berr == nil {
-			slog.Error("settings overlay does not validate, starting from config.yaml alone", "err", err)
-			return base, nil
+		if _, berr := Effective(st.Base); berr == nil {
+			slog.Error("settings overlay does not validate, starting from config.yaml and the sections that still validate", "err", err)
+			return salvage(st.Base, st.Overlay), nil
 		}
 	}
 	return c, err
+}
+
+// lenientOverlay reads what it can of an overlay that does not parse
+// strictly: unknown keys are skipped, and a section of the wrong shape is
+// left out.
+func lenientOverlay(b []byte) *Overlay {
+	var parts map[string]yaml.Node
+	if yaml.Unmarshal(b, &parts) != nil {
+		return &Overlay{}
+	}
+	o := &Overlay{}
+	for k, n := range parts {
+		one, err := yaml.Marshal(map[string]*yaml.Node{k: &n})
+		if err != nil {
+			continue
+		}
+		var x Overlay
+		if yaml.Unmarshal(one, &x) != nil {
+			continue
+		}
+		switch k {
+		case "sources":
+			o.Sources = x.Sources
+		case "owners":
+			o.Owners = x.Owners
+		case "checks":
+			o.Checks = x.Checks
+		case "apps":
+			o.Apps = x.Apps
+		case "thresholds":
+			o.Thresholds = x.Thresholds
+		case "ai":
+			o.AI = x.AI
+		case "auth":
+			o.Auth = x.Auth
+		case "metrics":
+			o.Metrics = x.Metrics
+		case "brain":
+			o.Brain = x.Brain
+		}
+	}
+	return o
+}
+
+// salvage applies the overlay's sections one at a time, sign-in first, and
+// keeps each that still validates. base must validate on its own.
+func salvage(base *Config, o *Overlay) *Config {
+	keep := &Overlay{}
+	try := func(name string, set func(*Overlay), present bool) {
+		if !present {
+			return
+		}
+		cand := *keep
+		set(&cand)
+		if _, err := Effective(cand.Apply(base)); err != nil {
+			slog.Error("settings overlay: section left out, config.yaml's is used", "section", name, "err", err)
+			return
+		}
+		*keep = cand
+	}
+	try("auth", func(x *Overlay) { x.Auth = o.Auth }, o.Auth != nil)
+	try("sources", func(x *Overlay) { x.Sources = o.Sources }, o.Sources != nil)
+	try("owners", func(x *Overlay) { x.Owners = o.Owners }, o.Owners != nil)
+	try("checks", func(x *Overlay) { x.Checks = o.Checks }, o.Checks != nil)
+	try("apps", func(x *Overlay) { x.Apps = o.Apps }, o.Apps != nil)
+	try("thresholds", func(x *Overlay) { x.Thresholds = o.Thresholds }, o.Thresholds != nil)
+	try("ai", func(x *Overlay) { x.AI = o.AI }, o.AI != nil)
+	try("metrics", func(x *Overlay) { x.Metrics = o.Metrics }, o.Metrics != nil)
+	try("brain", func(x *Overlay) { x.Brain = o.Brain }, o.Brain != nil)
+	c, err := Effective(keep.Apply(base))
+	if err != nil { // cannot happen: each step validated
+		c, _ = Effective(base)
+	}
+	return c
 }
 
 // Enabled is the sources that are not paused.

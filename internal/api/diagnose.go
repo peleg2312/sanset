@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -51,6 +52,7 @@ type Diagnosis struct {
 	SlowRatio  float64
 
 	vmSeen    bool          // Aria sent latency for this VM in the last day
+	noAria    bool          // no Aria source is configured: VM latency never comes
 	ariaQuiet time.Duration // Aria stale: how long since it last answered (0 = fresh or unknown)
 }
 
@@ -652,6 +654,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	if len(fes) == 0 && len(arrayPorts) > 0 {
 		out.NotCollected = append(out.NotCollected, "Which PowerMax front-end port each target WWPN is: Unisphere did not list the ports, so the front-end rows are missing.")
 	}
+	out.noAria = !s.present(t).Aria
 	out.Verdict = diagVerdict(out)
 	s.diagContention(ctx, t, out, groups, gNow, pd)
 	return out
@@ -715,6 +718,9 @@ func diagVerdict(d *Diagnosis) Verdict {
 		v.State, v.Title = "nodata", "No latency from Aria for this VM yet"
 		v.Detail = "Without the VM's own latency SANset cannot say whether it is slow. The steps below still show the path."
 		switch {
+		case d.noAria:
+			v.Title = "No Aria configured, so no latency for this VM"
+			v.Detail = "SANset reads VM latency from Aria. Without it, it cannot say whether this VM is slow. The steps below still show the path."
 		case d.vmSeen && d.ariaQuiet > 0:
 			v.Title = "Aria has sent nothing for " + ageText(d.ariaQuiet.Seconds())
 			v.Detail = "This VM had latency before; Aria stopped sending. SANset cannot say if it is slow now. The array and fabric steps below are live."
@@ -785,12 +791,12 @@ func diagVerdict(d *Diagnosis) Verdict {
 		if it, c := find("group", resp, "bad", "warn"); it != nil && c == arraySlow {
 			if io := it.Checks[1]; io.State == "warn" {
 				set("group", "pmax-group-load", fmt.Sprintf("Storage group %s is slow because its own workload grew", it.Name),
-					fmt.Sprintf("%s %s%s, with IOPS %s. Front end, pool and fabric are within limits.", resp, msText(c.Now), againstNorm(c.Normal), io.Note),
+					fmt.Sprintf("%s %s%s, with IOPS %s. %s", resp, msText(c.Now), againstNorm(c.Normal), io.Note, othersOK(d)),
 					"Find which VMs drive the extra IOPS (LUN page).",
 					"Check whether it is a scheduled job (the heatmap shows if it repeats).")
 			} else {
 				set("group", "pmax-group", fmt.Sprintf("Storage group %s is slow, and nothing else on the path is", it.Name),
-					fmt.Sprintf("%s %s%s, with normal IOPS. Front end, pool and fabric are within limits.", resp, msText(c.Now), againstNorm(c.Normal))+largeIOText(findCheck(it, "I/O size")),
+					fmt.Sprintf("%s %s%s, with normal IOPS. %s", resp, msText(c.Now), againstNorm(c.Normal), othersOK(d))+largeIOText(findCheck(it, "I/O size")),
 					"Check the group in Unisphere: snapshots (SnapVX), compression, devices added lately.",
 					"Open the LUN page for the busiest LUNs: one hot LUN can slow a group.")
 			}
@@ -907,7 +913,19 @@ func diagVerdict(d *Diagnosis) Verdict {
 				"Move it, or other busy VMs, off this host (DRS), or reduce its vCPUs if it has more than it uses.",
 				"Check the host's CPU and any CPU limit on the VM or its resource pool.")
 		}
-		if v.Layer == "" {
+		switch {
+		case v.Layer != "":
+		case !hopsRead(d, "group", "pf-volume", "na-lun"):
+			// No array reports for its LUNs (not configured, or not polled): "not on the SAN" would be a guess.
+			v.State, v.Title = "nodata", "The VM is slow, but SANset reads no array for its LUNs"
+			v.Detail = fmt.Sprintf("The VM sees %s. Without the array's latency SANset cannot tell the SAN from the host.", msText(vmNow))
+			v.Next = []string{"Read the latency of this VM's LUNs on the array itself.", "In esxtop, read DAVG (device) against KAVG (host) for this VM's LUNs."}
+		case !hopsRead(d, "host-port", "array-port"):
+			set("vm", "host-guest", "The delay is most likely in the host or the guest",
+				fmt.Sprintf("The VM sees %s, but the array answers in %s. Its switch ports are not read (no MDS switch for its paths).", msText(vmNow), msText(arrayRT(d))),
+				"In esxtop, read DAVG/KAVG for this VM's LUNs.",
+				"Inside the guest: its own disk queue, one busy disk, antivirus or a filter driver.")
+		default:
 			set("vm", "host-guest", "The delay is in the host or the guest, not on the SAN",
 				fmt.Sprintf("The VM sees %s, but the array answers in %s and every port on its paths is within limits.", msText(vmNow), msText(arrayRT(d))),
 				"In esxtop, read DAVG/KAVG for this VM's LUNs.",
@@ -1187,6 +1205,32 @@ func worst(cs []Check) string {
 		}
 	}
 	return w
+}
+
+// othersOK is the line that clears the rest of a PowerMax path: the fabric only when its switch ports were read.
+func othersOK(d *Diagnosis) string {
+	if hopsRead(d, "host-port", "array-port") {
+		return "Front end, pool and fabric are within limits."
+	}
+	return "Front end and pool are within limits; the switch ports are not read."
+}
+
+// hopsRead says whether any check of the given hops has a number: a hop with
+// none was not read (its source is not configured or did not answer).
+func hopsRead(d *Diagnosis, keys ...string) bool {
+	for _, h := range d.Hops {
+		if !slices.Contains(keys, h.Key) {
+			continue
+		}
+		for _, it := range h.Items {
+			for _, c := range it.Checks {
+				if c.Now != nil {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func arrayRT(d *Diagnosis) *float64 {

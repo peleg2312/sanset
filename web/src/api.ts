@@ -1,4 +1,5 @@
 import { forgetAnswers } from "./persist";
+import { num } from "./format";
 // Types mirror the Go JSON (field names as in internal/topology).
 export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number };
 export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number };
@@ -46,7 +47,10 @@ export type Hit = { Kind: string; Ref: string; Name: string; Where?: string; Sys
 export type Summary = {
   Summary: { VCenters: number; Clusters: number; Hosts: number; VMs: number; Datastores: number; LUNs: number; LUNsByKind: Record<string, number>; Issues: Record<string, number>; BuiltAt: string };
   Snapshot: { SHA256: string; Loaded: string };
+  /** Which kinds of source the site has (configured, or in the topology). */
+  Present?: Present;
 };
+export type Present = { VMware: boolean; Aria: boolean; PowerMax: boolean; PowerFlex: boolean; NetApp: boolean; MDS: boolean; UCS: boolean; OpenShift: boolean };
 export type Page<T> = { Rows: T[]; Total: number };
 /** SAN health checks (internal/topology/checks.go, internal/api/checks.go). */
 export type CheckRow = {
@@ -142,24 +146,8 @@ export function refLink(kind: string, ref: string): string {
   return "/";
 }
 
-export function bytes(n: number): string {
-  if (!n) return "";
-  const u = ["B", "KB", "MB", "GB", "TB", "PB"];
-  let i = 0;
-  let v = n;
-  while (v >= 1024 && i < u.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v >= 10 || i === 0 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`;
-}
-
-// One formatter for the whole app: n.toLocaleString("en-US") builds a new Intl.NumberFormat on every call
-// (~0.2 ms each at 6x CPU throttling; a list page formats hundreds of numbers per render).
-const numFmt = new Intl.NumberFormat("en-US");
-export function num(n: number): string {
-  return numFmt.format(n);
-}
+// Number, size and time formatters live in format.ts (tested under Node: web/test/format.test.ts).
+export { bytes, num, ms, kilo, iopsShort, ratio, fmtTime, fmtDateTime, fmtDayMonth, fmtDate, fmtDayHeading, localDate, browserTimeZone, copyText } from "./format";
 
 // Short device id as storage people say it: last 5 hex digits of a PowerMax NAA.
 export function shortNAA(naa: string): string {
@@ -191,7 +179,7 @@ export type SwitchDetail = Switch & { PortList: SwitchPort[] | null };
 export type ImpactVM = { VC: string; Name: string; Host: string; Cluster: string; Devices: number };
 export type ImpactCluster = { Cluster: string; LoseAccess: number; LoseRedundancy: number };
 export type ImpactTransit = { Switches: string[]; ISLPorts: number; Crossing: number; Note: string };
-export type Impact = { Target: string; Lanes: number; Unknown: number; Transit?: ImpactTransit | null; LoseAccessCount: number; LoseRedundancyCount: number; LoseAccess: ImpactVM[] | null; LoseRedundancy: ImpactVM[] | null;
+export type Impact = { Target: string; Lanes: number; Unknown: number; UnknownWhy?: "zoning" | "hba" | "ucs"; Transit?: ImpactTransit | null; LoseAccessCount: number; LoseRedundancyCount: number; LoseAccess: ImpactVM[] | null; LoseRedundancy: ImpactVM[] | null;
   Clusters: ImpactCluster[] | null; Cluster: string; LoseAccessTotal: number; LoseRedundancyTotal: number; AccessOffset: number; RedundancyOffset: number; Limit: number;
   PowerFlex?: PFImpact | null };
 /** PowerFlex part of an impact (internal/topology/impact_pflex.go). Verdict: survivable | check first | lose access | management only. */
@@ -223,7 +211,7 @@ export type ReclaimTotal = { Count: number; Safe: number; Bytes: number; AllocBy
 export type Risk = { Kind: string; Count: number; Examples: string[] | null };
 export type Reclaim = { Totals: Record<string, ReclaimTotal>; Risks: Risk[]; FabricRead: boolean; Rows: ReclaimItem[]; Total: number };
 export type HeatRow = { Platform: string; Array: string; Name: string; Latency: (number | null)[]; IOPS: (number | null)[]; Baseline: number | null; Worst: number };
-export type Heatmap = { Range: string; Cell: string; Cells: number[]; Rows: HeatRow[]; Total: number; Errors: string[] | null };
+export type Heatmap = { Range: string; Cell: string; Cells: number[]; Rows: HeatRow[]; Total: number; Errors: string[] | null; RatioFloorMs?: number };
 export type SourceStatus = {
   Name: string; Type: string; URL: string; Interval: string; Status: string; Why: string; LastSuccess: number | null;
   Duration: number | null; Objects: number | null; Calls: number | null; LagSeconds: number | null; Progress: number | null; FailuresHour: number | null; Version: string;
@@ -326,10 +314,6 @@ export function ioMixText(m: IOMix | null | undefined): string {
   return [kb, rd].filter(Boolean).join(", ");
 }
 
-export function ms(v: number | null | undefined): string {
-  if (v == null) return "–";
-  return `${v.toFixed(1)} ms`;
-}
 
 /** Health of a latency against its normal: crit = slow by the API's rule, warn = drifting. */
 export function latState(now: number | null | undefined, normal: number | null | undefined, slowMs = 5, ratio = 2): "crit" | "warn" | "ok" | "none" {
@@ -482,27 +466,6 @@ export type Resource = {
 };
 export type NeighboursResp = { Resources: Resource[]; Arrays: number; Pools: number; Groups: number; Aggrs: number; ISLs: number; Unmapped: number; SlowMs: number; SlowRatio: number; IOPSJump: number; Errors: string[] | null; At: string };
 
-// Shared formatters (UI review round). ratio: "×2.4" under 10, "×14" from 10.
-export function ratio(x: number): string {
-  if (!Number.isFinite(x)) return "–";
-  return `×${x < 9.95 ? x.toFixed(1) : numFmt.format(Math.round(x))}`;
-}
-
-const toDate = (d: Date | string | number) => (d instanceof Date ? d : new Date(d));
-const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const hhmm = (t: Date) => `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
-
-// 24-hour local time, "21:23".
-export function fmtTime(d: Date | string | number): string {
-  const t = toDate(d);
-  return Number.isNaN(t.getTime()) ? "–" : hhmm(t);
-}
-
-// Short local date and time, "Dec 7 21:23".
-export function fmtDateTime(d: Date | string | number): string {
-  const t = toDate(d);
-  return Number.isNaN(t.getTime()) ? "–" : `${months[t.getMonth()]} ${t.getDate()} ${hhmm(t)}`;
-}
 // Fabric congestion (/api/fabric/congestion): culprit, victim and spreading ports.
 export type CongestedPort = {
   Switch: string; Fabric: string; Port: string; Kind: "host" | "array" | "isl" | "fi" | "other"; Attached: string; Host: string;
@@ -566,7 +529,7 @@ export type BriefItem = { Text: string; Level: "crit" | "warn" | "ok" | "info"; 
 export type Brief = {
   Hours: number; From: string; To: string; At: string; Headline: string;
   Broke: BriefItem[]; BrokeN?: number; Changes: BriefItem[]; ChangesN: number; Runway: BriefItem[]; Surges?: BriefItem[]; Checks: BriefItem[]; ChecksN: number;
-  Stale: BriefItem[]; Events?: BriefItem[] | null; EventsN?: number; Todo: BriefItem[]; Notes?: string[];
+  Stale: BriefItem[]; Events?: BriefItem[] | null; EventsN?: number; Todo: BriefItem[]; Notes?: string[]; NoRunway?: boolean;
 };
 /** One ONTAP EMS event (Harvest), GET /api/ontap/events. */
 export type OntapEvent = {

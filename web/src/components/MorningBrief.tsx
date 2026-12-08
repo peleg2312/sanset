@@ -38,7 +38,7 @@ function Part({ title, items, empty, time, more, link, linkText }: { title: stri
 }
 
 // Every open root cause (the server lists the first ones) plus the fixed ones it lists.
-const brokeN = (b: Brief) => Math.max(b.BrokeN ?? 0, b.Broke.filter((x) => x.Open).length) + b.Broke.filter((x) => !x.Open).length;
+const brokeN = (b: Brief) => Math.max(b.BrokeN ?? 0, (b.Broke ?? []).filter((x) => x.Open).length) + (b.Broke ?? []).filter((x) => !x.Open).length;
 
 /** "Since yesterday": the morning brief, folded into its title line once read. */
 export function MorningBrief() {
@@ -63,9 +63,9 @@ export function MorningBrief() {
             <ol>{b.Todo.map((it, i) => <li key={i} className={it.Level}>{it.Link ? <Link to={it.Link}>{serialsShort(it.Text)}</Link> : serialsShort(it.Text)}</li>)}</ol>
           </div>
           <div className="br-grid">
-            <Part title="What broke" items={b.Broke.slice(0, BROKE_ROWS)} empty="Nothing broke." time="span" more={brokeN(b)} link="/#problems" linkText="All open problems" />
+            <Part title="What broke" items={(b.Broke ?? []).slice(0, BROKE_ROWS)} empty="Nothing broke." time="span" more={brokeN(b)} link="/#problems" linkText="All open problems" />
             <Part title="Stale sources" items={b.Stale} empty="Every source answered." time="span" />
-            <Part title="Full within 30 days" items={b.Runway} empty="No pool fills within 30 days." />
+            {!b.NoRunway && <Part title="Full within 30 days" items={b.Runway} empty="No pool fills within 30 days." />}
             {(b.Surges?.length ?? 0) > 0 && <Part title="Sudden growth (3 h)" items={b.Surges!} empty="" />}
             <Part title="New findings" items={b.Checks} empty="No new findings." more={b.ChecksN} link="/checks" />
             <Part title="What changed" items={b.Changes} empty="No changes." time="at" more={b.ChangesN} link={`/history?since=${b.Hours}h`} />

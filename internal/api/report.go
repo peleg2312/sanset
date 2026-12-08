@@ -91,9 +91,12 @@ type reportDay struct {
 	Date     string
 	From, To time.Time
 	Today    bool
+	Zone     string // the browser's time zone for a past day ("" = the server's)
 }
 
-// parseReportDay reads ?date=; empty or today is the last 24 hours.
+// parseReportDay reads ?date=; empty or today is the last 24 hours. date is a
+// calendar day in now's location; a past day is that day's midnight to the
+// next midnight there (23 or 25 hours on a DST change).
 func parseReportDay(v string, now time.Time) (reportDay, error) {
 	today := now.Format(time.DateOnly)
 	if v == "" || v == today {
@@ -109,12 +112,16 @@ func parseReportDay(v string, now time.Time) (reportDay, error) {
 	if now.Sub(d) > reportBackDays*24*time.Hour {
 		return reportDay{}, fmt.Errorf("date: only the last %d days", reportBackDays)
 	}
-	return reportDay{Date: v, From: d, To: d.AddDate(0, 0, 1)}, nil
+	day := reportDay{Date: v, From: d, To: d.AddDate(0, 0, 1)}
+	if now.Location() != time.Local {
+		day.Zone = now.Location().String()
+	}
+	return day, nil
 }
 
 // report answers /api/report?date=&format=md.
 func (s *Server) report(w http.ResponseWriter, r *http.Request) {
-	day, err := parseReportDay(r.URL.Query().Get("date"), time.Now())
+	day, err := parseReportDay(r.URL.Query().Get("date"), time.Now().In(reportZone(r.URL.Query().Get("tz"))))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -141,7 +148,7 @@ func (s *Server) loadReportCached(day reportDay) (*Report, error) {
 		return nil, err
 	}
 	sha, _ := s.Snaps.Info()
-	return s.reportCache.getTTL(day.Date+"|"+sha+"|"+s.freshSig(), reportTTL, func() (*Report, error) {
+	return s.reportCache.getTTL(day.Date+"|"+day.Zone+"|"+sha+"|"+s.freshSig(), reportTTL, func() (*Report, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		return s.loadReport(ctx, t, sha, day), nil
@@ -152,6 +159,7 @@ func (s *Server) loadReportCached(day reportDay) (*Report, error) {
 // error set means that loader failed; the section says so and the rest stands.
 type reportIn struct {
 	day reportDay
+	pr  *Present // the site's source kinds (nil: all, for tests that build reportIn by hand)
 
 	fresh    *freshnessResp
 	freshErr error
@@ -188,7 +196,8 @@ var errNoMetrics = errors.New("metrics store not configured")
 // loadReport calls the loaders directly, a few at a time (each runs its own
 // parallel VictoriaMetrics reads), through the caches the pages fill.
 func (s *Server) loadReport(ctx context.Context, t *topology.Snapshot, sha string, day reportDay) *Report {
-	in := &reportIn{day: day, ignores: s.checkIgnores()}
+	pr := s.present(t)
+	in := &reportIn{day: day, ignores: s.checkIgnores(), pr: &pr}
 	bg := func(d time.Duration) (context.Context, context.CancelFunc) { return context.WithTimeout(ctx, d) }
 	var jobs []func()
 	jobs = append(jobs,
@@ -483,6 +492,9 @@ func buildReport(in *reportIn, now time.Time) *Report {
 		reclaimSection(in),
 		changesSection(in),
 	}
+	if in.pr != nil {
+		rep.Sections = trimReport(rep.Sections, *in.pr)
+	}
 	rep.Headline = []ReportCount{}
 	for _, sec := range rep.Sections {
 		for _, c := range sec.Counts {
@@ -522,6 +534,8 @@ func msp(v *float64) string {
 
 func sizeText(b float64) string {
 	switch {
+	case b >= 1<<50:
+		return fmt.Sprintf("%.1f PB", b/(1<<50))
 	case b >= 1<<40:
 		return fmt.Sprintf("%.1f TB", b/(1<<40))
 	case b >= 1<<30:
@@ -1227,4 +1241,87 @@ func mdCell(s string) string {
 		return "–"
 	}
 	return s
+}
+
+// reportNeeds: the source kinds a count needs, by its label's start (any one will do).
+var reportNeeds = []struct {
+	prefix string
+	ok     func(Present) bool
+}{
+	{"Storage groups slow", func(p Present) bool { return p.PowerMax }},
+	{"FE directors busy", func(p Present) bool { return p.PowerMax }},
+	{"SRDF ", func(p Present) bool { return p.PowerMax }},
+	{"PowerFlex ", func(p Present) bool { return p.PowerFlex }},
+	{"NetApp ", func(p Present) bool { return p.NetApp }},
+	{"SnapMirror ", func(p Present) bool { return p.NetApp }},
+	{"VMs slow", func(p Present) bool { return p.VMware && p.Aria }},
+	{"Congestion ", func(p Present) bool { return p.MDS }},
+	{"Victim ports", func(p Present) bool { return p.MDS }},
+	{"Links spreading", func(p Present) bool { return p.MDS }},
+	{"Weak or failing optics", func(p Present) bool { return p.MDS }},
+	{"Optics dropping", func(p Present) bool { return p.MDS }},
+	{"Switch health", func(p Present) bool { return p.MDS }},
+	{"Ports down", func(p Present) bool { return p.MDS }},
+}
+
+// sectionNeeds: whole sections that mean nothing without these kinds.
+var sectionNeeds = map[string]func(Present) bool{
+	"slow":        func(p Present) bool { return p.Storage() || p.VMware && p.Aria },
+	"fabric":      func(p Present) bool { return p.MDS },
+	"replication": func(p Present) bool { return p.PowerMax || p.NetApp },
+	"capacity":    Present.Storage,
+	"reclaim":     func(p Present) bool { return p.Storage() || p.VMware || p.OpenShift },
+	"checks":      Present.Inventory,
+	"changes":     Present.Inventory,
+}
+
+// dropCol removes a table column by name.
+func dropCol(tb ReportTable, name string) ReportTable {
+	i := slices.Index(tb.Cols, name)
+	if i < 0 {
+		return tb
+	}
+	tb.Cols = slices.Delete(slices.Clone(tb.Cols), i, i+1)
+	rows := make([][]string, len(tb.Rows))
+	for r, row := range tb.Rows {
+		if i < len(row) {
+			row = slices.Delete(slices.Clone(row), i, i+1)
+		}
+		rows[r] = row
+	}
+	tb.Rows = rows
+	return tb
+}
+
+// trimReport drops the sections and counts for kinds of source the site does
+// not have: no "0 PowerFlex volumes slow" or "0 ports down" where there is no
+// PowerFlex or switch, which reads as healthy.
+func trimReport(secs []ReportSection, p Present) []ReportSection {
+	out := secs[:0]
+	for _, sec := range secs {
+		if ok := sectionNeeds[sec.ID]; ok != nil && !ok(p) {
+			continue
+		}
+		counts := sec.Counts[:0]
+		for _, c := range sec.Counts {
+			keep := true
+			for _, n := range reportNeeds {
+				if strings.HasPrefix(c.Label, n.prefix) {
+					keep = n.ok(p)
+					break
+				}
+			}
+			if keep {
+				counts = append(counts, c)
+			}
+		}
+		sec.Counts = counts
+		if !p.VMware { // no vCenter: "0 VMs on it" is not known, not zero
+			for i := range sec.Tables {
+				sec.Tables[i] = dropCol(sec.Tables[i], "VMs on it")
+			}
+		}
+		out = append(out, sec)
+	}
+	return out
 }

@@ -155,6 +155,18 @@ func (s *Server) testMetrics(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	// The test sends the named keys to the URL: never SANset's own secrets.
+	if sc.Base != nil {
+		base, err := sc.Base()
+		if err != nil {
+			writeErr(w, http.StatusServiceUnavailable, err)
+			return
+		}
+		if err := config.CheckOverlay(base, &config.Overlay{Metrics: &live}); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
 	checks, notes := s.liveChecks(r.Context(), live, in.typedCreds)
 	ok := 0
 	for _, c := range checks {

@@ -4,6 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
+import { has } from "../components/present";
 import { Purpose } from "../components/Purpose";
 import { causeName } from "../components/Causes";
 import { AskTableView, QueryChart } from "../components/AskResult";
@@ -71,7 +72,9 @@ function RightNow({ onAsk }: { onAsk: (q: string) => void }) {
   const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), retry: false });
   const rows: NowRow[] = [];
   const e = est.data;
-  if (e) {
+  // No VMware or no Aria: no VM latency at all, so no "No VM is slow" row.
+  const pr = sum.data?.Present;
+  if (e && has(pr, ["VMware"]) && has(pr, ["Aria"])) {
     const top = [...(e.Causes ?? [])].filter((c) => c.Kind !== "host").sort((a, b) => b.Count - a.Count)[0];
     // One Aria down: only its vCenters are not known or "as of".
     const part = e.StaleVCs?.length ? ` (${e.StaleVCs.length} vCenter${e.StaleVCs.length > 1 ? "s" : ""} ${e.VMsUnknown ? "not known" : "as of"}, Aria down)` : "";

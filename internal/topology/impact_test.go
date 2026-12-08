@@ -217,3 +217,66 @@ func TestImpactTransit(t *testing.T) {
 		}
 	}
 }
+
+// An array port logged in to no switch carries no I/O: it is not the lane
+// that survives. With FA-2D:4 logged out, FA-1D:4 is esx1's last array port
+// on fabric A, so fabric B plus FA-1D:4 takes vm-pm's disk away.
+func TestImpactLoggedOutArrayPort(t *testing.T) {
+	s := impactEstateWith(t, func(f []*mds.Inventory) []*mds.Inventory {
+		var keep []mds.Login
+		for _, l := range f[0].Logins {
+			if l.WWPN != "50:00:09:73:00:00:01:00" { // FA-2D:4
+				keep = append(keep, l)
+			}
+		}
+		f[0].Logins = keep
+		return f
+	})
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name         string
+		els          []Element
+		access, weak int
+	}{
+		{"fabric B and the last fabric-A array port", []Element{{"fabric", "B"}, {"arrayport", "000120000001/FA-1D:4"}}, 1, 1},
+		{"the last fabric-A array port alone", []Element{{"arrayport", "000120000001/FA-1D:4"}}, 0, 1},
+		// The logged-out port itself: its lane was dead already, nothing changes.
+		{"the logged-out port", []Element{{"arrayport", "000120000001/FA-2D:4"}}, 0, 0},
+	} {
+		im, err := s.ImpactMany(ctx, tc.els)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(im.LoseAccess) != tc.access || len(im.LoseRedundancy) != tc.weak {
+			t.Errorf("%s: access %+v redundancy %+v, want %d %d", tc.name, im.LoseAccess, im.LoseRedundancy, tc.access, tc.weak)
+		}
+	}
+}
+
+// A fabric whose zoneset was not read: a switch or port that only the array
+// side of a lane logs in to cannot be judged, so the answer must say so
+// instead of "no VM has a path through it".
+func TestImpactSwitchUnreadZoning(t *testing.T) {
+	s := impactEstateWith(t, func(f []*mds.Inventory) []*mds.Inventory {
+		for _, inv := range f {
+			if inv.Fabric == "A" {
+				inv.Zones, inv.ZonesRead = nil, false
+			}
+		}
+		return f
+	})
+	ctx := context.Background()
+	for _, e := range []Element{{"switch", "mds-a1"}, {"port", "mds-a1/fc9/1"}} {
+		im, err := s.ImpactMany(ctx, []Element{e})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if im.Unknown == 0 || im.UnknownWhy != "zoning" {
+			t.Errorf("%v: unknown %d %q, want lanes not judged for zoning", e, im.Unknown, im.UnknownWhy)
+		}
+	}
+	// The whole fabric down needs no zoning: every HBA on it is cut.
+	if im, err := s.ImpactMany(ctx, []Element{{"fabric", "A"}}); err != nil || im.Unknown != 0 {
+		t.Errorf("fabric A: unknown %d %v", im.Unknown, err)
+	}
+}

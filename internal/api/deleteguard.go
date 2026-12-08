@@ -238,6 +238,12 @@ func (s *Server) lunDetail(ctx context.Context, t *topology.Snapshot, naa string
 	}
 	s.guard("lun|"+strings.Join(serials, ""), serials).checkDelete(d)
 	s.checkIO(d)
+	if !s.present(t).VMware {
+		// No vCenter read at all: "no VMware host uses it" proves nothing.
+		d.Delete.Checked = slices.DeleteFunc(d.Delete.Checked, func(c string) bool { return strings.Contains(c, "kuparashit") })
+		d.Delete.Missing = append([]string{"VMware hosts, datastores and RDMs (no vCenter configured)"}, d.Delete.Missing...)
+		d.Delete.AddHold("check_first", "SANset reads no vCenter (kuparashit), so it cannot tell whether an ESXi host uses this LUN. Check first.")
+	}
 	if u := t.UnreadVCenters(ctx); len(u) > 0 {
 		line := "Export of " + strings.Join(u, ", ") + " could not be read: hosts there may still use this LUN."
 		d.Delete.Missing = append(d.Delete.Missing, "hosts and VMs of "+strings.Join(u, ", ")+" (export unreadable)")

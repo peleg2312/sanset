@@ -55,6 +55,10 @@ func TestUpgradeGood(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(cfg.ImagesDir, "sanset_v1.2.0_images.tar")); err != nil {
 			t.Errorf("%s: images not kept for k3s: %v", n, err)
 		}
+		// The swapped k3s binary gets its SELinux label back.
+		if got := h.c.called(n + ": restorecon " + cfg.K3sBinary); got != 1 {
+			t.Errorf("%s: restorecon on k3s %d times, want 1", n, got)
+		}
 		if b, _ := os.ReadFile(cfg.SelfPath); string(b) != "sanset v1.2.0" {
 			t.Errorf("%s: agent not updated: %q", n, b)
 		}
@@ -311,7 +315,7 @@ func TestReleaseFilesNeedToken(t *testing.T) {
 	// A peer that fetches with the wrong token gets nothing.
 	a := h.agents["node-2"]
 	a.tokMu.Lock()
-	a.token = "wrong"
+	a.token, a.tokAt = "wrong", time.Now()
 	a.tokMu.Unlock()
 	err := a.stage(context.Background(), stageRequest{Version: "v1.3.0", From: "http://" + h.cfgs["node-1"].Peers["node-1"]})
 	if err == nil || !strings.Contains(err.Error(), "token") {
@@ -379,5 +383,53 @@ func TestK3sNodeDoesNotComeBack(t *testing.T) {
 	}
 	if touched != 1 {
 		t.Errorf("%d nodes restarted", touched)
+	}
+	// New binary and the restored old one are both relabelled.
+	if got := h.c.called(": restorecon "); got != 2 {
+		t.Errorf("restorecon %d times, want 2", got)
+	}
+}
+
+// errRunner fails every command, like kubectl while k3s restarts.
+type errRunner struct{}
+
+func (errRunner) Run(context.Context, []byte, string, ...string) ([]byte, error) {
+	return nil, &CmdError{Cmd: "k3s kubectl", Code: 1, Stderr: "connection refused"}
+}
+
+// A rotated token reaches a running agent; while the token cannot be read
+// (k3s down) the last one stays in use.
+func TestAgentTokenReread(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "token")
+	write := func(s string) {
+		if err := os.WriteFile(f, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("one")
+	a := NewAgent(&AgentConfig{TokenFile: f, NodeName: "n1"}, errRunner{}, "v1.0.0")
+	tok := func() string {
+		t.Helper()
+		s, err := a.Token(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if got := tok(); got != "one" {
+		t.Fatalf("first read %q", got)
+	}
+	write("two")
+	if got := tok(); got != "one" {
+		t.Errorf("within the TTL %q, want the cached one", got)
+	}
+	a.tokAt = time.Now().Add(-2 * tokenTTL)
+	if got := tok(); got != "two" {
+		t.Errorf("after the TTL %q, want the rotated one", got)
+	}
+	os.Remove(f) // falls back to the Secret, which cannot be read now
+	a.tokAt = time.Now().Add(-2 * tokenTTL)
+	if got := tok(); got != "two" {
+		t.Errorf("unreadable: %q, want the last one", got)
 	}
 }

@@ -7,7 +7,8 @@ import { SearchBox } from "./SearchBox";
 import { PageBoundary } from "./PageBoundary";
 import { Loading } from "./Status";
 import { staleLines, useFreshness } from "./Stale";
-import { pageFor, sections } from "./pages";
+import { pageFor, sections as allSections } from "./pages";
+import { has, NotConfigured, nothing, storage, usePresent } from "./present";
 
 export function Logo() {
   return (
@@ -116,6 +117,11 @@ export function Layout() {
   useNavOffset();
   const { pathname } = useLocation();
   const short = useShortScreen();
+  // Pages for source kinds the site does not have leave the menu (present.tsx).
+  const present = usePresent();
+  const sections = allSections.map((sec) => ({ ...sec, pages: sec.pages.filter((p) => has(present, p.needs)) })).filter((sec) => sec.pages.length > 0);
+  const cur = pageFor(pathname);
+  const absent = cur && !has(present, cur.needs) ? cur : undefined;
   const here = sections.find((sec) => sec.pages.some((p) => p === pageFor(pathname)))?.title;
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
   const toggle = (t: string) => setFolded((o) => { const n = new Set(o); if (n.has(t)) n.delete(t); else n.add(t); return n; });
@@ -174,7 +180,7 @@ export function Layout() {
               {stale.length === 1 ? `${srcName(stale[0].Name)} stale` : `${stale.length} sources stale`}
             </Link>
           )}
-          <Link className={`alerts${open ? "" : unknown ? " calm unk" : " calm"}`} to="/#problems" title={unknown && !open ? "The problem counts could not be read" : undefined}>{open ? `${open} open problem${open > 1 ? "s" : ""}` : unknown ? (est.isPending && !sum.isError ? "Checking…" : "Problems not known") : "No open problems"}</Link>
+          {nothing(present) ? <Link className="alerts calm unk" to="/sources">No sources configured</Link> : !has(present, ["VMware", ...storage, "MDS", "UCS", "OpenShift"]) ? <Link className="alerts calm unk" to="/sources">Nothing to map yet</Link> : <Link className={`alerts${open ? "" : unknown ? " calm unk" : " calm"}`} to="/#problems" title={unknown && !open ? "The problem counts could not be read" : undefined}>{open ? `${open} open problem${open > 1 ? "s" : ""}` : unknown ? (est.isPending && !sum.isError ? "Checking…" : "Problems not known") : "No open problems"}</Link>}
           <UserMenu />
         </div>
       </header>
@@ -205,7 +211,7 @@ export function Layout() {
         </nav>
         <main id="main" tabIndex={-1}>
           <PageBoundary key={pathname}>
-            <Suspense fallback={<Loading what="page" />}><Outlet /></Suspense>
+            {absent ? <NotConfigured title={absent.label} needs={absent.needs ?? []} /> : <Suspense fallback={<Loading what="page" />}><Outlet /></Suspense>}
           </PageBoundary>
         </main>
       </div>

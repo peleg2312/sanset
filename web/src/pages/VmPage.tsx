@@ -3,7 +3,7 @@ import { smooth } from "../base";
 import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { arrayLabel, bytes, enc, issueText, latState, ms, platformName, ratio, refLink, refName, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
+import { arrayLabel, bytes, copyText, enc, issueText, latState, ms, num, platformName, ratio, refLink, refName, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
 import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { LatencyChart } from "../components/LatencyChart";
@@ -13,6 +13,7 @@ import "./vm.css";
 import { PathChanges, usePathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { has, usePresent } from "../components/present";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveChecks, type LiveItem } from "../components/LiveCheck";
 import type { Diagnosis as DiagnosisData, DiagItem } from "../api";
@@ -30,6 +31,7 @@ export function VmPage() {
   const [sp, setSp] = useSearchParams();
   const q = useQuery(vmQ(vc, name));
   const hq = useQuery({ ...hopsQ(vc, name), refetchInterval: 60_000 });
+  const noAria = !has(usePresent(), ["Aria"]);
   const dg = useDiagnosis(vc, name);
   const chg = usePathChanges(`vm:${vc}/${name}`);
   // The page renders from deferred copies of the VM and its hop health: when either lands, React draws the
@@ -86,7 +88,7 @@ export function VmPage() {
       : pathBad ? { cls: dg.data && !dg.data.VM.Slow ? "warn" : "", text: (d.Issues ?? []).some((i) => i.Kind === "single_fabric") || fabrics.length === 1 ? "One fabric only" : "Path problem" }
         : all.problems.length ? { cls: "warn", text: `${all.problems.length} to look at` }
           // No Aria latency (VM not in Aria, renamed, its vCenter not mapped): never "Healthy".
-          : hops?.Write.Now == null && hops?.Read?.Now == null ? { cls: "pending", text: "No latency yet" }
+          : hops?.Write.Now == null && hops?.Read?.Now == null ? { cls: "pending", text: noAria ? "No latency: no Aria" : "No latency yet" }
           : { cls: "ok", text: "Healthy" };
   const rdms = disks.filter((x) => x.via === "rdm");
   const ds = disks.find((x) => x.via === "datastore");
@@ -108,7 +110,7 @@ export function VmPage() {
         <div className="vmacts">
           {d.URL && <a className="btn xs" href={d.URL} rel="noreferrer">Open in vCenter</a>}
           <button className="btn xs" type="button" aria-live="polite" onClick={() => {
-            navigator.clipboard?.writeText(pathReport(d, disks, all.problems)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); }, () => {});
+            copyText(pathReport(d, disks, all.problems)).then((ok) => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1600); } });
           }}>{copied ? "Copied" : "Copy report"}</button>
         </div>
         <p className="vmmeta">
@@ -125,7 +127,7 @@ export function VmPage() {
       <div className="vstats" aria-label="At a glance">
         <Stat label="Write latency" m={hops?.Write} hops={hops} pending={hq.isPending} />
         <Stat label="Read latency" m={hops?.Read ?? (hops ? { Now: hops.ReadNow, Normal: null } : undefined)} hops={hops} pending={hq.isPending} />
-        <div className="vstat"><small>IOPS</small>{hq.isPending ? <Skel /> : <b>{hops?.IOPSNow != null ? Math.round(hops.IOPSNow).toLocaleString("en-US") : "–"}</b>}<span>{hq.isPending ? "\u00a0" : hops?.IOPSNow != null ? "reads and writes" : hops ? "no Aria samples" : "needs metrics"}</span></div>
+        <div className="vstat"><small>IOPS</small>{hq.isPending ? <Skel /> : <b>{hops?.IOPSNow != null ? num(Math.round(hops.IOPSNow)) : "–"}</b>}<span>{hq.isPending ? "\u00a0" : hops?.IOPSNow != null ? "reads and writes" : noAria ? "no Aria configured" : hops ? "no Aria samples" : "needs metrics"}</span></div>
         <a className="vstat" href="#path-h" onClick={(e) => { e.preventDefault(); set("view", "disks"); document.getElementById("path-h")?.scrollIntoView({ behavior: smooth(), block: "start" }); }}>
           <small>Storage</small><b className={plats.length > 1 ? "two" : undefined} title={plats.length > 1 ? plats.join(" + ") : undefined}>{plats.length > 2 ? `${plats.length} platforms` : plats.join(" + ") || "–"}</b>
           <span>{ds ? "datastore" : "no datastore"}{rdms.length ? ` + ${rdms.length} RDM${rdms.length > 1 ? "s" : ""}` : ""}</span>
@@ -233,6 +235,7 @@ function useSmoothSwap(key: string) {
 
 /** One number at the top: now, and how it compares with its 4-week normal. */
 function Stat({ label, m, hops, pending }: { label: string; m?: Measure; hops?: HopHealth; pending?: boolean }) {
+  const noAria = !has(usePresent(), ["Aria"]);
   if (pending) return <div className="vstat"><small>{label}</small><Skel /><span>{"\u00a0"}</span></div>;
   const st = latState(m?.Now, m?.Normal, hops?.SlowMs, hops?.SlowRatio);
   const x = m?.Now != null && m.Normal ? m.Now / m.Normal : null;
@@ -240,7 +243,7 @@ function Stat({ label, m, hops, pending }: { label: string; m?: Measure; hops?: 
     <div className={`vstat ${st === "crit" ? "crit" : st === "warn" ? "warn" : ""}`}>
       <small>{label}</small>
       <b>{ms(m?.Now)}</b>
-      <span>{m?.Normal != null ? `normal ${ms(m.Normal)}${x != null && x >= 1.5 ? `, ${ratio(x)}` : ""}` : hops ? "no normal yet" : "needs metrics"}</span>
+      <span>{m?.Normal != null ? `normal ${ms(m.Normal)}${x != null && x >= 1.5 ? `, ${ratio(x)}` : ""}` : noAria ? "no Aria configured" : hops ? "no normal yet" : "needs metrics"}</span>
     </div>
   );
 }

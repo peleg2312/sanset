@@ -2,7 +2,7 @@ import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import { useQuery } from "@tanstack/react-query";
-import { ApiError, fmtDateTime, ms, type Change, type Latency } from "../api";
+import { ApiError, fmtDateTime, fmtDayMonth, ms, type Change, type Latency } from "../api";
 import { latencyQ } from "../queries";
 
 // Metric, legend label, colour, width, dash: the peak is a thin dashed line so it is not the boldest.
@@ -25,8 +25,7 @@ const GRID = { stroke: "#efe5d9", width: 1 };
 const AXIS_FONT = "11px Inter, sans-serif";
 const pad = (n: number) => String(n).padStart(2, "0");
 const hhmm = (t: number) => { const d = new Date(t * 1000); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-const dayMonFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
-const dayMon = (t: number) => dayMonFmt.format(new Date(t * 1000));
+const dayMon = (t: number) => fmtDayMonth(t * 1000);
 
 // changeMarks draws a dashed line at each change on the VM's path, so a
 // latency step can be read against what changed just before it.

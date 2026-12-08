@@ -119,7 +119,8 @@ func parseLogin(in, domain string) (login, bool) {
 	if i := strings.LastIndex(u, `\`); i >= 0 {
 		u = u[i+1:]
 	}
-	if u == "" || strings.ContainsAny(u, "()*\\/,=+<>;\"\x00 ") {
+	// AD allows a space inside a sAMAccountName ("j doe"); the ends are trimmed.
+	if u == "" || strings.ContainsAny(u, "()*\\/,=+<>;\"\x00") {
 		return login{}, false
 	}
 	if name, suffix, ok := strings.Cut(u, "@"); ok {
@@ -129,6 +130,14 @@ func parseLogin(in, domain string) (login, bool) {
 		return login{bind: u, filter: "(userPrincipalName=" + ldap.EscapeFilter(u) + ")"}, true
 	}
 	return login{bind: u + "@" + domain, filter: "(sAMAccountName=" + ldap.EscapeFilter(u) + ")"}, true
+}
+
+// Sendable reports whether a sign-in would be sent to AD at all: a username
+// SANset can parse and a password that is not empty. Anything else is refused
+// before any bind, so it is not a guess and does not count towards lockout.
+func Sendable(username, password string) bool {
+	_, ok := parseLogin(username, "x")
+	return ok && password != ""
 }
 
 // nestedMember is AD's LDAP_MATCHING_RULE_IN_CHAIN: membership through nested groups.
@@ -244,6 +253,10 @@ func (l *LDAP) groupDN(c conn, g string) (string, error) {
 	f := ldap.EscapeFilter(g)
 	res, err := c.Search(ldap.NewSearchRequest(l.cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 10, false,
 		fmt.Sprintf("(&(objectClass=group)(|(cn=%s)(sAMAccountName=%s)))", f, f), []string{"dn"}, nil))
+	if ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded) {
+		// More than the 2 asked for: the name is ambiguous, not AD down.
+		return "", fmt.Errorf("%w: %q under %s; set it to its full DN", ErrGroupAmbiguous, g, l.cfg.BaseDN)
+	}
 	if err != nil {
 		return "", fmt.Errorf("auth: group search: %w", err)
 	}
@@ -388,7 +401,7 @@ func (s *Sessions) Parse(v string) (*Session, bool) {
 type Handler struct {
 	Check    Checker
 	Sessions *Sessions
-	// Lockout per api replica over 15 minutes; 0 = 3 per username, 20 per
+	// Lockout per api replica over 30 minutes; 0 = 1 per username, 20 per
 	// client address. Configure sets them from api.auth.
 	MaxFailures      int
 	MaxFailuresPerIP int
@@ -397,7 +410,7 @@ type Handler struct {
 
 	cmu      sync.RWMutex // guards the fields above after Configure
 	mu       sync.Mutex
-	failures map[string][]time.Time // "u:<user>" and "ip:<addr>", last 15 minutes
+	failures map[string][]time.Time // "u:<user>" and "ip:<addr>", last 30 minutes
 }
 
 // Configure applies api.auth while running: on, changed or off. Sessions stay
@@ -472,6 +485,20 @@ func (h *Handler) recent(key string, now time.Time) []time.Time {
 	}
 	return keep
 }
+
+// Attempt is attempt for other places that send a password to AD (the
+// Settings screen's test sign-in), so they share this replica's per-user and
+// per-address count with sign-in itself.
+func (h *Handler) Attempt(username, ip string) (ok bool, undo func()) {
+	return h.attempt(LockKey(username), ip)
+}
+
+// LockKey is the name failures are counted under: "CORP\JDoe",
+// "jdoe@corp.local" and "jdoe" are the same account.
+func LockKey(username string) string { return strings.ToLower(Username(username)) }
+
+// ClientIP is the address the request came from (see clientIP).
+func ClientIP(r *http.Request) string { return clientIP(r) }
 
 // attempt counts a sign-in as failed before AD is asked, so parallel
 // attempts cannot pass the limit. It reports false (nothing counted) when the
@@ -549,10 +576,20 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
-	user := strings.ToLower(Username(in.Username))
+	user := LockKey(in.Username)
+	if !Sendable(in.Username, in.Password) {
+		// Nothing goes to AD, so it is not counted (a typo cannot lock anyone out).
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Type your username and password."})
+		return
+	}
+	tries := readTries(r)
+	if tries.count(user, time.Now()) >= BrowserMaxFailures {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": tooMany})
+		return
+	}
 	ok, undo := h.attempt(user, clientIP(r))
 	if !ok {
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "Too many failed sign-ins. Try again in 15 minutes."})
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": tooMany})
 		return
 	}
 	var name string
@@ -565,8 +602,10 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case errors.Is(err, ErrBadCredentials):
-		// The attempt stays counted.
+		// The attempt stays counted, here and in the browser (all pods).
 		slog.Info("sign-in refused", "user", user, "reason", err.Error())
+		tries.add(user, time.Now())
+		tries.set(w, r)
 		time.Sleep(time.Second)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Wrong username or password, or you are not in the SANset group."})
 		return
@@ -589,10 +628,87 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	undo()
+	if tries.forget(user) {
+		tries.set(w, r)
+	}
 	slog.Info("signed in", "user", user, "admin", admin)
 	v, exp := sessions.IssueRole(user, name, admin)
 	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: v, Path: "/", Expires: exp, HttpOnly: true, Secure: secure(r), SameSite: http.SameSiteStrictMode})
 	writeJSON(w, http.StatusOK, map[string]string{"user": user, "name": name})
+}
+
+const tooMany = "Too many wrong passwords. Try again in 30 minutes, so Active Directory does not lock your account."
+
+// BrowserMaxFailures is how many wrong passwords one browser may send for a
+// username in 30 minutes, whichever api pod answers. The per-pod count is
+// lost when a pod restarts (a rolling upgrade starts 3 fresh ones); this
+// count travels with the browser, so a person retrying through an upgrade
+// stays below the site's AD lockout of 5.
+const BrowserMaxFailures = 3
+
+// triesCookie holds the browser's recent wrong passwords per username. It is
+// not signed: it can only refuse its own browser, never let one through.
+const triesCookie = "sanset_tries"
+
+type tries map[string][]int64 // username -> unix seconds
+
+func readTries(r *http.Request) tries {
+	t := tries{}
+	if c, err := r.Cookie(triesCookie); err == nil {
+		if b, err := base64.RawURLEncoding.DecodeString(c.Value); err == nil {
+			json.Unmarshal(b, &t)
+		}
+	}
+	return t
+}
+
+func (t tries) count(user string, now time.Time) int {
+	n := 0
+	for _, at := range t[user] {
+		if now.Sub(time.Unix(at, 0)) < failureWindow {
+			n++
+		}
+	}
+	return n
+}
+
+func (t tries) add(user string, now time.Time) {
+	for u, ts := range t { // drop old entries so the cookie stays small
+		keep := ts[:0]
+		for _, at := range ts {
+			if now.Sub(time.Unix(at, 0)) < failureWindow {
+				keep = append(keep, at)
+			}
+		}
+		if len(keep) == 0 {
+			delete(t, u)
+		} else {
+			t[u] = keep
+		}
+	}
+	if len(t) >= 8 && t[user] == nil {
+		return // a shared browser: the per-pod count still applies
+	}
+	t[user] = append(t[user], now.Unix())
+}
+
+func (t tries) forget(user string) bool {
+	if _, ok := t[user]; !ok {
+		return false
+	}
+	delete(t, user)
+	return true
+}
+
+func (t tries) set(w http.ResponseWriter, r *http.Request) {
+	c := &http.Cookie{Name: triesCookie, Path: "/api/login", HttpOnly: true, Secure: secure(r), SameSite: http.SameSiteStrictMode}
+	if len(t) == 0 {
+		c.MaxAge = -1
+	} else {
+		b, _ := json.Marshal(t)
+		c.Value, c.MaxAge = base64.RawURLEncoding.EncodeToString(b), int(failureWindow/time.Second)
+	}
+	http.SetCookie(w, c)
 }
 
 // Logout clears the cookie.

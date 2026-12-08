@@ -2,10 +2,11 @@ import "./storage.css";
 import "./fabric.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, bytes, enc, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
+import { api, bytes, enc, iopsShort, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { hasPlatform, usePresent } from "../components/present";
 
 const kindText: Record<Resource["Kind"], string> = { array: "Array pool", director: "FE director", port: "FE port", pool: "PowerFlex pool", aggr: "NetApp aggregate", isl: "ISL" };
 
@@ -37,9 +38,7 @@ function loadNormal(c: Consumer): string {
   return c.Unit === "%" ? `${c.IOPSNormal.toFixed(0)}%` : iops(c.IOPSNormal);
 }
 
-function iops(v: number): string {
-  return v >= 10000 ? `${(v / 1000).toFixed(0)}k` : v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v.toFixed(0);
-}
+const iops = iopsShort;
 
 /** "FA-1D … FA-8D (8)" for a long list of directors or ports. */
 function idText(id: string, kind: string): string {
@@ -84,12 +83,20 @@ export function NeighboursPage() {
     if (t) n.set("type", t); else n.delete("type");
     setSp(n, { replace: true });
   };
+  const present = usePresent();
   const q = useQuery({ queryKey: ["neighbours"], queryFn: ({ signal }) => api<NeighboursResp>("/api/neighbours", signal), refetchInterval: 60_000 });
   if (q.isPending) return <Loading what="shared resources" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
   const all = d.Resources ?? [];
   const pick = types.find((t) => t.key === type);
+  // Only what the site has: no "0 PowerFlex pools" where there is no PowerFlex.
+  const lookedAt = [
+    hasPlatform(present, "powermax") && `${num(d.Groups)} storage groups on ${num(d.Arrays)} arrays`,
+    hasPlatform(present, "powerflex") && `${num(d.Pools)} PowerFlex pools`,
+    hasPlatform(present, "netapp") && `${num(d.Aggrs ?? 0)} NetApp aggregates`,
+    hasPlatform(present, "mds") && `${num(d.ISLs ?? 0)} ISL ports`,
+  ].filter(Boolean).join(", ");
   const rs = pick ? all.filter((r) => pick.kinds.includes(r.Kind)) : all;
   const count = (kinds: Resource["Kind"][]) => all.filter((r) => kinds.includes(r.Kind)).length;
   const hurt = rs.reduce((a, r) => a + r.VictimsTotal, 0);
@@ -101,7 +108,7 @@ export function NeighboursPage() {
           <summary>How it's measured</summary>
           <p>Last 15 minutes. Grew: IOPS {d.IOPSJump}× its 7-day normal and 1,000 above it. Slowed: writes over {d.SlowMs} ms and {d.SlowRatio}× normal.</p>
           <p>
-            Looked at {num(d.Groups)} storage groups on {num(d.Arrays)} arrays, {num(d.Pools)} PowerFlex pools, {num(d.Aggrs ?? 0)} NetApp aggregates and {num(d.ISLs ?? 0)} ISL ports. Directors and ports come from zoning: the array ports each group's hosts are zoned to
+            Looked at {lookedAt}. Directors and ports come from zoning: the array ports each group's hosts are zoned to
             {d.Unmapped ? ` (${num(d.Unmapped)} groups not zoned to ESXi hosts count on their array only)` : ""}.
           </p>
           <p>Aggregate: its volumes, busy at 85% of its optimal point (Harvest headroom). ISL: the hosts on its switch zoned to a target on another switch; grew is their switch port use. SANset reads no FSPF routes, so every ISL of the switch counts.</p>
@@ -112,13 +119,13 @@ export function NeighboursPage() {
       <section className="pn st-bar" aria-label="Filters">
         <div className="seg sm" role="group" aria-label="Resource type">
           <button type="button" aria-pressed={!pick} onClick={() => setType("")}>All</button>
-          {types.map((t) => <button key={t.key} type="button" aria-pressed={pick?.key === t.key} onClick={() => setType(t.key)}>{t.label} <span className="muted">{count(t.kinds)}</span></button>)}
+          {types.filter((t) => hasPlatform(present, t.key === "fe" ? "powermax" : t.key)).map((t) => <button key={t.key} type="button" aria-pressed={pick?.key === t.key} onClick={() => setType(t.key)}>{t.label} <span className="muted">{count(t.kinds)}</span></button>)}
         </div>
       </section>
       {!rs.length && (
         <section className="pn nb-empty">
           <p>{pick ? `Nothing to do on ${pick.label} resources.` : "Nothing to do. No shared port, director, pool, aggregate or ISL is busy and slowing others."}</p>
-          <p className="note">Looked at {num(d.Groups)} storage groups on {num(d.Arrays)} arrays and {num(d.Pools)} PowerFlex pools.</p>
+          <p className="note">Looked at {lookedAt}.</p>
         </section>
       )}
       {rs.map((r) => <ResourceCard key={`${r.Kind}/${r.System}/${r.ID}`} r={r} />)}

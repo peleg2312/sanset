@@ -238,6 +238,9 @@ func TestParseLogin(t *testing.T) {
 		{"alice@", "", "", false},
 		{"a@b@c", "", "", false},
 		{"a)(cn=*", "", "", false},
+		{"j doe", "j doe@corp.local", "(sAMAccountName=j doe)", true}, // AD allows a space in a sAMAccountName
+		// Hebrew: bound as typed; the filter escapes the UTF-8 bytes (RFC 4515), which AD matches
+		{`CORP\יוסי`, "יוסי@corp.local", `(sAMAccountName=\d7\99\d7\95\d7\a1\d7\99)`, true},
 		{"*", "", "", false},
 	} {
 		lg, ok := parseLogin(tc.in, "corp.local")
@@ -301,7 +304,25 @@ func TestUPNSearch(t *testing.T) {
 	}
 }
 
+// sizeLimitDC answers the group search like AD when more groups match than asked for.
+type sizeLimitDC struct{ fakeDC }
+
+func (f *sizeLimitDC) Search(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	if strings.Contains(r.Filter, "objectClass=group") {
+		return &ldap.SearchResult{}, ldap.NewError(ldap.LDAPResultSizeLimitExceeded, errors.New("size limit exceeded"))
+	}
+	return f.fakeDC.Search(r)
+}
+
 func TestGroupErrors(t *testing.T) {
+	// Three or more groups with the name: AD stops at the size limit. That is
+	// an ambiguous name to fix in api.auth, not "cannot reach AD".
+	l := checker(nil, "SANset Users")
+	l.dial = func(context.Context, string) (conn, error) { return &sizeLimitDC{}, nil }
+	if _, err := l.Check(context.Background(), "alice", "pw"); !errors.Is(err, ErrGroupAmbiguous) {
+		t.Errorf("size limit: %v", err)
+	}
+
 	for _, tc := range []struct {
 		groups int
 		want   error
@@ -414,5 +435,90 @@ func TestSessionKeyReload(t *testing.T) {
 	v2, _ := s.Issue("alice", "Alice")
 	if _, ok := s.Parse(v2); !ok {
 		t.Error("new key cookie refused")
+	}
+}
+
+func TestLoginNotSentNotCounted(t *testing.T) {
+	// An empty password or a name SANset cannot parse never reaches AD, so it
+	// must not lock the person out of SANset for 30 minutes.
+	rs := &roleStub{}
+	h := &Handler{Check: rs, Sessions: sessions(t)}
+	login := func(user, pw string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"username":"`+user+`","password":"`+pw+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-Proto", "https")
+		rec := httptest.NewRecorder()
+		h.Login(rec, req)
+		return rec
+	}
+	for _, in := range [][2]string{{"a", ""}, {"", "pw"}, {"a)(cn=*", "x"}} {
+		if rec := login(in[0], in[1]); rec.Code != 401 {
+			t.Errorf("%v: %d", in, rec.Code)
+		}
+	}
+	if rs.calls != 0 {
+		t.Errorf("%d calls to AD", rs.calls)
+	}
+	if rec := login("a", "pw"); rec.Code != 200 {
+		t.Errorf("right password after empty ones: %d %s", rec.Code, rec.Body)
+	}
+	if rec := login("b", "x"); rec.Code != 401 {
+		t.Fatalf("wrong: %d", rec.Code)
+	}
+	if rec := login("b", "x"); rec.Code != 429 || !strings.Contains(rec.Body.String(), "30 minutes") {
+		t.Errorf("locked: %d %s (the lock lasts 30 minutes)", rec.Code, rec.Body)
+	}
+}
+
+func TestBrowserTriesAcrossPods(t *testing.T) {
+	// Each pod counts wrong passwords in memory, lost at a restart. The
+	// browser carries its own count, so retrying through a rolling upgrade
+	// (fresh pods) cannot reach AD's lockout of 5.
+	var jar []*http.Cookie
+	rs := &roleStub{}
+	login := func(h *Handler, user, pw string) int {
+		req := httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"username":"`+user+`","password":"`+pw+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-Proto", "https")
+		for _, c := range jar {
+			req.AddCookie(c)
+		}
+		rec := httptest.NewRecorder()
+		h.Login(rec, req)
+		for _, c := range rec.Result().Cookies() {
+			if c.Name != triesCookie {
+				continue
+			}
+			if c.Path != "/api/login" || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode {
+				t.Errorf("tries cookie flags: %+v", c)
+			}
+			jar = nil
+			if c.MaxAge > 0 {
+				jar = []*http.Cookie{c}
+			}
+		}
+		return rec.Code
+	}
+	pod := func() *Handler { return &Handler{Check: rs, Sessions: sessions(t)} }
+	sent := 0
+	for i := 0; i < 10; i++ { // a new pod every time: the worst rolling upgrade
+		if login(pod(), `CORP\\Alice`, "wrong") == 401 {
+			sent++
+		}
+	}
+	if sent != BrowserMaxFailures || rs.calls != BrowserMaxFailures {
+		t.Fatalf("wrong passwords sent to AD: %d (%d calls), want %d", sent, rs.calls, BrowserMaxFailures)
+	}
+	// Another user from the same browser is not affected; a right password clears the user's count.
+	if got := login(pod(), "bob", "pw"); got != 200 {
+		t.Errorf("bob: %d", got)
+	}
+	jar = nil
+	login(pod(), "carol", "wrong")
+	if got := login(pod(), "carol", "pw"); got != 200 {
+		t.Errorf("carol right password: %d", got)
+	}
+	if len(jar) != 0 {
+		t.Errorf("tries cookie kept after a good sign-in: %+v", jar)
 	}
 }

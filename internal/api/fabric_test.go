@@ -177,3 +177,27 @@ func TestAttachedLastSeen(t *testing.T) {
 		}
 	}
 }
+
+// A link that went down and came back within 15 minutes is not "Link down":
+// it is up now and is shown as a bounce. An empty port is never down.
+func TestLinkDown(t *testing.T) {
+	m := func(v float64) map[string]float64 { return map[string]float64{"sw/fc1/1": v} }
+	for _, tc := range []struct {
+		name          string
+		up, now, was  map[string]float64
+		used          bool
+		down, bounced bool
+	}{
+		{"down now, logins", m(0), m(0), m(1), true, true, false},
+		{"down now, was up today", m(0), m(0), m(1), false, true, false},
+		{"empty port, never up", m(0), m(0), m(0), false, false, false},
+		{"came back up", m(0), m(1), m(1), true, false, true},
+		{"up all the time", m(1), m(1), m(1), true, false, false},
+		{"no last value: the 15-minute minimum", m(0), nil, m(1), true, true, false},
+	} {
+		d, b := linkDown(tc.up, tc.now, tc.was, "sw/fc1/1", tc.used)
+		if d != tc.down || b != tc.bounced {
+			t.Errorf("%s: down %v bounced %v, want %v %v", tc.name, d, b, tc.down, tc.bounced)
+		}
+	}
+}
