@@ -12,3 +12,8 @@ export function appPath(a: HTMLAnchorElement): string | null {
   if (a.origin !== location.origin || (base && !a.pathname.startsWith(base))) return null;
   return a.pathname.slice(base.length) + a.search + a.hash;
 }
+
+/** Scroll behaviour for scrollIntoView: instant when the user asked the system for less motion
+ *  (CSS prefers-reduced-motion does not reach scrolls started from script). */
+export const smooth = (): ScrollBehavior =>
+  typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";

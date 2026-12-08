@@ -364,7 +364,7 @@ func briefBroke(in *briefIn, notes *[]string) []BriefItem {
 			switch c.Kind {
 			case "group":
 				groups = []string{c.Array + "/" + c.Group}
-			case "director", "array":
+			case "director", "array", "writepend", "srdf":
 				for _, g := range c.Members {
 					groups = append(groups, c.Array+"/"+g)
 				}

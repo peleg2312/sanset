@@ -106,6 +106,26 @@ jobs:
           grep -q 'mode: external' /tmp/bearer.yaml
           grep -q 'mode: builtin' /tmp/default.yaml
           ! helm template t deploy/helm/sanset -f deploy/helm/ci/external-values.yaml --set victoriametrics.external.bearerTokenKey=x 2>/dev/null
+      - name: upgrades (docs/upgrades.md)
+        run: |
+          # token Secret kept across upgrades, status read-only, host IP and token for the api
+          grep -q '^  name: t-upgrade$' /tmp/full.yaml
+          grep -q 'helm.sh/resource-policy: keep' /tmp/full.yaml
+          grep -q 'resourceNames: \[t-upgrade-status\]' /tmp/full.yaml
+          grep -q 'fieldPath: status.hostIP' /tmp/full.yaml
+          grep -q 'mountPath: /etc/sanset/upgrade, readOnly: true' /tmp/full.yaml
+          grep -q 'token_file: /etc/sanset/upgrade/token' /tmp/full.yaml
+          grep -q 'status_configmap: t-upgrade-status' /tmp/full.yaml
+          grep -q 'agent_port: 9440' /tmp/full.yaml
+          # the api keeps its service account for upgrades without the Settings screen
+          helm template t deploy/helm/sanset -n sanset --set api.settings.enabled=false > /tmp/nosettings.yaml
+          grep -q 'serviceAccountName: t-api' /tmp/nosettings.yaml
+          grep -q 'resourceNames: \[t-upgrade-status\]' /tmp/nosettings.yaml
+          ! grep -q 'name: t-api-settings' /tmp/nosettings.yaml
+          # and none of it when off
+          helm template t deploy/helm/sanset -n sanset --set upgrade.enabled=false --set api.settings.enabled=false > /tmp/noupgrade.yaml
+          ! grep -qE '^  name: t-upgrade$|HOST_IP|serviceAccountName: t-api|t-api-upgrade' /tmp/noupgrade.yaml
+          grep -q 'enabled: false' /tmp/noupgrade.yaml
       - name: rendered config is valid for sanset
         uses: actions/setup-go@v5
         with:
@@ -126,4 +146,27 @@ jobs:
               sleep $((try * 10))
             done
             echo "::error::image not found: $img"; exit 1
+          done
+  bundle:
+    # The bundle scripts, and a fake signed bundle checked with the real verifier (no docker, no downloads).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck deploy/bundle/*.sh
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@v4
+      - name: sign, verify, agent install, tampering
+        run: deploy/bundle/test-bundle.sh
+      - name: pinned Helm and k3s-selinux downloads exist (the bundle build fetches them)
+        run: |
+          pin() { sed -n "s/^$1=\${$1:-\(.*\)}$/\1/p" deploy/bundle/build.sh; }
+          hv=$(pin HELM_VERSION); tag=$(pin K3S_SELINUX_TAG); rpm=$(pin K3S_SELINUX_RPM)
+          test -n "$hv" && test -n "$tag" && test -n "$rpm"
+          for url in "https://get.helm.sh/helm-$hv-linux-amd64.tar.gz.sha256sum" \
+            "https://github.com/k3s-io/k3s-selinux/releases/download/$tag/k3s-selinux-$rpm.el8.noarch.rpm" \
+            "https://github.com/k3s-io/k3s-selinux/releases/download/$tag/k3s-selinux-$rpm.el9.noarch.rpm"; do
+            curl -fsSIL --retry 3 -o /dev/null "$url" && echo "ok $url" || { echo "::error::not found: $url"; exit 1; }
           done

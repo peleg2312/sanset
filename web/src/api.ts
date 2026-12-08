@@ -285,14 +285,15 @@ export type HopHealth = {
 };
 export type SlowVM = Measure & { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; Fabrics: number; Cause: string; App?: string };
 // A root cause on Home: director (busy PowerMax front end), array (several slow groups), group, pool (PowerFlex),
-// aggr (ONTAP aggregate), fabric (slow-drain or busy host ports), host (VMs slow, storage normal).
-export type CauseKind = "director" | "array" | "group" | "pool" | "aggr" | "fabric" | "host";
+// aggr (ONTAP aggregate), fabric (slow-drain or busy host ports), host (VMs slow, storage normal),
+// writepend (PowerMax cache near its write-pending limit), srdf (SRDF/S write time; Group is the RDF group).
+export type CauseKind = "director" | "writepend" | "srdf" | "array" | "group" | "pool" | "aggr" | "fabric" | "host";
 export type Cause = Measure & {
   Key: string; Kind: CauseKind; Platform?: string; Array: string; Group: string; Host: string;
-  Busy?: number; Items?: string[]; Rebuilding?: boolean; Members?: string[]; Objects?: number; Hosts?: number; VMsOn?: number;
+  Busy?: number; Items?: string[]; Rebuilding?: boolean; Pending?: number; RDFTime?: number; Remote?: string; Members?: string[]; Objects?: number; Hosts?: number; VMsOn?: number;
   VMs: string[] | null; Count: number;
 };
-export type ArrayHealth = { Array: string; IOPS: number; Groups: number; SlowGroups: number; Worst: string; WorstNow: number | null; Ratio: number; Busy?: number; Cause?: "director" | "array" | "group" };
+export type ArrayHealth = { Array: string; IOPS: number; Groups: number; SlowGroups: number; Worst: string; WorstNow: number | null; Ratio: number; Busy?: number; Cause?: "director" | "writepend" | "srdf" | "array" | "group" };
 export type Estate = {
   SlowMs: number; SlowRatio: number; Slow: SlowVM[] | null; SlowTotal: number; Causes: Cause[] | null;
   /** Slow in Aria but not in the vCenter exports (unread export, other name): not in SlowTotal, cannot be listed. */
@@ -417,7 +418,7 @@ export type PlanVM = { VC: string; Name: string; Host: string; Cluster: string; 
 export type PlanLUN = { NAA: string; Verdict: string; Reason: string };
 export type PlanCheck = {
   N: number; Text: string; Action: string; Targets: PlanTarget[] | null; Unknown?: string[];
-  Verdict: "safe" | "check" | "stop" | "unknown"; Finding: string; VMs?: PlanVM[]; VMsTotal?: number; OnePath?: number; LUNs?: PlanLUN[];
+  Verdict: "safe" | "check" | "stop" | "unknown"; PFVerdict?: string; Finding: string; VMs?: PlanVM[]; VMsTotal?: number; OnePath?: number; LUNs?: PlanLUN[];
 };
 export type PlanResp = { Steps: PlanCheck[] | null; Together?: PlanCheck; Summary: string[]; ParsedBy: string; Note?: string; Ms: number };
 export type NetAppVol = {
