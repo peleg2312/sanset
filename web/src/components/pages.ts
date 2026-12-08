@@ -27,6 +27,7 @@ export const sections: Section[] = [
       { path: "/health", label: "Health scores", icon: "health", purpose: "One score per array, switch and host, worst first." },
       { path: "/neighbours", label: "Noisy neighbours", icon: "neighbours", purpose: "Who is using too much of a shared port or pool, and who suffers." },
       { path: "/replication", label: "Replication", icon: "replication", purpose: "Is SRDF and SnapMirror in sync, and are snapshots piling up?" },
+      { path: "/ransomware", label: "Ransomware signals", icon: "ransomware", purpose: "Storage groups whose data suddenly stopped compressing, and which NetApp SAN volumes have ransomware protection." },
     ],
   },
   {
@@ -45,6 +46,7 @@ export const sections: Section[] = [
     pages: [
       { path: "/history", label: "What changed", icon: "history", purpose: "Every change in zoning, masking, logins and firmware, by time." },
       { path: "/change", label: "Check a change", icon: "change", purpose: "Before you change something, see what it would touch." },
+      { path: "/advisories", label: "Advisories", icon: "advisories", purpose: "Vendor advisories, known bugs and end-of-support dates that hit the versions you run." },
       { path: "/impact", label: "Maintenance impact", icon: "impact", purpose: "What loses its path if you take down a switch, port, FI, array port, director or host." },
     ],
   },

@@ -1,0 +1,20 @@
+/* Advisories and Ransomware signals pages (AdvisoriesPage.tsx, RansomwarePage.tsx). */
+.adv-pack { padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; font-size: 13.5px; }
+.adv-pack p { margin: 0; }
+.adv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.adv-tbl td, .adv-hits td { vertical-align: top; }
+.adv-tbl th:nth-child(1) { width: 92px; }
+.adv-tbl th:nth-child(2) { width: 22%; }
+.adv-row { cursor: pointer; }
+.adv-row:hover td { background: var(--sand-2, #faf6f1); }
+.adv-detail > td { background: var(--sand-2, #faf6f1); padding: 8px 16px 12px; font-size: 13.5px; }
+.adv-detail p { margin: 4px 0 8px; }
+.adv-hits { background: #fff; }
+.adv-docs > .ph { border: 0; padding: 14px 2px 6px; }
+.adv-doc { padding: 0 0 10px; }
+.adv-doc .ph h3 { font-size: 14px; font-weight: 600; margin: 0; }
+.adv-doc > p, .adv-doc > .adv-draft, .adv-doc > .adv-actions, .adv-doc > .adv-edit, .adv-doc > pre { margin: 8px 16px 0; }
+.adv-draft p { margin: 4px 0; font-size: 13.5px; }
+.adv-text { white-space: pre-wrap; font-size: 12.5px; background: var(--sand-2, #faf6f1); border-radius: 8px; padding: 10px 12px; max-height: 320px; overflow: auto; }
+.adv-edit textarea { width: 100%; font-size: 12.5px; padding: 8px 10px; resize: vertical; margin-bottom: 6px; }
+.rw-gaps { margin: 0; padding: 10px 16px 12px 32px; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }
