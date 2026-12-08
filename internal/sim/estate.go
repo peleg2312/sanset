@@ -113,6 +113,9 @@ type Estate struct {
 	// PFNoBulk makes every PowerFlex gateway answer 404 to the bulk
 	// statistics query, like gateways that only take the per-type form.
 	PFNoBulk bool
+	// PFGen2 makes PowerFlex systems answer like 5.x (Gen2, erasure coding,
+	// /dtapi metrics): "" none, "some" one in three (pflex-03, -06, ...), "all".
+	PFGen2 string
 
 	nextDev []int       // last device number per array
 	ocpDev  [][]*Device // cluster -> PV -> PowerMax device (placeOCP)

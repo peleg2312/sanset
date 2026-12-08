@@ -58,10 +58,12 @@ a { color: var(--ink); }
 /* 100vh less the header (62 px) and its hairline, so short pages leave no band under the nav. */
 .shell { display: flex; min-height: calc(100vh - 63px); }
 .nav { flex: 0 0 228px; padding: 8px 10px 12px; display: flex; flex-direction: column; gap: 0; border-right: 1px solid var(--line); background: var(--sand-2); }
-/* The nav stays in view while a long page scrolls (the header scrolls away), with its own scroll on short screens. */
+/* The nav stays in view while a long page scrolls (the header scrolls away), with its own scroll on short screens.
+   Its height leaves out the part of the header still on screen (--nav-off, set in Layout), so its last item
+   (Settings) is always reachable. No overscroll containment: past the nav's end the wheel moves the page. */
 @media (min-width: 1101px) {
   .shell { background: linear-gradient(to right, var(--sand-2) 227px, var(--line) 227px 228px, transparent 228px); }
-  .nav { position: sticky; top: 0; align-self: flex-start; max-height: 100vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .nav { position: sticky; top: 0; align-self: flex-start; max-height: calc(100vh - var(--nav-off, 0px)); overflow-y: auto; scrollbar-width: thin; }
 }
 .nav .grp { font-size: 10.5px; line-height: 14px; font-weight: 600; color: var(--muted); padding: 10px 10px 3px; text-transform: uppercase; letter-spacing: .05em; }
 .nav .grp:first-child { padding-top: 4px; }

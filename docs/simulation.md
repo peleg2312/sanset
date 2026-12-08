@@ -138,6 +138,10 @@ stays fast when most of what it shows is a problem (`internal/sim/badday.go`):
 - About 2% of host switch ports slow drain (TxWait ~30%, credit loss, timeout
   discards, Tx credit zero); about 1% of host HBAs flap (logged in every other 5 minutes).
 - One PowerFlex system in four rebuilding (rebuild traffic, slow volumes and SDS disks).
+
+`-pflex-gen2 some` (or `all`) makes one PowerFlex system in three (pflex-03, -06, ...) answer like 5.x:
+`genType` "EC", storage nodes, device groups, NVMe/TCP hosts, `querySelectedStatistics` refused, numbers from
+`/dtapi/rest/v1/metrics/query` (docs/powerflex.md, "PowerFlex 5.x"). Same volumes and load as the Gen1 systems.
 - One ONTAP cluster in three with a hot aggregate: slow LUNs, busy disk delay
   center, FC target ports near full (the fake Harvest exporters now also serve
   RestPerf numbers: LUN latency and ops, delay centers, fcp, headroom).

@@ -1,7 +1,8 @@
 // Package powerflex reads PowerFlex (ScaleIO) systems through the gateway
 // REST API: hourly inventory (system, pools, volumes, SDCs and their
 // mappings) and 5-minute volume and pool statistics in one
-// querySelectedStatistics call. GET only, plus POST to login and that query.
+// querySelectedStatistics call (5.x: /dtapi metrics query, gen2.go). GET only,
+// plus POST to login and those read-only queries.
 package powerflex
 
 import (
@@ -43,13 +44,17 @@ type Client struct {
 	// perType: the bulk statistics query was refused (404/400) and the
 	// per-type query worked: use per-type from now on.
 	perType bool
+	// gen2: the system is PowerFlex 5.x (set by ReadInventory): numbers come
+	// from /dtapi. noPoolActivity: the assumed pool activity metric names
+	// were refused (400), so they are no longer asked.
+	gen2, noPoolActivity bool
 }
 
 // New builds a client. transport is nil outside tests.
 func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 	c := &Client{src: src}
 	var err error
-	posts := []string{pathLogin4, pathQuery} // login, and read-only statistics queries
+	posts := []string{pathLogin4, pathQuery, pathMetrics} // login, and read-only statistics queries
 	for _, t := range statTypes {
 		posts = append(posts, pathTypeQuery(t))
 	}

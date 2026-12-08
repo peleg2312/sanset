@@ -459,20 +459,37 @@ func ReportChecks(r *Report) []Check {
 		case v == "":
 		case !ok:
 			out = append(out, Check{"powerflex version", Warn, v + ": cannot read the version"})
-		case a >= 5:
-			out = append(out, Check{"powerflex version", Warn, v + ": 5.x is the Gen2 architecture, not supported (tested 3.5 to 4.6)"})
+		case a >= 6:
+			out = append(out, Check{"powerflex version", Warn, v + ": newer than 5.x, not tested"})
+		case a == 5:
+			out = append(out, Check{"powerflex version", OK, fmt.Sprintf("%s (generation 2, %d.%d: /dtapi metrics; see the 5.x checks below)", v, a, b)})
 		case verLess(a, b, 0, 3, 5, 0):
 			out = append(out, Check{"powerflex version", Warn, v + ": below 3.5, not tested"})
 		default:
 			out = append(out, Check{"powerflex version", OK, fmt.Sprintf("%s (generation 1, %d.%d)", v, a, b)})
 		}
+		gen2 := strings.HasPrefix(r.Notes["generation"], "Gen2")
+		stat := "bulk querySelectedStatistics"
+		if gen2 {
+			stat = "5.x /dtapi metrics query"
+		}
 		for _, s := range r.Steps {
 			if s.Name == "statistics" {
 				if s.Err != "" {
-					out = append(out, Check{"bulk querySelectedStatistics", Warn, "failed: " + s.Err})
+					out = append(out, Check{stat, Warn, "failed: " + s.Err})
 				} else {
-					out = append(out, Check{"bulk querySelectedStatistics", OK, fmt.Sprintf("%d objects in %d calls", s.Objects, s.Calls)})
+					out = append(out, Check{stat, OK, fmt.Sprintf("%d objects in %d calls", s.Objects, s.Calls)})
 				}
+			}
+		}
+		// 5.x: the units and names SANset assumes (internal/sources/powerflex/gen2.go).
+		for _, k := range []string{"5.x capacity unit", "5.x volume metrics", "5.x pool activity", "5.x node disk latency", "5.x latency sample", "5.x NVMe hosts"} {
+			if v, ok := r.Notes[k]; ok {
+				st := OK
+				if strings.HasPrefix(v, "CHECK") || strings.HasPrefix(v, "missing") {
+					st = Warn
+				}
+				out = append(out, Check{k, st, v})
 			}
 		}
 		return out
