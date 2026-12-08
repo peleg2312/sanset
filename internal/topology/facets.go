@@ -259,7 +259,9 @@ func (ft *FacetTable) Filter(f FacetFilter) Facets {
 		// Arrays' VMs: with the vCenter and cluster.
 		if (f.VC == "" || c.vc == f.VC) && (f.Cluster == "" || c.cluster == f.Cluster) {
 			for a, n := range c.arrVMs {
-				arrVMs[a] += n
+				if a >= 0 { // -1: LUNs on no known array
+					arrVMs[a] += n
+				}
 			}
 		}
 		// vCenters: with the array and cluster.
