@@ -195,3 +195,34 @@
 .up-nodes td, .up-hist td { font-size: 13.5px; }
 .up-back { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; font-size: 13px; }
 .up code { font-size: 12.5px; background: var(--sand-2); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
+/* Settings > Brain (SettingsBrain.tsx) */
+.br-pad { margin: 0; padding: 6px 16px; }
+.br-tok { padding-top: 4px; }
+.br-tok .note, .br-tok .err { grid-column: 1 / -1; margin: 0; }
+.br-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-weight: 400; }
+.br-row .inp { flex: 0 1 260px; }
+.br-ask .set-sw[aria-checked="true"] { background: var(--ink); border-color: var(--ink); }
+.br-res li { grid-template-columns: 18px minmax(0, 160px) 1fr; }
+.br-warn { color: var(--warning); font-size: 13.5px; }
+.br-facts { display: flex; flex-wrap: wrap; gap: 6px 36px; margin: 0; padding: 10px 16px 4px; }
+.br-facts div { display: flex; flex-direction: column; gap: 2px; }
+.br-facts dt { font-size: 12px; color: var(--muted); }
+.br-facts dd { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.br-commit { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin: 0; padding: 8px 16px 14px; font-size: 13.5px; }
+.br-lay { margin: 0 0 6px; }
+.br-tbl td { padding: 6px 10px; font-size: 13.5px; vertical-align: top; }
+.br-tbl th { position: static; }
+.br-tbl tr.off td:not(:first-child) { color: var(--muted); }
+.br-sub { font-size: 12px; margin-top: 2px; max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.br-url { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.br-num { width: 72px; text-align: right; }
+.br-stats { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; }
+.br-stats .br-sub { flex-basis: 100%; }
+.br-cmd { white-space: pre-wrap; word-break: break-all; }
+.br-files { list-style: none; margin: 0; padding: 4px 16px 10px; }
+.br-files li { border-bottom: 1px solid var(--line-2); font-size: 13.5px; }
+.br-files li:last-child { border-bottom: 0; }
+.br-files summary { cursor: pointer; padding: 7px 0; }
+.br-files summary .muted { margin-left: 4px; }
+.br-path { margin-left: 8px; font-size: 12px; color: var(--muted); }
+.br-text { margin: 0 0 10px; padding: 10px 12px; max-height: 420px; overflow: auto; background: var(--sand-2); border: 1px solid var(--line); border-radius: 8px; font: 12.5px/1.5 var(--mono); white-space: pre-wrap; }

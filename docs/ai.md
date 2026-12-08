@@ -83,6 +83,9 @@ brain to start with SANset for VM, LUN and "what breaks" questions and only
 then drill into one box with powermax-mcp, powerflex-mcp, mds-mcp or ucsc-mcp.
 Copy it to the team's `skills/sanset-triage/`.
 
+SANset can also read the brain itself, from its GitLab repository, and give
+Ask SANset the team's skills, notes and read-only MCP servers: docs/brain.md.
+
 ## 2. Ask SANset (in the UI)
 
 **Ask SANset** (left menu) takes questions in plain words. With a model set

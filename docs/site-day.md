@@ -32,6 +32,15 @@ grep -rniE '<domain>|<site name>|<a known host>|<a known VM>' /tmp/sanset-site-d
 
 # 4. Topology from the real exports (also no writes to any source).
 sanset topology -kuparashit <kuparashit dir> -out /tmp/topology.db
+
+# 5. The team brain (with a brain: section and the token in its token_file).
+#    Two GitLab GETs (branch head, archive), then initialize + tools/list once
+#    per usable MCP server. Prints the layout SANset found (plugin folder,
+#    plugin.json, .mcp.json, hooks.json, team.json, skill/agent/doc folders),
+#    counts per kind, the hooks, each MCP server with usable or why not, and
+#    per server the offered tools and the hidden ones with the reason. Tokens
+#    are never printed. -no-mcp asks GitLab only.
+sanset probe brain -config site.yaml > /tmp/probe-brain.txt
 ```
 
 Options: `-kuparashit DIR` and `-vm URL` override the config. `-no-extra` skips the few extra calls of the site checks. `-capture-kb 256` caps each file.

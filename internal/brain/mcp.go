@@ -342,6 +342,16 @@ func (c *MCPClient) rpc(ctx context.Context, method string, params any) (json.Ra
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	// A busy answer or the breaker may have come while this call waited
+	// for a slot: it is not sent then.
+	c.mu.Lock()
+	now := time.Now()
+	paused, open := now.Before(c.pause), now.Before(c.openUntil)
+	c.mu.Unlock()
+	if paused || open {
+		c.refused.Add(1)
+		return nil, fmt.Errorf("brain server %s answered busy or failed just now; SANset is not asking it again yet", c.Name)
+	}
 	c.calls.Add(1)
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()

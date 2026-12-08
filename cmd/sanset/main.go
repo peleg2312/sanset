@@ -52,6 +52,7 @@ const usage = `sanset %s: offline SAN path and latency explorer
 Usage:
   sanset probe     -config FILE [-source NAME] [-format text|markdown|json]
                    [-capture DIR] [-kuparashit DIR] [-vm URL]   (site day: docs/site-day.md)
+  sanset probe brain -config FILE [-no-mcp]   (the team brain in GitLab and its MCP servers)
   sanset topology  -kuparashit DIR [-inventory DIR] [-out topology.db]
   sanset collector -config FILE
   sanset api       -config FILE
@@ -116,6 +117,9 @@ type prober interface {
 }
 
 func runProbe(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "brain" {
+		return runProbeBrain(ctx, args[1:], out)
+	}
 	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
 	cfgPath := fs.String("config", "/etc/sanset/config.yaml", "config file")
 	only := fs.String("source", "", "probe only this source name (or kuparashit, harvest)")

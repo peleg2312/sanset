@@ -350,7 +350,7 @@ func (r *Runtime) Client(name string) (*MCPClient, error) {
 
 // UsableServers names the servers Ask may call.
 func (r *Runtime) UsableServers() []string {
-	var out []string
+	out := []string{}
 	for _, v := range r.Servers() {
 		if v.Use {
 			out = append(out, v.Name)

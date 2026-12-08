@@ -6,7 +6,7 @@ import { LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
 import { Purpose } from "../components/Purpose";
 import { causeName } from "../components/Causes";
-import { api, arrayLabel, fmtTime, latState, ms, num, postJSON, ratio, slowCount, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
+import { api, arrayLabel, fmtTime, latState, ms, num, postJSON, ratio, slowCount, type AIBrain, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
 
 type Entry = { q: string; a?: AskAnswer; err?: string };
 
@@ -15,6 +15,7 @@ const toolName: Record<string, string> = {
   diagnose_vm: "VM diagnosis", vm_latency: "VM latency history", list_vms: "VM list", host: "host", lun: "LUN", list_luns: "LUN list",
   impact: "maintenance impact", fabric_health: "fabric health", capacity: "pool capacity", capacity_by_owner: "capacity by owner",
   reclaim: "reclaim", check_change: "change plan check", openshift_volumes: "OpenShift volumes", sources: "sources",
+  brain_skill: "team skill", brain_search: "team notes", brain_read: "team note", brain_tools: "brain server tools", brain_call: "brain server",
 };
 
 /** Lines starting with "- " or "* " become a list; the rest stay paragraphs. */
@@ -121,6 +122,14 @@ function RightNow({ onAsk }: { onAsk: (q: string) => void }) {
   );
 }
 
+/** The team brain Ask SANset draws on, one line; opens Settings > Brain. */
+function BrainChip({ b }: { b: AIBrain }) {
+  const servers = b.Servers ?? [];
+  const parts = [`Brain: ${b.Project || b.Name}`, `${num(b.Skills)} skill${b.Skills === 1 ? "" : "s"}`, `${num(b.Notes)} note${b.Notes === 1 ? "" : "s"}`];
+  if (servers.length) parts.push(`server${servers.length === 1 ? "" : "s"} ${servers.join(", ")}`);
+  return <Link to="/settings?tab=brain" className="ask-brain" title={b.Commit ? `Commit ${b.Commit.slice(0, 8)}` : undefined}>{parts.join(" · ")}</Link>;
+}
+
 /** Ask SANset: questions in plain words, answered from SANset's own read-only data. */
 export function AskPage() {
   const st = useQuery({ queryKey: ["ai"], queryFn: ({ signal }) => api<AIStatus>("/api/ai", signal), staleTime: Infinity });
@@ -176,6 +185,7 @@ export function AskPage() {
         <div>
           <h1>Ask SANset<small title={model ? `Answers by ${model}` : "No AI model set up: SANset answers common questions itself"}>{model ?? "built-in answers"}</small></h1>
           {empty && <Purpose />}
+          {st.data?.Brain && <BrainChip b={st.data.Brain} />}
         </div>
         {!empty && <button type="button" className="btn sm" onClick={() => { setLog([]); setQ(""); }} disabled={ask.isPending}>New question</button>}
       </div>
