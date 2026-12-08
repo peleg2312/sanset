@@ -60,6 +60,7 @@ type Brief struct {
 	Checks   []BriefItem
 	ChecksN  int // new findings in the window
 	Stale    []BriefItem
+	StaleN   int // stale lines before the cut to briefMaxRows
 	// Events are ONTAP EMS storage events raised in the window or still
 	// active (Harvest, docs/ems.md), worst first; EventsN counts them all.
 	Events  []BriefItem
@@ -368,7 +369,7 @@ func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	}
 	b.Surges = briefSurges(in)
 	b.Checks, b.ChecksN = briefChecks(in, &b.Notes)
-	b.Stale = briefStale(in)
+	b.Stale, b.StaleN = briefStaleN(in)
 	b.Events, b.EventsN = briefEvents(in)
 	b.Logs = briefLogs(in, &b.Notes)
 	b.Expiring = []BriefItem{}
@@ -684,8 +685,16 @@ func briefRunway(in *briefIn, notes *[]string) []BriefItem {
 		*notes = append(*notes, "Capacity: "+errText(in.capErr))
 		return out
 	}
+	// Full now first (95% or more, as Home's "pools full"): a full pool does not
+	// grow, so it has no days left and the list said "No pool fills within 30 days".
+	for _, p := range in.capa.Pools {
+		if p.Total > 0 && p.Used/p.Total >= poolFullCrit {
+			out = append(out, BriefItem{Text: fmt.Sprintf("%s %s pool %s is full (%.0f%% used)", p.Platform, p.Array, p.Name, 100*p.Used/p.Total),
+				Level: "crit", Link: "/capacity?pool=" + url.QueryEscape(p.Platform+"/"+p.Array+"/"+p.Name), Open: true})
+		}
+	}
 	for _, p := range in.capa.Pools { // sorted by days left
-		if p.DaysLeft == nil || *p.DaysLeft >= runwayCrit {
+		if p.DaysLeft == nil || *p.DaysLeft >= runwayCrit || p.Total > 0 && p.Used/p.Total >= poolFullCrit {
 			continue
 		}
 		out = append(out, BriefItem{Text: fmt.Sprintf("%s %s pool %s full in %.0f days (%.0f%% used)", p.Platform, p.Array, p.Name, *p.DaysLeft, 100*p.Used/max(p.Total, 1)),
@@ -764,14 +773,24 @@ func briefChecks(in *briefIn, notes *[]string) ([]BriefItem, int) {
 
 // briefStale: sources stale now, and those stale for a while in the window.
 func briefStale(in *briefIn) []BriefItem {
+	out, _ := briefStaleN(in)
+	return out
+}
+
+// briefStaleN is briefStale and how many lines there are before the cut.
+// Sources with no pull recorded yet come after the stale ones, and three or
+// more fold into one line (a fresh install, or no vmagent scraping the
+// collector: 45 lines of "has not reported yet", 6 shown, no count).
+func briefStaleN(in *briefIn) ([]BriefItem, int) {
 	out := []BriefItem{}
+	var notYet []BriefItem
 	seen := map[string]bool{}
 	if in.fresh != nil {
 		for _, a := range in.fresh.Sources {
 			k := a.Type + "/" + a.Name
 			if !a.Stale && a.LastSuccess == nil { // no pull recorded yet: not "answered"
 				seen[k] = true
-				out = append(out, BriefItem{Text: srcLabel(a.Label, a.Name) + " has not reported yet", Level: "warn", Link: "/sources", Open: true})
+				notYet = append(notYet, BriefItem{Text: srcLabel(a.Label, a.Name) + " has not reported yet", Level: "warn", Link: "/sources", Open: true})
 				continue
 			}
 			if !a.Stale {
@@ -788,6 +807,10 @@ func briefStale(in *briefIn) []BriefItem {
 			out = append(out, it)
 		}
 	}
+	if len(notYet) >= 3 {
+		notYet = []BriefItem{{Text: briefN(len(notYet), "source has", "sources have") + " not reported yet", Level: "warn", Link: "/sources?status=unknown", Open: true}}
+	}
+	out = append(out, notYet...)
 	for _, k := range slices.Sorted(mapKeys(in.srcGaps)) {
 		if seen[k] {
 			continue
@@ -802,7 +825,7 @@ func briefStale(in *briefIn) []BriefItem {
 				Start: unixPtr(sp.Start), End: unixPtr(sp.End + 300)})
 		}
 	}
-	return out[:min(len(out), briefMaxRows)]
+	return out[:min(len(out), briefMaxRows)], len(out)
 }
 
 // briefTodoList: the top 3 things to do today, most urgent first.

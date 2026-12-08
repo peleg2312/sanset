@@ -820,7 +820,13 @@ func diagVerdict(d *Diagnosis) Verdict {
 					"Find which VMs drive the extra IOPS (LUN page).",
 					"Check whether it is a scheduled job (the heatmap shows if it repeats).")
 			} else {
-				set("group", "pmax-group", fmt.Sprintf("Storage group %s is slow, and nothing else on the path is", it.Name),
+				title := fmt.Sprintf("Storage group %s is slow, and nothing else on the path is", it.Name)
+				if fe, _ := hopBad(d, "fe"); fe != nil {
+					title = fmt.Sprintf("Storage group %s is slow", it.Name)
+				} else if pool, _ := hopBad(d, "pool"); pool != nil {
+					title = fmt.Sprintf("Storage group %s is slow", it.Name)
+				}
+				set("group", "pmax-group", title,
 					fmt.Sprintf("%s %s%s, with normal IOPS. %s", resp, msText(c.Now), againstNorm(c.Normal), othersOK(d))+largeIOText(findCheck(it, "I/O size")),
 					"Check the group in Unisphere: snapshots (SnapVX), compression, devices added lately.",
 					"Open the LUN page for the busiest LUNs: one hot LUN can slow a group.")
@@ -1254,11 +1260,60 @@ func worst(cs []Check) string {
 }
 
 // othersOK is the line that clears the rest of a PowerMax path: the fabric only when its switch ports were read.
+// A part that is over a limit is named instead of cleared (the pool's cache write pending at 87% with slow
+// reads too was "Front end, pool and fabric are within limits").
 func othersOK(d *Diagnosis) string {
-	if hopsRead(d, "host-port", "array-port") {
-		return "Front end, pool and fabric are within limits."
+	var ok, off []string
+	for _, p := range []struct{ name, key string }{{"front end", "fe"}, {"pool", "pool"}} {
+		if it, c := hopBad(d, p.key); it != nil {
+			off = append(off, fmt.Sprintf("%s %s %s", it.Name, lowerFirst(c.Label), valText(c.Now, c.Unit)))
+		} else {
+			ok = append(ok, p.name)
+		}
 	}
-	return "Front end and pool are within limits; the switch ports are not read."
+	fabric := hopsRead(d, "host-port", "array-port")
+	if fabric {
+		ok = append(ok, "fabric")
+	}
+	var b strings.Builder
+	switch len(ok) {
+	case 0:
+	case 1:
+		b.WriteString(strings.ToUpper(ok[0][:1]) + ok[0][1:] + " is within limits")
+	default:
+		b.WriteString(strings.ToUpper(ok[0][:1]) + strings.Join(ok[:len(ok)-1], ", ")[1:] + " and " + ok[len(ok)-1] + " are within limits")
+	}
+	if !fabric {
+		if b.Len() > 0 {
+			b.WriteString("; ")
+		}
+		b.WriteString("the switch ports are not read")
+	}
+	if len(off) > 0 {
+		if b.Len() > 0 {
+			b.WriteString("; ")
+		}
+		b.WriteString("also over its limit: " + strings.Join(off, ", "))
+	}
+	return b.String() + "."
+}
+
+// hopBad is the first item of a hop with a check over its limit ("bad"), and that check.
+func hopBad(d *Diagnosis, key string) (*DiagItem, *Check) {
+	for i := range d.Hops {
+		if d.Hops[i].Key != key {
+			continue
+		}
+		for j := range d.Hops[i].Items {
+			it := &d.Hops[i].Items[j]
+			for k := range it.Checks {
+				if it.Checks[k].State == "bad" {
+					return it, &it.Checks[k]
+				}
+			}
+		}
+	}
+	return nil, nil
 }
 
 // hopsRead says whether any check of the given hops has a number: a hop with

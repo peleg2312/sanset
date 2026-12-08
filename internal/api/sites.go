@@ -152,9 +152,11 @@ func (h *FabricHealth) atSite(site string) *FabricHealth {
 	out.Sides = h.siteSides[site]
 	out.Maps = map[string][]PortCell{}
 	out.MapCounts = map[string]map[string]int{}
+	out.PortsSeen = 0 // the site's ports, not every port ("6 switches · 6,456 ports")
 	for sw, m := range h.Maps {
 		if h.swSite[sw] == site {
 			out.Maps[sw], out.MapCounts[sw] = m, h.MapCounts[sw]
+			out.PortsSeen += len(m)
 		}
 	}
 	out.Problems = onSite(h.Problems, site, func(p ProblemPort) string { return h.swSite[p.Switch] })

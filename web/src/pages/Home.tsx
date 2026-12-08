@@ -470,7 +470,8 @@ export function Home() {
     : est.error ? ["warn", "No problems found, latency unknown"]
     : !noLat ? ["ok", "All normal"] : ["none", "No problems found, no latency source"];
   const fresh = lateSrc.length ? <span className="warn">{num(lateSrc.length)} source{lateSrc.length > 1 ? "s" : ""} {lateSrc.some((x) => x.Status === "failing") ? "late or failing" : "late"}</span>
-    : unread.length ? `${num(unread.length)} source${unread.length > 1 ? "s" : ""} not reported yet`
+    // A source with no pull recorded (first minutes, or no vmagent scraping the collector) is not "on time".
+    : unread.length ? <span title="No pull recorded yet: see Sources">{num(unread.length)} source{unread.length > 1 ? "s" : ""} not reported yet</span>
     : src.data ? "every source on time" : "";
 
   // Layer cards: one per part of the SAN the site has.
@@ -509,7 +510,9 @@ export function Home() {
     arr && <LayerCard key="cap" title="Capacity" to="/capacity" pending={cap.isPending}
       figs={[
         [num(fullPools.length), `pool${fullPools.length === 1 ? "" : "s"} full`, tone(fullPools.length, "crit")],
-        soonest ? [`${Math.round(soonest.DaysLeft!)} d`, "to next full pool", soonest.DaysLeft! < 90 ? "crit" : "none"] : ["–", "none filling up"],
+        soonest ? [`${Math.round(soonest.DaysLeft!)} d`, "to next full pool", soonest.DaysLeft! < 90 ? "crit" : "none"]
+          // Pools with under 7 days of history have no trend: not "none filling up" (a fresh install, every pool).
+          : (cap.data?.Pools ?? []).some((p) => p.New) ? ["–", "no trend yet", "none", "pools with under 7 days of history have no forecast yet"] : ["–", "none filling up"],
       ]}
       sub={cap.data ? `${num(cap.data.Pools.length)} pools` : ""} />,
     has(pr, ["OpenShift"]) && <LayerCard key="ocp" title="OpenShift" to="/ocp" pending={ocp.isPending}

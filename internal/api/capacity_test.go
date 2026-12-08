@@ -198,3 +198,51 @@ func TestReportCapacityUnitsAndCaveats(t *testing.T) {
 		t.Errorf("caveats for a pool with a trend: %v", c)
 	}
 }
+
+// A pool at 95% or more is full now: the report and the brief say so (Home
+// said "2 pools full" while both said no pool fills within 30 or 90 days).
+func TestReportAndBriefFullPools(t *testing.T) {
+	d := func(v float64) *float64 { return &v }
+	in := &reportIn{day: reportDay{Today: true}, capa: &capacityResp{Pools: []Pool{
+		{Platform: "powerflex", Array: "pflex-04", Name: "SP-SSD-1", Used: 97, Total: 100},
+		{Platform: "powermax", Array: "000120000001", Name: "SRP_1", Used: 50, Total: 100, DaysLeft: d(12)},
+		{Platform: "ontap", Array: "ntap-01", Name: "aggr1", Used: 10, Total: 100},
+	}}}
+	sec := capacitySection(in)
+	if c := sec.Counts[0]; c.Label != "Pools full now" || c.N != 1 || c.Level != "crit" {
+		t.Errorf("full now: %+v", c)
+	}
+	if c := sec.Counts[1]; c.N != 1 {
+		t.Errorf("within 30 days: %+v", c)
+	}
+	if !strings.HasPrefix(sec.Summary, "1 pools full now,") {
+		t.Errorf("summary %q", sec.Summary)
+	}
+	if len(sec.Tables) == 0 || sec.Tables[0].Title != "Full now" || sec.Tables[0].Rows[0][0] != "powerflex pflex-04 SP-SSD-1" || !strings.HasPrefix(sec.Tables[0].Rows[0][1], "97% of") {
+		t.Errorf("tables %+v", sec.Tables)
+	}
+	var notes []string
+	r := briefRunway(&briefIn{capa: in.capa}, &notes)
+	if len(r) != 2 || r[0].Text != "powerflex pflex-04 pool SP-SSD-1 is full (97% used)" || r[0].Link != "/capacity?pool=powerflex%2Fpflex-04%2FSP-SSD-1" ||
+		!strings.Contains(r[1].Text, "full in 12 days") {
+		t.Errorf("brief runway %+v", r)
+	}
+	in.capa.Pools = in.capa.Pools[2:]
+	if sec := capacitySection(in); sec.Summary != "No pool is full or fills within 90 days." {
+		t.Errorf("calm summary %q", sec.Summary)
+	}
+}
+
+// "Nothing has sat idle for 30 days" says what it cannot see yet.
+func TestIdleCaveats(t *testing.T) {
+	if c := idleCaveats(nil, nil); len(c) != 0 {
+		t.Errorf("calm: %v", c)
+	}
+	got := strings.Join(idleCaveats(map[string]int{"powerflex": 640}, map[string]int{"netapp": 72}), " ")
+	if got != "640 objects with no I/O so far, but under 30 days of numbers: not counted yet. 72 objects with no I/O numbers at all: not judged." {
+		t.Errorf("%q", got)
+	}
+	if got := idleCaveats(map[string]int{"powermax": 1}, nil); got[0] != "1 object with no I/O so far, but under 30 days of numbers: not counted yet." {
+		t.Errorf("%q", got)
+	}
+}

@@ -698,6 +698,9 @@ func (p *packer) estate(ctx context.Context) {
 		}
 		if len(lines) == 0 {
 			lines = []string{"No incident overlaps the window on these objects"}
+			if len(p.in.Incidents) > 0 { // the one under investigation is left out of this list
+				lines = []string{"No other incident overlaps the window on these objects"}
+			}
 		}
 		p.add(inv.Evidence{Title: "Incidents in the window", Tool: "list_incidents", Link: "/incidents", Lines: lines}, ids)
 		p.in.Incidents = append(p.in.Incidents, ids[:min(len(ids), 5)]...)

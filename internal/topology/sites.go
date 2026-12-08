@@ -567,7 +567,36 @@ func (s *Snapshot) SummaryAt(ctx context.Context, site string) (*Summary, error)
 	var stale int
 	s.db.QueryRowContext(ctx, "SELECT count(*) FROM luns WHERE rdm_no_hosts = 1 AND site = ?", site).Scan(&stale)
 	out.LUNsByKind["stale_rdm"] = stale
+	if err != nil {
+		return nil, err
+	}
+	out.Issues, err = s.IssueCountsAt(ctx, site)
 	return &out, err
+}
+
+// IssueCountsAt is IssueCounts for one site: Home with a site picked said
+// "427 VMs on one fabric" and "32 HBAs not logged in" for every site. An
+// issue is at the site of its vCenter (or OpenShift cluster), of its LUN, of
+// its PowerFlex system ("pflex-01/vol"), or of the site its name starts with
+// (zones: "fn/B/20/z_..."). One whose site is not known is counted nowhere.
+func (s *Snapshot) IssueCountsAt(ctx context.Context, site string) (map[string]int, error) {
+	out := map[string]int{}
+	err := s.each(ctx, `SELECT i.kind, count(*) FROM issues i WHERE COALESCE(
+ (SELECT site FROM vcenters WHERE name = i.vc AND i.vc != ''),
+ (SELECT site FROM object_sites WHERE kind = 'ocp' AND name = i.vc AND i.vc != ''),
+ (SELECT site FROM luns WHERE naa = i.object),
+ (SELECT site FROM object_sites WHERE kind = 'pflex' AND name = substr(i.object, 1, instr(i.object, '/') - 1)),
+ (SELECT name FROM sites WHERE name = substr(i.object, 1, instr(i.object, '/') - 1))
+) = ? GROUP BY i.kind`, func(rs *sql.Rows) error {
+		var k string
+		var n int
+		if err := rs.Scan(&k, &n); err != nil {
+			return err
+		}
+		out[k] = n
+		return nil
+	}, site)
+	return out, err
 }
 
 // fabricDom names one fabric: its letter, after its site when sites are set

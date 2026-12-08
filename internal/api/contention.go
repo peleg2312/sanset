@@ -307,6 +307,9 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 	a := analysis.Attribute(lat, self, cands, analysis.AttribOpts{})
 	out.Queries, out.Errors = g.calls, append(out.Errors, g.errs...)
 	describeContention(out, a, g)
+	if out.Verdict == "nodata" {
+		out.Title, out.Detail = nodataText(lat, g.step)
+	}
 	out.NotCovered = []string{
 		"ISLs, FI uplinks and per-path I/O: SANset has no per-object load on them, so neighbours there are not compared (the noisy neighbours page shows busy ISLs).",
 	}
@@ -605,4 +608,21 @@ func (s *Server) diagContention(ctx context.Context, t *topology.Snapshot, d *Di
 	}
 	d.Contention = r
 	d.Verdict.Also = append(d.Verdict.Also, "Who is hurting "+r.Object+": "+r.Title+". "+r.Detail)
+}
+
+// nodataText: "nodata" is also a series too short to find a change in (a
+// fresh start, a VM moved in): not "No latency series" beside a page that
+// shows its latency.
+func nodataText(lat analysis.Series, step time.Duration) (string, string) {
+	n := 0
+	for _, v := range lat {
+		if !math.IsNaN(v) {
+			n++
+		}
+	}
+	if n == 0 {
+		return "No latency series for it in this window", ""
+	}
+	return "Too little latency history in this window to find a change",
+		fmt.Sprintf("%d of %d points (every %.0f min): a change needs a few points before and after it. Try again later or with a longer window.", n, len(lat), step.Minutes())
 }

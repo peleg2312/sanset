@@ -79,7 +79,45 @@ func (s *Server) optics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	writeJSON(w, opticsView(v, q.Get("all") == "1", q.Get("switch")))
+	site, err := siteParam(w, r, t)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	out := opticsView(v, q.Get("all") == "1", q.Get("switch"))
+	if site != "" {
+		out = opticsAtSite(out, t.SiteMap(r.Context(), topology.SiteSwitch), site)
+	}
+	writeJSON(w, out)
+}
+
+// opticsAtSite keeps the switches at site and counts only theirs (Home with a
+// site picked said "36 weak optics" for every site). Ports holds only those
+// that need a look unless all=1, so the counts come from Switches when the
+// estate view has them, else from the ports listed.
+func opticsAtSite(v *opticsResp, swSite map[string]string, site string) *opticsResp {
+	c := *v
+	c.Ports, c.Switches = []OpticPort{}, nil
+	for _, p := range v.Ports {
+		if swSite[p.Switch] == site {
+			c.Ports = append(c.Ports, p)
+		}
+	}
+	if v.Switches == nil {
+		return &c
+	}
+	c.Bad, c.Weak, c.Dropping, c.Total = 0, 0, 0, 0
+	for _, x := range v.Switches {
+		if swSite[x.Name] != site {
+			continue
+		}
+		c.Switches = append(c.Switches, x)
+		c.Bad += x.Bad
+		c.Weak += x.Weak
+		c.Dropping += x.Dropping
+		c.Total += x.Total
+	}
+	return &c
 }
 
 // opticsView filters the cached answer: without all only the optics that need
