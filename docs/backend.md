@@ -215,6 +215,7 @@ FE port 50/70 %; director 60/80 %; queue 50/80 %; host I/O limit 5/25 %; IOPS ju
 | Capacity (`capacity.go`) | daily max used/total per pool | straight-line fit, needs 7 days | 1 range query per platform and metric | 1 min / 10 min per window |
 | Checks (`topology/checks.go`) | topology.db | 16 SQL rules (one fabric, single HBA, not zoned, one target, fan-in, partial datastore, FI mismatch...), first-seen carried from the last build | run once per build | stored in `check_findings`; ignore rules applied per request |
 | Impact (`topology/impact.go` `ImpactMany`) | `vm_paths` + `wwpn_hop` + zones + `pmax_ports` (+ `ucs_vhbas`) | a lane is cut by its HBA side or by all its zoned array ports; per VM and device: every lane cut = loses access; some = loses redundancy | fabric tables whole, then `vm_paths` of touched hosts | per snapshot, max 32 answers, 1 min deadline |
+| PowerFlex impact (`topology/impact_pflex.go`) | `pflex_sds`, `pflex_pools`, `pflex_sds_pools`, `pflex_volumes`, `pflex_maps`, `ocp_pvs` | one SDS down per protection domain: survivable, check first (with reasons) or lose access; gateway: management only | small tables, then `vm_paths` by LUN | as above |
 | Flows (`flows.go`) | MDS flow totals | ECT = rate(time)/rate(I/Os) over 10 min; normal = 7 d ending 1 h ago | few estate-wide queries, max 100,000 flows | 1 min / 10 min, key = snapshot |
 
 `cache` in `internal/api/cache.go`: identical requests share one load; an answer is fresh for 1 min, then
