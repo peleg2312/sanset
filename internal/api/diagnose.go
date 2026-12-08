@@ -55,6 +55,7 @@ type Diagnosis struct {
 	noAria        bool          // no Aria source is configured: VM latency never comes
 	ariaQuiet     time.Duration // Aria stale: how long since it last answered (0 = fresh or unknown)
 	vmQueryFailed bool          // the metrics database did not answer the VM's latency query
+	fi            *fiDiag       // the FI step's reads (diagnose_fi.go)
 }
 
 // DiagVM is the VM's own latency.
@@ -404,6 +405,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		q.run(norm28("max by (array, id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+as+"[28d]))"), gkey, &arrIONorm)
 	}
 	pd := s.platformQueries(q, t, d)
+	fd := s.fiQueries(q, t, d) // UCS fabric interconnects (diagnose_fi.go)
 	var flows []FlowRow
 	q.wg.Add(1)
 	go func() {
@@ -614,7 +616,9 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		return flowItems[i].Fabric+flowItems[i].Name < flowItems[j].Fabric+flowItems[j].Name
 	})
 
-	for _, it := range [][]DiagItem{hostItems, arrItems, feItems, groupItems, poolItems, flowItems} {
+	fiItems := fd.items()
+	out.fi = fd
+	for _, it := range [][]DiagItem{fiItems, hostItems, arrItems, feItems, groupItems, poolItems, flowItems} {
 		for i := range it {
 			it[i].Status = worst(it[i].Checks)
 		}
@@ -630,6 +634,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	// (no PowerFlex device, no analytics) are left out.
 	all := []DiagHop{
 		{Key: "vm", Layer: "VM and ESXi host", Items: []DiagItem{vmItem}},
+		{Key: "fi", Layer: "UCS fabric interconnect", Items: fiItems},
 		{Key: "host-port", Layer: "Switch ports, host side", Items: hostItems},
 		{Key: "array-port", Layer: "Switch ports, array side", Items: arrItems},
 		{Key: "flows", Layer: "SAN Analytics flows", Items: flowItems},
@@ -659,6 +664,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	if loggedOut > 0 || unzoned > 0 {
 		out.NotCollected = append(out.NotCollected, fmt.Sprintf("%d of the VM's HBA paths are not logged in, not zoned, or zoned to no port of the device's port group; they carry no I/O and are not in the switch rows.", loggedOut+unzoned))
 	}
+	out.NotCollected = append(out.NotCollected, fd.notCollected()...)
 	out.NotCollected = append(out.NotCollected,
 		"ESXi device and kernel latency (DAVG, KAVG) and HBA counters: no ESXi source, so the host is judged by the gap between the VM and the array, its queued I/O and the other VMs on the host.")
 	if len(groupItems) > 0 {
@@ -832,6 +838,8 @@ func diagVerdict(d *Diagnosis) Verdict {
 				"Look for slow drain on the same port: TxWait and credits at zero.")
 		}
 	}
+	// 4a. The UCS fabric interconnect between the HBAs and the switch (diagnose_fi.go).
+	fiVerdict(d.fi, slow, find, set)
 	for _, side := range []string{"host-port", "array-port"} {
 		it, c := find(side, "TxWait", "bad", "warn")
 		if it == nil || !slow {
@@ -991,7 +999,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 		h.Why = hopWhy(h, lead)
 		// Flows that point the same way as the verdict back it up rather than add a second problem.
 		if h.Key == "flows" && st == "suspect" && v.Layer != "" {
-			fabricSide := v.Layer == "host-port" || v.Layer == "array-port"
+			fabricSide := v.Layer == "host-port" || v.Layer == "array-port" || v.Layer == "fi"
 			arraySide := v.Layer == "fe" || v.Layer == "group" || v.Layer == "pool"
 			if _, c := find("flows", "Between host and array", "bad"); c != nil && fabricSide {
 				h.Status = "confirms"

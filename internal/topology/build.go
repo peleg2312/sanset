@@ -148,6 +148,13 @@ CREATE INDEX ucs_vhbas_fi ON ucs_vhbas(domain, fi);
 -- for an array target (a multi-initiator zone with a bare-metal or Windows host).
 CREATE TABLE initiators (wwpn TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE TABLE ucs_uplinks (domain TEXT NOT NULL, fi TEXT NOT NULL, port TEXT NOT NULL, state TEXT, wwpn TEXT, pc TEXT NOT NULL DEFAULT '', PRIMARY KEY (domain, fi, port)) WITHOUT ROWID;
+-- FI uplink speed and SFP (fcPIo), SAN port-channels (fabricFcSanPc) and
+-- vHBA pinning (dcxVc, "1/25" or "pc-10"). Separate tables, so a reader of
+-- an older snapshot without them (hasTable) just shows less. docs/ucs.md.
+CREATE TABLE ucs_uplink_info (domain TEXT NOT NULL, fi TEXT NOT NULL, port TEXT NOT NULL, speed INTEGER NOT NULL, max_speed INTEGER NOT NULL, xcvr TEXT NOT NULL, PRIMARY KEY (domain, fi, port)) WITHOUT ROWID;
+CREATE TABLE ucs_pcs (domain TEXT NOT NULL, fi TEXT NOT NULL, pc TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL, speed INTEGER NOT NULL, PRIMARY KEY (domain, fi, pc)) WITHOUT ROWID;
+CREATE TABLE ucs_pins (wwpn TEXT PRIMARY KEY, domain TEXT NOT NULL, fi TEXT NOT NULL, pinned TEXT NOT NULL) WITHOUT ROWID;
+CREATE INDEX ucs_pins_fi ON ucs_pins(domain, fi, pinned);
 -- PowerFlex volumes and their SDC mappings. lun_id links a volume to the device ESXi hosts see.
 CREATE TABLE pflex_volumes (
   id INTEGER PRIMARY KEY, source TEXT NOT NULL, system TEXT NOT NULL, system_id TEXT NOT NULL, vol_id TEXT NOT NULL, name TEXT NOT NULL,
@@ -1796,6 +1803,17 @@ func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 		}
 		for _, u := range d.Uplinks {
 			w.exec("INSERT OR IGNORE INTO ucs_uplinks(domain,fi,port,state,wwpn,pc) VALUES(?,?,?,?,?,?)", d.Domain, u.FI, u.Port, u.State, nullable(u.WWPN), u.PortChannel)
+			if u.Speed > 0 || u.MaxSpeed > 0 || u.Xcvr != "" {
+				w.exec("INSERT OR IGNORE INTO ucs_uplink_info(domain,fi,port,speed,max_speed,xcvr) VALUES(?,?,?,?,?,?)", d.Domain, u.FI, u.Port, u.Speed, u.MaxSpeed, u.Xcvr)
+			}
+		}
+		for _, pc := range d.PortChannels {
+			w.exec("INSERT OR IGNORE INTO ucs_pcs(domain,fi,pc,name,state,speed) VALUES(?,?,?,?,?,?)", d.Domain, pc.FI, pc.ID, pc.Name, pc.State, pc.Speed)
+		}
+		for _, v := range d.VHBAs {
+			if v.Pinned != "" {
+				w.exec("INSERT OR IGNORE INTO ucs_pins(wwpn,domain,fi,pinned) VALUES(?,?,?,?)", v.WWPN, d.Domain, v.FI, v.Pinned)
+			}
 		}
 	}
 }

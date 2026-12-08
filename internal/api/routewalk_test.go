@@ -65,6 +65,8 @@ var pathValues = map[string][]string{
 	"section": {"thresholds", "nope"},
 	"sheet":   {"vms.csv", "nope", "שלום"},
 	"key":     {"sg:SG_PROD", "nope", "שלום"},
+	"domain":  {"ucs-dc1", "nope", "שלום"},
+	"side":    {"A", "c", ""},
 }
 
 func walkServer(t *testing.T) http.Handler {
