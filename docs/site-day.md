@@ -45,7 +45,8 @@ Options: `-kuparashit DIR` and `-vm URL` override the config. `-no-extra` skips 
   rows, by-name, wrapped in data/items/results), top-level keys, item keys with counts, items per
   vCenter, and `found`/`MISSING` for every field the parser uses. An unknown shape fails with the
   top-level keys it saw: send those (sanitized capture) back and the parser gets the shape.
-- kuparashit folder: every export. Counts, HBA WWNs per host, any per-path state, parse errors.
+- kuparashit folder: every export. Counts, HBA WWNs per host, any per-path state, parse errors, and a `multipath`
+  note (per-LUN path policy, IOPS limit, SATP, queue depth, path states, HBA driver/firmware; docs/multipath.md).
 - Harvest: per metric SANset reads, the series count and the label names (GET only).
 - Field check: each field a parser relies on is `found`, `empty`, `MISSING` or `not asked`.
 - Site checks: versions, clocks and limits (table below). Most read the answers above; extra calls are

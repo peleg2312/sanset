@@ -90,6 +90,7 @@ normal array puts it in the fabric or the host.
 | `fab-crc` | Bit errors: bad optic or cable | CRC errors bad |
 | `fab-between` | Time lost between host and array that no port shows (ISLs) | flows: ECT minus DAL bad |
 | `pmax-few-devices` | A few devices slow while the group average is normal | flows: DAL bad, no group slow |
+| `host-psp-not-rr` | The host sends a PowerMax or NetApp LUN's I/O down one path (MRU or FIXED, not Round Robin) ([multipath.md](multipath.md)) | the VM slow, array and fabric fine, a LUN's path policy bad (kuparashit multipath records) |
 | `host-wide` | Many VMs on the host slow, SAN clean: host HBA, driver, queues | other VMs on the host slow |
 | `host-queue` | The VM queues more I/O than its virtual disks take | outstanding I/O warn or bad |
 | `host-cpu` | The VM waits for CPU | CPU ready warn or bad |

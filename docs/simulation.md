@@ -41,7 +41,9 @@ healthy, whatever their storage groups do (`makeClashes` in `estate.go`, `Estate
 Every OpenShift PV has its own volume: PowerMax PVs get new devices in `SG_OCP1..4`, PowerFlex PVs a
 volume past the ESXi and unmapped ones. Two cases on purpose (`Estate.TwoOwners`): one PowerFlex volume
 bound by PVs in clusters 1 and 2, and the first datastore's device also under a PV (check `volume_two_owners`).
-Data problems: three VMs keep an RDM no host sees (`rdm_no_hosts`), and two datastores in use are also
+vc01's export also carries ESXi multipath records under `luns_detail` (path_policy, iops_limit, satp, dqlen,
+path_states) and `hba_driver`/`hba_firmware`/`hba_model`; six of its hosts break one multipath check each
+(`Estate.MPBadHosts`, docs/multipath.md). Data problems: three VMs keep an RDM no host sees (`rdm_no_hosts`), and two datastores in use are also
 an RDM of another VM of their cluster (`lun_conflict`). Every switch has two TE port channels (ISLs).
 `TestSimTopologyCases` (internal/sim) builds the topology and finds each case.
 18 ONTAP clusters behind fake Harvest exporters (plain HTTP `/metrics`, the ports after
