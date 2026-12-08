@@ -26,7 +26,8 @@ Hangs and timeouts
 - New `tls_server_name` per source, for connecting by IP to a certificate with a host name.
 
 Partial outages (one array, one vCenter, one system down)
-- One bad or half-written kuparashit file stopped every topology rebuild. Now that file is skipped and that vCenter's last good copy is used.
+- One bad or half-written kuparashit file stopped every topology rebuild. Now that file is skipped and that vCenter's last good copy is used (also after a restart). With no good copy at all, nothing is called safe to remove.
+- The full topology build at site scale takes about 23 s, but its job had an 18 s deadline: on a real estate the topology would never have finished. The build now has its own budget (found in the full-scale run).
 - A vCenter export with 0 hosts, or half its hosts gone, replaced the good one and made its LUNs look unused (false "safe to remove"). Now the old copy stays for 1 hour.
 - Empty answers (PowerFlex during MDM switchover, an array with 0 volumes, OpenShift with 0 PVs, a UCS domain with 0 vHBAs) wiped that system from the topology. Now the last good inventory stays until the smaller answer repeats 3 times.
 - An ONTAP cluster whose Harvest stopped for 2 hours vanished. Now kept, marked stale, up to 7 days.
@@ -79,7 +80,7 @@ Run `sanset probe` (docs/site-day.md). Each of these is a row in its "Site check
 
 ## Known limits left
 
-- After a collector restart, a kuparashit file that is broken from the start has no last good copy: that vCenter is missing until the file is fixed (probe and log say which).
+- A kuparashit file that was never readable has no last good copy (copies are kept in `<inventory_dir>/kuparashit-last-good`, so restarts are covered). That vCenter is left out, and while it is, Reclaim and the LUN page answer "check first" for everything.
 - `helm rollback` re-applies the Settings screen values stored with the older release. Back up the `-settings` ConfigMap before an upgrade (docs/upgrade.md).
 - PowerFlex 5.x and Intersight-managed UCS domains are not read at all.
 - No alert yet on k3s certificate expiry (no metric reaches VictoriaMetrics); docs give a yearly check.

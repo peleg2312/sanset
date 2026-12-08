@@ -15,6 +15,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strconv"
@@ -133,6 +134,16 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 			return nil, errors.New("collector.vmagent_url is required")
 		}
 		sink = &metrics.Writer{URL: cfg.Collector.VMAgentURL}
+	}
+	if d := cfg.Collector.InventoryDir; d != "" {
+		// Last good copy of each kuparashit export, so a file broken while
+		// the collector restarts still has one (kuparashit.Loader).
+		keep := filepath.Join(d, "kuparashit-last-good")
+		if err := os.MkdirAll(keep, 0o755); err == nil {
+			kuparashit.SetKeepDir(keep)
+		} else {
+			slog.Warn("kuparashit: no folder for last good copies", "err", err)
+		}
 	}
 	tee := &metrics.Tee{Primary: sink}
 	c := &Collector{cfg: cfg, sink: tee, lv: metrics.NewLastValues(cfg.Collector.RefillMax.Duration),

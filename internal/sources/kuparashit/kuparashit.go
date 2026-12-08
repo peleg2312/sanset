@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -62,6 +63,10 @@ type Export struct {
 	// parse is served instead of this file. Also counted in
 	// sanset_source_problems_total{source="kuparashit"}.
 	Problems []string `json:"-"`
+	// Unread: the file did not parse and there is no good copy of it. The
+	// export is empty; the topology records the vCenter as unread so that
+	// no LUN it might use is called safe to remove.
+	Unread bool `json:"-"`
 }
 
 // strList accepts a list of strings, a single string, null, or the
@@ -268,6 +273,41 @@ type Loader struct {
 	good        map[string]*Export   // file path -> last good parse
 	shrinkSince map[string]time.Time // file path -> first shrunk read
 	now         func() time.Time
+	// KeepDir, when set, holds a copy of each file's last good version
+	// (kuparashit-<file>), so a restart while a file is broken still has it.
+	KeepDir string
+}
+
+// SetKeepDir sets where the process-wide Loader keeps last good copies.
+func SetKeepDir(dir string) {
+	defaultLoader.mu.Lock()
+	defaultLoader.KeepDir = dir
+	defaultLoader.mu.Unlock()
+}
+
+func (l *Loader) keepPath(f string) string {
+	if l.KeepDir == "" {
+		return ""
+	}
+	return filepath.Join(l.KeepDir, "kuparashit-"+filepath.Base(f))
+}
+
+// keep copies a good file to KeepDir (write then rename).
+func (l *Loader) keep(f string) {
+	kp := l.keepPath(f)
+	if kp == "" {
+		return
+	}
+	b, err := os.ReadFile(f)
+	if err == nil {
+		tmp := kp + ".tmp"
+		if err = os.WriteFile(tmp, b, 0o644); err == nil {
+			err = os.Rename(tmp, kp)
+		}
+	}
+	if err != nil {
+		slog.Warn("kuparashit: cannot keep a copy of the last good export", "file", f, "err", err)
+	}
 }
 
 var defaultLoader Loader
@@ -303,8 +343,20 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 		e, err := readExport(f, vc)
 		if err != nil {
 			sources.Problem("kuparashit", vc, "bad_file", fmt.Sprintf("%s: %v", filepath.Base(f), err))
+			if prev == nil {
+				if kp := l.keepPath(f); kp != "" {
+					if k, kerr := readExport(kp, vc); kerr == nil {
+						k.File = f
+						prev = k
+						l.good[f] = k
+					}
+				}
+			}
 			if prev != nil {
 				out = append(out, withProblem(prev, fmt.Sprintf("%s did not parse (%v); last good export kept", filepath.Base(f), err)))
+			} else {
+				out = append(out, &Export{VC: vc, File: f, Unread: true,
+					Problems: []string{fmt.Sprintf("%s did not parse (%v) and there is no good copy: its hosts and VMs are unknown", filepath.Base(f), err)}})
 			}
 			continue
 		}
@@ -327,6 +379,9 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 			sources.Problem("kuparashit", e.VC, "shrink_accepted", fmt.Sprintf("%s: hosts %d, VMs %d", filepath.Base(f), len(e.ESX), len(e.VMs)))
 		}
 		delete(l.shrinkSince, f)
+		if prev == nil || prev.Hash != e.Hash {
+			l.keep(f)
+		}
 		l.good[f] = e
 		out = append(out, e)
 	}

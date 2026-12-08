@@ -85,7 +85,8 @@ func TestLoaderBadFileWithoutHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("one bad file must not fail the load: %v", err)
 	}
-	if len(ex) != 1 || ex[0].VC != "vc-b" {
+	// vc-a comes back as an empty Unread export, so the topology knows it is missing.
+	if len(ex) != 2 || ex[0].VC != "vc-a" || !ex[0].Unread || ex[1].VC != "vc-b" || ex[1].Unread {
 		t.Fatalf("got %d exports", len(ex))
 	}
 }
@@ -135,5 +136,30 @@ func TestDuplicateNames(t *testing.T) {
 	e, err := Parse([]byte(`{"vc":"v","vms":{"a":{},"a":{"hostname":"h2"}}}`), "v")
 	if err != nil || len(e.Problems) != 1 || e.VMs["a"].Hostname != "h2" {
 		t.Fatalf("parse with duplicate: %v %v %+v", err, e.Problems, e.VMs)
+	}
+}
+
+// A file broken since start: no good copy in memory. With KeepDir the copy
+// from an earlier run is used; without one the vCenter comes back Unread.
+func TestLoaderKeepDirAndUnread(t *testing.T) {
+	dir, keep := t.TempDir(), t.TempDir()
+	full := export("vc-a", 5)
+	write(t, dir, "vc-a.json", full)
+	first := &Loader{KeepDir: keep}
+	if ex, err := first.Load(dir); err != nil || len(ex) != 1 || ex[0].Unread {
+		t.Fatalf("first: %v %+v", err, ex)
+	}
+	write(t, dir, "vc-a.json", full[:len(full)/3])
+
+	restarted := &Loader{KeepDir: keep} // new process, same keep folder
+	ex, err := restarted.Load(dir)
+	if err != nil || len(ex) != 1 || ex[0].Unread || len(ex[0].ESX) != 5 {
+		t.Fatalf("kept copy not used: %v %+v", err, ex)
+	}
+
+	bare := &Loader{} // no keep folder: unread stub
+	ex, err = bare.Load(dir)
+	if err != nil || len(ex) != 1 || !ex[0].Unread || ex[0].VC != "vc-a" || len(ex[0].ESX) != 0 {
+		t.Fatalf("want unread stub: %v %+v", err, ex)
 	}
 }

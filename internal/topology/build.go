@@ -235,6 +235,10 @@ type Inputs struct {
 	At time.Time
 }
 
+// MetaUnreadVCenters is the meta key listing vCenters whose export could
+// not be read (comma separated, empty when all were read).
+const MetaUnreadVCenters = "vcenters_unread"
+
 // LoadInputs reads the inventories the collectors saved in dir. A missing dir gives empty inputs.
 func LoadInputs(dir string) (Inputs, error) {
 	var in Inputs
@@ -337,6 +341,26 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	}()
 	w := &writer{tx: tx, ctx: ctx, stmts: map[string]*sql.Stmt{}}
 	defer w.close()
+
+	// An export that did not parse and has no good copy is left out, but
+	// recorded: while any vCenter is unread, no LUN is called safe to remove.
+	var unread []string
+	read := make([]*kuparashit.Export, 0, len(exports))
+	for _, e := range exports {
+		if e.Unread {
+			unread = append(unread, e.VC)
+			msg := "export did not parse"
+			if len(e.Problems) > 0 {
+				msg = e.Problems[0]
+			}
+			w.issue("vcenter_unread", e.VC, filepath.Base(e.File), msg)
+			continue
+		}
+		read = append(read, e)
+	}
+	exports = read
+	sort.Strings(unread)
+	w.exec("INSERT INTO meta(key,value) VALUES(?,?)", MetaUnreadVCenters, strings.Join(unread, ","))
 
 	// Stable order so two builds from the same input give the same ids.
 	sort.Slice(exports, func(i, j int) bool { return exports[i].VC < exports[j].VC })
