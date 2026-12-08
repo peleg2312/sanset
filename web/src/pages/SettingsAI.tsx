@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, fmtDateTime, num, type AIActivity } from "../api";
 import { GuardNote, Marked } from "../components/Guard";
+import { LoadingRows } from "../components/Status";
 
 /** Mirrors internal/api/aiaudit.go AIFeatures. */
 export const AI_FEATURES: { key: string; label: string }[] = [
@@ -45,7 +46,7 @@ export function AIActivityTab() {
           ))}
         </div>
       )}
-      {!d ? <p className="note pad">Loading…</p> : d.Runs.length === 0 ? <p className="empty">{!d.Model ? <>No model is set, so nothing calls one. Set it in <Link to="/settings?tab=ai">AI gateway</Link>.</>
+      {!d ? <LoadingRows what="AI activity" rows={3} /> : d.Runs.length === 0 ? <p className="empty">{!d.Model ? <>No model is set, so nothing calls one. Set it in <Link to="/settings?tab=ai">AI gateway</Link>.</>
           : !d.On ? <>AI is off, so nothing calls the model. Turn it on in <Link to="/settings?tab=ai">AI gateway</Link>.</>
           : feature ? <>No {label(feature)} runs on this replica yet. <button type="button" className="linkish" onClick={() => setFeature("")}>All features</button></>
           : "No AI runs on this replica yet."}</p> : (

@@ -52,7 +52,7 @@ const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "sources", label: "Sources", purpose: "Which vCenters, arrays and switches SANset reads, and how often." },
   { id: "thresholds", label: "Thresholds", purpose: "When SANset calls a VM, port or director slow or busy." },
   { id: "owners", label: "Owners", purpose: "Who owns each storage group or pool on the Capacity page." },
-  { id: "dates", label: "End dates", purpose: "Licences and support contracts to warn about before they end (with the certificates SANset sees itself)." },
+  { id: "dates", label: "End dates", purpose: "Licences and support contracts to warn about before they end." },
   { id: "golden", label: "Golden rules", purpose: "Switch config sections that every MDS switch (or every switch of one fabric) must have alike." },
   { id: "metrics", label: "Metrics", purpose: "Built-in or external VictoriaMetrics, and where Harvest comes from. Applies live." },
   { id: "ai", label: "AI gateway", purpose: "The on-site model behind Ask SANset and Check a change, and which features may use it." },
@@ -545,7 +545,7 @@ function DatesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: 
       <p className="note pad">Source certificates are read by SANset itself and listed on the <Link to="/sources#expiries">Sources</Link> page.</p>
       {d.draft.length === 0 ? <p className="empty">No licences or contracts listed.</p> : (
         <table className="set-own">
-          <thead><tr><th>Name</th><th style={{ width: 140 }}>Kind</th><th style={{ width: 160 }}>Ends</th><th>Note</th><th style={{ width: 50 }} /></tr></thead>
+          <thead><tr><th>Name</th><th style={{ width: 170 }}>Kind</th><th style={{ width: 160 }}>Ends</th><th>Note</th><th style={{ width: 50 }} /></tr></thead>
           <tbody>
             {d.draft.map((r, i) => (
               <tr key={i} className="fadein">
@@ -764,7 +764,7 @@ function SignInTab({ s, save }: { s: Settings; save: (v: AuthSetting & { test_us
     <section className="pn">
       <div className="ph"><h2>Sign-in</h2><div className="tools"><span className={`tag ${s.auth.on ? "ok" : "info"}`}>{s.auth.on ? "on" : "off"}</span></div></div>
       {ro && s.auth.why && <p className="note pad">{s.auth.why}</p>}
-      <div className="set-form">
+      <div className="set-form mdb-form">
         <Field label="LDAP URLs" hint="one per line, tried in order; ldaps:// or ldap://" wide>
           <textarea className="inp sm mono" rows={2} spellCheck={false} disabled={ro} value={d.draft.ldap_urls.join("\n")} placeholder={"ldaps://dc1.corp.local:636\nldaps://dc2.corp.local:636"}
             onChange={(e) => set({ ldap_urls: e.target.value.split("\n") })} />
@@ -783,7 +783,7 @@ function SignInTab({ s, save }: { s: Settings; save: (v: AuthSetting & { test_us
         </Field>}
         {tls && !d.draft.insecure_skip_verify && <Field label="CA file" hint="under /etc/sanset/ca or the secrets folder">{txt("ca_file", "/etc/sanset/ca/ad-ca.pem")}</Field>}
       </div>
-      {!ro && <div className="set-form">
+      {!ro && <div className="set-form mdb-form">
         <Field label="Test user" hint="must be in the admin group">
           <input className="inp sm" value={user} autoComplete="off" placeholder="jdoe" onChange={(e) => setUser(e.target.value)} />
         </Field>

@@ -199,7 +199,7 @@ export function BrainTab({ v, ro, demo, save, reset }: { v: BrainSetting; ro: bo
         </div>)}
     </section>
 
-    {bq.isError && <p className="err">The brain status is not available: {(bq.error as Error).message}</p>}
+    {bq.isError && <p className="err">The brain status is not available: {(bq.error as Error).message} <button type="button" className="btn xs" onClick={() => void bq.refetch()}>Retry</button></p>}
     {b?.On && <BrainOn part="rest" b={b} ro={ro} d={d} setServers={(servers) => set({ servers })} />}
   </>);
 }
@@ -391,7 +391,7 @@ function FileItem({ f }: { f: FileView }) {
           {f.Name && <span className="mono br-path">{f.Path}</span>}
         </summary>
         {q.isPending && open && <span className="skel" style={{ height: 60 }} />}
-        {q.isError && <p className="err">{(q.error as Error).message}</p>}
+        {q.isError && <p className="err">Could not read this file: {(q.error as Error).message} <button type="button" className="btn xs" onClick={() => void q.refetch()}>Retry</button></p>}
         {q.data && <pre className="br-text">{q.data.Text}</pre>}
       </details>
     </li>
