@@ -182,6 +182,13 @@ rm -rf "$work/sim" "$work/vmdata" "$work/logs"
 mkdir -p "$work/sim" "$work/logs"
 
 log "building sansim and sanset"
+# The binary embeds web/dist as it is: rebuild it when the UI sources are newer,
+# so a hand-started estate does not serve an old UI (pages "not found").
+if [ -d "$repo/web/node_modules" ] && { [ ! -f "$repo/web/dist/index.html" ] ||
+	[ -n "$(find "$repo/web/src" "$repo/web/index.html" -newer "$repo/web/dist/index.html" -print -quit 2>/dev/null)" ]; }; then
+	log "web/dist is older than web/src: building the UI"
+	(cd "$repo/web" && npm run build >/dev/null) || { log "UI build failed"; exit 1; }
+fi
 (cd "$repo" && go build -o "$work/bin/sansim" ./cmd/sansim && go build -o "$work/bin/sanset" ./cmd/sanset)
 vmb=$(vmbin)
 key=$(simkey)
