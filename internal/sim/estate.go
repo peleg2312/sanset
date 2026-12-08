@@ -495,35 +495,42 @@ func (e *Estate) makeClashes() {
 	}
 }
 
-// WriteExports writes one kuparashit export per vCenter into dir, in the
-// layout the kuparashit server produces.
-func (e *Estate) WriteExports(dir string) error {
-	type host struct {
-		PWWNs   []string `json:"pwwns"`
-		LUNs    []string `json:"luns"`
-		Cluster string   `json:"cluster"`
-		FI      string   `json:"fi"`
-		URL     string   `json:"url"`
-		VC      string   `json:"vc"`
-	}
-	type vm struct {
-		Hostname  string `json:"hostname"`
-		Datastore string `json:"datastore"`
-		NAAs      any    `json:"naas"`
-		URL       string `json:"url"`
-	}
-	type ds struct {
-		NAA     string `json:"naa"`
-		Cluster string `json:"cluster"`
-		Size    int64  `json:"size"`
-		URL     string `json:"url"`
-	}
-	type export struct {
-		VC  string          `json:"vc"`
-		ESX map[string]host `json:"esx"`
-		VMs map[string]vm   `json:"vms"`
-		DS  map[string]ds   `json:"ds"`
-	}
+type kupHost struct {
+	PWWNs   []string `json:"pwwns"`
+	LUNs    []string `json:"luns"`
+	Cluster string   `json:"cluster"`
+	FI      string   `json:"fi"`
+	URL     string   `json:"url"`
+	VC      string   `json:"vc"`
+}
+
+type kupVM struct {
+	Hostname  string `json:"hostname"`
+	Datastore string `json:"datastore"`
+	NAAs      any    `json:"naas"`
+	URL       string `json:"url"`
+}
+
+type kupDS struct {
+	NAA     string `json:"naa"`
+	Cluster string `json:"cluster"`
+	Size    int64  `json:"size"`
+	URL     string `json:"url"`
+}
+
+type kupExport struct {
+	VC  string             `json:"vc"`
+	ESX map[string]kupHost `json:"esx"`
+	VMs map[string]kupVM   `json:"vms"`
+	DS  map[string]kupDS   `json:"ds"`
+}
+
+// kupExports is the estate as kuparashit sees it, by vCenter.
+func (e *Estate) kupExports() map[string]*kupExport {
+	type host = kupHost
+	type vm = kupVM
+	type ds = kupDS
+	type export = kupExport
 	out := map[string]*export{}
 	get := func(vc string) *export {
 		if out[vc] == nil {
@@ -547,6 +554,13 @@ func (e *Estate) WriteExports(dir string) error {
 		}
 		get(v.VC).VMs[v.Name] = vm{Hostname: v.Host, Datastore: v.Datastore, NAAs: naas, URL: "https://" + v.VC + "/vm/" + v.Name}
 	}
+	return out
+}
+
+// WriteExports writes one kuparashit export per vCenter into dir, in the
+// layout the kuparashit server produces.
+func (e *Estate) WriteExports(dir string) error {
+	out := e.kupExports()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}

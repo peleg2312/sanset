@@ -2,7 +2,7 @@
 // fake versions of every source API, writes the kuparashit exports, and
 // writes a SANset config that points at the fakes. Development only.
 //
-//	sansim -dir /tmp/sansim [-scale full|small] [-day normal|bad] [-port 19000] [-fault kup-partial,empty-list,...]
+//	sansim -dir /tmp/sansim [-scale full|small] [-day normal|bad] [-port 19000] [-fault kup-partial,empty-list,...] [-kup-shape a|b|c] [-kup-folder]
 //	SIM_PW=x sanset collector -config /tmp/sansim/config.yaml
 //	sansim backfill [-vm URL]   # 28 days of normal history (backfill.go)
 package main
@@ -47,6 +47,8 @@ func main() {
 	day := flag.String("day", "normal", "normal or bad (docs/simulation.md: bad day)")
 	push := flag.Duration("harvest-push", time.Minute, "copy the fake Harvest exporters into VictoriaMetrics this often (0: off)")
 	pfNoBulk := flag.Bool("pflex-no-bulk", false, "PowerFlex gateways answer 404 to the bulk statistics query (per-type form only)")
+	kupShape := flag.String("kup-shape", "a", "shape of the fake kuparashit API's downloads: a (by vCenter), b (rows), c (by name); docs/kuparashit.md")
+	kupFolder := flag.Bool("kup-folder", false, "point the config at the kuparashit export folder instead of the fake kuparashit API")
 	faults := flag.String("fault", "", "partial outages, comma list: "+strings.Join(sim.FaultModes, ", ")+" (docs/simulation.md)")
 	flag.Parse()
 	s := sim.Full
@@ -98,6 +100,22 @@ func main() {
 		serve(name, "mds", e.MDS(i), ", mds: {fabric: "+fab+"}")
 	}
 	serve("ucsc", "ucs", e.UCSCentral(), "")
+	// kuparashit API: esx, vm and ds downloads for every vCenter, token sign-in.
+	kupDir := filepath.Join(*dir, "kuparashit")
+	if !*kupFolder {
+		tokFile := filepath.Join(*dir, "kuparashit-token")
+		must(os.WriteFile(tokFile, []byte("sim-kup-token\n"), 0o600))
+		h, err := e.KuparashitAPI(*kupShape, "sim-kup-token")
+		must(err)
+		addr := fmt.Sprintf("127.0.0.1:%d", p)
+		p++
+		ln, err := tls.Listen("tcp", addr, &tls.Config{Certificates: []tls.Certificate{cert}})
+		must(err)
+		go http.Serve(ln, e.Outage("kuparashit", h))
+		srcs = append(srcs, fmt.Sprintf("  - {name: kuparashit, type: kuparashit, url: \"https://%s\", token_file: %s, ca_file: %s, interval: 10m}", addr, tokFile, ca))
+		kupDir = filepath.Join(*dir, "kuparashit-api") // the API source writes here; the folder export stays for sanset topology
+		log.Printf("kuparashit API on https://%s (shape %s, token in %s)", addr, *kupShape, tokFile)
+	}
 	for i := 0; i < s.PowerFlex; i++ {
 		serve(fmt.Sprintf("pflex-%02d", i+1), "powerflex", e.PowerFlex(i), "")
 	}
@@ -129,12 +147,12 @@ collector:
   listen: "127.0.0.1:18080"
   vmagent_url: "%[2]s/api/v1/import/prometheus"
   vmauth_url: "%[2]s"
-  kuparashit_dir: %[1]s/kuparashit
+  kuparashit_dir: %[4]s
   topology_path: %[1]s/topology.db
   inventory_dir: %[1]s/inventory
 sources:
 %[3]s
-`, *dir, *vm, strings.Join(srcs, "\n"))
+`, *dir, *vm, strings.Join(srcs, "\n"), kupDir)
 	must(os.WriteFile(filepath.Join(*dir, "config.yaml"), []byte(cfg), 0o644))
 	log.Printf("%d fake sources and %d Harvest exporters on ports %d-%d; config %s", len(srcs), len(harvest), *port, p-1, filepath.Join(*dir, "config.yaml"))
 	select {}
