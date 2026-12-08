@@ -5,6 +5,7 @@ package aria
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -33,7 +34,18 @@ type Client struct {
 
 	mu    sync.RWMutex
 	token string
+	// scheme is the Authorization scheme: "OpsToken" (8.14+, VCF Operations)
+	// first; on a 401 we try "vRealizeOpsToken" (all 8.x) once and keep the one
+	// that works. schemeOK is set after the first call accepted with scheme.
+	scheme   string
+	schemeOK bool
 }
+
+// Authorization schemes for the Aria token.
+const (
+	schemeOps    = "OpsToken"
+	schemeLegacy = "vRealizeOpsToken"
+)
 
 // New builds a client. transport is nil outside tests.
 func New(src config.Source, transport http.RoundTripper) (*Client, error) {
@@ -57,8 +69,46 @@ func (c *Client) auth(r *http.Request) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if c.token != "" {
-		r.Header.Set("Authorization", "OpsToken "+c.token)
+		scheme := c.scheme
+		if scheme == "" {
+			scheme = schemeOps
+		}
+		r.Header.Set("Authorization", scheme+" "+c.token)
 	}
+}
+
+// authed runs call and, on a 401 before any call was accepted, tries once
+// more with the other token scheme. The working scheme is kept. Safe for
+// concurrent batches: only the first 401 under a scheme switches it.
+func (c *Client) authed(call func() error) error {
+	c.mu.RLock()
+	used, ok := c.scheme, c.schemeOK
+	c.mu.RUnlock()
+	err := call()
+	if err == nil {
+		if !ok {
+			c.mu.Lock()
+			if c.scheme == used {
+				c.schemeOK = true
+			}
+			c.mu.Unlock()
+		}
+		return nil
+	}
+	var se *httpx.StatusError
+	if ok || !errors.As(err, &se) || se.Code != http.StatusUnauthorized {
+		return err
+	}
+	c.mu.Lock()
+	if c.scheme == used && !c.schemeOK {
+		if used == schemeLegacy {
+			c.scheme = schemeOps
+		} else {
+			c.scheme = schemeLegacy
+		}
+	}
+	c.mu.Unlock()
+	return call()
 }
 
 // Login acquires a session token.
@@ -173,7 +223,7 @@ func (c *Client) list(ctx context.Context, kind string) ([]Resource, int, error)
 			"pageSize":     {strconv.Itoa(c.src.Aria.PageSize)},
 		}
 		var p listPage
-		if err := c.http.GetJSON(ctx, pathList+"?"+q.Encode(), &p); err != nil {
+		if err := c.authed(func() error { p = listPage{}; return c.http.GetJSON(ctx, pathList+"?"+q.Encode(), &p) }); err != nil {
 			return out, total, err
 		}
 		total = p.PageInfo.TotalCount
@@ -311,7 +361,7 @@ func (c *Client) QueryStats(ctx context.Context, ids []string, begin, end time.T
 		Metrics: true,
 	}
 	var resp statsResponse
-	if err := c.http.PostJSON(ctx, pathQuery, q, &resp); err != nil {
+	if err := c.authed(func() error { resp = statsResponse{}; return c.http.PostJSON(ctx, pathQuery, q, &resp) }); err != nil {
 		return nil, nil, err
 	}
 	return flatten(resp)
