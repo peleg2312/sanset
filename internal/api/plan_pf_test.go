@@ -1,0 +1,153 @@
+package api
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/peleg2312/sanset/internal/demo"
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+func TestParsePlanPowerFlex(t *testing.T) {
+	n := &topology.PlanNames{
+		Hosts: map[string][]string{}, Clusters: map[string][]string{}, Switches: map[string]string{}, Fabrics: map[string]string{}, Domains: map[string]string{},
+		PFSystems: map[string]string{"pflex-01": "pflex-01", "pf": "pflex-01", "pflex-ocp1": "pflex-ocp1"},
+		SDSs:      map[string][]string{"sds-03": {"pflex-01/sds-03", "pflex-ocp1/sds-03"}, "sds-07": {"pflex-01/sds-07"}},
+		PDs:       map[string][]string{"pd-a": {"pflex-01/PD-A", "pflex-ocp1/PD-A"}},
+		Pools:     map[string][]string{"sp_esx": {"pflex-01/SP_ESX"}},
+	}
+	cases := []struct {
+		line    string
+		want    string // kind value; ...
+		unknown string
+	}{
+		{"Take sds-07 down for BIOS", "sds pflex-01/sds-07", ""},
+		{"Take sds-03 down", "", "on which PowerFlex system"},
+		{"Reboot sds-03 of pflex-01", "sds pflex-01/sds-03", ""},
+		{"Reboot pflex-ocp1/sds-03", "sds pflex-ocp1/sds-03", ""},
+		{"Reboot pf/sds-03 and pf/sds-07", "sds pflex-01/sds-03; sds pflex-01/sds-07", ""},
+		{"Firmware on all SDSs of PD-A on pflex-01", "pfpd pflex-01/PD-A", ""},
+		{"Patch the SP_ESX pool nodes", "pfpool pflex-01/SP_ESX", ""},
+		{"SP_ESX reboot", "", ""}, // a pool name only with the word pool
+		{"Upgrade the gateway of pflex-01", "pfgateway pflex-01", ""},
+		{"Restart MDM on pflex-ocp1", "pfgateway pflex-ocp1", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.line, func(t *testing.T) {
+			steps := parsePlan(c.line, n)
+			var got []string
+			var unk []string
+			for _, st := range steps {
+				for _, tg := range st.Targets {
+					got = append(got, tg.Kind+" "+tg.Value)
+				}
+				unk = append(unk, st.Unknown...)
+				if len(st.Targets) > 0 && st.Action != "down" {
+					t.Errorf("action %s", st.Action)
+				}
+			}
+			if strings.Join(got, "; ") != c.want {
+				t.Errorf("targets %q, want %q", got, c.want)
+			}
+			if c.unknown != "" && !strings.Contains(strings.Join(unk, " "), c.unknown) {
+				t.Errorf("unknown %q, want %q", unk, c.unknown)
+			}
+		})
+	}
+}
+
+func TestPFModelTarget(t *testing.T) {
+	n := &topology.PlanNames{PFSystems: map[string]string{"pflex-01": "pflex-01", "pflex-ocp1": "pflex-ocp1"},
+		SDSs: map[string][]string{"sds-03": {"pflex-01/sds-03", "pflex-ocp1/sds-03"}}, PDs: map[string][]string{}, Pools: map[string][]string{}}
+	cases := []struct {
+		kind, name, system, want string
+		ok                       bool
+	}{
+		{"sds", "sds-03", "pflex-01", "pflex-01/sds-03", true},
+		{"sds", "pflex-ocp1/sds-03", "", "pflex-ocp1/sds-03", true},
+		{"sds", "sds-03", "", "", false}, // two systems have it
+		{"pfgateway", "pflex-01", "", "pflex-01", true},
+		{"pfgateway", "gateway", "pflex-ocp1", "pflex-ocp1", true},
+		{"pfgateway", "nope", "", "", false},
+	}
+	for _, c := range cases {
+		tg, ok := pfModelTarget(c.kind, c.name, c.system, n)
+		if ok != c.ok || (ok && tg.Value != c.want) {
+			t.Errorf("%+v: %+v %v", c, tg, ok)
+		}
+	}
+}
+
+// The demo's pflex-01 has PD-A (sds-01 to sds-06, healthy) and PD-B
+// (sds-07 to sds-12, rebuilding).
+func TestCheckPlanPowerFlex(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a demo estate")
+	}
+	ctx := context.Background()
+	e := demo.Build(demo.Scale{VCenters: 14, Hosts: 400, VMs: 4000}) // the size that has pflex-01
+	db := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := topology.Build(ctx, db, e.Exports, e.Inputs); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Snaps: &Snapshots{}}
+	if err := s.Snaps.LoadFile(db); err != nil {
+		t.Fatal(err)
+	}
+	type step struct {
+		verdict, pf, finding string
+	}
+	cases := []struct {
+		name            string
+		plan            string
+		steps           []step
+		together        string // "" = no together row
+		togetherFinding string
+	}{
+		{name: "one SDS", plan: "1. Take pflex-01/sds-03 down for BIOS",
+			steps: []step{{"check", topology.PFSurvivable, "survivable, not safe"}}},
+		{name: "rebuilding domain", plan: "1. Reboot pflex-01/sds-08",
+			steps: []step{{"check", topology.PFCheckFirst, "rebuild running"}}},
+		{name: "two SDSs of one domain in one step", plan: "1. Reboot pflex-01/sds-01 and pflex-01/sds-02",
+			steps: []step{{"stop", topology.PFLoseAccess, "lose access"}}},
+		{name: "sequential steps, one domain", plan: "1. Reboot pflex-01/sds-01\n2. Reboot pflex-01/sds-02\n3. Reboot pflex-01/sds-07",
+			steps: []step{{"check", topology.PFSurvivable, "survivable"}, {"check", topology.PFSurvivable, "Wait for the rebuild to finish between steps"},
+				{"check", topology.PFCheckFirst, "rebuild running"}},
+			together: "stop", togetherFinding: "two SDSs of pflex-01/PD-A down"},
+		{name: "one step already loses access, another pair only together", plan: "1. Reboot sds-03 and sds-04 of pflex-01\n2. Reboot pflex-01/sds-01\n3. Reboot pflex-01/sds-09\n4. Reboot pflex-01/sds-10",
+			steps: []step{{"stop", topology.PFLoseAccess, "2 SDSs down at once"}, {"check", topology.PFSurvivable, "Wait for the rebuild"},
+				{"check", topology.PFCheckFirst, "rebuild running"}, {"check", topology.PFCheckFirst, "Wait for the rebuild"}},
+			together: "stop", togetherFinding: "pflex-01/PD-"},
+		{name: "two domains, one SDS each", plan: "1. Reboot pflex-01/sds-01\n2. Reboot pflex-dc1/sds-01",
+			steps: []step{{"check", topology.PFSurvivable, "survivable"}, {"check", topology.PFSurvivable, "survivable"}}},
+		{name: "gateway", plan: "1. Upgrade the gateway of pflex-01",
+			steps: []step{{"safe", topology.PFManagementOnly, "management only"}}},
+		{name: "ambiguous SDS", plan: "1. Take sds-03 down",
+			steps: []step{{"unknown", "", "on which PowerFlex system"}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			out, err := s.CheckPlan(ctx, c.plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(out.Steps) != len(c.steps) {
+				t.Fatalf("steps %+v", out.Steps)
+			}
+			for i, w := range c.steps {
+				g := out.Steps[i]
+				if g.Verdict != w.verdict || g.PFVerdict != w.pf || !strings.Contains(g.Finding, w.finding) {
+					t.Errorf("step %d: %s %q %s, want %s %q %q", i+1, g.Verdict, g.PFVerdict, g.Finding, w.verdict, w.pf, w.finding)
+				}
+			}
+			switch {
+			case c.together == "" && out.Together != nil && out.Together.Verdict == "stop":
+				t.Errorf("together %+v", out.Together)
+			case c.together != "" && (out.Together == nil || out.Together.Verdict != c.together || !strings.Contains(out.Together.Finding, c.togetherFinding)):
+				t.Errorf("together %+v, want %s %q", out.Together, c.together, c.togetherFinding)
+			}
+		})
+	}
+}
