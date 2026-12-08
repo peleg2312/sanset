@@ -6,7 +6,7 @@ What SANset is built and tested against, and the differences that matter.
 | Source | Supported | Not supported | Probe check |
 |---|---|---|---|
 | Unisphere for PowerMax | 10.1 and later | 10.0 and older (no enhanced API) | `unisphere version`, `arrays (model, ucode)`, `remote arrays` |
-| PowerFlex | 3.5 to 4.6 | 5.x (Gen2) | `powerflex version`, `bulk querySelectedStatistics` |
+| PowerFlex | 3.5 to 4.6 (Gen1), 5.x (Gen2) | 6.x not tested | `powerflex version`, `bulk querySelectedStatistics` or `5.x /dtapi metrics query`, the `5.x ...` checks |
 | Aria Operations / vROps | 8.6 to 8.18; VCF Operations 9.0 | older vROps | `aria version`, `auth header` |
 | Cisco MDS NX-OS | 8.4 to 9.4 | | `nx-os version`, `modules`, `SAN Analytics`, `64G ports`, `NX-API answer size` |
 | UCS Central | 2.0, 2.1 (XML API) | IMM (Intersight) domains | `ucs version`, `domains with no servers` |
@@ -25,8 +25,15 @@ What SANset is built and tested against, and the differences that matter.
 ## PowerFlex
 
 - 3.5 to 4.6 (generation 1). 3.x logs in with GET `/api/login`, 4.x with POST `/rest/auth/login`.
-- 5.x is the Gen2 architecture with a different API. Not supported.
-- One bulk `querySelectedStatistics` call per cycle. If it fails, the version or the account is the problem.
+  One bulk `querySelectedStatistics` call per cycle. If it fails, the version or the account is the problem.
+- 5.x (Gen2, erasure coding). Same login as 4.x and the same `/api/types/.../instances` inventory, but
+  `querySelectedStatistics` refuses EC objects: numbers come from `POST /dtapi/rest/v1/metrics/query`.
+  SDSs became storage nodes (`Node`), disks sit in device groups. Details: docs/powerflex.md, "PowerFlex 5.x".
+- Gen1 or Gen2 is decided per system from the system object (`genType` "EC", or a 5.x
+  `mdmCluster.master.versionInfo` / `systemVersionName`), never from the REST API version:
+  a 4.5 system behind a 5.x PowerFlex Manager reports API 5.x and stays Gen1. 3.6, 4.6 and 5.x can be mixed.
+- The site has no 5.x yet (2026-12-08): run the probe's `5.x ...` checks after the first system is upgraded.
+  A system upgraded while SANset runs is picked up on the next cycle (docs/powerflex.md, "Upgrading the site to 5.x").
 
 ## Aria Operations
 

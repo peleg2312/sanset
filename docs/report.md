@@ -23,6 +23,9 @@ While Aria is down, "VMs slow now" keeps the last known count, "as of HH:MM (Ari
 It is never a green 0. "VMs slow in the last 24 h" is the true count; only when normals must be read live
 (no stored baselines) it stops at the 500 worst and reads "500+".
 
+A source that never answered is not counted fresh: the headline says "40 sources fresh, 5 not reported yet".
+When only the 500 worst VMs could be checked against a normal (no stored VM normals yet), "VMs slow now" reads "500+".
+
 "Problems" in the headline counts the kinds of problem that are open (a headline line that is critical or a
 warning and not zero), not the objects. Runway: under 30 days is critical, under 90 a warning.
 

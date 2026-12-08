@@ -35,12 +35,17 @@ type Host struct {
 	VC      string  `json:"vc"`
 }
 
-// VM is one virtual machine.
+// VM is one virtual machine. Its datastore keys are read in vmds.go.
 type VM struct {
 	Hostname  string  `json:"hostname"`  // ESXi host name in the same vCenter
-	Datastore string  `json:"datastore"` // datastore name in the same vCenter
+	Datastore string  `json:"datastore"` // home datastore name in the same vCenter
 	NAAs      strList `json:"naas"`      // RDM NAAs; "not found" means none
 	URL       string  `json:"url"`
+	// Datastores is every datastore the export names for the VM, home
+	// first; nil when it names only Datastore. See AllDatastores.
+	Datastores []string `json:"-"`
+	// DSForms are the datastore key forms this record used (DSForm*).
+	DSForms []string `json:"-"`
 }
 
 // Datastore is one VMFS datastore.

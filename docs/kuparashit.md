@@ -86,6 +86,19 @@ Item fields as in the export files: esx `pwwns, luns, cluster, fi`; vm
 `hostname, datastore, naas`; ds `naa, size, cluster`.
 An unknown shape fails with the top-level keys it saw.
 
+### A VM's datastores (roadmap #19)
+
+A VM's datastore may come as one name or as a list. Key forms accepted:
+`datastore: "ds1"` (home), `datastore: ["ds1", "ds2"]` (home first),
+`datastores: [...]`, `ds: [...]` and `disks: [{"datastore": ...}]`.
+These key names are guesses until the site probe. Every listed datastore gets VM paths.
+The home datastore is the first one (`vms.datastore_id`; `vm_datastores.home = 1`).
+
+Per vCenter: when no VM lists more than one datastore, the export names one per VM.
+Then a VM with only a second disk on a datastore is missing. The device page and the
+delete check say "VMs homed here: N. VMs with only a second disk here are not in the
+export: check first." Never safe.
+
 ## Check on site
 
 `sanset probe -config site.yaml -source kuparashit-api -capture /tmp/sanset-kup`:
@@ -101,3 +114,5 @@ Assumptions to confirm:
 6. VM names are unique per vCenter (shape c needs names unique across all vCenters).
 7. Each download is complete in one answer, or pages with a next link (see Paging).
 8. A download of all vCenters answers in under 2 minutes to the first byte.
+9. Does a VM row list every datastore of the VM, and under which key? The probe note
+   `vm datastore keys` counts VMs per key form and VMs with more than one.

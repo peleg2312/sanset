@@ -857,21 +857,24 @@ func (e *Estate) UCSCentral() http.Handler {
 
 // ---------------------------------------------------------------- PowerFlex
 
-// PowerFlex serves system idx through the 4.x gateway API.
+// pfVol is one simulated PowerFlex volume (ancestor set on snapshots).
+type pfVol struct{ id, name, ancestor string }
+
+// PowerFlex serves system idx through the 4.x gateway API (3.6 one in three;
+// 5.x where PFGen2 says so, pflex5.go).
 func (e *Estate) PowerFlex(idx int) http.Handler {
 	sysID := PFSystemID(idx)
 	pool := fmt.Sprintf("a1b2c3d4%08x", idx+1)
-	type vol struct{ id, name, ancestor string }
-	var vols []vol
+	var vols []pfVol
 	for v := 0; v < e.Scale.PFVolumes; v++ {
-		vols = append(vols, vol{PFVolumeID(idx, v), e.PFVolumeName(idx, v), ""})
+		vols = append(vols, pfVol{PFVolumeID(idx, v), e.PFVolumeName(idx, v), ""})
 	}
 	// Two snapshots per system, mapped to nothing: restore points, which
 	// Reclaim must never call safe. The first is of volume 0, which every
 	// tenth-volume rule also leaves unmapped while ESXi uses it as a datastore.
 	for k, of := range []int{0, 2} {
 		if of < len(vols) {
-			vols = append(vols, vol{PFVolumeID(idx, e.Scale.PFVolumes+k), fmt.Sprintf("%s-snap%d", vols[of].name, k+1), vols[of].id})
+			vols = append(vols, pfVol{PFVolumeID(idx, e.Scale.PFVolumes+k), fmt.Sprintf("%s-snap%d", vols[of].name, k+1), vols[of].id})
 		}
 	}
 	// A volume mapped to no SDC does no I/O: no host can reach it.
@@ -880,6 +883,9 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		if n%10 == 0 || v.ancestor != "" {
 			unmapped[v.id] = true
 		}
+	}
+	if e.PFIsGen2(idx) {
+		return e.powerFlex5(idx, sysID, pool, vols, unmapped)
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /rest/auth/login", func(w http.ResponseWriter, r *http.Request) {

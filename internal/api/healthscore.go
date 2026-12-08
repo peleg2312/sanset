@@ -824,7 +824,7 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 		},
 		func() {
 			var err error
-			in.fab, err = s.fabCache.get(sha, func() (*FabricHealth, error) {
+			in.fab, err = s.fabCache.getFresh(sha, func() (*FabricHealth, error) {
 				ctx, cancel := bg(30 * time.Second)
 				defer cancel()
 				return s.loadFabric(ctx, t)
@@ -840,12 +840,12 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 		loads = append(loads,
 			func() {
 				var err error
-				in.est, err = s.estateFor(t)
+				in.est, err = s.estateFor(t, true)
 				note("slow VMs", err, hkHost)
 			},
 			func() {
 				var err error
-				in.ins, err = s.insCache.get("all", func() (*insightsResp, error) {
+				in.ins, err = s.insCache.getFresh("all", func() (*insightsResp, error) {
 					ctx, cancel := bg(40 * time.Second)
 					defer cancel()
 					return s.loadInsights(ctx)
@@ -854,7 +854,7 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 			},
 			func() {
 				var err error
-				in.capr, err = s.capCache.get("90d", func() (*capacityResp, error) {
+				in.capr, err = s.capCache.getFresh("90d", func() (*capacityResp, error) {
 					ctx, cancel := bg(20 * time.Second)
 					defer cancel()
 					return s.loadCapacity(ctx, "90d", 90, time.Now()), nil
@@ -863,7 +863,7 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 			},
 			func() {
 				var err error
-				in.neigh, err = s.neighCache.get("all", func() (*neighboursResp, error) {
+				in.neigh, err = s.neighCache.getFresh("all", func() (*neighboursResp, error) {
 					ctx, cancel := bg(40 * time.Second)
 					defer cancel()
 					return s.loadNeighbours(ctx, t)
@@ -872,7 +872,7 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 			},
 			func() {
 				var err error
-				in.repl, err = s.replCache.get("", func() (*replSet, error) {
+				in.repl, err = s.replCache.getFresh("", func() (*replSet, error) {
 					ctx, cancel := bg(30 * time.Second)
 					defer cancel()
 					return s.loadReplication(ctx)
@@ -881,7 +881,7 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 			},
 			func() {
 				var err error
-				in.cong, err = s.congCache.get(sha, func() (*congestionResp, error) {
+				in.cong, err = s.congCache.getFresh(sha, func() (*congestionResp, error) {
 					ctx, cancel := bg(30 * time.Second)
 					defer cancel()
 					return s.loadCongestion(ctx, t)
@@ -890,7 +890,7 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 			},
 			func() {
 				var err error
-				in.opt, err = s.opticsCache.get(sha, func() (*opticsResp, error) {
+				in.opt, err = s.opticsCache.getFresh(sha, func() (*opticsResp, error) {
 					ctx, cancel := bg(30 * time.Second)
 					defer cancel()
 					return s.loadOptics(ctx, t)
@@ -899,7 +899,7 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 			},
 			func() {
 				var err error
-				in.sh, err = s.shCache.get(sha, func() (*switchHealthResp, error) {
+				in.sh, err = s.shCache.getFresh(sha, func() (*switchHealthResp, error) {
 					ctx, cancel := bg(30 * time.Second)
 					defer cancel()
 					return s.loadSwitchHealth(ctx, t)

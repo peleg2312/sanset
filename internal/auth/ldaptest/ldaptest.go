@@ -43,8 +43,13 @@ type Server struct {
 // GroupDN is the DN the fake gives a group name.
 func GroupDN(name string) string { return "CN=" + name + ",OU=Groups,DC=corp,DC=local" }
 
-// Start runs a fake DC until the test ends.
-func Start(t *testing.T, users map[string]User) *Server {
+// Start runs a fake DC (ldaps://) until the test ends.
+func Start(t *testing.T, users map[string]User) *Server { return start(t, users, false) }
+
+// StartPlain runs a fake DC on plain ldap://, no TLS at all.
+func StartPlain(t *testing.T, users map[string]User) *Server { return start(t, users, true) }
+
+func start(t *testing.T, users map[string]User, plain bool) *Server {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -58,11 +63,18 @@ func Start(t *testing.T, users map[string]User) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}})
+	var ln net.Listener
+	scheme := "ldaps://"
+	if plain {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		scheme = "ldap://"
+	} else {
+		ln, err = tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}})
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{URL: "ldaps://" + ln.Addr().String(), Domain: "corp.local", Users: users,
+	s := &Server{URL: scheme + ln.Addr().String(), Domain: "corp.local", Users: users,
 		CAPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
 	t.Cleanup(func() { ln.Close() })
 	go func() {

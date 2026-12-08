@@ -1,13 +1,14 @@
 import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, fmtDateTime, fmtTime, num, type Estate, type Problems, type Sources, type Summary } from "../api";
+import { api, ApiError, fmtDateTime, fmtTime, num, srcName, type Estate, type Problems, type Sources, type Summary } from "../api";
 import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
 import { PageBoundary } from "./PageBoundary";
 import { Loading } from "./Status";
 import { staleLines, useFreshness } from "./Stale";
-import { pageFor, sections } from "./pages";
+import { pageFor, sections as allSections } from "./pages";
+import { has, NotConfigured, nothing, storage, usePresent } from "./present";
 
 export function Logo() {
   return (
@@ -37,7 +38,6 @@ const icons: Record<string, string> = {
   ocp: "M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 12l8-4.5 M12 12v9 M12 12L4 7.5",
   impact: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z",
   capacity: "M4 20V10 M10 20V4 M16 20v-7 M22 20H2",
-  apps: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M16.5 13v7 M13 16.5h7",
   reclaim: "M3 12a9 9 0 0 1 15.5-6.2L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-15.5 6.2L3 16 M3 21v-5h5",
   ask: "M4 5h16v11H9l-5 4z M8 9h8 M8 12h5",
   health: "M3 12h4l2-4 3 8 2-4h7 M12 21s-8-4.5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 6.5-8 11-8 11z",
@@ -65,8 +65,9 @@ export function Icon({ name }: { name: string }) {
 // Browser tab titles: the page's nav label (first path segment), so many open tabs stay tellable apart.
 const tabTitle = (first: string) => pageFor(`/${first}`)?.label ?? (first === "hosts" ? "Host" : "Not found");
 
-// On short laptop screens the full menu does not fit: sections fold to their title,
-// and the section of the open page (plus Start here) stays open.
+// Every section starts open (Gilad's choice); the menu scrolls if it does not fit.
+// On short laptop screens a section can be folded to its title by hand; the section
+// of the open page (plus Start here) always stays open.
 const shortQuery = "(min-width: 1101px) and (max-height: 1199px)";
 function useShortScreen(): boolean {
   return useSyncExternalStore(
@@ -77,22 +78,51 @@ function useShortScreen(): boolean {
 }
 
 // Badges are neutral counts; tone "crit" is kept for things that are broken (failing sources).
-function Item({ to, icon, label, purpose, badge, hint = "to look at", end, tone }: { to: string; icon: string; label: string; purpose: string; badge?: number; hint?: string; end?: boolean; tone?: "crit" | "warn" }) {
+function Item({ to, icon, label, purpose, badge, hint = "to look at", end, tone, plus }: { to: string; icon: string; label: string; purpose: string; badge?: number; hint?: string; end?: boolean; tone?: "crit" | "warn"; plus?: boolean }) {
   return (
     <NavLink to={to} end={end} title={purpose}>
       <Icon name={icon} />
       <span className="l">{label}</span>
-      {badge ? <span className={`bdg${tone ? ` ${tone}` : ""}`} aria-label={`${badge} ${hint}`} title={`${num(badge)} ${hint}`}>{num(badge)}</span> : null}
+      {badge ? <span className={`bdg${tone ? ` ${tone}` : ""}`} aria-label={`${plus ? "at least " : ""}${badge} ${hint}`} title={`${plus ? "At least " : ""}${num(badge)} ${hint}`}>{num(badge)}{plus ? "+" : ""}</span> : null}
     </NavLink>
   );
 }
 
+// The nav sticks to the top of the window; while the header is still on screen it starts lower, so
+// its height is the window less what shows of the header (--nav-off). Else its last items sit below
+// the window's edge, out of reach of its own scrollbar.
+function useNavOffset() {
+  useEffect(() => {
+    const top = document.querySelector<HTMLElement>("header.top");
+    if (!top) return;
+    let raf = 0;
+    const set = () => {
+      raf = 0;
+      const off = Math.max(0, Math.round(top.getBoundingClientRect().bottom));
+      document.documentElement.style.setProperty("--nav-off", `${off}px`);
+    };
+    const later = () => { if (!raf) raf = requestAnimationFrame(set); };
+    set();
+    window.addEventListener("scroll", later, { passive: true });
+    window.addEventListener("resize", later);
+    const ro = new ResizeObserver(later);
+    ro.observe(top);
+    return () => { window.removeEventListener("scroll", later); window.removeEventListener("resize", later); ro.disconnect(); cancelAnimationFrame(raf); };
+  }, []);
+}
+
 export function Layout() {
+  useNavOffset();
   const { pathname } = useLocation();
   const short = useShortScreen();
+  // Pages for source kinds the site does not have leave the menu (present.tsx).
+  const present = usePresent();
+  const sections = allSections.map((sec) => ({ ...sec, pages: sec.pages.filter((p) => has(present, p.needs)) })).filter((sec) => sec.pages.length > 0);
+  const cur = pageFor(pathname);
+  const absent = cur && !has(present, cur.needs) ? cur : undefined;
   const here = sections.find((sec) => sec.pages.some((p) => p === pageFor(pathname)))?.title;
-  const [opened, setOpened] = useState<Set<string>>(() => new Set());
-  const toggle = (t: string) => setOpened((o) => { const n = new Set(o); if (n.has(t)) n.delete(t); else n.add(t); return n; });
+  const [folded, setFolded] = useState<Set<string>>(() => new Set());
+  const toggle = (t: string) => setFolded((o) => { const n = new Set(o); if (n.has(t)) n.delete(t); else n.add(t); return n; });
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal), refetchInterval: 60_000 });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), refetchInterval: 60_000, retry: false });
   const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), refetchInterval: 60_000, retry: false });
@@ -117,6 +147,10 @@ export function Layout() {
   const cs = est.data?.Causes ?? [];
   const causes = (est.data?.StorageCauses ?? cs.filter((c) => c.Kind !== "host").length) + (cs.some((c) => c.Kind === "host") ? 1 : 0);
   const open = causes + ["hba_not_logged_in", "single_fabric", "hba_not_zoned"].filter((k) => iss[k]).length + sourceIssues + (crit.data?.Problems.length ?? 0);
+  // Not a green "No open problems" when the counts could not be read: no topology yet (first start, or an API
+  // newer than the collector's snapshot during an upgrade), the API down, or latency unreadable with nothing else open.
+  const unknown = sum.isError || (!open && (est.isError || est.isPending));
+  const noSnap = sum.error instanceof ApiError && sum.error.status === 503;
   // Detail pages (/vms/vc/name, /luns/naa, /fabric/switch) lead with the object's name.
   useEffect(() => {
     const [first = "", ...rest] = pathname.split("/").filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
@@ -137,14 +171,14 @@ export function Layout() {
           <span className={`asof${ageH > 2 ? " old" : ""}`} title={built ? `Read-only. Topology built ${fmtDateTime(built)}` : "Read-only"}>
             {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : <><span className="ro">Read-only{built ? " · " : ""}</span>{built ? `as of ${fmtTime(built)}` : ""}</>}
             {built && ageH > 2 && <span className="sr-only"> (built {fmtDateTime(built)})</span>}
-            {sum.isError && <span className="down" role="status">API not answering</span>}
+            {sum.isError && <span className="down" role="status" title={String(sum.error)}>{noSnap ? "No topology yet" : "API not answering"}</span>}
           </span>
           {stale.length > 0 && (
             <Link className="stale-badge" to="/sources?status=stale" title={staleLines(fresh.data, { types: stale.map((s) => s.Type) }).map((l) => `${l.text}. ${l.detail}`).join("\n")}>
-              {stale.length === 1 ? `${stale[0].Name} stale` : `${stale.length} sources stale`}
+              {stale.length === 1 ? `${srcName(stale[0].Name)} stale` : `${stale.length} sources stale`}
             </Link>
           )}
-          <Link className={`alerts${open ? "" : " calm"}`} to="/#problems">{open ? `${open} open problem${open > 1 ? "s" : ""}` : "No open problems"}</Link>
+          {nothing(present) ? <Link className="alerts calm unk" to="/sources">No sources configured</Link> : !has(present, ["VMware", ...storage, "MDS", "UCS", "OpenShift"]) ? <Link className="alerts calm unk" to="/sources">Nothing to map yet</Link> : <Link className={`alerts${open ? "" : unknown ? " calm unk" : " calm"}`} to="/#problems" title={unknown && !open ? "The problem counts could not be read" : undefined}>{open ? `${open} open problem${open > 1 ? "s" : ""}` : unknown ? (est.isPending && !sum.isError ? "Checking…" : "Problems not known") : "No open problems"}</Link>}
           <UserMenu />
         </div>
       </header>
@@ -152,7 +186,7 @@ export function Layout() {
       <div className="shell">
         <nav className={`nav${short ? " folds" : ""}`} aria-label="Main">
           {sections.map((sec) => {
-            const isOpen = !short || sec.title === sections[0].title || sec.title === here || opened.has(sec.title);
+            const isOpen = !short || sec.title === sections[0].title || sec.title === here || !folded.has(sec.title);
             const count = sec.pages.reduce((n, p) => n + (badges[p.path]?.[1] ? badges[p.path]?.[0] ?? 0 : 0), 0);
             return (
               <div className={`sec${isOpen ? "" : " shut"}`} key={sec.title}>
@@ -167,7 +201,7 @@ export function Layout() {
                 )}
                 {isOpen && sec.pages.map((p) => {
                   const b = badges[p.path];
-                  return <Item key={p.path} to={p.path} end={p.path === "/"} icon={p.icon} label={p.label} purpose={p.purpose} badge={b?.[0]} tone={b?.[1]} hint={b?.[2]} />;
+                  return <Item key={p.path} to={p.path} end={p.path === "/"} icon={p.icon} label={p.label} purpose={p.purpose} badge={b?.[0]} tone={b?.[1]} hint={b?.[2]} plus={p.path === "/vms" && !!est.data?.SlowCapped} />;
                 })}
               </div>
             );
@@ -175,7 +209,7 @@ export function Layout() {
         </nav>
         <main id="main" tabIndex={-1}>
           <PageBoundary key={pathname}>
-            <Suspense fallback={<Loading what="page" />}><Outlet /></Suspense>
+            {absent ? <NotConfigured title={absent.label} needs={absent.needs ?? []} /> : <Suspense fallback={<Loading what="page" />}><Outlet /></Suspense>}
           </PageBoundary>
         </main>
       </div>

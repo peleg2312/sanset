@@ -52,14 +52,13 @@ type Server struct {
 	Owners []config.OwnerRule
 	// CheckIgnores hide accepted health check findings (api.check_ignores).
 	CheckIgnores []config.CheckIgnore
-	// Apps tags objects with an application (api.apps); set with SetApps.
-	Apps   config.Apps
-	appGen int // bumped on each SetApps, so cached app answers are rebuilt
 	// MCP serves the read-only tools at /mcp for AI clients (api.mcp); nil: off.
 	MCP *MCPConfig
 	// AI is the in-app assistant (api.ai); nil: Ask SANset falls back
 	// to SANset's own wording and the Ask box is hidden.
 	AI *Assistant
+	// Brain is the storage team's Claude Code brain from GitLab (brain.go); nil: off.
+	Brain *BrainConf
 	// Settings is the Settings screen (view and change SANset's own config); nil: off.
 	Settings *SettingsConf
 	// Version is this binary's version (`sanset version`); "" shows as dev.
@@ -107,10 +106,9 @@ type Server struct {
 	replCache     cache[*replSet]
 	naLunCache    cache[map[string]naLUN] // ONTAP LUNs by serial, for delete checks (deleteguard.go)
 	shCache       cache[*switchHealthResp]
-	appCache      snapCache[*appIndex]       // every object's app, per settings generation
+	naSeenCache   cache[bool]                // Harvest numbers in the store (present.go)
 	vmNameCache   snapCache[vmIndex]         // VM name -> its only vCenter, per snapshot (vmkey.go)
 	vmSetCache    snapCache[map[string]bool] // every VM key of a snapshot (vmkey.go)
-	appsCache     cache[*appsResp]           // the Apps page (with used space and slow VMs)
 	naCache       cache[*naSizing]
 	idleCache     cache[*idleSet]           // per snapshot, an hour (30-day windows)
 	healthCache   cache[*healthSet]         // health scores, per snapshot
@@ -123,7 +121,10 @@ type Server struct {
 	srcMu       sync.Mutex
 	reportCache cache[*Report] // the daily report, per day and snapshot (10 minutes)
 	briefCache  cache[*Brief]  // the morning brief, per window and snapshot (5 minutes)
-	inner       http.Handler   // the routes without sign-in, for Warm
+
+	warmMu  sync.Mutex
+	warmReq chan struct{} // a warm pass now (settings changed); see warmSoon
+	inner   http.Handler  // the routes without sign-in, for Warm
 	// WarmParallel is how many warm URLs load at once (0: 3). See warm.go.
 	WarmParallel int
 }
@@ -146,13 +147,18 @@ func (s *Server) Handler() http.Handler {
 	s.checksCache.setMax(4)                      // a few ignore-rule generations
 	s.findCache.setMax(len(topology.Checks) + 1) // one per check
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/summary", s.snapCached("summary", func(ctx context.Context, t *topology.Snapshot) (any, error) {
-		sm, err := t.Summary(ctx)
+	mux.HandleFunc("GET /api/summary", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		sm, err := s.pageCache.get(t, "summary", func() (any, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			return t.Summary(ctx)
+		})
 		if err != nil {
 			return nil, err
 		}
 		sha, loaded := s.Snaps.Info()
-		return map[string]any{"Summary": sm, "Snapshot": map[string]any{"SHA256": sha, "Loaded": loaded}}, nil
+		// Present is read per request: a config reload adds or removes source kinds without a new snapshot.
+		return map[string]any{"Summary": sm, "Snapshot": map[string]any{"SHA256": sha, "Loaded": loaded}, "Present": s.present(t)}, nil
 	}))
 	mux.HandleFunc("GET /api/search", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		t0 := time.Now()
@@ -299,7 +305,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) { metrics.WritePrometheus(w) })
 	s.aiRoutes(mux)
-	s.appsRoutes(mux)
+	s.brainRoutes(mux)
 	s.planRoutes(mux)
 	s.routes = mux
 	if s.MCP != nil {

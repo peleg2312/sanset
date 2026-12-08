@@ -11,6 +11,9 @@ import { HealthBadge } from "../components/HealthBadge";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { has, usePresent } from "../components/present";
+import { TeamNotes, notesQuery } from "../components/TeamNotes";
+import { LiveCheck } from "../components/LiveCheck";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -47,6 +50,9 @@ function attachedText(p: ProblemPort): string {
   return p.WWPN.toLowerCase().includes(":00:a0:98:") ? `NetApp port …${t}` : `Unknown device …${t}`;
 }
 const pct = (v: number | null, d = 0) => (v == null ? "–" : `${(v * 100).toFixed(d)}%`);
+
+// The words a team note on a port problem uses, for the team notes search.
+const problemWords: Record<string, string> = { drain: "slow drain txwait", errors: "crc errors", flap: "flap", busy: "busy congestion", down: "link down", nozone: "not zoned" };
 
 const mapStates = ["ok", "busy", "drain", "errors", "flap", "down", "nozone"];
 
@@ -138,6 +144,7 @@ export function FabricList() {
   });
   const [open, setOpen] = useState("");
   const nav = useNavigate();
+  const pr = usePresent();
   if (q.isPending || hq.isPending) return <Loading what="the fabric" />;
   if (q.isError) return <Failed error={q.error} />;
   if (hq.isError) return <Failed error={hq.error} />;
@@ -174,15 +181,21 @@ export function FabricList() {
   const mapLook = Object.keys(h.Maps).reduce((n, x) => n + lookOf(countsOf(h, x)), 0);
   // The Zones column only helps when some switch's zones could not be read.
   const zonesCol = sw.some((s) => !s.ZonesRead) && sw.some((s) => s.ZonesRead);
+  const mds = sw.length > 0;
+  // Configured but not read yet is not "not configured".
+  const mdsNote = has(pr, ["MDS"]) ? "No MDS switch read yet." : "No MDS switch configured.";
+  const ucsNote = has(pr, ["UCS"]) ? "No fabric interconnect read yet." : "No UCS domain configured.";
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Fabrics and zones<small title="CRC and TxWait over the last hour, load over the last 15 minutes">{parts.length ? `ports: ${parts.join(" · ")}` : "every port normal"}</small></h1><Purpose /></div>
+        <div><h1>Fabrics and zones<small title="CRC and TxWait over the last hour, load over the last 15 minutes">{!mds ? mdsNote.slice(0, -1).replace(/^No/, "no") : parts.length ? `ports: ${parts.join(" · ")}` : "every port normal"}</small></h1><Purpose /></div>
         {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">See congestion</Link></div>}
       </div>
       <StaleNote types={["mds"]} />
       {!h.Metrics && <div className="note">No metrics store: port load and errors are unknown. Logins and zones still show.</div>}
 
+      {/* No MDS switch (UCS only): no ports, logins or zones to show, so no zeros that read as healthy. */}
+      {mds && <>
       <div className="fz-cards">
         {sides.map((x) => (
           <section key={x.Fabric} className={`fz-card ${x.Fabric === "B" ? "fb" : "fa"}`} aria-label={`Fabric ${x.Fabric}`}>
@@ -293,13 +306,14 @@ export function FabricList() {
         </ul>
       </section>
 
+      </>}
       <div className="cols">
         <section className="pn">
           <div className="ph">
             <h2>Switches<span className="count">{num(sw.length)}</span></h2>
             {sw.length > 0 && <span className="fz-acts"><span className="note">Impact:</span><Link className="btn xs" to="/impact?kind=fabric&value=A">Fabric A</Link><Link className="btn xs" to="/impact?kind=fabric&value=B">Fabric B</Link></span>}
           </div>
-          {sw.length === 0 ? <div className="pb muted">No MDS switch configured.</div> : (
+          {sw.length === 0 ? <div className="pb muted">{mdsNote}</div> : (
             <table>
               <thead><tr><th>Switch</th><th className="n">Ports up</th><th className="n">ESXi HBAs</th><th className="n" title="Ports flapping, down, with errors, slow drain, busy (congestion culprits) or not zoned">To look at</th>{zonesCol && <th>Zones</th>}<th /></tr></thead>
               <tbody>
@@ -322,7 +336,7 @@ export function FabricList() {
         </section>
         <section className="pn">
           <div className="ph"><h2>Fabric interconnects<span className="count">{num(byDomain.size)} domains</span></h2>{fis.length > 0 && <span className={weakN ? "warn" : "note"}>{weakN ? `${num(weakN)} with uplinks down` : "all uplinks up"}</span>}</div>
-          {fis.length === 0 ? <div className="pb muted">No UCS domain configured.</div> : (
+          {fis.length === 0 ? <div className="pb muted">{ucsNote}</div> : (
             <div className="scroll fz-fis" tabIndex={0} aria-label="Fabric interconnects table">
               <table>
                 <thead><tr><th>Domain</th><th className="n">vHBAs</th><th>FI-A uplinks</th><th>FI-B uplinks</th></tr></thead>
@@ -460,6 +474,8 @@ export function SwitchPage() {
         </div>
       </div>
 
+      {toLook > 0 && <TeamNotes q={notesQuery([d.Name, ...Object.entries(mapN).filter(([st, k]) => k > 0 && problemWords[st]).map(([st]) => problemWords[st])])} />}
+
       {cells.length > 0 && (
         <section className="pn" aria-labelledby="h-smap">
           <div className="ph"><h2 id="h-smap">Port map</h2><MapLegend n={mapN} /></div>
@@ -485,6 +501,7 @@ export function SwitchPage() {
             )}
           </span>
         </div>
+        {port && <div className="lc-bar"><LiveCheck kind="switch_port" params={{ Switch: d.Name, Interface: port }} what={`${d.Name} ${port}`} /></div>}
         <PortTable sw={d.Name} ports={sorted} health={health} />
       </section>
       <PathChanges related={`switch:${d.Name}`} what="this switch" />

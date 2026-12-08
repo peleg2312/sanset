@@ -107,10 +107,15 @@ func (f *freshnessResp) ariaStale() ariaStale {
 }
 
 // slowFor is the cached slow VM set. Keyed by snapshot and stale sources,
-// like the estate.
-func (s *Server) slowFor(t *topology.Snapshot) (*slowSet, error) {
+// like the estate. fresh: called from another cached answer's load (the
+// estate), which must not be rebuilt from a stale set (see getFresh).
+func (s *Server) slowFor(t *topology.Snapshot, fresh bool) (*slowSet, error) {
 	sha, _ := s.Snaps.Info()
-	return s.slowCache.get("slow|"+sha+"|"+s.freshSig(), held(s.Snaps, t, func() (*slowSet, error) {
+	get := s.slowCache.get
+	if fresh {
+		get = s.slowCache.getFresh
+	}
+	return get("slow|"+sha+"|"+s.freshSig(), held(s.Snaps, t, func() (*slowSet, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		return s.loadSlow(ctx, t)
@@ -285,7 +290,7 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ref.Release()
 	t := ref.Snap
-	ss, err := s.slowFor(t)
+	ss, err := s.slowFor(t, false)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -314,7 +319,6 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		ai, _ := s.appIndex(t)
 		for _, v := range rows {
 			k := vmKey(v.VC, v.Name)
 			if !want[k] {
@@ -322,9 +326,6 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 			}
 			sv := SlowVM{VC: v.VC, Name: v.Name, Cluster: v.Cluster, Host: v.Host, Datastore: v.Datastore, Fabrics: v.Fabrics,
 				Measure: Measure{ptr(ss.vNow, k), ptr(ss.vNorm, k)}}
-			if ai != nil {
-				sv.App = ai.vmApp(v.VC, v.Name)
-			}
 			out.Slow = append(out.Slow, sv)
 		}
 	}

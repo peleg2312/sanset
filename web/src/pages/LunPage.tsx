@@ -3,13 +3,15 @@ import "./storage.css";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, bytes, copyText, enc, ioMixText, latState, ms, num, platformName, platformOf, ratio, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth } from "../api";
+import { api, ApiError, arrayLabel, bytes, copyText, enc, ioMixText, latState, ms, num, platformName, platformOf, ratio, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth } from "../api";
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { TeamNotes, notesQuery } from "../components/TeamNotes";
+import { LiveCheck } from "../components/LiveCheck";
 
 const verdicts: Record<string, [string, string]> = {
   in_use: ["No, in use", "crit"],
@@ -282,7 +284,14 @@ function DeviceNow({ naa, dev }: { naa: string; dev: string }) {
     );
   }
   if (q.isPending) return <tr>{head}<td colSpan={4} className="note">Asking Unisphere…</td></tr>;
-  if (q.isError) return <tr>{head}<td colSpan={4} className="note">Unisphere did not answer: {(q.error as Error).message}</td></tr>;
+  if (q.isError) {
+    const busy = q.error instanceof ApiError && q.error.status === 429;
+    return (
+      <tr>{head}<td colSpan={4} className="note">
+        {busy ? <>Many live reads of this Unisphere just now, so SANset holds back to keep the load on it low. <button type="button" className="btn xs" onClick={() => q.refetch()}>Try again</button></> : <>Unisphere did not answer: {(q.error as Error).message}</>}
+      </td></tr>
+    );
+  }
   const pts = q.data.Points ?? [];
   const last = pts[pts.length - 1]?.Values ?? {};
   const rt = pts.map((p) => p.Values.ResponseTime ?? 0);
@@ -347,7 +356,7 @@ export function LunPage() {
   // What stops a removal, each with who uses it (the old "Used by" panel folded in, so nothing is said twice).
   const users = (
     <span className="sub">
-      {num(d.VMs)} VM{d.VMs === 1 ? "" : "s"}: <Refs kind="vm" refs={d.VMRefs} max={3} />
+      {d.VMCountNote ? <>{d.VMCountNote} With a path: </> : <>{num(d.VMs)} VM{d.VMs === 1 ? "" : "s"}: </>}<Refs kind="vm" refs={d.VMRefs} max={3} />
       {" · "}{num(d.Hosts)} host{d.Hosts === 1 ? "" : "s"}: <Refs kind="host" refs={d.HostRefs} max={3} />
     </span>
   );
@@ -468,7 +477,9 @@ export function LunPage() {
           {passes.map((b) => <li key={b} className="ck"><b style={{ color: "var(--ok)" }} aria-label="Clear">✓</b><span>{b}</span></li>)}
           {d.Delete.Missing.length > 0 && <li className="note">Not checked: {d.Delete.Missing.join(", ")}.</li>}
         </ul>
+        {pm && g0 && <div className="lc-bar"><LiveCheck kind="sg" params={{ Name: g0, Array: pm.Array }} what={`storage group ${g0}`} /></div>}
       </section>
+      <TeamNotes q={notesQuery([...(pm?.StorageGroups ?? []), pm?.Array, pm?.Device, pf?.System, pf?.Name, na?.Cluster, na?.Volume, na?.LUN, "LUN removal", d.Delete.Verdict.replace(/_/g, " ")])} />
 
       {legs.length > 0 && h && <Paths paths={legs} from={h.PathsFrom} total={h.VMsTotal} hostRefs={d.HostRefs ?? []} />}
 

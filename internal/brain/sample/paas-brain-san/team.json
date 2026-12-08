@@ -1,0 +1,3 @@
+{"name": "san", "title": "SAN / block storage", "remote": "https://gitlab.corp.local/storage/brain-san.git",
+ "skills": ["trace-path", "unused-luns", "powermax-performance", "fabric-health", "morning-check"],
+ "agents": ["fabric-investigator", "powermax-analyst"], "mcp_pending": ["harvest"]}

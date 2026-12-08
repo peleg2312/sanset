@@ -138,6 +138,10 @@ stays fast when most of what it shows is a problem (`internal/sim/badday.go`):
 - About 2% of host switch ports slow drain (TxWait ~30%, credit loss, timeout
   discards, Tx credit zero); about 1% of host HBAs flap (logged in every other 5 minutes).
 - One PowerFlex system in four rebuilding (rebuild traffic, slow volumes and SDS disks).
+
+`-pflex-gen2 some` (or `all`) makes one PowerFlex system in three (pflex-03, -06, ...) answer like 5.x:
+`genType` "EC", storage nodes, device groups, NVMe/TCP hosts, `querySelectedStatistics` refused, numbers from
+`/dtapi/rest/v1/metrics/query` (docs/powerflex.md, "PowerFlex 5.x"). Same volumes and load as the Gen1 systems.
 - One ONTAP cluster in three with a hot aggregate: slow LUNs, busy disk delay
   center, FC target ports near full (the fake Harvest exporters now also serve
   RestPerf numbers: LUN latency and ops, delay centers, fcp, headroom).
@@ -158,6 +162,46 @@ second, and open the next; VM and device pages favour the slow VMs. It prints
 p50/p95/p99/max per endpoint. Run the API with `SANSET_PPROF=127.0.0.1:6062` to
 profile it under load (`go tool pprof http://127.0.0.1:6062/debug/pprof/profile?seconds=30`).
 
+## Brain (fake GitLab and MCP servers)
+
+sansim also serves the storage team's brain (docs/brain.md), on the ports after
+the Harvest exporters (`-scale full`: GitLab on 19063, MCP servers on 19064-19066):
+
+- **GitLab** (HTTPS, the same self-signed `ca.pem`): project `storage/brain-san`,
+  branch `main`, the sample `paas-brain-san` repository (`internal/brain/sample`:
+  plugin, skills, agents, hooks, team.json, knowledge/, rules/). Token
+  `sim-gitlab-token-0123456789` (PRIVATE-TOKEN or Bearer), written to
+  `<dir>/brain-gitlab-token`; a wrong token gets 401. It answers the branch head
+  and the archive of that commit only.
+- **MCP servers** (plain HTTP, Streamable HTTP with sessions, bearer token):
+  `powermax` (`sim-powermax-token-0123456789`), `mds` (`sim-mds-token-0123456789abcd`)
+  and `docs-search` (`sim-docs-token-0123456789abc`), on the three ports after
+  GitLab. The repository's `.mcp.json` points at them; its `docs-local` (stdio),
+  `ontap` (placeholder) and `sanset` (SANset itself) entries stay as on site and
+  are not used.
+
+The config gets `brain: {gitlab_url, project, ref, token_file, ca_file}`. The
+meter counts them as `gitlab-brain`, `brain-powermax`, `brain-mds`, `brain-docs-search`.
+
+Each fake MCP server also offers write tools that SANset must never call:
+powermax `delete_volume` (no read-only hint) and `set_host_flags` (marked
+read-only by mistake), mds `run_command`. `FakeMCP.CallCount` stays 0 for them
+in the tests; `sanset probe brain -config <dir>/config.yaml` lists them as hidden.
+`TestBrainEndToEnd` (cmd/sansim) runs GitLab -> collector sync -> api replica ->
+MCP calls and checks the budget under 50 parallel calls and the pause after a 429.
+
+## Counting calls per source (`-meter`)
+
+sansim counts every request each fake source serves: calls, sign-ins, the
+peak per minute and per second, the most in flight at once, status codes and
+calls per path. It serves them at `-meter` (default `127.0.0.1:19099`):
+
+    curl -s 127.0.0.1:19099/load            # per source
+    curl -s '127.0.0.1:19099/load?paths=1'  # with calls per path
+    curl -s -XPOST 127.0.0.1:19099/load/reset
+
+docs/source-load.md has the measured numbers at full scale.
+
 ## Partial outages (`-fault`)
 
 `-fault` takes a comma list. Each mode breaks one object of one source, so you
@@ -173,6 +217,7 @@ Modes are cheap and can be combined with `-day bad`.
 | `array-broken` | One PowerMax array (last array of `unisphere-2`) answers 500 on `/volumes`. | The other arrays of that Unisphere keep inventory and performance. The broken one keeps its last good inventory and is tried again next hour. |
 | `ucs-empty` | UCS domain `ucs-01` reports 0 vHBAs. | Keep `ucs-01`'s last good file until 3 reads in a row. A domain missing from `computeSystem` is kept the same way; its file is removed only after 3 reads in a row. |
 | `harvest-gap` | The first ONTAP cluster's Harvest exporter still answers but is not pushed into VictoriaMetrics. | The ONTAP inventory keeps that cluster's LUNs, marked stale with its old collected time (up to 7 days). Harvest queries look back 6 h. |
+| `throttle` | Every fake source allows 2 calls a second and answers 429 (`Retry-After: 1`) above that, like a rate-limited API. | The source's whole budget pauses and runs at half rate for 5 minutes (not only the retried call), so 429s stay few. See docs/source-load.md. |
 | `nxapi-reject` | The first switch stops a joined NX-API call at `show zoneset active` (alone, it answers 400). | Counters still flow. Inventory commands are re-run one by one: FLOGI and version are read, the old zones are kept. |
 
 A fresh install with a fault on (no last good yet) leaves only the broken

@@ -284,3 +284,26 @@ func TestSizeTextPB(t *testing.T) {
 		}
 	}
 }
+
+// A source that never answered is not "fresh" (the headline said "All 45 sources fresh" with no
+// pull recorded at all), and a capped slow-VM count reads "500+", not a plain 500.
+func TestReportUnreportedSourcesAndCappedSlow(t *testing.T) {
+	in := reportFixture()
+	last := int64(1)
+	in.fresh = &freshnessResp{Sources: []SourceAge{
+		{Type: "aria", Name: "aria-1", Label: "Aria", LastSuccess: &last},
+		{Type: "mds", Name: "mds-a01", Label: "MDS"},
+		{Type: "kuparashit", Name: "/var/lib/sanset/inventory/kuparashit", Label: "vCenter exports", LastSuccess: &last, Stale: true},
+	}}
+	in.est.SlowTotal, in.est.SlowCapped = 500, true
+	r := buildReport(in, in.day.To)
+	if r.Fresh != 1 || len(r.Unreported) != 1 || len(r.Stale) != 1 || r.Stale[0] != "vCenter exports topology build" {
+		t.Errorf("fresh %d unreported %v stale %v", r.Fresh, r.Unreported, r.Stale)
+	}
+	if md := r.Markdown(); strings.Contains(md, "all 1 fresh") {
+		t.Errorf("markdown says all fresh:\n%s", md)
+	}
+	if c := vmsSlowNow(in.est); c.Text != "500+" {
+		t.Errorf("capped slow count text %q", c.Text)
+	}
+}

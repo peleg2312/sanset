@@ -19,10 +19,11 @@ const (
 	FaultUCSEmpty    = "ucs-empty"    // UCS domain ucs-01 has 0 vHBAs
 	FaultHarvestGap  = "harvest-gap"  // Harvest of the first ONTAP cluster is not pushed
 	FaultNXAPIReject = "nxapi-reject" // the first switch rejects "show zoneset active"
+	FaultThrottle    = "throttle"     // every fake source allows 2 calls a second and answers 429 (Retry-After 1) above it
 )
 
 // FaultModes lists every mode.
-var FaultModes = []string{FaultKupPartial, FaultEmptyList, FaultArrayBroken, FaultUCSEmpty, FaultHarvestGap, FaultNXAPIReject}
+var FaultModes = []string{FaultKupPartial, FaultEmptyList, FaultArrayBroken, FaultUCSEmpty, FaultHarvestGap, FaultNXAPIReject, FaultThrottle}
 
 // SetFaults turns on the given modes (comma list). Unknown names are an error.
 func (e *Estate) SetFaults(list string) error {

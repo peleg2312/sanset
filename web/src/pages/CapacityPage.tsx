@@ -6,6 +6,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, arrayLabel, bytes, enc, fmtDate, num, qs, type Capacity, type Pool } from "../api";
 import { useUrlState } from "../components/urlState";
+import { hasPlatform, usePresent } from "../components/present";
 import { Failed, Loading } from "../components/Status";
 import { capViews, GroupsView, OwnersView } from "./CapacityBreakdown";
 import { StaleNote } from "../components/Stale";
@@ -180,6 +181,7 @@ export function CapacityPage() {
 
 function PoolsView() {
   // The picked pool lives in the URL, so a shared link or Back shows the same forecast.
+  const present = usePresent();
   const [{ platform, window: win, warn, pool: pick }, set] = useUrlState({ platform: "", window: "90d", warn: 90, pool: "" });
   const setPick = (k: string) => set({ pool: k });
   const [all, setAll] = useState(false);
@@ -205,7 +207,7 @@ function PoolsView() {
           {under > 1 && <span className="note"> {under} pools under {warn} days.</span>}
         </p>
         <select className="sel st-push" style={fit} aria-label="Platform" value={platform} onChange={(e) => set({ platform: e.target.value, pool: "" })}>
-          {platforms.map(([v, l]) => <option key={v} value={v}>{v ? l : `All ${(q.data.Pools ?? []).length} pools`}</option>)}
+          {platforms.filter(([v]) => hasPlatform(present, v)).map(([v, l]) => <option key={v} value={v}>{v ? l : `All ${(q.data.Pools ?? []).length} pools`}</option>)}
         </select>
         <select className="sel" style={fit} aria-label="Forecast from" value={win} onChange={(e) => set({ window: e.target.value })}>
           {windows.map((w) => <option key={w} value={w}>Trend: {w.replace("d", " days")}</option>)}
@@ -217,7 +219,7 @@ function PoolsView() {
       <section className="pn">
         <div className="ph"><h2>Pools, soonest full first</h2><span className="note" title="Straight-line trend of daily highs. The bar spans 1 year.">Click a pool for its groups and forecast</span></div>
         {pools.length === 0 ? (
-          <div className="empty">No capacity data yet. PowerMax fills in hourly; PowerFlex and ONTAP within minutes.</div>
+          <div className="empty">No capacity data yet. {[hasPlatform(present, "powermax") && "PowerMax fills in hourly", hasPlatform(present, "powerflex") && "PowerFlex within minutes", hasPlatform(present, "ontap") && "ONTAP within minutes"].filter(Boolean).join("; ")}.</div>
         ) : (
           <div className="scroll">
             <table className="st-tbl">

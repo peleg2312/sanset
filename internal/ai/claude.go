@@ -36,6 +36,7 @@ type Claude struct {
 
 // New builds the client from api.ai. The key is read from its file at start;
 // a rotated key needs a pod restart (the Secret mount changes, Helm rolls).
+// No key_file: requests carry no key header, for gateways that need none.
 func New(c config.AI) (*Claude, error) {
 	if c.BaseURL == "" {
 		return nil, errors.New("api.ai.base_url is required")
@@ -76,6 +77,12 @@ func New(c config.AI) (*Claude, error) {
 			return nil, errors.New("api.ai.ca_file: no certificate found")
 		}
 		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	}
+	if c.InsecureSkipVerify {
+		if tr.TLSClientConfig == nil {
+			tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		}
+		tr.TLSClientConfig.InsecureSkipVerify = true
 	}
 	opts = append(opts, option.WithHTTPClient(&http.Client{Transport: tr, Timeout: 3 * time.Minute}))
 	model := c.Model

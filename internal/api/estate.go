@@ -475,7 +475,6 @@ type SlowVM struct {
 	Fabrics                            int
 	Measure
 	Cause string // key into Causes
-	App   string `json:",omitempty"` // its app (Settings, Apps)
 }
 
 // Cause is one root cause on Home (rootcause.go): slow storage grouped by
@@ -520,6 +519,25 @@ type ArrayHealth struct {
 	// write-pending limit), srdf (SRDF/S write time), array or group (slow
 	// groups of their own), "" (nothing slow).
 	Cause string `json:",omitempty"`
+
+	worstSlow bool // Worst is a slow group
+}
+
+// worseGroup says whether a storage group (slow or not, its ratio to normal
+// and latency now) is worse than the array's worst so far: a slow group
+// first, then the higher ratio, then, at the same ratio (no normal known yet,
+// as in the first weeks), the higher latency. Map order must not pick it.
+func worseGroup(slow bool, ratio, now float64, a *ArrayHealth) bool {
+	if a.WorstNow == nil {
+		return true
+	}
+	if slow != a.worstSlow {
+		return slow
+	}
+	if ratio != a.Ratio {
+		return ratio > a.Ratio
+	}
+	return now > *a.WorstNow
 }
 
 // Estate is the estate-wide health the home page and lists show.
@@ -553,8 +571,11 @@ type Estate struct {
 	// StorageCauses counts the causes that are not the host side (before the cut).
 	StorageCauses int
 
-	slowKeys   []string // vc/name of every slow VM (Slow keeps the first 200), for the Apps page
-	slowCapped bool     // more VMs were over the latency floor than were checked against normal
+	// SlowCapped: more VMs were over the latency floor than were checked
+	// against a live normal (no stored VM baselines yet): SlowTotal is a floor.
+	SlowCapped bool `json:",omitempty"`
+
+	slowKeys []string // vc/name of every slow VM (Slow keeps the first 200)
 }
 
 // What /api/estate sends at most (every page polls it each minute). The
@@ -607,7 +628,7 @@ func (s *Server) estate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ref.Release()
-	e, err := s.estateFor(ref.Snap)
+	e, err := s.estateFor(ref.Snap, false)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -618,8 +639,15 @@ func (s *Server) estate(w http.ResponseWriter, r *http.Request) {
 // estateFor is the cached estate. The key holds which sources are stale, so
 // the answer is rebuilt as soon as a source stops or comes back (not a
 // minute, or a stale-served refresh, later).
-func (s *Server) estateFor(t *topology.Snapshot) (*Estate, error) {
-	return s.estateCache.get("estate|"+s.freshSig(), held(s.Snaps, t, func() (*Estate, error) {
+//
+// fresh: called from another cached answer's load (health scores, apps),
+// which must not be rebuilt from a stale estate (see getFresh).
+func (s *Server) estateFor(t *topology.Snapshot, fresh bool) (*Estate, error) {
+	get := s.estateCache.get
+	if fresh {
+		get = s.estateCache.getFresh
+	}
+	return get("estate|"+s.freshSig(), held(s.Snaps, t, func() (*Estate, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		return s.loadEstate(ctx, t)
@@ -757,7 +785,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		// Normals: the collector's stored baselines (the ones Insights and
 		// Health read), else live; both only for objects old enough to have one.
 		func() { stored, storedErr = s.storedNormals(ctx) },
-		func() { ss, ssErr = s.slowFor(t) },
+		func() { ss, ssErr = s.slowFor(t, true) },
 		func() {
 			gIOPS, iopsErr = s.instant(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))", gkey)
 		},
@@ -817,7 +845,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		},
 		func() {
 			sha, _ := s.Snaps.Info()
-			cong, soft[4] = s.congCache.get(sha, func() (*congestionResp, error) {
+			cong, soft[4] = s.congCache.getFresh(sha, func() (*congestionResp, error) {
 				c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
 				return s.loadCongestion(c, t)
@@ -877,11 +905,12 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		if b := gNorm[k]; b > 0 && now >= 1 {
 			ratio = now / b
 		}
-		if ratio > a.Ratio {
+		slow := slowGroup(k)
+		if worseGroup(slow, ratio, now, a) {
 			v := now
-			a.Ratio, a.Worst, a.WorstNow = ratio, g, &v
+			a.Ratio, a.Worst, a.WorstNow, a.worstSlow = ratio, g, &v, slow
 		}
-		if slowGroup(k) {
+		if slow {
 			a.SlowGroups++
 			e.Groups = append(e.Groups, GroupHealth{Array: arr, Name: g, Measure: Measure{ptr(gNow, k), ptr(gNorm, k)}, IOPS: ptr(gIOPS, k)})
 		}
@@ -900,7 +929,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		return nil, ssErr
 	}
 	slow, vNow, vNorm := ss.slow, ss.vNow, ss.vNorm
-	e.SlowTotal, e.slowCapped, e.SlowOutside = len(slow), ss.capped, ss.outside
+	e.SlowTotal, e.SlowCapped, e.SlowOutside = len(slow), ss.capped, ss.outside
 	e.VMsAsOf, e.VMsUnknown, e.StaleVCs = ss.asOf, ss.unknown, ss.staleVCs
 
 	in := rcIn{dm: dm, gNow: gNow, gNorm: gNorm, ports: ports, dirBusy: dirBusy, pfNow: pfNow, pfNorm: pfNorm, pfPool: pfPool,
@@ -935,11 +964,6 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	})
 	if len(e.Slow) > 200 {
 		e.Slow = e.Slow[:200]
-	}
-	if ai, err := s.appIndex(t); err == nil {
-		for i := range e.Slow {
-			e.Slow[i].App = ai.vmApp(e.Slow[i].VC, e.Slow[i].Name)
-		}
 	}
 	for _, c := range rc.causes {
 		e.Causes = append(e.Causes, *c)
