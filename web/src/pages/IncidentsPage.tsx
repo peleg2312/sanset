@@ -9,6 +9,7 @@ import { Purpose } from "../components/Purpose";
 import { Sev } from "../components/Sev";
 import { useUrlState } from "../components/urlState";
 import { FilterInput } from "../components/FilterInput";
+import { CloseOut, ObjectNotes, RunbookDrafts, SeenBefore } from "../components/Memory";
 
 const PAGE = 50;
 const sourceName: Record<string, string> = {
@@ -108,6 +109,7 @@ export function IncidentsPage() {
           )}
         </div>
       </section>
+      <RunbookDrafts />
       <details className="how" style={{ margin: "4px 2px" }}>
         <summary>How incidents are made</summary>
         <ul className="fz-expl">
@@ -115,6 +117,7 @@ export function IncidentsPage() {
           <li>Signals that start within 15 minutes of each other and share a part of the SAN path (host, port, storage group, director, pool, or the array or switch one of them is about) become one incident. Nothing joins an incident 90 minutes after it started.</li>
           <li><b>Where</b> is the lowest part of the path all its signals share. <b>Blast radius</b> counts the VMs, hosts and OpenShift volumes whose storage runs through it.</li>
           <li>An incident closes 10 minutes after its last signal ends. A signal that comes back within 15 minutes reopens it.</li>
+          <li>Each closed incident is remembered by its structure. <b>Seen before</b> finds past ones built the same way; <b>Close out</b> records what fixed it, and two with one fix make a runbook draft.</li>
         </ul>
       </details>
     </div>
@@ -167,6 +170,7 @@ export function IncidentPage() {
         </div>
       </div>
       {d.ModelTitle && <p className="note">Title by the model; everything else is SANset's own. SANset's title: {d.Title}</p>}
+      <SeenBefore incident={d.ID} />
       <div className="inc-grid">
         <section className="pn">
           <div className="ph"><h2>Where</h2></div>
@@ -193,6 +197,8 @@ export function IncidentPage() {
         <ol className="inc-tl">{members.map((m) => <SignalRow key={m.Key + m.Start} m={m} />)}</ol>
         {d.Dropped ? <div className="st-foot"><span>{num(d.Dropped)} older ended signals not kept</span></div> : null}
       </section>
+      {!d.Open && <CloseOut id={d.ID} />}
+      <ObjectNotes object={`incident:${d.ID}`} label="this incident" />
     </div>
   );
 }

@@ -14,6 +14,7 @@ import { Purpose } from "../components/Purpose";
 import { has, usePresent } from "../components/present";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveCheck } from "../components/LiveCheck";
+import { ObjectNotes } from "../components/Memory";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -474,6 +475,7 @@ export function SwitchPage() {
         </div>
       </div>
 
+      <ObjectNotes object={`switch:${d.Name}`} label="this switch" />
       {toLook > 0 && <TeamNotes q={notesQuery([d.Name, ...Object.entries(mapN).filter(([st, k]) => k > 0 && problemWords[st]).map(([st]) => problemWords[st])])} />}
 
       {cells.length > 0 && (

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { iopsShort, num, ratio, type DiagCheck, type DiagHop } from "../api";
+import { SeenBefore } from "./Memory";
 
 // One word per step, and the mark in front of it.
 const stepTag: Record<DiagHop["Status"], { cls: string; text: string; mark: string }> = {
@@ -165,6 +166,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
             </details>
           )}
         </div>
+        {v.State === "cause" && <SeenBefore vm={`${vc}/${name}`} dcase={v.Case} compact />}
 
         <ul className="steps" aria-label="Every step from the VM to the storage">
           {notable.map(row)}

@@ -10,6 +10,7 @@ import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
+import { ObjectNotes } from "../components/Memory";
 
 const HOST_PURPOSE = "One ESXi host: its HBAs, both fabrics, its VMs, and if it is safe to reboot.";
 
@@ -120,6 +121,7 @@ export function HostPage() {
           <div><h2>{headline}</h2><p>{text}</p></div>
         </section>
       )}
+      <ObjectNotes object={`host:${d.VC}/${d.Name}`} label="this host" />
       <TeamNotes q={notesQuery([d.Name, d.Cluster, headline, ...[...new Set(issues.map((i) => issueText[i.Kind] ?? i.Kind))], broken[0]?.hop.Switch])} />
 
       <div className="cols hst-cols">
