@@ -298,11 +298,51 @@ func (s *Server) whatIfRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET /api/whatif/examples", func(w http.ResponseWriter, r *http.Request) {
 		ex := s.WhatIfExamples
+		if len(ex) == 0 {
+			ex = s.wiStarterExamples()
+		}
 		if ex == nil {
 			ex = []WhatIfExample{}
 		}
 		writeJSON(w, ex)
 	})
+}
+
+// wiStarterExamples: with no examples configured, two from the topology
+// (once per snapshot): the biggest storage group at twice its load, and a
+// new 3,000 IOPS workload for the biggest compute cluster.
+func (s *Server) wiStarterExamples() []WhatIfExample {
+	if s.Snaps == nil {
+		return nil
+	}
+	ref, err := s.Snaps.Acquire()
+	if err != nil {
+		return nil
+	}
+	defer ref.Release()
+	v, err := s.pageCache.get(ref.Snap, "whatif-starters", func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		st, err := ref.Snap.WIStarters(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var ex []WhatIfExample
+		if st.SG != "" {
+			ex = append(ex, WhatIfExample{Title: st.SG + " at twice its load",
+				Req: WhatIfReq{Objects: []string{st.SGArray + "/" + st.SG}, Action: "scale", Factor: 2}})
+		}
+		if st.Cluster != "" {
+			ex = append(ex, WhatIfExample{Title: "Where to put a new 3,000 IOPS workload for " + st.Cluster,
+				Req: WhatIfReq{Action: "new", IOPS: 3000, MBs: 100, SizeGB: 10240, Cluster: st.Cluster}})
+		}
+		return ex, nil
+	})
+	if err != nil {
+		return nil
+	}
+	ex, _ := v.([]WhatIfExample)
+	return ex
 }
 
 // normalize checks and fills in defaults.
