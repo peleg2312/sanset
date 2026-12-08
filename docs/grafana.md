@@ -110,6 +110,11 @@ blast radius as `sanset_incident_vm{incident,vc,vm}` and `sanset_incident_host{i
     # per-group rule: quiet while its array has an open incident
     <storage group query> unless on (array) group by (array) (last_over_time(sanset_incident_open[10m]))
 
+These names are served only when sign-in is off: `/metrics` is open (vmagent scrapes it without signing in),
+so with sign-in on it carries `sanset_incident_open{incident,kind,severity}` and the counts
+`sanset_incident_vms{incident}` / `sanset_incident_hosts{incident}` only, and per-object rules cannot be muted
+by element; the alert links to the incident, whose page names them.
+
 Then only `SansetIncidentCritical` / `SansetIncident` notify, once per incident. Every api replica serves
 the same series (add `max by` or `group by` as above).
 
