@@ -56,3 +56,54 @@ func TestFindNeighbours(t *testing.T) {
 		t.Errorf("counts %+v", out)
 	}
 }
+
+func TestNeighboursAggrAndISL(t *testing.T) {
+	k := func(a, b string) string { return a + "\x00" + b }
+	d := neighbourData{
+		// aggr1 is on two clusters; only c1's is hot. batch grew, db and web slowed.
+		naIO:     map[string]float64{k("c1", "svm/batch"): 12000, k("c1", "svm/db"): 1500, k("c1", "svm/web"): 800, k("c2", "svm/db"): 1500},
+		naIONorm: map[string]float64{k("c1", "svm/batch"): 3000, k("c1", "svm/db"): 1500, k("c1", "svm/web"): 900, k("c2", "svm/db"): 1500},
+		naLat:    map[string]float64{k("c1", "svm/batch"): 9, k("c1", "svm/db"): 12, k("c1", "svm/web"): 7, k("c2", "svm/db"): 0.5},
+		naNorm:   map[string]float64{k("c1", "svm/batch"): 0.5, k("c1", "svm/db"): 0.6, k("c1", "svm/web"): 0.5, k("c2", "svm/db"): 0.5},
+		naAggr:   map[string]string{k("c1", "svm/batch"): "aggr1", k("c1", "svm/db"): "aggr1", k("c1", "svm/web"): "aggr1", k("c2", "svm/db"): "aggr1"},
+		aggrHead: map[string]float64{k("c1", "aggr1"): 112, k("c2", "aggr1"): 40},
+		// sw1's port-channel1 is 92% busy; esx-a grew 4x, esx-b's VMs slowed.
+		islPorts:     map[string]string{k("sw1", "port-channel1"): "A", k("sw1", "port-channel2"): "A", k("sw2", "port-channel1"): "A"},
+		portUtil:     map[string]float64{k("sw1", "port-channel1"): 92, k("sw1", "port-channel2"): 30, k("sw2", "port-channel1"): 20, k("sw1", "fc1/1"): 80, k("sw1", "fc1/2"): 10},
+		portUtilNorm: map[string]float64{k("sw1", "fc1/1"): 20, k("sw1", "fc1/2"): 10},
+		crossing: []topology.ISLHost{
+			{Fabric: "A", Switch: "sw1", Port: "fc1/1", VC: "vc1", Host: "esx-a"},
+			{Fabric: "A", Switch: "sw1", Port: "fc1/2", VC: "vc1", Host: "esx-b"},
+		},
+		hostLat:  map[string]float64{k("vc1", "esx-a"): 2, k("vc1", "esx-b"): 11},
+		hostNorm: map[string]float64{k("vc1", "esx-a"): 1, k("vc1", "esx-b"): 1},
+	}
+	out := findNeighbours(d, 5, 2, 1.8, 60, 80, 50, 70)
+	if len(out.Resources) != 2 {
+		for _, r := range out.Resources {
+			t.Logf("%s %s %s: %s", r.Kind, r.System, r.ID, r.Verdict)
+		}
+		t.Fatalf("want the hot aggregate and the busy ISL, got %d", len(out.Resources))
+	}
+	got := map[string]Resource{}
+	for _, r := range out.Resources {
+		got[r.Kind] = r
+	}
+	a := got["aggr"]
+	if a.System != "c1" || a.ID != "aggr1" || len(a.Greedy) != 1 || a.Greedy[0].ID != "svm/batch" || a.VictimsTotal != 2 || a.Victims[0].ID != "svm/db" {
+		t.Errorf("aggregate %+v", a)
+	}
+	if !strings.Contains(a.Verdict, "svm/batch runs ×4.0 its normal IOPS (+9.0k) on aggregate aggr1 (112% of its optimal point); 2 volumes") {
+		t.Errorf("aggregate verdict %q", a.Verdict)
+	}
+	i := got["isl"]
+	if i.System != "sw1" || i.ID != "port-channel1" || i.Fabric != "A" || len(i.Greedy) != 1 || i.Greedy[0].ID != "esx-a" || i.VictimsTotal != 1 || i.Victims[0].ID != "esx-b" {
+		t.Errorf("ISL %+v", i)
+	}
+	if !strings.Contains(i.Verdict, "esx-a's switch port runs at 80% (normal 20%), ×4.0, and its traffic crosses ISL port-channel1 of sw1") {
+		t.Errorf("ISL verdict %q", i.Verdict)
+	}
+	if out.Aggrs != 2 || out.ISLs != 3 {
+		t.Errorf("counts %d aggregates, %d ISLs", out.Aggrs, out.ISLs)
+	}
+}

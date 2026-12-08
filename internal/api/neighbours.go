@@ -30,13 +30,14 @@ import (
 
 // Consumer is a storage group or PowerFlex volume on a shared resource.
 type Consumer struct {
-	Kind       string  // sg | pflex
-	System     string  // PowerMax array or PowerFlex system
-	ID         string  // storage group or volume
+	Kind       string  // sg | pflex | navol (ONTAP volume) | host (ESXi host behind an ISL)
+	System     string  // PowerMax array, PowerFlex system, ONTAP cluster or vCenter
+	ID         string  // storage group, volume, "svm/volume" or host
+	Unit       string  // of IOPS and IOPSNormal: "" = IOPS, "%" = the host's switch port utilisation
 	IOPS       float64 // last 15 minutes
 	IOPSNormal float64 // 7-day median
 	Share      float64 // of the resource's IOPS now, 0-1
-	LatMs      float64 // write latency, last 15 minutes
+	LatMs      float64 // write latency, last 15 minutes (a host: the mean of its VMs)
 	LatNormal  float64 // 4-week normal; 0 = not known
 	VMs        int     // VMs on it (greedy and victims only)
 }
@@ -52,10 +53,11 @@ type Stress struct {
 
 // Resource is one shared resource with its greedy members and victims.
 type Resource struct {
-	Kind         string // array | director | port | pool
-	Platform     string // powermax | powerflex
-	System       string
-	ID           string // director "FA-1D", port "FA-1D:4", pool name; "" for an array
+	Kind         string // array | director | port | pool | aggr | isl
+	Platform     string // powermax | powerflex | ontap | mds
+	System       string // array, PowerFlex system, ONTAP cluster or switch
+	Fabric       string `json:",omitempty"` // an ISL's fabric
+	ID           string // director "FA-1D", port "FA-1D:4", pool or aggregate name, ISL port; "" for an array
 	Stress       *Stress
 	Members      int     // groups or volumes sharing it
 	IOPS         float64 // their total now
@@ -70,6 +72,7 @@ type Resource struct {
 type neighboursResp struct {
 	Resources             []Resource
 	Arrays, Pools, Groups int // how much was looked at
+	Aggrs, ISLs           int // ONTAP aggregates and ISL ports looked at
 	Unmapped              int // storage groups whose front-end ports are unknown (not zoned to ESXi hosts)
 	SlowMs, SlowRatio     float64
 	IOPSJump              float64
@@ -110,6 +113,18 @@ type neighbourData struct {
 	srp, srpNorm                  map[string]float64 // array
 	rebuild                       map[string]float64 // system\x00pool, bytes/s
 	ports                         map[topology.GroupKey][]string
+
+	// ONTAP, keyed cluster\x00svm/volume (names repeat across clusters).
+	naIO, naIONorm, naLat, naNorm map[string]float64
+	naAggr                        map[string]string  // volume -> aggregate
+	aggrHead                      map[string]float64 // cluster\x00aggr: headroom used, % of the optimal point
+	// Fabric, keyed switch\x00port.
+	islPorts         map[string]string  // ISL ports -> fabric
+	portUtil         map[string]float64 // %, last 15 minutes
+	portUtilNorm     map[string]float64 // %, 7-day median
+	islTxWait        map[string]float64 // % of time at zero Tx credits
+	crossing         []topology.ISLHost
+	hostLat, hostNorm map[string]float64 // vc\x00host: mean write latency of its VMs, and of their normals
 }
 
 func (s *Server) loadNeighbours(ctx context.Context, t *topology.Snapshot) (*neighboursResp, error) {
@@ -203,6 +218,7 @@ func (s *Server) loadNeighbours(ctx context.Context, t *topology.Snapshot) (*nei
 			d.pfNorm[rest] = v
 		}
 	}
+	s.loadMoreNeighbours(ctx, t, &d, add)
 	if len(base) == 0 {
 		// No stored baselines yet: a 7-day median stands in.
 		parallel(func() {
@@ -229,13 +245,18 @@ func (s *Server) loadNeighbours(ctx context.Context, t *topology.Snapshot) (*nei
 					continue
 				}
 				seen[k] = true
-				if c.Kind == "sg" {
+				switch c.Kind {
+				case "sg":
 					groups = append(groups, topology.GroupKey{Array: c.System, Group: c.ID})
-				} else {
+				case "pflex":
 					vols = append(vols, [2]string{c.System, c.ID})
 				}
 			}
 		}
+	}
+	var hostVMs map[string][]string
+	if x, err := t.CrossingHosts(ctx); err == nil {
+		hostVMs = x.VMs
 	}
 	gv, err := t.GroupVMs(ctx, groups)
 	add(err, "VMs per storage group")
@@ -246,10 +267,13 @@ func (s *Server) loadNeighbours(ctx context.Context, t *topology.Snapshot) (*nei
 		for _, list := range [][]Consumer{r.Greedy, r.Top, r.Victims} {
 			for j := range list {
 				c := &list[j]
-				if c.Kind == "sg" {
+				switch c.Kind {
+				case "sg":
 					c.VMs = gv[topology.GroupKey{Array: c.System, Group: c.ID}]
-				} else {
+				case "pflex":
 					c.VMs = pv[[2]string{c.System, c.ID}]
+				case "host":
+					c.VMs = len(hostVMs[c.System+"/"+c.ID])
 				}
 			}
 		}
@@ -261,13 +285,18 @@ func (s *Server) loadNeighbours(ctx context.Context, t *topology.Snapshot) (*nei
 func findNeighbours(d neighbourData, slowMs, slowRatio, jump, dirWarn, dirBad, portWarn, portBad float64) *neighboursResp {
 	out := &neighboursResp{Resources: []Resource{}, SlowMs: slowMs, SlowRatio: slowRatio, IOPSJump: jump, At: time.Now().UTC()}
 	const minExtra = 1000 // IOPS above normal before a member counts as greedy
+	const minExtraPct = 20 // utilisation points above normal before a host port counts as greedy
 	member := func(kind, key string, lat, norm, io, ioNorm map[string]float64) Consumer {
 		sys, id, _ := strings.Cut(key, "\x00")
 		return Consumer{Kind: kind, System: sys, ID: id, IOPS: round2(io[key]), IOPSNormal: round2(ioNorm[key]),
 			LatMs: round2(lat[key]), LatNormal: round2(norm[key])}
 	}
 	greedy := func(c Consumer) bool {
-		return c.IOPSNormal > 0 && c.IOPS >= jump*c.IOPSNormal && c.IOPS-c.IOPSNormal >= minExtra
+		extra := float64(minExtra)
+		if c.Unit == "%" {
+			extra = minExtraPct
+		}
+		return c.IOPSNormal > 0 && c.IOPS >= jump*c.IOPSNormal && c.IOPS-c.IOPSNormal >= extra
 	}
 	victim := func(c Consumer) bool {
 		return c.LatNormal > 0 && c.LatMs >= slowMs && c.LatMs >= slowRatio*c.LatNormal && !greedy(c)
@@ -303,7 +332,7 @@ func findNeighbours(d neighbourData, slowMs, slowRatio, jump, dirWarn, dirBad, p
 			return r, false
 		}
 		if busy && r.Kind != "array" && r.Kind != "pool" && len(r.Victims) == 0 && len(r.Greedy) == 0 && !r.Stress.Bad {
-			return r, false // a port or director at its warning level, nobody hurt and nobody grew
+			return r, false // a port, director, aggregate or ISL at its warning level, nobody hurt and nobody grew
 		}
 		if len(r.Greedy) > 5 {
 			r.Greedy = r.Greedy[:5]
@@ -421,6 +450,8 @@ func findNeighbours(d neighbourData, slowMs, slowRatio, jump, dirWarn, dirBad, p
 			out.Resources = append(out.Resources, r)
 		}
 	}
+	out.Resources = append(out.Resources, aggrNeighbours(d, out, build, member)...)
+	out.Resources = append(out.Resources, islNeighbours(d, out, build)...)
 	out.Resources = mergeSame(out.Resources)
 	sort.Slice(out.Resources, func(i, j int) bool {
 		a, b := out.Resources[i], out.Resources[j]
@@ -455,6 +486,14 @@ func resourceName(r Resource) string {
 		return r.Kind + " " + r.ID
 	case "pool":
 		return "pool " + r.ID
+	case "aggr":
+		return "aggregate " + r.ID
+	case "isl":
+		ids := strings.Split(r.ID, ", ")
+		if len(ids) > 1 {
+			return "ISLs " + r.ID + " of " + r.System
+		}
+		return "ISL " + r.ID + " of " + r.System
 	}
 	return "the array"
 }
@@ -466,13 +505,20 @@ func neighbourVerdict(r Resource) string {
 	case n == 1:
 		hurt = fmt.Sprintf("%s is slower than normal", r.Victims[0].ID)
 	case n > 1:
-		hurt = fmt.Sprintf("%d %s are slower than normal", n, map[string]string{"sg": "storage groups", "pflex": "volumes"}[r.Victims[0].Kind])
+		hurt = fmt.Sprintf("%d %s are slower than normal", n, map[string]string{"sg": "storage groups", "pflex": "volumes", "navol": "volumes", "host": "hosts' VMs"}[r.Victims[0].Kind])
 	}
 	if len(r.Greedy) > 0 {
 		g := r.Greedy[0]
 		s := fmt.Sprintf("%s runs %s its normal IOPS (+%s) on %s", g.ID, ratioText(g.IOPS/g.IOPSNormal), kNum(g.IOPS-g.IOPSNormal), where)
+		if g.Unit == "%" {
+			s = fmt.Sprintf("%s's switch port runs at %.0f%% (normal %.0f%%), %s, and its traffic crosses %s", g.ID, g.IOPS, g.IOPSNormal, ratioText(g.IOPS/g.IOPSNormal), where)
+		}
 		if st := r.Stress; st != nil && st.Unit == "%" {
-			s += fmt.Sprintf(" (%.0f%% busy)", st.Now)
+			if r.Kind == "aggr" {
+				s += fmt.Sprintf(" (%.0f%% of its optimal point)", st.Now)
+			} else {
+				s += fmt.Sprintf(" (%.0f%% busy)", st.Now)
+			}
 		}
 		if len(r.Greedy) > 1 {
 			s += fmt.Sprintf(", with %d more that grew", len(r.Greedy)-1)
@@ -498,6 +544,9 @@ func neighbourVerdict(r Resource) string {
 				verb = "are up to"
 			}
 			busy = fmt.Sprintf("%s %s %.0f%% busy", capFirst(where), verb, st.Now)
+			if r.Kind == "aggr" {
+				busy = fmt.Sprintf("%s is at %.0f%% of its optimal point", capFirst(where), st.Now)
+			}
 		case "ms":
 			busy = fmt.Sprintf("The array's pool answers in %.1f ms (normal %.1f)", st.Now, st.Normal)
 		default:
@@ -507,7 +556,11 @@ func neighbourVerdict(r Resource) string {
 	if busy == "" {
 		busy = capFirst(where) + " is under stress"
 	}
-	s := busy + " with no single group or volume growing: the load is the sum of its users"
+	who := "group or volume"
+	if r.Kind == "isl" {
+		who = "host"
+	}
+	s := busy + " with no single " + who + " growing: the load is the sum of its users"
 	if hurt != "" {
 		s += "; " + hurt
 	}
@@ -543,7 +596,7 @@ func mergeSame(rs []Resource) []Resource {
 	byStory := map[string]int{}
 	out := []Resource{}
 	for _, r := range rs {
-		if r.Kind != "director" && r.Kind != "port" {
+		if r.Kind != "director" && r.Kind != "port" && r.Kind != "isl" {
 			continue
 		}
 		for _, c := range append(append([]Consumer{}, r.Greedy...), r.Victims...) {
@@ -579,7 +632,7 @@ func mergeSame(rs []Resource) []Resource {
 		}
 	}
 	for _, r := range rs {
-		if r.Kind == "director" || r.Kind == "port" {
+		if r.Kind == "director" || r.Kind == "port" || r.Kind == "isl" {
 			continue
 		}
 		if r.Kind == "array" && (r.Stress == nil || !r.Stress.Bad) {

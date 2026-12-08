@@ -116,3 +116,63 @@ JOIN vm_paths p ON p.lun_id = v.lun_id WHERE v.system = ? AND v.name = ?`, k[0],
 	}
 	return out, nil
 }
+
+// ISLHost is one ESXi HBA login whose zoned targets sit on another switch
+// of the same fabric: its traffic leaves its switch over an ISL.
+type ISLHost struct {
+	Fabric, Switch, Port string // where the HBA logs in
+	VC, Host             string
+}
+
+// ISLHosts is, per switch, the hosts whose traffic crosses one of its ISLs,
+// and the VMs on each such host (vc/host -> VM names).
+type ISLHosts struct {
+	Hosts []ISLHost
+	VMs   map[string][]string
+}
+
+// CrossingHosts lists the ESXi HBA logins zoned to a target (array port or
+// NetApp LIF) that logs in on another switch of the same fabric. SANset
+// reads no FSPF routes, so it does not say which ISL of the switch carries
+// them: every ISL of the host's switch counts. Computed once per snapshot.
+func (s *Snapshot) CrossingHosts(ctx context.Context) (*ISLHosts, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.islHosts != nil {
+		return s.islHosts, nil
+	}
+	out := &ISLHosts{VMs: map[string][]string{}}
+	err := s.each(ctx, `SELECT DISTINCT l.fabric, l.switch, l.port, c.name, ho.name FROM hbas h
+JOIN hosts ho ON ho.id = h.host_id JOIN vcenters c ON c.id = ho.vc_id
+JOIN fabric_logins l ON l.wwpn = h.wwpn
+JOIN zone_members a ON a.wwpn = h.wwpn JOIN zone_members b ON b.zone_id = a.zone_id AND b.wwpn != a.wwpn
+JOIN fabric_logins t ON t.wwpn = b.wwpn AND t.fabric = l.fabric AND t.switch != l.switch
+WHERE NOT EXISTS (SELECT 1 FROM hbas x WHERE x.wwpn = b.wwpn)
+ORDER BY l.fabric, l.switch, c.name, ho.name, l.port`, func(rs *sql.Rows) error {
+		var h ISLHost
+		if err := rs.Scan(&h.Fabric, &h.Switch, &h.Port, &h.VC, &h.Host); err != nil {
+			return err
+		}
+		out.Hosts = append(out.Hosts, h)
+		out.VMs[h.VC+"/"+h.Host] = nil
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	err = s.each(ctx, `SELECT c.name, h.name, v.name FROM vms v JOIN hosts h ON h.id = v.host_id JOIN vcenters c ON c.id = v.vc_id ORDER BY v.name`, func(rs *sql.Rows) error {
+		var vc, host, vm string
+		if err := rs.Scan(&vc, &host, &vm); err != nil {
+			return err
+		}
+		if list, ok := out.VMs[vc+"/"+host]; ok {
+			out.VMs[vc+"/"+host] = append(list, vm)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.islHosts = out
+	return out, nil
+}
