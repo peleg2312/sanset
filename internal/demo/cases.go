@@ -162,11 +162,6 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		group(v).Hot = 5.3
 		v.Hot = 5.8
 	}
-	if v := p.pick("pmax-group#large-io", "Storage group slow alone, with large I/O (256 KB)", "group", false); v != nil {
-		g := group(v)
-		g.Hot, g.IOKB = 4.6, 256
-		v.Hot = 5.2
-	}
 	if v := p.pick("pmax-few-devices", "A few LUNs slow while the group average is normal (SAN Analytics)", "host", true); v != nil {
 		for _, w := range p.hbas(v) {
 			p.flowHot[p.fcid[w]] = [2]float64{6.5, 0}
@@ -340,6 +335,12 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		}
 		e.Scenarios[len(e.Scenarios)-1].Cause = "fab-slow-drain-array"
 		v.Hot = 6.5
+	}
+	// Picked last, so the cases above keep the VMs, hosts and ports they had.
+	if v := p.pick("pmax-group#large-io", "Storage group slow alone, with large I/O (256 KB)", "group", false); v != nil {
+		g := group(v)
+		g.Hot, g.IOKB = 4.6, 256
+		v.Hot = 5.2
 	}
 	return p.flowHot
 }
