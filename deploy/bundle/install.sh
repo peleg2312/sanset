@@ -116,7 +116,8 @@ NM
         fail "SELinux is enforcing and container-selinux is missing. Install it from the site's RHEL/Rocky repo (dnf install container-selinux), then run again"
       local el rpmf
       el=$(rpm -E '%{rhel}' 2>/dev/null || true)
-      rpmf=$(ls k3s/selinux/k3s-selinux-*.el"${el}".noarch.rpm 2>/dev/null | head -n1 || true)
+      rpmf=""
+      for f in k3s/selinux/k3s-selinux-*.el"${el}".noarch.rpm; do [ -f "$f" ] && { rpmf=$f; break; }; done
       [ -n "$rpmf" ] || fail "SELinux is enforcing and the bundle has no k3s-selinux rpm for el${el} (k3s/selinux/)"
       rpm -i "$rpmf"
       echo "preflight: installed $(basename "$rpmf")"
