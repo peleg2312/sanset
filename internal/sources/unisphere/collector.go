@@ -41,9 +41,20 @@ type Collector struct {
 	dr       map[string][]SGReduction  // array -> data reduction per storage group (hourly, ransomware signal)
 	guard    sources.Guard
 	refill   atomic.Pointer[time.Time]
-	delays   []delaySample // now minus newest source timestamp, last 24h (noteSkew)
-	masks    maskCache     // classic-API masking details between hours (masking.go)
-	resume   string        // array the last cycle stopped at (Unisphere busy); the next starts there
+	delays   []delaySample                   // now minus newest source timestamp, last 24h (noteSkew)
+	masks    maskCache                       // classic-API masking details between hours (masking.go)
+	resume   string                          // array the last cycle stopped at (Unisphere busy); the next starts there
+	served   atomic.Pointer[map[string]bool] // arrays of the last inventory (Serves; read from other goroutines)
+}
+
+// Serves says whether this Unisphere's last inventory had the array. known
+// is false before the first inventory. Safe from any goroutine.
+func (col *Collector) Serves(array string) (yes, known bool) {
+	m := col.served.Load()
+	if m == nil {
+		return false, false
+	}
+	return (*m)[array], true
 }
 
 // RefillFrom asks the next cycle to pull every array and category again
@@ -363,6 +374,11 @@ func (col *Collector) inventory(ctx context.Context, now time.Time) error {
 	}
 	if len(have) > 0 {
 		col.arrays = have
+		m := make(map[string]bool, len(have))
+		for _, a := range have {
+			m[a] = true
+		}
+		col.served.Store(&m)
 	}
 	// Saved on every (hourly) read, not only on change: a lost or broken
 	// file comes back within the hour. The build key ignores collected.
@@ -547,9 +563,10 @@ func (col *Collector) window(key string, now time.Time) []string {
 	return []string{"time_range eq 24"}
 }
 
-// CategoryFiltered is Category with enhanced-API filters (joined by commas).
+// CategoryFiltered is Category with enhanced-API filters (joined by commas),
+// for the collector: only the fields it stores are decoded (keepDecode).
 func (c *Client) CategoryFiltered(ctx context.Context, array, category string, filters []string) (CategoryMetrics, error) {
-	return c.category(ctx, array, category, filters)
+	return c.categoryKeep(ctx, array, category, filters, keepDecode(category))
 }
 
 // ListIDs returns the id of every object of one type on an array.

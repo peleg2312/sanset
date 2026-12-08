@@ -1,6 +1,7 @@
 package topology
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/hex"
@@ -769,6 +770,57 @@ type PMVolume struct {
 	Unisphere, Array, Device, Name string
 	SizeBytes                      int64
 	StorageGroups                  []string
+	// Masking is who its storage groups are masked to (LUN page only; nil
+	// on lists).
+	Masking *PMMasking `json:",omitempty"`
+	// Twins are the other arrays' devices with the same NAA (SRDF/Metro R2,
+	// a migration target), as "array/device".
+	Twins []string `json:",omitempty"`
+	// TwinGroups are each twin's storage groups ("array/device" -> groups):
+	// their SRDF and SnapVX hold a removal too.
+	TwinGroups map[string][]string `json:",omitempty"`
+}
+
+// PMMasking says who a device's storage groups are masked to, for the
+// delete check: a host outside VMware in a masking view may use the device.
+type PMMasking struct {
+	Read    bool     // the array's masking views were read
+	Views   []string // masking views of its storage groups
+	Foreign []string // initiator groups holding an initiator that is no ESXi HBA SANset reads
+	Unread  []string // initiator groups in its views whose initiators were not read
+}
+
+// pmaxMasking reads the masking of one device's storage groups.
+func (s *Snapshot) pmaxMasking(ctx context.Context, array string, sgs []string) (*PMMasking, error) {
+	m := &PMMasking{}
+	var n int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM pmax_masking_read WHERE array = ?", array).Scan(&n); err != nil {
+		return nil, err
+	}
+	if m.Read = n > 0; !m.Read || len(sgs) == 0 {
+		return m, nil
+	}
+	foreign, unread := map[string]bool{}, map[string]bool{}
+	err := s.eachIn(ctx, `SELECT v.name, v.ig,
+ NOT EXISTS (SELECT 1 FROM pmax_ig_wwpns i WHERE i.array = v.array AND i.ig = v.ig),
+ EXISTS (SELECT 1 FROM pmax_ig_wwpns i WHERE i.array = v.array AND i.ig = v.ig AND NOT EXISTS (SELECT 1 FROM hbas h WHERE h.wwpn = i.wwpn))
+FROM pmax_mviews v WHERE v.array = `+sqlQuote(array)+` AND v.sg IN (%s) ORDER BY v.name`, sgs, func(rs *sql.Rows) error {
+		var name, ig string
+		var none, other bool
+		if err := rs.Scan(&name, &ig, &none, &other); err != nil {
+			return err
+		}
+		m.Views = append(m.Views, name)
+		switch {
+		case none || ig == "":
+			unread[cmp.Or(ig, "(none) in view "+name)] = true
+		case other:
+			foreign[ig] = true
+		}
+		return nil
+	})
+	m.Foreign, m.Unread = sortedKeys(foreign), sortedKeys(unread)
+	return m, err
 }
 
 func (s *Snapshot) pmaxVolume(ctx context.Context, naa string) (*PMVolume, error) {
@@ -782,7 +834,29 @@ FROM pmax_volumes m JOIN luns l ON l.id = m.lun_id WHERE l.naa = ? ORDER BY m.id
 	if err != nil {
 		return nil, err
 	}
-	v.StorageGroups, err = s.strings(ctx, "SELECT sg FROM pmax_vol_sgs WHERE volume = ? ORDER BY sg", id)
+	if v.StorageGroups, err = s.strings(ctx, "SELECT sg FROM pmax_vol_sgs WHERE volume = ? ORDER BY sg", id); err != nil {
+		return nil, err
+	}
+	if v.Twins, err = s.strings(ctx, `SELECT m.array || '/' || m.dev_id FROM pmax_volumes m JOIN luns l ON l.id = m.lun_id
+WHERE l.naa = ? AND m.id != ? ORDER BY m.array, m.dev_id`, naa, id); err != nil {
+		return nil, err
+	}
+	err = s.each(ctx, `SELECT m.array || '/' || m.dev_id, g.sg FROM pmax_volumes m JOIN luns l ON l.id = m.lun_id
+JOIN pmax_vol_sgs g ON g.volume = m.id WHERE l.naa = ? AND m.id != ? ORDER BY 1, 2`, func(rs *sql.Rows) error {
+		var tw, sg string
+		if err := rs.Scan(&tw, &sg); err != nil {
+			return err
+		}
+		if v.TwinGroups == nil {
+			v.TwinGroups = map[string][]string{}
+		}
+		v.TwinGroups[tw] = append(v.TwinGroups[tw], sg)
+		return nil
+	}, naa, id)
+	if err != nil {
+		return nil, err
+	}
+	v.Masking, err = s.pmaxMasking(ctx, v.Array, v.StorageGroups)
 	return &v, err
 }
 
@@ -835,9 +909,11 @@ func verdictRank(v string) int {
 		return 5
 	case "replicated":
 		return 4
-	case "remove_mapping_first", "unmask_first":
-		return 3
 	case "check_first":
+		// Above "unmask first": that advice says what to do before
+		// removing; a check says SANset cannot vouch for that advice.
+		return 3
+	case "remove_mapping_first", "unmask_first":
 		return 2
 	}
 	return 1
@@ -1140,7 +1216,14 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 		c.Verdict, c.Reason = "unmask_first", fmt.Sprintf("No datastore or VM uses it, but %d hosts still see it. Unmask it from them, rescan, then delete.", d.Hosts)
 	case d.PowerFlex != nil && len(d.PowerFlex.SDCs) > 0:
 		c.Verdict, c.Reason = "unmask_first", fmt.Sprintf("No host reports it, but PowerFlex still maps it to %d SDCs. Unmap it first.", len(d.PowerFlex.SDCs))
-	default:
+		var sdcs []string
+		for _, m := range d.PowerFlex.SDCs {
+			sdcs = append(sdcs, m.SDC)
+		}
+		hold = append(hold, fmt.Sprintf("PowerFlex maps it to ESXi SDCs %s, but no ESXi host SANset reads reports it: "+
+			"those hosts may be in a vCenter SANset does not read and keep a datastore on it. Check them first.", strings.Join(sdcs, ", ")))
+	case d.PowerFlex != nil:
+		// The one "safe" answer: the array itself says no host can reach it.
 		c.Verdict, c.Reason = "safe_to_unmask", "No VMware host, datastore or VM uses or sees it."
 		// Not proven without OpenShift: a worker node may use it over FC
 		// (the Reclaim page says the same: not safe when OpenShift is not read).
@@ -1148,11 +1231,74 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 			cov := OCPCoverage{Unread: d.OpenShiftUnread}
 			hold = append(hold, cov.Note()+", so a persistent volume may still use it. Check first.")
 		}
+	default:
+		// No ESXi host, datastore, RDM or PV, but no array says no host can
+		// reach it either: never "safe" on the word of what SANset reads.
+		// Its holds give the reason; the line below only when none does.
+		c.Verdict = ""
+	}
+	if c.Verdict == "unmask_first" || c.Verdict == "safe_to_unmask" || c.Verdict == "" {
+		hold = append(hold, otherUsers(d)...)
 	}
 	for _, h := range hold {
 		c.AddHold("check_first", h)
 	}
+	if c.Verdict == "" {
+		c.Verdict, c.Reason = "check_first", "No VMware host, datastore, VM or OpenShift PV that SANset reads uses it, but no array says no host can reach it. Check on the array first."
+	}
 	return c
+}
+
+// tinyDevice is the size under which a device that hosts see without a
+// datastore is most likely a gatekeeper or a vVol protocol endpoint.
+const tinyDevice = 64 << 20
+
+// otherUsers lists why hosts SANset does not read may still use a device
+// that no VMware or OpenShift object it reads uses: a masking view to
+// initiators that are no ESXi HBA, masking not read, a twin on another
+// array, ONTAP igroups (never read), or no array read at all.
+func otherUsers(d *LUNDetail) []string {
+	var out []string
+	if pm := d.PowerMax; pm != nil {
+		if len(pm.Twins) > 0 {
+			out = append(out, fmt.Sprintf("The same device id is also on %s (SRDF/Metro or a migration): SANset judged only %s/%s. Check every array first.",
+				strings.Join(pm.Twins, ", "), pm.Array, pm.Device))
+		}
+		m := pm.Masking
+		switch {
+		case len(pm.StorageGroups) == 0:
+			// Its own hold (no storage group) when no host sees it.
+			if d.Hosts > 0 {
+				out = append(out, "Hosts see it, but Unisphere lists it in no storage group: the array data may be out of date. Check on the array first.")
+			}
+		case m == nil || !m.Read:
+			out = append(out, fmt.Sprintf("The masking views of array %s were not read, so hosts outside VMware that storage group %s is masked to are unknown. Check first.",
+				pm.Array, strings.Join(pm.StorageGroups, ", ")))
+		case len(m.Views) == 0 && d.Hosts > 0:
+			out = append(out, fmt.Sprintf("Hosts see it, but no masking view names storage group %s: it may be masked through a parent storage group SANset does not read. Check first.",
+				strings.Join(pm.StorageGroups, ", ")))
+		}
+		if m != nil && len(m.Foreign) > 0 {
+			out = append(out, fmt.Sprintf("Storage group %s is masked to initiator group %s, with hosts that are no ESXi host SANset reads (Windows, Linux, OpenShift nodes, another vCenter). Check with them first.",
+				strings.Join(pm.StorageGroups, ", "), strings.Join(m.Foreign, ", ")))
+		}
+		if m != nil && len(m.Unread) > 0 {
+			out = append(out, fmt.Sprintf("The initiators of initiator group %s were not read, so other hosts may use it. Check first.", strings.Join(m.Unread, ", ")))
+		}
+		if d.Hosts > 0 && pm.SizeBytes > 0 && pm.SizeBytes <= tinyDevice {
+			out = append(out, fmt.Sprintf("It is only %d MB and hosts see it without a datastore: most likely a gatekeeper or a vVol protocol endpoint. Check first.", pm.SizeBytes>>20))
+		}
+	}
+	if pf := d.PowerFlex; pf != nil && len(pf.SDCs) == 0 && d.Hosts > 0 {
+		out = append(out, fmt.Sprintf("%d hosts see it, but PowerFlex maps it to no SDC: the PowerFlex data may be out of date. Check on the system first.", d.Hosts))
+	}
+	if d.NetApp != nil && d.Kind != KindNoHost { // KindNoHost has its own igroup hold
+		out = append(out, "SANset does not read ONTAP igroups, so a host outside VMware may use it too. Check on the cluster first.")
+	}
+	if d.PowerMax == nil && d.NetApp == nil && d.PowerFlex == nil {
+		out = append(out, "SANset reads no array this device is on (no Unisphere, Harvest or PowerFlex match), so hosts outside VMware, replication and snapshots are unknown. Check on the array first.")
+	}
+	return out
 }
 
 // Summary is the Home page's estate counts.

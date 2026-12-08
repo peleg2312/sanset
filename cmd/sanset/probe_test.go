@@ -60,8 +60,8 @@ func TestProbeSiteDay(t *testing.T) {
 	}
 	s := out.String()
 	for _, want := range []string{"## Field check", "esx.*.pwwns", "## Harvest metrics in VictoriaMetrics", "| `lun_labels` | 24000 | cluster svm volume lun serial_hex | node |", "per-path state",
-		"## Site checks", "| retentionPeriod | ok | 400d |", "| search.maxQueryDuration | WARN |", "| fcp_util_percent | WARN | missing on ontap-prod-01",
-		"| ONTAP clusters with no serial_hex on lun_labels | ok |", "| duplicate VM names |", "| local | this machine |", "capture:"} {
+		"## Site checks", "| H8 retentionPeriod | ok | 400d |", "| H8 search.maxQueryDuration | WARN |", "| H6 fcp_util_percent | WARN | missing on ontap-prod-01",
+		"| H3 ONTAP clusters with no serial_hex on lun_labels | ok |", "| K11 duplicate VM names |", "| Result | Source | Instance | Why |", "| CHECK | harvest | victoriametrics | H", "| local | this machine |", "capture:"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("output lacks %q:\n%s", want, s)
 		}
@@ -91,5 +91,29 @@ func TestProbeSiteDay(t *testing.T) {
 	}
 	if err := runProbe(context.Background(), []string{"-config", cfg, "-capture", capDir}, &out); err == nil || !strings.Contains(err.Error(), "not empty") {
 		t.Errorf("reused capture dir: %v", err)
+	}
+}
+
+// -format json with -capture: stdout is one JSON document with a verdict per source.
+func TestProbeJSONWithCapture(t *testing.T) {
+	vm := fakeVM(t)
+	defer vm.Close()
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.yaml")
+	os.WriteFile(cfg, []byte("collector:\n  kuparashit_dir: ../../internal/sources/kuparashit/testdata\napi:\n  vmauth_url: "+vm.URL+"\n"), 0o600)
+	var out bytes.Buffer
+	if err := runProbe(context.Background(), []string{"-config", cfg, "-format", "json", "-capture", filepath.Join(dir, "c")}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var reports []struct {
+		Source, Status string
+	}
+	if err := json.Unmarshal(out.Bytes(), &reports); err != nil {
+		t.Fatalf("not one JSON document: %v\n%s", err, out.String())
+	}
+	for _, r := range reports {
+		if r.Status == "" {
+			t.Errorf("%s has no status", r.Source)
+		}
 	}
 }
