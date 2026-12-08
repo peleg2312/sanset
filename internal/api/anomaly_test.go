@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"net/http/httptest"
 	"path/filepath"
@@ -175,5 +176,64 @@ func TestDemoAnomaly(t *testing.T) {
 	}
 	if len(lat.Series["normal"]) != 1 || len(lat.Series["band_high"]) != 1 {
 		t.Logf("VM %s has no band (learning?)", v.Name)
+	}
+}
+
+// fakeSeasons answers the normals' reads: storage group A has data in every
+// past week, B only last week (learning); A's latency now is 9 ms.
+type fakeSeasons struct{ queries []string }
+
+func (f *fakeSeasons) QueryRange(_ context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error) {
+	f.queries = append(f.queries, q)
+	if !strings.Contains(q, "sanset_powermax_storage_group_write_response_time") {
+		return nil, nil
+	}
+	week := 0
+	for w := 1; w <= 5; w++ {
+		if strings.Contains(q, fmt.Sprintf("offset %dm", (w*168-1)*60)) {
+			week = w
+		}
+	}
+	pt := func(v float64) [][2]float64 { return [][2]float64{{float64(end.Unix()), v}} }
+	a := map[string]string{"array": "000197900001", "id": "SG_A"}
+	b := map[string]string{"array": "000197900001", "id": "SG_B"}
+	switch {
+	case week == 0: // the 15-minute "now"
+		return []Series{{Labels: a, Points: pt(9)}, {Labels: b, Points: pt(9)}}, nil
+	case strings.Contains(q, "stddev_over_time"):
+		return []Series{{Labels: a, Points: pt(0.3)}}, nil
+	}
+	out := []Series{{Labels: a, Points: pt([]float64{2, 2.2, 1.8, 2, 2}[week-1])}}
+	if week == 1 {
+		out = append(out, Series{Labels: b, Points: pt(1)})
+	}
+	return out, nil
+}
+
+func TestSeasonalNormals(t *testing.T) {
+	th := config.DefaultThresholds
+	f := &fakeSeasons{}
+	vc := &VMClient{Direct: f}
+	now := time.Date(2026, 12, 8, 14, 0, 0, 0, time.UTC)
+	ns, learning, err := SeasonalNormals(context.Background(), vc, now, &th)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ns) != 1 || learning != 1 || ns[0].ID != "SG_A" || ns[0].Seasons != 5 {
+		t.Fatalf("normals %+v, learning %d", ns, learning)
+	}
+	// mean 2; spread sqrt(0.09 + var(2,2.2,1.8,2,2)=0.016) = 0.326
+	if n := ns[0]; math.Abs(n.Mean-2) > 1e-9 || math.Abs(n.Std-math.Sqrt(0.09+0.016)) > 1e-6 {
+		t.Fatalf("mean %.4f std %.4f", n.Mean, n.Std)
+	}
+	if got := len(f.queries); got != len(anomFamilies)*5*2 {
+		t.Errorf("%d reads, want %d (two per week and family)", got, len(anomFamilies)*5*2)
+	}
+	ss, off, err := AnomalyScores(context.Background(), vc, NormalIndex(ns), now, &th)
+	if err != nil || len(ss) != 1 || off != 1 || ss[0].Value <= th.AnomalyZ {
+		t.Fatalf("scores %+v off %d err %v (B is learning: no score)", ss, off, err)
+	}
+	if len(NormalSamples(ns, now)) != 2 {
+		t.Error("normal samples")
 	}
 }
