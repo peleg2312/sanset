@@ -12,7 +12,9 @@ package kuparashit
 // the same fields as in today's export files (Host, VM, Datastore).
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -22,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -91,7 +94,20 @@ type Download struct {
 	Pages int
 	count int
 	rows  int // items read, with the ones left out
+	// Unchanged: the server answered 304 Not Modified to "changed since the
+	// last good sync?"; the download carries no items.
+	Unchanged bool
 }
+
+type fullKey struct{}
+
+// FullFetch marks ctx so that a fetch asks for the whole download, without
+// "changed since?" validators: the Syncer needs every item of a kind when
+// another kind changed.
+func FullFetch(ctx context.Context) context.Context { return context.WithValue(ctx, fullKey{}, true) }
+
+// IsFullFetch says whether ctx asks for the whole download.
+func IsFullFetch(ctx context.Context) bool { v, _ := ctx.Value(fullKey{}).(bool); return v }
 
 // Count is the number of items.
 func (d *Download) Count() int { return d.count }
@@ -272,6 +288,10 @@ func ParseDownload(kind string, r io.Reader) (*Download, error) {
 		return err
 	}
 	if err := walk(json.NewDecoder(CleanReader(r)), 0); err != nil {
+		if errors.Is(err, io.EOF) {
+			// The answer stopped before its last bracket: a cut download.
+			err = fmt.Errorf("%s download is cut short: %w", kind, io.ErrUnexpectedEOF)
+		}
 		return nil, err
 	}
 	var sh []string
@@ -490,58 +510,90 @@ func nonEmpty(v json.RawMessage) bool {
 	return true
 }
 
-// fileDoc is one vCenter's file as the Loader reads it.
-type fileDoc struct {
-	VC  string                     `json:"vc"`
-	ESX map[string]json.RawMessage `json:"esx"`
-	VMs map[string]json.RawMessage `json:"vms"`
-	DS  map[string]json.RawMessage `json:"ds"`
-}
-
-// Split joins the three downloads into one export document per vCenter, in
-// the format of the export files. A vCenter missing from one download gets
-// an empty map there.
-func Split(dl map[string]*Download) map[string][]byte {
-	docs := map[string]*fileDoc{}
-	get := func(vc string) *fileDoc {
-		if docs[vc] == nil {
-			docs[vc] = &fileDoc{VC: vc, ESX: map[string]json.RawMessage{}, VMs: map[string]json.RawMessage{}, DS: map[string]json.RawMessage{}}
-		}
-		return docs[vc]
-	}
-	// One vCenter spelled two ways ("VC01.corp" in one download, "vc01.corp"
-	// in another) is one vCenter: its hosts and VMs must meet in one file.
+// vcGroups maps each vCenter (first spelling seen) to its spellings in the
+// downloads. One vCenter spelled two ways ("VC01.corp" in one download,
+// "vc01.corp" in another) is one vCenter: its hosts and VMs must meet in one
+// file.
+func vcGroups(dl map[string]*Download) map[string][]string {
 	canon := map[string]string{}
+	out := map[string][]string{}
 	for _, kind := range Kinds {
 		d := dl[kind]
 		if d == nil {
 			continue
 		}
 		for _, vc := range d.VCs() {
-			if _, ok := canon[strings.ToLower(vc)]; !ok {
-				canon[strings.ToLower(vc)] = vc
+			low := strings.ToLower(vc)
+			c, ok := canon[low]
+			if !ok {
+				c = vc
+				canon[low] = vc
+			}
+			if !slices.Contains(out[c], vc) {
+				out[c] = append(out[c], vc)
 			}
 		}
 	}
+	for _, sp := range out {
+		sort.Strings(sp)
+	}
+	return out
+}
+
+// writeDoc writes one vCenter's export document ({"vc", "esx", "vms",
+// "ds"}, names sorted, items compacted) to w as it goes: a vCenter's file is
+// never built whole in memory.
+func writeDoc(w io.Writer, vc string, spellings []string, dl map[string]*Download) error {
+	bw := bufio.NewWriterSize(w, 256<<10)
+	vcj, _ := json.Marshal(vc)
+	bw.WriteString(`{"vc":`)
+	bw.Write(vcj)
+	var item bytes.Buffer
 	for _, kind := range Kinds {
-		d := dl[kind]
-		if d == nil {
-			continue
-		}
-		for _, vc0 := range d.VCs() {
-			items := d.Items[vc0]
-			vc := canon[strings.ToLower(vc0)]
-			doc := get(vc)
-			dst := map[string]map[string]json.RawMessage{KindESX: doc.ESX, KindVM: doc.VMs, KindDS: doc.DS}[kind]
-			for n, it := range items {
-				dst[n] = it
+		bw.WriteString(`,"` + section[kind] + `":{`)
+		merged := map[string]json.RawMessage{}
+		if d := dl[kind]; d != nil {
+			for _, sp := range spellings { // sorted, as d.VCs(): the last spelling wins a shared name
+				for n, it := range d.Items[sp] {
+					merged[n] = it
+				}
 			}
 		}
+		names := make([]string, 0, len(merged))
+		for n := range merged {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for i, n := range names {
+			if i > 0 {
+				bw.WriteByte(',')
+			}
+			nj, _ := json.Marshal(n)
+			bw.Write(nj)
+			bw.WriteByte(':')
+			item.Reset()
+			if err := json.Compact(&item, merged[n]); err != nil {
+				return fmt.Errorf("%s item %q: %w", kind, n, err)
+			}
+			bw.Write(item.Bytes())
+		}
+		bw.WriteByte('}')
 	}
+	bw.WriteByte('}')
+	return bw.Flush()
+}
+
+// Split joins the three downloads into one export document per vCenter, in
+// the format of the export files. A vCenter missing from one download gets
+// an empty map there. Everything is in memory: Sync writes each file as it
+// goes instead.
+func Split(dl map[string]*Download) map[string][]byte {
 	out := map[string][]byte{}
-	for vc, doc := range docs {
-		b, _ := json.Marshal(doc) // raw items are valid JSON: cannot fail
-		out[vc] = b
+	for vc, sp := range vcGroups(dl) {
+		var b bytes.Buffer
+		if writeDoc(&b, vc, sp, dl) == nil {
+			out[vc] = b.Bytes()
+		}
 	}
 	return out
 }
@@ -565,33 +617,65 @@ func FileName(vc string) string {
 
 // WriteFileAtomic writes b to path through a temporary file, fsync and rename.
 func WriteFileAtomic(path string, b []byte) error {
+	_, err := writeIfChanged(path, func(w io.Writer) error { _, err := w.Write(b); return err }, false)
+	return err
+}
+
+// writeIfChanged streams write's output into a temporary file next to path.
+// When onlyChanged is set and path already holds the same bytes (by
+// SHA-256), the temporary file is dropped and path is left alone; otherwise
+// it is fsynced and renamed over path. A failed write never touches path.
+func writeIfChanged(path string, write func(io.Writer) error, onlyChanged bool) (changed bool, err error) {
 	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp*")
 	if err != nil {
-		return err
+		return false, err
 	}
 	tmp := f.Name()
-	_, err = f.Write(b)
+	defer func() {
+		if err != nil || !changed {
+			os.Remove(tmp)
+		}
+	}()
+	h := sha256.New()
+	err = write(io.MultiWriter(f, h))
 	if err == nil {
 		err = f.Sync()
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	if err == nil {
-		err = os.Chmod(tmp, 0o644)
+	if err != nil {
+		return false, err
 	}
-	if err == nil {
+	if onlyChanged {
+		if old, oerr := fileSHA256(path); oerr == nil && bytes.Equal(old, h.Sum(nil)) {
+			return false, nil
+		}
+	}
+	if err = os.Chmod(tmp, 0o644); err == nil {
 		err = os.Rename(tmp, path)
 	}
 	if err != nil {
-		os.Remove(tmp)
-		return err
+		return false, err
 	}
 	if d, err := os.Open(filepath.Dir(path)); err == nil {
 		d.Sync()
 		d.Close()
 	}
-	return nil
+	return true, nil
+}
+
+func fileSHA256(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return nil, err
+	}
+	return h.Sum(nil), nil
 }
 
 // Section is the export file's key for a download kind (esx, vms, ds).
