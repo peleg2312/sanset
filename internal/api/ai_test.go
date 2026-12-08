@@ -167,7 +167,9 @@ func post(t *testing.T, h http.Handler, path string, body any, out any) int {
 	t.Helper()
 	b, _ := json.Marshal(body)
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", path, bytes.NewReader(b)))
+	req := httptest.NewRequest("POST", path, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(rec, req)
 	if out != nil && rec.Code == 200 {
 		if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
 			t.Fatalf("%s: %v", path, err)

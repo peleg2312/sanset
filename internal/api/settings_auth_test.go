@@ -97,8 +97,9 @@ api:
 		name, user, pw, want string
 	}{
 		{"no test", "", "", "wrong username or password"},
-		{"wrong password", "gilad", "nope", "wrong username or password"},
 		{"not an admin: would lock admins out", "dana", "pw2", "lock admins out"},
+		// the save after the test is refused by the per-user count the test shares with sign-in
+		{"wrong password", "dana", "nope", "wrong"},
 	} {
 		s.Settings.tests = signInTests{} // one wrong password per 30 min: start each case fresh
 		if rec, _ := put(t, h, "POST", "/api/settings/auth/test", form(tc.user, tc.pw)); rec.Code != 400 || !strings.Contains(rec.Body.String(), tc.want) {
@@ -148,5 +149,28 @@ api:
 	json.Unmarshal(srec.Body.Bytes(), &signed)
 	if srec.Code != http.StatusOK || !signed.CanEdit || !signed.Auth.CanEdit || signed.Auth.Group != "SANset Users" {
 		t.Fatalf("signed in: %d %+v", srec.Code, signed.Auth)
+	}
+
+	// The test sign-in shares this pod's per-user count with sign-in: after
+	// a wrong password at sign-in, a test for the same account does not
+	// reach AD again (a third pod-local failure would add up to AD's 5).
+	s.Settings.tests = signInTests{}
+	bad := httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"username":"CORP\\Rachel","password":"nope"}`))
+	bad.Header.Set("Content-Type", "application/json")
+	bad.Header.Set("X-Forwarded-Proto", "https")
+	h.ServeHTTP(httptest.NewRecorder(), bad)
+	binds := len(dc.Binds())
+	b, _ := json.Marshal(map[string]any{"version": signed.Version, "value": map[string]any{
+		"ldap_urls": []string{dc.URL}, "domain": "corp.local", "group": "SANset Users", "admin_group": "SANset Admins",
+		"ca_file": ca, "test_user": "rachel@corp.local", "test_password": "nope"}})
+	treq := httptest.NewRequest("POST", "/api/settings/auth/test", strings.NewReader(string(b)))
+	treq.Header.Set("Content-Type", "application/json")
+	for _, c := range lrec.Result().Cookies() {
+		treq.AddCookie(c)
+	}
+	trec := httptest.NewRecorder()
+	h.ServeHTTP(trec, treq)
+	if trec.Code != 400 || !strings.Contains(trec.Body.String(), "Too many wrong passwords") || len(dc.Binds()) != binds {
+		t.Fatalf("test after a wrong sign-in: %d %s, %d new binds", trec.Code, trec.Body, len(dc.Binds())-binds)
 	}
 }
