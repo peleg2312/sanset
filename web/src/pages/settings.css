@@ -120,6 +120,8 @@
 .mdb-res li.note { display: block; }
 .mdb-res li.ok .mdb-mk { color: var(--ok); }
 .mdb-res li.bad .mdb-mk, .mdb-res li.bad > span:last-child { color: var(--critical); }
+.mdb-res li.warn { grid-template-columns: 18px 1fr; color: var(--warning); }
+.mdb-res li.warn label { display: flex; gap: 8px; align-items: center; grid-column: 2; }
 .mdb-u { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mdb-w { font-weight: 600; }
 .mdb-apply { border-color: #e9c98f; }

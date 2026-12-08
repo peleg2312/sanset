@@ -23,11 +23,17 @@ Live, no helm. "Test connection" must pass before save (the api tests again on s
 - **No URL** (default): the built-in VictoriaMetrics on the 3 nodes. Nothing to set.
 - **External URL** (base, e.g. `http://vm01:8428`): the api reads from it. The collector also writes to it
   (`/api/v1/import/prometheus`), best effort with retry; the 5-minute re-emit fills gaps. The built-in keeps
-  getting every write, so going back is safe.
+  getting every write, so going back is safe. The test reads the oldest `sanset_` sample of the last 28 days.
+  Under 3 days of history it warns ("normal" needs 3 days; slow-VM checks use the plain ms limit until then).
+  A warning does not block; the screen asks to confirm it before Save.
 - **Harvest, exporters** (`host:port` list): the active collector scrapes each `/metrics` once a minute
   (GET only, two at a time) and pushes with `job="harvest"`, `instance=host:port`, Harvest's labels kept.
+  An exporter with no `lun_labels` yet passes with a warning: Harvest's Rest poller runs hourly.
 - **Harvest, its database** (query URL): every Harvest query (`lun_*`, `volume_*`, `aggr_*`, `qos_*`,
-  `snapmirror_*`...) is read there. Read only: SANset never writes to it. The test counts `lun_labels`.
+  `snapmirror_*`...) is read there. Read only: SANset never writes to it. The test counts `lun_labels`;
+  0 fails the test and the save ("No NetApp LUNs found in this database. Is it Harvest's?").
+  Routing looks at metric names only. Label names (in `{...}`, `by (...)`, `on (...)`, `group_left (...)`)
+  do not count. A query that reads any `sanset_` metric always stays on SANset's database.
 - Password or token: name a key of the credentials Secret (mounted at `secrets_dir`). Never stored in the
   ConfigMap. A key that is not mounted fails the test. A secret typed on the screen is used for the test only.
 - No Prometheus option as SANset's store (docs/deploy.md).
