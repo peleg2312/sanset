@@ -223,7 +223,10 @@ export function ImpactPage() {
   const hit = clusters.filter((c) => c.LoseAccess > 0);
   const shownCl = allCl ? clusters : clusters.slice(0, 8);
   const losers = d.LoseAccess ?? [];
-  const hosts = [...new Set(losers.map((v) => v.Host))];
+  // Every losing VM's host (server-side, all pages); older answers: the page shown.
+  const pageHosts = [...new Set(losers.map((v) => v.Host))];
+  const nHosts = d.LoseAccessHosts ?? pageHosts.length;
+  const hostNames = d.LoseAccessHosts != null ? d.LoseAccessHostNames ?? [] : pageHosts;
   const none = safe && d.LoseRedundancyCount === 0;
   const portish = kind === "port" || kind === "arrayport" || kind === "director";
   // A switch or ISL port that carries transit traffic: lanes passing through are not counted, so never "safe".
@@ -237,7 +240,7 @@ export function ImpactPage() {
   const why = !safe && kind === "host"
     ? `They run on this host${hit.length ? ` (${hit.map((c) => c.Cluster || "no cluster").join(", ")})` : ""}. vMotion them off before the change; RDM VMs need a host that sees the same LUNs.`
     : !safe
-    ? `${hosts.length ? `On ${hosts.length > 3 ? `${hosts.length} hosts` : hosts.join(", ")}${d.LoseAccessTotal > losers.length ? " and more" : ""}` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => c.Cluster || "no cluster").join(", ")}` : ""}. Fix them first; everything else keeps a path.`
+    ? `${nHosts ? `On ${nHosts > 3 || hostNames.length === 0 ? `${num(nHosts)} hosts` : hostNames.join(", ")}` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => c.Cluster || "no cluster").join(", ")}` : ""}. Fix them first; everything else keeps a path.`
     : none && transit ? "No host HBA or array port logs in to it."
     : none ? (portish ? "No VM lane uses it: no ESXi HBA on it, and none zoned to it." : "No VM has a path through it.")
     : `${num(d.LoseRedundancyCount)} VMs run on fewer paths until it is back.`;
@@ -260,7 +263,7 @@ export function ImpactPage() {
       {!none && (
         <div className="st-kpis">
           <div className={`kpi${d.LoseAccessCount ? " crit" : ""}`}><b>{num(d.LoseAccessCount)}</b><div><span>VMs lose all paths</span></div></div>
-          <div className={`kpi${hosts.length ? " crit" : ""}`}><b>{num(hosts.length)}{d.LoseAccessTotal > losers.length ? "+" : ""}</b><div><span>hosts affected</span></div></div>
+          <div className={`kpi${nHosts ? " crit" : ""}`}><b>{num(nHosts)}</b><div><span>hosts affected</span></div></div>
           <div className="kpi"><b>{num(d.LoseRedundancyCount)}</b><div><span>VMs on fewer paths</span></div></div>
           <div className="kpi"><b>{num(clusters.length)}</b><div><span>clusters touched</span></div></div>
         </div>
