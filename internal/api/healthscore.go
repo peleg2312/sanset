@@ -1043,6 +1043,10 @@ func (s *Server) healthScores(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	if set, err = healthAt(w, r, t, set); err != nil { // the site picker
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	q := r.URL.Query()
 	kind, color, text := q.Get("kind"), q.Get("color"), strings.ToLower(strings.TrimSpace(q.Get("q")))
 	p := page(r)

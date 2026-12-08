@@ -508,6 +508,9 @@ type Cause struct {
 	// Triage: acknowledged, assigned, snoozed or in maintenance (triage.go);
 	// set per answer, never in the cached estate.
 	Triage *TriageState `json:",omitempty"`
+	// byVC: slow VMs under this cause per vCenter, so a site's view counts
+	// only its own (a fabric or host-side cause spans sites).
+	byVC map[string]int
 }
 
 // ArrayHealth is one array's load and how far its worst storage group is from normal.
@@ -585,6 +588,9 @@ type Estate struct {
 	// so "off normal" outside the open problems leaves all of them out, not
 	// only the first causeMembersMax a cause names.
 	objCause map[string]string
+	// slowByVC: slow VMs per vCenter (all of them, not only the listed 200),
+	// for a site's SlowTotal.
+	slowByVC map[string]int
 }
 
 // What /api/estate sends at most (every page polls it each minute). The
@@ -952,6 +958,11 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	}
 	slow, vNow, vNorm := ss.slow, ss.vNow, ss.vNorm
 	e.SlowTotal, e.SlowCapped, e.SlowOutside = len(slow), ss.capped, ss.outside
+	e.slowByVC = map[string]int{}
+	for _, k := range slow {
+		vc, _ := splitVMKey(k)
+		e.slowByVC[vc]++
+	}
 	e.VMsAsOf, e.VMsUnknown, e.StaleVCs = ss.asOf, ss.unknown, ss.staleVCs
 
 	in := rcIn{dm: dm, gNow: gNow, gNorm: gNorm, ports: ports, dirBusy: dirBusy, pfNow: pfNow, pfNorm: pfNorm, pfPool: pfPool,

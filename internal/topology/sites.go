@@ -304,6 +304,11 @@ func (s *Snapshot) Sites(ctx context.Context) ([]SiteInfo, error) {
 		{"SELECT '', count(DISTINCT array) FROM pmax_volumes WHERE array NOT IN (SELECT name FROM object_sites WHERE kind = 'array')", func(x *SiteInfo, n int) { x.Arrays = n }},
 		{"SELECT '', count(*) FROM switches WHERE name NOT IN (SELECT name FROM object_sites WHERE kind = 'switch')", func(x *SiteInfo, n int) { x.Switches = n }},
 		{"SELECT '', count(*) FROM ocp_clusters WHERE name NOT IN (SELECT name FROM object_sites WHERE kind = 'ocp')", func(x *SiteInfo, n int) { x.OCP = n }},
+		// ONTAP clusters, PowerFlex systems and UCS domains too (site_objects
+		// lists every object that can carry a site), so nothing is dropped.
+		{noSiteQ("ontap"), func(x *SiteInfo, n int) { x.ONTAP = n }},
+		{noSiteQ("pflex"), func(x *SiteInfo, n int) { x.PowerFlex = n }},
+		{noSiteQ("ucs"), func(x *SiteInfo, n int) { x.UCS = n }},
 	} {
 		if err := count(c.q, c.f); err != nil {
 			return nil, err
@@ -313,6 +318,11 @@ func (s *Snapshot) Sites(ctx context.Context) ([]SiteInfo, error) {
 		out = out[:len(out)-1]
 	}
 	return out, nil
+}
+
+// noSiteQ counts the objects of kind that have no site, under the empty site.
+func noSiteQ(kind string) string {
+	return "SELECT '', count(*) FROM site_objects o WHERE o.kind = '" + kind + "' AND o.name NOT IN (SELECT name FROM object_sites WHERE kind = '" + kind + "')"
 }
 
 // SiteOf is the site of one object ("" = none or unknown).
