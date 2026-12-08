@@ -35,6 +35,7 @@ const (
 	CompUCS       = "UCS Manager"
 	CompESXi      = "ESXi"
 	CompHBADriver = "HBA driver"
+	CompHBAFW     = "HBA firmware"
 	CompONTAP     = "ONTAP"
 )
 
@@ -80,6 +81,7 @@ func buildVersions(w *writer, exports []*kuparashit.Export, in Inputs) {
 				drv = h.HBAs[0].Driver // the multipath reader's HBA details (docs/multipath.md)
 			}
 			add(r, CompHBADriver, "host", name, e.VC+" / "+h.Cluster, drv)
+			add(r, CompHBAFW, "host", name, e.VC+" / "+h.Cluster, hostHBAFirmware(h.HBAs))
 		}
 	}
 	for _, f := range in.Fabric {
@@ -102,6 +104,25 @@ func buildVersions(w *writer, exports []*kuparashit.Export, in Inputs) {
 	}
 }
 
+// hostHBAFirmware is a host's HBA firmware for the version history: the
+// first HBA's (by WWPN) that has one, with its model when known
+// ("9.14.1 (QLE2772)"), so a card swapped for another model shows too.
+func hostHBAFirmware(hbas []kuparashit.HBAInfo) string {
+	var best *kuparashit.HBAInfo
+	for i := range hbas {
+		if hbas[i].Firmware == "" {
+			continue
+		}
+		if best == nil || hbas[i].WWPN < best.WWPN {
+			best = &hbas[i]
+		}
+	}
+	if best == nil {
+		return ""
+	}
+	return HBAFirmwareName(best.Firmware, best.Model)
+}
+
 // versions records version changes of objects present in both builds.
 // An object whose version was not read in one build is not compared.
 func (d *differ) versions(l *changeLog) {
@@ -109,7 +130,7 @@ func (d *differ) versions(l *changeLog) {
 	if err := d.db.QueryRowContext(d.ctx, "SELECT count(*) FROM p.sqlite_master WHERE type='table' AND name='versions'").Scan(&has); err != nil || has == 0 {
 		return
 	}
-	_, _, chg := d.keyed(`SELECT ref, component, version, name, kind FROM {s}versions`, 2)
+	_, _, chg := d.keyed(`SELECT ref, component, version, name, kind, place FROM {s}versions`, 2)
 	for _, c := range chg {
 		ref, comp := c.key[0], c.key[1]
 		from, to, name := c.old[0], c.new[0], c.new[1]
@@ -120,7 +141,11 @@ func (d *differ) versions(l *changeLog) {
 		if CompareVersions(to, from) < 0 {
 			act = "downgraded"
 		}
-		l.add(ChangeVersion, act, name, fmt.Sprintf("%s: %s %s → %s", name, comp, from, to), ref, RolloutRef(comp, from, to))
+		who := name
+		if c.new[2] == "host" && c.new[3] != "" { // host names repeat across vCenters
+			who += " (" + c.new[3] + ")"
+		}
+		l.add(ChangeVersion, act, name, fmt.Sprintf("%s: %s %s → %s", who, comp, from, to), ref, RolloutRef(comp, from, to))
 	}
 }
 

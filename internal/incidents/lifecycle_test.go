@@ -186,3 +186,21 @@ func TestLateFiringAfterResolve(t *testing.T) {
 		t.Fatalf("new firing: %d incidents", len(st.Incidents))
 	}
 }
+
+// A stale Aria (about its vCenters) stands alone: it does not take over a
+// host-side incident in one of them. A stale Unisphere still joins the
+// busy director on its array.
+func TestBroadSubjectsRelateNothing(t *testing.T) {
+	st := &State{}
+	host := Signal{Key: "rc:host:vc-b/esx90", Element: "host:vc-b/esx90", Elements: vmWeb[1:], Start: at(0)}
+	aria := Signal{Key: "stale:aria/aria-1", Element: "source:aria/aria-1", Subjects: []string{"vcenter:vc-a", "vcenter:vc-b"},
+		Elements: []string{"vcenter:vc-a", "vcenter:vc-b"}, Start: at(3)}
+	Apply(st, at(4), Observation{Full: map[string][]Signal{SrcRootCause: {host, director(4)}, SrcStale: {aria, staleUnis(4)}}}, Params{})
+	var got []string
+	for _, in := range st.Incidents {
+		got = append(got, fmt.Sprintf("%s=%d", in.Element, len(in.Members)))
+	}
+	if strings.Join(got, " ") != "array:000197900123=2 source:aria/aria-1=1 host:vc-b/esx90=1" {
+		t.Fatalf("got %v", got)
+	}
+}
