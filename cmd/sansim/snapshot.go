@@ -22,8 +22,9 @@ import (
 // first Aria cycle waits for the next 5-minute boundary, the complete
 // topology for collector.topology_gap). metrics-save keeps what a warm run
 // stored; metrics-load puts it back into an empty VictoriaMetrics with every
-// timestamp moved forward by whole 5-minute steps, so the newest sample is
-// again at most 5 minutes old and source intervals stay on their boundaries.
+// timestamp moved forward by whole 5-minute steps (source intervals stay on
+// their boundaries), so the newest Aria VM sample is again at most 5 minutes
+// old. Samples that would land after now are left out.
 // scripts/fullscale.sh uses both (docs/testing.md).
 
 // snapHeader is the first line of a saved file.
@@ -138,8 +139,15 @@ func metricsLoad(vm, in string, par int, now time.Time) (int64, time.Duration, e
 	if err := json.Unmarshal(sc.Bytes(), &h); err != nil || h.SavedMs == 0 {
 		return 0, 0, fmt.Errorf("%s: no sansim header (written by metrics-save?)", in)
 	}
-	age := now.Sub(time.UnixMilli(h.SavedMs))
+	anchor := h.SavedMs
+	if a, err := newestSample(in, anchorMetric); err != nil {
+		return 0, 0, err
+	} else if a > 0 {
+		anchor = a
+	}
+	age := now.Sub(time.UnixMilli(anchor))
 	shift := max(0, age/shiftStep*shiftStep)
+	limit := now.UnixMilli()
 	c := &http.Client{Timeout: 10 * time.Minute, Transport: &http.Transport{Proxy: nil}}
 	ch := make(chan []byte, par)
 	var wg sync.WaitGroup
@@ -169,11 +177,14 @@ func metricsLoad(vm, in string, par int, now time.Time) (int64, time.Duration, e
 	var n int64
 	var batch []byte
 	for sc.Scan() {
-		line, err := shiftLine(sc.Bytes(), shift.Milliseconds())
+		line, err := shiftLine(sc.Bytes(), shift.Milliseconds(), limit)
 		if err != nil {
 			close(ch)
 			wg.Wait()
 			return n, shift, err
+		}
+		if line == nil {
+			continue // every sample after now
 		}
 		batch = append(batch, line...)
 		batch = append(batch, '\n')
@@ -201,35 +212,117 @@ func metricsLoad(vm, in string, par int, now time.Time) (int64, time.Duration, e
 	return n, shift, nil
 }
 
-var tsKey = []byte(`"timestamps":[`)
+// anchorMetric sets the shift: Aria's VM latency is what the pages and the
+// readiness check look at, and Aria samples sit up to a cycle behind the save.
+const anchorMetric = "sanset_vm_write_latency_ms"
 
-// shiftLine adds d milliseconds to each timestamp of one export line without
-// decoding the rest: labels and values pass through byte for byte.
-func shiftLine(line []byte, d int64) ([]byte, error) {
+// newestSample is the newest timestamp of one metric in a saved file (0: none).
+func newestSample(in, name string) (int64, error) {
+	f, err := os.Open(in)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	zr, err := gzip.NewReader(f)
+	if err != nil {
+		return 0, err
+	}
+	sc := bufio.NewScanner(zr)
+	sc.Buffer(make([]byte, 1<<20), 64<<20)
+	key := []byte(`"__name__":"` + name + `"`)
+	var newest int64
+	for sc.Scan() {
+		line := sc.Bytes()
+		if !bytes.Contains(line, key) {
+			continue
+		}
+		ts, _, err := arrays(line)
+		if err != nil {
+			return 0, err
+		}
+		for _, f := range bytes.Split(ts, []byte{','}) {
+			if v, err := strconv.ParseInt(string(bytes.TrimSpace(f)), 10, 64); err == nil && v > newest {
+				newest = v
+			}
+		}
+	}
+	return newest, sc.Err()
+}
+
+var (
+	tsKey  = []byte(`"timestamps":[`)
+	valKey = []byte(`"values":[`)
+)
+
+// arrays finds the timestamps and values lists of one export line.
+func arrays(line []byte) (ts, vals []byte, err error) {
+	list := func(key []byte) ([]byte, error) {
+		i := bytes.LastIndex(line, key)
+		if i < 0 {
+			return nil, fmt.Errorf("export line without %s: %.80s", key, line)
+		}
+		start := i + len(key)
+		end := bytes.IndexByte(line[start:], ']')
+		if end < 0 {
+			return nil, fmt.Errorf("export line cut: %.80s", line)
+		}
+		return line[start : start+end], nil
+	}
+	if ts, err = list(tsKey); err != nil {
+		return nil, nil, err
+	}
+	vals, err = list(valKey)
+	return ts, vals, err
+}
+
+// shiftLine adds d milliseconds to each timestamp of one export line and
+// leaves out the samples that would then be after limit (nil: none left).
+// Labels pass through byte for byte.
+func shiftLine(line []byte, d, limit int64) ([]byte, error) {
 	if d == 0 {
 		return line, nil
 	}
-	i := bytes.LastIndex(line, tsKey)
-	if i < 0 {
-		return nil, fmt.Errorf("export line without timestamps: %.80s", line)
+	tsList, valList, err := arrays(line)
+	if err != nil {
+		return nil, err
 	}
-	start := i + len(tsKey)
-	end := bytes.IndexByte(line[start:], ']')
-	if end < 0 {
-		return nil, fmt.Errorf("export line cut: %.80s", line)
+	tss := bytes.Split(tsList, []byte{','})
+	vals := bytes.Split(valList, []byte{','})
+	if len(tss) != len(vals) {
+		return nil, fmt.Errorf("export line with %d values and %d timestamps: %.80s", len(vals), len(tss), line)
 	}
-	end += start
-	out := make([]byte, 0, len(line)+8)
-	out = append(out, line[:start]...)
-	for j, f := range bytes.Split(line[start:end], []byte{','}) {
+	var outTS, outVals []byte
+	kept := 0
+	for j, f := range tss {
 		ts, err := strconv.ParseInt(string(bytes.TrimSpace(f)), 10, 64)
 		if err != nil {
 			return nil, fmt.Errorf("timestamp %q: %w", f, err)
 		}
-		if j > 0 {
-			out = append(out, ',')
+		if ts+d > limit {
+			continue
 		}
-		out = strconv.AppendInt(out, ts+d, 10)
+		if kept > 0 {
+			outTS = append(outTS, ',')
+			outVals = append(outVals, ',')
+		}
+		outTS = strconv.AppendInt(outTS, ts+d, 10)
+		outVals = append(outVals, bytes.TrimSpace(vals[j])...)
+		kept++
 	}
-	return append(out, line[end:]...), nil
+	if kept == 0 {
+		return nil, nil
+	}
+	// Rebuild: everything before "values", the new lists, and what follows "timestamps".
+	vi := bytes.LastIndex(line, valKey)
+	ti := bytes.LastIndex(line, tsKey)
+	if vi > ti {
+		return nil, fmt.Errorf("export line with timestamps before values: %.80s", line)
+	}
+	tEnd := ti + len(tsKey) + len(tsList)
+	out := make([]byte, 0, len(line)+16)
+	out = append(out, line[:vi+len(valKey)]...)
+	out = append(out, outVals...)
+	out = append(out, line[vi+len(valKey)+len(valList):ti+len(tsKey)]...)
+	out = append(out, outTS...)
+	return append(out, line[tEnd:]...), nil
 }

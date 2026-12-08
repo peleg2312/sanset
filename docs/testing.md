@@ -40,14 +40,15 @@ at the next 5-minute boundary, the complete topology after
 Now: the first warm run saves a **snapshot** (VictoriaMetrics' data as JSON
 lines, ~26 MB, and the collector's saved inventories and kuparashit downloads,
 ~5 MB). Later runs restore it: `sansim metrics-load` imports the metrics with
-every timestamp moved forward by whole 5-minute steps (the newest sample is
-again at most 5 minutes old), and the collector starts with its inventories
+every timestamp moved forward by whole 5-minute steps (the newest Aria VM
+sample is again at most 5 minutes old; samples that would land after now are
+left out), and the collector starts with its inventories
 already on disk, so it builds the full topology on its first tick with **this
 checkout's** builder code. **About 70 seconds** (measured: 73 s; most of it is
 the collector's first topology tick, ~30 s, and the build, ~20 s).
 
 The snapshot belongs to the simulator: its key is a hash of `internal/sim`,
-`cmd/sansim` (tests excluded) and the sansim flags (`--day`, extra flags). A
+`cmd/sansim/main.go` and `brain.go` (tests excluded) and the sansim flags (`--day`, extra flags). A
 change there makes a new snapshot on the next run (one slow run, then fast
 again). Snapshots and a built VictoriaMetrics binary live in
 `/mnt/project-files/dev-cache/fullscale` when that shared folder exists (every

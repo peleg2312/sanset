@@ -96,12 +96,13 @@ vmbin() {
 	echo "$local"
 }
 
-# The snapshot belongs to the simulator's code and flags; anything else
+# The snapshot belongs to the simulated estate's code and flags; anything else
 # (collector, topology builder, api) runs from this checkout.
 simkey() {
 	(
 		cd "$repo"
-		git ls-files -co --exclude-standard internal/sim cmd/sansim | grep -v '_test\.go$' | sort | xargs cat
+		# The estate's code: not the snapshot, backfill and load tools beside it.
+		git ls-files -co --exclude-standard internal/sim cmd/sansim/main.go cmd/sansim/brain.go | grep -v '_test\.go$' | sort | xargs cat
 		echo "day=$day ${extra[*]:-}"
 	) | sha256sum | cut -c1-16
 }
