@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -50,11 +51,11 @@ func TestEventsEndpoints(t *testing.T) {
 	if code := get(t, h, "/api/events?since=24h", &r); code != 200 || !r.Configured {
 		t.Fatalf("%d %+v", code, r)
 	}
-	if r.Totals[events.KQueueFull] != 75 || r.Totals[events.KPMON] != 10 || len(r.Devices) == 0 || r.Devices[0].Host != "esx-qf.corp.local" {
+	if r.Totals[events.KQueueFull] != 75 || r.Totals[events.KPMON] != 10 || len(r.Devices) < 3 || r.Devices[0].Host != "esx-dead" || r.Devices[2].Host != "esx-qf.corp.local" {
 		t.Fatalf("totals %v devices %+v", r.Totals, r.Devices[:1])
 	}
-	if r.Ports[0].Switch != "mds-a1" || r.Ports[0].Port != "fc1/12" {
-		t.Fatalf("ports %+v", r.Ports[0])
+	if i := slices.IndexFunc(r.Ports, func(p events.PortRow) bool { return events.StallCount(p.Counts) == 0 }); events.StallCount(r.Ports[0].Counts) == 0 || i < 0 || r.Ports[i].Switch != "mds-a1" || r.Ports[i].Port != "fc1/12" {
+		t.Fatalf("ports %+v", r.Ports)
 	}
 	if code := get(t, h, "/api/events?host=esx-qf&kind=queue-full&since=1h&limit=5", &r); code != 200 || r.RecentN != 15 || len(r.Recent) != 5 {
 		t.Fatalf("filtered: %d recent %d/%d", code, len(r.Recent), r.RecentN)
@@ -144,5 +145,43 @@ func TestBriefLogs(t *testing.T) {
 	in2 := &briefIn{logsErr: errors.New("down")}
 	if briefLogs(in2, &notes); len(notes) != 1 {
 		t.Errorf("notes %v", notes)
+	}
+}
+
+// Device rows carry the host page ref when the topology knows the host
+// (syslog logs the FQDN or the short name, never the vCenter).
+func TestEventsHostRef(t *testing.T) {
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
+		t.Fatal(err)
+	}
+	st := &events.Sample{E: events.SampleEstate{
+		Hosts: []events.SampleHost{
+			{Name: "esx-qf.corp.local", Devices: []string{"naa.60000970000197900123533030303141"}},
+			{Name: "ESX-A1.corp.local", Devices: []string{"naa.60000970000197900123533030303142"}},
+		},
+		Switches: []string{"mds-a1"}, Ports: []string{"fc1/12"}, FIs: []string{"fi-a"},
+	}}
+	h := (&Server{Events: st, Snaps: snaps}).Handler()
+	var r eventsResp
+	if code := get(t, h, "/api/events?since=24h", &r); code != 200 || len(r.Devices) == 0 {
+		t.Fatalf("%d %+v", code, r)
+	}
+	seen := false
+	for _, d := range r.Devices {
+		switch events.ShortHost(d.Host) {
+		case "esx-a1":
+			seen = true
+			if d.HostRef != "vc-a/esx-a1" {
+				t.Errorf("%s: ref %q", d.Host, d.HostRef)
+			}
+		case "esx-qf":
+			if d.HostRef != "" {
+				t.Errorf("unknown host got ref %q", d.HostRef)
+			}
+		}
+	}
+	if !seen {
+		t.Fatalf("no esx-a1 row: %+v", r.Devices)
 	}
 }

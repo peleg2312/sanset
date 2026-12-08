@@ -1,20 +1,21 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, num, postTriage, type TriageReq, type TriageResp, type TriageState } from "../api";
+import { api, arrayHref, arrayLabel, fmtDateTime, fmtDayMonth, num, postTriage, qs, refLink, serialsShort, type TriageReq, type TriageResp, type TriageState } from "../api";
 
 // Findings lifecycle (docs/triage.md): who is on it, snoozed, in maintenance.
 // Shared by Setup checks, Home and Sources.
 
-const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "");
+const day = (iso?: string) => (iso ? fmtDayMonth(iso) : "");
 
 /** Chips that say what people said about an item. */
 export function TriageBadges({ st }: { st?: TriageState }) {
   if (!st) return null;
   return (
     <span className="tri-badges">
-      {st.Maint && <span className="chip tri-maint" title={`${st.Maint.object}: ${day(st.Maint.from)} to ${new Date(st.Maint.to).toLocaleString()}${st.Maint.reason ? ` · ${st.Maint.reason}` : ""}${st.Maint.by ? ` · set by ${st.Maint.by}` : ""}`}>in maintenance</span>}
+      {st.Maint && <span className="chip tri-maint" title={`${arrayLabel(st.Maint.object)}: ${fmtDateTime(st.Maint.from)} to ${fmtDateTime(st.Maint.to)}${st.Maint.reason ? ` · ${st.Maint.reason}` : ""}${st.Maint.by ? ` · set by ${st.Maint.by}` : ""}`}>in maintenance</span>}
       {st.Snoozed && <span className="chip" title={st.Note || undefined}>snoozed to {day(st.SnoozeUntil)}</span>}
-      {st.Ack && <span className="chip tri-ack" title={`${st.AckAt ? new Date(st.AckAt).toLocaleString() : ""}${st.Note ? ` · ${st.Note}` : ""}`}>ack {st.AckBy}</span>}
+      {st.Ack && <span className="chip tri-ack" title={`${st.AckAt ? fmtDateTime(st.AckAt) : ""}${st.Note ? ` · ${st.Note}` : ""}`}>ack {st.AckBy}</span>}
       {st.Assignee && <span className="chip" title="Assigned to">→ {st.Assignee}</span>}
       {st.Note && !st.Ack && !st.Snoozed && <span className="chip" title={st.Note}>note</span>}
     </span>
@@ -73,6 +74,32 @@ export function TriageActions({ k, st, canEdit, onError }: { k: string; st?: Tri
   );
 }
 
+type SearchHit = { Kind: string; Ref: string; Name: string };
+
+/** A maintenance window's object as a link to its page: an array serial, or the switch, host or array the search finds
+ * by that exact name. Patterns ("mds-a-*") and names not found stay plain text. */
+function MaintObject({ name }: { name: string }) {
+  const serial = /^\d{9,}$/.test(name);
+  const look = !serial && !/[*?]/.test(name);
+  const s = useQuery({
+    queryKey: ["maint-obj", name], enabled: look, staleTime: 600_000, retry: false,
+    queryFn: ({ signal }) => api<{ Hits: SearchHit[] | null }>(`/api/search${qs({ q: name })}`, signal),
+  });
+  if (serial) return <b><Link to={arrayHref(name)}>{arrayLabel(name)}</Link></b>;
+  const h = (s.data?.Hits ?? []).find((x) => x.Name === name && ["switch", "host", "array", "vm"].includes(x.Kind));
+  if (!h) return <b>{name}</b>;
+  const to = h.Kind === "array" ? arrayHref(name) : refLink(h.Kind, h.Ref);
+  return <b><Link to={to} title={`Open ${h.Kind === "vm" ? "VM" : h.Kind} ${name}`}>{name}</Link></b>;
+}
+
+/** What an audit line was about: a finding links to its check ("check:vm_one_fabric|vc/vm"); a window's line already names it. */
+function AuditKey({ k }: { k: string }) {
+  if (k.startsWith("window:")) return null;
+  const m = /^check:([^|]+)\|(.*)$/.exec(k);
+  if (m) return <Link className="note" to={`/checks${qs({ open: m[1] })}`} title={`Check ${m[1]}`}>{serialsShort(m[2])}</Link>;
+  return <span className="note">{serialsShort(k.replace(/^cause:/, ""))}</span>;
+}
+
 const local = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
 const toUTC = (v: string) => (v ? new Date(v).toISOString() : "");
 
@@ -111,8 +138,8 @@ export function MaintPanel() {
           <tbody>
             {ws.map((w) => (
               <tr key={w.id}>
-                <td><b>{w.object}</b> {w.state === "active" && <span className="tag info">on now</span>}</td>
-                <td>{new Date(w.from).toLocaleString()}</td><td>{new Date(w.to).toLocaleString()}</td>
+                <td><MaintObject name={w.object} /> {w.state === "active" && <span className="tag info">on now</span>}</td>
+                <td>{fmtDateTime(w.from)}</td><td>{fmtDateTime(w.to)}</td>
                 <td>{w.reason}</td><td>{w.by}</td>
                 <td>{t.data!.can_edit && <button type="button" className="btn xs" disabled={busy} onClick={() => send({ action: "unwindow", id: w.id })}>Remove</button>}</td>
               </tr>
@@ -134,7 +161,7 @@ export function MaintPanel() {
         <details className="tri-audit">
           <summary className="note">Recent changes ({num(t.data.audit.length)})</summary>
           <ul>
-            {t.data.audit.slice(0, 25).map((a, i) => <li key={i}><span className="note">{new Date(a.at).toLocaleString()} · {a.user}</span> {a.what} <span className="note">{a.key}</span></li>)}
+            {t.data.audit.slice(0, 25).map((a, i) => <li key={i}><span className="note">{fmtDateTime(a.at)} · {a.user}</span> {serialsShort(a.what.replace(/\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)/g, (t) => fmtDateTime(t)))} <AuditKey k={a.key} /></li>)}
           </ul>
         </details>
       )}

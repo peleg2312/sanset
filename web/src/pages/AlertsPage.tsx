@@ -5,7 +5,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, copyText, fmtDateTime, num, postJSON, type AlertDraft, type AlertsInfo, type DraftAnswer, type NoiseState } from "../api";
 import { Purpose } from "../components/Purpose";
-import { Failed } from "../components/Status";
+import { ErrLine, Failed } from "../components/Status";
 import { GuardNote, Marked } from "../components/Guard";
 
 const verdictTag: Record<string, [string, string]> = {
@@ -110,9 +110,9 @@ function NoiseReview() {
         <h2>Noise review of SANset's Grafana rules{s?.At && <span className="count">{fmtDateTime(s.At)}</span>}</h2>
         <button type="button" className="btn xs" disabled={s?.Running || run.isPending} onClick={() => run.mutate()}>{s?.Running ? `Replaying ${s.Done} of ${s.Total}…` : s?.At ? "Run again" : "Run review"}</button>
       </div>
-      {run.isError && <p className="err al-pad">{run.error.message}</p>}
+      {run.isError && <ErrLine onRetry={() => run.mutate()}>Could not run the review: {run.error.message}</ErrLine>}
       {!s?.Rules.length ? (
-        <div className="empty">Replays every rule in the pack over 30 days and lists the ones that fire more than once a day or never. Takes a minute or two.</div>
+        <p className="note al-noise">Not run yet. Replays every rule in SANset's Grafana pack over 30 days and lists the ones that fire more than once a day (noisy) or never. Takes a minute or two; nothing changes in Grafana.</p>
       ) : (
         <div className="scroll">
           <table className="st-tbl fixed st-1l">
@@ -164,7 +164,7 @@ export function AlertsPage() {
   const model = info.data?.Model;
   return (
     <>
-      <div className="st-head"><div><h1>Alert drafts<small>{model ? `drafts by ${model}` : "built-in drafts"}</small></h1><Purpose /></div></div>
+      <div className="st-head"><div><h1>Alert drafts<small title={model ? "The on-site AI model turns your sentence into a rule." : "No AI model is set: SANset reads the sentence with its own rules. Settings > AI sets a model."}>{model ? `drafts by ${model}` : "built-in drafts"}</small></h1><Purpose /></div></div>
       <section className="pn">
         <div className="pb">
           <form className="ask-form al-form" onSubmit={(e) => { e.preventDefault(); if (sentence.trim()) draft.mutate({ Sentence: sentence }); }}>
@@ -195,7 +195,7 @@ export function AlertsPage() {
             <button type="submit" className="btn xs" disabled={!tpl || draft.isPending}>Draft</button>
           </form>
           {draft.isPending && <p className="note" role="status">Drafting and replaying 30 days…</p>}
-          {draft.isError && <p className="err">{draft.error.message}</p>}
+          {draft.isError && <ErrLine onRetry={() => draft.mutate(draft.variables)}>Could not draft: {draft.error.message}</ErrLine>}
         </div>
       </section>
       {draft.data && !draft.isPending && <Result a={draft.data} busy={draft.isPending} onRetest={(d) => draft.mutate({ Draft: d })} />}

@@ -52,8 +52,11 @@ type ReportTable struct {
 	Cols  []string
 	Rows  [][]string
 	Links []string `json:",omitempty"` // per row, "" = none
-	Total int      // rows in the full list
-	Link  string   // the page with the full list
+	// ObjectLinks: per row, the page of the row's object (the Object cell of
+	// Setup checks), next to Links (the check). "" = none.
+	ObjectLinks []string `json:",omitempty"`
+	Total       int      // rows in the full list
+	Link        string   // the page with the full list
 }
 
 // ReportSection is one short part of the report.
@@ -597,6 +600,54 @@ func vcHost(vc, host string) string {
 	return vc + " · " + host
 }
 
+// causePage is the page of the thing a root cause names: the storage
+// group's LUNs, the congestion page for host switch ports, else the array
+// (PowerMax, PowerFlex system or ONTAP cluster). causeLink (the brief) goes
+// to the slow VMs instead.
+func causePage(c Cause) string {
+	switch {
+	case c.Kind == "group" && c.Array != "" && c.Group != "":
+		return "/luns?group=" + url.QueryEscape(c.Array+"/"+c.Group)
+	case c.Kind == "fabric":
+		return "/congestion"
+	case c.Array != "":
+		return "/arrays/" + url.PathEscape(c.Array)
+	}
+	return ""
+}
+
+// findingLink is the page of a check finding's object, from its refs: the
+// first VM, host, LUN, switch, OpenShift cluster or array it names.
+func findingLink(refs []string) string {
+	for _, pre := range []string{"vm:", "host:", "lun:", "switch:", "ocp:", "array:", "source:"} {
+		for _, r := range refs {
+			k, ok := strings.CutPrefix(r, pre)
+			if !ok || k == "" {
+				continue
+			}
+			switch pre {
+			case "vm:":
+				if vc, n, ok := strings.Cut(k, "/"); ok {
+					return vmLink(vc, n)
+				}
+			case "host:":
+				return hostLink(k)
+			case "lun:":
+				return "/luns/" + url.PathEscape(k)
+			case "switch:":
+				return "/fabric/" + url.PathEscape(k)
+			case "ocp:":
+				return "/ocp?cluster=" + url.QueryEscape(k)
+			case "array:":
+				return "/arrays/" + url.PathEscape(k)
+			case "source:":
+				return "/sources"
+			}
+		}
+	}
+	return ""
+}
+
 func vmLink(vc, name string) string { return "/vms/" + url.PathEscape(vc) + "/" + url.PathEscape(name) }
 
 func hostLink(ref string) string {
@@ -776,6 +827,7 @@ func causesTable(e *Estate) (ReportTable, bool) {
 			objs = fmt.Sprintf("%d ports", c.Objects)
 		}
 		tb.Rows = append(tb.Rows, []string{what, msp(c.Now), objs, fmt.Sprint(c.VMsOn)})
+		tb.Links = append(tb.Links, causePage(c))
 	}
 	return tb, tb.Total > 0
 }
@@ -1000,6 +1052,7 @@ func checksSection(in *reportIn) ReportSection {
 			}
 			tb.Rows = append(tb.Rows, []string{mark, cmp.Or(c.Title, r.f.Check), r.f.Object, r.f.Detail, seen})
 			tb.Links = append(tb.Links, "/checks?open="+url.QueryEscape(r.f.Check))
+			tb.ObjectLinks = append(tb.ObjectLinks, findingLink(r.f.Refs))
 		}
 		sec.Tables = append(sec.Tables, tb)
 	}

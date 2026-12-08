@@ -197,3 +197,9 @@
 .vml-table a.vml-cl:hover { text-decoration: underline; }
 /* "N ESXi hosts also match": the name typed matches the other tab; one line between the filters and the table. */
 .vml-other { margin: -4px 2px 10px; }
+
+/* ux-sweep s-misc */
+/* ChangeList: names inside a change's text link one by one (the whole-cell link keeps its arrow). */
+.chg-tbl .chg-det a.cl-ref { display: inline; color: var(--ink); text-decoration: underline; text-decoration-color: #cfc6d8; text-underline-offset: 2px; }
+.chg-tbl .chg-det a.cl-ref::after { content: none; }
+.chg-tbl .chg-det a.cl-ref:hover { text-decoration-color: var(--ink); }
