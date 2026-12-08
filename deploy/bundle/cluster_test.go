@@ -171,3 +171,84 @@ func TestPickFlannel(t *testing.T) {
 		t.Errorf("drop-in lacks the backend:\n%s", out)
 	}
 }
+
+// The pod and service ranges must not be in use on the site network.
+func TestInCIDR(t *testing.T) {
+	tests := []struct {
+		ip, net string
+		in      bool
+	}{
+		{"10.42.3.4", "10.42.0.0/16", true},
+		{"10.43.0.1", "10.42.0.0/16", false},
+		{"10.10.21.1", "10.10.20.0/23", true},
+		{"10.10.22.1", "10.10.20.0/23", false},
+		{"1.2.3.4", "0.0.0.0/0", true},
+		{"192.168.1.2", "192.168.1.1/32", false},
+		{"fd00::1", "10.42.0.0/16", false},
+	}
+	for _, tc := range tests {
+		_, ok := clusterRun(t, nil, "in_cidr "+tc.ip+" "+tc.net)
+		if ok != tc.in {
+			t.Errorf("in_cidr %s %s = %v, want %v", tc.ip, tc.net, ok, tc.in)
+		}
+	}
+	f := filepath.Join(t.TempDir(), "config.yaml")
+	os.WriteFile(f, []byte("cluster-cidr: \"172.30.0.0/16,fd00::/56\"\nservice-cidr: 172.31.0.0/16\n"), 0o644)
+	for conf, want := range map[string]string{"/nonexistent": "10.42.0.0/16\n10.43.0.0/16\n", f: "172.30.0.0/16\n172.31.0.0/16\n"} {
+		if out, ok := clusterRun(t, []string{"K3S_CONFIG=" + conf}, "k3s_cidrs"); !ok || out != want {
+			t.Errorf("k3s_cidrs with %s: %q, want %q", conf, out, want)
+		}
+	}
+}
+
+// Helm's NOTES are left out of the summary, but not their warnings.
+func TestHelmSummary(t *testing.T) {
+	in := "Release \"sanset\" has been upgraded.\nSTATUS: deployed\nNOTES:\nSANset v1 installed.\n\nCheck:\n  kubectl get pods\n\nWARNING: sign-in is on but the UI is plain HTTP.\nSet api.tls.secret.\n\nNOTE: no kuparashit API source.\n"
+	out, ok := clusterRun(t, nil, "printf '%s' \""+strings.ReplaceAll(in, "\"", "\\\"")+"\" | helm_summary")
+	want := "Release \"sanset\" has been upgraded.\nSTATUS: deployed\n  WARNING: sign-in is on but the UI is plain HTTP.\n  Set api.tls.secret.\n  NOTE: no kuparashit API source.\n"
+	if !ok || out != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+}
+
+// helm_install with CA_DIR: the CA ConfigMap is made from the folder and the
+// chart told its name; without CA_DIR, values that name a missing ConfigMap stop
+// before Helm (the pods would wait for it forever).
+func TestHelmInstallCA(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fakebin")
+	os.MkdirAll(bin, 0o755)
+	log := filepath.Join(dir, "log")
+	// k3s kubectl: logs every call, prints a manifest for --dry-run, knows no ConfigMap.
+	os.WriteFile(filepath.Join(bin, "k3s"), []byte("#!/bin/sh\necho \"k3s $*\" >> "+log+"\ncase \"$*\" in *dry-run*) echo 'kind: x' ;; *'apply -f -'*) cat > /dev/null ;; *'get configmap'*) exit 1 ;; esac\nexit 0\n"), 0o755)
+	os.WriteFile(filepath.Join(bin, "helm"), []byte("#!/bin/sh\necho \"helm $*\" >> "+log+"\necho 'STATUS: deployed'\n"), 0o755)
+	os.WriteFile(filepath.Join(dir, "sanset-1.0.0.tgz"), nil, 0o644)
+	ca := filepath.Join(dir, "ca")
+	os.MkdirAll(ca, 0o755)
+	os.WriteFile(filepath.Join(ca, "internal-ca.pem"), []byte("x"), 0o644)
+	vals := filepath.Join(dir, "v.yaml")
+	env := []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "K3S_BIN=" + filepath.Join(bin, "k3s"), "VALUES=" + vals, "NODES=10.0.0.1 10.0.0.2 10.0.0.3", "VIP="}
+
+	os.WriteFile(vals, []byte("credentials:\n  caConfigMap: \"\"   # sanset-ca when made by hand\n"), 0o644)
+	out, ok := clusterRun(t, append(env, "CA_DIR="+ca), "load_env; cd "+dir+"; helm_install")
+	calls, _ := os.ReadFile(log)
+	if !ok || !strings.Contains(string(calls), "create configmap sanset-ca --from-file="+ca) ||
+		!strings.Contains(string(calls), "--set-string credentials.caConfigMap=sanset-ca") {
+		t.Errorf("CA_DIR: ok=%v out=%s calls:\n%s", ok, out, calls)
+	}
+
+	os.Remove(log)
+	os.WriteFile(vals, []byte("credentials:\n  caConfigMap: site-ca\n"), 0o644)
+	out, ok = clusterRun(t, append(env, "CA_DIR="+ca), "load_env; cd "+dir+"; helm_install")
+	calls, _ = os.ReadFile(log)
+	if !ok || !strings.Contains(string(calls), "create configmap site-ca") || strings.Contains(string(calls), "credentials.caConfigMap=") {
+		t.Errorf("CA_DIR with a named ConfigMap: ok=%v out=%s calls:\n%s", ok, out, calls)
+	}
+
+	os.Remove(log)
+	out, ok = clusterRun(t, append(env, "CA_DIR="), "load_env; cd "+dir+"; helm_install")
+	calls, _ = os.ReadFile(log)
+	if ok || !strings.Contains(out, "site-ca, which does not exist") || strings.Contains(string(calls), "helm upgrade") {
+		t.Errorf("missing ConfigMap: ok=%v out=%s calls:\n%s", ok, out, calls)
+	}
+}

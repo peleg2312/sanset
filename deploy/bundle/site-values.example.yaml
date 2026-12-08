@@ -2,10 +2,12 @@
 # Every key and its meaning: values.yaml in the chart (helm show values sanset-*.tgz),
 # docs/deploy.md. Sources can also be added later on Settings > Sources in the UI.
 
-# CA bundles for the sources and AD (the image has no CA roots):
-# kubectl -n sanset create configmap sanset-ca --from-file=internal-ca.pem
+# CA bundles for the sources and AD (the image has no CA roots), mounted at /etc/sanset/ca:
+# put internal-ca.pem in a folder and set CA_DIR in cluster.env (./install.sh cluster makes
+# the ConfigMap sanset-ca and uses it). By hand instead:
+#   kubectl -n sanset create configmap sanset-ca --from-file=internal-ca.pem   and set:
 credentials:
-  caConfigMap: ""
+  caConfigMap: ""   # sanset-ca when made by hand
 
 config:
   api:

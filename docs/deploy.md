@@ -25,13 +25,14 @@ sudo ./install.sh cluster
 ```
 `cluster` does, in order (each step prints what it does, and the whole run is safe to repeat):
 1. Checks the bundle (SHA256SUMS) and node 1: CPU, RAM, free disk, swap, NTP, cgroup v2, `/tmp` exec, hostname
-   (valid, unique, resolves), DNS server, default route, node IP and network card, SELinux packages, firewalld,
+   (valid, unique, resolves), DNS server, default route, node IP and network card, k3s' pod and service ranges
+   (10.42.0.0/16, 10.43.0.0/16) not used by the nodes or the virtual IP, SELinux packages, firewalld,
    free ports (6443, 2379-2380, 10250, 9440, 30081, 30427). `FAIL` stops with the fix; `WARN` goes on.
 2. Over SSH: copies the bundle to nodes 2 and 3 (`/opt/sanset/`), runs the same checks there, and checks the
    three hostnames differ and the clocks are within 2 s.
 3. Node 1: writes `/etc/rancher/k3s/config.yaml.d/50-sanset.yaml` (cluster token, node IP, kubelet reservations,
    etcd snapshots every 6 h kept 7 days, traefik off, flannel host-gw on one subnet), runs preflight (opens
-   firewalld ports, NetworkManager, SELinux policy, tuned profile and kernel settings: [Node tuning](#node-tuning-what-the-install-sets-and-why)), installs k3s with embedded etcd (`--cluster-init`) and kube-vip, loads the images, installs
+   firewalld ports, trusts the pod and service networks and the 3 node IPs, NetworkManager, SELinux policy, tuned profile and kernel settings: [Node tuning](#node-tuning-what-the-install-sets-and-why)), installs k3s with embedded etcd (`--cluster-init`) and kube-vip, loads the images, installs
    the upgrade agent.
 4. Nodes 2 and 3, one after the other (etcd adds members one by one): the same, joining node 1.
 5. Helm: namespace, the credentials Secret (from `CREDENTIALS_DIR`, or empty for now), `helm upgrade --install`
@@ -54,7 +55,10 @@ It holds the cluster token: paste it, do not save it.
 
 **Credentials.** Put one file per password in a folder (file name = Secret key: `aria-1`, `unisphere-1`,
 `harvest-credentials.yaml`, ...), set `CREDENTIALS_DIR` to it and run `cluster` again; it updates the Secret
-`sanset-credentials`. Sources can also be added on Settings > Sources afterwards.
+`sanset-credentials`. CA certificates (the image has none): put the `.pem` files (sources, AD, GitLab) in a folder
+and set `CA_DIR`; `cluster` loads them into the ConfigMap `sanset-ca`, mounted at `/etc/sanset/ca`, so
+`ca_file: /etc/sanset/ca/internal-ca.pem` in the values works. A `ca_file` there with no CA ConfigMap stops Helm
+with that hint (the api would otherwise stop on the missing file). Sources can also be added on Settings > Sources afterwards.
 
 **Lab or smaller VMs:** `CPU_MIN`, `MEM_MIN_GIB`, `DISK_MIN_GB` in `cluster.env` lower the hard limits;
 `NODES` with one IP makes a one-node lab (no redundancy).
@@ -246,7 +250,7 @@ sets the first four; the rest were looked at and left alone on purpose.
 | tuned profile | `virtual-guest` in a VM, `throughput-performance` on metal | Red Hat's profile for RHEL VMs: throughput-performance (CPU and disk for throughput) plus low swappiness | [RHEL 9: optimizing VM performance using TuneD](https://docs.redhat.com/fr/documentation/red_hat_enterprise_linux/9/html/configuring_and_managing_virtualization/optimizing-virtual-machine-performance-using-tuned_optimizing-virtual-machine-performance-in-rhel) |
 | `/etc/sysctl.d/90-sanset.conf` | `fs.inotify.max_user_instances=8192`, `max_user_watches=1048576` | RHEL's 128 instances run out with kubelet, containerd and pods watching files | common k3s/Kubernetes node fix |
 | same file | `vm.overcommit_memory=1`, `vm.panic_on_oom=0`, `kernel.panic=10`, `kernel.panic_on_oops=1` | what the kubelet expects; mmap-heavy Go and VictoriaMetrics never get a refused allocation while RAM is free; a hung kernel reboots instead of staying down | [k3s CIS hardening guide](https://docs.k3s.io/security/hardening-guide) |
-| pod network | flannel `host-gw` when all 3 nodes share node 1's subnet, else `vxlan` | plain routing instead of VXLAN wrapping: less CPU per packet, full 1500 MTU. Needs layer 2 between nodes (the same subnet the virtual IP needs anyway). Fixed at the first install: a re-run never switches it. `FLANNEL_BACKEND` overrides | [k3s network options](https://docs.k3s.io/networking/basic-network-options) |
+| pod network | flannel `host-gw` when all 3 nodes share node 1's subnet, else `vxlan` | plain routing instead of VXLAN wrapping: less CPU per packet, full 1500 MTU. Needs layer 2 between nodes (the same subnet the virtual IP needs anyway; `cluster` checks node 1 reaches the others with no router between) and a network that lets packets with pod addresses (10.42.x) pass between the nodes: NSX SpoofGuard or distributed-firewall rules by IP, or switch IP source guard, drop them. With those, set `FLANNEL_BACKEND=vxlan` in `cluster.env` before the first install. With firewalld the nodes trust each other's IPs, because a NodePort or virtual-IP request answered by a pod on another node arrives from the first node's own address (no VXLAN wrapping). Fixed at the first install: a re-run never switches it. `FLANNEL_BACKEND` overrides | [k3s network options](https://docs.k3s.io/networking/basic-network-options) |
 | VictoriaMetrics pods | CPU request = limit = 4, memory 8 Gi = 8 Gi | Guaranteed QoS, whole cores: stateful parts should have requests = limits and no fractional CPUs | [VictoriaMetrics best practices](https://docs.victoriametrics.com/victoriametrics/bestpractices/) |
 | `check` warnings | VMXNET3 network card, Paravirtual SCSI disk, cgroup v2, swap off, NTP | the VMware paravirtual devices cost less CPU per packet and per I/O; swap off per k3s and VictoriaMetrics | VMware, k3s, VictoriaMetrics docs |
 
@@ -434,12 +438,23 @@ Run `install.sh` with `sudo` from the bundle directory; it calls `/usr/local/bin
 `/var/lib/rancher/k3s/agent/images/`, so k3s imports it again at every start: the kubelet may garbage-collect an
 unused image under disk pressure, and in an air gap nothing could pull it back.
 
+**Pod and service ranges.** k3s gives pods 10.42.0.0/16 and services 10.43.0.0/16. If the site uses either
+range anywhere SANset talks to (a source, AD, GitLab, a desk, Grafana), pods cannot reach it: their traffic to
+those addresses stays inside the cluster. `check` fails when a node or the virtual IP is inside them; for the
+rest, ask the network team. To use other ranges, before the first install put them in
+`/etc/rancher/k3s/config.yaml` on all 3 nodes (the same on each; they cannot change later):
+```
+cluster-cidr: 172.30.0.0/16
+service-cidr: 172.31.0.0/16
+```
+
 **Preflight.** `k3s-node` runs `./install.sh preflight` first (or run it alone). It stops on: swap on, clock not
 NTP-synchronized (`timedatectl`), `/tmp` mounted `noexec`, SELinux enforcing without `container-selinux`. It
 changes this node only:
 - firewalld or ufw: opens 6443/tcp (API), 2379-2380/tcp (etcd), 10250/tcp (kubelet), 8472/udp (flannel VXLAN) and
-  the chart's NodePorts (`NODEPORTS`, default `30081 30427`); trusts the pod and service networks 10.42.0.0/16 and
-  10.43.0.0/16.
+  the chart's NodePorts (`NODEPORTS`, default `30081 30427`); trusts the pod and service networks (`cluster-cidr`
+  and `service-cidr` in `/etc/rancher/k3s/config.yaml`, default 10.42.0.0/16 and 10.43.0.0/16) and the node IPs
+  in `NODES` (`cluster` passes them; by hand: `NODES="ip ip ip" ./install.sh firewall`).
 - NetworkManager: leaves `cni0` and `flannel.*` unmanaged; disables `nm-cloud-setup` (reboot after).
 - SELinux enforcing (RHEL/Rocky 8 or 9): installs the bundled `k3s/selinux/k3s-selinux-*.el<N>.noarch.rpm` with
   `rpm -i` and adds `selinux: true` to `/etc/rancher/k3s/config.yaml`. It needs `container-selinux` from the site's

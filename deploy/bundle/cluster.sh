@@ -41,7 +41,7 @@ k() { "$K3S_BIN" kubectl "$@"; }
 
 # load_env: cluster.env (if there), then defaults. Values already in the
 # environment win, so the join one-liner needs no file.
-ENV_VARS="NODES VIP VIP_INTERFACE VALUES SSH_USER JOIN CREDENTIALS_DIR NAMESPACE RELEASE WAIT_MINUTES FLANNEL_BACKEND"
+ENV_VARS="NODES VIP VIP_INTERFACE VALUES SSH_USER JOIN CREDENTIALS_DIR CA_DIR NAMESPACE RELEASE WAIT_MINUTES FLANNEL_BACKEND"
 load_env() {
   local v
   local -A keep=()
@@ -58,6 +58,7 @@ load_env() {
   SSH_USER=${SSH_USER:-root}
   JOIN=${JOIN:-ssh}
   CREDENTIALS_DIR=${CREDENTIALS_DIR:-}
+  CA_DIR=${CA_DIR:-}
   NAMESPACE=${NAMESPACE:-sanset}
   RELEASE=${RELEASE:-sanset}
   WAIT_MINUTES=${WAIT_MINUTES:-15}
@@ -120,6 +121,40 @@ pick_flannel() {
     on_link "$ip" || { echo vxlan; return; }
   done
   echo host-gw
+}
+
+# k3s_cidrs: k3s' IPv4 pod and service networks (config.yaml, else 10.42.0.0/16 10.43.0.0/16).
+k3s_cidrs() {
+  local f=${K3S_CONFIG:-/etc/rancher/k3s/config.yaml} k v found
+  for k in cluster-cidr:10.42.0.0/16 service-cidr:10.43.0.0/16; do
+    found=""
+    if [ -f "$f" ]; then
+      for v in $(sed -n "s/^${k%%:*}: *//p" "$f" | tr -d "\"'" | tr ',' ' '); do
+        [[ $v == *:* ]] || { echo "$v"; found=1; }
+      done
+    fi
+    [ -n "$found" ] || echo "${k#*:}"
+  done
+}
+
+# site_addrs: this machine's IPv4 addresses on the site network (not k3s' own interfaces).
+site_addrs() {
+  ip -o -4 addr show 2> /dev/null | awk '$2 !~ /^(lo|cni0|flannel|kube-ipvs|veth)/ {print $4}' | cut -d/ -f1
+}
+
+# ip4num A.B.C.D: the address as one number.
+ip4num() {
+  local IFS=. a b c d
+  read -r a b c d <<< "$1"
+  echo $(((a << 24) + (b << 16) + (c << 8) + d))
+}
+
+# in_cidr IP NET/BITS: IP is inside NET.
+in_cidr() {
+  local bits=${2#*/} mask
+  is_ipv4 "$1" && is_ipv4 "${2%/*}" || return 1
+  mask=$(((0xFFFFFFFF << (32 - bits)) & 0xFFFFFFFF))
+  [ $(($(ip4num "$1") & mask)) = $(($(ip4num "${2%/*}") & mask)) ]
 }
 
 # on_link IP: IP is reached directly (same subnet), not through a router.
@@ -239,6 +274,20 @@ check() {
     if [ -n "$me" ]; then line ok "node IP $me (from NODES)"
     else line FAIL "none of NODES (${NODE_LIST[*]}) is on this machine" "fix NODES in cluster.env: this node's IP must be in it"; fi
   fi
+  # k3s' pod and service networks must not be in use on the site network:
+  # pods could not reach a source or a desk there (their traffic stays inside).
+  local cidrs net addr hit=""
+  cidrs=$(k3s_cidrs)
+  for addr in "${NODE_LIST[@]}" $VIP $(site_addrs); do
+    for net in $cidrs; do
+      in_cidr "$addr" "$net" && hit="$hit $addr in $net;"
+    done
+  done
+  if [ -n "$hit" ]; then
+    line FAIL "the site network uses k3s' pod/service range:$hit" \
+      "put cluster-cidr and service-cidr with free ranges in /etc/rancher/k3s/config.yaml on all 3 nodes before the install (docs/deploy.md)"
+  else line ok "pod/service networks $(tr "\n" " " <<< "$cidrs")free on this node" \
+    "no source, desk or Grafana may sit in them either"; fi
   if [ -n "$VIP_INTERFACE" ]; then
     if ip link show "$VIP_INTERFACE" > /dev/null 2>&1; then line ok "network card $VIP_INTERFACE (for the virtual IP)"
     else line FAIL "no network card $VIP_INTERFACE" "set VIP_INTERFACE to the card that holds the node IP (ip -br addr)"; fi
@@ -341,6 +390,8 @@ node_setup() {
   else install -m 0600 "$tmp" "$DROPIN" && rm -f "$tmp" && changed=1 && echo "wrote $DROPIN"; fi
 
   if systemctl is-active -q k3s 2> /dev/null; then
+    # A cluster set up before the nodes were trusted gets that now.
+    NODES="${NODE_LIST[*]}" ./install.sh firewall
     if [ $changed = 1 ]; then
       echo "k3s already running on $host: restarting it for the new settings"
       systemctl restart k3s
@@ -348,7 +399,7 @@ node_setup() {
   else
     local args=()
     [ "$role" = init ] && args=(--cluster-init)
-    VIP_INTERFACE=$VIP_INTERFACE ./install.sh k3s-node "${args[@]}"
+    NODES="${NODE_LIST[*]}" VIP_INTERFACE=$VIP_INTERFACE ./install.sh k3s-node "${args[@]}"
   fi
   echo "waiting for $host to be Ready..."
   # The local API server (and so this etcd member) first: right after a
@@ -547,18 +598,59 @@ helm_install() {
     k -n "$NAMESPACE" create secret generic "$secret" > /dev/null
     echo "  WARN secret $secret made EMPTY: sources cannot sign in until you fill it (set CREDENTIALS_DIR, run again)"
   fi
+  # CA certificates (sources, AD, GitLab): the ConfigMap mounted at /etc/sanset/ca.
+  local cacm
+  cacm=$(values_key caConfigMap)
+  if [ -n "$CA_DIR" ]; then
+    [ -d "$CA_DIR" ] || die "CA_DIR $CA_DIR is not a folder"
+    [ -n "$cacm" ] || args+=(--set-string "credentials.caConfigMap=sanset-ca")
+    cacm=${cacm:-sanset-ca}
+    k -n "$NAMESPACE" create configmap "$cacm" --from-file="$CA_DIR" --dry-run=client -o yaml | k apply -f - > /dev/null
+    echo "  configmap $cacm: $(find "$CA_DIR" -maxdepth 1 -type f | wc -l) CA files from $CA_DIR"
+  elif [ -n "$cacm" ] && ! k -n "$NAMESPACE" get configmap "$cacm" > /dev/null 2>&1; then
+    die "the values name the CA ConfigMap $cacm, which does not exist: set CA_DIR in $CLUSTER_ENV (a folder with the CA .pem files) and run again"
+  fi
   [ -n "$VIP" ] && args+=(--set-string "api.service.virtualIP=$VIP")
   # Images were imported into every node (./install.sh k3s): no registry.
   [ -f images.tar ] && args+=(--set-string global.imageRegistry= --set-string global.pullPolicy=IfNotPresent)
-  "$helm" upgrade --install "$RELEASE" "$chart" -n "$NAMESPACE" -f "$VALUES" "${args[@]}" \
-    --timeout 10m | sed -n '1,/^NOTES:/p' | sed '$d'
+  # One-node lab: one of each (api, collector, VictoriaMetrics and vmagent want a
+  # node each). Before your values, so they still win.
+  local pre=() one
+  if [ "${#NODE_LIST[@]}" = 1 ]; then
+    one=$(mktemp --suffix=.yaml)
+    one_node_values > "$one"
+    pre=(-f "$one")
+  fi
+  "$helm" upgrade --install "$RELEASE" "$chart" -n "$NAMESPACE" "${pre[@]}" -f "$VALUES" "${args[@]}" \
+    --timeout 10m | helm_summary
+  [ -z "${one:-}" ] || rm -f "$one"
+}
+
+# helm_summary: Helm's output without the NOTES, except their NOTE and
+# WARNING paragraphs (sign-in over plain HTTP, no kuparashit source...).
+helm_summary() {
+  awk '/^NOTES:/ { notes = 1; next }
+    !notes { print; next }
+    /^(NOTE|WARNING)/ { keep = 1 }
+    /^$/ { keep = 0 }
+    keep { print "  " $0 }'
+}
+
+# one_node_values: Helm values for a one-node lab.
+one_node_values() {
+  printf '%s: {replicas: 1}\n' api collector victoriametrics vmagent vmauth
 }
 
 # credentials_secret: the Secret name the values ask for (default sanset-credentials).
 credentials_secret() {
   local s
-  s=$(awk '/^credentials:/ {c=1; next} c && /^[^ #]/ {c=0} c && /existingSecret:/ {print $2; exit}' "$VALUES" 2> /dev/null | tr -d "\"'" || true)
+  s=$(values_key existingSecret)
   echo "${s:-sanset-credentials}"
+}
+
+# values_key KEY: credentials.KEY in the values file ("" if not set).
+values_key() {
+  awk -v k="$1:" '/^credentials:/ {c=1; next} c && /^[^ #]/ {c=0} c && $1 == k {print $2; exit}' "$VALUES" 2> /dev/null | tr -d "\"'" || true
 }
 
 # wait_pods MINUTES: until every pod but the api is Ready and the api pods run.
