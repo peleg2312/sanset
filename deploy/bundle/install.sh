@@ -25,6 +25,16 @@ verify() { sha256sum -c --quiet SHA256SUMS && echo "checksums ok"; }
 
 fail() { echo "preflight: $*" >&2; exit 1; }
 
+# k3s_config_add LINE [FILE]: append LINE to k3s' config.yaml on a line of its
+# own. A file written by hand often lacks the last newline, and a plain append
+# would glue "selinux: true" onto its last setting, breaking that setting.
+k3s_config_add() {
+  local f=${2:-/etc/rancher/k3s/config.yaml}
+  install -d "$(dirname "$f")"
+  if [ -s "$f" ] && [ -n "$(tail -c1 "$f")" ]; then echo >> "$f"; fi
+  echo "$1" >> "$f"
+}
+
 # preflight checks this node and opens what k3s needs. Read-only toward
 # everything but this node. SKIP_PREFLIGHT=1 skips it (not advised).
 preflight() {
@@ -84,9 +94,8 @@ NM
       rpm -i "$rpmf"
       echo "preflight: installed $(basename "$rpmf")"
     fi
-    install -d /etc/rancher/k3s
     if ! grep -qs '^selinux:' /etc/rancher/k3s/config.yaml; then
-      echo "selinux: true" >> /etc/rancher/k3s/config.yaml
+      k3s_config_add "selinux: true"
     fi
   fi
   echo "preflight ok"

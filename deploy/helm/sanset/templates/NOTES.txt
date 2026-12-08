@@ -1,6 +1,6 @@
 SANset {{ .Chart.AppVersion }} installed as "{{ .Release.Name }}" in {{ .Release.Namespace }}.
 
-UI and API:   {{ if eq .Values.api.service.type "NodePort" }}{{ if .Values.api.tls.secret }}https{{ else }}http{{ end }}://<any node>:{{ .Values.api.service.nodePort }}{{ else }}service {{ include "sanset.name" . }}-api{{ end }}
+UI and API:   {{ $scheme := ternary "https" "http" (not (empty .Values.api.tls.secret)) }}{{ with .Values.api.service.virtualIP }}{{ $scheme }}://{{ . }}/ (virtual IP; fallback {{ $scheme }}://<any node>:{{ $.Values.api.service.nodePort }}){{ else }}{{ if eq .Values.api.service.type "NodePort" }}{{ if .Values.api.tls.secret }}https{{ else }}http{{ end }}://<any node>:{{ .Values.api.service.nodePort }}{{ else }}service {{ include "sanset.name" . }}-api{{ end }}{{ end }}
 Grafana data source (Prometheus type): {{ if .Values.victoriametrics.external.enabled }}your own VictoriaMetrics, {{ .Values.victoriametrics.external.readURL }} (SANset writes there through vmagent){{ else if eq .Values.vmauth.service.type "NodePort" }}http://<any node>:{{ .Values.vmauth.service.nodePort }}{{ else }}http://{{ include "sanset.name" . }}-vmauth.{{ .Release.Namespace }}:8427{{ end }}
 
 Check:

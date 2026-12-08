@@ -85,6 +85,9 @@ spec:
           args:
             - -httpListenAddr=:8427
             - -auth.config=/etc/vmauth/auth.yml
+            # A chart upgrade can change the routes without changing the pod;
+            # read them again when the mounted ConfigMap changes.
+            - -configCheckInterval=1m
           ports:
             - {name: http, containerPort: 8427}
           readinessProbe:

@@ -45,6 +45,9 @@ spec:
         checksum/settings: {{ list (omit .Values.config "sources") .Values.victoriametrics.external | toYaml | sha256sum }}
         sanset.io/scrape: "true"
         sanset.io/port: "8081"
+        {{- if $tls }}
+        sanset.io/scheme: https
+        {{- end }}
     spec:
       {{- if .Values.api.settings.enabled }}
       # Only to save the Settings screen into the <release>-settings ConfigMap.
