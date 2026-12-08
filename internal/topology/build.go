@@ -30,7 +30,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 16
+const SchemaVersion = 17
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -141,6 +141,14 @@ CREATE TABLE pmax_vol_sgs (volume INTEGER NOT NULL, sg TEXT NOT NULL, PRIMARY KE
 -- PowerMax front-end ports by WWPN: maps a zoned target to its FEPort and FEDirector metrics.
 CREATE TABLE pmax_ports (wwpn TEXT NOT NULL, array TEXT NOT NULL, port TEXT NOT NULL, PRIMARY KEY (wwpn, array)) WITHOUT ROWID;
 CREATE INDEX pmax_vol_sgs_sg ON pmax_vol_sgs(sg, volume);
+-- PowerMax masking: which array ports serve a storage group to which initiators.
+-- pmax_masking_read lists the arrays whose masking was read; on other arrays
+-- impact judges lanes by zoning alone.
+CREATE TABLE pmax_masking_read (array TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE TABLE pmax_mviews (array TEXT NOT NULL, name TEXT NOT NULL, sg TEXT NOT NULL, pg TEXT NOT NULL, ig TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (array, name)) WITHOUT ROWID;
+CREATE TABLE pmax_pg_ports (array TEXT NOT NULL, pg TEXT NOT NULL, port TEXT NOT NULL, wwpn TEXT, PRIMARY KEY (array, pg, port)) WITHOUT ROWID;
+CREATE TABLE pmax_ig_wwpns (array TEXT NOT NULL, ig TEXT NOT NULL, wwpn TEXT NOT NULL, PRIMARY KEY (array, ig, wwpn)) WITHOUT ROWID;
 -- NetApp ONTAP volumes and LUNs, from Harvest's labels (sources/ontap). lun_id links
 -- a LUN to the device ESXi sees: naa.600a0980 + the hex of its serial.
 CREATE TABLE ontap_volumes (cluster TEXT NOT NULL, svm TEXT NOT NULL, name TEXT NOT NULL, aggr TEXT, node TEXT, type TEXT,
@@ -1104,6 +1112,44 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 			for _, p := range a.Ports {
 				w.exec("INSERT OR IGNORE INTO pmax_ports(wwpn,array,port) VALUES(?,?,?)", kuparashit.NormWWPN(p.WWPN), a.Array, p.ID)
 			}
+			buildMasking(w, a)
+		}
+	}
+}
+
+// buildMasking stores one array's masking views, port group ports (with the
+// WWPN of each, from the array's port list) and initiator group WWPNs.
+func buildMasking(w *writer, a unisphere.ArrayInventory) {
+	if a.Masking == nil {
+		return
+	}
+	w.exec("INSERT OR IGNORE INTO pmax_masking_read(array) VALUES(?)", a.Array)
+	for _, v := range a.Masking.Views {
+		w.exec("INSERT OR IGNORE INTO pmax_mviews(array,name,sg,pg,ig) VALUES(?,?,?,?,?)", a.Array, v.ID, v.SG, v.PG, v.IG)
+	}
+	wwpn := map[string]string{} // "FA-1D:4" and "1D:4" -> WWPN
+	for _, p := range a.Ports {
+		id := strings.ToUpper(p.ID)
+		wwpn[id] = kuparashit.NormWWPN(p.WWPN)
+		if _, short, ok := strings.Cut(id, "-"); ok {
+			wwpn[short] = kuparashit.NormWWPN(p.WWPN)
+		}
+	}
+	for _, pg := range a.Masking.PortGroups {
+		for _, port := range pg.Ports {
+			p := strings.ToUpper(port)
+			wv, ok := wwpn[p]
+			if !ok {
+				if _, short, cut := strings.Cut(p, "-"); cut {
+					wv, ok = wwpn[short]
+				}
+			}
+			w.exec("INSERT OR IGNORE INTO pmax_pg_ports(array,pg,port,wwpn) VALUES(?,?,?,?)", a.Array, pg.ID, port, nullable(map[bool]string{true: wv}[ok]))
+		}
+	}
+	for _, ig := range a.Masking.Initiators {
+		for _, x := range ig.WWPNs {
+			w.exec("INSERT OR IGNORE INTO pmax_ig_wwpns(array,ig,wwpn) VALUES(?,?,?)", a.Array, ig.ID, kuparashit.NormWWPN(x))
 		}
 	}
 }

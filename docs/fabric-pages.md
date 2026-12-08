@@ -19,6 +19,16 @@
   port it logs in on goes, or when every array port zoned with the HBA that
   serves the device goes (the same targets the VM page shows). So a switch
   reboot also cuts hosts on other switches whose array ports sit on it.
+  PowerMax port groups: only the array ports of the device's masking view
+  port group count (the views of the device's storage groups whose
+  initiator group holds the HBA; every view of those groups when none does
+  or initiators were not read). A host zoned to four FA ports whose port
+  group has two loses access when those two go. Zoned ports outside the
+  port group carry none of the device's I/O; an HBA with none left in it has
+  no lane. Without masking data for the device (array not read, older
+  saved inventory, device in no known view) the lane is judged by zoning
+  alone as before, counted in `ByZoning`, and `ByZoningNote` says so on the
+  Impact page and in the change plan check.
   A VM **loses access** when some device loses every lane, and **loses
   redundancy** when it keeps one. PowerFlex lanes go over IP (one row, WWPN
   ""): only a host reboot takes them down. At full scale a whole-fabric

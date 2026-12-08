@@ -41,6 +41,7 @@ type Collector struct {
 	guard    sources.Guard
 	refill   atomic.Pointer[time.Time]
 	delays   []delaySample // now minus newest source timestamp, last 24h (noteSkew)
+	masks    maskCache     // classic-API masking details between hours (masking.go)
 }
 
 // RefillFrom asks the next cycle to pull every array and category again
@@ -333,6 +334,19 @@ func (col *Collector) readArray(ctx context.Context, apiVersion, a string) (Arra
 		slog.Warn("unisphere ports", "source", name, "array", a, "err", err)
 	} else {
 		ai.Ports = ports
+	}
+	// Masking (views, port groups, initiator groups) is best effort: a failed
+	// read keeps last hour's; without any, impact judges lanes by zoning alone.
+	if col.masks == nil {
+		col.masks = maskCache{}
+	}
+	if m, err := col.c.Masking(ctx, apiVersion, a, col.masks); err != nil {
+		slog.Warn("unisphere masking views", "source", name, "array", a, "err", err)
+		if prev, ok := col.good[a]; ok {
+			ai.Masking = prev.Masking
+		}
+	} else {
+		ai.Masking = &m
 	}
 	// Capacity is best effort: a failed read keeps last hour's numbers
 	// and never blocks the performance pull.

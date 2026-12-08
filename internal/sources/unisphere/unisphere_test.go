@@ -151,9 +151,10 @@ func TestProbe(t *testing.T) {
 		t.Errorf("objects %d, want 10", r.Objects)
 	}
 	// version + arrays + 2 x (2 lists + ports + replication (404 here) + Array (write pending) + 2 categories)
-	// + on the first array only, for the field check: volumes with fields, allocated_percent, srp list, one srp
-	if r.Calls != 20 {
-		t.Errorf("calls %d, want 20", r.Calls)
+	// + on the first array only, for the field check: volumes with fields, allocated_percent, srp list, one srp,
+	// masking views (enhanced 404 here, then the classic list, also 404)
+	if r.Calls != 22 {
+		t.Errorf("calls %d, want 22", r.Calls)
 	}
 	if r.Version != "T10.1.0.468" || r.Notes["lag"] != "1m0s" {
 		t.Errorf("version %q lag %q", r.Version, r.Notes["lag"])
