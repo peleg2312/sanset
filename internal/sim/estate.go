@@ -126,6 +126,17 @@ func (e *Estate) newDev(a int, size int64, sgs ...string) *Device {
 	return d
 }
 
+// NetAppLIF is the WWPN of FC LIF k of ONTAP cluster c on fabric f.
+func NetAppLIF(c, f, k int) string {
+	return fmt.Sprintf("20:%02x:00:a0:98:5a:%02x:%02x", 1+k, 0x10*f, 0x40+k+2*c)
+}
+
+// NetAppLIFName is the LIF's name in ONTAP and its home port: lif_fc_a1 on
+// 0e for fabric A, lif_fc_b2 on 0f for fabric B; home node 01 or 02.
+func NetAppLIFName(c, f, k int) (name, node, port string) {
+	return fmt.Sprintf("lif_fc_%c%d", 'a'+f, k+1), fmt.Sprintf("%s-%02d", ONTAPName(c), k+1), []string{"0e", "0f"}[f]
+}
+
 // NetAppNAA is the device id ESXi shows for an ONTAP LUN: 600a0980 and the
 // hex of its 12-character serial.
 func NetAppNAA(serial string) string { return "naa.600a0980" + hex.EncodeToString([]byte(serial)) }
@@ -193,9 +204,13 @@ func ArrayID(i int) string { return fmt.Sprintf("0001200000%02d", i+1) }
 func New(s Scale, seed uint64) *Estate {
 	r := rand.New(rand.NewPCG(seed, 7))
 	e := &Estate{Scale: s, DS: map[string][]dsInfo{}, NetAppHosts: map[string]bool{}}
-	for f := 0; f < 2; f++ {
-		for k := 0; k < 2; k++ {
-			e.NetAppLIFs[f] = append(e.NetAppLIFs[f], fmt.Sprintf("20:%02x:00:a0:98:5a:%02x:%02x", 1+k, 0x10*f, 0x40+k))
+	// Two FC LIFs per ONTAP cluster per fabric (Harvest's fc_lif_labels names
+	// each one: NetAppLIF). Cluster 0's are the ones earlier estates had.
+	for c := 0; c < max(s.ONTAPClusters, 1); c++ {
+		for f := 0; f < 2; f++ {
+			for k := 0; k < 2; k++ {
+				e.NetAppLIFs[f] = append(e.NetAppLIFs[f], NetAppLIF(c, f, k))
+			}
 		}
 	}
 	e.ByArray = make([][]*Device, s.Arrays)

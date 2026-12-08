@@ -719,9 +719,9 @@ func (e *Estate) zoneset(fabric string, vsan int) any {
 		if e.NetAppHosts[h.Name] { // a second zone with the ONTAP FC LIFs of this fabric
 			na := []any{map[string]any{"type": "pwwn", "wwn": h.HBA[f]}}
 			for k, l := range e.NetAppLIFs[f] {
-				na = append(na, map[string]any{"type": "pwwn", "wwn": l, "dev_alias": fmt.Sprintf("ntap01_lif%d", k+1)})
+				na = append(na, map[string]any{"type": "pwwn", "wwn": l, "dev_alias": fmt.Sprintf("ntap%02d_lif%d", k/2+1, k%2+1)})
 			}
-			zones = append(zones, map[string]any{"zone_name": fmt.Sprintf("z_%s_hba%d_ntap01", strings.SplitN(h.Name, ".", 2)[0], f), "zone_vsan_id": vsan,
+			zones = append(zones, map[string]any{"zone_name": fmt.Sprintf("z_%s_hba%d_ntap", strings.SplitN(h.Name, ".", 2)[0], f), "zone_vsan_id": vsan,
 				"TABLE_zone_member": map[string]any{"ROW_zone_member": na}})
 		}
 	}
