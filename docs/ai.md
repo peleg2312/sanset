@@ -94,11 +94,18 @@ looked at.
 api:
   ai:
     base_url: https://ai-gateway.corp.local   # the brain's ANTHROPIC_BASE_URL
-    key_file: /etc/sanset/secrets/ai-key       # its own key, not a person's
+    key_file: /etc/sanset/secrets/ai-key       # optional: its own key, not a person's
     key_header: x-api-key                      # or bearer, as the gateway wants
     model: claude-opus-5-5                     # the name the gateway knows
-    ca_file: /etc/sanset/ca/corp-ca.pem
+    ca_file: /etc/sanset/ca/corp-ca.pem        # optional
+    # insecure_skip_verify: true               # https without a CA file (lab only)
 ```
+
+No key: leave `key_file` out. Requests then carry no key header, for a gateway
+that takes none. No CA file: use an `http://` gateway, or set
+`insecure_skip_verify: true` for `https://` (the image has no CA roots). A key
+or CA file that cannot be read does not stop the api: it logs the error and Ask
+gives SANset's own answers.
 
 The gateway must speak the Anthropic Messages API (`POST /v1/messages`), the
 same thing Claude Code uses through it. The API pods need network access to it

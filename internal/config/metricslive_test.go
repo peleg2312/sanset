@@ -47,7 +47,8 @@ func TestMetricsLiveValidate(t *testing.T) {
 		{MetricsLive{URL: "http://vm/api/v1/write"}, "base URL only"},
 		{MetricsLive{URL: "http://vm", RemoteAuth: RemoteAuth{PasswordKey: "p"}}, "needs a username"},
 		{MetricsLive{URL: "http://vm", RemoteAuth: RemoteAuth{BearerTokenKey: "../etc/x"}}, "key or file name"},
-		{MetricsLive{Harvest: HarvestLive{Exporters: []string{"h:1"}, URL: "http://h"}}, "not both"},
+		{MetricsLive{Harvest: HarvestLive{Exporters: []string{"h:1"}, URL: "http://h"}}, "one of"},
+		{MetricsLive{Harvest: HarvestLive{SameDB: true, Exporters: []string{"h:1"}}}, "one of"},
 		{MetricsLive{Harvest: HarvestLive{Exporters: []string{"h:99999"}}}, "bad port"},
 		{MetricsLive{Harvest: HarvestLive{Exporters: []string{"h"}}}, "host:port"},
 	} {

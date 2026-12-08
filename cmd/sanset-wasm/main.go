@@ -123,9 +123,8 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 	// Settings: anyone may change them in the demo; changes stay in this tab.
 	base := &config.Config{Sources: cfg}
 	base.API.Owners = demo.OwnerRules
-	base.API.Apps = demo.AppRules
-	s.SetApps(demo.AppRules)
 	base.API.VMAuthURL = "http://metrics.demo"
+	base.Metrics.Harvest.SameDB = true // the demo serves Harvest's metrics itself
 	base.API.MetricsDB = config.MetricsDB{Mode: config.MetricsBuiltin, Replicas: 2, Retention: "1y", Dedup: "1m", MinFreeDisk: "60GB", DiskSize: "300Gi", Release: "sanset", Namespace: "sanset"}
 	for i := range base.Sources {
 		base.Sources[i].Username, base.Sources[i].PasswordEnv = "ro", "DEMO_PW"

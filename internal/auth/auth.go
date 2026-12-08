@@ -63,6 +63,8 @@ func NewLDAP(cfg config.Auth) (*LDAP, error) {
 		}
 		tc.RootCAs = pool
 	}
+	// No CA file on site: still encrypted, but the DC's certificate is not checked.
+	tc.InsecureSkipVerify = cfg.InsecureSkipVerify
 	l := &LDAP{cfg: cfg, tls: tc}
 	l.dial = l.dialLDAP
 	return l, nil

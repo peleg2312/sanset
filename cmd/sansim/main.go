@@ -159,6 +159,8 @@ collector:
   kuparashit_dir: %[4]s
   topology_path: %[1]s/topology.db
   inventory_dir: %[1]s/inventory
+# sansim copies the fake Harvest exporters into this VictoriaMetrics.
+metrics: {harvest: {same_db: true}}
 sources:
 %[3]s
 `, *dir, *vm, strings.Join(srcs, "\n"), kupDir)

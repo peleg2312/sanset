@@ -475,7 +475,6 @@ type SlowVM struct {
 	Fabrics                            int
 	Measure
 	Cause string // key into Causes
-	App   string `json:",omitempty"` // its app (Settings, Apps)
 }
 
 // Cause is one root cause on Home (rootcause.go): slow storage grouped by
@@ -576,7 +575,7 @@ type Estate struct {
 	// against a live normal (no stored VM baselines yet): SlowTotal is a floor.
 	SlowCapped bool `json:",omitempty"`
 
-	slowKeys []string // vc/name of every slow VM (Slow keeps the first 200), for the Apps page
+	slowKeys []string // vc/name of every slow VM (Slow keeps the first 200)
 }
 
 // What /api/estate sends at most (every page polls it each minute). The
@@ -965,11 +964,6 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	})
 	if len(e.Slow) > 200 {
 		e.Slow = e.Slow[:200]
-	}
-	if ai, err := s.appIndex(t); err == nil {
-		for i := range e.Slow {
-			e.Slow[i].App = ai.vmApp(e.Slow[i].VC, e.Slow[i].Name)
-		}
 	}
 	for _, c := range rc.causes {
 		e.Causes = append(e.Causes, *c)

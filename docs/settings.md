@@ -9,10 +9,9 @@ how it judges what it reads.
 | Sources | Pause or resume a source, add, edit or remove one (URL, user, password file, interval, budget, MDS fabric and zones, Unisphere arrays, UCS mode) | Collector and api within about a minute, no restart |
 | Thresholds | What is slow (ms and times normal) and the switch port and PowerMax front-end limits used by "Why is it slow" | Within a minute (cached answers age out) |
 | Capacity owners | The owner rules of the Capacity page, with a box to try a name | Within a minute |
-| Apps | App rules and CSV tags (docs/apps.md), with a box to try a name | Within a minute |
-| Sign-in | AD URLs, domain, allowed group, admin group, base DN, CA, StartTLS. Save needs a test sign-in by a new admin (docs/signin.md) | Within a minute, no restart |
-| AI gateway | Gateway URL, model, key header (the key file stays in config.yaml) | After the api pods restart |
-| Metrics database | External VictoriaMetrics URL (empty = built-in), Harvest exporters or Harvest's own database | Live, within a minute |
+| Sign-in | AD URLs, domain, allowed group, admin group, base DN, CA file or no certificate check, StartTLS or plain LDAP. Save needs a test sign-in by a new admin (docs/signin.md) | Within a minute, no restart |
+| AI gateway | Gateway URL, model, key header, certificate check. No key is fine (the key file, if any, stays in config.yaml) | After the api pods restart |
+| Metrics database | External VictoriaMetrics URL (empty = built-in). Harvest: its own database (default), its exporters, or SANset's database | Live, within a minute |
 | System | Version and upgrades: installed and previous version, upload an upgrade file and watch its steps, roll back, the last 30 upgrades (admins). Read only below it: session length, metrics URLs, topology source, MCP, where settings are saved | Upgrades: at once, no downtime. The rest: in Helm values |
 | History | The last 30 changes, who and what | |
 
@@ -26,6 +25,10 @@ Live, no helm. "Test connection" must pass before save (the api tests again on s
   getting every write, so going back is safe. The test reads the oldest `sanset_` sample of the last 28 days.
   Under 3 days of history it warns ("normal" needs 3 days; slow-VM checks use the plain ms limit until then).
   A warning does not block; the screen asks to confirm it before Save.
+- **Harvest, its database** is the default choice: SANset reads Harvest where Harvest already writes, never
+  where SANset writes its own metrics. Until its URL is set the screen says "Harvest: not set" and NetApp
+  pages stay empty. "SANset's database" (`same_db: true`) is only for Harvest that writes into SANset's own
+  database: the chart's own pollers or `harvest.external.scrapeTargets` (Helm sets it then).
 - **Harvest, exporters** (`host:port` list): the active collector scrapes each `/metrics` once a minute
   (GET only, two at a time) and pushes with `job="harvest"`, `instance=host:port`, Harvest's labels kept.
   An exporter with no `lun_labels` yet passes with a warning: Harvest's Rest poller runs hourly.
@@ -77,7 +80,7 @@ changes stay in the tab.
 ## Where changes go
 
 Changes are an overlay on top of config.yaml: a section saved on the screen
-(sources, owners, apps, thresholds, ai, auth) replaces the same section of config.yaml;
+(sources, owners, thresholds, ai, auth, metrics) replaces the same section of config.yaml;
 "Back to config.yaml" drops it again. In Kubernetes the overlay is the
 ConfigMap `<release>-settings` (key `settings.yaml`):
 
