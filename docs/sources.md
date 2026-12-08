@@ -15,6 +15,12 @@ All timings are estimates for this estate; replace them with `sanset probe` resu
 | UCS Central | — | Daily, plus on demand for one host | 1 | — |
 
 Per-device PowerMax metrics and per-path detail: on demand only, through the per-source queue.
+
+PowerMax identity: a device's NAA is its `effective_wwn` (what hosts see). An SRDF/Metro R2 or a migration
+target answers with another device's WWN, so two devices on two arrays share one NAA; the LUN's device is the
+one whose own `wwn` it is (the R1). An array that two Unisphere servers both see as local is stored once in the
+topology (first source by name); its metrics come in twice (one `instance` each), so every per-group number is
+read with `max by`, never summed across instances.
 Caps, busy-answer slow-down and measured calls per minute: docs/source-load.md.
 
 ## ONTAP FC LIFs

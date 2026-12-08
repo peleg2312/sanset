@@ -1,3 +1,4 @@
+{{- include "sanset.defaults" . }}
 {{- if and .Values.harvest.enabled .Values.harvest.pollers }}
 {{- $n := include "sanset.name" . -}}
 {{- $h := .Values.harvest -}}

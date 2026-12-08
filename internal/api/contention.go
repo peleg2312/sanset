@@ -289,8 +289,8 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 func (s *Server) sgContention(ctx context.Context, t *topology.Snapshot, g *grid, avg func(string, string) string, array string, own []string) (lat analysis.Series, self analysis.Load, cands []analysis.Candidate) {
 	gsel := fmt.Sprintf("{array=%q,id=~%s}", array, metricRE(own))
 	lat = g.run("max("+avg("sanset_powermax_storage_group_write_response_time", gsel)+")", one)[""]
-	self.IOPS = g.run("sum("+avg("sanset_powermax_storage_group_host_ios", gsel)+")", one)[""]
-	self.MBs = g.run("sum("+avg("sanset_powermax_storage_group_host_mbs", gsel)+")", one)[""]
+	self.IOPS = g.run("max("+avg("sanset_powermax_storage_group_host_ios", gsel)+")", one)[""]
+	self.MBs = g.run("max("+avg("sanset_powermax_storage_group_host_mbs", gsel)+")", one)[""]
 	return lat, self, s.sgCandidates(ctx, t, g, avg, array, own)
 }
 

@@ -1,3 +1,4 @@
+{{- include "sanset.defaults" . }}
 {{/* Node drains (k3s upgrades, VM maintenance) go one node at a time: at
      least 2 API pods and one of each other pair stay up. Harvest has no PDB:
      one pod per cluster, a drain moves it (a few minutes of RestPerf data,

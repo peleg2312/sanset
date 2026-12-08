@@ -6,5 +6,11 @@
  {"metadata": {"name": "pvc-nvme-1"}, "spec": {"capacity": {"storage": "200Gi"}, "storageClassName": "ontap-san-nvme", "claimRef": {"namespace": "billing", "name": "ledger"},
    "csi": {"driver": "csi.trident.netapp.io", "volumeHandle": "pvc-5f2e9c1a-7b3d-4e8f-9a01-23456789abcd", "fsType": "ext4",
      "volumeAttributes": {"backendUUID": "0d6f9b3e-1a2b-4c5d-8e9f-a0b1c2d3e4f5", "internalName": "trident_pvc_5f2e9c1a_7b3d_4e8f_9a01_23456789abcd", "name": "pvc-5f2e9c1a-7b3d-4e8f-9a01-23456789abcd", "protocol": "block"}}}, "status": {"phase": "Bound"}},
- {"metadata": {"name": "pvc-pflex-old"}, "spec": {"capacity": {"storage": "8Gi"}, "csi": {"driver": "csi-vxflexos.dellemc.com", "volumeHandle": "ecdbd5bd0000000a"}}, "status": {"phase": "Released"}}
+ {"metadata": {"name": "pvc-pflex-old"}, "spec": {"capacity": {"storage": "8Gi"}, "csi": {"driver": "csi-vxflexos.dellemc.com", "volumeHandle": "ecdbd5bd0000000a"}}, "status": {"phase": "Released"}},
+ {"metadata": {"name": "pvc-pflex-old2"}, "spec": {"capacity": {"storage": "50G"}, "storageClassName": "powerflex",
+   "claimRef": {"namespace": "web", "name": "cache"},
+   "csi": {"driver": "csi-vxflexos.dellemc.com", "volumeHandle": "7b2f7c3a3fa1e00f-4a1b3c2d00000001"}}, "status": {"phase": "Released"}},
+ {"metadata": {"name": "pvc-scratch"}, "spec": {"capacity": {"storage": "5Gi"}, "storageClassName": "powerflex",
+   "claimRef": {"namespace": "billing", "name": "eph-0-scratch"},
+   "csi": {"driver": "csi-vxflexos.dellemc.com", "volumeHandle": "7b2f7c3a3fa1e00f-4a1b3c2d00000002"}}, "status": {"phase": "Bound"}}
 ]}

@@ -1,3 +1,4 @@
+{{- include "sanset.defaults" . }}
 {{- $n := include "sanset.name" . -}}
 {{- $sel := dict "ctx" $ "component" "collector" -}}
 apiVersion: v1
@@ -143,7 +144,7 @@ spec:
           configMap: {name: {{ .Values.credentials.caConfigMap }}}
         {{- end }}
         - name: kuparashit
-          {{- toYaml .Values.kuparashit.volume | nindent 10 }}
+          {{- include "sanset.kuparashitVolume" . | nindent 10 }}
         - name: tmp
           emptyDir: {}
   volumeClaimTemplates:
