@@ -24,8 +24,7 @@ export const sev = (s: string): "crit" | "warn" => (s === "crit" ? "crit" : "war
 export function Elem({ el, quiet }: { el: string; quiet?: boolean }) {
   const [kind, name] = elemName(el);
   const to = elemLink(el);
-  // "PowerMax PowerMax 000197900412": the array name already says its kind.
-  const body = <>{!name.startsWith(kind + " ") && <><span className="note">{kind}</span> </>}{quiet ? name : <b>{name}</b>}</>;
+  const body = <><span className="note">{kind}</span> {quiet ? name : <b>{name}</b>}</>;
   return to ? <Link className="inc-el" to={to}>{body}</Link> : <span className="inc-el">{body}</span>;
 }
 
@@ -138,7 +137,7 @@ function allVMs(el: string): string | undefined {
 function destName(to: string): string {
   const p = to.split(/[/?]/)[1];
   return ({ luns: to.startsWith("/luns/") ? "Open LUN" : "Its LUNs", vms: to.startsWith("/vms/") ? "Open VM" : "Its VMs", hosts: "Open host", fabric: to === "/fabric" ? "Fabrics" : "Open switch",
-    heatmap: "Heatmap", ocp: "OpenShift volumes", sources: "Sources", checks: "Open check" } as Record<string, string>)[p] ?? "Open";
+    arrays: "Open array", replication: "Replication", heatmap: "Heatmap", ocp: "OpenShift volumes", sources: "Sources", checks: "Open check" } as Record<string, string>)[p] ?? "Open";
 }
 
 /** One plain sentence for someone who is not a SAN expert: how big, still going or not. */

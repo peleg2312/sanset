@@ -14,6 +14,13 @@ export function LogEvents({ params, title = "From syslog", what = "this", rows =
   const page = url.replace("/api/events", "/events").replace(/[?&]limit=\d+/, "").replace("/events&", "/events?");
   if (d.Error) return <section className="pn"><div className="ph"><h2>{title}</h2></div><p className="note warn pad">{d.Error}</p></section>;
   const kinds = d.Kinds.filter((k) => d.Totals[k.Kind]);
+  // The Events page with this card's filters and window, narrowed by one more: a kind, or the host that logged it.
+  const to = (kv: Record<string, string>) => {
+    const p = new URLSearchParams(page.split("?")[1] ?? "");
+    if (d.Since) p.set("since", d.Since);
+    for (const [k, v] of Object.entries(kv)) p.set(k, v);
+    return `/events?${p}`;
+  };
   return (
     <section className="pn fadein" aria-label={title}>
       <div className="ph">
@@ -23,11 +30,11 @@ export function LogEvents({ params, title = "From syslog", what = "this", rows =
       {d.RecentN === 0 ? <p className="note pad">No storage events logged for {what} in the last {d.Since}.</p> : (
         <>
           <p className="ev-kinds pad">
-            {kinds.map((k) => <span key={k.Kind} className={`ev-chip${critKinds.has(k.Kind) ? " crit" : ""}`}>{k.Label} <b>{num(d.Totals[k.Kind])}</b></span>)}
+            {kinds.map((k) => <Link key={k.Kind} to={to({ kind: k.Kind })} title={`Every ${k.Label.toLowerCase()} event on the Events page`} className={`ev-chip${critKinds.has(k.Kind) ? " crit" : ""}`}>{k.Label} <b>{num(d.Totals[k.Kind])}</b></Link>)}
           </p>
           <ul className="ev-lines">
             {d.Recent.map((e, i) => (
-              <li key={i} title={e.Line}><span className="ev-t">{fmtDateTime(e.Time)}</span> <span className="ev-h">{e.Host}</span> <span className="mono">{e.Line}</span></li>
+              <li key={i} title={e.Line}><span className="ev-t">{fmtDateTime(e.Time)}</span> <Link className="ev-h" to={to({ host: e.Host })} title={`Events logged by ${e.Host}`}>{e.Host}</Link> <span className="mono">{e.Line}</span></li>
             ))}
           </ul>
         </>
