@@ -476,7 +476,6 @@ export function SanPath(props: {
 
   const lines: JSX.Element[] = [];
   const nodes: JSX.Element[] = [];
-  let delay = 0;
   const card = (c: Card, x: number, cy: number, key: string, onPick?: () => void) => {
     const s = STATE[c.state];
     const yy = cy - H / 2;
@@ -497,13 +496,12 @@ export function SanPath(props: {
         <text x={x + 10} y={yy + 58} fontSize={fit(c.sub, 16, 12.5, 19, 11)} fill={c.state === "ok" || c.state === "none" ? "#463c55" : s.text} fontWeight={c.state === "crit" || c.state === "warn" ? 600 : 400}>{clip(c.sub, 19)}</text>
       </>
     );
-    const style = { animationDelay: `${(delay += 20)}ms` };
     if (onPick) {
-      nodes.push(<g key={key} className="cd pick" style={style} role="button" tabIndex={0} aria-label={`${c.label} in ${c.value}: show them`} onClick={onPick} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onPick())}>{body}</g>);
+      nodes.push(<g key={key} className="cd pick" role="button" tabIndex={0} aria-label={`${c.label} in ${c.value}: show them`} onClick={onPick} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onPick())}>{body}</g>);
     } else if (c.to) {
-      nodes.push(<a key={key} href={c.to} className="cd" style={style} onClick={(e) => { e.preventDefault(); nav(c.to!); }}>{body}</a>);
+      nodes.push(<a key={key} href={c.to} className="cd" onClick={(e) => { e.preventDefault(); nav(c.to!); }}>{body}</a>);
     } else {
-      nodes.push(<g key={key} className="cd" style={style}>{body}</g>);
+      nodes.push(<g key={key} className="cd">{body}</g>);
     }
   };
 
