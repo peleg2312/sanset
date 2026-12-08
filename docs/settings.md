@@ -10,8 +10,9 @@ how it judges what it reads.
 | Thresholds | What is slow (ms and times normal) and the switch port and PowerMax front-end limits used by "Why is it slow" | Within a minute (cached answers age out) |
 | Capacity owners | The owner rules of the Capacity page, with a box to try a name | Within a minute |
 | Apps | App rules and CSV tags (docs/apps.md), with a box to try a name | Within a minute |
+| Sign-in | AD URLs, domain, allowed group, admin group, base DN, CA, StartTLS. Save needs a test sign-in by a new admin (docs/signin.md) | Within a minute, no restart |
 | AI gateway | Gateway URL, model, key header (the key file stays in config.yaml) | After the api pods restart |
-| System | Read only: sign-in, metrics URLs, topology source, MCP, where settings are saved | Change in Helm values |
+| System | Read only: session length, metrics URLs, topology source, MCP, where settings are saved | Change in Helm values |
 | History | The last 30 changes, who and what | |
 
 ## Who can change settings
@@ -24,14 +25,14 @@ how it judges what it reads.
         editors: admins              # admins (default) | everyone | nobody
 
 Membership is checked at sign-in (nested groups count). Without sign-in
-(`api.auth` empty) nobody is an admin, so the screen is view-only unless
-`editors: everyone` (labs only). The browser demo always lets you edit, and its
+(`api.auth` empty) nobody is an admin: the screen is view-only, except the
+Sign-in tab, unless `editors: everyone` (labs only). The browser demo always lets you edit, and its
 changes stay in the tab.
 
 ## Where changes go
 
 Changes are an overlay on top of config.yaml: a section saved on the screen
-(sources, owners, apps, thresholds, ai) replaces the same section of config.yaml;
+(sources, owners, apps, thresholds, ai, auth) replaces the same section of config.yaml;
 "Back to config.yaml" drops it again. In Kubernetes the overlay is the
 ConfigMap `<release>-settings` (key `settings.yaml`):
 
