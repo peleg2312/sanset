@@ -71,6 +71,8 @@ type Collector struct {
 	// Until then its file may be older than what the API replicas serve.
 	termBuilt bool
 	holder    func() string // current leader identity; nil without election
+	schemaSum string        // checksum schemaVer was read for
+	schemaVer int           // schema version of the snapshot on disk
 
 	srcMu  sync.Mutex
 	srcs   []config.Source
@@ -515,8 +517,10 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		if first.IsZero() {
 			first = now
 		}
+		// A file of another schema (after an upgrade) or a corrupt one is no
+		// snapshot to keep: build at once.
 		if lastKey == "" && now.Sub(first) < warm {
-			if _, err := os.Stat(c.cfg.Collector.TopologyPath); err == nil {
+			if v, err := topology.FileSchema(c.cfg.Collector.TopologyPath); err == nil && v == topology.SchemaVersion {
 				return nil
 			}
 		}
@@ -601,21 +605,47 @@ func (c *Collector) Handler() http.Handler {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
-		sum, err := os.ReadFile(c.cfg.Collector.TopologyPath + ".sha256")
+		// File and checksum come from the same build (OpenSnapshot).
+		f, sum, err := topology.OpenSnapshot(c.cfg.Collector.TopologyPath)
 		if err != nil {
 			http.Error(w, "no snapshot yet", http.StatusServiceUnavailable)
 			return
 		}
-		etag := `"` + string(sum[:min(64, len(sum))]) + `"`
+		defer f.Close()
+		etag := `"` + sum + `"`
 		w.Header().Set("ETag", etag)
-		w.Header().Set("X-Sanset-SHA256", etag[1:len(etag)-1])
+		w.Header().Set("X-Sanset-SHA256", sum)
+		// The schema lets an API replica of another version skip the download.
+		if v := c.schemaOf(sum); v > 0 {
+			w.Header().Set("X-Sanset-Schema", strconv.Itoa(v))
+		}
 		if r.Header.Get("If-None-Match") == etag {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
-		http.ServeFile(w, r, c.cfg.Collector.TopologyPath)
+		var mod time.Time
+		if fi, err := f.Stat(); err == nil {
+			mod = fi.ModTime()
+		}
+		http.ServeContent(w, r, "topology.db", mod, f)
 	})
 	return mux
+}
+
+// schemaOf is the schema version of the snapshot with checksum sum (cached;
+// 0 when unknown).
+func (c *Collector) schemaOf(sum string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.schemaSum == sum {
+		return c.schemaVer
+	}
+	v, err := topology.FileSchema(c.cfg.Collector.TopologyPath)
+	if err != nil {
+		return 0
+	}
+	c.schemaSum, c.schemaVer = sum, v
+	return v
 }
 
 var peerTransport = &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute}

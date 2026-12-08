@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,6 +38,8 @@ type Snapshots struct {
 
 	mu   sync.Mutex // guards open and refs, retired and closed of every current
 	open map[*topology.Snapshot]*current
+
+	rejected map[string]bool // checksums whose download could not be opened (guarded by mu)
 }
 
 type current struct {
@@ -314,6 +317,14 @@ func (s *Snapshots) fetch(ctx context.Context, base string, client *http.Client)
 	if len(want) != 64 {
 		return errors.New("collector sent no checksum")
 	}
+	// A snapshot of another schema (collector and API on different versions
+	// during an upgrade) cannot be opened: skip it without downloading.
+	if v := resp.Header.Get("X-Sanset-Schema"); v != "" && v != strconv.Itoa(topology.SchemaVersion) {
+		return fmt.Errorf("collector snapshot has schema %s, this API reads %d; keeping the current one", v, topology.SchemaVersion)
+	}
+	if s.isRejected(want) {
+		return fmt.Errorf("snapshot %s was rejected before; waiting for a new build", want[:12])
+	}
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 		return err
 	}
@@ -340,11 +351,28 @@ func (s *Snapshots) fetch(ctx context.Context, base string, client *http.Client)
 	snap, err := topology.Open(final)
 	if err != nil {
 		os.Remove(final)
+		s.reject(want) // the same file would fail again: do not download it every 30 s
 		return err
 	}
 	s.swap(&current{snap: snap, sha: want, path: final, at: time.Now()}, true)
 	slog.Info("topology snapshot swapped in", "sha256", want[:12])
 	return nil
+}
+
+// reject remembers a checksum whose file could not be opened.
+func (s *Snapshots) reject(sum string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.rejected == nil || len(s.rejected) > 100 {
+		s.rejected = map[string]bool{}
+	}
+	s.rejected[sum] = true
+}
+
+func (s *Snapshots) isRejected(sum string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rejected[sum]
 }
 
 func fileSum(path string) (string, error) {
