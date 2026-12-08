@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ChatTurn is one earlier message of an Ask conversation.
@@ -121,6 +122,9 @@ func askExamplesFor(p Present) []string {
 	return out
 }
 
+// askTimeout bounds one model answer (tool rounds included).
+var askTimeout = 3 * time.Minute
+
 var errBusy = errors.New("the assistant is busy with other questions; try again in a minute")
 
 func (a *Assistant) acquire() bool {
@@ -134,10 +138,22 @@ func (a *Assistant) acquire() bool {
 
 func (a *Assistant) release() { <-a.busy }
 
+// cutUTF8 cuts s to at most n bytes without splitting a character
+// (Hebrew and other non-ASCII questions would reach the model as U+FFFD).
+func cutUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
 func shortErr(err error) string {
 	s := err.Error()
 	if len(s) > 120 {
-		s = s[:120] + "…"
+		s = cutUTF8(s, 120) + "…"
 	}
 	return s
 }
@@ -204,9 +220,7 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("send {Question}"))
 		return
 	}
-	if len(in.Question) > 2000 {
-		in.Question = in.Question[:2000]
-	}
+	in.Question = cutUTF8(in.Question, 2000)
 	if len(in.History) > 10 {
 		in.History = in.History[len(in.History)-10:]
 	}
@@ -229,12 +243,12 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.AI.release()
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), askTimeout)
 	defer cancel()
 	turns := make([]ChatTurn, 0, len(in.History)+1)
 	for _, t := range in.History {
 		if (t.Role == "user" || t.Role == "assistant") && strings.TrimSpace(t.Text) != "" {
-			turns = append(turns, ChatTurn{t.Role, t.Text[:min(len(t.Text), 8000)]})
+			turns = append(turns, ChatTurn{t.Role, cutUTF8(t.Text, 8000)})
 		}
 	}
 	turns = append(turns, ChatTurn{"user", in.Question})
@@ -242,7 +256,13 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	ans, steps, err := s.AI.Model.Agent(ctx, askSystem+s.brainPrompt(), turns, s.aiTools(), run)
 	slog.Info("ai ask", "steps", len(steps), "ms", time.Since(t0).Milliseconds(), "err", err)
 	if err != nil {
-		out := s.askPlain(ctx, in.Question, run)
+		// The model may have used up the whole 3 minutes: the basic answer
+		// gets its own minute (it is not given an expired context).
+		pctx, pcancel := context.WithTimeout(context.WithoutCancel(r.Context()), 60*time.Second)
+		defer pcancel()
+		stop := context.AfterFunc(r.Context(), pcancel) // the browser left: stop
+		defer stop()
+		out := s.askPlain(pctx, in.Question, run)
 		out.Note = "The AI model did not answer (" + shortErr(err) + "), so these are SANset's basic answers."
 		writeJSON(w, out)
 		return
@@ -440,7 +460,7 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 		tot, _ := m["Totals"].(map[string]any)
 		name := map[string]string{"lun": "LUNs", "pv": "OpenShift volumes", "datastore": "datastores", "powerflex": "PowerFlex volumes"}
 		var parts []string
-		safe, alloc := 0.0, 0.0
+		safe, alloc, allocKnown := 0.0, 0.0, 0.0
 		for _, k := range []string{"lun", "datastore", "powerflex", "pv"} {
 			t, _ := tot[k].(map[string]any)
 			n, _ := t["Count"].(float64)
@@ -450,14 +470,23 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 			b, _ := t["Bytes"].(float64)
 			sf, _ := t["Safe"].(float64)
 			a, _ := t["AllocBytes"].(float64)
-			safe, alloc = safe+sf, alloc+a
-			parts = append(parts, fmt.Sprintf("%.0f %s (%s provisioned)", n, name[k], tib(b)))
+			ak, _ := t["AllocKnown"].(float64)
+			safe, alloc, allocKnown = safe+sf, alloc+a, allocKnown+ak
+			if b > 0 {
+				parts = append(parts, fmt.Sprintf("%s %s (%s provisioned)", commas(n), name[k], tib(b)))
+			} else { // no size known (a LUN no array reports): never "0 GiB"
+				parts = append(parts, fmt.Sprintf("%s %s", commas(n), name[k]))
+			}
 		}
 		if len(parts) == 0 {
 			out.Answer = "SANset finds nothing unused to reclaim."
 			return out
 		}
-		out.Answer = fmt.Sprintf("SANset finds no user for %s. About %s would come back where the arrays report allocated space. %.0f of them are confirmed safe by every source; check the rest with their owners. The Reclaim page lists each one with the evidence.", strings.Join(parts, ", "), tib(alloc), safe)
+		back := ""
+		if allocKnown > 0 {
+			back = fmt.Sprintf(" About %s would come back where the arrays report allocated space.", tib(alloc))
+		}
+		out.Answer = fmt.Sprintf("SANset finds no user for %s.%s %s of them are confirmed safe by every source; check the rest with their owners. The Reclaim page lists each one with the evidence.", strings.Join(parts, ", "), back, commas(safe))
 	default: // "what is slow", or anything else: what stands out now
 		m, ok := call("insights", map[string]any{"days": 30})
 		if !ok {

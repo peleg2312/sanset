@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/peleg2312/sanset/internal/brain"
 	"github.com/peleg2312/sanset/internal/config"
@@ -164,3 +166,54 @@ func jsonReq(method, path string, body io.Reader) *http.Request {
 	req.Header.Set("Content-Type", "application/json")
 	return req
 }
+
+// A live read names its array (or switch): SG names repeat across arrays.
+// A value is filled in once: "{array}" typed as a name stays as typed.
+func TestBrainLiveNeedsWhich(t *testing.T) {
+	s := &Server{Snaps: &Snapshots{}}
+	s.Brain = &BrainConf{Runtime: brain.NewRuntime(config.Brain{Demo: true}, "test")}
+	h := s.Handler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, jsonReq("POST", "/api/brain/live", strings.NewReader(`{"Kind":"sg","Name":"SG_OCP_PROD02"}`)))
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "array") {
+		t.Fatalf("sg without array: %d %s", rec.Code, rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, jsonReq("POST", "/api/brain/live", strings.NewReader(`{"Kind":"sg","Name":"{array}","Array":"000197900198"}`)))
+	var live map[string]any
+	json.Unmarshal(rec.Body.Bytes(), &live)
+	if args, _ := live["Args"].(map[string]any); args["storage_group"] != "{array}" || args["array_id"] != "000197900198" {
+		t.Fatalf("args: %d %v", rec.Code, live)
+	}
+}
+
+// A brain server that hangs must not hold every page's GET /api/brain/live.
+func TestBrainLiveKindsDoNotHang(t *testing.T) {
+	old := liveListWait
+	liveListWait = 300 * time.Millisecond
+	defer func() { liveListWait = old }()
+	stop := make(chan struct{})
+	defer close(stop)
+	rt := brain.NewRuntime(config.Brain{GitLabURL: "https://gitlab.corp.local", Project: "storage/brain-san"}, "test")
+	rt.Transport = rtFunc(func(r *http.Request) (*http.Response, error) {
+		select {
+		case <-stop:
+		case <-r.Context().Done():
+		}
+		return nil, errors.New("hung")
+	})
+	rt.Set(&brain.State{Bundle: &brain.Bundle{Servers: []brain.Server{
+		{Name: "powermax", Type: "http", URL: "http://pm.corp.local/mcp"}, {Name: "mds", Type: "http", URL: "http://mds.corp.local/mcp"}}}})
+	s := &Server{Snaps: &Snapshots{}, Brain: &BrainConf{Runtime: rt}}
+	h := s.Handler()
+	t0 := time.Now()
+	var kinds struct{ Kinds map[string]string }
+	get(t, h, "/api/brain/live", &kinds)
+	if d := time.Since(t0); d > 2*time.Second || len(kinds.Kinds) != 0 {
+		t.Fatalf("took %v, kinds %v", d, kinds.Kinds)
+	}
+}
+
+type rtFunc func(*http.Request) (*http.Response, error)
+
+func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
