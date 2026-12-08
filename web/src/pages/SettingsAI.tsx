@@ -1,7 +1,7 @@
 import { Fragment, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, fmtDateTime, num, type AIActivity } from "../api";
+import { api, ApiError, fmtDateTime, num, type AIActivity } from "../api";
 import { GuardNote, Marked } from "../components/Guard";
 import { LoadingRows } from "../components/Status";
 
@@ -22,8 +22,12 @@ export function AIActivityTab() {
   const q = useQuery({
     queryKey: ["ai-activity", feature],
     queryFn: ({ signal }) => api<AIActivity>(`/api/ai/activity?limit=200${feature ? `&feature=${feature}` : ""}`, signal),
-    refetchInterval: 30_000,
+    refetchInterval: (x) => (x.state.error instanceof ApiError && x.state.error.status === 403 ? false : 30_000),
+    retry: (n, e) => !(e instanceof ApiError && e.status === 403) && n < 2,
   });
+  // Not an admin (or no sign-in yet): asking again does not help.
+  if (q.isError && q.error instanceof ApiError && q.error.status === 403)
+    return <section className="pn"><p className="note pad">Only SANset admins see AI activity. Sign in as an admin (with no sign-in set up, there is no admin yet).</p></section>;
   if (q.isError) return <section className="pn"><p className="err pad">AI activity is not available: {q.error.message} <button type="button" className="btn xs" onClick={() => void q.refetch()}>Retry</button></p></section>;
   const d = q.data;
   return (

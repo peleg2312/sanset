@@ -324,4 +324,6 @@ var (
 	wwnInRe = regexp.MustCompile(`(?i)\b([0-9a-f]{2}:){7}[0-9a-f]{2}\b`)
 	ipRe    = regexp.MustCompile(`\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(/\d+)?\b`)
 	vsanRe  = regexp.MustCompile(`(?i)\bvsan (\d+)(-\d+)?\b`)
+	// vsanNameRe: a VSAN name in the vsan database ("vsan 10 name VSAN_A_PROD").
+	vsanNameRe = regexp.MustCompile(`(?i)^(vsan <n> name )("[^"]*"|\S+)`)
 )

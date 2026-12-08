@@ -26,7 +26,7 @@ export function SwitchConfigsPage() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Switch configs<small>{d.Available ? `${num(d.Switches)} switches, ${bad ? `${num(bad)} golden rule${bad > 1 ? "s" : ""} not met` : "golden rules met"}` : "no backup yet"}</small></h1><Purpose /></div>
+        <div><h1>Switch configs<small>{d.Available ? `${num(d.Switches)} switches, ${bad ? `${num(bad)} golden rule${bad > 1 ? "s" : ""} not met` : "golden rules met"}` : "no backup yet"}</small></h1><Purpose everySite /></div>
       </div>
       {!d.Available ? <div className="pn"><div className="pb note">No running-config copy yet. The collector reads one per switch per day (01:00-03:00 UTC).</div></div> : (
         <>

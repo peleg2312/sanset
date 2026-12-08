@@ -146,7 +146,7 @@ export function RolloutsPage() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Rollouts<small>{d.Rollouts.length ? `${num(d.Rollouts.length)} rollout${d.Rollouts.length > 1 ? "s" : ""}${d.Stops ? `, ${d.Stops} to stop` : ""}` : "none seen yet"}</small></h1><Purpose /></div>
+        <div><h1>Rollouts<small>{d.Rollouts.length ? `${num(d.Rollouts.length)} rollout${d.Rollouts.length > 1 ? "s" : ""}${d.Stops ? `, ${d.Stops} to stop` : ""}` : "none seen yet"}</small></h1><Purpose everySite /></div>
       </div>
       <details className="fz-how">
         <summary>How to read it</summary>

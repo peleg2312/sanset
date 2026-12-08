@@ -218,7 +218,7 @@ export function AdvisoriesPage() {
   return (
     <>
       <div className="st-head">
-        <div><h1>Advisories<small>{d.Pack ? (crit + high ? `${num(crit)} critical, ${num(high)} high` : "nothing critical hits the estate") : "no pack loaded"}</small></h1><Purpose /></div>
+        <div><h1>Advisories<small>{d.Pack ? (crit + high ? `${num(crit)} critical, ${num(high)} high` : "nothing critical hits the estate") : "no pack loaded"}</small></h1><Purpose everySite /></div>
         <details className="fz-how rp-how">
           <summary>How this works</summary>
           <ul className="fz-expl">

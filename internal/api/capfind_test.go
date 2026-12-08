@@ -91,3 +91,18 @@ func TestCapFindRows(t *testing.T) {
 }
 
 func page0(sort string) topology.Page { return topology.Page{Limit: 500, Sort: sort} }
+
+// Pools with no runway (too new, old numbers) are counted, so the overview
+// does not read "0 pools full within 90 days at the current trend" on day one.
+func TestCapOverviewNoTrend(t *testing.T) {
+	d := 10.0
+	ix := &capIndex{rows: []CapRow{
+		{Kind: "pool", Name: "a", Size: 100, Trend: "new"},
+		{Kind: "pool", Name: "b", Size: 100, Trend: "stale"},
+		{Kind: "pool", Name: "c", Size: 100, DaysLeft: &d},
+		{Kind: "array", Name: "x", Trend: "new"},
+	}}
+	if o := capOverviewOf(ix, 90); o.Pools != 3 || o.NoTrend != 2 || len(o.Soon) != 1 {
+		t.Fatalf("overview %+v", o)
+	}
+}

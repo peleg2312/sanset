@@ -12,7 +12,7 @@ import { Failed, Loading } from "../components/Status";
 import { capViews, GroupsView, OwnersView } from "./CapacityBreakdown";
 import { FindView } from "./CapacityFind";
 import { StaleNote } from "../components/Stale";
-import { Purpose } from "../components/Purpose";
+import { EverySite, Purpose } from "../components/Purpose";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax SRPs"], ["ontap", "ONTAP aggregates"], ["powerflex", "PowerFlex pools"]];
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", powerflex: "PowerFlex" };
@@ -186,6 +186,7 @@ export function CapacityPage() {
             onClick={() => setSp(v ? new URLSearchParams({ view: v }) : new URLSearchParams(), { replace: true })}>{l}</button>
         ))}
       </div>
+      {(view === "owners" || view === "groups") && <EverySite />}
       {view === "owners" ? <OwnersView /> : view === "groups" ? <GroupsView /> : view === "pools" ? <PoolsView /> : <FindView />}
     </>
   );

@@ -202,3 +202,36 @@ func TestFakeRoundTrip(t *testing.T) {
 		t.Fatalf("templates %v %+v", err, tg)
 	}
 }
+
+// A dead-path line with no device joins the row of the device on that path.
+func TestDevicesPathOnlyLineJoinsItsDevice(t *testing.T) {
+	at := time.Date(2026, 12, 8, 21, 48, 0, 0, time.UTC)
+	naa := "naa.60000970000120000001533030303032"
+	for _, tc := range []struct {
+		name string
+		evs  []Event
+		rows int
+	}{
+		{"one device on the path", []Event{
+			{Src: SrcESXi, Host: "esx2.corp.local", Kind: KPathDead, NAA: naa, Path: "vmhba3:C0:T0:L12", Time: at},
+			{Src: SrcESXi, Host: "esx2.corp.local", Kind: KPathDead, Path: "vmhba3:C0:T0:L12", Time: at},
+		}, 1},
+		{"two devices on the runtime name: left apart", []Event{
+			{Src: SrcESXi, Host: "esx2.corp.local", Kind: KPathDead, NAA: naa, Path: "vmhba3:C0:T0:L12", Time: at},
+			{Src: SrcESXi, Host: "esx2.corp.local", Kind: KPathDead, NAA: naa + "x", Path: "vmhba3:C0:T0:L12", Time: at},
+			{Src: SrcESXi, Host: "esx2.corp.local", Kind: KPathDead, Path: "vmhba3:C0:T0:L12", Time: at},
+		}, 3},
+		{"other host's path not borrowed", []Event{
+			{Src: SrcESXi, Host: "esx1.corp.local", Kind: KPathDead, NAA: naa, Path: "vmhba3:C0:T0:L12", Time: at},
+			{Src: SrcESXi, Host: "esx2.corp.local", Kind: KPathDead, Path: "vmhba3:C0:T0:L12", Time: at},
+		}, 2},
+	} {
+		rows := Devices(tc.evs)
+		if len(rows) != tc.rows {
+			t.Errorf("%s: %d rows %+v", tc.name, len(rows), rows)
+		}
+		if tc.rows == 1 && (rows[0].NAA != naa || rows[0].Total != 2) {
+			t.Errorf("%s: %+v", tc.name, rows[0])
+		}
+	}
+}
