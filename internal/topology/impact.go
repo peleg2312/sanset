@@ -18,7 +18,8 @@ type Impact struct {
 	Target                     string
 	Lanes                      int // VM-device-HBA lanes the element cuts or weakens
 	LoseAccess, LoseRedundancy []ImpactVM
-	Unknown                    int // lanes SANset cannot judge (HBA or zoning not known)
+	Unknown                    int    // lanes SANset cannot judge (HBA or zoning not known)
+	UnknownWhy                 string `json:",omitempty"` // why, for people ("zoning", "hba", "ucs")
 	// Transit is set when a switch or port taken down carries ISLs: lanes
 	// that only pass through it are not counted (see transit).
 	Transit *Transit `json:",omitempty"`
@@ -369,7 +370,7 @@ func (s *Snapshot) impactFC(ctx context.Context, d *down, kinds map[string]bool,
 		}
 	}
 	im := &Impact{Target: strings.Join(names, ", ")}
-	if err := s.impactUnknown(ctx, im, kinds, b.fabrics); err != nil {
+	if err := s.impactUnknown(ctx, im, kinds, b.fabrics, d); err != nil {
 		return nil, err
 	}
 	if im.Transit, err = s.transit(ctx, d, b); err != nil {
@@ -384,6 +385,7 @@ func (s *Snapshot) impactFC(ctx context.Context, d *down, kinds map[string]bool,
 		untouched = iota
 		weakened
 		cut
+		dead // already carries no I/O: no zoned array port is logged in
 	)
 	type laneKey struct{ hba, platform, array string }
 	laneState := map[laneKey]int{}
@@ -410,6 +412,23 @@ func (s *Snapshot) impactFC(ctx context.Context, d *down, kinds map[string]bool,
 				}
 			}
 			ts := targetsFor(r, b.zoned[hba])
+			if b.fabrics >= 2 && len(ts) > 0 {
+				// An array port logged in to no polled switch carries no I/O
+				// (as an HBA logged in nowhere): it is not a lane that
+				// survives. With every zoned port logged out the lane is dead
+				// before the window and is left out.
+				live := ts[:0:0]
+				for _, t := range ts {
+					if _, ok := b.hop[t.WWPN]; ok {
+						live = append(live, t)
+					}
+				}
+				if len(live) == 0 {
+					laneState[k] = dead
+					return dead
+				}
+				ts = live
+			}
 			hit := 0
 			for _, t := range ts {
 				if tgtHit(t.WWPN) {
@@ -467,6 +486,9 @@ WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, fu
 			platformOf[lun] = pa
 		}
 		st := state(host, wwpn, pa[0], pa[1])
+		if st == dead {
+			return nil
+		}
 		a := vms[vm]
 		if a == nil {
 			a = &vmAgg{devs: map[int64]*dev{}}
@@ -637,14 +659,30 @@ WHERE switch = ?1 AND port = ?2 AND upper(COALESCE(mode, '')) IN `+islModes, sw,
 }
 
 // impactUnknown counts the FC lanes SANset cannot judge for these kinds.
-func (s *Snapshot) impactUnknown(ctx context.Context, im *Impact, kinds map[string]bool, fabrics int) error {
+func (s *Snapshot) impactUnknown(ctx context.Context, im *Impact, kinds map[string]bool, fabrics int, d *down) error {
+	fd := []string{}
+	for f := range d.fabrics {
+		fd = append(fd, f)
+	}
+	fj, _ := json.Marshal(fd)
+	fabricsDown := string(fj)
 	switch {
 	case kinds["fi"]:
+		im.UnknownWhy = "ucs"
 		return s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE p.wwpn != '' AND NOT EXISTS (SELECT 1 FROM ucs_vhbas u WHERE u.wwpn = p.wwpn)`).Scan(&im.Unknown)
 	case (kinds["switch"] || kinds["port"] || kinds["fabric"]) && fabrics < 2:
+		im.UnknownWhy = "hba"
 		return s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE p.wwpn != '' AND NOT EXISTS (SELECT 1 FROM wwpn_hop h WHERE h.wwpn = p.wwpn)`).Scan(&im.Unknown)
-	case kinds["arrayport"] || kinds["director"]:
-		// Lanes on a fabric whose zoneset no switch reported: which array ports they use is not known.
+	case kinds["arrayport"] || kinds["director"] || kinds["switch"] || kinds["port"]:
+		// Lanes on a fabric whose zoneset no switch reported: which array ports
+		// they use is not known, so a switch or port that only the array side
+		// of such a lane logs in to would look safe.
+		im.UnknownWhy = "zoning"
+		if !kinds["arrayport"] && !kinds["director"] {
+			return s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
+WHERE h.fabric IN (SELECT fabric FROM switches GROUP BY fabric HAVING max(zones_read) = 0)
+  AND h.fabric NOT IN (SELECT value FROM json_each(?))`, fabricsDown).Scan(&im.Unknown)
+		}
 		return s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
 WHERE h.fabric IN (SELECT fabric FROM switches GROUP BY fabric HAVING max(zones_read) = 0)`).Scan(&im.Unknown)
 	}

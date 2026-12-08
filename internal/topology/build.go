@@ -30,7 +30,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 15
+const SchemaVersion = 16
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -110,7 +110,7 @@ CREATE TABLE ucs_uplinks (domain TEXT NOT NULL, fi TEXT NOT NULL, port TEXT NOT 
 -- PowerFlex volumes and their SDC mappings. lun_id links a volume to the device ESXi hosts see.
 CREATE TABLE pflex_volumes (
   id INTEGER PRIMARY KEY, source TEXT NOT NULL, system TEXT NOT NULL, system_id TEXT NOT NULL, vol_id TEXT NOT NULL, name TEXT NOT NULL,
-  pool TEXT, size_bytes INTEGER, type TEXT, snapshot INTEGER NOT NULL, lun_id INTEGER, sdc_count INTEGER NOT NULL,
+  pool TEXT, pool_id TEXT, size_bytes INTEGER, type TEXT, snapshot INTEGER NOT NULL, lun_id INTEGER, sdc_count INTEGER NOT NULL,
   alloc_bytes INTEGER, -- space held in the pool (VTree in use); NULL = not reported
   UNIQUE (source, vol_id));
 CREATE INDEX pflex_volumes_lun ON pflex_volumes(lun_id);
@@ -1147,8 +1147,8 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 				st.LUNs++
 				lun = id
 			}
-			w.exec("INSERT INTO pflex_volumes(id,source,system,system_id,vol_id,name,pool,size_bytes,type,snapshot,lun_id,sdc_count,alloc_bytes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-				next, inv.Name, inv.System, strings.ToLower(inv.SystemID), v.ID, v.Name, pool[v.PoolID], v.SizeInKb*1024, v.VolumeType, boolInt(v.Ancestor != ""), lun, len(v.SDCs), v.AllocBytes)
+			w.exec("INSERT INTO pflex_volumes(id,source,system,system_id,vol_id,name,pool,pool_id,size_bytes,type,snapshot,lun_id,sdc_count,alloc_bytes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+				next, inv.Name, inv.System, strings.ToLower(inv.SystemID), v.ID, v.Name, pool[v.PoolID], v.PoolID, v.SizeInKb*1024, v.VolumeType, boolInt(v.Ancestor != ""), lun, len(v.SDCs), v.AllocBytes)
 			r := pfRow{id: next, lun: lun}
 			rows[strings.ToLower(inv.SystemID)+"/"+strings.ToLower(v.ID)] = r
 			rows[strings.ToLower(v.ID)] = r

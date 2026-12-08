@@ -139,3 +139,37 @@ func TestPowerFlexImpactWithFC(t *testing.T) {
 		t.Fatalf("%+v %+v", im, im.PowerFlex)
 	}
 }
+
+// Pool names repeat across protection domains (SP1 in PD1 and in PD2): a
+// window in PD1 must not count PD2's volumes, and "system/SP1" must not
+// silently pick one domain.
+func TestPowerFlexImpactSamePoolName(t *testing.T) {
+	ctx := context.Background()
+	s := pfImpactEstate(t, func(p *powerflex.Inventory) {
+		p.PDs = append(p.PDs, powerflex.ProtectionDomain{ID: "pd2", Name: "PD2", State: "Active"})
+		p.Pools = append(p.Pools, powerflex.Pool{ID: "p2", Name: "SP1", PDID: "pd2", SparePct: 30,
+			Health: &powerflex.PoolHealth{RawBytes: 4 << 40, DegradedBytes: 1 << 30}})
+		p.Volumes = append(p.Volumes, powerflex.Volume{ID: "4a1b3c2d00000007", Name: "v7", PoolID: "p2"})
+		for _, n := range []string{"sds-5", "sds-6", "sds-7", "sds-8"} {
+			p.SDSs = append(p.SDSs, powerflex.SDS{ID: "d" + n, Name: n, PDID: "pd2", State: "Normal", MDMConn: "Connected"})
+			p.Devices = append(p.Devices, powerflex.Device{ID: "d" + n + "x", SDSID: "d" + n, PoolID: "p2", MaxKb: 1 << 30})
+		}
+	})
+	if _, err := s.ImpactMany(ctx, []Element{{"pfpool", "pflex-01/SP1"}}); !IsBadElement(err) || !strings.Contains(err.Error(), "PD1, PD2") {
+		t.Errorf("ambiguous pool: %v, want a bad element naming both domains", err)
+	}
+	im, err := s.ImpactMany(ctx, []Element{{"pfpool", "pflex-01/PD2/SP1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pf := im.PowerFlex; pf.Verdict != PFCheckFirst || len(pf.Domains) != 1 || pf.Domains[0].PD != "PD2" || pf.Volumes != 1 || pf.VolumeList[0] != "pflex-01/SP1/v7" {
+		t.Errorf("PD2/SP1: %+v", pf)
+	}
+	im, err = s.ImpactMany(ctx, []Element{{"sds", "pflex-01/sds-1"}, {"sds", "pflex-01/sds-2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pf := im.PowerFlex; pf.Verdict != PFLoseAccess || pf.Volumes != 1 || pf.VolumeList[0] != "pflex-01/SP1/v6" {
+		t.Errorf("two SDSs of PD1 counted PD2's volumes: %+v", pf)
+	}
+}
