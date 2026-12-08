@@ -1,6 +1,7 @@
 package demo
 
 import (
+	"strings"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -16,43 +17,70 @@ func Triage(e *Estate, findings []topology.Finding, now time.Time) config.Triage
 	audit := func(ago time.Duration, user, key, what string) {
 		t.Audit = append(t.Audit, config.TriageEvent{At: at(-ago), User: user, Key: key, What: what})
 	}
-	// The first finding of a few checks, one state each.
+	// A few findings, one state each: the nth finding of a check, when the estate has it.
 	picks := []struct {
 		check string
+		nth   int
 		mark  func(*config.TriageMark) string
 	}{
-		{"host_single_hba", func(m *config.TriageMark) string {
-			m.Ack, m.AckBy, m.AckAt, m.Note = true, "dana", at(-26*time.Hour), "second HBA ordered, change CHG0041"
+		{"host_one_fabric", 0, func(m *config.TriageMark) string {
+			m.Ack, m.AckBy, m.AckAt, m.Note = true, "dana", at(-26*time.Hour), "fabric B HBA cabled, change CHG0041"
 			m.Assignee = "compute team"
-			return "acknowledged: second HBA ordered, change CHG0041; assigned to compute team"
+			return "acknowledged: fabric B HBA cabled, change CHG0041; assigned to compute team"
 		}},
-		{"hba_one_target", func(m *config.TriageMark) string {
+		{"host_single_hba", 0, func(m *config.TriageMark) string {
+			m.Ack, m.AckBy, m.AckAt, m.Note = true, "dana", at(-26*time.Hour), "second HBA ordered"
+			return "acknowledged: second HBA ordered"
+		}},
+		{"vm_one_fabric", 0, func(m *config.TriageMark) string {
 			m.Assignee = "SAN team (yossi)"
 			return "assigned to SAN team (yossi)"
 		}},
-		{"zone_multi_initiator", func(m *config.TriageMark) string {
+		{"vm_one_fabric", 1, func(m *config.TriageMark) string {
+			m.SnoozeUntil, m.Note = at(14*24*time.Hour), "VM retired in January"
+			return "snoozed until " + m.SnoozeUntil + ": VM retired in January"
+		}},
+		{"zone_multi_initiator", 0, func(m *config.TriageMark) string {
 			m.SnoozeUntil, m.Note = at(14*24*time.Hour), "zones split in the January window"
 			return "snoozed until " + m.SnoozeUntil + ": zones split in the January window"
 		}},
-		{"cluster_datastore_partial", func(m *config.TriageMark) string {
+		{"cluster_datastore_partial", 0, func(m *config.TriageMark) string {
 			m.Ack, m.AckBy, m.AckAt = true, "gilad", at(-3*time.Hour)
 			return "acknowledged"
 		}},
 	}
+	byCheck := map[string][]topology.Finding{}
+	for _, f := range findings {
+		byCheck[f.Check] = append(byCheck[f.Check], f)
+	}
 	ago := 30 * time.Hour
 	for _, p := range picks {
-		for _, f := range findings {
-			if f.Check != p.check {
-				continue
+		fs := byCheck[p.check]
+		if p.nth >= len(fs) {
+			continue
+		}
+		f := fs[p.nth]
+		m := config.TriageMark{Key: "check:" + f.Check + "|" + f.Object, By: "dana", At: at(-ago)}
+		what := p.mark(&m)
+		if m.AckBy != "" {
+			m.By = m.AckBy
+		}
+		t.Marks = append(t.Marks, m)
+		audit(ago, m.By, m.Key, what)
+		ago -= 4 * time.Hour
+	}
+	// A host in maintenance now: the host of a cluster RDM finding (HBA swap).
+	for _, f := range byCheck["cluster_rdm_partial"] {
+		for _, r := range f.Refs {
+			if h, ok := strings.CutPrefix(r, "host:"); ok {
+				_, name, _ := strings.Cut(h, "/")
+				t.Windows = append(t.Windows, config.MaintWindow{ID: "demo0", Object: name, From: at(-2 * time.Hour), To: at(2 * time.Hour),
+					Reason: "HBA swap, CHG0040", By: "dana", At: at(-5 * time.Hour)})
+				audit(5*time.Hour, "dana", "window:demo0", "maintenance "+name+": HBA swap, CHG0040")
+				break
 			}
-			m := config.TriageMark{Key: "check:" + f.Check + "|" + f.Object, By: "dana", At: at(-ago)}
-			what := p.mark(&m)
-			if m.AckBy != "" {
-				m.By = m.AckBy
-			}
-			t.Marks = append(t.Marks, m)
-			audit(ago, m.By, m.Key, what)
-			ago -= 5 * time.Hour
+		}
+		if len(t.Windows) > 0 {
 			break
 		}
 	}

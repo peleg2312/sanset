@@ -233,7 +233,7 @@ function Protection() {
                 <td>{it.Platform === "powermax" ? <span className="mono" title={it.System}>{arrayLabel(it.System)}</span> : it.System}</td>
                 <td>{it.Platform === "powermax" ? <Link to={`/luns?group=${enc(`${it.System}/${it.Object}`)}`}>{it.Object}</Link> : <span title={it.Backing}>{it.Object}</span>}
                   {it.Devices ? <span className="note"> {num(it.Devices)} devices</span> : null}</td>
-                <td className="r">{bytes(it.Bytes)}</td>
+                <td className="r">{it.Bytes ? bytes(it.Bytes) : "–"}</td>
                 <td title={it.OwnerBy === "name" ? "from an owner rule" : "who uses it"}>{it.Owner}</td>
                 <td className="note">{it.Backing ? `${it.Backing}: ` : ""}{it.Why}</td>
               </tr>

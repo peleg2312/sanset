@@ -66,6 +66,7 @@ type protIn struct {
 	mirrored  map[string]bool    // svm:volume in a SnapMirror relationship (source or destination)
 	naSnaps   map[string]float64 // cluster/svm/volume -> snapshots
 	naPolicy  map[string]string  // cluster/svm/volume -> snapshot policy (Harvest volume_labels), when read
+	naSize    map[string]float64 // cluster/svm/volume -> size from Harvest, when the topology has none
 	pmRead    bool               // SRDF and SnapVX were read
 	naRead    bool               // SnapMirror and volume snapshots were read
 	ownerOf   func(*topology.Holding) (string, string)
@@ -152,6 +153,9 @@ func classifyProtection(in *protIn) *protResp {
 				continue
 			}
 			k := v.Cluster + "/" + v.SVM + "/" + v.Name
+			if v.Bytes == 0 {
+				v.Bytes = int64(in.naSize[k])
+			}
 			policy, polKnown := in.naPolicy[k]
 			cov := in.mirrored[v.SVM+":"+v.Name] || in.naSnaps[k] > 0 || polKnown && !noSnapPolicy(policy)
 			count("netapp", !cov, v.Bytes)
@@ -287,7 +291,7 @@ func (s *Server) loadProtection(ctx context.Context, t *topology.Snapshot) (*pro
 			in.mirrored[it.Object], in.mirrored[it.Source] = true, true
 		}
 	}
-	in.pmSnaps, in.naSnaps = repl.pmSnaps, repl.naSnaps
+	in.pmSnaps, in.naSnaps, in.naSize = repl.pmSnaps, repl.naSnaps, repl.naSize
 	// The snapshot policy, when Harvest's volume_labels has it (optional).
 	now := time.Now()
 	if ser, err := s.Metrics.QueryRange(ctx, "max by (cluster, svm, volume, snapshot_policy) (last_over_time(volume_labels[2h]))", now, now, time.Minute); err == nil {
