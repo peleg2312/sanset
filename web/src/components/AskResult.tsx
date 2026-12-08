@@ -6,7 +6,7 @@ import uPlot from "uplot";
 import { api, arrayLabel, bytes, fmtDateTime, num, type AskChart, type AskTable, type LUNRow, type PVRow, type Reclaim, type VMRow } from "../api";
 import { PagedTable, useWide } from "./PagedTable";
 import { loadPins, savePins } from "./pins";
-import { vmColumns, vmNarrow, vmStatRef } from "../pages/VmList";
+import { VM_WIDE_PX, vmColumns, vmNarrow, vmStatRef } from "../pages/VmList";
 import { lunColumns, lunNarrow, lunStatRef } from "../pages/LunList";
 import { pvColumns, pvStatRef } from "../pages/OcpPage";
 import { ReclaimObj, reclaimEvidence } from "../pages/ReclaimPage";
@@ -32,6 +32,7 @@ const sortables: Record<string, Record<string, string>> = {
 /** The list the question compiled to: the same API and columns as its page, paged by the server. */
 export function AskTableView({ t }: { t: AskTable }) {
   const wide = useWide();
+  const wideVM = useWide(VM_WIDE_PX);
   const [sort, setSort] = useState(t.Params.sort ?? (t.List === "pvs" || t.List === "vms" ? "-lat" : ""));
   const base = t.API.split("?")[0];
   const url = useMemo(() => (offset: number, limit: number) => {
@@ -56,7 +57,7 @@ export function AskTableView({ t }: { t: AskTable }) {
   return (
     <div className="ask-tbl st-1l">
       {head}
-      {t.List === "vms" ? <PagedTable<VMRow> {...common} columns={wide ? vmColumns : vmNarrow} label="VMs" stats={vmStatRef} />
+      {t.List === "vms" ? <PagedTable<VMRow> {...common} columns={wideVM ? vmColumns : vmNarrow} label="VMs" stats={vmStatRef} />
         : t.List === "luns" ? <PagedTable<LUNRow> {...common} columns={wide ? lunColumns : lunNarrow} label="LUNs" stats={lunStatRef} />
         : <PagedTable<PVRow> {...common} columns={pvColumns} label="OpenShift volumes" stats={pvStatRef} />}
     </div>

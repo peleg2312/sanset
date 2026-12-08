@@ -1,0 +1,25 @@
+// The stale note on a page: when many sources of one type are stale at once
+// (a collector or VictoriaMetrics outage: 20 PowerFlex systems, 5 Unisphere
+// servers), one line per source filled the first screen of every page. More
+// than two lines of one type fold into one; each source stays in the tooltip.
+
+export type StaleLine = { key: string; type: string; text: string; detail: string; age: number };
+
+const kindName: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", powerflex: "PowerFlex", mds: "MDS switch", openshift: "OpenShift" };
+
+export function foldStale(lines: StaleLine[], ageText: (sec: number) => string, max = 2): StaleLine[] {
+  const byType = new Map<string, StaleLine[]>();
+  for (const l of lines) byType.set(l.type, [...(byType.get(l.type) ?? []), l]);
+  const out: StaleLine[] = [];
+  for (const [type, ls] of byType) {
+    if (ls.length <= max) {
+      out.push(...ls);
+      continue;
+    }
+    const ages = ls.map((l) => l.age);
+    const lo = Math.min(...ages), hi = Math.max(...ages);
+    const age = ageText(lo) === ageText(hi) ? `${ageText(hi)} old` : `up to ${ageText(hi)} old`;
+    out.push({ key: `${type}/*`, type, age: hi, text: `${ls.length} ${kindName[type] ?? type} sources, numbers ${age}`, detail: ls.map((l) => `${l.text}. ${l.detail}`).join("\n") });
+  }
+  return out;
+}
