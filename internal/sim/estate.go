@@ -645,6 +645,22 @@ func (e *Estate) MPBadHosts() map[string]string {
 	return out
 }
 
+// HBAOldHost is the vc01 host ("vc01/name") whose HBA runs an older driver
+// and firmware than its cluster peers (check hba_mixed_cluster): vc01's
+// 9th host, after the multipath plants.
+func (e *Estate) HBAOldHost() (host, cluster string) {
+	i := 0
+	for _, h := range e.Hosts {
+		if h.VC != "vc01" {
+			continue
+		}
+		if i++; i == 9 {
+			return h.VC + "/" + h.Name, h.VC + "/" + h.Cluster
+		}
+	}
+	return "", ""
+}
+
 // kupMultipath is one host's records: Round Robin, IOPS 1, SYMM, DQLEN 64
 // and four active paths, except on the planted bad hosts.
 func kupMultipath(luns []string, bad string) map[string]kupMP {
@@ -715,12 +731,16 @@ func (e *Estate) kupExports() map[string]*kupExport {
 	for check, hk := range e.MPBadHosts() {
 		bad[hk] = check
 	}
+	oldHBA, _ := e.HBAOldHost()
 	for _, h := range e.Hosts {
 		x := host{PWWNs: []string{h.HBA[0], h.HBA[1]}, LUNs: h.LUNs, Cluster: h.Cluster,
 			FI: fmt.Sprintf("ucs-%02d", h.UCSDomain+1), URL: "https://" + h.VC + "/host/" + h.Name, VC: h.VC}
 		if h.VC == "vc01" {
 			x.LUNsDetail = kupMultipath(h.LUNs, bad[h.VC+"/"+h.Name])
 			x.HBADriver, x.HBAFirmware, x.HBAModel = "nfnic 5.0.0.43", "5.2(3c)", "Cisco VIC 1440"
+			if h.VC+"/"+h.Name == oldHBA {
+				x.HBADriver, x.HBAFirmware = "nfnic 5.0.0.37", "5.2(1a)"
+			}
 		}
 		get(h.VC).ESX[h.Name] = x
 	}
