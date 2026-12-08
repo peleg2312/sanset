@@ -60,11 +60,11 @@ type Signal struct {
 	// members have it, the incident is named after the lowest element above
 	// all of them: two host-side problems in one cluster name the cluster,
 	// not a storage group their VMs happen to share.
-	Above []string `json:",omitempty"`
-	Start    time.Time
-	End      *time.Time        `json:",omitempty"` // nil: still active
-	Seen     time.Time         // last time it was observed active
-	Labels   map[string]string `json:",omitempty"` // Grafana alert labels
+	Above  []string `json:",omitempty"`
+	Start  time.Time
+	End    *time.Time        `json:",omitempty"` // nil: still active
+	Seen   time.Time         // last time it was observed active
+	Labels map[string]string `json:",omitempty"` // Grafana alert labels
 }
 
 // Active reports whether the signal has not ended.
