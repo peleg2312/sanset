@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, fmtDateTime, num, type AIActivity } from "../api";
 import { GuardNote, Marked } from "../components/Guard";
+import { LoadingRows } from "../components/Status";
 
 /** Mirrors internal/api/aiaudit.go AIFeatures. */
 export const AI_FEATURES: { key: string; label: string }[] = [
@@ -23,7 +24,7 @@ export function AIActivityTab() {
     queryFn: ({ signal }) => api<AIActivity>(`/api/ai/activity?limit=200${feature ? `&feature=${feature}` : ""}`, signal),
     refetchInterval: 30_000,
   });
-  if (q.isError) return <section className="pn"><p className="err pad">{q.error.message}</p></section>;
+  if (q.isError) return <section className="pn"><p className="err pad">AI activity is not available: {q.error.message} <button type="button" className="btn xs" onClick={() => void q.refetch()}>Retry</button></p></section>;
   const d = q.data;
   return (
     <section className="pn">
@@ -45,7 +46,10 @@ export function AIActivityTab() {
           ))}
         </div>
       )}
-      {!d ? <p className="note pad">Loading…</p> : d.Runs.length === 0 ? <p className="empty">No AI runs on this replica yet.</p> : (
+      {!d ? <LoadingRows what="AI activity" rows={3} /> : d.Runs.length === 0 ? <p className="empty">{!d.Model ? <>No model is set, so nothing calls one. Set it in <Link to="/settings?tab=ai">AI gateway</Link>.</>
+          : !d.On ? <>AI is off, so nothing calls the model. Turn it on in <Link to="/settings?tab=ai">AI gateway</Link>.</>
+          : feature ? <>No {label(feature)} runs on this replica yet. <button type="button" className="linkish" onClick={() => setFeature("")}>All features</button></>
+          : "No AI runs on this replica yet."}</p> : (
         <table className="st-tbl fixed st-1l">
           <colgroup><col style={{ width: 120 }} /><col style={{ width: 150 }} /><col style={{ width: 110 }} /><col /><col style={{ width: 70 }} /><col style={{ width: 110 }} /><col style={{ width: 80 }} /><col style={{ width: 70 }} /></colgroup>
           <thead><tr><th>When</th><th>Feature</th><th>User</th><th>Input</th><th className="n">Tools</th><th className="n">Tokens in/out</th><th className="n">Time</th><th>Guard</th></tr></thead>

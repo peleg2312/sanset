@@ -51,10 +51,10 @@ const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", md
 const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "sources", label: "Sources", purpose: "Which vCenters, arrays and switches SANset reads, and how often." },
   { id: "thresholds", label: "Thresholds", purpose: "When SANset calls a VM, port or director slow or busy." },
-  { id: "owners", label: "Capacity owners", purpose: "Who owns each storage group or pool on the Capacity page." },
-  { id: "dates", label: "End dates", purpose: "Licences and support contracts to warn about before they end (with the certificates SANset sees itself)." },
+  { id: "owners", label: "Owners", purpose: "Who owns each storage group or pool on the Capacity page." },
+  { id: "dates", label: "End dates", purpose: "Licences and support contracts to warn about before they end." },
   { id: "golden", label: "Golden rules", purpose: "Switch config sections that every MDS switch (or every switch of one fabric) must have alike." },
-  { id: "metrics", label: "Metrics database", purpose: "Built-in or external VictoriaMetrics, and where Harvest comes from. Applies live." },
+  { id: "metrics", label: "Metrics", purpose: "Built-in or external VictoriaMetrics, and where Harvest comes from. Applies live." },
   { id: "ai", label: "AI gateway", purpose: "The on-site model behind Ask SANset and Check a change, and which features may use it." },
   { id: "aiactivity", label: "AI activity", purpose: "Every model call: who asked, tokens, tools, and values not found in the data." },
   { id: "brain", label: "Brain", purpose: "The storage team's Claude Code brain in GitLab: skills, notes and MCP servers for Ask SANset." },
@@ -132,12 +132,12 @@ export function SettingsPage() {
         {(ro || s.demo) && <span className={`set-mode${ro ? " ro" : ""}`} title={s.where}>{ro ? "View only" : "Demo: changes stay in this tab"}</span>}
         {!ro && until > 0 && <span className={`set-mode${until - now < 3 * 60_000 ? " soon" : ""}`} title="Settings rights last 15 minutes after sign-in. Then sign out and in again.">You can save until {fmtTime(new Date(until))}</span>}
       </div>
-      {!s.auth.on && !s.demo && <p className="set-why fadein">Anyone can use SANset until sign-in is set.</p>}
+      {!s.auth.on && !s.demo && <p className="set-why fadein">Anyone can use SANset until sign-in is set.{tab !== "signin" && <> <button type="button" className="linkish" onClick={() => { if (okToLeave((m) => window.confirm(m))) setUrl({ tab: "signin", sq: "", stype: "" }); }}>Set up sign-in</button></>}</p>}
       {ro && s.why && <p className="set-why fadein">{s.why}</p>}
       {s.error && <p className="err">The saved settings do not validate, so config.yaml is in use: {s.error}</p>}
       <nav className="tabs" role="tablist" aria-label="Settings">
         {TABS.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => { if (t.id !== tab && okToLeave((m) => window.confirm(m))) setUrl({ tab: t.id, sq: "", stype: "" }); }}>
+          <button key={t.id} role="tab" title={t.purpose} aria-selected={tab === t.id} onClick={() => { if (t.id !== tab && okToLeave((m) => window.confirm(m))) setUrl({ tab: t.id, sq: "", stype: "" }); }}>
             {t.label}
             {["sources", "thresholds", "owners", "golden", "ai", "brain", "metrics", "signin"].includes(t.id) && changed((t.id === "signin" ? "auth" : t.id) as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
           </button>
@@ -259,6 +259,9 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
   // Live status, so a failing source stands out while you edit it (same query as the Sources page).
   const st = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), staleTime: 60_000 });
   const status = new Map((st.data?.Sources ?? []).map((x) => [x.Name, x] as const));
+  // Calls per minute come from the collectors' own metrics: no column of dashes before any source reports them.
+  const used = (st.data?.Sources ?? []).some((x) => x.CallsPerMinute != null);
+  const cols = used ? 9 : 8;
   const add = (t: string) => {
     d.setDraft([blank(t), ...d.draft]);
     setF({ stype: "all", sq: "" }); setOpen(0); setAdding(false);
@@ -303,7 +306,7 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
       </div>
       <table className="set-src">
         <thead>
-          <tr><th style={{ width: 44 }}>On</th><th>Name</th><th>Type</th><th>URL</th><th className="n">Every</th><th className="n" title="Most calls to the source at the same time">Sessions</th><th className="n" title="Most calls per second (the cap)">Cap /s</th><th className="n" title="Calls SANset made to the source in the last hour, per minute: cycles, retries, sign-ins and live reads">Used /min</th><th style={{ width: 70 }} /></tr>
+          <tr><th style={{ width: 44 }}>On</th><th>Name</th><th>Type</th><th>URL</th><th className="n">Every</th><th className="n" title="Most calls to the source at the same time">Sessions</th><th className="n" title="Most calls per second (the cap)">Cap /s</th>{used && <th className="n" title="Calls SANset made to the source in the last hour, per minute: cycles, retries, sign-ins and live reads">Used /min</th>}<th style={{ width: 70 }} /></tr>
         </thead>
         <tbody>
           {rows.map(({ x, i }) => {
@@ -327,17 +330,17 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
                 <td className="n">{x.interval ? every(x.interval) : <span className="muted" title="Default">{every(defaultEvery[x.type] ?? "5m")}</span>}</td>
                 <td className="n">{x.max_sessions || <span className="muted" title="Default">{status.get(x.name)?.MaxSessions || "–"}</span>}</td>
                 <td className="n">{x.max_calls_per_second || <span className="muted" title="Default">{status.get(x.name)?.MaxCallsPerSecond || "–"}</span>}</td>
-                <td className="n"><SourceUse st={status.get(x.name)} /></td>
+                {used && <td className="n"><SourceUse st={status.get(x.name)} /></td>}
                 <td className="n"><button className="more" aria-expanded={isOpen} aria-label={`${isOpen ? "Close" : ro ? "View" : "Edit"} ${x.name || "new source"}`} onClick={() => setOpen(isOpen ? null : i)}>{isOpen ? "Close" : ro ? "View" : "Edit"}</button></td>
               </tr>,
               isOpen && (
-                <tr key={`e${i}`} className="set-edit"><td colSpan={9}>
+                <tr key={`e${i}`} className="set-edit"><td colSpan={cols}>
                   <SourceForm x={x} ro={ro} onChange={(p) => upd(i, p)} onRemove={() => { d.setDraft(d.draft.filter((_, j) => j !== i)); setOpen(null); }} />
                 </td></tr>
               ),
             ];
           })}
-          {rows.length === 0 && <tr><td colSpan={9} className="muted" style={{ padding: 16 }}>{d.draft.length === 0 ? "No sources configured yet." : "No source matches."}</td></tr>}
+          {rows.length === 0 && <tr><td colSpan={cols} className="muted" style={{ padding: 16 }}>{d.draft.length === 0 ? <>No sources configured yet.{!ro && " Use + Add source above."}</> : <>No source matches. <button type="button" className="linkish" onClick={() => setF({ stype: "all", sq: "" })}>Clear filters</button></>}</td></tr>}
         </tbody>
       </table>
       <p className="note pad" title="A source names its file under /etc/sanset/secrets; SANset never shows it. Pausing stops polling; the source keeps its place.">Passwords stay in the Kubernetes Secret. Grey numbers are defaults. If a source answers "busy", SANset halves its pace for 5 minutes; live reads from the UI are capped at 30 a minute per source.</p>
@@ -542,7 +545,7 @@ function DatesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: 
       <p className="note pad">Source certificates are read by SANset itself and listed on the <Link to="/sources#expiries">Sources</Link> page.</p>
       {d.draft.length === 0 ? <p className="empty">No licences or contracts listed.</p> : (
         <table className="set-own">
-          <thead><tr><th>Name</th><th style={{ width: 140 }}>Kind</th><th style={{ width: 160 }}>Ends</th><th>Note</th><th style={{ width: 50 }} /></tr></thead>
+          <thead><tr><th>Name</th><th style={{ width: 170 }}>Kind</th><th style={{ width: 160 }}>Ends</th><th>Note</th><th style={{ width: 50 }} /></tr></thead>
           <tbody>
             {d.draft.map((r, i) => (
               <tr key={i} className="fadein">
@@ -761,7 +764,7 @@ function SignInTab({ s, save }: { s: Settings; save: (v: AuthSetting & { test_us
     <section className="pn">
       <div className="ph"><h2>Sign-in</h2><div className="tools"><span className={`tag ${s.auth.on ? "ok" : "info"}`}>{s.auth.on ? "on" : "off"}</span></div></div>
       {ro && s.auth.why && <p className="note pad">{s.auth.why}</p>}
-      <div className="set-form">
+      <div className="set-form mdb-form">
         <Field label="LDAP URLs" hint="one per line, tried in order; ldaps:// or ldap://" wide>
           <textarea className="inp sm mono" rows={2} spellCheck={false} disabled={ro} value={d.draft.ldap_urls.join("\n")} placeholder={"ldaps://dc1.corp.local:636\nldaps://dc2.corp.local:636"}
             onChange={(e) => set({ ldap_urls: e.target.value.split("\n") })} />
@@ -780,7 +783,7 @@ function SignInTab({ s, save }: { s: Settings; save: (v: AuthSetting & { test_us
         </Field>}
         {tls && !d.draft.insecure_skip_verify && <Field label="CA file" hint="under /etc/sanset/ca or the secrets folder">{txt("ca_file", "/etc/sanset/ca/ad-ca.pem")}</Field>}
       </div>
-      {!ro && <div className="set-form">
+      {!ro && <div className="set-form mdb-form">
         <Field label="Test user" hint="must be in the admin group">
           <input className="inp sm" value={user} autoComplete="off" placeholder="jdoe" onChange={(e) => setUser(e.target.value)} />
         </Field>
