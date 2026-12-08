@@ -305,23 +305,44 @@ func reclaimSerials(items []topology.ReclaimItem) []string {
 // last day, keyed "system/volume" (cached a minute). A volume mapped to no
 // SDC is called safe to remove; if PowerFlex still sees I/O on it, something
 // SANset does not list uses it (a mapping the read missed, a nightly job).
-func (s *Server) pflexIO() (map[string]float64, error) {
+// fresh holds the volumes with a sample in the last 30 minutes: a volume
+// with no numbers, or none lately, is not proven idle.
+func (s *Server) pflexIO() (io, fresh map[string]float64, err error) {
 	if s.Metrics == nil {
-		return nil, errMetricsOff
+		return nil, nil, errMetricsOff
 	}
-	return s.vmMetricCache.get("pflexio:1d", func() (map[string]float64, error) {
+	key := func(l map[string]string) string { return l["system"] + "/" + l["volume"] }
+	io, err = s.vmMetricCache.get("pflexio:1d", func() (map[string]float64, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		return s.instant(ctx, `max by (system, volume) (max_over_time({__name__=~"sanset_powerflex_volume_(read|write)_iops"}[1d]))`,
-			func(l map[string]string) string { return l["system"] + "/" + l["volume"] })
+		return s.instant(ctx, `max by (system, volume) (max_over_time({__name__=~"sanset_powerflex_volume_(read|write)_iops"}[1d]))`, key)
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	fresh, err = s.vmMetricCache.get("pflexio:30m", func() (map[string]float64, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return s.instant(ctx, `max by (system, volume) (last_over_time({__name__=~"sanset_powerflex_volume_(read|write)_iops"}[30m]))`, key)
+	})
+	return io, fresh, err
 }
 
 // ioHold is the hold line for a PowerFlex volume that did I/O in the last
-// day (at or over the idle floor, as in the idle check), or "". Pure, for tests.
-func ioHold(io map[string]float64, system, volume string) string {
-	if v, ok := io[system+"/"+volume]; ok && v >= idleFloor {
+// day (at or over the idle floor, as in the idle check), or whose I/O is not
+// known: no numbers for it, or none in the last 30 minutes (PowerFlex
+// metrics down, a volume renamed). "" when it is known to be idle. Pure, for tests.
+func ioHold(io, fresh map[string]float64, system, volume string) string {
+	k := system + "/" + volume
+	v, ok := io[k]
+	switch {
+	case ok && v >= idleFloor:
 		return fmt.Sprintf("PowerFlex reports up to %s IOPS on it in the last day: something still uses it. Find out what first.", fmtCount(v))
+	case !ok:
+		return "PowerFlex reports no I/O numbers for it, so SANset cannot tell whether something still uses it. Check first."
+	}
+	if _, ok := fresh[k]; !ok {
+		return "PowerFlex has sent no I/O numbers for it in the last 30 minutes, so SANset cannot tell whether something uses it now. Check first."
 	}
 	return ""
 }
@@ -331,32 +352,37 @@ func (s *Server) checkIO(d *topology.LUNDetail) {
 	if d.PowerFlex == nil {
 		return
 	}
-	io, err := s.pflexIO()
+	io, fresh, err := s.pflexIO()
 	if err != nil {
 		d.Delete.Missing = append(d.Delete.Missing, "I/O on the volume (metrics not read)")
+		if d.Delete.Verdict == "safe_to_unmask" {
+			d.Delete.AddHold("check_first", "SANset could not read PowerFlex I/O, so it cannot tell whether something still uses it. Check first.")
+		}
 		return
 	}
-	if h := ioHold(io, d.PowerFlex.System, d.PowerFlex.Name); h != "" {
+	if h := ioHold(io, fresh, d.PowerFlex.System, d.PowerFlex.Name); h != "" {
 		d.Delete.AddHold("check_first", h)
 	}
 }
 
 // ioReclaim takes "safe" off PowerFlex candidates that still do I/O, or
 // whose I/O could not be read. items is the caller's copy.
-func ioReclaim(items []topology.ReclaimItem, io map[string]float64, ioErr error) {
+func ioReclaim(items []topology.ReclaimItem, io, fresh map[string]float64, ioErr error) {
 	for i := range items {
 		it := &items[i]
 		if !it.Safe || it.Kind != "powerflex" {
 			continue
 		}
-		switch h := ioHold(io, it.Where, it.Name); {
+		switch h := ioHold(io, fresh, it.Where, it.Name); {
 		case ioErr != nil:
 			it.Safe = false
 			it.Reason += " I/O not checked (metrics not read)."
 		case h != "":
 			it.Safe = false
 			it.Reason = h + " " + it.Reason
-			it.Detail += ", still does I/O"
+			if strings.HasPrefix(h, "PowerFlex reports up to") {
+				it.Detail += ", still does I/O"
+			}
 		}
 	}
 }
