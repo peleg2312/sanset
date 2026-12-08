@@ -274,10 +274,13 @@ func rootCauses(in rcIn) *rcOut {
 		for _, v := range in.dm.VMs {
 			touched = touched[:0]
 			var pm, pmNow, pf, pfNow, na, naNow = "", -1.0, "", -1.0, "", -1.0
+			read := false // some array reports latency for one of its LUNs
 			for _, li := range v.LUNs {
 				l := &in.dm.LUNs[li]
 				for _, g := range l.Groups {
 					k := l.Array + "/" + g
+					_, ok := in.gNow[k]
+					read = read || ok
 					if ck, ok := groupCause[k]; ok {
 						touched = append(touched, ck)
 						if n := in.gNow[k]; n > pmNow {
@@ -287,6 +290,8 @@ func rootCauses(in rcIn) *rcOut {
 				}
 				if l.PFVolume != "" {
 					k := l.PFSystem + "/" + l.PFVolume
+					_, ok := in.pfNow[k]
+					read = read || ok
 					if ck, ok := pfCause[k]; ok {
 						touched = append(touched, ck)
 						if n := in.pfNow[k]; n > pfNow {
@@ -296,6 +301,8 @@ func rootCauses(in rcIn) *rcOut {
 				}
 				if l.NAVolume != "" {
 					k := l.NACluster + "/" + l.NASVM + "/" + l.NAVolume
+					_, ok := in.naNow[k]
+					read = read || ok
 					if ck, ok := naCause[k]; ok {
 						touched = append(touched, ck)
 						if n := in.naNow[k]; n > naNow {
@@ -317,6 +324,11 @@ func rootCauses(in rcIn) *rcOut {
 				continue
 			}
 			ck := cmp.Or(pm, pf, na, hostFab[hk])
+			if ck == "" && !read && len(v.LUNs) > 0 {
+				// No array reports for its LUNs (not configured, or not polled): "host side,
+				// storage normal" would be a guess. Slow, with no cause named.
+				continue
+			}
 			if ck == "" {
 				ck = "host:" + hk
 				cause(ck, Cause{Kind: "host", Host: v.Host})

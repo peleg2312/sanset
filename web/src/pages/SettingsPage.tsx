@@ -266,7 +266,7 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
               ),
             ];
           })}
-          {rows.length === 0 && <tr><td colSpan={9} className="empty">No source matches.</td></tr>}
+          {rows.length === 0 && <tr><td colSpan={9} className="muted" style={{ padding: 16 }}>{d.draft.length === 0 ? "No sources configured yet." : "No source matches."}</td></tr>}
         </tbody>
       </table>
       <p className="note pad" title="A source names its file under /etc/sanset/secrets; SANset never shows it. Pausing stops polling; the source keeps its place.">Passwords stay in the Kubernetes Secret. Grey numbers are defaults. If a source answers "busy", SANset halves its pace for 5 minutes; live reads from the UI are capped at 30 a minute per source.</p>

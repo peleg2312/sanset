@@ -253,9 +253,11 @@ func (s *Snapshots) Follow(ctx context.Context, collectorURL string, interval ti
 		client = &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{Proxy: nil}}
 	}
 	s.resume()
+	var quiet fetchLog
 	for {
-		if err := s.fetch(ctx, collectorURL, client); err != nil && ctx.Err() == nil {
-			slog.Warn("topology fetch failed", "err", err)
+		err := s.fetch(ctx, collectorURL, client)
+		if ctx.Err() == nil {
+			quiet.log(err, time.Now())
 		}
 		select {
 		case <-ctx.Done():
@@ -263,6 +265,35 @@ func (s *Snapshots) Follow(ctx context.Context, collectorURL string, interval ti
 		case <-time.After(followWait(interval, s.cur.Load() == nil)):
 		}
 	}
+}
+
+// fetchLog keeps a failing fetch from logging every 5 s (an api waiting for
+// the collector's first build polls that often): the same error is logged
+// once, then every fetchLogEvery while it lasts, and a recovery once.
+type fetchLog struct {
+	last   string
+	at     time.Time
+	repeat int
+}
+
+const fetchLogEvery = 10 * time.Minute
+
+func (l *fetchLog) log(err error, now time.Time) bool {
+	if err == nil {
+		if l.last != "" {
+			slog.Info("topology fetch working again", "failed_times", l.repeat+1)
+		}
+		*l = fetchLog{}
+		return false
+	}
+	msg := err.Error()
+	if msg == l.last && now.Sub(l.at) < fetchLogEvery {
+		l.repeat++
+		return false
+	}
+	slog.Warn("topology fetch failed", "err", msg, "repeats", l.repeat)
+	l.last, l.at, l.repeat = msg, now, 0
+	return true
 }
 
 // noSnapshotPoll is how often an api with no snapshot asks again: it gets no

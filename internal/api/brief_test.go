@@ -49,6 +49,7 @@ func TestBuildBrief(t *testing.T) {
 	from := now.Add(-12 * time.Hour)
 	days := 12.0
 	last := now.Add(-3 * time.Hour).Unix()
+	mdsLast := now.Add(-2 * time.Minute).Unix() // fresh now
 	at := func(h float64) float64 { return float64(now.Add(time.Duration(h * float64(time.Hour))).Unix()) }
 	in := &briefIn{from: from, to: now,
 		est: &Estate{Causes: []Cause{
@@ -62,7 +63,7 @@ func TestBuildBrief(t *testing.T) {
 			"0600/SG_2": {{Start: at(-4.5), End: at(-3), Worst: 11}},
 			"0600/SG_3": {{Start: at(-4), End: at(-2), Worst: 8}},
 		},
-		fresh: &freshnessResp{Sources: []SourceAge{{Type: "unisphere", Name: "unis04", Label: "Unisphere", Stale: true, LastSuccess: &last}, {Type: "mds", Name: "mds-a1", Label: "MDS"}}},
+		fresh: &freshnessResp{Sources: []SourceAge{{Type: "unisphere", Name: "unis04", Label: "Unisphere", Stale: true, LastSuccess: &last}, {Type: "mds", Name: "mds-a1", Label: "MDS", LastSuccess: &mdsLast}}},
 		srcGaps: map[string][]span{
 			"mds/mds-a1":       {{Start: at(-7), End: at(-6.5)}},
 			"unisphere/unis04": {{Start: at(-3), End: at(0), Open: true}},
@@ -216,6 +217,20 @@ func TestBriefNeverAnswered(t *testing.T) {
 	got := briefStale(in)
 	if len(got) != 1 || got[0].Text != "PowerFlex gateway pflex-02 has never answered" || got[0].Start != nil {
 		t.Errorf("%+v", got)
+	}
+}
+
+// A source with no pull yet is listed (not "Every source answered"), but is no stale alarm.
+func TestBriefNotReportedYet(t *testing.T) {
+	in := &briefIn{fresh: &freshnessResp{Sources: []SourceAge{{Type: "aria", Name: "aria-1"}}}}
+	b := &Brief{Stale: briefStale(in)}
+	if len(b.Stale) != 1 || b.Stale[0].Text != "aria-1 has not reported yet" || b.Stale[0].Level != "warn" {
+		t.Fatalf("%+v", b.Stale)
+	}
+	for _, it := range briefTodoList(b) {
+		if strings.Contains(it.Text, "aria-1") {
+			t.Errorf("to do for a source still starting: %q", it.Text)
+		}
 	}
 }
 

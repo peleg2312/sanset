@@ -46,7 +46,10 @@ export type Hit = { Kind: string; Ref: string; Name: string; Where?: string; Sys
 export type Summary = {
   Summary: { VCenters: number; Clusters: number; Hosts: number; VMs: number; Datastores: number; LUNs: number; LUNsByKind: Record<string, number>; Issues: Record<string, number>; BuiltAt: string };
   Snapshot: { SHA256: string; Loaded: string };
+  /** Which kinds of source the site has (configured, or in the topology). */
+  Present?: Present;
 };
+export type Present = { VMware: boolean; Aria: boolean; PowerMax: boolean; PowerFlex: boolean; NetApp: boolean; MDS: boolean; UCS: boolean; OpenShift: boolean };
 export type Page<T> = { Rows: T[]; Total: number };
 /** SAN health checks (internal/topology/checks.go, internal/api/checks.go). */
 export type CheckRow = {
@@ -550,5 +553,5 @@ export type BriefItem = { Text: string; Level: "crit" | "warn" | "ok" | "info"; 
 export type Brief = {
   Hours: number; From: string; To: string; At: string; Headline: string;
   Broke: BriefItem[]; BrokeN?: number; Changes: BriefItem[]; ChangesN: number; Runway: BriefItem[]; Checks: BriefItem[]; ChecksN: number;
-  Stale: BriefItem[]; Todo: BriefItem[]; Notes?: string[];
+  Stale: BriefItem[]; Todo: BriefItem[]; Notes?: string[]; NoRunway?: boolean;
 };

@@ -789,6 +789,22 @@ func FileSchema(path string) (int, error) {
 	return atoi(v), nil
 }
 
+// FileVCenters counts the vCenters in a saved topology file (an error when
+// there is no readable file).
+func FileVCenters(path string) (int, error) {
+	if _, err := os.Stat(path); err != nil {
+		return 0, err
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=query_only(1)")
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	var n int
+	err = db.QueryRow("SELECT count(*) FROM vcenters").Scan(&n)
+	return n, err
+}
+
 // Ref names an object inside one vCenter.
 type Ref struct{ VC, Name string }
 

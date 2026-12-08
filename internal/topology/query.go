@@ -948,7 +948,7 @@ func (c OCPCoverage) Note() string {
 	case len(c.Unread) > 1:
 		return "OpenShift clusters " + strings.Join(c.Unread, ", ") + " were not read"
 	case !c.Read:
-		return "OpenShift was not read"
+		return "SANset reads no OpenShift cluster"
 	}
 	return ""
 }
@@ -1156,4 +1156,26 @@ func sqlQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", "''") +
 // PowerFlexVolume is the PowerFlex volume behind a device (eui.…), or nil.
 func (s *Snapshot) PowerFlexVolume(ctx context.Context, naa string) (*PFVolume, error) {
 	return s.pflexVolume(ctx, naa)
+}
+
+// Has says which kinds of object the snapshot holds: vmware (vCenters),
+// powermax, powerflex, netapp, mds (switches), ucs, openshift.
+func (s *Snapshot) Has(ctx context.Context) (map[string]bool, error) {
+	out := map[string]bool{}
+	for k, q := range map[string]string{
+		"vmware":    "SELECT EXISTS(SELECT 1 FROM vcenters)",
+		"powermax":  "SELECT EXISTS(SELECT 1 FROM pmax_volumes) OR EXISTS(SELECT 1 FROM pmax_ports)",
+		"powerflex": "SELECT EXISTS(SELECT 1 FROM pflex_volumes) OR EXISTS(SELECT 1 FROM pflex_pools)",
+		"netapp":    "SELECT EXISTS(SELECT 1 FROM ontap_volumes) OR EXISTS(SELECT 1 FROM ontap_luns)",
+		"mds":       "SELECT EXISTS(SELECT 1 FROM switches)",
+		"ucs":       "SELECT EXISTS(SELECT 1 FROM ucs_vhbas) OR EXISTS(SELECT 1 FROM ucs_uplinks)",
+		"openshift": "SELECT EXISTS(SELECT 1 FROM ocp_clusters) OR EXISTS(SELECT 1 FROM ocp_unread)",
+	} {
+		var v bool
+		if err := s.db.QueryRowContext(ctx, q).Scan(&v); err != nil {
+			return nil, fmt.Errorf("has %s: %w", k, err)
+		}
+		out[k] = v
+	}
+	return out, nil
 }

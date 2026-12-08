@@ -119,7 +119,7 @@ export function SourcesPage() {
     <>
       <div className="pagehead">
         <div>
-          <h1>Sources<small>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : unknown ? `${num(unknown)} not reported yet` : "all healthy"}{failing && late ? `, ${late} late` : ""}{(failing || late) && unknown ? `, ${num(unknown)} not reported yet` : ""}</small></h1>
+          <h1>Sources<small>{all.length === 0 ? "none configured" : <>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : unknown ? `${num(unknown)} not reported yet` : "all healthy"}{failing && late ? `, ${late} late` : ""}{(failing || late) && unknown ? `, ${num(unknown)} not reported yet` : ""}</>}</small></h1>
           <Purpose />
         </div>
         <Link className="more" to="/settings?tab=sources">Add or edit in Settings</Link>
@@ -185,7 +185,8 @@ export function SourcesPage() {
             </tbody>
           </table>
         </div>
-        {byType.length === 0 && <div className="empty">{status === "stale" ? "No source has stale numbers now." : status ? `No source is ${status} now.` : "No sources match."} <button type="button" className="linkish" onClick={() => set({ status: "", open: "" })}>Show all</button></div>}
+        {all.length === 0 && <div className="empty">No sources configured yet. Add vCenters (kuparashit), Aria, arrays and switches in <Link to="/settings">Settings</Link>.</div>}
+        {byType.length === 0 && all.length > 0 && <div className="empty">{status === "stale" ? "No source has stale numbers now." : status ? `No source is ${status} now.` : "No sources match."} <button type="button" className="linkish" onClick={() => set({ status: "", open: "" })}>Show all</button></div>}
       </section>
       <details className="pn pn-fold">
         <summary><h2>What each system needs</h2><span className="note">versions, accounts, ports</span></summary>

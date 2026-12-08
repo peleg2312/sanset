@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -190,5 +191,32 @@ func TestSnapshotMinHold(t *testing.T) {
 	time.Sleep(400 * time.Millisecond)
 	if err := usable(old); err == nil {
 		t.Fatal("still open after MinHold")
+	}
+}
+
+// An api waiting for the collector's first topology polls every 5 s: the
+// same error is logged once, then every 10 minutes, not 720 times an hour.
+func TestFetchLogQuiet(t *testing.T) {
+	var l fetchLog
+	now := time.Now()
+	e := errors.New("collector: HTTP 503")
+	logged := 0
+	for i := 0; i < 120; i++ { // 10 minutes at 5 s
+		if l.log(e, now.Add(time.Duration(i)*5*time.Second)) {
+			logged++
+		}
+	}
+	if logged != 1 {
+		t.Errorf("logged %d times in 10 minutes, want 1", logged)
+	}
+	if !l.log(e, now.Add(11*time.Minute)) {
+		t.Error("not logged again after 10 minutes")
+	}
+	if !l.log(errors.New("other"), now.Add(11*time.Minute+5*time.Second)) {
+		t.Error("a new error not logged")
+	}
+	l.log(nil, now.Add(12*time.Minute))
+	if !l.log(e, now.Add(12*time.Minute+5*time.Second)) {
+		t.Error("a failure after recovery not logged")
 	}
 }

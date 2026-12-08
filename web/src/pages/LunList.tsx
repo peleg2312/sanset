@@ -10,6 +10,7 @@ import { StatIOPS, StatLine, StatRead, StatWrite, useStat } from "../components/
 import { href } from "../base";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { has, usePresent, type Need } from "../components/present";
 
 type ArrayGroup = { Array: string; Group: string; Devices: number; OwnDevices: number };
 /** An ONTAP volume with no LUN in the list (NAS), from /api/ontap/volumes. */
@@ -35,8 +36,17 @@ function usedBy(r: LUNRow) {
   if (r.Kind === "conflict") return <><span className="tag crit">datastore and RDM</span><span className="sub">{r.DatastoreNames}; {r.RDMNames}</span></>;
   if (r.Kind === "unused") return <><span className="warn">Unused</span><span className="sub">{num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it, no datastore or VM</span></>;
   if (r.Kind === "openshift") return <>OpenShift<span className="sub">PV, no datastore or RDM{r.Hosts ? `; ${num(r.Hosts)} ESXi host${r.Hosts === 1 ? " sees" : "s see"} it` : ""}</span></>;
-  if (r.Kind === "no_host") return <><span className="warn">No host</span><span className="sub">{r.Group ? `in ${r.Group}, no ESXi host or PV` : r.System ? "no ESXi host or PV" : "in no storage group, no host"}</span></>;
+  if (r.Kind === "no_host") return <NoHost r={r} />;
   return r.Kind;
+}
+
+// "No host" only where SANset reads the hosts: with no vCenter, who uses the LUN is not known.
+function NoHost({ r }: { r: LUNRow }) {
+  const pr = usePresent();
+  if (!has(pr, ["VMware"])) {
+    return <><span className="muted">Host not known</span><span className="sub">{r.Group ? `in ${r.Group}; ` : ""}no vCenter configured{has(pr, ["OpenShift"]) ? ", no PV" : ""}</span></>;
+  }
+  return <><span className="warn">No host</span><span className="sub">{r.Group ? `in ${r.Group}, no ESXi host or PV` : r.System ? "no ESXi host or PV" : "in no storage group, no host"}</span></>;
 }
 
 const col = createColumnHelper<LUNRow>();
@@ -66,6 +76,8 @@ const narrowColumns = columns.filter((c: { id?: string }) => c.id !== "rlat" && 
 // Default sort: slowest storage group first, so the first screen shows the latency that matters.
 const DEF_SORT = "-lat";
 
+// A use only shows as a filter where the site has the source that finds it.
+const kindNeeds: Record<string, Need[]> = { datastore: ["VMware"], rdm: ["VMware"], conflict: ["VMware"], unused: ["VMware"], stale_rdm: ["VMware"], openshift: ["OpenShift"], no_host: ["PowerMax", "PowerFlex", "NetApp"] };
 const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Unused"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift"], ["no_host", "No host"]];
 
 export function LunList() {
@@ -114,7 +126,8 @@ export function LunList() {
     const dev = new Map((groups.data ?? []).map((x) => [`${x.Array}/${x.Group}`, x.Devices]));
     return slowGroups.reduce((n, g) => n + (dev.get(`${g.Array}/${g.Name}`) ?? 0), 0);
   }, [groups.data, slowGroups]);
-  const sorts: [string, string][] = [
+  const vmw = has(sum.data?.Present, ["VMware"]);
+  const sorts: [string, string][] = ([
     ["-lat", "Slowest group"],
     ["-iops", "Busiest group"],
     ["-size", "Largest"],
@@ -123,7 +136,7 @@ export function LunList() {
     ["naa", "NAA"],
     ["kind", "Used by"],
     ["group", "Storage group"],
-  ];
+  ] as [string, string][]).filter(([k]) => vmw || (k !== "-vms" && k !== "-hosts")); // no vCenter: VM and host counts are not known
   const active = !!(q || kind || array || slow || group || pfvolume);
   // A column header can sort the other way round than the select offers: name it, never show the default instead.
   const sortExact = sorts.some(([k]) => k === sort);
@@ -138,7 +151,7 @@ export function LunList() {
         <FilterInput className="inp mono st-q" aria-label="NAA, device, group, array or volume" value={q} placeholder="NAA, device, group or volume" onCommit={(v) => set("q", v)} />
         <select className="sel" aria-label="Used by" value={kind} onChange={(e) => set("kind", e.target.value)}>
           <option value="">All uses</option>
-          {kinds.map(([k, label]) => <option key={k} value={k}>{label} ({num(counts[k] ?? 0)})</option>)}
+          {kinds.filter(([k]) => k === kind || has(sum.data?.Present, kindNeeds[k])).map(([k, label]) => <option key={k} value={k}>{k === "no_host" && !vmw ? "Host not known" : label} ({num(counts[k] ?? 0)})</option>)}
         </select>
         <select className="sel" aria-label="Array" value={array} onChange={(e) => set("array", e.target.value)}>
           <option value="">All arrays</option>
