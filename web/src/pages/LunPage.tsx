@@ -5,7 +5,7 @@ import "./storage.css";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, ApiError, arrayLabel, bytes, copyText, enc, ioMixText, latState, ms, num, platformName, platformOf, ratio, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth } from "../api";
+import { api, ApiError, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, num, platformName, platformOf, ratio, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, portLink } from "../api";
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
@@ -210,9 +210,9 @@ function Paths({ paths, from, total, hostRefs }: { paths: DevicePath[]; from: nu
                   <td>{again ? <span className="sr-only">{p.Host}</span> : hostRef.has(p.Host) ? <Link to={refLink("host", hostRef.get(p.Host)!)}>{p.Host}</Link> : p.Host}</td>
                   <td className="mono">{p.WWPN}</td>
                   <td>{p.Fabric ? <span className={`tag ${p.Fabric === "B" ? "lane-b" : "lane-a"}`}>{p.Fabric}</span> : "?"}</td>
-                  <td>{p.Switch ? `${p.Switch} ${p.Port}` : <span className="muted">not logged in</span>}</td>
+                  <td>{p.Switch ? <Link to={portLink(p.Switch, p.Port)}>{p.Switch} {p.Port}</Link> : <span className="muted">not logged in</span>}</td>
                   <td className="mono">{zones.length ? zones.join(", ") : <span className="muted">none</span>}</td>
-                  <td>{ls.map((x, k) => <span key={k}>{k ? ", " : ""}{x.TargetSwitch ? `${x.TargetSwitch} ${x.TargetPort}` : x.Target ? <span className="mono">{x.Target}</span> : "–"}</span>)}</td>
+                  <td>{ls.map((x, k) => <span key={k}>{k ? ", " : ""}{x.TargetSwitch ? <Link to={portLink(x.TargetSwitch, x.TargetPort)}>{x.TargetSwitch} {x.TargetPort}</Link> : x.Target ? <span className="mono">{x.Target}</span> : "–"}</span>)}</td>
                   <td style={{ whiteSpace: "nowrap" }}>{!bad.length ? <><span style={{ color: "var(--ok)" }}>OK</span>{ls.length > 1 && <span className="muted">, {ls.length} legs</span>}</>
                     : <b className="crit">{bad.length < ls.length ? `${bad.length} of ${ls.length} legs: ` : ""}{reason(bad[0])}</b>}</td>
                 </tr>
@@ -357,9 +357,9 @@ export function LunPage() {
   const [vtitle, vtone] = verdicts[d.Delete.Verdict] ?? [d.Delete.Verdict, "warn"];
   const [klabel] = kindTag[d.Kind] ?? [d.Kind];
   const dev = pm ? pm.Device : pf ? pf.Name : na ? na.LUN : `…${d.NAA.slice(-8)}`;
-  const title = pm ? <>LUN {pm.Device} <small>on {arrayLabel(pm.Array)}</small></>
-    : pf ? <>Volume {pf.Name} <small>on {pf.System}</small></>
-    : na ? <>LUN {na.LUN} <small>on NetApp {na.Cluster}</small></>
+  const title = pm ? <>LUN {pm.Device} <small>on <Link to={arrayLink(pm.Array)}>{arrayLabel(pm.Array)}</Link></small></>
+    : pf ? <>Volume {pf.Name} <small>on <Link to={arrayLink(pf.System)}>{pf.System}</Link></small></>
+    : na ? <>LUN {na.LUN} <small>on <Link to={arrayLink(na.Cluster)}>NetApp {na.Cluster}</Link></small></>
       : <>{plat ? `${platformName[plat]} LUN` : "LUN"} <span className="mono">{dev}</span></>;
   const ls = h ? layers(h, platform) : [];
   const vl = volLayer(h, platform);
@@ -421,6 +421,7 @@ export function LunPage() {
           <button type="button" className="btn xs" onClick={copy} aria-live="polite">{copied ? "Copied" : "Copy"}</button>
           <span>{[ds.length ? "" : klabel, d.SizeBytes ? bytes(d.SizeBytes) : "", pm?.Name && !ds.some((x) => x.endsWith(`/${pm.Name}`)) ? pm.Name : ""].filter(Boolean).join(" · ")}</span>
           {d.RDMNoHosts && <b className="crit">stale RDM, no host sees it</b>}
+          {pm && <Link className="ent" to={`${arrayLink(pm.Array)}?tab=groups`} title={`PowerMax ${pm.Array}: its storage groups`}><small>Array</small><b>{arrayLabel(pm.Array)}</b></Link>}
           {(pm?.StorageGroups ?? []).map((sg) => <Link key={sg} className="ent" to={`/luns?group=${enc(`${pm!.Array}/${sg}`)}`}><small>Group</small><b>{sg}</b></Link>)}
           {ds.slice(0, 2).map((x) => <span key={x} className="ent static"><small>Datastore</small><b>{refName(x)}</b></span>)}
           {pf && <span className="ent static"><small>Pool</small><b>{pf.Pool}</b></span>}
