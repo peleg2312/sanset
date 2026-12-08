@@ -21,7 +21,7 @@ const sourceName: Record<string, string> = {
 export const sev = (s: string): "crit" | "warn" => (s === "crit" ? "crit" : "warn");
 
 /** The element as "Storage group SG_ORA on 0123", linked to its page. */
-export function Elem({ el, quiet, bare, under }: { el: string; quiet?: boolean; bare?: boolean; under?: string }) {
+export function Elem({ el, quiet, under }: { el: string; quiet?: boolean; bare?: boolean; under?: string }) {
   const [kind, full] = elemName(el);
   // "FA-1D on PowerMax 000197900412" reads "FA-1D" next to the element it sits on.
   const name = under && full.endsWith(` on ${under}`) ? full.slice(0, -(` on ${under}`).length) : full;

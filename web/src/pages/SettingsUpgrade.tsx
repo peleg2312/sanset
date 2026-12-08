@@ -187,7 +187,7 @@ export function UpgradeSection() {
             {running ? (lastWasBack ? `Going back to ${u.target}` : `Upgrading to ${u.target}`) : lastWasBack ? `Went back to ${u.target}` : `Last upgrade: to ${u.target}`}
             <small>{u.by && `by ${u.by}`}{u.started && `, started ${fmtDateTime(u.started)}`}{u.finished && `, ended ${fmtDateTime(u.finished)}`}</small>
             {/* A finished, good upgrade folds its steps to one line; a running, failed or rolled-back one shows them. */}
-            {u.state === "done" && <small className="up-okline"> · no step failed button type="button" className="more" aria-expanded={openSteps} onClick={() => setOpenSteps(!openSteps)}>{openSteps ? "Hide steps" : "Show steps"}</button></small>}
+            {u.state === "done" && <small className="up-okline"> · no step failed <button type="button" className="more" aria-expanded={openSteps} onClick={() => setOpenSteps(!openSteps)}>{openSteps ? "Hide steps" : "Show steps"}</button></small>}
           </h3>
           {(u.state !== "done" || openSteps) && <ol className="up-steps" aria-live="polite">
             {u.steps.map((s) => (
