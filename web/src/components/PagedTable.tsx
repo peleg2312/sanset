@@ -7,6 +7,7 @@ import { wantNextPage } from "../paging";
 import { api, errorText, num, type Page, type VMStat } from "../api";
 import { Failed } from "./Status";
 import { appPath } from "../base";
+import { countLabel } from "../format";
 import { loadStats, statRefKey, type RowStat, type StatRef } from "./Stats";
 import "../pages/storage.css";
 

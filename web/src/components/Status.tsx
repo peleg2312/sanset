@@ -80,6 +80,8 @@ function Gone() {
     retry: false,
   });
   const same = (s.data?.Hits ?? []).filter((h) => h.Kind === kind && h.Name.toLowerCase() === name.toLowerCase() && hitLink(h) !== pathname);
+  // Incidents and investigations are kept by SANset, not read from the topology: say so in their words.
+  if (!kind && (parts[0] === "incidents" || parts[0] === "investigations")) return <div className="st-gone" role="status">Not found: this {parts[0] === "incidents" ? "incident" : "investigation"} is no longer kept, or the link is wrong.</div>;
   if (!kind || !name) return <div className="st-gone" role="status">Not found in the current topology snapshot.</div>;
   return (
     <div className="st-gone" role="status">
