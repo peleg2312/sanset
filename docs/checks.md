@@ -3,7 +3,7 @@
 Best-practice rules SANset runs on every topology build, like DII's global
 policies, NDFC's host path redundancy check and SANnav's zone inventory. They
 read only what SANset already has (vCenter exports, MDS logins and zones,
-Unisphere front-end ports, UCS Central), so they cost no call to any source.
+Unisphere front-end ports, UCS Central, PowerFlex, OpenShift), so they cost no call to any source.
 
 Page: **Health checks** (`/checks`). API: `GET /api/checks`,
 `GET /api/checks/{id}?ignored=1&q=&offset=&limit=`. MCP tool: `health_checks`.
@@ -26,6 +26,14 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks`,
 | cluster_datastore_partial | warning | datastore in use in a cluster but not seen by every host of it (vMotion/HA) |
 | cluster_rdm_partial | warning | RDM not seen by every host of the VM's cluster |
 | ucs_fi_fabric_mismatch | warning | vHBA on FI A logging in to fabric B (or the reverse) |
+| volume_two_owners | critical | one PowerFlex volume, PowerMax device or NetApp LUN bound by PVs in two OpenShift clusters, or by a PV and an ESXi datastore or RDM (needs OpenShift) |
+| pflex_unmapped_in_use | warning | PowerFlex volume ESXi uses (datastore, RDM, or hosts see it) that PowerFlex maps to no SDC (needs PowerFlex) |
+
+Two owners is data corruption: neither side knows the other. A Released PV
+counts too (a Delete policy would remove the volume under the other owner).
+One case is fine: CSI PowerMax in vSphere mode gives the OpenShift node VM the
+PV as an RDM. Ignore that finding. The finding charges the array or system
+(Data protection, critical), so Health and Home list it.
 
 A check whose data is missing (no switches, no zoneset, no UCS) shows as not
 checked, with what it needs.

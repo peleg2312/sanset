@@ -576,6 +576,17 @@ func (e *Estate) MDS(i int) http.Handler {
 						"description": "", "hw_addr": "", "port_mode": "F", "trunk_mode": "off", "fcot_type": "short wave laser", "beacon": "off"}
 					rows = append(rows, row)
 				}
+				// Two trunking port channels to the rest of the fabric (ISLs):
+				// every switch carries transit lanes, which impact flags.
+				for pc := 1; pc <= islPortChannels; pc++ {
+					c := float64(now) * (1 + noise(name+"pc", int64(pc)))
+					rows = append(rows, map[string]any{"interface": fmt.Sprintf("port-channel%d", pc), "state": "up", "port_vsan": 1, "admin_mode": "E", "oper_mode": "TE",
+						"oper_speed": "128 Gbps", "port_wwn": fmt.Sprintf("24:%02x:00:3a:9c:%02x:00:01", pc, i),
+						"rx_rate_bytes_ps": int64(2e9 * noise(name+"pc", now/300)), "tx_rate_bytes_ps": int64(2e9 * noise(name+"pct", now/300)),
+						"rx_frames": int64(c * 40), "tx_frames": int64(c * 40), "rx_bytes": int64(c * 80000), "tx_bytes": int64(c * 80000),
+						"rx_invalid_crc": 0, "rx_error_frames": 0, "tx_error_frames": 0, "rx_discard_frames": 0, "tx_discard_frames": 0,
+						"port_mode": "TE", "trunk_mode": "on"})
+				}
 				body = map[string]any{"TABLE_interface": map[string]any{"ROW_interface": rows}}
 			case "show interface counters detailed":
 				var rows []any
@@ -947,16 +958,15 @@ func (e *Estate) OpenShift(idx int) http.Handler {
 	}
 	var pvs []pv
 	for p := 0; p < e.Scale.PVsPerOCP; p++ {
-		a := (idx*7 + p) % len(e.ArrayIDs)
-		devs := e.ByArray[a]
-		d := devs[(p*31+idx)%len(devs)]
-		x := pv{name: fmt.Sprintf("pvc-%d-%05d", idx, p), ns: fmt.Sprintf("ns%03d", p%300), claim: fmt.Sprintf("data-%05d", p), phase: "Bound",
-			driver: "csi-powermax.dellemc.com", handle: fmt.Sprintf("csi-ocp%d-pmax-%08x-%s-%s", idx, p, e.ArrayIDs[a], d.ID)}
-		if p%4 == 0 {
-			x.driver, x.handle = "csi-vxflexos.dellemc.com", fmt.Sprintf("7b2f7c3a%08x-4a1b%04x%08x", p%e.Scale.PowerFlex+1, p%e.Scale.PowerFlex, p%e.Scale.PFVolumes+1)
-		}
-		switch p % 10 {
-		case 3, 7: // Trident on ONTAP: ontap-san with NVMe/TCP, or ontap-nas
+		x := pv{name: fmt.Sprintf("pvc-%d-%05d", idx, p), ns: fmt.Sprintf("ns%03d", p%300), claim: fmt.Sprintf("data-%05d", p), phase: "Bound"}
+		switch ocpBackend(p) { // placeOCP chose the device or volume
+		case "pmax":
+			d := e.ocpDev[idx][p]
+			x.driver, x.handle = "csi-powermax.dellemc.com", fmt.Sprintf("csi-ocp%d-pmax-%08x-%s-%s", idx, p, e.ArrayIDs[d.Array], d.ID)
+		case "pflex":
+			r := e.ocpPF[idx][p]
+			x.driver, x.handle = "csi-vxflexos.dellemc.com", PFSystemID(r.sys)+"-"+PFVolumeID(r.sys, r.vol)
+		case "trident": // Trident on ONTAP: ontap-san with NVMe/TCP, or ontap-nas
 			uuid := fmt.Sprintf("%08x-%04x-4%03x-8%03x-%012x", idx, p/65536, p%4096, idx, p)
 			x.driver, x.handle = "csi.trident.netapp.io", "pvc-"+uuid
 			x.attrs = map[string]string{"backendUUID": fmt.Sprintf("0d6f9b3e-0000-4000-8000-%012x", idx), "name": x.handle,

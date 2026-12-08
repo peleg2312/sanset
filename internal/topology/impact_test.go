@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
@@ -16,7 +17,10 @@ import (
 // mds-b2); its array ports sit on the core switches mds-a1 and mds-b1, behind
 // an ISL. vm-pm is on a PowerMax device, vm-na on a NetApp LUN. esx2 has an
 // HBA on fabric A only and runs vm-pf, whose datastore is on PowerFlex (IP).
-func impactEstate(t *testing.T) *Snapshot {
+func impactEstate(t *testing.T) *Snapshot { t.Helper(); return impactEstateWith(t, nil) }
+
+// impactEstateWith lets a test change the switches before the build.
+func impactEstateWith(t *testing.T, edit func([]*mds.Inventory) []*mds.Inventory) *Snapshot {
 	t.Helper()
 	const (
 		arr   = "000120000001"
@@ -56,6 +60,9 @@ func impactEstate(t *testing.T) *Snapshot {
 		{Switch: "mds-b1", Fabric: "B", ZonesRead: true, Zones: zB,
 			Logins: []mds.Login{login("fc9/1", tB1), login("fc9/2", tB2), login("fc9/3", nB)}},
 		{Switch: "mds-b2", Fabric: "B", ZonesRead: true, Zones: zB, Logins: []mds.Login{login("fc1/1", h1b)}},
+	}
+	if edit != nil {
+		fab = edit(fab)
 	}
 	pm := &unisphere.Inventory{Source: "u4p", Arrays: []unisphere.ArrayInventory{{Array: arr,
 		Volumes: []unisphere.Volume{{ID: "00001", NAA: pmDev, SGs: []string{"SG1"}}},
@@ -174,4 +181,39 @@ func same(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// A core switch that only carries ISLs: no lane has an end on it, so the
+// answer counts no VM, but it says so and how many HBAs cross some ISL.
+func TestImpactTransit(t *testing.T) {
+	isl := func(name string) mds.Port { return mds.Port{Name: name, State: "up", Mode: "TE"} }
+	s := impactEstateWith(t, func(f []*mds.Inventory) []*mds.Inventory {
+		f[0].Ports = []mds.Port{isl("port-channel1"), {Name: "fc9/1", State: "up", Mode: "F"}}
+		f[1].Ports = []mds.Port{isl("port-channel1")}
+		return append(f, &mds.Inventory{Switch: "mds-a3", Fabric: "A", Ports: []mds.Port{isl("port-channel1"), isl("port-channel2"), {Name: "fc1/1", State: "down", Mode: "F"}}})
+	})
+	ctx := context.Background()
+	im, err := s.Impact(ctx, "switch", "mds-a3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(im.LoseAccess)+len(im.LoseRedundancy) != 0 || im.Transit == nil || im.Transit.ISLPorts != 2 || im.Transit.Crossing != 1 ||
+		!strings.Contains(im.Transit.Note, "not counted") {
+		t.Fatalf("core switch: %+v %+v", im, im.Transit)
+	}
+	// An edge switch with an ISL whose own HBA is the only one crossing: every
+	// lane has an end on it, nothing can pass through unseen.
+	im, _ = s.Impact(ctx, "switch", "mds-a2")
+	if len(im.LoseRedundancy) != 2 || im.Transit != nil {
+		t.Errorf("edge switch: %+v %+v", im, im.Transit)
+	}
+	// An ISL port alone; an F port and a whole fabric are not transit.
+	if im, _ = s.Impact(ctx, "port", "mds-a1/port-channel1"); im.Transit == nil || im.Transit.Switches[0] != "mds-a1/port-channel1" {
+		t.Errorf("ISL port: %+v", im.Transit)
+	}
+	for _, e := range []Element{{"port", "mds-a1/fc9/1"}, {"fabric", "A"}, {"switch", "mds-b1"}} {
+		if im, err := s.ImpactMany(ctx, []Element{e}); err != nil || im.Transit != nil {
+			t.Errorf("%v: transit %+v %v", e, im.Transit, err)
+		}
+	}
 }

@@ -42,6 +42,8 @@ cache (same key, same loader), so a warm page costs the score nothing.
 | Host | its HBA link is a congestion culprit, has a weak optic, or is down | Performance / Components | as for the switch; link down warn | Congestion, Optics, Fabric |
 | Host | slow VMs with nothing slow on the array (the estate's "host side" cause) | Performance | crit at 5+ VMs, else warn | Estate |
 
+| PowerMax, PowerFlex, NetApp | storage setup checks: two owners on one volume; PowerFlex volume ESXi uses mapped to no SDC | Data protection (two owners, so Home lists it); Configuration | the check's own | Health checks |
+
 Fabric-wide findings (zones) and findings about array ports are not scored on an object.
 
 ## Uncertain

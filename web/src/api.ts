@@ -169,6 +169,7 @@ export const issueText: Record<string, string> = {
   hba_not_zoned: "HBA in no active zone",
   zone_member_unresolved: "Zone member without a pWWN",
   powerflex_volume_unmapped: "PowerFlex volume mapped to no SDC",
+  powerflex_unmapped_in_use: "PowerFlex volume ESXi uses, mapped to no SDC",
   pv_unbound: "Released OpenShift PV still holding storage",
   single_fabric: "VM with storage on one fabric only",
   zone_member_offline: "Active zone with a member that is logged in nowhere",
@@ -181,7 +182,8 @@ export type FabricOverview = { Switches: Switch[] | null; FIs: FI[] | null };
 export type SwitchDetail = Switch & { PortList: SwitchPort[] | null };
 export type ImpactVM = { VC: string; Name: string; Host: string; Cluster: string; Devices: number };
 export type ImpactCluster = { Cluster: string; LoseAccess: number; LoseRedundancy: number };
-export type Impact = { Target: string; Lanes: number; Unknown: number; LoseAccessCount: number; LoseRedundancyCount: number; LoseAccess: ImpactVM[] | null; LoseRedundancy: ImpactVM[] | null;
+export type ImpactTransit = { Switches: string[]; ISLPorts: number; Crossing: number; Note: string };
+export type Impact = { Target: string; Lanes: number; Unknown: number; Transit?: ImpactTransit | null; LoseAccessCount: number; LoseRedundancyCount: number; LoseAccess: ImpactVM[] | null; LoseRedundancy: ImpactVM[] | null;
   Clusters: ImpactCluster[] | null; Cluster: string; LoseAccessTotal: number; LoseRedundancyTotal: number; AccessOffset: number; RedundancyOffset: number; Limit: number };
 // GET /api/problems: critical issues beyond slow storage (replication, switches, full pools, parts), from the health scores.
 export type Problem = { Rule: string; Category: string; Title: string; Detail: string; Link: string; Objects: string[] | null; Count: number };

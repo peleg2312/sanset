@@ -33,7 +33,9 @@ for it in the Secret named by `password_file`.
 
 The LUN page lists the claims and pods on a device, and the delete check says
 "in use" for any PV on it. `pv_unbound` marks Released or Available PVs that
-still hold a device (reclaim candidates).
+still hold a device (reclaim candidates). The setup check `volume_two_owners`
+flags a volume bound by PVs in two clusters, or by a PV and an ESXi datastore
+or RDM (docs/checks.md).
 
 Check on site: `sanset probe -source ocp-prod` prints, per CSI driver, how many
 PVs resolved to a device.

@@ -56,7 +56,7 @@ func TestCheckPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := func(i int) string { return out.Steps[i].Verdict }
-	if len(out.Steps) != 7 || v(0) != "stop" || v(1) != "safe" || v(2) != "safe" || v(3) != "check" || v(4) != "stop" || v(5) != "unknown" || v(6) != "stop" {
+	if len(out.Steps) != 7 || v(0) != "stop" || v(1) != "check" || v(2) != "check" || v(3) != "check" || v(4) != "stop" || v(5) != "unknown" || v(6) != "stop" {
 		for _, c := range out.Steps {
 			t.Logf("%d %s %s: %s", c.N, c.Text, c.Verdict, c.Finding)
 		}
@@ -64,6 +64,10 @@ func TestCheckPlan(t *testing.T) {
 	}
 	if out.Steps[0].VMsTotal == 0 || !strings.Contains(out.Steps[0].Finding, "vdi-a-") {
 		t.Errorf("mds-a-03 cuts esx-r07-15 (fabric B HBA logged out): %+v", out.Steps[0])
+	}
+	// Every demo switch has ISLs and HBAs zoned across switches: lanes may pass through unseen.
+	if !strings.Contains(out.Steps[1].Finding, "Transit: mds-a-01") {
+		t.Errorf("mds-a-01 carries ISLs: %s", out.Steps[1].Finding)
 	}
 	if !strings.Contains(out.Steps[3].Finding, "esx-r07-15") {
 		t.Errorf("host step should name the host missing a path: %s", out.Steps[3].Finding)

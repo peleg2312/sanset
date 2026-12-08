@@ -52,7 +52,7 @@ var Small = Scale{
 	VCenters: 2, Hosts: 40, VMs: 400, HostsPerCluster: 8, DatastoresPerCluster: 6,
 	RDMVMs: 10, MinRDMs: 20, MaxRDMs: 30, OrphanLUNs: 20,
 	Arrays: 3, Unispheres: 2, Switches: 4, PortsPerSwitch: 48, UCSDomains: 2,
-	PowerFlex: 2, PFVolumes: 10, OCPClusters: 1, PVsPerOCP: 30,
+	PowerFlex: 2, PFVolumes: 20, OCPClusters: 1, PVsPerOCP: 30,
 	SingleFabricHosts: 1, Arias: 1, ONTAPClusters: 2, ONTAPLUNs: 120, FEPortsPerArray: 4, SRPs: 1, LatencyHotSGsPerArray: 1,
 }
 
@@ -103,6 +103,27 @@ type Estate struct {
 	// 1%), keyed vc/name: true is the slow one of the pair, false the
 	// healthy one (Aria latency, whatever their storage group does).
 	Clash map[string]bool
+	// StaleRDMs are VMs (vc/name) with an RDM no host sees; Conflicts are
+	// devices that are both a datastore and an RDM (staleAndConflicts).
+	StaleRDMs, Conflicts []string
+	// TwoOwners are the deliberate volumes with two owners (placeOCP).
+	TwoOwners []OwnerCase
+
+	nextDev []int       // last device number per array
+	ocpDev  [][]*Device // cluster -> PV -> PowerMax device (placeOCP)
+	ocpPF   [][]pfRef   // cluster -> PV -> PowerFlex volume
+}
+
+// newDev adds a PowerMax device on array a in the given storage groups.
+func (e *Estate) newDev(a int, size int64, sgs ...string) *Device {
+	e.nextDev[a]++
+	d := &Device{Array: a, ID: fmt.Sprintf("%05X", e.nextDev[a]), NAA: naa(a, e.nextDev[a]), SizeBytes: size, SGs: sgs}
+	for _, sg := range sgs {
+		e.SGs[a][sg]++
+	}
+	e.Devices = append(e.Devices, d)
+	e.ByArray[a] = append(e.ByArray[a], d)
+	return d
 }
 
 // NetAppNAA is the device id ESXi shows for an ONTAP LUN: 600a0980 and the
@@ -159,6 +180,9 @@ func (e *Estate) sharedSGHot() {
 	}
 }
 
+// islPortChannels is how many ISL port channels every simulated switch has.
+const islPortChannels = 2
+
 // pfOnESXi is how many volumes of each PowerFlex system are datastores on ESXi.
 const pfOnESXi = 10
 
@@ -186,17 +210,8 @@ func New(s Scale, seed uint64) *Estate {
 		}
 		e.FEPorts = append(e.FEPorts, ports)
 	}
-	nextDev := make([]int, s.Arrays)
-	newDev := func(a int, size int64, sgs ...string) *Device {
-		nextDev[a]++
-		d := &Device{Array: a, ID: fmt.Sprintf("%05X", nextDev[a]), NAA: naa(a, nextDev[a]), SizeBytes: size, SGs: sgs}
-		for _, sg := range sgs {
-			e.SGs[a][sg]++
-		}
-		e.Devices = append(e.Devices, d)
-		e.ByArray[a] = append(e.ByArray[a], d)
-		return d
-	}
+	e.nextDev = make([]int, s.Arrays)
+	newDev := e.newDev
 
 	// Hosts in clusters; a cluster lives in one vCenter and on one array.
 	clusterLUNs := map[string][]string{}
@@ -378,10 +393,67 @@ func New(s Scale, seed uint64) *Estate {
 		e.DS[hb.VC] = append(e.DS[hb.VC], dsInfo{Name: d.Name + "-" + ha.VC, NAA: d.NAA, Cluster: "DSC-" + b + "-SH", Size: d.Size})
 		clusterLUNs[b] = append(clusterLUNs[b], d.NAA)
 	}
+	e.staleAndConflicts()
 	for _, h := range e.Hosts {
 		h.LUNs = clusterLUNs[h.Cluster]
 	}
+	e.placeOCP()
 	return e
+}
+
+// staleAndConflicts adds the kuparashit data problems a site has: three
+// VMs keep an RDM to a device no host sees any more (unmasked, in no storage
+// group), and two datastores in use are also an RDM of another VM of the
+// same cluster. VMs with a clash name or their own RDM group are left alone.
+// Draws no random numbers.
+func (e *Estate) staleAndConflicts() {
+	host := map[string]*Host{}
+	for _, h := range e.Hosts {
+		host[h.Name] = h
+	}
+	plain := func(v *VM) bool {
+		_, clash := e.Clash[v.VC+"/"+v.Name]
+		return !clash && !strings.HasPrefix(v.Name, "db") && len(v.RDMs) == 0 && strings.Contains(v.Datastore, "-DS")
+	}
+	n := len(e.VMs)
+	for k := 0; k < 3; k++ {
+		for i := (k + 1) * n / 5; i < n; i++ {
+			if v := e.VMs[i]; plain(v) {
+				d := e.newDev(host[v.Host].Array, 50<<30)
+				v.RDMs = append(v.RDMs, d.NAA)
+				e.StaleRDMs = append(e.StaleRDMs, v.VC+"/"+v.Name)
+				break
+			}
+		}
+	}
+	for k := 0; k < 2; k++ {
+		for i := (2*k + 1) * n / 7; i+1 < n; i++ {
+			v := e.VMs[i]
+			if !plain(v) {
+				continue
+			}
+			// Another plain VM on the same cluster takes v's datastore as an RDM.
+			var naa string
+			for _, d := range e.DS[v.VC] {
+				if d.Name == v.Datastore {
+					naa = d.NAA
+				}
+			}
+			var o *VM
+			for _, w := range e.VMs[i+1:] {
+				if w.VC == v.VC && host[w.Host].Cluster == host[v.Host].Cluster && w.Datastore != v.Datastore && plain(w) {
+					o = w
+					break
+				}
+			}
+			if naa == "" || o == nil {
+				continue
+			}
+			o.RDMs = append(o.RDMs, naa)
+			e.Conflicts = append(e.Conflicts, naa)
+			break
+		}
+	}
 }
 
 // makeClashes renames about 1% of the VMs: in every second vCenter (vc02,

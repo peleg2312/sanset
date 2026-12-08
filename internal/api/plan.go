@@ -581,8 +581,12 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 			if len(im.LoseRedundancy) > 0 {
 				findings = append(findings, fmt.Sprintf("%s to one path during the change.", vmVerb(len(im.LoseRedundancy), "drops", "drop")))
 			}
-			if len(im.LoseAccess)+len(im.LoseRedundancy) == 0 {
+			if len(im.LoseAccess)+len(im.LoseRedundancy) == 0 && im.Transit == nil {
 				findings = append(findings, "No VM path runs through it.")
+			}
+			if im.Transit != nil {
+				worse("check")
+				findings = append(findings, im.Transit.Note)
 			}
 			if im.Unknown > 0 {
 				worse("check")

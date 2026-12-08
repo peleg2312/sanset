@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/peleg2312/sanset/internal/sources/ocp"
@@ -111,5 +112,95 @@ func TestSharedDatastores(t *testing.T) {
 	}
 	if withVMs != 1 || empty != 1 {
 		t.Errorf("shared datastores: %d with VMs, %d empty; want 1 and 1", withVMs, empty)
+	}
+}
+
+// Every OpenShift PV has a volume of its own, except the deliberate
+// two-owner cases: one PowerFlex volume in two clusters, one PowerMax device
+// that is also an ESXi datastore.
+func TestOCPPlacement(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		s    Scale
+		want int
+	}{{"small", Small, 1}, {"full", Full, 2}} {
+		t.Run(c.name, func(t *testing.T) {
+			e := New(c.s, 1)
+			esx := map[string]bool{}
+			for _, dss := range e.DS {
+				for _, d := range dss {
+					esx[d.NAA] = true
+				}
+			}
+			for _, v := range e.VMs {
+				for _, r := range v.RDMs {
+					esx[r] = true
+				}
+			}
+			owners := map[string]int{}
+			shared := 0
+			for idx := range e.ocpDev {
+				for p := range e.ocpDev[idx] {
+					switch ocpBackend(p) {
+					case "pmax":
+						d := e.ocpDev[idx][p]
+						owners[d.NAA]++
+						if esx[d.NAA] {
+							shared++
+						}
+					case "pflex":
+						r := e.ocpPF[idx][p]
+						id := "eui." + PFSystemID(r.sys) + PFVolumeID(r.sys, r.vol)
+						owners[id]++
+						if esx[id] || r.vol < pfOnESXi || r.vol%10 == 0 {
+							t.Errorf("PV %d/%d on volume %d of system %d (ESXi's or unmapped)", idx, p, r.vol, r.sys)
+						}
+					}
+				}
+			}
+			for id, n := range owners {
+				if n > 1 {
+					shared++
+					if !strings.HasPrefix(id, "eui.") {
+						t.Errorf("%s bound by %d PVs", id, n)
+					}
+				}
+			}
+			if shared != c.want || len(e.TwoOwners) != c.want {
+				t.Errorf("%d shared volumes, %d cases; want %d", shared, len(e.TwoOwners), c.want)
+			}
+		})
+	}
+}
+
+// The kuparashit data problems: stale RDMs and datastores that are also an
+// RDM, at both scales, same on every run.
+func TestStaleRDMsAndConflicts(t *testing.T) {
+	for _, s := range []Scale{Small, Full} {
+		e := New(s, 1)
+		if len(e.StaleRDMs) != 3 || len(e.Conflicts) != 2 {
+			t.Fatalf("%d stale RDMs, %d conflicts", len(e.StaleRDMs), len(e.Conflicts))
+		}
+		seen := map[string]bool{}
+		for _, h := range e.Hosts {
+			for _, l := range h.LUNs {
+				seen[l] = true
+			}
+		}
+		for _, v := range e.VMs {
+			for _, k := range e.StaleRDMs {
+				if v.VC+"/"+v.Name == k && seen[v.RDMs[len(v.RDMs)-1]] {
+					t.Errorf("%s: its stale RDM is seen by a host", k)
+				}
+			}
+		}
+		for _, c := range e.Conflicts {
+			if !seen[c] {
+				t.Errorf("conflict %s seen by no host", c)
+			}
+		}
+		if again := New(s, 1); again.StaleRDMs[0] != e.StaleRDMs[0] || again.Conflicts[1] != e.Conflicts[1] {
+			t.Error("not deterministic")
+		}
 	}
 }

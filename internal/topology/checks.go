@@ -17,13 +17,14 @@ import (
 // Check is one rule.
 type Check struct {
 	ID       string
-	Area     string // hosts, zoning, vmware, ucs
+	Area     string // hosts, zoning, vmware, ucs, storage
 	Title    string // what a finding means, short
 	Severity string // crit, warn, info
 	Why      string // why it matters
 	Fix      string // what to do
 	// sql returns (object, detail, refs) rows; refs is space-separated change refs.
-	// needs: "fabric" (switches polled), "zones" (some zoneset read), "two" (both fabrics polled), "ucs", "pmax".
+	// needs: "fabric" (switches polled), "zones" (some zoneset read), "two" (both fabrics polled), "ucs", "pmax",
+	// "ocp" (an OpenShift cluster read), "pflex" (a PowerFlex system read).
 	sql   string
 	needs string
 }
@@ -162,6 +163,37 @@ WHERE s.k > 0 AND s.k < cl.n`},
 		sql: `SELECT u.wwpn, 'vHBA ' || COALESCE(u.vhba, '') || ' of ' || COALESCE(u.profile, '') || ' is on FI ' || u.fi || ' but logs in to fabric ' || w.fabric || ' (' || w.switch || ' ' || w.port || ')',
   'wwpn:' || u.wwpn || ' fi:' || u.domain || '/' || u.fi
 FROM ucs_vhbas u JOIN wwpn_hop w ON w.wwpn = u.wwpn WHERE upper(u.fi) IN ('A', 'B') AND upper(w.fabric) IN ('A', 'B') AND upper(u.fi) <> upper(w.fabric)`},
+	{ID: "volume_two_owners", Area: "storage", Severity: "crit", needs: "ocp",
+		Title: "Two owners write to one volume",
+		Why: "One PowerFlex volume, PowerMax device or NetApp LUN is bound by PVs in two OpenShift clusters, or by a PV and an ESXi datastore or RDM. " +
+			"Neither side knows the other: both write, and the data is corrupted. A Released PV with a Delete policy can also delete the volume under the other owner.",
+		Fix: "Find the real owner and take the volume away from the other (delete its PV object with Retain, or unmount the datastore). " +
+			"If the RDM VM is the OpenShift node itself (CSI PowerMax in vSphere mode), it is one owner: ignore the finding.",
+		sql: `WITH o AS (SELECT CASE WHEN pflex_volume IS NOT NULL THEN 'p' || pflex_volume ELSE 'l' || lun_id END k, cluster, name, phase, lun_id, pflex_volume
+  FROM ocp_pvs WHERE lun_id IS NOT NULL OR pflex_volume IS NOT NULL),
+g AS (SELECT k, max(lun_id) lun, max(pflex_volume) pfv, count(DISTINCT cluster) nc,
+  group_concat(cluster || ' ' || name || CASE WHEN COALESCE(phase, 'Bound') NOT IN ('', 'Bound') THEN ' (' || phase || ')' ELSE '' END, ', ') pvs,
+  replace(group_concat(DISTINCT 'ocp:' || cluster), ',', ' ') ocp FROM o GROUP BY k),
+u AS (SELECT g.*, l.naa,
+  (SELECT group_concat(c.name || '/' || d.name, ', ') FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = l.naa) ds,
+  (SELECT group_concat(n, ', ') FROM (SELECT c.name || '/' || v.name n FROM vm_rdms r JOIN vms v ON v.id = r.vm_id JOIN vcenters c ON c.id = v.vc_id
+     WHERE r.lun_id = l.id ORDER BY 1 LIMIT 4)) rdm,
+  (SELECT m.array || ' ' || m.dev_id FROM pmax_volumes m WHERE m.lun_id = l.id ORDER BY m.id LIMIT 1) pm,
+  (SELECT n.cluster || ' ' || n.svm || '/' || n.volume || '/' || n.name FROM ontap_luns n WHERE n.lun_id = l.id ORDER BY n.id LIMIT 1) na
+  FROM g LEFT JOIN luns l ON l.id = g.lun)
+SELECT COALESCE(p.system || '/' || p.name, u.pm, u.na, u.naa),
+  CASE WHEN u.nc > 1 THEN u.nc || ' OpenShift clusters' ELSE 'OpenShift and ESXi' END || ': PVs ' || u.pvs ||
+  COALESCE('; datastore ' || u.ds, '') || COALESCE('; RDM of ' || u.rdm, ''),
+  trim(COALESCE('lun:' || u.naa, '') || ' ' || u.ocp || COALESCE(' pflex:' || p.system, '') ||
+  COALESCE(' array:' || substr(u.pm, 1, instr(u.pm, ' ') - 1), '') || COALESCE(' ontap:' || substr(u.na, 1, instr(u.na, ' ') - 1), ''))
+FROM u LEFT JOIN pflex_volumes p ON p.id = u.pfv
+WHERE u.nc > 1 OR u.ds IS NOT NULL OR u.rdm IS NOT NULL`},
+	{ID: "pflex_unmapped_in_use", Area: "storage", Severity: "warn", needs: "pflex",
+		Title: "PowerFlex volume ESXi uses is mapped to no SDC",
+		Why: "ESXi lists the volume as a datastore, an RDM or a device it sees, but PowerFlex reports no SDC mapping. " +
+			"Either the hosts lost it (their VMs cannot write) or the mapping was removed by mistake. It is not free space: do not delete it.",
+		Fix: "Check the volume's SDC mappings on the PowerFlex gateway and the hosts' paths; map it back, or unmount it on ESXi first.",
+		sql: `SELECT i.object, i.detail, 'lun:' || i.object FROM issues i WHERE i.kind = 'powerflex_unmapped_in_use'`},
 }
 
 const checksSchema = `
@@ -174,7 +206,7 @@ CREATE TABLE check_runs (check_id TEXT PRIMARY KEY, ran INTEGER NOT NULL, note T
 // runChecks stores every finding of this build, first seen now. recordChanges
 // later carries first_seen over from the previous build.
 func runChecks(w *writer, at string) {
-	var nSw, nFab, nZones, nUCS, nPorts int
+	var nSw, nFab, nZones, nUCS, nPorts, nOCP, nPF int
 	q := func(sql string, dst *int) {
 		if w.err == nil {
 			w.err = w.tx.QueryRowContext(w.ctx, sql).Scan(dst)
@@ -185,6 +217,8 @@ func runChecks(w *writer, at string) {
 	q("SELECT count(*) FROM switches WHERE zones_read = 1", &nZones)
 	q("SELECT count(*) FROM ucs_vhbas", &nUCS)
 	q("SELECT count(*) FROM pmax_ports", &nPorts)
+	q("SELECT count(*) FROM ocp_clusters", &nOCP)
+	q("SELECT count(*) FROM pflex_volumes", &nPF)
 	for _, c := range Checks {
 		ran, note := true, ""
 		switch c.needs {
@@ -198,6 +232,10 @@ func runChecks(w *writer, at string) {
 			ran, note = nUCS > 0 && nSw > 0, "needs UCS Central and MDS switches"
 		case "pmax":
 			ran, note = nPorts > 0 && nZones > 0, "needs Unisphere front-end ports and zones"
+		case "ocp":
+			ran, note = nOCP > 0, "needs an OpenShift cluster"
+		case "pflex":
+			ran, note = nPF > 0, "needs a PowerFlex system"
 		}
 		if ran {
 			note = ""

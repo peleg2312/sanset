@@ -164,5 +164,16 @@ func (e *Estate) reclaimCases() {
 		pf.Volumes = append(pf.Volumes,
 			powerflex.Volume{ID: base, Name: "vol_old_migration", SizeInKb: 2 << 30, PoolID: pf.Pools[0].ID, VolumeType: "ThinProvisioned", VTree: "77" + base[2:]},
 			powerflex.Volume{ID: snap, Name: "vol_old_migration_snap1", SizeInKb: 2 << 30, PoolID: pf.Pools[0].ID, VolumeType: "Snapshot", Ancestor: base, VTree: "77" + base[2:]})
+		// Fault: a volume ESXi hosts still see whose SDC mappings were
+		// removed by mistake. A risk, not free space.
+		if len(e.Exports) > 0 && len(e.Exports[0].ESX) > 0 {
+			lost := fmt.Sprintf("%08x%08x", h32("esx"), h32("lost_mapping"))
+			pf.Volumes = append(pf.Volumes, powerflex.Volume{ID: lost, Name: "vol_lost_mapping", SizeInKb: 1 << 30, PoolID: pf.Pools[0].ID, VolumeType: "ThinProvisioned", VTree: "77" + lost[2:]})
+			ex := e.Exports[0]
+			name := sortedKeys(ex.ESX)[0]
+			h := ex.ESX[name]
+			h.LUNs = append(h.LUNs, "eui."+pf.SystemID+lost)
+			ex.ESX[name] = h
+		}
 	}
 }

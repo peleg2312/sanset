@@ -19,6 +19,22 @@ type Impact struct {
 	Lanes                      int // VM-device-HBA lanes the element cuts or weakens
 	LoseAccess, LoseRedundancy []ImpactVM
 	Unknown                    int // lanes SANset cannot judge (HBA or zoning not known)
+	// Transit is set when a switch or port taken down carries ISLs: lanes
+	// that only pass through it are not counted (see transit).
+	Transit *Transit `json:",omitempty"`
+}
+
+// Transit says what an impact answer leaves out for ISLs. SANset reads no
+// FSPF routes or ISL peers, so it cannot tell which lanes cross a switch
+// when neither the host HBA nor the array port logs in to it.
+type Transit struct {
+	Switches []string // switches (or switch/port for an ISL port) taken down that carry ISLs
+	ISLPorts int      // E/TE ports and port channels on them
+	// Crossing: host HBAs on the same fabric, not on a switch taken down,
+	// zoned to an array port on another switch also not taken down. Some or
+	// all of them may route through it.
+	Crossing int
+	Note     string
 }
 
 // ImpactVM is one affected VM.
@@ -330,6 +346,9 @@ func (s *Snapshot) ImpactMany(ctx context.Context, elems []Element) (*Impact, er
 	if err := s.impactUnknown(ctx, im, kinds, b.fabrics); err != nil {
 		return nil, err
 	}
+	if im.Transit, err = s.transit(ctx, d, b); err != nil {
+		return nil, err
+	}
 	if len(hosts) == 0 {
 		return im, nil
 	}
@@ -505,6 +524,83 @@ FROM vms v JOIN vcenters c ON c.id = v.vc_id WHERE v.id IN (SELECT value FROM js
 		}
 	}
 	return im, nil
+}
+
+// islModes are the port modes of a link between two switches.
+const islModes = "('E', 'TE')"
+
+// transit reports the ISLs on the switches and ports taken down. A lane is
+// placed only by where its two ends log in, so a core switch that only
+// carries ISL traffic would look like "nothing breaks". SANset does not read
+// FSPF routes or ISL peers (show fspf, show topology), so it does not guess
+// which lanes cross it: it says they are not counted, and how many host
+// HBAs reach their array ports over some ISL. Nil when no ISL is down, the
+// whole fabric is, or no lane has both ends on other switches (then none
+// can only pass through).
+func (s *Snapshot) transit(ctx context.Context, d *down, b *impactBase) (*Transit, error) {
+	tr := &Transit{}
+	fabrics := map[string]bool{}
+	for sw := range d.switches {
+		var n int
+		var fab string
+		if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM switch_ports WHERE switch = ?1 AND upper(COALESCE(mode, '')) IN `+islModes+`),
+ (SELECT fabric FROM switches WHERE name = ?1)`, sw).Scan(&n, &fab); err != nil {
+			return nil, err
+		}
+		if n > 0 && !d.fabrics[fab] {
+			tr.Switches = append(tr.Switches, sw)
+			tr.ISLPorts += n
+			fabrics[fab] = true
+		}
+	}
+	for p := range d.ports {
+		sw, port, _ := strings.Cut(p, "/")
+		if d.switches[sw] {
+			continue
+		}
+		var isl int
+		var fab string
+		err := s.db.QueryRowContext(ctx, `SELECT count(*), COALESCE((SELECT fabric FROM switches WHERE name = ?1), '') FROM switch_ports
+WHERE switch = ?1 AND port = ?2 AND upper(COALESCE(mode, '')) IN `+islModes, sw, port).Scan(&isl, &fab)
+		if err != nil {
+			return nil, err
+		}
+		if isl > 0 && !d.fabrics[fab] {
+			tr.Switches = append(tr.Switches, p)
+			tr.ISLPorts++
+			fabrics[fab] = true
+		}
+	}
+	if len(tr.Switches) == 0 {
+		return nil, nil
+	}
+	sort.Strings(tr.Switches)
+	downSw := func(sw string) bool { return d.switches[sw] }
+	for w := range b.hbaHost {
+		h, ok := b.hop[w]
+		if !ok || !fabrics[h[0]] || downSw(h[1]) {
+			continue
+		}
+		for _, t := range b.zoned[w] {
+			if th, ok := b.hop[t.WWPN]; ok && th[0] == h[0] && th[1] != h[1] && !downSw(th[1]) {
+				tr.Crossing++
+				break
+			}
+		}
+	}
+	if tr.Crossing == 0 {
+		// Every lane on this fabric has an end on a switch taken down, or
+		// both ends on one switch: none can only pass through.
+		return nil, nil
+	}
+	what := "carries"
+	if len(tr.Switches) > 1 {
+		what = "carry"
+	}
+	tr.Note = fmt.Sprintf("Transit: %s %s %d ISL port%s. Lanes that only pass through (neither the host HBA nor the array port on it) are not counted: SANset does not read FSPF routes.",
+		strings.Join(tr.Switches, ", "), what, tr.ISLPorts, map[bool]string{true: "", false: "s"}[tr.ISLPorts == 1])
+	tr.Note += fmt.Sprintf(" %d host HBAs on this fabric reach array ports on another switch; check which of them route through it (show fspf internal route).", tr.Crossing)
+	return tr, nil
 }
 
 // impactUnknown counts the FC lanes SANset cannot judge for these kinds.

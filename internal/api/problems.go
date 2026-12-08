@@ -49,12 +49,13 @@ func homeProblem(d HealthDeduction) bool {
 
 // ruleTitle names a group of objects with the same problem.
 var ruleTitle = map[string]string{
-	"pool_runway": "Pools full or filling up",
-	"srdf":        "SRDF problems",
-	"snapmirror":  "SnapMirror problems",
-	"snapshots":   "Snapshot problems",
-	"optics":      "Optics below their alarm level",
-	"stress_pool": "Pools rebuilding",
+	"pool_runway":             "Pools full or filling up",
+	"srdf":                    "SRDF problems",
+	"snapmirror":              "SnapMirror problems",
+	"snapshots":               "Snapshot problems",
+	"optics":                  "Optics below their alarm level",
+	"stress_pool":             "Pools rebuilding",
+	"check:volume_two_owners": "Volumes with two owners (data corruption risk)",
 }
 
 // buildProblems groups the critical deductions of set by rule. Pure, for tests.

@@ -23,7 +23,7 @@ const example = (e: string, label: string) => {
 
 // What the first word of a risk example names, by risk kind.
 const exampleObj: Record<string, "host" | "lun" | "vm"> = {
-  hba_not_logged_in: "host", hba_not_zoned: "host", rdm_no_hosts: "lun", lun_conflict: "lun", path_host_blind: "vm",
+  hba_not_logged_in: "host", hba_not_zoned: "host", rdm_no_hosts: "lun", lun_conflict: "lun", powerflex_unmapped_in_use: "lun", path_host_blind: "vm",
 };
 const objTo = (kind: "host" | "lun" | "vm", name: string) =>
   kind === "lun" ? `/luns/${enc(name)}` : kind === "host" ? `/vms${qs({ view: "hosts", q: name })}` : `/vms${qs({ q: name })}`;

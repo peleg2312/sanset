@@ -337,7 +337,7 @@ func nullInt(v sql.NullInt64) *int64 {
 }
 
 // riskKinds are the build issues shown as topology risks, in page order.
-var riskKinds = []string{"hba_not_logged_in", "zone_member_unresolved", "hba_not_zoned", "rdm_no_hosts", "lun_conflict", "path_host_blind"}
+var riskKinds = []string{"hba_not_logged_in", "zone_member_unresolved", "hba_not_zoned", "rdm_no_hosts", "lun_conflict", "powerflex_unmapped_in_use", "path_host_blind"}
 
 func (s *Snapshot) risks(ctx context.Context) ([]Risk, bool, error) {
 	var out []Risk

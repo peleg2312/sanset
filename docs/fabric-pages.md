@@ -18,5 +18,14 @@
   ""): only a host reboot takes them down. At full scale a whole-fabric
   answer takes about 0.3 s.
 
-Not covered: ISL transit switches (a switch only in the middle of a lane is
-not seen), and per-flow I/O (needs MDS SAN analytics).
+Transit: a lane is placed by where its two ends log in. SANset reads no FSPF
+routes or ISL peers, so it does not know which ISLs a lane crosses. When a
+switch (or ISL port) taken down has E/TE ports, and some host HBA on that
+fabric reaches its array ports on another switch with neither end on it, the
+answer says "Check first: transit lanes are not counted" with that HBA count
+(`Transit` in the answer; the change plan says "check"). If every lane has an
+end on the switch, nothing can pass through unseen and no warning shows.
+Modelling routes would need `show fspf internal route` or `show topology` per
+switch; not read today.
+
+Not covered: per-flow I/O (needs MDS SAN analytics).

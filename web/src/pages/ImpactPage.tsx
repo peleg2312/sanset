@@ -202,15 +202,19 @@ export function ImpactPage() {
   const hosts = [...new Set(losers.map((v) => v.Host))];
   const none = safe && d.LoseRedundancyCount === 0;
   const portish = kind === "port" || kind === "arrayport" || kind === "director";
-  const tone = !safe ? "crit" : none && portish ? "unk" : "ok";
+  // A switch or ISL port that carries transit traffic: lanes passing through are not counted, so never "safe".
+  const transit = d.Transit ?? null;
+  const tone = !safe ? "crit" : transit || (none && portish) ? "unk" : "ok";
   const verdict = !safe && kind === "host" ? `${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} stop unless moved first`
     : !safe ? `Not safe: ${num(d.LoseAccessCount)} VM${d.LoseAccessCount === 1 ? "" : "s"} lose all paths`
+    : transit ? (none ? "Check first: transit switch, lanes crossing it are not counted" : "Check first: every counted VM keeps a path, transit lanes are not counted")
     : none ? (portish ? "No ESXi host uses this port" : "Safe: no VM uses it")
     : "Safe: every VM keeps a path";
   const why = !safe && kind === "host"
     ? `They run on this host${hit.length ? ` (${hit.map((c) => c.Cluster || "no cluster").join(", ")})` : ""}. vMotion them off before the change; RDM VMs need a host that sees the same LUNs.`
     : !safe
     ? `${hosts.length ? `On ${hosts.length > 3 ? `${hosts.length} hosts` : hosts.join(", ")}${d.LoseAccessTotal > losers.length ? " and more" : ""}` : ""}${hit.length ? ` in ${hit.length > 2 ? `${hit.length} clusters` : hit.map((c) => c.Cluster || "no cluster").join(", ")}` : ""}. Fix them first; everything else keeps a path.`
+    : none && transit ? "No host HBA or array port logs in to it."
     : none ? (portish ? "No VM lane uses it: no ESXi HBA on it, and none zoned to it." : "No VM has a path through it.")
     : `${num(d.LoseRedundancyCount)} VMs run on fewer paths until it is back.`;
   return (
@@ -223,6 +227,7 @@ export function ImpactPage() {
           <h2>{verdict}</h2>
           <p>
             {why}
+            {transit && ` ${transit.Note}`}
             {d.Unknown > 0 && ` ${num(d.Unknown)} lanes ${kind === "fi" ? "are on HBAs no polled UCS domain reports" : kind === "arrayport" || kind === "director" ? "are on a fabric whose zoning SANset did not read" : "are on HBAs not seen on a polled switch"} and are not judged.`}
           </p>
         </div>

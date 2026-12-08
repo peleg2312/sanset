@@ -16,24 +16,29 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 
 | # | Item | Why |
 |---|---|---|
-| 4 | Flag one PowerFlex volume bound by PVs in two OpenShift clusters | On a real site that is data corruption |
-| 5 | Impact: switches that only carry ISL transit | A core switch reboot is under-counted when neither end sits on it |
 | 6 | Impact: PowerFlex SDS or gateway down | PowerFlex VMs have no maintenance answer |
 | 7 | A list of every ONTAP volume (not only the ones Reclaim flags) | NetApp search hits with no ESXi device have no full page |
 | 8 | NetApp FC LIF WWPNs from Harvest | LIF to cluster link now comes from LUNs on the same HBA |
 | 9 | ONTAP snapshot count per LUN volume in the delete check | Today listed under "Not checked" |
-| 10 | Unmapped PowerFlex volumes ESXi still uses: show as a risk | Today they just drop out of Reclaim |
 | 11 | I/O size and read/write mix per storage group and LUN | Explains "slow but not busy" cases |
-| 12 | sansim: same-named VMs across vCenters, stale RDMs, LUN conflicts | The audit could not test these paths |
 
 ## Later
 
 - Morning brief (the daily report covers most of it).
 - MDS OBFL history, FPIN and port-monitor trips (need probe output first, docs/congestion.md).
+- Transit lanes in impact: read `show fspf internal route` or `show topology` per switch (probe first).
 - PowerMax write pending and SRDF/S cost in the slow-VM diagnosis; ESXi DAVG/KAVG.
 
 ## Done
 
+- 2026-12-08, storage owners and transit:
+  - #4 Setup check `volume_two_owners` (critical): one volume bound by PVs in two OpenShift clusters, or by a PV
+    and an ESXi datastore or RDM. Charged to the array (Data protection), so Health and Home list it.
+  - #5 Impact on a switch or ISL port with E/TE ports says "transit lanes are not counted" when some HBA reaches
+    its array ports with neither end on it. SANset reads no FSPF routes, so it does not guess (docs/fabric-pages.md).
+  - #10 PowerFlex volumes ESXi uses but mapped to no SDC: risk `powerflex_unmapped_in_use` on Reclaim, and a check.
+  - #12 sansim: every PV has its own volume (was 44 PVs on one); two planted two-owner cases, 3 stale RDMs,
+    2 LUN conflicts, ISL port channels. Tests keep same-named VMs apart through the real Aria collector.
 - 2026-12-08, PR "Day-one audit fixes":
   - Reclaim and the LUN delete check never call used, replicated (SRDF, SnapMirror) or snapshot storage safe.
     Shared datastores are judged once across vCenters. The headline leads with space back (allocated), not provisioned.

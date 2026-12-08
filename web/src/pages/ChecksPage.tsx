@@ -8,7 +8,7 @@ import { Failed, Loading } from "../components/Status";
 import { when } from "../components/ChangeList";
 import { Purpose } from "../components/Purpose";
 
-const areas: [string, string][] = [["hosts", "Hosts and HBAs"], ["zoning", "Zoning"], ["vmware", "VMware"], ["ucs", "UCS"]];
+const areas: [string, string][] = [["hosts", "Hosts and HBAs"], ["zoning", "Zoning"], ["vmware", "VMware"], ["ucs", "UCS"], ["storage", "Storage and OpenShift"]];
 const PAGE = 25;
 const sevRank: Record<string, number> = { crit: 0, warn: 1, info: 2 };
 
@@ -38,7 +38,7 @@ export function ChecksPage() {
   return (
     <>
       <div className="st-head">
-        <div><h1 title="Checked on every topology build from vCenter exports, MDS logins and zones, Unisphere and UCS Central">Setup checks<small>{num(d.Passing)} of {num(ran)} pass · {num(d.Open)} open finding{d.Open === 1 ? "" : "s"}{d.Ignored ? ` · ${num(d.Ignored)} ignored` : ""}</small></h1><Purpose /></div>
+        <div><h1 title="Checked on every topology build from vCenter exports, MDS logins and zones, Unisphere, UCS Central, PowerFlex and OpenShift">Setup checks<small>{num(d.Passing)} of {num(ran)} pass · {num(d.Open)} open finding{d.Open === 1 ? "" : "s"}{d.Ignored ? ` · ${num(d.Ignored)} ignored` : ""}</small></h1><Purpose /></div>
       </div>
       <div className="st-kpis">
         {(["crit", "warn", "info"] as const).map((sev) => {
@@ -193,7 +193,7 @@ function CheckDetail({ c }: { c: CheckRow }) {
 }
 
 function objectLink(fd: Finding): string {
-  for (const pre of ["vm:", "host:", "lun:", "ds:", "switch:"]) {
+  for (const pre of ["vm:", "host:", "lun:", "ds:", "switch:", "ocp:"]) {
     const r = (fd.Refs ?? []).find((x) => x.startsWith(pre));
     if (r) return changeRefLink(r);
   }

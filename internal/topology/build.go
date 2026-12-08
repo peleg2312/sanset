@@ -894,17 +894,47 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 				}
 				w.exec("INSERT OR IGNORE INTO pflex_maps(volume,sdc,ip,os) VALUES(?,?,?,?)", next, name, s.IP, s.OS)
 			}
-			if len(v.SDCs) == 0 {
+			if len(v.SDCs) == 0 && lun == nil {
 				w.issue("powerflex_volume_unmapped", "", inv.System+"/"+v.Name, "volume is mapped to no SDC (reclaim candidate)")
 			}
 		}
 	}
+	unmappedInUse(w)
 	for id, n := range bare {
 		if n > 1 {
 			delete(rows, id)
 		}
 	}
 	return rows
+}
+
+// unmappedInUse sorts the unmapped PowerFlex volumes ESXi knows: one that
+// hosts still see, or a datastore or RDM names, is a risk (the hosts lost it,
+// or the mapping was removed by mistake), not a reclaim candidate.
+func unmappedInUse(w *writer) {
+	rows := w.read(`SELECT p.system, p.name, l.naa, l.datastore_count, l.rdm_vm_count, l.host_count,
+ COALESCE((SELECT group_concat(c.name || '/' || d.name, ', ') FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = l.naa), ''),
+ COALESCE((SELECT group_concat(n, ', ') FROM (SELECT c.name || '/' || v.name n FROM vm_rdms r JOIN vms v ON v.id = r.vm_id
+   JOIN vcenters c ON c.id = v.vc_id WHERE r.lun_id = l.id ORDER BY 1 LIMIT 3)), '')
+FROM pflex_volumes p JOIN luns l ON l.id = p.lun_id WHERE p.sdc_count = 0 ORDER BY p.id`, 8)
+	for _, r := range rows {
+		vol := r[0] + "/" + r[1]
+		var use []string
+		if r[6] != "" {
+			use = append(use, "datastore "+r[6])
+		}
+		if r[7] != "" {
+			use = append(use, "RDM of "+r[7])
+		}
+		if len(use) == 0 && r[5] != "0" {
+			use = append(use, r[5]+" ESXi hosts still see it")
+		}
+		if len(use) == 0 {
+			w.issue("powerflex_volume_unmapped", "", vol, "volume is mapped to no SDC (reclaim candidate)")
+			continue
+		}
+		w.issue("powerflex_unmapped_in_use", "", r[2], "PowerFlex "+vol+" is mapped to no SDC but ESXi uses it: "+strings.Join(use, "; "))
+	}
 }
 
 type pfRow struct {

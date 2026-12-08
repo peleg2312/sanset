@@ -142,6 +142,52 @@ func scoreObject(ds []HealthDeduction) (score int, cats []HealthCategory, color,
 	return score, cats, color, worst
 }
 
+// storageCheckCat is the category of each storage-area check: two owners on
+// one volume is data protection (Home lists it), the rest configuration.
+var storageCheckCat = map[string]string{"volume_two_owners": catProt}
+
+// storageFindings charges storage-area check findings to the arrays and
+// systems they name (refs array:, pflex:, ontap:), one deduction per system
+// and check.
+func storageFindings(meta map[string]topology.Check, fs []topology.Finding, add func(kind, name string, d HealthDeduction)) {
+	type grp struct {
+		kind, name string
+		c          topology.Check
+		first      topology.Finding
+		n          int
+	}
+	g := map[string]*grp{}
+	var order []string
+	for _, f := range fs {
+		c := meta[f.Check]
+		if c.Area != "storage" {
+			continue
+		}
+		for _, r := range f.Refs {
+			k, v, _ := strings.Cut(r, ":")
+			kind := map[string]string{"array": hkPowerMax, "pflex": hkPowerFlex, "ontap": hkNetApp}[k]
+			if kind == "" || v == "" {
+				continue
+			}
+			key := kind + "\x00" + v + "\x00" + c.ID
+			if g[key] == nil {
+				g[key] = &grp{kind: kind, name: v, c: c, first: f}
+				order = append(order, key)
+			}
+			g[key].n++
+		}
+	}
+	for _, k := range order {
+		x := g[k]
+		title := x.c.Title
+		if x.n > 1 {
+			title = fmt.Sprintf("%s (%d)", title, x.n)
+		}
+		add(x.kind, x.name, HealthDeduction{Category: cmp.Or(storageCheckCat[x.c.ID], catConfig), Severity: x.c.Severity, Rule: "check:" + x.c.ID,
+			Title: title, Detail: x.first.Object + ": " + x.first.Detail, Link: "/checks?open=" + x.c.ID})
+	}
+}
+
 // healthInputs are the cached answers a score is built from. A nil field
 // was not read (no metrics store, or its load failed: see notes).
 type healthInputs struct {
@@ -570,6 +616,9 @@ func buildHealth(in healthInputs) *healthSet {
 		g := map[string]*grp{}
 		var order []string
 		for _, f := range in.findings {
+			if meta[f.Check].Area == "storage" {
+				continue // storageFindings
+			}
 			host := ""
 			for _, r := range f.Refs {
 				if h, ok := strings.CutPrefix(r, "host:"); ok {
@@ -604,6 +653,7 @@ func buildHealth(in healthInputs) *healthSet {
 			}
 			add(hkHost, host, HealthDeduction{Category: catConfig, Severity: c.Severity, Rule: "check:" + c.ID, Title: title, Detail: detail, Link: "/checks"})
 		}
+		storageFindings(meta, in.findings, add)
 	}
 
 	// Hosts: slow VMs with nothing slow on the array (the host side or its links).

@@ -898,7 +898,8 @@ var issueLabels = map[string]string{
 	"vm_unknown_datastore": "VM whose datastore is missing from the export", "datastore_without_naa": "Datastore with no LUN",
 	"hba_not_logged_in": "HBA not logged in", "hba_not_zoned": "HBA in no active zone",
 	"zone_member_unresolved": "Zone member without a pWWN", "powerflex_volume_unmapped": "PowerFlex volume mapped to no SDC",
-	"pv_unbound": "Released PV still holding a LUN", "single_fabric": "VM on one fabric only",
+	"powerflex_unmapped_in_use": "PowerFlex volume ESXi uses, mapped to no SDC",
+	"pv_unbound":                "Released PV still holding a LUN", "single_fabric": "VM on one fabric only",
 }
 
 func issueLabel(kind string) string {
@@ -911,7 +912,7 @@ func issueLabel(kind string) string {
 // issueRef names the object an issue is about.
 func issueRef(kind, vc, object string) string {
 	switch {
-	case kind == "lun_conflict" || kind == "rdm_no_hosts":
+	case kind == "lun_conflict" || kind == "rdm_no_hosts" || kind == "powerflex_unmapped_in_use":
 		return "lun:" + object
 	case strings.HasPrefix(kind, "hba_"):
 		return "host:" + vc + "/" + object

@@ -23,7 +23,7 @@ const asProblem = ["hba_not_logged_in", "single_fabric", "hba_not_zoned"];
 // Each risk row opens the list that holds those objects; the rest open Reclaim and risks.
 const riskLink: Record<string, string> = {
   pv_unbound: "/reclaim?kind=pv", powerflex_volume_unmapped: "/reclaim?kind=powerflex", rdm_no_hosts: "/luns?kind=stale_rdm",
-  lun_conflict: "/luns?kind=conflict", datastore_without_naa: "/reclaim?kind=datastore",
+  lun_conflict: "/luns?kind=conflict", powerflex_unmapped_in_use: "/checks?open=pflex_unmapped_in_use", datastore_without_naa: "/reclaim?kind=datastore",
 };
 // Short labels on Home; "LUN", not "device".
 const riskText: Record<string, string> = { ...issueText, pv_unbound: "Released OpenShift PV still holding storage" };
