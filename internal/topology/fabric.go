@@ -73,7 +73,11 @@ type SwitchPort struct {
 type PortLogin struct {
 	WWPN, VC, Host   string
 	Zones            int
-	Array, ArrayPort string `json:",omitempty"` // PowerMax serial and port ("FA-1D:4") when the login is an array front-end port
+	Array, ArrayPort string `json:",omitempty"` // PowerMax serial and port ("FA-1D:4"), or NetApp cluster and FC LIF ("svm1/lif2"), when the login is an array front-end port
+	// FI is "domain/A" when the login is a UCS fabric interconnect's NPV
+	// uplink; ViaFI is "domain/A" when it is a UCS server vHBA behind one.
+	FI    string `json:",omitempty"`
+	ViaFI string `json:",omitempty"`
 }
 
 // SwitchDetail is the switch page.
@@ -119,9 +123,12 @@ func (s *Snapshot) SwitchPage(ctx context.Context, name string) (*SwitchDetail, 
 	rows.Close()
 	rows, err = s.db.QueryContext(ctx, `
 SELECT l.port, l.wwpn, COALESCE(c.name,''), COALESCE(h.name,''), (SELECT count(*) FROM zone_members m WHERE m.wwpn = l.wwpn),
-  COALESCE(pp.array,''), COALESCE(pp.port,'')
+  COALESCE(pp.array, nl.cluster, ''), COALESCE(pp.port, nl.svm || '/' || nl.name, ''),
+  COALESCE((SELECT u.domain || '/' || u.fi FROM ucs_uplinks u WHERE u.wwpn = l.wwpn LIMIT 1), ''),
+  COALESCE((SELECT v.domain || '/' || v.fi FROM ucs_vhbas v WHERE v.wwpn = l.wwpn), '')
 FROM fabric_logins l
 LEFT JOIN pmax_ports pp ON pp.wwpn = l.wwpn AND pp.array = (SELECT min(x.array) FROM pmax_ports x WHERE x.wwpn = l.wwpn)
+LEFT JOIN ontap_lifs nl ON nl.wwpn = l.wwpn
 LEFT JOIN hbas b ON b.wwpn = l.wwpn LEFT JOIN hosts h ON h.id = b.host_id LEFT JOIN vcenters c ON c.id = h.vc_id
 WHERE l.switch = ? ORDER BY l.port, l.wwpn`, name)
 	if err != nil {
@@ -131,7 +138,7 @@ WHERE l.switch = ? ORDER BY l.port, l.wwpn`, name)
 	for rows.Next() {
 		var port string
 		var l PortLogin
-		if err := rows.Scan(&port, &l.WWPN, &l.VC, &l.Host, &l.Zones, &l.Array, &l.ArrayPort); err != nil {
+		if err := rows.Scan(&port, &l.WWPN, &l.VC, &l.Host, &l.Zones, &l.Array, &l.ArrayPort, &l.FI, &l.ViaFI); err != nil {
 			return nil, err
 		}
 		i, ok := idx[port]
@@ -234,8 +241,8 @@ type FabricPort struct {
 	Host                        string // vc/host when that login is a known ESXi HBA
 	Zoned                       bool   // that login is in an active zone
 	Mode                        string // F, E, TE, NP, ... as the switch reports it
-	Array                       string // PowerMax serial when that login is an array front-end port
-	ArrayPort                   string // its port id ("FA-1D:4")
+	Array                       string // PowerMax serial or NetApp cluster when that login is an array front-end port
+	ArrayPort                   string // its port id ("FA-1D:4", or the LIF "svm/lif")
 	// LastSeen: nothing is logged in now; WWPN (and Host, Array) is the
 	// last login the change history saw on the port (a flapping HBA).
 	LastSeen bool
@@ -307,8 +314,8 @@ SELECT switch, fabric, port, st, logins, wwpn,
   COALESCE((SELECT c.name || '/' || h.name FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id WHERE b.wwpn = base.wwpn LIMIT 1),''),
   EXISTS (SELECT 1 FROM zone_members z WHERE z.wwpn = base.wwpn),
   mode,
-  COALESCE((SELECT pp.array FROM pmax_ports pp WHERE pp.wwpn = base.wwpn LIMIT 1),''),
-  COALESCE((SELECT pp.port FROM pmax_ports pp WHERE pp.wwpn = base.wwpn LIMIT 1),''),
+  COALESCE((SELECT pp.array FROM pmax_ports pp WHERE pp.wwpn = base.wwpn LIMIT 1),(SELECT x.cluster FROM ontap_lifs x WHERE x.wwpn = base.wwpn),''),
+  COALESCE((SELECT pp.port FROM pmax_ports pp WHERE pp.wwpn = base.wwpn LIMIT 1),(SELECT x.svm || '/' || x.name FROM ontap_lifs x WHERE x.wwpn = base.wwpn),''),
   lastseen
 FROM base ORDER BY fabric, switch, port`)
 	if err != nil {

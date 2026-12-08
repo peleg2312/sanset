@@ -36,6 +36,10 @@ type ProblemPort struct {
 	WWPN, Host, Attached        string
 	CRC, Util, TxWaitPct        *float64
 	Cause                       string
+	// Array and ArrayPort name the array front-end port on the port (PowerMax
+	// serial and "FA-1D:4", or NetApp cluster and "svm/lif"), for a link.
+	Array     string `json:",omitempty"`
+	ArrayPort string `json:",omitempty"`
 	// DownPolls: of the last flapPolls polls, how many saw the link down
 	// (set for flapping ports).
 	DownPolls int `json:",omitempty"`
@@ -140,7 +144,8 @@ func (h *FabricHealth) cut(fabric, kind string, limit int) *FabricHealth {
 	return &out
 }
 
-// attached says what a WWPN is: a host HBA, a PowerMax front-end port (EMC OUI 00:09:7x), or unknown.
+// attached says what a WWPN is: a host HBA, an array front-end port ("PowerMax 000197900597 FA-1D:4",
+// "PowerMax front-end port" by its EMC OUI 00:09:7x when Unisphere did not list it), or unknown.
 func attached(p topology.FabricPort) string {
 	switch {
 	case p.LastSeen:
@@ -151,6 +156,8 @@ func attached(p topology.FabricPort) string {
 	case p.Host != "":
 		_, h, _ := strings.Cut(p.Host, "/")
 		return h
+	case p.Array != "":
+		return strings.TrimSpace(arrayName(p.Array) + " " + p.ArrayPort)
 	case strings.HasPrefix(p.WWPN, "50:00:09:7"):
 		return "PowerMax front-end port"
 	case p.WWPN != "":
@@ -211,7 +218,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		k := p.Switch + "/" + p.Port
 		used := p.Logins > 0
 		pp := ProblemPort{Switch: p.Switch, Fabric: p.Fabric, Port: p.Port, WWPN: p.WWPN, Host: p.Host, Attached: attached(p),
-			Util: ptr(util, k), CRC: ptr(crc, k)}
+			Array: p.Array, ArrayPort: p.ArrayPort, Util: ptr(util, k), CRC: ptr(crc, k)}
 		if v, ok := txw[k]; ok {
 			pct := ticksPct(v) // TxWait ticks are 2.5 µs, over 15 minutes
 			pp.TxWaitPct = &pct
@@ -231,7 +238,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 			pp.Cause = flapText(pp.DownPolls)
 		case bounced:
 			pp.State, pp.DownPolls = portFlap, int(downs[k])
-			pp.Cause = fmt.Sprintf("Went down and came back: down %d of last %d polls, up now", pp.DownPolls, flapPolls)
+			pp.Cause = fmt.Sprintf("Bounced: down %d of last %d polls, up now", pp.DownPolls, flapPolls)
 		}
 		if used {
 			sd.PortsUsed++

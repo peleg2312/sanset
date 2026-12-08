@@ -170,6 +170,8 @@ func TestAttachedLastSeen(t *testing.T) {
 		{topology.FabricPort{Host: "vc01/esx1", WWPN: "20:00", Logins: 1}, "esx1"},
 		{topology.FabricPort{Host: "vc01/esx1", WWPN: "20:00", LastSeen: true}, "esx1 (last seen)"},
 		{topology.FabricPort{WWPN: "50:00:09:73:00:00:00:01", LastSeen: true}, "PowerMax front-end port (last seen)"},
+		{topology.FabricPort{WWPN: "50:00:09:73:00:00:00:01", Array: "000197900597", ArrayPort: "FA-1D:4"}, "PowerMax 000197900597 FA-1D:4"},
+		{topology.FabricPort{WWPN: "20:03:00:a0:98:6e:00:42", Array: "ntap-01", ArrayPort: "svm1/lif2", LastSeen: true}, "ntap-01 svm1/lif2 (last seen)"},
 		{topology.FabricPort{}, ""},
 	} {
 		if got := attached(c.p); got != c.want {
