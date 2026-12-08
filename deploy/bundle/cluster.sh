@@ -14,6 +14,7 @@
 #   ./install.sh node init|join set up this node only (cluster does it; the join one-liner
 #                               runs "node join")
 #   ./install.sh status         health summary of the cluster and SANset
+#   ./install.sh support        read-only tarball of logs and state from the nodes (no Secrets)
 # Plain-language guide: docs/deploy.md "Install the 3 nodes".
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -292,7 +293,7 @@ check() {
   local pv
   pv=$(env | grep -iE '^(https?|all)_proxy=.' | cut -d= -f1 | tr '\n' ' ' || true)
   if [ -n "$pv" ]; then
-    line WARN "proxy set in the environment ($pv)" "unset it for the install (sudo -i usually drops it): k3s would send node traffic through it unless NO_PROXY lists the node IPs and the virtual IP"
+    line WARN "proxy set in the environment ($pv)" "k3s is installed without it (nothing here needs the internet); SANset pods never see it"
   fi
 
   if ! valid_node_name "$host"; then
@@ -443,6 +444,16 @@ node_setup() {
     h=${h%:*}
     timeout 5 bash -c "exec 3<>/dev/tcp/$h/6443" 2> /dev/null ||
       die "cannot reach node 1 at $h:6443. Is k3s up there, and does the network/firewall allow 6443/tcp between the nodes?"
+    # Clocks: etcd members more than a second or two apart misbehave. The
+    # SSH install checks it; a pasted join line checks it here, against the
+    # Date of node 1's API server.
+    local d1 skew
+    d1=$(curl -sk -m 5 -o /dev/null -D - "https://$h:6443/ping" 2> /dev/null | sed -n 's/^[Dd]ate: *//p' | tr -d '\r')
+    if [ -n "$d1" ]; then
+      skew=$(($(date +%s) - $(date -d "$d1" +%s)))
+      [ ${skew#-} -le 2 ] || die "this clock is ${skew}s off node 1: fix NTP (chronyc tracking) on both, then run again"
+      echo "clock within 2 s of node 1"
+    fi
   fi
 
   tmp=$(mktemp)
@@ -841,10 +852,11 @@ status() {
     echo "  none"
     problems+=("no SANset pods: helm list -n $NAMESPACE")
   else
-    awk '{printf "  %-44s %-6s %-18s %s\n", $1, $2, $3, $7}' <<< "$pods"
+    # The node is third from the end: RESTARTS can be "3 (11m ago)", two more words.
+    awk '{printf "  %-44s %-6s %-18s %s\n", $1, $2, $3, $(NF-2)}' <<< "$pods"
     total=$(wc -l <<< "$pods")
     running=$(awk '$3 == "Running"' <<< "$pods" | wc -l)
-    echo "  $running of $total running. Per node: $(awk '{print $7}' <<< "$pods" | sort | uniq -c | awk '{printf "%s %s  ", $2, $1}')"
+    echo "  $running of $total running. Per node: $(awk '{print $(NF-2)}' <<< "$pods" | sort | uniq -c | awk '{printf "%s %s  ", $2, $1}')"
     notready=$(pods_not_ready)
     [ -z "$notready" ] || problems+=("pods not up: $(echo "$notready" | tr '\n' ' ')")
     if awk '$1 ~ /-api-/ && $3 == "Running" { split($2, r, "/"); if (r[1] != r[2]) f=1 } END { exit !f }' <<< "$pods"; then
@@ -889,6 +901,120 @@ status() {
   fi
 }
 
+# ---------------------------------------------------------------- support
+
+# support: a read-only tarball of what is needed to see why something fails,
+# from this node, and from nodes 2 and 3 over SSH when JOIN=ssh works. Never
+# Secrets: the cluster token and passwords are cut out. Changes nothing.
+support() {
+  [ "$(id -u)" = 0 ] || die "run as root: sudo ./install.sh support"
+  local host ts out d
+  host=$(node_name)
+  ts=$(date +%Y%m%d-%H%M%S)
+  out=${SUPPORT_DIR:-/tmp}/sanset-support-$host-$ts
+  d=$out/$host
+  mkdir -p "$d"
+  node_facts "$d"
+  if systemctl is-active -q k3s 2> /dev/null; then
+    cluster_facts "$out/cluster"
+  fi
+  if [ "$JOIN" = ssh ] && [ ${#NODE_LIST[@]} -gt 1 ]; then
+    local n me
+    me=$(my_ip)
+    for n in "${NODE_LIST[@]}"; do
+      [ "$n" = "$me" ] && continue
+      if sshn "$n" true 2> /dev/null; then
+        echo "  collecting from $n..."
+        rrun "$n" "SUPPORT_NODE_ONLY=1 SUPPORT_DIR=/tmp ./install.sh support" > /dev/null || true
+        # shellcheck disable=SC2029
+        sshn "$n" "f=\$(ls -t /tmp/sanset-support-*.tar.gz 2>/dev/null | head -1); [ -n \"\$f\" ] && cat \"\$f\"" 2> /dev/null |
+          tar -C "$out" -xzf - --strip-components=1 2> /dev/null || echo "  $n: could not fetch (run ./install.sh support there)"
+      else
+        echo "  $n: no SSH: run 'sudo ./install.sh support' there too"
+      fi
+    done
+  fi
+  tar -C "$(dirname "$out")" -czf "$out.tar.gz" "$(basename "$out")"
+  rm -rf "$out"
+  echo "support bundle: $out.tar.gz ($(du -h "$out.tar.gz" | cut -f1)). Look through it before it leaves the site."
+}
+
+# redact: cut tokens, passwords and keys out of text.
+redact() {
+  sed -E 's/((token|password|passwd|secret|key)[^:=]*[:=][[:space:]]*)[^[:space:]]+/\1<cut>/Ig'
+}
+
+# node_facts DIR: this node: OS, resources, clock, SELinux, firewall, k3s logs and config.
+node_facts() {
+  local d=$1
+  set +e # collect what can be collected; a missing tool is no reason to stop
+  {
+    echo "== $(node_name) $(date -Is)"
+    cat /etc/os-release 2> /dev/null
+    uname -a
+    echo "== cpu/mem/disk"
+    nproc
+    free -m
+    df -h / /var /var/lib/rancher /tmp 2> /dev/null
+    df -i /var/lib/rancher 2> /dev/null
+    echo "== cgroup: $(stat -fc %T /sys/fs/cgroup 2> /dev/null)"
+    echo "== clock"
+    timedatectl 2> /dev/null
+    chronyc tracking 2> /dev/null
+    echo "== network"
+    ip -br addr 2> /dev/null
+    ip route 2> /dev/null
+    cat /etc/resolv.conf 2> /dev/null
+    env | grep -iE '^(https?|no|all)_proxy=' | redact
+    echo "== selinux: $(getenforce 2> /dev/null)"
+    rpm -q container-selinux k3s-selinux selinux-policy 2> /dev/null
+    ausearch -m avc -ts today 2> /dev/null | tail -200
+    echo "== firewall"
+    firewall-cmd --state 2> /dev/null && firewall-cmd --list-all-zones 2> /dev/null
+    echo "== listening"
+    ss -ltnup 2> /dev/null
+  } > "$d/node.txt" 2>&1
+  ./install.sh check > "$d/check.txt" 2>&1 || true
+  journalctl -u k3s --no-pager -n 3000 > "$d/k3s.log" 2>&1 || true
+  journalctl -u sanset-upgrade-agent --no-pager -n 1000 > "$d/upgrade-agent.log" 2>&1 || true
+  for f in /etc/rancher/k3s/config.yaml /etc/rancher/k3s/config.yaml.d/*.yaml /etc/sanset/upgrade-agent.yaml; do
+    [ -f "$f" ] && { echo "== $f"; redact < "$f"; }
+  done > "$d/config.txt" 2> /dev/null
+  [ -f cluster.env ] && redact < cluster.env > "$d/cluster.env.txt"
+  /usr/local/bin/sanset-upgrade status > "$d/upgrade-status.txt" 2>&1 || true
+  [ -n "${SUPPORT_NODE_ONLY:-}" ] && tar -C "$(dirname "$(dirname "$d")")" -czf "$(dirname "$d").tar.gz" "$(basename "$(dirname "$d")")" && rm -rf "$(dirname "$d")"
+  set -e
+  return 0
+}
+
+# cluster_facts DIR: Kubernetes state of SANset and kube-system, and pod logs. No Secrets.
+cluster_facts() {
+  local d=$1 ns p c
+  set +e
+  mkdir -p "$d/logs"
+  {
+    k get nodes -o wide
+    k get pods -A -o wide
+    k get pvc,svc,endpoints -A
+    k -n "$NAMESPACE" get events --sort-by=.lastTimestamp
+    k -n kube-system get events --sort-by=.lastTimestamp
+    "$(helm_bin)" --kubeconfig /etc/rancher/k3s/k3s.yaml history "$RELEASE" -n "$NAMESPACE"
+  } > "$d/kubernetes.txt" 2>&1
+  k -n "$NAMESPACE" describe pods > "$d/describe-pods.txt" 2>&1
+  k -n "$NAMESPACE" get configmap "$RELEASE-config" -o jsonpath='{.data.config\.yaml}' 2> /dev/null | redact > "$d/config.yaml.txt"
+  for ns in "$NAMESPACE" kube-system; do
+    for p in $(k -n "$ns" get pods -o name 2> /dev/null); do
+      for c in $(k -n "$ns" get "$p" -o jsonpath='{.spec.containers[*].name}' 2> /dev/null); do
+        k -n "$ns" logs "$p" -c "$c" --tail=3000 2>&1 | redact > "$d/logs/$ns.${p#pod/}.$c.log"
+        k -n "$ns" logs "$p" -c "$c" --tail=500 --previous > "$d/logs/$ns.${p#pod/}.$c.previous.log" 2> /dev/null || rm -f "$d/logs/$ns.${p#pod/}.$c.previous.log"
+      done
+    done
+  done
+  ./install.sh status > "$d/status.txt" 2>&1
+  set -e
+  return 0
+}
+
 # ---------------------------------------------------------------- main
 
 load_env
@@ -897,5 +1023,6 @@ case ${1:-} in
   check) check ;;
   node) node_setup "${2:-}" ;;
   status) status ;;
+  support) support ;;
   *) awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "$0"; exit 2 ;;
 esac

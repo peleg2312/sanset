@@ -5,6 +5,7 @@
 #   sudo ./install.sh cluster                checks, k3s on all 3 nodes, images, agents, Helm, summary
 #   sudo ./install.sh check                  read-only checks of this node
 #   sudo ./install.sh status                 health summary
+#   sudo ./install.sh support                read-only tarball of logs and state (no Secrets) for troubleshooting
 #   sudo ./install.sh node init|join         one node only (what cluster runs on each node)
 # The single steps below are what cluster does for you:
 #   ./install.sh verify                      check SHA256SUMS
@@ -307,7 +308,7 @@ tune_node() {
 }
 
 case ${1:-} in
-  cluster | check | node | status) exec ./cluster.sh "$@" ;;
+  cluster | check | node | status | support) exec ./cluster.sh "$@" ;;
   verify) verify ;;
   preflight) preflight ;;
   push)
@@ -346,7 +347,12 @@ case ${1:-} in
       extra="--disable servicelb"
     fi
     # k3s-selinux comes from the bundle (preflight); never from the internet.
-    if ! INSTALL_K3S_SKIP_SELINUX_RPM=true INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_EXEC="server $extra $*" sh k3s/install.sh; then
+    # No proxy for k3s: its installer copies any proxy variable of this shell
+    # (sudo -i reads /etc/environment) into k3s' service, and containerd and the
+    # node would then send cluster traffic to it. Nothing here needs the internet.
+    if ! env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u ALL_PROXY \
+      -u no_proxy -u NO_PROXY -u CONTAINERD_HTTP_PROXY -u CONTAINERD_HTTPS_PROXY -u CONTAINERD_NO_PROXY \
+      INSTALL_K3S_SKIP_SELINUX_RPM=true INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_EXEC="server $extra $*" sh k3s/install.sh; then
       k3s_why
       exit 1
     fi

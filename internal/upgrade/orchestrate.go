@@ -669,11 +669,15 @@ func (r *run) backup(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("etcd snapshot: %w", err)
 	}
 	h := r.helm()
-	rev, err := h.deployed(ctx)
+	rev, deployed, err := h.current(ctx)
 	if err != nil {
 		return "", err
 	}
 	r.savedRev = rev.Revision
+	note := ""
+	if !deployed {
+		note = fmt.Sprintf(" (Helm's last action, revision %d, %s: upgrading over it)", rev.Revision, rev.Status)
+	}
 	vals, err := h.values(ctx)
 	if err != nil {
 		return "", fmt.Errorf("helm values: %w", err)
@@ -696,7 +700,7 @@ func (r *run) backup(ctx context.Context) (string, error) {
 		}
 	}
 	pruneBackups(r.a.backupsDir(), 5)
-	return fmt.Sprintf("etcd snapshot %s, Helm revision %d, values and settings saved in %s", snap, rev.Revision, dir), nil
+	return fmt.Sprintf("etcd snapshot %s, Helm revision %d%s, values and settings saved in %s", snap, rev.Revision, note, dir), nil
 }
 
 func pruneBackups(dir string, keep int) {

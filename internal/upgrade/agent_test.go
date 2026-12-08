@@ -454,3 +454,24 @@ func TestRollbackKeepsAppData(t *testing.T) {
 		t.Errorf("incidents after rollback %q", got)
 	}
 }
+
+// After a failed rollback Helm has no deployed revision; the next upgrade
+// must still go (it stopped at backup before, found in the offline rig).
+func TestUpgradeOverFailedHelmRevision(t *testing.T) {
+	h := newHarness(t)
+	h.c.mu.Lock()
+	for i := range h.c.revs {
+		if h.c.revs[i].Status == "deployed" {
+			h.c.revs[i].Status = "superseded"
+		}
+	}
+	h.c.revs = append(h.c.revs, helmRevision{Revision: len(h.c.revs) + 1, Status: "failed", AppVersion: "1.1.0"})
+	h.c.mu.Unlock()
+	if _, err := h.upload("node-1", h.bundle("v1.2.0", bundleOpts{}), UploadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	st := h.wait("node-1")
+	if st.State != StateDone || !strings.Contains(st.Step(StepBackup).Detail, "upgrading over it") {
+		t.Fatalf("%s %+v %+v", stepStates(st), st.Step(StepPreflight), st.Step(StepBackup))
+	}
+}

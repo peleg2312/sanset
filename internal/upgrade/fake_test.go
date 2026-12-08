@@ -112,6 +112,9 @@ func (c *fakeCluster) deployedApp() string {
 			return c.revs[i].AppVersion
 		}
 	}
+	if len(c.revs) > 0 { // a failed last action: the pods run what it left
+		return c.revs[len(c.revs)-1].AppVersion
+	}
 	return ""
 }
 
