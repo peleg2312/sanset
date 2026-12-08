@@ -7,7 +7,7 @@ import { api, arrayLabel, bytes, enc, ioMixText, num, platformName, platformOf, 
 import { PagedTable, rowStat, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { Select } from "../components/Select";
-import { useVcOpts } from "../components/ListFilters";
+import { useArrayOpts, useVcOpts } from "../components/ListFilters";
 import { StatIOPS, StatLine, StatRead, StatWrite, useStat } from "../components/Stats";
 import { href } from "../base";
 import { StaleNote } from "../components/Stale";
@@ -107,11 +107,6 @@ export function LunList() {
   // One storage group: its I/O size and read share, one line.
   const gstat = useStat(group.includes("/") ? group : "", "group");
   const groups = useQuery({ queryKey: ["groups"], queryFn: ({ signal }) => api<ArrayGroup[]>("/api/groups", signal), retry: false });
-  const arrays = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const g of groups.data ?? []) m.set(g.Array, (m.get(g.Array) ?? 0) + g.OwnDevices); // each device once, also in cascaded groups
-    return [...m].sort((a, b) => b[1] - a[1]);
-  }, [groups.data]);
   const update = (kv: Record<string, string>) => {
     const n = new URLSearchParams(sp);
     for (const [k, v] of Object.entries(kv)) {
@@ -145,7 +140,9 @@ export function LunList() {
     ["group", "Storage group"],
   ] as [string, string][]).filter(([k]) => vmw || (k !== "-vms" && k !== "-hosts")); // no vCenter: VM and host counts are not known
   const active = !!(q || kind || array || vc || slow || group || pfvolume || mingb);
-  const vcOpts = useVcOpts();
+  // Options cascade (/api/facets): the arrays a vCenter's hosts use, the vCenters whose hosts see an array.
+  const arrayOpts = useArrayOpts({ vc });
+  const vcOpts = useVcOpts({ array }, "LUNs");
   // A column header can sort the other way round than the select offers: name it, never show the default instead.
   const sortExact = sorts.some(([k]) => k === sort);
   const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1];
@@ -160,10 +157,10 @@ export function LunList() {
         <Select size="sm" label="Used by" prefix="Used by" value={kind} onChange={(v) => set("kind", v)}
           options={[{ value: "", label: "All" }, ...kinds.filter(([k]) => k === kind || has(sum.data?.Present, kindNeeds[k])).map(([k, label]) => ({ value: k, label: k === "no_host" && !vmw ? "Host not known" : label, count: counts[k] ?? 0 }))]} />
         <Select size="sm" label="Array" prefix="Array" value={array} onChange={(v) => set("array", v)}
-          options={[{ value: "", label: "All" }, ...arrays.map(([a, n]) => ({ value: a, label: arrayLabel(a), count: n })), ...(array && !arrays.some(([a]) => a === array) ? [{ value: array, label: arrayLabel(array) }] : [])]} />
-        {vmw && vcOpts.length > 0 && (
+          options={[{ value: "", label: "All" }, ...arrayOpts, ...(array && !arrayOpts.some((o) => o.value === array) ? [{ value: array, label: arrayLabel(array), count: 0 }] : [])]} />
+        {vmw && (vcOpts.length > 0 || vc) && (
           <Select size="sm" label="vCenter" prefix="vCenter" value={vc} onChange={(v) => set("vc", v)}
-            options={[{ value: "", label: "All" }, ...vcOpts.map((o) => ({ value: o.value, label: o.label })), ...(vc && !vcOpts.some((o) => o.value === vc) ? [{ value: vc, label: vc }] : [])]} />
+            options={[{ value: "", label: "All" }, ...vcOpts, ...(vc && !vcOpts.some((o) => o.value === vc) ? [{ value: vc, label: vc, count: 0 }] : [])]} />
         )}
         <div className="seg" role="group" aria-label="Health">
           <button type="button" aria-pressed={!slow} onClick={() => set("slow", "")}>All</button>

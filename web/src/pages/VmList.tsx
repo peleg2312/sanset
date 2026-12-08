@@ -7,8 +7,8 @@ import { slowListFilteredQ, slowListQ } from "../queries";
 import { api, arrayLabel, enc, fmtTime, ms, num, platformName, platformOf, qs, ratio, shortNAA, type Estate, type HostRow, type Summary, type VMRow } from "../api";
 import { PagedTable, rowStat, useFillTop, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
-import { Select, type Opt } from "../components/Select";
-import { useArrayOpts } from "../components/ListFilters";
+import { Select } from "../components/Select";
+import { useArrayOpts, useClusterOpts, useVcOpts } from "../components/ListFilters";
 import { loadStats, StatIOPS, StatLine, StatRead, StatWrite } from "../components/Stats";
 import { Causes, causeName } from "../components/Causes";
 import { Failed } from "../components/Status";
@@ -154,17 +154,14 @@ export function VmList() {
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
   // The slow VMs without root causes: fast, so the list does not wait on the whole estate.
   const slowQ = useQuery({ ...slowListQ(), enabled: view === "vms" });
-  const clusters = useQuery({ queryKey: ["clusters"], queryFn: ({ signal }) => api<Cluster[]>("/api/clusters", signal), staleTime: 5 * 60_000 });
-  const vcs = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const c of clusters.data ?? []) m.set(c.VC, (m.get(c.VC) ?? 0) + (view === "vms" ? c.VMs : c.Hosts));
-    return [...m];
-  }, [clusters.data, view]);
-  // 159 clusters at full scale: the options are built once per answer, not on every render of the page.
-  const clusterOpts = useMemo<Opt[]>(() => [{ value: "", label: "All" }, ...(clusters.data ?? []).filter((c) => !f.vc || c.VC === f.vc).map((c) => (
-    { value: `${c.VC}|${c.Name}`, label: c.Name, hint: f.vc ? undefined : c.VC, count: view === "vms" ? c.VMs : c.Hosts }
-  ))], [clusters.data, f.vc, view]);
-  const arrayOpts = useArrayOpts();
+  // Options cascade (/api/facets): each dropdown counts under the other filters, so picking vCenter vc03
+  // leaves only the arrays its hosts use, and an array leaves only the vCenters and clusters on it.
+  // The hosts list has no array filter: its options ignore one left in the URL.
+  const of = view === "vms" ? "VMs" : "Hosts";
+  const ff = { vc: f.vc, cluster: f.cluster, array: view === "vms" ? f.array : "" };
+  const vcOpts = useVcOpts(ff, of);
+  const clusterOpts = useClusterOpts(ff, of);
+  const arrayOpts = useArrayOpts(ff);
   const s = sum.data?.Summary;
   const iss = s?.Issues ?? {};
   // A tile that filters the list: keeps the name, vCenter and cluster filters; on when its filter is, and a click then turns it off.
@@ -242,12 +239,12 @@ export function VmList() {
       <section className="pn vml-filters" aria-label="Filters">
         <FilterInput className="inp search" value={q} aria-label="Name" placeholder={view === "vms" ? "VM name" : "Host name"} onCommit={(v) => set("q", v)} />
         <Select size="sm" label="vCenter" prefix="vCenter" value={f.vc} onChange={(v) => update({ vc: v, cluster: "", host: "" })}
-          options={[{ value: "", label: "All" }, ...vcs.map(([vc, n]) => ({ value: vc, label: vc, count: n })), ...(f.vc && !vcs.some(([vc]) => vc === f.vc) ? [{ value: f.vc, label: f.vc }] : [])]} />
+          options={[{ value: "", label: "All" }, ...vcOpts, ...(f.vc && !vcOpts.some((o) => o.value === f.vc) ? [{ value: f.vc, label: f.vc, count: 0 }] : [])]} />
         <Select size="sm" label="Cluster" prefix="Cluster" value={f.cluster ? `${f.vc}|${f.cluster}` : ""} onChange={(v) => { const [vc, cl] = v.split("|"); update({ vc: v ? vc : f.vc, cluster: cl ?? "", host: "" }); }}
-          options={f.cluster && !(clusters.data ?? []).some((c) => c.Name === f.cluster && c.VC === f.vc) ? [...clusterOpts, { value: `${f.vc}|${f.cluster}`, label: f.cluster }] : clusterOpts} />
-        {view === "vms" && show !== "slow" && arrayOpts.length > 0 && (
+          options={[{ value: "", label: "All" }, ...clusterOpts, ...(f.cluster && !clusterOpts.some((o) => o.value === `${f.vc}|${f.cluster}`) ? [{ value: `${f.vc}|${f.cluster}`, label: f.cluster, count: 0 }] : [])]} />
+        {view === "vms" && show !== "slow" && (arrayOpts.length > 0 || f.array) && (
           <Select size="sm" label="Array" prefix="Array" value={f.array} onChange={(v) => set("array", v)}
-            options={[{ value: "", label: "All" }, ...arrayOpts, ...(f.array && !arrayOpts.some((o) => o.value === f.array) ? [{ value: f.array, label: arrayLabel(f.array) }] : [])]} />
+            options={[{ value: "", label: "All" }, ...arrayOpts, ...(f.array && !arrayOpts.some((o) => o.value === f.array) ? [{ value: f.array, label: arrayLabel(f.array), count: 0 }] : [])]} />
         )}
         {!(view === "vms" && show === "slow") && (
           <Select size="sm" className="pt-sortsel" label="Sort by" prefix="Sort" value={sort} onChange={(v) => set("sort", v)}
