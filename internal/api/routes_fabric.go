@@ -19,13 +19,27 @@ func (s *Server) fabricRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/fabric/optics", s.optics)
 	mux.HandleFunc("GET /api/replication", s.replication)
 	mux.HandleFunc("GET /api/fabric/switch-health", s.switchHealth)
-	mux.HandleFunc("GET /api/fabric", s.snapCached("fabric", func(ctx context.Context, t *topology.Snapshot) (any, error) {
-		sw, err := t.Switches(ctx)
+	mux.HandleFunc("GET /api/fabric", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		site, err := siteParam(w, r, t)
 		if err != nil {
 			return nil, err
 		}
-		fis, err := t.FIs(ctx)
-		return map[string]any{"Switches": sw, "FIs": fis}, err
+		v, err := s.pageCache.get(t, "fabric", func() (any, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			sw, err := t.Switches(ctx)
+			if err != nil {
+				return nil, err
+			}
+			fis, err := t.FIs(ctx)
+			return map[string]any{"Switches": sw, "FIs": fis}, err
+		})
+		if err != nil || site == "" {
+			return v, err
+		}
+		m := v.(map[string]any)
+		return map[string]any{"Switches": onSite(m["Switches"].([]topology.Switch), site, func(x topology.Switch) string { return x.Site }),
+			"FIs": onSite(m["FIs"].([]topology.FI), site, func(x topology.FI) string { return x.Site })}, nil
 	}))
 	// Daily MDS config backups: diffs, twin and golden compare (docs/config-backup.md).
 	mux.HandleFunc("GET /api/fabric/{switch}/config", s.snap(s.switchConfig))

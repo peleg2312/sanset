@@ -4,6 +4,7 @@ import { onlineManager, useQuery } from "@tanstack/react-query";
 import { api, ApiError, fmtDateTime, fmtTime, num, srcName, type Estate, type Problems, type Sources, type Summary } from "../api";
 import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
+import { SitePicker } from "./SitePicker";
 import { PageBoundary } from "./PageBoundary";
 import { Loading } from "./Status";
 import { staleLines, useFreshness } from "./Stale";
@@ -193,6 +194,7 @@ export function Layout() {
           <span className="wm">SAN<b>set</b></span>
         </Link>
         <SearchBox />
+        <SitePicker />
         <div className="meta">
           <span className={`asof${ageH > 2 ? " old" : ""}`} title={built ? `Read-only. Topology built ${fmtDateTime(built)}` : "Read-only"}>
             {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : <><span className="ro">Read-only{built ? " · " : ""}</span>{built ? `as of ${fmtTime(built)}` : ""}</>}

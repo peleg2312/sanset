@@ -261,6 +261,7 @@ func (s *Server) Handler() http.Handler {
 	s.followRoutes(mux)
 	s.whatIfRoutes(mux)
 	s.eventsRoutes(mux)
+	s.siteRoutes(mux)
 	s.routes = mux
 	if s.MCP != nil {
 		// Its own bearer tokens: the sign-in guard covers /api/ only.

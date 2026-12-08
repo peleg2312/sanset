@@ -51,6 +51,7 @@ func orderBy(sort string, allowed map[string]string, def string) string {
 // VMRow is one line of the Hosts and VMs list.
 type VMRow struct {
 	VC, Name, Cluster, Host, Datastore, DatastoreNAA string
+	Site                                             string // its vCenter's data center ("" = none)
 	RDMs, Paths, BlindPaths                          int
 	Fabrics                                          int // fabrics its working lanes use; 0 = not known
 }
@@ -59,6 +60,7 @@ type VMRow struct {
 type VMFilter struct {
 	Q        string // name prefix
 	VC       string
+	Site     string // its vCenter is at this site (docs/sites.md)
 	Cluster  string
 	Host     string
 	HasRDM   bool
@@ -77,6 +79,9 @@ func vmWhere(f VMFilter) (string, []any) {
 	}
 	if f.VC != "" {
 		where, args = append(where, "c.name = ?"), append(args, f.VC)
+	}
+	if f.Site != "" {
+		where, args = append(where, "c.site = ?"), append(args, f.Site)
 	}
 	if f.Cluster != "" {
 		where, args = append(where, "v.cluster = ?"), append(args, f.Cluster)
@@ -148,7 +153,7 @@ func (s *Snapshot) VMKeysSorted(ctx context.Context, f VMFilter, sort string) ([
 // vmOrder is the VM list's sort keys (columns of vms v and vcenters c).
 var vmOrder = map[string]string{
 	"name": "v.name", "vc": "c.name, v.name", "cluster": "v.cluster, v.host_name, v.name", "host": "v.host_name, v.name", "datastore": "v.ds_name, v.name",
-	"rdms": "v.rdm_count, v.name", "fabrics": "COALESCE(v.fabrics,0), v.name",
+	"rdms": "v.rdm_count, v.name", "fabrics": "COALESCE(v.fabrics,0), v.name", "site": "c.site, v.name",
 }
 
 // ListVMs returns one page of VMs and the total that match.
@@ -158,7 +163,7 @@ func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, in
 	w, args := vmWhere(f)
 	// The count needs no joins: the filter reads only vms, and vcenters when filtering by vCenter.
 	cfrom := "FROM vms v"
-	if f.VC != "" {
+	if f.VC != "" || f.Site != "" {
 		cfrom += " JOIN vcenters c ON c.id = v.vc_id"
 	}
 	var total int
@@ -168,7 +173,7 @@ func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, in
 	ob := orderBy(p.Sort, vmOrder, "v.name")
 	q := `SELECT c.name, v.name, COALESCE(h.cluster,''), COALESCE(h.name,''), COALESCE(d.name,''), COALESCE(d.naa,''),
   v.rdm_count, v.path_count,
-  (SELECT count(*) FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0), COALESCE(v.fabrics, 0) ` +
+  (SELECT count(*) FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0), COALESCE(v.fabrics, 0), c.site ` +
 		from + w + " ORDER BY " + ob + " LIMIT ? OFFSET ?"
 	rows, err := s.db.QueryContext(ctx, q, append(args, p.Limit, p.Offset)...)
 	if err != nil {
@@ -178,7 +183,7 @@ func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, in
 	var out []VMRow
 	for rows.Next() {
 		var r VMRow
-		if err := rows.Scan(&r.VC, &r.Name, &r.Cluster, &r.Host, &r.Datastore, &r.DatastoreNAA, &r.RDMs, &r.Paths, &r.BlindPaths, &r.Fabrics); err != nil {
+		if err := rows.Scan(&r.VC, &r.Name, &r.Cluster, &r.Host, &r.Datastore, &r.DatastoreNAA, &r.RDMs, &r.Paths, &r.BlindPaths, &r.Fabrics, &r.Site); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, r)
@@ -190,12 +195,13 @@ func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, in
 type Cluster struct {
 	VC, Name   string
 	Hosts, VMs int
+	Site       string // its vCenter's data center
 }
 
 // Clusters lists every compute cluster with its host and VM counts.
 func (s *Snapshot) Clusters(ctx context.Context) ([]Cluster, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT c.name, h.cluster, count(DISTINCT h.id),
-  (SELECT count(*) FROM vms v WHERE v.vc_id = h.vc_id AND v.cluster = h.cluster)
+  (SELECT count(*) FROM vms v WHERE v.vc_id = h.vc_id AND v.cluster = h.cluster), c.site
 FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE h.cluster != '' GROUP BY h.vc_id, h.cluster ORDER BY c.name, h.cluster`)
 	if err != nil {
 		return nil, err
@@ -204,7 +210,7 @@ FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE h.cluster != '' GROUP BY h.
 	var out []Cluster
 	for rows.Next() {
 		var c Cluster
-		if err := rows.Scan(&c.VC, &c.Name, &c.Hosts, &c.VMs); err != nil {
+		if err := rows.Scan(&c.VC, &c.Name, &c.Hosts, &c.VMs, &c.Site); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -292,14 +298,23 @@ WHERE l.naa = ? AND p.vm_id != ? ORDER BY 1 LIMIT 200`, d.DatastoreNAA, vmID); e
 // HostRow is one ESXi host in the list.
 type HostRow struct {
 	VC, Name, Cluster, FI string
+	Site                  string // its vCenter's data center
 	HBAs, LUNs, VMs       int
 }
 
 // ListHosts returns one page of hosts.
 func (s *Snapshot) ListHosts(ctx context.Context, q, vc, cluster string, p Page) ([]HostRow, int, error) {
+	return s.ListHostsAt(ctx, q, vc, cluster, "", p)
+}
+
+// ListHostsAt is ListHosts at one site ("" = every site).
+func (s *Snapshot) ListHostsAt(ctx context.Context, q, vc, cluster, site string, p Page) ([]HostRow, int, error) {
 	p = p.clamp()
 	var where []string
 	var args []any
+	if site != "" {
+		where, args = append(where, "c.site = ?"), append(args, site)
+	}
 	if q != "" {
 		where, args = append(where, "h.name LIKE ? ESCAPE '\\'"), append(args, likePrefix(q))
 	}
@@ -319,10 +334,10 @@ func (s *Snapshot) ListHosts(ctx context.Context, q, vc, cluster string, p Page)
 		return nil, 0, err
 	}
 	ob := orderBy(p.Sort, map[string]string{"name": "h.name", "cluster": "h.cluster, h.name", "vc": "c.name, h.name",
-		"fi": "4, h.name", "hbas": "5, h.name", "luns": "h.lun_count, h.name", "vms": "7, h.name"}, "h.name")
+		"fi": "4, h.name", "hbas": "5, h.name", "luns": "h.lun_count, h.name", "vms": "7, h.name", "site": "c.site, h.name"}, "h.name")
 	rows, err := s.db.QueryContext(ctx, `SELECT c.name, h.name, COALESCE(h.cluster,''), COALESCE(h.fi,''),
   (SELECT count(*) FROM hbas b WHERE b.host_id = h.id), h.lun_count,
-  (SELECT count(*) FROM vms v WHERE v.host_id = h.id)`+from+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
+  (SELECT count(*) FROM vms v WHERE v.host_id = h.id), c.site`+from+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -330,7 +345,7 @@ func (s *Snapshot) ListHosts(ctx context.Context, q, vc, cluster string, p Page)
 	var out []HostRow
 	for rows.Next() {
 		var r HostRow
-		if err := rows.Scan(&r.VC, &r.Name, &r.Cluster, &r.FI, &r.HBAs, &r.LUNs, &r.VMs); err != nil {
+		if err := rows.Scan(&r.VC, &r.Name, &r.Cluster, &r.FI, &r.HBAs, &r.LUNs, &r.VMs, &r.Site); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, r)
@@ -495,12 +510,14 @@ type LUNRow struct {
 	// System and Volume: the NetApp cluster and "svm/volume/lun", or the
 	// PowerFlex system and volume, behind the device.
 	System, Volume string
+	Site           string // its storage's data center, else its hosts'
 }
 
 // LUNFilter narrows the LUN list. Groups are "array/storage group"; when set, only devices in them are
 // listed, ordered as given (the API passes the slowest first).
 type LUNFilter struct {
 	Q, Kind, Array string
+	Site           string // at this site (luns.site)
 	NAA            string // exactly this device
 	Groups         []string
 	NAAs           []string // when not nil, only these LUNs
@@ -573,6 +590,9 @@ func lunWhere(f LUNFilter) (w string, args []any, rank string, none bool) {
 	}
 	if f.NAA != "" {
 		where, args = append(where, "l.naa = ?"), append(args, f.NAA)
+	}
+	if f.Site != "" {
+		where, args = append(where, "l.site = ?"), append(args, f.Site)
 	}
 	if f.MinBytes > 0 {
 		where, args = append(where, "l.size_bytes >= ?"), append(args, f.MinBytes)
@@ -709,7 +729,7 @@ func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow,
 		return nil, 0, err
 	}
 	ob := orderBy(p.Sort, map[string]string{"naa": "l.naa", "kind": "l.kind, l.naa", "hosts": "l.host_count, l.naa", "vms": "l.vm_count, l.naa",
-		"size": "size_b, l.naa", "group": "grp, l.naa"}, "l.naa")
+		"size": "size_b, l.naa", "group": "grp, l.naa", "site": "l.site, l.naa"}, "l.naa")
 	sortCol := ""
 	switch strings.TrimPrefix(p.Sort, "-") {
 	case "size":
@@ -739,7 +759,7 @@ func (s *Snapshot) ListLUNs(ctx context.Context, f LUNFilter, p Page) ([]LUNRow,
   COALESCE((SELECT m.array || char(9) || m.dev_id FROM pmax_volumes m WHERE m.lun_id = l.id ORDER BY m.id LIMIT 1), ''),
   l.pm_group,
   COALESCE((SELECT group_concat(name, ', ') FROM (SELECT v.name FROM vm_rdms r JOIN vms v ON v.id = r.vm_id WHERE r.lun_id = l.id ORDER BY v.name LIMIT 3)), ''),
-  l.sys, l.vol
+  l.sys, l.vol, l.site
 FROM luns l WHERE l.id IN (?`+strings.Repeat(",?", len(ids)-1)+")", in...)
 	if err != nil {
 		return nil, 0, err
@@ -750,7 +770,7 @@ FROM luns l WHERE l.id IN (?`+strings.Repeat(",?", len(ids)-1)+")", in...)
 		var r LUNRow
 		var id int64
 		var dev string
-		if err := rows.Scan(&id, &r.NAA, &r.Kind, &r.RDMNoHosts, &r.Hosts, &r.Datastores, &r.RDMVMs, &r.VMs, &r.DatastoreNames, &r.SizeBytes, &dev, &r.Group, &r.RDMNames, &r.System, &r.Volume); err != nil {
+		if err := rows.Scan(&id, &r.NAA, &r.Kind, &r.RDMNoHosts, &r.Hosts, &r.Datastores, &r.RDMVMs, &r.VMs, &r.DatastoreNames, &r.SizeBytes, &dev, &r.Group, &r.RDMNames, &r.System, &r.Volume, &r.Site); err != nil {
 			return nil, 0, err
 		}
 		r.Array, r.Device, _ = strings.Cut(dev, "\t")

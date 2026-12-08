@@ -642,6 +642,14 @@ func (s *Server) estate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	site, err := siteParam(w, r, ref.Snap)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if site != "" { // one data center (docs/sites.md)
+		e = estateAt(r.Context(), ref.Snap, e, site)
+	}
 	out := e.cut()
 	out.Causes = s.markCauses(out.Causes, time.Now())
 	writeJSON(w, out)

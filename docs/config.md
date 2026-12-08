@@ -16,7 +16,7 @@ A worked example: `deploy/config.example.yaml`. Check a file before an upgrade:
   they are read on every use, so a rotated Secret needs no restart.
 - Durations: `30s`, `5m`, `1h`, `24h`. Empty or 0 means the default.
 - The Settings screen keeps its changes in an overlay (`api.settings.file`) whose sections replace the same
-  sections here: sources, owners, checks, triage, expiries, golden rules, thresholds, ai, auth, metrics, brain
+  sections here: sources, owners, checks, triage, expiries, golden rules, thresholds, ai, auth, metrics, brain, sites
   ([docs/settings.md](settings.md)).
 
 `docs/config.md` is checked by `go test ./internal/config/` (TestConfigKeysDocumented): a key the code reads
@@ -242,6 +242,7 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].type` | required | `aria`, `unisphere`, `mds`, `powerflex`, `openshift`, `ucs` or `kuparashit`. |
 | `sources[].url` | required | `https://host[:port]`, no path. |
 | `sources[].disabled` | false | Paused (kept, shown as paused). |
+| `sources[].site` | "" | The data center its objects are in: a `sites[].name` (docs/sites.md). |
 | `sources[].username` | required except openshift, kuparashit | A read-only or monitor account. |
 | `sources[].password_file` | one of the two | Mounted Secret, e.g. `/etc/sanset/secrets/aria-1`. For openshift: the service account token. |
 | `sources[].password_env` | one of the two | Environment variable name instead. |
@@ -309,6 +310,15 @@ the mounted credentials Secret, never the secret itself.
 | `metrics.harvest.bearer_token_key` | | |
 | `metrics.harvest.ca_file` | | |
 | `metrics.harvest.insecure_skip_verify` | false | |
+
+## sites (data centers)
+
+[docs/sites.md](sites.md). Empty: no sites (no site picker).
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `sites[].name` | required | The site's name, as pages show it; the list order is the order pages use. |
+| `sites[].match` | [] | Globs (any case) on object names: vCenter, PowerMax array id, ONTAP cluster, PowerFlex system, MDS switch, OpenShift cluster, UCS domain. First match wins, before the source's `site`. |
 
 ## brain (the storage team's Claude Code brain in GitLab)
 

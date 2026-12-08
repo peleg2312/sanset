@@ -59,6 +59,7 @@ type PlanCheck struct {
 	VMsTotal  int                 `json:",omitempty"`
 	OnePath   int                 `json:",omitempty"` // VMs that drop to one path
 	LUNs      []PlanLUN           `json:",omitempty"`
+	Sites     []string            `json:",omitempty"` // data centers the step touches (docs/sites.md)
 }
 
 // PlanResp is the whole check.
@@ -72,6 +73,7 @@ type PlanResp struct {
 	// Quiet is the quietest windows of the next 7 days for what the plan touches.
 	Quiet *QuietResp `json:",omitempty"`
 	Note  string     `json:",omitempty"`
+	Sites []string   `json:",omitempty"` // every data center the plan touches
 	Ms    int64
 }
 
@@ -195,6 +197,7 @@ func (s *Server) CheckPlanWindow(ctx context.Context, text string, from, to time
 		out.Gaps = []PlanGap{}
 	}
 	out.Quiet = s.quietWindows(ctx, t, names, checked, time.Now())
+	planSites(ctx, t, out)
 	out.Ms = time.Since(t0).Milliseconds()
 	return out, nil
 }

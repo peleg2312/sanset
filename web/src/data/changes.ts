@@ -87,11 +87,13 @@ export type PlanLUN = { NAA: string; Verdict: string; Reason: string };
 export type PlanCheck = {
   N: number; Text: string; Action: string; Targets: PlanTarget[] | null; Unknown?: string[];
   Verdict: "safe" | "check" | "stop" | "unknown"; PFVerdict?: string; Finding: string; VMs?: PlanVM[]; VMsTotal?: number; OnePath?: number; LUNs?: PlanLUN[];
+  /** Data centers the step touches (docs/sites.md). */
+  Sites?: string[];
 };
 export type PlanGap = { Kind: string; Severity: "stop" | "check"; Steps?: number[]; Text: string };
 export type QuietWindow = { Start: string; End: string; Label: string; LoadPct: number };
 export type QuietResp = { Windows: QuietWindow[] | null; Objects: string[] | null; Basis: string; Note?: string };
-export type PlanResp = { Steps: PlanCheck[] | null; Together?: PlanCheck; Summary: string[]; ParsedBy: string; Gaps: PlanGap[] | null; Quiet?: QuietResp; Note?: string; Ms: number };
+export type PlanResp = { Steps: PlanCheck[] | null; Together?: PlanCheck; Summary: string[]; ParsedBy: string; Gaps: PlanGap[] | null; Quiet?: QuietResp; Note?: string; Ms: number; Sites?: string[] };
 // Saved plans and their follow-up (internal/api/followup.go).
 export type SavedPlan = { ID: string; Ticket: string; Text: string; From: string; To: string; By: string; Saved: string; Steps: PlanCheck[] | null; ParsedBy: string };
 export type PlanRow = { ID: string; Ticket: string; From: string; To: string; By: string; Saved: string; Steps: number; Status: "scheduled" | "in window" | "ended"; Result?: string; Worst?: "ok" | "partly" | "not done" | "regression" };
@@ -145,7 +147,16 @@ export type WICandidate = WIArray & { Rank: number; Headroom: number; Fit: "both
 export type WhatIfResp = {
   Action: string; Verdict: "fits" | "tight" | "over" | "unknown"; VerdictText: string; Objects?: WIObjectLoad[]; Resolved?: string[];
   Rows: WIRow[]; Arrays?: WIArray[]; Placement?: WICandidate[]; NotCounted?: string[]; Model: string[]; Limits: Record<string, [number, number]>; Errors?: string[]; Ms: number;
+  Scope?: WIScope; DSClusters?: WIDSChoice[];
 };
 export type WIOption = { Kind: string; System: string; Name: string; Extra?: string };
 
 export type WhatIfExample = { Title: string; Req: WhatIfReq };
+
+/** What if placement inside one vCenter (docs/whatif.md, docs/sites.md). */
+export type WIScope = { VCenters: string[]; Site?: string; Left?: number };
+/** A datastore cluster the compute cluster's hosts mount, ranked by the storage under it. */
+export type WIDSChoice = {
+  VC: string; Name: string; Datastores: number; Mounted: number; SizeBytes: number; VMs: number;
+  Systems: string[]; Site?: string; Rank?: number; Headroom?: number; State: string; Why: string;
+};
