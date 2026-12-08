@@ -10,7 +10,7 @@ import { Purpose } from "../components/Purpose";
 
 // Array and FEPort (as on the LUN page's Target) name an array front-end port when the API knows it.
 type FlowEnd = { FCID: string; WWPN: string; Switch: string; Port: string; VC: string; Host: string; Cluster: string; VMs: number; Array?: string; FEPort?: string };
-type FlowRow = {
+export type FlowRow = {
   Switch: string; Fabric: string; Side: string; Port: string; VSAN: number; Initiator: FlowEnd; Target: FlowEnd;
   ECTMs: number | null; DALMs: number | null; ReadMs: number | null; WriteMs: number | null; NormalMs: number | null; IOPS: number;
   Verdict: string; Trend: [number, number][] | null;
@@ -19,8 +19,8 @@ type FlowSwitch = { Name: string; Fabric: string; Available: boolean; AnalyticsP
 export type FlowsResp = { Window: string; Switches: FlowSwitch[] | null; Rows: FlowRow[] | null; Total: number; Off: number; OffArray: number; Scatter: [number, number][] | null; Errors: string[] | null };
 type ITLRow = { Target: string; LUN: string; ReadIOs: number; WriteIOs: number; ReadAvgMs: number; WriteAvgMs: number; DALMs: number; ReadMaxMs: number; WriteMaxMs: number; TargetEnd: FlowEnd };
 
-const ms = (v: number | null | undefined) => (v == null ? "–" : `${v < 9.95 ? v.toFixed(1) : v.toFixed(0)} ms`);
-const verdictText: Record<string, [string, string]> = {
+export const ms = (v: number | null | undefined) => (v == null ? "–" : `${v < 9.95 ? v.toFixed(1) : v.toFixed(0)} ms`);
+export const verdictText: Record<string, [string, string]> = {
   array: ["Array", "crit"],
   fabric: ["Fabric/host", "warn"],
   normal: ["Normal", "info"],
@@ -29,7 +29,7 @@ const verdictText: Record<string, [string, string]> = {
 
 // The initiator cell carries the switch port the flow is seen on (the host's edge port), so the table
 // needs no separate "Seen on" column and fits a 1180 px laptop. The WWPN shows on hover.
-function Initiator({ f }: { f: FlowRow }) {
+export function Initiator({ f }: { f: FlowRow }) {
   const e = f.Initiator;
   return (
     <>
@@ -49,7 +49,7 @@ function vendorOf(w: string): string {
   const x = w.toLowerCase();
   return x.startsWith("50:00:09:7") ? "PowerMax" : x.includes(":00:a0:98:") ? "NetApp" : "";
 }
-function Target({ e }: { e: FlowEnd }) {
+export function Target({ e }: { e: FlowEnd }) {
   const v = vendorOf(e.WWPN ?? "");
   const main = e.Array ? `${arrayLabel(e.Array)}${e.FEPort ? ` ${e.FEPort}` : ""}`
     : v ? `${v} …${e.WWPN.split(":").slice(-2).join(":")}` : "";

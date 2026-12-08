@@ -7,17 +7,17 @@ import { StaleNote } from "../components/Stale";
 import { LogEvents } from "../components/LogEvents";
 import { Purpose } from "../components/Purpose";
 
-const roles: { role: CongestedPort["Role"]; title: string; note: string }[] = [
+export const congestionRoles: { role: CongestedPort["Role"]; title: string; note: string }[] = [
   { role: "culprit", title: "Culprits", note: "the device on the port causes it" },
   { role: "spreading", title: "Spreading between switches", note: "ISLs carrying it back to the senders" },
   { role: "victim", title: "Victims", note: "held back, not the cause" },
 ];
 
-const causeText: Record<string, string> = {
+export const causeText: Record<string, string> = {
   "slow-drain": "Slow drain", "over-utilization": "Busy link", victim: "Held back", "isl-tx": "Far end congested", "isl-rx": "Holding credits",
 };
 
-function pct(v: number): string {
+export function waitPct(v: number): string {
   return v >= 10 ? `${v.toFixed(0)}%` : v >= 0.1 ? `${v.toFixed(1)}%` : v > 0 ? "<0.1%" : "–";
 }
 
@@ -27,6 +27,35 @@ function attached(p: CongestedPort) {
   }
   // "NetApp LIF 20:03:00:a0:98:6e:00:42" is cut at laptop width: keep the last bytes, full WWPN on hover.
   return <>{p.Attached.replace(/\b(?:[0-9a-f]{2}:){7}[0-9a-f]{2}\b/i, (w) => `…${w.slice(-5)}`)}</>;
+}
+
+/** The congestion table, shared by this page and the switch page's Congestion tab.
+ *  noSwitch leaves the switch name out of the Port cell (one switch's table). */
+export function CongestionTable({ rows, d, href = (sw, port) => `/fabric/${enc(sw)}?port=${enc(port)}`, noSwitch }:
+  { rows: CongestedPort[]; d: Pick<CongestionResp, "UtilBad" | "UtilWarn">; href?: (sw: string, port: string) => string; noSwitch?: boolean }) {
+  return (
+    <div className="scroll">
+      <table className="fixed cg-tbl">
+        <thead>
+          <tr><th>Port</th><th>Connected to</th><th>Cause</th><th className="r">TxWait</th><th className="r">RxWait</th><th className="r" title="Link use, share of line rate">Busy</th><th className="r" title="Credit loss recoveries, last 24 hours">Credit loss</th><th className="r" title="Worst 15 minutes of TxWait in the last 24 hours">Peak 24h</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((p) => (
+            <tr key={`${p.Switch}/${p.Port}`} title={p.Text}>
+              <td className="mono"><Link to={href(p.Switch, p.Port)}>{noSwitch ? p.Port : `${p.Switch} ${p.Port}`}</Link>{!noSwitch && <> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></>}</td>
+              <td title={p.Attached}>{attached(p)}</td>
+              <td><span className={`tag ${p.Cause === "slow-drain" ? "crit" : "warn"}`}>{causeText[p.Cause] ?? p.Cause}</span></td>
+              <td className={`r${p.TxWaitPct >= 10 ? " crit" : ""}`}>{waitPct(p.TxWaitPct)}</td>
+              <td className="r">{waitPct(p.RxWaitPct)}</td>
+              <td className={`r${p.Util >= d.UtilBad ? " crit" : p.Util >= d.UtilWarn ? " warn" : ""}`}>{p.Util ? `${(p.Util * 100).toFixed(0)}%` : "–"}</td>
+              <td className={`r${p.CreditLoss ? " crit" : ""}`}>{p.CreditLoss ? num(Math.round(p.CreditLoss)) : "–"}</td>
+              <td className="r">{waitPct(p.TxWaitPeak)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 // Fabric congestion: Cisco's culprit / victim reading of TxWait and RxWait.
@@ -67,33 +96,13 @@ export function CongestionPage() {
           <p>No congestion. No port waits for credits or runs over {(d.UtilBad * 100).toFixed(0)}% busy. Port errors are on <Link to="/fabric">Fabrics and zones</Link>.</p>
         </section>
       )}
-      {roles.map(({ role, title, note }) => {
+      {congestionRoles.map(({ role, title, note }) => {
         const rows = d.Ports.filter((p) => p.Role === role);
         if (!rows.length) return null;
         return (
           <section key={role} className="pn fadein" aria-label={title}>
             <div className="ph"><h2>{title}<span className="count">{num(rows.length)}</span></h2><span className="note">{note}</span></div>
-            <div className="scroll">
-              <table className="fixed cg-tbl">
-                <thead>
-                  <tr><th>Port</th><th>Connected to</th><th>Cause</th><th className="r">TxWait</th><th className="r">RxWait</th><th className="r" title="Link use, share of line rate">Busy</th><th className="r" title="Credit loss recoveries, last 24 hours">Credit loss</th><th className="r" title="Worst 15 minutes of TxWait in the last 24 hours">Peak 24h</th></tr>
-                </thead>
-                <tbody>
-                  {rows.slice(0, all(role) ? 500 : 12).map((p) => (
-                    <tr key={`${p.Switch}/${p.Port}`} title={p.Text}>
-                      <td className="mono"><Link to={`/fabric/${enc(p.Switch)}?port=${enc(p.Port)}`}>{p.Switch} {p.Port}</Link> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></td>
-                      <td title={p.Attached}>{attached(p)}</td>
-                      <td><span className={`tag ${p.Cause === "slow-drain" ? "crit" : "warn"}`}>{causeText[p.Cause] ?? p.Cause}</span></td>
-                      <td className={`r${p.TxWaitPct >= 10 ? " crit" : ""}`}>{pct(p.TxWaitPct)}</td>
-                      <td className="r">{pct(p.RxWaitPct)}</td>
-                      <td className={`r${p.Util >= d.UtilBad ? " crit" : p.Util >= d.UtilWarn ? " warn" : ""}`}>{p.Util ? `${(p.Util * 100).toFixed(0)}%` : "–"}</td>
-                      <td className={`r${p.CreditLoss ? " crit" : ""}`}>{p.CreditLoss ? num(Math.round(p.CreditLoss)) : "–"}</td>
-                      <td className="r">{pct(p.TxWaitPeak)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <CongestionTable rows={rows.slice(0, all(role) ? 500 : 12)} d={d} />
             {rows.length > 12 && (
               <div className="fz-pager">
                 <span>{all(role) ? `${num(Math.min(rows.length, 500))} of ${num(rows.length)}` : `12 of ${num(rows.length)}`}</span>
