@@ -263,7 +263,8 @@ func (r *Runtime) Servers() []ServerView {
 	for _, s := range r.st.Bundle.Servers {
 		p := r.cfg.Server(s.Name)
 		v := ServerView{Server: s, Policy: p}
-		v.Server.Headers = nil // tokens never leave the api
+		v.Server.Headers = nil        // tokens never leave the api
+		v.Server.URL = SafeURL(s.URL) // nor one in the address (?token=, user:pass@)
 		switch {
 		case isSelf(s):
 			v.Why = "this is SANset itself; its tools are already there"
