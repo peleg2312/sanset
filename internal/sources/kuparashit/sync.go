@@ -34,6 +34,7 @@ type Syncer struct {
 	absent map[string]int            // file name -> good fetches in a row without it
 	counts map[string]map[string]int // kind -> vCenter -> items, last good sync
 	onDisk map[string]bool           // files on disk after the last good sync
+	swept  bool                      // temporary files of an earlier process removed
 }
 
 // SyncResult says what one fetch did.
@@ -80,6 +81,17 @@ func (s *Syncer) problem(kind, detail string) {
 	sources.Problem("kuparashit", s.Instance, kind, detail)
 }
 
+// sweepTemp removes the temporary files a process killed mid-write left
+// (writeIfChanged's ".<vc>.json.tmp*"). Nothing reads them, but at site size
+// each is as big as a vCenter's export and every crash adds more. Only the
+// first sync of a process sweeps: no write of this process is under way.
+func (s *Syncer) sweepTemp() {
+	m, _ := filepath.Glob(filepath.Join(s.Dir, ".*.json.tmp*"))
+	for _, f := range m {
+		os.Remove(f)
+	}
+}
+
 // files lists the *.json files in Dir by name.
 func (s *Syncer) files() map[string]bool {
 	out := map[string]bool{}
@@ -97,6 +109,10 @@ func (s *Syncer) Sync(ctx context.Context, fetch Fetch, progress func(done, tota
 	res := SyncResult{Downloads: map[string]*Download{}}
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 		return res, err
+	}
+	if !s.swept {
+		s.swept = true
+		s.sweepTemp()
 	}
 	have := s.files()
 	var unchanged []string

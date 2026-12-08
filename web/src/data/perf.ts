@@ -5,7 +5,9 @@ import { type Platform } from "./inventory";
 import { type Pool } from "./capacity";
 
 export type Series = { Labels: Record<string, string>; Points: [number, number][] };
-export type Latency = { Range: string; Step: string; Series: Record<string, Series[]> };
+export type Latency = { Range: string; Step: string; Series: Record<string, Series[]>;
+  /** Device page only: the storage object charted (sg | pflex | ontap), absent when the device has none. */
+  Kind?: string; Label?: string; System?: string; ID?: string };
 
 export type HeatRow = { Platform: string; Array: string; Name: string; Latency: (number | null)[]; IOPS: (number | null)[]; Baseline: number | null; Worst: number };
 export type Heatmap = { Range: string; Cell: string; Cells: number[]; Rows: HeatRow[]; Total: number; Errors: string[] | null; RatioFloorMs?: number; OffNow?: number; SlowNoNormal?: number };
@@ -142,10 +144,13 @@ export type OffNormal = { Kind: "sg" | "pflex" | "ontap"; Label: string; System:
   Seasonal?: boolean; Score?: number; BandMs?: number;
   /** Too little history for an hour-of-week normal: judged by the 4-week median. */
   Learning?: boolean };
+export type OwnerOff = { Owner: string; By: string; Off: number; Seasonal: number; Kinds: Record<string, number>; Worst: OffNormal };
 export type Insights = {
   SlowMs: number; SlowRatio: number; Seasonal?: number; AnomalyZ?: number; LearnDays?: number; OffNormal: OffNormal[]; OffNormalTotal: number;
   // Off-normal objects no open problem covers (all of them counted, the worst sent); absent: Home filters OffNormal itself.
   Outside?: OffNormal[]; OutsideTotal?: number; OffNormalByKind: Record<string, number> | null;
+  /** Off-normal objects per owner (capacity owner rule), most first; ByOwnerTotal counts owners. */
+  ByOwner?: OwnerOff[]; ByOwnerTotal?: number;
   FillingUp: Pool[]; Days: number; BaselineFrom: "stored" | "computed"; Errors: string[] | null; At: string;
 };
 

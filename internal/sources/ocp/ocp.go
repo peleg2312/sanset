@@ -105,18 +105,7 @@ func (inv *Inventory) Hash() string {
 
 // Save writes dir/ocp-<cluster>.json atomically.
 func (inv *Inventory) Save(dir string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	b, err := json.Marshal(inv)
-	if err != nil {
-		return err
-	}
-	p := filepath.Join(dir, "ocp-"+inv.Cluster+".json")
-	if err := os.WriteFile(p+".tmp", b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(p+".tmp", p)
+	return sources.SaveJSON(dir, "ocp-"+inv.Cluster+".json", inv)
 }
 
 // LoadDir reads every saved cluster inventory in dir.
