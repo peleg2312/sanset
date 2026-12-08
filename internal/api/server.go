@@ -50,6 +50,8 @@ type Server struct {
 
 	// Owners name storage group owners on the Capacity page (api.owners).
 	Owners []config.OwnerRule
+	// OwnCertFile is SANset's own HTTPS certificate (api.tls.cert_file), for the expiry list.
+	OwnCertFile string
 	// CheckIgnores hide accepted health check findings (api.check_ignores).
 	CheckIgnores []config.CheckIgnore
 	// MCP serves the read-only tools at /mcp for AI clients (api.mcp); nil: off.
@@ -116,7 +118,13 @@ type Server struct {
 	// generation, the findings per snapshot and check
 	checksCache snapCache[*checksResp]
 	findCache   snapCache[[]topology.Finding]
-	checkGen    uint64 // bumped when CheckIgnores change; under srcMu
+	checkGen    uint64 // bumped when CheckIgnores or triage change; under srcMu
+	triage      config.Triage   // acknowledged, assigned, snoozed, windows (triage.go); under srcMu
+	triageX     *triageIdx      // triage, indexed; under srcMu
+	expiries    []config.Expiry // manual end dates (expiry.go); under srcMu
+	expCache    cache[*expiryResp]
+	driftCache  cache[[]DriftItem] // source answer changes (drift.go)
+	protCache   cache[*protResp]   // protection coverage gaps (protection.go)
 	srcMu       sync.Mutex
 	reportCache cache[*Report] // the daily report, per day and snapshot (10 minutes)
 	briefCache  cache[*Brief]  // the morning brief, per window and snapshot (5 minutes)
@@ -250,6 +258,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/changes", s.snap(s.changes))
 	mux.HandleFunc("GET /api/checks", s.snap(s.checks))
 	mux.HandleFunc("GET /api/checks/{id}", s.snap(s.checkFindings))
+	mux.HandleFunc("GET /api/triage", s.getTriage)
+	mux.HandleFunc("GET /api/expiries", s.expiryList)
+	mux.HandleFunc("GET /api/protection", s.protection)
+	mux.HandleFunc("POST /api/triage", s.postTriage)
 	mux.HandleFunc("GET /api/insights", s.insights)
 	mux.HandleFunc("GET /api/neighbours", s.neighbours)
 	mux.HandleFunc("GET /api/capacity", s.capacity)

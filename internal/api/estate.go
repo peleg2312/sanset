@@ -503,6 +503,9 @@ type Cause struct {
 	VMsOn      int      `json:",omitempty"` // VMs on it (topology): counted without Aria
 	VMs        []string // slow VMs (vc/name), slowest first, at most 12
 	Count      int      // slow VMs under this cause
+	// Triage: acknowledged, assigned, snoozed or in maintenance (triage.go);
+	// set per answer, never in the cached estate.
+	Triage *TriageState `json:",omitempty"`
 }
 
 // ArrayHealth is one array's load and how far its worst storage group is from normal.
@@ -633,7 +636,9 @@ func (s *Server) estate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, e.cut())
+	out := e.cut()
+	out.Causes = s.markCauses(out.Causes, time.Now())
+	writeJSON(w, out)
 }
 
 // estateFor is the cached estate. The key holds which sources are stale, so

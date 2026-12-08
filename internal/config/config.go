@@ -63,6 +63,12 @@ type API struct {
 	// CheckIgnores hide SAN health check findings that are known and accepted
 	// (a host that is single-HBA on purpose). Set from the Health checks page.
 	CheckIgnores []CheckIgnore `yaml:"check_ignores"`
+	// Triage: acknowledged, assigned and snoozed findings and maintenance
+	// windows (docs/triage.md). Set from the pages; kept in the overlay.
+	Triage Triage `yaml:"triage,omitempty"`
+	// Expiries: licences, support contracts and other end dates to warn
+	// about (docs/expiry.md), next to the source certificates SANset sees.
+	Expiries []Expiry `yaml:"expiries,omitempty"`
 	// Apps is no longer used (the Apps page was removed, 2026-12). Still
 	// parsed, so an old config.yaml or settings overlay with apps loads.
 	Apps Apps `yaml:"apps"`
@@ -663,6 +669,16 @@ func (c *Config) Validate() error {
 		}
 		if a.MaxFailures < 0 || a.MaxFailuresPerIP < 0 {
 			errs = append(errs, errors.New("api.auth: max_failures and max_failures_per_ip must be 0 (default) or more"))
+		}
+	}
+	if err := c.API.Triage.Validate(); err != nil {
+		errs = append(errs, err)
+	}
+	for i, e := range c.API.Expiries {
+		if strings.TrimSpace(e.Name) == "" {
+			errs = append(errs, fmt.Errorf("api.expiries[%d]: name is required", i))
+		} else if _, err := e.EndTime(); err != nil {
+			errs = append(errs, fmt.Errorf("api.expiries[%d] %s: ends must be a date like 2027-03-31", i, e.Name))
 		}
 	}
 	if t := c.API.TLS; (t.CertFile == "") != (t.KeyFile == "") {

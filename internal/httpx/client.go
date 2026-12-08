@@ -70,6 +70,8 @@ type Client struct {
 
 	calls atomic.Int64
 	bytes atomic.Int64
+	// certEnd: the NotAfter (unix) last exported for the source's TLS certificate.
+	certEnd atomic.Int64
 }
 
 // Stats are cumulative since the client was made.
@@ -216,6 +218,7 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 		return ctx.Err() == nil, err // network errors retry unless we were cancelled
 	}
 	defer resp.Body.Close()
+	c.noteCert(resp)
 
 	var r io.Reader = &countingReader{r: resp.Body, n: &c.bytes}
 	if ce := strings.TrimSpace(resp.Header.Get("Content-Encoding")); strings.EqualFold(ce, "gzip") || strings.EqualFold(ce, "x-gzip") {
@@ -228,6 +231,9 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	}
 	if obs := observerFrom(ctx); obs != nil {
 		tee := &capped{max: MaxObserved}
+		if l, ok := obs.(interface{ ObserveLimit() int }); ok && l.ObserveLimit() > 0 {
+			tee.max = min(tee.max, l.ObserveLimit())
+		}
 		r = io.TeeReader(r, tee)
 		defer func() {
 			obs.Observe(Response{Method: method, Path: path, Status: resp.StatusCode, Body: tee.b, Truncated: tee.over, XML: isXML})
@@ -287,6 +293,20 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 // busy: answers that mean "too much load", as opposed to a broken request.
 func busy(code int) bool {
 	return code == http.StatusTooManyRequests || code == http.StatusServiceUnavailable
+}
+
+// noteCert exports when the source's certificate ends
+// (sanset_source_cert_expiry_timestamp, docs/expiry.md). It is read from
+// the handshake every call makes anyway: no extra call to the source.
+func (c *Client) noteCert(resp *http.Response) {
+	if c.opt.Source == "" || resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0 {
+		return
+	}
+	end := resp.TLS.PeerCertificates[0].NotAfter.Unix()
+	if c.certEnd.Swap(end) == end {
+		return
+	}
+	metrics.Gauge(fmt.Sprintf(`sanset_source_cert_expiry_timestamp{source=%q,instance=%q}`, c.opt.Source, c.opt.Instance), float64(end))
 }
 
 // count adds one to a per-source counter; a client without labels counts nothing.
