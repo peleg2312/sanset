@@ -183,7 +183,7 @@ func Rules() []Rule {
 		{"sanset-capacity", "SansetPoolSurge",
 			`max by (platform, array, pool) (last_over_time(sanset_capacity_surge[2h]))`, ">", 0, "0m", "warning",
 			`{{ $labels.array }} {{ $labels.pool }}: grew suddenly in the last 3 hours`,
-			"The pool grew at least " + num(t.SurgeTB) + " TiB or " + num(t.SurgePct) + "% of its size in 3 hours, 4x its usual growth. SANset's Capacity page shows who grew it."},
+			"The pool grew at least " + num(t.SurgeTB) + " TB (2^40 bytes) or " + num(t.SurgePct) + "% of its size in 3 hours, 4x its usual growth. SANset's Capacity page shows who grew it."},
 		{"sanset-capacity", "SansetPVCAlmostFull",
 			`max by (instance, namespace, pvc) (last_over_time(sanset_pvc_used_bytes[1h]) / last_over_time(sanset_pvc_capacity_bytes[1h])) * 100`, ">", t.PVCFullPct, "30m", "warning",
 			`OpenShift {{ $labels.instance }} {{ $labels.namespace }}/{{ $labels.pvc }}: filesystem over ` + num(t.PVCFullPct) + `% full`,

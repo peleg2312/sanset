@@ -94,7 +94,7 @@ incidents stay far under its 1 MiB.
   `api.incidents.webhook_token_file` (one token per line; Helm `api.incidents.webhookTokenKey`).
   The scheme is case-insensitive; a bare token in the header works too. Not behind sign-in.
   Answers `{"accepted", "mapped", "skipped"}`. Alert times are stored in UTC whatever offset Grafana sends.
-- MCP: `list_incidents`, `incident` (read-only).
+- MCP: `list_incidents`, `incident` (read-only); past incidents, close-outs and notes: `similar_incidents`, `object_notes` (docs/memory.md).
 - UI: Incidents page (`/incidents`), one incident (`/incidents/<id>`), a card on Home.
 - `/metrics` of every api replica (open, no sign-in, for vmagent). With sign-in on it names nothing:
   `sanset_incidents_open`, `sanset_incident_open{incident,kind,severity}` and the blast radius as counts,

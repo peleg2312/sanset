@@ -32,6 +32,7 @@ import (
 	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/incidents"
+	"github.com/peleg2312/sanset/internal/memory"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/probe"
 	"github.com/peleg2312/sanset/internal/sources/aria"
@@ -65,6 +66,8 @@ Usage:
   sanset advisory-pack sample -dir DIR | build -key FILE -dir DIR -version V -out FILE | verify -keys FILE FILE
                    (signed advisory and end-of-support pack; docs/advisories.md)
   sanset config check -config FILE [-settings FILE]   (exit 0 ok, 1 invalid, 2 usage; docs/upgrades.md)
+  sanset ai-eval  [-config FILE] [-model a,b|none|selftest] [-scenarios FILE] [-only ids] [-out FILE]
+                   (scores the AI model on known questions; docs/ai-guardrails.md)
   sanset version
 `
 
@@ -102,6 +105,8 @@ func main() {
 		err = runAdvisoryPack(os.Args[2:], os.Stdout)
 	case "config":
 		os.Exit(runConfig(os.Args[2:], os.Stdout, os.Stderr))
+	case "ai-eval":
+		err = runAIEval(ctx, os.Args[2:], os.Stdout)
 	case "version":
 		fmt.Println(version)
 	default:
@@ -109,7 +114,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		if m := os.Args[1]; m == "upgrade" || m == "release" {
+		if m := os.Args[1]; m == "upgrade" || m == "release" || m == "ai-eval" {
 			fmt.Fprintln(os.Stderr, "error:", err) // commands people type: plain text
 			os.Exit(1)
 		}
@@ -542,6 +547,19 @@ func runAPI(ctx context.Context, args []string) error {
 			close(incDone)
 		}()
 		slog.Info("incidents", "kept_in", store.Where(), "webhook", ic.WebhookTokenFile != "")
+	}
+	if mc := cfg.API.Memory; !mc.Disabled {
+		// Incident memory (docs/memory.md): SANset's own store, never GitLab or a source.
+		var store memory.Store = &api.FileStore{Path: cmp.Or(mc.File, filepath.Join(cfg.API.SnapshotDir, "memory.state"))}
+		if mc.ConfigMap != "" {
+			cm, err := api.InClusterConfigMap(mc.Namespace, mc.ConfigMap, "state")
+			if err != nil {
+				return err
+			}
+			store = cm
+		}
+		s.Memory = &api.MemoryConf{Engine: &memory.Engine{Store: store}}
+		slog.Info("incident memory", "kept_in", store.Where())
 	}
 	if m := cfg.API.MCP; m.TokensFile != "" {
 		s.MCP = &api.MCPConfig{TokensFile: m.TokensFile, PerClient: m.PerClient, Version: version}
