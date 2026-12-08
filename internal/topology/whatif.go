@@ -30,6 +30,7 @@ type WIObject struct {
 type WILane struct {
 	HostID             int64
 	Host, Cluster      string
+	Array              string
 	Fabric             string
 	HostSwitch, Port   string // switch the HBA logs in on; the array port (FA-1D:4)
 	TargetSwitch       string // switch the array port logs in on
@@ -227,7 +228,7 @@ func (s *Snapshot) WIClusterHosts(ctx context.Context, cluster string) ([]int64,
 }
 
 // WILanes lists every host HBA (of hosts) zoned to a front-end port of array,
-// with the switch each end logs in on. arrays "" = every array.
+// with the switch each end logs in on. array "" = every array.
 func (s *Snapshot) WILanes(ctx context.Context, hosts []int64, array string) ([]WILane, error) {
 	var out []WILane
 	for len(hosts) > 0 {
@@ -237,7 +238,7 @@ func (s *Snapshot) WILanes(ctx context.Context, hosts []int64, array string) ([]
 			args = append(args, h)
 		}
 		hosts = hosts[n:]
-		q := `SELECT DISTINCT h.host_id, ho.name, COALESCE(ho.cluster,''), z.fabric, COALESCE(hl.switch,''), COALESCE(hl.port,''), pp.port, COALESCE(tl.switch,''), COALESCE(tl.fabric,'')
+		q := `SELECT DISTINCT h.host_id, ho.name, COALESCE(ho.cluster,''), z.fabric, COALESCE(hl.switch,''), COALESCE(hl.port,''), pp.array, pp.port, COALESCE(tl.switch,''), COALESCE(tl.fabric,'')
 FROM hbas h JOIN hosts ho ON ho.id = h.host_id
 JOIN zone_members a ON a.wwpn = h.wwpn JOIN zones z ON z.id = a.zone_id
 JOIN zone_members b ON b.zone_id = a.zone_id AND b.wwpn != a.wwpn
@@ -251,7 +252,7 @@ WHERE h.host_id IN (` + inList(n) + `)`
 		}
 		err := s.each(ctx, q2, func(rs *sql.Rows) error {
 			var l WILane
-			if err := rs.Scan(&l.HostID, &l.Host, &l.Cluster, &l.Fabric, &l.HostSwitch, &l.HostPort, &l.Port, &l.TargetSwitch, &l.TargetSwitchFabric); err != nil {
+			if err := rs.Scan(&l.HostID, &l.Host, &l.Cluster, &l.Fabric, &l.HostSwitch, &l.HostPort, &l.Array, &l.Port, &l.TargetSwitch, &l.TargetSwitchFabric); err != nil {
 				return err
 			}
 			out = append(out, l)

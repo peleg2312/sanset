@@ -118,8 +118,12 @@ type Server struct {
 	findCache   snapCache[[]topology.Finding]
 	checkGen    uint64 // bumped when CheckIgnores change; under srcMu
 	srcMu       sync.Mutex
-	reportCache cache[*Report] // the daily report, per day and snapshot (10 minutes)
-	briefCache  cache[*Brief]  // the morning brief, per window and snapshot (5 minutes)
+	reportCache cache[*Report]     // the daily report, per day and snapshot (10 minutes)
+	briefCache  cache[*Brief]      // the morning brief, per window and snapshot (5 minutes)
+	wiCache     cache[*WhatIfResp] // what-if scenarios, per scenario and snapshot (whatif.go)
+
+	// WhatIfExamples are ready scenarios on the What if page (the demo's presets).
+	WhatIfExamples []WhatIfExample
 
 	warmMu  sync.Mutex
 	warmReq chan struct{} // a warm pass now (settings changed); see warmSoon
@@ -301,6 +305,7 @@ func (s *Server) Handler() http.Handler {
 	s.aiRoutes(mux)
 	s.brainRoutes(mux)
 	s.planRoutes(mux)
+	s.whatIfRoutes(mux)
 	s.routes = mux
 	if s.MCP != nil {
 		// Its own bearer tokens: the sign-in guard covers /api/ only.
