@@ -258,6 +258,34 @@ func LoadInputs(dir string) (Inputs, error) {
 	return in, err
 }
 
+// Only keeps the inventories of the named sources (the configured ones), so
+// the files a removed source left behind no longer show in the topology.
+// ONTAP comes from Harvest, not from a SANset source, and is kept.
+func (in Inputs) Only(sources map[string]bool) Inputs {
+	out := in
+	out.Fabric = keep(in.Fabric, func(x *mds.Inventory) string { return x.Switch }, sources)
+	out.PowerFlex = keep(in.PowerFlex, func(x *powerflex.Inventory) string { return x.Name }, sources)
+	out.OpenShift = keep(in.OpenShift, func(x *ocp.Inventory) string { return x.Cluster }, sources)
+	out.PowerMax = keep(in.PowerMax, func(x *unisphere.Inventory) string { return x.Source }, sources)
+	out.UCS = keep(in.UCS, func(x *ucs.Inventory) string {
+		if x.Source != "" {
+			return x.Source
+		}
+		return x.Domain
+	}, sources)
+	return out
+}
+
+func keep[T any](in []T, name func(T) string, sources map[string]bool) []T {
+	var out []T
+	for _, x := range in {
+		if sources[name(x)] {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
 // Key identifies the inputs' content, to skip rebuilds when nothing changed.
 func (in Inputs) Key() string {
 	k := ""

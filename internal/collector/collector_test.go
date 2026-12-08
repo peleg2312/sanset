@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/topology"
 )
 
 type memSink struct {
@@ -37,6 +39,7 @@ func TestKuparashitJobAndTopologyEndpoint(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Collector.TopologyPath = filepath.Join(t.TempDir(), "topology.db")
 	cfg.Collector.RefillMax.Duration = time.Hour
+	cfg.Sources = []config.Source{{Name: "mds-a1", Type: config.TypeMDS}} // only configured sources' inventories load
 	sink := &memSink{}
 	c, err := New(cfg, sink)
 	if err != nil {
@@ -84,6 +87,9 @@ func TestKuparashitJobAndTopologyEndpoint(t *testing.T) {
 		t.Fatalf("download: %v %v", resp.StatusCode, err)
 	}
 	etag := resp.Header.Get("ETag")
+	if got := resp.Header.Get("X-Sanset-Schema"); got != strconv.Itoa(topology.SchemaVersion) {
+		t.Errorf("X-Sanset-Schema %q", got)
+	}
 	resp.Body.Close()
 	req, _ := http.NewRequest("GET", srv.URL+"/topology.db", nil)
 	req.Header.Set("If-None-Match", etag)

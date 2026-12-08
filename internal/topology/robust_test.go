@@ -8,6 +8,11 @@ import (
 	"testing"
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/sources/mds"
+	"github.com/peleg2312/sanset/internal/sources/ocp"
+	"github.com/peleg2312/sanset/internal/sources/ontap"
+	"github.com/peleg2312/sanset/internal/sources/powerflex"
+	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 )
 
@@ -116,5 +121,35 @@ func TestBuildWithBadPrevious(t *testing.T) {
 				s.Close()
 			}
 		})
+	}
+}
+
+func TestInputsOnly(t *testing.T) {
+	in := Inputs{
+		Fabric:    []*mds.Inventory{{Switch: "mds-a"}, {Switch: "mds-gone"}},
+		PowerFlex: []*powerflex.Inventory{{Name: "pf1"}},
+		OpenShift: []*ocp.Inventory{{Cluster: "ocp-gone"}},
+		PowerMax:  []*unisphere.Inventory{{Source: "u4p-1"}, {Source: "u4p-old"}},
+		UCS:       []*ucs.Inventory{{Domain: "ucs-m"}, {Domain: "dom1", Source: "central"}, {Domain: "dom2", Source: "central-gone"}},
+		ONTAP:     &ontap.Inventory{},
+	}
+	got := in.Only(map[string]bool{"mds-a": true, "pf1": true, "u4p-1": true, "ucs-m": true, "central": true})
+	tests := []struct {
+		name      string
+		got, want int
+	}{
+		{"mds", len(got.Fabric), 1},
+		{"powerflex", len(got.PowerFlex), 1},
+		{"openshift", len(got.OpenShift), 0},
+		{"powermax", len(got.PowerMax), 1},
+		{"ucs", len(got.UCS), 2},
+	}
+	for _, tc := range tests {
+		if tc.got != tc.want {
+			t.Errorf("%s: %d, want %d", tc.name, tc.got, tc.want)
+		}
+	}
+	if got.ONTAP == nil {
+		t.Error("ONTAP (Harvest) dropped")
 	}
 }

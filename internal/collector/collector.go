@@ -76,6 +76,7 @@ type Collector struct {
 
 	srcMu  sync.Mutex
 	srcs   []config.Source
+	names  map[string]bool // every configured source, disabled ones too (topology inputs)
 	reload chan struct{} // a new source list is waiting (capacity 1)
 	active []string      // names of the running source jobs
 
@@ -135,7 +136,7 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 	}
 	tee := &metrics.Tee{Primary: sink}
 	c := &Collector{cfg: cfg, sink: tee, lv: metrics.NewLastValues(cfg.Collector.RefillMax.Duration),
-		srcs: config.Enabled(cfg.Sources), reload: make(chan struct{}, 1),
+		srcs: config.Enabled(cfg.Sources), names: sourceNames(cfg.Sources), reload: make(chan struct{}, 1),
 		live: liveMetrics{tee: tee, routes: &metrics.Routes{}}}
 	c.applyMetrics(cfg)
 	return c, nil
@@ -151,11 +152,20 @@ func (c *Collector) Reload(n *config.Config) {
 	}
 	c.srcMu.Lock()
 	c.srcs = config.Enabled(n.Sources)
+	c.names = sourceNames(n.Sources)
 	c.srcMu.Unlock()
 	select {
 	case c.reload <- struct{}{}:
 	default: // one is already pending; it will read the newest list
 	}
+}
+
+func sourceNames(srcs []config.Source) map[string]bool {
+	m := make(map[string]bool, len(srcs))
+	for _, s := range srcs {
+		m[s.Name] = true
+	}
+	return m
 }
 
 func (c *Collector) sources() []config.Source {
@@ -535,6 +545,12 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		if err != nil {
 			return err
 		}
+		// Only configured sources (a paused one keeps its last inventory): a
+		// removed one's saved files stay on disk but leave the topology.
+		c.srcMu.Lock()
+		configured := c.names
+		c.srcMu.Unlock()
+		in = in.Only(configured)
 		key := in.Key()
 		for _, e := range ex {
 			key += e.VC + ":" + e.Hash + ";"
