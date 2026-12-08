@@ -189,7 +189,12 @@ export type ImpactVM = { VC: string; Name: string; Host: string; Cluster: string
 export type ImpactCluster = { Cluster: string; LoseAccess: number; LoseRedundancy: number };
 export type ImpactTransit = { Switches: string[]; ISLPorts: number; Crossing: number; Note: string };
 export type Impact = { Target: string; Lanes: number; Unknown: number; Transit?: ImpactTransit | null; LoseAccessCount: number; LoseRedundancyCount: number; LoseAccess: ImpactVM[] | null; LoseRedundancy: ImpactVM[] | null;
-  Clusters: ImpactCluster[] | null; Cluster: string; LoseAccessTotal: number; LoseRedundancyTotal: number; AccessOffset: number; RedundancyOffset: number; Limit: number };
+  Clusters: ImpactCluster[] | null; Cluster: string; LoseAccessTotal: number; LoseRedundancyTotal: number; AccessOffset: number; RedundancyOffset: number; Limit: number;
+  PowerFlex?: PFImpact | null };
+/** PowerFlex part of an impact (internal/topology/impact_pflex.go). Verdict: survivable | check first | lose access | management only. */
+export type PFImpact = { Verdict: string; Reasons: string[] | null; Domains: PFDomain[] | null; Volumes: number; VolumeList: string[] | null;
+  SDCs: string[] | null; SDCCount: number; Hosts: number; VMs: number; PVs: string[] | null; PVCount: number; Note: string };
+export type PFDomain = { System: string; PD: string; SDSDown: string[] | null; AlreadyDown: string[] | null; SDSTotal: number; FaultSets: number; Pools: string[] | null; ReadAt: string };
 // GET /api/problems: critical issues beyond slow storage (replication, switches, full pools, parts), from the health scores.
 export type Problem = { Rule: string; Category: string; Title: string; Detail: string; Link: string; Objects: string[] | null; Count: number };
 export type Problems = { Problems: Problem[]; Errors: string[]; At: string };

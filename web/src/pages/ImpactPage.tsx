@@ -1,19 +1,22 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, ApiError, enc, num, qs, type FabricOverview, type Impact, type ImpactVM } from "../api";
+import { api, ApiError, enc, num, qs, type FabricOverview, type Impact, type ImpactVM, type PFImpact } from "../api";
 import { Failed, Loading } from "../components/Status";
 import "./fabric.css";
 import { Purpose } from "../components/Purpose";
 
-const kinds: [string, string][] = [["switch", "Switch"], ["port", "Switch port"], ["fi", "FI"], ["fabric", "Fabric"], ["host", "ESXi host"], ["arrayport", "Array port"], ["director", "Director"]];
+const kinds: [string, string][] = [["switch", "Switch"], ["port", "Switch port"], ["fi", "FI"], ["fabric", "Fabric"], ["host", "ESXi host"], ["arrayport", "Array port"], ["director", "Director"],
+  ["sds", "PowerFlex SDS"], ["pfpd", "Protection domain"], ["pfpool", "PowerFlex pool"], ["pfgateway", "PowerFlex gateway"]];
+const pfKinds = new Set(["sds", "pfpd", "pfpool", "pfgateway"]);
 const placeholder: Record<string, string> = { switch: "e.g. mds-a-01", port: "e.g. mds-a-01/fc1/5", fi: "e.g. ucs-dc1/A", fabric: "A or B", host: "e.g. vcsa-prod-01/esx-r07-15",
-  arrayport: "e.g. 000120000001/FA-2D:4 or a target WWPN", director: "e.g. 000120000001/1D" };
+  arrayport: "e.g. 000120000001/FA-2D:4 or a target WWPN", director: "e.g. 000120000001/1D",
+  sds: "e.g. pflex-01/sds-03", pfpd: "e.g. pflex-01/PD1", pfpool: "e.g. pflex-01/SP-SSD-1", pfgateway: "e.g. pflex-01" };
 
 // The API wants switch/port; people paste "mds-a-01 fc1/5" as the switch prints it.
 function normalise(kind: string, v: string): string {
   v = v.trim();
-  if (kind === "port" || kind === "host" || kind === "fi" || kind === "arrayport" || kind === "director") v = v.replace(/\s+/, "/");
+  if (kind === "port" || kind === "host" || kind === "fi" || kind === "arrayport" || kind === "director" || kind === "sds" || kind === "pfpd" || kind === "pfpool") v = v.replace(/\s+/, "/");
   if (kind === "fabric") v = v.toUpperCase();
   return v;
 }
@@ -26,6 +29,10 @@ function title(kind: string, value: string): string {
     case "host": return `If host ${value.split("/").pop()} goes down`;
     case "arrayport": return `If array port ${value} goes down`;
     case "director": return `If director ${value} reboots`;
+    case "sds": return `If SDS ${value} goes down`;
+    case "pfpd": return `If one SDS of protection domain ${value} goes down`;
+    case "pfpool": return `If one SDS of pool ${value} goes down`;
+    case "pfgateway": return `If PowerFlex gateway or MDM ${value} goes down`;
     default: return `If ${value} goes down`;
   }
 }
@@ -194,6 +201,7 @@ export function ImpactPage() {
     return <div className="fz">{head}{picker}{named ? <div className="err">{e.message}. Check the name.</div> : <Failed error={e} />}</div>;
   }
   const d = q.data;
+  if (pfKinds.has(kind) && d.PowerFlex) return <div className="fz">{head}{picker}<PFView d={d} pf={d.PowerFlex} cluster={cluster} setAOff={setAOff} setROff={setROff} /></div>;
   const safe = d.LoseAccessCount === 0;
   const clusters = d.Clusters ?? [];
   const hit = clusters.filter((c) => c.LoseAccess > 0);
@@ -279,5 +287,61 @@ export function ImpactPage() {
         </Fold>
       )}
     </div>
+  );
+}
+
+// PFView is the PowerFlex answer: never "safe"; survivable means one copy left and a rebuild.
+function PFView({ d, pf, cluster, setAOff, setROff }: { d: Impact; pf: PFImpact; cluster: string; setAOff: (o: number) => void; setROff: (o: number) => void }) {
+  const tone = pf.Verdict === "lose access" ? "crit" : pf.Verdict === "survivable" || pf.Verdict === "management only" ? "ok" : "unk";
+  const head = { "lose access": "Not safe: data becomes unavailable", "check first": "Check first", survivable: "Survivable: one copy left, rebuild starts",
+    "management only": "Management only: data I/O goes on" }[pf.Verdict] ?? pf.Verdict;
+  const list = (xs: string[] | null, total: number) => (xs ?? []).join(", ") + (total > (xs ?? []).length ? ` and ${num(total - (xs ?? []).length)} more` : "");
+  return (
+    <>
+      <section className={`fz-verdict ${tone}`} aria-live="polite">
+        <span className="ic" aria-hidden="true">{tone === "crit" ? "!" : tone === "unk" ? "?" : "✓"}</span>
+        <div>
+          <h2>{head}</h2>
+          <ul>{(pf.Reasons ?? []).map((r) => <li key={r}>{r}</li>)}</ul>
+          {pf.Note && <p className="note">{pf.Note}</p>}
+        </div>
+      </section>
+      <div className="st-kpis">
+        <div className="kpi"><b>{num(pf.Volumes)}</b><div><span>volumes</span></div></div>
+        <div className="kpi"><b>{num(pf.SDCCount)}</b><div><span>SDC hosts</span></div></div>
+        <div className={`kpi${d.LoseAccessCount ? " crit" : ""}`}><b>{num(pf.VMs)}</b><div><span>VMs on them</span></div></div>
+        <div className="kpi"><b>{num(pf.PVCount)}</b><div><span>OpenShift PVs</span></div></div>
+      </div>
+      {(pf.Domains ?? []).length > 0 && (
+        <Fold title="Protection domains" note={num((pf.Domains ?? []).length)} open>
+          <table>
+            <thead><tr><th>System / domain</th><th>SDS down</th><th className="n">SDSs</th><th className="n">Fault sets</th><th>Pools</th><th>Health read</th></tr></thead>
+            <tbody>
+              {(pf.Domains ?? []).map((x) => (
+                <tr key={x.System + x.PD}>
+                  <td>{x.System}/{x.PD || "?"}</td>
+                  <td>{(x.SDSDown ?? []).join(", ")}{(x.AlreadyDown ?? []).length > 0 && <b className="crit"> · already down: {(x.AlreadyDown ?? []).join(", ")}</b>}</td>
+                  <td className="n">{num(x.SDSTotal)}</td><td className="n">{x.FaultSets || "none"}</td>
+                  <td>{(x.Pools ?? []).join(", ")}</td><td>{x.ReadAt}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Fold>
+      )}
+      {d.LoseAccessTotal > 0 && (
+        <Fold title={`VMs that lose their PowerFlex data${cluster ? ` in ${cluster}` : ""}`} note={num(d.LoseAccessTotal)} open>
+          <VMs rows={d.LoseAccess ?? []} total={d.LoseAccessTotal} unit="volumes" offset={d.AccessOffset} limit={d.Limit} onPage={setAOff} />
+        </Fold>
+      )}
+      {d.LoseRedundancyTotal > 0 && (
+        <Fold title={`VMs left on one copy${cluster ? ` in ${cluster}` : ""}`} note={`${num(d.LoseRedundancyTotal)}, slower during rebuild`}>
+          <VMs rows={d.LoseRedundancy ?? []} total={d.LoseRedundancyTotal} unit="volumes" offset={d.RedundancyOffset} limit={d.Limit} onPage={setROff} />
+        </Fold>
+      )}
+      {pf.Volumes > 0 && <Fold title="Volumes" note={num(pf.Volumes)}><div className="pb">{list(pf.VolumeList, pf.Volumes)}</div></Fold>}
+      {pf.SDCCount > 0 && <Fold title="SDC hosts" note={num(pf.SDCCount)}><div className="pb">{list(pf.SDCs, pf.SDCCount)}</div></Fold>}
+      {pf.PVCount > 0 && <Fold title="OpenShift PVs" note={num(pf.PVCount)}><div className="pb">{list(pf.PVs, pf.PVCount)}</div></Fold>}
+    </>
   );
 }
