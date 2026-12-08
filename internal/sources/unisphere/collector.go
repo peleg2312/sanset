@@ -240,13 +240,7 @@ func (col *Collector) window(key string, now time.Time) []string {
 
 // CategoryFiltered is Category with enhanced-API filters (joined by commas).
 func (c *Client) CategoryFiltered(ctx context.Context, array, category string, filters []string) (CategoryMetrics, error) {
-	if len(filters) == 0 {
-		return c.Category(ctx, array, category)
-	}
-	var m CategoryMetrics
-	q := "?filter=" + url.QueryEscape(strings.Join(filters, ","))
-	err := c.http.GetJSON(ctx, "/univmax/rest/v1/systems/"+url.PathEscape(array)+"/performance-categories/"+url.PathEscape(category)+q, &m)
-	return m, err
+	return c.category(ctx, array, category, filters)
 }
 
 // ListIDs returns the id of every object of one type on an array.

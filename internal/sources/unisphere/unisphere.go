@@ -6,6 +6,7 @@ package unisphere
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -26,6 +28,9 @@ type Client struct {
 	src  config.Source
 	http *httpx.Client
 	pw   string
+	// kpiOnly: this server refused metric_type=All with 400 (older
+	// Unisphere); ask without it.
+	kpiOnly atomic.Bool
 }
 
 // New builds a client. transport is nil outside tests.
@@ -164,8 +169,46 @@ func (m CategoryMetrics) Newest() (time.Time, bool) {
 
 // Category reads the latest 5-minute (diagnostic) values for one category.
 func (c *Client) Category(ctx context.Context, array, category string) (CategoryMetrics, error) {
-	var m CategoryMetrics
-	err := c.http.GetJSON(ctx, "/univmax/rest/v1/systems/"+url.PathEscape(array)+"/performance-categories/"+url.PathEscape(category), &m)
+	return c.category(ctx, array, category, nil)
+}
+
+// category asks for every metric of the category (metric_type=All): by
+// default the enhanced API returns KPI metrics only, and StorageGroup
+// AllocatedCapacity and RDFA TimeSinceLastSwitch / DurationOfLastCycle are
+// not KPIs. A server that answers 400 to the parameter is asked without it,
+// from then on (parsers treat absent metrics as absent).
+func (c *Client) category(ctx context.Context, array, category string, filters []string) (CategoryMetrics, error) {
+	path := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/performance-categories/" + url.PathEscape(category)
+	q := url.Values{}
+	if len(filters) > 0 {
+		q.Set("filter", strings.Join(filters, ","))
+	}
+	ask := func(all bool) (CategoryMetrics, error) {
+		var m CategoryMetrics
+		v := q
+		if all {
+			v = url.Values{"metric_type": {"All"}}
+			for k, x := range q {
+				v[k] = x
+			}
+		}
+		p := path
+		if len(v) > 0 {
+			p += "?" + v.Encode()
+		}
+		return m, c.http.GetJSON(ctx, p, &m)
+	}
+	if c.kpiOnly.Load() {
+		return ask(false)
+	}
+	m, err := ask(true)
+	var se *httpx.StatusError
+	if errors.As(err, &se) && se.Code == http.StatusBadRequest {
+		if m2, err2 := ask(false); err2 == nil {
+			c.kpiOnly.Store(true)
+			return m2, nil
+		}
+	}
 	return m, err
 }
 
