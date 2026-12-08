@@ -13,6 +13,7 @@ SANset or on any source.
 | Check a change page | SANset UI, MCP tool `check_change` | Optional: the model reads free text; without it SANset matches names |
 | Alert drafts page, MCP `draft_alert` | SANset UI | Optional: the model drafts from a sentence; without it keywords or a form |
 | Insights: off normal now, filling up | Home page, `/api/insights`, Grafana series | No |
+| Investigations page, MCP `investigate` | SANset UI | Optional: the model tests hypotheses; without it SANset's evidence and rules (docs/investigations.md) |
 
 ## 1. SANset as an MCP server (for the brain)
 
@@ -40,11 +41,12 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `insights` | groups and volumes far off their 4-week normal; pools full soon |
 | `list_incidents` | incidents (problems that started together on one part of the SAN): id, element, start, end, blast radius; `state`, `since`, `query` (docs/incidents.md) |
 | `incident` | one incident by id: element and its path, blast radius with sample VMs, hosts and PVs, every member signal |
+| `investigate` | investigate an incident, a complaint as written or an object over a past window: evidence, hypotheses tested, leading cause, unknowns, read-only next steps; or read one by `id` (docs/investigations.md) |
 | `vm` | one VM's full SAN path and disks |
 | `diagnose_vm` | why one VM is slow: verdict, cause code, every hop |
 | `peer_outliers` | the odd one out among peers: a host slower than the others on its storage, a busy FE port, a slow SDS, one HBA with errors or all the traffic (docs/outliers.md) |
 | `slow_vms_share` | what the slow VMs share: path parts ranked by lift against all VMs (docs/bubbleup.md) |
-| `who_is_hurting` | one slow VM, group, PowerFlex volume or ONTAP LUN: self-inflicted or contention, top 5 neighbours that rose first (docs/contention.md) |
+| `who_is_hurting` | one slow VM, group, PowerFlex volume or ONTAP LUN: self-inflicted or contention, top 5 neighbours that rose first; `end` for a past window (docs/contention.md) |
 | `vm_latency` | one VM's latency and IOPS over 1 h to 30 d, summarised |
 | `list_vms` | paged, filtered, sorted by latency or IOPS |
 | `host` | one ESXi host: HBAs, login state, LUNs, VMs |

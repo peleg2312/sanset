@@ -368,4 +368,6 @@ metadata:
     helm.sh/resource-policy: keep
 data:
   state: {{ if $oldInc }}{{ index $oldInc.data "state" | default "" | quote }}{{ else }}""{{ end }}
+  # Saved investigations (docs/investigations.md), written by the api.
+  investigations: {{ if $oldInc }}{{ index $oldInc.data "investigations" | default "" | quote }}{{ else }}""{{ end }}
 {{- end }}

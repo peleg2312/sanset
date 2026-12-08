@@ -1,7 +1,7 @@
 # Who is hurting it (contention attribution)
 
 "Who is hurting it" on the VM page (slow VMs) and the LUN page (slow group, PowerFlex volume or NetApp LUN),
-`GET /api/contention?kind=vm|sg|pf-volume|na-lun&...&window=1h|3h|6h|12h`, MCP tool `who_is_hurting`, and in
+`GET /api/contention?kind=vm|sg|pf-volume|na-lun&...&window=1h|3h|6h|12h[&end=RFC 3339, within 30 days]`, MCP tool `who_is_hurting`, and in
 the diagnosis (`Diagnosis.Contention`, one "Who is hurting" line under the verdict) when the cause is in the
 array. Code: `internal/analysis/contention.go`, `internal/api/contention.go`.
 
