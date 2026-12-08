@@ -235,6 +235,11 @@ func (s *Server) incidentSignals(ctx context.Context, t *topology.Snapshot, idx 
 	if sig, ok := s.findingSignals(t, &paths, known, now); ok {
 		out[incidents.SrcCheck] = sig
 	}
+	for _, l := range out {
+		for i := range l {
+			l[i].Above = idx.Up(l[i].Element)
+		}
+	}
 	return out
 }
 
@@ -546,6 +551,9 @@ func alertSignal(a incidents.GrafanaAlert, idx *topology.Elements, now time.Time
 		el = "alert:" + cmp.Or(a.Labels["alertname"], "grafana")
 	}
 	sig.Element, sig.Elements = el, elems
+	if idx != nil {
+		sig.Above = idx.Up(el)
+	}
 	return sig
 }
 
@@ -745,13 +753,14 @@ func (s *Server) SeedIncidents(ctx context.Context, steps []incidents.Step) erro
 		if sig.Source == incidents.SrcGrafana && sig.Element == "" {
 			el, elems := alertElements(sig.Labels, idx)
 			sig.Element, sig.Elements = cmp.Or(el, "alert:"+sig.Labels["alertname"]), elems
-			return sig
+		} else {
+			subj := sig.Subjects
+			if len(subj) == 0 {
+				subj = []string{sig.Element}
+			}
+			sig.Elements = p.elements(subj)
 		}
-		subj := sig.Subjects
-		if len(subj) == 0 {
-			subj = []string{sig.Element}
-		}
-		sig.Elements = p.elements(subj)
+		sig.Above = idx.Up(sig.Element)
 		return sig
 	}
 	_, err = s.Incidents.Engine.Update(ctx, func(st *incidents.State) (bool, error) {

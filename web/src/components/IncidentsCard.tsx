@@ -28,7 +28,7 @@ export function IncidentsCard() {
                   {r.Open ? <Sev s={r.Severity === "crit" ? "crit" : "warn"} compact /> : <span className="tag ok">closed</span>}
                   <span className="hm-pt" title={`${r.Title} · ${kind} ${name}`}>
                     <Link to={`/incidents/${r.ID}`}><b>{r.Title}</b></Link>
-                    <span className="note"> {kind} {name}</span>
+                    {!r.Title.includes(name.split(" on ")[0]) && <span className="note"> {kind} {name}</span>}
                   </span>
                   <span className="hm-r">{r.Open ? `since ${fmtTime(r.Start)}` : `${fmtTime(r.Start)}, ${minutes(r.Minutes)}`}{r.VMs ? ` · ${num(r.VMs)} VMs` : ""}</span>
                 </li>

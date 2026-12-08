@@ -78,6 +78,12 @@ func TestGrouping(t *testing.T) {
 		{"two VMs in one ESXi cluster: named after the cluster",
 			[]step{{0, nil, []Signal{vmAlert("g1", vmDB01, 0), vmAlert("g2", vmDB02, 5)}}},
 			[]string{"open cluster:vc-a/prod 2"}},
+		{"two host-side problems in one cluster: the cluster, not a storage group they share",
+			[]step{{0, map[string][]Signal{SrcRootCause: {
+				{Key: "rc:host:a", Element: "host:vc-a/esx01", Elements: vmDB01[1:], Above: []string{"cluster:vc-a/prod", "host:vc-a/esx01", "vcenter:vc-a"}},
+				{Key: "rc:host:b", Element: "host:vc-a/esx02", Elements: append([]string{"sg:000197900123/SG_ORA"}, vmDB02[1:]...), Above: []string{"cluster:vc-a/prod", "host:vc-a/esx02", "vcenter:vc-a"}},
+			}}, nil}},
+			[]string{"open cluster:vc-a/prod 2"}},
 		{"too far apart: start gap",
 			[]step{{0, nil, []Signal{vmAlert("g1", vmDB01, 0)}}, {20, nil, []Signal{vmAlert("g2", vmDB02, 20)}}},
 			[]string{"open vm:vc-a/db02 1", "open vm:vc-a/db01 1"}},

@@ -297,6 +297,7 @@ func (s *Snapshot) ElementIndex(ctx context.Context) (*Elements, error) {
 		add(&el, "vm:"+vm.VC+"/"+vm.Name, "vcenter:"+vm.VC)
 		if vm.Host != "" {
 			el = append(el, e.hostEl[vm.VC+"/"+vm.Host]...)
+			e.link("vm:"+vm.VC+"/"+vm.Name, "host:"+vm.VC+"/"+vm.Host)
 		}
 		e.vmEl = append(e.vmEl, el)
 		e.vmByName[vm.Name] = append(e.vmByName[vm.Name], i)

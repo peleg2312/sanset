@@ -1,7 +1,7 @@
 /* Incidents list and page (IncidentsPage.tsx). */
 .inc .inc-tbl th:nth-child(1) { width: 34px; }
-.inc .inc-tbl th:nth-child(3) { width: 24%; }
-.inc .inc-tbl th:nth-child(4) { width: 15%; }
+.inc .inc-tbl th:nth-child(3) { width: 22%; }
+.inc .inc-tbl th:nth-child(4) { width: 14%; }
 .inc .inc-tbl th:nth-child(5) { width: 16%; }
 .inc .inc-tbl th:nth-child(6) { width: 70px; }
 .inc .inc-tbl.dim { opacity: .55; }
@@ -23,3 +23,5 @@
 /* Home card */
 .hm-inc .hm-pt b { font-weight: 600; }
 .hm-inc .hm-r { color: var(--ink-2); font-weight: 400; }
+.inc .inc-tbl td.inc-t { white-space: normal; overflow-wrap: anywhere; }
+.inc .inc-tbl td.inc-t a b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

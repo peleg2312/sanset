@@ -55,6 +55,12 @@ type Signal struct {
 	Subjects []string `json:",omitempty"`
 	// Elements is every element on the subjects' paths, subjects included.
 	Elements []string `json:",omitempty"`
+	// Above is Element and the broader elements right above it on the SAN
+	// path (a port's switch and fabric, a host's cluster), sorted. When all
+	// members have it, the incident is named after the lowest element above
+	// all of them: two host-side problems in one cluster name the cluster,
+	// not a storage group their VMs happen to share.
+	Above []string `json:",omitempty"`
 	Start    time.Time
 	End      *time.Time        `json:",omitempty"` // nil: still active
 	Seen     time.Time         // last time it was observed active
@@ -295,7 +301,7 @@ func Apply(st *State, now time.Time, obs Observation, p Params) []*Incident {
 					}
 				}
 				m.Title, m.Detail, m.Severity, m.Link, m.Seen = s.Title, s.Detail, s.Severity, s.Link, now
-				m.Element, m.Subjects, m.Elements, m.Labels = s.Element, s.Subjects, s.Elements, s.Labels
+				m.Element, m.Subjects, m.Elements, m.Above, m.Labels = s.Element, s.Subjects, s.Elements, s.Above, s.Labels
 				changed[r.in] = true
 				return
 			}
@@ -516,9 +522,29 @@ func lowest(in *Incident) string {
 	}
 	floor := 0
 	own := map[string]bool{}
-	for _, m := range in.Members {
+	var above []string
+	for i, m := range in.Members {
 		floor = max(floor, Level(m.Element))
 		own[m.Element] = true
+		switch {
+		case len(m.Above) == 0:
+			above = nil
+		case i == 0:
+			above = m.Above
+		default:
+			above = intersect(above, m.Above)
+		}
+	}
+	if len(in.Members) > 1 {
+		pick, pl := "", 99
+		for _, e := range above {
+			if l := Level(e); l < pl || l == pl && e < pick {
+				pick, pl = e, l
+			}
+		}
+		if pick != "" {
+			return pick
+		}
 	}
 	pick, pl := "", 99
 	top, tl := "", -1
