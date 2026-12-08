@@ -1,0 +1,21 @@
+# SANset upgrade agent, one per node (docs/upgrades.md). Installed by ./install.sh agent.
+# Runs as root and unconfined, like k3s: it imports images with k3s, swaps the
+# k3s binary and runs helm, so no systemd sandboxing here.
+[Unit]
+Description=SANset upgrade agent
+After=network-online.target k3s.service
+Wants=network-online.target k3s.service
+# The agent replaces its own binary and restarts; never stop restarting it.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Environment=KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+# "@": argv[0] is "sanset", so the binary runs as plain sanset even though
+# the file is named sanset-upgrade (that name alone means "sanset upgrade").
+ExecStart=@/usr/local/bin/sanset-upgrade sanset upgrade-agent -config /etc/sanset/upgrade-agent.yaml
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
