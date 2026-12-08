@@ -1,0 +1,151 @@
+package api
+
+import (
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/incidents"
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// TestFindingSubjects: a finding that names only its fabric (a dead zone
+// entry) is not about the whole fabric; one that names a host is about the host.
+func TestFindingSubjects(t *testing.T) {
+	cases := []struct {
+		refs     []string
+		wantEl   string
+		wantSubj []string
+	}{
+		{[]string{"fabric:A"}, "fabric:A", []string{"check:zone_member_offline"}},
+		{[]string{"host:vc1/esx1", "fabric:A"}, "", []string{"host:vc1/esx1"}},
+		{[]string{"host:vc1/esx1"}, "", []string{"host:vc1/esx1"}},
+		{nil, "", []string{"check:zone_member_offline"}},
+		{[]string{"nope:x"}, "", []string{"check:zone_member_offline"}},
+	}
+	for _, c := range cases {
+		el, subj := findingSubjects("zone_member_offline", c.refs)
+		if el != c.wantEl || !slices.Equal(subj, c.wantSubj) {
+			t.Errorf("%v: got %q %v, want %q %v", c.refs, el, subj, c.wantEl, c.wantSubj)
+		}
+	}
+}
+
+// TestFabricFindingsStayApart: HBAs not logged in on several hosts and dead
+// zone entries on the same fabric are separate incidents (shared ground
+// was the whole fabric, which made one incident with every VM on it).
+func TestFabricFindingsStayApart(t *testing.T) {
+	now := time.Date(2026, 12, 8, 17, 24, 0, 0, time.UTC)
+	sig := func(key, el string, subj, elems []string) incidents.Signal {
+		return incidents.Signal{Key: key, Title: key, Severity: "warn", Start: now, Element: el, Subjects: subj, Elements: elems, Above: []string{el}}
+	}
+	var obs []incidents.Signal
+	for _, h := range []string{"host:vc1/esx1", "host:vc2/esx9"} {
+		obs = append(obs, sig("check:hba:"+h, h, []string{h}, []string{"fabric:A", "switch:mds-a01", h}))
+	}
+	for _, z := range []string{"A/z1", "A/z2"} {
+		el, subj := findingSubjects("zone_member_offline", []string{"fabric:A"})
+		obs = append(obs, sig("check:zone:"+z, el, subj, append(slices.Clone(subj), el)))
+	}
+	st := &incidents.State{}
+	incidents.Apply(st, now, incidents.Observation{Full: map[string][]incidents.Signal{incidents.SrcCheck: obs}}, incidents.Params{})
+	if len(st.Incidents) != 3 {
+		for _, in := range st.Incidents {
+			t.Logf("%s %s %d members", in.ID, in.Element, len(in.Members))
+		}
+		t.Fatalf("want 3 incidents (two hosts, the zones together), got %d", len(st.Incidents))
+	}
+	for _, in := range st.Incidents {
+		if in.Element == "fabric:A" && len(in.Members) != 2 {
+			t.Errorf("zone findings should group: %d members", len(in.Members))
+		}
+	}
+}
+
+// TestBlastOfBroadElement: an incident whose shared ground is a whole
+// vCenter (or fabric) counts only its members' subjects, unless a member is
+// about that vCenter itself.
+func TestBlastOfBroadElement(t *testing.T) {
+	s, err := topology.Open(fixtureDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	idx, err := s.ElementIndex(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := idx.VMs[0]
+	vc, host := "vcenter:"+v.VC, "host:"+v.VC+"/"+v.Host
+	allVMs, _, _ := idx.Blast([]string{vc})
+	hostVMs, _, _ := idx.Blast([]string{host})
+	if len(hostVMs) >= len(allVMs) {
+		t.Skip("fixture: one host holds every VM of the vCenter")
+	}
+	in := &incidents.Incident{Element: vc, Members: []incidents.Signal{{Element: host, Subjects: []string{host}}}}
+	if got := blastOf(in, idx); !slices.Equal(got, []string{host}) {
+		t.Errorf("host member on a vCenter element: blast over %v, want the host", got)
+	}
+	in.Members = append(in.Members, incidents.Signal{Element: vc, Subjects: []string{vc}})
+	if got := blastOf(in, idx); !slices.Equal(got, []string{vc}) {
+		t.Errorf("a member about the vCenter: blast over %v, want the vCenter", got)
+	}
+	in = &incidents.Incident{Element: host, Members: []incidents.Signal{{Element: "vm:" + v.VC + "/" + v.Name, Subjects: []string{"vm:" + v.VC + "/" + v.Name}}}}
+	if got := blastOf(in, idx); !slices.Equal(got, []string{host}) {
+		t.Errorf("narrow element: blast over %v, want the host", got)
+	}
+}
+
+// TestOffNormalOutsideCauses: a busy aggregate with more slow volumes than a
+// cause names (causeMembersMax) leaves none of them "outside the open
+// problems": not on Home, not as an incident of its own each.
+func TestOffNormalOutsideCauses(t *testing.T) {
+	dm := &topology.DeviceMap{NAAggr: map[string]string{}}
+	naNow := map[string]float64{}
+	var off []OffNormal
+	for i := range causeMembersMax + 20 {
+		k := "c1/svm/vol" + strconv.Itoa(i)
+		dm.NAAggr[k] = "aggr1"
+		naNow[k] = 20 + float64(i)/100
+		off = append(off, OffNormal{Kind: "ontap", Label: "NetApp volume", System: "c1", ID: "svm/vol" + strconv.Itoa(i), NowMs: naNow[k], NoNormal: true})
+	}
+	// One slow volume on a calm cluster stays outside; so does an object kind with no element.
+	off = append(off, OffNormal{Kind: "ontap", Label: "NetApp volume", System: "c2", ID: "svm/lone", NowMs: 9}, OffNormal{Kind: "other", System: "x", ID: "y"})
+	rc := rootCauses(rcIn{dm: dm, naNow: naNow})
+	c := rc.causes["aggr:c1/aggr1"]
+	if c == nil || len(c.Members) != causeMembersMax || c.Objects != causeMembersMax+20 {
+		t.Fatalf("aggregate cause: %+v", c)
+	}
+	e := &Estate{Causes: []Cause{*c}, objCause: rc.objCause}
+	got, n := outsideCauses(off, e)
+	if n != 2 || got[0].System != "c2" {
+		t.Fatalf("outside: %d %+v", n, got)
+	}
+	sigs := offNormalSignals(off, e, &pathCache{idx: &topology.Elements{}, m: map[string][]string{}})
+	if len(sigs) != 1 || sigs[0].Element != "navol:c2/svm/lone" || !strings.Contains(sigs[0].Title, "svm/lone on c2") {
+		t.Fatalf("signals: %+v", sigs)
+	}
+	// Without the full list (an estate from before), the named members still count.
+	e.objCause = nil
+	if _, n := outsideCauses(off, e); n != 22 {
+		t.Fatalf("members only: %d outside, want 22", n)
+	}
+}
+
+// TestWithSlowNow: the report's "slow in the last 24 h" holds what is slow
+// now (the day's 15-minute peaks miss the minutes since the last step).
+func TestWithSlowNow(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	peaks := []slowPeak{{Key: "A1/SG1", Peak: 9}}
+	now := []GroupHealth{{Array: "A1", Name: "SG1", Measure: Measure{Now: f(7)}}, {Array: "A2", Name: "SG1", Measure: Measure{Now: f(12), Normal: f(1)}}, {Array: "A3", Name: "X"}}
+	got := withSlowNow(slices.Clone(peaks), now)
+	if len(got) != 2 || got[0].Key != "A2/SG1" || got[0].Peak != 12 || !got[0].HasNormal || got[1].Key != "A1/SG1" || got[1].Peak != 9 {
+		t.Fatalf("got %+v", got)
+	}
+	if len(peaks) != 1 {
+		t.Fatal("changed the cached peaks")
+	}
+}

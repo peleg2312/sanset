@@ -438,7 +438,9 @@ export type OffNormal = { Kind: "sg" | "pflex" | "ontap"; Label: string; System:
   /** Too little history for an hour-of-week normal: judged by the 4-week median. */
   Learning?: boolean };
 export type Insights = {
-  SlowMs: number; SlowRatio: number; Seasonal?: number; AnomalyZ?: number; LearnDays?: number; OffNormal: OffNormal[]; OffNormalTotal: number; OffNormalByKind: Record<string, number> | null;
+  SlowMs: number; SlowRatio: number; Seasonal?: number; AnomalyZ?: number; LearnDays?: number; OffNormal: OffNormal[]; OffNormalTotal: number;
+  // Off-normal objects no open problem covers (all of them counted, the worst sent); absent: Home filters OffNormal itself.
+  Outside?: OffNormal[]; OutsideTotal?: number; OffNormalByKind: Record<string, number> | null;
   FillingUp: Pool[]; Days: number; BaselineFrom: "stored" | "computed"; Errors: string[] | null; At: string;
 };
 

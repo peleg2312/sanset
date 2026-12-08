@@ -326,8 +326,11 @@ export function Home() {
   const offKind: Partial<Record<string, string>> = { group: "sg", array: "sg", director: "sg", pool: "pflex", aggr: "ontap" };
   const inProblems = new Set(causes.flatMap((c) => (c.Kind === "group" ? [c.Group] : c.Members ?? []).map((m) => `${offKind[c.Kind]}|${c.Array}|${m}`)));
   const offAll = ins.data?.OffNormal ?? [];
-  const off = offAll.filter((o) => !inProblems.has(`${o.Kind}|${o.System}|${o.ID}`));
-  const offMore = Math.max(0, (ins.data?.OffNormalTotal ?? 0) - (offAll.length - off.length) - Math.min(TOP, off.length));
+  // The server knows every object under a cause (a cause names only its first 50): prefer its list and count.
+  const outside = ins.data?.OutsideTotal != null;
+  const off = outside ? ins.data!.Outside ?? [] : offAll.filter((o) => !inProblems.has(`${o.Kind}|${o.System}|${o.ID}`));
+  const offMore = outside ? Math.max(0, ins.data!.OutsideTotal! - Math.min(TOP, off.length))
+    : Math.max(0, (ins.data?.OffNormalTotal ?? 0) - (offAll.length - off.length) - Math.min(TOP, off.length));
 
   const risks = Object.entries(iss).filter(([kind]) => !asProblem.includes(kind)).sort((a, b) => b[1] - a[1]);
   // Space and risks sit side by side: show as many pools as risk rows (3 to 5) so neither panel has a hole.

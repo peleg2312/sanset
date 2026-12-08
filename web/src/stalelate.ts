@@ -11,6 +11,11 @@ export function ageText(sec: number): string {
   return `${Math.round(m / 1440)} days`;
 }
 
+/** " Its numbers are 21 min old." for a stale source; "" when it never answered (no numbers, not "0 min old"). */
+export function numbersAge(sec: number | null | undefined): string {
+  return sec == null ? "" : ` Its numbers are ${ageText(sec)} old.`;
+}
+
 /** One line per late vCenter of a fresh Aria, for the page's vCenters (vcs; left out: all). */
 export function lateVCLines(f: Freshness | undefined, types: string[], vcs?: string[]): { key: string; type: string; text: string; detail: string }[] {
   if (!f || !types.includes("aria")) return [];
