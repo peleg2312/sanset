@@ -2,8 +2,8 @@
 .inc table.inc-tbl th:nth-child(1) { width: 40px; }
 .inc table.inc-tbl th:nth-child(2) { width: auto; }
 .inc table.inc-tbl th:nth-child(3) { width: 22%; }
-.inc table.inc-tbl th:nth-child(4) { width: 17%; }
-.inc table.inc-tbl th:nth-child(5) { width: 16%; }
+.inc table.inc-tbl th:nth-child(4) { width: 16%; }
+.inc table.inc-tbl th:nth-child(5) { width: 18%; }
 .inc table.inc-tbl th:nth-child(6) { width: 72px; }
 .inc .inc-tbl.dim { opacity: .55; }
 .inc .inc-t a { color: var(--ink); }
@@ -26,3 +26,5 @@
 .hm-inc .hm-r { color: var(--ink-2); font-weight: 400; }
 .inc .inc-tbl td.inc-t { white-space: normal; overflow-wrap: anywhere; }
 .inc .inc-tbl td.inc-t a b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* "103 VMs, 16 hosts, 155 PVs" wraps at 1180-1280 px instead of running into the Signals column. */
+.inc .inc-tbl td.inc-blast { white-space: normal; }
