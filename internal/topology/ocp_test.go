@@ -3,10 +3,12 @@ package topology
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 )
 
@@ -140,5 +142,85 @@ func TestOpenShiftJoinAndDeleteCheck(t *testing.T) {
 	}
 	if hits, _ := s.Search(ctx, "shared", 5); len(hits) != 1 || hits[0].Ref != "ocp:ocp-prod/pv-nfs" {
 		t.Errorf("search no device %+v", hits)
+	}
+}
+
+// A Trident ontap-san PV (iSCSI/FC) names its FlexVol, not its LUN. The LUN
+// in that FlexVol is OpenShift's: the device page must not say "Not an
+// OpenShift volume" and Reclaim must not offer it. An NFS PV of the same
+// name pattern links no LUN.
+func TestTridentSANLunIsOpenShift(t *testing.T) {
+	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		sanLUN  = "naa.600a098038304b733030313530303031" // in trident_pvc_orders, no ESXi host
+		esxLUN  = "naa.600a098038304b733030313530303032" // in trident_pvc_seen, esx-a1 sees it (unused to VMware)
+		nfsLUN  = "naa.600a098038304b733030313530303033" // a LUN in a volume an NFS PV names
+		freeLUN = "naa.600a098038304b733030313530303034" // nobody's
+	)
+	for _, e := range ex {
+		if h, ok := e.ESX["esx-a1"]; ok {
+			h.LUNs = append(h.LUNs, esxLUN, freeLUN)
+			e.ESX["esx-a1"] = h
+		}
+	}
+	lun := func(vol, name, serial string) ontap.LUN {
+		return ontap.LUN{Cluster: "ntap-11", SVM: "svm_k8s", Volume: vol, Name: name, SerialHex: serial}
+	}
+	inv := &ontap.Inventory{LUNs: []ontap.LUN{
+		lun("trident_pvc_orders", "lun0", "38304b733030313530303031"),
+		lun("trident_pvc_seen", "lun0", "38304b733030313530303032"),
+		lun("trident_pvc_share", "lun0", "38304b733030313530303033"),
+		lun("vol_free", "lun0", "38304b733030313530303034"),
+	}}
+	cl := &ocp.Inventory{Cluster: "ocp-prod", PVs: []ocp.PV{
+		{Name: "pv-orders", Claim: "shop/orders", Phase: "Bound", Driver: "csi.trident.netapp.io", ONTAPVolume: "trident_pvc_orders", Protocol: "block"},
+		{Name: "pv-seen", Claim: "shop/seen", Phase: "Bound", Driver: "csi.trident.netapp.io", ONTAPVolume: "trident_pvc_seen"}, // older Trident: no protocol
+		{Name: "pv-share", Claim: "shop/share", Phase: "Bound", Driver: "csi.trident.netapp.io", ONTAPVolume: "trident_pvc_share", Protocol: "file"},
+	}}
+	path := filepath.Join(t.TempDir(), "topology.db")
+	if _, err := Build(context.Background(), path, ex, Inputs{ONTAP: inv, OpenShift: []*ocp.Inventory{cl}}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	for _, tc := range []struct {
+		naa, kind, verdict, claim string
+	}{
+		{sanLUN, KindOpenShift, "in_use", "shop/orders"},
+		{esxLUN, KindOpenShift, "in_use", "shop/seen"},
+		{nfsLUN, KindNoHost, "check_first", ""},
+		{freeLUN, kuparashit.KindUnused, "unmask_first", ""},
+	} {
+		d, err := s.LUN(ctx, tc.naa)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.naa, err)
+		}
+		claim := ""
+		if len(d.PVCs) == 1 {
+			claim = d.PVCs[0].Claim
+		}
+		if d.Kind != tc.kind || d.Delete.Verdict != tc.verdict || claim != tc.claim || len(d.PVCs) > 1 {
+			t.Errorf("%s: kind %s verdict %s pvcs %+v, want %s %s %q", tc.naa, d.Kind, d.Delete.Verdict, d.PVCs, tc.kind, tc.verdict, tc.claim)
+		}
+	}
+	rc, err := s.Reclaim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refs []string
+	for _, it := range rc.Items {
+		if it.Kind == "lun" {
+			refs = append(refs, it.Ref)
+		}
+	}
+	if !slices.Contains(refs, freeLUN) || slices.Contains(refs, esxLUN) {
+		t.Errorf("reclaim LUNs %v: want %s, not %s", refs, freeLUN, esxLUN)
 	}
 }

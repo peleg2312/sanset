@@ -864,7 +864,12 @@ FROM pflex_volumes p JOIN luns l ON l.id = p.lun_id WHERE l.naa = ? LIMIT 1`, na
 
 func (s *Snapshot) pvcs(ctx context.Context, naa string) ([]PVCRef, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.cluster, p.name, COALESCE(p.claim,''), COALESCE(p.phase,'')
-FROM ocp_pvs p JOIN luns l ON l.id = p.lun_id WHERE l.naa = ? ORDER BY p.cluster, p.name`, naa)
+FROM ocp_pvs p WHERE p.id IN (
+  SELECT p.id FROM ocp_pvs p JOIN luns l ON l.id = p.lun_id WHERE l.naa = ?1
+  UNION
+  SELECT o.id FROM luns l JOIN ontap_luns n ON n.lun_id = l.id JOIN ocp_pvs o ON o.ontap_volume = n.volume
+  WHERE l.naa = ?1 AND COALESCE(o.protocol, '') != 'file') -- Trident ontap-san: one LUN in the PV's FlexVol
+ORDER BY p.cluster, p.name`, naa)
 	if err != nil {
 		return nil, err
 	}
