@@ -30,7 +30,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 18
+const SchemaVersion = 19
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
