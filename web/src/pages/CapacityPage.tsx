@@ -36,7 +36,8 @@ const fc: [string, string, number, number[] | undefined][] = [
 ];
 const GRID = { stroke: "#efe5d9", width: 1 };
 const AXIS_FONT = "11px Inter, sans-serif";
-const monYear = (t: number) => new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const monYearFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
+const monYear = (t: number) => monYearFmt.format(new Date(t * 1000));
 
 function PoolChart({ p }: { p: Pool }) {
   const el = useRef<HTMLDivElement>(null);

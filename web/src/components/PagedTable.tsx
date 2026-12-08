@@ -1,9 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
-import { api, num, type Page } from "../api";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactElement, type RefObject } from "react";
+import { useNavigate } from "react-router-dom";
+import { keepPreviousData, useInfiniteQuery, useQueries } from "@tanstack/react-query";
+import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
+import { flexRender, getCoreRowModel, useReactTable, type ColumnDef, type Row } from "@tanstack/react-table";
+import { api, num, type Page, type VMStat } from "../api";
 import { Failed } from "./Status";
+import { appPath } from "../base";
+import { loadStats, statRefKey, type RowStat, type StatRef } from "./Stats";
 import "../pages/storage.css";
 
 const PAGE = 100;
@@ -16,22 +19,83 @@ const scrollAt = new Map<string, number>();
 const wideMQ = window.matchMedia("(min-width: 1280px)");
 export const useWide = () => useSyncExternalStore((cb) => { wideMQ.addEventListener("change", cb); return () => wideMQ.removeEventListener("change", cb); }, () => wideMQ.matches);
 
+// The virtualizer's box size, from a ResizeObserver only (see useVirtualizer below).
+function observeBox(inst: { scrollElement: Element | null }, cb: (r: { width: number; height: number }) => void) {
+  const el = inst.scrollElement;
+  if (!el) return;
+  const ro = new ResizeObserver(([e]) => {
+    const b = e.borderBoxSize?.[0];
+    cb(b ? { width: Math.round(b.inlineSize), height: Math.round(b.blockSize) } : { width: Math.round(e.contentRect.width), height: Math.round(e.contentRect.height) });
+  });
+  ro.observe(el);
+  return () => ro.disconnect();
+}
+
+const rowHs = new Map<string, number>();
+const lastTop = new Map<string, number>();
 /**
  * The element's top in the page, kept current, so a scroll box can run to the bottom of the viewport:
  * height calc(100dvh - top - 16px). Content above (KPIs, causes) can load later and push it down.
  */
 export function useFillTop(el: RefObject<HTMLElement | null>, on = true) {
-  const [top, setTop] = useState(0);
+  // First guess: where it was last time on this page, so the first frame already has about the right height.
+  const [top, setTop] = useState(() => lastTop.get(location.pathname) ?? 0);
   useLayoutEffect(() => {
     if (!on) return;
-    const measure = () => { if (el.current) setTop(Math.round(el.current.getBoundingClientRect().top + window.scrollY)); };
-    measure();
+    const measure = () => {
+      if (!el.current) return;
+      const t = Math.round(el.current.getBoundingClientRect().top + window.scrollY);
+      lastTop.set(location.pathname, t);
+      setTop(t);
+    };
+    // No measure here: a read in a layout effect forces a layout mid-commit (~70 ms at 6x CPU on the VM
+    // list). The observer's first call comes after the browser's own layout and before paint: same frame,
+    // no forced layout.
     window.addEventListener("resize", measure);
     const ro = new ResizeObserver(measure);
     ro.observe(document.body);
     return () => { window.removeEventListener("resize", measure); ro.disconnect(); };
   }, [on, el]);
   return top;
+}
+
+/** A cell's row numbers (latency, IOPS, 24 h line), fetched by PagedTable once per page: see the `stats` prop. */
+export const rowStat = (c: object): RowStat => (c as { stat?: RowStat }).stat;
+
+type Meta = { num?: boolean } | undefined;
+
+// One table row. Memoised: scrolling re-renders the table, but a row already drawn is left alone unless
+// its data or its numbers change. Links in cells are plain <a href>: the table body navigates for them.
+const BodyRow = memo(function BodyRow<T>({ row, index, stat, height, measure }: { row: Row<T>; index: number; stat: RowStat; height?: number; measure?: (el: Element | null) => void }) {
+  return (
+    <tr data-index={index} ref={measure} style={height ? { height } : undefined}>
+      {row.getVisibleCells().map((c) => {
+        const meta = c.column.columnDef.meta as Meta;
+        const ctx = stat === undefined ? c.getContext() : { ...c.getContext(), stat };
+        return (
+          <td key={c.id} className={meta?.num ? "n" : undefined}>
+            {flexRender(c.column.columnDef.cell, ctx)}
+          </td>
+        );
+      })}
+    </tr>
+  );
+}) as <T>(p: { row: Row<T>; index: number; stat: RowStat; height?: number; measure?: (el: Element | null) => void }) => ReactElement;
+
+// A page's stats are cached by what the page holds (its rows' refs, hashed once per page), not by its
+// place in the list: a refetch that reorders rows never shows one row's numbers on another, and rows
+// kept on screen while a new sort loads keep their numbers.
+const pageSig = new WeakMap<object, string>();
+function sigOf<T>(rows: T[], ref: (r: T) => StatRef | null): string {
+  let s = pageSig.get(rows);
+  if (s === undefined) {
+    let h = 0x811c9dc5;
+    const all = rows.map((r) => { const x = ref(r); return x ? statRefKey(x) : ""; }).join("\n");
+    for (let i = 0; i < all.length; i++) h = Math.imul(h ^ all.charCodeAt(i), 0x01000193);
+    s = `${rows.length}:${(h >>> 0).toString(36)}:${all.length}`;
+    pageSig.set(rows, s);
+  }
+  return s;
 }
 
 // PagedTable shows a server-paged, server-sorted list with a virtualised
@@ -54,6 +118,12 @@ export function PagedTable<T>(props: {
   note?: string; // the line above the table while no filter is on (default: the row count)
   rowHeight?: number; // first guess per row; rows are measured once drawn
   fit?: boolean; // one-line cells that end in an ellipsis: columns may shrink to 75% of their size before the box scrolls sideways
+  // Every row is as tall as the first (cells end in an ellipsis): the first row is measured once and the
+  // rest take its height, instead of a forced layout per row as it scrolls in.
+  uniform?: boolean;
+  // A row's numbers (kind and name for /api/vmstats and the like): fetched once per page of rows while
+  // that page is in view, and handed to the cells as `stat` (read it with rowStat(c)).
+  stats?: (row: T) => StatRef | null;
 }) {
   const { queryKey, url, columns, sort, onSort, sortable, label, rowHeight = 55 } = props;
   const key = JSON.stringify(queryKey);
@@ -75,11 +145,37 @@ export function PagedTable<T>(props: {
   const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel(), manualSorting: true });
   const box = useRef<HTMLDivElement>(null);
   const top = useFillTop(box, props.height == null);
+  // Uniform rows: the first drawn row's height, measured once.
+  // Kept per table (by label) across mounts: Back draws at the measured height at once, so the restored
+  // offset lands on the same row.
+  const [rowH, setRowHState] = useState(() => rowHs.get(label) ?? 0);
+  const setRowH = (h: number) => { rowHs.set(label, h); setRowHState(h); };
+  const size = props.uniform && rowH ? rowH : rowHeight;
+  // Where the box is scrolled to, as last seen or set: writing scrollTop forces a layout, so it is written
+  // only when it changes anything (the virtualizer's mount-time scroll of a fresh table to 0 is skipped).
+  const pos = useRef(0);
+  // The virtualizer gets its scroll box only after the first paint: on attach it reads the box's scroll
+  // height, which in the mount commit forced a full layout of the page (~60-90 ms at 6x CPU). Until then
+  // it draws the rows that fit initialRect, from initialOffset, as it would anyway.
+  const [live, setLive] = useState(false);
+  useEffect(() => setLive(true), []);
   const v = useVirtualizer({
     count: rows.length,
-    getScrollElement: () => box.current,
-    estimateSize: () => rowHeight,
-    overscan: 12,
+    getScrollElement: () => (live ? box.current : null),
+    estimateSize: () => size,
+    // A few rows past each edge: enough for a smooth wheel scroll, few enough that a page draws fast.
+    overscan: 4,
+    // The box's size from a ResizeObserver only: the stock observer also reads it at once, in a layout
+    // effect, which forced a full layout mid-commit (~50-70 ms at 6x CPU). Until the observer's first call
+    // (after the browser's layout, before paint) the box is taken to fill the viewport below its top.
+    initialRect: { width: 0, height: props.height ?? Math.max(360, window.innerHeight - (top || 240) - 16) },
+    observeElementRect: observeBox,
+    scrollToFn: (offset, o, inst) => {
+      const to = offset + (o.adjustments ?? 0);
+      if (to === pos.current && o.behavior !== "smooth") return;
+      pos.current = to;
+      elementScroll(offset, o, inst);
+    },
     initialOffset: () => scrollAt.get(key) ?? 0,
   });
   // Restore the saved offset for this key once its own rows (not the previous key's) are in;
@@ -94,18 +190,69 @@ export function PagedTable<T>(props: {
     const r = restore.current;
     if (!box.current || !r || r.to < 0) return;
     if (q.isPlaceholderData) {
-      box.current.scrollTop = 0;
+      if (pos.current !== 0) box.current.scrollTop = pos.current = 0;
       return;
     }
     if (q.isSuccess && drawn) {
-      box.current.scrollTop = r.to;
+      if (pos.current !== r.to) box.current.scrollTop = pos.current = r.to;
       r.to = -1;
     }
   }, [key, q.isPlaceholderData, q.isSuccess, drawn]);
   const onScroll = () => {
-    if (box.current && restore.current?.to === -1) scrollAt.set(key, box.current.scrollTop);
+    if (!box.current) return;
+    pos.current = box.current.scrollTop;
+    if (restore.current?.to === -1) scrollAt.set(key, pos.current);
   };
+  // Measured by a ResizeObserver: its first call comes after the browser's own layout, so the read
+  // forces none (a getBoundingClientRect here cost a full layout in the middle of the commit).
+  const firstRow = useRef<Element | null>(null);
+  const setFirst = useRef((el: Element | null) => { if (el) firstRow.current = el; }).current;
+  useEffect(() => {
+    const tr = firstRow.current;
+    if (!props.uniform || rowH || !tr) return;
+    const ro = new ResizeObserver((es) => {
+      const h = Math.round(es[0].borderBoxSize?.[0]?.blockSize ?? (es[0].target as HTMLElement).offsetHeight);
+      if (h > 0) setRowH(h);
+    });
+    ro.observe(tr);
+    return () => ro.disconnect();
+  });
+  useEffect(() => {
+    if (rowH) v.measure();
+  }, [rowH, v]);
   const last = items[items.length - 1];
+  // Row numbers, one call per page of rows in view (pages already fetched stay cached for a minute).
+  const statOf = props.stats;
+  const pages = q.data?.pages ?? [];
+  const firstPage = items.length ? Math.floor(items[0].index / PAGE) : 0;
+  const lastPage = last ? Math.floor(last.index / PAGE) : 0;
+  const pageStats = useQueries({
+    queries: pages.map((p, i) => ({
+      queryKey: ["rowstats", statOf ? sigOf(p.Rows, statOf) : ""],
+      queryFn: ({ signal }: { signal: AbortSignal }) => loadStats(p.Rows.map((r) => statOf!(r)), signal),
+      enabled: !!statOf && i >= firstPage && i <= lastPage,
+      staleTime: 60_000,
+      retry: false,
+    })),
+  });
+  const statFor = (i: number): RowStat => {
+    if (!statOf) return undefined;
+    const ps = pageStats[Math.floor(i / PAGE)];
+    if (!ps || (ps.isPending && !ps.isError)) return undefined;
+    if (ps.isError) return null;
+    const ref = statOf(rows[i]);
+    return ref ? ((ps.data as Record<string, VMStat> | undefined)?.[statRefKey(ref)] ?? null) : null;
+  };
+  // Links in cells are plain anchors (a router Link per cell costs a hook set each); one handler routes them.
+  const navigate = useNavigate();
+  const onClick = (e: MouseEvent<HTMLTableSectionElement>) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = (e.target as Element).closest?.("a[href]") as HTMLAnchorElement | null;
+    const to = a && !a.target && !a.hasAttribute("download") ? appPath(a) : null;
+    if (to == null) return;
+    e.preventDefault();
+    navigate(to);
+  };
   const nearEnd = !!last && last.index >= rows.length - 20;
   useEffect(() => {
     if (nearEnd && q.hasNextPage && !q.isFetchingNextPage) q.fetchNextPage();
@@ -116,6 +263,7 @@ export function PagedTable<T>(props: {
   const padBottom = last ? v.getTotalSize() - last.end : 0;
   const desc = sort.startsWith("-");
   const sortKey = sort.replace(/^-/, "");
+  const modelRows = table.getRowModel().rows;
   const sizes = table.getAllLeafColumns().map((c) => c.getSize());
   const sum = sizes.reduce((a, b) => a + b, 0);
   const busy = q.isPending || q.isPlaceholderData;
@@ -156,7 +304,7 @@ export function PagedTable<T>(props: {
               </tr>
             ))}
           </thead>
-          <tbody>
+          <tbody onClick={onClick}>
             {q.isPending && Array.from({ length: 8 }, (_, i) => (
               <tr key={`sk${i}`} className="pt-sk" aria-hidden="true" style={{ height: rowHeight }}>
                 {sizes.map((_, j) => <td key={j}><span className="skel" style={{ width: `${[70, 45, 60, 35, 55][(i + j) % 5]}%` }} /></td>)}
@@ -164,19 +312,8 @@ export function PagedTable<T>(props: {
             ))}
             {padTop > 0 && <tr style={{ height: padTop }} aria-hidden="true" />}
             {items.map((vi) => {
-              const row = table.getRowModel().rows[vi.index];
-              return (
-                <tr key={row.id} data-index={vi.index} ref={v.measureElement}>
-                  {row.getVisibleCells().map((c) => {
-                    const meta = c.column.columnDef.meta as { num?: boolean } | undefined;
-                    return (
-                      <td key={c.id} className={meta?.num ? "n" : undefined}>
-                        {flexRender(c.column.columnDef.cell, c.getContext())}
-                      </td>
-                    );
-                  })}
-                </tr>
-              );
+              const row = modelRows[vi.index];
+              return <BodyRow<T> key={row.id} row={row} index={vi.index} stat={statFor(vi.index)} height={props.uniform && rowH ? rowH : undefined} measure={props.uniform ? (vi.index === items[0].index ? setFirst : undefined) : v.measureElement} />;
             })}
             {padBottom > 0 && <tr style={{ height: padBottom }} aria-hidden="true" />}
             {q.hasNextPage && rows.length > 0 && (

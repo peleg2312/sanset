@@ -150,8 +150,11 @@ export function bytes(n: number): string {
   return `${v >= 10 || i === 0 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`;
 }
 
+// One formatter for the whole app: n.toLocaleString("en-US") builds a new Intl.NumberFormat on every call
+// (~0.2 ms each at 6x CPU throttling; a list page formats hundreds of numbers per render).
+const numFmt = new Intl.NumberFormat("en-US");
 export function num(n: number): string {
-  return n.toLocaleString("en-US");
+  return numFmt.format(n);
 }
 
 // Short device id as storage people say it: last 5 hex digits of a PowerMax NAA.
@@ -293,7 +296,9 @@ export type Estate = {
   ArraysAsOf?: Record<string, string>;
 };
 /** /api/estate/slow: the slow VMs without root causes (Cause is empty), fast. */
-export type SlowList = Pick<Estate, "SlowMs" | "SlowRatio" | "Slow" | "SlowTotal" | "VMsAsOf" | "VMsUnknown" | "StaleVCs" | "At">;
+export type SlowList = Pick<Estate, "SlowMs" | "SlowRatio" | "Slow" | "SlowTotal" | "VMsAsOf" | "VMsUnknown" | "StaleVCs" | "At"> & {
+  Listed?: number; // how many of the slowest are listed before the filters (Slow holds those that match)
+};
 export type VMStat = {
   Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null;
   WriteNormal?: number | null; ReadNormal?: number | null;
@@ -437,7 +442,7 @@ export type NeighboursResp = { Resources: Resource[]; Arrays: number; Pools: num
 // Shared formatters (UI review round). ratio: "×2.4" under 10, "×14" from 10.
 export function ratio(x: number): string {
   if (!Number.isFinite(x)) return "–";
-  return `×${x < 9.95 ? x.toFixed(1) : Math.round(x).toLocaleString("en-US")}`;
+  return `×${x < 9.95 ? x.toFixed(1) : numFmt.format(Math.round(x))}`;
 }
 
 const toDate = (d: Date | string | number) => (d instanceof Date ? d : new Date(d));

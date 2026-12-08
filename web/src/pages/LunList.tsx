@@ -1,12 +1,13 @@
 import "./storage.css";
 import { useMemo, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayLabel, bytes, enc, ioMixText, num, platformName, platformOf, qs, type Estate, type LUNRow, type Summary } from "../api";
-import { PagedTable, useWide } from "../components/PagedTable";
+import { PagedTable, rowStat, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
-import { IOPSCell, LatencyCell, ReadCell, SparkCell, useStat } from "../components/Stats";
+import { StatIOPS, StatLine, StatRead, StatWrite, useStat } from "../components/Stats";
+import { href } from "../base";
 import { StaleNote } from "../components/Stale";
 import { AppSelect } from "../components/AppSelect";
 import { Purpose } from "../components/Purpose";
@@ -16,6 +17,7 @@ type ArrayGroup = { Array: string; Group: string; Devices: number };
 type OntapVol = { Cluster: string; SVM: string; Name: string; Aggr: string; Type: string; SizeBytes: number };
 
 const gkey = (r: LUNRow) => (r.Array && r.Group ? `${r.Array}/${r.Group}` : "");
+const gref = (r: LUNRow) => (r.Array && r.Group ? (["group", gkey(r)] as const) : null);
 
 // Rows of one storage group sit together (sorted by group latency): the group's numbers show on its
 // first row and are quiet on the rows after, so the eye finds each group once.
@@ -47,16 +49,16 @@ const columns = [
       // NetApp: the LUN name and its cluster (Volume is "svm/volume/lun"); PowerFlex: the volume and its system.
       const name = r.Device || (r.Volume ? r.Volume.split("/").pop() : "") || `…${r.NAA.slice(-8)}`;
       const where = r.Array ? arrayLabel(r.Array) : r.System ? `${pf ? platformName[pf] : ""} ${r.System}`.trim() : pf ? platformName[pf] : "array not polled";
-      return <><Link className="mono" to={`/luns/${enc(r.NAA)}`} title={r.Volume || undefined}><b>{name}</b></Link><span className="sub">{where}</span></>;
+      return <><a className="mono" href={href(`/luns/${enc(r.NAA)}`)} title={r.Volume || undefined}><b>{name}</b></a><span className="sub">{where}</span></>;
     },
   }),
   col.accessor("Kind", { id: "kind", header: "Used by", size: 250, cell: (c) => usedBy(c.row.original) }),
-  col.accessor("Group", { id: "group", header: "Storage group", size: 170, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <Link className="st-glink" to={`/luns?group=${enc(gkey(c.row.original))}`} title="Only this group's LUNs">{c.getValue()}</Link> : <>{c.getValue()}</>)}{c.row.original.App && groupCell(c, <Link className="sub" to={`/apps${qs({ q: c.row.original.App })}`}>{c.row.original.App}</Link>)}</> }),
+  col.accessor("Group", { id: "group", header: "Storage group", size: 170, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <a className="st-glink" href={href(`/luns?group=${enc(gkey(c.row.original))}`)} title="Only this group's LUNs">{c.getValue()}</a> : <>{c.getValue()}</>)}{c.row.original.App && groupCell(c, <a className="sub" href={href(`/apps${qs({ q: c.row.original.App })}`)}>{c.row.original.App}</a>)}</> }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => bytes(c.getValue()) || <span className="muted">–</span> }),
-  col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <LatencyCell kind="group" name={gkey(c.row.original)} />) : <span className="muted">–</span> }),
-  col.display({ id: "rlat", header: "Group read", size: 95, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <ReadCell kind="group" name={gkey(c.row.original)} />) : <span className="muted">–</span> }),
-  col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => gkey(c.row.original) ? groupCell(c, <SparkCell kind="group" name={gkey(c.row.original)} />) : null }),
-  col.display({ id: "iops", header: "Group IOPS", size: 105, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <IOPSCell kind="group" name={gkey(c.row.original)} />) : <span className="muted">–</span> }),
+  col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatWrite s={rowStat(c)} />) : <span className="muted">–</span> }),
+  col.display({ id: "rlat", header: "Group read", size: 95, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatRead s={rowStat(c)} />) : <span className="muted">–</span> }),
+  col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatLine s={rowStat(c)} />) : null }),
+  col.display({ id: "iops", header: "Group IOPS", size: 105, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatIOPS s={rowStat(c)} />) : <span className="muted">–</span> }),
 ] as never[];
 
 // Under 1280 px wide the Read and Last 24 h columns are left out, so the table needs no sideways scroll.
@@ -107,7 +109,10 @@ export function LunList() {
   const s = sum.data?.Summary;
   const counts = s?.LUNsByKind ?? {};
   const slowGroups = est.data?.Groups ?? [];
-  const slowDevices = slowGroups.reduce((n, g) => n + ((groups.data ?? []).find((x) => x.Array === g.Array && x.Group === g.Name)?.Devices ?? 0), 0);
+  const slowDevices = useMemo(() => {
+    const dev = new Map((groups.data ?? []).map((x) => [`${x.Array}/${x.Group}`, x.Devices]));
+    return slowGroups.reduce((n, g) => n + (dev.get(`${g.Array}/${g.Name}`) ?? 0), 0);
+  }, [groups.data, slowGroups]);
   const sorts: [string, string][] = [
     ["-lat", "Slowest group"],
     ["-iops", "Busiest group"],
@@ -186,6 +191,8 @@ export function LunList() {
           onClear={active ? clear : undefined}
           rowHeight={46}
           fit
+          uniform
+          stats={gref}
         />
       </section>
     </>

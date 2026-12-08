@@ -120,7 +120,7 @@ const Scatter = memo(function Scatter({ pts }: { pts: [number, number][] }) {
         dot(d, e, 5);
       }
     };
-    draw();
+    // Drawn from the observer only: its first call comes after layout, so clientWidth forces none.
     const ro = new ResizeObserver(draw);
     ro.observe(c);
     return () => ro.disconnect();
