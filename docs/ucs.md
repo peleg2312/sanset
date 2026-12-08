@@ -30,6 +30,10 @@ on the same MDS port as the vHBA (FI in NPV mode); when that does not match,
 the FI's only port-channel. Best effort: a Central that refuses the class
 leaves the card as before.
 
+The VM diagnosis has an FI step and four causes (`fi-uplink-down`, `fi-uplink-busy`,
+`fi-port-errors`, `fi-fault`, docs/diagnosis.md): the lane's uplinks down, their load
+and errors from UCS counters or the MDS port they land on, and open UCS faults.
+
 ## Assumptions to check
 
 `sanset probe` checks each of these keys in its field check table (found / empty / MISSING). See docs/site-day.md.

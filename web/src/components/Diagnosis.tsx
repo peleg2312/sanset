@@ -44,6 +44,7 @@ export function causeLabel(layer: string): string {
   if (layer.startsWith("pf-")) return "PowerFlex";
   if (layer.startsWith("na-")) return "NetApp";
   return ({
+    fi: "UCS fabric interconnect",
     vm: "in the host or guest", "host-port": "fabric, host side", "array-port": "fabric, array side", flows: "between host and array",
     fe: "array front end", group: "storage group", pool: "array back end",
   } as Record<string, string>)[layer] ?? "see why below";

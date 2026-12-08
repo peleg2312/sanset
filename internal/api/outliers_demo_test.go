@@ -73,7 +73,7 @@ func TestDemoOutliersShareContention(t *testing.T) {
 			t.Errorf("port-channel outlier %+v, want %v", o, e.PCUneven)
 		}
 	}
-	if pcs != 1 || out.Checked["pc-member"] != 2*len(e.MDS) {
+	if pcs != 1 || out.Checked["pc-member"] != 2*len(e.MDS)+len(e.FIs) { // ISLs and the FI F port-channels
 		t.Errorf("%d port-channel outliers, %d channels checked", pcs, out.Checked["pc-member"])
 	}
 	for _, nc := range out.NotCovered {
