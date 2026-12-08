@@ -126,6 +126,11 @@ ports. About 8% of hosts on a hot storage group get slow flows (array verdict) a
 about 0.7% of flows lose time in the fabric (fabric verdict). ITL answers up to 64
 LUNs per initiator. Unisphere answers the per-device Volume/metrics POST (60 min max).
 
+## Planted peer outlier
+Every estate (normal day and bad day) has one host whose VMs are all slow in Aria while its storage group is
+cool and the other hosts of its cluster are fine: the second host of the first cluster whose group is not hot
+(`Estate.PeerOutlierHost`). `/api/outliers` lists it as a host-on-storage outlier (docs/outliers.md).
+
 ## A bad day (`-day bad`)
 
 `sansim -day bad` serves the worst plausible morning, to prove the backend
