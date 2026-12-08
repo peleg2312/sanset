@@ -97,8 +97,8 @@ type Estate struct {
 	// NetApp: ONTAP FC LIFs per fabric, and the hosts zoned to them (clusters with NetApp LUNs).
 	NetAppLIFs  [2][]string
 	NetAppHosts map[string]bool
-	NetAppLUNs  []string // serials of the ONTAP LUNs ESXi sees (Harvest serves them, harvest.go)
-	Bad         BadDay   // MakeBadDay (badday.go)
+	NetAppLUNs  []string        // serials of the ONTAP LUNs ESXi sees (Harvest serves them, harvest.go)
+	Bad         BadDay          // MakeBadDay (badday.go)
 	faults      map[string]bool // SetFaults (faults.go)
 	// Clash: VMs that share their name with a VM in another vCenter (about
 	// 1%), keyed vc/name: true is the slow one of the pair, false the

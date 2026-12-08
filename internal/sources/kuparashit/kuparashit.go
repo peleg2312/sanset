@@ -28,10 +28,10 @@ import (
 type Host struct {
 	PWWNs   strList `json:"pwwns"`   // HBA WWPNs, normalised aa:bb:...; one string or a list
 	LUNs    strList `json:"luns"`    // every NAA the host sees, normalised; one string or a list
-	Cluster string   `json:"cluster"` // compute cluster
-	FI      string   `json:"fi"`      // fabric interconnect
-	URL     string   `json:"url"`
-	VC      string   `json:"vc"`
+	Cluster string  `json:"cluster"` // compute cluster
+	FI      string  `json:"fi"`      // fabric interconnect
+	URL     string  `json:"url"`
+	VC      string  `json:"vc"`
 }
 
 // VM is one virtual machine.
