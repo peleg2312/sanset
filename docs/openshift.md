@@ -39,6 +39,7 @@ and does not fail the inventory. See docs/capacity-surge.md.
 | `csi-vxflexos.dellemc.com`, handle `<system id>-<volume id>` or `<volume id>` | the PowerFlex volume, then its ESXi device if any |
 | `spec.fc.wwids` (static FC) | `naa.` + WWID without the leading `3` |
 | `csi.trident.netapp.io`, `protocol: block` (ontap-san: NVMe/TCP or iSCSI/FC) | the FlexVol Trident made (`internalName`, `trident_pvc_...`); the NVMe namespace or LUN in it comes from Harvest |
+| `csi.trident.netapp.io`, ontap-san-economy (`internalName` is a LUN in a shared `trident_lun_pool_...` FlexVol) | that LUN, by name (in use, never on Reclaim; no latency cell yet) |
 | `csi.trident.netapp.io`, ontap-nas | the FlexVol (NFS, no LUN); backend ONTAP, never "LUN not on the array" |
 | anything else (NFS, ...) | kept, no device |
 
@@ -47,10 +48,14 @@ The LUN page lists the claims and pods on a device, and the delete check says
 configured OpenShift cluster was read in the last 3 hours (`OCPMaxAge`). Otherwise it is
 "check first" and names the cluster ("ocp-edge-01 (not read)"). Reclaim says the same.
 The collector saves each cluster's inventory on every read, so its time is the last
-success. Paused (disabled) sources are not expected. The build stores the gaps in `ocp_unread` (schema 13). `pv_unbound` marks Released or Available PVs that
+success. Paused (disabled) sources are not expected. The build stores the gaps in `ocp_unread` (schema 13). `pv_unbound` marks Released, Available or Failed PVs that
 still hold a device (reclaim candidates). The setup check `volume_two_owners`
 flags a volume bound by PVs in two clusters, or by a PV and an ESXi datastore
 or RDM (docs/checks.md).
+
+Pods link to a claim's Bound PV (a claim made again leaves the old PV
+Released with the same claim) and to generic ephemeral volumes (claim
+`<pod>-<volume>`).
 
 Check on site: `sanset probe -source ocp-prod` prints, per CSI driver, how many
 PVs resolved to a device.

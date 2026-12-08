@@ -1,3 +1,4 @@
+{{- include "sanset.defaults" . }}
 {{- $p := .Values.priorityClasses -}}
 {{- if and $p.enabled $p.create }}
 {{- range $tier := list "critical" "harvest" }}

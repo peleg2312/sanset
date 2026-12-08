@@ -41,7 +41,7 @@ k() { "$K3S_BIN" kubectl "$@"; }
 
 # load_env: cluster.env (if there), then defaults. Values already in the
 # environment win, so the join one-liner needs no file.
-ENV_VARS="NODES VIP VIP_INTERFACE VALUES SSH_USER JOIN CREDENTIALS_DIR NAMESPACE RELEASE WAIT_MINUTES FLANNEL_BACKEND"
+ENV_VARS="NODES VIP VIP_INTERFACE VALUES SSH_USER JOIN CREDENTIALS_DIR CA_DIR TLS_CERT TLS_KEY NAMESPACE RELEASE WAIT_MINUTES FLANNEL_BACKEND"
 load_env() {
   local v
   local -A keep=()
@@ -58,6 +58,9 @@ load_env() {
   SSH_USER=${SSH_USER:-root}
   JOIN=${JOIN:-ssh}
   CREDENTIALS_DIR=${CREDENTIALS_DIR:-}
+  CA_DIR=${CA_DIR:-}
+  TLS_CERT=${TLS_CERT:-}
+  TLS_KEY=${TLS_KEY:-}
   NAMESPACE=${NAMESPACE:-sanset}
   RELEASE=${RELEASE:-sanset}
   WAIT_MINUTES=${WAIT_MINUTES:-15}
@@ -120,6 +123,40 @@ pick_flannel() {
     on_link "$ip" || { echo vxlan; return; }
   done
   echo host-gw
+}
+
+# k3s_cidrs: k3s' IPv4 pod and service networks (config.yaml, else 10.42.0.0/16 10.43.0.0/16).
+k3s_cidrs() {
+  local f=${K3S_CONFIG:-/etc/rancher/k3s/config.yaml} k v found
+  for k in cluster-cidr:10.42.0.0/16 service-cidr:10.43.0.0/16; do
+    found=""
+    if [ -f "$f" ]; then
+      for v in $(sed -n "s/^${k%%:*}: *//p" "$f" | tr -d "\"'" | tr ',' ' '); do
+        [[ $v == *:* ]] || { echo "$v"; found=1; }
+      done
+    fi
+    [ -n "$found" ] || echo "${k#*:}"
+  done
+}
+
+# site_addrs: this machine's IPv4 addresses on the site network (not k3s' own interfaces).
+site_addrs() {
+  ip -o -4 addr show 2> /dev/null | awk '$2 !~ /^(lo|cni0|flannel|kube-ipvs|veth)/ {print $4}' | cut -d/ -f1
+}
+
+# ip4num A.B.C.D: the address as one number.
+ip4num() {
+  local IFS=. a b c d
+  read -r a b c d <<< "$1"
+  echo $(((a << 24) + (b << 16) + (c << 8) + d))
+}
+
+# in_cidr IP NET/BITS: IP is inside NET.
+in_cidr() {
+  local bits=${2#*/} mask
+  is_ipv4 "$1" && is_ipv4 "${2%/*}" || return 1
+  mask=$(((0xFFFFFFFF << (32 - bits)) & 0xFFFFFFFF))
+  [ $(($(ip4num "$1") & mask)) = $(($(ip4num "${2%/*}") & mask)) ]
 }
 
 # on_link IP: IP is reached directly (same subnet), not through a router.
@@ -239,6 +276,20 @@ check() {
     if [ -n "$me" ]; then line ok "node IP $me (from NODES)"
     else line FAIL "none of NODES (${NODE_LIST[*]}) is on this machine" "fix NODES in cluster.env: this node's IP must be in it"; fi
   fi
+  # k3s' pod and service networks must not be in use on the site network:
+  # pods could not reach a source or a desk there (their traffic stays inside).
+  local cidrs net addr hit=""
+  cidrs=$(k3s_cidrs)
+  for addr in "${NODE_LIST[@]}" $VIP $(site_addrs); do
+    for net in $cidrs; do
+      in_cidr "$addr" "$net" && hit="$hit $addr in $net;"
+    done
+  done
+  if [ -n "$hit" ]; then
+    line FAIL "the site network uses k3s' pod/service range:$hit" \
+      "put cluster-cidr and service-cidr with free ranges in /etc/rancher/k3s/config.yaml on all 3 nodes before the install (docs/deploy.md)"
+  else line ok "pod/service networks $(tr "\n" " " <<< "$cidrs")free on this node" \
+    "no source, desk or Grafana may sit in them either"; fi
   if [ -n "$VIP_INTERFACE" ]; then
     if ip link show "$VIP_INTERFACE" > /dev/null 2>&1; then line ok "network card $VIP_INTERFACE (for the virtual IP)"
     else line FAIL "no network card $VIP_INTERFACE" "set VIP_INTERFACE to the card that holds the node IP (ip -br addr)"; fi
@@ -341,6 +392,8 @@ node_setup() {
   else install -m 0600 "$tmp" "$DROPIN" && rm -f "$tmp" && changed=1 && echo "wrote $DROPIN"; fi
 
   if systemctl is-active -q k3s 2> /dev/null; then
+    # A cluster set up before the nodes were trusted gets that now.
+    NODES="${NODE_LIST[*]}" ./install.sh firewall
     if [ $changed = 1 ]; then
       echo "k3s already running on $host: restarting it for the new settings"
       systemctl restart k3s
@@ -348,7 +401,7 @@ node_setup() {
   else
     local args=()
     [ "$role" = init ] && args=(--cluster-init)
-    VIP_INTERFACE=$VIP_INTERFACE ./install.sh k3s-node "${args[@]}"
+    NODES="${NODE_LIST[*]}" VIP_INTERFACE=$VIP_INTERFACE ./install.sh k3s-node "${args[@]}"
   fi
   echo "waiting for $host to be Ready..."
   # The local API server (and so this etcd member) first: right after a
@@ -395,15 +448,18 @@ rrun() {
 }
 
 # copy_bundle NODE: the bundle folder to NODE (skipped if the same one is there).
+# .copied is written only after the whole copy unpacked: a copy cut short (SSH
+# dropped, disk full) has SHA256SUMS but not .copied, and is copied again.
 copy_bundle() {
   local node=$1 d
   d=$(remote_dir)
-  if sshn "$node" "cat $d/SHA256SUMS 2>/dev/null" 2> /dev/null | cmp -s - SHA256SUMS; then
+  if sshn "$node" "cat $d/.copied 2>/dev/null" 2> /dev/null | cmp -s - SHA256SUMS; then
     echo "  [$node] bundle already there ($d)"
     return
   fi
   echo "  [$node] copying the bundle to $d ($(du -sh . | cut -f1))..."
-  tar -C "$BUNDLE" --exclude=./cluster.env -cf - . | sshn "$node" "mkdir -p $d && tar -C $d -xf -"
+  tar -C "$BUNDLE" --exclude=./cluster.env --exclude=./.copied -cf - . |
+    sshn "$node" "mkdir -p $d && rm -f $d/.copied && tar -C $d -xf - && cp $d/SHA256SUMS $d/.copied"
 }
 
 # env_line: the settings a remote "node" run needs, as NAME=value words.
@@ -547,11 +603,95 @@ helm_install() {
     k -n "$NAMESPACE" create secret generic "$secret" > /dev/null
     echo "  WARN secret $secret made EMPTY: sources cannot sign in until you fill it (set CREDENTIALS_DIR, run again)"
   fi
+  site_objects
   [ -n "$VIP" ] && args+=(--set-string "api.service.virtualIP=$VIP")
   # Images were imported into every node (./install.sh k3s): no registry.
   [ -f images.tar ] && args+=(--set-string global.imageRegistry= --set-string global.pullPolicy=IfNotPresent)
-  "$helm" upgrade --install "$RELEASE" "$chart" -n "$NAMESPACE" -f "$VALUES" "${args[@]}" \
-    --timeout 10m | sed -n '1,/^NOTES:/p' | sed '$d'
+  # One-node lab: one of each (api, collector, VictoriaMetrics and vmagent want a
+  # node each). Before your values, so they still win.
+  local pre=() one
+  if [ "${#NODE_LIST[@]}" = 1 ]; then
+    one=$(mktemp --suffix=.yaml)
+    one_node_values > "$one"
+    pre=(-f "$one")
+  fi
+  "$helm" upgrade --install "$RELEASE" "$chart" -n "$NAMESPACE" "${pre[@]}" -f "$VALUES" "${args[@]}" \
+    --timeout 10m | helm_summary
+  [ -z "${one:-}" ] || rm -f "$one"
+}
+
+# helm_summary: Helm's output without the NOTES, except their NOTE and
+# WARNING paragraphs (sign-in over plain HTTP, no kuparashit source...).
+helm_summary() {
+  awk '/^NOTES:/ { notes = 1; next }
+    !notes { print; next }
+    /^(NOTE|WARNING)/ { keep = 1 }
+    /^$/ { keep = 0 }
+    keep { print "  " $0 }'
+}
+
+# one_node_values: Helm values for a one-node lab.
+one_node_values() {
+  printf '%s: {replicas: 1}\n' api collector victoriametrics vmagent vmauth
+}
+
+# site_objects: the CA bundle (credentials.caConfigMap or caSecret) and the UI's
+# certificate (api.tls.secret) the values name. The namespace only exists once
+# k3s is up, so they cannot be made by hand before the first run: made here from
+# CA_DIR and TLS_CERT/TLS_KEY (every run), else they must exist already. A
+# missing one stops here: the pods would wait for it forever, or the api would
+# stop on its missing ca_file. Adds to the caller's args.
+site_objects() {
+  local ca_cm ca_sec tls
+  ca_cm=$(yaml_get "$VALUES" credentials.caConfigMap)
+  ca_sec=$(yaml_get "$VALUES" credentials.caSecret)
+  tls=$(yaml_get "$VALUES" api.tls.secret)
+  if [ -n "$CA_DIR" ]; then
+    [ -d "$CA_DIR" ] || die "CA_DIR $CA_DIR is not a folder"
+    if [ -n "$ca_sec" ]; then
+      k -n "$NAMESPACE" create secret generic "$ca_sec" --from-file="$CA_DIR" --dry-run=client -o yaml | k apply -f - > /dev/null
+      echo "  CA secret $ca_sec: $(find "$CA_DIR" -maxdepth 1 -type f | wc -l) files from $CA_DIR"
+    else
+      [ -n "$ca_cm" ] || { ca_cm=sanset-ca; args+=(--set-string "credentials.caConfigMap=$ca_cm"); }
+      k -n "$NAMESPACE" create configmap "$ca_cm" --from-file="$CA_DIR" --dry-run=client -o yaml | k apply -f - > /dev/null
+      echo "  CA configmap $ca_cm: $(find "$CA_DIR" -maxdepth 1 -type f | wc -l) files from $CA_DIR"
+    fi
+  elif [ -n "$ca_sec" ]; then
+    k -n "$NAMESPACE" get secret "$ca_sec" > /dev/null 2>&1 ||
+      die "the values name the CA Secret $ca_sec (credentials.caSecret) but there is none: set CA_DIR in cluster.env to the folder with the CA .pem files, then run again"
+  elif [ -n "$ca_cm" ]; then
+    k -n "$NAMESPACE" get configmap "$ca_cm" > /dev/null 2>&1 ||
+      die "the values name the CA ConfigMap $ca_cm (credentials.caConfigMap) but there is none: set CA_DIR in cluster.env to the folder with the CA .pem files (or kubectl -n $NAMESPACE create configmap $ca_cm --from-file=<ca.pem>), then run again"
+  fi
+  if [ -n "$TLS_CERT$TLS_KEY" ]; then
+    if [ ! -f "$TLS_CERT" ] || [ ! -f "$TLS_KEY" ]; then
+      die "TLS_CERT and TLS_KEY must both name files (the UI's certificate and its key)"
+    fi
+    [ -n "$tls" ] || { tls=sanset-tls; args+=(--set-string "api.tls.secret=$tls"); }
+    k -n "$NAMESPACE" create secret tls "$tls" --cert="$TLS_CERT" --key="$TLS_KEY" --dry-run=client -o yaml | k apply -f - > /dev/null
+    echo "  TLS secret $tls from $TLS_CERT"
+  elif [ -n "$tls" ]; then
+    k -n "$NAMESPACE" get secret "$tls" > /dev/null 2>&1 ||
+      die "the values name the UI's TLS Secret $tls (api.tls.secret) but there is none: set TLS_CERT and TLS_KEY in cluster.env, then run again (or api.tls.secret: \"\" for plain HTTP, where sign-in refuses passwords)"
+  fi
+}
+
+# yaml_get FILE a.b.c: the plain value at a.b.c of a block-style YAML file ("" if
+# none, or if written in {flow} style).
+yaml_get() {
+  awk -v want="$2" '
+    /^[[:space:]]*(#|$)/ { next }
+    {
+      match($0, /^ */); ind = RLENGTH
+      line = substr($0, ind + 1)
+      if (line !~ /^[A-Za-z0-9_.-]+:/) next
+      key = line; sub(/:.*/, "", key)
+      val = line; sub(/^[^:]*:[[:space:]]*/, "", val); sub(/[[:space:]]+#.*$/, "", val)
+      while (n > 0 && ind <= indent[n]) n--
+      n++; indent[n] = ind; name[n] = key
+      path = name[1]; for (i = 2; i <= n; i++) path = path "." name[i]
+      if (path == want) { gsub(/^["\047]|["\047]$/, "", val); print val; exit }
+    }' "$1" 2> /dev/null || true
 }
 
 # credentials_secret: the Secret name the values ask for (default sanset-credentials).

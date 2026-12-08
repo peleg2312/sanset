@@ -134,3 +134,45 @@ func TestDemoFreshness(t *testing.T) {
 		t.Errorf("fabric_health marked stale: %.120s", text)
 	}
 }
+
+// An Aria that answers while one of its vCenter adapters stopped collecting:
+// that vCenter is late (its own newest numbers are old), the others are not,
+// and only its VMs count as without live numbers. A vCenter two Arias report
+// belongs to the one with its newer numbers.
+func TestFreshnessAriaLateVCenter(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	ts := func(ago time.Duration) *int64 { v := now.Add(-ago).Unix(); return &v }
+	f := func(v float64) *float64 { return &v }
+	src := &sourcesResp{Sources: []SourceStatus{
+		{Name: "aria-1", Type: "aria", Interval: "5m", LastSuccess: ts(2 * time.Minute), LagSeconds: f(300)},
+		{Name: "aria-2", Type: "aria", Interval: "5m", LastSuccess: ts(3 * time.Minute), LagSeconds: f(300)},
+	}}
+	fr := buildFreshness(src, &topology.SourceObjects{}, func(string) time.Duration { return 5 * time.Minute }, now)
+	at := func(ago time.Duration) float64 { return float64(now.Add(-ago).Unix()) }
+	fr.setAria(map[string][]string{"aria-1": {"vc01", "vc07", "vc09"}, "aria-2": {"vc09"}},
+		map[string]float64{
+			"aria-1\x00vc01": at(7 * time.Minute),
+			"aria-1\x00vc07": at(50 * time.Minute), // adapter stopped
+			"aria-1\x00vc09": at(60 * time.Minute), // old Aria of vc09, being retired
+			"aria-2\x00vc09": at(6 * time.Minute),
+		}, now)
+	var a1 SourceAge
+	for _, a := range fr.Sources {
+		if a.Name == "aria-1" {
+			a1 = a
+		}
+	}
+	if a1.Stale || len(a1.LateVCs) != 1 || a1.LateVCs["vc07"] != 3000 {
+		t.Fatalf("aria-1: stale %v late %v, want only vc07 late by 50 min", a1.Stale, a1.LateVCs)
+	}
+	if fr.Aria["vc09"] != "aria-2" {
+		t.Errorf("vc09 reported by %q, want aria-2 (newer numbers)", fr.Aria["vc09"])
+	}
+	as := fr.ariaStale()
+	if !as.covers("vc07") || as.covers("vc01") || as.covers("vc09") || as.all {
+		t.Errorf("stale vCenters %v all %v, want vc07 only", as.vcs, as.all)
+	}
+	if want := now.Add(-50 * time.Minute); !as.since.Equal(want) {
+		t.Errorf("as of %v, want %v (vc07's newest)", as.since, want)
+	}
+}

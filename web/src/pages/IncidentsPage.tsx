@@ -3,7 +3,7 @@ import "./fabric.css";
 import "./incidents.css";
 import { Link, useParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, elemLink, elemName, fmtDateTime, fmtTime, minutes, num, qs, refLink, refName, type IncidentDetail, type IncidentRow, type IncidentsResp, type IncidentSignal } from "../api";
+import { api, serialsShort, elemLink, elemName, fmtDateTime, fmtTime, minutes, num, qs, refLink, refName, type IncidentDetail, type IncidentRow, type IncidentsResp, type IncidentSignal } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { Sev } from "../components/Sev";
@@ -44,10 +44,10 @@ function Row({ r }: { r: IncidentRow }) {
   return (
     <tr className={r.Open && r.Severity === "crit" ? "hot" : undefined}>
       <td className="inc-sev">{r.Open ? <Sev s={sev(r.Severity)} compact /> : <span className="tag ok">closed</span>}</td>
-      <td className="inc-t"><Link to={`/incidents/${r.ID}`}><b>{r.Title}</b></Link><span className="sub">{r.ID}</span></td>
+      <td className="inc-t"><Link to={`/incidents/${r.ID}`}><b>{serialsShort(r.Title)}</b></Link><span className="sub">{r.ID}</span></td>
       <td><Elem el={r.Element} /></td>
       <td className="inc-when">{span(r)}</td>
-      <td className="n">{blast(r)}</td>
+      <td className="n inc-blast">{blast(r)}</td>
       <td className="n">{num(r.Signals)}</td>
     </tr>
   );
@@ -128,7 +128,7 @@ function SignalRow({ m }: { m: IncidentSignal }) {
       <span className="inc-time">{fmtTime(m.Start)}{m.End ? `–${fmtTime(m.End)}` : ""}</span>
       <span className="inc-src"><span className={`tag ${open ? sev(m.Severity) : "info"}`}>{sourceName[m.Source] ?? m.Source}</span></span>
       <span className="inc-body">
-        {m.Link ? <Link to={m.Link}><b>{m.Title}</b></Link> : <b>{m.Title}</b>}
+        {m.Link ? <Link to={m.Link}><b>{serialsShort(m.Title)}</b></Link> : <b>{serialsShort(m.Title)}</b>}
         {m.Detail && <span className="sub">{m.Detail}</span>}
         <span className="sub"><Elem el={m.Element} quiet />{open ? " · active" : ""}</span>
       </span>
@@ -162,11 +162,11 @@ export function IncidentPage() {
     <div className="fz inc">
       <div className="st-head">
         <div>
-          <h1>{d.Name}<small>{d.ID}</small></h1>
+          <h1>{serialsShort(d.Name)}<small>{d.ID}</small></h1>
           <p className="purpose"><Link to="/incidents">Incidents</Link> · {d.Open ? <Sev s={sev(d.Severity)} /> : <span className="tag ok">closed</span>} {span(d)}{d.End ? `, ended ${fmtDateTime(d.End)}` : ""}</p>
         </div>
       </div>
-      {d.ModelTitle && <p className="note">Title by the model; everything else is SANset's own. SANset's title: {d.Title}</p>}
+      {d.ModelTitle && <p className="note">Title by the model; everything else is SANset's own. SANset's title: {serialsShort(d.Title)}</p>}
       <div className="inc-grid">
         <section className="pn">
           <div className="ph"><h2>Where</h2></div>

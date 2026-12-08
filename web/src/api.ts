@@ -18,6 +18,9 @@ export type PathRow = {
   Array: string; Device: string; StorageGroups: string[] | null;
   Platform?: Platform; FabricPolled?: boolean; PFSystem?: string; PFPool?: string; PFVolume?: string; NetAppSerial?: string;
   NetApp?: NALUN; // the ONTAP LUN behind a NetApp device (Harvest's labels, in the topology)
+  /** PowerMax masking read: the device's port groups for this HBA. Targets then holds only their ports;
+   * Unmasked the zoned ports outside them (no I/O of this device). Empty Targets + Unmasked: no path. */
+  PortGroups?: string[]; Unmasked?: Target[];
 };
 export type NALUN = { Cluster: string; SVM: string; Volume: string; LUN: string; Node: string; SizeBytes: number; Aggr: string };
 export type Issue = { Kind: string; VC: string; Object: string; Detail: string };
@@ -188,7 +191,7 @@ export type SwitchDetail = Switch & { PortList: SwitchPort[] | null };
 export type ImpactVM = { VC: string; Name: string; Host: string; Cluster: string; Devices: number };
 export type ImpactCluster = { Cluster: string; LoseAccess: number; LoseRedundancy: number };
 export type ImpactTransit = { Switches: string[]; ISLPorts: number; Crossing: number; Note: string };
-export type Impact = { Target: string; Lanes: number; Unknown: number; UnknownWhy?: "zoning" | "hba" | "ucs"; Transit?: ImpactTransit | null; ByZoning?: number; ByZoningNote?: string; LoseAccessCount: number; LoseRedundancyCount: number; LoseAccess: ImpactVM[] | null; LoseRedundancy: ImpactVM[] | null;
+export type Impact = { Target: string; Lanes: number; Unknown: number; UnknownWhy?: "zoning" | "hba" | "ucs" | ""; Transit?: ImpactTransit | null; ByZoning?: number; ByZoningNote?: string; LoseAccessCount: number; LoseRedundancyCount: number; LoseAccess: ImpactVM[] | null; LoseRedundancy: ImpactVM[] | null;
   Clusters: ImpactCluster[] | null; Cluster: string; LoseAccessTotal: number; LoseRedundancyTotal: number; AccessOffset: number; RedundancyOffset: number; Limit: number;
   PowerFlex?: PFImpact | null };
 /** PowerFlex part of an impact (internal/topology/impact_pflex.go). Verdict: survivable | check first | lose access | management only. */
@@ -231,6 +234,8 @@ export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string
 export type SourceAge = {
   Type: string; Name: string; Label: string; LastSuccess: number | null; AgeSeconds: number | null; LimitSeconds: number;
   Stale: boolean; Covers: string[] | null; Note: string;
+  /** Aria only: vCenters whose own numbers are old while this Aria answers (vCenter -> age in seconds). */
+  LateVCs?: Record<string, number>;
 };
 export type Freshness = { Now: number; StaleCount: number; Sources: SourceAge[]; Arrays: Record<string, string>; PowerFlex: Record<string, string>; Aria?: Record<string, string>; Error: string };
 
@@ -366,7 +371,7 @@ export function slowCount(e: { SlowTotal: number; SlowCapped?: boolean } | undef
 export type VMLoad = { VC: string; Name: string; Host: string; Write: Measure; IOPS: Measure };
 export type DevicePath = {
   Host: string; WWPN: string; Fabric: string; Switch: string; Port: string; Zone: string; Target: string; TargetSwitch: string; TargetPort: string;
-  LoggedIn: boolean; Zoned: boolean; Sees: boolean;
+  LoggedIn: boolean; Zoned: boolean; Sees: boolean; NotInPortGroup?: boolean;
 };
 export type DeviceHealth = {
   SlowMs: number; SlowRatio: number; Groups: GroupHealth[] | null; IOPSNormal: number | null; VMs: VMLoad[] | null; VMsTotal: number;
@@ -433,7 +438,9 @@ export type OffNormal = { Kind: "sg" | "pflex" | "ontap"; Label: string; System:
   /** Too little history for an hour-of-week normal: judged by the 4-week median. */
   Learning?: boolean };
 export type Insights = {
-  SlowMs: number; SlowRatio: number; Seasonal?: number; AnomalyZ?: number; LearnDays?: number; OffNormal: OffNormal[]; OffNormalTotal: number; OffNormalByKind: Record<string, number> | null;
+  SlowMs: number; SlowRatio: number; Seasonal?: number; AnomalyZ?: number; LearnDays?: number; OffNormal: OffNormal[]; OffNormalTotal: number;
+  // Off-normal objects no open problem covers (all of them counted, the worst sent); absent: Home filters OffNormal itself.
+  Outside?: OffNormal[]; OutsideTotal?: number; OffNormalByKind: Record<string, number> | null;
   FillingUp: Pool[]; Days: number; BaselineFrom: "stored" | "computed"; Errors: string[] | null; At: string;
 };
 

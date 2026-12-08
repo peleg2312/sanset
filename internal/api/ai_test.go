@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -329,5 +331,53 @@ func TestCutUTF8(t *testing.T) {
 	}
 	if cutUTF8("abc", 10) != "abc" {
 		t.Fatal("short string changed")
+	}
+}
+
+// TestAskImpactAgrees: Ask without a model answers "what breaks if" for a
+// switch and a short host name (both said "Name what goes down" before), with
+// the Impact page's counts; two elements go to Change plan check.
+func TestAskImpactAgrees(t *testing.T) {
+	s, h := aiDemo(t)
+	ref, err := s.Snaps.Acquire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sws, err := ref.Snap.Switches(context.Background())
+	ref.Release()
+	if err != nil || len(sws) < 2 {
+		t.Fatalf("switches %v %v", sws, err)
+	}
+	var hosts struct{ Rows []struct{ VC, Name string } }
+	if code := get(t, h, "/api/hosts?limit=1", &hosts); code != 200 || len(hosts.Rows) == 0 {
+		t.Fatalf("hosts %d", code)
+	}
+	host := hosts.Rows[0]
+	short, _, _ := strings.Cut(host.Name, ".")
+	for _, c := range []struct{ q, kind, value string }{
+		{"What breaks if I reboot " + sws[0].Name + "?", "switch", sws[0].Name},
+		{"what breaks if " + short + " goes down", "host", host.VC + "/" + host.Name},
+	} {
+		var a askResp
+		if code := post(t, h, "/api/ai/ask", askReq{Question: c.q}, &a); code != 200 || len(a.Steps) == 0 || a.Steps[len(a.Steps)-1].Tool != "impact" {
+			t.Fatalf("%q: %d %+v", c.q, code, a)
+		}
+		var im struct{ LoseAccessCount, LoseRedundancyCount int }
+		get(t, h, "/api/impact?kind="+c.kind+"&value="+url.QueryEscape(c.value), &im)
+		want := fmt.Sprintf("cuts %s VMs off", commas(float64(im.LoseAccessCount)))
+		if im.LoseAccessCount == 0 {
+			want = "cuts no VM off"
+		}
+		if c.kind == "host" {
+			want = fmt.Sprintf("runs %s VMs: they stop unless moved first", commas(float64(im.LoseAccessCount)))
+		}
+		if !strings.Contains(a.Answer, want) || (im.LoseRedundancyCount > 0 && !strings.Contains(a.Answer, commas(float64(im.LoseRedundancyCount)))) {
+			t.Errorf("%q: %q, impact %+v", c.q, a.Answer, im)
+		}
+	}
+	var a askResp
+	q := "what breaks if I reboot " + sws[0].Name + " and " + sws[1].Name
+	if code := post(t, h, "/api/ai/ask", askReq{Question: q}, &a); code != 200 || len(a.Steps) == 0 || a.Steps[len(a.Steps)-1].Tool != "check_change" || !strings.Contains(a.Answer, "Change plan check") {
+		t.Errorf("%q: %d %+v", q, code, a)
 	}
 }

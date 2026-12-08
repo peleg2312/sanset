@@ -19,4 +19,6 @@ test("ages that differ say the oldest; two or fewer stay apart", () => {
   const out = foldStale([l("unisphere", 1, 600), l("unisphere", 2, 1200), l("unisphere", 3, 900)], age);
   assert.equal(out[0].text, "3 Unisphere sources, numbers up to 20 min old");
   assert.equal(foldStale([l("mds", 1, 60), l("mds", 2, 60)], age).length, 2);
+  assert.equal(foldStale([l("aria", 1, 60), l("aria", 2, 60), l("aria", 3, 60)], age).length, 3); // late vCenters name vCenters
+
 });

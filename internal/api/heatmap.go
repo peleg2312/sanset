@@ -32,6 +32,17 @@ func (src heatSource) key(l map[string]string) string {
 	return strings.Join(parts, "\x00")
 }
 
+// iopsQuery sums a row's IOPS series. A PowerMax group has one series per
+// Unisphere that reports its array: an array two Unisphere servers both
+// manage would count twice, so those are folded (max) before the sum.
+func (src heatSource) iopsQuery(by, win string) string {
+	in := fmt.Sprintf("avg_over_time(%s[%s])", src.IOPS, win)
+	if src.Platform == "powermax" {
+		in = fmt.Sprintf("max by (%s) (%s)", by, in)
+	}
+	return fmt.Sprintf("sum by (%s) (%s)", by, in)
+}
+
 // heatSources: PowerMax storage groups (Unisphere), ONTAP volumes (Harvest
 // RestPerf, latency in microseconds) and PowerFlex volumes.
 var heatSources = []heatSource{
@@ -266,7 +277,7 @@ func (s *Server) loadHeatmap(ctx context.Context, rng, platform string, now time
 				p.lat, p.errs[0] = s.Metrics.QueryRange(ctx, fmt.Sprintf("max by (%s) (max_over_time(%s[%s]))", by, src.Latency, win), start.Add(cell), end.Add(cell), cell)
 			},
 			func() {
-				p.iops, p.errs[1] = s.Metrics.QueryRange(ctx, fmt.Sprintf("sum by (%s) (avg_over_time(%s[%s]))", by, src.IOPS, win), start.Add(cell), end.Add(cell), cell)
+				p.iops, p.errs[1] = s.Metrics.QueryRange(ctx, src.iopsQuery(by, win), start.Add(cell), end.Add(cell), cell)
 			})
 		if p.norms == nil {
 			loads = append(loads, func() {

@@ -237,8 +237,8 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 		out.Object = c.name
 		sel := vi.sel1(vc, c.name)
 		lat = g.run("max("+avg("sanset_vm_write_latency_ms", sel)+")", one)[""]
-		self.IOPS = sumSeries(g.run("sum("+avg("sanset_vm_write_iops", sel)+")", one)[""], g.run("sum("+avg("sanset_vm_read_iops", sel)+")", one)[""])
-		kb := sumSeries(g.run("sum("+avg("sanset_vm_write_kbps", sel)+")", one)[""], g.run("sum("+avg("sanset_vm_read_kbps", sel)+")", one)[""])
+		self.IOPS = sumSeries(g.run("max("+avg("sanset_vm_write_iops", sel)+")", one)[""], g.run("max("+avg("sanset_vm_read_iops", sel)+")", one)[""])
+		kb := sumSeries(g.run("max("+avg("sanset_vm_write_kbps", sel)+")", one)[""], g.run("max("+avg("sanset_vm_read_kbps", sel)+")", one)[""])
 		if kb != nil {
 			self.MBs = scaleSeries(kb, 1.0/1024)
 		}
@@ -289,8 +289,8 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 func (s *Server) sgContention(ctx context.Context, t *topology.Snapshot, g *grid, avg func(string, string) string, array string, own []string) (lat analysis.Series, self analysis.Load, cands []analysis.Candidate) {
 	gsel := fmt.Sprintf("{array=%q,id=~%s}", array, metricRE(own))
 	lat = g.run("max("+avg("sanset_powermax_storage_group_write_response_time", gsel)+")", one)[""]
-	self.IOPS = g.run("sum("+avg("sanset_powermax_storage_group_host_ios", gsel)+")", one)[""]
-	self.MBs = g.run("sum("+avg("sanset_powermax_storage_group_host_mbs", gsel)+")", one)[""]
+	self.IOPS = g.run("max("+avg("sanset_powermax_storage_group_host_ios", gsel)+")", one)[""]
+	self.MBs = g.run("max("+avg("sanset_powermax_storage_group_host_mbs", gsel)+")", one)[""]
 	return lat, self, s.sgCandidates(ctx, t, g, avg, array, own)
 }
 
@@ -390,7 +390,7 @@ func (s *Server) vmCandidates(ctx context.Context, t *topology.Snapshot, g *grid
 				}
 			}
 			if len(keys) > 0 && len(keys) <= 200 {
-				io := g.run("sum by (vc, vm) ("+avg("sanset_vm_write_iops", vi.sel(keys))+")", vmKeyOf)
+				io := g.run("max by (vc, vm) ("+avg("sanset_vm_write_iops", vi.sel(keys))+")", vmKeyOf)
 				want := map[string]bool{}
 				for _, k := range keys {
 					want[k] = true

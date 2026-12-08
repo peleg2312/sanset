@@ -2,6 +2,8 @@
 // (a collector or VictoriaMetrics outage: 20 PowerFlex systems, 5 Unisphere
 // servers), one line per source filled the first screen of every page. More
 // than two lines of one type fold into one; each source stays in the tooltip.
+// Aria lines are left apart: few Aria sources, and its late-vCenter lines
+// name vCenters, not sources.
 
 export type StaleLine = { key: string; type: string; text: string; detail: string; age: number };
 
@@ -12,7 +14,7 @@ export function foldStale(lines: StaleLine[], ageText: (sec: number) => string, 
   for (const l of lines) byType.set(l.type, [...(byType.get(l.type) ?? []), l]);
   const out: StaleLine[] = [];
   for (const [type, ls] of byType) {
-    if (ls.length <= max) {
+    if (ls.length <= max || type === "aria") {
       out.push(...ls);
       continue;
     }

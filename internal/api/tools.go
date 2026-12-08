@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/topology"
 )
 
 // Tool is one read-only question an AI client can ask SANset.
@@ -584,11 +585,12 @@ var toolList = []Tool{
 	{
 		Name: "impact", Title: "What breaks if",
 		Description: "Maintenance impact: which VMs lose all storage access, and which lose redundancy, if a switch, switch port, whole fabric, " +
-			"fabric interconnect, ESXi host, array front-end port or array director goes down. Answers 'what breaks if I reboot X'.",
+			"fabric interconnect, ESXi host, array front-end port or array director, PowerFlex SDS (or one SDS of a protection domain or pool) or gateway goes down. Answers 'what breaks if I reboot X'.",
 		Schema: obj(map[string]any{
-			"kind": pEnum("what goes down", "switch", "port", "fabric", "fi", "host", "arrayport", "director"),
+			"kind": pEnum("what goes down", topology.ImpactKinds...),
 			"value": pStr("its name: switch name, 'switch/fc1/5' for a port, 'A' or 'B' for a fabric, 'domain/A' for an FI, 'vcenter/host', " +
-				"'array/FA-2D:4' or a target WWPN for an array port, 'array/1D' for a director"),
+				"'array/FA-2D:4' or a target WWPN for an array port (a NetApp LIF by its WWPN), 'array/1D' for a director, " +
+				"'system/sds' for a PowerFlex SDS, 'system/pd' for one SDS of a protection domain, 'system/pool' or 'system/pd/pool' for a pool, 'system' for a gateway"),
 			"limit": pInt("VMs listed per group, default 25, at most 200"),
 		}, "kind", "value"),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
