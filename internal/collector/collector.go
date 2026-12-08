@@ -299,7 +299,17 @@ func (c *Collector) lead(ctx context.Context) {
 		}
 		start(ctx, "insights", 15*time.Minute, 7*time.Minute, c.insightsJob(q))
 		// NetApp inventory: Harvest's LUN and volume labels, hourly, for the topology.
-		start(ctx, "ontap-inventory", time.Hour, 0, ontapJob(q, c.cfg.Collector.InventoryDir))
+		// It also runs once at start: on the hourly grid alone, a fresh install
+		// would show no NetApp for up to an hour.
+		oj := ontapJob(q, c.cfg.Collector.InventoryDir)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := oj(ctx, time.Now()); err != nil {
+				slog.Warn("ontap-inventory at start", "err", err)
+			}
+		}()
+		start(ctx, "ontap-inventory", time.Hour, 0, oj)
 	}
 	reemit := c.cfg.Collector.Reemit.Duration
 	start(ctx, "reemit", reemit, reemit/2, func(ctx context.Context, now time.Time) error {
