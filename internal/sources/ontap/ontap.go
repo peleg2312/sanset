@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/sources"
 )
 
 // File is the saved inventory's name in the inventory dir.
@@ -28,6 +29,65 @@ type Inventory struct {
 	Collected time.Time `json:"collected"`
 	Volumes   []Volume  `json:"volumes"`
 	LUNs      []LUN     `json:"luns"`
+	// Stale lists clusters Harvest stopped reporting: their volumes and
+	// LUNs above are the last good ones, kept up to MaxStale.
+	Stale map[string]StaleCluster `json:"stale,omitempty"`
+}
+
+// StaleCluster says when a kept cluster's data was read and since when it is missing.
+type StaleCluster struct {
+	Collected    time.Time `json:"collected"`
+	MissingSince time.Time `json:"missing_since"`
+}
+
+// MaxStale is how long a cluster Harvest no longer reports is kept.
+const MaxStale = 7 * 24 * time.Hour
+
+// Merge keeps, from prev, every cluster that cur does not report (a Harvest
+// poller down, one cluster unreachable), marked stale, so one missing
+// cluster never drops its LUNs from the topology. A cluster missing longer
+// than MaxStale is dropped. cur is changed and returned.
+func Merge(prev, cur *Inventory, now time.Time) *Inventory {
+	if prev == nil {
+		return cur
+	}
+	have := map[string]bool{}
+	for _, c := range cur.Clusters() {
+		have[c] = true
+	}
+	keep := map[string]bool{}
+	for _, c := range prev.Clusters() {
+		if have[c] {
+			continue
+		}
+		st, ok := prev.Stale[c]
+		if !ok {
+			st = StaleCluster{Collected: prev.Collected, MissingSince: now.UTC()}
+		}
+		if now.Sub(st.MissingSince) > MaxStale {
+			continue
+		}
+		if cur.Stale == nil {
+			cur.Stale = map[string]StaleCluster{}
+		}
+		cur.Stale[c] = st
+		keep[c] = true
+	}
+	if len(keep) == 0 {
+		return cur
+	}
+	for _, v := range prev.Volumes {
+		if keep[v.Cluster] {
+			cur.Volumes = append(cur.Volumes, v)
+		}
+	}
+	for _, l := range prev.LUNs {
+		if keep[l.Cluster] {
+			cur.LUNs = append(cur.LUNs, l)
+		}
+	}
+	sortInventory(cur)
+	return cur
 }
 
 // Volume is one FlexVol (Harvest volume_labels).
@@ -91,10 +151,22 @@ func (inv *Inventory) Hash() string {
 	return hex.EncodeToString(h[:])
 }
 
-// Save writes dir/File atomically.
+// Save merges inv with the saved file (Merge: clusters missing from inv are
+// kept, marked stale) and writes dir/File atomically when the result differs.
 func (inv *Inventory) Save(dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
+	}
+	old, err := Load(dir)
+	if err != nil {
+		old = nil // a broken file is replaced
+	}
+	Merge(old, inv, inv.Collected)
+	for c := range inv.Stale {
+		sources.Problem("ontap", c, "cluster_missing_kept", "Harvest reports nothing for cluster "+c+"; last good LUNs kept")
+	}
+	if old != nil && old.Hash() == inv.Hash() {
+		return nil
 	}
 	b, err := json.Marshal(inv)
 	if err != nil {
@@ -128,13 +200,14 @@ type Querier interface {
 	QueryRange(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]metrics.Series, error)
 }
 
-// The four reads: labels and sizes of LUNs and volumes, last value in 2 h
-// (Harvest's Rest collector runs hourly).
+// The four reads: labels and sizes of LUNs and volumes, last value in 6 h
+// (Harvest's Rest collector runs hourly; 6 h rides over a Harvest restart or
+// a few missed polls without losing the cluster).
 const (
-	qLUNLabels = `max by (cluster, svm, volume, lun, node, serial_hex) (last_over_time(lun_labels[2h]))`
-	qLUNSize   = `max by (cluster, svm, volume, lun) (last_over_time(lun_size[2h]))`
-	qVolLabels = `max by (cluster, svm, volume, aggr, node, type) (last_over_time(volume_labels[2h]))`
-	qVolSize   = `max by (cluster, svm, volume) (last_over_time(volume_size[2h]))`
+	qLUNLabels = `max by (cluster, svm, volume, lun, node, serial_hex) (last_over_time(lun_labels[6h]))`
+	qLUNSize   = `max by (cluster, svm, volume, lun) (last_over_time(lun_size[6h]))`
+	qVolLabels = `max by (cluster, svm, volume, aggr, node, type) (last_over_time(volume_labels[6h]))`
+	qVolSize   = `max by (cluster, svm, volume) (last_over_time(volume_size[6h]))`
 )
 
 // FromHarvest reads the inventory at now. An empty answer is not an error:
@@ -211,6 +284,11 @@ func fromSeries(lunLabels, lunSize, volLabels, volSize []metrics.Series, now tim
 		inv.LUNs = append(inv.LUNs, LUN{Cluster: l["cluster"], SVM: l["svm"], Volume: l["volume"], Name: l["lun"], Node: l["node"],
 			SerialHex: strings.ToLower(l["serial_hex"]), SizeBytes: sizes["l"+k]})
 	}
+	sortInventory(inv)
+	return inv
+}
+
+func sortInventory(inv *Inventory) {
 	sort.Slice(inv.Volumes, func(i, j int) bool {
 		a, b := inv.Volumes[i], inv.Volumes[j]
 		return a.Cluster+"\x00"+a.SVM+"\x00"+a.Name < b.Cluster+"\x00"+b.SVM+"\x00"+b.Name
@@ -219,5 +297,4 @@ func fromSeries(lunLabels, lunSize, volLabels, volSize []metrics.Series, now tim
 		a, b := inv.LUNs[i], inv.LUNs[j]
 		return a.Cluster+"\x00"+a.SVM+"\x00"+a.Volume+"\x00"+a.Name < b.Cluster+"\x00"+b.SVM+"\x00"+b.Volume+"\x00"+b.Name
 	})
-	return inv
 }

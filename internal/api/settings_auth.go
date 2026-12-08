@@ -74,8 +74,9 @@ func normAuth(in config.AuthOverlay, before config.Auth) (config.AuthOverlay, st
 // signInFailDelay slows down guessing through the test (a var for tests).
 var signInFailDelay = time.Second
 
-// signInTests limits failed test sign-ins in this process, well below a
-// typical AD lockout threshold.
+// signInTests limits wrong-password test sign-ins in this process: one per
+// 30 minutes. The site's AD locks an account after 5 wrong passwords, and
+// sign-in itself may use up to one per api replica in the same time.
 type signInTests struct {
 	mu    sync.Mutex
 	fails []time.Time
@@ -85,11 +86,11 @@ func (t *signInTests) blocked(fail bool) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := time.Now()
-	t.fails = slices.DeleteFunc(t.fails, func(x time.Time) bool { return now.Sub(x) > 15*time.Minute })
+	t.fails = slices.DeleteFunc(t.fails, func(x time.Time) bool { return now.Sub(x) > 30*time.Minute })
 	if fail {
 		t.fails = append(t.fails, now)
 	}
-	return len(t.fails) >= 5
+	return len(t.fails) >= 1
 }
 
 // testSignIn binds as user with the new settings and checks both groups.
@@ -103,7 +104,7 @@ func (s *Server) testSignIn(ctx context.Context, a config.Auth, user, password s
 		return auth.Username(user), nil
 	}
 	if sc.tests.blocked(false) {
-		return "", errors.New("Too many failed test sign-ins. Try again in 15 minutes.")
+		return "", errors.New("A test sign-in failed in the last 30 minutes. Wait before trying again, so AD does not lock the account.")
 	}
 	fail := func(err error) (string, error) {
 		sc.tests.blocked(true)
@@ -119,9 +120,16 @@ func (s *Server) testSignIn(ctx context.Context, a config.Auth, user, password s
 	name, admin, err := l.CheckRoles(ctx, user, password)
 	u := auth.Username(user)
 	switch {
-	case errors.Is(err, auth.ErrBadCredentials), errors.Is(err, auth.ErrNotInGroup):
+	case errors.Is(err, auth.ErrBadCredentials) && (strings.TrimSpace(user) == "" || password == ""):
+		// Nothing was sent to AD (no bind with an empty password).
+		return "", errors.New("Test sign-in failed: wrong username or password (type both).")
+	case errors.Is(err, auth.ErrBadCredentials):
 		slog.Info("settings: test sign-in refused", "user", u)
-		return fail(fmt.Errorf("Test sign-in failed: wrong username or password, or %s is not in %s.", u, a.Group))
+		return fail(fmt.Errorf("Test sign-in failed: wrong username or password. Wait 30 minutes before the next try, so AD does not lock the account."))
+	case errors.Is(err, auth.ErrNotInGroup):
+		// The password was right: AD counted no failure.
+		slog.Info("settings: test sign-in not in group", "user", u)
+		return "", fmt.Errorf("Test sign-in failed: %s is not in %s.", u, a.Group)
 	case err != nil:
 		slog.Warn("settings: test sign-in failed", "user", u, "err", err)
 		return "", fmt.Errorf("Test sign-in failed: %v", err)

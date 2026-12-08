@@ -1,0 +1,88 @@
+# kuparashit API
+
+On site SANset reads kuparashit through its HTTP API, not files.
+
+## What we know (Gilad)
+
+- Three downloads: esx, vm, ds. Each covers **all** vCenters (not one call per vCenter).
+- Base URL: given on site. Sign-in: a token.
+- No sample answer yet. The parser accepts several shapes and the probe says which one came.
+
+## Config
+
+```yaml
+sources:
+  - name: kuparashit-api
+    type: kuparashit
+    url: https://kuparashit.example.local
+    token_file: /etc/sanset/secrets/kuparashit-token   # or token_env
+    ca_file: /etc/sanset/ca/internal-ca.pem            # tls_server_name, insecure_skip_verify as other sources
+    interval: 1h                                       # default 1h
+    kuparashit:
+      token_header: Authorization   # default
+      token_prefix: "Bearer "       # default with Authorization; none with any other header
+      esx_path: /esx                # defaults /esx /vm /ds; a query is allowed
+      vms_path: /vm
+      ds_path: /ds
+```
+
+Also on Settings > Sources ("kuparashit API").
+
+## What it does
+
+Every interval, on the leader collector only (and once at start when the folder has no file newer than the interval): three GETs, one at a time
+(1 session, 1 call/s), gzip, stream-decoded. Read-only: GET only.
+
+Then one file per vCenter (`{vc, esx, vms, ds}`, the export file format) into
+`collector.kuparashit_dir` (default `<inventory_dir>/kuparashit` when unset).
+Writes are atomic (temp file, fsync, rename). The topology job sees the new
+hashes on its next tick and rebuilds. With both a folder and an API source,
+the API source writes into the folder.
+
+Guards. Nothing is written, old files stay, and a problem is counted
+(`sanset_source_problems_total{source="kuparashit"}`) when:
+
+- any of the three downloads fails, does not parse, or is empty;
+- the fewest vCenters in any download is half or less of last time
+  (believed after 3 fetches in a row).
+
+A vCenter missing from the downloads keeps its file for 3 fetches, then the
+file is removed. Inside a file, the Loader's own guards still apply (a file
+whose hosts or VMs halve is held for an hour).
+
+Metrics: `sanset_pull_*{source="kuparashit",instance="<name>"}` (progress per
+download), `sanset_kuparashit_objects{instance,vc,kind}`.
+
+## Shapes accepted
+
+Per download (kind esx, vm or ds):
+
+| shape | example |
+|---|---|
+| a by-vcenter | `{"vc01": {"esx-01": {...}}}`, also `{"vc01": {"esx": {...}}}` and `{"vc01": [rows]}` |
+| b rows | `[{"vc": "vc01", "name": "esx-01", ...}]` |
+| c by-name | `{"esx-01": {"vc": "vc01", ...}}` |
+| d wrapper | any of the above in `{"data" \| "items" \| "results" \| "value" \| "result": ...}` |
+
+vCenter keys tried: `vc, vcenter, vCenter, vc_name, vcenter_name, vcName`.
+Name keys: esx `name, hostname, esx, host, esx_name`; vm `name, vm, vm_name, vmname`
+(never `hostname`: on a VM that is its host); ds `name, ds, datastore, ds_name`.
+Item fields as in the export files: esx `pwwns, luns, cluster, fi`; vm
+`hostname, datastore, naas`; ds `naa, size, cluster`.
+An unknown shape fails with the top-level keys it saw.
+
+## Check on site
+
+`sanset probe -config site.yaml -source kuparashit-api -capture /tmp/sanset-kup`:
+shape per download, items per vCenter, item keys, `found`/`MISSING` per field.
+
+Assumptions to confirm:
+
+1. Base URL and the three paths (defaults `/esx`, `/vm`, `/ds`).
+2. Token header and prefix (default `Authorization: Bearer <token>`).
+3. The shape of each download, and the vCenter and name keys.
+4. Item fields have today's names (pwwns, luns, cluster, fi, hostname, datastore, naas, naa, size).
+5. `size` is bytes.
+6. VM names are unique per vCenter (shape c needs names unique across all vCenters).
+7. Each download is complete in one answer (no paging).
+8. A download of all vCenters answers in under 2 minutes to the first byte.

@@ -13,21 +13,26 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/sources"
 )
 
 // Host is one ESXi host.
 type Host struct {
-	PWWNs   []string `json:"pwwns"`   // HBA WWPNs, normalised aa:bb:...
-	LUNs    []string `json:"luns"`    // every NAA the host sees, normalised
-	Cluster string   `json:"cluster"` // compute cluster
-	FI      string   `json:"fi"`      // fabric interconnect
-	URL     string   `json:"url"`
-	VC      string   `json:"vc"`
+	PWWNs   strList `json:"pwwns"`   // HBA WWPNs, normalised aa:bb:...; one string or a list
+	LUNs    strList `json:"luns"`    // every NAA the host sees, normalised; one string or a list
+	Cluster string  `json:"cluster"` // compute cluster
+	FI      string  `json:"fi"`      // fabric interconnect
+	URL     string  `json:"url"`
+	VC      string  `json:"vc"`
 }
 
 // VM is one virtual machine.
@@ -54,6 +59,14 @@ type Export struct {
 	DS   map[string]Datastore `json:"ds"`
 	Hash string               `json:"-"` // sha256 of the file, to skip unchanged snapshots
 	File string               `json:"-"`
+	// Problems found while reading: duplicate names, or why the last good
+	// parse is served instead of this file. Also counted in
+	// sanset_source_problems_total{source="kuparashit"}.
+	Problems []string `json:"-"`
+	// Unread: the file did not parse and there is no good copy of it. The
+	// export is empty; the topology records the vCenter as unread so that
+	// no LUN it might use is called safe to remove.
+	Unread bool `json:"-"`
 }
 
 // strList accepts a list of strings, a single string, null, or the
@@ -121,6 +134,12 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 	for name, h := range e.ESX {
 		h.PWWNs = normAll(h.PWWNs, NormWWPN)
 		h.LUNs = normAll(h.LUNs, NormNAA)
+		if len(h.PWWNs) == 0 {
+			h.PWWNs = nil
+		}
+		if len(h.LUNs) == 0 {
+			h.LUNs = nil
+		}
 		if h.VC == "" {
 			h.VC = e.VC
 		}
@@ -141,31 +160,258 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 		d.NAA = NormNAA(d.NAA)
 		e.DS[name] = d
 	}
+	for sec, names := range duplicateKeys(b) {
+		e.Problems = append(e.Problems, fmt.Sprintf("%d duplicate %s names in one export (last one kept): %s", len(names), sec, preview(names)))
+	}
+	sort.Strings(e.Problems)
 	return &e, nil
 }
 
-// LoadDir reads every *.json in dir. The file name (without .json) is the
-// vCenter name when the document does not say.
-func LoadDir(dir string) ([]*Export, error) {
+// duplicateKeys finds names that appear twice in the esx, vms or ds map of
+// one export. encoding/json silently keeps the last one; this tells.
+func duplicateKeys(b []byte) map[string][]string {
+	d := json.NewDecoder(bytes.NewReader(b))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return nil
+	}
+	out := map[string][]string{}
+	for d.More() {
+		t, err := d.Token()
+		if err != nil {
+			return out
+		}
+		key, _ := t.(string)
+		if key != "esx" && key != "vms" && key != "ds" {
+			if skipValue(d) != nil {
+				return out
+			}
+			continue
+		}
+		t, err = d.Token()
+		if err != nil {
+			return out
+		}
+		if t != json.Delim('{') {
+			if dl, ok := t.(json.Delim); ok && dl == '[' {
+				if skipRest(d) != nil {
+					return out
+				}
+			}
+			continue
+		}
+		seen := map[string]int{}
+		for d.More() {
+			t, err := d.Token()
+			if err != nil {
+				return out
+			}
+			name, _ := t.(string)
+			if seen[name]++; seen[name] == 2 {
+				out[key] = append(out[key], name)
+			}
+			if skipValue(d) != nil {
+				return out
+			}
+		}
+		if _, err := d.Token(); err != nil { // closing }
+			return out
+		}
+	}
+	for k := range out {
+		sort.Strings(out[k])
+	}
+	return out
+}
+
+// skipValue reads one whole value without keeping it.
+func skipValue(d *json.Decoder) error {
+	t, err := d.Token()
+	if err != nil {
+		return err
+	}
+	if dl, ok := t.(json.Delim); ok && (dl == '{' || dl == '[') {
+		return skipRest(d)
+	}
+	return nil
+}
+
+// skipRest reads to the end of the object or array just opened.
+func skipRest(d *json.Decoder) error {
+	for depth := 1; depth > 0; {
+		t, err := d.Token()
+		if err != nil {
+			return err
+		}
+		if dl, ok := t.(json.Delim); ok {
+			switch dl {
+			case '{', '[':
+				depth++
+			default:
+				depth--
+			}
+		}
+	}
+	return nil
+}
+
+func preview(names []string) string {
+	if len(names) > 5 {
+		return strings.Join(names[:5], ", ") + ", ..."
+	}
+	return strings.Join(names, ", ")
+}
+
+// ShrinkHold is how long a much smaller export (0 hosts, or half the hosts
+// or VMs gone) must last before it replaces the last good one.
+const ShrinkHold = time.Hour
+
+// Loader reads the export folder and keeps each file's last good parse, so
+// one truncated, half-written or suddenly thin export never blocks or thins
+// the topology. The zero value is ready to use.
+type Loader struct {
+	mu          sync.Mutex
+	good        map[string]*Export   // file path -> last good parse
+	shrinkSince map[string]time.Time // file path -> first shrunk read
+	now         func() time.Time
+	// KeepDir, when set, holds a copy of each file's last good version
+	// (kuparashit-<file>), so a restart while a file is broken still has it.
+	KeepDir string
+}
+
+// SetKeepDir sets where the process-wide Loader keeps last good copies.
+func SetKeepDir(dir string) {
+	defaultLoader.mu.Lock()
+	defaultLoader.KeepDir = dir
+	defaultLoader.mu.Unlock()
+}
+
+func (l *Loader) keepPath(f string) string {
+	if l.KeepDir == "" {
+		return ""
+	}
+	return filepath.Join(l.KeepDir, "kuparashit-"+filepath.Base(f))
+}
+
+// keep copies a good file to KeepDir (write then rename).
+func (l *Loader) keep(f string) {
+	kp := l.keepPath(f)
+	if kp == "" {
+		return
+	}
+	b, err := os.ReadFile(f)
+	if err == nil {
+		tmp := kp + ".tmp"
+		if err = os.WriteFile(tmp, b, 0o644); err == nil {
+			err = os.Rename(tmp, kp)
+		}
+	}
+	if err != nil {
+		slog.Warn("kuparashit: cannot keep a copy of the last good export", "file", f, "err", err)
+	}
+}
+
+var defaultLoader Loader
+
+// LoadDir reads every *.json in dir with the process-wide Loader. The file
+// name (without .json) is the vCenter name when the document does not say.
+// A file that does not parse is skipped (its last good parse is used when
+// there is one); only a folder that cannot be listed is an error.
+func LoadDir(dir string) ([]*Export, error) { return defaultLoader.Load(dir) }
+
+// Load reads every *.json in dir; see LoadDir.
+func (l *Loader) Load(dir string) ([]*Export, error) {
 	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
 	if err != nil {
 		return nil, err
 	}
 	sort.Strings(files)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.good == nil {
+		l.good, l.shrinkSince = map[string]*Export{}, map[string]time.Time{}
+	}
+	now := time.Now()
+	if l.now != nil {
+		now = l.now()
+	}
+	present := map[string]bool{}
 	var out []*Export
 	for _, f := range files {
-		b, err := os.ReadFile(f)
+		present[f] = true
+		vc := strings.TrimSuffix(filepath.Base(f), ".json")
+		prev := l.good[f]
+		e, err := readExport(f, vc)
 		if err != nil {
-			return nil, err
+			sources.Problem("kuparashit", vc, "bad_file", fmt.Sprintf("%s: %v", filepath.Base(f), err))
+			if prev == nil {
+				if kp := l.keepPath(f); kp != "" {
+					if k, kerr := readExport(kp, vc); kerr == nil {
+						k.File = f
+						prev = k
+						l.good[f] = k
+					}
+				}
+			}
+			if prev != nil {
+				out = append(out, withProblem(prev, fmt.Sprintf("%s did not parse (%v); last good export kept", filepath.Base(f), err)))
+			} else {
+				out = append(out, &Export{VC: vc, File: f, Unread: true,
+					Problems: []string{fmt.Sprintf("%s did not parse (%v) and there is no good copy: its hosts and VMs are unknown", filepath.Base(f), err)}})
+			}
+			continue
 		}
-		e, err := Parse(b, strings.TrimSuffix(filepath.Base(f), ".json"))
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", f, err)
+		for _, p := range e.Problems {
+			sources.Problem("kuparashit", e.VC, "duplicate_names", p)
 		}
-		e.File = f
+		if prev != nil && prev.Hash != e.Hash && (sources.Shrunk(len(prev.ESX), len(e.ESX)) || sources.Shrunk(len(prev.VMs), len(e.VMs))) {
+			since, ok := l.shrinkSince[f]
+			if !ok {
+				since = now
+				l.shrinkSince[f] = now
+			}
+			if now.Sub(since) < ShrinkHold {
+				msg := fmt.Sprintf("%s shrank (hosts %d -> %d, VMs %d -> %d); last good export kept until it lasts %s",
+					filepath.Base(f), len(prev.ESX), len(e.ESX), len(prev.VMs), len(e.VMs), ShrinkHold)
+				sources.Problem("kuparashit", e.VC, "shrink_kept_last_good", msg)
+				out = append(out, withProblem(prev, msg))
+				continue
+			}
+			sources.Problem("kuparashit", e.VC, "shrink_accepted", fmt.Sprintf("%s: hosts %d, VMs %d", filepath.Base(f), len(e.ESX), len(e.VMs)))
+		}
+		delete(l.shrinkSince, f)
+		if prev == nil || prev.Hash != e.Hash {
+			l.keep(f)
+		}
+		l.good[f] = e
 		out = append(out, e)
 	}
+	for f := range l.good { // a removed file is a removed vCenter
+		if !present[f] {
+			delete(l.good, f)
+			delete(l.shrinkSince, f)
+		}
+	}
 	return out, nil
+}
+
+func readExport(f, vc string) (*Export, error) {
+	b, err := os.ReadFile(f)
+	if err != nil {
+		return nil, err
+	}
+	e, err := Parse(b, vc)
+	if err != nil {
+		return nil, err
+	}
+	e.File = f
+	return e, nil
+}
+
+// withProblem returns a shallow copy of e with one more problem noted.
+func withProblem(e *Export, p string) *Export {
+	c := *e
+	c.Problems = append(append([]string{}, e.Problems...), p)
+	return &c
 }
 
 func isNone(s string) bool {
@@ -203,6 +449,9 @@ func NormWWPN(s string) string {
 func normAll(in []string, f func(string) string) []string {
 	out := make([]string, 0, len(in))
 	for _, s := range in {
+		if isNone(s) {
+			continue
+		}
 		if n := f(s); n != "" {
 			out = append(out, n)
 		}

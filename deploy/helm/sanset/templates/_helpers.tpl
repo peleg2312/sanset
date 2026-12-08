@@ -100,6 +100,7 @@ http://{{ include "sanset.name" . }}-vmauth:8427
     "vmauth_url" $read
     "metrics" (deepCopy $mr)
     "auth" (dict "session_key_file" "/etc/sanset/session/session-key")
+    "tls" (ternary (dict "cert_file" "/etc/sanset/tls/tls.crt" "key_file" "/etc/sanset/tls/tls.key") (dict) (not (empty .Values.api.tls.secret)))
     "metrics_db" (include "sanset.metricsDB" . | fromJson)
     "settings" (dict
       "file" "/etc/sanset/settings/settings.yaml"
@@ -228,4 +229,26 @@ topologySpreadConstraints:
 {{- with $v.persistence.storageClass }}{{ $_ := set $m "storage_class" . }}{{ end -}}
 {{- end -}}
 {{- toJson $m -}}
+{{- end -}}
+
+{{/* keys of credentials.existingSecret the api mounts at /etc/sanset/secrets:
+     the external VictoriaMetrics password or token, the files that
+     config.api.ai.key_file and config.api.mcp.tokens_file name there, and
+     api.secretKeys. Never the source passwords. JSON list. */}}
+{{- define "sanset.apiSecretKeys" -}}
+{{- $keys := list -}}
+{{- with include "sanset.metricsSecretKey" . }}{{ $keys = append $keys . }}{{ end -}}
+{{- $api := .Values.config.api | default dict -}}
+{{- $ai := $api.ai | default dict -}}
+{{- $mcp := $api.mcp | default dict -}}
+{{- range $f := list ($ai.key_file | default "") ($mcp.tokens_file | default "") -}}
+{{- if hasPrefix "/etc/sanset/secrets/" $f }}{{ $keys = append $keys (trimPrefix "/etc/sanset/secrets/" $f) }}{{ end -}}
+{{- end -}}
+{{- range .Values.api.secretKeys }}{{ $keys = append $keys . }}{{ end -}}
+{{- toJson (uniq $keys) -}}
+{{- end -}}
+
+{{/* the Secret holding the session-key */}}
+{{- define "sanset.sessionSecret" -}}
+{{- .Values.api.session.existingSecret | default (printf "%s-session" (include "sanset.name" .)) -}}
 {{- end -}}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"net/http"
+	"strings"
 
 	"github.com/peleg2312/sanset/internal/topology"
 )
@@ -29,6 +30,18 @@ func (s *Server) reclaimPage(r *http.Request, t *topology.Snapshot) (*reclaimRes
 		h.Write([]byte(sr))
 	}
 	items := s.guard(fmt.Sprintf("reclaim|%d|%x", len(serials), h.Sum64()), serials).guardReclaim(rc.Items)
+	if u := t.UnreadVCenters(r.Context()); len(u) > 0 {
+		// guardReclaim returned a copy: safe to change. A vCenter whose
+		// export is unreadable may use any candidate.
+		note := " Export of " + strings.Join(u, ", ") + " could not be read: check first."
+		for i := range items {
+			if items[i].Safe {
+				items[i].Safe = false
+				items[i].Reason += note
+			}
+		}
+		topology.SortReclaim(items)
+	}
 	q := r.URL.Query()
 	kind, safe := q.Get("kind"), q.Get("safe")
 	p := page(r)

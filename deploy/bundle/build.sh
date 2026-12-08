@@ -11,7 +11,7 @@
 #     release.pub, release.json, release.sig   signature (docs/upgrades.md); only when signed
 #     grafana/       dashboards, alert rules and provisioning examples (docs/grafana.md)
 #     k3s/            k3s binary, its air-gap images and install script, kube-vip for the UI
-#                     virtual IP, the k3s-selinux RPM for RHEL (K3S=0 to leave out)
+#                     virtual IP, k3s-selinux rpms for el8/el9 (K3S=0 to leave out)
 # Needs: go, node/npm, curl, docker or podman (ENGINE=podman). helm on the build
 # machine is optional (the downloaded linux one is used if there is none).
 # EXTERNAL="harvest victoriametrics" leaves out the images of what the site
@@ -30,12 +30,20 @@ K3S=${K3S:-1}
 K3S_VERSION=${K3S_VERSION:-v1.36.7+k3s1}
 KUBE_VIP_VERSION=${KUBE_VIP_VERSION:-v1.3.2}
 HELM_VERSION=${HELM_VERSION:-v4.3.3}
-# SELinux policy for k3s on RHEL (github.com/k3s-io/k3s-selinux); K3S_SELINUX=0 leaves it out.
-K3S_SELINUX=${K3S_SELINUX:-1}
-K3S_SELINUX_VERSION=${K3S_SELINUX_VERSION:-v1.6.stable.1}
-RHEL_MAJOR=${RHEL_MAJOR:-9}
 export MIN_UPGRADE_FROM=${MIN_UPGRADE_FROM:-}
 arch=${PLATFORM#linux/}
+# k3s-selinux release tag and rpm version (check the release page when bumping).
+K3S_SELINUX_TAG=${K3S_SELINUX_TAG:-v1.6.stable.1}
+K3S_SELINUX_RPM=${K3S_SELINUX_RPM:-1.6-1}
+# A site bundle must say exactly what it holds: a tagged, clean tree.
+if [ "${FORCE:-0}" != 1 ]; then
+  case $VERSION in
+    dev|*-dirty) echo "build.sh: VERSION=$VERSION (untagged or uncommitted changes). Commit and tag, or FORCE=1 for a test bundle." >&2; exit 1 ;;
+  esac
+  if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+    echo "build.sh: the working tree has uncommitted changes. Commit them, or FORCE=1 for a test bundle." >&2; exit 1
+  fi
+fi
 out=dist/sanset-bundle-$VERSION
 
 if [ -n "${SANSET_SIGNING_KEY:-}" ]; then
@@ -75,7 +83,7 @@ printf '%s\n' "${images[@]}" > "$out/images.txt"
 "$ENGINE" save -o "$out/images.tar" "${images[@]}"
 "$HELM" lint deploy/helm/sanset
 "$HELM" package deploy/helm/sanset --version "$CHART_VERSION" --app-version "$VERSION" -d "$out"
-cp deploy/bundle/install.sh deploy/config.example.yaml docs/deploy.md docs/upgrades.md docs/grafana.md "$out/"
+cp deploy/bundle/install.sh deploy/config.example.yaml docs/deploy.md docs/upgrade.md docs/upgrades.md docs/signin.md docs/grafana.md "$out/"
 cp deploy/bundle/sanset-upgrade-agent.service deploy/bundle/upgrade-agent.yaml "$out/"
 cp -r deploy/grafana "$out/grafana"
 echo "$VERSION" > "$out/VERSION"
@@ -90,20 +98,17 @@ if [ "$K3S" = 1 ]; then
   (cd "$out/k3s" && grep -E ' (k3s|k3s-airgap-images-amd64\.tar\.zst)$' sha256sum-amd64.txt | sha256sum -c --quiet)
   curl -fsSL --retry 3 -o "$out/k3s/install.sh" "https://raw.githubusercontent.com/k3s-io/k3s/${K3S_VERSION//+/%2B}/install.sh"
   echo "$K3S_VERSION" > "$out/k3s/VERSION"
+  # SELinux policy for RHEL/Rocky 8 and 9; install.sh preflight installs it offline.
+  mkdir -p "$out/k3s/selinux"
+  for el in el8 el9; do
+    f="k3s-selinux-${K3S_SELINUX_RPM}.${el}.noarch.rpm"
+    curl -fsSL --retry 3 -o "$out/k3s/selinux/$f" "https://github.com/k3s-io/k3s-selinux/releases/download/$K3S_SELINUX_TAG/$f"
+  done
   # kube-vip: the UI's virtual IP (docs/deploy.md "Reaching the UI"). k3s imports
   # the tar at start; install.sh writes the manifest only when VIP is set.
   "$ENGINE" pull --platform "$PLATFORM" "ghcr.io/kube-vip/kube-vip:$KUBE_VIP_VERSION"
   "$ENGINE" save -o "$out/k3s/kube-vip.tar" "ghcr.io/kube-vip/kube-vip:$KUBE_VIP_VERSION"
   sed "s/__TAG__/$KUBE_VIP_VERSION/" deploy/bundle/kube-vip.yaml > "$out/k3s/kube-vip.yaml"
-  if [ "$K3S_SELINUX" = 1 ]; then
-    # v1.6.stable.1 -> k3s-selinux-1.6-1.el9.noarch.rpm. install.sh k3s-node installs it
-    # when SELinux is on. K3S_SELINUX_SHA256 pins its checksum (the release lists none).
-    v=${K3S_SELINUX_VERSION#v}
-    rpm=k3s-selinux-${v%%.stable.*}-${v##*.stable.}.el$RHEL_MAJOR.noarch.rpm
-    curl -fsSL --retry 3 -o "$out/k3s/$rpm" \
-      "https://github.com/k3s-io/k3s-selinux/releases/download/$K3S_SELINUX_VERSION/$rpm"
-    [ -z "${K3S_SELINUX_SHA256:-}" ] || echo "$K3S_SELINUX_SHA256  $out/k3s/$rpm" | sha256sum -c --quiet
-  fi
 fi
 # SHA256SUMS, then release.json + release.sig over every file (warns loudly without a key).
 deploy/bundle/sign.sh "$out"
