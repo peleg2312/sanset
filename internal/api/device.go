@@ -106,6 +106,18 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 	// NetApp LUN (Harvest) or PowerFlex volume: the array layer's numbers.
 	if dev := deviceRow(d); dev.Platform != "" {
 		h.Volumes = s.volumeHealth(ctx, []topology.PathRow{dev}, try)
+		for i := range h.Volumes {
+			v := &h.Volumes[i]
+			switch {
+			case v.Platform == "powerflex":
+				sel := fmt.Sprintf("{system=%q,volume=%q}", v.System, v.Name)
+				v.IOMix = pfMix.load(try, "system, volume", sel, func(map[string]string) string { return "" })("")
+			case v.Platform == "netapp" && v.Name != "":
+				svm, vol, _ := strings.Cut(v.Pool, "/")
+				sel := fmt.Sprintf("{cluster=%q,svm=%q,volume=%q,lun=%q}", v.System, svm, vol, v.Name)
+				v.IOMix = naMix.load(try, "cluster, svm, volume, lun", sel, func(map[string]string) string { return "" })("")
+			}
+		}
 	}
 
 	// Paths: read from the first VMs that use it; legs are deduplicated per host HBA and array port.
@@ -168,9 +180,10 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 		norm := try(norm28("max by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))"), key)
 		iops := try("sum by (id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", key)
 		inorm := try(norm28("sum by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+sel+"[28d]))"), key)
+		mix := pmaxMix.load(try, "id", sel, key)
 		var sum float64
 		for _, g := range d.PowerMax.StorageGroups {
-			h.Groups = append(h.Groups, GroupHealth{Array: d.PowerMax.Array, Name: g, Measure: Measure{ptr(now, g), ptr(norm, g)}, IOPS: ptr(iops, g)})
+			h.Groups = append(h.Groups, GroupHealth{Array: d.PowerMax.Array, Name: g, Measure: Measure{ptr(now, g), ptr(norm, g)}, IOPS: ptr(iops, g), IOMix: mix(g)})
 			sum += inorm[g]
 		}
 		if len(inorm) > 0 {

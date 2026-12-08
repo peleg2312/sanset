@@ -5,12 +5,8 @@ Design and rules: [CLAUDE.md](CLAUDE.md). Plan: [docs/plan.md](docs/plan.md). Pe
 
 ## Status
 
-- Step 1 (done): config, per-source call budgets, a read-only HTTP client, `sanset probe` for Aria and Unisphere.
-- Step 2 (done): kuparashit parser, LUN classification, SQLite topology (VM → host → HBA → LUN),
-  `sanset collector` with Aria and Unisphere collectors, Kubernetes leader election, vmagent writer.
-- Step 3 (done): `sanset api` with the embedded UI: search, Hosts and VMs, VM page with SAN path and latency,
-  host page, LUN list, LUN page with the delete check.
-- Step 4 (next): MDS, UCS Central, PowerFlex, OpenShift; fabric, flows and maintenance impact pages.
+All five build steps are done, plus many extras (see git log). Not yet run on the real sources.
+Next: site day, see [docs/site-day.md](docs/site-day.md). Backlog and open questions: [docs/roadmap.md](docs/roadmap.md).
 
 ## Build
 

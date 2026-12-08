@@ -57,6 +57,8 @@ type platformData struct {
 	aggrOf             map[string]float64 // cluster/svm/volume/aggr -> 1
 
 	oio, ready, hostNow, hostNorm map[string]float64
+
+	pfMixV, naMixV [4]map[string]float64 // I/O size and read share (iomix.go)
 }
 
 // netappSerial is the ONTAP serial (hex) inside a NetApp device id, or "".
@@ -138,6 +140,9 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 		q.run(norm28(by+"(quantile_over_time(0.5, sanset_powerflex_volume_read_latency_ms"+vs+"[28d]))"), vk, &p.pfRNorm)
 		q.run("sum by (system, volume) (avg_over_time({__name__=~\"sanset_powerflex_volume_(read|write)_iops\",system=~"+metricRE(uniq(sys))+",volume=~"+metricRE(uniq(vols))+"}[15m]))", vk, &p.pfIO)
 		q.run(norm28("sum by (system, volume) (quantile_over_time(0.5, {__name__=~\"sanset_powerflex_volume_(read|write)_iops\",system=~"+metricRE(uniq(sys))+",volume=~"+metricRE(uniq(vols))+"}[28d]))"), vk, &p.pfIONorm)
+		for i, mq := range pfMix.queries("system, volume", vs) {
+			q.run(mq, vk, &p.pfMixV[i])
+		}
 		ps := fmt.Sprintf("{system=~%s,pool=~%s}", metricRE(uniq(sys)), metricRE(uniq(pools)))
 		pk := func(l map[string]string) string { return l["system"] + "/" + l["pool"] }
 		pby := "max by (system, pool) "
@@ -211,6 +216,9 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 	sub.run(by+"(avg_over_time(lun_remote_ops"+ls+"[15m]))", lkey, &p.naRemote)
 	sub.run(by+"(avg_over_time(lun_queue_full"+ls+"[15m]))", lkey, &p.naQFull)
 	sub.run(by+"(avg_over_time(lun_write_partial_blocks"+ls+"[15m]))", lkey, &p.naPartial)
+	for i, mq := range naMix.queries("cluster, svm, volume, lun", ls) {
+		sub.run(mq, lkey, &p.naMixV[i])
+	}
 	vs := fmt.Sprintf("{%s,svm=~%s,volume=~%s}", cl, metricRE(uniq(svms)), metricRE(uniq(vols)))
 	dk := func(l map[string]string) string { return naKeyStr(l["cluster"], l["svm"], l["volume"], l["resource"]) }
 	// Where ONTAP spends the time (delay centers), from Harvest's workload
@@ -311,7 +319,8 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 			}
 			rn := ptr(p.pfRNorm, id)
 			rd := Check{Label: "Read latency", Unit: "ms", Now: ptr(p.pfR, id), Normal: rn, State: latCheck(ptr(p.pfR, id), rn)}
-			vols = append(vols, DiagItem{Name: r.volume, Sub: "PowerFlex " + r.system + ", pool " + r.pool, Checks: []Check{lat, rd, iopsCheck(ptr(p.pfIO, id), ptr(p.pfIONorm, id))}})
+			vols = append(vols, DiagItem{Name: r.volume, Sub: "PowerFlex " + r.system + ", pool " + r.pool,
+				Checks: []Check{lat, rd, iopsCheck(ptr(p.pfIO, id), ptr(p.pfIONorm, id)), ioSizeCheck(pfMix.mix(p.pfMixV, id), lat.State)}})
 			pk := r.system + "/" + r.pool
 			if poolSeen[pk] {
 				continue
@@ -405,7 +414,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 				mis.Note = "writes that do not start on a 4 KB block: ONTAP reads the block first (read-modify-write)"
 			}
 			luns = append(luns, DiagItem{Name: l.lun, Sub: fmt.Sprintf("NetApp %s, SVM %s, volume %s", l.cluster, l.svm, l.volume),
-				Checks: []Check{lat, rd, iopsCheck(ptr(p.naIO, id), ptr(p.naIONorm, id)), ind, qf, mis}})
+				Checks: []Check{lat, rd, iopsCheck(ptr(p.naIO, id), ptr(p.naIONorm, id)), ind, qf, mis, ioSizeCheck(naMix.mix(p.naMixV, id), lat.State)}})
 			vk := naKeyStr(l.cluster, l.svm, l.volume)
 			if !volSeen[vk] {
 				volSeen[vk] = true
@@ -611,13 +620,13 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 			// reads come from the primary only. Slow writes with normal reads
 			// point at the SDS-to-SDS network.
 			set("pf-volume", "pf-sds-network", fmt.Sprintf("PowerFlex writes to %s are slow while reads are normal", it.Name),
-				fmt.Sprintf("Writes take %s against a normal of %s; reads are normal at %s. Every write is copied from one SDS to another before it is acknowledged, reads are not, so the time is lost between the SDSs: no rebuild, no rebalance and no slow disk.", msText(c.Now), msText(c.Normal), msText(r.Now)),
+				fmt.Sprintf("Writes take %s against a normal of %s; reads are normal at %s. Every write is copied from one SDS to another before it is acknowledged, reads are not, so the time is lost between the SDSs: no rebuild, no rebalance and no slow disk.", msText(c.Now), msText(c.Normal), msText(r.Now))+largeIOText(findCheck(it, "I/O size")),
 				"Check the SDS-to-SDS data network: retransmits, drops, MTU, and the switch ports between the SDS nodes (often after switch maintenance).",
 				"On each SDS: scli --query_diag_counters, a climbing NET_LONG_RCV_GRP_PROCESS points at this (Dell KB 000223654).")
 			return
 		}
 		set("pf-volume", "pf-volume", fmt.Sprintf("PowerFlex volume %s is slow, but its pool and disks are fine", it.Name),
-			fmt.Sprintf("The volume answers in %s against a normal of %s with no rebuild, no rebalance and no slow disk. What is left is what SANset cannot see: the network between this host and the SDSs, or the SDSs' CPU.", msText(c.Now), msText(c.Normal)),
+			fmt.Sprintf("The volume answers in %s against a normal of %s with no rebuild, no rebalance and no slow disk. What is left is what SANset cannot see: the network between this host and the SDSs, or the SDSs' CPU.", msText(c.Now), msText(c.Normal))+largeIOText(findCheck(it, "I/O size")),
 			"Check the data network between this ESXi host and the SDSs: drops, errors, MTU.",
 			"Check SDS CPU and memory, and data role-switching (Dell KB 000450312).")
 		return
@@ -717,13 +726,13 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 			// No delay centers: Harvest's WorkloadDetail templates are off, so
 			// ONTAP's own split (disk, CPU, network, QoS) is not known.
 			set("na-lun", "na-lun-nodetail", fmt.Sprintf("NetApp LUN %s is slow; ONTAP's breakdown of where the time goes is not collected", it.Name),
-				fmt.Sprintf("The LUN answers in %s against a normal of %s, and the node and aggregate are within limits. Without the per-volume delay centers SANset cannot tell disk, CPU, network or a QoS limit apart.", msText(c.Now), msText(c.Normal)),
+				fmt.Sprintf("The LUN answers in %s against a normal of %s, and the node and aggregate are within limits. Without the per-volume delay centers SANset cannot tell disk, CPU, network or a QoS limit apart.", msText(c.Now), msText(c.Normal))+largeIOText(findCheck(it, "I/O size")),
 				"On the cluster: qos statistics volume latency show -vserver <svm> -volume <volume> splits the latency the same way.",
 				"Turn on Harvest's WorkloadDetailVolume template (it reads the per-volume workloads ONTAP keeps for every volume, QoS policy or not).")
 			return
 		}
 		set("na-lun", "na-lun", fmt.Sprintf("NetApp LUN %s is slow, and nothing else on the path is", it.Name),
-			fmt.Sprintf("The LUN answers in %s against a normal of %s while the node and aggregate are within limits.", msText(c.Now), msText(c.Normal)),
+			fmt.Sprintf("The LUN answers in %s against a normal of %s while the node and aggregate are within limits.", msText(c.Now), msText(c.Normal))+largeIOText(findCheck(it, "I/O size")),
 			"Turn on Harvest's WorkloadDetail templates to see where ONTAP spends the time.",
 			"Check the volume in ONTAP: QoS policy, SnapMirror, efficiency jobs.")
 	}

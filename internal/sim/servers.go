@@ -394,8 +394,19 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 				if e.HotSGs[a][id] || (cat == "SRP" && e.busyArray(a)) {
 					rt *= 15
 				}
-				row := map[string]any{"Timestamp": t.UnixMilli(), "HostIOs": math.Round(5000 * noise(id+"io", t.Unix())),
-					"ResponseTime": rt, "ReadResponseTime": rt * 0.8, "WriteResponseTime": rt * 1.3, "HostMBs": 200 * noise(id+"mb", t.Unix())}
+				ios := math.Round(5000 * noise(id+"io", t.Unix()))
+				// Average I/O 8-32 KB; one in three hot groups moves 256 KB I/Os (a backup or
+				// batch job): slow while its IOPS are normal, the "large I/O" case.
+				kb := 8 + 24*noise(id+"mb", t.Unix())
+				if e.HotSGs[a][id] && fnvIdx(id, 3) == 0 {
+					kb = 256
+				}
+				row := map[string]any{"Timestamp": t.UnixMilli(), "HostIOs": ios,
+					"ResponseTime": rt, "ReadResponseTime": rt * 0.8, "WriteResponseTime": rt * 1.3, "HostMBs": ios * kb / 1024}
+				if cat == "StorageGroup" {
+					rd := math.Round(ios * (0.4 + 0.4*noise(id+"rd", t.Unix())))
+					row["HostReads"], row["HostWrites"] = rd, ios-rd
+				}
 				if cat == "FEPort" || cat == "FEDirector" {
 					row["PercentBusy"] = 10 + 35*noise(id+"busy", t.Unix())
 					if e.busyArray(a) && fnvIdx(id[:min(len(id), 5)], 2) == 0 {

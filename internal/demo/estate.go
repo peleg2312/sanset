@@ -101,6 +101,7 @@ type GroupInfo struct {
 	Pattern     string  // "", "backup" (01:00-04:00), "boot" (07:30-09:00), "day"
 	IOPSx       float64 // IOPS multiplier during the incident (0 = 1)
 	IOLimit     float64 // % of time over its host I/O limit during the incident
+	IOKB        float64 // average I/O size, KB (0 = 8-24 KB)
 }
 
 // FEInfo is one PowerMax front-end port and how busy it is.

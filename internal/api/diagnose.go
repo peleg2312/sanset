@@ -313,6 +313,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 
 	// Storage groups, pools and the rest of each array.
 	var gRead, gReadNorm map[string]float64
+	var gMix [4]map[string]float64 // I/O size and read share (iomix.go)
 	var gNow, gNorm, gPeak, gIO, gIONorm, gLim, srpNow, srpNorm, srpPeak, arrIO, arrIONorm map[string]float64
 	if len(groups) > 0 {
 		var arr, ids []string
@@ -330,6 +331,9 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		q.run(by+"(avg_over_time(sanset_powermax_storage_group_host_io_limit_percent_time_exceeded"+sel+"[15m]))", key, &gLim)
 		q.run(by+"(avg_over_time(sanset_powermax_storage_group_read_response_time"+sel+"[15m]))", key, &gRead)
 		q.run(norm28(by+"(quantile_over_time(0.5, sanset_powermax_storage_group_read_response_time"+sel+"[28d]))"), key, &gReadNorm)
+		for i, mq := range pmaxMix.queries("array, id", sel) {
+			q.run(mq, key, &gMix[i])
+		}
 	}
 	if len(arrays) > 0 {
 		var arr []string
@@ -401,7 +405,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		}
 		rd := Check{Label: "Read response time", Unit: "ms", Now: ptr(gRead, id), Normal: ptr(gReadNorm, id)}
 		rd.State = latCheck(rd.Now, rd.Normal)
-		groupItems = append(groupItems, DiagItem{Name: k[1], Sub: "PMAX …" + tail(k[0], 4), Link: "/luns?group=" + k[0] + "/" + k[1], Checks: []Check{rt, io, ioLim, rd}})
+		size := ioSizeCheck(pmaxMix.mix(gMix, id), rt.State)
+		groupItems = append(groupItems, DiagItem{Name: k[1], Sub: "PMAX …" + tail(k[0], 4), Link: "/luns?group=" + k[0] + "/" + k[1], Checks: []Check{rt, io, ioLim, rd, size}})
 	}
 	if w := pd.arrayWorst(); w != nil && (arrayWorst == nil || *w > *arrayWorst) {
 		arrayWorst = w
@@ -712,7 +717,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 					"Check whether it is a scheduled job (the heatmap shows if it repeats).")
 			} else {
 				set("group", "pmax-group", fmt.Sprintf("Storage group %s is slow, and nothing else on the path is", it.Name),
-					fmt.Sprintf("%s %s against %s normally, with normal IOPS. Front end, pool and fabric are within limits.", resp, msText(c.Now), msText(c.Normal)),
+					fmt.Sprintf("%s %s against %s normally, with normal IOPS. Front end, pool and fabric are within limits.", resp, msText(c.Now), msText(c.Normal))+largeIOText(findCheck(it, "I/O size")),
 					"Check the group in Unisphere: SRDF/S write time to the remote array, snapshots, write pending near its limit.",
 					"Open the LUN page for the busiest LUNs: one hot LUN can slow a group.")
 			}

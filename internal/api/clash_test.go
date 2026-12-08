@@ -418,7 +418,7 @@ func TestStorageGroupClash(t *testing.T) {
 		{"/api/luns?array=" + a2 + "&group=SG_SHARED_APP", 1, a2}, // an old link: bare name with its array
 		{"/api/luns?group=SG_SHARED_APP", 0, ""},                  // a bare name alone matches no array
 		{"/api/luns?group=" + a1 + "/SG_SHARED_APP&sort=-lat", 2, a1},
-		{"/api/luns?pfvolume=pflex-04/app-shared-01", 0, ""}, // not seen by any host in the fixture: no LUN row
+		{"/api/luns?pfvolume=pflex-04/app-shared-01", 1, ""}, // no ESXi host sees it in the fixture: its own LUN row
 	} {
 		var pg lunPage
 		if code := get(t, h, c.url, &pg); code != 200 || pg.Total != c.total {

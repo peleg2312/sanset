@@ -266,17 +266,28 @@ func (m *Metrics) series(name, q string) []gen {
 	case "sanset_vm_read_iops":
 		return vm(func(v VMInfo, t float64) float64 { return v.IOPS * 0.4 * wobble(v.Name+"i", t) })
 	case "sanset_powermax_storage_group_write_response_time", "sanset_powermax_storage_group_host_ios",
-		"sanset_powermax_storage_group_host_io_limit_percent_time_exceeded", "sanset_powermax_storage_group_read_response_time":
+		"sanset_powermax_storage_group_host_io_limit_percent_time_exceeded", "sanset_powermax_storage_group_read_response_time",
+		"sanset_powermax_storage_group_host_mbs", "sanset_powermax_storage_group_host_reads", "sanset_powermax_storage_group_host_writes":
 		for _, g := range e.Groups {
 			g := g
 			out = append(out, gen{labels: map[string]string{"array": g.Array, "id": g.Name, "instance": "unis01"}, f: func(t float64) float64 {
+				ios := g.IOPS * wobble(g.Name+"io", t)
+				if g.IOPSx > 0 {
+					ios *= 1 + (g.IOPSx-1)*m.ramp(t)
+				}
 				switch name {
 				case "sanset_powermax_storage_group_host_ios":
-					x := 1.0
-					if g.IOPSx > 0 {
-						x += (g.IOPSx - 1) * m.ramp(t)
+					return ios
+				case "sanset_powermax_storage_group_host_mbs":
+					kb := 8 + 16*wobble(g.Name+"kb", t)
+					if g.IOKB > 0 {
+						kb = g.IOKB
 					}
-					return g.IOPS * wobble(g.Name+"io", t) * x
+					return ios * kb / 1024
+				case "sanset_powermax_storage_group_host_reads":
+					return ios * 0.6
+				case "sanset_powermax_storage_group_host_writes":
+					return ios * 0.4
 				case "sanset_powermax_storage_group_host_io_limit_percent_time_exceeded":
 					return g.IOLimit * m.ramp(t) * wobble(g.Name+"lim", t)
 				case "sanset_powermax_storage_group_read_response_time":

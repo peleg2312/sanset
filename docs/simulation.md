@@ -39,7 +39,9 @@ an RDM of another VM of their cluster (`lun_conflict`). Every switch has two TE 
 the sources, not in the config): 24,000 LUNs in ~6,800 LUN volumes (most sized right, some too big,
 some too small, some thick with fractional reserve, some covered by autosize), NAS volumes and SnapMirror
 destinations with their SnapMirror relationships (one lagging on the first cluster) and `volume_snapshot_count`
-(one volume with 320). The ESXi NetApp LUNs are among them (`lun_labels{serial_hex}`). Each aggregate
+(one volume with 320). The ESXi NetApp LUNs are among them (`lun_labels{serial_hex}`). LUNs report
+read/write ops and bytes (8-32 KB I/O; the first LUN of each `vol_san_0002` moves 512 KB), and storage
+groups report `HostReads`/`HostWrites` (one in three hot groups moves 256 KB I/Os: slow, large I/O). Each aggregate
 has `aggr_space_used` and `aggr_space_total` for the Capacity page. A vmagent stand-in copies
 the exporters into VictoriaMetrics every minute (`-harvest-push`, 0 turns it off).
 Reclaim cases: every tenth PowerFlex volume is mapped to no SDC (the ones ESXi uses as datastores show as

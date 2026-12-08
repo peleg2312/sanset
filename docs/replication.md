@@ -28,6 +28,12 @@ destination svm/volume), `snapmirror_lag_time`, `snapmirror_last_transfer_end_ti
 `snapmirror_last_transfer_size`; `volume_snapshot_count`, `volume_snapshots_size_used`,
 `volume_snapshot_reserve_percent`, `volume_size`.
 
+## Delete checks
+
+A LUN in an SRDF pair or a SnapMirror relationship is "replicated": never safe. A PowerMax LUN whose group has
+SnapVX snapshots, or a NetApp LUN whose volume has ONTAP snapshots (`volume_snapshot_count` > 0), is "check
+first": the snapshots hold its data and may be a restore point.
+
 ## Rules
 
 | Kind | Problem | Severity |
@@ -60,6 +66,8 @@ From PyU4V and its test data, not yet seen on the site's Unisphere and Harvest:
 - Snapshot age is not read (one call per snapshot); only counts.
 - Harvest: health is the `healthy` label of `snapmirror_labels` (there is no `snapmirror_healthy` metric in the
   Rest template); relationships keyed by `relationship_id`; `volume_snapshot_count` is in the Volume template.
+  The NetApp LUN delete check reads it too: when Harvest names it otherwise, the check lists ONTAP snapshots
+  under "Not checked".
 - Harvest's SnapMirror object polls hourly, so lag can be up to an hour old: a 5-minute schedule's lag is only
   checked to that resolution. Give SnapMirror a shorter Rest schedule in Harvest if that matters.
 

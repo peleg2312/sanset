@@ -336,6 +336,12 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		e.Scenarios[len(e.Scenarios)-1].Cause = "fab-slow-drain-array"
 		v.Hot = 6.5
 	}
+	// Picked last, so the cases above keep the VMs, hosts and ports they had.
+	if v := p.pick("pmax-group#large-io", "Storage group slow alone, with large I/O (256 KB)", "group", false); v != nil {
+		g := group(v)
+		g.Hot, g.IOKB = 4.6, 256
+		v.Hot = 5.2
+	}
 	return p.flowHot
 }
 
@@ -411,12 +417,13 @@ func (p *picker) pick(code, story, scope string, analytics bool) *VMInfo {
 			p.usedHost[hk] = true
 		}
 		p.usedArray[v.Array], p.usedGroup[gk] = true, true
-		name := "app-" + code
+		name := "app-" + strings.ReplaceAll(code, "#", "-") // "case#variant": a second VM for the same verdict
 		x := p.exp[v.VC]
 		x.VMs[name] = x.VMs[v.Name]
 		delete(x.VMs, v.Name)
 		v.Name = name
-		e.Scenarios = append(e.Scenarios, Scenario{VC: v.VC, VM: name, Cause: code, Story: story})
+		cause, _, _ := strings.Cut(code, "#")
+		e.Scenarios = append(e.Scenarios, Scenario{VC: v.VC, VM: name, Cause: cause, Story: story})
 		return v
 	}
 	return nil

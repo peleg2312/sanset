@@ -72,6 +72,7 @@ type replSet struct {
 	// For the delete checks (deleteguard.go): SnapVX snapshots of every
 	// storage group (array/sg), and which reads worked.
 	pmSnaps                    map[string]float64
+	naSnaps                    map[string]float64 // ONTAP snapshots per volume (cluster/svm/volume)
 	srdfRead, smRead, snapRead bool
 }
 
@@ -215,7 +216,7 @@ func fp(v float64) *float64 { return &v }
 
 // classifyReplication applies the rules. Pure, for tests.
 func classifyReplication(d replData, now time.Time) *replSet {
-	out := &replSet{Items: []ReplItem{}, pmSnaps: d.snaps}
+	out := &replSet{Items: []ReplItem{}, pmSnaps: d.snaps, naSnaps: d.volCount}
 	add := func(c *ReplCount, it ReplItem) {
 		c.Total++
 		switch it.Severity {

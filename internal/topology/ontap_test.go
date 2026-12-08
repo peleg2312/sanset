@@ -127,6 +127,45 @@ func TestNetAppPathAndLUN(t *testing.T) {
 	}
 }
 
+const (
+	naDst    = "naa.600a098038304b773030303030303031" // lun_dst: no ESXi host sees it
+	pfOrders = "eui.7b2f7c3a3fa1e00f4a1b3c2d00000006" // pf07-vol-orders: no ESXi host, no SDC
+)
+
+// Every ONTAP LUN and PowerFlex volume is in the LUN list, also those no ESXi
+// host sees, and its page says "check first", never safe.
+func TestNoESXiDevicesListed(t *testing.T) {
+	s := estateWithEverything(t)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		array, want string
+	}{{"ntap-12", naDst}, {"pflex-07", pfOrders}} {
+		rows, n, err := s.ListLUNs(ctx, LUNFilter{Array: tc.array}, Page{Limit: 10})
+		if err != nil || n != 1 || rows[0].NAA != tc.want || rows[0].Kind != KindNoHost {
+			t.Errorf("%s: %d %+v %v", tc.array, n, rows, err)
+		}
+		d, err := s.LUN(ctx, tc.want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Delete.Verdict != "check_first" || len(d.Delete.Hold) != 1 {
+			t.Errorf("%s: delete %+v", tc.want, d.Delete)
+		}
+	}
+	d, _ := s.LUN(ctx, naDst)
+	if d.NetApp == nil || d.NetApp.Volume != "vol_dst_01" || d.System != "ntap-12" {
+		t.Errorf("netapp %+v %+v", d.LUNRow, d.NetApp)
+	}
+	// A volume with no LUN shows under the cluster's LUN list.
+	vs, n, err := s.ONTAPVolumesNoLUN(ctx, "ntap-11", "VOL_HOME", 10)
+	if err != nil || n != 1 || vs[0].SVM != "svm_nas" {
+		t.Errorf("volumes %d %+v %v", n, vs, err)
+	}
+	if vs, n, _ := s.ONTAPVolumesNoLUN(ctx, "ntap-11", "vol_esx_01", 10); n != 0 {
+		t.Errorf("volume with a LUN listed: %+v", vs)
+	}
+}
+
 // Search finds every SAN object, each hit opening the right page and saying
 // where the object lives.
 func TestSearchEverySANObject(t *testing.T) {
@@ -142,14 +181,14 @@ func TestSearchEverySANObject(t *testing.T) {
 		{pmTarget, "target", "/fabric/mds-a01?port=fc1%2F3", "PowerMax 000120000001 FA-2D:4 · mds-a01 fc1/3"},
 		{"500009730", "target", "/fabric/mds-a01?port=fc1%2F3", ""}, // WWPN without colons
 		{naLIF, "target", "/fabric/mds-a01?port=fc1%2F2", "NetApp · mds-a01 fc1/2"},
-		{"pf07-vol-orders", "pfvol", "/luns?array=pflex-07", "PowerFlex pflex-07 · "},
+		{"pf07-vol-orders", "pfvol", "/luns/" + pfOrders, "PowerFlex pflex-07 · "},
 		{"pflex-07", "array", "/luns?array=pflex-07", "PowerFlex"},
 		{"ntap-11", "array", "/luns?array=ntap-11", "NetApp cluster"},
 		{"svm_san1", "svm", "/luns?array=ntap-11&q=svm_san1%2F", "NetApp ntap-11"},
 		{"vol_esx_01", "ontap_volume", "/luns?array=ntap-11&q=svm_san1%2Fvol_esx_01%2F", "NetApp ntap-11 · svm_san1"},
-		{"vol_home", "ontap_volume", "/reclaim?na=&naq=vol_home#netapp", "NetApp ntap-11 · svm_nas"},
+		{"vol_home", "ontap_volume", "/luns?array=ntap-11&q=svm_nas%2Fvol_home%2F", "NetApp ntap-11 · svm_nas"},
 		{"lun_db01", "ontap_lun", "/luns/" + naLUN, "NetApp ntap-11 · svm_san1/vol_esx_01"},
-		{"lun_dst", "ontap_lun", "/reclaim?na=&naq=vol_dst_01#netapp", "NetApp ntap-12 · svm_dr/vol_dst_01"},
+		{"lun_dst", "ontap_lun", "/luns/" + naDst, "NetApp ntap-12 · svm_dr/vol_dst_01"},
 		{"600a098038304b733030", "lun", naLUN, "NetApp ntap-11 · svm_san1/vol_esx_01/lun_db01"}, // NAA without "naa."
 		{naLUN, "lun", naLUN, "NetApp ntap-11 · svm_san1/vol_esx_01/lun_db01"},
 		{"20000025b5aa", "host", "", "vc-a"}, // HBA WWPN without colons

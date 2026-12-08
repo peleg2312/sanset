@@ -26,7 +26,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 10
+const SchemaVersion = 11
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -745,15 +745,17 @@ JOIN pmax_volumes v ON v.id = g.volume JOIN host_luns hl ON hl.lun_id = v.lun_id
 // bare-metal nodes); it is never "unused".
 const KindOpenShift = "openshift"
 
-// KindNoHost marks a PowerMax device that no ESXi host and no OpenShift PV
-// reports: in no storage group, or masked only to hosts SANset does not read.
+// KindNoHost marks a device that no ESXi host reports and no OpenShift PV
+// sits on: a PowerMax device in no storage group or masked only to hosts
+// SANset does not read, a NetApp LUN no ESXi host sees, a PowerFlex volume
+// no ESXi host reports. Never "unused": other hosts may use it.
 const KindNoHost = "no_host"
 
 // markOpenShiftUse turns an "unused" LUN (hosts see it, no datastore or RDM)
 // into an OpenShift one when a PV sits on it: the full simulation listed 265
 // such LUNs as unused although OpenShift had data on them.
 func markOpenShiftUse(w *writer) {
-	w.exec(`UPDATE luns SET kind = '` + KindOpenShift + `' WHERE kind = '` + kuparashit.KindUnused + `'
+	w.exec(`UPDATE luns SET kind = '` + KindOpenShift + `' WHERE kind IN ('` + kuparashit.KindUnused + `', '` + KindNoHost + `')
   AND EXISTS (SELECT 1 FROM ocp_pvs o WHERE o.lun_id = luns.id)`)
 }
 
@@ -872,12 +874,22 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 		for _, v := range inv.Volumes {
 			next++
 			var lun any
-			for _, id := range inv.DeviceIDs(v.ID) {
+			ids := inv.DeviceIDs(v.ID)
+			for _, id := range ids {
 				if l, ok := lunID[id]; ok {
 					lun = l
 					st.PFMatched++
 					break
 				}
+			}
+			if lun == nil {
+				// No ESXi host reports it: give it a LUN row of its own, so
+				// the LUN list (?array=system) and the device page show it.
+				id := int64(len(lunID) + 1)
+				lunID[ids[0]] = id
+				w.exec("INSERT INTO luns(id,naa,kind,rdm_no_hosts,host_count,datastore_count,rdm_vm_count) VALUES(?,?,?,0,0,0,0)", id, ids[0], KindNoHost)
+				st.LUNs++
+				lun = id
 			}
 			w.exec("INSERT INTO pflex_volumes(id,source,system,system_id,vol_id,name,pool,size_bytes,type,snapshot,lun_id,sdc_count,alloc_bytes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
 				next, inv.Name, inv.System, strings.ToLower(inv.SystemID), v.ID, v.Name, pool[v.PoolID], v.SizeInKb*1024, v.VolumeType, boolInt(v.Ancestor != ""), lun, len(v.SDCs), v.AllocBytes)
@@ -893,9 +905,6 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 					name = id
 				}
 				w.exec("INSERT OR IGNORE INTO pflex_maps(volume,sdc,ip,os) VALUES(?,?,?,?)", next, name, s.IP, s.OS)
-			}
-			if len(v.SDCs) == 0 && lun == nil {
-				w.issue("powerflex_volume_unmapped", "", inv.System+"/"+v.Name, "volume is mapped to no SDC (reclaim candidate)")
 			}
 		}
 	}

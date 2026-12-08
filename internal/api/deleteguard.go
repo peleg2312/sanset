@@ -161,6 +161,11 @@ func (g *delGuard) holds(array string, sgs []string, serial string) []hold {
 			}
 			out = append(out, hold{"replicated", t + ". Break and delete the relationship first."})
 		}
+		// Snapshots of the volume keep the LUN's blocks: deleting the LUN
+		// frees nothing until they expire, and they may be someone's restore point.
+		if n := g.repl.naSnaps[naKeyStr(l.Cluster, l.SVM, l.Volume)]; n > 0 {
+			out = append(out, hold{"check_first", fmt.Sprintf("Volume %s has %s ONTAP snapshots (restore points) holding this LUN's data. Check them first.", vol, fmtCount(n))})
+		}
 	}
 	return out
 }
@@ -206,7 +211,12 @@ func (g *delGuard) checkDelete(d *topology.LUNDetail) {
 			c.Missing = append(c.Missing, "SnapMirror (the read failed)")
 		} else {
 			c.Checked = append(c.Checked, "SnapMirror (Harvest)")
-			c.Missing = append(c.Missing, "ONTAP snapshots")
+			l := g.ontap[serial]
+			if _, ok := g.repl.naSnaps[naKeyStr(l.Cluster, l.SVM, l.Volume)]; ok {
+				c.Checked = append(c.Checked, "ONTAP snapshots of its volume (Harvest)")
+			} else {
+				c.Missing = append(c.Missing, "ONTAP snapshots (Harvest reports no volume_snapshot_count for its volume)")
+			}
 		}
 	case d.PowerFlex == nil:
 		c.Missing = append(c.Missing, "replication (array not polled)")

@@ -3,15 +3,17 @@ import { useMemo, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, bytes, enc, num, platformName, platformOf, qs, type Estate, type LUNRow, type Summary } from "../api";
+import { api, arrayLabel, bytes, enc, ioMixText, num, platformName, platformOf, qs, type Estate, type LUNRow, type Summary } from "../api";
 import { PagedTable, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
-import { IOPSCell, LatencyCell, ReadCell, SparkCell } from "../components/Stats";
+import { IOPSCell, LatencyCell, ReadCell, SparkCell, useStat } from "../components/Stats";
 import { StaleNote } from "../components/Stale";
 import { AppSelect } from "../components/AppSelect";
 import { Purpose } from "../components/Purpose";
 
 type ArrayGroup = { Array: string; Group: string; Devices: number };
+/** An ONTAP volume with no LUN in the list (NAS), from /api/ontap/volumes. */
+type OntapVol = { Cluster: string; SVM: string; Name: string; Aggr: string; Type: string; SizeBytes: number };
 
 const gkey = (r: LUNRow) => (r.Array && r.Group ? `${r.Array}/${r.Group}` : "");
 
@@ -32,7 +34,7 @@ function usedBy(r: LUNRow) {
   if (r.Kind === "conflict") return <><span className="tag crit">datastore and RDM</span><span className="sub">{r.DatastoreNames}; {r.RDMNames}</span></>;
   if (r.Kind === "unused") return <><span className="warn">Unused</span><span className="sub">{num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it, no datastore or VM</span></>;
   if (r.Kind === "openshift") return <>OpenShift<span className="sub">PV, no datastore or RDM{r.Hosts ? `; ${num(r.Hosts)} ESXi host${r.Hosts === 1 ? " sees" : "s see"} it` : ""}</span></>;
-  if (r.Kind === "no_host") return <><span className="warn">No host</span><span className="sub">{r.Group ? `in ${r.Group}, no ESXi host or PV` : "in no storage group, no host"}</span></>;
+  if (r.Kind === "no_host") return <><span className="warn">No host</span><span className="sub">{r.Group ? `in ${r.Group}, no ESXi host or PV` : r.System ? "no ESXi host or PV" : "in no storage group, no host"}</span></>;
   return r.Kind;
 }
 
@@ -81,6 +83,10 @@ export function LunList() {
   const app = sp.get("app") ?? "";
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
+  // A NetApp cluster's volumes with no LUN (NAS): one line under the filters, so a volume search hit lands on it.
+  const vols = useQuery({ queryKey: ["ontapvols", array, q], queryFn: ({ signal }) => api<{ Rows: OntapVol[]; Total: number }>(`/api/ontap/volumes${qs({ cluster: array, q })}`, signal), enabled: !!array, retry: false });
+  // One storage group: its I/O size and read share, one line.
+  const gstat = useStat(group.includes("/") ? group : "", "group");
   const groups = useQuery({ queryKey: ["groups"], queryFn: ({ signal }) => api<ArrayGroup[]>("/api/groups", signal), retry: false });
   const arrays = useMemo(() => {
     const m = new Map<string, number>();
@@ -155,6 +161,15 @@ export function LunList() {
             <span key={`${g.Array}/${g.Name}`}>{i ? ", " : ""}<button type="button" className="linkish" title="Only this group's LUNs" onClick={() => update({ group: `${g.Array}/${g.Name}`, slow: "" })}>{g.Name}</button> <span className="muted">{arrayLabel(g.Array)}</span></span>
           ))}
           {slowGroups.length > 6 ? `, +${slowGroups.length - 6} more` : ""}
+        </p>
+      )}
+
+      {ioMixText(gstat.data) && <p className="note st-sub">{groupName}: {ioMixText(gstat.data)}</p>}
+      {(vols.data?.Total ?? 0) > 0 && (
+        <p className="note st-sub">
+          Volumes with no LUN <span className="muted">({num(vols.data!.Total)})</span>:{" "}
+          {vols.data!.Rows.slice(0, 12).map((v, i) => <span key={`${v.SVM}/${v.Name}`}>{i ? ", " : ""}<b className="mono">{v.SVM}/{v.Name}</b> <span className="muted">{bytes(v.SizeBytes)}{v.Type === "dp" ? ", mirror" : ""}</span></span>)}
+          {vols.data!.Total > 12 ? `, +${num(vols.data!.Total - 12)} more` : ""}
         </p>
       )}
 
