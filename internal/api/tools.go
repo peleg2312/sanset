@@ -600,9 +600,29 @@ var toolList = []Tool{
 		Description: "Checks a whole change plan (a CAB ticket or notes, pasted as text) step by step: which VMs lose every path or drop to one path, " +
 			"hosts whose cluster peers already miss a path, LUNs in a removal list that are still in use, PowerFlex SDS, protection domain, pool or gateway steps (rebuild, two SDSs of one domain), and steps that are safe alone but not in one window. " +
 			"Use it for 'is this change safe', or before any maintenance with several steps.",
-		Schema: obj(map[string]any{"plan": pStr("the change plan as written, one step per line is best")}, "plan"),
+		Schema: obj(map[string]any{"plan": pStr("the change plan as written, one step per line is best"),
+			"from": pStr("optional: window start, RFC 3339, to find other saved plans in the same window"),
+			"to":   pStr("optional: window end, RFC 3339")}, "plan"),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
-			return s.CheckPlan(ctx, a.str("plan"))
+			from, _ := time.Parse(time.RFC3339, a.str("from"))
+			to, _ := time.Parse(time.RFC3339, a.str("to"))
+			if to.Before(from) {
+				to = from
+			}
+			return s.CheckPlanWindow(ctx, a.str("plan"), from, to)
+		},
+	},
+	{
+		Name: "verify_change", Title: "Did the change do what the ticket said",
+		Description: "Follows a saved change plan up after its window: per step done / partly (which LUNs did not move) / not done / no trace, " +
+			"changes in the window on the same objects or fabric that no step names, regressions (problems that appeared, latency after vs before), " +
+			"and gaps in the plan. Give the ticket ID or plan ID; with neither, lists the saved plans.",
+		Schema: obj(map[string]any{"ticket": pStr("ticket ID (e.g. CHG0012377) or saved plan ID; empty lists the saved plans")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			if a.str("ticket") == "" {
+				return s.get(ctx, "/api/plans", nil)
+			}
+			return s.VerifyChange(ctx, a.str("ticket"))
 		},
 	},
 	{

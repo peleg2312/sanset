@@ -67,6 +67,8 @@ type Server struct {
 	aiConf *config.AI // what the running assistant was built from
 	// Brain is the storage team's Claude Code brain from GitLab (brain.go); nil: off.
 	Brain *BrainConf
+	// Plans keeps saved change plans for the follow-up (followup.go); nil: off.
+	Plans *PlanBook
 	// Settings is the Settings screen (view and change SANset's own config); nil: off.
 	Settings *SettingsConf
 	// Incidents groups problems into incidents (api.incidents); nil: off.
@@ -344,6 +346,7 @@ func (s *Server) Handler() http.Handler {
 	s.brainRoutes(mux)
 	s.alertRoutes(mux)
 	s.planRoutes(mux)
+	s.followRoutes(mux)
 	s.routes = mux
 	if s.MCP != nil {
 		// Its own bearer tokens: the sign-in guard covers /api/ only.

@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -57,6 +58,21 @@ func main() {
 	}
 	log.Printf("built %s in %v: %+v", db, time.Since(t0).Round(time.Millisecond), st)
 
+	// Saved change plans for the follow-up page (plans.json next to settings.yaml).
+	{
+		type plan struct {
+			ID, Ticket, Text, By string
+			From, To, Saved      time.Time
+		}
+		var ps []plan
+		for _, p := range e.SamplePlans(now, now) {
+			ps = append(ps, plan{p.ID, p.Ticket, p.Text, p.By, p.From, p.To, now})
+		}
+		b, _ := json.Marshal(map[string]any{"plans": ps})
+		if err := os.WriteFile(filepath.Join(*out, "plans.json"), b, 0o644); err != nil {
+			log.Fatal(err)
+		}
+	}
 	var srcs []demo.Source
 	var cfg strings.Builder
 	cfg.WriteString("metrics: {harvest: {same_db: true}}\n") // the demo serves Harvest's metrics itself

@@ -67,8 +67,12 @@ type PlanResp struct {
 	Together *PlanCheck `json:",omitempty"` // steps that break things only in one window
 	Summary  []string
 	ParsedBy string // model name, or "sanset" for the name-matching parser
-	Note     string `json:",omitempty"`
-	Ms       int64
+	// Gaps is what is missing between the steps (plangaps.go), found by SANset code.
+	Gaps []PlanGap
+	// Quiet is the quietest windows of the next 7 days for what the plan touches.
+	Quiet *QuietResp `json:",omitempty"`
+	Note  string     `json:",omitempty"`
+	Ms    int64
 }
 
 const (
@@ -99,14 +103,17 @@ var (
 
 func (s *Server) planRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/plan/check", func(w http.ResponseWriter, r *http.Request) {
-		var in struct{ Text string }
+		var in struct {
+			Text     string
+			From, To time.Time // optional: the window, to find other saved plans in it
+		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPlanBytes+1024)).Decode(&in); err != nil || strings.TrimSpace(in.Text) == "" {
 			writeErr(w, http.StatusBadRequest, errors.New("send {Text}: the change plan"))
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 		defer cancel()
-		out, err := s.CheckPlan(ctx, in.Text)
+		out, err := s.CheckPlanWindow(ctx, in.Text, in.From, in.To)
 		if err != nil {
 			var te toolErr
 			if errors.As(err, &te) {
@@ -123,6 +130,12 @@ func (s *Server) planRoutes(mux *http.ServeMux) {
 
 // CheckPlan parses and checks one change plan.
 func (s *Server) CheckPlan(ctx context.Context, text string) (*PlanResp, error) {
+	return s.CheckPlanWindow(ctx, text, time.Time{}, time.Time{})
+}
+
+// CheckPlanWindow checks a plan for a window (zero: no window), so other
+// saved plans in an overlapping window are found too.
+func (s *Server) CheckPlanWindow(ctx context.Context, text string, from, to time.Time) (*PlanResp, error) {
 	t0 := time.Now()
 	if len(text) > maxPlanBytes {
 		return nil, toolErr{fmt.Sprintf("the plan is over %d KB; split it", maxPlanBytes>>10)}
@@ -163,6 +176,21 @@ func (s *Server) CheckPlan(ctx context.Context, text string) (*PlanResp, error) 
 	if err := s.checkSteps(ctx, t, names, steps, out); err != nil {
 		return nil, err
 	}
+	checked := make([]PlanStep, len(out.Steps))
+	for i, c := range out.Steps {
+		checked[i] = c.PlanStep
+	}
+	var saved []SavedPlan
+	if s.Plans != nil && !from.IsZero() {
+		if saved, _, err = s.Plans.load(ctx); err != nil {
+			slog.Warn("plan: saved plans", "err", err)
+		}
+	}
+	out.Gaps = s.planGaps(ctx, t, names, text, checked, from, to, "", saved)
+	if out.Gaps == nil {
+		out.Gaps = []PlanGap{}
+	}
+	out.Quiet = s.quietWindows(ctx, t, names, checked, time.Now())
 	out.Ms = time.Since(t0).Milliseconds()
 	return out, nil
 }

@@ -79,6 +79,9 @@ var history = []pastChange{
 			}
 		}
 	}},
+	// Seven hours ago CHG0012377 moved 11 of its 12 FIN devices, and a zone
+	// no ticket names appeared on fabric A (followup.go).
+	{finAgo, finUndo},
 	// esx-r07-15's fabric B HBA logged out five hours ago: its VMs are down to one fabric.
 	{5 * time.Hour, func(e *Estate) {
 		for _, x := range e.Exports {

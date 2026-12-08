@@ -444,7 +444,20 @@ export type PlanCheck = {
   N: number; Text: string; Action: string; Targets: PlanTarget[] | null; Unknown?: string[];
   Verdict: "safe" | "check" | "stop" | "unknown"; PFVerdict?: string; Finding: string; VMs?: PlanVM[]; VMsTotal?: number; OnePath?: number; LUNs?: PlanLUN[];
 };
-export type PlanResp = { Steps: PlanCheck[] | null; Together?: PlanCheck; Summary: string[]; ParsedBy: string; Note?: string; Ms: number };
+export type PlanGap = { Kind: string; Severity: "stop" | "check"; Steps?: number[]; Text: string };
+export type QuietWindow = { Start: string; End: string; Label: string; LoadPct: number };
+export type QuietResp = { Windows: QuietWindow[] | null; Objects: string[] | null; Basis: string; Note?: string };
+export type PlanResp = { Steps: PlanCheck[] | null; Together?: PlanCheck; Summary: string[]; ParsedBy: string; Gaps: PlanGap[] | null; Quiet?: QuietResp; Note?: string; Ms: number };
+// Saved plans and their follow-up (internal/api/followup.go).
+export type SavedPlan = { ID: string; Ticket: string; Text: string; From: string; To: string; By: string; Saved: string; Steps: PlanCheck[] | null; ParsedBy: string };
+export type PlanRow = { ID: string; Ticket: string; From: string; To: string; By: string; Saved: string; Steps: number; Status: "scheduled" | "in window" | "ended"; Result?: string; Worst?: "ok" | "partly" | "not done" | "regression" };
+export type PlanList = { Plans: PlanRow[]; Where?: string; Off?: string };
+export type FollowStep = { N: number; Text: string; Verdict: "done" | "partly" | "not done" | "no trace" | "not checked"; Detail: string; Changes?: Change[] };
+export type FollowReport = {
+  Plan: SavedPlan; Status: PlanRow["Status"]; Steps: FollowStep[] | null; Unplanned: Change[]; UnplannedTotal: number;
+  Regressions: { What: string; Detail: string }[]; Latency?: { Object: string; Before: number; After: number; Off: boolean }[];
+  Gaps?: PlanGap[]; Quiet?: QuietResp; Summary: string; Worst: string; Note?: string; Ms: number;
+};
 export type NetAppVol = {
   Cluster: string; SVM: string; Volume: string; Aggr: string; LUNs: number; LUNBytes: number; WrittenBytes: number; SizeBytes: number;
   ReservePct: number; SnapBytes: number; OverwriteBytes: number; NeedBytes: number; RightBytes: number; Dir: "shrink" | "grow"; Change: number;
