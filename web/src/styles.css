@@ -884,3 +884,7 @@ th button.on { color: var(--ink); font-weight: 600; }
 .hubtabs a { padding: 8px 12px 9px; color: var(--ink-2); text-decoration: none; font-size: 14px; border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 6px 6px 0 0; transition: color .15s, background-color .15s; }
 .hubtabs a:hover { color: var(--ink); background: var(--line-2); }
 .hubtabs a.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--sun-2, var(--critical)); }
+/* Site picker in the top bar (components/SitePicker.tsx, docs/sites.md). */
+.top .site-pick { display: flex; align-items: center; margin-left: 8px; }
+.top .site-pick .sel { height: 32px; min-width: 110px; background: rgba(255, 255, 255, 0.12); color: #fff; border-color: rgba(255, 255, 255, 0.28); }
+.top .site-pick .sel option { color: var(--ink, #1e1b2e); }

@@ -108,6 +108,7 @@ func main() {
 	}
 	ej, _ := json.Marshal(demo.Expiries(time.Now()))
 	fmt.Fprintf(&cfg, "  expiries: %s\n", ej)
+	cfg.WriteString("\n" + demo.SitesYAML()) // data centers (docs/sites.md)
 	cfg.WriteString("\nsources:\n")
 	add := func(typ, name, extra string) {
 		srcs = append(srcs, demo.Source{Type: typ, Name: name})

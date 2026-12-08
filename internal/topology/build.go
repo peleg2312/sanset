@@ -35,7 +35,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 20
+const SchemaVersion = 21
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -203,7 +203,7 @@ CREATE INDEX ocp_pvs_ontap ON ocp_pvs(ontap_volume);
 CREATE TABLE ocp_pods (pv INTEGER NOT NULL, pod TEXT NOT NULL, PRIMARY KEY (pv, pod)) WITHOUT ROWID;
 -- Data problems found while building (dangling names, conflicts, stale RDMs).
 CREATE TABLE issues (kind TEXT NOT NULL, vc TEXT, object TEXT NOT NULL, detail TEXT NOT NULL);
-` + changesSchema + checksSchema + versionsSchema + configsSchema + `
+` + changesSchema + checksSchema + versionsSchema + configsSchema + sitesSchema + `
 -- place: where the object lives (vCenter, array, cluster), shown with the hit.
 CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extra, place UNINDEXED, tokenize = 'unicode61 tokenchars ''-_.:''');
 `
@@ -302,6 +302,10 @@ type Inputs struct {
 	// OCPExpected are the configured OpenShift sources. Each must have a
 	// fresh inventory before a device counts as not used by OpenShift.
 	OCPExpected []string
+	// Sites give each object its data center (nil: no sites). VCSource is
+	// the kuparashit source's name, the source of every vCenter.
+	Sites    SiteRules
+	VCSource string
 	// At is the build time recorded in the snapshot (zero: now). Only the
 	// demo sets it, to build a history of past snapshots.
 	At time.Time
@@ -393,6 +397,9 @@ func (in Inputs) Key() string {
 		k += "ontap:" + in.ONTAP.Hash() + ";"
 	}
 	k += mds.ConfigsKey(in.Configs)
+	if in.Sites != nil {
+		k += "sites:" + in.Sites.Key() + ">" + in.VCSource + ";"
+	}
 	// A cluster added, removed or gone stale changes the verdicts: rebuild.
 	k += "ocp-expected:" + strings.Join(in.OCPExpected, ",") + ";"
 	for _, u := range in.ocpUnread(time.Now()) {
@@ -660,6 +667,7 @@ SELECT wwpn FROM (SELECT wwpn FROM ucs_vhbas UNION SELECT wwpn FROM pmax_ig_wwpn
 WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs)`)
 	markOpenShiftUse(w)
 	addCounts(w)
+	addSites(w, exports, in)
 	addLUNText(w)
 	searchRows(w)
 	w.minQD = in.MinQueueDepth

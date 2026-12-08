@@ -51,7 +51,7 @@ The header check is a guard against a wrong setup, not against an attacker:
 whoever controls the client can set the header anyway.
 
 Every answer also carries browser security headers: a Content-Security-Policy
-that loads script, fonts and data only from SANset itself (no inline script, no
+that loads script, styles, fonts and data only from SANset itself (no inline script or style, no
 other host), `frame-ancestors 'none'` and `X-Frame-Options: DENY` (SANset cannot
 be framed by another page), `X-Content-Type-Options: nosniff` and
 `Referrer-Policy: same-origin`. A proxy in front must not strip them.

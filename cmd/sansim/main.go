@@ -204,6 +204,7 @@ func main() {
 		driftEvery = "\n  drift_every: 2m"
 		log.Printf("fault %s: unisphere-1 FEPort answers rename PercentBusy after %v", sim.FaultFieldDrift, sim.FieldDriftAfter)
 	}
+	sitesCfg := simSites(e)
 	cfg := fmt.Sprintf(`# Written by sansim. Points SANset at the simulated estate.
 api: {listen: "%[6]s", collector_url: "http://%[7]s", snapshot_dir: %[1]s/api, vmauth_url: "%[2]s", events: {url: "http://%[8]s"},
   incidents: {webhook_token_file: %[1]s/grafana-webhook-token}}
@@ -218,9 +219,10 @@ collector:
 metrics: {harvest: {same_db: true}}
 # The fake team brain (docs/simulation.md, Brain).
 %[5]s
+%[10]s
 sources:
 %[3]s
-`, *dir, *vm, strings.Join(srcs, "\n"), kupDir, brainCfg, *apiListen, *colListen, logsAddr, driftEvery)
+`, *dir, *vm, strings.Join(srcs, "\n"), kupDir, brainCfg, *apiListen, *colListen, logsAddr, driftEvery, sitesCfg)
 	must(os.WriteFile(filepath.Join(*dir, "config.yaml"), []byte(cfg), 0o644))
 	tok := filepath.Join(*dir, "grafana-webhook-token")
 	must(os.WriteFile(tok, []byte("sansim\n"), 0o600))
@@ -301,4 +303,26 @@ func must(err error) {
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+// simSites splits the estate into two data centers (docs/sites.md) along
+// the way sansim lays it out: cluster c is in vCenter c%14+1 and on array
+// c%24, so even clusters (odd vCenters, even arrays) are one site and odd
+// ones the other. Switch k of each fabric carries arrays a%6 == k, so it
+// goes with its arrays. Everything else (PowerFlex, OpenShift, UCS, ONTAP)
+// gets its site from use.
+func simSites(e *sim.Estate) string {
+	var m [2][]string
+	for v := 0; v < e.Scale.VCenters; v++ {
+		m[v%2] = append(m[v%2], fmt.Sprintf("vc%02d", v+1))
+	}
+	for a := 0; a < e.Scale.Arrays; a++ {
+		m[a%2] = append(m[a%2], sim.ArrayID(a))
+	}
+	for i := 0; i < e.Scale.Switches; i++ {
+		name, _ := e.SwitchName(i)
+		m[(i%(e.Scale.Switches/2))%2] = append(m[(i%(e.Scale.Switches/2))%2], name)
+	}
+	q := func(xs []string) string { return `"` + strings.Join(xs, `", "`) + `"` }
+	return fmt.Sprintf("# Data centers (docs/sites.md).\nsites:\n  - {name: maof, match: [%s]}\n  - {name: fn, match: [%s]}", q(m[0]), q(m[1]))
 }

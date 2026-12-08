@@ -5,8 +5,9 @@ import { api, errorText, fmtTime, num, serialsShort, type Brief, type BriefItem 
 import { LoadingRows } from "./Status";
 
 const KEY = "sanset.brief.open";
-// What broke shows this many lines; on a bad day the rest are the open problems on Home below.
-const BROKE_ROWS = 6;
+// Each part shows this many lines on Home (the rest behind its "All N" link); What broke's rest are the open
+// problems on Home below. Four keeps the brief within a 1280 x 720 laptop screen on a bad day.
+const ROWS = 4;
 
 // "since 02:10", "02:10–03:40", "now".
 function when(it: BriefItem): string {
@@ -27,9 +28,11 @@ function Row({ it, time }: { it: BriefItem; time?: "span" | "at" }) {
   return <li className={`br-r ${it.Level}`}>{it.Link ? <Link to={it.Link}>{body}</Link> : body}</li>;
 }
 
-function Part({ title, items, empty, time, more, link, linkText, note }: { title: string; items: BriefItem[]; empty: string; time?: "span" | "at"; more?: number; link?: string; linkText?: string; note?: string }) {
+// Lines are one row each (the whole text on hover), except What broke, which keeps two: on a 1280 x 720
+// laptop the brief was taller than the screen and pushed the open problems out of sight.
+function Part({ title, items, empty, time, more, link, linkText, two, note }: { title: string; items: BriefItem[]; empty: string; time?: "span" | "at"; more?: number; link?: string; linkText?: string; two?: boolean; note?: string }) {
   return (
-    <div className="br-part">
+    <div className={`br-part${two ? " two" : ""}`}>
       <h3>{title}{more != null && more > 0 && <span className="note"> {num(more)}</span>}</h3>
       {items.length === 0 ? <p className="br-calm">{empty}</p> : <ul>{items.map((it, i) => <Row key={i} it={it} time={time} />)}</ul>}
       {note && <p className="note">{note}</p>}
@@ -40,6 +43,35 @@ function Part({ title, items, empty, time, more, link, linkText, note }: { title
 
 // Every open root cause (the server lists the first ones) plus the fixed ones it lists.
 const brokeN = (b: Brief) => Math.max(b.BrokeN ?? 0, (b.Broke ?? []).filter((x) => x.Open).length) + (b.Broke ?? []).filter((x) => !x.Open).length;
+
+/**
+ * The brief's parts side by side. Calm parts ("Nothing broke.", "No pool fills within 30 days.") are one line
+ * together under the grid, not a grid cell each: an empty cell is as tall as the busy one next to it.
+ */
+type BriefPart = [string, BriefItem[], string, Omit<Parameters<typeof Part>[0], "title" | "items" | "empty">?];
+
+function BriefGrid({ b }: { b: Brief }) {
+  const parts: BriefPart[] = [
+    ["What broke", (b.Broke ?? []).slice(0, ROWS), "Nothing broke.", { time: "span", more: brokeN(b), link: "/#problems", linkText: "All open problems", two: true }],
+    ["Stale sources", b.Stale ?? [], "Every source answered.", { time: "span", more: b.Stale?.length, link: "/sources" }],
+    ...(b.NoRunway ? [] : [["Full within 30 days", b.Runway ?? [], "No pool fills within 30 days.", { note: b.RunwayNote }] as BriefPart]),
+    ["Sudden growth (3 h)", b.Surges ?? [], "", { link: "/capacity" }],
+    ["Ending within 30 days", b.Expiring ?? [], ""],
+    ["New findings", b.Checks ?? [], "No new findings.", { more: b.ChecksN, link: "/checks" }],
+    ["What changed", b.Changes ?? [], "No changes.", { time: "at", more: b.ChangesN, link: `/history?since=${b.Hours}h` }],
+    ["ONTAP events", b.Events ?? [], "", { time: "span", more: b.EventsN, link: "/history?kind=ems" }],
+    ["From the logs", b.Logs ?? [], "", { time: "at", link: "/events" }],
+  ];
+  // A part with a note (why the runway is not known) keeps its cell, so the note is not lost.
+  const busy = parts.filter(([, items, , o]) => items.length > 0 || o?.note);
+  const calm = parts.filter(([, items, empty, o]) => items.length === 0 && !o?.note && empty).map(([, , empty]) => empty);
+  return (
+    <>
+      {busy.length > 0 && <div className="br-grid">{busy.map(([title, items, empty, o]) => <Part key={title} title={title} items={items.slice(0, ROWS)} empty={empty} more={o?.more ?? items.length} {...o} />)}</div>}
+      {calm.length > 0 && <p className="br-calm">{calm.join(" ")}</p>}
+    </>
+  );
+}
 
 /** "Since yesterday": the morning brief, one line in Home's status band; opens to the full brief (remembered). */
 export function MorningBrief() {
@@ -63,17 +95,7 @@ export function MorningBrief() {
             <h3>To do today</h3>
             <ol>{b.Todo.map((it, i) => <li key={i} className={it.Level}>{it.Link ? <Link to={it.Link}>{serialsShort(it.Text)}</Link> : serialsShort(it.Text)}</li>)}</ol>
           </div>
-          <div className="br-grid">
-            <Part title="What broke" items={(b.Broke ?? []).slice(0, BROKE_ROWS)} empty="Nothing broke." time="span" more={brokeN(b)} link="/#problems" linkText="All open problems" />
-            <Part title="Stale sources" items={b.Stale} empty="Every source answered." time="span" />
-            {!b.NoRunway && <Part title="Full within 30 days" items={b.Runway} empty="No pool fills within 30 days." note={b.RunwayNote} />}
-            {(b.Surges?.length ?? 0) > 0 && <Part title="Sudden growth (3 h)" items={b.Surges!} empty="" />}
-            {(b.Expiring?.length ?? 0) > 0 && <Part title="Ending within 30 days" items={b.Expiring!} empty="" />}
-            <Part title="New findings" items={b.Checks} empty="No new findings." more={b.ChecksN} link="/checks" />
-            <Part title="What changed" items={b.Changes} empty="No changes." time="at" more={b.ChangesN} link={`/history?since=${b.Hours}h`} />
-            {(b.EventsN ?? 0) > 0 && <Part title="ONTAP events" items={b.Events ?? []} empty="" time="span" more={b.EventsN} link="/history?kind=ems" />}
-            {b.Logs && b.Logs.length > 0 && <Part title="From the logs" items={b.Logs} empty="" time="at" />}
-          </div>
+          <BriefGrid b={b} />
           {(b.Muted ?? 0) > 0 && <p className="note br-pad">{num(b.Muted!)} problem{b.Muted === 1 ? "" : "s"} in maintenance or snoozed, not counted. <Link to="/checks">Windows</Link></p>}
           {b.Notes && b.Notes.length > 0 && <p className="note br-pad">Not read: {b.Notes.join("; ")}</p>}
         </div>

@@ -78,7 +78,7 @@ function Row({ c }: { c: PlanCheck }) {
   return (
     <tr className={`plan-${c.Verdict}`}>
       <td className="plan-step">{c.N ? `${c.N}. ` : ""}{c.Text}
-        {(c.Targets?.length ?? 0) > 0 && <div className="plan-tg">{c.Targets!.slice(0, 8).map((t) => <span key={t.Kind + t.Value}>{kindName[t.Kind] ?? t.Kind} {targetLabel(t.Kind, t.Value)}</span>)}{(c.Targets?.length ?? 0) > 8 && <span>+{c.Targets!.length - 8}</span>}</div>}
+        {(c.Targets?.length ?? 0) > 0 && <div className="plan-tg">{c.Targets!.slice(0, 8).map((t) => <span key={t.Kind + t.Value}>{kindName[t.Kind] ?? t.Kind} {targetLabel(t.Kind, t.Value)}</span>)}{(c.Targets?.length ?? 0) > 8 && <span>+{c.Targets!.length - 8}</span>}{c.Sites?.map((s) => <span key={"site:" + s} className="plan-site" title="Site">@ {s}</span>)}</div>}
       </td>
       <td><b className={`plan-v plan-v-${c.Verdict}`}>{verdictText[c.Verdict]}</b>{c.PFVerdict && <div className="note">PowerFlex: {c.PFVerdict}</div>}</td>
       <td>{c.Finding}<VMs c={c} /><LUNs c={c} /></td>

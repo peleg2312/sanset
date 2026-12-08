@@ -9,13 +9,13 @@ type WhatIfExample struct {
 }
 
 // WhatIfExamples: moving the RAC group to the array with the most free
-// space overloads that array's front end (the RAC group runs its RMAN
+// space at its own site (sites.go) overloads that array's front end (the RAC group runs its RMAN
 // backup now); a new SQL workload placed on the arrays its cluster is zoned
 // to; the VDI boot storm doubled.
 func (e *Estate) WhatIfExamples() []WhatIfExample {
 	target, free := "", -1.0
 	for _, s := range e.SRPs {
-		if s.Array != e.Arrays[0] && s.Total-s.Used > free {
+		if s.Array != e.Arrays[0] && e.ArraySite(s.Array) == e.ArraySite(e.Arrays[0]) && s.Total-s.Used > free {
 			target, free = s.Array, s.Total-s.Used
 		}
 	}

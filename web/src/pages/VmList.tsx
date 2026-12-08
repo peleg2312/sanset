@@ -47,14 +47,14 @@ export const vmColumns = [
   ) }),
   vmCol.accessor("RDMs", { header: "RDMs", size: 72, meta: { num: true }, cell: (c) => c.getValue() ? num(c.getValue() as number) : <span className="muted">0</span> }),
   vmCol.accessor("Fabrics", { header: "Fabrics", size: 105, cell: (c) => fabricCell(c.row.original) }),
-  vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 110 }),
+  vmCol.accessor("VC", { id: "vc", header: "vCenter", size: 110, cell: (c) => <span>{c.getValue()}{c.row.original.Site && <span className="sub">{c.row.original.Site}</span>}</span> }),
 ] as never[];
 // The full set needs ~1,110 px of table: a 1440 px screen (VM_WIDE_PX). Narrower: no Read latency or
 // vCenter column; the vCenter goes under the VM name instead (names repeat across vCenters).
 export const VM_WIDE_PX = 1440;
 export const vmNarrow = [
   vmCol.accessor("Name", { id: "name", header: "VM", size: 150, cell: (c) => (
-    <span><a href={href(`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a><span className="sub">{c.row.original.VC}</span></span>
+    <span><a href={href(`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a><span className="sub">{c.row.original.VC}{c.row.original.Site ? ` · ${c.row.original.Site}` : ""}</span></span>
   ) }),
   ...vmColumns.filter((c: { id?: string }) => c.id !== "name" && c.id !== "rlat" && c.id !== "vc"),
 ] as never[];
@@ -73,14 +73,14 @@ const hostCol = createColumnHelper<HostRow>();
 const hostColumns = [
   hostCol.accessor("Name", { id: "name", header: "ESXi host", size: 160, cell: (c) => <a href={href(`/hosts/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a> }),
   hostCol.accessor("Cluster", { id: "cluster", header: "Cluster", size: 150 }),
-  hostCol.accessor("VC", { id: "vc", header: "vCenter", size: 150 }),
+  hostCol.accessor("VC", { id: "vc", header: "vCenter", size: 150, cell: (c) => <span>{c.getValue()}{c.row.original.Site && <span className="sub">{c.row.original.Site}</span>}</span> }),
   hostCol.accessor("FI", { header: "Fabric interconnect", size: 190 }),
   hostCol.accessor("HBAs", { header: "HBAs", size: 80, meta: { num: true } }),
   hostCol.accessor("LUNs", { header: "LUNs seen", size: 100, meta: { num: true }, cell: (c) => num(c.getValue() as number) }),
   hostCol.accessor("VMs", { header: "VMs", size: 80, meta: { num: true }, cell: (c) => num(c.getValue() as number) }),
 ] as never[];
 
-export type Cluster = { VC: string; Name: string; Hosts: number; VMs: number };
+export type Cluster = { VC: string; Name: string; Hosts: number; VMs: number; Site?: string };
 
 const vmSorts: [string, string][] = [
   ["-lat", "Write latency, slowest first"],

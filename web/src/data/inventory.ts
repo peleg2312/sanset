@@ -3,10 +3,10 @@
 import { enc, refLink } from "./client";
 
 // Types mirror the Go JSON (field names as in internal/topology).
-export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number };
-export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number };
+export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number; Site?: string };
+export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number; Site?: string };
 export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string;
-  System?: string; Volume?: string }; // NetApp cluster and svm/volume/lun, or PowerFlex system and volume
+  System?: string; Volume?: string; Site?: string }; // NetApp cluster and svm/volume/lun, or PowerFlex system and volume
 export type Target = {
   WWPN: string; Switch: string; SwitchPort: string; Zone: string; Array?: string; FEPort?: string; Vendor?: string;
   /** The ONTAP FC LIF with this WWPN, when Harvest lists it (fc_lif_labels). */

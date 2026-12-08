@@ -168,12 +168,20 @@ func TestRootCausesWriteOnly(t *testing.T) {
 func TestRootCauseStorageNotRead(t *testing.T) {
 	dm := &topology.DeviceMap{
 		LUNs: []topology.DMLUN{{Array: "A1", Groups: []string{"SG_UNREAD"}}, {Array: "A2", Groups: []string{"SG_FINE"}}},
-		VMs:  []topology.DMVM{{VC: "vc", Name: "unread", Host: "h1", LUNs: []int32{0}}, {VC: "vc", Name: "fine", Host: "h2", LUNs: []int32{1}}},
+		VMs: []topology.DMVM{{VC: "vc", Name: "unread", Host: "h1", LUNs: []int32{0}}, {VC: "vc", Name: "fine", Host: "h2", LUNs: []int32{1}},
+			// Devices on no known array: the array's inventory never came in (its
+			// Unisphere down since the collector started; sansim bad day, small scale).
+			{VC: "vc", Name: "nfs", Host: "h3"}, {VC: "vc", Name: "partly", Host: "h2", LUNs: []int32{1}, Unplaced: 2}},
 	}
 	out := rootCauses(rcIn{dm: dm, gNow: map[string]float64{"A2/SG_FINE": 1}, gNorm: map[string]float64{"A2/SG_FINE": 1},
-		slow: []string{"vc/unread", "vc/fine"}, dirBad: 80})
-	if c, ok := out.vmCause["vc/unread"]; ok {
-		t.Errorf("VM on an unread array got cause %q", c)
+		slow: []string{"vc/unread", "vc/fine", "vc/nfs", "vc/partly"}, dirBad: 80})
+	for _, n := range []string{"unread", "partly"} {
+		if c, ok := out.vmCause["vc/"+n]; ok {
+			t.Errorf("VM %s on an unread array got cause %q", n, c)
+		}
+	}
+	if c := out.vmCause["vc/nfs"]; c != "host:vc/h3" {
+		t.Errorf("VM with no SAN device (NFS): cause %q, want host:vc/h3", c)
 	}
 	if c := out.vmCause["vc/fine"]; c != "host:vc/h2" {
 		t.Errorf("VM on a normal array: cause %q, want host:vc/h2", c)

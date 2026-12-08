@@ -12,10 +12,14 @@ import (
 // Routes live by area so parallel work on different pages does not edit one list (docs/dev-areas.md).
 func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/summary", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		sm, err := s.pageCache.get(t, "summary", func() (any, error) {
+		site, err := siteParam(w, r, t)
+		if err != nil {
+			return nil, err
+		}
+		sm, err := s.pageCache.get(t, "summary|"+site, func() (any, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			return t.Summary(ctx)
+			return t.SummaryAt(ctx, site)
 		})
 		if err != nil {
 			return nil, err
@@ -35,9 +39,32 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 		}
 		return map[string]any{"Hits": hits, "More": more, "TookMs": time.Since(t0).Milliseconds()}, err
 	}))
-	mux.HandleFunc("GET /api/vms", s.snap(s.listVMs))
-	mux.HandleFunc("GET /api/clusters", s.snapCached("clusters", func(ctx context.Context, t *topology.Snapshot) (any, error) {
-		return t.Clusters(ctx)
+	mux.HandleFunc("GET /api/vms", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		if _, err := siteParam(w, r, t); err != nil {
+			return nil, err
+		}
+		return s.listVMs(w, r, t)
+	}))
+	mux.HandleFunc("GET /api/clusters", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		site, err := siteParam(w, r, t)
+		if err != nil {
+			return nil, err
+		}
+		all, err := s.pageCache.get(t, "clusters", func() (any, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			return t.Clusters(ctx)
+		})
+		if err != nil || site == "" {
+			return all, err
+		}
+		out := []topology.Cluster{}
+		for _, c := range all.([]topology.Cluster) {
+			if c.Site == site {
+				out = append(out, c)
+			}
+		}
+		return out, nil
 	}))
 	mux.HandleFunc("GET /api/vms/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return t.VM(r.Context(), r.PathValue("vc"), r.PathValue("name"))
@@ -48,13 +75,22 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET /api/hosts", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		q := r.URL.Query()
-		rows, total, err := t.ListHosts(r.Context(), q.Get("q"), q.Get("vc"), q.Get("cluster"), page(r))
+		site, err := siteParam(w, r, t)
+		if err != nil {
+			return nil, err
+		}
+		rows, total, err := t.ListHostsAt(r.Context(), q.Get("q"), q.Get("vc"), q.Get("cluster"), site, page(r))
 		return list(rows, total), err
 	}))
 	mux.HandleFunc("GET /api/hosts/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return t.Host(r.Context(), r.PathValue("vc"), r.PathValue("name"))
 	}))
-	mux.HandleFunc("GET /api/luns", s.snap(s.listLUNs))
+	mux.HandleFunc("GET /api/luns", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		if _, err := siteParam(w, r, t); err != nil {
+			return nil, err
+		}
+		return s.listLUNs(w, r, t)
+	}))
 	// ONTAP volumes with no LUN in the LUN list (NAS volumes): the LUN list
 	// of a NetApp cluster shows them under its table.
 	mux.HandleFunc("GET /api/ontap/volumes", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {

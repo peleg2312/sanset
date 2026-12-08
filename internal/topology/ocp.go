@@ -37,6 +37,7 @@ type PVFilter struct {
 	// "nopods" (bound but no pod mounts it), "unlinked" (the device behind it
 	// is not in the array inventory).
 	Health string
+	Site   string // clusters at this data center
 }
 
 // pvBackend names the array behind a PV: the CSI driver, or for static FC
@@ -65,6 +66,9 @@ func (f PVFilter) where() (string, []any) {
 	var args []any
 	if f.Cluster != "" {
 		where, args = append(where, "p.cluster = ?"), append(args, f.Cluster)
+	}
+	if f.Site != "" {
+		where, args = append(where, "p.cluster IN (SELECT name FROM object_sites WHERE kind = 'ocp' AND site = ?)"), append(args, f.Site)
 	}
 	if f.Namespace != "" {
 		where, args = append(where, "p.claim LIKE ? ESCAPE '\\'"), append(args, likeEscape(f.Namespace)+"/%")
@@ -249,6 +253,7 @@ func (s *Snapshot) pvRows(ctx context.Context, q string, args ...any) ([]PVRow, 
 // OCPCluster is one OpenShift cluster's volumes, for the page's cards.
 type OCPCluster struct {
 	Name, Collected string
+	Site            string // its data center (docs/sites.md)
 	PVs, Bound      int
 	Unbound         int // Released, Available or Failed, still holding a device
 	NoPods          int // bound, no pod mounts it
@@ -308,6 +313,10 @@ FROM ocp_clusters c LEFT JOIN ocp_pvs p ON p.cluster = c.name GROUP BY c.name OR
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	sites := s.SiteMap(ctx, SiteOCP)
+	for i := range out.Clusters {
+		out.Clusters[i].Site = sites[out.Clusters[i].Name]
 	}
 	rows, err = s.db.QueryContext(ctx, "SELECT p.cluster, "+pvBackend+" AS b, count(*), COALESCE(sum(p.size_bytes),0) FROM ocp_pvs p GROUP BY p.cluster, b")
 	if err != nil {

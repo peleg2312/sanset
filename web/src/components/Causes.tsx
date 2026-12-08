@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { arrayLabel, enc, latState, ms, num, ratio, refLink, refName, type Cause, type Estate } from "../api";
+import { arrayLabel, enc, latState, ms, num, offNormal, ratio, refLink, refName, type Cause, type Estate } from "../api";
 import { Sev } from "./Sev";
+import { withVMsFirst } from "../causeorder";
 
 const many = (n: number, one: string, more = `${one}s`) => `${num(n)} ${n === 1 ? one : more}`;
 
@@ -22,7 +23,7 @@ export function causeName(c: Cause): [string, string] {
 
 // Short enough to stay whole on a 1180 px laptop: what, where, write now and how far off normal.
 export function causeTitle(c: Cause, crit = true) {
-  const lat = c.Now != null ? <> <b className={crit ? "crit" : "warn"}>{ms(c.Now)}</b> write{c.Normal ? <span className="lat-x" title={`Normal ${ms(c.Normal)}`}>{ratio(c.Now / c.Normal)}</span> : null}</> : null;
+  const lat = c.Now != null ? <> <b className={crit ? "crit" : "warn"}>{ms(c.Now)}</b> write{offNormal(c.Now, c.Normal) ? <span className="lat-x" title={`Normal ${ms(c.Normal!)}`}>{ratio(c.Now / c.Normal!)}</span> : null}</> : null;
   if (c.Kind === "group") return <><Link className="cz-group" to={`/luns?group=${enc(`${c.Array}/${c.Group}`)}`} title="This storage group's LUNs"><b>{c.Group}</b></Link> <span className="muted">{arrayLabel(c.Array)}</span>{lat}</>;
   if (c.Kind === "host") return <><b>Host side, {c.Host}</b> <span className="muted">no slow storage on the path</span></>;
   const [what, where] = causeName(c);
@@ -38,7 +39,7 @@ export function causeSev(c: Cause, e: Estate): "crit" | "warn" {
 
 /** Slow VMs grouped by cause: one compact row per cause, its VMs as chips on one line. */
 export function Causes({ e, limit = 6 }: { e: Estate; limit?: number }) {
-  const causes = e.Causes ?? [];
+  const causes = withVMsFirst(e.Causes ?? []);
   const [all, setAll] = useState(false);
   if (!causes.length) return null;
   const shown = all ? causes : causes.slice(0, limit);
@@ -61,7 +62,8 @@ export function Causes({ e, limit = 6 }: { e: Estate; limit?: number }) {
                 <Chips vms={c.VMs ?? []} count={c.Count} to={`/vms?slow=1&cause=${enc(c.Key)}`} />
               </span>
               {/* One next step per cause: list its VMs (each chip opens one VM). */}
-              <Link className="btn xs cnt cz-cnt" to={`/vms?slow=1&cause=${enc(c.Key)}`} title="List only these slow VMs">{num(c.Count)} VM{c.Count === 1 ? "" : "s"}</Link>
+              {c.Count > 0 ? <Link className="btn xs cnt cz-cnt" to={`/vms?slow=1&cause=${enc(c.Key)}`} title="List only these slow VMs">{num(c.Count)} VM{c.Count === 1 ? "" : "s"}</Link>
+                : <span className="note cz-cnt" title="No VM on it is slow now, or its VMs have no latency numbers (Aria not read for their vCenter)">no slow VMs</span>}
             </li>
           );
         })}

@@ -67,6 +67,11 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot) (any, error) 
 	q := r.URL.Query()
 	f := topology.VMFilter{Q: q.Get("q"), VC: q.Get("vc"), Cluster: q.Get("cluster"), Host: q.Get("host"),
 		HasRDM: q.Get("rdm") == "1", Problems: q.Get("problems") == "1", Array: q.Get("array")}
+	site, err := siteParam(nil, r, t)
+	if err != nil {
+		return nil, err
+	}
+	f.Site = site
 	// minlat: only VMs whose write latency (15-minute average) is at least this many ms.
 	minLat, _ := strconv.ParseFloat(q.Get("minlat"), 64)
 	if minLat < 0 || math.IsNaN(minLat) || math.IsInf(minLat, 0) {
@@ -91,7 +96,7 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot) (any, error) 
 	// The sorted list is kept as long as the metric map, so scrolling down a
 	// 36k-VM list costs one slice and one page read per 100 rows.
 	sha, _ := s.Snaps.Info()
-	ck := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%t|%t|%q|%g", sha, p.Sort, f.Q, f.VC, f.Cluster, f.Host, f.HasRDM, f.Problems, f.Array, minLat)
+	ck := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%t|%t|%q|%g|%q", sha, p.Sort, f.Q, f.VC, f.Cluster, f.Host, f.HasRDM, f.Problems, f.Array, minLat, f.Site)
 	// The load gets its own copy of the filter: it may run later, in a
 	// background refresh, after this request has narrowed f to one page's
 	// names below. Sharing f made a refresh cache only that page's VMs, so

@@ -39,6 +39,8 @@ type Config struct {
 	Metrics MetricsLive `yaml:"metrics"`
 	// Brain: the storage team's Claude Code brain in GitLab (docs/brain.md).
 	Brain Brain `yaml:"brain"`
+	// Sites: the data centers, in the order pages list them (docs/sites.md).
+	Sites []Site `yaml:"sites,omitempty"`
 }
 
 // API configures `sanset api`.
@@ -298,6 +300,9 @@ type Source struct {
 	URL  string `yaml:"url,omitempty"`  // https://host[:port], no path
 	// Disabled pauses polling (kept in config, shown as paused).
 	Disabled bool `yaml:"disabled,omitempty"`
+	// Site: the data center its objects are in (sites[].name). Objects of a
+	// source that spans sites are split by sites[].match.
+	Site string `yaml:"site,omitempty"`
 
 	Username     string `yaml:"username,omitempty"`
 	PasswordFile string `yaml:"password_file,omitempty"` // preferred: mounted Secret
@@ -572,6 +577,7 @@ func Parse(b []byte) (*Config, error) {
 }
 
 func (c *Config) applyDefaults() {
+	c.fillSites()
 	if c.API.Listen == "" {
 		c.API.Listen = ":8081"
 	}
@@ -755,6 +761,9 @@ func (c *Config) applyDefaults() {
 // Validate reports every problem at once.
 func (c *Config) Validate() error {
 	var errs []error
+	if err := c.validateSites(); err != nil {
+		errs = append(errs, err)
+	}
 	if err := c.Metrics.Validate(); err != nil {
 		errs = append(errs, err)
 	}

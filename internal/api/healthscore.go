@@ -144,6 +144,22 @@ func scoreObject(ds []HealthDeduction) (score int, cats []HealthCategory, color,
 	return score, cats, color, worst
 }
 
+// topIssue is the costliest issue of the worst category (ds is sorted costliest
+// first), so the list's Worst and Top issue columns name the same thing: several
+// small protection issues can make protection the worst category while one
+// performance issue is the single costliest.
+func topIssue(ds []HealthDeduction, worst string) string {
+	for _, d := range ds {
+		if d.Category == worst {
+			return d.Title
+		}
+	}
+	if len(ds) > 0 {
+		return ds[0].Title
+	}
+	return ""
+}
+
 // storageCheckCat is the category of each storage-area check: two owners on
 // one volume is data protection (Home lists it), the rest configuration.
 var storageCheckCat = map[string]string{"volume_two_owners": catProt}
@@ -738,9 +754,7 @@ func buildHealth(in healthInputs) *healthSet {
 		sort.SliceStable(o.Deductions, func(i, j int) bool { return o.Deductions[i].Points > o.Deductions[j].Points })
 		o.Score, o.Categories, o.Color, o.Worst = scoreObject(o.Deductions)
 		o.Issues = len(o.Deductions)
-		if len(o.Deductions) > 0 {
-			o.Top = o.Deductions[0].Title
-		}
+		o.Top = topIssue(o.Deductions, o.Worst)
 		set.all = append(set.all, o)
 	}
 	rank := map[string]int{"poor": 0, "fair": 1, "good": 2}

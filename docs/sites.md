@@ -1,0 +1,81 @@
+# Sites (data centers)
+
+Every object can belong to a site: one data center with its own vCenters,
+arrays, fabrics and OpenShift clusters. With sites set, a site picker in the
+top bar narrows every page that supports it, lists show a Site column, and
+placement on What if stays inside the workload's vCenter and site.
+
+## Setting sites
+
+```yaml
+sites:                       # order = the order pages list them
+  - name: maof
+    match: ["vc-maof-*", "0001979005*"]
+  - name: fn
+    match: ["vc-fn-*"]
+sources:
+  - name: unisphere-maof
+    type: unisphere
+    site: maof               # every array this server reports is at maof...
+  - name: mds-fn-a1
+    type: mds
+    site: fn
+```
+
+An object's site is decided in this order:
+
+1. `match`: shell globs, any case, on the object's own name: vCenter, PowerMax
+   array id, ONTAP cluster, PowerFlex system, MDS switch, OpenShift cluster, UCS
+   domain. The first site in order whose pattern matches wins. Use it for a
+   source that spans sites (kuparashit covers every vCenter; one Unisphere may
+   manage arrays in two rooms; Harvest reads every ONTAP cluster).
+2. `site` on the source the object came from.
+3. What uses it (`how = used`): a vCenter from the arrays its hosts see, an
+   array (or ONTAP cluster, PowerFlex system) from the vCenters whose hosts see
+   its devices, a switch from the hosts that log in on it, a UCS domain from
+   the hosts on its vHBAs, an OpenShift cluster from the storage under its
+   volumes. The site with the most hosts wins.
+
+A LUN is at its storage's site, else at the site of the hosts that see it.
+VMs and hosts are at their vCenter's site.
+
+`site:` on sources alone is enough: with no `sites:` list, the sources' sites
+make the list. With a list, a source naming a site not in it is a config
+error. Sites can also be edited from Settings (overlay section `sites`).
+
+## In the snapshot
+
+`sites(name, ord)`, `object_sites(kind, name, site, how)` with kinds
+`vcenter`, `array`, `ontap`, `pflex`, `switch`, `ocp`, `ucs`, and the columns
+`vcenters.site`, `luns.site` (schema 21).
+
+## API
+
+- `GET /api/sites`: the sites in order with counts (vCenters, hosts, VMs,
+  LUNs, arrays, ONTAP clusters, PowerFlex systems, switches, OpenShift
+  clusters, UCS domains). A last row with an empty name counts what has no
+  site. An empty list means no sites are set.
+- `site=<name>` on a list or summary narrows it to that site. An unknown site
+  is a 400. An answer that followed the filter carries the header
+  `X-Sanset-Site`, so the UI can mark a page that shows every site anyway.
+  Endpoints that read it: `/api/vms`, `/api/hosts`, `/api/luns` (more as
+  pages gain it).
+  More since: `/api/clusters`, `/api/fabric` (switches and UCS FIs), `/api/ocp`
+  and `/api/ocp/pvs`, `/api/summary` (counts for the site), `/api/estate`
+  (slow VMs, causes, arrays and groups of the site; slow total is the sum of
+  the kept causes).
+
+## Pages
+
+- Top bar: the site picker (hidden with no sites). One choice for the whole
+  app, kept in the URL (`?site=`) and the browser.
+- VM, host and LUN lists show each row's site; Home, the VM list's causes,
+  Fabrics, OpenShift follow the picker.
+- What if, new workload for a host cluster: only storage that cluster's
+  vCenter already reaches (devices its hosts see, or arrays the cluster is
+  zoned to), and never storage at another site. Below the ranking, the
+  datastore clusters the cluster's hosts mount, ranked by the storage under
+  them; the verdict names the best fully mounted one. With no cluster and a
+  site picked, only that site's storage is ranked.
+- Check a change: each step shows the sites it touches; a plan over several
+  sites says so, with lost VMs per site.

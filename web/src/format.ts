@@ -58,6 +58,15 @@ export function iopsShort(v: number): string {
   return `${(v / 1000).toFixed(1)}k`;
 }
 
+/**
+ * Whether "×N normal" says anything next to a value: 1.5 times its normal or more (the SAN path's rule). A red
+ * value with "×1.0" beside it read as "normal" when the normal is the last 24 hours' median and the thing has been
+ * slow all day; there the number stands alone and the normal is in its tooltip.
+ */
+export function offNormal(v: number | null | undefined, normal: number | null | undefined): boolean {
+  return v != null && normal != null && normal > 0 && v / normal >= 1.5;
+}
+
 /** ratio: "×2.4" under 10, "×14" from 10. */
 export function ratio(x: number): string {
   if (!Number.isFinite(x)) return "–";

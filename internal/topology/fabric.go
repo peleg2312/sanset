@@ -16,6 +16,7 @@ type Switch struct {
 	HostHBAs                int // logins that are known ESXi HBAs
 	AnalyticsPorts          []string
 	AnalyticsNote           string // why there is no flow data, when AnalyticsPorts is empty
+	Site                    string // its data center (docs/sites.md)
 }
 
 // Switches lists every polled switch, fabric A first. Read once per snapshot.
@@ -28,6 +29,10 @@ func (s *Snapshot) Switches(ctx context.Context) ([]Switch, error) {
 			return nil, err
 		}
 		s.switches = append([]Switch{}, sw...) // not nil: no switches is an answer too
+		sites := s.SiteMap(ctx, SiteSwitch)
+		for i := range s.switches {
+			s.switches[i].Site = sites[s.switches[i].Name]
+		}
 	}
 	return append([]Switch(nil), s.switches...), nil
 }
@@ -190,6 +195,7 @@ type FI struct {
 	Domain, Side              string
 	VHBAs, Uplinks, UplinksUp int
 	ESXiHBAs                  int // vHBAs that are known ESXi HBAs
+	Site                      string
 }
 
 // FIs lists every fabric interconnect UCS reported.
@@ -212,6 +218,10 @@ FROM (SELECT domain, fi FROM ucs_vhbas UNION SELECT domain, fi FROM ucs_uplinks)
 			return nil, err
 		}
 		out = append(out, f)
+	}
+	sites := s.SiteMap(ctx, SiteUCS)
+	for i := range out {
+		out[i].Site = sites[out[i].Domain]
 	}
 	return out, rows.Err()
 }

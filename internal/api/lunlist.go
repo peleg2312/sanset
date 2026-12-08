@@ -53,7 +53,12 @@ func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot) (any, error)
 		f.MinBytes = int64(gb * (1 << 30))
 	}
 	// The cache keys below end in appKey, so filters added later ride on it.
-	appKey := fmt.Sprintf("|%q|%d|%q", f.PFVolume, f.MinBytes, f.VC)
+	site, err := siteParam(nil, r, t)
+	if err != nil {
+		return nil, err
+	}
+	f.Site = site
+	appKey := fmt.Sprintf("|%q|%d|%q|%q", f.PFVolume, f.MinBytes, f.Site, f.VC)
 	if q.Get("slow") == "1" {
 		// Devices in storage groups that are slow now, slowest group first.
 		if s.Metrics == nil {
