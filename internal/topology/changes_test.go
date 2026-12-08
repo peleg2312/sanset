@@ -70,6 +70,7 @@ func TestChangeHistory(t *testing.T) {
 	}
 	lost := sw.Logins[len(sw.Logins)-1]
 	sw.Logins = sw.Logins[:len(sw.Logins)-1]
+	sw.Ports = append(sw.Ports, mds.Port{Name: lost.Port, VSAN: 10, State: "down"}) // its port, polled and empty now
 	sw.Ports[0].State = "down"
 	sw.Zones[0].Members = sw.Zones[0].Members[:2]
 	// A device joins a storage group.
@@ -208,6 +209,25 @@ func TestChangeHistory(t *testing.T) {
 	f, _ := s.Changes(ctx, ChangeQuery{Kinds: []string{ChangeLogin}, Q: lost.WWPN}, Page{})
 	if f.Total != 1 || f.Kinds[ChangeLogin] != 1 {
 		t.Errorf("kind+text filter: total %d kinds %v", f.Total, f.Kinds)
+	}
+	// The logged-out HBA's port keeps its last login, marked as such; the
+	// HBA's last port is known (a flapping HBA says where it flaps).
+	ports, err := s.FabricPorts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := false
+	for _, p := range ports {
+		if p.Switch == "mds-a1" && p.Port == lost.Port {
+			seen = p.Logins == 0 && p.LastSeen && p.WWPN == lost.WWPN
+		}
+	}
+	if !seen {
+		t.Errorf("port %s: last login %s not kept", lost.Port, lost.WWPN)
+	}
+	lp2, err := s.LastPorts(ctx, []string{lost.WWPN, "no:such"})
+	if err != nil || lp2[lost.WWPN] != [3]string{"mds-a1", lost.Port, "A"} || len(lp2) != 1 {
+		t.Errorf("last ports %v %v", lp2, err)
 	}
 
 	// History is carried forward into the next build.

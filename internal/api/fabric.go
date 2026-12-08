@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -14,10 +15,11 @@ import (
 
 // Port states on the fabric page, worst first.
 const (
+	portFlap   = "flap"   // up/down more than flapChanges times in the last hour
 	portDown   = "down"   // link down while something was cabled (logins seen, or the metric says down)
 	portErrors = "errors" // CRC errors in the last hour
 	portDrain  = "drain"  // TxWait past api.thresholds.txwait_warn on a link under the busy threshold: frames wait for credits (slow drain)
-	portBusy   = "busy"   // utilised past api.thresholds.port_warn, with or without TxWait
+	portBusy   = "busy"   // a congestion culprit by over-utilization: TxWait on a link past port_warn, or past port_bad
 	portNoZone = "nozone" // logged in, in no active zone
 	portOK     = "ok"
 	portUnused = "unused"
@@ -34,6 +36,28 @@ type ProblemPort struct {
 	WWPN, Host, Attached        string
 	CRC, Util, TxWaitPct        *float64
 	Cause                       string
+	// DownPolls: of the last flapPolls polls, how many saw the link down
+	// (set for flapping ports).
+	DownPolls int `json:",omitempty"`
+}
+
+// Flapping: more than flapChanges up/down changes in the last hour
+// (flapPolls polls of 5 minutes).
+const (
+	flapChanges = 2
+	flapPolls   = 12
+)
+
+// flapQueries read, per "switch/port", the up/down changes and the polls
+// that saw the link down in the last hour (sanset_mds_port_up is 1 or 0).
+const (
+	flapChangesQ = "max by (instance, port) (changes(sanset_mds_port_up%s[1h]))"
+	flapDownQ    = "max by (instance, port) (count_over_time(sanset_mds_port_up%s[1h]) - sum_over_time(sanset_mds_port_up%s[1h]))"
+)
+
+// flapText is the cause note of a flapping port.
+func flapText(down int) string {
+	return fmt.Sprintf("Flapping: down %d of last %d polls", down, flapPolls)
 }
 
 // FabricSide is one fabric's totals.
@@ -116,6 +140,11 @@ func (h *FabricHealth) cut(fabric, kind string, limit int) *FabricHealth {
 // attached says what a WWPN is: a host HBA, a PowerMax front-end port (EMC OUI 00:09:7x), or unknown.
 func attached(p topology.FabricPort) string {
 	switch {
+	case p.LastSeen:
+		p.LastSeen = false
+		if a := attached(p); a != "" {
+			return a + " (last seen)"
+		}
 	case p.Host != "":
 		_, h, _ := strings.Cut(p.Host, "/")
 		return h
@@ -142,7 +171,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 	}
 	h := &FabricHealth{Symmetry: sym, Maps: map[string][]PortCell{}, Hygiene: counts, Examples: ex, PortsSeen: len(ports), Metrics: s.Metrics != nil}
 
-	var util, crc, up, wasUp, txw map[string]float64
+	var util, crc, up, wasUp, txw, flaps, downs map[string]float64
 	if s.Metrics != nil {
 		key := func(l map[string]string) string { return l["instance"] + "/" + l["port"] }
 		try := func(q string) map[string]float64 {
@@ -153,12 +182,14 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 			return v
 		}
 		util = try("max by (instance, port) (avg_over_time(sanset_mds_port_utilization_ratio[15m]))")
-		crc = try("max by (instance, port) (increase(sanset_mds_port_crc_errors_total[1h]))")
+		crc = try("max by (instance, port) (" + counterInc("sanset_mds_port_crc_errors_total", "", "1h") + ")")
 		up = try("min by (instance, port) (min_over_time(sanset_mds_port_up[15m]))")
 		// An empty port reports "down" too: only a link that was up in the last day went down.
 		wasUp = try("max by (instance, port) (max_over_time(sanset_mds_port_up[1d]))")
 		// The same 15-minute window as the congestion page, so the two agree.
-		txw = try("max by (instance, port) (increase(sanset_mds_port_txwait_total[15m]))")
+		txw = try("max by (instance, port) (" + counterInc("sanset_mds_port_txwait_total", "", "15m") + ")")
+		flaps = try(fmt.Sprintf(flapChangesQ, ""))
+		downs = try(fmt.Sprintf(flapDownQ, "", ""))
 	}
 	th := lim()
 	sides := map[string]*FabricSide{}
@@ -188,6 +219,10 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 			mdown = true
 		}
 		classifyPort(&pp, p, mdown, th)
+		if flaps[k] > flapChanges {
+			pp.State, pp.DownPolls = portFlap, int(downs[k])
+			pp.Cause = flapText(pp.DownPolls)
+		}
 		if used {
 			sd.PortsUsed++
 		}
@@ -198,7 +233,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 			h.Problems = append(h.Problems, pp)
 		}
 	}
-	rank := map[string]int{portDown: 0, portErrors: 1, portDrain: 2, portBusy: 3, portNoZone: 4}
+	rank := map[string]int{portFlap: 0, portDown: 1, portErrors: 2, portDrain: 3, portBusy: 4, portNoZone: 5}
 	val := func(p *float64) float64 {
 		if p == nil {
 			return 0
@@ -266,8 +301,6 @@ func fabricPortState(p topology.FabricPort, pp ProblemPort, mdown bool, txWarn, 
 		return portDrain, "Slow drain: frames wait for credits"
 	case util >= utilBad:
 		return portBusy, "Port saturated"
-	case util >= utilWarn:
-		return portBusy, "Busy, watch"
 	case p.WWPN != "" && !p.Zoned:
 		return portNoZone, "Logged in, not zoned"
 	}

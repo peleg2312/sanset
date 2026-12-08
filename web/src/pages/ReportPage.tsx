@@ -9,6 +9,7 @@ import { Purpose } from "../components/Purpose";
 import { pageFor } from "../components/pages";
 
 function countText(c: ReportCount) {
+  if (c.Text) return c.Text; // "500+", "unknown" (its source is down)
   if (c.Unit === "GB" && c.N >= 1024) return `${(c.N / 1024).toFixed(1)} TB`;
   if (c.Unit) return `${c.N >= 100 ? num(Math.round(c.N)) : c.N.toFixed(1)} ${c.Unit}`;
   return num(c.N);
@@ -23,11 +24,14 @@ function label(s: string, n = 2) {
   return n === 1 ? t.replace(/\b(links|ports|pools|changes|findings|checks|VMs|groups|culprits|warnings|pairs|relationships|objects|volumes)\b/, (w) => one[w]) : t;
 }
 
+// A count to look at: not zero, or not known because its source is down.
+const open = (c: ReportCount) => c.N > 0 || c.Level === "unknown";
+
 function Counts({ cs }: { cs: ReportCount[] }) {
   return (
     <ul className="dr-counts">
       {/* Non-zero first: the eye lands on what is open; zeros stay as reassurance at the end. */}
-      {[...cs].sort((a, b) => Number(b.N > 0) - Number(a.N > 0)).map((c) => <li key={c.Label} className={c.N > 0 ? c.Level : "zero"}><b>{countText(c)}</b> {label(c.Label, c.N)}</li>)}
+      {[...cs].sort((a, b) => Number(open(b)) - Number(open(a))).map((c) => <li key={c.Label} className={c.Level === "unknown" ? "warn" : c.N > 0 ? c.Level : "zero"}><b>{countText(c)}</b> {label(c.Label, c.N)}</li>)}
     </ul>
   );
 }

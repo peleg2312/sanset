@@ -211,21 +211,81 @@ type FabricPort struct {
 	Mode                        string // F, E, TE, NP, ... as the switch reports it
 	Array                       string // PowerMax serial when that login is an array front-end port
 	ArrayPort                   string // its port id ("FA-1D:4")
+	// LastSeen: nothing is logged in now; WWPN (and Host, Array) is the
+	// last login the change history saw on the port (a flapping HBA).
+	LastSeen bool
+}
+
+// lastLoginCTE is, per "switch/port", the WWPN of the newest login change
+// (in or out) in the change history.
+const lastLoginCTE = `last AS (
+ SELECT substr(rp.ref, 6) AS sp, substr(rw.ref, 6) AS wwpn, max(c.id) AS id
+ FROM changes c
+ JOIN change_refs rp ON rp.change_id = c.id AND rp.ref >= 'port:' AND rp.ref < 'port;'
+ JOIN change_refs rw ON rw.change_id = c.id AND rw.ref >= 'wwpn:' AND rw.ref < 'wwpn;'
+ WHERE c.kind = 'login' GROUP BY sp)`
+
+// LastPorts is, for WWPNs not logged in now, the switch, port and fabric of
+// their newest login change: where a flapping HBA was last seen.
+func (s *Snapshot) LastPorts(ctx context.Context, wwpns []string) (map[string][3]string, error) {
+	out := map[string][3]string{}
+	if len(wwpns) == 0 {
+		return out, nil
+	}
+	refs := make([]any, len(wwpns))
+	for i, w := range wwpns {
+		refs[i] = "wwpn:" + w
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT substr(rw.ref, 6), substr(rp.ref, 6), max(c.id)
+FROM change_refs rw JOIN changes c ON c.id = rw.change_id AND c.kind = 'login'
+JOIN change_refs rp ON rp.change_id = c.id AND rp.ref >= 'port:' AND rp.ref < 'port;'
+WHERE rw.ref IN (?`+strings.Repeat(",?", len(refs)-1)+`) GROUP BY rw.ref`, refs...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var w, sp string
+		var id int64
+		if err := rows.Scan(&w, &sp, &id); err != nil {
+			return nil, err
+		}
+		sw, port, _ := strings.Cut(sp, "/")
+		out[w] = [3]string{sw, port, ""}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for w, v := range out {
+		var f string
+		if err := s.db.QueryRowContext(ctx, `SELECT fabric FROM switches WHERE name = ?`, v[0]).Scan(&f); err == nil {
+			v[2] = f
+			out[w] = v
+		}
+	}
+	return out, nil
 }
 
 // FabricPorts lists every polled switch port.
 func (s *Snapshot) FabricPorts(ctx context.Context) ([]FabricPort, error) {
+	// A port with nothing logged in now falls back to its last login in the
+	// change history, so a flapping HBA or array port still says what it is.
 	rows, err := s.db.QueryContext(ctx, `
-SELECT p.switch, w.fabric, p.port, COALESCE(p.state,''), p.logins,
-  COALESCE(l.wwpn,''),
-  COALESCE((SELECT c.name || '/' || h.name FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id WHERE b.wwpn = l.wwpn LIMIT 1),''),
-  EXISTS (SELECT 1 FROM zone_members z WHERE z.wwpn = l.wwpn),
-  COALESCE(p.mode,''),
-  COALESCE((SELECT pp.array FROM pmax_ports pp WHERE pp.wwpn = l.wwpn LIMIT 1),''),
-  COALESCE((SELECT pp.port FROM pmax_ports pp WHERE pp.wwpn = l.wwpn LIMIT 1),'')
+WITH `+lastLoginCTE+`, base AS (
+SELECT p.switch, w.fabric, p.port, COALESCE(p.state,'') AS st, p.logins, COALESCE(p.mode,'') AS mode,
+  COALESCE(l.wwpn, la.wwpn, '') AS wwpn, l.wwpn IS NULL AND la.wwpn IS NOT NULL AS lastseen
 FROM switch_ports p JOIN switches w ON w.name = p.switch
 LEFT JOIN fabric_logins l ON l.switch = p.switch AND l.port = p.port AND l.wwpn = (SELECT min(wwpn) FROM fabric_logins x WHERE x.switch = p.switch AND x.port = p.port)
-ORDER BY w.fabric, p.switch, p.port`)
+LEFT JOIN last la ON l.wwpn IS NULL AND la.sp = p.switch || '/' || p.port)
+SELECT switch, fabric, port, st, logins, wwpn,
+  COALESCE((SELECT c.name || '/' || h.name FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id WHERE b.wwpn = base.wwpn LIMIT 1),''),
+  EXISTS (SELECT 1 FROM zone_members z WHERE z.wwpn = base.wwpn),
+  mode,
+  COALESCE((SELECT pp.array FROM pmax_ports pp WHERE pp.wwpn = base.wwpn LIMIT 1),''),
+  COALESCE((SELECT pp.port FROM pmax_ports pp WHERE pp.wwpn = base.wwpn LIMIT 1),''),
+  lastseen
+FROM base ORDER BY fabric, switch, port`)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +293,7 @@ ORDER BY w.fabric, p.switch, p.port`)
 	var out []FabricPort
 	for rows.Next() {
 		var p FabricPort
-		if err := rows.Scan(&p.Switch, &p.Fabric, &p.Port, &p.State, &p.Logins, &p.WWPN, &p.Host, &p.Zoned, &p.Mode, &p.Array, &p.ArrayPort); err != nil {
+		if err := rows.Scan(&p.Switch, &p.Fabric, &p.Port, &p.State, &p.Logins, &p.WWPN, &p.Host, &p.Zoned, &p.Mode, &p.Array, &p.ArrayPort, &p.LastSeen); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

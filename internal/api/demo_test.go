@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,8 @@ func TestDemoEstate(t *testing.T) {
 	if code := get(t, h, "/api/estate", &est); code != 200 {
 		t.Fatalf("estate: %d", code)
 	}
-	if est.SlowTotal == 0 || len(est.Causes) == 0 || est.Causes[0].Group != "SG_ORA_PROD" {
+	// The planted saturated front end leads: its array, with SG_ORA_PROD among the slow groups behind it.
+	if est.SlowTotal == 0 || len(est.Causes) == 0 || est.Causes[0].Kind != "director" || !slices.Contains(est.Causes[0].Members, "SG_ORA_PROD") {
 		t.Fatalf("estate: %d slow, causes %+v", est.SlowTotal, est.Causes)
 	}
 	for _, g := range est.Groups {
@@ -178,6 +180,15 @@ func TestDemoEstate(t *testing.T) {
 	if errs == 0 {
 		t.Error("the demo's CRC ports are not reported")
 	}
+	flap := 0
+	for _, p := range fab.Problems {
+		if p.State == portFlap && p.DownPolls == 5 && p.Cause == "Flapping: down 5 of last 12 polls" {
+			flap++
+		}
+	}
+	if flap != 1 || fab.ProblemCounts[portFlap] != 1 {
+		t.Errorf("flapping ports: %d listed, %d counted; want the fault host's A port", flap, fab.ProblemCounts[portFlap])
+	}
 	if fab.Symmetry.HBAsNotLoggedIn != 1 {
 		t.Errorf("logged-out HBAs: %d, want 1", fab.Symmetry.HBAsNotLoggedIn)
 	}
@@ -195,6 +206,15 @@ func TestDemoEstate(t *testing.T) {
 	var hd topology.HostDetail
 	if get(t, h, "/api/hosts/"+hr.VC+"/"+hr.Name, &hd); hd.UsedLUNs == 0 || hd.SeenLUNs != hd.UsedLUNs || len(hd.VMList) == 0 {
 		t.Errorf("host detail: used %d seen %d vms %d", hd.UsedLUNs, hd.SeenLUNs, len(hd.VMList))
+	}
+	// Its VMs' diagnosis names the flapping HBA next to the missing path.
+	if len(hd.VMList) > 0 {
+		var fd Diagnosis
+		get(t, h, "/api/vms/"+hr.VC+"/"+hd.VMList[0].Name+"/diagnosis", &fd)
+		also := strings.Join(fd.Verdict.Also, " | ")
+		if len(fd.Flapping) != 1 || !strings.Contains(also, "is flapping: down 5 of last 12 polls") || fd.PathsDown == 0 {
+			t.Errorf("fault host VM: flapping %v, also %q", fd.Flapping, also)
+		}
 	}
 	tp, _ := snaps.Get()
 	im, err := tp.Impact(context.Background(), "fabric", "A")

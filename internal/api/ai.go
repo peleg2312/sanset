@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -258,18 +259,21 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 		return m, true
 	}
 	// The object the question names: the longest token search finds.
-	var hit struct{ Kind, Ref, Name string }
-	for _, tok := range reToken.FindAllString(q, -1) {
+	var hit vmHit
+	var allHits []vmHit // every hit, for same-named VMs in other vCenters
+	tokens := reToken.FindAllString(q, -1)
+	for _, tok := range tokens {
 		if len(tok) < 4 || stopWords[strings.ToLower(tok)] {
 			continue
 		}
-		v, err := s.get(ctx, "/api/search", url.Values{"q": {tok}, "limit": {"5"}})
+		v, err := s.get(ctx, "/api/search", url.Values{"q": {tok}, "limit": {"20"}}) // 14 vCenters may share a name
 		if err != nil {
 			continue
 		}
-		var hits []struct{ Kind, Ref, Name string }
+		var hits []vmHit
 		b, _ := json.Marshal(v.(map[string]any)["Hits"])
 		json.Unmarshal(b, &hits)
+		allHits = append(allHits, hits...)
 		for _, h := range hits {
 			if strings.EqualFold(h.Name, tok) || (hit.Ref == "" && len(hits) == 1) {
 				if len(h.Name) > len(hit.Name) {
@@ -279,7 +283,12 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 		}
 	}
 	vcOf := func(ref string) (string, string) { vc, name, _ := strings.Cut(ref, "/"); return vc, name }
+	whatIf := has("reboot", "break", "maintenance", "upgrade", "impact", "what if")
 	switch {
+	case !whatIf && has("fabric", "switch", "mds", "congest", "slow drain", "flap", " isl", " port"):
+		out.Answer = fabricPlain(call)
+	case !whatIf && hit.Ref == "" && has("wrong", "problem", "issue", "broken", "attention", "going on", "status"):
+		out.Answer = nowPlain(call)
 	case has("reboot", "break", "down", "maintenance", "upgrade", "impact"):
 		kind, value := "", ""
 		switch {
@@ -320,15 +329,41 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 		}
 		out.Answer = changesPlain(what, a["since"].(string), m)
 	case hit.Kind == "vm":
-		vc, name := vcOf(hit.Ref)
-		m, ok := call("diagnose_vm", map[string]any{"name": name, "vcenter": vc})
-		if !ok {
-			return out
+		// Same name in several vCenters: answer for each, slow ones first.
+		twins := sameNamed(allHits, hit.Name, tokens)
+		if len(twins) == 0 {
+			twins = []vmHit{hit}
 		}
-		b, _ := json.Marshal(m)
-		var d Diagnosis
-		json.Unmarshal(b, &d)
-		out.Answer = name + ": " + explainPlain(&d)
+		type ans struct {
+			slow bool
+			text string
+		}
+		var as []ans
+		for _, h := range twins[:min(len(twins), 6)] {
+			vc, name := vcOf(h.Ref)
+			m, ok := call("diagnose_vm", map[string]any{"name": name, "vcenter": vc})
+			if !ok {
+				return out
+			}
+			b, _ := json.Marshal(m)
+			var d Diagnosis
+			json.Unmarshal(b, &d)
+			if len(twins) == 1 {
+				out.Answer = name + ": " + explainPlain(&d)
+				return out
+			}
+			as = append(as, ans{d.VM.Slow, fmt.Sprintf("- %s in %s: %s", name, vc, explainPlain(&d))})
+		}
+		sort.SliceStable(as, func(i, j int) bool { return as[i].slow && !as[j].slow })
+		var b strings.Builder
+		fmt.Fprintf(&b, "%d VMs are named %s. Add the vCenter to ask about one.", len(twins), hit.Name)
+		for _, a := range as {
+			b.WriteString("\n" + a.text)
+		}
+		if len(twins) > len(as) {
+			fmt.Fprintf(&b, "\n%d more in other vCenters.", len(twins)-len(as))
+		}
+		out.Answer = b.String()
 	case hit.Kind == "lun":
 		m, ok := call("lun", map[string]any{"naa": hit.Ref})
 		if !ok {

@@ -42,6 +42,9 @@ type GapChecker struct {
 	// reported, never re-requested, so a permanent hole cannot cause a refill
 	// storm against the source.
 	asked map[string]map[int64]bool
+	// logged: per instance, gap buckets already logged. Old gaps that cannot
+	// be refilled (MDS, PowerFlex: cumulative counters) are logged once.
+	logged map[string]map[int64]bool
 }
 
 // GapResult is one check's outcome.
@@ -59,10 +62,16 @@ func (g *GapChecker) firstNew(instance string, gaps []time.Time, horizon time.Ti
 	if g.asked == nil {
 		g.asked = map[string]map[int64]bool{}
 	}
-	m := g.asked[instance]
+	return markNew(g.asked, instance, gaps, horizon)
+}
+
+// markNew marks gaps in seen[instance], forgets marks past horizon, and
+// returns the earliest gap not marked before.
+func markNew(seen map[string]map[int64]bool, instance string, gaps []time.Time, horizon time.Time) (time.Time, bool) {
+	m := seen[instance]
 	if m == nil {
 		m = map[int64]bool{}
-		g.asked[instance] = m
+		seen[instance] = m
 	}
 	for t := range m {
 		if t < horizon.Unix() {
@@ -158,7 +167,12 @@ func (g *GapChecker) Run(ctx context.Context, now time.Time) []GapResult {
 		gauge("sanset_gap_buckets"+l, float64(len(r.Gaps)))
 		gauge("sanset_gap_coverage_ratio"+l, r.Latest)
 		if len(r.Gaps) > 0 {
-			slog.Warn("gaps found", "source", c.Source, "instance", c.Instance, "buckets", len(r.Gaps), "from", r.Gaps[0], "expected", r.Expected)
+			if g.logged == nil {
+				g.logged = map[string]map[int64]bool{}
+			}
+			if from, ok := markNew(g.logged, c.Instance, r.Gaps, start); ok { // new gaps only: a known hole stays quiet
+				slog.Warn("gaps found", "source", c.Source, "instance", c.Instance, "buckets", len(r.Gaps), "from", from, "expected", r.Expected)
+			}
 			if c.Refill != nil {
 				if from, ok := g.firstNew(c.Instance, r.Gaps, start); ok {
 					c.Refill(from)

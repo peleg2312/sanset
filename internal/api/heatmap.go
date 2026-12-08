@@ -19,14 +19,25 @@ type heatSource struct {
 	Scale    float64  // multiply latency by this to get ms
 	IOPS     string   // selector of the IOPS series (summed per row)
 	By       []string // row labels; the last is the row name
+	// BaseKind is the stored baseline's kind (sg, pflex) whose system and id
+	// match this source's rows; "" computes the 28-day median.
+	BaseKind string
+}
+
+func (src heatSource) key(l map[string]string) string {
+	parts := make([]string, len(src.By))
+	for i, b := range src.By {
+		parts[i] = l[b]
+	}
+	return strings.Join(parts, "\x00")
 }
 
 // heatSources: PowerMax storage groups (Unisphere), ONTAP volumes (Harvest
 // RestPerf, latency in microseconds) and PowerFlex volumes.
 var heatSources = []heatSource{
-	{"powermax", `sanset_powermax_storage_group_write_response_time`, 1, `sanset_powermax_storage_group_host_ios`, []string{"array", "id"}},
-	{"ontap", `volume_write_latency`, 0.001, `volume_total_ops`, []string{"cluster", "svm", "volume"}},
-	{"powerflex", `sanset_powerflex_volume_write_latency_ms`, 1, `{__name__=~"sanset_powerflex_volume_(read|write)_iops"}`, []string{"system", "volume"}},
+	{"powermax", `sanset_powermax_storage_group_write_response_time`, 1, `sanset_powermax_storage_group_host_ios`, []string{"array", "id"}, "sg"},
+	{"ontap", `volume_write_latency`, 0.001, `volume_total_ops`, []string{"cluster", "svm", "volume"}, ""}, // stored ONTAP normals are per LUN
+	{"powerflex", `sanset_powerflex_volume_write_latency_ms`, 1, `{__name__=~"sanset_powerflex_volume_(read|write)_iops"}`, []string{"system", "volume"}, "pflex"},
 }
 
 // heatRanges: time range -> cell size.
@@ -81,10 +92,12 @@ func (s *Server) heatmap(w http.ResponseWriter, r *http.Request) {
 	if q.Get("limit") == "" {
 		p.Limit = 15
 	}
-	all, err := s.heatCache.get(rng+"|"+platform, func() (*heatmapResp, error) {
+	// One answer per range, every platform: a platform filter reads it too.
+	// Long ranges change one cell at a time, so they stay fresh longer.
+	all, err := s.heatCache.getTTL(rng, heatTTL[rng], func() (*heatmapResp, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		resp := s.loadHeatmap(ctx, rng, platform, time.Now())
+		resp := s.loadHeatmap(ctx, rng, "", time.Now())
 		if len(resp.Rows) == 0 && len(resp.Errors) > 0 {
 			return nil, errors.New(strings.Join(resp.Errors, "; "))
 		}
@@ -94,10 +107,27 @@ func (s *Server) heatmap(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	if platform != "" {
+		all = &heatmapResp{Range: all.Range, Cell: all.Cell, Cells: all.Cells, Errors: all.Errors, Rows: heatPlatform(all.Rows, platform)}
+	}
 	if array != "" {
 		all = &heatmapResp{Range: all.Range, Cell: all.Cell, Cells: all.Cells, Errors: all.Errors, Rows: heatArray(all.Rows, array)}
 	}
 	writeJSON(w, pickRows(all, by, minIOPS, p.Offset, p.Limit))
+}
+
+// heatTTL: how long a range's answer is fresh (the 24-hour one uses cacheTTL).
+var heatTTL = map[string]time.Duration{"24h": cacheTTL, "7d": 15 * time.Minute, "30d": time.Hour}
+
+// heatPlatform keeps one platform's rows. It copies: the cached answer is shared.
+func heatPlatform(rows []HeatRow, platform string) []HeatRow {
+	out := []HeatRow{}
+	for _, r := range rows {
+		if r.Platform == platform {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // heatArray keeps the rows of one array: a PowerMax serial (full, or its
@@ -135,7 +165,7 @@ func pickRows(all *heatmapResp, by string, minIOPS float64, offset, limit int) *
 			c.Latency[i] = v
 			worst = math.Max(worst, *v)
 			if by == "baseline" && hasBase {
-				score := *v / *r.Baseline
+				score := normRatio(*v, *r.Baseline)
 				// What is off normal now outranks a routine peak earlier in the window:
 				// the last two cells count ten times.
 				if i >= len(r.Latency)-2 && score >= 2 {
@@ -171,6 +201,10 @@ func pickRows(all *heatmapResp, by string, minIOPS float64, offset, limit int) *
 	return out
 }
 
+// loadHeatmap reads every platform side by side (one platform= filter
+// reads the same cached answer). Stored baselines (the collector's
+// 4-week medians) stand in for the 28-day median where they exist: that
+// query was most of a cold heatmap's 1.5-2 s at full scale.
 func (s *Server) loadHeatmap(ctx context.Context, rng, platform string, now time.Time) *heatmapResp {
 	span, cell := heatRanges[rng][0], heatRanges[rng][1]
 	end := now.Truncate(cell)
@@ -184,33 +218,64 @@ func (s *Server) loadHeatmap(ctx context.Context, rng, platform string, now time
 		idx[t] = i
 	}
 	win := strconv.Itoa(int(cell.Seconds())) + "s"
-	for _, src := range heatSources {
+	stored, _ := s.storedNormals(ctx) // kind\x00system\x00id; none yet: computed below
+	type part struct {
+		lat, iops, base []Series
+		norms           map[string]float64 // stored baselines keyed like heatRows' rows
+		errs            [3]error
+	}
+	parts := make([]part, len(heatSources))
+	var loads []func()
+	for i, src := range heatSources {
 		if platform != "" && src.Platform != platform {
 			continue
 		}
 		by := strings.Join(src.By, ", ")
-		key := func(l map[string]string) string {
-			parts := make([]string, len(src.By))
-			for i, b := range src.By {
-				parts[i] = l[b]
+		p := &parts[i]
+		if src.BaseKind != "" {
+			for k, v := range stored {
+				if kind, rest, _ := strings.Cut(k, "\x00"); kind == src.BaseKind {
+					if p.norms == nil {
+						p.norms = map[string]float64{}
+					}
+					p.norms[rest] = v
+				}
 			}
-			return strings.Join(parts, "\x00")
 		}
 		// A cell at t covers [t, t+cell): the query evaluates at its end.
-		lat, err := s.Metrics.QueryRange(ctx, fmt.Sprintf("max by (%s) (max_over_time(%s[%s]))", by, src.Latency, win), start.Add(cell), end.Add(cell), cell)
-		if err == nil {
-			var iops, base []Series
-			iops, err = s.Metrics.QueryRange(ctx, fmt.Sprintf("sum by (%s) (avg_over_time(%s[%s]))", by, src.IOPS, win), start.Add(cell), end.Add(cell), cell)
-			if err == nil {
-				base, err = s.Metrics.QueryRange(ctx, norm28(fmt.Sprintf("max by (%s) (quantile_over_time(0.5, %s[28d]))", by, src.Latency)), end, end, time.Hour)
-			}
-			if err == nil {
-				resp.Rows = append(resp.Rows, heatRows(src, key, lat, iops, base, idx, len(resp.Cells), cell)...)
-			}
+		loads = append(loads,
+			func() {
+				p.lat, p.errs[0] = s.Metrics.QueryRange(ctx, fmt.Sprintf("max by (%s) (max_over_time(%s[%s]))", by, src.Latency, win), start.Add(cell), end.Add(cell), cell)
+			},
+			func() {
+				p.iops, p.errs[1] = s.Metrics.QueryRange(ctx, fmt.Sprintf("sum by (%s) (avg_over_time(%s[%s]))", by, src.IOPS, win), start.Add(cell), end.Add(cell), cell)
+			})
+		if p.norms == nil {
+			loads = append(loads, func() {
+				p.base, p.errs[2] = s.Metrics.QueryRange(ctx, norm28(fmt.Sprintf("max by (%s) (quantile_over_time(0.5, %s[28d]))", by, src.Latency)), end, end, time.Hour)
+			})
 		}
-		if err != nil {
+	}
+	parallel(loads...)
+	for i, src := range heatSources {
+		if platform != "" && src.Platform != platform {
+			continue
+		}
+		p := &parts[i]
+		if err := errors.Join(p.errs[:]...); err != nil {
 			resp.Errors = append(resp.Errors, fmt.Sprintf("%s: %v", src.Platform, err))
+			continue
 		}
+		rows := heatRows(src, src.key, p.lat, p.iops, p.base, idx, len(resp.Cells), cell)
+		if p.norms != nil {
+			for j := range rows {
+				if v, ok := p.norms[rows[j].Array+"\x00"+rows[j].Name]; ok {
+					v := v
+					rows[j].Baseline = &v
+				}
+			}
+		}
+		resp.Rows = append(resp.Rows, rows...)
 	}
 	return resp
 }

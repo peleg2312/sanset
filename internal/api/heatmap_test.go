@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -150,5 +151,52 @@ func TestPickRowsBaselineMissing(t *testing.T) {
 				t.Errorf("latency sort: missing %d total %d", lat.BaselineMissing, lat.Total)
 			}
 		})
+	}
+}
+
+// Stored baselines replace the 28-day median where the collector wrote
+// them, and every platform and range filter reads one load per range.
+func TestHeatmapStoredBaselineOneLoad(t *testing.T) {
+	var mu sync.Mutex
+	var quantile, latency int
+	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.FormValue("query")
+		start, _ := strconv.ParseInt(r.FormValue("start"), 10, 64)
+		mu.Lock()
+		if strings.Contains(q, "quantile_over_time") {
+			quantile++
+		}
+		if strings.Contains(q, "max_over_time(") {
+			latency++
+		}
+		mu.Unlock()
+		var res string
+		switch {
+		case strings.Contains(q, BaselineMetric):
+			res = `{"metric":{"kind":"pflex","system":"pf1","id":"vol1"},"values":[[1,"0.08"]]}`
+		case strings.Contains(q, "max_over_time(sanset_powerflex_volume_write_latency_ms"):
+			res = fmt.Sprintf(`{"metric":{"system":"pf1","volume":"vol1"},"values":[[%d,"8"]]}`, start)
+		}
+		fmt.Fprintf(w, `{"status":"success","data":{"result":[%s]}}`, res)
+	}))
+	defer vm.Close()
+	h := (&Server{Snaps: &Snapshots{}, Metrics: &VMClient{URL: vm.URL}}).Handler()
+	var out heatmapResp
+	get(t, h, "/api/heatmap?range=24h&platform=powerflex&sort=baseline", &out)
+	if out.Total != 1 || out.Rows[0].Baseline == nil || *out.Rows[0].Baseline != 0.08 {
+		t.Fatalf("stored baseline not used: %+v", out.Rows)
+	}
+	if out.Rows[0].Worst != 16 { // 8 ms over the 0.5 ms floor, not over 0.08
+		t.Errorf("ratio %v, want 16 (normal floored at 0.5 ms)", out.Rows[0].Worst)
+	}
+	get(t, h, "/api/heatmap?range=24h", &out)
+	get(t, h, "/api/heatmap?range=24h&platform=powermax", &out)
+	if out.Total != 0 {
+		t.Errorf("powermax rows: %d", out.Total)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if latency != 3 || quantile != 2 { // one load: 3 platforms; PowerMax and ONTAP have no stored normals
+		t.Errorf("%d latency and %d median queries, want 3 and 2", latency, quantile)
 	}
 }

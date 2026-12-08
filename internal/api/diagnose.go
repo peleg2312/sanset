@@ -40,9 +40,15 @@ type Diagnosis struct {
 	NotCollected []string
 	// PathsDown counts HBA paths not logged in or not zoned: no I/O, no redundancy.
 	PathsDown int
+	// Flapping notes ports on the VM's paths (or where a logged-out HBA was
+	// last seen) that go up and down: "HBA …01:18 on mds-a1 fc5/8 is flapping: down 5 of last 12 polls".
+	Flapping  []string `json:",omitempty"`
 	Errors    []string
 	SlowMs    float64
 	SlowRatio float64
+
+	vmSeen    bool          // Aria sent latency for this VM in the last day
+	ariaQuiet time.Duration // Aria stale: how long since it last answered (0 = fresh or unknown)
 }
 
 // DiagVM is the VM's own latency.
@@ -214,6 +220,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	groups := map[[2]string]bool{}
 	arrays := map[string]bool{}
 	loggedOut, unzoned := 0, 0
+	flapWhat := map[portKey]string{} // ports to check for flapping, and what is on them
+	var outHBAs []string             // logged out now: checked where they were last seen
 	hbas := map[string]bool{}
 	feName := map[string]string{} // target WWPN -> FE port id
 	for _, p := range d.Paths {
@@ -228,8 +236,10 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		}
 		if p.Switch != "" {
 			hostPorts[portKey{p.Switch, p.SwitchPort, p.Fabric}] = true
+			flapWhat[portKey{p.Switch, p.SwitchPort, p.Fabric}] = "HBA …" + tail(p.WWPN, 5)
 		} else if p.FabricPolled {
 			loggedOut++
+			outHBAs = append(outHBAs, p.WWPN)
 		}
 		if p.Switch != "" && len(p.Targets) == 0 && p.ZonesRead {
 			unzoned++
@@ -237,6 +247,11 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		for _, t := range p.Targets {
 			if t.Switch != "" {
 				arrayPorts[portKey{t.Switch, t.SwitchPort, p.Fabric}] = true
+				what := "array port"
+				if t.FEPort != "" {
+					what = "array port " + t.FEPort
+				}
+				flapWhat[portKey{t.Switch, t.SwitchPort, p.Fabric}] = what
 			}
 			if t.FEPort != "" {
 				fes[feKey{t.Array, t.FEPort}] = true
@@ -255,6 +270,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	vmSel := vi.sel1(d.VC, d.Name)
 	var vNow, vNorm, vPeak, vRead, vReadNorm, vW, vR map[string]float64
 	q.run("max(avg_over_time(sanset_vm_write_latency_ms"+vmSel+"[15m]))", one, &vNow)
+	var vSeen map[string]float64
+	q.run("max(last_over_time(sanset_vm_write_latency_ms"+vmSel+"[1d]))", one, &vSeen)
 	q.run(norm28("max(quantile_over_time(0.5, sanset_vm_write_latency_ms"+vmSel+"[28d]))"), one, &vNorm)
 	q.run("max(max_over_time(sanset_vm_write_latency_ms"+vmSel+"[24h]))", one, &vPeak)
 	q.run("max(avg_over_time(sanset_vm_read_latency_ms"+vmSel+"[15m]))", one, &vRead)
@@ -281,12 +298,32 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		by := "max by (instance, port) "
 		q.run(by+"(avg_over_time(sanset_mds_port_utilization_ratio"+sel+"[15m]))", key, &pUtil)
 		q.run(by+"(max_over_time(sanset_mds_port_utilization_ratio"+sel+"[24h]))", key, &pUtilPk)
-		q.run(by+"(increase(sanset_mds_port_txwait_total"+sel+"[15m]))", key, &pTW)
-		q.run(by+"(max_over_time(increase(sanset_mds_port_txwait_total"+sel+"[15m])[24h:15m]))", key, &pTWPk)
-		q.run(by+"(increase(sanset_mds_port_tx_credit_zero_total"+sel+"[15m]))", key, &pZero)
-		q.run(by+"(increase(sanset_mds_port_credit_loss_total"+sel+"[24h]))", key, &pLoss)
-		q.run(by+"(increase(sanset_mds_port_timeout_discards_total"+sel+"[24h]))", key, &pDisc)
-		q.run(by+"(increase(sanset_mds_port_crc_errors_total"+sel+"[24h]))", key, &pCRC)
+		q.run(by+"("+counterInc("sanset_mds_port_txwait_total", sel, "15m")+")", key, &pTW)
+		q.run(by+"("+counterPeak("sanset_mds_port_txwait_total", sel)+")", key, &pTWPk)
+		q.run(by+"("+counterInc("sanset_mds_port_tx_credit_zero_total", sel, "15m")+")", key, &pZero)
+		q.run(by+"("+counterInc("sanset_mds_port_credit_loss_total", sel, "24h")+")", key, &pLoss)
+		q.run(by+"("+counterInc("sanset_mds_port_timeout_discards_total", sel, "24h")+")", key, &pDisc)
+		q.run(by+"("+counterInc("sanset_mds_port_crc_errors_total", sel, "24h")+")", key, &pCRC)
+	}
+
+	// Flapping: the path's ports, and where logged-out HBAs were last seen.
+	if t != nil && len(outHBAs) > 0 {
+		if last, err := t.LastPorts(ctx, outHBAs); err == nil {
+			for w, lp := range last {
+				flapWhat[portKey{lp[0], lp[1], lp[2]}] = "HBA …" + tail(w, 5) + " (logged out now)"
+			}
+		}
+	}
+	var pFlaps, pDowns map[string]float64
+	if len(flapWhat) > 0 {
+		var sws, pts []string
+		for k := range flapWhat {
+			sws, pts = append(sws, k.sw), append(pts, k.port)
+		}
+		sel := fmt.Sprintf("{instance=~%s,port=~%s}", metricRE(uniq(sws)), metricRE(uniq(pts)))
+		key := func(l map[string]string) string { return l["instance"] + "/" + l["port"] }
+		q.run(fmt.Sprintf(flapChangesQ, sel), key, &pFlaps)
+		q.run(fmt.Sprintf(flapDownQ, sel, sel), key, &pDowns)
 	}
 
 	// Array front end.
@@ -366,6 +403,10 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	out.Errors = uniq(q.errs)
 
 	// VM.
+	out.vmSeen = len(vSeen) > 0
+	if down, since := s.ariaDown(); down && !since.IsZero() {
+		out.ariaQuiet = time.Since(since)
+	}
 	out.VM = DiagVM{WriteNow: ptr(vNow, ""), WriteNormal: ptr(vNorm, ""), WritePeak: ptr(vPeak, ""), ReadNow: ptr(vRead, ""), ReadNormal: ptr(vReadNorm, "")}
 	if len(vW)+len(vR) > 0 {
 		v := vW[""] + vR[""]
@@ -438,7 +479,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		}
 		tw := func(m map[string]float64) *float64 {
 			if v, ok := m[id]; ok {
-				v = v * txwaitTick / window * 100
+				v = min(v*txwaitTick/window*100, 100)
 				return &v
 			}
 			return nil
@@ -582,6 +623,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		out.NotCollected = append(out.NotCollected, "SAN Analytics flow times (ECT, DAL): none of the switches on this VM's paths reports flows for its HBAs.")
 	}
 	out.PathsDown = loggedOut + unzoned
+	out.Flapping = flapNotes(flapWhat, pFlaps, pDowns)
 	if loggedOut > 0 || unzoned > 0 {
 		out.NotCollected = append(out.NotCollected, fmt.Sprintf("%d of the VM's HBA paths are not logged in or not zoned; they carry no I/O and are not in the switch rows.", loggedOut+unzoned))
 	}
@@ -655,6 +697,14 @@ func diagVerdict(d *Diagnosis) Verdict {
 	if vmNow == nil {
 		v.State, v.Title = "nodata", "No latency from Aria for this VM yet"
 		v.Detail = "Without the VM's own latency SANset cannot say whether it is slow. The steps below still show the path."
+		switch {
+		case d.vmSeen && d.ariaQuiet > 0:
+			v.Title = "Aria has sent nothing for " + ageText(d.ariaQuiet.Seconds())
+			v.Detail = "This VM had latency before; Aria stopped sending. SANset cannot say if it is slow now. The array and fabric steps below are live."
+		case d.vmSeen:
+			v.Title = "Aria has sent nothing for this VM for over 15 min"
+			v.Detail = "This VM had latency before. SANset cannot say if it is slow now. The array and fabric steps below are live."
+		}
 	}
 	slow := d.VM.Slow
 
@@ -670,7 +720,12 @@ func diagVerdict(d *Diagnosis) Verdict {
 	// explains the VM when it is slow itself or carries half its latency.
 	_, arraySlow := find("group", resp, "bad", "warn")
 	if arraySlow != nil && arraySlow.State == "warn" && (vmNow == nil || *arraySlow.Now < 0.5**vmNow) {
-		arraySlow = nil
+		// A small share of the VM's latency, unless a bad array part explains it.
+		if it, _ := find("fe", "Busy", "bad"); it == nil {
+			if it, _ := find("pool", "Pool response", "bad"); it == nil {
+				arraySlow = nil
+			}
+		}
 	}
 	if arraySlow != nil && slow {
 		if it, c := findSub("fe", "Busy", "director", "bad"); it != nil {
@@ -793,8 +848,13 @@ func diagVerdict(d *Diagnosis) Verdict {
 	// 5. Host or guest: the VM is slow and the SAN is not.
 	if slow {
 		if _, c := find("vm", "Other VMs on this host", "bad"); c != nil {
-			set("vm", "host-wide", "Many VMs on this host are slow, and the SAN is not",
-				fmt.Sprintf("%s, while the switch ports and the array answer normally. The host itself adds the delay.", c.Note),
+			title, detail := "Many VMs on this host are slow, and the SAN is not",
+				fmt.Sprintf("%s, while the switch ports and the array answer normally. The host itself adds the delay.", c.Note)
+			if h := badHop(d); h != nil { // never "the SAN is not" while a step is bad
+				title = "Many VMs on this host are slow"
+				detail = fmt.Sprintf("%s. %s is off too (%s), but carries little of the VM's latency: most of it is added in the host.", c.Note, h.Layer, hopWhy(h, nil))
+			}
+			set("vm", "host-wide", title, detail,
 				"In esxtop on the host, compare KAVG and QAVG (queued in ESXi) with DAVG (device): high KAVG points at the host's queues.",
 				"Check the HBA driver and firmware, the HBA queue depth and the host's vmkernel log for path or SCSI errors.")
 		}
@@ -827,6 +887,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 	if d.PathsDown > 0 {
 		v.Also = append(v.Also, fmt.Sprintf("%d of its HBA paths carry no I/O (not logged in or not zoned): no redundancy until fixed", d.PathsDown))
 	}
+	v.Also = append(v.Also, d.Flapping...)
 	// Mark hops.
 	for i := range d.Hops {
 		h := &d.Hops[i]
@@ -871,6 +932,35 @@ func diagVerdict(d *Diagnosis) Verdict {
 		}
 	}
 	return v
+}
+
+// flapNotes names the ports among what that flap (more than flapChanges
+// up/down changes in the last hour), sorted.
+func flapNotes(what map[portKey]string, flaps, downs map[string]float64) []string {
+	var out []string
+	for k, w := range what {
+		id := k.sw + "/" + k.port
+		if flaps[id] > flapChanges {
+			out = append(out, fmt.Sprintf("%s on %s %s is flapping: down %d of last %d polls; I/O fails over each time", w, k.sw, k.port, int(downs[id]), flapPolls))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// badHop is the first SAN step (not the VM itself) with a bad check.
+func badHop(d *Diagnosis) *DiagHop {
+	for i := range d.Hops {
+		if d.Hops[i].Key == "vm" {
+			continue
+		}
+		for _, it := range d.Hops[i].Items {
+			if it.Status == "bad" || worst(it.Checks) == "bad" {
+				return &d.Hops[i]
+			}
+		}
+	}
+	return nil
 }
 
 func findCheck(it *DiagItem, label string) *Check {

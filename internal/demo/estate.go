@@ -126,6 +126,7 @@ type PortInfo struct {
 	CreditLoss           float64 // credit-loss recoveries in the last 24 h
 	RxDBm                float64 // SFP Rx power 7 days ago (0 = no optic: port channels)
 	RxDrop               float64 // dB lost since then, steadily
+	Flaps, DownPolls     float64 // up/down changes and polls seen down in the last hour (flapping)
 }
 
 // SRPInfo is one PowerMax pool for the capacity page.
@@ -646,6 +647,15 @@ func (e *Estate) hotspots(portOf map[string]int) {
 	exp := map[string]*kuparashit.Export{}
 	for _, x := range e.Exports {
 		exp[x.VC] = x
+	}
+	// Flapping: the fault host's fabric A HBA (its B HBA is logged out) goes
+	// up and down: down 5 of the last 12 polls.
+	for _, x := range e.Exports {
+		for _, w := range x.ESX[faultHost].PWWNs {
+			if pi, ok := portOf[w]; ok && e.Ports[pi].Fabric == "A" {
+				e.Ports[pi].Flaps, e.Ports[pi].DownPolls = 8, 5
+			}
+		}
 	}
 	add := func(vm, cause, story string) *VMInfo {
 		i, ok := vmIdx[vm]

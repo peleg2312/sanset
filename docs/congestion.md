@@ -16,6 +16,10 @@ From `show interface counters detailed`, every 5 minutes (docs/mds.md):
   by RxWait, and the page says so.
 - Utilization, credit loss recoveries and timeout discards, as before.
 
+Counters are read as plausible 15-minute steps. A step larger than the port can count (TxWait over the
+window, more than one credit loss a second, more discards than its buffers hold) is a reset or a counter's
+first sample, not traffic: it counts as 0. 24-hour totals add the steps. Percentages stop at 100%.
+
 ## Rules
 
 Waiting counts from the TxWait warning level in Settings (1% of the time).

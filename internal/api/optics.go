@@ -103,7 +103,7 @@ func (s *Server) loadOptics(ctx context.Context, t *topology.Snapshot) (*opticsR
 		func() { o.txWarn, e[6] = s.instant(ctx, last("sanset_mds_sfp_tx_power_warn_low_dbm"), key) },
 		func() { o.txAlarm, e[7] = s.instant(ctx, last("sanset_mds_sfp_tx_power_alarm_low_dbm"), key) },
 		func() {
-			o.crc, e[8] = s.instant(ctx, "max by (instance, port) (increase(sanset_mds_port_crc_errors_total[24h]))", key)
+			o.crc, e[8] = s.instant(ctx, "max by (instance, port) ("+counterInc("sanset_mds_port_crc_errors_total", "", "24h")+")", key)
 		},
 	)
 	out := classifyOptics(ports, o, config.OpticDropDB)

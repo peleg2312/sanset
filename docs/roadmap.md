@@ -19,6 +19,10 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 | 6 | Impact: PowerFlex SDS or gateway down | PowerFlex VMs have no maintenance answer |
 | 8 | NetApp FC LIF WWPNs from Harvest | LIF to cluster link now comes from LUNs on the same HBA |
 
+| 13 | `/api/vms/{vc}/{name}/hops` and the slow-VM list: read stored normals, not 28-day queries | 1-2.4 s cold on a bad day |
+| 14 | A late Unisphere keeps its groups' rows as "as of", like Aria | Rows still drop after 15 min |
+| 15 | Staleness per Aria instance, not all Aria at once | One Aria down marks every VM count stale |
+
 ## Later
 
 - Morning brief (the daily report covers most of it).
@@ -27,6 +31,11 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 - PowerMax write pending and SRDF/S cost in the slow-VM diagnosis; ESXi DAVG/KAVG.
 
 ## Done
+
+- 2026-12-08, PR 72 (bad-day audit): Home has one row per root cause (busy array, PowerFlex pool, ONTAP aggregate,
+  slow-drain ports). No false green while Aria is down. Report covers every platform. MDS counter resets clamped.
+  Verdicts: a bad array-side fault wins once its volume is off normal. Ask answers same-named VMs per vCenter,
+  "what is wrong now" and "is the fabric ok". Flapping ports named. Heatmap warm.
 
 - 2026-12-08, NetApp and PowerFlex listing, ONTAP snapshots, I/O size:
   - #7 Every ONTAP LUN and PowerFlex volume has a LUN row, also those no ESXi host sees (kind `no_host`,

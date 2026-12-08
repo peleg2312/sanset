@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/auth"
@@ -72,6 +73,7 @@ type Server struct {
 	pageCache   snapCache[any]
 	hopsCache   cache[*HopHealth]
 	estateCache cache[*Estate]
+	lastSlow    atomic.Pointer[lastSlowVMs] // slow VMs last read with Aria fresh (estate.go)
 	// estate-wide VM metric maps for sorting the VM list by latency or IOPS
 	vmMetricCache cache[map[string]float64]
 	vmSortCache   cache[[]topology.VMKey] // VM names in metric order, per filter

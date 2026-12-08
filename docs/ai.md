@@ -105,8 +105,11 @@ and nothing else new.
 
 Without `base_url` (and in the browser demo) nothing breaks: Ask answers the
 common questions itself (why is this VM slow, what is slow now, what breaks if
-I reboot X, which pools fill up, what can I reclaim) by picking the tool from
-the question's words. If the model fails or times out, the answer
+I reboot X, which pools fill up, what can I reclaim, what is wrong right now,
+is the fabric OK) by picking the tool from the question's words. "What is
+wrong" ranks problems as Home does. "Fabric" lists congestion culprits, ports
+flapping or down and failing switch checks. A VM name in several vCenters gets
+one answer per vCenter, slow first; name the vCenter to ask about one. If the model fails or times out, the answer
 falls back to the same basic answer and says why.
 
 Guardrails: the model gets only read-only tools; tool output is marked as data

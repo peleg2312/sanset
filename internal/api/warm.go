@@ -27,6 +27,9 @@ var warmPaths = []string{
 	"/api/report",
 	"/api/vms?sort=-iops&limit=50",
 	"/api/vms?sort=-lat&limit=50",
+	"/api/heatmap", // one answer per range serves every platform and array filter
+	"/api/heatmap?range=7d",
+	"/api/heatmap?range=30d",
 }
 
 // Warm timing: after every topology swap, and every 5 minutes at 90 s past

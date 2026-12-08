@@ -1,12 +1,13 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, issueText, latState, ms, num, ratio, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Problems as ProblemsResp, type Sources, type Summary, POOL_FULL } from "../api";
+import { api, arrayLabel, fmtTime, issueText, latState, ms, num, ratio, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Problems as ProblemsResp, type Sources, type Summary, POOL_FULL } from "../api";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
 import { ChangeList } from "../components/ChangeList";
 import { ageText, useFreshness } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { causeSev } from "../components/Causes";
 import "./home.css";
 
 const enc = encodeURIComponent;
@@ -59,13 +60,14 @@ function Treemap({ e }: { e: Estate }) {
     <>
       <div className="hm-arrs">
         {shown.map((a) => {
-          const st = a.SlowGroups > 0 ? "crit" : drift(a) ? "warn" : "";
+          // Red for a saturated front end (the array is the cause); amber for slow groups of their own or drift.
+          const st = a.Cause === "director" ? "crit" : drift(a) ? "warn" : "";
           const o = old(a.Array);
           return (
             // An off-normal tile opens its worst storage group's LUNs (as Also off normal does); a calm one the heatmap.
-            <Link key={a.Array} className={`hm-arr ${st}${o ? " old" : ""}`} to={st && a.Worst ? `/luns?group=${enc(`${a.Array}/${a.Worst}`)}` : "/heatmap"}
-              title={`${o ? `Stale: numbers ${ageText(o.AgeSeconds ?? 0)} old (${o.Name}). ` : ""}${a.Groups} storage groups, worst ${a.Worst} at ${ms(a.WorstNow)}${st ? `, ${ratio(a.Ratio)} normal` : ""}`}>
-              <span className="hm-arr-t"><b>{arrayLabel(a.Array)}</b>{st && <em>{ratio(a.Ratio)}</em>}</span>
+            <Link key={a.Array} className={`hm-arr ${st}${o ? " old" : ""}`} to={st === "crit" ? "/neighbours" : st && a.Worst ? `/luns?group=${enc(`${a.Array}/${a.Worst}`)}` : "/heatmap"}
+              title={`${o ? `Stale: numbers ${ageText(o.AgeSeconds ?? 0)} old (${o.Name}). ` : ""}${st === "crit" ? `Front end ${Math.round(a.Busy ?? 0)}% busy, ${a.SlowGroups} slow groups. ` : ""}${a.Groups} storage groups, worst ${a.Worst} at ${ms(a.WorstNow)}${st ? `, ${ratio(a.Ratio)} normal` : ""}`}>
+              <span className="hm-arr-t"><b>{arrayLabel(a.Array)}</b>{st === "crit" ? <em>FE {Math.round(a.Busy ?? 0)}%</em> : st && <em>{ratio(a.Ratio)}</em>}</span>
               <span className="hm-arr-s">{kilo(a.IOPS)} IOPS{st && <span className="note"> · {a.Worst}</span>}</span>
               <i className="hm-arr-bar" aria-hidden="true"><i style={{ width: `${Math.max(2, (a.IOPS / max) * 100)}%` }} /></i>
             </Link>
@@ -105,7 +107,7 @@ function Reveal({ open, id, children }: { open: boolean; id?: string; children: 
 }
 
 // tip: the row's tooltip, on the li, since the stretched title link covers the row.
-type Prob = { key: string; tip?: string; s: "crit" | "warn"; title: ReactNode; sub?: ReactNode; to: string; count?: number; right?: string; detail?: ReactNode };
+type Prob = { key: string; pin?: boolean; tip?: string; s: "crit" | "warn"; title: ReactNode; sub?: ReactNode; to: string; count?: number; right?: string; detail?: ReactNode };
 
 function ProbRow({ p }: { p: Prob }) {
   const [open, setOpen] = useState(false);
@@ -174,19 +176,60 @@ export function Home() {
   const iss = s.Issues ?? {};
   const e = est.data;
   const arrays = e?.Arrays ?? [];
+  // Arrays by root cause: a saturated front end is the array's problem; lone slow groups are their own.
+  const busyArrays = arrays.filter((a) => a.Cause === "director").length;
   const slowArrays = arrays.filter((a) => a.SlowGroups > 0).length;
 
-  // Open problems: one row per slow storage group; every host-side cause folds into one row.
+  // Open problems: one row per root cause (a busy front end, a PowerFlex pool, an ONTAP aggregate, slow-drain
+  // ports, an array's slow groups, a lone group); every host-side cause folds into one row.
   const rows: Prob[] = [];
   const causes = e?.Causes ?? [];
-  for (const c of causes.filter((c) => c.Kind === "group")) {
-    const crit = latState(c.Now, c.Normal, e!.SlowMs, e!.SlowRatio) === "crit";
+  // Aria down: slow VM counts are the last known ones (or not known); storage rows stand on their own.
+  const asOf = e?.VMsAsOf ? fmtTime(e.VMsAsOf) : "";
+  const vmsNote = e?.VMsUnknown ? "Aria down" : asOf ? `as of ${asOf}, Aria down` : "";
+  for (const c of causes.filter((c) => c.Kind !== "host")) {
+    const vms = Math.max(c.VMsOn ?? 0, c.Count);
+    const n = c.Objects ?? 1;
+    const worst = c.Members?.[0];
+    const lat = c.Now != null ? `${ms(c.Now)}${c.Normal ? `, ${ratio(c.Now / c.Normal)} normal` : ""}` : "";
+    let title: ReactNode, sub: ReactNode, to: string;
+    switch (c.Kind) {
+      case "director":
+        title = <b>{arrayLabel(c.Array)}: FE directors {Math.round(c.Busy ?? 0)}% busy</b>;
+        sub = `${n} slow group${n === 1 ? "" : "s"} on ${(c.Items ?? []).slice(0, 3).join(", ")}`;
+        to = "/neighbours";
+        break;
+      case "array":
+        title = <b>{arrayLabel(c.Array)}: {n} storage groups slow</b>;
+        sub = worst ? `worst ${worst}, ${lat}` : lat;
+        to = `/luns?slow=1&array=${enc(c.Array)}`;
+        break;
+      case "pool":
+        title = <b>PowerFlex {c.Array}, pool {c.Group}{c.Rebuilding ? ": rebuilding" : ""}</b>;
+        sub = `${n} volume${n === 1 ? "" : "s"} slow, ${lat}`;
+        to = `/heatmap?platform=powerflex&array=${enc(c.Array)}`;
+        break;
+      case "aggr":
+        title = <b>NetApp {c.Array}{c.Group ? `, ${c.Group}` : ""}</b>;
+        sub = `${n} volume${n === 1 ? "" : "s"} slow, ${lat}`;
+        to = `/heatmap?platform=ontap&array=${enc(c.Array)}`;
+        break;
+      case "fabric":
+        title = <b>{c.Group === "slow-drain" ? "Slow drain" : "Host links near line rate"} on {n} switch port{n === 1 ? "" : "s"}</b>;
+        sub = `${num(c.Hosts ?? 0)} host${c.Hosts === 1 ? "" : "s"} behind them`;
+        to = "/congestion";
+        break;
+      default:
+        title = <b>{c.Group}, {arrayLabel(c.Array)}</b>;
+        sub = lat;
+        to = `/luns?group=${enc(`${c.Array}/${c.Group}`)}`;
+    }
     rows.push({
-      key: c.Key, s: crit ? "crit" : "warn", count: c.Count, right: `${num(c.Count)} VM${c.Count === 1 ? "" : "s"}`,
-      title: <b>{c.Group}, {arrayLabel(c.Array)}</b>, tip: `Write latency ${ms(c.Now)}, normal ${ms(c.Normal)}`,
-      sub: <>{ms(c.Now)}{c.Normal ? `, ${ratio((c.Now ?? 0) / c.Normal)} normal` : ""}</>,
-      // The row opens the slow-VM list cut to this group's VMs, not one arbitrary VM.
-      to: `/vms?slow=1&cause=${enc(c.Key)}`,
+      key: c.Key, s: causeSev(c, e!), count: vms, right: `${num(vms)} VM${vms === 1 ? "" : "s"}`, title, sub,
+      tip: `${num(c.VMsOn ?? 0)} VMs on it${vmsNote ? "" : `, ${num(c.Count)} slow now`}`,
+      // With slow VMs, the row opens the slow-VM list cut to this cause; else the page that shows it.
+      to: c.Count > 0 && !vmsNote ? `/vms?slow=1&cause=${enc(c.Key)}` : to,
+      detail: c.Kind !== "group" && (c.Members?.length ?? 0) > 1 ? c.Members!.map((m) => <span key={m} className="chip">{m}</span>) : undefined,
     });
   }
   const hostSide = causes.filter((c) => c.Kind === "host").sort((a, b) => b.Count - a.Count);
@@ -196,7 +239,7 @@ export function Home() {
     const hosts = e?.HostSideHosts ?? hostSide.length;
     rows.push({
       key: "host-side", s: "warn", count: vms, right: `${num(vms)} VMs`,
-      title: <b>Host side on {num(hosts)} host{hosts > 1 ? "s" : ""}</b>, sub: "VMs slow, storage normal",
+      title: <b>Host side on {num(hosts)} host{hosts > 1 ? "s" : ""}</b>, sub: `VMs slow, storage normal${vmsNote ? `, ${vmsNote}` : ""}`,
       to: "/vms?slow=1",
       detail: hostSide.map((c) => {
         const vc = (c.VMs ?? [])[0]?.split("/")[0];
@@ -210,7 +253,7 @@ export function Home() {
   if (iss.single_fabric) add({ key: "single", s: "warn", count: iss.single_fabric, right: `${num(iss.single_fabric)} VMs`, title: <>Storage on one fabric only</>, to: "/vms?problems=1" });
   if (iss.hba_not_zoned) add({ key: "hba-zone", s: "warn", title: <>{num(iss.hba_not_zoned)} HBA{iss.hba_not_zoned > 1 ? "s" : ""} logged in but in no active zone</>, to: "/fabric" });
   for (const x of (src.data?.Sources ?? []).filter((x) => x.Status === "late" || x.Status === "failing")) {
-    add({ key: `src-${x.Name}`, s: x.Status === "failing" ? "crit" : "warn", title: <>Source {x.Name} is {x.Status}</>,
+    add({ key: `src-${x.Name}`, pin: true, s: x.Status === "failing" ? "crit" : "warn", title: <>Source {x.Name} is {x.Status}</>,
       // Age in the app's own words ("21 min"), not the collector's "21m"; the raw reason stays in the tooltip.
       tip: x.Why || undefined, sub: x.LastSuccess ? `last data ${ageText(Math.max(0, Date.now() / 1000 - x.LastSuccess))} ago` : "no data yet", to: `/sources?open=${enc(x.Type)}` });
   }
@@ -224,12 +267,14 @@ export function Home() {
   }
   // By impact: VMs affected, doubled for critical; a critical problem with no VM count (HBA, source) weighs as 100 VMs.
   const impact = (p: Prob) => (p.count ?? (p.s === "crit" ? 100 : 0)) * (p.s === "crit" ? 2 : 1);
-  rows.sort((a, b) => impact(b) - impact(a));
+  // Late or failing sources lead: every number below them may be old.
+  rows.sort((a, b) => Number(!!b.pin) - Number(!!a.pin) || impact(b) - impact(a));
 
   // Off normal now leaves out storage groups already listed as open problems, so no row shows twice.
-  const inProblems = new Set(causes.filter((c) => c.Kind === "group").map((c) => `${c.Array}|${c.Group}`));
+  const offKind: Partial<Record<string, string>> = { group: "sg", array: "sg", director: "sg", pool: "pflex", aggr: "ontap" };
+  const inProblems = new Set(causes.flatMap((c) => (c.Kind === "group" ? [c.Group] : c.Members ?? []).map((m) => `${offKind[c.Kind]}|${c.Array}|${m}`)));
   const offAll = ins.data?.OffNormal ?? [];
-  const off = offAll.filter((o) => !(o.Kind === "sg" && inProblems.has(`${o.System}|${o.ID}`)));
+  const off = offAll.filter((o) => !inProblems.has(`${o.Kind}|${o.System}|${o.ID}`));
   const offMore = Math.max(0, (ins.data?.OffNormalTotal ?? 0) - (offAll.length - off.length) - Math.min(TOP, off.length));
 
   const risks = Object.entries(iss).filter(([kind]) => !asProblem.includes(kind)).sort((a, b) => b[1] - a[1]);
@@ -243,8 +288,11 @@ export function Home() {
   // [link, number, label, tone, tooltip]. One line at 1440; below that a clean two-row grid (see home.css).
   const strip: [string, ReactNode, string, string?, string?][] = [
     // Red goes on the slow count, not the array total.
-    slowArrays ? ["/heatmap", num(slowArrays), `of ${num(arrays.length)} arrays slow`, "crit"] : ["/heatmap", arrays.length ? num(arrays.length) : "–", arrays.length ? "arrays, all normal" : "arrays", "em"],
-    ["/vms?slow=1", num(e?.SlowTotal ?? 0), "VMs slow", e?.SlowTotal ? "crit" : "em"],
+    busyArrays ? ["/neighbours", num(busyArrays), `of ${num(arrays.length)} arrays with a busy front end`, "crit"]
+      : slowArrays ? ["/heatmap", num(slowArrays), `of ${num(arrays.length)} arrays with slow groups`, "warn"]
+      : ["/heatmap", arrays.length ? num(arrays.length) : "–", arrays.length ? "arrays, all normal" : "arrays", "em"],
+    e?.VMsUnknown ? ["/sources", "?", "VMs slow: Aria down", "warn", "No slow VM numbers since Aria stopped"]
+      : ["/vms?slow=1", num(e?.SlowTotal ?? 0), asOf ? `VMs slow as of ${asOf}` : "VMs slow", e?.SlowTotal ? "crit" : asOf ? "warn" : "em", asOf ? "Last known: Aria is down" : undefined],
     ["/vms", num(s.VMs), "VMs", undefined, `${num(s.VCenters)} vCenters`],
     ["/vms?view=hosts", num(s.Hosts), "hosts", undefined, `${num(s.Clusters)} clusters`],
     ["/luns", num(s.LUNs), "LUNs"],

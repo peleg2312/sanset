@@ -128,7 +128,7 @@ func TestMCP(t *testing.T) {
 		{"estate_summary", `{}`}, {"slow_now", `{"limit":5}`}, {"insights", `{}`}, {"vm", `{"name":"ora-prod-db71"}`},
 		{"list_vms", `{"sort":"-lat","limit":5}`}, {"list_luns", `{"kind":"orphan","limit":5}`}, {"fabric_health", `{}`},
 		{"impact", `{"kind":"fabric","value":"B","limit":5}`}, {"capacity", `{"limit":5}`}, {"capacity_by_owner", `{"limit":5}`},
-		{"capacity_by_owner", `{"view":"groups","limit":5}`}, {"reclaim", `{"limit":5}`}, {"openshift_volumes", `{}`}, {"sources", `{}`},
+		{"capacity_by_owner", `{"view":"groups","limit":5}`}, {"reclaim", `{"limit":5}`}, {"openshift_volumes", `{}`}, {"sources", `{}`}, {"problems", `{}`},
 	} {
 		_, res := rpc(t, h, tok, `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"`+c.tool+`","arguments":`+c.args+`}}`)
 		if txt, isErr := toolText(t, res); isErr || len(txt) < 10 || len(txt) > maxToolBytes+200 {
@@ -184,6 +184,8 @@ func TestAssistantWithoutModel(t *testing.T) {
 		{"What breaks if I reboot fabric B?", "impact", "fabric B"},
 		{"Which pools fill up soon?", "insights", "pool"},
 		{"Can I remove LUNs nobody uses?", "reclaim", "Reclaim page"},
+		{"What is wrong right now?", "slow_now", "worst first (as on Home)"},
+		{"Is the fabric ok?", "fabric_congestion", "The fabric is not OK"},
 	} {
 		var a askResp
 		if code := post(t, h, "/api/ai/ask", askReq{Question: c.q}, &a); code != 200 || a.By != "sanset" ||

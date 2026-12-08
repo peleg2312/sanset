@@ -577,11 +577,15 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 		return
 	}
 	vmNow := d.VM.WriteNow
+	// carries: the volume is slow itself or holds half the VM's latency.
+	// A bad array-side cause (rebuild, slow disk, queue full) only needs the
+	// volume off its normal: the rest of the VM's latency may sit elsewhere,
+	// but the array's fault is still real and named first.
 	carries := func(c *Check) bool {
 		return c != nil && (c.State == "bad" || vmNow == nil || *c.Now >= 0.5**vmNow)
 	}
 	// PowerFlex.
-	if it, c := find("pf-volume", "Write latency", "bad", "warn"); it != nil && carries(c) {
+	if it, c := find("pf-volume", "Write latency", "bad", "warn"); it != nil {
 		if p, r := find("pf-pool", "Rebuild traffic", "bad"); p != nil {
 			set("pf-pool", "pf-rebuild", fmt.Sprintf("PowerFlex is rebuilding data in pool %s", p.Name),
 				fmt.Sprintf("The pool is rebuilding at %s after a disk or node failure. Rebuild uses the same disks and network as the VMs, so volume %s answers in %s instead of %s.", valText(r.Now, "MB/s"), it.Name, msText(c.Now), msText(c.Normal)),
@@ -609,6 +613,9 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 				"If it is failing, take it out of the pool; PowerFlex rebuilds its data on the others.")
 			return
 		}
+		if !carries(c) {
+			goto ontap
+		}
 		if p, r := find("pf-pool", "IOPS", "warn"); p != nil {
 			set("pf-pool", "pf-pool-load", fmt.Sprintf("PowerFlex pool %s is busier than usual", p.Name),
 				fmt.Sprintf("The pool's IOPS is %s. No rebuild or slow disk, so the pool is serving more than usual.", r.Note),
@@ -631,8 +638,9 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 			"Check SDS CPU and memory, and data role-switching (Dell KB 000450312).")
 		return
 	}
+ontap:
 	// ONTAP.
-	if it, c := find("na-lun", "Write latency", "bad", "warn"); it != nil && carries(c) {
+	if it, c := find("na-lun", "Write latency", "bad", "warn"); it != nil {
 		if n, fc := find("na-node", "FC target port queue full", "bad"); n != nil {
 			set("na-node", "na-fcp-port", fmt.Sprintf("NetApp node %s's FC target port is out of command slots", n.Name),
 				fmt.Sprintf("Its FC port %s ran out of command slots %s times a second, so ONTAP answered queue full and the hosts held their I/O back. The LUN, node and disks are not the limit.", strings.SplitN(strings.TrimPrefix(fc.Note, "port "), ":", 2)[0], num(fc.Now)),
@@ -715,6 +723,9 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 			set("na-lun", "na-indirect", "NetApp I/O takes the indirect path through the partner node",
 				fmt.Sprintf("%s of the LUN's I/O arrives on the node that does not own it and crosses the cluster interconnect.", pctText(lc.Now)),
 				"Check the ESXi path policy uses the active-optimised paths (ALUA).")
+			return
+		}
+		if !carries(c) {
 			return
 		}
 		if l, lc := find("na-lun", "IOPS", "warn"); l != nil {

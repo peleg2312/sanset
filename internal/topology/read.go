@@ -21,6 +21,7 @@ type Snapshot struct {
 	holdings []Holding             // cached, as reclaim
 	appGraph *AppGraph             // cached, as reclaim
 	sgPorts  map[GroupKey][]string // cached, as reclaim
+	devMap   *DeviceMap            // cached, as reclaim
 	ocp      atomic.Int32          // cached: 0 not read yet, 1 no OpenShift inventory in the build, 2 some
 
 	swMu     sync.Mutex

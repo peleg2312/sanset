@@ -3,6 +3,7 @@ package metrics
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -36,6 +37,9 @@ func TestGapChecker(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	var logs strings.Builder
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	var refill time.Time
 	g := &GapChecker{Q: &VMClient{URL: srv.URL}, Checks: []GapCheck{{Source: "aria", Instance: "aria-dc1", Metric: "sanset_vm_read_latency_ms", By: "aria_id", Refill: func(t time.Time) { refill = t }}}}
 	res := g.Run(context.Background(), now)
@@ -53,6 +57,10 @@ func TestGapChecker(t *testing.T) {
 	refill = time.Time{}
 	if r2 := g.Run(context.Background(), now)[0]; len(r2.Gaps) != 2 || !r2.Refilled.IsZero() || !refill.IsZero() {
 		t.Errorf("repeated refill for a permanent gap: %+v", r2)
+	}
+	// Logged once: a hole that cannot be refilled does not warn every 5 minutes.
+	if n := strings.Count(logs.String(), "gaps found"); n != 1 {
+		t.Errorf("logged %d times, want once:\n%s", n, logs.String())
 	}
 	// Objects, not series: a VM whose labels change (vc added) counts once.
 	if !strings.Contains(gotQuery, `count(count by (aria_id) (count_over_time(sanset_vm_read_latency_ms{instance="aria-dc1"}[300s])))`) {

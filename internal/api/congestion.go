@@ -17,6 +17,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -88,17 +89,23 @@ func (s *Server) loadCongestion(ctx context.Context, t *topology.Snapshot) (*con
 	var e [6]error
 	by := "max by (instance, port) "
 	parallel(
-		func() { c.txw, e[0] = s.instant(ctx, by+"(increase(sanset_mds_port_txwait_total[15m]))", key) },
-		func() { c.rxw, e[1] = s.instant(ctx, by+"(increase(sanset_mds_port_rxwait_total[15m]))", key) },
+		func() {
+			c.txw, e[0] = s.instant(ctx, by+"("+counterInc("sanset_mds_port_txwait_total", "", "15m")+")", key)
+		},
+		func() {
+			c.rxw, e[1] = s.instant(ctx, by+"("+counterInc("sanset_mds_port_rxwait_total", "", "15m")+")", key)
+		},
 		func() {
 			c.util, e[2] = s.instant(ctx, by+"(avg_over_time(sanset_mds_port_utilization_ratio[15m]))", key)
 		},
-		func() { c.loss, e[3] = s.instant(ctx, by+"(increase(sanset_mds_port_credit_loss_total[24h]))", key) },
 		func() {
-			c.disc, e[4] = s.instant(ctx, by+"(increase(sanset_mds_port_timeout_discards_total[24h]))", key)
+			c.loss, e[3] = s.instant(ctx, by+"("+counterInc("sanset_mds_port_credit_loss_total", "", "24h")+")", key)
 		},
 		func() {
-			c.txwPk, e[5] = s.instant(ctx, by+"(max_over_time(increase(sanset_mds_port_txwait_total[15m])[24h:15m]))", key)
+			c.disc, e[4] = s.instant(ctx, by+"("+counterInc("sanset_mds_port_timeout_discards_total", "", "24h")+")", key)
+		},
+		func() {
+			c.txwPk, e[5] = s.instant(ctx, by+"("+counterPeak("sanset_mds_port_txwait_total", "")+")", key)
 		},
 	)
 	out := classifyCongestion(ports, c, lim().TxWaitWarn, lim().PortWarn/100, lim().PortBad/100)
@@ -110,8 +117,47 @@ func (s *Server) loadCongestion(ctx context.Context, t *topology.Snapshot) (*con
 	return out, nil
 }
 
-// ticksPct turns TxWait/RxWait ticks (2.5 µs) over 15 minutes into % of the time.
-func ticksPct(ticks float64) float64 { return round2(ticks * 2.5e-6 / 900 * 100) }
+// ticksPct turns TxWait/RxWait ticks (2.5 µs) over 15 minutes into % of
+// the time, at most 100.
+func ticksPct(ticks float64) float64 { return round2(min(ticks*2.5e-6/900*100, 100)) }
+
+// counterPerSec is the most a port can count per second, per MDS counter:
+// TxWait/RxWait tick every 2.5 µs; a credit-loss recovery takes at least a
+// second; timeout discards are frames held past 500 ms, so at most the
+// port's buffers (a few thousand frames) twice a second; frames and errors
+// at most a 64G link's frame rate. A 15-minute step past this is not
+// traffic: the counter was reset or the series just appeared and its first
+// sample was counted from 0 (2.99 million credit losses in one step).
+var counterPerSec = map[string]float64{
+	"sanset_mds_port_txwait_total":           1 / 2.5e-6,
+	"sanset_mds_port_rxwait_total":           1 / 2.5e-6,
+	"sanset_mds_port_credit_loss_total":      1,
+	"sanset_mds_port_timeout_discards_total": 20000,
+	"sanset_mds_port_tx_credit_zero_total":   4e6,
+	"sanset_mds_port_crc_errors_total":       4e6,
+}
+
+// counterStep is the 15-minute increase of an MDS counter, left out where
+// it is implausible. sel is a label selector ("{...}" or "").
+func counterStep(metric, sel string) string {
+	// Twice the window: the increase also spans the sample before it.
+	return fmt.Sprintf("(increase(%s%s[15m]) <= %g)", metric, sel, counterPerSec[metric]*1800)
+}
+
+// counterInc is a counter's increase over win ("15m", "1h", "24h"): the sum
+// of its plausible 15-minute steps, so one reset or first sample cannot
+// count as millions of events.
+func counterInc(metric, sel, win string) string {
+	if win == "15m" {
+		return counterStep(metric, sel)
+	}
+	return fmt.Sprintf("sum_over_time(%s[%s:15m])", counterStep(metric, sel), win)
+}
+
+// counterPeak is a counter's worst plausible 15 minutes in the last 24 hours.
+func counterPeak(metric, sel string) string {
+	return fmt.Sprintf("max_over_time(%s[24h:15m])", counterStep(metric, sel))
+}
 
 func portKind(p topology.FabricPort) string {
 	m := strings.ToUpper(p.Mode)

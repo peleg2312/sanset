@@ -41,7 +41,8 @@ type ReportCount struct {
 	Label string
 	N     float64
 	Unit  string `json:",omitempty"` // "" = a count; "TB", "GB"
-	Level string // crit | warn | ok | info
+	Text  string `json:",omitempty"` // shown instead of N: "500+", "unknown"
+	Level string // crit | warn | ok | info | unknown (the source is down)
 	head  bool   // also shown in the headline
 }
 
@@ -131,14 +132,15 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, rep)
 }
 
-// loadReportCached keeps each day's report 10 minutes per snapshot.
+// loadReportCached keeps each day's report 10 minutes per snapshot and per
+// set of stale sources: a source that stops or comes back rebuilds it at once.
 func (s *Server) loadReportCached(day reportDay) (*Report, error) {
 	t, err := s.Snaps.Get()
 	if err != nil {
 		return nil, err
 	}
 	sha, _ := s.Snaps.Info()
-	return s.reportCache.getTTL(day.Date+"|"+sha, reportTTL, func() (*Report, error) {
+	return s.reportCache.getTTL(day.Date+"|"+sha+"|"+s.freshSig(), reportTTL, func() (*Report, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		return s.loadReport(ctx, t, sha, day), nil
@@ -218,11 +220,7 @@ func (s *Server) loadReport(ctx context.Context, t *topology.Snapshot, sha strin
 		jobs = append(jobs,
 			func() { in.fresh, in.freshErr = s.loadFreshness() },
 			func() {
-				in.est, in.estErr = s.estateCache.get("estate", func() (*Estate, error) {
-					c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-					defer cancel()
-					return s.loadEstate(c, t)
-				})
+				in.est, in.estErr = s.estateFor(t)
 			},
 			func() {
 				in.cong, in.congErr = s.congCache.get(sha, func() (*congestionResp, error) {
@@ -366,9 +364,6 @@ func (s *Server) loadSlowPeaks(ctx context.Context, t *topology.Snapshot, end ti
 	sort.Slice(cand, func(i, j int) bool {
 		return vPk[cand[i]] > vPk[cand[j]] || vPk[cand[i]] == vPk[cand[j]] && cand[i] < cand[j]
 	})
-	if len(cand) > 500 {
-		cand, out.Capped = cand[:500], true
-	}
 	vNorm := map[string]float64{}
 	need := cand // VMs whose normal is read live
 	if recent && len(cand) > 0 {
@@ -380,6 +375,10 @@ func (s *Server) loadSlowPeaks(ctx context.Context, t *topology.Snapshot, end ti
 			}
 			need = nil // VMs without a stored normal are new: the limit alone, as on Home
 		}
+	}
+	// Live normals are dear: only for the 500 worst (the count then reads "500+").
+	if len(need) > 500 {
+		need, cand, out.Capped = need[:500], cand[:500], true
 	}
 	if len(need) > 0 {
 		live, err := s.instantAt(ctx, norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+vi.sel(need)+"[28d]))"), end, vmKeyOf)
@@ -484,7 +483,7 @@ func buildReport(in *reportIn, now time.Time) *Report {
 		for _, c := range sec.Counts {
 			if c.head {
 				rep.Headline = append(rep.Headline, c)
-				if c.N > 0 && (c.Level == "crit" || c.Level == "warn") {
+				if c.Level == "unknown" || c.N > 0 && (c.Level == "crit" || c.Level == "warn") {
 					rep.Problems++
 				}
 			}
@@ -546,7 +545,11 @@ func slowSection(in *reportIn) ReportSection {
 		} else {
 			sec.Counts = append(sec.Counts,
 				ReportCount{Label: "Storage groups slow now", N: float64(len(in.est.Groups)), Level: level(float64(len(in.est.Groups)), "crit"), head: true},
-				ReportCount{Label: "VMs slow now", N: float64(in.est.SlowTotal), Level: level(float64(in.est.SlowTotal), "crit"), head: true})
+				vmsSlowNow(in.est))
+			sec.Counts = append(sec.Counts, platformCounts(in.est)...)
+			if tb, ok := causesTable(in.est); ok {
+				sec.Tables = append(sec.Tables, tb)
+			}
 			if len(in.est.Groups) > 0 {
 				tb := ReportTable{Title: "Slow storage groups now", Cols: []string{"Array", "Storage group", "Write now", "Normal", "IOPS"},
 					Total: len(in.est.Groups), Link: "/luns?slow=1"}
@@ -566,10 +569,7 @@ func slowSection(in *reportIn) ReportSection {
 					causes[c.Key] = c
 				}
 				for _, v := range in.est.Slow[:min(reportTop, len(in.est.Slow))] {
-					cause := "host or fabric"
-					if c := causes[v.Cause]; c.Kind == "group" {
-						cause = "storage group " + c.Group + " on " + c.Array // names repeat across arrays
-					}
+					cause := causeText(causes[v.Cause]) // with the array: group names repeat across arrays
 					tb.Rows = append(tb.Rows, []string{v.Name, v.Host, msp(v.Now), msp(v.Normal), cause})
 					tb.Links = append(tb.Links, vmLink(v.VC, v.Name))
 				}
@@ -586,9 +586,12 @@ func slowSection(in *reportIn) ReportSection {
 		notes = append(notes, "Over the day: "+errText(in.peakEr))
 	} else {
 		ng, nv := float64(len(in.peaks.Groups)), float64(len(in.peaks.VMs))
+		vms := ReportCount{Label: "VMs slow " + span, N: nv, Level: level(nv, "warn"), head: !in.day.Today}
+		if in.peaks.Capped {
+			vms.Text = fmt.Sprintf("%.0f+", nv)
+		}
 		sec.Counts = append(sec.Counts,
-			ReportCount{Label: "Storage groups slow " + span, N: ng, Level: level(ng, "warn"), head: !in.day.Today},
-			ReportCount{Label: "VMs slow " + span, N: nv, Level: level(nv, "warn"), head: !in.day.Today})
+			ReportCount{Label: "Storage groups slow " + span, N: ng, Level: level(ng, "warn"), head: !in.day.Today}, vms)
 		if len(in.peaks.Groups) > 0 {
 			tb := ReportTable{Title: "Worst storage groups " + span, Cols: []string{"Array", "Storage group", "Worst 15 min", "Normal"}, Total: len(in.peaks.Groups), Link: "/heatmap"}
 			for _, g := range in.peaks.Groups[:min(reportTop, len(in.peaks.Groups))] {
@@ -621,6 +624,74 @@ func slowSection(in *reportIn) ReportSection {
 	return sec
 }
 
+// vmsSlowNow: the slow VM count, never a green 0 while Aria is down.
+func vmsSlowNow(e *Estate) ReportCount {
+	n := float64(e.SlowTotal)
+	c := ReportCount{Label: "VMs slow now", N: n, Level: level(n, "crit"), head: true}
+	switch {
+	case e.VMsUnknown:
+		c.Label, c.Text, c.Level = "VMs slow now (Aria down)", "unknown", "unknown"
+	case e.VMsAsOf != nil:
+		c.Label = "VMs slow, as of " + e.VMsAsOf.Local().Format("15:04") + " (Aria down)"
+		if n == 0 {
+			c.Level = "unknown"
+		}
+	}
+	return c
+}
+
+// platformCounts: busy PowerMax front ends, slow PowerFlex and NetApp
+// volumes now, from the estate's root causes. In the headline when not zero.
+func platformCounts(e *Estate) []ReportCount {
+	var dirs, pf, na, rebuild float64
+	for _, c := range e.Causes {
+		switch c.Kind {
+		case "director":
+			dirs += float64(len(c.Items))
+		case "pool":
+			pf += float64(c.Objects)
+			if c.Rebuilding {
+				rebuild++
+			}
+		case "aggr":
+			na += float64(c.Objects)
+		}
+	}
+	out := []ReportCount{
+		{Label: "FE directors busy now", N: dirs, Level: level(dirs, "crit"), head: dirs > 0},
+		{Label: "PowerFlex volumes slow now", N: pf, Level: level(pf, "crit"), head: pf > 0},
+		{Label: "NetApp volumes slow now", N: na, Level: level(na, "crit"), head: na > 0},
+	}
+	if rebuild > 0 {
+		out = append(out, ReportCount{Label: "PowerFlex pools rebuilding", N: rebuild, Level: "warn", head: true})
+	}
+	return out
+}
+
+// causesTable: the root causes Home lists, top first (the host side left out).
+func causesTable(e *Estate) (ReportTable, bool) {
+	tb := ReportTable{Title: "Root causes now", Cols: []string{"Cause", "Worst now", "Slow objects", "VMs on it"}, Link: "/"}
+	for _, c := range e.Causes {
+		if c.Kind == "host" {
+			continue
+		}
+		tb.Total++
+		if len(tb.Rows) == reportTop {
+			continue
+		}
+		what := causeText(c)
+		if c.Kind == "director" && c.Busy != nil {
+			what += fmt.Sprintf(" (%s at %.0f%%)", strings.Join(c.Items[:min(3, len(c.Items))], ", "), *c.Busy)
+		}
+		objs := fmt.Sprint(max(c.Objects, 1))
+		if c.Kind == "fabric" {
+			objs = fmt.Sprintf("%d ports", c.Objects)
+		}
+		tb.Rows = append(tb.Rows, []string{what, msp(c.Now), objs, fmt.Sprint(c.VMsOn)})
+	}
+	return tb, tb.Total > 0
+}
+
 func normalText(p slowPeak) string {
 	if !p.HasNormal {
 		return "–"
@@ -632,7 +703,7 @@ func normalText(p slowPeak) string {
 func summaryOf(cs []ReportCount, calm string) string {
 	var parts []string
 	for _, c := range cs {
-		if c.N > 0 && c.Level != "info" {
+		if (c.N > 0 || c.Level == "unknown") && c.Level != "info" {
 			parts = append(parts, countText(c)+" "+lowerFirst(c.Label))
 		}
 	}
@@ -651,6 +722,9 @@ func lowerFirst(s string) string {
 }
 
 func countText(c ReportCount) string {
+	if c.Text != "" {
+		return c.Text
+	}
 	if c.Unit != "" && c.N >= 100 {
 		return fmt.Sprintf("%.0f %s", c.N, c.Unit)
 	}
@@ -1091,7 +1165,7 @@ func (r *Report) Markdown() string {
 	}
 	for _, c := range r.Headline {
 		mark := ""
-		if c.Level == "crit" || c.Level == "warn" {
+		if c.Level == "crit" || c.Level == "warn" || c.Level == "unknown" {
 			mark = " **" + c.Level + "**"
 		}
 		fmt.Fprintf(&b, "- %s: %s%s\n", c.Label, countText(c), mark)

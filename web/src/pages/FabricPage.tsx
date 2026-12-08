@@ -32,8 +32,8 @@ type FabricHealth = {
   ProblemsTotal?: number; ProblemCounts?: Record<string, number> | null; Truncated?: boolean;
 };
 
-const stateLabel: Record<string, string> = { ok: "Healthy", busy: "Over 70% busy", drain: "Slow drain", errors: "Errors", down: "Link down", nozone: "Not zoned", unused: "Not used" };
-const problemTypes: [string, string][] = [["", "Any problem"], ["errors", "Errors (CRC)"], ["drain", "Slow drain"], ["busy", "Busy"], ["down", "Link down"], ["nozone", "Not zoned"]];
+const stateLabel: Record<string, string> = { ok: "Healthy", busy: "Busy link", flap: "Flapping", drain: "Slow drain", errors: "Errors", down: "Link down", nozone: "Not zoned", unused: "Not used" };
+const problemTypes: [string, string][] = [["", "Any problem"], ["flap", "Flapping"], ["errors", "Errors (CRC)"], ["drain", "Slow drain"], ["busy", "Busy"], ["down", "Link down"], ["nozone", "Not zoned"]];
 const hygieneText: Record<string, string> = {
   zone_member_offline: "Zones with a member that logs in nowhere",
   hba_not_zoned: "Host HBAs logged in but in no zone",
@@ -48,11 +48,11 @@ function attachedText(p: ProblemPort): string {
 }
 const pct = (v: number | null, d = 0) => (v == null ? "–" : `${(v * 100).toFixed(d)}%`);
 
-const mapStates = ["ok", "busy", "drain", "errors", "down", "nozone"];
+const mapStates = ["ok", "busy", "drain", "errors", "flap", "down", "nozone"];
 
 // Waiting for credits on a link over 70% busy is the link being too small, not a slow device: the
 // congestion page calls it "Busy link", so the fabric page, its counts and the port maps say the same.
-const rankOf: Record<string, number> = { down: 0, errors: 1, drain: 2, busy: 3, nozone: 4 };
+const rankOf: Record<string, number> = { flap: 0, down: 1, errors: 2, drain: 3, busy: 4, nozone: 5 };
 function agree(h: FabricHealth): FabricHealth {
   const moved = new Set<string>();
   const probs = (h.Problems ?? []).map((p) => {
@@ -133,6 +133,7 @@ export function FabricList() {
   const pg = Math.min(page, pages - 1);
   const count = (st: string) => h.ProblemCounts ? (h.ProblemCounts[st] ?? 0) : (h.Problems ?? []).filter((p) => p.State === st).length;
   const parts = [
+    count("flap") && `${count("flap")} flapping`,
     count("down") && `${count("down")} down`,
     count("errors") && `${count("errors")} with errors`,
     count("drain") && `${count("drain")} slow drain`,
@@ -282,7 +283,7 @@ export function FabricList() {
           </div>
           {sw.length === 0 ? <div className="pb muted">No MDS switch configured.</div> : (
             <table>
-              <thead><tr><th>Switch</th><th className="n">Ports up</th><th className="n">ESXi HBAs</th><th className="n" title="Ports with errors, slow drain, over 70% busy, down or not zoned">To look at</th>{zonesCol && <th>Zones</th>}<th /></tr></thead>
+              <thead><tr><th>Switch</th><th className="n">Ports up</th><th className="n">ESXi HBAs</th><th className="n" title="Ports flapping, down, with errors, slow drain, busy (congestion culprits) or not zoned">To look at</th>{zonesCol && <th>Zones</th>}<th /></tr></thead>
               <tbody>
                 {sw.map((s) => (
                   <tr key={s.Name}>
@@ -352,7 +353,7 @@ function PortTable({ sw, ports, health }: { sw: string; ports: SwitchPort[]; hea
                 <td className="mono">{p.Port}</td>
                 <td style={{ whiteSpace: "nowrap" }}>
                   {up ? p.State : <span className="muted">{p.State || "unknown"}</span>}
-                  {st && st !== "ok" && st !== "unused" && <span className={`tag ${st === "errors" || st === "down" ? "crit" : "warn"}`} style={{ marginLeft: 6 }}>{stateLabel[st] ?? st}</span>}
+                  {st && st !== "ok" && st !== "unused" && <span className={`tag ${st === "errors" || st === "down" || st === "flap" ? "crit" : "warn"}`} style={{ marginLeft: 6 }}>{stateLabel[st] ?? st}</span>}
                 </td>
                 <td>{p.Speed}</td>
                 <td className="n">{p.VSAN || ""}</td>

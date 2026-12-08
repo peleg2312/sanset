@@ -56,3 +56,45 @@ func TestOnDirector(t *testing.T) {
 		}
 	}
 }
+
+// TestVerdictArraySideFault: a bad array-side fault wins as soon as the
+// volume is off its normal, even when it carries under half the VM's latency
+// (audit: vm08299, rebuild at 977 MB/s, volume 4.5 ms, VM 17.5 ms).
+func TestVerdictArraySideFault(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	ck := func(label string, now float64, state string) Check {
+		return Check{Label: label, Now: f(now), Normal: f(0.5), State: state}
+	}
+	item := func(name string, cs ...Check) DiagItem { return DiagItem{Name: name, Status: worst(cs), Checks: cs} }
+	vmHop := func(others string) DiagHop {
+		return DiagHop{Key: "vm", Layer: "VM and ESXi host", Items: []DiagItem{item("vm", Check{Label: "Other VMs on this host that are slow", Now: f(13), State: others, Note: "13 of the 13 other VMs on esx1 are slow too"})}}
+	}
+	pf := func(vol, rebuild string, volMs float64) []DiagHop {
+		return []DiagHop{vmHop("bad"),
+			{Key: "pf-volume", Layer: "PowerFlex volume", Items: []DiagItem{item("vol1", ck("Write latency", volMs, vol), ck("Read latency", 0.5, "ok"))}},
+			{Key: "pf-pool", Layer: "PowerFlex pool", Items: []DiagItem{item("SP1", ck("Rebuild traffic", 977, rebuild))}}}
+	}
+	na := func(lun string) []DiagHop {
+		return []DiagHop{vmHop("bad"),
+			{Key: "na-lun", Layer: "NetApp LUN", Items: []DiagItem{item("lun1", ck("Write latency", 3, lun))}},
+			{Key: "na-node", Layer: "NetApp node", Items: []DiagItem{item("n1", ck("Node CPU headroom", 120, "bad"))}}}
+	}
+	for _, c := range []struct {
+		name, want, title string
+		hops              []DiagHop
+	}{
+		{"rebuild, volume warn and small share", "pf-rebuild", "", pf("warn", "bad", 4.5)},
+		{"rebuild, volume bad", "pf-rebuild", "", pf("bad", "bad", 6.9)},
+		{"no rebuild, small share: host", "host-wide", "Many VMs on this host are slow, and the SAN is not", pf("warn", "ok", 4.5)},
+		{"rebuild, volume normal: host, but never 'SAN is not'", "host-wide", "Many VMs on this host are slow", pf("ok", "bad", 0.5)},
+		{"ONTAP node bad, LUN warn and small share", "na-node", "", na("warn")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := &Diagnosis{VM: DiagVM{WriteNow: f(17.5), WriteNormal: f(1.6), Slow: true}, Hops: c.hops}
+			v := diagVerdict(d)
+			if v.Case != c.want || c.title != "" && v.Title != c.title {
+				t.Errorf("got %s %q, want %s %q", v.Case, v.Title, c.want, c.title)
+			}
+		})
+	}
+}
