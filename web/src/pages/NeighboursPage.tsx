@@ -2,7 +2,7 @@ import "./storage.css";
 import "./fabric.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, bytes, enc, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
+import { api, bytes, enc, iopsShort, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
@@ -38,9 +38,7 @@ function loadNormal(c: Consumer): string {
   return c.Unit === "%" ? `${c.IOPSNormal.toFixed(0)}%` : iops(c.IOPSNormal);
 }
 
-function iops(v: number): string {
-  return v >= 10000 ? `${(v / 1000).toFixed(0)}k` : v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v.toFixed(0);
-}
+const iops = iopsShort;
 
 /** "FA-1D … FA-8D (8)" for a long list of directors or ports. */
 function idText(id: string, kind: string): string {

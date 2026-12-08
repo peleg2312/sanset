@@ -1,0 +1,71 @@
+// Formatter tests: node --test (Node 22 strips the types). Run with TZ=Asia/Jerusalem (npm test sets it) so the
+// DST checks below see Israel's clock changes; the site's browsers are there and the server pods are in UTC.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { bytes, fmtDate, fmtDateTime, fmtDayHeading, fmtDayMonth, fmtTime, iopsShort, kilo, localDate, ms, num, ratio } from "../src/format.ts";
+
+const TiB = 2 ** 40;
+
+test("bytes: binary units, PB scale, odd values", () => {
+  const cases: [number, string][] = [
+    [0, ""],
+    [512, "512 B"],
+    [1536, "1.5 KB"],
+    [5 * 2 ** 30, "5.0 GB"],
+    [181 * TiB, "181 TB"],
+    [1023.97 * 2 ** 30, "1.0 TB"], // not "1024 GB"
+    [3.4 * 1024 * TiB, "3.4 PB"],
+    [40 * 1024 * TiB, "40 PB"], // beyond 2^53 bytes: still exact enough
+    [-2 * TiB, "−2.0 TB"],
+    [NaN, "–"],
+    [Infinity, "–"],
+  ];
+  for (const [n, want] of cases) assert.equal(bytes(n), want, `bytes(${n})`);
+});
+
+test("ms: sub-millisecond, big and broken values", () => {
+  const cases: [number | null | undefined, string][] = [
+    [null, "–"], [undefined, "–"], [NaN, "–"], [Infinity, "–"],
+    [0, "0.0 ms"], [0.03, "<0.1 ms"], [0.2, "0.2 ms"], [4.25, "4.3 ms"], [12345.6, "12,346 ms"],
+  ];
+  for (const [v, want] of cases) assert.equal(ms(v), want, `ms(${v})`);
+});
+
+test("kilo and iopsShort: millions, never 1000k", () => {
+  const k: [number, string][] = [[0, "0"], [999, "999"], [999.6, "1k"], [12_400, "12k"], [999_600, "1.0M"], [2_345_678, "2.3M"], [-5_000, "−5k"], [NaN, "–"]];
+  for (const [v, want] of k) assert.equal(kilo(v), want, `kilo(${v})`);
+  const i: [number, string][] = [[950, "950"], [4_520, "4.5k"], [9_960, "10k"], [12_000, "12k"], [1_500_000, "1.5M"]];
+  for (const [v, want] of i) assert.equal(iopsShort(v), want, `iopsShort(${v})`);
+});
+
+test("num and ratio: en-US digits, not finite", () => {
+  assert.equal(num(36180), "36,180");
+  assert.equal(num(NaN), "–");
+  assert.equal(ratio(2.44), "×2.4");
+  assert.equal(ratio(14.2), "×14");
+  assert.equal(ratio(Infinity), "–");
+});
+
+const inIsrael = Intl.DateTimeFormat().resolvedOptions().timeZone === "Asia/Jerusalem";
+
+test("times are 24 h local English, in any browser language", { skip: !inIsrael && "needs TZ=Asia/Jerusalem" }, () => {
+  const t = "2026-12-08T22:05:00Z"; // 00:05 on Dec 9 in Israel
+  assert.equal(fmtTime(t), "00:05");
+  assert.equal(fmtDateTime(t), "Dec 9 00:05");
+  assert.equal(fmtDayMonth(t), "Dec 9");
+  assert.equal(fmtDate(t), "Dec 9, 2026");
+  assert.equal(fmtDayHeading(t), "Wednesday, December 9");
+  assert.equal(localDate(new Date(t)), "2026-12-09"); // toISOString would say 2026-12-08
+  assert.equal(fmtTime("garbage"), "–");
+  assert.equal(localDate("garbage"), "");
+});
+
+test("DST days in Israel: clock changes show local wall time", { skip: !inIsrael && "needs TZ=Asia/Jerusalem" }, () => {
+  // Oct 25 2026: 02:00 IDT goes back to 01:00 IST. 22:30Z and 23:30Z are both "01:30" local.
+  assert.equal(fmtTime("2026-10-24T22:30:00Z"), "01:30");
+  assert.equal(fmtTime("2026-10-24T23:30:00Z"), "01:30");
+  assert.equal(fmtTime("2026-10-25T10:00:00Z"), "12:00");
+  // Mar 27 2026: 02:00 IST jumps to 03:00 IDT.
+  assert.equal(fmtTime("2026-03-26T23:59:00Z"), "01:59");
+  assert.equal(fmtTime("2026-03-27T00:00:00Z"), "03:00");
+});

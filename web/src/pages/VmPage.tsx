@@ -2,7 +2,7 @@ import { smooth } from "../base";
 import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { arrayLabel, bytes, enc, issueText, latState, ms, platformName, ratio, refLink, refName, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
+import { arrayLabel, bytes, copyText, enc, issueText, latState, ms, num, platformName, ratio, refLink, refName, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
 import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { LatencyChart } from "../components/LatencyChart";
@@ -109,7 +109,7 @@ export function VmPage() {
         <div className="vmacts">
           {d.URL && <a className="btn xs" href={d.URL} rel="noreferrer">Open in vCenter</a>}
           <button className="btn xs" type="button" aria-live="polite" onClick={() => {
-            navigator.clipboard?.writeText(pathReport(d, disks, all.problems)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); }, () => {});
+            copyText(pathReport(d, disks, all.problems)).then((ok) => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1600); } });
           }}>{copied ? "Copied" : "Copy report"}</button>
         </div>
         <p className="vmmeta">
@@ -126,7 +126,7 @@ export function VmPage() {
       <div className="vstats" aria-label="At a glance">
         <Stat label="Write latency" m={hops?.Write} hops={hops} pending={hq.isPending} />
         <Stat label="Read latency" m={hops?.Read ?? (hops ? { Now: hops.ReadNow, Normal: null } : undefined)} hops={hops} pending={hq.isPending} />
-        <div className="vstat"><small>IOPS</small>{hq.isPending ? <Skel /> : <b>{hops?.IOPSNow != null ? Math.round(hops.IOPSNow).toLocaleString("en-US") : "–"}</b>}<span>{hq.isPending ? "\u00a0" : hops?.IOPSNow != null ? "reads and writes" : noAria ? "no Aria configured" : hops ? "no Aria samples" : "needs metrics"}</span></div>
+        <div className="vstat"><small>IOPS</small>{hq.isPending ? <Skel /> : <b>{hops?.IOPSNow != null ? num(Math.round(hops.IOPSNow)) : "–"}</b>}<span>{hq.isPending ? "\u00a0" : hops?.IOPSNow != null ? "reads and writes" : noAria ? "no Aria configured" : hops ? "no Aria samples" : "needs metrics"}</span></div>
         <a className="vstat" href="#path-h" onClick={(e) => { e.preventDefault(); set("view", "disks"); document.getElementById("path-h")?.scrollIntoView({ behavior: smooth(), block: "start" }); }}>
           <small>Storage</small><b className={plats.length > 1 ? "two" : undefined} title={plats.length > 1 ? plats.join(" + ") : undefined}>{plats.length > 2 ? `${plats.length} platforms` : plats.join(" + ") || "–"}</b>
           <span>{ds ? "datastore" : "no datastore"}{rdms.length ? ` + ${rdms.length} RDM${rdms.length > 1 ? "s" : ""}` : ""}</span>

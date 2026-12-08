@@ -5,7 +5,7 @@ import "./fabric.css";
 import { Purpose } from "../components/Purpose";
 import { has, usePresent } from "../components/present";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
-import { api, enc, postJSON, type AIStatus, type PlanCheck, type PlanResp } from "../api";
+import { api, copyText, enc, postJSON, type AIStatus, type PlanCheck, type PlanResp } from "../api";
 
 const verdictText: Record<PlanCheck["Verdict"], string> = { safe: "Safe", check: "Check", stop: "Stop", unknown: "Not checked" };
 
@@ -135,7 +135,7 @@ export function ChangePage() {
             <h2>{(r.Steps ?? []).length} steps checked</h2>
             <div className="tools">
               <span className="note">{r.ParsedBy === "sanset" ? "Read by SANset" : `Read by ${r.ParsedBy}`} · {(r.Ms / 1000).toFixed(1)} s</span>
-              <button type="button" className="btn sm" onClick={() => { navigator.clipboard?.writeText(asText(r)).then(() => setCopied(true)); setTimeout(() => setCopied(false), 2000); }}>{copied ? "Copied" : "Copy for the ticket"}</button>
+              <button type="button" className="btn sm" onClick={() => { copyText(asText(r)).then((ok) => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 2000); } }); }}>{copied ? "Copied" : "Copy for the ticket"}</button>
             </div>
           </div>
           <div className="pb">
