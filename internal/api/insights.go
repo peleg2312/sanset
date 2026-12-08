@@ -171,6 +171,13 @@ func slowRule(now, normal float64, known bool) bool {
 	return now >= lim().SlowMs && (!known || now >= lim().SlowRatio*normal)
 }
 
+// ratioFloorMs is the smallest normal a ratio divides by: a PowerFlex volume
+// with a 0.08 ms normal at 8 ms is not "×100" worse than a group at 3x.
+const ratioFloorMs = 0.5
+
+// normRatio is now over its normal, the normal floored at ratioFloorMs.
+func normRatio(now, norm float64) float64 { return now / math.Max(norm, ratioFloorMs) }
+
 // storedNormals reads the collector's stored baselines of the storage
 // families (not VMs), keyed kind\x00system\x00id.
 func (s *Server) storedNormals(ctx context.Context) (map[string]float64, error) {
@@ -326,11 +333,7 @@ func (s *Server) loadInsights(ctx context.Context) (*insightsResp, error) {
 			sys, id, _ := strings.Cut(k, "\x00")
 			o := OffNormal{Kind: f.Kind, Label: f.Label, System: sys, ID: id, NowMs: round2(now), NoNormal: !ok}
 			if ok {
-				ratio := math.Inf(1)
-				if norm > 0 {
-					ratio = now / norm
-				}
-				o.NormalMs, o.Ratio = round2(norm), math.Round(math.Min(ratio, 999)*10)/10
+				o.NormalMs, o.Ratio = round2(norm), math.Round(math.Min(normRatio(now, norm), 999)*10)/10
 			}
 			out.OffNormal = append(out.OffNormal, o)
 		}

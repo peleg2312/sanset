@@ -409,8 +409,9 @@ func findNeighbours(d neighbourData, slowMs, slowRatio, jump, dirWarn, dirBad, p
 	for k, members := range byPool {
 		sys, pool, _ := strings.Cut(k, "\x00")
 		var st *Stress
-		if b := d.rebuild[k]; b > 0 {
-			st = &Stress{Label: "Rebuild", Unit: "B/s", Now: round2(b), Warn: true}
+		// One rebuild threshold with the VM diagnosis (rebuildMBs): at it, bad.
+		if b := d.rebuild[k]; b >= rebuildMBs*(1<<20) {
+			st = &Stress{Label: "Rebuild", Unit: "B/s", Now: round2(b), Bad: true}
 		}
 		r, keep := build(Resource{Kind: "pool", Platform: "powerflex", System: sys, ID: pool, Stress: st}, members)
 		if keep && st != nil && len(r.Victims) == 0 && len(r.Greedy) == 0 {

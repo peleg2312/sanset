@@ -86,3 +86,16 @@ func TestInsightsSameRuleAsHome(t *testing.T) {
 		t.Errorf("home slow groups %v", home)
 	}
 }
+
+// A tiny normal does not make a huge ratio: ratios divide by at least ratioFloorMs.
+func TestNormRatioFloor(t *testing.T) {
+	for _, c := range []struct{ now, norm, want float64 }{
+		{8.6, 0.08, 17.2}, // PowerFlex volume with a 0.08 ms normal: ×17, not ×107
+		{6, 1, 6},
+		{3, 0, 6},
+	} {
+		if got := normRatio(c.now, c.norm); got != c.want {
+			t.Errorf("normRatio(%v, %v) = %v, want %v", c.now, c.norm, got, c.want)
+		}
+	}
+}

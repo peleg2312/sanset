@@ -49,7 +49,7 @@ func TestFindNeighbours(t *testing.T) {
 		t.Errorf("verdict %q", r.Verdict)
 	}
 	p := out.Resources[1]
-	if p.Kind != "pool" || p.VictimsTotal != 1 || !strings.Contains(p.Verdict, "rebuilding at 100 MB/s") {
+	if p.Kind != "pool" || p.VictimsTotal != 1 || !strings.Contains(p.Verdict, "rebuilding at 100 MB/s") || p.Stress == nil || !p.Stress.Bad {
 		t.Errorf("pool entry %+v", p)
 	}
 	if out.Groups != 5 || out.Arrays != 2 || out.Pools != 1 || out.Unmapped != 0 {

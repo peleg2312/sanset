@@ -135,7 +135,7 @@ func pickRows(all *heatmapResp, by string, minIOPS float64, offset, limit int) *
 			c.Latency[i] = v
 			worst = math.Max(worst, *v)
 			if by == "baseline" && hasBase {
-				score := *v / *r.Baseline
+				score := normRatio(*v, *r.Baseline)
 				// What is off normal now outranks a routine peak earlier in the window:
 				// the last two cells count ten times.
 				if i >= len(r.Latency)-2 && score >= 2 {
