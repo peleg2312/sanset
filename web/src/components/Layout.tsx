@@ -8,7 +8,7 @@ import { PageBoundary } from "./PageBoundary";
 import { Loading } from "./Status";
 import { staleLines, useFreshness } from "./Stale";
 import { pageFor, sections as allSections } from "./pages";
-import { has, NotConfigured, nothing, usePresent } from "./present";
+import { has, NotConfigured, nothing, storage, usePresent } from "./present";
 
 export function Logo() {
   return (
@@ -178,7 +178,7 @@ export function Layout() {
               {stale.length === 1 ? `${srcName(stale[0].Name)} stale` : `${stale.length} sources stale`}
             </Link>
           )}
-          {nothing(present) ? <Link className="alerts calm unk" to="/sources">No sources configured</Link> : <Link className={`alerts${open ? "" : unknown ? " calm unk" : " calm"}`} to="/#problems" title={unknown && !open ? "The problem counts could not be read" : undefined}>{open ? `${open} open problem${open > 1 ? "s" : ""}` : unknown ? (est.isPending && !sum.isError ? "Checking…" : "Problems not known") : "No open problems"}</Link>}
+          {nothing(present) ? <Link className="alerts calm unk" to="/sources">No sources configured</Link> : !has(present, ["VMware", ...storage, "MDS", "UCS", "OpenShift"]) ? <Link className="alerts calm unk" to="/sources">Nothing to map yet</Link> : <Link className={`alerts${open ? "" : unknown ? " calm unk" : " calm"}`} to="/#problems" title={unknown && !open ? "The problem counts could not be read" : undefined}>{open ? `${open} open problem${open > 1 ? "s" : ""}` : unknown ? (est.isPending && !sum.isError ? "Checking…" : "Problems not known") : "No open problems"}</Link>}
           <UserMenu />
         </div>
       </header>

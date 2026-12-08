@@ -184,6 +184,8 @@ export function Home() {
   // What the site has: tiles and panels for kinds of source it does not have are left out (present.tsx).
   const pr = q.data.Present;
   if (nothing(pr)) return <NoSources />;
+  // Aria alone adds no objects: no VMs to hang its numbers on, so no "nothing broke" or "0 problems".
+  if (!has(pr, ["VMware", ...storage, "MDS", "UCS", "OpenShift"])) return <NoSources ariaOnly />;
   const vmw = has(pr, ["VMware"]), arr = has(pr, storage);
   const k = s.LUNsByKind;
   const iss = s.Issues ?? {};
@@ -426,7 +428,7 @@ export function Home() {
 }
 
 /** Home on a fresh install: no source of any kind configured yet. */
-function NoSources() {
+function NoSources({ ariaOnly }: { ariaOnly?: boolean }) {
   return (
     <>
       <section className="hm-hero" aria-labelledby="h-home">
@@ -434,7 +436,9 @@ function NoSources() {
       </section>
       <section className="pn">
         <p className="pb">
-          No sources configured yet. Add vCenters (kuparashit), Aria, arrays and switches in <Link to="/settings">Settings</Link>, Sources; <Link to="/sources">Sources</Link> then shows when each one last answered.
+          {ariaOnly
+            ? <>Only Aria is configured. Aria gives VM latency, but SANset needs a vCenter (kuparashit), an array or a switch to list VMs and map their paths. Add one in <Link to="/settings">Settings</Link>, Sources.</>
+            : <>No sources configured yet. Add vCenters (kuparashit), Aria, arrays and switches in <Link to="/settings">Settings</Link>, Sources; <Link to="/sources">Sources</Link> then shows when each one last answered.</>}
         </p>
       </section>
     </>
