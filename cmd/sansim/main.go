@@ -169,8 +169,7 @@ func main() {
 	brainCfg, next := serveBrain(p, cert, meter, *dir, ca)
 	p = next
 	cfg := fmt.Sprintf(`# Written by sansim. Points SANset at the simulated estate.
-api: {listen: "%[6]s", collector_url: "http://%[7]s", snapshot_dir: %[1]s/api, vmauth_url: "%[2]s"}
-api: {listen: "127.0.0.1:18100", collector_url: "http://127.0.0.1:18080", snapshot_dir: %[1]s/api, vmauth_url: "%[2]s",
+api: {listen: "%[6]s", collector_url: "http://%[7]s", snapshot_dir: %[1]s/api, vmauth_url: "%[2]s",
   incidents: {webhook_token_file: %[1]s/grafana-webhook-token}}
 collector:
   listen: "%[7]s"

@@ -52,9 +52,9 @@ up_port() { (exec 3<>"/dev/tcp/${1%:*}/${1#*:}") 2>/dev/null; }
 
 stop() {
 	[ -f "$work/pids" ] || return 0
-	while read -r pid; do kill "$pid" 2>/dev/null || true; done <"$work/pids"
+	while read -r pid _; do kill "$pid" 2>/dev/null || true; done <"$work/pids"
 	sleep 1
-	while read -r pid; do kill -9 "$pid" 2>/dev/null || true; done <"$work/pids"
+	while read -r pid _; do kill -9 "$pid" 2>/dev/null || true; done <"$work/pids"
 	rm -f "$work/pids"
 }
 
@@ -111,7 +111,7 @@ start() { # name, command...
 	local name=$1
 	shift
 	setsid nohup "$@" >"$work/logs/$name.log" 2>&1 </dev/null &
-	echo $! >>"$work/pids"
+	echo "$! $name" >>"$work/pids"
 }
 
 wait_for() { # seconds, description, test command...
@@ -119,6 +119,14 @@ wait_for() { # seconds, description, test command...
 	shift 2
 	local end=$(($(date +%s) + limit))
 	until "$@"; do
+		local pid name
+		while read -r pid name; do # a process that died will not get there
+			if ! kill -0 "$pid" 2>/dev/null; then
+				log "$name stopped while waiting for $what:"
+				tail -5 "$work/logs/$name.log" >&2
+				exit 1
+			fi
+		done <"$work/pids"
 		if [ "$(date +%s)" -ge "$end" ]; then
 			log "gave up waiting for $what after ${limit}s; logs in $work/logs"
 			exit 1
