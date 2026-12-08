@@ -188,8 +188,12 @@ cool and the other hosts of its cluster are fine: the second host of the first c
 `sansim -day bad` serves the worst plausible morning, to prove the backend
 stays fast when most of what it shows is a problem (`internal/sim/badday.go`):
 
-- 6,325 of 36,180 VMs slow (17%): one cluster storage group in seven and one
-  RDM storage group in five are hot in Aria, Unisphere, the device POST and SAN Analytics.
+- About 8,300 of 36,180 VMs slow (23%). A VM is slow when its own path is: one cluster
+  storage group in seven and one RDM storage group in five are hot (Aria, Unisphere,
+  the device POST and SAN Analytics); its PowerFlex volume is on a rebuilding system;
+  its ONTAP LUN is on a hot aggregate; or its host's HBA port is slow drain (FC disks
+  only: PowerFlex goes over IP). A VM on other storage in a cluster with a hot group
+  is not slow. Slow VMs queue more I/O; their CPU ready stays normal.
 - One array in four with saturated front-end directors (85-99% busy, deep
   queues), a slow SRP and its array ports near line rate.
 - About 2% of host switch ports slow drain (TxWait ~30%, credit loss, timeout
@@ -224,6 +228,29 @@ that each open a page (all its API calls at once, as the UI does), pause about a
 second, and open the next; VM and device pages favour the slow VMs. It prints
 p50/p95/p99/max per endpoint. Run the API with `SANSET_PPROF=127.0.0.1:6062` to
 profile it under load (`go tool pprof http://127.0.0.1:6062/debug/pprof/profile?seconds=30`).
+
+## Diagnosis accuracy (ground truth)
+
+`Estate.PlantedCauses` (`internal/sim/truth.go`) derives, for every VM, whether the
+simulator made it slow and which "Why is it slow" causes (docs/diagnosis.md codes) a
+correct diagnosis may give: a hot group on a busy array (`pmax-fe-director`, or
+`pmax-pool` when the host's directors are fine), a lone hot group (`pmax-group`), a
+rebuilding PowerFlex system (`pf-rebuild`), a hot ONTAP aggregate (`na-*`), slow drain
+(`fab-slow-drain-host`), the peer-outlier host, or nothing on the SAN (`host-*`). Where
+plants coincide (the syslog's dead path and QUEUE FULL hosts, vc01's MRU host, array
+ports near line rate on busy arrays) the other finding is accepted too.
+`TestDiagnosisTruth` (internal/api) asks a running stack for every slow VM's diagnosis
+and a sample of healthy ones, reads Home's causes, and prints recall per planted cause,
+precision per verdict and Home's placement:
+
+    SANSET_TRUTH_API=http://127.0.0.1:18105 SANSET_TRUTH_SCALE=full SANSET_TRUTH_SAMPLE=150 \
+      go test ./internal/api/ -run TestDiagnosisTruth -v -timeout 60m
+
+Small scale: start `sansim -scale small -day bad` with its collector and api and leave
+out `SANSET_TRUTH_SCALE`. Run it at minutes 5-19 of the hour, after the stack has been up
+10 minutes: the bad day's outages (aria-1 at 20-34, Unisphere 2 at 40-59) leave VMs and
+arrays unread, which the test then counts as misses. `SANSET_TRUTH_MIN` sets the recall
+and precision floor (0.8); a healthy VM with a cause always fails.
 
 ## Brain (fake GitLab and MCP servers)
 

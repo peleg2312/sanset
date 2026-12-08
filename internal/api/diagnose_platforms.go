@@ -424,12 +424,12 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 		for _, r := range p.pf {
 			id := r.system + "/" + r.volume
 			now, norm := ptr(p.pfW, id), ptr(p.pfWNorm, id)
-			lat := Check{Label: "Write latency", Unit: "ms", Now: now, Peak: ptr(p.pfWPk, id), Normal: norm, State: latCheck(now, norm)}
+			lat := Check{Label: "Write latency", Unit: "ms", Now: now, Peak: ptr(p.pfWPk, id), Normal: norm, State: storageLatCheck(now, norm)}
 			if lat.State == "bad" || lat.State == "warn" {
 				lat.Note = normNote(now, norm)
 			}
 			rn := ptr(p.pfRNorm, id)
-			rd := Check{Label: "Read latency", Unit: "ms", Now: ptr(p.pfR, id), Normal: rn, State: latCheck(ptr(p.pfR, id), rn)}
+			rd := Check{Label: "Read latency", Unit: "ms", Now: ptr(p.pfR, id), Normal: rn, State: storageLatCheck(ptr(p.pfR, id), rn)}
 			vols = append(vols, DiagItem{Name: r.volume, Sub: "PowerFlex " + r.system + ", pool " + r.pool,
 				Checks: []Check{lat, rd, iopsCheck(ptr(p.pfIO, id), ptr(p.pfIONorm, id)), ioSizeCheck(pfMix.mix(p.pfMixV, id), lat.State)}})
 			pk := r.system + "/" + r.pool
@@ -504,7 +504,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 		for _, l := range p.na {
 			id := naKeyStr(l.cluster, l.svm, l.volume, l.lun)
 			now, norm := ptr(p.naW, id), ptr(p.naWNorm, id)
-			lat := Check{Label: "Write latency", Unit: "ms", Now: now, Peak: ptr(p.naWPk, id), Normal: norm, State: latCheck(now, norm)}
+			lat := Check{Label: "Write latency", Unit: "ms", Now: now, Peak: ptr(p.naWPk, id), Normal: norm, State: storageLatCheck(now, norm)}
 			if lat.State == "bad" || lat.State == "warn" {
 				lat.Note = normNote(now, norm)
 			}

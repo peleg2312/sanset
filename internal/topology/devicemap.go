@@ -23,6 +23,9 @@ type DMVM struct {
 	VC, Name, Cluster, Host, Datastore string
 	Fabrics                            int
 	LUNs                               []int32
+	// Unplaced counts the VM's devices on no known array (an array SANset
+	// does not read, or whose inventory has not come in yet).
+	Unplaced int
 }
 
 // DMLUN is what one device sits on. A device is on one platform; the others stay empty.
@@ -142,8 +145,11 @@ FROM vms v JOIN vcenters c ON c.id = v.vc_id ORDER BY v.id`, func(rs *sql.Rows) 
 		}
 		i, ok := lun[l]
 		j, okv := vm[v]
-		if ok && okv {
+		switch {
+		case ok && okv:
 			m.VMs[j].LUNs = append(m.VMs[j].LUNs, i)
+		case okv:
+			m.VMs[j].Unplaced++
 		}
 		return nil
 	})

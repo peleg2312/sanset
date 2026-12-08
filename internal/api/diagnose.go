@@ -447,7 +447,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 			arrayWorst = now
 		}
 		rt := Check{Label: "Write response time", Unit: "ms", Now: now, Peak: ptr(gPeak, id), Normal: norm}
-		rt.State = latCheck(now, norm)
+		rt.State = storageLatCheck(now, norm)
 		if rt.State != "nodata" && rt.State != "ok" {
 			rt.Note = normNote(now, norm)
 		}
@@ -463,7 +463,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 			ioLim.Note = "no host I/O limit set, or not reported"
 		}
 		rd := Check{Label: "Read response time", Unit: "ms", Now: ptr(gRead, id), Normal: ptr(gReadNorm, id)}
-		rd.State = latCheck(rd.Now, rd.Normal)
+		rd.State = storageLatCheck(rd.Now, rd.Normal)
 		size := ioSizeCheck(pmaxMix.mix(gMix, id), rt.State)
 		checks := []Check{rt, io, ioLim, rd, size}
 		if c, ok := srdfSyncCheck(k[0], k[1], gSync, rdfsNow, rdfsNorm, rdfsPeak, now); ok {
@@ -1183,6 +1183,22 @@ func latCheck(now, norm *float64) string {
 		return "warn"
 	}
 	return "ok"
+}
+
+// noNormalWarnMs: a storage object (group, volume, LUN) with no 4-week normal
+// yet (the first weeks after install) is off normal from this latency. Arrays
+// answer in about a millisecond; without it a rebuild or a slow group at 3-4
+// ms went unnamed until the normals existed, and the VM was blamed on its host.
+const noNormalWarnMs = 2
+
+// storageLatCheck is latCheck for an array-side object: with no normal yet,
+// from noNormalWarnMs is "warn" (off normal).
+func storageLatCheck(now, norm *float64) string {
+	st := latCheck(now, norm)
+	if st == "ok" && norm == nil && *now >= noNormalWarnMs {
+		return "warn"
+	}
+	return st
 }
 
 func ratioCheck(now, norm *float64, floor float64) string {
