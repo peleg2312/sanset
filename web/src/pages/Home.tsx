@@ -341,7 +341,7 @@ export function Home() {
       <section className="hm-hero" aria-labelledby="h-home">
         <div><h1 id="h-home">Home</h1><Purpose /></div>
         <nav className="hm-tasks" aria-label="Common tasks">
-          {tasks.filter(([to]) => has(pr, pageFor(to)?.needs)).map(([to, t, d]) => <Link key={to} className="btn sm" to={to} title={d}>{t}</Link>)}
+          {tasks.filter(([to]) => has(pr, pageFor(to.split("?")[0])?.needs) && (to !== "/vms?slow=1" || has(pr, ["Aria"]))).map(([to, t, d]) => <Link key={to} className="btn sm" to={to} title={d}>{t}</Link>)}
         </nav>
       </section>
       <MorningBrief />

@@ -105,6 +105,8 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
   const vcls = v.State === "cause" ? "crit" : atRisk ? "warn" : v.State === "clean" ? "ok" : "info";
   const fine = d.Hops.filter((h) => h.Status === "ok" || h.Status === "nodata");
   const notable = d.Hops.filter((h) => !fine.includes(h));
+  // Steps with no numbers at all (no Aria, no switch, array not polled) are not "fine": say they were not read.
+  const unread = fine.length > 0 && fine.every((h) => h.Status === "nodata");
   // "Not slow now": the write and read numbers are already in the tiles above, so keep only what they do not say (a 24 h peak).
   const clean = v.State === "clean";
   const detail = clean
@@ -169,8 +171,8 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
           {fine.length > 0 && (
             <li className="step ok">
               <button type="button" className="srow fold" aria-expanded={showFine} onClick={() => setShowFine(!showFine)}>
-                <span className="smk" aria-hidden="true">✓</span>
-                <span className="slay">{notable.length ? `${fine.length} other step${fine.length > 1 ? "s" : ""} fine` : atRisk ? `All ${fine.length} steps fast` : `All ${fine.length} steps fine`}</span>
+                <span className="smk" aria-hidden="true">{unread ? "–" : "✓"}</span>
+                <span className="slay">{unread ? `${fine.length} step${fine.length > 1 ? "s" : ""} not read` : notable.length ? `${fine.length} other step${fine.length > 1 ? "s" : ""} fine` : atRisk ? `All ${fine.length} steps fast` : `All ${fine.length} steps fine`}</span>
                 <span className="swhy">{fineSummary(fine.map((h) => h.Layer))}</span>
                 <span className="chev" aria-hidden="true" />
               </button>

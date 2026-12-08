@@ -190,10 +190,10 @@ export function VmList() {
           {mds && kpi(iss.path_host_blind, "Paths the host can't see", kpiTo("problems", "blind"), "crit", "List VMs with path problems: the LUN is zoned and masked, but the host does not see it", tileOn("problems", "blind"))}
         </nav>
       )}
-      {view === "vms" && est.data && <Causes e={est.data} limit={3} />}
+      {view === "vms" && aria && est.data && <Causes e={est.data} limit={3} />}
       {/* While the estate loads, hold the causes panel's place (its usual three rows), so the filters and table
           do not drop by ~180 px when it arrives (CLS 0.07 on a narrow window). */}
-      {view === "vms" && est.isPending && (
+      {view === "vms" && aria && est.isPending && (
         <section className="pn vml-causes" aria-hidden="true">
           <div className="ph"><h2><span className="skel" style={{ width: 170, height: 24 }} /></h2></div>
           <ol className="vml-clist">

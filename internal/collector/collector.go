@@ -663,7 +663,7 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		}
 		if len(ex) > 0 {
 			hadEx = true
-		} else if !c.buildWithoutExports(hadEx) {
+		} else if !c.buildWithoutExports(hadEx, in, now.Sub(first)) {
 			return nil // wait for the kuparashit exports
 		}
 		// The job ticks every 30 s, so its cycle deadline is 18 s; a full
@@ -693,22 +693,37 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 	}
 }
 
+// inventoryWait bounds how long a topology without kuparashit waits for the
+// first source inventory: sources that never answer still get an (empty) topology.
+const inventoryWait = 10 * time.Minute
+
 // buildWithoutExports says whether the topology may be built with no
 // kuparashit exports: a site without kuparashit (PowerMax, switches or
 // OpenShift only) or a fresh install with no source at all still gets a
 // topology, so the UI shows what is there instead of "No topology yet".
-// It waits instead when a kuparashit API source is configured (its first
+// It waits instead when sources are configured but none has saved an
+// inventory yet, when a kuparashit API source is configured (its first
 // download is on the way), when this process has read exports before (an
 // emptied folder is a hiccup, not a site without VMware), and when the
 // saved topology has vCenters (same, across a restart).
-func (c *Collector) buildWithoutExports(hadEx bool) bool {
+func (c *Collector) buildWithoutExports(hadEx bool, in topology.Inputs, waited time.Duration) bool {
 	if hadEx {
 		return false
 	}
+	invSources := false // a source that saves an inventory (Aria saves none)
 	for _, s := range c.sources() {
-		if s.Type == config.TypeKuparashit {
+		switch s.Type {
+		case config.TypeKuparashit:
 			return false
+		case config.TypeUnisphere, config.TypeMDS, config.TypeUCS, config.TypePowerFlex, config.TypeOCP:
+			invSources = true
 		}
+	}
+	// Inventory sources configured but none has saved one yet: wait for the
+	// first (up to inventoryWait), or the first build is empty and the next
+	// one waits topology_gap.
+	if invSources && waited < inventoryWait && len(in.Fabric)+len(in.PowerFlex)+len(in.OpenShift)+len(in.UCS)+len(in.PowerMax) == 0 && in.ONTAP == nil {
+		return false
 	}
 	n, err := topology.FileVCenters(c.cfg.Collector.TopologyPath)
 	return err != nil || n == 0
