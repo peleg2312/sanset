@@ -19,7 +19,7 @@ Plain-language picture of what runs where, the ports, the disk and what happens 
 ```
 tar xzf sanset-bundle-<version>.tar.gz && cd sanset-bundle-<version>
 cp cluster.env.example cluster.env               # 3 node IPs (node 1 first), virtual IP, network card
-cp site-values.example.yaml site-values.yaml     # kuparashit folder, AD sign-in, ... (can be filled later)
+cp site-values.example.yaml site-values.yaml     # kuparashit API, AD sign-in, your Harvest (can be filled later)
 sudo ./install.sh check                          # optional: read-only checks of this node
 sudo ./install.sh cluster
 ```
@@ -343,8 +343,10 @@ With `api.tls` and an ingress, tell the ingress controller the backend speaks HT
    `harvest-credentials.yaml` has Harvest's format: `Pollers: {ontap01: {username: harvest, password: ...}}`.
 2. CA bundle for the sources: `credentials.caConfigMap` (or `caSecret`), mounted at `/etc/sanset/ca`; set `ca_file`
    per source. The sanset image has no system CA roots on purpose.
-3. Where the kuparashit exports land: `kuparashit.volume` takes any volume source (NFS, hostPath, PVC). The default
-   emptyDir only exists so the chart installs; NOTES warns about it. The collector runs as uid/gid 65532, and
+3. kuparashit: on site SANset reads it through its HTTP API (a `type: kuparashit` source with `url` and
+   `token_file`, or Settings > Sources; docs/kuparashit.md); no NFS or folder is needed. Only for the older file
+   mode: `kuparashit.volume` takes any volume source (NFS, hostPath, PVC); the default emptyDir only exists so the
+   chart installs, and NOTES warns when neither an API source nor a volume is set. The collector runs as uid/gid 65532, and
    `fsGroup` does not apply to NFS or hostPath: the export files must be readable by others (or by gid 65532).
    With SELinux enforcing: for NFS, `setsebool -P virt_use_nfs 1` on every node; for a hostPath folder,
    `chcon -R -t container_file_t <folder>` (or a `semanage fcontext` rule). Without it the collector sees
