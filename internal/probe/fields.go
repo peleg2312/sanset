@@ -101,13 +101,14 @@ var unisphereMetrics = map[string][]string{
 }
 
 const (
-	docMDS = "docs/mds.md"
-	docUCS = "docs/ucs.md"
-	docPF  = "docs/powerflex.md"
-	docOCP = "docs/openshift.md"
-	docRep = "docs/replication.md"
-	docCap = "docs/capacity.md"
-	docKup = "CLAUDE.md open questions"
+	docMDS  = "docs/mds.md"
+	docUCS  = "docs/ucs.md"
+	docPF   = "docs/powerflex.md"
+	docOCP  = "docs/openshift.md"
+	docRep  = "docs/replication.md"
+	docDiag = "docs/diagnosis.md"
+	docCap  = "docs/capacity.md"
+	docKup  = "CLAUDE.md open questions"
 )
 
 func f(src, call, doc string, keys ...string) Field {
@@ -144,6 +145,10 @@ var baseFields = []Field{
 	f(config.TypeUnisphere, "symmetrix/*/srp", docCap, "srp_capacity.usable_used_tb", "total_allocated_cap_gb"),
 	f(config.TypeUnisphere, "symmetrix/*/srp", docCap, "srp_capacity.subscribed_total_tb", "total_subscribed_cap_gb"),
 	f(config.TypeUnisphere, "replication", docRep, "rdfGroupID.rdfgNumber"),
+	// Write pending and SRDF/S write time (docs/diagnosis.md); the collector takes the first key present.
+	f(config.TypeUnisphere, "performance-categories/Array", docDiag, "metric_instances.metrics.PercentCacheWP", "metric_instances.metrics.PercentWP", "metric_instances.metrics.WPPercent"),
+	f(config.TypeUnisphere, "performance-categories/Array", docDiag, "metric_instances.metrics.WPCount", "metric_instances.metrics.WritePendingCount", "metric_instances.metrics.SystemWPCount"),
+	f(config.TypeUnisphere, "performance-categories/RDFS", docDiag, "metric_instances.metrics.ResponseTime", "metric_instances.metrics.AverageIOServiceTime", "metric_instances.metrics.AvgIOServiceTime", "metric_instances.metrics.WriteResponseTime"),
 	f(config.TypeUnisphere, "replication", docRep, "remoteSymmetrix", "remote_symmetrix"),
 	f(config.TypeUnisphere, "replication", docRep, "remoteRdfgNumber"),
 	f(config.TypeUnisphere, "replication", docRep, "numDevices"),

@@ -6,7 +6,7 @@ import { api, arrayLabel, platformName, platformOf, qs, refLink, type Hit } from
 const kindLabel: Record<string, string> = {
   vm: "VM", host: "Host", datastore: "Datastore", lun: "LUN", vcenter: "vCenter", pvc: "OpenShift PVC",
   device: "Device", sg: "Storage group", array: "Array", switch: "Switch", port: "Switch port", feport: "Array port", target: "Target WWPN",
-  pfvol: "PowerFlex volume", svm: "NetApp SVM", ontap_volume: "NetApp volume", ontap_lun: "NetApp LUN",
+  pfvol: "PowerFlex volume", svm: "NetApp SVM", ontap_volume: "NetApp volume", ontap_lun: "NetApp LUN", lif: "NetApp FC LIF",
 };
 
 export function useDebounced<T>(v: T, ms = 150): T {

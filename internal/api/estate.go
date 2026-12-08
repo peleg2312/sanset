@@ -921,6 +921,15 @@ type VMStat struct {
 	WriteNormal *float64 `json:",omitempty"`
 	ReadNormal  *float64 `json:",omitempty"`
 	IOMix                // storage groups only: I/O size and read share
+	// Display-ready (rowstats.go), so a list cell only draws: the colour of write
+	// and read now, the normal write is held against (Normal: the 4-week
+	// WriteNormal, NormalDays 28, else the 24 h median, NormalDays 1) and Line,
+	// the SVG path of Spark in a 96 x 22 box.
+	WState     string   `json:",omitempty"`
+	RState     string   `json:",omitempty"`
+	Normal     *float64 `json:",omitempty"`
+	NormalDays int      `json:",omitempty"`
+	Line       string   `json:",omitempty"`
 }
 
 func (s *Server) vmStats(w http.ResponseWriter, r *http.Request) {
@@ -1040,6 +1049,7 @@ func (s *Server) vmStats(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	dressAll(out, r)
 	writeJSON(w, out)
 }
 
@@ -1127,5 +1137,6 @@ func (s *Server) groupStats(w http.ResponseWriter, r *http.Request) {
 		st.WriteNormal, st.ReadNormal = ptr(wn, k), ptr(rn, k)
 		st.IOMix = mix(k)
 	}
+	dressAll(out, r)
 	writeJSON(w, out)
 }

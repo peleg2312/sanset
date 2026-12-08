@@ -821,6 +821,7 @@ func ontapJob(q ontap.Querier, dir string) sched.Job {
 			return err
 		}
 		metrics.Gauge("sanset_ontap_inventory_luns", float64(len(inv.LUNs)))
+		metrics.Gauge("sanset_ontap_inventory_fc_lifs", float64(len(inv.LIFs)))
 		if len(inv.LUNs)+len(inv.Volumes) == 0 {
 			return nil
 		}

@@ -21,6 +21,31 @@ import (
 // case: stale RDMs, LUN conflicts, two owners on one volume (PowerFlex in
 // two clusters, a PowerMax datastore under a PV) and the unmapped PowerFlex
 // datastores, and nothing else of those kinds.
+// On a bad day system 3 (idx 2) rebuilds: its inventory says so, and the
+// SDS-down impact then says check first.
+func TestSimPowerFlexRebuildHealth(t *testing.T) {
+	e := New(Small, 1)
+	e.MakeBadDay()
+	t.Setenv("SIM_PW", "x")
+	for _, idx := range []int{1, 2} {
+		srv := httptest.NewServer(e.PowerFlex(idx))
+		c, err := powerflex.New(config.Source{Name: "pf", Type: config.TypePowerFlex, URL: srv.URL, Username: "ro", PasswordEnv: "SIM_PW",
+			Budget: config.Budget{MaxSessions: 2, MaxCallsPerSecond: 1000}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inv, err := c.ReadInventory(context.Background(), time.Now())
+		srv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := inv.Pools[0].Health
+		if h == nil || (h.RebuildBps > 0) != (idx == 2) || inv.Pools[0].SparePct != 13 || len(inv.PDs) != 1 || inv.SDSs[0].PDID != "pd01" || inv.Devices[0].MaxKb == 0 {
+			t.Errorf("idx %d: health %+v pool %+v pds %v", idx, h, inv.Pools[0], inv.PDs)
+		}
+	}
+}
+
 func TestSimTopologyCases(t *testing.T) {
 	s := Small
 	s.OCPClusters = 2
@@ -80,6 +105,14 @@ func TestSimTopologyCases(t *testing.T) {
 	issues, err := snap.IssueCounts(ctx)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// One SDS of a healthy system: survivable (13% spare covers one of 8 SDSs), never more.
+	im, err := snap.Impact(ctx, "sds", "pflex-01/sds-01-03")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if im.PowerFlex == nil || im.PowerFlex.Verdict != topology.PFSurvivable || im.PowerFlex.Volumes == 0 || len(im.LoseAccess) != 0 {
+		t.Errorf("sds impact %+v", im.PowerFlex)
 	}
 	if issues["rdm_no_hosts"] != len(e.StaleRDMs) || issues["lun_conflict"] != len(e.Conflicts) {
 		t.Errorf("issues %v: want %d stale RDMs and %d conflicts", issues, len(e.StaleRDMs), len(e.Conflicts))

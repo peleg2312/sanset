@@ -398,7 +398,11 @@ func (m *Metrics) series(name, q string) []gen {
 				case "sanset_powermax_storage_group_host_io_limit_percent_time_exceeded":
 					return g.IOLimit * m.ramp(t) * wobble(g.Name+"lim", t)
 				case "sanset_powermax_storage_group_read_response_time":
-					// Reads mostly hit cache, so they run below writes; a slow group slows them too.
+					// Reads mostly hit cache, so they run below writes; a slow group slows them too
+					// (not when only writes wait: write pending, SRDF/S).
+					if g.ReadFlat {
+						return 0.6 * g.Base * wobble(g.Name+"r", t)
+					}
 					return 0.6*g.Base*wobble(g.Name+"r", t) + 0.6*g.Hot*m.ramp(t)
 				}
 				return g.Base*wobble(g.Name, t) + g.Hot*m.ramp(t) + pattern(g.Pattern, t)
@@ -448,6 +452,29 @@ func (m *Metrics) series(name, q string) []gen {
 				return (0.5+0.4*frac(a+"srp"))*wobble(a+"srp", t) + e.SRPHot[a]*m.ramp(t)
 			}})
 		}
+	case "sanset_powermax_array_percent_cache_wp":
+		for _, a := range e.Arrays {
+			a := a
+			out = append(out, gen{labels: map[string]string{"array": a, "id": a, "instance": "unis01"}, f: func(t float64) float64 {
+				wp := (6 + 14*frac(a+"wp")) * wobble(a+"wp", t)
+				if h := e.WPHot[a]; h > 0 {
+					wp += (h - wp) * m.ramp(t)
+				}
+				return wp
+			}})
+		}
+	case "sanset_powermax_rdfs_response_time":
+		seen := map[string]bool{}
+		for _, s := range e.SRDF {
+			k := s.Array + "/" + fmt.Sprint(s.Group)
+			if s.Mode != "Synchronous" || seen[k] {
+				continue
+			}
+			seen[k] = true
+			out = append(out, gen{labels: map[string]string{"array": s.Array, "rdf_group": fmt.Sprint(s.Group), "instance": "unis01"}, f: func(t float64) float64 {
+				return (0.4+0.3*frac(k))*wobble(k+"rdfs", t) + e.RDFSHot[k]*m.ramp(t)
+			}})
+		}
 	case "sanset_vm_outstanding_io":
 		return vm(func(v VMInfo, t float64) float64 {
 			return (1+6*frac(v.Name+"q"))*wobble(v.Name+"q", t) + v.OIO*m.ramp(t)
@@ -471,6 +498,9 @@ func (m *Metrics) series(name, q string) []gen {
 				switch name {
 				case "sanset_mds_port_utilization_ratio":
 					u := p.Util * wobble(p.Switch+p.Port, t)
+					if p.Grow > 0 {
+						u *= 1 + (p.Grow-1)*m.ramp(t)
+					}
 					if p.Util >= 0.9 {
 						// The overloaded-port case must stay over the threshold at any hour,
 						// or the demo (and TestDemoDiagnosis) reads it as slow drain.
@@ -697,7 +727,13 @@ func (m *Metrics) pull(s Source, name string, t float64) float64 {
 		if s.Name == "unis04" { // the demo's stale source: its numbers are 25 min old (docs/freshness.md)
 			return m.now() - 21*60
 		}
-		return m.now() - 60 - 200*frac(k)
+		at := min(t, m.now())
+		if s.Name == "unis02" { // went quiet overnight for 45 minutes, fine since (the morning brief shows it)
+			if out := m.now() - 6*3600; at >= out && at < out+45*60 {
+				return out
+			}
+		}
+		return at - 60 - 200*frac(k)
 	case "sanset_pull_duration_seconds":
 		return base.dur * (0.8 + 0.4*frac(k+"d"))
 	case "sanset_pull_objects":
@@ -808,7 +844,7 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 	case name == "sanset_powerflex_sds_disk_write_latency_ms":
 		for _, p := range e.PFPools {
 			for i := 1; i <= 6; i++ {
-				p, sds := p, fmt.Sprintf("sds-%02d", i)
+				p, sds := p, fmt.Sprintf("sds-%02d", p.SDSBase+i)
 				add(map[string]string{"system": p.System, "pool": p.Name, "sds": sds}, func(t float64) float64 {
 					v := (0.4 + 0.8*frac(p.Name+sds)) * wobble(p.Name+sds, t)
 					if sds == p.SlowSDS {
@@ -1164,7 +1200,7 @@ func (m *Metrics) baselines() []gen {
 		}
 		if v := g.f(-1); !math.IsNaN(v) {
 			k := [2]string{g.labels["cluster"], g.labels["svm"] + "/" + g.labels["volume"]}
-			na[k] = math.Max(na[k], v/1000)
+			na[k] = math.Max(na[k], v) // ms already: the fake ignores the API's "/ 1000"
 		}
 	}
 	for k, v := range na {

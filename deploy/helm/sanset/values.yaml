@@ -284,6 +284,9 @@ harvest:
     Volume: volume.yaml
     # Replication page: SnapMirror health, lag and last transfer.
     SnapMirror: snapmirror.yaml
+    # SANset's own template (in the chart): FC LIF WWPNs, SVM and home port,
+    # so the SAN path links each NetApp LUN to its LIFs' switch ports.
+    FcLif: sanset_fc_lif.yaml
   perfObjects:
     FCP: fcp.yaml
     LIF: lif.yaml

@@ -116,6 +116,8 @@ func fakeUnisphere(t *testing.T, versionFile string) *httptest.Server {
 			http.ServeFile(w, r, "testdata/ports.json")
 		case strings.Contains(p, "/performance-categories/StorageGroup"):
 			http.ServeFile(w, r, "testdata/perf_StorageGroup.json")
+		case strings.Contains(p, "/performance-categories/Array"):
+			http.ServeFile(w, r, "testdata/perf_Array.json")
 		case strings.Contains(p, "/performance-categories/FEPort"):
 			http.ServeFile(w, r, "testdata/perf_FEPort.json")
 		default:
@@ -148,10 +150,10 @@ func TestProbe(t *testing.T) {
 	if r.Objects != 10 {
 		t.Errorf("objects %d, want 10", r.Objects)
 	}
-	// version + arrays + 2 x (2 lists + ports + replication (404 here) + 2 categories)
+	// version + arrays + 2 x (2 lists + ports + replication (404 here) + Array (write pending) + 2 categories)
 	// + on the first array only, for the field check: volumes with fields, allocated_percent, srp list, one srp
-	if r.Calls != 18 {
-		t.Errorf("calls %d, want 18", r.Calls)
+	if r.Calls != 20 {
+		t.Errorf("calls %d, want 20", r.Calls)
 	}
 	if r.Version != "T10.1.0.468" || r.Notes["lag"] != "1m0s" {
 		t.Errorf("version %q lag %q", r.Version, r.Notes["lag"])

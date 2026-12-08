@@ -46,13 +46,28 @@ func TestFromHarvest(t *testing.T) {
 			ser(1, "cluster", "ntap-02", "svm", "svm_nas", "volume", "vol_home", "type", "rw"),
 		},
 		"volume_size": {ser(2<<40, "cluster", "ntap-11", "svm", "svm_san1", "volume", "vol_esx_01")},
+		"fc_lif_labels": {
+			ser(1, "cluster", "ntap-11", "svm", "svm_san1", "lif", "lif_fc_b", "wwpn", "20:02:00:A0:98:5A:00:41", "home_node", "ntap-11-02", "home_port", "0e", "state", "UP"),
+			ser(1, "cluster", "ntap-11", "svm", "svm_san1", "lif", "lif_fc_a", "wwpn", "2001 00a0985a0040", "home_node", "ntap-11-01", "home_port", "0e", "state", "up"),
+			ser(1, "cluster", "ntap-11", "svm", "svm_san1", "lif", "lif_dup", "wwpn", "20:01:00:a0:98:5a:00:40"), // same WWPN: kept once
+			ser(1, "cluster", "ntap-11", "svm", "svm_san1", "lif", "lif_bad", "wwpn", "not-a-wwpn"),              // dropped
+		},
 	}}
 	inv, err := FromHarvest(context.Background(), vm, time.Unix(1_800_000_000, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(vm.asked) != 4 {
-		t.Errorf("%d reads, want 4", len(vm.asked))
+	if len(vm.asked) != 5 {
+		t.Errorf("%d reads, want 5", len(vm.asked))
+	}
+	if len(inv.LIFs) != 2 {
+		t.Fatalf("lifs %+v", inv.LIFs)
+	}
+	if a := inv.LIFs[0]; a.Name != "lif_fc_a" || a.WWPN != "20:01:00:a0:98:5a:00:40" || a.HomeNode != "ntap-11-01" || a.HomePort != "0e" || a.State != "up" {
+		t.Errorf("lif a %+v", a)
+	}
+	if b := inv.LIFs[1]; b.WWPN != "20:02:00:a0:98:5a:00:41" || b.State != "up" {
+		t.Errorf("lif b %+v", b)
 	}
 	if len(inv.LUNs) != 1 || len(inv.Volumes) != 2 {
 		t.Fatalf("inventory %+v", inv)
@@ -92,6 +107,22 @@ func TestSaveLoadHash(t *testing.T) {
 	b.LUNs[0].Name = "l2"
 	if a.Hash() == b.Hash() {
 		t.Error("a renamed LUN kept the hash")
+	}
+}
+
+func TestNormWWPN(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"20:01:00:a0:98:5a:00:40", "20:01:00:a0:98:5a:00:40"},
+		{"20:01:00:A0:98:5A:00:40", "20:01:00:a0:98:5a:00:40"},
+		{"200100a0985a0040", "20:01:00:a0:98:5a:00:40"},
+		{"20-01-00-a0-98-5a-00-40", "20:01:00:a0:98:5a:00:40"},
+		{"20:01:00:a0:98:5a:00", ""},
+		{"zz:01:00:a0:98:5a:00:40", ""},
+		{"", ""},
+	} {
+		if got := NormWWPN(c.in); got != c.want {
+			t.Errorf("NormWWPN(%q) = %q, want %q", c.in, got, c.want)
+		}
 	}
 }
 

@@ -16,17 +16,30 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 
 | # | Item | Why |
 |---|---|---|
-| 6 | Impact: PowerFlex SDS or gateway down | PowerFlex VMs have no maintenance answer |
-| 8 | NetApp FC LIF WWPNs from Harvest | LIF to cluster link now comes from LUNs on the same HBA |
+| 18 | OpenShift read only partly (3 of 4 clusters) still counts as read | A device used by the missing cluster can show "safe" |
+| 19 | VMs with disks on a second datastore: export names only the home datastore | Impact can miss that device (needs per-disk datastores from kuparashit) |
+| 20 | Settings: refuse a Harvest database with 0 `lun_labels`; warn when a new VictoriaMetrics has no history | A wrong save blanks NetApp data or "normal" silently |
+| 21 | Harvest query routing by name prefix is loose (`metrics.IsHarvestQuery`) | A future query could read the wrong database |
+| 22 | Maintenance plan takes the new PowerFlex kinds | Only the Impact page has them now |
 
 ## Later
 
-- Morning brief (the daily report covers most of it).
 - MDS OBFL history, FPIN and port-monitor trips (need probe output first, docs/congestion.md).
 - Transit lanes in impact: read `show fspf internal route` or `show topology` per switch (probe first).
-- PowerMax write pending and SRDF/S cost in the slow-VM diagnosis; ESXi DAVG/KAVG.
+- ESXi DAVG/KAVG in the slow-VM diagnosis.
 
 ## Done
+
+- 2026-12-08, team batch: PowerFlex SDS, protection domain, pool and gateway impact (#6, schema 12);
+  audit round 3 (NetApp shrink needs snapshot data, delete check needs OpenShift read, "no VM homed here",
+  Ask never says "nothing wrong" when a check failed).
+
+- 2026-12-08, PowerMax write pending and SRDF/S write time in the slow-VM diagnosis (`pmax-write-pending`,
+  `pmax-srdf-sync`). One Array call per array, one RDFS call per array with a sync group. Key names: probe first.
+- 2026-12-08, morning brief: "Since yesterday" card on top of Home, `GET /api/brief?hours=12`, AI "what happened overnight" (docs/brief.md).
+- 2026-12-08, #8 NetApp FC LIF WWPNs from Harvest: SANset's `FcLif` Harvest template (`/api/network/fc/interfaces`)
+  gives each LIF's WWPN, SVM and home port. Path: HBA -> MDS port -> LIF -> SVM -> LUN, only the LUN's own
+  cluster's LIFs (VM page and impact). Old LUN-based guess stays when no LIF data. Schema 12. Sim and demo carry it.
 
 - 2026-12-08, metrics database live from Settings: external VictoriaMetrics URL (api reads it, collector also
   writes it, built-in keeps a copy), Harvest exporters scraped by the collector or Harvest's database read only.

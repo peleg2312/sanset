@@ -32,8 +32,8 @@ instead of write.
 | Switch ports, host side and array side | MDS | utilisation 70 / 90 %; TxWait 1 / 10 % of time at zero B2B credits; credits at zero (shown); credit loss in 24 h, any; timeout discards in 24 h, any; CRC errors in 24 h 1 / 100 |
 | SAN Analytics flows | MDS analytics | ECT against its 7-day normal; DAL (array share); ECT minus DAL (between host and array) |
 | PowerMax front end | Unisphere FEDirector, FEPort | director busy 60 / 80 %; queue depth used 50 / 80 %; port busy 50 / 70 % |
-| PowerMax storage group | Unisphere StorageGroup | write response (slow at 5 ms and 2× normal); IOPS against normal (1.8× = the workload grew); time over the host I/O limit 5 / 25 % |
-| PowerMax pool | Unisphere SRP | response time, bad at 2× normal and 3 ms; noisy neighbours (other groups at 2× normal IOPS and 2,000 more) |
+| PowerMax storage group | Unisphere StorageGroup, RDFS | write response (slow at 5 ms and 2× normal); IOPS against normal (1.8× = the workload grew); time over the host I/O limit 5 / 25 %; SRDF/S write time when the group is in a synchronous or Metro RDF group (bad at 2× normal and 1 ms, or half of a slow group's write response) |
+| PowerMax pool | Unisphere SRP, Array | response time, bad at 2× normal and 3 ms; cache write pending 50 / 70 % of cache; noisy neighbours (other groups at 2× normal IOPS and 2,000 more) |
 | PowerFlex volume | PowerFlex gateway | write latency against normal, read latency against normal, IOPS |
 | PowerFlex pool | PowerFlex gateway | rebuild traffic (bad from 10 MB/s), rebalance traffic 50 / 100 MB/s, data not fully protected (any), IOPS against normal |
 | PowerFlex disks | PowerFlex gateway (SDS devices) | slowest disk per SDS, write latency 5 / 15 ms |
@@ -62,8 +62,10 @@ normal array puts it in the fabric or the host.
 | `pmax-fe-director` | Front-end director saturated (noisy neighbour named) | a group slow and a director bad |
 | `pmax-fe-port` | One front-end port past its limit | a group slow and a port bad, director fine |
 | `pmax-pool` | Array back end (pool) slow | a group slow and the SRP bad |
+| `pmax-write-pending` | Array cache near its write-pending limit: writes held back | the group's writes slow, its reads normal, write pending bad |
+| `pmax-srdf-sync` | SRDF/S (or Metro): each write waits for the remote array | the group's writes slow, its reads normal, SRDF/S write time bad |
 | `pmax-group-load` | The group's own workload grew | the group slow with IOPS 1.8× normal |
-| `pmax-group` | The group alone is slow: SRDF/S, snapshots, write pending (not collected) | the group slow and nothing else; adds "large I/O" when its average I/O is 64 KB or more |
+| `pmax-group` | The group alone is slow: snapshots, one hot LUN | the group slow and nothing else; adds "large I/O" when its average I/O is 64 KB or more |
 | `pf-rebuild` | PowerFlex rebuilding after a failure | volume off normal, pool rebuild traffic bad |
 | `pf-degraded` | PowerFlex pool degraded, rebuild due | volume slow, unprotected data |
 | `pf-rebalance` | PowerFlex rebalancing | volume slow, rebalance traffic bad |
@@ -128,6 +130,8 @@ side. VM counts per row come from the topology, so rows stay while Aria is down.
   short bursts can saturate it for a second or two
   ([Dell community](https://www.dell.com/community/en/conversations/symmetrix/write-times-and-write-pending-correlation/647f0a23f4ccf8a8defbb665)).
   Host I/O limits delay I/O on purpose. SRDF/S adds the remote write to every write.
+  Both write pending and SRDF/S slow writes only: reads come from cache or local
+  disk, so slow writes with normal reads point at them.
 - PowerFlex: rebuild and rebalance compete with application I/O
   ([KB 000059280](https://www.dell.com/support/kbdoc/en-qa/000059280/vxflex-rebuild-and-rebalance-impacting-front-end-io-workload));
   excessive data role switching causes latency
@@ -152,8 +156,8 @@ side. VM counts per row come from the topology, so rows stay while Aria is down.
 - ESXi DAVG/KAVG/QAVG and HBA counters: there is no ESXi source, so the host is
   judged by the VM-minus-array gap, its outstanding I/O, CPU ready and the other
   VMs on the host.
-- PowerMax per-device latency, write pending and SRDF/S times: the storage group
-  stands in (the device page reads one device on demand).
+- PowerMax per-device latency: the storage group stands in (the device page
+  reads one device on demand). Write pending is per array, SRDF/S time per RDF group.
 - PowerFlex SDC-SDS network, SDS CPU and role switching: not in the REST API.
 - ONTAP delay centers need Harvest's WorkloadDetail templates; without them node
   and aggregate headroom stand in.
@@ -162,6 +166,13 @@ side. VM counts per row come from the topology, so rows stay while Aria is down.
 ## Inputs
 
 - Unisphere `systems/{id}/ports` (hourly) maps a zoned target WWPN to its FE port id, in `pmax_ports`.
+- Unisphere Array category, one call per array per cycle: `PercentCacheWP` and `WPCount`
+  (`sanset_powermax_array_percent_cache_wp`, `sanset_powermax_array_wp_count`). RDFS category, one call per
+  array with a synchronous or Metro RDF group: `ResponseTime` per RDF group (`sanset_powermax_rdfs_response_time`).
+  Key names are site assumptions in the probe's field check; the first of a few alternatives present wins
+  (`internal/sources/unisphere/writepend.go`). Best effort: a failed call never fails the cycle. The group's
+  RDF group and mode come from the hourly replication read (`sanset_powermax_srdf_state`).
+  Write pending limits are fixed for now (50 / 70 %), not on the Settings screen.
 - MDS: "transmit B2B credit transitions to zero" (`sanset_mds_port_tx_credit_zero_total`).
 - Unisphere FEPort, FEDirector, StorageGroup and SRP categories (`PercentBusy`,
   `QueueDepthUtilization`, `WriteResponseTime`, `HostIOs`,

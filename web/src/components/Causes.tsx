@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { arrayLabel, enc, latState, ms, num, ratio, type Cause, type Estate } from "../api";
 import { Sev } from "./Sev";
 
-const many = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : more}`;
+const many = (n: number, one: string, more = `${one}s`) => `${num(n)} ${n === 1 ? one : more}`;
 
 /** A cause in two short parts, for table cells: what, and where. */
 export function causeName(c: Cause): [string, string] {
@@ -84,7 +84,9 @@ function Chips({ vms, count, to }: { vms: string[]; count: number; to: string })
       const top = kids[0]?.offsetTop ?? 0;
       setFit(kids.filter((k) => k.offsetTop === top).length);
     };
-    measure();
+    // No measure here: reading offsetTop in a layout effect forces a layout in the middle of the commit
+    // (~70 ms at 6x CPU on the VM list). The observer's first call comes after the browser's own layout
+    // and before paint, so the count is right on the first frame and the read is free.
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();

@@ -1,13 +1,14 @@
 import "./storage.css";
 import { useMemo } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayLabel, bytes, enc, num, qs, type OCPCluster, type OCPSummary, type PVRow } from "../api";
-import { PagedTable, useWide } from "../components/PagedTable";
+import { PagedTable, rowStat, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { Failed } from "../components/Status";
-import { LatencyCell, SparkCell, useStat } from "../components/Stats";
+import { StatLine, StatWrite, useStat, type RowStat } from "../components/Stats";
+import { href } from "../base";
 import { Purpose } from "../components/Purpose";
 
 // Arrays behind the volumes, in the order the bars stack them.
@@ -33,15 +34,20 @@ const orders: [string, string][] = [
   ["-pods", "Most pods first"],
 ];
 
-const statKey = (r: PVRow): ["group" | "pflex" | "ontap", string] | null =>
+const statKey = (r: PVRow): readonly ["group" | "pflex" | "ontap", string] | null =>
   r.PFVolume ? ["pflex", `${r.PFSystem}/${r.PFVolume}`] : r.Array && r.Group ? ["group", `${r.Array}/${r.Group}`] : r.ONTAPVolume ? ["ontap", r.ONTAPVolume] : null;
 
 // A Trident ontap-san PV: the NVMe namespace (or LUN) Harvest reports in its FlexVol.
-function OntapDevice({ r }: { r: PVRow }) {
+// The list hands it the row's numbers (s: undefined while they load); a row whose numbers are keyed
+// elsewhere asks for its own.
+function OntapAsk({ r }: { r: PVRow }) {
   const q = useStat(r.ONTAPVolume, "ontap");
-  const s = q.data;
+  return <OntapDevice r={r} s={q.isPending ? undefined : q.data ?? null} />;
+}
+
+function OntapDevice({ r, s }: { r: PVRow; s: RowStat }) {
   if (!s?.Kind)
-    return <><span className="mono" title={r.ONTAPVolume}>{r.ONTAPVolume}</span><span className="sub" title={s?.Ambiguous?.join(", ")}>ONTAP FlexVol{q.isPending ? "" : s?.Ambiguous?.length ? `, on ${s.Ambiguous.length} clusters or SVMs` : ", not in Harvest"}</span></>;
+    return <><span className="mono" title={r.ONTAPVolume}>{r.ONTAPVolume}</span><span className="sub" title={s?.Ambiguous?.join(", ")}>ONTAP FlexVol{s === undefined ? "" : s?.Ambiguous?.length ? `, on ${s.Ambiguous.length} clusters or SVMs` : ", not in Harvest"}</span></>;
   const name = (s.Path ?? "").split("/").pop();
   return (
     <>
@@ -51,15 +57,15 @@ function OntapDevice({ r }: { r: PVRow }) {
   );
 }
 
-function device(r: PVRow) {
-  if (r.ONTAPVolume) return <OntapDevice r={r} />;
+function device(r: PVRow, s: RowStat) {
+  if (r.ONTAPVolume) return statKey(r)?.[0] === "ontap" ? <OntapDevice r={r} s={s} /> : <OntapAsk r={r} />;
   if (r.NASVolume) return <><span className="mono" title={r.NASVolume}>{r.NASVolume}</span><span className="sub">ONTAP FlexVol, NFS (no LUN)</span></>;
   if (r.PFVolume)
-    return <>{r.NAA ? <Link className="mono" to={`/luns/${enc(r.NAA)}`}>{r.PFVolume}</Link> : <span className="mono">{r.PFVolume}</span>}<span className="sub" title={`PowerFlex ${r.PFSystem}, pool ${r.PFPool}`}>PowerFlex {r.PFSystem}</span></>;
+    return <>{r.NAA ? <a className="mono" href={href(`/luns/${enc(r.NAA)}`)}>{r.PFVolume}</a> : <span className="mono">{r.PFVolume}</span>}<span className="sub" title={`PowerFlex ${r.PFSystem}, pool ${r.PFPool}`}>PowerFlex {r.PFSystem}</span></>;
   if (r.Backend === "other") return <><span className="muted">No LUN</span><span className="sub">{r.Driver || "no CSI driver"}</span></>;
   if (!r.Linked)
     return <><span className="tag warn">not on the array</span><span className="sub mono" title={r.Handle || r.NAA}>{r.NAA ? `…${r.NAA.slice(-12)}` : r.Handle}</span></>;
-  return <><Link className="mono" to={`/luns/${enc(r.NAA)}`}><b>{r.Device || `…${r.NAA.slice(-8)}`}</b></Link><span className="sub">{r.Array ? `${arrayLabel(r.Array)}, ${r.Group || "no storage group"}` : "FC LUN"}</span></>;
+  return <><a className="mono" href={href(`/luns/${enc(r.NAA)}`)}><b>{r.Device || `…${r.NAA.slice(-8)}`}</b></a><span className="sub">{r.Array ? `${arrayLabel(r.Array)}, ${r.Group || "no storage group"}` : "FC LUN"}</span></>;
 }
 
 function phase(r: PVRow) {
@@ -87,9 +93,9 @@ const columns = [
       return <><b className="st-mid" title={r.Claim || r.PV}>{!name ? <span className="muted">no claim</span> : cut > 0 ? <><span>{name.slice(0, cut)}</span><span>{name.slice(cut)}</span></> : <span>{name}</span>}</b><span className="sub">{r.Namespace ? `${r.Namespace}, ` : ""}{r.Cluster}</span></>;
     },
   }),
-  col.display({ id: "lat", header: "Write latency", size: 118, meta: { num: true }, cell: (c) => { const k = statKey(c.row.original); return k ? <LatencyCell kind={k[0]} name={k[1]} /> : <span className="muted">–</span>; } }),
-  col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => { const k = statKey(c.row.original); return k ? <SparkCell kind={k[0]} name={k[1]} /> : null; } }),
-  col.display({ id: "dev", header: "LUN", size: 170, cell: (c) => device(c.row.original) }),
+  col.display({ id: "lat", header: "Write latency", size: 118, meta: { num: true }, cell: (c) => (statKey(c.row.original) ? <StatWrite s={rowStat(c)} /> : <span className="muted">–</span>) }),
+  col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => (statKey(c.row.original) ? <StatLine s={rowStat(c)} /> : null) }),
+  col.display({ id: "dev", header: "LUN", size: 170, cell: (c) => device(c.row.original, rowStat(c)) }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => <span title={c.row.original.StorageClass ? `Storage class ${c.row.original.StorageClass}` : undefined}>{bytes(c.getValue()) || <span className="muted">–</span>}</span> }),
   col.accessor("Pods", { id: "pods", header: "Used by", size: 150, cell: (c) => phase(c.row.original) }),
 ] as never[];
@@ -248,6 +254,8 @@ export function OcpPage() {
             onClear={filtered ? clear : undefined}
             rowHeight={46}
             fit
+            uniform
+            stats={statKey}
           />
         </section>
       </div>

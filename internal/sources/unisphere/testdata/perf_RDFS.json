@@ -1,0 +1,3 @@
+{"id": "RDFS", "resource_type": "performance-categories", "system": "000120000001",
+ "metric_instances": [{"id": "10", "metrics": [
+  {"Timestamp": 1765087500000, "AverageIOServiceTime": 2.4, "HostIOs": 3100}]}]}

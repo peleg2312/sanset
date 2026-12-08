@@ -33,7 +33,7 @@ function med(v: number[]): number | null {
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** ", ×15" when now is at least 1.5 times normal, as on the VM page tiles. */
 const times = (now: number | null | undefined, normal: number | null | undefined) => (now != null && normal ? (now / normal >= 1.5 ? `, ${ratio(now / normal)}` : "") : "");
-const kilo = (n: number | null | undefined) => (n == null ? "–" : Math.round(n).toLocaleString("en-US"));
+const kilo = (n: number | null | undefined) => (n == null ? "–" : num(Math.round(n)));
 
 type Plat = "powermax" | "powerflex" | "netapp" | "other";
 /** The array layer of a NetApp or PowerFlex device: its own LUN or volume (Harvest, PowerFlex), shaped as a group. */

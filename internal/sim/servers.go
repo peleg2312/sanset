@@ -388,6 +388,10 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 			ids = []string{"SRP_1"}
 		case "RDFA":
 			ids = []string{"20"}
+		case "RDFS":
+			ids = []string{"10"}
+		case "Array":
+			ids = []string{e.ArrayIDs[a]}
 		default:
 			http.Error(w, `{"message":"unknown category"}`, 400)
 			return
@@ -451,6 +455,17 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 				if cat == "RDFA" {
 					row = map[string]any{"Timestamp": t.UnixMilli(), "AvgCycleTime": 15.0, "TimeSinceLastSwitch": 15 * noise(id+"sw", t.Unix()),
 						"DurationOfLastCycle": 14 + 4*noise(id+"cy", t.Unix())}
+				}
+				if cat == "Array" {
+					// Write pending: 5-25% of cache; on a bad day one array in four sits near its limit.
+					wp := 5 + 20*noise(id+"wp", t.Unix())
+					if e.Bad.On && a%4 == 2 {
+						wp = 82 + 8*noise(id+"wp", t.Unix())
+					}
+					row = map[string]any{"Timestamp": t.UnixMilli(), "PercentCacheWP": wp, "WPCount": math.Round(wp * 40000)}
+				}
+				if cat == "RDFS" {
+					row = map[string]any{"Timestamp": t.UnixMilli(), "ResponseTime": 0.4 + 0.4*noise(id+"rdfs", t.Unix())}
 				}
 				if cat == "StorageGroup" {
 					// Capacity in GB, as Unisphere reports it: given, and 40-90% of it written.
@@ -627,9 +642,14 @@ func (e *Estate) MDS(i int) http.Handler {
 				// every switch carries transit lanes, which impact flags.
 				for pc := 1; pc <= islPortChannels; pc++ {
 					c := float64(now) * (1 + noise(name+"pc", int64(pc)))
+					// A bad day fills one ISL (noisy neighbours): about 94% of 128 Gbps.
+					pcRate := 2e9
+					if e.busyISL(i, pc) {
+						pcRate = 15e9
+					}
 					rows = append(rows, map[string]any{"interface": fmt.Sprintf("port-channel%d", pc), "state": "up", "port_vsan": 1, "admin_mode": "E", "oper_mode": "TE",
 						"oper_speed": "128 Gbps", "port_wwn": fmt.Sprintf("24:%02x:00:3a:9c:%02x:00:01", pc, i),
-						"rx_rate_bytes_ps": int64(2e9 * noise(name+"pc", now/300)), "tx_rate_bytes_ps": int64(2e9 * noise(name+"pct", now/300)),
+						"rx_rate_bytes_ps": int64(pcRate * (0.95 + 0.05*noise(name+"pc", now/300))), "tx_rate_bytes_ps": int64(pcRate * (0.95 + 0.05*noise(name+"pct", now/300))),
 						"rx_frames": int64(c * 40), "tx_frames": int64(c * 40), "rx_bytes": int64(c * 80000), "tx_bytes": int64(c * 80000),
 						"rx_invalid_crc": 0, "rx_error_frames": 0, "tx_error_frames": 0, "rx_discard_frames": 0, "tx_discard_frames": 0,
 						"port_mode": "TE", "trunk_mode": "on"})
@@ -735,9 +755,9 @@ func (e *Estate) zoneset(fabric string, vsan int) any {
 		if e.NetAppHosts[h.Name] { // a second zone with the ONTAP FC LIFs of this fabric
 			na := []any{map[string]any{"type": "pwwn", "wwn": h.HBA[f]}}
 			for k, l := range e.NetAppLIFs[f] {
-				na = append(na, map[string]any{"type": "pwwn", "wwn": l, "dev_alias": fmt.Sprintf("ntap01_lif%d", k+1)})
+				na = append(na, map[string]any{"type": "pwwn", "wwn": l, "dev_alias": fmt.Sprintf("ntap%02d_lif%d", k/2+1, k%2+1)})
 			}
-			zones = append(zones, map[string]any{"zone_name": fmt.Sprintf("z_%s_hba%d_ntap01", strings.SplitN(h.Name, ".", 2)[0], f), "zone_vsan_id": vsan,
+			zones = append(zones, map[string]any{"zone_name": fmt.Sprintf("z_%s_hba%d_ntap", strings.SplitN(h.Name, ".", 2)[0], f), "zone_vsan_id": vsan,
 				"TABLE_zone_member": map[string]any{"ROW_zone_member": na}})
 		}
 	}
@@ -866,7 +886,10 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		writeJSON(w, []any{map[string]any{"id": sysID, "name": fmt.Sprintf("pflex-%02d", idx+1), "systemVersionName": v}})
 	})
 	mux.HandleFunc("GET /api/types/StoragePool/instances", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, []any{map[string]any{"id": pool, "name": "SP-SSD-1", "protectionDomainId": "pd01"}})
+		writeJSON(w, []any{map[string]any{"id": pool, "name": "SP-SSD-1", "protectionDomainId": "pd01", "sparePercentage": pflexSparePct}})
+	})
+	mux.HandleFunc("GET /api/types/ProtectionDomain/instances", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, []any{map[string]any{"id": "pd01", "name": "PD1", "protectionDomainState": "Active"}})
 	})
 	mux.HandleFunc("GET /api/types/Volume/instances", func(w http.ResponseWriter, r *http.Request) {
 		if idx == 0 && e.Fault(FaultEmptyList) {
@@ -899,7 +922,8 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 	mux.HandleFunc("GET /api/types/Sds/instances", func(w http.ResponseWriter, r *http.Request) {
 		var list []any
 		for s := 0; s < 8; s++ {
-			list = append(list, map[string]any{"id": fmt.Sprintf("sds%04x%08x", idx, s), "name": fmt.Sprintf("sds-%02d-%02d", idx+1, s+1)})
+			list = append(list, map[string]any{"id": fmt.Sprintf("sds%04x%08x", idx, s), "name": fmt.Sprintf("sds-%02d-%02d", idx+1, s+1),
+				"protectionDomainId": "pd01", "sdsState": "Normal", "mdmConnectionState": "Connected"})
 		}
 		writeJSON(w, list)
 	})
@@ -908,7 +932,7 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		for s := 0; s < 8; s++ {
 			for d := 0; d < 6; d++ {
 				list = append(list, map[string]any{"id": fmt.Sprintf("dev%04x%04x%04x", idx, s, d), "name": fmt.Sprintf("/dev/nvme%dn1", d),
-					"sdsId": fmt.Sprintf("sds%04x%08x", idx, s), "storagePoolId": pool})
+					"sdsId": fmt.Sprintf("sds%04x%08x", idx, s), "storagePoolId": pool, "maxCapacityInKb": pflexRawKb / 48})
 			}
 		}
 		writeJSON(w, list)
@@ -995,12 +1019,19 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 	return mux
 }
 
+// The one pool of each system: 16 TiB raw on 8 SDSs (2 TiB each), 13% spare
+// (just over one SDS), so one SDS down is survivable unless the system rebuilds.
+const (
+	pflexRawKb    = int64(1) << 34
+	pflexSparePct = 13
+)
+
 // pflexPoolKb is a pool's capacity in KB, raw (both mirror copies) and net
-// (one copy), like the gateway reports it: 10% spare, 35-90% used; every
+// (one copy), like the gateway reports it: 13% spare, 35-90% used; every
 // tenth system (3, 13) has a pool at 97% so Home shows a full pool.
 func pflexPoolKb(idx int, id, prop string) (int64, bool) {
-	const raw = int64(1) << 34
-	spare := raw / 10
+	const raw = pflexRawKb
+	spare := raw * pflexSparePct / 100
 	f := 0.35 + 0.55*noise(id+"/cap", 0)
 	if idx%10 == 3 {
 		f = 0.97

@@ -226,3 +226,42 @@ func TestAssistantWithModel(t *testing.T) {
 		t.Fatalf("ask: %+v", a)
 	}
 }
+
+// "Nothing is wrong" only when every check answered.
+func TestNowPlainNoFalseGreen(t *testing.T) {
+	ok := func(tool string, _ map[string]any) (map[string]any, bool) { return map[string]any{}, true }
+	for _, c := range []struct {
+		name string
+		call askCall
+		want string
+	}{
+		{"all read", ok, "Nothing is wrong right now"},
+		{"latency down", func(tool string, a map[string]any) (map[string]any, bool) {
+			if tool == "slow_now" {
+				return nil, false
+			}
+			return ok(tool, a)
+		}, "could not read storage latency"},
+		{"latency partial", func(tool string, a map[string]any) (map[string]any, bool) {
+			if tool == "slow_now" {
+				return map[string]any{"Errors": []any{"aria-01: timeout"}}, true
+			}
+			return ok(tool, a)
+		}, "part of storage latency (aria-01: timeout)"},
+		{"problem and sources down", func(tool string, a map[string]any) (map[string]any, bool) {
+			switch tool {
+			case "sources":
+				return nil, false
+			case "problems":
+				return map[string]any{"Problems": []any{map[string]any{"Title": "Array port down"}}}, true
+			}
+			return ok(tool, a)
+		}, "Not read: source freshness"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := nowPlain(c.call); !strings.Contains(got, c.want) {
+				t.Errorf("got %q, want %q in it", got, c.want)
+			}
+		})
+	}
+}

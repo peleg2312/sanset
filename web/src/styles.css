@@ -286,16 +286,13 @@ a.tm.crit:hover { box-shadow: inset 3px 0 0 var(--critical), inset 0 0 0 2px var
 .sp a:hover .card, .sp .pick:hover .card { stroke: var(--ink); stroke-width: 2; }
 .sp a:focus-visible .card, .sp .pick:focus-visible .card { stroke: var(--ink); stroke-width: 3; }
 .sp .pick:focus { outline: none; }
-.sp .cd { animation: sp-in .55s cubic-bezier(.2,.7,.2,1) both; }
-@keyframes sp-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-.sp .ln { stroke-dasharray: 1; stroke-dashoffset: 1; animation: sp-draw 1s cubic-bezier(.4,0,.2,1) .25s forwards; }
-@keyframes sp-draw { to { stroke-dashoffset: 0; } }
-/* The flow dashes move by transform, not stroke-dashoffset: a dashoffset animation repaints the whole SVG on the
-   main thread every frame for as long as the page is open (~60 paints a second); a transform cuts that to about a sixth (measured: 600 paints / 866 ms in 5 s at 4x CPU, now 100 / 157 ms).
-   The paths start 16 units early (one dash period) under a card, so a 16-unit shift loops without a seam. */
-.sp .fl { stroke-dasharray: 2 14; animation: sp-flow 2.4s linear infinite; }
+/* The SAN path is drawn at once and stays still: the staggered card fade-in, the line draw-in and the
+   moving dashes on every lane together doubled the VM page's browser work (measured at 6x CPU: page task
+   1,341 -> 577 ms with no animation) and kept the main thread painting for as long as the page was open.
+   Only a lane with a problem (.hot) still moves, so the eye goes to it. */
+.sp .fl { stroke-dasharray: 2 14; }
 .sp .hot { stroke-dasharray: 6 10; animation: sp-flow .8s linear infinite; }
-.sp.off .fl, .sp.off .hot { animation-play-state: paused; }
+.sp.off .hot { animation-play-state: paused; }
 @keyframes sp-flow { from { transform: translateX(0); } to { transform: translateX(16px); } }
 .sp .lk-svg { cursor: pointer; text-decoration: underline; }
 /* Pages show at once: no slide-in on route change (it held every page back 0.45 s). */
