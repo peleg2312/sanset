@@ -86,6 +86,9 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `rollouts` | version rollouts (ESXi, HBA driver, NX-OS, PowerMaxOS, PowerFlex, UCS) with progress and fault rates after the change vs the old version; verdict fine / watch / stop (docs/rollouts.md) |
 | `advisories` | vendor advisories and end-of-support dates from the signed pack that hit polled versions: "6 of 24 PowerMax match DSA-2026-123 (fixed in ...)", the systems, the ones to check by hand (docs/advisories.md) |
 | `ransomware_signals` | PowerMax groups whose unreducible share jumped against their 2-week normal, ONTAP ARP state of SAN volumes, ARP events, coverage gaps (docs/ransomware.md) |
+| `protection_gaps` | storage with no copy at all (no SRDF, SnapVX, SnapMirror, snapshots or snapshot policy), by owner (docs/protection.md) |
+| `triage_state` | read only: acknowledged, assigned and snoozed findings and root causes, maintenance windows, audit trail (docs/triage.md); changes only in the pages |
+| `expiries` | source certificates, SANset's own and listed licences and contracts with days left (docs/expiry.md) |
 
 Every tool is a GET on SANset's own API run in-process, so answers come from
 the topology snapshot and the caches the UI uses: an AI client adds no call to

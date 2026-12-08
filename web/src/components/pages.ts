@@ -31,7 +31,7 @@ export const sections: Section[] = [
       { path: "/heatmap", label: "Latency heatmap", icon: "heat", purpose: "See which arrays and groups were slow, hour by hour.", needs: ["PowerMax", "PowerFlex", "NetApp"] },
       { path: "/health", label: "Health scores", icon: "health", purpose: "One score per array, switch and host, worst first.", needs: ["PowerMax", "PowerFlex", "NetApp", "MDS", "VMware"] },
       { path: "/neighbours", label: "Noisy neighbours", icon: "neighbours", purpose: "Who is using too much of a shared port or pool, and who suffers.", needs: ["PowerMax", "PowerFlex", "NetApp", "MDS"] },
-      { path: "/replication", label: "Replication", icon: "replication", purpose: "Is SRDF and SnapMirror in sync, and are snapshots piling up?", needs: ["PowerMax", "NetApp"] },
+      { path: "/replication", label: "Replication", icon: "replication", purpose: "Is SRDF and SnapMirror in sync, are snapshots piling up, and what has no copy at all?", needs: ["PowerMax", "NetApp"] },
       { path: "/ransomware", label: "Ransomware signals", icon: "ransomware", purpose: "Storage groups whose data suddenly stopped compressing, and which NetApp SAN volumes have ransomware protection.", needs: ["PowerMax", "NetApp"] },
     ],
   },
@@ -39,7 +39,7 @@ export const sections: Section[] = [
     title: "Fabric",
     pages: [
       { path: "/fabric", label: "Fabrics and zones", icon: "fabric", purpose: "Switches, ports and zones in fabric A and B, and what is wrong with them.", needs: ["MDS", "UCS"] },
-      { path: "/checks", label: "Setup checks", icon: "checks", purpose: "Setup mistakes across hosts, zoning, VMware, multipathing and UCS: one-fabric hosts, unzoned HBAs, LUNs not on Round Robin.", needs: ["VMware", "MDS", "UCS", "PowerMax"] },
+      { path: "/checks", label: "Setup checks", icon: "checks", purpose: "Setup mistakes across hosts, zoning, VMware, multipathing and UCS, and source answers that changed. Acknowledge, assign, snooze, or set maintenance windows.", needs: ["VMware", "MDS", "UCS", "PowerMax"] },
       { path: "/congestion", label: "Congestion", icon: "congestion", purpose: "Ports that wait for credits: which device is slow and who it hurts.", needs: ["MDS"] },
       { path: "/flows", label: "SAN flows", icon: "flows", purpose: "Latency measured by the switch for each host-to-array flow.", needs: ["MDS"] },
       { path: "/optics", label: "Optics", icon: "optics", purpose: "Light levels on every switch optic: find a dirty fibre or failing SFP.", needs: ["MDS"] },
@@ -69,7 +69,7 @@ export const sections: Section[] = [
     title: "System",
     pages: [
       { path: "/alerts", label: "Alert drafts", icon: "alerts", purpose: "Write an alert in plain words, see how often it would have fired in 30 days, copy it to Grafana." },
-      { path: "/sources", label: "Sources", icon: "sources", purpose: "Is SANset getting fresh data from every vCenter, array and switch?" },
+      { path: "/sources", label: "Sources", icon: "sources", purpose: "Is SANset getting fresh data from every vCenter, array and switch, did an answer change shape, and which certificates or contracts end soon?" },
       { path: "/settings", label: "Settings", icon: "settings", purpose: "Sources, owners, thresholds and the metrics database." },
     ],
   },

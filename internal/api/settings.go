@@ -144,6 +144,7 @@ type settingsResp struct {
 	Sources    []SourceSetting      `json:"sources"`
 	Owners     []config.OwnerRule   `json:"owners"`
 	Checks     []config.CheckIgnore `json:"checks"`
+	Expiries   []config.Expiry      `json:"expiries"`   // licences, contracts (docs/expiry.md)
 	Thresholds config.Thresholds    `json:"thresholds"` // in effect
 	Defaults   config.Thresholds    `json:"defaults"`
 	AI         config.AIOverlay     `json:"ai"`
@@ -242,6 +243,10 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 	out.Checks = raw.API.CheckIgnores
 	if out.Checks == nil {
 		out.Checks = []config.CheckIgnore{}
+	}
+	out.Expiries = raw.API.Expiries
+	if out.Expiries == nil {
+		out.Expiries = []config.Expiry{}
 	}
 	out.Thresholds = eff.API.Thresholds
 	out.AI = config.AIOverlay{BaseURL: raw.API.AI.BaseURL, Model: raw.API.AI.Model, KeyHeader: raw.API.AI.KeyHeader, Insecure: raw.API.AI.InsecureSkipVerify}
@@ -506,6 +511,35 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 		}
 		ov.Checks = &in
 		return fmt.Sprintf("Health check ignores: %d", len(in)), nil
+	case "expiries":
+		if reset {
+			if ov.Expiries == nil {
+				return "", nil
+			}
+			ov.Expiries = nil
+			return "End dates back to config.yaml", nil
+		}
+		var in []config.Expiry
+		if err := dec(&in); err != nil {
+			return "", err
+		}
+		if in == nil {
+			in = []config.Expiry{}
+		}
+		for i := range in {
+			in[i].Name, in[i].Ends = strings.TrimSpace(in[i].Name), strings.TrimSpace(in[i].Ends)
+			if in[i].Name == "" {
+				return "", fmt.Errorf("expiries[%d]: name is required", i)
+			}
+			if _, err := in[i].EndTime(); err != nil {
+				return "", fmt.Errorf("expiries[%d] %s: ends must be a date like 2027-03-31", i, in[i].Name)
+			}
+		}
+		if slices.Equal(in, before.API.Expiries) {
+			return "", nil
+		}
+		ov.Expiries = &in
+		return fmt.Sprintf("End dates: %d", len(in)), nil
 	case "thresholds":
 		if reset {
 			if ov.Thresholds == nil {

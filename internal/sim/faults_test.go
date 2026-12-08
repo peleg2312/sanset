@@ -125,3 +125,36 @@ func TestRolloutFault(t *testing.T) {
 		t.Errorf("rollout hosts %d, flaps %v", newHosts, flaps)
 	}
 }
+
+// field-drift renames PercentBusy on unisphere-1's FEPort answers once it starts.
+func TestFieldDriftFault(t *testing.T) {
+	e := New(Small, 1)
+	if err := e.SetFaults(FaultFieldDrift); err != nil {
+		t.Fatal(err)
+	}
+	fe := func(idx int) string {
+		var a int
+		for a = range e.ArrayIDs {
+			if a%e.Scale.Unispheres == idx {
+				break
+			}
+		}
+		r := httptest.NewRequest("GET", "/univmax/rest/v1/systems/"+e.ArrayIDs[a]+"/performance-categories/FEPort", nil)
+		r.SetBasicAuth("sim", "x")
+		w := httptest.NewRecorder()
+		e.Unisphere(idx).ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	if b := fe(0); !strings.Contains(b, `"PercentBusy"`) {
+		t.Fatalf("renamed before it starts: %.200s", b)
+	}
+	old := FieldDriftAfter
+	FieldDriftAfter = 0
+	defer func() { FieldDriftAfter = old }()
+	if b := fe(0); strings.Contains(b, `"PercentBusy"`) || !strings.Contains(b, `"PercentBusyPct"`) {
+		t.Fatalf("not renamed: %.200s", b)
+	}
+	if e.Scale.Unispheres > 1 && !strings.Contains(fe(1), `"PercentBusy"`) {
+		t.Fatal("other Unispheres must keep the field")
+	}
+}

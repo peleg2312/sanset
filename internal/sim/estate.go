@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Scale sets the size of the estate. Full is the site (CLAUDE.md).
@@ -104,6 +105,7 @@ type Estate struct {
 	faults      map[string]bool // SetFaults (faults.go)
 	rollOnce    sync.Once       // rollHBAs is built once (faults.go)
 	rollHBAs    map[string]bool
+	started     time.Time // when SetFaults ran: time-based faults count from here
 	// Clash: VMs that share their name with a VM in another vCenter (about
 	// 1%), keyed vc/name: true is the slow one of the pair, false the
 	// healthy one (Aria latency, whatever their storage group does).

@@ -726,8 +726,31 @@ func (m *Metrics) series(name, q string) []gen {
 			}
 			out = append(out, gen{labels: l, f: func(t float64) float64 { return m.pull(s, name, t) }})
 		}
+	case "sanset_source_cert_expiry_timestamp":
+		// Every source on HTTPS; ucs-central's certificate ends in 20 days (docs/expiry.md).
+		for _, s := range m.Sources {
+			s := s
+			end := m.now() + (200+300*frac(s.Name+"cert"))*86400
+			if s.Name == "ucs-central" {
+				end = m.now() + 20*86400 + 3600
+			}
+			out = append(out, gen{labels: map[string]string{"source": s.Type, "instance": s.Name}, f: func(float64) float64 { return end }})
+		}
+	case "sanset_source_field_drift":
+		// unis03 was upgraded overnight: FEPort answers dropped PercentBusy (docs/drift.md), and gained a new key.
+		since := m.now() - 7*3600
+		for _, d := range DriftDemo {
+			l := map[string]string{"source": "unisphere", "instance": "unis03", "call": d[0], "field": d[1], "change": d[2], "used": d[3], "detail": ""}
+			out = append(out, gen{labels: l, f: func(float64) float64 { return since }})
+		}
 	}
 	return out
+}
+
+// DriftDemo is the demo's source answer changes: call, field, change, used.
+var DriftDemo = [][4]string{
+	{"univmax/rest/v1/systems/*/performance-categories/FEPort", "metric_instances.metrics.PercentBusy", "missing", "true"},
+	{"univmax/rest/v1/systems/*/performance-categories/FEPort", "metric_instances.metrics.PercentBusyPct", "new", "false"},
 }
 
 // groupBytes is the provisioned size of every PowerMax storage group, by "array/group".

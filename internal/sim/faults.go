@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Fault modes for sansim -fault (docs/simulation.md: partial outages). Each
@@ -26,14 +27,22 @@ const (
 	// HBA links flap now and then (bad). Start sansim without it, let the
 	// collector build a snapshot, then restart sansim with it.
 	FaultRollout = "rollout"
+	// FaultFieldDrift: from FieldDriftAfter on, unisphere-1's FEPort answers
+	// call PercentBusy "PercentBusyPct" (an upgrade renamed it; docs/drift.md).
+	FaultFieldDrift = "field-drift"
 )
 
+// FieldDriftAfter is when field-drift starts after sansim starts, so the
+// collector first learns the old shape.
+var FieldDriftAfter = 5 * time.Minute
+
 // FaultModes lists every mode.
-var FaultModes = []string{FaultKupPartial, FaultEmptyList, FaultArrayBroken, FaultUCSEmpty, FaultHarvestGap, FaultNXAPIReject, FaultThrottle, FaultRollout}
+var FaultModes = []string{FaultKupPartial, FaultEmptyList, FaultArrayBroken, FaultUCSEmpty, FaultHarvestGap, FaultNXAPIReject, FaultThrottle, FaultRollout, FaultFieldDrift}
 
 // SetFaults turns on the given modes (comma list). Unknown names are an error.
 func (e *Estate) SetFaults(list string) error {
 	e.faults = map[string]bool{}
+	e.started = time.Now()
 	for _, f := range strings.Split(list, ",") {
 		f = strings.TrimSpace(f)
 		if f == "" {
@@ -49,6 +58,11 @@ func (e *Estate) SetFaults(list string) error {
 		e.faults[f] = true
 	}
 	return nil
+}
+
+// fieldDrifted: field-drift is on and has started.
+func (e *Estate) fieldDrifted(idx int) bool {
+	return idx == 0 && e.Fault(FaultFieldDrift) && time.Since(e.started) >= FieldDriftAfter
 }
 
 // Fault reports whether a mode is on.

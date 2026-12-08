@@ -474,6 +474,9 @@ func (c *Collector) sourceJob(src config.Source) (sched.Job, *metrics.GapCheck, 
 		gc = nil
 	}
 	job, refill, err := c.sourceCycle(src)
+	if job != nil {
+		job = c.driftWatch(src, job)
+	}
 	if gc != nil {
 		gc.Refill = refill
 	}

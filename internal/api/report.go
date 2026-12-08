@@ -183,7 +183,10 @@ type reportIn struct {
 	checks   []topology.CheckResult
 	findings []topology.Finding
 	ignores  []config.CheckIgnore
+	counts   func(topology.Finding) bool // not ignored, snoozed or in maintenance (nil: ignores only)
 	chkErr   error
+	prot     *protResp
+	protErr  error
 	repl     *replSet
 	replErr  error
 	capa     *capacityResp
@@ -201,6 +204,8 @@ var errNoMetrics = errors.New("metrics store not configured")
 func (s *Server) loadReport(ctx context.Context, t *topology.Snapshot, sha string, day reportDay) *Report {
 	pr := s.present(t)
 	in := &reportIn{day: day, ignores: s.checkIgnores(), pr: &pr}
+	tx, _ := s.triageNow()
+	in.counts = func(f topology.Finding) bool { return s.countsFinding(in.ignores, tx, f, time.Now()) }
 	bg := func(d time.Duration) (context.Context, context.CancelFunc) { return context.WithTimeout(ctx, d) }
 	var jobs []func()
 	jobs = append(jobs,
@@ -262,6 +267,9 @@ func (s *Server) loadReport(ctx context.Context, t *topology.Snapshot, sha strin
 					defer cancel()
 					return s.loadReplication(c)
 				})
+			},
+			func() {
+				in.prot, in.protErr = s.protectionFor(t)
 			},
 			func() {
 				in.capa, in.capErr = s.capCache.get("90d", func() (*capacityResp, error) {
@@ -491,6 +499,7 @@ func buildReport(in *reportIn, now time.Time) *Report {
 		fabricSection(in),
 		checksSection(in),
 		replicationSection(in),
+		protectionSection(in),
 		capacitySection(in),
 		reclaimSection(in),
 		changesSection(in),
@@ -899,7 +908,7 @@ func checksSection(in *reportIn) ReportSection {
 	var rows []row
 	failing := map[string]bool{}
 	for _, f := range in.findings {
-		if ignoredBy(in.ignores, f) != nil {
+		if ignoredBy(in.ignores, f) != nil || in.counts != nil && !in.counts(f) {
 			continue
 		}
 		at, _ := time.Parse(time.RFC3339, f.FirstSeen)
@@ -1287,6 +1296,7 @@ var sectionNeeds = map[string]func(Present) bool{
 	"slow":        func(p Present) bool { return p.Storage() || p.VMware && p.Aria },
 	"fabric":      func(p Present) bool { return p.MDS },
 	"replication": func(p Present) bool { return p.PowerMax || p.NetApp },
+	"protection":  func(p Present) bool { return p.PowerMax || p.NetApp },
 	"capacity":    Present.Storage,
 	"reclaim":     func(p Present) bool { return p.Storage() || p.VMware || p.OpenShift },
 	"checks":      Present.Inventory,
@@ -1342,4 +1352,44 @@ func trimReport(secs []ReportSection, p Present) []ReportSection {
 		out = append(out, sec)
 	}
 	return out
+}
+
+// protectionSection: storage with no copy at all (docs/protection.md).
+func protectionSection(in *reportIn) ReportSection {
+	sec := ReportSection{ID: "protection", Title: "Protection gaps", Link: "/replication#protection", OnlyToday: !in.day.Today}
+	if !in.day.Today {
+		sec.Note = "Only today."
+		return sec
+	}
+	p := in.prot
+	if p == nil {
+		sec.Note = "Not read: " + errText(in.protErr)
+		return sec
+	}
+	var gaps int
+	var bytes int64
+	for _, k := range []string{"powermax", "netapp"} {
+		c := p.Counts[k]
+		gaps += c.Gaps
+		bytes += c.Bytes
+	}
+	lvl := "ok"
+	if gaps > 0 {
+		lvl = "warn"
+	}
+	sec.Counts = []ReportCount{
+		{Label: "with no copy", N: float64(gaps), Level: lvl, head: true},
+		{Label: "TB with no copy", N: float64(bytes) / 1e12, Unit: "TB", Level: lvl},
+		{Label: "OpenShift PVs on them", N: float64(p.Counts["openshift"].Gaps), Level: lvl},
+	}
+	sec.Summary = "No SRDF, SnapVX, SnapMirror or snapshots: " + cmp.Or(protSummary(p), "none")
+	tb := ReportTable{Title: "Owners with the most uncopied storage", Cols: []string{"Owner", "Objects", "TB"}, Total: len(p.Owners), Link: "/replication#protection"}
+	for _, o := range p.Owners[:min(reportTop, len(p.Owners))] {
+		tb.Rows = append(tb.Rows, []string{o.Owner, fmt.Sprint(o.Gaps), fmt.Sprintf("%.1f", float64(o.Bytes)/1e12)})
+	}
+	if len(tb.Rows) > 0 {
+		sec.Tables = []ReportTable{tb}
+	}
+	sec.Note = strings.Join(p.NotChecked, "; ")
+	return sec
 }
