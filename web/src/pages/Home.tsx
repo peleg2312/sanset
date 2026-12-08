@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { RolloutAlert } from "../components/RolloutAlert";
-import { api, srcName, arrayLabel, fmtTime, issueText, kilo, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Expiries, type TriageResp, type TriageState, type Insights, type Problems as ProblemsResp, type Sources, type Summary, POOL_FULL } from "../api";
+import { api, srcName, arrayLabel, fmtTime, issueText, kilo, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Expiries, type TriageResp, type TriageState, type Insights, type Present, type Problems as ProblemsResp, type Sources, type Summary, POOL_FULL } from "../api";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
 import { ChangeList } from "../components/ChangeList";
@@ -161,15 +161,17 @@ function ProbRow({ p, canTriage }: { p: Prob; canTriage: boolean }) {
 }
 
 // While latency is still loading (or unreachable), "nothing is off normal" would be a false all-clear.
-/** Lists pinned from Ask SANset, on this browser: live counts, one click to the list. Hidden when none. */
-function MyLists() {
+/** Lists pinned from Ask SANset, on this browser: live counts, one click to the list. Hidden when none.
+ * A pin whose list needs a kind of source the site no longer has is left out (its count would read as 0). */
+function MyLists({ pr }: { pr: Present | undefined }) {
   const [pins, setPins] = useState(loadPins);
-  if (!pins.length) return null;
+  const shown = pins.filter((p) => has(pr, pageFor(p.Open.split("?")[0])?.needs));
+  if (!shown.length) return null;
   const remove = (api: string) => { const n = pins.filter((p) => p.API !== api); savePins(n); setPins(n); };
   return (
     <section className="pn" aria-labelledby="h-mylists">
-      <div className="ph"><h2 id="h-mylists">My lists<span className="count">{pins.length}</span></h2><span className="note">Pinned from Ask SANset on this browser</span></div>
-      <ul className="hm-rows">{pins.map((p) => <PinnedRow key={p.API} p={p} onRemove={() => remove(p.API)} />)}</ul>
+      <div className="ph"><h2 id="h-mylists">My lists<span className="count">{shown.length}</span></h2><span className="note">Pinned from Ask SANset on this browser</span></div>
+      <ul className="hm-rows">{shown.map((p) => <PinnedRow key={p.API} p={p} onRemove={() => remove(p.API)} />)}</ul>
     </section>
   );
 }
@@ -403,7 +405,7 @@ export function Home() {
         </nav>
       </section>
       <MorningBrief />
-      <IncidentsCard />
+      {has(pr, ["VMware", ...storage, "MDS"]) && <IncidentsCard />}
       <RolloutAlert ready={!q.isPending && !est.isPending} />
       <nav className="hm-strip" aria-label="Estate size" style={{ "--n": Math.ceil(strip.length / 2) } as CSSProperties}>
         {strip.filter((x) => x !== false).map(([to, n, label, st, tip]) => (
@@ -437,7 +439,7 @@ export function Home() {
           )}
         </section>}
       </div>
-      <PeerOutliers />
+      {has(pr, ["VMware", "PowerMax", "PowerFlex", "MDS"]) && <PeerOutliers />}
       {e && causes.length > 0 && <TeamNotes title="Team notes on today's problems" q={notesQuery(
         [...causes].sort((a, b) => Number(causeSev(b, e) === "crit") - Number(causeSev(a, e) === "crit")).slice(0, 2)
           .flatMap((c) => [...causeName(c), c.Group, c.Array, c.Host, causeWords[c.Kind]]), 300)} />}
@@ -477,7 +479,7 @@ export function Home() {
           )}
         </section>
       </div>
-      <MyLists />
+      <MyLists pr={pr} />
       <section className="pn" aria-labelledby="h-chg">
         <div className="ph"><h2 id="h-chg">Changed in the last 24 hours<span className="count">{chg.data ? num(chg.data.Total) : ""}</span></h2></div>
         {!chg.data ? (chg.isPending ? <LoadingRows what="changes" rows={6} /> : <div className="empty">Change history not available.</div>) : !chg.data.Rows?.length ? <div className="empty">Nothing changed in the last 24 hours.</div> : (
