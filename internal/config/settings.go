@@ -142,10 +142,13 @@ type Overlay struct {
 	Thresholds *Thresholds    `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
 	AI         *AIOverlay     `yaml:"ai,omitempty" json:"ai,omitempty"`
 	Auth       *AuthOverlay   `yaml:"auth,omitempty" json:"auth,omitempty"`
-	// Metrics is the planned metrics database. It is not applied to the
-	// running config: it takes effect with helm upgrade (MetricsDB).
-	Metrics *MetricsDB `yaml:"metrics_db,omitempty" json:"metrics_db,omitempty"`
-	History []Change   `yaml:"history,omitempty" json:"history,omitempty"`
+	// Metrics replaces config.yaml's metrics section: external
+	// VictoriaMetrics and Harvest, applied live.
+	Metrics *MetricsLive `yaml:"metrics,omitempty" json:"metrics,omitempty"`
+	// LegacyPlan is the old helm plan (metrics_db). Read so old overlays
+	// still parse; ignored, and dropped on the next metrics save.
+	LegacyPlan *MetricsDB `yaml:"metrics_db,omitempty" json:"-"`
+	History    []Change   `yaml:"history,omitempty" json:"history,omitempty"`
 }
 
 // AIOverlay is the part of api.ai the UI may change. The key and CA files
@@ -297,6 +300,9 @@ func (o *Overlay) Apply(base *Config) *Config {
 		c.API.Auth.LDAPURLs = append([]string(nil), a.LDAPURLs...)
 		c.API.Auth.Domain, c.API.Auth.Group, c.API.Auth.AdminGroup = a.Domain, a.Group, a.AdminGroup
 		c.API.Auth.BaseDN, c.API.Auth.StartTLS, c.API.Auth.CAFile = a.BaseDN, a.StartTLS, a.CAFile
+	}
+	if o.Metrics != nil {
+		c.Metrics = *o.Metrics
 	}
 	return &c
 }

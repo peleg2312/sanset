@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -26,6 +27,9 @@ type VMClient struct {
 	// Auth, when set, adds credentials to every query (basic auth for an
 	// external VictoriaMetrics behind vmauth or a proxy).
 	Auth func(*http.Request)
+	// Routes, when set, sends queries to the database chosen on the
+	// Settings screen (external VictoriaMetrics, Harvest's own database).
+	Routes *Routes
 }
 
 // NewVMClient builds a client for url with the optional read credentials
@@ -79,6 +83,77 @@ var defaultClient = &http.Client{
 	},
 }
 
+// Routes picks the database for a query; set again on every config reload.
+// Main (an external VictoriaMetrics) takes every query; Harvest (the
+// database Harvest writes to, read only) takes queries on Harvest metrics.
+type Routes struct{ p atomic.Pointer[routeSet] }
+
+type routeSet struct{ main, harvest *VMClient }
+
+// Set changes the targets; nil keeps the client's own URL.
+func (r *Routes) Set(main, harvest *VMClient) { r.p.Store(&routeSet{main, harvest}) }
+
+// Pick is the client a query goes to, or nil for the caller's own URL.
+func (r *Routes) Pick(q string) *VMClient {
+	if r == nil {
+		return nil
+	}
+	s := r.p.Load()
+	if s == nil {
+		return nil
+	}
+	if s.harvest != nil && IsHarvestQuery(q) {
+		return s.harvest
+	}
+	return s.main
+}
+
+// harvestPrefixes are the ONTAP object names Harvest prefixes its metrics
+// with (lun_labels, volume_size, snapmirror_lag_time...). SANset's own
+// metrics all start with sanset_.
+var harvestPrefixes = []string{"lun_", "volume_", "aggr_", "namespace_", "qos_", "fcp_", "headroom_",
+	"snapmirror_", "node_", "lif_", "svm_", "cluster_", "nvme_lif_", "disk_", "environment_sensor_", "poller_", "metadata_"}
+
+// IsHarvestQuery reports whether a PromQL query reads a Harvest metric:
+// an identifier, outside quotes, with a Harvest prefix.
+func IsHarvestQuery(q string) bool {
+	inQ := byte(0)
+	for i := 0; i < len(q); i++ {
+		ch := q[i]
+		if inQ != 0 {
+			if ch == '\\' {
+				i++
+			} else if ch == inQ {
+				inQ = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' || ch == '`' {
+			inQ = ch
+			continue
+		}
+		if !isIdent(ch) || (i > 0 && isIdent(q[i-1])) {
+			continue
+		}
+		j := i
+		for j < len(q) && isIdent(q[j]) {
+			j++
+		}
+		w := q[i:j]
+		for _, p := range harvestPrefixes {
+			if strings.HasPrefix(w, p) {
+				return true
+			}
+		}
+		i = j - 1
+	}
+	return false
+}
+
+func isIdent(c byte) bool {
+	return c == '_' || c == ':' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
 // Series is one time series: its labels and [unix seconds, value] points.
 type Series struct {
 	Labels map[string]string
@@ -94,6 +169,9 @@ const DefaultQueryTimeout = 30 * time.Second
 // timeout parameter, set to what is left of ctx's deadline, so the server
 // stops work whose answer nobody would read.
 func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error) {
+	if t := c.Routes.Pick(q); t != nil && t != c {
+		return t.QueryRange(ctx, q, start, end, step)
+	}
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, DefaultQueryTimeout)
