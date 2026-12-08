@@ -124,7 +124,7 @@ func TestAbsentSourcesEveryRoute(t *testing.T) {
 			var paths []string
 			for _, p := range routes {
 				method, path, _ := strings.Cut(p, " ")
-				if method != "GET" || path == "/api/system/upgrade" || path == "/metrics" {
+				if method != "GET" || path == "/api/system/upgrade" || path == "/metrics" || path == "/readyz" { // readyz answers 503 until the first warm pass, on purpose
 					continue
 				}
 				paths = append(paths, fillPath(path, func(n string) string { return pick(path, n) }))

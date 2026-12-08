@@ -104,8 +104,8 @@ export function elemLink(el: string): string {
     case "pfvol": return `/luns?pfvolume=${enc(v)}`;
     case "pfpool": return `/heatmap?platform=powerflex&array=${enc(a)}`;
     // The array page's volumes tab, searched; the ONTAP heatmap is empty without Harvest volume latency.
-    case "navol": return `${arrayHref(a, "volumes")}&uq=${enc(rest[rest.length - 1] ?? "")}`;
-    case "aggr": return `${arrayHref(a, "volumes")}&uq=${enc(r)}`;
+    case "navol": return `${arrayHref(a, "groups")}&uq=${enc(rest[rest.length - 1] ?? "")}`;
+    case "aggr": return `${arrayHref(a, "groups")}&uq=${enc(r)}`;
     case "port": return `/fabric/${enc(a)}${r ? `?port=${enc(r)}` : ""}`;
     case "switch": return `/fabric/${enc(a)}`;
     case "fabric": case "fi": return "/fabric";

@@ -92,7 +92,7 @@ const Row = memo(function Row({ r, ri, label, labels, by, bands, floor, on, tab,
 function objHref(r: HeatRow): string {
   if (r.Platform === "powermax") return `/luns?group=${enc(`${r.Array}/${r.Name}`)}`;
   if (r.Platform === "powerflex") return `/luns?pfvolume=${enc(`${r.Array}/${r.Name}`)}`;
-  return `${arrayHref(r.Array, "volumes")}&uq=${enc(r.Name)}`;
+  return `${arrayHref(r.Array, "groups")}&uq=${enc(r.Name)}`;
 }
 
 type Pattern = { from: number; to: number; rows: HeatRow[] };

@@ -85,7 +85,7 @@ const kindWord: Record<string, string> = { sg: "storage group", pflex: "PowerFle
 
 /** Where an off-normal object opens: its devices in the LUN list (NetApp: the volume on its cluster page). */
 function offLink(o: OffNormal): string {
-  return o.Kind === "sg" ? `/luns?group=${enc(`${o.System}/${o.ID}`)}` : o.Kind === "pflex" ? `/luns?pfvolume=${enc(`${o.System}/${o.ID}`)}` : `${arrayHref(o.System, "volumes")}&uq=${enc(o.ID)}`;
+  return o.Kind === "sg" ? `/luns?group=${enc(`${o.System}/${o.ID}`)}` : o.Kind === "pflex" ? `/luns?pfvolume=${enc(`${o.System}/${o.ID}`)}` : `${arrayHref(o.System, "groups")}&uq=${enc(o.ID)}`;
 }
 
 /** Off normal now, counted per owner (internal/api/anomaly_owner.go). Hidden when nothing is off normal. */
