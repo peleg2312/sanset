@@ -31,7 +31,7 @@ type AISetting = { base_url: string; model: string; key_header: string; insecure
 type Change = { at: string; user: string; what: string };
 type AuthSetting = { ldap_urls: string[]; domain: string; group: string; admin_group: string; base_dn: string; start_tls: boolean; ca_file: string; insecure_skip_verify: boolean; allow_plain_ldap: boolean };
 type AuthView = AuthSetting & { on: boolean; can_edit: boolean; why?: string };
-type Settings = {
+export type Settings = {
   can_edit: boolean; why?: string; edit_until?: number; demo: boolean; where: string; version: string; changed: string[];
   sources: SourceSetting[]; sites?: SiteSetting[]; owners: OwnerRule[]; thresholds: Thresholds; defaults: Thresholds; ai: AISetting; ai_key: boolean;
   fixed: { group: string; name: string; value: string }[]; history: Change[]; error?: string; metrics: MetricsView;

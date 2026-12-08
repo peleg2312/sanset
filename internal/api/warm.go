@@ -109,6 +109,10 @@ const (
 	warmEvery  = 5 * time.Minute
 	warmOffset = 90 * time.Second
 	warmPoll   = 10 * time.Second // how often a swap is looked for
+	// readyWarmMax: /readyz stops waiting for the first warm pass this long
+	// after the snapshot came in (a slow or absent metrics store must not
+	// keep the pod out of service).
+	readyWarmMax = 2 * time.Minute
 )
 
 // Warm runs until ctx ends. Call after Handler.
@@ -210,6 +214,7 @@ func (s *Server) warmOnce(ctx context.Context) {
 		}
 	}
 	s.warmIndexes(ctx)
+	s.warmed.Store(true)
 	slog.Info("warm pass", "paths", len(warmPaths), "parallel", n, "took", time.Since(t0).Round(time.Millisecond).String(),
 		"slowest", slowest, "slowest_took", slowDur.Round(time.Millisecond).String())
 }

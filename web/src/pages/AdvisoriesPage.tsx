@@ -26,7 +26,7 @@ type Draft = { rule: Rule; applies: boolean; evidence?: string; evidence_found: 
 type Doc = { ID: string; Title: string; Vendor: string; Product: string; Link: string; Status: "none" | "draft" | "active" | "rejected"; Draft: Draft | null; Excerpt: string };
 type Coverage = { Product: string; Name: string; Known: number; NoVersion: number; Note: string };
 type Pack = { Name: string; Version: string; Built: string; BuiltBy: string; Notes: string; Signer: string; LoadedAt: string; LoadedBy: string; Rules: number; EOS: number; Docs: number; Active: number };
-type Resp = {
+export type Resp = {
   Pack: Pack | null; Matches: Match[]; EOS: EOSRow[]; Docs: Doc[]; Coverage: Coverage[]; Counts: Record<string, number>;
   CanEdit: boolean; Why: string; Model: string; Where: string; Demo: boolean; Off?: string; Errors: string[];
 };

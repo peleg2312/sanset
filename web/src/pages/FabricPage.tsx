@@ -480,7 +480,7 @@ function PortTable({ sw, ports, health, logs }: { sw: string; ports: SwitchPort[
 }
 
 type FlowSwitch = { Name: string; Available: boolean; Flows: number; Note: string };
-type FlowsBrief = { Switches: FlowSwitch[] | null; Off: number; Total: number; Rows: FlowRow[] | null; Window: string };
+export type FlowsBrief = { Switches: FlowSwitch[] | null; Off: number; Total: number; Rows: FlowRow[] | null; Window: string };
 
 // The switch page's tabs, in order; ?tab= holds the one open (none: Ports).
 // Config (the daily running-config diffs) and the change history are one tab: the history repeated the same diffs.

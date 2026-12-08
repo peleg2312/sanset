@@ -9,7 +9,7 @@ type Off = { switch: string; missing: string[]; extra: string[] };
 type Rule = { rule: { name: string; match: string; fabric?: string }; switches: number; agree: number; ref: string; off: Off[] };
 type Twin = { A: string; B: string; Differences: number; OnlyA: string[]; OnlyB: string[] };
 type Row = { Switch: string; Day: string; Summary: string; Added: number; Removed: number };
-type Resp = { Available: boolean; Switches: number; Rules: Rule[]; Twins: Twin[]; Changes: Row[]; Defaults: boolean };
+export type Resp = { Available: boolean; Switches: number; Rules: Rule[]; Twins: Twin[]; Changes: Row[]; Defaults: boolean };
 
 const sw = (n: string) => <Link to={`/fabric/${enc(n)}#config`}>{n}</Link>;
 

@@ -101,11 +101,12 @@ spec:
             tcpSocket: {port: http}
             periodSeconds: 2
             failureThreshold: 60
-          # Ready once a topology snapshot is loaded. Not ready (no traffic) but
-          # alive while it waits for its first one, so it is never restarted for
-          # a collector that is down.
+          # Ready once a topology snapshot is loaded and the first warm pass has
+          # filled the page caches (at most 2 minutes after the snapshot). Not
+          # ready (no traffic) but alive while it waits for its first one, so it
+          # is never restarted for a collector that is down.
           readinessProbe:
-            httpGet: {path: /healthz, port: http{{ if $tls }}, scheme: HTTPS{{ end }}}
+            httpGet: {path: /readyz, port: http{{ if $tls }}, scheme: HTTPS{{ end }}}
             periodSeconds: 5
             failureThreshold: 2
           # The process answers at all; independent of the snapshot.

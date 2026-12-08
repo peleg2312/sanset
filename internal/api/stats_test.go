@@ -106,3 +106,63 @@ func TestVMStatsShared(t *testing.T) {
 		t.Errorf("another set of rows was answered from the cache")
 	}
 }
+
+// groupstats (every LUN list and OpenShift page, nine reads with two 28-day
+// medians) is shared like vmstats: same set in any order from one load, a
+// partial answer not kept.
+func TestGroupStatsShared(t *testing.T) {
+	var calls atomic.Int32
+	var failRead atomic.Bool
+	failRead.Store(true)
+	fake := fakeVM{"avg_over_time(sanset_powermax_storage_group_write_response_time": {{"array": "0786", "id": "SG_A", "value": "3"}}}
+	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if failRead.Load() && strings.Contains(r.FormValue("query"), "avg_over_time(sanset_powermax_storage_group_read_response_time") {
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		fake.ServeHTTP(w, r)
+	}))
+	defer vm.Close()
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
+	ask := func(q string) map[string]*VMStat {
+		t.Helper()
+		var gs map[string]*VMStat
+		if code := get(t, h, "/api/groupstats?"+q, &gs); code != 200 {
+			t.Fatalf("%s: code %d", q, code)
+		}
+		return gs
+	}
+	gs := ask("g=0786/SG_A&g=0786/SG_B")
+	if a := gs["0786/SG_A"]; a == nil || a.Write == nil || *a.Write != 3 || a.Read != nil {
+		t.Fatalf("partial %+v", a)
+	}
+	first := calls.Load()
+	failRead.Store(false)
+	ask("g=0786/SG_A&g=0786/SG_B")
+	if calls.Load() == first {
+		t.Fatalf("a partial answer was kept")
+	}
+	loaded := calls.Load()
+	gs = ask("g=0786/SG_B&g=0786/SG_A&slim=1")
+	if n := calls.Load(); n != loaded {
+		t.Errorf("same groups in another order read the store again (%d -> %d reads)", loaded, n)
+	}
+	if a := gs["0786/SG_A"]; a == nil || a.Write == nil || *a.Write != 3 || a.Spark != nil || a.WState == "" {
+		t.Errorf("cached answer, slim: %+v", a)
+	}
+	if b := gs["0786/SG_B"]; b == nil || b.Write != nil {
+		t.Errorf("SG_B %+v", b)
+	}
+	if gs := ask("g=nogroup"); len(gs) != 0 {
+		t.Errorf("a key without array/: %v", gs)
+	}
+	ask("g=0786/SG_A")
+	if calls.Load() == loaded {
+		t.Errorf("another set of groups was answered from the cache")
+	}
+}

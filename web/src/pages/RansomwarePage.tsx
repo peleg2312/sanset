@@ -18,7 +18,7 @@ type SG = { Array: string; SG: string; Source: string; Unreducible: number; Shar
 type Vol = { Cluster: string; SVM: string; Volume: string; State: "protected" | "learning" | "paused" | "off" | "unknown"; Raw: string };
 type Ev = { Cluster: string; Node: string; Message: string; Volume: string; Severity: string; At: string; Signal: boolean };
 type Gap = { What: string; Detail: string; Count: number };
-type Resp = {
+export type Resp = {
   Groups: SG[]; Signals: number; Watch: number; Learning: number; Normal: number;
   ONTAP: Vol[]; ONTAPCounts: Record<string, number>; Events: Ev[]; Gaps: Gap[]; Thresholds: Record<string, number>; Errors: string[];
 };
