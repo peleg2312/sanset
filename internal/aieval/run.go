@@ -62,14 +62,14 @@ type Report struct {
 
 // Summary adds up a report.
 type Summary struct {
-	Pass, Total                  int
-	CauseOK, CauseN              int
-	TableOK, TableN              int
-	Unsupported                  int // guard violations over all answers
-	Fallbacks                    int // answers SANset gave because the model failed
-	AvgTools                     float64
-	AvgMs, P95Ms                 int64
-	TokensIn, TokensOut          int64
+	Pass, Total         int
+	CauseOK, CauseN     int
+	TableOK, TableN     int
+	Unsupported         int // guard violations over all answers
+	Fallbacks           int // answers SANset gave because the model failed
+	AvgTools            float64
+	AvgMs, P95Ms        int64
+	TokensIn, TokensOut int64
 }
 
 // Run asks every scenario through h (SANset's API answering with the model
@@ -211,16 +211,16 @@ func (e *Env) planted(vm string) string {
 // causeWords: words that name a cause in prose, for answers that explain
 // it instead of quoting the code (from the diagnosis titles).
 var causeWords = map[string][]string{
-	"clean":            {"healthy", "looks fine", "not slow", "no hop", "clean"},
-	"pmax-fe-director": {"front end", "front-end", "director"},
-	"pmax-io-limit":    {"i/o limit", "io limit", "host i/o limit"},
-	"host-guest":       {"inside the host", "guest"},
-	"pmax-pool":        {"back end", "back-end"},
-	"fab-crc":          {"crc", "bit error", "optic", "cable"},
-	"host-psp-not-rr":  {"round robin", "one path", "mru"},
-	"pf-rebuild":       {"rebuild"},
-	"na-throttle":      {"throttle"},
-	"na-indirect":      {"indirect", "does not own", "alua"},
+	"clean":               {"healthy", "looks fine", "not slow", "no hop", "clean"},
+	"pmax-fe-director":    {"front end", "front-end", "director"},
+	"pmax-io-limit":       {"i/o limit", "io limit", "host i/o limit"},
+	"host-guest":          {"inside the host", "guest"},
+	"pmax-pool":           {"back end", "back-end"},
+	"fab-crc":             {"crc", "bit error", "optic", "cable"},
+	"host-psp-not-rr":     {"round robin", "one path", "mru"},
+	"pf-rebuild":          {"rebuild"},
+	"na-throttle":         {"throttle"},
+	"na-indirect":         {"indirect", "does not own", "alua"},
 	"fab-slow-drain-host": {"slow drain"},
 	"pmax-write-pending":  {"write pending", "write-pending"},
 }
