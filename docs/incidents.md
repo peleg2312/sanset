@@ -43,8 +43,17 @@ The incident is named after the **lowest element all members share**: the lowest
 member's own element (two host-side causes in one cluster: the cluster), else the lowest shared
 element no more specific than any member's own (a VM alert and a director cause: the array).
 It closes 10 minutes after its last member ended; a signal that comes back within 15 minutes is the
-same signal and reopens it. Closed incidents are kept 30 days (500 at most); an incident keeps its
-newest 60 member signals (older ended ones are counted, not kept).
+same signal and reopens it (later, it is a new problem and is placed afresh, once). Closed incidents
+are kept 30 days (500 at most, open ones always); an incident keeps its newest 60 member signals
+(older ended ones are counted, not kept). An incident closed for more than 15 minutes keeps only each
+member's element, not its path (the path only groups). The stored document stays under 512 KiB
+(a ConfigMap holds 1 MiB, and Helm's release Secret keeps a copy of it with the chart): past it the
+oldest closed incidents go.
+
+A Grafana alert whose labels name nothing SANset knows yet (no snapshot on a fresh install or new pod,
+an array not yet read) is filed under `alert:<alertname>`. Each cycle maps such alerts again by the
+labels they came with (and a resend from Grafana does the same); once they map, they leave that
+incident and join the one where they belong. An incident left empty goes away.
 
 **Blast radius**: the VMs, ESXi hosts and OpenShift PVs whose storage path runs through the element
 (for ports on both fabrics or an unmapped alert: through any member's subjects), from the snapshot.
@@ -64,7 +73,8 @@ One document (gzipped JSON, base64) in a **Store**: in Kubernetes the ConfigMap 
 
 - Every write is versioned (resourceVersion): read, change, write; a conflict rereads and retries.
 - One api replica computes SANset's signals at a time: a 5-minute lease kept in the document itself
-  (`Owner`, `OwnerUntil`), renewed each 2-minute cycle; when that pod goes away another takes over.
+  (`Owner`, `OwnerUntil`), renewed each 2-minute cycle. A pod that stops (rolling upgrade) gives the
+  lease up, so another takes over within 30 s; one that dies takes over after the lease runs out.
 - Grafana's webhook lands on any replica; that replica adds the alerts with the same versioned write,
   so alerts need no hop to the computing replica or the collector.
 - Every replica reads the document (30 s cache) for the page, the MCP tools and `/metrics`.
@@ -82,7 +92,8 @@ incidents stay far under its 1 MiB.
 - `POST /api/alerts/grafana` Grafana's webhook contact point (JSON as Grafana sends it). Token:
   `Authorization: Bearer <token>` or basic auth with the token as password; token file
   `api.incidents.webhook_token_file` (one token per line; Helm `api.incidents.webhookTokenKey`).
-  Not behind sign-in. Answers `{"accepted", "mapped", "skipped"}`.
+  The scheme is case-insensitive; a bare token in the header works too. Not behind sign-in.
+  Answers `{"accepted", "mapped", "skipped"}`. Alert times are stored in UTC whatever offset Grafana sends.
 - MCP: `list_incidents`, `incident` (read-only); past incidents, close-outs and notes: `similar_incidents`, `object_notes` (docs/memory.md).
 - UI: Incidents page (`/incidents`), one incident (`/incidents/<id>`), a card on Home.
 - `/metrics` of every api replica (open, no sign-in, for vmagent). With sign-in on it names nothing:
