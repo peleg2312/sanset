@@ -23,6 +23,12 @@ func TestNorm(t *testing.T) {
 		{NormWWPN, "20-00-00-25-b5-bb-00-01", "20:00:00:25:b5:bb:00:01"},
 		{NormWWPN, "0x2000002535aa0002", "20:00:00:25:35:aa:00:02"},
 		{NormWWPN, "weird", "weird"},
+		// ESXi adapter id: node WWN then port WWN.
+		{NormWWPN, "fc.20000025b5aa0001:2100002535AA0002", "21:00:00:25:35:aa:00:02"},
+		// PortWorldWideName as an integer (pyVmomi, PowerCLI).
+		{NormWWPN, "2305843169027817474", "20:00:00:25:35:aa:00:02"},
+		{NormWWPN, "5764617914037740737", "50:00:09:73:58:12:a4:c1"},
+		{NormWWPN, "2100002535000002", "21:00:00:25:35:00:00:02"}, // 16 digits: hex
 	}
 	for _, tc := range tests {
 		if got := tc.f(tc.in); got != tc.out {
@@ -87,6 +93,36 @@ func TestClassify(t *testing.T) {
 		}
 		if l.Kind != tc.kind || len(l.Hosts) != tc.hosts || len(l.Datastores) != tc.ds || l.RDMNoHosts != tc.rdmNoHosts {
 			t.Errorf("%s: %+v", tc.suffix, l)
+		}
+	}
+}
+
+// TestParseWWPNForms: pwwns as JSON integers, ESXi adapter ids or one
+// joined string all give the same HBAs; integers no longer fail the export.
+func TestParseWWPNForms(t *testing.T) {
+	b := []byte(`{"vc":"vc1","esx":{
+  "a":{"pwwns":[2305843169027817474, "fc.20000025b5aa0003:20000025b5aa0004"]},
+  "b":{"pwwns":"20:00:00:25:b5:aa:00:05, 20:00:00:25:b5:aa:00:06"},
+  "c":{"pwwns":[null, "not found"]}}}`)
+	e, err := Parse(b, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"a": {"20:00:00:25:35:aa:00:02", "20:00:00:25:b5:aa:00:04"},
+		"b": {"20:00:00:25:b5:aa:00:05", "20:00:00:25:b5:aa:00:06"},
+		"c": nil,
+	}
+	for h, w := range want {
+		got := []string(e.ESX[h].PWWNs)
+		if len(got) != len(w) {
+			t.Errorf("%s: %v, want %v", h, got, w)
+			continue
+		}
+		for i := range w {
+			if got[i] != w[i] {
+				t.Errorf("%s: %v, want %v", h, got, w)
+			}
 		}
 	}
 }
