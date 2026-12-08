@@ -106,6 +106,9 @@ type Server struct {
 
 	capCache   cache[*capacityResp]
 	breakCache cache[*breakdown]
+
+	capFindCache cache[*capIndex] // capacity search rows per window and snapshot (capfind.go)
+
 	heatCache  cache[*heatmapResp]
 	srcCache   cache[*sourcesResp]
 	freshCache cache[*freshnessResp]

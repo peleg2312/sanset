@@ -1,0 +1,253 @@
+import "./storage.css";
+import { useMemo } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { createColumnHelper } from "@tanstack/react-table";
+import { api, arrayLabel, bytes, enc, num, qs, type CapFind, type CapKind, type CapOverview, type CapRow } from "../api";
+import { PagedTable } from "../components/PagedTable";
+import { FilterInput } from "../components/FilterInput";
+import { hasPlatform, usePresent } from "../components/present";
+import { Failed, Loading } from "../components/Status";
+
+// Capacity overview and search: one list over arrays, pools, storage groups, owners,
+// datastores and datastore clusters (GET /api/capacity/find), filtered, sorted and paged on the server.
+
+const kinds: [CapKind, string, string][] = [
+  ["array", "Arrays", "array"], ["pool", "Pools", "pool"], ["group", "Storage groups", "storage group"],
+  ["owner", "Owners", "owner"], ["datastore", "Datastores", "datastore"], ["dscluster", "Datastore clusters", "datastore cluster"],
+];
+const kindWord = Object.fromEntries(kinds.map(([k, , w]) => [k, w])) as Record<CapKind, string>;
+const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "NetApp", powerflex: "PowerFlex" };
+const poolWord: Record<string, string> = { powermax: "SRP", ontap: "aggregate", powerflex: "pool" };
+const statuses: [string, string][] = [["", "Any state"], ["soon", "Full soon"], ["full", "90% or more used"], ["growing", "Growing"], ["shrinking", "Shrinking"]];
+const warns = [30, 60, 90, 180];
+const windows = ["30d", "90d", "180d"];
+const fit = { flex: "0 0 auto", width: "auto" } as const;
+
+/** Where a row's array lives, in words: "PowerMax 000120000560", "NetApp na-c01". */
+function where(r: CapRow): string {
+  if (!r.Array) return "";
+  return r.Platform === "powermax" ? arrayLabel(r.Array) : `${platformName[r.Platform] ?? ""} ${r.Array}`.trim();
+}
+
+/** The page a row opens: its LUNs, its forecast, its groups, or this list narrowed to it. */
+export function capLink(r: CapRow): string {
+  switch (r.Kind) {
+    case "array": return `/capacity${qs({ array: r.Array, platform: r.Platform })}`;
+    case "pool": return `/capacity${qs({ view: "pools", platform: r.Platform, pool: `${r.Platform}/${r.Array}/${r.Name}` })}`;
+    case "group": return r.Platform === "powermax" ? `/luns${qs({ group: `${r.Array}/${r.Name}` })}` : `/capacity${qs({ view: "groups", array: r.Array, q: r.Name })}`;
+    case "owner": return `/capacity${qs({ view: "groups", owner: r.Name })}`;
+    case "datastore": return r.NAA ? `/luns/${enc(r.NAA)}` : `/capacity${qs({ kind: "datastore", q: r.Name })}`;
+    case "dscluster": return `/capacity${qs({ kind: "datastore", vc: r.VC ?? "", parent: r.Name })}`;
+  }
+}
+
+function sub(r: CapRow): string {
+  const w = where(r);
+  switch (r.Kind) {
+    case "array": return `${platformName[r.Platform] ?? ""} array, ${num(r.Count)} ${poolWord[r.Platform] ?? "pool"}${r.Count === 1 ? "" : "s"}`;
+    case "pool": return `${platformName[r.Platform] ?? ""} ${poolWord[r.Platform] ?? "pool"} on ${w}`;
+    case "group": return r.Platform === "powermax" ? `Storage group on ${w}${r.Parent ? `, owner ${r.Parent}` : ""}` : `PowerFlex pool on ${r.Array}`;
+    case "owner": return `Owner, ${num(r.Count)} group${r.Count === 1 ? "" : "s"}`;
+    case "datastore": return `Datastore, ${r.VC}${r.Parent ? `, in ${r.Parent}` : ""}${w ? `, on ${w}` : ""}`;
+    case "dscluster": return `Datastore cluster, ${r.VC}, ${num(r.Count)} datastore${r.Count === 1 ? "" : "s"}${w ? ` on ${w}` : ""}`;
+  }
+}
+
+function Days({ d, warn }: { d: number | null; warn: number }) {
+  if (d === null) return <span className="muted">–</span>;
+  const cls = d < warn ? "crit" : d < 2 * warn ? "warn" : undefined;
+  return <b className={cls}>{d > 3650 ? "10 y+" : `${num(Math.round(d))} d`}</b>;
+}
+
+function UsedBar({ r }: { r: CapRow }) {
+  if (r.Used === null) return <span className="muted" title={r.Kind === "owner" || r.Kind === "group" ? "Written space is read for PowerMax storage groups only" : "Not reported"}>{bytes(r.Size) || "0"} <span className="muted">size</span></span>;
+  const p = r.Pct !== null ? Math.round(r.Pct * 100) : null;
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "flex-end", gap: 6 }}>
+      {p !== null && <span className="dbar" style={{ width: 60 }}><span className={`dfill ${p >= 90 ? "crit" : p >= 80 ? "warn" : ""}`} style={{ width: `${Math.min(100, p)}%` }} /></span>}
+      <span>{bytes(r.Used) || "0"} <span className="muted">of {bytes(r.Size) || "0"}</span></span>
+    </span>
+  );
+}
+
+function Growth({ g }: { g: number | null }) {
+  if (g === null) return <span className="muted">–</span>;
+  if (Math.abs(g) < 2 ** 30) return <span className="muted">flat</span>;
+  return <>{g > 0 ? "+" : "−"}{bytes(Math.abs(g))}</>;
+}
+
+function columns(warn: number) {
+  const c = createColumnHelper<CapRow>();
+  return [
+    c.accessor("Name", {
+      id: "name", header: "Name", size: 300,
+      cell: (x) => {
+        const r = x.row.original;
+        return <><Link to={capLink(r)}><b>{r.Kind === "array" ? where(r) : r.Name}</b></Link><span className="sub">{sub(r)}</span></>;
+      },
+    }),
+    c.display({
+      id: "used", header: "Used", size: 210, meta: { num: true },
+      cell: (x) => <span title={x.row.original.UsedBy === "array" ? "Written on the array for this datastore's LUN (vSphere free space is not in the export)" : undefined}><UsedBar r={x.row.original} /></span>,
+    }),
+    c.accessor("Free", { id: "free", header: "Free", size: 90, meta: { num: true }, cell: (x) => (x.getValue() === null ? <span className="muted">–</span> : bytes(x.getValue()!) || "0") }),
+    c.accessor("Growth", { id: "growth", header: "30 days", size: 90, meta: { num: true }, cell: (x) => <Growth g={x.getValue()} /> }),
+    c.accessor("DaysLeft", { id: "days", header: "Full in", size: 80, meta: { num: true }, cell: (x) => <Days d={x.getValue()} warn={warn} /> }),
+    c.display({
+      id: "count", header: "Holds", size: 110, meta: { num: true },
+      cell: (x) => {
+        const r = x.row.original;
+        if (r.Kind === "datastore" || r.Kind === "dscluster") return <>{num(r.VMs ?? 0)} <span className="muted">VMs</span></>;
+        if (r.Kind === "group") return <>{num(r.Count)} <span className="muted">LUNs</span></>;
+        return <span className="muted">–</span>;
+      },
+    }),
+  ] as never[];
+}
+
+function useParams() {
+  const [sp, setSp] = useSearchParams();
+  const update = (kv: Record<string, string>) => {
+    const n = new URLSearchParams(sp);
+    for (const [k, v] of Object.entries(kv)) {
+      if (v) n.set(k, v);
+      else n.delete(k);
+    }
+    setSp(n, { replace: true });
+  };
+  return [sp, update] as const;
+}
+
+/** The overview strip: total used and free, what fills soon, what grows fastest. */
+function Overview({ win, warn, onStatus }: { win: string; warn: number; onStatus: (s: string) => void }) {
+  const q = useQuery({ queryKey: ["capoverview", win, warn], queryFn: ({ signal }) => api<CapOverview>(`/api/capacity/overview${qs({ window: win, warn })}`, signal), staleTime: 60_000 });
+  if (q.isPending) return <Loading what="capacity" />;
+  if (q.isError) return <Failed error={q.error} />;
+  const o = q.data;
+  const pctUsed = o.Total > 0 ? Math.round((o.Used / o.Total) * 100) : 0;
+  const topGrow = o.Growers[0]?.Growth ?? 1;
+  return (
+    <>
+      {o.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
+      <div className="st-kpis" role="group" aria-label="Capacity totals">
+        <div className="kpi"><b>{bytes(o.Used) || "0"}</b><div><span>used of {bytes(o.Total) || "0"}</span><small>{pctUsed}% across {num(o.Pools)} pools on {num(o.Arrays)} arrays</small></div></div>
+        <div className="kpi"><b>{bytes(o.Free) || "0"}</b><div><span>free in pools</span><small>{num(o.Datastores)} datastores, {bytes(o.DatastoreBytes) || "0"}</small></div></div>
+        <button type="button" className="kpi" onClick={() => onStatus("soon")}><b className={o.Soon.length ? "crit" : undefined}>{num(o.Soon.length)}</b><div><span>pools full within {warn} days</span><small>at the current trend</small></div></button>
+        <button type="button" className="kpi" onClick={() => onStatus("full")}><b className={o.Full ? "warn" : undefined}>{num(o.Full)}</b><div><span>pools 90% or more used</span><small>{num(o.Shrinkers)} getting emptier</small></div></button>
+      </div>
+      {(o.Soon.length > 0 || o.Growers.length > 0) && (
+        <div className="cols">
+          <section className="pn" aria-labelledby="h-soon">
+            <div className="ph"><h2 id="h-soon">Filling soon<span className="count">full within {warn} days</span></h2></div>
+            {o.Soon.length === 0 ? <div className="pb note">No pool fills within {warn} days at its trend.</div> : (
+              <ul className="st-grow">
+                {o.Soon.map((r) => (
+                  <li key={r.Platform + r.Array + r.Name}>
+                    <span><Link to={capLink(r)}><b>{r.Name}</b></Link> <span className="muted">{where(r)}</span></span>
+                    <span className="dbar"><span className={`dfill ${(r.Pct ?? 0) >= 0.9 ? "crit" : "warn"}`} style={{ width: `${Math.min(100, (r.Pct ?? 0) * 100)}%` }} /></span>
+                    <span><Days d={r.DaysLeft} warn={warn} /> <span className="muted">{Math.round((r.Pct ?? 0) * 100)}% used</span></span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          <section className="pn" aria-labelledby="h-grow">
+            <div className="ph"><h2 id="h-grow">Growing fastest<span className="count">last 30 days</span></h2></div>
+            {o.Growers.length === 0 ? <div className="pb note">Nothing grew more than 1 GiB in 30 days.</div> : (
+              <ul className="st-grow">
+                {o.Growers.map((r) => (
+                  <li key={r.Kind + r.Platform + r.Array + r.Name}>
+                    <span><Link to={capLink(r)}><b>{r.Name}</b></Link> <span className="muted">{r.Kind === "group" ? "group" : poolWord[r.Platform] ?? "pool"}, {where(r)}</span></span>
+                    <span className="dbar"><span className="dfill" style={{ width: `${Math.min(100, ((r.Growth ?? 0) / topGrow) * 100)}%`, background: "#463c55" }} /></span>
+                    <span>+{bytes(r.Growth ?? 0)}{r.DaysLeft !== null && <span className="muted"> full in {Math.round(r.DaysLeft)} d</span>}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function FindView() {
+  const present = usePresent();
+  const [sp, update] = useParams();
+  const g = (k: string) => sp.get(k) ?? "";
+  const q = g("q"), kind = g("kind"), platform = g("platform"), status = g("status"), array = g("array"), vc = g("vc"), parent = g("parent"), sort = g("sort");
+  const win = windows.includes(g("window")) ? g("window") : "90d";
+  const warn = Number(g("warn")) || 90;
+  const filter = { q, platform, status, array, vc, parent, warn: status === "soon" ? String(warn) : "", window: win === "90d" ? "" : win };
+  // Kind counts for the chips: the same filter without the kind (limit 1: the server counts all).
+  const counts = useQuery({
+    queryKey: ["capfindk", filter],
+    queryFn: ({ signal }) => api<CapFind>(`/api/capacity/find${qs({ ...filter, limit: 1 })}`, signal),
+    staleTime: 60_000, placeholderData: (p) => p,
+  });
+  const url = useMemo(() => (offset: number, limit: number) => `/api/capacity/find${qs({ ...filter, kind, sort, offset, limit })}`,
+    [q, kind, platform, status, array, vc, parent, sort, warn, win]);
+  const k = counts.data?.Kinds ?? {};
+  const all = Object.values(k).reduce((a, b) => a + (b ?? 0), 0);
+  const narrowed = array || vc || parent;
+  return (
+    <>
+      <Overview win={win} warn={warn} onStatus={(s) => update({ status: s, kind: "pool" })} />
+      <section className="pn pb st-1l" aria-label="Find capacity">
+        <div className="st-bar" style={{ padding: "0 0 8px" }}>
+          <FilterInput className="inp st-q" aria-label="Find" value={q} placeholder="Find array, pool, group, owner, datastore" onCommit={(v) => update({ q: v })} />
+          <select className="sel" style={fit} aria-label="Platform" value={platform} onChange={(e) => update({ platform: e.target.value })}>
+            <option value="">All platforms</option>
+            {Object.entries(platformName).filter(([v]) => hasPlatform(present, v)).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+          <select className="sel" style={fit} aria-label="State" value={status} onChange={(e) => update({ status: e.target.value })}>
+            {statuses.map(([v, l]) => <option key={v} value={v}>{v === "soon" ? `Full within ${warn} days` : l}</option>)}
+          </select>
+          <select className="sel" style={fit} aria-label="Warn below" value={warn} onChange={(e) => update({ warn: e.target.value === "90" ? "" : e.target.value })}>
+            {warns.map((w) => <option key={w} value={w}>Warn: {w} days</option>)}
+          </select>
+          <select className="sel" style={fit} aria-label="Trend from" value={win} onChange={(e) => update({ window: e.target.value === "90d" ? "" : e.target.value })}>
+            {windows.map((w) => <option key={w} value={w}>Trend: {w.replace("d", " days")}</option>)}
+          </select>
+        </div>
+        <div className="st-bar" style={{ padding: "0 0 8px" }} role="group" aria-label="Kind">
+          <button type="button" className="tog" aria-pressed={!kind} onClick={() => update({ kind: "" })}>All<small>{num(all)}</small></button>
+          {kinds.map(([v, l]) => (k[v] ?? 0) > 0 || kind === v ? (
+            <button key={v} type="button" className="tog" aria-pressed={kind === v} onClick={() => update({ kind: kind === v ? "" : v })}>{l}<small>{num(k[v] ?? 0)}</small></button>
+          ) : null)}
+          {array && <Remove label={`Array ${platform === "powermax" || /^\d{9,}$/.test(array) ? arrayLabel(array) : array}`} onRemove={() => update({ array: "" })} />}
+          {vc && <Remove label={`vCenter ${vc}`} onRemove={() => update({ vc: "" })} />}
+          {parent && <Remove label={`In ${parent}`} onRemove={() => update({ parent: "" })} />}
+          {narrowed && array && <Link className="linkish st-push" to={`/capacity${qs({ view: "pools", platform })}`}>Forecasts</Link>}
+        </div>
+        {counts.data?.Errors?.map((e) => <div key={e} className="note" role="status">Could not read {e}</div>)}
+        <PagedTable<CapRow>
+          queryKey={["capfind", filter, kind, sort]}
+          url={url}
+          columns={columns(warn)}
+          sort={sort || (q ? "" : "days")}
+          onSort={(v) => update({ sort: v === "days" ? "" : v })}
+          sortable={{ name: "name", used: "-pct", free: "-free", growth: "-growth", days: "days", count: "-holds" }}
+          label={kind ? `${kindWord[kind as CapKind] ?? "item"}s` : "items"}
+          onClear={q || status || platform || array || vc || parent || kind ? () => update({ q: "", status: "", platform: "", array: "", vc: "", parent: "", kind: "" }) : undefined}
+          height={600}
+          rowHeight={46}
+          fit
+          uniform
+        />
+        <p className="note" style={{ margin: "6px 0 0", fontSize: 12.5 }}>
+          Pools and arrays: used of usable, trend over {win.replace("d", " days")}. Groups and owners: written of given (PowerMax). Datastores: written on the array for their LUN.
+        </p>
+      </section>
+    </>
+  );
+}
+
+function Remove({ label, onRemove }: { label: string; onRemove: () => void }) {
+  return (
+    <button type="button" className="tog st-x" aria-pressed aria-label={`Remove filter: ${label}`} title="Remove this filter" onClick={onRemove}>
+      {label}<span aria-hidden="true">×</span>
+    </button>
+  );
+}
