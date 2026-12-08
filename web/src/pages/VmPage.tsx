@@ -123,12 +123,12 @@ export function VmPage() {
         <Stat label="Read latency" m={hops?.Read ?? (hops ? { Now: hops.ReadNow, Normal: null } : undefined)} hops={hops} pending={hq.isPending} />
         <div className="vstat"><small>IOPS</small>{hq.isPending ? <Skel /> : <b>{hops?.IOPSNow != null ? Math.round(hops.IOPSNow).toLocaleString("en-US") : "–"}</b>}<span>{hq.isPending ? "\u00a0" : hops?.IOPSNow != null ? "reads and writes" : hops ? "no Aria samples" : "needs metrics"}</span></div>
         <a className="vstat" href="#path-h" onClick={(e) => { e.preventDefault(); set("view", "disks"); document.getElementById("path-h")?.scrollIntoView({ behavior: smooth(), block: "start" }); }}>
-          <small>Storage</small><b className={plats.length > 1 ? "two" : undefined}>{plats.join(" + ") || "–"}</b>
+          <small>Storage</small><b className={plats.length > 1 ? "two" : undefined} title={plats.length > 1 ? plats.join(" + ") : undefined}>{plats.length > 2 ? `${plats.length} platforms` : plats.join(" + ") || "–"}</b>
           <span>{ds ? "datastore" : "no datastore"}{rdms.length ? ` + ${rdms.length} RDM${rdms.length > 1 ? "s" : ""}` : ""}</span>
         </a>
         <div className={`vstat${pathBad && hbas.size ? " crit" : ""}`}>
           <small>Paths</small>
-          {hbas.size ? <><b>{upHBAs.size} of {hbas.size} HBAs</b><span>{noSwitches ? "switches not polled" : fabrics.length === 2 ? "fabric A + B" : fabrics.length === 1 ? `fabric ${fabrics[0]} only` : "no fabric"}{disks.some((x) => x.ip) ? ", SDC over IP" : ""}</span></>
+          {hbas.size ? <><b>{upHBAs.size} of {hbas.size} HBAs</b><span>{noSwitches ? "switches not polled" : fabrics.length === 2 ? "fabric A + B" : fabrics.length === 1 ? `fabric ${fabrics[0]} only` : "no fabric"}{disks.some((x) => x.ip) ? " + SDC" : ""}</span></>
             : <><b>{disks.some((x) => x.ip) ? "SDC over IP" : "none"}</b><span>{disks.some((x) => x.ip) ? "PowerFlex, no FC HBA" : "no path in inventory"}</span></>}
         </div>
       </div>
@@ -290,8 +290,9 @@ function brief(p: Problem): string {
   return shortWWN(briefLong(p));
 }
 
-/** WWNs as their last two bytes ("HBA …6e:10"), as in the verdict above; the full WWN stays in the row's tooltip. */
-const shortWWN = (s: string) => s.replace(/\b(?:[0-9a-f]{2}:){6}([0-9a-f]{2}:[0-9a-f]{2})\b/gi, "…$1");
+/** WWNs as their last three bytes ("HBA …0b:6e:10"), as on the path's HBA cards: UCS pools give a host's fabric A and B
+ *  HBAs the same last two bytes (…0a:00:1f and …0b:00:1f), so two bytes would name both. The full WWN stays in the tooltip. */
+export const shortWWN = (s: string) => s.replace(/\b(?:[0-9a-f]{2}:){5}((?:[0-9a-f]{2}:){2}[0-9a-f]{2})\b/gi, "…$1");
 
 function briefLong(p: Problem): string {
   const t = p.text.replace(/\.$/, "");

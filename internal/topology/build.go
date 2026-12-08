@@ -159,6 +159,7 @@ CREATE TABLE ocp_pvs (
   ontap_volume TEXT, protocol TEXT, UNIQUE (cluster, name));
 CREATE INDEX ocp_pvs_lun ON ocp_pvs(lun_id);
 CREATE INDEX ocp_pvs_pflex ON ocp_pvs(pflex_volume);
+CREATE INDEX ocp_pvs_ontap ON ocp_pvs(ontap_volume);
 CREATE TABLE ocp_pods (pv INTEGER NOT NULL, pod TEXT NOT NULL, PRIMARY KEY (pv, pod)) WITHOUT ROWID;
 -- Data problems found while building (dangling names, conflicts, stale RDMs).
 CREATE TABLE issues (kind TEXT NOT NULL, vc TEXT, object TEXT NOT NULL, detail TEXT NOT NULL);
@@ -957,10 +958,19 @@ const KindNoHost = "no_host"
 // markOpenShiftUse turns an "unused" LUN (hosts see it, no datastore or RDM)
 // into an OpenShift one when a PV sits on it: the full simulation listed 265
 // such LUNs as unused although OpenShift had data on them.
+//
+// A Trident ontap-san PV (iSCSI or FC) is linked by its FlexVol, not its
+// LUN: Trident puts one LUN in a FlexVol named by the PV's internalName. Its
+// LUN is OpenShift's too, or the device page and Reclaim would call it free.
 func markOpenShiftUse(w *writer) {
 	w.exec(`UPDATE luns SET kind = '` + KindOpenShift + `' WHERE kind IN ('` + kuparashit.KindUnused + `', '` + KindNoHost + `')
-  AND EXISTS (SELECT 1 FROM ocp_pvs o WHERE o.lun_id = luns.id)`)
+  AND (EXISTS (SELECT 1 FROM ocp_pvs o WHERE o.lun_id = luns.id) OR id IN (` + tridentLUNs + `))`)
 }
+
+// tridentLUNs selects the ids of the ONTAP LUNs in a FlexVol a Trident block
+// PV names (ocp_pvs.ontap_volume). NFS PVs (protocol file) have no LUN.
+const tridentLUNs = `SELECT n.lun_id FROM ontap_luns n JOIN ocp_pvs o ON o.ontap_volume = n.volume
+  WHERE n.lun_id IS NOT NULL AND COALESCE(o.protocol, '') != 'file'`
 
 // addArrayOnlyDevices adds a LUN row for each PowerMax device that no ESXi
 // host or OpenShift PV reports, so its device page opens and Reclaim lists the

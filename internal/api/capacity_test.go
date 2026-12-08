@@ -70,6 +70,10 @@ func TestCapacityEndpoint(t *testing.T) {
 	if p.Platform != "powermax" || p.Name != "SRP_1" || p.Total != 300<<40 || p.DaysLeft == nil || math.Abs(*p.DaysLeft-171) > 0.5 {
 		t.Errorf("pool %+v days %v", p, p.DaysLeft)
 	}
+	// The point at midnight is the day before's high: dated that day.
+	if len(p.History) != 30 || p.History[0][0] != 1765000000-86400 || p.History[29][0] != 1765000000+28*86400 {
+		t.Errorf("history days %v .. %v", p.History[0], p.History[len(p.History)-1])
+	}
 	n := calls.Load()
 	get(t, h, "/api/capacity?window=30d", &out)
 	if calls.Load() != n {

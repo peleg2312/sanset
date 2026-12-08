@@ -874,6 +874,13 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 			vols = append(vols, vol{PFVolumeID(idx, e.Scale.PFVolumes+k), fmt.Sprintf("%s-snap%d", vols[of].name, k+1), vols[of].id})
 		}
 	}
+	// A volume mapped to no SDC does no I/O: no host can reach it.
+	unmapped := map[string]bool{}
+	for n, v := range vols {
+		if n%10 == 0 || v.ancestor != "" {
+			unmapped[v.id] = true
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /rest/auth/login", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]string{"access_token": "sim-token"})
@@ -1005,6 +1012,9 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 						continue
 					}
 					n := int64(1000 + 4000*noise(id+p, now/60))
+					if s.Type == "Volume" && unmapped[id] {
+						n = 0
+					}
 					w := int64(8 + 400*noise(id, 0))
 					if reb && strings.Contains(p, "Latency") {
 						w = int64(3000 + 6000*noise(id+p, now/60))
