@@ -92,6 +92,47 @@ for (const [u, ok] of Object.entries(extra)) {
   console.log(pass ? "ok  " : "FAIL", r.status, u.split("?")[0]);
   if (!pass) failed++;
 }
+// Every page of the UI (web/src/main.tsx) reads these: each must answer 200 with JSON in the demo too,
+// so a new page whose endpoint is not wired into cmd/sanset-wasm fails here, not in front of people.
+const vm = (await get("/api/vms?limit=1")).Rows[0];
+const host = (await get("/api/hosts?limit=1")).Rows[0];
+const arrays = await get("/api/arrays");
+const arr = (arrays.Arrays ?? arrays.Rows ?? arrays)[0];
+const inc = (await get("/api/incidents?since=24h&limit=1")).Incidents[0];
+const vmKey = `${encodeURIComponent(vm.VC)}/${encodeURIComponent(vm.Name)}`;
+const hostKey = `${encodeURIComponent(host.VC)}/${encodeURIComponent(host.Name)}`;
+const pages = {
+  "home": ["/api/problems", "/api/estate/slow", "/api/expiries", "/api/protection"],
+  "ask": ["/api/ai"],
+  "incidents": [`/api/incidents/${encodeURIComponent(inc.ID)}`, `/api/memory/similar?incident=${encodeURIComponent(inc.ID)}&limit=5`, "/api/memory"],
+  "investigations": ["/api/investigations"],
+  "vms": ["/api/vms?offset=0&limit=50", "/api/clusters", "/api/hosts?limit=50"],
+  "vm": [`/api/vms/${vmKey}`, `/api/vms/${vmKey}/hops`, `/api/vms/${vmKey}/diagnosis`, `/api/vms/${vmKey}/latency`,
+    `/api/changes?related=${encodeURIComponent(`vm:${vm.VC}/${vm.Name}`)}&since=30d&limit=50`, `/api/vmstats?slim=1&vm=${encodeURIComponent(`${vm.VC}/${vm.Name}`)}`],
+  "host": [`/api/hosts/${hostKey}`, `/api/health/scores/host/${hostKey}`, `/api/memory/notes?object=${encodeURIComponent(`host:${host.VC}/${host.Name}`)}`],
+  "luns": ["/api/luns?offset=0&limit=50", `/api/luns/${lun.NAA}`, `/api/luns/${lun.NAA}/health`, `/api/luns/${lun.NAA}/latency`],
+  "ocp": ["/api/ocp", "/api/ocp/pvs?sort=-lat&offset=0&limit=100"],
+  "arrays": ["/api/arrays", `/api/arrays/${encodeURIComponent(arr.Name)}`, "/api/groups"],
+  "fabric": ["/api/fabric/mds-a-01", "/api/fabric/health", "/api/health/scores/switch/mds-a-01", "/api/config-compare"],
+  "what changed": ["/api/changes?since=7d&offset=0&limit=50"],
+  "capacity": ["/api/capacity/overview", "/api/capacity/find?offset=0&limit=100"],
+  "reclaim": ["/api/reclaim/netapp"],
+  "alerts": ["/api/alerts/noise"],
+  "settings": ["/api/settings", "/api/brain/live"],
+};
+for (const [page, urls] of Object.entries(pages)) {
+  for (const u of urls) {
+    const r = await globalThis.sansetFetch("GET", u);
+    let pass = r.status === 200;
+    try {
+      JSON.parse(r.body);
+    } catch {
+      pass = false;
+    }
+    console.log(pass ? "ok  " : "FAIL", r.status, `${page}:`, u.split("?")[0]);
+    if (!pass) failed++;
+  }
+}
 // A saved plan's follow-up, a what-if run and the Excel export.
 const plan = (await get("/api/plans")).Plans[0];
 const ex = (await get("/api/whatif/examples"))[0];

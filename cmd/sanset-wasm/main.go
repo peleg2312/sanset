@@ -11,6 +11,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"io"
 	"log"
@@ -105,6 +106,12 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		}
 		log.Printf("topology built in %v: %+v", st.Duration.Round(time.Millisecond), st)
 	}
+	if prebuilt {
+		// The prebuilt snapshot dates from the demo's build; the metrics are made for now.
+		if err := rebase(db); err != nil {
+			return nil, err
+		}
+	}
 	say("Opening the API…")
 	// One thread for the whole API: refresh estate-wide answers every 10
 	// minutes, not every minute (the made-up metrics barely move).
@@ -181,6 +188,24 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 	s.Investigations = &api.InvestigateConf{Book: &investigate.Book{Store: &api.MemStore{}}}
 	handler = s.Handler()
 	return fmt.Sprintf("ready in %.1fs", time.Since(t0).Seconds()), nil
+}
+
+// rebase moves the prebuilt snapshot's times to now (demo.Rebase), so a demo
+// published days after its build does not say "Data 57 h old" and keeps its
+// zoning and masking changes in the last 24 h, next to the metrics' incidents.
+func rebase(path string) error {
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	d, err := demo.Rebase(context.Background(), db, time.Now())
+	if err != nil {
+		return err
+	}
+	log.Printf("topology times moved by %v", d.Round(time.Second))
+	return nil
 }
 
 // sources is the same source list sanset-demo writes into its config.
