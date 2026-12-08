@@ -741,12 +741,12 @@ func (s *Server) whatIf(ctx context.Context, t *topology.Snapshot, in WhatIfReq,
 			},
 			func() {
 				var e error
-				gW, e = s.instantSum(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_writes"+sel+"[28d]))", gkey)
+				gW, e = s.instantSum(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_writes"+sel+"[28d]))", gkey)
 				note("group writes", e)
 			},
 			func() {
 				var e error
-				gAll, e = s.instantSum(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[28d]))", gkey)
+				gAll, e = s.instantSum(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[28d]))", gkey)
 				note("group IOPS average", e)
 			},
 			func() {
@@ -1024,7 +1024,7 @@ func (s *Server) wiArrays(ctx context.Context, t *topology.Snapshot, arrs []stri
 		prof("sanset_powermax_fe_port_percent_busy", key, &ports),
 		prof("sanset_powermax_fe_director_percent_busy", key, &dirs),
 		prof("sanset_powermax_array_percent_cache_wp", akey, &wp),
-		sum("sum by (array) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[28d]))", &iops),
+		sum("sum by (array) (max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[28d])))", &iops),
 		sum("sum by (array) (avg_over_time(sanset_powermax_fe_port_percent_busy"+sel+"[28d]))", &sp),
 		sum("sum by (array) (avg_over_time(sanset_powermax_fe_director_percent_busy"+sel+"[28d]))", &sd),
 		sum("max by (array) (avg_over_time(sanset_powermax_array_percent_cache_wp"+sel+"[28d]))", &wpa),
