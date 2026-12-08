@@ -404,3 +404,9 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 .ar-sub { display: flex; align-items: baseline; gap: 10px; padding: 10px 12px 4px; }
 .ar-sub h3 { margin: 0; font-size: 14px; }
 @media (max-width: 900px) { .ar-hosts { grid-template-columns: 1fr; } .ar-hosts > div:first-child { border-right: 0; } }
+
+/* ux-sweep g-change */
+.wi-tbl td.wi-sys { white-space: nowrap; }
+.wi-caveats { border-left: 3px solid var(--warning); }
+.wi-caveats .pb { padding-top: 8px; padding-bottom: 8px; }
+.wi-nomatch { margin: 4px 0 0; }

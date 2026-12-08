@@ -378,3 +378,12 @@
 /* Fabric overview Switches table: optics, congestion and health per switch. */
 .fz-swt td.n a, .fz-swt td.c a { text-decoration: none; }
 .fz-swt .c { text-align: center; }
+
+/* ux-sweep g-change */
+.fz-verdict .imp-caveat { margin-top: 6px; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.fz-verdict .imp-open { white-space: nowrap; font-size: 13px; }
+.imp-hosts .fz-rows li { grid-template-columns: auto 1fr auto; }
+.plan-tg .chg-tg { font-size: 11.5px; background: #f1ebe1; border-radius: 10px; padding: 1px 8px; color: #5b5468; text-decoration: none; }
+.plan-tg .chg-tg:hover { background: #e8dfd1; color: var(--ink); }
+.plan-tg .chg-imp { font-size: 11.5px; padding: 1px 4px; }
+.chg-tally { display: inline-flex; gap: 10px; margin-left: 10px; font-size: 13px; font-weight: 500; }
