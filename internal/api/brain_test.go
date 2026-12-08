@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -55,6 +57,7 @@ func TestBrainSettings(t *testing.T) {
 	// The token goes to its file (the Secret in Kubernetes), never the overlay.
 	rec = httptest.NewRecorder()
 	req := httptest.NewRequest("PUT", "/api/brain/token", strings.NewReader(`{"Token":"glpat-abc123"}`))
+	req.Header.Set("Content-Type", "application/json")
 	h.ServeHTTP(rec, req)
 	if rec.Code != 200 {
 		t.Fatalf("token: %d %s", rec.Code, rec.Body)
@@ -113,7 +116,7 @@ func TestBrainAsk(t *testing.T) {
 	}
 	// Without a model, Ask answers note questions from the brain.
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/ai/ask", strings.NewReader(`{"Question":"What did we learn about the uni02 failover?"}`)))
+	h.ServeHTTP(rec, jsonReq("POST", "/api/ai/ask", strings.NewReader(`{"Question":"What did we learn about the uni02 failover?"}`)))
 	var ans askResp
 	json.Unmarshal(rec.Body.Bytes(), &ans)
 	if !strings.Contains(ans.Answer, "uni02-failover") || ans.Steps[0].Tool != "brain_search" {
@@ -142,15 +145,22 @@ func TestBrainRelatedAndLive(t *testing.T) {
 		t.Fatalf("kinds: %v", kinds.Kinds)
 	}
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/brain/live", strings.NewReader(`{"Kind":"sg","Name":"SG_OCP_PROD02","Array":"000197900198"}`)))
+	h.ServeHTTP(rec, jsonReq("POST", "/api/brain/live", strings.NewReader(`{"Kind":"sg","Name":"SG_OCP_PROD02","Array":"000197900198"}`)))
 	var live map[string]any
 	json.Unmarshal(rec.Body.Bytes(), &live)
 	if !strings.Contains(fmt.Sprint(live["Text"]), `"response_time_ms":6.8`) || fmt.Sprint(live["Args"]) != "map[array_id:000197900198 include_volumes:false storage_group:SG_OCP_PROD02]" {
 		t.Fatalf("live: %d %v", rec.Code, live)
 	}
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/brain/live", strings.NewReader(`{"Kind":"wwpn","WWPN":"x"}`)))
+	h.ServeHTTP(rec, jsonReq("POST", "/api/brain/live", strings.NewReader(`{"Kind":"wwpn","WWPN":"x"}`)))
 	if rec.Code != 404 {
 		t.Fatalf("wwpn without a tool: %d", rec.Code)
 	}
+}
+
+// jsonReq is a write the way the UI sends it (JSON, so the same-origin guard lets it in).
+func jsonReq(method, path string, body io.Reader) *http.Request {
+	req := httptest.NewRequest(method, path, body)
+	req.Header.Set("Content-Type", "application/json")
+	return req
 }

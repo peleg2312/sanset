@@ -118,7 +118,16 @@ cannot pass the limit; it is taken back when the password was right. After
 SANset refuses that name for 30 minutes, even with the right password. The
 count is per api pod: with 3 pods, at most 3 wrong passwords reach AD in 30
 minutes, below the site's AD lockout of 5. A failed bind is never retried. A right password for someone not in the group, and
-"AD not reachable", do not count.
+"AD not reachable", do not count. The Settings screen's "Test sign-in" uses
+the same per-pod count, so a wrong password at sign-in and another in the
+test do not both reach AD from one pod.
+
+A pod's count is lost when it restarts (a rolling upgrade starts 3 fresh
+ones). So the browser also keeps its own count in a small cookie
+(`sanset_tries`, only sent to `/api/login`): at most 3 wrong passwords per
+username in 30 minutes from one browser, whichever pod answers. The cookie
+can only refuse its own browser; someone who deletes it still meets the
+per-pod count.
 
 A client address is refused after `max_failures_per_ip` (default 20) failures
 in 30 minutes, across all names. The pod sees the address after Kubernetes
@@ -127,11 +136,17 @@ be a node address, shared by everyone. Raise the limit if people are refused
 together.
 
 Empty passwords are refused before any bind, because AD treats them as
-anonymous binds.
+anonymous binds. They, and names SANset cannot read (with `( ) * , = + < > ; "`),
+are not sent to AD and do not count. A space inside a name (`j doe`) is
+allowed, as AD allows it.
 
 ## Open
 
 - `/healthz`, `/metrics` and the UI files stay open; every `/api/` call needs a
-  session. The vmauth NodePort for Grafana is separate and has no sign-in.
+  session (a test walks every route). Every change (POST, PUT, DELETE) must
+  come from SANset's own page: a request another web site's page sends
+  (`Sec-Fetch-Site: same-site` or `cross-site`) is refused, and a form body
+  (urlencoded, multipart, text/plain, or no type) is refused. SameSite=Strict alone does not stop a page on another intranet host
+  of the same domain. The vmauth NodePort for Grafana is separate and has no sign-in.
 - Without `ldap_urls` there is no sign-in until someone sets it in Settings;
   the api logs a warning at start.
