@@ -95,10 +95,11 @@ type Card = { at?: string; label: string; value: string; sub: string; state: Sta
 // fiUplink says how the vHBA leaves its FI: the SAN port-channel and its
 // uplink ports, or the one uplink, toward the MDS port on the next card.
 function fiUplink(p: PathRow): string {
+  // Short enough for the card; the ports and the MDS side are in its tooltip.
   const ups = p.FIUplinks ?? [];
-  const list = ups.length > 3 ? `${ups.slice(0, 3).join(", ")} +${ups.length - 3}` : ups.join(", ");
-  if (p.FIPortChannel) return `SAN port-channel ${p.FIPortChannel}${list ? ` (${list})` : ""}`;
-  if (ups.length) return `uplink ${list}`;
+  if (p.FIPortChannel) return `PC ${p.FIPortChannel}${ups.length ? `, ${ups.length} uplink${ups.length === 1 ? "" : "s"}` : ""}`;
+  if (ups.length === 1) return `uplink ${ups[0]}`;
+  if (ups.length) return `${ups.length} uplinks`;
   return "vHBA pinned here";
 }
 

@@ -1010,11 +1010,11 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	// with that WWN: every WWPN logged in on it.
 	byFCID := map[string]string{}      // fabric/vsan/fcid -> wwpn
 	byFCIDAny := map[string][]string{} // fabric/fcid -> wwpns (zone VSAN not given)
-	byPortWWN := map[string][]string{} // fabric/port wwn -> wwpns logged in on it
+	byPortWWN := map[string][]string{} // port wwn -> wwpns logged in on it
 	// Interface members ("interface fc1/5 swwn X"): the logins on that port
 	// of the switch whose WWN is X. Device-alias members: the fabric's
 	// device-alias database (the same on every switch of a fabric).
-	bySwitchPort := map[string][]string{} // fabric/switch wwn/port -> wwpns
+	bySwitchPort := map[string][]string{} // switch wwn/port -> wwpns
 	aliases := map[string]string{}        // fabric/alias -> wwpn
 	dom := func(inv *mds.Inventory) string { return fabricDom(swSite[inv.Switch], inv.Fabric) }
 	for _, inv := range fabric {
@@ -1041,10 +1041,10 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 				}
 			}
 			if pw := portWWN[l.Port]; pw != "" {
-				byPortWWN[fd+"/"+pw] = append(byPortWWN[fd+"/"+pw], l.WWPN)
+				byPortWWN[pw] = append(byPortWWN[pw], l.WWPN) // port WWNs are unique worldwide: no site or fabric needed
 			}
 			if inv.SwitchWWN != "" {
-				k := fd + "/" + inv.SwitchWWN + "/" + zonePort(l.Port)
+				k := inv.SwitchWWN + "/" + zonePort(l.Port) // switch WWNs are unique worldwide too
 				bySwitchPort[k] = append(bySwitchPort[k], l.WWPN)
 			}
 		}
@@ -1077,7 +1077,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			st.Zones++
 			var members []string
 			for _, m := range z.Members {
-				if ws := byPortWWN[fd+"/"+m]; len(ws) > 0 {
+				if ws := byPortWWN[m]; len(ws) > 0 {
 					members = append(members, ws...) // an fwwn member: the switch port's logins
 					continue
 				}
@@ -1107,7 +1107,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 					if sw == "" {
 						sw = inv.SwitchWWN // no swwn given: the switch that reported the zone
 					}
-					got = bySwitchPort[fd+"/"+sw+"/"+zonePort(r.Port)]
+					got = bySwitchPort[sw+"/"+zonePort(r.Port)]
 				case r.Alias != "":
 					if ww := aliases[fd+"/"+r.Alias]; ww != "" {
 						got = []string{ww}
