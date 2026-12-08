@@ -194,6 +194,9 @@ type storedSet struct {
 	obj      map[string]float64 // storage families: kind\x00system\x00id
 	vmW, vmR map[string]float64 // VM write and read normals, keyed like vmKeyOf (not canon'd)
 	kinds    map[string]bool    // kinds with at least one baseline: absent from a kind that has some = too young
+	// seas: hour-of-week normals of the storage families (anomaly.go), keyed
+	// like obj; absent = learning.
+	seas map[string]Normal
 }
 
 // normCacheTTL is how long the stored baselines are kept (they change every 6 h).
@@ -211,6 +214,7 @@ func (s *Server) stored() (*storedSet, error) {
 			return nil, err
 		}
 		st := &storedSet{obj: map[string]float64{}, vmW: map[string]float64{}, vmR: map[string]float64{}, kinds: map[string]bool{}}
+		st.seas = s.seasonalStored(ctx)
 		for k, v := range m {
 			kind, rest, _ := strings.Cut(k, "\x00")
 			_, id, _ := strings.Cut(rest, "\x00")
@@ -226,6 +230,25 @@ func (s *Server) stored() (*storedSet, error) {
 		}
 		return st, nil
 	})
+}
+
+// seasonalStored reads the stored hour-of-week normals of storage groups
+// and volumes (not VMs: the VM page reads its own). Written hourly; a
+// normal older than 2 hours is not this hour's.
+func (s *Server) seasonalStored(ctx context.Context) map[string]Normal {
+	key := func(l map[string]string) string { return normKey(l["kind"], l["system"], l["id"]) }
+	out := map[string]Normal{}
+	mean, err := s.instant(ctx, `last_over_time(`+NormalMetric+`{kind!="vm"}[2h])`, key)
+	if err != nil || len(mean) == 0 {
+		return out
+	}
+	std, _ := s.instant(ctx, `last_over_time(`+NormalStdMetric+`{kind!="vm"}[2h])`, key)
+	for k, m := range mean {
+		kind, rest, _ := strings.Cut(k, "\x00")
+		sys, id, _ := strings.Cut(rest, "\x00")
+		out[k] = Normal{Kind: kind, System: sys, ID: id, Mean: m, Std: std[k]}
+	}
+	return out
 }
 
 // storedNow is the stored baselines when already loaded (refreshed in the
@@ -308,6 +331,13 @@ type OffNormal struct {
 	// NoNormal: too little history for a normal (BaselineMinAge); slow by
 	// the limit alone. NormalMs and Ratio are 0.
 	NoNormal bool `json:",omitempty"`
+	// Seasonal: judged against its normal for this hour of the week
+	// (NormalMs is that normal, Score its anomaly score). Learning: not
+	// enough history for one yet, judged by the 4-week median.
+	Seasonal bool    `json:",omitempty"`
+	Learning bool    `json:",omitempty"`
+	Score    float64 `json:",omitempty"`
+	BandMs   float64 `json:",omitempty"` // top of the normal band
 }
 
 type insightsResp struct {
@@ -318,6 +348,9 @@ type insightsResp struct {
 	FillingUp         []Pool         // full within Days, soonest first
 	Days              int
 	BaselineFrom      string // "stored" (collector) or "computed"
+	Seasonal          int    // objects with an hour-of-week normal (0: none yet, all learning)
+	AnomalyZ          float64
+	LearnDays         float64
 	Errors            []string
 	At                time.Time
 
@@ -354,7 +387,7 @@ func (s *Server) insights(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) loadInsights(ctx context.Context) (*insightsResp, error) {
-	out := &insightsResp{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, OffNormal: []OffNormal{}, FillingUp: []Pool{}, At: time.Now().UTC()}
+	out := &insightsResp{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, AnomalyZ: lim().AnomalyZ, LearnDays: lim().LearnDays, OffNormal: []OffNormal{}, FillingUp: []Pool{}, At: time.Now().UTC()}
 	nows := make([]map[string]float64, len(baseFamilies))
 	norms := make([]map[string]float64, len(baseFamilies))
 	errs := make([]error, 2*len(baseFamilies))
@@ -371,6 +404,11 @@ func (s *Server) loadInsights(ctx context.Context) (*insightsResp, error) {
 	}}
 	// Stored baselines first: one cheap read for every family.
 	stored, serr := s.storedNormals(ctx)
+	var seas map[string]Normal
+	if st, err := s.stored(); err == nil {
+		seas = st.seas
+	}
+	out.Seasonal = len(seas)
 	out.BaselineFrom = "stored"
 	if serr != nil || len(stored) == 0 {
 		out.BaselineFrom = "computed"
@@ -399,13 +437,24 @@ func (s *Server) loadInsights(ctx context.Context) (*insightsResp, error) {
 			continue
 		}
 		for k, now := range nows[i] {
+			sys, id, _ := strings.Cut(k, "\x00")
+			// The seasonal normal when the object has one (anomaly.go).
+			if n, ok := seas[normKey(f.Kind, sys, id)]; ok {
+				score, off := anomalyScore(now, n.Mean, n.Std, lim())
+				if !off {
+					continue
+				}
+				out.OffNormal = append(out.OffNormal, OffNormal{Kind: f.Kind, Label: f.Label, System: sys, ID: id, NowMs: round2(now),
+					NormalMs: round2(n.Mean), Ratio: math.Round(math.Min(normRatio(now, n.Mean), 999)*10) / 10,
+					Seasonal: true, Score: score, BandMs: round2(bandHigh(n.Mean, n.Std, lim()))})
+				continue
+			}
 			// Home's rule: over the limit and, when known, SlowRatio x normal.
 			norm, ok := norms[i][k]
 			if !slowRule(now, norm, ok) {
 				continue
 			}
-			sys, id, _ := strings.Cut(k, "\x00")
-			o := OffNormal{Kind: f.Kind, Label: f.Label, System: sys, ID: id, NowMs: round2(now), NoNormal: !ok}
+			o := OffNormal{Kind: f.Kind, Label: f.Label, System: sys, ID: id, NowMs: round2(now), NoNormal: !ok, Learning: true}
 			if ok {
 				o.NormalMs, o.Ratio = round2(norm), math.Round(math.Min(normRatio(now, norm), 999)*10)/10
 			}

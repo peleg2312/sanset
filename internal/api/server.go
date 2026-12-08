@@ -98,6 +98,8 @@ type Server struct {
 	flowCache     cache[*flowSet]
 	trendCache    cache[map[string][][2]float64] // flow ECT trends per page of initiators and range
 	insCache      cache[*insightsResp]
+	surgeCache    cache[*surgesResp]  // capacity surges (surge.go)
+	pvcCache      cache[*pvcFullResp] // PVC fullness (pvcfull.go)
 	neighCache    cache[*neighboursResp]
 	congCache     cache[*congestionResp]
 	opticsCache   cache[*opticsResp]
@@ -251,6 +253,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/insights", s.insights)
 	mux.HandleFunc("GET /api/neighbours", s.neighbours)
 	mux.HandleFunc("GET /api/capacity", s.capacity)
+	mux.HandleFunc("GET /api/capacity/surges", s.surges)
+	mux.HandleFunc("GET /api/ocp/pvcfull", s.pvcFull)
 	s.capRoutes(mux)
 	mux.HandleFunc("GET /api/heatmap", s.heatmap)
 	mux.HandleFunc("GET /api/sources", s.sources)
