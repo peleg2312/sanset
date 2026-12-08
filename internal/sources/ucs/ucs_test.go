@@ -3,6 +3,7 @@ package ucs
 import (
 	"context"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -200,5 +201,48 @@ func TestModeValidated(t *testing.T) {
 	_, err := config.Parse([]byte("sources:\n  - {name: u, type: ucs, url: https://u, username: x, password_file: /x, ucs: {mode: centrl}}\n"))
 	if err == nil || !strings.Contains(err.Error(), "ucs.mode") {
 		t.Errorf("err %v", err)
+	}
+}
+
+// A domain with 0 vHBAs, or missing from one computeSystem read, keeps its
+// last good inventory and file until that repeats three reads in a row.
+func TestCentralGuard(t *testing.T) {
+	c, _ := New(sourceMode(t, "https://central", "central"), nil)
+	dir := t.TempDir()
+	dom := func(name string, n int) *Inventory {
+		inv := &Inventory{Domain: name, Source: c.src.Name}
+		for i := range n {
+			inv.VHBAs = append(inv.VHBAs, VHBA{WWPN: fmt.Sprintf("20:00:00:25:b5:aa:00:%02x", i), FI: "A"})
+		}
+		return inv
+	}
+	col := NewCollector(c, dir)
+	var r Result
+	if err := col.save(col.guardRead([]*Inventory{dom("d1", 4), dom("d2", 4)}), &r); err != nil {
+		t.Fatal(err)
+	}
+	col = NewCollector(c, dir) // restart: only the files are known
+	steps := []struct {
+		read          []*Inventory
+		d1, d2, files int // vHBAs served per domain (-1 = absent), files on disk
+	}{
+		{[]*Inventory{dom("d1", 0)}, 4, 4, 2},
+		{[]*Inventory{dom("d1", 0)}, 4, 4, 2},
+		{[]*Inventory{dom("d1", 0)}, 0, -1, 1}, // third read in a row: believed
+		{[]*Inventory{dom("d1", 3), dom("d2", 2)}, 3, 2, 2},
+	}
+	for i, s := range steps {
+		got := col.guardRead(s.read)
+		if err := col.save(got, &r); err != nil {
+			t.Fatal(err)
+		}
+		n := map[string]int{"d1": -1, "d2": -1}
+		for _, inv := range got {
+			n[inv.Domain] = len(inv.VHBAs)
+		}
+		files, _ := filepath.Glob(filepath.Join(dir, "ucs-*.json"))
+		if n["d1"] != s.d1 || n["d2"] != s.d2 || len(files) != s.files {
+			t.Fatalf("step %d: d1 %d d2 %d files %d, want %d %d %d", i, n["d1"], n["d2"], len(files), s.d1, s.d2, s.files)
+		}
 	}
 }

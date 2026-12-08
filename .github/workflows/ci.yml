@@ -71,6 +71,19 @@ jobs:
           helm template t deploy/helm/sanset > /tmp/default.yaml
           helm template t deploy/helm/sanset -n sanset -f deploy/helm/ci/full-values.yaml > /tmp/full.yaml
           helm template t deploy/helm/sanset -n sanset -f deploy/helm/ci/external-values.yaml > /tmp/external.yaml
+      - name: api secrets, TLS, VictoriaMetrics limits, Harvest CA
+        run: |
+          grep -q 'key: "ai-key"' /tmp/full.yaml
+          grep -q 'key: "mcp-tokens"' /tmp/full.yaml
+          grep -q 'cert_file: /etc/sanset/tls/tls.crt' /tmp/full.yaml
+          grep -q 'secretName: site-session' /tmp/full.yaml
+          ! grep -q 'name: t-session$' /tmp/full.yaml
+          grep -q 'scheme: HTTPS' /tmp/full.yaml
+          grep -q -- '-search.maxQueryLen=262144' /tmp/default.yaml
+          grep -q -- '-search.maxSamplesPerQuery=5000000000' /tmp/default.yaml
+          grep -q -- '-storage.minFreeDiskSpaceBytes=120GB' /tmp/default.yaml
+          grep -q 'ca_cert: /etc/harvest/ca/ca.crt' /tmp/full.yaml
+          grep -q -- '- ZapiPerf:' /tmp/full.yaml
       - name: external Harvest and VictoriaMetrics
         run: |
           ! grep -q 'component: victoriametrics$' /tmp/external.yaml

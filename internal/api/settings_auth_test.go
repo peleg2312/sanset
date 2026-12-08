@@ -100,9 +100,11 @@ api:
 		{"wrong password", "gilad", "nope", "wrong username or password"},
 		{"not an admin: would lock admins out", "dana", "pw2", "lock admins out"},
 	} {
+		s.Settings.tests = signInTests{} // one wrong password per 30 min: start each case fresh
 		if rec, _ := put(t, h, "POST", "/api/settings/auth/test", form(tc.user, tc.pw)); rec.Code != 400 || !strings.Contains(rec.Body.String(), tc.want) {
 			t.Fatalf("test %s: %d %s", tc.name, rec.Code, rec.Body)
 		}
+		s.Settings.tests = signInTests{}
 		if rec, _ := put(t, h, "PUT", "/api/settings/auth", form(tc.user, tc.pw)); rec.Code != 400 || !strings.Contains(rec.Body.String(), tc.want) {
 			t.Fatalf("save %s: %d %s", tc.name, rec.Code, rec.Body)
 		}
@@ -131,6 +133,7 @@ api:
 	lrec := httptest.NewRecorder()
 	lreq := httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"username":"gilad","password":"Secr3t!"}`))
 	lreq.Header.Set("Content-Type", "application/json")
+	lreq.Header.Set("X-Forwarded-Proto", "https") // sign-in needs HTTPS
 	h.ServeHTTP(lrec, lreq)
 	if lrec.Code != 200 {
 		t.Fatalf("login: %d %s", lrec.Code, lrec.Body)

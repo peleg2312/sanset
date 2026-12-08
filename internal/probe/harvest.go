@@ -32,15 +32,18 @@ type HarvestMetric struct {
 	Doc    string
 }
 
+// Harvest's lun_* metrics carry cluster, svm, volume, lun (and node, qtree)
+// but never path or serial: the Rest collector exports serial_hex on
+// lun_labels only, and the ZAPI collector exports no serial at all.
 var (
-	lunL = []string{"cluster", "svm", "volume", "lun", "path"}
+	lunL = []string{"cluster", "svm", "volume", "lun"}
 	volL = []string{"cluster", "svm", "volume"}
 	nsL  = []string{"cluster", "svm", "path"}
 )
 
 // HarvestMetrics are the Harvest (NetApp ONTAP) metric names the API queries.
 var HarvestMetrics = []HarvestMetric{
-	{"lun_labels", []string{"cluster", "svm", "volume", "lun", "path", "node", "serial", "serial_hex"}, "docs/inactive.md, internal/api/estate.go"},
+	{"lun_labels", []string{"cluster", "svm", "volume", "lun", "node", "serial_hex"}, "docs/inactive.md, internal/api/estate.go"},
 	{"lun_size", lunL, "internal/api/ontapsize.go"},
 	{"lun_size_used", lunL, "internal/api/ontapsize.go"},
 	{"lun_avg_read_latency", lunL, "docs/diagnosis.md"},
@@ -207,6 +210,42 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 			return n, nil
 		})
 	}
+	_ = rec.Step("per-cluster checks", func() (int, error) {
+		q := func(expr string) (map[string]int, error) { return groupCount(ctx, h, expr, "cluster", now) }
+		per := map[string]map[string]int{}
+		var err error
+		for _, m := range clusterMetrics {
+			sel := m
+			if m == "lun_labels_serial" {
+				sel = `lun_labels{serial_hex!=""}`
+			}
+			if per[m], err = q("count by (cluster) (last_over_time(" + sel + "[2h]))"); err != nil {
+				return 0, err
+			}
+		}
+		for _, c := range HarvestClusterChecks(per) {
+			rec.R.Check(c.Level, c.Name, c.Detail)
+		}
+		vers, _ := groupCount(ctx, h, `count by (version) (last_over_time({__name__=~"poller_status|metadata_component_status|metadata_exporter_count",version!=""}[2h]))`, "version", now)
+		rec.R.Check(Info, "harvest version", harvestVersion(vers))
+		ontap, _ := groupCount(ctx, h, `count by (cluster, version) (last_over_time(node_labels{version!=""}[2h]))`, "version", now)
+		if len(ontap) > 0 {
+			rec.R.Check(Info, "ONTAP versions (node_labels)", strings.Join(sortedKeys(ontap), "; "))
+		}
+		return len(per["volume_labels"]), nil
+	})
+	_ = rec.Step("VictoriaMetrics flags", func() (int, error) {
+		var raw []byte
+		err := h.GetJSON(ctx, "/flags", &raw)
+		if err != nil {
+			rec.R.Check(Warn, "victoriametrics flags", "GET /flags failed ("+err.Error()+"): run again with -vm pointing at VictoriaMetrics itself, not vmauth")
+			return 0, nil
+		}
+		for _, c := range VMFlagChecks(ParseVMFlags(string(raw))) {
+			rec.R.Check(c.Level, c.Name, c.Detail)
+		}
+		return 1, nil
+	})
 	rec.R.Harvest = cov
 	found := 0
 	for _, c := range cov {
@@ -217,4 +256,97 @@ func ProbeHarvest(ctx context.Context, base string, mr config.MetricsRead, sampl
 	rec.R.Objects = found
 	rec.R.Note("metrics with series", fmt.Sprintf("%d of %d", found, len(cov)))
 	return rec.Finish(firstErr)
+}
+
+// clusterMetrics are counted per cluster. lun_labels_serial is lun_labels
+// with a serial_hex.
+var clusterMetrics = []string{"volume_labels", "lun_labels", "lun_labels_serial",
+	"qos_detail_volume_resource_latency", "fcp_util_percent", "headroom_aggr_current_utilization"}
+
+// groupCount runs an instant query and returns label value -> value.
+func groupCount(ctx context.Context, h *httpx.Client, expr, label string, now time.Time) (map[string]int, error) {
+	var out struct {
+		Status string `json:"status"`
+		Error  string `json:"error"`
+		Data   struct {
+			Result []struct {
+				Metric map[string]string `json:"metric"`
+				Value  []any             `json:"value"`
+			} `json:"result"`
+		} `json:"data"`
+	}
+	q := url.Values{"query": {expr}, "time": {strconv.FormatInt(now.Unix(), 10)}}
+	if err := h.GetJSON(ctx, "/api/v1/query?"+q.Encode(), &out); err != nil {
+		return nil, err
+	}
+	if out.Status != "success" {
+		return nil, fmt.Errorf("%s", out.Error)
+	}
+	m := map[string]int{}
+	for _, r := range out.Data.Result {
+		k := r.Metric[label]
+		if c := r.Metric["cluster"]; label != "cluster" && c != "" {
+			k = c + " " + k
+		}
+		if len(r.Value) == 2 {
+			s, _ := r.Value[1].(string)
+			f, _ := strconv.ParseFloat(s, 64)
+			m[k] += int(f)
+		}
+	}
+	return m, nil
+}
+
+// HarvestClusterChecks turns per-metric, per-cluster series counts into site
+// checks: clusters whose LUNs have no serial_hex (no NetApp LUN to ESXi
+// device mapping), and clusters without the latency breakdown, FC port
+// utilization or headroom metrics.
+func HarvestClusterChecks(per map[string]map[string]int) []Check {
+	all := map[string]bool{}
+	for _, m := range []string{"volume_labels", "lun_labels"} {
+		for c := range per[m] {
+			all[c] = true
+		}
+	}
+	if len(all) == 0 {
+		return []Check{{"ONTAP clusters", Warn, "no cluster in volume_labels or lun_labels: is Harvest writing to this VictoriaMetrics?"}}
+	}
+	out := []Check{{"ONTAP clusters", Info, fmt.Sprintf("%d: %s", len(all), strings.Join(sortedKeys(all), " "))}}
+	var noSerial []string
+	for _, c := range sortedKeys(per["lun_labels"]) {
+		if per["lun_labels_serial"][c] == 0 {
+			noSerial = append(noSerial, c)
+		}
+	}
+	if len(noSerial) > 0 {
+		out = append(out, Check{"ONTAP clusters with no serial_hex on lun_labels", Warn,
+			strings.Join(noSerial, " ") + ": their LUNs cannot be mapped to ESXi devices (likely ONTAP < 9.12.1 or the ZAPI collector)"})
+	} else if len(per["lun_labels"]) > 0 {
+		out = append(out, Check{"ONTAP clusters with no serial_hex on lun_labels", OK, "none"})
+	}
+	for _, m := range []struct{ metric, what string }{
+		{"qos_detail_volume_resource_latency", "latency breakdown (Harvest workload_detail_volume template)"},
+		{"fcp_util_percent", "FC port utilization (Harvest fcp template)"},
+		{"headroom_aggr_current_utilization", "headroom (Harvest headroom template)"},
+	} {
+		var miss []string
+		for _, c := range sortedKeys(all) {
+			if per[m.metric][c] == 0 {
+				miss = append(miss, c)
+			}
+		}
+		if len(miss) > 0 {
+			out = append(out, Check{m.metric, Warn, "missing on " + strings.Join(miss, " ") + ": no " + m.what})
+		} else {
+			out = append(out, Check{m.metric, OK, fmt.Sprintf("on all %d clusters", len(all))})
+		}
+	}
+	return out
+}
+
+func harvestVersion(v map[string]int) string {
+	if len(v) == 0 {
+		return "no version label found: read it on the Harvest host (bin/harvest version)"
+	}
+	return strings.Join(sortedKeys(v), " ")
 }

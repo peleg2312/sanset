@@ -44,6 +44,30 @@ sources:
 				}
 			},
 		},
+		{name: "kuparashit defaults", yaml: "collector: {inventory_dir: /inv}\nsources:\n  - {name: kup, type: kuparashit, url: https://kup, token_file: /t}\n",
+			check: func(t *testing.T, c *Config) {
+				s := c.Sources[0]
+				if s.Interval.Duration != time.Hour || s.Kup.ESXPath != "/esx" || s.Kup.VMsPath != "/vm" || s.Kup.DSPath != "/ds" ||
+					s.Kup.TokenHeader != "Authorization" || s.Kup.Prefix() != "Bearer " || c.Collector.KuparashitDir != "/inv/kuparashit" {
+					t.Errorf("kuparashit defaults: %+v dir %q", s, c.Collector.KuparashitDir)
+				}
+			}},
+		{name: "kuparashit own header, no prefix, paths", yaml: "collector: {kuparashit_dir: /k}\nsources:\n  - {name: kup, type: kuparashit, url: https://kup, token_env: T, interval: 30m, kuparashit: {token_header: X-Auth-Token, esx_path: \"api/esx?all=1\"}}\n",
+			check: func(t *testing.T, c *Config) {
+				s := c.Sources[0]
+				if s.Interval.Duration != 30*time.Minute || s.Kup.Prefix() != "" || s.Kup.ESXPath != "/api/esx?all=1" || c.Collector.KuparashitDir != "/k" {
+					t.Errorf("%+v", s)
+				}
+			}},
+		{name: "kuparashit explicit empty prefix", yaml: "sources:\n  - {name: kup, type: kuparashit, url: https://kup, token_env: T, kuparashit: {token_prefix: \"\"}}\n",
+			check: func(t *testing.T, c *Config) {
+				if p := c.Sources[0].Kup.Prefix(); p != "" {
+					t.Errorf("prefix %q", p)
+				}
+			}},
+		{name: "kuparashit needs a token", yaml: "sources:\n  - {name: kup, type: kuparashit, url: https://kup}\n", wantErr: "token_file or token_env"},
+		{name: "kuparashit two tokens", yaml: "sources:\n  - {name: kup, type: kuparashit, url: https://kup, token_env: T, token_file: /f}\n", wantErr: "token_file or token_env"},
+		{name: "kuparashit bad header", yaml: "sources:\n  - {name: kup, type: kuparashit, url: https://kup, token_env: T, kuparashit: {token_header: \"X Y\"}}\n", wantErr: "not a header name"},
 		{name: "unknown key", yaml: "sources:\n  - name: x\n    typo: 1\n", wantErr: "field typo not found"},
 		{name: "http refused", yaml: "sources:\n  - {name: x, type: aria, url: http://x, username: u, password_env: P}\n", wantErr: "https://"},
 		{name: "duplicate", yaml: "sources:\n  - {name: x, type: aria, url: https://x, username: u, password_env: P}\n  - {name: x, type: aria, url: https://y, username: u, password_env: P}\n", wantErr: "duplicate"},
@@ -121,5 +145,34 @@ func TestOwnerRulesValidated(t *testing.T) {
 	err := c.Validate()
 	if err == nil || !strings.Contains(err.Error(), "api.owners[0]") || !strings.Contains(err.Error(), "api.owners[1]") {
 		t.Fatalf("want both rules refused, got %v", err)
+	}
+}
+
+func TestAuthAndTLSValidation(t *testing.T) {
+	base := "api:\n  auth:\n    ldap_urls: [ldaps://dc1:636]\n    domain: corp.local\n    group: G\n    session_key_file: /k\n"
+	for _, tc := range []struct {
+		name, extra, want string
+	}{
+		{"ldaps needs ca_file", "", "ca_file is required"},
+		{"ok", "    ca_file: /etc/sanset/ca/ad.pem\n", ""},
+		{"negative limit", "    ca_file: /c\n    max_failures: -1\n", "max_failures"},
+		{"tls half", "    ca_file: /c\n  tls: {cert_file: /t.crt}\n", "api.tls"},
+		{"tls both", "    ca_file: /c\n  tls: {cert_file: /t.crt, key_file: /t.key}\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := Parse([]byte(base + tc.extra))
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if c.API.Auth.MaxFailures != 1 || c.API.Auth.MaxFailuresPerIP != 20 {
+					t.Errorf("defaults %+v", c.API.Auth)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err %v, want %q", err, tc.want)
+			}
+		})
 	}
 }

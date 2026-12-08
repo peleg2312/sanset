@@ -489,3 +489,45 @@ func TestOpticsRefused(t *testing.T) {
 		t.Errorf("optics asked again within a day: %d calls", fs.calls.Load()-n)
 	}
 }
+
+// A switch that rejects one inventory command in a joined call (the answer
+// stops early) still gives counters, FLOGI and its version: the commands are
+// re-run apart, and only the rejected one is lost.
+func TestRejectedCommandSplit(t *testing.T) {
+	for _, tc := range []struct {
+		breaks     string
+		wantLogins int
+		wantErr    string
+	}{
+		{"show zoneset active", 3, "zoneset"},
+		{"show flogi database", 0, "flogi"},
+	} {
+		fs := &fakeSwitch{t: t, breaks: tc.breaks}
+		srv := httptest.NewServer(fs)
+		src := testSource(t, srv.URL)
+		src.Budget.MaxCallsPerSecond = 1000
+		c, _ := New(src, nil)
+		col := NewCollector(c, t.TempDir())
+		r, err := col.Cycle(context.Background(), time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC))
+		srv.Close()
+		if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Errorf("%s: err %v", tc.breaks, err)
+		}
+		var counters int
+		for _, s := range r.Samples {
+			if strings.HasPrefix(s.Name, "sanset_mds_port_") {
+				counters++
+			}
+		}
+		if counters == 0 {
+			t.Errorf("%s: counters lost", tc.breaks)
+		}
+		got := 0
+		if col.inv != nil {
+			got = len(col.inv.Logins)
+		}
+		if got != tc.wantLogins {
+			t.Errorf("%s: logins %d, want %d", tc.breaks, got, tc.wantLogins)
+		}
+	}
+}

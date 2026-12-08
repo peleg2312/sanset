@@ -87,6 +87,7 @@ func (s *Server) Binds() []string {
 var (
 	reCN   = regexp.MustCompile(`\(cn=([^)]*)\)`)
 	reSAM  = regexp.MustCompile(`\(sAMAccountName=([^)]*)\)`)
+	reUPN  = regexp.MustCompile(`\(userPrincipalName=([^)@]*)@([^)]*)\)`)
 	reMemb = regexp.MustCompile(`\(memberOf:1\.2\.840\.113556\.1\.4\.1941:=([^)]*)\)`)
 )
 
@@ -136,6 +137,10 @@ func (s *Server) search(f string) []string {
 		return nil
 	}
 	sam, memb := reSAM.FindStringSubmatch(f), reMemb.FindStringSubmatch(f)
+	// A UPN in the server's domain finds the same account.
+	if upn := reUPN.FindStringSubmatch(f); sam == nil && upn != nil && upn[2] == s.Domain {
+		sam = upn[:2]
+	}
 	if sam == nil || memb == nil {
 		return nil
 	}

@@ -97,8 +97,9 @@ type Estate struct {
 	// NetApp: ONTAP FC LIFs per fabric, and the hosts zoned to them (clusters with NetApp LUNs).
 	NetAppLIFs  [2][]string
 	NetAppHosts map[string]bool
-	NetAppLUNs  []string // serials of the ONTAP LUNs ESXi sees (Harvest serves them, harvest.go)
-	Bad         BadDay   // MakeBadDay (badday.go)
+	NetAppLUNs  []string        // serials of the ONTAP LUNs ESXi sees (Harvest serves them, harvest.go)
+	Bad         BadDay          // MakeBadDay (badday.go)
+	faults      map[string]bool // SetFaults (faults.go)
 	// Clash: VMs that share their name with a VM in another vCenter (about
 	// 1%), keyed vc/name: true is the slow one of the pair, false the
 	// healthy one (Aria latency, whatever their storage group does).
@@ -108,6 +109,9 @@ type Estate struct {
 	StaleRDMs, Conflicts []string
 	// TwoOwners are the deliberate volumes with two owners (placeOCP).
 	TwoOwners []OwnerCase
+	// PFNoBulk makes every PowerFlex gateway answer 404 to the bulk
+	// statistics query, like gateways that only take the per-type form.
+	PFNoBulk bool
 
 	nextDev []int       // last device number per array
 	ocpDev  [][]*Device // cluster -> PV -> PowerMax device (placeOCP)
@@ -491,35 +495,42 @@ func (e *Estate) makeClashes() {
 	}
 }
 
-// WriteExports writes one kuparashit export per vCenter into dir, in the
-// layout the kuparashit server produces.
-func (e *Estate) WriteExports(dir string) error {
-	type host struct {
-		PWWNs   []string `json:"pwwns"`
-		LUNs    []string `json:"luns"`
-		Cluster string   `json:"cluster"`
-		FI      string   `json:"fi"`
-		URL     string   `json:"url"`
-		VC      string   `json:"vc"`
-	}
-	type vm struct {
-		Hostname  string `json:"hostname"`
-		Datastore string `json:"datastore"`
-		NAAs      any    `json:"naas"`
-		URL       string `json:"url"`
-	}
-	type ds struct {
-		NAA     string `json:"naa"`
-		Cluster string `json:"cluster"`
-		Size    int64  `json:"size"`
-		URL     string `json:"url"`
-	}
-	type export struct {
-		VC  string          `json:"vc"`
-		ESX map[string]host `json:"esx"`
-		VMs map[string]vm   `json:"vms"`
-		DS  map[string]ds   `json:"ds"`
-	}
+type kupHost struct {
+	PWWNs   []string `json:"pwwns"`
+	LUNs    []string `json:"luns"`
+	Cluster string   `json:"cluster"`
+	FI      string   `json:"fi"`
+	URL     string   `json:"url"`
+	VC      string   `json:"vc"`
+}
+
+type kupVM struct {
+	Hostname  string `json:"hostname"`
+	Datastore string `json:"datastore"`
+	NAAs      any    `json:"naas"`
+	URL       string `json:"url"`
+}
+
+type kupDS struct {
+	NAA     string `json:"naa"`
+	Cluster string `json:"cluster"`
+	Size    int64  `json:"size"`
+	URL     string `json:"url"`
+}
+
+type kupExport struct {
+	VC  string             `json:"vc"`
+	ESX map[string]kupHost `json:"esx"`
+	VMs map[string]kupVM   `json:"vms"`
+	DS  map[string]kupDS   `json:"ds"`
+}
+
+// kupExports is the estate as kuparashit sees it, by vCenter.
+func (e *Estate) kupExports() map[string]*kupExport {
+	type host = kupHost
+	type vm = kupVM
+	type ds = kupDS
+	type export = kupExport
 	out := map[string]*export{}
 	get := func(vc string) *export {
 		if out[vc] == nil {
@@ -543,6 +554,13 @@ func (e *Estate) WriteExports(dir string) error {
 		}
 		get(v.VC).VMs[v.Name] = vm{Hostname: v.Host, Datastore: v.Datastore, NAAs: naas, URL: "https://" + v.VC + "/vm/" + v.Name}
 	}
+	return out
+}
+
+// WriteExports writes one kuparashit export per vCenter into dir, in the
+// layout the kuparashit server produces.
+func (e *Estate) WriteExports(dir string) error {
+	out := e.kupExports()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}

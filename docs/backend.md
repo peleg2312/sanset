@@ -31,8 +31,20 @@ Every statement points at the code it comes from, so it can be checked.
 - Each source job runs on a 5-minute boundary plus an offset: Aria +30 s, Unisphere +60 s, PowerFlex +90 s,
   OpenShift +120 s, UCS +150 s, MDS switch n at n x 25 s (`offsets`, `offset` in `collector.go`).
 - A cycle gets 60% of its interval as a deadline, never overlaps itself, and a breaker pauses a source after
-  3 failures (`internal/sched/runner.go`, `collector.go` `start`).
+  3 failed cycles (`internal/sched/runner.go`, `collector.go` `start`). Only a cycle that got nothing, or an
+  auth refusal, counts. A partial cycle (one array or category failed, objects missing) is logged and does
+  not count (`sched.Partial`, `breakerErr`). A vmagent write error never counts against the source: it is
+  logged and counted in `sanset_sink_errors_total`.
+- Samples are written with their own 30 s timeout, not the cycle deadline. Aria and Unisphere move their
+  window (`lastEnd`, refill range) only after the write succeeds (`Result.Commit`); a failed write asks for
+  the same window again.
+- Lease: a standby expires the lease on its own clock, from when it last saw the Lease change (as client-go
+  does), so clock skew cannot give two leaders. The leader steps down 2/3 of a lease after its last renew,
+  each Lease call has at most min(2 s, time left) (`internal/sched/lease.go`).
 - API replicas poll `/topology.db` every 30 s with `If-None-Match`, verify the sha256, and swap the file in.
+  The collector sends `X-Sanset-Schema`; an API of another schema keeps its snapshot without downloading, and a
+  checksum it could not open is not downloaded again. The build fsyncs the file and the dir; the checksum and
+  the file are swapped together. Only inventories of configured sources are loaded (`Inputs.Only`).
   Each request pins the snapshot it reads; the old file is closed and deleted once nothing holds it and at
   least 2 minutes have passed (15 minutes at most) (`internal/api/snapshot.go`).
 
@@ -60,16 +72,23 @@ No-gap rules, as coded:
   cumulative or windowed, so the next delta covers a miss.
 - **Window from last success.** Aria asks from the newest stored sample minus one interval, capped at 24 h back,
   catching up 30 min per cycle (`aria/collector.go` `Cycle`). Unisphere picks a `time_range` of 1-24 h to cover
-  the gap per array and category (`window`).
+  the gap per array and category (`window`), measured on the source's clock (smallest delay of the last day),
+  so a Unisphere minutes behind our clock is not a gap. An Aria clock ahead of ours is clamped to now.
+  `sanset_source_clock_skew_seconds` is our clock minus the newest source sample.
 - **Missing objects.** Aria re-fetches ids that came back empty, once. Unisphere and PowerFlex compare expected
   ids with received ones and export `sanset_pull_missing_objects`.
 - **Re-emit.** `internal/metrics/lastvalue.go` keeps the newest sample of every series (keyed by a 64-bit hash).
   Every 5 min it resends: performance samples with their original timestamp (a no-op if already stored),
-  state samples (inventory counts, capacity) at the current boundary. Series older than 24 h are dropped.
+  state samples (inventory counts, capacity) at the current boundary, for 15 min (3 intervals) after their last
+  real observation, so a dead source's state does not look current. Baselines, runway and topology counts are
+  written rarely on purpose and keep their own longer time. A removed source's series are dropped at once; a new
+  leadership term starts empty. Performance series older than 24 h are dropped.
 - **Gap checker.** Every 5 min (offset 4 min), per source, it counts series of one metric per 5-min bucket over
   the last 24 h (`refill_max`) (`count(count_over_time(...))`; Aria counts VMs by `aria_id`, so a VM whose labels
-  change, such as gaining `vc`, is not counted twice). A bucket under 95% of the best bucket is a gap. Aria and
-  Unisphere get a refill request; a bucket already asked once is only reported (`internal/metrics/gaps.go`).
+  change, such as gaining `vc`, is not counted twice). Expected is the median of the 12 newest non-empty buckets
+  (not the day's maximum: retired VMs would make every later bucket short). A bucket under 95% of it is a gap.
+  Aria and Unisphere get a refill request; a bucket already asked once is only reported, also after a config
+  reload (`GapMemory`, `internal/metrics/gaps.go`).
 
 ## 3. How things are joined
 
