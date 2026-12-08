@@ -3,8 +3,10 @@ package brain
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -266,9 +268,21 @@ func TestSyncer(t *testing.T) {
 		t.Fatal("etag changed without a change")
 	}
 	// A restart keeps the last brain from disk.
+	if raw, _ := os.ReadFile(filepath.Join(dir, "brain.json")); bytes.Contains(raw, []byte("sample-powermax-token")) || bytes.Contains(raw, []byte("Bearer")) {
+		t.Fatal("MCP tokens written to disk")
+	}
 	s2 := NewSyncer(filepath.Join(dir, "brain.json"), cfg)
 	if s2.State().Bundle == nil {
 		t.Fatal("restart lost the brain")
+	}
+	// The first check after a restart reads the archive again for the tokens.
+	s2.HTTP, s2.ReadToken = srv.Client(), s.ReadToken
+	before := g.Archives.Load()
+	if err := s2.Once(ctx); err != nil || g.Archives.Load() != before+1 {
+		t.Fatalf("restart: archive not read again (%v)", err)
+	}
+	if h := s2.State().Bundle.Servers; !strings.Contains(fmt.Sprint(h), "Bearer") {
+		t.Fatal("tokens not back in memory after the restart")
 	}
 	// Another repository in Settings drops the old brain at once.
 	s2.SetConfig(config.Brain{GitLabURL: srv.URL, Project: "storage/brain-nas"})

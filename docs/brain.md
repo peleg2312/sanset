@@ -132,9 +132,14 @@ rule (`block-write-tools.py`) itself, twice:
   before it is sent.
 - `deny` patterns per server hide more.
 
-The tokens in the brain's `.mcp.json` stay in the collector and the api
-replicas: the bundle is served to the api only with an access key (a hash of
-the GitLab token both mount), and no screen or tool output shows them.
+The brain's `.mcp.json` holds the servers' real tokens (confirmed for the
+site). SANset keeps them in memory only: the collector's copy on disk
+(`brain.json`) has the headers removed, and after a restart the collector
+reads the archive once more to get them back. The bundle goes to the api
+replicas only with an access key (a hash of the GitLab token both mount).
+No log line, screen, probe output or tool answer shows a token or header:
+the Settings tab and `/api/brain` drop the headers, and `.mcp.json` is not
+among the files Ask can read.
 
 ## What Ask SANset does with it
 
@@ -175,6 +180,3 @@ MCP servers, each with a tool that writes, which must never be called
 
 - The dark site's repository layout (confirm with `sanset probe brain`).
 - Whether the MCP servers answer from the k3s nodes (network path, CA).
-- Whether the brain's `.mcp.json` holds the real tokens or `${VARIABLES}`;
-  with variables, SANset needs its own read-only tokens (not built yet:
-  `servers[].token_file` would be the place).
