@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -114,6 +115,8 @@ type connCheck struct {
 	Status int    `json:"status"`
 	Ms     int64  `json:"ms"`
 	Detail string `json:"detail"`
+	// Warning passes the test but needs a confirm on the screen before Save.
+	Warning string `json:"warning,omitempty"`
 }
 
 // typed are credentials typed on the screen: used for one test, never
@@ -187,7 +190,8 @@ func (s *Server) liveChecks(ctx context.Context, m config.MetricsLive, typed typ
 	if s.Settings != nil && s.Settings.Demo {
 		why := "not tested: the demo runs in your browser with no network"
 		if m.URL != "" {
-			out = append(out, connCheck{What: "write", URL: m.URL, Detail: why}, connCheck{What: "read", URL: m.URL, Detail: why})
+			out = append(out, connCheck{What: "write", URL: m.URL, Detail: why},
+				connCheck{What: "read", URL: m.URL, Detail: why, Warning: "Demo: a real test shows here how much SANset history the database has. " + historyWarning(1)})
 		}
 		if m.Harvest.URL != "" {
 			out = append(out, connCheck{What: "harvest", URL: m.Harvest.URL, Detail: why})
@@ -337,8 +341,8 @@ func checkHarvestDB(ctx context.Context, hc *http.Client, auth func(*http.Reques
 	if len(body.Data.Result) > 0 {
 		n, _ = body.Data.Result[0].Value[1].(string)
 	}
-	if n == "0" {
-		c.Detail = "answers, but no lun_labels: does Harvest write here?"
+	if n == "0" || n == "" {
+		c.OK, c.Detail = false, "No NetApp LUNs found in this database. Is it Harvest's?"
 	} else {
 		c.Detail = "found lun_labels for " + n + " LUNs"
 	}
@@ -364,6 +368,7 @@ func checkExporter(ctx context.Context, hc *http.Client, target string) connChec
 	c.OK, c.Status = true, http.StatusOK
 	if luns == 0 {
 		c.Detail = fmt.Sprintf("%d samples, no lun_labels yet", len(s))
+		c.Warning = "No NetApp LUNs from this exporter yet. Harvest's Rest poller runs hourly: test again later."
 	} else {
 		c.Detail = fmt.Sprintf("%d samples, lun_labels for %d LUNs", len(s), luns)
 	}
@@ -430,8 +435,57 @@ func checkRead(ctx context.Context, hc *http.Client, auth func(*http.Request), b
 		if v := buildVersion(ctx, hc, auth, base); v != "" {
 			c.Detail += ", VictoriaMetrics " + v
 		}
+		c.Warning = checkHistory(ctx, hc, auth, base, time.Now())
 	}
 	return c
+}
+
+// historyDays is how many 'Normal' needs (the 3-day baseline floor).
+const historyDays = 3
+
+func historyWarning(days int) string {
+	return fmt.Sprintf("This database has %d day%s of SANset history. 'Normal' needs %d days; slow-VM checks use the plain ms limit until then.",
+		days, plural(days), historyDays)
+}
+
+// checkHistory reads the oldest SANset sample of the last 28 days, one
+// cheap query over the few sanset_pull_duration_seconds series (one per
+// source instance). It warns when there is less than 3 days of history;
+// it never blocks a save.
+func checkHistory(ctx context.Context, hc *http.Client, auth func(*http.Request), base string, now time.Time) string {
+	q := "min(tfirst_over_time(sanset_pull_duration_seconds[28d]))"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/query?query="+url.QueryEscape(q), nil)
+	if err != nil {
+		return ""
+	}
+	auth(req)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return "Could not read SANset history here (" + describe(err) + "). " + historyWarning(0)
+	}
+	defer resp.Body.Close()
+	var body struct {
+		Status string `json:"status"`
+		Data   struct {
+			Result []struct {
+				Value [2]any `json:"value"`
+			} `json:"result"`
+		} `json:"data"`
+	}
+	if resp.StatusCode/100 != 2 || json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body) != nil || body.Status != "success" {
+		return "Could not read SANset history here (needs VictoriaMetrics). " + historyWarning(0)
+	}
+	days := 0
+	if len(body.Data.Result) > 0 {
+		v, _ := body.Data.Result[0].Value[1].(string)
+		if t, err := strconv.ParseFloat(v, 64); err == nil && t > 0 {
+			days = int(now.Sub(time.Unix(int64(t), 0)) / (24 * time.Hour))
+		}
+	}
+	if days >= historyDays {
+		return ""
+	}
+	return historyWarning(days)
 }
 
 func buildVersion(ctx context.Context, hc *http.Client, auth func(*http.Request), base string) string {
