@@ -160,6 +160,10 @@ func (c *ConfigMapStore) url() string {
 }
 
 func (c *ConfigMapStore) do(ctx context.Context, method string, body []byte) (*configMap, int, error) {
+	return c.doType(ctx, method, "application/json", body)
+}
+
+func (c *ConfigMapStore) doType(ctx context.Context, method, ctype string, body []byte) (*configMap, int, error) {
 	tok, err := c.Token()
 	if err != nil {
 		return nil, 0, err
@@ -175,7 +179,7 @@ func (c *ConfigMapStore) do(ctx context.Context, method string, body []byte) (*c
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", ctype)
 	}
 	resp, err := c.Client.Do(req)
 	if err != nil {

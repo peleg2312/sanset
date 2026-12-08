@@ -38,6 +38,9 @@ type ArrayInventory struct {
 	Array   string   `json:"array"`
 	Volumes []Volume `json:"volumes"`
 	Ports   []Port   `json:"ports,omitempty"`
+	// Masking is the array's masking views, port groups and initiator
+	// groups; nil when not read (impact then judges lanes by zoning alone).
+	Masking *Masking `json:"masking,omitempty"`
 }
 
 // Port is one front-end port: its id as the FEPort performance category

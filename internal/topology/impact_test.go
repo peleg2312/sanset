@@ -22,6 +22,12 @@ func impactEstate(t *testing.T) *Snapshot { t.Helper(); return impactEstateWith(
 // impactEstateWith lets a test change the switches before the build.
 func impactEstateWith(t *testing.T, edit func([]*mds.Inventory) []*mds.Inventory) *Snapshot {
 	t.Helper()
+	return impactEstateMask(t, edit, nil)
+}
+
+// impactEstateMask also gives the array masking views (nil: not read).
+func impactEstateMask(t *testing.T, edit func([]*mds.Inventory) []*mds.Inventory, mask *unisphere.Masking) *Snapshot {
+	t.Helper()
 	const (
 		arr   = "000120000001"
 		pmDev = "naa.60000970000120000001533030303031"
@@ -66,7 +72,8 @@ func impactEstateWith(t *testing.T, edit func([]*mds.Inventory) []*mds.Inventory
 	}
 	pm := &unisphere.Inventory{Source: "u4p", Arrays: []unisphere.ArrayInventory{{Array: arr,
 		Volumes: []unisphere.Volume{{ID: "00001", NAA: pmDev, SGs: []string{"SG1"}}},
-		Ports:   []unisphere.Port{{ID: "FA-1D:4", WWPN: tA1}, {ID: "FA-2D:4", WWPN: tA2}, {ID: "FA-1D:5", WWPN: tB1}, {ID: "FA-2D:5", WWPN: tB2}}}}}
+		Ports:   []unisphere.Port{{ID: "FA-1D:4", WWPN: tA1}, {ID: "FA-2D:4", WWPN: tA2}, {ID: "FA-1D:5", WWPN: tB1}, {ID: "FA-2D:5", WWPN: tB2}},
+		Masking: mask}}}
 	pf := &powerflex.Inventory{Name: "pf", SystemID: "7b2f7c3a3fa1e00f", System: "pf",
 		Volumes: []powerflex.Volume{{ID: "4a1b3c2d00000006", Name: "v6", SDCs: []string{"s1"}}},
 		SDCs:    []powerflex.SDC{{ID: "s1", Name: "esx2", OS: "Esx"}}}
@@ -278,5 +285,64 @@ func TestImpactSwitchUnreadZoning(t *testing.T) {
 	// The whole fabric down needs no zoning: every HBA on it is cut.
 	if im, err := s.ImpactMany(ctx, []Element{{"fabric", "A"}}); err != nil || im.Unknown != 0 {
 		t.Errorf("fabric A: unknown %d %v", im.Unknown, err)
+	}
+}
+
+// TestImpactPortGroup: esx1 is zoned to four array ports (two per fabric),
+// but the masking view of its device's storage group uses a port group with
+// only FA-1D:4 and FA-1D:5. Taking those two down cuts every path. Without
+// masking data the same window shows fewer paths, and says it judged by
+// zoning alone.
+func TestImpactPortGroup(t *testing.T) {
+	const arr = "000120000001"
+	els := []Element{{"arrayport", arr + "/FA-1D:4"}, {"arrayport", arr + "/FA-1D:5"}}
+	narrow := &unisphere.Masking{
+		Views:      []unisphere.MaskingView{{ID: "MV_esx1", SG: "SG1", PG: "PG_2", IG: "IH_esx1"}, {ID: "MV_other", SG: "SG1", PG: "PG_4", IG: "IH_other"}},
+		PortGroups: []unisphere.PortGroup{{ID: "PG_2", Ports: []string{"FA-1D:4", "1D:5"}}, {ID: "PG_4", Ports: []string{"FA-1D:4", "FA-2D:4", "FA-1D:5", "FA-2D:5"}}},
+		Initiators: []unisphere.InitiatorGroup{{ID: "IH_esx1", WWPNs: []string{"20:00:00:25:b5:0a:00:01", "20:00:00:25:B5:0B:00:01"}}, {ID: "IH_other", WWPNs: []string{"20:00:00:25:b5:0a:00:99"}}},
+	}
+	wide := &unisphere.Masking{
+		Views:      []unisphere.MaskingView{{ID: "MV_esx1", SG: "SG1", PG: "PG_4", IG: "IH_esx1"}},
+		PortGroups: narrow.PortGroups[1:],
+	}
+	noView := &unisphere.Masking{Views: []unisphere.MaskingView{{ID: "MV_x", SG: "SG_OTHER", PG: "PG_4"}}, PortGroups: narrow.PortGroups[1:]}
+	for _, tc := range []struct {
+		name       string
+		mask       *unisphere.Masking
+		lost, weak int
+		byZoning   bool
+	}{
+		{"narrow port group", narrow, 1, 0, false},
+		{"port group as wide as zoning", wide, 0, 1, false},
+		{"no masking data", nil, 0, 1, true},
+		{"masking read, device in no view", noView, 0, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := impactEstateMask(t, nil, tc.mask)
+			im, err := s.ImpactMany(context.Background(), els)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(im.LoseAccess) != tc.lost || len(im.LoseRedundancy) != tc.weak {
+				t.Fatalf("lose access %+v, fewer paths %+v", im.LoseAccess, im.LoseRedundancy)
+			}
+			if tc.lost > 0 && im.LoseAccess[0].Name != "vm-pm" {
+				t.Errorf("lost %+v", im.LoseAccess)
+			}
+			if (im.ByZoning > 0) != tc.byZoning || (im.ByZoningNote != "") != tc.byZoning {
+				t.Errorf("by zoning %d %q", im.ByZoning, im.ByZoningNote)
+			}
+		})
+	}
+	// One port of the narrow group down: fewer paths, not lost.
+	s := impactEstateMask(t, nil, narrow)
+	im, err := s.Impact(context.Background(), "arrayport", arr+"/FA-1D:4")
+	if err != nil || len(im.LoseAccess) != 0 || len(im.LoseRedundancy) != 1 {
+		t.Errorf("one port: %+v %v", im, err)
+	}
+	// The ports outside the group carry nothing of the device: nothing breaks.
+	im, err = s.ImpactMany(context.Background(), []Element{{"arrayport", arr + "/FA-2D:4"}, {"arrayport", arr + "/FA-2D:5"}})
+	if err != nil || len(im.LoseAccess)+len(im.LoseRedundancy) != 0 {
+		t.Errorf("ports outside the group: %+v %v", im, err)
 	}
 }

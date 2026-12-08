@@ -23,6 +23,11 @@ type Impact struct {
 	// Transit is set when a switch or port taken down carries ISLs: lanes
 	// that only pass through it are not counted (see transit).
 	Transit *Transit `json:",omitempty"`
+	// ByZoning counts PowerMax lanes the window touches that were judged by
+	// zoning alone: no masking view (port group) is known for their device.
+	// A port group narrower than the zoning would make them worse than shown.
+	ByZoning     int    `json:",omitempty"`
+	ByZoningNote string `json:",omitempty"`
 	// PowerFlex is set when the window takes down an SDS, a protection
 	// domain's SDS or a PowerFlex gateway (impact_pflex.go).
 	PowerFlex *PFImpact `json:",omitempty"`
@@ -108,6 +113,130 @@ type impactBase struct {
 	hbaHost map[string]int64
 	zoned   map[string][]Target // host HBA -> zoned non-host WWPNs, with Array and Vendor
 	fabrics int
+	mask    *maskData // nil when no array's masking was read
+}
+
+// maskData is the PowerMax masking SANset read (masking views, port group
+// WWPNs, initiator group WWPNs), for the arrays in read.
+type maskData struct {
+	read   map[string]bool
+	views  map[string][]mview            // array\x00sg -> views
+	pg     map[string]map[string]bool    // array\x00pg -> array port WWPNs
+	ig     map[string]map[string]bool    // array\x00ig -> initiator WWPNs (absent: not read)
+	lunSGs map[int64]map[string][]string // lun -> array -> storage groups
+	memo   map[string]portSet
+}
+
+type mview struct{ name, pg, ig string }
+
+// portSet is the array ports a device is served over to one HBA. ok false:
+// no masking view known for it (judge by zoning alone).
+type portSet struct {
+	key   string
+	ports map[string]bool
+	ok    bool
+}
+
+// loadMasking reads the masking tables; nil when no array's masking was read.
+func (s *Snapshot) loadMasking(ctx context.Context) (*maskData, error) {
+	m := &maskData{read: map[string]bool{}, views: map[string][]mview{}, pg: map[string]map[string]bool{},
+		ig: map[string]map[string]bool{}, lunSGs: map[int64]map[string][]string{}, memo: map[string]portSet{}}
+	if err := s.each(ctx, "SELECT array FROM pmax_masking_read", func(rs *sql.Rows) error {
+		var a string
+		if err := rs.Scan(&a); err != nil {
+			return err
+		}
+		m.read[a] = true
+		return nil
+	}); err != nil || len(m.read) == 0 {
+		return nil, err
+	}
+	if err := s.each(ctx, "SELECT array, name, sg, pg, ig FROM pmax_mviews ORDER BY array, name", func(rs *sql.Rows) error {
+		var a string
+		var v mview
+		var sg string
+		if err := rs.Scan(&a, &v.name, &sg, &v.pg, &v.ig); err != nil {
+			return err
+		}
+		m.views[a+"\x00"+sg] = append(m.views[a+"\x00"+sg], v)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	set := func(q string, into map[string]map[string]bool) error {
+		return s.each(ctx, q, func(rs *sql.Rows) error {
+			var a, g, w string
+			if err := rs.Scan(&a, &g, &w); err != nil {
+				return err
+			}
+			k := a + "\x00" + g
+			if into[k] == nil {
+				into[k] = map[string]bool{}
+			}
+			into[k][w] = true
+			return nil
+		})
+	}
+	if err := set("SELECT array, pg, wwpn FROM pmax_pg_ports WHERE wwpn IS NOT NULL", m.pg); err != nil {
+		return nil, err
+	}
+	if err := set("SELECT array, ig, wwpn FROM pmax_ig_wwpns", m.ig); err != nil {
+		return nil, err
+	}
+	err := s.each(ctx, `SELECT v.lun_id, v.array, g.sg FROM pmax_volumes v JOIN pmax_vol_sgs g ON g.volume = v.id
+WHERE v.lun_id IS NOT NULL AND v.array IN (SELECT array FROM pmax_masking_read)`, func(rs *sql.Rows) error {
+		var lun int64
+		var a, sg string
+		if err := rs.Scan(&lun, &a, &sg); err != nil {
+			return err
+		}
+		if m.lunSGs[lun] == nil {
+			m.lunSGs[lun] = map[string][]string{}
+		}
+		m.lunSGs[lun][a] = append(m.lunSGs[lun][a], sg)
+		return nil
+	})
+	return m, err
+}
+
+// ports is the array ports device lun on array is served over to hba: the
+// port groups of the masking views of its storage groups whose initiator
+// group holds the HBA (every such view when none does, or its initiators
+// were not read).
+func (m *maskData) ports(lun int64, array, hba string) portSet {
+	if m == nil || !m.read[array] {
+		return portSet{}
+	}
+	sgs := m.lunSGs[lun][array]
+	mk := array + "\x00" + strings.Join(sgs, "\x00") + "\x00" + hba
+	if ps, ok := m.memo[mk]; ok {
+		return ps
+	}
+	var all, mine []mview
+	for _, sg := range sgs {
+		for _, v := range m.views[array+"\x00"+sg] {
+			all = append(all, v)
+			if ig, ok := m.ig[array+"\x00"+v.ig]; !ok || ig[hba] {
+				mine = append(mine, v)
+			}
+		}
+	}
+	if len(mine) == 0 {
+		mine = all
+	}
+	ps := portSet{ports: map[string]bool{}}
+	var names []string
+	for _, v := range mine {
+		for w := range m.pg[array+"\x00"+v.pg] {
+			ps.ports[w] = true
+		}
+		names = append(names, v.pg)
+	}
+	sort.Strings(names)
+	ps.key = strings.Join(names, ",")
+	ps.ok = len(ps.ports) > 0
+	m.memo[mk] = ps
+	return ps
 }
 
 func (s *Snapshot) loadImpactBase(ctx context.Context) (*impactBase, error) {
@@ -156,6 +285,10 @@ ORDER BY m1.wwpn, m2.wwpn`, func(rs *sql.Rows) error {
 		b.zoned[hba] = append(b.zoned[hba], t)
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	b.mask, err = s.loadMasking(ctx)
 	return b, err
 }
 
@@ -387,16 +520,17 @@ func (s *Snapshot) impactFC(ctx context.Context, d *down, kinds map[string]bool,
 		cut
 		dead // already carries no I/O: no zoned array port is logged in
 	)
-	type laneKey struct{ hba, platform, array string }
+	type laneKey struct{ hba, platform, array, pgs string }
 	laneState := map[laneKey]int{}
-	state := func(hostID int64, hba, platform, array string) int {
+	// ps: the device's port groups for this HBA (PowerMax with masking read).
+	state := func(hostID int64, hba, platform, array string, ps portSet) int {
 		if d.hosts[hostID] {
 			return cut
 		}
 		if hba == "" { // PowerFlex over IP
 			return untouched
 		}
-		k := laneKey{hba, platform, array}
+		k := laneKey{hba, platform, array, ps.key}
 		if st, ok := laneState[k]; ok {
 			return st
 		}
@@ -412,6 +546,22 @@ func (s *Snapshot) impactFC(ctx context.Context, d *down, kinds map[string]bool,
 				}
 			}
 			ts := targetsFor(r, b.zoned[hba])
+			if ps.ok && len(ts) > 0 {
+				// Only the array ports of the device's port groups serve it:
+				// zoned ports outside them carry none of its I/O. None left:
+				// this HBA has no path to the device at all.
+				in := ts[:0:0]
+				for _, t := range ts {
+					if ps.ports[t.WWPN] {
+						in = append(in, t)
+					}
+				}
+				if len(in) == 0 {
+					laneState[k] = dead
+					return dead
+				}
+				ts = in
+			}
 			if b.fabrics >= 2 && len(ts) > 0 {
 				// An array port logged in to no polled switch carries no I/O
 				// (as an HBA logged in nowhere): it is not a lane that
@@ -485,9 +635,16 @@ WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, fu
 			}
 			platformOf[lun] = pa
 		}
-		st := state(host, wwpn, pa[0], pa[1])
+		var ps portSet
+		if pa[0] == "powermax" && wwpn != "" {
+			ps = b.mask.ports(lun, pa[1], wwpn)
+		}
+		st := state(host, wwpn, pa[0], pa[1], ps)
 		if st == dead {
 			return nil
+		}
+		if pa[0] == "powermax" && wwpn != "" && !ps.ok && st != untouched {
+			im.ByZoning++
 		}
 		a := vms[vm]
 		if a == nil {
@@ -541,6 +698,10 @@ WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, fu
 		im.Lanes += a.lanes
 		hit = append(hit, r)
 		hitIDs = append(hitIDs, id)
+	}
+	if im.ByZoning > 0 {
+		im.ByZoningNote = fmt.Sprintf("%d PowerMax lane%s judged by zoning alone: SANset has no masking view for the device, so a port group narrower than the zoning is not seen.",
+			im.ByZoning, map[bool]string{true: " is", false: "s are"}[im.ByZoning == 1])
 	}
 	if len(hit) == 0 {
 		return im, nil

@@ -79,6 +79,10 @@ spec:
             {{- include "sanset.goEnv" (dict "c" "api" "ctx" $) | nindent 12 }}
             # Each brain MCP server's calls_per_minute is split over the replicas.
             - {name: SANSET_API_REPLICAS, value: {{ .Values.api.replicas | quote }}}
+            {{- if .Values.api.settings.enabled }}
+            # Sign-out holds on every replica: the shared list (docs/signin.md).
+            - {name: SANSET_SIGNOUT_CONFIGMAP, value: {{ $n }}-signouts}
+            {{- end }}
             {{- if and $brain .Values.api.settings.enabled }}
             # The GitLab token typed on Settings is saved into this Secret.
             - {name: SANSET_BRAIN_SECRET, value: {{ $brain }}}
@@ -258,6 +262,11 @@ rules:
     resources: [configmaps]
     resourceNames: [{{ $n }}-settings]
     verbs: [get, update]
+  # ...and the sign-out list: one key per signed-out session, merge patches.
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ $n }}-signouts]
+    verbs: [get, patch]
   {{- if $brain }}
   # ...and the brain's GitLab token typed on Settings: this one Secret.
   - apiGroups: [""]
@@ -291,6 +300,16 @@ metadata:
     helm.sh/resource-policy: keep
 data:
   settings.yaml: {{ if $old }}{{ index $old.data "settings.yaml" | default "" | quote }}{{ else }}{{ "# Written by the SANset Settings screen.\n" | quote }}{{ end }}
+---
+# Signed-out session ids (written by the api pods, entries expire with the
+# session). No data here, so helm upgrade never resets the list.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $n }}-signouts
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
 {{- end }}
 {{- if and .Values.brain.secret (not .Values.brain.existingSecret) }}
 ---

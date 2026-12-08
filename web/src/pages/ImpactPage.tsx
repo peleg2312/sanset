@@ -253,6 +253,7 @@ export function ImpactPage() {
             {why}
             {transit && ` ${transit.Note}`}
             {d.Unknown > 0 && ` ${num(d.Unknown)} lanes ${unknownWhy(d.UnknownWhy, kind)} and are not judged.`}
+            {d.ByZoningNote && ` ${d.ByZoningNote}`}
           </p>
         </div>
       </section>

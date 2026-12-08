@@ -356,6 +356,7 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		writeJSON(w, list)
 	})
 	e.replicationRoutes(mux, byID)
+	e.maskingRoutes(mux, byID)
 	sgGB := make([]map[string]float64, len(e.ByArray))
 	for a, devs := range e.ByArray {
 		sgGB[a] = map[string]float64{}

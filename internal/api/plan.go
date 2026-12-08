@@ -617,6 +617,9 @@ func (s *Server) checkSteps(ctx context.Context, t *topology.Snapshot, n *topolo
 				}
 				findings = append(findings, fmt.Sprintf("%s lanes cannot be judged (%s).", commas(float64(im.Unknown)), why))
 			}
+			if im.ByZoningNote != "" {
+				findings = append(findings, im.ByZoningNote)
+			}
 			for _, v := range im.LoseAccess {
 				lostAlone[v.VC+"/"+v.Name] = true
 			}
