@@ -29,6 +29,7 @@ import (
 	"github.com/peleg2312/sanset/internal/brain"
 	"github.com/peleg2312/sanset/internal/collector"
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/incidents"
 	"github.com/peleg2312/sanset/internal/metrics"
@@ -579,6 +580,16 @@ func runAPI(ctx context.Context, args []string) error {
 					}
 				}
 			}()
+		}
+	}
+	if ev := cfg.API.Events; ev.URL != "" {
+		c, err := events.NewLogsQL(events.Read{URL: ev.URL, Username: ev.Username, PasswordFile: ev.PasswordFile,
+			BearerTokenFile: ev.BearerTokenFile, CAFile: ev.CAFile, InsecureSkipVerify: ev.InsecureSkipVerify})
+		if err != nil {
+			slog.Error("events off: VictoriaLogs client", "err", err)
+		} else {
+			s.Events, s.EventsMaxLines = c, ev.MaxLines
+			slog.Info("events from VictoriaLogs", "url", ev.URL)
 		}
 	}
 	if a := cfg.API.Auth; a.Enabled() && !s.Auth.On() {

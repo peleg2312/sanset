@@ -144,6 +144,9 @@ http://{{ include "sanset.name" . }}-vmauth:8427
       "configmap" (ternary (printf "%s-advisories" $n) "" .Values.api.settings.enabled)))
   "sources" (list)
   "metrics" (dict "harvest" (include "sanset.harvestRead" . | fromJson)) -}}
+{{- if .Values.victorialogs.enabled }}
+{{- $_ := set $defaults.api "events" (dict "url" (printf "http://%s-vlogs:9428" $n) "max_lines" (int .Values.victorialogs.maxLines)) }}
+{{- end }}
 {{- toYaml (mustMergeOverwrite $defaults (deepCopy .Values.config)) -}}
 {{- end -}}
 

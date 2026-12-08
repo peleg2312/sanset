@@ -121,6 +121,8 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		// On-demand reads (flow LUNs, device latency) go to a fake collector.
 		CollectorURL:    "http://collector.demo",
 		CollectorClient: &http.Client{Transport: local{&demo.OnDemand{M: metrics}}},
+		// Syslog events: made-up lines about this estate (no VictoriaLogs).
+		Events: demo.Events(e),
 	}
 	for _, x := range e.WhatIfExamples() {
 		s.WhatIfExamples = append(s.WhatIfExamples, api.WhatIfExample{Title: x.Title, Req: api.WhatIfReq{Objects: x.Objects, Action: x.Action,

@@ -34,6 +34,8 @@ images:
   vmagent: {repository: victoriametrics/vmagent, tag: v1.157.0}
   vmauth: {repository: victoriametrics/vmauth, tag: v1.157.0}
   harvest: {repository: netapp/harvest, tag: 26.11.0-1}
+  # Only used with victorialogs.enabled (syslog events, docs/events.md).
+  victorialogs: {repository: victoriametrics/victoria-logs, tag: v1.36.1}
 
 # Credentials stay out of values. Create this Secret yourself (one key per
 # password file) and point password_file in config at /etc/sanset/secrets/<key>.
@@ -302,6 +304,43 @@ vmauth:
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {cpu: "1", memory: 256Mi}
+
+# Syslog events (docs/events.md), off by default. One VictoriaLogs pod takes
+# syslog (RFC 3164/5424, UDP and TCP) from ESXi, MDS, UCS FIs and PowerFlex,
+# or a copy forwarded by the site SIEM. SANset only reads it (LogsQL, bounded
+# reads). Pointing syslog here is a change the ESXi, network, UCS and
+# PowerFlex teams make on their side; SANset changes nothing on them.
+victorialogs:
+  enabled: false
+  retention: 30d
+  # Stop keeping old days before the volume is this full ("" = off).
+  maxDiskSpaceUsage: 40GiB
+  # RFC 3164 lines carry no time zone: the zone the devices log in.
+  timezone: UTC
+  persistence:
+    size: 50Gi
+    storageClass: ""
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {cpu: "1", memory: 1Gi}
+  # Where devices send syslog. Container ports are above 1024 (no root).
+  # NodePort: devices send to any node on nodePort (ESXi and MDS take a
+  # port; UCS Manager sends to 514 only, so use virtualIP for it).
+  # virtualIP: a kube-vip address that listens on port (514).
+  syslog:
+    type: NodePort
+    port: 514
+    nodePort: 30514
+    virtualIP: ""
+  # Listeners. src tags every line with sanset_src (esxi, mds, ucs,
+  # powerflex); "" lets SANset tell the sender from the line itself.
+  # Give each team its own port to tag them, for example
+  #   - {name: esxi, containerPort: 1515, port: 1515, nodePort: 30515, src: esxi}
+  listeners:
+    - {name: syslog, containerPort: 1514, src: ""}
+  # Lines one events read brings back to SANset (api.events.max_lines).
+  maxLines: 20000
+  extraArgs: []
 
 # NetApp Harvest, unchanged binary, one pod per poller. Rest hourly, RestPerf
 # 5 minutes, objects trimmed to what SANset shows, jitter on, AutoSupport off.

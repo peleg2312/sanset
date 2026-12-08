@@ -80,6 +80,8 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `health_scores` | health score per array, fabric and cluster (docs/health-score.md) |
 | `noisy_neighbours` | who shares storage with a slow VM and is busy (docs/neighbours.md) |
 | `recent_changes` | what changed in the topology and ONTAP events, newest first (docs/changes.md) |
+| `events` | syslog storage events (docs/events.md): QUEUE FULL and SCSI errors per device, host and path, dead paths, APD/PDL, port-monitor trips, link failures, credit loss, FPIN, zone changes |
+| `new_log_patterns` | log templates new in the last 24 h or 5x their usual rate (Drain, counted by SANset; the model only labels them) |
 | `sources` | each source's version, last success and lag |
 | `rollouts` | version rollouts (ESXi, HBA driver, NX-OS, PowerMaxOS, PowerFlex, UCS) with progress and fault rates after the change vs the old version; verdict fine / watch / stop (docs/rollouts.md) |
 | `advisories` | vendor advisories and end-of-support dates from the signed pack that hit polled versions: "6 of 24 PowerMax match DSA-2026-123 (fixed in ...)", the systems, the ones to check by hand (docs/advisories.md) |

@@ -8,6 +8,7 @@ import { api, enc, fmtDateTime, num, qs, refLink, type Issue, type SwitchDetail,
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
+import { LogEvents } from "../components/LogEvents";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
@@ -504,6 +505,7 @@ export function SwitchPage() {
         {port && <div className="lc-bar"><LiveCheck kind="switch_port" params={{ Switch: d.Name, Interface: port }} what={`${d.Name} ${port}`} /></div>}
         <PortTable sw={d.Name} ports={sorted} health={health} />
       </section>
+      <LogEvents params={{ switch: d.Name }} title="This switch's log" what="this switch" />
       <PathChanges related={`switch:${d.Name}`} what="this switch" />
     </div>
   );

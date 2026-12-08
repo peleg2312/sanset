@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, enc, num, refLink, type CongestedPort, type CongestionResp } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
+import { LogEvents } from "../components/LogEvents";
 import { Purpose } from "../components/Purpose";
 
 const roles: { role: CongestedPort["Role"]; title: string; note: string }[] = [
@@ -102,6 +103,7 @@ export function CongestionPage() {
           </section>
         );
       })}
+      <LogEvents params={{ kind: "pmon,credit-loss,fpin" }} title="Port-monitor trips, credit loss and FPIN (syslog)" what="the fabrics" />
     </div>
   );
 }

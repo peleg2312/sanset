@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/topology"
@@ -61,11 +62,14 @@ type Brief struct {
 	Stale    []BriefItem
 	// Events are ONTAP EMS storage events raised in the window or still
 	// active (Harvest, docs/ems.md), worst first; EventsN counts them all.
-	Events   []BriefItem
-	EventsN  int
-	Todo     []BriefItem
-	Notes    []string `json:",omitempty"` // what could not be read
-	NoRunway bool     `json:",omitempty"` // no array configured: no "No pool fills" line
+	Events  []BriefItem
+	EventsN int
+	Todo    []BriefItem
+	// Logs is what syslog showed in the window (events on: docs/events.md):
+	// hosts getting QUEUE FULL, dead paths, port-monitor trips, new log patterns.
+	Logs     []BriefItem `json:",omitempty"`
+	Notes    []string    `json:",omitempty"` // what could not be read
+	NoRunway bool        `json:",omitempty"` // no array configured: no "No pool fills" line
 }
 
 // span is one stretch of time something was bad.
@@ -120,6 +124,9 @@ type briefIn struct {
 	ignored  func(topology.Finding) bool
 	ems      []ontap.Event
 	emsErr   error
+	logs     *events.Set // nil: events off or not read
+	logsErr  error
+	patterns *patternsResp
 }
 
 func (s *Server) brief(w http.ResponseWriter, r *http.Request) {
@@ -212,6 +219,14 @@ func (s *Server) loadBrief(ctx context.Context, t *topology.Snapshot, hours int,
 				in.srcGaps, in.srcLabel = s.sourceGaps(c, in.fresh, from, now)
 			},
 		)
+	}
+	if s.Events != nil {
+		jobs = append(jobs, func() {
+			in.logs, in.logsErr = s.eventSet(time.Duration(hours) * time.Hour)
+			if in.logsErr == nil {
+				in.patterns, _ = s.loadPatterns()
+			}
+		})
 	}
 	runLimited(3, jobs...)
 	b := buildBrief(in, hours, now)
@@ -319,6 +334,7 @@ func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	b.Checks, b.ChecksN = briefChecks(in, &b.Notes)
 	b.Stale = briefStale(in)
 	b.Events, b.EventsN = briefEvents(in)
+	b.Logs = briefLogs(in, &b.Notes)
 	b.Todo = briefTodoList(b)
 	open, fixed := 0, 0
 	for _, it := range b.Broke {
@@ -837,6 +853,9 @@ func (b *Brief) Markdown() string {
 			ev[i].Text = clock(e.Start) + " " + e.Text
 		}
 		sec(fmt.Sprintf("ONTAP events (%d)", b.EventsN), ev, "", false)
+	}
+	if len(b.Logs) > 0 {
+		sec("From the logs", b.Logs, "", false)
 	}
 	if len(b.Notes) > 0 {
 		sb.WriteString("\nNot read: " + strings.Join(b.Notes, "; ") + "\n")

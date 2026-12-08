@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/events"
 )
 
 // Tool is one read-only question an AI client can ask SANset.
@@ -1049,6 +1050,41 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "events", Title: "Syslog events (SCSI, paths, fabric)",
+		Description: "Storage events SANset parsed from syslog (ESXi vmkernel/vobd, MDS, UCS FIs, PowerFlex) kept in VictoriaLogs: QUEUE FULL " +
+			"and other SCSI errors per device, host and path, dead paths, APD/PDL, lost access to a volume, MDS port-monitor trips, link failures, " +
+			"credit loss, FPIN and zone changes. Counts per device row and per switch port, plus the latest events. Off unless syslog is set up " +
+			"(the answer then says so). kind: comma-separated: " + eventKindList() + ".",
+		Schema: obj(map[string]any{
+			"host": pStr("ESXi host (with or without domain)"), "naa": pStr("device NAA"), "switch": pStr("MDS switch or FI name"),
+			"port": pStr("switch port, e.g. fc1/12"), "kind": pStr("comma-separated event kinds"),
+			"since": pEnum("how far back, default 24h", "1h", "6h", "24h", "7d"), "query": pStr("text in the line"),
+			"limit": pInt("latest events to list, default 30, at most 100"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{"limit": {strconv.Itoa(a.num("limit", 30, 100))}}
+			for _, k := range []string{"host", "naa", "switch", "port", "kind", "since"} {
+				if v := a.str(k); v != "" {
+					q.Set(k, v)
+				}
+			}
+			if v := a.str("query"); v != "" {
+				q.Set("q", v)
+			}
+			return s.get(ctx, "/api/events", q)
+		},
+	},
+	{
+		Name: "new_log_patterns", Title: "New log patterns since yesterday",
+		Description: "Log templates (Drain) that are new in the last 24 hours or at least 5x their usual daily rate over the 7 days before, " +
+			"per source type, at most 20, new first. Each has its counts (from SANset) and sample lines; Label and Why, when present, were " +
+			"written by the site's model from those lines only. Off unless syslog is set up.",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/events/patterns", nil)
+		},
+	},
+	{
 		Name: "sources", Title: "Data sources",
 		Description: "Each source SANset reads (vCenter exports, Aria, Unisphere, MDS, PowerFlex, UCS, OpenShift, Harvest): version, last success, " +
 			"lag and errors. Check this before trusting a number that looks stale.",
@@ -1231,4 +1267,12 @@ func summariseSeries(vc, name string, v any) any {
 	}
 	out["Stats"] = stats
 	return out
+}
+
+func eventKindList() string {
+	var ks []string
+	for _, k := range events.Kinds {
+		ks = append(ks, k.Kind)
+	}
+	return strings.Join(ks, ", ")
 }

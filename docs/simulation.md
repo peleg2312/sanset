@@ -218,6 +218,18 @@ in the tests; `sanset probe brain -config <dir>/config.yaml` lists them as hidde
 `TestBrainEndToEnd` (cmd/sansim) runs GitLab -> collector sync -> api replica ->
 MCP calls and checks the budget under 50 parallel calls and the pause after a 429.
 
+## Syslog events (fake VictoriaLogs)
+
+sansim serves VictoriaLogs' query API (`/select/logsql/query`) on the port after
+the Harvest exporters and the brain, and writes `api.events.url` into the config.
+It answers from eight days of sample lines (`internal/events/sample.go`): ESXi,
+MDS, UCS and PowerFlex noise every hour, and in the last day a planted QUEUE FULL
+host (the first host, its first LUN, two paths, every 4 minutes for 5 hours), a
+dead path on the second host, a port-monitor trip that error-disables `fc1/12` on
+the first switch, credit loss, FPIN, a zone change and a burst of aborts (a
+spiking pattern). `-syslog-to 127.0.0.1:1514` also sends the lines of each minute
+over UDP (RFC 3164) to a real VictoriaLogs listener. docs/events.md.
+
 ## Counting calls per source (`-meter`)
 
 sansim counts every request each fake source serves: calls, sign-ins, the

@@ -70,6 +70,7 @@ export function MorningBrief() {
             <Part title="New findings" items={b.Checks} empty="No new findings." more={b.ChecksN} link="/checks" />
             <Part title="What changed" items={b.Changes} empty="No changes." time="at" more={b.ChangesN} link={`/history?since=${b.Hours}h`} />
             {(b.EventsN ?? 0) > 0 && <Part title="ONTAP events" items={b.Events ?? []} empty="" time="span" more={b.EventsN} link="/history?kind=ems" />}
+            {b.Logs && b.Logs.length > 0 && <Part title="From the logs" items={b.Logs} empty="" time="at" />}
           </div>
           {b.Notes && b.Notes.length > 0 && <p className="note br-pad">Not read: {b.Notes.join("; ")}</p>}
         </div>

@@ -78,3 +78,10 @@ without slow VMs each break one multipath check, and the `host-psp-not-rr` case'
 
 What if (`internal/demo/whatif.go`): presets on the What if page: move SG_ORA_RAC to the emptiest array
 (front-end overload on the target), place a new SQL workload, the VDI boot storm doubled (docs/whatif.md).
+
+Syslog events (docs/events.md): the demo has no VictoriaLogs; `demo.Events` makes
+eight days of sample lines about the estate's real hosts, switches and FIs. Two
+diagnosis cases only the host's log explains: `app-host-queue-full` (QUEUE FULL
+from its datastore device) and `app-path-dead-events` (a path to its device died
+25 minutes ago). The first switch has a port-monitor trip; the Events page lists
+new log patterns.
