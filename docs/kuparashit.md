@@ -53,6 +53,20 @@ leader collector GETs the three downloads.
 Every interval, on the leader collector only (and once at start when the folder has no file newer than the interval): three GETs, one at a time
 (1 session, 1 call/s), gzip, stream-decoded. Read-only: GET only.
 
+Size. Each answer is one JSON for all 14 vCenters, no paging. At the site's
+worst case (2,540 hosts x 2,048 NAAs, 36,180 VMs x 60 RDMs) that is about
+280 MB (20 MB gzipped). Measured (`SANSET_BIG=1 go test ./internal/sources/kupapi -run SiteScale -v`):
+fetch and write about 500 MB of heap at the peak, nothing kept after the
+cycle; reading the files back about 235 MB held (NAAs shared between hosts).
+The collector's limit is 4 GiB. Timeouts: 5 min for the first byte, then any
+length of download as long as bytes keep coming; 2 min without a byte fails
+the GET and it is tried again. A cut answer never parses, so the old files stay.
+The topology job checks the folder every 30 s but parses a file again only
+when it changed. With `ETag`, a 304 counts only after the files were written
+from that answer; when one download changed and another answered 304, the
+unchanged one is fetched again in full (no download is kept in memory
+between cycles).
+
 Then one file per vCenter (`{vc, esx, vms, ds}`, the export file format) into
 `collector.kuparashit_dir` (default `<inventory_dir>/kuparashit` when unset).
 Writes are atomic (temp file, fsync, rename). The topology job sees the new
