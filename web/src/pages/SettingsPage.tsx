@@ -44,7 +44,7 @@ const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "thresholds", label: "Thresholds", purpose: "When SANset calls a VM, port or director slow or busy." },
   { id: "owners", label: "Capacity owners", purpose: "Who owns each storage group or pool on the Capacity page." },
   { id: "apps", label: "Apps", purpose: "Which app and team each VM, LUN or group belongs to." },
-  { id: "metrics", label: "Metrics database", purpose: "Where metrics are kept, how many copies, and for how long." },
+  { id: "metrics", label: "Metrics database", purpose: "Built-in or external VictoriaMetrics, and where Harvest comes from. Applies live." },
   { id: "ai", label: "AI gateway", purpose: "The on-site model behind Ask SANset and Check a change." },
   { id: "signin", label: "Sign-in", purpose: "Who may sign in with Active Directory, and who may change settings." },
   { id: "system", label: "System", purpose: "Set at install in config.yaml. Shown here to check, not to edit." },
@@ -88,7 +88,7 @@ export function SettingsPage() {
       const next = await send(reset ? "DELETE" : "PUT", section, s.version, value);
       qc.setQueryData(["settings"], next);
       ["sources", "estate", "capacity", "breakdown", "apps", "vms", "luns", "capgroups"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
-      setToast({ text: section === "auth" && !s.demo ? "Saved. Sign-in is on now." : section === "metrics" ? (reset ? "Plan dropped." : "Plan saved. Apply it with the Helm upgrade shown below.") : s.demo ? "Saved for this tab. The demo keeps it until you reload." : reset ? "Back to config.yaml." : "Saved. Every SANset pod uses it within a minute." });
+      setToast({ text: section === "auth" && !s.demo ? "Saved. Sign-in is on now." : s.demo ? "Saved for this tab. The demo keeps it until you reload." : reset ? "Back to config.yaml." : "Saved. Every SANset pod uses it within a minute." });
       return true;
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) qc.invalidateQueries({ queryKey: ["settings"] });
