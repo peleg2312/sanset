@@ -30,8 +30,8 @@ sudo ./install.sh cluster
 2. Over SSH: copies the bundle to nodes 2 and 3 (`/opt/sanset/`), runs the same checks there, and checks the
    three hostnames differ and the clocks are within 2 s.
 3. Node 1: writes `/etc/rancher/k3s/config.yaml.d/50-sanset.yaml` (cluster token, node IP, kubelet reservations,
-   etcd snapshots every 6 h kept 7 days, traefik off), runs preflight (opens firewalld ports, NetworkManager,
-   SELinux policy), installs k3s with embedded etcd (`--cluster-init`) and kube-vip, loads the images, installs
+   etcd snapshots every 6 h kept 7 days, traefik off, flannel host-gw on one subnet), runs preflight (opens
+   firewalld ports, NetworkManager, SELinux policy, tuned profile and kernel settings: [Node tuning](#node-tuning-what-the-install-sets-and-why)), installs k3s with embedded etcd (`--cluster-init`) and kube-vip, loads the images, installs
    the upgrade agent.
 4. Nodes 2 and 3, one after the other (etcd adds members one by one): the same, joining node 1.
 5. Helm: namespace, the credentials Secret (from `CREDENTIALS_DIR`, or empty for now), `helm upgrade --install`
@@ -88,14 +88,14 @@ Site: 3 k3s nodes, each a server (control plane + etcd) and a worker, 16 vCPU, 3
 |---|---|---|---|---|---|
 | api + UI | 3 | one per node: required anti-affinity, plus a soft spread | 3 / 8 | 6 Gi / 6 Gi | emptyDir, ≤ 10 Gi (snapshot) |
 | collector | 2 (1 active) | required anti-affinity | 1 / 4 | 4 Gi / 4 Gi | 20 Gi PVC each |
-| VictoriaMetrics | 2 | required anti-affinity | 2 / 4 | 8 Gi / 8 Gi | 300 Gi PVC each |
+| VictoriaMetrics | 2 | required anti-affinity | 4 / 4 (Guaranteed) | 8 Gi / 8 Gi | 300 Gi PVC each |
 | vmagent | 2 | required anti-affinity | 0.5 / 2 | 1.5 Gi / 1.5 Gi | 40 Gi PVC each (queue) |
 | vmauth | 2 | preferred anti-affinity | 0.1 / 1 | 256 Mi / 256 Mi | none |
 | Harvest | none: the site's own Harvest VM | | | | |
-| **Total** | 11 pods | | **16.2 vCPU** of 42 | **45.5 Gi** of 84 (limits the same) | ~720 Gi of PVCs |
+| **Total** | 11 pods | | **20.2 vCPU** of 42 | **45.5 Gi** of 84 (limits the same) | ~720 Gi of PVCs |
 
-The busiest node (an api, a collector, a VictoriaMetrics, a vmagent and a vmauth) asks 6.6 vCPU and 20 Gi of its
-14 vCPU and 27.5 Gi. With one node down, the busiest survivor (also the second vmauth) asks 6.7 vCPU and 20 Gi.
+The busiest node (an api, a collector, a VictoriaMetrics, a vmagent and a vmauth) asks 8.6 vCPU and 20 Gi of its
+14 vCPU and 27.5 Gi. With one node down, the busiest survivor (also the second vmauth) asks 8.7 vCPU and 20 Gi.
 Harvest runs on the site's own VM, so none of its pollers sit here. Every value is in `values.yaml`.
 
 **The api is the biggest pod on purpose.** All the work is on the server so the browser stays light: the api
@@ -144,7 +144,7 @@ the api's CPU limit stops it from taking the whole node.
   VictoriaMetrics capacity-planning docs: they give no fixed RAM per series and say to measure, and to keep
   **50% of RAM free, 50% of CPU spare and at least 20% of the disk free**. 1M active series and ~20k samples/s are
   tiny next to the single-node figures they publish (1.5M+ samples/s, 50M+ active series on one node), so 8 Gi
-  and 2 to 4 vCPU leave that headroom with room for heavy heatmap and Grafana queries. Caches take 60% of the
+  and 4 vCPU (requests = limits, whole cores, as VictoriaMetrics advises for stateful parts) leave that headroom with room for heavy heatmap and Grafana queries. Caches take 60% of the
   limit by default (`-memory.allowedPercent`).
 - **Disk for VictoriaMetrics.** Assumed series mix: ~600k SANset series written every 5 min (one sample per 5 min
   survives the 1-minute dedup) = 2,000 samples/s, and ~400k Harvest series scraped every minute by both vmagents
@@ -236,6 +236,39 @@ Two nodes down: etcd loses quorum. Running pods keep serving, nothing can be res
   snapshots (`/var/lib/rancher/k3s/server/db/snapshots`) off the nodes.
 - vSphere: keep the DRS anti-affinity rule, HA restart priority high for the 3 VMs, and their datastores on
   different arrays when possible.
+
+## Node tuning (what the install sets, and why)
+Checked against the vendors' own advice on 2026-12-08. `./install.sh cluster` (through `preflight` on each node)
+sets the first four; the rest were looked at and left alone on purpose.
+
+| Setting | Value | Why | Source |
+|---|---|---|---|
+| tuned profile | `virtual-guest` in a VM, `throughput-performance` on metal | Red Hat's profile for RHEL VMs: throughput-performance (CPU and disk for throughput) plus low swappiness | [RHEL 9: optimizing VM performance using TuneD](https://docs.redhat.com/fr/documentation/red_hat_enterprise_linux/9/html/configuring_and_managing_virtualization/optimizing-virtual-machine-performance-using-tuned_optimizing-virtual-machine-performance-in-rhel) |
+| `/etc/sysctl.d/90-sanset.conf` | `fs.inotify.max_user_instances=8192`, `max_user_watches=1048576` | RHEL's 128 instances run out with kubelet, containerd and pods watching files | common k3s/Kubernetes node fix |
+| same file | `vm.overcommit_memory=1`, `vm.panic_on_oom=0`, `kernel.panic=10`, `kernel.panic_on_oops=1` | what the kubelet expects; mmap-heavy Go and VictoriaMetrics never get a refused allocation while RAM is free; a hung kernel reboots instead of staying down | [k3s CIS hardening guide](https://docs.k3s.io/security/hardening-guide) |
+| pod network | flannel `host-gw` when all 3 nodes share node 1's subnet, else `vxlan` | plain routing instead of VXLAN wrapping: less CPU per packet, full 1500 MTU. Needs layer 2 between nodes (the same subnet the virtual IP needs anyway). Fixed at the first install: a re-run never switches it. `FLANNEL_BACKEND` overrides | [k3s network options](https://docs.k3s.io/networking/basic-network-options) |
+| VictoriaMetrics pods | CPU request = limit = 4, memory 8 Gi = 8 Gi | Guaranteed QoS, whole cores: stateful parts should have requests = limits and no fractional CPUs | [VictoriaMetrics best practices](https://docs.victoriametrics.com/victoriametrics/bestpractices/) |
+| `check` warnings | VMXNET3 network card, Paravirtual SCSI disk, cgroup v2, swap off, NTP | the VMware paravirtual devices cost less CPU per packet and per I/O; swap off per k3s and VictoriaMetrics | VMware, k3s, VictoriaMetrics docs |
+
+Already right, nothing to add: kubelet and system reservations and eviction thresholds (in the k3s drop-in);
+`LimitNOFILE=1048576` on k3s (its install script); Go programs raise their own open-file limit (Go 1.19+), so
+VictoriaMetrics and sanset need no ulimit change; `GOMAXPROCS`/`GOMEMLIMIT` from the pod limits; images
+preloaded into every node (`./install.sh k3s`, re-imported at each k3s start); etcd's default heartbeat (100 ms)
+and election timeout (1 s) suit nodes on one LAN, below 1 ms apart ([etcd tuning](https://etcd.io/docs/v3.5/tuning/)).
+
+Left alone on purpose:
+- **CPU manager `static` policy:** it pins whole cores only for Guaranteed pods and shrinks the shared pool the
+  api bursts into (request 3, limit 8). The api's speed comes from bursting, so pinning would slow it.
+- **etcd `ionice`:** etcd runs inside the k3s process, whose children (containerd and every pod) would inherit
+  the same priority, and RHEL's `mq-deadline`/`none` schedulers on PVSCSI ignore it anyway.
+- **Transparent huge pages:** RHEL's default is fine for Go 1.21.1+ and VictoriaMetrics; the Go GC guide only
+  suggests `khugepaged/max_ptes_none=0` if memory grows after a Go upgrade, so it stays a fix to apply if seen.
+- **Filesystem:** XFS (RHEL's default) or ext4 with the default `relatime`; VictoriaMetrics names no mount
+  options and says no OS tuning is needed beyond open files.
+- **CPU governor:** a VM has none; the ESXi host's power policy should be "High performance".
+- **`protect-kernel-defaults`:** would stop the kubelet if anyone changes the sysctls above; more risk than gain here.
+
+`SKIP_TUNING=1` leaves the tuned profile and sysctls alone (for a site whose own build sets them).
 
 ## Use the Harvest and VictoriaMetrics you already have
 Both bundled parts are optional. Nothing changes for the sources: SANset still only reads them.
