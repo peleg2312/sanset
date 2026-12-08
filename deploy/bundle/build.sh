@@ -117,6 +117,14 @@ if [ "$K3S" = 1 ]; then
 fi
 # SHA256SUMS, then release.json + release.sig over every file (warns loudly without a key).
 deploy/bundle/sign.sh "$out"
-tar -C dist -czf "$out.tar.gz" "$(basename "$out")"
+# release.json and release.sig go first: the upgrade agent reads and checks
+# them before it unpacks anything (docs/upgrades.md).
+top=$(basename "$out")
+(cd dist && {
+  echo "$top"
+  for f in release.json release.sig; do [ -f "$top/$f" ] && echo "$top/$f"; done
+  find "$top" -mindepth 1 ! -path "$top/release.json" ! -path "$top/release.sig" | LC_ALL=C sort
+}) > "$tmp/bundle-order"
+tar -C dist --no-recursion -czf "$out.tar.gz" -T "$tmp/bundle-order"
 echo "bundle: $out.tar.gz"
 cat "$out/images.txt"
