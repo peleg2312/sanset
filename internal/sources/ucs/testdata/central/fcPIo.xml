@@ -2,4 +2,7 @@
 <fcPIo dn="compute/sys-1008/switch-A/slot-1/switch-fc/port-1" portId="1" slotId="1" switchId="A" operState="up" wwn="20:01:00:DE:FB:00:00:01"/>
 <fcPIo dn="compute/sys-1008/switch-B/slot-1/switch-fc/port-1" portId="1" slotId="1" switchId="B" operState="down" wwn="20:01:00:DE:FB:00:00:02"/>
 <fcPIo dn="compute/sys-1009/switch-A/slot-2/switch-fc/port-3" portId="3" slotId="2" switchId="A" operState="up" wwn="20:01:00:DE:FB:00:00:03"/>
+<fcPIo dn="compute/sys-1008/switch-A/slot-1/switch-fc/port-2" portId="2" slotId="1" switchId="A" adminState="enabled" ifRole="network" operState="sfp-not-present" wwn="20:02:00:DE:FB:00:00:01"/>
+<fcPIo dn="compute/sys-1008/switch-A/slot-1/switch-fc/port-3" portId="3" slotId="1" switchId="A" adminState="disabled" ifRole="network" operState="admin-down" wwn="20:03:00:DE:FB:00:00:01"/>
+<fcPIo dn="compute/sys-1008/switch-B/slot-1/switch-fc/port-4" portId="4" slotId="1" switchId="B" adminState="enabled" ifRole="storage" operState="up" wwn="20:04:00:DE:FB:00:00:02"/>
 </outConfigs></configResolveClass>

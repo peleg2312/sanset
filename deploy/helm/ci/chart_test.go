@@ -131,11 +131,11 @@ func TestKuparashitVolumeOneSource(t *testing.T) {
 // A ca_file in /etc/sanset/ca with no CA ConfigMap or Secret mounted there
 // stops the install with the fix, not the api pods on a missing file.
 func TestCAFileNeedsCAMount(t *testing.T) {
-	_, err := render(t, "../sanset", "-f", "../../bundle/site-values.example.yaml")
+	_, err := render(t, "../sanset", "-f", "../../bundle/site-values.example.yaml", "--set", "credentials.caConfigMap=")
 	if err == nil || !strings.Contains(err.Error(), "credentials.caConfigMap") {
 		t.Errorf("site example without a CA ConfigMap: %v", err)
 	}
-	if _, err := render(t, "../sanset", "-f", "../../bundle/site-values.example.yaml", "--set", "credentials.caSecret=ca"); err != nil {
+	if _, err := render(t, "../sanset", "-f", "../../bundle/site-values.example.yaml", "--set", "credentials.caConfigMap=", "--set", "credentials.caSecret=ca"); err != nil {
 		t.Error(err)
 	}
 	if _, err := render(t, "../sanset"); err != nil {

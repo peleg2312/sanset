@@ -35,8 +35,10 @@ sudo ./install.sh cluster
    firewalld ports, trusts the pod and service networks and the 3 node IPs, NetworkManager, SELinux policy, tuned profile and kernel settings: [Node tuning](#node-tuning-what-the-install-sets-and-why)), installs k3s with embedded etcd (`--cluster-init`) and kube-vip, loads the images, installs
    the upgrade agent.
 4. Nodes 2 and 3, one after the other (etcd adds members one by one): the same, joining node 1.
-5. Helm: namespace, the credentials Secret (from `CREDENTIALS_DIR`, or empty for now), `helm upgrade --install`
-   with your values and the virtual IP.
+5. Helm: namespace, the credentials Secret (from `CREDENTIALS_DIR`, or empty for now), the CA ConfigMap (from
+   `CA_DIR`) and the UI's TLS Secret (from `TLS_CERT`/`TLS_KEY`), `helm upgrade --install` with your values and
+   the virtual IP. If the values name a CA ConfigMap/Secret or TLS Secret that is neither given nor there, it
+   stops before Helm and says which (the pods would wait for it, and the api stops on a missing `ca_file`).
 6. Waits until every pod runs (the api pods turn Ready after the collector's first topology).
 7. Prints the health summary (`sudo ./install.sh status` prints it again any time): nodes, etcd members, pods
    per node, volumes, whether the UI answers on the virtual IP and the NodePort, the upgrade agent, and
@@ -55,10 +57,10 @@ It holds the cluster token: paste it, do not save it.
 
 **Credentials.** Put one file per password in a folder (file name = Secret key: `aria-1`, `unisphere-1`,
 `harvest-credentials.yaml`, ...), set `CREDENTIALS_DIR` to it and run `cluster` again; it updates the Secret
-`sanset-credentials`. CA certificates (the image has none): put the `.pem` files (sources, AD, GitLab) in a folder
-and set `CA_DIR`; `cluster` loads them into the ConfigMap `sanset-ca`, mounted at `/etc/sanset/ca`, so
-`ca_file: /etc/sanset/ca/internal-ca.pem` in the values works. A `ca_file` there with no CA ConfigMap stops Helm
-with that hint (the api would otherwise stop on the missing file). Sources can also be added on Settings > Sources afterwards.
+`sanset-credentials`. Sources can also be added on Settings > Sources afterwards.
+The CA files of the sources and AD go in another folder, `CA_DIR` (ConfigMap `sanset-ca`, mounted at
+`/etc/sanset/ca`); the UI's certificate in `TLS_CERT` and `TLS_KEY` (Secret `sanset-tls`). The namespace does not
+exist before the first run, so let `cluster` make them rather than `kubectl` by hand.
 
 **Lab or smaller VMs:** `CPU_MIN`, `MEM_MIN_GIB`, `DISK_MIN_GB` in `cluster.env` lower the hard limits;
 `NODES` with one IP makes a one-node lab (no redundancy).
