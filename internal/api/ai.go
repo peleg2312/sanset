@@ -322,7 +322,7 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	turns = append(turns, ChatTurn{"user", in.Question})
 	t0 := time.Now()
-	ans, steps, err := asst.Model.Agent(ctx, askSystem+s.brainPrompt(), turns, s.aiTools(), run)
+	ans, steps, err := asst.Model.Agent(ctx, askSystem+s.memoryPrompt()+s.brainPrompt(), turns, s.aiTools(), run)
 	slog.Info("ai ask", "steps", len(steps), "ms", time.Since(t0).Milliseconds(), "err", err)
 	if err != nil {
 		// The model may have used up the whole 3 minutes: the basic answer

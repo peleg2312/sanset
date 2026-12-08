@@ -71,6 +71,8 @@ type Server struct {
 	Settings *SettingsConf
 	// Incidents groups problems into incidents (api.incidents); nil: off.
 	Incidents *IncidentConf
+	// Memory is the incident memory: records, notes, runbook drafts (api.memory); nil: off.
+	Memory *MemoryConf
 	// Version is this binary's version (`sanset version`); "" shows as dev.
 	Version string
 	// Upgrade is the upload and status on Settings > System. nil: built from
@@ -340,6 +342,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/incidents/{id}", s.incidentGet)
 	// Grafana's webhook contact point: its own token, not a sign-in (auth.Guard lets it through).
 	mux.HandleFunc("POST /api/alerts/grafana", s.alertsGrafana)
+	s.memRoutes(mux)
 	s.aiRoutes(mux)
 	s.brainRoutes(mux)
 	s.alertRoutes(mux)
