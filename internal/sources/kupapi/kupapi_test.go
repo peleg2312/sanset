@@ -242,3 +242,101 @@ func TestTokenRotatedMidDownload(t *testing.T) {
 		t.Errorf("count %d refused %d", d.Count(), refused)
 	}
 }
+
+// Gilad's real layout (2026-12-08): by vCenter, then by name; every record
+// has a url, ESX records also vc, VM naas is a list or the string "not found".
+func TestRealLayout(t *testing.T) {
+	bodies := map[string]string{
+		"/esx": `{"vc01": {"esx-r07-15": {"pwwns": ["20:00:00:25:B5:AA:00:1F"], "url": "https://vc01/esx-r07-15", "vc": "vc01",
+		          "luns": ["naa.60000970000120000001533030303141"], "cluster": "CL-007", "fi": "ucs-03"}},
+		         "vc02": {"esx-b-01": {"pwwns": [], "url": "u", "vc": "vc02", "luns": [], "cluster": "CL-B", "fi": "ucs-04"}}}`,
+		"/vm": `{"vc01": {"ora-prod-db71": {"naas": ["naa.60000970000120000001533030303242"], "url": "u", "datastore": "DS_ORA_01", "hostname": "esx-r07-15"},
+		                  "web-01": {"naas": "not found", "url": "u", "datastore": "DS_ORA_01", "hostname": "esx-r07-15"}},
+		         "vc02": {"web-01": {"naas": "not found", "url": "u", "datastore": "DS_B", "hostname": "esx-b-01"}}}`,
+		"/ds": `{"vc01": {"DS_ORA_01": {"naa": "naa.60000970000120000001533030303141", "url": "u", "cluster": "DSC-ORA", "size": 2199023255552}},
+		         "vc02": {"DS_B": {"naa": "naa.60000970000120000001533030303143", "url": "u", "cluster": "", "size": 1099511627776}}}`,
+	}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(bodies[r.URL.Path]))
+	}))
+	defer srv.Close()
+	cl, err := New(source(t, srv.URL, "tok"), srv.Client().Transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	col := NewCollector(cl, dir)
+	if _, err := col.Cycle(context.Background(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	ex, err := (&kuparashit.Loader{}).Load(dir)
+	if err != nil || len(ex) != 2 {
+		t.Fatalf("exports %v %d", err, len(ex))
+	}
+	byVC := map[string]*kuparashit.Export{}
+	for _, e := range ex {
+		byVC[e.VC] = e
+	}
+	v1 := byVC["vc01"]
+	if v1 == nil || len(v1.ESX) != 1 || len(v1.VMs) != 2 || len(v1.DS) != 1 {
+		t.Fatalf("vc01 %+v", v1)
+	}
+	if h := v1.ESX["esx-r07-15"]; len(h.PWWNs) != 1 || h.PWWNs[0] != "20:00:00:25:b5:aa:00:1f" || len(h.LUNs) != 1 || h.Cluster != "CL-007" || h.FI != "ucs-03" {
+		t.Errorf("host %+v", h)
+	}
+	if vm := v1.VMs["ora-prod-db71"]; vm.Hostname != "esx-r07-15" || len(vm.NAAs) != 1 {
+		t.Errorf("vm %+v", vm)
+	}
+	if vm := v1.VMs["web-01"]; len(vm.NAAs) != 0 {
+		t.Errorf(`"not found" must mean no RDMs: %+v`, vm)
+	}
+	if d := v1.DS["DS_ORA_01"]; d.NAA != "naa.60000970000120000001533030303141" || d.Size != 2199023255552 {
+		t.Errorf("ds %+v", d)
+	}
+	if byVC["vc02"] == nil || len(byVC["vc02"].VMs) != 1 { // same VM name in two vCenters stays apart
+		t.Errorf("vc02 %+v", byVC["vc02"])
+	}
+}
+
+// With ETag, an unchanged download answers 304: nothing is downloaded or
+// parsed again, and the files are not rewritten.
+func TestConditionalGet(t *testing.T) {
+	e := sim.New(sim.Small, 1)
+	h, err := e.KuparashitAPI("a", "good")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	codes := map[int]int{}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := &statusRec{ResponseWriter: w, code: 200}
+		h.ServeHTTP(rec, r)
+		mu.Lock()
+		codes[rec.code]++
+		mu.Unlock()
+	}))
+	defer srv.Close()
+	cl, err := New(source(t, srv.URL, "good"), srv.Client().Transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := NewCollector(cl, t.TempDir())
+	r1, err := col.Cycle(context.Background(), time.Now())
+	if err != nil || !r1.Changed {
+		t.Fatalf("first: %v changed %v", err, r1.Changed)
+	}
+	r2, err := col.Cycle(context.Background(), time.Now())
+	if err != nil || r2.Changed {
+		t.Fatalf("second: %v changed %v", err, r2.Changed)
+	}
+	if cl.NotModified.Load() != 3 || codes[304] != 3 || codes[200] != 3 || !cl.Validators.Load() {
+		t.Fatalf("not modified %d, codes %v", cl.NotModified.Load(), codes)
+	}
+}
+
+type statusRec struct {
+	http.ResponseWriter
+	code int
+}
+
+func (s *statusRec) WriteHeader(c int) { s.code = c; s.ResponseWriter.WriteHeader(c) }
