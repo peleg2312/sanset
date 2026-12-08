@@ -42,6 +42,9 @@ type Inventory struct {
 	// this switch, and AnalyticsNote says why.
 	AnalyticsPorts []string `json:"analytics_ports,omitempty"`
 	AnalyticsNote  string   `json:"analytics_note,omitempty"`
+	// PortChannels: members of each port-channel ("show port-channel
+	// database", hourly in the inventory call); kept when a read is refused.
+	PortChannels []PortChannel `json:"port_channels,omitempty"`
 }
 
 // Hash is stable for the same content (Collected excluded), so an unchanged
@@ -117,6 +120,8 @@ type Collector struct {
 	swwnTried time.Time
 	// aliasOff: when the device-alias database was last refused.
 	aliasOff time.Time
+	// pcOff: when "show port-channel database" was last refused (asked again a day later).
+	pcOff time.Time
 	// chunked: commands the last cycles read in chunk mode (for probe).
 	chunked map[string]bool
 }
@@ -152,6 +157,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			if now.Sub(col.aliasOff) >= 24*time.Hour {
 				cmds = append(cmds, cmdAliases)
 			}
+		}
+		if now.Sub(col.pcOff) >= 24*time.Hour {
+			cmds = append(cmds, cmdPortChannel)
 		}
 		// Last, so a release that rejects it cannot shift the other outputs.
 		cmds = append(cmds, cmdVersion)
@@ -235,6 +243,20 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				inv.Aliases = nil
 			}
 			inv.SwitchWWN = col.switchWWN(ctx, now)
+		}
+		if pc, asked := byCmd[cmdPortChannel]; asked && pc.Err == nil {
+			inv.PortChannels = ParsePortChannels(pc.Body)
+		} else {
+			if asked { // refused or failed: not an error (membership only helps), asked again a day later
+				col.pcOff = now
+				slog.Info("port-channel database not read", "switch", src.Name, "err", pc.Err)
+			}
+			if col.inv != nil {
+				inv.PortChannels = col.inv.PortChannels // keep what we knew
+			}
+		}
+		if len(inv.PortChannels) == 0 {
+			inv.PortChannels = nil
 		}
 		// The site runs NX-OS 8.4 to 9.4; the Sources page shows each switch's release.
 		if v := byCmd[cmdVersion]; v.Err == nil {
@@ -376,7 +398,7 @@ func (col *Collector) showSplit(ctx context.Context, cmds []string, nc int) ([]O
 		outs = append(outs, col.showOne(ctx, cmd))
 	}
 	for _, o := range outs[nc:] {
-		if o.Err != nil && o.Cmd != cmdAliases {
+		if o.Err != nil && o.Cmd != cmdAliases && o.Cmd != cmdPortChannel {
 			sources.Problem(config.TypeMDS, col.c.src.Name, "command_rejected", o.Err.Error())
 		}
 	}
@@ -549,6 +571,16 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			}
 			rec.R.Note("switch wwn", sw)
 			rec.R.Note("device-alias database", fmt.Sprintf("%d aliases", len(inv.Aliases)))
+		}
+		switch {
+		case !col.pcOff.IsZero():
+			rec.R.Note("port-channels", "not read ("+cmdPortChannel+" refused?): uneven member traffic is not checked")
+		default:
+			members := 0
+			for _, pc := range inv.PortChannels {
+				members += len(pc.Members)
+			}
+			rec.R.Note("port-channels", fmt.Sprintf("%d with %d member ports", len(inv.PortChannels), members))
 		}
 	}
 	if len(col.chunked) > 0 {

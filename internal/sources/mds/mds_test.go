@@ -210,6 +210,7 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"show fcns database local": "fcns_local.json", "show module": "module.json",
 		"show process creditmon credit-loss-events": "creditmon.json",
 		"show device-alias database":                "device_alias.json", "show wwn switch": "wwn_switch.txt",
+		cmdPortChannel: "port_channel_database.json",
 	}
 	var outs []map[string]any
 	cmds := strings.Split(req.API.Input, " ;")

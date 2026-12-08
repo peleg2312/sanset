@@ -248,6 +248,9 @@ var baseFields = []Field{
 	f(config.TypeMDS, "mds:show zoneset active", docMDS, "~wwn"),
 	f(config.TypeMDS, "mds:show device-alias database", docMDS, "dev_alias_name"),
 	f(config.TypeMDS, "mds:show device-alias database", docMDS, "pwwn"),
+	f(config.TypeMDS, "mds:show port-channel database", "docs/portchannel.md", "~^(portchannel|portchannelname|pcname|interface)$"),
+	f(config.TypeMDS, "mds:show port-channel database", "docs/portchannel.md", "~^(port|member|memberport)$"),
+	f(config.TypeMDS, "mds:show port-channel database", "docs/portchannel.md", "~^(portstatus|status|state|portflag)$"),
 
 	// UCS Manager / Central (XML; attributes are keys).
 	f(config.TypeUCS, "aaaLogin", docUCS, "outVersion"),
