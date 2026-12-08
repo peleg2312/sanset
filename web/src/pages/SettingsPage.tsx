@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { api, ApiError, fmtDateTime, num, type Sources } from "../api";
 import { useUrlState } from "../components/urlState";
 import { MetricsTab, type MetricsView } from "./SettingsMetrics";
+import { UpgradeSection } from "./SettingsUpgrade";
 import "./settings.css";
 import { Purpose } from "../components/Purpose";
 
@@ -47,7 +48,7 @@ const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "metrics", label: "Metrics database", purpose: "Built-in or external VictoriaMetrics, and where Harvest comes from. Applies live." },
   { id: "ai", label: "AI gateway", purpose: "The on-site model behind Ask SANset and Check a change." },
   { id: "signin", label: "Sign-in", purpose: "Who may sign in with Active Directory, and who may change settings." },
-  { id: "system", label: "System", purpose: "Set at install in config.yaml. Shown here to check, not to edit." },
+  { id: "system", label: "System", purpose: "The installed version and its upgrades, and what is set at install in config.yaml." },
   { id: "history", label: "History", purpose: "The last 30 changes made on this screen, and by whom." },
 ];
 
@@ -708,6 +709,8 @@ function SignInTab({ s, save }: { s: Settings; save: (v: AuthSetting & { test_us
 function SystemTab({ s }: { s: Settings }) {
   const groups = [...new Set(s.fixed.map((f) => f.group))];
   return (
+    <>
+    <UpgradeSection />
     <section className="pn">
       <div className="ph"><h2>System</h2></div>
       <table className="set-sys">
@@ -722,6 +725,7 @@ function SystemTab({ s }: { s: Settings }) {
         </tbody>
       </table>
     </section>
+    </>
   );
 }
 
