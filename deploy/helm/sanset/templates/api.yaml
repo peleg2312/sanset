@@ -70,7 +70,7 @@ spec:
           image: {{ include "sanset.image" (dict "ctx" $ "image" .Values.images.sanset) }}
           imagePullPolicy: {{ .Values.global.pullPolicy }}
           args: [api, -config, /etc/sanset/config/config.yaml]
-          env: {{- include "sanset.goEnv" "api" | nindent 12 }}
+          env: {{- include "sanset.goEnv" (dict "c" "api" "ctx" $) | nindent 12 }}
           ports:
             - {name: http, containerPort: 8081}
           # Up to 2 minutes to open the snapshot left in /data or download one.

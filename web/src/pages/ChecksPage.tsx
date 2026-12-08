@@ -2,7 +2,7 @@ import "./storage.css";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
-import { api, ApiError, changeRefLink, num, qs, type CheckIgnore, type CheckRow, type ChecksResp, type Finding, type Page } from "../api";
+import { api, ApiError, changeRefLink, localDate, num, qs, type CheckIgnore, type CheckRow, type ChecksResp, type Finding, type Page } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { when } from "../components/ChangeList";
@@ -134,7 +134,7 @@ function CheckDetail({ c }: { c: CheckRow }) {
     setBusy(fd.Object);
     setErr("");
     try {
-      await save([...(st.data?.checks ?? []), { check: c.ID, object: fd.Object, reason, at: new Date().toISOString().slice(0, 10) }]);
+      await save([...(st.data?.checks ?? []), { check: c.ID, object: fd.Object, reason, at: localDate() }]);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }

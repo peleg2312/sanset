@@ -100,7 +100,7 @@ spec:
           image: {{ include "sanset.image" (dict "ctx" $ "image" .Values.images.sanset) }}
           imagePullPolicy: {{ .Values.global.pullPolicy }}
           args: [collector, -config, /etc/sanset/config/config.yaml]
-          env: {{- include "sanset.goEnv" "collector" | nindent 12 }}
+          env: {{- include "sanset.goEnv" (dict "c" "collector" "ctx" $) | nindent 12 }}
           ports:
             - {name: http, containerPort: 8080}
           readinessProbe:

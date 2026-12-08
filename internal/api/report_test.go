@@ -220,3 +220,60 @@ func TestBuildReportPastDayAndErrors(t *testing.T) {
 		t.Error("past-day markdown lists fabric rows")
 	}
 }
+
+// A browser in Israel picks a day: the report covers that local day, 23 or
+// 25 hours on a DST change, and the local "today" is never in the future for
+// a server in UTC.
+func TestParseReportDayZone(t *testing.T) {
+	jer := reportZone("Asia/Jerusalem")
+	if jer.String() != "Asia/Jerusalem" {
+		t.Fatalf("zone not loaded: %v", jer)
+	}
+	if reportZone("Mars/Base") != time.Local || reportZone("") != time.Local {
+		t.Fatal("bad zone must fall back to the server's")
+	}
+	// 00:30 on Dec 9 in Israel is still Dec 8 in UTC.
+	now := time.Date(2026, 12, 8, 22, 30, 0, 0, time.UTC).In(jer)
+	for _, c := range []struct {
+		in        string
+		today, ok bool
+		from      time.Time
+		hours     float64
+	}{
+		{"2026-12-09", true, true, now.Add(-24 * time.Hour), 24},
+		{"2026-12-08", false, true, time.Date(2026, 12, 7, 22, 0, 0, 0, time.UTC), 24},
+		{"2026-10-25", false, true, time.Date(2026, 10, 24, 21, 0, 0, 0, time.UTC), 25}, // clocks back
+		{"2026-12-10", false, false, time.Time{}, 0},
+	} {
+		d, err := parseReportDay(c.in, now)
+		if (err == nil) != c.ok {
+			t.Errorf("%q: err %v", c.in, err)
+			continue
+		}
+		if !c.ok {
+			continue
+		}
+		if d.Today != c.today || !d.From.Equal(c.from) || d.To.Sub(d.From).Hours() != c.hours {
+			t.Errorf("%q: today %v from %v hours %v", c.in, d.Today, d.From.UTC(), d.To.Sub(d.From).Hours())
+		}
+		if !c.today && d.Zone != "Asia/Jerusalem" {
+			t.Errorf("%q: zone %q, want it in the cache key", c.in, d.Zone)
+		}
+	}
+}
+
+func TestSizeTextPB(t *testing.T) {
+	for _, c := range []struct {
+		b    float64
+		want string
+	}{
+		{512 << 20, "0.5 GB"},
+		{300 << 30, "300 GB"},
+		{181 << 40, "181.0 TB"},
+		{3.5 * (1 << 50), "3.5 PB"}, // the estate's total, not "3584.0 TB"
+	} {
+		if got := sizeText(c.b); got != c.want {
+			t.Errorf("sizeText(%v) = %q, want %q", c.b, got, c.want)
+		}
+	}
+}

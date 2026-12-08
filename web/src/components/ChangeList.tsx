@@ -1,8 +1,7 @@
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, changeKinds, changeRefLink, fmtDateTime, fmtTime, num, qs, type Change, type ChangePage } from "../api";
+import { api, changeKinds, changeRefLink, fmtDateTime, fmtDayHeading, fmtTime, num, qs, type Change, type ChangePage } from "../api";
 
-const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
 import "../pages/vm.css"; // .chg-det link and clamp rules
 
 const kindName = Object.fromEntries(changeKinds);
@@ -82,7 +81,7 @@ export function ChangeList({ rows, compact = false, dim = false }: { rows: Chang
           const text = shortDetail(detail);
           return [
             head ? (
-              <tr key={`d${c.ID}`} className="chg-day"><td colSpan={compact ? 3 : 4}>{dayFmt.format(new Date(c.At))}</td></tr>
+              <tr key={`d${c.ID}`} className="chg-day"><td colSpan={compact ? 3 : 4}>{fmtDayHeading(c.At)}</td></tr>
             ) : null,
             <tr key={c.ID}>
               <td title={`Seen between ${when(c.Since)} and ${when(c.At)} (two topology builds)`}>{when(c.At, false)}</td>

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, arrayLabel, enc, type Freshness, type SourceAge } from "../api";
+import { api, arrayLabel, enc, fmtTime, type Freshness, type SourceAge } from "../api";
 
 /** One cached /api/freshness answer, polled every minute by the layout and any page that shows a note. */
 export function useFreshness() {
@@ -14,9 +14,8 @@ export function ageText(sec: number): string {
   return `${Math.round(m / 1440)} days`;
 }
 
-// One formatter, built once: toLocaleTimeString with options builds a new one per call.
-const hhmmFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
-const hhmm = (t: number) => hhmmFmt.format(new Date(t * 1000));
+// 24-hour local time in English digits, whatever the browser language (fmtTime).
+const hhmm = (t: number) => fmtTime(t * 1000);
 
 export type StaleScope = {
   /** Source types whose numbers the page shows: aria, unisphere, mds, powerflex, openshift. */

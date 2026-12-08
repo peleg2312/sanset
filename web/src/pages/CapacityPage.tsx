@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, arrayLabel, bytes, enc, num, qs, type Capacity, type Pool } from "../api";
+import { api, arrayLabel, bytes, enc, fmtDate, num, qs, type Capacity, type Pool } from "../api";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { capViews, GroupsView, OwnersView } from "./CapacityBreakdown";
@@ -36,8 +36,7 @@ const fc: [string, string, number, number[] | undefined][] = [
 ];
 const GRID = { stroke: "#efe5d9", width: 1 };
 const AXIS_FONT = "11px Inter, sans-serif";
-const monYearFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
-const monYear = (t: number) => monYearFmt.format(new Date(t * 1000));
+const monYear = (t: number) => fmtDate(t * 1000);
 
 function PoolChart({ p }: { p: Pool }) {
   const el = useRef<HTMLDivElement>(null);

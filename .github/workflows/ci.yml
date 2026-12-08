@@ -36,6 +36,9 @@ jobs:
       - name: build UI
         working-directory: web
         run: npm ci --no-audit --no-fund && npm run build
+      - name: UI formatters and browser support (Chrome 109, Firefox ESR 115)
+        working-directory: web
+        run: npm test
       - name: nothing loaded from the internet (dark site)
         run: |
           ! grep -rEn 'fonts\.(googleapis|gstatic)|unpkg\.com|jsdelivr|cdnjs|(src|href)="https?://' web/dist
@@ -81,6 +84,7 @@ jobs:
           grep -q 'scheme: HTTPS' /tmp/full.yaml
           grep -q -- '-search.maxQueryLen=262144' /tmp/default.yaml
           grep -q -- '-search.maxSamplesPerQuery=5000000000' /tmp/default.yaml
+          test "$(grep -c "value: \"Asia/Jerusalem\"" /tmp/default.yaml)" -eq 2  # TZ on api and collector
           grep -q -- '-storage.minFreeDiskSpaceBytes=120GB' /tmp/default.yaml
           grep -q 'ca_cert: /etc/harvest/ca/ca.crt' /tmp/full.yaml
           grep -q -- '- ZapiPerf:' /tmp/full.yaml

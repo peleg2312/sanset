@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { arrayLabel, bytes, enc, issueText, latState, ms, platformName, ratio, refLink, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
+import { arrayLabel, bytes, copyText, enc, issueText, latState, ms, platformName, ratio, refLink, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
 import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { LatencyChart } from "../components/LatencyChart";
@@ -101,7 +101,7 @@ export function VmPage() {
         <div className="vmacts">
           {d.URL && <a className="btn xs" href={d.URL} rel="noreferrer">Open in vCenter</a>}
           <button className="btn xs" type="button" aria-live="polite" onClick={() => {
-            navigator.clipboard?.writeText(pathReport(d, disks, all.problems)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); }, () => {});
+            copyText(pathReport(d, disks, all.problems)).then((ok) => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1600); } });
           }}>{copied ? "Copied" : "Copy report"}</button>
         </div>
         <p className="vmmeta">

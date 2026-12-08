@@ -171,9 +171,13 @@ storageClassName: {{ . }}
      node's allocatable, which is harmless. Include with the container name. */}}
 {{- define "sanset.goEnv" -}}
 - name: GOMAXPROCS
-  valueFrom: {resourceFieldRef: {containerName: {{ . }}, resource: limits.cpu, divisor: "1"}}
+  valueFrom: {resourceFieldRef: {containerName: {{ .c }}, resource: limits.cpu, divisor: "1"}}
 - name: SANSET_MEMORY_LIMIT
-  valueFrom: {resourceFieldRef: {containerName: {{ . }}, resource: limits.memory, divisor: "1"}}
+  valueFrom: {resourceFieldRef: {containerName: {{ .c }}, resource: limits.memory, divisor: "1"}}
+{{- with .ctx.Values.global.timeZone }}
+- name: TZ
+  value: {{ . | quote }}
+{{- end }}
 {{- end -}}
 
 {{/* even spread over nodes, soft: (dict "labels" <matchLabels>) */}}

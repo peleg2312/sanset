@@ -12,6 +12,10 @@ global:
   # component's persistence.storageClass overrides this one.
   # Layout and sizing for 3 nodes: docs/deploy.md "Layout on 3 nodes".
   storageClass: ""
+  # Time zone (IANA name) for times the server writes into text: the daily
+  # report, the morning brief's Markdown, Ask answers, freshness notes. The
+  # pages themselves show times in the browser's zone. "" = UTC.
+  timeZone: "Asia/Jerusalem"
 
 # Who keeps running when a node is short of room (one node down). critical:
 # api, collector, VictoriaMetrics, vmagent, vmauth. harvest: the pollers,
