@@ -43,7 +43,7 @@ function Initiator({ f }: { f: FlowRow }) {
   );
 }
 
-// The array and its port when known ("PMAX …0412 FA-1D:4"); otherwise the maker from the WWPN's OUI and
+// The array and its port when known ("PowerMax 000120000412 FA-1D:4"); otherwise the maker from the WWPN's OUI and
 // its last bytes ("PowerMax …02:04"). The full WWPN is on hover; the switch port is a quiet link below.
 function vendorOf(w: string): string {
   const x = w.toLowerCase();

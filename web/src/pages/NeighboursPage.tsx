@@ -2,7 +2,7 @@ import "./storage.css";
 import "./fabric.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, bytes, enc, iopsShort, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
+import { api, arrayLabel, bytes, enc, iopsShort, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
@@ -22,7 +22,7 @@ const types: { key: string; label: string; kinds: Resource["Kind"][] }[] = [
 /** PowerMax serials read best as their last digits; a switch names its fabric. */
 function sys(r: { System: string; Fabric?: string }, platform: string): string {
   if (platform === "mds") return r.Fabric ? `${r.System} (fabric ${r.Fabric})` : r.System;
-  return platform === "powermax" ? `PMAX …${r.System.slice(-4)}` : r.System;
+  return platform === "powermax" ? arrayLabel(r.System) : r.System;
 }
 
 /** What the members are called, by platform. */

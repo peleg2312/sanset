@@ -87,7 +87,7 @@ func bareID(id string) string {
 }
 
 // serialTails are the short forms people use for a PowerMax serial
-// ("000120000020"): the last 4 digits, as the UI shows it ("PMAX …0020"),
+// ("000120000020"): the last 4 digits, as the UI shows it ("…0020"), and people type it,
 // the last 3 (the SID), and the serial without its leading zeros.
 func serialTails(serial string) string {
 	if len(serial) < 9 || strings.Trim(serial, "0123456789") != "" {
