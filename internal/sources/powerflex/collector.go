@@ -589,7 +589,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 		}
 	}
+	nErr := len(errs)
 	fetch(volIDs, poolIDs)
+	// Upgraded to 5.x since the last inventory: the old statistics call now
+	// refuses EC objects. Read the inventory again next cycle instead of in
+	// up to an hour, so the gap is one cycle.
+	if !inv.Gen2 && upgradedToGen2(errs[nErr:]) {
+		col.invAt = time.Time{}
+	}
 	// No-gap rule 4: re-fetch volumes that did not answer, once.
 	var missing []string
 	for _, id := range volIDs {
@@ -649,6 +656,17 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		metrics.NewSample("sanset_powerflex_volumes", float64(len(inv.Volumes)), now, base...),
 		metrics.NewSample("sanset_powerflex_sdcs", float64(len(inv.SDCs)), now, base...))
 	return col.finish(r, t0, c0, errors.Join(errs...))
+}
+
+// upgradedToGen2 says whether a statistics error is a 5.x gateway refusing
+// the Gen1 call for an EC object ("... has GenType EC, which is not supported by this API").
+func upgradedToGen2(errs []error) bool {
+	for _, err := range errs {
+		if err != nil && strings.Contains(err.Error(), "GenType EC") {
+			return true
+		}
+	}
+	return false
 }
 
 func (col *Collector) finish(r Result, t0 time.Time, c0 httpx.Stats, err error) (Result, error) {

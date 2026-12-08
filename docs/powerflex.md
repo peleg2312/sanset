@@ -94,6 +94,16 @@ nothing to configure. Sources: Dell's own clients (PyPowerFlex 2.x `objects/gen2
   `physicalSizeGB` and prints a latency sample to compare with PowerFlex Manager.
 - `querySelectedStatistics` and `VTree` are never asked on 5.x (they refuse EC objects).
 
+**Upgrading the site to 5.x** (no 5.x system yet as of 2026-12-08; this support is ready ahead of the upgrade):
+- Nothing to change in SANset. Each system is read by its own version, so a mix of 3.6, 4.6 and 5.x
+  works during the upgrade, one system at a time.
+- A system upgraded while SANset runs: the next 5-minute cycle sees the old statistics call refused
+  ("GenType EC") and reads the inventory again, so that system misses about one cycle of numbers, not an hour.
+  While the gateway or MDM restarts, the last good inventory stays (as for any outage).
+- After the first system is on 5.x, run `sanset probe -source <that system>` and read the `5.x ...` checks
+  (metric names, units, pool activity names, NVMe/TCP hosts). Put the result in docs/probe-results.md.
+  These checks cannot run before: no 5.x system answers them.
+
 Simulator: `sansim -pflex-gen2 some` makes one PowerFlex system in three answer like 5.x
 (pflex-03, -06, ...; pflex-03 and pflex-15 rebuild on a bad day), `-pflex-gen2 all` every one.
 
