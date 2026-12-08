@@ -9,6 +9,8 @@ const many = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString("
 export function causeName(c: Cause): [string, string] {
   switch (c.Kind) {
     case "director": return [`FE directors ${Math.round(c.Busy ?? 0)}% busy`, arrayLabel(c.Array)];
+    case "writepend": return [`Cache write pending ${Math.round(c.Pending ?? 0)}%`, arrayLabel(c.Array)];
+    case "srdf": return [`SRDF/S group ${c.Group}, ${ms(c.RDFTime ?? null)}`, arrayLabel(c.Array)];
     case "array": return [many(c.Objects ?? 0, "slow storage group"), arrayLabel(c.Array)];
     case "group": return [c.Group, arrayLabel(c.Array)];
     case "pool": return [`Pool ${c.Group}${c.Rebuilding ? ", rebuilding" : ""}`, `PowerFlex ${c.Array}`];
@@ -29,7 +31,7 @@ export function causeTitle(c: Cause, crit = true) {
 
 /** Red for a saturated front end, a rebuild, slow drain or storage past the slow rule; amber for the rest. */
 export function causeSev(c: Cause, e: Estate): "crit" | "warn" {
-  if (c.Kind === "director" || c.Rebuilding || (c.Kind === "fabric" && c.Group === "slow-drain")) return "crit";
+  if (c.Kind === "director" || c.Kind === "writepend" || c.Kind === "srdf" || c.Rebuilding || (c.Kind === "fabric" && c.Group === "slow-drain")) return "crit";
   if (c.Kind === "host" || c.Kind === "fabric") return "warn";
   return latState(c.Now, c.Normal, e.SlowMs, e.SlowRatio) === "crit" ? "crit" : "warn";
 }

@@ -257,6 +257,19 @@ func TestNowPlainNoFalseGreen(t *testing.T) {
 			}
 			return ok(tool, a)
 		}, "Not read: source freshness"},
+		{"write pending", func(tool string, a map[string]any) (map[string]any, bool) {
+			if tool == "slow_now" {
+				return map[string]any{"Causes": []any{map[string]any{"Kind": "writepend", "Array": "000120001234", "Pending": 82.0, "Objects": 3.0, "Count": 40.0},
+					map[string]any{"Kind": "srdf", "Array": "000120001234", "Group": "11", "Remote": "000120009999", "RDFTime": 4.2, "Objects": 1.0, "Count": 5.0}}}, true
+			}
+			return ok(tool, a)
+		}, "PMAX …1234 cache write pending 82%: 3 groups, 40 VMs slow on writes"},
+		{"srdf", func(tool string, a map[string]any) (map[string]any, bool) {
+			if tool == "slow_now" {
+				return map[string]any{"Causes": []any{map[string]any{"Kind": "srdf", "Array": "000120001234", "Group": "11", "Remote": "000120009999", "RDFTime": 4.2, "Objects": 1.0, "Count": 5.0}}}, true
+			}
+			return ok(tool, a)
+		}, "SRDF/S RDF group 11 on PMAX …1234 to …9999, remote write time 4.2 ms: 1 group, 5 VMs slow on writes"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := nowPlain(c.call); !strings.Contains(got, c.want) {
