@@ -408,8 +408,8 @@ func LoadEvents(dir string) (*EventsFile, error) {
 // EventFilter selects events for a page or a tool.
 type EventFilter struct {
 	Cluster, SVM, Volume, LUN, Node, Category, Severity, Q string
-	NAA                                                   string // touches this device
-	ActiveOnly                                            bool
+	NAA                                                    string // touches this device
+	ActiveOnly                                             bool
 }
 
 var sevRank = map[string]int{"emergency": 0, "alert": 1, "critical": 1, "error": 2, "warning": 3, "notice": 4, "informational": 5, "info": 5, "debug": 6}
