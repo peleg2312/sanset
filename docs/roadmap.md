@@ -17,10 +17,7 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 | # | Item | Why |
 |---|---|---|
 | 6 | Impact: PowerFlex SDS or gateway down | PowerFlex VMs have no maintenance answer |
-| 7 | A list of every ONTAP volume (not only the ones Reclaim flags) | NetApp search hits with no ESXi device have no full page |
 | 8 | NetApp FC LIF WWPNs from Harvest | LIF to cluster link now comes from LUNs on the same HBA |
-| 9 | ONTAP snapshot count per LUN volume in the delete check | Today listed under "Not checked" |
-| 11 | I/O size and read/write mix per storage group and LUN | Explains "slow but not busy" cases |
 
 ## Later
 
@@ -31,6 +28,13 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 
 ## Done
 
+- 2026-12-08, NetApp and PowerFlex listing, ONTAP snapshots, I/O size:
+  - #7 Every ONTAP LUN and PowerFlex volume has a LUN row, also those no ESXi host sees (kind `no_host`,
+    schema 11): `/luns?array=<cluster or system>` lists them and their page says "check first". NAS volumes show
+    as one line under the cluster's LUN list. Search hits open these pages, not the Reclaim sizing list.
+  - #9 NetApp LUN delete check: ONTAP snapshots on its volume (`volume_snapshot_count`) mean "check first".
+  - #11 Average I/O size and read share per storage group, NetApp LUN and PowerFlex volume, from metrics
+    already pulled: LUN page, a group's LUN list, and the diagnosis ("large I/O, latency per I/O is higher").
 - 2026-12-08, storage owners and transit:
   - #4 Setup check `volume_two_owners` (critical): one volume bound by PVs in two OpenShift clusters, or by a PV
     and an ESXi datastore or RDM. Charged to the array (Data protection), so Health and Home list it.
