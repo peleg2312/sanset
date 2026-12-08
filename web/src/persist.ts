@@ -5,6 +5,7 @@
 // Only these small, slow answers are kept, for at most 12 hours, and never
 // across a sign-out or a new build.
 import type { QueryClient } from "@tanstack/react-query";
+import { getSite } from "./site";
 
 // Never the upgrade status or settings: they must be live (SettingsUpgrade.tsx).
 const kept = new Set(["summary", "estate", "sources", "insights", "problems", "freshness", "capacity", "changes", "report", "fabric", "estate-slow"]);
@@ -18,7 +19,8 @@ type Entry = { k: unknown[]; d: unknown; t: number };
 function storageKey(): string {
   // A new build may change the answers' shape: its own key (the entry script's hashed name).
   const build = (document.querySelector('script[type="module"][src]') as HTMLScriptElement | null)?.src.split("/").pop() ?? "";
-  return `sanset.answers.${location.pathname.split("/").slice(0, 3).join("/")}.${build}`;
+  // and its own per site picked (docs/sites.md): Home at one site is not Home at another.
+  return `sanset.answers.${location.pathname.split("/").slice(0, 3).join("/")}.${build}.${getSite()}`;
 }
 
 export function forgetAnswers() {
@@ -54,7 +56,7 @@ export function persistAnswers(qc: QueryClient) {
     }
     try {
       const s = JSON.stringify(out);
-      if (s.length < maxBytes) localStorage.setItem(key, s);
+      if (s.length < maxBytes) localStorage.setItem(storageKey(), s); // the site may have changed since load
     } catch {
       /* full or blocked: skip */
     }

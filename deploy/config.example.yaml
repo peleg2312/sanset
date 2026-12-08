@@ -56,9 +56,18 @@ collector:
   topology_gap: 5m                    # least time between two topology rebuilds (inventories arrive staggered)
   topology_warmup: 6m                 # after a failover, wait this long before the first build (fresh inventories first)
 
+# Sites (data centers), in the order pages list them (docs/sites.md). Each
+# source names its site; match splits a source that spans sites (kuparashit
+# covers every vCenter) by object name. Leave out to run without sites.
+# sites:
+#   - name: maof
+#     match: ["vc-maof-*"]          # vCenters, arrays, switches, clusters by name
+#   - name: fn
+#     match: ["vc-fn-*"]
 sources:
   - name: aria-dc1
     type: aria
+    # site: maof
     url: https://aria-dc1.example.local
     username: svc-sanset-ro
     password_file: /etc/sanset/secrets/aria-dc1

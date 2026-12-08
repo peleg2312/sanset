@@ -2,13 +2,14 @@
 // Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
 import { forgetAnswers } from "../persist";
 import { ApiError } from "../errors";
+import { withSite } from "../site";
 
 /** Note: the list came in another order than asked, and why (latency order with metrics down). */
 export type Page<T> = { Rows: T[]; Total: number; Note?: string };
 export { ApiError, apiDown, errorText, notReached } from "../errors";
 
 export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const r = await fetch(path, { signal, headers: { Accept: "application/json" } });
+  const r = await fetch(withSite(path), { signal, headers: { Accept: "application/json" } });
   if (r.status === 401) window.dispatchEvent(new Event("sanset:signed-out"));
   if (!r.ok) {
     let msg = `HTTP ${r.status}`;

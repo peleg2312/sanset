@@ -188,6 +188,8 @@ type Overlay struct {
 	// still parse; ignored, and dropped on the next metrics save.
 	LegacyPlan *MetricsDB `yaml:"metrics_db,omitempty" json:"-"`
 	History    []Change   `yaml:"history,omitempty" json:"history,omitempty"`
+	// Sites replaces config.yaml's sites list (docs/sites.md).
+	Sites *[]Site `yaml:"sites,omitempty" json:"sites,omitempty"`
 }
 
 // AIOverlay is the part of api.ai the UI may change. The key and CA files
@@ -332,6 +334,7 @@ func SettingsFile(raw *Config) string {
 func (o *Overlay) Apply(base *Config) *Config {
 	c := *base
 	c.Sources = append([]Source(nil), base.Sources...)
+	c.Sites = append([]Site(nil), base.Sites...)
 	c.API.Owners = append([]OwnerRule(nil), base.API.Owners...)
 	c.API.CheckIgnores = append([]CheckIgnore(nil), base.API.CheckIgnores...)
 	c.API.GoldenRules = append([]GoldenRule(nil), base.API.GoldenRules...)
@@ -378,6 +381,9 @@ func (o *Overlay) Apply(base *Config) *Config {
 	}
 	if o.Metrics != nil {
 		c.Metrics = *o.Metrics
+	}
+	if o.Sites != nil {
+		c.Sites = append([]Site(nil), (*o.Sites)...)
 	}
 	if o.Brain != nil {
 		b := *o.Brain
@@ -675,6 +681,8 @@ func lenientOverlay(b []byte) *Overlay {
 			o.Metrics = x.Metrics
 		case "brain":
 			o.Brain = x.Brain
+		case "sites":
+			o.Sites = x.Sites
 		}
 	}
 	return o
@@ -705,6 +713,7 @@ func salvage(base *Config, o *Overlay) *Config {
 	try("ai", func(x *Overlay) { x.AI = o.AI }, o.AI != nil)
 	try("metrics", func(x *Overlay) { x.Metrics = o.Metrics }, o.Metrics != nil)
 	try("brain", func(x *Overlay) { x.Brain = o.Brain }, o.Brain != nil)
+	try("sites", func(x *Overlay) { x.Sites = o.Sites }, o.Sites != nil)
 	c, err := Effective(keep.Apply(base))
 	if err != nil { // cannot happen: each step validated
 		c, _ = Effective(base)
