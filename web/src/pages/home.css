@@ -54,9 +54,9 @@ b.hm-r { color: var(--ink); }
 .hm-detail { padding-top: 6px; }
 .hm-detail .chip small { color: var(--muted); margin-left: 4px; }
 
-.hm-reveal { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .25s ease, opacity .2s ease; }
-.hm-reveal.open { grid-template-rows: 1fr; opacity: 1; }
-.hm-reveal > div { overflow: hidden; min-height: 0; }
+.hm-reveal { display: none; }
+/* Height snaps open in one layout (animating grid rows re-laid the page every frame); the content fades in. */
+.hm-reveal.open { display: block; animation: ss-fade var(--t2) var(--ease) both; }
 
 /* KPI strip: number + label. Hairlines are the 1px gaps over a line-coloured ground,
    and cells grow to fill each row, so a wrap on a narrow screen still reads as a clean grid. */

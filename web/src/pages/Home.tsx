@@ -97,7 +97,7 @@ function TileSkeleton() {
   );
 }
 
-/** Animated open/close: the grid row grows from 0fr to 1fr; closed content is inert (not focusable). */
+/** Open/close: opens in one step and fades in (see .hm-reveal); closed content is inert (not focusable). */
 function Reveal({ open, id, children }: { open: boolean; id?: string; children: ReactNode }) {
   return (
     <div id={id} className={`hm-reveal${open ? " open" : ""}`} inert={!open}>
