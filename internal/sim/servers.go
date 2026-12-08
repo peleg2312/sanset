@@ -606,9 +606,14 @@ func (e *Estate) MDS(i int) http.Handler {
 				// every switch carries transit lanes, which impact flags.
 				for pc := 1; pc <= islPortChannels; pc++ {
 					c := float64(now) * (1 + noise(name+"pc", int64(pc)))
+					// A bad day fills one ISL (noisy neighbours): about 94% of 128 Gbps.
+					pcRate := 2e9
+					if e.busyISL(i, pc) {
+						pcRate = 15e9
+					}
 					rows = append(rows, map[string]any{"interface": fmt.Sprintf("port-channel%d", pc), "state": "up", "port_vsan": 1, "admin_mode": "E", "oper_mode": "TE",
 						"oper_speed": "128 Gbps", "port_wwn": fmt.Sprintf("24:%02x:00:3a:9c:%02x:00:01", pc, i),
-						"rx_rate_bytes_ps": int64(2e9 * noise(name+"pc", now/300)), "tx_rate_bytes_ps": int64(2e9 * noise(name+"pct", now/300)),
+						"rx_rate_bytes_ps": int64(pcRate * (0.95 + 0.05*noise(name+"pc", now/300))), "tx_rate_bytes_ps": int64(pcRate * (0.95 + 0.05*noise(name+"pct", now/300))),
 						"rx_frames": int64(c * 40), "tx_frames": int64(c * 40), "rx_bytes": int64(c * 80000), "tx_bytes": int64(c * 80000),
 						"rx_invalid_crc": 0, "rx_error_frames": 0, "tx_error_frames": 0, "rx_discard_frames": 0, "tx_discard_frames": 0,
 						"port_mode": "TE", "trunk_mode": "on"})
