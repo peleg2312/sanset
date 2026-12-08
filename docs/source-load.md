@@ -9,7 +9,7 @@ devices, 12 MDS, 20 PowerFlex, 4 OpenShift clusters).
 
 | Path | Where it runs | How often | Shares the source's budget |
 |---|---|---|---|
-| Scheduled cycle | active collector only (Lease, one leader) | every 5 min (inventory hourly, UCS and OpenShift hourly) | yes |
+| Scheduled cycle | active collector only (Lease, one leader) | every 5 min (inventory hourly, OpenShift hourly; UCS: inventory hourly, FI faults and counters every 5 min) | yes |
 | Refill after a gap (Aria, Unisphere) | inside the same cycle, only with time left before the deadline, one step per cycle | when the gap checker finds a hole | yes |
 | Live reads from the UI (PowerMax device latency, MDS flow LUNs) | api pods forward to the active collector; it calls the source with the cycle's own client | when a person clicks | yes, plus the live-read allowance below |
 | Ask / AI / MCP | api pods; reads only SANset's own snapshot and metrics | per question | never calls a source |
@@ -80,6 +80,7 @@ inventory is included once). "Peak minute" is the busiest minute, the hourly inv
 | PowerFlex 5.x (PR 102, `-pflex-gen2 some`) | | 0.76 (4.6: 0.38, same run) | 4 | 4 per 5 min: volume, pool, pool activity, storage node metrics |
 | OpenShift (each of 4) | 0.8 | 0.8 | 14 | 0 (14 paged lists of 500, hourly) |
 | UCS Central | 0.3 | 0.3 | 5 | 0 (5 calls hourly, log in and out) |
+| UCS Central, FI data (2026-12, docs/ucs.md) | | 1.6 (10-min run incl. hourly read) | 11 | 3-5 per 5 min: log in, `faultInst` (filtered to FI FC ports), `fcStats` + `fcErrStats` only when the source answered them at the hourly read, log out. Hourly: 11 calls (adds `fabricFcSanPc`, `dcxVc` filtered to FC, the two stats classes) |
 | kuparashit | 0.3 | 0.3 | 3 | 3 downloads per interval |
 
 A normal day was already light; the changes are for bad moments:

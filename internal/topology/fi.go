@@ -24,7 +24,7 @@ type FIUplink struct {
 // FIPortChannel is one SAN port-channel of a fabric interconnect.
 type FIPortChannel struct {
 	ID, Name, State    string
-	Speed              int // Gbps (fabricFcSanPc), else the sum of its members that are up
+	Speed              int // Gbps: the sum of its members that are up (else fabricFcSanPc's speed)
 	Members, MembersUp int
 	Switch, SwitchPort string // the MDS port (port-channel) its members land on, when one
 	Pinned             int    // vHBAs pinned to it; -1 when not reported
@@ -186,7 +186,9 @@ FROM ucs_vhbas v WHERE v.domain = ? AND v.fi = ? ORDER BY v.wwpn`, func(rs *sql.
 	}
 	for _, id := range order {
 		pc := pcs[id]
-		if pc.Speed == 0 {
+		// fabricFcSanPc reports its members' speed; the channel carries the
+		// sum of the members that are up.
+		if speedOf[id] > 0 {
 			pc.Speed = speedOf[id]
 		}
 		if pc.State == "" && pc.Members > 0 {
