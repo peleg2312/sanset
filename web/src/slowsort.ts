@@ -16,3 +16,11 @@ export function slowSortParam(key: SlowKey, desc: boolean): string {
   const v = `${desc ? "-" : ""}${key}`;
   return v === SLOW_SORT_DEFAULT ? "" : v;
 }
+
+/** What the slow VM table's count line adds after "N slow VMs: ...". total: every slow VM; listed: the slowest
+ * listed without filters (at most 200); shown: rows in the table; matched: slow VMs that match the filters (the
+ * API counts them all, not only those among the slowest 200). */
+export function slowShown(total: number, listed: number, shown: number, matched?: number): string {
+  if (matched != null) return ` · ${matched.toLocaleString("en-US")} match${matched > shown ? `, slowest ${shown.toLocaleString("en-US")} shown` : ""}`;
+  return `${total > listed ? ` · slowest ${listed.toLocaleString("en-US")} shown` : ""}${shown !== listed ? ` · ${shown.toLocaleString("en-US")} match` : ""}`;
+}

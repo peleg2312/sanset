@@ -6,6 +6,7 @@ import "./storage.css";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { normalPhrase } from "../normalphrase";
 import { api, ApiError, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, num, platformName, platformOf, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, portLink } from "../api";
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
@@ -135,15 +136,15 @@ function why(ls: Layer[], h: DeviceHealth, dev: string): string {
   const also = ls.filter((l) => l !== cause && l.st === "crit");
   const tail = also.length ? ` Also off, not the cause: ${also.map((l) => `${l.name.toLowerCase()} (${l.brief ?? l.note ?? l.now})`).join(", ")}.` : "";
   if (cause.name === "Storage group") {
-    return `Storage group ${cause.where.replace(" (Unisphere)", "")} writes at ${cause.now} (normal ${cause.normal}). ${dev} is in it. ${rest.length ? `${cap(rest.map((r) => (r === "guest and host" ? "hosts" : r)).join(" and "))} ${rest.length > 1 || rest[0] === "guest and host" ? "are" : "is"} normal: check the array, its other writers and write cache.` : "Check the array: its other writers and write cache."}${tail}`;
+    return `Storage group ${cause.where.replace(" (Unisphere)", "")} writes at ${cause.now} (${normalPhrase(cause.normal)}). ${dev} is in it. ${rest.length ? `${cap(rest.map((r) => (r === "guest and host" ? "hosts" : r)).join(" and "))} ${rest.length > 1 || rest[0] === "guest and host" ? "are" : "is"} normal: check the array, its other writers and write cache.` : "Check the array: its other writers and write cache."}${tail}`;
   }
   if (cause.name === "NetApp LUN" || cause.name === "PowerFlex volume") {
     const on = cause.where.replace(/ \(.*\)$/, "");
-    return `${cause.name} ${on} writes at ${cause.now} (normal ${cause.normal}). ${rest.length ? `${cap(rest.map((r) => (r === "guest and host" ? "hosts" : r)).join(" and "))} ${rest.length > 1 || rest[0] === "guest and host" ? "are" : "is"} normal: ` : ""}check the ${cause.name === "NetApp LUN" ? "cluster: its node, aggregate and the other volumes there" : "pool: its SDSs and the other volumes there"}.${tail}`;
+    return `${cause.name} ${on} writes at ${cause.now} (${normalPhrase(cause.normal)}). ${rest.length ? `${cap(rest.map((r) => (r === "guest and host" ? "hosts" : r)).join(" and "))} ${rest.length > 1 || rest[0] === "guest and host" ? "are" : "is"} normal: ` : ""}check the ${cause.name === "NetApp LUN" ? "cluster: its node, aggregate and the other volumes there" : "pool: its SDSs and the other volumes there"}.${tail}`;
   }
-  if (cause.name === "VMs") return `The VMs write at ${cause.now} against a normal ${cause.normal}. This array is not polled for latency, so check the hosts and the array itself.${tail}`;
+  if (cause.name === "VMs") return `The VMs write at ${cause.now} (${normalPhrase(cause.normal)}). This array is not polled for latency, so check the hosts and the array itself.${tail}`;
   if (cause.name === "Fabric") return `A switch port on the path is off normal (${cause.brief ?? cause.now}). Check cable and optics, and the other devices on that port.`;
-  return `The VMs see ${cause.now} more than the array reports (normal ${cause.normal}), so the time is spent on the hosts: queue depth, a busy host, or a guest problem.`;
+  return `The VMs see ${cause.now} more than the array reports (${normalPhrase(cause.normal)}), so the time is spent on the hosts: queue depth, a busy host, or a guest problem.`;
 }
 
 function LayerTable({ ls, children }: { ls: Layer[]; children?: ReactNode }) {
@@ -266,7 +267,7 @@ function VmTable({ vms, h, maxIOPS, tone, hostRefs }: { vms: DeviceHealth["VMs"]
   );
 }
 
-type DevicePoint = { Time: string; Values: Record<string, number> };
+export type DevicePoint = { Time: string; Values: Record<string, number> };
 
 const latRanges: [string, string][] = [["1h", "1 hour"], ["6h", "6 hours"], ["24h", "24 hours"], ["168h", "7 days"]];
 const objLines: ChartLine[] = [["write", "Write", "#cf3f1c", 1.5, undefined], ["read", "Read", "#4b3a9c", 1.5, undefined]];

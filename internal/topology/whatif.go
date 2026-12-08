@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -145,12 +146,15 @@ WHERE name IN (` + inList(len(names)) + `)`
 
 // WIBacking is what the named VMs (or an OpenShift namespace) sit on:
 // storage groups, PowerFlex volumes and ONTAP volumes, by kind and name, as
-// "kind\x00system\x00name". The second value lists the VMs or PVs found.
-func (s *Snapshot) WIVMBacking(ctx context.Context, vms []string) (map[string]bool, []string, error) {
+// "kind\x00system\x00name". The second value lists the VMs or PVs found
+// (as asked); the third, for each, the vCenters it was found in (a bare
+// name takes every vCenter's VM of that name).
+func (s *Snapshot) WIVMBacking(ctx context.Context, vms []string) (map[string]bool, []string, map[string][]string, error) {
 	out := map[string]bool{}
 	var found []string
+	in := map[string][]string{}
 	if len(vms) == 0 {
-		return out, nil, nil
+		return out, nil, in, nil
 	}
 	vms = vms[:min(len(vms), wiMaxIn)]
 	// VM names repeat across vCenters: "vcenter/name" names one VM; a bare
@@ -181,6 +185,9 @@ WHERE v.name IN (`+inList(len(args))+`)`, func(rs *sql.Rows) error {
 					seen[k] = true
 					found = append(found, k)
 				}
+				if !slices.Contains(in[k], vc) {
+					in[k] = append(in[k], vc)
+				}
 			}
 		}
 		if hit {
@@ -189,7 +196,10 @@ WHERE v.name IN (`+inList(len(args))+`)`, func(rs *sql.Rows) error {
 		return nil
 	}, args...)
 	sort.Strings(found)
-	return out, found, err
+	for _, v := range in {
+		sort.Strings(v)
+	}
+	return out, found, in, err
 }
 
 func addBacking(out map[string]bool, pa, pg, ps, pn, oc, ov string) {

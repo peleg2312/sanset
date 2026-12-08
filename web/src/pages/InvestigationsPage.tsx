@@ -1,4 +1,5 @@
 import "./storage.css";
+import { setTime } from "../zerotime";
 import "./incidents.css";
 import "./investigations.css";
 import { useState } from "react";
@@ -201,7 +202,8 @@ export function InvestigationPage() {
           <h1>{d.Title}<small>{d.ID}</small></h1>
           <p className="purpose">
             <Link to="/investigations">Investigations</Link> · <StateTag s={d.State} />
-            {w?.From && <> · {fmtDateTime(w.From)} to {fmtDateTime(w.To)}{w.Focus ? `, worst ${fmtTime(w.Focus)}` : ""}{w.Guessed ? " (no time given: last 3 h)" : ""}</>}
+            {/* Not worked out yet while queued: Go's zero time ("Jan 1 00:00 to Jan 1 00:00"). */}
+            {setTime(w?.From) && <> · {fmtDateTime(w.From)} to {fmtDateTime(w.To)}{w.Focus ? `, worst ${fmtTime(w.Focus)}` : ""}{w.Guessed ? " (no time given: last 3 h)" : ""}</>}
             {d.Request.By && <> · by {d.Request.By}</>}
             {" · "}{d.Model ? `model ${d.Model}, ${num(d.Calls ?? 0)} tool calls` : "SANset's rules only"}
           </p>

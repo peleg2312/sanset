@@ -168,13 +168,13 @@ func TestTwinAndGolden(t *testing.T) {
 	bz := []Zone{{Name: "z_other_hba1", Members: []string{"10:00:00:00:c9:00:00:11", "50:00:09:70:00:00:00:11", "50:00:09:70:00:00:00:12"}},
 		{Name: "z_other2_hba1", Members: []string{"10:00:00:00:c9:00:00:12", "50:00:09:70:00:00:00:11", "50:00:09:70:00:00:00:12"}}}
 	b := CleanConfig(SampleConfig(SampleSpec{Switch: "mds-b-01", Fabric: "B", VSAN: 20, Ports: 4, Day: 20400, Zones: bz}))
-	if td := CompareTwins(a, "mds-a-01", b, "mds-b-01"); len(td.OnlyHere)+len(td.OnlyTwin) != 2 {
-		// only the VSAN name line differs (VSAN_A_PROD vs VSAN_B_PROD)
+	if td := CompareTwins(a, "mds-a-01", b, "mds-b-01"); len(td.OnlyHere)+len(td.OnlyTwin) != 0 {
+		// VSAN names (VSAN_A_PROD vs VSAN_B_PROD) are names: left out like the rest
 		t.Errorf("twins differ: %+v", td)
 	}
 	drift := CleanConfig(SampleConfig(SampleSpec{Switch: "mds-b-01", Fabric: "B", VSAN: 20, Ports: 4, Day: 20400, Zones: bz, Drift: true}))
 	td := CompareTwins(a, "mds-a-01", drift, "mds-b-01")
-	if len(td.OnlyTwin) != 2 || !strings.HasPrefix(td.OnlyTwin[0], "port-monitor name fabricmon_edge_policy > counter tx-credit-not-available") {
+	if len(td.OnlyTwin) != 1 || !strings.HasPrefix(td.OnlyTwin[0], "port-monitor name fabricmon_edge_policy > counter tx-credit-not-available") {
 		t.Errorf("drift: %+v", td)
 	}
 	if TwinOf("mds-a-01", map[string]string{"mds-a-01": "A", "mds-a-02": "A", "mds-b-01": "B", "mds-b-02": "B"}) != "mds-b-01" {
@@ -218,4 +218,28 @@ func TestSaveLoadPrune(t *testing.T) {
 		t.Error("missing dir")
 	}
 	_ = os.Remove(dir)
+}
+
+// A twin pair at one site names its VSANs per fabric and keeps a persistent
+// FCID per logged-in WWN: neither is a difference between twins.
+func TestNormalizeForTwinNamesAndFCIDs(t *testing.T) {
+	cfg := func(letter, fcid string) string {
+		return "vsan database\n  vsan 10 name VSAN_" + letter + "_PROD loadbalancing src-dst-id\n" +
+			"fcdomain fcid database\n  vsan 10 wwn 20:00:00:25:b5:0a:00:01 fcid " + fcid + " dynamic\n" +
+			"interface fc1/1\n  no shutdown\n"
+	}
+	for _, tc := range []struct {
+		name  string
+		a, b  string
+		diffs int
+	}{
+		{"names and fcids only", cfg("A", "0x010000"), cfg("B", "0x070000"), 0},
+		{"a real port difference", cfg("A", "0x010000"), strings.Replace(cfg("B", "0x070000"), "  no shutdown", "  shutdown", 1), 2},
+		{"load balancing differs", cfg("A", "0x010000"), strings.Replace(cfg("B", "0x070000"), "src-dst-id", "src-dst-ox-id", 1), 2},
+	} {
+		td := CompareTwins(tc.a, "mds-a01", tc.b, "mds-b01")
+		if n := len(td.OnlyHere) + len(td.OnlyTwin); n != tc.diffs {
+			t.Errorf("%s: %d differences %+v", tc.name, n, td)
+		}
+	}
 }

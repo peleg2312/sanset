@@ -946,6 +946,12 @@ func (s *Snapshot) islGraph(ctx context.Context, d *down, fabrics map[string]boo
 	return g, true, nil
 }
 
+// unreadZoneSwitches lists the switches of a fabric whose zoneset no switch
+// reported. A fabric is site + letter (each site has its own A and B), so
+// fabric B read at one site leaves the other site's fabric B unknown.
+const unreadZoneSwitches = `SELECT s.name FROM switches s WHERE NOT EXISTS
+  (SELECT 1 FROM switches z WHERE z.site = s.site AND z.fabric = s.fabric AND z.zones_read = 1)`
+
 // impactUnknown counts the FC lanes SANset cannot judge for these kinds.
 func (s *Snapshot) impactUnknown(ctx context.Context, im *Impact, kinds map[string]bool, fabrics int, d *down) error {
 	fd := []string{}
@@ -968,11 +974,11 @@ func (s *Snapshot) impactUnknown(ctx context.Context, im *Impact, kinds map[stri
 		im.UnknownWhy = "zoning"
 		if !kinds["array"] && !kinds["arrayport"] && !kinds["director"] {
 			return s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
-WHERE h.fabric IN (SELECT fabric FROM switches GROUP BY fabric HAVING max(zones_read) = 0)
+WHERE h.switch IN (`+unreadZoneSwitches+`)
   AND h.fabric NOT IN (SELECT value FROM json_each(?))`, fabricsDown).Scan(&im.Unknown)
 		}
 		return s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
-WHERE h.fabric IN (SELECT fabric FROM switches GROUP BY fabric HAVING max(zones_read) = 0)`).Scan(&im.Unknown)
+WHERE h.switch IN (`+unreadZoneSwitches+`)`).Scan(&im.Unknown)
 	}
 	return nil
 }

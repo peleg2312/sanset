@@ -18,3 +18,27 @@ test("noisy neighbours quiet text names only present kinds", () => {
   assert.equal(neighboursQuiet({ powermax: true, powerflex: false, netapp: false, mds: true }), "Nothing to do. No shared port, director or ISL is busy and slowing others.");
   assert.equal(neighboursQuiet({ powermax: false, powerflex: true, netapp: false, mds: false }), "Nothing to do. No shared pool is busy and slowing others.");
 });
+
+test("no latency source: no All normal", async () => {
+  const { noLatency } = await import("../src/sitetext.ts");
+  assert.equal(noLatency(undefined), false); // not known yet: show everything
+  assert.equal(noLatency({ VMware: true, UCS: true }), true); // kuparashit and UCS only
+  assert.equal(noLatency({ VMware: true, Aria: true }), false);
+  assert.equal(noLatency({ PowerMax: true }), false);
+  assert.equal(noLatency({ VMware: true, MDS: true }), false);
+});
+
+test("replication says all healthy only when something was checked", async () => {
+  const { replicationQuiet } = await import("../src/sitetext.ts");
+  assert.deepEqual(replicationQuiet(true, false, 0), { head: "nothing read", body: "No SRDF pair or snapshot read yet." });
+  assert.deepEqual(replicationQuiet(true, true, 0), { head: "nothing read", body: "No SRDF pair, SnapMirror relationship or snapshot read yet." });
+  assert.deepEqual(replicationQuiet(true, false, 9), { head: "all healthy", body: "All in sync. Every SRDF pair is healthy and on time." });
+  assert.deepEqual(replicationQuiet(true, true, 9), { head: "all healthy", body: "All in sync. Every SRDF pair and SnapMirror is healthy and on time." });
+});
+
+test("advisory coverage rows only for kinds the site has", async () => {
+  const { coverageShown } = await import("../src/sitetext.ts");
+  const pmaxOnly = { PowerMax: true };
+  assert.deepEqual(["powermax", "ontap", "mds", "powerflex", "ucs", "esxi", "hba", "other"].filter((p) => coverageShown(p, pmaxOnly)), ["powermax", "other"]);
+  assert.equal(coverageShown("ontap", undefined), true);
+});

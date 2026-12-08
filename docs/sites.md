@@ -100,6 +100,12 @@ counts) can still be estate-wide.
   and `/api/ocp/pvs`, `/api/summary` (counts for the site), `/api/estate`
   (slow VMs, causes, arrays and groups of the site; slow total is the sum of
   the kept causes).
+  A cause that spans sites (one fabric cause for slow drain at both sites)
+  counts and lists only the site's slow VMs; the slow total is every slow VM
+  of the site's vCenters, so the sites add up to all sites.
+  `/api/problems` and `/api/health/scores`: the site's arrays, systems,
+  switches and the hosts of its vCenters.
+- The URL keeps `?site=` on every page while a site is chosen.
 
 ## Pages
 

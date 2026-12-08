@@ -66,6 +66,9 @@ type capOverview struct {
 	DatastoreBytes    int64
 	Warn              int
 	Errors            []string `json:",omitempty"`
+	// NoTrend: pools with no runway yet (too new or old numbers), so "0
+	// full within N days" is not read as "none will fill".
+	NoTrend int `json:",omitempty"`
 }
 
 func (s *Server) capFindRoutes(mux *http.ServeMux) {
@@ -376,7 +379,9 @@ func findCap(ix *capIndex, qv map[string][]string, p topology.Page) capFindResp 
 		warn = 90
 	}
 	resp := capFindResp{Kinds: map[string]int{}, Errors: ix.errors}
-	rows := make([]CapRow, 0, 256)
+	// Pointers into the index: sorting 13k rows by value (CapRow is ~200
+	// bytes, a stable sort moves each many times) took 80 ms per request.
+	rows := make([]*CapRow, 0, 256)
 	for i := range ix.rows {
 		r := &ix.rows[i]
 		if (platform != "" && r.Platform != platform) || (array != "" && r.Array != array) || (vc != "" && r.VC != vc) ||
@@ -387,7 +392,7 @@ func findCap(ix *capIndex, qv map[string][]string, p topology.Page) capFindResp 
 		if len(kinds) > 0 && !kinds[r.Kind] {
 			continue
 		}
-		rows = append(rows, *r)
+		rows = append(rows, r)
 	}
 	if len(kinds) == 0 {
 		rows = dropSolePools(rows)
@@ -395,17 +400,21 @@ func findCap(ix *capIndex, qv map[string][]string, p topology.Page) capFindResp 
 	if p.Sort == "" && len(words) > 0 {
 		// A search without a chosen order: best name matches first, then bigger objects first (array, pool, ...).
 		q := strings.ToLower(get("q"))
-		sortCap(rows, "days")
-		slices.SortStableFunc(rows, func(a, b CapRow) int {
-			return cmp.Or(cmp.Compare(matchRank(a.Name, q), matchRank(b.Name, q)), cmp.Compare(capKindOrder[a.Kind], capKindOrder[b.Kind]))
+		sortCapPtr(rows, "days")
+		rank := make(map[*CapRow]int, len(rows))
+		for _, r := range rows {
+			rank[r] = matchRank(r.Name, q)
+		}
+		slices.SortStableFunc(rows, func(a, b *CapRow) int {
+			return cmp.Or(cmp.Compare(rank[a], rank[b]), cmp.Compare(capKindOrder[a.Kind], capKindOrder[b.Kind]))
 		})
 	} else {
-		sortCap(rows, p.Sort)
+		sortCapPtr(rows, p.Sort)
 	}
 	resp.Total = len(rows)
-	resp.Rows = cut(rows, p)
-	if resp.Rows == nil {
-		resp.Rows = []CapRow{}
+	resp.Rows = []CapRow{}
+	for _, r := range cut(rows, p) {
+		resp.Rows = append(resp.Rows, *r)
 	}
 	return resp
 }
@@ -413,7 +422,7 @@ func findCap(ix *capIndex, qv map[string][]string, p topology.Page) capFindResp 
 // dropSolePools: with no kind picked, an array with one pool (a PowerMax
 // with only SRP_1) would list twice with the same numbers, as the array and
 // as its pool. The pool row goes when its array row is in the list too.
-func dropSolePools(rows []CapRow) []CapRow {
+func dropSolePools(rows []*CapRow) []*CapRow {
 	type ak struct{ platform, array string }
 	sole := map[ak]bool{}
 	for _, r := range rows {
@@ -424,7 +433,7 @@ func dropSolePools(rows []CapRow) []CapRow {
 	if len(sole) == 0 {
 		return rows
 	}
-	return slices.DeleteFunc(rows, func(r CapRow) bool { return r.Kind == "pool" && sole[ak{r.Platform, r.Array}] })
+	return slices.DeleteFunc(rows, func(r *CapRow) bool { return r.Kind == "pool" && sole[ak{r.Platform, r.Array}] })
 }
 
 var capKindOrder = map[string]int{"array": 0, "pool": 1, "dscluster": 2, "owner": 3, "group": 4, "datastore": 5}
@@ -432,6 +441,19 @@ var capKindOrder = map[string]int{"array": 0, "pool": 1, "dscluster": 2, "owner"
 // sortCap: days (soonest full first, the default), pct, used, free, size, growth, count, vms, holds, name, kind, array.
 // "-" before a key reverses it; empty values always go last.
 func sortCap(rows []CapRow, sort string) {
+	ptrs := make([]*CapRow, len(rows))
+	for i := range rows {
+		ptrs[i] = &rows[i]
+	}
+	sortCapPtr(ptrs, sort)
+	sorted := make([]CapRow, len(rows))
+	for i, r := range ptrs {
+		sorted[i] = *r
+	}
+	copy(rows, sorted)
+}
+
+func sortCapPtr(rows []*CapRow, sort string) {
 	if sort == "" {
 		sort = "days"
 	}
@@ -450,7 +472,7 @@ func sortCap(rows []CapRow, sort string) {
 		}
 		return c
 	}
-	slices.SortStableFunc(rows, func(a, b CapRow) int {
+	slices.SortStableFunc(rows, func(a, b *CapRow) int {
 		var c int
 		switch key {
 		case "pct":
@@ -499,7 +521,7 @@ func matchRank(name, q string) int {
 	return 3
 }
 
-func holds(r CapRow) int64 {
+func holds(r *CapRow) int64 {
 	switch r.Kind {
 	case "datastore", "dscluster":
 		return int64(r.VMs)
@@ -525,6 +547,9 @@ func capOverviewOf(ix *capIndex, warn int) capOverview {
 			}
 			if r.DaysLeft != nil && *r.DaysLeft < float64(warn) {
 				o.Soon = append(o.Soon, r)
+			}
+			if r.Trend != "" {
+				o.NoTrend++
 			}
 			if r.Pct != nil && *r.Pct >= 0.9 {
 				o.Full++

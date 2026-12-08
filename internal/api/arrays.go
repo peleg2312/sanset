@@ -82,7 +82,7 @@ type ArrayPortRow struct {
 
 // ArrayCluster is one compute cluster that uses the array.
 type ArrayCluster struct {
-	Cluster     string
+	VC, Cluster string // cluster names repeat across vCenters
 	Hosts, LUNs int
 }
 
@@ -728,12 +728,13 @@ func arrayPage(set *arraySet, row ArrayRow, det *topology.ArrayDetail) *ArrayPag
 		})
 	}
 	// Hosts and clusters.
-	cl := map[string]*ArrayCluster{}
+	cl := map[[2]string]*ArrayCluster{}
 	for _, h := range det.Hosts {
-		c := cl[h.Cluster]
+		k := [2]string{h.VC, h.Cluster}
+		c := cl[k]
 		if c == nil {
-			c = &ArrayCluster{Cluster: h.Cluster}
-			cl[h.Cluster] = c
+			c = &ArrayCluster{VC: h.VC, Cluster: h.Cluster}
+			cl[k] = c
 		}
 		c.Hosts++
 		c.LUNs = max(c.LUNs, h.LUNs)
@@ -742,7 +743,7 @@ func arrayPage(set *arraySet, row ArrayRow, det *topology.ArrayDetail) *ArrayPag
 		p.Clusters = append(p.Clusters, *c)
 	}
 	slices.SortFunc(p.Clusters, func(a, b ArrayCluster) int {
-		return cmp.Or(cmp.Compare(b.Hosts, a.Hosts), cmp.Compare(a.Cluster, b.Cluster))
+		return cmp.Or(cmp.Compare(b.Hosts, a.Hosts), cmp.Compare(a.Cluster, b.Cluster), cmp.Compare(a.VC, b.VC))
 	})
 	p.HostsTotal = len(det.Hosts)
 	p.Hosts = det.Hosts

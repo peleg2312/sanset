@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
@@ -124,5 +125,20 @@ func TestArrays(t *testing.T) {
 	}
 	if code := get(t, h, "/api/arrays/nope", nil); code != 404 {
 		t.Errorf("unknown array: %d", code)
+	}
+}
+
+// Cluster names repeat across vCenters: the Hosts tab keeps them apart.
+func TestArrayPageClustersByVCenter(t *testing.T) {
+	set := &arraySet{pools: map[string][]Pool{}, repl: map[string][]ReplItem{}, health: map[string]*HealthScore{}}
+	det := &topology.ArrayDetail{Hosts: []topology.ArrayHost{
+		{VC: "vc-a", Host: "esx1", Cluster: "CL-1", LUNs: 3},
+		{VC: "vc-a", Host: "esx2", Cluster: "CL-1", LUNs: 2},
+		{VC: "vc-b", Host: "esx1", Cluster: "CL-1", LUNs: 5},
+	}}
+	p := arrayPage(set, ArrayRow{ArrayInv: topology.ArrayInv{Platform: topology.PlatPowerMax, Name: "000120000001"}}, det)
+	want := []ArrayCluster{{VC: "vc-a", Cluster: "CL-1", Hosts: 2, LUNs: 3}, {VC: "vc-b", Cluster: "CL-1", Hosts: 1, LUNs: 5}}
+	if !slices.Equal(p.Clusters, want) {
+		t.Errorf("clusters %+v, want %+v", p.Clusters, want)
 	}
 }

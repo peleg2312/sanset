@@ -28,6 +28,16 @@ const pmLun = await first("/api/luns?limit=1&kind=datastore&q=naa.6000097", (j) 
 const sw = await first("/api/fabric", (j) => j.Switches[0]);
 const check = await first("/api/checks", (j) => (j.Checks || []).find((c) => c.Findings > 0) || j.Checks?.[0]);
 const e = encodeURIComponent;
+// Added round 5: objects for the routes added since round 3.
+const fi = await first("/api/fabric", (j) => j.FIs?.[0]);
+const inc = await first("/api/incidents?limit=1", (j) => j.Incidents?.[0]?.ID);
+const arrays = await first("/api/arrays", (j) => j.Arrays || []);
+const arrayOf = (pl) => (arrays || []).find((a) => a.Platform === pl);
+const flow = await first("/api/flows?limit=1", (j) => j.Rows?.[0]);
+const sg = await first("/api/capacity/groups?limit=1", (j) => j.Rows?.[0]);
+const pv = await first("/api/ocp/pvs?limit=50", (j) => j.Rows || []);
+const pfPV = (pv || []).find((r) => r.PFSystem && r.PFVolume);
+const ontapPV = (pv || []).find((r) => r.ONTAPVolume);
 
 // [type expression, url]; types come from src/api.ts unless imported below.
 const cases = [
@@ -118,7 +128,57 @@ const cases = [
   ["{ Hits: Hit[] | null; More?: boolean; TookMs: number }", "/api/search?q=zzzz-no-such"],
   ["Page<Finding>", check ? `/api/checks/${e(check.ID)}?q=zzzz-no-such` : ""],
   ["Impact", `/api/impact?kind=fabric&value=A`],
-  ["Impact", `/api/impact?kind=fi&value=A`],
+  ["Impact", fi ? `/api/impact?kind=fi&value=${e(fi.Domain + "/" + fi.Side)}` : ""],
+  // Routes added since round 3 (pages, data/*.ts; local page types via the module aliases below).
+  ["ArraysResp", "/api/arrays"],
+  ...["powermax", "powerflex", "ontap"].map((pl) => ["ArrayPageResp", arrayOf(pl) ? `/api/arrays/${e(arrayOf(pl).Name)}` : ""]),
+  ["AIActivity", "/api/ai/activity?limit=200"],
+  ["InvList", "/api/investigations"],
+  ["brain.BrainView", "/api/brain"],
+  ["{ Kinds: Partial<Record<live.LiveKind, string>> | null }", "/api/brain/live"],
+  ["notes.Related", "/api/brain/related?q=powermax&limit=5"],
+  ["CapFind", "/api/capacity/find?limit=50"],
+  ["CapFind", "/api/capacity/find?q=zzzz-no-such"],
+  ["CapOverview", "/api/capacity/overview?window=30d"],
+  ["Page<GroupCap>", "/api/capacity/groups?limit=200"],
+  ["Page<GroupCap>", "/api/capacity/groups?q=zzzz-no-such"],
+  ["Page<OwnerCap>", "/api/capacity/owners?limit=200"],
+  ["Expiries", "/api/expiries"],
+  ["Expiries", "/api/expiries?all=1"],
+  ["PlanList", "/api/plans"],
+  ["ProtResp", "/api/protection?limit=50"],
+  ["ProtResp", "/api/protection?owner=zzzz-no-such"],
+  ["TriageResp", "/api/triage"],
+  ["RolloutsResp", "/api/rollouts"],
+  ["WIOption[]", "/api/whatif/options?q=db0&limit=6"],
+  ["WhatIfExample[]", "/api/whatif/examples"],
+  ["fab.FlowsBrief", "/api/flows?switch=mds-a01&show=all&limit=25"],
+  ["fab.FlowsBrief", "/api/flows?switch=zzzz-no-such&limit=1"],
+  ["{ Rows: flows.ITLRow[] | null; Note: string }", flow ? `/api/flows/luns?switch=${e(flow.Switch)}&fabric=${e(flow.Fabric)}&side=${e(flow.Side)}&port=${e(flow.Port)}&vsan=${flow.VSAN}&initiator=${e(flow.Initiator.FCID)}` : ""],
+  ["IncidentDetail", inc ? `/api/incidents/${e(inc)}` : ""],
+  ["mem.NotesResp", `/api/memory/notes?object=${e("vm:" + vm.VC + "/" + vm.Name)}`],
+  ["mem.Similar", inc ? `/api/memory/similar?incident=${e(inc)}&limit=5` : ""],
+  ["mem.Similar", `/api/memory/similar?vm=${e(vm.VC + "/" + vm.Name)}&limit=5`],
+  ["{ Runbooks: mem.RunbookRow[]; Model: boolean; Records: number; Closed: number; Where: string }", "/api/memory"],
+  ["events.EventsResp", "/api/events?limit=200"],
+  ["events.EventsResp", "/api/events?switch=mds-a01&limit=50"],
+  ["events.PatternsResp", "/api/events/patterns"],
+  ["settings.Settings", "/api/settings"],
+  ["{ copies: metrics.Copy[]; error?: string; sample?: boolean }", "/api/settings/metrics/stats"],
+  ["sites.SiteObject[]", "/api/sites/objects"],
+  ["SitesResp", "/api/sites"],
+  ["Me", "/api/me"],
+  ["swcfg.SwitchConfigResp", sw ? `/api/fabric/${e(sw.Name)}/config` : ""],
+  ["CongestionResp", sw ? `/api/fabric/congestion?switch=${e(sw.Name)}` : ""],
+  ["{ Points: lun.DevicePoint[] | null }", pmLun ? `/api/luns/${e(pmLun.NAA)}/device-latency` : ""],
+  ["Latency", pmLun ? `/api/luns/${e(pmLun.NAA)}/latency?range=1h` : ""],
+  ["adv.Resp", "/api/advisories"],
+  ["ransom.Resp", "/api/ransomware"],
+  ["cfgcmp.Resp", "/api/config-compare"],
+  ["Record<string, VMStat>", `/api/vmstats?slim=1&vm=${e(vm.VC + "/" + vm.Name)}`],
+  ["Record<string, VMStat>", sg ? `/api/groupstats?slim=1&g=${e(sg.Array + "/" + sg.Group)}` : ""],
+  ["Record<string, VMStat>", pfPV ? `/api/pflexstats?slim=1&v=${e(pfPV.PFSystem + "/" + pfPV.PFVolume)}` : ""],
+  ["Record<string, VMStat>", ontapPV ? `/api/ontapstats?slim=1&v=${e(ontapPV.ONTAPVolume)}` : ""],
 ].filter(([, u]) => u);
 
 // Keep a JSON answer small but keep its variety: of an array, the items that
@@ -157,9 +217,17 @@ src += `import type { FlowsResp } from "../src/pages/FlowsPage";\n`;
 src += `import type { Cluster as VmCluster } from "../src/pages/VmList";\n`;
 src += `import type { ArrayGroup as LunArrayGroup, OntapVol } from "../src/pages/LunList";\n`;
 src += `import type { Upgrade } from "../src/pages/SettingsUpgrade";\n`;
+// Page-local types (module alias.Type): import type * as alias.
+const mods = {
+  brain: "pages/SettingsBrain", live: "components/LiveCheck", notes: "components/TeamNotes", fab: "pages/FabricPage",
+  flows: "pages/FlowsPage", mem: "components/Memory", settings: "pages/SettingsPage", metrics: "pages/SettingsMetrics",
+  sites: "pages/SettingsSites", swcfg: "pages/SwitchConfig", lun: "pages/LunPage", adv: "pages/AdvisoriesPage",
+  ransom: "pages/RansomwarePage", cfgcmp: "pages/SwitchConfigsPage", events: "events",
+};
+for (const [a, m] of Object.entries(mods)) src += `import type * as ${a} from "../src/${m}";\n`;
 const local = new Set(["Outliers", "Contention", "Shared", "FabricHealth", "FlowsResp", "VmCluster", "LunArrayGroup", "OntapVol", "Upgrade"]);
 // Type names (not field names, which are followed by ":") come from api.ts.
-const qual = (t) => t.replace(/\b([A-Z][A-Za-z]+)\b(?!\??:)/g, (m) => (local.has(m) || m === "Record" ? m : `A.${m}`));
+const qual = (t) => t.replace(/(?<![\w.])([A-Z][A-Za-z]+)\b(?!\??:)/g, (m) => (local.has(m) || m === "Record" || m === "Partial" ? m : `A.${m}`));
 const lines = [];
 let skipped = [];
 for (const [type, url] of cases) {

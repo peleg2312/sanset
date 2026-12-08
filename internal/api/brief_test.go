@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -254,5 +255,25 @@ func TestBriefWriteOnlyCauses(t *testing.T) {
 	if len(b.Broke) != 2 || b.Broke[0].Text != "PowerMax 0702 cache write pending 82%, writes slow, 30 VMs slow" ||
 		b.Broke[1].Text != "SRDF/S RDF group 11 on PowerMax 0412 to 0999, remote write time 4.2 ms, 4 VMs slow" {
 		t.Fatalf("broke: %+v", b.Broke)
+	}
+}
+
+// Many sources with no pull recorded (a fresh install, or no vmagent scraping
+// the collector) are one line, after the stale ones; the count is kept.
+func TestBriefNotReportedFolds(t *testing.T) {
+	last := int64(1_700_000_000)
+	srcs := []SourceAge{{Type: "unisphere", Name: "unis04", Label: "Unisphere", Stale: true, LastSuccess: &last}}
+	for i := range 45 {
+		srcs = append(srcs, SourceAge{Type: "mds", Label: "MDS", Name: fmt.Sprintf("mds-%02d", i)})
+	}
+	got, n := briefStaleN(&briefIn{fresh: &freshnessResp{Sources: srcs}})
+	if n != 2 || len(got) != 2 || got[0].Text != "Unisphere unis04 stale" || got[1].Text != "45 sources have not reported yet" ||
+		got[1].Level != "warn" || got[1].Link != "/sources?status=unknown" {
+		t.Fatalf("%d %+v", n, got)
+	}
+	// Two still name themselves.
+	got, n = briefStaleN(&briefIn{fresh: &freshnessResp{Sources: srcs[:3]}})
+	if n != 3 || got[1].Text != "MDS mds-00 has not reported yet" || got[2].Text != "MDS mds-01 has not reported yet" {
+		t.Fatalf("%d %+v", n, got)
 	}
 }

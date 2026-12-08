@@ -4,6 +4,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, type Cause, type Estate, type ExpiryItem, type Expiries, type IncidentRow, type IncidentsResp, type Present, type Problem, type Problems, type SourceStatus, type Sources, type Summary } from "../api";
 import { has, storage } from "./present";
+import { ownIncidents } from "../openincidents";
 
 // Topology issues that are open problems (one row per kind); the rest are inventory risks.
 export const issueProblems = ["hba_not_logged_in", "single_fabric", "hba_not_zoned"] as const;
@@ -21,7 +22,7 @@ export type OpenParts = {
   sources: SourceStatus[];
   expiries: ExpiryItem[];
   crit: Problem[];
-  /** Open incidents that are not only a root cause already listed. */
+  /** Open incidents that hold no root cause (one that does is that cause's row: openincidents.ts). */
   incidents: IncidentRow[];
   total: number;
 };
@@ -39,7 +40,7 @@ export function openParts({ e, iss, src, crit, exp, incs }: OpenInputs): OpenPar
   const sources = (src?.Sources ?? []).filter((x) => x.Status === "late" || x.Status === "failing");
   const expiries = (exp?.Items ?? []).filter((x) => x.Level === "crit" || x.Level === "warn");
   const critP = crit?.Problems ?? [];
-  const incidents = (incs?.Incidents ?? []).filter((r) => r.Open && !Object.keys(r.Sources ?? {}).every((k) => k === "rootcause"));
+  const incidents = ownIncidents(incs?.Incidents ?? [], !!e);
   const hostRow = hostSide.length > 0 || (e?.HostSideHosts ?? 0) > 0 ? 1 : 0;
   const total = causes.length + unlisted + hostRow + issues.length + sources.length + expiries.length + critP.length + incidents.length;
   return { causes, muted, unlisted, hostSide, issues, sources, expiries, crit: critP, incidents, total };
@@ -52,7 +53,8 @@ export function useOpenProblems(present: Present | undefined) {
   const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), refetchInterval: 60_000, retry: false });
   const crit = useQuery({ queryKey: ["problems"], queryFn: ({ signal }) => api<Problems>("/api/problems", signal), refetchInterval: 60_000, retry: false });
   const exp = useQuery({ queryKey: ["expiries"], queryFn: ({ signal }) => api<Expiries>("/api/expiries", signal), retry: false, refetchInterval: 600_000 });
-  const inc = useQuery({ queryKey: ["incidents", "home"], queryFn: ({ signal }) => api<IncidentsResp>("/api/incidents?since=24h&limit=20", signal), retry: false, refetchInterval: 60_000 });
+  // Open first, then newest: 20 left out the older open ones (a zone incident of 68 signals on a bad day).
+  const inc = useQuery({ queryKey: ["incidents", "home"], queryFn: ({ signal }) => api<IncidentsResp>("/api/incidents?since=24h&limit=100", signal), retry: false, refetchInterval: 60_000 });
   const incs = incidentsFor(inc.data, present);
   const parts = openParts({ e: est.data, iss: sum.data?.Summary.Issues ?? {}, src: src.data, crit: crit.data, exp: exp.data, incs });
   return { sum, est, src, crit, exp, inc, incs, parts };

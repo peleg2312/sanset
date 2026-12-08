@@ -126,9 +126,29 @@ func StallCount(c map[string]int) int {
 func Devices(evs []Event) []DeviceRow {
 	idx := map[[4]string]int{}
 	var out []DeviceRow
+	// A vobd "path ... is dead" line names the path, not the device: take the
+	// device from the host's other lines for that path when there is just one,
+	// so one path is one row.
+	pathNAA := map[[2]string]string{}
+	for _, e := range evs {
+		if e.Src != SrcESXi || e.Path == "" || e.NAA == "" {
+			continue
+		}
+		k := [2]string{ShortHost(e.Host), e.Path}
+		if n, ok := pathNAA[k]; !ok {
+			pathNAA[k] = e.NAA
+		} else if n != e.NAA {
+			pathNAA[k] = "-" // two devices on one runtime name in the window: leave it
+		}
+	}
 	for _, e := range evs { // newest first
 		if e.Src != SrcESXi {
 			continue
+		}
+		if e.NAA == "" && e.Path != "" {
+			if n := pathNAA[[2]string{ShortHost(e.Host), e.Path}]; n != "" && n != "-" {
+				e.NAA = n
+			}
 		}
 		k := [4]string{ShortHost(e.Host), e.NAA, e.Path, e.Datastore}
 		i, ok := idx[k]

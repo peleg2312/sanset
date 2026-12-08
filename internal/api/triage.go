@@ -493,19 +493,24 @@ func pruneTriage(t *config.Triage, now time.Time) {
 	}
 }
 
-// normTime takes RFC 3339, "YYYY-MM-DDTHH:MM" (a datetime-local input, UTC)
-// or a date (the start, or with end the end, of that day UTC).
-func normTime(v string, end bool) string {
+// normTime takes RFC 3339, "YYYY-MM-DDTHH:MM" (site time) or a date (the
+// start, or with end the end, of that day in site time: TZ, Helm
+// global.timeZone). A date read as UTC made "snooze until Dec 20" last
+// until 02:00 on Dec 21 in Israel.
+func normTime(v string, end bool) string { return normTimeIn(v, end, time.Local) }
+
+func normTimeIn(v string, end bool, loc *time.Location) string {
 	v = strings.TrimSpace(v)
 	if t, err := time.Parse(time.RFC3339, v); err == nil {
 		return t.UTC().Format(time.RFC3339)
 	}
-	if t, err := time.Parse("2006-01-02T15:04", v); err == nil {
+	if t, err := time.ParseInLocation("2006-01-02T15:04", v, loc); err == nil {
 		return t.UTC().Format(time.RFC3339)
 	}
-	if t, err := time.Parse("2006-01-02", v); err == nil {
+	if t, err := time.ParseInLocation("2006-01-02", v, loc); err == nil {
 		if end {
-			t = t.Add(24*time.Hour - time.Second)
+			// The next midnight (23 or 25 hours on a DST change day), less a second.
+			t = t.AddDate(0, 0, 1).Add(-time.Second)
 		}
 		return t.UTC().Format(time.RFC3339)
 	}

@@ -9,9 +9,9 @@ type Off = { switch: string; missing: string[]; extra: string[] };
 type Rule = { rule: { name: string; match: string; fabric?: string }; switches: number; agree: number; ref: string; off: Off[] };
 type Twin = { A: string; B: string; Differences: number; OnlyA: string[]; OnlyB: string[] };
 type Row = { Switch: string; Day: string; Summary: string; Added: number; Removed: number };
-type Resp = { Available: boolean; Switches: number; Rules: Rule[]; Twins: Twin[]; Changes: Row[]; Defaults: boolean };
+export type Resp = { Available: boolean; Switches: number; Rules: Rule[]; Twins: Twin[]; Changes: Row[]; Defaults: boolean };
 
-const sw = (n: string) => <Link to={`/fabric/${enc(n)}#config`}>{n}</Link>;
+const sw = (n: string) => <Link to={`/fabric/${enc(n)}?tab=changes`}>{n}</Link>;
 
 // Every switch's config backup at once: golden rules, fabric twins, last week's changes.
 export function SwitchConfigsPage() {
@@ -26,7 +26,7 @@ export function SwitchConfigsPage() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Switch configs<small>{d.Available ? `${num(d.Switches)} switches, ${bad ? `${num(bad)} golden rule${bad > 1 ? "s" : ""} not met` : "golden rules met"}` : "no backup yet"}</small></h1><Purpose /></div>
+        <div><h1>Switch configs<small>{d.Available ? `${num(d.Switches)} switches, ${bad ? `${num(bad)} golden rule${bad > 1 ? "s" : ""} not met` : "golden rules met"}` : "no backup yet"}</small></h1><Purpose everySite /></div>
       </div>
       {!d.Available ? <div className="pn"><div className="pb note">No running-config copy yet. The collector reads one per switch per day (01:00-03:00 UTC).</div></div> : (
         <>
@@ -73,7 +73,7 @@ export function SwitchConfigsPage() {
                   {d.Changes.map((c) => (
                     <tr key={c.Switch + c.Day}>
                       <td className="scp-nw">{c.Day}</td>
-                      <td><Link to={`/fabric/${enc(c.Switch)}?cfg=${c.Day}#config`}>{c.Switch}</Link></td>
+                      <td><Link to={`/fabric/${enc(c.Switch)}?tab=changes&cfg=${c.Day}`}>{c.Switch}</Link></td>
                       <td>{c.Summary}</td>
                       <td className="r scp-nw"><span className="cfg-add">+{num(c.Added)}</span> <span className="cfg-del">−{num(c.Removed)}</span></td>
                     </tr>

@@ -131,6 +131,7 @@ type Server struct {
 	// estate-wide VM metric maps for sorting the VM list by latency or IOPS
 	vmMetricCache cache[map[string]float64]
 	vmStatsCache  cache[map[string]VMStat] // /api/vmstats answers per asked VM set (estate.go)
+	grpStatsCache cache[map[string]VMStat] // /api/groupstats answers per asked group set (estate.go)
 	vmSortCache   cache[[]topology.VMKey]  // VM names in metric order, per filter
 	lunSortCache  cache[[]topology.LUNKey]
 	lunListCache  cache[any]                  // LUN list pages by name, kind, hosts or slow-group rank, per filter
@@ -192,6 +193,7 @@ type Server struct {
 	// snapshot and VM latency answer (outliers.go peerGroupsFor).
 	peers   peerMemo
 	warmReq chan struct{} // a warm pass now (settings changed); see warmSoon
+	warmed  atomic.Bool   // the first warm pass has ended (/readyz)
 	inner   http.Handler  // the routes without sign-in, for Warm
 	// WarmParallel is how many warm URLs load at once (0: 3). See warm.go.
 	WarmParallel int
@@ -252,6 +254,22 @@ func (s *Server) Handler() http.Handler {
 		// must serve a snapshot it built for (docs/upgrades.md, Health).
 		sha, loaded := s.Snaps.Info()
 		fmt.Fprintf(w, "ok version=%s topology_schema=%d snapshot_schema=%d snapshot=%s loaded=%s\n", vi["version"], vi["topology_schema"], vi["snapshot_schema"], short(sha), loaded.UTC().Format(time.RFC3339))
+	})
+	// /readyz is the pod's readiness (deploy/helm api.yaml): a snapshot is
+	// loaded and the first warm pass has ended, or readyWarmMax has passed
+	// since the snapshot came in. Without the wait a new pod (upgrade,
+	// restart) took traffic with every cache empty: Home's first answers
+	// took 10-25 s on the full-scale test estate while the warm pass ran.
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := s.Snaps.Get(); err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		if _, loaded := s.Snaps.Info(); !s.warmed.Load() && time.Since(loaded) < readyWarmMax {
+			http.Error(w, "warming the first answers", http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprintln(w, "ok")
 	})
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		metrics.WritePrometheus(w)

@@ -26,6 +26,9 @@ type scriptModel struct {
 	report map[string]any
 	saw    []string // what each tool answered
 	prompt string
+	// before, when set, runs after the tool calls and before the report
+	// is sent (it may change report, knowing what the tools answered).
+	before func(m *scriptModel)
 }
 
 func (m *scriptModel) Name() string { return "script" }
@@ -42,6 +45,9 @@ func (m *scriptModel) Agent(ctx context.Context, system string, turns []ChatTurn
 	for _, c := range m.calls {
 		out, _ := run(ctx, c.name, c.args)
 		m.saw = append(m.saw, out)
+	}
+	if m.before != nil {
+		m.before(m)
 	}
 	out, isErr := run(ctx, "finish_investigation", m.report)
 	if isErr {
@@ -284,6 +290,20 @@ func TestInvestigationsDemo(t *testing.T) {
 			"next_steps": []any{"Ask who ran a backup on SG_ORA_RAC."},
 		},
 	}
+	// The made-up number must be one the evidence does not hold. The tools
+	// answer thousands of numbers that change with the clock (port use 0.63
+	// at 23:00 supported "63%"), so: two decimals (only an evidence number
+	// within 0.005 holds it), and one the answers so far lack.
+	madeUp := ""
+	m.before = func(m *scriptModel) {
+		ev := append([]string{m.prompt}, m.saw...)
+		for n := 63; n < 100 && madeUp == ""; n++ {
+			if s := fmt.Sprintf("Fabric ports show %d.37%% TxWait.", n); len(inv.Check(s, ev)) > 0 {
+				madeUp = fmt.Sprintf("%d.37%%", n)
+				m.report["summary"] = "The array front end is the cause. " + s
+			}
+		}
+	}
 	srv.AI = NewAssistant(m)
 	y := wait(post(`{"Text":"ora-prod-db71 slow"}`))
 	if y.Model != "script" || y.Calls != 2 || y.ModelErr != "" {
@@ -292,7 +312,10 @@ func TestInvestigationsDemo(t *testing.T) {
 	if !strings.Contains(y.LeadingCause, "000197900412") || y.Confidence != "high" {
 		t.Errorf("lead %q %s", y.LeadingCause, y.Confidence)
 	}
-	if strings.Contains(y.Summary, "63%") || !strings.Contains(y.Summary, "front end") {
+	if madeUp == "" {
+		t.Fatal("every percentage tried is in the evidence")
+	}
+	if strings.Contains(y.Summary, madeUp) || !strings.Contains(y.Summary, "front end") {
 		t.Errorf("summary kept a made-up number: %q", y.Summary)
 	}
 	var h3 *inv.Hypothesis

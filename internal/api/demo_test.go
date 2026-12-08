@@ -593,6 +593,18 @@ func TestDemoDiagnosis(t *testing.T) {
 		for _, hp := range d.Hops {
 			flows = flows || hp.Key == "flows"
 		}
+		// Switch port rows open the switch at that port; flow rows open the
+		// flows page on this HBA and switch (not the whole estate's flows).
+		for _, hp := range d.Hops {
+			for _, it := range hp.Items {
+				if (hp.Key == "host-port" || hp.Key == "array-port") && !strings.Contains(it.Link, "?port=") {
+					t.Errorf("%s: %s %q links %q, not its port", sc.VM, hp.Key, it.Name, it.Link)
+				}
+				if hp.Key == "flows" && (!strings.Contains(it.Link, "switch=") || !strings.Contains(it.Link, "q=")) {
+					t.Errorf("%s: flow %q links %q, not its HBA's flows", sc.VM, it.Name, it.Link)
+				}
+			}
+		}
 		if !flows && sc.VM == "ora-prod-db71" { // the others may sit on the switches without analytics
 			t.Errorf("%s: no SAN Analytics flows hop (%v)", sc.VM, d.NotCollected)
 		}

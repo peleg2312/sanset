@@ -403,19 +403,25 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 		vsan             int
 		targets          []Target
 	}
+	// Zones read per fabric, and each switch's fabric. With sites every site
+	// has its own fabrics A and B (fabricDom): fabric A read at one site says
+	// nothing about fabric A at the other.
 	zonesRead := map[string]bool{}
-	zr, err := s.db.QueryContext(ctx, "SELECT fabric, max(zones_read) FROM switches GROUP BY fabric")
+	swFab := map[string]string{}
+	zr, err := s.db.QueryContext(ctx, "SELECT name, fabric, site, zones_read FROM switches")
 	if err != nil {
 		return err
 	}
 	for zr.Next() {
-		var f string
+		var name, f, site string
 		var r bool
-		if err := zr.Scan(&f, &r); err != nil {
+		if err := zr.Scan(&name, &f, &site, &r); err != nil {
 			zr.Close()
 			return err
 		}
-		zonesRead[f] = r
+		fd := fabricDom(site, f)
+		swFab[name] = fd
+		zonesRead[fd] = zonesRead[fd] || r
 	}
 	zr.Close()
 	done := map[string]*hop{}
@@ -466,7 +472,7 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 		}
 		r := &rows[i]
 		r.Fabric, r.Switch, r.SwitchPort, r.VSAN, r.Targets = h.fabric, h.sw, h.port, h.vsan, tg[r.WWPN]
-		r.ZonesRead = h.sw != "" && zonesRead[h.fabric]
+		r.ZonesRead = h.sw != "" && zonesRead[swFab[h.sw]]
 		r.FabricPolled = len(zonesRead) > 0
 		r.UCSDomain, r.FISide = h.domain, h.fi
 	}

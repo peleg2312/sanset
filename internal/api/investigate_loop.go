@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -201,18 +202,18 @@ func toolLink(name string, a map[string]any) string {
 	switch name {
 	case "vm", "diagnose_vm", "vm_latency":
 		if str("vcenter") != "" {
-			return "/vms/" + str("vcenter") + "/" + str("name")
+			return "/vms/" + url.PathEscape(str("vcenter")) + "/" + url.PathEscape(str("name"))
 		}
 	case "lun":
-		return "/luns/" + str("naa")
+		return "/luns/" + url.PathEscape(str("naa"))
 	case "recent_changes":
 		return "/history"
 	case "fabric_congestion":
-		return "/fabric/congestion"
+		return "/congestion" // under /fabric/ it opened a switch named "congestion": Not found
 	case "query_metrics":
 		return "/ask?q=" + strings.ReplaceAll(str("query"), " ", "%20")
 	case "incident":
-		return "/incidents/" + str("id")
+		return "/incidents/" + url.PathEscape(str("id"))
 	}
 	return ""
 }

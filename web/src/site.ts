@@ -63,8 +63,12 @@ export function useSite(): { site: string; setSite: (s: string) => void; sites: 
   const sites = (q.data ?? []).filter((s) => s.Name !== "");
   // A remembered site that is no longer configured is dropped, so no page asks for it.
   useEffect(() => {
-    if (q.data && site && !sites.some((s) => s.Name === site)) set("");
-  }, [q.data, site, sites]);
+    if (q.data && site && !sites.some((s) => s.Name === site)) {
+      set("");
+      // Answers already asked for with it were refused (400 unknown site): ask again.
+      void qc.resetQueries({ predicate: (x) => x.queryKey[0] !== "sites" });
+    }
+  }, [q.data, site, sites, qc]);
   const setSite = (s: string) => {
     if (s === getSite()) return;
     set(s);

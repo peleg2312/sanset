@@ -123,6 +123,12 @@ export function localDate(d: Date | string | number = new Date()): string {
   return bad(t) ? "" : `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
 }
 
+/** Tomorrow's calendar date in the browser's zone, YYYY-MM-DD (a date input's min). Not
+ *  Date.now() + 24 h through toISOString: that is the UTC date, today between 00:00 and 02:00 in Israel. */
+export function tomorrowDate(now: Date = new Date()): string {
+  return localDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 12));
+}
+
 /** The browser's IANA time zone ("Asia/Jerusalem"), "" when the browser does not say. */
 export function browserTimeZone(): string {
   try {
@@ -175,4 +181,9 @@ export function fmtDays(d: number | null | undefined): string {
   if (d < 1) return "<1 day";
   const n = Math.round(d);
   return `${num(n)} day${n === 1 ? "" : "s"}`;
+}
+
+/** "1 LUN", "2 LUNs": a list's plural label for a count (labels are plain English plurals ending in "s"). */
+export function countLabel(n: number, plural: string): string {
+  return n === 1 ? plural.replace(/s$/, "") : plural;
 }

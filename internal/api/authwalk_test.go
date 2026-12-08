@@ -98,7 +98,7 @@ func TestEveryAPIRouteNeedsSignIn(t *testing.T) {
 	// Outside /api/ only these may exist (and the UI files): health, metrics (docs/signin.md "Open").
 	slices.Sort(outside)
 	outside = slices.Compact(outside)
-	if want := []string{"/healthz", "/metrics"}; !slices.Equal(outside, want) {
+	if want := []string{"/healthz", "/metrics", "/readyz"}; !slices.Equal(outside, want) {
 		t.Errorf("routes outside /api/ (no sign-in): %v, want %v; put new routes under /api/", outside, want)
 	}
 	// /mcp has its own tokens.

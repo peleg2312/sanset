@@ -10,7 +10,7 @@ import { SortTh } from "../components/SortTh";
 import { Purpose } from "../components/Purpose";
 import { hasPlatform, usePresent } from "../components/present";
 import { setFilters } from "../components/urlState";
-import { noCopyText, replicationPurpose } from "../sitetext";
+import { noCopyText, replicationPurpose, replicationQuiet } from "../sitetext";
 
 const PAGE = 100;
 
@@ -51,7 +51,7 @@ function Tile({ title, c, on, click }: { title: string; c: ReplCount; on: boolea
   const bad = c.Crit + c.Warn;
   return (
     <button type="button" className={`kpi${c.Crit ? " crit" : c.Warn ? " warn" : ""}`} aria-pressed={on} onClick={click} title={on ? "Show all kinds" : `Show only ${title}`}>
-      <b>{bad ? num(bad) : "OK"}</b>
+      <b>{bad ? num(bad) : c.Total ? "OK" : "–"}</b>
       <div><span>{title}</span><small>{bad ? `${[c.Crit ? `${num(c.Crit)} critical` : "", c.Warn ? `${num(c.Warn)} warning` : ""].filter(Boolean).join(", ")} of ${num(c.Total)}` : `${num(c.Total)} checked`}</small></div>
     </button>
   );
@@ -126,10 +126,12 @@ export function ReplicationPage() {
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
   const bad = d.SRDF.Crit + d.SRDF.Warn + d.SnapMirror.Crit + d.SnapMirror.Warn + d.Snapshots.Crit + d.Snapshots.Warn;
+  // Nothing read (no topology yet, or no pair anywhere): not "all healthy".
+  const quiet = replicationQuiet(pmax, na, d.SRDF.Total + d.SnapMirror.Total + d.Snapshots.Total);
   return (
     <>
       <div className="st-head">
-        <div><h1>Replication<small>{bad ? `${num(bad)} problem${bad === 1 ? "" : "s"}` : "all healthy"}</small></h1><Purpose text={replicationPurpose(pmax, na)} /></div>
+        <div><h1>Replication<small>{bad ? `${num(bad)} problem${bad === 1 ? "" : "s"}` : quiet.head}</small></h1><Purpose text={replicationPurpose(pmax, na)} /></div>
         <details className="fz-how rp-how">
           <summary>What counts as a problem</summary>
           <ul className="fz-expl">
@@ -157,7 +159,7 @@ export function ReplicationPage() {
       </section>
       {!d.Items.length && (
         <section className="pn rp-empty">
-          <p>{all || text ? "Nothing matches." : `All in sync. Every ${[pmax && "SRDF pair", na && "SnapMirror"].filter(Boolean).join(" and ")} is healthy and on time.`}</p>
+          <p>{all || text ? "Nothing matches." : quiet.body}</p>
         </section>
       )}
       {kinds.map(({ kind: k, title, note }) => {

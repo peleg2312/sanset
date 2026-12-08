@@ -378,6 +378,11 @@ func rootCauses(in rcIn) *rcOut {
 		}
 		c := out.causes[ck]
 		c.Count++
+		if c.byVC == nil {
+			c.byVC = map[string]int{}
+		}
+		vc, _ := splitVMKey(ref)
+		c.byVC[vc]++
 		if len(c.VMs) < 12 {
 			c.VMs = append(c.VMs, ref)
 		}

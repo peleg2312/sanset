@@ -170,7 +170,7 @@ export function ReclaimPage() {
         <div><h1>Reclaim and risks<small title={all.known < all.n ? `Arrays report allocated space for ${num(all.known)} of ${num(all.n)} candidates` : undefined}>
           {all.known ? `${bytes(all.alloc)} back` : "Space back not reported"}{all.known && all.known < all.n ? ` (${num(all.known)} of ${num(all.n)} known)` : ""}
           {` · ${num(all.n)} candidates${all.b ? `, ${bytes(all.b)} provisioned` : ""} · ${num(all.safe)} safe now`}
-          {riskN > 0 && <> · <button type="button" className="linkish rc-jump" onClick={() => document.getElementById("risks")?.scrollIntoView({ behavior: smooth() })}>{num(riskN)} topology risk{riskN === 1 ? "" : "s"}</button></>}</small></h1><Purpose /></div>
+          {riskN > 0 && <> · <button type="button" className="linkish rc-jump" onClick={() => document.getElementById("risks")?.scrollIntoView({ behavior: smooth() })}>{num(riskN)} topology risk{riskN === 1 ? "" : "s"}</button></>}</small></h1><Purpose everySite /></div>
       </div>
       <div className="st-kpis">
         {kinds.map(([k, label]) => {

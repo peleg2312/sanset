@@ -12,7 +12,7 @@ import { ErrLine, Failed, Loading } from "../components/Status";
 import { capViews, GroupsView, OwnersView } from "./CapacityBreakdown";
 import { FindView } from "./CapacityFind";
 import { StaleNote } from "../components/Stale";
-import { Purpose } from "../components/Purpose";
+import { EverySite, Purpose } from "../components/Purpose";
 import { Select } from "../components/Select";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax SRPs"], ["ontap", "ONTAP aggregates"], ["powerflex", "PowerFlex pools"]];
@@ -195,6 +195,7 @@ export function CapacityPage() {
         </div>
       </div>
       <StaleNote types={["unisphere", "powerflex"]} />
+      {(view === "owners" || view === "groups") && <EverySite />}
       {view === "owners" ? <OwnersView /> : view === "groups" ? <GroupsView /> : view === "pools" ? <PoolsView /> : <FindView />}
     </>
   );
@@ -296,7 +297,7 @@ function PoolsView() {
             <div className="ph">
               <h2>Forecast<span className="count"><ArrayLink name={sel.Array} tab="capacity">{label(sel)}</ArrayLink> {sel.Name}
                 {/* What fills it: the volumes on this aggregate or pool, largest first (PowerMax shows its groups beside the chart). */}
-                {sel.Platform !== "powermax" && <> · <Link to={`${arrayHref(sel.Array, "volumes")}&${qs({ uq: sel.Name, usort: "-size" }).slice(1)}`} title={`Volumes on ${sel.Name}, largest first`}>what fills it</Link></>}
+                {sel.Platform !== "powermax" && <> · <Link to={`${arrayHref(sel.Array, "groups")}&${qs({ uq: sel.Name, usort: "-size" }).slice(1)}`} title={`Volumes on ${sel.Name}, largest first`}>what fills it</Link></>}
                 {" · "}<Link to={reclaimTo(sel)} title={`What could be reclaimed on ${label(sel)}`}>reclaim</Link></span></h2>
               <span className={sel.DaysLeft !== null && sel.DaysLeft < warn ? "crit" : "note"}>
                 {sel.Stale

@@ -246,7 +246,7 @@ func (s *Server) loadAdvEstate(ctx context.Context) (*advEstateSet, error) {
 		c := count[p]
 		n := notes[p]
 		if c[1] > 0 {
-			n = fmt.Sprintf("%d with no version yet. %s", c[1], n)
+			n = advNoVersionNote(c[1], n)
 		}
 		out.coverage = append(out.coverage, advCoverage{Product: p, Name: advisory.ProductName(p), Known: c[0], NoVersion: c[1], Note: n})
 	}
@@ -263,4 +263,10 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// advNoVersionNote: "18 with no version yet (from Harvest node_labels version)".
+// The source note starts lower case ("the gateway's ..."), so it is not a sentence of its own.
+func advNoVersionNote(n int, from string) string {
+	return fmt.Sprintf("%d with no version yet (source: %s)", n, from)
 }

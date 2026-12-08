@@ -24,6 +24,30 @@ the PR comment. `FULLSCALE=0` leaves out the estate; `KEEP_UP=1` leaves it runni
 the estate on slot 9 (`FULLSCALE_SLOT`), so a merge-queue run never stops or
 collides with an estate you started by hand on slot 0.
 
+## Tests and the clock
+
+No test may depend on when it runs (evening, midnight, the backup window,
+the weekend, Israel's DST days). The demo estate's traffic follows the
+local hour and weekday, and so do what-if, quiet windows, report days and
+investigation windows, so `internal/api` pins the local clock in
+`TestMain` (internal/testclock): every test there sees a working day at
+14:00. Go reads the clock without libc, so faketime does not work; the pin
+is a fixed time zone whose offset makes "now" that hour.
+
+Sweep the hours with the same test binary:
+
+    go test -c -o /tmp/api.test ./internal/api
+    cd internal/api && for c in 00:05 01:00 06:30 20:30 23:55 "Sat 11:00"; do
+      SANSET_TEST_CLOCK="$c" /tmp/api.test -test.run 'Demo|Estate|WhatIf|PlanGaps' | tail -1; done
+
+`SANSET_TEST_CLOCK=off` uses the machine's zone. A weekday is reached only
+within a day of today (UTC). Code with its own clock logic gets table tests
+at fixed times in Asia/Jerusalem (e.g. internal/investigate
+TestParseWindowClock: 23:30, 00:05, both DST change days). The UI tests run
+with `TZ=Asia/Jerusalem`; the wasm demo smoke takes a fake clock with
+`FAKE_NOW=2026-12-09T00:05:00+02:00 web/demo/smoke.sh` (web/demo/fakeclock.mjs
+shifts `Date`, which the Go wasm clock reads).
+
 ## Full-scale estate in about a minute
 
     scripts/fullscale.sh up            # make fullscale-up

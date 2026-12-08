@@ -211,24 +211,35 @@ func (x *exportRun) pools(ctx context.Context, emit func([]any) error) error {
 		return nil
 	}
 	x.notes = append(x.notes, v.Errors...)
-	tb := func(b float64) any { return math.Round(b/(1<<40)*100) / 100 }
+	for _, c := range capacityCaveats(v) {
+		x.notes = append(x.notes, "Pools capacity: "+c)
+	}
 	for _, p := range v.Pools {
-		var pct, sub, days any
-		if p.Total > 0 {
-			pct = round1(p.Used / p.Total * 100)
-		}
-		if p.Subscribed > 0 {
-			sub = tb(p.Subscribed)
-		}
-		if p.DaysLeft != nil {
-			days = math.Round(*p.DaysLeft)
-		}
-		if err := emit([]any{platformLabel[p.Platform], p.Array, p.Name, tb(p.Used), tb(p.Total), pct, sub,
-			round1(p.GrowthPerDay / (1 << 30)), days}); err != nil {
+		if err := emit(poolExportRow(p)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// poolExportRow is one Pools capacity row. A pool with under minTrendDays of
+// history has no growth yet: blank, not 0 (0 reads "not growing").
+func poolExportRow(p Pool) []any {
+	tb := func(b float64) any { return math.Round(b/(1<<40)*100) / 100 }
+	var pct, sub, growth, days any
+	if p.Total > 0 {
+		pct = round1(p.Used / p.Total * 100)
+	}
+	if p.Subscribed > 0 {
+		sub = tb(p.Subscribed)
+	}
+	if !p.New {
+		growth = round1(p.GrowthPerDay / (1 << 30))
+	}
+	if p.DaysLeft != nil {
+		days = math.Round(*p.DaysLeft)
+	}
+	return []any{platformLabel[p.Platform], p.Array, p.Name, tb(p.Used), tb(p.Total), pct, sub, growth, days}
 }
 
 // profileSrc is one platform's performance profile: mixSrc's metrics summed by key.

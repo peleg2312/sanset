@@ -131,7 +131,7 @@ export function EventsPage() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Events<small>{d.Configured ? `${num(d.RecentN)} storage events in the last ${d.Since}` : "off"}</small></h1><Purpose /></div>
+        <div><h1>Events<small>{d.Configured ? `${num(d.RecentN)} storage events in the last ${d.Since}` : "off"}</small></h1><Purpose everySite /></div>
       </div>
       {!d.Configured ? (
         <section className="pn">

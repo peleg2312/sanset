@@ -508,6 +508,9 @@ type Cause struct {
 	// Triage: acknowledged, assigned, snoozed or in maintenance (triage.go);
 	// set per answer, never in the cached estate.
 	Triage *TriageState `json:",omitempty"`
+	// byVC: slow VMs under this cause per vCenter, so a site's view counts
+	// only its own (a fabric or host-side cause spans sites).
+	byVC map[string]int
 }
 
 // ArrayHealth is one array's load and how far its worst storage group is from normal.
@@ -581,10 +584,16 @@ type Estate struct {
 	SlowCapped bool `json:",omitempty"`
 
 	slowKeys []string // vc/name of every slow VM (Slow keeps the first 200)
+	// vmCause: the root cause of every slow VM (Slow names only the first
+	// 200), so the slow list cut to one cause finds all of its VMs.
+	vmCause map[string]string
 	// objCause: every slow storage object under a root cause (rcOut.objCause),
 	// so "off normal" outside the open problems leaves all of them out, not
 	// only the first causeMembersMax a cause names.
 	objCause map[string]string
+	// slowByVC: slow VMs per vCenter (all of them, not only the listed 200),
+	// for a site's SlowTotal.
+	slowByVC map[string]int
 }
 
 // What /api/estate sends at most (every page polls it each minute). The
@@ -959,6 +968,11 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	}
 	slow, vNow, vNorm := ss.slow, ss.vNow, ss.vNorm
 	e.SlowTotal, e.SlowCapped, e.SlowOutside = len(slow), ss.capped, ss.outside
+	e.slowByVC = map[string]int{}
+	for _, k := range slow {
+		vc, _ := splitVMKey(k)
+		e.slowByVC[vc]++
+	}
 	e.VMsAsOf, e.VMsUnknown, e.StaleVCs = ss.asOf, ss.unknown, ss.staleVCs
 
 	in := rcIn{dm: dm, gNow: gNow, gNorm: gNorm, ports: ports, dirBusy: dirBusy, pfNow: pfNow, pfNorm: pfNorm, pfPool: pfPool,
@@ -969,6 +983,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	}
 	rc := rootCauses(in)
 	e.objCause = rc.objCause
+	e.vmCause = rc.vmCause
 	for arr, kind := range rc.arrays {
 		if a := arrays[arr]; a != nil {
 			a.Cause = kind
@@ -1198,20 +1213,50 @@ func (s *Server) groupStats(w http.ResponseWriter, r *http.Request) {
 	if len(keys) > 200 {
 		keys = keys[:200]
 	}
-	out := map[string]*VMStat{}
-	var ids []string
+	var asked []string
 	for _, k := range keys {
-		if _, g, ok := strings.Cut(k, "/"); ok {
-			out[k] = &VMStat{}
-			ids = append(ids, g)
+		if _, _, ok := strings.Cut(k, "/"); ok {
+			asked = append(asked, k)
 		}
 	}
-	if len(ids) == 0 {
+	out := make(map[string]*VMStat, len(asked))
+	if len(asked) == 0 {
 		writeJSON(w, out)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	defer cancel()
+	// Every LUN list, OpenShift and LUN page asks this: nine VictoriaMetrics
+	// reads, two of them 28-day medians (0.2-1 s each time). Identical asks
+	// share one load kept a minute, as /api/vmstats; colours per request.
+	key := slices.Clone(asked)
+	slices.Sort(key)
+	sha, _ := s.Snaps.Info()
+	raw, err := s.grpStatsCache.get(sha+"|"+strings.Join(key, "\x00"), func() (map[string]VMStat, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return s.loadGroupStats(ctx, asked)
+	})
+	if err != nil && !errors.Is(err, errPartialStats) {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	for _, a := range asked {
+		st := raw[a]
+		out[a] = &st
+	}
+	dressAll(out, r)
+	writeJSON(w, out)
+}
+
+// loadGroupStats reads the numbers groupStats shows for the asked
+// array/group keys, undressed. errPartialStats: some numbers are missing.
+func (s *Server) loadGroupStats(ctx context.Context, asked []string) (map[string]VMStat, error) {
+	out := map[string]*VMStat{}
+	var ids []string
+	for _, k := range asked {
+		_, g, _ := strings.Cut(k, "/")
+		out[k] = &VMStat{}
+		ids = append(ids, g)
+	}
 	sel := fmt.Sprintf("{id=~%s}", metricRE(uniq(ids)))
 	gk := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
 	end := time.Now().Truncate(time.Minute)
@@ -1243,8 +1288,7 @@ func (s *Server) groupStats(w http.ResponseWriter, r *http.Request) {
 		},
 	)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err)
-		return
+		return nil, err
 	}
 	// I/O size and read share: a failed read only leaves them out.
 	mix := pmaxMix.load(func(q string, key func(map[string]string) string) map[string]float64 {
@@ -1258,6 +1302,7 @@ func (s *Server) groupStats(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	res := make(map[string]VMStat, len(out))
 	for k, st := range out {
 		if e1 == nil {
 			st.Write = ptr(now, k)
@@ -1270,9 +1315,12 @@ func (s *Server) groupStats(w http.ResponseWriter, r *http.Request) {
 		}
 		st.WriteNormal, st.ReadNormal = ptr(wn, k), ptr(rn, k)
 		st.IOMix = mix(k)
+		res[k] = *st
 	}
-	dressAll(out, r)
-	writeJSON(w, out)
+	if e1 != nil || e2 != nil || e3 != nil {
+		return res, errPartialStats
+	}
+	return res, nil
 }
 
 // offElement is an off-normal object's incident element ("" for kinds that

@@ -502,6 +502,10 @@ func NormalizeForTwin(text, self string) []string {
 			first == "switchname" || first == "hostname" || first == "version" || first == "boot" {
 			continue
 		}
+		// The persistent FCID database is addresses per logged-in WWN: fabric-specific by design.
+		if strings.HasPrefix(p, "fcdomain fcid database") && ps[i] != l {
+			continue
+		}
 		lt := strings.ToLower(strings.TrimSpace(l))
 		if strings.HasPrefix(lt, "switchport description") || strings.HasPrefix(lt, "description ") {
 			continue
@@ -514,6 +518,7 @@ func NormalizeForTwin(text, self string) []string {
 			s = wwnInRe.ReplaceAllString(s, "<wwn>")
 			s = ipRe.ReplaceAllString(s, "<ip>")
 			s = vsanRe.ReplaceAllString(s, "vsan <n>")
+			s = vsanNameRe.ReplaceAllString(s, "${1}<name>") // VSAN_A_PROD vs VSAN_B_PROD
 			return s
 		}
 		if ps[i] == l {

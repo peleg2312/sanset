@@ -95,7 +95,7 @@ export function elemLink(el: string): string {
     case "host": return `/hosts/${enc(a)}/${enc(r)}`;
     case "cluster": return `/vms?vc=${enc(a)}&cluster=${enc(r)}`;
     case "vcenter": return `/vms?vc=${enc(v)}`;
-    case "ds": return `/vms?vc=${enc(a)}&q=${enc(r)}`;
+    case "ds": return `/luns?vc=${enc(a)}&q=${enc(r)}`; // the VM list does not search datastore names: it listed nothing
     case "lun": return `/luns/${enc(v)}`;
     case "sg": return `/luns?group=${enc(v)}`;
     case "array": case "ontap": case "pfsystem": return arrayHref(a);
@@ -104,9 +104,10 @@ export function elemLink(el: string): string {
     case "pfvol": return `/luns?pfvolume=${enc(v)}`;
     case "pfpool": return `/heatmap?platform=powerflex&array=${enc(a)}`;
     // The array page's volumes tab, searched; the ONTAP heatmap is empty without Harvest volume latency.
-    case "navol": return `${arrayHref(a, "volumes")}&uq=${enc(rest[rest.length - 1] ?? "")}`;
-    case "aggr": return `${arrayHref(a, "volumes")}&uq=${enc(r)}`;
-    case "port": case "switch": return `/fabric/${enc(a)}`;
+    case "navol": return `${arrayHref(a, "groups")}&uq=${enc(rest[rest.length - 1] ?? "")}`;
+    case "aggr": return `${arrayHref(a, "groups")}&uq=${enc(r)}`;
+    case "port": return `/fabric/${enc(a)}${r ? `?port=${enc(r)}` : ""}`;
+    case "switch": return `/fabric/${enc(a)}`;
     case "fabric": case "fi": return "/fabric";
     case "pv": return `/ocp?cluster=${enc(a)}&q=${enc(r)}`;
     case "ocp": return `/ocp?cluster=${enc(v)}`;

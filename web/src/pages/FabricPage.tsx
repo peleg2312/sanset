@@ -1,9 +1,11 @@
 import { fabricValue } from "../site";
+import { fabricPeers } from "./infraLinks";
 import { fabricQ } from "../queries";
-import { Fragment, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import "./fabric.css";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { switchTab } from "../links";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, enc, fiLink, fmtDateTime, healthPath, num, qs, ratio, refLink, type CongestedPort, type CongestionResp, type HealthScore, type Issue, type OpticPort, type OpticsResp, type PortLogin, type SwitchDetail, type SwitchHealthResp, type SwitchPort, type Switch, type HealthCheck, type FabricMapResp, type ZonesResp } from "../api";
 import { SwitchHardware } from "./SwitchInventoryPage";
@@ -531,7 +533,7 @@ function PortTable({ sw, ports, health, logs }: { sw: string; ports: SwitchPort[
 }
 
 type FlowSwitch = { Name: string; Available: boolean; Flows: number; Note: string };
-type FlowsBrief = { Switches: FlowSwitch[] | null; Off: number; Total: number; Rows: FlowRow[] | null; Window: string };
+export type FlowsBrief = { Switches: FlowSwitch[] | null; Off: number; Total: number; Rows: FlowRow[] | null; Window: string };
 
 // The switch page's tabs, in order; ?tab= holds the one open (none: Ports).
 // Config (the daily running-config diffs) and the change history are one tab: the history repeated the same diffs.
@@ -677,6 +679,7 @@ function SwitchChanges({ name, cfg, pick }: { name: string; cfg: string; pick: (
 export function SwitchPage() {
   const { name = "" } = useParams();
   const nav = useNavigate();
+  const { hash } = useLocation();
   const q = useQuery({ queryKey: ["switch", name], queryFn: ({ signal }) => api<SwitchDetail>(`/api/fabric/${enc(name)}`, signal) });
   // Same query as the fabric page, so going from there to here costs nothing.
   const hq = useQuery(healthQ);
@@ -703,7 +706,13 @@ export function SwitchPage() {
   // Same query as the notes panel: "Add note" shows only when team notes are on.
   const notes = useQuery({ queryKey: ["mem-notes", `switch:${name}`], queryFn: ({ signal }) => api<unknown>(`/api/memory/notes${qs({ object: `switch:${name}` })}`, signal), retry: false, staleTime: 30_000 });
   const [adding, setAdding] = useState(false);
-  const [{ ports: which, port, tab, cfg, cq: connQ, grp }, set] = useUrlState({ ports: "", port: "", tab: "ports", cfg: "", cq: "", grp: "" });
+  const [{ ports: which, port, tab, cfg, cq: connQ, grp }, setRaw] = useUrlState({ ports: "", port: "", tab: "ports", cfg: "", cq: "", grp: "" });
+  // A day (?cfg=) belongs to the Changes tab: leaving the tab drops it, or switchTab would keep Changes open.
+  const set = (kv: Parameters<typeof setRaw>[0]) => setRaw(kv.tab !== undefined && kv.tab !== "changes" && kv.tab !== "config" ? { ...kv, cfg: "" } : kv);
+  // An old "#config" link: put the tab in the URL, so the tabs work from here (a hash alone never changes).
+  useEffect(() => {
+    if (hash === "#config") nav({ search: qs({ tab: "changes", cfg, port }), hash: "" }, { replace: true });
+  }, [hash]); // eslint-disable-line react-hooks/exhaustive-deps
   const [allOptics, setAllOptics] = useState(false);
   const cells = hq.data?.Maps[name] ?? [];
   // Ports syslog flags (port-monitor trips, link failures, credit loss) in the last 24 h, with what it logged.
@@ -732,7 +741,7 @@ export function SwitchPage() {
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
   const ports = d.PortList ?? [];
-  const cur = tab === "config" ? "changes" : switchTabs.some(([k]) => k === tab) ? tab : "ports";
+  const cur = switchTab(tab, cfg, hash, switchTabs.map(([k]) => k));
   const go = (k: string) => set({ tab: k });
   // A switch has hundreds of ports and most have no login: list those with logins, the rest on request.
   const used = ports.filter((p) => (p.Logins ?? []).length > 0);
@@ -771,7 +780,7 @@ export function SwitchPage() {
   const islN = isls.filter((p) => !isUp(p.State) || bad(health.get(p.Port))).length + spreading.length;
   const slowFlows = fsw?.Available ? fq.data?.Off ?? 0 : 0;
   // ISL peers from show topology (fabric map); before they are read, the far end is known only when the fabric has one other switch.
-  const peers = (fab.data?.Switches ?? []).filter((s) => s.Fabric === d.Fabric && s.Name !== d.Name);
+  const peers = fabricPeers(fab.data?.Switches ?? [], d);
   const farMap = new Map<string, { sw: string; port: string }>();
   for (const l of mq.data?.Links ?? []) {
     if (l.A === d.Name) farMap.set(l.APort, { sw: l.B, port: l.BPort });
@@ -801,7 +810,7 @@ export function SwitchPage() {
               options={[...swList].sort((x, y) => x.Fabric.localeCompare(y.Fabric) || x.Name.localeCompare(y.Name, undefined, { numeric: true })).map((s) => {
                 const n = hq.data ? lookOf(countsOf(hq.data, s.Name)) : 0;
                 const st = swHealth.get(s.Name);
-                return { value: s.Name, label: s.Name, hint: [`Fabric ${s.Fabric}`, n ? `${num(n)} to look at` : "", st === "fail" ? "health fail" : st === "warn" ? "health warn" : ""].filter(Boolean).join(" · ") };
+                return { value: s.Name, label: s.Name, hint: [s.Site ? `${s.Site} · Fabric ${s.Fabric}` : `Fabric ${s.Fabric}`, n ? `${num(n)} to look at` : "", st === "fail" ? "health fail" : st === "warn" ? "health warn" : ""].filter(Boolean).join(" · ") };
               })} />
           )}
           {notes.isSuccess && !adding && <button type="button" className="btn sm" onClick={() => setAdding(true)}>Add note</button>}

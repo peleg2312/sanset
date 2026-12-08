@@ -15,10 +15,10 @@ export type MemRecord = {
   Score?: number; Shared?: string[]; SameObject?: boolean;
 };
 export type MemNote = { ID: string; Object: string; Text: string; Links?: string[]; By: string; At: string };
-type Similar = { Record?: MemRecord; Matches: MemRecord[]; SeenBefore?: { Text: string; Times: number }; Notes: MemNote[] };
-type NotesResp = { Notes: MemNote[]; Total: number; User: string; Admin: boolean };
+export type Similar = { Record?: MemRecord; Matches: MemRecord[]; SeenBefore?: { Text: string; Times: number }; Notes: MemNote[] };
+export type NotesResp = { Notes: MemNote[]; Total: number; User: string; Admin: boolean };
 export type RunbookRow = { Key: string; Title: string; Fix: string; Causes: string[]; Records: string[]; File: string };
-type RunbookResp = RunbookRow & { Markdown: string; By: string; Note?: string };
+export type RunbookResp = RunbookRow & { Markdown: string; By: string; Note?: string };
 
 const day = (s: string) => s.slice(0, 10);
 const confirmText: Record<string, string> = { yes: "cause confirmed", no: "cause not confirmed", other: "other cause" };

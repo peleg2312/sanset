@@ -58,4 +58,10 @@ func TestSlowVMsOutsideTopology(t *testing.T) {
 	if est.SlowTotal != sl.SlowTotal || est.SlowOutside != sl.SlowOutside {
 		t.Errorf("estate %d+%d, slow list %d+%d", est.SlowTotal, est.SlowOutside, sl.SlowTotal, sl.SlowOutside)
 	}
+	// The VM list's "N VMs slow now" tile reads the slow list: it must say
+	// "500+" when the estate's count is a floor, as the sidebar does.
+	if est.SlowCapped != sl.SlowCapped {
+		t.Errorf("estate capped %v, slow list capped %v", est.SlowCapped, sl.SlowCapped)
+	}
+	t.Logf("%d slow, capped %v", sl.SlowTotal, sl.SlowCapped)
 }

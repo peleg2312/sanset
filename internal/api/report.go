@@ -660,7 +660,7 @@ func hostLink(ref string) string {
 
 // slowSection: slow storage groups and VMs now, and over the window.
 func slowSection(in *reportIn) ReportSection {
-	sec := ReportSection{ID: "slow", Title: "Slow storage and VMs", Link: "/vms?sort=-lat"}
+	sec := ReportSection{ID: "slow", Title: "Slow storage and VMs", Link: "/vms?slow=1"}
 	var notes []string
 	if in.day.Today {
 		if in.est == nil {
@@ -686,7 +686,7 @@ func slowSection(in *reportIn) ReportSection {
 				sec.Tables = append(sec.Tables, tb)
 			}
 			if len(in.est.Slow) > 0 {
-				tb := ReportTable{Title: "Slowest VMs now", Cols: []string{"VM", "vCenter · host", "Write now", "Normal", "Cause"}, Total: in.est.SlowTotal, Link: "/vms?sort=-lat"}
+				tb := ReportTable{Title: "Slowest VMs now", Cols: []string{"VM", "vCenter · host", "Write now", "Normal", "Cause"}, Total: in.est.SlowTotal, Link: "/vms?slow=1"}
 				causes := map[string]Cause{}
 				for _, c := range in.est.Causes {
 					causes[c.Key] = c
@@ -942,7 +942,7 @@ func fabricSection(in *reportIn) ReportSection {
 				}
 				if tb.Total++; len(tb.Rows) < reportTop {
 					tb.Rows = append(tb.Rows, []string{sw.Switch, c.Title, c.Reason})
-					tb.Links = append(tb.Links, "/switch-health?switch="+url.QueryEscape(sw.Switch))
+					tb.Links = append(tb.Links, "/fabric/"+url.PathEscape(sw.Switch)+"?tab=health")
 				}
 			}
 		}
@@ -1063,6 +1063,9 @@ func checksSection(in *reportIn) ReportSection {
 	return sec
 }
 
+// replAllOK is the replication summary with nothing wrong (trimReport names only the kinds read).
+const replAllOK = "Every SRDF pair and SnapMirror relationship is healthy."
+
 // replicationSection: SRDF, SnapMirror and snapshot problems.
 func replicationSection(in *reportIn) ReportSection {
 	sec := ReportSection{ID: "replication", Title: "Replication", Link: "/replication"}
@@ -1094,7 +1097,7 @@ func replicationSection(in *reportIn) ReportSection {
 	if tb.Total > 0 {
 		sec.Tables = append(sec.Tables, tb)
 	}
-	sec.Summary = summaryOf(sec.Counts, "Every SRDF pair and SnapMirror relationship is healthy.")
+	sec.Summary = summaryOf(sec.Counts, replAllOK)
 	sec.Note = strings.Join(r.Errors, " ")
 	return sec
 }
@@ -1110,8 +1113,14 @@ func capacitySection(in *reportIn) ReportSection {
 		return sec
 	}
 	var crit, warn float64
-	var soon []Pool
+	var soon, full []Pool
 	for _, p := range in.capa.Pools {
+		// Full now (95% or more, as Home and the health score say): its own count and
+		// table, not "no pool fills within 90 days" beside Home's "2 pools full".
+		if p.Total > 0 && p.Used/p.Total >= poolFullCrit {
+			full = append(full, p)
+			continue
+		}
 		if p.DaysLeft == nil {
 			continue
 		}
@@ -1124,11 +1133,20 @@ func capacitySection(in *reportIn) ReportSection {
 		soon = append(soon, p)
 	}
 	sec.Counts = []ReportCount{
+		{Label: "Pools full now", N: float64(len(full)), Level: level(float64(len(full)), "crit"), head: true},
 		{Label: fmt.Sprintf("Pools full within %.0f days", runwayCrit), N: crit, Level: level(crit, "crit"), head: true},
 		{Label: fmt.Sprintf("Pools full within %.0f days", runwayWarn), N: warn, Level: level(warn, "warn"), head: true},
 		{Label: "Pools", N: float64(len(in.capa.Pools)), Level: "info"},
 	}
 	name := func(p Pool) string { return p.Platform + " " + p.Array + " " + p.Name }
+	if len(full) > 0 {
+		sort.Slice(full, func(i, j int) bool { return full[i].Used/full[i].Total > full[j].Used/full[j].Total })
+		tb := ReportTable{Title: "Full now", Cols: []string{"Pool", "Used", "Free"}, Total: len(full), Link: "/capacity"}
+		for _, p := range full[:min(reportTop, len(full))] {
+			tb.Rows = append(tb.Rows, []string{name(p), fmt.Sprintf("%.0f%% of %s", 100*p.Used/p.Total, sizeText(p.Total)), sizeText(max(0, p.Total-p.Used))})
+		}
+		sec.Tables = append(sec.Tables, tb)
+	}
 	if len(soon) > 0 {
 		tb := ReportTable{Title: "Filling soonest", Cols: []string{"Pool", "Used", "Grows per day", "Full in"}, Total: len(soon), Link: "/capacity"}
 		for _, p := range soon[:min(reportTop, len(soon))] { // loadCapacity sorts by days left
@@ -1154,7 +1172,7 @@ func capacitySection(in *reportIn) ReportSection {
 		}
 		sec.Tables = append(sec.Tables, tb)
 	}
-	sec.Summary = summaryOf(sec.Counts[:2], fmt.Sprintf("No pool fills within %.0f days.", runwayWarn))
+	sec.Summary = summaryOf(sec.Counts[:3], fmt.Sprintf("No pool is full or fills within %.0f days.", runwayWarn))
 	notes := capacityCaveats(in.capa)
 	if len(in.capa.Errors) > 0 {
 		notes = append([]string{"Missing: " + strings.Join(in.capa.Errors, "; ")}, notes...)
@@ -1228,8 +1246,28 @@ func reclaimSection(in *reportIn) ReportSection {
 	} else {
 		sec.Summary = fmt.Sprintf("%s in %d objects did no I/O for %d days.", sizeText(float64(bytes)), count, idleDays)
 	}
-	sec.Note = strings.Join(in.idle.Errors, " ")
+	sec.Note = strings.Join(append(idleCaveats(in.idle.Young, in.idle.NoData), in.idle.Errors...), " ")
 	return sec
+}
+
+// idleCaveats: what "nothing has sat idle" cannot see yet: objects idle so far
+// whose numbers start less than idleDays ago, and objects with no I/O numbers.
+func idleCaveats(young, noData map[string]int) []string {
+	var out []string
+	sum := func(m map[string]int) int {
+		n := 0
+		for _, v := range m {
+			n += v
+		}
+		return n
+	}
+	if n := sum(young); n > 0 {
+		out = append(out, fmt.Sprintf("%s with no I/O so far, but under %d days of numbers: not counted yet.", briefN(n, "object", "objects"), idleDays))
+	}
+	if n := sum(noData); n > 0 {
+		out = append(out, fmt.Sprintf("%s with no I/O numbers at all: not judged.", briefN(n, "object", "objects")))
+	}
+	return out
 }
 
 // changesSection: what changed in the window, by kind, newest first.
@@ -1434,6 +1472,9 @@ func trimReport(secs []ReportSection, p Present) []ReportSection {
 			}
 		}
 		sec.Counts = counts
+		if sec.ID == "replication" && sec.Summary == replAllOK && p.PowerMax != p.NetApp { // name only what is read
+			sec.Summary = map[bool]string{true: "Every SRDF pair is healthy.", false: "Every SnapMirror relationship is healthy."}[p.PowerMax]
+		}
 		if !p.VMware { // no vCenter: "0 VMs on it" is not known, not zero
 			for i := range sec.Tables {
 				sec.Tables[i] = dropCol(sec.Tables[i], "VMs on it")

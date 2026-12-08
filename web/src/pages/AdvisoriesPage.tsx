@@ -13,6 +13,8 @@ import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { ArrayLink } from "../components/ArrayLink";
 import { useUrlState } from "../components/urlState";
+import { usePresent } from "../components/present";
+import { coverageShown } from "../sitetext";
 
 type Range = { from?: string; to?: string; below?: string; prefix?: string };
 type Rule = {
@@ -26,7 +28,7 @@ type Draft = { rule: Rule; applies: boolean; evidence?: string; evidence_found: 
 type Doc = { ID: string; Title: string; Vendor: string; Product: string; Link: string; Status: "none" | "draft" | "active" | "rejected"; Draft: Draft | null; Excerpt: string };
 type Coverage = { Product: string; Name: string; Known: number; NoVersion: number; Note: string };
 type Pack = { Name: string; Version: string; Built: string; BuiltBy: string; Notes: string; Signer: string; LoadedAt: string; LoadedBy: string; Rules: number; EOS: number; Docs: number; Active: number };
-type Resp = {
+export type Resp = {
   Pack: Pack | null; Matches: Match[]; EOS: EOSRow[]; Docs: Doc[]; Coverage: Coverage[]; Counts: Record<string, number>;
   CanEdit: boolean; Why: string; Model: string; Where: string; Demo: boolean; Off?: string; Errors: string[];
 };
@@ -197,6 +199,7 @@ export function AdvisoriesPage() {
   const q = useQuery({ queryKey: ["advisories"], queryFn: ({ signal }) => api<Resp>("/api/advisories", signal), refetchInterval: 5 * 60_000 });
   const [{ sev }, setUrl] = useUrlState({ sev: "" });
   const setSev = (v: string) => setUrl({ sev: v });
+  const pr = usePresent();
   if (q.isPending) return <Loading what="advisories" />;
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
@@ -218,7 +221,7 @@ export function AdvisoriesPage() {
   return (
     <>
       <div className="st-head">
-        <div><h1>Advisories<small>{d.Pack ? (crit + high ? `${num(crit)} critical, ${num(high)} high` : "nothing critical hits the estate") : "no pack loaded"}</small></h1><Purpose /></div>
+        <div><h1>Advisories<small>{d.Pack ? (crit + high ? `${num(crit)} critical, ${num(high)} high` : "nothing critical hits the estate") : "no pack loaded"}</small></h1><Purpose everySite /></div>
         <details className="fz-how rp-how">
           <summary>How this works</summary>
           <ul className="fz-expl">
@@ -281,7 +284,7 @@ export function AdvisoriesPage() {
         <div className="ph"><h2>What SANset can match</h2><span className="note">Versions it polls, per product</span></div>
         <table className="fixed adv-tbl">
           <thead><tr><th>Product</th><th className="r">With a version</th><th className="r">Without</th><th>Note</th></tr></thead>
-          <tbody>{d.Coverage.map((c) => <tr key={c.Product}><td>{c.Name}</td><td className="r">{num(c.Known)}</td><td className={`r${c.NoVersion ? " warn" : ""}`}>{num(c.NoVersion)}</td><td className="note">{c.Note}</td></tr>)}</tbody>
+          <tbody>{d.Coverage.filter((c) => coverageShown(c.Product, pr)).map((c) => <tr key={c.Product}><td>{c.Name}</td><td className="r">{num(c.Known)}</td><td className={`r${c.NoVersion ? " warn" : ""}`}>{num(c.NoVersion)}</td><td className="note">{c.Note}</td></tr>)}</tbody>
         </table>
       </section>
     </>

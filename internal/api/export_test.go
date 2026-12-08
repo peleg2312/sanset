@@ -167,3 +167,22 @@ func TestBuildProfiles(t *testing.T) {
 		t.Errorf("avg %v", p.IOPSAvg)
 	}
 }
+
+func TestPoolExportRowNewPoolHasNoGrowth(t *testing.T) {
+	d := 40.0
+	for _, tc := range []struct {
+		name       string
+		p          Pool
+		wantGrowth any
+		wantDays   any
+	}{
+		{"new pool", Pool{Platform: "powermax", Array: "1", Name: "SRP_1", Used: 1 << 40, Total: 2 << 40, New: true}, nil, nil},
+		{"flat pool", Pool{Platform: "powermax", Array: "1", Name: "SRP_1", Used: 1 << 40, Total: 2 << 40}, 0.0, nil},
+		{"growing", Pool{Platform: "ontap", Array: "c", Name: "aggr1", Used: 1 << 40, Total: 2 << 40, GrowthPerDay: 10 << 30, DaysLeft: &d}, 10.0, 40.0},
+	} {
+		r := poolExportRow(tc.p)
+		if len(r) != 9 || r[7] != tc.wantGrowth || r[8] != tc.wantDays {
+			t.Errorf("%s: %v", tc.name, r)
+		}
+	}
+}

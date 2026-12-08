@@ -9,7 +9,7 @@ type Auth = { username: string; password_key: string; bearer_token_key: string; 
 export type Live = Auth & { url: string; harvest: Auth & { exporters: string[]; url: string; same_db?: boolean } };
 export type MetricsView = { live: Live; saved: boolean; in_use: string; harvest: string };
 type Check = { what: string; url: string; ok: boolean; status: number; ms: number; detail: string; warning?: string };
-type Copy = { name: string; data_bytes: number | null; free_bytes: number | null; series: number | null; rows_per_s: number | null };
+export type Copy = { name: string; data_bytes: number | null; free_bytes: number | null; series: number | null; rows_per_s: number | null };
 type HMode = "db" | "exporters" | "url";
 
 const NOAUTH: Auth = { username: "", password_key: "", bearer_token_key: "", ca_file: "", insecure_skip_verify: false };

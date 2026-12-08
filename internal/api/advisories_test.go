@@ -159,3 +159,18 @@ func TestJudgeSG(t *testing.T) {
 }
 
 func timeUnix(s float64) time.Time { return time.Unix(int64(s), 0) }
+
+func TestAdvNoVersionNote(t *testing.T) {
+	for _, tc := range []struct {
+		n    int
+		from string
+		want string
+	}{
+		{20, "the gateway's PowerFlex version, for every system behind it", "20 with no version yet (source: the gateway's PowerFlex version, for every system behind it)"},
+		{1, "NX-OS release from show version", "1 with no version yet (source: NX-OS release from show version)"},
+	} {
+		if got := advNoVersionNote(tc.n, tc.from); got != tc.want {
+			t.Errorf("got %q", got)
+		}
+	}
+}

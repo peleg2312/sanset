@@ -32,7 +32,7 @@ func TestApplyTriage(t *testing.T) {
 			}
 		}},
 		{"snooze to a date", triageReq{Action: "snooze", Key: key, Until: "2026-12-20"}, false, 1, 0, func(t *testing.T, tr config.Triage) {
-			if tr.Marks[0].SnoozeUntil != "2026-12-20T23:59:59Z" {
+			if want := time.Date(2026, 12, 20, 23, 59, 59, 0, time.Local).UTC().Format(time.RFC3339); tr.Marks[0].SnoozeUntil != want {
 				t.Errorf("until %q", tr.Marks[0].SnoozeUntil)
 			}
 		}},
@@ -180,5 +180,32 @@ func TestTriageEndToEnd(t *testing.T) {
 	_, t2 := s.triageNow()
 	if len(t2.Marks) != 2 {
 		t.Fatalf("server state %+v", t2)
+	}
+}
+
+// TestNormTimeSiteDay: a date or a datetime-local is site time (Israel),
+// not UTC, also on the DST change days.
+func TestNormTimeSiteDay(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Jerusalem")
+	if err != nil {
+		t.Skip("no zone data")
+	}
+	cases := []struct {
+		in   string
+		end  bool
+		want string
+	}{
+		{"2026-12-20", true, "2026-12-20T21:59:59Z"},
+		{"2026-12-20", false, "2026-12-19T22:00:00Z"},
+		{"2026-12-08T09:00", false, "2026-12-08T07:00:00Z"},
+		{"2027-03-26", true, "2027-03-26T20:59:59Z"},  // summer time from 02:00
+		{"2027-10-31", true, "2027-10-31T21:59:59Z"},  // winter time from 02:00
+		{"2027-10-31", false, "2027-10-30T21:00:00Z"}, // still summer time at midnight
+		{"2026-12-20T10:00:00Z", true, "2026-12-20T10:00:00Z"},
+	}
+	for _, c := range cases {
+		if got := normTimeIn(c.in, c.end, loc); got != c.want {
+			t.Errorf("normTime(%q, %v) = %s, want %s", c.in, c.end, got, c.want)
+		}
 	}
 }

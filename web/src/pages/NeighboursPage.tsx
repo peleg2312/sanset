@@ -100,7 +100,7 @@ function name(c: Consumer) {
   const label = c.ID;
   if (c.Kind === "host") return <Link to={`/hosts/${enc(c.System)}/${enc(c.ID)}`} title={`${c.ID} (${c.System})`}>{label}</Link>;
   // ONTAP volume names repeat across clusters: the volume on its own cluster's page (latency, LUNs, hosts).
-  if (c.Kind === "navol") return <Link to={`${arrayHref(c.System, "volumes")}&uq=${enc(c.ID)}`} title={`${c.ID} on ${c.System}`}>{label}</Link>;
+  if (c.Kind === "navol") return <Link to={`${arrayHref(c.System, "groups")}&uq=${enc(c.ID)}`} title={`${c.ID} on ${c.System}`}>{label}</Link>;
   if (c.Kind === "sg") return <Link to={`/luns?group=${enc(`${c.System}/${c.ID}`)}`}>{label}</Link>;
   // PowerFlex volume names repeat across systems: the link names both.
   return <Link to={`/luns?pfvolume=${enc(`${c.System}/${c.ID}`)}`}>{label}</Link>;

@@ -187,7 +187,9 @@ export function SourcesPage() {
     const stale = list.filter(isStale);
     const last = Math.max(...list.map((x) => x.LastSuccess ?? 0));
     const objects = list.reduce((n, x) => n + (x.Objects ?? 0), 0);
-    return { t, list, versions, bad, stale, last, objects };
+    // No instance reported a pull: the count is not known, not 0.
+    const objKnown = list.some((x) => x.Objects != null);
+    return { t, list, versions, bad, stale, last, objects, objKnown };
   }).filter((g) => g.list.some(match));
   const failing = count("failing");
   const late = count("late");
@@ -213,6 +215,8 @@ export function SourcesPage() {
         <Link className="more" to="/settings?tab=sources">Add or edit in Settings</Link>
       </div>
       {q.data.Error && <ErrLine onRetry={() => void q.refetch()}>Pull metrics unavailable: {q.data.Error}. Showing the configured list only.</ErrLine>}
+      {/* Every source "never" ran while SANset has data: its pull metrics are not in VictoriaMetrics. */}
+      {!q.data.Error && all.length > 0 && unknown === all.length && <p className="note">No source has a pull recorded. SANset reads them from VictoriaMetrics (sanset_pull_*): in the first minutes after a start that is normal; later, check that vmagent scrapes the collector's /metrics.</p>}
       {/* A stale type whose stale sources all have their own alert below needs no second note. */}
       <StaleNote types={types.filter((t) => !all.every((x) => x.Type !== t || !isStale(x) || x.Status === "failing" || x.Status === "late"))} />
       {bad.map((x) => (
@@ -257,7 +261,7 @@ export function SourcesPage() {
                       {/* A failing source's numbers are stale by definition; name only the stale ones that look healthy. */}
                       {g.stale.some((x) => !g.bad.includes(x)) && <small className="src-stale" style={{ display: "block" }}>stale numbers: {g.stale.filter((x) => !g.bad.includes(x)).map((x) => srcName(x.Name)).join(", ")}</small>}
                     </td>
-                    <td className="n">{num(Math.round(g.objects))}</td>
+                    <td className="n">{g.objKnown ? num(Math.round(g.objects)) : <span className="muted">–</span>}</td>
                     <td><button type="button" className="more" aria-expanded={isOpen(g.t)} onClick={() => toggle(g.t)}>{isOpen(g.t) ? "Hide" : g.list.length > 1 ? `All ${g.list.length}` : "Details"}</button></td>
                   </tr>
                   {isOpen(g.t) && (
