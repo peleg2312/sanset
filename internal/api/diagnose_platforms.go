@@ -826,7 +826,7 @@ ontap:
 			if t.title == "" {
 				t = txt{"NetApp spends the time in " + strings.ToLower(w.Name), "This part of ONTAP takes most of the LUN's latency.", []string{"Look at that part of the node in Harvest."}}
 			}
-			set("na-where", "na-"+code, t.title, fmt.Sprintf("%s of the LUN's %s (%s) goes to %s (%s). %s", msText(wc.Now), msText(c.Now), normText(c.Normal), w.Name, strings.TrimSuffix(share, " of the volume's latency"), t.detail), t.next...)
+			set("na-where", "na-"+code, t.title, naWhereText(c, wc, w.Name, share, t.detail), t.next...)
 			return
 		}
 		if n, nc := find("na-node", "Node CPU headroom", "bad"); n != nil {
@@ -870,4 +870,18 @@ ontap:
 			"Turn on Harvest's WorkloadDetail templates to see where ONTAP spends the time.",
 			"Check the volume in ONTAP: QoS policy, SnapMirror, efficiency jobs.")
 	}
+}
+
+// naWhereText: the LUN's latency, then where its volume spends its time. The
+// share is of the VOLUME's latency (ONTAP's per-volume breakdown), so it is
+// not put next to the LUN's number ("11 ms of the LUN's 15 ms ... (99%)").
+func naWhereText(lun, where *Check, name, share, detail string) string {
+	if share != "" {
+		share = " (" + share + ")"
+	}
+	if name != "" {
+		name = strings.ToLower(name[:1]) + name[1:]
+	}
+	return fmt.Sprintf("The LUN answers in %s (%s). Its volume spends %s per I/O in %s%s. %s",
+		msText(lun.Now), normText(lun.Normal), msText(where.Now), name, share, detail)
 }

@@ -181,6 +181,13 @@ mkdir -p "$work/bin" "$cache"
 rm -rf "$work/sim" "$work/vmdata" "$work/logs"
 mkdir -p "$work/sim" "$work/logs"
 
+# The binary embeds web/dist: rebuild it when the UI source is newer, or the stack serves an old UI
+# (seen: a stack built from main at 21:59 served the UI built at 18:51, without PRs merged in between).
+if [ -d "$repo/web/node_modules" ] && { [ ! -f "$repo/web/dist/index.html" ] ||
+	[ -n "$(find "$repo/web/src" "$repo/web/index.html" -newer "$repo/web/dist/index.html" -print -quit 2>/dev/null)" ]; }; then
+	log "building the UI (web/dist is older than web/src)"
+	(cd "$repo/web" && npx vite build >"$work/logs/ui-build.log" 2>&1) || { log "UI build failed: $work/logs/ui-build.log"; exit 1; }
+fi
 log "building sansim and sanset"
 (cd "$repo" && go build -o "$work/bin/sansim" ./cmd/sansim && go build -o "$work/bin/sanset" ./cmd/sanset)
 vmb=$(vmbin)

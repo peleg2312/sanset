@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { slowListFilteredQ, slowListQ } from "../queries";
-import { api, arrayLabel, enc, fmtTime, ms, num, platformName, platformOf, qs, ratio, shortNAA, type Estate, type HostRow, type Summary, type VMRow } from "../api";
+import { api, arrayLabel, enc, fmtTime, ms, num, platformName, platformOf, qs, ratio, shortNAA, slowCount, type Estate, type HostRow, type Summary, type VMRow } from "../api";
 import { PagedTable, rowStat, useFillTop, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { Select, type Opt } from "../components/Select";
@@ -178,8 +178,8 @@ export function VmList() {
     const str = n.toString();
     return `/vms${str ? `?${str}` : ""}`;
   };
-  const kpi = (n: number | undefined, label: string, to: string, cls: string, title?: string, on = false) => (
-    <Link className={`vml-kpi ${n ? cls : ""}`} to={to} title={on ? "Show all VMs" : title} aria-current={on || undefined}><b>{n == null ? "–" : num(n)}</b><span>{label}</span></Link>
+  const kpi = (n: number | undefined, label: string, to: string, cls: string, title?: string, on = false, plus = false) => (
+    <Link className={`vml-kpi ${n ? cls : ""}`} to={to} title={on ? "Show all VMs" : title} aria-current={on || undefined}><b>{n == null ? "–" : `${num(n)}${plus ? "+" : ""}`}</b><span>{label}</span></Link>
   );
   // Switching tabs keeps the name, vCenter and cluster filters; sort and the VM-only filters reset.
   const tab = (hosts: boolean) => {
@@ -221,7 +221,7 @@ export function VmList() {
 
       {view === "vms" && (
         <nav className="vml-kpis" aria-label="At a glance">
-          {aria && kpi(slowQ.data?.SlowTotal ?? est.data?.SlowTotal, "VMs slow now", kpiTo("slow"), "crit", "List the slow VMs", show === "slow")}
+          {aria && kpi(slowQ.data?.SlowTotal ?? est.data?.SlowTotal, "VMs slow now", kpiTo("slow"), "crit", "List the slow VMs", show === "slow", !!(slowQ.data ?? est.data)?.SlowCapped)}
           {mds && kpi(iss.single_fabric, "VMs on one fabric", kpiTo("problems", "fabric"), "warn", "List VMs with path problems: one fabric only, or blind paths", tileOn("problems", "fabric"))}
           {mds && kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs down or unzoned", "/fabric", "warn", "HBAs not logged in to a switch, or in no zone. Opens Fabrics and zones")}
           {mds && kpi(iss.path_host_blind, "Paths the host can't see", kpiTo("problems", "blind"), "crit", "List VMs with path problems: the LUN is zoned and masked, but the host does not see it", tileOn("problems", "blind"))}
@@ -359,7 +359,7 @@ function SlowTable({ wide, est, q, vc, cluster, cause, onClear }: { wide: boolea
   return (
     <div>
       {!onClear && <SlowShared />}
-      <p className="note pt-count">{num(e.SlowTotal)} slow VMs: write ≥ {e.SlowMs} ms and ≥ ×{e.SlowRatio} their 4-week normal{e.SlowTotal > listed ? ` · slowest ${num(listed)} shown` : ""}{rows.length !== listed ? ` · ${num(rows.length)} match` : ""}
+      <p className="note pt-count">{slowCount(e)} slow VMs: write ≥ {e.SlowMs} ms and ≥ ×{e.SlowRatio} their 4-week normal{e.SlowTotal > listed ? ` · slowest ${num(listed)} shown` : ""}{rows.length !== listed ? ` · ${num(rows.length)} match` : ""}
         {!!e.SlowOutside && <span className="warn" title="Aria reports them, but no vCenter export has a VM of that vCenter and name (an export not read, or a name written otherwise)"> · {num(e.SlowOutside)} more in Aria only</span>}
         {(e.VMsAsOf || e.VMsUnknown) && <span className="warn"> · {e.StaleVCs?.length ? `${e.StaleVCs.join(", ")}: ` : ""}{e.VMsUnknown ? "not known" : `as of ${fmtTime(e.VMsAsOf!)}`}, Aria down</span>}
         {sq.isPlaceholderData && <span className="pt-upd">updating…</span>}</p>

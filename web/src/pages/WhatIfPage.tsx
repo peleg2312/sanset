@@ -81,7 +81,7 @@ function Picker({ value, onChange }: { value: string[]; onChange: (v: string[]) 
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(list[0] ? objKey(list[0]) : q.trim()); } }} />
       </div>
       {!shut && q.trim().length >= 2 && !opts.isFetching && opts.isSuccess && list.length === 0 && (
-        <p className="note wi-nomatch">{/^vm:/i.test(q.trim()) ? <>Enter adds VM <b>{q.trim().slice(3)}</b>.</> : <>No group, volume or namespace matches. VMs are not listed: type vm:name and press Enter.</>}</p>
+        <p className="note wi-nomatch">{/^vm:/i.test(q.trim()) ? <>Enter adds VM <b>{q.trim().slice(3)}</b>{q.includes("/") ? "" : " in every vCenter that has one (vm:vcenter/name for one)"}.</> : <>No group, volume or namespace matches. VMs are not listed: type vm:vcenter/name and press Enter.</>}</p>
       )}
       {open && (
         <ul className="wi-opts" id={listId} aria-label="Matches">

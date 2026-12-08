@@ -602,7 +602,7 @@ func (s *Server) wiResolve(ctx context.Context, t *topology.Snapshot, in WhatIfR
 		}
 	}
 	if len(vms) > 0 {
-		m, got, err := t.WIVMBacking(ctx, vms)
+		m, got, in, err := t.WIVMBacking(ctx, vms)
 		if err != nil {
 			return nil, err
 		}
@@ -618,7 +618,7 @@ func (s *Server) wiResolve(ctx context.Context, t *topology.Snapshot, in WhatIfR
 			}
 		}
 		if len(got) > 0 {
-			out.Resolved = append(out.Resolved, fmt.Sprintf("%s on %d groups or volumes; each whole group is simulated, not only the VM's share.", nWord(len(got), "VM"), len(m)))
+			out.Resolved = append(out.Resolved, wiVMResolved(got, in, len(m)))
 			if err := backing(m); err != nil {
 				return nil, err
 			}
@@ -1877,4 +1877,23 @@ func worseF(cur **float64, v float64) {
 	if *cur == nil || v > **cur {
 		*cur = wiPtr(v)
 	}
+}
+
+// wiVMResolved says how many VMs were simulated. VM names repeat across
+// vCenters: a bare name takes every one, so count VMs, not names, and say
+// which vCenters ("1 VM" was shown for vm:vm00002 in vc01 and vc02).
+func wiVMResolved(got []string, in map[string][]string, backing int) string {
+	n := 0
+	var many []string
+	for _, k := range got {
+		n += max(1, len(in[k]))
+		if len(in[k]) > 1 {
+			many = append(many, fmt.Sprintf("%s is in %s: all are simulated (write vcenter/name for one)", k, strings.Join(in[k], ", ")))
+		}
+	}
+	s := fmt.Sprintf("%s on %d groups or volumes; each whole group is simulated, not only the VM's share.", nWord(n, "VM"), backing)
+	if len(many) > 0 {
+		s += " " + strings.Join(many, "; ") + "."
+	}
+	return s
 }
