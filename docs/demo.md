@@ -85,3 +85,10 @@ diagnosis cases only the host's log explains: `app-host-queue-full` (QUEUE FULL
 from its datastore device) and `app-path-dead-events` (a path to its device died
 25 minutes ago). The first switch has a port-monitor trip; the Events page lists
 new log patterns.
+
+UCS fabric interconnects (`internal/demo/fi.go`, docs/ucs.md): every FI has eight 32G FC uplinks (1/25-1/32)
+in SAN port-channel 10 (FI-A) or 20 (FI-B), every vHBA pinned to it, and the uplinks' pWWNs logged in on an
+MDS F port-channel of the domain's site (`port-channel1NN` for `ucs-dcNN`, 8 member ports). The fake UCS
+keeps port counters (as UCS Manager does), so the FI page shows both ends. Four FIs, each in a domain no other
+case or slow VM uses, carry the FI diagnosis cases: `app-fi-uplink-down` (6 of 8 up, a fault on a downed
+uplink), `app-fi-uplink-busy` (92 %), `app-fi-port-errors` (CRC on one uplink) and `app-fi-fault`.

@@ -1,0 +1,13 @@
+/* FI page (pages/FIPage.tsx): one UCS fabric interconnect. Prefix fi-. */
+.fi h1 small { display: inline-block; margin-left: 10px; font: 500 14px Inter, sans-serif; color: var(--muted); }
+.fi .purpose { margin: 4px 0 0; }
+.fi-tbl { width: 100%; }
+.fi-tbl th { white-space: nowrap; }
+.fi-tbl td { vertical-align: top; }
+.fi-tbl td.n, .fi-tbl th.n { text-align: right; white-space: nowrap; }
+.fi-tbl td { white-space: nowrap; }
+.fi-tbl td.fi-wrap { white-space: normal; }
+.fi-filter { padding-bottom: 0; }
+.fi-filter .ss-bar.solo { margin: 0; }
+.fi-notes { display: flex; flex-direction: column; gap: 2px; }
+.fi-notes p { margin: 0; }

@@ -1,7 +1,8 @@
 import { useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { arrayLabel, arrayLink, enc, latState, ms, ratio, shortNAA, type FEPortHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VMDetail, type VolumeHealth, portLink } from "../api";
+import { arrayLabel, arrayLink, enc, fiLink, latState, ms, ratio, shortNAA, type FEPortHealth, type FIHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VMDetail, type VolumeHealth, portLink } from "../api";
 import { boxDevices, dsName } from "../vmds";
+import { fiLane } from "../fistate";
 
 // The SAN path, drawn as one SVG: VM and ESXi host on the left, one lane per
 // fabric in the middle (a row per HBA: HBA, fabric interconnect, MDS port,
@@ -90,25 +91,24 @@ export function boxKey(d: Disk, vols: Map<string, VolumeHealth>): string {
   return d.array ? gkey(d.array, d.group) : "?";
 }
 
-type Card = { at?: string; label: string; value: string; sub: string; state: State; to?: string; title?: string; score?: number };
+type Card = { at?: string; label: string; value: string; sub: string; state: State; to?: string; title?: string; score?: number; why?: string };
+/** The FI card of a lane (fistate.ts): crit or warn from its uplinks, faults, load and errors; links to the FI page. */
+function fiCard(p: PathRow, h?: FIHealth): Card {
+  const l = fiLane(p, h);
+  return { at: l.state === "ok" ? undefined : `fi:${p.UCSDomain}/${p.FISide}`, label: p.UCSDomain, value: `FI-${p.FISide}`, sub: l.sub, title: l.title, state: l.state, to: fiLink(p.UCSDomain, p.FISide), why: l.text };
+}
+
+/** Narrow screens draw the HBA and FI as one card: a problem on the FI shows on it. */
+function hbaWithFI(r: Row): Card {
+  const label = `${r.fi.label} ${r.fi.value}`;
+  if (r.hba.state === "ok" && (r.fi.state === "crit" || r.fi.state === "warn")) return { ...r.hba, label, at: r.fi.at, sub: r.fi.sub, state: r.fi.state, title: `${r.hba.title}; ${r.fi.title}`, to: r.fi.to };
+  return { ...r.hba, label };
+}
+
+/** A row's FI state for the lane's worst: a FI outside UCS ("unknown") does not mark the lane. */
+const fiRank = (c: Card): State => (c.state === "crit" || c.state === "warn" ? c.state : "ok");
+
 // off: an array port the HBA is zoned to but outside the device's port group ("all" mode only): drawn greyed, carries no I/O.
-// fiUplink says how the vHBA leaves its FI: the SAN port-channel and its
-// uplink ports, or the one uplink, toward the MDS port on the next card.
-function fiUplink(p: PathRow): string {
-  // Short enough for the card; the ports and the MDS side are in its tooltip.
-  const ups = p.FIUplinks ?? [];
-  if (p.FIPortChannel) return `PC ${p.FIPortChannel}${ups.length ? `, ${ups.length} uplink${ups.length === 1 ? "" : "s"}` : ""}`;
-  if (ups.length === 1) return `uplink ${ups[0]}`;
-  if (ups.length) return `${ups.length} uplinks`;
-  return "vHBA pinned here";
-}
-
-function fiTitle(p: PathRow): string {
-  const to = p.Switch ? ` to ${p.Switch} ${p.SwitchPort}` : "";
-  if (p.FIPortChannel) return `FI-${p.FISide} SAN port-channel ${p.FIPortChannel}: uplinks ${(p.FIUplinks ?? []).join(", ")}${to}`;
-  return (p.FIUplinks ?? []).length ? `FI-${p.FISide} uplink ${(p.FIUplinks ?? []).join(", ")}${to}` : `FI-${p.FISide}`;
-}
-
 type Row = { key: string; fabric: string; wwpn: string; hba: Card; fi: Card; port: Card; target: Card; state: State; collapsed?: number; off?: boolean };
 
 function portState(ports: Map<string, PortHealth>, sw: string, port: string): { state: State; sub: string } {
@@ -162,7 +162,7 @@ function moreText(rest: Row[]): string {
 }
 
 /** Rows for the lanes: one per HBA (grouped) or one per HBA and zoned array port (all). */
-function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: boolean, fe?: Map<string, FEPortHealth>, outsidePG = false): Row[] {
+function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: boolean, fe?: Map<string, FEPortHealth>, outsidePG = false, fis?: Map<string, FIHealth>): Row[] {
   const byHBA = new Map<string, PathRow[]>();
   for (const p of paths) if (p.WWPN) byHBA.set(p.WWPN, [...(byHBA.get(p.WWPN) ?? []), p]);
   const rows: Row[] = [];
@@ -192,7 +192,7 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
       state: blind ? (seen < ps.length ? "warn" : "unknown") : !p.Switch ? "crit" : seen < ps.length ? "warn" : "ok",
     };
     const fi: Card = p.UCSDomain
-      ? { label: p.UCSDomain, value: `FI-${p.FISide}`, sub: fiUplink(p), title: fiTitle(p), state: "ok" }
+      ? fiCard(p, fis?.get(`${p.UCSDomain}/${p.FISide}`))
       : { label: "Fabric interconnect", value: p.FI || "unknown", sub: "not in UCS Central", state: "unknown" };
     const mh = p.Switch ? portState(ports, p.Switch, p.SwitchPort) : null;
     const port: Card = p.Switch
@@ -236,12 +236,12 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
         : unmasked.length ? { at: `pg:${wwpn}`, label: "Array port", value: "not in port group", sub: `${unmasked.length} zoned, none masked`, state: "crit", title: `Zoned to ${unmasked.map((t) => t.FEPort || t.WWPN).join(", ")}, none in port group ${pgs.join(", ") || "?"}: this HBA has no path to these disks` }
         : !p.ZonesRead ? { label: "Array port", value: "zones not read", sub: `fabric ${fabric || "?"}`, state: "unknown" }
           : { at: `zone:${wwpn}`, label: "Array port", value: "no zone", sub: "HBA in no active zone", state: "crit" };
-      rows.push({ key: wwpn, fabric, wwpn, hba, fi, port, target: none, state: worst(hba.state, port.state, none.state === "unknown" ? "ok" : none.state) });
+      rows.push({ key: wwpn, fabric, wwpn, hba, fi, port, target: none, state: worst(hba.state, fiRank(fi), port.state, none.state === "unknown" ? "ok" : none.state) });
       continue;
     }
     // Grouped: one card for the zoned ports, showing the worst of them.
     const cards = every ? targets.map((t) => tcard(t, 0)) : [targets.map((t) => tcard(t, targets.length - 1)).sort((a, b) => RANK.indexOf(a.state) - RANK.indexOf(b.state) || (b.score ?? 0) - (a.score ?? 0))[0]];
-    cards.forEach((c, k) => rows.push({ key: `${wwpn}-${k}`, fabric, wwpn, hba, fi, port, target: c, state: worst(hba.state, port.state, c.state) }));
+    cards.forEach((c, k) => rows.push({ key: `${wwpn}-${k}`, fabric, wwpn, hba, fi, port, target: c, state: worst(hba.state, fiRank(fi), port.state, c.state) }));
     // "All paths": the zoned ports outside the port group are named too, greyed, so the count of zoned ports adds up.
     if (every && outsidePG) {
       unmasked.forEach((t, k) => rows.push({
@@ -268,7 +268,8 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
   const out: Omit<Problem, "n">[] = [];
   let platSlow = false;
   const fe = new Map((hops?.FEPorts ?? []).map((f) => [`${f.Array}/${f.Port}`, f]));
-  const rows = buildRows(ps, ports, true, fe);
+  const fis = new Map((hops?.FIs ?? []).map((h) => [`${h.Domain}/${h.Side}`, h]));
+  const rows = buildRows(ps, ports, true, fe, false, fis);
   const fabrics = [...new Set(rows.filter((r) => r.hba.state !== "crit").map((r) => r.fabric).filter(Boolean))];
   const seenHBA = new Set<string>();
   for (const r of rows) {
@@ -291,6 +292,11 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
   }
   const seenPort = new Set<string>();
   for (const r of rows) {
+    const c = r.fi;
+    if ((c.state === "crit" || c.state === "warn") && c.at && !seenPort.has(c.at)) {
+      seenPort.add(c.at);
+      out.push({ state: c.state, at: c.at, title: `${c.value} of ${c.label}`, text: c.why || `${c.sub}.`, link: c.to ? { to: c.to, label: "Open FI" } : undefined });
+    }
     for (const c of [r.port, r.target]) {
       if ((c.state === "crit" || c.state === "warn") && c.at?.startsWith("port:") && !seenPort.has(c.at)) {
         seenPort.add(c.at);
@@ -362,6 +368,8 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
   const clean: string[] = [];
   const bad = (pre: string) => problems.some((p) => p.at.startsWith(pre));
   if (!bad("hba:") && rows.length) clean.push(`${new Set(rows.map((r) => r.wwpn)).size} HBAs logged in`);
+  const fiN = new Set(rows.filter((r) => r.fi.to).map((r) => r.fi.to)).size;
+  if (!bad("fi:") && fiN) clean.push(`${fiN} fabric interconnect${fiN === 1 ? "" : "s"} normal`);
   if (!bad("port:") && hops?.Ports?.length) clean.push(`${hops.Ports.length} switch ports within normal`);
   if (!bad("zone:") && !bad("pg:") && rows.some((r) => r.target.at?.startsWith("port:"))) clean.push("every HBA zoned");
   if (!bad("group:") && hops?.Groups?.length) clean.push(`${seenG.size} storage group${seenG.size === 1 ? "" : "s"} within normal`);
@@ -410,6 +418,7 @@ export function SanPath(props: {
   const fe = useMemo(() => new Map((hops?.FEPorts ?? []).map((f) => [`${f.Array}/${f.Port}`, f])), [hops]);
   const groups = useMemo(() => new Map((hops?.Groups ?? []).map((g) => [gkey(g.Array, g.Name), g])), [hops]);
   const vols = useMemo(() => new Map((hops?.Volumes ?? []).map((v) => [v.NAA, v])), [hops]);
+  const fis = useMemo(() => new Map((hops?.FIs ?? []).map((h) => [`${h.Domain}/${h.Side}`, h])), [hops]);
   const compact = boxW > 0 && boxW < 1000;
   const step = compact ? 138 : COL;
   const cx = (i: number) => X0 + (compact && i >= 3 ? i - 1 : i) * step;
@@ -419,7 +428,7 @@ export function SanPath(props: {
   const badge = new Map<string, Problem>();
   for (const p of problems) for (const a of [p.at, ...(p.also ?? [])]) if (!badge.has(a)) badge.set(a, p);
 
-  const rowsAll = buildRows(sel, ports, mode === "all", fe, true);
+  const rowsAll = buildRows(sel, ports, mode === "all", fe, true, fis);
   const ipDisks = selDisks.filter((d) => d.ip);
   const rows = mode === "problems" ? rowsAll.filter((r) => r.state === "crit" || r.state === "warn") : rowsAll;
   const fabrics = [...new Set(rowsAll.map((r) => r.fabric))].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
@@ -629,7 +638,7 @@ export function SanPath(props: {
       }
       if (r.off) { // zoned, outside the port group: a grey dotted line that stops at the port
         lines.push(<path key={`ln-${r.key}`} d={route(sx, midY, sx + 10.5, cy, ex)} stroke="#b9afc4" strokeWidth={2} strokeDasharray="2 6" fill="none" strokeLinecap="round" />);
-        card(compact && r.fi.value !== "unknown" ? { ...r.hba, label: `${r.fi.label} ${r.fi.value}` } : r.hba, cx(2), cy, `h-${r.key}`);
+        card(compact && r.fi.value !== "unknown" ? hbaWithFI(r) : r.hba, cx(2), cy, `h-${r.key}`);
         if (!compact) card(r.fi, cx(3), cy, `f-${r.key}`);
         card(r.port, cx(4), cy, `p-${r.key}`);
         card(r.target, cx(5), cy, `t-${r.key}`);
@@ -641,7 +650,7 @@ export function SanPath(props: {
         lines.push(<g key={`fl-${r.key}`} clipPath="url(#sp-flclip)"><path className="fl" d={`M${cx(2) - 16},${cy} L${ex},${cy}`} stroke="#fff" strokeWidth={1.6} fill="none" /></g>);
         right.forEach((n, k) => !n.ip && lines.push(<path key={`lr-${r.key}-${k}`} className="ln" pathLength={1} d={route(ex, cy, ex + 10.5, rightCY(k), cx(6))} stroke={fc.stroke} strokeOpacity={0.5} strokeWidth={2} fill="none" />));
       }
-      card(compact && r.fi.value !== "unknown" ? { ...r.hba, label: `${r.fi.label} ${r.fi.value}` } : r.hba, cx(2), cy, `h-${r.key}`);
+      card(compact && r.fi.value !== "unknown" ? hbaWithFI(r) : r.hba, cx(2), cy, `h-${r.key}`);
       if (!compact) card(r.fi, cx(3), cy, `f-${r.key}`);
       card(r.port, cx(4), cy, `p-${r.key}`);
       card(r.target, cx(5), cy, `t-${r.key}`);

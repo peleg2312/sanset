@@ -83,6 +83,12 @@ export function LunAnswer({ f, onWhy }: { f: LunFacts; onWhy: string }) {
   } else if (!s && !f.vms?.now) {
     t = "none";
     headline = `No speed data for ${f.what}.`;
+  } else if (s?.st === "warn" || f.vms?.st === "warn") {
+    // Above its usual but under the slow limit: never green, never red.
+    t = "warn";
+    const sp = s?.st === "warn" && s.now != null ? plainSpeed(s.now, s.normal) : f.vms?.now != null ? plainSpeed(f.vms.now, f.vms.normal) : "";
+    headline = `${f.what} is slower than usual${sp ? ` (${sp})` : ""}, but not slow yet.`;
+    lines.push({ label: "What to do", body: "Nothing urgent. If it keeps rising, the storage team can look at its storage group." });
   } else {
     t = "ok";
     headline = `${f.what} is healthy${s?.now != null ? `: it answers in ${plainSpeed(s.now, s.normal)}` : ""}.`;

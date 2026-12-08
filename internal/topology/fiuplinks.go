@@ -15,7 +15,7 @@ import (
 // uplink of the FI is in one port-channel, that one.
 func (s *Snapshot) addFIUplinks(ctx context.Context, rows []PathRow) error {
 	type fiKey struct{ dom, fi string }
-	type up struct{ port, pc, sw, swPort string }
+	type up struct{ port, pc, sw, swPort, state string }
 	need := map[fiKey]bool{}
 	mdsPC := map[[2]string]bool{}
 	for _, r := range rows {
@@ -28,10 +28,10 @@ func (s *Snapshot) addFIUplinks(ctx context.Context, rows []PathRow) error {
 	}
 	ups := map[fiKey][]up{}
 	for k := range need {
-		err := s.each(ctx, `SELECT u.port, u.pc, COALESCE(l.switch,''), COALESCE(l.port,'') FROM ucs_uplinks u
+		err := s.each(ctx, `SELECT u.port, u.pc, COALESCE(l.switch,''), COALESCE(l.port,''), COALESCE(u.state,'') FROM ucs_uplinks u
 LEFT JOIN fabric_logins l ON l.wwpn = u.wwpn WHERE u.domain = ? AND u.fi = ? ORDER BY u.port`, func(rs *sql.Rows) error {
 			var u up
-			if err := rs.Scan(&u.port, &u.pc, &u.sw, &u.swPort); err != nil {
+			if err := rs.Scan(&u.port, &u.pc, &u.sw, &u.swPort, &u.state); err != nil {
 				return err
 			}
 			ups[k] = append(ups[k], u)
@@ -39,6 +39,23 @@ LEFT JOIN fabric_logins l ON l.wwpn = u.wwpn WHERE u.domain = ? AND u.fi = ? ORD
 		}, k.dom, k.fi)
 		if err != nil {
 			return err
+		}
+	}
+	// The FI's own pinning (dcxVc), when the source reported it.
+	pins := map[string]string{}
+	if s.hasTable(ctx, "ucs_pins") {
+		for k := range need {
+			err := s.each(ctx, "SELECT wwpn, pinned FROM ucs_pins WHERE domain = ? AND fi = ?", func(rs *sql.Rows) error {
+				var w, p string
+				if err := rs.Scan(&w, &p); err != nil {
+					return err
+				}
+				pins[w] = p
+				return nil
+			}, k.dom, k.fi)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	members := map[[2]string][]string{}
@@ -66,12 +83,29 @@ LEFT JOIN fabric_logins l ON l.wwpn = u.wwpn WHERE u.domain = ? AND u.fi = ? ORD
 			continue
 		}
 		var hit []up
-		for _, u := range list {
-			if u.sw != "" && u.sw == r.Switch && u.swPort == r.SwitchPort {
-				hit = append(hit, u)
+		by := "ucs"
+		if p := pins[r.WWPN]; p != "" {
+			pc := strings.TrimPrefix(p, "pc-")
+			for _, u := range list {
+				if (pc != p && u.pc == pc) || u.port == p {
+					hit = append(hit, u)
+				}
+			}
+			if len(hit) == 0 && pc != p {
+				r.FIPortChannel, r.FIPinnedBy = pc, by // a channel whose members are not listed
+				continue
 			}
 		}
 		if len(hit) == 0 {
+			by = "logins"
+			for _, u := range list {
+				if u.sw != "" && u.sw == r.Switch && u.swPort == r.SwitchPort {
+					hit = append(hit, u)
+				}
+			}
+		}
+		if len(hit) == 0 {
+			by = "only"
 			pcs := map[string]bool{}
 			for _, u := range list {
 				pcs[u.pc] = true
@@ -81,7 +115,29 @@ LEFT JOIN fabric_logins l ON l.wwpn = u.wwpn WHERE u.domain = ? AND u.fi = ? ORD
 			}
 			hit = list
 		}
+		r.FIPinnedBy = by
+		if by == "logins" { // the members of that port-channel that are down did not log in: add them
+			pcs := map[string]bool{}
+			for _, u := range hit {
+				if u.pc != "" {
+					pcs[u.pc] = true
+				}
+			}
+			have := map[string]bool{}
+			for _, u := range hit {
+				have[u.port] = true
+			}
+			for _, u := range list {
+				if pcs[u.pc] && !have[u.port] {
+					hit = append(hit, u)
+				}
+			}
+			sort.Slice(hit, func(i, j int) bool { return portLess(hit[i].port, hit[j].port) })
+		}
 		for _, u := range hit {
+			if !isUp(u.state) {
+				r.FIUplinksDown = append(r.FIUplinksDown, u.port)
+			}
 			r.FIUplinks = append(r.FIUplinks, u.port)
 			if u.pc != "" {
 				r.FIPortChannel = u.pc

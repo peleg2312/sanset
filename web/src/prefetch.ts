@@ -51,6 +51,7 @@ export const pages = {
   InvestigationsPage: once(() => import("./pages/InvestigationsPage")),
   AlertsPage: once(() => import("./pages/AlertsPage")),
   ArrayPage: once(() => import("./pages/ArrayPage")),
+  FIPage: once(() => import("./pages/FIPage")),
   TopPortsPage: once(() => import("./pages/TopPortsPage")),
   FabricMapPage: once(() => import("./pages/FabricMapPage")),
   SwitchInventoryPage: once(() => import("./pages/SwitchInventoryPage")),
