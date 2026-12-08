@@ -209,7 +209,7 @@ func (s *Server) Handler() http.Handler {
 	for _, c := range []interface{ setMax(int) }{&s.hopsCache, &s.diagCache, &s.devCache, &s.pageCache, &s.lunListCache, &s.vmDetails} {
 		c.setMax(itemCacheMax)
 	}
-	s.checksCache.setMax(4)                      // a few ignore-rule generations
+	s.checksCache.setMax(4 + 8)                  // a few ignore-rule generations, and per site (site=)
 	s.findCache.setMax(len(topology.Checks) + 1) // one per check
 	mux := http.NewServeMux()
 	s.inventoryRoutes(mux)
@@ -283,12 +283,12 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, map[string]any{"auth": false})
 		})
-		return secHeaders(timing(gzipped(sameOrigin(goodQuery(mux)))))
+		return secHeaders(timing(gzipped(sameOrigin(goodQuery(s.siteFilter(mux))))))
 	}
 	mux.HandleFunc("POST /api/login", s.Auth.Login)
 	mux.HandleFunc("POST /api/logout", s.Auth.Logout)
 	mux.HandleFunc("GET /api/me", s.Auth.Me)
-	return secHeaders(timing(gzipped(sameOrigin(goodQuery(s.Auth.Guard(mux))))))
+	return secHeaders(timing(gzipped(sameOrigin(goodQuery(s.Auth.Guard(s.siteFilter(mux)))))))
 }
 
 type handlerFunc func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error)
