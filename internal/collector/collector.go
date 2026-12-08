@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"net"
 	"net/http"
@@ -58,7 +59,19 @@ func offset(src config.Source, mdsIndex int) time.Duration {
 	if src.Type == config.TypeMDS {
 		return (time.Duration(mdsIndex) * mdsSpread) % src.Interval.Duration
 	}
-	return offsets[src.Type]
+	return offsets[src.Type] + jitter(src.Name)
+}
+
+// maxJitter spreads sources of one type over a few seconds, so twenty
+// PowerFlex gateways or five Unispheres do not all start in the same second.
+// It is fixed per source name: a source keeps its place from cycle to cycle,
+// so the time between its pulls stays exactly one interval.
+const maxJitter = 10 * time.Second
+
+func jitter(name string) time.Duration {
+	h := fnv.New32a()
+	h.Write([]byte(name))
+	return time.Duration(h.Sum32()%uint32(maxJitter/time.Millisecond)) * time.Millisecond
 }
 
 // Collector holds what lives across leadership terms.

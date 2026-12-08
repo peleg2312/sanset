@@ -69,7 +69,7 @@ function LUNs({ f }: { f: FlowRow }) {
     queryFn: ({ signal }) => api<{ Rows: ITLRow[] | null; Note: string }>(`/api/flows/luns${qs({ switch: f.Switch, fabric: f.Fabric, side: f.Side, port: f.Port, vsan: f.VSAN, initiator: f.Initiator.FCID })}`, signal),
   });
   if (q.isPending) return <Loading what="LUNs from the switch" />;
-  if (q.isError) return <Failed error={q.error} />;
+  if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const rows = (q.data.Rows ?? []).filter((r) => r.Target === f.Target.FCID);
   return (
     <div className="fz-luns">

@@ -11,10 +11,11 @@ All timings are estimates for this estate; replace them with `sanset probe` resu
 | PowerFlex (20 systems) | One bulk statistics call per system (verify `querySelectedStatistics` on the gateway version) | Inventory via the delta mechanism | 5 at a time | 10–20 s total |
 | MDS (12 switches) | One NX-API call per switch with the smallest command set that returns CRC, credit loss, TxWait, utilisation | Zones, FLOGI, FCNS | 1 per switch, spread 25 s apart | 3–10 s each |
 | kuparashit (14 vCenters) | — | Diff of each new snapshot only | 1 | 10–30 s per change |
-| OpenShift (4 clusters) | — | Watch on PV/PVC/VolumeAttachment (push, no polling) | — | continuous |
+| OpenShift (4 clusters) | — | Paged LIST (limit 500) of PVs, PVCs, pods and storage classes, hourly (docs/source-load.md) | 1 | a few seconds |
 | UCS Central | — | Daily, plus on demand for one host | 1 | — |
 
 Per-device PowerMax metrics and per-path detail: on demand only, through the per-source queue.
+Caps, busy-answer slow-down and measured calls per minute: docs/source-load.md.
 
 ## ONTAP FC LIFs
 SANset's Harvest template `sanset_fc_lif.yaml` (in the chart) reads `GET /api/network/fc/interfaces` hourly.

@@ -52,6 +52,8 @@ About 1M active metric series. Topology about 1.6M objects.
 - Backoff with jitter and a circuit breaker per source.
 - Object ID lists are cached hourly; 5-minute cycles fetch numbers for known IDs only.
 - Request compression and keep-alive; stream-decode JSON.
+- A 429/503 slows the whole source (pause, then half rate, halving again per busy answer). Live UI reads: 30/min per source.
+  Caps, vendor limits and measured calls/min: docs/source-load.md (measure with `sansim -meter`).
 
 ## Every source job exports
 `sanset_pull_duration_seconds`, `sanset_pull_objects`, `sanset_pull_bytes`, `sanset_pull_calls`,
