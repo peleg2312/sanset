@@ -1310,7 +1310,7 @@ groups:
         title: SansetPoolFilling
         uid: sanset-poolfilling
       - annotations:
-          description: The pool grew at least 5 TiB or 3% of its size in 3 hours, 4x its usual growth. SANset's Capacity page shows who grew it.
+          description: The pool grew at least 5 TB (2^40 bytes) or 3% of its size in 3 hours, 4x its usual growth. SANset's Capacity page shows who grew it.
           summary: '{{ $labels.array }} {{ $labels.pool }}: grew suddenly in the last 3 hours'
         condition: C
         data:

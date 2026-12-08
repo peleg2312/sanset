@@ -41,6 +41,22 @@ type Client struct {
 	NotModified atomic.Int64
 	// Validators: whether the server sent ETag or Last-Modified (probe note).
 	Validators atomic.Bool
+	// answers: kind -> how the last first page came (probe notes).
+	answers map[string]Answer
+}
+
+// Answer is how one download's first page came: the wait for its headers
+// (the server building the answer) and its Content-Encoding.
+type Answer struct {
+	FirstByte time.Duration
+	Encoding  string
+}
+
+// LastAnswer is how the last fetch of kind came (zero before any).
+func (c *Client) LastAnswer(kind string) Answer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.answers[kind]
 }
 
 // validated holds the validators a one-page download came with, so the next
@@ -121,9 +137,13 @@ type download struct {
 	prev          *validated // sent as If-None-Match / If-Modified-Since
 	status        int
 	etag, lastMod string
+	sent          time.Time     // when the request went out
+	firstByte     time.Duration // until its headers came
+	encoding      string
 }
 
 func (x *download) RequestHeaders() http.Header {
+	x.sent = time.Now()
 	h := http.Header{}
 	if x.prev != nil {
 		if x.prev.etag != "" {
@@ -138,6 +158,10 @@ func (x *download) RequestHeaders() http.Header {
 
 func (x *download) ResponseHeaders(status int, h http.Header) {
 	x.status, x.etag, x.lastMod = status, h.Get("ETag"), h.Get("Last-Modified")
+	x.encoding = h.Get("Content-Encoding")
+	if !x.sent.IsZero() {
+		x.firstByte = time.Since(x.sent)
+	}
 }
 
 func (x *download) DecodeStream(r io.Reader) (err error) {
@@ -167,6 +191,12 @@ func (c *Client) Fetch(ctx context.Context, kind string) (*kuparashit.Download, 
 		}
 		d, x, err := c.get(ctx, kind, path, prev)
 		if err == nil && page == 1 {
+			c.mu.Lock()
+			if c.answers == nil {
+				c.answers = map[string]Answer{}
+			}
+			c.answers[kind] = Answer{FirstByte: x.firstByte, Encoding: x.encoding}
+			c.mu.Unlock()
 			if x.etag != "" || x.lastMod != "" {
 				c.Validators.Store(true)
 			}
@@ -342,6 +372,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	ctx, cancel := context.WithTimeout(ctx, c.src.Deadline())
 	defer cancel()
 	perVC := map[string]map[string]int{} // vc -> kind -> items
+	dls := map[string]*kuparashit.Download{}
 	var firstErr error
 	for _, kind := range kuparashit.Kinds {
 		var d *kuparashit.Download
@@ -359,6 +390,14 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			continue
 		}
 		rec.R.Objects += d.Count()
+		dls[kind] = d
+		if a := c.LastAnswer(kind); a.FirstByte > 0 {
+			enc := a.Encoding
+			if enc == "" {
+				enc = "none"
+			}
+			rec.R.Note(kind+" answer", fmt.Sprintf("first byte after %s, compression %s", a.FirstByte.Round(time.Millisecond), enc))
+		}
 		shape := d.Shape
 		if d.Wrapper != "" {
 			shape += " in {" + d.Wrapper + ": ...}"
@@ -414,7 +453,10 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		}
 	}
 	rec.R.Note("vcenters", fmt.Sprint(len(vcs)))
-	return rec.Finish(firstErr)
+	r := rec.Finish(firstErr)
+	r.Checks = append(r.Checks, probe.KupAnswerChecks(r)...)
+	probe.KupFormChecks(r, dls)
+	return r
 }
 
 func preview(k []string) string {

@@ -12,11 +12,20 @@ import (
 // fakeVM answers the four reads like VictoriaMetrics with Harvest's labels.
 type fakeVM struct {
 	answers map[string][]metrics.Series
+	recent  map[string][]metrics.Series // the [2h] label reads; nil = same as answers
 	asked   []string
 }
 
 func (f *fakeVM) QueryRange(_ context.Context, q string, _, _ time.Time, _ time.Duration) ([]metrics.Series, error) {
 	f.asked = append(f.asked, q)
+	if f.recent != nil && strings.Contains(q, "[2h]") {
+		for k, v := range f.recent {
+			if strings.Contains(q, "("+k+"[") {
+				return v, nil
+			}
+		}
+		return nil, nil
+	}
 	for k, v := range f.answers {
 		if strings.Contains(q, "("+k+"[") {
 			return v, nil
@@ -57,8 +66,8 @@ func TestFromHarvest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(vm.asked) != 5 {
-		t.Errorf("%d reads, want 5", len(vm.asked))
+	if len(vm.asked) != 8 { // 5, plus the short label reads of LUNs, volumes and LIFs
+		t.Errorf("%d reads, want 8", len(vm.asked))
 	}
 	if len(inv.LIFs) != 2 {
 		t.Fatalf("lifs %+v", inv.LIFs)
@@ -211,9 +220,39 @@ func TestSerialOnly(t *testing.T) {
 // to Harvest's own database (metrics.harvest.url). A read that stays on
 // SANset's database finds nothing when Harvest writes elsewhere (FC LIFs did).
 func TestReadsGoToHarvest(t *testing.T) {
-	for _, q := range []string{qLIFLabels, qLUNLabels, qLUNSize, qVolLabels, qVolSize, emsSelector} {
+	for _, q := range []string{qLIFLabels, qLUNLabels, qLUNSize, qVolLabels, qVolSize, emsSelector, recent(qLUNLabels), recent(qVolLabels), recent(qLIFLabels)} {
 		if !metrics.IsHarvestQuery(q) {
 			t.Errorf("not routed to Harvest's database: %s", q)
 		}
+	}
+}
+
+// A LUN deleted and re-created with the same name (new serial), a volume
+// moved to another aggregate and a LIF that went down have two series in
+// the 6 h window: the one still reported in the last 2 h wins, whatever
+// order the database answers in.
+func TestFromHarvestPrefersCurrentSeries(t *testing.T) {
+	oldL := ser(1, "cluster", "c1", "svm", "s", "volume", "v", "lun", "l1", "serial_hex", "111111111111111111111111")
+	newL := ser(1, "cluster", "c1", "svm", "s", "volume", "v", "lun", "l1", "serial_hex", "222222222222222222222222")
+	oldV := ser(1, "cluster", "c1", "svm", "s", "volume", "v", "aggr", "a1", "node", "n1", "type", "rw")
+	newV := ser(1, "cluster", "c1", "svm", "s", "volume", "v", "aggr", "a2", "node", "n2", "type", "rw")
+	upF := ser(1, "cluster", "c1", "svm", "s", "lif", "f1", "wwpn", "20:01:00:a0:98:5a:00:40", "state", "up")
+	downF := ser(1, "cluster", "c1", "svm", "s", "lif", "f1", "wwpn", "20:01:00:a0:98:5a:00:40", "state", "down")
+	vm := &fakeVM{
+		answers: map[string][]metrics.Series{"lun_labels": {oldL, newL}, "volume_labels": {oldV, newV}, "fc_lif_labels": {upF, downF}},
+		recent:  map[string][]metrics.Series{"lun_labels": {newL}, "volume_labels": {newV}, "fc_lif_labels": {downF}},
+	}
+	inv, err := FromHarvest(context.Background(), vm, time.Unix(1_800_000_000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inv.LUNs) != 1 || inv.LUNs[0].SerialHex != "222222222222222222222222" {
+		t.Errorf("luns %+v", inv.LUNs)
+	}
+	if len(inv.Volumes) != 1 || inv.Volumes[0].Aggr != "a2" || inv.Volumes[0].Node != "n2" {
+		t.Errorf("volumes %+v", inv.Volumes)
+	}
+	if len(inv.LIFs) != 1 || inv.LIFs[0].State != "down" {
+		t.Errorf("lifs %+v", inv.LIFs)
 	}
 }
