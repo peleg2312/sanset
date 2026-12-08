@@ -43,6 +43,8 @@ type VMLoad struct {
 type DevicePath struct {
 	Host, WWPN, Fabric, Switch, Port, Zone, Target, TargetSwitch, TargetPort string
 	LoggedIn, Zoned, Sees                                                    bool
+	// NotInPortGroup: zoned, but to no array port of the device's port group (no path).
+	NotInPortGroup bool `json:",omitempty"`
 }
 
 const devicePathVMs = 64
@@ -145,7 +147,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 				k := p.Host + "|" + p.WWPN
 				if !legs[k] {
 					legs[k] = true
-					h.Paths = append(h.Paths, DevicePath{Host: p.Host, WWPN: p.WWPN, Fabric: p.Fabric, Switch: p.Switch, Port: p.SwitchPort, LoggedIn: p.Switch != "", Sees: p.HostSeesLUN})
+					h.Paths = append(h.Paths, DevicePath{Host: p.Host, WWPN: p.WWPN, Fabric: p.Fabric, Switch: p.Switch, Port: p.SwitchPort, LoggedIn: p.Switch != "", Sees: p.HostSeesLUN, NotInPortGroup: len(p.Unmasked) > 0})
 				}
 				continue
 			}

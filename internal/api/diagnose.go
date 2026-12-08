@@ -246,8 +246,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 			loggedOut++
 			outHBAs = append(outHBAs, p.WWPN)
 		}
-		if p.Switch != "" && len(p.Targets) == 0 && p.ZonesRead {
-			unzoned++
+		if p.Switch != "" && len(p.Targets) == 0 && (p.ZonesRead || len(p.Unmasked) > 0) {
+			unzoned++ // also zoned only to ports outside the device's port group: no path
 		}
 		for _, t := range p.Targets {
 			if t.Switch != "" {
@@ -643,7 +643,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	out.PathsDown = loggedOut + unzoned
 	out.Flapping = flapNotes(flapWhat, pFlaps, pDowns)
 	if loggedOut > 0 || unzoned > 0 {
-		out.NotCollected = append(out.NotCollected, fmt.Sprintf("%d of the VM's HBA paths are not logged in or not zoned; they carry no I/O and are not in the switch rows.", loggedOut+unzoned))
+		out.NotCollected = append(out.NotCollected, fmt.Sprintf("%d of the VM's HBA paths are not logged in, not zoned, or zoned to no port of the device's port group; they carry no I/O and are not in the switch rows.", loggedOut+unzoned))
 	}
 	out.NotCollected = append(out.NotCollected,
 		"ESXi device and kernel latency (DAVG, KAVG) and HBA counters: no ESXi source, so the host is judged by the gap between the VM and the array, its queued I/O and the other VMs on the host.")
@@ -940,7 +940,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 		}
 	}
 	if d.PathsDown > 0 {
-		v.Also = append(v.Also, fmt.Sprintf("%d of its HBA paths carry no I/O (not logged in or not zoned): no redundancy until fixed", d.PathsDown))
+		v.Also = append(v.Also, fmt.Sprintf("%d of its HBA paths carry no I/O (not logged in, not zoned or no port in the port group): no redundancy until fixed", d.PathsDown))
 	}
 	v.Also = append(v.Also, d.Flapping...)
 	// Mark hops.
