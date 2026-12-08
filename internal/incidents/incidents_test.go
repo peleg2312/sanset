@@ -291,3 +291,21 @@ func TestTrimAndPrune(t *testing.T) {
 		t.Fatal("not pruned")
 	}
 }
+
+func TestElementLabels(t *testing.T) {
+	for el, want := range map[string]string{
+		"sg:000197900123/SG_ORA": "array=000197900123 sg=SG_ORA",
+		"port:mds-a1/fc1/1":      "switch=mds-a1 port=fc1/1",
+		"host:vc-a/esx01":        "vc=vc-a host=esx01",
+		"navol:ntap/svm1/vol/x":  "cluster=ntap svm=svm1 volume=vol/x",
+		"source:unisphere/u1":    "",
+	} {
+		var got []string
+		for _, l := range ElementLabels(el) {
+			got = append(got, l[0]+"="+l[1])
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: %v", el, got)
+		}
+	}
+}

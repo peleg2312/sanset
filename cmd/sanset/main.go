@@ -483,7 +483,7 @@ func runAPI(ctx context.Context, args []string) error {
 			}}
 		slog.Info("settings screen", "editors", st.Editors, "saved_in", store.Where())
 	}
-	if ic := cfg.API.Incidents; !ic.Off {
+	if ic := cfg.API.Incidents; !ic.Disabled {
 		var store incidents.Store = &api.FileStore{Path: cmp.Or(ic.File, filepath.Join(cfg.API.SnapshotDir, "incidents.state"))}
 		if ic.ConfigMap != "" {
 			cm, err := api.InClusterConfigMap(ic.Namespace, ic.ConfigMap, "state")

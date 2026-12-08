@@ -82,7 +82,7 @@ export function IncidentsPage() {
           <FilterInput className="inp" type="search" placeholder="Name, element, alert…" aria-label="Filter incidents" value={p.q} onCommit={(v) => set({ q: v, offset: 0 })} />
         </div>
       </div>
-      {!d.Configured && <p className="note warn">Incidents are off (api.incidents.off).</p>}
+      {!d.Configured && <p className="note warn">Incidents are off (api.incidents.disabled).</p>}
       <section className="pn">
         {d.Incidents.length === 0 ? (
           <div className="empty">{p.q || p.state !== "all" ? "No incidents match." : "No incidents in this time. SANset groups problems as soon as it sees them."}</div>

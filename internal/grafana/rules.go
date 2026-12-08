@@ -155,5 +155,17 @@ func Rules() []Rule {
 			`max by (platform, array, pool) (last_over_time(sanset_capacity_used_ratio[30m])) * 100`, ">", 90, "1h", "warning",
 			`{{ $labels.array }} {{ $labels.pool }}: over 90% used`,
 			"Little headroom left, whatever the growth rate."},
+
+		// Incidents (docs/incidents.md): one alert per open incident, from the api's /metrics.
+		// Per-object rules can add "unless on (array) max by (array) (sanset_incident_open)"
+		// (or switch, vc and host, ...) so only the incident notifies.
+		{"sanset-incidents", "SansetIncidentCritical",
+			`max by (incident, kind, element) (last_over_time(sanset_incident_open{severity="crit"}[10m]))`, ">", 0, "0m", "critical",
+			`Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}`,
+			"SANset grouped problems that started together on this part of the SAN (Incidents page). Open the incident for its signals and blast radius."},
+		{"sanset-incidents", "SansetIncident",
+			`max by (incident, kind, element) (last_over_time(sanset_incident_open{severity!="crit"}[10m]))`, ">", 0, "10m", "warning",
+			`Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}`,
+			"SANset grouped problems that started together on this part of the SAN (Incidents page)."},
 	}
 }

@@ -86,7 +86,7 @@ type API struct {
 
 // Incidents is where incident history is kept and the Grafana webhook token.
 type Incidents struct {
-	Off bool `yaml:"off"` // true: no incidents page, series or webhook
+	Disabled bool `yaml:"disabled"` // true: no incidents page, series or webhook
 	// ConfigMap keeps the history, shared by the api replicas (the chart
 	// sets it, with a Role that may update only this ConfigMap). Empty:
 	// File is written directly (one api replica or dev).

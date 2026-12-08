@@ -1125,3 +1125,100 @@ groups:
         noDataState: OK
         title: SansetPoolAlmostFull
         uid: sanset-poolalmostfull
+  - folder: SANset
+    interval: 1m
+    name: sanset-incidents
+    orgId: 1
+    rules:
+      - annotations:
+          description: SANset grouped problems that started together on this part of the SAN (Incidents page). Open the incident for its signals and blast radius.
+          summary: Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: max by (incident, kind, element) (last_over_time(sanset_incident_open{severity="crit"}[10m]))
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 0m
+        isPaused: false
+        labels:
+          severity: critical
+          team: san
+        noDataState: OK
+        title: SansetIncidentCritical
+        uid: sanset-incidentcritical
+      - annotations:
+          description: SANset grouped problems that started together on this part of the SAN (Incidents page).
+          summary: Incident {{ $labels.incident }} on {{ $labels.kind }} {{ $labels.element }}
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: max by (incident, kind, element) (last_over_time(sanset_incident_open{severity!="crit"}[10m]))
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 10m
+        isPaused: false
+        labels:
+          severity: warning
+          team: san
+        noDataState: OK
+        title: SansetIncident
+        uid: sanset-incident

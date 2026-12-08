@@ -694,8 +694,13 @@ func (s *Server) alertsGrafana(w http.ResponseWriter, r *http.Request) {
 		ref.Release()
 	}
 	sigs := make([]incidents.Signal, 0, len(alerts))
-	mapped := 0
+	mapped, skipped := 0, 0
 	for _, a := range alerts {
+		// SANset's own incident alerts coming back through Grafana would make incidents of incidents.
+		if _, ok := a.Labels["incident"]; ok || strings.HasPrefix(a.Labels["alertname"], "SansetIncident") {
+			skipped++
+			continue
+		}
 		sig := alertSignal(a, idx, now)
 		if !strings.HasPrefix(sig.Element, "alert:") {
 			mapped++
@@ -715,7 +720,7 @@ func (s *Server) alertsGrafana(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	writeJSON(w, map[string]any{"accepted": len(sigs), "mapped": mapped})
+	writeJSON(w, map[string]any{"accepted": len(sigs), "mapped": mapped, "skipped": skipped})
 }
 
 func (c *IncidentConf) tokens() []string {
