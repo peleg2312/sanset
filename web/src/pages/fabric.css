@@ -361,7 +361,7 @@
 .fz-sub h3 .count { margin-left: 6px; font-weight: 400; color: var(--muted); font-size: 13px; }
 .fz-swmap .fz-sub { margin-bottom: 8px; }
 .fz-foot { margin: 0; padding: 10px 16px; max-width: none; }
-.sw-kpis button.kpi[aria-pressed="true"] { box-shadow: inset 0 -3px 0 var(--ink); }
+.sw-kpis button.kpi[aria-pressed="true"] { box-shadow: inset 0 -3px 0 var(--ink); border-bottom-color: var(--ink); }
 /* The selected port's card: red left edge only when the port itself is bad. */
 .fz-port .ph { justify-content: flex-start; }
 .fz-port .ph .fz-acts { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
