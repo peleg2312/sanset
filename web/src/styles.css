@@ -715,6 +715,7 @@ button.grp .bdg { text-transform: none; letter-spacing: 0; }
    colours, so anything that is data drawn in colour (heat cells, scale keys, bars, status dots, chart keys) would go
    blank: keep those as drawn. Selected and current states that were a fill or a coloured edge use system colours. */
 @media (forced-colors: active) {
+  .set-sub button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; } /* Settings sub-tab picked (its dot turns white) */
   .hc, .legend i, .dbar, .dfill, .ck-dot, .seg .dot, .dot, .st-iobar, .sh-pass, .set-fab, .lat-sw, .mdb-bar, .demo-bar,
   .ocp-bar, .stale-badge::before, .alerts::before, .wi-track, .wi-before, .wi-lim, .an-bars i { forced-color-adjust: none; }
   .hc.on, .hc:focus-visible { outline: 2px solid Highlight; }

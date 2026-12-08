@@ -202,7 +202,7 @@ function Headline({ r }: { r: Report }) {
   }
   const rank = (g: { cs: ReportCount[] }) => (g.cs.some((c) => open(c) && (c.Level === "crit" || c.Level === "unknown")) ? 0 : g.cs.some(open) ? 1 : 2);
   const sorted = groups.map((g, i) => ({ g, i })).sort((a, b) => rank(a.g) - rank(b.g) || a.i - b.i).map((x) => x.g);
-  const jump = (id: string) => (e: MouseEvent) => { e.preventDefault(); document.getElementById(id)?.scrollIntoView({ block: "start", behavior: "smooth" }); };
+  const jump = (id: string) => (e: MouseEvent) => { e.preventDefault(); document.getElementById(id)?.scrollIntoView({ block: "start", behavior: smooth() }); };
   return (
     <dl className="dr-hl">
       {sorted.map((g) => (
