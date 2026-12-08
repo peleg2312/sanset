@@ -83,7 +83,8 @@ func maskLine(line string) string {
 	trim := strings.TrimLeft(line, " ")
 	low := strings.ToLower(trim)
 	// "ssh key rsa 2048" names a key type, not a key.
-	if strings.HasPrefix(low, "ssh key ") || strings.HasPrefix(low, "feature ") || strings.HasPrefix(low, "no feature ") {
+	if strings.HasPrefix(low, "ssh key ") || strings.HasPrefix(low, "feature ") || strings.HasPrefix(low, "no feature ") ||
+		strings.HasPrefix(low, "description ") || strings.HasPrefix(low, "switchport description ") {
 		return line
 	}
 	// Certificates and other blocks of base64 under a crypto section.

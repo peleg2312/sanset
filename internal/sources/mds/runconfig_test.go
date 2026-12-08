@@ -24,6 +24,7 @@ func TestMaskSecrets(t *testing.T) {
 		{"ssh key rsa 2048", "ssh key rsa 2048"},
 		{"feature password-strength", "feature password-strength"},
 		{"interface fc1/1", "interface fc1/1"},
+		{"  switchport description key server des moines", "  switchport description key server des moines"},
 	} {
 		if got := MaskSecrets(tc.in); got != tc.want {
 			t.Errorf("MaskSecrets(%q)\n got %q\nwant %q", tc.in, got, tc.want)
