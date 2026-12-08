@@ -86,6 +86,38 @@ data:
         - home_node
         - home_port
         - state
+  # Delay centers per volume ("why is it slow": where ONTAP spends the time).
+  # Harvest 25.02 and later ship no WorkloadDetailVolume template (NetApp
+  # dropped it as costly); the collector code is still there, so the chart
+  # brings the last one Harvest shipped (24.11), at the perf interval.
+  restperf-workload-detail-volume.yaml: |
+    name: WorkloadDetailVolume
+    query: api/cluster/counter/tables/qos_detail_volume
+    object: qos_detail
+    client_timeout: 1m30s
+    schedule:
+      - instance: {{ $h.restSchedule }}
+      - data: {{ $h.perfSchedule }}
+    counters:
+      - ^^id
+      - service_time
+      - wait_time
+      - refine:
+          - with_constituents: false
+          - with_service_latency: false
+    resource_map:
+      {{- include "sanset.harvestDelayCenters" . | nindent 6 }}
+    qos_labels:
+      - name => workload
+      - svm.name => svm
+      - volume
+      - qtree
+      - lun
+      - file
+      - policy.name => policy_group
+      - wid
+    export_options:
+      instance_keys: [file, lun, policy_group, qtree, svm, volume, wid, workload]
   restperf-sanset.yaml: |
     collector: RestPerf
     schedule:
@@ -105,6 +137,35 @@ data:
     jitter: {{ $h.jitter }}
     objects:
       {{- toYaml $h.restObjects | nindent 6 }}
+  zapiperf-workload-detail-volume.yaml: |
+    name: WorkloadDetailVolume
+    query: workload_detail_volume
+    object: qos_detail
+    instance_key: name
+    client_timeout: 1m30s
+    schedule:
+      - data: {{ $h.perfSchedule }}
+    counters:
+      - instance_name
+      - instance_uuid
+      - service_time
+      - wait_time
+      - refine:
+          - with_constituents: false
+          - with_service_latency: false
+    resource_map:
+      {{- include "sanset.harvestDelayCenters" . | nindent 6 }}
+    qos_labels:
+      - vserver => svm
+      - volume
+      - qtree
+      - lun
+      - file
+      - policy-group
+      - wid
+      - workload-name => workload
+    export_options:
+      instance_keys: [file, lun, policy_group, qtree, svm, volume, wid, workload]
   zapiperf-sanset.yaml: |
     collector: ZapiPerf
     schedule:
@@ -166,9 +227,11 @@ spec:
             - {name: config, mountPath: /opt/harvest/conf/rest/sanset.yaml, subPath: rest-sanset.yaml, readOnly: true}
             - {name: config, mountPath: /opt/harvest/conf/restperf/sanset.yaml, subPath: restperf-sanset.yaml, readOnly: true}
             - {name: config, mountPath: /opt/harvest/conf/rest/9.10.0/sanset_fc_lif.yaml, subPath: rest-fc-lif.yaml, readOnly: true}
+            - {name: config, mountPath: /opt/harvest/conf/restperf/9.12.0/sanset_workload_detail_volume.yaml, subPath: restperf-workload-detail-volume.yaml, readOnly: true}
             {{- if $h.zapiFallback }}
             - {name: config, mountPath: /opt/harvest/conf/zapi/sanset.yaml, subPath: zapi-sanset.yaml, readOnly: true}
             - {name: config, mountPath: /opt/harvest/conf/zapiperf/sanset.yaml, subPath: zapiperf-sanset.yaml, readOnly: true}
+            - {name: config, mountPath: /opt/harvest/conf/zapiperf/cdot/9.8.0/sanset_workload_detail_volume.yaml, subPath: zapiperf-workload-detail-volume.yaml, readOnly: true}
             {{- end }}
             - {name: secrets, mountPath: /etc/harvest/secrets, readOnly: true}
             {{- if $needCA }}

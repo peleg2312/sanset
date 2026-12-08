@@ -86,7 +86,8 @@ Supported versions: [versions.md](versions.md). `ok` and `info` need nothing.
 | openshift | csi ... unmapped handles | PowerMax handles not in the known form | Bring back the `handle forms` line. Those PVs show no device. |
 | kuparashit | duplicate VM names | same VM name twice in one vCenter export | Only the last one is kept. Ask the kuparashit owner to key by moref or path. |
 | harvest | ONTAP clusters with no serial_hex on lun_labels | those clusters have no LUN serial | ONTAP below 9.12.1 or a ZAPI collector: switch the poller to Rest. Until then NetApp LUNs on them are not mapped to ESXi. |
-| harvest | qos_detail_volume_resource_latency, fcp_util_percent, headroom_aggr_current_utilization | template off on those clusters | Turn on the Harvest template (workload_detail_volume, fcp, headroom) for them. |
+| harvest | qos_detail_volume_resource_latency, fcp_util_percent, headroom_aggr_current_utilization | template off on those clusters | Turn on the Harvest template (fcp, headroom) for them. Delay centers: Harvest 25.02+ ships no workload_detail_volume template; add SANset's (docs/diagnosis.md). |
+| harvest | Harvest metric prefix | Harvest's exporter writes `netapp_lun_labels`... (global_prefix) | Remove `global_prefix` from Harvest's Prometheus exporter; SANset reads the plain names. |
 | harvest | victoriametrics flags | `/flags` not reachable | Run again with `-vm http://<victoriametrics>:8428` (not vmauth). |
 | harvest | search.maxQueryLen, search.maxQueryDuration, retentionPeriod | below what SANset needs | Set `-search.maxQueryLen=256KB`, `-search.maxQueryDuration=5m`, `-retentionPeriod=35d` or more. |
 
