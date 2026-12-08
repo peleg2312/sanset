@@ -17,6 +17,7 @@ import (
 const SiteHeader = "X-Sanset-Site"
 
 func (s *Server) siteRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/sites/objects", s.snap(s.siteObjects))
 	// The configured sites in order, with what each holds. Empty list: no
 	// sites configured (the picker hides).
 	mux.HandleFunc("GET /api/sites", s.snapCached("sites", func(ctx context.Context, t *topology.Snapshot) (any, error) {

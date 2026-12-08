@@ -46,6 +46,9 @@ CREATE TABLE sites (name TEXT PRIMARY KEY, ord INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE object_sites (kind TEXT NOT NULL, name TEXT NOT NULL, site TEXT NOT NULL, how TEXT NOT NULL,
   PRIMARY KEY (kind, name)) WITHOUT ROWID;
 CREATE INDEX object_sites_site ON object_sites(site, kind);
+-- Every object that can carry a site and the source it came from, for the
+-- Settings > Sites preview (what a new pattern or source site would move).
+CREATE TABLE site_objects (kind TEXT NOT NULL, name TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY (kind, name)) WITHOUT ROWID;
 `
 
 // siteObj is one object to place: its kind, name and source.
@@ -155,6 +158,9 @@ func (w *writer) pairs(order map[string]int, q string) map[string]string {
 func addSites(w *writer, exports []*kuparashit.Export, in Inputs) {
 	w.exec("ALTER TABLE vcenters ADD COLUMN site TEXT NOT NULL DEFAULT ''")
 	w.exec("ALTER TABLE luns ADD COLUMN site TEXT NOT NULL DEFAULT ''")
+	for _, o := range siteObjects(w, exports, in) { // also with no sites yet: the first preview needs them
+		w.exec("INSERT OR IGNORE INTO site_objects(kind,name,source) VALUES(?,?,?)", o.kind, o.name, o.source)
+	}
 	if in.Sites == nil || len(in.Sites.Names()) == 0 {
 		return
 	}
@@ -615,4 +621,26 @@ func switchSites(in Inputs, hostWWPNs map[int64][]string, hostName map[int64]Ref
 		}
 	}
 	return out
+}
+
+// SiteObject is one object that can carry a site: where it came from, and
+// the site it has now (How: config, used, or "" for none).
+type SiteObject struct{ Kind, Name, Source, Site, How string }
+
+// SiteObjects lists every such object, for the Settings > Sites preview.
+func (s *Snapshot) SiteObjects(ctx context.Context) ([]SiteObject, error) {
+	out := []SiteObject{}
+	if !s.hasTable(ctx, "site_objects") {
+		return out, nil
+	}
+	err := s.each(ctx, `SELECT o.kind, o.name, o.source, COALESCE(x.site,''), COALESCE(x.how,'') FROM site_objects o
+LEFT JOIN object_sites x ON x.kind = o.kind AND x.name = o.name ORDER BY o.kind, o.name`, func(rs *sql.Rows) error {
+		var o SiteObject
+		if err := rs.Scan(&o.Kind, &o.Name, &o.Source, &o.Site, &o.How); err != nil {
+			return err
+		}
+		out = append(out, o)
+		return nil
+	})
+	return out, err
 }
