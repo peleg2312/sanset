@@ -149,3 +149,46 @@ func TestWithSlowNow(t *testing.T) {
 		t.Fatal("changed the cached peaks")
 	}
 }
+
+// TestOffNormalUnderCause: objects off their normal under a root cause's
+// pool, array or aggregate are that cause's doing, not incidents of their
+// own; others stay. New off-normal objects wait one cycle.
+func TestOffNormalUnderCause(t *testing.T) {
+	p := &pathCache{idx: &topology.Elements{}, m: map[string][]string{}, ups: map[string][]string{
+		"pfvol:pf15/v1":  {"pfpool:pf15/SP1", "pfsystem:pf15", "pfvol:pf15/v1"},
+		"pfvol:pf15/v2":  {"pfpool:pf15/SP2", "pfsystem:pf15", "pfvol:pf15/v2"},
+		"sg:A/SG_1":      {"array:A", "director:A/FA-1D", "sg:A/SG_1"},
+		"navol:na/svm/v": {"aggr:na/ag1", "navol:na/svm/v", "ontap:na"},
+		"navol:nb/svm/v": {"aggr:nb/ag1", "navol:nb/svm/v", "ontap:nb"},
+	}}
+	off := []OffNormal{
+		{Kind: "pflex", Label: "PowerFlex volume", System: "pf15", ID: "v1", NowMs: 5},
+		{Kind: "pflex", Label: "PowerFlex volume", System: "pf15", ID: "v2", NowMs: 5},
+		{Kind: "sg", Label: "Storage group", System: "A", ID: "SG_1", NowMs: 5},
+		{Kind: "ontap", Label: "NetApp volume", System: "na", ID: "svm/v", NowMs: 17},
+		{Kind: "ontap", Label: "NetApp volume", System: "nb", ID: "svm/v", NowMs: 17},
+	}
+	e := &Estate{Causes: []Cause{{Kind: "pool", Array: "pf15", Group: "SP1"}, {Kind: "director", Array: "A", Items: []string{"FA-1D"}}, {Kind: "aggr", Array: "na"}}}
+	sigs := offNormalSignals(off, e, p)
+	var got []string
+	for _, s := range sigs {
+		got = append(got, s.Element)
+	}
+	if strings.Join(got, " ") != "pfvol:pf15/v2 navol:nb/svm/v" {
+		t.Fatalf("outside the causes: %v", got)
+	}
+	if n := len(offNormalSignals(off, &Estate{}, p)); n != 5 {
+		t.Fatalf("no cause: %d", n)
+	}
+	// settle: first seen, held back; seen again, passes; already an incident member, passes at once.
+	out, next := settle(sigs, nil, nil)
+	if len(out) != 0 {
+		t.Fatal("new off-normal object passed at once")
+	}
+	if out, _ = settle(sigs, next, nil); len(out) != 2 {
+		t.Fatal("second cycle held back")
+	}
+	if out, _ = settle(sigs, nil, map[string]bool{sigs[0].Key: true}); len(out) != 1 {
+		t.Fatal("known signal held back")
+	}
+}

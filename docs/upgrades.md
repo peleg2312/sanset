@@ -255,12 +255,12 @@ added when an upgrade goes back by itself. A manual rollback runs `backup`, `rol
   `state_dir` (`/var/lib/sanset/upgrade`), `trust_file` (`/etc/sanset/release.pub`), `node_name` (hostname; must be
   the Kubernetes node name), `token_file` (else the Secret is read with `k3s kubectl`), `k3s`, `k3s_binary`
   (`/usr/local/bin/k3s`), `k3s_service`, `images_dir` (`/var/lib/rancher/k3s/agent/images`), `helm` (used when the file
-  has no `bin/helm`), `self_path` (`/usr/local/bin/sanset-upgrade`), `keep` (2), `max_upload`, `collector_lease`
+  has no `bin/helm`), `systemctl`, `restorecon` (relabels the swapped k3s binary for SELinux), `self_path` (`/usr/local/bin/sanset-upgrade`), `keep` (2), `max_upload`, `collector_lease`
   (`<release>-collector`), `peers` (node name to `host:port`, when InternalIP:port is not the way), `health_timeout`
   (20m), `k3s_timeout` (10m per node), `helm_timeout` (30m), `poll_every` (10s), `lease_duration` (2m);
   security: `listen` (default node IP + 127.0.0.1), `node_ip`, `allow` (extra CIDRs/IPs), `k3s_config`
   (`/etc/rancher/k3s/config.yaml`, read for `node-ip` and `cluster-cidr`), `tls_ca`, `tls_ca_key` (k3s' server CA),
-  `tls_cert`, `tls_key`, `tls_sans`.
+  `tls_cert`, `tls_key`, `tls_sans`. An unknown key (a typo) is logged as a warning at start and ignored.
 - It talks to the cluster only through `k3s kubectl` (the node's own admin kubeconfig); no client library.
 - The installed version is `installed` in the status ConfigMap; before the first upgrade it is read from
   `<state_dir>/installed` (one line, written by `install.sh agent`). Empty means "first registration": any version.

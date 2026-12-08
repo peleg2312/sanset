@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -269,6 +270,39 @@ const (
 	qVolSize   = `max by (cluster, svm, volume) (last_over_time(volume_size[6h]))`
 )
 
+// recentWindow is the second, short read of each label metric. A LUN that
+// was deleted and re-created with the same name (new serial), a volume that
+// moved node or aggregate, or a LIF whose state changed has two series in the
+// 6 h window; the one still reported in the last 2 h is the current one.
+// (A portable query: Harvest may write to Prometheus, which has no
+// tlast_over_time.)
+const recentWindow = "[2h]"
+
+func recent(q string) string { return strings.Replace(q, "[6h]", recentWindow, 1) }
+
+// preferRecent orders all so the series also in recent come first (stable):
+// the readers keep the first series of each object.
+func preferRecent(all, rec []metrics.Series) []metrics.Series {
+	if len(rec) == 0 {
+		return all
+	}
+	id := func(l map[string]string) string {
+		ks := make([]string, 0, len(l))
+		for k, v := range l {
+			ks = append(ks, k+"="+v)
+		}
+		sort.Strings(ks)
+		return strings.Join(ks, "\x00")
+	}
+	now := make(map[string]bool, len(rec))
+	for _, s := range rec {
+		now[id(s.Labels)] = true
+	}
+	out := slices.Clone(all)
+	sort.SliceStable(out, func(i, j int) bool { return now[id(out[i].Labels)] && !now[id(out[j].Labels)] })
+	return out
+}
+
 // FromHarvest reads the inventory at now. An empty answer is not an error:
 // the site may have no ONTAP, or Harvest may not be wired yet.
 func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, error) {
@@ -279,7 +313,20 @@ func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, err
 		}
 		return s, nil
 	}
-	ll, err := read("lun_labels", qLUNLabels)
+	// Label reads: the 6 h answer, with the series still reported in the
+	// last 2 h first (preferRecent). The short read failing is not fatal.
+	readLabels := func(name, expr string) ([]metrics.Series, error) {
+		all, err := read(name, expr)
+		if err != nil || len(all) == 0 {
+			return all, err
+		}
+		rec, err := read(name, recent(expr))
+		if err != nil {
+			return all, nil
+		}
+		return preferRecent(all, rec), nil
+	}
+	ll, err := readLabels("lun_labels", qLUNLabels)
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +334,7 @@ func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, err
 	if err != nil {
 		return nil, err
 	}
-	vl, err := read("volume_labels", qVolLabels)
+	vl, err := readLabels("volume_labels", qVolLabels)
 	if err != nil {
 		return nil, err
 	}
@@ -297,7 +344,7 @@ func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, err
 	}
 	inv := fromSeries(ll, ls, vl, vs, now)
 	// LIFs are optional: a site without the fc_lif template answers empty.
-	fl, err := read("fc_lif_labels", qLIFLabels)
+	fl, err := readLabels("fc_lif_labels", qLIFLabels)
 	if err != nil {
 		return nil, err
 	}

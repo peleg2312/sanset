@@ -55,10 +55,16 @@ var offsets = map[string]time.Duration{
 const mdsSpread = 25 * time.Second
 
 // offset gives each source its place in the interval. The n-th MDS switch
-// (in config order) runs n*25 s after the boundary, wrapping inside the interval.
-func offset(src config.Source, mdsIndex int) time.Duration {
+// (in config order) of nMDS runs n*25 s after the boundary; with more switches
+// than 25 s slots in the interval (13+ at 5 minutes) the gap shrinks so each
+// still has its own slot instead of two sharing one.
+func offset(src config.Source, mdsIndex, nMDS int) time.Duration {
 	if src.Type == config.TypeMDS {
-		return (time.Duration(mdsIndex) * mdsSpread) % src.Interval.Duration
+		spread := mdsSpread
+		if iv := src.Interval.Duration; nMDS > 0 && time.Duration(nMDS)*spread > iv {
+			spread = iv / time.Duration(nMDS)
+		}
+		return (time.Duration(mdsIndex) * spread) % src.Interval.Duration
 	}
 	return offsets[src.Type] + jitter(src.Name)
 }
@@ -68,9 +74,15 @@ func offset(src config.Source, mdsIndex int) time.Duration {
 // in the new slot).
 func sourceOffsets(srcs []config.Source) map[string]time.Duration {
 	out := make(map[string]time.Duration, len(srcs))
+	total := 0
+	for _, src := range srcs {
+		if src.Type == config.TypeMDS {
+			total++
+		}
+	}
 	nMDS := 0
 	for _, src := range srcs {
-		out[src.Name] = offset(src, nMDS)
+		out[src.Name] = offset(src, nMDS, total)
 		if src.Type == config.TypeMDS {
 			nMDS++
 		}
@@ -543,7 +555,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col.MaxRefill = c.cfg.Collector.RefillMax.Duration
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
-			clockSkew(r.Pull, r.Newest)
+			sampleAge(r.Pull, r.Newest)
 			return c.store(ctx, r.Samples, r.State, r.Pull, err, r.Commit)
 		}, col.RefillFrom, nil
 	case config.TypeUnisphere:
@@ -551,12 +563,12 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		if err != nil {
 			return nil, nil, err
 		}
-		c.od.setPMax(src.Name, cl)
 		col := unisphere.NewCollector(cl)
+		c.od.setPMax(src.Name, cl, col.Serves)
 		col.Dir = c.cfg.Collector.InventoryDir // devices and storage groups for the topology
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
-			clockSkew(r.Pull, r.Newest)
+			sampleAge(r.Pull, r.Newest)
 			return c.store(ctx, r.Samples, r.State, r.Pull, err, r.Commit)
 		}, col.RefillFrom, nil
 	case config.TypePowerFlex:
@@ -628,6 +640,18 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 // what it got.
 const sinkTimeout = 30 * time.Second
 
+// sinkTimeoutFor gives a big write more time: 30 s for up to 250k samples,
+// 15 s more per further 250k, at most 2 minutes. An Aria refill cycle of an
+// 18k-VM instance writes ~1M samples; under a fixed 30 s it failed whenever
+// the sink took in less than ~35k samples/s (twice-the-site test with a busy
+// VictoriaMetrics), and since a failed write asks the same window again, the
+// refill never got through.
+func sinkTimeoutFor(n int) time.Duration {
+	const step = 250_000
+	extra := time.Duration(max(n-1, 0)/step) * 15 * time.Second
+	return min(sinkTimeout+extra, 2*time.Minute)
+}
+
 // store writes whatever a cycle produced, even a partial one, then records
 // pull metrics. commit (may be nil) moves the source's window forward and
 // runs only after a good write, so a failed write asks for the same data
@@ -637,7 +661,7 @@ const sinkTimeout = 30 * time.Second
 // progress (see breakerErr).
 func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pull metrics.PullResult, cycleErr error, commit func()) error {
 	all := append(append([]metrics.Sample{}, perf...), state...)
-	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sinkTimeout)
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sinkTimeoutFor(len(all)))
 	werr := c.sink.Write(wctx, all)
 	cancel()
 	if werr == nil {
@@ -696,13 +720,16 @@ func breakerErr(err error, progress float64) error {
 	return err
 }
 
-// clockSkew exports how far behind our clock the source's newest sample is
-// (negative: the source clock is ahead).
-func clockSkew(p metrics.PullResult, newest time.Time) {
+// sampleAge exports how far behind our clock the source's newest sample is.
+// Normal is the source's publishing lag (Aria ~5-6 min, Unisphere one
+// interval); far more means the source is behind, negative means its clock
+// is ahead of ours. Named "age", not "clock skew": the normal lag is not a
+// clock problem.
+func sampleAge(p metrics.PullResult, newest time.Time) {
 	if newest.IsZero() {
 		return
 	}
-	metrics.Gauge(fmt.Sprintf(`sanset_source_clock_skew_seconds{source=%q,instance=%q}`, p.Source, p.Instance), time.Since(newest).Seconds())
+	metrics.Gauge(fmt.Sprintf(`sanset_source_newest_sample_age_seconds{source=%q,instance=%q}`, p.Source, p.Instance), time.Since(newest).Seconds())
 }
 
 // topologyJob rebuilds topology.db when any kuparashit export or saved

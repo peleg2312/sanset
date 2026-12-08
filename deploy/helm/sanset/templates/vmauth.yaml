@@ -3,6 +3,7 @@
 {{- $n := include "sanset.name" . -}}
 {{- $sel := dict "ctx" $ "component" "vmauth" -}}
 {{- $v := .Values.vmauth -}}
+{{- $auth := include "sanset.vmauthAuth" . -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -11,26 +12,48 @@ metadata:
 data:
   auth.yml: |
     # Reads only: query paths go to the first healthy VictoriaMetrics.
-    # Writes (/api/v1/write, /api/v1/import) are not routed, so Grafana and
-    # the SANset API cannot change stored data through here.
+    # Writes (/api/v1/write, /api/v1/import), deletes (/api/v1/admin),
+    # bulk export (/api/v1/export) and status pages are not routed: Grafana
+    # and the SANset API cannot change stored data or dump it through here.
+    {{- if $auth }}
+    # Every read needs a sign-in (docs/grafana.md): Grafana with basic auth,
+    # SANset's api and collector with a bearer token. Both come from the
+    # Secret {{ include "sanset.vmauthSecret" . }} through environment variables.
+    users:
+      - name: grafana
+        username: {{ $v.auth.grafanaUser | quote }}
+        password: '%{VMAUTH_GRAFANA_PASSWORD}'
+        {{- include "sanset.vmauthRoutes" . | nindent 8 }}
+      - name: sanset
+        bearer_token: '%{VMAUTH_SANSET_TOKEN}'
+        {{- include "sanset.vmauthRoutes" . | nindent 8 }}
+    {{- else }}
+    # vmauth.auth.enabled=false: anyone who reaches the port reads every
+    # series, VM names included, with no sign-in.
     unauthorized_user:
-      url_map:
-        - src_paths:
-            - /api/v1/query
-            - /api/v1/query_range
-            - /api/v1/query_exemplars
-            - /api/v1/series
-            - /api/v1/labels
-            - /api/v1/label/[^/]+/values
-            - /api/v1/metadata
-            - /api/v1/status/.+
-            - /api/v1/export
-          url_prefix:
-            {{- range $i := until (int .Values.victoriametrics.replicas) }}
-            - http://{{ $n }}-vm-{{ $i }}.{{ $n }}-vm:8428/
-            {{- end }}
-          load_balancing_policy: first_available
-          retry_status_codes: [500, 502, 503, 504]
+      {{- include "sanset.vmauthRoutes" . | nindent 6 }}
+    {{- end }}
+{{- if and $auth (not $v.auth.existingSecret) }}
+---
+# Generated once and kept across upgrades (lookup). grafana-password goes into
+# Grafana's data source (basic auth, user {{ $v.auth.grafanaUser }}); sanset-token is
+# for SANset's own reads. Delete it and run helm upgrade for new ones (then
+# put the new password into Grafana). With helm template (GitOps) lookup finds
+# nothing and new ones come on every render: set vmauth.auth.existingSecret.
+{{- $old := lookup "v1" "Secret" .Release.Namespace (include "sanset.vmauthSecret" .) }}
+{{- $od := ($old | default dict).data | default dict }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "sanset.vmauthSecret" . }}
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  grafana-password: {{ index $od "grafana-password" | default (randAlphaNum 32 | b64enc) }}
+  sanset-token: {{ index $od "sanset-token" | default (randAlphaNum 48 | b64enc) }}
+{{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -63,7 +86,9 @@ spec:
       labels: {{- include "sanset.labels" . | nindent 8 }}
         app.kubernetes.io/component: {{ $sel.component }}
       annotations:
-        checksum/auth: {{ .Values.victoriametrics.replicas | toString | sha256sum }}
+        # Routes are read again from the ConfigMap; the passwords come in as
+        # environment variables, so a new generated Secret restarts the pods.
+        checksum/auth: {{ list .Values.victoriametrics.replicas $v.auth (include "sanset.vmauthSecretData" .) | toJson | sha256sum }}
         sanset.io/scrape: "true"
         sanset.io/port: "8427"
     spec:
@@ -89,6 +114,14 @@ spec:
             # A chart upgrade can change the routes without changing the pod;
             # read them again when the mounted ConfigMap changes.
             - -configCheckInterval=1m
+          {{- if $auth }}
+          # vmauth puts these into auth.yml's %{...} placeholders.
+          env:
+            - name: VMAUTH_GRAFANA_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ include "sanset.vmauthSecret" . }}, key: grafana-password}}
+            - name: VMAUTH_SANSET_TOKEN
+              valueFrom: {secretKeyRef: {name: {{ include "sanset.vmauthSecret" . }}, key: sanset-token}}
+          {{- end }}
           ports:
             - {name: http, containerPort: 8427}
           readinessProbe:

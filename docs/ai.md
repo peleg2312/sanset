@@ -44,6 +44,8 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `insights` | groups and volumes far off their 4-week normal; pools full soon |
 | `list_incidents` | incidents (problems that started together on one part of the SAN): id, element, start, end, blast radius; `state`, `since`, `query` (docs/incidents.md) |
 | `incident` | one incident by id: element and its path, blast radius with sample VMs, hosts and PVs, every member signal |
+| `similar_incidents` | past incidents built like this one (weighted Jaccard over cause codes, element kinds, objects, metric shape, time of day; not text), with what people confirmed and fixed, and a "Seen before" line; by `incident`, `vm` + `case`, or `element` + `causes` (docs/memory.md) |
+| `object_notes` | engineers' notes on objects (array, director, switch, storage group, host, incident); `element`, `query`. Read-only: notes are added on the object's page |
 | `vm` | one VM's full SAN path and disks |
 | `diagnose_vm` | why one VM is slow: verdict, cause code, every hop |
 | `peer_outliers` | the odd one out among peers: a host slower than the others on its storage, a busy FE port, a slow SDS, one HBA with errors or all the traffic, one port-channel member carrying the channel's load (docs/outliers.md, docs/portchannel.md) |
@@ -90,6 +92,39 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `protection_gaps` | storage with no copy at all (no SRDF, SnapVX, SnapMirror, snapshots or snapshot policy), by owner (docs/protection.md) |
 | `triage_state` | read only: acknowledged, assigned and snoozed findings and root causes, maintenance windows, audit trail (docs/triage.md); changes only in the pages |
 | `expiries` | source certificates, SANset's own and listed licences and contracts with days left (docs/expiry.md) |
+
+Prompts (investigation recipes, `internal/api/recipes.go`), like NetApp DII's
+MCP recipes: each returns one message telling the client model which tools to
+call in which order, what to compare, and what a good answer holds (numbers
+from tools, causes ruled out). In Claude Code they are `/mcp__sanset__<name>`.
+
+| Prompt | Arguments | Plan in short |
+| --- | --- | --- |
+| `slow_application` | vm (required), window | search, diagnose_vm, vm_latency, then who_is_hurting / peer_outliers / fabric_congestion by cause, recent_changes, list_incidents |
+| `before_fabric_window` | target (required), date | impact, health_checks (one-path hosts), fabric_health, fabric_congestion, fabric_switch_health of the other fabric, recent_changes |
+| `array_upgrade_readiness` | array (required) | health_scores, check_change (director by director), health_checks, noisy_neighbours, replication_health, list_vms, ontap_events, capacity, sources |
+| `month_end_capacity` | month | capacity, capacity_surges, capacity_by_owner, reclaim, idle_storage, pvc_fullness, netapp_volume_sizes |
+| `lun_removal_check` | naa (required) | lun per NAA, check_change, recent_changes, idle_storage, ontap_events |
+| `morning_check` | none | sources, morning_brief, problems, list_incidents, slow_now, fabric_congestion, replication_health, capacity_surges, health_checks |
+| `after_change_verify` | change (required), since | check_change (objects), recent_changes, fabric_health, health_checks, slow_now, list_incidents, sources |
+| `openshift_volume_slow` | namespace (required), pvc, cluster | openshift_volumes, pvc_fullness, who_is_hurting by backend, lun, query_metrics, list_incidents |
+
+Resources: `sanset://docs/diagnosis` (every cause code and its rule, the
+Causes section of docs/diagnosis.md), `sanset://thresholds` (the limits in
+force now), `sanset://recipes` (the list above). A test checks that every
+tool and check id a recipe names exists.
+
+Ask SANset uses the same recipes: a question that matches one ("is it safe to
+upgrade array X", "can I remove these LUNs", "we reboot switch Y on Sunday")
+gives the model that recipe as its plan, and the answer says "Followed the …
+plan". Without a model Ask answers as before.
+
+Read-only companion servers for the brain (VictoriaMetrics, Grafana,
+Kubernetes, ONTAP, Harvest MCP), with their read-only and no-telemetry
+settings: docs/mcp-companions.md.
+
+An answer over 48 KB keeps being JSON: the longest lists are shortened and `Cut` says which
+(slow_now, fabric_health and fabric_congestion pass 48 KB at full scale).
 
 Every tool is a GET on SANset's own API run in-process, so answers come from
 the topology snapshot and the caches the UI uses: an AI client adds no call to
@@ -151,7 +186,15 @@ and nothing else new.
 Without `base_url` (and in the browser demo) nothing breaks: Ask answers the
 common questions itself (why is this VM slow, what is slow now, what breaks if
 I reboot X, which pools fill up, what can I reclaim, what is wrong right now, what happened overnight,
-is the fabric OK) by picking the tool from the question's words. "What is
+is the fabric OK) by picking the tool from the question's words. It also answers: can I remove
+<NAA or eui> (with or without `naa.`), which VMs use datastore D, which LUNs does VM V use, a host by
+its short name or an HBA WWPN, how full is pool P (every array that has a pool of that name, or
+"P on 0009"), why is group G or array A slow, what changed since yesterday or on a host, VM or LUN,
+how many VMs/hosts/LUNs, top 10 busiest arrays or storage groups, replication and ransomware. A name
+SANset does not know is said ("knows no VM named ...", with names that start alike), never answered
+with something else. "What is slow now" counts slow VMs as Home does; "what is off normal" lists
+the storage off its normal (Insights). Short PowerMax serials ("array 0009") and NetApp/PowerFlex
+names work in list questions. The example "why is ... slow" names this site's slowest VM. "What is
 wrong" ranks problems as Home does. "Fabric" lists congestion culprits, ports
 flapping or down and failing switch checks. A VM name in several vCenters gets
 one answer per vCenter, slow first; name the vCenter to ask about one. If the model fails or times out, the answer

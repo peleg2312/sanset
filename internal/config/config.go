@@ -97,6 +97,17 @@ type API struct {
 	Advisories Advisories `yaml:"advisories"`
 	// Incidents groups problems into incidents (docs/incidents.md).
 	Incidents Incidents `yaml:"incidents"`
+	// Memory keeps past incidents, notes on objects and runbook drafts (docs/memory.md).
+	Memory Memory `yaml:"memory"`
+}
+
+// Memory is where the incident memory is kept (records, notes, audit).
+type Memory struct {
+	Disabled bool `yaml:"disabled"` // true: no records, notes or Seen before
+	// ConfigMap shared by the api replicas (the chart sets it); empty: File.
+	ConfigMap string `yaml:"configmap"`
+	Namespace string `yaml:"namespace"` // default: the pod's own namespace
+	File      string `yaml:"file"`      // default <snapshot_dir>/memory.state
 }
 
 // Incidents is where incident history is kept and the Grafana webhook token.
@@ -174,8 +185,8 @@ type OwnerRule struct {
 }
 
 // MetricsRead holds optional read credentials for a VictoriaMetrics the site
-// already runs (vmauth_url pointing outside the chart). The bundled vmauth
-// needs none.
+// already runs (vmauth_url pointing outside the chart), or the bundled
+// vmauth's token (the chart sets bearer_token_file, docs/grafana.md).
 type MetricsRead struct {
 	Username        string `yaml:"username"`          // basic auth
 	PasswordFile    string `yaml:"password_file"`     // e.g. /etc/sanset/secrets/vm-read

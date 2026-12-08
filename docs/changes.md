@@ -26,13 +26,13 @@ build's time, `At` the new one's.
 | device | PowerMax device created, deleted, expanded |
 | rdm | RDM added to / removed from a VM |
 | datastore | added, removed, grown, moved to another device |
-| vm | VM added, removed, moved to another host or datastore |
+| vm | VM added, removed, moved to another host, datastore or vCenter (a name that left one vCenter and appeared in another in the same build); data disks moved to, added on or removed from other datastores |
 | host | ESXi host added, removed, moved to another cluster |
 | powerflex | volume mapped / unmapped to SDCs, resized |
 | openshift | PVs created / deleted (grouped per cluster) |
 | ucs | vHBA moved to another FI or service profile; FC uplink state |
 | ems | an ONTAP EMS event raised or cleared (Harvest; at the event's own time, see [ems.md](ems.md)) |
-| version | software or firmware version of an array (PowerMaxOS), switch (NX-OS), PowerFlex system, UCS domain, or ESXi host (build, FC HBA driver, when the export has them); grouped into rollouts on the Rollouts page (docs/rollouts.md) |
+| version | software or firmware version of an array (PowerMaxOS), switch (NX-OS), PowerFlex system, UCS domain, or ESXi host (build, FC HBA driver, HBA firmware with its model, when the export has them); grouped into rollouts on the Rollouts page (docs/rollouts.md) |
 | config | an MDS switch's running config changed from one daily copy to the next (docs/config-backup.md); Since/At are the two copies' read times |
 | problem | a problem SANset flags appeared or cleared (logged-out HBA, single fabric, ...) |
 | source | a vCenter export, switch, array, PowerFlex system, OpenShift cluster or UCS domain started or stopped reporting |
@@ -43,6 +43,16 @@ Rules that keep the history honest:
   that did not answer is reported once as "no longer in the snapshot", never as
   thousands of logouts. Zones are compared only where the same switches reported
   them both times.
+- Problems are compared the same way: a problem of a VM or host in a vCenter
+  missing from either build is not compared, and while the set of switches,
+  vCenters or PowerFlex systems differs between the two builds, the problems
+  those sources decide (HBA not logged in or zoned, single fabric, stale RDM,
+  PowerFlex unmapped) are not compared either. A switch that misses one build
+  is one "source" row, not "HBA not logged in" appearing and clearing.
+- A PowerFlex system that is new (or gone) changes which of the SDCs' own
+  devices the hosts list; those are not counted as masking changes.
+- Details name the vCenter (VM, host, datastore, RDM, problem, host versions)
+  and the array port behind a target WWPN (logins, zones), since names repeat.
 - A new host's devices are the host's own change, not a masking change.
 - One kind adds at most 500 rows per build; the rest is one summary row.
   Grouped changes (devices of one storage group, VMs of one vCenter) are one row
