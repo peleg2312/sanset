@@ -17,7 +17,7 @@ import (
 
 const pfx = "naa.600009700001200000015330303030"
 
-func buildFixture(t *testing.T) (*Snapshot, Stats) {
+func buildFixture(t testing.TB) (*Snapshot, Stats) {
 	t.Helper()
 	ex, err := kuparashit.LoadDir("../sources/kuparashit/testdata")
 	if err != nil {
