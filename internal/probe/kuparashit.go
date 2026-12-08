@@ -152,6 +152,7 @@ func probeExport(file string, c *Capture) *Report {
 	r.Note("hosts", fmt.Sprintf("%d, %d with HBA WWNs (%d WWNs), %d with LUNs", len(e.ESX), hostsWWN, wwns, hostsLUN))
 	r.Note("vms", fmt.Sprintf("%d, %d with a host, %d with a datastore, %d with RDMs", len(e.VMs), vmsHost, vmsDS, vmsRDM))
 	r.Note("datastores", fmt.Sprintf("%d, %d with an NAA, %d with a size", len(e.DS), dsNAA, dsSize))
+	r.Note("vm datastore keys", kuparashit.FormsText(kuparashit.DatastoreForms(e.VMs))+" (VMs per key form; \"more than one\" = VMs listing several datastores)")
 	if len(e.ESX) > 0 && hostsWWN == 0 {
 		r.Note("HBA WWNs", "none: path mapping needs another source (UCS or MDS FLOGI)")
 	} else {

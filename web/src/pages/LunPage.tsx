@@ -347,7 +347,7 @@ export function LunPage() {
   // What stops a removal, each with who uses it (the old "Used by" panel folded in, so nothing is said twice).
   const users = (
     <span className="sub">
-      {num(d.VMs)} VM{d.VMs === 1 ? "" : "s"}: <Refs kind="vm" refs={d.VMRefs} max={3} />
+      {d.VMCountNote ? <>{d.VMCountNote} With a path: </> : <>{num(d.VMs)} VM{d.VMs === 1 ? "" : "s"}: </>}<Refs kind="vm" refs={d.VMRefs} max={3} />
       {" · "}{num(d.Hosts)} host{d.Hosts === 1 ? "" : "s"}: <Refs kind="host" refs={d.HostRefs} max={3} />
     </span>
   );

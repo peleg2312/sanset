@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -29,11 +30,12 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 13
+const SchemaVersion = 14
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE vcenters (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, snapshot_hash TEXT NOT NULL);
+CREATE TABLE vcenters (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, snapshot_hash TEXT NOT NULL,
+  multi_ds INTEGER NOT NULL DEFAULT 0); -- 1 = some VM lists several datastores; 0 = one per VM, so VM counts per datastore are a floor
 CREATE TABLE hosts (
   id INTEGER PRIMARY KEY, vc_id INTEGER NOT NULL REFERENCES vcenters(id),
   name TEXT NOT NULL, cluster TEXT, fi TEXT, url TEXT,
@@ -72,6 +74,9 @@ CREATE TABLE host_luns (lun_id INTEGER NOT NULL, host_id INTEGER NOT NULL, PRIMA
 CREATE INDEX host_luns_host ON host_luns(host_id, lun_id);
 CREATE TABLE vm_rdms (vm_id INTEGER NOT NULL, lun_id INTEGER NOT NULL, PRIMARY KEY (vm_id, lun_id)) WITHOUT ROWID;
 CREATE INDEX vm_rdms_lun ON vm_rdms(lun_id);
+-- every datastore the export names for a VM; home = 1 for vms.datastore_id
+CREATE TABLE vm_datastores (vm_id INTEGER NOT NULL, ds_id INTEGER NOT NULL, home INTEGER NOT NULL, PRIMARY KEY (vm_id, ds_id)) WITHOUT ROWID;
+CREATE INDEX vm_datastores_ds ON vm_datastores(ds_id);
 -- Precomputed VM -> device path: one row per VM, device and host HBA.
 -- Later steps extend it outward (FI, MDS port, array port, storage group) by joining on wwpn and naa.
 CREATE TABLE vm_paths (
@@ -449,7 +454,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 
 	for vcIdx, e := range exports {
 		vcID := int64(vcIdx + 1)
-		w.exec("INSERT INTO vcenters(id,name,snapshot_hash) VALUES(?,?,?)", vcID, e.VC, e.Hash)
+		w.exec("INSERT INTO vcenters(id,name,snapshot_hash,multi_ds) VALUES(?,?,?,?)", vcID, e.VC, e.Hash, boolInt(e.MultiDatastore()))
 		w.search("vcenter", e.VC, e.VC, "")
 		st.VCenters++
 
@@ -512,16 +517,29 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			for _, n := range v.NAAs {
 				w.exec("INSERT INTO vm_rdms(vm_id,lun_id) VALUES(?,?)", vmID, lunID[n])
 			}
+			// Every datastore the export names (home first): each device gets paths.
+			var dsNAAs []string
+			for i, dn := range v.AllDatastores() {
+				id, ok := dsID[kuparashit.Ref{VC: e.VC, Name: dn}]
+				if !ok {
+					if i > 0 {
+						w.issue("vm_unknown_datastore", e.VC, name, fmt.Sprintf("datastore %q not in export", dn))
+					}
+					continue
+				}
+				w.exec("INSERT OR IGNORE INTO vm_datastores(vm_id,ds_id,home) VALUES(?,?,?)", vmID, id, boolInt(i == 0))
+				if naa := e.DS[dn].NAA; naa != "" && !slices.Contains(dsNAAs, naa) {
+					dsNAAs = append(dsNAAs, naa)
+				}
+			}
 
 			if !okH {
 				continue // no host, no path
 			}
 			type dev struct{ naa, via string }
 			var devs []dev
-			if okD {
-				if naa := e.DS[v.Datastore].NAA; naa != "" {
-					devs = append(devs, dev{naa, "datastore"})
-				}
+			for _, dn := range dsNAAs {
+				devs = append(devs, dev{dn, "datastore"})
 			}
 			for _, n := range v.NAAs {
 				devs = append(devs, dev{n, "rdm"})
@@ -856,7 +874,7 @@ WHERE l.naa LIKE 'eui.%' AND NOT EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lu
 		`DELETE FROM vm_paths WHERE lun_id IN (SELECT id FROM pf_luns)`,
 		`INSERT OR IGNORE INTO vm_paths(vm_id,lun_id,via,host_id,wwpn,host_sees_lun)
 SELECT v.id, l.id, 'datastore', v.host_id, '', EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = l.id AND hl.host_id = v.host_id)
-FROM vms v JOIN datastores d ON d.id = v.datastore_id JOIN luns l ON l.naa = d.naa
+FROM vm_datastores vd JOIN vms v ON v.id = vd.vm_id JOIN datastores d ON d.id = vd.ds_id JOIN luns l ON l.naa = d.naa
 WHERE v.host_id IS NOT NULL AND l.id IN (SELECT id FROM pf_luns)`,
 		`INSERT OR IGNORE INTO vm_paths(vm_id,lun_id,via,host_id,wwpn,host_sees_lun)
 SELECT v.id, r.lun_id, 'rdm', v.host_id, '', EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = r.lun_id AND hl.host_id = v.host_id)

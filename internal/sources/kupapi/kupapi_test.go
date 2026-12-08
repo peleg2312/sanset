@@ -35,8 +35,13 @@ func source(t *testing.T, url, token string) config.Source {
 func TestEndToEndAgainstSim(t *testing.T) {
 	e := sim.New(sim.Small, 1)
 	wantVMs := map[string]int{}
+	wantMulti := map[string]bool{} // roadmap #19: vc01 lists data disks' datastores
 	for _, v := range e.VMs {
 		wantVMs[v.VC]++
+		wantMulti[v.VC] = wantMulti[v.VC] || len(v.DataDS) > 0
+	}
+	if !wantMulti["vc01"] {
+		t.Fatal("sim: no vc01 VM with a second datastore")
 	}
 	wantHosts := map[string]int{}
 	for _, h := range e.Hosts {
@@ -80,6 +85,9 @@ func TestEndToEndAgainstSim(t *testing.T) {
 				}
 				if len(x.DS) == 0 {
 					t.Errorf("%s: no datastores", x.VC)
+				}
+				if shape != "c" && x.MultiDatastore() != wantMulti[x.VC] {
+					t.Errorf("%s: several datastores per VM %v, want %v", x.VC, x.MultiDatastore(), wantMulti[x.VC])
 				}
 			}
 			// The same answer again changes nothing.
