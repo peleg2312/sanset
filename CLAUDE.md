@@ -93,6 +93,14 @@ docs/
 - Small PRs, one area each (docs/dev-areas.md), merged as soon as quick checks pass. Several branches = several PRs in one
   `merge.sh` call, not one big PR. In shared files only add lines.
 
+## Working in parallel and testing (read before starting)
+- Split parallel agents by area, one area each: docs/dev-areas.md (area map, shared files, how to split a batch).
+  New endpoints go in the area's `internal/api/routes_<area>.go`, new UI types in `web/src/data/<area>.ts`.
+- Test tiers (docs/testing.md): `scripts/check.sh fast` after every change; `scripts/check.sh full`
+  (CI steps + slow Go tests + full-scale smoke) once per batch: merge.sh runs it on main after each batch.
+- Full-scale estate in ~1 min: `scripts/fullscale.sh up` (restores a saved sansim snapshot), then
+  `. ~/fullscale/slot0/env`; `--slot N` for a second one, `--fresh` when the collector's stored data changed.
+
 ## Build order
 1. Repo skeleton, config, `sanset probe` for Aria and Unisphere. Run probe on real sources; record timings in docs/probe-results.md.
 2. Collectors: kuparashit, Aria, Unisphere. Topology builder with the VM-to-device path.

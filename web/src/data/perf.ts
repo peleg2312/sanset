@@ -1,0 +1,159 @@
+// Performance: latency series, estate, slow lists, diagnosis, heatmap, insights, neighbours.
+// Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
+import { num } from "../format";
+import { type Platform } from "./inventory";
+import { type Pool } from "./capacity";
+
+export type Series = { Labels: Record<string, string>; Points: [number, number][] };
+export type Latency = { Range: string; Step: string; Series: Record<string, Series[]> };
+
+export type HeatRow = { Platform: string; Array: string; Name: string; Latency: (number | null)[]; IOPS: (number | null)[]; Baseline: number | null; Worst: number };
+export type Heatmap = { Range: string; Cell: string; Cells: number[]; Rows: HeatRow[]; Total: number; Errors: string[] | null; RatioFloorMs?: number; OffNow?: number; SlowNoNormal?: number };
+// Metric side of the SAN path and the estate (internal/api/estate.go).
+export type Measure = { Now: number | null; Normal: number | null };
+/** Average I/O size (KB) and reads as % of I/Os, 15-minute averages; left out when not reported. */
+export type IOMix = { IOKB?: number; ReadPct?: number };
+export type GroupHealth = Measure & IOMix & { Array: string; Name: string; IOPS: number | null; Read?: number | null };
+export type VolumeHealth = Measure & IOMix & { NAA: string; Platform: Platform; System: string; Pool: string; Name: string; Node: string; Read: number | null; IOPS: number | null };
+export type PortHealth = { Switch: string; Port: string; Util: number | null; CRC: number | null; TxWait?: number | null };
+export type FEPortHealth = { Array: string; Port: string; Busy: number | null; BusyWarn: number; BusyBad: number };
+export type HopHealth = {
+  FEPorts?: FEPortHealth[] | null;
+  Write: Measure; Read?: Measure; ReadNow: number | null; PeakNow: number | null; IOPSNow: number | null;
+  Groups: GroupHealth[] | null; Volumes?: VolumeHealth[] | null; Ports: PortHealth[] | null; Errors: string[] | null; SlowMs: number; SlowRatio: number;
+};
+export type SlowVM = Measure & { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; Fabrics: number; Cause: string };
+// A root cause on Home: director (busy PowerMax front end), array (several slow groups), group, pool (PowerFlex),
+// aggr (ONTAP aggregate), fabric (slow-drain or busy host ports), host (VMs slow, storage normal),
+// writepend (PowerMax cache near its write-pending limit), srdf (SRDF/S write time; Group is the RDF group).
+export type CauseKind = "director" | "writepend" | "srdf" | "array" | "group" | "pool" | "aggr" | "fabric" | "host";
+export type Cause = Measure & {
+  Key: string; Kind: CauseKind; Platform?: string; Array: string; Group: string; Host: string;
+  Busy?: number; Items?: string[]; Rebuilding?: boolean; Pending?: number; RDFTime?: number; Remote?: string; Members?: string[]; Objects?: number; Hosts?: number; VMsOn?: number;
+  VMs: string[] | null; Count: number;
+};
+export type ArrayHealth = { Array: string; IOPS: number; Groups: number; SlowGroups: number; Worst: string; WorstNow: number | null; Ratio: number; Busy?: number; Cause?: "director" | "writepend" | "srdf" | "array" | "group" };
+export type Estate = {
+  SlowMs: number; SlowRatio: number; Slow: SlowVM[] | null; SlowTotal: number; Causes: Cause[] | null;
+  /** Slow in Aria but not in the vCenter exports (unread export, other name): not in SlowTotal, cannot be listed. */
+  SlowOutside?: number;
+  Arrays: ArrayHealth[] | null; Groups: GroupHealth[] | null; Errors: string[] | null; At: string;
+  // Causes and Groups are cut on a bad day (300 causes, 2000 groups); these count them all.
+  CausesTotal?: number; GroupsTotal?: number; HostSideHosts?: number; HostSideVMs?: number; StorageCauses?: number;
+  // SlowCapped: only the 500 worst VMs were checked against a normal (no stored VM baselines yet): SlowTotal is a floor.
+  SlowCapped?: boolean;
+  // Aria down: slow VM numbers are the last known (VMsAsOf) or not known at all.
+  // StaleVCs: only these vCenters' VMs (one Aria down); absent means every VM.
+  VMsAsOf?: string; VMsUnknown?: boolean; StaleVCs?: string[];
+  // PowerMax arrays whose Unisphere is late: their rows are its last numbers, as of that time.
+  ArraysAsOf?: Record<string, string>;
+};
+/** /api/estate/slow: the slow VMs without root causes (Cause is empty), fast. */
+export type SlowList = Pick<Estate, "SlowMs" | "SlowRatio" | "Slow" | "SlowTotal" | "SlowOutside" | "VMsAsOf" | "VMsUnknown" | "StaleVCs" | "At"> & {
+  Listed?: number; // how many of the slowest are listed before the filters (Slow holds those that match)
+};
+export type VMStat = {
+  Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null;
+  WriteNormal?: number | null; ReadNormal?: number | null;
+  IOKB?: number; ReadPct?: number; // storage groups: I/O size and read share
+  // Trident ontap-san PVs (/api/ontapstats): the NVMe namespace or LUN Harvest knows by the FlexVol name.
+  Kind?: string; Cluster?: string; SVM?: string; Path?: string; Subsystem?: string;
+  // The FlexVol name is on more than one cluster or SVM ("cluster/svm" each), so no numbers.
+  Ambiguous?: string[];
+};
+
+/** "32 KB I/O, 70% reads": one short line, or "" when neither is known. */
+export function ioMixText(m: IOMix | null | undefined): string {
+  if (!m) return "";
+  const kb = m.IOKB == null ? "" : `${m.IOKB < 10 ? m.IOKB.toFixed(1) : Math.round(m.IOKB)} KB I/O`;
+  const rd = m.ReadPct == null ? "" : `${Math.round(m.ReadPct)}% reads`;
+  return [kb, rd].filter(Boolean).join(", ");
+}
+
+
+/** Health of a latency against its normal: crit = slow by the API's rule, warn = drifting. */
+export function latState(now: number | null | undefined, normal: number | null | undefined, slowMs = 5, ratio = 2): "crit" | "warn" | "ok" | "none" {
+  if (now == null) return "none";
+  const n = normal ?? 0;
+  if (now >= slowMs && (n === 0 || now >= ratio * n)) return "crit";
+  if (now >= slowMs / 2 && n > 0 && now >= 1.5 * n) return "warn";
+  return "ok";
+}
+
+/** Short array label: PowerMax serials are long; storage people say the last 4 digits. */
+/** Platform of a device from its id alone (for lists): PowerMax and NetApp by NAA prefix, PowerFlex by eui. */
+export function platformOf(naa: string): Platform {
+  const n = naa.toLowerCase();
+  if (n.startsWith("naa.60000970")) return "powermax";
+  if (n.startsWith("naa.600a0980")) return "netapp";
+  if (n.startsWith("eui.")) return "powerflex";
+  return "";
+}
+export const platformName: Record<Platform, string> = { powermax: "PowerMax", powerflex: "PowerFlex", netapp: "NetApp", "": "Other" };
+
+export function arrayLabel(a: string): string {
+  return /^\d{9,}$/.test(a) ? `PMAX …${a.slice(-4)}` : a;
+}
+
+/** Server sentences name arrays by serial ("PowerMax 000120000020"): the short label, as everywhere else. */
+export function serialsShort(t: string): string {
+  return t.replace(/\b(?:PowerMax )?(\d{9,})\b/g, (_, a: string) => arrayLabel(a));
+}
+
+/** A source's name for people. The collector's topology build reports as a kuparashit source named after its
+ * export folder ("/var/lib/sanset/inventory/kuparashit"): beside the kuparashit API source it reads "topology build". */
+export function srcName(name: string): string {
+  return name.includes("/") ? "topology build" : name;
+}
+
+/** "500" or, when only the worst were checked against a normal, "500+". */
+export function slowCount(e: { SlowTotal: number; SlowCapped?: boolean } | undefined): string {
+  return `${num(e?.SlowTotal ?? 0)}${e?.SlowCapped ? "+" : ""}`;
+}
+export type VMLoad = { VC: string; Name: string; Host: string; Write: Measure; IOPS: Measure };
+export type DevicePath = {
+  Host: string; WWPN: string; Fabric: string; Switch: string; Port: string; Zone: string; Target: string; TargetSwitch: string; TargetPort: string;
+  LoggedIn: boolean; Zoned: boolean; Sees: boolean; NotInPortGroup?: boolean;
+};
+export type DeviceHealth = {
+  SlowMs: number; SlowRatio: number; Groups: GroupHealth[] | null; IOPSNormal: number | null; VMs: VMLoad[] | null; VMsTotal: number;
+  Volumes?: VolumeHealth[] | null; // the NetApp LUN (Harvest) or PowerFlex volume behind the device
+  Ports: PortHealth[] | null; Paths: DevicePath[] | null; PathsFrom: number; Errors: string[] | null;
+};
+
+// VM diagnosis (GET /api/vms/{vc}/{name}/diagnosis): every hop with its numbers and a verdict.
+export type DiagState = "bad" | "warn" | "ok" | "nodata";
+export type DiagCheck = { Label: string; Unit: "ms" | "%" | "x" | "count" | "iops" | "MB/s" | "GB" | "per s" | "KB" | "text"; Now: number | null; Peak: number | null; Normal: number | null; Warn: number; Bad: number; State: DiagState; Note: string };
+export type DiagItem = { Name: string; Sub: string; Fabric: string; Link: string; Status: DiagState; Checks: DiagCheck[] };
+export type DiagHop = { Key: string; Layer: string; Status: "cause" | "suspect" | "confirms" | "ok" | "nodata"; Why: string; Items: DiagItem[] | null };
+export type Diagnosis = {
+  VC: string; Name: string;
+  VM: { WriteNow: number | null; WriteNormal: number | null; WritePeak: number | null; ReadNow: number | null; ReadNormal?: number | null; IOPSNow: number | null; Slow: boolean; SlowRead?: boolean };
+  Verdict: { State: "cause" | "clean" | "nodata"; Layer: string; Case: string; Title: string; Detail: string; Next: string[] | null; Also: string[] | null };
+  Hops: DiagHop[];
+  Neighbours: { Array: string; Group: string; IOPS: number; Normal: number }[] | null;
+  NotCollected: string[] | null;
+  PathsDown: number;
+  Errors: string[] | null;
+};
+
+export type OffNormal = { Kind: "sg" | "pflex" | "ontap"; Label: string; System: string; ID: string; NowMs: number; NormalMs: number; Ratio: number; NoNormal?: boolean;
+  /** Judged against the normal for this hour of the week (Score: anomaly score; BandMs: top of the normal band). */
+  Seasonal?: boolean; Score?: number; BandMs?: number;
+  /** Too little history for an hour-of-week normal: judged by the 4-week median. */
+  Learning?: boolean };
+export type Insights = {
+  SlowMs: number; SlowRatio: number; Seasonal?: number; AnomalyZ?: number; LearnDays?: number; OffNormal: OffNormal[]; OffNormalTotal: number;
+  // Off-normal objects no open problem covers (all of them counted, the worst sent); absent: Home filters OffNormal itself.
+  Outside?: OffNormal[]; OutsideTotal?: number; OffNormalByKind: Record<string, number> | null;
+  FillingUp: Pool[]; Days: number; BaselineFrom: "stored" | "computed"; Errors: string[] | null; At: string;
+};
+
+// Noisy neighbours (/api/neighbours): shared resources under stress, who grew and who is hurt.
+export type Consumer = { Kind: "sg" | "pflex" | "navol" | "host"; System: string; ID: string; Unit: "" | "%"; IOPS: number; IOPSNormal: number; Share: number; LatMs: number; LatNormal: number; VMs: number };
+export type Resource = {
+  Kind: "array" | "director" | "port" | "pool" | "aggr" | "isl"; Platform: "powermax" | "powerflex" | "ontap" | "mds"; System: string; Fabric?: string; ID: string;
+  Stress: { Label: string; Unit: string; Now: number; Normal: number; Warn: boolean; Bad: boolean; Note?: string } | null;
+  Members: number; IOPS: number; Greedy: Consumer[]; Top: Consumer[]; Victims: Consumer[]; VictimsTotal: number; Verdict: string;
+};
+export type NeighboursResp = { Resources: Resource[]; Arrays: number; Pools: number; Groups: number; Aggrs: number; ISLs: number; Unmapped: number; SlowMs: number; SlowRatio: number; IOPSJump: number; Errors: string[] | null; At: string };
