@@ -223,7 +223,7 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.flowCache.reset()
 	s.briefCache.reset()
 	s.vmStatsCache.reset() // a new metrics database (Settings) answers for the same VMs
-	s.warmSoon() // load them again now, not when the first person opens a page
+	s.warmSoon()           // load them again now, not when the first person opens a page
 }
 
 func (s *Server) sourceList() []config.Source {
