@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 # Runs ON SITE, inside the unpacked bundle. Makes no outbound calls.
+# EASIEST: the whole 3-node cluster from node 1 in one command (cluster.sh):
+#   cp cluster.env.example cluster.env; cp site-values.example.yaml site-values.yaml  (fill both in)
+#   sudo ./install.sh cluster                checks, k3s on all 3 nodes, images, agents, Helm, summary
+#   sudo ./install.sh check                  read-only checks of this node
+#   sudo ./install.sh status                 health summary
+#   sudo ./install.sh node init|join         one node only (what cluster runs on each node)
+# The single steps below are what cluster does for you:
 #   ./install.sh verify                      check SHA256SUMS
 #   ./install.sh preflight                   check and prepare this node (firewall, swap, NTP, /tmp,
 #                                            NetworkManager, SELinux); k3s-node runs it first
@@ -201,6 +208,7 @@ NM
 }
 
 case ${1:-} in
+  cluster | check | node | status) exec ./cluster.sh "$@" ;;
   verify) verify ;;
   preflight) preflight ;;
   push)
