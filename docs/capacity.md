@@ -33,6 +33,30 @@ One row per pool, read from VictoriaMetrics through vmauth:
   Harvest (aggr_space_used)" (`NoData` in the answer). Usual cause: Harvest's Aggregate template is off.
 - Not built yet: front-end director headroom from the mockup.
 
+## Overview and search (`/capacity`, `GET /api/capacity/find`, `GET /api/capacity/overview`)
+The first tab. Totals (used, free, pools full soon, pools 90%+ used), **Filling soon** (pools that fill within the
+warn days at their trend) and **Growing fastest** (pools and storage groups, last 30 days), then one list over every
+capacity object, filtered, sorted and paged on the server (internal/api/capfind.go).
+
+| Kind | Size | Used | Free, runway |
+|---|---|---|---|
+| Array (PowerMax, PowerFlex system, ONTAP cluster) | sum of its pools | sum of its pools | free; full when its first pool is |
+| Pool (SRP, aggregate, PowerFlex pool) | usable | used | free, days until full at the trend |
+| Storage group | given (LUN sizes) | written (PowerMax) | 30-day growth |
+| Owner | given | written | 30-day growth |
+| Datastore | its size (kuparashit) | written on the array for its LUN (PowerMax, PowerFlex, NetApp `lun_size_used`) | none: vSphere free space is not in the export |
+| Datastore cluster | sum of its datastores | sum of written | none |
+
+`find` takes `q` (every word must be in the name, array, vCenter, parent or NAA), `kind` (comma list),
+`platform`, `array`, `vc`, `parent` (datastore cluster, or a group's owner), `status` (`soon` with `warn`, `full`
+= 90%+, `growing`, `shrinking`), `window` (trend 30d/90d/180d), `sort` (`days` default, `pct`, `used`, `free`, `size`,
+`growth`, `holds`, `name`, `array`, `kind`; `-` reverses) and `offset`/`limit`. A search with no sort ranks exact and
+prefix name matches first. `Kinds` counts the matches per kind before the kind filter. The rows are built once a
+minute per window and snapshot; at full scale (13k rows) a page answers in 5 to 30 ms.
+
+Drill-down: array narrows the list to that array; pool opens its forecast (Pools tab); PowerMax group opens its LUNs;
+owner opens its groups; datastore opens its LUN; datastore cluster narrows the list to its datastores.
+
 ## By owner and by storage group (`/capacity?view=owners|groups`)
 `GET /api/capacity/summary`, `GET /api/capacity/owners?q=&sort=&offset=&limit=`,
 `GET /api/capacity/groups?q=&array=&owner=&platform=&sort=&offset=&limit=` (sort: `size`, `used`, `pct`, `growth`,
