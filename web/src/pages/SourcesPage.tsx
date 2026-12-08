@@ -112,12 +112,14 @@ export function SourcesPage() {
     set({ open: x.Type });
     requestAnimationFrame(() => document.getElementById(`src-${x.Name}`)?.scrollIntoView({ block: "center", behavior: smooth() }));
   };
+  // "Unknown" (no pull recorded: the collector's own metrics are not in VictoriaMetrics) is never "healthy".
+  const unknown = count("unknown");
   const chips: [string, string, number][] = [["", "All", all.length], ["failing", "Failing", failing], ["late", "Late", late], ["stale", "Stale numbers", count("stale")], ["healthy", "Healthy", count("healthy")]];
   return (
     <>
       <div className="pagehead">
         <div>
-          <h1>Sources<small>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : "all healthy"}{failing && late ? `, ${late} late` : ""}</small></h1>
+          <h1>Sources<small>{num(all.length)} instances · {failing ? `${failing} failing` : late ? `${late} late` : unknown ? `${num(unknown)} not reported yet` : "all healthy"}{failing && late ? `, ${late} late` : ""}</small></h1>
           <Purpose />
         </div>
         <Link className="more" to="/settings?tab=sources">Add or edit in Settings</Link>

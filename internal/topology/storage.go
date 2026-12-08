@@ -2,6 +2,8 @@ package topology
 
 import (
 	"context"
+	"database/sql"
+	"sort"
 	"strings"
 )
 
@@ -98,24 +100,62 @@ WHERE p.vm_id IN `+in+` GROUP BY p.vm_id, l.id ORDER BY p.vm_id, min(p.via), l.n
 type ArrayGroup struct {
 	Array, Group string
 	Devices      int
-	Bytes        int64 // allocated size of its devices
+	Bytes        int64 // provisioned size of its devices
+	// A device in several groups (a cascaded parent and its child, or two
+	// masking groups) counts in each, so Devices and Bytes add up to more
+	// than the array has. Own counts each device once, in the biggest group
+	// it is in (ties: the first by name): the sums over an array are exact.
+	OwnDevices int
+	OwnBytes   int64
 }
 
 // ArrayGroups lists every storage group with its device count.
 func (s *Snapshot) ArrayGroups(ctx context.Context) ([]ArrayGroup, error) {
-	rows, err := s.db.QueryContext(ctx, `
-SELECT v.array, g.sg, count(*), COALESCE(sum(v.size_bytes),0) FROM pmax_vol_sgs g JOIN pmax_volumes v ON v.id = g.volume GROUP BY v.array, g.sg ORDER BY v.array, g.sg`)
+	type gk struct{ array, sg string }
+	type dev struct {
+		g    gk
+		size int64
+	}
+	at := map[gk]int{}
+	var out []ArrayGroup
+	byVol := map[int64][]dev{}
+	err := s.each(ctx, `SELECT v.id, v.array, g.sg, COALESCE(v.size_bytes,0) FROM pmax_vol_sgs g JOIN pmax_volumes v ON v.id = g.volume`, func(rs *sql.Rows) error {
+		var id int64
+		var d dev
+		if err := rs.Scan(&id, &d.g.array, &d.g.sg, &d.size); err != nil {
+			return err
+		}
+		i, ok := at[d.g]
+		if !ok {
+			i = len(out)
+			at[d.g] = i
+			out = append(out, ArrayGroup{Array: d.g.array, Group: d.g.sg})
+		}
+		out[i].Devices++
+		out[i].Bytes += d.size
+		byVol[id] = append(byVol[id], d)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []ArrayGroup
-	for rows.Next() {
-		var a ArrayGroup
-		if err := rows.Scan(&a.Array, &a.Group, &a.Devices, &a.Bytes); err != nil {
-			return nil, err
+	for _, ds := range byVol {
+		home := ds[0]
+		for _, d := range ds[1:] {
+			a, b := out[at[d.g]], out[at[home.g]]
+			if a.Devices > b.Devices || a.Devices == b.Devices && d.g.sg < home.g.sg {
+				home = d
+			}
 		}
-		out = append(out, a)
+		h := &out[at[home.g]]
+		h.OwnDevices++
+		h.OwnBytes += home.size
 	}
-	return out, rows.Err()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Array != out[j].Array {
+			return out[i].Array < out[j].Array
+		}
+		return out[i].Group < out[j].Group
+	})
+	return out, nil
 }

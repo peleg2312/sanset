@@ -1,7 +1,7 @@
 import "./fabric.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, enc, num, type OpticPort, type OpticsResp } from "../api";
+import { api, enc, num, refLink, type OpticPort, type OpticsResp } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
@@ -20,8 +20,7 @@ function dbm(v: number) {
 
 function attached(p: OpticPort) {
   if (p.Kind === "host" && p.Host) {
-    const [vc, h] = p.Host.split("/");
-    return <Link to={`/hosts/${enc(vc)}/${enc(h)}`}>{p.Attached}</Link>;
+    return <Link to={refLink("host", p.Host)}>{p.Attached}</Link>;
   }
   return <>{p.Attached}</>;
 }

@@ -107,9 +107,10 @@ type Server struct {
 	replCache     cache[*replSet]
 	naLunCache    cache[map[string]naLUN] // ONTAP LUNs by serial, for delete checks (deleteguard.go)
 	shCache       cache[*switchHealthResp]
-	appCache      snapCache[*appIndex] // every object's app, per settings generation
-	vmNameCache   snapCache[vmIndex]   // VM name -> its only vCenter, per snapshot (vmkey.go)
-	appsCache     cache[*appsResp]     // the Apps page (with used space and slow VMs)
+	appCache      snapCache[*appIndex]       // every object's app, per settings generation
+	vmNameCache   snapCache[vmIndex]         // VM name -> its only vCenter, per snapshot (vmkey.go)
+	vmSetCache    snapCache[map[string]bool] // every VM key of a snapshot (vmkey.go)
+	appsCache     cache[*appsResp]           // the Apps page (with used space and slow VMs)
 	naCache       cache[*naSizing]
 	idleCache     cache[*idleSet]           // per snapshot, an hour (30-day windows)
 	healthCache   cache[*healthSet]         // health scores, per snapshot

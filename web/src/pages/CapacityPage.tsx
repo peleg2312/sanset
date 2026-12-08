@@ -124,16 +124,18 @@ function PoolChart({ p }: { p: Pool }) {
   );
 }
 
-type ArrayGroup = { Array: string; Group: string; Devices: number; Bytes: number };
+// Own*: each device counted once, in the biggest group it is in, so sums over an array are exact
+// (a device in a cascaded parent and its child counts in both groups' Devices and Bytes).
+type ArrayGroup = { Array: string; Group: string; Devices: number; Bytes: number; OwnDevices: number; OwnBytes: number };
 
 // Storage groups by allocated size on one PowerMax array: the top four, then the rest folded.
 function GroupBreakdown({ p, groups }: { p: Pool; groups: ArrayGroup[] }) {
   const gs = groups.filter((g) => g.Array === p.Array).sort((a, b) => b.Bytes - a.Bytes);
   if (!gs.length) return <div className="pb note">No storage groups known for this array yet.</div>;
-  const total = gs.reduce((s, g) => s + g.Bytes, 0);
+  const total = gs.reduce((s, g) => s + g.OwnBytes, 0);
   const top = gs.slice(0, 5);
   const rest = gs.slice(5);
-  const restB = rest.reduce((s, g) => s + g.Bytes, 0);
+  const restB = rest.reduce((s, g) => s + g.OwnBytes, 0);
   const free = Math.max(0, p.Total - p.Used);
   return (
     <div className="pb">
@@ -143,7 +145,7 @@ function GroupBreakdown({ p, groups }: { p: Pool; groups: ArrayGroup[] }) {
       </div>
       <ul className="st-grow" style={{ padding: 0 }}>
         {[...top.map((g) => ({ k: g.Group, label: g.Group, n: g.Bytes, d: g.Devices, to: `/luns?group=${enc(`${g.Array}/${g.Group}`)}` })),
-          ...(rest.length ? [{ k: "rest", label: `${rest.length} other storage groups`, n: restB, d: rest.reduce((x, g) => x + g.Devices, 0), to: `/luns?array=${enc(p.Array)}` }] : [])].map((r) => (
+          ...(rest.length ? [{ k: "rest", label: `${rest.length} other storage groups`, n: restB, d: rest.reduce((x, g) => x + g.OwnDevices, 0), to: `/luns?array=${enc(p.Array)}` }] : [])].map((r) => (
           <li key={r.k}>
             <span><Link to={r.to}>{r.label}</Link></span>
             <span className="dbar"><span className="dfill" style={{ width: `${Math.min(100, (r.n / (top[0]?.Bytes || 1)) * 100)}%`, background: "#463c55" }} /></span>

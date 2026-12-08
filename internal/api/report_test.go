@@ -74,7 +74,7 @@ func reportFixture() *reportIn {
 	return &reportIn{
 		day: day,
 		fresh: &freshnessResp{Sources: []SourceAge{
-			{Type: "unisphere", Label: "Unisphere", Name: "unis04", Stale: true}, {Type: "aria", Label: "Aria", Name: "aria1"}}},
+			{Type: "unisphere", Label: "Unisphere", Name: "unis04", Stale: true}, {Type: "aria", Label: "Aria", Name: "aria1", LastSuccess: new(int64)}}},
 		est: &Estate{SlowTotal: 7,
 			Groups: []GroupHealth{{Array: "000197900412", Name: "SG_ORA_PROD", Measure: Measure{f64(14), f64(2)}, IOPS: f64(9000)}},
 			Slow:   []SlowVM{{VC: "vc1", Name: "ora01", Host: "esx01", Measure: Measure{f64(15), f64(2)}, Cause: "group:000197900412/SG_ORA_PROD"}},
@@ -136,8 +136,15 @@ func repCount(s ReportSection, label string) float64 {
 func TestBuildReport(t *testing.T) {
 	in := reportFixture()
 	r := buildReport(in, in.day.To)
-	if r.Fresh != 1 || len(r.Stale) != 1 || r.Stale[0] != "Unisphere unis04" {
-		t.Errorf("freshness: %d fresh, stale %v", r.Fresh, r.Stale)
+	if r.Fresh != 1 || len(r.Stale) != 1 || r.Stale[0] != "Unisphere unis04" || len(r.Unreported) != 0 {
+		t.Errorf("freshness: %d fresh, stale %v, unreported %v", r.Fresh, r.Stale, r.Unreported)
+	}
+	// A source with no pull recorded is never counted fresh.
+	in2 := reportFixture()
+	in2.fresh.Sources = append(in2.fresh.Sources[1:], SourceAge{Type: "mds", Label: "MDS", Name: "mds-a1"})
+	r2 := buildReport(in2, in2.day.To)
+	if r2.Fresh != 1 || len(r2.Unreported) != 1 || !strings.Contains(r2.Markdown(), "1 fresh, 1 not reported yet (MDS mds-a1)") {
+		t.Errorf("unreported: %d fresh %v\n%s", r2.Fresh, r2.Unreported, r2.Markdown())
 	}
 	for _, c := range []struct {
 		sec, label string
