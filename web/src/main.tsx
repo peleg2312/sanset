@@ -57,6 +57,8 @@ const ChecksPage = page(pages.ChecksPage, "ChecksPage");
 const NeighboursPage = page(pages.NeighboursPage, "NeighboursPage");
 const CongestionPage = page(pages.CongestionPage, "CongestionPage");
 const OpticsPage = page(pages.OpticsPage, "OpticsPage");
+const ZonesPage = page(pages.ZonesPage, "ZonesPage");
+const DevicesPage = page(pages.DevicesPage, "DevicesPage");
 const ReplicationPage = page(pages.ReplicationPage, "ReplicationPage");
 const AdvisoriesPage = page(pages.AdvisoriesPage, "AdvisoriesPage");
 const RansomwarePage = page(pages.RansomwarePage, "RansomwarePage");
@@ -72,6 +74,9 @@ const InvestigationPage = page(pages.InvestigationsPage, "InvestigationPage");
 const AlertsPage = page(pages.AlertsPage, "AlertsPage");
 const ArrayList = page(pages.ArrayPage, "ArrayList");
 const ArrayPage = page(pages.ArrayPage, "ArrayPage");
+const TopPortsPage = page(pages.TopPortsPage, "TopPortsPage");
+const FabricMapPage = page(pages.FabricMapPage, "FabricMapPage");
+const SwitchInventoryPage = page(pages.SwitchInventoryPage, "SwitchInventoryPage");
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -110,6 +115,11 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="flows" element={<FlowsPage />} />
               <Route path="congestion" element={<CongestionPage />} />
               <Route path="optics" element={<OpticsPage />} />
+              <Route path="top-ports" element={<TopPortsPage />} />
+              <Route path="fabric-map" element={<FabricMapPage />} />
+              <Route path="switch-inventory" element={<SwitchInventoryPage />} />
+              <Route path="zones" element={<ZonesPage />} />
+              <Route path="devices" element={<DevicesPage />} />
               <Route path="replication" element={<ReplicationPage />} />
               <Route path="advisories" element={<AdvisoriesPage />} />
               <Route path="ransomware" element={<RansomwarePage />} />
