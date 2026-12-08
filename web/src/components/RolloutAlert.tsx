@@ -3,9 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import { api, enc, type RolloutsResp } from "../api";
 import { Sev } from "./Sev";
 
-/** Home: a card only when a rollout should stop (the Rollouts page has the numbers). */
-export function RolloutAlert() {
-  const q = useQuery({ queryKey: ["rollouts"], queryFn: ({ signal }) => api<RolloutsResp>("/api/rollouts", signal), retry: false, refetchInterval: 300_000 });
+/** Home: a card only when a rollout should stop (the Rollouts page has the numbers).
+ * Asked once the page's own answers are in (ready): it reads 14 days of fault hours. */
+export function RolloutAlert({ ready }: { ready: boolean }) {
+  const q = useQuery({ queryKey: ["rollouts"], queryFn: ({ signal }) => api<RolloutsResp>("/api/rollouts", signal), retry: false, refetchInterval: 300_000, enabled: ready });
   const stops = q.data?.Rollouts.filter((r) => r.Verdict === "stop") ?? [];
   if (!stops.length) return null;
   return (

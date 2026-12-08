@@ -339,7 +339,7 @@ export function Home() {
         </nav>
       </section>
       <MorningBrief />
-      <RolloutAlert />
+      <RolloutAlert ready={!q.isPending && !est.isPending} />
       <nav className="hm-strip" aria-label="Estate size" style={{ "--n": Math.ceil(strip.length / 2) } as CSSProperties}>
         {strip.map(([to, n, label, st, tip]) => (
           <Link key={to} to={to} className={st} title={tip}><b>{n}</b> {label}</Link>
