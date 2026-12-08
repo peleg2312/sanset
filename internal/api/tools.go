@@ -265,7 +265,9 @@ var toolList = []Tool{
 		Description: "SANset's best-practice checks on the latest topology: hosts on one fabric or with one HBA, HBAs not logged in or zoned, " +
 			"HBAs zoned to one array port, zones with several initiators or no target, offline zone members, array port fan-in, stale zones, " +
 			"datastores and RDMs not seen by every host of a cluster, UCS vHBAs on the wrong fabric. Without check: every check with its count. " +
-			"With check: that check's findings (object, detail, first seen). Accepted findings (ignored in Settings) are left out.",
+			"With check: that check's findings (object, detail, first seen, Triage: acknowledged, assigned, snoozed, in maintenance). " +
+			"Accepted findings (ignored in Settings) are left out; snoozed and in-maintenance ones are counted as Muted. " +
+			"Check source_field_drift lists source answers that dropped or retyped a field SANset reads (after an upgrade).",
 		Schema: obj(map[string]any{
 			"check": pStr("check id from the list, e.g. host_one_fabric; empty for the summary"),
 			"query": pStr("text in the finding"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
@@ -341,6 +343,52 @@ var toolList = []Tool{
 				q.Set("show", "all")
 			}
 			return s.get(ctx, "/api/replication", q)
+		},
+	},
+	{
+		Name: "protection_gaps", Title: "Protection coverage gaps",
+		Description: "Storage with no copy at all, biggest first, grouped by owner (the capacity owner rules): PowerMax storage groups with no " +
+			"SRDF pair and no SnapVX snapshot, ONTAP volumes in no SnapMirror relationship with no snapshot and no snapshot policy, and " +
+			"OpenShift PVs on such storage. NotChecked says what could not be checked (PowerFlex snapshot policies are not read).",
+		Schema: obj(map[string]any{
+			"platform": pEnum("only this platform", "powermax", "netapp", "openshift"),
+			"owner":    pStr("only this owner, as listed"), "query": pStr("text in array, cluster, group, volume or owner"),
+			"limit": pInt("rows, default 50, at most 200"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := pageArgs(a, 50)
+			for _, k := range []string{"platform", "owner"} {
+				if v := a.str(k); v != "" {
+					q.Set(k, v)
+				}
+			}
+			if t := a.str("query"); t != "" {
+				q.Set("q", t)
+			}
+			return s.get(ctx, "/api/protection", q)
+		},
+	},
+	{
+		Name: "triage_state", Title: "Acknowledged, assigned and snoozed findings",
+		Description: "Read only. What people said about open findings and root causes: acknowledged (who, when, note), assigned to " +
+			"(person or team), snoozed until, and maintenance windows (object, from, to, active/planned/ended), with the audit trail. " +
+			"Keys: check:<check>|<object>, cause:<root cause key>. Changes are made in the SANset pages only, never through this tool.",
+		Schema: obj(map[string]any{"query": pStr("text in the key (check id, object or cause)")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.triageTool(ctx, a.str("query")), nil
+		},
+	},
+	{
+		Name: "expiries", Title: "Certificates, licences and contracts ending",
+		Description: "End dates to act on: the TLS certificate of every source SANset reads (seen in its own handshakes), SANset's own " +
+			"HTTPS certificate, and the licences and support contracts listed in Settings. Level crit at 7 days or less, warn at 30, note at 60.",
+		Schema: obj(map[string]any{"all": pBool("include those ending in more than 60 days")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{}
+			if a.flag("all") {
+				q.Set("all", "1")
+			}
+			return s.get(ctx, "/api/expiries", q)
 		},
 	},
 	{

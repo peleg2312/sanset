@@ -17,6 +17,8 @@ import (
 // with a probe.DriftSentinel on its context. It reads only the answers the
 // cycle asks for anyway (no extra call), at most 1 MiB of each.
 
+const driftMetric = "sanset_source_field_drift"
+
 var (
 	driftMu     sync.Mutex
 	driftSeries = map[string]map[string]bool{} // source/instance -> exported series names
@@ -45,7 +47,7 @@ func exportDrift(source, instance string, open []probe.DriftChange) {
 	k := source + "/" + instance
 	now := map[string]bool{}
 	for _, ch := range open {
-		name := fmt.Sprintf(`sanset_source_field_drift{source=%q,instance=%q,call=%q,field=%q,change=%q,used=%q,detail=%q}`,
+		name := fmt.Sprintf(driftMetric+`{source=%q,instance=%q,call=%q,field=%q,change=%q,used=%q,detail=%q}`,
 			source, instance, ch.Call, ch.Field, ch.Change, strconv.FormatBool(ch.Used), ch.Detail)
 		metrics.Gauge(name, float64(ch.Since))
 		now[name] = true

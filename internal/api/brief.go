@@ -57,6 +57,11 @@ type Brief struct {
 	Checks   []BriefItem
 	ChecksN  int // new findings in the window
 	Stale    []BriefItem
+	// Expiring: certificates, licences and contracts ending within 30 days
+	// (docs/expiry.md). Muted: root causes and findings snoozed or in a
+	// maintenance window now (not counted above).
+	Expiring []BriefItem
+	Muted    int `json:",omitempty"`
 	Todo     []BriefItem
 	Notes    []string `json:",omitempty"` // what could not be read
 }
@@ -110,6 +115,8 @@ type briefIn struct {
 	changes  *topology.ChangePage
 	chgErr   error
 	ignored  func(topology.Finding) bool
+	expiring []ExpiryItem
+	muted    int // causes left out: snoozed or in maintenance
 }
 
 func (s *Server) brief(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +151,7 @@ func (s *Server) loadBriefCached(hours int) (*Brief, error) {
 		return nil, err
 	}
 	sha, _ := s.Snaps.Info()
-	return s.briefCache.getTTL(strconv.Itoa(hours)+"|"+sha+"|"+s.freshSig(), briefTTL, func() (*Brief, error) {
+	return s.briefCache.getTTL(strconv.Itoa(hours)+"|"+sha+"|"+s.freshSig()+"|"+s.triageSig(time.Now()), briefTTL, func() (*Brief, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		return s.loadBrief(ctx, t, hours, time.Now()), nil
@@ -154,7 +161,15 @@ func (s *Server) loadBriefCached(hours int) (*Brief, error) {
 func (s *Server) loadBrief(ctx context.Context, t *topology.Snapshot, hours int, now time.Time) *Brief {
 	from := now.Add(-time.Duration(hours) * time.Hour)
 	rules := s.checkIgnores()
-	in := &briefIn{from: from, to: now, ignored: func(f topology.Finding) bool { return ignoredBy(rules, f) != nil }}
+	tx, _ := s.triageNow()
+	in := &briefIn{from: from, to: now, ignored: func(f topology.Finding) bool { return !s.countsFinding(rules, tx, f, now) }}
+	if e, err := s.expiriesCached(); err == nil {
+		for _, it := range e.Items {
+			if it.Level == "crit" || it.Level == "warn" {
+				in.expiring = append(in.expiring, it)
+			}
+		}
+	}
 	jobs := []func(){
 		func() {
 			c, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -197,6 +212,21 @@ func (s *Server) loadBrief(ctx context.Context, t *topology.Snapshot, hours int,
 		)
 	}
 	runLimited(3, jobs...)
+	if in.est != nil { // snoozed and in-maintenance causes do not count (triage.go)
+		cp := *in.est
+		cp.Causes = nil
+		for _, c := range s.markCauses(in.est.Causes, now) {
+			if c.Triage.Muted() {
+				in.muted++
+				if c.Kind != "host" {
+					cp.StorageCauses--
+				}
+				continue
+			}
+			cp.Causes = append(cp.Causes, c)
+		}
+		in.est = &cp
+	}
 	return buildBrief(in, hours, now)
 }
 
@@ -295,6 +325,11 @@ func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	b.Runway = briefRunway(in, &b.Notes)
 	b.Checks, b.ChecksN = briefChecks(in, &b.Notes)
 	b.Stale = briefStale(in)
+	b.Expiring = []BriefItem{}
+	for _, it := range in.expiring {
+		b.Expiring = append(b.Expiring, BriefItem{Text: expiryText(it), Level: it.Level, Link: "/sources#expiries", Open: true})
+	}
+	b.Muted = in.muted
 	b.Todo = briefTodoList(b)
 	open, fixed := 0, 0
 	for _, it := range b.Broke {
@@ -327,6 +362,12 @@ func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	}
 	if n := countOpen(b.Stale); n > 0 {
 		parts = append(parts, briefN(n, "source", "sources")+" stale now.")
+	}
+	if n := len(b.Expiring); n > 0 {
+		parts = append(parts, briefN(n, "certificate or contract", "certificates or contracts")+" ending within 30 days.")
+	}
+	if b.Muted > 0 {
+		parts = append(parts, briefN(b.Muted, "problem", "problems")+" in maintenance or snoozed.")
 	}
 	b.Headline = strings.Join(parts, " ")
 	return b
@@ -430,6 +471,7 @@ func briefBroke(in *briefIn, notes *[]string) []BriefItem {
 			if c.Count > 0 {
 				it.Text += ", " + briefN(c.Count, "VM", "VMs") + " slow"
 			}
+			it.Text += triageSuffix(c.Triage)
 			var groups []string
 			switch c.Kind {
 			case "group":
@@ -681,6 +723,11 @@ func briefTodoList(b *Brief) []BriefItem {
 	for _, it := range b.Runway {
 		add(BriefItem{Text: "Add space or move load: " + it.Text + ".", Level: "crit", Link: it.Link})
 	}
+	for _, it := range b.Expiring {
+		if it.Level == "crit" {
+			add(BriefItem{Text: "Renew: " + it.Text + ".", Level: "crit", Link: it.Link})
+		}
+	}
 	for _, it := range b.Checks {
 		if it.Level == "crit" {
 			add(BriefItem{Text: "Look at " + it.Text + ".", Level: "warn", Link: it.Link})
@@ -730,6 +777,10 @@ func (b *Brief) Markdown() string {
 	sec("Stale sources", b.Stale, "Every source answered.", true)
 	sec(fmt.Sprintf("Full within %.0f days", runwayCrit), b.Runway, "No pool fills within 30 days.", false)
 	sec(fmt.Sprintf("New check findings (%d)", b.ChecksN), b.Checks, "No new findings.", false)
+	sec("Ending within 30 days", b.Expiring, "Nothing ends within 30 days.", false)
+	if b.Muted > 0 {
+		fmt.Fprintf(&sb, "\n%s in maintenance or snoozed (not counted).\n", briefN(b.Muted, "problem", "problems"))
+	}
 	chg := make([]BriefItem, len(b.Changes))
 	for i, c := range b.Changes {
 		chg[i] = c
@@ -740,4 +791,22 @@ func (b *Brief) Markdown() string {
 		sb.WriteString("\nNot read: " + strings.Join(b.Notes, "; ") + "\n")
 	}
 	return sb.String()
+}
+
+// triageSuffix says who is on an item: " (acknowledged by ana, assigned to storage team)".
+func triageSuffix(st *TriageState) string {
+	if st == nil {
+		return ""
+	}
+	var parts []string
+	if st.Ack {
+		parts = append(parts, "acknowledged by "+st.AckBy)
+	}
+	if st.Assignee != "" {
+		parts = append(parts, "assigned to "+st.Assignee)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
 }

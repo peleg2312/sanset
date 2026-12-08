@@ -815,8 +815,10 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 		func() {
 			all, err := t.Findings(ctx, "")
 			rules := s.checkIgnores()
+			tx, _ := s.triageNow()
+			now := time.Now()
 			for _, f := range all {
-				if ignoredBy(rules, f) == nil {
+				if s.countsFinding(rules, tx, f, now) {
 					in.findings = append(in.findings, f)
 				}
 			}

@@ -67,6 +67,18 @@ func Rules() []Rule {
 			`max(sanset_collector_leader) or vector(0)`, "<", 1, "5m", "critical",
 			`No active SANset collector`,
 			"Neither collector pod holds the Lease, so nothing is polled. Check the collector pods."},
+		{"sanset-collectors", "SansetSourceCertExpiring",
+			`min by (source, instance) ((last_over_time(sanset_source_cert_expiry_timestamp[1d]) - time()) / 86400)`, "<", 30, "1h", "warning",
+			`{{ $labels.source }} {{ $labels.instance }}: TLS certificate ends in {{ $value | printf "%.0f" }} days`,
+			"The source's certificate ends soon; after that SANset (and every other client) cannot connect. Renew it (docs/expiry.md)."},
+		{"sanset-collectors", "SansetSourceCertExpiryCritical",
+			`min by (source, instance) ((last_over_time(sanset_source_cert_expiry_timestamp[1d]) - time()) / 86400)`, "<", 7, "1h", "critical",
+			`{{ $labels.source }} {{ $labels.instance }}: TLS certificate ends in {{ $value | printf "%.0f" }} days`,
+			"Under a week left on the source's certificate. Renew it now (docs/expiry.md)."},
+		{"sanset-collectors", "SansetSourceFieldDrift",
+			`count by (source, instance) (last_over_time(sanset_source_field_drift{used="true", change=~"missing|type"}[2h]))`, ">", 0, "0m", "warning",
+			`{{ $labels.source }} {{ $labels.instance }}: a field SANset reads is gone or changed type`,
+			"The source's answers changed (often after an upgrade); SANset may show zero or nothing for what that field fed. See Setup checks > Source answer changed (docs/drift.md)."},
 
 		// Fabric: Cisco MDS ports.
 		{"sanset-fabric", "SansetPortCreditLoss",
