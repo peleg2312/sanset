@@ -139,7 +139,7 @@ func (e *Estate) Aria(idx int) http.Handler {
 				var data []float64
 				for t := time.UnixMilli(q.Begin).Truncate(step).Add(step); !t.After(time.UnixMilli(q.End)) && !t.After(last); t = t.Add(step) {
 					base := 0.6 + 2*noise(id+k, t.Unix())
-					if hot[id] {
+					if hot[id] && k != "cpu|readyPct" { // slow storage, not a CPU wait
 						base *= 12
 					}
 					if strings.Contains(k, "peak") {
@@ -171,24 +171,20 @@ func simUUID(name string) string {
 	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
 }
 
-// hotVMs are the Aria ids of the VMs whose storage group is hot (latency in
-// every source), and of the slow side of each name clash; the healthy side
-// of a clash is never hot.
+// hotVMs are the Aria ids of the VMs that are slow: what is planted on their
+// own path (pathFacts), and the slow side of each name clash; the healthy
+// side of a clash is never hot.
 func (e *Estate) hotVMs() map[string]bool {
-	hotDS := map[string]bool{}
-	for _, h := range e.Hosts {
-		if e.HotSGs[h.Array]["SG_"+h.Cluster] {
-			hotDS[h.Cluster] = true
-		}
-	}
 	out := map[string]bool{}
-	hostCl := map[string]string{}
-	for _, h := range e.Hosts {
-		hostCl[h.Name] = h.Cluster
-	}
 	po := e.PeerOutlierHost()
-	for _, v := range e.VMs {
-		hot := hotDS[hostCl[v.Host]] || e.HotSGs[v.Array]["SG_"+v.Name+"_RDM"] || v.Host == po
+	facts := e.pathFacts()
+	for i, v := range e.VMs {
+		// Slow when its own storage is: a hot group, a rebuilding PowerFlex
+		// system, a hot ONTAP aggregate; or its host's HBA port is slow
+		// drain; or it is on the peer-outlier host. A VM on other storage
+		// in a cluster with a hot group is not slow (docs/simulation.md).
+		f := facts[i]
+		hot := f.hotSG || f.pfReb || f.naHot || f.drain || v.Host == po
 		if slow, ok := e.Clash[v.VC+"/"+v.Name]; ok {
 			hot = slow
 		}
