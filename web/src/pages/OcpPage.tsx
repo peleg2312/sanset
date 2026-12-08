@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, bytes, enc, num, qs, type OCPCluster, type OCPSummary, type PVRow } from "../api";
+import { api, arrayLabel, bytes, enc, num, qs, type OCPCluster, type OCPSummary, type PVCFull, type PVCFullResp, type PVRow } from "../api";
 import { PagedTable, rowStat, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { Failed } from "../components/Status";
@@ -259,6 +259,45 @@ export function OcpPage() {
           />
         </section>
       </div>
+      <PVCFullness cluster={cluster} pickNs={(c, n) => { const p = new URLSearchParams(sp); p.set("cluster", c); p.set("ns", n); setSp(p, { replace: true }); }} />
     </>
+  );
+}
+
+/** PVC fullness from each cluster's Prometheus (internal/api/pvcfull.go): what the array cannot see. */
+function PVCFullness({ cluster, pickNs }: { cluster: string; pickNs: (cluster: string, ns: string) => void }) {
+  const q = useQuery({ queryKey: ["pvcfull"], queryFn: ({ signal }) => api<PVCFullResp>("/api/ocp/pvcfull", signal), retry: false, staleTime: 5 * 60_000 });
+  if (q.isPending) return null;
+  if (q.isError || !q.data || q.data.Claims === 0)
+    return <p className="note">PVC fullness: no cluster reports it. Set thanos_url on an OpenShift source (docs/capacity-surge.md).</p>;
+  const d = q.data;
+  const pick = (l: PVCFull[]) => l.filter((r) => !cluster || r.Cluster === cluster).slice(0, 8);
+  const table = (rows: PVCFull[], free: boolean) => rows.length === 0 ? <div className="empty">None{cluster ? ` on ${cluster}` : ""}.</div> : (
+    <table className="st-tbl">
+      <thead><tr><th>Claim</th><th>Namespace</th><th className="n">{free ? "Size" : "Used"}</th><th className="n">%</th><th>On the array</th></tr></thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.Cluster + r.Namespace + r.Claim}>
+            <td title={r.Cluster}>{r.Claim}</td>
+            <td><button type="button" className="linkish" onClick={() => pickNs(r.Cluster, r.Namespace)}>{r.Namespace}</button>{cluster ? "" : <span className="note"> {r.Cluster}</span>}</td>
+            <td className="n">{free ? bytes(r.Capacity) : `${bytes(r.Used)} of ${bytes(r.Capacity)}`}</td>
+            <td className={`n${free ? "" : " crit"}`}>{r.Pct < 1 ? r.Pct.toFixed(1) : Math.round(r.Pct)}%</td>
+            <td className="note">{r.Array ? (r.Array.includes("/") && /^\d{12}\//.test(r.Array) ? `${arrayLabel(r.Array.split("/")[0])} ${r.Array.split("/")[1]}` : r.Array) : "–"}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", gap: 12 }}>
+      <section className="pn" aria-labelledby="h-pvcfull">
+        <div className="ph"><h2 id="h-pvcfull">Nearly full inside</h2><span className="note">{num(d.FullN)} at {d.FullPct}% or more. The array may still show room: grow the claim or clean up.</span></div>
+        <div className="scroll">{table(pick(d.Full), false)}</div>
+      </section>
+      <section className="pn" aria-labelledby="h-pvcempty">
+        <div className="ph"><h2 id="h-pvcempty">Big and barely used</h2><span className="note">{num(d.EmptyN)} under {d.EmptyPct}% and {d.EmptyGiB} GiB or more. Space to give back.</span></div>
+        <div className="scroll">{table(pick(d.Empty), true)}</div>
+      </section>
+    </div>
   );
 }
