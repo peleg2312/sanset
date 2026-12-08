@@ -57,6 +57,10 @@ data:
       # honor_labels keeps the source "instance" label of sanset_pull_* series.
       - job_name: sanset
         honor_labels: true
+        # Only used for an https target (the api with api.tls.secret): its
+        # certificate names the UI address, not the pod IP it is scraped on.
+        tls_config:
+          insecure_skip_verify: true
         kubernetes_sd_configs:
           - role: pod
             namespaces: {names: [{{ .Release.Namespace }}]}
@@ -71,6 +75,10 @@ data:
             regex: (.+);(.+)
             replacement: $1:$2
             target_label: __address__
+          # The api serves only HTTPS when api.tls.secret is set (sanset.io/scheme).
+          - source_labels: [__meta_kubernetes_pod_annotation_sanset_io_scheme]
+            regex: (https?)
+            target_label: __scheme__
           - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_component]
             target_label: component
           - source_labels: [__meta_kubernetes_pod_name]
@@ -129,6 +137,9 @@ spec:
           args:
             - -httpListenAddr=:8429
             - -promscrape.config=/etc/vmagent/scrape.yml
+            # A chart upgrade can change the scrape config without changing
+            # the pod; read it again when the mounted ConfigMap changes.
+            - -promscrape.configCheckInterval=1m
             - -remoteWrite.tmpDataPath=/queue
             - -remoteWrite.maxDiskUsagePerURL={{ $v.queueMaxDiskUsagePerURL }}
             # Auth flags repeat per URL: vmagent applies the i-th value to the i-th URL.

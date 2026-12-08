@@ -158,6 +158,8 @@ func (f *fakeRunner) Run(ctx context.Context, stdin []byte, name string, args ..
 		}
 	case "helm":
 		return c.helm(ctx, args)
+	case "restorecon":
+		return nil, nil
 	case "systemctl":
 		c.mu.Lock()
 		defer c.mu.Unlock()

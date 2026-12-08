@@ -44,6 +44,7 @@ type Agent struct {
 
 	tokMu sync.Mutex
 	token string
+	tokAt time.Time // when token was read
 }
 
 // NewAgent makes an agent. cfg gets its defaults filled.
@@ -130,16 +131,31 @@ func (a *Agent) keys() ([]ed25519.PublicKey, error) {
 func (a *Agent) Token(ctx context.Context) (string, error) {
 	a.tokMu.Lock()
 	defer a.tokMu.Unlock()
-	if a.token != "" {
+	if a.token != "" && time.Since(a.tokAt) < tokenTTL {
 		return a.token, nil
 	}
-	t, err := ReadToken(ctx, a.Cfg, a.Exec)
+	// Read again now and then: a token rotated by deleting the Secret and
+	// running helm upgrade must reach the agents without restarting them.
+	// While k3s is down (its own upgrade) the last token stays in use.
+	rctx := ctx
+	if a.token != "" {
+		var cancel context.CancelFunc
+		rctx, cancel = context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+	}
+	t, err := ReadToken(rctx, a.Cfg, a.Exec)
 	if err != nil {
+		if a.token != "" {
+			return a.token, nil
+		}
 		return "", err
 	}
-	a.token = t
+	a.token, a.tokAt = t, time.Now()
 	return t, nil
 }
+
+// tokenTTL is how long the agent trusts the token it read.
+const tokenTTL = time.Minute
 
 // ReadToken reads the agents' token from cfg.TokenFile, or from the Secret
 // <release>-upgrade with kubectl when there is no file.
