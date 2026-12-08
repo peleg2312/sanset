@@ -34,7 +34,7 @@ func TestBriefEvents(t *testing.T) {
 	in := &briefIn{from: now.Add(-12 * time.Hour), to: now, ems: []ontap.Event{
 		{Name: "wafl.vol.full", Category: "space", Severity: "alert", Cluster: "c1", Volume: "v1", At: now.Add(-time.Hour), Active: true, NAAs: []string{"naa.600a0980aa"}},
 		{Name: "LUN.offline", Category: "lun", Severity: "error", Cluster: "c1", Volume: "v2", At: now.Add(-5 * time.Hour), Cleared: now.Add(-299 * time.Minute)},
-		{Name: "sms.status.out.of.sync", Category: "replication", Severity: "notice", Cluster: "c1", At: now.Add(-2 * time.Hour)}, // notice, not a LUN: left out
+		{Name: "sms.status.out.of.sync", Category: "replication", Severity: "notice", Cluster: "c1", At: now.Add(-2 * time.Hour)},                    // notice, not a LUN: left out
 		{Name: "fcp.link.down", Category: "port", Severity: "error", Cluster: "c1", At: now.Add(-20 * time.Hour), Cleared: now.Add(-19 * time.Hour)}, // before the window
 	}}
 	items, n := briefEvents(in)
