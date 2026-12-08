@@ -2,7 +2,6 @@ package api
 
 import "testing"
 
-
 func TestCellState(t *testing.T) {
 	for _, c := range []struct {
 		name        string
