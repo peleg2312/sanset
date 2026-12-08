@@ -75,12 +75,12 @@ func specOf(name string) *listSpec {
 // AskTable is a list answer: the list API with checked filters. The UI
 // pages through API itself; Open is the list page with the same filters.
 type AskTable struct {
-	List    string
-	Title   string
-	Params  map[string]string
-	API     string
-	Open    string
-	Total   int
+	List   string
+	Title  string
+	Params map[string]string
+	API    string
+	Open   string
+	Total  int
 }
 
 // checkParams keeps the filters the list has, with valid values.

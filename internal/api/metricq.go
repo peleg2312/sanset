@@ -309,7 +309,7 @@ type AskChart struct {
 	Unit   string
 	Start  int64 // unix seconds
 	End    int64
-	Step   int   // seconds
+	Step   int // seconds
 	Series []ChartSeries
 	Total  int // series the query returned; Series holds the highest
 }
@@ -324,7 +324,7 @@ func (s *Server) runChart(ctx context.Context, title, q string, rng time.Duratio
 		return nil, toolErr{"metrics store not configured"}
 	}
 	rng = min(max(rng, time.Hour), metricMaxRange)
-	step := max(time.Minute, (rng/metricPoints).Truncate(time.Minute))
+	step := max(time.Minute, (rng / metricPoints).Truncate(time.Minute))
 	if err := adhocAcquire(ctx); err != nil {
 		return nil, toolErr{err.Error()}
 	}
