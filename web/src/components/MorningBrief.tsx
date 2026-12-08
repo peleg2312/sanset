@@ -89,7 +89,7 @@ export function MorningBrief() {
         <h2>Since yesterday</h2>
         <span className={`br-head${bad ? " crit" : ""}`}>{b ? serialsShort(b.Headline) : q.isError ? "Not available." : "Reading the last 12 hours…"}</span>
       </summary>
-      {q.isPending ? <LoadingRows what="the morning brief" rows={3} /> : q.isError || !b ? <p className="br-calm br-pad">The brief could not be read: {errorText(q.error)}.</p> : (
+      {q.isPending ? <LoadingRows what="the morning brief" rows={3} /> : q.isError || !b ? <p className="br-calm br-pad">The brief could not be read: {errorText(q.error)}.{q.isError && <> <button type="button" className="btn xs" onClick={() => void q.refetch()}>Retry</button></>}</p> : (
         <div className="br-body">
           <div className="br-todo">
             <h3>To do today</h3>

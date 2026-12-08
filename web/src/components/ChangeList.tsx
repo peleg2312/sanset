@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { ErrLine } from "./Status";
 import { api, changeKinds, changeRefLink, fmtDateTime, fmtDayHeading, fmtTime, num, qs, type Change, type ChangePage } from "../api";
 
 import "../pages/vm.css"; // .chg-det link and clamp rules
@@ -128,7 +129,7 @@ export function PathChanges({ related, what }: { related: string; what: string }
         <div className="pb vmp-sk" role="status" aria-label="Loading changes">
           {[72, 58, 64].map((w) => <div key={w} className="skel" style={{ height: 18, width: `${w}%` }} />)}
         </div>
-      ) : q.isError ? <div className="empty">Change history not available.</div> : none ? null : (
+      ) : q.isError ? <ErrLine onRetry={() => void q.refetch()}>Change history not available.</ErrLine> : none ? null : (
         <>
           <div className="scroll"><ChangeList rows={rows.slice(0, SHOW)} compact /></div>
           {q.data.Total > SHOW && <div className="chg-foot"><Link className="more" to={`/history${qs({ related, since: "30d" })}`}>All {num(q.data.Total)} changes</Link></div>}

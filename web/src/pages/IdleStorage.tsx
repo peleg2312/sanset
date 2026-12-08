@@ -2,6 +2,7 @@ import { useState } from "react";
 import { csvName, download, toCSV } from "../csv";
 import { Link } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import { ErrLine } from "../components/Status";
 import { api, bytes, num, qs, refLink, type IdleItem, type IdleResp } from "../api";
 import { useUrlState } from "../components/urlState";
 import { hasPlatform, usePresent } from "../components/present";
@@ -76,7 +77,7 @@ export function IdleStorage() {
       {q.isPending ? (
         <div className="pb" aria-busy="true"><span className="skel" style={{ display: "block", height: 150 }} /></div>
       ) : q.isError ? (
-        <div className="empty">No I/O numbers: {(q.error as Error).message}</div>
+        <ErrLine onRetry={() => void q.refetch()}>No I/O numbers: {(q.error as Error).message}</ErrLine>
       ) : !d || d.Rows.length === 0 ? (
         <div className="empty">{idp || idq ? "Nothing idle matches." : "Nothing held space with no I/O for the whole month."}</div>
       ) : (

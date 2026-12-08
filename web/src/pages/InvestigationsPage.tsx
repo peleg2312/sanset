@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, fmtDateTime, fmtTime, num, postJSON, qs, serialsShort, type IncidentsResp, type InvEvidence, type InvHypothesis, type InvList, type InvStatus, type Investigation } from "../api";
-import { Failed, Loading } from "../components/Status";
+import { ErrLine, Failed, Loading, LoadingRows } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { Sev } from "../components/Sev";
 import { InvestigateButton } from "../components/InvestigateButton";
@@ -40,7 +40,7 @@ function FirstOne() {
   return (
     <>
       <div className="ph"><h2>No investigation yet</h2>{q.data && q.data.Open > 0 && <span className="note">Start with an open incident, biggest first</span>}</div>
-      {q.isPending ? <div className="empty">Loading open incidents…</div> : rows.length === 0 ? (
+      {q.isPending ? <LoadingRows what="open incidents" rows={5} /> : q.isError ? <ErrLine onRetry={() => void q.refetch()}>Could not read the open incidents: {(q.error as Error).message}</ErrLine> : rows.length === 0 ? (
         <div className="empty">Nothing is open right now. Paste a complaint above, or press Investigate on a VM, LUN or incident page.</div>
       ) : (
         <ul className="inv-first">
@@ -96,7 +96,7 @@ export function InvestigationsPage() {
             <textarea className="plan-in inv-in" rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder={example} maxLength={4000} />
             <div className="inv-go">
               <button type="submit" className="btn primary" disabled={busy || !text.trim() || !d.Configured}>{busy ? "Starting…" : "Investigate"}</button>
-              {err && <span className="err">{err}</span>}
+              {err && <ErrLine inline onRetry={busy ? undefined : start}>Could not start: {err}</ErrLine>}
               <span className="note">Also from an incident, a VM or a LUN page, and from Ask ("investigate …").</span>
             </div>
           </form>
@@ -211,7 +211,7 @@ export function InvestigationPage() {
           <ol className="inv-prog">{(d.Progress ?? []).map((p, i) => <li key={i}>{p}</li>)}</ol>
         </section>
       )}
-      {d.Error && <p className="err">{d.Error}</p>}
+      {d.Error && <div className="err" role="alert">This investigation stopped: {d.Error} <InvestigateButton req={d.Request} label="Run again" title="Start a new investigation of the same request" /></div>}
       {d.ModelErr && <p className="note warn">The model part did not finish ({d.ModelErr}): this page shows SANset's own evidence and rules.</p>}
       {d.LeadingCause && (
         <section className="pn inv-lead">

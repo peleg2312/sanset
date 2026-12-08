@@ -10,7 +10,7 @@ import { Select } from "../components/Select";
 import { Chips } from "../components/Chips";
 import { ArrayLink } from "../components/ArrayLink";
 import { hasPlatform, usePresent } from "../components/present";
-import { Failed, Loading } from "../components/Status";
+import { ErrLine, Failed, Loading } from "../components/Status";
 
 // Capacity overview and search: one list over arrays, pools, storage groups, owners,
 // datastores and datastore clusters (GET /api/capacity/find), filtered, sorted and paged on the server.
@@ -143,7 +143,7 @@ function Overview({ win, warn, onStatus }: { win: string; warn: number; onStatus
   const growers = moreGrow ? o.Growers : o.Growers.slice(0, TOP);
   return (
     <>
-      {o.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
+      {o.Errors?.length ? <ErrLine onRetry={() => void q.refetch()}>Could not read {o.Errors.join(", ")}.</ErrLine> : null}
       <div className="st-kpis" role="group" aria-label="Capacity totals">
         <div className="kpi"><b>{bytes(o.Used) || "0"}</b><div><span>used of {bytes(o.Total) || "0"}</span><small>{pctUsed}% across {num(o.Pools)} pools on {num(o.Arrays)} arrays</small></div></div>
         <div className="kpi"><b>{bytes(o.Free) || "0"}</b><div><span>free in pools</span><small>{num(o.Datastores)} datastores, {bytes(o.DatastoreBytes) || "0"}</small></div></div>
@@ -242,7 +242,7 @@ export function FindView() {
           {parent && <Remove label={`In ${parent}`} onRemove={() => update({ parent: "" })} />}
           {array && <ArrayLink className="linkish st-push" name={array} tab="capacity">Open {arrayLabel(array)}</ArrayLink>}
         </div>
-        {counts.data?.Errors?.map((e) => <div key={e} className="note" role="status">Could not read {e}</div>)}
+        {counts.data?.Errors?.length ? <ErrLine onRetry={() => void counts.refetch()}>Could not read {counts.data.Errors.join(", ")}.</ErrLine> : null}
         <PagedTable<CapRow>
           queryKey={["capfind", filter, kind, sort]}
           url={url}

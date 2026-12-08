@@ -4,7 +4,7 @@ import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, arrayHref, arrayLabel, enc, fmtDateTime, fmtTime, num, qs, ratio as times, type Heatmap, type HeatRow } from "../api";
 import { heatHeadline } from "../heatline";
-import { Failed, Loading } from "../components/Status";
+import { ErrLine, Failed, Loading } from "../components/Status";
 import { useUrlState } from "../components/urlState";
 import "./fabric.css";
 import { StaleNote } from "../components/Stale";
@@ -174,7 +174,7 @@ export function HeatmapPage() {
     <div className="fz">
       <div className="fz-head"><div><h1>Latency heatmap<small title="Far off normal: write latency 5 ms or more and at least ×2 its 4-week normal in the last cell">{headline}</small></h1><Purpose /></div></div>
       <StaleNote types={["unisphere", "powerflex"]} />
-      {d.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
+      {d.Errors?.length ? <ErrLine onRetry={() => void q.refetch()}>Could not read {d.Errors.join(", ")}.</ErrLine> : null}
       <section className="pn fz-bar" aria-label="Filters">
         {array && (
           <span className="fz-chip">{arrayLabel(array)}<button type="button" aria-label="Show every array" title="Show every array" onClick={() => { set({ array: "", limit: 15 }); reset(); }}>×</button></span>

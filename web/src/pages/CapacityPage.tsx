@@ -8,7 +8,7 @@ import { api, arrayLabel, bytes, enc, fmtDate, num, qs, type Capacity, type Pool
 import { ArrayLink } from "../components/ArrayLink";
 import { useUrlState } from "../components/urlState";
 import { hasPlatform, usePresent } from "../components/present";
-import { Failed, Loading } from "../components/Status";
+import { ErrLine, Failed, Loading } from "../components/Status";
 import { capViews, GroupsView, OwnersView } from "./CapacityBreakdown";
 import { FindView } from "./CapacityFind";
 import { StaleNote } from "../components/Stale";
@@ -212,7 +212,7 @@ function PoolsView() {
   const shown = all || (sel && pools.indexOf(sel) >= 8) ? pools : pools.slice(0, 8);
   return (
     <>
-      {q.data.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
+      {q.data.Errors?.length ? <ErrLine onRetry={() => void q.refetch()}>Could not read {q.data.Errors.join(", ")}.</ErrLine> : null}
       {q.data.NoData?.map((e) => <div key={e} className="note" role="status">{e}</div>)}
       <section className="pn st-bar" aria-label="Filters">
         <p className="st-lead" style={{ flexBasis: 240 }}>

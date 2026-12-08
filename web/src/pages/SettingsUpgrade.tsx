@@ -4,6 +4,7 @@
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, bytes, fmtDateTime } from "../api";
+import { ErrLine } from "../components/Status";
 
 // Mirrors internal/api/upgrade.go (status.json of docs/upgrades.md).
 type StepState = "pending" | "running" | "done" | "failed" | "skipped";
@@ -140,7 +141,7 @@ export function UpgradeSection() {
         <div><dt>Previous</dt><dd className={u.previous ? "mono" : "muted"}>{u.previous || "none"}</dd></div>
         {u.version !== u.installed && !u.demo && <div><dt>This api pod</dt><dd className="mono">{u.version}</dd></div>}
       </dl>
-      {u.read_error && <p className="err up-pad">Could not read the upgrade status: {u.read_error}</p>}
+      {u.read_error && <ErrLine onRetry={() => void q.refetch()}>Could not read the upgrade status: {u.read_error}</ErrLine>}
       {!u.enabled && <p className="note pad">{u.why}</p>}
 
       {u.enabled && (u.can_upgrade ? (

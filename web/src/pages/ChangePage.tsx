@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ErrLine } from "../components/Status";
 import "./fabric.css";
 import { Purpose } from "../components/Purpose";
 import { has, usePresent } from "../components/present";
@@ -204,7 +205,7 @@ export function ChangePage() {
               {!text && <button type="button" className="btn sm" onClick={() => { setText(example); check.mutate(example); }}>Try the example</button>}
             </div>
           </form>
-          {check.isError && <p className="crit" role="alert">Could not check: {check.error.message}</p>}
+          {check.isError && <ErrLine onRetry={() => check.variables !== undefined && check.mutate(check.variables)}>Could not check: {check.error.message}</ErrLine>}
         </div>
       </section>
       {!r && !check.isPending && (

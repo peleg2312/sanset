@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { ErrLine } from "./Status";
 import { Link } from "react-router-dom";
 import { api, fmtDateTime, num, qs, type OntapEventsResp, type OntapEvent } from "../api";
 
@@ -36,7 +37,7 @@ export function OntapEvents({ naa }: { naa: string }) {
       </div>
       {q.isPending ? (
         <div className="pb vmp-sk" role="status" aria-label="Loading ONTAP events"><div className="skel" style={{ height: 18, width: "60%" }} /></div>
-      ) : q.isError ? <div className="empty">ONTAP events not available.</div> : none ? null : (
+      ) : q.isError ? <ErrLine onRetry={() => void q.refetch()}>ONTAP events not available.</ErrLine> : none ? null : (
         <>
           <ul className="st-checks">
             {items.slice(0, SHOW).map((e) => (
