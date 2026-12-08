@@ -230,20 +230,23 @@ func (s *Server) runInvestigation(ctx context.Context, in *inv.Investigation) {
 			in.State, in.Error = inv.Failed, fmt.Sprint("internal error: ", p)
 			c.mu.Unlock()
 		}
+		// Saved first, then shown as done: a reader never sees "done" here
+		// and "running" in the store.
 		end := time.Now()
 		c.mu.Lock()
-		in.Ended = &end
-		if in.State != inv.Failed {
-			in.State = inv.Done
-		}
 		final := *in
 		c.mu.Unlock()
+		final.Ended = &end
+		if final.State != inv.Failed {
+			final.State = inv.Done
+		}
 		sctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := c.Book.Save(sctx, &final); err != nil {
 			slog.Error("investigation: save failed", "id", in.ID, "err", err)
 		}
 		c.mu.Lock()
+		in.State, in.Ended = final.State, final.Ended
 		delete(c.live, in.ID)
 		c.mu.Unlock()
 		slog.Info("investigation done", "id", in.ID, "state", final.State, "evidence", len(final.Evidence), "calls", final.Calls,

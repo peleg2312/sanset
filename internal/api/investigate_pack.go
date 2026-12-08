@@ -659,7 +659,7 @@ func (p *packer) events(ctx context.Context, a map[string]any) {
 // window, odd ones out (now), and estate-wide changes when no object was found.
 func (p *packer) estate(ctx context.Context) {
 	w := p.in.Window
-	if list, err := p.s.IncidentList(ctx); err == nil && list != nil {
+	if list, err := p.s.IncidentList(ctx); err == nil && p.s.Incidents != nil {
 		var lines []string
 		var ids []string
 		for _, x := range list {

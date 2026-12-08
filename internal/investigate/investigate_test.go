@@ -16,10 +16,10 @@ func TestParseWindow(t *testing.T) {
 	now := time.Date(2026, 12, 10, 10, 30, 0, 0, loc)
 	at := func(d, h, m int) time.Time { return time.Date(2026, 12, d, h, m, 0, 0, loc) }
 	cases := []struct {
-		text        string
-		from, to    time.Time
-		focus       *time.Time
-		guessed     bool
+		text     string
+		from, to time.Time
+		focus    *time.Time
+		guessed  bool
 	}{
 		{"payroll slow since Tuesday, worst at 02:00", at(8, 0, 0), now, ptr(at(10, 2, 0)), false},
 		{"db slow", now.Add(-3 * time.Hour), now, nil, true},
@@ -109,7 +109,9 @@ type memStore struct {
 	fail int // conflicts to answer first
 }
 
-func (m *memStore) Read(context.Context) ([]byte, string, error) { return m.data, fmt.Sprint(m.ver), nil }
+func (m *memStore) Read(context.Context) ([]byte, string, error) {
+	return m.data, fmt.Sprint(m.ver), nil
+}
 func (m *memStore) Write(_ context.Context, d []byte, v string) (string, error) {
 	if m.fail > 0 {
 		m.fail--
