@@ -405,7 +405,7 @@ func (s *Server) vmCandidates(ctx context.Context, t *topology.Snapshot, g *grid
 	for _, arr := range arrays[:min(2, len(arrays))] { // at most two arrays: bounded queries
 		cs := s.sgCandidates(ctx, t, g, avg, arr, groups[arr])
 		for i := range cs {
-			cs[i].Name = cs[i].Name + " on " + arrayName(arr)
+			cs[i].Name = cs[i].Name + " on " + arr // the serial: Suspects below shows it as every page names an array and keeps it for the link
 		}
 		cands = append(cands, cs...)
 	}
