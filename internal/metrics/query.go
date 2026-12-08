@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -35,6 +36,49 @@ type VMClient struct {
 	// Routes, when set, sends queries to the database chosen on the
 	// Settings screen (external VictoriaMetrics, Harvest's own database).
 	Routes *Routes
+	// MaxConcurrent caps this process's queries in flight to URL at once
+	// (every VMClient with the same URL shares the cap). 0 means
+	// DefaultMaxConcurrentQueries. Set lower for a VictoriaMetrics SANset
+	// does not own (the site's own, Harvest's), whose query slots its
+	// Grafana needs too.
+	MaxConcurrent int
+}
+
+// DefaultMaxConcurrentQueries is the per-process cap on queries to one
+// VictoriaMetrics. VictoriaMetrics runs 2 x cores (at most 16) at once and
+// queues the rest for 10 s; 3 api replicas at 6 each stay within that.
+const DefaultMaxConcurrentQueries = 6
+
+// ExternalMaxConcurrentQueries is the cap for a VictoriaMetrics SANset only
+// reads (Settings > Metrics: the site's own, or Harvest's): 3 replicas at 3
+// each leave most slots to the owner.
+const ExternalMaxConcurrentQueries = 3
+
+var (
+	slotsMu sync.Mutex
+	slots   = map[string]chan struct{}{}
+)
+
+// querySlot waits for a free query slot to url; release it when the answer is read.
+func querySlot(ctx context.Context, url string, n int) (func(), error) {
+	if n <= 0 {
+		n = DefaultMaxConcurrentQueries
+	}
+	slotsMu.Lock()
+	ch := slots[url]
+	if ch == nil || cap(ch) != n {
+		if ch == nil || len(ch) == 0 { // resize only when idle; else keep the old cap
+			ch = make(chan struct{}, n)
+			slots[url] = ch
+		}
+	}
+	slotsMu.Unlock()
+	select {
+	case ch <- struct{}{}:
+		return func() { <-ch }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // NewVMClient builds a client for url with the optional read credentials
@@ -295,11 +339,20 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 	if hc == nil {
 		hc = defaultClient
 	}
+	release, err := querySlot(ctx, c.URL, c.MaxConcurrent)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+		// VictoriaMetrics' query queue is full: say so instead of decoding.
+		return nil, fmt.Errorf("metrics: %s is busy (HTTP %d); SANset waits and asks again later", c.URL, resp.StatusCode)
+	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return nil, fmt.Errorf("metrics: HTTP %d from %s: check the metrics username and password", resp.StatusCode, c.URL)
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/httpx"
+	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 )
@@ -30,7 +31,27 @@ const (
 	// long instead of each waiting out retries: on a bad day dozens of people
 	// open device pages while a Unisphere is out.
 	ondemandDown = 30 * time.Second
+	// OndemandPerMinute caps live reads per source, whoever asks (all users,
+	// all api replicas: they all come through the active collector). Cached
+	// and coalesced answers do not count. Beyond it the UI is told to wait,
+	// so a busy day of clicking never turns into a stream of calls.
+	OndemandPerMinute = 30
+	// ondemandBurst is how many may go at once before the per-minute pace applies.
+	ondemandBurst = 10
+	// ondemandMaxWait: a read past the allowance waits up to this long for
+	// its turn (the person sees a slower answer) before it is refused.
+	ondemandMaxWait = 8 * time.Second
 )
+
+// errBusy is a live read refused by the per-source cap.
+type errBusy struct {
+	source string
+	wait   time.Duration
+}
+
+func (e *errBusy) Error() string {
+	return fmt.Sprintf("too many live reads of %s right now (at most %d a minute); try again in %s", e.source, OndemandPerMinute, e.wait.Round(time.Second))
+}
 
 type ondemand struct {
 	mu   sync.RWMutex
@@ -43,6 +64,36 @@ type ondemand struct {
 	inflight map[string]chan struct{}
 	errs     map[string]error
 	down     map[string]downMark // source -> until when reads fail fast
+	bucket   map[string]*odBucket
+}
+
+// odBucket is a token bucket: ondemandBurst tokens, refilled at OndemandPerMinute.
+type odBucket struct {
+	tokens float64
+	at     time.Time
+}
+
+// take books one read of source. It is free now (wait 0), or booked
+// wait from now when that is at most ondemandMaxWait (the reader sleeps,
+// then goes), or refused (ok false, wait = how long until one is free).
+func (o *ondemand) take(source string, now time.Time) (wait time.Duration, ok bool) {
+	if o.bucket == nil {
+		o.bucket = map[string]*odBucket{}
+	}
+	b := o.bucket[source]
+	if b == nil {
+		b = &odBucket{tokens: ondemandBurst, at: now}
+		o.bucket[source] = b
+	}
+	rate := float64(OndemandPerMinute) / 60 // tokens per second
+	b.tokens = min(ondemandBurst, b.tokens+now.Sub(b.at).Seconds()*rate)
+	b.at = now
+	wait = time.Duration(max(0, 1-b.tokens) / rate * float64(time.Second))
+	if wait > ondemandMaxWait {
+		return wait - ondemandMaxWait, false
+	}
+	b.tokens-- // may go below 0: the readers queued behind it wait their turn
+	return wait, true
 }
 
 type downMark struct {
@@ -59,6 +110,16 @@ func (o *ondemand) guard(source string, load func() (any, error)) func() (any, e
 		o.cmu.Unlock()
 		if isDown && time.Now().Before(d.until) {
 			return nil, fmt.Errorf("%s is not answering (retry in %s): %w", source, time.Until(d.until).Round(time.Second), d.err)
+		}
+		o.cmu.Lock()
+		wait, ok := o.take(source, time.Now())
+		o.cmu.Unlock()
+		if !ok {
+			metrics.Self.GetOrCreateCounter(fmt.Sprintf(`sanset_ondemand_refused_total{instance=%q}`, source)).Inc()
+			return nil, &errBusy{source, wait}
+		}
+		if wait > 0 {
+			time.Sleep(wait)
 		}
 		v, err := load()
 		if err != nil && sourceDown(err) {
@@ -218,6 +279,12 @@ func (c *Collector) device(w http.ResponseWriter, r *http.Request) {
 }
 
 func odAnswer(w http.ResponseWriter, v any, err error) {
+	var eb *errBusy
+	if errors.As(err, &eb) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(eb.wait.Seconds())+1))
+		odErr(w, http.StatusTooManyRequests, err)
+		return
+	}
 	if err != nil {
 		odErr(w, http.StatusBadGateway, err)
 		return

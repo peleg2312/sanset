@@ -394,12 +394,39 @@ func (s *Server) collectorGet(ctx context.Context, path string, q url.Values, ou
 	}
 	if resp.StatusCode != http.StatusOK {
 		var e struct{ Error string }
+		err := fmt.Errorf("collector: HTTP %d", resp.StatusCode)
 		if json.Unmarshal(b, &e) == nil && e.Error != "" {
-			return errors.New(e.Error)
+			err = errors.New(e.Error)
 		}
-		return fmt.Errorf("collector: HTTP %d", resp.StatusCode)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return &liveReadBusy{err: err, retryAfter: resp.Header.Get("Retry-After")}
+		}
+		return err
 	}
 	return json.Unmarshal(b, out)
+}
+
+// liveReadBusy: the collector refused a live read because the source's
+// per-minute allowance is used up (docs/source-load.md).
+type liveReadBusy struct {
+	err        error
+	retryAfter string
+}
+
+func (e *liveReadBusy) Error() string { return e.err.Error() }
+
+// writeLiveErr answers a failed live read: 429 with Retry-After when the
+// allowance is used up, else 502 (the source or collector failed).
+func writeLiveErr(w http.ResponseWriter, err error) {
+	var b *liveReadBusy
+	if errors.As(err, &b) {
+		if b.retryAfter != "" {
+			w.Header().Set("Retry-After", b.retryAfter)
+		}
+		writeErr(w, http.StatusTooManyRequests, err)
+		return
+	}
+	writeErr(w, http.StatusBadGateway, err)
 }
 
 var collectorClient = &http.Client{Timeout: 40 * time.Second, Transport: &http.Transport{Proxy: nil}}
@@ -435,7 +462,7 @@ func (s *Server) flowLUNs(w http.ResponseWriter, r *http.Request) {
 	err = s.collectorGet(ctx, "/ondemand/mds/itl", url.Values{"source": {q.Get("switch")}, "side": {q.Get("side")}, "port": {q.Get("port")},
 		"vsan": {q.Get("vsan")}, "initiator": {q.Get("initiator")}}, &rows)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err)
+		writeLiveErr(w, err)
 		return
 	}
 	vsan, _ := strconv.Atoi(q.Get("vsan"))
@@ -498,7 +525,7 @@ func (s *Server) deviceLatency(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	out := DeviceLatency{Unisphere: d.PowerMax.Unisphere, Array: d.PowerMax.Array, Device: d.PowerMax.Device}
 	if err := s.collectorGet(ctx, "/ondemand/powermax/device", url.Values{"source": {out.Unisphere}, "array": {out.Array}, "device": {out.Device}}, &out); err != nil {
-		writeErr(w, http.StatusBadGateway, err)
+		writeLiveErr(w, err)
 		return
 	}
 	writeJSON(w, out)

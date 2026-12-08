@@ -233,7 +233,7 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
       </div>
       <table className="set-src">
         <thead>
-          <tr><th style={{ width: 44 }}>On</th><th>Name</th><th>Type</th><th>URL</th><th className="n">Every</th><th className="n" title="Sessions at once">Sessions</th><th className="n" title="Calls per second">Calls/s</th><th style={{ width: 70 }} /></tr>
+          <tr><th style={{ width: 44 }}>On</th><th>Name</th><th>Type</th><th>URL</th><th className="n">Every</th><th className="n" title="Most calls to the source at the same time">Sessions</th><th className="n" title="Most calls per second (the cap)">Cap /s</th><th className="n" title="Calls SANset made to the source in the last hour, per minute: cycles, retries, sign-ins and live reads">Used /min</th><th style={{ width: 70 }} /></tr>
         </thead>
         <tbody>
           {rows.map(({ x, i }) => {
@@ -255,23 +255,38 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
                 <td className="set-type" title={TYPES[x.type]}>{(x.type === "unisphere" ? "Unisphere" : TYPES[x.type]) ?? x.type}{x.type === "mds" && x.fabric ? <span className="muted" style={{ marginLeft: 8 }}><i className={`set-fab f${x.fabric.toLowerCase()}`} aria-hidden="true" />fabric {x.fabric}</span> : null}</td>
                 <td className="mono set-url">{x.url}</td>
                 <td className="n">{x.interval ? every(x.interval) : <span className="muted" title="Default">{every(defaultEvery[x.type] ?? "5m")}</span>}</td>
-                <td className="n">{x.max_sessions || <span className="muted" title="Default">–</span>}</td>
-                <td className="n">{x.max_calls_per_second || <span className="muted" title="Default">–</span>}</td>
+                <td className="n">{x.max_sessions || <span className="muted" title="Default">{status.get(x.name)?.MaxSessions || "–"}</span>}</td>
+                <td className="n">{x.max_calls_per_second || <span className="muted" title="Default">{status.get(x.name)?.MaxCallsPerSecond || "–"}</span>}</td>
+                <td className="n"><SourceUse st={status.get(x.name)} /></td>
                 <td className="n"><button className="more" aria-expanded={isOpen} aria-label={`${isOpen ? "Close" : ro ? "View" : "Edit"} ${x.name || "new source"}`} onClick={() => setOpen(isOpen ? null : i)}>{isOpen ? "Close" : ro ? "View" : "Edit"}</button></td>
               </tr>,
               isOpen && (
-                <tr key={`e${i}`} className="set-edit"><td colSpan={8}>
+                <tr key={`e${i}`} className="set-edit"><td colSpan={9}>
                   <SourceForm x={x} ro={ro} onChange={(p) => upd(i, p)} onRemove={() => { d.setDraft(d.draft.filter((_, j) => j !== i)); setOpen(null); }} />
                 </td></tr>
               ),
             ];
           })}
-          {rows.length === 0 && <tr><td colSpan={8} className="empty">No source matches.</td></tr>}
+          {rows.length === 0 && <tr><td colSpan={9} className="empty">No source matches.</td></tr>}
         </tbody>
       </table>
-      <p className="note pad" title="A source names its file under /etc/sanset/secrets; SANset never shows it. Pausing stops polling; the source keeps its place.">Passwords stay in the Kubernetes Secret.</p>
+      <p className="note pad" title="A source names its file under /etc/sanset/secrets; SANset never shows it. Pausing stops polling; the source keeps its place.">Passwords stay in the Kubernetes Secret. Grey numbers are defaults. If a source answers "busy", SANset halves its pace for 5 minutes; live reads from the UI are capped at 30 a minute per source.</p>
       <SaveBar dirty={d.dirty} busy={d.busy} what={what} onDiscard={() => { d.discard(); setOpen(null); }} onSave={() => d.run(save).then(() => setOpen(null))} />
     </section>
+  );
+}
+
+// SourceUse is the last hour's calls per minute to one source, with a tag
+// when the source said it was busy (429/503) and SANset slowed down.
+function SourceUse({ st }: { st?: Sources["Sources"][number] }) {
+  if (!st || st.CallsPerMinute == null) return <span className="muted">–</span>;
+  const cap = st.MaxCallsPerSecond ? st.MaxCallsPerSecond * 60 : 0;
+  const busy = Math.round(st.BusyHour ?? 0);
+  return (
+    <span title={`${st.CallsPerMinute.toFixed(1)} calls a minute over the last hour${cap ? `, ${Math.round((st.CallsPerMinute / cap) * 100)}% of the cap` : ""}${busy ? `. It answered "busy" ${busy} times; SANset slowed to half rate.` : ""}`}>
+      {st.CallsPerMinute < 10 ? st.CallsPerMinute.toFixed(1) : Math.round(st.CallsPerMinute)}
+      {busy > 0 && <span className="tag warn set-t">busy {busy}</span>}
+    </span>
   );
 }
 

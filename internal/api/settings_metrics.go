@@ -611,6 +611,7 @@ func (s *Server) applyMetricsLive(c *config.Config) {
 		if err != nil {
 			slog.Error("external VictoriaMetrics: reading the built-in", "url", m.URL, "err", err)
 		} else {
+			q.MaxConcurrent = metrics.ExternalMaxConcurrentQueries
 			main = q
 		}
 	}
@@ -619,6 +620,7 @@ func (s *Server) applyMetricsLive(c *config.Config) {
 		if err != nil {
 			slog.Error("harvest database: not read", "url", m.Harvest.URL, "err", err)
 		} else {
+			q.MaxConcurrent = metrics.ExternalMaxConcurrentQueries
 			harvest = q
 		}
 	}

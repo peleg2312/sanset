@@ -3,7 +3,7 @@ import "./storage.css";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, bytes, enc, ioMixText, latState, ms, num, platformName, platformOf, ratio, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth } from "../api";
+import { api, ApiError, arrayLabel, bytes, enc, ioMixText, latState, ms, num, platformName, platformOf, ratio, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth } from "../api";
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
@@ -282,7 +282,14 @@ function DeviceNow({ naa, dev }: { naa: string; dev: string }) {
     );
   }
   if (q.isPending) return <tr>{head}<td colSpan={4} className="note">Asking Unisphere…</td></tr>;
-  if (q.isError) return <tr>{head}<td colSpan={4} className="note">Unisphere did not answer: {(q.error as Error).message}</td></tr>;
+  if (q.isError) {
+    const busy = q.error instanceof ApiError && q.error.status === 429;
+    return (
+      <tr>{head}<td colSpan={4} className="note">
+        {busy ? <>Many live reads of this Unisphere just now, so SANset holds back to keep the load on it low. <button type="button" className="btn xs" onClick={() => q.refetch()}>Try again</button></> : <>Unisphere did not answer: {(q.error as Error).message}</>}
+      </td></tr>
+    );
+  }
   const pts = q.data.Points ?? [];
   const last = pts[pts.length - 1]?.Values ?? {};
   const rt = pts.map((p) => p.Values.ResponseTime ?? 0);
