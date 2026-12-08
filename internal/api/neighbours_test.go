@@ -187,3 +187,22 @@ func TestNeighboursFlexGroupAggrs(t *testing.T) {
 		t.Errorf("aggregates looked at %d, want 2", out.Aggrs)
 	}
 }
+
+// The default order is worst first: most slowed, then most stressed.
+func TestSortNeighbours(t *testing.T) {
+	rs := []Resource{
+		{System: "calm", score: 50},
+		{System: "warn", Stress: &Stress{Warn: true, Now: 2, Normal: 1}},
+		{System: "bad-x2", Stress: &Stress{Bad: true, Now: 2, Normal: 1}},
+		{System: "bad-x4", Stress: &Stress{Bad: true, Now: 4, Normal: 1}},
+		{System: "slowed", VictimsTotal: 3},
+	}
+	sortNeighbours(rs)
+	var got []string
+	for _, r := range rs {
+		got = append(got, r.System)
+	}
+	if strings.Join(got, " ") != "slowed bad-x4 bad-x2 warn calm" {
+		t.Fatalf("order %v", got)
+	}
+}

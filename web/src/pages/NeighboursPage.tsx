@@ -15,7 +15,7 @@ import { sortRows } from "../components/SortTh";
 import { matchText } from "../components/listFilter";
 
 const nbSorts = [
-  { value: "", label: "As found" },
+  { value: "", label: "Worst first" },
   { value: "-slowed", label: "Most slowed" },
   { value: "-stress", label: "Most stressed" },
   { value: "-iops", label: "Most IOPS" },
