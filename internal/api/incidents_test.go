@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
+	"fmt"
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
@@ -136,6 +138,94 @@ func TestAlertElements(t *testing.T) {
 		if got, _ := alertElements(c.labels, idx); got != c.want {
 			t.Errorf("%v: got %q, want %q", c.labels, got, c.want)
 		}
+	}
+}
+
+// TestRemapAlertsAfterTopology: an alert that came before the topology is
+// filed under its name; the next cycle maps it by its stored labels.
+func TestRemapAlertsAfterTopology(t *testing.T) {
+	s, err := topology.Open(fixtureDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	idx, err := s.ElementIndex(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	vms, _, _ := idx.Blast([]string{"vcenter:" + idx.VMs[0].VC})
+	v := vms[0]
+	now := time.Date(2026, 12, 8, 7, 0, 0, 0, time.UTC)
+	a := incidents.GrafanaAlert{Status: "firing", Labels: map[string]string{"alertname": "VMDiskLatencyHigh", "vm": v.Name, "vc": v.VC}, StartsAt: now, Fingerprint: "f1"}
+	st := &incidents.State{}
+	incidents.Apply(st, now, incidents.Observation{Alerts: []incidents.Signal{alertSignal(a, nil, now)}}, incidents.Params{})
+	if st.Incidents[0].Element != "alert:VMDiskLatencyHigh" {
+		t.Fatalf("before topology: %s", st.Incidents[0].Element)
+	}
+	re := remapAlerts(st, idx)
+	if len(re) != 1 || re[0].Element != "vm:"+v.VC+"/"+v.Name {
+		t.Fatalf("remap: %+v", re)
+	}
+	incidents.Apply(st, now.Add(2*time.Minute), incidents.Observation{Remap: re}, incidents.Params{})
+	if len(st.Incidents) != 1 || st.Incidents[0].Element != "vm:"+v.VC+"/"+v.Name || remapAlerts(st, idx) != nil {
+		t.Fatalf("after: %+v", st.Incidents[0])
+	}
+}
+
+// TestIncidentStoreConflictRetries: a write between read and write (another
+// replica's cycle or webhook) is a conflict the engine retries, not an
+// error (the settings stores' conflict was reworded and no longer matched).
+func TestIncidentStoreConflictRetries(t *testing.T) {
+	if !incidents.IsConflict(ErrSettingsConflict) || !incidents.IsConflict(fmt.Errorf("saving: %w", ErrSettingsConflict)) {
+		t.Fatal("ErrSettingsConflict is not a conflict for the incident engine")
+	}
+	fs := &FileStore{Path: filepath.Join(t.TempDir(), "incidents.state")}
+	other := &FileStore{Path: fs.Path}
+	e := &incidents.Engine{Store: fs, Self: "api-0"}
+	calls := 0
+	_, err := e.Update(context.Background(), func(st *incidents.State) (bool, error) {
+		calls++
+		if calls == 1 { // another replica writes meanwhile
+			_, ver, _ := other.Read(context.Background())
+			b, _ := incidents.Encode(&incidents.State{Owner: "api-1"})
+			if _, err := other.Write(context.Background(), b, ver); err != nil {
+				t.Fatal(err)
+			}
+		}
+		st.Computed = time.Unix(1, 0)
+		return true, nil
+	})
+	if err != nil || calls != 2 {
+		t.Fatalf("err %v after %d tries", err, calls)
+	}
+}
+
+// TestWebhookAuthSchemes: Bearer in any case, basic auth and a bare token
+// pass; a wrong scheme or token does not. Alert times are kept in UTC.
+func TestWebhookAuthSchemes(t *testing.T) {
+	ic := &IncidentConf{Engine: &incidents.Engine{Store: &MemStore{}, Self: "api-0", ReadEvery: time.Nanosecond}, Tokens: []string{"s3cret"}}
+	srv := &Server{Snaps: &Snapshots{}, Incidents: ic}
+	h := srv.Handler()
+	body := `{"alerts":[{"status":"firing","labels":{"alertname":"X"},"startsAt":"2026-12-08T09:18:00+02:00","fingerprint":"tz"}]}`
+	for auth, want := range map[string]int{
+		"Bearer s3cret": 200, "bearer s3cret": 200, "BEARER  s3cret ": 200, "s3cret": 200,
+		"Basic " + base64.StdEncoding.EncodeToString([]byte("grafana:s3cret")): 200,
+		"Token s3cret": 401, "Bearer nope": 401, "": 401,
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/api/alerts/grafana", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("%q: %d, want %d", auth, rec.Code, want)
+		}
+	}
+	st, _ := ic.Engine.Get(context.Background())
+	if len(st.Incidents) != 1 || st.Incidents[0].Start.Location() != time.UTC || !strings.HasPrefix(st.Incidents[0].ID, "INC-20261208-0718-") {
+		t.Fatalf("%+v", st.Incidents)
 	}
 }
 

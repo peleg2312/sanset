@@ -47,7 +47,9 @@ merges its own PRs on these local checks (his standing rule, 2026-12-08).
    queue and comments on the original PR. If main already failed before the
    batch, it reverts nothing and says so. A commit is reverted only if it
    fails twice (a flaky test is not a culprit). Full tiers on one machine run
-   one at a time (they share the full-scale slot 0); a second one waits.
+   one at a time (they share the full-scale slot); a second one waits, and
+   skips its run when a later batch's full tier passed on a main that already
+   holds its merges.
 
 Other commands: `scripts/merge.sh status` (lock holder, last merges),
 `scripts/merge.sh unlock` (free a lock you hold, or a stale one),

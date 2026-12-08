@@ -3,7 +3,7 @@ import "./fabric.css";
 import "./incidents.css";
 import { Link, useParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, serialsShort, elemLink, elemName, fmtDateTime, fmtTime, minutes, num, qs, refLink, refName, type IncidentDetail, type IncidentRow, type IncidentsResp, type IncidentSignal } from "../api";
+import { api, serialsShort, elemLink, elemName, fmtDateTime, fmtWhen, minutes, num, qs, refLink, refName, type IncidentDetail, type IncidentRow, type IncidentsResp, type IncidentSignal } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { Sev } from "../components/Sev";
@@ -29,8 +29,7 @@ export function Elem({ el, quiet }: { el: string; quiet?: boolean }) {
 
 /** "Dec 8 07:12 · 1 h 35 min" or "since 07:12 · 25 min". */
 export function span(r: { Start: string; End?: string; Open: boolean; Minutes: number }): string {
-  const sameDay = new Date(r.Start).toDateString() === new Date().toDateString();
-  const start = sameDay ? fmtTime(r.Start) : fmtDateTime(r.Start);
+  const start = fmtWhen(r.Start);
   return r.Open ? `since ${start} · ${minutes(r.Minutes)}` : `${start} · ${minutes(r.Minutes)}`;
 }
 
@@ -100,7 +99,7 @@ export function IncidentsPage() {
         <div className="st-foot">
           <span>
             {d.Total > PAGE ? `${num(p.offset + 1)} to ${num(p.offset + d.Incidents.length)} of ${num(d.Total)} · ` : ""}
-            {d.Computed ? `checked ${fmtTime(d.Computed)}` : "not checked yet"} · kept in {d.Where}
+            {d.Computed ? `checked ${fmtWhen(d.Computed)}` : "not checked yet"} · kept in {d.Where}
             {!d.Webhook && <> · Grafana alerts off (no webhook token)</>}
           </span>
           {d.Total > PAGE && (
@@ -130,7 +129,7 @@ function SignalRow({ m }: { m: IncidentSignal }) {
   const open = !m.End;
   return (
     <li className={`inc-sig${open ? " open" : ""}`}>
-      <span className="inc-time">{fmtTime(m.Start)}{m.End ? `–${fmtTime(m.End)}` : ""}</span>
+      <span className="inc-time">{fmtWhen(m.Start)}{m.End ? `–${fmtWhen(m.End)}` : ""}</span>
       <span className="inc-src"><span className={`tag ${open ? sev(m.Severity) : "info"}`}>{sourceName[m.Source] ?? m.Source}</span></span>
       <span className="inc-body">
         {m.Link ? <Link to={m.Link}><b>{serialsShort(m.Title)}</b></Link> : <b>{serialsShort(m.Title)}</b>}

@@ -96,7 +96,7 @@ func TestLUNsAndDeleteCheck(t *testing.T) {
 		{"31", "in_use"},
 		{"32", "in_use"},
 		{"33", "do_not_delete"},
-		{"ff", "unmask_first"},
+		{"ff", "check_first"}, // hosts see it, but no array SANset reads vouches for who else does
 		{"ee", "remove_mapping_first"},
 	}
 	for _, tc := range tests {
