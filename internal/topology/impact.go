@@ -43,7 +43,12 @@ type Transit struct {
 	// zoned to an array port on another switch also not taken down. Some or
 	// all of them may route through it.
 	Crossing int
-	Note     string
+	// Checked: the ISL map (show topology, docs/fabric-map.md) covers every
+	// switch of these fabrics, so routes were followed: Cut host HBAs lose
+	// every route to some zoned array port; the rest go around.
+	Checked bool
+	Cut     int
+	Note    string
 }
 
 // ImpactVM is one affected VM.
@@ -732,8 +737,10 @@ WHERE p.host_id IN (SELECT value FROM json_each(?)) AND p.host_sees_lun = 1`, fu
 		hit = append(hit, r)
 		hitIDs = append(hitIDs, id)
 	}
-	if im.ByZoning > 0 {
-		im.ByZoningNote = fmt.Sprintf("%d PowerMax lane%s judged by zoning alone: SANset has no masking view for the device, so a port group narrower than the zoning is not seen.",
+	// A host reboot cuts its own paths whatever the port group says: the
+	// zoning caveat only matters when fabric or array parts go down.
+	if im.ByZoning > 0 && !(len(kinds) == 1 && kinds["host"]) {
+		im.ByZoningNote = fmt.Sprintf("%d PowerMax path%s judged by zoning alone: SANset has no masking view for the device, so a port group narrower than the zoning is not seen.",
 			im.ByZoning, map[bool]string{true: " is", false: "s are"}[im.ByZoning == 1])
 	}
 	if len(hit) == 0 {
@@ -849,14 +856,94 @@ WHERE switch = ?1 AND port = ?2 AND upper(COALESCE(mode, '')) IN `+islModes, sw,
 		// both ends on one switch: none can only pass through.
 		return nil, nil
 	}
+	if g, ok, err := s.islGraph(ctx, d, fabrics); err != nil {
+		return nil, err
+	} else if ok {
+		tr.Checked = true
+		// Before: the same graph with nothing down. A host and array port
+		// with no ISL route between them today (separate sites, or a fabric
+		// split already) are not cut by this change.
+		g0, _, err := s.islGraph(ctx, &down{switches: map[string]bool{}, ports: map[string]bool{}}, fabrics)
+		if err != nil {
+			return nil, err
+		}
+		for w := range b.hbaHost {
+			h, ok := b.hop[w]
+			if !ok || !fabrics[h[0]] || downSw(h[1]) {
+				continue
+			}
+			for _, t := range b.zoned[w] {
+				if th, ok := b.hop[t.WWPN]; ok && th[0] == h[0] && th[1] != h[1] && !downSw(th[1]) && !g.reach(h[1], th[1]) && g0.reach(h[1], th[1]) {
+					tr.Cut++
+					break
+				}
+			}
+		}
+		if tr.Cut == 0 {
+			tr.Note = fmt.Sprintf("Checked with the ISL map: the %d host HBAs that reach array ports on other switches keep a route through other ISLs.", tr.Crossing)
+			return tr, nil
+		}
+		tr.Note = fmt.Sprintf("ISL map: %d host HBA%s lose every route to some of their array ports on other switches. Their VMs are not in the counts above: check them before the change.",
+			tr.Cut, map[bool]string{true: "", false: "s"}[tr.Cut == 1])
+		return tr, nil
+	}
 	what := "carries"
 	if len(tr.Switches) > 1 {
 		what = "carry"
 	}
-	tr.Note = fmt.Sprintf("Transit: %s %s %d ISL port%s. Lanes that only pass through (neither the host HBA nor the array port on it) are not counted: SANset does not read FSPF routes.",
+	tr.Note = fmt.Sprintf("Transit: %s %s %d ISL port%s. Paths that only pass through (neither the host HBA nor the array port on it) are not counted: SANset does not read FSPF routes.",
 		strings.Join(tr.Switches, ", "), what, tr.ISLPorts, map[bool]string{true: "", false: "s"}[tr.ISLPorts == 1])
 	tr.Note += fmt.Sprintf(" %d host HBAs on this fabric reach array ports on another switch; check which of them route through it (show fspf internal route).", tr.Crossing)
 	return tr, nil
+}
+
+// islGraph is the ISL map of the given fabrics with the switches and ISL
+// ports taken down removed. ok is false when some switch of these fabrics
+// has no ISL peer read (older snapshot or a refusing release).
+type islGraphT map[string][]string
+
+func (g islGraphT) reach(a, b string) bool {
+	seen := map[string]bool{a: true}
+	q := []string{a}
+	for len(q) > 0 {
+		x := q[0]
+		q = q[1:]
+		if x == b {
+			return true
+		}
+		for _, y := range g[x] {
+			if !seen[y] {
+				seen[y] = true
+				q = append(q, y)
+			}
+		}
+	}
+	return false
+}
+
+func (s *Snapshot) islGraph(ctx context.Context, d *down, fabrics map[string]bool) (islGraphT, bool, error) {
+	m, err := s.FabricMap(ctx)
+	if err != nil || !m.Known {
+		return nil, false, err
+	}
+	for _, x := range m.Switches {
+		if fabrics[x.Fabric] && !x.ISLsRead {
+			return nil, false, nil
+		}
+	}
+	up := func(st string) bool { return st == "" || isUpState(st) }
+	g := islGraphT{}
+	for _, l := range m.Links {
+		if d.switches[l.A] || d.switches[l.B] || d.ports[l.A+"/"+l.APort] || d.ports[l.B+"/"+l.BPort] || !up(l.State) || !up(l.BState) {
+			continue
+		}
+		if l.Members > 0 && l.MembersUp == 0 {
+			continue
+		}
+		g[l.A] = append(g[l.A], l.B)
+		g[l.B] = append(g[l.B], l.A)
+	}
+	return g, true, nil
 }
 
 // impactUnknown counts the FC lanes SANset cannot judge for these kinds.

@@ -530,3 +530,10 @@
 .fz-card .more.crit { color: var(--critical-ink); }
 .fz-head h1 small a.crit { color: var(--critical-ink); }
 .fz-head h1 small a.warn { color: var(--warning); }
+/* Impact: one "Not counted" line that opens the full notes. */
+details.imp-caveat > summary { cursor: pointer; list-style: none; }
+details.imp-caveat > summary::-webkit-details-marker { display: none; }
+details.imp-caveat > summary::after { content: " Details"; color: var(--accent, #4b3a9c); text-decoration: underline; }
+details.imp-caveat[open] > summary::after { content: " Hide"; }
+details.imp-caveat p { margin: 4px 0 0; }
+.fz-pick .sel.on > button, .fz-pick .on { font-weight: 600; }

@@ -21,7 +21,7 @@ import { Chips } from "../components/Chips";
 import { Select } from "../components/Select";
 import { SortTh, sortRows } from "../components/SortTh";
 import { facetOpts, matchText, type RowFilters } from "../components/listFilter";
-import { Failed, Loading } from "../components/Status";
+import { ErrLine, Failed, Loading, LoadingRows } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
@@ -665,7 +665,7 @@ function SwitchChanges({ name, cfg, pick }: { name: string; cfg: string; pick: (
     <SwitchConfig name={name} day={cfg} pick={pick} />
     <section className="pn" aria-labelledby="h-chg">
       <div className="ph"><h2 id="h-chg">Other changes<span className="count">{q.data ? num(rows.length) : ""}</span></h2><span className="note">logins, ports, zoning on this switch, last 30 days · <Link to={`/history${qs({ related: `switch:${name}`, since: "30d" })}`}>What changed</Link></span></div>
-      {q.isPending ? <p className="note fz-foot">Loading…</p> : q.isError ? <p className="note fz-foot">Change history not available.</p>
+      {q.isPending ? <LoadingRows what="changes" rows={3} /> : q.isError ? <ErrLine onRetry={() => q.refetch()}>Change history not available.</ErrLine>
         : rows.length === 0 ? <p className="note fz-foot">No other change in 30 days.</p> : <div className="scroll"><ChangeList rows={rows.slice(0, 12)} compact /></div>}
     </section>
   </>;
@@ -882,13 +882,13 @@ export function SwitchPage() {
             {isls.length > 0 && farMap.size > 0 && <p className="note fz-foot">Far ends from show topology. <Link to="/fabric-map">Fabric map</Link></p>}
             {isls.length > 0 && !far && !farMap.size && peers.length > 1 && <p className="note fz-foot">SANset reads no ISL peers, so the far switch is one of the {num(peers.length)} other fabric {d.Fabric} switches: {peers.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<Link to={`/fabric/${enc(x.Name)}?tab=isls`}>{x.Name}</Link></Fragment>)}.</p>}
             <div className="fz-sub pad"><h3>Congestion spreading<span className="count">{spreading.length ? num(spreading.length) : ""}</span></h3><span className="note">ISLs carrying congestion back to the senders, last 15 min{far ? <> · far end <Link to={`/fabric/${enc(far)}?tab=congestion`}>{far}</Link></> : ""}</span></div>
-            {cq.isError ? <p className="note fz-foot">Congestion counters not available.</p>
+            {cq.isError ? <ErrLine onRetry={() => cq.refetch()}>Congestion counters not available.</ErrLine>
               : spreading.length ? <CongestionTable rows={spreading} d={cq.data!} href={portHref} noSwitch />
-              : <p className="note fz-foot">{cq.data ? "None: no ISL of this switch waits for credits." : "Loading…"}</p>}
+              : cq.data ? <p className="note fz-foot">None: no ISL of this switch waits for credits.</p> : <LoadingRows what="congestion" rows={2} />}
           </>}
 
           {cur === "optics" && (
-            oq.isPending ? <Loading what="optics" /> : oq.isError ? <div className="pb note">Optic readings not available: {(oq.error as Error).message}</div> : <>
+            oq.isPending ? <LoadingRows what="optics" /> : oq.isError ? <ErrLine onRetry={() => oq.refetch()}>Optic readings not available: {(oq.error as Error).message}</ErrLine> : <>
               <div className="fz-sub pad">
                 <h3>Optics<span className="count">{num(oq.data.Total)}</span></h3>
                 <span className="note">{opticN ? `${[oq.data.Bad && `${num(oq.data.Bad)} failing`, oq.data.Weak && `${num(oq.data.Weak)} weak`, oq.data.Dropping && `${num(oq.data.Dropping)} dropping`].filter(Boolean).join(" · ")}, problems first` : oq.data.Total ? "all fine" : ""}, read hourly; CRC counts the last 24 h · <Link to="/optics">How to read it</Link></span>
@@ -906,7 +906,7 @@ export function SwitchPage() {
           )}
 
           {cur === "congestion" && (
-            cq.isPending ? <Loading what="congestion" /> : cq.isError ? <div className="pb note">Congestion counters not available: {(cq.error as Error).message}</div>
+            cq.isPending ? <LoadingRows what="congestion" /> : cq.isError ? <ErrLine onRetry={() => cq.refetch()}>Congestion counters not available: {(cq.error as Error).message}</ErrLine>
               : !cong.length ? <p className="note fz-foot">No congestion on this switch: no port waits for credits or runs over {(cq.data.UtilBad * 100).toFixed(0)}% busy, last 15 min. <Link to="/congestion">Whole fabric</Link></p>
               : congestionRoles.map(({ role, title, note }) => {
                 const rows = cong.filter((p) => p.Role === role);
@@ -925,7 +925,7 @@ export function SwitchPage() {
           {cur === "hardware" && <SwitchHardware name={d.Name} />}
 
           {cur === "health" && (
-            sq.isPending ? <Loading what="switch health" /> : sq.isError ? <div className="pb note">Switch health not available: {(sq.error as Error).message}</div>
+            sq.isPending ? <LoadingRows what="switch health" /> : sq.isError ? <ErrLine onRetry={() => sq.refetch()}>Switch health not available: {(sq.error as Error).message}</ErrLine>
               : !checks.length ? <p className="note fz-foot">Not read yet. The checks run every few hours. <Link to="/switch-health">All switches</Link></p> : (
                 <table className="fixed cg-tbl sh-find sw-checks">
                   <thead><tr><th>Check</th><th>State</th><th>Why</th></tr></thead>

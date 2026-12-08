@@ -71,7 +71,7 @@ export const sections: Section[] = [
       { path: "/change", hub: "plan", label: "Check a change", icon: "change", purpose: "Before a change: what it touches and the quietest window. After: what changed.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/whatif", hub: "plan", label: "What if", icon: "whatif", purpose: "Before you move, clone or grow a workload, see what it does to pools, ports and ISLs.", needs: ["PowerMax", "PowerFlex", "NetApp", "MDS"] },
       { path: "/advisories", hub: "changes", label: "Advisories", icon: "advisories", purpose: "Vendor advisories, known bugs and end-of-support dates that hit the versions you run.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS"] },
-      { path: "/impact", hub: "plan", label: "Maintenance impact", icon: "impact", purpose: "What loses its path if a switch, port, FI, array port, host or SDS goes down.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
+      { path: "/impact", hub: "plan", label: "Maintenance impact", icon: "impact", purpose: "What stops if a switch, FI, port, array, host or SDS goes down.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
     ],
   },
   {

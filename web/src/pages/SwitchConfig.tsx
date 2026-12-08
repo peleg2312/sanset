@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { ErrLine, LoadingRows } from "../components/Status";
 import { api, enc, fmtDateTime, fmtDayMonth, num, postJSON, qs, refLink, type AIStatus } from "../api";
 
 type DiffRow = {
@@ -73,7 +74,7 @@ export function SwitchConfig({ name, day, pick }: { name: string; day: string; p
           {d?.Available && <> · <Link to="/switch-config">All switches</Link></>}
         </span>
       </div>
-      {q.isPending ? <div className="pb note">Loading…</div> : q.isError ? <div className="empty">Config backups not available.</div> : !d!.Available ? (
+      {q.isPending ? <LoadingRows what="config changes" rows={3} /> : q.isError ? <ErrLine onRetry={() => q.refetch()}>Config backups not available.</ErrLine> : !d!.Available ? (
         <div className="pb note">{d!.Note}</div>
       ) : (
         <div className="pb cfg">
