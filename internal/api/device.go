@@ -180,8 +180,8 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 		key := func(l map[string]string) string { return l["id"] }
 		now := try("max by (id) (avg_over_time(sanset_powermax_storage_group_write_response_time"+sel+"[15m]))", key)
 		norm := try(norm28("max by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_write_response_time"+sel+"[28d]))"), key)
-		iops := try("sum by (id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", key)
-		inorm := try(norm28("sum by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+sel+"[28d]))"), key)
+		iops := try("max by (id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", key)
+		inorm := try(norm28("max by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+sel+"[28d]))"), key)
 		mix := pmaxMix.load(try, "id", sel, key)
 		var sum float64
 		for _, g := range d.PowerMax.StorageGroups {
@@ -203,8 +203,8 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 		sel := vi.sel(refs) // refs are vc/name, the VM key
 		wNow := vi.pick(try("max by (vc, vm) (avg_over_time(sanset_vm_write_latency_ms"+sel+"[15m]))", vmKeyOf), refs)
 		wNorm := vi.pick(try(norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))"), vmKeyOf), refs)
-		iNow := vi.pick(try("sum by (vc, vm) (avg_over_time(sanset_vm_write_iops"+sel+"[15m]))", vmKeyOf), refs)
-		iNorm := vi.pick(try(norm28("sum by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_iops"+sel+"[28d]))"), vmKeyOf), refs)
+		iNow := vi.pick(try("max by (vc, vm) (avg_over_time(sanset_vm_write_iops"+sel+"[15m]))", vmKeyOf), refs)
+		iNorm := vi.pick(try(norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_iops"+sel+"[28d]))"), vmKeyOf), refs)
 		for _, ref := range refs {
 			vc, n := splitVMKey(ref)
 			h.VMs = append(h.VMs, VMLoad{VC: vc, Name: n, Host: hostOf[ref], Write: Measure{ptr(wNow, ref), ptr(wNorm, ref)}, IOPS: Measure{ptr(iNow, ref), ptr(iNorm, ref)}})

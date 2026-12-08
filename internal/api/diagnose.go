@@ -281,8 +281,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	q.run("max(max_over_time(sanset_vm_write_latency_ms"+vmSel+"[24h]))", one, &vPeak)
 	q.run("max(avg_over_time(sanset_vm_read_latency_ms"+vmSel+"[15m]))", one, &vRead)
 	q.run(norm28("max(quantile_over_time(0.5, sanset_vm_read_latency_ms"+vmSel+"[28d]))"), one, &vReadNorm)
-	q.run("sum(avg_over_time(sanset_vm_write_iops"+vmSel+"[15m]))", one, &vW)
-	q.run("sum(avg_over_time(sanset_vm_read_iops"+vmSel+"[15m]))", one, &vR)
+	q.run("max(avg_over_time(sanset_vm_write_iops"+vmSel+"[15m]))", one, &vW)
+	q.run("max(avg_over_time(sanset_vm_read_iops"+vmSel+"[15m]))", one, &vR)
 
 	// Switch ports.
 	allPorts := map[portKey]bool{}
