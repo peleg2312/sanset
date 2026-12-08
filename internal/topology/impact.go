@@ -60,11 +60,12 @@ type ImpactVM struct {
 //   - host: "vc/name"
 //   - arrayport: "array/FA-2D:4" (PowerMax), or a target WWPN (any array, e.g. a NetApp LIF)
 //   - director: "array/1D" or "array/FA-1D" (PowerMax front-end director)
+//   - array: "000120000001", a whole PowerMax array (every front-end port)
 //   - sds, pfpd, pfpool, pfgateway: PowerFlex (see pflexKinds)
 type Element struct{ Kind, Value string }
 
 // ImpactKinds are the element kinds Impact knows.
-var ImpactKinds = []string{"switch", "port", "fabric", "fi", "host", "arrayport", "director", "sds", "pfpd", "pfpool", "pfgateway"}
+var ImpactKinds = []string{"switch", "port", "fabric", "fi", "host", "array", "arrayport", "director", "sds", "pfpd", "pfpool", "pfgateway"}
 
 // UnknownError says an element names nothing in the snapshot.
 type UnknownError struct{ Kind, Value string }
@@ -386,6 +387,18 @@ func (s *Snapshot) resolve(ctx context.Context, e Element, d *down) error {
 		} else if errors.Is(err, sql.ErrNoRows) {
 			err = nil
 		}
+	case "array":
+		// The whole array: every front-end port it has goes down with it.
+		arr := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(e.Value), "PowerMax "))
+		err = s.each(ctx, "SELECT wwpn FROM pmax_ports WHERE array = ?", func(rs *sql.Rows) error {
+			var w string
+			if err := rs.Scan(&w); err != nil {
+				return err
+			}
+			ok = true
+			d.targets[w] = true
+			return nil
+		}, arr)
 	case "arrayport", "director":
 		v := strings.TrimSpace(e.Value)
 		if e.Kind == "arrayport" && wwpnRe.MatchString(strings.ToLower(v)) {
@@ -861,12 +874,12 @@ func (s *Snapshot) impactUnknown(ctx context.Context, im *Impact, kinds map[stri
 	case (kinds["switch"] || kinds["port"] || kinds["fabric"]) && fabrics < 2:
 		im.UnknownWhy = "hba"
 		return s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE p.wwpn != '' AND NOT EXISTS (SELECT 1 FROM wwpn_hop h WHERE h.wwpn = p.wwpn)`).Scan(&im.Unknown)
-	case kinds["arrayport"] || kinds["director"] || kinds["switch"] || kinds["port"]:
+	case kinds["array"] || kinds["arrayport"] || kinds["director"] || kinds["switch"] || kinds["port"]:
 		// Lanes on a fabric whose zoneset no switch reported: which array ports
 		// they use is not known, so a switch or port that only the array side
 		// of such a lane logs in to would look safe.
 		im.UnknownWhy = "zoning"
-		if !kinds["arrayport"] && !kinds["director"] {
+		if !kinds["array"] && !kinds["arrayport"] && !kinds["director"] {
 			return s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
 WHERE h.fabric IN (SELECT fabric FROM switches GROUP BY fabric HAVING max(zones_read) = 0)
   AND h.fabric NOT IN (SELECT value FROM json_each(?))`, fabricsDown).Scan(&im.Unknown)

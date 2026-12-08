@@ -9,6 +9,9 @@ import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { api, copyText, enc, fmtTime, postJSON, type AIStatus, type PlanCheck, type PlanResp, type SavedPlan } from "../api";
 import { FollowUp, Gaps, Quiet } from "./ChangeFollow";
 
+// Caveats: limits shared by several steps (transit switches, zoning-only lanes), sent once by newer servers.
+type PlanOut = PlanResp & { Caveats?: string[] | null };
+
 const verdictText: Record<PlanCheck["Verdict"], string> = { safe: "Safe", check: "Check", stop: "Stop", unknown: "Not checked" };
 
 const example = `CHG-48213, Tue 22:00
@@ -41,11 +44,12 @@ function planQuery(text: string, r: PlanResp): string {
 }
 
 /** One line per step, for the change ticket. */
-function asText(r: PlanResp) {
+function asText(r: PlanOut) {
   const lines = ["SANset change check", ""];
   for (const s of r.Steps ?? []) lines.push(`${s.N}. ${s.Text}: ${verdictText[s.Verdict].toUpperCase()}${s.PFVerdict ? ` (PowerFlex: ${s.PFVerdict})` : ""}. ${s.Finding}`);
   if (r.Together) lines.push(`${r.Together.Text}: ${verdictText[r.Together.Verdict].toUpperCase()}. ${r.Together.Finding}`);
   lines.push("", ...r.Summary);
+  if (r.Caveats?.length) lines.push("", "Not counted:", ...r.Caveats.map((c) => `- ${c}`));
   if (r.Gaps?.length) lines.push("", "Missing from the plan:", ...r.Gaps.map((g) => `- ${g.Text}`));
   if (r.Quiet?.Windows?.length) lines.push("", "Quietest: " + r.Quiet.Windows.map((w) => `${w.Label} (load ${w.LoadPct}% of peak)`).join(", "));
   return lines.join("\n");
@@ -182,7 +186,7 @@ export function ChangePage() {
   });
   // The plan as checked, not as typed since: the notes follow the result on screen.
   const checked = check.variables ?? saved?.text ?? "";
-  const r = check.isIdle ? saved?.r : check.data;
+  const r: PlanOut | undefined = check.isIdle ? saved?.r : check.data;
   const model = st.data?.Model;
   return (
     <>
@@ -244,6 +248,12 @@ export function ChangePage() {
                 {r.Together && <Row c={r.Together} />}
               </tbody>
             </table>
+            {r.Caveats?.length ? (
+              <details className="chg-cav">
+                <summary title="What the step checks above do not count, and why">What these checks do not count ({r.Caveats!.length})</summary>
+                <ul>{r.Caveats!.map((c) => <li key={c}>{c}</li>)}</ul>
+              </details>
+            ) : null}
             <Gaps gaps={r.Gaps} />
             <Quiet q={r.Quiet} />
             <SavePlan text={text} onSaved={(id) => setTab("follow", id)} />
