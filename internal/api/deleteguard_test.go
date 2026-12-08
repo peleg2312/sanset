@@ -67,6 +67,12 @@ func TestDeleteGuardLUN(t *testing.T) {
 		{"NetApp, volume snapshots", "naa.600a098038304b733030303730303030", "unused", nil, "check_first", "24 ONTAP snapshots", ""},
 		{"NetApp, snapshot count not reported", "naa.600a098038304b733030303830303030", "unused", nil, "safe_to_unmask", "", "no volume_snapshot_count"},
 		{"NetApp, not in Harvest", "naa.600a098038304b733939393930303030", "unused", nil, "safe_to_unmask", "", "Harvest has no LUN"},
+		{"Metro R2 side in SRDF", "naa.60000970000120000003533030384432", "unused",
+			&topology.PMVolume{Array: "000120000003", StorageGroups: []string{"SG_X"}, Pairs: []topology.PMPair{{Array: "000120000001", Device: "084A1", StorageGroups: []string{"SG_CL-073"}}}},
+			"replicated", "847,540 tracks owed", ""},
+		{"Metro R2 side with snapshots", "naa.60000970000120000003533030384433", "unused",
+			&topology.PMVolume{Array: "000120000003", StorageGroups: []string{"SG_X"}, Pairs: []topology.PMPair{{Array: "000120000001", Device: "084A2", StorageGroups: []string{"SG_SNAP"}}}},
+			"check_first", "12 SnapVX snapshots", ""},
 		{"in use stays in use", "naa.60000970000120000001533030384433", "datastore",
 			&topology.PMVolume{Array: "000120000001", StorageGroups: []string{"SG_CL-073"}}, "in_use", "In SRDF", ""},
 	}

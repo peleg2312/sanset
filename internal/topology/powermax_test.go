@@ -115,6 +115,17 @@ func TestPowerMaxMetroLUNTakesOwnDevice(t *testing.T) {
 	if l.Array != "000120000001" || l.Device != "00032" || l.PowerMax == nil || l.PowerMax.Array != "000120000001" || l.PowerMax.Unisphere != "u4p-2" {
 		t.Errorf("lun %+v pm %+v, want the R1 000120000001/00032", l.LUNRow, l.PowerMax)
 	}
+	// The R2 is listed as the pair, and "can I remove" holds for it.
+	if p := l.PowerMax.Pairs; len(p) != 1 || p[0].Array != "000120000009" || p[0].Device != "00A00" || p[0].Unisphere != "u4p-1" || len(p[0].StorageGroups) != 1 || p[0].StorageGroups[0] != "SG_DB01_R2" {
+		t.Errorf("pairs %+v, want the R2 000120000009/00A00 in SG_DB01_R2", l.PowerMax.Pairs)
+	}
+	var pairHold bool
+	for _, h := range l.Delete.Hold {
+		pairHold = pairHold || strings.Contains(h, "Device 00A00 on array 000120000009 (in storage group SG_DB01_R2)")
+	}
+	if !pairHold || verdictRank(l.Delete.Verdict) < verdictRank("replicated") {
+		t.Errorf("delete check %+v, want the pair as a replicated hold", l.Delete)
+	}
 	rows, err := s.VMPath(ctx, "vc-a", "db01")
 	if err != nil {
 		t.Fatal(err)

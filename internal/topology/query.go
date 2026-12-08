@@ -769,6 +769,16 @@ type PMVolume struct {
 	Unisphere, Array, Device, Name string
 	SizeBytes                      int64
 	StorageGroups                  []string
+	// Pairs are the other devices that answer with this identity: an
+	// SRDF/Metro R2 or a migration target on another array (hosts see one
+	// NAA for both).
+	Pairs []PMPair `json:",omitempty"`
+}
+
+// PMPair is a device that shares a LUN's identity with the LUN's own device.
+type PMPair struct {
+	Unisphere, Array, Device string
+	StorageGroups            []string
 }
 
 func (s *Snapshot) pmaxVolume(ctx context.Context, naa string) (*PMVolume, error) {
@@ -783,7 +793,30 @@ FROM pmax_volumes m JOIN luns l ON l.id = m.lun_id WHERE l.naa = ? ORDER BY m.id
 		return nil, err
 	}
 	v.StorageGroups, err = s.strings(ctx, "SELECT sg FROM pmax_vol_sgs WHERE volume = ? ORDER BY sg", id)
-	return &v, err
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	err = s.each(ctx, `SELECT o.id, o.source, o.array, o.dev_id FROM pmax_volumes o
+WHERE o.lun_id = (SELECT lun_id FROM pmax_volumes WHERE id = ?) AND o.id != ? ORDER BY o.id`, func(rs *sql.Rows) error {
+		var p PMPair
+		var pid int64
+		if err := rs.Scan(&pid, &p.Unisphere, &p.Array, &p.Device); err != nil {
+			return err
+		}
+		ids = append(ids, pid)
+		v.Pairs = append(v.Pairs, p)
+		return nil
+	}, id, id)
+	if err != nil {
+		return nil, err
+	}
+	for i := range v.Pairs {
+		if v.Pairs[i].StorageGroups, err = s.strings(ctx, "SELECT sg FROM pmax_vol_sgs WHERE volume = ? ORDER BY sg", ids[i]); err != nil {
+			return nil, err
+		}
+	}
+	return &v, nil
 }
 
 // PFVolume is the PowerFlex volume behind a device.
@@ -1094,8 +1127,9 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 		c.Checked = append(c.Checked, "PowerFlex SDC mappings")
 		nonVMware = d.PowerFlex.NonVMware()
 	}
-	// Holds that need no metrics: a snapshot, a device no host can reach.
-	var hold []string
+	// Holds that need no metrics: a snapshot, a device no host can reach,
+	// a device paired with another array's.
+	var hold, pairHold []string
 	if d.PowerFlex != nil && d.PowerFlex.Snapshot {
 		hold = append(hold, "It is a PowerFlex snapshot: a restore point. Check with its owner first.")
 	}
@@ -1106,6 +1140,16 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 		} else {
 			hold = append(hold, fmt.Sprintf("No ESXi host or OpenShift PV uses it, but it is in storage group %s: a masking view may give it to hosts SANset does not read.",
 				strings.Join(d.PowerMax.StorageGroups, ", ")))
+		}
+	}
+	if d.PowerMax != nil {
+		for _, p := range d.PowerMax.Pairs {
+			in := "in no storage group"
+			if len(p.StorageGroups) > 0 {
+				in = "in storage group " + strings.Join(p.StorageGroups, ", ")
+			}
+			pairHold = append(pairHold, fmt.Sprintf("Device %s on array %s (%s) answers with this LUN's identity: an SRDF/Metro pair or a migration target. Remove the pair first; hosts of that array may use it too.",
+				p.Device, p.Array, in))
 		}
 	}
 	if d.NetApp != nil && d.Kind == KindNoHost {
@@ -1148,6 +1192,9 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 			cov := OCPCoverage{Unread: d.OpenShiftUnread}
 			hold = append(hold, cov.Note()+", so a persistent volume may still use it. Check first.")
 		}
+	}
+	for _, h := range pairHold {
+		c.AddHold("replicated", h)
 	}
 	for _, h := range hold {
 		c.AddHold("check_first", h)

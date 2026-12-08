@@ -222,6 +222,17 @@ func (g *delGuard) checkDelete(d *topology.LUNDetail) {
 	for _, h := range g.holds(array, sgs, serial) {
 		c.AddHold(h.verdict, h.text)
 	}
+	// The other side of a Metro pair (or a migration target): its own
+	// storage groups' SRDF and SnapVX hold the removal too.
+	if d.PowerMax != nil {
+		for _, p := range d.PowerMax.Pairs {
+			for _, h := range g.holds(p.Array, p.StorageGroups, "") {
+				if !slices.Contains(c.Hold, h.text) {
+					c.AddHold(h.verdict, h.text)
+				}
+			}
+		}
+	}
 }
 
 // lunDetail is the device page: the topology's answer plus replication.
