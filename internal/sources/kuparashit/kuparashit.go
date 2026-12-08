@@ -92,19 +92,48 @@ func (s *strList) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	if b[0] == '[' {
-		var l []string
-		if err := json.Unmarshal(b, &l); err != nil {
+		var raw []json.RawMessage
+		if err := json.Unmarshal(b, &raw); err != nil {
 			return err
+		}
+		l := make([]string, 0, len(raw))
+		for _, r := range raw {
+			v, err := strItem(r)
+			if err != nil {
+				return err
+			}
+			if v != "" {
+				l = append(l, v)
+			}
 		}
 		*s = l
 		return nil
 	}
-	var one string
-	if err := json.Unmarshal(b, &one); err != nil {
+	one, err := strItem(b)
+	if err != nil {
 		return err
 	}
 	*s = []string{one}
 	return nil
+}
+
+// strItem reads one list item: a string, or a number kept digit for digit
+// (a WWPN written as a 64-bit integer does not fit a float). null is "".
+func strItem(b json.RawMessage) (string, error) {
+	b = bytes.TrimSpace(b)
+	switch {
+	case len(b) == 0 || string(b) == "null":
+		return "", nil
+	case b[0] == '"':
+		var v string
+		err := json.Unmarshal(b, &v)
+		return v, err
+	case b[0] == '-' || b[0] >= '0' && b[0] <= '9':
+		var n json.Number
+		err := json.Unmarshal(b, &n)
+		return n.String(), err
+	}
+	return "", fmt.Errorf("list item %.20s is not a string", b)
 }
 
 // num accepts a JSON number or a numeric string.
@@ -467,9 +496,26 @@ func isHex(s string) bool {
 }
 
 // NormWWPN gives lower-case colon form: "500143802426BAF4" or "50-01-..." -> "50:01:43:80:24:26:ba:f4".
+// It also reads the forms vSphere tools print: the ESXi adapter id
+// "fc.<node wwn>:<port wwn>" (esxcli, PowerCLI's Get-VMHostHba Key) gives its
+// port WWN, and a decimal number (pyVmomi and PowerCLI give PortWorldWideName
+// as a 64-bit integer) is turned into hex.
 func NormWWPN(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
+	if rest, ok := strings.CutPrefix(s, "fc."); ok {
+		if _, port, ok := strings.Cut(rest, ":"); ok && len(port) == 16 && isHex(port) {
+			s = port
+		}
+	}
 	s = strings.TrimPrefix(s, "0x")
+	if len(s) >= 19 && len(s) <= 20 && isDigits(s) {
+		// 19-20 decimal digits: a WWPN as an integer (every NAA 1, 2, 5
+		// and 6 WWPN is at least 0x1000000000000000, 19 digits). A
+		// 16-digit string stays hex.
+		if n, err := strconv.ParseUint(s, 10, 64); err == nil {
+			s = fmt.Sprintf("%016x", n)
+		}
+	}
 	hexOnly := strings.NewReplacer(":", "", "-", "", " ", "").Replace(s)
 	if len(hexOnly) != 16 {
 		return s // leave anything unexpected as-is rather than mangle it
@@ -484,9 +530,23 @@ func NormWWPN(s string) string {
 	return b.String()
 }
 
+func isDigits(s string) bool {
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
+
 func normAll(in []string, f func(string) string) []string {
 	out := make([]string, 0, len(in))
+	// One string may hold several ids ("a, b" from a joined list).
+	var parts []string
 	for _, s := range in {
+		parts = append(parts, strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' })...)
+	}
+	for _, s := range parts {
 		if isNone(s) {
 			continue
 		}

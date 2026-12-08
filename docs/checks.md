@@ -12,14 +12,16 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks`,
 | --- | --- | --- |
 | host_one_fabric | critical | host whose logged-in HBAs are all on one fabric (needs both fabrics polled) |
 | host_single_hba | critical | host with storage and fewer than two HBAs |
+| hba_two_hosts | warning | one WWPN listed by two ESXi hosts (host left in an old vCenter, reused WWPN) |
 | hba_not_logged_in | critical | HBA no polled switch sees |
 | hba_not_zoned | warning | HBA logged in but in no active zone |
 | hba_one_target | warning | HBA zoned to a single array port |
 | zoned_no_devices | note | host zoned to a PowerMax array it sees no device from (stale zones) |
 | zone_multi_initiator | note | zone with more than one host HBA (not single-initiator) |
-| zone_no_target | warning | zone with one member, or only host HBAs |
+| zone_no_target | warning | zone with one member, or only initiators (ESXi HBAs, UCS vHBAs, PowerMax initiator group members) |
 | zone_member_offline | warning | zone member logged in nowhere |
 | array_port_fan_in | note | array port zoned with more than 64 host HBAs |
+| wwpn_two_fabrics | warning | one WWPN logged in on both fabrics (shared UCS WWPN pool, array port cabled into both) |
 | hba_speed_mismatch | warning | a host's HBAs on switch ports of different speeds |
 | vm_one_fabric | critical | VM whose working paths are all on one fabric |
 | vm_path_blind | critical | VM using a device its host does not see |

@@ -454,7 +454,7 @@ JOIN zones z ON z.id = m1.zone_id
 LEFT JOIN fabric_logins fl ON fl.wwpn = m2.wwpn
 LEFT JOIN pmax_ports pp ON pp.wwpn = m2.wwpn
 LEFT JOIN ontap_lifs na ON na.wwpn = m2.wwpn
-WHERE m1.wwpn IN (%s) AND NOT EXISTS (SELECT 1 FROM hbas h WHERE h.wwpn = m2.wwpn)
+WHERE m1.wwpn IN (%s) AND NOT EXISTS (SELECT 1 FROM initiators h WHERE h.wwpn = m2.wwpn)
 GROUP BY m1.wwpn, m2.wwpn ORDER BY m1.wwpn, m2.wwpn`, wwpns, func(rs *sql.Rows) error {
 		var w string
 		var t Target

@@ -185,3 +185,24 @@ func TestSaveKeepsMissingCluster(t *testing.T) {
 		})
 	}
 }
+
+// TestSerialOnly: a lun_labels series with the raw serial and no serial_hex
+// still gives the NAA ESXi shows (the hex of the 12 serial characters).
+func TestSerialOnly(t *testing.T) {
+	vm := &fakeVM{answers: map[string][]metrics.Series{
+		"lun_labels": {ser(1, "cluster", "ntap-11", "svm", "s", "volume", "v", "lun", "l1", "serial", "80Ks00150000")},
+	}}
+	inv, err := FromHarvest(context.Background(), vm, time.Unix(1_800_000_000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inv.LUNs) != 1 || inv.LUNs[0].NAA() != "naa.600a098038304b733030313530303030" {
+		t.Fatalf("luns %+v", inv.LUNs)
+	}
+	if !strings.Contains(strings.Join(vm.asked, " "), "serial)") {
+		t.Errorf("the LUN read does not keep the serial label: %v", vm.asked)
+	}
+	if serialHex("", "short") != "" || serialHex("ABC", "80Ks00150000") != "abc" {
+		t.Error("serialHex")
+	}
+}
