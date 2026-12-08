@@ -660,7 +660,7 @@ func hostLink(ref string) string {
 
 // slowSection: slow storage groups and VMs now, and over the window.
 func slowSection(in *reportIn) ReportSection {
-	sec := ReportSection{ID: "slow", Title: "Slow storage and VMs", Link: "/vms?sort=-lat"}
+	sec := ReportSection{ID: "slow", Title: "Slow storage and VMs", Link: "/vms?slow=1"}
 	var notes []string
 	if in.day.Today {
 		if in.est == nil {
@@ -686,7 +686,7 @@ func slowSection(in *reportIn) ReportSection {
 				sec.Tables = append(sec.Tables, tb)
 			}
 			if len(in.est.Slow) > 0 {
-				tb := ReportTable{Title: "Slowest VMs now", Cols: []string{"VM", "vCenter · host", "Write now", "Normal", "Cause"}, Total: in.est.SlowTotal, Link: "/vms?sort=-lat"}
+				tb := ReportTable{Title: "Slowest VMs now", Cols: []string{"VM", "vCenter · host", "Write now", "Normal", "Cause"}, Total: in.est.SlowTotal, Link: "/vms?slow=1"}
 				causes := map[string]Cause{}
 				for _, c := range in.est.Causes {
 					causes[c.Key] = c
@@ -942,7 +942,7 @@ func fabricSection(in *reportIn) ReportSection {
 				}
 				if tb.Total++; len(tb.Rows) < reportTop {
 					tb.Rows = append(tb.Rows, []string{sw.Switch, c.Title, c.Reason})
-					tb.Links = append(tb.Links, "/switch-health?switch="+url.QueryEscape(sw.Switch))
+					tb.Links = append(tb.Links, "/fabric/"+url.PathEscape(sw.Switch)+"?tab=health")
 				}
 			}
 		}

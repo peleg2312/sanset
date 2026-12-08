@@ -72,8 +72,10 @@ export function changeRefLink(ref: string): string {
       return refLink(kind, key);
     case "switch":
       return `/fabric/${enc(key)}`;
-    case "port":
-      return `/fabric/${enc(key.split("/")[0])}`;
+    case "port": {
+      const [sw, ...p] = key.split("/"); // "mds-a01/fc1/3": open the switch at that port
+      return `/fabric/${enc(sw)}${p.length ? `?port=${enc(p.join("/"))}` : ""}`;
+    }
     case "ocp":
       return `/ocp?cluster=${enc(key)}`;
     case "rollout":

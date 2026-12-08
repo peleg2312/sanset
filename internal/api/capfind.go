@@ -422,7 +422,7 @@ func findCap(ix *capIndex, qv map[string][]string, p topology.Page) capFindResp 
 // dropSolePools: with no kind picked, an array with one pool (a PowerMax
 // with only SRP_1) would list twice with the same numbers, as the array and
 // as its pool. The pool row goes when its array row is in the list too.
-func dropSolePools(rows []CapRow) []CapRow {
+func dropSolePools(rows []*CapRow) []*CapRow {
 	type ak struct{ platform, array string }
 	sole := map[ak]bool{}
 	for _, r := range rows {
@@ -433,7 +433,7 @@ func dropSolePools(rows []CapRow) []CapRow {
 	if len(sole) == 0 {
 		return rows
 	}
-	return slices.DeleteFunc(rows, func(r CapRow) bool { return r.Kind == "pool" && sole[ak{r.Platform, r.Array}] })
+	return slices.DeleteFunc(rows, func(r *CapRow) bool { return r.Kind == "pool" && sole[ak{r.Platform, r.Array}] })
 }
 
 var capKindOrder = map[string]int{"array": 0, "pool": 1, "dscluster": 2, "owner": 3, "group": 4, "datastore": 5}

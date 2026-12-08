@@ -22,7 +22,7 @@ export function when(iso: string, withDay = true): string {
 /** The object a change is mostly about, as a link: the first VM, host, device or switch it touches. */
 function mainLink(c: Change): string {
   // A config change opens the switch's config diff of that day.
-  if (c.Kind === "config") return `/fabric/${encodeURIComponent(c.Object)}?cfg=${c.At.slice(0, 10)}#config`;
+  if (c.Kind === "config") return `/fabric/${encodeURIComponent(c.Object)}?tab=changes&cfg=${c.At.slice(0, 10)}`;
   for (const pre of ["vm:", "host:", "lun:", "switch:", "port:", "ocp:"]) {
     const r = (c.Refs ?? []).find((x) => x.startsWith(pre));
     if (r) return changeRefLink(r);
