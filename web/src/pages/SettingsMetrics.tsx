@@ -5,14 +5,15 @@ import { api, ApiError, bytes, num } from "../api";
 // Mirrors config.MetricsLive and internal/api/settings_metrics.go. Applies
 // live: no URL = built-in VictoriaMetrics. Never a Prometheus option.
 type Auth = { username: string; password_key: string; bearer_token_key: string; ca_file: string; insecure_skip_verify: boolean };
-export type Live = Auth & { url: string; harvest: Auth & { exporters: string[]; url: string } };
+export type Live = Auth & { url: string; harvest: Auth & { exporters: string[]; url: string; same_db?: boolean } };
 export type MetricsView = { live: Live; saved: boolean; in_use: string; harvest: string };
 type Check = { what: string; url: string; ok: boolean; status: number; ms: number; detail: string; warning?: string };
 type Copy = { name: string; data_bytes: number | null; free_bytes: number | null; series: number | null; rows_per_s: number | null };
 type HMode = "db" | "exporters" | "url";
 
 const NOAUTH: Auth = { username: "", password_key: "", bearer_token_key: "", ca_file: "", insecure_skip_verify: false };
-const hmode = (l: Live): HMode => (l.harvest.url ? "url" : l.harvest.exporters?.length ? "exporters" : "db");
+// Default: Harvest's own database, never where SANset writes, unless same_db says Harvest writes there.
+const hmode = (l: Live): HMode => (l.harvest.exporters?.length ? "exporters" : l.harvest.same_db && !l.harvest.url ? "db" : "url");
 
 function clean(l: Live, hm: HMode, exp: string): Live {
   const url = l.url.trim().replace(/\/+$/, "");
@@ -22,6 +23,7 @@ function clean(l: Live, hm: HMode, exp: string): Live {
     harvest: {
       ...(hurl ? l.harvest : NOAUTH), url: hurl,
       exporters: hm === "exporters" ? [...new Set(exp.split(/[\s,]+/).map((x) => x.replace(/^http:\/\//, "")).filter(Boolean))] : [],
+      same_db: hm === "db",
     },
   };
 }
@@ -114,9 +116,9 @@ export function MetricsTab({ v, ro, demo, save, reset }: { v: MetricsView; ro: b
       <div className="ph"><h2>Harvest</h2></div>
       <div className="set-form mdb-form">
         <div className="set-f wide" role="group" aria-label="Harvest from"><span>From</span><div className="seg sm">
-          {([["db", "Metrics database"], ["exporters", "Exporters"], ["url", "Harvest database"]] as const).map(([x, t]) => (
+          {([["url", "Harvest's database"], ["exporters", "Exporters"], ["db", "SANset's database"]] as const).map(([x, t]) => (
             <button key={x} type="button" disabled={ro} aria-pressed={hm === x} onClick={() => setHm(x)}>{t}</button>))}
-        </div><small>{hm === "db" ? "Harvest already writes where SANset reads." : hm === "exporters" ? "SANset scrapes them every minute (GET only)." : "SANset reads it, never writes."}</small></div>
+        </div><small>{hm === "db" ? "Only if Harvest writes into SANset's own database (the chart's own pollers)." : hm === "exporters" ? "SANset scrapes them every minute (GET only)." : "Default. Where your Harvest already writes. SANset reads it, never writes."}</small></div>
         {hm === "exporters" && (
           <Field label="Exporters" hint="host:port, one per line" wide>
             <textarea className="inp sm mono" rows={3} value={exp} disabled={ro} placeholder="harvest01.corp.local:12990" onChange={(e) => setExp(e.target.value)} />
@@ -125,6 +127,7 @@ export function MetricsTab({ v, ro, demo, save, reset }: { v: MetricsView; ro: b
           <Field label="Query URL" hint="Prometheus or VictoriaMetrics base URL" wide>
             <input className="inp sm mono" value={l.harvest.url} disabled={ro} placeholder="http://harvest-vm.corp.local:8428" onChange={(e) => setH({ url: e.target.value })} />
           </Field>
+          {!form.harvest.url && <p className="note">Not set yet: NetApp pages stay empty until you enter it.</p>}
           {form.harvest.url && <AuthFields id="harvest" a={l.harvest} set={(p) => setH(p)} ro={ro} secret={sec.h} setSecret={(s) => setSec({ ...sec, h: s })} />}
         </>)}
       </div>

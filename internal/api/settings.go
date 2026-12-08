@@ -224,7 +224,7 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 		out.Checks = []config.CheckIgnore{}
 	}
 	out.Thresholds = eff.API.Thresholds
-	out.AI = config.AIOverlay{BaseURL: raw.API.AI.BaseURL, Model: raw.API.AI.Model, KeyHeader: raw.API.AI.KeyHeader}
+	out.AI = config.AIOverlay{BaseURL: raw.API.AI.BaseURL, Model: raw.API.AI.Model, KeyHeader: raw.API.AI.KeyHeader, Insecure: raw.API.AI.InsecureSkipVerify}
 	out.AIKey = raw.API.AI.KeyFile != ""
 	for i := len(ov.History) - 1; i >= 0; i-- {
 		out.History = append(out.History, ov.History[i])
@@ -523,7 +523,7 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 			return "", errors.New("ai: key header must be x-api-key or bearer")
 		}
 		cur := before.API.AI
-		if in.BaseURL == cur.BaseURL && in.Model == cur.Model && in.KeyHeader == cur.KeyHeader {
+		if in.BaseURL == cur.BaseURL && in.Model == cur.Model && in.KeyHeader == cur.KeyHeader && in.Insecure == cur.InsecureSkipVerify {
 			return "", nil
 		}
 		ov.AI = &in

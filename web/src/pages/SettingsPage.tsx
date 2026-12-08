@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, ApiError, fmtDateTime, num, type Sources } from "../api";
+import { api, ApiError, fmtDateTime, type Sources } from "../api";
 import { useUrlState } from "../components/urlState";
 import { MetricsTab, type MetricsView } from "./SettingsMetrics";
 import { UpgradeSection } from "./SettingsUpgrade";
@@ -17,20 +17,18 @@ type SourceSetting = {
   token_file?: string; token_env?: string; token_header?: string; esx_path?: string; vms_path?: string; ds_path?: string;
 };
 type OwnerRule = { Match: string; On: string; Owner: string };
-type AppRule = { kind: string; match: string; app: string; owner: string };
-type AppsSetting = { rules: AppRule[]; tags: string };
 type Thresholds = Record<ThKey, number>;
-type AISetting = { base_url: string; model: string; key_header: string };
+type AISetting = { base_url: string; model: string; key_header: string; insecure_skip_verify?: boolean };
 type Change = { at: string; user: string; what: string };
-type AuthSetting = { ldap_urls: string[]; domain: string; group: string; admin_group: string; base_dn: string; start_tls: boolean; ca_file: string };
+type AuthSetting = { ldap_urls: string[]; domain: string; group: string; admin_group: string; base_dn: string; start_tls: boolean; ca_file: string; insecure_skip_verify: boolean; allow_plain_ldap: boolean };
 type AuthView = AuthSetting & { on: boolean; can_edit: boolean; why?: string };
 type Settings = {
   can_edit: boolean; why?: string; demo: boolean; where: string; version: string; changed: string[];
-  sources: SourceSetting[]; owners: OwnerRule[]; apps: AppsSetting; thresholds: Thresholds; defaults: Thresholds; ai: AISetting; ai_key: boolean;
+  sources: SourceSetting[]; owners: OwnerRule[]; thresholds: Thresholds; defaults: Thresholds; ai: AISetting; ai_key: boolean;
   fixed: { group: string; name: string; value: string }[]; history: Change[]; error?: string; metrics: MetricsView;
   auth: AuthView;
 };
-type Section = "sources" | "thresholds" | "owners" | "apps" | "ai" | "metrics" | "auth";
+type Section = "sources" | "thresholds" | "owners" | "ai" | "metrics" | "auth";
 type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
   | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump";
 
@@ -45,7 +43,6 @@ const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "sources", label: "Sources", purpose: "Which vCenters, arrays and switches SANset reads, and how often." },
   { id: "thresholds", label: "Thresholds", purpose: "When SANset calls a VM, port or director slow or busy." },
   { id: "owners", label: "Capacity owners", purpose: "Who owns each storage group or pool on the Capacity page." },
-  { id: "apps", label: "Apps", purpose: "Which app and team each VM, LUN or group belongs to." },
   { id: "metrics", label: "Metrics database", purpose: "Built-in or external VictoriaMetrics, and where Harvest comes from. Applies live." },
   { id: "ai", label: "AI gateway", purpose: "The on-site model behind Ask SANset and Check a change." },
   { id: "signin", label: "Sign-in", purpose: "Who may sign in with Active Directory, and who may change settings." },
@@ -118,7 +115,7 @@ export function SettingsPage() {
         {TABS.map((t) => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setUrl({ tab: t.id, sq: "", stype: "" })}>
             {t.label}
-            {["sources", "thresholds", "owners", "apps", "ai", "metrics", "signin"].includes(t.id) && changed((t.id === "signin" ? "auth" : t.id) as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
+            {["sources", "thresholds", "owners", "ai", "metrics", "signin"].includes(t.id) && changed((t.id === "signin" ? "auth" : t.id) as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
           </button>
         ))}
       </nav>
@@ -126,7 +123,6 @@ export function SettingsPage() {
         {tab === "sources" && <SourcesTab s={s} ro={ro} save={(v) => save("sources", v)} reset={resetLink("sources")} />}
         {tab === "thresholds" && <ThresholdsTab s={s} ro={ro} save={(v) => save("thresholds", v)} reset={resetLink("thresholds")} />}
         {tab === "owners" && <OwnersTab s={s} ro={ro} save={(v) => save("owners", v)} reset={resetLink("owners")} />}
-        {tab === "apps" && <AppsTab s={s} ro={ro} save={(v) => save("apps", v)} reset={resetLink("apps")} />}
         {tab === "metrics" && <MetricsTab v={s.metrics} ro={ro} demo={s.demo} save={(v) => save("metrics", v)} reset={resetLink("metrics")} />}
         {tab === "ai" && <AITab s={s} ro={ro} save={(v) => save("ai", v)} reset={resetLink("ai")} />}
         {tab === "signin" && <SignInTab s={s} save={(v) => save("auth", v)} />}
@@ -488,124 +484,6 @@ function OwnersTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v:
   );
 }
 
-// ---------- Apps ----------
-
-const APP_KINDS: [string, string][] = [["vm", "VM"], ["cluster", "vSphere cluster"], ["host", "ESXi host"], ["datastore", "Datastore"], ["lun", "LUN (NAA)"], ["sg", "Storage group"], ["ocp", "OpenShift cluster"]];
-
-/** Tag lines in the CSV (no header, blanks or comments). */
-function tagLines(csv: string): string[] {
-  const lines = csv.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
-  if (lines.length && /^[^,]*,\s*kind\s*,/i.test(lines[0])) lines.shift();
-  return lines;
-}
-
-/** What the server would say for one name: an explicit tag, else the first matching rule. */
-function tryApp(d: AppsSetting, kind: string, name: string): { app: string; by: string } | null {
-  const n = name.trim().toLowerCase();
-  if (!n) return null;
-  for (const l of tagLines(d.tags)) {
-    const [nm, k, app] = l.split(",").map((x) => x.trim());
-    const nk = (k ?? "").toLowerCase();
-    if ((nk === kind || (kind === "sg" && nk.replace(/[ _]/g, "") === "storagegroup")) && (nm.toLowerCase() === n || nm.toLowerCase().endsWith("/" + n))) return { app, by: "CSV tag" };
-  }
-  for (const [i, r] of d.rules.entries()) {
-    if (r.kind !== kind) continue;
-    let re: RegExp;
-    try { re = new RegExp(r.match); } catch { continue; }
-    const m = name.match(re);
-    if (!m) continue;
-    const tpl = r.app || (m.length > 1 ? "$1" : "$0");
-    const app = tpl.replace(/\$\{?(\d+)\}?/g, (_, j) => m[Number(j)] ?? "").replace(/\$\{name\}/g, name).trim();
-    if (app) return { app, by: `rule ${i + 1}` };
-  }
-  return null;
-}
-
-function AppsTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: AppsSetting) => Promise<boolean>; reset: ReactNode }) {
-  const d = useDraft<AppsSetting>(s.apps);
-  const [probe, setProbe] = useState("sap-prd-01");
-  const [probeKind, setProbeKind] = useState("vm");
-  const rules = d.draft.rules;
-  const setRules = (r: AppRule[]) => d.setDraft({ ...d.draft, rules: r });
-  const upd = (i: number, p: Partial<AppRule>) => setRules(rules.map((r, j) => (j === i ? { ...r, ...p } : r)));
-  const move = (i: number, by: number) => {
-    const n = [...rules];
-    const [r] = n.splice(i, 1);
-    n.splice(i + by, 0, r);
-    setRules(n);
-  };
-  const bad = (re: string) => { try { new RegExp(re); return false; } catch { return true; } };
-  const tags = useMemo(() => tagLines(d.draft.tags).length, [d.draft.tags]);
-  const kb = Math.ceil(new Blob([d.draft.tags]).size / 1024);
-  const got = tryApp(d.draft, probeKind, probe);
-  const load = (f: File | undefined) => { if (f) f.text().then((t) => d.setDraft({ ...d.draft, tags: t })); };
-  const download = () => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([d.draft.tags || "name,kind,app,owner\n"], { type: "text/csv" }));
-    a.download = "sanset-app-tags.csv";
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
-  return (
-    <section className="pn">
-      <div className="ph">
-        <h2>Apps <span className="count">{rules.length} rule{rules.length === 1 ? "" : "s"}, {num(tags)} tag{tags === 1 ? "" : "s"}</span></h2>
-        <div className="tools">
-          {reset}
-          {!ro && <button className="btn xs" onClick={() => setRules([...rules, { kind: "vm", match: "", app: "", owner: "" }])}>+ Add rule</button>}
-        </div>
-      </div>
-      <p className="note pad">Totals show on <Link to="/apps">Apps</Link>. The first matching rule wins. A CSV tag beats any rule.</p>
-      {rules.length === 0 ? <p className="empty">No rules yet.</p> : (
-        <table className="set-own set-apps">
-          <thead><tr><th style={{ width: 36 }}>#</th><th style={{ width: 150 }}>Kind</th><th>Name pattern (regular expression)</th><th style={{ width: 150 }}>App</th><th style={{ width: 150 }}>Owner team</th><th style={{ width: 110 }} /></tr></thead>
-          <tbody>
-            {rules.map((r, i) => (
-              <tr key={i} className="fadein">
-                <td className="muted">{i + 1}</td>
-                <td>
-                  <select className="sel sm" value={r.kind} disabled={ro} aria-label={`Rule ${i + 1} kind`} onChange={(e) => upd(i, { kind: e.target.value })}>
-                    {APP_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-                  </select>
-                </td>
-                <td><input className={`inp sm mono${bad(r.match) || !r.match ? " bad" : ""}`} value={r.match} disabled={ro} placeholder="^sap-prd-" aria-label={`Rule ${i + 1} pattern`} onChange={(e) => upd(i, { match: e.target.value })} /></td>
-                <td><input className="inp sm" value={r.app} disabled={ro} placeholder="SAP or $1" aria-label={`Rule ${i + 1} app`} onChange={(e) => upd(i, { app: e.target.value })} /></td>
-                <td><input className="inp sm" value={r.owner} disabled={ro} placeholder="optional" aria-label={`Rule ${i + 1} owner`} onChange={(e) => upd(i, { owner: e.target.value })} /></td>
-                <td className="n set-acts">
-                  {!ro && <>
-                    <button className="btn xs" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
-                    <button className="btn xs" aria-label="Move down" disabled={i === rules.length - 1} onClick={() => move(i, 1)}>↓</button>
-                    <button className="btn xs danger" aria-label="Remove rule" onClick={() => setRules(rules.filter((_, j) => j !== i))}>✕</button>
-                  </>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      <div className="set-try">
-        <span>Try a name</span>
-        <select className="sel sm" value={probeKind} onChange={(e) => setProbeKind(e.target.value)} aria-label="Name kind">
-          {APP_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-        </select>
-        <input className="inp sm mono" value={probe} onChange={(e) => setProbe(e.target.value)} aria-label="Name to try" />
-        <span aria-live="polite">→ {got ? <><b>{got.app}</b> <span className="muted">({got.by})</span></> : <span className="muted">no tag or rule: the app comes from its cluster or users</span>}</span>
-      </div>
-      <div className="set-tags">
-        <h3>Tags <small>CSV: name,kind,app,owner. Kinds: {APP_KINDS.map(([k]) => k).join(", ")}. A VM, host or datastore may be vcenter/name; a storage group array/name.</small></h3>
-        <textarea className="inp mono" rows={8} spellCheck={false} value={d.draft.tags} disabled={ro} aria-label="App tags CSV"
-          placeholder={"name,kind,app,owner\nsap-prd-01,vm,SAP,SAP Basis\nSG_ORA_PROD,sg,Oracle,DBA"} onChange={(e) => d.setDraft({ ...d.draft, tags: e.target.value })} />
-        <div className="set-tagbar">
-          {!ro && <label className="btn xs">Import CSV file<input type="file" accept=".csv,.txt,text/csv" hidden onChange={(e) => { load(e.target.files?.[0]); e.target.value = ""; }} /></label>}
-          <button className="btn xs" onClick={download}>Download CSV</button>
-          <span className={kb > 600 ? "crit" : "muted"}>{num(tags)} tags, {kb} KB of 600 KB (20,000 tags at most)</span>
-        </div>
-      </div>
-      <SaveBar dirty={d.dirty} busy={d.busy} what="Apps changed" onDiscard={d.discard} onSave={() => d.run(save)} />
-    </section>
-  );
-}
-
 // ---------- AI ----------
 
 function AITab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: AISetting) => Promise<boolean>; reset: ReactNode }) {
@@ -620,13 +498,15 @@ function AITab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: AIS
         <Field label="Model" hint="the name your gateway knows">
           <input className="inp sm" value={d.draft.model} disabled={ro} placeholder="claude-opus-5-5" onChange={(e) => d.setDraft({ ...d.draft, model: e.target.value })} />
         </Field>
-        <Field label="Key header" group><div className="seg sm">{["x-api-key", "bearer"].map((h) => <button key={h} type="button" disabled={ro} aria-pressed={(d.draft.key_header || "x-api-key") === h} onClick={() => d.setDraft({ ...d.draft, key_header: h })}>{h}</button>)}</div>
-        </Field>
         <Field label="Key" group>
-          <span className={`tag ${s.ai_key ? "ok" : "info"}`}>{s.ai_key ? "set in config.yaml" : "not set"}</span>
+          <div><span className={`tag ${s.ai_key ? "ok" : "info"}`} title={s.ai_key ? "api.ai.key_file in config.yaml" : "Fine for a gateway that takes no key"}>{s.ai_key ? "set in config.yaml" : "none"}</span></div>
         </Field>
+        {s.ai_key && <Field label="Key header" group><div className="seg sm">{["x-api-key", "bearer"].map((h) => <button key={h} type="button" disabled={ro} aria-pressed={(d.draft.key_header || "x-api-key") === h} onClick={() => d.setDraft({ ...d.draft, key_header: h })}>{h}</button>)}</div>
+        </Field>}
+        {d.draft.base_url.startsWith("https://") && <Field label="Certificate" group><div className="seg sm">{[false, true].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={!!d.draft.insecure_skip_verify === v} onClick={() => d.setDraft({ ...d.draft, insecure_skip_verify: v })}>{v ? "don't check" : "check"}</button>)}</div>
+        </Field>}
       </div>
-      <p className="note pad" title="The key and its CA stay in config.yaml and the Secret.">Gateway or model changes apply after the api pods restart.</p>
+      <p className="note pad" title="The key and its CA stay in config.yaml and the Secret.">Gateway or model changes apply after the api pods restart. A gateway with no key works; without a CA file in config.yaml an https:// gateway needs "don't check".</p>
       <SaveBar dirty={d.dirty} busy={d.busy} what="AI gateway changed" onDiscard={d.discard} onSave={() => d.run(save)} />
     </section>
   );
@@ -634,7 +514,8 @@ function AITab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: AIS
 
 // ---------- Sign-in ----------
 
-const authOf = (a: AuthView): AuthSetting => ({ ldap_urls: a.ldap_urls, domain: a.domain, group: a.group, admin_group: a.admin_group, base_dn: a.base_dn, start_tls: a.start_tls, ca_file: a.ca_file });
+const authOf = (a: AuthView): AuthSetting => ({ ldap_urls: a.ldap_urls, domain: a.domain, group: a.group, admin_group: a.admin_group, base_dn: a.base_dn, start_tls: a.start_tls, ca_file: a.ca_file,
+  insecure_skip_verify: !!a.insecure_skip_verify, allow_plain_ldap: !!a.allow_plain_ldap });
 
 /** Save needs a working test sign-in by a member of the new admin group, so nobody locks the admins out. The password is sent, never kept. */
 function SignInTab({ s, save }: { s: Settings; save: (v: AuthSetting & { test_user: string; test_password: string }) => Promise<boolean> }) {
@@ -649,6 +530,10 @@ function SignInTab({ s, save }: { s: Settings; save: (v: AuthSetting & { test_us
   const key = JSON.stringify([d.draft, user]);
   const tested = ok === key && pw !== "";
   const set = (p: Partial<AuthSetting>) => d.setDraft({ ...d.draft, ...p });
+  const urls = d.draft.ldap_urls.map((u) => u.trim()).filter(Boolean);
+  const plainURL = urls.some((u) => u.startsWith("ldap://"));
+  // TLS is used by ldaps:// URLs, and by ldap:// ones with StartTLS.
+  const tls = urls.some((u) => u.startsWith("ldaps://")) || (plainURL && d.draft.start_tls) || urls.length === 0;
   const txt = (k: "domain" | "group" | "admin_group" | "base_dn" | "ca_file", ph: string) => (
     <input className="inp sm" value={d.draft[k]} placeholder={ph} disabled={ro} onChange={(e) => set({ [k]: e.target.value })} />
   );
@@ -678,7 +563,7 @@ function SignInTab({ s, save }: { s: Settings; save: (v: AuthSetting & { test_us
       <div className="ph"><h2>Sign-in</h2><div className="tools"><span className={`tag ${s.auth.on ? "ok" : "info"}`}>{s.auth.on ? "on" : "off"}</span></div></div>
       {ro && s.auth.why && <p className="note pad">{s.auth.why}</p>}
       <div className="set-form">
-        <Field label="LDAP URLs" hint="one per line, tried in order; ldaps:// or ldap:// with StartTLS" wide>
+        <Field label="LDAP URLs" hint="one per line, tried in order; ldaps:// or ldap://" wide>
           <textarea className="inp sm mono" rows={2} spellCheck={false} disabled={ro} value={d.draft.ldap_urls.join("\n")} placeholder={"ldaps://dc1.corp.local:636\nldaps://dc2.corp.local:636"}
             onChange={(e) => set({ ldap_urls: e.target.value.split("\n") })} />
         </Field>
@@ -686,10 +571,15 @@ function SignInTab({ s, save }: { s: Settings; save: (v: AuthSetting & { test_us
         <Field label="Allowed group" hint="name or full DN">{txt("group", "SANset Users")}</Field>
         <Field label="Admin group" hint="may change settings">{txt("admin_group", "SANset Admins")}</Field>
         <Field label="Base DN" hint="empty = from domain">{txt("base_dn", "DC=corp,DC=local")}</Field>
-        <Field label="CA file" hint="under /etc/sanset/ca or the secrets folder">{txt("ca_file", "/etc/sanset/ca/ad-ca.pem")}</Field>
-        <Field label="StartTLS" group>
-          <div className="seg sm">{[false, true].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={d.draft.start_tls === v} onClick={() => set({ start_tls: v })}>{v ? "on" : "off"}</button>)}</div>
-        </Field>
+        {plainURL && <Field label="ldap:// URLs" group>
+          <div className="seg sm">{([["tls", "StartTLS"], ["plain", "plain, no TLS"]] as const).map(([k, t]) => <button key={k} type="button" disabled={ro}
+            aria-pressed={k === "tls" ? d.draft.start_tls : !d.draft.start_tls && d.draft.allow_plain_ldap}
+            onClick={() => set(k === "tls" ? { start_tls: true, allow_plain_ldap: false } : { start_tls: false, allow_plain_ldap: true })}>{t}</button>)}</div>
+        </Field>}
+        {tls && <Field label="Certificate" group>
+          <div className="seg sm">{[false, true].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={d.draft.insecure_skip_verify === v} onClick={() => set({ insecure_skip_verify: v })}>{v ? "don't check" : "CA file"}</button>)}</div>
+        </Field>}
+        {tls && !d.draft.insecure_skip_verify && <Field label="CA file" hint="under /etc/sanset/ca or the secrets folder">{txt("ca_file", "/etc/sanset/ca/ad-ca.pem")}</Field>}
       </div>
       {!ro && <div className="set-form">
         <Field label="Test user" hint="must be in the admin group">
@@ -702,6 +592,8 @@ function SignInTab({ s, save }: { s: Settings; save: (v: AuthSetting & { test_us
           <button className="btn sm" disabled={busy || !user || !pw} onClick={test}>{busy ? "Testing…" : "Test sign-in"}</button>
         </Field>
       </div>}
+      {!tls && plainURL && d.draft.allow_plain_ldap && <p className="note pad"><span className="tag warn">no TLS</span> Plain LDAP: passwords cross the network unencrypted. Use only if your DCs offer no TLS.</p>}
+      {tls && d.draft.insecure_skip_verify && <p className="note pad">Encrypted, but the DC certificate is not checked. Add a CA file later to check it.</p>}
       {msg && <p className={`note pad${msg.bad ? " crit" : ""}`} role="status">{msg.text}</p>}
       <p className="note pad">Applies at once. Signed-in people stay signed in until their session ends.</p>
       {!ro && (d.dirty || tested) && (

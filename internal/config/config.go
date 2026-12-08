@@ -91,13 +91,16 @@ type MCP struct {
 
 // AI points the in-app assistant (Ask SANset) at an Anthropic Messages API
 // endpoint on site, e.g. the gateway the Claude Code brain uses. Empty
-// base_url: no model; Ask still gives SANset's own answers.
+// base_url: no model; Ask still gives SANset's own answers. key_file is
+// optional: a gateway that takes no key gets requests with no key header.
 type AI struct {
 	BaseURL   string `yaml:"base_url"`   // e.g. https://ai-gateway.corp.local (the same as the brain's ANTHROPIC_BASE_URL)
 	KeyFile   string `yaml:"key_file"`   // mounted Secret holding the key
 	KeyHeader string `yaml:"key_header"` // x-api-key (default) or bearer
 	Model     string `yaml:"model"`      // default claude-opus-5-5; use the name your gateway knows
 	CAFile    string `yaml:"ca_file"`    // CA of the gateway's certificate
+	// InsecureSkipVerify: an https:// gateway with no CA file (lab only).
+	InsecureSkipVerify bool `yaml:"insecure_skip_verify"`
 }
 
 // OwnerRule turns a name into an owner, e.g. match '^SG_([A-Z0-9]+)_' owner '$1'.
@@ -128,13 +131,29 @@ type MetricsRead struct {
 	InsecureSkipVerify bool `yaml:"insecure_skip_verify"`
 }
 
+// UsesTLS says whether any LDAP URL connects with TLS (ldaps://, or ldap:// with StartTLS).
+func (a Auth) UsesTLS() bool {
+	for _, u := range a.LDAPURLs {
+		if strings.HasPrefix(u, "ldaps://") || a.StartTLS {
+			return true
+		}
+	}
+	return false
+}
+
 // Auth is sign-in with an Active Directory username and password. SANset
 // binds to AD as the user (user@domain) and lets them in only if they are a
 // member, directly or through nested groups, of Group.
 type Auth struct {
-	LDAPURLs       []string `yaml:"ldap_urls"`        // ldaps://dc1.corp.local:636 (tried in order); ldap:// needs start_tls
-	StartTLS       bool     `yaml:"start_tls"`        // for ldap:// URLs
-	CAFile         string   `yaml:"ca_file"`          // CA of the domain controllers' certificates
+	LDAPURLs []string `yaml:"ldap_urls"` // ldaps://dc1.corp.local:636 (tried in order); ldap:// needs start_tls
+	StartTLS bool     `yaml:"start_tls"` // for ldap:// URLs
+	CAFile   string   `yaml:"ca_file"`   // CA of the domain controllers' certificates
+	// InsecureSkipVerify uses TLS (ldaps:// or StartTLS) without checking the
+	// DCs' certificate, for sites with no CA file. Still encrypted.
+	InsecureSkipVerify bool `yaml:"insecure_skip_verify"`
+	// AllowPlainLDAP lets ldap:// URLs bind without StartTLS: passwords cross
+	// the network in clear. Only for sites whose DCs offer no TLS at all.
+	AllowPlainLDAP bool     `yaml:"allow_plain_ldap"`
 	Domain         string   `yaml:"domain"`           // UPN suffix, e.g. corp.local
 	BaseDN         string   `yaml:"base_dn"`          // default: DC=corp,DC=local from domain
 	Group          string   `yaml:"group"`            // allowed AD group: its name (cn) or full DN
@@ -626,15 +645,16 @@ func (c *Config) Validate() error {
 			errs = append(errs, errors.New("api.auth: session_key_file is required"))
 		}
 		for _, u := range a.LDAPURLs {
-			if strings.HasPrefix(u, "ldap://") && !a.StartTLS {
-				errs = append(errs, fmt.Errorf("api.auth: %s sends passwords in clear; use ldaps:// or set start_tls", u))
+			if strings.HasPrefix(u, "ldap://") && !a.StartTLS && !a.AllowPlainLDAP {
+				errs = append(errs, fmt.Errorf("api.auth: %s sends passwords in clear; use ldaps://, set start_tls, or set allow_plain_ldap", u))
 			} else if !strings.HasPrefix(u, "ldap://") && !strings.HasPrefix(u, "ldaps://") {
 				errs = append(errs, fmt.Errorf("api.auth: %s must start with ldaps:// or ldap://", u))
 			}
 		}
-		// The image has no system CA roots: without ca_file no DC certificate verifies.
-		if a.CAFile == "" {
-			errs = append(errs, errors.New("api.auth: ca_file is required (the CA of the domain controllers' certificates; the image has no CA roots)"))
+		// The image has no system CA roots: TLS without ca_file verifies no DC
+		// certificate, so it needs insecure_skip_verify. Plain ldap:// needs neither.
+		if a.UsesTLS() && a.CAFile == "" && !a.InsecureSkipVerify {
+			errs = append(errs, errors.New("api.auth: ldaps:// and StartTLS need ca_file (the CA of the domain controllers' certificates; the image has no CA roots), or insecure_skip_verify: true to skip the certificate check"))
 		}
 		if a.MaxFailures < 0 || a.MaxFailuresPerIP < 0 {
 			errs = append(errs, errors.New("api.auth: max_failures and max_failures_per_ip must be 0 (default) or more"))

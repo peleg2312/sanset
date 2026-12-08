@@ -7,7 +7,7 @@ import { FilterInput } from "../components/FilterInput";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 
-// Apps: showback per application. Apps come from Settings > Apps (rules and
+// Apps: showback per application. Apps come from api.apps in config.yaml (rules and
 // CSV tags); storage without a tag takes the app of the VMs that use it.
 
 type Key = "app" | "owner" | "vms" | "slow" | "hosts" | "luns" | "groups" | "size" | "used" | "growth";
@@ -74,11 +74,11 @@ export function AppsPage() {
     <>
       <div className="st-head">
         <div><h1>Apps<small>{num(s.Apps.length)} application{s.Apps.length === 1 ? "" : "s"}</small></h1><Purpose /></div>
-        <p className="note" title="Storage with no tag takes the app of the VMs that use it.">From {num(s.Rules)} rule{s.Rules === 1 ? "" : "s"} and {num(s.Tags)} tag{s.Tags === 1 ? "" : "s"} in <Link to="/settings?tab=apps">Settings</Link>.</p>
+        <p className="note" title="Storage with no tag takes the app of the VMs that use it.">From {num(s.Rules)} rule{s.Rules === 1 ? "" : "s"} and {num(s.Tags)} tag{s.Tags === 1 ? "" : "s"} in config.yaml (api.apps).</p>
       </div>
       {s.MetricsErr && <div className="err">Written space or slow VMs unavailable: {s.MetricsErr}</div>}
       {s.Apps.length === 0 ? (
-        <section className="pn"><p className="empty">No apps yet. Add a rule (VM name ^sap-prd- is SAP) or a CSV in <Link to="/settings?tab=apps">Settings, Apps</Link>.</p></section>
+        <section className="pn"><p className="empty">No apps yet. Add a rule (VM name ^sap-prd- is SAP) or CSV tags under api.apps in config.yaml (docs/apps.md).</p></section>
       ) : (
         <>
           {/* Same stat strip as Reclaim: coverage, slow now, tagged storage; each one click to its list. */}

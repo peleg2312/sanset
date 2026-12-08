@@ -5,8 +5,8 @@ application and the team that owns it. Apps filter the VM list, the LUN list and
 the Capacity storage groups, and add up on the **Apps** page (`/apps`): VMs,
 hosts, LUNs, storage groups, given and written capacity, and VMs slow now per app.
 
-Apps live in SANset's own config (`api.apps`), usually set in
-**Settings > Apps**. Nothing is written to vCenter, Unisphere or any source.
+Apps live in SANset's own config (`api.apps` in config.yaml). The Settings
+screen has no Apps tab. Nothing is written to vCenter, Unisphere or any source.
 
 ## Rules and tags
 

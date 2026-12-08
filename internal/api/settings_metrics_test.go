@@ -132,7 +132,8 @@ func TestSettingsMetricsLive(t *testing.T) {
 	for body, want := range map[string]string{
 		`{"url":"ftp://x"}`:                                                           "http://",
 		`{"url":"http://vm:8428/api/v1/write"}`:                                       "base URL only",
-		`{"harvest":{"exporters":["h:1"],"url":"http://h:2"}}`:                        "not both",
+		`{"harvest":{"exporters":["h:1"],"url":"http://h:2"}}`:                        "one of",
+		`{"harvest":{"same_db":true,"url":"http://h:2"}}`:                             "one of",
 		`{"harvest":{"exporters":["harvest01"]}}`:                                     "host:port",
 		`{"url":"http://v","username":"u","password_key":"p","bearer_token_key":"t"}`: "not both",
 		`{"mode":"external"}`:                                                         "unknown field",
