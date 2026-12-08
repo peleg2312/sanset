@@ -18,8 +18,6 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 |---|---|---|
 | 18 | OpenShift read only partly (3 of 4 clusters) still counts as read | A device used by the missing cluster can show "safe" |
 | 19 | VMs with disks on a second datastore: export names only the home datastore | Impact can miss that device (needs per-disk datastores from kuparashit) |
-| 20 | Settings: refuse a Harvest database with 0 `lun_labels`; warn when a new VictoriaMetrics has no history | A wrong save blanks NetApp data or "normal" silently |
-| 21 | Harvest query routing by name prefix is loose (`metrics.IsHarvestQuery`) | A future query could read the wrong database |
 | 22 | Maintenance plan takes the new PowerFlex kinds | Only the Impact page has them now |
 
 ## Later
@@ -29,6 +27,10 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 - ESXi DAVG/KAVG in the slow-VM diagnosis.
 
 ## Done
+
+- 2026-12-08, #20 Settings refuses a Harvest database with 0 `lun_labels`; warns (confirm before Save) when an
+  external VictoriaMetrics has under 3 days of SANset history. #21 Harvest routing matches metric names only,
+  never label names, never `sanset_*`.
 
 - 2026-12-08, team batch: PowerFlex SDS, protection domain, pool and gateway impact (#6, schema 12);
   audit round 3 (NetApp shrink needs snapshot data, delete check needs OpenShift read, "no VM homed here",

@@ -7,7 +7,7 @@ import { api, ApiError, bytes, num } from "../api";
 type Auth = { username: string; password_key: string; bearer_token_key: string; ca_file: string; insecure_skip_verify: boolean };
 export type Live = Auth & { url: string; harvest: Auth & { exporters: string[]; url: string } };
 export type MetricsView = { live: Live; saved: boolean; in_use: string; harvest: string };
-type Check = { what: string; url: string; ok: boolean; status: number; ms: number; detail: string };
+type Check = { what: string; url: string; ok: boolean; status: number; ms: number; detail: string; warning?: string };
 type Copy = { name: string; data_bytes: number | null; free_bytes: number | null; series: number | null; rows_per_s: number | null };
 type HMode = "db" | "exporters" | "url";
 
@@ -69,18 +69,20 @@ export function MetricsTab({ v, ro, demo, save, reset }: { v: MetricsView; ro: b
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<{ key: string; checks: Check[]; notes: string[] } | null>(null);
   const [testErr, setTestErr] = useState("");
-  useEffect(() => { setL(v.live); setHm(hmode(v.live)); setExp((v.live.harvest.exporters ?? []).join("\n")); setRes(null); }, [v]);
+  const [ack, setAck] = useState(false);
+  useEffect(() => { setL(v.live); setHm(hmode(v.live)); setExp((v.live.harvest.exporters ?? []).join("\n")); setRes(null); setAck(false); }, [v]);
 
   const form = clean(l, hm, exp);
   const key = JSON.stringify(form);
   const dirty = key !== JSON.stringify(clean(v.live, hmode(v.live), (v.live.harvest.exporters ?? []).join("\n")));
   const needsTest = !!(form.url || form.harvest.url || form.harvest.exporters.length);
-  const passed = !needsTest || (res?.key === key && res.checks.every((c) => c.ok || (demo && c.detail.startsWith("not tested"))));
+  const warnings = res?.key === key ? res.checks.filter((c) => c.warning) : [];
+  const passed = !needsTest || (res?.key === key && res.checks.every((c) => c.ok || (demo && c.detail.startsWith("not tested"))) && (warnings.length === 0 || ack));
   const set = (p: Partial<Live>) => setL({ ...l, ...p });
   const setH = (p: Partial<Live["harvest"]>) => setL({ ...l, harvest: { ...l.harvest, ...p } });
 
   const test = async () => {
-    setBusy(true); setTestErr(""); setRes(null);
+    setBusy(true); setTestErr(""); setRes(null); setAck(false);
     try {
       const r = await fetch("/api/settings/metrics/test", {
         method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -143,11 +145,14 @@ export function MetricsTab({ v, ro, demo, save, reset }: { v: MetricsView; ro: b
             <span className="mono mdb-u">{c.url}</span>
             <span>{c.detail}{c.ms ? <span className="muted"> · {c.ms} ms</span> : null}</span>
           </li>))}
+        {warnings.map((c, i) => <li key={`w${i}`} className="warn"><b className="mdb-mk" aria-hidden="true">!</b><span>{c.warning}</span></li>)}
         {res.notes.map((n, i) => <li key={`n${i}`} className="note">{n}</li>)}
+        {warnings.length > 0 && !ro && (
+          <li className="warn"><label><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} /> I read the warning{warnings.length > 1 ? "s" : ""}. Save anyway.</label></li>)}
       </ul>)}
     {dirty && !ro && (
       <div className="set-bar" role="region" aria-label="Unsaved changes">
-        <span>{passed ? "Metrics changed" : "Test connection first"}</span>
+        <span>{passed ? "Metrics changed" : warnings.length && !ack ? "Confirm the warning first" : "Test connection first"}</span>
         <button className="btn sm" disabled={busy} onClick={() => { setL(v.live); setHm(hmode(v.live)); setExp((v.live.harvest.exporters ?? []).join("\n")); setRes(null); }}>Discard</button>
         <button className="btn sm primary" disabled={busy || !passed} onClick={async () => { setBusy(true); await save(form); setBusy(false); }}>{busy ? "Saving…" : "Save"}</button>
       </div>)}
