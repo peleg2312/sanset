@@ -3,9 +3,12 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestLoadWithOverlay(t *testing.T) {
@@ -159,6 +162,66 @@ func TestCheckOverlaySecrets(t *testing.T) {
 		err := CheckOverlay(base, tc.ov)
 		if (tc.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+// An overlay that no longer parses strictly (a key from a newer SANset after
+// a rollback) or no longer validates still keeps every section that does:
+// maintenance windows, acks, expiries and golden rules included, so a
+// rollback does not wake people for a window they already set.
+func TestBadOverlayKeepsEverySection(t *testing.T) {
+	dir := t.TempDir()
+	ov := filepath.Join(dir, "settings.yaml")
+	cfg := filepath.Join(dir, "config.yaml")
+	os.WriteFile(cfg, []byte("api: {settings: {file: "+ov+"}}\n"), 0o644)
+	good := `
+triage:
+  windows: [{id: w1, object: "host:esx01", from: "2026-12-08T10:00:00Z", to: "2026-12-08T12:00:00Z"}]
+  marks: [{key: "check:x|y", ack: true}]
+expiries: [{name: PowerMax support, ends: "2027-03-31"}]
+golden: [{name: ntp, match: "ntp server"}]
+checks: [{check: host_single_hba, object: "esx*", reason: on purpose}]
+`
+	for name, extra := range map[string]string{
+		"unknown key":       "from_newer_release: 1\n",
+		"bad other section": "sources: [{name: b, type: nope, url: https://b, username: ro, password_env: X}]\n",
+	} {
+		os.WriteFile(ov, []byte(good+extra), 0o644)
+		c, err := Load(cfg)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(c.API.Triage.Windows) != 1 || len(c.API.Triage.Marks) != 1 {
+			t.Errorf("%s: triage lost: %+v", name, c.API.Triage)
+		}
+		if len(c.API.Expiries) != 1 || len(c.API.GoldenRules) != 1 || len(c.API.CheckIgnores) != 1 {
+			t.Errorf("%s: expiries %d, golden %d, checks %d", name, len(c.API.Expiries), len(c.API.GoldenRules), len(c.API.CheckIgnores))
+		}
+	}
+}
+
+// Every overlay section is listed by Sections and read back by the lenient
+// reader, so a new section cannot be forgotten in the fallback paths.
+func TestEveryOverlaySectionHandled(t *testing.T) {
+	ot := reflect.TypeOf(Overlay{})
+	for i := 0; i < ot.NumField(); i++ {
+		f := ot.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+		if f.Type.Kind() != reflect.Pointer || name == "metrics_db" { // metrics_db: legacy, ignored
+			continue
+		}
+		var o Overlay
+		reflect.ValueOf(&o).Elem().Field(i).Set(reflect.New(f.Type.Elem()))
+		if !slices.Contains(o.Sections(), name) {
+			t.Errorf("Sections() leaves out %s", name)
+		}
+		b, err := yaml.Marshal(&o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reflect.ValueOf(lenientOverlay(b)).Elem().Field(i).IsNil() {
+			t.Errorf("lenientOverlay drops %s (%s)", name, b)
 		}
 	}
 }

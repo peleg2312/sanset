@@ -222,7 +222,7 @@ export function AskPage() {
                         {e.a.Note && <p className="note">{e.a.Note}</p>}
                         {e.a.Steps.length > 0 && (
                           <details className="ask-steps">
-                            <summary>Looked at {[...new Set(e.a.Steps.map((s) => toolName[s.Tool] ?? s.Tool))].join(", ")}</summary>
+                            <summary>{e.a.Recipe && <>Followed the {e.a.Recipe.replaceAll("_", " ")} plan · </>}Looked at {[...new Set(e.a.Steps.map((s) => toolName[s.Tool] ?? s.Tool))].join(", ")}</summary>
                             <ul>{e.a.Steps.map((s, j) => <li key={j}><code>{s.Tool}</code> {s.Args ? JSON.stringify(s.Args) : ""} <span className="note">{s.Ms} ms{s.Error ? ", no answer" : ""}</span></li>)}</ul>
                           </details>
                         )}

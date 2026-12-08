@@ -64,6 +64,7 @@ var pathValues = map[string][]string{
 	"kind":    {"sg", "array", "port", "bogus", ""},
 	"section": {"thresholds", "nope"},
 	"sheet":   {"vms.csv", "nope", "שלום"},
+	"key":     {"sg:SG_PROD", "nope", "שלום"},
 }
 
 func walkServer(t *testing.T) http.Handler {

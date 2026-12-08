@@ -12,7 +12,8 @@
 # lint when helm is installed), go test without -short (the demo-estate
 # tests), then scripts/fullscale.sh up and scripts/fullscale-smoke.sh.
 # It ends with a summary to paste into the PR comment.
-# FULLSCALE=0 skips the full-scale estate; KEEP_UP=1 leaves it running.
+# FULLSCALE=0 skips the full-scale estate; KEEP_UP=1 leaves it running;
+# FULLSCALE_SLOT picks its slot (default 9, see scripts/fullscale.sh).
 set -uo pipefail
 tier=${1:-fast}
 cd "$(dirname "$0")/.."
@@ -48,19 +49,42 @@ fast)
 	base=$(git merge-base HEAD origin/main 2>/dev/null || echo HEAD)
 	mapfile -t changed < <({ git diff --name-only "$base"; git ls-files -o --exclude-standard; } | sort -u)
 	gofiles=() pkgs=() web=0
+	# the Go package a changed path belongs to: its folder or the nearest one
+	# above with .go files (testdata fixtures, go:embed files such as
+	# internal/brain/sample, a deleted .go file); nothing for top-level files
+	gopkg() {
+		local d
+		d=$(dirname "$1")
+		while [ "$d" != . ] && [ "$d" != / ]; do
+			if compgen -G "$d/*.go" >/dev/null; then
+				echo "./$d"
+				return
+			fi
+			d=$(dirname "$d")
+		done
+	}
 	for f in "${changed[@]}"; do
-		[ -f "$f" ] || continue
 		case $f in
-		*.go) gofiles+=("$f"); pkgs+=("./$(dirname "$f")") ;;
+		web/node_modules) continue ;; # the symlink to shared UI dependencies
 		web/*) web=1 ;;
+		go.mod | go.sum) pkgs+=(./...) ;;
 		esac
+		case $f in
+		*.go) [ -f "$f" ] && gofiles+=("$f") ;;
+		docs/* | web/src/* | web/public/* | *.tsbuildinfo) continue ;;
+		deploy/helm/*) pkgs+=(./deploy/helm/ci); continue ;; # chart_test.go renders the chart
+		esac
+		p=$(gopkg "$f")
+		[ -z "$p" ] || pkgs+=("$p")
 	done
 	mapfile -t pkgs < <(printf '%s\n' "${pkgs[@]}" | sort -u | grep -v '^$')
+	# a package removed by the change has nothing left to vet or test
+	mapfile -t pkgs < <(for p in "${pkgs[@]}"; do [ "$p" = ./... ] || compgen -G "$p/*.go" >/dev/null && echo "$p"; done)
 	# js/wasm-only packages have no files for the host build: vet them for js/wasm
 	mapfile -t wasmpkgs < <(printf '%s\n' "${pkgs[@]}" | grep -E '^\./(cmd/sanset-wasm|internal/sqlitejs)$')
-	mapfile -t pkgs < <(printf '%s\n' "${pkgs[@]}" | grep -v -E '^\./(cmd/sanset-wasm|internal/sqlitejs)$')
-	if [ ${#gofiles[@]} -gt 0 ]; then
-		step "gofmt (changed files)" gofmt_clean "${gofiles[@]}"
+	mapfile -t pkgs < <(printf '%s\n' "${pkgs[@]}" | grep -v -E '^$|^\./(cmd/sanset-wasm|internal/sqlitejs)$')
+	if [ ${#gofiles[@]} -gt 0 ] || [ ${#pkgs[@]} -gt 0 ] || [ ${#wasmpkgs[@]} -gt 0 ]; then
+		[ ${#gofiles[@]} -eq 0 ] || step "gofmt (changed files)" gofmt_clean "${gofiles[@]}"
 		step "go build ./..." go build ./...
 		if [ ${#pkgs[@]} -gt 0 ]; then
 			step "go vet (${#pkgs[@]} changed packages)" go vet "${pkgs[@]}"
@@ -97,9 +121,12 @@ full)
 		results+=("skip helm lint (helm not installed; CI renders the chart)")
 	fi
 	if [ "${FULLSCALE:-1}" = 1 ]; then
-		step "full-scale estate up (scripts/fullscale.sh)" scripts/fullscale.sh up
-		step "full-scale smoke" scripts/fullscale-smoke.sh
-		[ "${KEEP_UP:-0}" = 1 ] || scripts/fullscale.sh down
+		# Its own slot (ports), so an estate someone started by hand on slot 0
+		# neither blocks this run nor gets stopped by it.
+		slot=${FULLSCALE_SLOT:-9}
+		step "full-scale estate up (scripts/fullscale.sh, slot $slot)" scripts/fullscale.sh up --slot "$slot"
+		step "full-scale smoke" scripts/fullscale-smoke.sh --slot "$slot"
+		[ "${KEEP_UP:-0}" = 1 ] || scripts/fullscale.sh down --slot "$slot"
 	fi
 	summary
 	;;
