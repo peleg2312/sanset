@@ -307,3 +307,13 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .ask-brain:hover { border-color: var(--ink); color: var(--ink); }
 .ask-wrap.fresh .ask-brain { align-self: center; }
 
+
+/* Needs you now, dense (Gilad: "the problems take too much place"): one 32 px line per problem, the top six,
+   repeats of one kind folded into one row; Show all opens the rest in place. */
+.hm-rows.hm-dense li { padding: 5px 0; font-size: 13.5px; }
+.hm-rows.hm-dense .note { font-size: 12.5px; }
+.hm-sub { list-style: none; margin: 4px 0 2px; padding: 0; display: grid; gap: 2px; }
+.hm-sub li { display: flex !important; align-items: baseline; gap: 8px; padding: 2px 0 !important; border: 0 !important; font-size: 13px; }
+.hm-sub li a { text-decoration: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-sub li a:hover { text-decoration: underline; }
+.hm-sub .hm-n { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }

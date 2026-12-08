@@ -127,7 +127,41 @@ type Prob = {
   key: string; pin?: boolean; tip?: string; s: "crit" | "warn"; title: ReactNode; sub?: ReactNode; to: string; count?: number; right?: string; detail?: ReactNode; inc?: string;
   /** Root causes: what people said (docs/triage.md) and the key to change it. */
   tri?: TriageState; triKey?: string;
+  /** Rows of one kind (slow storage groups on many arrays): three or more fold into one row (groupRows). */
+  grp?: string; grpName?: string;
 };
+
+// What a folded row says, per kind of root cause: "<n> arrays: <words>".
+const grpWords: Record<string, [string, string]> = {
+  array: ["arrays", "storage groups slow"], group: ["storage groups", "slow"], director: ["arrays", "front-end directors busy"],
+  writepend: ["arrays", "write cache full"], srdf: ["SRDF/S groups", "slow remote writes"], pool: ["PowerFlex pools", "volumes slow"],
+  aggr: ["NetApp systems", "volumes slow"],
+};
+/** Three or more rows of one kind become one row: worst severity, VMs added up, the rows themselves under Which?. */
+function groupRows(rows: Prob[]): Prob[] {
+  const by = new Map<string, Prob[]>();
+  for (const r of rows) if (r.grp && grpWords[r.grp]) by.set(r.grp, [...(by.get(r.grp) ?? []), r]);
+  const out: Prob[] = [];
+  const done = new Set<string>();
+  for (const r of rows) {
+    const g = r.grp && by.get(r.grp);
+    if (!g || g.length < 3) { out.push(r); continue; }
+    if (done.has(r.grp!)) continue;
+    done.add(r.grp!);
+    const [what, words] = grpWords[r.grp!];
+    const vms = g.reduce((n, x) => n + (x.count ?? 0), 0);
+    const anyVMs = g.some((x) => x.right);
+    out.push({
+      key: `grp-${r.grp}`, s: g.some((x) => x.s === "crit") ? "crit" : "warn", count: vms, to: g[0].to,
+      title: <b>{num(g.length)} {what}: {words}</b>, sub: `worst ${g[0].grpName ?? ""}`.trim(),
+      right: anyVMs ? `${num(vms)} VMs` : undefined,
+      tip: g.map((x) => x.grpName).filter(Boolean).join(", "),
+      detail: <ul className="hm-sub">{g.map((x) => <li key={x.key}><Sev s={x.s} compact /><Link to={x.to}>{x.title}</Link>{x.right && <span className="hm-n">{x.right}</span>}</li>)}</ul>,
+    });
+  }
+  return out;
+}
+const TOP_ROWS = 6;
 function ProbRow({ p, canTriage }: { p: Prob; canTriage: boolean }) {
   const [open, setOpen] = useState(false);
   const [acts, setActs] = useState(false);
@@ -177,8 +211,10 @@ function MyLists({ pr }: { pr: Present | undefined }) {
 // Every row is in the list; the panel is as tall as the rail beside it and the list scrolls inside (home.css).
 function Problems({ rows: allRows, pending, noMetrics, inc, muted, canTriage }: { rows: Prob[]; pending: boolean; noMetrics: unknown; inc?: IncidentsResp; muted: Prob[]; canTriage: boolean }) {
   const [unacked, setUnacked] = useState(false);
+  const [all, setAll] = useState(false);
   const acked = allRows.filter((r) => r.tri?.Ack).length;
-  const rows = unacked ? allRows.filter((r) => !r.tri?.Ack) : allRows;
+  const rows = groupRows(unacked ? allRows.filter((r) => !r.tri?.Ack) : allRows);
+  const shown = all ? rows : rows.slice(0, TOP_ROWS);
   const closed = inc ? inc.Total - inc.Open : 0;
   return (
     <section className="pn hm-pn hm-first" aria-labelledby="problems" id="problems-panel">
@@ -188,13 +224,13 @@ function Problems({ rows: allRows, pending, noMetrics, inc, muted, canTriage }: 
       {rows.length === 0 ? (pending ? <LoadingRows what="open problems" rows={5} /> : <div className="empty">{noMetrics ? `No topology problems. Latency is unknown: ${apiDown(noMetrics) ? "SANset's API is not answering" : "metrics are not reachable"}.` : unacked ? "Every open problem is acknowledged." : "Nothing is off normal right now."}</div>) : (
         <>
           <div className="hm-list" tabIndex={0} aria-label="Open problems, worst first">
-            <ul className="hm-rows">{rows.map((p) => <ProbRow key={p.key} p={p} canTriage={canTriage} />)}</ul>
+            <ul className="hm-rows hm-dense">{shown.map((p) => <ProbRow key={p.key} p={p} canTriage={canTriage} />)}</ul>
           </div>
         </>
       )}
-      {(rows.length > 8 || (inc && inc.Total > 0) || muted.length > 0) && (
+      {(rows.length > TOP_ROWS || (inc && inc.Total > 0) || muted.length > 0) && (
         <div className="hm-foot hm-foot-row">
-          {rows.length > 8 && <span className="note">Scroll for all {num(rows.length)}</span>}
+          {rows.length > TOP_ROWS && <button type="button" className="more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${num(rows.length)}`}</button>}
           {inc && inc.Total > 0 && <Link className="more" to="/incidents">{inc.Open ? `${num(inc.Open)} incident${inc.Open > 1 ? "s" : ""} open` : "Incidents"}{closed > 0 ? `, ${num(closed)} closed in 24 h` : ""}</Link>}
           {muted.length > 0 && <span className="note" title={muted.map((m) => m.key).join(", ")}>{num(muted.length)} more in maintenance or snoozed, not counted · <Link to="/checks">windows</Link></span>}
         </div>
@@ -330,7 +366,7 @@ export function Home() {
     if (late) sub = <>{sub} · <span className="warn">{late}, Unisphere late</span></>;
     (c.Triage?.Snoozed || c.Triage?.Maint ? muted : rows).push({
       // No vCenter: no "0 VMs" (not known, not zero).
-      key: c.Key, s: causeSev(c, e!), count: vms, tri: c.Triage, triKey: `cause:${c.Key}`, right: vmw ? `${num(vms)} VM${vms === 1 ? "" : "s"}` : "", title, sub,
+      key: c.Key, grp: c.Kind, grpName: c.Kind === "group" ? c.Group : c.Kind === "pool" || c.Kind === "aggr" ? `${c.Array}${c.Group ? ` ${c.Group}` : ""}` : arrayLabel(c.Array), s: causeSev(c, e!), count: vms, tri: c.Triage, triKey: `cause:${c.Key}`, right: vmw ? `${num(vms)} VM${vms === 1 ? "" : "s"}` : "", title, sub,
       tip: vmw ? `${num(c.VMsOn ?? 0)} VMs on it${allUnknown ? "" : `, ${num(c.Count)} slow now`}` : "No vCenter configured, so the VMs on it are not known",
       // With slow VMs, the row opens the slow-VM list cut to this cause; else the page that shows it.
       to: c.Count > 0 && !allUnknown ? `/vms?slow=1&cause=${enc(c.Key)}` : to,
