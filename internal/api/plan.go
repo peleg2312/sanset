@@ -78,7 +78,7 @@ type PlanResp struct {
 	// carries only a short count.
 	Caveats []string `json:",omitempty"`
 	Sites   []string `json:",omitempty"` // every data center the plan touches
-	Ms    int64
+	Ms      int64
 }
 
 const (
