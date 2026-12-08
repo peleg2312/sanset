@@ -20,10 +20,16 @@ const (
 	FaultHarvestGap  = "harvest-gap"  // Harvest of the first ONTAP cluster is not pushed
 	FaultNXAPIReject = "nxapi-reject" // the first switch rejects "show zoneset active"
 	FaultThrottle    = "throttle"     // every fake source allows 2 calls a second and answers 429 (Retry-After 1) above it
+	// FaultRollout: a version change under way (docs/rollouts.md). Every other
+	// switch reports NX-OS 9.4(2) instead of 9.4(1) (healthy); the first host
+	// cluster reports ESXi 8.0.3-24280767 instead of 8.0.3-24022510, and its
+	// HBA links flap now and then (bad). Start sansim without it, let the
+	// collector build a snapshot, then restart sansim with it.
+	FaultRollout = "rollout"
 )
 
 // FaultModes lists every mode.
-var FaultModes = []string{FaultKupPartial, FaultEmptyList, FaultArrayBroken, FaultUCSEmpty, FaultHarvestGap, FaultNXAPIReject, FaultThrottle}
+var FaultModes = []string{FaultKupPartial, FaultEmptyList, FaultArrayBroken, FaultUCSEmpty, FaultHarvestGap, FaultNXAPIReject, FaultThrottle, FaultRollout}
 
 // SetFaults turns on the given modes (comma list). Unknown names are an error.
 func (e *Estate) SetFaults(list string) error {
@@ -82,4 +88,40 @@ func TruncateExport(dir string) (string, error) {
 		return "", err
 	}
 	return files[0], os.WriteFile(files[0], b[:len(b)/2], 0o644)
+}
+
+// Versions the fake sources report (FaultRollout changes some of them).
+const (
+	simNXOS, simNXOSNew = "9.4(1)", "9.4(2)"
+	simESXi, simESXiNew = "8.0.3-24022510", "8.0.3-24280767"
+	simHBADriver        = "lpfc 14.2.0.10"
+)
+
+// switchVersion is the NX-OS release switch i reports.
+func (e *Estate) switchVersion(i int) string {
+	if e.Fault(FaultRollout) && i%2 == 0 {
+		return simNXOSNew
+	}
+	return simNXOS
+}
+
+// rolloutHost: the host is in the cluster that got the new ESXi build.
+func (e *Estate) rolloutHost(h *Host) bool {
+	return e.Fault(FaultRollout) && len(e.Hosts) > 0 && h.Cluster == e.Hosts[0].Cluster
+}
+
+// rolloutFlap: an HBA of a rollout host is down for one 5-minute poll in 12.
+func (e *Estate) rolloutFlap(wwpn string, now int64) bool {
+	if !e.Fault(FaultRollout) {
+		return false
+	}
+	e.rollOnce.Do(func() {
+		e.rollHBAs = map[string]bool{}
+		for _, h := range e.Hosts {
+			if e.rolloutHost(h) {
+				e.rollHBAs[h.HBA[0]], e.rollHBAs[h.HBA[1]] = true, true
+			}
+		}
+	})
+	return e.rollHBAs[wwpn] && (now/300+int64(fnvIdx(wwpn, 12)))%12 == 0
 }

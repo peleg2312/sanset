@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { RolloutAlert } from "../components/RolloutAlert";
 import { api, srcName, arrayLabel, fmtTime, issueText, kilo, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Problems as ProblemsResp, type Sources, type Summary, POOL_FULL } from "../api";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
@@ -368,6 +369,7 @@ export function Home() {
       </section>
       <MorningBrief />
       <IncidentsCard />
+      <RolloutAlert ready={!q.isPending && !est.isPending} />
       <nav className="hm-strip" aria-label="Estate size" style={{ "--n": Math.ceil(strip.length / 2) } as CSSProperties}>
         {strip.filter((x) => x !== false).map(([to, n, label, st, tip]) => (
           <Link key={to} to={to} className={st} title={tip}><b>{n}</b> {label}</Link>

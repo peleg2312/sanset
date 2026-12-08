@@ -140,6 +140,8 @@ type PortInfo struct {
 	RxDBm                float64 // SFP Rx power 7 days ago (0 = no optic: port channels)
 	RxDrop               float64 // dB lost since then, steadily
 	Flaps, DownPolls     float64 // up/down changes and polls seen down in the last hour (flapping)
+	HostPort             bool    // an ESXi HBA logs in here (rollouts.go: background path flaps)
+	BadSince             float64 // seconds since its host got the bad ESXi build (0: it did not)
 }
 
 // SRPInfo is one PowerMax pool for the capacity page.
@@ -576,6 +578,7 @@ func Build(sc Scale) *Estate {
 		e.Groups = append(e.Groups, *groups[k])
 	}
 	e.hotspots(portOf)
+	e.versions(portOf)
 	e.netappVolumes()
 	e.replication()
 	e.idleVolumes()

@@ -51,6 +51,7 @@ const AskPage = page(pages.AskPage, "AskPage");
 const SettingsPage = page(pages.SettingsPage, "SettingsPage");
 const ChangePage = page(pages.ChangePage, "ChangePage");
 const HistoryPage = page(pages.HistoryPage, "HistoryPage");
+const RolloutsPage = page(pages.RolloutsPage, "RolloutsPage");
 const ChecksPage = page(pages.ChecksPage, "ChecksPage");
 const NeighboursPage = page(pages.NeighboursPage, "NeighboursPage");
 const CongestionPage = page(pages.CongestionPage, "CongestionPage");
@@ -101,6 +102,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="impact" element={<ImpactPage />} />
               <Route path="change" element={<ChangePage />} />
               <Route path="history" element={<HistoryPage />} />
+              <Route path="rollouts" element={<RolloutsPage />} />
               <Route path="checks" element={<ChecksPage />} />
               <Route path="health" element={<HealthPage />} />
               <Route path="heatmap" element={<HeatmapPage />} />

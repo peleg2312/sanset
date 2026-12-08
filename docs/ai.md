@@ -13,6 +13,7 @@ SANset or on any source.
 | Check a change page | SANset UI, MCP tool `check_change` | Optional: the model reads free text; without it SANset matches names |
 | Alert drafts page, MCP `draft_alert` | SANset UI | Optional: the model drafts from a sentence; without it keywords or a form |
 | Insights: off normal now, filling up | Home page, `/api/insights`, Grafana series | No |
+| Rollouts: stop/continue note | Rollouts page, `/api/rollouts/note` | Optional: the model words the 3-line note from SANset's numbers; checked, else SANset's own (docs/rollouts.md) |
 
 ## 1. SANset as an MCP server (for the brain)
 
@@ -76,6 +77,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `noisy_neighbours` | who shares storage with a slow VM and is busy (docs/neighbours.md) |
 | `recent_changes` | what changed in the topology and ONTAP events, newest first (docs/changes.md) |
 | `sources` | each source's version, last success and lag |
+| `rollouts` | version rollouts (ESXi, HBA driver, NX-OS, PowerMaxOS, PowerFlex, UCS) with progress and fault rates after the change vs the old version; verdict fine / watch / stop (docs/rollouts.md) |
 
 Every tool is a GET on SANset's own API run in-process, so answers come from
 the topology snapshot and the caches the UI uses: an AI client adds no call to

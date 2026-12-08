@@ -32,6 +32,9 @@ type Inventory struct {
 	Logins    []Login   `json:"logins"`
 	Zones     []Zone    `json:"zones,omitempty"`
 	ZonesRead bool      `json:"zones_read"`
+	// Version is the NX-OS release from "show version" (hourly), for the
+	// version history and the Rollouts page. Empty when unread.
+	Version string `json:"version,omitempty"`
 	// AnalyticsPorts have SAN Analytics on; empty means no flow data from
 	// this switch, and AnalyticsNote says why.
 	AnalyticsPorts []string `json:"analytics_ports,omitempty"`
@@ -189,7 +192,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		if v := outs[len(outs)-1]; v.Err == nil {
 			if ver := nxosVersion(v.Body); ver != "" {
 				metrics.SourceInfo(config.TypeMDS, src.Name, ver)
+				inv.Version = ver
 			}
+		} else if col.inv != nil {
+			inv.Version = col.inv.Version // unread this hour: not an upgrade
 		}
 		for _, name := range sortedNames(ifaces) {
 			inv.Ports = append(inv.Ports, ifaces[name].Port)

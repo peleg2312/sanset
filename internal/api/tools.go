@@ -255,7 +255,7 @@ var toolList = []Tool{
 			"vm": pStr("VM name: only changes on this VM's path"), "host": pStr("ESXi host name: only changes on this host's path"),
 			"vcenter": pStr("vCenter, when the VM or host name is in two"), "naa": pStr("device NAA: only changes to this device"),
 			"switch": pStr("MDS switch name: only changes on this switch"),
-			"kind":   pStr("comma-separated kinds: login, port, zone, masking, sg, device, rdm, datastore, vm, host, powerflex, openshift, ucs, ems, problem, source"),
+			"kind":   pStr("comma-separated kinds: login, port, zone, masking, sg, device, rdm, datastore, vm, host, powerflex, openshift, ucs, ems, version, problem, source"),
 			"since":  pEnum("how far back, default 7d", "1h", "6h", "24h", "7d", "30d", "90d"),
 			"query":  pStr("text in the change"), "limit": pInt("rows, default 30, at most 100"), "offset": pInt("rows to skip"),
 		}),
@@ -776,6 +776,51 @@ var toolList = []Tool{
 				q.Set("naa", n)
 			}
 			return s.get(ctx, "/api/ontap/events", q)
+		},
+	},
+	{
+		Name: "rollouts", Title: "Rollouts (bad-change check)",
+		Description: "Software and firmware rollouts SANset saw in its version history (PowerMaxOS, NX-OS, PowerFlex, UCS, ESXi build, HBA driver), " +
+			"grouped by component and from -> to version, with progress (6 of 24 arrays) and the fault rates of upgraded objects against those " +
+			"still on the old version in the same window: path flaps, port errors, slow drain, off-normal latency, new setup findings, PowerFlex rebuilds. " +
+			"Verdict fine / watch / stop with the numbers (votes = faults after the change, vetoes = faults on the old version). " +
+			"Use for 'is the new ESXi build OK', 'can we continue the NX-OS upgrade', 'did the firmware update break anything'.",
+		Schema: obj(map[string]any{
+			"component": pStr("only this component: ESXi, HBA driver, NX-OS, PowerMaxOS, PowerFlex, UCS Manager"),
+			"verdict":   pEnum("only rollouts with this verdict", "stop", "watch", "fine"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			v, err := s.get(ctx, "/api/rollouts", url.Values{})
+			if err != nil {
+				return nil, err
+			}
+			m, ok := v.(map[string]any)
+			if !ok {
+				return v, nil
+			}
+			list, _ := m["Rollouts"].([]any)
+			var keep []any
+			for _, x := range list {
+				ro, _ := x.(map[string]any)
+				if c := a.str("component"); c != "" && !strings.EqualFold(fmt.Sprint(ro["Component"]), c) {
+					continue
+				}
+				if vd := a.str("verdict"); vd != "" && fmt.Sprint(ro["Verdict"]) != vd {
+					continue
+				}
+				// The member lists are for the page; the tool keeps the first few names.
+				for _, k := range []string{"Members", "Pending"} {
+					if l, ok := ro[k].([]any); ok && len(l) > 12 {
+						ro[k] = l[:12]
+					}
+				}
+				keep = append(keep, ro)
+			}
+			if keep == nil {
+				keep = []any{}
+			}
+			m["Rollouts"] = keep
+			return m, nil
 		},
 	},
 	{

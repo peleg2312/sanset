@@ -74,7 +74,7 @@ export type ChangePage = { Rows: Change[] | null; Total: number; Kinds: Record<s
 export const changeKinds: [string, string][] = [
   ["login", "Logins"], ["port", "Ports"], ["zone", "Zoning"], ["masking", "Masking"], ["sg", "Storage groups"], ["device", "Devices"],
   ["rdm", "RDMs"], ["datastore", "Datastores"], ["vm", "VMs"], ["host", "Hosts"], ["powerflex", "PowerFlex"], ["openshift", "OpenShift"],
-  ["ucs", "UCS"], ["ems", "ONTAP events"], ["problem", "Problems"], ["source", "Sources"],
+  ["ucs", "UCS"], ["ems", "ONTAP events"], ["version", "Versions"], ["problem", "Problems"], ["source", "Sources"],
 ];
 /** Where a change ref ("vm:vc/name", "lun:naa", "switch:x", ...) opens in the app, or "". */
 export function changeRefLink(ref: string): string {
@@ -92,6 +92,8 @@ export function changeRefLink(ref: string): string {
       return `/fabric/${enc(key.split("/")[0])}`;
     case "ocp":
       return `/ocp?cluster=${enc(key)}`;
+    case "rollout":
+      return `/rollouts?id=${enc(key)}`;
   }
   return "";
 }
@@ -653,3 +655,22 @@ export function minutes(m: number): string {
   if (h < 48) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
   return `${Math.round(h / 24)} days`;
 }
+
+/** /api/rollouts: version changes grouped into rollouts, with fault rates on each side (docs/rollouts.md). */
+export type RolloutScore = {
+  Kind: string; Label: string; Measured: boolean; Note: string;
+  Votes: number; Vetoes: number; NewHours: number; OldHours: number;
+  Expected: number; Ratio: number; P: number; Verdict: "fine" | "watch" | "stop";
+  NewObjects: number; OldObjects: number;
+};
+export type RolloutMember = { Ref: string; Name: string; Place: string; At: string; Faults: number };
+export type Rollout = {
+  ID: string; Component: string; From: string; To: string; Kind: string; Noun: string;
+  Upgraded: number; Total: number; Started: string; Last: string; Hours: number; Downgrade: boolean;
+  Scores: RolloutScore[] | null; Verdict: "fine" | "watch" | "stop"; Reason: string; Early: string;
+  Members: RolloutMember[] | null; Pending: RolloutMember[] | null; MembersMore: number; PendMore: number;
+};
+export type RolloutsResp = {
+  Rollouts: Rollout[]; Stops: number; From: string; Now: string;
+  Measured: Record<string, string>; Labels: Record<string, string>; Metrics: boolean; Errors: string[] | null; Versions: number;
+};

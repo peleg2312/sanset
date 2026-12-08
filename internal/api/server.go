@@ -108,6 +108,7 @@ type Server struct {
 	pvKeyCache    snapCache[[]topology.PVKey] // PVs and their latency keys, per filter
 	devCache      cache[*DeviceHealth]
 	fabCache      cache[*FabricHealth]
+	rolloutCache  cache[*rolloutsResp] // rollouts.go: per snapshot, 5 minutes
 	diagCache     cache[*Diagnosis]
 	flowCache     cache[*flowSet]
 	trendCache    cache[map[string][][2]float64] // flow ECT trends per page of initiators and range
@@ -283,6 +284,8 @@ func (s *Server) Handler() http.Handler {
 	s.ocpRoutes(mux)
 	mux.HandleFunc("GET /api/changes", s.snap(s.changes))
 	mux.HandleFunc("GET /api/ontap/events", s.ontapEvents)
+	mux.HandleFunc("GET /api/rollouts", s.rollouts)
+	mux.HandleFunc("POST /api/rollouts/note", s.rolloutNote)
 	mux.HandleFunc("GET /api/checks", s.snap(s.checks))
 	mux.HandleFunc("GET /api/checks/{id}", s.snap(s.checkFindings))
 	mux.HandleFunc("GET /api/insights", s.insights)

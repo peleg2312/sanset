@@ -41,6 +41,10 @@ type ArrayInventory struct {
 	// Masking is the array's masking views, port groups and initiator
 	// groups; nil when not read (impact then judges lanes by zoning alone).
 	Masking *Masking `json:"masking,omitempty"`
+	// Ucode is the array's PowerMaxOS code ("ucode" of
+	// /sloprovisioning/symmetrix/{id}, e.g. 10.1.0.2), for the version
+	// history and the Rollouts page. Empty when unread.
+	Ucode string `json:"ucode,omitempty"`
 }
 
 // Port is one front-end port: its id as the FEPort performance category
