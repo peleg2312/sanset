@@ -347,7 +347,7 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 .wi-tbl td, .wi-tbl th { font-size: 13px; }
 .wi-tbl .wi-grp th { text-align: left; padding-top: 12px; font: 600 12px Inter, sans-serif; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-2); }
 .wi-fab-A { color: #4b3a9c; margin-left: 6px; }
-.wi-fab-B { color: #e8902a; margin-left: 6px; }
+.wi-fab-B { color: var(--fabric-b-ink); margin-left: 6px; }
 .wi-list { margin: 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); display: flex; flex-direction: column; gap: 3px; }
 .wi-model { padding: 10px 14px; font-size: 13px; }
 .wi-model summary { cursor: pointer; color: var(--muted); }

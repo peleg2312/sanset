@@ -62,6 +62,7 @@ func TestTextTokensContrast(t *testing.T) {
 		{"--warning", "#f8f3ec"}, {"--warning", "#ffffff"},
 		{"--muted", "#f8f3ec"}, {"--muted", "#fbf7f2"}, {"--ink-2", "#f8f3ec"},
 		{"--critical", "#ffffff"}, // the plain red is only for text on white (and fills)
+		{"--fabric-a", "#f8f3ec"}, {"--fabric-a", "#ffffff"}, {"--fabric-b-ink", "#f8f3ec"}, {"--fabric-b-ink", "#ffffff"},
 	} {
 		fg := tk[tc.fg]
 		if fg == "" {
@@ -234,7 +235,7 @@ func TestForcedColorsSelectedStates(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Switches: the knob is a filled dot, so it must keep a colour there.
-	for _, want := range []string{".set-sw {", ".set-sw i", `.set-sw[aria-checked="true"]`} {
+	for _, want := range []string{".set-sw.set-sw {", ".set-sw.set-sw i", `.set-sw.set-sw[aria-checked="true"]`} {
 		if !strings.Contains(blk, want) {
 			t.Errorf("forced colors: no rule for %s (the switch state would not show)", want)
 		}
@@ -251,6 +252,25 @@ func TestListboxHasOptions(t *testing.T) {
 		src := readSrc(t, p)
 		if strings.Contains(src, `role="listbox"`) && !strings.Contains(src, `role="option"`) {
 			t.Errorf(`%s: role="listbox" without role="option" children`, p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The fabric B orange is a fill/stroke colour (2.5:1 on white); text in fabric B uses --fabric-b-ink.
+func TestNoFabricBOrangeText(t *testing.T) {
+	bad := regexp.MustCompile(`(?:^|[;{\s])color:\s*(var\(--fabric-b\)|#e8902a|#b86610)`)
+	err := fs.WalkDir(os.DirFS("src"), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".css") {
+			return err
+		}
+		for i, line := range strings.Split(readSrc(t, p), "\n") {
+			if bad.MatchString(line) {
+				t.Errorf("%s:%d: fabric B orange as text (use var(--fabric-b-ink)): %s", p, i+1, strings.TrimSpace(line))
+			}
 		}
 		return nil
 	})
