@@ -12,6 +12,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -116,6 +117,9 @@ type Estate struct {
 	// PFGen2 makes PowerFlex systems answer like 5.x (Gen2, erasure coding,
 	// /dtapi metrics): "" none, "some" one in three (pflex-03, -06, ...), "all".
 	PFGen2 string
+	// PFESXi are the ESXi hosts that run the SDC of each PowerFlex system
+	// (system -> hosts, SDC id PFESXiSDCID(system, i)).
+	PFESXi [][]*Host
 
 	nextDev []int       // last device number per array
 	ocpDev  [][]*Device // cluster -> PV -> PowerMax device (placeOCP)
@@ -156,8 +160,14 @@ type dsInfo struct {
 	Name, NAA, Cluster string
 	Size               int64
 	Extents            []string // a VMFS on several devices: every one, head (NAA) first
-	NotSAN             string   // NFS or vSAN: what kuparashit gives instead of a device
+	NotSAN             string   // vSAN: what kuparashit gives instead of a device
+	NoNAA              string   // NFS: nfsEmpty (naa "") or nfsMissing (no naa key), as at the site
 }
+
+const (
+	nfsEmpty   = "empty"
+	nfsMissing = "missing"
+)
 
 // naa is a PowerMax device's NAA as ESXi shows it: 60000970, the 12-digit
 // serial, "53", then the 5-character device id in ASCII hex.
@@ -168,6 +178,10 @@ func naa(array, dev int) string {
 // PFSystemID and PFVolumeID are the ids PowerFlex system idx and its volume v report.
 func PFSystemID(idx int) string    { return fmt.Sprintf("7b2f7c3a%08x", idx+1) }
 func PFVolumeID(idx, v int) string { return fmt.Sprintf("4a1b%04x%08x", idx, v+1) }
+
+// PFESXiSDCID is the SDC id of the i-th ESXi host using PowerFlex system idx.
+// Each such host also sees the SDC's own size-0 device eui.<system id><SDC id>.
+func PFESXiSDCID(idx, i int) string { return fmt.Sprintf("e5c1%04x%08x", idx, i+1) }
 
 // Names that repeat across storage systems, as they do at the site: storage
 // group names across arrays, PowerFlex volume names across systems (and ONTAP
@@ -269,9 +283,11 @@ func New(s Scale, seed uint64) *Estate {
 	// Some PowerFlex volumes are datastores too; the SDC shows them as eui.<system><volume>.
 	// The first pfOnESXi/2 of them carry VMs, the rest are RDMs.
 	pfRDMs := map[string][]string{}
+	e.PFESXi = make([][]*Host, s.PowerFlex)
 	for p := 0; p < s.PowerFlex && len(clusters) > 0; p++ {
 		cl := clusters[(p*7)%len(clusters)]
 		hs := clusterHosts[cl]
+		e.PFESXi[p] = hs
 		for v := 0; v < pfOnESXi && v < s.PFVolumes; v++ {
 			id := "eui." + PFSystemID(p) + PFVolumeID(p, v)
 			clusterLUNs[cl] = append(clusterLUNs[cl], id)
@@ -430,14 +446,21 @@ func New(s Scale, seed uint64) *Estate {
 	for _, h := range e.Hosts {
 		h.LUNs = clusterLUNs[h.Cluster]
 	}
+	// The ESXi SDC's control device, as esxcli lists it on each SDC host
+	// (no volume: SANset must not make it a LUN).
+	for p, hs := range e.PFESXi {
+		for i, h := range hs {
+			h.LUNs = append(slices.Clip(h.LUNs), "eui."+PFSystemID(p)+PFESXiSDCID(p, i))
+		}
+	}
 	e.placeOCP()
 	return e
 }
 
 // oddDatastores adds, in the first cluster of vc01, the datastores that are
 // not one SAN device: a VMFS on two extents that a few VMs have a data
-// disk on, an NFS datastore (kuparashit "not found") some VMs live on, an
-// idle NFS export and a vSAN datastore with one VM's data disk. Draws no
+// disk on, an NFS datastore (naa "") some VMs live on, an idle NFS
+// datastore (no naa key) and a vSAN datastore with one VM's data disk. Draws no
 // random numbers; runs after the rest so other devices keep their ids.
 func (e *Estate) oddDatastores(clusters []string, clusterHosts map[string][]*Host, clusterLUNs map[string][]string) {
 	cl := ""
@@ -454,8 +477,9 @@ func (e *Estate) oddDatastores(clusters []string, clusterHosts map[string][]*Hos
 	head, ext := e.newDev(h.Array, 1<<40, "SG_"+cl), e.newDev(h.Array, 1<<40, "SG_"+cl)
 	clusterLUNs[cl] = append(clusterLUNs[cl], head.NAA, ext.NAA)
 	span := dsInfo{Name: cl + "-SPAN01", NAA: head.NAA, Extents: []string{head.NAA, ext.NAA}, Cluster: "DSC-" + cl, Size: 2 << 40}
-	nfs := dsInfo{Name: cl + "-NFS01", Cluster: "DSC-" + cl + "-NFS", NotSAN: "not found", Size: 8 << 40}
-	idle := dsInfo{Name: cl + "-NFS-ISO", Cluster: "DSC-" + cl + "-NFS", NotSAN: "10.20.0.11:/vol/" + strings.ToLower(cl) + "_iso", Size: 1 << 40}
+	// NFS as at the site: naa empty, or no naa key at all.
+	nfs := dsInfo{Name: cl + "-NFS01", Cluster: "DSC-" + cl + "-NFS", NoNAA: nfsEmpty, Size: 8 << 40}
+	idle := dsInfo{Name: cl + "-NFS-ISO", Cluster: "DSC-" + cl + "-NFS", NoNAA: nfsMissing, Size: 1 << 40}
 	vsan := dsInfo{Name: cl + "-VSAN", Cluster: "", NotSAN: "vsan:52" + PFSystemID(0), Size: 20 << 40}
 	e.DS[h.VC] = append(e.DS[h.VC], span, nfs, idle, vsan)
 	k := 0
@@ -661,7 +685,7 @@ type kupVM struct {
 }
 
 type kupDS struct {
-	NAA     any    `json:"naa"` // a device, a list (a VMFS on extents) or "not found" / an NFS export (no device)
+	NAA     any    `json:"naa,omitempty"` // a device, a list (a VMFS on extents), "" or absent (NFS), a vSAN id
 	Cluster string `json:"cluster"`
 	Size    int64  `json:"size"`
 	URL     string `json:"url"`
@@ -708,6 +732,10 @@ func (e *Estate) kupExports() map[string]*kupExport {
 				naa = d.Extents
 			case d.NotSAN != "":
 				naa = d.NotSAN
+			case d.NoNAA == nfsEmpty:
+				naa = ""
+			case d.NoNAA == nfsMissing:
+				naa = nil
 			}
 			get(vc).DS[d.Name] = ds{NAA: naa, Cluster: d.Cluster, Size: d.Size, URL: "https://" + vc + "/ds/" + d.Name}
 		}

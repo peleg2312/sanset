@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"regexp"
@@ -194,8 +195,8 @@ func (s *Server) loadHops(ctx context.Context, vi vmIndex, d *topology.VMDetail)
 		func() { wNow = try("max(avg_over_time(sanset_vm_write_latency_ms"+vm+"[15m]))", one) },
 		func() { rNow = try("max(avg_over_time(sanset_vm_read_latency_ms"+vm+"[15m]))", one) },
 		func() { peak = try("max(max_over_time(sanset_vm_write_latency_peak_ms"+vm+"[15m]))", one) },
-		func() { wIOPS = try("sum(avg_over_time(sanset_vm_write_iops"+vm+"[15m]))", one) },
-		func() { rIOPS = try("sum(avg_over_time(sanset_vm_read_iops"+vm+"[15m]))", one) },
+		func() { wIOPS = try("max(avg_over_time(sanset_vm_write_iops"+vm+"[15m]))", one) },
+		func() { rIOPS = try("max(avg_over_time(sanset_vm_read_iops"+vm+"[15m]))", one) },
 		func() { h.Volumes = s.volumeHealth(ctx, d.Paths, st, try) },
 	}
 	vmNorm := func(kind string, m map[string]float64, metric string, dst *map[string]float64) {
@@ -260,7 +261,7 @@ func (s *Server) loadHops(ctx context.Context, vi vmIndex, d *topology.VMDetail)
 				gNow = try("max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time"+sel+"[15m]))", arrayKey)
 			},
 			func() {
-				gIOPS = try("sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", arrayKey)
+				gIOPS = try("max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", arrayKey)
 			},
 			func() {
 				gRead = try("max by (array, id) (avg_over_time(sanset_powermax_storage_group_read_response_time"+sel+"[15m]))", arrayKey)
@@ -576,6 +577,10 @@ type Estate struct {
 	SlowCapped bool `json:",omitempty"`
 
 	slowKeys []string // vc/name of every slow VM (Slow keeps the first 200)
+	// objCause: every slow storage object under a root cause (rcOut.objCause),
+	// so "off normal" outside the open problems leaves all of them out, not
+	// only the first causeMembersMax a cause names.
+	objCause map[string]string
 }
 
 // What /api/estate sends at most (every page polls it each minute). The
@@ -668,6 +673,9 @@ func (s *Server) freshSig() string {
 		if a.Stale {
 			names = append(names, a.Type+"/"+a.Name)
 		}
+		for _, vc := range slices.Sorted(maps.Keys(a.LateVCs)) {
+			names = append(names, a.Type+"/"+a.Name+"/"+vc)
+		}
 	}
 	return strings.Join(names, ",")
 }
@@ -730,7 +738,7 @@ func (s *Server) keepLate(ctx context.Context, late map[string]time.Time, gNow, 
 			last[0], _ = s.instant(ctx, "max by (array, id) (last_over_time(sanset_powermax_storage_group_write_response_time"+sel+"["+lateWindow+"]))", key)
 		},
 		func() {
-			last[1], _ = s.instant(ctx, "sum by (array, id) (last_over_time(sanset_powermax_storage_group_host_ios"+sel+"["+lateWindow+"]))", key)
+			last[1], _ = s.instant(ctx, "max by (array, id) (last_over_time(sanset_powermax_storage_group_host_ios"+sel+"["+lateWindow+"]))", key)
 		},
 		func() {
 			last[2], _ = s.instant(ctx, "max by (array, id) (last_over_time(sanset_powermax_fe_director_percent_busy"+sel+"["+lateWindow+"]))", key)
@@ -787,7 +795,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		func() { stored, storedErr = s.storedNormals(ctx) },
 		func() { ss, ssErr = s.slowFor(t, true) },
 		func() {
-			gIOPS, iopsErr = s.instant(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))", gkey)
+			gIOPS, iopsErr = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))", gkey)
 		},
 		func() {
 			dirBusy, soft[0] = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_fe_director_percent_busy[15m]))", gkey)
@@ -939,6 +947,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		in.culprits = cong.Ports
 	}
 	rc := rootCauses(in)
+	e.objCause = rc.objCause
 	for arr, kind := range rc.arrays {
 		if a := arrays[arr]; a != nil {
 			a.Cause = kind
@@ -1095,10 +1104,10 @@ func (s *Server) loadVMStats(ctx context.Context, asked []string) (map[string]VM
 			rd, eRd = s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_read_latency_ms"+sel+"[15m]))", vmKeyOf)
 		},
 		func() {
-			wi, err1 = s.instant(ctx, "sum by (vc, vm) (avg_over_time(sanset_vm_write_iops"+sel+"[15m]))", vmKeyOf)
+			wi, err1 = s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_write_iops"+sel+"[15m]))", vmKeyOf)
 		},
 		func() {
-			ri, err2 = s.instant(ctx, "sum by (vc, vm) (avg_over_time(sanset_vm_read_iops"+sel+"[15m]))", vmKeyOf)
+			ri, err2 = s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_read_iops"+sel+"[15m]))", vmKeyOf)
 		},
 		// Normals: a failed read only leaves them out.
 		func() {
@@ -1202,7 +1211,7 @@ func (s *Server) groupStats(w http.ResponseWriter, r *http.Request) {
 			rd, e2 = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_read_response_time"+sel+"[15m]))", gk)
 		},
 		func() {
-			io, e3 = s.instant(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", gk)
+			io, e3 = s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios"+sel+"[15m]))", gk)
 		},
 		// Normals (the same 4-week median as the slow-VM causes): a failed read only leaves them out.
 		func() {
@@ -1243,4 +1252,61 @@ func (s *Server) groupStats(w http.ResponseWriter, r *http.Request) {
 	}
 	dressAll(out, r)
 	writeJSON(w, out)
+}
+
+// offElement is an off-normal object's incident element ("" for kinds that
+// have none): sg:array/sg, pfvol:system/volume, navol:cluster/svm/volume.
+func offElement(o OffNormal) string {
+	switch o.Kind {
+	case "sg":
+		return "sg:" + o.System + "/" + o.ID
+	case "pflex":
+		return "pfvol:" + o.System + "/" + o.ID
+	case "ontap":
+		return "navol:" + o.System + "/" + o.ID
+	}
+	return ""
+}
+
+// coveredSet reports whether a slow storage object (offElement) is already
+// under one of the estate's root causes: every one of them, not only the
+// members a cause names (at most causeMembersMax).
+func (e *Estate) coveredSet() func(el string) bool {
+	m := map[string]bool{}
+	for k := range e.objCause {
+		m[k] = true
+	}
+	for _, c := range e.Causes {
+		switch c.Kind {
+		case "director", "writepend", "srdf", "array":
+			for _, g := range c.Members {
+				m["sg:"+c.Array+"/"+g] = true
+			}
+		case "group":
+			m["sg:"+c.Array+"/"+c.Group] = true
+		case "pool":
+			for _, v := range c.Members {
+				m["pfvol:"+c.Array+"/"+v] = true
+			}
+		case "aggr":
+			for _, v := range c.Members {
+				m["navol:"+c.Array+"/"+v] = true
+			}
+		}
+	}
+	return func(el string) bool { return m[el] }
+}
+
+// outsideCauses is the off-normal objects no root cause covers, in the order
+// given, and how many there are.
+func outsideCauses(off []OffNormal, e *Estate) ([]OffNormal, int) {
+	covered := e.coveredSet()
+	var out []OffNormal
+	for _, o := range off {
+		if el := offElement(o); el != "" && covered(el) {
+			continue
+		}
+		out = append(out, o)
+	}
+	return out, len(out)
 }

@@ -163,8 +163,9 @@ func (r *Routes) Pick(q string) *VMClient {
 
 // harvestPrefixes are the ONTAP object names Harvest prefixes its metrics
 // with (lun_labels, volume_size, snapmirror_lag_time...). SANset's own
-// metrics all start with sanset_.
-var harvestPrefixes = []string{"lun_", "volume_", "aggr_", "namespace_", "qos_", "fcp_", "headroom_",
+// metrics all start with sanset_. fc_lif_ is SANset's own Harvest template
+// (fc_lif_labels, docs/sources.md): it lives where Harvest writes too.
+var harvestPrefixes = []string{"lun_", "volume_", "aggr_", "namespace_", "qos_", "fcp_", "fc_lif_", "iscsi_lif_", "nvmf_lif_", "headroom_",
 	"snapmirror_", "ems_", "node_", "lif_", "svm_", "cluster_", "nvme_lif_", "disk_", "environment_sensor_", "poller_", "metadata_"}
 
 // IsHarvestQuery reports whether a PromQL query reads a Harvest metric: a

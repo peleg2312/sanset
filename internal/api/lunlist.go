@@ -20,7 +20,7 @@ func (s *Server) groupMetric(key string) (map[string]float64, error) {
 		defer cancel()
 		gk := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
 		if key == "iops" {
-			return s.instant(ctx, "sum by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))", gk)
+			return s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))", gk)
 		}
 		return s.instant(ctx, "max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m]))", gk)
 	})

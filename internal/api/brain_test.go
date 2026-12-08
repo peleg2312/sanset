@@ -217,3 +217,44 @@ func TestBrainLiveKindsDoNotHang(t *testing.T) {
 type rtFunc func(*http.Request) (*http.Response, error)
 
 func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Test connection with a GitLab address typed on the screen and no token:
+// the saved token is sent only to the saved GitLab, never to another host.
+func TestBrainTestKeepsTokenHome(t *testing.T) {
+	var seen []string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("PRIVATE-TOKEN"))
+		http.Error(w, "no", http.StatusNotFound)
+	}))
+	defer srv.Close()
+	s, _ := settingsServer(t, "everyone")
+	rt := brain.NewRuntime(config.Brain{GitLabURL: "https://gitlab.corp.local", Project: "storage/brain-san"}, "test")
+	s.Brain = &BrainConf{Runtime: rt, Token: func() string { return "glpat-saved" }}
+	h := s.Handler()
+	test := func(url, token string) *httptest.ResponseRecorder {
+		b, _ := json.Marshal(map[string]any{"brain": map[string]any{"gitlab_url": url, "project": "storage/brain-san", "insecure_skip_verify": true}, "token": token})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/api/brain/test", strings.NewReader(string(b)))
+		req.Header.Set("Content-Type", "application/json")
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := test(srv.URL, ""); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "type the token") {
+		t.Fatalf("another host with the saved token: %d %s", rec.Code, rec.Body)
+	}
+	if len(seen) != 0 {
+		t.Fatalf("the other host was called: %q", seen)
+	}
+	// A token typed for the test may go to the typed address.
+	test(srv.URL, "glpat-typed")
+	if len(seen) == 0 || seen[0] != "glpat-typed" {
+		t.Fatalf("typed token: %q", seen)
+	}
+	// The saved GitLab itself still gets the saved token.
+	rt.Apply(config.Brain{GitLabURL: srv.URL, Project: "storage/brain-san", Insecure: true})
+	seen = nil
+	test(srv.URL, "")
+	if len(seen) == 0 || seen[0] != "glpat-saved" {
+		t.Fatalf("saved host, saved token: %q", seen)
+	}
+}

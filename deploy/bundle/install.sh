@@ -21,6 +21,8 @@
 #   ./install.sh agent                       install the upgrade agent on this node (run on every node,
 #                                            after k3s-node; NAMESPACE, RELEASE, AGENT_PORT if not
 #                                            sanset, sanset, 9440); also puts helm in /usr/local/bin
+#   NODES="ip ip ip" ./install.sh firewall   open the k3s ports and trust the pod/service networks
+#                                            and the nodes again (preflight does it; cluster re-runs it)
 #   ./install.sh agent-firewall              let only the nodes and the pod network reach the agent port
 #                                            again (after adding a node; agent does it too)
 #   ./install.sh upgrade [FILE]              upgrade to this bundle: sanset-upgrade apply FILE
@@ -81,17 +83,33 @@ k3s_config_add() {
   echo "$1" >> "$f"
 }
 
-# k3s_cluster_cidr [FILE]: the pod network(s) from k3s' config.yaml
+# k3s_cluster_cidr: the pod network(s) from k3s' config.yaml
 # (cluster-cidr: "a,b" or a list), one per line; 10.42.0.0/16 when not set.
-k3s_cluster_cidr() {
-  local f=${1:-${K3S_CONFIG:-/etc/rancher/k3s/config.yaml}} out=""
+k3s_cluster_cidr() { k3s_cidr cluster-cidr 10.42.0.0/16; }
+# k3s_service_cidr: the service network(s), 10.43.0.0/16 when not set.
+k3s_service_cidr() { k3s_cidr service-cidr 10.43.0.0/16; }
+
+# k3s_cidr KEY DEFAULT: a CIDR setting of k3s' config.yaml (K3S_CONFIG), one per line.
+k3s_cidr() {
+  local key=$1 def=$2 f=${K3S_CONFIG:-/etc/rancher/k3s/config.yaml} out=""
   if [ -f "$f" ]; then
-    out=$(awk '
-      /^cluster-cidr:/ { v=$0; sub(/^cluster-cidr:[ \t]*/, "", v); inlist=(v==""); if (!inlist) print v; next }
+    out=$(awk -v k="$key" '
+      index($0, k ":") == 1 { v=$0; sub(/^[^:]*:[ \t]*/, "", v); inlist=(v==""); if (!inlist) print v; next }
       inlist && /^[ \t]*-/ { v=$0; sub(/^[ \t]*-[ \t]*/, "", v); print v; next }
       { inlist=0 }' "$f" | tr -d "\"'" | tr ',' '\n' | sed 's/^[ \t]*//; s/[ \t]*$//; /^$/d')
   fi
-  if [ -n "$out" ]; then echo "$out"; else echo 10.42.0.0/16; fi
+  if [ -n "$out" ]; then echo "$out"; else echo "$def"; fi
+}
+
+# trusted_sources: what firewalld trusts on a node: the pod and service
+# networks, and the nodes (NODES="ip ip ip"). Node to node: a pod reached
+# through a NodePort or the virtual IP on another node arrives from the first
+# node's own address when flannel runs host-gw (plain routing, no VXLAN), and
+# firewalld does not forward that from its public zone.
+trusted_sources() {
+  k3s_cluster_cidr
+  k3s_service_cidr
+  tr -s ' ,' '\n' <<< "${NODES:-}" | sed '/^$/d'
 }
 
 # agent_node_ips: the IPs of every node (AGENT_NODE_IPS="ip ip ip" overrides),
@@ -140,6 +158,31 @@ agent_firewall() {
   echo "firewalld: $port/tcp open only to: $(sed 's/.*address="\([^"]*\)".*/\1/' <<< "$want" | tr '\n' ' ')"
 }
 
+# node_firewall: open what k3s needs between the nodes (firewalld or ufw):
+# API server, etcd, kubelet, flannel VXLAN, the NodePorts; trust the pod and
+# service networks and the other nodes (trusted_sources). Safe to run again.
+node_firewall() {
+  local tcp="6443 2379-2380 10250" p trusted
+  trusted=$(trusted_sources | tr '\n' ' ')
+  if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+    for p in $tcp $NODEPORTS; do firewall-cmd --permanent --add-port="$p/tcp" >/dev/null; done
+    firewall-cmd --permanent --add-port=8472/udp >/dev/null
+    for p in $trusted; do
+      firewall-cmd -q --permanent --zone=trusted --query-source="$p" ||
+        firewall-cmd --permanent --zone=trusted --add-source="$p" >/dev/null
+    done
+    firewall-cmd --reload >/dev/null
+    echo "preflight: firewalld opened $tcp $NODEPORTS/tcp, 8472/udp; trusted $trusted"
+  elif command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+    for p in $tcp $NODEPORTS; do ufw allow "${p/-/:}/tcp" >/dev/null; done
+    ufw allow 8472/udp >/dev/null
+    for p in $trusted; do ufw allow from "$p" >/dev/null; done
+    echo "preflight: ufw opened $tcp $NODEPORTS/tcp, 8472/udp; allowed $trusted"
+  else
+    echo "preflight: no active firewalld or ufw; make sure the network allows $tcp $NODEPORTS/tcp and 8472/udp between nodes"
+  fi
+}
+
 # preflight checks this node and opens what k3s needs. Read-only toward
 # everything but this node. SKIP_PREFLIGHT=1 skips it (not advised).
 preflight() {
@@ -169,24 +212,7 @@ unmanaged-devices=interface-name:cni0;interface-name:flannel.*
 NM
     systemctl reload NetworkManager 2>/dev/null || true
   fi
-  # Firewall: API server, etcd, kubelet, flannel VXLAN, the NodePorts; trust the pod and service networks.
-  local tcp="6443 2379-2380 10250" p
-  if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
-    for p in $tcp $NODEPORTS; do firewall-cmd --permanent --add-port="$p/tcp" >/dev/null; done
-    firewall-cmd --permanent --add-port=8472/udp >/dev/null
-    firewall-cmd --permanent --zone=trusted --add-source=10.42.0.0/16 >/dev/null
-    firewall-cmd --permanent --zone=trusted --add-source=10.43.0.0/16 >/dev/null
-    firewall-cmd --reload >/dev/null
-    echo "preflight: firewalld opened $tcp $NODEPORTS/tcp, 8472/udp; trusted 10.42.0.0/16, 10.43.0.0/16"
-  elif command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
-    for p in $tcp $NODEPORTS; do ufw allow "${p/-/:}/tcp" >/dev/null; done
-    ufw allow 8472/udp >/dev/null
-    ufw allow from 10.42.0.0/16 >/dev/null
-    ufw allow from 10.43.0.0/16 >/dev/null
-    echo "preflight: ufw opened $tcp $NODEPORTS/tcp, 8472/udp; allowed 10.42.0.0/16, 10.43.0.0/16"
-  else
-    echo "preflight: no active firewalld or ufw; make sure the network allows $tcp $NODEPORTS/tcp and 8472/udp between nodes"
-  fi
+  node_firewall
   # SELinux enforcing (RHEL, Rocky): k3s needs its policy, from the bundle.
   if command -v getenforce >/dev/null && [ "$(getenforce)" = Enforcing ]; then
     if ! rpm -q k3s-selinux >/dev/null 2>&1; then
@@ -352,6 +378,10 @@ case ${1:-} in
     systemctl enable --now sanset-upgrade-agent.service
     systemctl restart sanset-upgrade-agent.service
     echo "upgrade agent running on port $port (HTTPS); status: sanset-upgrade status"
+    ;;
+  firewall)
+    need_root
+    node_firewall
     ;;
   agent-firewall)
     need_root

@@ -1,0 +1,61 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// Fabric pages (switches, health, congestion, optics, replication, impact).
+// Routes live by area so parallel work on different pages does not edit one list (docs/dev-areas.md).
+func (s *Server) fabricRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/fabric/health", s.fabricHealth)
+	mux.HandleFunc("GET /api/fabric/congestion", s.congestion)
+	mux.HandleFunc("GET /api/fabric/optics", s.optics)
+	mux.HandleFunc("GET /api/replication", s.replication)
+	mux.HandleFunc("GET /api/fabric/switch-health", s.switchHealth)
+	mux.HandleFunc("GET /api/fabric", s.snapCached("fabric", func(ctx context.Context, t *topology.Snapshot) (any, error) {
+		sw, err := t.Switches(ctx)
+		if err != nil {
+			return nil, err
+		}
+		fis, err := t.FIs(ctx)
+		return map[string]any{"Switches": sw, "FIs": fis}, err
+	}))
+	mux.HandleFunc("GET /api/fabric/{switch}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		return t.SwitchPage(r.Context(), r.PathValue("switch"))
+	}))
+	mux.HandleFunc("GET /api/impact", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if !slices.Contains(topology.ImpactKinds, q.Get("kind")) {
+			writeErr(w, http.StatusBadRequest, errors.New("kind must be one of "+strings.Join(topology.ImpactKinds, ", ")))
+			return
+		}
+		if q.Get("value") == "" {
+			writeErr(w, http.StatusBadRequest, errors.New("value is required"))
+			return
+		}
+		s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+			im, err := s.impCache.get(t, q.Get("kind")+"|"+q.Get("value"), func() (*topology.Impact, error) {
+				// not the request's context: a cancelled first caller must not fail the requests waiting on it
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				return t.Impact(ctx, q.Get("kind"), q.Get("value"))
+			})
+			switch {
+			case topology.IsUnknown(err):
+				return nil, httpErr{http.StatusNotFound, err}
+			case topology.IsBadElement(err):
+				return nil, httpErr{http.StatusBadRequest, err}
+			case err != nil:
+				return nil, err
+			}
+			return impactPage(im, q.Get("cluster"), intParam(r, "access_offset", 0, 1<<30), intParam(r, "redundancy_offset", 0, 1<<30), intParam(r, "limit", 50, 500)), nil
+		})(w, r)
+	})
+}

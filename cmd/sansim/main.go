@@ -5,6 +5,7 @@
 //	sansim -dir /tmp/sansim [-scale full|small] [-day normal|bad] [-port 19000] [-fault kup-partial,empty-list,...] [-kup-shape a|b|c] [-kup-folder]
 //	SIM_PW=x sanset collector -config /tmp/sansim/config.yaml
 //	sansim backfill [-vm URL]   # 28 days of normal history (backfill.go)
+//	sansim metrics-save|metrics-load  # keep and restore a warmed run's metrics (snapshot.go, scripts/fullscale.sh)
 package main
 
 import (
@@ -40,6 +41,14 @@ func main() {
 		runBackfill(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "metrics-save" {
+		runMetricsSave(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "metrics-load" {
+		runMetricsLoad(os.Args[2:])
+		return
+	}
 	dir := flag.String("dir", "/tmp/sansim", "output folder")
 	scale := flag.String("scale", "full", "full or small")
 	port := flag.Int("port", 19000, "first port")
@@ -51,6 +60,8 @@ func main() {
 	kupShape := flag.String("kup-shape", "a", "shape of the fake kuparashit API's downloads: a (by vCenter), b (rows), c (by name); docs/kuparashit.md")
 	kupFolder := flag.Bool("kup-folder", false, "point the config at the kuparashit export folder instead of the fake kuparashit API")
 	meterAddr := flag.String("meter", "127.0.0.1:19099", "serve per-source request counts at this address (/load, /load?paths=1, POST /load/reset); empty: off")
+	apiListen := flag.String("api-listen", "127.0.0.1:18100", "the api's listen address in the written config")
+	colListen := flag.String("collector-listen", "127.0.0.1:18080", "the collector's listen address in the written config")
 	alerts := flag.String("alerts", "", "post Grafana webhook alerts here every 5 minutes on a bad day, e.g. http://127.0.0.1:18100/api/alerts/grafana (token in <dir>/grafana-webhook-token)")
 	faults := flag.String("fault", "", "partial outages, comma list: "+strings.Join(sim.FaultModes, ", ")+" (docs/simulation.md)")
 	flag.Parse()
@@ -158,10 +169,10 @@ func main() {
 	brainCfg, next := serveBrain(p, cert, meter, *dir, ca)
 	p = next
 	cfg := fmt.Sprintf(`# Written by sansim. Points SANset at the simulated estate.
-api: {listen: "127.0.0.1:18100", collector_url: "http://127.0.0.1:18080", snapshot_dir: %[1]s/api, vmauth_url: "%[2]s",
+api: {listen: "%[6]s", collector_url: "http://%[7]s", snapshot_dir: %[1]s/api, vmauth_url: "%[2]s",
   incidents: {webhook_token_file: %[1]s/grafana-webhook-token}}
 collector:
-  listen: "127.0.0.1:18080"
+  listen: "%[7]s"
   vmagent_url: "%[2]s/api/v1/import/prometheus"
   vmauth_url: "%[2]s"
   kuparashit_dir: %[4]s
@@ -173,7 +184,7 @@ metrics: {harvest: {same_db: true}}
 %[5]s
 sources:
 %[3]s
-`, *dir, *vm, strings.Join(srcs, "\n"), kupDir, brainCfg)
+`, *dir, *vm, strings.Join(srcs, "\n"), kupDir, brainCfg, *apiListen, *colListen)
 	must(os.WriteFile(filepath.Join(*dir, "config.yaml"), []byte(cfg), 0o644))
 	tok := filepath.Join(*dir, "grafana-webhook-token")
 	must(os.WriteFile(tok, []byte("sansim\n"), 0o600))

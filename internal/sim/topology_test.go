@@ -117,6 +117,27 @@ func TestSimTopologyCases(t *testing.T) {
 	if issues["rdm_no_hosts"] != len(e.StaleRDMs) || issues["lun_conflict"] != len(e.Conflicts) {
 		t.Errorf("issues %v: want %d stale RDMs and %d conflicts", issues, len(e.StaleRDMs), len(e.Conflicts))
 	}
+	// PowerFlex datastores are eui.<system id><volume id> and join their
+	// volume; the SDC's own device on each ESXi host is no LUN.
+	ds0 := "eui." + PFSystemID(0) + PFVolumeID(0, 0)
+	if d, err := snap.LUN(ctx, ds0); err != nil || d.PowerFlex == nil || d.Kind != "datastore" {
+		t.Errorf("PowerFlex datastore %s: %v %+v", ds0, err, d)
+	}
+	if len(e.PFESXi[0]) == 0 {
+		t.Fatal("no ESXi SDC hosts")
+	}
+	if _, err := snap.LUN(ctx, "eui."+PFSystemID(0)+PFESXiSDCID(0, 0)); err == nil {
+		t.Error("the SDC device is a LUN")
+	}
+	rc, err := snap.Reclaim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range rc.Items {
+		if strings.Contains(it.Ref, "e5c1") {
+			t.Errorf("SDC device on Reclaim: %+v", it)
+		}
+	}
 	// Volume 0 of every system is an ESXi datastore PowerFlex maps to no SDC.
 	if issues["powerflex_unmapped_in_use"] != s.PowerFlex {
 		t.Errorf("unmapped in use: %d, want %d", issues["powerflex_unmapped_in_use"], s.PowerFlex)
@@ -161,8 +182,8 @@ func TestSimTopologyCases(t *testing.T) {
 }
 
 // The small estate's vc01 has datastores that are not one SAN device: a
-// VMFS on two extents with VMs' data disks, NFS (one "not found", one an
-// export path) and vSAN. Through the real reader and builder: the second
+// VMFS on two extents with VMs' data disks, NFS (naa "" and no naa key,
+// as at the site) and vSAN. Through the real reader and builder: the second
 // extent is a datastore LUN in use, NFS/vSAN are no LUN, and VMs on NFS
 // have no blind path.
 func TestSimSpannedAndNFSDatastores(t *testing.T) {
