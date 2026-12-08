@@ -133,7 +133,10 @@ http://{{ include "sanset.name" . }}-vmauth:8427
       "enabled" (.Values.upgrade.enabled | default false)
       "agent_port" (int .Values.upgrade.agentPort)
       "token_file" "/etc/sanset/upgrade/token"
-      "status_configmap" (printf "%s-upgrade-status" $n)))
+      "status_configmap" (printf "%s-upgrade-status" $n))
+    "advisories" (dict
+      "keys_file" "/etc/sanset/advisory-keys/release.pub"
+      "configmap" (ternary (printf "%s-advisories" $n) "" .Values.api.settings.enabled)))
   "sources" (list)
   "metrics" (dict "harvest" (include "sanset.harvestRead" . | fromJson)) -}}
 {{- toYaml (mustMergeOverwrite $defaults (deepCopy .Values.config)) -}}
