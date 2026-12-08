@@ -102,6 +102,9 @@ lock_take() {
 			say "lock taken"
 			return 0
 		fi
+		if [ "$(lock_fetch)" = "$cur" ]; then # nobody else won: the push itself is refused
+			die "cannot push the lock branch merge-lock (this session may only push its own branch). Tell the coordinator; meanwhile merge with --dry-run checks and the GitHub API by hand, one thread at a time."
+		fi
 		sleep $((2 + RANDOM % 4)) # someone else won; look again
 	done
 }
