@@ -42,6 +42,28 @@ func TestSimPowerFlexPerType(t *testing.T) {
 	}
 }
 
+// A 3.6 system (idx 0, 3, ...) has no 4.x login: the collector falls back
+// to GET /api/login and reads it like the 4.6 ones.
+func TestSimPowerFlex36Login(t *testing.T) {
+	t.Setenv("SIM_PW", "x")
+	e := New(Small, 1)
+	for idx, want := range map[int]string{0: "3.x /api/login", 1: "4.x /rest/auth/login"} {
+		srv := httptest.NewServer(e.PowerFlex(idx))
+		src := config.Source{Name: "pf", Type: config.TypePowerFlex, URL: srv.URL, Username: "ro", PasswordEnv: "SIM_PW"}
+		src.Budget = config.Budget{MaxSessions: 2, MaxCallsPerSecond: 1000}
+		src.Interval.Duration = 5 * time.Minute
+		c, err := powerflex.New(src, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := c.Probe(context.Background(), time.Now())
+		srv.Close()
+		if r.Err != "" || r.Notes["auth"] != want || r.Notes["samples"] == "0" {
+			t.Fatalf("system %d: err %q notes %v", idx, r.Err, r.Notes)
+		}
+	}
+}
+
 // A 5.x system end to end: the collector finds Gen2, reads /dtapi only, and
 // the probe's checks all pass on the sim (which answers in the assumed units).
 func TestSimPowerFlexGen2(t *testing.T) {
