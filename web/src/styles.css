@@ -874,3 +874,11 @@ th button.on { color: var(--ink); font-weight: 600; }
 .ss-sel[data-all] .ss-pre { color: var(--ink-2); font-weight: 500; }
 .ss-sel[data-all] .ss-pre::after { content: none; }
 .ss-sel[data-on] { background: var(--sand-2); border-color: var(--ink-2); }
+
+/* Hub tabs: pages that share one menu entry (Performance, Fabric, What changed, Plan a change, Capacity) show
+   each other as tabs above the page (components/Layout.tsx HubTabs). */
+.hubtabs { display: flex; align-items: flex-end; gap: 2px 4px; flex-wrap: wrap; margin: -6px 0 14px; border-bottom: 1px solid var(--line); }
+.hubtabs-t { font: 600 11px Inter, sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 0 12px 10px 0; margin-right: 4px; }
+.hubtabs a { padding: 8px 12px 9px; color: var(--ink-2); text-decoration: none; font-size: 14px; border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 6px 6px 0 0; transition: color .15s, background-color .15s; }
+.hubtabs a:hover { color: var(--ink); background: var(--line-2); }
+.hubtabs a.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--sun-2, var(--critical)); }
