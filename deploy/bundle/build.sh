@@ -6,7 +6,8 @@
 #     sanset-<v>.tgz  the Helm chart, appVersion = image tag
 #     bin/sanset      the static binary: upgrade agent, sanset-upgrade, config check
 #     bin/helm        Helm (HELM_VERSION), so the site needs none
-#     install.sh, config.example.yaml, deploy.md, upgrades.md, VERSION, SHA256SUMS
+#     install.sh, cluster.sh (one-command 3-node install), cluster.env.example,
+#     site-values.example.yaml, config.example.yaml, deploy.md, upgrades.md, VERSION, SHA256SUMS
 #     sanset-upgrade-agent.service, upgrade-agent.yaml   the node agent (./install.sh agent)
 #     release.pub, release.json, release.sig   signature (docs/upgrades.md); only when signed
 #     grafana/       dashboards, alert rules and provisioning examples (docs/grafana.md)
@@ -85,6 +86,7 @@ printf '%s\n' "${images[@]}" > "$out/images.txt"
 "$HELM" package deploy/helm/sanset --version "$CHART_VERSION" --app-version "$VERSION" -d "$out"
 cp deploy/bundle/install.sh deploy/config.example.yaml docs/deploy.md docs/upgrade.md docs/upgrades.md docs/signin.md docs/grafana.md "$out/"
 cp deploy/bundle/sanset-upgrade-agent.service deploy/bundle/upgrade-agent.yaml "$out/"
+cp deploy/bundle/cluster.sh deploy/bundle/cluster.env.example deploy/bundle/site-values.example.yaml "$out/"
 cp -r deploy/grafana "$out/grafana"
 echo "$VERSION" > "$out/VERSION"
 [ -n "${SANSET_SIGNING_KEY:-}" ] && install -m 0644 "$SANSET_PUBLIC_KEY" "$out/release.pub"

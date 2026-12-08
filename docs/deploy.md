@@ -1,5 +1,71 @@
 # Deploying SANset (Helm + air-gap bundle)
 
+## Install the 3 nodes (one command)
+Plain-language picture of what runs where, the ports, the disk and what happens when a node dies:
+[SANset on 3 nodes](https://claude.ai/artifact/ETUeTm8cKHmhUQtT4PMM8W) (private page, also in the project), and
+[Layout on 3 nodes](#layout-on-3-nodes) below for the numbers.
+
+**What you need first**
+- 3 RHEL/Rocky 8 or 9 VMs: 16 vCPU, 32 GiB (fully reserved), one 600 GB disk on flash, DRS anti-affinity.
+  Each with its own lowercase hostname (`hostnamectl set-hostname sanset-01`), a static IP on the same subnet,
+  the clock synced to the site NTP (chronyd), swap off. With SELinux enforcing: `container-selinux` installed
+  from the site's RHEL repo. RHEL 8: switch to cgroup v2 (see the check output).
+- One free IP on that subnet for the UI (the virtual IP).
+- Root SSH from node 1 to nodes 2 and 3 (a key: `ssh-copy-id root@<node>`), or a sudo user, or no SSH at all
+  (`JOIN=manual`, below).
+- The bundle `sanset-bundle-<version>.tar.gz`, unpacked on node 1.
+
+**Install**
+```
+tar xzf sanset-bundle-<version>.tar.gz && cd sanset-bundle-<version>
+cp cluster.env.example cluster.env               # 3 node IPs (node 1 first), virtual IP, network card
+cp site-values.example.yaml site-values.yaml     # kuparashit folder, AD sign-in, ... (can be filled later)
+sudo ./install.sh check                          # optional: read-only checks of this node
+sudo ./install.sh cluster
+```
+`cluster` does, in order (each step prints what it does, and the whole run is safe to repeat):
+1. Checks the bundle (SHA256SUMS) and node 1: CPU, RAM, free disk, swap, NTP, cgroup v2, `/tmp` exec, hostname
+   (valid, unique, resolves), DNS server, default route, node IP and network card, SELinux packages, firewalld,
+   free ports (6443, 2379-2380, 10250, 9440, 30081, 30427). `FAIL` stops with the fix; `WARN` goes on.
+2. Over SSH: copies the bundle to nodes 2 and 3 (`/opt/sanset/`), runs the same checks there, and checks the
+   three hostnames differ and the clocks are within 2 s.
+3. Node 1: writes `/etc/rancher/k3s/config.yaml.d/50-sanset.yaml` (cluster token, node IP, kubelet reservations,
+   etcd snapshots every 6 h kept 7 days, traefik off), runs preflight (opens firewalld ports, NetworkManager,
+   SELinux policy), installs k3s with embedded etcd (`--cluster-init`) and kube-vip, loads the images, installs
+   the upgrade agent.
+4. Nodes 2 and 3, one after the other (etcd adds members one by one): the same, joining node 1.
+5. Helm: namespace, the credentials Secret (from `CREDENTIALS_DIR`, or empty for now), `helm upgrade --install`
+   with your values and the virtual IP.
+6. Waits until every pod runs (the api pods turn Ready after the collector's first topology).
+7. Prints the health summary (`sudo ./install.sh status` prints it again any time): nodes, etcd members, pods
+   per node, volumes, whether the UI answers on the virtual IP and the NodePort, the upgrade agent, and
+   `ALL GOOD` or a list of what to look at.
+
+The cluster token is made once on node 1 and kept in the drop-in (mode 0600); a second run reuses it, keeps k3s
+running (restarting a node, one at a time, only if its drop-in changed) and runs `helm upgrade`.
+
+**No SSH between the nodes:** `JOIN=manual` in `cluster.env`. `cluster` sets up node 1, then prints one line
+to paste on node 2 and then node 3 (inside a copy of the bundle there) and waits for both:
+```
+sudo env NODES='10.10.20.11 10.10.20.12 10.10.20.13' VIP_INTERFACE=ens192 ... SANSET_TOKEN=... \
+  SANSET_SERVER=https://10.10.20.11:6443 ./install.sh node join
+```
+It holds the cluster token: paste it, do not save it.
+
+**Credentials.** Put one file per password in a folder (file name = Secret key: `aria-1`, `unisphere-1`,
+`harvest-credentials.yaml`, ...), set `CREDENTIALS_DIR` to it and run `cluster` again; it updates the Secret
+`sanset-credentials`. Sources can also be added on Settings > Sources afterwards.
+
+**Lab or smaller VMs:** `CPU_MIN`, `MEM_MIN_GIB`, `DISK_MIN_GB` in `cluster.env` lower the hard limits;
+`NODES` with one IP makes a one-node lab (no redundancy).
+
+Tested in the cloud sandbox on 3 systemd containers (Ubuntu, no SELinux or firewalld there): checks, SSH copy,
+k3s with embedded etcd on 3 members, both joins, image import, agents, Helm install and upgrade, summary,
+re-run and one node stopped (API keeps working on 2 of 3). Pods themselves cannot start in that sandbox (its
+kernel refuses `oom_score_adj`), and SELinux, firewalld and kube-vip on real RHEL are first tried on site.
+
+The single steps it runs are still there for doing it by hand: [Air-gap bundle](#air-gap-bundle).
+
 ## What runs
 | Component | Kind | Replicas | Storage | Notes |
 |---|---|---|---|---|
@@ -131,7 +197,7 @@ the api's CPU limit stops it from taking the whole node.
 **Reaching the UI: a virtual IP.** Users open `http://<virtual IP>/`. kube-vip (in the bundle, ARP mode, one
 small pod per node) holds the address on one node and moves it to another within a few seconds when that node
 goes down, so nobody changes bookmarks. It needs one free IP on the nodes' subnet and nothing else: no BGP, no
-external load balancer. Set it up with `VIP_INTERFACE=<nic> ./install.sh k3s-node ...` on every node (this also
+external load balancer. `./install.sh cluster` sets it up from `VIP` and `VIP_INTERFACE` in `cluster.env`; by hand: `VIP_INTERFACE=<nic> ./install.sh k3s-node ...` on every node (this also
 turns off k3s' built-in service load balancer, which kube-vip replaces) and `api.service.virtualIP: <ip>` in the
 values. `http://<any node IP>:30081` keeps working as a fallback. A site ingress or F5 in front works too
 (`api.ingress`), but the virtual IP needs nothing outside the cluster. Without either, users must switch to
@@ -158,7 +224,8 @@ Two nodes down: etcd loses quorum. Running pods keep serving, nothing can be res
 - Swap off (`swapoff -a`, and remove it from `/etc/fstab`). Full RAM reservation (already) means no ballooning.
   Time synced to the site's NTP (Leases and sample timestamps depend on it): chronyd on the site NTP servers, and
   VMware Tools periodic time sync off on these VMs (`vmware-toolbox-cmd timesync disable`) so the two never fight.
-- `/etc/rancher/k3s/config.yaml` before `./install.sh k3s-node`:
+- k3s settings (`./install.sh cluster` writes them for you in `/etc/rancher/k3s/config.yaml.d/50-sanset.yaml`;
+  by hand, put them in `/etc/rancher/k3s/config.yaml` before `./install.sh k3s-node`):
   ```yaml
   kubelet-arg:
     - system-reserved=cpu=1,memory=2Gi,ephemeral-storage=10Gi
@@ -388,7 +455,7 @@ rsync -a /var/lib/rancher/k3s/server/db/snapshots/ backup01:/backup/sanset-etcd/
 ```
 Also keep `/var/lib/rancher/k3s/server/token`: a restore needs it.
 
-**One node lost:** the other two keep quorum; reinstall the node and join it again (`k3s-node --server ...`).
+**One node lost:** the other two keep quorum. Reinstall the VM with the same IP and hostname, then on node 1 run `sudo ./install.sh cluster` again: it joins the new node and leaves the others as they are (first `k3s kubectl delete node <name>` for the dead node and `ssh-keygen -R <ip>` on node 1, since the new VM has a new SSH host key; if node 1 itself was lost, put a surviving node's IP first in `NODES` and run it there).
 **Two nodes lost:** etcd has no quorum and the API stops. On the surviving node:
 ```
 sudo systemctl stop k3s
