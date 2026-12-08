@@ -423,10 +423,10 @@ func capacity() dashboard {
 	l.add(12, 8, ts("Growth per day, top 10", "", "bytes",
 		q(`topk_max(10, sanset_capacity_growth_bytes_per_day)`, "{{array}} {{pool}}")))
 	l.add(12, 8, ts("PowerMax SRP used", "", "bytes",
-		q(`sanset_powermax_srp_used_bytes`, "used {{array}} {{id}}"),
-		q(`sanset_powermax_srp_capacity_bytes`, "capacity {{array}} {{id}}")))
+		q(`sanset_powermax_srp_used_bytes`, "used {{array}} {{srp}}"),
+		q(`sanset_powermax_srp_capacity_bytes`, "capacity {{array}} {{srp}}")))
 	l.add(12, 8, ts("PowerMax SRP subscribed", "Thin provisioning: subscribed over usable.", "percentunit",
-		q(`sanset_powermax_srp_subscribed_bytes / sanset_powermax_srp_capacity_bytes`, "{{array}} {{id}}")))
+		q(`sanset_powermax_srp_subscribed_bytes / sanset_powermax_srp_capacity_bytes`, "{{array}} {{srp}}")))
 	l.add(12, 8, ts("PowerFlex pools used", "", "percentunit",
 		q(`sanset_powerflex_pool_used_bytes / sanset_powerflex_pool_capacity_bytes`, "{{system}} {{pool}}")))
 	l.add(12, 8, ts("OpenShift volumes", "Persistent volumes per cluster and backend.", "short",
