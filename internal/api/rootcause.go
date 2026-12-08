@@ -6,6 +6,9 @@ package api
 //
 //   - a PowerMax array whose front-end directors are past their "bad" % busy
 //     (every slow group zoned to such a director),
+//   - a PowerMax array whose cache write pending is past its "bad" % (its slow
+//     groups whose writes are slow and reads are not; writepend.go),
+//   - an SRDF/S RDF group whose write time is high (its slow write-only groups),
 //   - a PowerFlex pool (rebuilding or not),
 //   - an ONTAP aggregate,
 //   - slow-drain or over-used switch ports facing hosts,
@@ -17,6 +20,7 @@ package api
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -46,6 +50,36 @@ type rcIn struct {
 	culprits      []CongestedPort
 	slow          []string // slow VM keys, slowest first
 	dirBad        float64
+	// Write-only slowness (writepend.go): group read now (array/sg), array
+	// cache write pending %, each group's synchronous RDF group (array/sg)
+	// and the RDF groups' SRDF/S write time (array/rdf_group).
+	gRead map[string]float64
+	wp    map[string]float64
+	sync  map[string]rdfSync
+	rdfs  map[string]float64
+}
+
+// rdfSync is a storage group's SRDF/S (or Metro) RDF group.
+type rdfSync struct{ Group, Remote string }
+
+// writeOnly: the group's reads are reported and under the slow line, so
+// only its writes wait (no read baseline is kept estate-wide; the VM
+// diagnosis has one).
+func (in *rcIn) writeOnly(k string) bool {
+	r, ok := in.gRead[k]
+	return ok && r < lim().SlowMs
+}
+
+// srdfSlow: the group's SRDF/S write time is at least 1 ms and half its
+// write response (the diagnosis rule without the 28-day normal).
+func (in *rcIn) srdfSlow(k string) (rdfSync, float64, bool) {
+	s, ok := in.sync[k]
+	if !ok {
+		return s, 0, false
+	}
+	arr, _, _ := strings.Cut(k, "/")
+	t, ok := in.rdfs[arr+"/"+s.Group]
+	return s, t, ok && t >= 1 && t >= 0.5*in.gNow[k]
 }
 
 // rcOut: the causes and each slow VM's cause key.
@@ -82,6 +116,13 @@ func rootCauses(in rcIn) *rcOut {
 		return &c
 	}
 	groupCause := map[string]string{} // array/sg -> cause key
+	// setArr keeps an array's worst cause kind: director, writepend, srdf, array, group.
+	rank := map[string]int{"director": 5, "writepend": 4, "srdf": 3, "array": 2, "group": 1}
+	setArr := func(arr, kind string) {
+		if rank[kind] > rank[out.arrays[arr]] {
+			out.arrays[arr] = kind
+		}
+	}
 	// PowerMax: groups zoned to a busy director, then lone groups.
 	lone := map[string][]string{}
 	busyDirs := map[string]map[string]float64{} // array -> director -> % busy
@@ -105,6 +146,26 @@ func rootCauses(in rcIn) *rcOut {
 			groupCause[k] = "director:" + arr
 			continue
 		}
+		if in.writeOnly(k) {
+			if p, ok := in.wp[arr]; ok && p >= wpBad {
+				c := cause("writepend:"+arr, Cause{Kind: "writepend", Platform: "powermax", Array: arr})
+				v := round2(p)
+				c.Pending = &v
+				groupCause[k] = c.Key
+				setArr(arr, "writepend")
+				continue
+			}
+			if s, rt, ok := in.srdfSlow(k); ok {
+				c := cause("srdf:"+arr+"/"+s.Group, Cause{Kind: "srdf", Platform: "powermax", Array: arr, Group: s.Group, Remote: s.Remote})
+				if c.RDFTime == nil || rt > *c.RDFTime {
+					v := round2(rt)
+					c.RDFTime = &v
+				}
+				groupCause[k] = c.Key
+				setArr(arr, "srdf")
+				continue
+			}
+		}
 		lone[arr] = append(lone[arr], g)
 	}
 	for arr, dirs := range busyDirs {
@@ -117,7 +178,7 @@ func rootCauses(in rcIn) *rcOut {
 			}
 		}
 		slices.SortFunc(c.Items, func(a, b string) int { return cmp.Or(cmp.Compare(dirs[b], dirs[a]), cmp.Compare(a, b)) })
-		out.arrays[arr] = "director"
+		setArr(arr, "director")
 	}
 	for arr, gs := range lone {
 		if len(gs) >= loneGroupsArray {
@@ -125,9 +186,7 @@ func rootCauses(in rcIn) *rcOut {
 			for _, g := range gs {
 				groupCause[arr+"/"+g] = "array:" + arr
 			}
-			if out.arrays[arr] == "" {
-				out.arrays[arr] = "array"
-			}
+			setArr(arr, "array")
 			continue
 		}
 		for _, g := range gs {
@@ -135,9 +194,7 @@ func rootCauses(in rcIn) *rcOut {
 			cause("group:"+k, Cause{Kind: "group", Platform: "powermax", Array: arr, Group: g})
 			groupCause[k] = "group:" + k
 		}
-		if out.arrays[arr] == "" {
-			out.arrays[arr] = "group"
-		}
+		setArr(arr, "group")
 	}
 	for k, ck := range groupCause {
 		_, g, _ := strings.Cut(k, "/")
@@ -300,6 +357,14 @@ func causeText(c Cause) string {
 		return "busy FE directors on PowerMax " + c.Array
 	case "array":
 		return "slow storage groups on PowerMax " + c.Array
+	case "writepend":
+		return fmt.Sprintf("PowerMax %s cache write pending %s, writes slow", c.Array, pctText(c.Pending))
+	case "srdf":
+		t := "SRDF/S RDF group " + c.Group + " on PowerMax " + c.Array
+		if c.Remote != "" {
+			t += " to " + c.Remote
+		}
+		return t + fmt.Sprintf(", remote write time %s", msText(c.RDFTime))
 	case "group":
 		return "storage group " + c.Group + " on " + c.Array
 	case "pool":

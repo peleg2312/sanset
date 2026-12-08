@@ -147,6 +147,8 @@ func TestSettingsWritesNeedAdminAndSameOrigin(t *testing.T) {
 		{"form post, old browser (no Sec-Fetch)", "POST", "/api/settings/metrics/test", "text/plain", "", 415},
 		{"form post to the assistant", "POST", "/api/ai/ask", "application/x-www-form-urlencoded", "", 415},
 		{"cross-site delete", "DELETE", "/api/settings/thresholds?version=x", "", "cross-site", 403},
+		{"multipart form", "POST", "/api/settings/metrics/test", "multipart/form-data; boundary=x", "", 415},
+		{"a typeless blob", "POST", "/api/settings/metrics/test", "", "", 415},
 		{"the UI itself", "POST", "/api/settings/metrics/test", "application/json; charset=utf-8", "same-origin", 200},
 	} {
 		if got := do(tc.method, tc.path, admin, tc.ctype, tc.site, `{"live":{}}`); got != tc.want {

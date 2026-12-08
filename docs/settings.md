@@ -13,7 +13,7 @@ how it judges what it reads.
 | Sign-in | AD URLs, domain, allowed group, admin group, base DN, CA, StartTLS. Save needs a test sign-in by a new admin (docs/signin.md) | Within a minute, no restart |
 | AI gateway | Gateway URL, model, key header (the key file stays in config.yaml) | After the api pods restart |
 | Metrics database | External VictoriaMetrics URL (empty = built-in), Harvest exporters or Harvest's own database | Live, within a minute |
-| System | Read only: session length, metrics URLs, topology source, MCP, where settings are saved | Change in Helm values |
+| System | Version and upgrades: installed and previous version, upload an upgrade file and watch its steps, roll back, the last 30 upgrades (admins). Read only below it: session length, metrics URLs, topology source, MCP, where settings are saved | Upgrades: at once, no downtime. The rest: in Helm values |
 | History | The last 30 changes, who and what | |
 
 ## Metrics database
@@ -23,15 +23,42 @@ Live, no helm. "Test connection" must pass before save (the api tests again on s
 - **No URL** (default): the built-in VictoriaMetrics on the 3 nodes. Nothing to set.
 - **External URL** (base, e.g. `http://vm01:8428`): the api reads from it. The collector also writes to it
   (`/api/v1/import/prometheus`), best effort with retry; the 5-minute re-emit fills gaps. The built-in keeps
-  getting every write, so going back is safe.
+  getting every write, so going back is safe. The test reads the oldest `sanset_` sample of the last 28 days.
+  Under 3 days of history it warns ("normal" needs 3 days; slow-VM checks use the plain ms limit until then).
+  A warning does not block; the screen asks to confirm it before Save.
 - **Harvest, exporters** (`host:port` list): the active collector scrapes each `/metrics` once a minute
   (GET only, two at a time) and pushes with `job="harvest"`, `instance=host:port`, Harvest's labels kept.
+  An exporter with no `lun_labels` yet passes with a warning: Harvest's Rest poller runs hourly.
 - **Harvest, its database** (query URL): every Harvest query (`lun_*`, `volume_*`, `aggr_*`, `qos_*`,
-  `snapmirror_*`...) is read there. Read only: SANset never writes to it. The test counts `lun_labels`.
+  `snapmirror_*`...) is read there. Read only: SANset never writes to it. The test counts `lun_labels`;
+  0 fails the test and the save ("No NetApp LUNs found in this database. Is it Harvest's?").
+  Routing looks at metric names only. Label names (in `{...}`, `by (...)`, `on (...)`, `group_left (...)`)
+  do not count. A query that reads any `sanset_` metric always stays on SANset's database.
 - Password or token: name a key of the credentials Secret (mounted at `secrets_dir`). Never stored in the
   ConfigMap. A key that is not mounted fails the test. A secret typed on the screen is used for the test only.
 - No Prometheus option as SANset's store (docs/deploy.md).
 - The overlay key is `metrics`. An old `metrics_db` plan still parses and is ignored.
+
+## Upgrades
+
+Settings > System shows the installed version and takes the release's upgrade file
+(`sanset-bundle-<version>.tar.gz`). The api only streams the file (up to 8 GiB) to the upgrade agent on its own
+node and reads the status ConfigMap the agents write; the agent checks the signature and runs the steps, which
+the screen shows live. Upload and rollback are for the same people who may change settings. Every upload and
+rollback is logged with the user. Or on any node: `sudo sanset-upgrade apply <file>`. How it works:
+docs/upgrades.md.
+
+    api:
+      upgrade:
+        enabled: true                            # the chart sets these
+        status_configmap: sanset-upgrade-status  # <release>-upgrade-status; empty: ask the agent
+        agent_port: 9440                         # default
+        token_file: /etc/sanset/upgrade/token    # default; the <release>-upgrade Secret
+        host_ip_env: HOST_IP                     # default; the node's IP (status.hostIP)
+
+`GET /api/version` (and the `/healthz` body) says the binary's version, the topology schema it reads and the
+schema of the loaded snapshot. The demos (browser and `sanset-demo`, `upgrade: {demo: true}`) make up a history
+and run any upload, or "Try a sample upgrade", through the steps in about 20 seconds.
 
 ## Who can change settings
 

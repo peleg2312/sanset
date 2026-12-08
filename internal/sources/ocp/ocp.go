@@ -372,10 +372,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		var inv *Inventory
 		if inv, err = col.c.ReadInventory(ctx, now); err == nil && col.allow(inv) {
 			col.inv, col.invAt = inv, now
+			// Saved on every read, so the file's collected time is the last
+			// successful read: topology treats an old file as not read.
+			// The build key ignores collected, so this costs no rebuild.
+			if col.Dir != "" {
+				err = inv.Save(col.Dir)
+			}
 			if h := inv.Hash(); h != col.lastHash {
-				if col.Dir != "" {
-					err = inv.Save(col.Dir)
-				}
 				col.lastHash, r.Inventory = h, inv
 			}
 		}

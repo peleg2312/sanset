@@ -133,8 +133,8 @@ allowed, as AD allows it.
 - `/healthz`, `/metrics` and the UI files stay open; every `/api/` call needs a
   session (a test walks every route). Every change (POST, PUT, DELETE) must
   come from SANset's own page: a request another web site's page sends
-  (`Sec-Fetch-Site: same-site` or `cross-site`) is refused, and a body must be
-  JSON. SameSite=Strict alone does not stop a page on another intranet host
+  (`Sec-Fetch-Site: same-site` or `cross-site`) is refused, and a form body
+  (urlencoded, multipart, text/plain, or no type) is refused. SameSite=Strict alone does not stop a page on another intranet host
   of the same domain. The vmauth NodePort for Grafana is separate and has no sign-in.
 - Without `ldap_urls` there is no sign-in until someone sets it in Settings;
   the api logs a warning at start.
