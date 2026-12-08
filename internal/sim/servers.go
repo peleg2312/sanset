@@ -1025,6 +1025,15 @@ func (e *Estate) UCSCentral() http.Handler {
 						}
 					}
 				}
+			case "fabricFcSanPcEp": // every FC uplink in one SAN port-channel per FI (10 on A, 20 on B)
+				for d := 0; d < e.Scale.UCSDomains; d++ {
+					for i, side := range []string{"A", "B"} {
+						for p := 1; p <= 4; p++ {
+							fmt.Fprintf(&b, `<fabricFcSanPcEp dn="compute/sys-%d/fabric/san/%s/pc-%d/ep-slot-1-port-%d" slotId="1" portId="%d" switchId="%s"/>`,
+								1001+d, side, 10*(i+1), p, p, side)
+						}
+					}
+				}
 			}
 			b.WriteString(`</outConfigs></configResolveClass>`)
 			w.Write(b.Bytes())

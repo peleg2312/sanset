@@ -46,6 +46,9 @@ CREATE TABLE sites (name TEXT PRIMARY KEY, ord INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE object_sites (kind TEXT NOT NULL, name TEXT NOT NULL, site TEXT NOT NULL, how TEXT NOT NULL,
   PRIMARY KEY (kind, name)) WITHOUT ROWID;
 CREATE INDEX object_sites_site ON object_sites(site, kind);
+-- Every object that can carry a site and the source it came from, for the
+-- Settings > Sites preview (what a new pattern or source site would move).
+CREATE TABLE site_objects (kind TEXT NOT NULL, name TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY (kind, name)) WITHOUT ROWID;
 `
 
 // siteObj is one object to place: its kind, name and source.
@@ -155,6 +158,9 @@ func (w *writer) pairs(order map[string]int, q string) map[string]string {
 func addSites(w *writer, exports []*kuparashit.Export, in Inputs) {
 	w.exec("ALTER TABLE vcenters ADD COLUMN site TEXT NOT NULL DEFAULT ''")
 	w.exec("ALTER TABLE luns ADD COLUMN site TEXT NOT NULL DEFAULT ''")
+	for _, o := range siteObjects(w, exports, in) { // also with no sites yet: the first preview needs them
+		w.exec("INSERT OR IGNORE INTO site_objects(kind,name,source) VALUES(?,?,?)", o.kind, o.name, o.source)
+	}
 	if in.Sites == nil || len(in.Sites.Names()) == 0 {
 		return
 	}
@@ -186,7 +192,13 @@ UNION SELECT o.lun_id, 'ontap', o.cluster FROM ontap_luns o WHERE o.lun_id IS NO
 	// pass over host_links (1.3M rows at full scale) serves both.
 	inferStorage(w, order, lunSys, set)
 	syncVC()
-	// 4. A switch: where the hosts that log in on it are.
+	// 4. A switch: the site its fabric was built with (switchSites), else
+	// where the hosts that log in on it are.
+	for _, r := range w.strs("SELECT name || char(0) || site FROM switches WHERE site <> ''") {
+		name, site, _ := strings.Cut(r, "\x00")
+		set(SiteSwitch, name, site, SiteHowUsed)
+	}
+	// A switch no site was given: where the hosts that log in on it are.
 	for sw, site := range w.pairs(order, `SELECT l.switch, c.site, count(DISTINCT h.id) FROM fabric_logins l
 JOIN hbas b ON b.wwpn = l.wwpn JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id
 WHERE c.site <> '' AND l.switch NOT IN (SELECT name FROM object_sites WHERE kind = 'switch') GROUP BY l.switch, c.site`) {
@@ -546,4 +558,89 @@ func (s *Snapshot) SummaryAt(ctx context.Context, site string) (*Summary, error)
 	s.db.QueryRowContext(ctx, "SELECT count(*) FROM luns WHERE rdm_no_hosts = 1 AND site = ?", site).Scan(&stale)
 	out.LUNsByKind["stale_rdm"] = stale
 	return &out, err
+}
+
+// fabricDom names one fabric: its letter, after its site when sites are set
+// ("maof/A"). Each site has its own fabrics A and B (Gilad, 2026-12-08).
+func fabricDom(site, fabric string) string {
+	if site == "" {
+		return fabric
+	}
+	return site + "/" + fabric
+}
+
+// switchSites gives each switch its site before the fabric is built, so
+// zones, FCIDs and aliases resolve inside one site's fabric: the config rule
+// (a name pattern or the MDS source's site), else the site most of the hosts
+// logged in on it are at by their vCenter's rule. A switch neither gives
+// stays "" (one fabric per letter, as without sites).
+func switchSites(in Inputs, hostWWPNs map[int64][]string, hostName map[int64]Ref) map[string]string {
+	out := map[string]string{}
+	if in.Sites == nil || len(in.Sites.Names()) == 0 {
+		return out
+	}
+	order := map[string]int{}
+	for i, n := range in.Sites.Names() {
+		order[n] = i
+	}
+	wwpnSite := map[string]string{}
+	vcSite := map[string]string{}
+	for id, ws := range hostWWPNs {
+		vc := hostName[id].VC
+		site, ok := vcSite[vc]
+		if !ok {
+			site = in.Sites.Of(vc, in.VCSource)
+			vcSite[vc] = site
+		}
+		if site == "" {
+			continue
+		}
+		for _, w := range ws {
+			wwpnSite[w] = site
+		}
+	}
+	for _, inv := range in.Fabric {
+		if s := in.Sites.Of(inv.Switch, inv.Switch); s != "" {
+			out[inv.Switch] = s
+			continue
+		}
+		n := map[string]int{}
+		for _, l := range inv.Logins {
+			if s := wwpnSite[l.WWPN]; s != "" {
+				n[s]++
+			}
+		}
+		best := ""
+		for s, c := range n {
+			if best == "" || c > n[best] || (c == n[best] && order[s] < order[best]) {
+				best = s
+			}
+		}
+		if best != "" {
+			out[inv.Switch] = best
+		}
+	}
+	return out
+}
+
+// SiteObject is one object that can carry a site: where it came from, and
+// the site it has now (How: config, used, or "" for none).
+type SiteObject struct{ Kind, Name, Source, Site, How string }
+
+// SiteObjects lists every such object, for the Settings > Sites preview.
+func (s *Snapshot) SiteObjects(ctx context.Context) ([]SiteObject, error) {
+	out := []SiteObject{}
+	if !s.hasTable(ctx, "site_objects") {
+		return out, nil
+	}
+	err := s.each(ctx, `SELECT o.kind, o.name, o.source, COALESCE(x.site,''), COALESCE(x.how,'') FROM site_objects o
+LEFT JOIN object_sites x ON x.kind = o.kind AND x.name = o.name ORDER BY o.kind, o.name`, func(rs *sql.Rows) error {
+		var o SiteObject
+		if err := rs.Scan(&o.Kind, &o.Name, &o.Source, &o.Site, &o.How); err != nil {
+			return err
+		}
+		out = append(out, o)
+		return nil
+	})
+	return out, err
 }

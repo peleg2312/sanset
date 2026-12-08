@@ -331,6 +331,8 @@ type FabricSymmetry struct {
 	HostsOneFabric  int            // hosts whose logged-in HBAs are all on one fabric
 	HBAsNotLoggedIn int            // host HBAs logged in nowhere
 	Zones           map[string]int // active zones per fabric
+	// SiteZones: active zones per site's fabric ("maof/A"), when sites are set.
+	SiteZones map[string]int `json:",omitempty"`
 }
 
 // Symmetry returns the A/B balance of the fabric.
@@ -343,18 +345,24 @@ GROUP BY b.host_id HAVING count(DISTINCT w.fabric) = 1)`).Scan(&f.HostsOneFabric
 	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM hbas b WHERE NOT EXISTS (SELECT 1 FROM wwpn_hop w WHERE w.wwpn = b.wwpn)`).Scan(&f.HBAsNotLoggedIn); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT fabric, count(*) FROM zones GROUP BY fabric")
+	rows, err := s.db.QueryContext(ctx, "SELECT site, fabric, count(*) FROM zones GROUP BY site, fabric")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var k string
+		var site, k string
 		var n int
-		if err := rows.Scan(&k, &n); err != nil {
+		if err := rows.Scan(&site, &k, &n); err != nil {
 			return nil, err
 		}
-		f.Zones[k] = n
+		f.Zones[k] += n
+		if site != "" {
+			if f.SiteZones == nil {
+				f.SiteZones = map[string]int{}
+			}
+			f.SiteZones[fabricDom(site, k)] = n
+		}
 	}
 	return f, rows.Err()
 }

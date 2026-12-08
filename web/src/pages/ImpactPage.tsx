@@ -1,3 +1,4 @@
+import { fabricName, fabricValue } from "../site";
 import { Link, useSearchParams } from "react-router-dom";
 import { useEffect, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -30,7 +31,7 @@ function unknownWhy(why: string | undefined, kind: string): string {
 function normalise(kind: string, v: string): string {
   v = v.trim();
   if (kind === "port" || kind === "host" || kind === "fi" || kind === "arrayport" || kind === "director" || kind === "sds" || kind === "pfpd" || kind === "pfpool") v = v.replace(/\s+/, "/");
-  if (kind === "fabric") v = v.toUpperCase();
+  if (kind === "fabric") { const i = v.lastIndexOf("/"); v = v.slice(0, i + 1) + v.slice(i + 1).toUpperCase(); }
   return v;
 }
 
@@ -65,7 +66,7 @@ function HostResolve({ name, onPick }: { name: string; onPick: (ref: string) => 
 
 function title(kind: string, value: string): string {
   switch (kind) {
-    case "fabric": return `If fabric ${value} goes down`;
+    case "fabric": return `If fabric ${fabricName(value)} goes down`;
     case "fi": return `If FI ${value} reboots`;
     case "port": return `If port ${value} goes down`;
     case "host": return `If host ${value.split("/").pop()} goes down`;
@@ -156,7 +157,7 @@ export function ImpactPage() {
   const suggest: Record<string, string[]> = {
     switch: (fab.data?.Switches ?? []).map((s) => s.Name),
     fi: (fab.data?.FIs ?? []).map((f) => `${f.Domain}/${f.Side}`),
-    fabric: ["A", "B"],
+    fabric: [fabricValue("A"), fabricValue("B")],
   };
   const picker = (
     <form className="pn fz-pick" aria-label="Pick a component" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) go(); }}>
@@ -191,7 +192,7 @@ export function ImpactPage() {
                 <section key={side} className={`pn fz-start-col ${side === "B" ? "fb" : "fa"}`} aria-label={`Fabric ${side}`}>
                   <div className="ph">
                     <h2>Fabric {side}<span className="count">{list.length} switch{list.length === 1 ? "" : "es"}</span></h2>
-                    <Link className="btn xs" to={`/impact?kind=fabric&value=${side}`}>Whole fabric</Link>
+                    <Link className="btn xs" to={`/impact?kind=fabric&value=${enc(fabricValue(side))}`}>Whole fabric</Link>
                   </div>
                   <ul className="fz-rows">
                     {list.map((x) => (

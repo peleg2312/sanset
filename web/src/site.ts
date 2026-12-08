@@ -79,3 +79,16 @@ async function fetchSites(signal?: AbortSignal): Promise<SiteInfo[]> {
   if (!r.ok) return []; // an older API without sites: no picker
   return ((await r.json()) as SitesResp).Sites ?? [];
 }
+
+// fabricValue names fabric side ("A" or "B") for /api/impact: each site has
+// its own fabrics, so with a site chosen it is that site's ("maof/A").
+export function fabricValue(side: string): string {
+  const s = getSite();
+  return s ? `${s}/${side}` : side;
+}
+
+// fabricName reads an impact fabric value: "maof/A" is "A at maof".
+export function fabricName(v: string): string {
+  const i = v.lastIndexOf("/");
+  return i < 0 ? v : `${v.slice(i + 1)} at ${v.slice(0, i)}`;
+}

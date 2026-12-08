@@ -30,9 +30,10 @@ var nxosWaves = []struct {
 	Ago      time.Duration
 	Switches []string
 }{
-	{6 * 24 * time.Hour, []string{"mds-a-01", "mds-b-01"}},
-	{4 * 24 * time.Hour, []string{"mds-a-02", "mds-b-02"}},
-	{2 * 24 * time.Hour, []string{"mds-a-03", "mds-b-03"}},
+	// Half of maof's and half of fn's switches (each site has its own fabrics).
+	{6 * 24 * time.Hour, []string{"mds-a-01", "mds-b-04"}},
+	{4 * 24 * time.Hour, []string{"mds-a-04", "mds-b-01"}},
+	{2 * 24 * time.Hour, []string{"mds-a-02", "mds-b-05"}},
 }
 
 // esxWaves: the bad build reached a third of the cluster's hosts each time.

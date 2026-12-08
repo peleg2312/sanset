@@ -168,6 +168,9 @@ type Uplink struct {
 	Port  string `json:"port"` // slot/port
 	State string `json:"state"`
 	WWPN  string `json:"wwpn,omitempty"`
+	// PortChannel: the FI's SAN port-channel id this uplink is a member of
+	// ("10"), from fabricFcSanPcEp; "" when it is a single uplink or unread.
+	PortChannel string `json:"port_channel,omitempty"`
 }
 
 // Inventory is one UCS domain; saved hourly as JSON.
@@ -338,7 +341,43 @@ func (c *Client) readManager(ctx context.Context, s *Session, now time.Time) (*I
 			inv.Uplinks = append(inv.Uplinks, u)
 		}
 	}
+	setPortChannels(ctx, s, map[string]*Inventory{"": inv}, func(string) string { return "" })
 	return inv, nil
+}
+
+// pcMemberDn: a SAN port-channel member, "fabric/san/A/pc-10/ep-slot-1-port-3"
+// (UCS Manager) or the same under "compute/sys-<id>/" (Central); breakout
+// ports add "-aggr-port-<n>". Field names to confirm on site (probe).
+var pcMemberDn = regexp.MustCompile(`san/([AB])/pc-(\d+)/ep-slot-(\d+)(?:-aggr-port-(\d+))?-port-(\d+)$`)
+
+// setPortChannels reads the FC uplink port-channel members (fabricFcSanPcEp,
+// one call) and marks each uplink with its port-channel. Best effort: an FI
+// without SAN port-channels, or a server that refuses the class, leaves them "".
+// key gives the domain key of a member's dn (Central: its sys id).
+func setPortChannels(ctx context.Context, s *Session, doms map[string]*Inventory, key func(dn string) string) {
+	eps, err := s.Resolve(ctx, "fabricFcSanPcEp")
+	if err != nil {
+		return
+	}
+	for _, m := range eps {
+		pm := pcMemberDn.FindStringSubmatch(m.get("dn"))
+		if pm == nil {
+			continue
+		}
+		inv := doms[key(m.get("dn"))]
+		if inv == nil {
+			continue
+		}
+		port := pm[3] + "/" + pm[5]
+		if pm[4] != "" {
+			port = pm[3] + "/" + pm[4] + "/" + pm[5]
+		}
+		for i := range inv.Uplinks {
+			if u := &inv.Uplinks[i]; u.FI == pm[1] && u.Port == port {
+				u.PortChannel = pm[2]
+			}
+		}
+	}
 }
 
 var (
@@ -416,6 +455,12 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 			inv.Uplinks = append(inv.Uplinks, u)
 		}
 	}
+	setPortChannels(ctx, s, doms, func(dn string) string {
+		if mm := centralSys.FindStringSubmatch(dn); mm != nil {
+			return mm[1]
+		}
+		return ""
+	})
 	out := make([]*Inventory, 0, len(doms))
 	for _, inv := range doms {
 		out = append(out, inv)

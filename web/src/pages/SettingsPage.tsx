@@ -9,6 +9,7 @@ import { MetricsTab, type MetricsView } from "./SettingsMetrics";
 import { UpgradeSection } from "./SettingsUpgrade";
 import { BrainTab, type BrainSetting } from "./SettingsBrain";
 import { AIActivityTab, AI_FEATURES } from "./SettingsAI";
+import { SitesTab, type SiteSetting } from "./SettingsSites";
 import "./settings.css";
 import { Purpose } from "../components/Purpose";
 import { anyDirty, backStep, leavesInApp, LEAVE_TEXT, okToLeave, onDirtyChange } from "./unsaved";
@@ -21,6 +22,7 @@ type SourceSetting = {
   fabric: string; zones: boolean | null; arrays: string[]; ucs_mode: string;
   token_file?: string; token_env?: string; token_header?: string; esx_path?: string; vms_path?: string; ds_path?: string;
   was?: string; // the name when loaded: a rename keeps what only config.yaml sets
+  site?: string; // its data center (Sites tab)
 };
 type OwnerRule = { Match: string; On: string; Owner: string };
 type GoldenRule = { name: string; match: string; fabric?: string };
@@ -31,12 +33,12 @@ type AuthSetting = { ldap_urls: string[]; domain: string; group: string; admin_g
 type AuthView = AuthSetting & { on: boolean; can_edit: boolean; why?: string };
 type Settings = {
   can_edit: boolean; why?: string; edit_until?: number; demo: boolean; where: string; version: string; changed: string[];
-  sources: SourceSetting[]; owners: OwnerRule[]; thresholds: Thresholds; defaults: Thresholds; ai: AISetting; ai_key: boolean;
+  sources: SourceSetting[]; sites?: SiteSetting[]; owners: OwnerRule[]; thresholds: Thresholds; defaults: Thresholds; ai: AISetting; ai_key: boolean;
   fixed: { group: string; name: string; value: string }[]; history: Change[]; error?: string; metrics: MetricsView;
   auth: AuthView; brain: BrainSetting; expiries: Expiry[]; golden: GoldenRule[]; golden_defaults: GoldenRule[];
 };
 type Expiry = { name: string; kind?: string; ends: string; note?: string };
-type Section = "sources" | "thresholds" | "owners" | "golden" | "ai" | "metrics" | "auth" | "brain" | "expiries";
+type Section = "sources" | "sites" | "thresholds" | "owners" | "golden" | "ai" | "metrics" | "auth" | "brain" | "expiries";
 type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
   | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump"
   | "anomaly_z" | "learn_days" | "surge_tb" | "surge_pct" | "pvc_full_pct" | "pvc_empty_pct" | "pvc_empty_gib";
@@ -50,6 +52,7 @@ const SHORT: Record<string, string> = { aria: "Aria", unisphere: "Unisphere", md
 // Each tab's line under the page title says what that tab is for.
 const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "sources", label: "Sources", purpose: "Which vCenters, arrays and switches SANset reads, and how often." },
+  { id: "sites", label: "Sites", purpose: "Your data centers: their names, which vCenters, arrays and switches are at each, and each source's site." },
   { id: "thresholds", label: "Thresholds", purpose: "When SANset calls a VM, port or director slow or busy." },
   { id: "owners", label: "Owners", purpose: "Who owns each storage group or pool on the Capacity page." },
   { id: "dates", label: "End dates", purpose: "Licences and support contracts to warn about before they end." },
@@ -109,7 +112,7 @@ export function SettingsPage() {
     try {
       const next = await send(reset ? "DELETE" : "PUT", section, s.version, value);
       qc.setQueryData(["settings"], next);
-      ["sources", "estate", "capacity", "breakdown", "vms", "luns", "capgroups", ...(section === "brain" ? ["brain", "ai"] : [])].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+      ["sources", "estate", "capacity", "breakdown", "vms", "luns", "capgroups", "sites", "site-objects", ...(section === "brain" ? ["brain", "ai"] : [])].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
       setToast({ text: section === "auth" && !s.demo ? "Saved. Sign-in is on now." : s.demo ? "Saved for this tab. The demo keeps it until you reload." : reset ? "Back to config.yaml." : "Saved. Every SANset pod uses it within a minute." });
       return true;
     } catch (e) {
@@ -139,12 +142,13 @@ export function SettingsPage() {
         {TABS.map((t) => (
           <button key={t.id} role="tab" title={t.purpose} aria-selected={tab === t.id} onClick={() => { if (t.id !== tab && okToLeave((m) => window.confirm(m))) setUrl({ tab: t.id, sq: "", stype: "" }); }}>
             {t.label}
-            {["sources", "thresholds", "owners", "golden", "ai", "brain", "metrics", "signin"].includes(t.id) && changed((t.id === "signin" ? "auth" : t.id) as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
+            {["sources", "sites", "thresholds", "owners", "golden", "ai", "brain", "metrics", "signin"].includes(t.id) && changed((t.id === "signin" ? "auth" : t.id) as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
           </button>
         ))}
       </nav>
       <div key={tab} className="set-body fadein">
         {tab === "sources" && <SourcesTab s={s} ro={ro} save={(v) => save("sources", v)} reset={resetLink("sources")} />}
+        {tab === "sites" && <SitesTab sites={s.sites ?? []} sources={s.sources} ro={ro} save={(v) => save("sites", v)} reset={resetLink("sites")} Bar={SaveBar} />}
         {tab === "thresholds" && <ThresholdsTab s={s} ro={ro} save={(v) => save("thresholds", v)} reset={resetLink("thresholds")} />}
         {tab === "owners" && <OwnersTab s={s} ro={ro} save={(v) => save("owners", v)} reset={resetLink("owners")} />}
         {tab === "dates" && <DatesTab s={s} ro={ro} save={(v) => save("expiries", v)} reset={resetLink("expiries")} />}

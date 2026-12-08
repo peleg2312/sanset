@@ -63,6 +63,7 @@ type SourceSetting struct {
 	ESXPath     string `json:"esx_path"`
 	VMsPath     string `json:"vms_path"`
 	DSPath      string `json:"ds_path"`
+	Site        string `json:"site"` // its data center (docs/sites.md)
 	// Was is the name the source had when the screen loaded it, so a
 	// rename keeps the fields the screen does not show (Aria stat keys,
 	// MDS commands, budget retries, TLS server name...). Empty: new.
@@ -81,6 +82,7 @@ func toSetting(s config.Source) SourceSetting {
 	if out.Arrays == nil {
 		out.Arrays = []string{}
 	}
+	out.Site = s.Site
 	return out
 }
 
@@ -93,6 +95,7 @@ func fromSetting(in SourceSetting, prev *config.Source) (config.Source, error) {
 	s.Username, s.PasswordFile, s.PasswordEnv = strings.TrimSpace(in.Username), strings.TrimSpace(in.PasswordFile), strings.TrimSpace(in.PasswordEnv)
 	s.AuthSource, s.CAFile, s.InsecureSkipVerify, s.Disabled = in.AuthSource, strings.TrimSpace(in.CAFile), in.Insecure, in.Disabled
 	s.Budget.MaxSessions, s.Budget.MaxCallsPerSecond = in.MaxSessions, in.MaxCallsPerSecond
+	s.Site = strings.TrimSpace(in.Site)
 	s.Interval = config.Duration{}
 	if v := strings.TrimSpace(in.Interval); v != "" {
 		d, err := time.ParseDuration(v)
@@ -143,6 +146,7 @@ type settingsResp struct {
 	Version    string               `json:"version"`
 	Changed    []string             `json:"changed"` // sections set on this screen (not from config.yaml)
 	Sources    []SourceSetting      `json:"sources"`
+	Sites      []config.Site        `json:"sites"` // Settings > Sites (settings_sites.go)
 	Owners     []config.OwnerRule   `json:"owners"`
 	Checks     []config.CheckIgnore `json:"checks"`
 	Expiries   []config.Expiry      `json:"expiries"`        // licences, contracts (docs/expiry.md)
@@ -238,6 +242,10 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 	out.Sources = make([]SourceSetting, len(raw.Sources))
 	for i, src := range raw.Sources {
 		out.Sources[i] = toSetting(src)
+	}
+	out.Sites = eff.Sites
+	if out.Sites == nil {
+		out.Sites = []config.Site{}
 	}
 	out.Owners = raw.API.Owners
 	if out.Owners == nil {
@@ -437,6 +445,8 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 		return nil
 	}
 	switch section {
+	case "sites":
+		return setSites(ov, v, reset, before)
 	case "sources":
 		if reset {
 			if ov.Sources == nil {

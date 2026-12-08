@@ -11,11 +11,13 @@ import (
 // production, VDI and SAP vCenters, fn the database, general, web and DMZ
 // ones, dr the one DR vCenter. Each site's clusters use only its own arrays;
 // OpenShift and PowerFlex are set by name. Switches, UCS domains and the
-// ONTAP cluster get their site from the hosts that use them.
+// ONTAP cluster get their site from the hosts that use them. Each site has
+// its own fabrics A and B (Gilad): switches 01-03 of each fabric at maof,
+// 04-05 at fn, 06 at dr (siteSwitches).
 var Sites = []config.Site{
-	{Name: "maof", Match: []string{"vcsa-prod-*", "vcsa-vdi-*", "vcsa-sap-*", "ocp-prod-*", "pflex-dc1"}},
-	{Name: "fn", Match: []string{"vcsa-db-*", "vcsa-gen-*", "vcsa-web-*", "vcsa-dmz-*", "ocp-dev-*", "pflex-dc2"}},
-	{Name: "dr", Match: []string{"vcsa-dr-*", "ocp-edge-*"}},
+	{Name: "maof", Match: []string{"vcsa-prod-*", "vcsa-vdi-*", "vcsa-sap-*", "ocp-prod-*", "pflex-dc1", "mds-?-01", "mds-?-02", "mds-?-03"}},
+	{Name: "fn", Match: []string{"vcsa-db-*", "vcsa-gen-*", "vcsa-web-*", "vcsa-dmz-*", "ocp-dev-*", "pflex-dc2", "mds-?-04", "mds-?-05"}},
+	{Name: "dr", Match: []string{"vcsa-dr-*", "ocp-edge-*", "mds-?-06"}},
 }
 
 // siteArrays are the array indexes (of 24) at each site, in the order
@@ -71,4 +73,29 @@ func SitesYAML() string {
 		fmt.Fprintf(&b, "  - {name: %s, match: [%s]}\n", s.Name, `"`+strings.Join(s.Match, `", "`)+`"`)
 	}
 	return b.String()
+}
+
+// siteSw are the switch indexes (of 6 per fabric) at each site, in the order
+// Sites lists them; the Match patterns above say the same.
+var siteSw = [][]int{{0, 1, 2}, {3, 4}, {5}}
+
+// siteSwitches are one fabric's switches at site index s.
+func siteSwitches(fabric []string, s int) []string {
+	var out []string
+	for _, i := range siteSw[s] {
+		out = append(out, fabric[i])
+	}
+	return out
+}
+
+// siteIdx is the site index of a demo array id (0 when not a demo array).
+func (e *Estate) siteIdx(id string) int {
+	for s, as := range siteArrays {
+		for _, a := range as {
+			if a < len(e.Arrays) && e.Arrays[a] == id {
+				return s
+			}
+		}
+	}
+	return 0
 }

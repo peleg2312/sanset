@@ -433,7 +433,7 @@ WHERE v.fabrics = 1 ORDER BY v.name`, func(rs *sql.Rows) error {
 		// Active zones with a member that is logged in nowhere: dead entries,
 		// or a host or array port that is down.
 		z := Risk{Kind: "zone_member_offline"}
-		err = s.each(ctx, `SELECT z.fabric || '/' || z.name, count(*) FROM zones z JOIN zone_members m ON m.zone_id = z.id
+		err = s.each(ctx, `SELECT CASE z.site WHEN '' THEN '' ELSE z.site || '/' END || z.fabric || '/' || z.name, count(*) FROM zones z JOIN zone_members m ON m.zone_id = z.id
 WHERE NOT EXISTS (SELECT 1 FROM fabric_logins l WHERE l.wwpn = m.wwpn)
 GROUP BY z.id ORDER BY z.fabric, z.name`, func(rs *sql.Rows) error {
 			var name string

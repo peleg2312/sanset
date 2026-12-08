@@ -17,6 +17,7 @@ import (
 const SiteHeader = "X-Sanset-Site"
 
 func (s *Server) siteRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/sites/objects", s.snap(s.siteObjects))
 	// The configured sites in order, with what each holds. Empty list: no
 	// sites configured (the picker hides).
 	mux.HandleFunc("GET /api/sites", s.snapCached("sites", func(ctx context.Context, t *topology.Snapshot) (any, error) {
@@ -93,5 +94,40 @@ func estateAt(ctx context.Context, t *topology.Snapshot, e *Estate, site string)
 	}
 	out.Arrays = onSite(e.Arrays, site, func(a ArrayHealth) string { return sys[a.Array] })
 	out.Groups = onSite(e.Groups, site, func(g GroupHealth) string { return sys[g.Array] })
+	return &out
+}
+
+// sameSite keeps the switches at sw's site: each site has its own fabrics
+// A and B, so a switch's fabric twin is at its own site. No sites: all.
+func sameSite(ctx context.Context, t *topology.Snapshot, sw string, fabrics map[string]string) map[string]string {
+	sites := t.SiteMap(ctx, topology.SiteSwitch)
+	if len(sites) == 0 {
+		return fabrics
+	}
+	out := map[string]string{}
+	for n, f := range fabrics {
+		if sites[n] == sites[sw] {
+			out[n] = f
+		}
+	}
+	return out
+}
+
+// atSite is the fabric page of one site: its own fabrics A and B, their
+// switches, port maps and problem ports. h is cached and shared: a copy.
+func (h *FabricHealth) atSite(site string) *FabricHealth {
+	if site == "" {
+		return h
+	}
+	out := *h
+	out.Sides = h.siteSides[site]
+	out.Maps = map[string][]PortCell{}
+	out.MapCounts = map[string]map[string]int{}
+	for sw, m := range h.Maps {
+		if h.swSite[sw] == site {
+			out.Maps[sw], out.MapCounts[sw] = m, h.MapCounts[sw]
+		}
+	}
+	out.Problems = onSite(h.Problems, site, func(p ProblemPort) string { return h.swSite[p.Switch] })
 	return &out
 }
