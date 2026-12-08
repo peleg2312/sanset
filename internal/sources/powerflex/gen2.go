@@ -249,14 +249,24 @@ func (c *Client) readGen2PoolHealth(ctx context.Context, inv *Inventory, states 
 		if h.RawBytes == 0 {
 			h.RawBytes = int64(got[p.ID]["physical_total"])
 		}
-		if !strings.EqualFold(st, "Protected") {
-			h.DegradedBytes = max(1, int64(got[p.ID]["logical_used"]))
+		if deg := gen2Degraded(st, got[p.ID]["logical_used"]); deg > 0 {
+			h.DegradedBytes = int64(deg)
 			if strings.Contains(strings.ToLower(st), "rebuild") {
 				h.RebuildBps = 1 // state only: rate not reported
 			}
 		}
 		inv.Pools[i].Health = h
 	}
+}
+
+// gen2Degraded is the bytes counted as not fully protected for a pool in
+// state st (spHealthState): 0 when "Protected", else its used data (at least
+// 1, so a pool with no used number still counts as degraded).
+func gen2Degraded(st string, logicalUsed float64) float64 {
+	if strings.EqualFold(st, "Protected") {
+		return 0
+	}
+	return max(1, logicalUsed)
 }
 
 // gen2Stats reads one batch of the 5-minute numbers and turns them into the
@@ -300,6 +310,27 @@ func (c *Client) gen2Stats(ctx context.Context, volIDs, poolIDs []string) (Stats
 				for k, x := range m {
 					p[id]["act:"+k] = x
 				}
+			}
+		}
+		// Gen2 reports no degraded bytes, only each pool's spHealthState in
+		// the pool list. One GET (pools are few) gives the 5-minute "data not
+		// fully protected" number Gen1 pools have, so the VM diagnosis and
+		// the degraded alert do not go blind after an upgrade to 5.x.
+		// Best effort: a refused read only loses that number.
+		var pl []gen2Pool
+		if p != nil && c.get(ctx, "/api/types/StoragePool/instances", &pl) == nil {
+			asked := map[string]bool{}
+			for _, id := range poolIDs {
+				asked[id] = true
+			}
+			for _, x := range pl {
+				if !asked[x.ID] || x.Health == "" {
+					continue
+				}
+				if p[x.ID] == nil {
+					p[x.ID] = map[string]float64{}
+				}
+				p[x.ID]["state:degraded"] = gen2Degraded(x.Health, p[x.ID]["logical_used"])
 			}
 		}
 		out["StoragePool"] = map[string]map[string]json.RawMessage{}
@@ -366,6 +397,9 @@ func gen2PoolProps(m map[string]float64) map[string]json.RawMessage {
 	}
 	if v, ok := m["act:rebalance_bandwidth"]; ok {
 		props["rebalanceReadBwc"] = bwc(0, v)
+	}
+	if v, ok := m["state:degraded"]; ok {
+		props["degradedHealthyCapacityInKb"] = raw(v / 1024)
 	}
 	return props
 }

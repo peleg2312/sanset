@@ -44,6 +44,12 @@ type target struct {
 
 var ds = map[string]any{"type": "prometheus", "uid": "${datasource}"}
 
+// harvestDS is where the NetApp panels read Harvest's lun_* series. A site
+// Harvest usually writes to its own database (harvest.external.url), which
+// is not SANset's: there the panels need that database, not ${datasource}.
+// Where Harvest writes into SANset's VictoriaMetrics, pick the same source.
+var harvestDS = map[string]any{"type": "prometheus", "uid": "${harvest}"}
+
 // layout places panels left to right in rows of 24 columns.
 type layout struct {
 	panels []panel
@@ -77,6 +83,12 @@ func (l *layout) add(w, h int, p panel) {
 	l.x += w
 	l.rowH = max(l.rowH, h)
 	l.panels = append(l.panels, p)
+}
+
+// addHarvest adds a panel that reads Harvest's own series (harvestDS).
+func (l *layout) addHarvest(w, h int, p panel) {
+	l.add(w, h, p)
+	l.panels[len(l.panels)-1].Datasource = harvestDS
 }
 
 func (l *layout) done() []panel {
@@ -190,10 +202,26 @@ type dashboard struct {
 	Panels                 []panel
 }
 
+// usesHarvest reports whether any panel reads Harvest's data source.
+func (d dashboard) usesHarvest() bool {
+	for _, p := range d.Panels {
+		if p.Datasource["uid"] == harvestDS["uid"] {
+			return true
+		}
+	}
+	return false
+}
+
 func (d dashboard) json() map[string]any {
 	vars := []any{map[string]any{
 		"name": "datasource", "label": "Data source", "type": "datasource", "query": "prometheus",
 		"current": map[string]any{}, "hide": 0, "refresh": 1, "regex": "", "options": []any{}}}
+	if d.usesHarvest() {
+		vars = append(vars, map[string]any{
+			"name": "harvest", "label": "Harvest data source", "type": "datasource", "query": "prometheus",
+			"description": "Where your Harvest writes (its own database, or SANset's when Harvest writes there).",
+			"current":     map[string]any{}, "hide": 0, "refresh": 1, "regex": "", "options": []any{}})
+	}
 	for _, v := range d.Vars {
 		vars = append(vars, map[string]any{
 			"name": v.Name, "label": v.Label, "type": "query", "datasource": ds,
@@ -228,8 +256,8 @@ func Dashboards() []dashboard {
 func collectors() dashboard {
 	var l layout
 	s := sel("source", "source")
-	l.add(5, 4, stat("Sources not pulling", "Sources with no successful pull for 15 minutes.", "none",
-		q(`count(time() - max by (source, instance) (sanset_source_last_success_timestamp) > 900) or vector(0)`, ""), steps(1, 1)))
+	l.add(5, 4, stat("Sources not pulling", "Sources with no successful pull for 3 of their intervals (at least 15 minutes).", "none",
+		q(`count(`+StaleRatio+` > 1) or vector(0)`, ""), steps(1, 1)))
 	l.add(5, 4, stat("Worst gap coverage", "Lowest share of expected samples stored, newest settled bucket.", "percentunit",
 		q(`min(sanset_gap_coverage_ratio)`, ""), lowSteps(0.9, 0.95), minMax(0, 1)))
 	l.add(5, 4, stat("Active collector", "1 when a collector pod holds the Lease.", "none",
@@ -307,9 +335,9 @@ func storage() dashboard {
 	l.add(12, 8, ts("Pool IOPS", "", "iops",
 		q(`sum by (system, pool) (sanset_powerflex_pool_read_iops + sanset_powerflex_pool_write_iops)`, "{{system}} {{pool}}")))
 	l.row("NetApp (Harvest)")
-	l.add(12, 8, ts("LUN write latency, top 10", "From Harvest's lun_avg_write_latency (microseconds, shown in ms).", "ms",
+	l.addHarvest(12, 8, ts("LUN write latency, top 10", "From Harvest's lun_avg_write_latency (microseconds, shown in ms). Reads the Harvest data source.", "ms",
 		q(`topk_max(10, lun_avg_write_latency / 1000)`, "{{cluster}} {{svm}} {{volume}} {{lun}}")))
-	l.add(12, 8, ts("LUN read latency, top 10", "", "ms",
+	l.addHarvest(12, 8, ts("LUN read latency, top 10", "", "ms",
 		q(`topk_max(10, lun_avg_read_latency / 1000)`, "{{cluster}} {{svm}} {{volume}} {{lun}}")))
 	l.row("VMs (Aria)")
 	l.add(12, 9, ts("VM write latency, top 15", "Guest-visible disk latency per VM, from Aria.", "ms",

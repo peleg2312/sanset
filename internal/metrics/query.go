@@ -188,7 +188,7 @@ func IsHarvestQuery(q string) bool {
 			continue
 		case ch == '{':
 			end := skipGroup(q, i, '{', '}')
-			if w := nameMatcher(q[i+1 : end]); w != "" {
+			for _, w := range nameMatcher(q[i+1 : end]) {
 				name(w)
 			}
 			i = end
@@ -274,20 +274,40 @@ func skipGroup(q string, i int, open, close byte) int {
 	return len(q)
 }
 
-// nameMatcher is the value of an exact __name__="x" matcher in a {...}
-// body, or "".
-func nameMatcher(body string) string {
+// nameMatcher returns the metric names a __name__ matcher in a {...} body
+// selects: the value of __name__="x", or each alternative of
+// __name__=~"a|b" (its leading name part: "lun_.*" gives "lun_"). Negative
+// matchers select no names. iomix and the NetApp diagnosis read Harvest's
+// series this way, so they must route to Harvest's database too.
+func nameMatcher(body string) []string {
+	var out []string
 	for _, m := range strings.Split(body, ",") {
 		k, v, ok := strings.Cut(m, "=")
-		if !ok || strings.TrimSpace(k) != "__name__" || strings.HasPrefix(v, "~") {
+		if !ok || strings.TrimSpace(k) != "__name__" {
 			continue
 		}
-		v = strings.TrimSpace(v)
-		if len(v) >= 2 && (v[0] == '"' || v[0] == '\'' || v[0] == '`') && v[len(v)-1] == v[0] {
-			return v[1 : len(v)-1]
+		re := strings.HasPrefix(v, "~")
+		v = strings.TrimSpace(strings.TrimPrefix(v, "~"))
+		if len(v) < 2 || (v[0] != '"' && v[0] != '\'' && v[0] != '`') || v[len(v)-1] != v[0] {
+			continue
+		}
+		v = v[1 : len(v)-1]
+		if !re {
+			out = append(out, v)
+			continue
+		}
+		for _, alt := range strings.Split(v, "|") {
+			alt = strings.TrimLeft(alt, "^(")
+			n := 0
+			for n < len(alt) && isIdent(alt[n]) {
+				n++
+			}
+			if n > 0 {
+				out = append(out, alt[:n])
+			}
 		}
 	}
-	return ""
+	return out
 }
 
 func isIdent(c byte) bool {

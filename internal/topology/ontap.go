@@ -85,6 +85,16 @@ func bareID(id string) string {
 	return id
 }
 
+// serialTails are the short forms people use for a PowerMax serial
+// ("000120000020"): the last 4 digits, as the UI shows it ("PMAX …0020"),
+// the last 3 (the SID), and the serial without its leading zeros.
+func serialTails(serial string) string {
+	if len(serial) < 9 || strings.Trim(serial, "0123456789") != "" {
+		return ""
+	}
+	return serial[len(serial)-4:] + " " + serial[len(serial)-3:] + " " + strings.TrimLeft(serial, "0")
+}
+
 // bareWWPNs are the WWPNs without colons, as some tools print them.
 func bareWWPNs(ws []string) []string {
 	out := make([]string, 0, len(ws))
@@ -176,7 +186,7 @@ func searchRows(w *writer) {
 		w.searchAt("sg", lunList("group", r[0]+"/"+r[1]), r[1], "", "PowerMax "+r[0])
 	}
 	for _, r := range w.read(`SELECT array, min(source) FROM pmax_volumes GROUP BY array ORDER BY array`, 2) {
-		w.searchAt("array", lunList("array", r[0]), r[0], r[1], "PowerMax · "+r[1])
+		w.searchAt("array", lunList("array", r[0]), r[0], r[1]+" "+serialTails(r[0]), "PowerMax · "+r[1])
 	}
 	for _, r := range w.read(`SELECT system, min(source), min(system_id) FROM pflex_volumes GROUP BY system ORDER BY system`, 3) {
 		w.searchAt("array", lunList("array", r[0]), r[0], r[1]+" "+r[2], "PowerFlex")

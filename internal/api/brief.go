@@ -138,7 +138,10 @@ func (s *Server) brief(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if f := r.URL.Query().Get("format"); f == "md" || f == "markdown" || f == "text" {
-		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		// text/plain, not text/markdown: Firefox offers text/markdown as a download
+		// instead of showing it, and the button opens it in a tab to copy from.
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write([]byte(b.Markdown()))
 		return

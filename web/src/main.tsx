@@ -14,6 +14,7 @@ import { StrictMode, lazy, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { persistAnswers } from "./persist";
+import { ApiError } from "./api";
 import { basename, demo } from "./base";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
@@ -64,7 +65,8 @@ const AlertsPage = page(pages.AlertsPage, "AlertsPage");
 
 const qc = new QueryClient({
   defaultOptions: {
-    queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false },
+    // A 404 (an object not in the topology: an old bookmark) is not asked again: the page says so at once.
+    queries: { staleTime: 30_000, retry: (n, e) => n < 1 && !(e instanceof ApiError && e.status === 404), refetchOnWindowFocus: false },
   },
 });
 

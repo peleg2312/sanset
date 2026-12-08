@@ -157,6 +157,11 @@ links to it. ONTAP volumes with no LUN row (NAS) show as one line under the clus
 switch, switch port, PowerMax FA port, target WWPN, PowerFlex volume, NetApp SVM, volume and LUN, and PVC.
 NAAs are also indexed without `naa.`/`eui.` and WWPNs without colons. `place` says where the object lives
 (vCenter, array, cluster, fabric); hits show it, since names repeat. For the new kinds `ref` is the UI page.
+Words inside a name ("prd-sql-001" -> "sql", "001"; not short numbers) are indexed too, and PowerMax arrays by their
+short serial ("0020", "020"). Typed IDs in other tools' forms are matched as well: WWNs with dashes, dots or `0x`,
+and Linux multipath WWIDs ("3" + NAA). A name typed whole comes first, before longer names that start with it.
+The query is cut to 8 distinct terms and 256 bytes (FTS syntax in it is quoted, never run). The answer says `More`
+when there are more hits than asked; a datastore hit carries `Page`, its LUN's page.
 
 **When a key is missing**, the row is still written and an `issues` row says why:
 
@@ -187,7 +192,9 @@ Series names (labels in brackets), from the collectors:
   warning per hour. The API keys every VM number by `vc/name` (`internal/api/vmkey.go`): queries group by
   `(vc, vm)`; a series without `vc` counts only when its name belongs to one VM in the topology.
 - Unisphere: `sanset_powermax_<category>_<metric>`, e.g. `sanset_powermax_storage_group_write_response_time`,
-  `..._host_ios`, `sanset_powermax_fe_port_percent_busy`, `sanset_powermax_srp_response_time` [`instance`, `array`, `id`].
+  `..._host_ios`, `sanset_powermax_fe_port_percent_busy`, `sanset_powermax_srp_response_time` [`instance`, `array`, `id`]. The call asks for every metric
+  (`metric_type=All`); only the fields in `CategoryKeep` (`internal/sources/unisphere/collector.go`) become
+  series. Add a field there before a page or panel reads it.
 - MDS: `sanset_mds_port_*` counters (`_rx_bytes_total`, `_txwait_total`, `_crc_errors_total`...),
   `sanset_mds_port_up`, `sanset_mds_port_utilization_ratio` [`instance`=switch, `fabric`, `port`];
   `sanset_mds_flow_*_total` per IT flow.

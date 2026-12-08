@@ -22,6 +22,11 @@ the pack calls out: it only queries SANset's VictoriaMetrics.
    Set its scrape interval (`timeInterval`) to `5m`: SANset writes one sample per 5 minutes, and the
    counter panels use `$__rate_interval`, which is at least 4 scrape intervals. With the default 15 s or
    1 m, TxWait, CRC and traffic panels come out empty or broken.
+   The NetApp panels (Storage dashboard) read Harvest's `lun_*` series through a second picker,
+   "Harvest data source". If your Harvest writes to its own database (the usual case,
+   `harvest.external.url`), add that database as a Prometheus data source and pick it there; if Harvest
+   writes into SANset's VictoriaMetrics (pollers in the chart, or `harvest.external.scrapeTargets`), pick
+   the SANset data source. SANset never reads Harvest's database for its own series.
 2. Dashboards: copy `dashboards/*.json` to `/var/lib/grafana/dashboards/sanset/` and
    `provisioning/dashboards.yaml` to `/etc/grafana/provisioning/dashboards/`. Or import each JSON in the UI
    (Dashboards > New > Import) and pick the data source; every dashboard has a "Data source" picker.
@@ -41,7 +46,7 @@ edit the rule in Grafana.
 
 | Rule | Fires when | For | Severity |
 | --- | --- | --- | --- |
-| SansetSourceStale | no successful pull for 15 min | 5m | warning |
+| SansetSourceStale | no successful pull for 3 of its intervals (at least 15 min; kuparashit is hourly) | 5m | warning |
 | SansetSourceFailing | 3+ failed pulls in 30 min | - | warning |
 | SansetMetricGaps | gap coverage under 95% | 15m | warning |
 | SansetNoCollectorLeader | no collector holds the Lease | 5m | critical |

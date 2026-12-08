@@ -44,6 +44,15 @@ func num(v float64) string {
 // little over the 5-minute lookback of an instant query, so bare gauges are
 // read with last_over_time.
 
+// StaleRatio is a source's time since its last good pull over the time it
+// may take: 3 of its pull intervals (sanset_pull_interval_seconds), at least
+// 15 minutes; 15 minutes for a collector that does not export the interval.
+// Above 1 = stale, the Sources page's "failing" rule. A fixed 15 minutes
+// fired all the time for kuparashit (hourly) and the export files.
+const StaleRatio = `(time() - max by (source, instance) (sanset_source_last_success_timestamp)) / ` +
+	`(max by (source, instance) (clamp_min(3 * sanset_pull_interval_seconds, 900)) or ` +
+	`max by (source, instance) (sanset_source_last_success_timestamp) * 0 + 900)`
+
 // Rules returns every alert. Thresholds come from SANset's built-in limits
 // (Settings > Thresholds), so Grafana and the UI agree on "busy" and "slow".
 func Rules() []Rule {
@@ -52,8 +61,8 @@ func Rules() []Rule {
 	return []Rule{
 		// Collectors: is SANset itself seeing everything?
 		{"sanset-collectors", "SansetSourceStale",
-			`time() - max by (source, instance) (sanset_source_last_success_timestamp)`, ">", 900, "5m", "warning",
-			`{{ $labels.source }} {{ $labels.instance }}: no successful pull for over 15 minutes`,
+			StaleRatio, ">", 1, "5m", "warning",
+			`{{ $labels.source }} {{ $labels.instance }}: no successful pull for 3 intervals`,
 			"The collector cannot read this source. Pages show older numbers for everything behind it. Check the Sources page for the error."},
 		{"sanset-collectors", "SansetSourceFailing",
 			`max by (source, instance) (increase(sanset_pull_failures_total[30m]))`, ">", 2, "0m", "warning",

@@ -168,6 +168,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 			samples, ts := toSamples(src.Name, a, cat, m, col.lastEnd[key])
 			r.Samples = append(r.Samples, samples...)
+			if cat == "Array" { // listed by hand: the same write-pending names as the default call
+				wp, _ := pickSamples(src.Name, a, "id", ArrayWPKeys, m, col.lastEnd[key])
+				r.Samples = append(r.Samples, wp...)
+			}
 			if cat == "RDFA" {
 				lag, _ := rdfaSamples(src.Name, a, m, col.lastEnd[key])
 				r.Samples = append(r.Samples, lag...)
@@ -509,6 +513,10 @@ var CategoryKeep = map[string][]string{
 	"FEPort":     {"PercentBusy", "HostIOs", "HostMBs"},
 	"FEDirector": {"PercentBusy", "QueueDepthUtilization", "HostIOs", "HostMBs"},
 	"SRP":        {"ResponseTime", "HostIOs", "HostMBs"},
+	// Array and RDFS: pickSamples writes their few fields under fixed names
+	// (ArrayWPKeys, RDFSKeys), also when they are listed in config.
+	"Array": {},
+	"RDFS":  {},
 }
 
 // keepField says whether a category field is stored.

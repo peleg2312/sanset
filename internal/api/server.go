@@ -179,8 +179,14 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/search", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		t0 := time.Now()
-		hits, err := t.Search(r.Context(), r.URL.Query().Get("q"), intParam(r, "limit", 20, 100))
-		return map[string]any{"Hits": hits, "TookMs": time.Since(t0).Milliseconds()}, err
+		// One hit more than asked says whether there are more (14 vCenters may share a VM name).
+		limit := intParam(r, "limit", 20, 100)
+		hits, err := t.Search(r.Context(), r.URL.Query().Get("q"), limit+1)
+		more := len(hits) > limit
+		if more {
+			hits = hits[:limit]
+		}
+		return map[string]any{"Hits": hits, "More": more, "TookMs": time.Since(t0).Milliseconds()}, err
 	}))
 	mux.HandleFunc("GET /api/vms", s.snap(s.listVMs))
 	mux.HandleFunc("GET /api/clusters", s.snapCached("clusters", func(ctx context.Context, t *topology.Snapshot) (any, error) {
