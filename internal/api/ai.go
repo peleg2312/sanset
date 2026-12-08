@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/config"
 )
 
 // ChatTurn is one earlier message of an Ask conversation.
@@ -55,6 +57,46 @@ type Assistant struct {
 	busy  chan struct{}
 }
 
+// assistant is the running assistant (nil: SANset's own answers).
+func (s *Server) assistant() *Assistant {
+	s.aiMu.RLock()
+	defer s.aiMu.RUnlock()
+	return s.AI
+}
+
+// applyAI builds the assistant again when api.ai changed (Settings, AI
+// gateway), so a new gateway or model takes effect without a restart. A
+// gateway that cannot be built (unreadable key or CA file) leaves Ask on
+// SANset's own answers, as at start. Answers already running finish on the
+// old one.
+func (s *Server) applyAI(a config.AI) {
+	if s.NewAI == nil {
+		return
+	}
+	s.aiMu.Lock()
+	defer s.aiMu.Unlock()
+	if s.aiConf != nil && *s.aiConf == a {
+		return
+	}
+	first := s.aiConf == nil
+	s.aiConf = &a
+	if a.BaseURL == "" {
+		if !first || s.AI != nil {
+			slog.Info("AI gateway off; Ask SANset gives SANset's own answers")
+		}
+		s.AI = nil
+		return
+	}
+	asst, err := s.NewAI(a)
+	if err != nil {
+		slog.Error("AI gateway not used; Ask SANset gives SANset's own answers", "err", err)
+		s.AI = nil
+		return
+	}
+	s.AI = asst
+	slog.Info("assistant uses the model gateway", "url", a.BaseURL, "model", asst.Model.Name(), "key", a.KeyFile != "")
+}
+
 // NewAssistant wraps a model client; at most 4 answers run at once.
 func NewAssistant(m ModelClient) *Assistant {
 	return &Assistant{Model: m, busy: make(chan struct{}, 4)}
@@ -75,8 +117,8 @@ Answer the engineer's question using the tools. Rules:
 func (s *Server) aiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/ai", func(w http.ResponseWriter, r *http.Request) {
 		model := ""
-		if s.AI != nil && s.AI.Model != nil {
-			model = s.AI.Model.Name()
+		if a := s.assistant(); a != nil && a.Model != nil {
+			model = a.Model.Name()
 		}
 		pr := s.presentOrAll()
 		ex := askExamplesFor(pr)
@@ -218,17 +260,18 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 		}
 		return text, isErr
 	}
-	if s.AI == nil || s.AI.Model == nil {
+	asst := s.assistant()
+	if asst == nil || asst.Model == nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 		defer cancel()
 		writeJSON(w, s.askPlain(ctx, in.Question, run))
 		return
 	}
-	if !s.AI.acquire() {
+	if !asst.acquire() {
 		writeErr(w, http.StatusTooManyRequests, errBusy)
 		return
 	}
-	defer s.AI.release()
+	defer asst.release()
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 	defer cancel()
 	turns := make([]ChatTurn, 0, len(in.History)+1)
@@ -239,7 +282,7 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	turns = append(turns, ChatTurn{"user", in.Question})
 	t0 := time.Now()
-	ans, steps, err := s.AI.Model.Agent(ctx, askSystem+s.brainPrompt(), turns, s.aiTools(), run)
+	ans, steps, err := asst.Model.Agent(ctx, askSystem+s.brainPrompt(), turns, s.aiTools(), run)
 	slog.Info("ai ask", "steps", len(steps), "ms", time.Since(t0).Milliseconds(), "err", err)
 	if err != nil {
 		out := s.askPlain(ctx, in.Question, run)
@@ -250,7 +293,7 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	if steps == nil {
 		steps = []Step{}
 	}
-	writeJSON(w, askResp{Answer: ans, Steps: steps, By: s.AI.Model.Name()})
+	writeJSON(w, askResp{Answer: ans, Steps: steps, By: asst.Model.Name()})
 }
 
 var reToken = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9_.:\-/]*[A-Za-z0-9]`)
