@@ -1,12 +1,15 @@
 package ci
 
 import (
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // helmBin is helm from $HELM or PATH; the test skips without one (CI's Go job
@@ -140,5 +143,188 @@ func TestCAFileNeedsCAMount(t *testing.T) {
 	}
 	if _, err := render(t, "../sanset"); err != nil {
 		t.Error(err)
+	}
+}
+
+// docs splits a render into its objects.
+func docs(t *testing.T, out string) []map[string]any {
+	t.Helper()
+	var all []map[string]any
+	dec := yaml.NewDecoder(strings.NewReader(out))
+	for {
+		var m map[string]any
+		if err := dec.Decode(&m); err != nil {
+			if err == io.EOF {
+				return all
+			}
+			t.Fatal(err)
+		}
+		if m != nil {
+			all = append(all, m)
+		}
+	}
+}
+
+func object(objs []map[string]any, kind, name string) map[string]any {
+	for _, o := range objs {
+		md, _ := o["metadata"].(map[string]any)
+		if o["kind"] == kind && md["name"] == name {
+			return o
+		}
+	}
+	return nil
+}
+
+// vmauth (NodePort 30427) is reachable from any host that reaches a node:
+// every read needs a sign-in (Grafana basic auth, SANset a bearer token),
+// only Grafana's read paths are routed (no export, import, admin), and the
+// api and collector send the token.
+func TestVmauthSignIn(t *testing.T) {
+	type authUser struct {
+		Name        string `yaml:"name"`
+		Username    string `yaml:"username"`
+		Password    string `yaml:"password"`
+		BearerToken string `yaml:"bearer_token"`
+		URLMap      []struct {
+			SrcPaths []string `yaml:"src_paths"`
+		} `yaml:"url_map"`
+	}
+	type authCfg struct {
+		Users        []authUser `yaml:"users"`
+		Unauthorized *authUser  `yaml:"unauthorized_user"`
+	}
+	want := []string{"/api/v1/query", "/api/v1/query_range", "/api/v1/series", "/api/v1/labels", "/api/v1/label/[^/]+/values", "/api/v1/metadata", "/api/v1/status/buildinfo"}
+	checkPaths := func(who string, u authUser) {
+		t.Helper()
+		if len(u.URLMap) != 1 {
+			t.Fatalf("%s: url_map %+v", who, u.URLMap)
+		}
+		got := strings.Join(u.URLMap[0].SrcPaths, " ")
+		for _, p := range want {
+			if !strings.Contains(" "+got+" ", " "+p+" ") {
+				t.Errorf("%s: %s not routed (Grafana needs it)", who, p)
+			}
+		}
+		for _, p := range u.URLMap[0].SrcPaths {
+			if strings.Contains(p, "export") || strings.Contains(p, "import") || strings.Contains(p, "write") || strings.Contains(p, "admin") || strings.Contains(p, ".+") || strings.Contains(p, "tsdb") {
+				t.Errorf("%s: %s routed", who, p)
+			}
+		}
+	}
+	readAuth := func(objs []map[string]any) authCfg {
+		t.Helper()
+		cm := object(objs, "ConfigMap", "t-vmauth")
+		if cm == nil {
+			t.Fatal("no vmauth ConfigMap")
+		}
+		var a authCfg
+		if err := yaml.Unmarshal([]byte(cm["data"].(map[string]any)["auth.yml"].(string)), &a); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	metricsRead := func(objs []map[string]any, mode string) map[string]any {
+		t.Helper()
+		cm := object(objs, "ConfigMap", "t-config")
+		if cm == nil {
+			t.Fatal("no t-config")
+		}
+		var c map[string]any
+		if err := yaml.Unmarshal([]byte(cm["data"].(map[string]any)["config.yaml"].(string)), &c); err != nil {
+			t.Fatal(err)
+		}
+		sec, _ := c[mode].(map[string]any)
+		m, _ := sec["metrics"].(map[string]any)
+		return m
+	}
+
+	out, err := render(t, "../sanset")
+	if err != nil {
+		t.Fatal(err)
+	}
+	objs := docs(t, out)
+	a := readAuth(objs)
+	if a.Unauthorized != nil {
+		t.Error("default vmauth has an unauthorized_user: reads need no sign-in")
+	}
+	if len(a.Users) != 2 || a.Users[0].Username != "grafana" || a.Users[0].Password != "%{VMAUTH_GRAFANA_PASSWORD}" || a.Users[1].BearerToken != "%{VMAUTH_SANSET_TOKEN}" {
+		t.Fatalf("users: %+v", a.Users)
+	}
+	for _, u := range a.Users {
+		checkPaths(u.Name, u)
+	}
+	sec := object(objs, "Secret", "t-vmauth-auth")
+	if sec == nil {
+		t.Fatal("no generated vmauth Secret")
+	}
+	if d, _ := sec["data"].(map[string]any); d["grafana-password"] == nil || d["sanset-token"] == nil || d["grafana-password"] == d["sanset-token"] {
+		t.Errorf("Secret data: %v", d)
+	}
+	for _, mode := range []string{"api", "collector"} {
+		if m := metricsRead(objs, mode); m["bearer_token_file"] != "/etc/sanset/vmauth/sanset-token" {
+			t.Errorf("%s reads vmauth without the token: %v", mode, m)
+		}
+	}
+	for _, name := range []string{"t-api", "t-collector"} {
+		kind := "Deployment"
+		if name == "t-collector" {
+			kind = "StatefulSet"
+		}
+		o := object(objs, kind, name)
+		if o == nil {
+			t.Fatalf("no %s %s", kind, name)
+		}
+		b, _ := yaml.Marshal(o)
+		if !strings.Contains(string(b), "mountPath: /etc/sanset/vmauth") || !strings.Contains(string(b), "secretName: t-vmauth-auth") {
+			t.Errorf("%s: token not mounted", name)
+		}
+	}
+	vd, _ := yaml.Marshal(object(objs, "Deployment", "t-vmauth"))
+	if !strings.Contains(string(vd), "VMAUTH_GRAFANA_PASSWORD") || !strings.Contains(string(vd), "VMAUTH_SANSET_TOKEN") {
+		t.Error("vmauth pod lacks the password environment")
+	}
+
+	// The site's own Secret: no generated one, vmauth and SANset use it.
+	out, err = render(t, "../sanset", "--set", "vmauth.auth.existingSecret=site-vm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	objs = docs(t, out)
+	if object(objs, "Secret", "t-vmauth-auth") != nil {
+		t.Error("Secret generated next to existingSecret")
+	}
+	if vd, _ := yaml.Marshal(object(objs, "Deployment", "t-vmauth")); !strings.Contains(string(vd), "name: site-vm") {
+		t.Error("vmauth does not read existingSecret")
+	}
+
+	// Off (lab): open, but still read paths only; SANset sends no token.
+	out, err = render(t, "../sanset", "--set", "vmauth.auth.enabled=false")
+	if err != nil {
+		t.Fatal(err)
+	}
+	objs = docs(t, out)
+	a = readAuth(objs)
+	if a.Unauthorized == nil || len(a.Users) != 0 {
+		t.Fatalf("auth off: %+v", a)
+	}
+	checkPaths("unauthorized", *a.Unauthorized)
+	if m := metricsRead(objs, "api"); m["bearer_token_file"] != nil {
+		t.Errorf("auth off, api still sends a token: %v", m)
+	}
+	if object(objs, "Secret", "t-vmauth-auth") != nil {
+		t.Error("auth off: Secret still generated")
+	}
+
+	// External VictoriaMetrics: no vmauth, its own credentials only.
+	out, err = render(t, "../sanset", "-f", "external-values.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	objs = docs(t, out)
+	if object(objs, "ConfigMap", "t-vmauth") != nil || object(objs, "Secret", "t-vmauth-auth") != nil {
+		t.Error("external: vmauth still deployed")
+	}
+	if m := metricsRead(objs, "api"); m["bearer_token_file"] == "/etc/sanset/vmauth/sanset-token" {
+		t.Errorf("external: api sends the vmauth token: %v", m)
 	}
 }
