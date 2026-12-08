@@ -27,7 +27,7 @@ type ServerView = {
   name: string; type: string; url?: string; description?: string; unusable?: string;
   policy: BrainServerSetting; use: boolean; why?: string; per_minute: number; stats?: ClientStats;
 };
-type BrainView = {
+export type BrainView = {
   On: boolean; Ask: boolean; Demo: boolean; Status: Status; Fetched: string; FetchError?: string; Token: boolean; TokenWhere: string;
   Bundle?: {
     Project: string; Ref: string; Commit: string; Message: string; Author: string; Plugin: string; Name: string; Version: string; Description: string; TeamTitle: string;

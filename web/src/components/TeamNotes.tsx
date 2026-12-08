@@ -8,7 +8,7 @@ import { ErrLine } from "./Status";
 // synced brain, shown as written. Nothing here is model output.
 
 export type BrainHit = { path: string; kind: string; name?: string; title: string; snippet: string };
-type Related = { Hits: BrainHit[] | null; Project?: string; Commit?: string };
+export type Related = { Hits: BrainHit[] | null; Project?: string; Commit?: string };
 
 /** What a file is, from where the team keeps it. */
 export function hitTag(h: BrainHit): string {

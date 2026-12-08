@@ -266,7 +266,7 @@ function VmTable({ vms, h, maxIOPS, tone, hostRefs }: { vms: DeviceHealth["VMs"]
   );
 }
 
-type DevicePoint = { Time: string; Values: Record<string, number> };
+export type DevicePoint = { Time: string; Values: Record<string, number> };
 
 const latRanges: [string, string][] = [["1h", "1 hour"], ["6h", "6 hours"], ["24h", "24 hours"], ["168h", "7 days"]];
 const objLines: ChartLine[] = [["write", "Write", "#cf3f1c", 1.5, undefined], ["read", "Read", "#4b3a9c", 1.5, undefined]];

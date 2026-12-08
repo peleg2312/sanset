@@ -9,7 +9,7 @@ import { useUnsaved } from "./useUnsaved";
 
 export type SiteSetting = { name: string; match?: string[] };
 type SrcLite = { name: string; type: string; site?: string };
-type SiteObject = { Kind: string; Name: string; Source: string; Site: string; How: string };
+export type SiteObject = { Kind: string; Name: string; Source: string; Site: string; How: string };
 export type SitesValue = { sites: SiteSetting[]; renamed?: Record<string, string>; sources?: Record<string, string> };
 
 const KINDS: [string, string][] = [["vcenter", "vCenters"], ["array", "PowerMax"], ["ontap", "ONTAP"], ["pflex", "PowerFlex"], ["switch", "Switches"], ["ocp", "OpenShift"], ["ucs", "UCS"]];

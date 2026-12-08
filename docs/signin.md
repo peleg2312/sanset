@@ -189,7 +189,7 @@ allowed, as AD allows it.
 
 ## Open
 
-- `/healthz`, `/metrics` and the UI files stay open; every `/api/` call needs a
+- `/healthz`, `/readyz` (pod readiness, says only ok or warming), `/metrics` and the UI files stay open; every `/api/` call needs a
   session (a test walks every route). Every change (POST, PUT, DELETE) must
   come from SANset's own page: a request another web site's page sends
   (`Sec-Fetch-Site: same-site` or `cross-site`) is refused, and a form body

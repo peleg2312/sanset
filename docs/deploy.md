@@ -131,7 +131,7 @@ the api's CPU limit stops it from taking the whole node.
   sits in an emptyDir, not a PVC: a PVC would pin the pod to a node and holds nothing the collector cannot send
   again in seconds, while emptyDir survives container restarts, so a restarted container serves its last
   snapshot at once (`resume()`) even if no collector answers. Probes: a startup probe (TCP, up to 2 minutes);
-  readiness `/healthz` = a snapshot is loaded (an api without one gets no traffic but is never restarted for it);
+  readiness `/readyz` = a snapshot is loaded and the first warm pass has ended, at most 2 minutes after it (an api without one gets no traffic but is never restarted for it);
   liveness = TCP only, so a collector outage never restarts the api. `preStop` sleeps 5 s so the Service drops
   the pod before it stops accepting connections (Kubernetes 1.30+ `sleep` action; the image has no shell), then
   the server drains for 5 s within a 30 s grace period. Rolling update `maxSurge 0, maxUnavailable 1`; PDB keeps 2.
