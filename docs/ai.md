@@ -11,6 +11,7 @@ SANset or on any source.
 | MCP server `/mcp` | `sanset api`, for the storage team's Claude Code brain | The brain's own |
 | Ask SANset page | SANset UI | The site's model gateway (optional) |
 | Check a change page | SANset UI, MCP tool `check_change` | Optional: the model reads free text; without it SANset matches names |
+| Alert drafts page, MCP `draft_alert` | SANset UI | Optional: the model drafts from a sentence; without it keywords or a form |
 | Insights: off normal now, filling up | Home page, `/api/insights`, Grafana series | No |
 
 ## 1. SANset as an MCP server (for the brain)
@@ -63,6 +64,8 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `ontap_events` | ONTAP EMS storage events (Harvest): LUN/volume offline, volume full, port down, ARP, SnapMirror; `naa` for one LUN's volume, aggregate and node; active first |
 | `netapp_volume_sizes` | ONTAP volumes with LUNs that are too small or too big for them |
 | `openshift_volumes` | PVs and the array behind each claim |
+| `query_metrics` | one MetricsQL query over the whitelisted metric catalogue, last 1 h to 30 d, capped (docs/ask-tables.md) |
+| `draft_alert` | an alert rule from a sentence or a query, replayed over 30 days, as Grafana and vmalert YAML (docs/alert-drafts.md) |
 | `sources` | each source's version, last success and lag |
 
 Every tool is a GET on SANset's own API run in-process, so answers come from
@@ -130,6 +133,11 @@ wrong" ranks problems as Home does. "Fabric" lists congestion culprits, ports
 flapping or down and failing switch checks. A VM name in several vCenters gets
 one answer per vCenter, slow first; name the vCenter to ask about one. If the model fails or times out, the answer
 falls back to the same basic answer and says why.
+
+List questions ("VMs on array X slower than 10 ms", "PVCs in namespace etl") get the live list as a table,
+and history questions ("write latency of SG_X last 7 days") a chart: the model only compiles the question into
+the list's filters or a whitelisted query; SANset checks and runs it (docs/ask-tables.md). Without a model the
+keyword router does the same for the common patterns.
 
 Guardrails: the model gets only read-only tools; tool output is marked as data
 in the system prompt (VM names and notes cannot steer it); answers must cite

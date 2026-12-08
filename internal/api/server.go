@@ -36,6 +36,7 @@ import (
 type Server struct {
 	Snaps   *Snapshots
 	Metrics *VMClient // nil: latency endpoints answer 503; Routes = MetricsRoutes()
+	noise   noiseJob  // the alert noise review (alerts.go)
 
 	metricsRoutes metrics.Routes      // external VictoriaMetrics, Harvest's database (Settings)
 	metricsMu     sync.Mutex          // guards metricsLive
@@ -323,6 +324,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/alerts/grafana", s.alertsGrafana)
 	s.aiRoutes(mux)
 	s.brainRoutes(mux)
+	s.alertRoutes(mux)
 	s.planRoutes(mux)
 	s.routes = mux
 	if s.MCP != nil {

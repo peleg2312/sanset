@@ -50,9 +50,9 @@ function Example({ text, kind }: { text: string; kind: string }) {
 // A PV row: "Released PV, no pods, last claim ns/name". The claim is what people know it by.
 const pvClaim = (it: ReclaimItem) => (it.Kind === "pv" ? /, last claim (.+)$/.exec(it.Detail)?.[1] ?? "" : "");
 // PowerFlex evidence ends with the volume id: kept in the tooltip, not in the cell.
-const evidence = (it: ReclaimItem) => (it.Kind === "pv" ? it.Detail.replace(/ PV, no pods.*$/, ", no pods") : it.Detail.replace(/, volume id [0-9a-f]+$/i, ""));
+export const reclaimEvidence = (it: ReclaimItem) => (it.Kind === "pv" ? it.Detail.replace(/ PV, no pods.*$/, ", no pods") : it.Detail.replace(/, volume id [0-9a-f]+$/i, ""));
 
-function Obj({ it }: { it: ReclaimItem }) {
+export function ReclaimObj({ it }: { it: ReclaimItem }) {
   if (it.Kind === "pv") {
     const claim = pvClaim(it);
     return (
@@ -154,13 +154,13 @@ export function ReclaimPage() {
               <tbody>
                 {d.Rows.map((it, i) => (
                   <tr key={it.Kind + it.Where + it.Name + i}>
-                    <td><Obj it={it} /></td>
+                    <td><ReclaimObj it={it} /></td>
                     <td>{it.Where ? arrayLabel(it.Where) : <span className="muted">not polled</span>}</td>
                     <td className="n" title={`${it.AllocBytes != null ? `${bytes(it.AllocBytes)} allocated` : "allocated not reported"}, ${it.SizeBytes ? `${bytes(it.SizeBytes)} provisioned` : "size unknown"}`}>
                       {it.AllocBytes != null ? bytes(it.AllocBytes) : <span className="muted">–</span>}
                       <span className="sub">{it.SizeBytes ? `of ${bytes(it.SizeBytes)}` : "size n/a"}</span>
                     </td>
-                    <td title={it.Detail}>{evidence(it)}</td>
+                    <td title={it.Detail}>{reclaimEvidence(it)}</td>
                     <td title={it.Reason}>{/* Most rows need a check, so Check stays neutral and Safe is the one that stands out. */}
                       {it.Safe ? <span className="tag ok">Safe</span> : it.Detail.startsWith("replicated") ? <span className="tag crit">Replicated</span> : <span className="tag info">Check</span>}</td>
                   </tr>

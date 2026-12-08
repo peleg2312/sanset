@@ -6,6 +6,7 @@ import { LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
 import { Purpose } from "../components/Purpose";
 import { causeName } from "../components/Causes";
+import { AskTableView, QueryChart } from "../components/AskResult";
 import { api, arrayLabel, fmtTime, latState, ms, num, postJSON, ratio, slowCount, type AIBrain, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
 
 type Entry = { q: string; a?: AskAnswer; err?: string };
@@ -16,6 +17,7 @@ const toolName: Record<string, string> = {
   impact: "maintenance impact", fabric_health: "fabric health", capacity: "pool capacity", capacity_by_owner: "capacity by owner",
   reclaim: "reclaim", check_change: "change plan check", openshift_volumes: "OpenShift volumes", sources: "sources",
   brain_skill: "team skill", brain_search: "team notes", brain_read: "team note", brain_tools: "brain server tools", brain_call: "brain server",
+  query_metrics: "metrics query", list_pvs: "OpenShift volume list", list_reclaim: "reclaim list",
 };
 
 /** Lines starting with "- " or "* " become a list; the rest stay paragraphs. */
@@ -210,6 +212,8 @@ export function AskPage() {
                     {e.err ? <div className="err">Could not answer: {e.err}</div> : !e.a ? <p className="note" role="status">Looking it up…</p> : (
                       <>
                         <Answer text={e.a.Answer} />
+                        {e.a.Table && <AskTableView t={e.a.Table} />}
+                        {e.a.Chart && <QueryChart c={e.a.Chart} />}
                         {e.a.Note && <p className="note">{e.a.Note}</p>}
                         {e.a.Steps.length > 0 && (
                           <details className="ask-steps">
