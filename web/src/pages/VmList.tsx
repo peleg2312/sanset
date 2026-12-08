@@ -2,7 +2,7 @@ import { SlowShared } from "../components/Analysis";
 import { useMemo, useRef, useSyncExternalStore } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { createColumnHelper } from "@tanstack/react-table";
+import { createColumnHelper, type ColumnDef } from "@tanstack/react-table";
 import { slowListFilteredQ, slowListQ } from "../queries";
 import { api, arrayLabel, enc, fmtTime, ms, num, platformName, platformOf, qs, ratio, shortNAA, type Estate, type HostRow, type Summary, type VMRow } from "../api";
 import { PagedTable, rowStat, useFillTop, useWide } from "../components/PagedTable";
@@ -70,16 +70,46 @@ const vmCols = (wide: boolean, aria: boolean, fabric: boolean) => {
   return colSets.get(k)!;
 };
 
-const hostCol = createColumnHelper<HostRow>();
+/** /api/hosts adds each host's path health (HostPaths in internal/topology/query.go). */
+type HostPaths = { State: "ok" | "one" | "none" | "degraded" | "unknown"; LoggedIn: number; Up: number; Fabrics: string[] };
+type HostListRow = HostRow & { Paths?: HostPaths };
+
+/** One short word for a host's storage paths, with the plain-word reason in title=. Same rules as the host page. */
+function hostPathsCell(r: HostListRow) {
+  const p = r.Paths;
+  const fabs = p?.Fabrics ?? [];
+  const hbas = `${p?.Up ?? 0} of ${r.HBAs} HBA${r.HBAs === 1 ? "" : "s"} logged in and zoned`;
+  switch (p?.State) {
+    case "ok":
+      return <span title={`${hbas}, on fabric A and B: either fabric can fail and the host keeps its storage`}>A + B</span>;
+    case "degraded":
+      return <span className="warn" title={`${hbas}. Both fabrics still work, but with fewer paths: open the host to see which HBA`}>{r.HBAs - p.Up} HBA{r.HBAs - p.Up > 1 ? "s" : ""} down</span>;
+    case "one": {
+      const lost = ["A", "B"].filter((f) => !fabs.includes(f));
+      // The other fabric's HBA logged in but in no active zone carries no I/O either: say which it is.
+      const unzoned = p.LoggedIn > p.Up;
+      return <span className="crit" title={`${hbas}: storage runs on fabric ${fabs.join("")} only. Losing it, or rebooting one of its switches, cuts this host off its storage. ${unzoned ? `Zone the fabric ${lost.join(" and ")} HBA to the array` : `Bring the fabric ${lost.join(" and ")} HBA back`} first`}>{lost.join(" + ")} {unzoned ? "no zone" : "down"}</span>;
+    }
+    case "none":
+      return <span className="crit" title={`None of the ${r.HBAs} HBAs is logged in and zoned: the host reaches no storage over Fibre Channel`}>no paths</span>;
+    default:
+      return r.HBAs === 0
+        ? <span className="muted" title="The vCenter export lists no Fibre Channel HBA for this host">no HBA</span>
+        : <span className="muted" title="No switch data for both fabrics, so SANset cannot tell which HBAs work">not known</span>;
+  }
+}
+
+const hostCol = createColumnHelper<HostListRow>();
 const hostColumns = [
   hostCol.accessor("Name", { id: "name", header: "ESXi host", size: 160, cell: (c) => <a href={href(`/hosts/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a> }),
   hostCol.accessor("Cluster", { id: "cluster", header: "Cluster", size: 150, cell: (c) => c.getValue() ? <a className="vml-cl" href={href(`/vms${qs({ view: "hosts", vc: c.row.original.VC, cluster: c.getValue() })}`)} title="List only this cluster's hosts">{c.getValue()}</a> : <span className="muted">none</span> }),
   hostCol.accessor("VC", { id: "vc", header: "vCenter", size: 150, cell: (c) => <span>{c.getValue()}{c.row.original.Site && <span className="sub">{c.row.original.Site}</span>}</span> }),
-  hostCol.accessor("FI", { header: "Fabric interconnect", size: 190, meta: { title: "The UCS fabric interconnect pair the host's HBAs go through" }, cell: (c) => c.getValue() ? <span title="The UCS fabric interconnect pair the host's HBAs go through">{c.getValue()}</span> : <span className="muted">none</span> }),
-  hostCol.accessor("HBAs", { header: "HBAs", size: 80, meta: { num: true, title: "Fibre Channel cards (host bus adapters): one per fabric is the minimum. Which are up: open the host" } }),
+  hostCol.display({ id: "paths", header: "Paths", size: 100, meta: { title: "Storage paths: a host needs a working HBA (logged in and zoned) on each fabric, A and B" }, cell: (c) => hostPathsCell(c.row.original) }),
+  hostCol.accessor("FI", { header: "Fabric interconnect", size: 170, meta: { title: "The UCS fabric interconnect pair the host's HBAs go through" }, cell: (c) => c.getValue() ? <span title="The UCS fabric interconnect pair the host's HBAs go through">{c.getValue()}</span> : <span className="muted">none</span> }),
+  hostCol.accessor("HBAs", { header: "HBAs", size: 70, meta: { num: true, title: "Fibre Channel cards (host bus adapters): one per fabric is the minimum. Which are up: the Paths column" } }),
   hostCol.accessor("LUNs", { header: "LUNs seen", size: 100, meta: { num: true, title: "LUNs the host sees on its paths" }, cell: (c) => num(c.getValue() as number) }),
   hostCol.accessor("VMs", { header: "VMs", size: 80, meta: { num: true }, cell: (c) => num(c.getValue() as number) }),
-] as never[];
+] as ColumnDef<HostListRow, unknown>[];
 
 export type Cluster = { VC: string; Name: string; Hosts: number; VMs: number; Site?: string };
 
@@ -96,6 +126,7 @@ const vmSorts: [string, string][] = [
 ];
 const hostSorts: [string, string][] = [
   ["name", "Name"],
+  ["paths", "Path problems first"],
   ["cluster", "Cluster"],
   ["-vms", "Most VMs first"],
   ["-luns", "Most LUNs first"],
@@ -145,11 +176,18 @@ export function VmList() {
   // array and minlat come from Ask ("VMs on array X slower than 10 ms"): pills that only remove themselves.
   const f = { q, vc: sp.get("vc") ?? "", cluster: sp.get("cluster") ?? "", host: sp.get("host") ?? "", rdm: sp.get("rdm") === "1", problems: show === "problems",
     array: sp.get("array") ?? "", minlat: sp.get("minlat") ?? "" };
+  // Hosts tab: only the hosts with no path, one fabric only, or an HBA down.
+  const paths = view === "hosts" && sp.get("paths") === "problem" ? "problem" : "";
   const pr = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) }).data?.Present;
   const aria = has(pr, ["Aria"]), mds = has(pr, ["MDS"]);
   const sort = sp.get("sort") ?? (view === "vms" && aria ? "-lat" : "name");
   const vmUrl = useMemo(() => (offset: number, limit: number) => `/api/vms${qs({ ...f, sort, offset, limit })}`, [JSON.stringify(f), sort]);
-  const hostUrl = useMemo(() => (offset: number, limit: number) => `/api/hosts${qs({ q: f.q, vc: f.vc, cluster: f.cluster, sort, offset, limit })}`, [JSON.stringify(f), sort]);
+  const hostUrl = useMemo(() => (offset: number, limit: number) => `/api/hosts${qs({ q: f.q, vc: f.vc, cluster: f.cluster, paths, sort, offset, limit })}`, [JSON.stringify(f), paths, sort]);
+  // The chip's count: hosts with a path problem under the name, vCenter and cluster filters.
+  const pathProbs = useQuery({
+    queryKey: ["hosts-pathprobs", f.q, f.vc, f.cluster], enabled: view === "hosts" && mds, staleTime: 60_000,
+    queryFn: ({ signal }) => api<{ Total: number }>(`/api/hosts${qs({ q: f.q, vc: f.vc, cluster: f.cluster, paths: "problem", offset: 0, limit: 1 })}`, signal),
+  }).data?.Total;
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
   // The slow VMs without root causes: fast, so the list does not wait on the whole estate.
@@ -191,7 +229,7 @@ export function VmList() {
     for (const k of ["view", "sort", ...(keepQ ? ["q"] : [])]) { const v = sp.get(k); if (v) n.set(k, v); }
     setFilters(setSp, sp, n);
   };
-  const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show || f.array || f.minlat);
+  const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show || f.array || f.minlat || paths);
   // The causes panel is the estate at a glance: shown on the plain list and the slow list, not while a filter
   // narrows the list to a name, cluster or path problem (it would push the rows looked for below the fold).
   const narrowed = !!(q || f.vc || f.cluster || f.host || f.rdm || f.array || f.minlat || show === "problems");
@@ -213,7 +251,7 @@ export function VmList() {
   // A column header can sort the other way round than the select offers: name it, never a wrong label.
   const sortExact = sorts.some(([k]) => k === sort);
   // Nothing matched: say what was searched, and the next thing to try (the other tab, part of the name, Clear).
-  const others = !!(f.vc || f.cluster || (view === "vms" && (f.host || f.rdm || show || f.array || f.minlat)));
+  const others = !!(f.vc || f.cluster || paths || (view === "vms" && (f.host || f.rdm || show || f.array || f.minlat)));
   const emptyFor = (what: string, otherTab: string) => (
     <>
       No {what}{q ? <> with “<b>{q}</b>” in the name</> : " match"}{q && others ? " and the filters set" : ""}.{" "}
@@ -277,6 +315,10 @@ export function VmList() {
             <button type="button" aria-pressed={show === "problems"} onClick={() => update({ problems: "1", slow: "", cause: "", tile: "" })}>Path problems</button>
           </div>
         )}
+        {view === "hosts" && (mds || paths) && (
+          <Toggle on={!!paths} onChange={(v) => set("paths", v ? "problem" : "")} label="Path problems" count={pathProbs}
+            title="Only hosts with no working path, storage on one fabric only, or an HBA down (not logged in to a switch, or in no zone)" />
+        )}
         {view === "vms" && show !== "slow" && <Toggle on={f.rdm} onChange={(v) => set("rdm", v ? "1" : "")} label="Has RDMs" />}
         {f.host && show !== "slow" && <Remove label={`Host ${f.host}`} onRemove={() => set("host", "")} />}
         {f.array && !arrayOpts.length && show !== "slow" && <Remove label={`On ${arrayLabel(f.array)}`} onRemove={() => set("array", "")} />}
@@ -311,14 +353,14 @@ export function VmList() {
             stats={vmStatRef}
           />
         ) : (
-          <PagedTable<HostRow>
+          <PagedTable<HostListRow>
             key="hosts"
-            queryKey={["hosts", f.q, f.vc, f.cluster, sort]}
+            queryKey={["hosts", f.q, f.vc, f.cluster, paths, sort]}
             url={hostUrl}
             columns={hostColumns}
             sort={sort}
             onSort={(s) => set("sort", s)}
-            sortable={{ name: "name", vc: "vc", cluster: "cluster", FI: "fi", HBAs: "hbas", LUNs: "-luns", VMs: "-vms" }}
+            sortable={{ name: "name", vc: "vc", cluster: "cluster", paths: "paths", FI: "fi", HBAs: "hbas", LUNs: "-luns", VMs: "-vms" }}
             label="ESXi hosts"
             onClear={active ? () => clear() : undefined}
             empty={emptyFor("ESXi hosts", "VMs")}

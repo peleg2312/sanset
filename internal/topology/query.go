@@ -303,50 +303,120 @@ type HostRow struct {
 }
 
 // ListHosts returns one page of hosts.
-func (s *Snapshot) ListHosts(ctx context.Context, q, vc, cluster string, p Page) ([]HostRow, int, error) {
+func (s *Snapshot) ListHosts(ctx context.Context, q, vc, cluster string, p Page) ([]HostListRow, int, error) {
 	return s.ListHostsAt(ctx, q, vc, cluster, "", p)
 }
 
 // ListHostsAt is ListHosts at one site ("" = every site).
-func (s *Snapshot) ListHostsAt(ctx context.Context, q, vc, cluster, site string, p Page) ([]HostRow, int, error) {
+func (s *Snapshot) ListHostsAt(ctx context.Context, q, vc, cluster, site string, p Page) ([]HostListRow, int, error) {
+	return s.ListHostsFilter(ctx, HostFilter{Q: q, VC: vc, Cluster: cluster, Site: site}, p)
+}
+
+// HostFilter narrows the host list. Paths "problem" keeps the hosts whose
+// path state is none, one or degraded.
+type HostFilter struct {
+	Q, VC, Cluster, Site, Paths string
+}
+
+// Path states of a host, worst first (the list's "paths" sort uses this order).
+const (
+	PathsNone     = "none"     // HBAs listed, none logged in and zoned: no path to storage
+	PathsOne      = "one"      // working HBAs on one fabric only (host_one_fabric)
+	PathsDegraded = "degraded" // both fabrics up, but an HBA is down or in no zone
+	PathsUnknown  = "unknown"  // no switch polled, only one fabric polled, or no HBA in the export
+	PathsOK       = "ok"
+)
+
+// HostPaths is a host's storage path health, by the host page's rules: an
+// HBA works when a polled switch sees it log in and, once a zoneset is
+// read, it is in an active zone. The host needs a working HBA on each fabric.
+type HostPaths struct {
+	State    string   // PathsNone .. PathsOK
+	LoggedIn int      // HBAs some polled switch sees log in
+	Up       int      // of those, the ones in an active zone (all of them when no zoneset is read)
+	Fabrics  []string // fabrics of the working HBAs, sorted
+}
+
+// HostListRow is one row of the host list: the host and its path health.
+type HostListRow struct {
+	HostRow
+	Paths HostPaths
+}
+
+// hostPathsCTE computes every host's path health in one pass over hbas
+// (about 4 per host) with their wwpn_hop row; the switch counts are read once.
+const hostPathsCTE = `WITH env AS (SELECT (SELECT count(*) FROM switches) sw, (SELECT count(DISTINCT fabric) FROM switches) fab,
+    (SELECT count(*) FROM switches WHERE zones_read = 1) zr),
+  hb AS (SELECT b.host_id, w.fabric, w.wwpn IS NOT NULL li,
+    w.wwpn IS NOT NULL AND ((SELECT zr FROM env) = 0 OR EXISTS (SELECT 1 FROM zone_members z WHERE z.wwpn = b.wwpn)) up
+    FROM hbas b LEFT JOIN wwpn_hop w ON w.wwpn = b.wwpn),
+  hp AS (SELECT host_id, count(*) n, sum(li) li, sum(up) up, count(DISTINCT CASE WHEN up THEN fabric END) nf,
+    min(CASE WHEN up THEN fabric END) f1, max(CASE WHEN up THEN fabric END) f2 FROM hb GROUP BY host_id),
+  ps AS (SELECT hp.*, CASE
+    WHEN env.sw = 0 THEN 'unknown'
+    WHEN hp.up = 0 THEN 'none'
+    WHEN hp.nf < 2 THEN CASE WHEN env.fab >= 2 THEN 'one' ELSE 'unknown' END
+    WHEN hp.up < hp.n THEN 'degraded' ELSE 'ok' END st FROM hp, env)
+`
+
+// pathRank orders path states worst first.
+const pathRank = `CASE COALESCE(ps.st, 'unknown') WHEN 'none' THEN 0 WHEN 'one' THEN 1 WHEN 'degraded' THEN 2 WHEN 'unknown' THEN 3 ELSE 4 END`
+
+// ListHostsFilter returns one page of hosts with their path health: one
+// query for the page, one for the count, whatever the sort or filter.
+func (s *Snapshot) ListHostsFilter(ctx context.Context, f HostFilter, p Page) ([]HostListRow, int, error) {
 	p = p.clamp()
 	var where []string
 	var args []any
-	if site != "" {
-		where, args = append(where, "c.site = ?"), append(args, site)
+	if f.Site != "" {
+		where, args = append(where, "c.site = ?"), append(args, f.Site)
 	}
-	if q != "" {
-		where, args = append(where, "h.name LIKE ? ESCAPE '\\'"), append(args, likePrefix(q))
+	if f.Q != "" {
+		where, args = append(where, "h.name LIKE ? ESCAPE '\\'"), append(args, likePrefix(f.Q))
 	}
-	if vc != "" {
-		where, args = append(where, "c.name = ?"), append(args, vc)
+	if f.VC != "" {
+		where, args = append(where, "c.name = ?"), append(args, f.VC)
 	}
-	if cluster != "" {
-		where, args = append(where, "h.cluster = ?"), append(args, cluster)
+	if f.Cluster != "" {
+		where, args = append(where, "h.cluster = ?"), append(args, f.Cluster)
+	}
+	if f.Paths == "problem" {
+		where = append(where, "ps.st IN ('none', 'one', 'degraded')")
 	}
 	w := ""
 	if len(where) > 0 {
 		w = " WHERE " + strings.Join(where, " AND ")
 	}
-	from := " FROM hosts h JOIN vcenters c ON c.id = h.vc_id"
+	from := " FROM hosts h JOIN vcenters c ON c.id = h.vc_id LEFT JOIN ps ON ps.host_id = h.id"
 	var total int
-	if err := s.db.QueryRowContext(ctx, "SELECT count(*)"+from+w, args...).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, hostPathsCTE+"SELECT count(*)"+from+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	ob := orderBy(p.Sort, map[string]string{"name": "h.name", "cluster": "h.cluster, h.name", "vc": "c.name, h.name",
-		"fi": "4, h.name", "hbas": "5, h.name", "luns": "h.lun_count, h.name", "vms": "7, h.name", "site": "c.site, h.name"}, "h.name")
-	rows, err := s.db.QueryContext(ctx, `SELECT c.name, h.name, COALESCE(h.cluster,''), COALESCE(h.fi,''),
-  (SELECT count(*) FROM hbas b WHERE b.host_id = h.id), h.lun_count,
-  (SELECT count(*) FROM vms v WHERE v.host_id = h.id), c.site`+from+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
+		"fi": "4, h.name", "hbas": "5, h.name", "luns": "h.lun_count, h.name", "vms": "7, h.name", "site": "c.site, h.name",
+		"paths": pathRank + ", h.name"}, "h.name")
+	rows, err := s.db.QueryContext(ctx, hostPathsCTE+`SELECT c.name, h.name, COALESCE(h.cluster,''), COALESCE(h.fi,''),
+  COALESCE(ps.n, 0), h.lun_count, (SELECT count(*) FROM vms v WHERE v.host_id = h.id), c.site,
+  COALESCE(ps.st, 'unknown'), COALESCE(ps.li, 0), COALESCE(ps.up, 0),
+  COALESCE(ps.f1, ''), COALESCE(ps.f2, '')`+from+w+" ORDER BY "+ob+" LIMIT ? OFFSET ?", append(args, p.Limit, p.Offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
-	var out []HostRow
+	out := []HostListRow{}
 	for rows.Next() {
-		var r HostRow
-		if err := rows.Scan(&r.VC, &r.Name, &r.Cluster, &r.FI, &r.HBAs, &r.LUNs, &r.VMs, &r.Site); err != nil {
+		var r HostListRow
+		var f1, f2 string
+		if err := rows.Scan(&r.VC, &r.Name, &r.Cluster, &r.FI, &r.HBAs, &r.LUNs, &r.VMs, &r.Site,
+			&r.Paths.State, &r.Paths.LoggedIn, &r.Paths.Up, &f1, &f2); err != nil {
 			return nil, 0, err
+		}
+		r.Paths.Fabrics = []string{}
+		if f1 != "" {
+			r.Paths.Fabrics = append(r.Paths.Fabrics, f1)
+		}
+		if f2 != "" && f2 != f1 {
+			r.Paths.Fabrics = append(r.Paths.Fabrics, f2)
 		}
 		out = append(out, r)
 	}
