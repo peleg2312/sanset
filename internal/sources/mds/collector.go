@@ -59,18 +59,7 @@ func (inv *Inventory) Hash() string {
 
 // Save writes the inventory to dir/mds-<switch>.json atomically.
 func (inv *Inventory) Save(dir string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	b, err := json.Marshal(inv)
-	if err != nil {
-		return err
-	}
-	p := filepath.Join(dir, "mds-"+inv.Switch+".json")
-	if err := os.WriteFile(p+".tmp", b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(p+".tmp", p)
+	return sources.SaveJSON(dir, "mds-"+inv.Switch+".json", inv)
 }
 
 // LoadDir reads every saved switch inventory in dir. A missing dir is not an error.
@@ -270,12 +259,15 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				inv.Zones, inv.ZonesRead = col.inv.Zones, true // zone read failed: keep the old zones
 			}
 			col.inv, col.invAt = inv, now
-			if h := inv.Hash(); h != col.lastHash {
-				if col.Dir != "" {
-					if err := inv.Save(col.Dir); err != nil {
-						errs = append(errs, err)
-					}
+			// Saved on every (hourly) read, not only on change: a saved
+			// file that was lost or broken (crash, full disk) is rewritten
+			// within the hour. The build key ignores collected: no rebuild.
+			if col.Dir != "" {
+				if err := inv.Save(col.Dir); err != nil {
+					errs = append(errs, err)
 				}
+			}
+			if h := inv.Hash(); h != col.lastHash {
 				col.lastHash, r.Inventory = h, inv
 			}
 		}

@@ -51,7 +51,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `who_is_hurting` | one slow VM, group, PowerFlex volume or ONTAP LUN: self-inflicted or contention, top 5 neighbours that rose first (docs/contention.md) |
 | `vm_latency` | one VM's latency and IOPS over 1 h to 30 d, summarised |
 | `list_vms` | paged, filtered, sorted by latency or IOPS |
-| `host` | one ESXi host: HBAs, login state, LUNs, VMs |
+| `host` | one ESXi host: HBAs (login state, model, driver, firmware), LUNs, VMs |
 | `lun` | one LUN by NAA: users, and the "can I remove it" check |
 | `list_luns` | paged LUN list by kind, array, slow groups |
 | `impact` | what breaks if a switch, port, fabric, FI, host, array port or director goes down |

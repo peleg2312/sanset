@@ -129,18 +129,7 @@ func (inv *Inventory) Hash() string {
 
 // Save writes dir/powerflex-<name>.json atomically.
 func (inv *Inventory) Save(dir string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	b, err := json.Marshal(inv)
-	if err != nil {
-		return err
-	}
-	p := filepath.Join(dir, "powerflex-"+inv.Name+".json")
-	if err := os.WriteFile(p+".tmp", b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(p+".tmp", p)
+	return sources.SaveJSON(dir, "powerflex-"+inv.Name+".json", inv)
 }
 
 // LoadDir reads every saved PowerFlex inventory in dir.
@@ -559,12 +548,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		} else if inv != nil {
 			col.inv, col.invAt = inv, now
 			metrics.SourceInfo(config.TypePowerFlex, col.c.src.Name, inv.Version) // 3.6 and 4.6 both on site
-			if h := inv.Hash(); h != col.lastHash {
-				if col.Dir != "" {
-					if err := inv.Save(col.Dir); err != nil {
-						errs = append(errs, err)
-					}
+			// Saved on every (hourly) read: a lost or broken file comes back
+			// within the hour. The build key ignores collected: no rebuild.
+			if col.Dir != "" {
+				if err := inv.Save(col.Dir); err != nil {
+					errs = append(errs, err)
 				}
+			}
+			if h := inv.Hash(); h != col.lastHash {
 				col.lastHash, r.Inventory = h, inv
 			}
 		}

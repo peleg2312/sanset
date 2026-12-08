@@ -179,6 +179,16 @@ func TestSimTopologyCases(t *testing.T) {
 			t.Errorf("%s: planted host %s not found in %+v", check, host, fs)
 		}
 	}
+	// HBA versions: one vc01 host on an older driver and firmware; its cluster is mixed.
+	oldHost, oldCluster := e.HBAOldHost()
+	fs, err = snap.Findings(ctx, "hba_mixed_cluster")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fs) != 1 || fs[0].Object != oldCluster || !strings.Contains(fs[0].Detail, "nfnic 5.0.0.37 on 1 host") ||
+		!strings.Contains(strings.Join(fs[0].Refs, " "), "host:"+oldHost) {
+		t.Errorf("hba_mixed_cluster: want %s (%s), got %+v", oldCluster, oldHost, fs)
+	}
 }
 
 // The small estate's vc01 has datastores that are not one SAN device: a

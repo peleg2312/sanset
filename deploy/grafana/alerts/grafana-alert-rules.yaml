@@ -145,6 +145,52 @@ groups:
         title: SansetMetricGaps
         uid: sanset-metricgaps
       - annotations:
+          description: 'The pages keep the last good topology, which grows old: new VMs, LUNs and zoning changes do not show. The collector log says why (often a full data disk or an unreadable saved inventory).'
+          summary: SANset topology builds are failing
+        condition: C
+        data:
+          - datasourceUid: sanset-vm
+            model:
+              expr: max(sanset_topology_build_failing)
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+            refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+          - datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+            refId: B
+          - datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+              expression: B
+              refId: C
+              type: threshold
+            refId: C
+        execErrState: Error
+        for: 15m
+        isPaused: false
+        labels:
+          severity: warning
+          team: san
+        noDataState: OK
+        title: SansetTopologyBuildFailing
+        uid: sanset-topologybuildfailing
+      - annotations:
           description: Neither collector pod holds the Lease, so nothing is polled. Check the collector pods.
           summary: No active SANset collector
         condition: C

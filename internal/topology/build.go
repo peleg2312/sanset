@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -872,6 +873,50 @@ func syncDir(dir string) error {
 	}
 	defer f.Close()
 	return f.Sync()
+}
+
+// RepairChecksum settles path and path+".sha256" at collector start. After a
+// crash between Build's two renames the checksum is one build's and the file
+// another's; a file damaged on disk no longer matches its checksum either.
+// When they differ, a file SQLite finds intact gets a new checksum
+// (repaired); a damaged one is removed with its checksum (removed), so the
+// collector builds at once instead of serving it. No snapshot is not an error.
+func RepairChecksum(path string) (repaired, removed bool, err error) {
+	swapMu.Lock()
+	defer swapMu.Unlock()
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return false, false, nil
+	}
+	sum, err := fileSHA256(path)
+	if err != nil {
+		return false, false, err
+	}
+	if b, err := os.ReadFile(path + ".sha256"); err == nil && len(b) >= 64 && string(b[:64]) == sum {
+		return false, false, nil
+	}
+	if err := quickCheck(path); err != nil {
+		slog.Warn("topology: saved snapshot is damaged; removing it", "err", err)
+		os.Remove(path + ".sha256")
+		return false, true, os.Remove(path)
+	}
+	return true, false, writeAtomic(path+".sha256", []byte(sum+"  "+filepath.Base(path)+"\n"))
+}
+
+// quickCheck runs SQLite's quick_check on the file (read only).
+func quickCheck(path string) error {
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=query_only(1)")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var res string
+	if err := db.QueryRow("PRAGMA quick_check(1)").Scan(&res); err != nil {
+		return err
+	}
+	if res != "ok" {
+		return errors.New("quick_check: " + res)
+	}
+	return nil
 }
 
 // swapMu orders the snapshot swap in Build against OpenSnapshot.

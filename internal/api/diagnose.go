@@ -51,9 +51,10 @@ type Diagnosis struct {
 	SlowMs     float64
 	SlowRatio  float64
 
-	vmSeen    bool          // Aria sent latency for this VM in the last day
-	noAria    bool          // no Aria source is configured: VM latency never comes
-	ariaQuiet time.Duration // Aria stale: how long since it last answered (0 = fresh or unknown)
+	vmSeen        bool          // Aria sent latency for this VM in the last day
+	noAria        bool          // no Aria source is configured: VM latency never comes
+	ariaQuiet     time.Duration // Aria stale: how long since it last answered (0 = fresh or unknown)
+	vmQueryFailed bool          // the metrics database did not answer the VM's latency query
 }
 
 // DiagVM is the VM's own latency.
@@ -168,6 +169,11 @@ type queries struct {
 }
 
 func (q *queries) run(query string, key func(map[string]string) string, into *map[string]float64) {
+	q.runFlag(query, key, into, nil)
+}
+
+// runFlag is run that also sets *failed when the query got no answer.
+func (q *queries) runFlag(query string, key func(map[string]string) string, into *map[string]float64, failed *bool) {
 	q.wg.Add(1)
 	go func() {
 		defer q.wg.Done()
@@ -178,6 +184,9 @@ func (q *queries) run(query string, key func(map[string]string) string, into *ma
 		defer q.mu.Unlock()
 		if err != nil {
 			q.errs = append(q.errs, err.Error())
+			if failed != nil {
+				*failed = true
+			}
 		}
 		*into = v
 	}()
@@ -274,9 +283,10 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	vi := s.vmNameIndex(t)
 	vmSel := vi.sel1(d.VC, d.Name)
 	var vNow, vNorm, vPeak, vRead, vReadNorm, vW, vR map[string]float64
-	q.run("max(avg_over_time(sanset_vm_write_latency_ms"+vmSel+"[15m]))", one, &vNow)
+	var vNowFailed, vSeenFailed bool
+	q.runFlag("max(avg_over_time(sanset_vm_write_latency_ms"+vmSel+"[15m]))", one, &vNow, &vNowFailed)
 	var vSeen map[string]float64
-	q.run("max(last_over_time(sanset_vm_write_latency_ms"+vmSel+"[1d]))", one, &vSeen)
+	q.runFlag("max(last_over_time(sanset_vm_write_latency_ms"+vmSel+"[1d]))", one, &vSeen, &vSeenFailed)
 	q.run(norm28("max(quantile_over_time(0.5, sanset_vm_write_latency_ms"+vmSel+"[28d]))"), one, &vNorm)
 	q.run("max(max_over_time(sanset_vm_write_latency_ms"+vmSel+"[24h]))", one, &vPeak)
 	q.run("max(avg_over_time(sanset_vm_read_latency_ms"+vmSel+"[15m]))", one, &vRead)
@@ -411,6 +421,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 
 	// VM.
 	out.vmSeen = len(vSeen) > 0
+	out.vmQueryFailed = vNowFailed || vSeenFailed
 	if down, since := s.ariaDown(out.VC); down && !since.IsZero() {
 		out.ariaQuiet = time.Since(since)
 	}
@@ -724,6 +735,10 @@ func diagVerdict(d *Diagnosis) Verdict {
 		case d.noAria:
 			v.Title = "No Aria configured, so no latency for this VM"
 			v.Detail = "SANset reads VM latency from Aria. Without it, it cannot say whether this VM is slow. The steps below still show the path."
+		case d.vmQueryFailed:
+			// Not Aria's fault: the stored latency could not be read.
+			v.Title = "The metrics database did not answer"
+			v.Detail = "SANset could not read this VM's latency in time, so it cannot say whether the VM is slow. Try again in a minute. The path below comes from the topology."
 		case d.vmSeen && d.ariaQuiet > 0:
 			v.Title = "Aria has sent nothing for " + ageText(d.ariaQuiet.Seconds())
 			v.Detail = "This VM had latency before; Aria stopped sending. SANset cannot say if it is slow now. The array and fabric steps below are live."

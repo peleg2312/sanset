@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, ApiError, fmtDateTime, fmtTime, type Sources } from "../api";
+import { Failed } from "../components/Status";
 import { useUrlState } from "../components/urlState";
 import { MetricsTab, type MetricsView } from "./SettingsMetrics";
 import { UpgradeSection } from "./SettingsUpgrade";
@@ -99,7 +100,7 @@ export function SettingsPage() {
   }, [toast]);
 
   if (q.isPending) return <div className="set"><h1>Settings</h1><span className="skel" style={{ height: 240 }} /></div>;
-  if (q.isError) return <div className="err">Settings are not available: {(q.error as Error).message}</div>;
+  if (q.isError) return <Failed error={q.error} onRetry={() => void q.refetch()} />;
   const s = q.data;
 
   const save = async (section: Section, value: unknown, reset = false) => {

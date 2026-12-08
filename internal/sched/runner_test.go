@@ -1,8 +1,10 @@
 package sched
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -76,5 +78,58 @@ func TestBreakerIgnoresPartial(t *testing.T) {
 	}
 	if Partial(nil) != nil || IsPartial(nil) || IsPartial(fail) || !IsPartial(Partial(fail)) {
 		t.Fatal("Partial/IsPartial basics")
+	}
+}
+
+// TestEveryClockBack sets the wall clock back mid-run: the ticks handed to
+// the job must keep moving forward (a tick run twice writes a second value
+// at a time that already has one), and a step past maxClockBack is followed.
+func TestEveryClockBack(t *testing.T) {
+	const interval = 20 * time.Millisecond
+	tests := []struct {
+		name      string
+		back      time.Duration
+		wantAhead bool // every tick after the step is later than every tick before it
+	}{
+		{"three intervals back: waits", 3 * interval, true},
+		{"past maxClockBack: follows the clock", maxClockBack + 10*interval, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var skew atomic.Int64
+			wallNow = func() time.Time { return time.Now().Add(-time.Duration(skew.Load())) }
+			defer func() { wallNow = time.Now }()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var ticks []time.Time // written by the job goroutine only, read after done
+			const stepAfter = 3
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				Every(ctx, "t", interval, 0, nil, func(_ context.Context, now time.Time) error {
+					ticks = append(ticks, now)
+					switch len(ticks) {
+					case stepAfter:
+						skew.Store(int64(tc.back))
+					case 2 * stepAfter:
+						cancel()
+					}
+					return nil
+				})
+			}()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("Every did not come back after the clock step")
+			}
+			before := ticks[stepAfter-1]
+			ahead := true
+			for _, tk := range ticks[stepAfter:] {
+				ahead = ahead && tk.After(before)
+			}
+			if ahead != tc.wantAhead {
+				t.Errorf("ticks %v (clock back %v after tick %d): all later = %v, want %v", ticks, tc.back, stepAfter, ahead, tc.wantAhead)
+			}
+		})
 	}
 }

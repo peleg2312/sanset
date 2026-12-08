@@ -15,6 +15,8 @@ const (
 	AttrVCenter   = "vcenter"       // vCenter
 	AttrCluster   = "cluster"       // vc/cluster
 	AttrHost      = "host"          // vc/host
+	AttrHBADriver = "hba-driver"    // HBA driver as the esx export gives it ("nfnic 5.0.0.43")
+	AttrHBAFW     = "hba-firmware"  // HBA firmware, with the model when known ("5.2(3c) (Cisco VIC 1440)")
 	AttrDatastore = "datastore"     // vc/datastore
 	AttrFI        = "fi"            // UCS domain/side, or the export's FI name
 	AttrSwitch    = "switch"        // MDS switch the host's HBAs log in to
@@ -31,8 +33,17 @@ const (
 )
 
 // AttrKinds lists the kinds in path order, for display.
-var AttrKinds = []string{AttrVCenter, AttrCluster, AttrHost, AttrDatastore, AttrFI, AttrSwitch, AttrISL,
+var AttrKinds = []string{AttrVCenter, AttrCluster, AttrHost, AttrHBADriver, AttrHBAFW, AttrDatastore, AttrFI, AttrSwitch, AttrISL,
 	AttrArray, AttrDirector, AttrFEPort, AttrSG, AttrPFSystem, AttrPFPool, AttrONTAP, AttrONTAPNode, AttrONTAPAggr}
+
+// HBAFirmwareName is the BubbleUp value of an HBA firmware: the version, with
+// its model when known (the same version string means little across models).
+func HBAFirmwareName(fw, model string) string {
+	if fw == "" || model == "" {
+		return fw
+	}
+	return fw + " (" + model + ")"
+}
 
 // PathAttrs is every VM's path attributes (VM keys are vc/name), built once
 // per snapshot from the precomputed path table and cached: about a second
@@ -97,6 +108,20 @@ FROM vms v JOIN vcenters c ON c.id = v.vc_id ORDER BY c.name, v.name`, func(rs *
 			return err
 		}
 		addHost(hid, AttrFI, fi)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	// HBA driver and firmware (kuparashit esx export, hba_info), when given.
+	err = s.each(ctx, `SELECT DISTINCT host_id, driver, firmware, model FROM hba_info WHERE driver <> '' OR firmware <> ''`, func(rs *sql.Rows) error {
+		var hid int64
+		var drv, fw, model string
+		if err := rs.Scan(&hid, &drv, &fw, &model); err != nil {
+			return err
+		}
+		addHost(hid, AttrHBADriver, drv)
+		addHost(hid, AttrHBAFW, HBAFirmwareName(fw, model))
 		return nil
 	})
 	if err != nil {

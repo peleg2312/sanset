@@ -25,8 +25,7 @@ type Collector struct {
 	c *Client
 	// Dir is where the hourly device inventory (devices, WWNs, storage
 	// groups) is saved for the topology; empty = not saved.
-	Dir      string
-	lastHash string
+	Dir string
 
 	arrays   []string
 	invAt    time.Time
@@ -365,11 +364,11 @@ func (col *Collector) inventory(ctx context.Context, now time.Time) error {
 	if len(have) > 0 {
 		col.arrays = have
 	}
-	if h := inv.Hash(); col.Dir != "" && len(inv.Arrays) > 0 && h != col.lastHash {
+	// Saved on every (hourly) read, not only on change: a lost or broken
+	// file comes back within the hour. The build key ignores collected.
+	if col.Dir != "" && len(inv.Arrays) > 0 {
 		if err := inv.Save(col.Dir); err != nil {
 			errs = append(errs, err)
-		} else {
-			col.lastHash = h
 		}
 	}
 	return errors.Join(errs...)

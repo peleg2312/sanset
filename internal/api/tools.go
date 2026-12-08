@@ -666,7 +666,7 @@ var toolList = []Tool{
 	},
 	{
 		Name: "host", Title: "ESXi host",
-		Description: "One ESXi host: cluster, FI, HBAs with WWPNs and fabric login state, its LUNs and VMs.",
+		Description: "One ESXi host: cluster, FI, HBAs with WWPNs, fabric login state, model, driver and firmware, its LUNs and VMs.",
 		Schema:      obj(hostArgs, "name"),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			vc, name, err := s.resolve(ctx, "host", a.str("vcenter"), a.str("name"))

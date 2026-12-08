@@ -38,13 +38,14 @@ func (m *Metrics) normals(std bool, q string) []gen {
 		}
 		out = append(out, g)
 	}
-	wantVM := !strings.Contains(q, `kind!="vm"`)
+	// A storage object's chart asks for its kind (kind="sg"): no VMs then.
+	wantVM := !strings.Contains(q, `kind!="vm"`) && (!strings.Contains(q, `kind="`) || strings.Contains(q, `kind="vm"`))
 	if wantVM {
 		for _, v := range m.E.VMs {
 			v := v
 			add("vm", v.VC, v.VC+"/"+v.Name, func(float64) float64 { return v.Base })
 		}
-		if only != "" {
+		if only != "" && len(out) > 0 {
 			return out
 		}
 	}
