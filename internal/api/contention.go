@@ -237,8 +237,8 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 		out.Object = c.name
 		sel := vi.sel1(vc, c.name)
 		lat = g.run("max("+avg("sanset_vm_write_latency_ms", sel)+")", one)[""]
-		self.IOPS = sumSeries(g.run("sum("+avg("sanset_vm_write_iops", sel)+")", one)[""], g.run("sum("+avg("sanset_vm_read_iops", sel)+")", one)[""])
-		kb := sumSeries(g.run("sum("+avg("sanset_vm_write_kbps", sel)+")", one)[""], g.run("sum("+avg("sanset_vm_read_kbps", sel)+")", one)[""])
+		self.IOPS = sumSeries(g.run("max("+avg("sanset_vm_write_iops", sel)+")", one)[""], g.run("max("+avg("sanset_vm_read_iops", sel)+")", one)[""])
+		kb := sumSeries(g.run("max("+avg("sanset_vm_write_kbps", sel)+")", one)[""], g.run("max("+avg("sanset_vm_read_kbps", sel)+")", one)[""])
 		if kb != nil {
 			self.MBs = scaleSeries(kb, 1.0/1024)
 		}
@@ -390,7 +390,7 @@ func (s *Server) vmCandidates(ctx context.Context, t *topology.Snapshot, g *grid
 				}
 			}
 			if len(keys) > 0 && len(keys) <= 200 {
-				io := g.run("sum by (vc, vm) ("+avg("sanset_vm_write_iops", vi.sel(keys))+")", vmKeyOf)
+				io := g.run("max by (vc, vm) ("+avg("sanset_vm_write_iops", vi.sel(keys))+")", vmKeyOf)
 				want := map[string]bool{}
 				for _, k := range keys {
 					want[k] = true

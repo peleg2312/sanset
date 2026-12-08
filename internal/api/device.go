@@ -201,8 +201,8 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 		sel := vi.sel(refs) // refs are vc/name, the VM key
 		wNow := vi.pick(try("max by (vc, vm) (avg_over_time(sanset_vm_write_latency_ms"+sel+"[15m]))", vmKeyOf), refs)
 		wNorm := vi.pick(try(norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_latency_ms"+sel+"[28d]))"), vmKeyOf), refs)
-		iNow := vi.pick(try("sum by (vc, vm) (avg_over_time(sanset_vm_write_iops"+sel+"[15m]))", vmKeyOf), refs)
-		iNorm := vi.pick(try(norm28("sum by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_iops"+sel+"[28d]))"), vmKeyOf), refs)
+		iNow := vi.pick(try("max by (vc, vm) (avg_over_time(sanset_vm_write_iops"+sel+"[15m]))", vmKeyOf), refs)
+		iNorm := vi.pick(try(norm28("max by (vc, vm) (quantile_over_time(0.5, sanset_vm_write_iops"+sel+"[28d]))"), vmKeyOf), refs)
 		for _, ref := range refs {
 			vc, n := splitVMKey(ref)
 			h.VMs = append(h.VMs, VMLoad{VC: vc, Name: n, Host: hostOf[ref], Write: Measure{ptr(wNow, ref), ptr(wNorm, ref)}, IOPS: Measure{ptr(iNow, ref), ptr(iNorm, ref)}})

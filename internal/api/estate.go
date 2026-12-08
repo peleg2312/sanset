@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"regexp"
@@ -194,8 +195,8 @@ func (s *Server) loadHops(ctx context.Context, vi vmIndex, d *topology.VMDetail)
 		func() { wNow = try("max(avg_over_time(sanset_vm_write_latency_ms"+vm+"[15m]))", one) },
 		func() { rNow = try("max(avg_over_time(sanset_vm_read_latency_ms"+vm+"[15m]))", one) },
 		func() { peak = try("max(max_over_time(sanset_vm_write_latency_peak_ms"+vm+"[15m]))", one) },
-		func() { wIOPS = try("sum(avg_over_time(sanset_vm_write_iops"+vm+"[15m]))", one) },
-		func() { rIOPS = try("sum(avg_over_time(sanset_vm_read_iops"+vm+"[15m]))", one) },
+		func() { wIOPS = try("max(avg_over_time(sanset_vm_write_iops"+vm+"[15m]))", one) },
+		func() { rIOPS = try("max(avg_over_time(sanset_vm_read_iops"+vm+"[15m]))", one) },
 		func() { h.Volumes = s.volumeHealth(ctx, d.Paths, st, try) },
 	}
 	vmNorm := func(kind string, m map[string]float64, metric string, dst *map[string]float64) {
@@ -668,6 +669,9 @@ func (s *Server) freshSig() string {
 		if a.Stale {
 			names = append(names, a.Type+"/"+a.Name)
 		}
+		for _, vc := range slices.Sorted(maps.Keys(a.LateVCs)) {
+			names = append(names, a.Type+"/"+a.Name+"/"+vc)
+		}
 	}
 	return strings.Join(names, ",")
 }
@@ -1095,10 +1099,10 @@ func (s *Server) loadVMStats(ctx context.Context, asked []string) (map[string]VM
 			rd, eRd = s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_read_latency_ms"+sel+"[15m]))", vmKeyOf)
 		},
 		func() {
-			wi, err1 = s.instant(ctx, "sum by (vc, vm) (avg_over_time(sanset_vm_write_iops"+sel+"[15m]))", vmKeyOf)
+			wi, err1 = s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_write_iops"+sel+"[15m]))", vmKeyOf)
 		},
 		func() {
-			ri, err2 = s.instant(ctx, "sum by (vc, vm) (avg_over_time(sanset_vm_read_iops"+sel+"[15m]))", vmKeyOf)
+			ri, err2 = s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_read_iops"+sel+"[15m]))", vmKeyOf)
 		},
 		// Normals: a failed read only leaves them out.
 		func() {
