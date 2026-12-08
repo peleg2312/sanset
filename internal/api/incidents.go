@@ -452,8 +452,8 @@ func staleSignals(f *freshnessResp, p *pathCache, now time.Time) []incidents.Sig
 // oldest first-seen of all) are the estate as found, not news.
 func (s *Server) findingSignals(t *topology.Snapshot, p *pathCache, known map[string]bool, now time.Time) ([]incidents.Signal, bool) {
 	type fnd struct {
-		c topology.Check
-		f topology.Finding
+		c  topology.Check
+		f  topology.Finding
 		at time.Time
 	}
 	var all []fnd
@@ -1001,5 +1001,3 @@ func upperFirst(s string) string {
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
 }
-
-
