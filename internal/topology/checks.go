@@ -153,14 +153,14 @@ GROUP BY h.id HAVING count(DISTINCT sp.speed) > 1`},
 		Why:   "VMs on it cannot vMotion or restart (HA) on the hosts that do not see it, so DRS and HA work with fewer hosts than the cluster has.",
 		Fix:   "Present the LUN to the missing hosts, or keep the datastore out of the cluster.",
 		sql: `WITH cl AS (SELECT vc_id, cluster, count(*) n FROM hosts WHERE COALESCE(cluster, '') <> '' GROUP BY 1, 2),
-  used AS (SELECT DISTINCT h.vc_id, h.cluster, v.datastore_id FROM vms v JOIN hosts h ON h.id = v.host_id WHERE v.datastore_id IS NOT NULL AND COALESCE(h.cluster, '') <> ''),
-  seen AS (SELECT u.vc_id, u.cluster, u.datastore_id, l.id lun, count(x.host_id) k FROM used u JOIN datastores d ON d.id = u.datastore_id
-    JOIN luns l ON l.naa = d.naa LEFT JOIN host_luns x ON x.lun_id = l.id AND x.host_id IN (SELECT id FROM hosts h WHERE h.vc_id = u.vc_id AND h.cluster = u.cluster)
-    GROUP BY 1, 2, 3)
+  used AS (SELECT DISTINCT h.vc_id, h.cluster, vd.ds_id datastore_id FROM vm_datastores vd JOIN vms v ON v.id = vd.vm_id JOIN hosts h ON h.id = v.host_id WHERE COALESCE(h.cluster, '') <> ''),
+  seen AS (SELECT u.vc_id, u.cluster, u.datastore_id, l.id lun, l.naa naa, count(x.host_id) k FROM used u JOIN ds_devices dd ON dd.ds_id = u.datastore_id
+    JOIN luns l ON l.naa = dd.naa LEFT JOIN host_luns x ON x.lun_id = l.id AND x.host_id IN (SELECT id FROM hosts h WHERE h.vc_id = u.vc_id AND h.cluster = u.cluster)
+    GROUP BY 1, 2, 3, 4)
 SELECT c.name || '/' || s.cluster || '/' || d.name, 'seen by ' || s.k || ' of ' || cl.n || ' hosts in ' || s.cluster || '; missing on ' ||
   (SELECT group_concat(name, ', ') FROM (SELECT h.name FROM hosts h WHERE h.vc_id = s.vc_id AND h.cluster = s.cluster
      AND NOT EXISTS (SELECT 1 FROM host_luns x WHERE x.host_id = h.id AND x.lun_id = s.lun) ORDER BY h.name LIMIT 6)),
-  'ds:' || c.name || '/' || d.name || ' lun:' || d.naa
+  'ds:' || c.name || '/' || d.name || ' lun:' || s.naa
 FROM seen s JOIN cl ON cl.vc_id = s.vc_id AND cl.cluster = s.cluster JOIN datastores d ON d.id = s.datastore_id JOIN vcenters c ON c.id = s.vc_id
 WHERE s.k < cl.n`},
 	{ID: "cluster_rdm_partial", Area: "vmware", Severity: "warn",

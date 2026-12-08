@@ -69,7 +69,7 @@ WHERE EXISTS (SELECT 1 FROM ontap_luns o WHERE o.lun_id = l.id) OR EXISTS (SELEC
 		`UPDATE luns AS l SET q = lower(l.naa || ' ' || l.pm_array || ' ' || l.sys || ' ' || l.vol || ' ' ||
   COALESCE((SELECT group_concat(m.dev_id || ' ' || COALESCE(m.name,''), ' ') FROM pmax_volumes m WHERE m.lun_id = l.id), '') || ' ' ||
   COALESCE((SELECT group_concat(g.sg, ' ') FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = l.id), '') || ' ' ||
-  COALESCE((SELECT group_concat(d.name, ' ') FROM datastores d WHERE d.naa = l.naa), ''))`,
+  COALESCE((SELECT group_concat(d.name, ' ') FROM ds_devices dd JOIN datastores d ON d.id = dd.ds_id WHERE dd.naa = l.naa), ''))`,
 		"CREATE INDEX luns_sys ON luns(sys, naa)",
 	} {
 		w.exec(q)

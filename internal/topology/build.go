@@ -30,7 +30,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 18
+const SchemaVersion = 19
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -48,7 +48,11 @@ CREATE INDEX hbas_host ON hbas(host_id);
 CREATE TABLE datastores (
   id INTEGER PRIMARY KEY, vc_id INTEGER NOT NULL REFERENCES vcenters(id),
   name TEXT NOT NULL, naa TEXT, ds_cluster TEXT, size_bytes INTEGER, url TEXT,
+  not_san TEXT NOT NULL DEFAULT '', -- NFS export or vSAN id the export gave instead of a device
   UNIQUE (vc_id, name));
+-- every device a datastore sits on (a VMFS may span several extents); naa is the head
+CREATE TABLE ds_devices (naa TEXT NOT NULL, ds_id INTEGER NOT NULL, PRIMARY KEY (naa, ds_id)) WITHOUT ROWID;
+CREATE INDEX ds_devices_ds ON ds_devices(ds_id);
 CREATE INDEX datastores_naa ON datastores(naa);
 CREATE TABLE vms (
   id INTEGER PRIMARY KEY, vc_id INTEGER NOT NULL REFERENCES vcenters(id),
@@ -497,11 +501,19 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			d := e.DS[name]
 			nextDS++
 			dsID[kuparashit.Ref{VC: e.VC, Name: name}] = nextDS
-			w.exec("INSERT INTO datastores(id,vc_id,name,naa,ds_cluster,size_bytes,url) VALUES(?,?,?,?,?,?,?)",
-				nextDS, vcID, name, nullable(d.NAA), d.Cluster, int64(d.Size), d.URL)
-			w.searchAt("datastore", ref(e.VC, name), name, d.NAA+" "+bareID(d.NAA)+" "+d.Cluster, e.VC)
+			w.exec("INSERT INTO datastores(id,vc_id,name,naa,ds_cluster,size_bytes,url,not_san) VALUES(?,?,?,?,?,?,?,?)",
+				nextDS, vcID, name, nullable(d.NAA), d.Cluster, int64(d.Size), d.URL, d.NotSAN)
+			text := d.Cluster
+			for _, n := range d.Devices() {
+				w.exec("INSERT OR IGNORE INTO ds_devices(naa,ds_id) VALUES(?,?)", n, nextDS)
+				text += " " + n + " " + bareID(n)
+			}
+			w.searchAt("datastore", ref(e.VC, name), name, text, e.VC)
 			st.Datastores++
-			if d.NAA == "" {
+			switch {
+			case d.NotSAN != "":
+				// NFS or vSAN: no SAN device, nothing to map. Not a data problem.
+			case d.NAA == "":
 				w.issue("datastore_without_naa", e.VC, name, "datastore has no naa")
 			}
 		}
@@ -540,8 +552,10 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 					continue
 				}
 				w.exec("INSERT OR IGNORE INTO vm_datastores(vm_id,ds_id,home) VALUES(?,?,?)", vmID, id, boolInt(i == 0))
-				if naa := e.DS[dn].NAA; naa != "" && !slices.Contains(dsNAAs, naa) {
-					dsNAAs = append(dsNAAs, naa)
+				for _, naa := range e.DS[dn].Devices() { // every extent
+					if !slices.Contains(dsNAAs, naa) {
+						dsNAAs = append(dsNAAs, naa)
+					}
 				}
 			}
 
@@ -947,7 +961,7 @@ WHERE l.naa LIKE 'eui.%' AND NOT EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lu
 		`DELETE FROM vm_paths WHERE lun_id IN (SELECT id FROM pf_luns)`,
 		`INSERT OR IGNORE INTO vm_paths(vm_id,lun_id,via,host_id,wwpn,host_sees_lun)
 SELECT v.id, l.id, 'datastore', v.host_id, '', EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = l.id AND hl.host_id = v.host_id)
-FROM vm_datastores vd JOIN vms v ON v.id = vd.vm_id JOIN datastores d ON d.id = vd.ds_id JOIN luns l ON l.naa = d.naa
+FROM vm_datastores vd JOIN vms v ON v.id = vd.vm_id JOIN ds_devices dd ON dd.ds_id = vd.ds_id JOIN luns l ON l.naa = dd.naa
 WHERE v.host_id IS NOT NULL AND l.id IN (SELECT id FROM pf_luns)`,
 		`INSERT OR IGNORE INTO vm_paths(vm_id,lun_id,via,host_id,wwpn,host_sees_lun)
 SELECT v.id, r.lun_id, 'rdm', v.host_id, '', EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = r.lun_id AND hl.host_id = v.host_id)
@@ -1322,7 +1336,7 @@ func buildPowerFlexNodes(w *writer, inv *powerflex.Inventory) {
 // or the mapping was removed by mistake), not a reclaim candidate.
 func unmappedInUse(w *writer) {
 	rows := w.read(`SELECT p.system, p.name, l.naa, l.datastore_count, l.rdm_vm_count, l.host_count,
- COALESCE((SELECT group_concat(c.name || '/' || d.name, ', ') FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = l.naa), ''),
+ COALESCE((SELECT group_concat(c.name || '/' || d.name, ', ') FROM ds_devices dd JOIN datastores d ON d.id = dd.ds_id JOIN vcenters c ON c.id = d.vc_id WHERE dd.naa = l.naa), ''),
  COALESCE((SELECT group_concat(n, ', ') FROM (SELECT c.name || '/' || v.name n FROM vm_rdms r JOIN vms v ON v.id = r.vm_id
    JOIN vcenters c ON c.id = v.vc_id WHERE r.lun_id = l.id ORDER BY 1 LIMIT 3)), '')
 FROM pflex_volumes p JOIN luns l ON l.id = p.lun_id WHERE p.sdc_count = 0 ORDER BY p.id`, 8)

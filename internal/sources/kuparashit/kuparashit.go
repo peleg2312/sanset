@@ -50,12 +50,20 @@ type VM struct {
 	DSForms []string `json:"-"`
 }
 
-// Datastore is one VMFS datastore.
+// Datastore is one datastore. Its naa may be one device, a list (a VMFS
+// spanning several extents, head first) or no device at all (NFS, vSAN,
+// vVols): see vmds.go.
 type Datastore struct {
-	NAA     string `json:"naa"`
+	NAA     string `json:"naa"`     // its (head) device; "" when none
 	Cluster string `json:"cluster"` // DATASTORE cluster, not compute
 	Size    num    `json:"size"`    // assumed bytes
 	URL     string `json:"url"`
+	// Extents is every device of a datastore on several, head first; nil
+	// for one. See Devices.
+	Extents []string `json:"-"`
+	// NotSAN is what the export gave instead of a device (an NFS export,
+	// a vSAN id), when it gave something; such a datastore has no LUN.
+	NotSAN string `json:"-"`
 }
 
 // Export is one vCenter's snapshot.
@@ -205,8 +213,7 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 		e.VMs[name] = v
 	}
 	for name, d := range e.DS {
-		d.NAA = naa(d.NAA)
-		e.DS[name] = d
+		e.DS[name] = d.normDevices()
 	}
 	for sec, names := range duplicateKeys(b) {
 		e.Problems = append(e.Problems, fmt.Sprintf("%d duplicate %s names in one export (last one kept): %s", len(names), sec, preview(names)))

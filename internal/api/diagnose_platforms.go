@@ -80,12 +80,21 @@ func naKeyStr(parts ...string) string { return strings.Join(parts, "/") }
 // queries for them and for the VM's host.
 func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.VMDetail) *platformData {
 	p := &platformData{host: d.Host}
+	// Every disk: the home datastore, the VM's other datastores (a data disk
+	// on PowerFlex or NetApp while home is on PowerMax), every extent, RDMs.
 	naas := append([]string{d.DatastoreNAA}, d.RDMs...)
-	seenPF, seenNA := map[pfRef]bool{}, map[string]bool{}
+	for _, x := range d.Datastores {
+		naas = append(naas, x.NAAs...)
+	}
+	for _, p := range d.Paths {
+		naas = append(naas, p.NAA)
+	}
+	seenPF, seenNA, seen := map[pfRef]bool{}, map[string]bool{}, map[string]bool{}
 	for _, n := range naas {
-		if n == "" {
+		if n == "" || seen[n] {
 			continue
 		}
+		seen[n] = true
 		if sr := netappSerial(n); sr != "" && !seenNA[sr] {
 			seenNA[sr] = true
 			p.serials = append(p.serials, sr)
