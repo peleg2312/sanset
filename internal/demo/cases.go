@@ -154,21 +154,6 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		}
 		v.Hot = 6.5
 	}
-	// Only writes wait: reads stay normal in the group and the VM.
-	if v := p.pick("pmax-write-pending", "Array cache near its write-pending limit: writes delayed, reads normal", "array", false); v != nil {
-		e.WPHot[v.Array] = 82
-		g := group(v)
-		g.Hot, g.ReadFlat = 4.8, true
-		v.Hot, v.ReadFlat = 5.6, true
-	}
-	if v := p.pick("pmax-srdf-sync", "SRDF/S: every write waits for the remote array", "group", false); v != nil {
-		g := group(v)
-		g.Hot, g.ReadFlat = 4.6, true
-		v.Hot, v.ReadFlat = 5.4, true
-		remote := e.Arrays[len(e.Arrays)-1]
-		e.SRDF = append(e.SRDF, SRDFInfo{Array: v.Array, SG: v.Group, Remote: remote, Group: 11, Label: "APP_SYNC", Mode: "Synchronous", State: "Synchronized"})
-		e.RDFSHot[v.Array+"/11"] = 4.2
-	}
 	if v := p.pick("pmax-group-load", "Storage group slow because its own IOPS grew", "group", false); v != nil {
 		g := group(v)
 		g.Hot, g.IOPSx = 4.8, 2.6
@@ -368,6 +353,22 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		g := group(v)
 		g.Hot, g.IOKB = 4.6, 256
 		v.Hot = 5.2
+	}
+	// Picked after the rest: write pending takes a whole array, which the
+	// small browser demo has few of. Only writes wait: reads stay normal in the group and the VM.
+	if v := p.pick("pmax-write-pending", "Array cache near its write-pending limit: writes delayed, reads normal", "array", false); v != nil {
+		e.WPHot[v.Array] = 82
+		g := group(v)
+		g.Hot, g.ReadFlat = 4.8, true
+		v.Hot, v.ReadFlat = 5.6, true
+	}
+	if v := p.pick("pmax-srdf-sync", "SRDF/S: every write waits for the remote array", "group", false); v != nil {
+		g := group(v)
+		g.Hot, g.ReadFlat = 4.6, true
+		v.Hot, v.ReadFlat = 5.4, true
+		remote := e.Arrays[len(e.Arrays)-1]
+		e.SRDF = append(e.SRDF, SRDFInfo{Array: v.Array, SG: v.Group, Remote: remote, Group: 11, Label: "APP_SYNC", Mode: "Synchronous", State: "Synchronized"})
+		e.RDFSHot[v.Array+"/11"] = 4.2
 	}
 	return p.flowHot
 }
