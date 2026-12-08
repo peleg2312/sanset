@@ -165,3 +165,24 @@ func TestUpdateStaysUnderMaxBytes(t *testing.T) {
 		t.Fatalf("kept %d, first %+v", len(st.Incidents), st.Incidents[0])
 	}
 }
+
+// A firing message that arrives after its resolve (a late retry) does not
+// reopen the alert; a new firing (new start) does.
+func TestLateFiringAfterResolve(t *testing.T) {
+	st := &State{}
+	a := vmAlert("grafana:f", vmDB01, 0)
+	Apply(st, at(1), Observation{Alerts: []Signal{a}}, Params{})
+	r := a
+	e := at(5)
+	r.End = &e
+	Apply(st, at(5), Observation{Alerts: []Signal{r}}, Params{})
+	Apply(st, at(7), Observation{Alerts: []Signal{a}}, Params{}) // the old firing again
+	if activeCount(st, "grafana:f") != 0 {
+		t.Fatal("late firing reopened the alert")
+	}
+	b := vmAlert("grafana:f", vmDB01, 8)
+	Apply(st, at(8), Observation{Alerts: []Signal{b}}, Params{})
+	if activeCount(st, "grafana:f") != 1 || len(st.Incidents) != 1 || !st.Incidents[0].Open() {
+		t.Fatalf("new firing: %d incidents", len(st.Incidents))
+	}
+}

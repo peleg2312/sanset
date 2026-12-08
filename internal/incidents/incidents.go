@@ -315,6 +315,9 @@ func Apply(st *State, now time.Time, obs Observation, p Params) []*Incident {
 				}
 				return
 			}
+			if explicit && m.End != nil && !s.Start.IsZero() && s.Start.Before(*m.End) {
+				return // a firing message older than its resolve (a late retry): a new firing has a new start
+			}
 			if m.End != nil && now.Sub(*m.End) > p.Flap {
 				ok = false // ended long ago: a new problem
 			} else {
