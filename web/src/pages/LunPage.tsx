@@ -1,4 +1,5 @@
 import { WhoIsHurting } from "../components/Analysis";
+import { InvestigateButton } from "../components/InvestigateButton";
 import { lunHealthQ, lunQ } from "../queries";
 import "./storage.css";
 import { useMemo, useState, type ReactNode } from "react";
@@ -392,6 +393,7 @@ export function LunPage() {
         <div className="st-meta">
           <span className="mono">{d.NAA}</span>
           <button type="button" className="btn xs" onClick={copy} aria-live="polite">{copied ? "Copied" : "Copy"}</button>
+          <InvestigateButton req={{ Kind: "lun", Name: d.NAA }} label="Investigate" />
           <span>{[ds.length ? "" : klabel, d.SizeBytes ? bytes(d.SizeBytes) : "", pm?.Name && !ds.some((x) => x.endsWith(`/${pm.Name}`)) ? pm.Name : ""].filter(Boolean).join(" · ")}</span>
           {d.RDMNoHosts && <b className="crit">stale RDM, no host sees it</b>}
           {(pm?.StorageGroups ?? []).map((sg) => <Link key={sg} className="ent" to={`/luns?group=${enc(`${pm!.Array}/${sg}`)}`}><small>Group</small><b>{sg}</b></Link>)}

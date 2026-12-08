@@ -215,6 +215,7 @@ export function AskPage() {
                     {e.err ? <div className="err">Could not answer: {e.err}</div> : !e.a ? <p className="note" role="status">Looking it up…</p> : (
                       <>
                         <Answer text={e.a.Answer} />
+                        {e.a.Investigation && <p><Link to={`/investigations/${e.a.Investigation}`}>Open investigation {e.a.Investigation}</Link></p>}
                         {e.a.Table && <AskTableView t={e.a.Table} />}
                         {e.a.Chart && <QueryChart c={e.a.Chart} />}
                         {e.a.Note && <p className="note">{e.a.Note}</p>}

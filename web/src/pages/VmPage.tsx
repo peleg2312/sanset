@@ -1,4 +1,5 @@
 import { WhoIsHurting } from "../components/Analysis";
+import { InvestigateButton } from "../components/InvestigateButton";
 import { smooth } from "../base";
 import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -114,6 +115,7 @@ export function VmPage() {
           <button className="btn xs" type="button" aria-live="polite" onClick={() => {
             copyText(pathReport(d, disks, all.problems)).then((ok) => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1600); } });
           }}>{copied ? "Copied" : "Copy report"}</button>
+          <InvestigateButton req={{ Kind: "vm", Name: d.Name, VC: vc }} label="Investigate" />
         </div>
         <p className="vmmeta">
           <Link to={`/vms?vc=${enc(vc)}`}>{vc}</Link>

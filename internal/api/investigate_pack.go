@@ -724,7 +724,9 @@ func incTouches(x *incidents.Incident, elems map[string]bool) bool {
 			}
 		}
 		for _, e := range m.Elements {
-			if elems[e] && !strings.HasPrefix(e, "fabric:") && !strings.HasPrefix(e, "vcenter:") && !strings.HasPrefix(e, "source:") {
+			// Only a specific shared part counts (host, port, group, director, pool), as incidents group.
+			kind, _, _ := strings.Cut(e, ":")
+			if elems[e] && slices.Contains([]string{"host", "port", "sg", "director", "cluster", "pfpool", "aggr", "lun", "ds", "vm", "srdf"}, kind) {
 				return true
 			}
 		}
@@ -733,13 +735,17 @@ func incTouches(x *incidents.Incident, elems map[string]bool) bool {
 }
 
 func outlierTouches(o PeerOutlier, elems map[string]bool) bool {
+	toks := map[string]bool{}
+	for _, t := range strings.FieldsFunc(o.Member+" "+o.Group, func(r rune) bool { return r == ' ' || r == ',' || r == '(' || r == ')' }) {
+		toks[t] = true
+	}
 	for e := range elems {
 		kind, key, _ := strings.Cut(e, ":")
-		if len(key) < 4 || !slices.Contains([]string{"host", "sg", "port", "director", "array", "pfpool", "aggr"}, kind) {
+		if !slices.Contains([]string{"host", "sg", "director", "array", "pfpool", "aggr"}, kind) {
 			continue
 		}
 		last := key[strings.LastIndex(key, "/")+1:]
-		if strings.Contains(o.Member, key) || strings.Contains(o.Group, last) && len(last) > 3 {
+		if toks[key] || len(last) > 3 && toks[last] {
 			return true
 		}
 	}
@@ -953,7 +959,7 @@ func (p *packer) rulesTree() (hyps []inv.Hypothesis, lead, conf string) {
 		}
 		n++
 		id := fmt.Sprintf("H%d", n)
-		why := strings.Join(ar.why, " ")
+		why := strings.Join(ar.why, "; ")
 		if why == "" {
 			switch ar.status {
 			case inv.RuledOut:

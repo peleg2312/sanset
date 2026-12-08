@@ -61,6 +61,8 @@ const HealthPage = page(pages.HealthPage, "HealthPage");
 const ReportPage = page(pages.ReportPage, "ReportPage");
 const IncidentsPage = page(pages.IncidentsPage, "IncidentsPage");
 const IncidentPage = page(pages.IncidentsPage, "IncidentPage");
+const InvestigationsPage = page(pages.InvestigationsPage, "InvestigationsPage");
+const InvestigationPage = page(pages.InvestigationsPage, "InvestigationPage");
 const AlertsPage = page(pages.AlertsPage, "AlertsPage");
 
 const qc = new QueryClient({
@@ -85,6 +87,8 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="ask" element={<AskPage />} />
               <Route path="incidents" element={<IncidentsPage />} />
               <Route path="incidents/:id" element={<IncidentPage />} />
+              <Route path="investigations" element={<InvestigationsPage />} />
+              <Route path="investigations/:id" element={<InvestigationPage />} />
               <Route path="vms" element={<VmList />} />
               <Route path="vms/:vc/:name" element={<VmPage />} />
               <Route path="hosts/:vc/:name" element={<HostPage />} />

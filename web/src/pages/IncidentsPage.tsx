@@ -9,6 +9,7 @@ import { Purpose } from "../components/Purpose";
 import { Sev } from "../components/Sev";
 import { useUrlState } from "../components/urlState";
 import { FilterInput } from "../components/FilterInput";
+import { InvestigateButton } from "../components/InvestigateButton";
 
 const PAGE = 50;
 const sourceName: Record<string, string> = {
@@ -165,6 +166,7 @@ export function IncidentPage() {
           <h1>{d.Name}<small>{d.ID}</small></h1>
           <p className="purpose"><Link to="/incidents">Incidents</Link> · {d.Open ? <Sev s={sev(d.Severity)} /> : <span className="tag ok">closed</span>} {span(d)}{d.End ? `, ended ${fmtDateTime(d.End)}` : ""}</p>
         </div>
+        <div className="st-act"><InvestigateButton req={{ Incident: d.ID }} /></div>
       </div>
       {d.ModelTitle && <p className="note">Title by the model; everything else is SANset's own. SANset's title: {d.Title}</p>}
       <div className="inc-grid">
