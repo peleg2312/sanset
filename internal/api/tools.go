@@ -218,7 +218,7 @@ var toolList = []Tool{
 			"vm": pStr("VM name: only changes on this VM's path"), "host": pStr("ESXi host name: only changes on this host's path"),
 			"vcenter": pStr("vCenter, when the VM or host name is in two"), "naa": pStr("device NAA: only changes to this device"),
 			"switch": pStr("MDS switch name: only changes on this switch"),
-			"kind":   pStr("comma-separated kinds: login, port, zone, masking, sg, device, rdm, datastore, vm, host, powerflex, openshift, ucs, problem, source"),
+			"kind":   pStr("comma-separated kinds: login, port, zone, masking, sg, device, rdm, datastore, vm, host, powerflex, openshift, ucs, ems, problem, source"),
 			"since":  pEnum("how far back, default 7d", "1h", "6h", "24h", "7d", "30d", "90d"),
 			"query":  pStr("text in the change"), "limit": pInt("rows, default 30, at most 100"), "offset": pInt("rows to skip"),
 		}),
@@ -585,6 +585,42 @@ var toolList = []Tool{
 			q.Set("platform", a.str("platform"))
 			q.Set("q", a.str("query"))
 			return s.get(ctx, "/api/reclaim/idle", q)
+		},
+	},
+	{
+		Name: "ontap_events", Title: "ONTAP events (EMS)",
+		Description: "Storage events ONTAP logged (EMS, through Harvest), newest first, active ones on top: LUN or volume offline, volume full, " +
+			"aggregate and disk faults, FC port or LIF down, ransomware protection (arw), SnapMirror, NVMe namespace. Bookend events show when they cleared. " +
+			"Give naa to get the events on that NetApp LUN, its volume, aggregate and node. Use for 'did ONTAP log anything' before or during a slowdown.",
+		Schema: obj(map[string]any{
+			"naa": pStr("NetApp device NAA: events on this LUN, its volume, aggregate or node"), "cluster": pStr("ONTAP cluster"),
+			"svm": pStr("SVM"), "volume": pStr("volume name"), "node": pStr("node name"),
+			"category": pEnum("event kind", "lun", "volume", "space", "aggregate", "disk", "port", "ransomware", "replication", "nvme"),
+			"severity": pEnum("at least this severity", "emergency", "alert", "error", "notice"),
+			"active":   map[string]any{"type": "boolean", "description": "only events still active"},
+			"since":    pEnum("how far back, default 24h", "1h", "6h", "24h", "7d"),
+			"query":    pStr("text in the event"), "limit": pInt("rows, default 30, at most 100"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := pageArgs(a, 30)
+			for _, k := range []string{"since", "cluster", "svm", "volume", "node", "category", "severity"} {
+				if v := a.str(k); v != "" {
+					q.Set(k, v)
+				}
+			}
+			if t := a.str("query"); t != "" {
+				q.Set("q", t)
+			}
+			if a.flag("active") {
+				q.Set("active", "1")
+			}
+			if n := strings.ToLower(a.str("naa")); n != "" {
+				if !strings.HasPrefix(n, "naa.") {
+					n = "naa." + n
+				}
+				q.Set("naa", n)
+			}
+			return s.get(ctx, "/api/ontap/events", q)
 		},
 	},
 	{

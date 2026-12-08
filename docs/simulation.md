@@ -41,7 +41,9 @@ healthy, whatever their storage groups do (`makeClashes` in `estate.go`, `Estate
 Every OpenShift PV has its own volume: PowerMax PVs get new devices in `SG_OCP1..4`, PowerFlex PVs a
 volume past the ESXi and unmapped ones. Two cases on purpose (`Estate.TwoOwners`): one PowerFlex volume
 bound by PVs in clusters 1 and 2, and the first datastore's device also under a PV (check `volume_two_owners`).
-Data problems: three VMs keep an RDM no host sees (`rdm_no_hosts`), and two datastores in use are also
+vc01's export also carries ESXi multipath records under `luns_detail` (path_policy, iops_limit, satp, dqlen,
+path_states) and `hba_driver`/`hba_firmware`/`hba_model`; six of its hosts break one multipath check each
+(`Estate.MPBadHosts`, docs/multipath.md). Data problems: three VMs keep an RDM no host sees (`rdm_no_hosts`), and two datastores in use are also
 an RDM of another VM of their cluster (`lun_conflict`). Every switch has two TE port channels (ISLs).
 `TestSimTopologyCases` (internal/sim) builds the topology and finds each case.
 18 ONTAP clusters behind fake Harvest exporters (plain HTTP `/metrics`, the ports after
@@ -51,7 +53,11 @@ destinations with their SnapMirror relationships (one lagging on the first clust
 (one volume with 320). The ESXi NetApp LUNs are among them (`lun_labels{serial_hex}`). LUNs report
 read/write ops and bytes (8-32 KB I/O; the first LUN of each `vol_san_0002` moves 512 KB), and storage
 groups report `HostReads`/`HostWrites` (one in three hot groups moves 256 KB I/Os: slow, large I/O). Each aggregate
-has `aggr_space_used` and `aggr_space_total` for the Capacity page. A vmagent stand-in copies
+has `aggr_space_used` and `aggr_space_total` for the Capacity page. The exporters also serve Harvest EMS
+`ems_events` (docs/ems.md): on the first cluster `lun_0003_0` goes offline for the first 10 minutes of every hour
+(`LUN.offline`, 0 when it is back), `vol_san_0005` is full (`wafl.vol.full`), an FC port went down and came back,
+ARP is learning on a NAS volume, plus `callhome.battery.low`, which SANset must drop; the second cluster has a
+SnapMirror out of sync. A vmagent stand-in copies
 the exporters into VictoriaMetrics every minute (`-harvest-push`, 0 turns it off).
 Reclaim cases: every tenth PowerFlex volume is mapped to no SDC (the ones ESXi uses as datastores show as
 `powerflex_unmapped_in_use` risks), plus two

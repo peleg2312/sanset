@@ -70,7 +70,14 @@ CREATE TABLE luns (
   id INTEGER PRIMARY KEY, naa TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, rdm_no_hosts INTEGER NOT NULL,
   host_count INTEGER NOT NULL, datastore_count INTEGER NOT NULL, rdm_vm_count INTEGER NOT NULL);
 CREATE INDEX luns_kind ON luns(kind);
-CREATE TABLE host_luns (lun_id INTEGER NOT NULL, host_id INTEGER NOT NULL, PRIMARY KEY (lun_id, host_id)) WITHOUT ROWID;
+-- mp: the host's multipathing for the LUN (mp_profiles), NULL when the export has none (docs/multipath.md).
+CREATE TABLE host_luns (lun_id INTEGER NOT NULL, host_id INTEGER NOT NULL, mp INTEGER, PRIMARY KEY (lun_id, host_id)) WITHOUT ROWID;
+-- Distinct multipath records (most LUNs of a host share one); NULL = not in the export.
+CREATE TABLE mp_profiles (id INTEGER PRIMARY KEY, psp TEXT, satp TEXT, rr_iops INTEGER, qdepth INTEGER,
+  paths INTEGER, active INTEGER, standby INTEGER, dead INTEGER);
+-- HBA details when the export gives them.
+CREATE TABLE hba_info (wwpn TEXT NOT NULL, host_id INTEGER NOT NULL, model TEXT NOT NULL, driver TEXT NOT NULL, firmware TEXT NOT NULL,
+  PRIMARY KEY (wwpn, host_id)) WITHOUT ROWID;
 CREATE INDEX host_luns_host ON host_luns(host_id, lun_id);
 CREATE TABLE vm_rdms (vm_id INTEGER NOT NULL, lun_id INTEGER NOT NULL, PRIMARY KEY (vm_id, lun_id)) WITHOUT ROWID;
 CREATE INDEX vm_rdms_lun ON vm_rdms(lun_id);
@@ -256,6 +263,12 @@ type Inputs struct {
 	UCS       []*ucs.Inventory
 	PowerMax  []*unisphere.Inventory
 	ONTAP     *ontap.Inventory // from Harvest; nil when there is none
+	// EMS are the saved ONTAP EMS events (Harvest). They go to the change
+	// history only and are not part of Key: a new event never forces a build.
+	EMS []ontap.Event
+	// MinQueueDepth is the device queue depth floor for the mp_queue_depth
+	// check (collector.min_queue_depth; 0 = DefaultMinQueueDepth).
+	MinQueueDepth int
 	// OCPExpected are the configured OpenShift sources. Each must have a
 	// fresh inventory before a device counts as not used by OpenShift.
 	OCPExpected []string
@@ -287,8 +300,13 @@ func LoadInputs(dir string) (Inputs, error) {
 	if in.PowerMax, err = unisphere.LoadDir(dir); err != nil {
 		return in, err
 	}
-	in.ONTAP, err = ontap.Load(dir)
-	return in, err
+	if in.ONTAP, err = ontap.Load(dir); err != nil {
+		return in, err
+	}
+	if f, err := ontap.LoadEvents(dir); err == nil && f != nil {
+		in.EMS = f.Events
+	} // a broken events file only loses the events
+	return in, nil
 }
 
 // Only keeps the inventories of the named sources (the configured ones), so
@@ -451,6 +469,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	hostName := map[int64]Ref{}
 	hostSees := map[int64]map[int64]bool{}
 	var nextHost, nextDS, nextVM int64
+	mpID := map[kuparashit.PathInfo]int64{}
 
 	for vcIdx, e := range exports {
 		vcID := int64(vcIdx + 1)
@@ -472,9 +491,26 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			}
 			hostWWPNs[id] = h.PWWNs
 			hostName[id] = Ref{e.VC, name}
+			for _, b := range h.HBAs {
+				if b.WWPN != "" {
+					w.exec("INSERT OR IGNORE INTO hba_info(wwpn,host_id,model,driver,firmware) VALUES(?,?,?,?,?)", b.WWPN, id, b.Model, b.Driver, b.Firmware)
+				}
+			}
 			sees := make(map[int64]bool, len(h.LUNs))
-			for _, n := range h.LUNs {
-				w.exec("INSERT INTO host_luns(lun_id,host_id) VALUES(?,?)", lunID[n], id)
+			for i, n := range h.LUNs {
+				var mp any
+				if p := h.PathOf(i); p.Known() {
+					pid, ok := mpID[p]
+					if !ok {
+						pid = int64(len(mpID) + 1)
+						mpID[p] = pid
+						w.exec("INSERT INTO mp_profiles(id,psp,satp,rr_iops,qdepth,paths,active,standby,dead) VALUES(?,?,?,?,?,?,?,?,?)", pid,
+							nullable(p.PSP()), nullable(p.SATP()), nonNeg(int(p.RRIOPS)), nonNeg(int(p.QueueDepth)), nonNeg(p.TotalPaths()),
+							nonNeg(int(p.Active)), nonNeg(int(p.Standby)), nonNeg(int(p.Dead)))
+					}
+					mp = pid
+				}
+				w.exec("INSERT INTO host_luns(lun_id,host_id,mp) VALUES(?,?,?)", lunID[n], id, mp)
 				sees[lunID[n]] = true
 				st.HostLUNs++
 			}
@@ -575,6 +611,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	addCounts(w)
 	addLUNText(w)
 	searchRows(w)
+	w.minQD = in.MinQueueDepth
 	runChecks(w, at.UTC().Format(time.RFC3339))
 
 	st.Issues = w.issues
@@ -592,7 +629,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		return st, err
 	}
 	tc := time.Now()
-	if st.Changes, err = recordChanges(ctx, db, prev, at); err != nil && prev != "" {
+	if st.Changes, err = recordChanges(ctx, db, prev, at, in.EMS); err != nil && prev != "" {
 		// The previous snapshot could not be compared (corrupt, odd schema):
 		// keep the new build and start the history from here.
 		slog.Warn("topology: change history not carried over", "err", err)
@@ -601,7 +638,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 				return st, err
 			}
 		}
-		st.Changes, err = recordChanges(ctx, db, "", at)
+		st.Changes, err = recordChanges(ctx, db, "", at, nil)
 	}
 	if err != nil {
 		return st, err
@@ -622,6 +659,15 @@ type writer struct {
 	stmts  map[string]*sql.Stmt
 	err    error
 	issues int
+	minQD  int // queue depth floor for mp_queue_depth (Inputs.MinQueueDepth)
+}
+
+// nonNeg is n, or NULL when it is negative (not given).
+func nonNeg(n int) any {
+	if n < 0 {
+		return nil
+	}
+	return n
 }
 
 func (w *writer) exec(q string, args ...any) {

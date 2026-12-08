@@ -8,7 +8,7 @@ import { Failed, Loading } from "../components/Status";
 import { when } from "../components/ChangeList";
 import { Purpose } from "../components/Purpose";
 
-const areas: [string, string][] = [["hosts", "Hosts and HBAs"], ["zoning", "Zoning"], ["vmware", "VMware"], ["ucs", "UCS"], ["storage", "Storage and OpenShift"]];
+const areas: [string, string][] = [["hosts", "Hosts and HBAs"], ["zoning", "Zoning"], ["vmware", "VMware"], ["multipath", "ESXi multipathing"], ["ucs", "UCS"], ["storage", "Storage and OpenShift"]];
 const PAGE = 25;
 const sevRank: Record<string, number> = { crit: 0, warn: 1, info: 2 };
 

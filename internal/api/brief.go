@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -57,8 +58,12 @@ type Brief struct {
 	Checks   []BriefItem
 	ChecksN  int // new findings in the window
 	Stale    []BriefItem
-	Todo     []BriefItem
-	Notes    []string `json:",omitempty"` // what could not be read
+	// Events are ONTAP EMS storage events raised in the window or still
+	// active (Harvest, docs/ems.md), worst first; EventsN counts them all.
+	Events  []BriefItem
+	EventsN int
+	Todo    []BriefItem
+	Notes   []string `json:",omitempty"` // what could not be read
 }
 
 // span is one stretch of time something was bad.
@@ -110,6 +115,8 @@ type briefIn struct {
 	changes  *topology.ChangePage
 	chgErr   error
 	ignored  func(topology.Finding) bool
+	ems      []ontap.Event
+	emsErr   error
 }
 
 func (s *Server) brief(w http.ResponseWriter, r *http.Request) {
@@ -187,6 +194,9 @@ func (s *Server) loadBrief(ctx context.Context, t *topology.Snapshot, hours int,
 				c, cancel := context.WithTimeout(ctx, 30*time.Second)
 				defer cancel()
 				in.groups, in.grpErr = s.groupSpans(c, from, now)
+			},
+			func() {
+				in.ems, in.emsErr = s.loadEMS(time.Duration(hours)*time.Hour, strconv.Itoa(hours)+"h")
 			},
 			func() {
 				in.fresh, _ = s.loadFreshness()
@@ -295,6 +305,7 @@ func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	b.Runway = briefRunway(in, &b.Notes)
 	b.Checks, b.ChecksN = briefChecks(in, &b.Notes)
 	b.Stale = briefStale(in)
+	b.Events, b.EventsN = briefEvents(in)
 	b.Todo = briefTodoList(b)
 	open, fixed := 0, 0
 	for _, it := range b.Broke {
@@ -551,6 +562,42 @@ func briefChanges(in *briefIn, hours int, notes *[]string) ([]BriefItem, int) {
 	return out, in.changes.Total
 }
 
+// briefEvents: ONTAP EMS events raised in the window or still active,
+// active and severe first. Notices that are not about a LUN, volume or port
+// are left out (they are on the What changed page).
+func briefEvents(in *briefIn) ([]BriefItem, int) {
+	out := []BriefItem{}
+	for _, e := range in.ems {
+		if e.At.Before(in.from) && !e.Active {
+			continue
+		}
+		severe := ontap.SevAtLeast(e.Severity, "error")
+		if !severe && e.Category != "lun" && e.Category != "space" && e.Category != "port" && e.Category != "ransomware" {
+			continue
+		}
+		it := BriefItem{Text: e.Text(), Level: "info", Open: e.Active, Link: "/history?kind=ems"}
+		switch {
+		case e.Active && emsStrong(e, in.to):
+			it.Level = "crit"
+		case severe:
+			it.Level = "warn"
+		}
+		if len(e.NAAs) > 0 {
+			it.Link = "/luns/" + e.NAAs[0]
+		}
+		at := e.At
+		it.Start = &at
+		if !e.Cleared.IsZero() {
+			c := e.Cleared
+			it.End = &c
+		}
+		out = append(out, it)
+	}
+	rank := map[string]int{"crit": 0, "warn": 1, "info": 2}
+	slices.SortStableFunc(out, func(a, b BriefItem) int { return cmp.Compare(rank[a.Level], rank[b.Level]) })
+	return out[:min(len(out), briefMaxRows)], len(out)
+}
+
 func briefRunway(in *briefIn, notes *[]string) []BriefItem {
 	out := []BriefItem{}
 	if in.capa == nil {
@@ -681,6 +728,11 @@ func briefTodoList(b *Brief) []BriefItem {
 	for _, it := range b.Runway {
 		add(BriefItem{Text: "Add space or move load: " + it.Text + ".", Level: "crit", Link: it.Link})
 	}
+	for _, it := range b.Events {
+		if it.Level == "crit" {
+			add(BriefItem{Text: "Check ONTAP: " + it.Text + ".", Level: "crit", Link: it.Link})
+		}
+	}
 	for _, it := range b.Checks {
 		if it.Level == "crit" {
 			add(BriefItem{Text: "Look at " + it.Text + ".", Level: "warn", Link: it.Link})
@@ -736,6 +788,14 @@ func (b *Brief) Markdown() string {
 		chg[i].Text = clock(c.Start) + " " + c.Text
 	}
 	sec(fmt.Sprintf("What changed (%d)", b.ChangesN), chg, "No changes.", false)
+	if b.EventsN > 0 {
+		ev := make([]BriefItem, len(b.Events))
+		for i, e := range b.Events {
+			ev[i] = e
+			ev[i].Text = clock(e.Start) + " " + e.Text
+		}
+		sec(fmt.Sprintf("ONTAP events (%d)", b.EventsN), ev, "", false)
+	}
 	if len(b.Notes) > 0 {
 		sb.WriteString("\nNot read: " + strings.Join(b.Notes, "; ") + "\n")
 	}

@@ -203,6 +203,9 @@ type Collector struct {
 	RefillMax     Duration    `yaml:"refill_max"`     // default 24h
 	Reemit        Duration    `yaml:"reemit"`         // default 5m
 	TopologyGap   Duration    `yaml:"topology_gap"`   // least time between two rebuilds once the first is built; default 5m
+	// MinQueueDepth: the ESXi device queue depth below which the
+	// mp_queue_depth check flags a LUN (docs/multipath.md). Default 32.
+	MinQueueDepth int `yaml:"min_queue_depth"`
 	// TopologyWarmup: a collector that just took the lease and already has a
 	// topology.db on disk waits this long before its first build, so the
 	// sources refresh its inventory first (the standby's is stale). Default 6m.

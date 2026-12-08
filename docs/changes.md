@@ -31,6 +31,7 @@ build's time, `At` the new one's.
 | powerflex | volume mapped / unmapped to SDCs, resized |
 | openshift | PVs created / deleted (grouped per cluster) |
 | ucs | vHBA moved to another FI or service profile; FC uplink state |
+| ems | an ONTAP EMS event raised or cleared (Harvest; at the event's own time, see [ems.md](ems.md)) |
 | problem | a problem SANset flags appeared or cleared (logged-out HBA, single fabric, ...) |
 | source | a vCenter export, switch, array, PowerFlex system, OpenShift cluster or UCS domain started or stopped reporting |
 

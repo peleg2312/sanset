@@ -528,6 +528,71 @@ type kupHost struct {
 	FI      string   `json:"fi"`
 	URL     string   `json:"url"`
 	VC      string   `json:"vc"`
+	// Multipath records and HBA details (docs/multipath.md), only in vc01's
+	// export, under other key names than the canonical ones, so the parser's
+	// tolerance is exercised.
+	LUNsDetail  map[string]kupMP `json:"luns_detail,omitempty"`
+	HBADriver   string           `json:"hba_driver,omitempty"`
+	HBAFirmware string           `json:"hba_firmware,omitempty"`
+	HBAModel    string           `json:"hba_model,omitempty"`
+}
+
+type kupMP struct {
+	PathPolicy string   `json:"path_policy"`
+	IOPSLimit  int      `json:"iops_limit,omitempty"`
+	SATP       string   `json:"satp"`
+	DQLen      int      `json:"dqlen"`
+	PathStates []string `json:"path_states"`
+}
+
+// MPBadHosts are the hosts whose multipath records break one check each
+// (check -> "vc/host"): vc01's hosts 2 to 7.
+func (e *Estate) MPBadHosts() map[string]string {
+	out := map[string]string{}
+	checks := []string{"mp_not_rr", "mp_rr_iops", "mp_satp", "mp_paths_down", "mp_paths_uneven", "mp_queue_depth"}
+	i := 0
+	for _, h := range e.Hosts {
+		if h.VC != "vc01" {
+			continue
+		}
+		i++
+		if i >= 2 && i-2 < len(checks) {
+			out[checks[i-2]] = h.VC + "/" + h.Name
+		}
+	}
+	return out
+}
+
+// kupMultipath is one host's records: Round Robin, IOPS 1, SYMM, DQLEN 64
+// and four active paths, except on the planted bad hosts.
+func kupMultipath(luns []string, bad string) map[string]kupMP {
+	out := make(map[string]kupMP, len(luns))
+	for i, n := range luns {
+		m := kupMP{PathPolicy: "VMW_PSP_RR", IOPSLimit: 1, SATP: "VMW_SATP_SYMM", DQLen: 64, PathStates: []string{"active", "active", "active", "active"}}
+		if strings.HasPrefix(n, "naa.600a0980") {
+			m.SATP, m.IOPSLimit = "VMW_SATP_ALUA", 1000
+		} else if !strings.HasPrefix(n, "naa.6000097") {
+			continue // PowerFlex through the SDC
+		}
+		if i < 8 {
+			switch bad {
+			case "mp_not_rr":
+				m.PathPolicy, m.IOPSLimit = "MRU", 0
+			case "mp_rr_iops":
+				m.IOPSLimit = 1000
+			case "mp_satp":
+				m.SATP = "VMW_SATP_DEFAULT_AA"
+			case "mp_paths_down":
+				m.PathStates = []string{"active", "active", "dead", "dead"}
+			case "mp_paths_uneven":
+				m.PathStates = []string{"active", "active"}
+			case "mp_queue_depth":
+				m.DQLen = 16
+			}
+		}
+		out[n] = m
+	}
+	return out
 }
 
 type kupVM struct {
@@ -564,9 +629,18 @@ func (e *Estate) kupExports() map[string]*kupExport {
 		}
 		return out[vc]
 	}
+	bad := map[string]string{}
+	for check, hk := range e.MPBadHosts() {
+		bad[hk] = check
+	}
 	for _, h := range e.Hosts {
-		get(h.VC).ESX[h.Name] = host{PWWNs: []string{h.HBA[0], h.HBA[1]}, LUNs: h.LUNs, Cluster: h.Cluster,
+		x := host{PWWNs: []string{h.HBA[0], h.HBA[1]}, LUNs: h.LUNs, Cluster: h.Cluster,
 			FI: fmt.Sprintf("ucs-%02d", h.UCSDomain+1), URL: "https://" + h.VC + "/host/" + h.Name, VC: h.VC}
+		if h.VC == "vc01" {
+			x.LUNsDetail = kupMultipath(h.LUNs, bad[h.VC+"/"+h.Name])
+			x.HBADriver, x.HBAFirmware, x.HBAModel = "nfnic 5.0.0.43", "5.2(3c)", "Cisco VIC 1440"
+		}
+		get(h.VC).ESX[h.Name] = x
 	}
 	for vc, dss := range e.DS {
 		for _, d := range dss {

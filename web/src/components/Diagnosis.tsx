@@ -222,10 +222,10 @@ function Numbers({ id, hop }: { id: string; hop: DiagHop }) {
                 if (!c) return <td key={l} />;
                 return (
                   <td key={l} className={`ck ${c.State}`} title={c.Note || undefined}>
-                    <b>{fmt(c.Now, c.Unit)}</b>
+                    <b>{c.Unit === "text" ? c.Note : fmt(c.Now, c.Unit)}</b>
                     {c.Normal != null && <small>normal {fmt(c.Normal, c.Unit)}</small>}
                     {c.Peak != null && <small>24 h peak {fmt(c.Peak, c.Unit)}</small>}
-                    {c.Note && (c.State === "bad" || c.State === "warn") && <small className="cn">{c.Note}</small>}
+                    {c.Note && c.Unit !== "text" && (c.State === "bad" || c.State === "warn") && <small className="cn">{c.Note}</small>}
                   </td>
                 );
               })}

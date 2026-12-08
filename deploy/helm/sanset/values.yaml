@@ -295,6 +295,10 @@ harvest:
   zapiFallback: true
   restSchedule: 1h
   perfSchedule: 5m
+  # ONTAP EMS events (LUN/volume offline, volume full, port down, ARP...)
+  # for What changed and "why is it slow" (docs/ems.md). Harvest's default
+  # template and interval; do not shorten it, every poll reads ONTAP's log.
+  ems: false
   jitter: 1m
   restObjects:
     Aggregate: aggr.yaml

@@ -8,6 +8,7 @@ import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
 import { PathChanges } from "../components/ChangeList";
+import { OntapEvents } from "../components/OntapEvents";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 
@@ -479,6 +480,7 @@ export function LunPage() {
 
       {legs.length > 0 && h && <Paths paths={legs} from={h.PathsFrom} total={h.VMsTotal} hostRefs={d.HostRefs ?? []} />}
 
+      {platform === "netapp" && <OntapEvents naa={naa} />}
       <PathChanges related={`lun:${naa}`} what="this LUN" />
     </>
   );
