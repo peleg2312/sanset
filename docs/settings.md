@@ -94,6 +94,12 @@ ConfigMap `<release>-settings` (key `settings.yaml`):
 - The api's service account has a Role that may `get` and `update` that one
   ConfigMap and nothing else (`api.settings.enabled: false` in values removes
   the Role, the ConfigMap and the screen's write access).
+- Rotated Secrets and CAs apply without a restart too: every file the config
+  names (`*_file`: passwords, tokens, CA files, the AI key, the api's HTTPS
+  certificate) is looked at with the config, every 30 s. A changed file
+  restarts only the sources that name it (their new client reads the new CA);
+  passwords and tokens are read on every login or request. A password file
+  that is mounted late starts its source then.
 - Two people saving at once: the second gets "settings changed since you
   opened them" and reloads.
 

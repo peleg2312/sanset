@@ -2,6 +2,7 @@ package upgrade
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"errors"
 	"os"
@@ -196,5 +197,92 @@ func TestCheckPath(t *testing.T) {
 		if (err == nil) != c.ok {
 			t.Errorf("%s -> v1.5.0 (downgrade=%v force=%v): %v", c.from, c.downgrade, c.force, err)
 		}
+	}
+}
+
+// The signature is checked before anything is written: a file signed by
+// another key, or with files the signed release.json does not list or with
+// other contents, never gets past the first changed byte.
+func TestOpenVerifiesBeforeUnpacking(t *testing.T) {
+	pub, priv := keys(t)
+	ks, _ := ParsePublicKeys(pub)
+	src := t.TempDir()
+	writeRelease(t, src, priv, "v1.4.0")
+	top := "sanset-bundle-v1.4.0"
+
+	// Another key: the disk is never even looked at (extract not started).
+	_, priv2 := keys(t)
+	other := t.TempDir()
+	writeRelease(t, other, priv2, "v1.4.0")
+	file := filepath.Join(t.TempDir(), "other.tgz")
+	tarGz(t, other, file, top, nil)
+	calls := 0
+	fakeDisk(t, func() int64 { calls++; return 100 << 30 })
+	dest := filepath.Join(t.TempDir(), "out")
+	if _, err := open(file, dest, ks, true); !errors.Is(err, ErrSignature) {
+		t.Fatalf("other key: %v", err)
+	}
+	if calls != 0 {
+		t.Error("other key: unpacking started before the signature was checked")
+	}
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Error("other key: dest created")
+	}
+
+	reg := func(name, body string) func(*tar.Writer) {
+		return func(tw *tar.Writer) {
+			tw.WriteHeader(&tar.Header{Name: top + "/" + name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))})
+			tw.Write([]byte(body))
+		}
+	}
+	for name, c := range map[string]struct {
+		src  string
+		ex   func(*tar.Writer)
+		edit func(dir string)
+		want string
+	}{
+		"unlisted file": {ex: reg("evil.sh", "x"), want: "evil.sh is not in the signed release.json"},
+		"changed file":  {edit: func(d string) { os.WriteFile(filepath.Join(d, "images.tar"), []byte("evil"), 0o644) }, want: "images.tar does not match"},
+		"missing file":  {edit: func(d string) { os.Remove(filepath.Join(d, "images.tar")) }, want: "files missing: images.tar"},
+		"no signature":  {edit: func(d string) { os.Remove(filepath.Join(d, SigName)) }, want: "no release.sig"},
+		"no manifest":   {edit: func(d string) { os.Remove(filepath.Join(d, ManifestName)) }, want: "not a sanset upgrade"},
+		"second sig":    {ex: reg(SigName, "x y"), want: "release.sig"}, // found first, then refused while unpacking
+	} {
+		d := t.TempDir()
+		writeRelease(t, d, priv, "v1.4.0")
+		if c.edit != nil {
+			c.edit(d)
+		}
+		f := filepath.Join(t.TempDir(), "bad.tgz")
+		tarGz(t, d, f, top, c.ex)
+		out := filepath.Join(t.TempDir(), "out")
+		if _, err := Open(f, out, ks); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Errorf("%s: left %s behind", name, out)
+		}
+	}
+
+	// release.json and release.sig first (as build.sh packs them): read
+	// without going through the rest of the file.
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	tw.WriteHeader(&tar.Header{Name: top + "/", Typeflag: tar.TypeDir, Mode: 0o755})
+	for _, n := range []string{ManifestName, SigName} {
+		body, _ := os.ReadFile(filepath.Join(src, n))
+		tw.WriteHeader(&tar.Header{Name: top + "/" + n, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))})
+		tw.Write(body)
+	}
+	tw.Flush()
+	b.WriteString("not a tar header, the rest of a big file")
+	first := filepath.Join(t.TempDir(), "first.tar")
+	os.WriteFile(first, b.Bytes(), 0o600)
+	m, s, err := readArchiveManifest(first)
+	if err != nil || len(m) == 0 || len(s) == 0 {
+		t.Fatalf("manifest first: %v", err)
+	}
+	if _, _, err := verifyManifestBytes(m, s, ks); err != nil {
+		t.Fatal(err)
 	}
 }

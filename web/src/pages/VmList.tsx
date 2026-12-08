@@ -1,5 +1,5 @@
 import { SlowShared } from "../components/Analysis";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
@@ -14,6 +14,8 @@ import { Purpose } from "../components/Purpose";
 import { has } from "../components/present";
 import { href } from "../base";
 import "./vm.css";
+import { setFilters } from "../components/urlState";
+import { parseSlowSort, slowSortParam, type SlowKey } from "../slowsort";
 
 const fabricCell = (r: VMRow) =>
   r.Paths === 0 ? <span className="warn">no path</span>
@@ -126,7 +128,7 @@ export function VmList() {
       if (v) n.set(k, v);
       else n.delete(k);
     }
-    setSp(n, { replace: true });
+    setFilters(setSp, sp, n);
   };
   const set = (k: string, v: string) => update({ [k]: v });
   const q = sp.get("q") ?? "";
@@ -169,7 +171,7 @@ export function VmList() {
     return `/vms${str ? `?${str}` : ""}`;
   };
   const kpi = (n: number | undefined, label: string, to: string, cls: string, title?: string, on = false) => (
-    <Link className={`vml-kpi ${n ? cls : ""}`} to={to} replace title={on ? "Show all VMs" : title} aria-current={on || undefined}><b>{n == null ? "–" : num(n)}</b><span>{label}</span></Link>
+    <Link className={`vml-kpi ${n ? cls : ""}`} to={to} title={on ? "Show all VMs" : title} aria-current={on || undefined}><b>{n == null ? "–" : num(n)}</b><span>{label}</span></Link>
   );
   // Switching tabs keeps the name, vCenter and cluster filters; sort and the VM-only filters reset.
   const tab = (hosts: boolean) => {
@@ -178,7 +180,7 @@ export function VmList() {
     for (const k of ["q", "vc", "cluster"]) { const v = sp.get(k); if (v) n.set(k, v); }
     setSp(n);
   };
-  const clear = () => setSp(new URLSearchParams(sp.get("sort") ? { sort: sp.get("sort")! } : {}), { replace: true });
+  const clear = () => setFilters(setSp, sp, new URLSearchParams(sp.get("sort") ? { sort: sp.get("sort")! } : {}));
   const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show || f.array || f.minlat);
   const causeRow = cause ? (est.data?.Causes ?? []).find((c) => c.Key === cause) : undefined;
   const causeLabel = causeRow ? causeName(causeRow).join(", ") : cause;
@@ -290,13 +292,19 @@ export function VmList() {
   );
 }
 
-type SlowKey = "now" | "normal" | "ratio" | "name";
 
 // The slow VMs, filtered and sorted by the API (/api/estate/slow?q=&sort=...): the page only draws them.
 // Causes come with the estate, later; their names are joined here (38 causes, 200 VMs at most).
 function SlowTable({ wide, est, q, vc, cluster, cause, onClear }: { wide: boolean; est?: Estate; q: string; vc: string; cluster: string; cause: string; onClear?: () => void }) {
-  const [sk, setSk] = useState<SlowKey>("now");
-  const [desc, setDesc] = useState(true);
+  const [sp, setSp] = useSearchParams();
+  const { key: sk, desc } = parseSlowSort(sp.get("ssort"));
+  const sortBy = (k: SlowKey, d: boolean) => {
+    const n = new URLSearchParams(sp);
+    const v = slowSortParam(k, d);
+    if (v) n.set("ssort", v);
+    else n.delete("ssort");
+    setFilters(setSp, sp, n);
+  };
   const box = useRef<HTMLDivElement>(null);
   const top = useFillTop(box);
   const sq = useQuery(slowListFilteredQ({ q, vc, cluster, cause, sort: sk, desc }) as ReturnType<typeof slowListQ>);
@@ -320,7 +328,7 @@ function SlowTable({ wide, est, q, vc, cluster, cause, onClear }: { wide: boolea
     const on = sk === k;
     return (
       <th className={n ? "n" : undefined} aria-sort={on ? (desc ? "descending" : "ascending") : undefined}>
-        <button type="button" className={on ? "on" : undefined} onClick={() => { if (on) setDesc(!desc); else { setSk(k); setDesc(k !== "name"); } }}>
+        <button type="button" className={on ? "on" : undefined} onClick={() => sortBy(k, on ? !desc : k !== "name")}>
           {label}<span className="sortmark" aria-hidden="true">{on ? (desc ? "↓" : "↑") : "↕"}</span>
         </button>
       </th>

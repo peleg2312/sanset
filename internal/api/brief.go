@@ -75,6 +75,9 @@ type Brief struct {
 	Logs     []BriefItem `json:",omitempty"`
 	Notes    []string    `json:",omitempty"` // what could not be read
 	NoRunway bool        `json:",omitempty"` // no array configured: no "No pool fills" line
+	// RunwayNote: what the runway list cannot see (pools too new for a trend,
+	// old numbers, arrays with no pool numbers), said after it.
+	RunwayNote string `json:",omitempty"`
 }
 
 // span is one stretch of time something was bad.
@@ -261,7 +264,7 @@ func (s *Server) loadBrief(ctx context.Context, t *topology.Snapshot, hours int,
 	}
 	b := buildBrief(in, hours, now)
 	if !s.present(t).Storage() {
-		b.Runway, b.NoRunway = []BriefItem{}, true
+		b.Runway, b.NoRunway, b.RunwayNote = []BriefItem{}, true, ""
 	}
 	s.securityBrief(ctx, b, from)
 	return b
@@ -360,6 +363,9 @@ func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	b.Broke = briefBroke(in, &b.Notes)
 	b.Changes, b.ChangesN = briefChanges(in, hours, &b.Notes)
 	b.Runway = briefRunway(in, &b.Notes)
+	if in.capa != nil {
+		b.RunwayNote = strings.Join(capacityCaveats(in.capa), " ")
+	}
 	b.Surges = briefSurges(in)
 	b.Checks, b.ChecksN = briefChecks(in, &b.Notes)
 	b.Stale = briefStale(in)
@@ -579,7 +585,7 @@ func briefBroke(in *briefIn, notes *[]string) []BriefItem {
 		}
 		for _, k := range ks {
 			_, g, _ := strings.Cut(k, "/")
-			emit("storage group "+g+" on "+arr+" slow", []string{k})
+			emit("storage group "+g+" on "+arrayName(arr)+" slow", []string{k})
 		}
 	}
 	// Open first (most VMs first, as Home), then fixed ones by start.
@@ -882,6 +888,9 @@ func (b *Brief) Markdown() string {
 	sec("Stale sources", b.Stale, "Every source answered.", true)
 	if !b.NoRunway {
 		sec(fmt.Sprintf("Full within %.0f days", runwayCrit), b.Runway, "No pool fills within 30 days.", false)
+		if b.RunwayNote != "" {
+			sb.WriteString(b.RunwayNote + "\n")
+		}
 	}
 	if len(b.Surges) > 0 {
 		sec("Sudden growth (3 h)", b.Surges, "", false)

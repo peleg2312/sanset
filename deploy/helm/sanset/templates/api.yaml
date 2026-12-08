@@ -53,7 +53,8 @@ spec:
     spec:
       {{- if include "sanset.apiAccount" . }}
       # Only to save the Settings screen into the <release>-settings ConfigMap,
-      # incident history into <release>-incidents, and to read the upgrade status ConfigMap.
+      # incident history into <release>-incidents, the incident memory into
+      # <release>-memory, and to read the upgrade status ConfigMap.
       serviceAccountName: {{ $n }}-api
       automountServiceAccountToken: true
       {{- else }}
@@ -124,6 +125,7 @@ spec:
             - {name: session, mountPath: /etc/sanset/session, readOnly: true}
             {{- include "sanset.settingsMount" . | nindent 12 }}
             {{- include "sanset.brainMount" . | nindent 12 }}
+            {{- include "sanset.vmauthTokenMount" . | nindent 12 }}
             {{- if $secretKeys }}
             # Only the keys the api reads (sanset.apiSecretKeys), not the source credentials.
             - {name: secrets, mountPath: /etc/sanset/secrets, readOnly: true}
@@ -151,6 +153,7 @@ spec:
           secret: {secretName: {{ include "sanset.sessionSecret" . }}, defaultMode: 0440}
         {{- include "sanset.settingsVolume" . | nindent 8 }}
         {{- include "sanset.brainVolume" . | nindent 8 }}
+        {{- include "sanset.vmauthTokenVolume" . | nindent 8 }}
         {{- if $secretKeys }}
         - name: secrets
           secret:
@@ -411,4 +414,46 @@ metadata:
     helm.sh/resource-policy: keep
 data:
   state: {{ if $oldInc }}{{ index $oldInc.data "state" | default "" | quote }}{{ else }}""{{ end }}
+  # Saved investigations (docs/investigations.md), written by the api.
+  investigations: {{ if $oldInc }}{{ index $oldInc.data "investigations" | default "" | quote }}{{ else }}""{{ end }}
+{{- end }}
+{{- if .Values.api.memory.enabled }}
+---
+# Incident memory (docs/memory.md): get and update this one ConfigMap, nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $n }}-api-memory
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ $n }}-memory]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $n }}-api-memory
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $n }}-api-memory
+subjects:
+  - kind: ServiceAccount
+    name: {{ $n }}-api
+    namespace: {{ .Release.Namespace }}
+---
+# Created once; Helm keeps the memory across upgrades. Written by the api.
+{{- $oldMem := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-memory" $n) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $n }}-memory
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+  state: {{ if $oldMem }}{{ index $oldMem.data "state" | default "" | quote }}{{ else }}""{{ end }}
 {{- end }}

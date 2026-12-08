@@ -27,11 +27,12 @@ function Row({ it, time }: { it: BriefItem; time?: "span" | "at" }) {
   return <li className={`br-r ${it.Level}`}>{it.Link ? <Link to={it.Link}>{body}</Link> : body}</li>;
 }
 
-function Part({ title, items, empty, time, more, link, linkText }: { title: string; items: BriefItem[]; empty: string; time?: "span" | "at"; more?: number; link?: string; linkText?: string }) {
+function Part({ title, items, empty, time, more, link, linkText, note }: { title: string; items: BriefItem[]; empty: string; time?: "span" | "at"; more?: number; link?: string; linkText?: string; note?: string }) {
   return (
     <div className="br-part">
       <h3>{title}{more != null && more > 0 && <span className="note"> {num(more)}</span>}</h3>
       {items.length === 0 ? <p className="br-calm">{empty}</p> : <ul>{items.map((it, i) => <Row key={i} it={it} time={time} />)}</ul>}
+      {note && <p className="note">{note}</p>}
       {link && more != null && more > items.length && <Link className="br-more" to={link}>{linkText ?? `All ${num(more)}`}</Link>}
     </div>
   );
@@ -40,14 +41,14 @@ function Part({ title, items, empty, time, more, link, linkText }: { title: stri
 // Every open root cause (the server lists the first ones) plus the fixed ones it lists.
 const brokeN = (b: Brief) => Math.max(b.BrokeN ?? 0, (b.Broke ?? []).filter((x) => x.Open).length) + (b.Broke ?? []).filter((x) => !x.Open).length;
 
-/** "Since yesterday": the morning brief, folded into its title line once read. */
+/** "Since yesterday": the morning brief, one line in Home's status band; opens to the full brief (remembered). */
 export function MorningBrief() {
-  const [open, setOpen] = useState(() => localStorage.getItem(KEY) !== "0");
+  const [open, setOpen] = useState(() => localStorage.getItem(KEY) === "1");
   const q = useQuery({ queryKey: ["brief", 12], queryFn: ({ signal }) => api<Brief>("/api/brief?hours=12", signal), retry: false, refetchInterval: 300_000 });
   const b = q.data;
   const bad = b ? b.Todo.some((t) => t.Level === "crit") : false;
   return (
-    <details className="pn pn-fold hm-brief" open={open} onToggle={(e) => {
+    <details className="hm-brief" open={open} onToggle={(e) => {
       const o = (e.currentTarget as HTMLDetailsElement).open;
       setOpen(o);
       localStorage.setItem(KEY, o ? "1" : "0");
@@ -65,7 +66,7 @@ export function MorningBrief() {
           <div className="br-grid">
             <Part title="What broke" items={(b.Broke ?? []).slice(0, BROKE_ROWS)} empty="Nothing broke." time="span" more={brokeN(b)} link="/#problems" linkText="All open problems" />
             <Part title="Stale sources" items={b.Stale} empty="Every source answered." time="span" />
-            {!b.NoRunway && <Part title="Full within 30 days" items={b.Runway} empty="No pool fills within 30 days." />}
+            {!b.NoRunway && <Part title="Full within 30 days" items={b.Runway} empty="No pool fills within 30 days." note={b.RunwayNote} />}
             {(b.Surges?.length ?? 0) > 0 && <Part title="Sudden growth (3 h)" items={b.Surges!} empty="" />}
             {(b.Expiring?.length ?? 0) > 0 && <Part title="Ending within 30 days" items={b.Expiring!} empty="" />}
             <Part title="New findings" items={b.Checks} empty="No new findings." more={b.ChecksN} link="/checks" />

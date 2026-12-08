@@ -469,7 +469,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		if c, ok := srdfSyncCheck(k[0], k[1], gSync, rdfsNow, rdfsNorm, rdfsPeak, now); ok {
 			checks = append(checks, c)
 		}
-		groupItems = append(groupItems, DiagItem{Name: k[1], Sub: "PMAX …" + tail(k[0], 4), Link: "/luns?group=" + k[0] + "/" + k[1], Checks: checks})
+		groupItems = append(groupItems, DiagItem{Name: k[1], Sub: arrayName(k[0]), Link: "/luns?group=" + k[0] + "/" + k[1], Checks: checks})
 	}
 	if w := pd.arrayWorst(); w != nil && (arrayWorst == nil || *w > *arrayWorst) {
 		arrayWorst = w
@@ -547,21 +547,21 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		busy := limitCheck("Busy", "%", ptr(dirBusy, id), ptr(dirBusyPk, id), lim().DirBusyWarn, lim().DirBusyBad)
 		busy.Note = fmt.Sprintf("director limit: warn %.0f%%, bad %.0f%%", lim().DirBusyWarn, lim().DirBusyBad)
 		qd := limitCheck("Queue depth used", "%", ptr(dirQ, id), nil, lim().QueueWarn, lim().QueueBad)
-		feItems = append(feItems, DiagItem{Name: k.port, Sub: "director, PMAX …" + tail(k.array, 4), Checks: []Check{busy, qd}})
+		feItems = append(feItems, DiagItem{Name: k.port, Sub: "director, " + arrayName(k.array), Checks: []Check{busy, qd}})
 	}
 	for _, k := range sortedFE(fes) {
 		id := k.array + "/" + k.port
 		busy := limitCheck("Busy", "%", ptr(feBusy, id), ptr(feBusyPk, id), lim().FEBusyWarn, lim().FEBusyBad)
 		busy.Note = fmt.Sprintf("port limit: warn %.0f%%, bad %.0f%%", lim().FEBusyWarn, lim().FEBusyBad)
 		qd := Check{Label: "Queue depth used", Unit: "%", State: "nodata", Note: "reported per director"}
-		feItems = append(feItems, DiagItem{Name: k.port, Sub: "front-end port, PMAX …" + tail(k.array, 4), Checks: []Check{busy, qd}})
+		feItems = append(feItems, DiagItem{Name: k.port, Sub: "front-end port, " + arrayName(k.array), Checks: []Check{busy, qd}})
 	}
 
 	var poolItems []DiagItem
 	for _, a := range sortedSet(arrays) {
 		c := Check{Label: "Pool response time", Unit: "ms", Now: ptr(srpNow, a), Peak: ptr(srpPeak, a), Normal: ptr(srpNorm, a)}
 		c.State = ratioCheck(c.Now, c.Normal, 3)
-		poolItems = append(poolItems, DiagItem{Name: "SRP", Sub: "PMAX …" + tail(a, 4), Checks: []Check{c, writePendingCheck(ptr(wpNow, a), ptr(wpPeak, a))}})
+		poolItems = append(poolItems, DiagItem{Name: "SRP", Sub: arrayName(a), Checks: []Check{c, writePendingCheck(ptr(wpNow, a), ptr(wpPeak, a))}})
 	}
 
 	// Noisy neighbours: other groups on the same arrays whose IOPS jumped.
@@ -1051,8 +1051,8 @@ func findCheck(it *DiagItem, label string) *Check {
 // onDirector says whether item is a front-end port of director dir (same
 // array: port names repeat across arrays).
 func onDirector(item, dir *DiagItem) bool {
-	_, arr, _ := strings.Cut(item.Sub, "PMAX ")
-	_, darr, _ := strings.Cut(dir.Sub, "PMAX ")
+	_, arr, _ := strings.Cut(item.Sub, "PowerMax ")
+	_, darr, _ := strings.Cut(dir.Sub, "PowerMax ")
 	return strings.HasPrefix(item.Sub, "front-end port") && strings.HasPrefix(item.Name, dir.Name+":") && arr == darr
 }
 

@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import "./storage.css";
 import { Purpose } from "../components/Purpose";
 import { useUrlState } from "../components/urlState";
-import { api, bytes, enc, num, postJSON, type WhatIfExample, type WhatIfReq, type WhatIfResp, type WIArray, type WICandidate, type WIOption, type WIRow } from "../api";
+import { api, arrayLabel, bytes, enc, num, postJSON, type WhatIfExample, type WhatIfReq, type WhatIfResp, type WIArray, type WICandidate, type WIOption, type WIRow } from "../api";
 
 type Action = WhatIfReq["Action"];
 const actions: [Action, string][] = [["scale", "Scale load"], ["move", "Move"], ["clone", "Clone"], ["new", "New workload"]];
@@ -14,7 +14,6 @@ const verdictCls: Record<WhatIfResp["Verdict"], string> = { over: "crit", tight:
 const verdictWord: Record<WhatIfResp["Verdict"], string> = { over: "Does not fit", tight: "Tight", fits: "Fits", unknown: "Not enough data" };
 const fitText: Record<WICandidate["Fit"], string> = { both: "Both fabrics", one: "One fabric", none: "Not zoned", "n/a": "Not checked" };
 
-const shortArr = (a: string) => (/^\d{8,}$/.test(a) ? `…${a.slice(-4)}` : a);
 const pct = (v?: number | null) => (v == null ? "—" : `${v.toFixed(0)}%`);
 const val = (v: number | null, unit: string) => (v == null ? "—" : unit === "%" ? `${v.toFixed(0)}%` : `${num(Math.round(v))} ${unit}`);
 
@@ -22,6 +21,8 @@ const val = (v: number | null, unit: string) => (v == null ? "—" : unit === "%
 function objKey(o: WIOption) {
   if (o.Kind === "sg") return `sg:${o.System}/${o.Name}`;
   if (o.Kind === "namespace") return `namespace:${o.System}/${o.Name}`;
+  // Volume names repeat across PowerFlex systems and NetApp clusters/SVMs (System is "cluster/svm"): name the one picked.
+  if ((o.Kind === "pfvol" || o.Kind === "navol") && o.System) return `${o.Kind}:${o.System}/${o.Name}`;
   return `${o.Kind}:${o.Name}`;
 }
 
@@ -37,25 +38,43 @@ function useOptions(q: string) {
 /** Picker: type a group, volume, VM or namespace name and pick it. */
 function Picker({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
   const [q, setQ] = useState("");
+  // Escape or leaving the picker closes the suggestions, so they do not sit over the fields below.
+  const [shut, setShut] = useState(false);
+  const listId = useId();
   const opts = useOptions(q);
   const list = (opts.data ?? []).filter((o) => !["cluster", "array"].includes(o.Kind) && !value.includes(objKey(o)));
   const add = (k: string) => { if (k && !value.includes(k)) onChange([...value, k]); setQ(""); };
+  const open = !shut && q.trim().length >= 2 && list.length > 0;
+  const optBtn = (el: EventTarget) => (el as HTMLElement).closest(".wi-pick")?.querySelectorAll<HTMLButtonElement>(".wi-opts button") ?? [];
+  // Arrow keys walk the suggestions (and back to the field from the first one); Escape closes them.
+  const keys = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key === "Escape" && open) { e.preventDefault(); setShut(true); (e.currentTarget.closest(".wi-pick")?.querySelector(".wi-q") as HTMLElement | null)?.focus(); return; }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const bs = [...optBtn(e.target)];
+    if (!bs.length) return;
+    e.preventDefault();
+    const i = bs.indexOf(e.target as HTMLButtonElement);
+    if (e.key === "ArrowDown") bs[Math.min(i + 1, bs.length - 1)].focus();
+    else if (i > 0) bs[i - 1].focus();
+    else (e.currentTarget.closest(".wi-pick")?.querySelector(".wi-q") as HTMLElement | null)?.focus();
+  };
   return (
-    <div className="wi-pick">
+    <div className="wi-pick" onKeyDown={keys} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setShut(true); }}>
       <div className="wi-chips">
         {value.map((v) => (
           <span key={v} className="chip">{v.replace(/^(sg|pfvol|navol|vm|namespace):/, (m) => `${kindLabel[m.slice(0, -1)] ?? m} `)}
             <button type="button" className="wi-x" aria-label={`Remove ${v}`} onClick={() => onChange(value.filter((x) => x !== v))}>×</button></span>
         ))}
         <input className="inp sm wi-q" value={q} placeholder={value.length ? "Add another" : "Storage group, volume, VM (vm:name) or namespace"} aria-label="Find what to simulate"
-          onChange={(e) => setQ(e.target.value)}
+          aria-expanded={open} aria-controls={listId} onFocus={() => setShut(false)}
+          onChange={(e) => { setQ(e.target.value); setShut(false); }}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(list[0] ? objKey(list[0]) : q.trim()); } }} />
       </div>
-      {q.trim().length >= 2 && list.length > 0 && (
-        <ul className="wi-opts" role="listbox">
+      {open && (
+        <ul className="wi-opts" id={listId} aria-label="Matches">
           {list.map((o) => (
             <li key={o.Kind + o.System + o.Name}><button type="button" onClick={() => add(objKey(o))}>
-              <span className="tag info">{kindLabel[o.Kind] ?? o.Kind}</span> <b>{o.Name}</b> <span className="muted">{shortArr(o.System)} {o.Extra}</span>
+              <span className="tag info">{kindLabel[o.Kind] ?? o.Kind}</span> <b>{o.Name}</b> <span className="muted">{arrayLabel(o.System)} {o.Extra}</span>
             </button></li>
           ))}
         </ul>
@@ -84,7 +103,7 @@ function Bar({ label, before, after, warn, bad }: { label: string; before?: numb
 
 function ArrayCard({ a, lim }: { a: WIArray; lim: WhatIfResp["Limits"] }) {
   const l = (k: string, d: [number, number]) => lim?.[k] ?? d;
-  const name = a.Platform === "powermax" ? shortArr(a.System) : `${a.System}/${a.Pool}`;
+  const name = a.Platform === "powermax" ? arrayLabel(a.System) : `${a.System}/${a.Pool}`;
   return (
     <div className={`wi-card wi-card-${stateCls[a.State] ?? "ok"}`}>
       <div className="wi-card-h"><b className="mono" title={a.System}>{name}</b><span className="muted">{a.Role === "same" ? "" : a.Role}</span></div>
@@ -115,7 +134,7 @@ function Rows({ rows }: { rows: WIRow[] }) {
             {shown.map((r) => (
               <tr key={r.Kind + r.System + r.ID + r.Side}>
                 <td>{r.Label}{r.Fabric && <span className={`tag info wi-fab-${r.Fabric}`}>{r.Fabric}</span>}</td>
-                <td className="mono" title={r.System}>{shortArr(r.System)} <span className="muted">{r.Side === "same" || r.Side === "path" ? "" : r.Side}</span></td>
+                <td className="mono" title={r.System}>{arrayLabel(r.System)} <span className="muted">{r.Side === "same" || r.Side === "path" ? "" : r.Side}</span></td>
                 <td className="wi-r">{val(r.Before, r.Unit)}{r.DaysBefore != null && <div className="muted">{num(Math.round(r.DaysBefore))} d</div>}</td>
                 <td className={`wi-r wi-${stateCls[r.State]}`}><b>{val(r.After, r.Unit)}</b>{r.DaysAfter != null && <div>{num(Math.round(r.DaysAfter))} d</div>}</td>
                 <td className="muted">{r.PeakAt}</td>
@@ -142,7 +161,7 @@ function Placement({ c: all, onPick }: { c: WICandidate[]; onPick: (target: stri
           return (
             <tr key={t}>
               <td>{x.Rank}</td>
-              <td className="mono" title={x.System}>{x.Platform === "powermax" ? shortArr(x.System) : t}</td>
+              <td className="mono" title={x.System}>{x.Platform === "powermax" ? arrayLabel(x.System) : t}</td>
               <td title={x.FitNote}><span className={`tag ${x.Fit === "both" ? "ok" : x.Fit === "n/a" ? "info" : "warn"}`}>{fitText[x.Fit]}</span></td>
               <td className="wi-r">{pct(x.CapAfter)}</td>
               <td className="wi-r">{pct(x.DirAfter)}</td>
@@ -209,7 +228,7 @@ export function WhatIfPage() {
                 <label>MB/s<input className="inp sm wi-n" type="number" min={0} value={u.mbs || ""} onChange={(e) => set({ mbs: Number(e.target.value) })} /></label>
                 <label>Size GB<input className="inp sm wi-n" type="number" min={0} value={u.size || ""} onChange={(e) => set({ size: Number(e.target.value) })} /></label>
                 <label>Host cluster<input className="inp sm" list="wi-clusters" value={u.cluster} onChange={(e) => set({ cluster: e.target.value })} placeholder="for path fit" /></label>
-                <datalist id="wi-clusters">{clusters.map((c) => <option key={c.Name} value={c.Name}>{c.Extra}</option>)}</datalist>
+                <datalist id="wi-clusters">{clusters.map((c) => <option key={c.System + "/" + c.Name} value={c.System ? `${c.System}/${c.Name}` : c.Name}>{c.Extra}</option>)}</datalist>
               </>}
               {action !== "scale" && <>
                 <label>{action === "new" ? "Array (empty: rank all)" : "To array or pool"}
@@ -248,7 +267,7 @@ function Result({ r, onPick }: { r: WhatIfResp; onPick: (target: string) => void
       {(r.Objects?.length ?? 0) > 0 && (
         <p className="wi-objs">
           {r.Objects!.map((o) => (
-            <span key={o.Kind + o.System + o.Name} className="chip"><b>{o.Name}</b> {shortArr(o.System)} · {bytes(o.Alloc)}{o.PeakIOPS != null ? ` · ${num(Math.round(o.PeakIOPS))} IOPS` : ""}{o.PeakMBs != null ? ` · ${num(Math.round(o.PeakMBs))} MB/s` : ""}{o.Hosts ? ` · ${o.Hosts} hosts` : ""}</span>
+            <span key={o.Kind + o.System + o.Name} className="chip"><b>{o.Name}</b> {arrayLabel(o.System)} · {bytes(o.Alloc)}{o.PeakIOPS != null ? ` · ${num(Math.round(o.PeakIOPS))} IOPS` : ""}{o.PeakMBs != null ? ` · ${num(Math.round(o.PeakMBs))} MB/s` : ""}{o.Hosts ? ` · ${o.Hosts} hosts` : ""}</span>
           ))}
           {r.Resolved?.map((x) => <span key={x} className="note"> {x}</span>)}
         </p>

@@ -190,6 +190,11 @@ func VerifyManifest(dir string, keys []ed25519.PublicKey) (*Release, string, err
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: no %s", ErrSignature, SigName)
 	}
+	return verifyManifestBytes(b, sb, keys)
+}
+
+// verifyManifestBytes is VerifyManifest on release.json (b) and release.sig (sb).
+func verifyManifestBytes(b, sb []byte, keys []ed25519.PublicKey) (*Release, string, error) {
 	f := strings.Fields(string(sb))
 	if len(f) != 2 {
 		return nil, "", fmt.Errorf("%w: bad %s", ErrSignature, SigName)

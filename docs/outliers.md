@@ -46,7 +46,8 @@ show on Home as host outliers. sansim plants one host whose VMs are all slow in 
 ## Not covered
 
 - Port-channel members on snapshots built before SANset read `show port-channel database` (docs/portchannel.md).
-- ESXi build, HBA model, driver, firmware: not in the vCenter exports, so hosts are not grouped by them.
+- ESXi build: not in the vCenter exports. HBA driver and firmware (kuparashit esx export): not peer groups here;
+  the Setup check hba_mixed_cluster compares them per cluster, and BubbleUp counts them.
 
 ## Assumptions to check on site
 

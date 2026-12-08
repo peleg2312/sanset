@@ -23,8 +23,8 @@ import (
 type SharedAttr struct {
 	analysis.Lift
 	Label string // "director", "storage group"
-	Name  string // the value for people ("FA-1D on …0123")
-	Text  string // "82% of slow VMs use director FA-1D on …0123; 3% of all VMs do"
+	Name  string // the value for people ("FA-1D on PowerMax 000120000123")
+	Text  string // "82% of slow VMs use director FA-1D on PowerMax 000120000123; 3% of all VMs do"
 	Link  string `json:",omitempty"`
 }
 
@@ -58,13 +58,13 @@ func attrName(kind, v string) (name, link string) {
 		vc, n := splitVMKey(v)
 		return n, "/hosts/" + vc + "/" + n
 	case topology.AttrArray:
-		return v, "/luns?array=" + v
+		return arrayName(v), "/luns?array=" + v
 	case topology.AttrDirector, topology.AttrFEPort:
 		arr, p, _ := strings.Cut(v, " ")
-		return p + " on " + arr, ""
+		return p + " on " + arrayName(arr), ""
 	case topology.AttrSG:
 		arr, sg, _ := strings.Cut(v, "/")
-		return sg + " on " + arr, "/luns?group=" + v
+		return sg + " on " + arrayName(arr), "/luns?group=" + v
 	}
 	return v, ""
 }

@@ -324,7 +324,10 @@ func MDSChecks(cmd map[string]any, refused map[string]string, size map[string]in
 		}
 	}
 	if len(big) > 0 {
-		out = append(out, Check{"NX-API answer size", Warn, "near the 1 MB point where NX-API answers XML: " + strings.Join(big, "; ")})
+		// The switch answered: above 1 MB NX-API answers XML, which the
+		// client reads too, and above 10 MB the collector asks per command
+		// and in chunk mode (M5). Nothing to do; noted for the record.
+		out = append(out, Check{"NX-API answer size", Info, "answered in one reply (above 1 MB NX-API answers XML, which SANset reads): " + strings.Join(big, "; ")})
 	} else if len(size) > 0 {
 		m := 0
 		for _, v := range size {

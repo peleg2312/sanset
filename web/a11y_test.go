@@ -62,6 +62,7 @@ func TestTextTokensContrast(t *testing.T) {
 		{"--warning", "#f8f3ec"}, {"--warning", "#ffffff"},
 		{"--muted", "#f8f3ec"}, {"--muted", "#fbf7f2"}, {"--ink-2", "#f8f3ec"},
 		{"--critical", "#ffffff"}, // the plain red is only for text on white (and fills)
+		{"--fabric-a", "#f8f3ec"}, {"--fabric-a", "#ffffff"}, {"--fabric-b-ink", "#f8f3ec"}, {"--fabric-b-ink", "#ffffff"},
 	} {
 		fg := tk[tc.fg]
 		if fg == "" {
@@ -150,7 +151,7 @@ func TestForcedColorsKeepsDataColours(t *testing.T) {
 	if adj == nil {
 		t.Fatal("no forced-color-adjust: none rule for data colours")
 	}
-	for _, sel := range []string{".hc", ".legend i", ".dfill", ".ck-dot", ".lat-sw", ".st-iobar", ".ocp-bar"} {
+	for _, sel := range []string{".hc", ".legend i", ".dfill", ".ck-dot", ".lat-sw", ".st-iobar", ".ocp-bar", ".wi-track", ".wi-before", ".an-bars i"} {
 		if !strings.Contains(adj[1], sel) {
 			t.Errorf("forced colors: %s loses its colour (add it to the forced-color-adjust: none rule)", sel)
 		}
@@ -171,5 +172,109 @@ func TestSanPathNotImageRole(t *testing.T) {
 	}
 	if m[1] == "img" && strings.Contains(src, `role="button"`) {
 		t.Error(`SAN path <svg role="img"> holds buttons and links; use role="group"`)
+	}
+}
+
+// A selected/pressed/current state drawn only as a fill or an inset shadow vanishes in Windows high contrast
+// (backgrounds are repainted, shadows dropped). Each such rule needs a forced-colors rule for its state selector.
+func TestForcedColorsSelectedStates(t *testing.T) {
+	css := readSrc(t, "styles.css")
+	i := strings.Index(css, "@media (forced-colors: active)")
+	if i < 0 {
+		t.Fatal("no forced-colors block in styles.css")
+	}
+	end := strings.Index(css[i:], "\n}\n")
+	blk := css[i : i+end]
+	comment := regexp.MustCompile(`(?s)/\*.*?\*/`)
+	var forced []string
+	for _, m := range regexp.MustCompile(`([^{}]+)\{`).FindAllStringSubmatch(comment.ReplaceAllString(blk, ""), -1) {
+		for _, p := range strings.Split(m[1], ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				forced = append(forced, p)
+			}
+		}
+	}
+	state := regexp.MustCompile(`\[aria-(pressed|selected|checked|current)(="(true|page)")?\]|\.(on|sel|active)\b`)
+	shape := regexp.MustCompile(`outline|border(-[a-z]+)*:|text-decoration|font-weight|content:|transform`)
+	err := fs.WalkDir(os.DirFS("src"), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".css") {
+			return err
+		}
+		src := comment.ReplaceAllString(readSrc(t, p), "")
+		if p == "styles.css" {
+			src = strings.Replace(src, comment.ReplaceAllString(blk, ""), "", 1)
+		}
+		for _, m := range regexp.MustCompile(`([^{}@]+)\{([^{}]*)\}`).FindAllStringSubmatch(src, -1) {
+			body := m[2]
+			if !strings.Contains(body, "background") && !strings.Contains(body, "box-shadow") || shape.MatchString(body) {
+				continue
+			}
+			for _, part := range strings.Split(m[1], ",") {
+				part = strings.TrimSpace(part)
+				if !state.MatchString(part) || strings.Contains(part, ":hover") || strings.Contains(part, ":active") || strings.Contains(part, ":focus") {
+					continue
+				}
+				if regexp.MustCompile(`(^|\s)\.sel(\.|\s|$)`).MatchString(part) && !strings.Contains(part, "tr") {
+					continue // .sel is also the <select> class
+				}
+				covered := false
+				for _, f := range forced {
+					if strings.Contains(part, f) {
+						covered = true
+						break
+					}
+				}
+				if !covered {
+					t.Errorf("%s: %q shows its state only as a fill or shadow; add an outline for it in the forced-colors block", p, part)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Switches: the knob is a filled dot, so it must keep a colour there.
+	for _, want := range []string{".set-sw.set-sw {", ".set-sw.set-sw i", `.set-sw.set-sw[aria-checked="true"]`} {
+		if !strings.Contains(blk, want) {
+			t.Errorf("forced colors: no rule for %s (the switch state would not show)", want)
+		}
+	}
+}
+
+// role="listbox" promises role="option" children and arrow-key selection; a list of plain buttons inside one
+// is read as an empty list. Use a plain list (with aria-label) unless the options are real options.
+func TestListboxHasOptions(t *testing.T) {
+	err := fs.WalkDir(os.DirFS("src"), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".tsx") {
+			return err
+		}
+		src := readSrc(t, p)
+		if strings.Contains(src, `role="listbox"`) && !strings.Contains(src, `role="option"`) {
+			t.Errorf(`%s: role="listbox" without role="option" children`, p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The fabric B orange is a fill/stroke colour (2.5:1 on white); text in fabric B uses --fabric-b-ink.
+func TestNoFabricBOrangeText(t *testing.T) {
+	bad := regexp.MustCompile(`(?:^|[;{\s])color:\s*(var\(--fabric-b\)|#e8902a|#b86610)`)
+	err := fs.WalkDir(os.DirFS("src"), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".css") {
+			return err
+		}
+		for i, line := range strings.Split(readSrc(t, p), "\n") {
+			if bad.MatchString(line) {
+				t.Errorf("%s:%d: fabric B orange as text (use var(--fabric-b-ink)): %s", p, i+1, strings.TrimSpace(line))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
