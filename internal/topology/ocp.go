@@ -33,7 +33,7 @@ type PVFilter struct {
 	Namespace    string
 	Backend      string
 	StorageClass string
-	// Health: "unbound" (Released or Available and still holding a device),
+	// Health: "unbound" (Released, Available or Failed and still holding a device),
 	// "nopods" (bound but no pod mounts it), "unlinked" (the device behind it
 	// is not in the array inventory).
 	Health string
@@ -46,8 +46,8 @@ type PVFilter struct {
 const pvBackend = `CASE
   WHEN p.pflex_volume IS NOT NULL OR p.driver LIKE '%vxflexos%' OR p.driver LIKE '%powerflex%' THEN 'powerflex'
   WHEN p.driver LIKE '%powermax%' OR EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = p.lun_id) THEN 'powermax'
-  WHEN p.driver = 'fc' OR p.lun_id IS NOT NULL THEN 'fc'
   WHEN p.ontap_volume IS NOT NULL OR p.driver LIKE '%trident.netapp.io%' THEN 'ontap'
+  WHEN p.driver = 'fc' OR p.lun_id IS NOT NULL THEN 'fc'
   ELSE 'other' END`
 
 // pvNamespace is the namespace part of "namespace/claim".
@@ -77,7 +77,7 @@ func (f PVFilter) where() (string, []any) {
 	}
 	switch f.Health {
 	case "unbound":
-		where = append(where, "p.phase IN ('Released','Available') AND (p.lun_id IS NOT NULL OR p.pflex_volume IS NOT NULL OR (p.ontap_volume IS NOT NULL AND p.protocol = 'block'))")
+		where = append(where, "p.phase IN ('Released','Available','Failed') AND (p.lun_id IS NOT NULL OR p.pflex_volume IS NOT NULL OR (p.ontap_volume IS NOT NULL AND p.protocol = 'block'))")
 	case "nopods":
 		where = append(where, "p.phase = 'Bound' AND p.pods = 0")
 	case "unlinked":
@@ -100,7 +100,7 @@ const pvCols = `p.id, p.cluster, p.name, COALESCE(p.claim,''), ` + pvNamespace +
   COALESCE(p.phase,''), ` + pvBackend + `, ` + pvLinked + `, COALESCE(p.handle,''), COALESCE(p.size_bytes,0), p.pods,
   COALESCE((SELECT group_concat(pod, ', ') FROM (SELECT pod FROM ocp_pods o WHERE o.pv = p.id ORDER BY pod LIMIT 3)),''),
   COALESCE((SELECT naa FROM luns l WHERE l.id = p.lun_id),''),
-  COALESCE((SELECT m.array || char(9) || m.dev_id FROM pmax_volumes m WHERE m.lun_id = p.lun_id LIMIT 1),''),
+  COALESCE((SELECT m.array || char(9) || m.dev_id FROM pmax_volumes m WHERE m.lun_id = p.lun_id ORDER BY m.id LIMIT 1),''),
   COALESCE((SELECT min(g.sg) FROM pmax_volumes m JOIN pmax_vol_sgs g ON g.volume = m.id WHERE m.lun_id = p.lun_id),''),
   COALESCE((SELECT f.system || char(9) || f.name || char(9) || COALESCE(f.pool,'') FROM pflex_volumes f WHERE f.id = p.pflex_volume),''),
   CASE WHEN p.protocol = 'block' THEN COALESCE(p.ontap_volume,'') ELSE '' END,
@@ -250,7 +250,7 @@ func (s *Snapshot) pvRows(ctx context.Context, q string, args ...any) ([]PVRow, 
 type OCPCluster struct {
 	Name, Collected string
 	PVs, Bound      int
-	Unbound         int // Released or Available, still holding a device
+	Unbound         int // Released, Available or Failed, still holding a device
 	NoPods          int // bound, no pod mounts it
 	Unlinked        int // block PV whose device is not in the array inventory
 	Pods            int // pods that mount a PV
@@ -285,7 +285,7 @@ func (s *Snapshot) OpenShift(ctx context.Context) (*OCPSummary, error) {
 	out := &OCPSummary{}
 	rows, err := s.db.QueryContext(ctx, `SELECT c.name, c.collected, count(p.id),
   COALESCE(sum(p.phase = 'Bound'),0),
-  COALESCE(sum(p.phase IN ('Released','Available') AND (p.lun_id IS NOT NULL OR p.pflex_volume IS NOT NULL OR (p.ontap_volume IS NOT NULL AND p.protocol = 'block'))),0),
+  COALESCE(sum(p.phase IN ('Released','Available','Failed') AND (p.lun_id IS NOT NULL OR p.pflex_volume IS NOT NULL OR (p.ontap_volume IS NOT NULL AND p.protocol = 'block'))),0),
   COALESCE(sum(p.phase = 'Bound' AND p.pods = 0),0),
   COALESCE(sum(`+pvBackend+` != 'other' AND NOT `+pvLinked+`),0),
   (SELECT count(DISTINCT o.pod) FROM ocp_pods o JOIN ocp_pvs q ON q.id = o.pv WHERE q.cluster = c.name),

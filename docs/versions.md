@@ -65,8 +65,10 @@ What SANset is built and tested against, and the differences that matter.
 - ZAPI is removed in ONTAP 9.18.1: use the Rest collectors.
 - Harvest labels SANset reads: `lun_*` carry `cluster svm volume lun` (and `node`, `qtree`), never `path` or `serial`.
   `lun_labels` carries `serial_hex` with the Rest collector only. `volume_*`: `cluster svm volume`.
-  `namespace_*`: `cluster svm path`. Latency breakdown: `qos_detail_volume_resource_latency` (workload_detail_volume
-  template). FC port use: `fcp_util_percent`. Headroom: `headroom_aggr_*`, `headroom_cpu_*`.
+  `namespace_*`: `cluster svm path`. Latency breakdown: `qos_detail_resource_latency` (older Harvest:
+  `qos_detail_volume_resource_latency`), from the WorkloadDetailVolume template that Harvest 25.02+ no longer
+  ships (the chart brings its own, docs/diagnosis.md). `snapmirror_labels` carries `source_cluster`
+  (Rest collector). No exporter `global_prefix`: SANset reads Harvest's plain names (the probe warns). FC port use: `fcp_util_percent`. Headroom: `headroom_aggr_*`, `headroom_cpu_*`.
 
 ## OpenShift
 

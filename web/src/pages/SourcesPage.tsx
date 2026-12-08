@@ -64,6 +64,11 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
             {age.Stale && <span className="tag warn">stale</span>} numbers {ageText(age.AgeSeconds)} old, limit {ageText(age.LimitSeconds)}
           </small>
         )}
+        {!age?.Stale && age?.LateVCs && Object.keys(age.LateVCs).length > 0 && (
+          <small style={{ display: "block" }} className="src-stale">
+            <span className="tag warn">stale</span> no new numbers for {Object.entries(age.LateVCs).sort(([a], [b]) => a.localeCompare(b)).map(([vc, sec]) => `${vc} (${ageText(sec)})`).join(", ")}: check its vCenter adapter in Aria
+          </small>
+        )}
       </td>
       <td className="n">{s.Duration === null ? "" : `${s.Duration.toFixed(1)} s`}</td>
       <td className="n">{s.Objects === null ? "" : num(Math.round(s.Objects))}</td>

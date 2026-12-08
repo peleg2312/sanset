@@ -7,8 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -216,6 +218,7 @@ func (c *Client) ListAdapters(ctx context.Context) ([]Resource, error) {
 func (c *Client) list(ctx context.Context, kind string) ([]Resource, int, error) {
 	var out []Resource
 	total := -1
+	seen := map[string]bool{}
 	for page := 0; ; page++ {
 		q := url.Values{
 			"adapterKind":  {"VMWARE"},
@@ -229,6 +232,12 @@ func (c *Client) list(ctx context.Context, kind string) ([]Resource, int, error)
 		}
 		total = p.PageInfo.TotalCount
 		for _, r := range p.ResourceList {
+			// A resource created or deleted while paging shifts the pages:
+			// one may come twice. Keep it once.
+			if seen[r.Identifier] {
+				continue
+			}
+			seen[r.Identifier] = true
 			out = append(out, r.resource())
 		}
 		if len(p.ResourceList) == 0 || len(out) >= total {
@@ -371,12 +380,24 @@ func (c *Client) QueryStats(ctx context.Context, ids []string, begin, end time.T
 func flatten(resp statsResponse) ([]Sample, map[string]bool, error) {
 	var out []Sample
 	seen := make(map[string]bool, len(resp.Values))
+	bad, badKey := 0, ""
+	defer func() {
+		if bad > 0 {
+			slog.Warn("aria: stats skipped, timestamps and values differ in length", "stats", bad, "first", badKey)
+		}
+	}()
 	for _, v := range resp.Values {
 		seen[v.ResourceID] = true
 		for _, s := range append(v.StatList.Stat, v.Stats.Stat...) {
 			if len(s.Timestamps) != len(s.Data) {
-				return nil, nil, fmt.Errorf("resource %s key %s: %d timestamps but %d values",
-					v.ResourceID, s.StatKey.Key, len(s.Timestamps), len(s.Data))
+				// Which value goes with which time is unknown: skip this
+				// stat only. Failing the batch would fail the cycle, and
+				// the same window again every cycle, for every VM.
+				bad++
+				if badKey == "" {
+					badKey = v.ResourceID + " " + s.StatKey.Key + fmt.Sprintf(" (%d timestamps, %d values)", len(s.Timestamps), len(s.Data))
+				}
+				continue
 			}
 			for i, ts := range s.Timestamps {
 				out = append(out, Sample{ResourceID: v.ResourceID, Key: s.StatKey.Key, Time: time.UnixMilli(ts).UTC(), Value: s.Data[i]})
@@ -421,8 +442,10 @@ func (c *Client) cycle(ctx context.Context, rec *probe.Recorder, now time.Time) 
 	}
 
 	// The collector maps each VM to its vCenter through the adapter instances (hourly).
+	var ads []Resource
 	_ = rec.Step("list vCenter adapter instances", func() (int, error) {
-		ads, err := c.ListAdapters(ctx)
+		var err error
+		ads, err = c.ListAdapters(ctx)
 		withURL := 0
 		for _, a := range ads {
 			if a.VCID != "" && a.VCURL != "" {
@@ -446,6 +469,13 @@ func (c *Client) cycle(ctx context.Context, rec *probe.Recorder, now time.Time) 
 		samples, missing int
 		newest           time.Time
 		err              error
+		perKey           map[string]int       // samples per stat key
+		aligned          int                  // samples on a 5-minute boundary
+		vcNewest         map[string]time.Time // newest sample per VMEntityVCID
+	}
+	vcidOf := make(map[string]string, len(res))
+	for _, r := range res {
+		vcidOf[r.ID] = strings.ToLower(r.VCID)
 	}
 	results := make([]result, len(batches))
 	var wg sync.WaitGroup
@@ -459,7 +489,7 @@ func (c *Client) cycle(ctx context.Context, rec *probe.Recorder, now time.Time) 
 			defer wg.Done()
 			defer func() { <-sem }()
 			samples, seen, err := c.QueryStats(ctx, b, begin, end)
-			r := result{samples: len(samples), err: err}
+			r := result{samples: len(samples), err: err, perKey: map[string]int{}, vcNewest: map[string]time.Time{}}
 			for _, id := range b {
 				if !seen[id] {
 					r.missing++
@@ -469,18 +499,36 @@ func (c *Client) cycle(ctx context.Context, rec *probe.Recorder, now time.Time) 
 				if s.Time.After(r.newest) {
 					r.newest = s.Time
 				}
+				r.perKey[s.Key]++
+				if s.Time.UnixMilli()%(5*60*1000) == 0 {
+					r.aligned++
+				}
+				if vc := vcidOf[s.ResourceID]; s.Time.After(r.vcNewest[vc]) {
+					r.vcNewest[vc] = s.Time
+				}
 			}
 			results[i] = r
 		}(i, b)
 	}
 	wg.Wait()
 
-	var samples, missing, failed int
+	var samples, missing, failed, aligned int
 	var newest time.Time
 	var firstErr error
+	perKey := map[string]int{}
+	vcNewest := map[string]time.Time{}
 	for _, r := range results {
 		samples += r.samples
 		missing += r.missing
+		aligned += r.aligned
+		for k, n := range r.perKey {
+			perKey[k] += n
+		}
+		for vc, t := range r.vcNewest {
+			if t.After(vcNewest[vc]) {
+				vcNewest[vc] = t
+			}
+		}
 		if r.err != nil {
 			failed++
 			if firstErr == nil {
@@ -504,6 +552,42 @@ func (c *Client) cycle(ctx context.Context, rec *probe.Recorder, now time.Time) 
 	rec.R.Note("resources_without_data", strconv.Itoa(missing))
 	if !newest.IsZero() {
 		rec.R.Note("lag", now.Sub(newest).Round(time.Second).String())
+	}
+	// Site checks (docs/probe-results.md): which stat keys this version
+	// knows (a key with 0 samples is not collected or not named so here),
+	// whether rolled-up timestamps sit on 5-minute boundaries, and how far
+	// each vCenter's newest sample is behind (a remote collector or cloud
+	// proxy publishing late; an adapter that stopped).
+	var keys []string
+	for _, k := range c.src.Aria.StatKeys {
+		keys = append(keys, fmt.Sprintf("%s=%d", k, perKey[k]))
+	}
+	rec.R.Note("samples_per_key", strings.Join(keys, ", "))
+	if samples > 0 {
+		rec.R.Note("timestamps_on_5min_boundary", fmt.Sprintf("%d of %d", aligned, samples))
+	}
+	hostOf := map[string]string{}
+	for _, a := range ads {
+		if h := urlHost(a.VCURL); h != "" {
+			hostOf[strings.ToLower(a.VCID)] = h
+		} else if a.Name != "" {
+			hostOf[strings.ToLower(a.VCID)] = a.Name
+		}
+	}
+	var lags []string
+	for vc, t := range vcNewest {
+		name := hostOf[vc]
+		if name == "" {
+			name = vc
+		}
+		if name == "" {
+			name = "(no VCID)"
+		}
+		lags = append(lags, fmt.Sprintf("%s=%s", name, now.Sub(t).Round(time.Second)))
+	}
+	sort.Strings(lags)
+	if len(lags) > 0 {
+		rec.R.Note("lag_per_vcenter", strings.Join(lags, ", "))
 	}
 	if firstErr != nil {
 		return fmt.Errorf("stats query: %w", firstErr)

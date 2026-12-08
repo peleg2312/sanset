@@ -171,3 +171,151 @@ func TestPickFlannel(t *testing.T) {
 		t.Errorf("drop-in lacks the backend:\n%s", out)
 	}
 }
+
+// The pod and service ranges must not be in use on the site network.
+func TestInCIDR(t *testing.T) {
+	tests := []struct {
+		ip, net string
+		in      bool
+	}{
+		{"10.42.3.4", "10.42.0.0/16", true},
+		{"10.43.0.1", "10.42.0.0/16", false},
+		{"10.10.21.1", "10.10.20.0/23", true},
+		{"10.10.22.1", "10.10.20.0/23", false},
+		{"1.2.3.4", "0.0.0.0/0", true},
+		{"192.168.1.2", "192.168.1.1/32", false},
+		{"fd00::1", "10.42.0.0/16", false},
+	}
+	for _, tc := range tests {
+		_, ok := clusterRun(t, nil, "in_cidr "+tc.ip+" "+tc.net)
+		if ok != tc.in {
+			t.Errorf("in_cidr %s %s = %v, want %v", tc.ip, tc.net, ok, tc.in)
+		}
+	}
+	f := filepath.Join(t.TempDir(), "config.yaml")
+	os.WriteFile(f, []byte("cluster-cidr: \"172.30.0.0/16,fd00::/56\"\nservice-cidr: 172.31.0.0/16\n"), 0o644)
+	for conf, want := range map[string]string{"/nonexistent": "10.42.0.0/16\n10.43.0.0/16\n", f: "172.30.0.0/16\n172.31.0.0/16\n"} {
+		if out, ok := clusterRun(t, []string{"K3S_CONFIG=" + conf}, "k3s_cidrs"); !ok || out != want {
+			t.Errorf("k3s_cidrs with %s: %q, want %q", conf, out, want)
+		}
+	}
+}
+
+// Helm's NOTES are left out of the summary, but not their warnings.
+func TestHelmSummary(t *testing.T) {
+	in := "Release \"sanset\" has been upgraded.\nSTATUS: deployed\nNOTES:\nSANset v1 installed.\n\nCheck:\n  kubectl get pods\n\nWARNING: sign-in is on but the UI is plain HTTP.\nSet api.tls.secret.\n\nNOTE: no kuparashit API source.\n"
+	out, ok := clusterRun(t, nil, "printf '%s' \""+strings.ReplaceAll(in, "\"", "\\\"")+"\" | helm_summary")
+	want := "Release \"sanset\" has been upgraded.\nSTATUS: deployed\n  WARNING: sign-in is on but the UI is plain HTTP.\n  Set api.tls.secret.\n  NOTE: no kuparashit API source.\n"
+	if !ok || out != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+}
+
+func TestYAMLGet(t *testing.T) {
+	v := filepath.Join(t.TempDir(), "v.yaml")
+	os.WriteFile(v, []byte(`credentials:
+  # CA
+  caConfigMap: sanset-ca   # made from CA_DIR
+  caSecret: ""
+config:
+  api:
+    tls:
+      secret: wrong
+api:
+  tls:
+    secret: 'sanset-tls'
+  service: {virtualIP: 10.0.0.9}
+`), 0o644)
+	out, _ := clusterRun(t, nil, `for p in credentials.caConfigMap credentials.caSecret api.tls.secret api.service.virtualIP nope; do echo "$p=$(yaml_get `+v+` $p)"; done`)
+	want := "credentials.caConfigMap=sanset-ca\ncredentials.caSecret=\napi.tls.secret=sanset-tls\napi.service.virtualIP=\nnope=\n"
+	if out != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+}
+
+// site_objects: the CA ConfigMap and the UI's TLS Secret the values name are
+// made from CA_DIR / TLS_CERT+TLS_KEY, or must already exist. With neither,
+// the run stops before Helm (pods would wait forever, the api would stop on
+// its missing ca_file).
+func TestSiteObjects(t *testing.T) {
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "ca")
+	os.Mkdir(ca, 0o755)
+	os.WriteFile(filepath.Join(ca, "internal-ca.pem"), []byte("x"), 0o644)
+	crt, key := filepath.Join(dir, "s.crt"), filepath.Join(dir, "s.key")
+	os.WriteFile(crt, []byte("c"), 0o644)
+	os.WriteFile(key, []byte("k"), 0o644)
+	named := filepath.Join(dir, "named.yaml")
+	os.WriteFile(named, []byte("credentials:\n  caConfigMap: sanset-ca\napi:\n  tls:\n    secret: sanset-tls\n"), 0o644)
+	empty := filepath.Join(dir, "empty.yaml")
+	os.WriteFile(empty, []byte("credentials:\n  caConfigMap: \"\"\n"), 0o644)
+	// Fake kubectl: "get" finds only what EXIST lists; "create" prints what it makes.
+	fake := `k() { case $3 in get) grep -qw "$5" <<< "${EXIST:-}" ;; create) echo "made $4 $5 $6" >&2 ;; *) cat > /dev/null ;; esac; }; `
+	tests := []struct {
+		name   string
+		env    []string
+		ok     bool
+		want   []string
+		unwant []string
+	}{
+		{"named, none there", []string{"VALUES=" + named}, false, []string{"CA ConfigMap sanset-ca", "CA_DIR"}, nil},
+		{"named, CA there, no TLS", []string{"VALUES=" + named, "EXIST=sanset-ca"}, false, []string{"TLS Secret sanset-tls", "TLS_CERT"}, nil},
+		{"named, both there", []string{"VALUES=" + named, "EXIST=sanset-ca sanset-tls"}, true, nil, []string{"made"}},
+		{"named, made from files", []string{"VALUES=" + named, "CA_DIR=" + ca, "TLS_CERT=" + crt, "TLS_KEY=" + key}, true,
+			[]string{"made configmap sanset-ca", "made secret tls sanset-tls"}, []string{"--set-string"}},
+		{"not named, made from files", []string{"VALUES=" + empty, "CA_DIR=" + ca, "TLS_CERT=" + crt, "TLS_KEY=" + key}, true,
+			[]string{"made configmap sanset-ca", "made secret tls sanset-tls", "--set-string credentials.caConfigMap=sanset-ca", "--set-string api.tls.secret=sanset-tls"}, nil},
+		{"nothing named, nothing given", []string{"VALUES=" + empty}, true, nil, []string{"made", "--set"}},
+		{"key missing", []string{"VALUES=" + empty, "TLS_CERT=" + crt}, false, []string{"TLS_KEY"}, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := append([]string{"CA_DIR=", "TLS_CERT=", "TLS_KEY=", "EXIST="}, tc.env...)
+			out, ok := clusterRun(t, env, fake+`load_env; args=(); site_objects; echo "${args[*]}"`)
+			if ok != tc.ok {
+				t.Fatalf("ok=%v, want %v:\n%s", ok, tc.ok, out)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("output lacks %q:\n%s", w, out)
+				}
+			}
+			for _, w := range tc.unwant {
+				if strings.Contains(out, w) {
+					t.Errorf("output has %q:\n%s", w, out)
+				}
+			}
+		})
+	}
+}
+
+// copy_bundle: a copy cut short (SHA256SUMS already unpacked, the rest not)
+// is copied again; only a complete one is skipped.
+func TestCopyBundleResumes(t *testing.T) {
+	dir := t.TempDir()
+	src, remote := filepath.Join(dir, "sanset-bundle-1"), filepath.Join(dir, "remote")
+	os.MkdirAll(src, 0o755)
+	os.WriteFile(filepath.Join(src, "SHA256SUMS"), []byte("abc  images.tar\n"), 0o644)
+	os.WriteFile(filepath.Join(src, "images.tar"), []byte("img"), 0o644)
+	// Fake ssh: run the remote command locally, with remote_dir under dir.
+	fake := `sshn() { shift; bash -c "$*"; }; remote_dir() { echo ` + remote + `; }; `
+	run := func() string {
+		out, ok := clusterRun(t, nil, fake+`load_env; cd `+src+`; BUNDLE=$PWD; copy_bundle n2`)
+		if !ok {
+			t.Fatal(out)
+		}
+		return out
+	}
+	// Cut short: only SHA256SUMS arrived.
+	os.MkdirAll(remote, 0o755)
+	os.WriteFile(filepath.Join(remote, "SHA256SUMS"), []byte("abc  images.tar\n"), 0o644)
+	if out := run(); !strings.Contains(out, "copying") {
+		t.Fatalf("partial copy skipped: %s", out)
+	}
+	if b, err := os.ReadFile(filepath.Join(remote, "images.tar")); err != nil || string(b) != "img" {
+		t.Fatalf("images.tar not copied: %v", err)
+	}
+	if out := run(); !strings.Contains(out, "already there") {
+		t.Fatalf("complete copy not skipped: %s", out)
+	}
+}
