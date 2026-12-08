@@ -55,7 +55,7 @@ type ImpactVM struct {
 // Element is one thing taken down. Kind and Value:
 //   - switch: switch name
 //   - port: "switch/port" (host side or array side)
-//   - fabric: "A"
+//   - fabric: "A" (at every site), or "site/A" (one site's fabric A)
 //   - fi: UCS "domain/A"
 //   - host: "vc/name"
 //   - arrayport: "array/FA-2D:4" (PowerMax), or a target WWPN (any array, e.g. a NetApp LIF)
@@ -333,6 +333,19 @@ func (s *Snapshot) resolve(ctx context.Context, e Element, d *down) error {
 			d.switches[e.Value] = true
 		}
 	case "fabric":
+		if site, f, cut := strings.Cut(e.Value, "/"); cut {
+			// One site's fabric (each site has its own A and B): every switch of it.
+			err = s.each(ctx, "SELECT name FROM switches WHERE site = ? AND fabric = ?", func(rs *sql.Rows) error {
+				var sw string
+				ok = true
+				if err := rs.Scan(&sw); err != nil {
+					return err
+				}
+				d.switches[sw] = true
+				return nil
+			}, site, f)
+			break
+		}
 		if ok, err = exists("SELECT 1 FROM switches WHERE fabric = ?", e.Value); ok {
 			d.fabrics[e.Value] = true
 		}

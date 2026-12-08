@@ -17,6 +17,7 @@ export type Platform = "powermax" | "powerflex" | "netapp" | "";
 export type PathRow = {
   VM: string; VC: string; Host: string; Cluster: string; FI: string; WWPN: string; NAA: string; Via: string; LUNKind: string; HostSeesLUN: boolean;
   Fabric: string; Switch: string; SwitchPort: string; VSAN: number; Targets: Target[] | null; ZonesRead: boolean; UCSDomain: string; FISide: string;
+  FIPortChannel?: string; FIUplinks?: string[]; SwitchPCMembers?: string[];
   Array: string; Device: string; StorageGroups: string[] | null;
   Platform?: Platform; FabricPolled?: boolean; PFSystem?: string; PFPool?: string; PFVolume?: string; NetAppSerial?: string;
   NetApp?: NALUN; // the ONTAP LUN behind a NetApp device (Harvest's labels, in the topology)

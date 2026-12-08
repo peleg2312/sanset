@@ -1,3 +1,4 @@
+import { smooth } from "../base";
 import "./report.css";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -55,7 +56,7 @@ function Counts({ cs, jump }: { cs: ReportCount[]; jump?: (c: ReportCount) => st
         const to = jump?.(c);
         return (
           <li key={c.Label} className={c.Level === "unknown" ? "warn" : c.N > 0 ? c.Level : "zero"}>
-            {to ? <a className="dr-jump" href={`#${to}`} onClick={(e) => { e.preventDefault(); document.getElementById(to)?.scrollIntoView({ block: "start", behavior: "smooth" }); }}>{body}</a> : body}
+            {to ? <a className="dr-jump" href={`#${to}`} onClick={(e) => { e.preventDefault(); document.getElementById(to)?.scrollIntoView({ block: "start", behavior: smooth() }); }}>{body}</a> : body}
           </li>
         );
       })}

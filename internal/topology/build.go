@@ -35,7 +35,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 21
+const SchemaVersion = 22
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -103,8 +103,11 @@ CREATE TABLE vm_paths (
 CREATE INDEX vm_paths_lun ON vm_paths(lun_id);
 CREATE INDEX vm_paths_host ON vm_paths(host_id);
 -- Fabric (MDS): switch ports, FLOGI/FDISC logins, active zones. Joined to hbas on wwpn.
+-- site: the switch's data center when sites are set (docs/sites.md). Each site has
+-- its own fabrics A and B, so a fabric is site + letter: zones, FCIDs and
+-- aliases resolve only among switches of the same site and letter.
 CREATE TABLE switches (name TEXT PRIMARY KEY, fabric TEXT NOT NULL, collected TEXT NOT NULL, zones_read INTEGER NOT NULL,
-  analytics_ports TEXT NOT NULL DEFAULT '', analytics_note TEXT NOT NULL DEFAULT '');
+  analytics_ports TEXT NOT NULL DEFAULT '', analytics_note TEXT NOT NULL DEFAULT '', site TEXT NOT NULL DEFAULT '');
 CREATE TABLE switch_ports (
   switch TEXT NOT NULL, port TEXT NOT NULL, vsan INTEGER, state TEXT, mode TEXT, speed TEXT, port_wwn TEXT,
   logins INTEGER NOT NULL, PRIMARY KEY (switch, port)) WITHOUT ROWID;
@@ -119,7 +122,7 @@ CREATE INDEX fabric_logins_fcid ON fabric_logins(fabric, fcid);
 -- One fabric hop per WWPN (the first login when a WWPN shows on two switches), for impact queries.
 CREATE TABLE wwpn_hop (wwpn TEXT PRIMARY KEY, fabric TEXT NOT NULL, switch TEXT NOT NULL, port TEXT NOT NULL) WITHOUT ROWID;
 CREATE INDEX wwpn_hop_switch ON wwpn_hop(switch, port);
-CREATE TABLE zones (id INTEGER PRIMARY KEY, fabric TEXT NOT NULL, vsan INTEGER, zoneset TEXT, name TEXT NOT NULL, UNIQUE (fabric, vsan, name));
+CREATE TABLE zones (id INTEGER PRIMARY KEY, fabric TEXT NOT NULL, vsan INTEGER, zoneset TEXT, name TEXT NOT NULL, site TEXT NOT NULL DEFAULT '', UNIQUE (site, fabric, vsan, name));
 CREATE TABLE zone_members (wwpn TEXT NOT NULL, zone_id INTEGER NOT NULL, PRIMARY KEY (wwpn, zone_id)) WITHOUT ROWID;
 CREATE INDEX zone_members_zone ON zone_members(zone_id, wwpn);
 -- UCS: which fabric interconnect (domain, side A/B) carries each server vHBA.
@@ -129,7 +132,7 @@ CREATE INDEX ucs_vhbas_fi ON ucs_vhbas(domain, fi);
 -- group members that are no array port. A zone member in it is never taken
 -- for an array target (a multi-initiator zone with a bare-metal or Windows host).
 CREATE TABLE initiators (wwpn TEXT PRIMARY KEY) WITHOUT ROWID;
-CREATE TABLE ucs_uplinks (domain TEXT NOT NULL, fi TEXT NOT NULL, port TEXT NOT NULL, state TEXT, wwpn TEXT, PRIMARY KEY (domain, fi, port)) WITHOUT ROWID;
+CREATE TABLE ucs_uplinks (domain TEXT NOT NULL, fi TEXT NOT NULL, port TEXT NOT NULL, state TEXT, wwpn TEXT, pc TEXT NOT NULL DEFAULT '', PRIMARY KEY (domain, fi, port)) WITHOUT ROWID;
 -- PowerFlex volumes and their SDC mappings. lun_id links a volume to the device ESXi hosts see.
 CREATE TABLE pflex_volumes (
   id INTEGER PRIMARY KEY, source TEXT NOT NULL, system TEXT NOT NULL, system_id TEXT NOT NULL, vol_id TEXT NOT NULL, name TEXT NOT NULL,
@@ -647,7 +650,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		}
 	}
 
-	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName)
+	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName, switchSites(in, hostWWPNs, hostName))
 	buildConfigs(w, in.Configs, in.Fabric)
 	buildUCS(w, &st, in.UCS)
 	addOpenShiftDevices(w, &st, in.OpenShift, lunID)
@@ -989,7 +992,11 @@ type Ref struct{ VC, Name string }
 // buildFabric loads the MDS inventories and flags host HBAs the fabric does
 // not know. Zones are keyed by fabric+VSAN+name, so reading the same zoneset
 // from several switches of one fabric stores it once.
-func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[int64][]string, hostName map[int64]Ref) {
+//
+// With sites, every site has its own fabrics A and B: the fabric of a login,
+// zone or alias is site + letter (fabricDom), so the same zone name, FCID or
+// alias at two sites never mixes.
+func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[int64][]string, hostName map[int64]Ref, swSite map[string]string) {
 	if len(fabric) == 0 {
 		return
 	}
@@ -1003,14 +1010,16 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	// with that WWN: every WWPN logged in on it.
 	byFCID := map[string]string{}      // fabric/vsan/fcid -> wwpn
 	byFCIDAny := map[string][]string{} // fabric/fcid -> wwpns (zone VSAN not given)
-	byPortWWN := map[string][]string{} // fabric/port wwn -> wwpns logged in on it
+	byPortWWN := map[string][]string{} // port wwn -> wwpns logged in on it
 	// Interface members ("interface fc1/5 swwn X"): the logins on that port
 	// of the switch whose WWN is X. Device-alias members: the fabric's
 	// device-alias database (the same on every switch of a fabric).
-	bySwitchPort := map[string][]string{} // fabric/switch wwn/port -> wwpns
+	bySwitchPort := map[string][]string{} // switch wwn/port -> wwpns
 	aliases := map[string]string{}        // fabric/alias -> wwpn
+	dom := func(inv *mds.Inventory) string { return fabricDom(swSite[inv.Switch], inv.Fabric) }
 	for _, inv := range fabric {
-		w.exec("INSERT INTO switches(name,fabric,collected,zones_read,analytics_ports,analytics_note) VALUES(?,?,?,?,?,?)", inv.Switch, inv.Fabric, inv.Collected.UTC().Format(time.RFC3339), boolInt(inv.ZonesRead), strings.Join(inv.AnalyticsPorts, " "), inv.AnalyticsNote)
+		w.exec("INSERT INTO switches(name,fabric,collected,zones_read,analytics_ports,analytics_note,site) VALUES(?,?,?,?,?,?,?)", inv.Switch, inv.Fabric, inv.Collected.UTC().Format(time.RFC3339), boolInt(inv.ZonesRead), strings.Join(inv.AnalyticsPorts, " "), inv.AnalyticsNote, swSite[inv.Switch])
+		fd := dom(inv)
 		st.Switches++
 		perPort := map[string]int{}
 		portWWN := map[string]string{}
@@ -1021,26 +1030,26 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 		}
 		for _, l := range inv.Logins {
 			w.exec("INSERT OR IGNORE INTO fabric_logins(wwpn,switch,fabric,port,vsan,fcid) VALUES(?,?,?,?,?,?)", l.WWPN, inv.Switch, inv.Fabric, l.Port, l.VSAN, l.FCID)
-			loggedIn[l.WWPN] = inv.Fabric
+			loggedIn[l.WWPN] = fd
 			perPort[l.Port]++
 			st.Logins++
 			if l.FCID != "" {
-				byFCID[fmt.Sprintf("%s/%d/%s", inv.Fabric, l.VSAN, l.FCID)] = l.WWPN
-				k := inv.Fabric + "/" + l.FCID
+				byFCID[fmt.Sprintf("%s/%d/%s", fd, l.VSAN, l.FCID)] = l.WWPN
+				k := fd + "/" + l.FCID
 				if !slices.Contains(byFCIDAny[k], l.WWPN) {
 					byFCIDAny[k] = append(byFCIDAny[k], l.WWPN)
 				}
 			}
 			if pw := portWWN[l.Port]; pw != "" {
-				byPortWWN[inv.Fabric+"/"+pw] = append(byPortWWN[inv.Fabric+"/"+pw], l.WWPN)
+				byPortWWN[pw] = append(byPortWWN[pw], l.WWPN) // port WWNs are unique worldwide: no site or fabric needed
 			}
 			if inv.SwitchWWN != "" {
-				k := inv.Fabric + "/" + inv.SwitchWWN + "/" + zonePort(l.Port)
+				k := inv.SwitchWWN + "/" + zonePort(l.Port) // switch WWNs are unique worldwide too
 				bySwitchPort[k] = append(bySwitchPort[k], l.WWPN)
 			}
 		}
 		for a, ww := range inv.Aliases {
-			aliases[inv.Fabric+"/"+a] = ww
+			aliases[fd+"/"+a] = ww
 		}
 		for _, p := range inv.Ports {
 			w.exec("INSERT OR IGNORE INTO switch_ports(switch,port,vsan,state,mode,speed,port_wwn,logins) VALUES(?,?,?,?,?,?,?,?)",
@@ -1052,22 +1061,23 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			}
 		}
 		if inv.ZonesRead {
-			zonesRead[inv.Fabric] = true
+			zonesRead[fd] = true
 		}
 	}
 	for _, inv := range fabric {
+		fd := dom(inv)
 		for _, z := range inv.Zones {
-			key := fmt.Sprintf("%s/%d/%s", inv.Fabric, z.VSAN, z.Name)
+			key := fmt.Sprintf("%s/%d/%s", fd, z.VSAN, z.Name)
 			if _, dup := zoneID[key]; dup {
 				continue
 			}
 			id := int64(len(zoneID) + 1)
 			zoneID[key] = id
-			w.exec("INSERT INTO zones(id,fabric,vsan,zoneset,name) VALUES(?,?,?,?,?)", id, inv.Fabric, z.VSAN, z.Zoneset, z.Name)
+			w.exec("INSERT INTO zones(id,fabric,vsan,zoneset,name,site) VALUES(?,?,?,?,?,?)", id, inv.Fabric, z.VSAN, z.Zoneset, z.Name, swSite[inv.Switch])
 			st.Zones++
 			var members []string
 			for _, m := range z.Members {
-				if ws := byPortWWN[inv.Fabric+"/"+m]; len(ws) > 0 {
+				if ws := byPortWWN[m]; len(ws) > 0 {
 					members = append(members, ws...) // an fwwn member: the switch port's logins
 					continue
 				}
@@ -1075,10 +1085,10 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			}
 			unresolved := z.Unresolved
 			byFCIDOf := func(f string) (string, bool) {
-				if ww, ok := byFCID[fmt.Sprintf("%s/%d/%s", inv.Fabric, z.VSAN, f)]; ok {
+				if ww, ok := byFCID[fmt.Sprintf("%s/%d/%s", fd, z.VSAN, f)]; ok {
 					return ww, true
 				}
-				if ws := byFCIDAny[inv.Fabric+"/"+f]; z.VSAN == 0 && len(ws) == 1 {
+				if ws := byFCIDAny[fd+"/"+f]; z.VSAN == 0 && len(ws) == 1 {
 					return ws[0], true
 				}
 				return "", false
@@ -1097,9 +1107,9 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 					if sw == "" {
 						sw = inv.SwitchWWN // no swwn given: the switch that reported the zone
 					}
-					got = bySwitchPort[inv.Fabric+"/"+sw+"/"+zonePort(r.Port)]
+					got = bySwitchPort[sw+"/"+zonePort(r.Port)]
 				case r.Alias != "":
-					if ww := aliases[inv.Fabric+"/"+r.Alias]; ww != "" {
+					if ww := aliases[fd+"/"+r.Alias]; ww != "" {
 						got = []string{ww}
 					}
 				}
@@ -1746,7 +1756,7 @@ func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 			st.VHBAs++
 		}
 		for _, u := range d.Uplinks {
-			w.exec("INSERT OR IGNORE INTO ucs_uplinks(domain,fi,port,state,wwpn) VALUES(?,?,?,?,?)", d.Domain, u.FI, u.Port, u.State, nullable(u.WWPN))
+			w.exec("INSERT OR IGNORE INTO ucs_uplinks(domain,fi,port,state,wwpn,pc) VALUES(?,?,?,?,?,?)", d.Domain, u.FI, u.Port, u.State, nullable(u.WWPN), u.PortChannel)
 		}
 	}
 }

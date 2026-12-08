@@ -43,6 +43,29 @@ VMs and hosts are at their vCenter's site.
 make the list. With a list, a source naming a site not in it is a config
 error. Sites can also be edited from Settings (overlay section `sites`).
 
+### On the Settings screen
+
+Settings > Sites edits the same list: add, rename and delete a site, edit its
+name patterns, and set each source's site, in one save (overlay section
+`sites`). A rename carries every source on the old name over to the new one;
+a deleted site's sources lose their site. The preview under the table shows,
+from the current topology, how many vCenters, arrays, switches, OpenShift
+clusters and UCS domains land at each site, and which land nowhere. Objects
+placed by what uses them are worked out again at the next build, which the
+collector starts when the rules change.
+
+## Fabrics per site
+
+Each site has its own fabrics A and B (MDS `fabric:` stays A or B). A switch's
+site comes from a pattern or its MDS source's `site:`, else from the vCenters
+of the hosts logged in on it. Zones, FCIDs, device aliases and fabric-port
+members resolve only among switches of the same site and letter (schema 22:
+`switches.site`, `zones.site`), so the same zone name or FCID at two sites
+never mixes. With a site picked, the fabric page shows that site's A and B,
+"Whole fabric" impact takes that site's fabric (`/api/impact?kind=fabric&value=maof/A`;
+`value=A` is fabric A at every site), the switch-config twin of a switch is at
+its own site, and zone changes and zoning checks name the site ("maof/A/zone").
+
 ## In the snapshot
 
 `sites(name, ord)`, `object_sites(kind, name, site, how)` with kinds

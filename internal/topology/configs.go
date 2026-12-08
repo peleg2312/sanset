@@ -304,11 +304,16 @@ JOIN vcenters c ON c.id = h.vc_id WHERE b.wwpn = fl.wwpn LIMIT 1), '') FROM fabr
 
 // ZoneHosts lists, per zone name of the given fabric, the hosts whose HBAs are members.
 func (s *Snapshot) ZoneHosts(ctx context.Context, fabric string, zones []string) (map[string][]string, error) {
+	return s.ZoneHostsAt(ctx, "", fabric, zones)
+}
+
+// ZoneHostsAt is ZoneHosts inside one site's fabric (site "" = any site).
+func (s *Snapshot) ZoneHostsAt(ctx context.Context, site, fabric string, zones []string) (map[string][]string, error) {
 	out := map[string][]string{}
 	for _, z := range zones {
 		rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT c.name || '/' || h.name FROM zones zn JOIN zone_members m ON m.zone_id = zn.id
 JOIN hbas b ON b.wwpn = m.wwpn JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id
-WHERE zn.name = ? AND (? = '' OR zn.fabric = ?) ORDER BY 1`, z, fabric, fabric)
+WHERE zn.name = ? AND (? = '' OR zn.fabric = ?) AND (? = '' OR zn.site = ?) ORDER BY 1`, z, fabric, fabric, site, site)
 		if err != nil {
 			return nil, err
 		}

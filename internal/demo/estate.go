@@ -281,7 +281,8 @@ func Build(sc Scale) *Estate {
 			for k := 0; k < 4; k++ {
 				dir := "FA-" + []string{"1D", "2D", "3D", "4D"}[k]
 				w := fmt.Sprintf("50:00:09:73:%02x:%02x:%02x:%02x", a, f, k, 4+f)
-				sw := swNames[f][(a+k)%6]
+				ss := siteSwitches(swNames[f], e.siteIdx(id)) // its own site's fabric
+				sw := ss[(a+k)%len(ss)]
 				p := login(sw, w, 10+10*f)
 				pid := fmt.Sprintf("%s:%d", dir, 4+f)
 				arrIdx[id].Ports = append(arrIdx[id].Ports, unisphere.Port{ID: pid, WWPN: w})
@@ -428,7 +429,7 @@ func Build(sc Scale) *Estate {
 			ucsDom[dom] = &ucs.Inventory{Domain: dom, Source: "ucs-central", Version: "2.0(1q)", Collected: time.Now()}
 			for _, side := range []string{"A", "B"} {
 				for p := 1; p <= 8; p++ {
-					ucsDom[dom].Uplinks = append(ucsDom[dom].Uplinks, ucs.Uplink{FI: side, Port: fmt.Sprintf("1/%d", 24+p), State: "up"})
+					ucsDom[dom].Uplinks = append(ucsDom[dom].Uplinks, ucs.Uplink{FI: side, Port: fmt.Sprintf("1/%d", 24+p), State: "up", PortChannel: map[string]string{"A": "10", "B": "20"}[side]})
 				}
 			}
 		}
@@ -448,7 +449,8 @@ func Build(sc Scale) *Estate {
 				if name == faultHost && f == 1 {
 					continue
 				}
-				sw := swNames[f][hostSeq%6]
+				ss := siteSwitches(swNames[f], vcSite(vc)) // its own site's fabric
+				sw := ss[hostSeq%len(ss)]
 				hp := login(sw, wwpn, 10+10*f)
 				e.swOf[wwpn] = sw
 				// Fault: one HBA logged in but zoned nowhere.
@@ -543,11 +545,11 @@ func Build(sc Scale) *Estate {
 	for f := 0; f < 2; f++ {
 		for k := 0; k < 2; k++ {
 			wwpn := fmt.Sprintf("20:%02x:00:a0:98:6e:%02x:%02x", 1+k, 0x10*f, 0x40+k)
-			login(swNames[f][(2+k)%6], wwpn, 10+10*f)
+			login(swNames[f][(2+k)%3], wwpn, 10+10*f) // maof's switches: the NetApp hosts are there
 			e.naLIFs[f] = append(e.naLIFs[f], wwpn)
 		}
 		e.naFabLIF[f] = fmt.Sprintf("20:03:00:a0:98:6e:%02x:42", 0x10*f)
-		login(swNames[f][4], e.naFabLIF[f], 10+10*f)
+		login(swNames[f][1], e.naFabLIF[f], 10+10*f) // at maof too
 	}
 	for _, z := range naZones {
 		e.zoneNetApp(z.host, z.wwpn, z.sw, z.k, z.f)

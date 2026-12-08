@@ -92,6 +92,9 @@ type FabricHealth struct {
 	ProblemsTotal int
 	ProblemCounts map[string]int
 	Truncated     bool // Problems lists only the worst limit of ProblemsTotal
+	// siteSides: Sides of each site's own fabrics; swSite: each switch's site.
+	siteSides map[string][]FabricSide
+	swSite    map[string]string
 }
 
 // Problem port list bounds: on a bad day 2% of ~6,260 ports slow-drain and
@@ -119,8 +122,13 @@ func (s *Server) fabricHealth(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	site, err := siteParam(w, r, t)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	q := r.URL.Query()
-	out := h.cut(q.Get("fabric"), q.Get("kind"), intParam(r, "limit", fabricProblemsDefault, fabricProblemsMax))
+	out := h.atSite(site).cut(q.Get("fabric"), q.Get("kind"), intParam(r, "limit", fabricProblemsDefault, fabricProblemsMax))
 	if q.Get("maps") == "0" {
 		// Counts only (Home's Fabric card): the per-port maps are ~200 KB of
 		// the ~240 KB answer at full scale, and Home asks every minute.
@@ -210,17 +218,31 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 	}
 	th := lim()
 	sides := map[string]*FabricSide{}
+	h.swSite = t.SiteMap(ctx, topology.SiteSwitch)
+	siteSides := map[string]*FabricSide{} // site + "\x00" + fabric
 	for _, p := range ports {
 		sd := sides[p.Fabric]
 		if sd == nil {
 			sd = &FabricSide{Fabric: p.Fabric}
 			sides[p.Fabric] = sd
 		}
-		if len(sd.Switches) == 0 || sd.Switches[len(sd.Switches)-1] != p.Switch {
-			sd.Switches = append(sd.Switches, p.Switch)
+		var ss *FabricSide
+		if site := h.swSite[p.Switch]; site != "" {
+			if ss = siteSides[site+"\x00"+p.Fabric]; ss == nil {
+				ss = &FabricSide{Fabric: p.Fabric}
+				siteSides[site+"\x00"+p.Fabric] = ss
+			}
 		}
-		sd.Ports++
-		sd.Logins += p.Logins
+		for _, x := range []*FabricSide{sd, ss} {
+			if x == nil {
+				continue
+			}
+			if len(x.Switches) == 0 || x.Switches[len(x.Switches)-1] != p.Switch {
+				x.Switches = append(x.Switches, p.Switch)
+			}
+			x.Ports++
+			x.Logins += p.Logins
+		}
 		k := p.Switch + "/" + p.Port
 		used := p.Logins > 0
 		pp := ProblemPort{Switch: p.Switch, Fabric: p.Fabric, Port: p.Port, WWPN: p.WWPN, Host: p.Host, Attached: attached(p),
@@ -246,13 +268,20 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 			pp.State, pp.DownPolls = portFlap, int(downs[k])
 			pp.Cause = fmt.Sprintf("Bounced: down %d of last %d polls, up now", pp.DownPolls, flapPolls)
 		}
-		if used {
-			sd.PortsUsed++
+		for _, x := range []*FabricSide{sd, ss} {
+			if x == nil {
+				continue
+			}
+			if used {
+				x.PortsUsed++
+			}
+			if pp.Cause != "" {
+				x.Problems++
+			}
 		}
 		st := pp.State
 		h.Maps[p.Switch] = append(h.Maps[p.Switch], PortCell{Port: p.Port, State: st})
 		if pp.Cause != "" {
-			sd.Problems++
 			h.Problems = append(h.Problems, pp)
 		}
 	}
@@ -290,6 +319,15 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		if sd := sides[f]; sd != nil {
 			sd.Zones = sym.Zones[f]
 			h.Sides = append(h.Sides, *sd)
+		}
+	}
+	h.siteSides = map[string][]FabricSide{}
+	for _, site := range t.SiteNames(ctx) {
+		for _, f := range []string{"A", "B"} {
+			if ss := siteSides[site+"\x00"+f]; ss != nil {
+				ss.Zones = sym.SiteZones[site+"/"+f]
+				h.siteSides[site] = append(h.siteSides[site], *ss)
+			}
 		}
 	}
 	h.Errors = uniq(h.Errors)

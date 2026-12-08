@@ -1,3 +1,4 @@
+import { smooth } from "../base";
 import "./storage.css";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -117,7 +118,7 @@ function MaintLine() {
   const ws = t.data.windows.filter((w) => w.state !== "ended");
   const on = ws.filter((w) => w.state === "active");
   const planned = ws.length - on.length;
-  const jump = (e: React.MouseEvent) => { e.preventDefault(); const el = document.getElementById("ck-maint"); el?.querySelector("details")?.setAttribute("open", ""); el?.scrollIntoView({ block: "start", behavior: "smooth" }); };
+  const jump = (e: React.MouseEvent) => { e.preventDefault(); const el = document.getElementById("ck-maint"); el?.querySelector("details")?.setAttribute("open", ""); el?.scrollIntoView({ block: "start", behavior: smooth() }); };
   const sameDay = (iso: string) => new Date(iso).toDateString() === new Date().toDateString();
   return (
     <p className="ck-maint-line" title="Findings and Home problems on an object in a maintenance window do not count while it is on">

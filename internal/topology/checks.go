@@ -92,21 +92,21 @@ WHERE NOT EXISTS (SELECT 1 FROM seen s WHERE s.host_id = z.host_id AND s.array =
 		Title: "Zone with more than one host HBA",
 		Why:   "Single-initiator zoning keeps one host's resets and fabric events away from the others in the zone (unless it is a peer zone).",
 		Fix:   "Split it into one zone per host HBA, or turn it into a peer zone.",
-		sql: `SELECT z.fabric || '/' || z.name, count(*) || ' host HBAs in one zone (VSAN ' || COALESCE(z.vsan, 0) || ')', 'fabric:' || z.fabric
+		sql: `SELECT CASE z.site WHEN '' THEN '' ELSE z.site || '/' END || z.fabric || '/' || z.name, count(*) || ' host HBAs in one zone (VSAN ' || COALESCE(z.vsan, 0) || ')', 'fabric:' || CASE z.site WHEN '' THEN '' ELSE z.site || '/' END || z.fabric
 FROM zones z JOIN zone_members m ON m.zone_id = z.id JOIN hbas b ON b.wwpn = m.wwpn
 GROUP BY z.id HAVING count(DISTINCT m.wwpn) > 1`},
 	{ID: "zone_no_target", Area: "zoning", Severity: "warn", needs: "zones",
 		Title: "Zone with no array port",
 		Why:   "A zone with only host HBAs (or one member) carries no storage I/O: it is left over, or its target was removed.",
 		Fix:   "Remove the zone, or add the array port it was meant for.",
-		sql: `SELECT z.fabric || '/' || z.name, count(*) || ' member' || CASE count(*) WHEN 1 THEN '' ELSE 's' END || ', none of them an array port', 'fabric:' || z.fabric
+		sql: `SELECT CASE z.site WHEN '' THEN '' ELSE z.site || '/' END || z.fabric || '/' || z.name, count(*) || ' member' || CASE count(*) WHEN 1 THEN '' ELSE 's' END || ', none of them an array port', 'fabric:' || CASE z.site WHEN '' THEN '' ELSE z.site || '/' END || z.fabric
 FROM zones z JOIN zone_members m ON m.zone_id = z.id
 GROUP BY z.id HAVING count(*) = 1 OR sum(m.wwpn IN (SELECT wwpn FROM initiators)) = count(*)`},
 	{ID: "zone_member_offline", Area: "zoning", Severity: "warn", needs: "fabric",
 		Title: "Zone member logged in nowhere",
 		Why:   "An active zone names a WWPN no polled switch sees: a dead entry from a replaced HBA or array port, or a device that is down.",
 		Fix:   "Remove the member if its device is gone; otherwise bring the device back.",
-		sql: `SELECT z.fabric || '/' || z.name, count(*) || ' of the zone''s members logged in nowhere: ' || group_concat(m.wwpn, ', '), 'fabric:' || z.fabric
+		sql: `SELECT CASE z.site WHEN '' THEN '' ELSE z.site || '/' END || z.fabric || '/' || z.name, count(*) || ' of the zone''s members logged in nowhere: ' || group_concat(m.wwpn, ', '), 'fabric:' || CASE z.site WHEN '' THEN '' ELSE z.site || '/' END || z.fabric
 FROM zones z JOIN zone_members m ON m.zone_id = z.id
 WHERE NOT EXISTS (SELECT 1 FROM fabric_logins l WHERE l.wwpn = m.wwpn)
 GROUP BY z.id`},

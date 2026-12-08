@@ -294,6 +294,7 @@ type differ struct {
 	// that depend on that source are not compared: a switch that did not
 	// report is not thousands of "HBA not logged in" appearing.
 	sameVC, sameSW, samePF bool
+	zoneFab                string // SQL for a zone's fabric (site + letter when sites are set)
 }
 
 func (d *differ) hasColumn(table, col string) bool {
@@ -400,6 +401,13 @@ func (d *differ) keyed(q string, nkey int) (added, removed [][]string, changed [
 
 // scope makes temp tables of what both builds polled, so only those are compared.
 func (d *differ) scope() {
+	// A fabric is site + letter once switches carry a site (schema 22):
+	// each site has its own fabrics A and B.
+	swFab := "fabric"
+	d.zoneFab = "z.fabric"
+	if d.hasColumn("switches", "site") && d.hasColumn("zones", "site") {
+		swFab, d.zoneFab = siteFabSQL(""), siteFabSQL("z.")
+	}
 	for _, q := range []string{
 		"DROP TABLE IF EXISTS temp.both_vc", "DROP TABLE IF EXISTS temp.both_host", "DROP TABLE IF EXISTS temp.both_vm",
 		"DROP TABLE IF EXISTS temp.both_sw", "DROP TABLE IF EXISTS temp.both_zf", "DROP TABLE IF EXISTS temp.both_arr",
@@ -418,9 +426,9 @@ INTERSECT SELECT c.name, v.name FROM p.vms v JOIN p.vcenters c ON c.id = v.vc_id
 		"CREATE TEMP TABLE both_zf (fabric TEXT PRIMARY KEY)",
 		// Zones are compared only where the same switches reported them both times:
 		// on a site where switches report only their own zones, a missing switch is not a deletion.
-		`INSERT INTO both_zf SELECT fabric FROM main.switches WHERE zones_read = 1 INTERSECT SELECT fabric FROM p.switches WHERE zones_read = 1
-EXCEPT SELECT fabric FROM (SELECT fabric, name FROM main.switches WHERE zones_read = 1 EXCEPT SELECT fabric, name FROM p.switches WHERE zones_read = 1)
-EXCEPT SELECT fabric FROM (SELECT fabric, name FROM p.switches WHERE zones_read = 1 EXCEPT SELECT fabric, name FROM main.switches WHERE zones_read = 1)`,
+		strings.ReplaceAll(`INSERT INTO both_zf SELECT {f} FROM main.switches WHERE zones_read = 1 INTERSECT SELECT {f} FROM p.switches WHERE zones_read = 1
+EXCEPT SELECT fabric FROM (SELECT {f} AS fabric, name FROM main.switches WHERE zones_read = 1 EXCEPT SELECT {f}, name FROM p.switches WHERE zones_read = 1)
+EXCEPT SELECT fabric FROM (SELECT {f} AS fabric, name FROM p.switches WHERE zones_read = 1 EXCEPT SELECT {f}, name FROM main.switches WHERE zones_read = 1)`, "{f}", swFab),
 		"CREATE TEMP TABLE both_arr (array TEXT PRIMARY KEY)",
 		"INSERT INTO both_arr SELECT DISTINCT array FROM main.pmax_volumes INTERSECT SELECT DISTINCT array FROM p.pmax_volumes",
 		"CREATE TEMP TABLE both_pf (source TEXT PRIMARY KEY)",
@@ -784,15 +792,16 @@ JOIN {s}luns l ON l.id = r.lun_id WHERE (c.name, v.name) IN (SELECT vc, name FRO
 }
 
 func (d *differ) zones(l *changeLog) {
+	zf := d.zoneFab
 	members := func(s, fabric, vsan, zone string) []string {
 		var out []string
 		for _, r := range d.query(`SELECT m.wwpn FROM `+s+`zone_members m JOIN `+s+`zones z ON z.id = m.zone_id
-WHERE z.fabric = ? AND COALESCE(z.vsan,0) = ? AND z.name = ? ORDER BY m.wwpn`, fabric, atoi64(vsan), zone) {
+WHERE `+zf+` = ? AND COALESCE(z.vsan,0) = ? AND z.name = ? ORDER BY m.wwpn`, fabric, atoi64(vsan), zone) {
 			out = append(out, r[0])
 		}
 		return out
 	}
-	zq := `SELECT fabric, COALESCE(vsan,0), name FROM {s}zones WHERE fabric IN (SELECT fabric FROM both_zf)`
+	zq := `SELECT ` + zf + `, COALESCE(z.vsan,0), z.name FROM {s}zones z WHERE ` + zf + ` IN (SELECT fabric FROM both_zf)`
 	newZones := map[string]bool{}
 	for _, added := range []bool{true, false} {
 		s, act, verb := "main.", "created", "created in"
@@ -802,7 +811,7 @@ WHERE z.fabric = ? AND COALESCE(z.vsan,0) = ? AND z.name = ? ORDER BY m.wwpn`, f
 		for _, r := range d.diff(zq, added) {
 			newZones[strings.Join(r, "\x00")] = true
 			m := members(s, r[0], r[1], r[2])
-			refs := []string{"fabric:" + r[0]}
+			refs := fabricRefs(r[0])
 			names := make([]string, 0, len(m))
 			for _, w := range m {
 				refs = append(refs, d.wwpnRefs(w)...)
@@ -812,8 +821,8 @@ WHERE z.fabric = ? AND COALESCE(z.vsan,0) = ? AND z.name = ? ORDER BY m.wwpn`, f
 		}
 	}
 	// Members added to or removed from zones in both builds.
-	mq := `SELECT z.fabric, COALESCE(z.vsan,0), z.name, m.wwpn FROM {s}zone_members m JOIN {s}zones z ON z.id = m.zone_id
-WHERE z.fabric IN (SELECT fabric FROM both_zf)`
+	mq := `SELECT ` + zf + `, COALESCE(z.vsan,0), z.name, m.wwpn FROM {s}zone_members m JOIN {s}zones z ON z.id = m.zone_id
+WHERE ` + zf + ` IN (SELECT fabric FROM both_zf)`
 	for _, added := range []bool{true, false} {
 		by := map[string][]string{}
 		for _, r := range d.diff(mq, added) {
@@ -825,7 +834,7 @@ WHERE z.fabric IN (SELECT fabric FROM both_zf)`
 		}
 		for _, k := range sortedKeys(by) {
 			p := strings.Split(k, "\x00")
-			refs := []string{"fabric:" + p[0]}
+			refs := fabricRefs(p[0])
 			var names []string
 			for _, w := range by[k] {
 				refs = append(refs, d.wwpnRefs(w)...)
@@ -1188,4 +1197,20 @@ func bytesText(s string) string {
 	default:
 		return fmt.Sprintf("%.0f MiB", b/(1<<20))
 	}
+}
+
+// siteFabSQL is the SQL for a fabric's name: "site/A" when the row has a
+// site, else the letter (fabricDom). p is the table alias with its dot.
+func siteFabSQL(p string) string {
+	return "CASE " + p + "site WHEN '' THEN " + p + "fabric ELSE " + p + "site || '/' || " + p + "fabric END"
+}
+
+// fabricRefs are the change refs of a fabric: "fabric:maof/A" and the
+// letter alone ("fabric:A"), so a filter on either finds it.
+func fabricRefs(f string) []string {
+	refs := []string{"fabric:" + f}
+	if _, letter, ok := strings.Cut(f, "/"); ok {
+		refs = append(refs, "fabric:"+letter)
+	}
+	return refs
 }
