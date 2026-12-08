@@ -102,6 +102,7 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 	captureKB := fs.Int("capture-kb", 256, "largest captured file, KB")
 	perCall := fs.Int("capture-per-call", 3, "files per kind of call per source instance")
 	kupDir := fs.String("kuparashit", "", "kuparashit exports folder (default: collector.kuparashit_dir)")
+	noExtra := fs.Bool("no-extra", false, "skip the few extra read-only calls of the site checks (Unisphere array details, Aria version and auth header)")
 	vmURL := fs.String("vm", "", "VictoriaMetrics holding Harvest's metrics (default: api.vmauth_url, collector.vmauth_url, api.metrics_db.read_url)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -122,6 +123,8 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 		mu      sync.Mutex
 		reports []*probe.Report
 		checks  = map[*probe.Report]*probe.Checker{}
+		sites   = map[*probe.Report]*probe.SiteObserver{}
+		clock   = probe.NewClock()
 		wg      sync.WaitGroup
 	)
 	for _, src := range cfg.Sources {
@@ -129,20 +132,23 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 			continue
 		}
 		var p prober
-		var perr error
-		switch src.Type {
-		case config.TypeAria:
-			p, perr = aria.New(src, nil)
-		case config.TypeUnisphere:
-			p, perr = unisphere.New(src, nil)
-		case config.TypeMDS:
-			p, perr = mds.New(src, nil)
-		case config.TypePowerFlex:
-			p, perr = powerflex.New(src, nil)
-		case config.TypeOCP:
-			p, perr = ocp.New(src, nil)
-		case config.TypeUCS:
-			p, perr = ucs.New(src, nil)
+		// The clock's transport reads each answer's Date header (no extra call).
+		rt, perr := clock.Transport(src)
+		if perr == nil {
+			switch src.Type {
+			case config.TypeAria:
+				p, perr = aria.New(src, rt)
+			case config.TypeUnisphere:
+				p, perr = unisphere.New(src, rt)
+			case config.TypeMDS:
+				p, perr = mds.New(src, rt)
+			case config.TypePowerFlex:
+				p, perr = powerflex.New(src, rt)
+			case config.TypeOCP:
+				p, perr = ocp.New(src, rt)
+			case config.TypeUCS:
+				p, perr = ucs.New(src, rt)
+			}
 		}
 		if perr != nil {
 			mu.Lock()
@@ -155,10 +161,16 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 			defer wg.Done()
 			slog.Info("probing", "source", src.Type, "instance", src.Name)
 			check := probe.NewChecker(probe.FieldsFor(src))
-			r := p.Probe(httpx.WithObserver(ctx, capt.For(src.Type, src.Name, check)), time.Now())
+			obs := capt.For(src.Type, src.Name, check)
+			octx := httpx.WithObserver(ctx, obs)
+			r := p.Probe(octx, time.Now())
+			if !*noExtra {
+				r.Checks = append(r.Checks, probe.ExtraChecks(octx, src, rt)...)
+			}
 			mu.Lock()
 			reports = append(reports, r)
 			checks[r] = check
+			sites[r] = obs.Site
 			mu.Unlock()
 		}()
 	}
@@ -185,6 +197,17 @@ func runProbe(ctx context.Context, args []string, out io.Writer) error {
 	capt.Drain()
 	for r, check := range checks {
 		r.Fields = check.Results()
+	}
+	// Site checks (docs/site-day.md): what the answers say about versions,
+	// limits and clocks, then the report's own steps and notes.
+	for r, site := range sites {
+		r.Checks = append(r.Checks, site.Checks()...)
+		r.Checks = append(r.Checks, probe.ReportChecks(r)...)
+		r.Checks = append(r.Checks, clock.Checks(r.Source, r.Instance)...)
+		r.Checks = append(r.Checks, probe.LagChecks(r)...)
+	}
+	if *only == "" {
+		reports = append(reports, probe.LocalClock(ctx))
 	}
 	if dir := cmp.Or(*kupDir, cfg.Collector.KuparashitDir); dir != "" && (*only == "" || *only == "kuparashit") {
 		reports = append(reports, probe.ProbeKuparashit(dir, capt)...)
