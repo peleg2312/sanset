@@ -53,7 +53,11 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `impact` | what breaks if a switch, port, fabric, FI, host, array port or director goes down |
 | `check_change` | a whole change plan, step by step (see section 3) |
 | `fabric_health` | both fabrics: ports with errors, slow drain, logged-out HBAs |
+| `fabric_congestion` | congested switch ports and slow drain over time (docs/congestion.md) |
+| `fabric_optics` | SFP optics near their limits (docs/optics.md) |
+| `fabric_switch_health` | switch CPU, memory, fans, power, temperature (docs/switch-health.md) |
 | `capacity` | every pool with growth and days until full |
+| `replication_health` | SRDF and SnapMirror lag and state (docs/replication.md) |
 | `capacity_surges` | pools that grew far more than usual in the last 3 hours, and who grew them |
 | `pvc_fullness` | OpenShift claims nearly full inside, or big and barely used |
 | `capacity_by_owner` | allocated capacity per owner or per storage group |
@@ -66,6 +70,10 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `openshift_volumes` | PVs and the array behind each claim |
 | `query_metrics` | one MetricsQL query over the whitelisted metric catalogue, last 1 h to 30 d, capped (docs/ask-tables.md) |
 | `draft_alert` | an alert rule from a sentence or a query, replayed over 30 days, as Grafana and vmalert YAML (docs/alert-drafts.md) |
+| `health_checks` | every check with its failing objects (docs/checks.md) |
+| `health_scores` | health score per array, fabric and cluster (docs/health-score.md) |
+| `noisy_neighbours` | who shares storage with a slow VM and is busy (docs/neighbours.md) |
+| `recent_changes` | what changed in the topology and ONTAP events, newest first (docs/changes.md) |
 | `sources` | each source's version, last success and lag |
 
 Every tool is a GET on SANset's own API run in-process, so answers come from
