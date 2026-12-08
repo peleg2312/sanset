@@ -345,11 +345,12 @@ func (s *Server) VerifyChange(ctx context.Context, idOrTicket string) (*FollowRe
 }
 
 var (
-	devIDRe    = regexp.MustCompile(`(?i)\b([0-9a-f]{5})\b(?:\s*(?:-|–|\.\.|to)\s*\b([0-9a-f]{5})\b)?`)
-	countRe    = regexp.MustCompile(`(?i)\b(\d{1,5})\s+(?:luns?|devices?|devs?|volumes?|tdevs?)\b`)
-	zoneWordRe = regexp.MustCompile(`(?i)\bzon(e|es|ing)\b`)
-	addWordRe  = regexp.MustCompile(`(?i)\b(add|present|map|mask|attach|expand|extend|create)\b`)
-	moveWordRe = regexp.MustCompile(`(?i)\b(move|migrate|relocate|transfer)\b`)
+	devIDRe        = regexp.MustCompile(`(?i)\b([0-9a-f]{5})\b(?:\s*(?:-|–|\.\.|to)\s*\b([0-9a-f]{5})\b)?`)
+	countRe        = regexp.MustCompile(`(?i)\b(\d{1,5})\s+(?:luns?|devices?|devs?|volumes?|tdevs?)\b`)
+	zoneWordRe     = regexp.MustCompile(`(?i)\bzon(e|es|ing)\b`)
+	addWordRe      = regexp.MustCompile(`(?i)\b(add|present|map|mask|attach|expand|extend|create)\b`)
+	rollbackLineRe = regexp.MustCompile(`(?i)^\W*(roll ?back|back ?out|fall ?back|revert)\b`)
+	moveWordRe     = regexp.MustCompile(`(?i)\b(move|migrate|relocate|transfer)\b`)
 )
 
 // sgMention is a storage group a step names, with its role.
@@ -558,6 +559,9 @@ func (s *Server) buildFollowUp(ctx context.Context, t *topology.Snapshot, p Save
 	var touchedSGs []string
 	var touchedHosts []string
 	for _, st := range p.Steps {
+		if rollbackLineRe.MatchString(st.Text) {
+			continue // how to back out, not a step to have happened
+		}
 		fs := FollowStep{N: st.N, Text: st.Text}
 		sgs := stepSGs(st.Text, sgNames)
 		var arrays []string

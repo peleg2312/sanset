@@ -223,7 +223,7 @@ func (s *Server) planGaps(ctx context.Context, t *topology.Snapshot, n *topology
 					what = "is " + st.State + " now"
 				}
 				gaps = append(gaps, PlanGap{Kind: "pf-rebuild", Severity: "stop", Steps: stepNs,
-					Text: fmt.Sprintf("Protection domain %s %s: wait until it is healthy before step %s, or a second failure loses data.", pd, what, joinInts(stepNs))})
+					Text: fmt.Sprintf("Protection domain %s %s: wait until it is healthy before %s, or a second failure loses data.", pd, what, strings.ToLower(stepWord(stepNs)[:1])+stepWord(stepNs)[1:])})
 			}
 			if len(us) >= 2 {
 				nowait := false
@@ -234,7 +234,7 @@ func (s *Server) planGaps(ctx context.Context, t *topology.Snapshot, n *topology
 				}
 				if nowait {
 					gaps = append(gaps, PlanGap{Kind: "pf-same-domain", Severity: "stop", Steps: stepNs,
-						Text: fmt.Sprintf("Step %s take(s) %d SDSs of protection domain %s with no wait in between: one at a time, and wait for the rebuild to finish between them.", joinInts(stepNs), len(us), pd)})
+						Text: fmt.Sprintf("%s take %d SDSs of protection domain %s with no wait in between: one at a time, and wait for the rebuild to finish between them.", stepWord(stepNs), len(us), pd)})
 				}
 			}
 		}
@@ -248,7 +248,11 @@ func (s *Server) planGaps(ctx context.Context, t *topology.Snapshot, n *topology
 					continue
 				}
 				var shared []string
-				for k := range planObjects(o.Steps, sgNames) {
+				osteps := o.Steps
+				if len(osteps) == 0 {
+					osteps = parsePlan(o.Text, n)
+				}
+				for k := range planObjects(osteps, sgNames) {
 					if mine[k] {
 						shared = append(shared, k)
 					}
@@ -302,6 +306,15 @@ func (s *Server) planGaps(ctx context.Context, t *topology.Snapshot, n *topology
 // savedPlanGaps: the gaps of a saved plan, against the other saved plans.
 func (s *Server) savedPlanGaps(ctx context.Context, t *topology.Snapshot, n *topology.PlanNames, p SavedPlan, all []SavedPlan) []PlanGap {
 	return s.planGaps(ctx, t, n, p.Text, p.Steps, p.From, p.To, p.ID, all)
+}
+
+// stepWord is "Step 3" or "Steps 3 and 4".
+func stepWord(v []int) string {
+	if len(v) == 1 {
+		return fmt.Sprintf("Step %d", v[0])
+	}
+	s := joinInts(v[:len(v)-1])
+	return fmt.Sprintf("Steps %s and %d", s, v[len(v)-1])
 }
 
 func joinInts(v []int) string {

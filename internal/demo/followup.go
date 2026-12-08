@@ -96,20 +96,18 @@ func (e *Estate) SamplePlans(built, now time.Time) []SamplePlan {
 	return []SamplePlan{
 		{ID: "demo-fin", Ticket: "CHG0012377", By: "d.cohen", From: built.Add(-finAgo - time.Hour), To: built.Add(-finAgo + 15*time.Minute),
 			Text: strings.Join([]string{
-				"CHG0012377 FIN ledger: move devices to the new storage group",
 				fmt.Sprintf("1. Move 12 devices %05X-%05X from %s to %s on array %s", finFirst, finFirst+finDevs-1, FinFrom, FinTo, a),
 				"2. Replace SFP on mds-a-02 fc1/7",
 				"Rollback: move the devices back to " + FinFrom,
 			}, "\n")},
 		{ID: "demo-nxos", Ticket: "CHG0012420", By: "y.levi", From: next, To: next.Add(4 * time.Hour),
 			Text: strings.Join([]string{
-				"CHG0012420 NX-OS 9.4(2) on the core switches, PowerFlex node firmware",
 				"1. NX-OS upgrade on mds-a-03",
 				"2. NX-OS upgrade on mds-b-03",
 				"3. Reboot sds-02 of pflex-dc1 for BIOS",
 				"4. Reboot sds-03 of pflex-dc1 for BIOS",
 			}, "\n")},
 		{ID: "demo-sfp", Ticket: "CHG0012433", By: "a.mizrahi", From: next.Add(time.Hour), To: next.Add(3 * time.Hour),
-			Text: "CHG0012433 Replace SFP on mds-a-03 fc1/5\nVerify the port is up and the HBA logged in again.\nRollback: put the old SFP back."},
+			Text: "1. Replace SFP on mds-a-03 fc1/5\nVerify the port is up and the HBA logged in again.\nRollback: put the old SFP back."},
 	}
 }
