@@ -32,7 +32,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 17
+const SchemaVersion = 19
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -50,7 +50,11 @@ CREATE INDEX hbas_host ON hbas(host_id);
 CREATE TABLE datastores (
   id INTEGER PRIMARY KEY, vc_id INTEGER NOT NULL REFERENCES vcenters(id),
   name TEXT NOT NULL, naa TEXT, ds_cluster TEXT, size_bytes INTEGER, url TEXT,
+  not_san TEXT NOT NULL DEFAULT '', -- NFS export or vSAN id the export gave instead of a device
   UNIQUE (vc_id, name));
+-- every device a datastore sits on (a VMFS may span several extents); naa is the head
+CREATE TABLE ds_devices (naa TEXT NOT NULL, ds_id INTEGER NOT NULL, PRIMARY KEY (naa, ds_id)) WITHOUT ROWID;
+CREATE INDEX ds_devices_ds ON ds_devices(ds_id);
 CREATE INDEX datastores_naa ON datastores(naa);
 CREATE TABLE vms (
   id INTEGER PRIMARY KEY, vc_id INTEGER NOT NULL REFERENCES vcenters(id),
@@ -108,6 +112,10 @@ CREATE INDEX zone_members_zone ON zone_members(zone_id, wwpn);
 -- UCS: which fabric interconnect (domain, side A/B) carries each server vHBA.
 CREATE TABLE ucs_vhbas (wwpn TEXT PRIMARY KEY, domain TEXT NOT NULL, fi TEXT NOT NULL, vhba TEXT, profile TEXT, server TEXT) WITHOUT ROWID;
 CREATE INDEX ucs_vhbas_fi ON ucs_vhbas(domain, fi);
+-- WWPNs known to be initiators: ESXi HBAs, UCS vHBAs and PowerMax initiator
+-- group members that are no array port. A zone member in it is never taken
+-- for an array target (a multi-initiator zone with a bare-metal or Windows host).
+CREATE TABLE initiators (wwpn TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE TABLE ucs_uplinks (domain TEXT NOT NULL, fi TEXT NOT NULL, port TEXT NOT NULL, state TEXT, wwpn TEXT, PRIMARY KEY (domain, fi, port)) WITHOUT ROWID;
 -- PowerFlex volumes and their SDC mappings. lun_id links a volume to the device ESXi hosts see.
 CREATE TABLE pflex_volumes (
@@ -495,11 +503,19 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			d := e.DS[name]
 			nextDS++
 			dsID[kuparashit.Ref{VC: e.VC, Name: name}] = nextDS
-			w.exec("INSERT INTO datastores(id,vc_id,name,naa,ds_cluster,size_bytes,url) VALUES(?,?,?,?,?,?,?)",
-				nextDS, vcID, name, nullable(d.NAA), d.Cluster, int64(d.Size), d.URL)
-			w.searchAt("datastore", ref(e.VC, name), name, d.NAA+" "+bareID(d.NAA)+" "+d.Cluster, e.VC)
+			w.exec("INSERT INTO datastores(id,vc_id,name,naa,ds_cluster,size_bytes,url,not_san) VALUES(?,?,?,?,?,?,?,?)",
+				nextDS, vcID, name, nullable(d.NAA), d.Cluster, int64(d.Size), d.URL, d.NotSAN)
+			text := d.Cluster
+			for _, n := range d.Devices() {
+				w.exec("INSERT OR IGNORE INTO ds_devices(naa,ds_id) VALUES(?,?)", n, nextDS)
+				text += " " + n + " " + bareID(n)
+			}
+			w.searchAt("datastore", ref(e.VC, name), name, text, e.VC)
 			st.Datastores++
-			if d.NAA == "" {
+			switch {
+			case d.NotSAN != "":
+				// NFS or vSAN: no SAN device, nothing to map. Not a data problem.
+			case d.NAA == "":
 				w.issue("datastore_without_naa", e.VC, name, "datastore has no naa")
 			}
 		}
@@ -538,8 +554,10 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 					continue
 				}
 				w.exec("INSERT OR IGNORE INTO vm_datastores(vm_id,ds_id,home) VALUES(?,?,?)", vmID, id, boolInt(i == 0))
-				if naa := e.DS[dn].NAA; naa != "" && !slices.Contains(dsNAAs, naa) {
-					dsNAAs = append(dsNAAs, naa)
+				for _, naa := range e.DS[dn].Devices() { // every extent
+					if !slices.Contains(dsNAAs, naa) {
+						dsNAAs = append(dsNAAs, naa)
+					}
 				}
 			}
 
@@ -581,6 +599,9 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		w.exec("INSERT INTO ocp_unread(name,why) VALUES(?,?)", u[0], u[1])
 	}
 	buildONTAP(w, &st, in.ONTAP, lunID)
+	w.exec(`INSERT OR IGNORE INTO initiators(wwpn) SELECT wwpn FROM hbas UNION
+SELECT wwpn FROM (SELECT wwpn FROM ucs_vhbas UNION SELECT wwpn FROM pmax_ig_wwpns)
+WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs)`)
 	markOpenShiftUse(w)
 	addCounts(w)
 	addLUNText(w)
@@ -853,15 +874,37 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	zoned := map[string]bool{}
 	zonesRead := map[string]bool{} // fabric -> some switch reported its zoneset
 	zoneID := map[string]int64{}
+	// Zone members by fcid resolve through the FLOGI database of the same
+	// fabric and VSAN; fabric-port (fwwn) members through the switch port
+	// with that WWN: every WWPN logged in on it.
+	byFCID := map[string]string{}      // fabric/vsan/fcid -> wwpn
+	byFCIDAny := map[string][]string{} // fabric/fcid -> wwpns (zone VSAN not given)
+	byPortWWN := map[string][]string{} // fabric/port wwn -> wwpns logged in on it
 	for _, inv := range fabric {
 		w.exec("INSERT INTO switches(name,fabric,collected,zones_read,analytics_ports,analytics_note) VALUES(?,?,?,?,?,?)", inv.Switch, inv.Fabric, inv.Collected.UTC().Format(time.RFC3339), boolInt(inv.ZonesRead), strings.Join(inv.AnalyticsPorts, " "), inv.AnalyticsNote)
 		st.Switches++
 		perPort := map[string]int{}
+		portWWN := map[string]string{}
+		for _, p := range inv.Ports {
+			if p.PortWWN != "" {
+				portWWN[p.Name] = p.PortWWN
+			}
+		}
 		for _, l := range inv.Logins {
 			w.exec("INSERT OR IGNORE INTO fabric_logins(wwpn,switch,fabric,port,vsan,fcid) VALUES(?,?,?,?,?,?)", l.WWPN, inv.Switch, inv.Fabric, l.Port, l.VSAN, l.FCID)
 			loggedIn[l.WWPN] = inv.Fabric
 			perPort[l.Port]++
 			st.Logins++
+			if l.FCID != "" {
+				byFCID[fmt.Sprintf("%s/%d/%s", inv.Fabric, l.VSAN, l.FCID)] = l.WWPN
+				k := inv.Fabric + "/" + l.FCID
+				if !slices.Contains(byFCIDAny[k], l.WWPN) {
+					byFCIDAny[k] = append(byFCIDAny[k], l.WWPN)
+				}
+			}
+			if pw := portWWN[l.Port]; pw != "" {
+				byPortWWN[inv.Fabric+"/"+pw] = append(byPortWWN[inv.Fabric+"/"+pw], l.WWPN)
+			}
 		}
 		for _, p := range inv.Ports {
 			w.exec("INSERT OR IGNORE INTO switch_ports(switch,port,vsan,state,mode,speed,port_wwn,logins) VALUES(?,?,?,?,?,?,?,?)",
@@ -870,6 +913,8 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 		if inv.ZonesRead {
 			zonesRead[inv.Fabric] = true
 		}
+	}
+	for _, inv := range fabric {
 		for _, z := range inv.Zones {
 			key := fmt.Sprintf("%s/%d/%s", inv.Fabric, z.VSAN, z.Name)
 			if _, dup := zoneID[key]; dup {
@@ -879,12 +924,30 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			zoneID[key] = id
 			w.exec("INSERT INTO zones(id,fabric,vsan,zoneset,name) VALUES(?,?,?,?,?)", id, inv.Fabric, z.VSAN, z.Zoneset, z.Name)
 			st.Zones++
+			var members []string
 			for _, m := range z.Members {
+				if ws := byPortWWN[inv.Fabric+"/"+m]; len(ws) > 0 {
+					members = append(members, ws...) // an fwwn member: the switch port's logins
+					continue
+				}
+				members = append(members, m)
+			}
+			unresolved := z.Unresolved
+			for _, f := range z.FCIDs {
+				if ww, ok := byFCID[fmt.Sprintf("%s/%d/%s", inv.Fabric, z.VSAN, f)]; ok {
+					members = append(members, ww)
+					unresolved--
+				} else if ws := byFCIDAny[inv.Fabric+"/"+f]; z.VSAN == 0 && len(ws) == 1 {
+					members = append(members, ws[0])
+					unresolved--
+				}
+			}
+			for _, m := range members {
 				w.exec("INSERT OR IGNORE INTO zone_members(wwpn,zone_id) VALUES(?,?)", m, id)
 				zoned[m] = true
 			}
-			if z.Unresolved > 0 {
-				w.issue("zone_member_unresolved", "", key, fmt.Sprintf("%d members without a pWWN (device-alias or fcid)", z.Unresolved))
+			if unresolved > 0 {
+				w.issue("zone_member_unresolved", "", key, fmt.Sprintf("%d members without a pWWN (device-alias, fcid or interface that matches no login)", unresolved))
 			}
 		}
 	}
@@ -923,7 +986,7 @@ WHERE l.naa LIKE 'eui.%' AND NOT EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lu
 		`DELETE FROM vm_paths WHERE lun_id IN (SELECT id FROM pf_luns)`,
 		`INSERT OR IGNORE INTO vm_paths(vm_id,lun_id,via,host_id,wwpn,host_sees_lun)
 SELECT v.id, l.id, 'datastore', v.host_id, '', EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = l.id AND hl.host_id = v.host_id)
-FROM vm_datastores vd JOIN vms v ON v.id = vd.vm_id JOIN datastores d ON d.id = vd.ds_id JOIN luns l ON l.naa = d.naa
+FROM vm_datastores vd JOIN vms v ON v.id = vd.vm_id JOIN ds_devices dd ON dd.ds_id = vd.ds_id JOIN luns l ON l.naa = dd.naa
 WHERE v.host_id IS NOT NULL AND l.id IN (SELECT id FROM pf_luns)`,
 		`INSERT OR IGNORE INTO vm_paths(vm_id,lun_id,via,host_id,wwpn,host_sees_lun)
 SELECT v.id, r.lun_id, 'rdm', v.host_id, '', EXISTS (SELECT 1 FROM host_luns hl WHERE hl.lun_id = r.lun_id AND hl.host_id = v.host_id)
@@ -1298,7 +1361,7 @@ func buildPowerFlexNodes(w *writer, inv *powerflex.Inventory) {
 // or the mapping was removed by mistake), not a reclaim candidate.
 func unmappedInUse(w *writer) {
 	rows := w.read(`SELECT p.system, p.name, l.naa, l.datastore_count, l.rdm_vm_count, l.host_count,
- COALESCE((SELECT group_concat(c.name || '/' || d.name, ', ') FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = l.naa), ''),
+ COALESCE((SELECT group_concat(c.name || '/' || d.name, ', ') FROM ds_devices dd JOIN datastores d ON d.id = dd.ds_id JOIN vcenters c ON c.id = d.vc_id WHERE dd.naa = l.naa), ''),
  COALESCE((SELECT group_concat(n, ', ') FROM (SELECT c.name || '/' || v.name n FROM vm_rdms r JOIN vms v ON v.id = r.vm_id
    JOIN vcenters c ON c.id = v.vc_id WHERE r.lun_id = l.id ORDER BY 1 LIMIT 3)), '')
 FROM pflex_volumes p JOIN luns l ON l.id = p.lun_id WHERE p.sdc_count = 0 ORDER BY p.id`, 8)
