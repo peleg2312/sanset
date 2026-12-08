@@ -24,7 +24,7 @@ func (s *Server) opsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/sources", s.sources)
 	mux.HandleFunc("GET /api/freshness", s.freshness)
 	mux.HandleFunc("GET /api/report", s.report)
-	// The estate as an Excel workbook or one CSV sheet (docs/export.md).
+	// The estate as an Excel workbook or one CSV sheet (docs/report.md, "Estate export").
 	mux.HandleFunc("GET /api/export/estate.xlsx", s.exportXLSX)
 	mux.HandleFunc("GET /api/export/estate/{sheet}", s.exportCSV)
 	mux.HandleFunc("GET /api/brief", s.brief)

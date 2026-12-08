@@ -1,5 +1,6 @@
 # Starter Helm values for the site. Copy to site-values.yaml.
 # Every key and its meaning: values.yaml in the chart (helm show values sanset-*.tgz),
+# config.md (every key under config:),
 # docs/deploy.md. Sources can also be added later on Settings > Sources in the UI.
 
 # CA bundles for the sources and AD (the image has no CA roots), mounted at
