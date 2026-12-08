@@ -44,7 +44,7 @@ export function AskTableView({ t }: { t: AskTable }) {
   }, [base, t.Params, sort]);
   const head = (
     <div className="ask-tbl-h">
-      <span className="note">{num(t.Total)} {t.Total === 1 ? "row" : "rows"} · {t.Title}</span>
+      <span className="note"><b>{num(t.Total)}</b> · {t.Title}</span>
       <span className="ask-tbl-tools">
         <PinButton t={t} />
         <Link className="btn xs" to={t.Open}>Open as list</Link>
@@ -56,9 +56,9 @@ export function AskTableView({ t }: { t: AskTable }) {
   return (
     <div className="ask-tbl st-1l">
       {head}
-      {t.List === "vms" ? <PagedTable<VMRow> {...common} columns={wide ? vmColumns : vmNarrow} label="Ask VMs" stats={vmStatRef} />
-        : t.List === "luns" ? <PagedTable<LUNRow> {...common} columns={wide ? lunColumns : lunNarrow} label="Ask LUNs" stats={lunStatRef} />
-        : <PagedTable<PVRow> {...common} columns={pvColumns} label="Ask volumes" stats={pvStatRef} />}
+      {t.List === "vms" ? <PagedTable<VMRow> {...common} columns={wide ? vmColumns : vmNarrow} label="VMs" stats={vmStatRef} />
+        : t.List === "luns" ? <PagedTable<LUNRow> {...common} columns={wide ? lunColumns : lunNarrow} label="LUNs" stats={lunStatRef} />
+        : <PagedTable<PVRow> {...common} columns={pvColumns} label="OpenShift volumes" stats={pvStatRef} />}
     </div>
   );
 }
@@ -101,7 +101,6 @@ function ReclaimRows({ api: path }: { api: string }) {
 
 // One colour per series, in order: the design's ink, fabric A, critical, fabric B, then quieter ones.
 const colours = ["#1e1b2e", "#4b3a9c", "#cf3f1c", "#e8902a", "#1b7f8a", "#8d8399", "#2f6b3a", "#8a5a00"];
-const pad = (n: number) => String(n).padStart(2, "0");
 
 /** Name a series by the labels that differ between series (or all of them when there is one). */
 function seriesName(c: AskChart, i: number): string {
@@ -126,15 +125,12 @@ export function QueryChart({ c, height = 170 }: { c: AskChart; height?: number }
   }, [c]);
   useEffect(() => {
     if (!box.current || !c.Series.length) return;
-    const long = c.End - c.Start > 2 * 86400;
-    const fmtX = (t: number) => { const d = new Date(t * 1000); return long ? `${d.getDate()}/${d.getMonth() + 1}` : `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
     const u = new uPlot({
       width: box.current.clientWidth || 600, height,
       legend: { show: c.Series.length > 1 },
       cursor: { drag: { x: false, y: false } },
-      scales: { x: { time: false } },
       axes: [
-        { values: (_u, v) => v.map(fmtX), grid: { stroke: "#efe5d9", width: 1 }, font: "11px Inter, sans-serif" },
+        { grid: { stroke: "#efe5d9", width: 1 }, font: "11px Inter, sans-serif" },
         { label: c.Unit, grid: { stroke: "#efe5d9", width: 1 }, font: "11px Inter, sans-serif", size: 50 },
       ],
       series: [{ value: (_u, v) => (v == null ? "" : fmtDateTime(new Date(v * 1000))) },

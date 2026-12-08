@@ -459,7 +459,7 @@ type NoiseRule struct {
 type noiseState struct {
 	Running     bool
 	Done, Total int
-	At          time.Time `json:",omitempty"`
+	At          *time.Time `json:",omitempty"`
 	Days        int
 	Rules       []NoiseRule
 }
@@ -482,7 +482,7 @@ func (j *noiseJob) state() noiseState {
 func (j *noiseJob) start(s *Server) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if j.st.Running || (!j.st.At.IsZero() && time.Since(j.st.At) < 6*time.Hour) {
+	if j.st.Running || (j.st.At != nil && time.Since(*j.st.At) < 6*time.Hour) {
 		return
 	}
 	rules := grafana.Rules()
@@ -507,7 +507,8 @@ func (j *noiseJob) start(s *Server) {
 		j.mu.Lock()
 		// Noisiest first, then the ones that never fired.
 		sort.SliceStable(j.st.Rules, func(a, b int) bool { return noiseRank(j.st.Rules[a]) < noiseRank(j.st.Rules[b]) })
-		j.st.Running, j.st.At = false, time.Now()
+		now := time.Now()
+		j.st.Running, j.st.At = false, &now
 		j.mu.Unlock()
 	}()
 }

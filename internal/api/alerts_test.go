@@ -124,7 +124,7 @@ func TestAlertDraftDemo(t *testing.T) {
 	var st noiseState
 	post(t, h, "/api/alerts/noise", nil, &st)
 	deadline := time.Now().Add(2 * time.Minute)
-	for st.Running || st.At.IsZero() {
+	for st.Running || st.At == nil {
 		if time.Now().After(deadline) {
 			t.Fatalf("noise review still running: %+v", st)
 		}

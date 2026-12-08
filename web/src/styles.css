@@ -461,6 +461,7 @@ table.fixed td { overflow-wrap: anywhere; }
 .ask-tbl { margin: 6px 0 8px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
 .ask-tbl-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line-2); }
 .ask-tbl-tools { display: flex; gap: 6px; flex: none; }
+.ask-tbl .pt-count { display: none; }
 .ask-tbl-tools .btn[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
 .ask-chart { margin: 6px 0 8px; max-width: 900px; }
 .ask-q-code { display: block; white-space: pre-wrap; word-break: break-all; font: 12px var(--mono); background: var(--sand-2); padding: 6px 8px; border-radius: 6px; margin: 4px 0; }
@@ -691,3 +692,5 @@ button.grp .bdg { text-transform: none; letter-spacing: 0; }
 .al-pad { padding: 0 14px 10px; margin: 0; }
 .al-yaml { margin: 0 14px 10px; max-height: 340px; overflow: auto; font: 12px/1.45 var(--mono); background: var(--sand-2); border: 1px solid var(--line-2); border-radius: 6px; padding: 8px 10px; }
 .al-draft .ask-q-code { margin-top: 0; }
+.al-fire { max-height: 380px; overflow-y: auto; }
+.al-fire thead th { position: sticky; top: 0; background: #fff; }

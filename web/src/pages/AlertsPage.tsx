@@ -53,7 +53,7 @@ function Result({ a, onRetest, busy }: { a: DraftAnswer; onRetest: (d: AlertDraf
           </div>
           <p className="note al-pad">{num(bt.Series)} {bt.Series === 1 ? "object" : "objects"}, about {bt.PerDay.toFixed(1)} a day. Replayed at {bt.Step} steps: <code>{bt.Expr}</code> held for {bt.For}.</p>
           {bt.Firings.length > 0 && (
-            <div className="scroll">
+            <div className="scroll al-fire">
               <table className="st-tbl fixed st-1l">
                 <colgroup><col style={{ width: "38%" }} /><col /><col /><col style={{ width: "12%" }} /><col style={{ width: "12%" }} /></colgroup>
                 <thead><tr><th>Object</th><th>Fired</th><th>Until</th><th className="n">Lasted</th><th className="n">Worst</th></tr></thead>

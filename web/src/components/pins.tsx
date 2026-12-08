@@ -31,8 +31,7 @@ export function PinnedRow({ p, onRemove }: { p: Pinned; onRemove: () => void }) 
   return (
     <li>
       <span className="hm-pt"><Link to={p.Open}>{p.Title}</Link></span>
-      <b className="hm-r">{q.data ? num(q.data.Total) : q.isError ? "?" : "…"}</b>
-      <button type="button" className="linkish ask-unpin" onClick={onRemove} aria-label={`Unpin ${p.Title}`} title="Remove from My lists">×</button>
+      <b className="hm-r">{q.data ? num(q.data.Total) : q.isError ? "?" : "…"}<button type="button" className="linkish ask-unpin" onClick={onRemove} aria-label={`Unpin ${p.Title}`} title="Remove from My lists">×</button></b>
     </li>
   );
 }
