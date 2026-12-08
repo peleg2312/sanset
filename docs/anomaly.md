@@ -36,6 +36,14 @@ Thresholds: Settings > Thresholds > "Normal for this hour" (`anomaly_z`,
 - VM page latency chart: a dashed "Normal this hour" line (same hour, last 5
   weeks) and the shaded band up to the alert edge. Read from the stored hourly
   normals: two small range reads, no history scan.
+- Device page (`/luns/<naa>`): "Storage group latency" (or PowerFlex / NetApp volume) chart, write and
+  read with the same "Normal this hour" line and band. `GET /api/luns/{naa}/latency?range=6h`: four small
+  range reads (write, read, normal, spread). A PowerMax device is charted on its first storage group.
+  Hidden for devices with no such object.
+- Capacity > Owners: "Off normal by owner", every off-normal object counted per owner (the capacity owner
+  rule, docs/capacity.md) with the one furthest off. Sent in `/api/insights` as `ByOwner` (top 15) and
+  `ByOwnerTotal`. NetApp volumes are not in the capacity breakdown: they count under their SVM
+  (`cluster / svm`).
 - Grafana: rule `SansetOffHourOfWeekNormal` (`sanset_anomaly_score > 3` for 15 min).
 - Collector self-metrics: `sanset_anomaly_normals`, `sanset_anomaly_learning`, `sanset_anomaly_off_normal`.
 
@@ -47,5 +55,5 @@ source is read; only VictoriaMetrics.
 
 ## Not done / later
 
-- Storage group and LUN pages have no latency chart of their own yet; the band is on the VM chart only.
+- VMs are not counted by owner (owners are a storage idea); off normal by owner covers storage objects only.
 - No EWMA band: the pooled 5-week spread plays that part.

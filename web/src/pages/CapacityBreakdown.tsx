@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { api, arrayLabel, bytes, num, qs, type CapSummary, type GroupCap, type OwnerCap } from "../api";
+import { api, arrayLabel, bytes, enc, ms, num, qs, ratio, type CapSummary, type GroupCap, type Insights, type OffNormal, type OwnerCap } from "../api";
 import { PagedTable } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
 import { Failed, Loading } from "../components/Status";
@@ -78,6 +78,47 @@ function useParams() {
   return [sp, update] as const;
 }
 
+const kindWord: Record<string, string> = { sg: "storage group", pflex: "PowerFlex volume", ontap: "NetApp volume" };
+
+/** Where an off-normal object opens: its devices in the LUN list (NetApp: the heatmap). */
+function offLink(o: OffNormal): string {
+  return o.Kind === "sg" ? `/luns?group=${enc(`${o.System}/${o.ID}`)}` : o.Kind === "pflex" ? `/luns?pfvolume=${enc(`${o.System}/${o.ID}`)}` : `/heatmap?platform=ontap&array=${enc(o.System)}`;
+}
+
+/** Off normal now, counted per owner (internal/api/anomaly_owner.go). Hidden when nothing is off normal. */
+function OffByOwner() {
+  const q = useQuery({ queryKey: ["insights"], queryFn: ({ signal }) => api<Insights>("/api/insights", signal), retry: false, staleTime: 60_000 });
+  const rows = q.data?.ByOwner ?? [];
+  if (rows.length === 0) return null;
+  const more = (q.data!.ByOwnerTotal ?? rows.length) - rows.length;
+  return (
+    <section className="pn" aria-labelledby="h-offown">
+      <div className="ph"><h2 id="h-offown">Off normal by owner<span className="count">{num(q.data!.ByOwnerTotal ?? rows.length)}</span></h2>
+        <span className="note">Write latency now vs {q.data!.Seasonal ? "its normal for this hour of the week" : "its 4-week normal"}. NetApp volumes count under their SVM.</span></div>
+      <div className="scroll">
+        <table className="st-tbl">
+          <thead><tr><th>Owner</th><th className="n">Off normal</th><th>Furthest off</th><th className="n">Now</th></tr></thead>
+          <tbody>
+            {rows.map((r) => {
+              const w = r.Worst;
+              const kinds = Object.entries(r.Kinds).map(([k, n]) => `${n} ${kindWord[k] ?? k}${n > 1 ? "s" : ""}`).join(", ");
+              return (
+                <tr key={r.Owner}>
+                  <td>{r.By === "svm" ? r.Owner : <Link to={`/capacity${qs({ view: "groups", owner: r.Owner })}`}>{r.Owner}</Link>}</td>
+                  <td className="n" title={kinds}>{num(r.Off)}{r.Seasonal < r.Off && <span className="note" title="Not enough history for an hour-of-week normal: judged by the 4-week median"> {num(r.Off - r.Seasonal)} learning</span>}</td>
+                  <td><Link to={offLink(w)}>{w.ID}</Link> <span className="note">{w.Kind === "sg" ? arrayLabel(w.System) : w.System}</span></td>
+                  <td className="n">{ms(w.NowMs)}{w.NoNormal ? <span className="note">, normal not known</span> : <>, <b>{ratio(w.Ratio)}</b></>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {more > 0 && <p className="note" style={{ margin: "6px 14px" }}>{num(more)} more owners with fewer objects off normal.</p>}
+    </section>
+  );
+}
+
 export function OwnersView() {
   const [sp, update] = useParams();
   const sort = sp.get("sort") ?? "";
@@ -130,6 +171,7 @@ export function OwnersView() {
           </ul>
         </section>
       )}
+      <OffByOwner />
       <section className="pn pb st-1l">
         <div className="st-bar" style={{ padding: "0 0 8px" }}>
           <FilterInput className="inp st-q" aria-label="Owner" value={q} placeholder="Find owner" onCommit={(v) => update({ q: v })} />
