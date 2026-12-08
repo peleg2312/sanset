@@ -418,3 +418,23 @@
 .fz-cell.hm-cell .t a { color: inherit; }
 .fz-cell.hm-cell .t small a { color: inherit; }
 .linkish.hm-pat { font: inherit; min-height: 0; padding: 0; }
+
+/* Top ports (TopPortsPage) and the port card's traffic chart (components/PortTraffic) */
+.tp-tbl th.tp-n { width: 40px; }
+.tp-tbl th:nth-child(2) { width: 19%; }
+.tp-tbl th:nth-child(3) { width: 22%; }
+.tp-tbl th:nth-child(4) { width: 64px; }
+.tp-tbl .r { text-align: right; font-variant-numeric: tabular-nums; }
+.tp-tbl td .note { font-size: 12px; margin: 0; }
+.tp-tbl td.crit { color: var(--critical); font-weight: 600; }
+.tp-tbl td.warn { color: var(--warning); font-weight: 600; }
+.tp-tbl .tp-to { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tp .stale { opacity: .55; transition: opacity .18s; }
+.pt-card { border-top: 1px solid #efe5d9; }
+.pt-wrap { transition: opacity .18s; }
+.pt-wrap.stale { opacity: .5; }
+.pt-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.pt-head b { font: 600 14px Sora, sans-serif; }
+.pt-head .pt-rng { margin-left: auto; }
+.pt-empty { margin: 8px 0; }
+.lat-plot.pt-plot { height: auto; min-height: 150px; }

@@ -50,3 +50,20 @@ export type ReplicationResp = {
 export type HealthCheck = { name: string; title: string; state: "pass" | "warn" | "fail" | "unknown"; reason: string };
 export type SwitchHealth = { Switch: string; Fabric: string; State: "pass" | "warn" | "fail" | "unknown"; ReadAt: string; Checks: HealthCheck[] };
 export type SwitchHealthResp = { Switches: SwitchHealth[]; Fail: number; Warn: number; Pass: number; Unread: number; FailChecks: number; WarnChecks: number; Errors: string[] | null; At: string };
+
+// Port traffic history (/api/fabric/port-history): [unix seconds, value] per line.
+// Rx/Tx bytes/s (average of the step), Util % of line rate, TxWait % of the step, CRC errors in the step.
+export type PortHistory = {
+  Switch: string; Port: string; Fabric: string; Speed: string; Range: "24h" | "7d" | "30d"; Start: number; End: number; Step: number;
+  Rx: [number, number][]; Tx: [number, number][]; Util: [number, number][]; TxWait: [number, number][]; CRC: [number, number][]; Errors?: string[] | null;
+};
+// Top ports (/api/fabric/top): busiest or most troubled ports, one window.
+export type TopPort = {
+  Switch: string; Fabric: string; Port: string; Speed: string; Kind: "host" | "storage" | "isl" | "other"; Link: "host" | "array" | "isl" | "fi" | "other";
+  Attached: string; Host: string; Hosts: number; FI: string; WWPN: string; Array?: string; ArrayPort?: string;
+  RxAvg: number; RxPeak: number; TxAvg: number; TxPeak: number; Util: number; UtilPeak: number; TxWaitPct: number; CRC: number;
+};
+export type TopPortsResp = {
+  Ports: TopPort[]; Total: number; Kinds: Record<string, number>; By: "load" | "errors" | "txwait"; Kind: string; Window: "1h" | "24h"; Fabric: string;
+  UtilWarn: number; UtilBad: number; TxWait: boolean; Errors: string[] | null; At: string;
+};

@@ -49,6 +49,7 @@ export const pages = {
   InvestigationsPage: once(() => import("./pages/InvestigationsPage")),
   AlertsPage: once(() => import("./pages/AlertsPage")),
   ArrayPage: once(() => import("./pages/ArrayPage")),
+  TopPortsPage: once(() => import("./pages/TopPortsPage")),
 };
 
 const dec = (s: string) => {
@@ -84,6 +85,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "neighbours": return [pages.NeighboursPage];
     case "congestion": return [pages.CongestionPage];
     case "optics": return [pages.OpticsPage];
+    case "top-ports": return [pages.TopPortsPage];
     case "replication": return [pages.ReplicationPage];
     case "advisories": return [pages.AdvisoriesPage];
     case "ransomware": return [pages.RansomwarePage];

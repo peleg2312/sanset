@@ -19,6 +19,8 @@ func (s *Server) fabricRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/fabric/optics", s.optics)
 	mux.HandleFunc("GET /api/replication", s.replication)
 	mux.HandleFunc("GET /api/fabric/switch-health", s.switchHealth)
+	mux.HandleFunc("GET /api/fabric/port-history", s.snap(s.portHistory))
+	mux.HandleFunc("GET /api/fabric/top", s.snap(s.topPorts))
 	mux.HandleFunc("GET /api/fabric", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		site, err := siteParam(w, r, t)
 		if err != nil {

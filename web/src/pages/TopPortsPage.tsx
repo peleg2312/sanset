@@ -1,0 +1,111 @@
+import "./fabric.css";
+import { Link } from "react-router-dom";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { api, arrayLabel, enc, num, qs, refLink, type TopPort, type TopPortsResp } from "../api";
+import { Failed, Loading } from "../components/Status";
+import { StaleNote } from "../components/Stale";
+import { Purpose } from "../components/Purpose";
+import { ListFilters, useListFilters } from "../components/ListFilters";
+import { Chips } from "../components/Chips";
+import { Select } from "../components/Select";
+import { SortTh } from "../components/SortTh";
+import { ArrayLink } from "../components/ArrayLink";
+import { rate } from "../components/PortTraffic";
+import { waitPct } from "./CongestionPage";
+
+// Top ports (NDFC SAN "Performance"): busiest and most troubled ports, from the MDS counters (docs/fabric-pages.md).
+const byOpts = [
+  { value: "load", label: "Busiest" },
+  { value: "errors", label: "CRC errors" },
+  { value: "txwait", label: "TxWait" },
+];
+const kindLabel: Record<string, string> = { host: "Hosts", storage: "Storage ports", isl: "ISLs" };
+const windowText: Record<string, string> = { "1h": "last hour", "24h": "last 24 hours" };
+// The column each ranking sorts by.
+const byCol: Record<string, string> = { load: "busy", errors: "crc", txwait: "txwait" };
+const colBy: Record<string, string> = { busy: "load", crc: "errors", txwait: "txwait" };
+const emptyText: Record<string, string> = { load: "No port carried traffic", errors: "No port counted CRC errors", txwait: "No port waited for credits" };
+
+const pct = (v: number) => (v > 0 ? `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%` : "–");
+
+function Connected({ p }: { p: TopPort }) {
+  const more = p.Hosts > 1 ? <span className="note"> · {num(p.Hosts)} hosts</span> : null;
+  if (p.Link === "fi") return <span title={p.WWPN}>{p.Attached}{more}</span>;
+  if (p.Host) return <><Link to={refLink("host", p.Host)} title={p.WWPN}>{p.Attached || p.Host}</Link>{more}</>;
+  if (p.Array) return <><ArrayLink name={p.Array} title={`${arrayLabel(p.Array)} ${p.ArrayPort ?? ""}`} />{p.ArrayPort && <> <span className="cg-fe">{p.ArrayPort}</span></>}</>;
+  if (p.Link === "isl") return <span className="muted">{p.Port.toLowerCase().startsWith("port-channel") ? "ISL port-channel" : "ISL"}</span>;
+  if (!p.Attached) return <span className="muted">nothing logged in</span>;
+  return <span className="mono" title={p.Attached}>{p.Attached.replace(/\b(?:[0-9a-f]{2}:){7}[0-9a-f]{2}\b/i, (w) => `…${w.slice(-8)}`)}</span>;
+}
+
+export function TopPortsPage() {
+  const [f, set] = useListFilters("", { by: "load", kind: "", fabric: "", window: "24h" });
+  const by = f.by || "load";
+  const q = useQuery({
+    queryKey: ["top-ports", by, f.kind, f.fabric, f.window, f.q],
+    queryFn: ({ signal }) => api<TopPortsResp>(`/api/fabric/top${qs({ by, kind: f.kind || "all", fabric: f.fabric, window: f.window, q: f.q, limit: 50 })}`, signal),
+    placeholderData: keepPreviousData,
+    refetchInterval: 60_000,
+  });
+  if (q.isPending) return <Loading what="top ports" />;
+  if (q.isError) return <Failed error={q.error} />;
+  const d = q.data;
+  const kinds = d.Kinds ?? {};
+  const th = (id: string, label: string, title?: string) => (
+    <SortTh id={id} sort={`-${byCol[by]}`} onSort={() => set({ by: colBy[id] })} first="-" title={title} className="r">{label}</SortTh>
+  );
+  const sub = `${d.Total ? `${num(d.Total)} port${d.Total === 1 ? "" : "s"}` : "no ports"}${f.kind ? ` · ${kindLabel[f.kind].toLowerCase()}` : ""}, ${windowText[d.Window] ?? d.Window}`;
+  return (
+    <div className="fz tp">
+      <div className="fz-head">
+        <div><h1>Top ports<small>{sub}</small></h1><Purpose /></div>
+      </div>
+      <StaleNote types={["mds"]} />
+      <ListFilters f={f} set={set} clear={["kind", "fabric"]} className="solo" placeholder="Switch, port, host or WWPN"
+        count={d.Total > d.Ports.length ? `top ${num(d.Ports.length)} of ${num(d.Total)}` : undefined}>
+        <Chips label="Rank by" value={by} onChange={(v) => set({ by: v || "load" })} options={byOpts} />
+        <Chips label="Port kind" value={f.kind} onChange={(v) => set({ kind: v })} options={["host", "storage", "isl"].map((k) => ({ value: k, label: kindLabel[k], count: kinds[k] ?? 0 }))} />
+        <Chips label="Fabric" value={f.fabric} onChange={(v) => set({ fabric: v })} options={[{ value: "A", label: "Fabric A" }, { value: "B", label: "Fabric B" }]} />
+        <Select size="sm" label="Window" prefix="Window" value={f.window} onChange={(v) => set({ window: v })} options={[{ value: "1h", label: "Last hour" }, { value: "24h", label: "Last 24 h" }]} />
+      </ListFilters>
+      {d.Errors?.length ? <p className="note warn">Some counters are missing: {d.Errors.join("; ")}</p> : null}
+      {by === "txwait" && !d.TxWait && <p className="note">No switch reports TxWait (needs NX-OS 8.5+ and the detailed counters).</p>}
+      {!d.Ports.length ? (
+        <section className="pn cg-empty"><p>{emptyText[by]}{f.kind || f.fabric || f.q ? " that matches these filters" : ""} in the {windowText[d.Window] ?? d.Window}.{by !== "load" && <> Good news. <Link to={`/top-ports${qs({ window: f.window === "24h" ? "" : f.window })}`}>See the busiest ports</Link>.</>}</p></section>
+      ) : (
+        <section className={`pn fadein${q.isPlaceholderData ? " stale" : ""}`} aria-label="Top ports" aria-busy={q.isPlaceholderData}>
+          <div className="scroll">
+            <table className="fixed tp-tbl">
+              <thead>
+                <tr>
+                  <th className="r tp-n">#</th><th>Port</th><th>Connected to</th><th className="r">Speed</th>
+                  <th className="r" title="Received by the switch port, average and peak 5 minutes">Rx</th>
+                  <th className="r" title="Sent by the switch port, average and peak 5 minutes">Tx</th>
+                  {th("busy", "Busy", "Link use: the busier direction, share of line rate. Average and peak.")}
+                  {th("txwait", "TxWait", "Time the port had frames to send and no credits")}
+                  {th("crc", "CRC", "CRC errors counted in the window")}
+                </tr>
+              </thead>
+              <tbody>
+                {d.Ports.map((p, i) => (
+                  <tr key={`${p.Switch}/${p.Port}`}>
+                    <td className="r tp-n note">{i + 1}</td>
+                    <td className="mono"><Link to={`/fabric/${enc(p.Switch)}?port=${enc(p.Port)}`}>{p.Switch} {p.Port}</Link> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></td>
+                    <td className="tp-to"><Connected p={p} /></td>
+                    <td className="r" title={p.Speed || undefined}>{p.Speed ? p.Speed.replace(/\s*Gbps$/i, "G") : "–"}</td>
+                    <td className="r">{rate(p.RxAvg)}<div className="note">peak {rate(p.RxPeak)}</div></td>
+                    <td className="r">{rate(p.TxAvg)}<div className="note">peak {rate(p.TxPeak)}</div></td>
+                    <td className={`r${p.Util >= d.UtilBad ? " crit" : p.Util >= d.UtilWarn ? " warn" : ""}`}>{pct(p.Util)}<div className="note">peak {pct(p.UtilPeak)}</div></td>
+                    <td className={`r${p.TxWaitPct >= 10 ? " crit" : p.TxWaitPct >= 1 ? " warn" : ""}`}>{waitPct(p.TxWaitPct)}</td>
+                    <td className={`r${p.CRC > 0 ? " crit" : ""}`}>{p.CRC > 0 ? num(Math.round(p.CRC)) : "–"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+      <p className="note">Busy is the busier direction against line rate; ports with no known speed show none. Hosts includes UCS FI uplinks, which carry many hosts. Port traffic over time is on each port's card.</p>
+    </div>
+  );
+}
