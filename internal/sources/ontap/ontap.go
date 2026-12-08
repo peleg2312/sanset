@@ -233,15 +233,7 @@ func (inv *Inventory) Save(dir string) error {
 	if old != nil && old.Hash() == inv.Hash() {
 		return nil
 	}
-	b, err := json.Marshal(inv)
-	if err != nil {
-		return err
-	}
-	p := filepath.Join(dir, File)
-	if err := os.WriteFile(p+".tmp", b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(p+".tmp", p)
+	return sources.SaveJSON(dir, File, inv)
 }
 
 // Load reads the saved inventory; nil, nil when there is none.

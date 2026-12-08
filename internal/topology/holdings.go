@@ -20,7 +20,8 @@ type Holding struct {
 	Cluster   string
 	OCP       string // OpenShift cluster
 	Namespace string
-	OtherHost bool // mapped to a non-ESXi host (PowerFlex SDC) only
+	OtherHost bool   // mapped to a non-ESXi host (PowerFlex SDC) only
+	Volume    string // PowerFlex volume name (the id its latency series carry)
 }
 
 // Holdings lists every PowerMax device and PowerFlex volume (not snapshots)
@@ -115,14 +116,14 @@ FROM pmax_volumes v LEFT JOIN pmax_vol_sgs g ON g.volume = v.id GROUP BY v.id`, 
 	if err != nil {
 		return nil, err
 	}
-	err = s.each(ctx, `SELECT p.id, p.system, COALESCE(p.pool,''), COALESCE(p.size_bytes,0), p.lun_id,
+	err = s.each(ctx, `SELECT p.id, p.system, p.name, COALESCE(p.pool,''), COALESCE(p.size_bytes,0), p.lun_id,
  EXISTS (SELECT 1 FROM pflex_maps m WHERE m.volume = p.id AND COALESCE(m.os,'') NOT LIKE 'esx%')
 FROM pflex_volumes p WHERE p.snapshot = 0`, func(rs *sql.Rows) error {
 		h := Holding{Platform: "powerflex"}
 		var id int64
 		var pool string
 		var lun sql.NullInt64
-		if err := rs.Scan(&id, &h.Array, &pool, &h.Bytes, &lun, &h.OtherHost); err != nil {
+		if err := rs.Scan(&id, &h.Array, &h.Volume, &pool, &h.Bytes, &lun, &h.OtherHost); err != nil {
 			return err
 		}
 		if pool != "" {

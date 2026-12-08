@@ -49,6 +49,7 @@ edit the rule in Grafana.
 | SansetSourceStale | no successful pull for 3 of its intervals (at least 15 min; kuparashit is hourly) | 5m | warning |
 | SansetSourceFailing | 3+ failed pulls in 30 min | - | warning |
 | SansetMetricGaps | gap coverage under 95% | 15m | warning |
+| SansetTopologyBuildFailing | topology builds fail (full disk, unreadable inventory); pages keep the last good one | 15m | warning |
 | SansetNoCollectorLeader | no collector holds the Lease | 5m | critical |
 | SansetPortCreditLoss | any credit loss recovery in 10 min | - | critical |
 | SansetPortTxWait | TxWait over 10% of the time (15 min average) | 15m | warning |
