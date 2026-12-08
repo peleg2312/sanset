@@ -16,7 +16,6 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -518,15 +517,6 @@ func (p *packer) vmPathLines(d *topology.VMDetail) []string {
 	return lines
 }
 
-func sortedKeys(m map[string]bool) []string {
-	k := make([]string, 0, len(m))
-	for x := range m {
-		k = append(k, x)
-	}
-	sort.Strings(k)
-	return k
-}
-
 func diagLines(v any) []string {
 	d := into[Diagnosis](v)
 	if d == nil {
@@ -813,17 +803,17 @@ func (p *packer) latency(ctx context.Context, kind, name, what, q, link string) 
 	}
 	l.Avg = sum / float64(l.Points)
 	e.Lines = []string{fmt.Sprintf("Average %.1f ms, peak %.1f ms at %s", l.Avg, l.Peak, p.clock(l.PeakAt))}
-	out := map[string]any{"avg_ms": round1(l.Avg), "peak_ms": round1(l.Peak), "peak_at": l.PeakAt.UTC().Format(time.RFC3339), "points": l.Points}
+	out := map[string]any{"avg_ms": invRound1(l.Avg), "peak_ms": invRound1(l.Peak), "peak_at": l.PeakAt.UTC().Format(time.RFC3339), "points": l.Points}
 	if l.Before > 0 {
 		l.WeekBefore = bs / float64(l.Before)
 		e.Lines = append(e.Lines, fmt.Sprintf("Same hours a week before: average %.1f ms (x%.1f now)", l.WeekBefore, l.Avg/math.Max(l.WeekBefore, 0.01)))
-		out["week_before_avg_ms"] = round1(l.WeekBefore)
+		out["week_before_avg_ms"] = invRound1(l.WeekBefore)
 	}
 	p.lat = append(p.lat, l)
 	p.add(e, out)
 }
 
-func round1(v float64) float64 { return math.Round(v*10) / 10 }
+func invRound1(v float64) float64 { return math.Round(v*10) / 10 }
 
 // rulesTree turns SANset's verdicts into hypotheses, with no model. Every
 // status comes from a rule; Why repeats the rule's own words and numbers.
