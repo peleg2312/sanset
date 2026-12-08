@@ -552,3 +552,30 @@ export type Brief = {
   Broke: BriefItem[]; BrokeN?: number; Changes: BriefItem[]; ChangesN: number; Runway: BriefItem[]; Checks: BriefItem[]; ChecksN: number;
   Stale: BriefItem[]; Todo: BriefItem[]; Notes?: string[];
 };
+
+// What if: workload simulation and placement (internal/api/whatif.go).
+export type WhatIfReq = {
+  Objects?: string[]; Action: "scale" | "move" | "clone" | "new"; Factor?: number; Target?: string;
+  IOPS?: number; MBs?: number; SizeGB?: number; Cluster?: string;
+};
+export type WIState = "ok" | "warn" | "bad" | "nodata" | "info";
+export type WIRow = {
+  Kind: "pool" | "fedir" | "feport" | "wp" | "isl" | "srdf"; Side: string; System: string; ID: string; Fabric?: string; Label: string; Unit: string;
+  Before: number | null; After: number | null; PeakAt?: string; Warn?: number; Bad?: number; State: WIState;
+  DaysBefore?: number; DaysAfter?: number; Note?: string;
+};
+export type WIObjectLoad = {
+  Kind: string; System: string; Name: string; Pool: string; SVM?: string; Bytes: number; Alloc: number; Devices: number;
+  PeakIOPS?: number; PeakMBs?: number; WriteShare?: number; Hosts?: number;
+};
+export type WIArray = {
+  Platform: string; System: string; Pool: string; Role: string; State: string;
+  CapBefore?: number; CapAfter?: number; DirBefore?: number; DirAfter?: number; PortBefore?: number; PortAfter?: number;
+};
+export type WICandidate = WIArray & { Rank: number; Headroom: number; Fit: "both" | "one" | "none" | "n/a"; FitNote?: string; Why: string };
+export type WhatIfResp = {
+  Action: string; Verdict: "fits" | "tight" | "over" | "unknown"; VerdictText: string; Objects?: WIObjectLoad[]; Resolved?: string[];
+  Rows: WIRow[]; Arrays?: WIArray[]; Placement?: WICandidate[]; NotCounted?: string[]; Model: string[]; Limits: Record<string, [number, number]>; Errors?: string[]; Ms: number;
+};
+export type WIOption = { Kind: string; System: string; Name: string; Extra?: string };
+export type WhatIfExample = { Title: string; Req: WhatIfReq };

@@ -306,3 +306,42 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 /* Focus rings that the clipping parents would cut: draw them inside. */
 .pt-box:focus-visible { outline-offset: -2px; box-shadow: none; border-radius: 8px; }
 .vml-clist .cz-wrap .chip:focus-visible, .vml-clist .cz-more:focus-visible { outline-offset: -1px; box-shadow: none; border-radius: 999px; }
+
+/* What if (WhatIfPage.tsx) */
+.wi-form form { display: flex; flex-direction: column; gap: 10px; }
+.wi-pick { position: relative; }
+.wi-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.wi-chips .chip { display: inline-flex; align-items: center; gap: 4px; }
+.wi-x { border: 0; background: none; cursor: pointer; font-size: 14px; line-height: 1; color: var(--muted); padding: 0 2px; }
+.wi-q { flex: 1 1 320px; min-width: 240px; }
+.wi-opts { position: absolute; z-index: 5; left: 0; right: 0; top: 100%; margin: 4px 0 0; padding: 4px; list-style: none; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(30,27,46,.12); max-height: 280px; overflow: auto; }
+.wi-opts button { all: unset; box-sizing: border-box; cursor: pointer; display: block; width: 100%; padding: 5px 8px; border-radius: 6px; font-size: 13.5px; }
+.wi-opts button:hover, .wi-opts button:focus-visible { background: #f3ebe2; }
+.wi-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; }
+.wi-fields label { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--ink-2); }
+.wi-n { width: 110px; }
+.wi-ex { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0 0; font-size: 13px; }
+.wi-out { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
+.wi-out .verdict b { font-size: 18px; }
+.wi-objs { margin: 0; font-size: 13px; }
+.wi-cards { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.wi-card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.wi-card-crit { box-shadow: inset 3px 0 0 var(--critical); }
+.wi-card-warn { box-shadow: inset 3px 0 0 #c98a1a; }
+.wi-card-h { display: flex; justify-content: space-between; font-size: 13.5px; }
+.wi-bar { display: grid; grid-template-columns: 62px minmax(0, 1fr) 92px; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink-2); }
+.wi-track { position: relative; height: 10px; border-radius: 4px; background: var(--line-2); overflow: hidden; }
+.wi-before { position: absolute; left: 0; top: 0; height: 4px; background: #9c94a8; }
+.wi-after { position: absolute; left: 0; bottom: 0; height: 6px !important; border-radius: 0; }
+.wi-lim { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--critical); opacity: .55; }
+.wi-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wi-crit, .wi-bad { color: var(--critical); }
+.wi-warn { color: var(--warning); }
+.wi-tbl td, .wi-tbl th { font-size: 13px; }
+.wi-tbl .wi-grp th { text-align: left; padding-top: 12px; font: 600 12px Inter, sans-serif; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-2); }
+.wi-fab-A { color: #4b3a9c; margin-left: 6px; }
+.wi-fab-B { color: #e8902a; margin-left: 6px; }
+.wi-list { margin: 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); display: flex; flex-direction: column; gap: 3px; }
+.wi-model { padding: 10px 14px; font-size: 13px; }
+.wi-model summary { cursor: pointer; color: var(--muted); }
+.wi-model .wi-list { margin-top: 8px; }

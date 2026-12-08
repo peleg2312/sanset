@@ -116,8 +116,10 @@ type WhatIfResp struct {
 	Placement   []WICandidate `json:",omitempty"`
 	NotCounted  []string      `json:",omitempty"`
 	Model       []string
-	Errors      []string `json:",omitempty"`
-	Ms          int64
+	// Limits are the warning and bad limits in use (Settings), by row kind, for the per-array bars.
+	Limits map[string][2]float64
+	Errors []string `json:",omitempty"`
+	Ms     int64
 }
 
 // WhatIfExample is a ready scenario for the page (the demo's presets).
@@ -676,7 +678,9 @@ func (s *Server) wiPools() ([]Pool, error) {
 
 func (s *Server) whatIf(ctx context.Context, t *topology.Snapshot, in WhatIfReq, now time.Time) (*WhatIfResp, error) {
 	t0 := time.Now()
-	out := &WhatIfResp{Action: in.Action, Rows: []WIRow{}}
+	out := &WhatIfResp{Action: in.Action, Rows: []WIRow{}, Limits: map[string][2]float64{
+		"pool": {poolFullWarn * 100, poolFullCrit * 100}, "fedir": {lim().DirBusyWarn, lim().DirBusyBad},
+		"feport": {lim().FEBusyWarn, lim().FEBusyBad}, "isl": {lim().PortWarn, lim().PortBad}, "wp": {wpWarn, wpBad}}}
 	pools, perr := s.wiPools()
 	if perr != nil {
 		out.Errors = append(out.Errors, "capacity: "+perr.Error())

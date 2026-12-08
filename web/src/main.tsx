@@ -49,6 +49,7 @@ const OcpPage = page(pages.OcpPage, "OcpPage");
 const AskPage = page(pages.AskPage, "AskPage");
 const SettingsPage = page(pages.SettingsPage, "SettingsPage");
 const ChangePage = page(pages.ChangePage, "ChangePage");
+const WhatIfPage = page(pages.WhatIfPage, "WhatIfPage");
 const HistoryPage = page(pages.HistoryPage, "HistoryPage");
 const ChecksPage = page(pages.ChecksPage, "ChecksPage");
 const NeighboursPage = page(pages.NeighboursPage, "NeighboursPage");
@@ -93,6 +94,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="switch-health" element={<SwitchHealthPage />} />
               <Route path="impact" element={<ImpactPage />} />
               <Route path="change" element={<ChangePage />} />
+              <Route path="whatif" element={<WhatIfPage />} />
               <Route path="history" element={<HistoryPage />} />
               <Route path="checks" element={<ChecksPage />} />
               <Route path="health" element={<HealthPage />} />
