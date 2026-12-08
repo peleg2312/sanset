@@ -133,6 +133,13 @@ CREATE TABLE device_aliases (site TEXT NOT NULL, fabric TEXT NOT NULL, name TEXT
 CREATE INDEX device_aliases_wwpn ON device_aliases(wwpn);
 CREATE TABLE zone_refs (zone_id INTEGER NOT NULL, kind TEXT NOT NULL, given TEXT NOT NULL, wwpn TEXT NOT NULL);
 CREATE INDEX zone_refs_zone ON zone_refs(zone_id);
+-- ISL peers ("show topology") and switch hardware (docs/fabric-map.md); added
+-- without a schema bump: readers check the tables exist. peer_switch is the
+-- polled switch the far end was matched to ('' = not one SANset polls).
+CREATE TABLE isl_peers (switch TEXT NOT NULL, port TEXT NOT NULL, vsan INTEGER, peer_switch TEXT NOT NULL, peer_port TEXT NOT NULL,
+  peer_name TEXT NOT NULL, peer_ip TEXT NOT NULL, peer_domain INTEGER, PRIMARY KEY (switch, port)) WITHOUT ROWID;
+CREATE TABLE switch_hw (switch TEXT PRIMARY KEY, hostname TEXT NOT NULL, mgmt_ip TEXT NOT NULL, version TEXT NOT NULL,
+  isls_read INTEGER NOT NULL, hw TEXT) WITHOUT ROWID;
 -- UCS: which fabric interconnect (domain, side A/B) carries each server vHBA.
 CREATE TABLE ucs_vhbas (wwpn TEXT PRIMARY KEY, domain TEXT NOT NULL, fi TEXT NOT NULL, vhba TEXT, profile TEXT, server TEXT) WITHOUT ROWID;
 CREATE INDEX ucs_vhbas_fi ON ucs_vhbas(domain, fi);
@@ -1073,6 +1080,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			zonesRead[fd] = true
 		}
 	}
+	buildISLs(w, fabric)
 	for _, inv := range fabric {
 		fd := dom(inv)
 		for _, z := range inv.Zones {

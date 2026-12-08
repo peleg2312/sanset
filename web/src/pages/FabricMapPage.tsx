@@ -1,0 +1,239 @@
+import "./fabric.css";
+import "./fabricmap.css";
+import { Fragment, useMemo } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { api, enc, num, type FabricMapResp, type MapLink, type MapSwitch } from "../api";
+import { Failed, Loading } from "../components/Status";
+import { StaleNote } from "../components/Stale";
+import { Purpose } from "../components/Purpose";
+import { Chips } from "../components/Chips";
+import { SortTh } from "../components/SortTh";
+import { useUrlState } from "../components/urlState";
+import { rate } from "../components/PortTraffic";
+import { waitPct } from "./CongestionPage";
+
+// Fabric map (NDFC SAN "Topology"): every switch and ISL per site and fabric,
+// each ISL coloured by its state and load (docs/fabric-map.md). Read-only.
+
+const pct = (v: number) => `${(v * 100).toFixed(v > 0 && v < 0.1 ? 1 : 0)}%`;
+const gbps = (s: string) => { const m = /([\d.]+)\s*G/i.exec(s); return m ? parseFloat(m[1]) : 0; };
+const levelText: Record<string, string> = { ok: "Fine", warn: "Look at", bad: "Busy", down: "Down" };
+const hwFaults = (s: MapSwitch) => s.FanBad + s.PowerBad + s.TempHot;
+const linkKey = (l: MapLink) => `${l.A}/${l.APort}>${l.B}/${l.BPort}`;
+
+type Group = { key: string; site: string; fabric: string; switches: MapSwitch[]; links: MapLink[] };
+
+function groups(d: FabricMapResp): Group[] {
+  const by = new Map<string, Group>();
+  const key = (site: string, fabric: string) => `${site}|${fabric}`;
+  for (const s of d.Switches) {
+    const k = key(s.Site, s.Fabric);
+    if (!by.has(k)) by.set(k, { key: k, site: s.Site, fabric: s.Fabric, switches: [], links: [] });
+    by.get(k)!.switches.push(s);
+  }
+  const at = new Map(d.Switches.map((s) => [s.Name, key(s.Site, s.Fabric)]));
+  for (const l of d.Links) {
+    const k = at.get(l.A) ?? at.get(l.B);
+    if (k && by.has(k)) by.get(k)!.links.push(l);
+  }
+  // A link between two groups (cross-site ISL) is drawn in the first one's group only; the table lists all.
+  return [...by.values()].sort((a, b) => a.site.localeCompare(b.site) || a.fabric.localeCompare(b.fabric));
+}
+
+/** One site and fabric: switches on a circle, ISLs as lines. */
+function GroupMap({ g, sel, pick, utilShown }: { g: Group; sel: string; pick: (k: string) => void; utilShown: boolean }) {
+  const nav = useNavigate();
+  const W = 560, H = g.switches.length > 4 ? 380 : 300, R = Math.min(W, H) / 2 - 62, cx = W / 2, cy = H / 2;
+  const pos = new Map<string, [number, number]>();
+  g.switches.forEach((s, i) => {
+    const n = g.switches.length;
+    const a = n === 1 ? 0 : (2 * Math.PI * i) / n - Math.PI / 2;
+    pos.set(s.Name, n === 1 ? [cx, cy] : n === 2 ? [cx + (i ? 1 : -1) * R * 1.3, cy] : [cx + R * 1.35 * Math.cos(a), cy + R * Math.sin(a)]);
+  });
+  // Several ISLs between the same two switches bend apart.
+  const pairN = new Map<string, number>();
+  const pairI = new Map<string, number>();
+  for (const l of g.links) { const p = [l.A, l.B].sort().join("|"); pairN.set(p, (pairN.get(p) ?? 0) + 1); }
+  const fabCls = g.fabric === "B" ? "fm-b" : "fm-a";
+  return (
+    <svg className={`fm-svg ${fabCls}`} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Fabric ${g.fabric}${g.site ? ` at ${g.site}` : ""}: ${g.switches.length} switches, ${g.links.length} ISLs`}>
+      {g.links.map((l) => {
+        const a = pos.get(l.A), b = pos.get(l.B);
+        if (!a || !b) return null;
+        const p = [l.A, l.B].sort().join("|");
+        const n = pairN.get(p) ?? 1, i = pairI.get(p) ?? 0;
+        pairI.set(p, i + 1);
+        const off = (i - (n - 1) / 2) * 26;
+        const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+        const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
+        const qx = mx - (dy / len) * off * 2, qy = my + (dx / len) * off * 2;
+        const lx = mx - (dy / len) * off, ly = my + (dx / len) * off;
+        const w = Math.max(2, Math.min(9, 1.5 + Math.log2(Math.max(gbps(l.Speed), 8) / 8) * 1.6));
+        const k = linkKey(l);
+        const title = `${l.A} ${l.APort} ↔ ${l.B} ${l.BPort}${l.Speed ? ` · ${l.Speed}` : ""}${l.Members ? ` · ${l.MembersUp} of ${l.Members} members up` : ""}${utilShown ? ` · busy ${pct(l.Util)}` : ""}${l.Why ? ` · ${l.Why}` : ""}`;
+        return (
+          <g key={k} className={`fm-link lv-${l.Level}${sel === k ? " on" : ""}`} onClick={() => pick(sel === k ? "" : k)} tabIndex={0} role="button" aria-label={title}
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(sel === k ? "" : k); } }}>
+            <title>{title}</title>
+            <path d={`M${a[0]},${a[1]} Q${qx},${qy} ${b[0]},${b[1]}`} className="fm-hit" />
+            <path d={`M${a[0]},${a[1]} Q${qx},${qy} ${b[0]},${b[1]}`} className="fm-line" style={{ strokeWidth: w }} />
+            {(utilShown || l.Level !== "ok") && (
+              <g transform={`translate(${lx},${ly})`} className="fm-tag">
+                <rect x={-26} y={-10} width={52} height={20} rx={10} />
+                <text y={4} textAnchor="middle">{l.Level === "down" ? "down" : utilShown ? pct(l.Util) : "!"}</text>
+              </g>
+            )}
+          </g>
+        );
+      })}
+      {g.switches.map((s) => {
+        const [x, y] = pos.get(s.Name)!;
+        const bad = hwFaults(s);
+        return (
+          <g key={s.Name} className="fm-node" transform={`translate(${x},${y})`} onClick={() => nav(`/fabric/${enc(s.Name)}?tab=isls`)} tabIndex={0} role="link"
+            aria-label={`${s.Name}: ${s.Model || "model unknown"}, ${s.Hosts} host HBAs, ${s.Storage} array ports${bad ? `, ${bad} hardware faults` : ""}`}
+            onKeyDown={(e) => { if (e.key === "Enter") nav(`/fabric/${enc(s.Name)}?tab=isls`); }}>
+            <title>{`${s.Name}${s.Hostname && s.Hostname !== s.Name ? ` (${s.Hostname})` : ""} · ${s.Model || "model not read"} · NX-OS ${s.Version || "?"} · ${num(s.PortsUp)} of ${num(s.Ports)} ports up`}</title>
+            <rect x={-64} y={-26} width={128} height={52} rx={10} className={bad ? "bad" : undefined} />
+            <text y={-6} textAnchor="middle" className="fm-name">{s.Name}</text>
+            <text y={12} textAnchor="middle" className="fm-sub">{num(s.Hosts)} hosts · {num(s.Storage)} array{s.FIs ? ` · ${num(s.FIs)} FI` : ""}</text>
+            {bad > 0 && <circle cx={58} cy={-20} r={7} className="fm-fault"><title>{`${bad} hardware fault${bad === 1 ? "" : "s"}`}</title></circle>}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function LinkCard({ l, d, close }: { l: MapLink; d: FabricMapResp; close: () => void }) {
+  const end = (sw: string, port: string, state: string) => (
+    <div><small>{sw}</small><b><Link className="mono" to={`/fabric/${enc(sw)}?tab=isls&port=${enc(port)}`}>{port}</Link>{state && !/^up|trunking/i.test(state) && <span className="tag crit" style={{ marginLeft: 6 }}>{state}</span>}</b></div>
+  );
+  return (
+    <section className={`pn fm-card${l.Level === "bad" || l.Level === "down" ? " hot" : ""}`} aria-label="ISL">
+      <div className="ph">
+        <h2 className="mono">{l.A} ↔ {l.B}</h2>
+        {l.Level !== "ok" && <span className={`tag ${l.Level === "warn" ? "warn" : "crit"}`}>{l.Why || levelText[l.Level]}</span>}
+        <span className="fz-acts"><button type="button" className="btn xs" onClick={close}>Close</button></span>
+      </div>
+      <div className="pb fz-facts">
+        {end(l.A, l.APort, l.State)}
+        {end(l.B, l.BPort, l.BState)}
+        <div><small>Speed</small><b>{l.Speed || "–"}</b></div>
+        <div><small>Members</small><b>{l.Members ? `${l.MembersUp} of ${l.Members} up` : "single port"}</b></div>
+        {d.Metrics && <>
+          <div title="Last 15 minutes, as seen from the first end"><small>Rx / Tx</small><b>{rate(l.RxBps)} / {rate(l.TxBps)}</b></div>
+          <div title="Busier end and direction: last 15 minutes, and the peak 5 minutes of the last hour"><small>Busy</small><b className={l.Util >= d.UtilBad ? "crit" : l.Util >= d.UtilWarn ? "warn" : undefined}>{pct(l.Util)}</b> <span className="note">peak {pct(l.UtilPeak)}</span></div>
+          <div title="Time without transmit credits, worse end, last hour"><small>TxWait</small><b className={l.TxWaitPct >= 1 ? "warn" : undefined}>{waitPct(l.TxWaitPct)}</b></div>
+          <div title="Both ends, last hour"><small>CRC errors</small><b className={l.CRC > 0 ? "crit" : undefined}>{l.CRC > 0 ? num(Math.round(l.CRC)) : "none"}</b></div>
+        </>}
+        {l.OneSided && <div className="fz-who"><small>Note</small><b className="note">Only one end lists this link. The far switch's last read is older, or it refused <span className="mono">show topology</span>.</b></div>}
+      </div>
+      <div className="lc-bar"><Link to={`/impact?kind=port&value=${enc(`${l.A}/${l.APort}`)}`}>What uses this ISL</Link> · <Link to={`/fabric/${enc(l.A)}?port=${enc(l.APort)}`}>Traffic chart</Link></div>
+    </section>
+  );
+}
+
+export function FabricMapPage() {
+  const [u, set] = useUrlState({ isl: "", show: "", sort: "-busy" });
+  const q = useQuery({ queryKey: ["fabric-map"], queryFn: ({ signal }) => api<FabricMapResp>("/api/fabric/map", signal), refetchInterval: 60_000 });
+  const d = q.data;
+  const gs = useMemo(() => (d ? groups(d) : []), [d]);
+  if (q.isPending) return <Loading what="the fabric map" />;
+  if (q.isError) return <Failed error={q.error} />;
+  if (!d) return null;
+  const sel = d.Links.find((l) => linkKey(l) === u.isl);
+  const probs = d.Links.filter((l) => l.Level !== "ok");
+  const faults = d.Switches.filter((s) => hwFaults(s) > 0);
+  const rows = (u.show === "problems" ? probs : d.Links).slice().sort((a, b) => {
+    const s = u.sort.replace(/^-/, ""), dir = u.sort.startsWith("-") ? -1 : 1;
+    const v = (l: MapLink) => s === "busy" ? l.Util : s === "crc" ? l.CRC : s === "txwait" ? l.TxWaitPct : s === "speed" ? gbps(l.Speed) : 0;
+    return s === "name" ? dir * (`${a.A}${a.APort}`).localeCompare(`${b.A}${b.APort}`) : dir * (v(a) - v(b));
+  });
+  const th = (id: string, label: string, title?: string) => <SortTh id={id} sort={u.sort} onSort={(v) => set({ sort: v })} first="-" title={title} className="r">{label}</SortTh>;
+  const sub = d.Switches.length ? `${num(d.Switches.length)} switches · ${num(d.Links.length)} ISLs${probs.length ? ` · ${num(probs.length)} to look at` : " · every ISL fine"}` : "no switches";
+  return (
+    <div className="fz fm">
+      <div className="fz-head">
+        <div><h1>Fabric map<small>{sub}</small></h1><Purpose /></div>
+      </div>
+      <StaleNote types={["mds"]} />
+      {!d.Known && <p className="note warn">This topology was built before SANset read ISL peers. The map fills in after the next hourly switch read.</p>}
+      {d.Errors?.length ? <p className="note warn">Some ISL counters are missing: {d.Errors.join("; ")}</p> : null}
+      {faults.length > 0 && (
+        <p className="note warn fm-faults">Hardware faults: {faults.map((s, i) => <Fragment key={s.Name}>{i > 0 && ", "}<Link to={`/fabric/${enc(s.Name)}?tab=hardware`}>{s.Name}</Link> ({[s.FanBad && `${s.FanBad} fan`, s.PowerBad && `${s.PowerBad} power supply`, s.TempHot && `${s.TempHot} hot sensor`].filter(Boolean).join(", ")})</Fragment>)}</p>
+      )}
+      <div className="fm-legend" aria-hidden="true">
+        <span><i className="lv-ok" />Fine</span><span><i className="lv-warn" />Look at: busy over {pct(d.UtilWarn)}, a member down, errors or credit waits</span><span><i className="lv-bad" />Busy over {pct(d.UtilBad)}</span><span><i className="lv-down" />Down</span>
+        <span className="note">Line width is link speed. Click a switch to open it, a line for the ISL.</span>
+      </div>
+      {sel && <LinkCard l={sel} d={d} close={() => set({ isl: "" })} />}
+      <div className="fm-grid">
+        {gs.map((g) => (
+          <section key={g.key} className={`pn fm-group ${g.fabric === "B" ? "fb" : "fa"}`} aria-label={`Fabric ${g.fabric}${g.site ? ` ${g.site}` : ""}`}>
+            <div className="ph"><h2><span className={g.fabric === "B" ? "lane-b" : "lane-a"}>Fabric {g.fabric}</span>{g.site && <span className="note"> · {g.site}</span>}</h2>
+              <span className="note">{num(g.switches.length)} switches · {num(g.links.length)} ISLs{g.links.some((l) => l.Level !== "ok") ? ` · ${num(g.links.filter((l) => l.Level !== "ok").length)} to look at` : ""}</span></div>
+            {g.switches.length > 0 && <GroupMap g={g} sel={u.isl} pick={(k) => set({ isl: k })} utilShown={d.Metrics} />}
+            {g.links.length === 0 && <p className="note pad">{g.switches.length > 1 ? "No ISL read between these switches yet." : "One switch: no ISLs inside this fabric."}</p>}
+          </section>
+        ))}
+      </div>
+
+      <section className="pn" aria-labelledby="h-isls">
+        <div className="ph"><h2 id="h-isls">ISLs<span className="count">{num(rows.length)}</span></h2>
+          <Chips label="Show" value={u.show} onChange={(v) => set({ show: v })} options={[{ value: "problems", label: "To look at", count: probs.length }]} /></div>
+        {rows.length === 0 ? <p className="note pad">{u.show ? "Every ISL is fine." : "No ISL read yet."}</p> : (
+          <div className="scroll">
+            <table className="fixed fm-tbl">
+              <thead><tr>
+                <SortTh id="name" sort={u.sort} onSort={(v) => set({ sort: v })}>From</SortTh><th>To</th>
+                {th("speed", "Speed")}<th className="r">Members</th>
+                {d.Metrics && <>{th("busy", "Busy", "Busier end and direction, last 15 minutes; peak of the last hour")}<th className="r">Rx / Tx</th>{th("txwait", "TxWait", "Time without transmit credits, last hour")}{th("crc", "CRC", "CRC errors, both ends, last hour")}</>}
+                <th>State</th>
+              </tr></thead>
+              <tbody>
+                {rows.map((l) => (
+                  <tr key={linkKey(l)} className={u.isl === linkKey(l) ? "sel" : undefined}>
+                    <td className="mono"><Link to={`/fabric/${enc(l.A)}?tab=isls&port=${enc(l.APort)}`}>{l.A} {l.APort}</Link> <span className={l.Fabric === "B" ? "lane-b" : "lane-a"}>{l.Fabric}</span></td>
+                    <td className="mono"><Link to={`/fabric/${enc(l.B)}?tab=isls&port=${enc(l.BPort)}`}>{l.B} {l.BPort}</Link>{l.BSite && l.BSite !== l.ASite && <span className="note"> · {l.BSite}</span>}</td>
+                    <td className="r">{l.Speed ? l.Speed.replace(/\s*Gbps$/i, "G") : "–"}</td>
+                    <td className={`r${l.Members && l.MembersUp < l.Members ? " warn" : ""}`}>{l.Members ? `${l.MembersUp}/${l.Members}` : "–"}</td>
+                    {d.Metrics && <>
+                      <td className={`r${l.Util >= d.UtilBad ? " crit" : l.Util >= d.UtilWarn ? " warn" : ""}`}>{pct(l.Util)}<div className="note">peak {pct(l.UtilPeak)}</div></td>
+                      <td className="r">{rate(l.RxBps)}<div className="note">{rate(l.TxBps)}</div></td>
+                      <td className={`r${l.TxWaitPct >= 1 ? " warn" : ""}`}>{waitPct(l.TxWaitPct)}</td>
+                      <td className={`r${l.CRC > 0 ? " crit" : ""}`}>{l.CRC > 0 ? num(Math.round(l.CRC)) : "–"}</td>
+                    </>}
+                    <td><button type="button" className={`linkbtn ${l.Level === "ok" ? "muted" : l.Level === "warn" ? "warn" : "crit"}`} onClick={() => set({ isl: linkKey(l) })}>{l.Level === "ok" ? "fine" : l.Why || levelText[l.Level]}</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {d.Unmatched.length > 0 && (
+        <section className="pn" aria-labelledby="h-unm">
+          <div className="ph"><h2 id="h-unm">ISLs to switches SANset does not poll<span className="count">{num(d.Unmatched.length)}</span></h2>
+            <span className="note">Add the far switch as a source to see both ends, or check the peer read.</span></div>
+          <div className="scroll">
+            <table className="fixed fm-tbl">
+              <thead><tr><th>Port</th><th>Far end</th><th>Why</th></tr></thead>
+              <tbody>
+                {d.Unmatched.map((x) => (
+                  <tr key={`${x.Switch}/${x.Port}`}>
+                    <td className="mono"><Link to={`/fabric/${enc(x.Switch)}?tab=isls&port=${enc(x.Port)}`}>{x.Switch} {x.Port}</Link></td>
+                    <td>{x.PeerName || x.PeerIP ? <>{x.PeerName || x.PeerIP} <span className="mono">{x.PeerPort}</span>{x.PeerDomain ? <span className="note"> · domain {x.PeerDomain}</span> : null}</> : <span className="muted">unknown</span>}</td>
+                    <td className="note">{x.Why === "not polled" ? "Not a switch SANset polls" : "No ISL peer listed for this E port"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

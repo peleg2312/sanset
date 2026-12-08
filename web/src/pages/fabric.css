@@ -197,7 +197,7 @@
 
 /* Fabric page: the FI list scrolls inside its card (header pinned), so the two cards end close together. */
 .fz > .cols { align-items: start; }
-.fz .fz-fis { max-height: 432px; overflow-y: auto; }
+.fz .fz-fis { overflow-y: visible; } /* every domain shows: a hidden scroll cut the list at 12 of 16 */
 .fz .ph > .warn { font-size: 13px; font-weight: 600; }
 .op-tbl th:nth-child(1) { width: 20%; }
 .op-tbl th:nth-child(2) { width: 20%; }
@@ -513,3 +513,11 @@
 .pt-head .pt-rng { margin-left: auto; }
 .pt-empty { margin: 8px 0; }
 .lat-plot.pt-plot { height: auto; min-height: 150px; }
+
+/* Fabric card: what "N to look at" is made of, each a link (night acceptance pass). */
+.fz-why { font-size: 12.5px; line-height: 1.5; margin: 2px 0 6px; }
+.fz-why a.crit { color: var(--critical-ink); }
+.fz-why a.warn { color: var(--warning); }
+.fz-card .more.crit { color: var(--critical-ink); }
+.fz-head h1 small a.crit { color: var(--critical-ink); }
+.fz-head h1 small a.warn { color: var(--warning); }

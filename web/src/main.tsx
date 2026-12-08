@@ -75,6 +75,8 @@ const AlertsPage = page(pages.AlertsPage, "AlertsPage");
 const ArrayList = page(pages.ArrayPage, "ArrayList");
 const ArrayPage = page(pages.ArrayPage, "ArrayPage");
 const TopPortsPage = page(pages.TopPortsPage, "TopPortsPage");
+const FabricMapPage = page(pages.FabricMapPage, "FabricMapPage");
+const SwitchInventoryPage = page(pages.SwitchInventoryPage, "SwitchInventoryPage");
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -114,6 +116,8 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="congestion" element={<CongestionPage />} />
               <Route path="optics" element={<OpticsPage />} />
               <Route path="top-ports" element={<TopPortsPage />} />
+              <Route path="fabric-map" element={<FabricMapPage />} />
+              <Route path="switch-inventory" element={<SwitchInventoryPage />} />
               <Route path="zones" element={<ZonesPage />} />
               <Route path="devices" element={<DevicesPage />} />
               <Route path="replication" element={<ReplicationPage />} />

@@ -52,6 +52,8 @@ export const pages = {
   AlertsPage: once(() => import("./pages/AlertsPage")),
   ArrayPage: once(() => import("./pages/ArrayPage")),
   TopPortsPage: once(() => import("./pages/TopPortsPage")),
+  FabricMapPage: once(() => import("./pages/FabricMapPage")),
+  SwitchInventoryPage: once(() => import("./pages/SwitchInventoryPage")),
 };
 
 const dec = (s: string) => {
@@ -88,6 +90,8 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "congestion": return [pages.CongestionPage];
     case "optics": return [pages.OpticsPage];
     case "top-ports": return [pages.TopPortsPage];
+    case "fabric-map": return [pages.FabricMapPage];
+    case "switch-inventory": return [pages.SwitchInventoryPage];
     case "zones": return [pages.ZonesPage];
     case "devices": return [pages.DevicesPage];
     case "replication": return [pages.ReplicationPage];

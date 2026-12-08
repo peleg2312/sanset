@@ -5,7 +5,8 @@ import "./fabric.css";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, arrayLabel, enc, fmtDateTime, healthPath, num, qs, ratio, refLink, type CongestedPort, type CongestionResp, type HealthScore, type Issue, type OpticPort, type OpticsResp, type PortLogin, type SwitchDetail, type SwitchHealthResp, type SwitchPort, type Switch, type HealthCheck } from "../api";
+import { api, arrayLabel, enc, fmtDateTime, healthPath, num, qs, ratio, refLink, type CongestedPort, type CongestionResp, type HealthScore, type Issue, type OpticPort, type OpticsResp, type PortLogin, type SwitchDetail, type SwitchHealthResp, type SwitchPort, type Switch, type HealthCheck, type FabricMapResp } from "../api";
+import { SwitchHardware } from "./SwitchInventoryPage";
 import { SwitchConfig } from "./SwitchConfig";
 import { LogEvents } from "../components/LogEvents";
 import { IslTable } from "../components/PortChannels";
@@ -164,6 +165,7 @@ export function FabricList() {
   const oq = useQuery({ queryKey: ["optics"], queryFn: ({ signal }) => api<OpticsResp>("/api/fabric/optics", signal), refetchInterval: 300_000, retry: false });
   const cq = useQuery({ queryKey: ["congestion"], queryFn: ({ signal }) => api<CongestionResp>("/api/fabric/congestion", signal), refetchInterval: 60_000, retry: false });
   const sq = useQuery({ queryKey: ["switch-health"], queryFn: ({ signal }) => api<SwitchHealthResp>("/api/fabric/switch-health", signal), refetchInterval: 300_000, retry: false });
+  const mq = useQuery({ queryKey: ["fabric-map"], queryFn: ({ signal }) => api<FabricMapResp>("/api/fabric/map", signal), refetchInterval: 60_000, retry: false });
   const perSwitch = useMemo(() => {
     const n = (rows: { Switch: string }[] | undefined) => {
       const m = new Map<string, number>();
@@ -216,13 +218,36 @@ export function FabricList() {
   // The Zones column only helps when some switch's zones could not be read.
   const zonesCol = sw.some((s) => !s.ZonesRead) && sw.some((s) => s.ZonesRead);
   const mds = sw.length > 0;
+  // Everything the Fabric hub knows is wrong, per fabric, so the headline and the fabric cards never say "normal" while
+  // a switch fails its health checks or optics are weak (each part links to its page).
+  type Part = { n: number; text: string; one?: string; to: string; crit?: boolean };
+  const fabParts = (f: string): Part[] => {
+    const inF = (x: { Fabric: string }) => !f || x.Fabric === f;
+    const fq = f ? `?fabric=${f}` : "";
+    const hs = (sq.data?.Switches ?? []).filter(inF);
+    const hwBad = (mq.data?.Switches ?? []).filter((x) => inF(x) && x.FanBad + x.PowerBad + x.TempHot > 0).length;
+    const isl = (mq.data?.Links ?? []).filter((l) => inF(l) && l.Level !== "ok");
+    const portN = f ? sides.find((x) => x.Fabric === f)?.Problems ?? 0 : (h.ProblemsTotal ?? (h.Problems ?? []).length);
+    return [
+      { n: hs.filter((x) => x.State === "fail").length, text: "switches failing health", one: "switch failing health", to: `/switch-health?state=fail${f ? `&fabric=${f}` : ""}`, crit: true },
+      { n: hwBad, text: "switches with hardware faults", one: "switch with a hardware fault", to: "/switch-inventory?show=faults", crit: true },
+      { n: isl.length, text: "ISLs to look at", one: "ISL to look at", to: "/fabric-map?show=problems", crit: isl.some((l) => l.Level !== "warn") },
+      { n: portN, text: "problem ports", one: "problem port", to: `/fabric${f ? `?fabric=${f}` : ""}#h-pp` },
+      { n: (oq.data?.Ports ?? []).filter((o) => inF(o) && o.State !== "ok").length, text: "optics to look at", one: "optic to look at", to: `/optics${fq}` },
+      { n: (cq.data?.Ports ?? []).filter(inF).length, text: "congestion ports", one: "congestion port", to: `/congestion${fq}` },
+      { n: hs.filter((x) => x.State === "warn").length, text: "switch health warnings", one: "switch health warning", to: `/switch-health?state=warn${f ? `&fabric=${f}` : ""}` },
+    ].filter((x) => x.n > 0);
+  };
+  const allParts = mds ? fabParts("") : [];
+  const hbaOff = mds ? h.Symmetry.HBAsNotLoggedIn + h.Symmetry.HostsOneFabric : 0;
+  const partLinks = (ps: Part[]) => ps.map((x, i) => <Fragment key={x.text}>{i > 0 && " · "}<Link className={x.crit ? "crit" : "warn"} to={x.to}>{num(x.n)} {x.n === 1 ? x.one ?? x.text : x.text}</Link></Fragment>);
   // Configured but not read yet is not "not configured".
   const mdsNote = has(pr, ["MDS"]) ? "No MDS switch read yet." : "No MDS switch configured.";
   const ucsNote = has(pr, ["UCS"]) ? "No fabric interconnect read yet." : "No UCS domain configured.";
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Fabrics and zones<small title="CRC and TxWait over the last hour, load over the last 15 minutes">{!mds ? mdsNote.slice(0, -1).replace(/^No/, "no") : parts.length ? `ports: ${parts.join(" · ")}` : "every port normal"}</small></h1><Purpose /></div>
+        <div><h1>Fabrics and zones<small title={parts.length ? `ports: ${parts.join(" · ")}` : "CRC and TxWait over the last hour, load over the last 15 minutes"}>{!mds ? mdsNote.slice(0, -1).replace(/^No/, "no") : allParts.length || hbaOff ? <>{partLinks(allParts)}{hbaOff > 0 && <>{allParts.length > 0 && " · "}<Link className="crit" to="/checks?open=host_one_fabric">{num(hbaOff)} host{hbaOff === 1 ? "" : "s"} or HBAs on one fabric or offline</Link></>}</> : "switches, ISLs, ports and optics all normal"}</small></h1><Purpose /></div>
         {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">See congestion</Link></div>}
       </div>
       <StaleNote types={["mds"]} />
@@ -235,8 +260,13 @@ export function FabricList() {
           <section key={x.Fabric} className={`fz-card ${x.Fabric === "B" ? "fb" : "fa"}`} aria-label={`Fabric ${x.Fabric}`}>
             <div>
               <h2 title={x.Switches.length > 1 ? `${short(x.Switches[0])} to ${short(x.Switches[x.Switches.length - 1])}` : undefined}>Fabric {x.Fabric}<small>{x.Switches.length} switch{x.Switches.length === 1 ? "" : "es"}</small></h2>
-              <button type="button" className={`more ${x.Problems ? "warn" : ""}`} onClick={() => set({ fabric: x.Fabric, kind: "", page: 0 })}>{x.Problems ? `${num(x.Problems)} to look at` : "all normal"}</button>
+              {(() => {
+                const ps = fabParts(x.Fabric);
+                const n = ps.reduce((t, p) => t + p.n, 0);
+                return <button type="button" className={`more ${n ? (ps.some((p) => p.crit) ? "crit" : "warn") : ""}`} onClick={() => set({ fabric: x.Fabric, kind: "", page: 0 })} title={ps.map((p) => `${p.n} ${p.text}`).join(", ") || undefined}>{n ? `${num(n)} to look at` : "all normal"}</button>;
+              })()}
             </div>
+            {fabParts(x.Fabric).length > 0 && <div className="fz-why">{partLinks(fabParts(x.Fabric))}</div>}
             <SwitchChips names={x.Switches} look={(n) => lookOf(countsOf(h, n))} tone={(n) => swTone(countsOf(h, n), perSwitch.health.get(n)?.State)} />
             <div className="fz-facts fz-facts-line">
               <span><small>Ports used</small> <b>{num(x.PortsUsed)} / {num(x.Ports)}</b></span>
@@ -371,7 +401,7 @@ export function FabricList() {
           )}
         </section>
         <section className="pn">
-          <div className="ph"><h2>Fabric interconnects<span className="count">{num(byDomain.size)} domains</span></h2>{fis.length > 0 && <span className={weakN ? "warn" : "note"}>{weakN ? `${num(weakN)} with uplinks down` : "all uplinks up"}</span>}</div>
+          <div className="ph"><h2>Fabric interconnects<span className="count">{num(byDomain.size)} domains, all listed</span></h2>{fis.length > 0 && <span className={weakN ? "warn" : "note"}>{weakN ? `${num(weakN)} with uplinks down` : "all uplinks up"}</span>}</div>
           {fis.length === 0 ? <div className="pb muted">{ucsNote}</div> : (
             <div className="scroll fz-fis" tabIndex={0} aria-label="Fabric interconnects table">
               <table>
@@ -486,7 +516,7 @@ type FlowsBrief = { Switches: FlowSwitch[] | null; Off: number; Total: number; R
 
 // The switch page's tabs, in order; ?tab= holds the one open (none: Ports).
 // Config (the daily running-config diffs) and the change history are one tab: the history repeated the same diffs.
-const switchTabs: [string, string][] = [["ports", "Ports"], ["connected", "Connected"], ["isls", "ISLs"], ["optics", "Optics"], ["congestion", "Congestion"], ["flows", "SAN flows"], ["health", "Health"], ["log", "Log"], ["changes", "Changes"]];
+const switchTabs: [string, string][] = [["ports", "Ports"], ["connected", "Connected"], ["isls", "ISLs"], ["optics", "Optics"], ["congestion", "Congestion"], ["flows", "SAN flows"], ["health", "Health"], ["hardware", "Hardware"], ["log", "Log"], ["changes", "Changes"]];
 const checkTag: Record<string, [string, string]> = { fail: ["crit", "Fail"], warn: ["warn", "Warn"], pass: ["ok", "Pass"], unknown: ["info", "Not read"] };
 const checkRank: Record<string, number> = { fail: 0, warn: 1, unknown: 2, pass: 3 };
 const isISL = (p: SwitchPort) => ["E", "TE"].includes(p.Mode.toUpperCase()) || /^(san-)?port-channel/i.test(p.Port);
@@ -632,6 +662,8 @@ export function SwitchPage() {
   // Same query as the fabric page, so going from there to here costs nothing.
   const hq = useQuery(healthQ);
   const fab = useQuery(fabricQ());
+  // ISL far ends (show topology), shared with the Fabric map page.
+  const mq = useQuery({ queryKey: ["fabric-map"], queryFn: ({ signal }) => api<FabricMapResp>("/api/fabric/map", signal), staleTime: 60_000, retry: false });
   const fq = useQuery({
     queryKey: ["flowswitch", name],
     queryFn: ({ signal }) => api<FlowsBrief>(`/api/flows${qs({ switch: name, limit: 1 })}`, signal),
@@ -719,9 +751,14 @@ export function SwitchPage() {
   const isls = ports.filter(isISL);
   const islN = isls.filter((p) => !isUp(p.State) || bad(health.get(p.Port))).length + spreading.length;
   const slowFlows = fsw?.Available ? fq.data?.Off ?? 0 : 0;
-  // SANset reads no ISL peers (show topology): the far end is known only when the fabric has one other switch.
+  // ISL peers from show topology (fabric map); before they are read, the far end is known only when the fabric has one other switch.
   const peers = (fab.data?.Switches ?? []).filter((s) => s.Fabric === d.Fabric && s.Name !== d.Name);
-  const far = peers.length === 1 ? peers[0].Name : "";
+  const farMap = new Map<string, { sw: string; port: string }>();
+  for (const l of mq.data?.Links ?? []) {
+    if (l.A === d.Name) farMap.set(l.APort, { sw: l.B, port: l.BPort });
+    if (l.B === d.Name) farMap.set(l.BPort, { sw: l.A, port: l.APort });
+  }
+  const far = farMap.size ? "" : peers.length === 1 ? peers[0].Name : "";
   const connBad = ports.filter((p) => !isISL(p) && (p.Logins ?? []).length > 0 && ["errors", "down", "flap", "log"].includes(health.get(p.Port) ?? "")).length;
   const counts: Record<string, number> = { ports: toLook, connected: connBad, isls: islN, optics: opticN, congestion: cong.length, flows: slowFlows, health: healthN, log: lq.data?.RecentN ?? 0 };
   const portHref = (sw: string, p: string) => `/fabric/${enc(sw)}${qs({ tab: cur === "ports" ? "" : cur, port: p })}`;
@@ -820,8 +857,9 @@ export function SwitchPage() {
             q={connQ} grp={grp} set={(kv) => set(kv)} portHref={(p) => portHref(d.Name, p)} />}
 
           {cur === "isls" && <>
-            <IslTable sw={d.Name} list={d.PortChannels ?? []} known={d.PortChannelsKnown ?? false} isls={isls} state={(p) => health.get(p)} label={stateLabel} far={far} href={(p) => portHref(d.Name, p)} />
-            {isls.length > 0 && !far && peers.length > 1 && <p className="note fz-foot">SANset reads no ISL peers, so the far switch is one of the {num(peers.length)} other fabric {d.Fabric} switches: {peers.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<Link to={`/fabric/${enc(x.Name)}?tab=isls`}>{x.Name}</Link></Fragment>)}.</p>}
+            <IslTable sw={d.Name} list={d.PortChannels ?? []} known={d.PortChannelsKnown ?? false} isls={isls} state={(p) => health.get(p)} label={stateLabel} far={far} farOf={farMap.size ? (p) => farMap.get(p) : undefined} href={(p) => portHref(d.Name, p)} />
+            {isls.length > 0 && farMap.size > 0 && <p className="note fz-foot">Far ends from show topology. <Link to="/fabric-map">Fabric map</Link></p>}
+            {isls.length > 0 && !far && !farMap.size && peers.length > 1 && <p className="note fz-foot">SANset reads no ISL peers, so the far switch is one of the {num(peers.length)} other fabric {d.Fabric} switches: {peers.map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<Link to={`/fabric/${enc(x.Name)}?tab=isls`}>{x.Name}</Link></Fragment>)}.</p>}
             <div className="fz-sub pad"><h3>Congestion spreading<span className="count">{spreading.length ? num(spreading.length) : ""}</span></h3><span className="note">ISLs carrying congestion back to the senders, last 15 min{far ? <> · far end <Link to={`/fabric/${enc(far)}?tab=congestion`}>{far}</Link></> : ""}</span></div>
             {cq.isError ? <p className="note fz-foot">Congestion counters not available.</p>
               : spreading.length ? <CongestionTable rows={spreading} d={cq.data!} href={portHref} noSwitch />
@@ -862,6 +900,8 @@ export function SwitchPage() {
           )}
 
           {cur === "flows" && <SwitchFlows name={name} fsw={fsw} ready={!fq.isPending} />}
+
+          {cur === "hardware" && <SwitchHardware name={d.Name} />}
 
           {cur === "health" && (
             sq.isPending ? <Loading what="switch health" /> : sq.isError ? <div className="pb note">Switch health not available: {(sq.error as Error).message}</div>

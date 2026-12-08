@@ -87,3 +87,27 @@ export type ZoneDetail = ZoneRow & { List: ZoneMember[]; Shared: SharedZone[]; S
 export type EndDevice = DevLogin & DevWho & { WWPN: string; Alias: string; Zones: number };
 export type DevicesSummary = { Devices: number; Kinds: Record<string, number>; Fabrics: Record<string, number>; NotZoned: number; Switches: string[] };
 export type DevicesResp = { Rows: EndDevice[]; Total: number; Summary: DevicesSummary };
+// Fabric map, switch hardware and inventory (/api/fabric/map, /api/fabric/{switch}/hardware, /api/fabric/inventory; docs/fabric-map.md).
+export type MapSwitch = {
+  Name: string; Fabric: string; Site: string; Hostname: string; MgmtIP: string; Version: string; Model: string; Serial: string; Desc: string;
+  Ports: number; PortsUp: number; Logins: number; Hosts: number; Storage: number; FIs: number; ISLsRead: boolean; HWRead: boolean;
+  FanBad: number; PowerBad: number; TempHot: number; LicenceSoon: string;
+};
+export type MapLink = {
+  A: string; APort: string; B: string; BPort: string; Speed: string; State: string; BState: string; Members: number; MembersUp: number; VSAN: number; OneSided: boolean;
+  ASite: string; BSite: string; Fabric: string; RxBps: number; TxBps: number; Util: number; UtilPeak: number; CRC: number; TxWaitPct: number;
+  Level: "ok" | "warn" | "bad" | "down"; Why: string;
+};
+export type MapISL = { Switch: string; Port: string; State: string; Speed: string; PeerName: string; PeerIP: string; PeerPort: string; PeerDomain: number; Why: string };
+export type FabricMapResp = { Known: boolean; Switches: MapSwitch[]; Links: MapLink[]; Unmatched: MapISL[]; Metrics: boolean; UtilWarn: number; UtilBad: number; Errors?: string[] | null; At: string };
+export type HWItem = { name: string; desc?: string; pid?: string; serial?: string };
+export type EnvItem = { name: string; model?: string; status: string; ok: boolean };
+export type HWTemp = { module?: string; sensor: string; celsius: number; major?: number; minor?: number; status?: string };
+export type HWLicence = { feature: string; installed: boolean; count?: number; status?: string; expiry?: string };
+export type HWVsan = { id: number; name?: string; state?: string; oper?: string; interop?: string; lb?: string };
+export type Hardware = { at: string; items?: HWItem[]; fans?: EnvItem[]; power?: EnvItem[]; temps?: HWTemp[]; licenses?: HWLicence[]; vsans?: HWVsan[]; refused?: string[] };
+export type LicenceRow = HWLicence & { Switch: string; DaysLeft: number; Ends: boolean };
+export type PortUsage = { Total: number; Up: number; Free: number; ISL: number; Licensed: number; BySpeed: Record<string, number> | null };
+export type HardwareResp = MapSwitch & { HW: Hardware | null; Licences: LicenceRow[] | null; Ports: PortUsage };
+export type InventoryRow = MapSwitch & { Ports: PortUsage; Modules: number; Faults: string[] | null; LicenceEnd: LicenceRow | null };
+export type InventoryResp = { Rows: InventoryRow[]; Licences: LicenceRow[]; Models: Record<string, number>; Releases: Record<string, number>; Ports: PortUsage; HWRead: number };
