@@ -20,10 +20,11 @@ const (
 	FaultHarvestGap  = "harvest-gap"  // Harvest of the first ONTAP cluster is not pushed
 	FaultNXAPIReject = "nxapi-reject" // the first switch rejects "show zoneset active"
 	FaultThrottle    = "throttle"     // every fake source allows 2 calls a second and answers 429 (Retry-After 1) above it
+	FaultNXAPILarge  = "nxapi-large"  // MDS answers over 1 MB get 413 (as NX-API above 10 MB); chunk mode still works
 )
 
 // FaultModes lists every mode.
-var FaultModes = []string{FaultKupPartial, FaultEmptyList, FaultArrayBroken, FaultUCSEmpty, FaultHarvestGap, FaultNXAPIReject, FaultThrottle}
+var FaultModes = []string{FaultKupPartial, FaultEmptyList, FaultArrayBroken, FaultUCSEmpty, FaultHarvestGap, FaultNXAPIReject, FaultThrottle, FaultNXAPILarge}
 
 // SetFaults turns on the given modes (comma list). Unknown names are an error.
 func (e *Estate) SetFaults(list string) error {
