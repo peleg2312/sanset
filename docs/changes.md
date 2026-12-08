@@ -31,6 +31,7 @@ build's time, `At` the new one's.
 | powerflex | volume mapped / unmapped to SDCs, resized |
 | openshift | PVs created / deleted (grouped per cluster) |
 | ucs | vHBA moved to another FI or service profile; FC uplink state |
+| config | an MDS switch's running config changed from one daily copy to the next (docs/config-backup.md); Since/At are the two copies' read times |
 | problem | a problem SANset flags appeared or cleared (logged-out HBA, single fabric, ...) |
 | source | a vCenter export, switch, array, PowerFlex system, OpenShift cluster or UCS domain started or stopped reporting |
 
