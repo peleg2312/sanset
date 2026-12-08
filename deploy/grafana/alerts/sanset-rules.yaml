@@ -29,6 +29,15 @@ groups:
         annotations:
           description: The gap checker found missing samples it could not refill (docs/gaps.md).
           summary: '{{ $labels.source }} {{ $labels.instance }}: under 95% of expected samples stored'
+      - alert: SansetTopologyBuildFailing
+        expr: max(sanset_topology_build_failing) > 0
+        for: 15m
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: 'The pages keep the last good topology, which grows old: new VMs, LUNs and zoning changes do not show. The collector log says why (often a full data disk or an unreadable saved inventory).'
+          summary: SANset topology builds are failing
       - alert: SansetNoCollectorLeader
         expr: (max(sanset_collector_leader) or vector(0)) < 1
         for: 5m
