@@ -557,6 +557,14 @@ type LUNKey struct{ NAA, Array, Group string }
 // LUNKeys returns every LUN that matches the filter, in NAA order, with the
 // storage group its row shows. The API sorts these by that group's latency or IOPS.
 func (s *Snapshot) LUNKeys(ctx context.Context, f LUNFilter) ([]LUNKey, error) {
+	if lunIndexed(f) {
+		return s.lunKeysIndexed(ctx, f)
+	}
+	return s.lunKeysSQL(ctx, f)
+}
+
+// lunKeysSQL is LUNKeys through SQLite, for any filter.
+func (s *Snapshot) lunKeysSQL(ctx context.Context, f LUNFilter) ([]LUNKey, error) {
 	w, args, _, none := lunWhere(f)
 	if none {
 		return nil, nil
@@ -586,6 +594,14 @@ func (s *Snapshot) LUNOrder(ctx context.Context, f LUNFilter, sort string) ([]st
 	if col == "" {
 		return nil, fmt.Errorf("cannot order LUNs by %q", sort)
 	}
+	if lunIndexed(f) {
+		return s.lunOrderIndexed(ctx, f, sort)
+	}
+	return s.lunOrderSQL(ctx, f, sort, col)
+}
+
+// lunOrderSQL is LUNOrder through SQLite, for any filter.
+func (s *Snapshot) lunOrderSQL(ctx context.Context, f LUNFilter, sort, col string) ([]string, error) {
 	w, args, _, none := lunWhere(f)
 	if none {
 		return nil, nil
