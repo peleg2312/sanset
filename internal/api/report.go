@@ -999,7 +999,7 @@ func checksSection(in *reportIn) ReportSection {
 				seen = r.at.Local().Format("Jan 2 15:04")
 			}
 			tb.Rows = append(tb.Rows, []string{mark, cmp.Or(c.Title, r.f.Check), r.f.Object, r.f.Detail, seen})
-			tb.Links = append(tb.Links, "/checks?check="+url.QueryEscape(r.f.Check))
+			tb.Links = append(tb.Links, "/checks?open="+url.QueryEscape(r.f.Check))
 		}
 		sec.Tables = append(sec.Tables, tb)
 	}

@@ -2,7 +2,7 @@
 // fake versions of every source API, writes the kuparashit exports, and
 // writes a SANset config that points at the fakes. Development only.
 //
-//	sansim -dir /tmp/sansim [-scale full|small] [-day normal|bad] [-port 19000] [-fault kup-partial,empty-list,...] [-kup-shape a|b|c] [-kup-folder]
+//	sansim -dir /tmp/sansim [-scale full|2x|small] [-day normal|bad] [-port 19000] [-fault kup-partial,empty-list,...] [-kup-shape a|b|c] [-kup-folder]
 //	SIM_PW=x sanset collector -config /tmp/sansim/config.yaml
 //	sansim backfill [-vm URL]   # 28 days of normal history (backfill.go)
 //	sansim metrics-save|metrics-load  # keep and restore a warmed run's metrics (snapshot.go, scripts/fullscale.sh)
@@ -52,7 +52,7 @@ func main() {
 		return
 	}
 	dir := flag.String("dir", "/tmp/sansim", "output folder")
-	scale := flag.String("scale", "full", "full or small")
+	scale := flag.String("scale", "full", "full, 2x (twice the site) or small")
 	port := flag.Int("port", 19000, "first port")
 	vm := flag.String("vm", "http://127.0.0.1:8428", "VictoriaMetrics URL")
 	day := flag.String("day", "normal", "normal or bad (docs/simulation.md: bad day)")
@@ -68,9 +68,16 @@ func main() {
 	syslogTo := flag.String("syslog-to", "", "also send syslog lines (UDP, RFC 3164) to this address every minute, e.g. a VictoriaLogs listener 127.0.0.1:1514")
 	faults := flag.String("fault", "", "partial outages, comma list: "+strings.Join(sim.FaultModes, ", ")+" (docs/simulation.md)")
 	flag.Parse()
-	s := sim.Full
-	if *scale == "small" {
+	var s sim.Scale
+	switch *scale {
+	case "full":
+		s = sim.Full
+	case "2x":
+		s = sim.Double
+	case "small":
 		s = sim.Small
+	default:
+		log.Fatalf("-scale %q: want full, 2x or small", *scale)
 	}
 	t0 := time.Now()
 	e := sim.New(s, 1)

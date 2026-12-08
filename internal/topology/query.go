@@ -796,6 +796,9 @@ type PMVolume struct {
 	// Twins are the other arrays' devices with the same NAA (SRDF/Metro R2,
 	// a migration target), as "array/device".
 	Twins []string `json:",omitempty"`
+	// TwinGroups are each twin's storage groups ("array/device" -> groups):
+	// their SRDF and SnapVX hold a removal too.
+	TwinGroups map[string][]string `json:",omitempty"`
 }
 
 // PMMasking says who a device's storage groups are masked to, for the
@@ -856,6 +859,21 @@ FROM pmax_volumes m JOIN luns l ON l.id = m.lun_id WHERE l.naa = ? ORDER BY m.id
 	}
 	if v.Twins, err = s.strings(ctx, `SELECT m.array || '/' || m.dev_id FROM pmax_volumes m JOIN luns l ON l.id = m.lun_id
 WHERE l.naa = ? AND m.id != ? ORDER BY m.array, m.dev_id`, naa, id); err != nil {
+		return nil, err
+	}
+	err = s.each(ctx, `SELECT m.array || '/' || m.dev_id, g.sg FROM pmax_volumes m JOIN luns l ON l.id = m.lun_id
+JOIN pmax_vol_sgs g ON g.volume = m.id WHERE l.naa = ? AND m.id != ? ORDER BY 1, 2`, func(rs *sql.Rows) error {
+		var tw, sg string
+		if err := rs.Scan(&tw, &sg); err != nil {
+			return err
+		}
+		if v.TwinGroups == nil {
+			v.TwinGroups = map[string][]string{}
+		}
+		v.TwinGroups[tw] = append(v.TwinGroups[tw], sg)
+		return nil
+	}, naa, id)
+	if err != nil {
 		return nil, err
 	}
 	v.Masking, err = s.pmaxMasking(ctx, v.Array, v.StorageGroups)

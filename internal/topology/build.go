@@ -180,6 +180,10 @@ CREATE TABLE ontap_luns (
   id INTEGER PRIMARY KEY, cluster TEXT NOT NULL, svm TEXT NOT NULL, volume TEXT NOT NULL, name TEXT NOT NULL,
   node TEXT, serial TEXT, size_bytes INTEGER, lun_id INTEGER, UNIQUE (cluster, svm, volume, name));
 CREATE INDEX ontap_luns_lun ON ontap_luns(lun_id);
+-- linkTridentEconomy looks LUNs up by name and by volume once per Trident PV:
+-- without these the build scans every ONTAP LUN per PV (16 s at twice the site).
+CREATE INDEX ontap_luns_name ON ontap_luns(name);
+CREATE INDEX ontap_luns_volume ON ontap_luns(volume);
 -- NetApp ONTAP FC LIFs (array target ports), from Harvest's fc_lif_labels (schema 12).
 CREATE TABLE ontap_lifs (wwpn TEXT PRIMARY KEY, cluster TEXT NOT NULL, svm TEXT NOT NULL, name TEXT NOT NULL,
   home_node TEXT, home_port TEXT, state TEXT) WITHOUT ROWID;
@@ -1269,11 +1273,13 @@ func markOpenShiftUse(w *writer) {
 // and the PV's internalName is the LUN's name, not a FlexVol's, so
 // tridentLUNs finds nothing and the LUN looked unused (offered on Reclaim).
 // Trident names are unique (they carry the PV's UUID).
-func linkTridentEconomy(w *writer) {
-	w.exec(`UPDATE ocp_pvs SET lun_id = (SELECT n.lun_id FROM ontap_luns n WHERE n.name = ocp_pvs.ontap_volume AND n.lun_id IS NOT NULL ORDER BY n.id LIMIT 1)
+func linkTridentEconomy(w *writer) { w.exec(tridentEconomySQL) }
+
+// tridentEconomySQL runs two lookups per PV: by LUN name and by volume, each
+// on its own index (ontap_luns_name, ontap_luns_volume).
+const tridentEconomySQL = `UPDATE ocp_pvs SET lun_id = (SELECT n.lun_id FROM ontap_luns n WHERE n.name = ocp_pvs.ontap_volume AND n.lun_id IS NOT NULL ORDER BY n.id LIMIT 1)
 WHERE lun_id IS NULL AND ontap_volume IS NOT NULL AND COALESCE(protocol, '') != 'file'
-  AND NOT EXISTS (SELECT 1 FROM ontap_luns m WHERE m.volume = ocp_pvs.ontap_volume)`)
-}
+  AND NOT EXISTS (SELECT 1 FROM ontap_luns m WHERE m.volume = ocp_pvs.ontap_volume)`
 
 // tridentLUNs selects the ids of the ONTAP LUNs in a FlexVol a Trident block
 // PV names (ocp_pvs.ontap_volume). NFS PVs (protocol file) have no LUN.
