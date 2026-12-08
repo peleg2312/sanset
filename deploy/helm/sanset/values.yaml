@@ -74,6 +74,8 @@ config:
   #     key_file: /etc/sanset/secrets/ai-key
   #     model: claude-opus-5-5                      # the name your gateway knows
   #     ca_file: /etc/sanset/ca/corp-ca.pem
+  #   # How many of the pages' first answers the warm pass loads at once (default 3).
+  #   warm_parallel: 3
   api: {}
   sources: []
 
@@ -96,12 +98,17 @@ collector:
 api:
   # One per node (required anti-affinity): any node serves the UI.
   replicas: 3
-  # Two snapshots are open for 2 minutes after each swap (2 x 250 MB mapped
-  # plus SQLite caches). Memory request = limit; GOMAXPROCS and GOMEMLIMIT
-  # follow the limits.
+  # The api does the work so browsers do not: every page's first answer is
+  # precomputed and kept in memory (warm pass after each swap and every
+  # 5 minutes, api.warm_parallel at a time). Two snapshots are open for
+  # 2 minutes after each swap (2 x 250 MB mapped plus SQLite caches), plus
+  # the answer caches. Memory request = limit. GOMAXPROCS follows limits.cpu
+  # (8) and GOMEMLIMIT is 85% of limits.memory. Sized for 3 nodes of
+  # 16 vCPU / 32 GiB (docs/deploy.md "Layout on 3 nodes"): the busiest node
+  # asks 7.2 of 14 vCPU and 22 of 28 GiB.
   resources:
-    requests: {cpu: "1", memory: 3Gi}
-    limits: {cpu: "6", memory: 3Gi}
+    requests: {cpu: "3", memory: 6Gi}
+    limits: {cpu: "8", memory: 6Gi}
   # Local copy of the topology snapshot. emptyDir survives container
   # restarts, so a restarted container serves the last snapshot at once.
   snapshotSizeLimit: 10Gi

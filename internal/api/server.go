@@ -114,6 +114,8 @@ type Server struct {
 	srcMu       sync.Mutex
 	reportCache cache[*Report] // the daily report, per day and snapshot (10 minutes)
 	inner       http.Handler   // the routes without sign-in, for Warm
+	// WarmParallel is how many warm URLs load at once (0: 3). See warm.go.
+	WarmParallel int
 }
 
 // impactCacheMax bounds the impact cache: a whole-fabric answer lists every

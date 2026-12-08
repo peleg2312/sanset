@@ -45,6 +45,9 @@ type API struct {
 	Metrics      MetricsRead `yaml:"metrics"`       // optional credentials and CA for vmauth_url
 	Poll         Duration    `yaml:"poll"`          // default 30s
 	Auth         Auth        `yaml:"auth"`          // sign-in; empty ldap_urls = no sign-in (dev only)
+	// WarmParallel is how many of the pages' first answers the warm pass
+	// (after each topology swap and every 5 minutes) loads at once. 0 = 3.
+	WarmParallel int `yaml:"warm_parallel"`
 	// Owners name who owns each storage group on the Capacity page. Rules
 	// are tried in order; the first whose pattern matches wins. With no rule
 	// matching, the owner is whoever uses the group (vSphere cluster or
