@@ -5,7 +5,7 @@ import "./fabric.css";
 import { Purpose } from "../components/Purpose";
 import { has, usePresent } from "../components/present";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
-import { api, copyText, enc, postJSON, type AIStatus, type PlanCheck, type PlanResp } from "../api";
+import { api, copyText, enc, fmtTime, postJSON, type AIStatus, type PlanCheck, type PlanResp } from "../api";
 
 const verdictText: Record<PlanCheck["Verdict"], string> = { safe: "Safe", check: "Check", stop: "Stop", unknown: "Not checked" };
 
@@ -83,16 +83,40 @@ function Row({ c }: { c: PlanCheck }) {
   );
 }
 
+const planKey = "sanset.plan";
+type SavedPlan = { text: string; r: PlanResp; at?: number };
+function loadPlan(): SavedPlan | null {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(planKey) ?? "null") as SavedPlan | null;
+    return v && typeof v.text === "string" && v.r && Array.isArray(v.r.Summary) ? v : null;
+  } catch {
+    return null; // storage blocked or an old shape
+  }
+}
+function savePlan(v: SavedPlan) {
+  try {
+    sessionStorage.setItem(planKey, JSON.stringify(v));
+  } catch {
+    /* full or blocked: the answer just does not survive a reload */
+  }
+}
+
 /** Check a change: paste the plan as written, SANset checks every step against the SAN map. */
 export function ChangePage() {
   const present = usePresent();
   const st = useQuery({ queryKey: ["ai"], queryFn: ({ signal }) => api<AIStatus>("/api/ai", signal), staleTime: Infinity, retry: false });
-  const [text, setText] = useState("");
+  // The plan and its answer stay for this tab: opening a VM from the answer and coming Back (or a reload)
+  // shows them again instead of an empty box.
+  const [saved] = useState(loadPlan);
+  const [text, setText] = useState(saved?.text ?? "");
   const [copied, setCopied] = useState(false);
-  const check = useMutation({ mutationFn: (t: string) => postJSON<PlanResp>("/api/plan/check", { Text: t }) });
+  const check = useMutation({
+    mutationFn: (t: string) => postJSON<PlanResp>("/api/plan/check", { Text: t }),
+    onSuccess: (r, t) => savePlan({ text: t, r, at: Date.now() }),
+  });
   // The plan as checked, not as typed since: the notes follow the result on screen.
-  const checked = check.variables ?? "";
-  const r = check.data;
+  const checked = check.variables ?? saved?.text ?? "";
+  const r = check.isIdle ? saved?.r : check.data;
   const model = st.data?.Model;
   return (
     <>
@@ -139,6 +163,7 @@ export function ChangePage() {
             </div>
           </div>
           <div className="pb">
+            {check.isIdle && saved?.at && <p className="note">Checked at {fmtTime(new Date(saved.at).toISOString())}. Check the plan again for the map as it is now.</p>}
             {r.Note && <p className="note">{r.Note}</p>}
             <div className="plan-sum">{r.Summary.map((s) => <p key={s}>{s}</p>)}</div>
             <table className="plan-tbl">

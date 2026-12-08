@@ -157,6 +157,11 @@ links to it. ONTAP volumes with no LUN row (NAS) show as one line under the clus
 switch, switch port, PowerMax FA port, target WWPN, PowerFlex volume, NetApp SVM, volume and LUN, and PVC.
 NAAs are also indexed without `naa.`/`eui.` and WWPNs without colons. `place` says where the object lives
 (vCenter, array, cluster, fabric); hits show it, since names repeat. For the new kinds `ref` is the UI page.
+Words inside a name ("prd-sql-001" -> "sql", "001"; not short numbers) are indexed too, and PowerMax arrays by their
+short serial ("0020", "020"). Typed IDs in other tools' forms are matched as well: WWNs with dashes, dots or `0x`,
+and Linux multipath WWIDs ("3" + NAA). A name typed whole comes first, before longer names that start with it.
+The query is cut to 8 distinct terms and 256 bytes (FTS syntax in it is quoted, never run). The answer says `More`
+when there are more hits than asked; a datastore hit carries `Page`, its LUN's page.
 
 **When a key is missing**, the row is still written and an `issues` row says why:
 

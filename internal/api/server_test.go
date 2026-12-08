@@ -83,10 +83,17 @@ func TestEndpoints(t *testing.T) {
 	if get(t, h, "/api/hosts?vc=vc-a", &hosts); hosts.Total != 2 {
 		t.Errorf("hosts %+v", hosts)
 	}
-	var search struct{ Hits []topology.Hit }
+	var search struct {
+		Hits []topology.Hit
+		More bool
+	}
 	// The host, plus the VM that runs on it (search covers related names too).
-	if get(t, h, "/api/search?q=esx-b", &search); len(search.Hits) != 2 {
+	if get(t, h, "/api/search?q=esx-b", &search); len(search.Hits) != 2 || search.More {
 		t.Errorf("search %+v", search)
+	}
+	// One of two: the answer says there are more.
+	if get(t, h, "/api/search?q=esx-b&limit=1", &search); len(search.Hits) != 1 || !search.More {
+		t.Errorf("search limit=1 %+v", search)
 	}
 	var sum struct{ Summary topology.Summary }
 	if get(t, h, "/api/summary", &sum); sum.Summary.VMs != 5 {
