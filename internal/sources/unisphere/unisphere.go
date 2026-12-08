@@ -138,11 +138,16 @@ func keys(m map[string]json.RawMessage) string {
 
 // CategoryMetrics is the enhanced performance-categories answer.
 type CategoryMetrics struct {
-	ID              string `json:"id"`
-	MetricInstances []struct {
-		ID      string                       `json:"id"`
-		Metrics []map[string]json.RawMessage `json:"metrics"`
-	} `json:"metric_instances"`
+	ID              string           `json:"id"`
+	MetricInstances []metricInstance `json:"metric_instances"`
+	// keep, when set, drops every row field it rejects while the answer
+	// is decoded (catdecode.go); nil keeps every field.
+	keep func(string) bool
+}
+
+type metricInstance struct {
+	ID      string                       `json:"id"`
+	Metrics []map[string]json.RawMessage `json:"metrics"`
 }
 
 // Instances is how many components (storage groups, ports ...) reported.
@@ -182,13 +187,18 @@ func (c *Client) Category(ctx context.Context, array, category string) (Category
 // not KPIs. A server that answers 400 to the parameter is asked without it,
 // from then on (parsers treat absent metrics as absent).
 func (c *Client) category(ctx context.Context, array, category string, filters []string) (CategoryMetrics, error) {
+	return c.categoryKeep(ctx, array, category, filters, nil)
+}
+
+// categoryKeep is category, keeping only the row fields keep accepts (nil: all).
+func (c *Client) categoryKeep(ctx context.Context, array, category string, filters []string, keep func(string) bool) (CategoryMetrics, error) {
 	path := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/performance-categories/" + url.PathEscape(category)
 	q := url.Values{}
 	if len(filters) > 0 {
 		q.Set("filter", strings.Join(filters, ","))
 	}
 	ask := func(all bool) (CategoryMetrics, error) {
-		var m CategoryMetrics
+		m := CategoryMetrics{keep: keep}
 		v := q
 		if all {
 			v = url.Values{"metric_type": {"All"}}
