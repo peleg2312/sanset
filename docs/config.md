@@ -141,6 +141,8 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.ai.model` | `claude-opus-5-5` | The name your gateway knows. |
 | `api.ai.ca_file` | | CA of the gateway. |
 | `api.ai.insecure_skip_verify` | false | Lab only. |
+| `api.ai.off` | false | Every model call off; SANset gives its own answers ([docs/ai-guardrails.md](ai-guardrails.md)). |
+| `api.ai.disabled_features` | | Single features off: `ask`, `ask_tables`, `change_plan`, `alert_drafts`, `incident_titles`. |
 | `api.events` | off | Syslog events in VictoriaLogs ([docs/events.md](events.md)). |
 | `api.events.url` | **chart** with `victorialogs.enabled` | e.g. `http://sanset-vlogs:9428`. Empty: events off. |
 | `api.events.max_lines` | 20000 | Lines one read brings back. |
