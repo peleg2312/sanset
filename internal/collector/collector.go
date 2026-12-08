@@ -77,8 +77,8 @@ type Collector struct {
 	srcMu  sync.Mutex
 	srcs   []config.Source
 	names  map[string]bool // every configured source, disabled ones too (topology inputs)
-	reload chan struct{} // a new source list is waiting (capacity 1)
-	active []string      // names of the running source jobs
+	reload chan struct{}   // a new source list is waiting (capacity 1)
+	active []string        // names of the running source jobs
 
 	od ondemand // clients for on-demand reads (ondemand.go)
 
