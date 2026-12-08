@@ -177,6 +177,32 @@ http://{{ include "sanset.name" . }}-vmauth:8427
 {{- end }}
 {{- end -}}
 
+{{/* the brain's GitLab token Secret (key gitlab-token), "" = none (docs/brain.md) */}}
+{{- define "sanset.brainSecret" -}}
+{{- if .Values.brain.existingSecret -}}
+{{- .Values.brain.existingSecret -}}
+{{- else if .Values.brain.secret -}}
+{{- include "sanset.name" . }}-brain
+{{- end -}}
+{{- end -}}
+{{/* mounted read only at /etc/sanset/brain (brain.token_file's default); optional, so a missing Secret never blocks a pod */}}
+{{- define "sanset.brainMount" -}}
+{{- if include "sanset.brainSecret" . }}
+- {name: brain, mountPath: /etc/sanset/brain, readOnly: true}
+{{- end }}
+{{- end -}}
+{{- define "sanset.brainVolume" -}}
+{{- with include "sanset.brainSecret" . }}
+# No subPath: a token saved on Settings arrives in place within a minute.
+- name: brain
+  secret:
+    secretName: {{ . }}
+    optional: true
+    defaultMode: 0440
+    items: [{key: gitlab-token, path: gitlab-token}]
+{{- end }}
+{{- end -}}
+
 {{/* "true" when the api needs its own service account: the Settings screen or the upgrade status */}}
 {{- define "sanset.apiAccount" -}}
 {{- if or .Values.api.settings.enabled .Values.upgrade.enabled }}true{{ end -}}

@@ -239,3 +239,7 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .br-calm { margin: 0; color: var(--muted); font-size: 13.5px; }
 .br-pad { padding: 10px 16px; }
 .br-more { font-size: 12.5px; }
+/* Ask SANset: the team brain in use (links to Settings > Brain). */
+.ask-brain { align-self: flex-start; display: inline-block; margin-top: 4px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255,255,255,.55); font-size: 12.5px; color: var(--ink-2); text-decoration: none; }
+.ask-brain:hover { border-color: var(--ink); color: var(--ink); }
+.ask-wrap.fresh .ask-brain { align-self: center; }

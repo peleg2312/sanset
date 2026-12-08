@@ -30,7 +30,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 14
+const SchemaVersion = 15
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -122,7 +122,7 @@ CREATE TABLE pflex_pds (source TEXT NOT NULL, system TEXT NOT NULL, pd_id TEXT N
   PRIMARY KEY (source, pd_id)) WITHOUT ROWID;
 CREATE TABLE pflex_pools (source TEXT NOT NULL, system TEXT NOT NULL, pool_id TEXT NOT NULL, name TEXT NOT NULL, pd_id TEXT,
   spare_pct INTEGER NOT NULL, raw_bytes INTEGER NOT NULL, degraded_bytes INTEGER NOT NULL, rebuild_bps INTEGER NOT NULL,
-  health_read INTEGER NOT NULL, read_at TEXT NOT NULL, PRIMARY KEY (source, pool_id)) WITHOUT ROWID;
+  health_read INTEGER NOT NULL, read_at TEXT NOT NULL, scheme TEXT NOT NULL DEFAULT '', PRIMARY KEY (source, pool_id)) WITHOUT ROWID;
 CREATE TABLE pflex_sds (source TEXT NOT NULL, system TEXT NOT NULL, sds_id TEXT NOT NULL, name TEXT NOT NULL, pd_id TEXT,
   fault_set TEXT, state TEXT, mdm_conn TEXT, PRIMARY KEY (source, sds_id)) WITHOUT ROWID;
 -- Capacity each SDS gives each pool (sum of its disks; 0 = disk sizes not reported).
@@ -1186,8 +1186,8 @@ func buildPowerFlexNodes(w *writer, inv *powerflex.Inventory) {
 		if h := p.Health; h != nil {
 			raw, deg, reb, read = h.RawBytes, h.DegradedBytes, h.RebuildBps, 1
 		}
-		w.exec("INSERT OR IGNORE INTO pflex_pools(source,system,pool_id,name,pd_id,spare_pct,raw_bytes,degraded_bytes,rebuild_bps,health_read,read_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-			inv.Name, inv.System, p.ID, p.Name, p.PDID, p.SparePct, raw, deg, reb, read, at)
+		w.exec("INSERT OR IGNORE INTO pflex_pools(source,system,pool_id,name,pd_id,spare_pct,raw_bytes,degraded_bytes,rebuild_bps,health_read,read_at,scheme) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+			inv.Name, inv.System, p.ID, p.Name, p.PDID, p.SparePct, raw, deg, reb, read, at, p.Scheme)
 	}
 	for _, s := range inv.SDSs {
 		w.exec("INSERT OR IGNORE INTO pflex_sds(source,system,sds_id,name,pd_id,fault_set,state,mdm_conn) VALUES(?,?,?,?,?,?,?,?)",

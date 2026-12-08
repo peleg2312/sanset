@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -77,7 +78,18 @@ func (s *Server) aiRoutes(mux *http.ServeMux) {
 		if s.AI != nil && s.AI.Model != nil {
 			model = s.AI.Model.Name()
 		}
-		writeJSON(w, map[string]any{"Model": model, "Examples": askExamplesFor(s.presentOrAll())})
+		pr := s.presentOrAll()
+		ex := askExamplesFor(pr)
+		out := map[string]any{"Model": model, "Examples": ex}
+		if s.brainReady() {
+			b := s.brainBundle()
+			out["Brain"] = map[string]any{"Name": b.Name, "Project": b.Project, "Commit": b.Commit, "Skills": b.Count("skill"),
+				"Notes": b.Count("knowledge") + b.Count("rules"), "Servers": s.brainRuntime().UsableServers()}
+			if pr.MDS {
+				out["Examples"] = append(slices.Clone(ex), "What did we learn about slow drain on fabric B?")
+			}
+		}
+		writeJSON(w, out)
 	})
 	mux.HandleFunc("POST /api/ai/ask", s.aiAsk)
 }
@@ -199,7 +211,7 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 		in.History = in.History[len(in.History)-10:]
 	}
 	run := func(ctx context.Context, name string, a map[string]any) (string, bool) {
-		text, isErr, err := s.RunTool(ctx, name, a)
+		text, isErr, err := s.runAITool(ctx, name, a)
 		countCall("assistant", name, isErr || err != nil)
 		if err != nil {
 			return "SANset could not answer: " + err.Error(), true
@@ -227,7 +239,7 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	turns = append(turns, ChatTurn{"user", in.Question})
 	t0 := time.Now()
-	ans, steps, err := s.AI.Model.Agent(ctx, askSystem, turns, toolList, run)
+	ans, steps, err := s.AI.Model.Agent(ctx, askSystem+s.brainPrompt(), turns, s.aiTools(), run)
 	slog.Info("ai ask", "steps", len(steps), "ms", time.Since(t0).Milliseconds(), "err", err)
 	if err != nil {
 		out := s.askPlain(ctx, in.Question, run)
@@ -313,6 +325,8 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 		text, isErr := run(ctx, "morning_brief", map[string]any{})
 		out.Steps = append(out.Steps, Step{Tool: "morning_brief", Args: map[string]any{}, Error: isErr})
 		out.Answer = text
+	case s.brainReady() && has("runbook", "our notes", "team notes", "we learn", "we learned", "past incident", "incidents", "brain", "skill", "how do we", "playbook", "our rule"):
+		out.Answer = s.brainPlain(ctx, q, &out)
 	case !whatIf && has("fabric", "switch", "mds", "congest", "slow drain", "flap", " isl", " port"):
 		out.Answer = fabricPlain(call)
 	case !whatIf && hit.Ref == "" && has("wrong", "problem", "issue", "broken", "attention", "going on", "status"):

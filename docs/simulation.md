@@ -138,6 +138,10 @@ stays fast when most of what it shows is a problem (`internal/sim/badday.go`):
 - About 2% of host switch ports slow drain (TxWait ~30%, credit loss, timeout
   discards, Tx credit zero); about 1% of host HBAs flap (logged in every other 5 minutes).
 - One PowerFlex system in four rebuilding (rebuild traffic, slow volumes and SDS disks).
+
+`-pflex-gen2 some` (or `all`) makes one PowerFlex system in three (pflex-03, -06, ...) answer like 5.x:
+`genType` "EC", storage nodes, device groups, NVMe/TCP hosts, `querySelectedStatistics` refused, numbers from
+`/dtapi/rest/v1/metrics/query` (docs/powerflex.md, "PowerFlex 5.x"). Same volumes and load as the Gen1 systems.
 - One ONTAP cluster in three with a hot aggregate: slow LUNs, busy disk delay
   center, FC target ports near full (the fake Harvest exporters now also serve
   RestPerf numbers: LUN latency and ops, delay centers, fcp, headroom).
@@ -157,6 +161,34 @@ that each open a page (all its API calls at once, as the UI does), pause about a
 second, and open the next; VM and device pages favour the slow VMs. It prints
 p50/p95/p99/max per endpoint. Run the API with `SANSET_PPROF=127.0.0.1:6062` to
 profile it under load (`go tool pprof http://127.0.0.1:6062/debug/pprof/profile?seconds=30`).
+
+## Brain (fake GitLab and MCP servers)
+
+sansim also serves the storage team's brain (docs/brain.md), on the ports after
+the Harvest exporters (`-scale full`: GitLab on 19063, MCP servers on 19064-19066):
+
+- **GitLab** (HTTPS, the same self-signed `ca.pem`): project `storage/brain-san`,
+  branch `main`, the sample `paas-brain-san` repository (`internal/brain/sample`:
+  plugin, skills, agents, hooks, team.json, knowledge/, rules/). Token
+  `sim-gitlab-token-0123456789` (PRIVATE-TOKEN or Bearer), written to
+  `<dir>/brain-gitlab-token`; a wrong token gets 401. It answers the branch head
+  and the archive of that commit only.
+- **MCP servers** (plain HTTP, Streamable HTTP with sessions, bearer token):
+  `powermax` (`sim-powermax-token-0123456789`), `mds` (`sim-mds-token-0123456789abcd`)
+  and `docs-search` (`sim-docs-token-0123456789abc`), on the three ports after
+  GitLab. The repository's `.mcp.json` points at them; its `docs-local` (stdio),
+  `ontap` (placeholder) and `sanset` (SANset itself) entries stay as on site and
+  are not used.
+
+The config gets `brain: {gitlab_url, project, ref, token_file, ca_file}`. The
+meter counts them as `gitlab-brain`, `brain-powermax`, `brain-mds`, `brain-docs-search`.
+
+Each fake MCP server also offers write tools that SANset must never call:
+powermax `delete_volume` (no read-only hint) and `set_host_flags` (marked
+read-only by mistake), mds `run_command`. `FakeMCP.CallCount` stays 0 for them
+in the tests; `sanset probe brain -config <dir>/config.yaml` lists them as hidden.
+`TestBrainEndToEnd` (cmd/sansim) runs GitLab -> collector sync -> api replica ->
+MCP calls and checks the budget under 50 parallel calls and the pause after a 429.
 
 ## Counting calls per source (`-meter`)
 

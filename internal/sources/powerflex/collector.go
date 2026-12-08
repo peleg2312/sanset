@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -47,6 +46,9 @@ type SDC struct {
 	GUID  string `json:"sdcGuid"`
 	OS    string `json:"osType"`
 	State string `json:"mdmConnectionState"`
+	// HostType is SdcHost or NVMeHost (4.5+); NQN is an NVMe/TCP host's name.
+	HostType string `json:"hostType,omitempty"`
+	NQN      string `json:"nqn,omitempty"`
 }
 
 // Pool is one storage pool.
@@ -56,6 +58,8 @@ type Pool struct {
 	PDID string `json:"protectionDomainId,omitempty"`
 	// SparePct is the share of raw capacity held back to rebuild a lost SDS (0 = not reported).
 	SparePct int `json:"sparePercentage,omitempty"`
+	// Scheme is a 5.x (Gen2) pool's erasure coding, such as TwoPlusTwo; "" on 3.x and 4.x (2-copy mirror).
+	Scheme string `json:"protectionScheme,omitempty"`
 	// Health at inventory time (one statistics call, best effort): nil = not read.
 	Health *PoolHealth `json:"health,omitempty"`
 }
@@ -76,10 +80,12 @@ type ProtectionDomain struct {
 
 // Inventory is what the topology needs from one system; saved hourly as JSON.
 type Inventory struct {
-	Name      string    `json:"name"` // source name
-	SystemID  string    `json:"system_id"`
-	System    string    `json:"system"` // system name
-	Version   string    `json:"version"`
+	Name     string `json:"name"` // source name
+	SystemID string `json:"system_id"`
+	System   string `json:"system"` // system name
+	Version  string `json:"version"`
+	// Gen2: a PowerFlex 5.x (erasure-coded) system, read through /dtapi metrics.
+	Gen2      bool      `json:"gen2,omitempty"`
 	Collected time.Time `json:"collected"`
 	Pools     []Pool    `json:"pools"`
 	Volumes   []Volume  `json:"volumes"`
@@ -167,9 +173,6 @@ func (inv *Inventory) DeviceIDs(volID string) []string {
 	return []string{"eui." + s + v, "eui." + v + s}
 }
 
-// ErrGen2 is returned for a PowerFlex 5.x (Gen2) system.
-var ErrGen2 = errors.New("PowerFlex 5.x (Gen2) not supported yet: metrics moved to /dtapi")
-
 var versionRe = regexp.MustCompile(`R(\d+)_\d+|(?:^|[^\d.])(\d+)\.\d+`)
 
 // major reads the major version from systemVersionName, such as
@@ -185,37 +188,50 @@ func major(v string) int {
 
 // ReadInventory reads system, pools, volumes and SDCs (4 GET calls), then the
 // space each VTree holds (1 statistics call), SDSs, devices, protection domains and pool health (4 more, best effort).
+// A 5.x (Gen2) system reads storage nodes instead of SDSs and its numbers from /dtapi (gen2.go).
 func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, error) {
 	inv := &Inventory{Name: c.src.Name, Collected: now}
 	var systems []struct {
-		ID      string `json:"id"`
-		Name    string `json:"name"`
-		Version string `json:"systemVersionName"`
+		ID         string `json:"id"`
+		Name       string `json:"name"`
+		Version    string `json:"systemVersionName"`
+		GenType    string `json:"genType"`
+		MDMCluster struct {
+			Master struct {
+				VersionInfo string `json:"versionInfo"`
+			} `json:"master"`
+		} `json:"mdmCluster"`
 	}
 	if err := c.get(ctx, "/api/types/System/instances", &systems); err != nil {
-		var se *httpx.StatusError
-		if errors.As(err, &se) && se.Code == http.StatusNotFound {
-			return nil, fmt.Errorf("%w (no /api/types/System: if this is PowerFlex 5.x (Gen2), it is not supported yet: metrics moved to /dtapi)", err)
-		}
 		return nil, err
-	}
-	for _, s := range systems {
-		if major(s.Version) >= 5 {
-			return nil, fmt.Errorf("%w (system %s reports %q)", ErrGen2, s.ID, s.Version)
-		}
 	}
 	if len(systems) != 1 {
 		return nil, fmt.Errorf("powerflex: gateway reports %d systems, want 1 (one source per system)", len(systems))
 	}
-	inv.SystemID, inv.System, inv.Version = systems[0].ID, systems[0].Name, systems[0].Version
+	s0 := systems[0]
+	inv.SystemID, inv.System, inv.Version = s0.ID, s0.Name, cmpOr(s0.Version, s0.MDMCluster.Master.VersionInfo)
+	inv.Gen2 = isGen2(s0.GenType, s0.MDMCluster.Master.VersionInfo, s0.Version)
+	c.mu.Lock()
+	c.gen2 = inv.Gen2
+	c.mu.Unlock()
 	if inv.System == "" {
 		// A system with no name: its id, so the "system" label and the
 		// topology still tell it from the other systems (volume and pool
 		// names repeat across systems and are keyed by system everywhere).
-		inv.System = systems[0].ID
+		inv.System = s0.ID
 	}
-	if err := c.get(ctx, "/api/types/StoragePool/instances", &inv.Pools); err != nil {
+	var pools []gen2Pool
+	if err := c.get(ctx, "/api/types/StoragePool/instances", &pools); err != nil {
 		return nil, err
+	}
+	poolsOfGroup, states, rawKb := map[string][]string{}, map[string]string{}, map[string]int64{}
+	for _, p := range pools {
+		inv.Pools = append(inv.Pools, p.Pool)
+		if p.DeviceGroup != "" {
+			poolsOfGroup[p.DeviceGroup] = append(poolsOfGroup[p.DeviceGroup], p.ID)
+		}
+		states[p.ID] = p.Health
+		rawKb[p.ID] = int64(max(p.RawGB, p.RawGb) * 1024 * 1024)
 	}
 	var vols []struct {
 		Volume
@@ -236,26 +252,39 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		inv.Volumes = append(inv.Volumes, vol)
 	}
 	sort.Slice(inv.Volumes, func(i, j int) bool { return inv.Volumes[i].ID < inv.Volumes[j].ID })
-	c.readAllocated(ctx, inv.Volumes) // best effort: without it Reclaim shows provisioned size only
+	// Best effort: without it Reclaim shows provisioned size only.
+	if inv.Gen2 {
+		c.readGen2Space(ctx, inv.Volumes, 2000)
+	} else {
+		c.readAllocated(ctx, inv.Volumes)
+	}
 	if err := c.get(ctx, "/api/types/Sdc/instances", &inv.SDCs); err != nil {
 		return nil, err
 	}
 	sort.Slice(inv.SDCs, func(i, j int) bool { return inv.SDCs[i].ID < inv.SDCs[j].ID })
 	sort.Slice(inv.Pools, func(i, j int) bool { return inv.Pools[i].ID < inv.Pools[j].ID })
 	// Best effort: without them only the per-disk latency check is lost.
-	var devs []Device
-	var sdss []SDS
-	if c.get(ctx, "/api/types/Sds/instances", &sdss) == nil && c.get(ctx, "/api/types/Device/instances", &devs) == nil {
-		sort.Slice(devs, func(i, j int) bool { return devs[i].ID < devs[j].ID })
-		sort.Slice(sdss, func(i, j int) bool { return sdss[i].ID < sdss[j].ID })
-		inv.Devices, inv.SDSs = devs, sdss
+	if inv.Gen2 {
+		c.readGen2Nodes(ctx, inv, poolsOfGroup)
+	} else {
+		var devs []Device
+		var sdss []SDS
+		if c.get(ctx, "/api/types/Sds/instances", &sdss) == nil && c.get(ctx, "/api/types/Device/instances", &devs) == nil {
+			sort.Slice(devs, func(i, j int) bool { return devs[i].ID < devs[j].ID })
+			sort.Slice(sdss, func(i, j int) bool { return sdss[i].ID < sdss[j].ID })
+			inv.Devices, inv.SDSs = devs, sdss
+		}
 	}
 	var pds []ProtectionDomain
 	if c.get(ctx, "/api/types/ProtectionDomain/instances", &pds) == nil {
 		sort.Slice(pds, func(i, j int) bool { return pds[i].ID < pds[j].ID })
 		inv.PDs = pds
 	}
-	c.readPoolHealth(ctx, inv.Pools)
+	if inv.Gen2 {
+		c.readGen2PoolHealth(ctx, inv, states, rawKb)
+	} else {
+		c.readPoolHealth(ctx, inv.Pools)
+	}
 	return inv, nil
 }
 
@@ -479,7 +508,7 @@ func loadFile(p string) *Inventory {
 
 // Result of one cycle.
 type Result struct {
-	Samples   []metrics.Sample // stamped with collection time: the gateway keeps no history
+	Samples   []metrics.Sample // 3.x/4.x: collection time (the gateway keeps no history); 5.x: the /dtapi timestamp
 	State     []metrics.Sample
 	Pull      metrics.PullResult
 	Inventory *Inventory // set when a changed inventory was read
@@ -527,6 +556,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		poolIDs[i] = p.ID
 	}
 	got := Stats{"Volume": {}, "StoragePool": {}}
+	// at: the samples' time. Gen1 keeps no history (collection time); 5.x
+	// answers carry the source timestamp (no-gap rule 2).
+	at := now
+	var srcAt time.Time
 	fetch := func(vols, pools []string) {
 		for i := 0; i == 0 || i < len(vols); i += col.Batch {
 			end := min(i+col.Batch, len(vols))
@@ -534,10 +567,17 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			if i > 0 {
 				p = nil
 			}
-			st, err := col.c.QueryStats(ctx, vols[i:end], p)
+			var st Stats
+			var err error
+			if inv.Gen2 {
+				var t time.Time
+				st, t, err = col.c.gen2Stats(ctx, vols[i:end], p)
+				srcAt = later(srcAt, t)
+			} else {
+				st, err = col.c.QueryStats(ctx, vols[i:end], p)
+			}
 			if err != nil {
 				errs = append(errs, err)
-				continue
 			}
 			for typ, m := range st {
 				if got[typ] == nil {
@@ -549,7 +589,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 		}
 	}
+	nErr := len(errs)
 	fetch(volIDs, poolIDs)
+	// Upgraded to 5.x since the last inventory: the old statistics call now
+	// refuses EC objects. Read the inventory again next cycle instead of in
+	// up to an hour, so the gap is one cycle.
+	if !inv.Gen2 && upgradedToGen2(errs[nErr:]) {
+		col.invAt = time.Time{}
+	}
 	// No-gap rule 4: re-fetch volumes that did not answer, once.
 	var missing []string
 	for _, id := range volIDs {
@@ -561,7 +608,11 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		fetch(missing, nil)
 	}
 	// Disk latency: best effort, one call per batch; a refusal only loses that check.
-	if len(inv.Devices) > 0 {
+	if len(inv.Devices) > 0 && inv.Gen2 {
+		if st, err := col.c.gen2DeviceStats(ctx, inv); err == nil {
+			got["Device"] = st["Device"]
+		}
+	} else if len(inv.Devices) > 0 {
 		got["Device"] = map[string]map[string]json.RawMessage{}
 		for i := 0; i < len(inv.Devices); i += col.Batch {
 			end := min(i+col.Batch, len(inv.Devices))
@@ -578,7 +629,11 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			}
 		}
 	}
-	r.Samples = Samples(inv, got, now)
+	// A source time in the future or over 15 minutes old is a clock problem: use ours.
+	if !srcAt.IsZero() && !srcAt.After(now.Add(time.Minute)) && now.Sub(srcAt) < 15*time.Minute {
+		at = srcAt
+	}
+	r.Samples = Samples(inv, got, at)
 	recv := 0
 	for _, id := range volIDs {
 		if got["Volume"][id] != nil {
@@ -601,6 +656,17 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		metrics.NewSample("sanset_powerflex_volumes", float64(len(inv.Volumes)), now, base...),
 		metrics.NewSample("sanset_powerflex_sdcs", float64(len(inv.SDCs)), now, base...))
 	return col.finish(r, t0, c0, errors.Join(errs...))
+}
+
+// upgradedToGen2 says whether a statistics error is a 5.x gateway refusing
+// the Gen1 call for an EC object ("... has GenType EC, which is not supported by this API").
+func upgradedToGen2(errs []error) bool {
+	for _, err := range errs {
+		if err != nil && strings.Contains(err.Error(), "GenType EC") {
+			return true
+		}
+	}
+	return false
 }
 
 func (col *Collector) finish(r Result, t0 time.Time, c0 httpx.Stats, err error) (Result, error) {
@@ -835,8 +901,17 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	rec.R.Objects = res.Pull.Objects
 	rec.R.Note("samples", strconv.Itoa(len(res.Samples)))
 	c.mu.Lock()
-	rec.R.Note("statistics query", map[bool]string{false: "bulk", true: "per-type"}[c.perType])
+	if inv.Gen2 {
+		rec.R.Note("statistics query", "5.x /dtapi metrics")
+	} else {
+		rec.R.Note("statistics query", map[bool]string{false: "bulk", true: "per-type"}[c.perType])
+	}
 	c.mu.Unlock()
+	rec.R.Note("generation", map[bool]string{false: "Gen1 (3.x/4.x)", true: "Gen2 (5.x, erasure coding)"}[inv.Gen2])
+	if inv.Gen2 {
+		c.probeGen2(ctx, rec, inv)
+		return rec.Finish(err)
+	}
 	c.probeNetCapacity(ctx, rec, inv)
 	return rec.Finish(err)
 }

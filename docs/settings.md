@@ -11,6 +11,7 @@ how it judges what it reads.
 | Capacity owners | The owner rules of the Capacity page, with a box to try a name | Within a minute |
 | Sign-in | AD URLs, domain, allowed group, admin group, base DN, CA file or no certificate check, StartTLS or plain LDAP. Save needs a test sign-in by a new admin (docs/signin.md) | Within a minute, no restart |
 | AI gateway | Gateway URL, model, key header, certificate check. No key is fine (the key file, if any, stays in config.yaml) | After the api pods restart |
+| Brain | The team brain's GitLab repository (URL, project, branch, plugin and notes folders, CA), the read-only GitLab token (kept in the `<release>-brain` Secret, never here), Test, Sync now, what was found, and each brain MCP server on or off with its call budget (docs/brain.md) | Live, within a minute |
 | Metrics database | External VictoriaMetrics URL (empty = built-in). Harvest: its own database (default), its exporters, or SANset's database | Live, within a minute |
 | System | Version and upgrades: installed and previous version, upload an upgrade file and watch its steps, roll back, the last 30 upgrades (admins). Read only below it: session length, metrics URLs, topology source, MCP, where settings are saved | Upgrades: at once, no downtime. The rest: in Helm values |
 | History | The last 30 changes, who and what | |
@@ -80,7 +81,7 @@ changes stay in the tab.
 ## Where changes go
 
 Changes are an overlay on top of config.yaml: a section saved on the screen
-(sources, owners, thresholds, ai, auth, metrics) replaces the same section of config.yaml;
+(sources, owners, thresholds, ai, auth, metrics, brain) replaces the same section of config.yaml;
 "Back to config.yaml" drops it again. In Kubernetes the overlay is the
 ConfigMap `<release>-settings` (key `settings.yaml`):
 

@@ -35,7 +35,7 @@ re-login. GET only, plus POST to login and `/api/instances/querySelectedStatisti
 
 - Hourly, best effort: `Sds` (protection domain, fault set, state), `Device` (`maxCapacityInKb`),
   `ProtectionDomain` and one pool statistics call (degraded, failed, rebuild traffic, raw size).
-  Kept in `pflex_pds`, `pflex_pools`, `pflex_sds`, `pflex_sds_pools` (schema 12).
+  Kept in `pflex_pds`, `pflex_pools`, `pflex_sds`, `pflex_sds_pools` (schema 12; pool `scheme` for 5.x since schema 15).
 - Data is mirrored on 2 SDSs of one protection domain (2 fault sets when used).
   One SDS down is **survivable**: one copy stays, a rebuild starts and slows I/O. Never "safe".
 - **Check first**, with the reason, when: the domain is not Active; it has fewer than 3 SDSs
@@ -51,6 +51,62 @@ re-login. GET only, plus POST to login and `/api/instances/querySelectedStatisti
   Two SDSs of one domain in one step, or in steps run in one window: lose access.
   Steps one after another on one domain: wait for the rebuild to finish between them (docs/ai.md section 3).
 
+## PowerFlex 5.x (Gen2)
+
+PowerFlex 5.x moved to erasure-coded pools ("EC", protection schemes such as `TwoPlusTwo`,
+`EightPlusTwo`) and a new metrics API. SANset reads 5.x systems next to 3.6 and 4.6 ones;
+nothing to configure. Sources: Dell's own clients (PyPowerFlex 2.x `objects/gen2`, goscaleio
+`GetMetrics`, csi-powerflex `PowerFlexGen2`, the Ansible `storagepool_v2` sample answer).
+
+- **Which generation**: per system, from `/api/types/System/instances`: `genType` "EC", or a 5.x
+  `mdmCluster.master.versionInfo` / `systemVersionName`. Not from `/api/version`: a 4.5
+  system behind a 5.x PowerFlex Manager reports API 5.x and is still Gen1 (PyPowerFlex does the same).
+- **Login**: same as 4.x (`POST /rest/auth/login`, bearer token). The read-only account is the same.
+- **Inventory** (hourly): `System`, `StoragePool` (adds `deviceGroupId`, `protectionScheme`,
+  `spHealthState`, `rawSizeGB`), `Volume` (`mappedSdcInfo`, now also NVMe/TCP hosts with
+  `hostType` "NVMeHost"), `Sdc` (SDCs and NVMe hosts, with `nqn`), `Node` (storage nodes, in
+  place of `Sds`), `Device` (`nodeId`, `deviceGroupId`), `ProtectionDomain`. 7 GETs, plus one
+  metrics call for pool capacity and one per 2,000 volumes for `logical_used` (Reclaim's allocated space;
+  per volume, so no VTree rule).
+- **Numbers** (every 5 minutes): `POST /dtapi/rest/v1/metrics/query`, one per resource type
+  and batch: `{"resource_type": "volume", "ids": [...], "metrics": [...]}`. The answer is
+  `{"timestamps": ["2025-08-25T05:24:06Z"], "resources": [{"id", "metrics": [{"name", "values"}]}]}`;
+  values are numbers or numeric strings. Per cycle on a 300-volume system: volume, pool,
+  pool activity and storage node = 4 calls (Gen1: 2).
+  - volume: `host_{read,write}_{iops,bandwidth}`, `avg_host_{read,write}_latency`
+  - storage_pool: `physical_{total,used,free}`, `raw_used`, `logical_used`
+  - storage_pool, own call: `host_{read,write}_iops`, `rebuild_bandwidth`, `rebalance_bandwidth`.
+    These names are a guess (Dell publishes no list). A 400 stops asking them; pool state still works.
+  - storage_node: `avg_device_{read,write}_latency` (per node, not per disk: each disk gets its node's value)
+- The answers are turned into the Gen1 shape, so the metric names, the Capacity page, the
+  diagnosis and the impact page are the same for both generations:
+  usable used = `physical_used`, usable total = used + `physical_free`, allocatable = `physical_free`,
+  raw used = `raw_used`. A node shows where an SDS would (`sds` label).
+- **Sample time** is the answer's timestamp (no-gap rule 2), unless it is more than 15 minutes
+  old or in the future. Like Gen1, a missed cycle cannot be refilled.
+- **Pool health**: `spHealthState`. Anything but "Protected" counts the pool's `logical_used`
+  as not fully protected (so the impact page says "check first"); a state with "rebuild" in it
+  counts as a rebuild running.
+- **Node down impact**: counted like the 2-copy mirror (one node down survivable, two of one
+  domain lose access). For erasure coding this is on the safe side.
+- **Units** SANset assumes: bandwidth KB/s (Dell's CSI exports `host_*_bandwidth` as kbps),
+  latency microseconds, capacity bytes. The probe checks the capacity unit against the pool's
+  `physicalSizeGB` and prints a latency sample to compare with PowerFlex Manager.
+- `querySelectedStatistics` and `VTree` are never asked on 5.x (they refuse EC objects).
+
+**Upgrading the site to 5.x** (no 5.x system yet as of 2026-12-08; this support is ready ahead of the upgrade):
+- Nothing to change in SANset. Each system is read by its own version, so a mix of 3.6, 4.6 and 5.x
+  works during the upgrade, one system at a time.
+- A system upgraded while SANset runs: the next 5-minute cycle sees the old statistics call refused
+  ("GenType EC") and reads the inventory again, so that system misses about one cycle of numbers, not an hour.
+  While the gateway or MDM restarts, the last good inventory stays (as for any outage).
+- After the first system is on 5.x, run `sanset probe -source <that system>` and read the `5.x ...` checks
+  (metric names, units, pool activity names, NVMe/TCP hosts). Put the result in docs/probe-results.md.
+  These checks cannot run before: no 5.x system answers them.
+
+Simulator: `sansim -pflex-gen2 some` makes one PowerFlex system in three answer like 5.x
+(pflex-03, -06, ...; pflex-03 and pflex-15 rebuild on a bad day), `-pflex-gen2 all` every one.
+
 ## Assumptions to check on site (`sanset probe -source pflex-dc1`)
 
 `sanset probe` checks each of these keys in its field check table (found / empty / MISSING). See docs/site-day.md.
@@ -64,3 +120,8 @@ The probe also asks pool `netCapacityInUseInKb` / `netUnusedCapacityInKb` and VT
 | `Sds` has `protectionDomainId`, `faultSetId`, `sdsState`; `Device` has `maxCapacityInKb`; pool has `sparePercentage` | the SDS-down impact says "check first: not reported" otherwise |
 | `VTree` statistic `netCapacityInUseInKb` exists | Reclaim shows allocated space for PowerFlex volumes; else "–" |
 | Pools use the 2-copy mesh mirror, and the gateway returns `netCapacityInUseInKb` and `netUnusedCapacityInKb` (3.6 and 4.6) | compare the Capacity page with the PowerFlex GUI's usable capacity; without the net fields SANset halves raw |
+| 5.x: metric names (volume, pool, node) | probe `5.x volume metrics`, `5.x node disk latency`; field check rows `5.x metric ...` |
+| 5.x: capacity in bytes | probe `5.x capacity unit` (physical_total against the pool's physicalSizeGB) |
+| 5.x: latency in microseconds, bandwidth in KB/s | probe `5.x latency sample`: compare with PowerFlex Manager |
+| 5.x: pool activity names (`host_*_iops`, `rebuild_bandwidth`, `rebalance_bandwidth`) | probe `5.x pool activity` |
+| 5.x: ESXi names NVMe/TCP namespaces `eui.<system id><volume id>` like SDC volumes | probe `5.x NVMe hosts`, then `esxcli storage core device list` on one host |

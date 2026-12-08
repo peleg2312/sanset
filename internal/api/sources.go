@@ -183,6 +183,9 @@ func (s *Server) owners() []config.OwnerRule {
 // sign-in can be turned on or changed from Settings without a restart.
 func (s *Server) ApplyLive(c *config.Config) {
 	s.ApplyConfig(c)
+	if rt := s.brainRuntime(); rt != nil {
+		rt.Apply(c.Brain)
+	}
 	if s.Auth != nil {
 		if err := s.Auth.Configure(c.API.Auth); err != nil {
 			slog.Error("sign-in change rejected, keeping the running sign-in", "err", err)

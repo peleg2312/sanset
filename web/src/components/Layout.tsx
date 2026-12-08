@@ -88,7 +88,31 @@ function Item({ to, icon, label, purpose, badge, hint = "to look at", end, tone,
   );
 }
 
+// The nav sticks to the top of the window; while the header is still on screen it starts lower, so
+// its height is the window less what shows of the header (--nav-off). Else its last items sit below
+// the window's edge, out of reach of its own scrollbar.
+function useNavOffset() {
+  useEffect(() => {
+    const top = document.querySelector<HTMLElement>("header.top");
+    if (!top) return;
+    let raf = 0;
+    const set = () => {
+      raf = 0;
+      const off = Math.max(0, Math.round(top.getBoundingClientRect().bottom));
+      document.documentElement.style.setProperty("--nav-off", `${off}px`);
+    };
+    const later = () => { if (!raf) raf = requestAnimationFrame(set); };
+    set();
+    window.addEventListener("scroll", later, { passive: true });
+    window.addEventListener("resize", later);
+    const ro = new ResizeObserver(later);
+    ro.observe(top);
+    return () => { window.removeEventListener("scroll", later); window.removeEventListener("resize", later); ro.disconnect(); cancelAnimationFrame(raf); };
+  }, []);
+}
+
 export function Layout() {
+  useNavOffset();
   const { pathname } = useLocation();
   const short = useShortScreen();
   // Pages for source kinds the site does not have leave the menu (present.tsx).
