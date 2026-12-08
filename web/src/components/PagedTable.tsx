@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactElement, type RefObject } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactElement, type ReactNode, type RefObject } from "react";
 import { useNavigate } from "react-router-dom";
 import { keepPreviousData, useInfiniteQuery, useQueries } from "@tanstack/react-query";
 import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
@@ -65,7 +65,25 @@ export function useFillTop(el: RefObject<HTMLElement | null>, on = true) {
 /** A cell's row numbers (latency, IOPS, 24 h line), fetched by PagedTable once per page: see the `stats` prop. */
 export const rowStat = (c: object): RowStat => (c as { stat?: RowStat }).stat;
 
-type Meta = { num?: boolean } | undefined;
+// num: right-aligned numbers; title: what the column means, shown on its header.
+type Meta = { num?: boolean; title?: string } | undefined;
+
+// "1 VM matches", "2 VMs match": the label is plural; one row drops its last "s".
+const countText = (n: number, label: string) => `${num(n)} ${n === 1 ? label.replace(/s$/, "") : label}`;
+
+// A cell cut with an ellipsis gets its full text as a tooltip, on first hover only (a read of its width
+// per row as rows scroll in would force layouts; one read on hover costs nothing).
+function titleCut(e: MouseEvent<HTMLTableSectionElement>) {
+  for (let el = e.target as HTMLElement | null; el && el.tagName !== "TBODY"; el = el.parentElement) {
+    if (el.title) return;
+    if (el.scrollWidth > el.clientWidth + 1) {
+      const t = el.textContent?.trim();
+      if (t) el.title = t;
+      return;
+    }
+    if (el.tagName === "TD") return;
+  }
+}
 
 // One table row. Memoised: scrolling re-renders the table, but a row already drawn is left alone unless
 // its data or its numbers change. Links in cells are plain <a href>: the table body navigates for them.
@@ -127,6 +145,8 @@ export function PagedTable<T>(props: {
   // A row's numbers (kind and name for /api/vmstats and the like): fetched once per page of rows while
   // that page is in view, and handed to the cells as `stat` (read it with rowStat(c)).
   stats?: (row: T) => StatRef | null;
+  // What to say when nothing matched (why, and what to try). Default: "No <label> match." and Clear filters.
+  empty?: ReactNode;
 }) {
   const { queryKey, url, columns, sort, onSort, sortable, label, rowHeight = 55 } = props;
   const key = JSON.stringify(queryKey);
@@ -277,7 +297,7 @@ export function PagedTable<T>(props: {
     <div className="pt">
       {/* Always one line tall, so the table does not jump when a filter turns on: "N match" then, else the page's note. */}
       <p className="note pt-count" aria-live="polite">
-        {q.isPending ? `Loading ${label}…` : filtered || !props.note ? <>{num(total)} {label}{filtered ? " match" : ""}{filtered && props.note && <span className="muted"> · {props.note}</span>}</> : props.note}
+        {q.isPending ? `Loading ${label}…` : filtered || !props.note ? <>{filtered ? countText(total, label) : `${num(total)} ${label}`}{filtered ? (total === 1 ? " matches" : " match") : ""}{filtered && props.note && <span className="muted"> · {props.note}</span>}</> : props.note}
         {q.isPlaceholderData && <span className="pt-upd">updating…</span>}
         {q.isRefetchError && <span className="warn"> · not refreshed: {errorText(q.error)}</span>}
         {q.data?.pages[0]?.Note && <span className="warn" title={q.data.pages[0].Note}> · {q.data.pages[0].Note}</span>}
@@ -293,11 +313,13 @@ export function PagedTable<T>(props: {
                   const key = raw?.replace(/^-/, "");
                   const descFirst = raw?.startsWith("-");
                   const active = key && sortKey === key;
-                  const meta = h.column.columnDef.meta as { num?: boolean } | undefined;
+                  const meta = h.column.columnDef.meta as Meta;
+                  const hd = h.column.columnDef.header;
+                  const name = typeof hd === "string" ? hd : "this column";
                   return (
-                    <th key={h.id} className={meta?.num ? "n" : undefined} aria-sort={active ? (desc ? "descending" : "ascending") : undefined}>
+                    <th key={h.id} className={meta?.num ? "n" : undefined} title={key ? undefined : meta?.title} aria-sort={active ? (desc ? "descending" : "ascending") : undefined}>
                       {key ? (
-                        <button type="button" className={active ? "on" : undefined} title={`Sort by ${String(h.column.columnDef.header)}`}
+                        <button type="button" className={active ? "on" : undefined} title={meta?.title ? `${meta.title}. Click to sort.` : `Sort by ${name}`}
                           onClick={() => onSort(active ? (desc ? key : `-${key}`) : descFirst ? `-${key}` : key)}>
                           {flexRender(h.column.columnDef.header, h.getContext())}<span className="sortmark" aria-hidden="true">{active ? (desc ? "↓" : "↑") : "↕"}</span>
                         </button>
@@ -310,7 +332,7 @@ export function PagedTable<T>(props: {
               </tr>
             ))}
           </thead>
-          <tbody onClick={onClick}>
+          <tbody onClick={onClick} onMouseOver={titleCut}>
             {q.isPending && Array.from({ length: 8 }, (_, i) => (
               <tr key={`sk${i}`} className="pt-sk" aria-hidden="true" style={{ height: rowHeight }}>
                 {sizes.map((_, j) => <td key={j}><span className="skel" style={{ width: `${[70, 45, 60, 35, 55][(i + j) % 5]}%` }} /></td>)}
@@ -336,7 +358,7 @@ export function PagedTable<T>(props: {
         </table>
         {empty && (
           <div className="empty pt-empty">
-            No {label} match.{props.onClear && <> <button type="button" className="linkish" onClick={props.onClear}>Clear filters</button></>}
+            {props.empty ?? <>No {label} match.{props.onClear && <> <button type="button" className="linkish" onClick={props.onClear}>Clear filters</button></>}</>}
           </div>
         )}
       </div>
