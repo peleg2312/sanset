@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -119,6 +120,9 @@ func (s *Server) brainRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/brain/token", s.brainToken)
 	mux.HandleFunc("POST /api/brain/test", s.brainTest)
 	mux.HandleFunc("GET /api/brain/file", s.brainFile)
+	mux.HandleFunc("GET /api/brain/related", s.brainRelated)
+	mux.HandleFunc("GET /api/brain/live", s.liveKinds)
+	mux.HandleFunc("POST /api/brain/live", s.brainLive)
 }
 
 type brainFileView struct {
@@ -493,4 +497,130 @@ func setBrainSection(ov *config.Overlay, v json.RawMessage, reset bool, before *
 		what += ", not used by Ask"
 	}
 	return what, nil
+}
+
+// brainRelated finds the team's notes, runbooks, past incidents and skills
+// that match what a page shows (GET /api/brain/related?q=...): no model,
+// the team's own words with their paths.
+func (s *Server) brainRelated(w http.ResponseWriter, r *http.Request) {
+	rt := s.brainRuntime()
+	out := map[string]any{"Hits": []brain.Hit{}}
+	if rt == nil || rt.Bundle() == nil {
+		writeJSON(w, out)
+		return
+	}
+	b := rt.Bundle()
+	q := r.URL.Query().Get("q")
+	if len(q) > 500 {
+		q = q[:500]
+	}
+	limit := 5
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 20 {
+		limit = n
+	}
+	hits := rt.Search(q, []string{"knowledge", "rules", "skill"}, limit)
+	// Weak matches are noise next to a verdict: keep hits that match at
+	// least half of the best one's score.
+	var keep []brain.Hit
+	for _, h := range hits {
+		if h.Score >= hits[0].Score/2 {
+			keep = append(keep, h)
+		}
+	}
+	if keep == nil {
+		keep = []brain.Hit{}
+	}
+	out["Hits"], out["Project"], out["Commit"] = keep, b.Project, b.Commit
+	writeJSON(w, out)
+}
+
+// liveKinds says which "Check live" buttons can work now: a mapping whose
+// server is used and offers the tool.
+func (s *Server) liveKinds(w http.ResponseWriter, r *http.Request) {
+	out := map[string]string{}
+	rt := s.brainRuntime()
+	if rt != nil && rt.Bundle() != nil {
+		for _, k := range []string{"sg", "array_port", "switch_port", "wwpn"} {
+			if l, _ := s.liveTool(r.Context(), rt, k); l != nil {
+				out[k] = l.Server + " " + l.Tool
+			}
+		}
+	}
+	writeJSON(w, map[string]any{"Kinds": out})
+}
+
+func (s *Server) liveTool(ctx context.Context, rt *brain.Runtime, kind string) (*config.BrainLive, *brain.MCPClient) {
+	for _, l := range rt.Config().LiveFor(kind) {
+		c, err := rt.Client(l.Server)
+		if err != nil {
+			continue
+		}
+		tools, err := c.Tools(ctx)
+		if err != nil {
+			continue
+		}
+		for _, t := range tools {
+			if t.Name == l.Tool && t.Hidden == "" {
+				return &l, c
+			}
+		}
+	}
+	return nil, nil
+}
+
+// brainLive reads one object live through the brain's servers (POST
+// /api/brain/live {Kind, Name, Array, Director, Port, Switch, Interface,
+// WWPN}): the raw answer, which server and tool, and when. One call, inside
+// the server's budget.
+func (s *Server) brainLive(w http.ResponseWriter, r *http.Request) {
+	rt := s.brainRuntime()
+	if rt == nil || rt.Bundle() == nil {
+		writeErr(w, http.StatusNotFound, errors.New("the team brain is not connected"))
+		return
+	}
+	var in map[string]string
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("send {Kind, Name, Array, ...}"))
+		return
+	}
+	l, c := s.liveTool(r.Context(), rt, in["Kind"])
+	if l == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("no brain server offers a live read for %q", in["Kind"]))
+		return
+	}
+	vals := map[string]string{}
+	for k, v := range in {
+		vals["{"+strings.ToLower(k)+"}"] = strings.TrimSpace(v)
+	}
+	args := map[string]any{}
+	for k, tpl := range l.Args {
+		v := tpl
+		for ph, val := range vals {
+			v = strings.ReplaceAll(v, ph, val)
+		}
+		if strings.Contains(v, "{") {
+			continue // a value the page did not send: leave the argument out
+		}
+		switch v {
+		case "true":
+			args[k] = true
+		case "false":
+			args[k] = false
+		case "":
+		default:
+			args[k] = v
+		}
+	}
+	t0 := time.Now()
+	text, isErr, err := c.Call(r.Context(), l.Tool, args)
+	countCall("brain-live-"+c.Name, l.Tool, err != nil || isErr)
+	res := map[string]any{"Server": c.Name, "Tool": l.Tool, "Args": args, "At": time.Now().UTC(), "Ms": time.Since(t0).Milliseconds()}
+	if err != nil {
+		res["Error"] = err.Error()
+	} else if isErr {
+		res["Error"] = clipText(text, 2000)
+	} else {
+		res["Text"] = text
+	}
+	writeJSON(w, res)
 }

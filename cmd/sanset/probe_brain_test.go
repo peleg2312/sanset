@@ -50,7 +50,7 @@ func TestProbeBrain(t *testing.T) {
 		".mcp.json:     paas-brain-san/.mcp.json", "hooks.json:    paas-brain-san/hooks/hooks.json", "team.json:     paas-brain-san/team.json",
 		"skill folders: paas-brain-san/skills", "agent folders: paas-brain-san/agents", "doc folders:   knowledge, rules", "skill 5",
 		"hook SessionStart", "docs-local", "not used: runs a program", "ontap", "placeholder", "sanset ", "SANset itself",
-		"offered: list_arrays, get_storage_group, get_array_health", "delete_volume (its name looks like a change", "set_host_flags (",
+		"offered: list_arrays, get_storage_group, get_port, get_array_health", "delete_volume (its name looks like a change", "set_host_flags (",
 		"run_command (", "offered: search_docs, read_chunk"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("output lacks %q:\n%s", want, s)

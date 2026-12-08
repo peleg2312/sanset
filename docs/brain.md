@@ -132,9 +132,14 @@ rule (`block-write-tools.py`) itself, twice:
   before it is sent.
 - `deny` patterns per server hide more.
 
-The tokens in the brain's `.mcp.json` stay in the collector and the api
-replicas: the bundle is served to the api only with an access key (a hash of
-the GitLab token both mount), and no screen or tool output shows them.
+The brain's `.mcp.json` holds the servers' real tokens (confirmed for the
+site). SANset keeps them in memory only: the collector's copy on disk
+(`brain.json`) has the headers removed, and after a restart the collector
+reads the archive once more to get them back. The bundle goes to the api
+replicas only with an access key (a hash of the GitLab token both mount).
+No log line, screen, probe output or tool answer shows a token or header:
+the Settings tab and `/api/brain` drop the headers, and `.mcp.json` is not
+among the files Ask can read.
 
 ## What Ask SANset does with it
 
@@ -163,6 +168,30 @@ The brain's self-learning hooks keep writing `knowledge/` (notes, captures,
 incidents). SANset reads what they push at the next check, so Ask knows what
 the team learned yesterday. SANset does not write back.
 
+## Team notes and live checks on the pages
+
+No model involved: the team's own words and raw readings.
+
+- **Team notes** (`GET /api/brain/related?q=`): the VM diagnosis (when
+  something is slow), LUN, host, switch, Check a change and Home ("Team notes
+  on today's problems", one request for the top 2 problems) search the
+  brain's notes, runbooks, incidents, rules and skills with the words the page
+  shows (cause, host, switch, port, storage group, array). Weak matches are
+  dropped; nothing shows when nothing fits. Click a hit to read the file.
+- **Check live** (`POST /api/brain/live`): next to a storage group or switch
+  port, one click reads it now through the brain's server (powermax
+  `get_storage_group` / `get_port`, mds `show_interface_for`, powermax
+  `find_wwpn`) and shows the raw answer with server, tool and time. Only on
+  click, never on load, inside the server's budget. The buttons show only
+  when the server is used and offers the tool. Other tool names on site:
+
+```yaml
+brain:
+  live:
+    - {on: sg, server: powermax, tool: get_storage_group, args: {storage_group: "{name}", array_id: "{array}"}}
+    - {on: switch_port, server: mds, tool: show_interface_for, args: {interface: "{interface}", switch: "{switch}"}}
+```
+
 ## Demo
 
 The browser demo and `sanset-demo` carry a sample team repository
@@ -175,6 +204,3 @@ MCP servers, each with a tool that writes, which must never be called
 
 - The dark site's repository layout (confirm with `sanset probe brain`).
 - Whether the MCP servers answer from the k3s nodes (network path, CA).
-- Whether the brain's `.mcp.json` holds the real tokens or `${VARIABLES}`;
-  with variables, SANset needs its own read-only tokens (not built yet:
-  `servers[].token_file` would be the place).
