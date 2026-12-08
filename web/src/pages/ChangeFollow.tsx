@@ -78,6 +78,7 @@ function Report({ id, onGone }: { id: string; onGone: () => void }) {
             ))}
           </tbody>
         </table>
+        {d.Status !== "scheduled" && <>
         <h3 className="plan-h3">Unplanned changes in the window ({d.UnplannedTotal})</h3>
         {d.Unplanned.length > 0 ? <ChangeList rows={d.Unplanned} /> : <p className="note">None on the same objects, fabrics or arrays.</p>}
         <h3 className="plan-h3">Regressions ({d.Regressions.length})</h3>
@@ -87,7 +88,9 @@ function Report({ id, onGone }: { id: string; onGone: () => void }) {
           <table className="plan-luns"><thead><tr><th>Storage group</th><th>Write ms before</th><th>After</th></tr></thead>
             <tbody>{d.Latency!.map((l) => <tr key={l.Object}><td>{l.Object}</td><td>{l.Before.toFixed(2)}</td><td className={l.Off ? "pv-in_use" : undefined}>{l.After.toFixed(2)}</td></tr>)}</tbody></table>
         )}
+        </>}
         <Gaps gaps={d.Gaps ?? []} />
+        <Quiet q={d.Quiet} />
         <details className="plan-vms"><summary>The plan as saved</summary><pre className="plan-text">{d.Plan.Text}</pre></details>
       </div>
     </section>

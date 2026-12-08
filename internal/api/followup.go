@@ -304,6 +304,7 @@ type FollowReport struct {
 	Regressions    []Regression
 	Latency        []LatencyDelta `json:",omitempty"`
 	Gaps           []PlanGap      `json:",omitempty"`
+	Quiet          *QuietResp     `json:",omitempty"` // before the window: the quietest windows
 	Summary        string
 	Worst          string // ok | partly | not done | regression
 	Note           string `json:",omitempty"`
@@ -506,6 +507,16 @@ func windowChanges(ctx context.Context, t *topology.Snapshot, refs []string, fro
 	return pg.Rows, pg.Total, nil
 }
 
+func hasPF(ts []PlanTarget) bool {
+	for _, t := range ts {
+		switch t.Kind {
+		case "sds", "pfpd", "pfpool", "pfgateway":
+			return true
+		}
+	}
+	return false
+}
+
 func leadInt(s string) int {
 	i := 0
 	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
@@ -549,9 +560,7 @@ func (s *Server) buildFollowUp(ctx context.Context, t *topology.Snapshot, p Save
 	if to.After(now) {
 		to = now
 	}
-	if rep.Status == "scheduled" {
-		rep.Note = "The window has not started: this is the state now, before the change."
-	} else if rep.Status == "in window" {
+	if rep.Status == "in window" {
 		rep.Note = "The window is still open: steps not done yet may still come."
 	}
 	matched := map[int64]bool{}
@@ -614,6 +623,11 @@ func (s *Server) buildFollowUp(ctx context.Context, t *topology.Snapshot, p Save
 		for _, r := range scope {
 			scopeSet[r] = true
 		}
+		if rep.Status == "scheduled" {
+			fs.Verdict, fs.Detail = "not checked", "Followed up once the window starts."
+			rep.Steps = append(rep.Steps, fs)
+			continue
+		}
 		rows, total, err := windowChanges(ctx, t, refs, from, to, maxFollowRows)
 		if err != nil {
 			return nil, err
@@ -644,6 +658,8 @@ func (s *Server) buildFollowUp(ctx context.Context, t *topology.Snapshot, p Save
 			} else {
 				fs.Verdict, fs.Detail = "not done", "No zone change on these objects in the window."
 			}
+		case len(refs) == 0 && hasPF(st.Targets):
+			fs.Verdict, fs.Detail = "not checked", "The change history has no PowerFlex SDS, domain or gateway changes: look at the system on the PowerFlex page."
 		case len(refs) == 0:
 			fs.Verdict, fs.Detail = "not checked", "The step names nothing SANset knows, so it cannot be matched."
 		case len(rows) > 0:
@@ -701,6 +717,12 @@ func (s *Server) buildFollowUp(ctx context.Context, t *topology.Snapshot, p Save
 	}
 	rep.Gaps = s.savedPlanGaps(ctx, t, n, p, all)
 	rep.Summary, rep.Worst = followSummary(rep)
+	if rep.Status == "scheduled" {
+		rep.Summary, rep.Worst = "Scheduled: SANset follows it up once the window starts.", "ok"
+		if withMetrics {
+			rep.Quiet = s.quietWindows(ctx, t, n, p.Steps, now)
+		}
+	}
 	return rep, nil
 }
 

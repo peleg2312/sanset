@@ -245,7 +245,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [configmaps]
-    resourceNames: [{{ $n }}-settings]
+    resourceNames: [{{ $n }}-settings, {{ $n }}-plans]
     verbs: [get, update]
   {{- if $brain }}
   # ...and the brain's GitLab token typed on Settings: this one Secret.
@@ -280,6 +280,19 @@ metadata:
     helm.sh/resource-policy: keep
 data:
   settings.yaml: {{ if $old }}{{ index $old.data "settings.yaml" | default "" | quote }}{{ else }}{{ "# Written by the SANset Settings screen.\n" | quote }}{{ end }}
+---
+# Saved change plans for the follow-up on the Check a change page
+# (docs/change-followup.md). Created once; Helm keeps what was saved.
+{{- $oldPlans := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-plans" $n) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $n }}-plans
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+  plans.json: {{ if $oldPlans }}{{ index $oldPlans.data "plans.json" | default "" | quote }}{{ else }}""{{ end }}
 {{- end }}
 {{- if and .Values.brain.secret (not .Values.brain.existingSecret) }}
 ---

@@ -447,7 +447,7 @@ export type FollowStep = { N: number; Text: string; Verdict: "done" | "partly" |
 export type FollowReport = {
   Plan: SavedPlan; Status: PlanRow["Status"]; Steps: FollowStep[] | null; Unplanned: Change[]; UnplannedTotal: number;
   Regressions: { What: string; Detail: string }[]; Latency?: { Object: string; Before: number; After: number; Off: boolean }[];
-  Gaps?: PlanGap[]; Summary: string; Worst: string; Note?: string; Ms: number;
+  Gaps?: PlanGap[]; Quiet?: QuietResp; Summary: string; Worst: string; Note?: string; Ms: number;
 };
 export type NetAppVol = {
   Cluster: string; SVM: string; Volume: string; Aggr: string; LUNs: number; LUNBytes: number; WrittenBytes: number; SizeBytes: number;
