@@ -308,3 +308,14 @@
 .sw-kpis .kpi { flex-basis: 150px; }
 /* Purpose line on the switch page: its own row under the name, tags and buttons. */
 .fz-head > .purpose { flex-basis: 100%; margin-top: -4px; }
+
+/* Rollouts page */
+.ro-body { padding: 4px 18px 16px; }
+.ro-bar { height: 8px; margin: 6px 0 10px; }
+.ro-reason { font-weight: 600; margin: 0 0 4px; }
+.ro-scores { margin: 12px 0 8px; }
+.ro-scores td:nth-child(n+2):not(:last-child), .ro-scores th:nth-child(n+2):not(:last-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.ro-note pre { white-space: pre-wrap; font: inherit; background: var(--sand); padding: 10px 12px; border-radius: 4px; margin: 8px 0 4px; }
+.ro-members { margin-top: 10px; }
+.ro-members summary { cursor: pointer; font-weight: 600; }
+.ro-open { box-shadow: inset 3px 0 0 var(--ink); }

@@ -554,3 +554,22 @@ export type Brief = {
   Broke: BriefItem[]; BrokeN?: number; Changes: BriefItem[]; ChangesN: number; Runway: BriefItem[]; Checks: BriefItem[]; ChecksN: number;
   Stale: BriefItem[]; Todo: BriefItem[]; Notes?: string[];
 };
+
+/** /api/rollouts: version changes grouped into rollouts, with fault rates on each side (docs/rollouts.md). */
+export type RolloutScore = {
+  Kind: string; Label: string; Measured: boolean; Note: string;
+  Votes: number; Vetoes: number; NewHours: number; OldHours: number;
+  Expected: number; Ratio: number; P: number; Verdict: "fine" | "watch" | "stop";
+  NewObjects: number; OldObjects: number;
+};
+export type RolloutMember = { Ref: string; Name: string; Place: string; At: string; Faults: number };
+export type Rollout = {
+  ID: string; Component: string; From: string; To: string; Kind: string; Noun: string;
+  Upgraded: number; Total: number; Started: string; Last: string; Hours: number; Downgrade: boolean;
+  Scores: RolloutScore[] | null; Verdict: "fine" | "watch" | "stop"; Reason: string; Early: string;
+  Members: RolloutMember[] | null; Pending: RolloutMember[] | null; MembersMore: number; PendMore: number;
+};
+export type RolloutsResp = {
+  Rollouts: Rollout[]; Stops: number; From: string; Now: string;
+  Measured: Record<string, string>; Labels: Record<string, string>; Metrics: boolean; Errors: string[] | null; Versions: number;
+};

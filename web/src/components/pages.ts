@@ -44,6 +44,7 @@ export const sections: Section[] = [
     title: "Change and maintenance",
     pages: [
       { path: "/history", label: "What changed", icon: "history", purpose: "Every change in zoning, masking, logins and firmware, by time." },
+      { path: "/rollouts", label: "Rollouts", icon: "rollouts", purpose: "Is a new firmware or ESXi build bringing more faults than the old one? Stop or continue." },
       { path: "/change", label: "Check a change", icon: "change", purpose: "Before you change something, see what it would touch." },
       { path: "/impact", label: "Maintenance impact", icon: "impact", purpose: "What loses its path if you take down a switch, port, FI, array port, director or host." },
     ],
