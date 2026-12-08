@@ -522,6 +522,10 @@ func runAPI(ctx context.Context, args []string) error {
 		}
 		s.Plans = &api.PlanBook{Store: plans}
 	}
+	incDone := make(chan struct{})
+	if cfg.API.Incidents.Disabled {
+		close(incDone)
+	}
 	if ic := cfg.API.Incidents; !ic.Disabled {
 		var store incidents.Store = &api.FileStore{Path: cmp.Or(ic.File, filepath.Join(cfg.API.SnapshotDir, "incidents.state"))}
 		if ic.ConfigMap != "" {
@@ -533,7 +537,10 @@ func runAPI(ctx context.Context, args []string) error {
 		}
 		self, _ := os.Hostname()
 		s.Incidents = &api.IncidentConf{Engine: &incidents.Engine{Store: store, Self: self}, TokenFile: ic.WebhookTokenFile}
-		go s.RunIncidents(ctx)
+		go func() {
+			s.RunIncidents(ctx) // gives up the incident lease when ctx ends
+			close(incDone)
+		}()
 		slog.Info("incidents", "kept_in", store.Where(), "webhook", ic.WebhookTokenFile != "")
 	}
 	if m := cfg.API.MCP; m.TokensFile != "" {
@@ -614,6 +621,10 @@ func runAPI(ctx context.Context, args []string) error {
 	}
 	if err := serve(); !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	select { // let another replica take the incidents over at once
+	case <-incDone:
+	case <-time.After(6 * time.Second):
 	}
 	return nil
 }
