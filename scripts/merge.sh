@@ -514,7 +514,12 @@ after_locked() {
 	local pkgs repro
 	pkgs=$(grep -E '^(FAIL|--- FAIL)' "$out" | awk '$1=="FAIL" && $2 ~ /\// {print $2}' | sort -u | tr '\n' ' ')
 	if [ -n "$pkgs" ]; then
-		repro="go test -race $pkgs"
+		# only the failing tests (a whole package without -short took ~5 min
+		# per commit); -race only when the race step is what failed
+		local tests race=""
+		tests=$(grep -oE -- '^--- FAIL: [A-Za-z0-9_]+' "$out" | awk '{print $3}' | sort -u | paste -sd'|' -)
+		grep -qE '^FAIL +go test -race' "$out" && race="-race"
+		repro="go test -count=1 $race ${tests:+-run '^($tests)\$'} $pkgs"
 	elif grep -q '^FAIL .*UI' "$out"; then
 		repro="cd web && npm run typecheck && npm test && npm run build"
 	else
