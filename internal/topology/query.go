@@ -669,11 +669,11 @@ type LUNDetail struct {
 	OneDSPerVM []string
 	// VMCountNote replaces an exact VM count when OneDSPerVM is set.
 	VMCountNote string `json:",omitempty"`
-	PowerFlex     *PFVolume
-	PowerMax      *PMVolume
-	NetApp        *NALUN   // the ONTAP LUN, when Harvest reports its serial
-	PVCs          []PVCRef // OpenShift claims on this device
-	OpenShift     bool     // every configured OpenShift cluster was read (and recently)
+	PowerFlex   *PFVolume
+	PowerMax    *PMVolume
+	NetApp      *NALUN   // the ONTAP LUN, when Harvest reports its serial
+	PVCs        []PVCRef // OpenShift claims on this device
+	OpenShift   bool     // every configured OpenShift cluster was read (and recently)
 	// OpenShiftUnread are configured clusters not read, as "name (why)".
 	OpenShiftUnread []string
 	Delete          DeleteCheck

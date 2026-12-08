@@ -256,6 +256,9 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		}
 		sort.Strings(keys)
 		rec.R.Note(kind+" item keys", strings.Join(keys, ", "))
+		if kind == kuparashit.KindVM {
+			rec.R.Note("vm datastore keys", kuparashit.FormsText(kuparashit.DatastoreFormsRaw(d.Items)))
+		}
 		for _, p := range d.Problems {
 			rec.R.Check(probe.Warn, kind+" data", p)
 		}
