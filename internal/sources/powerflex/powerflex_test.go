@@ -309,7 +309,7 @@ func TestLoginFallback(t *testing.T) {
 			srv := httptest.NewServer(g)
 			defer srv.Close()
 			src := source(t, srv.URL)
-			src.Budget.Retries = 0
+			src.Budget.Retries = new(int) // no retries
 			c, _ := New(src, nil)
 			err := c.Login(context.Background())
 			if (err != nil) != tc.wantErr {

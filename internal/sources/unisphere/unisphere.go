@@ -46,7 +46,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		TLSServerName:      src.TLSServerName,
 		InsecureSkipVerify: src.InsecureSkipVerify,
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
-		Retries:            src.Budget.Retries,
+		Retries:            src.Budget.RetryCount(),
 		Auth:               func(r *http.Request) { r.SetBasicAuth(src.Username, c.pw) },
 		Transport:          transport,
 		// The one POST: the per-device metrics query, a read (see device.go).

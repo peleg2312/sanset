@@ -227,7 +227,20 @@ const (
 type Budget struct {
 	MaxSessions       int     `yaml:"max_sessions,omitempty"`         // concurrent requests
 	MaxCallsPerSecond float64 `yaml:"max_calls_per_second,omitempty"` // token bucket rate
-	Retries           int     `yaml:"retries,omitempty"`              // on 429/5xx/network errors
+	// Retries on 429/5xx/network errors. Unset means DefaultRetries;
+	// an explicit 0 means no retries.
+	Retries *int `yaml:"retries,omitempty"`
+}
+
+// DefaultRetries is used when a source's budget does not set retries.
+const DefaultRetries = 3
+
+// RetryCount is the number of retries: DefaultRetries when unset, never negative.
+func (b Budget) RetryCount() int {
+	if b.Retries == nil {
+		return DefaultRetries
+	}
+	return max(*b.Retries, 0)
 }
 
 // AriaOptions tune the Aria / VCF Operations pull.
@@ -405,8 +418,9 @@ func (c *Config) applyDefaults() {
 		if s.Interval.Duration == 0 {
 			s.Interval.Duration = 5 * time.Minute
 		}
-		if s.Budget.Retries == 0 {
-			s.Budget.Retries = 3
+		if s.Budget.Retries == nil { // an explicit 0 stays 0: no retries
+			n := DefaultRetries
+			s.Budget.Retries = &n
 		}
 		switch s.Type {
 		case TypeAria:
@@ -574,6 +588,9 @@ func (c *Config) Validate() error {
 		}
 		if s.Budget.MaxSessions < 1 || s.Budget.MaxCallsPerSecond <= 0 {
 			errs = append(errs, fmt.Errorf("%s: budget must allow at least 1 session and >0 calls/s", at))
+		}
+		if s.Budget.Retries != nil && *s.Budget.Retries < 0 {
+			errs = append(errs, fmt.Errorf("%s: budget retries below 0", at))
 		}
 		if s.Interval.Duration < 30*time.Second {
 			errs = append(errs, fmt.Errorf("%s: interval below 30s", at))
