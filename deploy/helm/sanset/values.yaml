@@ -164,6 +164,11 @@ api:
   incidents:
     enabled: true
     webhookTokenKey: ""   # e.g. grafana-webhook-token
+  # Incident memory (docs/memory.md): past incidents, close-outs, notes on objects
+  # and runbook drafts in the ConfigMap <release>-memory (made once, kept). The
+  # api may get and update that one ConfigMap. SANset never writes to GitLab.
+  memory:
+    enabled: true
   # More keys of credentials.existingSecret the api mounts at
   # /etc/sanset/secrets (for files set on the Settings screen). The keys
   # named by config.api.ai.key_file and config.api.mcp.tokens_file, and the

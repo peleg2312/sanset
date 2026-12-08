@@ -31,6 +31,7 @@ import (
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/incidents"
+	"github.com/peleg2312/sanset/internal/memory"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/probe"
 	"github.com/peleg2312/sanset/internal/sources/aria"
@@ -520,6 +521,19 @@ func runAPI(ctx context.Context, args []string) error {
 		s.Incidents = &api.IncidentConf{Engine: &incidents.Engine{Store: store, Self: self}, TokenFile: ic.WebhookTokenFile}
 		go s.RunIncidents(ctx)
 		slog.Info("incidents", "kept_in", store.Where(), "webhook", ic.WebhookTokenFile != "")
+	}
+	if mc := cfg.API.Memory; !mc.Disabled {
+		// Incident memory (docs/memory.md): SANset's own store, never GitLab or a source.
+		var store memory.Store = &api.FileStore{Path: cmp.Or(mc.File, filepath.Join(cfg.API.SnapshotDir, "memory.state"))}
+		if mc.ConfigMap != "" {
+			cm, err := api.InClusterConfigMap(mc.Namespace, mc.ConfigMap, "state")
+			if err != nil {
+				return err
+			}
+			store = cm
+		}
+		s.Memory = &api.MemoryConf{Engine: &memory.Engine{Store: store}}
+		slog.Info("incident memory", "kept_in", store.Where())
 	}
 	if m := cfg.API.MCP; m.TokensFile != "" {
 		s.MCP = &api.MCPConfig{TokensFile: m.TokensFile, PerClient: m.PerClient, Version: version}

@@ -138,7 +138,10 @@ http://{{ include "sanset.name" . }}-vmauth:8427
     "incidents" (dict
       "disabled" (not .Values.api.incidents.enabled)
       "configmap" (ternary (printf "%s-incidents" $n) "" .Values.api.incidents.enabled)
-      "webhook_token_file" (ternary (printf "/etc/sanset/secrets/%s" .Values.api.incidents.webhookTokenKey) "" (not (empty .Values.api.incidents.webhookTokenKey)))))
+      "webhook_token_file" (ternary (printf "/etc/sanset/secrets/%s" .Values.api.incidents.webhookTokenKey) "" (not (empty .Values.api.incidents.webhookTokenKey))))
+    "memory" (dict
+      "disabled" (not .Values.api.memory.enabled)
+      "configmap" (ternary (printf "%s-memory" $n) "" .Values.api.memory.enabled)))
   "sources" (list)
   "metrics" (dict "harvest" (include "sanset.harvestRead" . | fromJson)) -}}
 {{- toYaml (mustMergeOverwrite $defaults (deepCopy .Values.config)) -}}
@@ -210,7 +213,7 @@ http://{{ include "sanset.name" . }}-vmauth:8427
 
 {{/* "true" when the api needs its own service account: the Settings screen or the upgrade status */}}
 {{- define "sanset.apiAccount" -}}
-{{- if or .Values.api.settings.enabled .Values.upgrade.enabled .Values.api.incidents.enabled }}true{{ end -}}
+{{- if or .Values.api.settings.enabled .Values.upgrade.enabled .Values.api.incidents.enabled .Values.api.memory.enabled }}true{{ end -}}
 {{- end -}}
 
 {{/* priorityClassName for a tier: include with (dict "ctx" $ "tier" "critical") */}}
