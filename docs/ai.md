@@ -12,6 +12,7 @@ SANset or on any source.
 | Ask SANset page | SANset UI | The site's model gateway (optional) |
 | Check a change page | SANset UI, MCP tool `check_change` | Optional: the model reads free text; without it SANset matches names |
 | Insights: off normal now, filling up | Home page, `/api/insights`, Grafana series | No |
+| Rollouts: stop/continue note | Rollouts page, `/api/rollouts/note` | Optional: the model words the 3-line note from SANset's numbers; checked, else SANset's own (docs/rollouts.md) |
 
 ## 1. SANset as an MCP server (for the brain)
 
@@ -56,6 +57,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `netapp_volume_sizes` | ONTAP volumes with LUNs that are too small or too big for them |
 | `openshift_volumes` | PVs and the array behind each claim |
 | `sources` | each source's version, last success and lag |
+| `rollouts` | version rollouts (ESXi, HBA driver, NX-OS, PowerMaxOS, PowerFlex, UCS) with progress and fault rates after the change vs the old version; verdict fine / watch / stop (docs/rollouts.md) |
 
 Every tool is a GET on SANset's own API run in-process, so answers come from
 the topology snapshot and the caches the UI uses: an AI client adds no call to

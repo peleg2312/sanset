@@ -218,6 +218,7 @@ Modes are cheap and can be combined with `-day bad`.
 | `ucs-empty` | UCS domain `ucs-01` reports 0 vHBAs. | Keep `ucs-01`'s last good file until 3 reads in a row. A domain missing from `computeSystem` is kept the same way; its file is removed only after 3 reads in a row. |
 | `harvest-gap` | The first ONTAP cluster's Harvest exporter still answers but is not pushed into VictoriaMetrics. | The ONTAP inventory keeps that cluster's LUNs, marked stale with its old collected time (up to 7 days). Harvest queries look back 6 h. |
 | `throttle` | Every fake source allows 2 calls a second and answers 429 (`Retry-After: 1`) above that, like a rate-limited API. | The source's whole budget pauses and runs at half rate for 5 minutes (not only the retried call), so 429s stay few. See docs/source-load.md. |
+| `rollout` | Every other switch reports NX-OS 9.4(2) instead of 9.4(1); the first host cluster reports ESXi 8.0.3-24280767 (instead of 8.0.3-24022510) and its HBAs are down one poll in 12. | Start without it, restart with it: the next build records `version` changes; Rollouts shows NX-OS looking fine and the ESXi build with more path flaps (docs/rollouts.md). |
 | `nxapi-reject` | The first switch stops a joined NX-API call at `show zoneset active` (alone, it answers 400). | Counters still flow. Inventory commands are re-run one by one: FLOGI and version are read, the old zones are kept. |
 
 A fresh install with a fault on (no last good yet) leaves only the broken

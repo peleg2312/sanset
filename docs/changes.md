@@ -31,6 +31,7 @@ build's time, `At` the new one's.
 | powerflex | volume mapped / unmapped to SDCs, resized |
 | openshift | PVs created / deleted (grouped per cluster) |
 | ucs | vHBA moved to another FI or service profile; FC uplink state |
+| version | software or firmware version of an array (PowerMaxOS), switch (NX-OS), PowerFlex system, UCS domain, or ESXi host (build, FC HBA driver, when the export has them); grouped into rollouts on the Rollouts page (docs/rollouts.md) |
 | problem | a problem SANset flags appeared or cleared (logged-out HBA, single fabric, ...) |
 | source | a vCenter export, switch, array, PowerFlex system, OpenShift cluster or UCS domain started or stopped reporting |
 
