@@ -47,6 +47,7 @@ var warmPhases = [][]string{
 		"/api/groups",
 		"/api/capacity?window=90d",
 		"/api/capacity/summary",
+		"/api/capacity/surges", // Capacity: surges (pool growth, 10-minute cache)
 		"/api/reclaim?offset=0&limit=15",
 		"/api/reclaim/idle?sort=-size&offset=0&limit=10",
 		"/api/reclaim/netapp?dir=grow&offset=0&limit=10",
@@ -62,6 +63,7 @@ var warmPhases = [][]string{
 		// OpenShift, heatmap, checks, history.
 		"/api/ocp",
 		"/api/ocp/pvs?sort=-lat&offset=0&limit=100",
+		"/api/ocp/pvcfull", // OpenShift: nearly full inside
 		"/api/heatmap?range=24h&sort=baseline&limit=15", // one answer per range serves every platform and array filter
 		"/api/heatmap?range=7d&sort=baseline&limit=15",
 		"/api/heatmap?range=30d&sort=baseline&limit=15",

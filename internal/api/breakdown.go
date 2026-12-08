@@ -62,6 +62,9 @@ type breakdown struct {
 	groups  []GroupCap
 	owners  []OwnerCap
 	summary capSummary
+	// volOwner: each PowerFlex volume's owner and how it was named, by
+	// system and volume name (for off normal by owner, anomaly_owner.go).
+	volOwner map[string][2]string
 }
 
 type ownerRule struct {
@@ -373,11 +376,15 @@ func buildBreakdownBy(hs []topology.Holding, ownerOf func(*topology.Holding) (st
 	owners := map[string]*OwnerCap{}
 	ownerGroups := map[string]map[gkey]bool{}
 	owned := make([]string, len(hs))
+	volOwner := map[string][2]string{}
 	// First pass: provisioned bytes per group, and each holding's owner.
 	for i := range hs {
 		h := &hs[i]
 		o, by := ownerOf(h)
 		owned[i] = o
+		if h.Platform == "powerflex" && h.Volume != "" {
+			volOwner[h.Array+"\x00"+h.Volume] = [2]string{o, by}
+		}
 		oc := owners[o]
 		if oc == nil {
 			oc = &OwnerCap{Owner: o, By: by}
@@ -445,7 +452,7 @@ func buildBreakdownBy(hs []topology.Holding, ownerOf func(*topology.Holding) (st
 			add(&sum.Growth, *best.Growth*share)
 		}
 	}
-	b := &breakdown{}
+	b := &breakdown{volOwner: volOwner}
 	for _, ga := range groups {
 		g := ga.GroupCap
 		var top int64 = -1

@@ -358,7 +358,11 @@ type insightsResp struct {
 	// when the root causes could not be read (Home then filters OffNormal).
 	Outside      []OffNormal `json:",omitempty"`
 	OutsideTotal *int        `json:",omitempty"`
-	FillingUp    []Pool      // full within Days, soonest first
+	// ByOwner: every off-normal object counted per owner (the capacity
+	// owner rule), most first, at most ownerOffMax; ByOwnerTotal counts owners.
+	ByOwner      []OwnerOff `json:",omitempty"`
+	ByOwnerTotal int        `json:",omitempty"`
+	FillingUp    []Pool     // full within Days, soonest first
 	Days         int
 	BaselineFrom string // "stored" (collector) or "computed"
 	Seasonal     int    // objects with an hour-of-week normal (0: none yet, all learning)
@@ -398,6 +402,7 @@ func (s *Server) insights(w http.ResponseWriter, r *http.Request) {
 				o, n := outsideCauses(v.offAll, e)
 				out.Outside, out.OutsideTotal = o[:min(len(o), outsideMax)], &n
 			}
+			out.ByOwner, out.ByOwnerTotal = offByOwner(v.offAll, s.objOwner(ref.Snap))
 			ref.Release()
 		}
 	}
