@@ -806,7 +806,7 @@
     {
       "type": "timeseries",
       "title": "LUN write latency, top 10",
-      "description": "From Harvest's lun_avg_write_latency (microseconds, shown in ms).",
+      "description": "From Harvest's lun_avg_write_latency (microseconds, shown in ms). Reads the Harvest data source.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -815,7 +815,7 @@
       },
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "${harvest}"
       },
       "targets": [
         {
@@ -859,7 +859,7 @@
       },
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "${harvest}"
       },
       "targets": [
         {
@@ -1095,6 +1095,18 @@
         "hide": 0,
         "label": "Data source",
         "name": "datasource",
+        "options": [],
+        "query": "prometheus",
+        "refresh": 1,
+        "regex": "",
+        "type": "datasource"
+      },
+      {
+        "current": {},
+        "description": "Where your Harvest writes (its own database, or SANset's when Harvest writes there).",
+        "hide": 0,
+        "label": "Harvest data source",
+        "name": "harvest",
         "options": [],
         "query": "prometheus",
         "refresh": 1,

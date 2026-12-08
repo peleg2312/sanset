@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,7 +123,8 @@ func TestGuard(t *testing.T) {
 	if WhyNotReadOnly("get_volumes", ToolAnnotations{}) != "" {
 		t.Error("read verb without hints is fine")
 	}
-	for _, a := range []map[string]any{{"method": "POST"}, {"sql": "select 1; delete from x"}, {"command": "show int; conf t"}, {"opts": map[string]any{"cmd": "reload"}}} {
+	for _, a := range []map[string]any{{"method": "POST"}, {"sql": "select 1; delete from x"}, {"command": "show int; conf t"}, {"opts": map[string]any{"cmd": "reload"}},
+		{"requests": []any{map[string]any{"path": "/x"}, map[string]any{"method": "DELETE"}}}, {"batch": []any{[]any{map[string]any{"command": "reload"}}}}} {
 		if WhyRefuseCall(a) == "" {
 			t.Errorf("call %v must be refused", a)
 		}
@@ -332,4 +336,78 @@ func TestRuntimeDemo(t *testing.T) {
 		t.Fatal("a server switched off in Settings is still used")
 	}
 	_ = time.Now
+}
+
+// A hanging brain server: callers that give up do not leave their cancel
+// cached as the server's answer, and concurrent callers share one list.
+func TestMCPToolsSharedAndDetached(t *testing.T) {
+	f := NewFakeMCP("powermax", "tok-0123456789")
+	release := make(chan struct{})
+	var lists atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(b), `"tools/list"`) {
+			lists.Add(1)
+			<-release
+		}
+		r.Body = io.NopCloser(strings.NewReader(string(b)))
+		f.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	c := NewMCPClient(Server{Name: "powermax", URL: srv.URL, Headers: map[string]string{"Authorization": "Bearer tok-0123456789"}},
+		config.Brain{}.Server("powermax"), 1, srv.Client(), "test")
+	// Five pages ask at once and leave after 50 ms.
+	var wg sync.WaitGroup
+	for i := 0; i < 5; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+			if _, err := c.Tools(ctx); err == nil {
+				t.Error("a hanging list must not answer")
+			}
+		}()
+	}
+	wg.Wait()
+	close(release)
+	// The list kept loading: the next ask gets it, not a cached cancel.
+	tools, err := c.Tools(context.Background())
+	if err != nil || len(tools) == 0 {
+		t.Fatalf("after the callers left: %v %d", err, len(tools))
+	}
+	if n := lists.Load(); n != 1 {
+		t.Fatalf("%d tools/list calls reached the server, want 1", n)
+	}
+}
+
+func TestSafeURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "", "https://u:p@mcp.corp.local:8001/mcp?team=san&token=x": "https://mcp.corp.local:8001/mcp?…",
+		"http://pm.corp.local/mcp": "http://pm.corp.local/mcp",
+	} {
+		if got := SafeURL(in); got != want {
+			t.Errorf("SafeURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// Settings and /api/brain show the server's address without the token in it.
+	r := NewRuntime(config.Brain{GitLabURL: "https://gitlab.corp.local", Project: "storage/brain-san"}, "test")
+	r.Set(&State{Bundle: &Bundle{Servers: []Server{{Name: "pm", Type: "http", URL: "https://pm.corp.local/mcp?api_key=SECRET123"}}}})
+	for _, v := range r.Servers() {
+		if strings.Contains(v.URL, "SECRET123") {
+			t.Fatalf("token in the address shown: %s", v.URL)
+		}
+	}
+	// A failed call's error (shown to the model and on Settings) carries no token either.
+	c := NewMCPClient(Server{Name: "pm", URL: "http://user:SECRET123@127.0.0.1:1/mcp?api_key=SECRET123"}, config.Brain{}.Server("pm"), 1, &http.Client{Timeout: time.Second}, "test")
+	if _, err := c.Tools(context.Background()); err == nil || strings.Contains(err.Error(), "SECRET123") {
+		t.Fatalf("error: %v", err)
+	}
 }

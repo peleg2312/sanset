@@ -95,7 +95,7 @@ func (c *Collector) harvestScrapeJob(hc *http.Client) func(ctx context.Context, 
 					err = c.sink.Write(ctx, s)
 				}
 				metrics.RecordPull(metrics.PullResult{Source: "harvest-exporter", Instance: t, Duration: time.Since(t0),
-					Objects: len(s), Bytes: n, Calls: 1, Progress: 1, OK: err == nil})
+					Objects: len(s), Bytes: n, Calls: 1, Progress: 1, OK: err == nil, Interval: time.Minute})
 				if err != nil {
 					mu.Lock()
 					errs = append(errs, err)

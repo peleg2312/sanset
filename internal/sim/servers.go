@@ -889,8 +889,21 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		return e.powerFlex5(idx, sysID, pool, vols, unmapped)
 	}
 	mux := http.NewServeMux()
+	// A 3.6 gateway (one system in three) has no PowerFlex Manager login:
+	// GET /api/login with basic auth gives a token, used as the password.
 	mux.HandleFunc("POST /rest/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		if idx%3 == 0 {
+			http.NotFound(w, r)
+			return
+		}
 		writeJSON(w, map[string]string{"access_token": "sim-token"})
+	})
+	mux.HandleFunc("GET /api/login", func(w http.ResponseWriter, r *http.Request) {
+		if _, _, ok := r.BasicAuth(); idx%3 != 0 || !ok {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		writeJSON(w, "sim-token3")
 	})
 	mux.HandleFunc("GET /api/types/System/instances", func(w http.ResponseWriter, r *http.Request) {
 		v := "DellEMC PowerFlex Version: R4_6.0.0"

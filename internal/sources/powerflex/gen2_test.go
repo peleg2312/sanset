@@ -182,6 +182,9 @@ func TestGen2Cycle(t *testing.T) {
 		"sanset_powerflex_pool_read_iops/SP-EC":                  100,
 		"sanset_powerflex_pool_rebalance_bytes_per_second/SP-EC": 1024 * 1024,
 		"sanset_powerflex_sds_disk_write_latency_ms/sn-01":       4.5,
+		// From spHealthState: Protected is 0, Degraded counts its used data.
+		"sanset_powerflex_pool_degraded_bytes/SP-EC":  0,
+		"sanset_powerflex_pool_degraded_bytes/SP-EC2": 3 << 30,
 	}
 	ts, _ := time.Parse(time.RFC3339, gen2TS)
 	got := map[string]float64{}

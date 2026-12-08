@@ -21,7 +21,7 @@
     {
       "type": "stat",
       "title": "Sources not pulling",
-      "description": "Sources with no successful pull for 15 minutes.",
+      "description": "Sources with no successful pull for 3 of their intervals (at least 15 minutes).",
       "gridPos": {
         "h": 4,
         "w": 5,
@@ -34,7 +34,7 @@
       },
       "targets": [
         {
-          "expr": "count(time() - max by (source, instance) (sanset_source_last_success_timestamp) > 900) or vector(0)",
+          "expr": "count((time() - max by (source, instance) (sanset_source_last_success_timestamp)) / (max by (source, instance) (clamp_min(3 * sanset_pull_interval_seconds, 900)) or max by (source, instance) (sanset_source_last_success_timestamp) * 0 + 900) > 1) or vector(0)",
           "refId": "A"
         }
       ],
