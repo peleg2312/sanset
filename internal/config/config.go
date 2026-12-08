@@ -45,6 +45,7 @@ type API struct {
 	Metrics      MetricsRead `yaml:"metrics"`       // optional credentials and CA for vmauth_url
 	Poll         Duration    `yaml:"poll"`          // default 30s
 	Auth         Auth        `yaml:"auth"`          // sign-in; empty ldap_urls = no sign-in (dev only)
+	TLS          TLS         `yaml:"tls"`           // HTTPS on listen; empty = plain HTTP
 	// Owners name who owns each storage group on the Capacity page. Rules
 	// are tried in order; the first whose pattern matches wins. With no rule
 	// matching, the owner is whoever uses the group (vSphere cluster or
@@ -133,7 +134,26 @@ type Auth struct {
 	// AdminGroup may change settings in the UI (name or DN, nested groups
 	// count). Members must also be in Group. Empty: nobody edits in the UI.
 	AdminGroup string `yaml:"admin_group"`
+	// Lockout, counted per api replica over 15 minutes: a username is locked
+	// after MaxFailures wrong passwords (default 3, so up to 3 x replicas in
+	// all, below a usual AD lockout of 5-10), a client address after
+	// MaxFailuresPerIP (default 20).
+	MaxFailures      int `yaml:"max_failures"`
+	MaxFailuresPerIP int `yaml:"max_failures_per_ip"`
+	// AllowInsecureLogin lets /api/login take passwords over plain HTTP.
+	// Off: sign-in needs HTTPS (api.tls, or an ingress that sets
+	// X-Forwarded-Proto: https). Lab only.
+	AllowInsecureLogin bool `yaml:"allow_insecure_login"`
 }
+
+// TLS serves the UI and API over HTTPS. Both files or neither.
+type TLS struct {
+	CertFile string `yaml:"cert_file"` // PEM certificate chain
+	KeyFile  string `yaml:"key_file"`  // PEM private key
+}
+
+// Enabled reports whether HTTPS is configured.
+func (t TLS) Enabled() bool { return t.CertFile != "" }
 
 // Enabled reports whether sign-in is configured.
 func (a Auth) Enabled() bool { return len(a.LDAPURLs) > 0 }
@@ -335,6 +355,12 @@ func (c *Config) applyDefaults() {
 		if a.SessionTTL.Duration == 0 {
 			a.SessionTTL.Duration = 12 * time.Hour
 		}
+		if a.MaxFailures == 0 {
+			a.MaxFailures = 3
+		}
+		if a.MaxFailuresPerIP == 0 {
+			a.MaxFailuresPerIP = 20
+		}
 		if a.BaseDN == "" && a.Domain != "" {
 			parts := strings.Split(a.Domain, ".")
 			for i, p := range parts {
@@ -482,6 +508,16 @@ func (c *Config) Validate() error {
 				errs = append(errs, fmt.Errorf("api.auth: %s must start with ldaps:// or ldap://", u))
 			}
 		}
+		// The image has no system CA roots: without ca_file no DC certificate verifies.
+		if a.CAFile == "" {
+			errs = append(errs, errors.New("api.auth: ca_file is required (the CA of the domain controllers' certificates; the image has no CA roots)"))
+		}
+		if a.MaxFailures < 0 || a.MaxFailuresPerIP < 0 {
+			errs = append(errs, errors.New("api.auth: max_failures and max_failures_per_ip must be 0 (default) or more"))
+		}
+	}
+	if t := c.API.TLS; (t.CertFile == "") != (t.KeyFile == "") {
+		errs = append(errs, errors.New("api.tls: set both cert_file and key_file, or neither"))
 	}
 	for i, o := range c.API.Owners {
 		if _, err := regexp.Compile(o.Match); err != nil || o.Match == "" {

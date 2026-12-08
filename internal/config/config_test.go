@@ -123,3 +123,32 @@ func TestOwnerRulesValidated(t *testing.T) {
 		t.Fatalf("want both rules refused, got %v", err)
 	}
 }
+
+func TestAuthAndTLSValidation(t *testing.T) {
+	base := "api:\n  auth:\n    ldap_urls: [ldaps://dc1:636]\n    domain: corp.local\n    group: G\n    session_key_file: /k\n"
+	for _, tc := range []struct {
+		name, extra, want string
+	}{
+		{"ldaps needs ca_file", "", "ca_file is required"},
+		{"ok", "    ca_file: /etc/sanset/ca/ad.pem\n", ""},
+		{"negative limit", "    ca_file: /c\n    max_failures: -1\n", "max_failures"},
+		{"tls half", "    ca_file: /c\n  tls: {cert_file: /t.crt}\n", "api.tls"},
+		{"tls both", "    ca_file: /c\n  tls: {cert_file: /t.crt, key_file: /t.key}\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := Parse([]byte(base + tc.extra))
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if c.API.Auth.MaxFailures != 3 || c.API.Auth.MaxFailuresPerIP != 20 {
+					t.Errorf("defaults %+v", c.API.Auth)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
