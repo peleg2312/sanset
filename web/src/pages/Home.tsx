@@ -458,7 +458,7 @@ export function Home() {
       sub={fhd ? `${num(switches)} switches · ${num(fhd.PortsSeen)} ports` : fh.isError ? "Fabric health not read" : ""} />,
     arr && <LayerCard key="storage" title="Storage" to="/arrays" pending={est.isPending}
       figs={[
-        busyArrays ? [num(busyArrays), `of ${num(arrays.length)} arrays FE busy`, "crit", "FE: the front end, the array's host-facing ports and directors. Busy: nearly saturated, so every LUN behind it waits"] : slowArrays ? [num(slowArrays), `of ${num(arrays.length)} arrays with slow groups`, storageCrit ? "crit" : "warn"] : [num(storageCauses.length), `slow spot${storageCauses.length === 1 ? "" : "s"}`, tone(storageCauses.length, storageCrit ? "crit" : "warn")],
+        busyArrays ? [num(busyArrays), `of ${num(arrays.length)} arrays FE busy`, "crit", "FE: the front end, the array's host-facing ports and directors. Busy: nearly saturated, so every LUN behind it waits"] : slowArrays ? [num(slowArrays), `of ${num(arrays.length)} arrays slow`, storageCrit ? "crit" : "warn", "arrays with at least one storage group slower than the slow rule"] : [num(storageCauses.length), `slow spot${storageCauses.length === 1 ? "" : "s"}`, tone(storageCauses.length, storageCrit ? "crit" : "warn")],
         !!ins.data && [num(ins.data.OffNormalTotal ?? offAll.length), "slower than normal", tone(ins.data.OffNormalTotal ?? offAll.length, "warn"), "storage groups and volumes (not single LUNs) whose write latency is above their own normal for this time"],
       ]}
       sub={`${arrays.length ? `${num(arrays.length)} PowerMax · ` : ""}${num(s.LUNs)} LUNs`} />,
