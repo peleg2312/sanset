@@ -47,6 +47,15 @@ GROUP BY h.id HAVING count(DISTINCT w.fabric) = 1`},
   'host:' || c.name || '/' || h.name
 FROM hosts h JOIN vcenters c ON c.id = h.vc_id LEFT JOIN hbas b ON b.host_id = h.id
 WHERE h.lun_count > 0 GROUP BY h.id HAVING count(b.wwpn) < 2`},
+	{ID: "hba_two_hosts", Area: "hosts", Severity: "warn",
+		Title: "One HBA listed by two hosts",
+		Why: "Two ESXi hosts report the same WWPN: a host moved to another vCenter and still left in the old one, or a cloned or reused WWPN. " +
+			"SANset links the HBA's switch port and zones to one of them only.",
+		Fix: "Remove the stale host from the old vCenter, or give one of the hosts a new WWPN.",
+		sql: `SELECT b.wwpn, 'listed by ' || group_concat(c.name || '/' || h.name, ', '),
+  'wwpn:' || b.wwpn || ' ' || group_concat('host:' || c.name || '/' || h.name, ' ')
+FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id
+GROUP BY b.wwpn HAVING count(*) > 1`},
 	{ID: "hba_not_logged_in", Area: "hosts", Severity: "crit", needs: "fabric",
 		Title: "HBA logged in to no switch",
 		Why:   "The host lists this HBA but no polled switch sees it log in: the path is down, or the HBA is cabled to a switch SANset does not poll.",
@@ -66,7 +75,7 @@ FROM issues i WHERE i.kind = 'hba_not_zoned'`},
 		sql: `SELECT c.name || '/' || h.name || ' ' || b.wwpn, 'HBA ' || b.wwpn || ' reaches only ' || min(m2.wwpn),
   'host:' || c.name || '/' || h.name || ' wwpn:' || b.wwpn
 FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id
-JOIN zone_members m ON m.wwpn = b.wwpn JOIN zone_members m2 ON m2.zone_id = m.zone_id AND m2.wwpn NOT IN (SELECT wwpn FROM hbas)
+JOIN zone_members m ON m.wwpn = b.wwpn JOIN zone_members m2 ON m2.zone_id = m.zone_id AND m2.wwpn NOT IN (SELECT wwpn FROM initiators)
 GROUP BY b.wwpn, h.id HAVING count(DISTINCT m2.wwpn) = 1`},
 	{ID: "zoned_no_devices", Area: "zoning", Severity: "info", needs: "pmax",
 		Title: "Host zoned to an array it uses no LUN from",
@@ -92,7 +101,7 @@ GROUP BY z.id HAVING count(DISTINCT m.wwpn) > 1`},
 		Fix:   "Remove the zone, or add the array port it was meant for.",
 		sql: `SELECT z.fabric || '/' || z.name, count(*) || ' member' || CASE count(*) WHEN 1 THEN '' ELSE 's' END || ', none of them an array port', 'fabric:' || z.fabric
 FROM zones z JOIN zone_members m ON m.zone_id = z.id
-GROUP BY z.id HAVING count(*) = 1 OR sum(m.wwpn IN (SELECT wwpn FROM hbas)) = count(*)`},
+GROUP BY z.id HAVING count(*) = 1 OR sum(m.wwpn IN (SELECT wwpn FROM initiators)) = count(*)`},
 	{ID: "zone_member_offline", Area: "zoning", Severity: "warn", needs: "fabric",
 		Title: "Zone member logged in nowhere",
 		Why:   "An active zone names a WWPN no polled switch sees: a dead entry from a replaced HBA or array port, or a device that is down.",
@@ -108,8 +117,18 @@ GROUP BY z.id`},
 		sql: `SELECT m2.wwpn, count(DISTINCT m.wwpn) || ' host HBAs zoned to it' || COALESCE(' (' || (SELECT pp.array || ' ' || pp.port FROM pmax_ports pp WHERE pp.wwpn = m2.wwpn LIMIT 1) || ')', ''),
   'wwpn:' || m2.wwpn
 FROM zone_members m2 JOIN zone_members m ON m.zone_id = m2.zone_id AND m.wwpn IN (SELECT wwpn FROM hbas)
-WHERE m2.wwpn NOT IN (SELECT wwpn FROM hbas)
+WHERE m2.wwpn NOT IN (SELECT wwpn FROM initiators)
 GROUP BY m2.wwpn HAVING count(DISTINCT m.wwpn) > 64`},
+	{ID: "wwpn_two_fabrics", Area: "zoning", Severity: "warn", needs: "two",
+		Title: "One WWPN logged in on both fabrics",
+		Why: "A WWPN must be unique. Seen on both fabrics, it is a WWPN pool shared by both UCS fabric interconnects, a cloned virtual WWPN, " +
+			"or one array port cabled into both fabrics. SANset follows only one of the logins, so fabric and impact answers for it may name the wrong fabric.",
+		Fix: "Give each fabric its own WWPN pool (or vHBA template), or move the array port's cable to its own fabric.",
+		sql: `SELECT l.wwpn, 'logged in on ' || group_concat(l.fabric || ' ' || l.switch || ' ' || l.port, ', ') ||
+  COALESCE(' (' || (SELECT c.name || '/' || h.name FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id WHERE b.wwpn = l.wwpn LIMIT 1) || ')',
+    ' (' || (SELECT pp.array || ' ' || pp.port FROM pmax_ports pp WHERE pp.wwpn = l.wwpn LIMIT 1) || ')', ''),
+  'wwpn:' || l.wwpn
+FROM fabric_logins l GROUP BY l.wwpn HAVING count(DISTINCT l.fabric) > 1`},
 	{ID: "hba_speed_mismatch", Area: "hosts", Severity: "warn", needs: "fabric",
 		Title: "Host HBAs at different speeds",
 		Why:   "When one path runs slower than the other, round robin sends half the I/O down the slow one: the host gets the slow path's speed.",
