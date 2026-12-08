@@ -17,7 +17,7 @@ import { useUrlState } from "../components/urlState";
 type SG = { Array: string; SG: string; Source: string; Unreducible: number; Share: number; BaseShare: number; DRR: number; BaseDRR: number; Days: number; Status: "signal" | "watch" | "learning" | "normal"; Why: string };
 type Vol = { Cluster: string; SVM: string; Volume: string; State: "protected" | "learning" | "paused" | "off" | "unknown"; Raw: string };
 type Ev = { Cluster: string; Node: string; Message: string; Volume: string; Severity: string; At: string; Signal: boolean };
-type Gap = { What: string; Detail: string; Count: number };
+type Gap = { What: string; Detail: string; Count: number; Link?: string; Arrays?: string[] };
 type Resp = {
   Groups: SG[]; Signals: number; Watch: number; Learning: number; Normal: number;
   ONTAP: Vol[]; ONTAPCounts: Record<string, number>; Events: Ev[]; Gaps: Gap[]; Thresholds: Record<string, number>; Errors: string[];
@@ -103,7 +103,16 @@ export function RansomwarePage() {
       </section>
       <section className="pn rp-sec" aria-label="Coverage gaps">
         <div className="ph"><h2>Coverage gaps<span className="count">{num(d.Gaps.length)}</span></h2><span className="note">Systems this page cannot watch</span></div>
-        {d.Gaps.length ? <ul className="rw-gaps">{d.Gaps.map((g) => <li key={g.What}><b>{g.What}{g.Count ? ` (${num(g.Count)})` : ""}</b>: {g.Detail}</li>)}</ul> : <p className="empty">Every array and SAN volume has a signal.</p>}
+        {d.Gaps.length ? <ul className="rw-gaps">{d.Gaps.map((g) => (
+          <li key={g.What}>
+            <b>{g.Link
+              // The list is on this page (#ontap): follow the link, then bring the list into view.
+              ? <Link to={g.Link} onClick={() => requestAnimationFrame(() => document.getElementById(g.Link!.split("#")[1] ?? "")?.scrollIntoView())}>{g.What}{g.Count ? ` (${num(g.Count)})` : ""}</Link>
+              : <>{g.What}{g.Count ? ` (${num(g.Count)})` : ""}</>}</b>:{" "}
+            {g.Arrays?.length ? <>{g.Arrays.slice(0, 6).map((a, i) => <span key={a}>{i > 0 && ", "}<ArrayLink name={a} /></span>)}{g.Arrays.length > 6 && <span className="muted"> and {num(g.Arrays.length - 6)} more</span>}. </> : null}
+            {g.Detail}
+          </li>
+        ))}</ul> : <p className="empty">Every array and SAN volume has a signal.</p>}
       </section>
       <section className="pn rp-sec" aria-label="ONTAP SAN volumes" id="ontap">
         <div className="ph">

@@ -272,3 +272,16 @@ func TestImpactNetAppLIFByCluster(t *testing.T) {
 		t.Errorf("ntap-12's LIF down: db01 has %d devices touched, want 1 (not its ntap-11 LUN)", n)
 	}
 }
+
+// A NetApp volume in the noisy-neighbour list counts the VMs on its LUNs
+// (db01's RDM), so the page never shows "–" for a volume VMs use.
+func TestONTAPVolumeVMs(t *testing.T) {
+	s := estateWithEverything(t)
+	got, err := s.ONTAPVolumeVMs(context.Background(), [][2]string{{"ntap-11", "svm_san1/vol_esx_01"}, {"ntap-12", "svm_dr/vol_dst_01"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[[2]string{"ntap-11", "svm_san1/vol_esx_01"}] != 1 || got[[2]string{"ntap-12", "svm_dr/vol_dst_01"}] != 0 {
+		t.Errorf("VMs per ONTAP volume %v, want vol_esx_01 1, vol_dst_01 0", got)
+	}
+}

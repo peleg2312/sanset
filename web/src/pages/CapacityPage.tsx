@@ -138,6 +138,10 @@ function PoolChart({ p }: { p: Pool }) {
   );
 }
 
+// Reclaim filtered to the pool's array; for NetApp also its volume sizes ("Too big"), since Reclaim
+// lists only LUNs hosts see but nothing uses there.
+const reclaimTo = (p: Pool) => `/reclaim${qs(p.Platform === "ontap" ? { where: p.Array, naq: p.Array, na: "shrink" } : { where: p.Array })}`;
+
 // Own*: each device counted once, in the biggest group it is in, so sums over an array are exact
 // (a device in a cascaded parent and its child counts in both groups' Devices and Bytes).
 type ArrayGroup = { Array: string; Group: string; Devices: number; Bytes: number; OwnDevices: number; OwnBytes: number };
@@ -168,7 +172,7 @@ function GroupBreakdown({ p, groups }: { p: Pool; groups: ArrayGroup[] }) {
         ))}
       </ul>
       <p className="note" style={{ margin: "8px 0 0", fontSize: 12.5 }}>
-        {bytes(total)} given to {gs.length} groups on this array. <Link to="/reclaim?kind=lun">Unused LUNs</Link>
+        {bytes(total)} given to {gs.length} groups on this array. <Link to={`/reclaim${qs({ kind: "lun", where: p.Array })}`}>Unused LUNs</Link>
       </p>
     </div>
   );
@@ -257,6 +261,8 @@ function PoolsView() {
                         <span className="st-days">
                           <span className="dbar"><span className={`dfill ${cls}`} style={{ width: `${p.New || p.Stale ? 0 : d === null ? 100 : Math.min(d / 365, 1) * 100}%` }} /></span>
                           <b className={p.Stale ? "warn" : cls === "crit" ? "crit" : cls === "warn" ? "warn" : p.New ? "muted" : undefined}>{runway(p)}</b>
+                          {/* Filling soon: one click to what could come back on that array. */}
+                          {cls === "crit" && !p.New && !p.Stale && <Link to={reclaimTo(p)} onClick={(e) => e.stopPropagation()} style={{ fontSize: 12.5, textDecoration: "underline", textUnderlineOffset: 2 }} title={`What could be reclaimed on ${label(p)}`}>Reclaim</Link>}
                         </span>
                       </td>
                       <td className="n">{p.Subscribed > 0 && p.Total > 0 ? `${Math.round((p.Subscribed / p.Total) * 100)}%` : <span className="muted">n/a</span>}</td>
@@ -290,7 +296,8 @@ function PoolsView() {
             <div className="ph">
               <h2>Forecast<span className="count"><ArrayLink name={sel.Array} tab="capacity">{label(sel)}</ArrayLink> {sel.Name}
                 {/* What fills it: the volumes on this aggregate or pool, largest first (PowerMax shows its groups beside the chart). */}
-                {sel.Platform !== "powermax" && <> · <Link to={`${arrayHref(sel.Array, "volumes")}&${qs({ uq: sel.Name, usort: "-size" }).slice(1)}`} title={`Volumes on ${sel.Name}, largest first`}>what fills it</Link></>}</span></h2>
+                {sel.Platform !== "powermax" && <> · <Link to={`${arrayHref(sel.Array, "volumes")}&${qs({ uq: sel.Name, usort: "-size" }).slice(1)}`} title={`Volumes on ${sel.Name}, largest first`}>what fills it</Link></>}
+                {" · "}<Link to={reclaimTo(sel)} title={`What could be reclaimed on ${label(sel)}`}>reclaim</Link></span></h2>
               <span className={sel.DaysLeft !== null && sel.DaysLeft < warn ? "crit" : "note"}>
                 {sel.Stale
                   ? `No numbers since ${lastDay(sel)}: no forecast.`

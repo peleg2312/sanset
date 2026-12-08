@@ -235,7 +235,7 @@ func (s *Server) loadNeighbours(ctx context.Context, t *topology.Snapshot) (*nei
 	}
 	// VM counts for the groups and volumes shown.
 	var groups []topology.GroupKey
-	var vols [][2]string
+	var vols, navols [][2]string
 	seen := map[string]bool{}
 	for _, r := range out.Resources {
 		for _, list := range [][]Consumer{r.Greedy, r.Top, r.Victims} {
@@ -250,6 +250,8 @@ func (s *Server) loadNeighbours(ctx context.Context, t *topology.Snapshot) (*nei
 					groups = append(groups, topology.GroupKey{Array: c.System, Group: c.ID})
 				case "pflex":
 					vols = append(vols, [2]string{c.System, c.ID})
+				case "navol":
+					navols = append(navols, [2]string{c.System, c.ID})
 				}
 			}
 		}
@@ -262,6 +264,8 @@ func (s *Server) loadNeighbours(ctx context.Context, t *topology.Snapshot) (*nei
 	add(err, "VMs per storage group")
 	pv, err := t.PoolVolumeVMs(ctx, vols)
 	add(err, "VMs per volume")
+	nv, err := t.ONTAPVolumeVMs(ctx, navols)
+	add(err, "VMs per ONTAP volume")
 	for i := range out.Resources {
 		r := &out.Resources[i]
 		for _, list := range [][]Consumer{r.Greedy, r.Top, r.Victims} {
@@ -272,6 +276,8 @@ func (s *Server) loadNeighbours(ctx context.Context, t *topology.Snapshot) (*nei
 					c.VMs = gv[topology.GroupKey{Array: c.System, Group: c.ID}]
 				case "pflex":
 					c.VMs = pv[[2]string{c.System, c.ID}]
+				case "navol":
+					c.VMs = nv[[2]string{c.System, c.ID}]
 				case "host":
 					c.VMs = len(hostVMs[c.System+"/"+c.ID])
 				}
