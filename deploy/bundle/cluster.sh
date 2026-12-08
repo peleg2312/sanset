@@ -41,7 +41,7 @@ k() { "$K3S_BIN" kubectl "$@"; }
 
 # load_env: cluster.env (if there), then defaults. Values already in the
 # environment win, so the join one-liner needs no file.
-ENV_VARS="NODES VIP VIP_INTERFACE VALUES SSH_USER JOIN CREDENTIALS_DIR NAMESPACE RELEASE WAIT_MINUTES"
+ENV_VARS="NODES VIP VIP_INTERFACE VALUES SSH_USER JOIN CREDENTIALS_DIR NAMESPACE RELEASE WAIT_MINUTES FLANNEL_BACKEND"
 load_env() {
   local v
   local -A keep=()
@@ -98,6 +98,33 @@ my_ip() {
   done
 }
 
+# current_flannel: the backend this node's cluster already uses ("" before k3s
+# was set up here). A cluster never changes backend on a re-run: nodes with
+# different backends cannot reach each other's pods.
+current_flannel() {
+  [ -f "$DROPIN" ] || return 0
+  local b
+  b=$(sed -n 's/^flannel-backend: *//p' "$DROPIN" | head -1)
+  echo "${b:-vxlan}"
+}
+
+# pick_flannel: FLANNEL_BACKEND if set, the one in use, else host-gw when every
+# node is on node 1's own subnet (plain routing, no VXLAN wrapping: less CPU per
+# packet, full 1500 MTU; k3s docs: needs layer 2 between the nodes), else vxlan.
+pick_flannel() {
+  local cur ip
+  [ -n "${FLANNEL_BACKEND:-}" ] && { echo "$FLANNEL_BACKEND"; return; }
+  cur=$(current_flannel)
+  [ -n "$cur" ] && { echo "$cur"; return; }
+  for ip in "${NODE_LIST[@]}"; do
+    on_link "$ip" || { echo vxlan; return; }
+  done
+  echo host-gw
+}
+
+# on_link IP: IP is reached directly (same subnet), not through a router.
+on_link() { ip route get "$1" 2> /dev/null | head -1 | grep -qv ' via '; }
+
 # new_token: 64 hex characters for k3s' cluster token.
 new_token() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 
@@ -132,6 +159,7 @@ kubelet-arg+:
 etcd-snapshot-schedule-cron: "0 */6 * * *"
 etcd-snapshot-retention: 28
 YAML
+  echo "flannel-backend: ${FLANNEL_BACKEND:-vxlan}"
 }
 
 # ---------------------------------------------------------------- checks
@@ -216,6 +244,17 @@ check() {
     else line FAIL "no network card $VIP_INTERFACE" "set VIP_INTERFACE to the card that holds the node IP (ip -br addr)"; fi
   fi
 
+  # VMware: paravirtual devices are much cheaper per I/O and per packet than emulated ones.
+  if [ "$(systemd-detect-virt 2> /dev/null)" = vmware ]; then
+    local nic drv
+    nic=${VIP_INTERFACE:-$(ip route show default 2> /dev/null | awk '{print $5; exit}')}
+    drv=$(basename "$(readlink -f "/sys/class/net/$nic/device/driver" 2> /dev/null)" 2> /dev/null || true)
+    if [ "$drv" = vmxnet3 ]; then line ok "network card $nic is VMXNET3"
+    else line WARN "network card ${nic:-?} uses ${drv:-an unknown driver}, not VMXNET3" "change the VM's adapter to VMXNET3 (less CPU per packet)"; fi
+    if [ -d /sys/module/vmw_pvscsi ]; then line ok "disk on VMware Paravirtual SCSI"
+    else line WARN "disk not on VMware Paravirtual SCSI" "use the PVSCSI controller for the VM's disk (more I/O per CPU, deeper queues)"; fi
+  fi
+
   if command -v getenforce > /dev/null && [ "$(getenforce)" = Enforcing ]; then
     if rpm -q k3s-selinux > /dev/null 2>&1; then line ok "SELinux enforcing, k3s-selinux installed"
     elif ! rpm -q container-selinux > /dev/null 2>&1; then
@@ -279,6 +318,12 @@ node_setup() {
   host=$(hostname)
   token=${SANSET_TOKEN:-$(current_token)}
   [ -n "$token" ] || { [ "$role" = init ] && token=$(new_token); }
+  local had
+  had=$(current_flannel)
+  if [ -n "$had" ] && [ "$had" != "${FLANNEL_BACKEND:-vxlan}" ]; then
+    echo "this node already uses flannel $had: kept"
+    FLANNEL_BACKEND=$had
+  fi
   [ -n "$token" ] || die "join needs SANSET_TOKEN (the one-liner printed on node 1 has it)"
   if [ "$role" = join ]; then
     server=${SANSET_SERVER:?join needs SANSET_SERVER=https://<node 1>:6443}
@@ -365,6 +410,7 @@ copy_bundle() {
 env_line() {
   printf 'NODES=%q VIP_INTERFACE=%q NAMESPACE=%q RELEASE=%q SANSET_TOKEN=%q SANSET_SERVER=%q' \
     "${NODE_LIST[*]}" "$VIP_INTERFACE" "$NAMESPACE" "$RELEASE" "$1" "$2"
+  printf ' FLANNEL_BACKEND=%q' "${FLANNEL_BACKEND:-vxlan}"
   [ "$CPU_MIN" = 8 ] || printf ' CPU_MIN=%q' "$CPU_MIN"
   [ "$MEM_MIN_GIB" = 24 ] || printf ' MEM_MIN_GIB=%q' "$MEM_MIN_GIB"
   [ "$DISK_MIN_GB" = 100 ] || printf ' DISK_MIN_GB=%q' "$DISK_MIN_GB"
@@ -428,6 +474,8 @@ cluster() {
   say "3/7 k3s on node 1 ($(hostname), $me)"
   token=$(current_token)
   [ -n "$token" ] || token=$(new_token)
+  FLANNEL_BACKEND=$(pick_flannel)
+  echo "pod network: flannel $FLANNEL_BACKEND"
   SKIP_CHECK=1 SANSET_TOKEN=$token node_setup init
   server="https://$me:6443"
 
