@@ -34,6 +34,43 @@ The VM diagnosis has an FI step and four causes (`fi-uplink-down`, `fi-uplink-bu
 `fi-port-errors`, `fi-fault`, docs/diagnosis.md): the lane's uplinks down, their load
 and errors from UCS counters or the MDS port they land on, and open UCS faults.
 
+## Fabric interconnect data (FI page, FI step of each path)
+
+What SANset reads about each FI, and from where:
+
+| Data | Class | UCS Central | UCS Manager | How often |
+|---|---|---|---|---|
+| FC uplinks: state, speed, max speed, SFP type, pWWN | `fcPIo` (`operState`, `operSpeed`, `maxSpeed`, `xcvrType`, `wwn`) | yes | yes | hourly |
+| SAN port-channels and members | `fabricFcSanPc`, `fabricFcSanPcEp` | yes | yes | hourly |
+| vHBA pinning (which uplink or port-channel each vHBA leaves through) | `dcxVc` with `transport=fc` (`operBorderSlotId` 0 = port-channel `operBorderPortId`) | in Central's model without a parent: **probably not** | yes | hourly |
+| Open faults on FI FC ports and port-channels | `faultInst` filtered by dn (`wcard` on `(switch-fc\|fabric/san)/`) | yes | yes | every 5 min |
+| Port counters: bytes, frames, CRC, discards, link failures, signal and sync losses | `fcStats`, `fcErrStats` | **probably not**: Central 2.0 removed statistics management | yes | every 5 min, only when the hourly read got rows |
+| Latency or response time per port or per vHBA | none | no | no | - |
+
+Where UCS has no number, SANset reads the other end of the cable. Each FI
+uplink is an NP port that logs in on one MDS F port (or a member of an MDS
+port-channel), so the FI page and the FI step of Why-is-it-slow show, per
+uplink, the MDS port's utilisation, CRC errors, TxWait (time the MDS waited
+for credits from the FI: slow drain on the FI side) and credit loss. Without
+`dcxVc`, a vHBA's uplink is the one that logged in on the same MDS port as the
+vHBA, else the FI's only port-channel (`FIPinnedBy` on the path row says
+which).
+
+Metrics (labels `instance` = UCS domain, `fi`, `port` = `1/25` or `pc-10`):
+`sanset_ucs_fc_uplink_up`, `sanset_ucs_fc_uplink_speed_gbps`, `sanset_ucs_san_pc_up`,
+`sanset_ucs_san_pc_speed_gbps`, `sanset_ucs_vhbas_pinned{pinned}`,
+`sanset_ucs_fault{code,severity,descr}`, `sanset_ucs_stats_available` (per
+source) and the counters `sanset_ucs_fc_port_<rx_bytes|tx_bytes|rx_frames|tx_frames|crc_errors|rx_discards|tx_discards|link_failures|signal_losses|sync_losses|rx_errors|tx_errors>_total`
+with UCS's `timeCollected` as the sample time (when within 15 minutes of
+now; UCS writes FI local time without a zone).
+
+Calls: one session per 5-minute cycle (log in, 1-3 reads, log out), 11 calls
+in the hourly read. Numbers in docs/source-load.md. API: `GET
+/api/fabric/fi/{domain}/{side}`; `HopHealth.FIs` on the VM page; topology
+tables `ucs_uplink_info`, `ucs_pcs`, `ucs_pins` (absent in older snapshots).
+sansim: `-fault ucs-fi` plants a down uplink with a fault, a busy FI and CRC
+errors; `-fault ucs-no-stats` answers like Central 2.0+.
+
 ## Assumptions to check
 
 `sanset probe` checks each of these keys in its field check table (found / empty / MISSING). See docs/site-day.md.
@@ -54,6 +91,12 @@ and errors from UCS counters or the MDS port they land on, and open UCS faults.
 - `fabricFcSanPcEp` dn `.../san/<A|B>/pc-<id>/ep-slot-<n>-port-<m>` (UCS
   Manager `fabric/san/...`, under `compute/sys-<id>/` on Central) is from the
   UCS Manager object model; check it on Central with the probe.
+- `fcStats`, `fcErrStats` and `dcxVc` on Central: the probe prints whether
+  they answered ("port counters ... NOT available" is the expected answer on
+  Central 2.0+). `faultInst` with an `inFilter` `wcard`: if Central refuses
+  the filter, faults are left out (the probe says so).
+- UCS speeds: `fcPIo.operSpeed` like `32gbps`; `fabricFcSanPc.operSpeed` is
+  taken as the member speed and the channel speed is the sum of members up.
 - Hosts and blades are joined by WWPN only (vHBA = ESXi HBA), never by host,
   service profile or blade name, so FQDN vs short names and profile names that
   differ from the host name do not matter.
