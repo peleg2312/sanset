@@ -432,9 +432,9 @@ function NoSources() {
         <div><h1 id="h-home">Home</h1><Purpose /></div>
       </section>
       <section className="pn">
-        <div className="empty">
+        <p className="pb">
           No sources configured yet. Add vCenters (kuparashit), Aria, arrays and switches in <Link to="/settings">Settings</Link>, Sources; <Link to="/sources">Sources</Link> then shows when each one last answered.
-        </div>
+        </p>
       </section>
     </>
   );

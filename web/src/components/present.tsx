@@ -45,7 +45,7 @@ export function NotConfigured({ title, needs }: { title: string; needs: readonly
   return (
     <>
       <div className="st-head"><div><h1>{title}</h1><Purpose /></div></div>
-      <section className="pn"><div className="empty">{missingLine(needs)} Add one in <Link to="/settings">Settings</Link>, Sources.</div></section>
+      <section className="pn"><p className="pb">{missingLine(needs)} Add one in <Link to="/settings">Settings</Link>, Sources.</p></section>
     </>
   );
 }
