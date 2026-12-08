@@ -64,8 +64,9 @@ export function Icon({ name }: { name: string }) {
 // Browser tab titles: the page's nav label (first path segment), so many open tabs stay tellable apart.
 const tabTitle = (first: string) => pageFor(`/${first}`)?.label ?? (first === "hosts" ? "Host" : "Not found");
 
-// On short laptop screens the full menu does not fit: sections fold to their title,
-// and the section of the open page (plus Start here) stays open.
+// Every section starts open (Gilad's choice); the menu scrolls if it does not fit.
+// On short laptop screens a section can be folded to its title by hand; the section
+// of the open page (plus Start here) always stays open.
 const shortQuery = "(min-width: 1101px) and (max-height: 1199px)";
 function useShortScreen(): boolean {
   return useSyncExternalStore(
@@ -90,8 +91,8 @@ export function Layout() {
   const { pathname } = useLocation();
   const short = useShortScreen();
   const here = sections.find((sec) => sec.pages.some((p) => p === pageFor(pathname)))?.title;
-  const [opened, setOpened] = useState<Set<string>>(() => new Set());
-  const toggle = (t: string) => setOpened((o) => { const n = new Set(o); if (n.has(t)) n.delete(t); else n.add(t); return n; });
+  const [folded, setFolded] = useState<Set<string>>(() => new Set());
+  const toggle = (t: string) => setFolded((o) => { const n = new Set(o); if (n.has(t)) n.delete(t); else n.add(t); return n; });
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal), refetchInterval: 60_000 });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), refetchInterval: 60_000, retry: false });
   const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), refetchInterval: 60_000, retry: false });
@@ -155,7 +156,7 @@ export function Layout() {
       <div className="shell">
         <nav className={`nav${short ? " folds" : ""}`} aria-label="Main">
           {sections.map((sec) => {
-            const isOpen = !short || sec.title === sections[0].title || sec.title === here || opened.has(sec.title);
+            const isOpen = !short || sec.title === sections[0].title || sec.title === here || !folded.has(sec.title);
             const count = sec.pages.reduce((n, p) => n + (badges[p.path]?.[1] ? badges[p.path]?.[0] ?? 0 : 0), 0);
             return (
               <div className={`sec${isOpen ? "" : " shut"}`} key={sec.title}>
