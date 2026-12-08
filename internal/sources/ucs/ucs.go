@@ -191,18 +191,7 @@ func (inv *Inventory) Hash() string {
 
 // Save writes dir/ucs-<domain>.json atomically.
 func (inv *Inventory) Save(dir string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	b, err := json.Marshal(inv)
-	if err != nil {
-		return err
-	}
-	p := filepath.Join(dir, inv.File())
-	if err := os.WriteFile(p+".tmp", b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(p+".tmp", p)
+	return sources.SaveJSON(dir, inv.File(), inv)
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
@@ -535,14 +524,17 @@ func (col *Collector) save(invs []*Inventory, r *Result) error {
 		f := inv.File()
 		seen[f] = true
 		h := inv.Hash()
-		if col.hashes[f] == h {
-			continue
-		}
+		// Saved on every (hourly) read, not only on change: a lost or
+		// broken file comes back within the hour. The build key ignores
+		// collected, so an unchanged domain costs no rebuild.
 		if col.Dir != "" {
 			if err := inv.Save(col.Dir); err != nil {
 				errs = append(errs, err)
 				continue
 			}
+		}
+		if col.hashes[f] == h {
+			continue
 		}
 		col.hashes[f] = h
 		r.Changed = append(r.Changed, inv)

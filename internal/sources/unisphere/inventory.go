@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/httpx"
+	"github.com/peleg2312/sanset/internal/sources"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 )
 
@@ -76,18 +77,7 @@ func (inv *Inventory) Hash() string {
 
 // Save writes dir/powermax-<source>.json atomically.
 func (inv *Inventory) Save(dir string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	b, err := json.Marshal(inv)
-	if err != nil {
-		return err
-	}
-	p := filepath.Join(dir, "powermax-"+inv.Source+".json")
-	if err := os.WriteFile(p+".tmp", b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(p+".tmp", p)
+	return sources.SaveJSON(dir, "powermax-"+inv.Source+".json", inv)
 }
 
 // LoadDir reads every saved PowerMax inventory in dir.

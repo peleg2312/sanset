@@ -234,6 +234,19 @@ func (c *Collector) sources() []config.Source {
 
 // Run serves HTTP and, under leader election, runs the source jobs.
 func (c *Collector) Run(ctx context.Context) error {
+	// A crash between the two renames of a build leaves the checksum of one
+	// build beside the file of another: every API replica without a
+	// snapshot would download it every 5 s and reject it until the next
+	// build (topology_warmup after a restart). Settle it before serving.
+	// A file damaged on disk is removed: the topology job then builds at once.
+	switch repaired, removed, err := topology.RepairChecksum(c.cfg.Collector.TopologyPath); {
+	case err != nil:
+		slog.Warn("topology checksum check failed", "err", err)
+	case repaired:
+		slog.Warn("topology checksum did not match the file (crash during a build); rewritten")
+	case removed:
+		slog.Warn("saved topology snapshot was damaged; removed, building a new one")
+	}
 	srv := &http.Server{Addr: c.cfg.Collector.Listen, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -398,7 +411,19 @@ func (c *Collector) lead(ctx context.Context) {
 	apply(c.sources())
 
 	if dir := c.kupDir(); dir != "" {
-		start(ctx, "topology", 30*time.Second, 0, c.topologyJob(dir, c.cfg.Collector.InventoryDir))
+		tj := c.topologyJob(dir, c.cfg.Collector.InventoryDir)
+		start(ctx, "topology", 30*time.Second, 0, func(ctx context.Context, now time.Time) error {
+			err := tj(ctx, now)
+			// 1 while builds fail (full disk, unreadable inventory): the API
+			// keeps serving the last good snapshot, which then grows old
+			// without any other sign (SansetTopologyBuildFailing).
+			if err == nil || errors.Is(ctx.Err(), context.Canceled) {
+				metrics.Gauge("sanset_topology_build_failing", 0)
+			} else {
+				metrics.Gauge("sanset_topology_build_failing", 1)
+			}
+			return err
+		})
 	}
 	if u := c.cfg.Collector.VMAuthURL; u != "" {
 		q, err := metrics.NewVMClient(u, c.cfg.Collector.Metrics)

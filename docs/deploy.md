@@ -222,6 +222,8 @@ Two nodes down: etcd loses quorum. Running pods keep serving, nothing can be res
 - Swap off (`swapoff -a`, and remove it from `/etc/fstab`). Full RAM reservation (already) means no ballooning.
   Time synced to the site's NTP (Leases and sample timestamps depend on it): chronyd on the site NTP servers, and
   VMware Tools periodic time sync off on these VMs (`vmware-toolbox-cmd timesync disable`) so the two never fight.
+  If the clock is still set back, the collector waits for it to catch up (up to 15 min, log "clock went back")
+  rather than write the same 5-minute slots twice; a bigger step is followed and logged as an error.
 - k3s settings (`./install.sh cluster` writes them for you in `/etc/rancher/k3s/config.yaml.d/50-sanset.yaml`;
   by hand, put them in `/etc/rancher/k3s/config.yaml` before `./install.sh k3s-node`):
   ```yaml

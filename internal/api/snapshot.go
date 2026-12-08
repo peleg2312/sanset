@@ -317,12 +317,23 @@ func (s *Snapshots) resume() {
 	sort.Slice(files, func(i, j int) bool { return modTime(files[i]).After(modTime(files[j])) })
 	for _, f := range files {
 		if s.cur.Load() == nil && strings.HasSuffix(f, ".db") {
-			if snap, err := topology.Open(f); err == nil {
-				sum, _ := fileSum(f)
-				s.swap(&current{snap: snap, sha: sum, path: f, at: time.Now()}, true)
-				slog.Info("serving the previous topology snapshot until the collector answers", "file", filepath.Base(f))
-				continue
+			// The name carries the start of the checksum the download was
+			// verified against: a file cut short or damaged on disk since
+			// (node crash, full disk) is not served, even until the
+			// collector answers. SQLite would open it and fail page by page.
+			sum, err := fileSum(f)
+			if err == nil && !strings.HasPrefix(sum, strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), "topology-"), ".db")) {
+				err = errors.New("checksum does not match the file name")
 			}
+			if err == nil {
+				var snap *topology.Snapshot
+				if snap, err = topology.Open(f); err == nil {
+					s.swap(&current{snap: snap, sha: sum, path: f, at: time.Now()}, true)
+					slog.Info("serving the previous topology snapshot until the collector answers", "file", filepath.Base(f))
+					continue
+				}
+			}
+			slog.Warn("previous topology snapshot dropped", "file", filepath.Base(f), "err", err)
 		}
 		os.Remove(f)
 	}
