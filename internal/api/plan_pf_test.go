@@ -123,7 +123,7 @@ func TestCheckPlanPowerFlex(t *testing.T) {
 		{name: "two domains, one SDS each", plan: "1. Reboot pflex-01/sds-01\n2. Reboot pflex-dc1/sds-01",
 			steps: []step{{"check", topology.PFSurvivable, "survivable"}, {"check", topology.PFSurvivable, "survivable"}}},
 		{name: "gateway", plan: "1. Upgrade the gateway of pflex-01",
-			steps: []step{{"safe", topology.PFManagementOnly, "management only"}}},
+			steps: []step{{"check", topology.PFManagementOnly, "management only"}}},
 		{name: "ambiguous SDS", plan: "1. Take sds-03 down",
 			steps: []step{{"unknown", "", "on which PowerFlex system"}}},
 	}

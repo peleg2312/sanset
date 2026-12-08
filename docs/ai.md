@@ -129,7 +129,7 @@ and SANset checks every step against the SAN map:
 | switch, port, fabric, FI, array port, director down | maintenance impact | Stop when a VM loses every path (it already runs on one path through it); else Safe, with how many drop to one path |
 | host reboot, cluster patch | the host's cluster | Safe (maintenance mode first); Check when peers already miss a path or a third of the cluster goes at once; Stop when the whole cluster or a host in no cluster goes |
 | LUN removal | `Delete` verdict per NAA | Stop when any is in use; Check when one needs unmasking first or is unknown |
-| PowerFlex SDS, protection domain, pool, gateway down | SDS-down impact (docs/powerflex.md) | Stop on lose access; Check on survivable (never Safe: a rebuild runs) or check first; Safe on management only. The PowerFlex verdict shows under the step verdict |
+| PowerFlex SDS, protection domain, pool, gateway down | SDS-down impact (docs/powerflex.md) | Stop on lose access; Check on survivable (never Safe: a rebuild runs) or check first; Check on management only (MDM quorum is not read). The PowerFlex verdict shows under the step verdict |
 | config change (zoning, SG move) | none | Not checked, said so |
 
 Then all network steps are checked **together**: steps that are each fine
