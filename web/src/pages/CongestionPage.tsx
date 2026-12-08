@@ -13,6 +13,7 @@ import { Select, optsFrom } from "../components/Select";
 import { SortTh, sortRows } from "../components/SortTh";
 import { matchText } from "../components/listFilter";
 import { setFilters } from "../components/urlState";
+import { ArrayLink } from "../components/ArrayLink";
 
 const congSort: Record<string, (p: CongestedPort) => string | number> = {
   port: (p) => `${p.Switch} ${p.Port}`, to: (p) => p.Attached, cause: (p) => causeText[p.Cause] ?? p.Cause, tx: (p) => p.TxWaitPct, rx: (p) => p.RxWaitPct,
@@ -34,10 +35,14 @@ export function waitPct(v: number): string {
   return v >= 10 ? `${v.toFixed(0)}%` : v >= 0.1 ? `${v.toFixed(1)}%` : v > 0 ? "<0.1%" : "–";
 }
 
-function attached(p: CongestedPort) {
+/** "Connected to" on the congestion and optics tables: a host or a PowerMax links to its page
+ *  ("PowerMax 000197900745" links, its front-end port "FA-3D:4" follows in grey). */
+export function AttachedCell({ p }: { p: { Kind: string; Host: string; Attached: string } }) {
   if (p.Kind === "host" && p.Host) {
     return <Link to={refLink("host", p.Host)}>{p.Attached}</Link>;
   }
+  const pm = p.Kind === "array" ? /^PowerMax (\d{9,})(?: (.+))?$/.exec(p.Attached) : null;
+  if (pm) return <><ArrayLink name={pm[1]} />{pm[2] && <> <span className="cg-fe">{pm[2]}</span></>}</>;
   // "NetApp LIF 20:03:00:a0:98:6e:00:42" is cut at laptop width: keep the last bytes, full WWPN on hover.
   return <>{p.Attached.replace(/\b(?:[0-9a-f]{2}:){7}[0-9a-f]{2}\b/i, (w) => `…${w.slice(-5)}`)}</>;
 }
@@ -48,7 +53,7 @@ export function CongestionTable({ rows, d, href = (sw, port) => `/fabric/${enc(s
   { rows: CongestedPort[]; d: Pick<CongestionResp, "UtilBad" | "UtilWarn">; href?: (sw: string, port: string) => string; noSwitch?: boolean; th?: (id: string, label: string, first?: "" | "-", title?: string) => ReactNode }) {
   return (
     <div className="scroll">
-      <table className="fixed cg-tbl">
+      <table className="fixed cg-tbl cg-cong">
         <thead>
           {th ? <tr>{th("port", "Port")}{th("to", "Connected to")}{th("cause", "Cause")}{th("tx", "TxWait", "-")}{th("rx", "RxWait", "-")}{th("busy", "Busy", "-", "Link use, share of line rate")}{th("loss", "Credit loss", "-", "Credit loss recoveries, last 24 hours")}{th("peak", "Peak 24h", "-", "Worst 15 minutes of TxWait in the last 24 hours")}</tr>
             : <tr><th>Port</th><th>Connected to</th><th>Cause</th><th className="r">TxWait</th><th className="r">RxWait</th><th className="r" title="Link use, share of line rate">Busy</th><th className="r" title="Credit loss recoveries, last 24 hours">Credit loss</th><th className="r" title="Worst 15 minutes of TxWait in the last 24 hours">Peak 24h</th></tr>}
@@ -57,7 +62,7 @@ export function CongestionTable({ rows, d, href = (sw, port) => `/fabric/${enc(s
           {rows.map((p) => (
             <tr key={`${p.Switch}/${p.Port}`} title={p.Text}>
               <td className="mono"><Link to={href(p.Switch, p.Port)}>{noSwitch ? p.Port : `${p.Switch} ${p.Port}`}</Link>{!noSwitch && <> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></>}</td>
-              <td title={p.Attached}>{attached(p)}</td>
+              <td className="cg-to" title={p.Attached}><AttachedCell p={p} /></td>
               <td><span className={`tag ${p.Cause === "slow-drain" ? "crit" : "warn"}`}>{causeText[p.Cause] ?? p.Cause}</span></td>
               <td className={`r${p.TxWaitPct >= 10 ? " crit" : ""}`}>{waitPct(p.TxWaitPct)}</td>
               <td className="r">{waitPct(p.RxWaitPct)}</td>

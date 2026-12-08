@@ -17,9 +17,12 @@ const sw = (n: string) => <Link to={`/fabric/${enc(n)}#config`}>{n}</Link>;
 export function SwitchConfigsPage() {
   const q = useQuery({ queryKey: ["config-compare"], queryFn: ({ signal }) => api<Resp>("/api/config-compare", signal), staleTime: 300_000 });
   if (q.isPending) return <Loading what="switch configs" />;
-  if (q.isError) return <Failed error={q.error} />;
+  if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
   const bad = d.Rules.filter((r) => r.off.length).length;
+  // Rules not met first, then the rest in their order from Settings.
+  const rules = [...d.Rules].sort((a, b) => Number(b.off.length > 0) - Number(a.off.length > 0));
+  const twinsOff = d.Twins.filter((t) => t.Differences).length;
   return (
     <div className="fz">
       <div className="fz-head">
@@ -28,36 +31,38 @@ export function SwitchConfigsPage() {
       {!d.Available ? <div className="pn"><div className="pb note">No running-config copy yet. The collector reads one per switch per day (01:00-03:00 UTC).</div></div> : (
         <>
           <section className="pn">
-            <div className="ph"><h2>Golden rules</h2><span className="note">{d.Defaults ? "built-in rules; change them in Settings > Golden rules" : "from Settings > Golden rules"}. Reference = the most common lines.</span></div>
+            <div className="ph"><h2 title="Parts of the config every switch should have the same">Golden rules<span className="count">{bad ? `${num(bad)} not met` : "all met"}</span></h2><span className="note">{d.Defaults ? "built-in rules; change them in Settings > Golden rules" : "from Settings > Golden rules"}. Reference = the most common lines.</span></div>
             <table className="st-tbl">
-              <thead><tr><th>Rule</th><th>Lines under</th><th>Scope</th><th className="r">Alike</th><th>Differs</th></tr></thead>
+              <thead><tr><th>Rule</th><th title="The config lines this rule compares: this line and the lines under it">Config section</th><th>Scope</th><th className="r" title="Switches whose lines match the reference">Alike</th><th title="Switches that differ; −missing +extra lines against the reference">Differs</th></tr></thead>
               <tbody>
-                {d.Rules.map((r) => (
+                {rules.map((r) => (
                   <tr key={r.rule.name}>
                     <td>{r.rule.name}</td>
                     <td className="mono">{r.rule.match.trim()}</td>
                     <td>{r.rule.fabric ? `Fabric ${r.rule.fabric}` : "Both fabrics"}</td>
-                    <td className="r">{num(r.agree)} / {num(r.switches)}</td>
-                    <td>{r.off.length === 0 ? <span className="tag ok">none</span> : r.off.map((o, i) => <span key={o.switch}>{i > 0 && ", "}{sw(o.switch)} <span className="note">(−{o.missing.length} +{o.extra.length})</span></span>)}</td>
+                    <td className={`r${r.off.length ? " scp-warn" : ""}`}>{num(r.agree)} / {num(r.switches)}</td>
+                    <td>{r.off.length === 0 ? <span className="tag ok">none</span> : r.off.map((o, i) => <span key={o.switch}>{i > 0 && ", "}{sw(o.switch)} <span className="note" title={[o.missing.length && `${o.missing.length} line${o.missing.length === 1 ? "" : "s"} missing: ${o.missing.join(" | ")}`, o.extra.length && `${o.extra.length} extra: ${o.extra.join(" | ")}`].filter(Boolean).join("\n")}>(−{o.missing.length} +{o.extra.length})</span></span>)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </section>
           <section className="pn">
-            <div className="ph"><h2>Fabric twins</h2><span className="note">Fabric A switch vs its fabric B twin; names, WWNs, VSAN ids, addresses and zoning left out.</span></div>
+            <div className="ph"><h2 title="Each fabric A switch should be set up like its fabric B twin">Fabric twins<span className="count">{twinsOff ? `${num(twinsOff)} of ${num(d.Twins.length)} differ` : `${num(d.Twins.length)} alike`}</span></h2><span className="note">Names, WWNs, VSAN ids, addresses and zoning left out.</span></div>
+            {d.Twins.length === 0 ? <div className="pb note">No twin pairs found: switch names do not pair up across fabric A and B.</div> : (
             <table className="st-tbl">
               <thead><tr><th>Fabric A</th><th>Fabric B</th><th className="r">Lines differ</th><th>First difference</th></tr></thead>
               <tbody>
                 {d.Twins.map((t) => (
                   <tr key={t.A}>
                     <td>{sw(t.A)}</td><td>{sw(t.B)}</td>
-                    <td className="r">{t.Differences ? <b className="cfg-del">{num(t.Differences)}</b> : "0"}</td>
-                    <td className="mono cfg-first">{t.OnlyA[0] ? `A: ${t.OnlyA[0]}` : t.OnlyB[0] ? `B: ${t.OnlyB[0]}` : ""}</td>
+                    <td className={`r${t.Differences ? " scp-warn" : ""}`}>{num(t.Differences)}</td>
+                    <td className="mono cfg-first" title={[...t.OnlyA.map((l) => `only on ${t.A}: ${l}`), ...t.OnlyB.map((l) => `only on ${t.B}: ${l}`)].slice(0, 20).join("\n") || undefined}>{t.OnlyA[0] ? `only ${t.A}: ${t.OnlyA[0]}` : t.OnlyB[0] ? `only ${t.B}: ${t.OnlyB[0]}` : ""}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            )}
           </section>
           <section className="pn">
             <div className="ph"><h2>Changes, last 7 days<span className="count">{num(d.Changes.length)}</span></h2><Link className="note" to="/history?kind=config">All in What changed</Link></div>
@@ -67,10 +72,10 @@ export function SwitchConfigsPage() {
                 <tbody>
                   {d.Changes.map((c) => (
                     <tr key={c.Switch + c.Day}>
-                      <td className="nw">{c.Day}</td>
+                      <td className="scp-nw">{c.Day}</td>
                       <td><Link to={`/fabric/${enc(c.Switch)}?cfg=${c.Day}#config`}>{c.Switch}</Link></td>
                       <td>{c.Summary}</td>
-                      <td className="r nw"><span className="cfg-add">+{num(c.Added)}</span> <span className="cfg-del">−{num(c.Removed)}</span></td>
+                      <td className="r scp-nw"><span className="cfg-add">+{num(c.Added)}</span> <span className="cfg-del">−{num(c.Removed)}</span></td>
                     </tr>
                   ))}
                 </tbody>

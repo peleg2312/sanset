@@ -1,5 +1,5 @@
 import "./storage.css";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
@@ -44,15 +44,20 @@ export function capLink(r: CapRow): string {
   }
 }
 
-function sub(r: CapRow): string {
+/** The array a row sits on, linked to its own page. */
+function On({ r }: { r: CapRow }) {
   const w = where(r);
+  return w ? <ArrayLink name={r.Array} tab="capacity">{w}</ArrayLink> : null;
+}
+
+function Sub({ r }: { r: CapRow }) {
   switch (r.Kind) {
-    case "array": return `${platformName[r.Platform] ?? ""} array, ${num(r.Count)} ${poolWord[r.Platform] ?? "pool"}${r.Count === 1 ? "" : "s"}`;
-    case "pool": return `${platformName[r.Platform] ?? ""} ${poolWord[r.Platform] ?? "pool"} on ${w}`;
-    case "group": return r.Platform === "powermax" ? `Storage group on ${w}${r.Parent ? `, owner ${r.Parent}` : ""}` : `PowerFlex pool on ${r.Array}`;
-    case "owner": return `Owner, ${num(r.Count)} group${r.Count === 1 ? "" : "s"}`;
-    case "datastore": return `Datastore, ${r.VC}${r.Parent ? `, in ${r.Parent}` : ""}${w ? `, on ${w}` : ""}`;
-    case "dscluster": return `Datastore cluster, ${r.VC}, ${num(r.Count)} datastore${r.Count === 1 ? "" : "s"}${w ? ` on ${w}` : ""}`;
+    case "array": return <><ArrayLink name={r.Array} tab="capacity">{platformName[r.Platform] ?? ""} array</ArrayLink>, {num(r.Count)} {poolWord[r.Platform] ?? "pool"}{r.Count === 1 ? "" : "s"}</>;
+    case "pool": return <>{platformName[r.Platform] ?? ""} {poolWord[r.Platform] ?? "pool"} on <On r={r} /></>;
+    case "group": return r.Platform === "powermax" ? <>Storage group on <On r={r} />{r.Parent ? `, owner ${r.Parent}` : ""}</> : <>PowerFlex pool on <ArrayLink name={r.Array} tab="capacity" /></>;
+    case "owner": return <>Owner, {num(r.Count)} group{r.Count === 1 ? "" : "s"}</>;
+    case "datastore": return <>Datastore, {r.VC}{r.Parent ? `, in ${r.Parent}` : ""}{r.Array ? <>, on <On r={r} /></> : null}</>;
+    case "dscluster": return <>Datastore cluster, {r.VC}, {num(r.Count)} datastore{r.Count === 1 ? "" : "s"}{r.Array ? <> on <On r={r} /></> : null}</>;
   }
 }
 
@@ -88,7 +93,7 @@ function columns(warn: number) {
       id: "name", header: "Name", size: 300,
       cell: (x) => {
         const r = x.row.original;
-        return <><Link to={capLink(r)}><b>{r.Kind === "array" ? where(r) : r.Name}</b></Link><span className="sub">{sub(r)}</span></>;
+        return <><Link to={capLink(r)}><b>{r.Kind === "array" ? where(r) : r.Name}</b></Link><span className="sub"><Sub r={r} /></span></>;
       },
     }),
     c.display({
@@ -125,12 +130,17 @@ function useParams() {
 
 /** The overview strip: total used and free, what fills soon, what grows fastest. */
 function Overview({ win, warn, onStatus }: { win: string; warn: number; onStatus: (s: string) => void }) {
+  // Five rows each, so the full list below starts on the first screen; the rest one click away.
+  const [moreSoon, setMoreSoon] = useState(false);
+  const [moreGrow, setMoreGrow] = useState(false);
   const q = useQuery({ queryKey: ["capoverview", win, warn], queryFn: ({ signal }) => api<CapOverview>(`/api/capacity/overview${qs({ window: win, warn })}`, signal), staleTime: 60_000 });
   if (q.isPending) return <Loading what="capacity" />;
   if (q.isError) return <Failed error={q.error} />;
   const o = q.data;
   const pctUsed = o.Total > 0 ? Math.round((o.Used / o.Total) * 100) : 0;
   const topGrow = o.Growers[0]?.Growth ?? 1;
+  const soon = moreSoon ? o.Soon : o.Soon.slice(0, TOP);
+  const growers = moreGrow ? o.Growers : o.Growers.slice(0, TOP);
   return (
     <>
       {o.Errors?.map((e) => <div key={e} className="err">Could not read {e}</div>)}
@@ -141,38 +151,50 @@ function Overview({ win, warn, onStatus }: { win: string; warn: number; onStatus
         <button type="button" className="kpi" onClick={() => onStatus("full")}><b className={o.Full ? "warn" : undefined}>{num(o.Full)}</b><div><span>pools 90% or more used</span><small>{num(o.Shrinkers)} getting emptier</small></div></button>
       </div>
       {(o.Soon.length > 0 || o.Growers.length > 0) && (
-        <div className="cols">
+        <div className="cols cap-ov">
           <section className="pn" aria-labelledby="h-soon">
             <div className="ph"><h2 id="h-soon">Filling soon<span className="count">full within {warn} days</span></h2></div>
             {o.Soon.length === 0 ? <div className="pb note">No pool fills within {warn} days at its trend.</div> : (
               <ul className="st-grow">
-                {o.Soon.map((r) => (
+                {soon.map((r) => (
                   <li key={r.Platform + r.Array + r.Name}>
-                    <span><Link to={capLink(r)}><b>{r.Name}</b></Link> <span className="muted">{where(r)}</span></span>
+                    <span title={`${r.Name}, ${where(r)}`}><Link to={capLink(r)}><b>{r.Name}</b></Link> <span className="muted">{where(r)}</span></span>
                     <span className="dbar"><span className={`dfill ${(r.Pct ?? 0) >= 0.9 ? "crit" : "warn"}`} style={{ width: `${Math.min(100, (r.Pct ?? 0) * 100)}%` }} /></span>
                     <span><Days d={r.DaysLeft} warn={warn} /> <span className="muted">{Math.round((r.Pct ?? 0) * 100)}% used</span></span>
                   </li>
                 ))}
               </ul>
             )}
+            <More n={o.Soon.length} open={moreSoon} set={setMoreSoon} />
           </section>
           <section className="pn" aria-labelledby="h-grow">
             <div className="ph"><h2 id="h-grow">Growing fastest<span className="count">last 30 days</span></h2></div>
             {o.Growers.length === 0 ? <div className="pb note">Nothing grew more than 1 GiB in 30 days.</div> : (
               <ul className="st-grow">
-                {o.Growers.map((r) => (
+                {growers.map((r) => (
                   <li key={r.Kind + r.Platform + r.Array + r.Name}>
-                    <span><Link to={capLink(r)}><b>{r.Name}</b></Link> <span className="muted">{r.Kind === "group" ? "group" : poolWord[r.Platform] ?? "pool"}, {where(r)}</span></span>
+                    <span title={`${r.Name}, ${where(r)}`}><Link to={capLink(r)}><b>{r.Name}</b></Link> <span className="muted">{r.Kind === "group" ? "group" : poolWord[r.Platform] ?? "pool"}, {where(r)}</span></span>
                     <span className="dbar"><span className="dfill" style={{ width: `${Math.min(100, ((r.Growth ?? 0) / topGrow) * 100)}%`, background: "#463c55" }} /></span>
                     <span>+{bytes(r.Growth ?? 0)}{r.DaysLeft !== null && <span className="muted"> full in {Math.round(r.DaysLeft)} d</span>}</span>
                   </li>
                 ))}
               </ul>
             )}
+            <More n={o.Growers.length} open={moreGrow} set={setMoreGrow} />
           </section>
         </div>
       )}
     </>
+  );
+}
+
+const TOP = 5;
+function More({ n, open, set }: { n: number; open: boolean; set: (v: boolean) => void }) {
+  if (n <= TOP) return null;
+  return (
+    <div className="cap-more">
+      <button type="button" className="linkish" aria-expanded={open} onClick={() => set(!open)}>{open ? "Show fewer" : `Show all ${num(n)}`}</button>
+    </div>
   );
 }
 

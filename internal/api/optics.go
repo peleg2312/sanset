@@ -35,8 +35,19 @@ type OpticPort struct {
 	CRC24h               float64 // CRC errors in the last 24 h
 }
 
+// OpticSwitch sums one switch's optics, so the Optics page shows every switch
+// (healthy ones included) without sending thousands of "ok" rows.
+type OpticSwitch struct {
+	Name, Fabric               string
+	Total, Bad, Weak, Dropping int
+	MinMargin                  float64 // lowest Rx margin to the warning level, dB
+	HasMargin                  bool    // false: no optic reports a warning level
+	CRC24h                     float64 // CRC errors on its optic ports, last 24 h
+}
+
 type opticsResp struct {
-	Ports                      []OpticPort // problems first; "ok" ports only with all=1
+	Ports                      []OpticPort   // problems first; "ok" ports only with all=1
+	Switches                   []OpticSwitch // by name; only on the estate view (no switch=)
 	Bad, Weak, Dropping, Total int
 	DropDB                     float64
 	Errors                     []string
@@ -78,6 +89,7 @@ func opticsView(v *opticsResp, all bool, sw string) *opticsResp {
 	c.Ports = []OpticPort{}
 	if sw != "" {
 		c.Bad, c.Weak, c.Dropping, c.Total = 0, 0, 0, 0
+		c.Switches = nil
 	}
 	for _, p := range v.Ports {
 		if sw != "" {
@@ -194,6 +206,7 @@ func classifyOptics(ports []topology.FabricPort, o opticReadings, dropDB float64
 		}
 		out.Ports = append(out.Ports, op)
 	}
+	out.Switches = opticSwitches(out.Ports)
 	rank := map[string]int{"bad": 0, "weak": 1, "dropping": 2, "ok": 3}
 	sort.SliceStable(out.Ports, func(i, j int) bool {
 		a, b := out.Ports[i], out.Ports[j]
@@ -205,5 +218,36 @@ func classifyOptics(ports []topology.FabricPort, o opticReadings, dropDB float64
 		}
 		return a.Switch+"/"+a.Port < b.Switch+"/"+b.Port
 	})
+	return out
+}
+
+// opticSwitches sums the optics per switch, sorted by name.
+func opticSwitches(ports []OpticPort) []OpticSwitch {
+	by := map[string]*OpticSwitch{}
+	for _, p := range ports {
+		s := by[p.Switch]
+		if s == nil {
+			s = &OpticSwitch{Name: p.Switch, Fabric: p.Fabric}
+			by[p.Switch] = s
+		}
+		s.Total++
+		switch p.State {
+		case "bad":
+			s.Bad++
+		case "weak":
+			s.Weak++
+		case "dropping":
+			s.Dropping++
+		}
+		if p.RxWarnLo != 0 && (!s.HasMargin || p.RxMargin < s.MinMargin) {
+			s.MinMargin, s.HasMargin = p.RxMargin, true
+		}
+		s.CRC24h += p.CRC24h
+	}
+	out := make([]OpticSwitch, 0, len(by))
+	for _, s := range by {
+		out = append(out, *s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }

@@ -55,12 +55,12 @@ export function HistoryPage() {
   return (
     <>
       <div className="st-head chg-head">
-        <div><h1>What changed</h1><Purpose /></div>
+        <div><h1>What changed<small>{num(d.Total)}</small></h1><Purpose /></div>
         <div className="seg sm" role="group" aria-label="How far back">
           {spans.map(([v, l, full]) => <button key={v} type="button" aria-pressed={since === v} aria-label={`Last ${full}`} onClick={() => set({ since: v, offset: 0 })}>{l}</button>)}
         </div>
         <div className="st-act">
-          <input className="inp search" type="search" placeholder="Name, WWPN, NAA, zone…" aria-label="Filter changes" value={text} onChange={(e) => setText(e.target.value)} />
+          <input className="inp search" type="search" placeholder="Name, WWPN, zone…" title="Filter by any name, WWPN, NAA, zone or version in the change" aria-label="Filter changes" value={text} onChange={(e) => setText(e.target.value)} />
           <button type="button" className="btn sm" onClick={exportCSV} disabled={!d.Total || exp === "Exporting…"} title={d.Total > CSV_MAX ? `CSV of the newest ${num(CSV_MAX)} of ${num(d.Total)}` : "CSV of this list"}>Export CSV</button>
           {exp && <span className="note" role="status">{exp}</span>}
         </div>
@@ -78,7 +78,7 @@ export function HistoryPage() {
           ))}
         </div>
         {rows.length === 0 ? (
-          <div className="empty">No changes{kind || q ? " match" : ""} in the last {spans.find(([v]) => v === since)?.[2] ?? since}.{since !== "90d" && " Try a longer range."}</div>
+          <div className="empty">No changes{kind || q ? " match" : ""} in the last {spans.find(([v]) => v === since)?.[2] ?? since}.{since !== "90d" && " Try a longer range."}{(kind || q) && <> <button type="button" className="linkish" onClick={() => { setText(""); set({ kind: "", q: "", offset: 0 }); }}>Clear filters</button></>}</div>
         ) : (
           <div className="scroll"><ChangeList rows={rows} dim={r.isPlaceholderData} /></div>
         )}

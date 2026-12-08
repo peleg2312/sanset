@@ -191,3 +191,9 @@
 .h-sub { font: 400 13px Inter, sans-serif; color: var(--muted); margin-left: 10px; letter-spacing: 0; }
 .ans-tech { color: var(--ink-2); font-size: 14px; }
 .ans-tech .linkish { margin-left: 6px; font-size: 13px; }
+/* ux-sweep b-lists */
+/* Hosts and VMs list: a cluster name is a filter link; it reads as text until hovered (lists have no underlined links). */
+.vml-table a.vml-cl, .pt a.vml-cl { color: inherit; }
+.vml-table a.vml-cl:hover { text-decoration: underline; }
+/* "N ESXi hosts also match": the name typed matches the other tab; one line between the filters and the table. */
+.vml-other { margin: -4px 2px 10px; }

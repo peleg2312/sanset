@@ -74,16 +74,44 @@ function LUNs({ c }: { c: PlanCheck }) {
   );
 }
 
+// Kinds the impact page answers: a step's target links there for the full list.
+const impactKinds = new Set(["switch", "port", "fi", "fabric", "host", "arrayport", "director", "sds", "pfpd", "pfpool", "pfgateway"]);
+
+/** Where a step's target opens: its own page (host, switch, LUN), else its maintenance impact. */
+function targetHref(k: string, v: string): string {
+  if (k === "host" && v.includes("/")) { const [vc, ...h] = v.split("/"); return `/hosts/${enc(vc)}/${enc(h.join("/"))}`; }
+  if (k === "switch") return `/fabric/${enc(v)}`;
+  if (k === "lun") return `/luns/${enc(v)}`;
+  if (impactKinds.has(k)) return `/impact?kind=${enc(k)}&value=${enc(v)}`;
+  return "";
+}
+
+function Target({ k, v }: { k: string; v: string }) {
+  const label = `${kindName[k] ?? k} ${targetLabel(k, v)}`;
+  const href = targetHref(k, v);
+  return href ? <Link className="chg-tg" to={href} title={href.startsWith("/impact") ? "What loses its path if it goes down" : `Open ${targetLabel(k, v)}`}>{label}</Link> : <span>{label}</span>;
+}
+
 function Row({ c }: { c: PlanCheck }) {
+  const one = c.Targets?.length === 1 && impactKinds.has(c.Targets[0].Kind) && !targetHref(c.Targets[0].Kind, c.Targets[0].Value).startsWith("/impact") ? c.Targets[0] : null;
   return (
     <tr className={`plan-${c.Verdict}`}>
       <td className="plan-step">{c.N ? `${c.N}. ` : ""}{c.Text}
-        {(c.Targets?.length ?? 0) > 0 && <div className="plan-tg">{c.Targets!.slice(0, 8).map((t) => <span key={t.Kind + t.Value}>{kindName[t.Kind] ?? t.Kind} {targetLabel(t.Kind, t.Value)}</span>)}{(c.Targets?.length ?? 0) > 8 && <span>+{c.Targets!.length - 8}</span>}{c.Sites?.map((s) => <span key={"site:" + s} className="plan-site" title="Site">@ {s}</span>)}</div>}
+        {(c.Targets?.length ?? 0) > 0 && <div className="plan-tg">{c.Targets!.slice(0, 8).map((t) => <Target key={t.Kind + t.Value} k={t.Kind} v={t.Value} />)}{one && <Link to={`/impact?kind=${enc(one.Kind)}&value=${enc(one.Value)}`} className="chg-imp">full impact</Link>}{(c.Targets?.length ?? 0) > 8 && <span>+{c.Targets!.length - 8}</span>}{c.Sites?.map((s) => <span key={"site:" + s} className="plan-site" title="Site">@ {s}</span>)}</div>}
       </td>
       <td><b className={`plan-v plan-v-${c.Verdict}`}>{verdictText[c.Verdict]}</b>{c.PFVerdict && <div className="note">PowerFlex: {c.PFVerdict}</div>}</td>
       <td>{c.Finding}<VMs c={c} /><LUNs c={c} /></td>
     </tr>
   );
+}
+
+/** "1 stop · 4 check · 2 safe": the verdicts at a glance, worst first. */
+function Tally({ r }: { r: PlanResp }) {
+  const all = [...(r.Steps ?? []), ...(r.Together ? [r.Together] : [])];
+  const order: PlanCheck["Verdict"][] = ["stop", "check", "safe", "unknown"];
+  const parts = order.map((v) => [v, all.filter((c) => c.Verdict === v).length] as const).filter(([, n]) => n > 0);
+  if (!parts.length) return null;
+  return <small className="chg-tally">{parts.map(([v, n]) => <b key={v} className={`plan-v plan-v-${v}`}>{n} {verdictText[v].toLowerCase()}</b>)}</small>;
 }
 
 const planKey = "sanset.plan";
@@ -170,7 +198,7 @@ export function ChangePage() {
         <div className="pb">
           <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) check.mutate(text); }}>
             <label htmlFor="plan" className="note">Paste the plan, ticket text or a list of NAAs. You get a verdict per step.{model ? ` ${model} reads it.` : ""}</label>
-            <textarea id="plan" className="plan-in" rows={9} value={text} onChange={(e) => setText(e.target.value)} placeholder={example} spellCheck={false} />
+            <textarea id="plan" className="plan-in" rows={r ? Math.min(5, Math.max(3, text.split("\n").length)) : 9} value={text} onChange={(e) => setText(e.target.value)} placeholder={example} spellCheck={false} />
             <div className="plan-actions">
               <button type="submit" className="btn sm primary" disabled={!text.trim() || check.isPending}>{check.isPending ? "Checking…" : "Check the plan"}</button>
               {!text && <button type="button" className="btn sm" onClick={() => { setText(example); check.mutate(example); }}>Try the example</button>}
@@ -198,7 +226,7 @@ export function ChangePage() {
       {r && (
         <section className="pn plan-out" aria-live="polite">
           <div className="ph">
-            <h2>{(r.Steps ?? []).length} steps checked</h2>
+            <h2>{(r.Steps ?? []).length} steps checked<Tally r={r} /></h2>
             <div className="tools">
               <span className="note">{r.ParsedBy === "sanset" ? "Read by SANset" : `Read by ${r.ParsedBy}`} · {(r.Ms / 1000).toFixed(1)} s</span>
               <button type="button" className="btn sm" onClick={() => { copyText(asText(r)).then((ok) => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 2000); } }); }}>{copied ? "Copied" : "Copy for the ticket"}</button>

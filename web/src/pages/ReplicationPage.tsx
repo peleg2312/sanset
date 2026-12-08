@@ -38,11 +38,12 @@ function ago(unix: number | null): string {
 }
 
 function sys(it: ReplItem) {
-  return <ArrayLink name={it.System} className={it.Platform === "PowerMax" ? "mono" : undefined} title={it.System}>{it.Platform === "PowerMax" ? arrayLabel(it.System) : it.System}</ArrayLink>;
+  return <ArrayLink name={it.System} title={it.System}>{it.Platform === "PowerMax" ? arrayLabel(it.System) : it.System}</ArrayLink>;
 }
 
 function object(it: ReplItem) {
-  if (it.Platform === "PowerMax") return <Link to={`/luns?group=${enc(`${it.System}/${it.Object}`)}`} title={it.Object}>{it.Object}</Link>;
+  // RDF group under the storage group: one column less, so array names fit at laptop width.
+  if (it.Platform === "PowerMax") return <><Link to={`/luns?group=${enc(`${it.System}/${it.Object}`)}`} title={`${it.Object}: open its LUNs`}>{it.Object}</Link>{it.Kind === "srdf" && it.Group ? <small className="rp-sub" title="RDF group">RDF {it.Group}</small> : null}</>;
   return <span className="mono" title={it.Object}>{it.Object}</span>;
 }
 
@@ -65,8 +66,7 @@ function Row({ it }: { it: ReplItem }) {
       <td>{object(it)}</td>
       {it.Kind === "srdf" && (
         <>
-          <td>{it.Group}</td>
-          <td><ArrayLink name={it.Remote} className="mono" title={it.Remote} /></td>
+          <td><ArrayLink name={it.Remote} title={`Remote array ${it.Remote}`} /></td>
           <td title={it.Mode}>{shortMode(it.Mode)}{it.State ? <small className="rp-sub">{it.State}</small> : null}</td>
           <td className={`r${lagBad ? " warn" : ""}`}>{it.LagSec != null ? dur(it.LagSec) : it.Mode.toLowerCase().includes("async") ? "–" : "sync"}</td>
           <td className="r">{it.Tracks ? num(Math.round(it.Tracks)) : "–"}</td>
@@ -94,7 +94,7 @@ function Row({ it }: { it: ReplItem }) {
 }
 
 const heads: Record<ReplItem["Kind"], string[]> = {
-  srdf: ["Storage group", "RDF group", "Remote", "Mode", "Lag", "Tracks behind"],
+  srdf: ["Storage group", "Remote array", "Mode", "Lag", "Tracks behind"],
   snapmirror: ["Destination", "Source", "Schedule", "Lag", "Last transfer", "Size"],
   snapshots: ["Group or volume", "Platform", "Snapshots", "Space", "Why"],
 };
@@ -123,7 +123,7 @@ export function ReplicationPage() {
   const url = `/api/replication${qs({ kind, show: all ? "all" : "", q: text, array, sort, offset, limit: PAGE })}`;
   const q = useQuery({ queryKey: ["replication", url], queryFn: ({ signal }) => api<ReplicationResp>(url, signal), refetchInterval: 60_000, placeholderData: keepPreviousData });
   if (q.isPending) return <Loading what="replication" />;
-  if (q.isError) return <Failed error={q.error} />;
+  if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
   const bad = d.SRDF.Crit + d.SRDF.Warn + d.SnapMirror.Crit + d.SnapMirror.Warn + d.Snapshots.Crit + d.Snapshots.Warn;
   return (
@@ -167,12 +167,13 @@ export function ReplicationPage() {
           <section key={k} className="pn rp-sec fadein" aria-label={title}>
             <div className="ph"><h2>{title}<span className="count">{num(rows.length)}</span></h2><span className="note">{note}</span></div>
             <table className={`fixed rp-tbl rp-${k}`} style={{ opacity: q.isPlaceholderData ? 0.5 : 1 }}>
+              {k === "srdf" && <colgroup><col style={{ width: 120 }} /><col style={{ width: 212 }} /><col /><col style={{ width: 212 }} /><col style={{ width: 96 }} /><col style={{ width: 66 }} /><col style={{ width: 112 }} /></colgroup>}
               <thead>
                 <tr><th>State</th><SortTh id="system" sort={sort} onSort={(v) => set({ sort: v })}>{k === "snapmirror" ? "Cluster" : k === "srdf" ? "Array" : "System"}</SortTh>{heads[k].map((h, i) => {
-                  const cls = (k === "srdf" && i >= 4) || (k === "snapmirror" && i >= 3) || (k === "snapshots" && (i === 2 || i === 3)) ? "r" : "";
+                  const cls = (k === "srdf" && i >= 3) || (k === "snapmirror" && i >= 3) || (k === "snapshots" && (i === 2 || i === 3)) ? "r" : "";
                   return i === 0 ? <SortTh key={h} id="object" sort={sort} onSort={(v) => set({ sort: v })}>{h}</SortTh>
                     : h === "Lag" ? <SortTh key={h} id="lag" first="-" className={cls} sort={sort} onSort={(v) => set({ sort: v })}>{h}</SortTh>
-                    : <th key={h} className={cls}>{h}</th>;
+                    : <th key={h} className={cls} title={h === "Tracks behind" ? "Data still owed to the remote array (128 KB tracks)" : undefined}>{h}</th>;
                 })}</tr>
               </thead>
               <tbody>{rows.map((it) => <Row key={`${it.Kind}/${it.System}/${it.Object}/${it.Group}`} it={it} />)}</tbody>
@@ -214,7 +215,7 @@ function Protection() {
   useEffect(() => {
     if (drawn && location.hash === "#protection") requestAnimationFrame(() => document.getElementById("protection")?.scrollIntoView({ block: "start" }));
   }, [drawn]);
-  if (q.isError) return <section className="pn" id="protection"><div className="ph"><h2>No copy at all</h2></div><p className="note pad">Not available: {String(q.error)}</p></section>;
+  if (q.isError) return <section className="pn" id="protection"><div className="ph"><h2>No copy at all</h2></div><p className="note pad">Not available: {String(q.error)} <button type="button" className="btn xs" onClick={() => q.refetch()}>Retry</button></p></section>;
   const d = q.data;
   if (!d) return null;
   const counts = Object.entries(d.Counts ?? {});
@@ -243,14 +244,14 @@ function Protection() {
       )}
       {d.Items.length === 0 ? <div className="empty">{owner || platform ? "Nothing matches." : "Everything checked has a copy."}</div> : (
         <table className="st-tbl fixed" style={{ opacity: q.isPlaceholderData ? 0.5 : 1 }}>
-          <colgroup><col style={{ width: 150 }} /><col /><col style={{ width: 100 }} /><col style={{ width: "22%" }} /><col style={{ width: "28%" }} /></colgroup>
+          <colgroup><col style={{ width: 212 }} /><col /><col style={{ width: 100 }} /><col style={{ width: "22%" }} /><col style={{ width: "28%" }} /></colgroup>
           <thead><tr><th>System</th><th>Object</th><th className="r">Size</th><th>Owner</th><th>Why</th></tr></thead>
           <tbody>
             {d.Items.map((it) => (
               <tr key={it.Platform + it.System + it.Object}>
-                <td>{it.Platform === "powermax" ? <span className="mono" title={it.System}>{arrayLabel(it.System)}</span> : it.System}</td>
+                <td style={{ whiteSpace: "nowrap" }}>{it.Platform === "powermax" || it.Platform === "netapp" ? <ArrayLink name={it.System} title={it.System} /> : it.System}</td>
                 <td>{it.Platform === "powermax" ? <Link to={`/luns?group=${enc(`${it.System}/${it.Object}`)}`}>{it.Object}</Link> : <span title={it.Backing}>{it.Object}</span>}
-                  {it.Devices ? <span className="note"> {num(it.Devices)} devices</span> : null}</td>
+                  {it.Devices ? <span className="note"> {num(it.Devices)} LUN{it.Devices === 1 ? "" : "s"}</span> : null}</td>
                 <td className="r">{it.Bytes ? bytes(it.Bytes) : "–"}</td>
                 <td title={it.OwnerBy === "name" ? "from an owner rule" : "who uses it"}>{it.Owner}</td>
                 <td className="note">{it.Backing ? `${it.Backing}: ` : ""}{it.Why}</td>

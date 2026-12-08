@@ -134,7 +134,44 @@ function BrainChip({ b }: { b: AIBrain }) {
   const servers = b.Servers ?? [];
   const parts = [`Brain: ${b.Project || b.Name}`, `${num(b.Skills)} skill${b.Skills === 1 ? "" : "s"}`, `${num(b.Notes)} note${b.Notes === 1 ? "" : "s"}`];
   if (servers.length) parts.push(`server${servers.length === 1 ? "" : "s"} ${servers.join(", ")}`);
-  return <Link to="/settings?tab=brain" className="ask-brain" title={b.Commit ? `Commit ${b.Commit.slice(0, 8)}` : undefined}>{parts.join(" · ")}</Link>;
+  return <Link to="/settings?tab=brain" className="ask-brain" title={`The team's own skills and notes that Ask uses${b.Commit ? ` (commit ${b.Commit.slice(0, 8)})` : ""}. Opens Settings.`}>{parts.join(" · ")}</Link>;
+}
+
+/** The pages behind an answer, from the tools it called: "Open VM web-017", "Open impact". One click to the object. */
+function stepLinks(steps: AskAnswer["Steps"]): { to: string; label: string }[] {
+  const out: { to: string; label: string }[] = [];
+  const e = encodeURIComponent;
+  for (const st of steps) {
+    if (st.Error) continue;
+    const a = (st.Args ?? {}) as Record<string, unknown>;
+    const str = (k: string) => (typeof a[k] === "string" ? (a[k] as string) : "");
+    const name = str("name"), vc = str("vcenter");
+    let l: { to: string; label: string } | undefined;
+    switch (st.Tool) {
+      case "vm": case "diagnose_vm": case "vm_latency":
+        if (name) l = { to: vc ? `/vms/${e(vc)}/${e(name)}` : `/vms?q=${e(name)}`, label: `VM ${name}` };
+        break;
+      case "host":
+        if (name) l = { to: vc ? `/hosts/${e(vc)}/${e(name)}` : `/vms?view=hosts&q=${e(name)}`, label: `Host ${name}` };
+        break;
+      case "lun":
+        if (str("naa")) l = { to: `/luns/${e(str("naa"))}`, label: "LUN" };
+        break;
+      case "incident":
+        if (str("id")) l = { to: `/incidents/${e(str("id"))}`, label: str("id") };
+        break;
+      case "impact":
+        if (str("kind") && str("value")) l = { to: `/impact?kind=${e(str("kind"))}&value=${e(str("value"))}`, label: "Maintenance impact" };
+        break;
+      case "list_incidents": l = { to: "/incidents", label: "Incidents" }; break;
+      case "reclaim": case "list_reclaim": l = { to: "/reclaim", label: "Reclaim" }; break;
+      case "capacity": case "capacity_by_owner": l = { to: "/capacity", label: "Capacity" }; break;
+      case "fabric_health": l = { to: "/fabric", label: "Fabrics" }; break;
+      case "sources": l = { to: "/sources", label: "Sources" }; break;
+    }
+    if (l && !out.some((x) => x.to === l!.to)) out.push(l);
+  }
+  return out.slice(0, 4);
 }
 
 const STOPPED = "\u0000stopped";
@@ -245,6 +282,9 @@ export function AskPage() {
                         {e.a.Table && <AskTableView t={e.a.Table} />}
                         {e.a.Chart && <QueryChart c={e.a.Chart} />}
                         {e.a.Note && <p className="note">{e.a.Note}</p>}
+                        {stepLinks(e.a.Steps).length > 0 && (
+                          <p className="ask-open">Open: {stepLinks(e.a.Steps).map((l, j) => <span key={l.to}>{j ? " · " : ""}<Link to={l.to}>{l.label}</Link></span>)}</p>
+                        )}
                         {e.a.Steps.length > 0 && (
                           <details className="ask-steps">
                             <summary>{e.a.Recipe && <>Followed the {e.a.Recipe.replaceAll("_", " ")} plan · </>}Looked at {[...new Set(e.a.Steps.map((s) => toolName[s.Tool] ?? s.Tool))].join(", ")}</summary>
