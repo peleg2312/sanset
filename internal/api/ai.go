@@ -269,6 +269,7 @@ type askResp struct {
 	Note   string    `json:",omitempty"`
 	Table  *AskTable `json:",omitempty"` // a list answer: the UI draws the live table
 	Chart  *AskChart `json:",omitempty"` // a time-series answer: the query and what it returned
+	Recipe string    `json:",omitempty"` // the investigation recipe the model was given as its plan (recipes.go)
 }
 
 func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
@@ -321,9 +322,12 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	turns = append(turns, ChatTurn{"user", in.Question})
+	// A question a recipe covers (upgrade readiness, LUN removal, fabric
+	// window...) gets that recipe as the model's plan.
+	plan, recipeName := askRecipePrompt(in.Question)
 	t0 := time.Now()
-	ans, steps, err := asst.Model.Agent(ctx, askSystem+s.brainPrompt(), turns, s.aiTools(), run)
-	slog.Info("ai ask", "steps", len(steps), "ms", time.Since(t0).Milliseconds(), "err", err)
+	ans, steps, err := asst.Model.Agent(ctx, askSystem+plan+s.brainPrompt(), turns, s.aiTools(), run)
+	slog.Info("ai ask", "steps", len(steps), "ms", time.Since(t0).Milliseconds(), "recipe", recipeName, "err", err)
 	if err != nil {
 		// The model may have used up the whole 3 minutes: the basic answer
 		// gets its own minute (it is not given an expired context).
@@ -342,7 +346,7 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	if steps == nil {
 		steps = []Step{}
 	}
-	writeJSON(w, askResp{Answer: ans, Steps: steps, By: asst.Model.Name()})
+	writeJSON(w, askResp{Answer: ans, Steps: steps, By: asst.Model.Name(), Recipe: recipeName})
 }
 
 var reToken = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9_.:\-/]*[A-Za-z0-9]`)

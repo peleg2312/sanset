@@ -122,7 +122,7 @@ func TestMCP(t *testing.T) {
 	if _, isErr := toolText(t, res); !isErr {
 		t.Fatal("unknown tool answered")
 	}
-	_, res = rpc(t, h, tok, `{"jsonrpc":"2.0","id":8,"method":"resources/list"}`)
+	_, res = rpc(t, h, tok, `{"jsonrpc":"2.0","id":8,"method":"completion/complete"}`)
 	if res["error"].(map[string]any)["code"].(float64) != -32601 {
 		t.Fatalf("unknown method: %+v", res)
 	}
@@ -201,7 +201,10 @@ func TestAssistantWithoutModel(t *testing.T) {
 }
 
 // fakeModel asks for one tool, then answers with what the tool said.
-type fakeModel struct{ asked []string }
+type fakeModel struct {
+	asked  []string
+	system string
+}
 
 func (f *fakeModel) Name() string { return "fake" }
 func (f *fakeModel) Extract(ctx context.Context, system, prompt string, tool Tool) (map[string]any, error) {
@@ -212,6 +215,7 @@ func (f *fakeModel) Extract(ctx context.Context, system, prompt string, tool Too
 }
 func (f *fakeModel) Agent(ctx context.Context, system string, turns []ChatTurn, tools []Tool, run ToolRunner) (string, []Step, error) {
 	f.asked = append(f.asked, turns[len(turns)-1].Text)
+	f.system = system
 	txt, isErr := run(ctx, "diagnose_vm", map[string]any{"name": "ora-prod-db71"})
 	var d Diagnosis
 	json.Unmarshal([]byte(txt), &d)
