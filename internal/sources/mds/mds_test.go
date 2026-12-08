@@ -1,7 +1,9 @@
 package mds
 
 import (
+	"bytes"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"math"
@@ -9,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -49,15 +52,50 @@ func TestParseFLOGI(t *testing.T) {
 
 func TestParseZones(t *testing.T) {
 	z := ParseZones(body(t, "zoneset.json"))
-	if len(z) != 2 {
+	if len(z) != 3 {
 		t.Fatalf("got %d zones: %+v", len(z), z)
 	}
-	if z[0].Name != "alias_only" || len(z[0].Members) != 0 || z[0].Unresolved != 1 {
+	if z[0].Name != "alias_only" || len(z[0].Members) != 0 || z[0].Unresolved != 1 || len(z[0].Refs) != 1 || z[0].Refs[0].Alias != "unknown_host" {
 		t.Errorf("alias zone %+v", z[0])
 	}
-	e := z[1]
+	// Interface members: the wwn field is the switch WWN, not a member.
+	i := z[1]
+	if i.Name != "by_interface" || strings.Join(i.Members, ",") != "50:00:09:73:00:00:00:01" || i.Unresolved != 2 {
+		t.Fatalf("interface zone %+v", i)
+	}
+	want := []MemberRef{{Port: "fc1/2", SWWN: "20:00:00:2a:6a:fd:04:a0", FCID: "0x010100"}, {Port: "port-channel2", SWWN: "20:00:00:2a:6a:fd:04:b0"}}
+	if fmt.Sprint(i.Refs) != fmt.Sprint(want) {
+		t.Errorf("interface refs %+v, want %+v", i.Refs, want)
+	}
+	e := z[2]
 	if e.Zoneset != "ZS_FAB_A" || e.VSAN != 10 || strings.Join(e.Members, ",") != "20:00:00:25:b5:a0:00:01,50:00:09:73:00:00:00:01" {
 		t.Errorf("zone %+v", e)
+	}
+	// "show zone active" calls the zone "name"; one zone, one member: objects, not arrays.
+	za := ParseZones(map[string]any{"TABLE_zone_active": map[string]any{"ROW_zone_active": map[string]any{"name": "zone2", "vsan": 1.0,
+		"TABLE_zone_member": map[string]any{"ROW_zone_member": map[string]any{"type": "pwwn", "wwn": "21:00:00:E0:8B:00:00:01", "online_fcid": "0xda0020"}}}}})
+	if len(za) != 1 || za[0].Name != "zone2" || za[0].VSAN != 1 || strings.Join(za[0].Members, ",") != "21:00:00:e0:8b:00:00:01" {
+		t.Errorf("show zone active layout: %+v", za)
+	}
+}
+
+func TestParseDeviceAliasesAndSwitchWWN(t *testing.T) {
+	a := ParseDeviceAliases(body(t, "device_alias.json"))
+	if len(a) != 2 || a["unknown_host"] != "20:00:00:25:b5:a0:00:09" {
+		t.Errorf("aliases %v", a)
+	}
+	one := ParseDeviceAliases(map[string]any{"TABLE_device_alias_database": map[string]any{"ROW_device_alias_database": map[string]any{"dev_alias_name": "x", "pwwn": "10:00:00:00:c9:00:00:01"}}})
+	if one["x"] != "10:00:00:00:c9:00:00:01" {
+		t.Errorf("single alias row %v", one)
+	}
+	for in, want := range map[string]string{
+		"Switch WWN is 20:00:00:2A:6A:FD:04:A0\n": "20:00:00:2a:6a:fd:04:a0",
+		"switch wwn is 20:00:54:7f:ee:aa:bb:cc":   "20:00:54:7f:ee:aa:bb:cc",
+		"% Invalid command":                       "",
+	} {
+		if got := ParseSwitchWWN(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -131,6 +169,10 @@ type fakeSwitch struct {
 	fail  map[string]bool
 	// breaks: a command that, joined with others, ends the answer early (some releases).
 	breaks string
+	// big: commands whose answer is too large for one reply (HTTP 413 for
+	// the whole call); they answer only in chunk mode. chunks counts chunk asks.
+	big    map[string]bool
+	chunks atomic.Int32
 }
 
 func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -144,6 +186,16 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.t.Fatal(err)
 	}
 	ascii := req.API.Type == "cli_show_ascii"
+	if req.API.Chunk == "1" {
+		f.serveChunk(w, req.API)
+		return
+	}
+	for _, cmd := range strings.Split(req.API.Input, " ;") {
+		if f.big[cmd] {
+			http.Error(w, "Response size too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+	}
 	if req.API.Type != "cli_show" && !ascii {
 		f.t.Errorf("type %q: only cli_show and cli_show_ascii may be sent", req.API.Type)
 	}
@@ -157,6 +209,7 @@ func (f *fakeSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"show cores": "cores.json", "show cfs lock": "cfs_lock.json", "show zone status": "zone_status.json",
 		"show fcns database local": "fcns_local.json", "show module": "module.json",
 		"show process creditmon credit-loss-events": "creditmon.json",
+		"show device-alias database":                "device_alias.json", "show wwn switch": "wwn_switch.txt",
 	}
 	var outs []map[string]any
 	cmds := strings.Split(req.API.Input, " ;")
@@ -221,14 +274,18 @@ func TestCycle(t *testing.T) {
 	dir := t.TempDir()
 	col := NewCollector(c, dir)
 	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	started := time.Now()
 
 	r, err := col.Cycle(context.Background(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Counters and inventory, the hourly analytics check, the flows, the optics, the health checks.
-	if fs.calls.Load() != 5 {
-		t.Errorf("first cycle made %d calls, want 5", fs.calls.Load())
+	// Counters and inventory, the switch WWN (once), the hourly analytics check, the flows, the optics, the health checks.
+	if fs.calls.Load() != 6 {
+		t.Errorf("first cycle made %d calls, want 6", fs.calls.Load())
+	}
+	if r.Inventory.SwitchWWN != "20:00:00:2a:6a:fd:04:a0" || r.Inventory.Aliases["unknown_host"] != "20:00:00:25:b5:a0:00:09" {
+		t.Errorf("switch wwn %q aliases %v", r.Inventory.SwitchWWN, r.Inventory.Aliases)
 	}
 	rx := map[string]float64{}
 	for _, s := range r.State {
@@ -257,7 +314,7 @@ func TestCycle(t *testing.T) {
 		flows["sanset_mds_flow_write_time_us_total/target/0x010000"] != 1100000 || len(flows) != 18 {
 		t.Errorf("flow samples %v", flows)
 	}
-	if r.Inventory == nil || len(r.Inventory.Logins) != 3 || len(r.Inventory.Zones) != 2 || len(r.Inventory.Ports) != 4 || r.Inventory.Fabric != "A" {
+	if r.Inventory == nil || len(r.Inventory.Logins) != 3 || len(r.Inventory.Zones) != 3 || len(r.Inventory.Ports) != 4 || r.Inventory.Fabric != "A" {
 		t.Fatalf("inventory %+v", r.Inventory)
 	}
 	saved, err := LoadDir(dir)
@@ -269,8 +326,9 @@ func TestCycle(t *testing.T) {
 		if s.Name == "sanset_mds_port_utilization_ratio" && s.Labels[2].Value == "fc1/1" {
 			util = s.Value
 		}
-		if !s.Time.Equal(now) {
-			t.Fatalf("sample time %v", s.Time)
+		// Stamped with the time the switch answered, not the cycle's tick.
+		if s.Time.Before(started) || s.Time.After(time.Now()) {
+			t.Fatalf("sample time %v, want the answer time (after %v)", s.Time, started)
 		}
 	}
 	if util != 0.25 { // 1 GB/s * 8 / 32 Gbps
@@ -279,7 +337,7 @@ func TestCycle(t *testing.T) {
 
 	// Five minutes later: counters and flows, inventory unchanged.
 	r, err = col.Cycle(context.Background(), now.Add(5*time.Minute))
-	if err != nil || r.Inventory != nil || fs.calls.Load() != 7 || r.Pull.Progress != 1 {
+	if err != nil || r.Inventory != nil || fs.calls.Load() != 8 || r.Pull.Progress != 1 {
 		t.Fatalf("second cycle: inv %v err %v calls %d progress %v", r.Inventory, err, fs.calls.Load(), r.Pull.Progress)
 	}
 
@@ -290,7 +348,7 @@ func TestCycle(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "zoneset") || strings.Contains(err.Error(), "version") {
 		t.Errorf("want zoneset error, got %v", err)
 	}
-	if len(col.inv.Zones) != 2 {
+	if len(col.inv.Zones) != 3 {
 		t.Errorf("zones dropped after failed read: %d", len(col.inv.Zones))
 	}
 	if len(r.Samples) == 0 {
@@ -307,7 +365,7 @@ func TestProbe(t *testing.T) {
 	if r.Err != "" {
 		t.Fatal(r.Err)
 	}
-	if r.Version != "9.4(2a)" || r.Calls != 6 || r.Notes["flogi logins"] != "3" {
+	if r.Version != "9.4(2a)" || r.Calls != 7 || r.Notes["flogi logins"] != "3" {
 		t.Errorf("report %+v", r)
 	}
 	if !strings.HasPrefix(r.Notes["health check cores"], "fail: ") || !strings.Contains(r.Notes["health: show zone status"], "session") {
@@ -419,7 +477,7 @@ func TestNoAnalytics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Inventory.AnalyticsPorts) != 0 || !strings.Contains(r.Inventory.AnalyticsNote, "not enabled") || fs.calls.Load() != 4 { // counters+inventory, analytics check, optics, health
+	if len(r.Inventory.AnalyticsPorts) != 0 || !strings.Contains(r.Inventory.AnalyticsNote, "not enabled") || fs.calls.Load() != 5 { // counters+inventory, switch wwn, analytics check, optics, health
 		t.Errorf("inventory %+v calls %d", r.Inventory, fs.calls.Load())
 	}
 }
@@ -545,7 +603,128 @@ func TestParseZonesFCID(t *testing.T) {
 	if len(z) != 1 {
 		t.Fatalf("zones %+v", z)
 	}
-	if z[0].Unresolved != 3 || strings.Join(z[0].FCIDs, ",") != "0x010001,0x010020" || len(z[0].Members) != 1 {
+	want := []MemberRef{{Alias: "esx01_hba0", FCID: "0x010001"}, {Alias: "gone"}, {FCID: "0x010020"}}
+	if z[0].Unresolved != 3 || fmt.Sprint(z[0].Refs) != fmt.Sprint(want) || len(z[0].Members) != 1 {
 		t.Errorf("zone %+v", z[0])
+	}
+}
+
+// serveChunk answers chunk mode like NX-API: the command's XML output,
+// escaped, in three pieces; the sid of each answer asks for the next one.
+func (f *fakeSwitch) serveChunk(w http.ResponseWriter, api insAPI) {
+	f.chunks.Add(1)
+	if api.OutputFormat != "xml" || strings.Contains(api.Input, ";") {
+		http.Error(w, "Chunking allows only XML output", http.StatusNotImplemented)
+		return
+	}
+	files := map[string]string{"show zoneset active": "zoneset.json", "show interface": "show_interface.json"}
+	raw, err := os.ReadFile(filepath.Join("testdata", files[api.Input]))
+	if err != nil {
+		f.t.Fatalf("no chunk fixture for %q", api.Input)
+	}
+	var v any
+	json.Unmarshal(raw, &v)
+	var doc bytes.Buffer
+	doc.WriteString(`<?xml version="1.0" encoding="ISO-8859-1"?><nf:rpc-reply xmlns:nf="urn:ietf:params:xml:ns:netconf:base:1.0" xmlns="http://www.cisco.com/nxos:1.0:zone"><nf:data><show><__readonly__>`)
+	toXML(&doc, "", v)
+	doc.WriteString(`</__readonly__></show></nf:data></nf:rpc-reply>`)
+	full := doc.String()
+	n := 0
+	if api.SID != "1" {
+		n, _ = strconv.Atoi(strings.TrimPrefix(api.SID, "s"))
+	}
+	size := len(full)/3 + 1
+	piece := full[min(n*size, len(full)):min((n+1)*size, len(full))]
+	sid := "s" + strconv.Itoa(n+1)
+	if (n+1)*size >= len(full) {
+		sid = "eoc"
+	}
+	var esc bytes.Buffer
+	xml.EscapeText(&esc, []byte(piece))
+	fmt.Fprintf(w, `<?xml version="1.0"?><ins_api><type>cli_show</type><version>1.0</version><sid>%s</sid><outputs><output><body>%s</body><code>200</code><msg>Success</msg></output></outputs></ins_api>`, sid, esc.String())
+}
+
+func toXML(b *bytes.Buffer, name string, v any) {
+	switch t := v.(type) {
+	case []any:
+		for _, x := range t {
+			toXML(b, name, x)
+		}
+	case map[string]any:
+		if name != "" {
+			b.WriteString("<" + name + ">")
+		}
+		for _, k := range sortedKeys(t) {
+			toXML(b, k, t[k])
+		}
+		if name != "" {
+			b.WriteString("</" + name + ">")
+		}
+	default:
+		b.WriteString("<" + name + ">")
+		xml.EscapeText(b, []byte(str(v)))
+		b.WriteString("</" + name + ">")
+	}
+}
+
+// A zoneset too large for one NX-API reply (413 above 10 MB of XML) is read
+// alone in chunk mode; the counters and the rest of the inventory still come.
+func TestZonesetChunked(t *testing.T) {
+	fs := &fakeSwitch{t: t, big: map[string]bool{"show zoneset active": true}}
+	srv := httptest.NewServer(fs)
+	defer srv.Close()
+	src := testSource(t, srv.URL)
+	src.Budget.MaxCallsPerSecond = 1000
+	c, _ := New(src, nil)
+	col := NewCollector(c, "")
+	r, err := col.Cycle(context.Background(), time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fs.chunks.Load() != 3 {
+		t.Errorf("%d chunk asks, want 3", fs.chunks.Load())
+	}
+	inv := r.Inventory
+	if inv == nil || !inv.ZonesRead || len(inv.Zones) != 3 || len(inv.Logins) != 3 || len(inv.Aliases) != 2 {
+		t.Fatalf("inventory %+v", inv)
+	}
+	if z := inv.Zones[2]; z.Name != "esx01_hba0__pmax1_fa1" || strings.Join(z.Members, ",") != "20:00:00:25:b5:a0:00:01,50:00:09:73:00:00:00:01" {
+		t.Errorf("chunked zone %+v", z)
+	}
+	if len(r.Samples) == 0 {
+		t.Error("no counters")
+	}
+
+	// Counters themselves too large: each counter command alone, chunked if need be.
+	fs2 := &fakeSwitch{t: t, big: map[string]bool{"show interface": true}}
+	srv2 := httptest.NewServer(fs2)
+	defer srv2.Close()
+	src2 := testSource(t, srv2.URL)
+	src2.Budget.MaxCallsPerSecond = 1000
+	c2, _ := New(src2, nil)
+	col2 := NewCollector(c2, "")
+	col2.inv, col2.invAt = &Inventory{}, time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC) // inventory fresh: counters only
+	r2, err := col2.Cycle(context.Background(), time.Date(2026, 12, 7, 10, 5, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rx int
+	for _, s := range r2.Samples {
+		if s.Name == "sanset_mds_port_rx_bytes_total" {
+			rx++
+		}
+	}
+	if rx == 0 || fs2.chunks.Load() == 0 {
+		t.Errorf("counters through chunk mode: %d rx samples, %d chunk asks", rx, fs2.chunks.Load())
+	}
+}
+
+func TestDecodeChunkJSON(t *testing.T) {
+	piece, sid, err := decodeChunk([]byte(`{"ins_api":{"sid":"eoc","outputs":{"output":{"code":"200","msg":"Success","body":"{\"a\": 1}"}}}}`))
+	if err != nil || sid != "eoc" || piece != `{"a": 1}` {
+		t.Errorf("%q %q %v", piece, sid, err)
+	}
+	if _, _, err := decodeChunk([]byte(`<ins_api><sid>eoc</sid><outputs><output><body/><code>400</code><msg>Chunking allowed only to one command</msg></output></outputs></ins_api>`)); err == nil {
+		t.Error("400 chunk accepted")
 	}
 }

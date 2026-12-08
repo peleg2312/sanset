@@ -926,6 +926,11 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	byFCID := map[string]string{}      // fabric/vsan/fcid -> wwpn
 	byFCIDAny := map[string][]string{} // fabric/fcid -> wwpns (zone VSAN not given)
 	byPortWWN := map[string][]string{} // fabric/port wwn -> wwpns logged in on it
+	// Interface members ("interface fc1/5 swwn X"): the logins on that port
+	// of the switch whose WWN is X. Device-alias members: the fabric's
+	// device-alias database (the same on every switch of a fabric).
+	bySwitchPort := map[string][]string{} // fabric/switch wwn/port -> wwpns
+	aliases := map[string]string{}        // fabric/alias -> wwpn
 	for _, inv := range fabric {
 		w.exec("INSERT INTO switches(name,fabric,collected,zones_read,analytics_ports,analytics_note) VALUES(?,?,?,?,?,?)", inv.Switch, inv.Fabric, inv.Collected.UTC().Format(time.RFC3339), boolInt(inv.ZonesRead), strings.Join(inv.AnalyticsPorts, " "), inv.AnalyticsNote)
 		st.Switches++
@@ -951,6 +956,13 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			if pw := portWWN[l.Port]; pw != "" {
 				byPortWWN[inv.Fabric+"/"+pw] = append(byPortWWN[inv.Fabric+"/"+pw], l.WWPN)
 			}
+			if inv.SwitchWWN != "" {
+				k := inv.Fabric + "/" + inv.SwitchWWN + "/" + zonePort(l.Port)
+				bySwitchPort[k] = append(bySwitchPort[k], l.WWPN)
+			}
+		}
+		for a, ww := range inv.Aliases {
+			aliases[inv.Fabric+"/"+a] = ww
 		}
 		for _, p := range inv.Ports {
 			w.exec("INSERT OR IGNORE INTO switch_ports(switch,port,vsan,state,mode,speed,port_wwn,logins) VALUES(?,?,?,?,?,?,?,?)",
@@ -979,12 +991,42 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 				members = append(members, m)
 			}
 			unresolved := z.Unresolved
-			for _, f := range z.FCIDs {
+			byFCIDOf := func(f string) (string, bool) {
 				if ww, ok := byFCID[fmt.Sprintf("%s/%d/%s", inv.Fabric, z.VSAN, f)]; ok {
+					return ww, true
+				}
+				if ws := byFCIDAny[inv.Fabric+"/"+f]; z.VSAN == 0 && len(ws) == 1 {
+					return ws[0], true
+				}
+				return "", false
+			}
+			for _, f := range z.FCIDs { // inventories saved before Refs
+				if ww, ok := byFCIDOf(f); ok {
 					members = append(members, ww)
 					unresolved--
-				} else if ws := byFCIDAny[inv.Fabric+"/"+f]; z.VSAN == 0 && len(ws) == 1 {
-					members = append(members, ws[0])
+				}
+			}
+			for _, r := range z.Refs {
+				var got []string
+				switch {
+				case r.Port != "":
+					sw := r.SWWN
+					if sw == "" {
+						sw = inv.SwitchWWN // no swwn given: the switch that reported the zone
+					}
+					got = bySwitchPort[inv.Fabric+"/"+sw+"/"+zonePort(r.Port)]
+				case r.Alias != "":
+					if ww := aliases[inv.Fabric+"/"+r.Alias]; ww != "" {
+						got = []string{ww}
+					}
+				}
+				if len(got) == 0 && r.FCID != "" {
+					if ww, ok := byFCIDOf(r.FCID); ok {
+						got = []string{ww}
+					}
+				}
+				if len(got) > 0 {
+					members = append(members, got...)
 					unresolved--
 				}
 			}
@@ -1502,4 +1544,11 @@ func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 			w.exec("INSERT OR IGNORE INTO ucs_uplinks(domain,fi,port,state,wwpn) VALUES(?,?,?,?,?)", d.Domain, u.FI, u.Port, u.State, nullable(u.WWPN))
 		}
 	}
+}
+
+// zonePort names a switch port the same way in FLOGI and in zone members:
+// "port-channel2", "san-port-channel2" and "Port-Channel 2" are one port.
+func zonePort(p string) string {
+	p = strings.ToLower(strings.ReplaceAll(p, " ", ""))
+	return strings.TrimPrefix(p, "san-")
 }
