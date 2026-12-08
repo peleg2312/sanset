@@ -113,11 +113,16 @@ export function CloseOut({ id }: { id: string }) {
 }
 
 /** Engineers' notes on one object, and "Add note". Notes go to Ask and investigations as context. */
-export function ObjectNotes({ object, label }: { object: string; label?: string }) {
+/** The team's notes on one object. With `adding`/`setAdding` the page holds the "Add note" button (by its
+ *  other header actions) and the panel shows only while a note exists or one is being written. */
+export function ObjectNotes({ object, label, adding: addingP, setAdding: setAddingP }: { object: string; label?: string; adding?: boolean; setAdding?: (v: boolean) => void }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["mem-notes", object], queryFn: ({ signal }) => api<NotesResp>(`/api/memory/notes${qs({ object })}`, signal), retry: false, staleTime: 30_000 });
   const [text, setText] = useState("");
-  const [adding, setAdding] = useState(false);
+  const [addingS, setAddingS] = useState(false);
+  const quiet = setAddingP !== undefined;
+  const adding = addingP ?? addingS;
+  const setAdding = setAddingP ?? setAddingS;
   const refresh = () => { qc.invalidateQueries({ queryKey: ["mem-notes"] }); qc.invalidateQueries({ queryKey: ["mem-similar"] }); };
   const add = useMutation({
     mutationFn: () => postJSON<MemNote>("/api/memory/notes", { Object: object, Text: text }),
@@ -132,6 +137,7 @@ export function ObjectNotes({ object, label }: { object: string; label?: string 
   });
   if (!q.isSuccess) return null; // memory off or not reachable: draw nothing
   const d = q.data;
+  if (quiet && !adding && d.Notes.length === 0) return null;
   return (
     <section className="pn mem-notes" aria-label="Notes">
       <div className="ph">

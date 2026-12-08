@@ -7,6 +7,8 @@ import type { HealthScore } from "./health";
 export type ArrayPlatform = "powermax" | "powerflex" | "ontap";
 export type ArrayRow = {
   Platform: ArrayPlatform; Name: string; Source: string; Label: string;
+  /** Data center (docs/sites.md); PowerMax model and code level when Unisphere gave them. */
+  Site?: string; Model?: string; Code?: string;
   Groups: number; Volumes: number; LUNs: number; Bytes: number; Hosts: number; Clusters: number; Ports: number;
   Used: number; Total: number; Pools: number; DaysLeft: number | null; SoonestPool?: string;
   IOPS: number | null; Measured: number; Slow: number; Worst: string; WorstNow: number | null; WorstNormal: number | null; WorstRatio?: number;
@@ -26,6 +28,8 @@ export type ArrayPageResp = ArrayRow & {
   Units: ArrayUnit[]; UnitsTotal: number; PoolList: Pool[]; Directors: ArrayDirector[]; FEPorts: ArrayFEPort[]; Repl: ReplItem[];
   Clusters: { Cluster: string; Hosts: number; LUNs: number }[]; Hosts: ArrayHostRow[]; HostsTotal: number;
   Health?: HealthScore; Errors: string[]; At: string;
+  /** SRDF groups in trouble: the first sample in that state (last 7 days, unix seconds), by storage group. */
+  ReplSince?: Record<string, number>;
 };
 
 export const arrayPlatformName: Record<ArrayPlatform, string> = { powermax: "PowerMax", powerflex: "PowerFlex", ontap: "NetApp" };

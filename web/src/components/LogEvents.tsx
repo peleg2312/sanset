@@ -17,7 +17,8 @@ export function LogEvents({ params, title = "From syslog", what = "this", rows =
   return (
     <section className="pn fadein" aria-label={title}>
       <div className="ph">
-        <h2>{title}<span className="count">{num(d.RecentN)}</span></h2>
+        {/* The count says how many lines show of how many logged, so "12" over 6 lines does not read as missing lines. */}
+        <h2>{title}<span className="count" title={d.Recent.length < d.RecentN ? "Newest lines shown; the Events page has them all" : undefined}>{d.Recent.length < d.RecentN ? `${num(d.Recent.length)} of ${num(d.RecentN)}` : num(d.RecentN)}</span></h2>
         <span className="note">last {d.Since}{d.Truncated ? " (read capped: at least these)" : ""} · <Link to={page}>Events page</Link></span>
       </div>
       {d.RecentN === 0 ? <p className="note pad">No storage events logged for {what} in the last {d.Since}.</p> : (
