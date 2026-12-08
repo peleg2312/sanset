@@ -3,6 +3,7 @@ package metrics
 import (
 	"fmt"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -72,5 +73,56 @@ func TestLastValuesDropKeepsOthers(t *testing.T) {
 	}
 	if !strings.Contains(b.String(), `m{i="4"} 104 `) {
 		t.Fatalf("text: %s", b.String())
+	}
+}
+
+// State values stop 15 minutes after their last observation (a dead source
+// does not look current), unless observed with a longer TTL; performance
+// values keep their timestamp until maxAge.
+func TestReemitStateTTL(t *testing.T) {
+	t0 := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name  string
+		after time.Duration
+		want  []string
+	}{
+		{"10m: all", 10 * time.Minute, []string{"baseline", "cap", "perf"}},
+		{"20m: default state gone", 20 * time.Minute, []string{"baseline", "perf"}},
+		{"8h: only perf (maxAge 24h)", 8 * time.Hour, []string{"perf"}},
+		{"25h: nothing", 25 * time.Hour, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			lv := NewLastValues(24 * time.Hour)
+			lv.Observe([]Sample{NewSample("perf", 1, t0)}, false)
+			lv.Observe([]Sample{NewSample("cap", 2, t0)}, true)
+			lv.ObserveStateFor([]Sample{NewSample("baseline", 3, t0)}, 7*time.Hour)
+			var got []string
+			for _, s := range lv.Reemit(t0.Add(tc.after), 5*time.Minute) {
+				got = append(got, s.Name)
+			}
+			sort.Strings(got)
+			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+				t.Errorf("re-emitted %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDropInstanceAndReset(t *testing.T) {
+	t0 := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	lv := NewLastValues(time.Hour)
+	lv.Observe([]Sample{
+		NewSample("a", 1, t0, L("instance", "u4p-1")),
+		NewSample("a", 1, t0, L("array", "x"), L("instance", "u4p-1")),
+		NewSample("a", 1, t0, L("instance", "u4p-10")),
+		NewSample("a", 1, t0, L("xinstance", "u4p-1")),
+	}, false)
+	if n := lv.DropInstance("u4p-1"); n != 2 || lv.Len() != 2 {
+		t.Fatalf("dropped %d, left %d; want 2, 2", n, lv.Len())
+	}
+	lv.Reset()
+	if lv.Len() != 0 || len(lv.Reemit(t0, time.Minute)) != 0 {
+		t.Fatal("reset kept series")
 	}
 }

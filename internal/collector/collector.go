@@ -215,6 +215,8 @@ func (c *Collector) lead(ctx context.Context) {
 	c.mu.Lock()
 	c.termBuilt = false
 	c.mu.Unlock()
+	// Last values from an earlier term are not this term's observations.
+	c.lv.Reset()
 	c.setLeading(true)
 	defer c.setLeading(false)
 	var wg sync.WaitGroup
@@ -247,6 +249,9 @@ func (c *Collector) lead(ctx context.Context) {
 			if w, ok := want[name]; !ok || !reflect.DeepEqual(w, r.src) {
 				r.cancel()
 				delete(jobs, name)
+				if !ok {
+					c.lv.DropInstance(name) // a removed source's values stop now
+				}
 				slog.Info("source stopped", "source", name, "reason", map[bool]string{true: "changed", false: "removed"}[ok])
 			}
 		}
@@ -467,7 +472,7 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 	cancel()
 	if werr == nil {
 		c.lv.Observe(perf, false)
-		c.lv.Observe(state, true)
+		c.lv.ObserveStateFor(state, c.stateTTL(pull.Instance))
 		if commit != nil {
 			commit()
 		}
@@ -477,6 +482,18 @@ func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pul
 	}
 	metrics.RecordPull(pull)
 	return breakerErr(cycleErr, pull.Progress)
+}
+
+// stateTTL is how long a source's state values are re-emitted after their
+// last observation: 3 of its intervals, at least the LastValues default.
+func (c *Collector) stateTTL(instance string) time.Duration {
+	ttl := c.lv.StateTTL
+	for _, src := range c.sources() {
+		if src.Name == instance {
+			ttl = max(ttl, 3*src.Interval.Duration)
+		}
+	}
+	return ttl
 }
 
 // breakerErr decides how a cycle error counts for the source breaker. A
@@ -572,7 +589,10 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		for name, v := range map[string]int{"vcenters": st.VCenters, "hosts": st.Hosts, "vms": st.VMs, "datastores": st.Datastores, "luns": st.LUNs, "issues": st.Issues, "switches": st.Switches, "fabric_logins": st.Logins, "zones": st.Zones, "powerflex_volumes": st.PFVolumes, "ocp_pvs": st.PVs} {
 			state = append(state, metrics.NewSample("sanset_topology_objects", float64(v), now, metrics.L("kind", name)))
 		}
-		return c.store(ctx, nil, state, metrics.PullResult{Source: "kuparashit", Instance: dir, Duration: st.Duration, Objects: st.VMs + st.Hosts + st.LUNs, Progress: 1, OK: true}, nil, nil)
+		err = c.store(ctx, nil, state, metrics.PullResult{Source: "kuparashit", Instance: dir, Duration: st.Duration, Objects: st.VMs + st.Hosts + st.LUNs, Progress: 1, OK: true}, nil, nil)
+		// The counts change only with a rebuild: keep them for the whole re-emit reach.
+		c.lv.ObserveStateFor(state, c.cfg.Collector.RefillMax.Duration)
+		return err
 	}
 }
 
@@ -762,6 +782,7 @@ func (c *Collector) insightsJob(q *metrics.VMClient) sched.Job {
 			metrics.Gauge("sanset_insights_baselines", float64(len(b)))
 			metrics.Gauge("sanset_insights_baselines_young", float64(y))
 		}
+		nb := len(all) // baselines first, then runway
 		r, err := api.RunwaySamples(ctx, q, now)
 		all = append(all, r...)
 		errs = append(errs, err)
@@ -769,7 +790,9 @@ func (c *Collector) insightsJob(q *metrics.VMClient) sched.Job {
 			if werr := c.sink.Write(ctx, all); werr != nil {
 				return werr
 			}
-			c.lv.Observe(all, true)
+			// Written rarely on purpose: re-emitted until the next run is due.
+			c.lv.ObserveStateFor(all[:nb], baselineEvery+time.Hour)
+			c.lv.ObserveStateFor(all[nb:], 45*time.Minute)
 		}
 		return errors.Join(errs...)
 	}
