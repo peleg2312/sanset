@@ -49,6 +49,7 @@ func TestBuildBrief(t *testing.T) {
 	from := now.Add(-12 * time.Hour)
 	days := 12.0
 	last := now.Add(-3 * time.Hour).Unix()
+	mdsLast := now.Add(-2 * time.Minute).Unix() // fresh now
 	at := func(h float64) float64 { return float64(now.Add(time.Duration(h * float64(time.Hour))).Unix()) }
 	in := &briefIn{from: from, to: now,
 		est: &Estate{Causes: []Cause{
@@ -62,7 +63,7 @@ func TestBuildBrief(t *testing.T) {
 			"0600/SG_2": {{Start: at(-4.5), End: at(-3), Worst: 11}},
 			"0600/SG_3": {{Start: at(-4), End: at(-2), Worst: 8}},
 		},
-		fresh: &freshnessResp{Sources: []SourceAge{{Type: "unisphere", Name: "unis04", Label: "Unisphere", Stale: true, LastSuccess: &last}, {Type: "mds", Name: "mds-a1", Label: "MDS"}}},
+		fresh: &freshnessResp{Sources: []SourceAge{{Type: "unisphere", Name: "unis04", Label: "Unisphere", Stale: true, LastSuccess: &last}, {Type: "mds", Name: "mds-a1", Label: "MDS", LastSuccess: &mdsLast}}},
 		srcGaps: map[string][]span{
 			"mds/mds-a1":       {{Start: at(-7), End: at(-6.5)}},
 			"unisphere/unis04": {{Start: at(-3), End: at(0), Open: true}},
