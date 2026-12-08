@@ -91,6 +91,9 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `triage_state` | read only: acknowledged, assigned and snoozed findings and root causes, maintenance windows, audit trail (docs/triage.md); changes only in the pages |
 | `expiries` | source certificates, SANset's own and listed licences and contracts with days left (docs/expiry.md) |
 
+An answer over 48 KB keeps being JSON: the longest lists are shortened and `Cut` says which
+(slow_now, fabric_health and fabric_congestion pass 48 KB at full scale).
+
 Every tool is a GET on SANset's own API run in-process, so answers come from
 the topology snapshot and the caches the UI uses: an AI client adds no call to
 any array, switch or vCenter. Answers are capped at 48 KB (lists say how to
@@ -151,7 +154,15 @@ and nothing else new.
 Without `base_url` (and in the browser demo) nothing breaks: Ask answers the
 common questions itself (why is this VM slow, what is slow now, what breaks if
 I reboot X, which pools fill up, what can I reclaim, what is wrong right now, what happened overnight,
-is the fabric OK) by picking the tool from the question's words. "What is
+is the fabric OK) by picking the tool from the question's words. It also answers: can I remove
+<NAA or eui> (with or without `naa.`), which VMs use datastore D, which LUNs does VM V use, a host by
+its short name or an HBA WWPN, how full is pool P (every array that has a pool of that name, or
+"P on 0009"), why is group G or array A slow, what changed since yesterday or on a host, VM or LUN,
+how many VMs/hosts/LUNs, top 10 busiest arrays or storage groups, replication and ransomware. A name
+SANset does not know is said ("knows no VM named ...", with names that start alike), never answered
+with something else. "What is slow now" counts slow VMs as Home does; "what is off normal" lists
+the storage off its normal (Insights). Short PowerMax serials ("array 0009") and NetApp/PowerFlex
+names work in list questions. The example "why is ... slow" names this site's slowest VM. "What is
 wrong" ranks problems as Home does. "Fabric" lists congestion culprits, ports
 flapping or down and failing switch checks. A VM name in several vCenters gets
 one answer per vCenter, slow first; name the vCenter to ask about one. If the model fails or times out, the answer

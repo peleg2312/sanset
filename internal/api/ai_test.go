@@ -187,9 +187,10 @@ func TestAssistantWithoutModel(t *testing.T) {
 	_, h := aiDemo(t)
 	for _, c := range []struct{ q, tool, want string }{
 		{"Why is ora-prod-db71 slow?", "diagnose_vm", "ora-prod-db71"},
-		{"What is slow right now?", "insights", "normal"},
+		{"What is slow right now?", "slow_now", "VMs are slow now"},
+		{"What is off normal right now?", "insights", "normal"},
 		{"What breaks if I reboot fabric B?", "impact", "fabric B"},
-		{"Which pools fill up soon?", "insights", "pool"},
+		{"Which pools fill up soon?", "capacity", "pool"},
 		{"Can I remove LUNs nobody uses?", "reclaim", "Reclaim page"},
 		{"What is wrong right now?", "slow_now", "worst first (as on Home)"},
 		{"Is the fabric ok?", "fabric_congestion", "The fabric is not OK"},
