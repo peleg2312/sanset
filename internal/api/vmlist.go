@@ -41,9 +41,9 @@ func (s *Server) vmMetric(key string) (map[string]float64, error) {
 		done := make(chan struct{})
 		go func() { // read and write side by side: each is one query over every VM
 			defer close(done)
-			ri, rerr = s.instant(ctx, "sum by (vc, vm) (avg_over_time(sanset_vm_read_iops[15m]))", vk)
+			ri, rerr = s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_read_iops[15m]))", vk)
 		}()
-		wi, err := s.instant(ctx, "sum by (vc, vm) (avg_over_time(sanset_vm_write_iops[15m]))", vk)
+		wi, err := s.instant(ctx, "max by (vc, vm) (avg_over_time(sanset_vm_write_iops[15m]))", vk)
 		<-done
 		if err == nil {
 			err = rerr

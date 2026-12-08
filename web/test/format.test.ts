@@ -71,7 +71,7 @@ test("DST days in Israel: clock changes show local wall time", { skip: !inIsrael
 });
 
 test("a source's numbers age: none when it never answered", async () => {
-  const { ageText, numbersAge } = await import("../src/format.ts");
+  const { ageText, numbersAge } = await import("../src/stalelate.ts");
   assert.equal(numbersAge(null), "");
   assert.equal(numbersAge(undefined), "");
   assert.equal(numbersAge(0), " Its numbers are 0 min old.");

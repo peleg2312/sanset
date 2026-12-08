@@ -159,7 +159,7 @@ func (e *Estate) Harvest(idx int) http.Handler {
 				lag = 3.2 * 3600 // hourly schedule, over twice behind
 			}
 			sl := map[string]string{"datacenter": "sim", "cluster": v.Cluster, "relationship_id": fmt.Sprintf("%08x-%s", fnvIdx(v.Cluster, 1<<30), v.Name),
-				"source_vserver": "svm_san1", "source_volume": src, "destination_vserver": v.SVM, "destination_volume": v.Name,
+				"source_cluster": v.Cluster, "source_vserver": "svm_san1", "source_volume": src, "destination_vserver": v.SVM, "destination_volume": v.Name,
 				"schedule": "hourly", "policy_type": "async_mirror", "relationship_status": "idle", "healthy": healthy, "unhealthy_reason": ""}
 			line("snapmirror_labels", sl, 1)
 			ml := map[string]string{"datacenter": "sim", "cluster": v.Cluster, "relationship_id": sl["relationship_id"],

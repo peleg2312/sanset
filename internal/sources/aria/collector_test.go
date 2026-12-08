@@ -3,6 +3,7 @@ package aria
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -105,6 +106,21 @@ func TestCollectorCycle(t *testing.T) {
 	}
 	if len(perVC) != 2 || perVC["vc01"] != 1 || perVC["vc02"] != 1 {
 		t.Errorf("vCenters this Aria reports: %v, want vc01 and vc02 one VM each", perVC)
+	}
+	// Each vCenter's newest sample, so a vCenter whose Aria adapter stopped
+	// shows as late while Aria answers: vm-1 (vc01) 10:05, vm-2 (vc02) 10:05.
+	newest := map[string]float64{}
+	for _, s := range res.State {
+		if s.Name == "sanset_aria_vcenter_newest_timestamp_seconds" {
+			for _, x := range s.Labels {
+				if x.Name == "vc" {
+					newest[x.Value] = s.Value
+				}
+			}
+		}
+	}
+	if len(newest) != 2 || newest["vc01"] != 1765087500 || newest["vc02"] != 1765087500 {
+		t.Errorf("newest per vCenter %v, want vc01 and vc02 at 1765087500", newest)
 	}
 	if got := col.VC(col.byID["vm-3"]); got != "" {
 		t.Errorf("vm-3 (no adapter) vc %q, want empty", got)
@@ -351,6 +367,8 @@ func TestCollectorWindowCommitAndSkew(t *testing.T) {
 	for _, tc := range tests {
 		if !tc.setLast.IsZero() {
 			col.lastEnd = tc.setLast
+			col.vcNewest = nil // every vCenter as far ahead
+			col.wideAt = tc.now
 		}
 		mu.Lock()
 		begins = nil
@@ -412,5 +430,177 @@ func TestFetchStopsWhenBusy(t *testing.T) {
 	}
 	if res.Pull.Progress != 0 {
 		t.Errorf("progress %v, want 0", res.Pull.Progress)
+	}
+}
+
+// A resource list that does not reach the announced total (VMs created
+// while paging, a duplicate across pages) is still used: the VMs that came
+// get numbers at once, and the list is asked again next cycle. Before, the
+// first list after a start that came back short left Aria with no VMs.
+func TestCollectorIncompleteList(t *testing.T) {
+	t.Setenv("SANSET_TEST_ARIA_PW", "pw")
+	inner := fakeAria(t)
+	defer inner.Close()
+	var mu sync.Mutex
+	lists, total := 0, 4
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == pathList && r.URL.Query().Get("resourceKind") != AdapterKind {
+			mu.Lock()
+			defer mu.Unlock()
+			if r.URL.Query().Get("page") == "0" {
+				lists++
+			}
+			// Page 1 repeats vm-2 (a VM deleted before it shifted the page);
+			// the total is one more than the server sends.
+			page := map[string]string{
+				"0": `{"pageInfo":{"totalCount":%d},"resourceList":[{"identifier":"vm-1","resourceKey":{"name":"app01"}},{"identifier":"vm-2","resourceKey":{"name":"app01"}}]}`,
+				"1": `{"pageInfo":{"totalCount":%d},"resourceList":[{"identifier":"vm-2","resourceKey":{"name":"app01"}},{"identifier":"vm-3","resourceKey":{"name":"db01"}}]}`,
+			}[r.URL.Query().Get("page")]
+			if page == "" {
+				page = `{"pageInfo":{"totalCount":%d},"resourceList":[]}`
+			}
+			fmt.Fprintf(w, page, total)
+			return
+		}
+		proxy(inner.URL, w, r)
+	}))
+	defer srv.Close()
+	c, err := New(testSource(srv.URL), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := NewCollector(c)
+	now := time.UnixMilli(1765087560000)
+	res, err := cycleCommit(col, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(col.res) != 3 {
+		t.Fatalf("%d resources, want 3 (vm-2 once)", len(col.res))
+	}
+	if len(res.Samples) == 0 {
+		t.Fatal("no samples from a short list")
+	}
+	// Next cycle lists again; this time the list is whole.
+	mu.Lock()
+	total = 3
+	mu.Unlock()
+	if _, err := cycleCommit(col, now.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if lists != 2 || col.resAt.IsZero() {
+		t.Errorf("lists %d resAt %v: want a second list that is kept for an hour", lists, col.resAt)
+	}
+	if _, err := cycleCommit(col, now.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if lists != 2 {
+		t.Errorf("lists %d, want the whole list kept", lists)
+	}
+}
+
+func TestMergeResources(t *testing.T) {
+	old := []Resource{{ID: "a", Name: "x"}, {ID: "b", Name: "y"}}
+	got := mergeResources(old, []Resource{{ID: "b", Name: "y2"}, {ID: "c", Name: "z"}})
+	want := []Resource{{ID: "a", Name: "x"}, {ID: "b", Name: "y2"}, {ID: "c", Name: "z"}}
+	if len(got) != len(want) {
+		t.Fatalf("%v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("%d: %v, want %v", i, got[i], want[i])
+		}
+	}
+}
+
+// One vCenter's Aria collector (a remote collector or cloud proxy) publishes
+// three intervals later than the others. Its samples must still all be read:
+// the window starts at that vCenter's own newest sample. Before, the window
+// started one interval before the newest sample of any VM, so every late
+// sample older than that was never asked for (a hole every other bucket
+// that the gap checker does not see when the vCenter is under 5% of VMs).
+func TestCollectorLateVCenter(t *testing.T) {
+	t.Setenv("SANSET_TEST_ARIA_PW", "pw")
+	inner := fakeAria(t)
+	defer inner.Close()
+	const step = 5 * time.Minute
+	var mu sync.Mutex
+	var clock time.Time
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != pathQuery {
+			proxy(inner.URL, w, r)
+			return
+		}
+		var q statsQuery
+		json.NewDecoder(r.Body).Decode(&q)
+		mu.Lock()
+		now := clock
+		mu.Unlock()
+		var out []map[string]any
+		for _, id := range q.ResourceID {
+			// A bucket is published a minute after it closes; vm-2's
+			// vCenter fifteen minutes later than that.
+			pub := now.Add(-time.Minute).Truncate(step)
+			if id == "vm-2" {
+				pub = pub.Add(-3 * step)
+			}
+			var ts []int64
+			var data []float64
+			for x := time.UnixMilli(q.Begin).Truncate(step); !x.After(time.UnixMilli(q.End)) && !x.After(pub); x = x.Add(step) {
+				if !x.Before(time.UnixMilli(q.Begin)) {
+					ts, data = append(ts, x.UnixMilli()), append(data, 1)
+				}
+			}
+			out = append(out, map[string]any{"resourceId": id, "stat-list": map[string]any{"stat": []any{
+				map[string]any{"timestamps": ts, "statKey": map[string]string{"key": "virtualDisk|totalReadLatency_average"}, "data": data},
+			}}})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"values": out})
+	}))
+	defer srv.Close()
+	c, err := New(testSource(srv.URL), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := NewCollector(c)
+	t0 := time.Date(2026, 12, 1, 10, 0, 30, 0, time.UTC)
+	got := map[time.Time]bool{}
+	for i := range 12 {
+		now := t0.Add(time.Duration(i) * step)
+		mu.Lock()
+		clock = now
+		mu.Unlock()
+		res, err := cycleCommit(col, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range res.Samples {
+			for _, l := range s.Labels {
+				if l.Name == "aria_id" && l.Value == "vm-2" {
+					got[s.Time] = true
+				}
+			}
+		}
+	}
+	// Every bucket from vm-2's first read to its last must be there.
+	var first, last time.Time
+	for x := range got {
+		if first.IsZero() || x.Before(first) {
+			first = x
+		}
+		if x.After(last) {
+			last = x
+		}
+	}
+	if first.IsZero() {
+		t.Fatal("no vm-2 samples")
+	}
+	for x := first; !x.After(last); x = x.Add(step) {
+		if !got[x] {
+			t.Errorf("vm-2 bucket %v never read (read %d buckets %v..%v)", x.Format("15:04"), len(got), first.Format("15:04"), last.Format("15:04"))
+		}
+	}
+	if n := int(last.Sub(first)/step) + 1; n < 9 {
+		t.Errorf("vm-2 read only %d buckets", n)
 	}
 }

@@ -961,6 +961,7 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		for s := 0; s < 40; s++ {
 			list = append(list, map[string]any{"id": fmt.Sprintf("sdc%04x%08x", idx, s), "name": fmt.Sprintf("lnx%02d%02d", idx, s), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, s+1), "osType": "Linux", "mdmConnectionState": "Connected"})
 		}
+		list = append(list, e.pfESXiSDCs(idx)...)
 		writeJSON(w, list)
 	})
 	// 8 SDSs with 6 disks each in the one pool.
@@ -1077,6 +1078,19 @@ const (
 // pflexPoolKb is a pool's capacity in KB, raw (both mirror copies) and net
 // (one copy), like the gateway reports it: 13% spare, 35-90% used; every
 // tenth system (3, 13) has a pool at 97% so Home shows a full pool.
+// pfESXiSDCs are the ESXi hosts running this system's SDC (osType Esx).
+func (e *Estate) pfESXiSDCs(idx int) []any {
+	if idx >= len(e.PFESXi) {
+		return nil
+	}
+	var out []any
+	for i, h := range e.PFESXi[idx] {
+		out = append(out, map[string]any{"id": PFESXiSDCID(idx, i), "name": h.Name, "sdcIp": fmt.Sprintf("10.3.%d.%d", idx, i+1),
+			"osType": "Esx", "mdmConnectionState": "Connected", "hostType": "SdcHost"})
+	}
+	return out
+}
+
 func pflexPoolKb(idx int, id, prop string) (int64, bool) {
 	const raw = pflexRawKb
 	spare := raw * pflexSparePct / 100

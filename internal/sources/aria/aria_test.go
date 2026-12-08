@@ -22,7 +22,9 @@ func TestFlatten(t *testing.T) {
 		wantErr     bool
 	}{
 		{"stats.json", 4, []string{"vm-1", "vm-2"}, false},
-		{"stats_mismatch.json", 0, nil, true},
+		// One stat whose timestamps and values differ in length is skipped;
+		// the other stats of the batch are kept (was: the whole cycle failed).
+		{"stats_mismatch.json", 2, []string{"vm-1"}, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.fixture, func(t *testing.T) {
@@ -137,6 +139,18 @@ func TestProbe(t *testing.T) {
 	}
 	if r.Notes["lag"] != "1m0s" {
 		t.Errorf("lag %q, want 1m0s", r.Notes["lag"])
+	}
+	// Site checks: per-key counts (a 0 means the key is unknown on that
+	// version), timestamp alignment, and how late each vCenter is.
+	if !strings.Contains(r.Notes["samples_per_key"], "virtualDisk|totalReadLatency_average=6") ||
+		!strings.Contains(r.Notes["samples_per_key"], "cpu|readyPct=0") {
+		t.Errorf("samples_per_key %q", r.Notes["samples_per_key"])
+	}
+	if r.Notes["timestamps_on_5min_boundary"] != "8 of 8" { // the fake answers the whole fixture to each of 2 batches
+		t.Errorf("alignment %q", r.Notes["timestamps_on_5min_boundary"])
+	}
+	if !strings.Contains(r.Notes["lag_per_vcenter"], "=1m0s") {
+		t.Errorf("lag_per_vcenter %q", r.Notes["lag_per_vcenter"])
 	}
 	if r.Notes["resources_without_data"] != "1" { // vm-3 is never in the fixture
 		t.Errorf("resources_without_data %q, want 1", r.Notes["resources_without_data"])
