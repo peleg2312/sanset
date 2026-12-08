@@ -21,7 +21,7 @@
 .ans-checks li { display: grid; grid-template-columns: 20px 118px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 5px 0; border-bottom: 1px dashed var(--line-2); font-size: 14px; min-width: 0; }
 .ans-checks li:nth-last-child(-n+2):nth-child(odd), .ans-checks li:last-child { border-bottom: 0; }
 .ans-checks .ck-l { font-weight: 600; color: var(--ink-2); }
-.ans-checks .ck-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ans-checks .ck-t { min-width: 0; overflow-wrap: anywhere; }
 .ans-checks .ck-go { font-size: 13px; white-space: nowrap; }
 @media (max-width: 1279px) { .ans-checks { grid-template-columns: 1fr; } .ans-checks li:nth-last-child(-n+2):nth-child(odd) { border-bottom: 1px dashed var(--line-2); } .ans-checks li:last-child { border-bottom: 0; } }
 

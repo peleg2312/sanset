@@ -43,7 +43,8 @@ export function Answer({ tone, headline, lines, checks, label = "In plain words"
               <span className={`ck ${c.tone}`} aria-label={toneWord[c.tone]}>{mark[c.tone]}</span>
               <span className="ck-l">{c.label}</span>
               <span className="ck-t">{c.text}</span>
-              {c.to ? <Link className="ck-go" to={c.to}>{c.open ?? "Open"}</Link>
+              {c.to?.startsWith("#") ? <a className="ck-go" href={c.to}>{c.open ?? "Open"}</a>
+                : c.to ? <Link className="ck-go" to={c.to}>{c.open ?? "Open"}</Link>
                 : c.onOpen ? <button type="button" className="ck-go linkish" onClick={c.onOpen}>{c.open ?? "Details"}</button> : <span />}
             </li>
           ))}
@@ -77,7 +78,8 @@ export function PathStrip({ stops, label = "The path to its storage, simply" }: 
         );
         return (
           <li key={s.key} className={`ps ${s.tone}`}>
-            {s.to ? <Link className="ps-box" to={s.to}>{body}</Link>
+            {s.to?.startsWith("#") ? <a className="ps-box" href={s.to}>{body}</a>
+              : s.to ? <Link className="ps-box" to={s.to}>{body}</Link>
               : s.onOpen ? <button type="button" className="ps-box" onClick={s.onOpen}>{body}</button>
                 : <div className="ps-box">{body}</div>}
           </li>

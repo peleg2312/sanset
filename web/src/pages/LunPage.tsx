@@ -6,7 +6,7 @@ import "./storage.css";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, ApiError, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, num, platformName, platformOf, ratio, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, portLink } from "../api";
+import { api, ApiError, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, num, platformName, platformOf, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, portLink } from "../api";
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
@@ -18,6 +18,8 @@ import { Purpose } from "../components/Purpose";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveCheck } from "../components/LiveCheck";
 import { Select } from "../components/Select";
+import { PathStrip } from "../components/Answer";
+import { LunAnswer, lunStops, type LunFacts } from "./LunAnswer";
 
 const verdicts: Record<string, [string, string]> = {
   in_use: ["No, in use", "crit"],
@@ -39,8 +41,6 @@ function med(v: number[]): number | null {
   return s[Math.floor(s.length / 2)];
 }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-/** ", ×15" when now is at least 1.5 times normal, as on the VM page tiles. */
-const times = (now: number | null | undefined, normal: number | null | undefined) => (now != null && normal ? (now / normal >= 1.5 ? `, ${ratio(now / normal)}` : "") : "");
 const kilo = (n: number | null | undefined) => (n == null ? "–" : num(Math.round(n)));
 
 type Plat = "powermax" | "powerflex" | "netapp" | "other";
@@ -408,7 +408,23 @@ export function LunPage() {
   const fab = ls.find((l) => l.name === "Fabric" && l.st !== "none");
   const copy = () => { copyText(d.NAA).then((ok) => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1200); } }); };
   const tone = (st: string) => (st === "crit" ? "crit" : st === "warn" ? "warn" : "");
-  const tile = tone;
+  const lf: LunFacts = {
+    what: ds.length ? `Datastore ${refName(ds[0])}` : pvcs.length ? `OpenShift volume ${pvcs[0].Claim || pvcs[0].PV}${pvcs.length > 1 ? ` (+${pvcs.length - 1})` : ""}` : pf ? `Volume ${pf.Name}` : `LUN ${dev}`,
+    pending: hq.isPending,
+    cause: cause?.name, causeWhere: cause?.where.replace(/ \(.*\)$/, ""),
+    store: g ? { now: g.Now, normal: g.Normal, st: gst, word: gWord === "Group" ? "Its storage group" : gWord === "LUN" ? "The NetApp LUN" : "The volume" }
+      : ps.data?.Write != null ? { now: ps.data.Write, normal: pNorm, st: pst, word: "The volume" } : undefined,
+    vms: h ? { now: vNow, normal: vNorm, st: vst } : undefined,
+    fabric: fab ? { st: fab.st, text: fab.brief ? cap(fab.brief) : `Busiest port ${fab.util ?? fab.now} busy, no errors` } : undefined,
+    paths: legs.length ? { ok: okLegs, all: legs.length } : undefined,
+    sdcs: pf ? sdcs.length : undefined,
+    users: { vms: d.VMs, hosts: d.Hosts, pvcs: pvcs.length, ds: ds.length, rdms: rdms.length, podNames: pvcs.flatMap((p) => p.Pods ?? []).join(", ") },
+    remove: { title: vtitle, tone: vtone },
+    hold: (d.Delete.Hold ?? []).length,
+    load: g ? [`${kilo(g.IOPS)} IOPS`, g === vl ? "" : `normal ${kilo(h?.IOPSNormal)}`, ioMixText(g)].filter(Boolean).join(" · ")
+      : ps.data?.IOPS != null ? `${kilo(ps.data.IOPS)} IOPS` : h ? `${kilo(vmIOPS)} write IOPS from its VMs (normal ${kilo(vmIOPSNorm)})` : undefined,
+    size: d.SizeBytes ? bytes(d.SizeBytes) : undefined,
+  };
   return (
     <>
       <div className="st-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
@@ -432,34 +448,9 @@ export function LunPage() {
 
       <StaleNote types={["aria", "unisphere", "powerflex", "mds"]} arrays={pm ? [pm.Array] : []} systems={pf ? [pf.System] : []}
         switches={legs.map((p) => p.Switch).filter(Boolean)} />
-      <div className="vstats" aria-label="At a glance">
-        {hq.isPending ? (
-          ["Write latency", "IOPS"].map((l) => <div key={l} className="vstat"><small>{l}</small><TileSkel /><span>{"\u00a0"}</span></div>)
-        ) : g ? (
-          <>
-            <a className={`vstat ${tile(gst)}`} href="#why"><small>{gWord} write</small><b>{ms(g.Now)}</b><span>normal {ms(g.Normal)}{times(g.Now, g.Normal)}{g.Read != null && g === vl ? `, read ${ms(g.Read)}` : ""}</span></a>
-            <div className="vstat"><small>{gWord} IOPS</small><b>{kilo(g.IOPS)}</b><span>{[g === vl ? vl!.src.split(", ")[1] : `normal ${kilo(h?.IOPSNormal)}`, ioMixText(g)].filter(Boolean).join(" · ")}</span></div>
-          </>
-        ) : ps.data?.Write != null ? (
-          <>
-            <a className={`vstat ${tile(pst)}`} href="#why"><small>Volume write</small><b>{ms(ps.data.Write)}</b><span>normal {ms(pNorm)}{times(ps.data.Write, pNorm)}, read {ms(ps.data.Read)}</span></a>
-            <div className="vstat"><small>Volume IOPS</small><b>{kilo(ps.data.IOPS)}</b><span>PowerFlex</span></div>
-          </>
-        ) : (
-          <>
-            <a className={`vstat ${tile(vst)}`} href="#why"><small>VM write, median</small><b>{ms(vNow)}</b><span>{vNorm != null ? `normal ${ms(vNorm)}${times(vNow, vNorm)}` : hq.isError ? "metrics not reachable" : "from Aria"}</span></a>
-            <div className="vstat"><small>VM write IOPS</small><b>{kilo(vmIOPS)}</b><span>{hq.isError ? "metrics not reachable" : `normal ${kilo(vmIOPSNorm)}`}</span></div>
-          </>
-        )}
-        <a className="vstat" href={h && g ? "#h-lunvms" : "#why"}><small>VMs</small><b>{num(d.VMs)}</b><span>{num(d.Hosts)} host{d.Hosts === 1 ? " sees" : "s see"} it{pvcs.length ? `, ${pvcs.length} PVCs` : ""}</span></a>
-        {pf ? (
-          <div className="vstat"><small>SDCs</small><b>{num(sdcs.length)}</b><span>mapped, over IP</span></div>
-        ) : hq.isPending ? (
-          <div className="vstat"><small>Paths</small><TileSkel /><span>{"\u00a0"}</span></div>
-        ) : legs.length > 0 ? (
-          <a className={`vstat ${okLegs === 0 ? "crit" : okLegs < legs.length ? "warn" : ""}`} href="#h-mask"><small>Paths</small><b>{num(okLegs)} of {num(legs.length)}</b><span>{okLegs < legs.length ? `${num(legs.length - okLegs)} not working` : "host to array, all working"}</span></a>
-        ) : null}
-      </div>
+      <LunAnswer f={lf} onWhy={h && g ? "#why" : "#why"} />
+      <PathStrip label="This LUN's path, simply" stops={lunStops(lf, pm ? { name: pm.Array, label: pm.Array, title: "PowerMax array" } : pf ? { name: pf.System, label: `PowerFlex ${pf.System}` } : na ? { name: na.Cluster, label: `NetApp ${na.Cluster}` } : null,
+        pm ? g0 || "" : pf ? pf.Pool : na ? `${na.SVM}/${na.Volume}` : "", pm ? "Storage group" : pf ? "Pool" : "Volume", dev)} />
 
       <ObjLatency naa={d.NAA} />
       {hq.isPending && (
@@ -488,9 +479,9 @@ export function LunPage() {
           <VmTable vms={vms} h={h} maxIOPS={maxIOPS} tone={tone} hostRefs={d.HostRefs ?? []} />
         </section>
       )}
-      {cause && (pm && g0 ? <WhoIsHurting q={{ kind: "sg", array: pm.Array, sg: g0 }} />
+      <div id="hurt">{cause && (pm && g0 ? <WhoIsHurting q={{ kind: "sg", array: pm.Array, sg: g0 }} />
         : pf ? <WhoIsHurting q={{ kind: "pf-volume", system: pf.System, volume: pf.Name }} />
-        : na ? <WhoIsHurting q={{ kind: "na-lun", cluster: na.Cluster, svm: na.SVM, volume: na.Volume, lun: na.LUN }} /> : null)}
+        : na ? <WhoIsHurting q={{ kind: "na-lun", cluster: na.Cluster, svm: na.SVM, volume: na.Volume, lun: na.LUN }} /> : null)}</div>
       {h && !g && (
         <section className="pn" id="why" aria-labelledby="h-why">
           <div className="ph"><h2 id="h-why">VMs on it<span className="count">{num(h.VMsTotal)}</span></h2><span className="note">{ps.data?.Write != null ? "VM numbers from Aria" : platform === "netapp" ? "VM numbers from Aria; no LUN numbers from Harvest" : `VM numbers from Aria; ${platform === "powerflex" ? "PowerFlex" : plat ? platformName[plat] : "this array"} latency is not polled`}{fab ? `. Fabric ${verdictText[fab.st].toLowerCase()}, busiest port ${fab.util ?? fab.now}` : ""}</span></div>
@@ -529,9 +520,6 @@ function Refs({ kind, refs, max }: { kind: string; refs: string[] | null; max: n
 }
 
 /** A number tile while LUN health loads. */
-function TileSkel() {
-  return <span className="skel" style={{ width: 60, height: 22, minHeight: 22, margin: "2px 0" }} aria-hidden="true" />;
-}
 
 /** The page while the LUN loads: its NAA at once, tiles and panels as placeholders. */
 function LunSkeleton({ naa }: { naa: string }) {
@@ -541,9 +529,7 @@ function LunSkeleton({ naa }: { naa: string }) {
         <h1 className="st-title"><span className="skel" style={{ width: 220, height: 30, borderRadius: 8 }} /></h1>
         <div className="st-meta"><span className="mono">{naa}</span></div>
       </div>
-      <div className="vstats" aria-hidden="true">
-        {["Write latency", "IOPS", "VMs", "Paths"].map((l) => <div key={l} className="vstat"><small>{l}</small><TileSkel /><span>{"\u00a0"}</span></div>)}
-      </div>
+      <section className="ans pending" aria-hidden="true"><div className="ans-main"><span className="ans-mark pending" /><div className="ans-text"><p className="ans-head">Checking…</p></div></div></section>
       <section className="pn" aria-hidden="true"><div className="pb vmp-sk"><div className="skel" style={{ height: 44, borderRadius: 10 }} />{[72, 64, 58].map((w) => <div key={w} className="skel" style={{ height: 18, width: `${w}%` }} />)}</div></section>
       <section className="pn" aria-hidden="true"><div className="pb"><div className="skel" style={{ height: 120, borderRadius: 10 }} /></div></section>
     </div>
