@@ -62,9 +62,12 @@ func safeBody(r *http.Request) bool {
 }
 
 // contentSecurityPolicy lets the UI load only its own files: no inline or
-// foreign script, no framing (clickjacking), no plugins. Styles may be
-// inline (style attributes); images may be data: (CSS icons) or blob:.
-const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+// foreign script or style, no framing (clickjacking), no plugins. React's
+// style props are set through the CSSOM (element.style), which CSP allows;
+// a style="" attribute in markup or a <style> element is refused. Every
+// route, dialog and fold-out was driven under it with no violation (bug hunt
+// round 4). Images may be data: (CSS icons) or blob:.
+const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; " +
 	"img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; object-src 'none'; " +
 	"base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 

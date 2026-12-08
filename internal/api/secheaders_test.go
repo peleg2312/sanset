@@ -27,6 +27,14 @@ func TestSecurityHeaders(t *testing.T) {
 		if strings.Contains(strings.SplitN(strings.SplitN(csp, "script-src", 2)[1], ";", 2)[0], "unsafe-inline") {
 			t.Errorf("%s: inline scripts allowed", path)
 		}
+		// No inline styles either (a <style> or style="" injected into a page
+		// could restyle it to mislead); React's style props go through the CSSOM.
+		if strings.Contains(csp, "unsafe-inline") {
+			t.Errorf("%s: inline styles or scripts allowed: %q", path, csp)
+		}
+		if !strings.Contains(csp, "style-src 'self';") {
+			t.Errorf("%s: style-src is not 'self' only: %q", path, csp)
+		}
 		for k, v := range map[string]string{"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin"} {
 			if got.Get(k) != v {
 				t.Errorf("%s: %s = %q, want %q", path, k, got.Get(k), v)
