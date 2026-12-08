@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -71,6 +72,15 @@ func main() {
 	for _, o := range demo.OwnerRules {
 		fmt.Fprintf(&cfg, "    - {match: %q, owner: %q}\n", o.Match, o.Owner)
 	}
+	// Findings lifecycle and end dates (docs/triage.md, docs/expiry.md): JSON is YAML.
+	if snap, err := topology.Open(db); err == nil {
+		fs, _ := snap.Findings(context.Background(), "")
+		tj, _ := json.Marshal(demo.Triage(e, fs, time.Now()))
+		snap.Close()
+		fmt.Fprintf(&cfg, "  triage: %s\n", tj)
+	}
+	ej, _ := json.Marshal(demo.Expiries(time.Now()))
+	fmt.Fprintf(&cfg, "  expiries: %s\n", ej)
 	cfg.WriteString("\nsources:\n")
 	add := func(typ, name, extra string) {
 		srcs = append(srcs, demo.Source{Type: typ, Name: name})

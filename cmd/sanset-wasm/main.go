@@ -130,6 +130,14 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 	for i := range base.Sources {
 		base.Sources[i].Username, base.Sources[i].PasswordEnv = "ro", "DEMO_PW"
 	}
+	// Findings lifecycle and end dates (docs/triage.md, docs/expiry.md).
+	if t, err := snaps.Get(); err == nil {
+		fs, _ := t.Findings(context.Background(), "")
+		base.API.Triage = demo.Triage(e, fs, time.Now())
+	}
+	base.API.Expiries = demo.Expiries(time.Now())
+	s.SetTriage(base.API.Triage)
+	s.SetExpiries(base.API.Expiries)
 	// The team brain: a built-in sample repository and in-process fake MCP servers.
 	base.Brain = config.Brain{Demo: true}
 	rt := brain.NewRuntime(base.Brain, "demo")
