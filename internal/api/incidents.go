@@ -27,6 +27,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -44,8 +45,25 @@ type IncidentConf struct {
 	Tokens []string
 	// Every is how often signals are computed (2 minutes).
 	Every time.Duration
+	// Seed is history replayed on first use (the browser demo), so the
+	// element index is not built while the page starts.
+	Seed []incidents.Step
 
-	running atomic.Bool
+	running  atomic.Bool
+	seedOnce sync.Once
+}
+
+// seed replays Seed once.
+func (s *Server) seedIncidents(ctx context.Context) {
+	c := s.Incidents
+	if c == nil || c.Seed == nil {
+		return
+	}
+	c.seedOnce.Do(func() {
+		if err := s.SeedIncidents(ctx, c.Seed); err != nil {
+			slog.Warn("incidents: seed", "err", err)
+		}
+	})
 }
 
 const (
@@ -115,6 +133,7 @@ func (s *Server) incidentsSoon() {
 // apply them and write.
 func (s *Server) incidentCycle(ctx context.Context, now time.Time) error {
 	c := s.Incidents
+	s.seedIncidents(ctx)
 	if !c.running.CompareAndSwap(false, true) {
 		return nil
 	}
@@ -705,6 +724,58 @@ func (c *IncidentConf) tokens() []string {
 	return out
 }
 
+// SeedIncidents replays steps into the incident state (the demo's
+// history): Grafana alerts are mapped by their labels, other signals get
+// their elements' paths from the snapshot, as the live cycle does.
+func (s *Server) SeedIncidents(ctx context.Context, steps []incidents.Step) error {
+	if s.Incidents == nil {
+		return nil
+	}
+	ref, err := s.Snaps.Acquire()
+	if err != nil {
+		return err
+	}
+	defer ref.Release()
+	idx, err := s.elemIndex(ref.Snap)
+	if err != nil {
+		return err
+	}
+	p := pathCache{idx: idx, m: map[string][]string{}}
+	fill := func(sig incidents.Signal) incidents.Signal {
+		if sig.Source == incidents.SrcGrafana && sig.Element == "" {
+			el, elems := alertElements(sig.Labels, idx)
+			sig.Element, sig.Elements = cmp.Or(el, "alert:"+sig.Labels["alertname"]), elems
+			return sig
+		}
+		subj := sig.Subjects
+		if len(subj) == 0 {
+			subj = []string{sig.Element}
+		}
+		sig.Elements = p.elements(subj)
+		return sig
+	}
+	_, err = s.Incidents.Engine.Update(ctx, func(st *incidents.State) (bool, error) {
+		for _, stp := range steps {
+			obs := incidents.Observation{Full: map[string][]incidents.Signal{}}
+			for src, l := range stp.Obs.Full {
+				for _, sig := range l {
+					obs.Full[src] = append(obs.Full[src], fill(sig))
+				}
+				if obs.Full[src] == nil {
+					obs.Full[src] = []incidents.Signal{}
+				}
+			}
+			for _, sig := range stp.Obs.Alerts {
+				obs.Alerts = append(obs.Alerts, fill(sig))
+			}
+			incidents.Apply(st, stp.At, obs, s.Incidents.Engine.Params)
+		}
+		fillBlast(st, idx)
+		return true, nil
+	})
+	return err
+}
+
 // IncidentRow is one line of the Incidents list.
 type IncidentRow struct {
 	ID, Title, Element, Severity string
@@ -751,6 +822,7 @@ func (s *Server) incidentsList(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, incidentsResp{Incidents: []IncidentRow{}, Sources: []string{}})
 		return
 	}
+	s.seedIncidents(r.Context())
 	s.incidentsSoon()
 	st, err := c.Engine.Get(r.Context())
 	if err != nil {

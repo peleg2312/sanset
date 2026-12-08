@@ -190,6 +190,12 @@ type Observation struct {
 	Alerts []Signal
 }
 
+// Step is an observation at a time, for replaying history (the demo, tests).
+type Step struct {
+	At  time.Time
+	Obs Observation
+}
+
 // Element levels: lower is more specific. Kinds:
 //
 //	0 vm:vc/name, pv:cluster/name

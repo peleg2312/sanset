@@ -33,7 +33,8 @@ func TestIncidentsDemo(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &MemStore{}
-	ic := &IncidentConf{Engine: &incidents.Engine{Store: store, Self: "api-0", ReadEvery: time.Nanosecond}, Tokens: []string{"s3cret"}}
+	ic := &IncidentConf{Engine: &incidents.Engine{Store: store, Self: "api-0", ReadEvery: time.Nanosecond}, Tokens: []string{"s3cret"},
+		Seed: e.IncidentHistory(time.Now())}
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, Incidents: ic}
 	h := srv.Handler()
 	var est Estate
@@ -46,6 +47,16 @@ func TestIncidentsDemo(t *testing.T) {
 	var list incidentsResp
 	if code := get(t, h, "/api/incidents?state=open", &list); code != 200 || list.Open == 0 {
 		t.Fatalf("incidents: %d %+v", code, list)
+	}
+	// The demo's history: closed incidents on unis02's array, a host and a PowerFlex pool.
+	var closed incidentsResp
+	get(t, h, "/api/incidents?state=closed", &closed)
+	kinds := map[string]int{}
+	for _, r := range closed.Incidents {
+		kinds[strings.SplitN(r.Element, ":", 2)[0]] = r.Signals
+	}
+	if kinds["array"] != 2 || kinds["host"] != 2 || kinds["pfpool"] != 2 {
+		t.Errorf("demo history: %+v", closed.Incidents)
 	}
 	top := est.Causes[0] // the busy front end
 	var lead *IncidentRow
