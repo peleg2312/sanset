@@ -14,8 +14,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,12 +57,20 @@ type VM struct {
 	DSForms []string `json:"-"`
 }
 
-// Datastore is one VMFS datastore.
+// Datastore is one datastore. Its naa may be one device, a list (a VMFS
+// spanning several extents, head first) or no device at all (NFS, vSAN,
+// vVols): see vmds.go.
 type Datastore struct {
-	NAA     string `json:"naa"`
+	NAA     string `json:"naa"`     // its (head) device; "" when none
 	Cluster string `json:"cluster"` // DATASTORE cluster, not compute
 	Size    num    `json:"size"`    // assumed bytes
 	URL     string `json:"url"`
+	// Extents is every device of a datastore on several, head first; nil
+	// for one. See Devices.
+	Extents []string `json:"-"`
+	// NotSAN is what the export gave instead of a device (an NFS export,
+	// a vSAN id), when it gave something; such a datastore has no LUN.
+	NotSAN string `json:"-"`
 }
 
 // Export is one vCenter's snapshot.
@@ -173,9 +183,20 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 	if e.VC == "" {
 		e.VC = fallbackVC
 	}
+	// Hosts of one cluster list the same NAAs: one string per NAA, not one
+	// per host and NAA (at site size millions of copies, hundreds of MB).
+	in := map[string]string{}
+	intern := func(s string) string {
+		if x, ok := in[s]; ok {
+			return x
+		}
+		in[s] = s
+		return s
+	}
+	naa := func(s string) string { return intern(NormNAA(s)) }
 	for name, h := range e.ESX {
 		h.PWWNs = normAll(h.PWWNs, NormWWPN)
-		h.LUNs = normAll(h.LUNs, NormNAA)
+		h.LUNs = normAll(h.LUNs, naa)
 		h.alignMP()
 		if len(h.PWWNs) == 0 {
 			h.PWWNs = nil
@@ -194,14 +215,13 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 			if isNone(n) {
 				continue
 			}
-			naas = append(naas, NormNAA(n))
+			naas = append(naas, naa(n))
 		}
 		v.NAAs = dedupe(naas)
 		e.VMs[name] = v
 	}
 	for name, d := range e.DS {
-		d.NAA = NormNAA(d.NAA)
-		e.DS[name] = d
+		e.DS[name] = d.normDevices()
 	}
 	for sec, names := range duplicateKeys(b) {
 		e.Problems = append(e.Problems, fmt.Sprintf("%d duplicate %s names in one export (last one kept): %s", len(names), sec, preview(names)))
@@ -266,16 +286,11 @@ func duplicateKeys(b []byte) map[string][]string {
 	return out
 }
 
-// skipValue reads one whole value without keeping it.
+// skipValue reads one whole value without keeping it. Decode, not Token by
+// Token: a host lists thousands of NAAs and Token allocates per element.
 func skipValue(d *json.Decoder) error {
-	t, err := d.Token()
-	if err != nil {
-		return err
-	}
-	if dl, ok := t.(json.Delim); ok && (dl == '{' || dl == '[') {
-		return skipRest(d)
-	}
-	return nil
+	var raw json.RawMessage
+	return d.Decode(&raw)
 }
 
 // skipRest reads to the end of the object or array just opened.
@@ -314,6 +329,7 @@ const ShrinkHold = time.Hour
 type Loader struct {
 	mu          sync.Mutex
 	good        map[string]*Export   // file path -> last good parse
+	parsed      map[string]parsed    // file path -> last parse and the file it came from
 	shrinkSince map[string]time.Time // file path -> first shrunk read
 	now         func() time.Time
 	// KeepDir, when set, holds a copy of each file's last good version
@@ -353,6 +369,15 @@ func (l *Loader) keep(f string) {
 	}
 }
 
+// parsed is a file's last parse with the file's identity, so a file that did
+// not change (same inode, size and modification time) is not read again.
+// The topology job loads the folder every 30 s; at site size a full read is
+// hundreds of MB of JSON and over ten seconds of CPU.
+type parsed struct {
+	fi os.FileInfo
+	e  *Export
+}
+
 var defaultLoader Loader
 
 // LoadDir reads every *.json in dir with the process-wide Loader. The file
@@ -383,7 +408,7 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 		present[f] = true
 		vc := strings.TrimSuffix(filepath.Base(f), ".json")
 		prev := l.good[f]
-		e, err := readExport(f, vc)
+		e, err := l.read(f, vc)
 		if err != nil {
 			sources.Problem("kuparashit", vc, "bad_file", fmt.Sprintf("%s: %v", filepath.Base(f), err))
 			if prev == nil {
@@ -434,7 +459,42 @@ func (l *Loader) Load(dir string) ([]*Export, error) {
 			delete(l.shrinkSince, f)
 		}
 	}
+	for f := range l.parsed {
+		if !present[f] {
+			delete(l.parsed, f)
+		}
+	}
 	return out, nil
+}
+
+// read parses f, or returns its last parse when the file is the same one.
+func (l *Loader) read(f, vc string) (*Export, error) {
+	fi, err := os.Stat(f)
+	if err != nil {
+		return nil, err
+	}
+	if p, ok := l.parsed[f]; ok && os.SameFile(p.fi, fi) && p.fi.Size() == fi.Size() && p.fi.ModTime().Equal(fi.ModTime()) {
+		return p.e.clone(), nil
+	}
+	e, err := readExport(f, vc)
+	if err != nil {
+		delete(l.parsed, f)
+		return nil, err
+	}
+	if l.parsed == nil {
+		l.parsed = map[string]parsed{}
+	}
+	l.parsed[f] = parsed{fi: fi, e: e}
+	return e.clone(), nil
+}
+
+// clone copies e's maps (not the items' lists), so a caller that changes the
+// maps it got does not change the Loader's cached parse.
+func (e *Export) clone() *Export {
+	c := *e
+	c.ESX, c.VMs, c.DS = maps.Clone(e.ESX), maps.Clone(e.VMs), maps.Clone(e.DS)
+	c.Problems = slices.Clone(e.Problems)
+	return &c
 }
 
 func readExport(f, vc string) (*Export, error) {

@@ -617,10 +617,14 @@ func looksTabular(q string) bool {
 // askCompiled asks the model to compile the question; ok false means "not a
 // table or chart" (or the model failed): answer the usual way.
 func (s *Server) askCompiled(ctx context.Context, q string) (askResp, bool) {
-	out := askResp{By: s.AI.Model.Name(), Steps: []Step{}}
+	mc := s.aiModel()
+	if mc == nil {
+		return askResp{}, false
+	}
+	out := askResp{By: mc.Name(), Steps: []Step{}}
 	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	m, err := s.AI.Model.Extract(cctx, compileSystem, compilePrompt(q), compileTool)
+	m, err := mc.Extract(cctx, compileSystem, compilePrompt(q), compileTool)
 	if err != nil {
 		return out, false
 	}

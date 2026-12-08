@@ -281,7 +281,11 @@ func (s *Server) draftByModel(ctx context.Context, sentence string) (AlertDraft,
 	b.WriteString("\nSentence: " + sentence)
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	m, err := s.AI.Model.Extract(ctx, draftSystem, b.String(), draftTool)
+	mc := s.aiModel()
+	if mc == nil {
+		return AlertDraft{}, errors.New("no AI model")
+	}
+	m, err := mc.Extract(ctx, draftSystem, b.String(), draftTool)
 	if err != nil {
 		return AlertDraft{}, err
 	}
@@ -331,8 +335,8 @@ func (s *Server) alertRoutes(mux *http.ServeMux) {
 			ts[i] = tmpl{t.Key, t.Label, t.Op, t.Unit, t.Value, t.Labels}
 		}
 		model := ""
-		if s.AI != nil && s.AI.Model != nil {
-			model = s.AI.Model.Name()
+		if mc := s.aiModel(); mc != nil {
+			model = mc.Name()
 		}
 		writeJSON(w, map[string]any{"Model": model, "Templates": ts, "Catalogue": metricCatalogue,
 			"Examples": []string{"Storage group write latency over 5 ms for 15 minutes", "Switch port busy over 80% for 30 minutes", "Pool full within 30 days"}})
@@ -396,7 +400,7 @@ func (s *Server) draftAlert(ctx context.Context, in draftReq) (*draftResp, error
 	case strings.TrimSpace(in.Sentence) != "":
 		sentence := strings.TrimSpace(in.Sentence)
 		sentence = sentence[:min(len(sentence), 500)]
-		if s.AI != nil && s.AI.Model != nil {
+		if mc := s.aiModel(); mc != nil {
 			t0 := time.Now()
 			d, err = s.draftByModel(ctx, sentence)
 			slog.Info("ai alert draft", "ms", time.Since(t0).Milliseconds(), "err", err)
@@ -406,7 +410,7 @@ func (s *Server) draftAlert(ctx context.Context, in draftReq) (*draftResp, error
 				}
 			}
 			if err == nil {
-				out.By = s.AI.Model.Name()
+				out.By = mc.Name()
 				break
 			}
 			out.Note = "The AI model's draft was not usable (" + shortErr(err) + "), so this is SANset's own draft."

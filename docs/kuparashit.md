@@ -53,6 +53,20 @@ leader collector GETs the three downloads.
 Every interval, on the leader collector only (and once at start when the folder has no file newer than the interval): three GETs, one at a time
 (1 session, 1 call/s), gzip, stream-decoded. Read-only: GET only.
 
+Size. Each answer is one JSON for all 14 vCenters, no paging. At the site's
+worst case (2,540 hosts x 2,048 NAAs, 36,180 VMs x 60 RDMs) that is about
+280 MB (20 MB gzipped). Measured (`SANSET_BIG=1 go test ./internal/sources/kupapi -run SiteScale -v`):
+fetch and write about 500 MB of heap at the peak, nothing kept after the
+cycle; reading the files back about 235 MB held (NAAs shared between hosts).
+The collector's limit is 4 GiB. Timeouts: 5 min for the first byte, then any
+length of download as long as bytes keep coming; 2 min without a byte fails
+the GET and it is tried again. A cut answer never parses, so the old files stay.
+The topology job checks the folder every 30 s but parses a file again only
+when it changed. With `ETag`, a 304 counts only after the files were written
+from that answer; when one download changed and another answered 304, the
+unchanged one is fetched again in full (no download is kept in memory
+between cycles).
+
 Then one file per vCenter (`{vc, esx, vms, ds}`, the export file format) into
 `collector.kuparashit_dir` (default `<inventory_dir>/kuparashit` when unset).
 Writes are atomic (temp file, fsync, rename). The topology job sees the new
@@ -120,6 +134,19 @@ Then a VM with only a second disk on a datastore is missing. The device page and
 delete check say "VMs homed here: N. VMs with only a second disk here are not in the
 export: check first." Never safe.
 
+### A datastore's device
+
+`naa` may be one device or a list (a VMFS spanning several extents, head
+first; also read from `extents`). Every extent is a datastore LUN: it gets
+VM paths, "in use" on its device page, and it is never an unused LUN. An
+empty spanned datastore is one Reclaim item that says how many devices to unmask.
+
+NFS and vSAN datastores have no device: `naa` "not found", empty, an NFS
+export (`10.1.2.3:/vol/x`) or a vSAN id. They get no LUN (before, every one
+became one shared fake LUN `naa.not found`, and every VM on NFS showed "host
+does not see" it). On Reclaim an empty one says "not on a SAN device". The
+probe note `datastores` counts both kinds.
+
 ## Check on site
 
 `sanset probe -config site.yaml -source kuparashit-api -capture /tmp/sanset-kup`:
@@ -140,3 +167,5 @@ Assumptions to confirm:
    accepted; the probe's `multipath` note says what came.
 10. Does a VM row list every datastore of the VM, and under which key? The probe note
    `vm datastore keys` counts VMs per key form and VMs with more than one.
+10. What `naa` holds for a VMFS on several extents (a list? the head only?) and for
+    NFS / vSAN datastores. The probe note `datastores` counts both.

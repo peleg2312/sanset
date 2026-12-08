@@ -471,6 +471,16 @@ func runAPI(ctx context.Context, args []string) error {
 		}
 	}
 	go s.Auth.Revoked.Run(ctx)
+	// The AI gateway (api.ai) is built here and again by ApplyLive whenever
+	// Settings changes it. A bad key or CA file must not stop the api: Ask
+	// falls back to SANset's own answers.
+	s.NewAI = func(a config.AI) (*api.Assistant, error) {
+		m, err := ai.New(a)
+		if err != nil {
+			return nil, err
+		}
+		return api.NewAssistant(m), nil
+	}
 	s.ApplyLive(cfg)
 	if !cfg.API.Auth.Enabled() {
 		slog.Warn("api.auth is not set: anyone who reaches the UI can use it until sign-in is set in Settings")
@@ -555,15 +565,6 @@ func runAPI(ctx context.Context, args []string) error {
 					}
 				}
 			}()
-		}
-	}
-	if a := cfg.API.AI; a.BaseURL != "" {
-		// A bad key or CA file must not stop the api: Ask falls back to SANset's own answers.
-		if m, err := ai.New(a); err != nil {
-			slog.Error("AI gateway not used; Ask SANset gives SANset's own answers", "err", err)
-		} else {
-			s.AI = api.NewAssistant(m)
-			slog.Info("assistant uses the model gateway", "url", a.BaseURL, "model", m.Name(), "key", a.KeyFile != "")
 		}
 	}
 	if a := cfg.API.Auth; a.Enabled() && !s.Auth.On() {

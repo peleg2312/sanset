@@ -856,7 +856,7 @@ func (s *Server) incidentsList(w http.ResponseWriter, r *http.Request) {
 	}
 	text := strings.ToLower(q.Get("q"))
 	out := incidentsResp{Incidents: []IncidentRow{}, Sources: append([]string{}, st.Sources...), Where: c.Engine.Store.Where(),
-		Webhook: len(c.tokens()) > 0, Model: s.AI != nil && s.AI.Model != nil, Configured: true}
+		Webhook: len(c.tokens()) > 0, Model: s.aiModel() != nil, Configured: true}
 	if !st.Computed.IsZero() {
 		t := st.Computed
 		out.Computed = &t
@@ -1021,7 +1021,8 @@ func (s *Server) writeIncidentMetrics(w io.Writer) {
 // have none (at most incTitles per cycle). The title only names; the
 // element, members and numbers stay SANset's.
 func (s *Server) nameIncidents(ctx context.Context, now time.Time) {
-	if s.AI == nil || s.AI.Model == nil || s.Incidents == nil {
+	mc := s.aiModel()
+	if mc == nil || s.Incidents == nil {
 		return
 	}
 	st := s.Incidents.Engine.Cached()
@@ -1041,7 +1042,7 @@ func (s *Server) nameIncidents(ctx context.Context, now time.Time) {
 			fmt.Fprintf(&b, "- [%s] %s\n", m.Source, m.Title)
 		}
 		tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		args, err := s.AI.Model.Extract(tctx, incTitleSystem, b.String(), incTitleTool)
+		args, err := mc.Extract(tctx, incTitleSystem, b.String(), incTitleTool)
 		cancel()
 		if err != nil {
 			slog.Info("incidents: no model title", "id", in.ID, "err", shortErr(err))

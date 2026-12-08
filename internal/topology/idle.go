@@ -142,7 +142,7 @@ WHERE hl.lun_id IN `+luns+` AND COALESCE(h.cluster,'') != '' ORDER BY h.cluster`
 		list(&u.VMNames, `SELECT DISTINCT c.name || '/' || v.name FROM vm_paths p JOIN vms v ON v.id = p.vm_id JOIN vcenters c ON c.id = v.vc_id
 WHERE p.lun_id IN `+luns+` ORDER BY v.name LIMIT `+itoa(useExamples))
 	}
-	list(&u.Datastores, `SELECT DISTINCT d.name FROM datastores d JOIN luns l ON l.naa = d.naa WHERE l.id IN `+luns+` ORDER BY d.name LIMIT `+itoa(useExamples))
+	list(&u.Datastores, `SELECT DISTINCT d.name FROM ds_devices dd JOIN datastores d ON d.id = dd.ds_id JOIN luns l ON l.naa = dd.naa WHERE l.id IN `+luns+` ORDER BY d.name LIMIT `+itoa(useExamples))
 	if u.PVCount > 0 {
 		list(&u.PVs, `SELECT cluster || '/' || COALESCE(NULLIF(claim,''), name) FROM ocp_pvs
 WHERE lun_id IN `+luns+` OR pflex_volume IN (SELECT value FROM json_each(?2)) OR ontap_volume IN (SELECT value FROM json_each(?4))

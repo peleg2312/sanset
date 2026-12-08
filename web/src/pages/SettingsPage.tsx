@@ -2,13 +2,15 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, ApiError, fmtDateTime, type Sources } from "../api";
+import { api, ApiError, fmtDateTime, fmtTime, type Sources } from "../api";
 import { useUrlState } from "../components/urlState";
 import { MetricsTab, type MetricsView } from "./SettingsMetrics";
 import { UpgradeSection } from "./SettingsUpgrade";
 import { BrainTab, type BrainSetting } from "./SettingsBrain";
 import "./settings.css";
 import { Purpose } from "../components/Purpose";
+import { anyDirty, leavesInApp, LEAVE_TEXT, okToLeave } from "./unsaved";
+import { useUnsaved } from "./useUnsaved";
 
 // Mirrors internal/api/settings.go.
 type SourceSetting = {
@@ -16,6 +18,7 @@ type SourceSetting = {
   ca_file: string; insecure: boolean; disabled: boolean; interval: string; max_sessions: number; max_calls_per_second: number;
   fabric: string; zones: boolean | null; arrays: string[]; ucs_mode: string;
   token_file?: string; token_env?: string; token_header?: string; esx_path?: string; vms_path?: string; ds_path?: string;
+  was?: string; // the name when loaded: a rename keeps what only config.yaml sets
 };
 type OwnerRule = { Match: string; On: string; Owner: string };
 type Thresholds = Record<ThKey, number>;
@@ -24,7 +27,7 @@ type Change = { at: string; user: string; what: string };
 type AuthSetting = { ldap_urls: string[]; domain: string; group: string; admin_group: string; base_dn: string; start_tls: boolean; ca_file: string; insecure_skip_verify: boolean; allow_plain_ldap: boolean };
 type AuthView = AuthSetting & { on: boolean; can_edit: boolean; why?: string };
 type Settings = {
-  can_edit: boolean; why?: string; demo: boolean; where: string; version: string; changed: string[];
+  can_edit: boolean; why?: string; edit_until?: number; demo: boolean; where: string; version: string; changed: string[];
   sources: SourceSetting[]; owners: OwnerRule[]; thresholds: Thresholds; defaults: Thresholds; ai: AISetting; ai_key: boolean;
   fixed: { group: string; name: string; value: string }[]; history: Change[]; error?: string; metrics: MetricsView;
   auth: AuthView; brain: BrainSetting;
@@ -75,6 +78,16 @@ export function SettingsPage() {
   const q = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => api<Settings>("/api/settings", signal), staleTime: 0 });
   const [{ tab }, setUrl] = useUrlState({ tab: "sources", sq: "", stype: "" });
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
+  useLeaveGuard();
+  // Admin rights end 15 minutes after sign-in: say so before, and show the page as view-only when they do.
+  const until = q.data?.edit_until ?? 0;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!until) return;
+    const t = setInterval(() => setNow(Date.now()), 15_000);
+    const end = setTimeout(() => qc.invalidateQueries({ queryKey: ["settings"] }), Math.max(0, until - Date.now()) + 1000);
+    return () => { clearInterval(t); clearTimeout(end); };
+  }, [until, qc]);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), toast.bad ? 6000 : 3200);
@@ -89,7 +102,7 @@ export function SettingsPage() {
     try {
       const next = await send(reset ? "DELETE" : "PUT", section, s.version, value);
       qc.setQueryData(["settings"], next);
-      ["sources", "estate", "capacity", "breakdown", "apps", "vms", "luns", "capgroups", ...(section === "brain" ? ["brain", "ai"] : [])].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+      ["sources", "estate", "capacity", "breakdown", "vms", "luns", "capgroups", ...(section === "brain" ? ["brain", "ai"] : [])].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
       setToast({ text: section === "auth" && !s.demo ? "Saved. Sign-in is on now." : s.demo ? "Saved for this tab. The demo keeps it until you reload." : reset ? "Back to config.yaml." : "Saved. Every SANset pod uses it within a minute." });
       return true;
     } catch (e) {
@@ -110,13 +123,14 @@ export function SettingsPage() {
           <Purpose text={TABS.find((t) => t.id === tab)?.purpose} />
         </div>
         {(ro || s.demo) && <span className={`set-mode${ro ? " ro" : ""}`} title={s.where}>{ro ? "View only" : "Demo: changes stay in this tab"}</span>}
+        {!ro && until > 0 && <span className={`set-mode${until - now < 3 * 60_000 ? " soon" : ""}`} title="Settings rights last 15 minutes after sign-in. Then sign out and in again.">You can save until {fmtTime(new Date(until))}</span>}
       </div>
       {!s.auth.on && !s.demo && <p className="set-why fadein">Anyone can use SANset until sign-in is set.</p>}
       {ro && s.why && <p className="set-why fadein">{s.why}</p>}
       {s.error && <p className="err">The saved settings do not validate, so config.yaml is in use: {s.error}</p>}
       <nav className="tabs" role="tablist" aria-label="Settings">
         {TABS.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setUrl({ tab: t.id, sq: "", stype: "" })}>
+          <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => { if (t.id !== tab && okToLeave((m) => window.confirm(m))) setUrl({ tab: t.id, sq: "", stype: "" }); }}>
             {t.label}
             {["sources", "thresholds", "owners", "ai", "brain", "metrics", "signin"].includes(t.id) && changed((t.id === "signin" ? "auth" : t.id) as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
           </button>
@@ -136,6 +150,26 @@ export function SettingsPage() {
       {toast && createPortal(<div className={`toast${toast.bad ? " crit" : ""}`} role="status">{toast.text}</div>, document.body)}
     </div>
   );
+}
+
+/** Asks before unsaved edits are dropped: links to other pages, reload and closing the window. */
+function useLeaveGuard() {
+  useEffect(() => {
+    const onClick = (ev: MouseEvent) => {
+      const a = (ev.target as Element | null)?.closest?.("a[href]");
+      if (!a || !anyDirty()) return;
+      if (!leavesInApp(a.getAttribute("href"), a.getAttribute("target"), location.origin, location.href, ev)) return;
+      if (!okToLeave((m) => window.confirm(m))) { ev.preventDefault(); ev.stopPropagation(); }
+    };
+    const onUnload = (ev: BeforeUnloadEvent) => {
+      if (!anyDirty()) return;
+      ev.preventDefault();
+      ev.returnValue = LEAVE_TEXT; // Chrome 109 and Firefox ESR need returnValue set
+    };
+    window.addEventListener("click", onClick, true); // before the router's own handler
+    window.addEventListener("beforeunload", onUnload);
+    return () => { window.removeEventListener("click", onClick, true); window.removeEventListener("beforeunload", onUnload); };
+  }, []);
 }
 
 /** Two clicks: drop this screen's changes to a section and use config.yaml again. */
@@ -159,11 +193,12 @@ function SaveBar({ dirty, busy, onSave, onDiscard, what }: { dirty: boolean; bus
   );
 }
 
-function useDraft<T>(server: T) {
+function useDraft<T>(server: T, id: string) {
   const [draft, setDraft] = useState<T>(server);
   const [busy, setBusy] = useState(false);
   useEffect(() => setDraft(server), [server]);
   const dirty = !same(draft, server);
+  useUnsaved(id, dirty);
   const run = async (save: (v: T) => Promise<boolean>) => {
     setBusy(true);
     await save(draft);
@@ -181,7 +216,7 @@ const blank = (type: string): SourceSetting => ({
 });
 
 function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: SourceSetting[]) => Promise<boolean>; reset: ReactNode }) {
-  const d = useDraft(s.sources);
+  const d = useDraft(s.sources, "sources");
   const [open, setOpen] = useState<number | null>(null);
   // Filters live in the URL, so Back and a shared link keep them.
   const [{ stype: type, sq: q }, setF] = useUrlState({ stype: "all", sq: "" });
@@ -202,9 +237,11 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
     return c;
   }, [d.draft]);
   const upd = (i: number, p: Partial<SourceSetting>) => d.setDraft(d.draft.map((x, j) => (j === i ? { ...x, ...p } : x)));
-  const added = d.draft.filter((x) => !s.sources.some((o) => o.name === x.name)).length;
-  const removed = s.sources.filter((o) => !d.draft.some((x) => x.name === o.name)).length;
-  const edited = d.draft.filter((x) => { const o = s.sources.find((y) => y.name === x.name); return o && !same(o, x); }).length;
+  // By the name each row had when loaded (was), so a rename is one change, not one added and one removed.
+  const orig = (x: SourceSetting) => (x.was ? s.sources.find((o) => o.name === x.was) : undefined);
+  const added = d.draft.filter((x) => !orig(x)).length;
+  const removed = s.sources.filter((o) => !d.draft.some((x) => x.was === o.name)).length;
+  const edited = d.draft.filter((x) => { const o = orig(x); return o && !same(o, x); }).length;
   const what = [added && `${added} added`, edited && `${edited} changed`, removed && `${removed} removed`].filter(Boolean).join(", ") || "Unsaved changes";
   const paused = d.draft.filter((x) => x.disabled).length;
 
@@ -238,8 +275,8 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
         <tbody>
           {rows.map(({ x, i }) => {
             const isOpen = open === i;
-            const isNew = !s.sources.some((o) => o.name === x.name) || x.name === "";
-            const isChanged = !isNew && !same(s.sources.find((o) => o.name === x.name), x);
+            const isNew = !orig(x);
+            const isChanged = !isNew && !same(orig(x), x);
             return [
               <tr key={`r${i}`} className={`${x.disabled ? "off" : ""}${isOpen ? " open" : ""}`}>
                 <td>
@@ -320,6 +357,7 @@ function SourceForm({ x, ro, onChange, onRemove }: { x: SourceSetting; ro: boole
       </>) : (<>
         <Field label="Username" hint={x.type === "openshift" ? "not used: the token is the password" : "read-only account"}>{txt("username")}</Field>
         <Field label="Password file" hint="a key of the mounted Secret">{txt("password_file", "/etc/sanset/secrets/name")}</Field>
+        {x.password_env !== "" && <Field label="Password env" hint="from config.yaml; empty it to use the file">{txt("password_env")}</Field>}
       </>)}
       <Field label="Every" hint="empty = 5m (OpenShift 1h, UCS 24h, kuparashit 1h)">{txt("interval", "5m")}</Field>
       <Field label="Sessions" hint="at once">{n("max_sessions", "default")}</Field>
@@ -389,14 +427,15 @@ const TH: { title: string; note: string; rows: { label: string; warn: ThKey; bad
 ];
 
 function ThresholdsTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: Thresholds) => Promise<boolean>; reset: ReactNode }) {
-  const d = useDraft(s.thresholds);
+  const d = useDraft(s.thresholds, "thresholds");
   const isDefault = same(d.draft, s.defaults);
   const inp = (k: ThKey, label: string) => {
     const off = d.draft[k] !== s.defaults[k];
     return (
       <span className={`set-num${off ? " off" : ""}`}>
         <input className="inp sm" type="number" step="any" min={0} aria-label={label} value={d.draft[k]} disabled={ro}
-          onChange={(e) => d.setDraft({ ...d.draft, [k]: Number(e.target.value) })} />
+          onChange={(e) => d.setDraft({ ...d.draft, [k]: Number(e.target.value) })}
+          onBlur={(e) => { if (e.target.value === "" || Number(e.target.value) === 0) d.setDraft({ ...d.draft, [k]: s.defaults[k] }); }} />
         {off && <button className="more" title="Back to default" disabled={ro} onClick={() => d.setDraft({ ...d.draft, [k]: s.defaults[k] })}>{s.defaults[k]}</button>}
       </span>
     );
@@ -453,7 +492,7 @@ function tryOwner(rules: OwnerRule[], name: string, on: string): string {
 }
 
 function OwnersTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: OwnerRule[]) => Promise<boolean>; reset: ReactNode }) {
-  const d = useDraft(s.owners);
+  const d = useDraft(s.owners, "owners");
   const [probe, setProbe] = useState("SG_ORA_PROD");
   const [probeOn, setProbeOn] = useState("group");
   const upd = (i: number, p: Partial<OwnerRule>) => d.setDraft(d.draft.map((r, j) => (j === i ? { ...r, ...p } : r)));
@@ -517,7 +556,7 @@ function OwnersTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v:
 // ---------- AI ----------
 
 function AITab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: AISetting) => Promise<boolean>; reset: ReactNode }) {
-  const d = useDraft(s.ai);
+  const d = useDraft(s.ai, "ai");
   return (
     <section className="pn">
       <div className="ph"><h2>AI gateway</h2><div className="tools">{reset}</div></div>
@@ -536,7 +575,7 @@ function AITab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: AIS
         {d.draft.base_url.startsWith("https://") && <Field label="Certificate" group><div className="seg sm">{[false, true].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={!!d.draft.insecure_skip_verify === v} onClick={() => d.setDraft({ ...d.draft, insecure_skip_verify: v })}>{v ? "don't check" : "check"}</button>)}</div>
         </Field>}
       </div>
-      <p className="note pad" title="The key and its CA stay in config.yaml and the Secret.">Gateway or model changes apply after the api pods restart. A gateway with no key works; without a CA file in config.yaml an https:// gateway needs "don't check".</p>
+      <p className="note pad" title="The key and its CA stay in config.yaml and the Secret.">Applies within a minute, no restart. A gateway with no key works; without a CA file in config.yaml an https:// gateway needs "don't check".</p>
       <SaveBar dirty={d.dirty} busy={d.busy} what="AI gateway changed" onDiscard={d.discard} onSave={() => d.run(save)} />
     </section>
   );
@@ -550,7 +589,7 @@ const authOf = (a: AuthView): AuthSetting => ({ ldap_urls: a.ldap_urls, domain: 
 /** Save needs a working test sign-in by a member of the new admin group, so nobody locks the admins out. The password is sent, never kept. */
 function SignInTab({ s, save }: { s: Settings; save: (v: AuthSetting & { test_user: string; test_password: string }) => Promise<boolean> }) {
   const server = useMemo(() => authOf(s.auth), [s.auth]);
-  const d = useDraft(server);
+  const d = useDraft(server, "signin");
   const ro = !s.auth.can_edit;
   const [user, setUser] = useState("");
   const [pw, setPw] = useState("");
