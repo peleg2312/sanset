@@ -15,8 +15,10 @@ import (
 //   - URL empty: the built-in VictoriaMetrics, nothing to set.
 //   - URL set: the api reads from it and the collector also writes to it.
 //     The built-in keeps getting every write (a safe fallback).
-//   - Harvest: exporters (host:port) the collector scrapes, or the query URL
-//     of the database Harvest already writes to (read only, never written).
+//   - Harvest: by default the query URL of Harvest's own database (read
+//     only, never written), not where SANset writes. Or exporters (host:port)
+//     the collector scrapes, or same_db when Harvest writes into SANset's
+//     database (the chart's own pollers).
 //
 // Secrets are never here: PasswordKey and BearerTokenKey name keys of the
 // mounted credentials Secret (secrets_dir), like a source's password_file.
@@ -28,10 +30,16 @@ type MetricsLive struct {
 
 // HarvestLive is where SANset gets Harvest's NetApp metrics.
 type HarvestLive struct {
-	Exporters  []string `yaml:"exporters,omitempty" json:"exporters"` // host:port of Harvest Prometheus exporters
-	URL        string   `yaml:"url,omitempty" json:"url"`             // query API where Harvest writes (read only)
+	Exporters []string `yaml:"exporters,omitempty" json:"exporters"` // host:port of Harvest Prometheus exporters
+	URL       string   `yaml:"url,omitempty" json:"url"`             // query API where Harvest writes (read only); the default way
+	// SameDB: Harvest writes into SANset's own metrics database (the chart's
+	// pollers or harvest.external.scrapeTargets), so read it there.
+	SameDB     bool `yaml:"same_db,omitempty" json:"same_db"`
 	RemoteAuth `yaml:",inline"`
 }
+
+// Set says whether anything tells SANset where Harvest's data is.
+func (h HarvestLive) Set() bool { return h.URL != "" || len(h.Exporters) > 0 || h.SameDB }
 
 // RemoteAuth is optional auth and TLS for a URL set on the Settings screen.
 type RemoteAuth struct {
@@ -112,8 +120,8 @@ func (m MetricsLive) Validate() error {
 	}
 	errs = append(errs, m.RemoteAuth.validate("metrics")...)
 	h := m.Harvest
-	if len(h.Exporters) > 0 && h.URL != "" {
-		errs = append(errs, errors.New("harvest: exporters or a database URL, not both"))
+	if n := btoi(len(h.Exporters) > 0) + btoi(h.URL != "") + btoi(h.SameDB); n > 1 {
+		errs = append(errs, errors.New("harvest: one of Harvest's database URL, exporters, or same_db"))
 	}
 	if len(h.Exporters) > MaxHarvestExporters {
 		errs = append(errs, fmt.Errorf("harvest: at most %d exporters", MaxHarvestExporters))
@@ -138,4 +146,11 @@ func (m MetricsLive) InUse() string {
 		return "Built-in VictoriaMetrics"
 	}
 	return "External " + m.URL + " (built-in keeps a copy)"
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

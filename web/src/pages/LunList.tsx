@@ -9,7 +9,6 @@ import { FilterInput } from "../components/FilterInput";
 import { StatIOPS, StatLine, StatRead, StatWrite, useStat } from "../components/Stats";
 import { href } from "../base";
 import { StaleNote } from "../components/Stale";
-import { AppSelect } from "../components/AppSelect";
 import { Purpose } from "../components/Purpose";
 
 type ArrayGroup = { Array: string; Group: string; Devices: number; OwnDevices: number };
@@ -53,7 +52,7 @@ const columns = [
     },
   }),
   col.accessor("Kind", { id: "kind", header: "Used by", size: 250, cell: (c) => usedBy(c.row.original) }),
-  col.accessor("Group", { id: "group", header: "Storage group", size: 170, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <a className="st-glink" href={href(`/luns?group=${enc(gkey(c.row.original))}`)} title="Only this group's LUNs">{c.getValue()}</a> : <>{c.getValue()}</>)}{c.row.original.App && groupCell(c, <a className="sub" href={href(`/apps${qs({ q: c.row.original.App })}`)}>{c.row.original.App}</a>)}</> }),
+  col.accessor("Group", { id: "group", header: "Storage group", size: 170, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <a className="st-glink" href={href(`/luns?group=${enc(gkey(c.row.original))}`)} title="Only this group's LUNs">{c.getValue()}</a> : <>{c.getValue()}</>)}</> }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => bytes(c.getValue()) || <span className="muted">–</span> }),
   col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatWrite s={rowStat(c)} />) : <span className="muted">–</span> }),
   col.display({ id: "rlat", header: "Group read", size: 95, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatRead s={rowStat(c)} />) : <span className="muted">–</span> }),
@@ -82,7 +81,6 @@ export function LunList() {
   const sort = sp.get("sort") ?? DEF_SORT;
   const isWide = useWide();
   const q = sp.get("q") ?? "";
-  const app = sp.get("app") ?? "";
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
   // A NetApp cluster's volumes with no LUN (NAS): one line under the filters, so a volume search hit lands on it.
@@ -107,7 +105,7 @@ export function LunList() {
   const setSort = (v: string) => set("sort", v === DEF_SORT ? "" : v);
   // One set of list parameters for both the request and the cache key, so a filter can never change the
   // rows asked for without changing the key (?pfvolume= once missed the key: its rows stayed after "remove").
-  const params = useMemo(() => ({ q, kind, array, group, pfvolume, app, slow: slow ? "1" : "", sort }), [q, kind, array, group, pfvolume, app, slow, sort]);
+  const params = useMemo(() => ({ q, kind, array, group, pfvolume, slow: slow ? "1" : "", sort }), [q, kind, array, group, pfvolume, slow, sort]);
   const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ ...params, offset, limit })}`, [params]);
   const s = sum.data?.Summary;
   const counts = s?.LUNsByKind ?? {};
@@ -126,7 +124,7 @@ export function LunList() {
     ["kind", "Used by"],
     ["group", "Storage group"],
   ];
-  const active = !!(q || kind || array || slow || group || pfvolume || app);
+  const active = !!(q || kind || array || slow || group || pfvolume);
   // A column header can sort the other way round than the select offers: name it, never show the default instead.
   const sortExact = sorts.some(([k]) => k === sort);
   const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1];
@@ -147,7 +145,6 @@ export function LunList() {
           {arrays.map(([a, n]) => <option key={a} value={a}>{arrayLabel(a)} ({num(n)})</option>)}
           {array && !arrays.some(([a]) => a === array) && <option value={array}>{arrayLabel(array)}</option>}
         </select>
-        <AppSelect value={app} onChange={(v) => set("app", v)} count={(a) => a.LUNs} />
         <div className="seg" role="group" aria-label="Health">
           <button type="button" aria-pressed={!slow} onClick={() => set("slow", "")}>All</button>
           <button type="button" aria-pressed={slow} onClick={() => update({ slow: "1", group: "" })}>

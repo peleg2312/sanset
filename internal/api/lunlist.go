@@ -25,31 +25,9 @@ func (s *Server) groupMetric(key string) (map[string]float64, error) {
 	})
 }
 
-// LUNAppRow is a LUN list row with its app.
-type LUNAppRow struct {
-	topology.LUNRow
-	App string `json:",omitempty"`
-}
-
-// listLUNs is the LUN list with each row's app; app=<name> (or - for none) filters.
+// listLUNs is the LUN list.
 func (s *Server) listLUNs(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-	ai, err := s.appIndexFor(t, r.URL.Query().Get("app"))
-	if err != nil {
-		return nil, err
-	}
-	v, err := s.listLUNRows(r, t, ai)
-	if err != nil {
-		return nil, err
-	}
-	lr, ok := v.(listResp[topology.LUNRow])
-	if !ok {
-		return v, nil
-	}
-	out := make([]LUNAppRow, len(lr.Rows))
-	for i, row := range lr.Rows {
-		out[i] = LUNAppRow{row, ai.lunApp(row.NAA)}
-	}
-	return list(out, lr.Total), nil
+	return s.listLUNRows(r, t)
 }
 
 // groupKeys makes ?group= values "array/storage group": group names repeat
@@ -66,16 +44,11 @@ func groupKeys(gs []string, array string) []string {
 	return out
 }
 
-func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot, ai *appIndex) (any, error) {
+func (s *Server) listLUNRows(r *http.Request, t *topology.Snapshot) (any, error) {
 	q := r.URL.Query()
 	f := topology.LUNFilter{Q: q.Get("q"), Kind: q.Get("kind"), Array: q.Get("array"), PFVolume: q.Get("pfvolume")}
-	app := q.Get("app")
-	if app != "" {
-		f.IDs = ai.lunIDs(app)
-	}
-	_, gen := s.appConf()
 	// The cache keys below end in appKey, so filters added later ride on it.
-	appKey := fmt.Sprintf("|%q|%d|%q", app, gen, f.PFVolume)
+	appKey := fmt.Sprintf("|%q", f.PFVolume)
 	if q.Get("slow") == "1" {
 		// Devices in storage groups that are slow now, slowest group first.
 		if s.Metrics == nil {

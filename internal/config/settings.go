@@ -157,6 +157,8 @@ type AIOverlay struct {
 	BaseURL   string `yaml:"base_url" json:"base_url"`
 	Model     string `yaml:"model" json:"model"`
 	KeyHeader string `yaml:"key_header" json:"key_header"`
+	// Insecure: https:// gateway without a certificate check (no CA file).
+	Insecure bool `yaml:"insecure_skip_verify,omitempty" json:"insecure_skip_verify"`
 }
 
 // AuthOverlay is the part of api.auth the UI may change. The session key
@@ -170,6 +172,10 @@ type AuthOverlay struct {
 	BaseDN     string   `yaml:"base_dn,omitempty" json:"base_dn"`
 	StartTLS   bool     `yaml:"start_tls,omitempty" json:"start_tls"`
 	CAFile     string   `yaml:"ca_file,omitempty" json:"ca_file"`
+	// Insecure: TLS without checking the DCs' certificate (no CA file).
+	Insecure bool `yaml:"insecure_skip_verify,omitempty" json:"insecure_skip_verify"`
+	// Plain: ldap:// without StartTLS, passwords in clear.
+	Plain bool `yaml:"allow_plain_ldap,omitempty" json:"allow_plain_ldap"`
 }
 
 // Change is one saved edit, newest last.
@@ -295,11 +301,13 @@ func (o *Overlay) Apply(base *Config) *Config {
 	}
 	if o.AI != nil {
 		c.API.AI.BaseURL, c.API.AI.Model, c.API.AI.KeyHeader = o.AI.BaseURL, o.AI.Model, o.AI.KeyHeader
+		c.API.AI.InsecureSkipVerify = o.AI.Insecure
 	}
 	if a := o.Auth; a != nil {
 		c.API.Auth.LDAPURLs = append([]string(nil), a.LDAPURLs...)
 		c.API.Auth.Domain, c.API.Auth.Group, c.API.Auth.AdminGroup = a.Domain, a.Group, a.AdminGroup
 		c.API.Auth.BaseDN, c.API.Auth.StartTLS, c.API.Auth.CAFile = a.BaseDN, a.StartTLS, a.CAFile
+		c.API.Auth.InsecureSkipVerify, c.API.Auth.AllowPlainLDAP = a.Insecure, a.Plain
 	}
 	if o.Metrics != nil {
 		c.Metrics = *o.Metrics

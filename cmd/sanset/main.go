@@ -487,12 +487,13 @@ func runAPI(ctx context.Context, args []string) error {
 		slog.Info("MCP server on /mcp", "tokens", m.TokensFile)
 	}
 	if a := cfg.API.AI; a.BaseURL != "" {
-		m, err := ai.New(a)
-		if err != nil {
-			return err
+		// A bad key or CA file must not stop the api: Ask falls back to SANset's own answers.
+		if m, err := ai.New(a); err != nil {
+			slog.Error("AI gateway not used; Ask SANset gives SANset's own answers", "err", err)
+		} else {
+			s.AI = api.NewAssistant(m)
+			slog.Info("assistant uses the model gateway", "url", a.BaseURL, "model", m.Name(), "key", a.KeyFile != "")
 		}
-		s.AI = api.NewAssistant(m)
-		slog.Info("assistant uses the model gateway", "url", a.BaseURL, "model", m.Name())
 	}
 	if a := cfg.API.Auth; a.Enabled() && !s.Auth.On() {
 		// A bad CA or key file at start is fatal, as before; later edits only log.

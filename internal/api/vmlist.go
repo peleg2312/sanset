@@ -56,41 +56,15 @@ func (s *Server) vmMetric(key string) (map[string]float64, error) {
 	})
 }
 
-// VMAppRow is a VM list row with its app.
-type VMAppRow struct {
-	topology.VMRow
-	App string `json:",omitempty"`
-}
-
-// listVMs is the VM list with each row's app; app=<name> (or - for none) filters.
+// listVMs is the VM list.
 func (s *Server) listVMs(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-	ai, err := s.appIndexFor(t, r.URL.Query().Get("app"))
-	if err != nil {
-		return nil, err
-	}
-	v, err := s.listVMRows(r, t, ai)
-	if err != nil {
-		return nil, err
-	}
-	lr, ok := v.(listResp[topology.VMRow])
-	if !ok {
-		return v, nil
-	}
-	out := make([]VMAppRow, len(lr.Rows))
-	for i, row := range lr.Rows {
-		out[i] = VMAppRow{row, ai.vmApp(row.VC, row.Name)}
-	}
-	return list(out, lr.Total), nil
+	return s.listVMRows(r, t)
 }
 
-func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot, ai *appIndex) (any, error) {
+func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot) (any, error) {
 	q := r.URL.Query()
 	f := topology.VMFilter{Q: q.Get("q"), VC: q.Get("vc"), Cluster: q.Get("cluster"), Host: q.Get("host"),
 		HasRDM: q.Get("rdm") == "1", Problems: q.Get("problems") == "1"}
-	app := q.Get("app")
-	if app != "" {
-		f.IDs = ai.vmIDs(app)
-	}
 	p := page(r)
 	key := strings.TrimPrefix(p.Sort, "-")
 	if _, ok := vmMetricSorts[key]; !ok {
@@ -104,8 +78,7 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot, ai *appIndex)
 	// The sorted list is kept as long as the metric map, so scrolling down a
 	// 36k-VM list costs one slice and one page read per 100 rows.
 	sha, _ := s.Snaps.Info()
-	_, gen := s.appConf()
-	ck := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%t|%t|%q|%d", sha, p.Sort, f.Q, f.VC, f.Cluster, f.Host, f.HasRDM, f.Problems, app, gen)
+	ck := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%t|%t", sha, p.Sort, f.Q, f.VC, f.Cluster, f.Host, f.HasRDM, f.Problems)
 	// The load gets its own copy of the filter: it may run later, in a
 	// background refresh, after this request has narrowed f to one page's
 	// names below. Sharing f made a refresh cache only that page's VMs, so
