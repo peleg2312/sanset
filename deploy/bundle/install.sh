@@ -14,6 +14,8 @@
 #   ./install.sh agent                       install the upgrade agent on this node (run on every node,
 #                                            after k3s-node; NAMESPACE, RELEASE, AGENT_PORT if not
 #                                            sanset, sanset, 9440); also puts helm in /usr/local/bin
+#   ./install.sh agent-firewall              let only the nodes and the pod network reach the agent port
+#                                            again (after adding a node; agent does it too)
 #   ./install.sh upgrade [FILE]              upgrade to this bundle: sanset-upgrade apply FILE
 #                                            (default ../sanset-bundle-<version>.tar.gz)
 #   ./install.sh trust-key FILE              trust another release key on this node (key change)
@@ -70,6 +72,65 @@ k3s_config_add() {
   install -d "$(dirname "$f")"
   if [ -s "$f" ] && [ -n "$(tail -c1 "$f")" ]; then echo >> "$f"; fi
   echo "$1" >> "$f"
+}
+
+# k3s_cluster_cidr [FILE]: the pod network(s) from k3s' config.yaml
+# (cluster-cidr: "a,b" or a list), one per line; 10.42.0.0/16 when not set.
+k3s_cluster_cidr() {
+  local f=${1:-${K3S_CONFIG:-/etc/rancher/k3s/config.yaml}} out=""
+  if [ -f "$f" ]; then
+    out=$(awk '
+      /^cluster-cidr:/ { v=$0; sub(/^cluster-cidr:[ \t]*/, "", v); inlist=(v==""); if (!inlist) print v; next }
+      inlist && /^[ \t]*-/ { v=$0; sub(/^[ \t]*-[ \t]*/, "", v); print v; next }
+      { inlist=0 }' "$f" | tr -d "\"'" | tr ',' '\n' | sed 's/^[ \t]*//; s/[ \t]*$//; /^$/d')
+  fi
+  if [ -n "$out" ]; then echo "$out"; else echo 10.42.0.0/16; fi
+}
+
+# agent_node_ips: the IPs of every node (AGENT_NODE_IPS="ip ip ip" overrides),
+# one per line, read from k3s.
+agent_node_ips() {
+  if [ -n "${AGENT_NODE_IPS:-}" ]; then tr -s ' ,' '\n' <<< "$AGENT_NODE_IPS" | sed '/^$/d'; return; fi
+  "$K3S_BIN" kubectl get nodes -o \
+    jsonpath='{range .items[*]}{range .status.addresses[?(@.type=="InternalIP")]}{.address}{"\n"}{end}{end}' 2> /dev/null
+}
+
+# agent_rich_rules PORT SOURCE...: the firewalld rich rules that let only
+# these sources reach the agent port, in firewalld's own listing format.
+agent_rich_rules() {
+  local port=$1 src fam
+  shift
+  for src in "$@"; do
+    [ -n "$src" ] || continue
+    case $src in *:*) fam=ipv6 ;; *) fam=ipv4 ;; esac
+    echo "rule family=\"$fam\" source address=\"$src\" port port=\"$port\" protocol=\"tcp\" accept"
+  done | sort -u
+}
+
+# agent_firewall PORT: the agent port only from the nodes and the pod
+# network; the old rule that opened it to everyone goes, and so do rules
+# for nodes that left. Run again after adding a node (./install.sh agent-firewall).
+agent_firewall() {
+  local port=$1 r want
+  systemctl is-active -q firewalld 2> /dev/null || {
+    echo "firewalld not running: allow $port/tcp only from the nodes and $(k3s_cluster_cidr | tr '\n' ' ')in your firewall"
+    return 0
+  }
+  local nodes
+  nodes=$(agent_node_ips || true)
+  [ -n "$nodes" ] || echo "WARNING: could not list the nodes (k3s not up?): the other agents are let in only after ./install.sh agent-firewall"
+  # shellcheck disable=SC2046,SC2086
+  want=$(agent_rich_rules "$port" $nodes $(k3s_cluster_cidr))
+  if firewall-cmd -q --permanent --query-port="$port/tcp"; then
+    firewall-cmd -q --permanent --remove-port="$port/tcp"
+    echo "firewalld: closed $port/tcp to everyone"
+  fi
+  { firewall-cmd --permanent --list-rich-rules | grep -F "port port=\"$port\" protocol=\"tcp\" accept" || true; } |
+    while read -r r; do grep -qxF "$r" <<< "$want" || firewall-cmd -q --permanent --remove-rich-rule="$r"; done
+  while read -r r; do firewall-cmd -q --permanent --add-rich-rule="$r"; done <<< "$want"
+  firewall-cmd -q --reload
+  # shellcheck disable=SC2001
+  echo "firewalld: $port/tcp open only to: $(sed 's/.*address="\([^"]*\)".*/\1/' <<< "$want" | tr '\n' ' ')"
 }
 
 # preflight checks this node and opens what k3s needs. Read-only toward
@@ -221,15 +282,18 @@ case ${1:-} in
     [ -n "$ROOT" ] && { echo "ROOT set: systemd and firewalld left alone"; exit 0; }
     command -v restorecon > /dev/null && restorecon -R /usr/local/bin/sanset-upgrade /usr/local/lib/sanset \
       /etc/sanset /etc/systemd/system/sanset-upgrade-agent.service "$STATE" || true
-    if systemctl is-active -q firewalld 2> /dev/null; then
-      # The other agents and this node's api pod call the agent here.
-      firewall-cmd -q --permanent --add-port="$port/tcp" && firewall-cmd -q --reload
-      echo "firewalld: opened $port/tcp"
-    fi
+    # The other agents and the api pods call the agent here; nobody else.
+    agent_firewall "$port"
+    [ -f /var/lib/rancher/k3s/server/tls/server-ca.key ] ||
+      echo "NOTE: no k3s server CA on this node: set tls_cert/tls_key/tls_ca in $conf (docs/upgrades.md, Agent security)"
     systemctl daemon-reload
     systemctl enable --now sanset-upgrade-agent.service
     systemctl restart sanset-upgrade-agent.service
-    echo "upgrade agent running on port $port; status: sanset-upgrade status"
+    echo "upgrade agent running on port $port (HTTPS); status: sanset-upgrade status"
+    ;;
+  agent-firewall)
+    need_root
+    agent_firewall "${AGENT_PORT:-9440}"
     ;;
   upgrade)
     file=${2:-../$(basename "$PWD").tar.gz}

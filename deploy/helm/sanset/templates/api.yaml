@@ -167,13 +167,21 @@ spec:
           configMap: {name: {{ .Values.credentials.caConfigMap }}}
         {{- end }}
         {{- if .Values.upgrade.enabled }}
-        # The token the upgrade agents check; optional so a missing Secret never blocks the UI.
+        # The token the upgrade agents check, and the CA their HTTPS certificates
+        # come from (k3s puts its server CA in kube-root-ca.crt in every namespace).
+        # Optional so a missing Secret never blocks the UI.
         - name: upgrade-token
-          secret:
-            secretName: {{ $n }}-upgrade
-            optional: true
+          projected:
             defaultMode: 0440
-            items: [{key: token, path: token}]
+            sources:
+              - secret:
+                  name: {{ $n }}-upgrade
+                  optional: true
+                  items: [{key: token, path: token}]
+              - configMap:
+                  name: {{ .Values.upgrade.caConfigMap | default "kube-root-ca.crt" }}
+                  optional: true
+                  items: [{key: {{ .Values.upgrade.caKey | default "ca.crt" | quote }}, path: ca.crt}]
         {{- end }}
         # The snapshot is re-downloaded from the collector after a restart.
         - name: data

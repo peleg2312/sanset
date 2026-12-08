@@ -3,10 +3,12 @@ package api
 // Upgrades from Settings > System (docs/upgrades.md). The api pod stays
 // unprivileged: it reads the status ConfigMap the node agents write and
 // forwards an uploaded file, streamed, to the upgrade agent on its own node
-// (port 9440, bearer token). The agent checks the signature itself.
+// (HTTPS on port 9440, verified against the cluster CA, bearer token). The agent checks the signature itself.
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -76,15 +78,18 @@ type UpgradeConf struct {
 	Enabled bool
 	Off     string // why upgrades are off here, for the screen
 	Demo    bool   // made-up upgrades (browser and local demo)
-	// Agent is the base URL of this node's agent, e.g. http://10.0.0.7:9440.
+	// Agent is the base URL of this node's agent, e.g. https://10.0.0.7:9440.
 	Agent func() (string, error)
 	// Token is the agent's bearer token, read on each call.
 	Token func() (string, error)
 	// Status reads status.json from the status ConfigMap; nil asks the agent.
 	Status func(ctx context.Context) ([]byte, error)
 	// Client talks to the agent; nil is a client with no proxy and no
-	// overall timeout (an 8 GiB upload takes minutes).
+	// overall timeout (an 8 GiB upload takes minutes) that trusts CAFile.
 	Client *http.Client
+	// CAFile holds the CA the agents' certificates are issued by (the
+	// chart mounts kube-root-ca.crt, which k3s fills with its server CA).
+	CAFile string
 
 	demoOnce sync.Once
 	demo     *fakeUpgrade
@@ -101,13 +106,13 @@ func NewUpgradeConf(c config.Upgrade) *UpgradeConf {
 	if !c.Enabled {
 		return &UpgradeConf{Off: "Upgrades from this screen are off (api.upgrade.enabled in the Helm values)."}
 	}
-	u := &UpgradeConf{Enabled: true,
+	u := &UpgradeConf{Enabled: true, CAFile: c.CAFile,
 		Agent: func() (string, error) {
 			host := os.Getenv(c.HostIPEnv)
 			if host == "" {
 				return "", fmt.Errorf("%s is not set, so the api does not know its node's address", c.HostIPEnv)
 			}
-			return "http://" + net.JoinHostPort(host, strconv.Itoa(c.AgentPort)), nil
+			return "https://" + net.JoinHostPort(host, strconv.Itoa(c.AgentPort)), nil
 		},
 		Token: func() (string, error) {
 			b, err := os.ReadFile(c.TokenFile)
@@ -134,11 +139,42 @@ func NewUpgradeConf(c config.Upgrade) *UpgradeConf {
 	return u
 }
 
-func (u *UpgradeConf) client() *http.Client {
+// client talks to the agent over HTTPS, trusting only CAFile (the
+// cluster CA the agents' certificates come from); read on each call, so a
+// rotated CA needs no restart. Never an unverified connection.
+func (u *UpgradeConf) client() (*http.Client, error) {
 	if u.Client != nil {
-		return u.Client
+		return u.Client, nil
 	}
-	return &http.Client{Transport: &http.Transport{Proxy: nil, ResponseHeaderTimeout: 30 * time.Minute, IdleConnTimeout: time.Minute}}
+	b, err := os.ReadFile(u.CAFile)
+	if err != nil {
+		return nil, fmt.Errorf("upgrade agent CA: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(b) {
+		return nil, fmt.Errorf("upgrade agent CA: no certificate in %s", u.CAFile)
+	}
+	return &http.Client{Transport: &http.Transport{Proxy: nil,
+		TLSClientConfig:     &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
+		TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: 30 * time.Minute, IdleConnTimeout: time.Minute}}, nil
+}
+
+// errPlainAgent: the node's agent is one from before TLS (it is replaced
+// at its next restart after the upgrade that brought this api).
+var errPlainAgent = errors.New("the upgrade agent on this node is an older one that speaks plain HTTP. " +
+	"Restart it once on each node (sudo systemctl restart sanset-upgrade-agent, or sudo ./install.sh agent " +
+	"from the new bundle); until then use sudo sanset-upgrade on the node (docs/upgrades.md, Agent security)")
+
+func (u *UpgradeConf) do(req *http.Request) (*http.Response, error) {
+	c, err := u.client()
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.Do(req)
+	if err != nil && strings.Contains(err.Error(), "server gave HTTP response to HTTPS client") {
+		return nil, errPlainAgent
+	}
+	return resp, err
 }
 
 func (u *UpgradeConf) fake() *fakeUpgrade {
@@ -187,7 +223,7 @@ func (u *UpgradeConf) read(ctx context.Context) (upgradeStatus, error) {
 		if err != nil {
 			return st, err
 		}
-		resp, err := u.client().Do(req)
+		resp, err := u.do(req)
 		if err != nil {
 			return st, fmt.Errorf("the upgrade agent on this node does not answer: %w", err)
 		}
@@ -356,7 +392,7 @@ func (s *Server) postUpgrade(w http.ResponseWriter, r *http.Request) {
 	req.ContentLength = r.ContentLength // -1 (unknown) is sent chunked
 	req.Header.Set("Content-Type", "application/octet-stream")
 	slog.Info("upgrade file upload started", "user", user, "bytes", r.ContentLength)
-	resp, err := u.client().Do(req)
+	resp, err := u.do(req)
 	sent := body.stop()
 	if err != nil {
 		slog.Error("upgrade upload failed", "user", user, "sent", sent, "err", err)
@@ -400,7 +436,7 @@ func (s *Server) postRollback(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	resp, err := u.client().Do(req)
+	resp, err := u.do(req)
 	if err != nil {
 		slog.Error("upgrade rollback failed", "user", user, "err", err)
 		writeErr(w, http.StatusBadGateway, fmt.Errorf("the upgrade agent on this node does not answer: %w", err))

@@ -16,6 +16,9 @@ type Upgrade struct {
 	// TokenFile holds the agent's bearer token (the <release>-upgrade Secret);
 	// default /etc/sanset/upgrade/token. Read on every call, so a new token needs no restart.
 	TokenFile string `yaml:"token_file"`
+	// CAFile is the CA the agents' certificates are issued by (default
+	// /etc/sanset/upgrade/ca.crt: the chart mounts kube-root-ca.crt there).
+	CAFile string `yaml:"ca_file"`
 	// StatusConfigMap is the ConfigMap the agents write status.json to (the
 	// chart sets <release>-upgrade-status, as it sets api.settings.configmap).
 	// Empty: the status is asked of the agent (GET /v1/status).
@@ -31,6 +34,7 @@ type Upgrade struct {
 const (
 	DefaultUpgradeAgentPort = 9440
 	DefaultUpgradeTokenFile = "/etc/sanset/upgrade/token"
+	DefaultUpgradeCAFile    = "/etc/sanset/upgrade/ca.crt"
 	DefaultUpgradeHostIPEnv = "HOST_IP"
 )
 
@@ -41,6 +45,9 @@ func (u Upgrade) WithDefaults() Upgrade {
 	}
 	if u.TokenFile == "" {
 		u.TokenFile = DefaultUpgradeTokenFile
+	}
+	if u.CAFile == "" {
+		u.CAFile = DefaultUpgradeCAFile
 	}
 	if u.HostIPEnv == "" {
 		u.HostIPEnv = DefaultUpgradeHostIPEnv

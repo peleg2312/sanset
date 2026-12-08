@@ -296,7 +296,7 @@ func TestReleaseFilesNeedToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.wait("node-1")
-	base := "http://" + h.cfgs["node-1"].Peers["node-1"] + "/v1/releases/v1.2.0/"
+	base := "https://" + h.cfgs["node-1"].Peers["node-1"] + "/v1/releases/v1.2.0/"
 	for _, c := range []struct {
 		path, token string
 		want        int
@@ -308,7 +308,7 @@ func TestReleaseFilesNeedToken(t *testing.T) {
 		{"status.json", testToken, http.StatusNotFound},
 		{"../../status.json", testToken, http.StatusNotFound},
 	} {
-		if got := httpGet(t, base+c.path, c.token); got != c.want {
+		if got := h.httpGet(t, base+c.path, c.token); got != c.want {
 			t.Errorf("%s with %q: %d, want %d", c.path, c.token, got, c.want)
 		}
 	}
@@ -317,7 +317,7 @@ func TestReleaseFilesNeedToken(t *testing.T) {
 	a.tokMu.Lock()
 	a.token, a.tokAt = "wrong", time.Now()
 	a.tokMu.Unlock()
-	err := a.stage(context.Background(), stageRequest{Version: "v1.3.0", From: "http://" + h.cfgs["node-1"].Peers["node-1"]})
+	err := a.stage(context.Background(), stageRequest{Version: "v1.3.0", From: "https://" + h.cfgs["node-1"].Peers["node-1"]})
 	if err == nil || !strings.Contains(err.Error(), "token") {
 		t.Errorf("fetch with wrong token: %v", err)
 	}

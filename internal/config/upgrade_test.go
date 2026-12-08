@@ -13,11 +13,11 @@ func TestUpgradeConfig(t *testing.T) {
 		wantErr string
 	}{
 		{name: "absent: off, defaults", yaml: "api: {}\n",
-			want: Upgrade{AgentPort: 9440, TokenFile: "/etc/sanset/upgrade/token", HostIPEnv: "HOST_IP"}},
-		{name: "set", yaml: "api:\n  upgrade: {enabled: true, agent_port: 9441, token_file: /t, status_configmap: sanset-upgrade-status, namespace: ns, host_ip_env: NODE_IP}\n",
-			want: Upgrade{Enabled: true, AgentPort: 9441, TokenFile: "/t", StatusConfigMap: "sanset-upgrade-status", Namespace: "ns", HostIPEnv: "NODE_IP"}},
+			want: Upgrade{AgentPort: 9440, TokenFile: "/etc/sanset/upgrade/token", CAFile: "/etc/sanset/upgrade/ca.crt", HostIPEnv: "HOST_IP"}},
+		{name: "set", yaml: "api:\n  upgrade: {enabled: true, agent_port: 9441, token_file: /t, ca_file: /c, status_configmap: sanset-upgrade-status, namespace: ns, host_ip_env: NODE_IP}\n",
+			want: Upgrade{Enabled: true, AgentPort: 9441, TokenFile: "/t", CAFile: "/c", StatusConfigMap: "sanset-upgrade-status", Namespace: "ns", HostIPEnv: "NODE_IP"}},
 		{name: "chart style", yaml: "api:\n  upgrade:\n    enabled: true\n    status_configmap: sanset-upgrade-status\n",
-			want: Upgrade{Enabled: true, AgentPort: 9440, TokenFile: "/etc/sanset/upgrade/token", StatusConfigMap: "sanset-upgrade-status", HostIPEnv: "HOST_IP"}},
+			want: Upgrade{Enabled: true, AgentPort: 9440, TokenFile: "/etc/sanset/upgrade/token", CAFile: "/etc/sanset/upgrade/ca.crt", StatusConfigMap: "sanset-upgrade-status", HostIPEnv: "HOST_IP"}},
 		{name: "unknown key", yaml: "api:\n  upgrade: {enabled: true, agent_url: http://x}\n", wantErr: "field agent_url not found"},
 		{name: "bad port", yaml: "api:\n  upgrade: {agent_port: 70000}\n", wantErr: "agent_port"},
 		{name: "bad env", yaml: "api:\n  upgrade: {host_ip_env: \"HOST IP\"}\n", wantErr: "host_ip_env"},

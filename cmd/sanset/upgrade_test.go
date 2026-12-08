@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"net"
 	"net/http"
@@ -91,7 +92,7 @@ func fakeAgent(t *testing.T) (cfgPath string, uploads *atomic.Int32) {
 	t.Helper()
 	uploads = &atomic.Int32{}
 	var polls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer tok" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -115,11 +116,14 @@ func fakeAgent(t *testing.T) (cfgPath string, uploads *atomic.Int32) {
 		json.NewEncoder(w).Encode(st)
 	}))
 	t.Cleanup(srv.Close)
-	_, port, _ := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(srv.URL, "https://"))
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "token"), []byte("tok\n"), 0o600)
+	// The agent's CA: here the test server's own certificate.
+	ca := filepath.Join(dir, "ca.crt")
+	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
 	cfgPath = filepath.Join(dir, "agent.yaml")
-	os.WriteFile(cfgPath, []byte("port: "+port+"\ntoken_file: "+filepath.Join(dir, "token")+"\n"), 0o644)
+	os.WriteFile(cfgPath, []byte("port: "+port+"\ntoken_file: "+filepath.Join(dir, "token")+"\ntls_ca: "+ca+"\n"), 0o644)
 	return cfgPath, uploads
 }
 

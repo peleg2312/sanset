@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -42,6 +43,9 @@ type Agent struct {
 	nodeMu  sync.Mutex // one stage, k3s or prune at a time on this node
 	writeMu sync.Mutex // status writes in order
 
+	certs *certSource
+	allow *allowList // nil: everyone (Handler used without Serve, tests)
+
 	tokMu sync.Mutex
 	token string
 	tokAt time.Time // when token was read
@@ -56,47 +60,150 @@ func NewAgent(cfg *AgentConfig, run Runner, version string) *Agent {
 	return &Agent{
 		Cfg: cfg, Exec: run, Version: version,
 		Log:  slog.Default().With("component", "upgrade-agent", "node", cfg.NodeName),
-		HTTP: &http.Client{},
+		HTTP: &http.Client{}, // its transport trusts the agent CA (setupTLS)
 		kube: &kube{run: run, k3s: cfg.K3s, ns: cfg.Namespace},
 		st:   Status{State: StateIdle},
 	}
 }
 
-// Run listens on Cfg.Listen and serves until ctx ends.
+// Run listens on this node's IP and loopback (or Cfg.Listen) and serves
+// HTTPS until ctx ends.
 func (a *Agent) Run(ctx context.Context) error {
-	ln, err := net.Listen("tcp", a.Cfg.Listen)
-	if err != nil {
-		return err
+	var lns []net.Listener
+	closeAll := func() {
+		for _, l := range lns {
+			l.Close()
+		}
+		lns = nil
 	}
-	return a.Serve(ctx, ln)
+	for _, addr := range a.listenAddrs(ctx) {
+		ln, err := net.Listen("tcp", addr)
+		if err == nil {
+			lns = append(lns, ln)
+			continue
+		}
+		closeAll()
+		if addr == a.Cfg.Listen {
+			return err
+		}
+		// The node IP is not up yet, or moved: all addresses rather than no
+		// agent; the allow-list and firewalld still apply.
+		a.Log.Warn("cannot listen on the node IP; listening on all addresses", "addr", addr, "err", err)
+		ln, err = net.Listen("tcp", fmt.Sprintf(":%d", a.Cfg.Port))
+		if err != nil {
+			return err
+		}
+		lns = append(lns, ln)
+		break
+	}
+	return a.ServeAll(ctx, lns...)
 }
 
-// Serve serves the agent API on ln until ctx ends. A run left "running" by
-// this node before a restart is marked failed first; it is never retried.
-func (a *Agent) Serve(ctx context.Context, ln net.Listener) error {
+// Serve serves the agent API over TLS on ln until ctx ends.
+func (a *Agent) Serve(ctx context.Context, ln net.Listener) error { return a.ServeAll(ctx, ln) }
+
+// ServeAll serves the agent API over TLS on every listener until ctx ends.
+// A run left "running" by this node before a restart is marked failed
+// first; it is never retried. It waits for the CA (k3s writes it at its
+// first start) before it answers anything.
+func (a *Agent) ServeAll(ctx context.Context, lns ...net.Listener) error {
+	closeAll := func() {
+		for _, ln := range lns {
+			ln.Close()
+		}
+	}
 	a.ctx = ctx
 	for _, d := range []string{a.releasesDir(), a.incomingDir(), a.backupsDir()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
-			ln.Close()
+			closeAll()
 			return err
 		}
 	}
+	if err := a.setupTLS(ctx); err != nil {
+		closeAll()
+		return err
+	}
+	allow, errs := newAllowList(a.Cfg, a.nodeIPs)
+	for _, err := range errs {
+		a.Log.Warn("agent config", "err", err)
+	}
+	a.allow = allow
+	uctx, ucancel := context.WithTimeout(ctx, 15*time.Second)
+	if err := allow.update(uctx); err != nil {
+		a.Log.Warn("cannot list the nodes yet; the other nodes are let in once k3s answers", "err", err)
+	}
+	ucancel()
+	go a.refreshAllow(ctx)
 	a.cleanTemp()
 	if !a.recover(ctx) {
 		go a.recoverLater(ctx)
 	}
-	srv := &http.Server{Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig: a.certs.serverTLS(), ErrorLog: slog.NewLogLogger(a.Log.Handler(), slog.LevelDebug)}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		srv.Shutdown(sctx)
 	}()
-	a.Log.Info("upgrade agent listening", "addr", ln.Addr().String(), "version", a.Version)
-	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
-		return err
+	errc := make(chan error, len(lns))
+	for _, ln := range lns {
+		a.Log.Info("upgrade agent listening (https)", "addr", ln.Addr().String(), "version", a.Version)
+		go func(ln net.Listener) { errc <- srv.ServeTLS(ln, "", "") }(ln)
 	}
-	return nil
+	var first error
+	for range lns {
+		if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) && first == nil {
+			first = err
+			srv.Close()
+		}
+	}
+	return first
+}
+
+// setupTLS makes the serving certificate (waiting until the CA can be
+// read) and the client that calls the other agents with the same CA.
+func (a *Agent) setupTLS(ctx context.Context) error {
+	a.certs = &certSource{cfg: a.Cfg, sans: a.sans, now: time.Now}
+	for warned := false; ; {
+		_, err := a.certs.get()
+		var pool *x509.CertPool
+		if err == nil {
+			pool, err = CAPool(a.Cfg.TLSCA)
+		}
+		if err == nil {
+			if a.HTTP == nil {
+				a.HTTP = &http.Client{}
+			}
+			if a.HTTP.Transport == nil {
+				a.HTTP.Transport = AgentTransport(pool)
+			}
+			return nil
+		}
+		if !warned {
+			a.Log.Error("no TLS certificate for the agent yet; waiting (k3s server CA, or tls_cert/tls_key in the agent config)", "err", err)
+			warned = true
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Second):
+		}
+	}
+}
+
+// refreshAllow reads the nodes' IPs every minute.
+func (a *Agent) refreshAllow(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+		rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		a.allow.update(rctx)
+		cancel()
+	}
 }
 
 func (a *Agent) releasesDir() string { return filepath.Join(a.Cfg.StateDir, "releases") }
@@ -179,7 +286,8 @@ func tokenEqual(a, b string) bool {
 	return subtle.ConstantTimeCompare(ha[:], hb[:]) == 1
 }
 
-// Handler is the agent API. Every call needs the bearer token.
+// Handler is the agent API. Callers outside the allow-list are refused;
+// every call needs the bearer token.
 func (a *Agent) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/upload", a.handleUpload)
@@ -191,6 +299,11 @@ func (a *Agent) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/prune", a.handlePrune)
 	mux.HandleFunc("GET /v1/node", a.handleNode)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a.allow != nil && !a.allow.allowed(r.Context(), r.RemoteAddr) {
+			a.Log.Warn("refused a caller outside the allow-list", "remote", r.RemoteAddr, "path", r.URL.Path)
+			writeErr(w, http.StatusForbidden, "this address may not call the upgrade agent")
+			return
+		}
 		want, err := a.Token(r.Context())
 		if err != nil {
 			a.Log.Error("no token", "err", err)

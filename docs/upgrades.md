@@ -160,7 +160,7 @@ What it shows:
 ## Pieces
 | Piece | Where | Rights |
 |---|---|---|
-| `sanset-upgrade-agent` (systemd, one per node) | the sanset binary from the file, at `/usr/local/bin/sanset-upgrade`, state in `/var/lib/sanset/upgrade/` | root on its node (it runs `k3s` and `helm`). Listens on port 9440 for the api and the other agents; every call needs the token. |
+| `sanset-upgrade-agent` (systemd, one per node) | the sanset binary from the file, at `/usr/local/bin/sanset-upgrade`, state in `/var/lib/sanset/upgrade/` | root on its node (it runs `k3s` and `helm`). HTTPS on port 9440 of the node IP and 127.0.0.1, for the api, the other agents and the CLI only (allow-list and firewalld); every call needs the token. See "Agent security". |
 | Upgrade status | ConfigMap `<release>-upgrade-status`, written by the agents | |
 | Upload and status in the UI | api pod, Settings > System | none extra: reads the status ConfigMap, forwards the file to the agent on its own node. Only admins (`api.settings.editors`). |
 | Token | Secret `<release>-upgrade` (`token`), made once by Helm and kept | |
@@ -168,7 +168,43 @@ What it shows:
 The api never gets cluster rights for upgrades. An attacker who controls the api can at most hand the agent a
 file, and the agent only applies files signed by the release key.
 
-### Agent API (port 9440, `Authorization: Bearer <token>`)
+### Agent security
+The agent can start an upgrade or a rollback, so it is closed three ways:
+
+1. **TLS.** HTTPS only, TLS 1.2+. At start the agent issues itself a certificate (P-256, 1 year, never past the CA)
+   from k3s' server CA (`/var/lib/rancher/k3s/server/tls/server-ca.crt` and `.key`, present on every k3s server
+   node and the same on all three). It covers the node name, the hostname, every address of the node, 127.0.0.1,
+   `localhost` and `tls_sans`. The key lives in memory only; the certificate is issued again 30 days before its end
+   and when the CA file changes (`k3s certificate rotate-ca`). Callers verify it, never skip it: the api pod against
+   the `kube-root-ca.crt` ConfigMap (k3s fills it with the same server CA; mounted at `/etc/sanset/upgrade/ca.crt`),
+   the other agents and the CLI against `tls_ca`. A node with no k3s server CA (a k3s agent-only node): set
+   `tls_cert`, `tls_key` and `tls_ca` in the agent config, and put that CA in a ConfigMap named by
+   `upgrade.caConfigMap`. Until the CA can be read (k3s writes it at its first start) the agent waits and serves nothing.
+2. **Who may connect.** The agent listens on the node IP (`node_ip`, else k3s' `node-ip`, else the node's
+   InternalIP) and 127.0.0.1, not on every address; when no node IP is known it listens on all and says so in its
+   log. It answers `403` before looking at the token to anyone but loopback, this host's addresses, the cluster's
+   nodes (InternalIP/ExternalIP, read with `k3s kubectl` every minute and when an unknown address calls, at most
+   every 15 s), k3s' `cluster-cidr` (default 10.42.0.0/16; the api pods) and `allow`. One layer down,
+   `./install.sh agent` replaces the old "9440 open to all" with firewalld rich rules for the node IPs and the pod
+   network (`./install.sh agent-firewall` after adding a node).
+3. **Token.** Still required on every call, compared in constant time (sha256 of both, then
+   `subtle.ConstantTimeCompare`).
+
+**Upgrading from a release before agent TLS (one time).** The upgrade itself works as before: the agents that run
+it are the old ones and talk plain HTTP to each other. The new agent binary is put in place during the upgrade but,
+as always, runs only from the agent's next restart. Until then the new api pods refuse to talk plain HTTP to it:
+Settings > System says "the upgrade agent on this node is an older one that speaks plain HTTP" and shows the
+status from the ConfigMap only. `sudo sanset-upgrade status|rollback` on a node keeps working meanwhile (the new
+CLI falls back to plain HTTP on 127.0.0.1 only, where nothing crosses the network). So, once, after that upgrade,
+on **each** node from the new bundle's folder:
+```
+sudo ./install.sh agent          # new config comments, firewalld rich rules, restarts the agent (now HTTPS)
+```
+(or at least `sudo systemctl restart sanset-upgrade-agent` on all three, then `sudo ./install.sh agent-firewall`).
+Do all three before the next upgrade: an old agent and a new one cannot run an upgrade together (the preflight
+says which node answers in plain HTTP).
+
+### Agent API (port 9440, HTTPS, `Authorization: Bearer <token>`)
 | Call | What |
 |---|---|
 | `POST /v1/upload?by=<user>[&allow_downgrade=true][&force=true]` | Body: the upgrade file. Verifies, then starts the upgrade. `202` with the status JSON; `400` with the reason if refused, `409` if one is running (checked before the body is read too), `413` if larger than `max_upload`. |
@@ -212,7 +248,10 @@ added when an upgrade goes back by itself. A manual rollback runs `backup`, `rol
   (`/usr/local/bin/k3s`), `k3s_service`, `images_dir` (`/var/lib/rancher/k3s/agent/images`), `helm` (used when the file
   has no `bin/helm`), `self_path` (`/usr/local/bin/sanset-upgrade`), `keep` (2), `max_upload`, `collector_lease`
   (`<release>-collector`), `peers` (node name to `host:port`, when InternalIP:port is not the way), `health_timeout`
-  (20m), `k3s_timeout` (10m per node), `helm_timeout` (30m), `poll_every` (10s), `lease_duration` (2m).
+  (20m), `k3s_timeout` (10m per node), `helm_timeout` (30m), `poll_every` (10s), `lease_duration` (2m);
+  security: `listen` (default node IP + 127.0.0.1), `node_ip`, `allow` (extra CIDRs/IPs), `k3s_config`
+  (`/etc/rancher/k3s/config.yaml`, read for `node-ip` and `cluster-cidr`), `tls_ca`, `tls_ca_key` (k3s' server CA),
+  `tls_cert`, `tls_key`, `tls_sans`.
 - It talks to the cluster only through `k3s kubectl` (the node's own admin kubeconfig); no client library.
 - The installed version is `installed` in the status ConfigMap; before the first upgrade it is read from
   `<state_dir>/installed` (one line, written by `install.sh agent`). Empty means "first registration": any version.
@@ -237,12 +276,14 @@ added when an upgrade goes back by itself. A manual rollback runs `backup`, `rol
 `./install.sh agent` on each node after k3s (docs/deploy.md): installs `sanset-upgrade` (`/usr/local/bin`, linked
 from `/usr/bin` for sudo on RHEL), Helm (`/usr/local/lib/sanset/helm`), the public key (`/etc/sanset/release.pub`,
 only if there is none), `/etc/sanset/upgrade-agent.yaml` (namespace, release, port) and the systemd unit
-`sanset-upgrade-agent`, opens 9440/tcp in firewalld, and records this bundle as the installed version
+`sanset-upgrade-agent`, lets only the nodes and the pod network reach 9440/tcp in firewalld (rich rules), and records this bundle as the installed version
 (`/var/lib/sanset/upgrade/releases/<version>/`, `/var/lib/sanset/upgrade/installed`). From then on every upgrade
 is the one command or the upload (`./install.sh upgrade` in the unpacked bundle does the same).
 
 ## Assumptions to confirm on site
 - RHEL with SELinux enforcing: the agent runs as an unconfined systemd service, like k3s itself.
-- Port 9440 open between the 3 nodes (host firewall).
+- Port 9440 open between the 3 nodes and from the pod network (host firewall; `./install.sh agent` does it with
+  firewalld), and closed to everything else, including any network firewall rules the site adds.
+- All 3 nodes are k3s servers (they hold the server CA key the agent certificates come from).
 - Helm v4.3.3 is the pinned Helm in the bundle (`HELM_VERSION`); `--rollback-on-failure` and
   `--reset-then-reuse-values` need Helm 4 (3.14+ has the second).

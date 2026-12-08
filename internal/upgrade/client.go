@@ -2,18 +2,23 @@ package upgrade
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Client calls one agent: the CLI talks to the agent on its own node, and
 // the api pod forwards uploads to the agent on the node it runs on.
 type Client struct {
-	// BaseURL is the agent, e.g. http://127.0.0.1:9440.
+	// BaseURL is the agent, e.g. https://127.0.0.1:9440.
 	BaseURL string
 	Token   string
 	// HTTP defaults to a client with no overall timeout (uploads are big);
@@ -31,7 +36,32 @@ func LocalClient(ctx context.Context, cfg *AgentConfig, run Runner) (*Client, er
 	if err != nil {
 		return nil, fmt.Errorf("agent token: %w", err)
 	}
-	return &Client{BaseURL: fmt.Sprintf("http://127.0.0.1:%d", cfg.Port), Token: tok}, nil
+	pool, err := CAPool(cfg.TLSCA)
+	if err != nil {
+		return nil, err
+	}
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port))
+	c := &Client{BaseURL: "https://" + addr, Token: tok, HTTP: &http.Client{Transport: AgentTransport(pool)}}
+	if speaksPlainHTTP(ctx, addr, pool) {
+		// An agent from before TLS still runs on this node (it is replaced
+		// at its next restart). Loopback only: nothing on the network.
+		c.BaseURL, c.HTTP = "http://"+addr, &http.Client{Transport: &http.Transport{Proxy: nil}}
+	}
+	return c, nil
+}
+
+// speaksPlainHTTP reports whether the server at addr answers a TLS hello
+// in plain HTTP. Any other outcome (TLS, nothing listening) is false.
+func speaksPlainHTTP(ctx context.Context, addr string, pool *x509.CertPool) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	d := &tls.Dialer{Config: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}
+	conn, err := d.DialContext(ctx, "tcp", addr)
+	if err == nil {
+		conn.Close()
+		return false
+	}
+	return IsPlainHTTP(err)
 }
 
 // AgentError is an error answer from the agent. Code 409 means another
@@ -61,7 +91,7 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, co
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("upgrade agent: %w", err)
+		return nil, fmt.Errorf("upgrade agent: %w", plainHint(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
