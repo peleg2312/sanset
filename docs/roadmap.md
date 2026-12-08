@@ -18,6 +18,8 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 |---|---|---|
 | 6 | Impact: PowerFlex SDS or gateway down | PowerFlex VMs have no maintenance answer |
 | 8 | NetApp FC LIF WWPNs from Harvest | LIF to cluster link now comes from LUNs on the same HBA |
+| 16 | `sanset_pull_missing_objects` for MDS and PowerFlex | Other sources report missing objects; these two don't |
+| 17 | `retries: 0` in config should mean "no retries" | Today 0 falls back to the default |
 
 ## Later
 
@@ -25,8 +27,15 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 - MDS OBFL history, FPIN and port-monitor trips (need probe output first, docs/congestion.md).
 - Transit lanes in impact: read `show fspf internal route` or `show topology` per switch (probe first).
 - PowerMax write pending and SRDF/S cost in the slow-VM diagnosis; ESXi DAVG/KAVG.
+- PowerFlex 5.x Gen2 (/dtapi metrics). Refused today (docs/versions.md).
+- Intersight-managed UCS domains: invisible today, would need the Intersight PVA API.
+- k3s certificate-expiry alert: no metric reaches VictoriaMetrics yet.
+- helm rollback re-applies the old Settings ConfigMap (workaround in docs/upgrade.md).
 
 ## Done
+
+- 2026-12-08, PR 77 production hardening: version matrix (docs/versions.md), risks and fixes
+  (docs/production-risks.md), auth/TLS, timeouts, partial outages, clock skew, upgrades.
 
 - 2026-12-08, metrics database live from Settings: external VictoriaMetrics URL (api reads it, collector also
   writes it, built-in keeps a copy), Harvest exporters scraped by the collector or Harvest's database read only.
@@ -77,5 +86,8 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 Kept short. Answered ones move into the docs.
 
 1. Real storage group naming pattern (for capacity owners, docs/capacity.md).
+2. Site OS for the 3 nodes (RHEL/Rocky or Ubuntu) and SELinux mode.
+3. AD account lockout threshold (how many bad passwords before lockout).
+4. Does kuparashit write its exports in place, or write a new file and rename it?
 
 Answered 2026-12-08: no PowerFlex replication on site (unmapped volumes are safe again). AD admin group, VictoriaMetrics URL and Harvest are entered in Settings on site.
