@@ -323,6 +323,9 @@ func (o *Overlay) Apply(base *Config) *Config {
 		b.TokenFile, b.Demo = base.Brain.TokenFile, base.Brain.Demo
 		b.Servers = append([]BrainServer(nil), o.Brain.Servers...)
 		b.Docs = append([]string(nil), o.Brain.Docs...)
+		if len(o.Brain.Live) == 0 {
+			b.Live = base.Brain.Live // the screen does not edit them: config.yaml's stay
+		}
 		c.Brain = b
 	}
 	return &c

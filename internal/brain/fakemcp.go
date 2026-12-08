@@ -63,14 +63,17 @@ func (f *FakeMCP) tools() []fakeTool {
 			{"list_arrays", "PowerMax arrays Unisphere knows, with model and ucode", &yes, nil, func(map[string]any) string {
 				return `{"arrays":[{"id":"000197900197","model":"PowerMax_8500","ucode":"10.1.0.2","unisphere":"uni01"},{"id":"000197900198","model":"PowerMax_8500","ucode":"10.1.0.2","unisphere":"uni02"},{"id":"000197900211","model":"PowerMax_2500","ucode":"10.1.0.1","unisphere":"uni01"}]}`
 			}},
-			{"get_storage_group", "One storage group now: response time, IOPS, MB/s, devices, masking view, SRDF", &yes, map[string]string{"array_id": "array id", "sg_id": "storage group"}, func(a map[string]any) string {
-				sg := str(a, "sg_id", "SG_ORA_PROD01")
+			{"get_storage_group", "One storage group now: response time, IOPS, MB/s, devices, masking view, SRDF", &yes, map[string]string{"array_id": "array id", "storage_group": "storage group name"}, func(a map[string]any) string {
+				sg := str(a, "storage_group", "SG_ORA_PROD01")
 				rt := 0.7
 				if strings.Contains(strings.ToUpper(sg), "OCP_PROD02") {
 					rt = 6.8
 				}
 				return fmt.Sprintf(`{"array":%q,"storage_group":%q,"time":"2026-12-08T14:35:00Z","response_time_ms":%.1f,"read_rt_ms":%.1f,"write_rt_ms":%.1f,"iops":18420,"mb_per_s":612,"devices":24,"masking_view":"%s_MV","port_group":"PG_FA_1D4_2D4","srdf":"none"}`,
 					str(a, "array_id", "000197900197"), sg, rt, rt*0.8, rt*1.3, sg)
+			}},
+			{"get_port", "One front-end port now: online, speed, busy %, logged-in initiators", &yes, map[string]string{"director": "e.g. FA-1D", "port": "e.g. 4", "array_id": "array id"}, func(a map[string]any) string {
+				return fmt.Sprintf(`{"array":%q,"director":%q,"port":%q,"time":"2026-12-08T14:35:00Z","online":true,"speed_gbps":32,"busy_pct":71.2,"initiators":148}`, str(a, "array_id", "000197900197"), str(a, "director", "FA-1D"), str(a, "port", "4"))
 			}},
 			{"get_array_health", "Array health score and failing checks", &yes, map[string]string{"array_id": "array id"}, func(a map[string]any) string {
 				return fmt.Sprintf(`{"array":%q,"health_score":92,"failing":["FA 1D:4 busy 71%% (09:00-11:00)"]}`, str(a, "array_id", "000197900197"))
@@ -83,7 +86,7 @@ func (f *FakeMCP) tools() []fakeTool {
 			{"show_flogi", "FLOGI database of one switch: interface, VSAN, WWPN", &yes, map[string]string{"switch": "switch name"}, func(a map[string]any) string {
 				return fmt.Sprintf(`{"switch":%q,"logins":[{"interface":"fc1/17","vsan":20,"pwwn":"20:00:00:25:b5:b0:07:15","device_alias":"esx-r07-15_vmhba3"},{"interface":"fc1/18","vsan":20,"pwwn":"20:00:00:25:b5:b0:07:16","device_alias":"esx-r07-16_vmhba3"}]}`, str(a, "switch", "mds-b-03"))
 			}},
-			{"get_port_errors", "Error and slow-drain counters of one interface now (TxWait, credit loss, CRC)", &yes, map[string]string{"switch": "switch name", "interface": "e.g. fc1/17"}, func(a map[string]any) string {
+			{"show_interface_for", "One interface now: state, speed, error and slow-drain counters (TxWait, credit loss, CRC)", &yes, map[string]string{"switch": "switch name", "interface": "e.g. fc1/17"}, func(a map[string]any) string {
 				return fmt.Sprintf(`{"switch":%q,"interface":%q,"txwait_pct":31.5,"credit_loss":4,"crc":0,"link_failures":0,"since":"2026-12-08T13:35:00Z"}`, str(a, "switch", "mds-b-03"), str(a, "interface", "fc1/17"))
 			}},
 			{"zone_check", "Zones in the active zoneset holding a WWPN, with the other members", &yes, map[string]string{"pwwn": "WWPN"}, func(a map[string]any) string {

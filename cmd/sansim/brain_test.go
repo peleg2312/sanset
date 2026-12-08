@@ -127,7 +127,7 @@ func TestBrainEndToEnd(t *testing.T) {
 	if pm.PerMinute() != 10 {
 		t.Fatalf("powermax share: %d a minute, want 30/3", pm.PerMinute())
 	}
-	text, isErr, err := pm.Call(ctx, "get_storage_group", map[string]any{"sg_id": "SG_OCP_PROD02"})
+	text, isErr, err := pm.Call(ctx, "get_storage_group", map[string]any{"storage_group": "SG_OCP_PROD02"})
 	if err != nil || isErr || !strings.Contains(text, `"response_time_ms":6.8`) {
 		t.Fatalf("powermax call: %q %v %v", text, isErr, err)
 	}
