@@ -27,8 +27,15 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 - MDS OBFL history, FPIN and port-monitor trips (need probe output first, docs/congestion.md).
 - Transit lanes in impact: read `show fspf internal route` or `show topology` per switch (probe first).
 - ESXi DAVG/KAVG in the slow-VM diagnosis.
+- PowerFlex 5.x Gen2 (/dtapi metrics). Refused today (docs/versions.md).
+- Intersight-managed UCS domains: invisible today, would need the Intersight PVA API.
+- k3s certificate-expiry alert: no metric reaches VictoriaMetrics yet.
+- helm rollback re-applies the old Settings ConfigMap (workaround in docs/upgrade.md).
 
 ## Done
+
+- 2026-12-08, PR 77 production hardening (also #16 missing objects for MDS and PowerFlex, #17 `retries: 0`, kuparashit API source, AD lockout guard): version matrix (docs/versions.md), risks and fixes
+  (docs/production-risks.md), auth/TLS, timeouts, partial outages, clock skew, upgrades.
 
 - 2026-12-08, team batch: PowerFlex SDS, protection domain, pool and gateway impact (#6, schema 12);
   audit round 3 (NetApp shrink needs snapshot data, delete check needs OpenShift read, "no VM homed here",
@@ -92,3 +99,5 @@ Kept short. Answered ones move into the docs.
 1. Real storage group naming pattern (for capacity owners, docs/capacity.md).
 
 Answered 2026-12-08: no PowerFlex replication on site (unmapped volumes are safe again). AD admin group, VictoriaMetrics URL and Harvest are entered in Settings on site.
+Nodes run RHEL (SELinux assumed enforcing). AD locks an account after 5 wrong passwords. kuparashit renames the old
+export, writes a new file and deletes files older than a week.

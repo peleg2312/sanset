@@ -49,8 +49,9 @@ spec:
         sanset.io/scheme: https
         {{- end }}
     spec:
-      {{- if .Values.api.settings.enabled }}
-      # Only to save the Settings screen into the <release>-settings ConfigMap.
+      {{- if include "sanset.apiAccount" . }}
+      # Only to save the Settings screen into the <release>-settings ConfigMap
+      # and to read the upgrade status ConfigMap.
       serviceAccountName: {{ $n }}-api
       automountServiceAccountToken: true
       {{- else }}
@@ -73,7 +74,13 @@ spec:
           image: {{ include "sanset.image" (dict "ctx" $ "image" .Values.images.sanset) }}
           imagePullPolicy: {{ .Values.global.pullPolicy }}
           args: [api, -config, /etc/sanset/config/config.yaml]
-          env: {{- include "sanset.goEnv" "api" | nindent 12 }}
+          env:
+            {{- include "sanset.goEnv" "api" | nindent 12 }}
+            {{- if .Values.upgrade.enabled }}
+            # The upgrade agent of this node listens on the host (docs/upgrades.md).
+            - name: HOST_IP
+              valueFrom: {fieldRef: {fieldPath: status.hostIP}}
+            {{- end }}
           ports:
             - {name: http, containerPort: 8081}
           # Up to 2 minutes to open the snapshot left in /data or download one.
@@ -114,6 +121,9 @@ spec:
             {{- if or .Values.credentials.caSecret .Values.credentials.caConfigMap }}
             - {name: ca, mountPath: /etc/sanset/ca, readOnly: true}
             {{- end }}
+            {{- if .Values.upgrade.enabled }}
+            - {name: upgrade-token, mountPath: /etc/sanset/upgrade, readOnly: true}
+            {{- end }}
             - {name: data, mountPath: /data}
             - {name: tmp, mountPath: /tmp}
       volumes:
@@ -146,6 +156,15 @@ spec:
         {{- else if .Values.credentials.caConfigMap }}
         - name: ca
           configMap: {name: {{ .Values.credentials.caConfigMap }}}
+        {{- end }}
+        {{- if .Values.upgrade.enabled }}
+        # The token the upgrade agents check; optional so a missing Secret never blocks the UI.
+        - name: upgrade-token
+          secret:
+            secretName: {{ $n }}-upgrade
+            optional: true
+            defaultMode: 0440
+            items: [{key: token, path: token}]
         {{- end }}
         # The snapshot is re-downloaded from the collector after a restart.
         - name: data
@@ -200,7 +219,7 @@ spec:
                 # With api.tls the backend speaks HTTPS: tell the ingress controller (annotations).
                 port: {name: {{ ternary "https" "http" (not (empty $tls)) }}}
 {{- end }}
-{{- if .Values.api.settings.enabled }}
+{{- if include "sanset.apiAccount" . }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -208,6 +227,8 @@ metadata:
   name: {{ $n }}-api
   labels: {{- include "sanset.labels" . | nindent 4 }}
 automountServiceAccountToken: false
+{{- end }}
+{{- if .Values.api.settings.enabled }}
 ---
 # The Settings screen saves here: get and update this one ConfigMap, nothing else.
 apiVersion: rbac.authorization.k8s.io/v1

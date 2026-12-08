@@ -1,0 +1,150 @@
+# Overlay written by MarshalOverlay of the Dec 2026 release (topology schema 11), every section filled.
+# NEVER edit or delete this file: TestOverlayFromOlderReleaseStillLoads proves newer releases still read it.
+# Written by the SANset Settings screen. Sections here replace the same sections of config.yaml.
+sources:
+  - name: aria-dc1
+    type: aria
+    url: https://aria-dc1.example.local
+    username: svc-ro
+    password_file: /etc/sanset/secrets/aria-dc1
+    auth_source: corp
+    ca_file: /etc/sanset/ca/internal-ca.pem
+    interval: 5m0s
+    budget:
+      max_sessions: 2
+      max_calls_per_second: 5
+      retries: 3
+    aria:
+      batch_size: 1000
+      page_size: 5000
+      resource_kind: VirtualMachine
+      stat_keys:
+        - virtualDisk|totalWriteLatency_average
+      vcenters:
+        https://vcsa-07.dc1.example.local/sdk: vc07
+  - name: u4p-dc1
+    type: unisphere
+    url: https://u4p-dc1.example.local:8443
+    username: mon
+    password_file: /etc/sanset/secrets/u4p-dc1
+    interval: 5m0s
+    budget:
+      max_sessions: 2
+      max_calls_per_second: 4
+    unisphere:
+      arrays:
+        - "000197900123"
+      categories:
+        - StorageGroup
+        - FEPort
+  - name: mds-a1
+    type: mds
+    url: https://mds-a1.example.local
+    username: ro
+    password_file: /etc/sanset/secrets/mds
+    insecure_skip_verify: true
+    interval: 5m0s
+    budget:
+      max_sessions: 1
+      max_calls_per_second: 1
+    mds:
+      fabric: A
+      counter_commands:
+        - show interface
+      zones: true
+      optics: false
+      health: true
+      health_every: 6h0m0s
+  - name: pflex-01
+    type: powerflex
+    url: https://pflex-01.example.local
+    disabled: true
+    username: mon
+    password_file: /etc/sanset/secrets/pflex
+    interval: 5m0s
+    budget:
+      max_sessions: 1
+      max_calls_per_second: 2
+  - name: ocp-1
+    type: openshift
+    url: https://api.ocp1.example.local:6443
+    password_file: /etc/sanset/secrets/ocp-1
+    interval: 1h0m0s
+    budget:
+      max_sessions: 1
+      max_calls_per_second: 2
+  - name: ucs-central
+    type: ucs
+    url: https://ucsc.example.local
+    username: ro
+    password_file: /etc/sanset/secrets/ucs
+    interval: 1h0m0s
+    budget:
+      max_sessions: 1
+      max_calls_per_second: 1
+    ucs:
+      mode: central
+      endpoint: /xmlIM/central-mgr
+owners:
+  - match: ^SG_([A-Z0-9]+)_
+    "on": group
+    owner: $1
+checks:
+  - check: host_single_hba
+    object: esx-lab-*
+    reason: lab hosts
+    by: gilad
+    at: "2026-12-01"
+apps:
+  rules:
+    - kind: vm
+      match: ^sap-prd-
+      app: SAP
+      owner: SAP Basis
+  tags: |
+    name,kind,app,owner
+    vm-01,vm,Billing,Finance
+thresholds:
+  slow_ms: 7
+  slow_ratio: 2
+  port_warn: 70
+  port_bad: 90
+  txwait_warn: 1
+  txwait_bad: 10
+  fe_busy_warn: 50
+  fe_busy_bad: 70
+  dir_busy_warn: 60
+  dir_busy_bad: 80
+  queue_warn: 50
+  queue_bad: 80
+  io_limit_warn: 5
+  io_limit_bad: 25
+  iops_jump: 1.8
+ai:
+  base_url: https://ai-gateway.example.local
+  model: claude-opus-5-5
+  key_header: x-api-key
+auth:
+  ldap_urls:
+    - ldaps://dc1.example.local:636
+  domain: example.local
+  group: SANset Users
+  admin_group: SANset Admins
+  base_dn: DC=example,DC=local
+  ca_file: /etc/sanset/ca/internal-ca.pem
+metrics:
+  url: http://vm01.example.local:8428
+  username: sanset
+  password_key: vm-password
+  ca_file: internal-ca.pem
+  harvest:
+    exporters:
+      - harvest01.example.local:12990
+metrics_db:
+  mode: builtin
+  replicas: 2
+  retention: 1y
+history:
+  - at: 2026-12-08T12:00:00Z
+    user: gilad
+    what: 'thresholds: slow_ms 5 -> 7'
