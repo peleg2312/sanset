@@ -363,8 +363,11 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	if bp := s.brainPrompt(); bp != "" {
 		evidence = append(evidence, bp)
 	}
+	if mp := s.memoryPrompt(); mp != "" {
+		evidence = append(evidence, mp)
+	}
 	ctx, rec := s.startAIRun(ctx, FeatAsk, asst.Model.Name(), in.Question)
-	ans, steps, err := asst.Model.Agent(ctx, askSystem+plan+s.brainPrompt(), turns, s.aiTools(), run)
+	ans, steps, err := asst.Model.Agent(ctx, askSystem+plan+s.memoryPrompt()+s.brainPrompt(), turns, s.aiTools(), run)
 	slog.Info("ai ask", "steps", len(steps), "ms", time.Since(t0).Milliseconds(), "recipe", recipeName, "err", err)
 	if err != nil {
 		rec.run.Fallback = true

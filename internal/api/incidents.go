@@ -177,7 +177,7 @@ func (s *Server) incidentCycle(ctx context.Context, now time.Time) error {
 		return err
 	}
 	full := s.incidentSignals(ctx, ref.Snap, idx, st, now)
-	_, err = eng.Update(ctx, func(st *incidents.State) (bool, error) {
+	st, err = eng.Update(ctx, func(st *incidents.State) (bool, error) {
 		if !eng.Mine(st, now) {
 			return false, nil // another replica took over meanwhile
 		}
@@ -195,6 +195,7 @@ func (s *Server) incidentCycle(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	s.recordClosed(ctx, st, now) // incident memory: a record per closed incident
 	s.nameIncidents(ctx, now)
 	return nil
 }
