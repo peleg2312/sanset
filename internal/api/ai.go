@@ -77,7 +77,7 @@ func (s *Server) aiRoutes(mux *http.ServeMux) {
 		if s.AI != nil && s.AI.Model != nil {
 			model = s.AI.Model.Name()
 		}
-		writeJSON(w, map[string]any{"Model": model, "Examples": askExamplesFor(s.presentNow())})
+		writeJSON(w, map[string]any{"Model": model, "Examples": askExamplesFor(s.presentOrAll())})
 	})
 	mux.HandleFunc("POST /api/ai/ask", s.aiAsk)
 }
@@ -303,6 +303,11 @@ func (s *Server) askPlain(ctx context.Context, q string, run ToolRunner) askResp
 	}
 	vcOf := func(ref string) (string, string) { vc, name, _ := strings.Cut(ref, "/"); return vc, name }
 	whatIf := has("reboot", "break", "maintenance", "upgrade", "impact", "what if")
+	// A kind of source the site does not have answers nothing: say so, never "all fine".
+	if msg := askAbsent(s.presentOrAll(), has, whatIf, hit.Ref != ""); msg != "" {
+		out.Answer = msg
+		return out
+	}
 	switch {
 	case !whatIf && has("overnight", "last night", "since yesterday", "morning brief", "what happened", "while i was"):
 		text, isErr := run(ctx, "morning_brief", map[string]any{})
@@ -559,4 +564,30 @@ func commas(v float64) string {
 		s = s[:i] + "," + s[i:]
 	}
 	return s
+}
+
+// askAbsent is the answer when the question needs a kind of source the site
+// does not have ("" when it has what the question needs). has tells whether
+// the question holds any of the words; found: the question names an object
+// SANset knows.
+func askAbsent(p Present, has func(...string) bool, whatIf, found bool) string {
+	switch {
+	case !p.Any():
+		return "No sources are configured yet, so SANset has nothing to answer from. Add vCenters, arrays and switches in Settings, Sources."
+	case found:
+		return ""
+	case whatIf && has("fabric") && !p.MDS && !p.UCS:
+		return "No MDS switch or UCS is configured, so SANset does not know the fabrics."
+	case !whatIf && has("fabric", "switch", "mds", "congest", "slow drain", "flap", " isl", " port") && !p.MDS:
+		return "No MDS switch is configured, so SANset cannot tell how the fabric is."
+	case has("full", "capacity", "space", "runway", "fill", "grow") && !p.Storage():
+		return "No array is configured (PowerMax, PowerFlex or NetApp), so SANset has no pool to forecast."
+	case has("reclaim", "remove", "unused", "orphan", "free up", "nobody") && !p.Storage() && !p.VMware:
+		return "No vCenter or array is configured, so SANset has nothing to reclaim from."
+	case has(" vm", "vm ", "why is") && !p.VMware:
+		return "SANset reads no vCenter (kuparashit), so it does not know this VM. Name an array, storage group or LUN instead."
+	case has("slow", "latency", "off normal", "normal") && !p.Storage() && !(p.VMware && p.Aria):
+		return "No array or Aria is configured, so SANset has no latency to judge."
+	}
+	return ""
 }

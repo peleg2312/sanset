@@ -926,7 +926,7 @@ func (c OCPCoverage) Note() string {
 	case len(c.Unread) > 1:
 		return "OpenShift clusters " + strings.Join(c.Unread, ", ") + " were not read"
 	case !c.Read:
-		return "OpenShift was not read"
+		return "SANset reads no OpenShift cluster"
 	}
 	return ""
 }

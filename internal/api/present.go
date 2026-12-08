@@ -77,12 +77,30 @@ func (s *Server) present(t *topology.Snapshot) Present {
 	return presentFrom(s.sourceList(), has)
 }
 
-// presentNow is present for the snapshot being served (configured sources only when there is none).
-func (s *Server) presentNow() Present {
+// presentNow is present for the snapshot being served. With no snapshot yet
+// nothing is known about the topology: known is false unless a source is
+// configured (callers then claim nothing is absent).
+func (s *Server) presentNow() (p Present, known bool) {
+	if s.Snaps == nil {
+		p = s.present(nil)
+		return p, p.Any()
+	}
 	ref, err := s.Snaps.Acquire()
 	if err != nil {
-		return s.present(nil)
+		p = s.present(nil)
+		return p, p.Any()
 	}
 	defer ref.Release()
-	return s.present(ref.Snap)
+	return s.present(ref.Snap), true
+}
+
+// all is every kind: what a caller assumes when nothing is known.
+var presentAll = Present{VMware: true, Aria: true, PowerMax: true, PowerFlex: true, NetApp: true, MDS: true, UCS: true, OpenShift: true}
+
+// presentOrAll is presentNow, or every kind when nothing is known yet.
+func (s *Server) presentOrAll() Present {
+	if p, ok := s.presentNow(); ok {
+		return p
+	}
+	return presentAll
 }

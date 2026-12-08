@@ -291,9 +291,24 @@ func checkAbsent(t *testing.T, a *absentEstate) {
 		}
 	}
 
+	if len(vms.Rows) > 0 {
+		v := vms.Rows[0]
+		_, b := a.do(t, "GET", "/api/vms/"+url.PathEscape(v.VC)+"/"+url.PathEscape(v.Name)+"/diagnosis", nil)
+		var d struct{ Verdict Verdict }
+		json.Unmarshal(b, &d)
+		t.Logf("diagnosis %s: %+v", v.Name, d.Verdict)
+		// The demo's first VM lives on PowerMax: without it (or without switches) the SAN is not cleared.
+		if !want.PowerMax && strings.Contains(d.Verdict.Title, "not on the SAN") {
+			t.Errorf("diagnosis clears the SAN with no array read: %+v", d.Verdict)
+		}
+		if !want.MDS && strings.Contains(d.Verdict.Detail, "every port on its paths") {
+			t.Errorf("diagnosis clears switch ports with no switch read: %+v", d.Verdict)
+		}
+	}
 	// Ask: built-in answers to every example and the usual questions.
 	for _, q := range append(slices.Clone(askExamples), "What is off normal right now?", "Is the fabric OK?", "What can I reclaim?") {
 		code, b := a.do(t, "POST", "/api/ai/ask", map[string]any{"Question": q})
+		t.Logf("ask %q: %.400s", q, b)
 		if !absentOK(code) {
 			t.Errorf("ask %q: %d %.300s", q, code, b)
 		}
