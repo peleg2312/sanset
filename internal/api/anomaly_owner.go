@@ -173,10 +173,7 @@ func (s *Server) objLatency(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, errors.New("not found"))
 		return
 	}
-	rng, err := time.ParseDuration(r.URL.Query().Get("range"))
-	if err != nil || rng <= 0 || rng > 31*24*time.Hour {
-		rng = 6 * time.Hour
-	}
+	rng := rangeParam(r.URL.Query().Get("range"))
 	step := max(rng/300, 5*time.Minute).Truncate(time.Minute)
 	o, ok := deviceLatObj(d)
 	resp := map[string]any{"Range": rng.String(), "Step": step.String(), "Series": map[string][]Series{}}
