@@ -117,6 +117,10 @@ func (s *Server) problems(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	if set, err = healthAt(w, r, t, set); err != nil { // the site picker
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	out := problemsResp{Problems: buildProblems(set), Errors: set.errors, At: time.Now().UTC()}
 	// Critical advisories with affected systems and ransomware signals (both cached).
 	out.Problems = append(out.Problems, s.ransomProblems(r.Context())...)

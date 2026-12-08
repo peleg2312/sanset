@@ -60,7 +60,7 @@ func onSite[T any](rows []T, site string, of func(T) string) []T {
 
 // estateAt narrows the estate to one site: slow VMs of its vCenters, the
 // causes whose slow VMs (else whose storage or switch) are there, and its
-// arrays and storage groups. SlowTotal is the sum of the kept causes.
+// arrays and storage groups. SlowTotal counts the site's slow VMs.
 func estateAt(ctx context.Context, t *topology.Snapshot, e *Estate, site string) *Estate {
 	vc := t.SiteMap(ctx, topology.SiteVCenter)
 	sys := map[string]string{}
@@ -79,14 +79,43 @@ func estateAt(ctx context.Context, t *topology.Snapshot, e *Estate, site string)
 	out.SlowTotal, out.SlowOutside = 0, 0
 	for _, c := range e.Causes {
 		keep := false
-		if len(c.VMs) > 0 {
+		switch {
+		case c.byVC != nil:
+			// A cause can span sites (a fabric cause, a storage system both
+			// sites use): count only this site's slow VMs, list only them.
+			n := 0
+			for v, k := range c.byVC {
+				if vc[v] == site {
+					n += k
+				}
+			}
+			if keep = n > 0; keep {
+				c.Count = n
+				c.VMs = onSite(c.VMs, site, func(ref string) string { v, _ := splitVMKey(ref); return vc[v] })
+			}
+		case len(c.VMs) > 0:
 			keep = vmAt(c.VMs[0])
-		} else {
+		case c.Kind == "fabric":
+			// No slow VM yet: at the site of its switches.
+			for _, m := range c.Members {
+				sw, _, _ := strings.Cut(m, " ")
+				keep = keep || sys[sw] == site
+			}
+		default:
 			keep = sys[c.Array] == site
 		}
 		if keep {
 			out.Causes = append(out.Causes, c)
 			out.SlowTotal += c.Count
+		}
+	}
+	if e.slowByVC != nil {
+		// Every slow VM of the site, also one with no cause named.
+		out.SlowTotal = 0
+		for v, k := range e.slowByVC {
+			if vc[v] == site {
+				out.SlowTotal += k
+			}
 		}
 	}
 	if out.SlowTotal < len(out.Slow) {
@@ -130,4 +159,36 @@ func (h *FabricHealth) atSite(site string) *FabricHealth {
 	}
 	out.Problems = onSite(h.Problems, site, func(p ProblemPort) string { return h.swSite[p.Switch] })
 	return &out
+}
+
+// healthAt narrows the health scores to one site (the site picker): the
+// arrays, systems and switches at it and the hosts of its vCenters. No site
+// asked: set itself. A bad site is an error (400).
+func healthAt(w http.ResponseWriter, r *http.Request, t *topology.Snapshot, set *healthSet) (*healthSet, error) {
+	site, err := siteParam(w, r, t)
+	if err != nil || site == "" {
+		return set, err
+	}
+	ctx := r.Context()
+	kinds := map[string]map[string]string{
+		hkPowerMax:  t.SiteMap(ctx, topology.SiteArray),
+		hkPowerFlex: t.SiteMap(ctx, topology.SitePFlex),
+		hkNetApp:    t.SiteMap(ctx, topology.SiteONTAP),
+		hkSwitch:    t.SiteMap(ctx, topology.SiteSwitch),
+	}
+	vcs := t.SiteMap(ctx, topology.SiteVCenter)
+	out := &healthSet{all: []*HealthScore{}, by: set.by, errors: set.errors}
+	for _, o := range set.all {
+		at := ""
+		if o.Kind == hkHost {
+			vc, _ := splitVMKey(o.Name) // "vc/host"
+			at = vcs[vc]
+		} else if m := kinds[o.Kind]; m != nil {
+			at = m[o.Name]
+		}
+		if at == site {
+			out.all = append(out.all, o)
+		}
+	}
+	return out, nil
 }
