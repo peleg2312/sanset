@@ -3,11 +3,20 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -57,9 +66,9 @@ func upgradeServer(t *testing.T, editors string, agent *fakeAgent) (*Server, htt
 	t.Helper()
 	s, _ := settingsServer(t, editors)
 	s.Version = "v1.4.0"
-	srv := httptest.NewServer(agent)
+	srv := httptest.NewTLSServer(agent)
 	t.Cleanup(srv.Close)
-	s.Upgrade = &UpgradeConf{Enabled: true,
+	s.Upgrade = &UpgradeConf{Enabled: true, CAFile: caFileOf(t, srv),
 		Agent:  func() (string, error) { return srv.URL, nil },
 		Token:  func() (string, error) { return "s3cret", nil },
 		Status: func(context.Context) ([]byte, error) { return []byte(statusDoc), nil },
@@ -223,7 +232,7 @@ func TestUpgradeOff(t *testing.T) {
 	u = NewUpgradeConf(config.Upgrade{Enabled: true, TokenFile: tok, HostIPEnv: "NODE_IP"})
 	base, err := u.Agent()
 	tk, err2 := u.Token()
-	if base != "http://10.1.2.3:9440" || tk != "abc" || err != nil || err2 != nil {
+	if base != "https://10.1.2.3:9440" || tk != "abc" || err != nil || err2 != nil {
 		t.Fatalf("agent %q %v token %q %v", base, err, tk, err2)
 	}
 }
@@ -297,4 +306,71 @@ func TestVersionAndHealthz(t *testing.T) {
 	if rec.Code != 503 || !strings.Contains(rec.Body.String(), `"version":"v1.5.0"`) {
 		t.Fatalf("healthz without a snapshot: %d %s", rec.Code, rec.Body)
 	}
+}
+
+// caFileOf writes the test server's certificate as the CA file the api trusts.
+func caFileOf(t *testing.T, srv *httptest.Server) string {
+	t.Helper()
+	f := filepath.Join(t.TempDir(), "ca.crt")
+	if err := os.WriteFile(f, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// The api talks to its node's agent over HTTPS verified against the CA
+// file only: another CA, no CA file or a plain-HTTP (pre-TLS) agent are
+// errors, the last with what to do.
+func TestUpgradeAgentTLS(t *testing.T) {
+	good := httptest.NewTLSServer(&fakeAgent{})
+	defer good.Close()
+	plain := httptest.NewServer(&fakeAgent{})
+	defer plain.Close()
+	tests := []struct {
+		name, url, ca, want string
+	}{
+		{"same CA", good.URL, caFileOf(t, good), ""},
+		{"another CA", good.URL, otherCA(t), "certificate"},
+		{"no CA file", good.URL, filepath.Join(t.TempDir(), "none"), "upgrade agent CA"},
+		{"old plain agent", "https://" + strings.TrimPrefix(plain.URL, "http://"), caFileOf(t, good), "older one that speaks plain HTTP"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			u := &UpgradeConf{Enabled: true, CAFile: tc.ca,
+				Agent: func() (string, error) { return tc.url, nil },
+				Token: func() (string, error) { return "s3cret", nil }}
+			_, err := u.read(context.Background())
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("err %v", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Errorf("err %v, want %q", err, tc.want)
+			}
+		})
+	}
+	// The real config: https to the host IP, the chart's CA path.
+	t.Setenv("HOST_IP", "10.0.0.7")
+	u := NewUpgradeConf(config.Upgrade{Enabled: true})
+	if got, _ := u.Agent(); got != "https://10.0.0.7:9440" {
+		t.Errorf("agent URL %s", got)
+	}
+	if u.CAFile != "/etc/sanset/upgrade/ca.crt" {
+		t.Errorf("CA file %s", u.CAFile)
+	}
+}
+
+// otherCA writes a CA file with a self-signed certificate of its own.
+func otherCA(t *testing.T) string {
+	t.Helper()
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "other"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true,
+		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "other.crt")
+	os.WriteFile(f, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
+	return f
 }

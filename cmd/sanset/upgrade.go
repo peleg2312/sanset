@@ -46,7 +46,7 @@ func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 func runUpgradeAgent(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("upgrade-agent", flag.ContinueOnError)
 	cfgPath := fs.String("config", upgrade.DefaultAgentConfig, "agent config file")
-	listen := fs.String("listen", "", "listen address (default :port from the config)")
+	listen := fs.String("listen", "", "listen address (default: this node's IP and 127.0.0.1, on the port from the config)")
 	node := fs.String("node", "", "this node's Kubernetes name (default from the config, else the hostname)")
 	if err := fs.Parse(args); err != nil {
 		return err

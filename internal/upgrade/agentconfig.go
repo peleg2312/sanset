@@ -20,8 +20,28 @@ type AgentConfig struct {
 	Namespace string `yaml:"namespace"` // default sanset
 	Release   string `yaml:"release"`   // Helm release, default sanset
 	Port      int    `yaml:"port"`      // default 9440
-	// Listen overrides the listen address (default ":<port>").
-	Listen    string `yaml:"listen"`
+	// Listen overrides the listen address. Default: this node's IP
+	// (NodeIPs, else k3s' node-ip, else the node's InternalIP) and
+	// 127.0.0.1, each on Port; ":<port>" only when no node IP is known.
+	Listen string `yaml:"listen"`
+	// NodeIPs is this node's IP(s), when k3s cannot tell (optional).
+	NodeIPs []string `yaml:"node_ip"`
+	// TLS (docs/upgrades.md "Agent security"): the agent serves HTTPS only.
+	// Its certificate is issued at start by the CA in TLSCA/TLSCAKey
+	// (default k3s' server CA, the same on every k3s server node and the
+	// one the api pods get as kube-root-ca.crt). TLSCert/TLSKey: use these
+	// files instead (a node with no k3s server CA key). TLSCA is also what
+	// the agent and the CLI trust when they call an agent.
+	TLSCA    string   `yaml:"tls_ca"`
+	TLSCAKey string   `yaml:"tls_ca_key"`
+	TLSCert  string   `yaml:"tls_cert"`
+	TLSKey   string   `yaml:"tls_key"`
+	TLSSANs  []string `yaml:"tls_sans"` // extra names/IPs in the certificate
+	// Allow: extra client networks (CIDR or IP). Always allowed: loopback,
+	// this host, the cluster's nodes and k3s' cluster-cidr (default 10.42.0.0/16).
+	Allow []string `yaml:"allow"`
+	// K3sConfig is read for node-ip and cluster-cidr (default /etc/rancher/k3s/config.yaml).
+	K3sConfig string `yaml:"k3s_config"`
 	StateDir  string `yaml:"state_dir"`  // default /var/lib/sanset/upgrade
 	TrustFile string `yaml:"trust_file"` // default /etc/sanset/release.pub
 	NodeName  string `yaml:"node_name"`  // default the hostname
@@ -89,7 +109,9 @@ func (c *AgentConfig) Defaults() {
 	if c.Port == 0 {
 		c.Port = DefaultPort
 	}
-	set(&c.Listen, fmt.Sprintf(":%d", c.Port))
+	set(&c.TLSCA, DefaultTLSCA)
+	set(&c.TLSCAKey, DefaultTLSCAKey)
+	set(&c.K3sConfig, DefaultK3sConfig)
 	set(&c.StateDir, "/var/lib/sanset/upgrade")
 	set(&c.TrustFile, "/etc/sanset/release.pub")
 	if c.NodeName == "" {

@@ -4,3 +4,10 @@
 namespace: sanset
 release: sanset
 port: 9440
+# Optional (docs/upgrades.md "Agent security"). The agent serves HTTPS only, with a certificate
+# issued at start by k3s' server CA, and listens on this node's IP and 127.0.0.1.
+# node_ip: [10.0.0.11]              # when k3s' node-ip and the node's InternalIP are not it
+# allow: [192.0.2.0/24]             # more callers; always: loopback, the nodes, k3s' cluster-cidr
+# tls_sans: [sanset-1.site.local]   # more names in the certificate
+# tls_cert: /etc/sanset/agent.crt   # no k3s server CA on this node: your own certificate,
+# tls_key: /etc/sanset/agent.key    #   and tls_ca: the CA that signed it (also what the agent trusts)

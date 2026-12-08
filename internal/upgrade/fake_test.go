@@ -2,10 +2,17 @@ package upgrade
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -380,6 +387,7 @@ type harness struct {
 	cancels map[string]context.CancelFunc
 	done    map[string]chan struct{}
 	priv    []byte
+	hc      *http.Client // trusts the test CA
 }
 
 const testToken = "s3cret"
@@ -390,10 +398,16 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	caCrt, caKey := testCA(t)
+	pool, err := CAPool(caCrt)
+	if err != nil {
+		t.Fatal(err)
+	}
 	trust := filepath.Join(t.TempDir(), "release.pub")
 	os.WriteFile(trust, []byte(pub), 0o644)
 	h := &harness{t: t, names: []string{"node-1", "node-2", "node-3"}, priv: []byte(priv),
 		cfgs: map[string]*AgentConfig{}, agents: map[string]*Agent{}, cancels: map[string]context.CancelFunc{}, done: map[string]chan struct{}{}}
+	h.hc = &http.Client{Transport: AgentTransport(pool)}
 	h.c = newFakeCluster(h.names...)
 	lns := map[string]net.Listener{}
 	peers := map[string]string{}
@@ -411,6 +425,7 @@ func newHarness(t *testing.T) *harness {
 		h.cfgs[n] = &AgentConfig{
 			NodeName: n, StateDir: filepath.Join(root, "state"), TrustFile: trust,
 			ImagesDir: filepath.Join(root, "images"), K3sBinary: k3sBin, SelfPath: filepath.Join(root, "sanset-upgrade"),
+			TLSCA: caCrt, TLSCAKey: caKey, K3sConfig: filepath.Join(root, "no-k3s-config.yaml"),
 			Peers: peers, HealthTimeout: 300 * time.Millisecond, K3sTimeout: 300 * time.Millisecond,
 			HelmTimeout: 10 * time.Second, PollEvery: 10 * time.Millisecond, LeaseDuration: 2 * time.Second,
 		}
@@ -445,7 +460,7 @@ func (h *harness) stop(n string) {
 }
 
 func (h *harness) client(n string) *Client {
-	return &Client{BaseURL: "http://" + h.cfgs[n].Peers[n], Token: testToken}
+	return &Client{BaseURL: "https://" + h.cfgs[n].Peers[n], Token: testToken, HTTP: h.hc}
 }
 
 type bundleOpts struct {
@@ -523,16 +538,40 @@ func stepStates(st Status) string {
 	return strings.Join(parts, " ")
 }
 
-func httpGet(t *testing.T, url, token string) int {
+func (h *harness) httpGet(t *testing.T, url, token string) int {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, url, nil)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := h.hc.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
 	return resp.StatusCode
+}
+
+// testCA writes a CA like k3s' server CA (EC P-256) and returns its files.
+func testCA(t testing.TB) (crtFile, keyFile string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "k3s-server-ca"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(10 * 365 * 24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kb, _ := x509.MarshalECPrivateKey(key)
+	dir := t.TempDir()
+	crtFile, keyFile = filepath.Join(dir, "server-ca.crt"), filepath.Join(dir, "server-ca.key")
+	os.WriteFile(crtFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
+	os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600)
+	return crtFile, keyFile
 }

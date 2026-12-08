@@ -58,6 +58,7 @@ docs/upgrades.md.
         status_configmap: sanset-upgrade-status  # <release>-upgrade-status; empty: ask the agent
         agent_port: 9440                         # default
         token_file: /etc/sanset/upgrade/token    # default; the <release>-upgrade Secret
+        ca_file: /etc/sanset/upgrade/ca.crt      # default; kube-root-ca.crt (k3s' server CA): verifies the agent's HTTPS
         host_ip_env: HOST_IP                     # default; the node's IP (status.hostIP)
 
 `GET /api/version` (and the `/healthz` body) says the binary's version, the topology schema it reads and the

@@ -245,7 +245,7 @@ func (a *Agent) download(ctx context.Context, from, version, p, dir string) erro
 	req.Header.Set("Authorization", "Bearer "+tok)
 	resp, err := a.HTTP.Do(req)
 	if err != nil {
-		return fmt.Errorf("fetch %s: %w", p, err)
+		return fmt.Errorf("fetch %s: %w", p, plainHint(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -485,7 +485,7 @@ func agentURL(addr string) string {
 	if strings.HasPrefix(addr, "http://") || strings.HasPrefix(addr, "https://") {
 		return addr
 	}
-	return "http://" + addr
+	return "https://" + addr
 }
 
 // call sends one request to another agent and decodes its JSON answer.
@@ -510,7 +510,7 @@ func (a *Agent) call(ctx context.Context, addr, method, p string, in, out any) e
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := a.HTTP.Do(req)
 	if err != nil {
-		return err
+		return plainHint(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {

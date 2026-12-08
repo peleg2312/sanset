@@ -50,3 +50,120 @@ func TestK3sConfigAdd(t *testing.T) {
 		})
 	}
 }
+
+// loadFuncs is a bash prelude that defines the named install.sh functions.
+func loadFuncs(names ...string) string {
+	s := ""
+	for _, n := range names {
+		s += `eval "$(sed -n '/^` + n + `() {/,/^}/p' install.sh)" && `
+	}
+	return s
+}
+
+func bashOut(t *testing.T, env []string, script string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("bash", append([]string{"-c", "set -euo pipefail; " + script, "bash"}, args...)...)
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	return string(out)
+}
+
+func TestK3sClusterCIDR(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	tests := []struct {
+		name, config, want string
+		missing            bool
+	}{
+		{"no file", "", "10.42.0.0/16\n", true},
+		{"not set", "selinux: true\n", "10.42.0.0/16\n", false},
+		{"plain", "selinux: true\ncluster-cidr: 10.60.0.0/16\n", "10.60.0.0/16\n", false},
+		{"quoted dual stack", "cluster-cidr: \"10.60.0.0/16,fd42::/56\"\nnode-ip: 1.2.3.4\n", "10.60.0.0/16\nfd42::/56\n", false},
+		{"list", "cluster-cidr:\n  - 10.70.0.0/16\n  - fd70::/56\nselinux: true\n", "10.70.0.0/16\nfd70::/56\n", false},
+		{"no final newline", "cluster-cidr: '10.80.0.0/16'", "10.80.0.0/16\n", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := filepath.Join(t.TempDir(), "config.yaml")
+			if !tc.missing {
+				os.WriteFile(f, []byte(tc.config), 0o644)
+			}
+			if got := bashOut(t, nil, loadFuncs("k3s_cluster_cidr")+`k3s_cluster_cidr "$1"`, f); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAgentRichRules(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	got := bashOut(t, nil, loadFuncs("agent_rich_rules")+`agent_rich_rules 9440 10.0.0.12 10.0.0.11 "" 10.42.0.0/16 fd00::11 10.0.0.11`)
+	want := `rule family="ipv4" source address="10.0.0.11" port port="9440" protocol="tcp" accept
+rule family="ipv4" source address="10.0.0.12" port port="9440" protocol="tcp" accept
+rule family="ipv4" source address="10.42.0.0/16" port port="9440" protocol="tcp" accept
+rule family="ipv6" source address="fd00::11" port port="9440" protocol="tcp" accept
+`
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// agent_firewall closes the old open-to-all port, keeps only the rules for
+// the current nodes and pod network, and is safe to run again.
+func TestAgentFirewall(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	os.MkdirAll(bin, 0o755)
+	state := filepath.Join(dir, "state")
+	os.MkdirAll(state, 0o755)
+	// The old install opened 9440 to everyone; a node 10.0.0.99 has left.
+	os.WriteFile(filepath.Join(state, "ports"), []byte("9440/tcp\n6443/tcp\n"), 0o644)
+	os.WriteFile(filepath.Join(state, "rules"), []byte(
+		`rule family="ipv4" source address="10.0.0.99" port port="9440" protocol="tcp" accept`+"\n"+
+			`rule family="ipv4" source address="192.0.2.5" port port="22" protocol="tcp" accept`+"\n"), 0o644)
+	os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	os.WriteFile(filepath.Join(bin, "firewall-cmd"), []byte(`#!/usr/bin/env bash
+S=`+state+`
+args=()
+for a in "$@"; do case $a in -q|--permanent) ;; *) args+=("$a") ;; esac; done
+case ${args[0]} in
+  --query-port=*) grep -qxF "${args[0]#*=}" $S/ports ;;
+  --remove-port=*) grep -vxF "${args[0]#*=}" $S/ports > $S/p.tmp || true; mv $S/p.tmp $S/ports ;;
+  --list-rich-rules) cat $S/rules ;;
+  --add-rich-rule=*) grep -qxF "${args[0]#*=}" $S/rules || echo "${args[0]#*=}" >> $S/rules ;;
+  --remove-rich-rule=*) grep -vxF "${args[0]#*=}" $S/rules > $S/r.tmp || true; mv $S/r.tmp $S/rules ;;
+  --reload) ;;
+  *) echo "unexpected $*" >&2; exit 2 ;;
+esac
+`), 0o755)
+	k3sConf := filepath.Join(dir, "config.yaml")
+	os.WriteFile(k3sConf, []byte("cluster-cidr: 10.60.0.0/16\n"), 0o644)
+	env := []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "AGENT_NODE_IPS=10.0.0.11 10.0.0.12,10.0.0.13", "K3S_CONFIG=" + k3sConf}
+	script := loadFuncs("k3s_cluster_cidr", "agent_node_ips", "agent_rich_rules", "agent_firewall") + `agent_firewall 9440`
+	for run := 0; run < 2; run++ {
+		bashOut(t, env, script)
+		ports, _ := os.ReadFile(filepath.Join(state, "ports"))
+		if string(ports) != "6443/tcp\n" {
+			t.Errorf("run %d: ports %q, want 9440 closed and 6443 kept", run, ports)
+		}
+		rules, _ := os.ReadFile(filepath.Join(state, "rules"))
+		want := `rule family="ipv4" source address="192.0.2.5" port port="22" protocol="tcp" accept
+rule family="ipv4" source address="10.0.0.11" port port="9440" protocol="tcp" accept
+rule family="ipv4" source address="10.0.0.12" port port="9440" protocol="tcp" accept
+rule family="ipv4" source address="10.0.0.13" port port="9440" protocol="tcp" accept
+rule family="ipv4" source address="10.60.0.0/16" port port="9440" protocol="tcp" accept
+`
+		if string(rules) != want {
+			t.Errorf("run %d: rules\n%s\nwant\n%s", run, rules, want)
+		}
+	}
+}
