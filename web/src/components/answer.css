@@ -1,0 +1,66 @@
+/* Plain-language answer card, check list, simple path strip and jargon tooltips (Answer.tsx, Term.tsx).
+   Red only where something is wrong: a red left edge and a red mark, never a red fill. */
+.ans { background: #fff; border: 1px solid var(--line-2); border-left: 4px solid var(--line); border-radius: 12px; box-shadow: 0 1px 2px #1e1b2e0a; margin: 0 0 14px; }
+.ans.ok { border-left-color: var(--ok); }
+.ans.warn { border-left-color: #d9a441; }
+.ans.crit { border-left-color: var(--critical); }
+.ans-main { display: flex; gap: 14px; align-items: flex-start; padding: 14px 18px 12px; }
+.ans-mark { flex: 0 0 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font: 700 17px Inter, sans-serif; color: #fff; background: var(--muted); margin-top: 1px; }
+.ans-mark.ok { background: var(--ok); }
+.ans-mark.warn { background: #b07a12; }
+.ans-mark.crit { background: var(--critical); }
+.ans-text { min-width: 0; flex: 1; }
+.ans-head { margin: 0; font: 600 19px/1.35 Sora, Inter, sans-serif; letter-spacing: -0.01em; }
+.ans-lines { margin: 8px 0 0; display: grid; gap: 4px; }
+.ans-lines > div { display: grid; grid-template-columns: 128px 1fr; gap: 10px; align-items: baseline; }
+.ans-lines dt { font-size: 13px; font-weight: 600; color: var(--muted); }
+.ans-lines dd { margin: 0; font-size: 15px; }
+.ans-lines dd a { font-weight: 600; }
+
+.ans-checks { list-style: none; margin: 0; padding: 6px 18px 10px; border-top: 1px solid var(--line-2); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 28px; }
+.ans-checks li { display: grid; grid-template-columns: 20px 118px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 5px 0; border-bottom: 1px dashed var(--line-2); font-size: 14px; min-width: 0; }
+.ans-checks li:nth-last-child(-n+2):nth-child(odd), .ans-checks li:last-child { border-bottom: 0; }
+.ans-checks .ck-l { font-weight: 600; color: var(--ink-2); }
+.ans-checks .ck-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ans-checks .ck-go { font-size: 13px; white-space: nowrap; }
+@media (max-width: 1279px) { .ans-checks { grid-template-columns: 1fr; } .ans-checks li:nth-last-child(-n+2):nth-child(odd) { border-bottom: 1px dashed var(--line-2); } .ans-checks li:last-child { border-bottom: 0; } }
+
+/* The status mark used in checks and path stops. */
+.ck { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font: 700 11px Inter, sans-serif; color: #fff; background: #9a92a6; flex: none; }
+.ck.ok { background: var(--ok); }
+.ck.warn { background: #b07a12; }
+.ck.crit { background: var(--critical); }
+.ck.pending { background: #c9c1d3; }
+
+/* Simple path: a row of stops joined by a line. */
+.pstrip { list-style: none; margin: 0 0 14px; padding: 0; display: flex; gap: 0; align-items: stretch; }
+.pstrip .ps { flex: 1 1 0; min-width: 0; position: relative; display: flex; }
+.pstrip .ps + .ps { padding-left: 22px; }
+.pstrip .ps + .ps::before { content: ""; position: absolute; left: 2px; right: auto; width: 18px; top: 50%; border-top: 2px solid #cdbfae; }
+.pstrip .ps + .ps::after { content: ""; position: absolute; left: 14px; top: calc(50% - 4px); border: 4px solid transparent; border-left: 6px solid #cdbfae; border-right: 0; }
+.ps-box { all: unset; box-sizing: border-box; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; background: #fff; border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 12px; box-shadow: 0 1px 2px #1e1b2e0a; text-decoration: none; color: var(--ink); }
+a.ps-box, button.ps-box { cursor: pointer; }
+a.ps-box:hover, button.ps-box:hover { border-color: var(--line); background: var(--sand-2); }
+a.ps-box:focus-visible, button.ps-box:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.ps.crit .ps-box { border-left: 3px solid var(--critical); }
+.ps.warn .ps-box { border-left: 3px solid #d9a441; }
+.ps-t { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.ps-n { font-weight: 600; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-s { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-lanes { display: flex; gap: 6px; font-size: 12px; }
+.ps-lane { display: inline-flex; gap: 4px; align-items: baseline; font-weight: 700; min-width: 0; }
+.ps-lane i { font-style: normal; font-weight: 500; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-lane.lane-a { color: var(--fabric-a); }
+.ps-lane.lane-b { color: var(--fabric-b-ink); }
+.ps-lane.crit i { color: var(--critical-ink); font-weight: 600; }
+@media (max-width: 1100px) { .pstrip { flex-wrap: wrap; row-gap: 8px; } .pstrip .ps { flex-basis: 30%; } }
+
+/* Jargon: dotted underline; the meaning on hover or focus. */
+.term { text-decoration: underline dotted #9a92a6; text-underline-offset: 3px; text-decoration-thickness: 1px; cursor: help; }
+.term:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; border-radius: 2px; }
+.term-tip { position: fixed; z-index: 60; max-width: 300px; background: var(--ink); color: #f3eef8; font: 400 13px/1.45 Inter, sans-serif; padding: 8px 11px; border-radius: 8px; box-shadow: 0 8px 24px rgba(30,27,46,.25); pointer-events: none; }
+.term-tip.up { transform: translateY(-100%); }
+.term-tip b { color: #fff; font-weight: 700; margin-right: 2px; }
+@media (forced-colors: active) { .ck, .ans-mark { forced-color-adjust: none; } }
+.ck svg, .ans-mark svg { width: 100%; height: 100%; fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.ans-mark svg { width: 22px; height: 22px; }

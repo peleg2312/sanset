@@ -85,6 +85,34 @@ function normalLine(normal: number | null | undefined): uPlot.Plugin {
   };
 }
 
+/** The slow limit as a dashed red line with a small label, so anyone can read when the line is in trouble. */
+function slowZone(at: number | null | undefined): uPlot.Plugin {
+  return {
+    hooks: {
+      drawClear: (u) => {
+        if (at == null || !(at > 0)) return;
+        const max = u.scales.y.max ?? 0;
+        if (at >= max) return;
+        const ctx = u.ctx;
+        const y = Math.round(u.valToPos(at, "y", true));
+        ctx.save();
+        ctx.strokeStyle = "rgba(207,63,28,.45)";
+        ctx.lineWidth = 1 * devicePixelRatio;
+        ctx.setLineDash([6 * devicePixelRatio, 4 * devicePixelRatio]);
+        ctx.beginPath();
+        ctx.moveTo(u.bbox.left, y);
+        ctx.lineTo(u.bbox.left + u.bbox.width, y);
+        ctx.stroke();
+        ctx.fillStyle = "#b4350f";
+        ctx.font = `600 ${11 * devicePixelRatio}px Inter, sans-serif`;
+        ctx.textAlign = "left";
+        ctx.fillText(`slow above ${at < 10 ? at.toFixed(1) : Math.round(at)} ms`, u.bbox.left + 6 * devicePixelRatio, y - 5 * devicePixelRatio);
+        ctx.restore();
+      },
+    },
+  };
+}
+
 const noMarks: Change[] = [];
 const rangeText: Record<string, string> = { "1h": "hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
 
@@ -103,8 +131,8 @@ function markText(shown: Change[]): string {
  * A latency chart with the hour-of-week normal band when there is one. The VM's by default; a storage
  * object (device page) passes its own query, lines and empty text.
  */
-export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, lines = vmLines, empty: emptyText }: {
-  vc: string; name: string; range: string; marks?: Change[]; normal?: number | null;
+export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, lines = vmLines, empty: emptyText, slowAt }: {
+  vc: string; name: string; range: string; marks?: Change[]; normal?: number | null; slowAt?: number | null;
   query?: ReturnType<typeof latencyQ>; lines?: ChartLine[]; empty?: string;
 }) {
   const q = useQuery(query ?? latencyQ(vc, name, range));
@@ -118,6 +146,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
   const plugin = useMemo(() => changeMarks(marks), [markKey]);
   const hasBand = !!(q.data && seasonal(q.data));
   const norm = useMemo(() => normalLine(hasBand ? null : normal), [normal, hasBand]);
+  const zone = useMemo(() => slowZone(slowAt), [slowAt]);
 
   useEffect(() => {
     if (!q.data || !el.current) return;
@@ -154,7 +183,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
           { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 40, label: "ms", labelSize: 14, labelFont: AXIS_FONT },
         ],
         hooks: { setCursor: [(u) => setHover(u.cursor.idx ?? null)] },
-        plugins: [plugin, norm],
+        plugins: [zone, plugin, norm],
       },
       data.current,
       el.current,
@@ -165,7 +194,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
       ro.disconnect();
       plot.destroy();
     };
-  }, [q.data, plugin, norm, lines]);
+  }, [q.data, plugin, norm, zone, lines]);
 
   if (q.isError) {
     const e = q.error;
@@ -206,6 +235,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
           </li>
         )}
         {at != null && <li className="lat-at">{hover == null ? "now" : multiDayLabel(at, d)}</li>}
+        {slowAt != null && slowAt > 0 && <li className="lat-key">Lower is better.{hasBand ? " Grey band: its usual range for this hour." : ""} Over the red dashed line counts as slow.</li>}
       </ul>
       <div ref={el} className="lat-plot" role="img" aria-label={`Latency of ${name}, last ${rangeText[range] ?? range}`} onMouseLeave={() => setHover(null)} />
       {shown.length > 0 && (
