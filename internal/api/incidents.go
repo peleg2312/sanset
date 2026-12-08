@@ -23,6 +23,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"sort"
@@ -396,7 +397,7 @@ func (p *pathCache) common(subjects []string, lvl int) string {
 func causeSignals(e *Estate, p *pathCache) []incidents.Signal {
 	var out []incidents.Signal
 	for _, c := range e.Causes {
-		sig := incidents.Signal{Key: "rc:" + c.Key, Title: upperFirst(causeText(c)), Link: "/vms?slow=1&cause=" + c.Key, Severity: "warn"}
+		sig := incidents.Signal{Key: "rc:" + c.Key, Title: upperFirst(causeText(c)), Link: "/vms?slow=1&cause=" + url.QueryEscape(c.Key), Severity: "warn"}
 		var subj []string
 		switch c.Kind {
 		case "director":

@@ -282,9 +282,11 @@ type slowResp struct {
 	SlowMs, SlowRatio float64
 	Slow              []SlowVM // slowest first, at most 200; Cause is empty (see /api/estate)
 	SlowTotal         int
-	// Listed is how many of the slowest are listed before the filters (at most
-	// 200); Slow holds those that match. Same as len(Slow) without filters.
-	Listed      int
+	// Listed is how many of the slowest are candidates before the filters (the
+	// slowest 200; every slow VM when a filter is set). Same as len(Slow) without filters.
+	Listed int
+	// Matched is how many slow VMs match the filters (Slow holds the first 200 of them).
+	Matched     int        `json:",omitempty"`
 	SlowOutside int        `json:",omitempty"` // slow in Aria, not in the vCenter exports (not listed)
 	VMsAsOf     *time.Time `json:",omitempty"`
 	VMsUnknown  bool       `json:",omitempty"`
@@ -311,7 +313,15 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := slowResp{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, SlowTotal: len(ss.slow), SlowOutside: ss.outside, VMsAsOf: ss.asOf, VMsUnknown: ss.unknown, StaleVCs: ss.staleVCs, At: ss.at, Slow: []SlowVM{}}
+	// Without filters the slowest 200 are listed. With one, every slow VM is a candidate and the first
+	// 200 that match are listed: a cause's "40 VMs" link (counted over all slow VMs) lists all 40, not the
+	// few of them among the slowest 200.
+	f, filtered := slowQueryOf(r)
+	narrow := f.q != "" || f.vc != "" || f.cluster != "" || f.cause != "" // a sort alone keeps the slowest 200
 	top := ss.slow[:min(200, len(ss.slow))]
+	if narrow {
+		top = ss.slow
+	}
 	var names []string
 	want := map[string]bool{}
 	for _, k := range top {
@@ -349,10 +359,14 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 		return *a.Now > *b.Now || *a.Now == *b.Now && a.VC+"/"+a.Name < b.VC+"/"+b.Name
 	})
 	out.Listed = len(out.Slow)
-	if f, ok := slowQueryOf(r); ok {
+	if filtered {
 		if err := s.filterSlow(f, t, &out); err != nil {
 			writeErr(w, http.StatusBadGateway, err)
 			return
+		}
+		if narrow {
+			out.Matched = len(out.Slow)
+			out.Slow = out.Slow[:min(200, len(out.Slow))]
 		}
 	}
 	writeJSON(w, out)

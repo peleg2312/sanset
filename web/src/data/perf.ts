@@ -54,6 +54,7 @@ export type Estate = {
 /** /api/estate/slow: the slow VMs without root causes (Cause is empty), fast. */
 export type SlowList = Pick<Estate, "SlowMs" | "SlowRatio" | "Slow" | "SlowTotal" | "SlowOutside" | "VMsAsOf" | "VMsUnknown" | "StaleVCs" | "At"> & {
   Listed?: number; // how many of the slowest are listed before the filters (Slow holds those that match)
+  Matched?: number; // with a filter: how many slow VMs match (Slow holds the first 200)
 };
 export type VMStat = {
   Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null;

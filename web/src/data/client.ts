@@ -55,7 +55,7 @@ export function refLink(kind: string, ref: string): string {
   if (kind === "vm") return `/vms/${enc(vc)}/${enc(name)}`;
   if (kind === "host") return `/hosts/${enc(vc)}/${enc(name)}`;
   // A datastore by name only (a change record): the LUN list finds LUNs by datastore name.
-  if (kind === "datastore") return `/luns${qs({ q: name })}`;
+  if (kind === "datastore") return `/luns${qs({ vc: name ? vc : undefined, q: name || vc })}`; // names repeat across vCenters
   return "/";
 }
 

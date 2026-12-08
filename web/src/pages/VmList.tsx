@@ -359,7 +359,7 @@ function SlowTable({ wide, est, q, vc, cluster, cause, onClear }: { wide: boolea
   return (
     <div>
       {!onClear && <SlowShared />}
-      <p className="note pt-count">{num(e.SlowTotal)} slow VMs: write ≥ {e.SlowMs} ms and ≥ ×{e.SlowRatio} their 4-week normal{e.SlowTotal > listed ? ` · slowest ${num(listed)} shown` : ""}{rows.length !== listed ? ` · ${num(rows.length)} match` : ""}
+      <p className="note pt-count">{num(e.SlowTotal)} slow VMs: write ≥ {e.SlowMs} ms and ≥ ×{e.SlowRatio} their 4-week normal{e.SlowTotal > listed ? ` · slowest ${num(listed)} shown` : ""}{e.Matched != null || rows.length !== listed ? ` · ${num(e.Matched ?? rows.length)} match${(e.Matched ?? 0) > rows.length ? `, first ${num(rows.length)} shown` : ""}` : ""}
         {!!e.SlowOutside && <span className="warn" title="Aria reports them, but no vCenter export has a VM of that vCenter and name (an export not read, or a name written otherwise)"> · {num(e.SlowOutside)} more in Aria only</span>}
         {(e.VMsAsOf || e.VMsUnknown) && <span className="warn"> · {e.StaleVCs?.length ? `${e.StaleVCs.join(", ")}: ` : ""}{e.VMsUnknown ? "not known" : `as of ${fmtTime(e.VMsAsOf!)}`}, Aria down</span>}
         {sq.isPlaceholderData && <span className="pt-upd">updating…</span>}</p>

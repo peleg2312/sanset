@@ -37,9 +37,9 @@ func (s *Server) filterSlow(f slowQuery, t *topology.Snapshot, out *slowResp) er
 		if err != nil {
 			return err
 		}
-		causeOf = make(map[string]string, len(e.Slow))
-		for _, v := range e.Slow {
-			causeOf[vmKey(v.VC, v.Name)] = v.Cause
+		causeOf = e.vmCause
+		if causeOf == nil {
+			causeOf = map[string]string{}
 		}
 	}
 	rows := out.Slow[:0:0]

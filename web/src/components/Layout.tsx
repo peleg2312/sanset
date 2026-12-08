@@ -12,6 +12,7 @@ import { staleLines, useFreshness } from "./Stale";
 import { hubs, pageFor, sections as allSections, type PageInfo } from "./pages";
 import { has, NotConfigured, nothing, storage, usePresent } from "./present";
 import { docTitle } from "../doctitle";
+import { hubKeep } from "../links";
 
 export function Logo() {
   return (
@@ -83,12 +84,13 @@ function menuItems(pages: PageInfo[]): PageInfo[] {
 
 // The tabs above a hub's pages (Fabric: Fabrics and zones, Congestion, Optics...). Only on the list pages
 // themselves: an object page under them (/fabric/<switch>) has its own tabs.
-function HubTabs({ hub, pages, pathname }: { hub: string; pages: PageInfo[]; pathname: string }) {
+function HubTabs({ hub, pages, pathname, search }: { hub: string; pages: PageInfo[]; pathname: string; search: string }) {
   if (pages.length < 2 || pathname.split("/").filter(Boolean).length > 1) return null;
+  const keep = hubKeep(search);
   return (
     <nav className="hubtabs" aria-label={hubs[hub]?.label ?? hub}>
       <span className="hubtabs-t">{hubs[hub]?.label}</span>
-      {pages.map((p) => <NavLink key={p.path} to={p.path} title={p.purpose}>{p.label}</NavLink>)}
+      {pages.map((p) => <NavLink key={p.path} to={p.path + keep} title={p.purpose}>{p.label}</NavLink>)}
     </nav>
   );
 }
@@ -161,7 +163,7 @@ const useOnline = () => useSyncExternalStore(onlineManager.subscribe.bind(online
 export function Layout() {
   useNavOffset();
   const online = useOnline();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const short = useShortScreen();
   // Pages for source kinds the site does not have leave the menu (present.tsx).
   const present = usePresent();
@@ -253,7 +255,7 @@ export function Layout() {
         </nav>
         <main id="main" tabIndex={-1}>
           <PageBoundary key={pathname}>
-            {!absent && cur?.hub && <HubTabs hub={cur.hub} pages={sections.flatMap((sec) => sec.pages).filter((p) => p.hub === cur.hub)} pathname={pathname} />}
+            {!absent && cur?.hub && <HubTabs hub={cur.hub} pages={sections.flatMap((sec) => sec.pages).filter((p) => p.hub === cur.hub)} pathname={pathname} search={search} />}
             {absent ? <NotConfigured title={absent.label} needs={absent.needs ?? []} /> : <Suspense fallback={<Loading what="page" />}><Outlet /></Suspense>}
           </PageBoundary>
         </main>

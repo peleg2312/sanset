@@ -94,14 +94,15 @@ export function elemLink(el: string): string {
     case "host": return `/hosts/${enc(a)}/${enc(r)}`;
     case "cluster": return `/vms?vc=${enc(a)}&cluster=${enc(r)}`;
     case "vcenter": return `/vms?vc=${enc(v)}`;
-    case "ds": return `/vms?vc=${enc(a)}&q=${enc(r)}`;
+    case "ds": return `/luns?vc=${enc(a)}&q=${enc(r)}`; // the VM list does not search datastore names: it listed nothing
     case "lun": return `/luns/${enc(v)}`;
     case "sg": return `/luns?group=${enc(v)}`;
     case "array": case "director": case "srdf": return `/luns?array=${enc(a)}`;
     case "pfvol": return `/luns?pfvolume=${enc(v)}`;
     case "pfpool": case "pfsystem": return `/heatmap?platform=powerflex&array=${enc(a)}`;
     case "navol": case "aggr": case "ontap": return `/heatmap?platform=ontap&array=${enc(a)}`;
-    case "port": case "switch": return `/fabric/${enc(a)}`;
+    case "port": return `/fabric/${enc(a)}${r ? `?port=${enc(r)}` : ""}`;
+    case "switch": return `/fabric/${enc(a)}`;
     case "fabric": case "fi": return "/fabric";
     case "pv": return `/ocp?cluster=${enc(a)}&q=${enc(r)}`;
     case "ocp": return `/ocp?cluster=${enc(v)}`;

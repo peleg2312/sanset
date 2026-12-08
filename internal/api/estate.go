@@ -583,6 +583,9 @@ type Estate struct {
 	// so "off normal" outside the open problems leaves all of them out, not
 	// only the first causeMembersMax a cause names.
 	objCause map[string]string
+	// vmCause: the cause key of every slow VM (vc/name), not only the first 200 in Slow, so the
+	// slow list's ?cause= finds every VM a cause's count says it has.
+	vmCause map[string]string
 }
 
 // What /api/estate sends at most (every page polls it each minute). The
@@ -960,6 +963,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	}
 	rc := rootCauses(in)
 	e.objCause = rc.objCause
+	e.vmCause = rc.vmCause
 	for arr, kind := range rc.arrays {
 		if a := arrays[arr]; a != nil {
 			a.Cause = kind

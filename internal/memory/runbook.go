@@ -126,17 +126,26 @@ func elemLink(el string) string {
 	case "switch":
 		return "/fabric/" + esc(v)
 	case "port":
-		sw, _, _ := strings.Cut(v, "/")
+		sw, port, _ := strings.Cut(v, "/")
+		if port != "" {
+			return "/fabric/" + esc(sw) + "?port=" + url.QueryEscape(port)
+		}
 		return "/fabric/" + esc(sw)
 	case "host":
 		vc, name, _ := strings.Cut(v, "/")
 		return "/hosts/" + esc(vc) + "/" + esc(name)
 	case "fabric":
 		return "/fabric"
-	case "pfpool", "pfsystem", "pfvol":
-		return "/luns?kind=powerflex"
+	// ?kind=powerflex and ?kind=netapp are no LUN list filter: they listed nothing. The system's
+	// heatmap, as the incident pages link these (web/src/data/health.ts elemLink).
+	case "pfvol":
+		return "/luns?pfvolume=" + url.QueryEscape(v)
+	case "pfpool", "pfsystem":
+		sys, _, _ := strings.Cut(v, "/")
+		return "/heatmap?platform=powerflex&array=" + url.QueryEscape(sys)
 	case "aggr", "ontap", "navol":
-		return "/luns?kind=netapp"
+		cl, _, _ := strings.Cut(v, "/")
+		return "/heatmap?platform=ontap&array=" + url.QueryEscape(cl)
 	}
 	return ""
 }

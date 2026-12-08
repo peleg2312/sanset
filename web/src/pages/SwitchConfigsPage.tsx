@@ -11,7 +11,7 @@ type Twin = { A: string; B: string; Differences: number; OnlyA: string[]; OnlyB:
 type Row = { Switch: string; Day: string; Summary: string; Added: number; Removed: number };
 type Resp = { Available: boolean; Switches: number; Rules: Rule[]; Twins: Twin[]; Changes: Row[]; Defaults: boolean };
 
-const sw = (n: string) => <Link to={`/fabric/${enc(n)}#config`}>{n}</Link>;
+const sw = (n: string) => <Link to={`/fabric/${enc(n)}?tab=changes`}>{n}</Link>;
 
 // Every switch's config backup at once: golden rules, fabric twins, last week's changes.
 export function SwitchConfigsPage() {
@@ -73,7 +73,7 @@ export function SwitchConfigsPage() {
                   {d.Changes.map((c) => (
                     <tr key={c.Switch + c.Day}>
                       <td className="scp-nw">{c.Day}</td>
-                      <td><Link to={`/fabric/${enc(c.Switch)}?cfg=${c.Day}#config`}>{c.Switch}</Link></td>
+                      <td><Link to={`/fabric/${enc(c.Switch)}?tab=changes&cfg=${c.Day}`}>{c.Switch}</Link></td>
                       <td>{c.Summary}</td>
                       <td className="r scp-nw"><span className="cfg-add">+{num(c.Added)}</span> <span className="cfg-del">−{num(c.Removed)}</span></td>
                     </tr>
