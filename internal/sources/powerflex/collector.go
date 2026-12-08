@@ -20,6 +20,7 @@ import (
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/probe"
+	"github.com/peleg2312/sanset/internal/sources"
 )
 
 // Volume is one PowerFlex volume and the SDCs it is mapped to.
@@ -348,10 +349,43 @@ type Collector struct {
 	lastHash string
 	// Batch is the most volume ids per statistics call.
 	Batch int
+	guard sources.Guard
 }
 
 // NewCollector wraps a client.
 func NewCollector(c *Client, dir string) *Collector { return &Collector{c: c, Dir: dir, Batch: 2000} }
+
+// allow says whether inv may replace the last good inventory (in memory, or
+// saved by an earlier run). A refused read leaves col.inv on the last good one.
+func (col *Collector) allow(inv *Inventory) bool {
+	prev := col.inv
+	if prev == nil && col.Dir != "" {
+		prev = loadFile(filepath.Join(col.Dir, "powerflex-"+inv.Name+".json"))
+	}
+	if prev == nil {
+		return true
+	}
+	if col.guard.Allow(config.TypePowerFlex, inv.Name, "volumes", len(prev.Volumes), len(inv.Volumes)) {
+		return true
+	}
+	if col.inv == nil {
+		col.inv = prev // serve the saved one; invAt stays zero so the next cycle reads again
+	}
+	return false
+}
+
+// loadFile reads one saved inventory; nil when missing or unreadable.
+func loadFile(p string) *Inventory {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return nil
+	}
+	var inv Inventory
+	if json.Unmarshal(b, &inv) != nil {
+		return nil
+	}
+	return &inv
+}
 
 // Result of one cycle.
 type Result struct {
@@ -369,9 +403,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	var errs []error
 	if col.inv == nil || now.Sub(col.invAt) >= time.Hour {
 		inv, err := col.c.ReadInventory(ctx, now)
+		if err == nil && !col.allow(inv) {
+			// An empty or much thinner volume list (MDM switchover) keeps
+			// the last good inventory; the next cycle reads again.
+			inv = nil
+		}
 		if err != nil {
 			errs = append(errs, err)
-		} else {
+		} else if inv != nil {
 			col.inv, col.invAt = inv, now
 			metrics.SourceInfo(config.TypePowerFlex, col.c.src.Name, inv.Version) // 3.6 and 4.6 both on site
 			if h := inv.Hash(); h != col.lastHash {

@@ -24,6 +24,7 @@ type fakeGateway struct {
 	calls    atomic.Int32
 	expired  atomic.Bool // next authenticated call gets 401
 	dropVol  string      // left out of the first statistics answer
+	noVols   atomic.Bool // Volume/instances answers [] (MDM switchover)
 	lastBody string
 	login4   int    // if set, /rest/auth/login answers this status
 	bulkCode int    // if set, the bulk statistics query answers this status
@@ -106,6 +107,10 @@ func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	typ := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/types/"), "/instances")
+	if typ == "Volume" && g.noVols.Load() {
+		w.Write([]byte("[]"))
+		return
+	}
 	raw, err := os.ReadFile(filepath.Join("testdata", typ+".json"))
 	if err != nil {
 		http.NotFound(w, r)
@@ -377,5 +382,41 @@ func TestPerTypeStatisticsFallback(t *testing.T) {
 	c, _ := New(source(t, srv.URL), nil)
 	if r := c.Probe(context.Background(), time.Now()); r.Notes["statistics query"] != "bulk" || g.perType.Load() != 0 {
 		t.Fatalf("bulk gateway used per-type: %v", r.Notes)
+	}
+}
+
+// An empty volume list (MDM switchover) must not replace the last good
+// inventory, in memory or saved, until it repeats three reads in a row.
+func TestEmptyVolumesKeepLastGood(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		g := &fakeGateway{t: t}
+		srv := httptest.NewServer(g)
+		c, _ := New(source(t, srv.URL), nil)
+		dir := t.TempDir()
+		col := NewCollector(c, dir)
+		now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+		if _, err := col.Cycle(context.Background(), now); err != nil {
+			t.Fatal(err)
+		}
+		if restart {
+			col = NewCollector(c, dir) // new leader: only the saved file is known
+		}
+		g.noVols.Store(true)
+		for i := 1; i <= 3; i++ {
+			now = now.Add(time.Hour)
+			r, _ := col.Cycle(context.Background(), now)
+			saved, _ := LoadDir(dir)
+			keep := i < 3
+			if keep && (r.Inventory != nil || len(col.inv.Volumes) != 4 || len(saved[0].Volumes) != 4) {
+				t.Fatalf("restart=%v read %d: last good not kept (mem %d)", restart, i, len(col.inv.Volumes))
+			}
+			if keep && r.Pull.Objects == 0 {
+				t.Errorf("restart=%v read %d: statistics stopped", restart, i)
+			}
+			if !keep && (len(col.inv.Volumes) != 0 || len(saved[0].Volumes) != 0) {
+				t.Fatalf("restart=%v: third empty read in a row not believed", restart)
+			}
+		}
+		srv.Close()
 	}
 }

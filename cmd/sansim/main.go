@@ -2,7 +2,7 @@
 // fake versions of every source API, writes the kuparashit exports, and
 // writes a SANset config that points at the fakes. Development only.
 //
-//	sansim -dir /tmp/sansim [-scale full|small] [-day normal|bad] [-port 19000]
+//	sansim -dir /tmp/sansim [-scale full|small] [-day normal|bad] [-port 19000] [-fault kup-partial,empty-list,...]
 //	SIM_PW=x sanset collector -config /tmp/sansim/config.yaml
 //	sansim backfill [-vm URL]   # 28 days of normal history (backfill.go)
 package main
@@ -47,6 +47,7 @@ func main() {
 	day := flag.String("day", "normal", "normal or bad (docs/simulation.md: bad day)")
 	push := flag.Duration("harvest-push", time.Minute, "copy the fake Harvest exporters into VictoriaMetrics this often (0: off)")
 	pfNoBulk := flag.Bool("pflex-no-bulk", false, "PowerFlex gateways answer 404 to the bulk statistics query (per-type form only)")
+	faults := flag.String("fault", "", "partial outages, comma list: "+strings.Join(sim.FaultModes, ", ")+" (docs/simulation.md)")
 	flag.Parse()
 	s := sim.Full
 	if *scale == "small" {
@@ -58,7 +59,13 @@ func main() {
 		e.MakeBadDay()
 	}
 	e.PFNoBulk = *pfNoBulk
+	must(e.SetFaults(*faults))
 	must(e.WriteExports(filepath.Join(*dir, "kuparashit")))
+	if e.Fault(sim.FaultKupPartial) {
+		f, err := sim.TruncateExport(filepath.Join(*dir, "kuparashit"))
+		must(err)
+		log.Printf("fault %s: %s cut in half", sim.FaultKupPartial, f)
+	}
 	rdm := 0
 	for _, v := range e.VMs {
 		if len(v.RDMs) >= 20 {
@@ -108,8 +115,13 @@ func main() {
 		go http.Serve(ln, e.Harvest(i))
 		harvest = append(harvest, "http://"+addr+"/metrics")
 	}
-	if *push > 0 && len(harvest) > 0 {
-		go scrape(harvest, *vm+"/api/v1/import/prometheus", *push)
+	pushed := harvest
+	if e.Fault(sim.FaultHarvestGap) && len(harvest) > 0 {
+		pushed = harvest[1:] // the first cluster's exporter still answers, but nothing reaches VictoriaMetrics
+		log.Printf("fault %s: %s not pushed", sim.FaultHarvestGap, harvest[0])
+	}
+	if *push > 0 && len(pushed) > 0 {
+		go scrape(pushed, *vm+"/api/v1/import/prometheus", *push)
 	}
 	cfg := fmt.Sprintf(`# Written by sansim. Points SANset at the simulated estate.
 api: {listen: "127.0.0.1:18100", collector_url: "http://127.0.0.1:18080", snapshot_dir: %[1]s/api, vmauth_url: "%[2]s"}

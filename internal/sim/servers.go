@@ -280,10 +280,19 @@ func (e *Estate) Unisphere(idx int) http.Handler {
 		writeJSON(w, map[string]any{"expirationTime": q.EndDate, "count": len(res), "maxPageSize": 1000, "id": "sim",
 			"resultList": map[string]any{"result": res, "from": 1, "to": len(res)}})
 	})
+	emptyArray, brokenArray := e.faultArray(idx, arrays, FaultEmptyList), e.faultArray(idx, arrays, FaultArrayBroken)
 	mux.HandleFunc("GET /univmax/rest/v1/systems/{id}/volumes", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := byID[r.PathValue("id")]
 		if !ok {
 			http.NotFound(w, r)
+			return
+		}
+		switch r.PathValue("id") {
+		case emptyArray:
+			writeJSON(w, []any{})
+			return
+		case brokenArray:
+			http.Error(w, `{"message":"internal error (sansim array-broken)"}`, http.StatusInternalServerError)
 			return
 		}
 		sel := r.URL.Query().Get("select")
@@ -552,6 +561,13 @@ func (e *Estate) MDS(i int) http.Handler {
 		now := time.Now().Unix()
 		var outs []any
 		for _, cmd := range cmds {
+			if i == 0 && e.Fault(FaultNXAPIReject) && strings.TrimSpace(cmd) == "show zoneset active" {
+				if len(cmds) > 1 {
+					break // like releases that stop a joined call at a command they refuse
+				}
+				outs = append(outs, map[string]any{"code": "400", "msg": "Input CLI command error", "input": cmd, "body": "", "clierror": "% Permission denied"})
+				continue
+			}
 			var body any
 			if ascii {
 				text, ok := an.answer(strings.TrimSpace(cmd), now)
@@ -772,6 +788,9 @@ func (e *Estate) UCSCentral() http.Handler {
 				}
 			case "adaptorHostFcIf":
 				for _, h := range e.Hosts {
+					if h.UCSDomain == 0 && e.Fault(FaultUCSEmpty) {
+						continue // ucs-01 answers no vHBAs
+					}
 					short := strings.SplitN(h.Name, ".", 2)[0]
 					for f, side := range []string{"A", "B"} {
 						fmt.Fprintf(&b, `<adaptorHostFcIf dn="compute/sys-%d/%s/adaptor-1/host-fc-%d" id="%d" name="" wwn="%s" switchId="%s" vnicDn="org-root/org-ESX/ls-%s/fc-fc%d" operState="operable"/>`,
@@ -830,6 +849,10 @@ func (e *Estate) PowerFlex(idx int) http.Handler {
 		writeJSON(w, []any{map[string]any{"id": pool, "name": "SP-SSD-1", "protectionDomainId": "pd01"}})
 	})
 	mux.HandleFunc("GET /api/types/Volume/instances", func(w http.ResponseWriter, r *http.Request) {
+		if idx == 0 && e.Fault(FaultEmptyList) {
+			writeJSON(w, []any{}) // as during an MDM switchover
+			return
+		}
 		var list []any
 		for n, v := range vols {
 			var maps []any
