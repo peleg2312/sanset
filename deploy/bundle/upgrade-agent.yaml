@@ -1,0 +1,6 @@
+# /etc/sanset/upgrade-agent.yaml, written by ./install.sh agent (docs/upgrades.md).
+# namespace and release: where the SANset chart is installed (NAMESPACE, RELEASE).
+# port: the agent's port on the host; the same as the chart's upgrade.agentPort (AGENT_PORT).
+namespace: sanset
+release: sanset
+port: 9440

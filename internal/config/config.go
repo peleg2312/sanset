@@ -78,6 +78,8 @@ type API struct {
 	// Settings is the Settings screen: who may change SANset's own config
 	// from the UI and where the changes are kept (never a source system).
 	Settings Settings `yaml:"settings"`
+	// Upgrade is the upload and status of upgrades on Settings > System.
+	Upgrade Upgrade `yaml:"upgrade"`
 }
 
 // MCP serves SANset's read-only tools to AI clients (the Claude Code brain)
@@ -453,6 +455,7 @@ func (c *Config) applyDefaults() {
 	}
 	c.API.Thresholds.applyDefaults()
 	c.API.Settings.applyDefaults()
+	c.API.Upgrade = c.API.Upgrade.WithDefaults()
 	if c.API.Poll.Duration == 0 {
 		c.API.Poll.Duration = 30 * time.Second
 	}
@@ -652,6 +655,7 @@ func (c *Config) Validate() error {
 	}
 	errs = append(errs, c.API.Apps.validate()...)
 	errs = append(errs, c.API.Thresholds.validate()...)
+	errs = append(errs, c.API.Upgrade.validate()...)
 	switch c.API.Settings.Editors {
 	case "", EditorsAdmins, EditorsEveryone, EditorsNobody:
 	default:
