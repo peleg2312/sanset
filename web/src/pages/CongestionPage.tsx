@@ -12,6 +12,7 @@ import { Chips } from "../components/Chips";
 import { Select, optsFrom } from "../components/Select";
 import { SortTh, sortRows } from "../components/SortTh";
 import { matchText } from "../components/listFilter";
+import { setFilters } from "../components/urlState";
 
 const congSort: Record<string, (p: CongestedPort) => string | number> = {
   port: (p) => `${p.Switch} ${p.Port}`, to: (p) => p.Attached, cause: (p) => causeText[p.Cause] ?? p.Cause, tx: (p) => p.TxWaitPct, rx: (p) => p.RxWaitPct,
@@ -82,7 +83,7 @@ export function CongestionPage() {
     if (s.has(k)) s.delete(k); else s.add(k);
     const n = new URLSearchParams(sp);
     if (s.size) n.set("all", [...s].join(",")); else n.delete("all");
-    setSp(n, { replace: true });
+    setFilters(setSp, sp, n);
   };
   const [f, set] = useListFilters("", { fabric: "", sw: "", kind: "" });
   const q = useQuery({ queryKey: ["congestion"], queryFn: ({ signal }) => api<CongestionResp>("/api/fabric/congestion", signal), refetchInterval: 60_000 });

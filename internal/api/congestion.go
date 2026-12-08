@@ -30,7 +30,7 @@ import (
 type CongestedPort struct {
 	Switch, Fabric, Port string
 	Kind                 string  // host | array | isl | fi | other
-	Attached             string  // host name, "PMAX …0412 FA-1D:4", "ISL", ...
+	Attached             string  // host name, "PowerMax 000120000412 FA-1D:4", "ISL", ...
 	Host                 string  // vc/host for a host link
 	Role                 string  // culprit | victim | spreading
 	Cause                string  // slow-drain | over-utilization | victim | isl-tx | isl-rx
@@ -208,7 +208,7 @@ func attachedName(p topology.FabricPort, kind string) string {
 		return h
 	case "array":
 		if p.Array != "" {
-			return "PMAX …" + tail(p.Array, 4) + " " + p.ArrayPort
+			return arrayName(p.Array) + " " + p.ArrayPort
 		}
 		if strings.Contains(p.WWPN, ":00:a0:98:") {
 			return "NetApp LIF " + p.WWPN

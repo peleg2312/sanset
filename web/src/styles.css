@@ -471,6 +471,8 @@ table.fixed td { overflow-wrap: anywhere; }
 .ask-unpin { margin-left: 8px; font-size: 16px; line-height: 1; color: var(--muted); }
 
 .ask-a p { margin: 0 0 6px; }
+.ask-wait { display: flex; align-items: center; gap: 10px; }
+.ask-secs { font-variant-numeric: tabular-nums; }
 .ask-a ul { margin: 0 0 6px; padding-left: 20px; }
 .ask-steps summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
 .ask-steps ul { font-size: 12.5px; color: var(--ink-2); }

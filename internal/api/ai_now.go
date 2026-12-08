@@ -59,11 +59,11 @@ func nowPlain(call askCall) string {
 				n, v := int(num0(cm, "Objects")), int(num0(cm, "Count"))
 				r := nowRow{crit: true, count: v}
 				if str0(cm, "Kind") == "writepend" {
-					r.text = fmt.Sprintf("PMAX …%s cache write pending %.0f%%", tail(str0(cm, "Array"), 4), num0(cm, "Pending"))
+					r.text = fmt.Sprintf("%s cache write pending %.0f%%", arrayName(str0(cm, "Array")), num0(cm, "Pending"))
 				} else {
-					r.text = fmt.Sprintf("SRDF/S RDF group %s on PMAX …%s", str0(cm, "Group"), tail(str0(cm, "Array"), 4))
+					r.text = fmt.Sprintf("SRDF/S RDF group %s on %s", str0(cm, "Group"), arrayName(str0(cm, "Array")))
 					if rm := str0(cm, "Remote"); rm != "" {
-						r.text += " to …" + tail(rm, 4)
+						r.text += " to " + arrayName(rm)
 					}
 					r.text += fmt.Sprintf(", remote write time %.1f ms", num0(cm, "RDFTime"))
 				}
@@ -76,7 +76,7 @@ func nowPlain(call askCall) string {
 			}
 			now, norm := num0(cm, "Now"), num0(cm, "Normal")
 			r := nowRow{crit: slowRule2(now, norm, slowMs, ratio), count: int(num0(cm, "Count"))}
-			r.text = fmt.Sprintf("Storage group %s on PMAX …%s: %.1f ms", str0(cm, "Group"), tail(str0(cm, "Array"), 4), now)
+			r.text = fmt.Sprintf("Storage group %s on %s: %.1f ms", str0(cm, "Group"), arrayName(str0(cm, "Array")), now)
 			if norm > 0 {
 				r.text += ", " + ratioText(normRatio(now, norm)) + " normal"
 			}

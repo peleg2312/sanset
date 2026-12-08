@@ -16,6 +16,7 @@ const opticSort: Record<string, (p: OpticPort) => string | number> = {
   port: (p) => `${p.Switch} ${p.Port}`, to: (p) => p.Attached, rx: (p) => p.RxDBm, drop: (p) => (p.RxNormal ? -p.RxDrop : NaN),
   margin: (p) => (p.RxWarnLo ? p.RxMargin : NaN), tx: (p) => p.TxDBm, temp: (p) => p.TempC || NaN, crc: (p) => p.CRC24h,
 };
+import { setFilters } from "../components/urlState";
 
 const states: { state: OpticPort["State"]; title: string; note: string }[] = [
   { state: "bad", title: "Failing", note: "below the alarm level: link down or about to drop" },
@@ -95,7 +96,7 @@ export function OpticsPage() {
     if (s.has(k)) s.delete(k); else s.add(k);
     const n = new URLSearchParams(sp);
     if (s.size) n.set("all", [...s].join(",")); else n.delete("all");
-    setSp(n, { replace: true });
+    setFilters(setSp, sp, n);
   };
   const [f, set] = useListFilters("", { fabric: "", sw: "" });
   const q = useQuery({ queryKey: ["optics"], queryFn: ({ signal }) => api<OpticsResp>("/api/fabric/optics", signal), refetchInterval: 300_000 });

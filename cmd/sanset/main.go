@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -32,6 +33,7 @@ import (
 	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/incidents"
+	"github.com/peleg2312/sanset/internal/investigate"
 	"github.com/peleg2312/sanset/internal/memory"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/probe"
@@ -580,6 +582,21 @@ func runAPI(ctx context.Context, args []string) error {
 		s.Memory = &api.MemoryConf{Engine: &memory.Engine{Store: store}}
 		slog.Info("incident memory", "kept_in", store.Where())
 	}
+	if ic := cfg.API.Investigations; !ic.Disabled {
+		// Saved where incidents are: the same ConfigMap (key
+		// "investigations", the Role already allows it) or a file.
+		var store incidents.Store = &api.FileStore{Path: cmp.Or(ic.File, filepath.Join(cfg.API.SnapshotDir, "investigations.state"))}
+		if inc := cfg.API.Incidents; !inc.Disabled && inc.ConfigMap != "" {
+			cm, err := api.InClusterConfigMap(inc.Namespace, inc.ConfigMap, "investigations")
+			if err != nil {
+				return err
+			}
+			store = cm
+		}
+		s.Investigations = &api.InvestigateConf{Book: &investigate.Book{Store: store}, DailyAt: ic.DailyAt, DailyTop: ic.DailyTop}
+		go s.RunInvestigationsDaily(ctx)
+		slog.Info("investigations", "kept_in", store.Where(), "daily_at", ic.DailyAt)
+	}
 	if m := cfg.API.MCP; m.TokensFile != "" {
 		s.MCP = &api.MCPConfig{TokensFile: m.TokensFile, PerClient: m.PerClient, Version: version}
 		slog.Info("MCP server on /mcp", "tokens", m.TokensFile)
@@ -654,7 +671,13 @@ func runAPI(ctx context.Context, args []string) error {
 	slog.Info("api listening", "addr", cfg.API.Listen, "https", cfg.API.TLS.Enabled())
 	serve := srv.ListenAndServe
 	if t := cfg.API.TLS; t.Enabled() {
-		serve = func() error { return srv.ListenAndServeTLS(t.CertFile, t.KeyFile) }
+		// A renewed certificate (tls Secret updated) is served without a restart.
+		cr, err := newCertReloader(t.CertFile, t.KeyFile)
+		if err != nil {
+			return fmt.Errorf("api.tls: %w", err)
+		}
+		srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: cr.get}
+		serve = func() error { return srv.ListenAndServeTLS("", "") }
 	}
 	if err := serve(); !errors.Is(err, http.ErrServerClosed) {
 		return err

@@ -2,7 +2,7 @@ import "./storage.css";
 import "./fabric.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, arrayHref, bytes, enc, iopsShort, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
+import { api, arrayHref, arrayLabel, bytes, enc, iopsShort, ms, num, ratio, type Consumer, type NeighboursResp, type Resource } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
@@ -19,6 +19,8 @@ const nbSorts = [
   { value: "-iops", label: "Most IOPS" },
   { value: "system", label: "Array or switch" },
 ];
+import { setFilters } from "../components/urlState";
+import { neighboursQuiet } from "../sitetext";
 
 const kindText: Record<Resource["Kind"], string> = { array: "Array pool", director: "FE director", port: "FE port", pool: "PowerFlex pool", aggr: "NetApp aggregate", isl: "ISL" };
 
@@ -34,7 +36,7 @@ const types: { key: string; label: string; kinds: Resource["Kind"][] }[] = [
 /** PowerMax serials read best as their last digits; a switch names its fabric. */
 function sys(r: { System: string; Fabric?: string }, platform: string): string {
   if (platform === "mds") return r.Fabric ? `${r.System} (fabric ${r.Fabric})` : r.System;
-  return platform === "powermax" ? `PMAX …${r.System.slice(-4)}` : r.System;
+  return platform === "powermax" ? arrayLabel(r.System) : r.System;
 }
 
 /** What the members are called, by platform. */
@@ -94,7 +96,7 @@ export function NeighboursPage() {
   const set = (kv: Record<string, string>) => {
     const n = new URLSearchParams(sp);
     for (const [k, v] of Object.entries(kv)) { if (v) n.set(k, v); else n.delete(k); }
-    setSp(n, { replace: true });
+    setFilters(setSp, sp, n);
   };
   const f = { q: sp.get("q") ?? "", array: sp.get("array") ?? "", vc: "", sort: sp.get("sort") ?? "" };
   const present = usePresent();
@@ -126,10 +128,11 @@ export function NeighboursPage() {
           <summary>How it's measured</summary>
           <p>Last 15 minutes. Grew: IOPS {d.IOPSJump}× its 7-day normal and 1,000 above it. Slowed: writes over {d.SlowMs} ms and {d.SlowRatio}× normal.</p>
           <p>
-            Looked at {lookedAt}. Directors and ports come from zoning: the array ports each group's hosts are zoned to
-            {d.Unmapped ? ` (${num(d.Unmapped)} groups not zoned to ESXi hosts count on their array only)` : ""}.
+            Looked at {lookedAt}.{hasPlatform(present, "powermax") && <> Directors and ports come from zoning: the array ports each group's hosts are zoned to
+            {d.Unmapped ? ` (${num(d.Unmapped)} groups not zoned to ESXi hosts count on their array only)` : ""}.</>}
           </p>
-          <p>Aggregate: its volumes, busy at 85% of its optimal point (Harvest headroom). ISL: the hosts on its switch zoned to a target on another switch; grew is their switch port use. SANset reads no FSPF routes, so every ISL of the switch counts.</p>
+          {hasPlatform(present, "netapp") && <p>Aggregate: its volumes, busy at 85% of its optimal point (Harvest headroom).</p>}
+          {hasPlatform(present, "mds") && <p>ISL: the hosts on its switch zoned to a target on another switch; grew is their switch port use. SANset reads no FSPF routes, so every ISL of the switch counts.</p>}
         </details>
       </div>
       <StaleNote types={["aria", "unisphere", "powerflex", "mds"]} />
@@ -147,7 +150,7 @@ export function NeighboursPage() {
       </section>
       {!rs.length && (
         <section className="pn nb-empty">
-          <p>{f.q || f.array ? "Nothing matches these filters." : pick ? `Nothing to do on ${pick.label} resources.` : "Nothing to do. No shared port, director, pool, aggregate or ISL is busy and slowing others."}</p>
+          <p>{f.q || f.array ? "Nothing matches these filters." : pick ? `Nothing to do on ${pick.label} resources.` : neighboursQuiet({ powermax: hasPlatform(present, "powermax"), powerflex: hasPlatform(present, "powerflex"), netapp: hasPlatform(present, "netapp"), mds: hasPlatform(present, "mds") })}</p>
           <p className="note">Looked at {lookedAt}.</p>
         </section>
       )}

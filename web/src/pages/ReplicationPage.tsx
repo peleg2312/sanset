@@ -9,6 +9,8 @@ import { ListFilters } from "../components/ListFilters";
 import { SortTh } from "../components/SortTh";
 import { Purpose } from "../components/Purpose";
 import { hasPlatform, usePresent } from "../components/present";
+import { setFilters } from "../components/urlState";
+import { noCopyText, replicationPurpose } from "../sitetext";
 
 const PAGE = 100;
 
@@ -113,7 +115,7 @@ export function ReplicationPage() {
       else n.delete(k);
     }
     if (!("offset" in kv)) n.delete("offset");
-    setSp(n, { replace: true });
+    setFilters(setSp, sp, n);
   };
   // Only what the site replicates with: no "SRDF 0 checked, OK" where there is no PowerMax.
   const present = usePresent();
@@ -127,7 +129,7 @@ export function ReplicationPage() {
   return (
     <>
       <div className="st-head">
-        <div><h1>Replication<small>{bad ? `${num(bad)} problem${bad === 1 ? "" : "s"}` : "all healthy"}</small></h1><Purpose /></div>
+        <div><h1>Replication<small>{bad ? `${num(bad)} problem${bad === 1 ? "" : "s"}` : "all healthy"}</small></h1><Purpose text={replicationPurpose(pmax, na)} /></div>
         <details className="fz-how rp-how">
           <summary>What counts as a problem</summary>
           <ul className="fz-expl">
@@ -199,6 +201,7 @@ const PROT_PAGE = 25;
 
 /** Protection gaps (docs/protection.md): storage with no copy at all, by owner. */
 function Protection() {
+  const present = usePresent();
   const [platform, setPlatform] = useState("");
   const [owner, setOwner] = useState("");
   const [offset, setOffset] = useState(0);
@@ -219,7 +222,7 @@ function Protection() {
     <section className="pn rp-sec" id="protection" aria-labelledby="h-prot">
       <div className="ph">
         <h2 id="h-prot">No copy at all<span className="count">{num(d.Total)}</span></h2>
-        <span className="note">No SRDF, SnapVX, SnapMirror, snapshots or snapshot policy. Owners from the capacity owner rules.</span>
+        <span className="note">{noCopyText(hasPlatform(present, "powermax"), hasPlatform(present, "netapp"))} Owners from the capacity owner rules.</span>
       </div>
       <div className="seg sm" role="group" aria-label="Platform" style={{ margin: "0 12px 8px" }}>
         <button type="button" aria-pressed={!platform} onClick={() => { setPlatform(""); setOffset(0); }}>All</button>

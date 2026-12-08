@@ -46,6 +46,7 @@ export const pages = {
   HealthPage: once(() => import("./pages/HealthPage")),
   ReportPage: once(() => import("./pages/ReportPage")),
   IncidentsPage: once(() => import("./pages/IncidentsPage")),
+  InvestigationsPage: once(() => import("./pages/InvestigationsPage")),
   AlertsPage: once(() => import("./pages/AlertsPage")),
   ArrayPage: once(() => import("./pages/ArrayPage")),
 };
@@ -96,6 +97,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "heatmap": return [pages.HeatmapPage];
     case "report": return [pages.ReportPage];
     case "incidents": return [pages.IncidentsPage];
+    case "investigations": return [pages.InvestigationsPage];
     case "sources": return [pages.SourcesPage];
     case "ocp": return [pages.OcpPage];
     case "arrays": return [pages.ArrayPage];

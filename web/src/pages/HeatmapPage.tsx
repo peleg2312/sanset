@@ -114,7 +114,9 @@ export function HeatmapPage() {
   const [sel, setSel] = useState<[number, number] | null>(null);
   const [focus, setFocus] = useState<[number, number] | null>(null);
   const grid = useRef<HTMLDivElement>(null);
-  const pick = useCallback((ri: number, i: number) => { setSel([ri, i]); setFocus([ri, i]); }, []);
+  // Escape (or ×) closes the cell detail; picking a cell opens it again.
+  const [closed, setClosed] = useState(false);
+  const pick = useCallback((ri: number, i: number) => { setSel([ri, i]); setFocus([ri, i]); setClosed(false); }, []);
   const q = useQuery({
     queryKey: ["heatmap", platform, rng, rows, hide, limit, array],
     // ?array= (from a Home array tile or a noisy-neighbour card): the API keeps that array's rows (serial or its last digits).
@@ -153,6 +155,7 @@ export function HeatmapPage() {
       case "ArrowUp": r = Math.max(r - 1, 0); break;
       case "Home": c = 0; if (e.ctrlKey) r = 0; break;
       case "End": c = lastI; if (e.ctrlKey) r = d.Rows.length - 1; break;
+      case "Escape": e.preventDefault(); setClosed(true); return;
       default: return;
     }
     e.preventDefault();
@@ -217,7 +220,7 @@ export function HeatmapPage() {
             </div>
           </div>
         )}
-        {picked && (
+        {picked && !closed && (
           <div className="fz-cell" key={`${cur?.[0]}-${cur?.[1]}`} aria-live="polite">
             <div className="t">{picked.r.Name}<small>{where(picked.r)} · {time(d.Cells[picked.i], rng)}</small></div>
             <div className="fz-facts">
@@ -230,6 +233,7 @@ export function HeatmapPage() {
               {picked.r.Platform === "powermax" && <Link className="btn sm" to={`/luns?group=${enc(`${picked.r.Array}/${picked.r.Name}`)}`}>LUNs</Link>}
               <Link className="btn sm" to={arrayHref(picked.r.Array, "groups")}>{picked.r.Platform === "powermax" ? "Array" : "System"}</Link>
               <Link className="btn sm" to="/vms?slow=1">Slow VMs</Link>
+              <button type="button" className="btn sm fz-x" aria-label="Close the cell detail" title="Close (Esc)" onClick={() => setClosed(true)}>×</button>
             </div>
           </div>
         )}

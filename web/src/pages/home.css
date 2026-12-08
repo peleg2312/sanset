@@ -144,15 +144,18 @@ b.hm-r { color: var(--ink); }
 .hm-arr-t em { font-style: normal; font-weight: 700; font-size: 13.5px; font-variant-numeric: tabular-nums; color: var(--warning); }
 .hm-arr.crit .hm-arr-t em { color: var(--critical); }
 .hm-arr-t em { white-space: nowrap; flex: none; }
-/* Five tiles in ~860 px (1180 and 1280 wide screens): a tighter title so "PMAX …0010  FE 96%" is whole. */
+/* Five tiles in ~860 px (1180 and 1280 wide screens): a tighter title so "000120000010  FE 96%" is whole. */
 @media (max-width: 1365px) {
   .hm-arr { padding-left: 9px; padding-right: 9px; }
   .hm-arr-t { gap: 4px; }
   .hm-arr-t b { font-size: 13px; }
   .hm-arr-t em { font-size: 12px; }
 }
-/* 1180-wide screens: every tile is a PowerMax, so the "PMAX " prefix goes (the tooltip and Heatmap keep it). */
-@media (max-width: 1279px) { .hm-pfx { display: none; } }
+/* 1180-wide screens: every tile is a PowerMax, so the "PowerMax " prefix goes (the tooltip and Heatmap keep it). */
+@media (max-width: 1599px) { .hm-pfx { display: none; } }
+/* The full serial never cuts: on narrow tiles the signal ("FE 91%") wraps under it instead. */
+.hm-arr-t { flex-wrap: wrap; column-gap: 4px; }
+.hm-arr-t b { flex: none; max-width: 100%; }
 .hm-arr-s { font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .hm-arr-bar { display: block; height: 3px; margin-top: 6px; border-radius: 2px; background: var(--line-2); overflow: hidden; }
 .hm-arr-bar > i { display: block; height: 100%; border-radius: 2px; background: #8f86a0; }

@@ -17,7 +17,8 @@ the pack calls out: it only queries SANset's VictoriaMetrics.
 ## Install
 
 1. Data source: copy `provisioning/datasource.yaml` to `/etc/grafana/provisioning/datasources/`, set `url`
-   to `http://<k3s-node>:30427` (SANset's vmauth), or your own VictoriaMetrics when SANset writes there
+   to `http://<k3s-node>:30427` (SANset's vmauth) and its password ([Sign in to SANset's vmauth](#sign-in-to-sansets-vmauth)),
+   or your own VictoriaMetrics when SANset writes there
    (`victoriametrics.external`, docs/deploy.md). Or add it in the UI: type Prometheus, uid `sanset-vm`.
    Set its scrape interval (`timeInterval`) to `5m`: SANset writes one sample per 5 minutes, and the
    counter panels use `$__rate_interval`, which is at least 4 scrape intervals. With the default 15 s or
@@ -37,6 +38,45 @@ the pack calls out: it only queries SANset's VictoriaMetrics.
 
 The queries use MetricsQL (`topk_max`), so the data source must be VictoriaMetrics (vmauth or your own),
 not a plain Prometheus.
+
+## Sign in to SANset's vmauth
+
+vmauth (NodePort 30427) answers anyone who reaches a node, and the metrics carry VM, host and array names. So
+every read signs in, and only read paths are open: query, query_range, query_exemplars, series, labels, label
+values, metadata and status/buildinfo. No export, import, write, delete or other status page.
+
+- Grafana: basic auth, user `grafana` (`vmauth.auth.grafanaUser`).
+- SANset's api and collector: a bearer token (Secret key `sanset-token`), set up by the chart. Nothing to do.
+
+Both live in the Secret `<release>-vmauth-auth` (`sanset-vmauth-auth` with the bundle), made at the first
+install and kept on every upgrade. Get the Grafana password on a node:
+
+```sh
+kubectl -n sanset get secret sanset-vmauth-auth -o jsonpath='{.data.grafana-password}' | base64 -d; echo
+```
+
+Put it in Grafana:
+
+- In the UI: Connections > Data sources > SANset > Authentication: Basic authentication, User `grafana`,
+  Password as above > Save & test. It must say the data source is working.
+- Provisioned: `provisioning/datasource.yaml` has `basicAuth: true`, `basicAuthUser: grafana` and
+  `basicAuthPassword: $SANSET_VM_PASSWORD` under `secureJsonData`. Set `SANSET_VM_PASSWORD` in Grafana's
+  environment (for example `/etc/sysconfig/grafana-server`, mode 600), or paste the password in its place.
+  Restart Grafana.
+
+**After the upgrade that brings this, Grafana's SANset panels and alerts answer 401 until the password is in
+the data source.** Do it in the same change window; the alert rules show "Error" meanwhile.
+
+New password: `kubectl -n sanset delete secret sanset-vmauth-auth`, run the same `helm upgrade` again (the
+vmauth pods restart with the new one; SANset picks its new token up within a minute), then put the new
+password into Grafana.
+
+Your own values instead: make a Secret with the keys `grafana-password` and `sanset-token` (letters and
+digits, no quotes), set `vmauth.auth.existingSecret: <name>` and upgrade. After changing that Secret:
+`kubectl -n sanset rollout restart deployment sanset-vmauth`. Needed with `helm template` (GitOps), where
+the chart cannot see the Secret already there and would make new values on every render.
+
+`vmauth.auth.enabled: false` takes the sign-in away (a lab only); the read-only paths stay.
 
 ## Alert rules
 

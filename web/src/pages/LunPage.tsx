@@ -1,4 +1,5 @@
 import { WhoIsHurting } from "../components/Analysis";
+import { InvestigateButton } from "../components/InvestigateButton";
 import { lunHealthQ, lunQ, objLatencyQ } from "../queries";
 import { LatencyChart, type ChartLine } from "../components/LatencyChart";
 import "./storage.css";
@@ -415,6 +416,7 @@ export function LunPage() {
         <div className="st-meta">
           <span className="mono">{d.NAA}</span>
           <button type="button" className="btn xs" onClick={copy} aria-live="polite">{copied ? "Copied" : "Copy"}</button>
+          <InvestigateButton req={{ Kind: "lun", Name: d.NAA }} label="Investigate" />
           <span>{[ds.length ? "" : klabel, d.SizeBytes ? bytes(d.SizeBytes) : "", pm?.Name && !ds.some((x) => x.endsWith(`/${pm.Name}`)) ? pm.Name : ""].filter(Boolean).join(" · ")}</span>
           {d.RDMNoHosts && <b className="crit">stale RDM, no host sees it</b>}
           {pm && <Link className="ent" to={`${arrayLink(pm.Array)}?tab=groups`} title={`PowerMax ${pm.Array}: its storage groups`}><small>Array</small><b>{arrayLabel(pm.Array)}</b></Link>}

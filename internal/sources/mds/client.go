@@ -85,7 +85,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		PostAllowlist: []string{"/ins"}, // NX-API takes show commands as POST; Show checks each one
 		Auth: func(r *http.Request) {
 			if !c.jar.has() { // with a session cookie the switch skips AAA
-				r.SetBasicAuth(src.Username, c.pw)
+				r.SetBasicAuth(src.Username, c.password()) // read now: a rotated Secret applies at once
 			}
 		},
 		Jar:       c.jar,
@@ -464,3 +464,12 @@ func xmlTree(r io.Reader) (map[string]any, error) {
 
 // Stats exposes the client's call and byte counters.
 func (c *Client) Stats() httpx.Stats { return c.http.Stats() }
+
+// password reads the source's password now (a rotated Secret is used at
+// once); while the file cannot be read, the last one read is used.
+func (c *Client) password() string {
+	if pw, err := c.src.Password(); err == nil {
+		return pw
+	}
+	return c.pw
+}
