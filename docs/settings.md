@@ -13,7 +13,7 @@ how it judges what it reads.
 | Sign-in | AD URLs, domain, allowed group, admin group, base DN, CA, StartTLS. Save needs a test sign-in by a new admin (docs/signin.md) | Within a minute, no restart |
 | AI gateway | Gateway URL, model, key header (the key file stays in config.yaml) | After the api pods restart |
 | Metrics database | External VictoriaMetrics URL (empty = built-in), Harvest exporters or Harvest's own database | Live, within a minute |
-| System | Read only: session length, metrics URLs, topology source, MCP, where settings are saved | Change in Helm values |
+| System | Version and upgrades: installed and previous version, upload an upgrade file and watch its steps, roll back, the last 30 upgrades (admins). Read only below it: session length, metrics URLs, topology source, MCP, where settings are saved | Upgrades: at once, no downtime. The rest: in Helm values |
 | History | The last 30 changes, who and what | |
 
 ## Metrics database
@@ -38,6 +38,27 @@ Live, no helm. "Test connection" must pass before save (the api tests again on s
   ConfigMap. A key that is not mounted fails the test. A secret typed on the screen is used for the test only.
 - No Prometheus option as SANset's store (docs/deploy.md).
 - The overlay key is `metrics`. An old `metrics_db` plan still parses and is ignored.
+
+## Upgrades
+
+Settings > System shows the installed version and takes the release's upgrade file
+(`sanset-bundle-<version>.tar.gz`). The api only streams the file (up to 8 GiB) to the upgrade agent on its own
+node and reads the status ConfigMap the agents write; the agent checks the signature and runs the steps, which
+the screen shows live. Upload and rollback are for the same people who may change settings. Every upload and
+rollback is logged with the user. Or on any node: `sudo sanset-upgrade apply <file>`. How it works:
+docs/upgrades.md.
+
+    api:
+      upgrade:
+        enabled: true                            # the chart sets these
+        status_configmap: sanset-upgrade-status  # <release>-upgrade-status; empty: ask the agent
+        agent_port: 9440                         # default
+        token_file: /etc/sanset/upgrade/token    # default; the <release>-upgrade Secret
+        host_ip_env: HOST_IP                     # default; the node's IP (status.hostIP)
+
+`GET /api/version` (and the `/healthz` body) says the binary's version, the topology schema it reads and the
+schema of the loaded snapshot. The demos (browser and `sanset-demo`, `upgrade: {demo: true}`) make up a history
+and run any upload, or "Try a sample upgrade", through the steps in about 20 seconds.
 
 ## Who can change settings
 

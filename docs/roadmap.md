@@ -17,15 +17,16 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 | # | Item | Why |
 |---|---|---|
 | 19 | VMs with disks on a second datastore: export names only the home datastore | Impact can miss that device (needs per-disk datastores from kuparashit) |
-| 22 | Maintenance plan takes the new PowerFlex kinds | Only the Impact page has them now |
-| 20 | Settings: refuse a Harvest database with 0 `lun_labels`; warn when a new VictoriaMetrics has no history | A wrong save blanks NetApp data or "normal" silently |
-| 21 | Harvest query routing by name prefix is loose (`metrics.IsHarvestQuery`) | A future query could read the wrong database |
 
 ## Later
 
 - MDS OBFL history, FPIN and port-monitor trips (need probe output first, docs/congestion.md).
 - Transit lanes in impact: read `show fspf internal route` or `show topology` per switch (probe first).
 - ESXi DAVG/KAVG in the slow-VM diagnosis.
+- PowerFlex 5.x Gen2 (/dtapi metrics). Refused today (docs/versions.md).
+- Intersight-managed UCS domains: invisible today, would need the Intersight PVA API.
+- k3s certificate-expiry alert: no metric reaches VictoriaMetrics yet.
+- helm rollback re-applies the old Settings ConfigMap (workaround in docs/upgrade.md).
 
 ## Done
 
@@ -37,6 +38,8 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 - 2026-12-08, #22 Check a change takes PowerFlex SDS, protection domain, pool and gateway steps: a PowerFlex
   verdict per step, lose access for two SDSs of one domain in one step or one window, "wait for the rebuild"
   between steps on one domain.
+- 2026-12-08, PR 77 production hardening (also #16 missing objects for MDS and PowerFlex, #17 `retries: 0`, kuparashit API source, AD lockout guard): version matrix (docs/versions.md), risks and fixes
+  (docs/production-risks.md), auth/TLS, timeouts, partial outages, clock skew, upgrades.
 
 - 2026-12-08, team batch: PowerFlex SDS, protection domain, pool and gateway impact (#6, schema 12);
   audit round 3 (NetApp shrink needs snapshot data, delete check needs OpenShift read, "no VM homed here",
@@ -100,3 +103,5 @@ Kept short. Answered ones move into the docs.
 1. Real storage group naming pattern (for capacity owners, docs/capacity.md).
 
 Answered 2026-12-08: no PowerFlex replication on site (unmapped volumes are safe again). AD admin group, VictoriaMetrics URL and Harvest are entered in Settings on site.
+Nodes run RHEL (SELinux assumed enforcing). AD locks an account after 5 wrong passwords. kuparashit renames the old
+export, writes a new file and deletes files older than a week.
