@@ -162,6 +162,18 @@ second, and open the next; VM and device pages favour the slow VMs. It prints
 p50/p95/p99/max per endpoint. Run the API with `SANSET_PPROF=127.0.0.1:6062` to
 profile it under load (`go tool pprof http://127.0.0.1:6062/debug/pprof/profile?seconds=30`).
 
+## Counting calls per source (`-meter`)
+
+sansim counts every request each fake source serves: calls, sign-ins, the
+peak per minute and per second, the most in flight at once, status codes and
+calls per path. It serves them at `-meter` (default `127.0.0.1:19099`):
+
+    curl -s 127.0.0.1:19099/load            # per source
+    curl -s '127.0.0.1:19099/load?paths=1'  # with calls per path
+    curl -s -XPOST 127.0.0.1:19099/load/reset
+
+docs/source-load.md has the measured numbers at full scale.
+
 ## Partial outages (`-fault`)
 
 `-fault` takes a comma list. Each mode breaks one object of one source, so you
@@ -177,6 +189,7 @@ Modes are cheap and can be combined with `-day bad`.
 | `array-broken` | One PowerMax array (last array of `unisphere-2`) answers 500 on `/volumes`. | The other arrays of that Unisphere keep inventory and performance. The broken one keeps its last good inventory and is tried again next hour. |
 | `ucs-empty` | UCS domain `ucs-01` reports 0 vHBAs. | Keep `ucs-01`'s last good file until 3 reads in a row. A domain missing from `computeSystem` is kept the same way; its file is removed only after 3 reads in a row. |
 | `harvest-gap` | The first ONTAP cluster's Harvest exporter still answers but is not pushed into VictoriaMetrics. | The ONTAP inventory keeps that cluster's LUNs, marked stale with its old collected time (up to 7 days). Harvest queries look back 6 h. |
+| `throttle` | Every fake source allows 2 calls a second and answers 429 (`Retry-After: 1`) above that, like a rate-limited API. | The source's whole budget pauses and runs at half rate for 5 minutes (not only the retried call), so 429s stay few. See docs/source-load.md. |
 | `nxapi-reject` | The first switch stops a joined NX-API call at `show zoneset active` (alone, it answers 400). | Counters still flow. Inventory commands are re-run one by one: FLOGI and version are read, the old zones are kept. |
 
 A fresh install with a fault on (no last good yet) leaves only the broken

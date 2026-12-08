@@ -210,3 +210,29 @@ func TestCleanupContext(t *testing.T) {
 		t.Fatalf("deadline %v %v, want about %v", dl, ok, CleanupTimeout)
 	}
 }
+
+// A 429 or 503 slows every call to the source (the shared budget), not only
+// the retry of the call that got it; other errors do not.
+func TestBusyAnswerSlowsWholeSource(t *testing.T) {
+	for _, tc := range []struct {
+		code int
+		slow bool
+	}{{429, true}, {503, true}, {500, false}, {404, false}} {
+		t.Run(strconv.Itoa(tc.code), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Retry-After", "0")
+				w.WriteHeader(tc.code)
+			}))
+			defer srv.Close()
+			c, _ := New(Options{BaseURL: srv.URL, Retries: 0, Source: "test", Instance: "t1"})
+			_ = c.GetJSON(context.Background(), "/x", nil)
+			st := c.Budget().State()
+			if got := st.Slowed > 0; got != tc.slow {
+				t.Fatalf("slowed %v, want %v (%+v)", got, tc.slow, st)
+			}
+			if tc.slow && st.SlowedUntil.IsZero() {
+				t.Fatal("no slow window")
+			}
+		})
+	}
+}

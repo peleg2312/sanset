@@ -1,0 +1,99 @@
+# Load on the source systems
+
+SANset only reads from the systems it polls, and it must never be the thing that slows them down.
+This page lists every way SANset calls a source, the caps on each, what the vendors document,
+and what we measured with `sansim -meter` at full site scale (36,180 VMs, 2,540 ESXi, ~57k PowerMax
+devices, 12 MDS, 20 PowerFlex, 4 OpenShift clusters).
+
+## Every path that reaches a source
+
+| Path | Where it runs | How often | Shares the source's budget |
+|---|---|---|---|
+| Scheduled cycle | active collector only (Lease, one leader) | every 5 min (inventory hourly, UCS and OpenShift hourly) | yes |
+| Refill after a gap (Aria, Unisphere) | inside the same cycle, only with time left before the deadline, one step per cycle | when the gap checker finds a hole | yes |
+| Live reads from the UI (PowerMax device latency, MDS flow LUNs) | api pods forward to the active collector; it calls the source with the cycle's own client | when a person clicks | yes, plus the live-read allowance below |
+| Ask / AI / MCP | api pods; reads only SANset's own snapshot and metrics | per question | never calls a source |
+| Precompute / warm pass | api pods; VictoriaMetrics only | every few minutes | never calls a source |
+| `sanset probe` | run by hand | once | its own client, 1 session (one more Unisphere client while it runs) |
+| Settings "test" (metrics, sign-in) | api pods | per click | metrics and AD only |
+
+Standby collectors hold no source clients. Three api pods never multiply the calls: they all
+go through the one active collector.
+
+## Caps
+
+Per source (Settings > Sources shows them; grey numbers are defaults; each source can override):
+
+| Source | Sessions at once | Calls/s cap | Vendor figure |
+|---|---|---|---|
+| Unisphere | 1 | 10 | Dell: at most 5 REST clients and 50 GET/s per Unisphere server, shared by every tool |
+| Aria / vROps | 2 | 5 | Broadcom sizing: 50 concurrent calls per client, 300 per node; reuse the token |
+| MDS NX-API | 1 | 1 | Cisco: no rate published; keep pollers per switch under 3; reuse the nxapi_auth cookie |
+| PowerFlex gateway | 1 | 5 | not published; reuse the token |
+| OpenShift API | 1 | 5 | client-go default is 5/s, burst 10; a service account lands in APF `workload-low` |
+| UCS Central | 1 | 2 | UCS Manager: 32 web sessions per user; always log out |
+| kuparashit API | 1 | 1 | ours |
+
+On top of the per-source caps:
+
+- **Busy answers slow the whole source.** A 429 or 503 pauses every call to that source (the
+  `Retry-After` it gives, at least 2 s), then runs it at half rate for 5 minutes. Each further busy
+  answer in that time halves it again, down to 1/8. Before, only the call that got the 429 waited;
+  the other workers kept going.
+- **Retries:** 3 per call, exponential backoff with full jitter (0.5 s, 1 s, 2 s ... cap 30 s), or
+  the server's `Retry-After` (capped at 60 s). 4xx other than 429 is never retried.
+- **Circuit breaker:** after 3 failed cycles the source rests one interval, doubling to 30 min.
+- **Live reads:** at most 30 a minute per source (10 at once), whoever asks. A read past that
+  waits up to 8 s for its turn, else the UI says "holding back" with a Try again button. Identical
+  reads are shared and cached 30 s. After a source fails, live reads to it fail at once for 30 s.
+- **Schedules:** fixed offsets after each 5-minute boundary (Aria +30 s, Unisphere +60 s, PowerFlex
+  +90 s, OpenShift +120 s, UCS +150 s, kuparashit +180 s), plus a fixed 0-10 s jitter per source
+  name; MDS switches 25 s apart. A cycle never overlaps itself and stops at 60% of its interval.
+- **Your VictoriaMetrics and Harvest's database** (Settings > Metrics): each api pod runs at most
+  3 queries at once there (9 for 3 pods). VictoriaMetrics runs 2 x cores (max 16) at once and
+  queues the rest, so most of its slots stay free for your Grafana. The built-in VictoriaMetrics:
+  6 per pod.
+
+## Measured (sansim, full scale, cloud sandbox, Dec 8 2026)
+
+Calls per minute per source instance, averaged over 15-18 minutes after start (so the hourly
+inventory is included once). "Peak minute" is the busiest minute, the hourly inventory.
+
+| Source | Before | After | Peak minute | Steady 5-min cycle |
+|---|---|---|---|---|
+| Unisphere (each of 5) | 15.5 | 15.5 | 192 (hourly inventory) | 35 calls per 5 min |
+| Aria (each of 2) | 4.9 | 4.8 | 26 | ~20 calls per 5 min, incl. token acquire and release |
+| MDS (each of 12) | 0.5 | 0.5 | 5 | 4-5 per 5 min |
+| PowerFlex (each of 20) | 1.0 | 1.0 | 12 | 2 per 5 min, 1 sign-in in 18 min |
+| OpenShift (each of 4) | 0.8 | 0.8 | 14 | 0 (14 paged lists of 500, hourly) |
+| UCS Central | 0.3 | 0.3 | 5 | 0 (5 calls hourly, log in and out) |
+| kuparashit | 0.3 | 0.3 | 3 | 3 downloads per interval |
+
+A normal day was already light; the changes are for bad moments:
+
+| Bad moment | Before | After |
+|---|---|---|
+| Every source allows only 2 calls/s and answers 429 above it (`sansim -fault throttle`), 15 min | Unisphere 609 rejected calls, Aria 82, PowerFlex 100, OpenShift 24 | Unisphere 42, Aria 8, PowerFlex 40, OpenShift 8 |
+| 20 people each read live latency of 10 PowerMax devices on one Unisphere within a minute | 120 calls/min to that Unisphere | ~34 calls/min (79 answered at once or after a short wait, 121 asked to try again) |
+| Many people on pages that query your VictoriaMetrics | no cap per pod | at most 3 queries at once per pod |
+
+How to repeat it: docs/simulation.md ("Counting calls per source"). Start sansim with `-meter`,
+reset the counts after the collector starts, read `/load` after 15 minutes.
+
+## Not done, on purpose
+
+- OpenShift: an hourly paged LIST (limit 500) instead of a watch. 12,400 PVs is ~25 pages an hour
+  per cluster; a watch would hold a connection open all the time for little gain.
+- Aria: a token per cycle (acquire and release), not one kept for 6 hours. 12 sign-ins an hour per
+  Aria is far below the case Broadcom warns about (hundreds a minute), and nothing is left behind.
+
+## To check on site
+
+- `sanset probe` per source, then compare Settings > Sources "Used /min" with this page.
+- Ask the Unisphere admins how many other REST clients use each server (Dell's limit of 5 is
+  shared): SANset uses 1, plus 1 while `sanset probe` runs.
+- `sanset_source_busy_total` should stay at 0. If it grows, lower that source's calls/s in Settings.
+
+Metrics: `sanset_source_requests_total{source,instance}` (every call, incl. retries, sign-ins and
+live reads), `sanset_source_busy_total{source,instance}` (429/503 answers),
+`sanset_ondemand_refused_total{instance}`.

@@ -27,6 +27,13 @@ type SourceStatus struct {
 	Progress        *float64
 	FailuresHour    *float64
 	Version         string
+	// Load on the source (docs/source-load.md): its caps, and every call
+	// SANset made to it in the last hour (cycles, retries, sign-ins and
+	// on-demand reads), and how often it answered "busy" (429/503).
+	MaxSessions       int
+	MaxCallsPerSecond float64
+	CallsPerMinute    *float64 // last hour's average
+	BusyHour          *float64
 }
 
 type sourcesResp struct {
@@ -44,6 +51,8 @@ var pullSeries = map[string]string{
 	"lag":      "sanset_pull_lag_seconds",
 	"progress": "sanset_pull_progress_ratio",
 	"failures": "increase(sanset_pull_failures_total[1h])",
+	"requests": "increase(sanset_source_requests_total[1h])",
+	"busy":     "increase(sanset_source_busy_total[1h])",
 }
 
 func (s *Server) sources(w http.ResponseWriter, r *http.Request) {
@@ -62,7 +71,8 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) {
 func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	resp := &sourcesResp{Sources: []SourceStatus{}}
 	for _, src := range s.sourceList() {
-		resp.Sources = append(resp.Sources, SourceStatus{Name: src.Name, Type: src.Type, URL: src.URL, Interval: shortDur(src.Interval.Duration)})
+		resp.Sources = append(resp.Sources, SourceStatus{Name: src.Name, Type: src.Type, URL: src.URL, Interval: shortDur(src.Interval.Duration),
+			MaxSessions: src.Budget.MaxSessions, MaxCallsPerSecond: src.Budget.MaxCallsPerSecond})
 	}
 	if s.Metrics == nil {
 		resp.Error = "metrics store not configured"
@@ -74,7 +84,7 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	var errs []error
 	for k, m := range pullSeries {
 		q := fmt.Sprintf("max by (source, instance) (last_over_time(%s[1h]))", m)
-		if k == "failures" { // increase() is already a window
+		if strings.HasPrefix(m, "increase(") { // already a window
 			q = fmt.Sprintf("max by (source, instance) (%s)", m)
 		}
 		ser, err := s.Metrics.QueryRange(ctx, q, now, now, time.Minute)
@@ -130,6 +140,11 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 			st.LastSuccess = &t
 		}
 		st.Version = versions[k]
+		if v := get("requests"); v != nil {
+			perMin := *v / 60
+			st.CallsPerMinute = &perMin
+		}
+		st.BusyHour = get("busy")
 		interval := s.sourceInterval(st.Name)
 		if st.Interval == "on change" {
 			interval = 8 * time.Hour // rebuilds only when exports change: failing after a day of silence
@@ -251,7 +266,7 @@ func classify(st *SourceStatus, interval time.Duration, now time.Time) (string, 
 func SourceList(srcs []config.Source) []config.Source {
 	out := make([]config.Source, len(srcs))
 	for i, s := range srcs {
-		out[i] = config.Source{Name: s.Name, Type: s.Type, URL: s.URL, Interval: s.Interval}
+		out[i] = config.Source{Name: s.Name, Type: s.Type, URL: s.URL, Interval: s.Interval, Budget: config.Budget{MaxSessions: s.Budget.MaxSessions, MaxCallsPerSecond: s.Budget.MaxCallsPerSecond}}
 	}
 	return out
 }

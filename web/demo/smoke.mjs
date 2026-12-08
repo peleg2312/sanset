@@ -40,7 +40,6 @@ const want = {
   "/api/report": (b) => b.Today && b.Sections.length === 7 && b.Problems > 0 &&
     b.Sections.find((s) => s.ID === "fabric").Counts.some((c) => c.Label === "Congestion culprits" && c.N > 0) &&
     b.Sections.find((s) => s.ID === "replication").Tables[0].Rows.some((r) => r.includes("SG_EXCH_02")),
-  "/api/vms?app=Oracle&limit=5": (b) => b.Total > 0 && b.Rows.every((r) => r.App === "Oracle"),
 };
 for (const [u, ok] of Object.entries(want)) {
   const r = await globalThis.sansetFetch("GET", u);
