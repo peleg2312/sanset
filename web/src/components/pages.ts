@@ -65,7 +65,7 @@ export const sections: Section[] = [
   {
     title: "Change and maintenance",
     pages: [
-      { path: "/history", hub: "changes", label: "What changed", icon: "history", purpose: "Zoning, masking, login, firmware and ONTAP changes, by time.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
+      { path: "/history", hub: "changes", label: "What changed", icon: "history", purpose: "Zoning, masking, firmware and login changes, newest first.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/events", hub: "changes", label: "Events", icon: "events", purpose: "What hosts and switches logged: QUEUE FULL, dead paths, port-monitor trips, new log lines." },
       { path: "/rollouts", hub: "changes", label: "Rollouts", icon: "rollouts", purpose: "Is a new firmware or ESXi build bringing more faults than the old one? Stop or continue.", needs: ["VMware", "PowerMax", "PowerFlex", "MDS", "UCS"] },
       { path: "/change", hub: "plan", label: "Check a change", icon: "change", purpose: "Before a change: what it touches and the quietest window. After: what changed.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
