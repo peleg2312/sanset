@@ -94,7 +94,7 @@ func reportFixture() *reportIn {
 			{Check: topology.Check{ID: "zone_dup", Title: "Duplicate zone", Severity: "info"}, Ran: true}},
 		findings: []topology.Finding{
 			{Check: "zone_dup", Object: "z1", FirstSeen: "2026-11-01T00:00:00Z"},
-			{Check: "host_one_fabric", Object: "vc1/esx01", FirstSeen: "2026-12-07T03:00:00Z"},
+			{Check: "host_one_fabric", Object: "vc1/esx01", FirstSeen: "2026-12-07T03:00:00Z", Refs: []string{"host:vc1/esx01"}},
 			{Check: "host_one_fabric", Object: "vc1/esx02", FirstSeen: "2026-12-01T03:00:00Z"},
 			{Check: "zone_dup", Object: "ignored", FirstSeen: "2026-12-07T03:00:00Z"}},
 		ignores: []config.CheckIgnore{{Check: "zone_dup", Object: "ignored"}},
@@ -179,6 +179,21 @@ func TestBuildReport(t *testing.T) {
 	chk := repSection(r, "checks").Tables[0]
 	if chk.Rows[0][2] != "vc1/esx01" || !strings.Contains(chk.Rows[0][0], "new") || chk.Total != 3 {
 		t.Errorf("checks: new first, ignored left out: %+v", chk)
+	}
+	if chk.Links[0] != "/checks?open=host_one_fabric" || chk.ObjectLinks[0] != "/hosts/vc1/esx01" || chk.ObjectLinks[1] != "" {
+		t.Errorf("checks links: %v objects %v", chk.Links, chk.ObjectLinks)
+	}
+	for _, c := range []struct {
+		c    Cause
+		want string
+	}{
+		{Cause{Kind: "group", Array: "000197900412", Group: "SG_ORA_PROD"}, "/luns?group=000197900412%2FSG_ORA_PROD"},
+		{Cause{Kind: "director", Array: "000197900412"}, "/arrays/000197900412"},
+		{Cause{Kind: "fabric", Group: "slow-drain"}, "/congestion"},
+	} {
+		if tb, ok := causesTable(&Estate{Causes: []Cause{c.c}}); !ok || tb.Links[0] != c.want {
+			t.Errorf("cause %+v: links %v, want %s", c.c, tb.Links, c.want)
+		}
 	}
 	if fab := repSection(r, "fabric"); len(fab.Tables) != 4 || fab.Tables[0].Links[0] != "/hosts/vc1/esx07" {
 		t.Errorf("fabric tables: %+v", fab.Tables)
