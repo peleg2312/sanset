@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -500,7 +501,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			nextHost++
 			id := nextHost
 			hostID[kuparashit.Ref{VC: e.VC, Name: name}] = id
-			w.exec("INSERT INTO hosts(id,vc_id,name,cluster,fi,url,luns_sig) VALUES(?,?,?,?,?,?,?)", id, vcID, name, h.Cluster, h.FI, h.URL, sig(h.LUNs))
+			w.exec("INSERT INTO hosts(id,vc_id,name,cluster,fi,url,luns_sig) VALUES(?,?,?,?,?,?,?)", id, vcID, name, h.Cluster, h.FI, webURL(h.URL), sig(h.LUNs))
 			w.searchAt("host", ref(e.VC, name), name, strings.Join(append(append([]string{h.Cluster, h.FI}, h.PWWNs...), bareWWPNs(h.PWWNs)...), " "), e.VC)
 			st.Hosts++
 			for _, p := range h.PWWNs {
@@ -540,7 +541,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			nextDS++
 			dsID[kuparashit.Ref{VC: e.VC, Name: name}] = nextDS
 			w.exec("INSERT INTO datastores(id,vc_id,name,naa,ds_cluster,size_bytes,url,not_san) VALUES(?,?,?,?,?,?,?,?)",
-				nextDS, vcID, name, nullable(d.NAA), d.Cluster, int64(d.Size), d.URL, d.NotSAN)
+				nextDS, vcID, name, nullable(d.NAA), d.Cluster, int64(d.Size), webURL(d.URL), d.NotSAN)
 			text := d.Cluster
 			for _, n := range d.Devices() {
 				w.exec("INSERT OR IGNORE INTO ds_devices(naa,ds_id) VALUES(?,?)", n, nextDS)
@@ -573,7 +574,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 				cluster = e.ESX[v.Hostname].Cluster
 			}
 			w.exec("INSERT INTO vms(id,vc_id,name,host_id,datastore_id,url,cluster,host_name,ds_name,rdm_sig) VALUES(?,?,?,?,?,?,?,?,?,?)",
-				vmID, vcID, name, nullID(hid, okH), nullID(did, okD), v.URL, cluster, v.Hostname, v.Datastore, sig(v.NAAs))
+				vmID, vcID, name, nullID(hid, okH), nullID(did, okD), webURL(v.URL), cluster, v.Hostname, v.Datastore, sig(v.NAAs))
 			w.searchAt("vm", ref(e.VC, name), name, v.Hostname+" "+v.Datastore+" "+strings.Join(v.NAAs, " "), e.VC)
 			st.VMs++
 			for _, n := range v.NAAs {
@@ -1502,4 +1503,16 @@ func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 			w.exec("INSERT OR IGNORE INTO ucs_uplinks(domain,fi,port,state,wwpn) VALUES(?,?,?,?,?)", d.Domain, u.FI, u.Port, u.State, nullable(u.WWPN))
 		}
 	}
+}
+
+// webURL keeps a link from the exports ("Open in vCenter") only when it is
+// http(s): the UI puts it in an href, and a javascript: or data: link set by
+// whoever writes the exports would run in SANset's page.
+func webURL(s string) string {
+	s = strings.TrimSpace(s)
+	u, err := url.Parse(s)
+	if err != nil || (!strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http")) || u.Host == "" {
+		return ""
+	}
+	return s
 }
