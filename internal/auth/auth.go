@@ -288,7 +288,13 @@ type Session struct {
 	User    string `json:"u"`
 	Name    string `json:"n"`
 	Expires int64  `json:"e"`
-	Admin   bool   `json:"a,omitempty"` // may change settings
+	Admin   bool   `json:"a,omitempty"` // admin at sign-in; counts for AdminFor (see Handler.Session)
+	ID      string `json:"i,omitempty"` // random; sign-out revokes it on every replica
+	Issued  int64  `json:"t,omitempty"` // unix milliseconds
+
+	// AdminEnded: Admin was set at sign-in but no longer counts (AdminFor
+	// passed, or the sign-out list cannot be read). Not in the cookie.
+	AdminEnded string `json:"-"`
 }
 
 // Sessions signs and checks session cookies. The key file is read again
@@ -371,8 +377,9 @@ func (s *Sessions) Issue(user, name string) (string, time.Time) {
 
 // IssueRole is Issue for a user who may be an admin.
 func (s *Sessions) IssueRole(user, name string, admin bool) (string, time.Time) {
-	exp := s.now().Add(s.ttl)
-	b, _ := json.Marshal(Session{User: user, Name: name, Expires: exp.Unix(), Admin: admin})
+	now := s.now()
+	exp := now.Add(s.ttl)
+	b, _ := json.Marshal(Session{User: user, Name: name, Expires: exp.Unix(), Admin: admin, ID: NewSessionID(), Issued: now.UnixMilli()})
 	return base64.RawURLEncoding.EncodeToString(b) + "." + s.sign(b), exp
 }
 
@@ -407,6 +414,9 @@ type Handler struct {
 	MaxFailuresPerIP int
 	// AllowInsecureLogin takes passwords over plain HTTP (lab only).
 	AllowInsecureLogin bool
+	// Revoked is the sign-out list (revoke.go). Nil: one is made on first
+	// use, local to this replica. Set it before serving.
+	Revoked *Revocations
 
 	cmu      sync.RWMutex // guards the fields above after Configure
 	mu       sync.Mutex
@@ -711,8 +721,32 @@ func (t tries) set(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, c)
 }
 
-// Logout clears the cookie.
+func (h *Handler) revs() *Revocations {
+	h.cmu.RLock()
+	r := h.Revoked
+	h.cmu.RUnlock()
+	if r != nil {
+		return r
+	}
+	h.cmu.Lock()
+	defer h.cmu.Unlock()
+	if h.Revoked == nil {
+		h.Revoked = &Revocations{}
+	}
+	return h.Revoked
+}
+
+// Logout ends the session on every replica (its id goes on the sign-out
+// list) and clears the cookie.
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
+	if _, sessions := h.state(); sessions != nil {
+		if c, err := r.Cookie(CookieName); err == nil {
+			if s, ok := sessions.Parse(c.Value); ok && s.ID != "" {
+				h.revs().Revoke(r.Context(), s.ID, s.Expires)
+				slog.Info("signed out", "user", s.User)
+			}
+		}
+	}
 	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: secure(r), SameSite: http.SameSiteStrictMode})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -727,7 +761,25 @@ func (h *Handler) Session(r *http.Request) (*Session, bool) {
 	if err != nil {
 		return nil, false
 	}
-	return sessions.Parse(c.Value)
+	s, ok := sessions.Parse(c.Value)
+	if !ok {
+		return nil, false
+	}
+	rv := h.revs()
+	if rv.IsRevoked(s.ID) {
+		return nil, false
+	}
+	if s.Admin {
+		// Group membership is checked at sign-in only, so the admin flag
+		// counts for AdminFor; sessions from before session ids have none.
+		switch {
+		case s.Issued == 0 || sessions.now().Sub(time.UnixMilli(s.Issued)) >= AdminFor:
+			s.Admin, s.AdminEnded = false, "Settings rights last 15 minutes after sign-in. Sign out and sign in again to change settings."
+		case !rv.Fresh():
+			s.Admin, s.AdminEnded = false, "Settings cannot be changed now: this pod cannot read the sign-out list (Kubernetes API). Try again in a minute."
+		}
+	}
+	return s, true
 }
 
 // Me answers who is signed in.
