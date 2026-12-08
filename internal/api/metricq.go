@@ -548,3 +548,24 @@ func parseDur(s string) (time.Duration, error) {
 	}
 	return time.ParseDuration(s)
 }
+
+// thinChart keeps at most n points per series (every k-th), for answers
+// that go to a model rather than a chart.
+func thinChart(c *AskChart, n int) *AskChart {
+	out := *c
+	out.Series = make([]ChartSeries, len(c.Series))
+	for i, x := range c.Series {
+		k := (len(x.Points) + n - 1) / max(n, 1)
+		if k <= 1 {
+			out.Series[i] = x
+			continue
+		}
+		y := x
+		y.Points = nil
+		for j := 0; j < len(x.Points); j += k {
+			y.Points = append(y.Points, x.Points[j])
+		}
+		out.Series[i] = y
+	}
+	return &out
+}

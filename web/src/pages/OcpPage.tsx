@@ -34,7 +34,7 @@ const orders: [string, string][] = [
   ["-pods", "Most pods first"],
 ];
 
-const statKey = (r: PVRow): readonly ["group" | "pflex" | "ontap", string] | null =>
+export const pvStatRef = (r: PVRow): readonly ["group" | "pflex" | "ontap", string] | null =>
   r.PFVolume ? ["pflex", `${r.PFSystem}/${r.PFVolume}`] : r.Array && r.Group ? ["group", `${r.Array}/${r.Group}`] : r.ONTAPVolume ? ["ontap", r.ONTAPVolume] : null;
 
 // A Trident ontap-san PV: the NVMe namespace (or LUN) Harvest reports in its FlexVol.
@@ -58,7 +58,7 @@ function OntapDevice({ r, s }: { r: PVRow; s: RowStat }) {
 }
 
 function device(r: PVRow, s: RowStat) {
-  if (r.ONTAPVolume) return statKey(r)?.[0] === "ontap" ? <OntapDevice r={r} s={s} /> : <OntapAsk r={r} />;
+  if (r.ONTAPVolume) return pvStatRef(r)?.[0] === "ontap" ? <OntapDevice r={r} s={s} /> : <OntapAsk r={r} />;
   if (r.NASVolume) return <><span className="mono" title={r.NASVolume}>{r.NASVolume}</span><span className="sub">ONTAP FlexVol, NFS (no LUN)</span></>;
   if (r.PFVolume)
     return <>{r.NAA ? <a className="mono" href={href(`/luns/${enc(r.NAA)}`)}>{r.PFVolume}</a> : <span className="mono">{r.PFVolume}</span>}<span className="sub" title={`PowerFlex ${r.PFSystem}, pool ${r.PFPool}`}>PowerFlex {r.PFSystem}</span></>;
@@ -83,7 +83,7 @@ function tailAt(name: string) {
 }
 
 const col = createColumnHelper<PVRow>();
-const columns = [
+export const pvColumns = [
   col.accessor("Claim", {
     id: "claim", header: "Claim", size: 280, cell: (c) => {
       const r = c.row.original;
@@ -93,8 +93,8 @@ const columns = [
       return <><b className="st-mid" title={r.Claim || r.PV}>{!name ? <span className="muted">no claim</span> : cut > 0 ? <><span>{name.slice(0, cut)}</span><span>{name.slice(cut)}</span></> : <span>{name}</span>}</b><span className="sub">{r.Namespace ? `${r.Namespace}, ` : ""}{r.Cluster}</span></>;
     },
   }),
-  col.display({ id: "lat", header: "Write latency", size: 118, meta: { num: true }, cell: (c) => (statKey(c.row.original) ? <StatWrite s={rowStat(c)} /> : <span className="muted">–</span>) }),
-  col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => (statKey(c.row.original) ? <StatLine s={rowStat(c)} /> : null) }),
+  col.display({ id: "lat", header: "Write latency", size: 118, meta: { num: true }, cell: (c) => (pvStatRef(c.row.original) ? <StatWrite s={rowStat(c)} /> : <span className="muted">–</span>) }),
+  col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => (pvStatRef(c.row.original) ? <StatLine s={rowStat(c)} /> : null) }),
   col.display({ id: "dev", header: "LUN", size: 170, cell: (c) => device(c.row.original, rowStat(c)) }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => <span title={c.row.original.StorageClass ? `Storage class ${c.row.original.StorageClass}` : undefined}>{bytes(c.getValue()) || <span className="muted">–</span>}</span> }),
   col.accessor("Pods", { id: "pods", header: "Used by", size: 150, cell: (c) => phase(c.row.original) }),
@@ -102,7 +102,7 @@ const columns = [
 // Under 1280 px the namespace list takes room beside the table: no 24 h line, and the long text columns
 // give way so Size and the latency header stay whole.
 const narrowSize: Record<string, number> = { claim: 200, lat: 118, dev: 140, size: 84, pods: 118 };
-const narrowColumns = columns.filter((c: { id?: string }) => c.id !== "spark").map((c: { id?: string }) => ({ ...c, size: narrowSize[c.id ?? ""] })) as never[];
+const narrowColumns = pvColumns.filter((c: { id?: string }) => c.id !== "spark").map((c: { id?: string }) => ({ ...c, size: narrowSize[c.id ?? ""] })) as never[];
 
 function Bar({ c }: { c: OCPCluster }) {
   const total = c.SizeBytes || 1;
@@ -245,7 +245,7 @@ export function OcpPage() {
           <PagedTable<PVRow>
             queryKey={["ocp-pvs", q, cluster, ns, backend, cls, hl, sort]}
             url={url}
-            columns={isWide ? columns : narrowColumns}
+            columns={isWide ? pvColumns : narrowColumns}
             sort={sort}
             onSort={(v) => set("sort", v === "-lat" ? "" : v)}
             sortable={{ claim: "claim", lat: "-lat", size: "-size", pods: "-pods" }}
@@ -255,7 +255,7 @@ export function OcpPage() {
             rowHeight={46}
             fit
             uniform
-            stats={statKey}
+            stats={pvStatRef}
           />
         </section>
       </div>

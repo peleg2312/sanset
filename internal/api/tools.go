@@ -417,11 +417,14 @@ var toolList = []Tool{
 		Schema: obj(map[string]any{
 			"query": pStr("name filter"), "vcenter": pStr("vCenter"), "cluster": pStr("compute cluster"), "host": pStr("ESXi host"),
 			"has_rdm": pBool("only VMs with RDMs"), "problems": pBool("only VMs with problems"),
-			"sort": pEnum("order", "name", "-lat", "-rlat", "-iops"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
+			"array":       pStr("only VMs with a path to a LUN on this PowerMax array serial, NetApp cluster or PowerFlex system"),
+			"min_latency": map[string]any{"type": "number", "description": "only VMs whose write latency now (15-minute average) is at least this many ms"},
+			"sort":        pEnum("order", "name", "-lat", "-rlat", "-iops"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
 		}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			q := pageArgs(a, 25)
-			for k, p := range map[string]string{"query": "q", "vcenter": "vc", "cluster": "cluster", "host": "host"} {
+			q.Set("minlat", a.str("min_latency"))
+			for k, p := range map[string]string{"query": "q", "vcenter": "vc", "cluster": "cluster", "host": "host", "array": "array"} {
 				q.Set(p, a.str(k))
 			}
 			setFlag(q, "rdm", a.flag("has_rdm"))
@@ -457,14 +460,15 @@ var toolList = []Tool{
 	{
 		Name: "list_luns", Title: "List LUNs",
 		Uses: []string{config.TypeUnisphere},
-		Description: "Page through LUNs and devices. kind: datastore, rdm, orphan, stale_rdm, conflict, openshift. slow=true lists devices in " +
-			"storage groups slow now, slowest first.",
+		Description: "Page through LUNs and devices. kind: datastore, rdm, unused, no_host, orphan (unused or no_host: no VM, datastore or PV uses it), " +
+			"stale_rdm, conflict, openshift. slow=true lists devices in storage groups slow now, slowest first. min_gb keeps LUNs of at least that size.",
 		Schema: obj(map[string]any{
 			"query": pStr("NAA, device id, storage group, array, datastore or NetApp/PowerFlex volume filter"), "kind": pStr("LUN kind"), "array": pStr("PowerMax array serial, NetApp cluster or PowerFlex system"),
 			"group":    pStr("one PowerMax storage group as array/group (names repeat across arrays)"),
 			"pfvolume": pStr("one PowerFlex volume as system/volume (names repeat across systems)"),
 			"slow":     pBool("only devices in slow storage groups"), "sort": pStr("order, e.g. -size"),
-			"limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
+			"min_gb": map[string]any{"type": "number", "description": "only LUNs of at least this many GiB (1 TB = 1024)"},
+			"limit":  pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
 		}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			q := pageArgs(a, 25)
@@ -473,6 +477,7 @@ var toolList = []Tool{
 			q.Set("array", a.str("array"))
 			q.Set("group", a.str("group"))
 			q.Set("pfvolume", a.str("pfvolume"))
+			q.Set("mingb", a.str("min_gb"))
 			setFlag(q, "slow", a.flag("slow"))
 			return s.get(ctx, "/api/luns", q)
 		},
@@ -649,6 +654,68 @@ var toolList = []Tool{
 				return nil, err
 			}
 			return textAnswer(b.Markdown()), nil
+		},
+	},
+	{
+		Name: "query_metrics", Title: "Query metrics (whitelisted)",
+		Description: "Run one MetricsQL query over SANset's metric catalogue (VM, PowerMax, PowerFlex, NetApp/Harvest, MDS, capacity and collector series) " +
+			"for the last range (1h to 30d). Only catalogue metrics, labels and read functions are accepted; at most 200 series match, the 8 highest are returned " +
+			"with max, last and up to 60 points each. Call with no query to get the catalogue.",
+		Schema: obj(map[string]any{"query": pStr("MetricsQL, e.g. max by (array, id) (sanset_powermax_storage_group_write_response_time{id=\"SG_X\"})"),
+			"range": pStr("how far back: 1h to 30d, default 24h")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			if a.str("query") == "" {
+				return map[string]any{"Catalogue": metricCatalogue}, nil
+			}
+			rng, err := parseDur(a.str("range"))
+			if err != nil || rng <= 0 {
+				rng = 24 * time.Hour
+			}
+			c, err := s.runChart(ctx, "query", a.str("query"), rng)
+			if err != nil {
+				return nil, err
+			}
+			return thinChart(c, 60), nil
+		},
+	},
+	{
+		Name: "draft_alert", Title: "Draft an alert rule and backtest it",
+		Description: "Draft a Grafana/vmalert alert rule and replay it over the last 30 days: how often it would have fired, each firing with start, end and peak. " +
+			"Give a sentence (\"storage group write latency over 5 ms for 15 minutes\"), or a query over the metric catalogue with op, value and for. " +
+			"Returns the rule as Prometheus/vmalert YAML and Grafana provisioning YAML to copy; SANset writes nothing to Grafana.",
+		Schema: obj(map[string]any{
+			"sentence": pStr("the alert in plain words"),
+			"query":    pStr("or: MetricsQL over the catalogue, without the comparison"),
+			"op":       pEnum("fires when the query is", ">", "<"),
+			"value":    map[string]any{"type": "number", "description": "threshold"},
+			"for":      pStr("how long it must hold, default 15m"),
+			"name":     pStr("rule name"),
+			"days":     pInt("days to replay, default 30, at most 30"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			in := draftReq{Sentence: a.str("sentence"), Days: a.num("days", 30, 30)}
+			if a.str("query") != "" {
+				v, _ := a["value"].(float64)
+				in.Draft = &AlertDraft{Name: a.str("name"), Query: a.str("query"), Op: a.str("op"), Value: v, For: a.str("for"), Summary: a.str("name")}
+				if in.Draft.For == "" {
+					in.Draft.For = "15m"
+				}
+				if in.Draft.Name == "" {
+					in.Draft.Name = "SansetDraft"
+				}
+			}
+			out, err := s.draftAlert(ctx, in)
+			if err != nil {
+				var de draftErr
+				if errors.As(err, &de) {
+					return nil, toolErr{de.msg}
+				}
+				return nil, err
+			}
+			if out.Backtest != nil && len(out.Backtest.Firings) > 20 {
+				out.Backtest.Firings, out.Backtest.Truncate = out.Backtest.Firings[:20], true
+			}
+			return out, nil
 		},
 	},
 	{
