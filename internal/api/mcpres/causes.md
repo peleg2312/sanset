@@ -1,0 +1,74 @@
+## Causes, in the order they are ruled in
+
+PowerMax and NetApp latency is measured inside the array, so fabric delay never
+shows in it: a slow array puts the cause in the array, and a slow VM with a
+normal array puts it in the fabric or the host.
+
+| Code | Cause | Rule |
+|---|---|---|
+| `pmax-io-limit` | Host I/O limit on a storage group | time over the limit warn or bad |
+| `pmax-fe-director` | Front-end director saturated (noisy neighbour named) | a group slow and a director bad |
+| `pmax-fe-port` | One front-end port past its limit | a group slow and a port bad, director fine |
+| `pmax-pool` | Array back end (pool) slow | a group slow and the SRP bad |
+| `pmax-write-pending` | Array cache near its write-pending limit: writes held back | the group's writes slow, its reads normal, write pending bad |
+| `pmax-srdf-sync` | SRDF/S (or Metro): each write waits for the remote array | the group's writes slow, its reads normal, SRDF/S write time bad |
+| `pmax-group-load` | The group's own workload grew | the group slow with IOPS 1.8× normal |
+| `pmax-group` | The group alone is slow: snapshots, one hot LUN | the group slow and nothing else; adds "large I/O" when its average I/O is 64 KB or more |
+| `pf-rebuild` | PowerFlex rebuilding after a failure | volume off normal, pool rebuild traffic bad |
+| `pf-degraded` | PowerFlex pool degraded, rebuild due | volume slow, unprotected data |
+| `pf-rebalance` | PowerFlex rebalancing | volume slow, rebalance traffic bad |
+| `pf-disk` | One slow disk in the pool | volume slow, a disk bad |
+| `pf-pool-load` | The pool's workload grew | volume slow, pool IOPS 1.8× |
+| `pf-sds-network` | Writes slow, reads normal: the SDS-to-SDS (mirror) network | volume writes slow, reads fine, nothing else |
+| `pf-volume` | Volume slow, pool and disks fine: SDC-SDS network, SDS CPU, role switching | volume slow and nothing else |
+| `na-ems-space`, `na-ems-port`, `na-ems-lun`, `na-ems-aggregate`, `na-ems-disk` | ONTAP logged an EMS event on the LUN, its volume, aggregate or node: volume full, FC port or LIF down, LUN state change, aggregate fault, failed disk ([ems.md](ems.md)) | LUN slow, event error or worse, still active or cleared within the hour (checked before every other ONTAP rule) |
+| `na-fcp-port` | ONTAP FC target port out of command slots (queue full to the hosts) | LUN slow, port over its limit bad |
+| `na-misaligned` | Writes not aligned to 4 KB: read-modify-write | LUN slow, misaligned writes bad |
+| `na-throttle`, `na-qosmin`, `na-disk`, `na-suspend`, `na-nvlog`, `na-cluster`, `na-network`, `na-data`, `na-frontend`, `na-sync`, `na-cloud` | The ONTAP delay center taking most of the LUN's latency: QoS max, other volumes' QoS min, disks, consistency points, NVRAM mirroring, cluster interconnect, network (waiting on host or fabric), WAFL CPU, protocol CPU, SnapMirror Synchronous, FabricPool cloud tier | LUN slow, top delay center bad (`network` with a bad switch port on the path goes to the fabric rules) |
+| `na-node` | ONTAP node past its optimal point | LUN slow, node headroom bad |
+| `na-aggr` | ONTAP aggregate past its optimal point | LUN slow, aggregate headroom bad |
+| `na-indirect` | I/O to the node that does not own the LUN (ALUA paths) | LUN slow, partner I/O bad |
+| `na-lun-load` | The LUN's own workload grew | LUN slow, IOPS 1.8× |
+| `na-lun` | LUN slow, node and aggregate fine | LUN slow and nothing else |
+| `na-lun-nodetail` | LUN slow, Harvest has no delay centers for its volume | LUN slow, no WorkloadDetail data |
+| `fab-credit-loss` | Buffer credits lost on a switch port | any credit-loss recovery in 24 h |
+| `fab-overload` | Port near line rate, frames queue for credits | TxWait off and utilisation bad (or utilisation bad alone) |
+| `fab-slow-drain-host` | Slow drain toward the host (FI uplink, HBAs) | TxWait off on a host-side port |
+| `fab-slow-drain-array` | Slow drain toward the array port | TxWait off on an array-side port |
+| `fab-crc` | Bit errors: bad optic or cable | CRC errors bad |
+| `fab-between` | Time lost between host and array that no port shows (ISLs) | flows: ECT minus DAL bad |
+| `pmax-few-devices` | A few devices slow while the group average is normal | flows: DAL bad, no group slow |
+| `host-psp-not-rr` | The host sends a PowerMax or NetApp LUN's I/O down one path (MRU or FIXED, not Round Robin) ([multipath.md](multipath.md)) | the VM slow, array and fabric fine, a LUN's path policy bad (kuparashit multipath records) |
+| `path-dead-events` | Paths to the VM's device dying, or the device all paths down / lost (ESXi syslog, docs/events.md) | a dead or lost path in the last hour, or APD/PDL/lost access in 24 h |
+| `host-queue-full` | The array answers QUEUE FULL (D:0x28) or BUSY: ESXi throttles the device's queue (ESXi syslog) | 10 or more in the last hour for one of the VM's devices on its host |
+| `host-wide` | Many VMs on the host slow, SAN clean: host HBA, driver, queues | other VMs on the host slow |
+| `host-peer-outlier` | The host stands out from the other hosts on the same storage (docs/outliers.md): its HBAs, driver or paths to that array | the host's VMs on a storage group at 3x the other hosts' median, over 5 ms |
+| `host-queue` | The VM queues more I/O than its virtual disks take | outstanding I/O warn or bad |
+| `host-cpu` | The VM waits for CPU | CPU ready warn or bad |
+| `host-guest` | Inside the host or guest, SAN clean | the VM slow and nothing above |
+
+"A group slow" means bad, or off normal and carrying at least half the VM's
+latency. A bad array-side fault (rebuild, slow disk, busy director, queue full)
+only needs the volume, LUN or group off normal: it is named even when it carries
+less. `host-wide` never says "the SAN is not" while a step is bad; it names that step. Steps that are off but are not the cause show "Off normal"; flows that
+point the same way as the verdict show "Agrees". When the VM has HBA paths that
+are not logged in or not zoned, the verdict says it has no redundancy.
+
+NetApp over FC uses the same MDS fabric as PowerMax, so every `fab-*` cause
+applies to NetApp paths too (the demo has `app-na-fab-slow-drain`, slow drain on
+the port facing an ONTAP LIF). ONTAP shows a fabric problem as time in its
+`network` delay center; when a switch port on the path is also off, the switch
+port is named instead.
+
+No QoS policy: ONTAP keeps a workload per volume (autovol) whether or not a QoS
+policy is set, and Harvest's WorkloadDetailVolume reads those, so every delay
+center works without QoS. Only `na-throttle` and `na-qosmin` need a policy.
+
+Sites with only PowerFlex or only NetApp: steps without data are left out. With
+no switch polled, an HBA without a login is shown as "switches not polled", not
+as a fault. PowerFlex goes over IP (SDC to SDS), so its disks have no fabric step.
+
+When the cause is in the array (`pmax-*` but the I/O limit, `pf-*`, `na-*`), the panel adds "Who is hurting"
+for the slowest group, volume or LUN on the path: self-inflicted or the neighbour that rose first
+(`Diagnosis.Contention`, docs/contention.md).
+
