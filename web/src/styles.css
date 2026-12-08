@@ -297,8 +297,7 @@ a.tm.crit:hover { box-shadow: inset 3px 0 0 var(--critical), inset 0 0 0 2px var
 .sp.off .fl, .sp.off .hot { animation-play-state: paused; }
 @keyframes sp-flow { from { transform: translateX(0); } to { transform: translateX(16px); } }
 .sp .lk-svg { cursor: pointer; text-decoration: underline; }
-main > * { animation: ss-rise .45s cubic-bezier(.2,.7,.2,1) both; }
-@keyframes ss-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+/* Pages show at once: no slide-in on route change (it held every page back 0.45 s). */
 .search.hero { max-width: none; flex: none; }
 .search.hero input { height: 46px; background: #fff; color: var(--ink); border: 1px solid #c9bcae; border-radius: 10px; font-size: 16px; padding: 0 14px; box-shadow: 0 1px 2px #1e1b2e0a; transition: border-color .15s, box-shadow .15s; }
 .search.hero input:hover { border-color: #a99c8d; }
@@ -466,8 +465,10 @@ table.fixed td { overflow-wrap: anywhere; }
 @keyframes ss-pop { from { opacity: 0; transform: translateY(-4px) scale(.99); } to { opacity: 1; transform: none; } }
 details[open] > :not(summary) { animation: ss-fade .2s ease-out both; }
 @keyframes ss-fade { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
-.skel { display: block; border-radius: 6px; background: linear-gradient(90deg, #f1e9df 25%, #f8f2ea 50%, #f1e9df 75%); background-size: 200% 100%; animation: ss-shimmer 1.2s linear infinite; min-height: 14px; }
-@keyframes ss-shimmer { to { background-position: -200% 0; } }
+.skel { display: block; border-radius: 6px; background: #f1e9df; animation: ss-pulse 1s ease-in-out infinite alternate; min-height: 14px; }
+/* Opacity only: Chrome runs it on the compositor, so placeholders cost no repaint per frame. */
+@keyframes ss-pulse { from { opacity: 1; } to { opacity: .55; } }
+.pt-more:not(.busy) .skel { animation: none; }
 .fadein { animation: ss-fade .25s ease-out both; }
 a.kpi:hover, button.kpi:hover { transform: translateY(-1px); }
 .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 60; background: var(--ink); color: #fff; padding: 9px 14px; border-radius: 9px; font-size: 14px; box-shadow: 0 10px 30px rgba(30,27,46,.25); animation: ss-toast .22s cubic-bezier(.2,.7,.2,1) both; }
