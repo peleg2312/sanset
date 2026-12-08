@@ -162,7 +162,9 @@ wt_ready() {
 		mkdir -p "$(dirname "$WT")"
 		git worktree prune
 		git worktree add -q --detach "$WT" origin/main || die "cannot make worktree $WT"
-		[ -n "${MERGE_WORKTREE:-}" ] || WT_OWNED=1
+		# Not owned: wt-train and wt-full are kept (build caches) and may be in
+		# use by the next lock or flock holder the moment this run exits; only
+		# --dry-run's throwaway tree is removed (it sets WT_OWNED itself).
 	fi
 	# reuse the caller's UI dependencies (npm ci takes a minute)
 	if [ ! -e "$WT/web/node_modules" ]; then
@@ -487,7 +489,9 @@ after() {
 }
 after_locked() {
 	local old=$1 new=$2 out rc
-	WT=$CACHE/wt-full WT_OWNED=0
+	# local: a queue-mode run drives its next train after this, and that must
+	# not happen in wt-full, where the next flock holder runs its full tier
+	local WT=$CACHE/wt-full WT_OWNED=0
 	wt_ready
 	in_wt git checkout -q --detach "$new" && in_wt git clean -qfd -e web/node_modules
 	[ -x "$WT/scripts/check.sh" ] || { say "no scripts/check.sh on main yet: run the full CI steps by hand"; return 0; }
