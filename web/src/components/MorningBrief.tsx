@@ -30,11 +30,12 @@ function Row({ it, time }: { it: BriefItem; time?: "span" | "at" }) {
 
 // Lines are one row each (the whole text on hover), except What broke, which keeps two: on a 1280 x 720
 // laptop the brief was taller than the screen and pushed the open problems out of sight.
-function Part({ title, items, empty, time, more, link, linkText, two }: { title: string; items: BriefItem[]; empty: string; time?: "span" | "at"; more?: number; link?: string; linkText?: string; two?: boolean }) {
+function Part({ title, items, empty, time, more, link, linkText, two, note }: { title: string; items: BriefItem[]; empty: string; time?: "span" | "at"; more?: number; link?: string; linkText?: string; two?: boolean; note?: string }) {
   return (
     <div className={`br-part${two ? " two" : ""}`}>
       <h3>{title}{more != null && more > 0 && <span className="note"> {num(more)}</span>}</h3>
       {items.length === 0 ? <p className="br-calm">{empty}</p> : <ul>{items.map((it, i) => <Row key={i} it={it} time={time} />)}</ul>}
+      {note && <p className="note">{note}</p>}
       {link && more != null && more > items.length && <Link className="br-more" to={link}>{linkText ?? `All ${num(more)}`}</Link>}
     </div>
   );
@@ -47,11 +48,13 @@ const brokeN = (b: Brief) => Math.max(b.BrokeN ?? 0, (b.Broke ?? []).filter((x) 
  * The brief's parts side by side. Calm parts ("Nothing broke.", "No pool fills within 30 days.") are one line
  * together under the grid, not a grid cell each: an empty cell is as tall as the busy one next to it.
  */
+type BriefPart = [string, BriefItem[], string, Omit<Parameters<typeof Part>[0], "title" | "items" | "empty">?];
+
 function BriefGrid({ b }: { b: Brief }) {
-  const parts: [string, BriefItem[], string, Omit<Parameters<typeof Part>[0], "title" | "items" | "empty">?][] = [
+  const parts: BriefPart[] = [
     ["What broke", (b.Broke ?? []).slice(0, ROWS), "Nothing broke.", { time: "span", more: brokeN(b), link: "/#problems", linkText: "All open problems", two: true }],
     ["Stale sources", b.Stale ?? [], "Every source answered.", { time: "span", more: b.Stale?.length, link: "/sources" }],
-    ...(b.NoRunway ? [] : [["Full within 30 days", b.Runway ?? [], "No pool fills within 30 days."] as [string, BriefItem[], string]]),
+    ...(b.NoRunway ? [] : [["Full within 30 days", b.Runway ?? [], "No pool fills within 30 days.", { note: b.RunwayNote }] as BriefPart]),
     ["Sudden growth (3 h)", b.Surges ?? [], "", { link: "/capacity" }],
     ["Ending within 30 days", b.Expiring ?? [], ""],
     ["New findings", b.Checks ?? [], "No new findings.", { more: b.ChecksN, link: "/checks" }],
@@ -59,8 +62,9 @@ function BriefGrid({ b }: { b: Brief }) {
     ["ONTAP events", b.Events ?? [], "", { time: "span", more: b.EventsN, link: "/history?kind=ems" }],
     ["From the logs", b.Logs ?? [], "", { time: "at", link: "/events" }],
   ];
-  const busy = parts.filter(([, items]) => items.length > 0);
-  const calm = parts.filter(([, items, empty]) => items.length === 0 && empty).map(([, , empty]) => empty);
+  // A part with a note (why the runway is not known) keeps its cell, so the note is not lost.
+  const busy = parts.filter(([, items, , o]) => items.length > 0 || o?.note);
+  const calm = parts.filter(([, items, empty, o]) => items.length === 0 && !o?.note && empty).map(([, , empty]) => empty);
   return (
     <>
       {busy.length > 0 && <div className="br-grid">{busy.map(([title, items, empty, o]) => <Part key={title} title={title} items={items.slice(0, ROWS)} empty={empty} more={o?.more ?? items.length} {...o} />)}</div>}

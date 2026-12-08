@@ -220,7 +220,9 @@ export function Home() {
   const ins = useQuery({ queryKey: ["insights"], queryFn: ({ signal }) => api<Insights>("/api/insights", signal), retry: false, refetchInterval: 120_000 });
   const chg = useQuery({ queryKey: ["changes", "home"], queryFn: ({ signal }) => api<ChangePage>("/api/changes?since=24h&limit=6", signal), retry: false, refetchInterval: 300_000 });
   const crit = useQuery({ queryKey: ["problems"], queryFn: ({ signal }) => api<ProblemsResp>("/api/problems", signal), retry: false, refetchInterval: 60_000 });
-  const cap = useQuery({ queryKey: ["capacity", "30d"], queryFn: ({ signal }) => api<Capacity>("/api/capacity?window=30d", signal), retry: false });
+  // The same 90-day trend as the Capacity page (its default), the report, the brief and the Grafana runway,
+  // so a pool's "days" here is the number its link opens.
+  const cap = useQuery({ queryKey: ["capacity", "90d"], queryFn: ({ signal }) => api<Capacity>("/api/capacity?window=90d", signal), retry: false });
   const exp = useQuery({ queryKey: ["expiries"], queryFn: ({ signal }) => api<Expiries>("/api/expiries", signal), retry: false, refetchInterval: 600_000 });
   const tri = useQuery({ queryKey: ["triage"], queryFn: ({ signal }) => api<TriageResp>("/api/triage", signal), retry: false });
   // The header's "open problems" link is /#problems: scroll there once the panel is drawn.
@@ -458,7 +460,7 @@ export function Home() {
       {/* Space and topology risks: two short lists in one quiet panel, below the live problems. */}
       <div className="pn hm-pair">
         {arr && <section className="hm-half" aria-labelledby="h-space">
-          <div className="ph"><h2 id="h-space">Running out of space</h2><span className="note">Full now, then 30-day trend</span></div>
+          <div className="ph"><h2 id="h-space">Running out of space</h2><span className="note">Full now, then 90-day trend</span></div>
           {pools.length === 0 ? (cap.isPending ? <LoadingRows what="pools" /> : <div className="empty">No pool is full or growing toward full.</div>) : (
             <>
               <ul className="hm-rows">
