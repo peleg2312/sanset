@@ -615,7 +615,7 @@ func (e *Estate) MDS(i int) http.Handler {
 			}
 			switch strings.TrimSpace(cmd) {
 			case "show version":
-				body = map[string]any{"nxos_ver_str": "9.4(1)", "chassis_id": "MDS 9706",
+				body = map[string]any{"nxos_ver_str": e.switchVersion(i), "chassis_id": "MDS 9706",
 					"kern_uptm_days": 180 + 37*i, "kern_uptm_hrs": 5, "kern_uptm_mins": 12, "kern_uptm_secs": 40,
 					"rr_reason": "Reset due to upgrade", "rr_sys_ver": "9.3(2)"}
 			case "show interface":

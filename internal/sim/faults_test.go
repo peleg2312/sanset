@@ -91,3 +91,37 @@ func TestTruncateExport(t *testing.T) {
 		t.Error("cut file still parses")
 	}
 }
+
+// rollout: every other switch and the first cluster's hosts report the new
+// version; only those hosts' HBAs flap.
+func TestRolloutFault(t *testing.T) {
+	e := New(Small, 1)
+	if e.switchVersion(0) != simNXOS || e.kupExports()[e.Hosts[0].VC].ESX[e.Hosts[0].Name].Build != simESXi {
+		t.Fatal("versions changed without the fault")
+	}
+	if err := e.SetFaults(FaultRollout); err != nil {
+		t.Fatal(err)
+	}
+	if e.switchVersion(0) != simNXOSNew || e.switchVersion(1) != simNXOS {
+		t.Errorf("switch versions: %s %s", e.switchVersion(0), e.switchVersion(1))
+	}
+	x := e.kupExports()
+	newHosts, flaps := 0, map[bool]int{}
+	for _, h := range e.Hosts {
+		in := h.Cluster == e.Hosts[0].Cluster
+		if b := x[h.VC].ESX[h.Name].Build; (b == simESXiNew) != in {
+			t.Fatalf("host %s build %s", h.Name, b)
+		}
+		if in {
+			newHosts++
+		}
+		for now := int64(0); now < 3600; now += 300 {
+			if e.rolloutFlap(h.HBA[0], now) {
+				flaps[in]++
+			}
+		}
+	}
+	if newHosts == 0 || flaps[true] == 0 || flaps[false] != 0 {
+		t.Errorf("rollout hosts %d, flaps %v", newHosts, flaps)
+	}
+}

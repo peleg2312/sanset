@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // Scale sets the size of the estate. Full is the site (CLAUDE.md).
@@ -101,6 +102,8 @@ type Estate struct {
 	NetAppLUNs  []string        // serials of the ONTAP LUNs ESXi sees (Harvest serves them, harvest.go)
 	Bad         BadDay          // MakeBadDay (badday.go)
 	faults      map[string]bool // SetFaults (faults.go)
+	rollOnce    sync.Once       // rollHBAs is built once (faults.go)
+	rollHBAs    map[string]bool
 	// Clash: VMs that share their name with a VM in another vCenter (about
 	// 1%), keyed vc/name: true is the slow one of the pair, false the
 	// healthy one (Aria latency, whatever their storage group does).
@@ -528,6 +531,9 @@ type kupHost struct {
 	FI      string   `json:"fi"`
 	URL     string   `json:"url"`
 	VC      string   `json:"vc"`
+	// Build and HBADriver: the optional version fields (docs/rollouts.md).
+	Build     string `json:"build,omitempty"`
+	HBADriver string `json:"hba_driver,omitempty"`
 }
 
 type kupVM struct {
@@ -565,8 +571,13 @@ func (e *Estate) kupExports() map[string]*kupExport {
 		return out[vc]
 	}
 	for _, h := range e.Hosts {
+		build := simESXi
+		if e.rolloutHost(h) {
+			build = simESXiNew
+		}
 		get(h.VC).ESX[h.Name] = host{PWWNs: []string{h.HBA[0], h.HBA[1]}, LUNs: h.LUNs, Cluster: h.Cluster,
-			FI: fmt.Sprintf("ucs-%02d", h.UCSDomain+1), URL: "https://" + h.VC + "/host/" + h.Name, VC: h.VC}
+			FI: fmt.Sprintf("ucs-%02d", h.UCSDomain+1), URL: "https://" + h.VC + "/host/" + h.Name, VC: h.VC,
+			Build: build, HBADriver: simHBADriver}
 	}
 	for vc, dss := range e.DS {
 		for _, d := range dss {
