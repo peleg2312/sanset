@@ -792,12 +792,12 @@ mark.guard-miss { background: #fbf1dc; color: inherit; border-bottom: 1px dashed
 .btn:focus-visible { outline: none; border-color: var(--ink); box-shadow: var(--ctl-ring); }
 .inp::placeholder { color: #8d8497; }
 .inp:hover:not(:focus):not(:disabled) { border-color: #a99c8d; }
-.inp:disabled, select.sel:disabled { background-color: var(--sand-2); color: var(--muted); cursor: default; }
+.inp:disabled, select.sel:disabled { border-color: var(--line); background-color: var(--sand-2); color: var(--muted); cursor: default; }
 /* Native selects left in place: own chevron, no OS arrow. */
-select.sel { appearance: none; -webkit-appearance: none; padding: 0 30px 0 10px; cursor: pointer; text-overflow: ellipsis;
+select.sel { appearance: none; -webkit-appearance: none; border-color: var(--ctl-line); padding: 0 30px 0 10px; cursor: pointer; text-overflow: ellipsis;
   background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%23463c55' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 10px center; }
 select.sel:hover:not(:disabled) { border-color: var(--ink); }
-select.sel.xs { height: 28px; font-size: 12.5px; padding: 0 26px 0 8px; background-position: right 8px center; }
+select.sel.xs { border-radius: 7px; height: 28px; font-size: 12.5px; padding: 0 26px 0 8px; background-position: right 8px center; }
 /* Search inputs: a magnifier in front, the browser's own clear button replaced by a quiet one. */
 .inp.search { padding-left: 32px; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Ccircle cx='7' cy='7' r='4.6' fill='none' stroke='%236a6175' stroke-width='1.6'/%3E%3Cpath d='m10.5 10.5 3 3' stroke='%236a6175' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 10px center; }
 .inp[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; cursor: pointer; opacity: .55;
@@ -828,7 +828,7 @@ select.sel.xs { height: 28px; font-size: 12.5px; padding: 0 26px 0 8px; backgrou
 .ss-pop li[role="option"] { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 6px 10px 6px 8px; border-radius: 6px; cursor: pointer; }
 .ss-pop li.act { background: var(--line-2); }
 .ss-pop li[aria-selected="true"] { background: var(--sand-2); font-weight: 600; }
-.ss-pop li[aria-selected="true"].act { background: var(--line-2); }
+.ss-pop li[aria-selected="true"].act { background: var(--line-2); font-weight: 600; }
 .ss-tick { flex: none; color: var(--ink); visibility: hidden; }
 .ss-pop li[aria-selected="true"] .ss-tick { visibility: visible; }
 .ss-lab { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
