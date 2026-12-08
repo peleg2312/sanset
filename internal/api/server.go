@@ -176,6 +176,13 @@ func (s *Server) Handler() http.Handler {
 		return t.Host(r.Context(), r.PathValue("vc"), r.PathValue("name"))
 	}))
 	mux.HandleFunc("GET /api/luns", s.snap(s.listLUNs))
+	// ONTAP volumes with no LUN in the LUN list (NAS volumes): the LUN list
+	// of a NetApp cluster shows them under its table.
+	mux.HandleFunc("GET /api/ontap/volumes", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		q := r.URL.Query()
+		rows, total, err := t.ONTAPVolumesNoLUN(r.Context(), q.Get("cluster"), q.Get("q"), 100)
+		return list(rows, total), err
+	}))
 	mux.HandleFunc("GET /api/luns/{naa}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return s.lunDetail(r.Context(), t, r.PathValue("naa"))
 	}))

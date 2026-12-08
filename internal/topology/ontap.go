@@ -10,7 +10,9 @@ import (
 )
 
 // buildONTAP stores the ONTAP volumes and LUNs Harvest reports and links each
-// LUN to the device ESXi sees (naa.600a0980 + the hex of its serial).
+// LUN to the device ESXi sees (naa.600a0980 + the hex of its serial). A LUN
+// no ESXi host sees gets a LUN row of its own (kind no_host), so the LUN list
+// (?array=cluster) and the device page show it.
 func buildONTAP(w *writer, st *Stats, inv *ontap.Inventory, lunID map[string]int64) {
 	if inv == nil {
 		return
@@ -19,11 +21,21 @@ func buildONTAP(w *writer, st *Stats, inv *ontap.Inventory, lunID map[string]int
 		w.exec("INSERT OR IGNORE INTO ontap_volumes(cluster,svm,name,aggr,node,type,size_bytes) VALUES(?,?,?,?,?,?,?)",
 			v.Cluster, v.SVM, v.Name, nullable(v.Aggr), nullable(v.Node), nullable(v.Type), v.SizeBytes)
 	}
+	own := map[string]bool{} // rows added here: not seen by ESXi
 	for i, l := range inv.LUNs {
 		var lun any
-		if id, ok := lunID[l.NAA()]; ok && l.NAA() != "" {
+		naa := l.NAA()
+		if id, ok := lunID[naa]; ok && naa != "" {
 			lun = id
-			st.ONTAPLinked++
+			if !own[naa] {
+				st.ONTAPLinked++
+			}
+		} else if naa != "" {
+			id := int64(len(lunID) + 1)
+			lunID[naa], own[naa] = id, true
+			w.exec("INSERT INTO luns(id,naa,kind,rdm_no_hosts,host_count,datastore_count,rdm_vm_count) VALUES(?,?,?,0,0,0,0)", id, naa, KindNoHost)
+			st.LUNs++
+			lun = id
 		}
 		w.exec("INSERT OR IGNORE INTO ontap_luns(id,cluster,svm,volume,name,node,serial,size_bytes,lun_id) VALUES(?,?,?,?,?,?,?,?,?)",
 			int64(i+1), l.Cluster, l.SVM, l.Volume, l.Name, nullable(l.Node), nullable(l.SerialHex), l.SizeBytes, lun)
@@ -123,11 +135,6 @@ func portPage(sw, port string) string {
 	return "/fabric/" + url.PathEscape(sw) + "?" + url.Values{"port": {port}}.Encode()
 }
 
-// naSizing opens the NetApp volume sizes on the Reclaim page, filtered.
-func naSizing(q string) string {
-	return "/reclaim?" + url.Values{"na": {""}, "naq": {q}}.Encode() + "#netapp"
-}
-
 // searchRows adds the search rows of every SAN object beyond VMs, hosts,
 // datastores and PVCs: devices (by NAA and by array device id), storage
 // groups, arrays and clusters, switches and switch ports, array target
@@ -200,40 +207,20 @@ FROM wwpn_hop h WHERE NOT EXISTS (SELECT 1 FROM hbas b WHERE b.wwpn = h.wwpn) OR
 		}
 		w.searchAt("target", portPage(r[1], r[2]), r[0], strings.ReplaceAll(r[0], ":", "")+" "+r[3], strings.TrimPrefix(what+" · "+r[1]+" "+r[2], " · "))
 	}
-	// NetApp: clusters, SVMs, volumes and LUNs. Those with a device ESXi
-	// sees open the LUN list or page; the rest open the NetApp volume sizes.
-	esx := map[string]bool{} // cluster, cluster/svm, cluster/svm/volume with an ESXi device
-	for _, r := range w.read(`SELECT DISTINCT cluster, svm, volume FROM ontap_luns WHERE lun_id IS NOT NULL`, 3) {
-		esx[r[0]], esx[r[0]+"/"+r[1]], esx[r[0]+"/"+r[1]+"/"+r[2]] = true, true, true
-	}
-	pick := func(key, cluster, q string) string {
-		if esx[key] {
-			if q == "" {
-				return lunList("array", cluster)
-			}
-			return lunList("array", cluster, "q", q)
-		}
-		if q == "" {
-			q = cluster
-		}
-		return naSizing(q)
-	}
+	// NetApp: clusters, SVMs, volumes and LUNs. Every LUN with a serial has
+	// a LUN row (buildONTAP), so the hits open the LUN list of the cluster,
+	// filtered; a volume with no LUN shows there under "Volumes with no LUN".
 	for _, r := range w.read(`SELECT cluster FROM ontap_volumes UNION SELECT cluster FROM ontap_luns ORDER BY 1`, 1) {
-		w.searchAt("array", pick(r[0], r[0], ""), r[0], "ontap", "NetApp cluster")
+		w.searchAt("array", lunList("array", r[0]), r[0], "ontap", "NetApp cluster")
 	}
 	for _, r := range w.read(`SELECT cluster, svm FROM ontap_volumes UNION SELECT cluster, svm FROM ontap_luns ORDER BY 1, 2`, 2) {
-		w.searchAt("svm", pick(r[0]+"/"+r[1], r[0], r[1]+"/"), r[1], "", "NetApp "+r[0])
+		w.searchAt("svm", lunList("array", r[0], "q", r[1]+"/"), r[1], "", "NetApp "+r[0])
 	}
 	for _, r := range w.read(`SELECT cluster, svm, name, COALESCE(aggr,'') FROM ontap_volumes ORDER BY 1, 2, 3`, 4) {
-		k := r[0] + "/" + r[1] + "/" + r[2]
-		ref := pick(k, r[0], r[1]+"/"+r[2]+"/")
-		if !esx[k] {
-			ref = naSizing(r[2])
-		}
-		w.searchAt("ontap_volume", ref, r[2], r[3], "NetApp "+r[0]+" · "+r[1])
+		w.searchAt("ontap_volume", lunList("array", r[0], "q", r[1]+"/"+r[2]+"/"), r[2], r[3], "NetApp "+r[0]+" · "+r[1])
 	}
 	for _, r := range w.read(`SELECT o.cluster, o.svm, o.volume, o.name, COALESCE(o.serial,''), COALESCE(l.naa,'') FROM ontap_luns o LEFT JOIN luns l ON l.id = o.lun_id ORDER BY o.id`, 6) {
-		ref := naSizing(r[2])
+		ref := lunList("array", r[0], "q", r[1]+"/"+r[2]+"/")
 		if r[5] != "" {
 			ref = lunPage(r[5])
 		}
@@ -285,4 +272,33 @@ func (s *Snapshot) ONTAPClusters(ctx context.Context) ([]string, error) {
 		return nil
 	})
 	return out, err
+}
+
+// ONTAPVol is an ONTAP volume with no LUN in the LUN list: a NAS volume, or
+// one whose LUNs Harvest reports without a serial.
+type ONTAPVol struct {
+	Cluster, SVM, Name, Aggr, Type string
+	SizeBytes                      int64
+}
+
+// ONTAPVolumesNoLUN lists cluster's volumes with no LUN row, by SVM and name,
+// at most limit; q filters on "svm/volume/" (case-insensitive). total counts
+// every match.
+func (s *Snapshot) ONTAPVolumesNoLUN(ctx context.Context, cluster, q string, limit int) (out []ONTAPVol, total int, err error) {
+	const where = ` FROM ontap_volumes v WHERE v.cluster = ?1 AND lower(v.svm || '/' || v.name || '/') LIKE ?2 ESCAPE '\'
+  AND NOT EXISTS (SELECT 1 FROM ontap_luns o WHERE o.cluster = v.cluster AND o.svm = v.svm AND o.volume = v.name AND o.lun_id IS NOT NULL)`
+	like := "%" + likeEscape(strings.ToLower(strings.TrimSpace(q))) + "%"
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*)"+where, cluster, like).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	err = s.each(ctx, "SELECT v.cluster, v.svm, v.name, COALESCE(v.aggr,''), COALESCE(v.type,''), COALESCE(v.size_bytes,0)"+where+
+		" ORDER BY v.svm, v.name LIMIT ?3", func(rs *sql.Rows) error {
+		var v ONTAPVol
+		if err := rs.Scan(&v.Cluster, &v.SVM, &v.Name, &v.Aggr, &v.Type, &v.SizeBytes); err != nil {
+			return err
+		}
+		out = append(out, v)
+		return nil
+	}, cluster, like, limit)
+	return out, total, err
 }

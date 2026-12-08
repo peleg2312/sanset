@@ -215,7 +215,7 @@ func TestBuildAtScale(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("lun page: %v", time.Since(t0))
-	for _, f := range []LUNFilter{{Q: "SG_0042"}, {Q: "000120000003"}, {Q: "naa.60000970"}, {Array: "000120000003"}} {
+	for _, f := range []LUNFilter{{Q: "SG_0042"}, {Q: "000120000003"}, {Q: "naa.60000970"}, {Array: "000120000003"}, {Array: "ntap-07"}, {Array: "ntap-07", Q: "svm_san2/vol_san_0100/"}} {
 		t0 = time.Now()
 		if _, n, err := s.ListLUNs(ctx, f, Page{Limit: 50}); err != nil || n == 0 {
 			t.Fatalf("lun list %+v: %d %v", f, n, err)

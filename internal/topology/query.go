@@ -941,6 +941,12 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 				strings.Join(d.PowerMax.StorageGroups, ", ")))
 		}
 	}
+	if d.NetApp != nil && d.Kind == KindNoHost {
+		hold = append(hold, "No ESXi host sees it. SANset does not read ONTAP igroups, so another host may use it. Check on the cluster first.")
+	}
+	if d.PowerFlex != nil && len(d.PowerFlex.SDCs) == 0 && d.Hosts == 0 && d.Kind != "datastore" && d.Kind != "rdm" && d.Kind != "conflict" {
+		hold = append(hold, "Mapped to no SDC. "+pflexNotRead+" Check first.")
+	}
 	switch {
 	case d.Kind == "conflict":
 		c.Verdict, c.Reason = "do_not_delete", fmt.Sprintf("It backs datastore %s and is also mapped as an RDM to %d VMs.", strings.Join(d.DatastoreRefs, ", "), len(d.RDMVMRefs))

@@ -124,6 +124,13 @@ like a PowerMax device names its array, group and device. `luns.sys` and `luns.v
 PowerFlex system and the volume; `luns.q` is the text the LUN list's `q` matches (NAA, array, device ids and
 names, storage groups, datastores, volumes). `?array=` takes a PowerMax serial, NetApp cluster or PowerFlex system.
 
+**Devices no ESXi host sees (schema 11).** Every ONTAP LUN with a serial and every PowerFlex volume has a `luns`
+row, like a PowerMax device in no storage group: kind `no_host` when no ESXi host reports it. So
+`/luns?array=<cluster or system>` lists all of them, search hits open their page, and the delete check says
+"check first" (SANset reads no ONTAP igroups and no PowerFlex replication). A PV on such a PowerFlex volume
+links to it. ONTAP volumes with no LUN row (NAS) show as one line under the cluster's LUN list
+(`/api/ontap/volumes?cluster=&q=`).
+
 **Search.** One FTS5 row per VM, host, datastore, LUN, PowerMax device id, storage group, array or cluster,
 switch, switch port, PowerMax FA port, target WWPN, PowerFlex volume, NetApp SVM, volume and LUN, and PVC.
 NAAs are also indexed without `naa.`/`eui.` and WWPNs without colons. `place` says where the object lives
