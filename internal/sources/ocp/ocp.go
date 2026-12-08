@@ -46,7 +46,8 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		TLSServerName:      src.TLSServerName,
 		InsecureSkipVerify: src.InsecureSkipVerify,
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
-		Retries:            src.Budget.RetryCount(),
+		Source:             src.Type, Instance: src.Name,
+		Retries: src.Budget.RetryCount(),
 		Auth: func(r *http.Request) {
 			tok, _ := src.Password() // read per request: a rotated token is picked up
 			r.Header.Set("Authorization", "Bearer "+tok)

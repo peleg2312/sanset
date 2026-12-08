@@ -9,10 +9,10 @@ import { FilterInput } from "../components/FilterInput";
 import { StatIOPS, StatLine, StatRead, StatWrite, useStat } from "../components/Stats";
 import { href } from "../base";
 import { StaleNote } from "../components/Stale";
-import { AppSelect } from "../components/AppSelect";
 import { Purpose } from "../components/Purpose";
+import { has, usePresent, type Need } from "../components/present";
 
-type ArrayGroup = { Array: string; Group: string; Devices: number };
+type ArrayGroup = { Array: string; Group: string; Devices: number; OwnDevices: number };
 /** An ONTAP volume with no LUN in the list (NAS), from /api/ontap/volumes. */
 type OntapVol = { Cluster: string; SVM: string; Name: string; Aggr: string; Type: string; SizeBytes: number };
 
@@ -36,8 +36,17 @@ function usedBy(r: LUNRow) {
   if (r.Kind === "conflict") return <><span className="tag crit">datastore and RDM</span><span className="sub">{r.DatastoreNames}; {r.RDMNames}</span></>;
   if (r.Kind === "unused") return <><span className="warn">Unused</span><span className="sub">{num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it, no datastore or VM</span></>;
   if (r.Kind === "openshift") return <>OpenShift<span className="sub">PV, no datastore or RDM{r.Hosts ? `; ${num(r.Hosts)} ESXi host${r.Hosts === 1 ? " sees" : "s see"} it` : ""}</span></>;
-  if (r.Kind === "no_host") return <><span className="warn">No host</span><span className="sub">{r.Group ? `in ${r.Group}, no ESXi host or PV` : r.System ? "no ESXi host or PV" : "in no storage group, no host"}</span></>;
+  if (r.Kind === "no_host") return <NoHost r={r} />;
   return r.Kind;
+}
+
+// "No host" only where SANset reads the hosts: with no vCenter, who uses the LUN is not known.
+function NoHost({ r }: { r: LUNRow }) {
+  const pr = usePresent();
+  if (!has(pr, ["VMware"])) {
+    return <><span className="muted">Host not known</span><span className="sub">{r.Group ? `in ${r.Group}; ` : ""}no vCenter configured{has(pr, ["OpenShift"]) ? ", no PV" : ""}</span></>;
+  }
+  return <><span className="warn">No host</span><span className="sub">{r.Group ? `in ${r.Group}, no ESXi host or PV` : r.System ? "no ESXi host or PV" : "in no storage group, no host"}</span></>;
 }
 
 const col = createColumnHelper<LUNRow>();
@@ -53,7 +62,7 @@ const columns = [
     },
   }),
   col.accessor("Kind", { id: "kind", header: "Used by", size: 250, cell: (c) => usedBy(c.row.original) }),
-  col.accessor("Group", { id: "group", header: "Storage group", size: 170, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <a className="st-glink" href={href(`/luns?group=${enc(gkey(c.row.original))}`)} title="Only this group's LUNs">{c.getValue()}</a> : <>{c.getValue()}</>)}{c.row.original.App && groupCell(c, <a className="sub" href={href(`/apps${qs({ q: c.row.original.App })}`)}>{c.row.original.App}</a>)}</> }),
+  col.accessor("Group", { id: "group", header: "Storage group", size: 170, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <a className="st-glink" href={href(`/luns?group=${enc(gkey(c.row.original))}`)} title="Only this group's LUNs">{c.getValue()}</a> : <>{c.getValue()}</>)}</> }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => bytes(c.getValue()) || <span className="muted">–</span> }),
   col.display({ id: "lat", header: "Group write", size: 120, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatWrite s={rowStat(c)} />) : <span className="muted">–</span> }),
   col.display({ id: "rlat", header: "Group read", size: 95, meta: { num: true }, cell: (c) => gkey(c.row.original) ? groupCell(c, <StatRead s={rowStat(c)} />) : <span className="muted">–</span> }),
@@ -67,6 +76,8 @@ const narrowColumns = columns.filter((c: { id?: string }) => c.id !== "rlat" && 
 // Default sort: slowest storage group first, so the first screen shows the latency that matters.
 const DEF_SORT = "-lat";
 
+// A use only shows as a filter where the site has the source that finds it.
+const kindNeeds: Record<string, Need[]> = { datastore: ["VMware"], rdm: ["VMware"], conflict: ["VMware"], unused: ["VMware"], stale_rdm: ["VMware"], openshift: ["OpenShift"], no_host: ["PowerMax", "PowerFlex", "NetApp"] };
 const kinds: [string, string][] = [["datastore", "VMware datastore"], ["rdm", "VMware RDM"], ["conflict", "Datastore and RDM"], ["unused", "Unused"], ["stale_rdm", "Stale RDM"], ["openshift", "OpenShift"], ["no_host", "No host"]];
 
 export function LunList() {
@@ -82,7 +93,6 @@ export function LunList() {
   const sort = sp.get("sort") ?? DEF_SORT;
   const isWide = useWide();
   const q = sp.get("q") ?? "";
-  const app = sp.get("app") ?? "";
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
   // A NetApp cluster's volumes with no LUN (NAS): one line under the filters, so a volume search hit lands on it.
@@ -92,7 +102,7 @@ export function LunList() {
   const groups = useQuery({ queryKey: ["groups"], queryFn: ({ signal }) => api<ArrayGroup[]>("/api/groups", signal), retry: false });
   const arrays = useMemo(() => {
     const m = new Map<string, number>();
-    for (const g of groups.data ?? []) m.set(g.Array, (m.get(g.Array) ?? 0) + g.Devices);
+    for (const g of groups.data ?? []) m.set(g.Array, (m.get(g.Array) ?? 0) + g.OwnDevices); // each device once, also in cascaded groups
     return [...m].sort((a, b) => b[1] - a[1]);
   }, [groups.data]);
   const update = (kv: Record<string, string>) => {
@@ -105,7 +115,10 @@ export function LunList() {
   };
   const set = (k: string, v: string) => update({ [k]: v });
   const setSort = (v: string) => set("sort", v === DEF_SORT ? "" : v);
-  const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ q, kind, array, group, pfvolume, app, slow: slow ? "1" : "", sort, offset, limit })}`, [q, kind, array, group, pfvolume, app, slow, sort]);
+  // One set of list parameters for both the request and the cache key, so a filter can never change the
+  // rows asked for without changing the key (?pfvolume= once missed the key: its rows stayed after "remove").
+  const params = useMemo(() => ({ q, kind, array, group, pfvolume, slow: slow ? "1" : "", sort }), [q, kind, array, group, pfvolume, slow, sort]);
+  const url = useMemo(() => (offset: number, limit: number) => `/api/luns${qs({ ...params, offset, limit })}`, [params]);
   const s = sum.data?.Summary;
   const counts = s?.LUNsByKind ?? {};
   const slowGroups = est.data?.Groups ?? [];
@@ -113,7 +126,8 @@ export function LunList() {
     const dev = new Map((groups.data ?? []).map((x) => [`${x.Array}/${x.Group}`, x.Devices]));
     return slowGroups.reduce((n, g) => n + (dev.get(`${g.Array}/${g.Name}`) ?? 0), 0);
   }, [groups.data, slowGroups]);
-  const sorts: [string, string][] = [
+  const vmw = has(sum.data?.Present, ["VMware"]);
+  const sorts: [string, string][] = ([
     ["-lat", "Slowest group"],
     ["-iops", "Busiest group"],
     ["-size", "Largest"],
@@ -122,8 +136,8 @@ export function LunList() {
     ["naa", "NAA"],
     ["kind", "Used by"],
     ["group", "Storage group"],
-  ];
-  const active = !!(q || kind || array || slow || group || pfvolume || app);
+  ] as [string, string][]).filter(([k]) => vmw || (k !== "-vms" && k !== "-hosts")); // no vCenter: VM and host counts are not known
+  const active = !!(q || kind || array || slow || group || pfvolume);
   // A column header can sort the other way round than the select offers: name it, never show the default instead.
   const sortExact = sorts.some(([k]) => k === sort);
   const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1];
@@ -137,14 +151,13 @@ export function LunList() {
         <FilterInput className="inp mono st-q" aria-label="NAA, device, group, array or volume" value={q} placeholder="NAA, device, group or volume" onCommit={(v) => set("q", v)} />
         <select className="sel" aria-label="Used by" value={kind} onChange={(e) => set("kind", e.target.value)}>
           <option value="">All uses</option>
-          {kinds.map(([k, label]) => <option key={k} value={k}>{label} ({num(counts[k] ?? 0)})</option>)}
+          {kinds.filter(([k]) => k === kind || has(sum.data?.Present, kindNeeds[k])).map(([k, label]) => <option key={k} value={k}>{k === "no_host" && !vmw ? "Host not known" : label} ({num(counts[k] ?? 0)})</option>)}
         </select>
         <select className="sel" aria-label="Array" value={array} onChange={(e) => set("array", e.target.value)}>
           <option value="">All arrays</option>
           {arrays.map(([a, n]) => <option key={a} value={a}>{arrayLabel(a)} ({num(n)})</option>)}
           {array && !arrays.some(([a]) => a === array) && <option value={array}>{arrayLabel(array)}</option>}
         </select>
-        <AppSelect value={app} onChange={(v) => set("app", v)} count={(a) => a.LUNs} />
         <div className="seg" role="group" aria-label="Health">
           <button type="button" aria-pressed={!slow} onClick={() => set("slow", "")}>All</button>
           <button type="button" aria-pressed={slow} onClick={() => update({ slow: "1", group: "" })}>
@@ -180,7 +193,7 @@ export function LunList() {
 
       <section className="pn pb st-1l">
         <PagedTable<LUNRow>
-          queryKey={["luns", q, kind, array, group, app, slow, sort]}
+          queryKey={["luns", params]}
           url={url}
           columns={isWide ? columns : narrowColumns}
           sort={sort}

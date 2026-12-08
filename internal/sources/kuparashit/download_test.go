@@ -1,6 +1,7 @@
 package kuparashit
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
 func TestParseDownloadShapes(t *testing.T) {
@@ -205,5 +207,120 @@ func TestWriteFileAtomicLeavesNoTemp(t *testing.T) {
 	ents, _ := os.ReadDir(dir)
 	if len(ents) != 1 {
 		t.Errorf("%d entries", len(ents))
+	}
+}
+
+// TestWindowsText: exports from Windows tools carry a BOM (UTF-8) or are
+// UTF-16; Hebrew VM names must come through unchanged.
+func TestWindowsText(t *testing.T) {
+	body := `[{"vc":"vc-1","name":"שרת-דואר 01","hostname":"esx1"}]`
+	utf16le := func(s string, be bool) []byte {
+		out := []byte{0xFF, 0xFE}
+		if be {
+			out = []byte{0xFE, 0xFF}
+		}
+		for _, r := range utf16.Encode([]rune(s)) {
+			if be {
+				out = append(out, byte(r>>8), byte(r))
+			} else {
+				out = append(out, byte(r), byte(r>>8))
+			}
+		}
+		return out
+	}
+	for name, b := range map[string][]byte{
+		"plain":     []byte(body),
+		"utf-8 bom": append([]byte{0xEF, 0xBB, 0xBF}, body...),
+		"utf-16le":  utf16le(body, false),
+		"utf-16be":  utf16le(body, true),
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, err := ParseDownload(KindVM, bytes.NewReader(b))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := d.Items["vc-1"]["שרת-דואר 01"]; !ok {
+				t.Errorf("items %v", d.Items)
+			}
+		})
+	}
+	file := `{"vc":"vc-1","vms":{"שרת":{"hostname":"esx1"}}}`
+	for name, b := range map[string][]byte{
+		"utf-8 bom": append([]byte{0xEF, 0xBB, 0xBF}, file...),
+		"utf-16le":  utf16le(file, false),
+	} {
+		e, err := Parse(b, "x")
+		if err != nil || e.VC != "vc-1" || e.VMs["שרת"].Hostname != "esx1" {
+			t.Errorf("file %s: %v %+v", name, err, e)
+		}
+	}
+}
+
+// TestPagingNoticed: an answer that is one page of many is never taken
+// for the whole download.
+func TestPagingNoticed(t *testing.T) {
+	tests := []struct {
+		name, body, next, why string
+	}{
+		{"no paging", `{"data":[{"vc":"v","name":"a"}],"count":1}`, "", ""},
+		{"total reached", `{"data":[{"vc":"v","name":"a"},{"vc":"v","name":"b"}],"total":2}`, "", ""},
+		{"total not reached", `{"data":[{"vc":"v","name":"a"}],"total":36180}`, "", "1 of the 36180"},
+		{"next link", `{"data":[{"vc":"v","name":"a"}],"next":"/vm?page=2"}`, "/vm?page=2", ""},
+		{"odata", `{"value":[{"vc":"v","name":"a"}],"@odata.nextLink":"https://k/vm?$skip=1"}`, "https://k/vm?$skip=1", ""},
+		{"links object", `{"links":{"next":{"href":"vm?page=2"}},"items":[{"vc":"v","name":"a"}]}`, "vm?page=2", ""},
+		{"meta pages", `{"meta":{"page":1,"total_pages":"4"},"data":[{"vc":"v","name":"a"}]}`, "", "4 pages"},
+		{"cursor", `{"data":[{"vc":"v","name":"a"}],"nextPageToken":"abc"}`, "", "pages"},
+		{"null next", `{"data":[{"vc":"v","name":"a"}],"next":null,"total":"1"}`, "", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d, err := ParseDownload(KindVM, strings.NewReader(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Next != tc.next {
+				t.Errorf("next %q, want %q", d.Next, tc.next)
+			}
+			why := d.Incomplete(1)
+			if tc.next == "" && (tc.why == "") != (why == "") || tc.why != "" && !strings.Contains(why, tc.why) {
+				t.Errorf("incomplete %q, want %q", why, tc.why)
+			}
+			if d.VCs()[0] != "v" || len(d.VCs()) != 1 {
+				t.Errorf("paging keys read as vCenters: %v", d.VCs())
+			}
+		})
+	}
+}
+
+// TestSplitVCCase: a vCenter spelled with other case in another download
+// is the same vCenter (its VMs must meet their hosts in one file).
+func TestSplitVCCase(t *testing.T) {
+	esx, _ := ParseDownload(KindESX, strings.NewReader(`[{"vc":"VC01.corp","name":"esx1"}]`))
+	vm, _ := ParseDownload(KindVM, strings.NewReader(`[{"vc":"vc01.corp","name":"vm1","hostname":"esx1"},{"vc":"vc01.corp ","name":"vm2"}]`))
+	ds, _ := ParseDownload(KindDS, strings.NewReader(`[{"vc":"Vc01.Corp","name":"ds1"}]`))
+	docs := Split(map[string]*Download{KindESX: esx, KindVM: vm, KindDS: ds})
+	if len(docs) != 1 {
+		t.Fatalf("%d files: %v", len(docs), docs)
+	}
+	e, err := Parse(docs["VC01.corp"], "x")
+	if err != nil || len(e.ESX) != 1 || len(e.VMs) != 2 || len(e.DS) != 1 {
+		t.Errorf("%v %+v", err, e)
+	}
+}
+
+func TestFileNameNeverShared(t *testing.T) {
+	seen := map[string]string{}
+	for _, vc := range []string{"vc01.corp.local", "vc 01", "vc_01", "מרכז-1", "מרכז-2", "צפון", "/", ".."} {
+		n := FileName(vc)
+		if o, ok := seen[n]; ok {
+			t.Errorf("%q and %q share %s", vc, o, n)
+		}
+		seen[n] = vc
+		if strings.ContainsAny(n, "/ ") || strings.HasPrefix(n, ".") {
+			t.Errorf("%q -> unsafe %q", vc, n)
+		}
+	}
+	if FileName("vc01.corp.local") != "vc01.corp.local.json" {
+		t.Errorf("plain name changed: %s", FileName("vc01.corp.local"))
 	}
 }

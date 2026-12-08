@@ -30,7 +30,9 @@ var Full = Scale{VCenters: 14, Hosts: 2540, VMs: 36180}
 // Estate is the generated inventory plus what the fake metrics need.
 type Estate struct {
 	Exports []*kuparashit.Export
-	Inputs  topology.Inputs
+	// DataDiskVC is the vCenter whose export lists every datastore of a VM.
+	DataDiskVC string
+	Inputs     topology.Inputs
 
 	VMs    []VMInfo
 	Groups []GroupInfo // PowerMax storage groups
@@ -521,6 +523,7 @@ func Build(sc Scale) *Estate {
 		ex.VMs["legacy-app01"] = kuparashit.VM{Hostname: host, Datastore: ds, NAAs: []string{"naa.60000970000197900412533030303030"}}
 		e.VMs = append(e.VMs, VMInfo{VC: ex.VC, Name: "legacy-app01", Base: 1.1, IOPS: 60})
 	}
+	e.DataDiskVC = dataDisks(e)
 	// ONTAP FC LIFs: two per fabric, logged in after every other port so the
 	// rest of the fabric keeps its ports and FCIDs.
 	for f := 0; f < 2; f++ {

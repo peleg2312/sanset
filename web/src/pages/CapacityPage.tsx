@@ -6,6 +6,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, arrayLabel, bytes, enc, num, qs, type Capacity, type Pool } from "../api";
 import { useUrlState } from "../components/urlState";
+import { hasPlatform, usePresent } from "../components/present";
 import { Failed, Loading } from "../components/Status";
 import { capViews, GroupsView, OwnersView } from "./CapacityBreakdown";
 import { StaleNote } from "../components/Stale";
@@ -125,16 +126,18 @@ function PoolChart({ p }: { p: Pool }) {
   );
 }
 
-type ArrayGroup = { Array: string; Group: string; Devices: number; Bytes: number };
+// Own*: each device counted once, in the biggest group it is in, so sums over an array are exact
+// (a device in a cascaded parent and its child counts in both groups' Devices and Bytes).
+type ArrayGroup = { Array: string; Group: string; Devices: number; Bytes: number; OwnDevices: number; OwnBytes: number };
 
 // Storage groups by allocated size on one PowerMax array: the top four, then the rest folded.
 function GroupBreakdown({ p, groups }: { p: Pool; groups: ArrayGroup[] }) {
   const gs = groups.filter((g) => g.Array === p.Array).sort((a, b) => b.Bytes - a.Bytes);
   if (!gs.length) return <div className="pb note">No storage groups known for this array yet.</div>;
-  const total = gs.reduce((s, g) => s + g.Bytes, 0);
+  const total = gs.reduce((s, g) => s + g.OwnBytes, 0);
   const top = gs.slice(0, 5);
   const rest = gs.slice(5);
-  const restB = rest.reduce((s, g) => s + g.Bytes, 0);
+  const restB = rest.reduce((s, g) => s + g.OwnBytes, 0);
   const free = Math.max(0, p.Total - p.Used);
   return (
     <div className="pb">
@@ -144,7 +147,7 @@ function GroupBreakdown({ p, groups }: { p: Pool; groups: ArrayGroup[] }) {
       </div>
       <ul className="st-grow" style={{ padding: 0 }}>
         {[...top.map((g) => ({ k: g.Group, label: g.Group, n: g.Bytes, d: g.Devices, to: `/luns?group=${enc(`${g.Array}/${g.Group}`)}` })),
-          ...(rest.length ? [{ k: "rest", label: `${rest.length} other storage groups`, n: restB, d: rest.reduce((x, g) => x + g.Devices, 0), to: `/luns?array=${enc(p.Array)}` }] : [])].map((r) => (
+          ...(rest.length ? [{ k: "rest", label: `${rest.length} other storage groups`, n: restB, d: rest.reduce((x, g) => x + g.OwnDevices, 0), to: `/luns?array=${enc(p.Array)}` }] : [])].map((r) => (
           <li key={r.k}>
             <span><Link to={r.to}>{r.label}</Link></span>
             <span className="dbar"><span className="dfill" style={{ width: `${Math.min(100, (r.n / (top[0]?.Bytes || 1)) * 100)}%`, background: "#463c55" }} /></span>
@@ -179,6 +182,7 @@ export function CapacityPage() {
 
 function PoolsView() {
   // The picked pool lives in the URL, so a shared link or Back shows the same forecast.
+  const present = usePresent();
   const [{ platform, window: win, warn, pool: pick }, set] = useUrlState({ platform: "", window: "90d", warn: 90, pool: "" });
   const setPick = (k: string) => set({ pool: k });
   const [all, setAll] = useState(false);
@@ -204,7 +208,7 @@ function PoolsView() {
           {under > 1 && <span className="note"> {under} pools under {warn} days.</span>}
         </p>
         <select className="sel st-push" style={fit} aria-label="Platform" value={platform} onChange={(e) => set({ platform: e.target.value, pool: "" })}>
-          {platforms.map(([v, l]) => <option key={v} value={v}>{v ? l : `All ${(q.data.Pools ?? []).length} pools`}</option>)}
+          {platforms.filter(([v]) => hasPlatform(present, v)).map(([v, l]) => <option key={v} value={v}>{v ? l : `All ${(q.data.Pools ?? []).length} pools`}</option>)}
         </select>
         <select className="sel" style={fit} aria-label="Forecast from" value={win} onChange={(e) => set({ window: e.target.value })}>
           {windows.map((w) => <option key={w} value={w}>Trend: {w.replace("d", " days")}</option>)}
@@ -216,7 +220,7 @@ function PoolsView() {
       <section className="pn">
         <div className="ph"><h2>Pools, soonest full first</h2><span className="note" title="Straight-line trend of daily highs. The bar spans 1 year.">Click a pool for its groups and forecast</span></div>
         {pools.length === 0 ? (
-          <div className="empty">No capacity data yet. PowerMax fills in hourly; PowerFlex and ONTAP within minutes.</div>
+          <div className="empty">No capacity data yet. {[hasPlatform(present, "powermax") && "PowerMax fills in hourly", hasPlatform(present, "powerflex") && "PowerFlex within minutes", hasPlatform(present, "ontap") && "ONTAP within minutes"].filter(Boolean).join("; ")}.</div>
         ) : (
           <div className="scroll">
             <table className="st-tbl">

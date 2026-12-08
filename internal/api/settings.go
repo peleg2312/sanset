@@ -136,7 +136,6 @@ type settingsResp struct {
 	Sources    []SourceSetting      `json:"sources"`
 	Owners     []config.OwnerRule   `json:"owners"`
 	Checks     []config.CheckIgnore `json:"checks"`
-	Apps       config.Apps          `json:"apps"`       // app rules and tag CSV
 	Thresholds config.Thresholds    `json:"thresholds"` // in effect
 	Defaults   config.Thresholds    `json:"defaults"`
 	AI         config.AIOverlay     `json:"ai"`
@@ -145,6 +144,7 @@ type settingsResp struct {
 	History    []config.Change      `json:"history"`
 	Metrics    metricsView          `json:"metrics"` // metrics database: deployed and planned
 	Auth       authView             `json:"auth"`    // sign-in
+	Brain      config.Brain         `json:"brain"`   // the team brain in GitLab (brain.go)
 	Error      string               `json:"error,omitempty"`
 }
 
@@ -215,17 +215,21 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 	if out.Owners == nil {
 		out.Owners = []config.OwnerRule{}
 	}
-	out.Apps = raw.API.Apps
-	if out.Apps.Rules == nil {
-		out.Apps.Rules = []config.AppRule{}
-	}
 	out.Checks = raw.API.CheckIgnores
 	if out.Checks == nil {
 		out.Checks = []config.CheckIgnore{}
 	}
 	out.Thresholds = eff.API.Thresholds
-	out.AI = config.AIOverlay{BaseURL: raw.API.AI.BaseURL, Model: raw.API.AI.Model, KeyHeader: raw.API.AI.KeyHeader}
+	out.AI = config.AIOverlay{BaseURL: raw.API.AI.BaseURL, Model: raw.API.AI.Model, KeyHeader: raw.API.AI.KeyHeader, Insecure: raw.API.AI.InsecureSkipVerify}
 	out.AIKey = raw.API.AI.KeyFile != ""
+	out.Brain = raw.Brain
+	out.Brain.Ref = firstNonEmpty(out.Brain.Ref, "main")
+	if out.Brain.Servers == nil {
+		out.Brain.Servers = []config.BrainServer{}
+	}
+	if out.Brain.Docs == nil {
+		out.Brain.Docs = []string{}
+	}
 	for i := len(ov.History) - 1; i >= 0; i-- {
 		out.History = append(out.History, ov.History[i])
 	}
@@ -441,19 +445,6 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 		}
 		ov.Owners = &in
 		return fmt.Sprintf("Owner rules: %d rule%s", len(in), plural(len(in))), nil
-	case "apps":
-		if reset {
-			if ov.Apps == nil {
-				return "", nil
-			}
-			ov.Apps = nil
-			return "App rules and tags back to config.yaml", nil
-		}
-		var in config.Apps
-		if err := dec(&in); err != nil {
-			return "", err
-		}
-		return setApps(ov, in, before.API.Apps)
 	case "checks":
 		if reset {
 			if ov.Checks == nil {
@@ -503,6 +494,8 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 		return what, nil
 	case "metrics":
 		return setMetricsSection(ov, v, reset)
+	case "brain":
+		return setBrainSection(ov, v, reset, before)
 	case "ai":
 		if reset {
 			if ov.AI == nil {
@@ -523,39 +516,13 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 			return "", errors.New("ai: key header must be x-api-key or bearer")
 		}
 		cur := before.API.AI
-		if in.BaseURL == cur.BaseURL && in.Model == cur.Model && in.KeyHeader == cur.KeyHeader {
+		if in.BaseURL == cur.BaseURL && in.Model == cur.Model && in.KeyHeader == cur.KeyHeader && in.Insecure == cur.InsecureSkipVerify {
 			return "", nil
 		}
 		ov.AI = &in
 		return "AI gateway: " + firstNonEmpty(in.BaseURL, "off") + ", model " + firstNonEmpty(in.Model, "default"), nil
 	}
 	return "", fmt.Errorf("unknown section %q", section)
-}
-
-// setApps stores app rules and tags; tags are re-written as clean CSV.
-func setApps(ov *config.Overlay, in, old config.Apps) (string, error) {
-	if in.Rules == nil {
-		in.Rules = []config.AppRule{}
-	}
-	if len(in.Rules) > config.MaxAppRules {
-		return "", fmt.Errorf("apps: at most %d rules", config.MaxAppRules)
-	}
-	for i := range in.Rules {
-		r := &in.Rules[i]
-		r.Kind, r.Match = config.AppKindAlias(r.Kind), strings.TrimSpace(r.Match)
-		r.App, r.Owner = strings.TrimSpace(r.App), strings.TrimSpace(r.Owner)
-	}
-	tags, err := config.ParseAppTags(in.Tags)
-	if err != nil {
-		return "", err
-	}
-	in.Tags = config.FormatAppTags(tags)
-	oldTags, _ := config.ParseAppTags(old.Tags)
-	if slices.Equal(in.Rules, old.Rules) && in.Tags == config.FormatAppTags(oldTags) {
-		return "", nil
-	}
-	ov.Apps = &in
-	return fmt.Sprintf("Apps: %d rule%s, %d tag%s", len(in.Rules), plural(len(in.Rules)), len(tags), plural(len(tags))), nil
 }
 
 func plural(n int) string {

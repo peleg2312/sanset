@@ -16,7 +16,39 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 
 | # | Item | Why |
 |---|---|---|
-| 19 | VMs with disks on a second datastore: export names only the home datastore | Impact can miss that device (needs per-disk datastores from kuparashit) |
+
+## Candidates (research 2026-12-08, waiting for Gilad to pick)
+
+Wide search of vendor AI (NetApp Console/DII, Dell AIOps/CloudIQ/Unisphere, Pure, HPE, Cisco, Broadcom, Virtana,
+IBM, Hitachi), commercial tools, open source and AI-ops research, then a verifier pass against sources and this repo.
+Full report with links, rejected ideas and unverified claims: [research/2026-12-08-shortlist.md](research/2026-12-08-shortlist.md)
+(raw agent notes in `research/raw/`). None of these is built. Effort: S days, M 1-2 weeks, L more.
+
+| # | Idea | What it does | Effort | Needs from Gilad |
+|---|---|---|---|---|
+| C1 | Investigation agent | Paste a ticket or "slow since Tuesday 02:00"; agent tests one cause per query, saves a page with evidence and ruled-out causes (Cisco AI Canvas, Datadog Bits, HolmesGPT) | M | Gateway token/concurrency limits |
+| C2 | AI guardrails + test harness | Every number in an AI answer must come from a tool result; sansim faults with known causes score the agent nightly | M | - |
+| C3 | Incident grouping by path | Alerts and off-normals sharing a path element become one incident with start/end/blast radius; Grafana inhibits per-VM alerts | M | Grafana contact point to SANset |
+| C4 | Ask returns tables | Question compiled to the list API's filter JSON (validated) or PromQL; real paged table, pin to a workspace (Dell AI Recommendations) | S-M | - |
+| C5 | Peer outliers + "what do slow VMs share" | One host of 40 on a device slow = host/path; slow set vs normal set over every path attribute | S-M | HBA driver/firmware in kuparashit |
+| C6 | Offline advisory / bug / end-of-life pack | Signed pack of advisories and release notes; LLM turns prose into version rules, matched to the estate | M | Who builds the pack outside |
+| C7 | Did the change do what the ticket said | After a window: plan vs topology diff vs metrics (partly done, unplanned, regressions) | S-M | - |
+| C8 | Incident memory + runbook drafts | Closed investigations matched by cause and path shape; "remember this" from Claude Code | M | OK for a SANset notes store |
+| C9 | Events: ONTAP EMS, then syslog into VictoriaLogs | Harvest EMS (S) now; MDS/ESXi/FI/PowerFlex syslog for SCSI sense codes per path and new log patterns | S / M | Syslog forwarding, one more pod |
+| C10 | Contention attribution per slowdown | Self-inflicted vs contention, top 5 correlated objects on the whole path, ordered by who moved first | M | - |
+| C11 | Seasonal anomaly detection | Hour-of-week normals, Z-score + floor, `sanset_anomaly_score` series, last-5-weeks overlay (Hitachi, DII) | S-M | - |
+| C12 | Application inference | LLM proposes apps tying SGs, VMs, datastores, volumes, namespaces; team confirms | M | DII annotation export if any |
+| C13 | Alerts in plain language, backtested | Sentence to MetricsQL rule; vmalert replay shows how often it would have fired | S-M | - |
+| C14 | ESXi multipath best-practice checks | Not Round Robin, IOPS limit 1000, wrong SATP, queue depth | S-M | kuparashit PSP/IOPS fields |
+| C15 | More read-only MCP servers + recipes | VictoriaMetrics, Grafana `--disable-write`, Kubernetes `--read-only`; SANset recipes as MCP prompts | S | Mirror images |
+| C16 | Bad-change detector | Firmware/driver rollouts: faults after vs before per object (Microsoft Gandalf) | M | - |
+| C17 | Plan gaps + quiet windows | Check a change also finds missing waits/rollback/clashes and suggests the quietest window | M | - |
+| C18 | Workload simulation | Move/scale/clone SGs, see projected load on arrays, ports, ISLs (Pure1 Meta) | M-L | - |
+| C19 | Ransomware signal | PowerMax per-SG reducible data jump + ONTAP ARP/AI state | M | ONTAP versions, ARP licence |
+| C20 | Capacity surge + PVC fullness | Hourly surge with who caused it; kubelet PVC fullness joined to the array volume | S | Thanos read token per cluster |
+
+Runners-up (not AI): findings ack/assign/snooze, MDS config backup and diff, certificate/licence expiry, estate XLSX
+export, protection coverage gaps, VM snapshots and orphaned VMDKs, source schema drift sentinel.
 
 ## Later
 
@@ -30,6 +62,10 @@ A finished item moves to "Done" with its PR. Source of findings: the full-scale 
 
 ## Done
 
+- 2026-12-08, #19 VMs on several datastores: the parser reads a datastore list (`datastore` as a list,
+  `datastores`, `ds`, `disks[].datastore`) and every listed datastore gets paths. A vCenter whose export
+  names one datastore per VM gives a floor, not a count: "VMs homed here: N ... check first". Key names
+  to confirm on site (probe note `vm datastore keys`).
 - 2026-12-08, #20 Settings refuses a Harvest database with 0 `lun_labels`; warns (confirm before Save) when an
   external VictoriaMetrics has under 3 days of SANset history. #21 Harvest routing matches metric names only,
   never label names, never `sanset_*`.

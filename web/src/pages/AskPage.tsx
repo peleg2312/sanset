@@ -1,11 +1,13 @@
+import { smooth } from "../base";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
+import { has } from "../components/present";
 import { Purpose } from "../components/Purpose";
 import { causeName } from "../components/Causes";
-import { api, arrayLabel, fmtTime, latState, ms, num, postJSON, ratio, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
+import { api, arrayLabel, fmtTime, latState, ms, num, postJSON, ratio, slowCount, type AIBrain, type AIStatus, type AskAnswer, type ChatTurn, type Estate, type Insights, type Sources, type Summary } from "../api";
 
 type Entry = { q: string; a?: AskAnswer; err?: string };
 
@@ -14,6 +16,7 @@ const toolName: Record<string, string> = {
   diagnose_vm: "VM diagnosis", vm_latency: "VM latency history", list_vms: "VM list", host: "host", lun: "LUN", list_luns: "LUN list",
   impact: "maintenance impact", fabric_health: "fabric health", capacity: "pool capacity", capacity_by_owner: "capacity by owner",
   reclaim: "reclaim", check_change: "change plan check", openshift_volumes: "OpenShift volumes", sources: "sources",
+  brain_skill: "team skill", brain_search: "team notes", brain_read: "team note", brain_tools: "brain server tools", brain_call: "brain server",
 };
 
 /** Lines starting with "- " or "* " become a list; the rest stay paragraphs. */
@@ -67,17 +70,19 @@ function RightNow({ onAsk }: { onAsk: (q: string) => void }) {
   const src = useQuery({ queryKey: ["sources"], queryFn: ({ signal }) => api<Sources>("/api/sources", signal), retry: false });
   const rows: NowRow[] = [];
   const e = est.data;
-  if (e) {
+  // No VMware or no Aria: no VM latency at all, so no "No VM is slow" row.
+  const pr = sum.data?.Present;
+  if (e && has(pr, ["VMware"]) && has(pr, ["Aria"])) {
     const top = [...(e.Causes ?? [])].filter((c) => c.Kind !== "host").sort((a, b) => b.Count - a.Count)[0];
     // One Aria down: only its vCenters are not known or "as of".
     const part = e.StaleVCs?.length ? ` (${e.StaleVCs.length} vCenter${e.StaleVCs.length > 1 ? "s" : ""} ${e.VMsUnknown ? "not known" : "as of"}, Aria down)` : "";
     rows.push(e.VMsUnknown && !part
       ? { key: "slow", s: "warn", to: "/sources", text: <><b>Slow VMs not known</b><span className="note"> Aria is down</span></>, right: "?" }
       : part
-      ? { key: "slow", s: e.SlowTotal ? "crit" : "warn", ask: "What is slow right now?", right: `${num(e.SlowTotal)} VMs`,
+      ? { key: "slow", s: e.SlowTotal ? "crit" : "warn", ask: "What is slow right now?", right: `${slowCount(e)} VMs`,
           text: <><b>VMs slow</b><span className="note">{part}</span></> }
       : e.SlowTotal
-      ? { key: "slow", s: "crit", ask: "What is slow right now?", right: `${num(e.SlowTotal)} VMs`,
+      ? { key: "slow", s: "crit", ask: "What is slow right now?", right: `${slowCount(e)} VMs`,
           text: <><b>VMs slow{e.VMsAsOf ? ` as of ${fmtTime(e.VMsAsOf)}` : ""}</b>{top && <span className="note"> most on {causeName(top).join(", ")}</span>}</> }
       : { key: "slow", s: e.VMsAsOf ? "warn" : "ok", text: <b>{e.VMsAsOf ? `No VM was slow at ${fmtTime(e.VMsAsOf)}, Aria down` : "No VM is slow"}</b>, right: "0 VMs" });
   }
@@ -120,6 +125,14 @@ function RightNow({ onAsk }: { onAsk: (q: string) => void }) {
   );
 }
 
+/** The team brain Ask SANset draws on, one line; opens Settings > Brain. */
+function BrainChip({ b }: { b: AIBrain }) {
+  const servers = b.Servers ?? [];
+  const parts = [`Brain: ${b.Project || b.Name}`, `${num(b.Skills)} skill${b.Skills === 1 ? "" : "s"}`, `${num(b.Notes)} note${b.Notes === 1 ? "" : "s"}`];
+  if (servers.length) parts.push(`server${servers.length === 1 ? "" : "s"} ${servers.join(", ")}`);
+  return <Link to="/settings?tab=brain" className="ask-brain" title={b.Commit ? `Commit ${b.Commit.slice(0, 8)}` : undefined}>{parts.join(" · ")}</Link>;
+}
+
 /** Ask SANset: questions in plain words, answered from SANset's own read-only data. */
 export function AskPage() {
   const st = useQuery({ queryKey: ["ai"], queryFn: ({ signal }) => api<AIStatus>("/api/ai", signal), staleTime: Infinity });
@@ -146,7 +159,7 @@ export function AskPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sp]);
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+    end.current?.scrollIntoView({ block: "end", behavior: smooth() });
   }, [log]);
   const send = (text: string) => {
     const t = text.trim();
@@ -175,6 +188,7 @@ export function AskPage() {
         <div>
           <h1>Ask SANset<small title={model ? `Answers by ${model}` : "No AI model set up: SANset answers common questions itself"}>{model ?? "built-in answers"}</small></h1>
           {empty && <Purpose />}
+          {st.data?.Brain && <BrainChip b={st.data.Brain} />}
         </div>
         {!empty && <button type="button" className="btn sm" onClick={() => { setLog([]); setQ(""); }} disabled={ask.isPending}>New question</button>}
       </div>

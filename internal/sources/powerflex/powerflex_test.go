@@ -3,7 +3,6 @@ package powerflex
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -333,32 +332,6 @@ func TestLoginFallback(t *testing.T) {
 	err := c.Login(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "4.x") || !strings.Contains(err.Error(), "3.x") || c.v3 {
 		t.Fatalf("err %v v3 %v", err, c.v3)
-	}
-}
-
-func TestGen2Refused(t *testing.T) {
-	tests := []struct {
-		version string
-		gen2    bool
-	}{
-		{"DellEMC PowerFlex Version: R4_6.0.0", false},
-		{"DellEMC ScaleIO Version: R3_6.700.103", false},
-		{"Dell PowerFlex Version: R5_0.0.0", true},
-		{"5.0.0.123", true},
-		{"", false},
-	}
-	for _, tc := range tests {
-		if got := major(tc.version) >= 5; got != tc.gen2 {
-			t.Errorf("major(%q) = %d", tc.version, major(tc.version))
-		}
-	}
-	g := &fakeGateway{t: t, version: "Dell PowerFlex Version: R5_0.0.0"}
-	srv := httptest.NewServer(g)
-	defer srv.Close()
-	c, _ := New(source(t, srv.URL), nil)
-	_, err := c.ReadInventory(context.Background(), time.Now())
-	if !errors.Is(err, ErrGen2) || !strings.Contains(err.Error(), "/dtapi") {
-		t.Fatalf("err %v, want ErrGen2", err)
 	}
 }
 

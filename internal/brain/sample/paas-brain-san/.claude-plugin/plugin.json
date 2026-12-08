@@ -1,0 +1,6 @@
+{
+  "name": "paas-brain-san",
+  "version": "2026.12.06+3f1c2a",
+  "description": "SAN / block storage brain (sample for the SANset demo): skills, agents, hooks and the team's read-only MCP servers",
+  "author": {"name": "storage team"}
+}
