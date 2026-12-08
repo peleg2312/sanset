@@ -404,3 +404,11 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 .ar-sub { display: flex; align-items: baseline; gap: 10px; padding: 10px 12px 4px; }
 .ar-sub h3 { margin: 0; font-size: 14px; }
 @media (max-width: 900px) { .ar-hosts { grid-template-columns: 1fr; } .ar-hosts > div:first-child { border-right: 0; } }
+
+/* ux-sweep b-lists */
+/* LUN list from 1280 to 1439 px: with a filter set ("Used by: VMware RDM", Clear) the sort still fits on the line. */
+@media (min-width: 1280px) and (max-width: 1439px) {
+  .lul-bar .st-q { flex: 1 1 100px; min-width: 100px; }
+  .lul-bar { gap: 6px; }
+  .lul-bar .seg button { padding: 0 8px; }
+}
