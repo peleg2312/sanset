@@ -30,19 +30,57 @@ type Client struct {
 	src  config.Source
 	http *httpx.Client
 
-	mu   sync.Mutex
-	seen map[string]*validated // kind -> last whole one-page answer and its validators
+	mu sync.Mutex
+	// seen: kind -> validators of the download the files on disk were last
+	// written from. pending: of this cycle's downloads, moved to seen only
+	// when the sync wrote them (Commit), so a 304 never stands for data that
+	// was fetched but not written. No items are kept: at site size the three
+	// downloads are hundreds of MB.
+	seen, pending map[string]*validated
 	// NotModified counts downloads the server answered 304 (unchanged).
 	NotModified atomic.Int64
 	// Validators: whether the server sent ETag or Last-Modified (probe note).
 	Validators atomic.Bool
 }
 
-// validated is a one-page download with the validators it came with, so the
-// next fetch can ask "changed since?" and keep it on 304 Not Modified.
+// validated holds the validators a one-page download came with, so the next
+// fetch can ask "changed since?".
 type validated struct {
 	path, etag, lastMod string
-	d                   *kuparashit.Download
+}
+
+// Commit makes this cycle's validators the ones the next fetch sends. Call
+// it after the files were written from these downloads.
+func (c *Client) Commit() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.seen == nil {
+		c.seen = map[string]*validated{}
+	}
+	for k, v := range c.pending {
+		if v == nil {
+			delete(c.seen, k)
+		} else {
+			c.seen[k] = v
+		}
+	}
+	c.pending = nil
+}
+
+// Discard forgets this cycle's validators (the sync wrote nothing).
+func (c *Client) Discard() {
+	c.mu.Lock()
+	c.pending = nil
+	c.mu.Unlock()
+}
+
+func (c *Client) setPending(kind string, v *validated) {
+	c.mu.Lock()
+	if c.pending == nil {
+		c.pending = map[string]*validated{}
+	}
+	c.pending[kind] = v
+	c.mu.Unlock()
 }
 
 // New builds a client. GET only: no path is allowed a POST.
@@ -58,8 +96,11 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 		CAFile:             src.CAFile,
 		TLSServerName:      src.TLSServerName,
 		InsecureSkipVerify: src.InsecureSkipVerify,
-		// The downloads are large: allow the server time to build them.
-		ResponseHeaderTimeout: 2 * time.Minute,
+		// The downloads are large (hundreds of MB at site size): allow the
+		// server time to build them, and any time to send them as long as
+		// bytes keep coming; a stalled answer fails (and is tried again).
+		ResponseHeaderTimeout: 5 * time.Minute,
+		BodyIdleTimeout:       BodyIdleTimeout,
 		Budget:                sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
 		Source:                src.Type, Instance: src.Name,
 		Retries: src.Budget.RetryCount(),
@@ -117,7 +158,7 @@ func (c *Client) Fetch(ctx context.Context, kind string) (*kuparashit.Download, 
 	seen := map[string]bool{}
 	for page := 1; ; page++ {
 		var prev *validated
-		if page == 1 {
+		if page == 1 && !kuparashit.IsFullFetch(ctx) {
 			c.mu.Lock()
 			if v := c.seen[kind]; v != nil && v.path == path {
 				prev = v
@@ -131,22 +172,15 @@ func (c *Client) Fetch(ctx context.Context, kind string) (*kuparashit.Download, 
 			}
 			switch {
 			case x.status == http.StatusNotModified && prev != nil:
-				// Unchanged since the last fetch: no download, no parse.
+				// Unchanged since the files were written: no download, no parse.
 				c.NotModified.Add(1)
-				return prev.d, nil
+				return &kuparashit.Download{Kind: kind, Unchanged: true}, nil
 			case x.status == http.StatusNotModified:
 				err = fmt.Errorf("%s download: 304 Not Modified to a request without validators", kind)
 			case d != nil && d.Next == "" && (x.etag != "" || x.lastMod != ""):
-				c.mu.Lock()
-				if c.seen == nil {
-					c.seen = map[string]*validated{}
-				}
-				c.seen[kind] = &validated{path: path, etag: x.etag, lastMod: x.lastMod, d: d}
-				c.mu.Unlock()
+				c.setPending(kind, &validated{path: path, etag: x.etag, lastMod: x.lastMod})
 			default:
-				c.mu.Lock()
-				delete(c.seen, kind)
-				c.mu.Unlock()
+				c.setPending(kind, nil)
 			}
 		}
 		if err != nil {
@@ -200,6 +234,9 @@ func (c *Client) get(ctx context.Context, kind, path string, prev *validated) (*
 	}
 }
 
+// BodyIdleTimeout fails a download that sends nothing for this long.
+var BodyIdleTimeout = 2 * time.Minute
+
 // TokenRetryWait is the wait before a refused token is tried again.
 var TokenRetryWait = 2 * time.Second
 
@@ -239,7 +276,7 @@ func (c *Client) pagePath(cur, next string) (string, error) {
 type Collector struct {
 	c    *Client
 	sync *kuparashit.Syncer
-	last kuparashit.SyncResult
+	last map[string]map[string]int // kind -> vCenter -> items in the files
 }
 
 // NewCollector writes into dir.
@@ -268,16 +305,24 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	})
 	r.Sync = res
 	if err == nil {
-		col.last = res
+		col.c.Commit()
+		col.last = res.Counts
 		r.Changed = res.Changed()
 		r.Pull.Progress = 1
+	} else {
+		col.c.Discard()
 	}
-	if col.last.Downloads != nil {
-		r.Pull.Objects = col.last.Objects()
+	if col.last != nil {
+		r.Pull.Objects = kuparashit.SyncResult{Counts: col.last}.Objects()
 		for _, kind := range kuparashit.Kinds {
-			d := col.last.Downloads[kind]
-			for _, vc := range d.VCs() {
-				r.State = append(r.State, metrics.NewSample("sanset_kuparashit_objects", float64(len(d.Items[vc])), now,
+			m := col.last[kind]
+			vcs := make([]string, 0, len(m))
+			for vc := range m {
+				vcs = append(vcs, vc)
+			}
+			sort.Strings(vcs)
+			for _, vc := range vcs {
+				r.State = append(r.State, metrics.NewSample("sanset_kuparashit_objects", float64(m[vc]), now,
 					metrics.L("instance", name), metrics.L("vc", vc), metrics.L("kind", kind)))
 			}
 		}

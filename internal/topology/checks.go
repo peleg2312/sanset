@@ -47,6 +47,15 @@ GROUP BY h.id HAVING count(DISTINCT w.fabric) = 1`},
   'host:' || c.name || '/' || h.name
 FROM hosts h JOIN vcenters c ON c.id = h.vc_id LEFT JOIN hbas b ON b.host_id = h.id
 WHERE h.lun_count > 0 GROUP BY h.id HAVING count(b.wwpn) < 2`},
+	{ID: "hba_two_hosts", Area: "hosts", Severity: "warn",
+		Title: "One HBA listed by two hosts",
+		Why: "Two ESXi hosts report the same WWPN: a host moved to another vCenter and still left in the old one, or a cloned or reused WWPN. " +
+			"SANset links the HBA's switch port and zones to one of them only.",
+		Fix: "Remove the stale host from the old vCenter, or give one of the hosts a new WWPN.",
+		sql: `SELECT b.wwpn, 'listed by ' || group_concat(c.name || '/' || h.name, ', '),
+  'wwpn:' || b.wwpn || ' ' || group_concat('host:' || c.name || '/' || h.name, ' ')
+FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id
+GROUP BY b.wwpn HAVING count(*) > 1`},
 	{ID: "hba_not_logged_in", Area: "hosts", Severity: "crit", needs: "fabric",
 		Title: "HBA logged in to no switch",
 		Why:   "The host lists this HBA but no polled switch sees it log in: the path is down, or the HBA is cabled to a switch SANset does not poll.",
@@ -66,7 +75,7 @@ FROM issues i WHERE i.kind = 'hba_not_zoned'`},
 		sql: `SELECT c.name || '/' || h.name || ' ' || b.wwpn, 'HBA ' || b.wwpn || ' reaches only ' || min(m2.wwpn),
   'host:' || c.name || '/' || h.name || ' wwpn:' || b.wwpn
 FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id
-JOIN zone_members m ON m.wwpn = b.wwpn JOIN zone_members m2 ON m2.zone_id = m.zone_id AND m2.wwpn NOT IN (SELECT wwpn FROM hbas)
+JOIN zone_members m ON m.wwpn = b.wwpn JOIN zone_members m2 ON m2.zone_id = m.zone_id AND m2.wwpn NOT IN (SELECT wwpn FROM initiators)
 GROUP BY b.wwpn, h.id HAVING count(DISTINCT m2.wwpn) = 1`},
 	{ID: "zoned_no_devices", Area: "zoning", Severity: "info", needs: "pmax",
 		Title: "Host zoned to an array it uses no LUN from",
@@ -92,7 +101,7 @@ GROUP BY z.id HAVING count(DISTINCT m.wwpn) > 1`},
 		Fix:   "Remove the zone, or add the array port it was meant for.",
 		sql: `SELECT z.fabric || '/' || z.name, count(*) || ' member' || CASE count(*) WHEN 1 THEN '' ELSE 's' END || ', none of them an array port', 'fabric:' || z.fabric
 FROM zones z JOIN zone_members m ON m.zone_id = z.id
-GROUP BY z.id HAVING count(*) = 1 OR sum(m.wwpn IN (SELECT wwpn FROM hbas)) = count(*)`},
+GROUP BY z.id HAVING count(*) = 1 OR sum(m.wwpn IN (SELECT wwpn FROM initiators)) = count(*)`},
 	{ID: "zone_member_offline", Area: "zoning", Severity: "warn", needs: "fabric",
 		Title: "Zone member logged in nowhere",
 		Why:   "An active zone names a WWPN no polled switch sees: a dead entry from a replaced HBA or array port, or a device that is down.",
@@ -108,8 +117,18 @@ GROUP BY z.id`},
 		sql: `SELECT m2.wwpn, count(DISTINCT m.wwpn) || ' host HBAs zoned to it' || COALESCE(' (' || (SELECT pp.array || ' ' || pp.port FROM pmax_ports pp WHERE pp.wwpn = m2.wwpn LIMIT 1) || ')', ''),
   'wwpn:' || m2.wwpn
 FROM zone_members m2 JOIN zone_members m ON m.zone_id = m2.zone_id AND m.wwpn IN (SELECT wwpn FROM hbas)
-WHERE m2.wwpn NOT IN (SELECT wwpn FROM hbas)
+WHERE m2.wwpn NOT IN (SELECT wwpn FROM initiators)
 GROUP BY m2.wwpn HAVING count(DISTINCT m.wwpn) > 64`},
+	{ID: "wwpn_two_fabrics", Area: "zoning", Severity: "warn", needs: "two",
+		Title: "One WWPN logged in on both fabrics",
+		Why: "A WWPN must be unique. Seen on both fabrics, it is a WWPN pool shared by both UCS fabric interconnects, a cloned virtual WWPN, " +
+			"or one array port cabled into both fabrics. SANset follows only one of the logins, so fabric and impact answers for it may name the wrong fabric.",
+		Fix: "Give each fabric its own WWPN pool (or vHBA template), or move the array port's cable to its own fabric.",
+		sql: `SELECT l.wwpn, 'logged in on ' || group_concat(l.fabric || ' ' || l.switch || ' ' || l.port, ', ') ||
+  COALESCE(' (' || (SELECT c.name || '/' || h.name FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id WHERE b.wwpn = l.wwpn LIMIT 1) || ')',
+    ' (' || (SELECT pp.array || ' ' || pp.port FROM pmax_ports pp WHERE pp.wwpn = l.wwpn LIMIT 1) || ')', ''),
+  'wwpn:' || l.wwpn
+FROM fabric_logins l GROUP BY l.wwpn HAVING count(DISTINCT l.fabric) > 1`},
 	{ID: "hba_speed_mismatch", Area: "hosts", Severity: "warn", needs: "fabric",
 		Title: "Host HBAs at different speeds",
 		Why:   "When one path runs slower than the other, round robin sends half the I/O down the slow one: the host gets the slow path's speed.",
@@ -134,14 +153,14 @@ GROUP BY h.id HAVING count(DISTINCT sp.speed) > 1`},
 		Why:   "VMs on it cannot vMotion or restart (HA) on the hosts that do not see it, so DRS and HA work with fewer hosts than the cluster has.",
 		Fix:   "Present the LUN to the missing hosts, or keep the datastore out of the cluster.",
 		sql: `WITH cl AS (SELECT vc_id, cluster, count(*) n FROM hosts WHERE COALESCE(cluster, '') <> '' GROUP BY 1, 2),
-  used AS (SELECT DISTINCT h.vc_id, h.cluster, v.datastore_id FROM vms v JOIN hosts h ON h.id = v.host_id WHERE v.datastore_id IS NOT NULL AND COALESCE(h.cluster, '') <> ''),
-  seen AS (SELECT u.vc_id, u.cluster, u.datastore_id, l.id lun, count(x.host_id) k FROM used u JOIN datastores d ON d.id = u.datastore_id
-    JOIN luns l ON l.naa = d.naa LEFT JOIN host_luns x ON x.lun_id = l.id AND x.host_id IN (SELECT id FROM hosts h WHERE h.vc_id = u.vc_id AND h.cluster = u.cluster)
-    GROUP BY 1, 2, 3)
+  used AS (SELECT DISTINCT h.vc_id, h.cluster, vd.ds_id datastore_id FROM vm_datastores vd JOIN vms v ON v.id = vd.vm_id JOIN hosts h ON h.id = v.host_id WHERE COALESCE(h.cluster, '') <> ''),
+  seen AS (SELECT u.vc_id, u.cluster, u.datastore_id, l.id lun, l.naa naa, count(x.host_id) k FROM used u JOIN ds_devices dd ON dd.ds_id = u.datastore_id
+    JOIN luns l ON l.naa = dd.naa LEFT JOIN host_luns x ON x.lun_id = l.id AND x.host_id IN (SELECT id FROM hosts h WHERE h.vc_id = u.vc_id AND h.cluster = u.cluster)
+    GROUP BY 1, 2, 3, 4)
 SELECT c.name || '/' || s.cluster || '/' || d.name, 'seen by ' || s.k || ' of ' || cl.n || ' hosts in ' || s.cluster || '; missing on ' ||
   (SELECT group_concat(name, ', ') FROM (SELECT h.name FROM hosts h WHERE h.vc_id = s.vc_id AND h.cluster = s.cluster
      AND NOT EXISTS (SELECT 1 FROM host_luns x WHERE x.host_id = h.id AND x.lun_id = s.lun) ORDER BY h.name LIMIT 6)),
-  'ds:' || c.name || '/' || d.name || ' lun:' || d.naa
+  'ds:' || c.name || '/' || d.name || ' lun:' || s.naa
 FROM seen s JOIN cl ON cl.vc_id = s.vc_id AND cl.cluster = s.cluster JOIN datastores d ON d.id = s.datastore_id JOIN vcenters c ON c.id = s.vc_id
 WHERE s.k < cl.n`},
 	{ID: "cluster_rdm_partial", Area: "vmware", Severity: "warn",

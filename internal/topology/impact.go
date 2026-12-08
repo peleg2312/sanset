@@ -274,7 +274,7 @@ SELECT DISTINCT m1.wwpn, m2.wwpn, COALESCE((SELECT pp.array FROM pmax_ports pp W
   COALESCE((SELECT na.cluster FROM ontap_lifs na WHERE na.wwpn = m2.wwpn),'')
 FROM hbas h JOIN zone_members m1 ON m1.wwpn = h.wwpn
 JOIN zone_members m2 ON m2.zone_id = m1.zone_id AND m2.wwpn != m1.wwpn
-WHERE NOT EXISTS (SELECT 1 FROM hbas x WHERE x.wwpn = m2.wwpn)
+WHERE NOT EXISTS (SELECT 1 FROM initiators x WHERE x.wwpn = m2.wwpn)
 ORDER BY m1.wwpn, m2.wwpn`, func(rs *sql.Rows) error {
 		var hba string
 		var t Target
