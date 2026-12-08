@@ -93,6 +93,36 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `triage_state` | read only: acknowledged, assigned and snoozed findings and root causes, maintenance windows, audit trail (docs/triage.md); changes only in the pages |
 | `expiries` | source certificates, SANset's own and listed licences and contracts with days left (docs/expiry.md) |
 
+Prompts (investigation recipes, `internal/api/recipes.go`), like NetApp DII's
+MCP recipes: each returns one message telling the client model which tools to
+call in which order, what to compare, and what a good answer holds (numbers
+from tools, causes ruled out). In Claude Code they are `/mcp__sanset__<name>`.
+
+| Prompt | Arguments | Plan in short |
+| --- | --- | --- |
+| `slow_application` | vm (required), window | search, diagnose_vm, vm_latency, then who_is_hurting / peer_outliers / fabric_congestion by cause, recent_changes, list_incidents |
+| `before_fabric_window` | target (required), date | impact, health_checks (one-path hosts), fabric_health, fabric_congestion, fabric_switch_health of the other fabric, recent_changes |
+| `array_upgrade_readiness` | array (required) | health_scores, check_change (director by director), health_checks, noisy_neighbours, replication_health, list_vms, ontap_events, capacity, sources |
+| `month_end_capacity` | month | capacity, capacity_surges, capacity_by_owner, reclaim, idle_storage, pvc_fullness, netapp_volume_sizes |
+| `lun_removal_check` | naa (required) | lun per NAA, check_change, recent_changes, idle_storage, ontap_events |
+| `morning_check` | none | sources, morning_brief, problems, list_incidents, slow_now, fabric_congestion, replication_health, capacity_surges, health_checks |
+| `after_change_verify` | change (required), since | check_change (objects), recent_changes, fabric_health, health_checks, slow_now, list_incidents, sources |
+| `openshift_volume_slow` | namespace (required), pvc, cluster | openshift_volumes, pvc_fullness, who_is_hurting by backend, lun, query_metrics, list_incidents |
+
+Resources: `sanset://docs/diagnosis` (every cause code and its rule, the
+Causes section of docs/diagnosis.md), `sanset://thresholds` (the limits in
+force now), `sanset://recipes` (the list above). A test checks that every
+tool and check id a recipe names exists.
+
+Ask SANset uses the same recipes: a question that matches one ("is it safe to
+upgrade array X", "can I remove these LUNs", "we reboot switch Y on Sunday")
+gives the model that recipe as its plan, and the answer says "Followed the …
+plan". Without a model Ask answers as before.
+
+Read-only companion servers for the brain (VictoriaMetrics, Grafana,
+Kubernetes, ONTAP, Harvest MCP), with their read-only and no-telemetry
+settings: docs/mcp-companions.md.
+
 Every tool is a GET on SANset's own API run in-process, so answers come from
 the topology snapshot and the caches the UI uses: an AI client adds no call to
 any array, switch or vCenter. Answers are capped at 48 KB (lists say how to
