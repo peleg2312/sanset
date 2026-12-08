@@ -39,7 +39,7 @@ func TestDemoReclaim(t *testing.T) {
 	}
 	var srdf, noSG, snap, sharedEmpty int
 	for _, it := range rc.Rows {
-		if it.Safe {
+		if it.Safe && (it.Kind != "powerflex" || strings.Contains(it.Name, "snap")) { // plain unmapped PowerFlex volumes may be safe
 			t.Errorf("%s %s marked safe: %s", it.Kind, it.Name, it.Reason)
 		}
 		switch {

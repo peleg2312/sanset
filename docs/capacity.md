@@ -74,7 +74,7 @@ cannot be made, the row says "check first" and why.
 | Unused LUN | hosts see it, no datastore, no RDM, no OpenShift PV, no non-ESXi PowerFlex SDC | Check: unmask from the hosts first |
 | PowerMax device, no storage group | no host, no PV, in no storage group | Check: SRDF and SnapVX are read per storage group, so a target is not ruled out |
 | Empty datastore | judged per device across all vCenters: no VM on it in any vCenter, no RDM, no PV | Check: kuparashit lists no files; unmount in every vCenter |
-| Unmapped PowerFlex volume | mapped to no SDC, no host sees it, no datastore, RDM or PV | Check: PowerFlex replication is not read; snapshots are restore points |
+| Unmapped PowerFlex volume | mapped to no SDC, no host sees it, no datastore, RDM or PV | Safe (no PowerFlex replication on site); snapshots: check first |
 | Unbound OpenShift PV | phase is not Bound, no pods | Check: a Retain PV may hold data on purpose |
 
 Replication (API side, from the metrics store, docs/replication.md): a device whose storage group is in SRDF, or

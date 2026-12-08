@@ -127,7 +127,7 @@ names, storage groups, datastores, volumes). `?array=` takes a PowerMax serial, 
 **Devices no ESXi host sees (schema 11).** Every ONTAP LUN with a serial and every PowerFlex volume has a `luns`
 row, like a PowerMax device in no storage group: kind `no_host` when no ESXi host reports it. So
 `/luns?array=<cluster or system>` lists all of them, search hits open their page, and the delete check says
-"check first" (SANset reads no ONTAP igroups and no PowerFlex replication). A PV on such a PowerFlex volume
+"check first" for NetApp (SANset reads no ONTAP igroups). An unmapped PowerFlex volume is safe (no PowerFlex replication on site). A PV on such a PowerFlex volume
 links to it. ONTAP volumes with no LUN row (NAS) show as one line under the cluster's LUN list
 (`/api/ontap/volumes?cluster=&q=`).
 

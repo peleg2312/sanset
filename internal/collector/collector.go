@@ -78,6 +78,8 @@ type Collector struct {
 
 	od ondemand // clients for on-demand reads (ondemand.go)
 
+	live liveMetrics // external VictoriaMetrics and Harvest from Settings (metricslive.go)
+
 	// vCenter names of the last kuparashit read, which Aria's vCenters are
 	// matched to (label vc on every VM sample).
 	vcMu      sync.Mutex
@@ -128,14 +130,19 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 		}
 		sink = &metrics.Writer{URL: cfg.Collector.VMAgentURL}
 	}
-	return &Collector{cfg: cfg, sink: sink, lv: metrics.NewLastValues(cfg.Collector.RefillMax.Duration),
-		srcs: config.Enabled(cfg.Sources), reload: make(chan struct{}, 1)}, nil
+	tee := &metrics.Tee{Primary: sink}
+	c := &Collector{cfg: cfg, sink: tee, lv: metrics.NewLastValues(cfg.Collector.RefillMax.Duration),
+		srcs: config.Enabled(cfg.Sources), reload: make(chan struct{}, 1),
+		live: liveMetrics{tee: tee, routes: &metrics.Routes{}}}
+	c.applyMetrics(cfg)
+	return c, nil
 }
 
 // Reload takes a new config. Sources apply at once, also mid-term: only
 // the changed ones restart. Collector settings (URLs, paths, lease) need a
 // restart, so a change there is logged and otherwise ignored.
 func (c *Collector) Reload(n *config.Config) {
+	c.applyMetrics(n) // live: external VictoriaMetrics and Harvest
 	if !reflect.DeepEqual(n.Collector, c.cfg.Collector) {
 		slog.Warn("collector settings changed; they apply after a restart, sources apply now")
 	}
@@ -297,6 +304,7 @@ func (c *Collector) lead(ctx context.Context) {
 			slog.Error("insights", "err", err)
 			q = &metrics.VMClient{URL: u}
 		}
+		q.Routes = c.live.routes // Harvest reads go to Harvest's own database when one is set
 		start(ctx, "insights", 15*time.Minute, 7*time.Minute, c.insightsJob(q))
 		// NetApp inventory: Harvest's LUN and volume labels, hourly, for the topology.
 		// It also runs once at start: on the hourly grid alone, a fresh install
@@ -311,6 +319,7 @@ func (c *Collector) lead(ctx context.Context) {
 		}()
 		start(ctx, "ontap-inventory", time.Hour, 0, oj)
 	}
+	start(ctx, "harvest-exporters", time.Minute, 15*time.Second, c.harvestScrapeJob(exporterClient))
 	reemit := c.cfg.Collector.Reemit.Duration
 	start(ctx, "reemit", reemit, reemit/2, func(ctx context.Context, now time.Time) error {
 		s := c.lv.Reemit(now, reemit)
