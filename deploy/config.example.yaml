@@ -59,6 +59,7 @@ sources:
     password_file: /etc/sanset/secrets/aria-dc1
     auth_source: ""            # name of the AD/LDAP auth source in Aria; empty = local user
     ca_file: /etc/sanset/ca/internal-ca.pem
+    # tls_server_name: aria-dc1.example.local   # any source: url uses an IP but the certificate has this name
     interval: 5m
     budget: {max_sessions: 2, max_calls_per_second: 5}
     aria:

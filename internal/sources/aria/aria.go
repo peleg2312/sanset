@@ -41,6 +41,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 	h, err := httpx.New(httpx.Options{
 		BaseURL:            src.URL,
 		CAFile:             src.CAFile,
+		TLSServerName:      src.TLSServerName,
 		InsecureSkipVerify: src.InsecureSkipVerify,
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
 		Retries:            src.Budget.Retries,
@@ -86,7 +87,10 @@ func (c *Client) Login(ctx context.Context) error {
 }
 
 // Logout releases the token so sessions do not pile up on the Aria side.
+// It runs even if ctx is cancelled, for at most httpx.CleanupTimeout.
 func (c *Client) Logout(ctx context.Context) {
+	ctx, cancel := httpx.CleanupContext(ctx)
+	defer cancel()
 	_ = c.http.PostJSON(ctx, pathRelease, struct{}{}, nil)
 	c.mu.Lock()
 	c.token = ""

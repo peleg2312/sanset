@@ -50,6 +50,7 @@ func New(src config.Source, transport http.RoundTripper) (*Client, error) {
 	c.http, err = httpx.New(httpx.Options{
 		BaseURL:            src.URL,
 		CAFile:             src.CAFile,
+		TLSServerName:      src.TLSServerName,
 		InsecureSkipVerify: src.InsecureSkipVerify,
 		Budget:             sched.NewBudget(src.Budget.MaxSessions, src.Budget.MaxCallsPerSecond),
 		Retries:            src.Budget.Retries,
@@ -134,7 +135,10 @@ func (c *Client) Login(ctx context.Context) (*Session, error) {
 }
 
 // Close logs out.
+// It runs even if ctx is cancelled, for at most httpx.CleanupTimeout.
 func (s *Session) Close(ctx context.Context) {
+	ctx, cancel := httpx.CleanupContext(ctx)
+	defer cancel()
 	_, _ = s.c.call(ctx, "aaaLogout", [][2]string{{"inCookie", s.cookie}})
 }
 

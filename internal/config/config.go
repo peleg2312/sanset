@@ -172,7 +172,10 @@ type Source struct {
 	PasswordEnv  string `yaml:"password_env,omitempty"`  // alternative: env var name
 	AuthSource   string `yaml:"auth_source,omitempty"`   // Aria only: LDAP/AD source name, empty = local
 
-	CAFile             string `yaml:"ca_file,omitempty"`
+	CAFile string `yaml:"ca_file,omitempty"`
+	// TLSServerName is the host name to check the certificate against when
+	// url uses an IP address. Empty = the host in url.
+	TLSServerName      string `yaml:"tls_server_name,omitempty"`
 	InsecureSkipVerify bool   `yaml:"insecure_skip_verify,omitempty"`
 
 	Interval Duration `yaml:"interval,omitempty"` // metric cycle, default 5m
