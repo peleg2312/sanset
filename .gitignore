@@ -12,3 +12,4 @@ secrets/
 /sanset-wasm
 /sanset
 /sansim
+/web/.contract-*/

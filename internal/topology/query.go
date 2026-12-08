@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -1229,7 +1230,15 @@ func likeEscape(s string) string {
 func likePrefix(s string) string { return likeEscape(s) + "%" }
 
 // sqlQuote quotes a string literal for SQLite (used only for ORDER BY ranks; values are also bound in WHERE).
-func sqlQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", "''") + "'" }
+// sqlQuote is v as an SQL string literal. SQLite ends the statement text at
+// a NUL, so a value holding one (a pasted or crafted URL) is written as a
+// blob cast to text: same value, no truncated statement.
+func sqlQuote(v string) string {
+	if strings.IndexByte(v, 0) >= 0 {
+		return "CAST(x'" + hex.EncodeToString([]byte(v)) + "' AS TEXT)"
+	}
+	return "'" + strings.ReplaceAll(v, "'", "''") + "'"
+}
 
 // PowerFlexVolume is the PowerFlex volume behind a device (eui.…), or nil.
 func (s *Snapshot) PowerFlexVolume(ctx context.Context, naa string) (*PFVolume, error) {

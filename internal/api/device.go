@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -80,6 +81,11 @@ func (s *Server) deviceHealth(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		return s.loadDevice(ctx, t, naa)
 	}))
+	if errors.Is(err, sql.ErrNoRows) {
+		// An old link to a device that is gone: not a metrics store fault.
+		writeErr(w, http.StatusNotFound, errors.New("not found"))
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
