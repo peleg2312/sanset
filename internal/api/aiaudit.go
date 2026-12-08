@@ -294,6 +294,9 @@ func aiRuns(feature string, limit int) []AIRun {
 	return out
 }
 
+// RecentAIRuns are the newest recorded AI runs of this process (ai-eval reads tokens from them).
+func RecentAIRuns(feature string, limit int) []AIRun { return aiRuns(feature, limit) }
+
 // aiAdmin: only those who may change settings see what others asked.
 func (s *Server) aiAdmin(r *http.Request) bool {
 	if s.Settings != nil {
