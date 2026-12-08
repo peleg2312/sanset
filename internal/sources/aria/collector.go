@@ -57,6 +57,11 @@ type Result struct {
 	Samples []metrics.Sample // performance, source timestamps
 	State   []metrics.Sample // inventory counts
 	Pull    metrics.PullResult
+	// Commit moves the stored window forward. Call it only after Samples
+	// were written: a failed write then asks for the same window again.
+	Commit func()
+	// Newest is the newest current source timestamp in Samples (zero if none).
+	Newest time.Time
 }
 
 // Cycle pulls the current window, then refills older gaps with the time left.
@@ -64,13 +69,16 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	src := col.c.src
 	c0 := col.c.http.Stats()
 	t0 := time.Now()
-	r := Result{Pull: metrics.PullResult{Source: config.TypeAria, Instance: src.Name}}
+	r := Result{Pull: metrics.PullResult{Source: config.TypeAria, Instance: src.Name}, Commit: func() {}}
+	var newEnd, gapDone time.Time // applied by Commit, after the write
 	finish := func(err error) (Result, error) {
 		c1 := col.c.http.Stats()
 		r.Pull.Duration, r.Pull.Calls, r.Pull.Bytes, r.Pull.OK = time.Since(t0), c1.Calls-c0.Calls, c1.Bytes-c0.Bytes, err == nil
-		if !col.lastEnd.IsZero() {
-			r.Pull.Lag = now.Sub(col.lastEnd)
+		if last := maxTime(col.lastEnd, newEnd); !last.IsZero() {
+			r.Pull.Lag = now.Sub(last)
 		}
+		r.Newest = newEnd
+		r.Commit = func() { col.commit(newEnd, gapDone) }
 		return r, err
 	}
 
@@ -126,8 +134,14 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	// Current first. After an outage the current window is the last two
 	// intervals; the older part becomes a refill gap, pulled below with the
 	// time left in this cycle. Current data never waits behind a refill.
-	begin := col.lastEnd.Add(-iv) // one interval overlap: resources publish at slightly different times
-	if col.lastEnd.IsZero() {
+	// A source clock ahead of ours must not push the window into our future:
+	// lastEnd counts as at most now.
+	last := col.lastEnd
+	if last.After(now) {
+		last = now
+	}
+	begin := last.Add(-iv) // one interval overlap: resources publish at slightly different times
+	if last.IsZero() {
 		begin = now.Add(-2 * iv)
 	}
 	if cur := now.Add(-2 * iv); col.RefillStep > 0 && now.Sub(begin) > col.RefillStep {
@@ -159,7 +173,11 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	r.Pull.Objects = len(ids) - len(missing)
 	r.State = append(r.State, metrics.NewSample("sanset_pull_missing_objects", float64(len(missing)), now,
 		metrics.L("source", config.TypeAria), metrics.L("instance", src.Name)))
-	r.Samples = col.append(r.Samples, samples, err == nil)
+	var newest time.Time
+	r.Samples, newest = col.append(r.Samples, samples)
+	if err == nil {
+		newEnd = newest
+	}
 	if err != nil {
 		// The window does not move; the next cycle asks again from the same
 		// point (and turns it into a refill gap if it grew too long).
@@ -174,17 +192,17 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			end = col.gapTo
 		}
 		old, _, _, _, rerr := col.fetch(ctx, ids, col.gapFrom, end)
-		r.Samples = col.append(r.Samples, old, false)
+		r.Samples, _ = col.append(r.Samples, old)
 		if rerr != nil {
 			// Current data is in; the refill tries the same step next cycle.
 			slog.Warn("aria refill step", "source", src.Name, "from", col.gapFrom, "to", end, "err", rerr)
-		} else if col.gapFrom = end; !col.gapFrom.Before(col.gapTo) {
-			col.gapFrom, col.gapTo = time.Time{}, time.Time{}
+		} else {
+			gapDone = end // the step counts as done once its samples are written
 		}
 	}
-	behind := 0.0
-	if !col.gapFrom.IsZero() {
-		behind = col.gapTo.Sub(col.gapFrom).Seconds()
+	behind := 0.0 // what stays pending once this cycle is written
+	if from := maxTime(col.gapFrom, gapDone); !col.gapFrom.IsZero() && from.Before(col.gapTo) {
+		behind = col.gapTo.Sub(from).Seconds()
 	}
 	r.State = append(r.State, metrics.NewSample("sanset_pull_refill_pending_seconds", behind, now,
 		metrics.L("source", config.TypeAria), metrics.L("instance", src.Name)))
@@ -219,18 +237,39 @@ func (col *Collector) refillFits(ctx context.Context, took, curWin time.Duration
 	return time.Until(dl) > est
 }
 
-// append converts samples and, for current data, moves lastEnd forward.
-func (col *Collector) append(out []metrics.Sample, in []Sample, current bool) []metrics.Sample {
+// append converts samples and returns the newest source timestamp among them.
+func (col *Collector) append(out []metrics.Sample, in []Sample) ([]metrics.Sample, time.Time) {
 	src := col.c.src
+	var newest time.Time
 	for _, s := range in {
 		res := col.byID[s.ResourceID]
 		out = append(out, metrics.NewSample(MetricName(s.Key), s.Value, s.Time,
 			metrics.L("vm", res.Name), metrics.L("vc", col.VC(res)), metrics.L("aria_id", s.ResourceID), metrics.L("instance", src.Name)))
-		if current && s.Time.After(col.lastEnd) {
-			col.lastEnd = s.Time
+		if s.Time.After(newest) {
+			newest = s.Time
 		}
 	}
-	return out
+	return out, newest
+}
+
+// commit applies a written cycle: the current window ends at newEnd, and
+// the refill range starts at gapDone.
+func (col *Collector) commit(newEnd, gapDone time.Time) {
+	if newEnd.After(col.lastEnd) {
+		col.lastEnd = newEnd
+	}
+	if !gapDone.IsZero() && gapDone.After(col.gapFrom) && !col.gapFrom.IsZero() {
+		if col.gapFrom = gapDone; !col.gapFrom.Before(col.gapTo) {
+			col.gapFrom, col.gapTo = time.Time{}, time.Time{}
+		}
+	}
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // VC is the kuparashit vCenter name of a VM resource, "" when unknown.

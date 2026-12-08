@@ -35,6 +35,7 @@ type Collector struct {
 	lastEnd  map[string]time.Time     // array/category -> newest stored source timestamp
 	maxHours int                      // refill reach, default 24 (the largest time_range Unisphere accepts)
 	refill   atomic.Pointer[time.Time]
+	delays   []delaySample // now minus newest source timestamp, last 24h (noteSkew)
 }
 
 // RefillFrom asks the next cycle to pull every array and category again
@@ -51,6 +52,11 @@ type Result struct {
 	Samples []metrics.Sample
 	State   []metrics.Sample
 	Pull    metrics.PullResult
+	// Commit moves each array/category window forward. Call it only after
+	// Samples were written: a failed write asks for the same window again.
+	Commit func()
+	// Newest is the newest source timestamp in Samples (zero if none).
+	Newest time.Time
 }
 
 // Cycle reads the performance categories of every array, refilling from the
@@ -59,6 +65,8 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	src := col.c.src
 	c0, t0 := col.c.http.Stats(), time.Now()
 	r := Result{Pull: metrics.PullResult{Source: config.TypeUnisphere, Instance: src.Name}}
+	ends := map[string]time.Time{} // array/category -> newest timestamp, applied by Commit
+	r.Commit = func() { col.commit(ends) }
 	var firstErr error
 	keep := func(err error) {
 		if err != nil && firstErr == nil {
@@ -101,9 +109,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			} else {
 				samples, ts := rdfaSamples(src.Name, a, m, col.lastEnd[key])
 				r.Samples = append(r.Samples, samples...)
-				if ts.After(col.lastEnd[key]) {
-					col.lastEnd[key] = ts
-				}
+				ends[key] = ts
 			}
 		}
 
@@ -124,9 +130,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 							m.MetricInstances = append(m.MetricInstances, more.MetricInstances...)
 						}
 					}
-					r.State = append(r.State, metrics.NewSample("sanset_pull_missing_objects",
-						float64(len(missingIDs(col.sgIDs[a], m))), now, metrics.L("source", config.TypeUnisphere), metrics.L("instance", src.Name), metrics.L("array", a)))
 				}
+				// Always written (also 0), so a re-emitted old count never outlives the fix.
+				r.State = append(r.State, metrics.NewSample("sanset_pull_missing_objects",
+					float64(len(missingIDs(col.sgIDs[a], m))), now, metrics.L("source", config.TypeUnisphere), metrics.L("instance", src.Name), metrics.L("array", a)))
 			}
 			samples, ts := toSamples(src.Name, a, cat, m, col.lastEnd[key])
 			r.Samples = append(r.Samples, samples...)
@@ -135,9 +142,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				r.Samples = append(r.Samples, lag...)
 			}
 			r.Pull.Objects += m.Instances()
-			if ts.After(col.lastEnd[key]) {
-				col.lastEnd[key] = ts
-			}
+			ends[key] = ts
 			if ts.After(newest) {
 				newest = ts
 			}
@@ -147,8 +152,50 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	r.Pull.Progress = float64(done) / float64(max(steps, 1))
 	if !newest.IsZero() {
 		r.Pull.Lag = now.Sub(newest)
+		col.noteSkew(now, newest)
 	}
+	r.Newest = newest
 	return col.finish(r, t0, c0, firstErr)
+}
+
+// commit applies a written cycle's newest timestamps per array/category.
+func (col *Collector) commit(ends map[string]time.Time) {
+	for k, ts := range ends {
+		if ts.After(col.lastEnd[k]) {
+			col.lastEnd[k] = ts
+		}
+	}
+}
+
+// noteSkew records how far the source's newest interval is behind our
+// clock. Unisphere closes intervals minutes late, and its clock may differ
+// from ours; window() measures gaps on the source's clock, using the
+// smallest delay of the last day (a stalled source raises the delay, it
+// never lowers it, so a stall still counts as a gap).
+func (col *Collector) noteSkew(now, newest time.Time) {
+	col.delays = append(col.delays, delaySample{at: now, d: now.Sub(newest)})
+	cut := 0
+	for cut < len(col.delays) && now.Sub(col.delays[cut].at) > 24*time.Hour {
+		cut++
+	}
+	col.delays = col.delays[cut:]
+}
+
+// sourceDelay is the smallest recorded delay of the last day, 0 when none.
+func (col *Collector) sourceDelay() time.Duration {
+	if len(col.delays) == 0 {
+		return 0
+	}
+	d := col.delays[0].d
+	for _, x := range col.delays[1:] {
+		d = min(d, x.d)
+	}
+	return d
+}
+
+type delaySample struct {
+	at time.Time
+	d  time.Duration
 }
 
 func (col *Collector) finish(r Result, t0 time.Time, c0 httpx.Stats, err error) (Result, error) {
@@ -226,10 +273,13 @@ func (col *Collector) inventory(ctx context.Context) error {
 // returns just the latest interval.
 func (col *Collector) window(key string, now time.Time) []string {
 	last, ok := col.lastEnd[key]
-	if !ok || now.Sub(last) <= 2*col.c.src.Interval.Duration {
+	// Measure on the source's clock: a Unisphere 10 minutes behind ours is
+	// not a gap and must not ask for an hour every cycle.
+	srcNow := now.Add(-col.sourceDelay())
+	if !ok || srcNow.Sub(last) <= 2*col.c.src.Interval.Duration {
 		return nil
 	}
-	gap := now.Sub(last)
+	gap := srcNow.Sub(last)
 	for _, h := range []int{1, 2, 4, 8, 12, 24} {
 		if time.Duration(h)*time.Hour >= gap || h >= col.maxHours {
 			return []string{"time_range eq " + strconv.Itoa(h)}

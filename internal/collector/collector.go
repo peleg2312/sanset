@@ -23,6 +23,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/api"
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sched"
 	"github.com/peleg2312/sanset/internal/sources/aria"
@@ -373,7 +374,8 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col.MaxRefill = c.cfg.Collector.RefillMax.Duration
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
-			return c.store(ctx, r.Samples, r.State, r.Pull, err)
+			clockSkew(r.Pull, r.Newest)
+			return c.store(ctx, r.Samples, r.State, r.Pull, err, r.Commit)
 		}, col.RefillFrom, nil
 	case config.TypeUnisphere:
 		cl, err := unisphere.New(src, nil)
@@ -385,7 +387,8 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col.Dir = c.cfg.Collector.InventoryDir // devices and storage groups for the topology
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
-			return c.store(ctx, r.Samples, r.State, r.Pull, err)
+			clockSkew(r.Pull, r.Newest)
+			return c.store(ctx, r.Samples, r.State, r.Pull, err, r.Commit)
 		}, col.RefillFrom, nil
 	case config.TypePowerFlex:
 		cl, err := powerflex.New(src, nil)
@@ -395,7 +398,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col := powerflex.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
-			return c.store(ctx, r.Samples, r.State, r.Pull, err)
+			return c.store(ctx, r.Samples, r.State, r.Pull, err, nil)
 		}, nil, nil
 	case config.TypeUCS:
 		cl, err := ucs.New(src, nil)
@@ -405,7 +408,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col := ucs.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
-			return c.store(ctx, nil, r.State, r.Pull, err)
+			return c.store(ctx, nil, r.State, r.Pull, err, nil)
 		}, nil, nil
 	case config.TypeOCP:
 		cl, err := ocp.New(src, nil)
@@ -415,7 +418,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col := ocp.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
-			return c.store(ctx, nil, r.State, r.Pull, err)
+			return c.store(ctx, nil, r.State, r.Pull, err, nil)
 		}, nil, nil
 	case config.TypeMDS:
 		cl, err := mds.New(src, nil)
@@ -427,22 +430,68 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col := mds.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
-			return c.store(ctx, r.Samples, r.State, r.Pull, err)
+			return c.store(ctx, r.Samples, r.State, r.Pull, err, nil)
 		}, nil, nil
 	}
 	return nil, nil, fmt.Errorf("unknown type %q", src.Type)
 }
 
-// store writes whatever a cycle produced, even a partial one, then records pull metrics.
-func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pull metrics.PullResult, cycleErr error) error {
+// sinkTimeout bounds one write to vmagent. The write does not use the
+// cycle's deadline: a cycle that used its time on the source still stores
+// what it got.
+const sinkTimeout = 30 * time.Second
+
+// store writes whatever a cycle produced, even a partial one, then records
+// pull metrics. commit (may be nil) moves the source's window forward and
+// runs only after a good write, so a failed write asks for the same data
+// again. A write error is vmagent's problem, not the source's: it is logged
+// and counted (sanset_sink_errors_total) but never fed to the source breaker.
+// The returned error is the cycle's, marked partial when the cycle made
+// progress (see breakerErr).
+func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pull metrics.PullResult, cycleErr error, commit func()) error {
 	all := append(append([]metrics.Sample{}, perf...), state...)
-	werr := c.sink.Write(ctx, all)
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sinkTimeout)
+	werr := c.sink.Write(wctx, all)
+	cancel()
 	if werr == nil {
 		c.lv.Observe(perf, false)
 		c.lv.Observe(state, true)
+		if commit != nil {
+			commit()
+		}
+	} else {
+		metrics.Self.GetOrCreateCounter(fmt.Sprintf(`sanset_sink_errors_total{source=%q,instance=%q}`, pull.Source, pull.Instance)).Inc()
+		slog.Error("sink write failed; the window is asked again next cycle", "source", pull.Source, "instance", pull.Instance, "samples", len(all), "err", werr)
 	}
 	metrics.RecordPull(pull)
-	return errors.Join(cycleErr, werr)
+	return breakerErr(cycleErr, pull.Progress)
+}
+
+// breakerErr decides how a cycle error counts for the source breaker. A
+// cycle that made progress (some arrays, categories, batches or objects
+// came back) is partial: it does not open the breaker. No progress, or an
+// auth refusal anywhere, counts as a real failure.
+func breakerErr(err error, progress float64) error {
+	if err == nil || sched.IsPartial(err) {
+		return err
+	}
+	var se *httpx.StatusError
+	if errors.As(err, &se) && (se.Code == http.StatusUnauthorized || se.Code == http.StatusForbidden) {
+		return err
+	}
+	if progress > 0 {
+		return sched.Partial(err)
+	}
+	return err
+}
+
+// clockSkew exports how far behind our clock the source's newest sample is
+// (negative: the source clock is ahead).
+func clockSkew(p metrics.PullResult, newest time.Time) {
+	if newest.IsZero() {
+		return
+	}
+	metrics.Gauge(fmt.Sprintf(`sanset_source_clock_skew_seconds{source=%q,instance=%q}`, p.Source, p.Instance), time.Since(newest).Seconds())
 }
 
 // topologyJob rebuilds topology.db when any kuparashit export or saved
@@ -503,7 +552,7 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		for name, v := range map[string]int{"vcenters": st.VCenters, "hosts": st.Hosts, "vms": st.VMs, "datastores": st.Datastores, "luns": st.LUNs, "issues": st.Issues, "switches": st.Switches, "fabric_logins": st.Logins, "zones": st.Zones, "powerflex_volumes": st.PFVolumes, "ocp_pvs": st.PVs} {
 			state = append(state, metrics.NewSample("sanset_topology_objects", float64(v), now, metrics.L("kind", name)))
 		}
-		return c.store(ctx, nil, state, metrics.PullResult{Source: "kuparashit", Instance: dir, Duration: st.Duration, Objects: st.VMs + st.Hosts + st.LUNs, Progress: 1, OK: true}, nil)
+		return c.store(ctx, nil, state, metrics.PullResult{Source: "kuparashit", Instance: dir, Duration: st.Duration, Objects: st.VMs + st.Hosts + st.LUNs, Progress: 1, OK: true}, nil, nil)
 	}
 }
 
