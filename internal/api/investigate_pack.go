@@ -173,7 +173,7 @@ func (p *packer) build(ctx context.Context) {
 		in.Window = inv.ParseWindow(req.Text, p.now, p.loc)
 	}
 	p.isNow = p.now.Sub(in.Window.To) < invNowSlack
-	wl := []string{fmt.Sprintf("Window %s to %s (%s)", p.clock(in.Window.From), p.clock(in.Window.To), shortDur(in.Window.Duration()))}
+	wl := []string{fmt.Sprintf("Window %s to %s (%s)", p.clock(in.Window.From), p.clock(in.Window.To), shortDur(in.Window.Duration().Round(time.Minute)))}
 	if in.Window.Focus != nil {
 		wl = append(wl, "Worst at "+p.clock(*in.Window.Focus)+" ("+in.Window.Focus.In(p.loc).Format("15:04")+")")
 	}
@@ -352,13 +352,27 @@ func (p *packer) object(ctx context.Context, o inv.Object) {
 		p.note("Reading the path of " + o.Name)
 		p.elems["vm:"+o.VC+"/"+o.Name] = true
 		link := "/vms/" + url.PathEscape(o.VC) + "/" + url.PathEscape(o.Name)
-		v := p.get(ctx, "Storage path of "+o.Name, "vm", map[string]any{"name": o.Name, "vcenter": o.VC}, link, nil)
-		d := into[topology.VMDetail](v)
+		// The path read in full (the tool's answer is cut at 48 KB for a VM with many paths).
 		var groups [][2]string
-		if d != nil {
+		t0 := time.Now()
+		e := inv.Evidence{Title: "Storage path of " + o.Name, Tool: "vm", Args: map[string]any{"name": o.Name, "vcenter": o.VC}, Link: link}
+		vc, name, err := p.s.resolve(ctx, "vm", o.VC, o.Name)
+		var v any
+		if err == nil {
+			v, err = p.s.get(ctx, "/api/vms/"+url.PathEscape(vc)+"/"+url.PathEscape(name), nil)
+		}
+		e.Ms = time.Since(t0).Milliseconds()
+		if d := into[topology.VMDetail](v); err == nil && d != nil {
 			o.VC = d.VC
-			p.in.Evidence[len(p.in.Evidence)-1].Lines = p.vmPathLines(d)
+			e.Lines = p.vmPathLines(d)
 			groups = vmGroups(d)
+			e.Link = "/vms/" + url.PathEscape(d.VC) + "/" + url.PathEscape(d.Name)
+			p.add(e, v)
+		} else {
+			if err != nil {
+				e.Error = err.Error()
+			}
+			p.add(e, nil)
 		}
 		if p.isNow {
 			p.note("Diagnosing " + o.Name + " now")
@@ -613,7 +627,7 @@ func (p *packer) changes(ctx context.Context, name string, a map[string]any) {
 	if n == 0 {
 		e.Lines = []string{"No change on this path in the window"}
 	} else {
-		e.Lines = append([]string{fmt.Sprintf("%d changes on this path in the window", n)}, lines...)
+		e.Lines = append([]string{nOf(n, "change", "changes") + " on this path in the window"}, lines...)
 	}
 }
 
@@ -680,7 +694,9 @@ func (p *packer) estate(ctx context.Context) {
 				if len(p.elems) > 0 && !outlierTouches(x, p.elems) {
 					continue
 				}
-				p.outl = append(p.outl, x)
+				if len(p.elems) > 0 { // only odd ones on these objects' paths count for the rules
+					p.outl = append(p.outl, x)
+				}
 				if len(lines) < 6 {
 					lines = append(lines, x.What)
 				}
@@ -718,8 +734,8 @@ func incTouches(x *incidents.Incident, elems map[string]bool) bool {
 
 func outlierTouches(o PeerOutlier, elems map[string]bool) bool {
 	for e := range elems {
-		_, key, _ := strings.Cut(e, ":")
-		if key == "" {
+		kind, key, _ := strings.Cut(e, ":")
+		if len(key) < 4 || !slices.Contains([]string{"host", "sg", "port", "director", "array", "pfpool", "aggr"}, kind) {
 			continue
 		}
 		last := key[strings.LastIndex(key, "/")+1:]
@@ -816,6 +832,7 @@ func (p *packer) rulesTree() (hyps []inv.Hypothesis, lead, conf string) {
 		return ids
 	}
 	type area struct {
+		set    bool
 		status string
 		why    []string
 		kids   []inv.Hypothesis
@@ -831,8 +848,8 @@ func (p *packer) rulesTree() (hyps []inv.Hypothesis, lead, conf string) {
 	mark := func(a *area, st string) {
 		// supported beats unknown beats ruled out
 		rank := map[string]int{inv.RuledOut: 0, inv.Unknown: 1, inv.Supported: 2}
-		if a.status == inv.Unknown && len(a.why) == 0 || rank[st] > rank[a.status] {
-			a.status = st
+		if !a.set || rank[st] > rank[a.status] {
+			a.status, a.set = st, true
 		}
 	}
 	hopArea := map[string]string{"vm": "host", "host-mp": "host", "host-port": "fabric", "array-port": "fabric", "flows": "fabric",
@@ -845,18 +862,24 @@ func (p *packer) rulesTree() (hyps []inv.Hypothesis, lead, conf string) {
 			if a == "" || h.Status == "" {
 				continue
 			}
+			// cause: the verdict's hop; suspect: off normal, maybe a victim;
+			// confirms: this hop shows the time is spent elsewhere (the cause's hop).
 			st := inv.Unknown
 			switch h.Status {
-			case "cause", "suspect", "confirms":
+			case "cause":
 				st = inv.Supported
-			case "ok":
+			case "ok", "confirms":
 				st = inv.RuledOut
 			}
 			ar := get(a)
 			mark(ar, st)
 			ar.ev = diagEv
 			ar.kids = append(ar.kids, inv.Hypothesis{Area: a, Title: h.Layer, Status: st, Why: h.Why, Evidence: diagEv, By: "rules"})
-			if st != inv.RuledOut && h.Why != "" {
+			if h.Status == "confirms" {
+				if ca := causeArea(d, hopArea); ca != "" && h.Why != "" {
+					get(ca).why = append(get(ca).why, h.Layer+": "+h.Why)
+				}
+			} else if st != inv.RuledOut && h.Why != "" {
 				ar.why = append(ar.why, h.Layer+": "+h.Why)
 			}
 		}
@@ -901,9 +924,10 @@ func (p *packer) rulesTree() (hyps []inv.Hypothesis, lead, conf string) {
 	}
 	chgEv := ev("recent_changes")
 	c := get("change")
+	c.set = true
 	if p.chg > 0 {
 		c.status = inv.Unknown
-		c.why = []string{fmt.Sprintf("%d configuration changes on the path in the window; SANset cannot tell from rules alone whether one caused it", p.chg)}
+		c.why = []string{nOf(p.chg, "configuration change", "configuration changes") + " on the path in the window; SANset cannot tell from rules alone whether one caused it"}
 	} else if len(chgEv) > 0 {
 		c.status = inv.RuledOut
 		c.why = []string{"No configuration change on the path in the window (SANset compares hourly snapshots)"}
@@ -977,4 +1001,22 @@ func (p *packer) rulesTree() (hyps []inv.Hypothesis, lead, conf string) {
 func uniqStrings(s []string) []string {
 	slices.Sort(s)
 	return slices.Compact(s)
+}
+
+// causeArea is the area of the diagnosis' cause hop ("" when none).
+func causeArea(d *Diagnosis, hopArea map[string]string) string {
+	for _, h := range d.Hops {
+		if h.Status == "cause" {
+			return hopArea[h.Key]
+		}
+	}
+	return ""
+}
+
+// nOf is "1 change", "3 changes".
+func nOf(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprint(n, " ", many)
 }
