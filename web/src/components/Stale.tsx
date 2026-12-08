@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, arrayLabel, enc, fmtTime, srcName, type Freshness, type SourceAge } from "../api";
+import { foldStale, type StaleLine } from "../stalefold";
 import { ageText, lateVCLines } from "../stalelate";
 
 /** One cached /api/freshness answer, polled every minute by the layout and any page that shows a note. */
@@ -41,9 +42,9 @@ function line(s: SourceAge, objs: string[]): { text: string; detail: string } {
 }
 
 /** The stale lines for a page's scope (pure, for tests and the note). */
-export function staleLines(f: Freshness | undefined, sc: StaleScope): { key: string; type: string; text: string; detail: string }[] {
+export function staleLines(f: Freshness | undefined, sc: StaleScope): StaleLine[] {
   if (!f) return [];
-  const out: { key: string; type: string; text: string; detail: string }[] = [];
+  const out: StaleLine[] = [];
   for (const s of f.Sources) {
     if (!s.Stale || !sc.types.includes(s.Type)) continue;
     let objs = s.Covers ?? [];
@@ -58,16 +59,16 @@ export function staleLines(f: Freshness | undefined, sc: StaleScope): { key: str
       objs = [...new Set(sc.vcs)].filter((v) => f.Aria?.[v] === s.Name).sort();
       if (!objs.length) continue;
     }
-    out.push({ key: `${s.Type}/${s.Name}`, type: s.Type, ...line(s, objs) });
+    out.push({ key: `${s.Type}/${s.Name}`, type: s.Type, age: s.AgeSeconds ?? 0, ...line(s, objs) });
   }
-  out.push(...lateVCLines(f, sc.types, sc.vcs));
+  out.push(...lateVCLines(f, sc.types, sc.vcs).map((l) => ({ ...l, age: 0 })));
   return out;
 }
 
 /** A short line per stale source whose numbers the page shows; nothing when all are fresh. */
 export function StaleNote(sc: StaleScope) {
   const f = useFreshness();
-  const lines = staleLines(f.data, sc);
+  const lines = foldStale(staleLines(f.data, sc), ageText);
   if (!lines.length) return null;
   return (
     <div className="stale-note" role="status">
