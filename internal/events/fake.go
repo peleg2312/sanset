@@ -73,3 +73,20 @@ func parseTime(v string, def time.Time) (time.Time, error) {
 	}
 	return time.Parse(time.RFC3339, v)
 }
+
+// RFC3164 is a line as an ESXi host or switch sends it over syslog
+// (<PRI>Mmm dd hh:mm:ss host app: msg), facility local0, severity by kind.
+func RFC3164(l Line) []byte {
+	sev := 6
+	if e, ok := Parse(l); ok {
+		sev = 4
+		if e.Kind == KAPD || e.Kind == KPDL || e.Kind == KPathDead {
+			sev = 3
+		}
+	}
+	app := l.App
+	if app == "" {
+		app = "-"
+	}
+	return []byte("<" + strconv.Itoa(16*8+sev) + ">" + l.Time.UTC().Format(time.Stamp) + " " + l.Host + " " + app + ": " + l.Msg)
+}

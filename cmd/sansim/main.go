@@ -9,6 +9,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -28,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/sim"
 )
 
@@ -51,6 +53,7 @@ func main() {
 	kupShape := flag.String("kup-shape", "a", "shape of the fake kuparashit API's downloads: a (by vCenter), b (rows), c (by name); docs/kuparashit.md")
 	kupFolder := flag.Bool("kup-folder", false, "point the config at the kuparashit export folder instead of the fake kuparashit API")
 	meterAddr := flag.String("meter", "127.0.0.1:19099", "serve per-source request counts at this address (/load, /load?paths=1, POST /load/reset); empty: off")
+	syslogTo := flag.String("syslog-to", "", "also send syslog lines (UDP, RFC 3164) to this address every minute, e.g. a VictoriaLogs listener 127.0.0.1:1514")
 	faults := flag.String("fault", "", "partial outages, comma list: "+strings.Join(sim.FaultModes, ", ")+" (docs/simulation.md)")
 	flag.Parse()
 	s := sim.Full
@@ -152,11 +155,24 @@ func main() {
 	if *push > 0 && len(pushed) > 0 {
 		go scrape(pushed, *vm+"/api/v1/import/prometheus", *push)
 	}
+	// Syslog events: a fake VictoriaLogs query API (docs/events.md) over
+	// eight days of sample lines with a planted QUEUE FULL host and a PMON trip.
+	logsAddr := fmt.Sprintf("127.0.0.1:%d", p)
+	p++
+	{
+		ln, err := net.Listen("tcp", logsAddr)
+		must(err)
+		go http.Serve(ln, meter.Wrap("victorialogs", &events.FakeLogsQL{Store: e.Syslog()}))
+		log.Printf("fake VictoriaLogs query API on http://%s", logsAddr)
+	}
+	if *syslogTo != "" {
+		go func() { must(e.SendSyslog(context.Background(), *syslogTo, time.Minute)) }()
+	}
 	// The team brain: fake GitLab and MCP servers after the Harvest exporters.
 	brainCfg, next := serveBrain(p, cert, meter, *dir, ca)
 	p = next
 	cfg := fmt.Sprintf(`# Written by sansim. Points SANset at the simulated estate.
-api: {listen: "127.0.0.1:18100", collector_url: "http://127.0.0.1:18080", snapshot_dir: %[1]s/api, vmauth_url: "%[2]s"}
+api: {listen: "127.0.0.1:18100", collector_url: "http://127.0.0.1:18080", snapshot_dir: %[1]s/api, vmauth_url: "%[2]s", events: {url: "http://%[6]s"}}
 collector:
   listen: "127.0.0.1:18080"
   vmagent_url: "%[2]s/api/v1/import/prometheus"
@@ -170,7 +186,7 @@ metrics: {harvest: {same_db: true}}
 %[5]s
 sources:
 %[3]s
-`, *dir, *vm, strings.Join(srcs, "\n"), kupDir, brainCfg)
+`, *dir, *vm, strings.Join(srcs, "\n"), kupDir, brainCfg, logsAddr)
 	must(os.WriteFile(filepath.Join(*dir, "config.yaml"), []byte(cfg), 0o644))
 	log.Printf("%d fake sources, %d Harvest exporters and the brain (GitLab + 3 MCP servers) on ports %d-%d; config %s", len(srcs), len(harvest), *port, p-1, filepath.Join(*dir, "config.yaml"))
 	select {}
