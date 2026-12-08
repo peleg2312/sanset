@@ -21,12 +21,14 @@ const sourceName: Record<string, string> = {
 export const sev = (s: string): "crit" | "warn" => (s === "crit" ? "crit" : "warn");
 
 /** The element as "Storage group SG_ORA on 0123", linked to its page. */
-export function Elem({ el, quiet, under }: { el: string; quiet?: boolean; bare?: boolean; under?: string }) {
+export function Elem({ el, quiet, bare, under }: { el: string; quiet?: boolean; bare?: boolean; under?: string }) {
   const [kind, full] = elemName(el);
-  // "FA-1D on PowerMax 000197900412" reads "FA-1D" next to the element it sits on.
-  const name = under && full.endsWith(` on ${under}`) ? full.slice(0, -(` on ${under}`).length) : full;
+  // "FA-1D on PowerMax 000197900412" reads "FA-1D" when the line already names PowerMax 000197900412 (under).
+  const on = / on (.+)$/.exec(full);
+  const name = under && on && under.includes(on[1]) ? full.slice(0, on.index) : full;
   const to = elemLink(el);
-  const body = <><span className="note">{kind}</span> {quiet ? name : <b>{name}</b>}</>;
+  // bare: the caller already wrote the kind ("FE directors FA-1D, FA-2D").
+  const body = <>{!bare && <><span className="note">{kind}</span> </>}{quiet ? name : <b>{name}</b>}</>;
   return to ? <Link className="inc-el" to={to}>{body}</Link> : <span className="inc-el">{body}</span>;
 }
 
@@ -132,7 +134,9 @@ export function IncidentsPage() {
 
 /** The full VM list when the list page can filter to exactly this element (an array, a cluster, a vCenter). */
 function allVMs(el: string): string | undefined {
-  if (el.startsWith("array:")) return `/vms?array=${encodeURIComponent(el.slice(6))}`;
+  // The VM list's array filter takes a PowerMax serial, a PowerFlex system or an ONTAP cluster.
+  const m = /^(array|ontap|pfsystem):(.+)$/.exec(el);
+  if (m) return `/vms?array=${encodeURIComponent(m[2])}`;
   if (el.startsWith("cluster:") || el.startsWith("vcenter:")) return elemLink(el);
   return undefined;
 }
@@ -222,7 +226,7 @@ export function IncidentPage() {
           <div className="ph"><h2>Where</h2></div>
           <div className="pb">
             <p className="inc-where"><Elem el={d.Element} /></p>
-            {up.length > 0 && <p className="sub">On the path: <OnPath els={up} under={elemName(d.Element)[1]} /></p>}
+            {up.length > 0 && <p className="sub">On the path: <OnPath els={up} under={elemName(d.Element).join(" ")} /></p>}
             <p className="inc-say">{plain(d, active)}</p>
             <div className="inc-next">
               <InvestigateButton req={{ Incident: d.ID }} label="Investigate" />

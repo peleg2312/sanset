@@ -31,7 +31,7 @@ function Cnt({ n, crit }: { n: number; crit?: boolean }) {
 }
 
 // Rows shown before "Show all": the page used to be 8,600 px tall with every list open.
-const FIRST = { dev: 10, port: 10, pat: 5, lines: 20 };
+const FIRST = { dev: 10, devShort: 5, port: 10, pat: 5, lines: 20 };
 
 function More({ id, n, shown, open, toggle }: { id: string; n: number; shown: number; open: boolean; toggle: (k: string) => void }) {
   if (n <= shown && !open) return null;
@@ -122,7 +122,9 @@ export function EventsPage() {
   // The API puts stalls (dead paths, APD, credit loss, link failure) before the louder QUEUE FULL rows.
   const devs = d.Devices;
   const ports = d.Ports;
-  const devRows = open.has("dev") ? devs : devs.slice(0, FIRST.dev);
+  // A port with a stall (link failure, credit loss) must show on the first screen: then fewer ESXi rows come first.
+  const portStall = ports.some((r) => PORT_COLS.some((c) => c.k.some((k) => critKinds.has(k)) && sum(r.Counts, c.k) > 0));
+  const devRows = open.has("dev") ? devs : devs.slice(0, portStall ? FIRST.devShort : FIRST.dev);
   const portRows = open.has("port") ? ports : ports.slice(0, FIRST.port);
   const lines = open.has("lines") ? d.Recent : d.Recent.slice(0, FIRST.lines);
   const capNote = (shown: number, total: number) => (total > shown ? ` · the ${num(shown)} busiest of ${num(total)}` : "");
