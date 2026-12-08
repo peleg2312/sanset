@@ -20,7 +20,8 @@ merges its own PRs on these local checks (his standing rule, 2026-12-08).
    While waiting it prints who holds it.
 2. **For each PR, in the order given:** merges the latest `main` into the PR
    branch (a merge commit, never a rebase or a force-push), in its own
-   worktree (`~/.cache/sanset-merge/wt`), so your checkout is never touched.
+   worktree (`~/.cache/sanset-merge/wt-<pid>`, one per run, removed at the
+   end), so your checkout is never touched and runs never share a tree.
    - Conflicts in generated files (`*.tsbuildinfo`, `web/dist`) are dropped.
    - Conflicts where both sides only **added** lines at the same place (a new
      route, menu entry, type, import, doc line) are resolved: main's lines,
@@ -30,7 +31,9 @@ merges its own PRs on these local checks (his standing rule, 2026-12-08).
 3. **Quick checks on that exact merged commit:** `scripts/check.sh fast`
    (gofmt, `go build ./...`, vet and `go test -short` on changed packages, UI
    typecheck and tests when `web/` changed), plus `go test -short` on every
-   package that **imports** a changed one. Docs-only PRs skip checks.
+   package that **imports** a changed one. A changed fixture, embedded file
+   or chart counts for the Go package it belongs to. PRs that touch only
+   `docs/` or top-level notes skip checks.
    About 1-3 minutes.
 4. **Merges:** pushes the branch and squash-merges it with the GitHub API,
    pinned to the tested commit (`sha=`), after checking that `main` did not
@@ -42,7 +45,11 @@ merges its own PRs on these local checks (his standing rule, 2026-12-08).
    batch that fails the same way (narrowest repro: the failing Go packages, or
    the UI steps, else the full tier), opens a revert PR, merges it through the
    queue and comments on the original PR. If main already failed before the
-   batch, it reverts nothing and says so.
+   batch, it reverts nothing and says so. A commit is reverted only if it
+   fails twice (a flaky test is not a culprit). Full tiers on one machine run
+   one at a time (they share the full-scale slot); a second one waits, and
+   skips its run when a later batch's full tier passed on a main that already
+   holds its merges.
 
 Other commands: `scripts/merge.sh status` (lock holder, last merges),
 `scripts/merge.sh unlock` (free a lock you hold, or a stale one),

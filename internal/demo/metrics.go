@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -669,6 +670,15 @@ func (m *Metrics) series(name, q string) []gen {
 			}
 			used[k] += float64(v.Size)
 		}
+		// The OpenShift clusters' Trident FlexVols (100 GiB each): their aggregates
+		// too, or Capacity says Harvest gave no numbers for those clusters.
+		for _, n := range e.NANamespaces {
+			k := ag{n.Cluster, n.Cluster + "-01", "aggr1_01"}
+			if _, ok := used[k]; !ok {
+				keys = append(keys, k)
+			}
+			used[k] += 100 << 30
+		}
 		for i, k := range keys {
 			u, total := used[k], used[k]*(1.4+0.4*frac(k.aggr+k.cluster))
 			perDay := 0.001 * total
@@ -883,7 +893,21 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 			})
 		}
 	case strings.HasPrefix(name, "sanset_powerflex_pool_"):
-		for _, p := range e.PFPools {
+		pools := e.PFPools
+		if strings.HasSuffix(name, "_capacity_bytes") || strings.HasSuffix(name, "_used_bytes") {
+			// The OpenShift PowerFlex systems' pools have capacity too (no other pool metrics).
+			seen := map[string]bool{}
+			for _, p := range pools {
+				seen[p.System+"/"+p.Name] = true
+			}
+			for _, v := range e.PFVols {
+				if k := v.System + "/" + v.Pool; !seen[k] {
+					seen[k] = true
+					pools = append(slices.Clip(pools), PFPool{System: v.System, Name: v.Pool})
+				}
+			}
+		}
+		for _, p := range pools {
 			p := p
 			add(map[string]string{"system": p.System, "pool": p.Name}, func(t float64) float64 {
 				r := m.ramp(t)

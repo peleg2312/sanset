@@ -113,6 +113,7 @@ func (c *Claude) Extract(ctx context.Context, system, prompt string, tool api.To
 	if err != nil {
 		return nil, describe(err)
 	}
+	addUsage(ctx, resp)
 	if resp.StopReason == anthropic.StopReasonMaxTokens {
 		return nil, errors.New("the plan is too long for one answer; split it")
 	}
@@ -170,6 +171,7 @@ func (c *Claude) Agent(ctx context.Context, system string, turns []api.ChatTurn,
 		if err != nil {
 			return "", steps, describe(err)
 		}
+		addUsage(ctx, resp)
 		switch resp.StopReason {
 		case anthropic.StopReasonRefusal:
 			return "", steps, errors.New("the model declined to answer")
@@ -196,6 +198,13 @@ func (c *Claude) Agent(ctx context.Context, system string, turns []api.ChatTurn,
 		}
 		msgs = append(msgs, anthropic.NewUserMessage(results...))
 	}
+}
+
+// addUsage counts the call's tokens for SANset's AI audit (cache reads and
+// writes are input too).
+func addUsage(ctx context.Context, m *anthropic.Message) {
+	u := m.Usage
+	api.AddUsage(ctx, u.InputTokens+u.CacheReadInputTokens+u.CacheCreationInputTokens, u.OutputTokens)
 }
 
 func text(m *anthropic.Message) string {

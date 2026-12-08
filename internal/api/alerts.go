@@ -281,7 +281,7 @@ func (s *Server) draftByModel(ctx context.Context, sentence string) (AlertDraft,
 	b.WriteString("\nSentence: " + sentence)
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	mc := s.aiModel()
+	mc := s.aiModelFor(FeatAlertDrafts)
 	if mc == nil {
 		return AlertDraft{}, errors.New("no AI model")
 	}
@@ -321,6 +321,9 @@ type draftResp struct {
 	Backtest *Backtest
 	Prom     string
 	Grafana  string
+	// Guard: numbers and names in the model's summary that the sentence and
+	// the rule do not hold (internal/aiguard).
+	Guard *GuardView `json:",omitempty"`
 }
 
 func (s *Server) alertRoutes(mux *http.ServeMux) {
@@ -335,7 +338,7 @@ func (s *Server) alertRoutes(mux *http.ServeMux) {
 			ts[i] = tmpl{t.Key, t.Label, t.Op, t.Unit, t.Value, t.Labels}
 		}
 		model := ""
-		if mc := s.aiModel(); mc != nil {
+		if mc := s.aiModelFor(FeatAlertDrafts); mc != nil {
 			model = mc.Name()
 		}
 		writeJSON(w, map[string]any{"Model": model, "Templates": ts, "Catalogue": metricCatalogue,
@@ -347,7 +350,7 @@ func (s *Server) alertRoutes(mux *http.ServeMux) {
 			writeErr(w, http.StatusBadRequest, errors.New("send {Sentence} or {Template, Value, For, Match}"))
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
+		ctx, cancel := context.WithTimeout(withAIUser(r.Context(), s.requestUser(r)), 3*time.Minute)
 		defer cancel()
 		out, err := s.draftAlert(ctx, in)
 		if err != nil {
@@ -400,9 +403,10 @@ func (s *Server) draftAlert(ctx context.Context, in draftReq) (*draftResp, error
 	case strings.TrimSpace(in.Sentence) != "":
 		sentence := strings.TrimSpace(in.Sentence)
 		sentence = sentence[:min(len(sentence), 500)]
-		if mc := s.aiModel(); mc != nil {
+		if mc := s.aiModelFor(FeatAlertDrafts); mc != nil {
 			t0 := time.Now()
-			d, err = s.draftByModel(ctx, sentence)
+			rctx, rec := s.startAIRun(ctx, FeatAlertDrafts, mc.Name(), sentence)
+			d, err = s.draftByModel(rctx, sentence)
 			slog.Info("ai alert draft", "ms", time.Since(t0).Milliseconds(), "err", err)
 			if err == nil {
 				if cerr := checkDraft(&d); cerr != nil {
@@ -411,8 +415,13 @@ func (s *Server) draftAlert(ctx context.Context, in draftReq) (*draftResp, error
 			}
 			if err == nil {
 				out.By = mc.Name()
+				ev := []string{sentence, d.Name, d.Query, d.Op, strconv.FormatFloat(d.Value, 'f', -1, 64), d.For, d.Severity, catalogueText()}
+				out.Guard = s.guardText(ctx, FeatAlertDrafts, d.Summary, ev)
+				rec.finish(d.Summary, nil, nil, out.Guard)
 				break
 			}
+			rec.run.Fallback = true
+			rec.finish("", nil, err, nil)
 			out.Note = "The AI model's draft was not usable (" + shortErr(err) + "), so this is SANset's own draft."
 		}
 		if d, err = draftPlain(sentence); err != nil {

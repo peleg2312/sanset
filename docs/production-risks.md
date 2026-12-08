@@ -40,7 +40,7 @@ Partial outages (one array, one vCenter, one system down)
 
 Clock and leadership
 - Leader election trusted the other node's clock: with skew both collectors polled. Now each node judges by its own clock; the leader steps down early if renewals fail.
-- Aria or Unisphere clocks ahead or behind could stall pulls or force 1-hour re-reads every cycle. Now clamped; new metric `sanset_source_clock_skew_seconds`.
+- Aria or Unisphere clocks ahead or behind could stall pulls or force 1-hour re-reads every cycle. Now clamped; new metric `sanset_source_newest_sample_age_seconds` (was `sanset_source_clock_skew_seconds`).
 - Capacity and other state values looked current for 24 h after a source died. Now they stop 15 min after the last real value.
 - The gap checker took the biggest bucket of 24 h as "expected", so retiring VMs looked like a gap for a day. Now the median.
 
