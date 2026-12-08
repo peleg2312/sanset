@@ -282,7 +282,8 @@ type askResp struct {
 	Chart  *AskChart `json:",omitempty"` // a time-series answer: the query and what it returned
 	// Guard: numbers and names in the model's answer that no tool result
 	// holds (internal/aiguard); the UI marks them "not found in the data".
-	Guard *GuardView `json:",omitempty"`
+	Guard  *GuardView `json:",omitempty"`
+	Recipe string     `json:",omitempty"` // the investigation recipe the model was given as its plan (recipes.go)
 }
 
 func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
@@ -355,13 +356,16 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	turns = append(turns, ChatTurn{"user", in.Question})
+	// A question a recipe covers (upgrade readiness, LUN removal, fabric
+	// window...) gets that recipe as the model's plan.
+	plan, recipeName := askRecipePrompt(in.Question)
 	t0 := time.Now()
 	if bp := s.brainPrompt(); bp != "" {
 		evidence = append(evidence, bp)
 	}
 	ctx, rec := s.startAIRun(ctx, FeatAsk, asst.Model.Name(), in.Question)
-	ans, steps, err := asst.Model.Agent(ctx, askSystem+s.brainPrompt(), turns, s.aiTools(), run)
-	slog.Info("ai ask", "steps", len(steps), "ms", time.Since(t0).Milliseconds(), "err", err)
+	ans, steps, err := asst.Model.Agent(ctx, askSystem+plan+s.brainPrompt(), turns, s.aiTools(), run)
+	slog.Info("ai ask", "steps", len(steps), "ms", time.Since(t0).Milliseconds(), "recipe", recipeName, "err", err)
 	if err != nil {
 		rec.run.Fallback = true
 		rec.finish("", steps, err, nil)
@@ -386,7 +390,7 @@ func (s *Server) aiAsk(w http.ResponseWriter, r *http.Request) {
 	guard := s.guardText(ctx, FeatAsk, ans, evidence)
 	evMu.Unlock()
 	rec.finish(ans, steps, nil, guard)
-	writeJSON(w, askResp{Answer: ans, Steps: steps, By: asst.Model.Name(), Guard: guard})
+	writeJSON(w, askResp{Answer: ans, Steps: steps, By: asst.Model.Name(), Recipe: recipeName, Guard: guard})
 }
 
 var reToken = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9_.:\-/]*[A-Za-z0-9]`)

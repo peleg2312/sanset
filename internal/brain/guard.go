@@ -28,7 +28,9 @@ var writeWords = set("create", "delete", "destroy", "remove", "rm", "update", "m
 	"ack", "cancel", "sync", "flush", "resubmit", "recover", "setup",
 	// tools that run whatever they are given
 	"invoke", "execute", "exec", "run", "action", "trigger", "perform", "send", "post", "takeover", "giveback",
-	"abort", "release", "script", "raw", "passthrough", "schedule", "backup", "rerun")
+	"abort", "release", "script", "raw", "passthrough", "schedule", "backup", "rerun",
+	// SANset adds: reloading a config changes what a server does (Harvest MCP reload_prometheus_rules)
+	"reload")
 
 var cliKeys = set("command", "cmd", "cli", "cli_command", "commands", "cmd_line", "command_line", "operation")
 var cliRead = set("show", "get", "list", "display", "dir", "ls", "cat", "describe", "terminal")
