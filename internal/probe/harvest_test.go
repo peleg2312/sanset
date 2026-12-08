@@ -107,3 +107,17 @@ func TestParseRetention(t *testing.T) {
 		}
 	}
 }
+
+// TestPrefixCheck: Harvest's exporter global_prefix hides every metric from SANset.
+func TestPrefixCheck(t *testing.T) {
+	if _, ok := PrefixCheck(map[string]int{}); ok {
+		t.Error("no names: no check")
+	}
+	if _, ok := PrefixCheck(map[string]int{"lun_labels": 3}); ok {
+		t.Error("plain names: no check")
+	}
+	c, ok := PrefixCheck(map[string]int{"netapp_lun_labels": 3, "netapp_volume_labels": 2})
+	if !ok || c.Level != Warn || !strings.Contains(c.Detail, "(netapp_)") {
+		t.Errorf("%+v %v", c, ok)
+	}
+}

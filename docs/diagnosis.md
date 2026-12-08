@@ -169,8 +169,14 @@ normal estate-wide). These rows take their groups, so they do not show again as 
 - PowerMax per-device latency: the storage group stands in (the device page
   reads one device on demand). Write pending is per array, SRDF/S time per RDF group.
 - PowerFlex SDC-SDS network, SDS CPU and role switching: not in the REST API.
-- ONTAP delay centers need Harvest's WorkloadDetail templates; without them node
-  and aggregate headroom stand in.
+- ONTAP delay centers need Harvest's WorkloadDetailVolume template; without it node
+  and aggregate headroom stand in. Harvest 25.02 and later no longer ship it (NetApp
+  dropped it as costly), but the collector still reads it. The chart brings its own
+  copy (`sanset_workload_detail_volume.yaml`, at the perf interval). With a Harvest of
+  your own, copy the `restperf-workload-detail-volume.yaml` block of
+  `deploy/helm/sanset/templates/harvest.yaml` to `conf/restperf/9.12.0/sanset_workload_detail_volume.yaml`
+  and add `WorkloadDetailVolume: sanset_workload_detail_volume.yaml` to the RestPerf objects.
+  Harvest exports it as `qos_detail_resource_latency{resource=...}`.
 - SAN Analytics on switches without the feature: the flows step is left out.
 
 ## Inputs
