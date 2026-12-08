@@ -262,6 +262,10 @@ merge_one() {
 				}
 			fi
 		fi
+		if in_wt git diff --quiet "$main_sha" HEAD; then
+			say "#$n: the branch adds nothing to main (pushed to the wrong branch, or already in main?); not merging"
+			return 1
+		fi
 		say "#$n: checking $(in_wt git rev-parse --short HEAD) = $head + main $(git rev-parse --short "$main_sha")"
 		local t0=$SECONDS
 		if ! quick_checks "$main_sha"; then
