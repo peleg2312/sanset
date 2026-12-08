@@ -274,6 +274,9 @@ func (o *Overlay) Sections() []string {
 	if o.Brain != nil {
 		out = append(out, "brain")
 	}
+	if o.Sites != nil {
+		out = append(out, "sites")
+	}
 	return out
 }
 

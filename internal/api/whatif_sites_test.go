@@ -47,7 +47,7 @@ func TestWhatIfPlaceSites(t *testing.T) {
 		t.Fatalf("no cluster at fn: %+v", cl)
 	}
 	arrSite := ref.Snap.SiteMap(ctx, topology.SiteArray)
-	code, r, body := postWhatIf(t, s, WhatIfReq{Action: "new", IOPS: 2000, SizeGB: 2048, Cluster: fn.Name})
+	code, r, body := postWhatIf(t, s, WhatIfReq{Action: "new", IOPS: 2000, SizeGB: 2048, Cluster: fn.VC + "/" + fn.Name})
 	if code != 200 || len(r.Placement) == 0 || r.Scope == nil || r.Scope.Site != "fn" || r.Scope.Left == 0 {
 		t.Fatalf("new at fn: %d %s", code, body)
 	}
