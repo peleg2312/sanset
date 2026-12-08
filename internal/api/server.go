@@ -27,6 +27,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/topology"
@@ -52,6 +53,8 @@ type Server struct {
 
 	// Owners name storage group owners on the Capacity page (api.owners).
 	Owners []config.OwnerRule
+	// OwnCertFile is SANset's own HTTPS certificate (api.tls.cert_file), for the expiry list.
+	OwnCertFile string
 	// CheckIgnores hide accepted health check findings (api.check_ignores).
 	CheckIgnores []config.CheckIgnore
 	// MCP serves the read-only tools at /mcp for AI clients (api.mcp); nil: off.
@@ -67,10 +70,21 @@ type Server struct {
 	aiConf *config.AI // what the running assistant was built from
 	// Brain is the storage team's Claude Code brain from GitLab (brain.go); nil: off.
 	Brain *BrainConf
+	// Plans keeps saved change plans for the follow-up (followup.go); nil: off.
+	Plans *PlanBook
 	// Settings is the Settings screen (view and change SANset's own config); nil: off.
 	Settings *SettingsConf
 	// Incidents groups problems into incidents (api.incidents); nil: off.
 	Incidents *IncidentConf
+	// Events is the syslog event stream in VictoriaLogs (events.go,
+	// docs/events.md); nil: off, the Events page says how to turn it on.
+	Events events.Store
+	// EventsMaxLines caps the lines one events read brings back (0: 20,000).
+	EventsMaxLines int
+	evCache        cache[*events.Set]
+	evFail         atomic.Int64 // unix nanoseconds of the last failed events read
+	patCache       cache[*patternsResp]
+
 	// Version is this binary's version (`sanset version`); "" shows as dev.
 	Version string
 	// Upgrade is the upload and status on Settings > System. nil: built from
@@ -79,6 +93,14 @@ type Server struct {
 	upgradeMu   sync.Mutex
 	upgradeAuto *UpgradeConf   // built from upgradeFrom
 	upgradeFrom config.Upgrade // what upgradeAuto was built from
+	// Advisories is the signed advisory pack (advisories.go). nil: built from
+	// config.yaml's api.advisories (read through Settings.Base), or the demo's sample.
+	Advisories  *AdvisoryConf
+	advMu       sync.Mutex
+	advAuto     *AdvisoryConf
+	advFrom     config.Advisories
+	advCache    cache[*advEstateSet] // versions of every object, 5 minutes
+	ransomCache cache[*ransomSet]    // ransomware signals (ransomware.go)
 
 	routes http.Handler // the /api routes without sign-in, for tools run in-process
 
@@ -107,6 +129,7 @@ type Server struct {
 	pvKeyCache    snapCache[[]topology.PVKey] // PVs and their latency keys, per filter
 	devCache      cache[*DeviceHealth]
 	fabCache      cache[*FabricHealth]
+	rolloutCache  cache[*rolloutsResp] // rollouts.go: per snapshot, 5 minutes
 	diagCache     cache[*Diagnosis]
 	flowCache     cache[*flowSet]
 	trendCache    cache[map[string][][2]float64] // flow ECT trends per page of initiators and range
@@ -134,11 +157,22 @@ type Server struct {
 	// generation, the findings per snapshot and check
 	checksCache snapCache[*checksResp]
 	findCache   snapCache[[]topology.Finding]
-	checkGen    uint64 // bumped when CheckIgnores change; under srcMu
+	checkGen    uint64          // bumped when CheckIgnores or triage change; under srcMu
+	triage      config.Triage   // acknowledged, assigned, snoozed, windows (triage.go); under srcMu
+	triageX     *triageIdx      // triage, indexed; under srcMu
+	expiries    []config.Expiry // manual end dates (expiry.go); under srcMu
+	expCache    cache[*expiryResp]
+	driftCache  cache[[]DriftItem]  // source answer changes (drift.go)
+	protCache   cache[*protResp]    // protection coverage gaps (protection.go)
+	goldenRules []config.GoldenRule // golden config rules (api.golden_rules); under srcMu
 	srcMu       sync.Mutex
 	reportCache cache[*Report]       // the daily report, per day and snapshot (10 minutes)
 	briefCache  cache[*Brief]        // the morning brief, per window and snapshot (5 minutes)
 	emsCache    cache[[]ontap.Event] // ONTAP EMS events, per window (ontapevents.go)
+	wiCache     cache[*WhatIfResp]   // what-if scenarios, per scenario and snapshot (whatif.go)
+
+	// WhatIfExamples are ready scenarios on the What if page (the demo's presets).
+	WhatIfExamples []WhatIfExample
 
 	warmMu  sync.Mutex
 	warmReq chan struct{} // a warm pass now (settings changed); see warmSoon
@@ -173,6 +207,8 @@ func (s *Server) Handler() http.Handler {
 	s.capacityRoutes(mux)
 	s.capRoutes(mux)
 	s.upgradeRoutes(mux)
+	s.advisoryRoutes(mux)
+	s.ransomRoutes(mux)
 	// /healthz also says the version and the loaded snapshot's schema (the
 	// upgrade agent's health check reads them); the status codes are as before.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -211,6 +247,9 @@ func (s *Server) Handler() http.Handler {
 	s.brainRoutes(mux)
 	s.alertRoutes(mux)
 	s.planRoutes(mux)
+	s.followRoutes(mux)
+	s.whatIfRoutes(mux)
+	s.eventsRoutes(mux)
 	s.routes = mux
 	if s.MCP != nil {
 		// Its own bearer tokens: the sign-in guard covers /api/ only.

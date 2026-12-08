@@ -5,6 +5,7 @@ import { api, changeKinds, num, qs, type Change, type ChangePage } from "../api"
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { ChangeList, when } from "../components/ChangeList";
+import { LogEvents } from "../components/LogEvents";
 import { Purpose } from "../components/Purpose";
 import { csvName, csvTime, download, toCSV } from "../csv";
 
@@ -91,6 +92,7 @@ export function HistoryPage() {
           )}
         </div>
       </section>
+      {!related && <LogEvents params={{ since: ["1h", "6h", "24h"].includes(since) ? since : "7d", kind: "zone-change,link-failure,credit-loss,pmon,port-down,path-dead,apd,pdl,lost-access" }} title="Logged by the switches and hosts" what="the estate" />}
       <details className="how" style={{ margin: "4px 2px" }}>
         <summary>How it's measured</summary>
         <p>

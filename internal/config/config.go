@@ -63,11 +63,22 @@ type API struct {
 	// CheckIgnores hide SAN health check findings that are known and accepted
 	// (a host that is single-HBA on purpose). Set from the Health checks page.
 	CheckIgnores []CheckIgnore `yaml:"check_ignores"`
+	// Triage: acknowledged, assigned and snoozed findings and maintenance
+	// windows (docs/triage.md). Set from the pages; kept in the overlay.
+	Triage Triage `yaml:"triage,omitempty"`
+	// Expiries: licences, support contracts and other end dates to warn
+	// about (docs/expiry.md), next to the source certificates SANset sees.
+	Expiries []Expiry `yaml:"expiries,omitempty"`
+	// GoldenRules: config sections every MDS switch (of one fabric, or of
+	// both) must have alike (docs/config-backup.md). Empty: the built-in rules.
+	GoldenRules []GoldenRule `yaml:"golden_rules"`
 	// Apps is no longer used (the Apps page was removed, 2026-12). Still
 	// parsed, so an old config.yaml or settings overlay with apps loads.
 	Apps Apps `yaml:"apps"`
 	MCP  MCP  `yaml:"mcp"` // SANset as a read-only MCP server at /mcp
 	AI   AI   `yaml:"ai"`  // in-app assistant through the site's model gateway
+	// Events is the syslog event stream in VictoriaLogs (docs/events.md); empty url = off.
+	Events Events `yaml:"events"`
 	// MetricsDB is the metrics database as deployed (the chart writes it, for
 	// the Settings screen; SANset reads through vmauth_url and metrics).
 	MetricsDB MetricsDB `yaml:"metrics_db"`
@@ -82,6 +93,8 @@ type API struct {
 	Settings Settings `yaml:"settings"`
 	// Upgrade is the upload and status of upgrades on Settings > System.
 	Upgrade Upgrade `yaml:"upgrade"`
+	// Advisories is the signed advisory and end-of-support pack (docs/advisories.md).
+	Advisories Advisories `yaml:"advisories"`
 	// Incidents groups problems into incidents (docs/incidents.md).
 	Incidents Incidents `yaml:"incidents"`
 }
@@ -98,6 +111,15 @@ type Incidents struct {
 	// WebhookTokenFile holds the token(s) Grafana's webhook contact point
 	// sends (one per line, a mounted Secret). Empty: the webhook is off.
 	WebhookTokenFile string `yaml:"webhook_token_file"`
+}
+
+// Events points SANset at a VictoriaLogs that receives syslog from ESXi,
+// MDS, UCS and PowerFlex (or a copy from the SIEM). SANset only queries it
+// (LogsQL over HTTP), with bounded reads.
+type Events struct {
+	URL         string `yaml:"url"` // e.g. http://sanset-victorialogs:9428; empty = events off
+	MetricsRead `yaml:",inline"`
+	MaxLines    int `yaml:"max_lines"` // lines one read brings back; default 20000
 }
 
 // MCP serves SANset's read-only tools to AI clients (the Claude Code brain)
@@ -122,6 +144,14 @@ type AI struct {
 }
 
 // OwnerRule turns a name into an owner, e.g. match '^SG_([A-Z0-9]+)_' owner '$1'.
+// GoldenRule says every switch in scope must have the same lines under the
+// top-level running-config lines that start with Match (and their sub-lines).
+type GoldenRule struct {
+	Name   string `yaml:"name" json:"name"`
+	Match  string `yaml:"match" json:"match"`                       // e.g. "feature ", "port-monitor", "ntp server"
+	Fabric string `yaml:"fabric,omitempty" json:"fabric,omitempty"` // "A", "B" or "" (both fabrics)
+}
+
 // CheckIgnore hides the findings of one check whose object matches.
 type CheckIgnore struct {
 	Check  string `yaml:"check" json:"check"`   // check id, e.g. host_single_hba
@@ -217,8 +247,11 @@ type Collector struct {
 	PeerService   string      `yaml:"peer_service"`   // headless Service of the collector pods; standbys proxy /topology.db to the leader through it
 	Election      *bool       `yaml:"election"`       // default true inside Kubernetes
 	RefillMax     Duration    `yaml:"refill_max"`     // default 24h
-	Reemit        Duration    `yaml:"reemit"`         // default 5m
-	TopologyGap   Duration    `yaml:"topology_gap"`   // least time between two rebuilds once the first is built; default 5m
+	// DriftEvery: how often one cycle per source is sampled for answer
+	// changes (docs/drift.md). Default 1h; sansim sets minutes.
+	DriftEvery  Duration `yaml:"drift_every"`
+	Reemit      Duration `yaml:"reemit"`       // default 5m
+	TopologyGap Duration `yaml:"topology_gap"` // least time between two rebuilds once the first is built; default 5m
 	// MinQueueDepth: the ESXi device queue depth below which the
 	// mp_queue_depth check flags a LUN (docs/multipath.md). Default 32.
 	MinQueueDepth int `yaml:"min_queue_depth"`
@@ -425,7 +458,14 @@ type MDSOptions struct {
 	// HealthEvery (default 6h). Default true. docs/switch-health.md.
 	Health      *bool    `yaml:"health,omitempty"`
 	HealthEvery Duration `yaml:"health_every,omitempty"`
+	// ConfigBackup: read "show running-config" once a day (one call),
+	// mask secrets and keep 30 days of copies for the config diff.
+	// Default true. docs/config-backup.md.
+	ConfigBackup *bool `yaml:"config_backup,omitempty"`
 }
+
+// ReadConfigBackup reports whether the daily running-config copy is read.
+func (o MDSOptions) ReadConfigBackup() bool { return o.ConfigBackup == nil || *o.ConfigBackup }
 
 // ReadHealth reports whether the switch health checks are read.
 func (o MDSOptions) ReadHealth() bool { return o.Health == nil || *o.Health }
@@ -715,6 +755,16 @@ func (c *Config) Validate() error {
 		}
 		if a.MaxFailures < 0 || a.MaxFailuresPerIP < 0 {
 			errs = append(errs, errors.New("api.auth: max_failures and max_failures_per_ip must be 0 (default) or more"))
+		}
+	}
+	if err := c.API.Triage.Validate(); err != nil {
+		errs = append(errs, err)
+	}
+	for i, e := range c.API.Expiries {
+		if strings.TrimSpace(e.Name) == "" {
+			errs = append(errs, fmt.Errorf("api.expiries[%d]: name is required", i))
+		} else if _, err := e.EndTime(); err != nil {
+			errs = append(errs, fmt.Errorf("api.expiries[%d] %s: ends must be a date like 2027-03-31", i, e.Name))
 		}
 	}
 	if t := c.API.TLS; (t.CertFile == "") != (t.KeyFile == "") {

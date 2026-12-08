@@ -549,7 +549,7 @@ func TestDemoDiagnosis(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
-	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
+	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, Events: demo.Events(e)}).Handler()
 	if len(e.Scenarios) < 40 {
 		t.Fatalf("scenarios: %+v", e.Scenarios)
 	}

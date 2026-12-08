@@ -1,5 +1,5 @@
 import "./report.css";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, browserTimeZone, fmtDateTime, localDate, num, qs, type Report, type ReportCount, type ReportSection, type ReportTable } from "../api";
@@ -117,6 +117,33 @@ function Section({ s }: { s: ReportSection }) {
   );
 }
 
+// Estate export: the whole estate as an Excel workbook. Fetched, then saved, so it also works in the browser demo.
+function EstateExport() {
+  const [st, setSt] = useState<{ busy?: boolean; err?: string }>({});
+  const run = async () => {
+    setSt({ busy: true });
+    try {
+      const r = await fetch("/api/export/estate.xlsx");
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.Error ?? `HTTP ${r.status}`);
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `sanset-estate-${new Date().toLocaleDateString("sv-SE")}.xlsx`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setSt({});
+    } catch (e) {
+      setSt({ err: (e as Error).message });
+    }
+  };
+  return (
+    <button type="button" className="btn sm" onClick={run} disabled={st.busy}
+      title={st.err ?? "Every VM, host, LUN, storage group, pool and switch port, and a 30-day performance profile per array, as an Excel workbook (like RVTools or Live Optics). CSV per sheet: /api/export/estate/<sheet>.csv"}>
+      {st.busy ? "Exporting…" : st.err ? "Export failed, retry" : "Estate export"}
+    </button>
+  );
+}
+
 // Daily health and capacity report: one printable page (A4). Print to PDF from the browser.
 export function ReportPage() {
   const [{ date }, set] = useUrlState({ date: "" });
@@ -134,6 +161,7 @@ export function ReportPage() {
       <div className="st-act dr-noprint">
         <input type="date" aria-label="Day" max={today} value={date || today} onChange={(e) => set({ date: e.target.value === today ? "" : e.target.value })} />
         <a className="btn sm" href={`/api/report${qs({ date, tz, format: "md" })}`} target="_blank" rel="noreferrer" title="The same report as Markdown text, to paste in a ticket or mail">Markdown</a>
+        <EstateExport />
         <button type="button" className="btn sm" onClick={() => window.print()} disabled={!q.data} title="Print, or save as PDF">Print</button>
       </div>
     </div>

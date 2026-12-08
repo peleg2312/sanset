@@ -29,6 +29,7 @@ import (
 	"github.com/peleg2312/sanset/internal/brain"
 	"github.com/peleg2312/sanset/internal/collector"
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/incidents"
 	"github.com/peleg2312/sanset/internal/metrics"
@@ -61,6 +62,8 @@ Usage:
   sanset upgrade   apply FILE [-allow-downgrade] [-force] | status [-follow] | rollback
                    (also as sanset-upgrade apply|status|rollback; docs/upgrades.md)
   sanset release   keygen -out NAME | sign -key FILE -dir DIR -version V [...] | verify -keys FILE DIR|FILE
+  sanset advisory-pack sample -dir DIR | build -key FILE -dir DIR -version V -out FILE | verify -keys FILE FILE
+                   (signed advisory and end-of-support pack; docs/advisories.md)
   sanset config check -config FILE [-settings FILE]   (exit 0 ok, 1 invalid, 2 usage; docs/upgrades.md)
   sanset version
 `
@@ -95,6 +98,8 @@ func main() {
 		err = runUpgrade(ctx, os.Args[2:], os.Stdout)
 	case "release":
 		err = runRelease(os.Args[2:], os.Stdout)
+	case "advisory-pack":
+		err = runAdvisoryPack(os.Args[2:], os.Stdout)
 	case "config":
 		os.Exit(runConfig(os.Args[2:], os.Stdout, os.Stderr))
 	case "version":
@@ -506,6 +511,16 @@ func runAPI(ctx context.Context, args []string) error {
 				return st.Base, nil
 			}}
 		slog.Info("settings screen", "editors", st.Editors, "saved_in", store.Where())
+		// Saved change plans (docs/change-followup.md): <release>-plans, or plans.json next to the overlay.
+		var plans api.SettingsStore = &api.FileStore{Path: filepath.Join(filepath.Dir(st.File), "plans.json")}
+		if st.ConfigMap != "" {
+			cm, err := api.InClusterConfigMap(st.Namespace, strings.TrimSuffix(st.ConfigMap, "-settings")+"-plans", "plans.json")
+			if err != nil {
+				return err
+			}
+			plans = cm
+		}
+		s.Plans = &api.PlanBook{Store: plans}
 	}
 	if ic := cfg.API.Incidents; !ic.Disabled {
 		var store incidents.Store = &api.FileStore{Path: cmp.Or(ic.File, filepath.Join(cfg.API.SnapshotDir, "incidents.state"))}
@@ -565,6 +580,16 @@ func runAPI(ctx context.Context, args []string) error {
 					}
 				}
 			}()
+		}
+	}
+	if ev := cfg.API.Events; ev.URL != "" {
+		c, err := events.NewLogsQL(events.Read{URL: ev.URL, Username: ev.Username, PasswordFile: ev.PasswordFile,
+			BearerTokenFile: ev.BearerTokenFile, CAFile: ev.CAFile, InsecureSkipVerify: ev.InsecureSkipVerify})
+		if err != nil {
+			slog.Error("events off: VictoriaLogs client", "err", err)
+		} else {
+			s.Events, s.EventsMaxLines = c, ev.MaxLines
+			slog.Info("events from VictoriaLogs", "url", ev.URL)
 		}
 	}
 	if a := cfg.API.Auth; a.Enabled() && !s.Auth.On() {

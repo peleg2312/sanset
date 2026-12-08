@@ -2,6 +2,7 @@
 // Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
 import { enc } from "./client";
 import { arrayLabel } from "./perf";
+import { type TriageState } from "./changes";
 
 // GET /api/problems: critical issues beyond slow storage (replication, switches, full pools, parts), from the health scores.
 export type Problem = { Rule: string; Category: string; Title: string; Detail: string; Link: string; Objects: string[] | null; Count: number };
@@ -11,6 +12,7 @@ export type HealthKindName = "powermax" | "powerflex" | "netapp" | "switch" | "h
 export type HealthColor = "good" | "fair" | "poor";
 export type HealthDeduction = {
   Category: string; Severity: "crit" | "warn" | "info"; Points: number; Rule: string; Title: string; Detail: string; Link: string;
+  Triage?: TriageState;
 };
 export type HealthScore = {
   Kind: HealthKindName; Name: string; Label: string; Link: string; Score: number; Color: HealthColor; Worst: string;

@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/demo"
+	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -57,6 +59,21 @@ func main() {
 	}
 	log.Printf("built %s in %v: %+v", db, time.Since(t0).Round(time.Millisecond), st)
 
+	// Saved change plans for the follow-up page (plans.json next to settings.yaml).
+	{
+		type plan struct {
+			ID, Ticket, Text, By string
+			From, To, Saved      time.Time
+		}
+		var ps []plan
+		for _, p := range e.SamplePlans(now, now) {
+			ps = append(ps, plan{p.ID, p.Ticket, p.Text, p.By, p.From, p.To, now})
+		}
+		b, _ := json.Marshal(map[string]any{"plans": ps})
+		if err := os.WriteFile(filepath.Join(*out, "plans.json"), b, 0o644); err != nil {
+			log.Fatal(err)
+		}
+	}
 	var srcs []demo.Source
 	var cfg strings.Builder
 	cfg.WriteString("metrics: {harvest: {same_db: true}}\n") // the demo serves Harvest's metrics itself
@@ -64,6 +81,8 @@ func main() {
 	// collector_url only serves on-demand reads here (flow LUNs, device latency): topology_path wins for the snapshot.
 	fmt.Fprintf(&cfg, "api:\n  listen: %q\n  topology_path: %q\n  vmauth_url: http://%s\n  collector_url: http://%s\n", *apiListen, db, *listen, *listen)
 	// Settings screen: anyone may change settings in this local demo; changes go next to the topology.
+	// Syslog events: a fake VictoriaLogs query API on the same address (made-up lines).
+	fmt.Fprintf(&cfg, "  events: {url: http://%s}\n", *listen)
 	fmt.Fprintf(&cfg, "  settings: {editors: everyone, file: %q}\n", filepath.Join(filepath.Dir(db), "settings.yaml"))
 	// Settings > System: made-up upgrades (a history, and a ~20 s run for any upload).
 	cfg.WriteString("  upgrade: {demo: true}\n")
@@ -73,10 +92,20 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Fprintf(&cfg, "  incidents: {file: %q, webhook_token_file: %q}\n", filepath.Join(*out, "incidents.state"), tok)
+	cfg.WriteString("  advisories: {demo: true}\n") // a sample advisory pack (docs/advisories.md)
 	cfg.WriteString("  owners:\n")
 	for _, o := range demo.OwnerRules {
 		fmt.Fprintf(&cfg, "    - {match: %q, owner: %q}\n", o.Match, o.Owner)
 	}
+	// Findings lifecycle and end dates (docs/triage.md, docs/expiry.md): JSON is YAML.
+	if snap, err := topology.Open(db); err == nil {
+		fs, _ := snap.Findings(context.Background(), "")
+		tj, _ := json.Marshal(demo.Triage(e, fs, time.Now()))
+		snap.Close()
+		fmt.Fprintf(&cfg, "  triage: %s\n", tj)
+	}
+	ej, _ := json.Marshal(demo.Expiries(time.Now()))
+	fmt.Fprintf(&cfg, "  expiries: %s\n", ej)
 	cfg.WriteString("\nsources:\n")
 	add := func(typ, name, extra string) {
 		srcs = append(srcs, demo.Source{Type: typ, Name: name})
@@ -106,6 +135,7 @@ func main() {
 	m := &demo.Metrics{E: e, Sources: srcs}
 	mux := http.NewServeMux()
 	mux.Handle("/ondemand/", &demo.OnDemand{M: m})
+	mux.Handle("/select/logsql/query", &events.FakeLogsQL{Store: demo.Events(e)})
 	mux.Handle("/", m)
 	log.Printf("fake metrics and on-demand reads on http://%s", *listen)
 	log.Fatal(http.ListenAndServe(*listen, mux))

@@ -68,6 +68,8 @@ type Estate struct {
 	SRDF      []SRDFInfo
 	Mirrors   []MirrorInfo
 	PMaxSnaps []PMaxSnap
+	// LogCases are the VMs whose cause only the host's syslog shows (events.go).
+	LogCases []LogCase
 	// Young names objects created recently: no samples 30 days ago (idle.go).
 	Young map[string]bool
 
@@ -142,6 +144,8 @@ type PortInfo struct {
 	RxDBm                float64 // SFP Rx power 7 days ago (0 = no optic: port channels)
 	RxDrop               float64 // dB lost since then, steadily
 	Flaps, DownPolls     float64 // up/down changes and polls seen down in the last hour (flapping)
+	HostPort             bool    // an ESXi HBA logs in here (rollouts.go: background path flaps)
+	BadSince             float64 // seconds since its host got the bad ESXi build (0: it did not)
 }
 
 // SRPInfo is one PowerMax pool for the capacity page.
@@ -580,6 +584,7 @@ func Build(sc Scale) *Estate {
 	}
 	e.hotspots(portOf)
 	e.pcMemberLoad()
+	e.versions(portOf)
 	e.netappVolumes()
 	e.replication()
 	e.idleVolumes()
@@ -589,11 +594,13 @@ func Build(sc Scale) *Estate {
 	e.fillMultipath()
 	e.Inputs.EMS = e.EMSEvents(time.Now())
 	e.pfNodes()
+	e.finCase()
 	for _, a := range e.Arrays {
 		t := float64(400+int(h32(a)%600)) * (1 << 40)
 		used := t * (0.45 + 0.45*frac(a+"u"))
 		e.SRPs = append(e.SRPs, SRPInfo{Array: a, Name: "SRP_1", Total: t, Used: used, Subscribed: used * (1.3 + frac(a+"s")), PerDay: t * 0.0008 * (0.2 + 2*frac(a+"g"))})
 	}
+	e.configs(time.Now()) // after the zones: the configs list them
 	return e
 }
 

@@ -385,8 +385,23 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		e.SRDF = append(e.SRDF, SRDFInfo{Array: v.Array, SG: v.Group, Remote: remote, Group: 11, Label: "APP_SYNC", Mode: "Synchronous", State: "Synchronized"})
 		e.RDFSHot[v.Array+"/11"] = 4.2
 	}
+	// ESXi log (syslog, events.go): the SAN counters look clean; only the
+	// host's vmkernel log shows QUEUE FULL from the array, or dying paths.
+	for _, c := range []struct{ code, story string }{
+		{"host-queue-full", "The array answers QUEUE FULL; only the host's log shows it"},
+		{"path-dead-events", "Paths to the VM's LUN die; only the host's log shows it"},
+	} {
+		if v := p.pick(c.code, c.story, "host", false); v != nil {
+			v.Hot = 6.5
+			x := p.exp[v.VC]
+			e.LogCases = append(e.LogCases, LogCase{Cause: c.code, VC: v.VC, VM: v.Name, Host: v.Host, NAA: x.DS[x.VMs[v.Name].Datastore].NAA})
+		}
+	}
 	return p.flowHot
 }
+
+// LogCase is a demo VM whose cause shows only in its host's syslog.
+type LogCase struct{ Cause, VC, VM, Host, NAA string }
 
 // hbas are the host's WWPNs, fabric A first.
 func (p *picker) hbas(v *VMInfo) []string {

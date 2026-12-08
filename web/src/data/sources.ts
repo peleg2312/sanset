@@ -1,10 +1,12 @@
 // Sources and freshness.
 // Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
+import { type DriftItem } from "./changes";
 
 export type SourceStatus = {
   Name: string; Type: string; URL: string; Interval: string; Status: string; Why: string; LastSuccess: number | null;
   Duration: number | null; Objects: number | null; Calls: number | null; LagSeconds: number | null; Progress: number | null; FailuresHour: number | null; Version: string;
   MaxSessions: number; MaxCallsPerSecond: number; CallsPerMinute: number | null; BusyHour: number | null;
+  CertExpiry?: number; Drift?: DriftItem[];
 };
 export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string };
 /** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */

@@ -29,6 +29,9 @@ What runs where:
 What differs from a real install: no sign-in, no collectors (the Sources page
 shows the fake metrics' view), and estate-wide answers are slower than the
 server (Home about 2.5 s after the download at site scale, the daily report about 1 s).
+The Advisories page has a sample pack (made-up advisories, signed by a key made up at start, with one model
+draft waiting for review); any other pack is refused as unsigned. The Ransomware signals page has one planted
+storage group (docs/ransomware.md).
 
 Keeping it quick on one thread (the worker runs Go and SQLite on the page's
 single worker thread, and Go on WebAssembly never preempts a goroutine):
@@ -72,3 +75,13 @@ yesterday and ARP learning; Harvest's `ems_events` in the fake metrics and in th
 ESXi multipathing (`internal/demo/multipath.go`, docs/multipath.md): every host's PowerMax and NetApp LUNs carry
 records (Round Robin, the vendor SATP, 4 paths, queue depth 64) and every HBA its driver and firmware; six hosts
 without slow VMs each break one multipath check, and the `host-psp-not-rr` case's host is on MRU.
+
+What if (`internal/demo/whatif.go`): presets on the What if page: move SG_ORA_RAC to the emptiest array
+(front-end overload on the target), place a new SQL workload, the VDI boot storm doubled (docs/whatif.md).
+
+Syslog events (docs/events.md): the demo has no VictoriaLogs; `demo.Events` makes
+eight days of sample lines about the estate's real hosts, switches and FIs. Two
+diagnosis cases only the host's log explains: `app-host-queue-full` (QUEUE FULL
+from its datastore device) and `app-path-dead-events` (a path to its device died
+25 minutes ago). The first switch has a port-monitor trip; the Events page lists
+new log patterns.
