@@ -82,11 +82,11 @@ func TestSurgeText(t *testing.T) {
 		{Kind: "volume", Name: "svm1/trident_a", Grew: 4 * tb, Claims: []string{"etl/a", "etl/b"}, Namespaces: []string{"etl"}},
 		{Kind: "volume", Name: "svm1/trident_b", Grew: 3.2 * tb, Claims: []string{"etl/c", "etl/d"}, Namespaces: []string{"etl"}},
 	}}
-	if got, want := surgeText(s), "+9.0 TiB in 3 h (usually 205 GiB); 80% from 4 PVCs in ns etl"; got != want {
+	if got, want := surgeText(s), "+9.0 TB in 3 h (usually 205 GB); 80% from 4 PVCs in ns etl"; got != want {
 		t.Fatalf("%q, want %q", got, want)
 	}
 	s.Top[1].Namespaces, s.Top[1].Claims = nil, nil
-	if got := surgeText(s); !strings.Contains(got, "trident_a +4.0 TiB (2 PVCs in ns etl), svm1/trident_b +3.2 TiB") {
+	if got := surgeText(s); !strings.Contains(got, "trident_a +4.0 TB (2 PVCs in ns etl), svm1/trident_b +3.2 TB") {
 		t.Fatalf("%q", got)
 	}
 }
