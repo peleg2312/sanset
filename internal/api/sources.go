@@ -222,6 +222,7 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.neighCache.reset()
 	s.flowCache.reset()
 	s.briefCache.reset()
+	s.vmStatsCache.reset() // a new metrics database (Settings) answers for the same VMs
 	s.warmSoon() // load them again now, not when the first person opens a page
 }
 

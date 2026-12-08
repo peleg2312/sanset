@@ -89,6 +89,7 @@ type Server struct {
 	lastSlow    atomic.Pointer[lastSlowVMs] // slow VMs last read with Aria fresh (estate.go)
 	// estate-wide VM metric maps for sorting the VM list by latency or IOPS
 	vmMetricCache cache[map[string]float64]
+	vmStatsCache  cache[map[string]VMStat] // /api/vmstats answers per asked VM set (estate.go)
 	vmSortCache   cache[[]topology.VMKey] // VM names in metric order, per filter
 	lunSortCache  cache[[]topology.LUNKey]
 	lunListCache  cache[any]                  // LUN list pages by name, kind, hosts or slow-group rank, per filter
