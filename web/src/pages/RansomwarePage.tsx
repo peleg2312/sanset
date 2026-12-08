@@ -13,6 +13,7 @@ import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { ArrayLink } from "../components/ArrayLink";
 import { useUrlState } from "../components/urlState";
+import { has, usePresent } from "../components/present";
 
 type SG = { Array: string; SG: string; Source: string; Unreducible: number; Share: number; BaseShare: number; DRR: number; BaseDRR: number; Days: number; Status: "signal" | "watch" | "learning" | "normal"; Why: string };
 type Vol = { Cluster: string; SVM: string; Volume: string; State: "protected" | "learning" | "paused" | "off" | "unknown"; Raw: string };
@@ -33,6 +34,9 @@ const STEP = 100;
 export function RansomwarePage() {
   const q = useQuery({ queryKey: ["ransomware"], queryFn: ({ signal }) => api<Resp>("/api/ransomware", signal), refetchInterval: 5 * 60_000 });
   const [{ arp }, setUrl] = useUrlState({ arp: "" });
+  // Only the kinds the site has: no "0 ONTAP ARP off" or empty ONTAP tables without NetApp (present.tsx).
+  const pr = usePresent();
+  const pm = has(pr, ["PowerMax"]), na = has(pr, ["NetApp"]);
   const [nGroups, setNGroups] = useState(STEP);
   // Volumes shown, per ARP filter: a new filter starts again at STEP.
   const [nv, setNv] = useState({ arp, n: STEP });
@@ -47,10 +51,12 @@ export function RansomwarePage() {
   const events = [...d.Events].sort((a, b) => Number(b.Signal) - Number(a.Signal) || (b.At ?? "").localeCompare(a.At ?? ""));
   const evSignals = d.Events.filter((e) => e.Signal).length;
   const t = d.Thresholds;
+  // Nothing read (no topology yet, or no group with numbers): not "no signal" and "every group normal".
+  const none = !(d.Signals + d.Watch + d.Learning + d.Normal) && !d.ONTAP.length;
   return (
     <>
       <div className="st-head">
-        <div><h1>Ransomware signals<small>{d.Signals ? `${num(d.Signals)} signal${d.Signals === 1 ? "" : "s"}` : "no signal"}</small></h1><Purpose /></div>
+        <div><h1>Ransomware signals<small>{d.Signals ? `${num(d.Signals)} signal${d.Signals === 1 ? "" : "s"}` : none ? "nothing read" : "no signal"}</small></h1><Purpose /></div>
         <details className="fz-how rp-how">
           <summary>How this works</summary>
           <ul className="fz-expl">
@@ -62,13 +68,13 @@ export function RansomwarePage() {
       </div>
       {d.Errors.length ? <p className="note warn">Some data is missing: {d.Errors.join("; ")}</p> : null}
       <div className="st-kpis adv-kpis">
-        <a className={`kpi${d.Signals ? " crit" : ""}`} href="#groups"><b>{num(d.Signals)}</b><div><span>Signals</span><small>storage groups</small></div></a>
+        {pm && <><a className={`kpi${d.Signals ? " crit" : ""}`} href="#groups"><b>{num(d.Signals)}</b><div><span>Signals</span><small>storage groups</small></div></a>
         <a className={`kpi${d.Watch ? " warn" : ""}`} href="#groups"><b>{num(d.Watch)}</b><div><span>Watch</span><small>rising, not yet a signal</small></div></a>
         <a className="kpi" href="#groups"><b>{num(d.Learning)}</b><div><span>Learning</span><small>under {t.learn_days} days of history</small></div></a>
-        <a className="kpi" href="#groups"><b>{num(d.Normal)}</b><div><span>Normal</span><small>storage groups</small></div></a>
-        <a className={`kpi${offN ? " warn" : ""}`} href="#ontap" onClick={() => setUrl({ arp: offN ? "off" : "" })}><b>{num(offN)}</b><div><span title="ONTAP SAN volumes with Autonomous Ransomware Protection off">ONTAP ARP off</span><small>{num(c.protected ?? 0)} protected, {num(c.learning ?? 0)} learning</small></div></a>
+        <a className="kpi" href="#groups"><b>{num(d.Normal)}</b><div><span>Normal</span><small>storage groups</small></div></a></>}
+        {na && <a className={`kpi${offN ? " warn" : ""}`} href="#ontap" onClick={() => setUrl({ arp: offN ? "off" : "" })}><b>{num(offN)}</b><div><span title="ONTAP SAN volumes with Autonomous Ransomware Protection off">ONTAP ARP off</span><small>{num(c.protected ?? 0)} protected, {num(c.learning ?? 0)} learning</small></div></a>}
       </div>
-      <section className="pn rp-sec" aria-label="PowerMax storage groups" id="groups">
+      {pm && <section className="pn rp-sec" aria-label="PowerMax storage groups" id="groups">
         <div className="ph"><h2>PowerMax storage groups<span className="count">{num(d.Groups.length)}</span></h2><span className="note">Signals first; normal groups are not listed</span></div>
         {d.Groups.length ? (
           <table className="fixed adv-tbl rw-groups">
@@ -88,13 +94,14 @@ export function RansomwarePage() {
               ))}
             </tbody>
           </table>
-        ) : <p className="empty">Every storage group reduces as it normally does.</p>}
+        ) : <p className="empty">{d.Learning + d.Normal ? "Every storage group reduces as it normally does." : "No storage group read yet."}</p>}
         {d.Groups.length > nGroups && <p className="note rp-foot">First {num(nGroups)} of {num(d.Groups.length)}. <button type="button" className="more" onClick={() => setNGroups(nGroups + STEP * 5)}>Show {num(Math.min(STEP * 5, d.Groups.length - nGroups))} more</button></p>}
-      </section>
+      </section>}
       <section className="pn rp-sec" aria-label="Coverage gaps">
         <div className="ph"><h2>Coverage gaps<span className="count">{num(d.Gaps.length)}</span></h2><span className="note">Systems this page cannot watch</span></div>
-        {d.Gaps.length ? <ul className="rw-gaps">{d.Gaps.map((g) => <li key={g.What}><b>{g.What}{g.Count ? ` (${num(g.Count)})` : ""}</b>: {g.Detail}</li>)}</ul> : <p className="empty">Every array and SAN volume has a signal.</p>}
+        {d.Gaps.length ? <ul className="rw-gaps">{d.Gaps.map((g) => <li key={g.What}><b>{g.What}{g.Count ? ` (${num(g.Count)})` : ""}</b>: {g.Detail}</li>)}</ul> : <p className="empty">{none ? "Nothing read yet." : "Every array and SAN volume has a signal."}</p>}
       </section>
+      {na && <>
       <section className="pn rp-sec" aria-label="ONTAP SAN volumes" id="ontap">
         <div className="ph">
           <h2>ONTAP SAN volumes<span className="count">{num(vols.length)}</span></h2>
@@ -123,6 +130,7 @@ export function RansomwarePage() {
           </table></div>
         ) : <p className="empty">No ARP event in 7 days.</p>}
       </section>
+      </>}
     </>
   );
 }

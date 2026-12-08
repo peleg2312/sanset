@@ -1010,6 +1010,9 @@ func checksSection(in *reportIn) ReportSection {
 	return sec
 }
 
+// replAllOK is the replication summary with nothing wrong (trimReport names only the kinds read).
+const replAllOK = "Every SRDF pair and SnapMirror relationship is healthy."
+
 // replicationSection: SRDF, SnapMirror and snapshot problems.
 func replicationSection(in *reportIn) ReportSection {
 	sec := ReportSection{ID: "replication", Title: "Replication", Link: "/replication"}
@@ -1041,7 +1044,7 @@ func replicationSection(in *reportIn) ReportSection {
 	if tb.Total > 0 {
 		sec.Tables = append(sec.Tables, tb)
 	}
-	sec.Summary = summaryOf(sec.Counts, "Every SRDF pair and SnapMirror relationship is healthy.")
+	sec.Summary = summaryOf(sec.Counts, replAllOK)
 	sec.Note = strings.Join(r.Errors, " ")
 	return sec
 }
@@ -1381,6 +1384,9 @@ func trimReport(secs []ReportSection, p Present) []ReportSection {
 			}
 		}
 		sec.Counts = counts
+		if sec.ID == "replication" && sec.Summary == replAllOK && p.PowerMax != p.NetApp { // name only what is read
+			sec.Summary = map[bool]string{true: "Every SRDF pair is healthy.", false: "Every SnapMirror relationship is healthy."}[p.PowerMax]
+		}
 		if !p.VMware { // no vCenter: "0 VMs on it" is not known, not zero
 			for i := range sec.Tables {
 				sec.Tables[i] = dropCol(sec.Tables[i], "VMs on it")

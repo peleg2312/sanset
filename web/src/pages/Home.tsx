@@ -17,6 +17,7 @@ import "./incidents.css";
 import { PeerOutliers } from "../components/Analysis";
 import { loadPins, PinnedRow, savePins } from "../components/pins";
 import { has, nothing, storage } from "../components/present";
+import { noLatency } from "../sitetext";
 import { pageFor } from "../components/pages";
 import { TriageActions, TriageBadges } from "../components/Triage";
 import { smooth } from "../base";
@@ -209,7 +210,7 @@ function MyLists({ pr }: { pr: Present | undefined }) {
 
 // Needs you now: open problems and open incidents in one list, worst first.
 // Every row is in the list; the panel is as tall as the rail beside it and the list scrolls inside (home.css).
-function Problems({ rows: allRows, pending, noMetrics, inc, muted, canTriage }: { rows: Prob[]; pending: boolean; noMetrics: unknown; inc?: IncidentsResp; muted: Prob[]; canTriage: boolean }) {
+function Problems({ rows: allRows, pending, noMetrics, inc, muted, canTriage, noLat }: { rows: Prob[]; pending: boolean; noMetrics: unknown; inc?: IncidentsResp; muted: Prob[]; canTriage: boolean; noLat?: boolean }) {
   const [unacked, setUnacked] = useState(false);
   const [all, setAll] = useState(false);
   const acked = allRows.filter((r) => r.tri?.Ack).length;
@@ -221,7 +222,7 @@ function Problems({ rows: allRows, pending, noMetrics, inc, muted, canTriage }: 
       <div className="ph"><h2 id="problems">Needs you now<span className={`count${allRows.some((r) => r.s === "crit") ? " crit" : ""}`}>{num(allRows.length)}</span></h2>
         {acked > 0 ? <button type="button" className="tog" aria-pressed={unacked} onClick={() => setUnacked(!unacked)} title="Leave out problems someone acknowledged">Unacknowledged only<small>{num(allRows.length - acked)}</small></button> : <span className="note">Open problems and incidents, worst first</span>}
       </div>
-      {rows.length === 0 ? (pending ? <LoadingRows what="open problems" rows={5} /> : <div className="empty">{noMetrics ? `No topology problems. Latency is unknown: ${apiDown(noMetrics) ? "SANset's API is not answering" : "metrics are not reachable"}.` : unacked ? "Every open problem is acknowledged." : "Nothing is off normal right now."}</div>) : (
+      {rows.length === 0 ? (pending ? <LoadingRows what="open problems" rows={5} /> : <div className="empty">{noMetrics ? `No topology problems. Latency is unknown: ${apiDown(noMetrics) ? "SANset's API is not answering" : "metrics are not reachable"}.` : unacked ? "Every open problem is acknowledged." : noLat ? "No open problems in the topology. Latency is not read: no Aria, array or switch is configured." : "Nothing is off normal right now."}</div>) : (
         <>
           <div className="hm-list" tabIndex={0} aria-label="Open problems, worst first">
             <ul className="hm-rows hm-dense">{shown.map((p) => <ProbRow key={p.key} p={p} canTriage={canTriage} />)}</ul>
@@ -246,7 +247,7 @@ type Fig = [ReactNode, string, Tone?, string?];
  * (sub) sits in the card's header, muted, so the strip stays short enough to sit above the fold at 1280 x 720. */
 function LayerCard({ title, to, figs, sub, pending }: { title: string; to: string; figs: (Fig | false)[]; sub?: string; pending?: boolean }) {
   const fs = figs.filter((f): f is Fig => !!f);
-  const st: Tone = pending ? "none" : fs.some((f) => f[2] === "crit") ? "crit" : fs.some((f) => f[2] === "warn") ? "warn" : "ok";
+  const st: Tone = pending || !fs.length ? "none" : fs.some((f) => f[2] === "crit") ? "crit" : fs.some((f) => f[2] === "warn") ? "warn" : "ok";
   return (
     <Link to={to} className={`hm-layer ${st}`} title={[sub, ...fs.filter((f) => f[3]).map((f) => `${f[1]}: ${f[3]}`)].filter(Boolean).join("\n") || undefined}>
       <span className="hm-layer-h"><i className={`hm-dot ${st}`} aria-hidden="true" /><b>{title}</b><span className="hm-go" aria-hidden="true">›</span></span>
@@ -256,7 +257,7 @@ function LayerCard({ title, to, figs, sub, pending }: { title: string; to: strin
         ))}
       </span>
       {sub && <span className="hm-layer-s">{sub}</span>}
-      <span className="sr-only">{st === "crit" ? "Needs attention" : st === "warn" ? "Worth a look" : st === "ok" ? "Normal" : "Loading"}</span>
+      <span className="sr-only">{st === "crit" ? "Needs attention" : st === "warn" ? "Worth a look" : st === "ok" ? "Normal" : pending ? "Loading" : ""}</span>
     </Link>
   );
 }
@@ -459,11 +460,17 @@ export function Home() {
   // The verdict: criticals need you now; warnings are worth a look.
   const nCrit = rows.filter((r) => r.s === "crit").length, nWarn = rows.length - nCrit;
   const lateSrc = (src.data?.Sources ?? []).filter((x) => x.Status === "late" || x.Status === "failing");
+  // Never pulled yet (first start, or no pull metrics in the store): not "on time".
+  const unread = (src.data?.Sources ?? []).filter((x) => x.Status === "unknown");
+  // Only kuparashit (or UCS, OpenShift): nothing measures latency, so no green "All normal".
+  const noLat = noLatency(pr);
   const verdict: [Tone, string] = rows.length === 0 && est.isPending ? ["none", "Checking the estate…"]
     : nCrit ? ["crit", `${num(rows.length)} problem${rows.length > 1 ? "s" : ""} need${rows.length > 1 ? "" : "s"} you`]
     : nWarn ? ["warn", `Nothing urgent, ${num(nWarn)} to look at`]
-    : est.error ? ["warn", "No problems found, latency unknown"] : ["ok", "All normal"];
+    : est.error ? ["warn", "No problems found, latency unknown"]
+    : !noLat ? ["ok", "All normal"] : ["none", "No problems found, no latency source"];
   const fresh = lateSrc.length ? <span className="warn">{num(lateSrc.length)} source{lateSrc.length > 1 ? "s" : ""} {lateSrc.some((x) => x.Status === "failing") ? "late or failing" : "late"}</span>
+    : unread.length ? `${num(unread.length)} source${unread.length > 1 ? "s" : ""} not reported yet`
     : src.data ? "every source on time" : "";
 
   // Layer cards: one per part of the SAN the site has.
@@ -482,8 +489,8 @@ export function Home() {
     vmw && <LayerCard key="vms" title="Hosts and VMs" to={e?.SlowTotal && !allUnknown ? "/vms?slow=1" : "/vms"} pending={est.isPending && ariaOK}
       figs={[
         ariaOK && (allUnknown ? ["?", "VMs slow, Aria down", "warn"] : [slowCount(e), vmsNote && !vcs ? `VMs slow as of ${asOf}` : "VMs slow", tone(e?.SlowTotal, "crit")]),
-        [num(hostSideN), "slow hosts", tone(hostSideN, "warn"), "hosts whose VMs are slow while their storage is normal (host side)"],
-        [num(iss.single_fabric ?? 0), "VMs on one fabric", tone(iss.single_fabric, "warn"), "VMs whose storage paths all go through fabric A or all through B: one switch failure cuts them off"],
+        ariaOK && [num(hostSideN), "slow hosts", tone(hostSideN, "warn"), "hosts whose VMs are slow while their storage is normal (host side)"],
+        has(pr, ["MDS"]) && [num(iss.single_fabric ?? 0), "VMs on one fabric", tone(iss.single_fabric, "warn"), "VMs whose storage paths all go through fabric A or all through B: one switch failure cuts them off"],
       ]}
       sub={`${num(s.VMs)} VMs · ${num(s.Hosts)} hosts`} />,
     has(pr, ["MDS"]) && <LayerCard key="fabric" title="Fabric" to="/fabric" pending={fh.isPending}
@@ -507,10 +514,10 @@ export function Home() {
       sub={cap.data ? `${num(cap.data.Pools.length)} pools` : ""} />,
     has(pr, ["OpenShift"]) && <LayerCard key="ocp" title="OpenShift" to="/ocp" pending={ocp.isPending}
       figs={[
-        [num(ocT.unbound), "released PVs", tone(ocT.unbound, "warn"), "volumes whose claim was deleted but which still hold storage"],
-        [num(ocT.unlinked), "not on an array", tone(ocT.unlinked, "warn"), "volumes SANset cannot match to an array LUN or volume"],
+        oc.length > 0 && [num(ocT.unbound), "released PVs", tone(ocT.unbound, "warn"), "volumes whose claim was deleted but which still hold storage"],
+        oc.length > 0 && [num(ocT.unlinked), "not on an array", tone(ocT.unlinked, "warn"), "volumes SANset cannot match to an array LUN or volume"],
       ]}
-      sub={`${num(ocT.pvs)} PVs · ${num(oc.length)} cluster${oc.length === 1 ? "" : "s"}`} />,
+      sub={oc.length ? `${num(ocT.pvs)} PVs · ${num(oc.length)} cluster${oc.length === 1 ? "" : "s"}` : "No cluster read yet"} />,
   ].filter(Boolean);
 
   // The panels; the layout at the end places them.
@@ -518,7 +525,7 @@ export function Home() {
     <section className={`hm-band ${verdict[0]}`} aria-labelledby="h-home">
       <div className="hm-band-top">
         <h1 id="h-home"><span className="sr-only">Home: </span><i className={`hm-dot ${verdict[0]}`} aria-hidden="true" />{rows.length ? <a href="#problems" onClick={(ev) => { ev.preventDefault(); document.getElementById("problems-panel")?.scrollIntoView({ block: "start", behavior: smooth() }); }}>{verdict[1]}</a> : verdict[1]}</h1>
-        <span className="hm-fresh note">{e?.At ? `Latency as of ${fmtTime(e.At)}` : ""}{e?.At && fresh ? " · " : ""}{fresh}</span>
+        <span className="hm-fresh note">{e?.At && !noLat ? `Latency as of ${fmtTime(e.At)}` : ""}{e?.At && !noLat && fresh ? " · " : ""}{fresh}</span>
       </div>
       <RolloutAlert ready={!q.isPending && !est.isPending} />
       <MorningBrief open={est.isPending ? undefined : rows.length} />
@@ -609,7 +616,7 @@ export function Home() {
       {layers.length > 0 && <nav className="hm-layers" aria-label="Layers" style={{ gridTemplateColumns: `repeat(${layers.length}, minmax(0, 1fr))` }}>{layers}</nav>}
       <div className="hm-top">
         <div className="hm-main">
-          <Problems rows={rows} pending={est.isPending} noMetrics={est.error} inc={incs} muted={muted} canTriage={tri.data?.can_edit ?? false} />
+          <Problems rows={rows} pending={est.isPending} noMetrics={est.error} inc={incs} muted={muted} canTriage={tri.data?.can_edit ?? false} noLat={noLat} />
         </div>
         <div className="hm-rail">
           {slowPane(4)}

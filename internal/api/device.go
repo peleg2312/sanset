@@ -172,6 +172,11 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 		}
 		h.PathsFrom++
 	}
+	if !s.present(t).MDS {
+		// No switch read: every leg would say "not logged in", and the LUN
+		// page "no host has a working route". Not known is not broken.
+		h.Paths = nil
+	}
 	sort.Slice(h.Paths, func(i, j int) bool {
 		a, b := h.Paths[i], h.Paths[j]
 		if ok := a.LoggedIn && a.Zoned && a.Sees; ok != (b.LoggedIn && b.Zoned && b.Sees) {

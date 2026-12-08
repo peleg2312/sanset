@@ -13,6 +13,8 @@ import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { ArrayLink } from "../components/ArrayLink";
 import { useUrlState } from "../components/urlState";
+import { usePresent } from "../components/present";
+import { coverageShown } from "../sitetext";
 
 type Range = { from?: string; to?: string; below?: string; prefix?: string };
 type Rule = {
@@ -197,6 +199,7 @@ export function AdvisoriesPage() {
   const q = useQuery({ queryKey: ["advisories"], queryFn: ({ signal }) => api<Resp>("/api/advisories", signal), refetchInterval: 5 * 60_000 });
   const [{ sev }, setUrl] = useUrlState({ sev: "" });
   const setSev = (v: string) => setUrl({ sev: v });
+  const pr = usePresent();
   if (q.isPending) return <Loading what="advisories" />;
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
@@ -281,7 +284,7 @@ export function AdvisoriesPage() {
         <div className="ph"><h2>What SANset can match</h2><span className="note">Versions it polls, per product</span></div>
         <table className="fixed adv-tbl">
           <thead><tr><th>Product</th><th className="r">With a version</th><th className="r">Without</th><th>Note</th></tr></thead>
-          <tbody>{d.Coverage.map((c) => <tr key={c.Product}><td>{c.Name}</td><td className="r">{num(c.Known)}</td><td className={`r${c.NoVersion ? " warn" : ""}`}>{num(c.NoVersion)}</td><td className="note">{c.Note}</td></tr>)}</tbody>
+          <tbody>{d.Coverage.filter((c) => coverageShown(c.Product, pr)).map((c) => <tr key={c.Product}><td>{c.Name}</td><td className="r">{num(c.Known)}</td><td className={`r${c.NoVersion ? " warn" : ""}`}>{num(c.NoVersion)}</td><td className="note">{c.Note}</td></tr>)}</tbody>
         </table>
       </section>
     </>
