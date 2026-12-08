@@ -203,7 +203,10 @@ url_map:
       "webhook_token_file" (ternary (printf "/etc/sanset/secrets/%s" .Values.api.incidents.webhookTokenKey) "" (not (empty .Values.api.incidents.webhookTokenKey))))
     "advisories" (dict
       "keys_file" "/etc/sanset/advisory-keys/release.pub"
-      "configmap" (ternary (printf "%s-advisories" $n) "" .Values.api.settings.enabled)))
+      "configmap" (ternary (printf "%s-advisories" $n) "" .Values.api.settings.enabled))
+    "memory" (dict
+      "disabled" (not .Values.api.memory.enabled)
+      "configmap" (ternary (printf "%s-memory" $n) "" .Values.api.memory.enabled)))
   "sources" (list)
   "metrics" (dict "harvest" (include "sanset.harvestRead" . | fromJson)) -}}
 {{- if .Values.victorialogs.enabled }}
@@ -278,7 +281,7 @@ url_map:
 
 {{/* "true" when the api needs its own service account: the Settings screen or the upgrade status */}}
 {{- define "sanset.apiAccount" -}}
-{{- if or .Values.api.settings.enabled .Values.upgrade.enabled .Values.api.incidents.enabled }}true{{ end -}}
+{{- if or .Values.api.settings.enabled .Values.upgrade.enabled .Values.api.incidents.enabled .Values.api.memory.enabled }}true{{ end -}}
 {{- end -}}
 
 {{/* priorityClassName for a tier: include with (dict "ctx" $ "tier" "critical") */}}

@@ -2,6 +2,7 @@ package topology
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -114,6 +115,10 @@ func TestPowerMaxMetroLUNTakesOwnDevice(t *testing.T) {
 	}
 	if l.Array != "000120000001" || l.Device != "00032" || l.PowerMax == nil || l.PowerMax.Array != "000120000001" || l.PowerMax.Unisphere != "u4p-2" {
 		t.Errorf("lun %+v pm %+v, want the R1 000120000001/00032", l.LUNRow, l.PowerMax)
+	}
+	// The R2 is the twin, with its own storage groups (for its SRDF/SnapVX holds).
+	if tw := l.PowerMax.Twins; len(tw) != 1 || tw[0] != "000120000009/00A00" || fmt.Sprint(l.PowerMax.TwinGroups) != "map[000120000009/00A00:[SG_DB01_R2]]" {
+		t.Errorf("twins %v %v, want the R2 000120000009/00A00 in SG_DB01_R2", l.PowerMax.Twins, l.PowerMax.TwinGroups)
 	}
 	rows, err := s.VMPath(ctx, "vc-a", "db01")
 	if err != nil {
