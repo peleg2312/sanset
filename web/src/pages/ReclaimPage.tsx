@@ -19,6 +19,10 @@ import { hasPlatform, usePresent } from "../components/present";
 const kinds: [string, string][] = [["lun", "Unused LUNs"], ["datastore", "Empty datastores"], ["powerflex", "Unmapped PowerFlex volumes"], ["pv", "Unbound OpenShift PVs"]];
 const kindName = Object.fromEntries(kinds);
 const PAGE = 15;
+// The list's order when none is picked: most space back first, as the Back column shows it.
+const SORT = "-size";
+// WhereNetApp: the where filter names a NetApp cluster (internal/api/reclaim.go).
+type ReclaimResp = Reclaim & { WhereNetApp?: boolean };
 
 const objWord: Record<string, string> = { lun: "LUN", datastore: "Datastore", powerflex: "PowerFlex volume", pv: "PV" };
 const countWord: Record<string, string> = { lun: "LUNs", datastore: "datastores", powerflex: "volumes", pv: "PVs" };
@@ -69,10 +73,16 @@ const pvClaim = (it: ReclaimItem) => (it.Kind === "pv" ? /, last claim (.+)$/.ex
 // "SDC" is PowerFlex's word for a host's client: say host first, keep the term for the expert.
 export const reclaimEvidence = (it: ReclaimItem) => (it.Kind === "pv" ? it.Detail.replace(/ PV, no pods.*$/, ", no pods") : it.Detail.replace(/, volume id [0-9a-f]+$/i, "").replace(/\bno SDC\b/, "no host (SDC)"));
 
-// Where a candidate lives, linked: arrays and PowerFlex systems to their page, OpenShift clusters to their PVs.
+// Where a candidate lives, linked: arrays and PowerFlex systems to their page, OpenShift clusters to their PVs
+// (and the array that holds the PV's space below).
 function Where({ it }: { it: ReclaimItem }) {
   if (!it.Where) return <span className="muted">not polled</span>;
-  if (it.Kind === "pv") return <Link to={`/ocp${qs({ cluster: it.Where })}`} title={`OpenShift cluster ${it.Where}`}>{it.Where}</Link>;
+  if (it.Kind === "pv") return (
+    <>
+      <Link to={`/ocp${qs({ cluster: it.Where })}`} title={`OpenShift cluster ${it.Where}`}>{it.Where}</Link>
+      {it.Array && it.Array !== it.Where && <span className="sub">on <ArrayLink name={it.Array} /></span>}
+    </>
+  );
   if (it.Kind === "datastore") return <span title={it.Where}>{it.Where}</span>;
   return <ArrayLink name={it.Where} />;
 }
@@ -103,6 +113,16 @@ export function ReclaimObj({ it }: { it: ReclaimItem }) {
   );
 }
 
+// What Reclaim checks on NetApp, and where NetApp space is (this page's NetApp volume sizes, #netapp).
+function NetAppScope() {
+  return (
+    <>
+      only LUNs that ESXi hosts see but no datastore or RDM uses. ONTAP igroups, snapshots and free space in a volume are not read: for NetApp space see{" "}
+      <button type="button" className="linkish" onClick={() => document.getElementById("netapp")?.scrollIntoView({ behavior: smooth() })}>NetApp volume sizes</button> below.
+    </>
+  );
+}
+
 // One next step per type for the "Check" rows: the server's reason with counts made general.
 const stepOf = (it: ReclaimItem) => it.Reason.replace(/from \d+ hosts?/, "from the hosts that see it").replace(/\.$/, "");
 
@@ -113,11 +133,12 @@ function reclaimCSV(rows: ReclaimItem[]): string {
 
 export function ReclaimPage() {
   const present = usePresent();
-  const [{ kind, safe, offset, q: text, where, sort }, set] = useUrlState({ kind: "", safe: "", offset: 0, q: "", where: "", sort: "" });
+  const [{ kind, safe, offset, q: text, where, sort: picked }, set] = useUrlState({ kind: "", safe: "", offset: 0, q: "", where: "", sort: "" });
+  const sort = picked || SORT;
   const [exp, setExp] = useState("");
   const q = useQuery({
     queryKey: ["reclaim", kind, safe, offset, text, where, sort],
-    queryFn: ({ signal }) => api<Reclaim>(`/api/reclaim${qs({ kind, safe, q: text, where, sort, offset, limit: PAGE })}`, signal),
+    queryFn: ({ signal }) => api<ReclaimResp>(`/api/reclaim${qs({ kind, safe, q: text, where, sort, offset, limit: PAGE })}`, signal),
     placeholderData: keepPreviousData,
   });
   if (q.isPending) return <Loading what="reclaim candidates" />;
@@ -175,7 +196,7 @@ export function ReclaimPage() {
             {kind && <button type="button" className="linkish" style={{ fontSize: 13 }} onClick={() => pick("")}>All types</button>}
             <ListFilters f={{ q: text, array: "", vc: "", where }} clear={["where"]} set={(kv) => set({ ...kv, offset: 0 })} placeholder="Name, NAA or detail">
               {(Object.keys(d.Wheres ?? {}).length > 1 || where) && (
-                <Select size="sm" label="Array or vCenter" prefix="On" value={where} onChange={(v) => set({ where: v, offset: 0 })}
+                <Select size="sm" label="Array or vCenter" prefix="Array" value={where} onChange={(v) => set({ where: v, offset: 0 })}
                   options={[{ value: "", label: "All" }, ...Object.entries(d.Wheres ?? {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) => ({ value: k, label: arrayLabel(k), count: n })),
                     ...(where && !d.Wheres?.[where] ? [{ value: where, label: arrayLabel(where) }] : [])]} />
               )}
@@ -185,7 +206,9 @@ export function ReclaimPage() {
           </div>
         </div>
         {d.Rows.length === 0 ? (
-          <div className="empty">{text || where ? "Nothing matches these filters." : `Nothing to reclaim${kind ? " of this type" : ""}.`}</div>
+          <div className="empty">{d.WhereNetApp && !text && !kind && !safe
+            ? <>Nothing on {where}. Reclaim lists <NetAppScope /></>
+            : text || where ? "Nothing matches these filters." : `Nothing to reclaim${kind ? " of this type" : ""}.`}</div>
         ) : (
           <div className="scroll">
             <table className="st-tbl fixed st-1l" style={{ opacity: q.isPlaceholderData ? 0.5 : 1, transition: "opacity .18s" }}>
@@ -214,6 +237,7 @@ export function ReclaimPage() {
             {steps.map(([k, r]) => <li key={k}><b style={{ color: "var(--ink)", fontWeight: 600 }}>Check {countWord[k] ?? k}:</b> {r}.</li>)}
           </ul>
         )}
+        {hasPlatform(present, "netapp") && !(d.WhereNetApp && d.Rows.length === 0) && <p className="note" style={{ margin: 0, padding: "6px 14px 0", fontSize: 12.5 }}><b>NetApp:</b> Reclaim lists <NetAppScope /></p>}
         <div className="st-foot">
           <span>{d.Total ? `${num(offset + 1)} to ${num(offset + d.Rows.length)} of ${num(d.Total)}` : ""}</span>
           <span style={{ display: "flex", gap: 6 }}>

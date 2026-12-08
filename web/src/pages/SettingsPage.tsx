@@ -751,6 +751,8 @@ function AITab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: AIS
         {d.draft.base_url.startsWith("https://") && <Field label="Certificate" group><div className="seg sm">{[false, true].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={!!d.draft.insecure_skip_verify === v} onClick={() => d.setDraft({ ...d.draft, insecure_skip_verify: v })}>{v ? "don't check" : "check"}</button>)}</div>
         </Field>}
       </div>
+      {/* "AI on" with no gateway calls nothing: say so, so on does not read as "a model answers". */}
+      {!d.draft.off && !d.draft.base_url.trim() && <p className="note pad" role="status" style={{ margin: 0, color: "var(--ink)", fontWeight: 600 }}>No gateway set: SANset's own answers are used.</p>}
       <p className="note pad" title="The key and its CA stay in config.yaml and the Secret.">Applies within a minute, no restart. A gateway with no key works; without a CA file in config.yaml an https:// gateway needs "don't check".</p>
       <SaveBar dirty={d.dirty} busy={d.busy} what="AI gateway changed" onDiscard={d.discard} onSave={() => d.run(save)} />
     </section>
