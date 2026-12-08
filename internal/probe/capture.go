@@ -407,6 +407,11 @@ func SanitizeReports(s *Sanitizer, reports []*Report) []*Report {
 			f.Detail = s.Text(f.Detail)
 			c.Fields[j] = f
 		}
+		c.Checks = make([]Check, len(r.Checks))
+		for j, ch := range r.Checks {
+			ch.Name, ch.Detail = s.Text(ch.Name), s.Text(ch.Detail)
+			c.Checks[j] = ch
+		}
 		c.Harvest = make([]MetricCoverage, len(r.Harvest))
 		for j, m := range r.Harvest {
 			m.Err = s.Text(m.Err)
