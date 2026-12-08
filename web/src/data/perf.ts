@@ -83,7 +83,6 @@ export function latState(now: number | null | undefined, normal: number | null |
   return "ok";
 }
 
-/** Short array label: PowerMax serials are long; storage people say the last 4 digits. */
 /** Platform of a device from its id alone (for lists): PowerMax and NetApp by NAA prefix, PowerFlex by eui. */
 export function platformOf(naa: string): Platform {
   const n = naa.toLowerCase();
@@ -94,11 +93,12 @@ export function platformOf(naa: string): Platform {
 }
 export const platformName: Record<Platform, string> = { powermax: "PowerMax", powerflex: "PowerFlex", netapp: "NetApp", "": "Other" };
 
+/** Array label: a PowerMax by its full serial ("PowerMax 000120000560"; Gilad 2026-12-08: no "…0560"). */
 export function arrayLabel(a: string): string {
-  return /^\d{9,}$/.test(a) ? `PMAX …${a.slice(-4)}` : a;
+  return /^\d{9,}$/.test(a) ? `PowerMax ${a}` : a;
 }
 
-/** Server sentences name arrays by serial ("PowerMax 000120000020"): the short label, as everywhere else. */
+/** Server sentences name arrays by serial ("PowerMax 000120000020"): the same label, as everywhere else. */
 export function serialsShort(t: string): string {
   return t.replace(/\b(?:PowerMax )?(\d{9,})\b/g, (_, a: string) => arrayLabel(a));
 }

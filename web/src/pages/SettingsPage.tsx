@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api, ApiError, fmtDateTime, fmtTime, type Sources } from "../api";
 import { Failed } from "../components/Status";
 import { useUrlState } from "../components/urlState";
@@ -11,7 +11,7 @@ import { BrainTab, type BrainSetting } from "./SettingsBrain";
 import { AIActivityTab, AI_FEATURES } from "./SettingsAI";
 import "./settings.css";
 import { Purpose } from "../components/Purpose";
-import { anyDirty, leavesInApp, LEAVE_TEXT, okToLeave } from "./unsaved";
+import { anyDirty, backStep, leavesInApp, LEAVE_TEXT, okToLeave, onDirtyChange } from "./unsaved";
 import { useUnsaved } from "./useUnsaved";
 
 // Mirrors internal/api/settings.go.
@@ -162,8 +162,31 @@ export function SettingsPage() {
   );
 }
 
-/** Asks before unsaved edits are dropped: links to other pages, reload and closing the window. */
+/** Asks before unsaved edits are dropped: links to other pages, Back, reload and closing the window. */
 function useLeaveGuard() {
+  const nav = useNavigate();
+  const loc = useLocation();
+  // Where Settings is now; read in the popstate handler before the router has drawn the page Back went to.
+  const here = useRef(loc.pathname + loc.search);
+  useEffect(() => { here.current = loc.pathname + loc.search; }, [loc.pathname, loc.search]);
+  const guarded = useRef(false);
+  useEffect(() => {
+    const arm = () => {
+      if (!anyDirty() || guarded.current) return;
+      guarded.current = true;
+      nav(here.current); // the same address again: Back first lands here
+    };
+    const off = onDirtyChange(arm);
+    const onPop = () => {
+      const step = backStep(guarded.current, (m) => window.confirm(m));
+      guarded.current = false;
+      if (step === "leave") window.history.back();
+      else if (step === "stay") arm();
+    };
+    window.addEventListener("popstate", onPop);
+    arm();
+    return () => { off(); window.removeEventListener("popstate", onPop); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const onClick = (ev: MouseEvent) => {
       const a = (ev.target as Element | null)?.closest?.("a[href]");

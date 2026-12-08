@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/peleg2312/sanset/internal/sources/ontap"
@@ -86,7 +87,7 @@ func bareID(id string) string {
 }
 
 // serialTails are the short forms people use for a PowerMax serial
-// ("000120000020"): the last 4 digits, as the UI shows it ("PMAX …0020"),
+// ("000120000020"): the last 4 digits, as the UI shows it ("…0020"), and people type it,
 // the last 3 (the SID), and the serial without its leading zeros.
 func serialTails(serial string) string {
 	if len(serial) < 9 || strings.Trim(serial, "0123456789") != "" {
@@ -337,4 +338,16 @@ func (s *Snapshot) ONTAPVolumesNoLUN(ctx context.Context, cluster, q string, lim
 // NetAppLUNs returns the ONTAP LUN behind each NAA that Harvest reports.
 func (s *Snapshot) NetAppLUNs(ctx context.Context, naas []string) (map[string]*NALUN, error) {
 	return s.netappLUNs(ctx, naas)
+}
+
+// SplitAggrs splits Harvest's volume_labels aggr label into aggregate names:
+// a FlexGroup carries all of its aggregates in one label ("a1,a2").
+func SplitAggrs(aggr string) []string {
+	var out []string
+	for _, a := range strings.Split(aggr, ",") {
+		if a = strings.TrimSpace(a); a != "" && !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	return out
 }

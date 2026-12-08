@@ -5,6 +5,7 @@ import { api, enc, num, refLink, type OpticPort, type OpticsResp } from "../api"
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { setFilters } from "../components/urlState";
 
 const states: { state: OpticPort["State"]; title: string; note: string }[] = [
   { state: "bad", title: "Failing", note: "below the alarm level: link down or about to drop" },
@@ -36,7 +37,7 @@ export function OpticsPage() {
     if (s.has(k)) s.delete(k); else s.add(k);
     const n = new URLSearchParams(sp);
     if (s.size) n.set("all", [...s].join(",")); else n.delete("all");
-    setSp(n, { replace: true });
+    setFilters(setSp, sp, n);
   };
   const q = useQuery({ queryKey: ["optics"], queryFn: ({ signal }) => api<OpticsResp>("/api/fabric/optics", signal), refetchInterval: 300_000 });
   if (q.isPending) return <Loading what="optics" />;

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -57,6 +59,9 @@ type ondemand struct {
 	mu   sync.RWMutex
 	mds  map[string]*mds.Client
 	pmax map[string]*unisphere.Client
+	// pmaxServes says whether a Unisphere's last inventory had an array
+	// (known false before its first inventory); nil = unknown.
+	pmaxServes map[string]func(array string) (yes, known bool)
 
 	cmu      sync.Mutex
 	at       map[string]time.Time
@@ -153,13 +158,74 @@ func (o *ondemand) setMDS(name string, c *mds.Client) {
 	o.mds[name] = c
 }
 
-func (o *ondemand) setPMax(name string, c *unisphere.Client) {
+// drop forgets a source's live-read client (source stopped or removed), so
+// it is neither asked nor tried as another Unisphere's fallback.
+func (o *ondemand) drop(name string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	delete(o.mds, name)
+	delete(o.pmax, name)
+	delete(o.pmaxServes, name)
+}
+
+func (o *ondemand) setPMax(name string, c *unisphere.Client, serves func(array string) (yes, known bool)) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.pmax == nil {
 		o.pmax = map[string]*unisphere.Client{}
+		o.pmaxServes = map[string]func(string) (bool, bool){}
 	}
 	o.pmax[name] = c
+	o.pmaxServes[name] = serves
+}
+
+// pmaxOrder is the Unisphere sources to ask for one array's device, in
+// order: the one the topology names first, then every other Unisphere on
+// this collector whose last inventory had the array, or that has not read
+// its inventory yet (sorted by name). An array two Unisphere servers see
+// is stored under the first by name; when that one is not registered for
+// performance on the array (no device data) or is down, the other answers.
+func (o *ondemand) pmaxOrder(primary, array string) []string {
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	var out, rest []string
+	if _, ok := o.pmax[primary]; ok {
+		out = append(out, primary)
+	}
+	for name := range o.pmax {
+		if name == primary {
+			continue
+		}
+		if f := o.pmaxServes[name]; f != nil {
+			if yes, known := f(array); known && !yes {
+				continue
+			}
+		}
+		rest = append(rest, name)
+	}
+	sort.Strings(rest)
+	return append(out, rest...)
+}
+
+// deviceFallback reads one device from each source in order and keeps the
+// first answer that has points. When none has, the first source's answer
+// (its error, or its empty series) is what the page shows.
+func deviceFallback(order []string, read func(source string) ([]unisphere.DevicePoint, error)) (DeviceSeries, error) {
+	var first DeviceSeries
+	var firstErr error
+	for i, name := range order {
+		pts, err := read(name)
+		if err == nil && len(pts) > 0 {
+			return DeviceSeries{Unisphere: name, Points: pts}, nil
+		}
+		if i == 0 {
+			first, firstErr = DeviceSeries{Unisphere: name, Points: pts}, err
+		}
+		if err != nil {
+			slog.Info("unisphere device latency: trying the next Unisphere", "source", name, "err", err)
+		}
+	}
+	return first, firstErr
 }
 
 // get coalesces identical keys and caches successes for ondemandTTL.
@@ -250,31 +316,41 @@ func (c *Collector) itl(w http.ResponseWriter, r *http.Request) {
 }
 
 // DeviceSeries is one PowerMax device's last hour, read live from Unisphere.
+// Unisphere names the server that answered.
 type DeviceSeries struct {
+	Unisphere     string
 	Array, Device string
 	Points        []unisphere.DevicePoint
 }
 
 func (c *Collector) device(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	c.od.mu.RLock()
-	cl := c.od.pmax[q.Get("source")]
-	c.od.mu.RUnlock()
-	if cl == nil {
+	array, dev := q.Get("array"), q.Get("device")
+	order := c.od.pmaxOrder(q.Get("source"), array)
+	if len(order) == 0 {
 		odErr(w, http.StatusNotFound, errors.New("no Unisphere source "+strconv.Quote(q.Get("source"))+" on this collector"))
 		return
 	}
-	array, dev := q.Get("array"), q.Get("device")
 	key := "dev|" + q.Get("source") + "|" + array + "|" + dev
-	v, err := c.od.get(key, c.od.guard(q.Get("source"), func() (any, error) {
+	v, err := c.od.get(key, func() (any, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), ondemandTimeout)
 		defer cancel()
-		pts, err := cl.DeviceLatency(ctx, array, dev, time.Now(), unisphere.MaxDeviceWindow)
+		s, err := deviceFallback(order, func(name string) ([]unisphere.DevicePoint, error) {
+			c.od.mu.RLock()
+			cl := c.od.pmax[name]
+			c.od.mu.RUnlock()
+			v, err := c.od.guard(name, func() (any, error) {
+				return cl.DeviceLatency(ctx, array, dev, time.Now(), unisphere.MaxDeviceWindow)
+			})()
+			pts, _ := v.([]unisphere.DevicePoint)
+			return pts, err
+		})
 		if err != nil {
 			return nil, err
 		}
-		return DeviceSeries{Array: array, Device: dev, Points: pts}, nil
-	}))
+		s.Array, s.Device = array, dev
+		return s, nil
+	})
 	odAnswer(w, v, err)
 }
 

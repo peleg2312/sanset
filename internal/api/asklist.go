@@ -263,7 +263,7 @@ func planList(q string) (string, map[string]any) {
 	switch {
 	case has("pvc", "persistent volume", "namespace", "openshift volume"):
 		list = "pvs"
-	case has(" lun", " luns", " device", "devices"):
+	case has(" lun", " luns", " device", "devices", "stale rdm"):
 		list = "luns"
 	case has(" vm ", " vms", "virtual machine"):
 		list = "vms"
@@ -298,7 +298,7 @@ func planList(q string) (string, map[string]any) {
 		if has(" rdm") {
 			p["rdm"] = true
 		}
-		if has("problem", "one fabric", "single fabric", "blind") {
+		if has("problem", "one fabric", "single fabric", "blind", "one path", "single path", "only path") {
 			p["problems"] = true
 		}
 		if has("busiest", "most iops") {
@@ -429,18 +429,44 @@ func (s *Server) planChart(ctx context.Context, q string) (title, query string, 
 		what = "IOPS"
 	}
 	var hit searchHit
-	for _, tok := range reToken.FindAllString(q, -1) {
+	var same []searchHit // every exact hit: a name on several arrays or systems
+	toks := reToken.FindAllString(q, -1)
+	for _, tok := range toks {
 		if len(tok) < 3 || stopWords[strings.ToLower(tok)] || chartWords[strings.ToLower(tok)] {
 			continue
 		}
 		for _, h := range s.searchHits(ctx, tok) {
-			if strings.EqualFold(h.Name, tok) && chartKinds[h.Kind] && (hit.Kind == "" || len(h.Name) > len(hit.Name)) {
-				hit = h
+			if strings.EqualFold(h.Name, tok) && chartKinds[h.Kind] {
+				same = append(same, h)
+				if hit.Kind == "" || len(h.Name) > len(hit.Name) {
+					hit = h
+				}
 			}
 		}
 	}
 	if hit.Kind == "" {
 		return "", "", 0, false
+	}
+	// The same name on several arrays or systems (SG_X on two arrays,
+	// app-01 on two PowerFlex systems): unless the question names one,
+	// chart every one (the query groups by system), never the first only.
+	owners := map[string]bool{}
+	for _, h := range same {
+		if h.Kind == hit.Kind && strings.EqualFold(h.Name, hit.Name) {
+			owners[h.Ref+"|"+h.Where] = true
+		}
+	}
+	if len(owners) > 1 && hit.Kind != "vm" {
+		named := false
+		for _, tok := range toks {
+			if len(tok) >= 4 && (strings.Contains(strings.ToLower(hit.Ref), strings.ToLower(tok)) || strings.Contains(strings.ToLower(hit.Where), strings.ToLower(tok))) && !strings.EqualFold(tok, hit.Name) {
+				named = true
+			}
+		}
+		if !named {
+			title, query = allOwnersChart(hit, what, len(owners))
+			return title, query, rng, true
+		}
 	}
 	sel := ""
 	switch hit.Kind {
@@ -458,9 +484,7 @@ func (s *Server) planChart(ctx context.Context, q string) (title, query string, 
 		sys := strings.TrimPrefix(hit.Where, "PowerFlex ")
 		sys, _, _ = strings.Cut(sys, " · ")
 		sel = fmt.Sprintf(`{system=%s,volume=%s}`, pql(sys), pql(hit.Name))
-		m := map[string]string{"write latency": "sanset_powerflex_volume_write_latency_ms", "read latency": "sanset_powerflex_volume_read_latency_ms",
-			"IOPS": "sanset_powerflex_volume_write_iops"}[what]
-		query = "max by (system, volume) (" + m + sel + ")"
+		query = pfVolQuery(what, sel)
 	case "ontap_volume":
 		u, _ := url.Parse(hit.Ref)
 		sel = fmt.Sprintf(`{cluster=%s,volume=%s}`, pql(u.Query().Get("array")), pql(hit.Name))
@@ -474,6 +498,40 @@ func (s *Server) planChart(ctx context.Context, q string) (title, query string, 
 		}
 	}
 	return fmt.Sprintf("%s of %s", strings.ToUpper(what[:1])+what[1:], hit.Name), query, rng, true
+}
+
+// pfVolQuery is a PowerFlex volume's chart query; IOPS are reads plus
+// writes (writes alone were drawn as "IOPS").
+func pfVolQuery(what, sel string) string {
+	if what == "IOPS" {
+		return "max by (system, volume) (sanset_powerflex_volume_write_iops" + sel + ") + max by (system, volume) (sanset_powerflex_volume_read_iops" + sel + ")"
+	}
+	m := map[string]string{"write latency": "sanset_powerflex_volume_write_latency_ms", "read latency": "sanset_powerflex_volume_read_latency_ms"}[what]
+	return "max by (system, volume) (" + m + sel + ")"
+}
+
+// allOwnersChart charts a name every array or system has, one series each.
+func allOwnersChart(hit searchHit, what string, n int) (string, string) {
+	var query string
+	switch hit.Kind {
+	case "sg":
+		m := map[string]string{"write latency": "sanset_powermax_storage_group_write_response_time", "read latency": "sanset_powermax_storage_group_read_response_time",
+			"IOPS": "sanset_powermax_storage_group_host_ios"}[what]
+		query = "max by (array, id) (" + m + "{id=" + pql(hit.Name) + "})"
+	case "pfvol":
+		query = pfVolQuery(what, "{volume="+pql(hit.Name)+"}")
+	case "ontap_volume":
+		sel := "{volume=" + pql(hit.Name) + "}"
+		switch what {
+		case "IOPS":
+			query = "sum by (cluster, svm, volume) (lun_total_ops" + sel + ")"
+		case "read latency":
+			query = "max by (cluster, svm, volume) (lun_avg_read_latency" + sel + ") / 1000"
+		default:
+			query = "max by (cluster, svm, volume) (lun_avg_write_latency" + sel + ") / 1000"
+		}
+	}
+	return fmt.Sprintf("%s of %s (%d objects have this name)", strings.ToUpper(what[:1])+what[1:], hit.Name, n), query
 }
 
 var chartKinds = map[string]bool{"vm": true, "sg": true, "pfvol": true, "ontap_volume": true}
@@ -536,7 +594,56 @@ func (s *Server) askTabular(ctx context.Context, q string) (askResp, bool) {
 	if list == "" {
 		return out, false
 	}
+	if len(p) == 0 || len(p) == 1 && p["sort"] != nil {
+		// "Which VMs use datastore X", "which LUNs does vm Y use": the list
+		// has no filter for it, and the whole list is not the answer.
+		if f := s.askFind(ctx, q); f.hit.Ref != "" {
+			return out, false
+		}
+	}
+	if msg := s.fixListNames(ctx, q, list, p); msg != "" {
+		out.Answer = msg
+		return out, true
+	}
 	return s.tableResp(ctx, out, list, p), true
+}
+
+// fixListNames turns the names a list question gives into the ones the
+// list filters on: a short host name into the host's full name, the end of
+// a PowerMax serial ("0009") into the serial, and finds a NetApp cluster or
+// PowerFlex system named without the word "array". A name SANset does not
+// know is said, not listed as "0".
+func (s *Server) fixListNames(ctx context.Context, q, list string, p map[string]any) string {
+	if h, _ := p["host"].(string); h != "" {
+		full := ""
+		for _, x := range s.searchHits(ctx, h) {
+			if x.Kind == "host" && (strings.EqualFold(x.Name, h) || strings.EqualFold(shortName(x.Name), h)) {
+				full = x.Name
+			}
+		}
+		if full == "" {
+			return fmt.Sprintf("SANset knows no ESXi host named %s.", h)
+		}
+		p["host"] = full
+	}
+	if list == "pvs" {
+		return ""
+	}
+	systems := s.askSystems(ctx)
+	if a, _ := p["array"].(string); a != "" {
+		sys := matchSystem(a, systems)
+		if sys == "" {
+			return fmt.Sprintf("SANset knows no array, PowerFlex system or NetApp cluster %s. Give the full serial or name.", a)
+		}
+		p["array"] = sys
+	} else if p["q"] == nil {
+		for _, tok := range reToken.FindAllString(q, -1) {
+			if sys := matchSystem(tok, systems); sys != "" && len(tok) > 4 {
+				p["array"] = sys
+			}
+		}
+	}
+	return ""
 }
 
 func (s *Server) tableResp(ctx context.Context, out askResp, list string, p map[string]any) askResp {
@@ -548,6 +655,27 @@ func (s *Server) tableResp(ctx context.Context, out askResp, list string, p map[
 		return out
 	}
 	out.Table, out.Answer = t, tableAnswer(t)
+	if t.Params["sort"] != "" && t.Total > 0 {
+		// "Top 10 busiest VMs": name the first ones, not only the count.
+		v := urlValues(t.Params)
+		v.Set("limit", "5")
+		if res, err := s.get(ctx, specOf(list).API, v); err == nil {
+			m, _ := res.(map[string]any)
+			rows, _ := m["Rows"].([]any)
+			var names []string
+			for _, r := range rows {
+				rm, _ := r.(map[string]any)
+				n := cmpOr(str0(rm, "Name"), cmpOr(str0(rm, "NAA"), str0(rm, "Claim")))
+				if vc := str0(rm, "VC"); vc != "" {
+					n += " (" + vc + ")"
+				}
+				names = append(names, n)
+			}
+			if len(names) > 0 {
+				out.Answer += " First: " + strings.Join(names, ", ") + "."
+			}
+		}
+	}
 	return out
 }
 
@@ -694,4 +822,32 @@ func urlValues(m map[string]string) url.Values {
 		v.Set(k, x)
 	}
 	return v
+}
+
+// askSystems is every array serial, PowerFlex system and NetApp cluster
+// SANset knows (the Capacity page's pools and the topology's arrays).
+func (s *Server) askSystems(ctx context.Context) map[string]bool {
+	out := map[string]bool{}
+	if v, err := s.get(ctx, "/api/capacity", nil); err == nil {
+		m, _ := v.(map[string]any)
+		ps, _ := m["Pools"].([]any)
+		for _, p := range ps {
+			pm, _ := p.(map[string]any)
+			if a := str0(pm, "Array"); a != "" {
+				out[a] = true
+			}
+		}
+	}
+	if ref, err := s.Snaps.Acquire(); err == nil {
+		if n, err := ref.Snap.PlanNames(ctx); err == nil {
+			for a := range n.Arrays {
+				out[a] = true
+			}
+			for _, sys := range n.PFSystems {
+				out[sys] = true
+			}
+		}
+		ref.Release()
+	}
+	return out
 }

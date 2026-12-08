@@ -21,8 +21,9 @@ type liveMetrics struct {
 	tee    *metrics.Tee
 	routes *metrics.Routes
 
-	mu  sync.Mutex
-	cur *config.MetricsLive
+	mu    sync.Mutex
+	cur   *config.MetricsLive
+	stamp string // its CA files when applied (config.FileStamp)
 }
 
 func (c *Collector) applyMetrics(n *config.Config) {
@@ -30,10 +31,11 @@ func (c *Collector) applyMetrics(n *config.Config) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	m := n.Metrics
-	if l.cur != nil && reflect.DeepEqual(*l.cur, m) {
+	stamp := config.FileStamp(m) // a rotated CA file builds the clients again
+	if l.cur != nil && reflect.DeepEqual(*l.cur, m) && l.stamp == stamp {
 		return
 	}
-	l.cur = &m
+	l.cur, l.stamp = &m, stamp
 	dir := n.API.Settings.SecretsDir
 	if m.URL == "" {
 		l.tee.SetExtra(nil, "")

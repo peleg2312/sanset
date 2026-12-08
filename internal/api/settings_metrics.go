@@ -624,10 +624,11 @@ func (s *Server) applyMetricsLive(c *config.Config) {
 	m := c.Metrics
 	s.metricsMu.Lock()
 	defer s.metricsMu.Unlock()
-	if s.metricsLive != nil && reflect.DeepEqual(*s.metricsLive, m) {
+	stamp := config.FileStamp(m) // a rotated CA file builds the clients again
+	if s.metricsLive != nil && reflect.DeepEqual(*s.metricsLive, m) && s.metricsStamp == stamp {
 		return
 	}
-	s.metricsLive = &m
+	s.metricsLive, s.metricsStamp = &m, stamp
 	dir := c.API.Settings.SecretsDir
 	var main, harvest *metrics.VMClient
 	if m.URL != "" {

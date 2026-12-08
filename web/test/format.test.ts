@@ -2,7 +2,7 @@
 // DST checks below see Israel's clock changes; the site's browsers are there and the server pods are in UTC.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bytes, fmtDate, fmtDateTime, fmtDayHeading, fmtDayMonth, fmtTime, iopsShort, kilo, localDate, ms, num, ratio } from "../src/format.ts";
+import { bytes, fmtDate, fmtDateTime, fmtDayHeading, fmtDayMonth, fmtTime, fmtWhen, iopsShort, kilo, localDate, ms, num, ratio } from "../src/format.ts";
 
 const TiB = 2 ** 40;
 
@@ -77,4 +77,12 @@ test("a source's numbers age: none when it never answered", async () => {
   assert.equal(numbersAge(0), " Its numbers are 0 min old.");
   assert.equal(numbersAge(21 * 60), " Its numbers are 21 min old.");
   assert.equal(ageText(3 * 3600), "3 h");
+});
+
+test("fmtWhen: time today, date and time on another local day (Israel)", () => {
+  const now = new Date("2026-12-08T10:00:00Z"); // 12:00 in Israel
+  assert.equal(fmtWhen("2026-12-08T07:12:00Z", now), "09:12");
+  assert.equal(fmtWhen("2026-12-07T21:40:00Z", now), "Dec 7 23:40"); // yesterday evening: not "23:40"
+  assert.equal(fmtWhen("2026-12-07T22:30:00Z", now), "00:30"); // after local midnight: today, though UTC says Dec 7
+  assert.equal(fmtWhen("nope", now), "–");
 });

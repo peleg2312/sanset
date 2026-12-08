@@ -6,6 +6,7 @@ import { api, enc, fmtDateTime, num, shortNAA } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { critKinds, eventsQuery, srcLabel, type EventsResp, type LogPattern, type PatternsResp } from "../events";
+import { setFilters } from "../components/urlState";
 
 const SINCE = ["1h", "6h", "24h", "7d"];
 const DEV_COLS: { k: string[]; t: string; title: string }[] = [
@@ -71,7 +72,7 @@ export function EventsPage() {
   const set = (k: string, v: string) => {
     const n = new URLSearchParams(sp);
     if (v) n.set(k, v); else n.delete(k);
-    setSp(n, { replace: true });
+    setFilters(setSp, sp, n);
   };
   const url = eventsQuery({ ...f, limit: "200" });
   const q = useQuery({ queryKey: ["events", url], queryFn: ({ signal }) => api<EventsResp>(url, signal), refetchInterval: 300_000 });

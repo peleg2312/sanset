@@ -131,12 +131,12 @@ func hostPeerGroups(ix *analysis.AttrIndex, lat map[string]float64, only map[str
 	return out
 }
 
-// storageText names a storage key for people: "SG_ORA on …0123".
+// storageText names a storage key for people: "SG_ORA on PowerMax 000120000123".
 func storageText(kind, key string) string {
 	switch kind {
 	case topology.AttrSG:
 		arr, sg, _ := strings.Cut(key, "/")
-		return "storage group " + sg + " on …" + tail(arr, 4)
+		return "storage group " + sg + " on " + arrayName(arr)
 	case topology.AttrPFPool:
 		return "PowerFlex pool " + key
 	case topology.AttrONTAPAggr:
@@ -213,7 +213,7 @@ func (s *Server) outliersFor(t *topology.Snapshot, sha string) (*outliersResp, e
 func (s *Server) loadOutliers(ctx context.Context, t *topology.Snapshot) (*outliersResp, error) {
 	out := &outliersResp{Checked: map[string]int{}, At: time.Now(), Outliers: []PeerOutlier{},
 		NotCovered: []string{
-			"ESXi build, HBA model, driver and firmware: not in the vCenter exports, so hosts are not grouped by them.",
+			"ESXi build: not in the vCenter exports. HBA driver and firmware are not peer groups here: Setup checks compares them per cluster (Mixed HBA driver or firmware).",
 		}}
 	var ix *analysis.AttrIndex
 	var lat, feBusy, sds, crc, util map[string]float64

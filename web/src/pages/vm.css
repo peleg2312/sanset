@@ -173,3 +173,10 @@
 .vmp .ph.tabbed .vmp-tabs button:focus-visible { outline-offset: -3px; }
 .vmhead .purpose { grid-column: 1 / -1; margin: 0; }
 .hst .purpose { margin: 0; }
+/* Host page: the FI and switch port an HBA sits on, with their health on the line below. */
+.hst-hop { white-space: nowrap; }
+.hst-arr { display: block; padding: 10px 14px; border-top: 1px solid var(--line-2); color: var(--ink-2); line-height: 1.9; }
+.hst-arr b { margin-right: 4px; color: var(--ink); font-weight: 600; }
+.hst-arr .chip small { margin-left: 2px; color: var(--muted); font-size: 11.5px; }
+/* The paths table gained FI and switch-port health: give the left column more of the width on a wide screen. */
+@media (min-width: 1280px) { .hst-cols { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); } }

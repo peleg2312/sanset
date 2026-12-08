@@ -80,6 +80,10 @@ func TestDemoOutliersShareContention(t *testing.T) {
 		if strings.Contains(nc, "Port-channel") {
 			t.Errorf("still not covered: %s", nc)
 		}
+		// HBA driver and firmware come in the kuparashit esx export (hba_mixed_cluster): not "missing from the exports".
+		if strings.Contains(nc, "firmware: not in") {
+			t.Errorf("says HBA data is missing: %s", nc)
+		}
 	}
 
 	// Its diagnosis names it.
@@ -152,8 +156,8 @@ func TestDemoOutliersShareContention(t *testing.T) {
 	if vc.Queries > 8 {
 		t.Errorf("VM contention: %d queries", vc.Queries)
 	}
-	// Arrays read as on every page ("PMAX …0786"), the link keeps the serial.
-	if s := vc.Suspects; len(s) > 0 && (!strings.Contains(s[0].Name, " on PMAX …") || !strings.HasPrefix(s[0].Link, "/luns?group=0001")) {
+	// Arrays read as on every page ("PowerMax 000120000786"), the link keeps the serial.
+	if s := vc.Suspects; len(s) > 0 && (!strings.Contains(s[0].Name, " on PowerMax 0001") || !strings.HasPrefix(s[0].Link, "/luns?group=0001")) {
 		t.Errorf("suspect name %q link %q", s[0].Name, s[0].Link)
 	}
 	var od Diagnosis

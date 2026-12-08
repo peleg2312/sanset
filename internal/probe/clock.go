@@ -27,10 +27,14 @@ type Clock struct {
 	mu   sync.Mutex
 	skew map[string]time.Duration // largest |skew| seen, with its sign
 	now  func() time.Time
+	// calls: key -> "GET" or "POST <path>" -> calls (the R1 read-only line).
+	calls map[string]map[string]int
 }
 
 // NewClock makes a Clock.
-func NewClock() *Clock { return &Clock{skew: map[string]time.Duration{}, now: time.Now} }
+func NewClock() *Clock {
+	return &Clock{skew: map[string]time.Duration{}, now: time.Now, calls: map[string]map[string]int{}}
+}
 
 // Transport is the transport httpx would build for src (its CA, no proxy),
 // wrapped to read each answer's Date header.
@@ -71,6 +75,24 @@ type clockRT struct {
 }
 
 func (c clockRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	// The probe never writes: only GET, HEAD and POST (queries, logins:
+	// httpx allowlists each POST path) leave this machine.
+	what := r.Method
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+	case http.MethodPost:
+		what += " " + r.URL.Path
+	default:
+		return nil, fmt.Errorf("probe: %s %s refused: the probe is read-only", r.Method, r.URL.Path)
+	}
+	c.k.mu.Lock()
+	if c.k.calls != nil {
+		if c.k.calls[c.key] == nil {
+			c.k.calls[c.key] = map[string]int{}
+		}
+		c.k.calls[c.key][what]++
+	}
+	c.k.mu.Unlock()
 	resp, err := c.rt.RoundTrip(r)
 	if err == nil {
 		c.k.Observe(c.key, resp.Header.Get("Date"))
@@ -93,15 +115,38 @@ func (k *Clock) Observe(key, date string) {
 	k.mu.Unlock()
 }
 
-// Checks gives the clock check of one source instance.
+// Checks gives the read-only and clock checks of one source instance.
 func (k *Clock) Checks(source, instance string) []Check {
 	k.mu.Lock()
 	d, ok := k.skew[source+"/"+instance]
+	calls := k.calls[source+"/"+instance]
 	k.mu.Unlock()
-	if !ok {
-		return []Check{{"clock (HTTP Date)", Info, "no Date header in the answers"}}
+	var out []Check
+	if len(calls) > 0 {
+		out = append(out, ReadOnlyCheck(calls))
 	}
-	return []Check{SkewCheck("clock (HTTP Date)", d)}
+	if !ok {
+		return append(out, Check{"clock (HTTP Date)", Info, "no Date header in the answers"})
+	}
+	return append(out, SkewCheck("clock (HTTP Date)", d))
+}
+
+// ReadOnlyCheck states what the probe sent to one source: GETs, and POSTs
+// by path (queries and logins). Anything else was refused before sending.
+func ReadOnlyCheck(calls map[string]int) Check {
+	gets, total := calls["GET"]+calls["HEAD"], 0
+	var posts []string
+	for _, k := range sortedKeys(calls) {
+		total += calls[k]
+		if p, ok := strings.CutPrefix(k, "POST "); ok {
+			posts = append(posts, fmt.Sprintf("%s x%d", p, calls[k]))
+		}
+	}
+	d := fmt.Sprintf("%d calls: %d GET", total, gets)
+	if len(posts) > 0 {
+		d += ", POST (queries and login only) " + strings.Join(posts, ", ")
+	}
+	return Check{"read-only", OK, d + "; no PUT, PATCH or DELETE"}
 }
 
 // SkewCheck judges a difference source minus local.

@@ -129,10 +129,23 @@ func contains(s, sub string) bool { return strings.Contains(s, sub) }
 func TestMDSOffsetsSpread(t *testing.T) {
 	src := config.Source{Type: config.TypeMDS}
 	src.Interval.Duration = 5 * time.Minute
-	for i, want := range map[int]time.Duration{0: 0, 1: 25 * time.Second, 11: 275 * time.Second, 12: 0} {
-		if got := offset(src, i); got != want {
+	for i, want := range map[int]time.Duration{0: 0, 1: 25 * time.Second, 11: 275 * time.Second} {
+		if got := offset(src, i, 12); got != want {
 			t.Errorf("switch %d: %v, want %v", i, got, want)
 		}
+	}
+	// Twice the site (24 switches): every switch keeps a slot of its own
+	// (12.5 s apart) instead of two per 25 s slot.
+	seen := map[time.Duration]int{}
+	for i := range 24 {
+		o := offset(src, i, 24)
+		if j, dup := seen[o]; dup || o >= src.Interval.Duration {
+			t.Errorf("switch %d at %v (shared with %d: %v)", i, o, j, dup)
+		}
+		seen[o] = i
+	}
+	if got := offset(src, 1, 24); got != 12500*time.Millisecond {
+		t.Errorf("24 switches: gap %v, want 12.5s", got)
 	}
 }
 
@@ -468,16 +481,48 @@ func TestSourceJitterFixedAndBounded(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		src := config.Source{Type: config.TypePowerFlex, Name: fmt.Sprintf("pflex-%02d", i+1)}
 		src.Interval.Duration = 5 * time.Minute
-		got := offset(src, 0)
+		got := offset(src, 0, 0)
 		if got < offsets[config.TypePowerFlex] || got >= offsets[config.TypePowerFlex]+maxJitter {
 			t.Fatalf("%s: offset %v outside [%v, +%v)", src.Name, got, offsets[config.TypePowerFlex], maxJitter)
 		}
-		if offset(src, 0) != got {
+		if offset(src, 0, 0) != got {
 			t.Fatalf("%s: offset changes between calls", src.Name)
 		}
 		seen[got] = true
 	}
 	if len(seen) < 15 {
 		t.Fatalf("20 gateways share only %d start times", len(seen))
+	}
+}
+
+// The newest-sample age is exported under a name that does not call the
+// normal publishing lag a clock skew.
+func TestSampleAgeName(t *testing.T) {
+	sampleAge(metrics.PullResult{Source: "aria", Instance: "aria-age-test"}, time.Now().Add(-6*time.Minute))
+	var b strings.Builder
+	metrics.WritePrometheus(&b)
+	if !strings.Contains(b.String(), `sanset_source_newest_sample_age_seconds{source="aria",instance="aria-age-test"} 36`) {
+		t.Fatalf("missing age series:\n%s", b.String())
+	}
+	if strings.Contains(b.String(), "clock_skew") {
+		t.Fatal("old clock_skew name still exported")
+	}
+}
+
+func TestSinkTimeoutGrowsWithSamples(t *testing.T) {
+	for _, tc := range []struct {
+		n    int
+		want time.Duration
+	}{
+		{0, 30 * time.Second},
+		{50_000, 30 * time.Second},
+		{250_000, 30 * time.Second},
+		{250_001, 45 * time.Second},
+		{1_080_017, 90 * time.Second}, // an Aria refill cycle at twice the site
+		{10_000_000, 2 * time.Minute},
+	} {
+		if got := sinkTimeoutFor(tc.n); got != tc.want {
+			t.Errorf("%d samples: %v, want %v", tc.n, got, tc.want)
+		}
 	}
 }

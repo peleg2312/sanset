@@ -12,6 +12,7 @@ import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { has, usePresent, type Need } from "../components/present";
 import { ObjectNotes } from "../components/Memory";
+import { setFilters } from "../components/urlState";
 
 export type ArrayGroup = { Array: string; Group: string; Devices: number; OwnDevices: number };
 /** An ONTAP volume with no LUN in the list (NAS), from /api/ontap/volumes. */
@@ -114,7 +115,7 @@ export function LunList() {
       if (v) n.set(k, v);
       else n.delete(k);
     }
-    setSp(n, { replace: true });
+    setFilters(setSp, sp, n);
   };
   const set = (k: string, v: string) => update({ [k]: v });
   const setSort = (v: string) => set("sort", v === DEF_SORT ? "" : v);
@@ -144,7 +145,7 @@ export function LunList() {
   // A column header can sort the other way round than the select offers: name it, never show the default instead.
   const sortExact = sorts.some(([k]) => k === sort);
   const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1];
-  const clear = () => setSp(new URLSearchParams(sort !== DEF_SORT ? { sort } : {}), { replace: true });
+  const clear = () => setFilters(setSp, sp, new URLSearchParams(sort !== DEF_SORT ? { sort } : {}));
   return (
     <>
       <div className="st-head"><div><h1>LUNs{s && <small>{num(s.LUNs)}</small>}</h1><Purpose /></div></div>

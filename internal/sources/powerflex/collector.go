@@ -1,15 +1,18 @@
 package powerflex
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -931,6 +934,30 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	rec.R.Version = inv.Version
 	rec.R.Note("volumes", strconv.Itoa(len(inv.Volumes)))
 	rec.R.Note("sdcs", strconv.Itoa(len(inv.SDCs)))
+	rec.R.Note("system id", inv.SystemID)
+	osTypes := map[string]int{}
+	for _, s := range inv.SDCs {
+		osTypes[cmp.Or(s.OS, "(empty)")]++
+	}
+	var osl []string
+	for _, k := range slices.Sorted(maps.Keys(osTypes)) {
+		osl = append(osl, fmt.Sprintf("%s %d", k, osTypes[k]))
+	}
+	rec.R.Note("sdc os types", strings.Join(osl, ", "))
+	pds := map[string]map[string]bool{} // pool name -> protection domains
+	for _, p := range inv.Pools {
+		if pds[p.Name] == nil {
+			pds[p.Name] = map[string]bool{}
+		}
+		pds[p.Name][p.PDID] = true
+	}
+	var dup []string
+	for _, k := range slices.Sorted(maps.Keys(pds)) {
+		if len(pds[k]) > 1 {
+			dup = append(dup, fmt.Sprintf("%s (%d)", k, len(pds[k])))
+		}
+	}
+	rec.R.Note("pool names in several protection domains", cmp.Or(strings.Join(dup, ", "), "none"))
 	col := NewCollector(c, "")
 	col.inv, col.invAt = inv, now
 	var res Result

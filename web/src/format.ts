@@ -83,6 +83,12 @@ export function fmtDateTime(d: Date | string | number): string {
   return bad(t) ? "–" : `${months[t.getMonth()]} ${t.getDate()} ${hhmm(t)}`;
 }
 
+/** Local time when it is today, else date and time: "21:23" or "Dec 7 21:23" (an incident open since yesterday). */
+export function fmtWhen(d: Date | string | number, now: Date = new Date()): string {
+  const t = toDate(d);
+  return bad(t) ? "–" : localDate(t) === localDate(now) ? hhmm(t) : fmtDateTime(t);
+}
+
 /** Local day and month, "Dec 7". */
 export function fmtDayMonth(d: Date | string | number): string {
   const t = toDate(d);

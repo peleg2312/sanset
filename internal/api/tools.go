@@ -23,6 +23,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/events"
+	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -53,6 +54,8 @@ func (a args) str(k string) string {
 		return strings.TrimSpace(v)
 	case float64:
 		return strconv.FormatFloat(v, 'f', -1, 64)
+	case int: // Ask without a model passes Go ints, not JSON numbers
+		return strconv.Itoa(v)
 	case bool:
 		return strconv.FormatBool(v)
 	}
@@ -64,6 +67,8 @@ func (a args) num(k string, def, maxV int) int {
 	switch v := a[k].(type) {
 	case float64:
 		n = int(v)
+	case int: // Ask without a model passes Go ints: {"limit": 500} was read as the default
+		n = v
 	case string:
 		var err error
 		if n, err = strconv.Atoi(v); err != nil {
@@ -82,6 +87,8 @@ func (a args) float(k string) float64 {
 	switch v := a[k].(type) {
 	case float64:
 		return v
+	case int:
+		return float64(v)
 	case string:
 		f, _ := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		return f
@@ -275,6 +282,26 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "investigate", Title: "Investigate a problem",
+		Description: "Investigate one incident, a complaint as written (\"payroll slow since Tuesday, worst at 02:00\") or one object over a " +
+			"past window: SANset reads the objects' paths, diagnosis, who is hurting them, what changed, overlapping incidents and events, " +
+			"then (with a model on site) tests hypotheses (array, fabric, host, workload, change) with its tools. Returns the saved report: " +
+			"leading cause, confidence, hypotheses with evidence, unknowns and read-only next steps. Takes up to a few minutes: when it is " +
+			"still running, call again with id. Read-only: nothing is changed anywhere.",
+		Schema: obj(map[string]any{
+			"id":       pStr("an investigation id to read (INV-...)"),
+			"incident": pStr("incident id to investigate (INC-...)"),
+			"text":     pStr("the complaint or ticket text, with its times"),
+			"kind":     pEnum("object kind", "vm", "host", "lun", "sg", "switch"),
+			"name":     pStr("object name: VM or host name, NAA, array/storage group, switch"),
+			"vcenter":  pStr("vCenter of the VM or host"),
+			"from":     pStr("window start, RFC 3339"), "to": pStr("window end, RFC 3339"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return runInvestigateTool(ctx, s, a) // set in init: the tool list cannot refer to the agent that uses it
+		},
+	},
+	{
 		Name: "insights", Title: "Off normal and filling up",
 		Uses: []string{config.TypeUnisphere, config.TypePowerFlex},
 		Description: "What stands out now: storage groups, PowerFlex volumes and NetApp volumes whose write latency is several times their " +
@@ -353,11 +380,7 @@ var toolList = []Tool{
 				}
 				q.Set("related", "host:"+vc+"/"+name)
 			case a.str("naa") != "":
-				naa := strings.ToLower(a.str("naa"))
-				if !strings.HasPrefix(naa, "naa.") {
-					naa = "naa." + naa
-				}
-				q.Set("related", "lun:"+naa)
+				q.Set("related", "lun:"+toolNAA(a.str("naa")))
 			case a.str("switch") != "":
 				q.Set("related", "switch:"+a.str("switch"))
 			}
@@ -443,6 +466,7 @@ var toolList = []Tool{
 			"volume":  pStr("PowerFlex or ONTAP volume"),
 			"lun":     pStr("ONTAP LUN name (kind na-lun)"),
 			"window":  pEnum("how far back to look, default 3h", "1h", "3h", "6h", "12h"),
+			"end":     pStr("end of the window for a past problem, RFC 3339 (default now), within 30 days"),
 		}, "kind"),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			v := url.Values{"kind": {a.str("kind")}}
@@ -454,7 +478,7 @@ var toolList = []Tool{
 				v.Set("vc", vc)
 				v.Set("name", name)
 			}
-			for _, k := range []string{"array", "sg", "system", "cluster", "svm", "volume", "lun", "window"} {
+			for _, k := range []string{"array", "sg", "system", "cluster", "svm", "volume", "lun", "window", "end"} {
 				if x := a.str(k); x != "" {
 					v.Set(k, x)
 				}
@@ -736,7 +760,10 @@ var toolList = []Tool{
 			"and whether it is an orphan or stale RDM. Answers 'can I remove this LUN'.",
 		Schema: obj(map[string]any{"naa": pStr("NAA id, e.g. 60000970000197900123533030304132 (with or without 'naa.')")}, "naa"),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
-			naa := strings.TrimPrefix(strings.ToLower(a.str("naa")), "naa.")
+			// The snapshot keys LUNs as naa.<hex> or eui.<hex>: a bare or
+			// upper-case id gets its prefix (stripping it answered "not found"
+			// for every naa LUN).
+			naa := toolNAA(a.str("naa"))
 			if naa == "" {
 				return nil, toolErr{"naa is required"}
 			}
@@ -853,11 +880,13 @@ var toolList = []Tool{
 	},
 	{
 		Name: "fabric_health", Title: "Fabric health",
-		Uses:        []string{config.TypeMDS},
-		Description: "Both SAN fabrics: switches, ISLs and port-channels, ports with errors, credit loss or TxWait, slow-drain suspects, logged-out HBAs.",
-		Schema:      obj(map[string]any{}),
+		Uses: []string{config.TypeMDS},
+		Description: "Both SAN fabrics: switches, ISLs and port-channels, ports with errors, credit loss or TxWait, slow-drain suspects, logged-out HBAs. " +
+			"ProblemCounts counts both fabrics; with fabric or kind, Problems and ProblemsTotal keep only those.",
+		Schema: obj(map[string]any{"fabric": pStr("only this fabric's problem ports, e.g. A or B"),
+			"kind": pEnum("only problem ports in this state", portFlap, portDown, portErrors, "drain", "busy")}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
-			return s.get(ctx, "/api/fabric/health", nil)
+			return s.get(ctx, "/api/fabric/health", url.Values{"fabric": {a.str("fabric")}, "kind": {a.str("kind")}})
 		},
 	},
 	{
@@ -995,10 +1024,7 @@ var toolList = []Tool{
 			if a.flag("active") {
 				q.Set("active", "1")
 			}
-			if n := strings.ToLower(a.str("naa")); n != "" {
-				if !strings.HasPrefix(n, "naa.") {
-					n = "naa." + n
-				}
+			if n := toolNAA(a.str("naa")); n != "" {
 				q.Set("naa", n)
 			}
 			return s.get(ctx, "/api/ontap/events", q)
@@ -1263,8 +1289,15 @@ func (s *Server) RunTool(ctx context.Context, name string, raw map[string]any) (
 	} else if b, err = json.Marshal(v); err != nil {
 		return "", true, err
 	}
-	if len(b) > maxToolBytes {
-		b = append(b[:maxToolBytes], []byte("\n…[cut at 48 KB: ask for fewer rows with limit/offset or a narrower filter]")...)
+	if len(b) > maxToolBytes && ctx.Value(uncappedKey{}) == nil {
+		if _, ok := v.(textAnswer); ok {
+			b = append(b[:maxToolBytes], []byte("\n…[cut at 48 KB: ask for fewer rows with limit/offset or a narrower filter]")...)
+		} else {
+			// Cutting the bytes left JSON nobody can read (slow_now,
+			// fabric_health and fabric_congestion pass 48 KB at full
+			// scale): shorten the longest lists instead and say which.
+			b = shrinkJSON(b, maxToolBytes)
+		}
 	}
 	if note := s.staleNote(t.Uses); note != "" {
 		return "Stale data: " + note + ". Say so when you use these numbers.\n" + string(b), false, nil
@@ -1307,6 +1340,89 @@ func (s *Server) get(ctx context.Context, path string, q url.Values) (any, error
 	}
 	return v, nil
 }
+
+// uncappedKey marks a context whose tool answers are read by SANset's own
+// code (Ask without a model), not a model: no 48 KB cut.
+type uncappedKey struct{}
+
+// shrinkJSON halves the longest lists of a JSON answer until it fits in
+// max bytes, and adds "Cut": which lists were shortened and how long they
+// were. Counts and other fields stay as they are.
+func shrinkJSON(b []byte, max int) []byte {
+	var v any
+	if json.Unmarshal(b, &v) != nil {
+		return b[:max]
+	}
+	cut := map[string]int{}
+	for i := 0; i < 64 && len(b) > max; i++ {
+		path, list, size := "", []any(nil), 0
+		var walk func(p string, x any, depth int)
+		walk = func(p string, x any, depth int) {
+			switch y := x.(type) {
+			case []any:
+				if len(y) > 1 {
+					if n, _ := json.Marshal(y); len(n) > size {
+						path, list, size = p, y, len(n)
+					}
+				}
+				if depth < 3 {
+					for _, e := range y[:min(len(y), 50)] {
+						walk(p+"[]", e, depth+1)
+					}
+				}
+			case map[string]any:
+				if depth < 3 {
+					for k, e := range y {
+						walk(strings.TrimPrefix(p+"."+k, "."), e, depth+1)
+					}
+				}
+			}
+		}
+		walk("", v, 0)
+		if list == nil {
+			break
+		}
+		if _, ok := cut[path]; !ok {
+			cut[path] = len(list)
+		}
+		half := list[:len(list)/2]
+		var set func(x any, depth int) any
+		set = func(x any, depth int) any { // replace the list (same backing array) everywhere it sits
+			switch y := x.(type) {
+			case []any:
+				if len(y) == len(list) && len(y) > 0 && &y[0] == &list[0] {
+					return half
+				}
+				for j := range y {
+					y[j] = set(y[j], depth+1)
+				}
+			case map[string]any:
+				for k, e := range y {
+					y[k] = set(e, depth+1)
+				}
+			}
+			return x
+		}
+		v = set(v, 0)
+		if m, ok := v.(map[string]any); ok {
+			notes := []string{}
+			for p, n := range cut {
+				notes = append(notes, fmt.Sprintf("%s: first rows of %d", p, n))
+			}
+			sort.Strings(notes)
+			m["Cut"] = "Answer over 48 KB, lists shortened (" + strings.Join(notes, "; ") + "). Ask with limit or a narrower filter for the rest."
+		}
+		b, _ = json.Marshal(v)
+	}
+	if len(b) > max {
+		return b[:max]
+	}
+	return b
+}
+
+// toolNAA is a LUN id as the snapshot keys it: lower case, "naa." added to a
+// bare id, "eui." (PowerFlex, NVMe) kept, colons and dashes dropped.
+func toolNAA(s string) string { return kuparashit.NormNAA(s) }
 
 // resolve turns a name (and optional vCenter) into the exact vCenter and
 // name of a VM or host, through search.
