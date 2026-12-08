@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, srcName, arrayLabel, fmtTime, issueText, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Problems as ProblemsResp, type Sources, type Summary, POOL_FULL } from "../api";
+import { api, srcName, arrayLabel, fmtTime, issueText, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Expiries, type TriageResp, type TriageState, type Insights, type Problems as ProblemsResp, type Sources, type Summary, POOL_FULL } from "../api";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
 import { ChangeList } from "../components/ChangeList";
@@ -9,6 +9,7 @@ import { ageText, useFreshness } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { causeSev } from "../components/Causes";
 import { MorningBrief } from "../components/MorningBrief";
+import { TriageActions, TriageBadges } from "../components/Triage";
 import "./home.css";
 
 const enc = encodeURIComponent;
@@ -114,16 +115,29 @@ function Reveal({ open, id, children }: { open: boolean; id?: string; children: 
 }
 
 // tip: the row's tooltip, on the li, since the stretched title link covers the row.
-type Prob = { key: string; pin?: boolean; tip?: string; s: "crit" | "warn"; title: ReactNode; sub?: ReactNode; to: string; count?: number; right?: string; detail?: ReactNode };
+type Prob = {
+  key: string; pin?: boolean; tip?: string; s: "crit" | "warn"; title: ReactNode; sub?: ReactNode; to: string; count?: number; right?: string; detail?: ReactNode;
+  /** Root causes: what people said (docs/triage.md) and the key to change it. */
+  tri?: TriageState; triKey?: string;
+};
 
-function ProbRow({ p }: { p: Prob }) {
+function ProbRow({ p, canTriage }: { p: Prob; canTriage: boolean }) {
   const [open, setOpen] = useState(false);
+  const [acts, setActs] = useState(false);
   return (
     <li title={p.tip}>
       <Sev s={p.s} compact />
       <span className="hm-pt">
         <Link to={p.to}>{p.title}</Link>
         {p.sub && <span className="note"> {p.sub}</span>}
+        {p.tri && <> <TriageBadges st={p.tri} /></>}
+        {p.triKey && canTriage && (
+          <>
+            {" "}
+            <button type="button" className="more" aria-expanded={acts} onClick={() => setActs(!acts)} title="Acknowledge, assign or snooze">{acts ? "Close" : "Triage"}</button>
+            {acts && <div className="hm-detail"><TriageActions k={p.triKey} st={p.tri} canEdit /></div>}
+          </>
+        )}
         {p.detail && (
           <>
             {" "}
@@ -138,17 +152,22 @@ function ProbRow({ p }: { p: Prob }) {
 }
 
 // While latency is still loading (or unreachable), "nothing is off normal" would be a false all-clear.
-function Problems({ rows, pending, noMetrics }: { rows: Prob[]; pending: boolean; noMetrics: boolean }) {
+function Problems({ rows: allRows, pending, noMetrics, muted, canTriage }: { rows: Prob[]; pending: boolean; noMetrics: boolean; muted: Prob[]; canTriage: boolean }) {
   const [all, setAll] = useState(false);
+  const [unacked, setUnacked] = useState(false);
+  const acked = allRows.filter((r) => r.tri?.Ack).length;
+  const rows = unacked ? allRows.filter((r) => !r.tri?.Ack) : allRows;
   return (
     <section className="pn hm-pn hm-first" aria-labelledby="problems" id="problems-panel">
-      <div className="ph"><h2 id="problems">Open problems<span className={`count${rows.some((r) => r.s === "crit") ? " crit" : ""}`}>{num(rows.length)}</span></h2><span className="note">Worst first</span></div>
+      <div className="ph"><h2 id="problems">Open problems<span className={`count${allRows.some((r) => r.s === "crit") ? " crit" : ""}`}>{num(allRows.length)}</span></h2>
+        {acked > 0 ? <button type="button" className="tog" aria-pressed={unacked} onClick={() => setUnacked(!unacked)} title="Leave out problems someone acknowledged">Unacknowledged only<small>{num(allRows.length - acked)}</small></button> : <span className="note">Worst first</span>}
+      </div>
       {rows.length === 0 ? (pending ? <LoadingRows what="open problems" rows={5} /> : <div className="empty">{noMetrics ? "No topology problems. Latency is unknown: metrics are not reachable." : "Nothing is off normal right now."}</div>) : (
         <>
-          <ul className="hm-rows">{rows.slice(0, TOP).map((p) => <ProbRow key={p.key} p={p} />)}</ul>
+          <ul className="hm-rows">{rows.slice(0, TOP).map((p) => <ProbRow key={p.key} p={p} canTriage={canTriage} />)}</ul>
           {rows.length > TOP && (
             <>
-              <Reveal open={all} id="problems-more"><ul className="hm-rows hm-more">{rows.slice(TOP).map((p) => <ProbRow key={p.key} p={p} />)}</ul></Reveal>
+              <Reveal open={all} id="problems-more"><ul className="hm-rows hm-more">{rows.slice(TOP).map((p) => <ProbRow key={p.key} p={p} canTriage={canTriage} />)}</ul></Reveal>
               <div className="hm-foot">
                 <button type="button" className="more" aria-expanded={all} aria-controls="problems-more" onClick={() => setAll(!all)}>
                   {all ? "Show fewer" : `Show all ${rows.length}`}
@@ -157,6 +176,11 @@ function Problems({ rows, pending, noMetrics }: { rows: Prob[]; pending: boolean
             </>
           )}
         </>
+      )}
+      {muted.length > 0 && (
+        <div className="hm-foot note" title={muted.map((m) => m.key).join(", ")}>
+          {num(muted.length)} more in maintenance or snoozed, not counted · <Link to="/checks">windows</Link>
+        </div>
       )}
     </section>
   );
@@ -170,6 +194,8 @@ export function Home() {
   const chg = useQuery({ queryKey: ["changes", "home"], queryFn: ({ signal }) => api<ChangePage>("/api/changes?since=24h&limit=6", signal), retry: false, refetchInterval: 300_000 });
   const crit = useQuery({ queryKey: ["problems"], queryFn: ({ signal }) => api<ProblemsResp>("/api/problems", signal), retry: false, refetchInterval: 60_000 });
   const cap = useQuery({ queryKey: ["capacity", "30d"], queryFn: ({ signal }) => api<Capacity>("/api/capacity?window=30d", signal), retry: false });
+  const exp = useQuery({ queryKey: ["expiries"], queryFn: ({ signal }) => api<Expiries>("/api/expiries", signal), retry: false, refetchInterval: 600_000 });
+  const tri = useQuery({ queryKey: ["triage"], queryFn: ({ signal }) => api<TriageResp>("/api/triage", signal), retry: false });
   // The header's "open problems" link is /#problems: scroll there once the panel is drawn.
   const { hash, key } = useLocation();
   const drawn = q.isSuccess;
@@ -190,6 +216,7 @@ export function Home() {
   // Open problems: one row per root cause (a busy front end, a PowerFlex pool, an ONTAP aggregate, slow-drain
   // ports, an array's slow groups, a lone group); every host-side cause folds into one row.
   const rows: Prob[] = [];
+  const muted: Prob[] = []; // snoozed or in a maintenance window: listed apart, not counted
   const causes = e?.Causes ?? [];
   // Aria down: slow VM counts are the last known ones (or not known); storage rows stand on their own.
   const asOf = e?.VMsAsOf ? fmtTime(e.VMsAsOf) : "";
@@ -248,8 +275,8 @@ export function Home() {
     }
     const late = c.Kind === "director" || c.Kind === "writepend" || c.Kind === "srdf" || c.Kind === "array" || c.Kind === "group" ? arrAsOf(c.Array) : "";
     if (late) sub = <>{sub} · <span className="warn">{late}, Unisphere late</span></>;
-    rows.push({
-      key: c.Key, s: causeSev(c, e!), count: vms, right: `${num(vms)} VM${vms === 1 ? "" : "s"}`, title, sub,
+    (c.Triage?.Snoozed || c.Triage?.Maint ? muted : rows).push({
+      key: c.Key, s: causeSev(c, e!), count: vms, tri: c.Triage, triKey: `cause:${c.Key}`, right: `${num(vms)} VM${vms === 1 ? "" : "s"}`, title, sub,
       tip: `${num(c.VMsOn ?? 0)} VMs on it${allUnknown ? "" : `, ${num(c.Count)} slow now`}`,
       // With slow VMs, the row opens the slow-VM list cut to this cause; else the page that shows it.
       to: c.Count > 0 && !allUnknown ? `/vms?slow=1&cause=${enc(c.Key)}` : to,
@@ -280,6 +307,14 @@ export function Home() {
     add({ key: `src-${x.Name}`, pin: true, s: x.Status === "failing" ? "crit" : "warn", title: <>Source {srcName(x.Name)} is {x.Status}</>,
       // Age in the app's own words ("21 min"), not the collector's "21m"; the raw reason stays in the tooltip.
       tip: x.Why || undefined, sub: x.LastSuccess ? `last data ${ageText(Math.max(0, Date.now() / 1000 - x.LastSuccess))} ago` : "no data yet", to: `/sources?open=${enc(x.Type)}` });
+  }
+  // Certificates, licences and contracts ending within 30 days (docs/expiry.md).
+  for (const x of (exp.data?.Items ?? []).filter((x) => x.Level === "crit" || x.Level === "warn")) {
+    add({
+      key: `exp-${x.Kind}-${x.Name}`, s: x.Level === "crit" ? "crit" : "warn", to: "/sources#expiries",
+      title: <>{x.Kind === "certificate" ? `Certificate of ${srcName(x.Name)}` : x.Name} {x.DaysLeft < 0 ? "has ended" : `ends in ${num(x.DaysLeft)} day${x.DaysLeft === 1 ? "" : "s"}`}</>,
+      sub: new Date(x.Ends).toLocaleDateString(), tip: x.Note,
+    });
   }
   // Criticals the health scores hold beyond slow storage: replication, switch health, full pools, failed parts.
   for (const x of crit.data?.Problems ?? []) {
@@ -344,7 +379,7 @@ export function Home() {
         ))}
       </nav>
       <div className="hm-grid hm-lead">
-        <Problems rows={rows} pending={est.isPending} noMetrics={est.isError} />
+        <Problems rows={rows} pending={est.isPending} noMetrics={est.isError} muted={muted} canTriage={tri.data?.can_edit ?? false} />
         <section className="pn hm-pn" aria-labelledby="h-off">
           <div className="ph"><h2 id="h-off">Also slower than normal</h2><span className="note">Write latency vs 4-week normal</span></div>
           {!ins.data ? (ins.isPending ? <LoadingRows what="off normal" rows={5} /> : <div className="empty">Metrics are not reachable.</div>) : off.length === 0 ? <div className="empty">{offAll.length ? "Only the open problems are off normal." : "Every storage group and volume is near its normal."}</div> : (
@@ -394,10 +429,11 @@ export function Home() {
         </section>
         <section className="hm-half" aria-labelledby="h-risk">
           <div className="ph"><h2 id="h-risk">Inventory risks</h2></div>
-          {risks.length === 0 ? <div className="empty">No inventory risks found.</div> : (
+          {risks.length === 0 && !exp.data?.Note ? <div className="empty">No inventory risks found.</div> : (
             <>
               <ul className="hm-rows">
                 {risks.map(([kind, n]) => <li key={kind}><span className="hm-pt"><Link to={riskLink[kind] ?? "/reclaim"}>{riskText[kind] ?? kind}</Link></span><b className="hm-r">{num(n)}</b></li>)}
+                {(exp.data?.Note ?? 0) > 0 && <li><span className="hm-pt"><Link to="/sources#expiries">Certificates or contracts ending within {exp.data!.NoteDays} days</Link></span><b className="hm-r">{num(exp.data!.Note)}</b></li>}
               </ul>
               <div className="hm-foot"><Link className="more" to="/reclaim">All risks</Link></div>
             </>
