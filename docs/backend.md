@@ -74,7 +74,8 @@ No-gap rules, as coded:
   catching up 30 min per cycle (`aria/collector.go` `Cycle`). Unisphere picks a `time_range` of 1-24 h to cover
   the gap per array and category (`window`), measured on the source's clock (smallest delay of the last day),
   so a Unisphere minutes behind our clock is not a gap. An Aria clock ahead of ours is clamped to now.
-  `sanset_source_clock_skew_seconds` is our clock minus the newest source sample.
+  `sanset_source_newest_sample_age_seconds` is our clock minus the newest source sample (normal: the source's
+  publishing lag, ~5-6 min for Aria; negative: the source clock is ahead).
 - **Missing objects.** Aria re-fetches ids that came back empty, once. Unisphere and PowerFlex compare expected
   ids with received ones and export `sanset_pull_missing_objects`.
 - **Re-emit.** `internal/metrics/lastvalue.go` keeps the newest sample of every series (keyed by a 64-bit hash).
@@ -297,7 +298,7 @@ are worst-case numbers; on site each API replica has its own node. `sansim load`
 | 200 people at once | main before | this change |
 | --- | --: | --: |
 | Requests per second served | 902 | 1,067 |
-| VM page (`/api/vms/{vm}`) p95 | 916 ms | 516 ms |
+| VM page (`/api/vms/{vc}/{name}`) p95 | 916 ms | 516 ms |
 | VM latency chart p95 | 1,605 ms | 820 ms |
 | VM hops p95 | 1,550 ms | 949 ms |
 | VM diagnosis p95 | 927 ms | 480 ms |

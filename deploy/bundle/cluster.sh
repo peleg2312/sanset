@@ -490,7 +490,7 @@ cluster() {
   [ "$me" = "${NODE_LIST[0]}" ] || die "run this on node 1 (${NODE_LIST[0]}), the first IP in NODES${me:+; this machine is $me}"
   check || die "fix the FAIL lines above, then run again"
   if [ -z "${SKIP_HELM:-}" ] && [ ! -f "$VALUES" ]; then
-    die "no values file $VALUES: copy your site values there (docs/deploy.md \"Values file\"), or SKIP_HELM=1 for k3s only"
+    die "no values file $VALUES: copy your site values there (docs/deploy.md \"Install the 3 nodes\"), or SKIP_HELM=1 for k3s only"
   fi
 
   if [ ${#others[@]} -gt 0 ] && [ "$JOIN" = ssh ]; then

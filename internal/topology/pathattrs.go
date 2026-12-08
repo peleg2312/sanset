@@ -250,8 +250,8 @@ LEFT JOIN ontap_volumes ov ON ov.cluster = l.cluster AND ov.svm = l.svm AND ov.n
 		if node != "" {
 			addLUN(lid, AttrONTAPNode, cl+"/"+node)
 		}
-		if aggr != "" {
-			addLUN(lid, AttrONTAPAggr, cl+"/"+aggr)
+		for _, a := range SplitAggrs(aggr) { // a FlexGroup sits on several
+			addLUN(lid, AttrONTAPAggr, cl+"/"+a)
 		}
 		return nil
 	})
