@@ -188,7 +188,7 @@ export type SwitchDetail = Switch & { PortList: SwitchPort[] | null };
 export type ImpactVM = { VC: string; Name: string; Host: string; Cluster: string; Devices: number };
 export type ImpactCluster = { Cluster: string; LoseAccess: number; LoseRedundancy: number };
 export type ImpactTransit = { Switches: string[]; ISLPorts: number; Crossing: number; Note: string };
-export type Impact = { Target: string; Lanes: number; Unknown: number; UnknownWhy?: "zoning" | "hba" | "ucs"; Transit?: ImpactTransit | null; ByZoning?: number; ByZoningNote?: string; LoseAccessCount: number; LoseRedundancyCount: number; LoseAccess: ImpactVM[] | null; LoseRedundancy: ImpactVM[] | null;
+export type Impact = { Target: string; Lanes: number; Unknown: number; UnknownWhy?: "zoning" | "hba" | "ucs" | ""; Transit?: ImpactTransit | null; ByZoning?: number; ByZoningNote?: string; LoseAccessCount: number; LoseRedundancyCount: number; LoseAccess: ImpactVM[] | null; LoseRedundancy: ImpactVM[] | null;
   Clusters: ImpactCluster[] | null; Cluster: string; LoseAccessTotal: number; LoseRedundancyTotal: number; AccessOffset: number; RedundancyOffset: number; Limit: number;
   PowerFlex?: PFImpact | null };
 /** PowerFlex part of an impact (internal/topology/impact_pflex.go). Verdict: survivable | check first | lose access | management only. */
@@ -231,6 +231,8 @@ export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string
 export type SourceAge = {
   Type: string; Name: string; Label: string; LastSuccess: number | null; AgeSeconds: number | null; LimitSeconds: number;
   Stale: boolean; Covers: string[] | null; Note: string;
+  /** Aria only: vCenters whose own numbers are old while this Aria answers (vCenter -> age in seconds). */
+  LateVCs?: Record<string, number>;
 };
 export type Freshness = { Now: number; StaleCount: number; Sources: SourceAge[]; Arrays: Record<string, string>; PowerFlex: Record<string, string>; Aria?: Record<string, string>; Error: string };
 

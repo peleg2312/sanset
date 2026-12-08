@@ -166,11 +166,38 @@ func LoadDir(dir string) ([]*Inventory, error) {
 }
 
 // DeviceIDs are the ids an ESXi host may show for this volume. The SDC
-// presents "eui." plus the system id and the volume id (16 hex each); the order
-// is not documented, so both are tried when joining to the host LUN lists.
+// presents "eui." plus the system id and the volume id, 16 hex each
+// (e.g. eui.8c40194f563e090f2902b2d600000011 for volume 2902b2d600000011:
+// Dell KB 000264404 matches the last 16 digits to the volume id). The
+// reverse order is tried too. Ids are lower case and padded to 16 digits,
+// as ESXi prints them.
 func (inv *Inventory) DeviceIDs(volID string) []string {
-	s, v := strings.ToLower(inv.SystemID), strings.ToLower(volID)
+	s, v := Hex16(inv.SystemID), Hex16(volID)
 	return []string{"eui." + s + v, "eui." + v + s}
+}
+
+// SDCDeviceIDs are the ids of the size-0 control device the ESXi SDC driver
+// shows on each host: "eui." plus the system id and the SDC's own id. It is
+// no volume, so it is no LUN (else every ESXi host would carry an "unused
+// LUN" to unmask).
+func (inv *Inventory) SDCDeviceIDs() []string {
+	var out []string
+	for _, c := range inv.SDCs {
+		if c.ID != "" {
+			out = append(out, "eui."+Hex16(inv.SystemID)+Hex16(c.ID))
+		}
+	}
+	return out
+}
+
+// Hex16 is a PowerFlex id as it appears inside an ESXi eui. name: lower
+// case, 16 hex digits (a shorter id is zero-padded on the left).
+func Hex16(id string) string {
+	id = strings.ToLower(strings.TrimSpace(id))
+	if n := len(id); n > 0 && n < 16 {
+		id = strings.Repeat("0", 16-n) + id
+	}
+	return id
 }
 
 var versionRe = regexp.MustCompile(`R(\d+)_\d+|(?:^|[^\d.])(\d+)\.\d+`)

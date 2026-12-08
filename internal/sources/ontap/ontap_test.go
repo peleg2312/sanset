@@ -206,3 +206,14 @@ func TestSerialOnly(t *testing.T) {
 		t.Error("serialHex")
 	}
 }
+
+// TestReadsGoToHarvest: every inventory and EMS read is one the router sends
+// to Harvest's own database (metrics.harvest.url). A read that stays on
+// SANset's database finds nothing when Harvest writes elsewhere (FC LIFs did).
+func TestReadsGoToHarvest(t *testing.T) {
+	for _, q := range []string{qLIFLabels, qLUNLabels, qLUNSize, qVolLabels, qVolSize, emsSelector} {
+		if !metrics.IsHarvestQuery(q) {
+			t.Errorf("not routed to Harvest's database: %s", q)
+		}
+	}
+}

@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit",
-    "test": "TZ=Asia/Jerusalem node --test test/*.test.ts"
+    "test": "TZ=Asia/Jerusalem node --test test/*.test.ts",
+    "contract": "node scripts/contract-check.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.1",

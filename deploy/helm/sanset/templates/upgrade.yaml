@@ -1,3 +1,4 @@
+{{- include "sanset.defaults" . }}
 {{- if .Values.upgrade.enabled }}
 {{- $n := include "sanset.name" . -}}
 # Upgrades (docs/upgrades.md). The agents run on the nodes (systemd), not here.

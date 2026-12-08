@@ -69,7 +69,7 @@ const hostColumns = [
   hostCol.accessor("VMs", { header: "VMs", size: 80, meta: { num: true }, cell: (c) => num(c.getValue() as number) }),
 ] as never[];
 
-type Cluster = { VC: string; Name: string; Hosts: number; VMs: number };
+export type Cluster = { VC: string; Name: string; Hosts: number; VMs: number };
 
 const vmSorts: [string, string][] = [
   ["-lat", "Write latency, slowest first"],
