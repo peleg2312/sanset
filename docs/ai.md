@@ -166,8 +166,12 @@ keyword router does the same for the common patterns.
 
 Guardrails: the model gets only read-only tools; tool output is marked as data
 in the system prompt (VM names and notes cannot steer it); answers must cite
-tool results; at most 4 questions run at once; nothing is stored except the
-log line per tool call.
+tool results; at most 4 questions run at once. Every number, date and name in
+a model's answer is checked against the tool results it got, and what they do
+not hold is marked "not found in the data". Every model call is audited
+(Settings > AI activity: user, tokens, tools, guard), AI can be switched off
+whole or per feature, and `sanset ai-eval` scores a model on known questions
+before the gateway's model is changed: docs/ai-guardrails.md.
 
 ## 3. Check a change (in the UI and as `check_change`)
 

@@ -66,6 +66,8 @@ Usage:
   sanset advisory-pack sample -dir DIR | build -key FILE -dir DIR -version V -out FILE | verify -keys FILE FILE
                    (signed advisory and end-of-support pack; docs/advisories.md)
   sanset config check -config FILE [-settings FILE]   (exit 0 ok, 1 invalid, 2 usage; docs/upgrades.md)
+  sanset ai-eval  [-config FILE] [-model a,b|none|selftest] [-scenarios FILE] [-only ids] [-out FILE]
+                   (scores the AI model on known questions; docs/ai-guardrails.md)
   sanset version
 `
 
@@ -103,6 +105,8 @@ func main() {
 		err = runAdvisoryPack(os.Args[2:], os.Stdout)
 	case "config":
 		os.Exit(runConfig(os.Args[2:], os.Stdout, os.Stderr))
+	case "ai-eval":
+		err = runAIEval(ctx, os.Args[2:], os.Stdout)
 	case "version":
 		fmt.Println(version)
 	default:
@@ -110,7 +114,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		if m := os.Args[1]; m == "upgrade" || m == "release" {
+		if m := os.Args[1]; m == "upgrade" || m == "release" || m == "ai-eval" {
 			fmt.Fprintln(os.Stderr, "error:", err) // commands people type: plain text
 			os.Exit(1)
 		}

@@ -898,7 +898,7 @@ func (s *Server) incidentsList(w http.ResponseWriter, r *http.Request) {
 	}
 	text := strings.ToLower(q.Get("q"))
 	out := incidentsResp{Incidents: []IncidentRow{}, Sources: append([]string{}, st.Sources...), Where: c.Engine.Store.Where(),
-		Webhook: len(c.tokens()) > 0, Model: s.aiModel() != nil, Configured: true}
+		Webhook: len(c.tokens()) > 0, Model: s.aiModelFor(FeatIncidentTitles) != nil, Configured: true}
 	if !st.Computed.IsZero() {
 		t := st.Computed
 		out.Computed = &t
@@ -1108,7 +1108,7 @@ func (s *Server) incidentBlastText(st *incidents.State) []byte {
 // have none (at most incTitles per cycle). The title only names; the
 // element, members and numbers stay SANset's.
 func (s *Server) nameIncidents(ctx context.Context, now time.Time) {
-	mc := s.aiModel()
+	mc := s.aiModelFor(FeatIncidentTitles)
 	if mc == nil || s.Incidents == nil {
 		return
 	}
@@ -1128,15 +1128,23 @@ func (s *Server) nameIncidents(ctx context.Context, now time.Time) {
 		for _, m := range in.Members[:min(len(in.Members), 12)] {
 			fmt.Fprintf(&b, "- [%s] %s\n", m.Source, m.Title)
 		}
-		tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		rctx, rec := s.startAIRun(ctx, FeatIncidentTitles, mc.Name(), in.ID+": "+in.Element)
+		tctx, cancel := context.WithTimeout(rctx, 30*time.Second)
 		args, err := mc.Extract(tctx, incTitleSystem, b.String(), incTitleTool)
 		cancel()
 		if err != nil {
+			rec.finish("", nil, err, nil)
 			slog.Info("incidents: no model title", "id", in.ID, "err", shortErr(err))
 			continue
 		}
-		if t, _ := args["title"].(string); strings.TrimSpace(t) != "" {
-			titles[in.ID] = clipTitle(strings.TrimSpace(t))
+		t, _ := args["title"].(string)
+		t = strings.TrimSpace(t)
+		// A title is a name, never a finding: one with a number or name the
+		// signals do not hold is dropped, and SANset's own title stays.
+		g := s.guardText(ctx, FeatIncidentTitles, t, []string{b.String()})
+		rec.finish(t, nil, nil, g)
+		if t != "" && (g == nil || len(g.Unsupported) == 0) {
+			titles[in.ID] = clipTitle(t)
 		}
 	}
 	if len(titles) == 0 {
