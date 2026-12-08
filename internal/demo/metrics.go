@@ -295,12 +295,23 @@ func weekShape(t float64) float64 {
 	}
 	tt := time.Unix(int64(t), 0)
 	h := float64(tt.Hour()) + float64(tt.Minute())/60
-	v := 0.78
-	if h >= 7 && h < 20 {
+	// Piecewise and continuous: a step (0.9 -> 0.78 at 20:00) read as a
+	// sudden drop in every group's IOPS, and the contention checks then
+	// called the evening incident self-inflicted.
+	var v float64
+	switch {
+	case h >= 7 && h < 20:
 		v = 0.9 + 0.25*math.Sin((h-7)/13*math.Pi)
-	}
-	if h >= 2 && h < 5 {
+	case h >= 20 && h < 22:
+		v = 0.9 - 0.12*(h-20)/2
+	case h >= 2 && h < 3:
+		v = 0.78 - 0.08*(h-2)
+	case h >= 3 && h < 5:
 		v = 0.7
+	case h >= 5 && h < 7:
+		v = 0.7 + 0.2*(h-5)/2
+	default:
+		v = 0.78
 	}
 	if wd := tt.Weekday(); wd == time.Saturday || wd == time.Sunday {
 		v = 0.7 + (v-0.7)*0.4
@@ -401,7 +412,7 @@ func (m *Metrics) series(name, q string) []gen {
 		return vm(func(v VMInfo, t float64) float64 { return 2.4*v.Base*wobble(v.Name+"p", t) + 1.5*v.Hot*m.ramp(t) })
 	case "sanset_vm_write_iops":
 		return vm(func(v VMInfo, t float64) float64 {
-			return v.IOPS * 0.6 * wobble(v.Name+"w", t) * (1 + 0.8*m.ramp(t)*b(v.Hot > 0))
+			return v.IOPS * 0.6 * wobble(v.Name+"w", t) * (1 + 0.3*m.ramp(t)*b(v.Hot > 0))
 		})
 	case "sanset_vm_read_iops":
 		return vm(func(v VMInfo, t float64) float64 { return v.IOPS * 0.4 * wobble(v.Name+"i", t) })
@@ -415,7 +426,11 @@ func (m *Metrics) series(name, q string) []gen {
 				if g.IOPSx > 0 {
 					ios *= 1 + (g.IOPSx-1)*m.ramp(t+g.Lead)
 				}
-				ios *= weekShape(t)
+				if g.IOPSx == 0 {
+					// The routine week, for groups without a planted case: a case's
+					// own rise must read the same at 11:00 and at 23:00.
+					ios *= weekShape(t)
+				}
 				switch name {
 				case "sanset_powermax_storage_group_host_ios":
 					return ios
