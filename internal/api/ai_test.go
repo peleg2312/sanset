@@ -323,7 +323,7 @@ func TestAskReclaimUnknownSizes(t *testing.T) {
 		return `{"Totals":{"lun":{"Count":2500,"Safe":0,"Bytes":0,"AllocBytes":0,"AllocKnown":0},"datastore":{"Count":310,"Safe":3,"Bytes":3096224743817216,"AllocBytes":0,"AllocKnown":0}}}`, false
 	}
 	a := s.askPlain(context.Background(), "Can I remove LUNs nobody uses?", run)
-	if strings.Contains(a.Answer, "0 GiB") || !strings.Contains(a.Answer, "2,500 LUNs, 310 datastores (2816.0 TiB provisioned)") || !strings.Contains(a.Answer, "3 of them") {
+	if strings.Contains(a.Answer, "0 GB") || !strings.Contains(a.Answer, "2,500 LUNs, 310 datastores (2816.0 TB provisioned)") || !strings.Contains(a.Answer, "3 of them") {
 		t.Fatalf("reclaim: %q", a.Answer)
 	}
 }

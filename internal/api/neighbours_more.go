@@ -67,10 +67,10 @@ func (s *Server) loadMoreNeighbours(ctx context.Context, t *topology.Snapshot, d
 		"switch ports", "hosts behind ISLs", "switch port utilisation", "switch port normal utilisation", "ISL TxWait"} {
 		add(e[i], n)
 	}
-	d.naAggr = map[string]string{}
+	d.naAggr = map[string][]string{}
 	for k := range aggrOf {
 		if i := strings.LastIndex(k, "\x00"); i > 0 {
-			d.naAggr[k[:i]] = k[i+1:]
+			d.naAggr[k[:i]] = topology.SplitAggrs(k[i+1:])
 		}
 	}
 	d.naNorm = map[string]float64{}
@@ -159,12 +159,14 @@ func aggrNeighbours(d neighbourData, out *neighboursResp, build func(Resource, [
 	member func(kind, key string, lat, norm, io, ioNorm map[string]float64) Consumer) []Resource {
 	byAggr := map[string][]Consumer{}
 	for k := range d.naIO {
-		a, ok := d.naAggr[k]
-		if !ok {
+		aggrs := d.naAggr[k]
+		if len(aggrs) == 0 {
 			continue
 		}
 		c := member("navol", k, d.naLat, d.naNorm, d.naIO, d.naIONorm)
-		byAggr[c.System+"\x00"+a] = append(byAggr[c.System+"\x00"+a], c)
+		for _, a := range aggrs { // a FlexGroup's I/O touches each of its aggregates
+			byAggr[c.System+"\x00"+a] = append(byAggr[c.System+"\x00"+a], c)
+		}
 	}
 	out.Aggrs = len(byAggr)
 	var rs []Resource

@@ -191,10 +191,21 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 	lk := func(l map[string]string) string {
 		return strings.Join([]string{l["cluster"], l["svm"], l["volume"], l["lun"], l["node"]}, "\x00")
 	}
-	labels, err := s.instant(q.ctx, "max by (cluster, svm, volume, lun, node) (last_over_time(lun_labels{serial_hex=~\"(?i)"+strings.Join(p.serials, "|")+"\"}[2h]))", lk)
+	var err error
+	lsets := lunLabelsBySerial(func(qs string, key func(map[string]string) string) map[string]float64 {
+		v, e := s.instant(q.ctx, qs, key)
+		if e != nil && err == nil {
+			err = e
+		}
+		return v
+	}, p.serials, "cluster", "svm", "volume", "lun", "node")
 	if err != nil {
 		fail(err)
 		return
+	}
+	labels := map[string]bool{}
+	for _, l := range lsets {
+		labels[lk(l)] = true
 	}
 	for k := range labels {
 		f := strings.Split(k, "\x00")

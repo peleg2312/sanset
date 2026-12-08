@@ -194,7 +194,16 @@ type Observation struct {
 	Full map[string][]Signal
 	// Alerts are explicit updates (Grafana): firing (End nil) or resolved.
 	Alerts []Signal
+	// Remap are known active signals placed again with new elements, not
+	// seen again: a Grafana alert that came before the topology (filed
+	// under "alert:<name>") once its labels map to an object. Only their
+	// elements change; the signal moves to the incident it now belongs to.
+	Remap []Signal
 }
+
+// Unmapped reports whether an element is a Grafana alert's own name: its
+// labels named nothing SANset knew when it came in.
+func Unmapped(elem string) bool { return Kind(elem) == "alert" }
 
 // Step is an observation at a time, for replaying history (the demo, tests).
 type Step struct {
@@ -260,15 +269,30 @@ func Apply(st *State, now time.Time, obs Observation, p Params) []*Incident {
 		in *Incident
 		i  int
 	}
+	dedupe(st, now, p)
+	// A key can be in several incidents (a signal that ended long ago came
+	// back as a new problem): the active one, else the one that ended last.
 	known := map[string]ref{}
 	for _, in := range st.Incidents {
 		if !in.Open() && now.Sub(*in.End) > p.Flap {
 			continue
 		}
 		for i := range in.Members {
-			known[in.Members[i].Key] = ref{in, i}
+			m := &in.Members[i]
+			if o, ok := known[m.Key]; ok {
+				om := &o.in.Members[o.i]
+				if om.End == nil || m.End != nil && m.End.Before(*om.End) {
+					continue
+				}
+			}
+			known[m.Key] = ref{in, i}
 		}
 	}
+	type move struct {
+		in  *Incident
+		key string
+	}
+	var moves []move
 	var fresh []Signal
 	seen := map[string]bool{}
 	observe := func(s Signal, explicit bool) {
@@ -291,6 +315,9 @@ func Apply(st *State, now time.Time, obs Observation, p Params) []*Incident {
 				}
 				return
 			}
+			if explicit && m.End != nil && !s.Start.IsZero() && s.Start.Before(*m.End) {
+				return // a firing message older than its resolve (a late retry): a new firing has a new start
+			}
 			if m.End != nil && now.Sub(*m.End) > p.Flap {
 				ok = false // ended long ago: a new problem
 			} else {
@@ -300,9 +327,13 @@ func Apply(st *State, now time.Time, obs Observation, p Params) []*Incident {
 						r.in.End = nil // came back: reopen
 					}
 				}
+				placed := m.Element
 				m.Title, m.Detail, m.Severity, m.Link, m.Seen = s.Title, s.Detail, s.Severity, s.Link, now
 				m.Element, m.Subjects, m.Elements, m.Above, m.Labels = s.Element, s.Subjects, s.Elements, s.Above, s.Labels
 				changed[r.in] = true
+				if Unmapped(placed) && !Unmapped(s.Element) {
+					moves = append(moves, move{r.in, s.Key}) // now maps: place it again
+				}
 				return
 			}
 		}
@@ -330,6 +361,20 @@ func Apply(st *State, now time.Time, obs Observation, p Params) []*Incident {
 		s.Source = cmp.Or(s.Source, SrcGrafana)
 		observe(s, true)
 	}
+	for _, s := range obs.Remap {
+		r, ok := known[s.Key]
+		if !ok || seen[s.Key] {
+			continue
+		}
+		m := &r.in.Members[r.i]
+		if m.End != nil || !Unmapped(m.Element) || Unmapped(s.Element) || s.Element == "" {
+			continue
+		}
+		normalize(&s)
+		m.Element, m.Subjects, m.Elements, m.Above = s.Element, s.Subjects, s.Elements, s.Above
+		moves = append(moves, move{r.in, s.Key})
+		changed[r.in] = true
+	}
 	// Signals of a fully observed source that were not seen have ended;
 	// Grafana alerts not sent again for AlertTTL too.
 	for key, r := range known {
@@ -349,6 +394,18 @@ func Apply(st *State, now time.Time, obs Observation, p Params) []*Incident {
 			changed[r.in] = true
 		}
 	}
+	// Alerts that now map leave the incident they were filed in by name and
+	// are placed again (an incident left empty goes away: it only held them).
+	for _, mv := range moves {
+		i := slices.IndexFunc(mv.in.Members, func(m Signal) bool { return m.Key == mv.key && m.End == nil })
+		if i < 0 {
+			continue
+		}
+		fresh = append(fresh, mv.in.Members[i])
+		mv.in.Members = slices.Delete(mv.in.Members, i, i+1)
+		regroup(mv.in)
+	}
+	st.Incidents = slices.DeleteFunc(st.Incidents, func(in *Incident) bool { return len(in.Members) == 0 })
 	// Place new signals, oldest first.
 	sort.Slice(fresh, func(i, j int) bool {
 		return cmp.Or(fresh[i].Start.Compare(fresh[j].Start), cmp.Compare(fresh[i].Key, fresh[j].Key)) < 0
@@ -404,6 +461,80 @@ func Apply(st *State, now time.Time, obs Observation, p Params) []*Incident {
 	prune(st, now, p)
 	Sort(st.Incidents)
 	return out
+}
+
+// dedupe drops repeats of an active signal: a key active in more than one
+// place (states written before the fix of known above added a signal that
+// came back to a newer incident every cycle) keeps only its newest copy.
+func dedupe(st *State, now time.Time, p Params) {
+	type ref struct {
+		in *Incident
+		i  int
+	}
+	last := map[string]ref{}
+	n := 0
+	for _, in := range st.Incidents {
+		if !in.Open() && now.Sub(*in.End) > p.Flap {
+			continue
+		}
+		for i, m := range in.Members {
+			if m.End != nil {
+				continue
+			}
+			n++
+			if o, ok := last[m.Key]; ok && o.in.Members[o.i].Start.After(m.Start) {
+				continue
+			}
+			last[m.Key] = ref{in, i}
+		}
+	}
+	if n == len(last) {
+		return
+	}
+	for _, in := range st.Incidents {
+		if !in.Open() && now.Sub(*in.End) > p.Flap {
+			continue
+		}
+		kept := in.Members[:0]
+		for i, m := range in.Members {
+			if r := last[m.Key]; m.End != nil || r.in == in && r.i == i {
+				kept = append(kept, m)
+			}
+		}
+		if len(kept) != len(in.Members) {
+			in.Members = kept
+			regroup(in)
+			if len(kept) > 0 {
+				describe(in)
+				in.Updated = now
+			}
+		}
+	}
+	st.Incidents = slices.DeleteFunc(st.Incidents, func(in *Incident) bool { return len(in.Members) == 0 })
+}
+
+// regroup recomputes what an incident's members share after one left.
+// Its start stays when older members were dropped (they are not here).
+func regroup(in *Incident) {
+	start := in.Start
+	defer func() {
+		if in.Dropped > 0 {
+			in.Start = start
+		}
+	}()
+	for i, m := range in.Members {
+		if i == 0 {
+			in.Shared, in.Start, in.LastJoin = slices.Clone(m.Elements), m.Start, m.Start
+			continue
+		}
+		in.Shared = intersect(in.Shared, m.Elements)
+		if m.Start.Before(in.Start) {
+			in.Start = m.Start
+		}
+		if m.Start.After(in.LastJoin) {
+			in.LastJoin = m.Start
+		}
+	}
 }
 
 // normalize fills Element, Subjects and Elements: Subjects default to the
@@ -597,12 +728,21 @@ func trim(in *Incident, max int) {
 	in.Members = kept
 }
 
-// prune drops closed incidents older than Keep, and the oldest closed past MaxIncidents.
+// prune drops closed incidents older than Keep, and the oldest closed past
+// MaxIncidents (open ones are always kept). An incident closed longer than
+// Flap neither groups nor reopens any more: its members' paths are dropped
+// (most of the stored size; the page shows only each member's element).
 func prune(st *State, now time.Time, p Params) {
 	kept := st.Incidents[:0]
 	for _, in := range st.Incidents {
 		if in.Open() || now.Sub(*in.End) <= p.Keep {
 			kept = append(kept, in)
+		}
+		if !in.Open() && now.Sub(*in.End) > p.Flap {
+			in.Shared = nil
+			for i := range in.Members {
+				in.Members[i].Elements, in.Members[i].Above = nil, nil
+			}
 		}
 	}
 	st.Incidents = kept
@@ -610,7 +750,24 @@ func prune(st *State, now time.Time, p Params) {
 		return
 	}
 	Sort(st.Incidents) // open first, then newest
-	st.Incidents = st.Incidents[:p.MaxIncidents]
+	open := slices.IndexFunc(st.Incidents, func(in *Incident) bool { return !in.Open() })
+	if open < 0 {
+		return // all open
+	}
+	st.Incidents = st.Incidents[:max(p.MaxIncidents, open)]
+}
+
+// Shed drops the oldest closed incidents (a quarter at a time, at least
+// one) so the stored document fits its store; false when none is left.
+func Shed(st *State) bool {
+	Sort(st.Incidents)
+	first := slices.IndexFunc(st.Incidents, func(in *Incident) bool { return !in.Open() })
+	if first < 0 {
+		return false
+	}
+	closed := len(st.Incidents) - first
+	st.Incidents = st.Incidents[:len(st.Incidents)-max(1, closed/4)]
+	return true
 }
 
 // Sort orders incidents open first, then worst, then newest start.

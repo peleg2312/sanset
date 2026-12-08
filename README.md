@@ -3,6 +3,11 @@
 Offline, read-only SAN path and latency explorer for a dark site (a self-hosted stand-in for NetApp DII).
 Design and rules: [CLAUDE.md](CLAUDE.md). Plan: [docs/plan.md](docs/plan.md). Per-source pull design: [docs/sources.md](docs/sources.md). AI (MCP server for the brain, Ask SANset, insights): [docs/ai.md](docs/ai.md). Settings screen: [docs/settings.md](docs/settings.md).
 
+## Install
+
+On site: the air-gap bundle and one command on node 1 (`sudo ./install.sh cluster`), see
+[docs/deploy.md](docs/deploy.md) "Install the 3 nodes". Every config.yaml key: [docs/config.md](docs/config.md).
+
 ## Status
 
 All five build steps are done, plus many extras (see git log). Not yet run on the real sources.
@@ -39,7 +44,7 @@ At full estate scale (36k VMs, 2.5k hosts, 88k LUNs, 1.3M host-LUN links) the bu
 bin/sanset collector -config my-config.yaml
 ```
 
-- Inside Kubernetes it takes the `sanset-collector` Lease; only the holder polls. Outside, set `election: false`.
+- Inside Kubernetes it takes the `sanset-collector` Lease; only the holder polls. Outside, set `collector.election: false`.
 - Each source runs on the 5-minute grid with its offset (Aria +30 s, Unisphere +60 s), a 60% deadline,
   its own call budget and a circuit breaker. A cycle never overlaps itself.
 - Every cycle asks from the newest stored sample (minus one interval) to now, so missed cycles are refilled
@@ -63,7 +68,7 @@ UI development: `cd web && npm run dev` (proxies `/api` to :8081).
 
 ## Run the probe
 
-1. Copy `deploy/config.example.yaml`, fill in the real URLs and read-only accounts.
+1. Copy `deploy/config.example.yaml`, fill in the real URLs and read-only accounts (every key: [docs/config.md](docs/config.md)).
 2. Put each password in a file (or env var) the config points at.
 3. Run one read-only cycle per source:
 
@@ -82,7 +87,7 @@ review. Every run also checks each field the parsers rely on (found / empty / MI
 What each probe does:
 
 - **Aria**: token login, page through all VMs, then one 5-minute stats query per 1,000 VMs for the last
-  two intervals (8 stat keys), token release. Reports VMs without data and the lag of the newest sample.
+  two intervals (10 stat keys), token release. Reports VMs without data and the lag of the newest sample.
 - **Unisphere**: version check (10.1+ needed), array list, then per array the volume and storage group
   ID lists (`select=id`) and the latest StorageGroup, FEPort, SRP and FEDirector performance values. GET only.
 
