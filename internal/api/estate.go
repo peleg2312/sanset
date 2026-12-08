@@ -576,6 +576,10 @@ type Estate struct {
 	SlowCapped bool `json:",omitempty"`
 
 	slowKeys []string // vc/name of every slow VM (Slow keeps the first 200)
+	// objCause: every slow storage object under a root cause (rcOut.objCause),
+	// so "off normal" outside the open problems leaves all of them out, not
+	// only the first causeMembersMax a cause names.
+	objCause map[string]string
 }
 
 // What /api/estate sends at most (every page polls it each minute). The
@@ -939,6 +943,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		in.culprits = cong.Ports
 	}
 	rc := rootCauses(in)
+	e.objCause = rc.objCause
 	for arr, kind := range rc.arrays {
 		if a := arrays[arr]; a != nil {
 			a.Cause = kind
@@ -1243,4 +1248,61 @@ func (s *Server) groupStats(w http.ResponseWriter, r *http.Request) {
 	}
 	dressAll(out, r)
 	writeJSON(w, out)
+}
+
+// offElement is an off-normal object's incident element ("" for kinds that
+// have none): sg:array/sg, pfvol:system/volume, navol:cluster/svm/volume.
+func offElement(o OffNormal) string {
+	switch o.Kind {
+	case "sg":
+		return "sg:" + o.System + "/" + o.ID
+	case "pflex":
+		return "pfvol:" + o.System + "/" + o.ID
+	case "ontap":
+		return "navol:" + o.System + "/" + o.ID
+	}
+	return ""
+}
+
+// coveredSet reports whether a slow storage object (offElement) is already
+// under one of the estate's root causes: every one of them, not only the
+// members a cause names (at most causeMembersMax).
+func (e *Estate) coveredSet() func(el string) bool {
+	m := map[string]bool{}
+	for k := range e.objCause {
+		m[k] = true
+	}
+	for _, c := range e.Causes {
+		switch c.Kind {
+		case "director", "writepend", "srdf", "array":
+			for _, g := range c.Members {
+				m["sg:"+c.Array+"/"+g] = true
+			}
+		case "group":
+			m["sg:"+c.Array+"/"+c.Group] = true
+		case "pool":
+			for _, v := range c.Members {
+				m["pfvol:"+c.Array+"/"+v] = true
+			}
+		case "aggr":
+			for _, v := range c.Members {
+				m["navol:"+c.Array+"/"+v] = true
+			}
+		}
+	}
+	return func(el string) bool { return m[el] }
+}
+
+// outsideCauses is the off-normal objects no root cause covers, in the order
+// given, and how many there are.
+func outsideCauses(off []OffNormal, e *Estate) ([]OffNormal, int) {
+	covered := e.coveredSet()
+	var out []OffNormal
+	for _, o := range off {
+		if el := offElement(o); el != "" && covered(el) {
+			continue
+		}
+		out = append(out, o)
+	}
+	return out, len(out)
 }

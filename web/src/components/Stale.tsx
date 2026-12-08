@@ -1,17 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, arrayLabel, enc, fmtTime, srcName, type Freshness, type SourceAge } from "../api";
+import { ageText } from "../format";
+
+export { ageText };
 
 /** One cached /api/freshness answer, polled every minute by the layout and any page that shows a note. */
 export function useFreshness() {
   return useQuery({ queryKey: ["freshness"], queryFn: ({ signal }) => api<Freshness>("/api/freshness", signal), refetchInterval: 60_000, staleTime: 50_000, retry: false });
-}
-
-export function ageText(sec: number): string {
-  const m = sec / 60;
-  if (m < 90) return `${Math.round(m)} min`;
-  if (m < 48 * 60) return `${Math.round(m / 60)} h`;
-  return `${Math.round(m / 1440)} days`;
 }
 
 // 24-hour local time in English digits, whatever the browser language (fmtTime).

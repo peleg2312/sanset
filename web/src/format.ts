@@ -151,3 +151,16 @@ export async function copyText(text: string): Promise<boolean> {
   }
   return ok;
 }
+
+/** "21 min", "3 h", "2 days": how old a source's newest numbers are. */
+export function ageText(sec: number): string {
+  const m = sec / 60;
+  if (m < 90) return `${Math.round(m)} min`;
+  if (m < 48 * 60) return `${Math.round(m / 60)} h`;
+  return `${Math.round(m / 1440)} days`;
+}
+
+/** " Its numbers are 21 min old." for a stale source; "" when it never answered (no numbers, not "0 min old"). */
+export function numbersAge(sec: number | null | undefined): string {
+  return sec == null ? "" : ` Its numbers are ${ageText(sec)} old.`;
+}
