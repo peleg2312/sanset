@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { onlineManager, useQuery } from "@tanstack/react-query";
 import { api, ApiError, fmtDateTime, fmtTime, num, srcName, type Estate, type Problems, type Sources, type Summary } from "../api";
 import { UserMenu } from "./Auth";
 import { SearchBox } from "./SearchBox";
@@ -126,8 +126,12 @@ function useActiveInView(pathname: string, items: number) {
   }, [pathname, items]);
 }
 
+// The browser has no network: queries wait (they do not fail), so the page would show skeletons with no reason.
+const useOnline = () => useSyncExternalStore(onlineManager.subscribe.bind(onlineManager), () => onlineManager.isOnline());
+
 export function Layout() {
   useNavOffset();
+  const online = useOnline();
   const { pathname } = useLocation();
   const short = useShortScreen();
   // Pages for source kinds the site does not have leave the menu (present.tsx).
@@ -187,7 +191,8 @@ export function Layout() {
           <span className={`asof${ageH > 2 ? " old" : ""}`} title={built ? `Read-only. Topology built ${fmtDateTime(built)}` : "Read-only"}>
             {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : <><span className="ro">Read-only{built ? " · " : ""}</span>{built ? `as of ${fmtTime(built)}` : ""}</>}
             {built && ageH > 2 && <span className="sr-only"> (built {fmtDateTime(built)})</span>}
-            {sum.isError && <span className="down" role="status" title={String(sum.error)}>{noSnap ? "No topology yet" : "API not answering"}</span>}
+            {!online ? <span className="down" role="status" title="This computer has no network. Pages update when it is back.">Offline</span>
+              : sum.isError && <span className="down" role="status" title={String(sum.error)}>{noSnap ? "No topology yet" : "API not answering"}</span>}
           </span>
           {stale.length > 0 && (
             <Link className="stale-badge" to="/sources?status=stale" title={staleLines(fresh.data, { types: stale.map((s) => s.Type) }).map((l) => `${l.text}. ${l.detail}`).join("\n")}>

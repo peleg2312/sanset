@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, srcName, arrayLabel, fmtTime, issueText, kilo, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Problems as ProblemsResp, type Sources, type Summary, POOL_FULL } from "../api";
+import { api, apiDown, notReached, srcName, arrayLabel, fmtTime, issueText, kilo, latState, ms, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Estate, type Insights, type Problems as ProblemsResp, type Sources, type Summary, POOL_FULL } from "../api";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
 import { ChangeList } from "../components/ChangeList";
@@ -159,12 +159,12 @@ function MyLists() {
   );
 }
 
-function Problems({ rows, pending, noMetrics }: { rows: Prob[]; pending: boolean; noMetrics: boolean }) {
+function Problems({ rows, pending, noMetrics }: { rows: Prob[]; pending: boolean; noMetrics: unknown }) {
   const [all, setAll] = useState(false);
   return (
     <section className="pn hm-pn hm-first" aria-labelledby="problems" id="problems-panel">
       <div className="ph"><h2 id="problems">Open problems<span className={`count${rows.some((r) => r.s === "crit") ? " crit" : ""}`}>{num(rows.length)}</span></h2><span className="note">Worst first</span></div>
-      {rows.length === 0 ? (pending ? <LoadingRows what="open problems" rows={5} /> : <div className="empty">{noMetrics ? "No topology problems. Latency is unknown: metrics are not reachable." : "Nothing is off normal right now."}</div>) : (
+      {rows.length === 0 ? (pending ? <LoadingRows what="open problems" rows={5} /> : <div className="empty">{noMetrics ? `No topology problems. Latency is unknown: ${apiDown(noMetrics) ? "SANset's API is not answering" : "metrics are not reachable"}.` : "Nothing is off normal right now."}</div>) : (
         <>
           <ul className="hm-rows">{rows.slice(0, TOP).map((p) => <ProbRow key={p.key} p={p} />)}</ul>
           {rows.length > TOP && (
@@ -377,10 +377,10 @@ export function Home() {
         ))}
       </nav>
       <div className="hm-grid hm-lead">
-        <Problems rows={rows} pending={est.isPending} noMetrics={est.isError} />
+        <Problems rows={rows} pending={est.isPending} noMetrics={est.error} />
         {arr && <section className="pn hm-pn" aria-labelledby="h-off">
           <div className="ph"><h2 id="h-off">Also slower than normal</h2><span className="note">{ins.data?.Seasonal ? "Write latency vs its normal for this hour of the week" : "Write latency vs 4-week normal"}</span></div>
-          {!ins.data ? (ins.isPending ? <LoadingRows what="off normal" rows={5} /> : <div className="empty">Metrics are not reachable.</div>) : off.length === 0 ? <div className="empty">{offAll.length ? "Only the open problems are off normal." : "Every storage group and volume is near its normal."}</div> : (
+          {!ins.data ? (ins.isPending ? <LoadingRows what="off normal" rows={5} /> : <div className="empty">{notReached(ins.error)}</div>) : off.length === 0 ? <div className="empty">{offAll.length ? "Only the open problems are off normal." : "Every storage group and volume is near its normal."}</div> : (
             <>
               <ul className="hm-rows">
                 {off.slice(0, TOP).map((o) => (
@@ -409,7 +409,7 @@ export function Home() {
           .flatMap((c) => [...causeName(c), c.Group, c.Array, c.Host, causeWords[c.Kind]]), 300)} />}
       {arr && <section className="pn" aria-labelledby="h-arrays">
         <div className="ph"><h2 id="h-arrays">Arrays, busiest first</h2><span className="note">Colour: worst storage group vs 4-week normal</span></div>
-        {e ? <Treemap e={e} /> : est.isPending ? <TileSkeleton /> : <div className="empty">Metrics are not reachable, so array health is unknown.</div>}
+        {e ? <Treemap e={e} /> : est.isPending ? <TileSkeleton /> : <div className="empty">{apiDown(est.error) ? "SANset's API is not answering" : "Metrics are not reachable"}, so array health is unknown.</div>}
       </section>}
       {/* Space and topology risks: two short lists in one quiet panel, below the live problems. */}
       <div className="pn hm-pair">

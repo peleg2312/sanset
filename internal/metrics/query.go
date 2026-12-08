@@ -6,7 +6,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -367,7 +371,7 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 	defer release()
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, notAnswering(c.URL, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
@@ -401,6 +405,55 @@ func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Tim
 		out = append(out, Series{Labels: r.Metric, Points: r.Values})
 	}
 	return out, nil
+}
+
+// unreachableError is a metrics database that did not answer, in words a page can show: the pages print
+// the reason, and Go's own text (Post "http://vmauth:8427/api/v1/query_range": dial tcp 10.0.0.5:8427:
+// connect: connection refused), repeated once per query, filled the screen.
+type unreachableError struct {
+	host, why string
+	err       error
+}
+
+func (e *unreachableError) Error() string {
+	return "metrics database " + e.host + " is not answering (" + e.why + ")"
+}
+
+func (e *unreachableError) Unwrap() error { return e.err }
+
+// notAnswering shortens a transport error of a query to base. A cancelled request (the reader left) is kept as is.
+func notAnswering(base string, err error) error {
+	if errors.Is(err, context.Canceled) {
+		return err
+	}
+	host := base
+	if u, perr := url.Parse(base); perr == nil && u.Host != "" {
+		host = u.Host
+	}
+	var ne net.Error
+	why := err.Error()
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		why = ue.Err.Error() // without the method and URL
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()):
+		why = "timed out"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		why = "connection refused"
+	case errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
+		why = "connection closed"
+	default:
+		var dns *net.DNSError
+		var cert *tls.CertificateVerificationError
+		switch {
+		case errors.As(err, &dns):
+			why = "name not found: " + dns.Name
+		case errors.As(err, &cert):
+			why = "certificate not trusted"
+		}
+	}
+	return &unreachableError{host: host, why: why, err: err}
 }
 
 // queryTimeout is the time left until ctx's deadline as a VictoriaMetrics

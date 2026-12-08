@@ -53,7 +53,7 @@ export type IncidentDetail = {
 };
 
 const elemKinds: Record<string, string> = {
-  vm: "VM", pv: "PV", lun: "Device", ds: "Datastore", host: "Host", port: "Switch port", sg: "Storage group", pfvol: "PowerFlex volume",
+  vm: "VM", pv: "PV", lun: "LUN", ds: "Datastore", host: "Host", port: "Switch port", sg: "Storage group", pfvol: "PowerFlex volume",
   navol: "NetApp volume", wwpn: "WWPN", director: "FE director", srdf: "RDF group", cluster: "ESXi cluster", pfpool: "PowerFlex pool",
   aggr: "Aggregate", fi: "Fabric interconnect", array: "PowerMax", switch: "Switch", pfsystem: "PowerFlex", ontap: "NetApp",
   ocp: "OpenShift", fabric: "Fabric", vcenter: "vCenter", source: "Source", alert: "Grafana alert", check: "Check",
