@@ -141,6 +141,12 @@ type AI struct {
 	CAFile    string `yaml:"ca_file"`    // CA of the gateway's certificate
 	// InsecureSkipVerify: an https:// gateway with no CA file (lab only).
 	InsecureSkipVerify bool `yaml:"insecure_skip_verify"`
+	// Off switches every model call off: SANset gives its own answers
+	// everywhere, as with no gateway (Settings, AI gateway: AI off).
+	Off bool `yaml:"off"`
+	// DisabledFeatures turns single features off: ask, ask_tables,
+	// change_plan, alert_drafts, incident_titles (docs/ai-guardrails.md).
+	DisabledFeatures []string `yaml:"disabled_features"`
 }
 
 // OwnerRule turns a name into an owner, e.g. match '^SG_([A-Z0-9]+)_' owner '$1'.
