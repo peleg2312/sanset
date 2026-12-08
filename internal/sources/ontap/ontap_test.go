@@ -94,3 +94,63 @@ func TestSaveLoadHash(t *testing.T) {
 		t.Error("a renamed LUN kept the hash")
 	}
 }
+
+func inv(at time.Time, clusters ...string) *Inventory {
+	out := &Inventory{Collected: at}
+	for _, c := range clusters {
+		out.Volumes = append(out.Volumes, Volume{Cluster: c, SVM: "s", Name: "v"})
+		out.LUNs = append(out.LUNs, LUN{Cluster: c, SVM: "s", Volume: "v", Name: "l", SerialHex: "38304b733030313530303030"})
+	}
+	return out
+}
+
+// A cluster Harvest stops reporting keeps its last good LUNs, marked stale
+// with its old collected time, until MaxStale.
+func TestSaveKeepsMissingCluster(t *testing.T) {
+	t0 := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name     string
+		next     *Inventory
+		clusters string
+		stale    string
+	}{
+		{"all present", inv(t0.Add(time.Hour), "a", "b"), "a,b", ""},
+		{"b missing is kept stale", inv(t0.Add(time.Hour), "a"), "a,b", "b"},
+		{"b missing past MaxStale is dropped", inv(t0.Add(MaxStale+2*time.Hour), "a"), "a", ""},
+		{"new cluster added", inv(t0.Add(time.Hour), "a", "b", "c"), "a,b,c", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := inv(t0, "a", "b").Save(dir); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "b missing past MaxStale is dropped" {
+				// first noticed missing at t0+1h, then again much later
+				if err := inv(t0.Add(time.Hour), "a").Save(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tc.next.Save(dir); err != nil {
+				t.Fatal(err)
+			}
+			got, err := Load(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c := strings.Join(got.Clusters(), ","); c != tc.clusters {
+				t.Errorf("clusters %s, want %s", c, tc.clusters)
+			}
+			var stale []string
+			for c, s := range got.Stale {
+				stale = append(stale, c)
+				if !s.Collected.Equal(t0) {
+					t.Errorf("stale %s collected %v, want the old %v", c, s.Collected, t0)
+				}
+			}
+			if strings.Join(stale, ",") != tc.stale {
+				t.Errorf("stale %v, want %s", stale, tc.stale)
+			}
+		})
+	}
+}

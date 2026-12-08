@@ -118,3 +118,101 @@ func TestElectionOneLeaderAndFailover(t *testing.T) {
 		t.Fatalf("saw %d leaders at once", maxLeaders.Load())
 	}
 }
+
+// Clocks an hour apart must not give two leaders: a standby judges expiry
+// by when it saw the Lease change, on its own clock.
+func TestElectionClockSkew(t *testing.T) {
+	tests := []struct {
+		name         string
+		skewA, skewB time.Duration
+	}{
+		{"standby clock ahead", 0, time.Hour},
+		{"leader clock behind", -time.Hour, 0},
+		{"standby clock behind", 0, -time.Hour},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &fakeLeaseAPI{}
+			srv := httptest.NewServer(api)
+			defer srv.Close()
+			var leaders, maxLeaders atomic.Int32
+			lead := func(ctx context.Context) {
+				n := leaders.Add(1)
+				for m := maxLeaders.Load(); n > m && !maxLeaders.CompareAndSwap(m, n); m = maxLeaders.Load() {
+				}
+				<-ctx.Done()
+				leaders.Add(-1)
+			}
+			newElector := func(id string, skew time.Duration) *Elector {
+				return &Elector{APIServer: srv.URL, Namespace: "ns", Name: "l", Identity: id, Client: srv.Client(),
+					LeaseDuration: time.Second, RenewEvery: 100 * time.Millisecond,
+					now: func() time.Time { return time.Now().Add(skew) }}
+			}
+			ctxA, stopA := context.WithCancel(context.Background())
+			ctxB, stopB := context.WithCancel(context.Background())
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() { defer wg.Done(); newElector("a", tc.skewA).Run(ctxA, lead) }()
+			time.Sleep(200 * time.Millisecond)
+			go func() { defer wg.Done(); newElector("b", tc.skewB).Run(ctxB, lead) }()
+			time.Sleep(1500 * time.Millisecond)
+			api.mu.Lock()
+			holder := api.l.Spec.HolderIdentity
+			api.mu.Unlock()
+			if holder != "a" || maxLeaders.Load() != 1 {
+				t.Errorf("holder %q, max leaders %d; want a, 1", holder, maxLeaders.Load())
+			}
+			stopA()
+			time.Sleep(1600 * time.Millisecond)
+			api.mu.Lock()
+			holder = api.l.Spec.HolderIdentity
+			api.mu.Unlock()
+			if holder != "b" {
+				t.Errorf("after a stopped: holder %q, want b", holder)
+			}
+			stopB()
+			wg.Wait()
+			if maxLeaders.Load() != 1 {
+				t.Errorf("saw %d leaders at once", maxLeaders.Load())
+			}
+		})
+	}
+}
+
+// A leader whose calls hang steps down at 2/3 of the lease, before anyone may take it.
+func TestLeaderStepsDownWhenCallsHang(t *testing.T) {
+	api := &fakeLeaseAPI{}
+	var hang atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hang.Load() {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(3 * time.Second):
+			}
+			return
+		}
+		api.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	e := &Elector{APIServer: srv.URL, Namespace: "ns", Name: "l", Identity: "a", Client: srv.Client(),
+		LeaseDuration: 3 * time.Second, RenewEvery: 100 * time.Millisecond}
+	var stepped atomic.Int64
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var hungAt atomic.Int64
+	go e.Run(ctx, func(ctx context.Context) {
+		<-ctx.Done()
+		stepped.Store(time.Now().UnixNano() - hungAt.Load())
+	})
+	time.Sleep(300 * time.Millisecond)
+	hungAt.Store(time.Now().UnixNano())
+	hang.Store(true)
+	deadline := time.Now().Add(4 * time.Second)
+	for stepped.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	got := time.Duration(stepped.Load())
+	if got == 0 || got > 2500*time.Millisecond {
+		t.Fatalf("stepped down after %v, want by 2s (2/3 of 3s lease)", got)
+	}
+}

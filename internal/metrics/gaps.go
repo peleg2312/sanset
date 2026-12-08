@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -37,6 +38,15 @@ type GapChecker struct {
 	// MinCoverage below which a bucket is a gap. Default 0.95.
 	MinCoverage float64
 
+	// Mem remembers which gaps were asked for and logged. Share one across
+	// config reloads (a reload builds a new checker) so a permanent hole is
+	// not asked for again after every reload. Nil: the checker keeps its own.
+	Mem *GapMemory
+}
+
+// GapMemory is what a GapChecker remembers between runs.
+type GapMemory struct {
+	mu sync.Mutex
 	// asked: per instance, gap buckets already handed to Refill. A bucket that
 	// stays short after its refill is beyond the source's history: it is
 	// reported, never re-requested, so a permanent hole cannot cause a refill
@@ -47,10 +57,14 @@ type GapChecker struct {
 	logged map[string]map[int64]bool
 }
 
+// recentBuckets is how many of the newest non-empty buckets the expected
+// count is the median of.
+const recentBuckets = 12
+
 // GapResult is one check's outcome.
 type GapResult struct {
 	Source, Instance string
-	Expected         int         // most series seen in any bucket of the lookback
+	Expected         int         // median series count of the newest non-empty buckets
 	Gaps             []time.Time // bucket starts below MinCoverage, oldest first
 	Latest           float64     // coverage of the newest settled bucket
 	Refilled         time.Time   // refill requested from here (zero: none)
@@ -59,10 +73,45 @@ type GapResult struct {
 
 // firstNew marks gaps as asked and returns the earliest one not asked before.
 func (g *GapChecker) firstNew(instance string, gaps []time.Time, horizon time.Time) (time.Time, bool) {
-	if g.asked == nil {
-		g.asked = map[string]map[int64]bool{}
+	m := g.Mem
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.asked == nil {
+		m.asked = map[string]map[int64]bool{}
 	}
-	return markNew(g.asked, instance, gaps, horizon)
+	return markNew(m.asked, instance, gaps, horizon)
+}
+
+func (g *GapChecker) newlyLogged(instance string, gaps []time.Time, horizon time.Time) (time.Time, bool) {
+	m := g.Mem
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.logged == nil {
+		m.logged = map[string]map[int64]bool{}
+	}
+	return markNew(m.logged, instance, gaps, horizon)
+}
+
+// expected is the median count of the newest non-empty buckets. Not the
+// maximum of the lookback: after VMs are retired every later bucket would
+// be "short" for a day.
+func expected(got map[int64]float64) int {
+	ends := make([]int64, 0, len(got))
+	for t, v := range got {
+		if v > 0 {
+			ends = append(ends, t)
+		}
+	}
+	if len(ends) == 0 {
+		return 0
+	}
+	sort.Slice(ends, func(i, j int) bool { return ends[i] > ends[j] })
+	vals := make([]float64, 0, recentBuckets)
+	for _, t := range ends[:min(len(ends), recentBuckets)] {
+		vals = append(vals, got[t])
+	}
+	sort.Float64s(vals)
+	return int(vals[len(vals)/2])
 }
 
 // markNew marks gaps in seen[instance], forgets marks past horizon, and
@@ -92,6 +141,9 @@ func markNew(seen map[string]map[int64]bool, instance string, gaps []time.Time, 
 }
 
 func (g *GapChecker) defaults() {
+	if g.Mem == nil {
+		g.Mem = &GapMemory{}
+	}
 	if g.Interval == 0 {
 		g.Interval = 5 * time.Minute
 	}
@@ -140,9 +192,7 @@ func (g *GapChecker) Run(ctx context.Context, now time.Time) []GapResult {
 				got[int64(p[0])] = p[1]
 			}
 		}
-		for _, v := range got {
-			r.Expected = max(r.Expected, int(v))
-		}
+		r.Expected = expected(got)
 		if r.Expected > 0 {
 			var ends []int64
 			for t := start.Add(g.Interval); !t.After(end); t = t.Add(g.Interval) {
@@ -167,10 +217,7 @@ func (g *GapChecker) Run(ctx context.Context, now time.Time) []GapResult {
 		gauge("sanset_gap_buckets"+l, float64(len(r.Gaps)))
 		gauge("sanset_gap_coverage_ratio"+l, r.Latest)
 		if len(r.Gaps) > 0 {
-			if g.logged == nil {
-				g.logged = map[string]map[int64]bool{}
-			}
-			if from, ok := markNew(g.logged, c.Instance, r.Gaps, start); ok { // new gaps only: a known hole stays quiet
+			if from, ok := g.newlyLogged(c.Instance, r.Gaps, start); ok { // new gaps only: a known hole stays quiet
 				slog.Warn("gaps found", "source", c.Source, "instance", c.Instance, "buckets", len(r.Gaps), "from", from, "expected", r.Expected)
 			}
 			if c.Refill != nil {

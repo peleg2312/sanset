@@ -54,13 +54,21 @@ type SourceSetting struct {
 	Zones             *bool    `json:"zones"`
 	Arrays            []string `json:"arrays"`
 	UCSMode           string   `json:"ucs_mode"`
+	// kuparashit API: token instead of a password, header and download paths.
+	TokenFile   string `json:"token_file"`
+	TokenEnv    string `json:"token_env"`
+	TokenHeader string `json:"token_header"`
+	ESXPath     string `json:"esx_path"`
+	VMsPath     string `json:"vms_path"`
+	DSPath      string `json:"ds_path"`
 }
 
 func toSetting(s config.Source) SourceSetting {
 	out := SourceSetting{Name: s.Name, Type: s.Type, URL: s.URL, Username: s.Username, PasswordFile: s.PasswordFile,
 		PasswordEnv: s.PasswordEnv, AuthSource: s.AuthSource, CAFile: s.CAFile, Insecure: s.InsecureSkipVerify,
 		Disabled: s.Disabled, MaxSessions: s.Budget.MaxSessions, MaxCallsPerSecond: s.Budget.MaxCallsPerSecond,
-		Fabric: s.MDS.Fabric, Zones: s.MDS.Zones, Arrays: s.Unisphere.Arrays, UCSMode: s.UCS.Mode}
+		Fabric: s.MDS.Fabric, Zones: s.MDS.Zones, Arrays: s.Unisphere.Arrays, UCSMode: s.UCS.Mode,
+		TokenFile: s.TokenFile, TokenEnv: s.TokenEnv, TokenHeader: s.Kup.TokenHeader, ESXPath: s.Kup.ESXPath, VMsPath: s.Kup.VMsPath, DSPath: s.Kup.DSPath}
 	if s.Interval.Duration > 0 {
 		out.Interval = shortDur(s.Interval.Duration)
 	}
@@ -100,6 +108,14 @@ func fromSetting(in SourceSetting, prev *config.Source) (config.Source, error) {
 			s.UCS.Endpoint = "" // the default endpoint of the new mode
 		}
 		s.UCS.Mode = in.UCSMode
+	case config.TypeKuparashit:
+		s.TokenFile, s.TokenEnv = strings.TrimSpace(in.TokenFile), strings.TrimSpace(in.TokenEnv)
+		s.Username = ""
+		s.Kup.TokenHeader = strings.TrimSpace(in.TokenHeader)
+		s.Kup.ESXPath, s.Kup.VMsPath, s.Kup.DSPath = strings.TrimSpace(in.ESXPath), strings.TrimSpace(in.VMsPath), strings.TrimSpace(in.DSPath)
+	}
+	if s.Type != config.TypeKuparashit {
+		s.TokenFile, s.TokenEnv = "", ""
 	}
 	return s, nil
 }

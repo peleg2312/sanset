@@ -25,7 +25,18 @@ func fakeVM(t *testing.T) *httptest.Server {
 			if strings.Contains(q.Get("query"), "lun_labels") {
 				n = "24000"
 			}
-			json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"result": []any{map[string]any{"metric": map[string]string{}, "value": []any{1, n}}}}})
+			metric := map[string]string{}
+			if strings.Contains(q.Get("query"), "by (cluster)") {
+				metric["cluster"] = "ontap-prod-01"
+				if strings.Contains(q.Get("query"), "fcp_util") {
+					n = "0" // no fcp template: a WARN
+				} else {
+					n = "3"
+				}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"result": []any{map[string]any{"metric": metric, "value": []any{1, n}}}}})
+		case "/flags":
+			w.Write([]byte("-retentionPeriod=\"400d\"\n-search.maxQueryLen=\"1MB\"\n"))
 		case "/api/v1/labels":
 			json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": []string{"__name__", "cluster", "svm", "volume", "lun", "path", "serial_hex"}})
 		case "/api/v1/series":
@@ -48,7 +59,9 @@ func TestProbeSiteDay(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	s := out.String()
-	for _, want := range []string{"## Field check", "esx.*.pwwns", "## Harvest metrics in VictoriaMetrics", "| `lun_labels` | 24000 | cluster svm volume lun path serial_hex | node serial |", "per-path state", "capture:"} {
+	for _, want := range []string{"## Field check", "esx.*.pwwns", "## Harvest metrics in VictoriaMetrics", "| `lun_labels` | 24000 | cluster svm volume lun serial_hex | node |", "per-path state",
+		"## Site checks", "| retentionPeriod | ok | 400d |", "| search.maxQueryDuration | WARN |", "| fcp_util_percent | WARN | missing on ontap-prod-01",
+		"| ONTAP clusters with no serial_hex on lun_labels | ok |", "| duplicate VM names |", "| local | this machine |", "capture:"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("output lacks %q:\n%s", want, s)
 		}

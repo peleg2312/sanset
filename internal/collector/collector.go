@@ -15,6 +15,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strconv"
@@ -23,9 +24,11 @@ import (
 
 	"github.com/peleg2312/sanset/internal/api"
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sched"
 	"github.com/peleg2312/sanset/internal/sources/aria"
+	"github.com/peleg2312/sanset/internal/sources/kupapi"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
 	"github.com/peleg2312/sanset/internal/sources/mds"
 	"github.com/peleg2312/sanset/internal/sources/ocp"
@@ -38,11 +41,12 @@ import (
 
 // Offsets after each 5-minute boundary (CLAUDE.md load rules).
 var offsets = map[string]time.Duration{
-	config.TypeAria:      30 * time.Second, // Aria publishes just after the interval
-	config.TypeUnisphere: 60 * time.Second, // Unisphere closes its interval a little later
-	config.TypePowerFlex: 90 * time.Second, // windowed rates, no history: any free slot
-	config.TypeOCP:       120 * time.Second,
-	config.TypeUCS:       150 * time.Second,
+	config.TypeAria:       30 * time.Second, // Aria publishes just after the interval
+	config.TypeUnisphere:  60 * time.Second, // Unisphere closes its interval a little later
+	config.TypePowerFlex:  90 * time.Second, // windowed rates, no history: any free slot
+	config.TypeOCP:        120 * time.Second,
+	config.TypeUCS:        150 * time.Second,
+	config.TypeKuparashit: 180 * time.Second, // hourly, three big downloads
 }
 
 // mdsSpread is the gap between two MDS switches' cycles.
@@ -70,11 +74,14 @@ type Collector struct {
 	// Until then its file may be older than what the API replicas serve.
 	termBuilt bool
 	holder    func() string // current leader identity; nil without election
+	schemaSum string        // checksum schemaVer was read for
+	schemaVer int           // schema version of the snapshot on disk
 
 	srcMu  sync.Mutex
 	srcs   []config.Source
-	reload chan struct{} // a new source list is waiting (capacity 1)
-	active []string      // names of the running source jobs
+	names  map[string]bool // every configured source, disabled ones too (topology inputs)
+	reload chan struct{}   // a new source list is waiting (capacity 1)
+	active []string        // names of the running source jobs
 
 	od ondemand // clients for on-demand reads (ondemand.go)
 
@@ -93,7 +100,7 @@ type Collector struct {
 func (c *Collector) vcenterNames() []string {
 	c.vcMu.Lock()
 	defer c.vcMu.Unlock()
-	dir := c.cfg.Collector.KuparashitDir
+	dir := c.kupDir()
 	if c.vcNames != nil || dir == "" || time.Since(c.vcTriedAt) < 10*time.Minute {
 		return c.vcNames
 	}
@@ -105,6 +112,31 @@ func (c *Collector) vcenterNames() []string {
 	}
 	c.vcNames = exportVCs(ex)
 	return c.vcNames
+}
+
+// kupDir is the folder of kuparashit export files: collector.kuparashit_dir,
+// or <inventory_dir>/kuparashit, where a kuparashit API source writes when
+// kuparashit_dir is not set. With both a folder and an API source, the API
+// source writes into the folder.
+func (c *Collector) kupDir() string {
+	if d := c.cfg.Collector.KuparashitDir; d != "" {
+		return d
+	}
+	if d := c.cfg.Collector.InventoryDir; d != "" {
+		return filepath.Join(d, "kuparashit")
+	}
+	return ""
+}
+
+// kupStale says whether the export folder has no file newer than interval.
+func kupStale(dir string, interval time.Duration, now time.Time) bool {
+	m, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	for _, f := range m {
+		if st, err := os.Stat(f); err == nil && now.Sub(st.ModTime()) < interval {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *Collector) setVCNames(ex []*kuparashit.Export) {
@@ -130,9 +162,19 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 		}
 		sink = &metrics.Writer{URL: cfg.Collector.VMAgentURL}
 	}
+	if d := cfg.Collector.InventoryDir; d != "" {
+		// Last good copy of each kuparashit export, so a file broken while
+		// the collector restarts still has one (kuparashit.Loader).
+		keep := filepath.Join(d, "kuparashit-last-good")
+		if err := os.MkdirAll(keep, 0o755); err == nil {
+			kuparashit.SetKeepDir(keep)
+		} else {
+			slog.Warn("kuparashit: no folder for last good copies", "err", err)
+		}
+	}
 	tee := &metrics.Tee{Primary: sink}
 	c := &Collector{cfg: cfg, sink: tee, lv: metrics.NewLastValues(cfg.Collector.RefillMax.Duration),
-		srcs: config.Enabled(cfg.Sources), reload: make(chan struct{}, 1),
+		srcs: config.Enabled(cfg.Sources), names: sourceNames(cfg.Sources), reload: make(chan struct{}, 1),
 		live: liveMetrics{tee: tee, routes: &metrics.Routes{}}}
 	c.applyMetrics(cfg)
 	return c, nil
@@ -148,11 +190,20 @@ func (c *Collector) Reload(n *config.Config) {
 	}
 	c.srcMu.Lock()
 	c.srcs = config.Enabled(n.Sources)
+	c.names = sourceNames(n.Sources)
 	c.srcMu.Unlock()
 	select {
 	case c.reload <- struct{}{}:
 	default: // one is already pending; it will read the newest list
 	}
+}
+
+func sourceNames(srcs []config.Source) map[string]bool {
+	m := make(map[string]bool, len(srcs))
+	for _, s := range srcs {
+		m[s.Name] = true
+	}
+	return m
 }
 
 func (c *Collector) sources() []config.Source {
@@ -202,6 +253,8 @@ func (c *Collector) lead(ctx context.Context) {
 	c.mu.Lock()
 	c.termBuilt = false
 	c.mu.Unlock()
+	// Last values from an earlier term are not this term's observations.
+	c.lv.Reset()
 	c.setLeading(true)
 	defer c.setLeading(false)
 	var wg sync.WaitGroup
@@ -224,6 +277,7 @@ func (c *Collector) lead(ctx context.Context) {
 		cancel context.CancelFunc
 	}
 	jobs := map[string]*running{}
+	gapMem := &metrics.GapMemory{} // survives reloads: a hole asked for once is not asked again
 	var stopGaps context.CancelFunc = func() {}
 	apply := func(srcs []config.Source) {
 		want := map[string]config.Source{}
@@ -234,6 +288,9 @@ func (c *Collector) lead(ctx context.Context) {
 			if w, ok := want[name]; !ok || !reflect.DeepEqual(w, r.src) {
 				r.cancel()
 				delete(jobs, name)
+				if !ok {
+					c.lv.DropInstance(name) // a removed source's values stop now
+				}
 				slog.Info("source stopped", "source", name, "reason", map[bool]string{true: "changed", false: "removed"}[ok])
 			}
 		}
@@ -254,6 +311,19 @@ func (c *Collector) lead(ctx context.Context) {
 			jctx, cancel := context.WithCancel(ctx)
 			jobs[src.Name] = &running{src: src, gc: gc, cancel: cancel}
 			start(jctx, src.Name, src.Interval.Duration, off, job)
+			if src.Type == config.TypeKuparashit && kupStale(c.kupDir(), src.Interval.Duration, time.Now()) {
+				// The topology needs the files: on an hourly grid a fresh
+				// install or a long-down collector would wait up to an hour.
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					cctx, cancel := context.WithTimeout(jctx, src.Deadline())
+					defer cancel()
+					if err := job(cctx, time.Now()); err != nil && jctx.Err() == nil {
+						slog.Error("kuparashit: first fetch failed", "source", src.Name, "err", err)
+					}
+				}()
+			}
 		}
 		names := make([]string, 0, len(jobs))
 		for n := range jobs {
@@ -278,7 +348,7 @@ func (c *Collector) lead(ctx context.Context) {
 				slog.Error("gap checker off", "err", err)
 				q = &metrics.VMClient{URL: u} // still try without credentials
 			}
-			g := &metrics.GapChecker{Q: q, Checks: checks, Lookback: c.cfg.Collector.RefillMax.Duration}
+			g := &metrics.GapChecker{Q: q, Checks: checks, Lookback: c.cfg.Collector.RefillMax.Duration, Mem: gapMem}
 			gctx, cancel := context.WithCancel(ctx)
 			stopGaps = cancel
 			start(gctx, "gap-checker", 5*time.Minute, 4*time.Minute, func(ctx context.Context, now time.Time) error {
@@ -295,7 +365,7 @@ func (c *Collector) lead(ctx context.Context) {
 	}
 	apply(c.sources())
 
-	if dir := c.cfg.Collector.KuparashitDir; dir != "" {
+	if dir := c.kupDir(); dir != "" {
 		start(ctx, "topology", 30*time.Second, 0, c.topologyJob(dir, c.cfg.Collector.InventoryDir))
 	}
 	if u := c.cfg.Collector.VMAuthURL; u != "" {
@@ -373,7 +443,8 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col.MaxRefill = c.cfg.Collector.RefillMax.Duration
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
-			return c.store(ctx, r.Samples, r.State, r.Pull, err)
+			clockSkew(r.Pull, r.Newest)
+			return c.store(ctx, r.Samples, r.State, r.Pull, err, r.Commit)
 		}, col.RefillFrom, nil
 	case config.TypeUnisphere:
 		cl, err := unisphere.New(src, nil)
@@ -385,7 +456,8 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col.Dir = c.cfg.Collector.InventoryDir // devices and storage groups for the topology
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
-			return c.store(ctx, r.Samples, r.State, r.Pull, err)
+			clockSkew(r.Pull, r.Newest)
+			return c.store(ctx, r.Samples, r.State, r.Pull, err, r.Commit)
 		}, col.RefillFrom, nil
 	case config.TypePowerFlex:
 		cl, err := powerflex.New(src, nil)
@@ -395,7 +467,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col := powerflex.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
-			return c.store(ctx, r.Samples, r.State, r.Pull, err)
+			return c.store(ctx, r.Samples, r.State, r.Pull, err, nil)
 		}, nil, nil
 	case config.TypeUCS:
 		cl, err := ucs.New(src, nil)
@@ -405,7 +477,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col := ucs.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
-			return c.store(ctx, nil, r.State, r.Pull, err)
+			return c.store(ctx, nil, r.State, r.Pull, err, nil)
 		}, nil, nil
 	case config.TypeOCP:
 		cl, err := ocp.New(src, nil)
@@ -415,7 +487,22 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col := ocp.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
-			return c.store(ctx, nil, r.State, r.Pull, err)
+			return c.store(ctx, nil, r.State, r.Pull, err, nil)
+		}, nil, nil
+	case config.TypeKuparashit:
+		cl, err := kupapi.New(src, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		// The files land where the topology job reads; it sees the changed
+		// hashes on its next tick (30 s) and rebuilds.
+		col := kupapi.NewCollector(cl, c.kupDir())
+		return func(ctx context.Context, now time.Time) error {
+			r, err := col.Cycle(ctx, now)
+			if r.Changed {
+				slog.Info("kuparashit: export files updated", "instance", src.Name, "written", len(r.Sync.Written), "removed", len(r.Sync.Removed), "kept_absent", len(r.Sync.Kept))
+			}
+			return c.store(ctx, nil, r.State, r.Pull, err, nil)
 		}, nil, nil
 	case config.TypeMDS:
 		cl, err := mds.New(src, nil)
@@ -427,22 +514,80 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 		col := mds.NewCollector(cl, c.cfg.Collector.InventoryDir)
 		return func(ctx context.Context, now time.Time) error {
 			r, err := col.Cycle(ctx, now)
-			return c.store(ctx, r.Samples, r.State, r.Pull, err)
+			return c.store(ctx, r.Samples, r.State, r.Pull, err, nil)
 		}, nil, nil
 	}
 	return nil, nil, fmt.Errorf("unknown type %q", src.Type)
 }
 
-// store writes whatever a cycle produced, even a partial one, then records pull metrics.
-func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pull metrics.PullResult, cycleErr error) error {
+// sinkTimeout bounds one write to vmagent. The write does not use the
+// cycle's deadline: a cycle that used its time on the source still stores
+// what it got.
+const sinkTimeout = 30 * time.Second
+
+// store writes whatever a cycle produced, even a partial one, then records
+// pull metrics. commit (may be nil) moves the source's window forward and
+// runs only after a good write, so a failed write asks for the same data
+// again. A write error is vmagent's problem, not the source's: it is logged
+// and counted (sanset_sink_errors_total) but never fed to the source breaker.
+// The returned error is the cycle's, marked partial when the cycle made
+// progress (see breakerErr).
+func (c *Collector) store(ctx context.Context, perf, state []metrics.Sample, pull metrics.PullResult, cycleErr error, commit func()) error {
 	all := append(append([]metrics.Sample{}, perf...), state...)
-	werr := c.sink.Write(ctx, all)
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sinkTimeout)
+	werr := c.sink.Write(wctx, all)
+	cancel()
 	if werr == nil {
 		c.lv.Observe(perf, false)
-		c.lv.Observe(state, true)
+		c.lv.ObserveStateFor(state, c.stateTTL(pull.Instance))
+		if commit != nil {
+			commit()
+		}
+	} else {
+		metrics.Self.GetOrCreateCounter(fmt.Sprintf(`sanset_sink_errors_total{source=%q,instance=%q}`, pull.Source, pull.Instance)).Inc()
+		slog.Error("sink write failed; the window is asked again next cycle", "source", pull.Source, "instance", pull.Instance, "samples", len(all), "err", werr)
 	}
 	metrics.RecordPull(pull)
-	return errors.Join(cycleErr, werr)
+	return breakerErr(cycleErr, pull.Progress)
+}
+
+// stateTTL is how long a source's state values are re-emitted after their
+// last observation: 3 of its intervals, at least the LastValues default.
+func (c *Collector) stateTTL(instance string) time.Duration {
+	ttl := c.lv.StateTTL
+	for _, src := range c.sources() {
+		if src.Name == instance {
+			ttl = max(ttl, 3*src.Interval.Duration)
+		}
+	}
+	return ttl
+}
+
+// breakerErr decides how a cycle error counts for the source breaker. A
+// cycle that made progress (some arrays, categories, batches or objects
+// came back) is partial: it does not open the breaker. No progress, or an
+// auth refusal anywhere, counts as a real failure.
+func breakerErr(err error, progress float64) error {
+	if err == nil || sched.IsPartial(err) {
+		return err
+	}
+	var se *httpx.StatusError
+	if errors.As(err, &se) && (se.Code == http.StatusUnauthorized || se.Code == http.StatusForbidden) {
+		return err
+	}
+	if progress > 0 {
+		return sched.Partial(err)
+	}
+	return err
+}
+
+// clockSkew exports how far behind our clock the source's newest sample is
+// (negative: the source clock is ahead).
+func clockSkew(p metrics.PullResult, newest time.Time) {
+	if newest.IsZero() {
+		return
+	}
+	metrics.Gauge(fmt.Sprintf(`sanset_source_clock_skew_seconds{source=%q,instance=%q}`, p.Source, p.Instance), time.Since(newest).Seconds())
 }
 
 // topologyJob rebuilds topology.db when any kuparashit export or saved
@@ -466,8 +611,10 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		if first.IsZero() {
 			first = now
 		}
+		// A file of another schema (after an upgrade) or a corrupt one is no
+		// snapshot to keep: build at once.
 		if lastKey == "" && now.Sub(first) < warm {
-			if _, err := os.Stat(c.cfg.Collector.TopologyPath); err == nil {
+			if v, err := topology.FileSchema(c.cfg.Collector.TopologyPath); err == nil && v == topology.SchemaVersion {
 				return nil
 			}
 		}
@@ -482,6 +629,12 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		if err != nil {
 			return err
 		}
+		// Only configured sources (a paused one keeps its last inventory): a
+		// removed one's saved files stay on disk but leave the topology.
+		c.srcMu.Lock()
+		configured := c.names
+		c.srcMu.Unlock()
+		in = in.Only(configured)
 		key := in.Key()
 		for _, e := range ex {
 			key += e.VC + ":" + e.Hash + ";"
@@ -489,7 +642,13 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		if key == lastKey || len(ex) == 0 {
 			return nil // diff only: nothing changed
 		}
-		st, err := topology.Build(ctx, c.cfg.Collector.TopologyPath, ex, in)
+		// The job ticks every 30 s, so its cycle deadline is 18 s; a full
+		// build of the site's estate takes longer than that (about 23 s in
+		// sansim on 4 cores). Build on its own budget, still stopped when
+		// the collector stops or loses the lease.
+		bctx, cancel := buildContext(ctx, topologyBuildTimeout)
+		st, err := topology.Build(bctx, c.cfg.Collector.TopologyPath, ex, in)
+		cancel()
 		if err != nil {
 			return fmt.Errorf("topology build: %w", err)
 		}
@@ -503,7 +662,10 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		for name, v := range map[string]int{"vcenters": st.VCenters, "hosts": st.Hosts, "vms": st.VMs, "datastores": st.Datastores, "luns": st.LUNs, "issues": st.Issues, "switches": st.Switches, "fabric_logins": st.Logins, "zones": st.Zones, "powerflex_volumes": st.PFVolumes, "ocp_pvs": st.PVs} {
 			state = append(state, metrics.NewSample("sanset_topology_objects", float64(v), now, metrics.L("kind", name)))
 		}
-		return c.store(ctx, nil, state, metrics.PullResult{Source: "kuparashit", Instance: dir, Duration: st.Duration, Objects: st.VMs + st.Hosts + st.LUNs, Progress: 1, OK: true}, nil)
+		err = c.store(ctx, nil, state, metrics.PullResult{Source: "kuparashit", Instance: dir, Duration: st.Duration, Objects: st.VMs + st.Hosts + st.LUNs, Progress: 1, OK: true}, nil, nil)
+		// The counts change only with a rebuild: keep them for the whole re-emit reach.
+		c.lv.ObserveStateFor(state, c.cfg.Collector.RefillMax.Duration)
+		return err
 	}
 }
 
@@ -552,21 +714,47 @@ func (c *Collector) Handler() http.Handler {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
-		sum, err := os.ReadFile(c.cfg.Collector.TopologyPath + ".sha256")
+		// File and checksum come from the same build (OpenSnapshot).
+		f, sum, err := topology.OpenSnapshot(c.cfg.Collector.TopologyPath)
 		if err != nil {
 			http.Error(w, "no snapshot yet", http.StatusServiceUnavailable)
 			return
 		}
-		etag := `"` + string(sum[:min(64, len(sum))]) + `"`
+		defer f.Close()
+		etag := `"` + sum + `"`
 		w.Header().Set("ETag", etag)
-		w.Header().Set("X-Sanset-SHA256", etag[1:len(etag)-1])
+		w.Header().Set("X-Sanset-SHA256", sum)
+		// The schema lets an API replica of another version skip the download.
+		if v := c.schemaOf(sum); v > 0 {
+			w.Header().Set("X-Sanset-Schema", strconv.Itoa(v))
+		}
 		if r.Header.Get("If-None-Match") == etag {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
-		http.ServeFile(w, r, c.cfg.Collector.TopologyPath)
+		var mod time.Time
+		if fi, err := f.Stat(); err == nil {
+			mod = fi.ModTime()
+		}
+		http.ServeContent(w, r, "topology.db", mod, f)
 	})
 	return mux
+}
+
+// schemaOf is the schema version of the snapshot with checksum sum (cached;
+// 0 when unknown).
+func (c *Collector) schemaOf(sum string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.schemaSum == sum {
+		return c.schemaVer
+	}
+	v, err := topology.FileSchema(c.cfg.Collector.TopologyPath)
+	if err != nil {
+		return 0
+	}
+	c.schemaSum, c.schemaVer = sum, v
+	return v
 }
 
 var peerTransport = &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute}
@@ -667,6 +855,7 @@ func (c *Collector) insightsJob(q *metrics.VMClient) sched.Job {
 			metrics.Gauge("sanset_insights_baselines", float64(len(b)))
 			metrics.Gauge("sanset_insights_baselines_young", float64(y))
 		}
+		nb := len(all) // baselines first, then runway
 		r, err := api.RunwaySamples(ctx, q, now)
 		all = append(all, r...)
 		errs = append(errs, err)
@@ -674,8 +863,25 @@ func (c *Collector) insightsJob(q *metrics.VMClient) sched.Job {
 			if werr := c.sink.Write(ctx, all); werr != nil {
 				return werr
 			}
-			c.lv.Observe(all, true)
+			// Written rarely on purpose: re-emitted until the next run is due.
+			c.lv.ObserveStateFor(all[:nb], baselineEvery+time.Hour)
+			c.lv.ObserveStateFor(all[nb:], 45*time.Minute)
 		}
 		return errors.Join(errs...)
 	}
+}
+
+// topologyBuildTimeout bounds one topology build, apart from the 30 s tick.
+const topologyBuildTimeout = 10 * time.Minute
+
+// buildContext drops ctx's deadline but keeps its cancellation: it ends
+// when ctx is cancelled (shutdown, lost lease) or after d.
+func buildContext(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d)
+	stop := context.AfterFunc(ctx, func() {
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			cancel()
+		}
+	})
+	return bctx, func() { stop(); cancel() }
 }
