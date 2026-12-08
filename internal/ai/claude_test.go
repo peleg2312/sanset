@@ -94,3 +94,44 @@ func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+// A gateway that takes no key: requests go with no key header and work,
+// over plain http and over https with no CA file (insecure_skip_verify).
+func TestClaudeNoKey(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != "" || r.Header.Get("Authorization") != "" {
+			http.Error(w, `{"type":"error","error":{"type":"invalid_request_error","message":"unexpected key"}}`, 400)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"id":"m","type":"message","role":"assistant","model":"m","stop_reason":"end_turn",
+			"content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1,"output_tokens":1}}`)
+	})
+	plain := httptest.NewServer(h)
+	t.Cleanup(plain.Close)
+	tlsSrv := httptest.NewTLSServer(h)
+	t.Cleanup(tlsSrv.Close)
+	for name, cfg := range map[string]config.AI{
+		"http":              {BaseURL: plain.URL},
+		"https no CA, skip": {BaseURL: tlsSrv.URL, InsecureSkipVerify: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ans, _, err := c.Agent(context.Background(), "s", []api.ChatTurn{{Role: "user", Text: "hi"}}, nil, nil)
+			if err != nil || ans != "ok" {
+				t.Fatalf("%q %v", ans, err)
+			}
+		})
+	}
+	// https with no CA and no skip: refused (bad certificate), not a crash.
+	c, err := New(config.AI{BaseURL: tlsSrv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.Agent(context.Background(), "s", []api.ChatTurn{{Role: "user", Text: "hi"}}, nil, nil); err == nil {
+		t.Fatal("unverified certificate accepted")
+	}
+}

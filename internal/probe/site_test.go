@@ -185,7 +185,12 @@ func TestReportChecks(t *testing.T) {
 	}{
 		{&Report{Source: "powerflex", Version: "R4_5.2100.0"}, "powerflex version", OK},
 		{&Report{Source: "powerflex", Version: "3.6.700.103"}, "powerflex version", OK},
-		{&Report{Source: "powerflex", Version: "5.0.0"}, "powerflex version", Warn},
+		{&Report{Source: "powerflex", Version: "5.0.0"}, "powerflex version", OK},
+		{&Report{Source: "powerflex", Version: "DellEMC PowerFlex Version: R5_1.0.0"}, "powerflex version", OK},
+		{&Report{Source: "powerflex", Version: "6.0.0"}, "powerflex version", Warn},
+		{&Report{Source: "powerflex", Notes: map[string]string{"generation": "Gen2 (5.x)"}, Steps: []Step{{Name: "statistics", Err: "HTTP 404"}}}, "5.x /dtapi metrics query", Warn},
+		{&Report{Source: "powerflex", Notes: map[string]string{"5.x capacity unit": "CHECK: ratio"}}, "5.x capacity unit", Warn},
+		{&Report{Source: "powerflex", Notes: map[string]string{"5.x volume metrics": "all 7 names"}}, "5.x volume metrics", OK},
 		{&Report{Source: "powerflex", Version: "3.0.1"}, "powerflex version", Warn},
 		{&Report{Source: "powerflex", Steps: []Step{{Name: "statistics", Err: "HTTP 400"}}}, "bulk querySelectedStatistics", Warn},
 		{&Report{Source: "openshift", Version: "v1.29.5+4577b88"}, "kubernetes version", OK},

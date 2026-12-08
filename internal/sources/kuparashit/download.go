@@ -13,6 +13,8 @@ package kuparashit
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -80,7 +82,15 @@ type Download struct {
 	Keys     map[string]int                        // item key -> items carrying a non-empty value
 	TopKeys  []string                              // top-level keys of the answer
 	Problems []string                              // rows without vCenter or name, duplicates
-	count    int
+	// Paging, when the answer has it at its top (or in its wrapper or a
+	// links/meta/paging object): the next page's URL, the total number of
+	// items, the number of pages. The client follows Next and fails on a
+	// total it did not reach, so a paged answer is never taken as all.
+	Next  string
+	Total int
+	Pages int
+	count int
+	rows  int // items read, with the ones left out
 }
 
 // Count is the number of items.
@@ -106,6 +116,7 @@ func ParseDownload(kind string, r io.Reader) (*Download, error) {
 	shapes := map[string]bool{}
 	noVC, noName, dup := 0, 0, 0
 	add := func(vc, name string, item json.RawMessage, fields map[string]json.RawMessage) {
+		d.rows++
 		vc, name = strings.TrimSpace(vc), strings.TrimSpace(name)
 		if vc == "" {
 			noVC++
@@ -184,6 +195,14 @@ func ParseDownload(kind string, r io.Reader) (*Download, error) {
 			if depth == 0 {
 				d.TopKeys = append(d.TopKeys, key)
 			}
+			if depth < 2 && isPaging(key) {
+				var raw json.RawMessage
+				if err := dec.Decode(&raw); err != nil {
+					return fmt.Errorf("%s download: %w", kind, err)
+				}
+				d.paging(key, raw)
+				continue
+			}
 			if depth < 2 && isWrapper(key) {
 				// Look at the next byte: a wrapper holds an object or array.
 				var raw json.RawMessage
@@ -252,7 +271,7 @@ func ParseDownload(kind string, r io.Reader) (*Download, error) {
 		_, err = dec.Token()
 		return err
 	}
-	if err := walk(json.NewDecoder(r), 0); err != nil {
+	if err := walk(json.NewDecoder(CleanReader(r)), 0); err != nil {
 		return nil, err
 	}
 	var sh []string
@@ -285,6 +304,133 @@ func ParseDownload(kind string, r io.Reader) (*Download, error) {
 		return nil, fmt.Errorf("%s download: unknown shape or empty: %s; top-level keys seen: [%s]", kind, why, strings.Join(top, " "))
 	}
 	return d, nil
+}
+
+// Paging keys, matched without case.
+var (
+	nextKeys   = []string{"next", "nextlink", "@odata.nextlink", "next_link", "next_page", "nextpage", "next_url", "nexturl", "nextpageurl", "next_page_url"}
+	totalKeys  = []string{"total", "totalcount", "total_count", "totalitems", "total_items", "totalresults", "total_results", "@odata.count", "totalrecords", "total_records"}
+	pagesKeys  = []string{"pages", "totalpages", "total_pages", "pagecount", "page_count", "num_pages"}
+	tokenKeys  = []string{"nextpagetoken", "next_page_token", "cursor", "next_cursor", "nextcursor", "continuation", "continuationtoken", "continuation_token"}
+	pagingObjs = []string{"links", "_links", "meta", "paging", "pagination", "page_info", "pageinfo"}
+)
+
+func inFold(k string, list []string) bool {
+	for _, x := range list {
+		if strings.EqualFold(k, x) {
+			return true
+		}
+	}
+	return false
+}
+
+func isPaging(k string) bool {
+	return inFold(k, nextKeys) || inFold(k, totalKeys) || inFold(k, pagesKeys) || inFold(k, tokenKeys) || inFold(k, pagingObjs)
+}
+
+// paging reads one paging key of the answer.
+func (d *Download) paging(key string, raw json.RawMessage) {
+	b := bytes.TrimSpace(raw)
+	if len(b) == 0 || string(b) == "null" {
+		return
+	}
+	switch {
+	case inFold(key, pagingObjs):
+		var f map[string]json.RawMessage
+		if json.Unmarshal(b, &f) == nil {
+			for k, v := range f {
+				if isPaging(k) && !inFold(k, pagingObjs) {
+					d.paging(k, v)
+				}
+			}
+		}
+	case inFold(key, nextKeys):
+		var s string
+		if json.Unmarshal(b, &s) == nil {
+			d.Next = strings.TrimSpace(s)
+			return
+		}
+		var o struct{ Href string } // {"next": {"href": "..."}}
+		if json.Unmarshal(b, &o) == nil {
+			d.Next = strings.TrimSpace(o.Href)
+		}
+	case inFold(key, tokenKeys):
+		var s string
+		if json.Unmarshal(b, &s) == nil && strings.TrimSpace(s) != "" {
+			d.Problems = append(d.Problems, fmt.Sprintf("the %s answer is paged by %q, which SANset cannot follow: only the first page was read", d.Kind, key))
+			d.Pages = max(d.Pages, 2)
+		}
+	case inFold(key, totalKeys):
+		if n, ok := intOf(b); ok {
+			d.Total = n
+		}
+	case inFold(key, pagesKeys):
+		if n, ok := intOf(b); ok {
+			d.Pages = n
+		}
+	}
+}
+
+func intOf(b []byte) (int, bool) {
+	var f float64
+	if json.Unmarshal(b, &f) == nil {
+		return int(f), true
+	}
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		var n int
+		if _, err := fmt.Sscan(strings.TrimSpace(s), &n); err == nil {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+// Merge adds the next page of the same download to d.
+func (d *Download) Merge(p *Download) {
+	dup := 0
+	for vc, items := range p.Items {
+		m := d.Items[vc]
+		if m == nil {
+			m = map[string]json.RawMessage{}
+			d.Items[vc] = m
+		}
+		for n, it := range items {
+			if _, ok := m[n]; ok {
+				dup++
+			} else {
+				d.count++
+			}
+			m[n] = it
+		}
+	}
+	for k, n := range p.Keys {
+		d.Keys[k] += n
+	}
+	d.rows += p.rows
+	d.Problems = append(d.Problems, p.Problems...)
+	if dup > 0 {
+		d.Problems = append(d.Problems, fmt.Sprintf("%d %s names on two pages in one vCenter (last one kept)", dup, d.Kind))
+	}
+	d.Next = p.Next
+	if p.Total > 0 {
+		d.Total = p.Total
+	}
+	if p.Pages > 0 {
+		d.Pages = p.Pages
+	}
+}
+
+// Incomplete says why d is not the whole download, or "" when it is (or
+// when the answer says nothing about paging).
+func (d *Download) Incomplete(pagesRead int) string {
+	if d.Total > 0 && d.rows < d.Total {
+		return fmt.Sprintf("%s download has %d of the %d items it announces (a paged answer?)", d.Kind, d.rows, d.Total)
+	}
+	if d.Pages > pagesRead {
+		return fmt.Sprintf("%s download is paged (%d pages) and only %d was read", d.Kind, d.Pages, pagesRead)
+	}
+	return ""
 }
 
 func isWrapper(k string) bool {
@@ -363,8 +509,28 @@ func Split(dl map[string]*Download) map[string][]byte {
 		}
 		return docs[vc]
 	}
-	for kind, d := range dl {
-		for vc, items := range d.Items {
+	// One vCenter spelled two ways ("VC01.corp" in one download, "vc01.corp"
+	// in another) is one vCenter: its hosts and VMs must meet in one file.
+	canon := map[string]string{}
+	for _, kind := range Kinds {
+		d := dl[kind]
+		if d == nil {
+			continue
+		}
+		for _, vc := range d.VCs() {
+			if _, ok := canon[strings.ToLower(vc)]; !ok {
+				canon[strings.ToLower(vc)] = vc
+			}
+		}
+	}
+	for _, kind := range Kinds {
+		d := dl[kind]
+		if d == nil {
+			continue
+		}
+		for _, vc0 := range d.VCs() {
+			items := d.Items[vc0]
+			vc := canon[strings.ToLower(vc0)]
 			doc := get(vc)
 			dst := map[string]map[string]json.RawMessage{KindESX: doc.ESX, KindVM: doc.VMs, KindDS: doc.DS}[kind]
 			for n, it := range items {
@@ -382,11 +548,17 @@ func Split(dl map[string]*Download) map[string][]byte {
 
 var unsafeFile = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
-// FileName is the export file of a vCenter in the folder.
+// FileName is the export file of a vCenter in the folder. A name with
+// other characters (Hebrew, spaces) gets a short hash of the full name, so
+// two such vCenters never share one file.
 func FileName(vc string) string {
 	n := strings.Trim(unsafeFile.ReplaceAllString(vc, "_"), "._")
 	if n == "" {
 		n = "vcenter"
+	}
+	if n != vc {
+		sum := sha256.Sum256([]byte(vc))
+		n += "-" + hex.EncodeToString(sum[:4])
 	}
 	return n + ".json"
 }

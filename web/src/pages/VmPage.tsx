@@ -1,7 +1,8 @@
+import { smooth } from "../base";
 import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { arrayLabel, bytes, enc, issueText, latState, ms, platformName, ratio, refLink, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
+import { arrayLabel, bytes, enc, issueText, latState, ms, platformName, ratio, refLink, refName, type HopHealth, type Measure, type VMDetail, type VolumeHealth } from "../api";
 import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { LatencyChart } from "../components/LatencyChart";
@@ -11,6 +12,10 @@ import "./vm.css";
 import { PathChanges, usePathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { has, usePresent } from "../components/present";
+import { TeamNotes, notesQuery } from "../components/TeamNotes";
+import { LiveChecks, type LiveItem } from "../components/LiveCheck";
+import type { Diagnosis as DiagnosisData, DiagItem } from "../api";
 
 const VM_PURPOSE = "One VM: is it slow, why, and the SAN path to each of its disks.";
 
@@ -25,6 +30,7 @@ export function VmPage() {
   const [sp, setSp] = useSearchParams();
   const q = useQuery(vmQ(vc, name));
   const hq = useQuery({ ...hopsQ(vc, name), refetchInterval: 60_000 });
+  const noAria = !has(usePresent(), ["Aria"]);
   const dg = useDiagnosis(vc, name);
   const chg = usePathChanges(`vm:${vc}/${name}`);
   // The page renders from deferred copies of the VM and its hop health: when either lands, React draws the
@@ -80,6 +86,8 @@ export function VmPage() {
     : vmSt === "crit" ? { cls: "", text: "Slow" }
       : pathBad ? { cls: dg.data && !dg.data.VM.Slow ? "warn" : "", text: (d.Issues ?? []).some((i) => i.Kind === "single_fabric") || fabrics.length === 1 ? "One fabric only" : "Path problem" }
         : all.problems.length ? { cls: "warn", text: `${all.problems.length} to look at` }
+          // No Aria latency (VM not in Aria, renamed, its vCenter not mapped): never "Healthy".
+          : hops?.Write.Now == null && hops?.Read?.Now == null ? { cls: "pending", text: noAria ? "No latency: no Aria" : "No latency yet" }
           : { cls: "ok", text: "Healthy" };
   const rdms = disks.filter((x) => x.via === "rdm");
   const ds = disks.find((x) => x.via === "datastore");
@@ -118,14 +126,14 @@ export function VmPage() {
       <div className="vstats" aria-label="At a glance">
         <Stat label="Write latency" m={hops?.Write} hops={hops} pending={hq.isPending} />
         <Stat label="Read latency" m={hops?.Read ?? (hops ? { Now: hops.ReadNow, Normal: null } : undefined)} hops={hops} pending={hq.isPending} />
-        <div className="vstat"><small>IOPS</small>{hq.isPending ? <Skel /> : <b>{hops?.IOPSNow != null ? Math.round(hops.IOPSNow).toLocaleString("en-US") : "–"}</b>}<span>{hq.isPending ? "\u00a0" : hops?.IOPSNow != null ? "reads and writes" : hops ? "no Aria samples" : "needs metrics"}</span></div>
-        <a className="vstat" href="#path-h" onClick={(e) => { e.preventDefault(); set("view", "disks"); document.getElementById("path-h")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>
-          <small>Storage</small><b className={plats.length > 1 ? "two" : undefined}>{plats.join(" + ") || "–"}</b>
+        <div className="vstat"><small>IOPS</small>{hq.isPending ? <Skel /> : <b>{hops?.IOPSNow != null ? Math.round(hops.IOPSNow).toLocaleString("en-US") : "–"}</b>}<span>{hq.isPending ? "\u00a0" : hops?.IOPSNow != null ? "reads and writes" : noAria ? "no Aria configured" : hops ? "no Aria samples" : "needs metrics"}</span></div>
+        <a className="vstat" href="#path-h" onClick={(e) => { e.preventDefault(); set("view", "disks"); document.getElementById("path-h")?.scrollIntoView({ behavior: smooth(), block: "start" }); }}>
+          <small>Storage</small><b className={plats.length > 1 ? "two" : undefined} title={plats.length > 1 ? plats.join(" + ") : undefined}>{plats.length > 2 ? `${plats.length} platforms` : plats.join(" + ") || "–"}</b>
           <span>{ds ? "datastore" : "no datastore"}{rdms.length ? ` + ${rdms.length} RDM${rdms.length > 1 ? "s" : ""}` : ""}</span>
         </a>
         <div className={`vstat${pathBad && hbas.size ? " crit" : ""}`}>
           <small>Paths</small>
-          {hbas.size ? <><b>{upHBAs.size} of {hbas.size} HBAs</b><span>{noSwitches ? "switches not polled" : fabrics.length === 2 ? "fabric A + B" : fabrics.length === 1 ? `fabric ${fabrics[0]} only` : "no fabric"}{disks.some((x) => x.ip) ? ", SDC over IP" : ""}</span></>
+          {hbas.size ? <><b>{upHBAs.size} of {hbas.size} HBAs</b><span>{noSwitches ? "switches not polled" : fabrics.length === 2 ? "fabric A + B" : fabrics.length === 1 ? `fabric ${fabrics[0]} only` : "no fabric"}{disks.some((x) => x.ip) ? " + SDC" : ""}</span></>
             : <><b>{disks.some((x) => x.ip) ? "SDC over IP" : "none"}</b><span>{disks.some((x) => x.ip) ? "PowerFlex, no FC HBA" : "no path in inventory"}</span></>}
         </div>
       </div>
@@ -138,6 +146,7 @@ export function VmPage() {
       )}
 
       <Diagnosis vc={vc} name={name} risk={risk} />
+      {dg.data && <DiagBrain d={dg.data} host={d.Host} />}
 
       {/* When it started, right under why: the chart answers "since when" before the path details. */}
       <section className="pn vmp" aria-labelledby="lat-h">
@@ -224,6 +233,7 @@ function useSmoothSwap(key: string) {
 
 /** One number at the top: now, and how it compares with its 4-week normal. */
 function Stat({ label, m, hops, pending }: { label: string; m?: Measure; hops?: HopHealth; pending?: boolean }) {
+  const noAria = !has(usePresent(), ["Aria"]);
   if (pending) return <div className="vstat"><small>{label}</small><Skel /><span>{"\u00a0"}</span></div>;
   const st = latState(m?.Now, m?.Normal, hops?.SlowMs, hops?.SlowRatio);
   const x = m?.Now != null && m.Normal ? m.Now / m.Normal : null;
@@ -231,7 +241,7 @@ function Stat({ label, m, hops, pending }: { label: string; m?: Measure; hops?: 
     <div className={`vstat ${st === "crit" ? "crit" : st === "warn" ? "warn" : ""}`}>
       <small>{label}</small>
       <b>{ms(m?.Now)}</b>
-      <span>{m?.Normal != null ? `normal ${ms(m.Normal)}${x != null && x >= 1.5 ? `, ${ratio(x)}` : ""}` : hops ? "no normal yet" : "needs metrics"}</span>
+      <span>{m?.Normal != null ? `normal ${ms(m.Normal)}${x != null && x >= 1.5 ? `, ${ratio(x)}` : ""}` : noAria ? "no Aria configured" : hops ? "no normal yet" : "needs metrics"}</span>
     </div>
   );
 }
@@ -287,8 +297,9 @@ function brief(p: Problem): string {
   return shortWWN(briefLong(p));
 }
 
-/** WWNs as their last two bytes ("HBA …6e:10"), as in the verdict above; the full WWN stays in the row's tooltip. */
-const shortWWN = (s: string) => s.replace(/\b(?:[0-9a-f]{2}:){6}([0-9a-f]{2}:[0-9a-f]{2})\b/gi, "…$1");
+/** WWNs as their last three bytes ("HBA …0b:6e:10"), as on the path's HBA cards: UCS pools give a host's fabric A and B
+ *  HBAs the same last two bytes (…0a:00:1f and …0b:00:1f), so two bytes would name both. The full WWN stays in the tooltip. */
+export const shortWWN = (s: string) => s.replace(/\b(?:[0-9a-f]{2}:){5}((?:[0-9a-f]{2}:){2}[0-9a-f]{2})\b/gi, "…$1");
 
 function briefLong(p: Problem): string {
   const t = p.text.replace(/\.$/, "");
@@ -529,7 +540,7 @@ function More({ d, disks, tab, onTab }: { d: VMDetail; disks: Disk[]; tab: strin
           <p><b>{d.Datastore}</b>{d.DatastoreCluster ? ` in ${d.DatastoreCluster}` : ""}{d.DatastoreSize ? `, ${bytes(d.DatastoreSize)}` : ""}. {shared.length === 0 ? "No other VM uses it." : `${shared.length} other VM${shared.length > 1 ? "s" : ""} use it:`}</p>
           {shared.length > 0 && (
             <div>
-              {shared.slice(0, 40).map((r) => <Link key={r} className="chip" to={refLink("vm", r)}>{r.split("/")[1]}</Link>)}
+              {shared.slice(0, 40).map((r) => <Link key={r} className="chip" to={refLink("vm", r)}>{refName(r)}</Link>)}
               {shared.length > 40 && <span className="note"> and {shared.length - 40} more</span>}
             </div>
           )}
@@ -562,4 +573,36 @@ function pathReport(d: VMDetail, disks: Disk[], problems: Problem[]): string {
   for (const p of problems) lines.push(`${p.n}. ${p.state === "crit" ? "Critical" : "Warning"}: ${p.title} ${p.text}`);
   if (problems.length === 0) lines.push("none");
   return lines.join("\n");
+}
+
+const badFirst = (a: DiagItem, b: DiagItem) => Number(a.Status === "ok" || a.Status === "nodata") - Number(b.Status === "ok" || b.Status === "nodata");
+
+/** Under the diagnosis: the team's notes on this cause, and live checks of its storage group and slowest switch port. */
+function DiagBrain({ d, host }: { d: DiagnosisData; host: string }) {
+  const v = d.Verdict;
+  const notable = d.Hops.filter((h) => h.Status === "cause" || h.Status === "suspect");
+  const names = notable.flatMap((h) => (h.Items ?? []).filter((i) => i.Status === "bad" || i.Status === "warn").slice(0, 3).flatMap((i) => [i.Name, groupArray(i)]));
+  const off = v.State === "cause" || notable.length > 0;
+  const q = off ? notesQuery([v.Title, v.Case, causeLabel(v.Layer), host, ...names]) : "";
+  // The storage group on the path: the worst one the diagnosis lists.
+  const g = [...(d.Hops.find((h) => h.Key === "group")?.Items ?? [])].sort(badFirst)[0];
+  const ga = g ? groupArray(g) : "";
+  // A switch port only when a fabric step is off: the worst port of it.
+  const sp = notable.filter((h) => h.Key === "host-port" || h.Key === "array-port").flatMap((h) => [...(h.Items ?? [])].sort(badFirst))[0];
+  const cut = sp ? sp.Name.lastIndexOf(" ") : -1;
+  const items: LiveItem[] = [];
+  if (g && ga) items.push({ key: "sg", kind: "sg", params: { Name: g.Name, Array: ga }, what: `storage group ${g.Name}` });
+  if (sp && cut > 0) items.push({ key: "sp", kind: "switch_port", params: { Switch: sp.Name.slice(0, cut), Interface: sp.Name.slice(cut + 1) }, what: `switch port ${sp.Name}` });
+  return (
+    <>
+      {q && <TeamNotes q={q} />}
+      {off && items.length > 0 && <LiveChecks items={items} />}
+    </>
+  );
+}
+
+/** The array of a storage group item: its link is /luns?group=<array>/<group>. */
+function groupArray(i: DiagItem): string {
+  const m = /[?&]group=([^/&]+)\//.exec(i.Link ?? "");
+  return m ? decodeURIComponent(m[1]) : "";
 }

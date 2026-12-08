@@ -200,12 +200,17 @@ accepts pushed samples only with `--web.enable-remote-write-receiver`, and old s
 inside its `out_of_order_time_window`. A scrape would lose the source timestamps and the refills. A Prometheus you
 already run can still read SANset's data: point Grafana at VictoriaMetrics (it speaks PromQL), or federate from it.
 
-**Harvest.** Leave `harvest.pollers` empty, so the chart starts no poller. SANset reads Harvest's metrics
-(`lun_*`, `volume_*`, `aggr_space_*`, `qos_detail_*`) from the same VictoriaMetrics, by their
-usual names and labels. Then either:
-- your Harvest already lands in the VictoriaMetrics SANset reads: nothing more to set; or
-- it does not: list its Prometheus exporter ports and SANset's vmagent scrapes them (plain GET `/metrics`, it never
-  talks to ONTAP):
+**Harvest.** Leave `harvest.pollers` empty, so the chart starts no poller. By default SANset reads Harvest's
+metrics (`lun_*`, `volume_*`, `aggr_space_*`, `qos_detail_*`) from **Harvest's own database**, read only, never
+from where SANset writes. Give its query URL (or set it later on Settings > Metrics database):
+  ```yaml
+  harvest:
+    external:
+      url: http://harvest-vm.corp.local:8428   # Prometheus or VictoriaMetrics base, no /api/v1
+      # username: sanset / passwordKey: harvest-db-pw / bearerTokenKey / caFile / insecureSkipVerify
+  ```
+Or, instead, list its Prometheus exporter ports and SANset's vmagent scrapes them into SANset's database (plain
+GET `/metrics`, it never talks to ONTAP; SANset then reads Harvest there):
   ```yaml
   harvest:
     external:

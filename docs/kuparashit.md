@@ -44,7 +44,22 @@ Guards. Nothing is written, old files stay, and a problem is counted
 
 - any of the three downloads fails, does not parse, or is empty;
 - the fewest vCenters in any download is half or less of last time
-  (believed after 3 fetches in a row).
+  (believed after 3 fetches in a row);
+- a download announces more items or pages than it holds (`total`,
+  `total_pages`, a `nextPageToken` or cursor): a first page is never taken
+  for the whole estate.
+
+Paging: a next link (`next`, `nextLink`, `@odata.nextLink`, `next_page_url`,
+`links.next` or `links.next.href`) is followed to the last page, only on
+the source's own host and under its URL (the token goes nowhere else). A
+refused token (401/403) is asked again once after 2 s, so a token file
+rotated between two pages does not fail the fetch.
+
+Text: a UTF-8 byte order mark and UTF-16 (PowerShell 5 `Out-File`) are read,
+in the API and in folder files; names keep their Hebrew. A vCenter spelled
+with other case in another download is one vCenter. NAAs with `:` or `-`
+between the bytes, or `0x`, are read as the same NAA. A vCenter name that
+is not plain `A-Z a-z 0-9 . _ -` gets a short hash in its file name.
 
 A vCenter missing from the downloads keeps its file for 3 fetches, then the
 file is removed. Inside a file, the Loader's own guards still apply (a file
@@ -71,6 +86,19 @@ Item fields as in the export files: esx `pwwns, luns, cluster, fi`; vm
 `hostname, datastore, naas`; ds `naa, size, cluster`.
 An unknown shape fails with the top-level keys it saw.
 
+### A VM's datastores (roadmap #19)
+
+A VM's datastore may come as one name or as a list. Key forms accepted:
+`datastore: "ds1"` (home), `datastore: ["ds1", "ds2"]` (home first),
+`datastores: [...]`, `ds: [...]` and `disks: [{"datastore": ...}]`.
+These key names are guesses until the site probe. Every listed datastore gets VM paths.
+The home datastore is the first one (`vms.datastore_id`; `vm_datastores.home = 1`).
+
+Per vCenter: when no VM lists more than one datastore, the export names one per VM.
+Then a VM with only a second disk on a datastore is missing. The device page and the
+delete check say "VMs homed here: N. VMs with only a second disk here are not in the
+export: check first." Never safe.
+
 ## Check on site
 
 `sanset probe -config site.yaml -source kuparashit-api -capture /tmp/sanset-kup`:
@@ -84,5 +112,7 @@ Assumptions to confirm:
 4. Item fields have today's names (pwwns, luns, cluster, fi, hostname, datastore, naas, naa, size).
 5. `size` is bytes.
 6. VM names are unique per vCenter (shape c needs names unique across all vCenters).
-7. Each download is complete in one answer (no paging).
+7. Each download is complete in one answer, or pages with a next link (see Paging).
 8. A download of all vCenters answers in under 2 minutes to the first byte.
+9. Does a VM row list every datastore of the VM, and under which key? The probe note
+   `vm datastore keys` counts VMs per key form and VMs with more than one.

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, arrayLabel, enc, type Freshness, type SourceAge } from "../api";
+import { api, arrayLabel, enc, srcName, type Freshness, type SourceAge } from "../api";
 
 /** One cached /api/freshness answer, polled every minute by the layout and any page that shows a note. */
 export function useFreshness() {
@@ -38,10 +38,10 @@ function line(s: SourceAge, objs: string[]): { text: string; detail: string } {
     : s.Type === "powerflex" ? (many(objs.length, `PowerFlex ${objs[0]}`, "PowerFlex systems") || "PowerFlex")
       : s.Type === "mds" ? `Switch ${s.Name}`
         : s.Type === "aria" ? `VM latency and IOPS${objs.length === 1 ? ` in ${objs[0]}` : objs.length > 1 ? ` in ${objs.length} vCenters` : ""}`
-          : s.Type === "openshift" ? `OpenShift ${s.Name}` : `${s.Label} ${s.Name}`;
-  const own = s.Type === "mds" || s.Type === "openshift" ? "" : ` (${s.Name})`;
+          : s.Type === "openshift" ? `OpenShift ${s.Name}` : `${s.Label} ${srcName(s.Name)}`;
+  const own = s.Type === "mds" || s.Type === "openshift" ? "" : ` (${srcName(s.Name)})`;
   const list = objs.length > 1 ? `${objs.map(arrayLabel).join(", ")}. ` : "";
-  const when = s.LastSuccess ? `${s.Label} ${s.Name} last answered ${hhmm(s.LastSuccess)}` : `${s.Label} ${s.Name} has not answered yet`;
+  const when = s.LastSuccess ? `${s.Label} ${srcName(s.Name)} last answered ${hhmm(s.LastSuccess)}` : `${s.Label} ${srcName(s.Name)} has not answered yet`;
   return { text: `${subj}, numbers ${ageText(s.AgeSeconds ?? 0)} old${own}`, detail: `${list}${when}` };
 }
 

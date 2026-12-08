@@ -8,9 +8,9 @@ import { PagedTable, rowStat, useFillTop, useWide } from "../components/PagedTab
 import { FilterInput } from "../components/FilterInput";
 import { loadStats, StatIOPS, StatLine, StatRead, StatWrite } from "../components/Stats";
 import { Causes, causeName } from "../components/Causes";
-import { AppSelect } from "../components/AppSelect";
 import { Failed } from "../components/Status";
 import { Purpose } from "../components/Purpose";
+import { has } from "../components/present";
 import { href } from "../base";
 import "./vm.css";
 
@@ -26,8 +26,8 @@ const vmStatKey = (v: { VC: string; Name: string }) => `${v.VC}/${v.Name}`;
 const vmStatRef = (v: VMRow) => ["vm", vmStatKey(v)] as const;
 
 const vmColumns = [
-  vmCol.accessor("Name", { id: "name", header: "VM and app", size: 150, cell: (c) => (
-    <span><a href={href(`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a>{c.row.original.App && <a className="sub" href={href(`/apps${qs({ q: c.row.original.App })}`)}>{c.row.original.App}</a>}</span>
+  vmCol.accessor("Name", { id: "name", header: "VM", size: 150, cell: (c) => (
+    <span><a href={href(`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a></span>
   ) }),
   vmCol.accessor("Cluster", { id: "cluster", header: "Cluster and host", size: 135, cell: (c) => (
     <span>{c.getValue() || <span className="muted">no host</span>}<a className="sub" href={href(`/hosts/${enc(c.row.original.VC)}/${enc(c.row.original.Host)}`)}>{c.row.original.Host}</a></span>
@@ -46,6 +46,16 @@ const vmColumns = [
 ] as never[];
 // Under 1280 px: no Read latency or vCenter column (the cluster filter names the vCenter).
 const vmNarrow = vmColumns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "vc");
+// No Aria: no latency or IOPS columns (they would all read "not known").
+// No switch or UCS: no Fabrics column (every row would read "not known").
+const ariaCols = ["lat", "rlat", "spark", "iops"];
+const colKey = (c: { id?: string; accessorKey?: string }) => c.id ?? c.accessorKey ?? "";
+const colSets = new Map<string, typeof vmColumns>();
+const vmCols = (wide: boolean, aria: boolean, fabric: boolean) => {
+  const k = `${wide}${aria}${fabric}`;
+  if (!colSets.has(k)) colSets.set(k, (wide ? vmColumns : vmNarrow).filter((c) => (aria || !ariaCols.includes(colKey(c))) && (fabric || colKey(c) !== "Fabrics")));
+  return colSets.get(k)!;
+};
 
 const hostCol = createColumnHelper<HostRow>();
 const hostColumns = [
@@ -115,8 +125,10 @@ export function VmList() {
   const show = sp.get("slow") === "1" ? "slow" : sp.get("problems") === "1" ? "problems" : "";
   // One cause from "Slow VMs by cause": the slow list keeps only its VMs.
   const cause = show === "slow" ? sp.get("cause") ?? "" : "";
-  const f = { q, vc: sp.get("vc") ?? "", cluster: sp.get("cluster") ?? "", host: sp.get("host") ?? "", rdm: sp.get("rdm") === "1", problems: show === "problems", app: sp.get("app") ?? "" };
-  const sort = sp.get("sort") ?? (view === "vms" ? "-lat" : "name");
+  const f = { q, vc: sp.get("vc") ?? "", cluster: sp.get("cluster") ?? "", host: sp.get("host") ?? "", rdm: sp.get("rdm") === "1", problems: show === "problems" };
+  const pr = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) }).data?.Present;
+  const aria = has(pr, ["Aria"]), mds = has(pr, ["MDS"]);
+  const sort = sp.get("sort") ?? (view === "vms" && aria ? "-lat" : "name");
   const vmUrl = useMemo(() => (offset: number, limit: number) => `/api/vms${qs({ ...f, sort, offset, limit })}`, [JSON.stringify(f), sort]);
   const hostUrl = useMemo(() => (offset: number, limit: number) => `/api/hosts${qs({ q: f.q, vc: f.vc, cluster: f.cluster, sort, offset, limit })}`, [JSON.stringify(f), sort]);
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
@@ -153,14 +165,14 @@ export function VmList() {
   const tab = (hosts: boolean) => {
     const n = new URLSearchParams();
     if (hosts) n.set("view", "hosts");
-    for (const k of ["q", "vc", "cluster", "app"]) { const v = sp.get(k); if (v) n.set(k, v); }
+    for (const k of ["q", "vc", "cluster"]) { const v = sp.get(k); if (v) n.set(k, v); }
     setSp(n);
   };
   const clear = () => setSp(new URLSearchParams(sp.get("sort") ? { sort: sp.get("sort")! } : {}), { replace: true });
-  const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show || f.app);
+  const active = !!(q || f.vc || f.cluster || f.host || f.rdm || show);
   const causeRow = cause ? (est.data?.Causes ?? []).find((c) => c.Key === cause) : undefined;
   const causeLabel = causeRow ? causeName(causeRow).join(", ") : cause;
-  const sorts = view === "vms" ? vmSorts : hostSorts;
+  const sorts = view === "vms" ? vmSorts.filter(([k]) => (aria || !["-lat", "-rlat", "-iops"].includes(k)) && (k !== "fabrics" || mds || has(pr, ["UCS"]))) : hostSorts;
   // A column header can sort the other way round than the select offers: name it, never a wrong label.
   const sortExact = sorts.some(([k]) => k === sort);
   const sortFlip = sorts.find(([k]) => k.replace(/^-/, "") === sort.replace(/^-/, ""))?.[1].split(",")[0];
@@ -177,16 +189,16 @@ export function VmList() {
 
       {view === "vms" && (
         <nav className="vml-kpis" aria-label="At a glance">
-          {kpi(slowQ.data?.SlowTotal ?? est.data?.SlowTotal, "VMs slow now", kpiTo("slow"), "crit", "List the slow VMs", show === "slow")}
-          {kpi(iss.single_fabric, "VMs on one fabric", kpiTo("problems", "fabric"), "warn", "List VMs with path problems: one fabric only, or blind paths", tileOn("problems", "fabric"))}
-          {kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs down or not zoned", "/fabric", "warn", "HBAs not logged in to a switch, or in no zone. Opens Fabrics and zones")}
-          {kpi(iss.path_host_blind, "Paths the host can't see", kpiTo("problems", "blind"), "crit", "List VMs with path problems: the LUN is zoned and masked, but the host does not see it", tileOn("problems", "blind"))}
+          {aria && kpi(slowQ.data?.SlowTotal ?? est.data?.SlowTotal, "VMs slow now", kpiTo("slow"), "crit", "List the slow VMs", show === "slow")}
+          {mds && kpi(iss.single_fabric, "VMs on one fabric", kpiTo("problems", "fabric"), "warn", "List VMs with path problems: one fabric only, or blind paths", tileOn("problems", "fabric"))}
+          {mds && kpi(s ? (iss.hba_not_logged_in ?? 0) + (iss.hba_not_zoned ?? 0) : undefined, "HBAs down or unzoned", "/fabric", "warn", "HBAs not logged in to a switch, or in no zone. Opens Fabrics and zones")}
+          {mds && kpi(iss.path_host_blind, "Paths the host can't see", kpiTo("problems", "blind"), "crit", "List VMs with path problems: the LUN is zoned and masked, but the host does not see it", tileOn("problems", "blind"))}
         </nav>
       )}
-      {view === "vms" && est.data && <Causes e={est.data} limit={3} />}
+      {view === "vms" && aria && est.data && <Causes e={est.data} limit={3} />}
       {/* While the estate loads, hold the causes panel's place (its usual three rows), so the filters and table
           do not drop by ~180 px when it arrives (CLS 0.07 on a narrow window). */}
-      {view === "vms" && est.isPending && (
+      {view === "vms" && aria && est.isPending && (
         <section className="pn vml-causes" aria-hidden="true">
           <div className="ph"><h2><span className="skel" style={{ width: 170, height: 24 }} /></h2></div>
           <ol className="vml-clist">
@@ -207,7 +219,6 @@ export function VmList() {
           {clusterOpts}
           {f.cluster && !(clusters.data ?? []).some((c) => c.Name === f.cluster && c.VC === f.vc) && <option value={`${f.vc}|${f.cluster}`}>{f.cluster}</option>}
         </select>
-        {view === "vms" && <AppSelect value={f.app} onChange={(v) => set("app", v)} count={(a) => a.VMs} />}
         {!(view === "vms" && show === "slow") && (
           <select className="sel sort pt-sortsel" aria-label="Sort by" value={sort} onChange={(e) => set("sort", e.target.value)}>
             {sorts.map(([k, label]) => <option key={k} value={k}>Sort: {label}</option>)}
@@ -218,7 +229,7 @@ export function VmList() {
           <div className="seg" role="group" aria-label="Show only">
             {/* Counts are in the strip above; the buttons stay short. */}
             <button type="button" aria-pressed={show === ""} onClick={() => update({ slow: "", problems: "", cause: "", tile: "" })}>All</button>
-            <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "", cause: "", tile: "" })}>Slow now</button>
+            {aria && <button type="button" aria-pressed={show === "slow"} onClick={() => update({ slow: "1", problems: "", cause: "", tile: "" })}>Slow now</button>}
             <button type="button" aria-pressed={show === "problems"} onClick={() => update({ problems: "1", slow: "", cause: "", tile: "" })}>Path problems</button>
           </div>
         )}
@@ -229,17 +240,17 @@ export function VmList() {
       </section>
 
       <section className="pn pb vml-table st-1l">
-        {view === "vms" && show === "slow" ? <SlowTable wide={isWide} est={est.data} q={q} vc={f.vc} cluster={f.cluster} cause={cause} app={f.app} onClear={active ? clear : undefined} /> : view === "vms" ? (
+        {view === "vms" && show === "slow" ? <SlowTable wide={isWide} est={est.data} q={q} vc={f.vc} cluster={f.cluster} cause={cause} onClear={active ? clear : undefined} /> : view === "vms" ? (
           <PagedTable<VMRow>
             key="vms"
             queryKey={["vms", f, sort]}
             url={vmUrl}
-            columns={isWide ? vmColumns : vmNarrow}
+            columns={vmCols(isWide, aria, mds || has(pr, ["UCS"]))}
             sort={sort}
             onSort={(s) => set("sort", s)}
             sortable={{ name: "name", vc: "vc", cluster: "cluster", datastore: "datastore", lat: "-lat", rlat: "-rlat", iops: "-iops", RDMs: "-rdms", Fabrics: "fabrics" }}
             label="VMs"
-            note="Latency and IOPS: Aria, 15-minute average"
+            note={aria ? "Latency and IOPS: Aria, 15-minute average" : "No Aria configured: no VM latency or IOPS."}
             onClear={active ? clear : undefined}
             rowHeight={46}
             fit
@@ -271,12 +282,12 @@ type SlowKey = "now" | "normal" | "ratio" | "name";
 
 // The slow VMs, filtered and sorted by the API (/api/estate/slow?q=&sort=...): the page only draws them.
 // Causes come with the estate, later; their names are joined here (38 causes, 200 VMs at most).
-function SlowTable({ wide, est, q, vc, cluster, cause, app, onClear }: { wide: boolean; est?: Estate; q: string; vc: string; cluster: string; cause: string; app: string; onClear?: () => void }) {
+function SlowTable({ wide, est, q, vc, cluster, cause, onClear }: { wide: boolean; est?: Estate; q: string; vc: string; cluster: string; cause: string; onClear?: () => void }) {
   const [sk, setSk] = useState<SlowKey>("now");
   const [desc, setDesc] = useState(true);
   const box = useRef<HTMLDivElement>(null);
   const top = useFillTop(box);
-  const sq = useQuery(slowListFilteredQ({ q, vc, cluster, app, cause, sort: sk, desc }) as ReturnType<typeof slowListQ>);
+  const sq = useQuery(slowListFilteredQ({ q, vc, cluster, cause, sort: sk, desc }) as ReturnType<typeof slowListQ>);
   const e = sq.data;
   const rows = e?.Slow ?? [];
   // The 24 h lines of every listed VM: one call, not one per row.
@@ -306,6 +317,7 @@ function SlowTable({ wide, est, q, vc, cluster, cause, app, onClear }: { wide: b
   return (
     <div>
       <p className="note pt-count">{num(e.SlowTotal)} slow VMs: write ≥ {e.SlowMs} ms and ≥ ×{e.SlowRatio} their 4-week normal{e.SlowTotal > listed ? ` · slowest ${num(listed)} shown` : ""}{rows.length !== listed ? ` · ${num(rows.length)} match` : ""}
+        {!!e.SlowOutside && <span className="warn" title="Aria reports them, but no vCenter export has a VM of that vCenter and name (an export not read, or a name written otherwise)"> · {num(e.SlowOutside)} more in Aria only</span>}
         {(e.VMsAsOf || e.VMsUnknown) && <span className="warn"> · {e.StaleVCs?.length ? `${e.StaleVCs.join(", ")}: ` : ""}{e.VMsUnknown ? "not known" : `as of ${fmtTime(e.VMsAsOf!)}`}, Aria down</span>}
         {sq.isPlaceholderData && <span className="pt-upd">updating…</span>}</p>
       <div ref={box} className={`scroll pt-box${sq.isPlaceholderData ? " pt-busy" : ""}`} tabIndex={0} aria-label="Slow VMs table" style={{ maxHeight: `max(360px, calc(100dvh - ${top}px - 16px))` }}>
@@ -313,13 +325,13 @@ function SlowTable({ wide, est, q, vc, cluster, cause, app, onClear }: { wide: b
             (there the Normal column gives way; ×normal still says how far off it is). */}
         <table className="fixed" style={{ minWidth: wide ? 880 : 700 }}>
           <colgroup>{(wide ? [15, 13, 11, 9, 9, 11, 18, 14] : [17, 15, 13, 10, 12, 19, 14]).map((w, i) => <col key={i} style={{ width: `${w}%` }} />)}</colgroup>
-          <thead><tr>{th("name", "VM and app", false)}<th>Cluster and host</th>{th("now", "Write latency")}{wide && th("normal", "Normal")}{th("ratio", "×normal")}<th>Last 24 h</th><th>Cause</th><th>Fabrics</th></tr></thead>
+          <thead><tr>{th("name", "VM", false)}<th>Cluster and host</th>{th("now", "Write latency")}{wide && th("normal", "Normal")}{th("ratio", "×normal")}<th>Last 24 h</th><th>Cause</th><th>Fabrics</th></tr></thead>
           <tbody>
             {rows.map((v, i) => {
               const c = causes.get(v.Cause || causeOf.get(`${v.VC}/${v.Name}`) || "");
               return (
                 <tr key={`${v.VC}/${v.Name}`} className={i === 0 && sk === "now" && desc ? "hot" : undefined}>
-                  <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}><b>{v.Name}</b></Link>{v.App && <Link className="sub" to={`/apps${qs({ q: v.App })}`}>{v.App}</Link>}</td>
+                  <td><Link to={`/vms/${enc(v.VC)}/${enc(v.Name)}`}><b>{v.Name}</b></Link></td>
                   <td>{v.Cluster}<Link className="sub" to={`/hosts/${enc(v.VC)}/${enc(v.Host)}`}>{v.Host}</Link></td>
                   <td className="n crit">{ms(v.Now)}</td>
                   {wide && <td className="n">{ms(v.Normal)}</td>}

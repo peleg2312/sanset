@@ -38,7 +38,7 @@ type authIn struct {
 
 func toAuthView(a config.Auth) authView {
 	v := authView{AuthOverlay: config.AuthOverlay{LDAPURLs: a.LDAPURLs, Domain: a.Domain, Group: a.Group, AdminGroup: a.AdminGroup,
-		BaseDN: a.BaseDN, StartTLS: a.StartTLS, CAFile: a.CAFile}, On: a.Enabled()}
+		BaseDN: a.BaseDN, StartTLS: a.StartTLS, CAFile: a.CAFile, Insecure: a.InsecureSkipVerify, Plain: a.AllowPlainLDAP}, On: a.Enabled()}
 	if v.LDAPURLs == nil {
 		v.LDAPURLs = []string{}
 	}
@@ -48,7 +48,7 @@ func toAuthView(a config.Auth) authView {
 // normAuth cleans the fields and says what changed ("" = nothing).
 func normAuth(in config.AuthOverlay, before config.Auth) (config.AuthOverlay, string, error) {
 	out := config.AuthOverlay{Domain: strings.TrimSpace(in.Domain), Group: strings.TrimSpace(in.Group), AdminGroup: strings.TrimSpace(in.AdminGroup),
-		BaseDN: strings.TrimSpace(in.BaseDN), StartTLS: in.StartTLS, CAFile: strings.TrimSpace(in.CAFile)}
+		BaseDN: strings.TrimSpace(in.BaseDN), StartTLS: in.StartTLS, CAFile: strings.TrimSpace(in.CAFile), Insecure: in.Insecure, Plain: in.Plain}
 	for _, u := range in.LDAPURLs {
 		if u = strings.TrimRight(strings.TrimSpace(u), "/"); u != "" {
 			out.LDAPURLs = append(out.LDAPURLs, u)
@@ -65,7 +65,8 @@ func normAuth(in config.AuthOverlay, before config.Auth) (config.AuthOverlay, st
 		return out, "", errors.New("sign-in: admin group is required, or nobody could change settings")
 	}
 	if slices.Equal(out.LDAPURLs, before.LDAPURLs) && out.Domain == before.Domain && out.Group == before.Group && out.AdminGroup == before.AdminGroup &&
-		out.BaseDN == before.BaseDN && out.StartTLS == before.StartTLS && out.CAFile == before.CAFile {
+		out.BaseDN == before.BaseDN && out.StartTLS == before.StartTLS && out.CAFile == before.CAFile &&
+		out.Insecure == before.InsecureSkipVerify && out.Plain == before.AllowPlainLDAP {
 		return out, "", nil
 	}
 	return out, fmt.Sprintf("Sign-in: %s, group %s, admins %s", strings.Join(out.LDAPURLs, ", "), out.Group, out.AdminGroup), nil

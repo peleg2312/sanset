@@ -56,7 +56,6 @@ const CongestionPage = page(pages.CongestionPage, "CongestionPage");
 const OpticsPage = page(pages.OpticsPage, "OpticsPage");
 const ReplicationPage = page(pages.ReplicationPage, "ReplicationPage");
 const SwitchHealthPage = page(pages.SwitchHealthPage, "SwitchHealthPage");
-const AppsPage = page(pages.AppsPage, "AppsPage");
 const HealthPage = page(pages.HealthPage, "HealthPage");
 const ReportPage = page(pages.ReportPage, "ReportPage");
 
@@ -100,7 +99,6 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="heatmap" element={<HeatmapPage />} />
               <Route path="neighbours" element={<NeighboursPage />} />
               <Route path="capacity" element={<CapacityPage />} />
-              <Route path="apps" element={<AppsPage />} />
               <Route path="report" element={<ReportPage />} />
               <Route path="sources" element={<SourcesPage />} />
               <Route path="reclaim" element={<ReclaimPage />} />

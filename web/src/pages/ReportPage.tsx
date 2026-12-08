@@ -20,7 +20,8 @@ function countText(c: ReportCount) {
 const one: Record<string, string> = { links: "link", ports: "port", pools: "pool", changes: "change", findings: "finding", checks: "check", VMs: "VM", groups: "group", culprits: "culprit", warnings: "warning", pairs: "pair", relationships: "relationship", objects: "object", volumes: "volume" };
 function label(s: string, n = 2) {
   if (words[s]) return words[s];
-  const t = /^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
+  // "Storage groups" reads "storage groups"; brand names (PowerFlex, NetApp) keep their capitals.
+  const t = /^[A-Z][a-z]+\b/.test(s) && !/^[A-Z][a-z]+[A-Z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
   return n === 1 ? t.replace(/\b(links|ports|pools|changes|findings|checks|VMs|groups|culprits|warnings|pairs|relationships|objects|volumes)\b/, (w) => one[w]) : t;
 }
 
@@ -142,7 +143,9 @@ export function ReportPage() {
     ? r.FreshNote
     : r.Stale.length
       ? `${num(r.Stale.length)} of ${num(r.Fresh + r.Stale.length)} sources stale: ${r.Stale.join(", ")}`
-      : r.Fresh ? `All ${num(r.Fresh)} sources fresh` : "No source has reported yet";
+      : r.Unreported?.length
+        ? `${r.Fresh ? `${num(r.Fresh)} sources fresh, ` : ""}${num(r.Unreported.length)} not reported yet: ${r.Unreported.join(", ")}`
+        : r.Fresh ? `All ${num(r.Fresh)} sources fresh` : "No source has reported yet";
   return (
     <div className="dr">
       {head(r.Today ? `last 24 h to ${fmtDateTime(r.To)}` : r.Date)}
@@ -151,12 +154,13 @@ export function ReportPage() {
           <p className="dr-verdict">
             {/* No total here: the header counts problems one way, this list another. The counts below are the answer. */}
             <b className={r.Problems ? "crit" : "ok"}>{r.Problems ? "Open problems" : "Nothing open"}</b>
-            <span className={r.Stale.length ? "dr-stale" : "note"}>{fresh}</span>
+            <span className={r.Stale.length || r.Unreported?.length ? "dr-stale" : "note"}>{fresh}</span>
           </p>
           <Counts cs={r.Headline} />
           {!r.Today && <p className="note">A past day shows slow storage, new check findings and changes. The rest is today only.</p>}
         </section>
         {r.Sections.map((s) => <Section key={s.ID} s={s} />)}
+        {!r.Sections.length && <p className="note">Nothing to report yet: no source that SANset reports on has data. Add vCenters, arrays or switches in Settings, Sources.</p>}
       </article>
       <p className="note dr-foot">
         SANset, read-only. Built {fmtDateTime(r.At)}{r.BuiltAt ? `, topology ${fmtDateTime(r.BuiltAt)}` : ""}. Slow = write latency at least {r.SlowMs} ms and {r.SlowRatio}× its 4-week normal.

@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import "./fabric.css";
 import { Purpose } from "../components/Purpose";
+import { has, usePresent } from "../components/present";
+import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { api, enc, postJSON, type AIStatus, type PlanCheck, type PlanResp } from "../api";
 
 const verdictText: Record<PlanCheck["Verdict"], string> = { safe: "Safe", check: "Check", stop: "Stop", unknown: "Not checked" };
@@ -23,6 +25,17 @@ function targetLabel(k: string, v: string) {
   if (k === "host") return v.split("/").slice(1).join("/");
   if (k === "lun") return v.length > 18 ? v.slice(0, 8) + "…" + v.slice(-6) : v;
   return v;
+}
+
+// Change words the team's runbooks use; only those in the plan go in the team notes search.
+const changeWords = ["maintenance", "reboot", "removal", "remove", "upgrade", "firmware", "replace", "sfp", "migrate", "move", "decommission", "unmask", "zoning", "rebuild"];
+
+/** The objects the check found in the plan, and the change words it uses: at most 300 characters. */
+function planQuery(text: string, r: PlanResp): string {
+  const steps = [...(r.Steps ?? []), ...(r.Together ? [r.Together] : [])];
+  const objs = steps.flatMap((c) => (c.Targets ?? []).map((t) => targetLabel(t.Kind, t.Value)));
+  const low = text.toLowerCase();
+  return notesQuery([...objs, ...changeWords.filter((w) => low.includes(w))], 300);
 }
 
 /** One line per step, for the change ticket. */
@@ -72,10 +85,13 @@ function Row({ c }: { c: PlanCheck }) {
 
 /** Check a change: paste the plan as written, SANset checks every step against the SAN map. */
 export function ChangePage() {
+  const present = usePresent();
   const st = useQuery({ queryKey: ["ai"], queryFn: ({ signal }) => api<AIStatus>("/api/ai", signal), staleTime: Infinity, retry: false });
   const [text, setText] = useState("");
   const [copied, setCopied] = useState(false);
   const check = useMutation({ mutationFn: (t: string) => postJSON<PlanResp>("/api/plan/check", { Text: t }) });
+  // The plan as checked, not as typed since: the notes follow the result on screen.
+  const checked = check.variables ?? "";
   const r = check.data;
   const model = st.data?.Model;
   return (
@@ -99,10 +115,10 @@ export function ChangePage() {
       </section>
       {!r && !check.isPending && (
         <section className="pn fz-what" aria-label="What SANset checks">
-          <div><b>Switch, port, FI, fabric</b><span>VMs that lose every path</span></div>
-          <div><b>Host reboot</b><span>Can the rest of its cluster take its VMs</span></div>
+          {has(present, ["MDS", "UCS"]) && <div><b>Switch, port, FI, fabric</b><span>VMs that lose every path</span></div>}
+          {has(present, ["VMware"]) && <div><b>Host reboot</b><span>Can the rest of its cluster take its VMs</span></div>}
           <div><b>NAA list</b><span>LUNs still in use, or to unmask first</span></div>
-          <div><b>PowerFlex SDS, domain, pool, gateway</b><span>Survivable, check first, lose access or management only; wait for the rebuild between SDSs</span></div>
+          {has(present, ["PowerFlex"]) && <div><b>PowerFlex SDS, domain, pool, gateway</b><span>Survivable, check first, lose access or management only; wait for the rebuild between SDSs</span></div>}
           <div><b>Several network or SDS steps</b><span>VMs cut off only if done in one window</span></div>
           <p className="fz-what-key">
             <span><b className="plan-v plan-v-safe">Safe</b> nothing loses access</span>
@@ -135,6 +151,7 @@ export function ChangePage() {
           </div>
         </section>
       )}
+      {r && <TeamNotes q={planQuery(checked, r)} />}
     </>
   );
 }

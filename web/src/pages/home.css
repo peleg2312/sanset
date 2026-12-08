@@ -12,7 +12,7 @@
 @media (max-width: 1000px) { .hm-grid, .hm-lead { grid-template-columns: minmax(0, 1fr); } }
 .hm-first { border-color: var(--line); box-shadow: 0 1px 2px #1e1b2e0f, 0 4px 14px -6px #1e1b2e1f; }
 .hm-first .ph h2 { font-size: 17px; }
-.hm-first .count.crit { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: 999px; background: #fbe9e3; color: var(--critical); font: 600 12.5px/20px Inter, sans-serif; vertical-align: 2px; }
+.hm-first .count.crit { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: 999px; background: #fbe9e3; color: var(--critical-ink); font: 600 12.5px/20px Inter, sans-serif; vertical-align: 2px; }
 /* Space and topology risks: one panel, two halves split by a hairline. */
 .hm-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .hm-half { display: flex; flex-direction: column; min-width: 0; }
@@ -104,6 +104,16 @@ b.hm-r { color: var(--ink); }
 .hm-arr-t b { font: 600 14px/1.3 Sora, sans-serif; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hm-arr-t em { font-style: normal; font-weight: 700; font-size: 13.5px; font-variant-numeric: tabular-nums; color: var(--warning); }
 .hm-arr.crit .hm-arr-t em { color: var(--critical); }
+.hm-arr-t em { white-space: nowrap; flex: none; }
+/* Five tiles in ~860 px (1180 and 1280 wide screens): a tighter title so "PMAX …0010  FE 96%" is whole. */
+@media (max-width: 1365px) {
+  .hm-arr { padding-left: 9px; padding-right: 9px; }
+  .hm-arr-t { gap: 4px; }
+  .hm-arr-t b { font-size: 13px; }
+  .hm-arr-t em { font-size: 12px; }
+}
+/* 1180-wide screens: every tile is a PowerMax, so the "PMAX " prefix goes (the tooltip and Heatmap keep it). */
+@media (max-width: 1279px) { .hm-pfx { display: none; } }
 .hm-arr-s { font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .hm-arr-bar { display: block; height: 3px; margin-top: 6px; border-radius: 2px; background: var(--line-2); overflow: hidden; }
 .hm-arr-bar > i { display: block; height: 100%; border-radius: 2px; background: #8f86a0; }
@@ -219,12 +229,17 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .br-part ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .br-r a, .br-r > span:first-child { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; color: var(--ink-2); font-size: 13.5px; }
 .br-r a:hover .br-t { color: var(--ink); text-decoration: underline; }
-.br-t { flex: 1; min-width: 0; }
+/* Two lines at most: a change can name hundreds of objects (full text in the tooltip). */
+.br-t { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .br-w { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .br-st { font: 600 11px/18px Inter, sans-serif; padding: 0 6px; border-radius: 999px; text-transform: uppercase; letter-spacing: .03em; }
-.br-st.open { background: #fbe9e3; color: var(--critical); }
+.br-st.open { background: #fbe9e3; color: var(--critical-ink); }
 .br-st.fixed { background: #eef3ea; color: #3d6b2f; }
 .br-r.crit .br-t { color: var(--ink); }
 .br-calm { margin: 0; color: var(--muted); font-size: 13.5px; }
 .br-pad { padding: 10px 16px; }
 .br-more { font-size: 12.5px; }
+/* Ask SANset: the team brain in use (links to Settings > Brain). */
+.ask-brain { align-self: flex-start; display: inline-block; margin-top: 4px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255,255,255,.55); font-size: 12.5px; color: var(--ink-2); text-decoration: none; }
+.ask-brain:hover { border-color: var(--ink); color: var(--ink); }
+.ask-wrap.fresh .ask-brain { align-self: center; }

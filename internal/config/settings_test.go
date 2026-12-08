@@ -132,7 +132,7 @@ func TestCheckOverlaySecrets(t *testing.T) {
 		Auth: Auth{SessionKeyFile: "/etc/sanset/session/session-key"},
 		MCP:  MCP{TokensFile: "/etc/sanset/secrets/mcp-tokens"},
 		AI:   AI{KeyFile: "/etc/sanset/secrets/ai-key"},
-	}, Sources: []Source{{Name: "k", Type: TypeKuparashit, TokenEnv: "KUP_TOKEN"}}}
+	}, Brain: Brain{TokenFile: "/etc/sanset/secrets/brain-token"}, Sources: []Source{{Name: "k", Type: TypeKuparashit, TokenEnv: "KUP_TOKEN"}}}
 	src := func(s Source) *Overlay { return &Overlay{Sources: &[]Source{s}} }
 	m := func(l MetricsLive) *Overlay { return &Overlay{Metrics: &l} }
 	for _, tc := range []struct {
@@ -148,6 +148,7 @@ func TestCheckOverlaySecrets(t *testing.T) {
 		{"kup token env new", src(Source{Name: "k", Type: TypeKuparashit, TokenEnv: "HOME"}), "token_env HOME"},
 		{"metrics key", m(MetricsLive{URL: "http://vm:8428", RemoteAuth: RemoteAuth{Username: "u", PasswordKey: "vm-pass"}}), ""},
 		{"metrics key = AI key", m(MetricsLive{URL: "http://evil:8428", RemoteAuth: RemoteAuth{BearerTokenKey: "ai-key"}}), "holds a SANset secret"},
+		{"metrics key = brain token", m(MetricsLive{URL: "http://evil:8428", RemoteAuth: RemoteAuth{BearerTokenKey: "brain-token"}}), "holds a SANset secret"},
 		{"harvest key = MCP tokens", m(MetricsLive{Harvest: HarvestLive{URL: "http://h:9090", RemoteAuth: RemoteAuth{Username: "u", PasswordKey: "../secrets/mcp-tokens"}}}), "holds a SANset secret"},
 	} {
 		err := CheckOverlay(base, tc.ov)

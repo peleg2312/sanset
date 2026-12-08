@@ -1,8 +1,8 @@
 import { forgetAnswers } from "./persist";
 // Types mirror the Go JSON (field names as in internal/topology).
-export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number; App?: string };
+export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number };
 export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number };
-export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string; App?: string;
+export type LUNRow = { NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string;
   System?: string; Volume?: string }; // NetApp cluster and svm/volume/lun, or PowerFlex system and volume
 export type Target = {
   WWPN: string; Switch: string; SwitchPort: string; Zone: string; Array?: string; FEPort?: string; Vendor?: string;
@@ -26,12 +26,12 @@ export type VMDetail = {
   RDMs: string[] | null; Paths: PathRow[] | null; SharedDatastoreVMs: string[] | null; Issues: Issue[] | null;
 };
 export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number; UCSDomain: string; FISide: string; Profile: string };
-export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; Fabric: HBAHop[] | null; VMNames: string[] | null; Issues: Issue[] | null; UsedLUNs: number; SeenLUNs: number; VMList: { Name: string; Datastore: string; RDMs: number }[] | null };
+export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; Fabric: HBAHop[] | null; VMNames: string[] | null; Issues: Issue[] | null; UsedLUNs: number; SeenLUNs: number; VMList: { Name: string; Datastore: string; RDMs: number; FC?: boolean }[] | null };
 export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[]; Hold?: string[] };
 export type PFVolume = { System: string; Name: string; Pool: string; Type: string; Snapshot: boolean; SDCs: { SDC: string; IP: string; OS: string }[] | null };
 export type PVCRef = { Cluster: string; PV: string; Claim: string; Phase: string; Pods: string[] | null };
 export type PMVolume = { Unisphere: string; Array: string; Device: string; Name: string; SizeBytes: number; StorageGroups: string[] | null };
-export type LUNDetail = LUNRow & { PowerFlex: PFVolume | null; PowerMax: PMVolume | null; NetApp?: NALUN | null; PVCs: PVCRef[] | null; OpenShift: boolean; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; Delete: DeleteCheck };
+export type LUNDetail = LUNRow & { PowerFlex: PFVolume | null; PowerMax: PMVolume | null; NetApp?: NALUN | null; PVCs: PVCRef[] | null; OpenShift: boolean; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; VMCountNote?: string; Delete: DeleteCheck };
 export type PVRow = {
   Cluster: string; PV: string; Claim: string; Namespace: string; StorageClass: string; Driver: string; Phase: string; Backend: string; Linked: boolean;
   Handle: string; SizeBytes: number; Pods: number; PodNames: string; NAA: string; Array: string; Device: string; Group: string; PFSystem: string; PFVolume: string; PFPool: string; ONTAPVolume: string; NASVolume?: string;
@@ -46,7 +46,10 @@ export type Hit = { Kind: string; Ref: string; Name: string; Where?: string; Sys
 export type Summary = {
   Summary: { VCenters: number; Clusters: number; Hosts: number; VMs: number; Datastores: number; LUNs: number; LUNsByKind: Record<string, number>; Issues: Record<string, number>; BuiltAt: string };
   Snapshot: { SHA256: string; Loaded: string };
+  /** Which kinds of source the site has (configured, or in the topology). */
+  Present?: Present;
 };
+export type Present = { VMware: boolean; Aria: boolean; PowerMax: boolean; PowerFlex: boolean; NetApp: boolean; MDS: boolean; UCS: boolean; OpenShift: boolean };
 export type Page<T> = { Rows: T[]; Total: number };
 /** SAN health checks (internal/topology/checks.go, internal/api/checks.go). */
 export type CheckRow = {
@@ -209,14 +212,8 @@ export type Pool = {
 };
 export type GroupCap = {
   Platform: string; Array: string; Group: string; Devices: number; Bytes: number; Used: number | null; Growth: number | null;
-  Owner: string; OwnerBy: string; Owners: number; App?: string;
+  Owner: string; OwnerBy: string; Owners: number;
 };
-/** One application on the Apps page (internal/api/apps.go AppRow). */
-export type AppRow = {
-  App: string; Owner: string; VMs: number; Hosts: number; Datastores: number; LUNs: number; Groups: number; Tagged: number;
-  Bytes: number; Used: number | null; Growth: number | null; UsedOf: number; Slow: number | null;
-};
-export type Apps = { Apps: AppRow[]; None: AppRow; Rules: number; Tags: number; Bytes: number; MetricsErr?: string; SlowCapped?: boolean; Kinds: string[] };
 export type OwnerCap = { Owner: string; By: string; Bytes: number; Used: number | null; Growth: number | null; UsedOf: number; Groups: number; Devices: number };
 export type CapSummary = {
   Bytes: number; Used: number | null; Growth: number | null; UsedOf: number; Owners: number; Groups: number;
@@ -233,6 +230,7 @@ export type Heatmap = { Range: string; Cell: string; Cells: number[]; Rows: Heat
 export type SourceStatus = {
   Name: string; Type: string; URL: string; Interval: string; Status: string; Why: string; LastSuccess: number | null;
   Duration: number | null; Objects: number | null; Calls: number | null; LagSeconds: number | null; Progress: number | null; FailuresHour: number | null; Version: string;
+  MaxSessions: number; MaxCallsPerSecond: number; CallsPerMinute: number | null; BusyHour: number | null;
 };
 export type Sources = { Sources: SourceStatus[]; Metrics: boolean; Error: string };
 /** How old each source's newest numbers are (/api/freshness, docs/freshness.md). */
@@ -283,7 +281,7 @@ export type HopHealth = {
   Write: Measure; Read?: Measure; ReadNow: number | null; PeakNow: number | null; IOPSNow: number | null;
   Groups: GroupHealth[] | null; Volumes?: VolumeHealth[] | null; Ports: PortHealth[] | null; Errors: string[] | null; SlowMs: number; SlowRatio: number;
 };
-export type SlowVM = Measure & { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; Fabrics: number; Cause: string; App?: string };
+export type SlowVM = Measure & { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; Fabrics: number; Cause: string };
 // A root cause on Home: director (busy PowerMax front end), array (several slow groups), group, pool (PowerFlex),
 // aggr (ONTAP aggregate), fabric (slow-drain or busy host ports), host (VMs slow, storage normal),
 // writepend (PowerMax cache near its write-pending limit), srdf (SRDF/S write time; Group is the RDF group).
@@ -296,9 +294,13 @@ export type Cause = Measure & {
 export type ArrayHealth = { Array: string; IOPS: number; Groups: number; SlowGroups: number; Worst: string; WorstNow: number | null; Ratio: number; Busy?: number; Cause?: "director" | "writepend" | "srdf" | "array" | "group" };
 export type Estate = {
   SlowMs: number; SlowRatio: number; Slow: SlowVM[] | null; SlowTotal: number; Causes: Cause[] | null;
+  /** Slow in Aria but not in the vCenter exports (unread export, other name): not in SlowTotal, cannot be listed. */
+  SlowOutside?: number;
   Arrays: ArrayHealth[] | null; Groups: GroupHealth[] | null; Errors: string[] | null; At: string;
   // Causes and Groups are cut on a bad day (300 causes, 2000 groups); these count them all.
   CausesTotal?: number; GroupsTotal?: number; HostSideHosts?: number; HostSideVMs?: number; StorageCauses?: number;
+  // SlowCapped: only the 500 worst VMs were checked against a normal (no stored VM baselines yet): SlowTotal is a floor.
+  SlowCapped?: boolean;
   // Aria down: slow VM numbers are the last known (VMsAsOf) or not known at all.
   // StaleVCs: only these vCenters' VMs (one Aria down); absent means every VM.
   VMsAsOf?: string; VMsUnknown?: boolean; StaleVCs?: string[];
@@ -306,7 +308,7 @@ export type Estate = {
   ArraysAsOf?: Record<string, string>;
 };
 /** /api/estate/slow: the slow VMs without root causes (Cause is empty), fast. */
-export type SlowList = Pick<Estate, "SlowMs" | "SlowRatio" | "Slow" | "SlowTotal" | "VMsAsOf" | "VMsUnknown" | "StaleVCs" | "At"> & {
+export type SlowList = Pick<Estate, "SlowMs" | "SlowRatio" | "Slow" | "SlowTotal" | "SlowOutside" | "VMsAsOf" | "VMsUnknown" | "StaleVCs" | "At"> & {
   Listed?: number; // how many of the slowest are listed before the filters (Slow holds those that match)
 };
 export type VMStat = {
@@ -355,6 +357,22 @@ export const platformName: Record<Platform, string> = { powermax: "PowerMax", po
 export function arrayLabel(a: string): string {
   return /^\d{9,}$/.test(a) ? `PMAX …${a.slice(-4)}` : a;
 }
+
+/** Server sentences name arrays by serial ("PowerMax 000120000020"): the short label, as everywhere else. */
+export function serialsShort(t: string): string {
+  return t.replace(/\b(?:PowerMax )?(\d{9,})\b/g, (_, a: string) => arrayLabel(a));
+}
+
+/** A source's name for people. The collector's topology build reports as a kuparashit source named after its
+ * export folder ("/var/lib/sanset/inventory/kuparashit"): beside the kuparashit API source it reads "topology build". */
+export function srcName(name: string): string {
+  return name.includes("/") ? "topology build" : name;
+}
+
+/** "500" or, when only the worst were checked against a normal, "500+". */
+export function slowCount(e: { SlowTotal: number; SlowCapped?: boolean } | undefined): string {
+  return `${num(e?.SlowTotal ?? 0)}${e?.SlowCapped ? "+" : ""}`;
+}
 export type VMLoad = { VC: string; Name: string; Host: string; Write: Measure; IOPS: Measure };
 export type DevicePath = {
   Host: string; WWPN: string; Fabric: string; Switch: string; Port: string; Zone: string; Target: string; TargetSwitch: string; TargetPort: string;
@@ -400,7 +418,9 @@ export async function postJSON<T>(path: string, body: unknown, signal?: AbortSig
 
 // The assistant (internal/api/ai.go). By is the model's name, or "sanset"
 // when the answer was written without a model.
-export type AIStatus = { Model: string; Examples: string[] };
+export type AIStatus = { Model: string; Examples: string[]; Brain?: AIBrain };
+// The team brain Ask SANset uses (internal/api/ai.go); absent when there is none.
+export type AIBrain = { Name: string; Project: string; Commit: string; Skills: number; Notes: number; Servers: string[] | null };
 export type AskStep = { Tool: string; Args: Record<string, unknown> | null; Ms: number; Error: boolean };
 export type AskAnswer = { Answer: string; Steps: AskStep[]; By: string; Note?: string };
 export type ChatTurn = { Role: "user" | "assistant"; Text: string };
@@ -525,13 +545,13 @@ export type ReportTable = { Title: string; Cols: string[]; Rows: string[][] | nu
 export type ReportSection = { ID: string; Title: string; Link: string; Summary: string; Counts: ReportCount[] | null; Tables: ReportTable[] | null; Note: string; OnlyToday: boolean };
 export type Report = {
   Date: string; Today: boolean; From: string; To: string; At: string; BuiltAt: string;
-  Fresh: number; Stale: string[]; FreshNote?: string; Problems: number; Headline: ReportCount[]; Sections: ReportSection[];
+  Fresh: number; Stale: string[]; Unreported?: string[]; FreshNote?: string; Problems: number; Headline: ReportCount[]; Sections: ReportSection[];
   SlowMs: number; SlowRatio: number; RunwayWarn: number;
 };
 /** Morning brief (internal/api/brief.go): GET /api/brief?hours=12. */
 export type BriefItem = { Text: string; Level: "crit" | "warn" | "ok" | "info"; Link?: string; Start?: string; End?: string; Open: boolean };
 export type Brief = {
   Hours: number; From: string; To: string; At: string; Headline: string;
-  Broke: BriefItem[]; Changes: BriefItem[]; ChangesN: number; Runway: BriefItem[]; Checks: BriefItem[]; ChecksN: number;
-  Stale: BriefItem[]; Todo: BriefItem[]; Notes?: string[];
+  Broke: BriefItem[]; BrokeN?: number; Changes: BriefItem[]; ChangesN: number; Runway: BriefItem[]; Checks: BriefItem[]; ChecksN: number;
+  Stale: BriefItem[]; Todo: BriefItem[]; Notes?: string[]; NoRunway?: boolean;
 };

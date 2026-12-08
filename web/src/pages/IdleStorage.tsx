@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { api, arrayLabel, bytes, num, qs, refLink, type IdleItem, type IdleResp } from "../api";
 import { useUrlState } from "../components/urlState";
+import { hasPlatform, usePresent } from "../components/present";
 import { FilterInput } from "../components/FilterInput";
 
 const PAGE = 10;
@@ -43,6 +44,7 @@ function Users({ it }: { it: IdleItem }) {
  * "too new" and only counted. docs/inactive.md.
  */
 export function IdleStorage() {
+  const present = usePresent();
   const [{ idp, idq, ido, ids }, set] = useUrlState({ idp: "", idq: "", ido: 0, ids: "-size" });
   const q = useQuery({
     queryKey: ["reclaim-idle", idp, idq, ido, ids],
@@ -73,7 +75,7 @@ export function IdleStorage() {
         <div className="tools">
           <FilterInput className="inp sm" style={{ width: 220 }} type="search" placeholder="Name, array, owner or user" value={idq} onCommit={(v) => set({ idq: v, ido: 0 })} aria-label="Find an idle object" />
           <div className="seg sm" role="group" aria-label="Platform">
-            {platforms.map(([v, l]) => (
+            {platforms.filter(([v]) => hasPlatform(present, v)).map(([v, l]) => (
               <button key={v} type="button" aria-pressed={idp === v} onClick={() => set({ idp: v, ido: 0 })}>{l}{v ? (d?.Totals?.[v] ? <small>{num(d.Totals[v].Count)}</small> : null) : d ? <small>{num(all.n)}</small> : null}</button>
             ))}
           </div>

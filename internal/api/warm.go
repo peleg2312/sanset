@@ -72,7 +72,6 @@ var warmPhases = [][]string{
 	{ // read the estate and the phase-one answers
 		"/api/problems", // the health scores
 		"/api/health/scores?offset=0&limit=50",
-		"/api/apps",
 		"/api/report",
 		"/api/brief", // the morning brief: estate, capacity, freshness, findings
 	},
@@ -110,6 +109,7 @@ func (s *Server) Warm(ctx context.Context) {
 	next := nextWarm(time.Now())
 	t := time.NewTicker(warmPoll)
 	defer t.Stop()
+	soon := s.warmCh()
 	for {
 		sha, _ := s.Snaps.Info()
 		if now := time.Now(); sha != "" && (sha != lastSHA || !now.Before(next)) {
@@ -120,7 +120,28 @@ func (s *Server) Warm(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-soon:
+			lastSHA = "" // settings changed and the answers were dropped: a pass now
 		}
+	}
+}
+
+// warmCh is the channel warmSoon signals (made on first use).
+func (s *Server) warmCh() chan struct{} {
+	s.warmMu.Lock()
+	defer s.warmMu.Unlock()
+	if s.warmReq == nil {
+		s.warmReq = make(chan struct{}, 1)
+	}
+	return s.warmReq
+}
+
+// warmSoon asks Warm for a pass now (after the caches were dropped). It
+// never blocks; requests while one is pending fold into it.
+func (s *Server) warmSoon() {
+	select {
+	case s.warmCh() <- struct{}{}:
+	default:
 	}
 }
 

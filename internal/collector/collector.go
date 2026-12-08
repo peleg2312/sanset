@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"net"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/api"
+	"github.com/peleg2312/sanset/internal/brain"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
@@ -58,7 +60,19 @@ func offset(src config.Source, mdsIndex int) time.Duration {
 	if src.Type == config.TypeMDS {
 		return (time.Duration(mdsIndex) * mdsSpread) % src.Interval.Duration
 	}
-	return offsets[src.Type]
+	return offsets[src.Type] + jitter(src.Name)
+}
+
+// maxJitter spreads sources of one type over a few seconds, so twenty
+// PowerFlex gateways or five Unispheres do not all start in the same second.
+// It is fixed per source name: a source keeps its place from cycle to cycle,
+// so the time between its pulls stays exactly one interval.
+const maxJitter = 10 * time.Second
+
+func jitter(name string) time.Duration {
+	h := fnv.New32a()
+	h.Write([]byte(name))
+	return time.Duration(h.Sum32()%uint32(maxJitter/time.Millisecond)) * time.Millisecond
 }
 
 // Collector holds what lives across leadership terms.
@@ -86,6 +100,8 @@ type Collector struct {
 	od ondemand // clients for on-demand reads (ondemand.go)
 
 	live liveMetrics // external VictoriaMetrics and Harvest from Settings (metricslive.go)
+
+	brain *brain.Syncer // the team's Claude Code brain from GitLab (docs/brain.md)
 
 	// vCenter names of the last kuparashit read, which Aria's vCenters are
 	// matched to (label vc on every VM sample).
@@ -177,6 +193,7 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 		srcs: config.Enabled(cfg.Sources), names: sourceNames(cfg.Sources), reload: make(chan struct{}, 1),
 		live: liveMetrics{tee: tee, routes: &metrics.Routes{}}}
 	c.applyMetrics(cfg)
+	c.brain = brain.NewSyncer(filepath.Join(filepath.Dir(cfg.Collector.TopologyPath), "brain.json"), cfg.Brain)
 	return c, nil
 }
 
@@ -185,6 +202,7 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 // restart, so a change there is logged and otherwise ignored.
 func (c *Collector) Reload(n *config.Config) {
 	c.applyMetrics(n) // live: external VictoriaMetrics and Harvest
+	c.brain.SetConfig(n.Brain)
 	if !reflect.DeepEqual(n.Collector, c.cfg.Collector) {
 		slog.Warn("collector settings changed; they apply after a restart, sources apply now")
 	}
@@ -390,6 +408,12 @@ func (c *Collector) lead(ctx context.Context) {
 		start(ctx, "ontap-inventory", time.Hour, 0, oj)
 	}
 	start(ctx, "harvest-exporters", time.Minute, 15*time.Second, c.harvestScrapeJob(exporterClient))
+	// The team brain from GitLab: its own timer (brain.every) and Sync now.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		c.brain.Run(ctx)
+	}()
 	reemit := c.cfg.Collector.Reemit.Duration
 	start(ctx, "reemit", reemit, reemit/2, func(ctx context.Context, now time.Time) error {
 		s := c.lv.Reemit(now, reemit)
@@ -598,6 +622,7 @@ func clockSkew(p metrics.PullResult, newest time.Time) {
 func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 	var lastKey string
 	var lastBuild, first time.Time
+	hadEx := false // this process has seen kuparashit exports
 	gap := c.cfg.Collector.TopologyGap.Duration
 	warm := c.cfg.Collector.TopologyWarmup.Duration
 	return func(ctx context.Context, now time.Time) error {
@@ -644,8 +669,13 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		for _, e := range ex {
 			key += e.VC + ":" + e.Hash + ";"
 		}
-		if key == lastKey || len(ex) == 0 {
+		if key == lastKey {
 			return nil // diff only: nothing changed
+		}
+		if len(ex) > 0 {
+			hadEx = true
+		} else if !c.buildWithoutExports(hadEx, in, now.Sub(first)) {
+			return nil // wait for the kuparashit exports
 		}
 		// The job ticks every 30 s, so its cycle deadline is 18 s; a full
 		// build of the site's estate takes longer than that (about 23 s in
@@ -672,6 +702,42 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		c.lv.ObserveStateFor(state, c.cfg.Collector.RefillMax.Duration)
 		return err
 	}
+}
+
+// inventoryWait bounds how long a topology without kuparashit waits for the
+// first source inventory: sources that never answer still get an (empty) topology.
+const inventoryWait = 10 * time.Minute
+
+// buildWithoutExports says whether the topology may be built with no
+// kuparashit exports: a site without kuparashit (PowerMax, switches or
+// OpenShift only) or a fresh install with no source at all still gets a
+// topology, so the UI shows what is there instead of "No topology yet".
+// It waits instead when sources are configured but none has saved an
+// inventory yet, when a kuparashit API source is configured (its first
+// download is on the way), when this process has read exports before (an
+// emptied folder is a hiccup, not a site without VMware), and when the
+// saved topology has vCenters (same, across a restart).
+func (c *Collector) buildWithoutExports(hadEx bool, in topology.Inputs, waited time.Duration) bool {
+	if hadEx {
+		return false
+	}
+	invSources := false // a source that saves an inventory (Aria saves none)
+	for _, s := range c.sources() {
+		switch s.Type {
+		case config.TypeKuparashit:
+			return false
+		case config.TypeUnisphere, config.TypeMDS, config.TypeUCS, config.TypePowerFlex, config.TypeOCP:
+			invSources = true
+		}
+	}
+	// Inventory sources configured but none has saved one yet: wait for the
+	// first (up to inventoryWait), or the first build is empty and the next
+	// one waits topology_gap.
+	if invSources && waited < inventoryWait && len(in.Fabric)+len(in.PowerFlex)+len(in.OpenShift)+len(in.UCS)+len(in.PowerMax) == 0 && in.ONTAP == nil {
+		return false
+	}
+	n, err := topology.FileVCenters(c.cfg.Collector.TopologyPath)
+	return err != nil || n == 0
 }
 
 func (c *Collector) setLeading(v bool) {
@@ -701,6 +767,31 @@ func (c *Collector) Handler() http.Handler {
 			h(w, r)
 		})
 	}
+	// The team brain (skills, notes, the brain's MCP server list) for the
+	// api replicas; only the leader syncs it, a standby hands the request on.
+	mux.HandleFunc("GET /brain.json", func(w http.ResponseWriter, r *http.Request) {
+		if p := c.leaderProxy(r); p != nil {
+			p.ServeHTTP(w, r)
+			return
+		}
+		c.brain.ServeHTTP(w, r)
+	})
+	// Sync now (Settings > Brain): at most once a minute.
+	mux.HandleFunc("POST /brain/sync", func(w http.ResponseWriter, r *http.Request) {
+		if p := c.leaderProxy(r); p != nil {
+			p.ServeHTTP(w, r)
+			return
+		}
+		if !c.brain.Authorized(r) {
+			http.Error(w, "brain: wrong or missing access key", http.StatusForbidden)
+			return
+		}
+		if err := c.brain.Kick(false); err != nil {
+			http.Error(w, err.Error(), http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	})
 	// API replicas poll this; the checksum header lets them skip unchanged
 	// snapshots and verify the download before swapping it in.
 	mux.HandleFunc("GET /topology.db", func(w http.ResponseWriter, r *http.Request) {

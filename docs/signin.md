@@ -10,7 +10,7 @@ api:
     domain: corp.local          # UPN suffix: SANset binds as <user>@corp.local
     group: SANset Users         # group name (cn) or its full DN
     admin_group: SANset Admins  # optional: may change settings in the UI (docs/settings.md)
-    ca_file: /etc/sanset/ca/ad-ca.pem   # required: CA that signed the DCs' certificates
+    ca_file: /etc/sanset/ca/ad-ca.pem   # CA that signed the DCs' certificates (see "No CA file")
     # base_dn: DC=corp,DC=local         # default: built from domain
     # start_tls: true                   # only for ldap:// URLs
     # session_ttl: 12h
@@ -19,9 +19,20 @@ api:
     # allow_insecure_login: false       # true: take passwords over plain HTTP (lab only)
 ```
 
-`ca_file` is required: the sanset image has no system CA roots, so without it
-no DC certificate verifies. The api does not start when the file cannot be
-read or holds no certificate.
+`ca_file` checks the DCs' certificates: the sanset image has no system CA
+roots, so ldaps:// and StartTLS need it unless you skip the check. The api does
+not start when the file is set but cannot be read or holds no certificate.
+
+### No CA file
+
+Two ways, both on the Settings screen too:
+
+- **Encrypted, certificate not checked** (`insecure_skip_verify: true`):
+  ldaps:// or StartTLS still encrypt the password; SANset just does not check
+  who answers. Add a CA file later to check it.
+- **Plain LDAP** (`ldap://` URLs, `allow_plain_ldap: true`, no `start_tls`):
+  no TLS at all, passwords cross the network in clear. Only if the DCs offer no
+  TLS. Without `allow_plain_ldap` an `ldap://` URL without StartTLS is refused.
 
 ## HTTPS
 
@@ -47,7 +58,8 @@ chart.
 ## Set it in Settings
 
 Or set it on the Settings screen, Sign-in tab: LDAP URLs, domain, allowed
-group, admin group, base DN, CA file, StartTLS. Save needs a working "Test
+group, admin group, base DN, and for TLS a CA file or "don't check"; for
+ldap:// URLs StartTLS or plain. Save needs a working "Test
 sign-in" in the same form, by a member of the new admin group, so a save
 cannot lock the admins out. The test password is used for one bind and never
 stored or logged. Sign-in applies within a minute on every api pod, no

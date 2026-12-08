@@ -302,10 +302,13 @@ type HostDetail struct {
 	VMList             []HostVM
 }
 
-// HostVM is one VM on a host, with its datastore and RDM count.
+// HostVM is one VM on a host, with its datastore and RDM count. FC: the VM
+// has a disk on an FC path (an HBA); false for a VM whose disks are all on
+// PowerFlex over IP (SDC), which a fabric fault does not stop.
 type HostVM struct {
 	Name, Datastore string
 	RDMs            int
+	FC              bool
 }
 
 // HBAHop is where one host HBA logs in, and how many active zones it is in.
@@ -352,14 +355,16 @@ WHERE b.host_id = ? ORDER BY b.wwpn`, id)
 FROM vm_paths WHERE host_id = ?`, id).Scan(&d.UsedLUNs, &d.SeenLUNs); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT v.name, v.ds_name, v.rdm_count
+	rows, err := s.db.QueryContext(ctx, `SELECT v.name, v.ds_name, v.rdm_count,
+  EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = v.id AND p.wwpn != ''
+    AND NOT EXISTS (SELECT 1 FROM pflex_volumes f WHERE f.lun_id = p.lun_id)) -- PowerFlex goes over IP
 FROM vms v WHERE v.host_id = ? ORDER BY v.name`, id)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var v HostVM
-		if err := rows.Scan(&v.Name, &v.Datastore, &v.RDMs); err != nil {
+		if err := rows.Scan(&v.Name, &v.Datastore, &v.RDMs, &v.FC); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -657,11 +662,18 @@ type LUNDetail struct {
 	RDMVMRefs     []string
 	HostRefs      []string
 	VMRefs        []string // every VM whose path reaches it
-	PowerFlex     *PFVolume
-	PowerMax      *PMVolume
-	NetApp        *NALUN   // the ONTAP LUN, when Harvest reports its serial
-	PVCs          []PVCRef // OpenShift claims on this device
-	OpenShift     bool     // every configured OpenShift cluster was read (and recently)
+	HomeVMs       int      // VMs whose home datastore is on it
+	ListedVMs     int      // VMs the export lists on a datastore on it (home or not, with a host or not)
+	// OneDSPerVM are the vCenters with a datastore on it whose export names
+	// one datastore per VM: a VM with only a second disk here is missing.
+	OneDSPerVM []string
+	// VMCountNote replaces an exact VM count when OneDSPerVM is set.
+	VMCountNote string `json:",omitempty"`
+	PowerFlex   *PFVolume
+	PowerMax    *PMVolume
+	NetApp      *NALUN   // the ONTAP LUN, when Harvest reports its serial
+	PVCs        []PVCRef // OpenShift claims on this device
+	OpenShift   bool     // every configured OpenShift cluster was read (and recently)
 	// OpenShiftUnread are configured clusters not read, as "name (why)".
 	OpenShiftUnread []string
 	Delete          DeleteCheck
@@ -796,6 +808,12 @@ JOIN hosts h ON h.id = hl.host_id JOIN vcenters c ON c.id = h.vc_id WHERE l.naa 
 UNION ALL
 SELECT DISTINCT 3, c.name || '/' || v.name FROM vm_paths p JOIN luns l ON l.id = p.lun_id
 JOIN vms v ON v.id = p.vm_id JOIN vcenters c ON c.id = v.vc_id WHERE l.naa = ?1
+UNION ALL
+SELECT DISTINCT 4, c.name FROM datastores d JOIN vcenters c ON c.id = d.vc_id WHERE d.naa = ?1 AND c.multi_ds = 0
+UNION ALL
+SELECT 5, '' FROM vms v JOIN datastores d ON d.id = v.datastore_id WHERE d.naa = ?1
+UNION ALL
+SELECT DISTINCT 6, CAST(vd.vm_id AS TEXT) FROM vm_datastores vd JOIN datastores d ON d.id = vd.ds_id WHERE d.naa = ?1
 ORDER BY 1, 2`, func(rs *sql.Rows) error {
 		var k int
 		var ref string
@@ -811,6 +829,12 @@ ORDER BY 1, 2`, func(rs *sql.Rows) error {
 			d.HostRefs = append(d.HostRefs, ref)
 		case 3:
 			d.VMRefs = append(d.VMRefs, ref)
+		case 4:
+			d.OneDSPerVM = append(d.OneDSPerVM, ref)
+		case 5:
+			d.HomeVMs++
+		case 6:
+			d.ListedVMs++
 		}
 		return nil
 	}, naa)
@@ -836,6 +860,9 @@ ORDER BY 1, 2`, func(rs *sql.Rows) error {
 		return nil, err
 	}
 	d.OpenShift, d.OpenShiftUnread = cov.Read, cov.Unread
+	if len(d.DatastoreRefs) > 0 && len(d.OneDSPerVM) > 0 {
+		d.VMCountNote = fmt.Sprintf("VMs homed here: %d. VMs with only a second disk here are not in the export: check first.", d.HomeVMs)
+	}
 	d.Delete = deleteCheck(&d)
 	return &d, nil
 }
@@ -868,7 +895,12 @@ FROM pflex_volumes p JOIN luns l ON l.id = p.lun_id WHERE l.naa = ? LIMIT 1`, na
 
 func (s *Snapshot) pvcs(ctx context.Context, naa string) ([]PVCRef, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.cluster, p.name, COALESCE(p.claim,''), COALESCE(p.phase,'')
-FROM ocp_pvs p JOIN luns l ON l.id = p.lun_id WHERE l.naa = ? ORDER BY p.cluster, p.name`, naa)
+FROM ocp_pvs p WHERE p.id IN (
+  SELECT p.id FROM ocp_pvs p JOIN luns l ON l.id = p.lun_id WHERE l.naa = ?1
+  UNION
+  SELECT o.id FROM luns l JOIN ontap_luns n ON n.lun_id = l.id JOIN ocp_pvs o ON o.ontap_volume = n.volume
+  WHERE l.naa = ?1 AND COALESCE(o.protocol, '') != 'file') -- Trident ontap-san: one LUN in the PV's FlexVol
+ORDER BY p.cluster, p.name`, naa)
 	if err != nil {
 		return nil, err
 	}
@@ -916,7 +948,7 @@ func (c OCPCoverage) Note() string {
 	case len(c.Unread) > 1:
 		return "OpenShift clusters " + strings.Join(c.Unread, ", ") + " were not read"
 	case !c.Read:
-		return "OpenShift was not read"
+		return "SANset reads no OpenShift cluster"
 	}
 	return ""
 }
@@ -1000,9 +1032,14 @@ func deleteCheck(d *LUNDetail) DeleteCheck {
 	case d.Kind == "conflict":
 		c.Verdict, c.Reason = "do_not_delete", fmt.Sprintf("It backs datastore %s and is also mapped as an RDM to %d VMs.", strings.Join(d.DatastoreRefs, ", "), len(d.RDMVMRefs))
 	case d.Kind == "datastore":
-		c.Verdict, c.Reason = "in_use", fmt.Sprintf("It backs datastore %s, used by %d VMs.", strings.Join(d.DatastoreRefs, ", "), len(d.VMRefs))
-		if len(d.VMRefs) == 0 {
-			c.Reason = fmt.Sprintf("It backs datastore %s. No VM is homed there, but the export names one datastore per VM: other disks or files may be there.", strings.Join(d.DatastoreRefs, ", "))
+		refs := strings.Join(d.DatastoreRefs, ", ")
+		c.Verdict, c.Reason = "in_use", fmt.Sprintf("It backs datastore %s, used by %d VMs.", refs, max(len(d.VMRefs), d.ListedVMs))
+		switch {
+		case d.VMCountNote != "":
+			// The export names one datastore per VM: the count is a floor.
+			c.Reason = fmt.Sprintf("It backs datastore %s. %s", refs, d.VMCountNote)
+		case d.ListedVMs == 0:
+			c.Reason = fmt.Sprintf("It backs datastore %s. No VM disk is listed there, but files (ISOs, templates, backups) may be. Check first.", refs)
 		}
 	case d.RDMNoHosts:
 		verb := "maps"
@@ -1119,4 +1156,26 @@ func sqlQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", "''") +
 // PowerFlexVolume is the PowerFlex volume behind a device (eui.…), or nil.
 func (s *Snapshot) PowerFlexVolume(ctx context.Context, naa string) (*PFVolume, error) {
 	return s.pflexVolume(ctx, naa)
+}
+
+// Has says which kinds of object the snapshot holds: vmware (vCenters),
+// powermax, powerflex, netapp, mds (switches), ucs, openshift.
+func (s *Snapshot) Has(ctx context.Context) (map[string]bool, error) {
+	out := map[string]bool{}
+	for k, q := range map[string]string{
+		"vmware":    "SELECT EXISTS(SELECT 1 FROM vcenters)",
+		"powermax":  "SELECT EXISTS(SELECT 1 FROM pmax_volumes) OR EXISTS(SELECT 1 FROM pmax_ports)",
+		"powerflex": "SELECT EXISTS(SELECT 1 FROM pflex_volumes) OR EXISTS(SELECT 1 FROM pflex_pools)",
+		"netapp":    "SELECT EXISTS(SELECT 1 FROM ontap_volumes) OR EXISTS(SELECT 1 FROM ontap_luns)",
+		"mds":       "SELECT EXISTS(SELECT 1 FROM switches)",
+		"ucs":       "SELECT EXISTS(SELECT 1 FROM ucs_vhbas) OR EXISTS(SELECT 1 FROM ucs_uplinks)",
+		"openshift": "SELECT EXISTS(SELECT 1 FROM ocp_clusters) OR EXISTS(SELECT 1 FROM ocp_unread)",
+	} {
+		var v bool
+		if err := s.db.QueryRowContext(ctx, q).Scan(&v); err != nil {
+			return nil, fmt.Errorf("has %s: %w", k, err)
+		}
+		out[k] = v
+	}
+	return out, nil
 }

@@ -50,6 +50,7 @@ type Brief struct {
 	At       time.Time
 	Headline string // one answer-first line
 	Broke    []BriefItem
+	BrokeN   int // root causes open now, all of them (Broke lists the first ones)
 	Changes  []BriefItem
 	ChangesN int
 	Runway   []BriefItem
@@ -58,6 +59,7 @@ type Brief struct {
 	Stale    []BriefItem
 	Todo     []BriefItem
 	Notes    []string `json:",omitempty"` // what could not be read
+	NoRunway bool     `json:",omitempty"` // no array configured: no "No pool fills" line
 }
 
 // span is one stretch of time something was bad.
@@ -174,7 +176,7 @@ func (s *Server) loadBrief(ctx context.Context, t *topology.Snapshot, hours int,
 		in.estErr, in.grpErr, in.capErr = errNoMetrics, errNoMetrics, errNoMetrics
 	} else {
 		jobs = append(jobs,
-			func() { in.est, in.estErr = s.estateFor(t) },
+			func() { in.est, in.estErr = s.estateFor(t, false) },
 			func() {
 				in.capa, in.capErr = s.capCache.get("90d", func() (*capacityResp, error) {
 					c, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -196,7 +198,11 @@ func (s *Server) loadBrief(ctx context.Context, t *topology.Snapshot, hours int,
 		)
 	}
 	runLimited(3, jobs...)
-	return buildBrief(in, hours, now)
+	b := buildBrief(in, hours, now)
+	if !s.present(t).Storage() {
+		b.Runway, b.NoRunway = []BriefItem{}, true
+	}
+	return b
 }
 
 // groupSpans reads PowerMax storage group write latency over the window (one
@@ -236,7 +242,7 @@ func (s *Server) sourceGaps(ctx context.Context, f *freshnessResp, from, to time
 	if f != nil {
 		for _, a := range f.Sources {
 			k := a.Type + "/" + a.Name
-			limits[k], labels[k] = a.LimitSeconds, strings.TrimSpace(a.Label+" "+a.Name)
+			limits[k], labels[k] = a.LimitSeconds, srcLabel(a.Label, a.Name)
 		}
 	}
 	ser, err := s.Metrics.QueryRange(ctx, "max by (source, instance) (sanset_source_last_success_timestamp)", from, to, 5*time.Minute)
@@ -290,7 +296,7 @@ func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	b := &Brief{Hours: hours, From: in.from.UTC(), To: in.to.UTC(), At: now.UTC(),
 		Broke: []BriefItem{}, Changes: []BriefItem{}, Runway: []BriefItem{}, Checks: []BriefItem{}, Stale: []BriefItem{}, Todo: []BriefItem{}}
 	b.Broke = briefBroke(in, &b.Notes)
-	b.Changes, b.ChangesN = briefChanges(in, &b.Notes)
+	b.Changes, b.ChangesN = briefChanges(in, hours, &b.Notes)
 	b.Runway = briefRunway(in, &b.Notes)
 	b.Checks, b.ChecksN = briefChecks(in, &b.Notes)
 	b.Stale = briefStale(in)
@@ -303,6 +309,10 @@ func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 			fixed++
 		}
 	}
+	// Broke is cut to a few lines; the headline counts every open root cause
+	// (the estate sends the biggest only, and counts them all).
+	open = max(open, openCauses(in.est))
+	b.BrokeN = open
 	var parts []string
 	switch {
 	case open == 0 && fixed == 0:
@@ -320,7 +330,7 @@ func buildBrief(in *briefIn, hours int, now time.Time) *Brief {
 	if b.ChecksN > 0 {
 		parts = append(parts, briefN(b.ChecksN, "new finding", "new findings")+".")
 	}
-	if n := countOpen(b.Stale); n > 0 {
+	if n := countOpen(slices.DeleteFunc(slices.Clone(b.Stale), func(x BriefItem) bool { return x.Level != "crit" })); n > 0 {
 		parts = append(parts, briefN(n, "source", "sources")+" stale now.")
 	}
 	b.Headline = strings.Join(parts, " ")
@@ -331,7 +341,72 @@ func briefN(n int, one, many string) string {
 	if n == 1 {
 		return "1 " + one
 	}
-	return fmt.Sprintf("%d %s", n, many)
+	return commas(float64(n)) + " " + many
+}
+
+// srcLabel names a source for people ("Unisphere unis02"). The topology
+// build reports as a kuparashit source named after its export folder: it is
+// "vCenter exports topology build", not a path (the UI's srcName).
+func srcLabel(label, name string) string {
+	if strings.Contains(name, "/") {
+		name = "topology build"
+	}
+	return strings.TrimSpace(label + " " + name)
+}
+
+// openCauses counts the root causes open now that are not the host side,
+// before the estate's cut.
+func openCauses(e *Estate) int {
+	if e == nil {
+		return 0
+	}
+	n := 0
+	for _, c := range e.Causes {
+		if c.Kind != "host" {
+			n++
+		}
+	}
+	return max(n, e.StorageCauses)
+}
+
+// causeLink is the page a root cause opens, as on Home: the slow VMs it
+// explains when it has any, else the page that shows it.
+func causeLink(c Cause) string {
+	if c.Count > 0 && c.Key != "" {
+		return "/vms?slow=1&cause=" + url.QueryEscape(c.Key)
+	}
+	switch c.Kind {
+	case "director":
+		return "/neighbours"
+	case "array", "writepend":
+		return "/luns?slow=1&array=" + url.QueryEscape(c.Array)
+	case "srdf":
+		return "/replication"
+	case "pool":
+		return "/heatmap?platform=powerflex&array=" + url.QueryEscape(c.Array)
+	case "aggr":
+		return "/heatmap?platform=ontap&array=" + url.QueryEscape(c.Array)
+	case "fabric":
+		return "/congestion"
+	case "group":
+		return "/luns?group=" + url.QueryEscape(c.Array+"/"+c.Group)
+	}
+	return "/#problems"
+}
+
+// briefDetailMax cuts a change's detail (it can list hundreds of names).
+const briefDetailMax = 90
+
+func clipWords(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	cut := string(r[:n])
+	if i := strings.LastIndexAny(cut, " ,;"); i > n/2 {
+		cut = cut[:i]
+	}
+	return strings.TrimRight(cut, " ,;:") + "…"
 }
 
 func countOpen(xs []BriefItem) int {
@@ -347,7 +422,7 @@ func countOpen(xs []BriefItem) int {
 // briefBroke: root causes open now (with their start from the group
 // history), then storage groups that were slow in the window and are fine now.
 func briefBroke(in *briefIn, notes *[]string) []BriefItem {
-	var out []BriefItem
+	out := []BriefItem{}         // never null in JSON: the UI slices it
 	covered := map[string]bool{} // array/sg under an open cause
 	if in.est == nil {
 		*notes = append(*notes, "Root causes now: "+errText(in.estErr))
@@ -356,7 +431,7 @@ func briefBroke(in *briefIn, notes *[]string) []BriefItem {
 			if c.Kind == "host" {
 				continue
 			}
-			it := BriefItem{Text: causeText(c), Level: "crit", Link: "/", Open: true, VMs: max(c.VMsOn, c.Count)}
+			it := BriefItem{Text: causeText(c), Level: "crit", Link: causeLink(c), Open: true, VMs: max(c.VMsOn, c.Count)}
 			if c.Count > 0 {
 				it.Text += ", " + briefN(c.Count, "VM", "VMs") + " slow"
 			}
@@ -460,16 +535,17 @@ func mapKeys[V any](m map[string]V) func(func(string) bool) {
 	}
 }
 
-func briefChanges(in *briefIn, notes *[]string) ([]BriefItem, int) {
+func briefChanges(in *briefIn, hours int, notes *[]string) ([]BriefItem, int) {
 	out := []BriefItem{}
 	if in.changes == nil {
 		*notes = append(*notes, "Changes: "+errText(in.chgErr))
 		return out, 0
 	}
 	for _, c := range in.changes.Rows {
-		it := BriefItem{Text: strings.TrimSpace(c.Kind + " " + c.Action + ": " + c.Object), Level: "info", Link: "/history?since=" + "24h"}
-		if c.Detail != "" {
-			it.Text += " (" + c.Detail + ")"
+		it := BriefItem{Text: strings.TrimSpace(c.Kind + " " + c.Action + ": " + c.Object), Level: "info", Link: fmt.Sprintf("/history?since=%dh", hours)}
+		// The detail often repeats the object and lists every name: keep its start.
+		if d := strings.TrimPrefix(c.Detail, c.Object+": "); d != "" && d != c.Object {
+			it.Text += " (" + clipWords(d, briefDetailMax) + ")"
 		}
 		if at, err := time.Parse(time.RFC3339, c.At); err == nil {
 			it.Start = &at
@@ -540,7 +616,7 @@ func briefChecks(in *briefIn, notes *[]string) ([]BriefItem, int) {
 			text += fmt.Sprintf(": %d new", a.n)
 		}
 		first := a.first
-		out = append(out, BriefItem{Text: text, Level: cmp.Or(c.Severity, "warn"), Link: "/checks/" + url.PathEscape(id), Start: &first, Open: true, VMs: a.n})
+		out = append(out, BriefItem{Text: text, Level: cmp.Or(c.Severity, "warn"), Link: "/checks?open=" + url.QueryEscape(id), Start: &first, Open: true, VMs: a.n})
 	}
 	slices.SortFunc(out, func(x, y BriefItem) int {
 		return cmp.Or(cmp.Compare(rank[x.Level], rank[y.Level]), cmp.Compare(y.VMs, x.VMs), cmp.Compare(x.Text, y.Text))
@@ -557,12 +633,20 @@ func briefStale(in *briefIn) []BriefItem {
 	seen := map[string]bool{}
 	if in.fresh != nil {
 		for _, a := range in.fresh.Sources {
+			k := a.Type + "/" + a.Name
+			if !a.Stale && a.LastSuccess == nil { // no pull recorded yet: not "answered"
+				seen[k] = true
+				out = append(out, BriefItem{Text: srcLabel(a.Label, a.Name) + " has not reported yet", Level: "warn", Link: "/sources", Open: true})
+				continue
+			}
 			if !a.Stale {
 				continue
 			}
-			k := a.Type + "/" + a.Name
 			seen[k] = true
-			it := BriefItem{Text: strings.TrimSpace(a.Label+" "+a.Name) + " stale", Level: "crit", Link: "/sources", Open: true}
+			it := BriefItem{Text: srcLabel(a.Label, a.Name) + " stale", Level: "crit", Link: "/sources", Open: true}
+			if a.LastSuccess == nil {
+				it.Text = srcLabel(a.Label, a.Name) + " has never answered"
+			}
 			if a.LastSuccess != nil {
 				it.Start = unixPtr(float64(*a.LastSuccess))
 			}
@@ -588,7 +672,7 @@ func briefStale(in *briefIn) []BriefItem {
 
 // briefTodoList: the top 3 things to do today, most urgent first.
 func briefTodoList(b *Brief) []BriefItem {
-	var out []BriefItem
+	out := []BriefItem{} // never null in JSON: the UI slices it
 	add := func(it BriefItem) {
 		if len(out) < briefTodo {
 			out = append(out, it)
@@ -600,7 +684,7 @@ func briefTodoList(b *Brief) []BriefItem {
 		}
 	}
 	for _, it := range b.Stale {
-		if it.Open {
+		if it.Open && it.Level == "crit" { // not "has not reported yet": that is a new source starting
 			add(BriefItem{Text: "Get " + strings.TrimSuffix(it.Text, " stale") + " answering again (no numbers " + it.when() + ").", Level: "crit", Link: it.Link})
 		}
 	}
@@ -654,7 +738,9 @@ func (b *Brief) Markdown() string {
 	sec("To do today", b.Todo, "Nothing urgent.", false)
 	sec("What broke", b.Broke, "Nothing broke.", true)
 	sec("Stale sources", b.Stale, "Every source answered.", true)
-	sec(fmt.Sprintf("Full within %.0f days", runwayCrit), b.Runway, "No pool fills within 30 days.", false)
+	if !b.NoRunway {
+		sec(fmt.Sprintf("Full within %.0f days", runwayCrit), b.Runway, "No pool fills within 30 days.", false)
+	}
 	sec(fmt.Sprintf("New check findings (%d)", b.ChecksN), b.Checks, "No new findings.", false)
 	chg := make([]BriefItem, len(b.Changes))
 	for i, c := range b.Changes {

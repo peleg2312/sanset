@@ -35,12 +35,17 @@ type Host struct {
 	VC      string  `json:"vc"`
 }
 
-// VM is one virtual machine.
+// VM is one virtual machine. Its datastore keys are read in vmds.go.
 type VM struct {
 	Hostname  string  `json:"hostname"`  // ESXi host name in the same vCenter
-	Datastore string  `json:"datastore"` // datastore name in the same vCenter
+	Datastore string  `json:"datastore"` // home datastore name in the same vCenter
 	NAAs      strList `json:"naas"`      // RDM NAAs; "not found" means none
 	URL       string  `json:"url"`
+	// Datastores is every datastore the export names for the VM, home
+	// first; nil when it names only Datastore. See AllDatastores.
+	Datastores []string `json:"-"`
+	// DSForms are the datastore key forms this record used (DSForm*).
+	DSForms []string `json:"-"`
 }
 
 // Datastore is one VMFS datastore.
@@ -114,6 +119,7 @@ func (n *num) UnmarshalJSON(b []byte) error {
 
 // Parse decodes one export and normalises every identifier.
 func Parse(b []byte, fallbackVC string) (*Export, error) {
+	b = CleanText(b) // a BOM or UTF-16 from a Windows tool
 	var e Export
 	if err := json.Unmarshal(b, &e); err != nil {
 		return nil, err
@@ -420,12 +426,36 @@ func isNone(s string) bool {
 }
 
 // NormNAA lower-cases and adds the "naa." prefix: "60000970...", "NAA.6000..." -> "naa.6000...".
+// Separators inside the hex id ("60:00:09:70...", "6000-0970...") and a "0x"
+// prefix are dropped, as tools differ in how they print a WWN.
 func NormNAA(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
-	if s == "" || strings.Contains(s, ".") {
+	if s == "" {
 		return s
 	}
-	return "naa." + s
+	pre, id := "naa.", s
+	if i := strings.IndexByte(s, '.'); i >= 0 {
+		pre, id = s[:i+1], s[i+1:]
+	}
+	id = strings.TrimPrefix(id, "0x")
+	if bare := wwnSeps.Replace(id); bare != id && isHex(bare) {
+		id = bare
+	}
+	return pre + id
+}
+
+var wwnSeps = strings.NewReplacer(":", "", "-", "", " ", "")
+
+func isHex(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // NormWWPN gives lower-case colon form: "500143802426BAF4" or "50-01-..." -> "50:01:43:80:24:26:ba:f4".

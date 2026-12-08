@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/api"
+	"github.com/peleg2312/sanset/internal/brain"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/demo"
 	"github.com/peleg2312/sanset/internal/topology"
@@ -123,14 +124,17 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 	// Settings: anyone may change them in the demo; changes stay in this tab.
 	base := &config.Config{Sources: cfg}
 	base.API.Owners = demo.OwnerRules
-	base.API.Apps = demo.AppRules
-	s.SetApps(demo.AppRules)
 	base.API.VMAuthURL = "http://metrics.demo"
+	base.Metrics.Harvest.SameDB = true // the demo serves Harvest's metrics itself
 	base.API.MetricsDB = config.MetricsDB{Mode: config.MetricsBuiltin, Replicas: 2, Retention: "1y", Dedup: "1m", MinFreeDisk: "60GB", DiskSize: "300Gi", Release: "sanset", Namespace: "sanset"}
 	for i := range base.Sources {
 		base.Sources[i].Username, base.Sources[i].PasswordEnv = "ro", "DEMO_PW"
 	}
-	s.Settings = &api.SettingsConf{Demo: true, Store: &api.MemStore{}, Apply: s.ApplyConfig,
+	// The team brain: a built-in sample repository and in-process fake MCP servers.
+	base.Brain = config.Brain{Demo: true}
+	rt := brain.NewRuntime(base.Brain, "demo")
+	s.Brain = &api.BrainConf{Runtime: rt, Token: func() string { return "" }}
+	s.Settings = &api.SettingsConf{Demo: true, Store: &api.MemStore{}, Apply: func(c *config.Config) { s.ApplyConfig(c); rt.Apply(c.Brain) },
 		Base: func() (*config.Config, error) { return base, nil }}
 	handler = s.Handler()
 	return fmt.Sprintf("ready in %.1fs", time.Since(t0).Seconds()), nil

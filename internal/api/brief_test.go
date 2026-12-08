@@ -49,6 +49,7 @@ func TestBuildBrief(t *testing.T) {
 	from := now.Add(-12 * time.Hour)
 	days := 12.0
 	last := now.Add(-3 * time.Hour).Unix()
+	mdsLast := now.Add(-2 * time.Minute).Unix() // fresh now
 	at := func(h float64) float64 { return float64(now.Add(time.Duration(h * float64(time.Hour))).Unix()) }
 	in := &briefIn{from: from, to: now,
 		est: &Estate{Causes: []Cause{
@@ -62,7 +63,7 @@ func TestBuildBrief(t *testing.T) {
 			"0600/SG_2": {{Start: at(-4.5), End: at(-3), Worst: 11}},
 			"0600/SG_3": {{Start: at(-4), End: at(-2), Worst: 8}},
 		},
-		fresh: &freshnessResp{Sources: []SourceAge{{Type: "unisphere", Name: "unis04", Label: "Unisphere", Stale: true, LastSuccess: &last}, {Type: "mds", Name: "mds-a1", Label: "MDS"}}},
+		fresh: &freshnessResp{Sources: []SourceAge{{Type: "unisphere", Name: "unis04", Label: "Unisphere", Stale: true, LastSuccess: &last}, {Type: "mds", Name: "mds-a1", Label: "MDS", LastSuccess: &mdsLast}}},
 		srcGaps: map[string][]span{
 			"mds/mds-a1":       {{Start: at(-7), End: at(-6.5)}},
 			"unisphere/unis04": {{Start: at(-3), End: at(0), Open: true}},
@@ -127,6 +128,108 @@ func TestAskOvernight(t *testing.T) {
 		out := s.askPlain(context.Background(), q, run)
 		if asked != "morning_brief" || out.Answer != "# Since yesterday" {
 			t.Errorf("%q: tool %q, answer %q", q, asked, out.Answer)
+		}
+	}
+}
+
+// A bad day: the brief lists a few causes but counts them all, each line opens the
+// cause's own page (not Home), check findings open /checks?open=, long change details are cut.
+func TestBriefBadDayCountsAndLinks(t *testing.T) {
+	now := time.Date(2026, 12, 8, 8, 0, 0, 0, time.UTC)
+	var causes []Cause
+	for i := range 30 {
+		causes = append(causes, Cause{Kind: "array", Key: "array:" + string(rune('a'+i%26)) + "x", Array: "000120000001", Count: 30 - i})
+	}
+	causes = append(causes, Cause{Kind: "aggr", Key: "aggr:ntap-1/a1", Array: "ntap-1", Group: "a1"}, Cause{Kind: "host", Host: "esx1", Count: 4})
+	long := "496 appeared: " + strings.Repeat("db00001, ", 60)
+	in := &briefIn{from: now.Add(-12 * time.Hour), to: now,
+		est:      &Estate{Causes: causes, StorageCauses: 43},
+		checks:   []topology.CheckResult{{Check: topology.Check{ID: "vm_one_fabric", Title: "VM with storage on one fabric only", Severity: "crit"}}},
+		changes:  &topology.ChangePage{Rows: []topology.Change{{Kind: "problem", Action: "appeared", Object: "VM on one fabric only", Detail: "VM on one fabric only: " + long, At: now.Add(-time.Hour).Format(time.RFC3339)}}, Total: 1},
+		capa:     &capacityResp{},
+		fresh:    &freshnessResp{},
+		groups:   map[string][]span{},
+		ignored:  func(topology.Finding) bool { return false },
+		findings: []topology.Finding{{Check: "vm_one_fabric", Object: "vc01/db1", FirstSeen: now.Add(-time.Hour).Format(time.RFC3339)}},
+	}
+	for i := range 1200 {
+		in.findings = append(in.findings, topology.Finding{Check: "vm_one_fabric", Object: "vc01/x" + strings.Repeat("y", i%7) + string(rune('a'+i%26)), FirstSeen: now.Add(-time.Hour).Format(time.RFC3339)})
+	}
+	b := buildBrief(in, 12, now)
+	if b.BrokeN != 43 || !strings.HasPrefix(b.Headline, "43 problems open now.") {
+		t.Errorf("open count: BrokeN %d, headline %q", b.BrokeN, b.Headline)
+	}
+	if !strings.Contains(b.Headline, "1,201 new findings") {
+		t.Errorf("thousands not separated: %q", b.Headline)
+	}
+	if len(b.Broke) > briefMaxRows*2 {
+		t.Errorf("broke not cut: %d", len(b.Broke))
+	}
+	if got := b.Broke[0].Link; got != "/vms?slow=1&cause=array%3Aax" {
+		t.Errorf("open cause link %q", got)
+	}
+	for _, it := range b.Broke {
+		if it.Link == "/" || it.Link == "" {
+			t.Errorf("%q links to Home", it.Text)
+		}
+	}
+	if got := b.Checks[0].Link; got != "/checks?open=vm_one_fabric" {
+		t.Errorf("check link %q (the UI has no /checks/<id> route)", got)
+	}
+	c := b.Changes[0]
+	if c.Link != "/history?since=12h" || len([]rune(c.Text)) > 160 || !strings.HasSuffix(c.Text, "…)") || strings.Count(c.Text, "VM on one fabric only") != 1 {
+		t.Errorf("change line %q -> %s", c.Text, c.Link)
+	}
+	for _, tc := range []struct {
+		c    Cause
+		want string
+	}{
+		{Cause{Kind: "aggr", Array: "ntap-1", Group: "a1"}, "/heatmap?platform=ontap&array=ntap-1"},
+		{Cause{Kind: "pool", Array: "pf 1"}, "/heatmap?platform=powerflex&array=pf+1"},
+		{Cause{Kind: "director", Array: "0412"}, "/neighbours"},
+		{Cause{Kind: "array", Array: "0412"}, "/luns?slow=1&array=0412"},
+		{Cause{Kind: "group", Array: "0412", Group: "SG_A"}, "/luns?group=0412%2FSG_A"},
+		{Cause{Kind: "fabric"}, "/congestion"},
+		{Cause{Kind: "writepend", Array: "0702"}, "/luns?slow=1&array=0702"},
+		{Cause{Kind: "srdf", Array: "0412", Group: "11"}, "/replication"},
+	} {
+		if got := causeLink(tc.c); got != tc.want {
+			t.Errorf("causeLink(%+v) = %q, want %q", tc.c, got, tc.want)
+		}
+	}
+}
+
+func TestSrcLabel(t *testing.T) {
+	for _, tc := range []struct{ label, name, want string }{
+		{"Unisphere", "unis02", "Unisphere unis02"},
+		{"vCenter exports", "/var/lib/sanset/inventory/kuparashit", "vCenter exports topology build"},
+		{"", "aria-1", "aria-1"},
+	} {
+		if got := srcLabel(tc.label, tc.name); got != tc.want {
+			t.Errorf("srcLabel(%q, %q) = %q, want %q", tc.label, tc.name, got, tc.want)
+		}
+	}
+}
+
+// A source that never answered is named so, not "stale" or "answered".
+func TestBriefNeverAnswered(t *testing.T) {
+	in := &briefIn{fresh: &freshnessResp{Sources: []SourceAge{{Type: "powerflex", Label: "PowerFlex gateway", Name: "pflex-02", Stale: true}}}}
+	got := briefStale(in)
+	if len(got) != 1 || got[0].Text != "PowerFlex gateway pflex-02 has never answered" || got[0].Start != nil {
+		t.Errorf("%+v", got)
+	}
+}
+
+// A source with no pull yet is listed (not "Every source answered"), but is no stale alarm.
+func TestBriefNotReportedYet(t *testing.T) {
+	in := &briefIn{fresh: &freshnessResp{Sources: []SourceAge{{Type: "aria", Name: "aria-1"}}}}
+	b := &Brief{Stale: briefStale(in)}
+	if len(b.Stale) != 1 || b.Stale[0].Text != "aria-1 has not reported yet" || b.Stale[0].Level != "warn" {
+		t.Fatalf("%+v", b.Stale)
+	}
+	for _, it := range briefTodoList(b) {
+		if strings.Contains(it.Text, "aria-1") {
+			t.Errorf("to do for a source still starting: %q", it.Text)
 		}
 	}
 }

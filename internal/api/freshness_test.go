@@ -24,7 +24,8 @@ func TestBuildFreshness(t *testing.T) {
 		{Name: "aria-01", Type: "aria", Interval: "5m", LastSuccess: ts(4 * time.Minute), LagSeconds: f(480)},  // 12 min: fresh
 		{Name: "aria-02", Type: "aria", Interval: "5m", LastSuccess: ts(10 * time.Minute), LagSeconds: f(420)}, // 17 min: stale
 		{Name: "mds-a1", Type: "mds", Interval: "5m", LastSuccess: ts(16 * time.Minute)},
-		{Name: "pflex-1", Type: "powerflex", Interval: "5m"}, // never succeeded: unknown, not stale
+		{Name: "pflex-1", Type: "powerflex", Interval: "5m"},                                            // never succeeded: unknown, not stale
+		{Name: "pflex-2", Type: "powerflex", Interval: "5m", Status: "failing", Why: "never succeeded"}, // never answered and failing: stale
 		{Name: "ucs-central", Type: "ucs", Interval: "24h", LastSuccess: ts(20 * time.Hour)},
 		{Name: "/kuparashit", Type: "kuparashit", Interval: "on change", LastSuccess: ts(30 * time.Hour)},
 	}}
@@ -46,6 +47,7 @@ func TestBuildFreshness(t *testing.T) {
 		{"aria-02", true, "VM latency and IOPS numbers are 17 min old (Aria aria-02 last answered 21:25)"},
 		{"mds-a1", true, "Switch mds-a1 numbers are 16 min old (MDS mds-a1 last answered 21:19)"},
 		{"pflex-1", false, ""},
+		{"pflex-2", true, "PowerFlex gateway pflex-2 has never answered (never succeeded)"},
 		{"ucs-central", false, ""},
 		{"/kuparashit", true, "vCenter exports /kuparashit numbers are 30 h old"},
 	} {
@@ -54,13 +56,13 @@ func TestBuildFreshness(t *testing.T) {
 			t.Errorf("%s: stale %v note %q, want %v %q", tc.name, a.Stale, a.Note, tc.stale, tc.note)
 		}
 	}
-	if got.StaleCount != 4 || !got.Sources[0].Stale || got.Sources[len(got.Sources)-1].Stale {
+	if got.StaleCount != 5 || !got.Sources[0].Stale || got.Sources[len(got.Sources)-1].Stale {
 		t.Errorf("count %d, order %+v", got.StaleCount, got.Sources)
 	}
-	if n := got.note([]string{"unisphere", "powerflex"}); !strings.HasPrefix(n, "PowerMax 000197900412") || strings.Contains(n, "Switch") {
+	if n := got.note([]string{"unisphere", "powerflex"}); !strings.Contains(n, "PowerMax 000197900412") || strings.Contains(n, "Switch") {
 		t.Errorf("note: %q", n)
 	}
-	if n := got.note([]string{"powerflex"}); n != "" {
+	if n := got.note([]string{"powerflex"}); n != "PowerFlex gateway pflex-2 has never answered (never succeeded)" {
 		t.Errorf("powerflex note: %q", n)
 	}
 }

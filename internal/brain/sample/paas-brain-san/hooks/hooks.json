@@ -1,0 +1,7 @@
+{"hooks": {
+  "PreToolUse": [{"matcher": "mcp__.*|Bash", "hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/hooks/pyrun block-write-tools.py", "timeout": 10}]}],
+  "PostToolUse": [{"matcher": "mcp__.*", "hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/hooks/pyrun docs-hints.py"}]}],
+  "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/hooks/pyrun docs-leads.py"}]}],
+  "Stop": [{"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/hooks/pyrun capture-nudge.py"}]}],
+  "SessionStart": [{"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/hooks/pyrun session-start.py"}]}]
+}}

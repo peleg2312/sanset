@@ -69,7 +69,7 @@
 .hs-how[open] { flex-basis: 100%; }
 .hs-how p { margin: 6px 0 0; font-size: 13px; color: var(--ink-2); max-width: 760px; }
 .hs-tbl .hs-score { color: var(--ink); background: #f3ece3; font-weight: 600; }
-.hs-tbl .hs-score.poor { color: var(--critical); background: #cf3f1c14; box-shadow: inset 0 0 0 1px #cf3f1c40; }
+.hs-tbl .hs-score.poor { color: var(--critical-ink); background: #cf3f1c14; box-shadow: inset 0 0 0 1px #cf3f1c40; }
 .hs-tbl .hs-score.fair { color: var(--warning); background: #8a5a0012; box-shadow: inset 0 0 0 1px #8a5a0038; }
 .hs-tbl .hs-score.good { color: var(--ok); background: transparent; box-shadow: inset 0 0 0 1px currentColor; opacity: .85; }
 .hs-tbl th:nth-child(4) { width: 132px; }

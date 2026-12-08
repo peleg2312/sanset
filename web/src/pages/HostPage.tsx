@@ -9,6 +9,7 @@ import "./vm.css";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { TeamNotes, notesQuery } from "../components/TeamNotes";
 
 const HOST_PURPOSE = "One ESXi host: its HBAs, both fabrics, its VMs, and if it is safe to reboot.";
 
@@ -43,6 +44,9 @@ export function HostPage() {
   const byDs = new Map<string, string[]>();
   for (const v of vms) byDs.set(v.Datastore || "no datastore", [...(byDs.get(v.Datastore || "no datastore") ?? []), v.Name]);
   const rdmVMs = vms.filter((v) => v.RDMs > 0);
+  // VMs a fabric fault stops: those with a disk on FC. VMs on PowerFlex only go over IP (SDC).
+  const fcN = vms.filter((v) => v.FC !== false).length;
+  const fcVMs = fcN === vms.length ? `${num(vms.length)} VMs` : `${num(fcN)} of its ${num(vms.length)} VMs (the rest are on PowerFlex over IP)`;
   const profile = hops.find((h) => h.Profile)?.Profile;
   // Fabric issues already show in the banner and the paths table.
   const issues = (d.Issues ?? []).filter((i) => !["single_fabric", "hba_not_logged_in", "hba_not_zoned"].includes(i.Kind));
@@ -54,7 +58,7 @@ export function HostPage() {
     text = "No HBA logs in to a switch SANset reads. Check both fabrics are polled.";
   } else if (fabrics.size < 2) {
     headline = `Storage runs on fabric ${[...fabrics].join("") || "none"} only`;
-    text = `${broken.map((s) => `HBA …${s.hop.WWPN.slice(-5)}: ${s.why.toLowerCase()}`).join("; ")}. ${fabrics.size ? `One more fault on fabric ${[...fabrics].join("")} stops ${num(vms.length)} VMs.` : `No working path: ${num(vms.length)} VMs have no storage.`} Fix fabric ${lost.join(" and ")} before maintenance.`;
+    text = `${broken.map((s) => `HBA …${s.hop.WWPN.slice(-8)}: ${s.why.toLowerCase()}`).join("; ")}. ${fabrics.size ? `One more fault on fabric ${[...fabrics].join("")} stops ${fcVMs}.` : `No working path: ${fcVMs} have no storage.`} Fix fabric ${lost.join(" and ")} before maintenance.`;
   } else if (blind > 0) {
     headline = `The host does not see ${num(blind)} LUN${blind > 1 ? "s" : ""} its VMs use`;
     text = "Those VMs reach their disks only through another host, or not at all. Check array masking first.";
@@ -72,7 +76,7 @@ export function HostPage() {
             <span className={`status ${ready ? "ok" : fabrics.size < 2 || blind ? "" : "warn"}`}>{ready ? "Ready for maintenance" : "Not ready for maintenance"}</span>
           </div>
           <div className="ents">
-            <Link className="ent" to={`/vms?view=hosts&cluster=${enc(d.Cluster)}`}><small>Cluster</small><b>{d.Cluster}</b></Link>
+            <Link className="ent" to={`/vms?view=hosts&vc=${enc(d.VC)}&cluster=${enc(d.Cluster)}`}><small>Cluster</small><b>{d.Cluster}</b></Link>
             <Link className="ent" to={`/vms?view=hosts&vc=${enc(vc)}`}><small>vCenter</small><b>{d.VC}</b></Link>
             {d.FI && <span className="ent static"><small>UCS</small><b>{d.FI}</b></span>}
             {profile && <span className="ent static"><small title="UCS service profile">Profile</small><b>{profile}</b></span>}
@@ -116,6 +120,7 @@ export function HostPage() {
           <div><h2>{headline}</h2><p>{text}</p></div>
         </section>
       )}
+      <TeamNotes q={notesQuery([d.Name, d.Cluster, headline, ...[...new Set(issues.map((i) => issueText[i.Kind] ?? i.Kind))], broken[0]?.hop.Switch])} />
 
       <div className="cols hst-cols">
         {/* Paths and the maintenance steps stacked on the left, so the long VM table on the right leaves no hole. */}
@@ -146,7 +151,7 @@ export function HostPage() {
         <section className="pn" aria-labelledby="h-before">
           <div className="ph"><h2 id="h-before">Before maintenance</h2></div>
           <ol className="pb" style={{ margin: 0, paddingLeft: 38, lineHeight: 1.6 }}>
-            {fabrics.size < 2 && knownFabric && <li><b>Bring fabric {lost.join(" and ")} back</b> (HBA {broken.map((s) => `…${s.hop.WWPN.slice(-5)}`).join(", ")}).</li>}
+            {fabrics.size < 2 && knownFabric && <li><b>Bring fabric {lost.join(" and ")} back</b> (HBA {broken.map((s) => `…${s.hop.WWPN.slice(-8)}`).join(", ")}).</li>}
             {blind > 0 && <li><b>Fix masking.</b> Add this host's initiators to the masking view of the {num(blind)} LUN{blind > 1 ? "s" : ""} it does not see.</li>}
             <li><b>Move the {num(vms.length)} VMs off.</b> {rdmVMs.length ? `${rdmVMs.length} have RDMs (${rdmVMs.slice(0, 3).map((v) => v.Name).join(", ")}${rdmVMs.length > 3 ? "…" : ""}): the target hosts must see those LUNs.` : "Target hosts must see the same datastores."}</li>
             <li><b>After the reboot,</b> open this page again: all HBAs up, both fabrics.</li>

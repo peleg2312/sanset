@@ -10,7 +10,7 @@ Checks to run on site: docs/site-day.md.
 | Source | Works | Breaks or limited | What SANset does |
 |---|---|---|---|
 | Unisphere for PowerMax | 10.1 to 10.5 | 10.0 and older (no enhanced API) | Refuses below 10.1 with a clear error. Performance categories return KPI metrics only by default, so SANset asks `metric_type=All` and falls back on 400. Classic calls use the server's own API version, so Dell dropping old version prefixes does not matter. |
-| PowerFlex | 3.5, 3.6, 4.0 to 4.6 | 5.x (Gen2: metrics moved to `/dtapi`) | Login tries 4.x, falls back to 3.x on 400/401/403/404/405. 5.x stops with "not supported yet". If the bulk statistics call is missing, switches to the per-type call. |
+| PowerFlex | 3.5, 3.6, 4.0 to 4.6, 5.x | 5.x metric units and pool activity names are read from Dell's clients, not seen on a real system yet | Login tries 4.x, falls back to 3.x on 400/401/403/404/405. If the bulk statistics call is missing, switches to the per-type call. A 5.x system (genType EC) reads `/dtapi/rest/v1/metrics/query` instead; the probe checks names and units. |
 | Aria / vROps / VCF Ops | 8.6 to 8.18, 9.0 | 8.6 to 8.10 may only accept the old `vRealizeOpsToken` header | Tries `OpsToken`, falls back to `vRealizeOpsToken` on 401 and remembers it. |
 | MDS NX-OS | 8.4 to 9.4 | No public JSON reference for 8.4 | Tolerant parser; a rejected command no longer stops counters. RxWait only on 64G ports from 9.3(2). SAN Analytics only on 32G/64G hardware. |
 | UCS Central | 2.0, 2.1 | Domains in Intersight Managed Mode are invisible | Probe warns on domains with 0 vHBAs. |
@@ -66,7 +66,7 @@ Sign-in
 
 Run `sanset probe` (docs/site-day.md). Each of these is a row in its "Site checks" table.
 - Unisphere: accepts `metric_type=All`? Storage group allocated capacity arrives? `local` field on arrays?
-- PowerFlex: version string format; bulk or per-type statistics; latency unit (assumed microseconds).
+- PowerFlex: version string format; bulk or per-type statistics; latency unit (assumed microseconds). On 5.x: the `5.x ...` checks (metric names, capacity unit, pool activity names, NVMe/TCP device ids).
 - Aria: which token header works; `VMEntityVCID` and `VCURL` names on 9.x.
 - MDS: JSON key names on 8.4; answer sizes on the big directors (over 1 MB NX-API switches to XML); which switches answer SAN Analytics.
 - UCS Central: endpoint and classes; any domains in Intersight mode.
@@ -82,5 +82,6 @@ Run `sanset probe` (docs/site-day.md). Each of these is a row in its "Site check
 
 - A kuparashit file that was never readable has no last good copy (copies are kept in `<inventory_dir>/kuparashit-last-good`, so restarts are covered). That vCenter is left out, and while it is, Reclaim and the LUN page answer "check first" for everything.
 - `helm rollback` re-applies the Settings screen values stored with the older release. Back up the `-settings` ConfigMap before an upgrade (docs/upgrade.md).
-- PowerFlex 5.x and Intersight-managed UCS domains are not read at all.
+- Intersight-managed UCS domains are not read at all.
+- PowerFlex 5.x: the node-down impact still counts like the 2-copy mirror (two nodes of one domain down = lose access), which is on the safe side for erasure-coded pools. Pool health is a state, not bytes.
 - No alert yet on k3s certificate expiry (no metric reaches VictoriaMetrics); docs give a yearly check.

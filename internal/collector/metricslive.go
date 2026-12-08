@@ -50,6 +50,7 @@ func (c *Collector) applyMetrics(n *config.Config) {
 		if err != nil {
 			slog.Error("harvest database: not read", "url", u, "err", err)
 		} else {
+			q.MaxConcurrent = metrics.ExternalMaxConcurrentQueries
 			hq = q
 			slog.Info("reading Harvest from its own database, read only", "url", u)
 		}

@@ -33,7 +33,6 @@ type GroupCap struct {
 	Owner                  string
 	OwnerBy                string // name (a rule matched) | use (who uses it) | none
 	Owners                 int    // distinct owners of its devices (more than 1: shared)
-	App                    string // its app (Settings, Apps), PowerMax groups only
 }
 
 // OwnerCap is one owner with everything it holds; a device in several
@@ -166,16 +165,10 @@ func (s *Server) capRoutes(mux *http.ServeMux) {
 		}
 		qv := r.URL.Query()
 		q, array, owner, platform := strings.ToLower(qv.Get("q")), qv.Get("array"), qv.Get("owner"), qv.Get("platform")
-		app := qv.Get("app")
-		ai, err := s.appIndexFor(t, app)
-		if err != nil {
-			return nil, err
-		}
 		rows := make([]GroupCap, 0, len(b.groups))
 		for _, g := range b.groups {
-			g.App = ai.groupApp(g.Platform, g.Array, g.Group)
 			if (q == "" || strings.Contains(strings.ToLower(g.Group), q)) && (array == "" || g.Array == array) &&
-				(owner == "" || g.Owner == owner) && (platform == "" || g.Platform == platform) && appMatch(app, g.App) {
+				(owner == "" || g.Owner == owner) && (platform == "" || g.Platform == platform) {
 				rows = append(rows, g)
 			}
 		}
