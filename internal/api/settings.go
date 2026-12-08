@@ -144,6 +144,7 @@ type settingsResp struct {
 	History    []config.Change      `json:"history"`
 	Metrics    metricsView          `json:"metrics"` // metrics database: deployed and planned
 	Auth       authView             `json:"auth"`    // sign-in
+	Brain      config.Brain         `json:"brain"`   // the team brain in GitLab (brain.go)
 	Error      string               `json:"error,omitempty"`
 }
 
@@ -221,6 +222,14 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 	out.Thresholds = eff.API.Thresholds
 	out.AI = config.AIOverlay{BaseURL: raw.API.AI.BaseURL, Model: raw.API.AI.Model, KeyHeader: raw.API.AI.KeyHeader, Insecure: raw.API.AI.InsecureSkipVerify}
 	out.AIKey = raw.API.AI.KeyFile != ""
+	out.Brain = raw.Brain
+	out.Brain.Ref = firstNonEmpty(out.Brain.Ref, "main")
+	if out.Brain.Servers == nil {
+		out.Brain.Servers = []config.BrainServer{}
+	}
+	if out.Brain.Docs == nil {
+		out.Brain.Docs = []string{}
+	}
 	for i := len(ov.History) - 1; i >= 0; i-- {
 		out.History = append(out.History, ov.History[i])
 	}
@@ -485,6 +494,8 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 		return what, nil
 	case "metrics":
 		return setMetricsSection(ov, v, reset)
+	case "brain":
+		return setBrainSection(ov, v, reset, before)
 	case "ai":
 		if reset {
 			if ov.AI == nil {

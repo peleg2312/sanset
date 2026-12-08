@@ -13,6 +13,8 @@ devices, 12 MDS, 20 PowerFlex, 4 OpenShift clusters).
 | Refill after a gap (Aria, Unisphere) | inside the same cycle, only with time left before the deadline, one step per cycle | when the gap checker finds a hole | yes |
 | Live reads from the UI (PowerMax device latency, MDS flow LUNs) | api pods forward to the active collector; it calls the source with the cycle's own client | when a person clicks | yes, plus the live-read allowance below |
 | Ask / AI / MCP | api pods; reads only SANset's own snapshot and metrics | per question | never calls a source |
+| Ask with the team brain (`brain_call`) | api pods call the brain's own MCP servers (which read Unisphere, switches...), never SANset's sources directly | per question, a few calls | its own budget per brain server: 30 calls/min for all of SANset, 2 at once per replica, 429 pause (docs/brain.md) |
+| Brain sync from GitLab | active collector only | one branch call every 15 min; one archive per new commit; Sync now at most once a minute | GitLab only |
 | Precompute / warm pass | api pods; VictoriaMetrics only | every few minutes | never calls a source |
 | `sanset probe` | run by hand | once | its own client, 1 session (one more Unisphere client while it runs) |
 | Settings "test" (metrics, sign-in) | api pods | per click | metrics and AD only |

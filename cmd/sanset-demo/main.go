@@ -60,6 +60,7 @@ func main() {
 	var srcs []demo.Source
 	var cfg strings.Builder
 	cfg.WriteString("metrics: {harvest: {same_db: true}}\n") // the demo serves Harvest's metrics itself
+	cfg.WriteString("brain: {demo: true}\n")                 // a sample team brain with in-process fake MCP servers
 	// collector_url only serves on-demand reads here (flow LUNs, device latency): topology_path wins for the snapshot.
 	fmt.Fprintf(&cfg, "api:\n  listen: %q\n  topology_path: %q\n  vmauth_url: http://%s\n  collector_url: http://%s\n", *apiListen, db, *listen, *listen)
 	// Settings screen: anyone may change settings in this local demo; changes go next to the topology.

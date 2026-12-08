@@ -6,6 +6,7 @@ import { api, ApiError, fmtDateTime, type Sources } from "../api";
 import { useUrlState } from "../components/urlState";
 import { MetricsTab, type MetricsView } from "./SettingsMetrics";
 import { UpgradeSection } from "./SettingsUpgrade";
+import { BrainTab, type BrainSetting } from "./SettingsBrain";
 import "./settings.css";
 import { Purpose } from "../components/Purpose";
 
@@ -26,9 +27,9 @@ type Settings = {
   can_edit: boolean; why?: string; demo: boolean; where: string; version: string; changed: string[];
   sources: SourceSetting[]; owners: OwnerRule[]; thresholds: Thresholds; defaults: Thresholds; ai: AISetting; ai_key: boolean;
   fixed: { group: string; name: string; value: string }[]; history: Change[]; error?: string; metrics: MetricsView;
-  auth: AuthView;
+  auth: AuthView; brain: BrainSetting;
 };
-type Section = "sources" | "thresholds" | "owners" | "ai" | "metrics" | "auth";
+type Section = "sources" | "thresholds" | "owners" | "ai" | "metrics" | "auth" | "brain";
 type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
   | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump";
 
@@ -45,6 +46,7 @@ const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "owners", label: "Capacity owners", purpose: "Who owns each storage group or pool on the Capacity page." },
   { id: "metrics", label: "Metrics database", purpose: "Built-in or external VictoriaMetrics, and where Harvest comes from. Applies live." },
   { id: "ai", label: "AI gateway", purpose: "The on-site model behind Ask SANset and Check a change." },
+  { id: "brain", label: "Brain", purpose: "The storage team's Claude Code brain in GitLab: skills, notes and MCP servers for Ask SANset." },
   { id: "signin", label: "Sign-in", purpose: "Who may sign in with Active Directory, and who may change settings." },
   { id: "system", label: "System", purpose: "The installed version and its upgrades, and what is set at install in config.yaml." },
   { id: "history", label: "History", purpose: "The last 30 changes made on this screen, and by whom." },
@@ -86,7 +88,7 @@ export function SettingsPage() {
     try {
       const next = await send(reset ? "DELETE" : "PUT", section, s.version, value);
       qc.setQueryData(["settings"], next);
-      ["sources", "estate", "capacity", "breakdown", "apps", "vms", "luns", "capgroups"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+      ["sources", "estate", "capacity", "breakdown", "apps", "vms", "luns", "capgroups", ...(section === "brain" ? ["brain", "ai"] : [])].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
       setToast({ text: section === "auth" && !s.demo ? "Saved. Sign-in is on now." : s.demo ? "Saved for this tab. The demo keeps it until you reload." : reset ? "Back to config.yaml." : "Saved. Every SANset pod uses it within a minute." });
       return true;
     } catch (e) {
@@ -115,7 +117,7 @@ export function SettingsPage() {
         {TABS.map((t) => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setUrl({ tab: t.id, sq: "", stype: "" })}>
             {t.label}
-            {["sources", "thresholds", "owners", "ai", "metrics", "signin"].includes(t.id) && changed((t.id === "signin" ? "auth" : t.id) as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
+            {["sources", "thresholds", "owners", "ai", "brain", "metrics", "signin"].includes(t.id) && changed((t.id === "signin" ? "auth" : t.id) as Section) && <i className="set-dot" title="Changed here, not in config.yaml" />}
           </button>
         ))}
       </nav>
@@ -125,6 +127,7 @@ export function SettingsPage() {
         {tab === "owners" && <OwnersTab s={s} ro={ro} save={(v) => save("owners", v)} reset={resetLink("owners")} />}
         {tab === "metrics" && <MetricsTab v={s.metrics} ro={ro} demo={s.demo} save={(v) => save("metrics", v)} reset={resetLink("metrics")} />}
         {tab === "ai" && <AITab s={s} ro={ro} save={(v) => save("ai", v)} reset={resetLink("ai")} />}
+        {tab === "brain" && <BrainTab v={s.brain} ro={ro} demo={s.demo} save={(v) => save("brain", v)} reset={resetLink("brain")} />}
         {tab === "signin" && <SignInTab s={s} save={(v) => save("auth", v)} />}
         {tab === "system" && <SystemTab s={s} />}
         {tab === "history" && <HistoryTab s={s} />}

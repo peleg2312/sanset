@@ -76,6 +76,17 @@ config:
   #     ca_file: /etc/sanset/ca/corp-ca.pem
   #   # How many of the pages' first answers the warm pass loads at once (default 3).
   #   warm_parallel: 3
+  # The storage team's Claude Code brain in GitLab (docs/brain.md). The
+  # collector reads it (one call per check, one archive per new commit); Ask
+  # SANset uses its skills, notes and read-only MCP servers. The token comes
+  # from the Secret in brain.secret below (token_file's default).
+  # brain:
+  #   gitlab_url: https://gitlab.corp.local
+  #   project: storage/brain-san
+  #   ref: main
+  #   ca_file: /etc/sanset/ca/corp-ca.pem   # the site CA, for GitLab and the MCP servers
+  #   servers:                              # optional, per MCP server in the brain's .mcp.json
+  #     - {name: powermax, calls_per_minute: 30, max_concurrent: 2, deny: ["*_snapshot*"]}
   api: {}
   sources: []
 
@@ -157,6 +168,19 @@ api:
   tls:
     secret: ""
     servicePort: 443   # Service port when tls.secret is set (nodePort stays)
+
+# The brain's read-only GitLab token (project access token, Reporter,
+# read_api + read_repository). secret: true makes the Secret <release>-brain
+# once, empty (key gitlab-token), kept across upgrades and never overwritten,
+# mounted read only at /etc/sanset/brain in the collector and api pods. With
+# api.settings.enabled the api may get and update that one Secret, so the
+# token can be typed on Settings. existingSecret: use your own Secret (same
+# key) instead; with helm template / GitOps set this, as lookup finds nothing.
+# The collector reaches GitLab on 443 and the api the brain's MCP servers:
+# the chart's NetworkPolicies restrict ingress only, so no egress rule is needed.
+brain:
+  secret: true
+  existingSecret: ""
 
 # Upgrades from Settings > System (docs/upgrades.md). The agent runs on each
 # node as a systemd service (./install.sh agent), not in the cluster. The api

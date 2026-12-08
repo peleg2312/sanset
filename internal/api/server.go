@@ -57,6 +57,8 @@ type Server struct {
 	// AI is the in-app assistant (api.ai); nil: Ask SANset falls back
 	// to SANset's own wording and the Ask box is hidden.
 	AI *Assistant
+	// Brain is the storage team's Claude Code brain from GitLab (brain.go); nil: off.
+	Brain *BrainConf
 	// Settings is the Settings screen (view and change SANset's own config); nil: off.
 	Settings *SettingsConf
 	// Version is this binary's version (`sanset version`); "" shows as dev.
@@ -297,6 +299,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) { metrics.WritePrometheus(w) })
 	s.aiRoutes(mux)
+	s.brainRoutes(mux)
 	s.planRoutes(mux)
 	s.routes = mux
 	if s.MCP != nil {

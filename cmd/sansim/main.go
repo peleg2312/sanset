@@ -152,6 +152,9 @@ func main() {
 	if *push > 0 && len(pushed) > 0 {
 		go scrape(pushed, *vm+"/api/v1/import/prometheus", *push)
 	}
+	// The team brain: fake GitLab and MCP servers after the Harvest exporters.
+	brainCfg, next := serveBrain(p, cert, meter, *dir, ca)
+	p = next
 	cfg := fmt.Sprintf(`# Written by sansim. Points SANset at the simulated estate.
 api: {listen: "127.0.0.1:18100", collector_url: "http://127.0.0.1:18080", snapshot_dir: %[1]s/api, vmauth_url: "%[2]s"}
 collector:
@@ -163,11 +166,13 @@ collector:
   inventory_dir: %[1]s/inventory
 # sansim copies the fake Harvest exporters into this VictoriaMetrics.
 metrics: {harvest: {same_db: true}}
+# The fake team brain (docs/simulation.md, Brain).
+%[5]s
 sources:
 %[3]s
-`, *dir, *vm, strings.Join(srcs, "\n"), kupDir)
+`, *dir, *vm, strings.Join(srcs, "\n"), kupDir, brainCfg)
 	must(os.WriteFile(filepath.Join(*dir, "config.yaml"), []byte(cfg), 0o644))
-	log.Printf("%d fake sources and %d Harvest exporters on ports %d-%d; config %s", len(srcs), len(harvest), *port, p-1, filepath.Join(*dir, "config.yaml"))
+	log.Printf("%d fake sources, %d Harvest exporters and the brain (GitLab + 3 MCP servers) on ports %d-%d; config %s", len(srcs), len(harvest), *port, p-1, filepath.Join(*dir, "config.yaml"))
 	select {}
 }
 
